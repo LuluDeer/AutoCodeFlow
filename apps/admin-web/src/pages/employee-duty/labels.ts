@@ -30,6 +30,7 @@ export const RUN_STATUS_LABELS: Record<DutyRunStatus, string> = {
   skipped_cooldown: 'employeeDuty.status.skipped_cooldown',
   skipped_budget: 'employeeDuty.status.skipped_budget',
   failed: 'employeeDuty.status.failed',
+  missed: 'employeeDuty.status.missed',
 };
 
 export const TRIGGER_SOURCE_LABELS: Record<DutyTriggerSource, string> = {

@@ -11,6 +11,7 @@ import ScopeBar from './ScopeBar';
 import SettingsNav from './SettingsNav';
 import SettingsFooter from './SettingsFooter';
 import GeneralSection from './GeneralSection';
+import KbSyncSection from './KbSyncSection';
 import AppearanceSection from './AppearanceSection';
 import ShortcutSettingsSection from './ShortcutSettingsSection';
 import ConnectionSection from './ConnectionSection';
@@ -200,7 +201,13 @@ export default function SettingsPage({
               </div>
             )}
 
-            {active === 'general' && <GeneralSection state={state} />}
+            {active === 'general' && (
+              <>
+                <GeneralSection state={state} />
+                {/* W42 DESK-3：本机文件夹 → 知识库同步（自带标题/说明分组）。 */}
+                <KbSyncSection locale={state.locale} />
+              </>
+            )}
             {active === 'appearance' && <AppearanceSection state={state} />}
             {active === 'shortcuts' && <ShortcutSettingsSection state={state} />}
             {active === 'models' && <ModelsSection state={state} />}

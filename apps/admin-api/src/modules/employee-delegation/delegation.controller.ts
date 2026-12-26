@@ -60,7 +60,8 @@ export class EmployeeDelegationController {
 
   @Get()
   @ApiOperation({
-    summary: "委派列表（sent/received/all 视角 + 状态/员工筛选，分页）",
+    summary:
+      "委派列表（sent/received/all 视角 + 状态/员工/父单筛选，分页；带子单与顶层汇总）",
   })
   @ApiOkResponse({ type: DelegationListDto })
   async list(

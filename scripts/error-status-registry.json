@@ -1033,6 +1033,12 @@
       "from": 409,
       "to": 409,
       "reason": "R71 Wave 34 新增业务错误码首次登记入快照，非存量 status 变更（委派链深超 MAX_DELEGATION_DEPTH）"
+    },
+    {
+      "code": "DELEGATION_BACKLOG_FULL",
+      "from": 429,
+      "to": 429,
+      "reason": "W43-B 新增在办委派背压闸错误码首次登记入快照，非存量 status 变更；open 委派数达上限默认 20 → 429"
     }
   ],
   "fragments": {
@@ -1768,6 +1774,14 @@
         },
         {
           "code": "NOTIFICATION_CONFIG_OVERRIDE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_MUTED_KINDS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_MUTED_KINDS_TOO_MANY",
           "status": 400
         },
         {
@@ -2715,6 +2729,10 @@
           "status": 404
         },
         {
+          "code": "ORCH_AGENT_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "ORCH_BRAIN_DECISION_REQUIRED",
           "status": 409
         },
@@ -2942,6 +2960,10 @@
     },
     "delegation-codes": {
       "codes": [
+        {
+          "code": "DELEGATION_BACKLOG_FULL",
+          "status": 429
+        },
         {
           "code": "DELEGATION_CHAIN_CYCLE",
           "status": 409
@@ -3229,6 +3251,10 @@
         {
           "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
           "status": 403
+        },
+        {
+          "code": "EMPLOYEE_NOT_ARCHIVED",
+          "status": 409
         },
         {
           "code": "EMPLOYEE_NOT_FOUND",
@@ -3581,6 +3607,10 @@
         {
           "code": "EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED",
           "status": 500
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_ROLLOUT_INVALID",
+          "status": 400
         },
         {
           "code": "EXECUTOR_PACKAGE_SCANNER_UNAVAILABLE",

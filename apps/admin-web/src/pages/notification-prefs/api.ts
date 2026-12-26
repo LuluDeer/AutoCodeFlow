@@ -30,6 +30,8 @@ export interface NotificationPrefsView {
   digestTime: string;
   /** 上一次成功汇总时刻，未汇总为 null。 */
   lastDigestAt: string | null;
+  /** 个人静默的通知类别/前缀列表（如 `employee.duty.*`；旧响应缺席时按空数组处理）。 */
+  mutedKinds?: string[];
 }
 
 /** 偏好更新载荷（全部可选；缺省字段保持原值）。 */
@@ -42,6 +44,7 @@ export interface UpdatePrefsPayload {
   allowCritical?: boolean;
   digestEnabled?: boolean;
   digestTime?: string;
+  mutedKinds?: string[];
 }
 
 /** GET /api/notification-prefs/me —— 我的通知偏好（无记录返回系统默认值）。 */

@@ -4,7 +4,7 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, In, type EntityManager, Repository } from "typeorm";
+import { DataSource, In, type EntityManager, type Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -22,6 +22,7 @@ import { Employee } from "../employee/entities/employee.entity";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
 import {
   EmployeeDelegation,
+  OPEN_DELEGATION_STATUSES,
   type DelegationStatus,
 } from "./entities/employee-delegation.entity";
 import { EmployeeDelegationEvent } from "./entities/employee-delegation-event.entity";
@@ -42,6 +43,11 @@ import {
   type DelegationChainNode,
   type DelegationChainPosition,
 } from "./delegation-chain.util";
+import {
+  attachChildSummaries,
+  emptyDelegationSummary,
+  summarizeList,
+} from "./delegation-summary.util";
 
 /** 详情接口返回的事件条数上限。 */
 const DETAIL_EVENT_LIMIT = 50;
@@ -65,6 +71,13 @@ const HANDOFF_CONTEXT_MAX_LENGTH = 2048;
 
 /** 归档联动写事件 / 决策备注的长度上限（与 DTO 的 2000 字符同口径）。 */
 const CANCEL_NOTE_MAX_LENGTH = 2000;
+
+/**
+ * 在办委派背压上限默认值（X-7）：同一发起方在办（pending / accepted）委派数
+ * 达到即拒。可由环境变量 `DELEGATION_BACKLOG_LIMIT` 或配置键 `delegation.backlogLimit`
+ * 覆盖；非正整数回落默认值。
+ */
+const DEFAULT_DELEGATION_BACKLOG_LIMIT = 20;
 
 /**
  * 把一段人写文本压到 `maxLength` 以内（含尾部 `…`）。
@@ -246,29 +259,49 @@ export class EmployeeDelegationService {
 
     const handoffNote = dto.handoffNote.trim();
     const title = dto.title.trim();
-    const delegation = this.delegations.create({
-      id: selfId,
-      fromEmployeeId: from.id,
-      toEmployeeId: to.id,
-      fromUserId: user.id,
-      // 链路位置：链根行 rootId === id、depth === 1。
-      rootId: chain.rootId,
-      depth: chain.depth,
-      parentDelegationId: parent ? parent.id : null,
-      title,
-      handoffNote,
-      expectedOutcome: dto.expectedOutcome?.trim() ?? null,
-      status: "pending",
-      workItemId: null,
-      decidedByUserId: null,
-      decidedAt: null,
-      rejectReason: null,
-      returnReason: null,
-      dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
-      version: 1,
+    // 在办背压闸（X-7）：计数与 INSERT 放进同一事务，避免两个并发请求同时读到
+    // 未超限的存量、各自落库把在办数击穿上限；事务内 count 读的是本事务可见
+    // 快照，CAS 之外的并发写在提交前不被计入。
+    const backlogLimit = this.resolveBacklogLimit();
+    let saved: EmployeeDelegation;
+    await this.dataSource.transaction(async (m) => {
+      const repo = m.getRepository(EmployeeDelegation);
+      const openCount = await repo.count({
+        where: {
+          fromEmployeeId: from.id,
+          status: In([...OPEN_DELEGATION_STATUSES]),
+        },
+      });
+      if (openCount >= backlogLimit) {
+        throw new AppError(ErrorCode.DELEGATION_BACKLOG_FULL, {
+          limit: backlogLimit,
+          count: openCount,
+        });
+      }
+      // adr-026-exempt: 新建实体 INSERT（新主键首次落库），不覆盖任何既有行状态
+      saved = repo.create({
+        id: selfId,
+        fromEmployeeId: from.id,
+        toEmployeeId: to.id,
+        fromUserId: user.id,
+        // 链路位置：链根行 rootId === id、depth === 1。
+        rootId: chain.rootId,
+        depth: chain.depth,
+        parentDelegationId: parent ? parent.id : null,
+        title,
+        handoffNote,
+        expectedOutcome: dto.expectedOutcome?.trim() ?? null,
+        status: "pending",
+        workItemId: null,
+        decidedByUserId: null,
+        decidedAt: null,
+        rejectReason: null,
+        returnReason: null,
+        dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
+        version: 1,
+      });
+      saved = await repo.save(saved);
     });
-    // adr-026-exempt: 新建实体 INSERT（新主键首次落库），不覆盖任何既有行状态
-    const saved = await this.delegations.save(delegation);
     await this.recordEvent(
       null,
       saved.id,
@@ -366,13 +399,25 @@ export class EmployeeDelegationService {
       });
     if (query.status)
       qb.andWhere("d.status = :status", { status: query.status });
+    if (query.parentDelegationId)
+      qb.andWhere("d.parentDelegationId = :parentDelegationId", {
+        parentDelegationId: query.parentDelegationId,
+      });
 
     if (!this.isAdmin(user)) {
       const granted = await this.grantedEmployeeIds(user.id);
       const box = query.box ?? "all";
       if (box === "received") {
         // 收件箱：无 grant 员工时直接返回空页，不发 `IN ()` SQL。
-        if (granted.size === 0) return { data: [], total: 0, page, pageSize };
+        if (granted.size === 0) {
+          return {
+            data: [],
+            total: 0,
+            page,
+            pageSize,
+            summary: emptyDelegationSummary(),
+          };
+        }
         qb.andWhere("d.toEmployeeId IN (:...granted)", {
           granted: [...granted],
         });
@@ -397,12 +442,16 @@ export class EmployeeDelegationService {
       }
     }
 
+    // 顶层汇总：同一过滤 + 可见性口径下的全量聚合，不随分页截断。
+    const summary = await summarizeList(qb);
+
     qb.orderBy("d.createdAt", "DESC").addOrderBy("d.id", "DESC");
     qb.skip((page - 1) * pageSize).take(pageSize);
 
     const [rows, total] = await qb.getManyAndCount();
     const enriched = await this.enrich(rows, user);
-    return { data: enriched, total, page, pageSize };
+    await attachChildSummaries(this.delegations, enriched);
+    return { data: enriched, total, page, pageSize, summary };
   }
 
   async getDetail(id: string, user: AuthUser): Promise<DelegationDetailDto> {
@@ -904,7 +953,7 @@ export class EmployeeDelegationService {
     const empName = new Map(employees.map((e) => [e.id, e.name]));
     const userName = new Map(users.map((u) => [u.id, u.username]));
 
-    return rows.map((r) => ({
+    return rows.map((r): DelegationResponseDto => ({
       id: r.id,
       fromEmployeeId: r.fromEmployeeId,
       fromEmployeeName: empName.get(r.fromEmployeeId) ?? null,
@@ -931,6 +980,8 @@ export class EmployeeDelegationService {
       rootId: r.rootId,
       depth: r.depth,
       parentDelegationId: r.parentDelegationId,
+      // 子单汇总仅在列表读面挂载（attachChildSummaries）；详情路径默认 null。
+      childSummary: null,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     }));
@@ -992,6 +1043,20 @@ export class EmployeeDelegationService {
     return typeof configured === "string" && configured.trim() !== ""
       ? configured.trim()
       : null;
+  }
+
+  /**
+   * 在办委派背压上限：配置键 `delegation.backlogLimit`，回退 env
+   * `DELEGATION_BACKLOG_LIMIT`；非正整数回落默认值 `DEFAULT_DELEGATION_BACKLOG_LIMIT`。
+   */
+  private resolveBacklogLimit(): number {
+    const configured =
+      this.config?.get<number | string>("delegation.backlogLimit") ??
+      getEnvVar("DELEGATION_BACKLOG_LIMIT");
+    const parsed = Number(configured);
+    return Number.isSafeInteger(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_DELEGATION_BACKLOG_LIMIT;
   }
 
   /**

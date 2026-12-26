@@ -24,6 +24,9 @@ export default {
   'approvalCenter.source.all': 'All sources',
   'approvalCenter.source.agent_approval': 'Agent Tool Approval',
   'approvalCenter.source.employee_grant_request': 'Employee Grant Request',
+  'approvalCenter.source.employee_decision': 'Employee Decision',
+  'approvalCenter.delegation.onBehalfOf': 'On behalf of {{name}}',
+  'approvalCenter.delegation.basisLabel': 'Authority basis',
 
   'approvalCenter.batch.selected': '{{count}} selected',
   'approvalCenter.batch.approve': 'Batch Approve',

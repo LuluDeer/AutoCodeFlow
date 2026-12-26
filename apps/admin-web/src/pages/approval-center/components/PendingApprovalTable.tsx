@@ -37,7 +37,26 @@ const SOURCE_OPTIONS: Array<{
     value: 'employee_grant_request',
     labelKey: 'approvalCenter.source.employee_grant_request',
   },
+  {
+    value: 'employee_decision',
+    labelKey: 'approvalCenter.source.employee_decision',
+  },
 ];
+
+/** W41 A-2：委托代办徽标（`decisionBasis === delegation` 或携带委托人信息时显示）。 */
+function DelegationBadge({ item }: { item: ApprovalItem }) {
+  const { t } = useTranslation();
+  const delegated =
+    item.decisionBasis === 'delegation' || Boolean(item.onBehalfOfUserId);
+  if (!delegated) return null;
+  return (
+    <Tag color="purple" data-testid="approval-delegation-badge">
+      {t('approvalCenter.delegation.onBehalfOf', {
+        name: item.onBehalfOfUsername ?? item.onBehalfOfUserId ?? '—',
+      })}
+    </Tag>
+  );
+}
 
 function waitedLabel(
   ageSeconds: number,
@@ -54,7 +73,7 @@ function waitedLabel(
 
 /**
  * 「统一待办」Tab：跨源 pending 聚合列表 + 多选批量批准 / 拒绝 + 详情抽屉 + 结果弹窗。
- * 鉴权由后端收口（ADMIN-only）；本组件只做编排与展示。
+ * 鉴权由后端服务层收口（ADMIN，或 Agent 会话本人 / 生效委托受托人）；本组件只做编排与展示。
  */
 export function PendingApprovalTable() {
   const { t } = useTranslation();
@@ -164,13 +183,16 @@ export function PendingApprovalTable() {
       dataIndex: 'title',
       ellipsis: true,
       render: (title: string, row) => (
-        <Button
-          type="link"
-          style={{ padding: 0, height: 'auto' }}
-          onClick={() => setDrawerItem(row)}
-        >
-          {title}
-        </Button>
+        <Space size={6} wrap>
+          <Button
+            type="link"
+            style={{ padding: 0, height: 'auto' }}
+            onClick={() => setDrawerItem(row)}
+          >
+            {title}
+          </Button>
+          <DelegationBadge item={row} />
+        </Space>
       ),
     },
     {

@@ -17,6 +17,15 @@ export function formatMicroUsd(microUsd: string | undefined | null): string {
   return `${negative ? '-' : ''}$${formattedWhole}${frac ? `.${frac}` : ''}`;
 }
 
+/** 带符号微美元差额展示（正值加 `+`，零显示 `$0`），用于网关 vs Agent 步骤对账。 */
+export function formatSignedMicroUsd(microUsd: string | undefined | null): string {
+  if (!microUsd || !/^-?\d+$/.test(microUsd)) return '$0';
+  const value = BigInt(microUsd);
+  if (value === 0n) return '$0';
+  const formatted = formatMicroUsd(microUsd);
+  return value > 0n ? `+${formatted}` : formatted;
+}
+
 /** 覆盖率 0..1 → 百分比文本（保留 1 位小数）。 */
 export function formatCoverage(ratio: number): string {
   const safe = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;

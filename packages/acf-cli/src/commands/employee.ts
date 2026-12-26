@@ -1,9 +1,22 @@
+/* ALLOW: Wave 42 CLI-2 acf employee 子命令：列表/详情/派活/审批集中 employeeCommand，函数 480 行；拆分属独立重构任务。 */
 import { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
 import { intOption, pageOption } from '../args.js';
-import { emitError, emitUsageError, statusColor } from '../ui.js';
+import { emitError, emitUsageError, statusColor, UsageError } from '../ui.js';
+import {
+  streamAgentSession,
+  isTerminalAgentStatus,
+  type AgentStreamJsonFrame,
+} from '../sse.js';
+import { readStdin } from './tasks.js';
+import {
+  composeMessageWithAttachments,
+  MAX_MESSAGE_CHARS,
+  type LoadedAttachment,
+} from './chat.js';
+import { enterPlan, PLAN_GOAL_MAX_LENGTH } from './plan.js';
 import {
   printLines,
   renderApprovalQueue,
@@ -60,6 +73,246 @@ interface ApprovalDecision {
 }
 
 const GRANT_SCOPES = ['once', 'session'] as const;
+
+interface AgentMessageResult {
+  sessionId?: string;
+  status?: string;
+  stepSeq?: number;
+  action?: 'enqueued' | 'steered' | 'rejected_terminal' | string;
+  reason?: string;
+  deduplicated?: boolean;
+}
+
+interface AskTurnController {
+  /** Resolves once the SSE `synced` boundary arrived (or the stream ended). */
+  waitSynced(): Promise<void>;
+  /** Resolves with the terminal status, closing the stream and printing the end line. */
+  waitDone(): Promise<string>;
+}
+
+/**
+ * Open GET /agent/sessions/:id/stream for `acf employee ask --stream` and
+ * render assistant deltas / tool-call status lines (suppressed in --json mode;
+ * there onFrame already emits NDJSON for every normalized frame).
+ *
+ * One-shot semantics: when the session pauses for tool approval, print the
+ * exact `acf employee approve|deny` command and stop waiting (the CLI never
+ * blocks on an interactive prompt here — use `acf chat` for inline approval
+ * negotiation).
+ */
+function startAskStream(sessionId: string, useJson: boolean): AskTurnController {
+  const controller = new AbortController();
+  let synced = false;
+  let syncedSettled = false;
+  let syncResolve: () => void = () => {};
+  const syncedPromise = new Promise<void>((resolve) => {
+    syncResolve = () => {
+      if (syncedSettled) return;
+      syncedSettled = true;
+      resolve();
+    };
+  });
+  let doneResolved = false;
+  let doneResolve: (status: string) => void = () => {};
+  const donePromise = new Promise<string>((resolve) => {
+    doneResolve = resolve;
+  });
+
+  let printedText = false;
+  let assistantOpen = false;
+  let thinkingOpen = false;
+
+  const closeLines = (): void => {
+    if (assistantOpen || thinkingOpen) {
+      process.stdout.write('\n');
+      assistantOpen = false;
+      thinkingOpen = false;
+    }
+  };
+
+  const finish = (status: string): void => {
+    if (doneResolved) return;
+    doneResolved = true;
+    syncResolve();
+    doneResolve(status);
+  };
+
+  const printText = (text: string): void => {
+    if (!text) return;
+    if (thinkingOpen) closeLines();
+    if (!assistantOpen) {
+      process.stdout.write('\n' + chalk.green('assistant › '));
+      assistantOpen = true;
+    }
+    process.stdout.write(text);
+    printedText = true;
+  };
+
+  const streamPromise = streamAgentSession(
+    { post },
+    sessionId,
+    {
+      fromSeq: 0,
+      signal: controller.signal,
+      onFrame: (frame: AgentStreamJsonFrame) => {
+        if (useJson) process.stdout.write(JSON.stringify(frame) + '\n');
+      },
+      onDelta: (delta) => {
+        const type = typeof delta.type === 'string' ? delta.type : '';
+        const text = typeof delta.text === 'string' ? delta.text : '';
+        if (type === 'status_changed') {
+          const status = typeof delta.status === 'string' ? delta.status : undefined;
+          if (isTerminalAgentStatus(status) && status) finish(status);
+        }
+        if (useJson || !synced) return;
+        if (type === 'token_delta') {
+          printText(text);
+        } else if (type === 'reasoning_delta') {
+          if (!text) return;
+          if (assistantOpen) closeLines();
+          if (!thinkingOpen) {
+            process.stdout.write('\n' + chalk.gray('thinking › '));
+            thinkingOpen = true;
+          }
+          process.stdout.write(chalk.gray(text));
+        } else if (type === 'tool_call_delta') {
+          closeLines();
+          const name = typeof delta.name === 'string' ? delta.name : 'tool';
+          process.stdout.write(chalk.gray(`  ⚙ ${name} → requested\n`));
+        }
+      },
+      onStep: (ev) => {
+        if (!synced) return;
+        const payload = ev.payload ?? {};
+        if (ev.kind === 'tool_call_recorded') {
+          if (useJson) return;
+          closeLines();
+          const status = typeof payload.status === 'string' ? payload.status : '';
+          process.stdout.write(
+            chalk.gray(
+              `  ⚙ ${typeof payload.toolName === 'string' ? payload.toolName : 'tool'}${status ? ` [${status}]` : ''}\n`,
+            ),
+          );
+        } else if (ev.kind === 'tool_call_status_changed') {
+          if (useJson) return;
+          closeLines();
+          const status = typeof payload.status === 'string' ? payload.status : '';
+          process.stdout.write(
+            chalk.gray(
+              `  ⚙ ${typeof payload.toolName === 'string' ? payload.toolName : 'tool'}${status ? ` → ${status}` : ''}\n`,
+            ),
+          );
+        } else if (ev.kind === 'approval_decided') {
+          if (useJson) return;
+          closeLines();
+          const key = typeof payload.approvalKey === 'string' ? payload.approvalKey : '';
+          const status = typeof payload.status === 'string' ? payload.status : 'decided';
+          process.stdout.write(chalk.cyan(`  ✔ approval ${key} ${status}\n`));
+        } else if (ev.kind === 'session_finished') {
+          const status = typeof payload.status === 'string' ? payload.status : 'finished';
+          finish(status);
+        }
+      },
+      onSynced: (s) => {
+        synced = true;
+        if (!useJson && s.snapshot?.content && !printedText) {
+          printText(s.snapshot.content);
+        }
+        syncResolve();
+        if (isTerminalAgentStatus(s.status) && s.status) {
+          finish(s.status);
+        } else if (s.status === 'waiting_input') {
+          if (!useJson) {
+            closeLines();
+            process.stdout.write(
+              chalk.yellow(
+                '  ⚠ session is waiting_input (approval pending) — inspect: acf employee approvals\n',
+              ),
+            );
+          }
+          finish('waiting_input');
+        }
+      },
+      onApproval: (notice) => {
+        if (!synced) return;
+        if (!useJson) {
+          closeLines();
+          process.stdout.write(
+            chalk.yellow(
+              `\n  ⚠ Tool approval required: ${notice.toolName ?? 'tool'} (${notice.approvalKey})\n`,
+            ),
+          );
+          process.stdout.write(
+            chalk.gray(
+              `    Approve: acf employee approve ${sessionId} ${notice.approvalKey} --scope once|session\n`,
+            ),
+          );
+          process.stdout.write(
+            chalk.gray(
+              `    Deny:    acf employee deny ${sessionId} ${notice.approvalKey}\n`,
+            ),
+          );
+        }
+        finish('waiting_input');
+      },
+      onDone: (res) => {
+        if (res.reason === 'terminal') {
+          finish(res.status ?? 'succeeded');
+        } else if (res.reason === 'ended') {
+          finish(res.status ?? 'disconnected');
+        } else if (res.reason === 'error') {
+          finish('error');
+        } else if (res.reason === 'resync_required') {
+          finish('resync_required');
+        } else {
+          finish(res.status ?? 'aborted');
+        }
+      },
+      onError: (err) => {
+        if (!useJson) {
+          closeLines();
+          process.stdout.write(chalk.red(`  ✗ stream: ${err.message}\n`));
+        }
+      },
+    },
+  );
+
+  return {
+    waitSynced: async () => {
+      await syncedPromise;
+    },
+    waitDone: async () => {
+      const status = await donePromise;
+      controller.abort();
+      try {
+        await streamPromise;
+      } catch {
+        // streamAgentSession resolves via onDone; keep best-effort
+      }
+      closeLines();
+      if (!useJson) {
+        if (status === 'succeeded') {
+          process.stdout.write(chalk.gray('  — succeeded —\n'));
+        } else if (status === 'waiting_input') {
+          process.stdout.write(chalk.yellow('  — waiting_input —\n'));
+        } else if (
+          status === 'disconnected' ||
+          status === 'error' ||
+          status === 'resync_required'
+        ) {
+          process.stdout.write(
+            chalk.yellow(
+              `  — stream ${status} before the session finished —\n`,
+            ),
+          );
+        } else {
+          process.stdout.write(chalk.yellow(`  — session ${status} —\n`));
+        }
+      }
+      return status;
+    },
+  };
+}
 
 export function employeeCommand(): Command {
   const cmd = new Command('employee').description(
@@ -163,6 +416,223 @@ export function employeeCommand(): Command {
         } catch (e: unknown) {
           emitError('Failed to start employee session', e, { spinner });
         }
+      },
+    );
+
+  // acf employee ask <employeeId> [message...]
+  cmd.command('ask <employeeId> [message...]')
+    .description(
+      'Ask an employee and optionally stream the reply live over SSE (--stream). Reads piped stdin when no message is given (git diff | acf employee ask <employeeId> --stream), supports repeatable --file <path> (≤32KB each), --session <id> to append to an existing session, --plan to enter plan mode, and --json for NDJSON frames',
+    )
+    .option('--stream', 'Stream the reply live (SSE deltas + tool-call status) until the session finishes')
+    .option('--session <id>', 'Append the message to an existing agent session instead of starting a new one')
+    .option(
+      '--file <path>',
+      'Attach a file to the message (repeatable, ≤32KB each; .env*/private keys/binary rejected)',
+      (value: string, previous: string[]) => [...previous, value],
+      [] as string[],
+    )
+    .option('--plan', 'Enter plan mode on the session before streaming')
+    .option('--json', 'Emit NDJSON stream frames (with --stream) or raw JSON (without --stream)')
+    .action(
+      async (
+        employeeId: string,
+        message: string[],
+        opts: {
+          stream?: boolean;
+          session?: string;
+          file?: string[];
+          plan?: boolean;
+          json?: boolean;
+        },
+      ) => {
+        const useStream = Boolean(opts.stream);
+        const useJson = Boolean(opts.json);
+        const positional = Array.isArray(message) ? message.join(' ').trim() : '';
+
+        // Piped stdin support: `git diff | acf employee ask <employeeId> --stream`.
+        // Only read stdin when no positional message was given (keeps
+        // `acf employee ask <id> "text"` safe in CI where stdin is not a TTY).
+        let prompt = positional;
+        if (!prompt && process.stdin.isTTY !== true) {
+          try {
+            const piped = (await readStdin()).trim();
+            if (piped) prompt = piped;
+          } catch (e: unknown) {
+            if (e instanceof UsageError) emitUsageError(e.message);
+            throw e;
+          }
+        }
+        const files = Array.isArray(opts.file) ? opts.file : [];
+        if (!prompt && files.length === 0) {
+          emitUsageError(
+            'Message is required — pass text, pipe it via stdin (e.g. git diff | acf employee ask <employeeId> --stream), or attach --file <path>',
+          );
+        }
+
+        let content: string;
+        let attachments: LoadedAttachment[];
+        try {
+          const composed = await composeMessageWithAttachments(prompt, {
+            files,
+            cwd: process.cwd(),
+          });
+          content = composed.content;
+          attachments = composed.attachments;
+        } catch (e: unknown) {
+          if (e instanceof UsageError) emitUsageError(e.message);
+          throw e;
+        }
+        if (!content.trim()) {
+          emitUsageError(
+            'Message must not be empty — pass text, pipe stdin, or attach --file <path>',
+          );
+        }
+        if (content.length > MAX_MESSAGE_CHARS) {
+          emitUsageError(
+            `Message is limited to ${MAX_MESSAGE_CHARS} characters (got ${content.length}) — attachments are inlined into the prompt; trim the message or attach a smaller file`,
+          );
+        }
+        const goal = (positional || prompt).slice(0, PLAN_GOAL_MAX_LENGTH);
+        if (attachments.length > 0 && !useJson) {
+          console.log(
+            chalk.gray(
+              `  📎 attached: ${attachments
+                .map((a) => `${a.relPath} (${a.size}B)`)
+                .join(', ')}`,
+            ),
+          );
+        }
+
+        // ── existing session path ─────────────────────────────────────────
+        if (opts.session) {
+          const sid = opts.session.trim();
+          if (opts.plan) {
+            try {
+              await enterPlan(sid, goal);
+              if (!useJson) console.log(chalk.green('✔ Entered plan mode'));
+            } catch (e: unknown) {
+              emitError('Failed to enter plan mode', e, { json: useJson });
+            }
+          }
+          if (useJson) {
+            process.stdout.write(
+              JSON.stringify({ type: 'session', sessionId: sid, mode: 'resume' }) + '\n',
+            );
+          }
+          const turn = useStream ? startAskStream(sid, useJson) : null;
+          if (turn) await turn.waitSynced();
+
+          let res: AgentMessageResult;
+          try {
+            res = await post<AgentMessageResult>(
+              `/agent/sessions/${encodeURIComponent(sid)}/messages`,
+              { content },
+            );
+          } catch (e: unknown) {
+            emitError('Failed to send message', e, { json: useJson });
+          }
+          if (res.action === 'rejected_terminal') {
+            emitError(
+              'Cannot append message to terminal session',
+              new Error(
+                res.reason ?? `Session is ${res.status ?? 'terminal'} and cannot accept messages — start a new session instead`,
+              ),
+              { json: useJson },
+            );
+          }
+          if (useJson && useStream) {
+            process.stdout.write(
+              JSON.stringify({
+                type: 'message',
+                sessionId: sid,
+                action: res.action,
+                status: res.status,
+                stepSeq: res.stepSeq,
+              }) + '\n',
+            );
+          }
+          if (!turn) {
+            if (useJson) {
+              console.log(JSON.stringify(res));
+              return;
+            }
+            console.log(
+              chalk.green(
+                `✔ Message sent to session ${sid} (${res.action ?? 'ok'}${res.status ? `, status: ${res.status}` : ''})`,
+              ),
+            );
+            console.log(
+              chalk.gray(
+                `  Next: acf employee ask ${employeeId} --session ${sid} --stream`,
+              ),
+            );
+            return;
+          }
+          const status = await turn.waitDone();
+          if (status === 'failed' || status === 'error') process.exitCode = 1;
+          return;
+        }
+
+        // ── new session path ─────────────────────────────────────────────
+        let started: SessionStarted;
+        try {
+          started = await post<SessionStarted>(
+            `/employee-desk/${encodeURIComponent(employeeId)}/sessions`,
+            { prompt: content },
+          );
+        } catch (e: unknown) {
+          emitError('Failed to start employee session', e, { json: useJson });
+        }
+        if (opts.plan) {
+          try {
+            await enterPlan(started.sessionId, goal);
+            if (!useJson) console.log(chalk.green('✔ Entered plan mode'));
+          } catch (e: unknown) {
+            emitError('Failed to enter plan mode', e, { json: useJson });
+          }
+        }
+        if (!useStream) {
+          if (useJson) {
+            console.log(JSON.stringify(started));
+            return;
+          }
+          const who = started.employee?.name ?? employeeId;
+          console.log(chalk.green(`✔ Session started with ${who}`));
+          console.log(chalk.gray(`  sessionId: ${started.sessionId}`));
+          if (started.status) {
+            console.log(
+              chalk.gray('  status:    ') +
+                statusColor('agent_session', started.status)(started.status),
+            );
+          }
+          console.log(
+            chalk.gray(
+              `  Next: acf employee ask ${employeeId} --session ${started.sessionId} --stream   # follow the reply live`,
+            ),
+          );
+          return;
+        }
+        if (useJson) {
+          process.stdout.write(
+            JSON.stringify({
+              type: 'session',
+              sessionId: started.sessionId,
+              status: started.status,
+              employeeId,
+            }) + '\n',
+          );
+        } else {
+          const who = started.employee?.name ?? employeeId;
+          console.log(
+            chalk.green(`✔ Session started with ${who}`) +
+              chalk.gray(`  ·  session ${started.sessionId}`),
+          );
+        }
+        const turn = startAskStream(started.sessionId, useJson);
+        await turn.waitSynced();
+        const status = await turn.waitDone();
+        if (status === 'failed' || status === 'error') process.exitCode = 1;
       },
     );
 

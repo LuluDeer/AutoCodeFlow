@@ -159,6 +159,8 @@ export interface AgentBudget {
   unique: true,
   where: '"reviewKey" IS NOT NULL',
 })
+// Wave 41（r77 B-1）：按交接接收人反查可见会话（与迁移 1790000000376 逐字一致）。
+@Index("IDX_agent_sessions_assigned_to_user_id", ["assignedToUserId"])
 export class AgentSession {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -169,6 +171,14 @@ export class AgentSession {
    */
   @Column({ type: "varchar", length: 64, nullable: true })
   createdBy: string | null;
+
+  /**
+   * Wave 41（r77 B-1）：会话交接接收人用户编号（`users.id`，只读可见）。
+   * NULL = 未交接；非 NULL = 接收人可只读访问该会话的详情、历史与产出物，
+   * 但写/steer/审批/再交接仍仅限原发起人与 ADMIN。
+   */
+  @Column({ type: "int", nullable: true })
+  assignedToUserId: number | null;
 
   @Column({ type: "varchar", length: 32 })
   kind: AgentSessionKind;

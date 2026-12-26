@@ -35,6 +35,8 @@ import {
   AppDeploymentEventType,
 } from "./entities/app-deployment-event.entity";
 import { Application } from "./entities/application.entity";
+import { DeploymentRollout } from "./entities/deployment-rollout.entity";
+import { DeploymentRolloutPersist } from "./deployment-rollout-persist";
 import { ApplicationService } from "./application.service";
 // P0-1（2026-10-25 审计）：版本恢复链写 applications 表经 ApplicationService.update，
 // 其属主守卫需要 actor（id+role）——controller 从 @CurrentUser 取（AuthUser 含 role）。
@@ -281,6 +283,12 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     private readonly deploymentEventRepo: Repository<AppDeploymentEvent> | null = null,
   ) {}
 
+  // X-10：批次台账仓储（属性注入，不占构造器位置参数；@Optional 同 leaderGate 先例——
+  // 既有单测直接 new 装配缺席 → null → 持久化 fail-open，纯内存批次路径不变）。
+  @Optional()
+  @InjectRepository(DeploymentRollout)
+  private readonly rolloutRepo: Repository<DeploymentRollout> | null = null;
+
   /**
    * B1a 拆分：审批决策协作者（懒构造）。
    *
@@ -403,6 +411,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
         rolloutTickInner: (appId, batch) => this.rolloutTickInner(appId, batch),
         isRolloutClaimUniqueViolation: (err) =>
           this.isRolloutClaimUniqueViolation(err),
+        persist: new DeploymentRolloutPersist(this.rolloutRepo, this.logger),
       });
     }
     return this.rolloutCollaborator;
@@ -3818,6 +3827,25 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
   /** `reapStaleRolloutBatches` 的扫描体（异常由 guardedCron 统一兜住）。 */
   private async reapStaleRolloutBatchesBody(): Promise<void> {
     return this.rollout.reapStaleRolloutBatchesBody();
+  }
+
+  /**
+   * X-10：10s 批次推进器——重启后从 `deployment_rollouts` 在途行续推。
+   * 门禁 / 异常闸同 `reapStaleRolloutBatches` 既有形态：LeaderGate 在方法体内
+   * （check-cron-leader-gate 判据）+ `guardedCron` 包裹扫描体（warn + 下一拍重试）。
+   */
+  @Cron("*/10 * * * * *")
+  async resumePersistedRollouts(): Promise<void> {
+    // ARCH-31 §5: 多实例下仅 cron Leader 执行（门禁必须在方法体内）。
+    if (this.leaderGate && !this.leaderGate.isLeader) return;
+    await guardedCron("application.resumePersistedRollouts", this.logger, () =>
+      this.resumePersistedRolloutsBody(),
+    );
+  }
+
+  /** X-10：推进器扫描体（转发到协作者；异常由 guardedCron 统一兜住）。 */
+  private async resumePersistedRolloutsBody(): Promise<void> {
+    return this.rollout.resumePersistedBatchesBody();
   }
 
   /** T1-B5b：**转发层**（实现已迁至 `AppDeploymentRollout`）。 */

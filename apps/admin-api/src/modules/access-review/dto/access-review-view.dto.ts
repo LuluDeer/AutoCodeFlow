@@ -43,6 +43,11 @@ export class AccessReviewCampaignViewDto {
   @ApiPropertyOptional({ nullable: true })
   dueAt: Date | null;
 
+  @ApiProperty({
+    description: "活动是否已逾期（仅 active 且 dueAt < now 时为 true）",
+  })
+  overdue: boolean;
+
   @ApiProperty()
   createdByUserId: number;
 

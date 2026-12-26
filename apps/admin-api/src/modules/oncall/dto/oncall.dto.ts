@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
 import {
   IsArray,
   IsBoolean,
@@ -7,15 +8,18 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   MinLength,
 } from "class-validator";
 
 import {
+  ALERT_LOG_STATUSES,
   ALERT_ROUTE_CHANNELS,
   ALERT_SEVERITIES,
   ROTATION_PERIODS,
+  type AlertLogStatus,
   type AlertRouteChannel,
   type AlertSeverity,
   type RotationPeriod,
@@ -273,4 +277,64 @@ export class RouteAlertDto {
   @MinLength(1)
   @MaxLength(255)
   title: string;
+}
+
+/** GET /api/oncall/alerts 查询参数：支持按路由状态过滤与条数上限。 */
+export class ListAlertLogsQueryDto {
+  @ApiPropertyOptional({
+    enum: ALERT_LOG_STATUSES,
+    description:
+      "按路由状态过滤（routed / acknowledged / escalated / deduped / unmatched）",
+  })
+  @IsOptional()
+  @IsIn([...ALERT_LOG_STATUSES])
+  status?: AlertLogStatus;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "返回条数上限（默认 50，最大 200）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+/** GET /oncall/alerts 响应行（alert_route_logs 实体投影，避免 @ApiResponse 空壳）。 */
+export class AlertRouteLogDto {
+  @ApiProperty() id: string;
+
+  @ApiProperty() fingerprint: string;
+
+  @ApiPropertyOptional({ nullable: true }) ruleId: string | null;
+
+  @ApiPropertyOptional({ nullable: true }) ruleName: string | null;
+
+  @ApiProperty() severity: string;
+
+  @ApiPropertyOptional({ nullable: true }) source: string | null;
+
+  @ApiProperty() title: string;
+
+  @ApiPropertyOptional({ nullable: true }) oncallUserId: number | null;
+
+  @ApiProperty({
+    type: Object,
+    description: "各渠道投递结果快照 { channel: sent|failed|skipped|blocked }",
+  })
+  delivery: Record<string, string>;
+
+  @ApiProperty() status: string;
+
+  @ApiProperty() dedupCount: number;
+
+  @ApiPropertyOptional({ nullable: true }) ackedAt: Date | null;
+
+  @ApiPropertyOptional({ nullable: true }) escalatedAt: Date | null;
+
+  @ApiProperty() createdAt: Date;
+
+  @ApiProperty() updatedAt: Date;
 }

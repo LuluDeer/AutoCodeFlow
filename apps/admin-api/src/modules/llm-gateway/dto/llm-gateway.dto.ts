@@ -6,6 +6,7 @@ import {
 } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
+  Allow,
   IsArray,
   IsBoolean,
   IsInt,
@@ -237,10 +238,54 @@ export class ChatCompletionRequestDto {
   @IsBoolean()
   stream?: boolean;
 
-  @ApiPropertyOptional({ type: Number, description: "采样温度", minimum: 0 })
+  @ApiPropertyOptional({
+    type: Number,
+    description: "采样温度",
+    minimum: 0,
+    maximum: 2,
+  })
   @IsOptional()
   @IsNumber()
+  @Min(0)
+  @Max(2)
   temperature?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "核采样 top_p",
+    minimum: 0,
+    maximum: 1,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  top_p?: number;
+
+  @ApiPropertyOptional({
+    type: [Object],
+    description:
+      "OpenAI tools（function calling）定义数组；逐条形态在 mapOpenAiMessages 侧校验",
+  })
+  @IsOptional()
+  @IsArray()
+  tools?: unknown[];
+
+  @ApiPropertyOptional({
+    description:
+      "工具选择策略：auto / none / required / {type:'function',function:{name}}",
+  })
+  @IsOptional()
+  @Allow()
+  tool_choice?: unknown;
+
+  @ApiPropertyOptional({
+    description:
+      "结构化输出约束：{type:'json_object'|'text'}（json_schema 暂不支持）",
+  })
+  @IsOptional()
+  @Allow()
+  response_format?: unknown;
 
   @ApiPropertyOptional({
     type: Number,
@@ -251,6 +296,47 @@ export class ChatCompletionRequestDto {
   @IsInt()
   @Min(1)
   max_tokens?: number;
+
+  @ApiPropertyOptional({
+    description: "终端用户标识（用作会话粘性键之一）",
+    maxLength: 128,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  user?: string;
+}
+
+/** OpenAI 兼容向量请求体（字段对齐 OpenAI `/v1/embeddings`）。 */
+export class EmbeddingRequestDto {
+  @ApiProperty({ description: "模型名或稳定别名", maxLength: 128 })
+  @IsString()
+  @MaxLength(128)
+  model: string;
+
+  @ApiProperty({
+    description: "输入：字符串 / 字符串数组 / token 数组 / token 数组的数组",
+  })
+  @Allow()
+  input: unknown;
+
+  @ApiPropertyOptional({
+    enum: ["float", "base64"],
+    description: "向量编码格式（上游支持时透传）",
+  })
+  @IsOptional()
+  @IsIn(["float", "base64"])
+  encoding_format?: "float" | "base64";
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "输出向量维度（上游支持时透传）",
+    minimum: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  dimensions?: number;
 
   @ApiPropertyOptional({
     description: "终端用户标识（用作会话粘性键之一）",
@@ -358,13 +444,19 @@ export class LogPageDto {
 
 // ── OpenAI 兼容面响应 DTO ────────────────────────────────────────────────
 
-/** 补全消息（assistant 侧）。 */
+/** 补全消息（assistant 侧；工具调用轮带 `tool_calls`）。 */
 export class ChatCompletionMessageDto {
   @ApiProperty({ enum: ["system", "user", "assistant", "tool"] })
   role: string;
 
   @ApiProperty({})
   content: string;
+
+  @ApiPropertyOptional({
+    type: [Object],
+    description: "assistant 发起的工具调用（OpenAI tool_calls 形态）",
+  })
+  tool_calls?: unknown[];
 }
 
 /** 单条补全候选。 */
@@ -434,6 +526,44 @@ export class ModelsListResponseDto {
 
   @ApiProperty({ type: [ModelEntryDto] })
   data: ModelEntryDto[];
+}
+
+/** 单条向量结果。 */
+export class EmbeddingDataDto {
+  @ApiProperty({ enum: ["embedding"] })
+  object: string;
+
+  @ApiProperty({ type: Number })
+  index: number;
+
+  @ApiProperty({
+    description: "向量（float 数组或 base64 字符串，取决于 encoding_format）",
+  })
+  embedding: unknown;
+}
+
+/** 向量用量归因。 */
+export class EmbeddingUsageDto {
+  @ApiProperty({ type: Number })
+  prompt_tokens: number;
+
+  @ApiProperty({ type: Number })
+  total_tokens: number;
+}
+
+/** 非流式 OpenAI 兼容向量响应。 */
+export class EmbeddingResponseDto {
+  @ApiProperty({})
+  object: string;
+
+  @ApiProperty({ type: [EmbeddingDataDto] })
+  data: EmbeddingDataDto[];
+
+  @ApiProperty({})
+  model: string;
+
+  @ApiProperty({ type: EmbeddingUsageDto })
+  usage: EmbeddingUsageDto;
 }
 
 /** 别名映射响应 schema（bare `Record<string, AliasTargetDto>`）。 */

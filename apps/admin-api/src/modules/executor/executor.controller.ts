@@ -118,6 +118,10 @@ import {
 } from "./protocol-compat.util";
 // ARCH-32: pull 派发长轮询端点（ADR-015）
 import { ExecutorPullService } from "./executor-pull.service";
+import {
+  ExecutorOplogCollaborator,
+  ExecutorOplogResponseDto,
+} from "./executor-oplog.collaborator";
 
 /**
  * P2-4：命令元数据形态（acf:cmdmeta 读面）——直接复用 ExecutorPullService
@@ -278,6 +282,8 @@ export class ExecutorController extends ExecutorPullAckApiBase {
     @Optional()
     @InjectRepository(AgentApproval)
     private readonly approvalReasonRepo: Repository<AgentApproval> | null = null,
+    @Optional()
+    private readonly oplogCollaborator: ExecutorOplogCollaborator | null = null,
   ) {
     super(svc, bindingApiService, approvalApiService, approvalReasonRepo);
   }
@@ -548,6 +554,8 @@ export class ExecutorController extends ExecutorPullAckApiBase {
       // '' 与 'bwrap'；非法值在 service 侧 warn + 按未上报处理（fail-safe）。
       // 三态：缺席 = 未上报 ≠ '' = 已上报且直跑 ≠ 'bwrap' = 已上报且沙箱。
       taskSandbox?: string;
+      logRetentionDays?: number | null;
+      oldestLogAt?: string | null;
     },
     @Headers("authorization") auth: string,
   ) {
@@ -605,6 +613,8 @@ export class ExecutorController extends ExecutorPullAckApiBase {
       // 整个落空）。三态与非法值判决在 service 侧：合法（含 ''）→ 覆盖，
       // 非法 → warn + 按未上报处理（DB 旧值不动）。
       taskSandbox: body.taskSandbox,
+      logRetentionDays: body.logRetentionDays,
+      oldestLogAt: body.oldestLogAt,
     };
     const saved = await this.svc.heartbeat(body.address, metrics);
     // R9 (round-8 P1 closure, W3): echo the CURRENT stored tokenHash with
@@ -1107,8 +1117,31 @@ export class ExecutorController extends ExecutorPullAckApiBase {
       "不得把截断结果当作全量。",
     summary: "列出执行器（截断上限见描述；不支持分页）",
   })
+  @ApiQuery({
+    name: "mine",
+    required: false,
+    type: String,
+    description:
+      "仅返回当前用户绑定/关联的执行器（1/true 开启；ApiKey 机器凭据返回空列表）",
+  })
   @ApiOkResponse({ type: [ExecutorResponseDto] })
-  async findAll(@CurrentUser() user?: AuthUser | ApiKeyUser) {
+  async findAll(
+    @CurrentUser() user?: AuthUser | ApiKeyUser,
+    @Query("mine") mine?: string,
+  ) {
+    // W43-F：?mine=1 只返回当前用户绑定/关联的执行器（按 lastHeartbeat DESC，
+    // id DESC 稳定二级排序）。非管理员本就按绑定过滤；管理员视图下该开关把范围
+    // 收窄到本人绑定；机器凭据（ApiKey）fail-closed → []。
+    const mineOnly = mine === "1" || mine === "true";
+    if (mineOnly) {
+      // W43-F：mine 视图归属收口（管理员也收窄到本人绑定）；ApiKey 机器凭据 /
+      // 绑定服务缺席 → []（fail-closed），不查绑定表。
+      const ids =
+        !user || isApiKeyUser(user) || !user.id || !this.bindingApiService
+          ? []
+          : await this.bindingApiService.listBoundExecutorIds(user.id);
+      return this.svc.findAll(ids, { orderBy: "lastHeartbeat" });
+    }
     return this.svc.findAll(await this.visibleExecutorIds(user));
   }
 
@@ -1394,6 +1427,7 @@ export class ExecutorController extends ExecutorPullAckApiBase {
       tags: body.tags,
       description: body.description,
       maxConcurrentTasks: body.maxConcurrentTasks,
+      ownerNote: body.ownerNote,
     });
   }
 
@@ -1903,5 +1937,38 @@ export class ExecutorController extends ExecutorPullAckApiBase {
   @ApiOkResponse({ type: ExecutorMetricsDto })
   getExecutorMetrics(@Param("id") id: string) {
     return this.svc.getExecutorMetrics(id);
+  }
+
+  // Wave 41 Slice F (F-1): ADMIN-only live executor ops log proxy (30s cache, refresh=1 bypass).
+  @ApiBearerAuth("JWT")
+  @UseGuards(JwtAuthGuard)
+  @Get(":id/oplog")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "获取执行器实时运维日志",
+    description:
+      "仅 ADMIN：代理读取在线 push 执行器 /api/oplog（30s 缓存，refresh=1 强制刷新）。",
+  })
+  @ApiQuery({
+    name: "tail",
+    required: false,
+    type: String,
+    description: "返回日志末尾行数",
+  })
+  @ApiQuery({
+    name: "refresh",
+    required: false,
+    type: String,
+    description: "1 = 跳过 30s 缓存强制刷新",
+  })
+  @ApiOkResponse({ type: ExecutorOplogResponseDto })
+  getExecutorOplog(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query("tail") tail?: string,
+    @Query("refresh") refresh?: string,
+  ) {
+    return (
+      this.oplogCollaborator ?? new ExecutorOplogCollaborator(this.svc)
+    ).fetchOplog(id, { tail, refresh });
   }
 }

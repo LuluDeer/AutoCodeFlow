@@ -39,6 +39,34 @@
     "GET /memory/experiences :: employeeId": {
       "class": "semantic-required",
       "reason": "ListExperiencesQueryDto.employeeId 声明为非可选 string 且 @ApiProperty 必填 + @IsUuidShape 校验；handler 用 @Query() query: ListExperiencesQueryDto 整体绑定 DTO，静态守卫只扫 @Query(\"param\") 形参故无法映射该属性名。契约与运行期均真必填，登记豁免。"
+    },
+    "GET /agent/session-references :: toSessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListSessionReferencesQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /agent/session-shares :: sessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListLiveSharesQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /agent/session-worktrees :: sessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListSessionWorktreesQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /agent/team-tasks :: rootSessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListTeamTasksQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /approval-policy-snapshots/verify :: approvalKey": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（VerifyApprovalPolicySnapshotQueryDto），@IsString 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /approval-policy-snapshots/verify :: expectedFingerprint": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（VerifyApprovalPolicySnapshotQueryDto），@IsString+@Matches(64 hex) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /kb-docs/export :: format": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ExportKbDocsQueryDto），@IsIn(KB_DOC_EXPORT_FORMATS) 必填，缺参 400；契约 required 与运行期一致"
     }
   }
 }

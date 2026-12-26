@@ -1,10 +1,15 @@
-import { UserRole } from "../../users/entities/user.entity";
+/* ALLOW: Wave 42 AUTO-1 个人自动化服务回归用例集中在同一 spec，共享假仓库/假时钟夹具；拆分需先抽共享夹具，属独立测试重构任务。 */
+import { createHash } from "node:crypto";
+
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { UserRole } from "../../users/entities/user.entity";
 import { PersonalAutomationsService } from "../personal-automations.service";
 import { PersonalAutomationCooldownStore } from "../personal-automation-cooldown.store";
 import { PersonalAutomationsError } from "../personal-automations.errors";
 import { PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX } from "../personal-automations.constants";
 import { ListPersonalAutomationRunsQueryDto } from "../dto/list-personal-automation-runs-query.dto";
+import type { PersonalAutomationActionRunnerService } from "../personal-automation-action-runner.service";
+import type { LoopGuardService } from "../../loop-guard/loop-guard.service";
 import {
   PersonalAutomation,
   type PersonalAutomationActionConfig,
@@ -63,6 +68,8 @@ function seedAutomation(
     triggerConfig: {} as PersonalAutomationTriggerConfig,
     actionType: "record" as PersonalAutomationActionType,
     actionConfig: {} as PersonalAutomationActionConfig,
+    webhookTokenHash: null,
+    webhookTokenPrefix: null,
     enabled: true,
     lastRunAt: null,
     runCount: 0,
@@ -84,6 +91,7 @@ function seedRun(
     status: "ok" as PersonalAutomationRunStatus,
     detail: "recorded",
     payload: {},
+    sessionId: null,
     startedAt: baseDate,
     finishedAt: baseDate,
     createdAt: baseDate,
@@ -219,6 +227,8 @@ function makeService(
     notifications?: { create: jest.Mock } | null;
     audit?: { log: jest.Mock } | null;
     cooldownStore?: PersonalAutomationCooldownStore | null;
+    loopGuard?: LoopGuardService | null;
+    actionRunner?: PersonalAutomationActionRunnerService | null;
   } = {},
 ) {
   const automationsRepo = makeAutomationsRepo(opts.automations ?? []);
@@ -256,6 +266,8 @@ function makeService(
     notifications as never,
     audit as never,
     opts.cooldownStore === undefined ? null : opts.cooldownStore,
+    opts.loopGuard === undefined ? null : opts.loopGuard,
+    opts.actionRunner === undefined ? null : opts.actionRunner,
   );
   return { service, automationsRepo, runsRepo, notifications, audit, manager };
 }
@@ -1681,5 +1693,384 @@ describe("PersonalAutomationsService", () => {
         }),
       );
     });
+  });
+});
+
+/**
+ * Wave 42 Slice AUTO-1：run_employee / run_task 动作、入站 Webhook 触发与令牌轮换。
+ */
+describe("PersonalAutomationsService Wave 42 AUTO-1", () => {
+  const WEBHOOK_HASH = createHash("sha256")
+    .update("paw_test_token")
+    .digest("hex");
+
+  it("创建 run_employee 规则：缺 employeeId / promptTemplate 400，齐全通过", async () => {
+    const { service } = makeService();
+    await expectAppError(
+      service.create(ALICE, {
+        name: "员工规则",
+        triggerType: "schedule",
+        triggerConfig: { cron: "0 9 * * 1-5" },
+        actionType: "run_employee",
+        actionConfig: { promptTemplate: "汇总失败任务" },
+      } as never),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+    await expectAppError(
+      service.create(ALICE, {
+        name: "员工规则",
+        triggerType: "schedule",
+        triggerConfig: { cron: "0 9 * * 1-5" },
+        actionType: "run_employee",
+        actionConfig: { employeeId: "emp-1" },
+      } as never),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+    await expectAppError(
+      service.create(ALICE, {
+        name: "员工规则",
+        triggerType: "schedule",
+        triggerConfig: { cron: "0 9 * * 1-5" },
+        actionType: "run_employee",
+        actionConfig: {
+          employeeId: "emp-1",
+          promptTemplate: "汇总失败任务",
+          notifySummary: "yes",
+        },
+      } as never),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+
+    const view = await service.create(ALICE, {
+      name: "员工规则",
+      triggerType: "schedule",
+      triggerConfig: { cron: "0 9 * * 1-5" },
+      actionType: "run_employee",
+      actionConfig: {
+        employeeId: "emp-1",
+        promptTemplate: "请汇总 {{event.title}}",
+        notifySummary: true,
+      },
+    } as never);
+    expect(view.actionType).toBe("run_employee");
+    expect(view.actionConfig).toMatchObject({
+      employeeId: "emp-1",
+      promptTemplate: "请汇总 {{event.title}}",
+      notifySummary: true,
+    });
+  });
+
+  it("创建 run_task 规则：缺 taskId 400，带 taskId 通过；webhook 触发类型允许创建", async () => {
+    const { service } = makeService();
+    await expectAppError(
+      service.create(ALICE, {
+        name: "任务规则",
+        triggerType: "schedule",
+        triggerConfig: { cron: "0 3 * * *" },
+        actionType: "run_task",
+        actionConfig: {},
+      } as never),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+
+    const taskRule = await service.create(ALICE, {
+      name: "任务规则",
+      triggerType: "schedule",
+      triggerConfig: { cron: "0 3 * * *" },
+      actionType: "run_task",
+      actionConfig: { taskId: "task-1" },
+    } as never);
+    expect(taskRule.actionConfig).toEqual({ taskId: "task-1" });
+
+    const webhookRule = await service.create(ALICE, {
+      name: "入站告警",
+      triggerType: "webhook",
+      triggerConfig: { cooldownMs: 5000 },
+      actionType: "record",
+    } as never);
+    expect(webhookRule.triggerType).toBe("webhook");
+    expect(webhookRule.hasWebhookToken).toBe(false);
+    expect(webhookRule.webhookTokenPrefix).toBeNull();
+  });
+
+  it("rotateWebhookToken：明文只返回一次，库内只存 sha256 哈希与前缀，旧令牌随即失效", async () => {
+    const { service, automationsRepo } = makeService({
+      automations: [
+        seedAutomation({
+          triggerType: "webhook",
+          triggerConfig: {},
+          actionType: "record",
+        }),
+      ],
+    });
+    const first = await service.rotateWebhookToken(ALICE, AUTO_ID);
+    expect(first.webhookToken).toMatch(/^paw_[A-Za-z0-9_-]{40,}$/);
+    expect(first.webhookTokenPrefix).toBe(first.webhookToken.slice(0, 12));
+    expect(first.automation.hasWebhookToken).toBe(true);
+    expect(first.automation.webhookTokenPrefix).toBe(first.webhookTokenPrefix);
+    expect(first.webhookPath).toBe(
+      `/api/personal-automations/webhooks/${AUTO_ID}`,
+    );
+    const stored = automationsRepo.rows[0];
+    expect(stored.webhookTokenHash).toBe(
+      createHash("sha256").update(first.webhookToken).digest("hex"),
+    );
+    expect(stored.webhookTokenHash).not.toBe(first.webhookToken);
+    expect(JSON.stringify(first.automation)).not.toContain(first.webhookToken);
+
+    const second = await service.rotateWebhookToken(ALICE, AUTO_ID);
+    expect(second.webhookToken).not.toBe(first.webhookToken);
+    expect(automationsRepo.rows[0].webhookTokenHash).toBe(
+      createHash("sha256").update(second.webhookToken).digest("hex"),
+    );
+    // 旧令牌立即失效
+    await expect(
+      service.triggerWebhook(AUTO_ID, first.webhookToken, { title: "x" }),
+    ).rejects.toMatchObject({
+      errorCode: "PERSONAL_AUTOMATION_WEBHOOK_UNAUTHORIZED",
+    });
+  });
+
+  it("run_employee 手动执行：调 actionRunner 并把 sessionId 落到 run 记录，列表可见", async () => {
+    const actionRunner = {
+      execute: jest.fn(async () => ({
+        status: "ok",
+        detail: "employee session started: sess-1",
+        sessionId: "sess-1",
+      })),
+    } as unknown as PersonalAutomationActionRunnerService;
+    const { service } = makeService({
+      automations: [
+        seedAutomation({
+          actionType: "run_employee",
+          actionConfig: {
+            employeeId: "emp-1",
+            promptTemplate: "汇总 {{event.title}}",
+          },
+        }),
+        seedAutomation({
+          id: OTHER_ID,
+          actionType: "run_task",
+          actionConfig: { taskId: "task-1" },
+        }),
+      ],
+      actionRunner,
+    });
+
+    const run = await service.run(ALICE, AUTO_ID);
+    expect(run.status).toBe("ok");
+    expect(run.detail).toBe("employee session started: sess-1");
+    expect(run.sessionId).toBe("sess-1");
+    expect(actionRunner.execute).toHaveBeenCalledTimes(1);
+    const [calledRule, calledPayload] = (actionRunner.execute as jest.Mock).mock
+      .calls[0] as [PersonalAutomation, Record<string, unknown>];
+    expect(calledRule.id).toBe(AUTO_ID);
+    expect(calledPayload).toMatchObject({ source: "manual" });
+
+    const runs = await service.listRuns(ALICE, {
+      page: 1,
+      pageSize: 10,
+    } as never);
+    expect(runs.items[0].sessionId).toBe("sess-1");
+  });
+
+  it("run_employee 执行器缺席或返回失败：落 failed run 且 sessionId 为空", async () => {
+    const noRunner = makeService({
+      automations: [
+        seedAutomation({
+          actionType: "run_employee",
+          actionConfig: { employeeId: "emp-1", promptTemplate: "x" },
+        }),
+      ],
+      actionRunner: null,
+    });
+    const runA = await noRunner.service.run(ALICE, AUTO_ID);
+    expect(runA.status).toBe("failed");
+    expect(runA.detail).toBe("action runner unavailable");
+    expect(runA.sessionId).toBeNull();
+
+    const failingRunner = {
+      execute: jest.fn(async () => ({
+        status: "failed",
+        detail: "employee grant missing or expired",
+        sessionId: null,
+      })),
+    } as unknown as PersonalAutomationActionRunnerService;
+    const withRunner = makeService({
+      automations: [
+        seedAutomation({
+          actionType: "run_employee",
+          actionConfig: { employeeId: "emp-1", promptTemplate: "x" },
+        }),
+      ],
+      actionRunner: failingRunner,
+    });
+    const runB = await withRunner.service.run(ALICE, AUTO_ID);
+    expect(runB.status).toBe("failed");
+    expect(runB.detail).toBe("employee grant missing or expired");
+    expect(runB.sessionId).toBeNull();
+  });
+
+  it("dispatchEvent 不吃 webhook 触发，避免绕过规则级令牌鉴权", async () => {
+    const { service } = makeService({
+      automations: [
+        seedAutomation({
+          triggerType: "webhook",
+          triggerConfig: {},
+          actionType: "record",
+          webhookTokenHash: WEBHOOK_HASH,
+          webhookTokenPrefix: "paw_test_tok",
+        }),
+      ],
+    });
+    const result = await service.dispatchEvent(String(ALICE.id), "webhook", {
+      title: "bypass",
+    });
+    expect(result).toEqual({ matched: 0, runs: [] });
+  });
+
+  it("triggerWebhook：错误令牌 / 非 webhook / 停用 / 未生成令牌 一律 401 不泄露存在性", async () => {
+    const active = seedAutomation({
+      triggerType: "webhook",
+      triggerConfig: {},
+      actionType: "record",
+      webhookTokenHash: WEBHOOK_HASH,
+      webhookTokenPrefix: "paw_test_tok",
+    });
+    const { service } = makeService({
+      automations: [
+        active,
+        seedAutomation({
+          id: OTHER_ID,
+          triggerType: "manual",
+          webhookTokenHash: WEBHOOK_HASH,
+        }),
+        seedAutomation({
+          id: "44444444-4444-4444-8444-444444444444",
+          triggerType: "webhook",
+          enabled: false,
+          webhookTokenHash: WEBHOOK_HASH,
+        }),
+        seedAutomation({
+          id: "55555555-5555-4555-8555-555555555555",
+          triggerType: "webhook",
+          webhookTokenHash: null,
+        }),
+        seedAutomation({
+          id: "66666666-6666-4666-8666-666666666666",
+          triggerType: "manual",
+          webhookTokenHash: WEBHOOK_HASH,
+        }),
+      ],
+    });
+
+    const cases: Array<[string, string]> = [
+      [AUTO_ID, "wrong-token"],
+      [AUTO_ID, ""],
+      [OTHER_ID, "paw_test_token"], // triggerType 非 webhook
+      ["44444444-4444-4444-8444-444444444444", "paw_test_token"], // 已停用
+      ["55555555-5555-4555-8555-555555555555", "paw_test_token"], // 未生成令牌
+      ["66666666-6666-4666-8666-666666666666", "paw_test_token"], // 非 webhook
+      ["77777777-7777-4777-8777-777777777777", "paw_test_token"], // 不存在
+    ];
+    for (const [id, token] of cases) {
+      await expect(
+        service.triggerWebhook(id, token, { title: "x" }),
+      ).rejects.toMatchObject({
+        errorCode: "PERSONAL_AUTOMATION_WEBHOOK_UNAUTHORIZED",
+        status: 401,
+      });
+    }
+  });
+
+  it("triggerWebhook：正确令牌触发执行并注入 source/receivedAt；冷却窗内重复请求被合并", async () => {
+    const cooldownStore = {
+      tryAcquire: jest
+        .fn()
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false),
+    };
+    const { service, runsRepo } = makeService({
+      automations: [
+        seedAutomation({
+          triggerType: "webhook",
+          triggerConfig: { cooldownMs: 60000 },
+          actionType: "record",
+          webhookTokenHash: WEBHOOK_HASH,
+          webhookTokenPrefix: "paw_test_tok",
+        }),
+      ],
+      cooldownStore: cooldownStore as never,
+    });
+
+    const first = await service.triggerWebhook(AUTO_ID, "paw_test_token", {
+      title: "Alert",
+      summary: "CPU high",
+    });
+    expect(first.matched).toBe(1);
+    expect(first.runs).toHaveLength(1);
+    expect(first.runs[0].status).toBe("ok");
+    expect(first.runs[0].triggerType).toBe("webhook");
+    expect(first.runs[0].payload).toMatchObject({
+      title: "Alert",
+      summary: "CPU high",
+      source: "webhook",
+    });
+    expect(typeof first.runs[0].payload.receivedAt).toBe("string");
+    expect(cooldownStore.tryAcquire).toHaveBeenCalledWith(
+      String(ALICE.id),
+      AUTO_ID,
+      60000,
+    );
+    expect(runsRepo.rows).toHaveLength(1);
+
+    const second = await service.triggerWebhook(AUTO_ID, "paw_test_token", {
+      title: "Alert 2",
+    });
+    expect(second.matched).toBe(1);
+    expect(second.runs).toEqual([]);
+    expect(second.skippedByCooldown).toBe(1);
+    expect(runsRepo.rows).toHaveLength(1);
+  });
+
+  it("triggerWebhook：同样经过回环防护，被拦截时返回 skippedByLoopGuard", async () => {
+    const loopGuard = {
+      getConfig: jest.fn(async () => ({
+        windowMs: 60000,
+        maxTurns: 2,
+        cooldownMs: 1000,
+      })),
+      checkAndHit: jest.fn(async () => ({ allowed: false })),
+    };
+    const actionRunner = {
+      execute: jest.fn(),
+    } as unknown as PersonalAutomationActionRunnerService;
+    const { service, runsRepo } = makeService({
+      automations: [
+        seedAutomation({
+          triggerType: "webhook",
+          triggerConfig: {},
+          actionType: "record",
+          webhookTokenHash: WEBHOOK_HASH,
+        }),
+      ],
+      loopGuard: loopGuard as unknown as LoopGuardService,
+      actionRunner,
+    });
+
+    const result = await service.triggerWebhook(AUTO_ID, "paw_test_token", {
+      title: "loop",
+    });
+    expect(result.matched).toBe(1);
+    expect(result.runs).toEqual([]);
+    expect(result.skippedByLoopGuard).toBe(1);
+    expect(loopGuard.checkAndHit).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: "automation" }),
+    );
+    expect(runsRepo.rows).toHaveLength(0);
   });
 });

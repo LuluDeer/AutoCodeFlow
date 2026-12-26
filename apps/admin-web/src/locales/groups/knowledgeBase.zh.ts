@@ -71,4 +71,9 @@ export default {
   'knowledgeBase.history.restoreBtn': '恢复到 v{{version}}',
   'knowledgeBase.history.restoreOk': '已恢复到 v{{version}}（生成新快照）',
   'knowledgeBase.history.restoreFailed': '恢复失败',
+
+  'knowledgeBase.export.button': '导出',
+  'knowledgeBase.export.md': 'Markdown',
+  'knowledgeBase.export.json': 'JSON',
+  'knowledgeBase.export.failed': '导出失败',
 };

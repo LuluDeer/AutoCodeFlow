@@ -21,6 +21,10 @@ import {
 // 反过来（id, createdAt）无法用同一个索引序满足 `(createdAt, id) < (…)`。
 // 注意迁移里两列都带 DESC，此处 @Index 只声明列序（TypeORM 的规范不带方向）。
 @Index("idx_audit_logs_created_at_id", ["createdAt", "id"])
+// W41-E（r77 E-1）：审计防篡改哈希链索引（迁移 1790000000379，部分索引仅含非空 rowHash）
+@Index("idx_audit_logs_row_hash", ["rowHash"], {
+  where: '"rowHash" IS NOT NULL',
+})
 @Entity("audit_logs")
 export class AuditLog {
   @PrimaryGeneratedColumn()
@@ -50,6 +54,12 @@ export class AuditLog {
 
   @Column({ default: "success" })
   result: string;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  prevHash: string | null;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  rowHash: string | null;
 
   @CreateDateColumn()
   @Index()

@@ -680,11 +680,17 @@ export class PrivacyService {
    *  1. users：email 改为匿名地址；displayName / phone / avatar 存在则置空；
    *     isActive=false、sessionVersion+1（在途 access token 凭 ver 失效）；
    *  2. refresh_tokens：全部置 revoked=true（refresh 流不可再换票）；
-   *  3. memory：删除该用户 private 域记忆（团队 / 角色域保留，非个人数据）；
+   *  3. memory：private / 该用户线程下的 task 记忆硬删；role / team 共享记忆
+   *     归档（不 purge，保护其它员工的连续性）；按会话清理 origins / exclusions；
    *  4. 反馈文本：comment / content / text 存在则置空字符串；
-   *  5. privacy_requests：本请求置 completed + 删除摘要。
+   *  5. 用户 authored 的 kb_docs：private 文档连同分块硬删；project /
+   *     authenticated 共享文档软归档并清空分块；从 ACL 中摘除主体；
+   *  6. privacy_requests：本请求置 completed + 删除摘要。
    *
    * 审计事实不删、不改写（append-only 触发器），摘要里如实登记保留数量。
+   *
+   * 记忆 / 知识的清理政策与员工归档停机（EmployeeOffboardingService）同一套
+   * 口径：个人可归属内容硬删，共享知识只归档不销毁；不在本服务另造第二套政策。
    */
   private async eraseInTransaction(row: PrivacyRequest): Promise<void> {
     const subjectId = row.subjectUserId;
@@ -724,15 +730,11 @@ export class PrivacyService {
           )
         : 0;
 
-      const memoryColumns = await this.columnsOf("memory", manager);
-      const memoryDeleted = memoryColumns.has("owner_user_id")
-        ? await this.updateCount(
-            manager,
-            `DELETE FROM "memory"
-              WHERE "owner_user_id" = $1 AND "scope" = 'private'`,
-            [subjectInt],
-          )
-        : 0;
+      const memoryCleanup = await this.cleanupSubjectMemories(
+        manager,
+        subjectInt,
+        profile,
+      );
 
       let feedbackCleared = 0;
       for (const table of ["agent_feedback", "feedback"]) {
@@ -754,6 +756,8 @@ export class PrivacyService {
         break;
       }
 
+      const kbCleanup = await this.cleanupSubjectKbDocs(manager, subjectInt);
+
       const auditRetained = await this.scalarCount(
         manager,
         'SELECT COUNT(*)::int AS "count" FROM "audit_logs" WHERE "userId" = $1',
@@ -773,10 +777,17 @@ export class PrivacyService {
           sessionVersionBumped: userColumns.has("sessionVersion"),
         },
         revokedRefreshTokens: revokedCount,
-        deletedPrivateMemories: memoryDeleted,
+        deletedPrivateMemories: memoryCleanup.privateDeleted,
+        deletedTaskMemories: memoryCleanup.taskDeleted,
+        archivedSharedMemories: memoryCleanup.sharedArchived,
+        deletedMemoryOrigins: memoryCleanup.originsDeleted,
+        deletedIngestExclusions: memoryCleanup.exclusionsDeleted,
+        purgedPrivateKbDocs: kbCleanup.privatePurged,
+        archivedSharedKbDocs: kbCleanup.sharedArchived,
+        clearedKbChunks: kbCleanup.chunksCleared,
         clearedFeedbackRows: feedbackCleared,
         auditRowsRetained: auditRetained,
-        note: "审计事实按 append-only 保留，主体显示为 anonymized",
+        note: "审计事实按 append-only 保留，主体显示为 anonymized；role/team 共享记忆与共享文档只归档不销毁",
       };
 
       // 事务内收尾：谓词带上 processing，避免并发重放把已 completed 的行覆盖回
@@ -791,6 +802,222 @@ export class PrivacyService {
         },
       );
     });
+  }
+
+  /**
+   * 清理目标用户名下的记忆与血缘。
+   *
+   * 政策（与员工归档停机同一口径，不另造第二套）：
+   *  - private：归属主体明确，硬删；
+   *  - task：挂在该用户线程下的记忆，硬删（线程经 agent_thread.user_id 归属）；
+   *  - role / team：员工级共享知识，只归档（status=archived）不 purge，避免
+   *    误伤其它员工仍在使用的共享记忆；命中条件为归属主体是本人，或来源会话
+   *    属于本人；
+   *  - origins / exclusions：按主体会话清理，摘除会话级血缘与摄入排除。
+   *
+   * 表 / 列均走 information_schema 探测：缺失即跳过（语义仍是「没有这类数据」），
+   * 与既有 erasure 探测口径一致。
+   */
+  private async cleanupSubjectMemories(
+    manager: EntityManager,
+    subjectInt: number,
+    profile: Row,
+  ): Promise<{
+    privateDeleted: number;
+    taskDeleted: number;
+    sharedArchived: number;
+    originsDeleted: number;
+    exclusionsDeleted: number;
+  }> {
+    const memoryColumns = await this.columnsOf("memory", manager);
+    const originColumns = await this.columnsOf("memory_origins", manager);
+    const exclusionColumns = await this.columnsOf(
+      "memory_ingest_exclusions",
+      manager,
+    );
+    const threadColumns = await this.columnsOf("agent_thread", manager);
+    const sessionColumns = await this.columnsOf("agent_sessions", manager);
+
+    const creators = [`user:${subjectInt}`];
+    if (typeof profile.username === "string" && profile.username) {
+      creators.push(`user:${profile.username}`);
+    }
+    const sessionIds: string[] =
+      sessionColumns.has("createdBy") && sessionColumns.has("id")
+        ? (
+            (await manager.query(
+              `SELECT "id" FROM "agent_sessions" WHERE "createdBy" = ANY($1::text[])`,
+              [creators],
+            )) as Array<{ id: string }>
+          ).map((r) => r.id)
+        : [];
+
+    let privateDeleted = 0;
+    let taskDeleted = 0;
+    let sharedArchived = 0;
+    let originsDeleted = 0;
+    let exclusionsDeleted = 0;
+
+    if (memoryColumns.has("owner_user_id")) {
+      privateDeleted = await this.updateCount(
+        manager,
+        `DELETE FROM "memory"
+          WHERE "owner_user_id" = $1 AND "scope" = 'private'`,
+        [subjectInt],
+      );
+
+      if (threadColumns.has("user_id")) {
+        taskDeleted = await this.updateCount(
+          manager,
+          `DELETE FROM "memory"
+            WHERE "scope" = 'task'
+              AND "thread_id" IN (
+                SELECT "id" FROM "agent_thread" WHERE "user_id" = $1
+              )`,
+          [subjectInt],
+        );
+      }
+
+      const originLinked =
+        originColumns.has("memoryId") &&
+        originColumns.has("sessionId") &&
+        sessionIds.length > 0;
+      sharedArchived = await this.updateCount(
+        manager,
+        `UPDATE "memory"
+            SET "status" = 'archived', "updated_at" = now()
+          WHERE "scope" IN ('role', 'team')
+            AND "status" <> 'archived'
+            AND (
+              "owner_user_id" = $1
+              ${
+                originLinked
+                  ? `OR "id" IN (
+                SELECT "memoryId" FROM "memory_origins"
+                 WHERE "sessionId" = ANY($2::uuid[])
+              )`
+                  : ""
+              }
+            )`,
+        originLinked ? [subjectInt, sessionIds] : [subjectInt],
+      );
+    }
+
+    if (originColumns.has("sessionId") && sessionIds.length > 0) {
+      originsDeleted = await this.updateCount(
+        manager,
+        `DELETE FROM "memory_origins" WHERE "sessionId" = ANY($1::uuid[])`,
+        [sessionIds],
+      );
+    }
+    if (exclusionColumns.has("sessionId") && sessionIds.length > 0) {
+      exclusionsDeleted = await this.updateCount(
+        manager,
+        `DELETE FROM "memory_ingest_exclusions" WHERE "sessionId" = ANY($1::uuid[])`,
+        [sessionIds],
+      );
+    }
+
+    return {
+      privateDeleted,
+      taskDeleted,
+      sharedArchived,
+      originsDeleted,
+      exclusionsDeleted,
+    };
+  }
+
+  /**
+   * 清理目标用户 authored 的知识库文档。
+   *
+   * 政策：
+   *  - private 文档：个人内容，连同分块硬删（kb_doc_versions 有 FK ON DELETE
+   *    CASCADE，随主行一并清除；分块表无 FK，这里显式清空）；
+   *  - project / authenticated 文档：组织共享知识，软归档（archivedAt）并清空
+   *    分块，历史版本快照保留；同时把主体从 ACL 列表摘除；
+   *  - 非本人 authored 但把主体列入 ACL 的文档：仅摘除主体的 ACL 条目。
+   */
+  private async cleanupSubjectKbDocs(
+    manager: EntityManager,
+    subjectInt: number,
+  ): Promise<{
+    privatePurged: number;
+    sharedArchived: number;
+    chunksCleared: number;
+  }> {
+    const docColumns = await this.columnsOf("kb_docs", manager);
+    const chunkColumns = await this.columnsOf("kb_doc_chunks", manager);
+    if (!docColumns.has("ownerUserId")) {
+      return { privatePurged: 0, sharedArchived: 0, chunksCleared: 0 };
+    }
+
+    const authored = (await manager.query(
+      `SELECT "id", "visibility" FROM "kb_docs" WHERE "ownerUserId" = $1`,
+      [subjectInt],
+    )) as Array<{ id: string; visibility: string }>;
+    const privateIds = authored
+      .filter((d) => d.visibility === "private")
+      .map((d) => d.id);
+    const sharedIds = authored
+      .filter((d) => d.visibility !== "private")
+      .map((d) => d.id);
+
+    let privatePurged = 0;
+    let sharedArchived = 0;
+    let chunksCleared = 0;
+
+    const clearChunks = async (docIds: string[]): Promise<number> => {
+      if (!chunkColumns.has("docId") || docIds.length === 0) {
+        return 0;
+      }
+      return this.updateCount(
+        manager,
+        `DELETE FROM "kb_doc_chunks" WHERE "docId" = ANY($1::uuid[])`,
+        [docIds],
+      );
+    };
+
+    if (privateIds.length > 0) {
+      privatePurged = await this.updateCount(
+        manager,
+        `DELETE FROM "kb_docs" WHERE "id" = ANY($1::uuid[])`,
+        [privateIds],
+      );
+      chunksCleared += await clearChunks(privateIds);
+    }
+
+    if (sharedIds.length > 0) {
+      sharedArchived = await this.updateCount(
+        manager,
+        `UPDATE "kb_docs"
+            SET "archivedAt" = now(),
+                "aclUserIds" = COALESCE((
+                  SELECT jsonb_agg(elem)
+                    FROM jsonb_array_elements("aclUserIds") elem
+                   WHERE elem <> $2::jsonb
+                ), '[]'::jsonb)
+          WHERE "id" = ANY($1::uuid[])`,
+        [sharedIds, subjectInt],
+      );
+      chunksCleared += await clearChunks(sharedIds);
+    }
+
+    // 非本人 authored 文档：仅把主体从 ACL 摘除（不动文档正文与归档态）。
+    if (docColumns.has("aclUserIds")) {
+      await manager.query(
+        `UPDATE "kb_docs"
+            SET "aclUserIds" = COALESCE((
+                  SELECT jsonb_agg(elem)
+                    FROM jsonb_array_elements("aclUserIds") elem
+                   WHERE elem <> $2::jsonb
+                ), '[]'::jsonb)
+          WHERE "ownerUserId" <> $1
+            AND "aclUserIds" @> $2::jsonb`,
+        [subjectInt, subjectInt],
+      );
+    }
+
+    return { privatePurged, sharedArchived, chunksCleared };
   }
 
   // ── 基础设施 ──────────────────────────────────────────────────────────

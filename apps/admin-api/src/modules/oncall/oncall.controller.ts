@@ -21,11 +21,14 @@ import {
 import { Roles } from "../../common/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { UserRole } from "../users/entities/user.entity";
+import { ALERT_LOG_STATUSES } from "./oncall.constants";
 import { OncallService } from "./oncall.service";
 import {
+  AlertRouteLogDto,
   CreateAlertRuleDto,
   CreateOncallScheduleDto,
   CreateOverrideDto,
+  ListAlertLogsQueryDto,
   RouteAlertDto,
   UpdateAlertRuleDto,
   UpdateOncallScheduleDto,
@@ -135,6 +138,25 @@ export class OncallController {
   })
   getCurrent(@Query("scheduleId") scheduleId?: string) {
     return this.oncallService.getCurrent(scheduleId);
+  }
+
+  @Get("alerts")
+  @ApiOperation({ summary: "列出告警路由日志（支持按 status 过滤）" })
+  @ApiOkResponse({ type: [AlertRouteLogDto] })
+  @ApiQuery({
+    name: "status",
+    required: false,
+    enum: ALERT_LOG_STATUSES,
+    description: "按路由状态过滤",
+  })
+  @ApiQuery({
+    name: "limit",
+    required: false,
+    type: Number,
+    description: "返回条数上限（默认 50，最大 200）",
+  })
+  listAlertLogs(@Query() query: ListAlertLogsQueryDto) {
+    return this.oncallService.listAlertLogs(query);
   }
 
   @Post("alerts")

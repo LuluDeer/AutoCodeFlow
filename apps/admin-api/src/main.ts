@@ -377,6 +377,10 @@ async function bootstrap() {
       "X-Result-Limit",
       "X-Trace-Id",
       "X-Audit-Recorded",
+      // W41-E：审计导出完整性头（sha256 摘要 / 是否截断 / 导出总行数），跨域调用方要能读到。
+      "X-Audit-Digest",
+      "X-Audit-Truncated",
+      "X-Audit-Total-Count",
     ],
   });
 

@@ -49,8 +49,12 @@ export default {
   'delegations.colFrom': 'From',
   'delegations.colTo': 'To',
   'delegations.colStatus': 'Status',
+  'delegations.colChildren': 'Children',
   'delegations.colDueAt': 'Due date',
   'delegations.colCreatedAt': 'Created at',
+
+  'delegations.childrenCount': '{{count}} child delegations',
+  'delegations.backToAll': 'Back to all delegations',
 
   'delegations.status.pending': 'Pending',
   'delegations.status.accepted': 'Accepted',

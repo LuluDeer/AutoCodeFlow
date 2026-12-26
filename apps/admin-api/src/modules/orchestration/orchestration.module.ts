@@ -39,6 +39,8 @@ import { OrchestrationNodeGateController } from "./orchestration-node-gate.contr
 import { OrchestrationNodeGateMachineController } from "./orchestration-node-gate-machine.controller";
 import { OrchestrationNodeRunController } from "./orchestration-node-run.controller";
 import { OrchestrationRunController } from "./orchestration-run.controller";
+import { RunOverviewController } from "./run-overview/run-overview.controller";
+import { RunOverviewService } from "./run-overview/run-overview.service";
 import { OrchestrationService } from "./orchestration.service";
 import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-budget-reclaim-sweep.service";
 import { OrchestrationDispatchController } from "./sweep/orchestration-dispatch.controller";
@@ -101,6 +103,7 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
   controllers: [
     OrchestrationGraphController,
     OrchestrationRunController,
+    RunOverviewController,
     CheckpointController,
     OrchestrationNodeRunController,
     OrchestrationJoinController,
@@ -115,6 +118,7 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
   ],
   providers: [
     OrchestrationService,
+    RunOverviewService,
     AgentCheckpointService,
     NodeRuntimeService,
     OrchestrationDispatchService,

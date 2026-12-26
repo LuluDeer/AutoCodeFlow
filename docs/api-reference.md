@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 969 个操作，覆盖 795 个路径。
+共 985 个操作，覆盖 810 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1690,6 +1690,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-collab/capability` | - |
 | POST | `/agent-collab/clarifications` | - |
 | POST | `/agent-collab/llm` | - |
+| GET | `/agent-collab/models` | - |
 | POST | `/agent-collab/poll` | - |
 | GET | `/agent-evals/alert-rules` | 列出可见评测集的阈值告警规则 |
 | POST | `/agent-evals/alert-rules` | 新建阈值告警规则（评测集创建者或管理员） |
@@ -1802,6 +1803,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/deny` | 拒绝 Agent 审批单 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/grant` | 批准 Agent 审批单并恢复会话 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
+| POST | `/agent/sessions/{id}/assign` | 交接 Agent 会话只读归属（或清空交接人） |
 | POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
 | GET | `/agent/sessions/{id}/checkpoints` | 列出会话的检查点（createdAt 倒序） |
 | POST | `/agent/sessions/{id}/checkpoints` | 为会话创建一个步级检查点（快照当前 steps） |
@@ -1945,10 +1947,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/applications/{id}/versions` | 获取应用版本历史 |
 | POST | `/applications/upload` | 上传应用包（zip） |
 | POST | `/applications/webhook` | 版本发布 Webhook |
-| POST | `/approval-center/batch-decision` | 批量批准 / 拒绝（逐条走底层 service，可部分成功） |
+| POST | `/approval-center/batch-decision` | 批量批准 / 拒绝（逐条服务层鉴权 + 底层 service 处置，可部分成功） |
 | GET | `/approval-center/cosign/{approvalKey}` | 查询会签决策轨迹与进度（ADMIN 或审批相关人） |
 | POST | `/approval-center/cosign/{approvalKey}/require` | 设置会签所需审批人数（2..5，ADMIN；仅 pending 且未裁决） |
-| GET | `/approval-center/items` | 跨源待办统一列表（数据库层 UNION ALL 排序分页） |
+| GET | `/approval-center/items` | 跨源待办统一列表（ADMIN 全量；普通用户限本人待办与生效委托） |
 | GET | `/approval-center/sla-rules` | SLA 催办规则列表 |
 | POST | `/approval-center/sla-rules` | 新建 SLA 催办规则 |
 | DELETE | `/approval-center/sla-rules/{id}` | 删除 SLA 催办规则 |
@@ -1978,6 +1980,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
 | GET | `/audit/export` | 导出审计日志为 CSV（最多 10 000 行，仅管理员） |
 | GET | `/audit/resource/{resource}/{resourceId}` | 按单资源句柄查询审计轨迹（逐资源归属校验） |
+| GET | `/audit/verify-chain` | 校验审计日志哈希链完整性（仅管理员） |
 | POST | `/auth/login` | 用户登录 |
 | POST | `/auth/logout` | 登出（撤销全部 Refresh Token） |
 | GET | `/auth/oidc/callback` | - |
@@ -2060,8 +2063,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
-| GET | `/cost-attribution` | 按项目 / 团队 / 员工分摊 LLM 调用成本（ADMIN，只读查询时归因） |
+| GET | `/cost-attribution` | 按项目 / 团队（部门） / 员工分摊 LLM 调用成本（ADMIN） |
 | GET | `/cost-attribution/export` | 导出成本分摊 CSV（UTF-8 BOM、字段转义，与列表同筛选） |
+| GET | `/cost-attribution/snapshots` | 列出已冻结的月度成本分摊快照（ADMIN） |
+| POST | `/cost-attribution/snapshots/generate` | 手工生成或刷新指定月份的成本分摊冻结快照（ADMIN） |
 | GET | `/employee-budget-allocations` | 预算分配列表（scope / scopeId / active / 分页） |
 | POST | `/employee-budget-allocations` | 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） |
 | GET | `/employee-budget-allocations/{id}` | 预算分配详情 |
@@ -2078,7 +2083,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employee-decisions/{id}` | 裁决详情（含 options / evidence / SLA） |
 | POST | `/employee-decisions/{id}/override` | 人工覆盖：旧裁决 superseded + 新行 decided_by=human |
 | POST | `/employee-decisions/{id}/resolve` | 裁决：主脑建议优先，fail-closed 时按请求体人工收敛 |
-| GET | `/employee-delegations` | 委派列表（sent/received/all 视角 + 状态/员工筛选，分页） |
+| GET | `/employee-delegations` | 委派列表（sent/received/all 视角 + 状态/员工/父单筛选，分页；带子单与顶层汇总） |
 | POST | `/employee-delegations` | 发起内部委派（选择源员工与目标员工，附交接说明） |
 | GET | `/employee-delegations/{id}` | 委派详情 + 最近 50 条事件时间线 |
 | POST | `/employee-delegations/{id}/accept` | 接收委派（pending → accepted；接受后创建工作项） |
@@ -2164,6 +2169,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employees/{employeeId}/triggers/{triggerId}/runs` | 触发器值守运行记录列表（分页 + 状态筛选，按开始时间倒序） |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
 | PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
+| GET | `/employees/{id}/appointments` | 员工任免/异动时间线（按生效时刻倒序） |
 | POST | `/employees/{id}/archive` | 归档员工 |
 | GET | `/employees/{id}/deliverables` | 某员工过去 N 天交付了什么（按时间倒序；ADMIN 或有效授权持有者） |
 | GET | `/employees/{id}/grants` | 某员工的授权列表（新建在前） |
@@ -2184,6 +2190,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/reject` | ADMIN 拒绝升格申请（不生成团队记忆） |
 | GET | `/employees/{id}/offboarding-checklist` | 员工归档停机盘点（只读：在办工作项 / 未收尾委派 / 未决请示 / 启用章程 / 有效租约） |
+| POST | `/employees/{id}/reactivate` | 复职：archived 员工条件复活为 draft（不自动恢复触发器/章程/授权/旧委派） |
 | GET | `/employees/{id}/reports` | 获取员工的直接下级列表（grade DESC / name ASC） |
 | GET | `/employees/{id}/runs` | 会话列表 |
 | GET | `/employees/{id}/triggers` | 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） |
@@ -2235,6 +2242,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/executors/{id}/binding-request` | 申请关联执行器 |
 | GET | `/executors/{id}/executions` | 获取执行器的任务执行历史 |
 | GET | `/executors/{id}/metrics` | 获取执行器性能指标 |
+| GET | `/executors/{id}/oplog` | 获取执行器实时运维日志 |
 | POST | `/executors/{id}/reload-config` | 向执行器推送配置热更新 |
 | GET | `/executors/{id}/removal-impact` | 预览删除该执行器会破坏什么 |
 | POST | `/executors/{id}/rotate-token` | 轮换执行器令牌 |
@@ -2300,6 +2308,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/kb-docs/{id}/restore/{version}` | 恢复到指定历史版本（生成新快照，不改写历史） |
 | GET | `/kb-docs/{id}/versions` | 历史版本快照列表（版本号倒序） |
 | GET | `/kb-docs/{id}/versions/{version}` | 历史版本快照详情 |
+| GET | `/kb-docs/export` | 导出知识库文档（md / json 流式下载，沿用可见性过滤） |
 | POST | `/kb-docs/ingest` | 粘贴 URL 导入网页为知识文档（创建或复用来源并立即同步抓取） |
 | GET | `/kb-docs/sources` | 当前用户导入的网页来源列表（可按状态筛选） |
 | DELETE | `/kb-docs/sources/{id}` | 删除网页来源（默认只删来源行，文档保留） |
@@ -2405,6 +2414,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/oncall/alert-rules` | 新建告警路由规则 |
 | DELETE | `/oncall/alert-rules/{id}` | 删除告警路由规则 |
 | PATCH | `/oncall/alert-rules/{id}` | 更新告警路由规则 |
+| GET | `/oncall/alerts` | 列出告警路由日志（支持按 status 过滤） |
 | POST | `/oncall/alerts` | 上报告警：规则匹配 → 冷却去重 → 路由投递 |
 | POST | `/oncall/alerts/{id}/ack` | 确认告警（条件 UPDATE，阻断后续升级） |
 | GET | `/oncall/current` | 当前值班人（按 scheduleId 查单表，或缺省全部启用表） |
@@ -2464,7 +2474,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/personal-automations/{id}/run` | 手动执行一次个人自动化规则（仅本人） |
 | GET | `/personal-automations/{id}/runs` | 某条本人规则的运行记录（分页，时间倒序） |
 | POST | `/personal-automations/{id}/toggle` | 启用 / 停用个人自动化规则（仅本人） |
+| POST | `/personal-automations/{id}/webhook-token/rotate` | 生成 / 轮换入站 Webhook 令牌（仅本人） |
+| GET | `/personal-automations/recipes` | 内置精选个人自动化模板（6 条） |
 | GET | `/personal-automations/runs` | 当前用户全部规则的运行记录（分页，时间倒序） |
+| POST | `/personal-automations/webhooks/{automationId}` | 入站 Webhook 触发个人自动化规则 |
 | GET | `/privacy-requests` | 查询隐私请求（本人看与自己相关的；ADMIN 看全部） |
 | POST | `/privacy-requests` | 发起隐私请求（export 本人可申请；erasure 仅 ADMIN） |
 | GET | `/privacy-requests/{id}` | 隐私请求详情（含导出快照 / 删除摘要） |
@@ -2506,6 +2519,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/run-presets/schedules/{id}` | 更新定时计划的 cron 或启停状态（仅属主或管理员） |
 | POST | `/run-presets/schedules/{id}/toggle` | 翻转定时计划启停状态（仅属主或管理员） |
 | GET | `/run-presets/schema-template` | 按目标扫描占位符生成初始参数模式（一键带出表单） |
+| GET | `/runs/{runId}/overview` | 聚合一次 agent_run 的会话 / 工具调用计数 / 工作项 / 产物 / 成本，各分段独立降级 |
 | GET | `/scim/admin/tokens` | 列出 SCIM 令牌（仅 ADMIN，不返回摘要与明文） |
 | POST | `/scim/admin/tokens` | 生成新 SCIM 令牌（明文仅创建响应返回一次） |
 | POST | `/scim/admin/tokens/{id}/revoke` | 吊销 SCIM 令牌（软禁用 enabled=false） |
@@ -2608,10 +2622,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | DELETE | `/users/{id}` | 删除用户 |
 | GET | `/users/{id}` | 获取用户详情 |
 | PATCH | `/users/{id}` | 更新用户 |
+| GET | `/users/{id}/local-file-access` | 查看用户的本地文件访问授权（设备凭据指纹前缀、过期时间、关联员工/会话） |
 | POST | `/users/{id}/offboard` | 离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程） |
 | GET | `/users/{id}/offboarding-reports` | 查询某用户最近的离职资产回收交接报告（最近 20 条，倒序） |
 | POST | `/users/import` | 批量导入用户 |
 | POST | `/v1/chat/completions` | OpenAI 兼容聊天补全（非流式 / SSE 流式） |
+| POST | `/v1/embeddings` | OpenAI 兼容文本向量（/v1/embeddings 透传） |
 | GET | `/v1/models` | 列出网关允许的模型与稳定别名（按 Key 白名单过滤） |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
 | GET | `/workbench-pins` | 查询当前用户的置顶快捷入口（按排序序号升序） |

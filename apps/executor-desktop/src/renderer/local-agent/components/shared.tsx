@@ -122,6 +122,7 @@ export {
   rewindCheckpoints,
   rewindRequestOf,
   RewindCheckpointList,
+  ShadowCheckpointList,
   RewindScopePicker,
   StepActionMenu,
   RewindFeedback,

@@ -43,9 +43,17 @@ import UserOffboardingModal, { UserOffboardingTrigger } from '../components/user
 import OffboardingReportDrawer from './user-management/offboarding/OffboardingReportDrawer';
 // 棘轮收敛：新建/编辑弹窗外提到 offboarding 目录（纯展示组件，页面只接线）
 import UserCreateEditModal from './user-management/offboarding/UserCreateEditModal';
+import {
+  buildCreateUserPayload,
+  buildUpdateUserPayload,
+  buildUserDepartmentColumn,
+  readUserDepartment,
+} from './user-management/userDepartment';
 import UnitBoundary from '../i18n/UnitBoundary';
 // R348：批量导入入口+三步向导自包含（页面只接一个组件与成功后失效）
 import UserImportModal from '../components/users/UserImportModal';
+// W43-H：本地文件访问授权只读入口（按钮 + 抽屉，状态自持，页面只接线一行）
+import LocalFileAccessEntry from './user-management/local-file-access/LocalFileAccessEntry';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
@@ -121,7 +129,7 @@ function UserActiveSwitch(props: {
   );
 }
 
-const USER_COMPACT_HIDDEN_KEYS = new Set(['email', 'role']);
+const USER_COMPACT_HIDDEN_KEYS = new Set(['email', 'role', 'department']);
 
 /** AR-381-06：<1024 再收「创建时间」；列过滤与页面 state 解耦，避免主函数体变长。 */
 function visibleUserColumns<T extends { key?: unknown }>(columns: T[], narrow: boolean): T[] {
@@ -343,6 +351,7 @@ export default function UserManagementPage() {
         username: user.username,
         email: user.email,
         role: user.role,
+        department: readUserDepartment(user) ?? undefined,
       });
       setCreateModalOpen(true);
     },
@@ -360,14 +369,9 @@ export default function UserManagementPage() {
         .validateFields()
         .then((values) => {
           if (editing) {
-            const dto: UpdateUserDto = {
-              username: values.username,
-              email: values.email,
-              role: values.role,
-            };
-            updateMutation.mutate({ id: editing.id, dto });
+            updateMutation.mutate({ id: editing.id, dto: buildUpdateUserPayload(values, editing) });
           } else {
-            createMutation.mutate(values as CreateUserDto);
+            createMutation.mutate(buildCreateUserPayload(values));
           }
         })
         .catch((err: unknown) => {
@@ -446,6 +450,7 @@ export default function UserManagementPage() {
       ellipsis: true,
       render: (text: string) => renderEmailCell(text, token.colorTextQuaternary),
     },
+    buildUserDepartmentColumn(t, token.colorTextQuaternary),
     {
       title: t('users.col.role'),
       dataIndex: 'role',
@@ -519,6 +524,7 @@ export default function UserManagementPage() {
           >
             {t('users.action.resetPwd')}
           </Button>
+          <LocalFileAccessEntry user={record} />
           <Popconfirm
             title={t('users.deleteConfirm')}
             description={t('users.deleteConfirmDesc', {
@@ -712,6 +718,7 @@ export default function UserManagementPage() {
                       <Button type="link" size="small" icon={<LockOutlined />} onClick={() => handleResetPwd(record)}>
                         {t('users.action.resetPwd')}
                       </Button>
+                      <LocalFileAccessEntry user={record} />
                       <Popconfirm
                         title={t('users.deleteConfirm')}
                         description={t('users.deleteConfirmDesc', {
@@ -771,7 +778,7 @@ export default function UserManagementPage() {
               // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
               // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
               // S3（R8）：紧凑四列（160+130+180+250=720）在 1024 内容宽内，无内部横滚。
-              scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 720 : 1070 }}
+              scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 720 : 1210 }}
               pagination={
                 error
                   ? false

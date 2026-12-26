@@ -140,6 +140,22 @@ export const EXPIRE_EMPLOYEE_LEASES_SQL = `
 `;
 
 /**
+ * 第 ⑦ 步：归档该员工名下仍 active 的 role / team 共享记忆。
+ *
+ * private / task 记忆归属具体使用者（owner_user_id / 线程 user_id），随人保留；
+ * 这里只收口员工级共享记忆，与 privacy 匿名化的清理政策同一口径：共享知识只
+ * 归档（status=archived，召回面已排除），不物理销毁。
+ */
+export const ARCHIVE_EMPLOYEE_MEMORIES_SQL = `
+  UPDATE "memory"
+     SET "status" = 'archived', "updated_at" = now()
+   WHERE "employee_id" = $1::uuid
+     AND "scope" IN ('role', 'team')
+     AND "status" = 'active'
+  RETURNING "id"
+`;
+
+/**
  * TypeORM postgres 的两种返回形状：SELECT / RETURNING 回行数组，其余写语句回
  * `[rows, affected]` 元组。租约那条 SQL 带 RETURNING，两种都要吃得下。
  */
@@ -169,6 +185,8 @@ export interface OffboardingResult {
   leasesReleased: number;
   /** 本次从 active 改成 revoked 的授权行数。 */
   grantsRevoked: number;
+  /** 本次归档（active → archived）的该员工 role / team 共享记忆条数。 */
+  memoriesArchived: number;
 }
 
 /**
@@ -180,10 +198,11 @@ export interface OffboardingResult {
  * 本服务把「停机」的残留收口到一处，EmployeeService.archive 只负责调一次，
  * 不把跨域写入塞进员工 CRUD。
  *
- * ## 六步（与 OffboardingChecklistDto 一一对应）
+ * ## 七步（与 OffboardingChecklistDto 一一对应）
  * ① 值守章程 enabled → false；② 未决请示 needs_human → true；③ 委派
  * pending/accepted → cancelled（交接正文保留）；④ 在办工作项 → blocked
- * （**不自动改派**）；⑤ 名下租约 expires_at 置过期；⑥ active 授权 → revoked。
+ * （**不自动改派**）；⑤ 名下租约 expires_at 置过期；⑥ active 授权 → revoked；
+ * ⑦ 该员工 active 的 role / team 共享记忆归档（不 purge）。
  * 盘点面每个数字都能回指其中一步（`quotaLayers` 例外：停机**不删**配额层，只报数
  * 提示人工清理）。
  *
@@ -204,18 +223,19 @@ export interface OffboardingResult {
  * 审计走 `@Optional` 注入（EmployeeService 的先例），缺席或写失败只 warn。
  *
  * ## 幂等
- * 六步全部是**条件写**（谓词里带旧值），重复归档命中 0 行、不追加事件：
+ * 七步全部是**条件写**（谓词里带旧值），重复归档命中 0 行、不追加事件：
  *   ① enabled = true → false（并 version + 1，不与 PATCH 的 CAS 打架）；
  *   ② status = 'proposed' AND needs_human = false → needs_human = true；
  *   ③ status IN (pending, accepted) → cancelled，逐行带 version CAS，只有真正
  *      迁移成功的那行才追一条 cancel 事件；
  *   ④ 在办（去掉 blocked 自己）→ blocked，逐行 CAS；
  *   ⑤ expires_at > now → 置到「已过期」，已经过期的行不再命中；
- *   ⑥ status = 'active' → revoked。
+ *   ⑥ status = 'active' → revoked；
+ *   ⑦ scope IN (role, team) AND status = 'active' → archived。
  * 交接痕迹（审计行）只在这轮**真的改到了行**时才写，全 0 的一轮一个字节都不写。
  *
  * ## 原子性
- * 六步在一个事务里：要么全部停机，要么全不生效。事务失败时 archive 会 warn
+ * 七步在一个事务里：要么全部停机，要么全不生效。事务失败时 archive 会 warn
  * 并继续——此时「归档员工不再跑值守」由 EmployeeDutyRunnerService 的
  * e.status = 'published' 过滤兜住（防御性双保险，见那里的注释）。
  * 审计在**事务提交之后**写：回滚的停机不该留下「交接已发生」的既成事实。
@@ -301,6 +321,11 @@ export class EmployeeOffboardingService {
           now,
         );
 
+        // ── ⑦ 共享记忆：active 的 role / team 记忆归档（不 purge） ───────────
+        const memoriesArchived = returnedRows<{ id: string }>(
+          await manager.query(ARCHIVE_EMPLOYEE_MEMORIES_SQL, [employeeId]),
+        ).length;
+
         return {
           result: {
             employeeId,
@@ -312,6 +337,7 @@ export class EmployeeOffboardingService {
             workItemsBlocked: blocked.length,
             leasesReleased,
             grantsRevoked,
+            memoriesArchived,
           },
           handoff: blocked,
         };
@@ -326,7 +352,7 @@ export class EmployeeOffboardingService {
   /**
    * 只读盘点：归档前「这个人身上还挂着什么」。
    *
-   * 每个数字与 onArchive 的六步副作用同口径（字段说明见
+   * 每个数字与 onArchive 的七步副作用同口径（字段说明见
    * OffboardingChecklistDto）。不做任何写：读面被运营反复点也不产生副作用。
    *
    * `liveLeases` 与既有 `activeLeases` 同源同值（同一条 SQL）：前者是第 ⑤ 步的
@@ -569,7 +595,8 @@ export class EmployeeOffboardingService {
       result.delegationsCancelled +
       result.workItemsBlocked +
       result.leasesReleased +
-      result.grantsRevoked;
+      result.grantsRevoked +
+      result.memoriesArchived;
     if (changedRows === 0) return;
 
     await this.writeAudit({
@@ -586,6 +613,7 @@ export class EmployeeOffboardingService {
         workItemsBlocked: result.workItemsBlocked,
         leasesReleased: result.leasesReleased,
         grantsRevoked: result.grantsRevoked,
+        memoriesArchived: result.memoriesArchived,
       },
     });
   }

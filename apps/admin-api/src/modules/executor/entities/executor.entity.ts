@@ -325,6 +325,20 @@ export class Executor {
   taskSandbox: string | null;
 
   /**
+   * Wave 41 Slice F (F-2, migration 1790000000380): Executor log-retention policy
+   * (days) reported via heartbeat. NULL = legacy executor / not yet reported.
+   */
+  @Column({ type: "int", nullable: true })
+  logRetentionDays: number | null;
+
+  /**
+   * Wave 41 Slice F (F-2, migration 1790000000380): Timestamp (mtime) of the oldest
+   * retained execution log file on the executor. NULL = not reported or no log files.
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  oldestLogAt: Date | null;
+
+  /**
    * SEC-03: per-executor token stored as bcrypt hash.
    * Rotated via POST /api/executors/:id/rotate-token.
    */
@@ -338,6 +352,13 @@ export class Executor {
 
   /** Executor description. */
   @Column({ type: "text", nullable: true }) description: string | null;
+
+  /**
+   * W43-F：管理员人工备注（可空，可读写）。纯观测/备注列，不参与派发、
+   * 准入或容量判定。
+   */
+  @Column({ type: "varchar", length: 1000, nullable: true })
+  ownerNote: string | null;
 
   /**
    * AUTH-01（多租户 Project，第一批）：执行器归属项目（可空）。迁移

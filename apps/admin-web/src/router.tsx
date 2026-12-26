@@ -461,14 +461,11 @@ export const router = createBrowserRouter(
           ),
         },
         {
+          // W41-A：审批中心放行 USER（后端按本人/委托收窄可见集），不再套 RequireAdmin。
           path: 'approval-center',
-          element: (
-            <RequireAdmin>
-              {gatedPage(['approvalCenter', 'approvalIm', 'approvalCosign'], () => import('./pages/approval-center/ApprovalCenterPage').then(
-                  (m) => ({ default: m.ApprovalCenterPage }),
-                ),
-              )}
-            </RequireAdmin>
+          element: gatedPage(['approvalCenter', 'approvalIm', 'approvalCosign'], () => import('./pages/approval-center/ApprovalCenterPage').then(
+              (m) => ({ default: m.ApprovalCenterPage }),
+            ),
           ),
         },
         {

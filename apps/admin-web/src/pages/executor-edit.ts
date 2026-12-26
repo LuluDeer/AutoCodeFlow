@@ -16,6 +16,7 @@ export const EDITABLE_EXECUTOR_FIELDS = [
   'tags',
   'description',
   'maxConcurrentTasks',
+  'ownerNote',
 ] as const;
 
 export interface ExecutorEditValues {
@@ -23,15 +24,18 @@ export interface ExecutorEditValues {
   tags?: string[] | null;
   description?: string | null;
   maxConcurrentTasks?: number | null;
+  ownerNote?: string | null;
 }
 
 /** 执行器实体 → 编辑表单初值（只回填可编辑字段；null 归 undefined 走空态） */
 export function executorEditFormValues(executor: Executor): ExecutorEditValues {
+  const note = (executor as Executor & { ownerNote?: string | null }).ownerNote;
   return {
     groupName: executor.groupName ?? undefined,
     tags: executor.tags ?? undefined,
     description: executor.description ?? undefined,
     maxConcurrentTasks: executor.maxConcurrentTasks ?? undefined,
+    ownerNote: note ?? undefined,
   };
 }
 

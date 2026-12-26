@@ -173,7 +173,9 @@ export const ROUTES: readonly RouteDescriptor[] = [
     descriptionKey: 'palette.pageNav.approvalCenterDesc',
     sidebar: true,
     palette: true,
-    adminOnly: true,
+    // W41-A：审批中心对 USER 开放（后端按「本人拥有或生效委托覆盖」收窄可见集，
+    // 无委托的普通用户只看到自己发起的待办），不再是 ADMIN-only 页面。
+    adminOnly: false,
   },
   {
     path: '/oncall',

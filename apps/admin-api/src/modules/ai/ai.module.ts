@@ -27,6 +27,7 @@ import { AiQuotaService } from "./ai-quota.service";
 import { AiKeyPoolService } from "./ai-key-pool.service";
 import { AiOpsService } from "./ai-ops.service";
 import { AiOpsController } from "./ai-ops.controller";
+import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
 
 @Module({
   imports: [
@@ -62,6 +63,7 @@ import { AiOpsController } from "./ai-ops.controller";
     AiQuotaService,
     AiKeyPoolService,
     AiOpsService,
+    AiEmbeddingsCollaborator,
   ],
   exports: [
     AiService,
@@ -69,6 +71,7 @@ import { AiOpsController } from "./ai-ops.controller";
     AiMediaService,
     AiSopDraftService,
     AiSopSessionService,
+    AiEmbeddingsCollaborator,
   ],
 })
 export class AiModule {}

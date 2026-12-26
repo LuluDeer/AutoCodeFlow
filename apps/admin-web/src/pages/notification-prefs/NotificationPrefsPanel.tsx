@@ -30,6 +30,7 @@ import {
   type NotificationPrefsView,
   type UpdatePrefsPayload,
 } from './api';
+import { MutedKindsEditor } from './MutedKindsEditor';
 
 /** 常用时区（Select 可搜索；后端接受任意 IANA 时区字符串）。 */
 const TIMEZONE_OPTIONS = [
@@ -70,6 +71,7 @@ export function NotificationPrefsPanel({ compact = false }: NotificationPrefsPan
     allowCritical: true,
     digestEnabled: false,
     digestTime: '09:00',
+    mutedKinds: [],
   });
 
   useEffect(() => {
@@ -88,6 +90,7 @@ export function NotificationPrefsPanel({ compact = false }: NotificationPrefsPan
           allowCritical: prefs.allowCritical,
           digestEnabled: prefs.digestEnabled,
           digestTime: prefs.digestTime,
+          mutedKinds: Array.isArray(prefs.mutedKinds) ? prefs.mutedKinds : [],
         });
       })
       .catch((err: unknown) => {
@@ -116,6 +119,7 @@ export function NotificationPrefsPanel({ compact = false }: NotificationPrefsPan
         allowCritical: form.allowCritical,
         digestEnabled: form.digestEnabled,
         digestTime: form.digestTime,
+        mutedKinds: form.mutedKinds ?? [],
       });
       setView(saved);
       message.success(t('notificationPrefs.saved'));
@@ -260,6 +264,13 @@ export function NotificationPrefsPanel({ compact = false }: NotificationPrefsPan
               />
             ) : null}
           </Space>
+        </Form.Item>
+
+        <Form.Item label={t('notificationPrefs.mutedKinds.label')}>
+          <MutedKindsEditor
+            value={form.mutedKinds ?? []}
+            onChange={(next) => set('mutedKinds', next)}
+          />
         </Form.Item>
 
         <Button

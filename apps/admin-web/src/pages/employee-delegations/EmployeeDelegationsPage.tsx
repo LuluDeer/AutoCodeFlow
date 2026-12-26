@@ -14,6 +14,7 @@ import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { getDelegation, listDelegations } from './api';
+import DelegationChildrenBadge from './DelegationChildrenBadge';
 import DelegationDetailDrawer from './DelegationDetailDrawer';
 import ProposeDelegationModal from './ProposeDelegationModal';
 import { statusLabel, statusTagColor } from './statusMeta';
@@ -58,6 +59,7 @@ export function EmployeeDelegationsPage() {
   )
     ? (rawStatus as DelegationStatus)
     : undefined;
+  const parentId = searchParams.get('parentDelegationId') ?? undefined;
   const rawPage = Number(searchParams.get('page') ?? '1');
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
 
@@ -95,7 +97,7 @@ export function EmployeeDelegationsPage() {
       setLoadError(null);
       try {
         const result = await listDelegations(
-          { box, status, page, pageSize: PAGE_SIZE },
+          { box, status, parentDelegationId: parentId, page, pageSize: PAGE_SIZE },
           signal,
         );
         setRows(result.data);
@@ -107,7 +109,7 @@ export function EmployeeDelegationsPage() {
         setState('error');
       }
     },
-    [box, status, page],
+    [box, status, parentId, page],
   );
 
   useEffect(() => {
@@ -139,6 +141,19 @@ export function EmployeeDelegationsPage() {
     void load();
     if (selected) void openDetail(selected);
   }, [load, openDetail, selected]);
+
+  /** 跳转到某父单的子委派列表（写入 parentDelegationId 查询参数）。 */
+  const openChildren = useCallback(
+    (row: Delegation) => {
+      updateParams({ parentDelegationId: row.id, page: null });
+    },
+    [updateParams],
+  );
+
+  /** 清除父单过滤，回到全部委派列表。 */
+  const clearParent = useCallback(() => {
+    updateParams({ parentDelegationId: null, page: null });
+  }, [updateParams]);
 
   const columns = [
     {
@@ -173,6 +188,14 @@ export function EmployeeDelegationsPage() {
       width: 120,
       render: (value: DelegationStatus) => (
         <Tag color={statusTagColor(value)}>{statusLabel(t, value)}</Tag>
+      ),
+    },
+    {
+      title: t('delegations.colChildren'),
+      dataIndex: 'childSummary',
+      width: 120,
+      render: (_: unknown, row: Delegation) => (
+        <DelegationChildrenBadge row={row} onOpenChildren={openChildren} />
       ),
     },
     {
@@ -232,6 +255,11 @@ export function EmployeeDelegationsPage() {
             label: statusLabel(t, s),
           }))}
         />
+        {parentId && (
+          <Button size="small" onClick={clearParent}>
+            {t('delegations.backToAll')}
+          </Button>
+        )}
       </Space>
 
       {state === 'error' && (

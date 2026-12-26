@@ -37,6 +37,10 @@ import { Task } from "../task/entities/task.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
+import {
+  computeAuditRowHash,
+  fetchLatestAuditRowHash,
+} from "./audit-hash-chain.util";
 
 /**
  * W11-4（参考库候选 #7）：有明确归属判据的 8 类资源。
@@ -60,7 +64,7 @@ const AUDIT_GUARD_BYPASS_SQL = `SET LOCAL app.bypass_audit_guard = 'on'`;
 const AUDIT_RETENTION_BATCH_SIZE = 5000;
 
 /** A-9: CSV 导出行上限（达上限即追加截断注释行，保持「有痕截断」）。 */
-const AUDIT_EXPORT_ROW_CAP = 10_000;
+export const AUDIT_EXPORT_ROW_CAP = 10_000;
 
 /** task-33：批量入口每 500 行一条多行 INSERT（对齐 outbound 死信批量的分块）。 */
 const AUDIT_BATCH_CHUNK = 500;
@@ -239,9 +243,14 @@ export class AuditService {
   }
 
   async log(payload: AuditLogPayload): Promise<void> {
+    const prevHash = await fetchLatestAuditRowHash(this.repo);
+    const result = payload.result ?? "success";
+    const rowHash = computeAuditRowHash(prevHash, { ...payload, result });
     const entry = this.repo.create({
       ...payload,
-      result: payload.result ?? "success",
+      result,
+      prevHash,
+      rowHash,
     });
     // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     await this.repo.save(entry);
@@ -290,10 +299,13 @@ export class AuditService {
     const failures: AuditBatchFailure[] = [];
     if (payloads.length === 0) return { written: 0, failures };
     let written = 0;
+    let prevHash = await fetchLatestAuditRowHash(this.repo);
     for (let i = 0; i < payloads.length; i += AUDIT_BATCH_CHUNK) {
       const chunk = payloads.slice(i, i + AUDIT_BATCH_CHUNK);
+      const entries = this.createEntries(chunk, prevHash);
       try {
-        await this.repo.insert(this.createEntries(chunk));
+        await this.repo.insert(entries);
+        prevHash = entries[entries.length - 1]?.rowHash ?? prevHash;
         written += chunk.length;
       } catch (err) {
         // 整块失败 → 逐条回退：一条坏行不得吞掉同块其余行。
@@ -304,7 +316,9 @@ export class AuditService {
         for (let j = 0; j < chunk.length; j += 1) {
           const payload = chunk[j];
           try {
-            await this.repo.insert(this.createEntries([payload]));
+            const singleEntries = this.createEntries([payload], prevHash);
+            await this.repo.insert(singleEntries);
+            prevHash = singleEntries[0]?.rowHash ?? prevHash;
             written += 1;
           } catch (rowErr) {
             failures.push({ index: i + j, payload, error: rowErr });
@@ -318,10 +332,20 @@ export class AuditService {
     return { written, failures };
   }
 
-  /** `log` / `logBatch` 共用的建行逻辑（`result` 缺省 success——唯一一处默认值）。 */
-  private createEntries(payloads: readonly AuditLogPayload[]): AuditLog[] {
+  /** `log` / `logBatch` 共用的建行逻辑（`result` 缺省 success，顺次链式计算 `prevHash` / `rowHash`）。 */
+  private createEntries(
+    payloads: readonly AuditLogPayload[],
+    initialPrevHash: string | null = null,
+  ): AuditLog[] {
+    let prevHash = initialPrevHash;
     return this.repo.create(
-      payloads.map((p) => ({ ...p, result: p.result ?? "success" })),
+      payloads.map((p) => {
+        const result = p.result ?? "success";
+        const rowHash = computeAuditRowHash(prevHash, { ...p, result });
+        const row = { ...p, result, prevHash, rowHash };
+        prevHash = rowHash;
+        return row;
+      }),
     );
   }
 

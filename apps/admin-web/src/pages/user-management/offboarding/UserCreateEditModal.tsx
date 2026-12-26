@@ -128,6 +128,13 @@ export default function UserCreateEditModal({
           />
         </Form.Item>
         <Form.Item
+          name="department"
+          label={t('users.field.department')}
+          rules={[{ max: 128, message: t('users.field.departmentMax') }]}
+        >
+          <Input placeholder={t('users.field.departmentPlaceholder')} maxLength={128} allowClear />
+        </Form.Item>
+        <Form.Item
           name="role"
           label={t('users.field.role')}
           initialValue="user"

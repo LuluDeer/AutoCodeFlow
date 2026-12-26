@@ -120,6 +120,10 @@ function makeRepos() {
       delegations.push(row);
       return row;
     }),
+    count: jest.fn(
+      async ({ where }: any) =>
+        delegations.filter((r) => matchEq(where, r)).length,
+    ),
     findOne: jest.fn(
       async ({ where }: any) =>
         delegations.find((r) => matchEq(where, r)) ?? null,
@@ -185,9 +189,9 @@ function makeRepos() {
   };
 }
 
-/** 最小链式 QueryBuilder：支持相等 / IN / OR 括号三类谓词。 */
-function makeQb(rows: any[]) {
-  const clauses: { sql: string; params: any }[] = [];
+/** 最小链式 QueryBuilder：支持相等 / IN / OR 括号三类谓词 + 分组聚合。 */
+function makeQb(rows: any[], sharedClauses?: { sql: string; params: any }[]) {
+  const clauses: { sql: string; params: any }[] = sharedClauses ?? [];
   const qb: any = {
     andWhere: jest.fn((sql: string, params: any) => {
       clauses.push({ sql, params });
@@ -197,11 +201,39 @@ function makeQb(rows: any[]) {
     addOrderBy: jest.fn(() => qb),
     skip: jest.fn(() => qb),
     take: jest.fn(() => qb),
+    clone: jest.fn(() => makeQb(rows, clauses)),
+    select: jest.fn(() => qb),
+    addSelect: jest.fn(() => qb),
+    groupBy: jest.fn(() => qb),
     getManyAndCount: jest.fn(async () => {
       const visible = rows.filter((r) =>
         clauses.every((c) => evalClause(r, c)),
       );
       return [visible, visible.length];
+    }),
+    getRawMany: jest.fn(async () => {
+      const visible = rows.filter((r) =>
+        clauses.every((c) => evalClause(r, c)),
+      );
+      const byStatus = new Map<
+        string,
+        { status: string; total: number; lastCompletedAt: Date | null }
+      >();
+      for (const r of visible) {
+        const entry = byStatus.get(r.status) ?? {
+          status: r.status,
+          total: 0,
+          lastCompletedAt: null,
+        };
+        entry.total += 1;
+        if (r.status === "completed" && r.decidedAt) {
+          if (!entry.lastCompletedAt || r.decidedAt > entry.lastCompletedAt) {
+            entry.lastCompletedAt = r.decidedAt;
+          }
+        }
+        byStatus.set(r.status, entry);
+      }
+      return [...byStatus.values()];
     }),
   };
   return qb;
@@ -361,7 +393,23 @@ describe("EmployeeDelegationService", () => {
       isActive: true,
     };
     const result = await service.list({ box: "received" } as any, fresh);
-    expect(result).toEqual({ data: [], total: 0, page: 1, pageSize: 20 });
+    expect(result).toEqual({
+      data: [],
+      total: 0,
+      page: 1,
+      pageSize: 20,
+      summary: {
+        total: 0,
+        statusCounts: {
+          pending: 0,
+          accepted: 0,
+          completed: 0,
+          rejected: 0,
+          cancelled: 0,
+        },
+        lastCompletedAt: null,
+      },
+    });
     // 无 grant 时直接空页返回：QB 对象虽在 service 开头构造，但全程不挂任何
     // WHERE / IN 谓词（不发 `IN ()` SQL）。核对链式谓词而非 QB 构造调用本身。
     const qb = repos.delegationRepo.createQueryBuilder.mock.results[0]
@@ -587,7 +635,8 @@ describe("EmployeeDelegationService", () => {
       getGraph: jest.fn(async () => ({ version: 1 })),
       startRun: jest.fn(async () => {
         throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-          layer: "run",
+          layer: "employee_budget",
+          scope: "run",
           scopeId: "run-1",
           availableRu: 0,
           requestedRu: 0,
@@ -615,6 +664,110 @@ describe("EmployeeDelegationService", () => {
     expect(detail.dispatchLastError).toContain("预算不足");
     expect(detail.dispatchLastError).toContain(RUN_BUDGET_REASONS.exceeded);
     expect(detail.orchestrationRunId ?? null).toBeNull();
+  });
+
+  // ── X-6 扇出读面：parentDelegationId 过滤 + 顶层 / 子单汇总 ──────────────
+
+  it("(k) 按父单过滤：只返回子委派，顶层汇总覆盖过滤后的全量集合", async () => {
+    seedDelegation({
+      id: "root-1",
+      rootId: "root-1",
+      depth: 1,
+      status: "completed",
+      decidedAt: new Date("2026-01-03T00:00:00Z"),
+    });
+    seedDelegation({
+      id: "child-1",
+      rootId: "root-1",
+      depth: 2,
+      parentDelegationId: "root-1",
+      status: "pending",
+      decidedAt: null,
+    });
+    seedDelegation({
+      id: "child-2",
+      rootId: "root-1",
+      depth: 2,
+      parentDelegationId: "root-1",
+      status: "completed",
+      decidedAt: new Date("2026-01-05T00:00:00Z"),
+    });
+    seedDelegation({
+      id: "other-1",
+      rootId: "other-1",
+      depth: 1,
+      status: "accepted",
+    });
+
+    const children = await service.list(
+      { parentDelegationId: "root-1" } as any,
+      ADMIN,
+    );
+    expect(children.data.map((d) => d.id).sort()).toEqual([
+      "child-1",
+      "child-2",
+    ]);
+    expect(children.summary.total).toBe(2);
+    expect(children.summary.statusCounts).toMatchObject({
+      pending: 1,
+      completed: 1,
+      accepted: 0,
+      rejected: 0,
+      cancelled: 0,
+    });
+    expect(children.summary.lastCompletedAt).toEqual(
+      new Date("2026-01-05T00:00:00Z"),
+    );
+
+    // 未过滤列表里，父单行挂自己的子单汇总；无子单的行为 null。
+    const all = await service.list({} as any, ADMIN);
+    const rootRow = all.data.find((d) => d.id === "root-1")!;
+    expect(rootRow.childSummary?.total).toBe(2);
+    expect(rootRow.childSummary?.statusCounts).toMatchObject({
+      pending: 1,
+      completed: 1,
+    });
+    expect(rootRow.childSummary?.lastCompletedAt).toEqual(
+      new Date("2026-01-05T00:00:00Z"),
+    );
+    const otherRow = all.data.find((d) => d.id === "other-1")!;
+    expect(otherRow.childSummary).toBeNull();
+  });
+
+  // ── X-7 在办委派背压闸：open 数达上限 → 429 ────────────────────────────
+
+  it("(l) 在办委派达上限 → 429 DELEGATION_BACKLOG_FULL，不落库", async () => {
+    for (let i = 0; i < 20; i += 1) {
+      seedDelegation({
+        id: `open-${i}`,
+        fromEmployeeId: EMP_A.id,
+        toEmployeeId: EMP_B.id,
+        status: "pending",
+        decidedAt: null,
+      });
+    }
+    const before = repos.delegations.length;
+    await expect(propose(ALICE)).rejects.toMatchObject({
+      errorCode: "DELEGATION_BACKLOG_FULL",
+      params: { limit: 20, count: 20 },
+    });
+    const err = await propose(ALICE).catch((e: unknown) => e as AppError);
+    expect(err.getStatus()).toBe(429);
+    expect(repos.delegations).toHaveLength(before);
+  });
+
+  it("(l) 在办数低于上限 → 正常发起，不触发背压闸", async () => {
+    for (let i = 0; i < 19; i += 1) {
+      seedDelegation({
+        id: `open-${i}`,
+        fromEmployeeId: EMP_A.id,
+        toEmployeeId: EMP_B.id,
+        status: "pending",
+      });
+    }
+    const detail = await propose(ALICE);
+    expect(detail.status).toBe("pending");
+    expect(repos.delegations.some((r) => r.id === detail.id)).toBe(true);
   });
 
   it("(i) truncateHandoff：2KB 截断并保留尾部省略号，空白归一为 null", () => {

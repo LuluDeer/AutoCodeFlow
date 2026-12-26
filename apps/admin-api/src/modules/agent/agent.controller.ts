@@ -4,6 +4,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Logger,
   Param,
   Post,
@@ -23,8 +24,6 @@ import {
   ApiTags,
   ApiOperation,
   ApiBearerAuth,
-  ApiProperty,
-  ApiPropertyOptional,
   ApiQuery,
   ApiOkResponse,
   ApiCreatedResponse,
@@ -74,6 +73,10 @@ import { AgentSessionGrantRevokeResponseDto } from "./dto/agent-session-grant-re
 import { AgentSessionGrantRevokeStaleResponseDto } from "./dto/agent-session-grant-revoke-stale.dto";
 import { AgentSessionGrantRevocationDto } from "./dto/agent-session-grant-revocation.dto";
 import {
+  CreateAgentSessionDto,
+  AgentSteerDto,
+} from "./dto/agent-session-create.dto";
+import {
   AgentSessionGrantRevokeDto,
   AgentSessionGrantRevokeStaleRequestDto,
 } from "./dto/agent-session-grant-revoke-reason.dto";
@@ -93,19 +96,10 @@ import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AGENT_QUEUE_NAME, type AgentJobData } from "./runtime/agent.processor";
 import { manualResumeJobOptions } from "./runtime/agent-job-options";
 import {
-  AGENT_SESSION_KINDS,
   type AgentSession,
   type AgentSessionKind,
 } from "./entities/agent-session.entity";
 import { AgentApproval } from "./entities/agent-approval.entity";
-import {
-  IsIn,
-  IsNotEmpty,
-  IsObject,
-  IsOptional,
-  IsString,
-  MaxLength,
-} from "class-validator";
 // ARCH-23 / N-12: Agent HTTP 面响应契约。
 import {
   AgentBacklogResponseDto,
@@ -161,6 +155,11 @@ import { AgentNorthStarResponseDto } from "./dto/agent-north-star.dto";
 import { SteerInboxService } from "./runtime/steer-inbox.service";
 import { projectApprovalHistoryRow } from "./approval-history-projection.util";
 import { assertAgentSessionAccess } from "./runtime/agent-session-ownership";
+import { AgentSessionAssignCollaborator } from "./runtime/agent-session-assign.collaborator";
+import {
+  AssignAgentSessionDto,
+  AssignAgentSessionResponseDto,
+} from "./dto/agent-session-assign.dto";
 // R292：同步策略快照只读面（R291 新增服务；本端点只做投影 + 同源指纹）。
 import {
   AGENT_POLICY_KEYS,
@@ -228,43 +227,6 @@ function toSessionReadView(session: AgentSession): SessionReadView {
   // ⚠️ 上面这行剥列**不要**改成黑名单/白名单——它是去重键出网的唯一闸。
   // 下面只**追加**派生字段（不改表、不改既有列形状）。
   return { ...view, ...deriveSessionWaitingState(view) };
-}
-
-export class CreateAgentSessionDto {
-  @ApiProperty({ enum: AGENT_SESSION_KINDS as unknown as string[] })
-  @IsString()
-  @IsIn(AGENT_SESSION_KINDS as unknown as string[])
-  kind: AgentSessionKind;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  title?: string;
-
-  /**
-   * 会话目标/上下文（如涉及的应用、任务、执行器）。交给 Agent 作为输入。
-   * 用自由对象而非强类型 DTO：不同 kind 的上下文结构差异很大，拉平会得到
-   * 大量可选字段且互相矛盾。
-   */
-  @IsOptional()
-  @IsObject()
-  context?: Record<string, unknown>;
-
-  /** 作用域约束（设计文档 03 §5.3）。不传 = 空 scope（不可操作任何资源）。 */
-  @ApiPropertyOptional({ type: "object", additionalProperties: true })
-  @IsOptional()
-  @IsObject()
-  scope?: Record<string, unknown>;
-}
-
-/** N8：POST /api/agent/sessions/:id/steer 的请求体。 */
-export class AgentSteerDto {
-  @ApiProperty({ description: "用户追加的 steer 正文（步边界注入下一轮模型）" })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(4000)
-  content: string;
 }
 
 /**
@@ -429,6 +391,9 @@ export class AgentController {
      */
     @Optional()
     private readonly queueFacts?: AgentQueueFactsService | null,
+    // Wave 41（r77 B-1/B-3）：会话只读交接协作者（追加在末尾 + @Optional，保持既有定位参数 spec 兼容）。
+    @Optional()
+    private readonly sessionAssign?: AgentSessionAssignCollaborator | null,
   ) {}
 
   /**
@@ -1079,8 +1044,8 @@ export class AgentController {
     grantScope?: "once" | "session",
   ) {
     const session = await this.sessions.requireById(sessionId);
-    // 切片 C：USER 仅可处置本人会话的审批单（与 pending 视域同口径）。
-    assertAgentSessionAccess(user, session);
+    // 切片 C / Wave 41：USER 仅原发起人可处置审批单（交接接收人仅只读，不可批/拒）。
+    assertAgentSessionAccess(user, session, { mode: "write" });
     const approval = await this.approvals.findByKey(approvalKey);
     if (!approval) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
@@ -1276,7 +1241,7 @@ export class AgentController {
     @CurrentUser() user: AuthUser,
   ): Promise<AgentApprovalDecisionResponseDto> {
     const session = await this.sessions.requireById(id);
-    assertAgentSessionAccess(user, session);
+    assertAgentSessionAccess(user, session, { mode: "write" });
     const approval = await this.approvals.findByKey(approvalKey);
     if (!approval) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
@@ -2073,7 +2038,7 @@ export class AgentController {
       throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
     const session = await this.sessions.requireById(id);
-    assertAgentSessionAccess(user, session);
+    assertAgentSessionAccess(user, session, { mode: "write" });
     if (session.status !== "waiting_input") {
       return {
         ok: false,
@@ -2100,5 +2065,22 @@ export class AgentController {
       wake: result.wake,
       intentId: result.intent?.id ?? null,
     };
+  }
+
+  /** Wave 41（r77 B-1/B-3）：交接会话只读归属给指定启用用户（或传 null 清空）。 */
+  @Post("sessions/:id/assign")
+  @HttpCode(200)
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "交接 Agent 会话只读归属（或清空交接人）" })
+  @ApiOkResponse({ type: AssignAgentSessionResponseDto })
+  async assignSession(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: AssignAgentSessionDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AssignAgentSessionResponseDto> {
+    if (!this.sessionAssign) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    return this.sessionAssign.assign(id, dto, user);
   }
 }

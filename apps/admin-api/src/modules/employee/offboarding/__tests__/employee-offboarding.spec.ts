@@ -117,6 +117,7 @@ interface Seed {
   workItems?: Row[];
   grants?: Row[];
   quotaLayers?: Row[];
+  memories?: Row[];
   leaseCount?: number;
   /** ⑤ 置过期能命中的租约 id（第一次 onArchive 消费掉，第二次就是 0 行）。 */
   liveLeaseIds?: string[];
@@ -140,8 +141,18 @@ function makeHarness(seed: Seed = {}) {
   };
   // 租约那张表走 raw SQL（与生产同一套 join 口径），所以这里按 SQL 分派：
   // UPDATE … RETURNING 回「本轮命中行」并把它们标成已过期；COUNT 回当前有效数。
+  // ⑦ 记忆归档同样走 raw SQL：按种子里归属本员工、active 的 role/team 记忆返回。
   const liveLeaseIds = [...(seed.liveLeaseIds ?? [])];
+  const memoryRows = (seed.memories ?? []).filter(
+    (row) =>
+      row.employeeId === EMP &&
+      row.status === "active" &&
+      ["role", "team"].includes(row.scope),
+  );
   const query = jest.fn(async (sql: string, _params?: unknown[]) => {
+    if (sql.includes('"memory"')) {
+      return memoryRows.map((row) => ({ id: row.id }));
+    }
     if (sql.trimStart().toUpperCase().startsWith("UPDATE")) {
       const rows = liveLeaseIds.map((id) => ({ id }));
       liveLeaseIds.length = 0;
@@ -566,6 +577,46 @@ describe("EmployeeOffboardingService.onArchive ④⑤⑥ 三张表的停机", ()
       leasesReleased: 2,
       grantsRevoked: 2,
     });
+  });
+
+  it("⑦ 归档该员工 active 的 role/team 共享记忆，回执与审计带 memoriesArchived", async () => {
+    const { service, query, audit } = makeService({
+      employees: [{ id: EMP, status: "published" }],
+      memories: [
+        { id: "m-role", employeeId: EMP, scope: "role", status: "active" },
+        { id: "m-team", employeeId: EMP, scope: "team", status: "active" },
+        // private / task 归属使用者，不在停机归档范围；已归档与其它员工记忆不命中。
+        {
+          id: "m-private",
+          employeeId: EMP,
+          scope: "private",
+          status: "active",
+        },
+        {
+          id: "m-archived",
+          employeeId: EMP,
+          scope: "role",
+          status: "archived",
+        },
+        { id: "m-other", employeeId: "other", scope: "role", status: "active" },
+      ],
+    });
+
+    const result = await service.onArchive(EMP, NOW);
+
+    expect(result.memoriesArchived).toBe(2);
+    const memSql = query.mock.calls
+      .map(([sql]) => sql as string)
+      .find((sql) => sql.includes('"memory"'));
+    expect(memSql).toBeTruthy();
+    expect(memSql).toContain("'role'");
+    expect(memSql).toContain("'team'");
+
+    const summaries = audit.log.mock.calls
+      .map(([payload]) => payload)
+      .filter((entry) => entry.action === EMPLOYEE_OFFBOARD_AUDIT_ACTION);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].detail).toMatchObject({ memoriesArchived: 2 });
   });
 
   it("无残留时零写：三张表一行不动，审计一行不写", async () => {

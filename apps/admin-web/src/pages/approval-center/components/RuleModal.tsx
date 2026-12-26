@@ -56,6 +56,10 @@ export function RuleModal({
       value: 'employee_grant_request',
       label: t('approvalCenter.source.employee_grant_request'),
     },
+    {
+      value: 'employee_decision',
+      label: t('approvalCenter.source.employee_decision'),
+    },
   ];
 
   const submit = async () => {

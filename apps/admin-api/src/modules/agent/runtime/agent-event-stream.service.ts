@@ -861,7 +861,8 @@ export class AgentEventStreamService implements OnModuleDestroy {
     viewer?: AuthUser | null,
   ): Promise<AgentAbortResult> {
     const session = await this.sessions.requireById(sessionId);
-    assertAgentSessionAccess(viewer, session);
+    // Wave 41（r77 B-1）：中止是写操作，交接接收人只读不可中止。
+    assertAgentSessionAccess(viewer, session, { mode: "write" });
     const attempted = !TERMINAL_STATUSES.includes(session.status);
     if (attempted) {
       // finish() 是 void 的幂等条件写：并发终态只有一个赢家，输家 affected=0。
@@ -927,7 +928,8 @@ export class AgentEventStreamService implements OnModuleDestroy {
     const clean = redactForStorage(content);
     const session = await this.sessions.requireById(sessionId);
     // 归属校验在任何写入之前：非本人零副作用（零 step/事件/steer/队列）。
-    assertAgentSessionAccess(viewer, session);
+    // Wave 41（r77 B-1）：追加消息/续跑是写操作，交接接收人只读不可操控。
+    assertAgentSessionAccess(viewer, session, { mode: "write" });
     // C6：幂等键在任何读判定之前归一化一次（非法/空 = 未提供，绝不静默改写内容）。
     const idempotencyKey = normalizeClientMessageId(clientMessageId);
     // C6 幂等早退：同 (sessionId, clientMessageId) 已落库 ⇒ 返回首次那条，零写入零续跑。

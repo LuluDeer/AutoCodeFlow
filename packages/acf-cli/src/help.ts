@@ -170,6 +170,24 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf employee chat <employeeId> "summarize the daily orders"   # prints the new sessionId',
     'acf employee chat <employeeId> "draft the weekly report" --title "Weekly report" --json',
   ],
+  chat: [
+    'acf chat <employeeId>   # interactive REPL; omit employeeId on a TTY for the picker',
+    'acf chat --session <agentSessionId>   # resume an existing session',
+    'acf chat <employeeId> --plan   # enter plan mode on the first session',
+  ],
+  plan: [
+    'acf plan <sessionId>   # show the active plan card (default action)',
+    'acf plan <sessionId> enter --goal "Ship the fix"',
+    'acf plan <sessionId> approve',
+    'acf plan <sessionId> reject',
+    'acf plan <sessionId> exit',
+  ],
+  'employee ask': [
+    'acf employee ask <employeeId> "summarize the daily orders" --stream',
+    'git diff | acf employee ask <employeeId> --stream   # piped stdin',
+    'acf employee ask <employeeId> --session <agentSessionId> --stream --json',
+    'acf employee ask <employeeId> "review this" --file report.md --plan',
+  ],
   'employee sessions': [
     'acf employee sessions <employeeId>',
     'acf employee sessions <employeeId> --json',
@@ -188,6 +206,11 @@ export const EXAMPLES: Record<string, string[]> = {
   ],
   'employee deny': [
     'acf employee deny <sessionId> <approvalKey>   # ADMIN-only today; server records no rationale',
+  ],
+  watch: [
+    'acf watch   # live mission control: approvals, sessions, executors (↑/↓ a/d r q)',
+    'acf watch --interval 2 --employee <employeeId>',
+    'acf watch --once --json   # one NDJSON snapshot for scripts',
   ],
   'apikey create': [
     'acf apikey create --name ci-deploy --scope trigger',

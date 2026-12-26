@@ -30,6 +30,7 @@ import { TelemetryOptin } from "./entities/telemetry-optin.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 import { Executor } from "../executor/entities/executor.entity";
 import { AgentSessionService } from "./runtime/agent-session.service";
+import { AgentSessionAssignCollaborator } from "./runtime/agent-session-assign.collaborator";
 // W40-6：模型步成本的查价口（只读 model_prices，写入时算）。
 import { AgentStepCostService } from "./runtime/agent-step-cost.service";
 import { AgentBacklogService } from "./runtime/agent-backlog.service";
@@ -190,6 +191,8 @@ import {
   ],
   providers: [
     AgentSessionService,
+    // Wave 41（r77 B-1/B-3）：会话只读交接协作者（不撑大 AgentSessionService / AgentController）。
+    AgentSessionAssignCollaborator,
     // W40-6 / X-23：步骤成本查价口（只读 model_prices；失败即 NULL，不阻断写入）。
     AgentStepCostService,
     // R202：与队列「对账」（积压判据的接线层）。独立 provider ——

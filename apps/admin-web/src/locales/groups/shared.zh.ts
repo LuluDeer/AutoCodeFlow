@@ -75,6 +75,7 @@ export default {
   'common.copyFailed': '复制失败，请检查浏览器剪贴板权限',
   'common.listSep.comma': '、',
   'common.listSep.semicolon': '；',
+  'common.retry': '重试',
   'cron.desc.daily': '每天 {{times}}',
   'cron.desc.everyMinute': '每分钟',
   'cron.desc.everyNMinutes': '每 {{n}} 分钟',

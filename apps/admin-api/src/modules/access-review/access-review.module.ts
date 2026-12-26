@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { AccessReviewController } from "./access-review.controller";
+import { AccessReviewOverdueService } from "./access-review-overdue.service";
 import { AccessReviewService } from "./access-review.service";
 import { AccessReviewCampaign } from "./entities/access-review-campaign.entity";
 import { AccessReviewItem } from "./entities/access-review-item.entity";
@@ -24,7 +25,7 @@ import { AccessReviewItem } from "./entities/access-review-item.entity";
 @Module({
   imports: [TypeOrmModule.forFeature([AccessReviewCampaign, AccessReviewItem])],
   controllers: [AccessReviewController],
-  providers: [AccessReviewService],
-  exports: [AccessReviewService],
+  providers: [AccessReviewService, AccessReviewOverdueService],
+  exports: [AccessReviewService, AccessReviewOverdueService],
 })
 export class AccessReviewModule {}

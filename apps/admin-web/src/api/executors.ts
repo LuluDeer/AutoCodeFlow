@@ -143,6 +143,12 @@ export interface Executor {
     available?: boolean;
     discoveredAt?: string;
   }> | null;
+  /** W41-F (F-2)：执行器心跳上报的日志保留天数（null = 未上报）。 */
+  logRetentionDays?: number | null;
+  /** W41-F (F-2)：执行器本地最早保留日志时间（null = 未上报或无文件）。 */
+  oldestLogAt?: string | null;
+  /** W43-F：设备归属备注（PATCH /executors/:id 维护，null = 无备注）。 */
+  ownerNote?: string | null;
 }
 
 /**
@@ -423,10 +429,16 @@ export const executorsApi = {
     client.get('/config/executor-shared-token') as Promise<SharedTokenResult>,
   generateSharedToken: () =>
     client.post('/config/executor-shared-token/generate') as Promise<{ token: string }>,
-  list: (signal?: AbortSignal) =>
-    signal
-      ? client.get('/executors', { signal }) as Promise<Executor[]>
-      : client.get('/executors') as Promise<Executor[]>,
+  /**
+   * GET /executors。`params.mine=true` 时只返回当前用户绑定/关联的执行器
+   * （后端按 lastHeartbeat DESC、id DESC 稳定排序）。
+   */
+  list: (signal?: AbortSignal, params?: { mine?: boolean }) => {
+    const query = params?.mine ? { mine: '1' } : undefined;
+    return signal
+      ? client.get('/executors', { params: query, signal }) as Promise<Executor[]>
+      : client.get('/executors', { params: query }) as Promise<Executor[]>;
+  },
   /** Round5 DF：当前用户绑定的设备（审批按钮属主门控用）。 */
   mine: (signal?: AbortSignal) =>
     signal
@@ -446,7 +458,7 @@ export const executorsApi = {
     signal
       ? client.get(`/executors/${id}`, { signal }) as Promise<Executor>
       : client.get(`/executors/${id}`) as Promise<Executor>,
-  update: (id: string, data: Partial<Executor>) =>
+  update: (id: string, data: Partial<Executor> & { ownerNote?: string | null }) =>
     client.patch(`/executors/${id}`, data) as Promise<Executor>,
   getGroups: (signal?: AbortSignal) =>
     signal

@@ -53,6 +53,9 @@ import { approvalCommand } from './commands/approval.js';
 import { mutexCommand } from './commands/mutex.js';
 import { artifactCommand } from './commands/artifact.js';
 import { templateCommand } from './commands/template.js';
+import { registerChatCommand } from './commands/chat.js';
+import { registerPlanCommand } from './commands/plan.js';
+import { registerWatchCommand } from './commands/watch.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { redactUrlUserInfo } from './redact.js';
 import { applyExamples } from './help.js';
@@ -150,6 +153,10 @@ program.addCommand(approvalCommand());
 program.addCommand(mutexCommand());
 program.addCommand(artifactCommand());
 program.addCommand(templateCommand());
+// Wave 42：交互式员工会话（chat）、计划审批（plan）与实时终端看板（watch）。
+registerChatCommand(program);
+registerPlanCommand(program);
+registerWatchCommand(program);
 
 // acf config show / set
 const configCmd = new Command('config').description('View or update CLI configuration');

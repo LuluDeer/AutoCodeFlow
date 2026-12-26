@@ -132,6 +132,34 @@ export class KbDocService {
     return { data, total, page: safePage, pageSize: safePageSize };
   }
 
+  /**
+   * 导出取数：复用读面同一份可见性谓词（谓词进 SQL WHERE，不先召回再内存过滤），
+   * 非归档文档按 `updatedAt DESC / id DESC`；`projectId` 可选收窄。
+   */
+  async exportDocs(
+    user: { id: number; role: UserRole },
+    projectId?: string,
+  ): Promise<KbDocRow[]> {
+    const isAdmin = user.role === UserRole.ADMIN;
+    const projectIds = isAdmin ? [] : await this.getProjectIds(user.id);
+
+    const qb = this.repo
+      .createQueryBuilder("doc")
+      .where("doc.archivedAt IS NULL");
+    if (!isAdmin) {
+      this.applyVisibilityPredicate(qb, user.id, projectIds);
+    }
+    const trimmedProjectId = projectId?.trim();
+    if (trimmedProjectId) {
+      qb.andWhere("doc.projectId = :projectId", {
+        projectId: trimmedProjectId,
+      });
+    }
+
+    qb.orderBy("doc.updatedAt", "DESC").addOrderBy("doc.id", "DESC");
+    return qb.getMany();
+  }
+
   /** 单篇详情：同样的可见性校验；不可见与不存在统一 404（防枚举）。 */
   async getById(
     id: string,

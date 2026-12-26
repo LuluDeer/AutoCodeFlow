@@ -112,7 +112,8 @@ describe("judgeNodeReservation（预留前判定）", () => {
     expect(err.errorCode).toBe(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED);
     expect(err.getStatus()).toBe(409);
     expect(err.params).toMatchObject({
-      layer: "run",
+      layer: "employee_budget",
+      scope: "run",
       scopeId: RUN,
       availableRu: "0.5000",
       requestedRu: "1.0000",
@@ -233,7 +234,8 @@ describe("judgeNodeReservation · run 级上限（两层取更严）", () => {
     });
     const err = nodeReservationDeniedError(check);
     expect(err.params).toMatchObject({
-      layer: "run",
+      layer: "employee_budget",
+      scope: "run",
       scopeId: RUN,
       availableRu: "0.5000",
       requestedRu: "1.0000",
@@ -253,7 +255,11 @@ describe("judgeNodeReservation · run 级上限（两层取更严）", () => {
     );
     expect(check).toMatchObject({ verdict: "deny", deniedBy: "allocation" });
     const err = nodeReservationDeniedError(check);
-    expect(err.params).toMatchObject({ layer: "run", scopeId: RUN });
+    expect(err.params).toMatchObject({
+      layer: "employee_budget",
+      scope: "run",
+      scopeId: RUN,
+    });
     expect(
       (err.params as { availableRu?: string } | undefined)?.availableRu,
     ).toBe("0.0000");

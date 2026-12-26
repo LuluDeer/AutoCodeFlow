@@ -8,6 +8,7 @@ import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { DataRetentionErrors } from "./data-retention.errors";
 import {
+  buildChildCleanupSql,
   buildDeleteSql,
   buildSweepCandidatesSql,
   groupActiveHolds,
@@ -231,6 +232,13 @@ export class DataRetentionService {
             ? await this.runAuditBypassDelete(deleteSql, deleteParams)
             : await this.dataSourceQuery(deleteSql, deleteParams);
         deleted = returningRows(rawDeleted).length;
+
+        // 无 FK 级联的派生子表（血缘 / 分块）随主行连带清理；有 FK CASCADE 的
+        // 版本表由 DB 级联，不在此列。
+        const childSql = buildChildCleanupSql(spec);
+        if (childSql) {
+          await this.dataSourceQuery(childSql, [ids]);
+        }
       }
       results.push({
         dataClass: spec.dataClass,

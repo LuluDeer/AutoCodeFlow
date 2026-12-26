@@ -282,6 +282,10 @@ try {
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
       // R31：ipc.ts 新增的 r31-ipc 注册面；本用例只驱动 revealWorkspacePath，按 no-op 桩注入。
       './r31-ipc': { registerR31IpcHandlers: () => {} },
+      // Wave 42 DESK-2 / DESK-4：lead 收口在 ipc.ts 接入的 Git checkpoint 与混合模型 IPC 注册面。
+      // 本用例只驱动 revealWorkspacePath，按 no-op 桩注入即可。
+      './git-checkpoint-ipc': { registerGitCheckpointIpc: () => {} },
+      './hybrid-models-ipc': { registerHybridModelsIpc: () => {} },
       // R5：ipc.ts 的待审批通知判定（纯函数，反向依赖 notifier 单例由 index.ts 注入）。
       // 本用例只驱动 revealWorkspacePath，不经过通知路径，按纯函数桩注入即可。
       '../notifier': { shouldEmitLocalSessionAttention: () => false },

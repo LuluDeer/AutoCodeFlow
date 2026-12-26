@@ -117,6 +117,42 @@ export class ExecutorPackageResponseDto {
   })
   projectId: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ["ring", "percent"],
+    description: "W43-F：本次推送灰度策略（null = 旧全量推送）",
+  })
+  rolloutStrategy: "ring" | "percent" | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ["canary", "1", "10", "50", "100"],
+    description: "W43-F：ring 策略批次环（其余策略为 null）",
+  })
+  rolloutRing: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: "integer",
+    description: "W43-F：percent 策略目标百分比（其余策略为 null）",
+  })
+  rolloutPercent: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ["pending", "in_progress", "completed", "paused", "failed"],
+    description: "W43-F：灰度状态；任一失败即停在当前环（不自动回滚旧版本）",
+  })
+  rolloutState: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: "object",
+    additionalProperties: true,
+    description: "W43-F：灰度元信息（批次/百分比/失败目标/原因/时间戳）",
+  })
+  rolloutMeta: Record<string, unknown> | null;
+
   @ApiProperty({ description: "创建时间（ISO-8601）" })
   createdAt: Date;
 

@@ -2,6 +2,7 @@
 
 import type { TabSwitchDetail } from './tab-switch';
 import type { ThemeMode } from './theme/theme-mode';
+import type { QuickAskExpandPayload } from './quick-ask-api';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // renderer 侧的 `window.electronAPI` **全局类型契约**（R196）
@@ -529,6 +530,17 @@ export interface AcfConsoleBridge {
         data?: GlobalShortcutStatusView;
       }
   >;
+  /** W42 DESK-1：快捷提问窗的全局快捷键槽位（默认关闭，设置页 opt-in）。 */
+  quickAskShortcutStatus: () => Promise<AcfConsoleResult<GlobalShortcutStatusView>>;
+  quickAskShortcutSet: (input: { enabled: boolean }) => Promise<
+    | { ok: true; data: GlobalShortcutStatusView }
+    | {
+        ok: false;
+        error: string;
+        reason?: GlobalShortcutFailureReason;
+        data?: GlobalShortcutStatusView;
+      }
+  >;
   employeeSessionSearch: (input: {
     q: string;
     role?: string;
@@ -564,6 +576,16 @@ export interface AcfConsoleBridge {
     clear?: boolean;
   }) => Promise<AcfConsoleResult<unknown>>;
   onEmployeeNotificationSeenChanged?: (handler: (payload: unknown) => void) => () => void;
+  /** W42 DESK-3：本机文件夹 → 知识库同步（5 条 channel + 状态广播）。 */
+  kbSyncList: () => Promise<AcfConsoleResult<unknown>>;
+  kbSyncPickAndAdd: (input: {
+    kbFolder?: string;
+    visibility?: 'private' | 'team' | 'authenticated';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  kbSyncRemove: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  kbSyncTogglePause: (input: { id: string; paused?: boolean }) => Promise<AcfConsoleResult<unknown>>;
+  kbSyncNow: (input?: { id?: string }) => Promise<AcfConsoleResult<unknown>>;
+  onKbSyncStatusChanged?: (handler: (payload: unknown) => void) => () => void;
   /** W31：本机执行器 /health 只读投影（资源/冲突态/权威运行计数）。 */
   getExecutorHealth?: () => Promise<unknown>;
   employeeAuditResource: (input: {
@@ -846,6 +868,14 @@ export interface ElectronApiBridge {
 
   // ── 剪贴板 / 事件订阅 ──
   writeClipboardText: (text: string) => Promise<any>;
+  /** W42 DESK-1：Spotlight 式快捷提问窗窄桥（剪贴板读取 / Pin / 隐藏 / 展开回主窗）。 */
+  quickAsk: {
+    clipboardRead: () => Promise<AcfConsoleResult<{ text: string; truncated: boolean }>>;
+    togglePin: () => Promise<AcfConsoleResult<{ pinned: boolean }>>;
+    hide: () => Promise<AcfConsoleResult<null>>;
+    expand: (input: QuickAskExpandPayload) => Promise<AcfConsoleResult<{ delivered: boolean }>>;
+    onExpand: (cb: (payload: QuickAskExpandPayload) => void) => () => void;
+  };
   onLogLine: (cb: (line: string) => void) => () => void;
   onStatusChange: (cb: (status: string) => void) => () => void;
   // 托盘/深链切 tab：旧实现只送 string，T1/T3 深链送带 historyExecutionId 的对象。
@@ -956,6 +986,21 @@ export interface ElectronApiBridge {
     failed?: Array<{ seq?: number; stepId?: string; path?: string; reason?: string }>;
     error?: string;
   }>>;
+  /** W42 DESK-2：影子 git 工作区检查点（list / diff / restore）。 */
+  listGitCheckpoints: (input: { sessionId: string }) => Promise<LocalAgentResult<Array<{
+    ref: string; stepId: string; label: string; createdAt: string; fileCount: number;
+  }>>>;
+  diffGitCheckpoint: (input: { sessionId: string; ref: string }) => Promise<LocalAgentResult<{
+    files: Array<{
+      path: string; status: string; additions: number; deletions: number; unifiedDiff: string;
+      binary?: boolean; truncated?: boolean;
+    }>;
+    truncated?: boolean;
+  }>>;
+  restoreGitCheckpoint: (input: { sessionId: string; ref: string; force?: boolean }) => Promise<LocalAgentResult<
+    | { ok: true; ref: string; restoredFiles: number; deletedFiles: number; safetyRef: string }
+    | { ok: false; conflicts: string[]; error?: string }
+  >>;
   /** 本机模型端点探测：候选只含 baseUrl/model/source，无 apiKey。 */
   /** 最近工作区（绝对路径，最多 10），用于新建时复用；只有此通道与 pickWorkspace 回传绝对路径。 */
   readRecentWorkspaces: () => Promise<LocalAgentResult<string[]>>;
@@ -964,6 +1009,46 @@ export interface ElectronApiBridge {
   probeLocalProviders: () => Promise<LocalAgentResult<{
     candidates: Array<{ id: string; baseUrl: string; model: string; source: string }>;
     failures: Array<{ baseUrl: string; reason: string; detail?: string }>;
+  }>>;
+  /** W42 DESK-4：混合模型快照（已配置本机 / 本机探测 / 企业中继只读模型表）。 */
+  listHybridModels: () => Promise<LocalAgentResult<{
+    localConfigured: Array<{
+      id: string;
+      providerId: string;
+      providerLabel: string;
+      model: string;
+      label: string;
+      primary: boolean;
+      enabled: boolean;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+      baseUrlMasked?: string;
+      latencyMs?: number;
+    }>;
+    localDiscovered: Array<{
+      id: string;
+      providerId: string;
+      providerLabel: string;
+      model: string;
+      label: string;
+      baseUrl: string;
+      source: 'ollama' | 'lm-studio' | 'llama-cpp' | 'vllm' | 'configured';
+      capability: 'chat' | 'embedding';
+      latencyMs?: number;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+    }>;
+    enterpriseRelayModels: Array<{
+      id: string;
+      label: string;
+      provider: string;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+    }>;
+    probedAt: string;
   }>>;
   /** 中台连接态：只读状态 / 显式探活 / 本机程序只读列表。 */
   getConnectionStatus: () => Promise<LocalAgentResult<ConnectionStatusView>>;

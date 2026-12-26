@@ -24,6 +24,7 @@ const STATUS_TAG_COLOR: Record<DutyRunStatus, string> = {
   skipped_cooldown: 'default',
   skipped_budget: 'warning',
   failed: 'error',
+  missed: 'volcano',
 };
 
 export default function RunsDrawer({ charter, onClose }: RunsDrawerProps) {
@@ -52,8 +53,13 @@ export default function RunsDrawer({ charter, onClose }: RunsDrawerProps) {
   }, [charter, status, t]);
 
   const statusOptions = (
-    ['running', 'succeeded', 'skipped_cooldown', 'skipped_budget', 'failed'] as const
-  ).map((value) => ({ value, label: t(RUN_STATUS_LABELS[value]) }));
+    ['running', 'succeeded', 'skipped_cooldown', 'skipped_budget', 'failed', 'missed'] as const
+  ).map((value) => ({
+    value,
+    label: t(RUN_STATUS_LABELS[value], {
+      defaultValue: value === 'missed' ? 'Missed' : value,
+    }),
+  }));
 
   return (
     <Drawer
@@ -84,7 +90,9 @@ export default function RunsDrawer({ charter, onClose }: RunsDrawerProps) {
               dataIndex: 'status',
               render: (value: DutyRunStatus) => (
                 <Tag color={STATUS_TAG_COLOR[value]}>
-                  {t(RUN_STATUS_LABELS[value])}
+                  {t(RUN_STATUS_LABELS[value], {
+                    defaultValue: value === 'missed' ? 'Missed' : value,
+                  })}
                 </Tag>
               ),
             },

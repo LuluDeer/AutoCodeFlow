@@ -100,6 +100,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'kb-doc.restore': 'audit.action.kb_doc_restore',
   'auth.login': 'audit.action.auth_login',
   'agent.session_grant.revoke': 'audit.action.agent_session_grant_revoke',
+  'agent.session.assign': 'audit.action.agent_session_assign',
+  'employee.reactivate': 'audit.action.employee_reactivate',
   'auth.logout': 'audit.action.auth_logout',
   'agent.session_grant.export': 'audit.action.agent_session_grant_export',
   'auth.session.revoke': 'audit.action.auth_session_revoke',

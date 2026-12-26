@@ -824,6 +824,12 @@
       "reason": "事件订阅过滤 DSL 的 { all: [...] } 视图模型；后端 filter 为自由 jsonb，OpenAPI 不生成独立同名 schema（W16-5）。",
       "owner": "arch-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/executor-packages.ts\tRolloutPushPayload",
+      "reason": "待处置（未配对）：RolloutPushPayload 是推送灰度策略请求体视图模型（strategy/ring/percent），生成合同里没有同名 schema ⇒ 无字段可比面。待 openapi/api-types 主控重导后纳入配对；当前前端按后端 DTO 契约消费。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
     }
   ]
 }

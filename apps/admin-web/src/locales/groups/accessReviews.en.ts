@@ -42,4 +42,6 @@ export default {
   'accessReviews.item.decision': 'Decision',
   'accessReviews.item.decidedBy': 'Decided by',
   'accessReviews.item.note': 'Note',
+  'accessReviews.status.overdue': 'Overdue',
+  'accessReviews.filter.all': 'All',
 };

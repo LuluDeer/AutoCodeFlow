@@ -16,6 +16,7 @@ import {
   buildSessionSnippet,
   encodeSessionQueryCursor,
   normalizeSessionQuery,
+  resolveSessionQueryAssigneeId,
   resolveSessionQueryOwnerTokens,
   type SessionQuerySearchInput,
 } from "./session-query.util";
@@ -83,7 +84,8 @@ export class AgentSessionQueryService {
     viewer?: AuthUser | null,
   ): Promise<SessionQuerySyncResult> {
     const session = await this.sessions.requireById(sessionId);
-    assertAgentSessionAccess(viewer, session);
+    // Wave 41（r77 B-1）：重建检索文档属写操作，交接接收人只读不可触发。
+    assertAgentSessionAccess(viewer, session, { mode: "write" });
 
     const steps = await this.sessions.listSteps(sessionId);
     const drafts = buildSessionSearchDocs(sessionId, steps);
@@ -111,8 +113,13 @@ export class AgentSessionQueryService {
   ): Promise<SessionQueryPage> {
     const query = normalizeSessionQuery(input);
     const ownerTokens = resolveSessionQueryOwnerTokens(viewer);
-    if (ownerTokens !== null && ownerTokens.length === 0) {
-      // 非管理员却拿不到任何归属 token：fail-closed，不退化成全量。
+    const assigneeUserId = resolveSessionQueryAssigneeId(viewer);
+    if (
+      ownerTokens !== null &&
+      ownerTokens.length === 0 &&
+      assigneeUserId === null
+    ) {
+      // 非管理员却拿不到任何归属 token 或用户 id：fail-closed，不退化成全量。
       return {
         items: [],
         nextCursor: null,
@@ -128,6 +135,7 @@ export class AgentSessionQueryService {
       to: query.to,
       cursor: query.cursor,
       ownerTokens,
+      assigneeUserId,
     };
     const pageSql = buildSessionSearchSql(conditions, query.limit);
     const rows = await this.docs.query<SessionSearchRow[]>(

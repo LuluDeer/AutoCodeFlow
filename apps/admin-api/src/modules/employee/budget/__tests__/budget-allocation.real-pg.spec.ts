@@ -384,7 +384,8 @@ describeWithPg("BudgetAllocation real PG（P3-C §5）", () => {
     expect(err.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
     expect(err.getStatus()).toBe(409);
     expect(err.params).toMatchObject({
-      layer: "employee",
+      layer: "employee_budget",
+      scope: "employee",
       scopeId: root.scopeId,
       availableRu: 0,
       requestedRu: 1000,
@@ -445,10 +446,14 @@ describeWithPg("BudgetAllocation real PG（P3-C §5）", () => {
     ).resolves.toMatchObject({ amountRu: 800 });
     const blocked = await captureAppError(() => service.reserve(root.id, 1));
     expect(blocked.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
-    expect(blocked.params).toMatchObject({ layer: "employee", availableRu: 0 });
+    expect(blocked.params).toMatchObject({
+      layer: "employee_budget",
+      scope: "employee",
+      availableRu: 0,
+    });
   });
 
-  it("祖父层不足：409 EMPLOYEE_BUDGET_EXHAUSTED layer='employee'，全部层回滚零变化", async () => {
+  it("祖父层不足：409 EMPLOYEE_BUDGET_EXHAUSTED 归一闸层 employee_budget，全部层回滚零变化", async () => {
     const chain = await createChain(service, [1000, 890, 780, 670]);
     await service.reserve(chain.run.id, 100);
     const before = await ds.query(
@@ -461,7 +466,8 @@ describeWithPg("BudgetAllocation real PG（P3-C §5）", () => {
     expect(err.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
     expect(err.getStatus()).toBe(409);
     expect(err.params).toMatchObject({
-      layer: "employee",
+      layer: "employee_budget",
+      scope: "employee",
       scopeId: chain.employee.scopeId,
       availableRu: 10,
       requestedRu: 20,

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import { Drawer, Empty, Select, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 
 import StateError from '../../components/StateError';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -119,6 +120,20 @@ export default function AutomationRunsDrawer({
         dataIndex: 'actionType',
         width: 120,
         render: (value: string) => actionTypeLabel(t, value),
+      },
+      {
+        title: t('personalAutomations.runs.column.session'),
+        key: 'session',
+        width: 130,
+        render: (_: unknown, record: PersonalAutomationRun) =>
+          record.sessionId ? (
+            <Link
+              to={`/agent-sessions?sessionId=${encodeURIComponent(record.sessionId)}`}
+              aria-label={t('personalAutomations.runs.openSession')}
+            >
+              {t('personalAutomations.runs.openSession')}
+            </Link>
+          ) : null,
       },
       {
         title: t('personalAutomations.runs.column.createdAt'),

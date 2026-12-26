@@ -71,6 +71,8 @@ export interface AgentSession {
   contextFoldLedger?: Array<Record<string, unknown>> | null;
   /** W32：子代理超时截止时刻（RFC3339）。 */
   subagentTimeoutAt?: string | null;
+  /** W41-B 会话只读交接：当前指派接收人（null = 未指派）。 */
+  assignedToUserId?: number | null;
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;

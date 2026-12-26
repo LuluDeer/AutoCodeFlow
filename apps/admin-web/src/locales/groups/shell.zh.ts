@@ -370,6 +370,13 @@ export default {
     '记忆升格已批准',
   'shell.notification.kind.employee_memory_promotion_rejected':
     '记忆升格已拒绝',
+  'shell.notification.kind.agent_approval_pending': '有新的待审批',
+  'shell.notification.kind.employee_grant_request_pending': '有新的授权申请待审批',
+  'shell.notification.kind.approval_escalation': '审批已升级',
+  'shell.notification.kind.agent_session_assigned': '会话已交接给你',
+  'shell.notification.kind.employee_duty_missed': '值守漏跑告警',
+  'shell.notification.kind.oncall_alert_unmatched_digest': '有未匹配的告警',
+  'shell.notification.kind.access_review_campaign_overdue': '权限复核已逾期',
   'shell.notification.kind.unknown': '新通知',
   'statusLabel.artifact.failed': '产物预览失败',
   'statusLabel.artifact.forbidden': '没有权限预览该产物',

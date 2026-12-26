@@ -49,6 +49,20 @@ function titleOfKind(kind: string, t: TFunction): string {
       return t("shell.notification.kind.employee_memory_promotion_approved");
     case "employee.memory.promotion.rejected":
       return t("shell.notification.kind.employee_memory_promotion_rejected");
+    case "agent.approval.pending":
+      return t("shell.notification.kind.agent_approval_pending");
+    case "employee.grant.request.pending":
+      return t("shell.notification.kind.employee_grant_request_pending");
+    case "approval.escalation":
+      return t("shell.notification.kind.approval_escalation");
+    case "agent.session.assigned":
+      return t("shell.notification.kind.agent_session_assigned");
+    case "employee.duty.missed":
+      return t("shell.notification.kind.employee_duty_missed");
+    case "oncall.alert.unmatched_digest":
+      return t("shell.notification.kind.oncall_alert_unmatched_digest");
+    case "access_review.campaign.overdue":
+      return t("shell.notification.kind.access_review_campaign_overdue");
     default:
       return t("shell.notification.kind.unknown");
   }

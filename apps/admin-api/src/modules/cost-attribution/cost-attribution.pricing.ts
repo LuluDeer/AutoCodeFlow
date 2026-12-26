@@ -1,26 +1,35 @@
 /**
- * 定价快照读取与整数成本计算（R6 口径：查询时按可用价目表估算，不编造金额）。
+ * 定价快照读取与整数成本计算（R6 / W41 D-3 口径：按调用发生时刻的点时单价估算，不编造金额）。
  *
  * 与并行切片 W16-2 的 `model_prices` 表（迁移 1790000000324，
  * `llm-gateway-budget.service.ts` 的 `estimateCostMicroUsd`）逐字对齐：
  *   · 单价单位 = **微美元 / 1000 token**（`inputMicroUsdPer1k` / `outputMicroUsdPer1k`）；
  *   · 成本 = `ceil(promptTokens * inputPer1k / 1000)` + `ceil(completionTokens * outputPer1k / 1000)`；
  *   · 匹配顺序：`provider/model` 复合键优先（按 `/` 拆分 `modelResolved`），其次按
- *     `model` 单列（多 provider 同名模型时取 `effectiveFrom` 最新的一条）。
+ *     `model` 单列；提供调用时刻 `at` 时选取 `effectiveFrom <= at` 的最新单价，若全部
+ *     单价均晚于 `at` 则回落到最旧一条，缺省 `at` 时保留既有「最新单价」行为。
  *
  * 优先级：`model_prices`（不存在或读取失败即降级）→ `system_configs` JSON 单价
  * 映射 → 内置默认单价表（刻意为空：未登记单价的模型一律 `priced=false`、cost=0，
- * 由 `unpricedCalls` / `unpricedCoverage` 如实暴露，绝不编造金额）。
+ * 由 `unpricedCalls` / `unpricedCoverage` / `amountIsLowerBound` 如实暴露，绝不编造金额）。
  */
 export interface ModelPrice {
   readonly inputMicroUsdPer1k: bigint;
   readonly outputMicroUsdPer1k: bigint;
 }
 
-/** 价目表快照：按 (provider, model) 与按 model 两条索引同时持有。 */
+/** 带生效时间戳的单价版本，用于点时查价（`effectiveFromMs === null` 表示无版本兜底价）。 */
+export interface DatedModelPrice {
+  readonly price: ModelPrice;
+  readonly effectiveFromMs: number | null;
+}
+
+/** 价目表快照：按 (provider, model) 与按 model 两条索引同时持有最新价与完整历史版本。 */
 export interface PriceBook {
   readonly byProviderModel: Map<string, ModelPrice>;
   readonly byModel: Map<string, ModelPrice>;
+  readonly historyByProviderModel?: Map<string, DatedModelPrice[]>;
+  readonly historyByModel?: Map<string, DatedModelPrice[]>;
 }
 
 /** 内置默认单价表：空表是刻意的，避免为未登记模型编造金额。 */
@@ -30,6 +39,8 @@ export function createPriceBook(): PriceBook {
   return {
     byProviderModel: new Map<string, ModelPrice>(),
     byModel: new Map<string, ModelPrice>(),
+    historyByProviderModel: new Map<string, DatedModelPrice[]>(),
+    historyByModel: new Map<string, DatedModelPrice[]>(),
   };
 }
 
@@ -52,6 +63,7 @@ const OUTPUT_KEYS = [
   "output_price_micro_usd_per1k",
   "outputMicroUsdPer1K",
 ] as const;
+const EFFECTIVE_FROM_KEYS = ["effectiveFrom", "effective_from"] as const;
 
 /** 单价配置键（`system_configs.key`）。 */
 export const MODEL_PRICES_CONFIG_KEYS = [
@@ -93,9 +105,39 @@ function firstBigInt(
   return null;
 }
 
-export function priceRowToModelPrice(
+function parseTimestampMs(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const ms = Date.parse(value.trim());
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function firstTimestampMs(
   row: Record<string, unknown>,
-): { provider: string; model: string; price: ModelPrice } | null {
+  keys: readonly string[],
+): number | null {
+  for (const key of keys) {
+    const ms = parseTimestampMs(row[key]);
+    if (ms !== null) return ms;
+  }
+  return null;
+}
+
+export function priceRowToModelPrice(row: Record<string, unknown>): {
+  provider: string;
+  model: string;
+  price: ModelPrice;
+  effectiveFromMs: number | null;
+} | null {
   const model = firstString(row, MODEL_KEYS);
   const input = firstBigInt(row, INPUT_KEYS);
   const output = firstBigInt(row, OUTPUT_KEYS);
@@ -104,30 +146,64 @@ export function priceRowToModelPrice(
     provider: typeof row["provider"] === "string" ? row["provider"].trim() : "",
     model,
     price: { inputMicroUsdPer1k: input, outputMicroUsdPer1k: output },
+    effectiveFromMs: firstTimestampMs(row, EFFECTIVE_FROM_KEYS),
   };
 }
 
-function putIntoBook(
+function compareDatedPriceDesc(a: DatedModelPrice, b: DatedModelPrice): number {
+  if (a.effectiveFromMs === b.effectiveFromMs) return 0;
+  if (a.effectiveFromMs === null) return 1;
+  if (b.effectiveFromMs === null) return -1;
+  return b.effectiveFromMs - a.effectiveFromMs;
+}
+
+function appendHistory(
+  map: Map<string, DatedModelPrice[]> | undefined,
+  key: string,
+  entry: DatedModelPrice,
+): void {
+  if (!map) return;
+  const list = map.get(key);
+  if (list) list.push(entry);
+  else map.set(key, [entry]);
+}
+
+function sortHistoryAndSyncLatest(
+  historyMap: Map<string, DatedModelPrice[]> | undefined,
+  latestMap: Map<string, ModelPrice>,
+): void {
+  if (!historyMap) return;
+  for (const [key, list] of historyMap.entries()) {
+    list.sort(compareDatedPriceDesc);
+    if (list.length > 0) {
+      latestMap.set(key, list[0].price);
+    }
+  }
+}
+
+function putConfigIntoBook(
   book: PriceBook,
   provider: string,
   model: string,
   price: ModelPrice,
-  overwrite: boolean,
 ): void {
+  const dated: DatedModelPrice = { price, effectiveFromMs: null };
   if (provider) {
     const composite = `${provider}\u0000${model}`;
-    if (overwrite || !book.byProviderModel.has(composite)) {
+    if (!book.byProviderModel.has(composite)) {
       book.byProviderModel.set(composite, price);
+      appendHistory(book.historyByProviderModel, composite, dated);
     }
   }
-  if (overwrite || !book.byModel.has(model)) {
+  if (!book.byModel.has(model)) {
     book.byModel.set(model, price);
+    appendHistory(book.historyByModel, model, dated);
   }
 }
 
 /**
- * 从 `model_prices` 行构建价目表。调用方需已按 `effectiveFrom DESC` 排序，
- * 因此 `byModel` 只保留首次出现的模型名 = 最新生效价（与 W16-2 查价一致）。
+ * 从 `model_prices` 行构建价目表（含全部历史版本）。
+ * 按 `effectiveFrom DESC` 排序：无 `at` 查询时取最新价，传 `at` 时按点时单价匹配。
  */
 export function loadModelPriceRows(
   rows: readonly unknown[],
@@ -137,10 +213,25 @@ export function loadModelPriceRows(
   for (const raw of rows) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const parsed = priceRowToModelPrice(raw as Record<string, unknown>);
-    if (parsed) {
-      putIntoBook(book, parsed.provider, parsed.model, parsed.price, false);
+    if (!parsed) continue;
+    const dated: DatedModelPrice = {
+      price: parsed.price,
+      effectiveFromMs: parsed.effectiveFromMs,
+    };
+    if (parsed.provider) {
+      const composite = `${parsed.provider}\u0000${parsed.model}`;
+      if (!book.byProviderModel.has(composite)) {
+        book.byProviderModel.set(composite, parsed.price);
+      }
+      appendHistory(book.historyByProviderModel, composite, dated);
     }
+    if (!book.byModel.has(parsed.model)) {
+      book.byModel.set(parsed.model, parsed.price);
+    }
+    appendHistory(book.historyByModel, parsed.model, dated);
   }
+  sortHistoryAndSyncLatest(book.historyByProviderModel, book.byProviderModel);
+  sortHistoryAndSyncLatest(book.historyByModel, book.byModel);
   return book;
 }
 
@@ -186,27 +277,62 @@ export function mergeConfigPrices(
         ...(rawPrice as Record<string, unknown>),
       });
       if (entry) {
-        putIntoBook(book, entry.provider, entry.model, entry.price, false);
+        putConfigIntoBook(book, entry.provider, entry.model, entry.price);
       }
     }
   }
   return book;
 }
 
-/** 按 W16-2 同序查价：`provider/model` → 按 `model` 单列。 */
+/**
+ * 在按 `effectiveFromMs DESC` 排好序的历史版本中做点时查价：
+ *   · `atMs === null`（未传 `at`）：取最新一条（保持既有行为）；
+ *   · 否则选取最新一条满足 `effectiveFromMs <= atMs` 的版本（`effectiveFromMs === null` 视作始终生效）；
+ *   · 若所有版本均晚于 `atMs`，回落到最旧一条（列表末尾）。
+ */
+function selectDatedPrice(
+  entries: readonly DatedModelPrice[] | undefined,
+  atMs: number | null,
+): ModelPrice | undefined {
+  if (!entries || entries.length === 0) return undefined;
+  if (atMs === null) return entries[0].price;
+  for (const entry of entries) {
+    if (entry.effectiveFromMs === null || entry.effectiveFromMs <= atMs) {
+      return entry.price;
+    }
+  }
+  return entries[entries.length - 1].price;
+}
+
+/** 按 W16-2 同序查价：`provider/model` → 按 `model` 单列；支持可选 `at` 点时选价。 */
 export function lookupModelPrice(
   book: PriceBook,
   rawModel: string | null | undefined,
+  at?: Date | string | number | null,
 ): ModelPrice | undefined {
   const raw = (rawModel ?? "").trim();
   if (!raw) return undefined;
   const slash = raw.indexOf("/");
   const provider = slash > 0 ? raw.slice(0, slash) : null;
   const modelName = slash > 0 ? raw.slice(slash + 1) : raw;
+  const atMs = parseTimestampMs(at);
+
   if (provider) {
-    const exact = book.byProviderModel.get(`${provider}\u0000${modelName}`);
+    const composite = `${provider}\u0000${modelName}`;
+    const datedExact = selectDatedPrice(
+      book.historyByProviderModel?.get(composite),
+      atMs,
+    );
+    if (datedExact) return datedExact;
+    const exact = book.byProviderModel.get(composite);
     if (exact) return exact;
   }
+
+  const datedByModel = selectDatedPrice(
+    book.historyByModel?.get(modelName),
+    atMs,
+  );
+  if (datedByModel) return datedByModel;
   return book.byModel.get(modelName);
 }
 
@@ -233,4 +359,14 @@ export function computeCallCostMicroUsd(
     safeTokens(completionTokens) * price.outputMicroUsdPer1k,
   );
   return input + output;
+}
+
+/** 微美元整数 → USD 数值（保留 6 位小数，用于对账视图展示；精确账务仍以 `*MicroUsd` 字符串为准）。 */
+export function microUsdToUsd(microUsd: bigint): number {
+  const negative = microUsd < 0n;
+  const abs = negative ? -microUsd : microUsd;
+  const whole = abs / 1_000_000n;
+  const frac = abs % 1_000_000n;
+  const num = Number(whole) + Number(frac) / 1_000_000;
+  return negative ? -num : num;
 }

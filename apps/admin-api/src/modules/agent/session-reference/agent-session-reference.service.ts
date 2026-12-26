@@ -104,7 +104,12 @@ export class AgentSessionReferenceService {
       );
     }
     const label = this.normalizeLabel(options?.label);
-    const to = await this.requireAccessibleSession(toSessionId, viewer);
+    // Wave 41（r77 B-1）：注入目标会话属写操作，交接接收人只读不可写。
+    const to = await this.requireAccessibleSession(
+      toSessionId,
+      viewer,
+      "write",
+    );
     const from = await this.requireAccessibleSession(fromSessionId, viewer);
     const steps = await this.sessions.listSteps(from.id);
     const picked = this.pickSteps(steps, normalizeSeqs(options?.messageSeqs));
@@ -167,7 +172,8 @@ export class AgentSessionReferenceService {
     id: string,
     viewer: AuthUser | null | undefined,
   ): Promise<{ id: string; deleted: true }> {
-    const row = await this.requireVisibleReference(id, viewer);
+    // Wave 41（r77 B-1）：删除引用属写操作，交接接收人只读不可删。
+    const row = await this.requireVisibleReference(id, viewer, "write");
     await this.references.delete({ id: row.id });
     return { id: row.id, deleted: true };
   }
@@ -212,12 +218,13 @@ export class AgentSessionReferenceService {
   private async requireAccessibleSession(
     sessionId: string,
     viewer: AuthUser | null | undefined,
+    mode: "read" | "write" = "read",
   ): Promise<AgentSession> {
     const session = await this.sessions.findById(sessionId);
     if (!session) {
       throw new AppError("AGENT_SESSION_NOT_FOUND", { sessionId });
     }
-    assertAgentSessionAccess(viewer, session);
+    assertAgentSessionAccess(viewer, session, { mode });
     return session;
   }
 
@@ -225,6 +232,7 @@ export class AgentSessionReferenceService {
   private async requireVisibleReference(
     id: string,
     viewer: AuthUser | null | undefined,
+    mode: "read" | "write" = "read",
   ): Promise<AgentSessionReference> {
     const row = await this.references.findOne({ where: { id } });
     if (!row) throw SessionReferenceErrors.notFound();
@@ -233,8 +241,14 @@ export class AgentSessionReferenceService {
       row.fromSessionId,
       viewer,
       cache,
+      mode,
     );
-    const okTo = await this.isSessionVisible(row.toSessionId, viewer, cache);
+    const okTo = await this.isSessionVisible(
+      row.toSessionId,
+      viewer,
+      cache,
+      mode,
+    );
     if (!okFrom || !okTo) throw SessionReferenceErrors.notFound();
     return row;
   }
@@ -243,6 +257,7 @@ export class AgentSessionReferenceService {
     sessionId: string,
     viewer: AuthUser | null | undefined,
     cache: Map<string, AgentSession | null>,
+    mode: "read" | "write" = "read",
   ): Promise<boolean> {
     let session = cache.get(sessionId);
     if (session === undefined) {
@@ -250,7 +265,7 @@ export class AgentSessionReferenceService {
       cache.set(sessionId, session);
     }
     if (!session) return false;
-    return canAccessAgentSession(viewer, session);
+    return canAccessAgentSession(viewer, session, { mode });
   }
 
   private normalizeLabel(label: string | null | undefined): string | null {

@@ -5,7 +5,9 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from "class-validator";
 import { Type } from "class-transformer";
@@ -214,4 +216,19 @@ export class AuditResourceParamsDto {
   @IsString()
   @Matches(AUDIT_RESOURCE_ID_PATTERN)
   resourceId: string;
+}
+
+/** W41-E（r77 E-1）：`GET /audit/verify-chain` 查询参数。 */
+export class AuditVerifyChainQueryDto {
+  @ApiPropertyOptional({
+    description: "最多校验的链式审计日志条数（默认 10000，范围 1..50000）",
+    minimum: 1,
+    maximum: 50000,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50000)
+  limit?: number;
 }

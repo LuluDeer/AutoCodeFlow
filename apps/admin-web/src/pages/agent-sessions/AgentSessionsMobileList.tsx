@@ -15,6 +15,7 @@ import { agentKindLabel } from '../../utils/agent-label';
 import { formatDateTime } from '../../utils/timeFormat';
 import { needsApprovalBadge, statusTag, usageOf } from './SessionColumns';
 import { batchRowDisabledTitle, batchRowSelectable, batchSessionLabel } from './sessionBatch';
+import { readAssignedToUserId } from './sessionAssign';
 
 const { Text } = Typography;
 
@@ -72,6 +73,17 @@ export default function AgentSessionsMobileList({
             )}
             <Tag style={{ marginInlineEnd: 0 }}>{agentKindLabel(s.kind, t)}</Tag>
             {s.triggerSource && <Tag style={{ marginInlineEnd: 0 }}>{s.triggerSource}</Tag>}
+            {readAssignedToUserId(s) !== null && (
+              <Tag
+                color="cyan"
+                data-testid="agent-session-assignee-badge"
+                style={{ marginInlineEnd: 0 }}
+              >
+                {t('agents.assign.badge', {
+                  userId: readAssignedToUserId(s) as number,
+                })}
+              </Tag>
+            )}
           </div>
           <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>{usageOf(s, t)}</div>
           <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>

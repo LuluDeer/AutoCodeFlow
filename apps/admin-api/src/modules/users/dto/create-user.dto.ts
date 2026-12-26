@@ -51,4 +51,15 @@ export class CreateUserDto {
   @IsOptional()
   @IsEnum(UserRole)
   role?: UserRole;
+
+  @ApiPropertyOptional({
+    example: "平台工程部",
+    maxLength: 128,
+    nullable: true,
+    description: "所属部门（可选，至多 128 字符；空白归一为 null）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  department?: string | null;
 }

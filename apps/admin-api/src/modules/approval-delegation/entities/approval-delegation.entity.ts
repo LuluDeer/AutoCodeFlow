@@ -8,7 +8,10 @@ import {
 } from "typeorm";
 
 /**
- * 委托来源：`all` = 覆盖全部已接入审批来源。
+ * 统一审批具体来源（不含 `all` 通配符）。
+ *
+ * 审批中心（`APPROVAL_CENTER_SOURCES`）、SLA 规则（`APPROVAL_RULE_SOURCES`）与
+ * 外出委托（`APPROVAL_DELEGATION_SOURCES`）共用本事实源，防止三处清单漂移。
  *
  * `employee_decision` = 员工裁决请示（迁移 1790000000366 把它追加进
  * `chk_approval_delegations_source`）：请示超时升级到主管后，主管可以按
@@ -16,11 +19,18 @@ import {
  * 并列。新增值必须同时改**迁移里的 CHECK**，否则写入时是 23514 而不是
  * 校验错误。
  */
-export const APPROVAL_DELEGATION_SOURCES = [
-  "all",
+export const APPROVAL_SOURCES = [
   "agent_approval",
   "employee_grant_request",
   "employee_decision",
+] as const;
+
+export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
+
+/** 委托来源：`all` = 覆盖全部已接入审批来源。 */
+export const APPROVAL_DELEGATION_SOURCES = [
+  "all",
+  ...APPROVAL_SOURCES,
 ] as const;
 
 export type ApprovalDelegationSource =

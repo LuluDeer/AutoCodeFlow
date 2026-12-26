@@ -57,6 +57,35 @@ export default {
   'llmGateway.capabilities.save': 'Save capability table',
   'llmGateway.capabilities.saved': 'Capability table saved',
   'llmGateway.capabilities.empty': 'No model capability entries yet',
+  'llmGateway.capabilities.chipsLabel': 'Protocol support',
+  'llmGateway.capabilities.chip.tools': 'Tool calling',
+  'llmGateway.capabilities.chip.embeddings': 'Embeddings',
+  'llmGateway.capabilities.chip.vision': 'Vision',
+  'llmGateway.capabilities.chip.streaming': 'Streaming',
+
+  // ── Quick Connect (OpenAI SDK / curl / CLI) ────────────────────────────
+  'llmGateway.quickConnect.button': 'Quick Connect',
+  'llmGateway.quickConnect.title': 'Quick Connect',
+  'llmGateway.quickConnect.description':
+    'Point an OpenAI SDK, curl, or a coding CLI / IDE at this gateway: the Base URL is the current origin + /api/v1, and models use the stable aliases.',
+  'llmGateway.quickConnect.baseUrl': 'Base URL',
+  'llmGateway.quickConnect.modelAlias': 'Model alias',
+  'llmGateway.quickConnect.modelAliasHint':
+    'Pick the stable alias used in the snippets; aliases marked "Not configured" only work after saving a mapping above.',
+  'llmGateway.quickConnect.aliasUnconfigured': 'Not configured',
+  'llmGateway.quickConnect.apiKeyHint':
+    'Replace acf_your_gateway_key with a gateway key created on the API Keys page.',
+  'llmGateway.quickConnect.snippet.node': 'OpenAI Node SDK',
+  'llmGateway.quickConnect.snippet.python': 'OpenAI Python SDK',
+  'llmGateway.quickConnect.snippet.curl': 'curl',
+  'llmGateway.quickConnect.snippet.cli': 'Coding CLI / IDE env vars',
+  'llmGateway.quickConnect.cliHint':
+    'With these environment variables set, OpenAI-compatible coding CLIs and IDE extensions route straight through the LLM gateway.',
+  'llmGateway.quickConnect.embeddingNote':
+    'Embeddings: POST /api/v1/embeddings with a real embedding model name (e.g. text-embedding-3-small).',
+  'llmGateway.quickConnect.copy': 'Copy',
+  'llmGateway.quickConnect.copied': 'Copied',
+  'llmGateway.quickConnect.copyFailed': 'Copy failed, please select the text and copy manually',
 
   // ── Call logs ─────────────────────────────────────────────────────────
   'llmGateway.logs.col.time': 'Time',

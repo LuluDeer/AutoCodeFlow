@@ -247,4 +247,20 @@ export class ExecutorHeartbeatDto {
       "S4-C4（协议 v9，沙箱姿态在控制面可见）：执行器的任务沙箱姿态（取自执行器本地环境变量 TASK_SANDBOX，执行器恒发送该键）。**三态纪律（本项核心）**：① 键**缺席** = 旧执行器**未上报**（升级期新旧并存是常态）→ 落库 NULL、详情页显示「未上报」，**绝不当成直跑**——「不知道」与「确认没开」是两件事；② `''` = 已上报且**直跑**（未沙箱）；③ `'bwrap'` = 已上报且**在 fail-closed 沙箱里**。取值域只有这两个，其它值 → service 侧 warn + 按未上报处理（fail-safe：宁可显示「不知道」，也不把非法值猜成直跑或沙箱）。落库语义：缺省 → 保留 DB 旧值（旧执行器绝不清空已上报的姿态）；合法（含 `''`）→ 覆盖。仅文档用：本类不挂 class-validator（内联 body 元类型 = Object），实际采纳在 controller F-2 白名单与 service 侧判据。",
   })
   taskSandbox?: "" | "bwrap";
+
+  @ApiPropertyOptional({
+    example: 7,
+    nullable: true,
+    description:
+      "执行器配置的日志保留天数（正整数 1..3650）。缺省 → 保留 DB 旧值；非法 → warn 并保留旧值。",
+  })
+  logRetentionDays?: number | null;
+
+  @ApiPropertyOptional({
+    example: "2026-12-20T00:00:00.000Z",
+    nullable: true,
+    description:
+      "执行器本地日志目录下最早保留日志的 mtime（ISO-8601）。缺省 → 保留 DB 旧值；null → 无保留日志文件；非法串 → warn 并保留旧值。",
+  })
+  oldestLogAt?: string | null;
 }

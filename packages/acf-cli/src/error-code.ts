@@ -66,7 +66,10 @@ export const CATEGORY_HINTS: Readonly<Record<ApiErrorCategory, string>> = {
 const CATEGORY_RULES: ReadonlyArray<readonly [ApiErrorCategory, RegExp]> = [
   [
     'capacity',
-    /(QUOTA|RATE_?LIMIT|TOO_MANY|CAPACITY|THROTTL|TIMEOUT|_STREAM_LIMIT|LIMIT_GLOBAL|LIMIT_PER_EXECUTION|NO_[A-Z_]*EXECUTOR|_OFFLINE)/,
+    // 2026-12-26（W43-B / X-7）：补 `_BACKLOG_FULL`——`DELEGATION_BACKLOG_FULL`（429：
+    // 员工在办委派背压闸已满）。正确动作是稍后重试（等既有委派收尾）或减少并发，
+    // 与 QUOTA / TOO_MANY 同属容量类，不是入参错误，也不该让用户去重登。
+    /(QUOTA|RATE_?LIMIT|TOO_MANY|CAPACITY|THROTTL|TIMEOUT|_STREAM_LIMIT|LIMIT_GLOBAL|LIMIT_PER_EXECUTION|NO_[A-Z_]*EXECUTOR|_OFFLINE|_BACKLOG_FULL)/,
   ],
   [
     'permission',

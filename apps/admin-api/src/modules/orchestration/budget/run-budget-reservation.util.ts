@@ -35,6 +35,7 @@
  */
 
 import { AppError } from "../../../common/errors/app-error";
+import { employeeBudgetRejectionParams } from "../../../common/errors/budget-rejection";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
   RUN_BUDGET_REASONS,
@@ -213,22 +214,27 @@ export async function judgeNodeReservation(
  * `reason` 是稳定 code（不随文案变化），既有 zh 模板不渲染该键——它只用于
  * 对账 / 日志 / 测试断言。
  *
- * `layer` / `scopeId` 指向**判出 deny 的那一层**：被扣行自身 ⇒ 行上的 scope/scope_id；
- * run 级上限 ⇒ 恒为 `run` + `runId`（否则运维会去查一个无关的分配行）。
+ * 归一参数（`budget-rejection`）：`layer` = 闸层 `employee_budget`；
+ * `scope` / `scopeId` 指向**判出 deny 的那一层**：被扣行自身 ⇒ 行上的
+ * scope/scope_id；run 级上限 ⇒ 恒为 `run` + `runId`（否则运维会去查一个
+ * 无关的分配行）。
  */
 export function nodeReservationDeniedError(
   check: NodeReservationCheck,
 ): AppError {
   const byRunLimit = check.deniedBy === "run_limit";
-  return new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-    layer: byRunLimit ? "run" : (check.scope ?? "run"),
-    scopeId: byRunLimit
-      ? (check.runId ?? check.scopeId ?? check.allocationId)
-      : (check.scopeId ?? check.allocationId),
-    availableRu: check.availableRu ?? "0.0000",
-    requestedRu: check.requestedRu,
-    reason: check.reason,
-  });
+  return new AppError(
+    ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+    employeeBudgetRejectionParams({
+      scope: byRunLimit ? "run" : (check.scope ?? "run"),
+      scopeId: byRunLimit
+        ? (check.runId ?? check.scopeId ?? check.allocationId)
+        : (check.scopeId ?? check.allocationId),
+      availableRu: check.availableRu ?? "0.0000",
+      requestedRu: check.requestedRu,
+      reason: check.reason,
+    }),
+  );
 }
 
 /**

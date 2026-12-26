@@ -7,7 +7,13 @@
  */
 
 /** 已聚合的待办来源。 */
-export type ApprovalCenterSource = 'agent_approval' | 'employee_grant_request';
+export type ApprovalCenterSource =
+  | 'agent_approval'
+  | 'employee_grant_request'
+  | 'employee_decision';
+
+/** 服务层判定出的决策授权依据（W41 A-1/A-2）。 */
+export type ApprovalDecisionBasis = 'admin' | 'owner' | 'delegation';
 
 /** SLA 规则来源取值。 */
 export type SlaRuleSource = 'all' | ApprovalCenterSource;
@@ -30,6 +36,11 @@ export interface ApprovalItem {
   escalationCount: number;
   ageSeconds: number;
   originPath?: string;
+  /** W41 A-2：当前用户对该条目的决策授权依据（ADMIN / 本人 / 委托代办）。 */
+  decisionBasis?: ApprovalDecisionBasis | null;
+  /** 委托代办时的委托人 userId / username（仅 delegation 依据非空）。 */
+  onBehalfOfUserId?: string | null;
+  onBehalfOfUsername?: string | null;
 }
 
 /** GET /approval-center/items 响应信封。 */
@@ -60,6 +71,8 @@ export interface BatchDecisionResultItem {
   ok: boolean;
   errorCode?: string;
   message?: string;
+  basis?: ApprovalDecisionBasis | null;
+  onBehalfOf?: string | null;
 }
 
 /** 批量处置响应。 */

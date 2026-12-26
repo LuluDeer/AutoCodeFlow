@@ -48,7 +48,8 @@ interface FakeRunRow {
 
 const budgetError = () =>
   new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-    layer: "run",
+    layer: "employee_budget",
+    scope: "run",
     scopeId: "run-1",
     availableRu: 0,
     requestedRu: 0,

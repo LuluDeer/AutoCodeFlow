@@ -4,6 +4,8 @@ import { ToastProvider } from './components/feedback/ToastProvider';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
 import { drainPendingWorkbenchFocus, requestWorkbenchFocus } from './local-agent/workbench-focus-pending';
 import { drainPendingEmployeePopoutOpen, queueEmployeePopoutOpen } from './employee/employee-popout';
+import QuickAskOverlay from './pages/QuickAskOverlay';
+import { isQuickAskRouteHash, subscribeQuickAskExpand } from './quick-ask-api';
 import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
@@ -114,6 +116,11 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  // W42 DESK-1：快捷提问窗路由（独立的 frameless 窗口加载 #quick-ask）。
+  if (isQuickAskRouteHash(hash)) {
+    return <QuickAskOverlay />;
+  }
 
   if (hash === 'wizard') {
     return (
@@ -442,6 +449,33 @@ function MainWindow() {
   useAppWindowGlobalShortcuts(globalShortcutStateRef, shortcutBindingsRef, setPaletteOpen, setManualOverride);
   useAppWindowDaemonStatus(setDaemonOnline);
   useAppTabSwitchListener(setTab);
+  // W42 DESK-1：快捷提问窗「在主工作台打开」的展开通知（切页签 + 定位会话）。
+  useEffect(
+    () =>
+      subscribeQuickAskExpand((detail) => {
+        if (detail.target === 'employee') {
+          setTab('employee');
+          if (detail.sessionId) {
+            queueEmployeePopoutOpen({
+              sessionId: detail.sessionId,
+              ...(detail.employeeId ? { employeeId: detail.employeeId } : {}),
+            });
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => drainPendingEmployeePopoutOpen());
+            });
+          }
+          return;
+        }
+        setTab('workbench');
+        if (detail.sessionId) {
+          requestWorkbenchFocus(detail.sessionId);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
+          });
+        }
+      }),
+    [setTab],
+  );
 
   function toggleMaximize() {
     const action = window.electronAPI?.toggleMaximizeWindow;

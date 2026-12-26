@@ -22,6 +22,7 @@ import {
 } from "../../common/utils/safe-http.util";
 // A2-B: 属主/项目角色校验的运行时证据落点
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
+import { attachMissingLogsRetentionHint } from "./task-execution-logs-retention.util";
 import {
   DataSource,
   // A6b：登记与执行行落库同一事务 ⇒ 需要事务内的 EntityManager 形参类型
@@ -3920,11 +3921,18 @@ export class TaskService implements OnModuleInit {
     limit = 500,
     level?: string | null,
   ) {
-    return this.executionLogRead.getExecutionLogs(
+    const page = await this.executionLogRead.getExecutionLogs(
       execId,
       fromLine,
       limit,
       level,
+    );
+    return attachMissingLogsRetentionHint(
+      page,
+      execId,
+      fromLine,
+      this.execRepo,
+      this.executorService,
     );
   }
 

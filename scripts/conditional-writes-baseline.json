@@ -17,7 +17,7 @@
     "updateIdOnly": 0,
     "queryBuilderStateWrite": 0,
     "rawSqlStateWrite": 0,
-    "wholeRowSaves": 49,
+    "wholeRowSaves": 51,
     "saveReadThenWrite": 1
   },
   "known": [],
@@ -36,7 +36,8 @@
     },
     "wholeRowSaves": {
       "owner": "guard-smith",
-      "review_by": "2027-03-31"
+      "review_by": "2027-03-31",
+      "note": "Wave 41–43 收尾复核：49→51（+2）为 deployment_rollouts 新表 upsert/终态写入，属创建/leader 单写者路径，无并发覆盖既有状态风险（另见 adr-026-exempt 注释）。"
     },
     "saveReadThenWrite": {
       "owner": "guard-smith",

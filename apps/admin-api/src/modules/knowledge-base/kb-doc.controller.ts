@@ -6,6 +6,7 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -15,6 +16,7 @@ import {
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
+import type { Response } from "express";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
@@ -22,7 +24,13 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import {
+  buildExportFilename,
+  formatKbDocsJson,
+  formatKbDocsMarkdown,
+} from "./kb-doc.export";
+import {
   CreateKbDocDto,
+  ExportKbDocsQueryDto,
   KbDocPageDto,
   KbDocResponseDto,
   KbDocVersionResponseDto,
@@ -81,6 +89,80 @@ function toVersionDto(row: KbDocVersion): KbDocVersionResponseDto {
 @Controller("kb-docs")
 export class KbDocController {
   constructor(private readonly kbDocService: KbDocService) {}
+
+  /**
+   * 导出知识库文档（流式附件）。
+   *
+   * 路由顺序：`@Get("export")` 必须声明在 `@Get(":id")` 之前——Nest/Express
+   * 按声明顺序注册，否则 `/kb-docs/export` 会先命中 `:id` 并被 UUID 管道 400。
+   * 可见性过滤沿用 `kb-doc.service` 读面同一份谓词，不绕过权限装配。
+   */
+  @Get("export")
+  @ApiOperation({
+    summary: "导出知识库文档（md / json 流式下载，沿用可见性过滤）",
+  })
+  @ApiOkResponse({
+    description: "Markdown / JSON 附件导出（Res 直传，UTF-8）",
+    content: {
+      "text/markdown": { schema: { type: "string" } },
+      "application/json": { schema: { type: "string" } },
+    },
+  })
+  async exportDocs(
+    @Query() query: ExportKbDocsQueryDto,
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+  ): Promise<void> {
+    const exportedAt = new Date();
+    const docs = await this.kbDocService.exportDocs(user, query.projectId);
+    const format = query.format;
+
+    res.setHeader(
+      "Content-Type",
+      format === "json"
+        ? "application/json; charset=utf-8"
+        : "text/markdown; charset=utf-8",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${buildExportFilename(format, exportedAt)}"`,
+    );
+    // 不缓冲：边拉边发给反代 / 浏览器（与既有 CSV 导出同口径）。
+    res.setHeader("X-Accel-Buffering", "no");
+
+    const write = (chunk: string): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
+        if (res.writableEnded) {
+          resolve();
+          return;
+        }
+        const onError = (err: Error) => {
+          res.off("drain", onDrain);
+          reject(err);
+        };
+        const onDrain = () => {
+          res.off("error", onError);
+          resolve();
+        };
+        if (res.write(chunk)) {
+          resolve();
+          return;
+        }
+        res.once("drain", onDrain);
+        res.once("error", onError);
+      });
+
+    try {
+      const meta = { exportedAt, projectId: query.projectId ?? null };
+      await write(
+        format === "json"
+          ? formatKbDocsJson(docs, meta)
+          : formatKbDocsMarkdown(docs, meta),
+      );
+    } finally {
+      if (!res.writableEnded) res.end();
+    }
+  }
 
   @Get()
   @ApiOperation({

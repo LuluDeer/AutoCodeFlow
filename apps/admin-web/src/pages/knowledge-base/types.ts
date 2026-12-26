@@ -90,3 +90,6 @@ export interface ProjectOption {
   id: string;
   name: string;
 }
+
+/** 导出格式（与后端 KB_DOC_EXPORT_FORMATS 同值域：md / json）。 */
+export type KbDocExportFormat = 'md' | 'json';

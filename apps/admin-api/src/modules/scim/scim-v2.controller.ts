@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiOperation,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
@@ -48,6 +49,9 @@ export class ScimV2Controller {
 
   @Get("Users")
   @ApiOperation({ summary: "按 filter 分页查询 SCIM 用户" })
+  @ApiQuery({ name: "filter", required: false, type: String })
+  @ApiQuery({ name: "startIndex", required: false, type: String })
+  @ApiQuery({ name: "count", required: false, type: String })
   listUsers(
     @Query("filter") filter?: string,
     @Query("startIndex") startIndex?: string,
@@ -87,6 +91,9 @@ export class ScimV2Controller {
 
   @Get("Groups")
   @ApiOperation({ summary: "按 filter 分页查询 SCIM 组" })
+  @ApiQuery({ name: "filter", required: false, type: String })
+  @ApiQuery({ name: "startIndex", required: false, type: String })
+  @ApiQuery({ name: "count", required: false, type: String })
   listGroups(
     @Query("filter") filter?: string,
     @Query("startIndex") startIndex?: string,

@@ -528,6 +528,15 @@ export const EXECUTOR_CODES = {
     zh: "ADMIN_API_URL 必须是不含查询串与片段（fragment）的绝对 HTTP(S) 基础 URL",
     en: "ADMIN_API_URL must be an absolute HTTP(S) base URL without a query string or fragment",
   },
+  /**
+   * W43-F：推送灰度策略入参非法。`strategy` 必须是 ring/percent；ring 必须属于
+   * canary/1/10/50/100；percent 必须是 1..100 的整数。属调用方请求体问题，取 400。
+   */
+  EXECUTOR_PACKAGE_ROLLOUT_INVALID: {
+    status: 400,
+    zh: "灰度推送参数非法：{{field}}={{value}}（strategy 须为 ring/percent，ring 须为 canary/1/10/50/100，percent 须为 1..100 的整数）",
+    en: "Invalid rollout parameter: {{field}}={{value}} (strategy must be ring/percent, ring must be canary/1/10/50/100, percent must be an integer 1..100)",
+  },
   // ── registry（npm/pypi 上游代理）────────────────────────────────────
   REGISTRY_UPSTREAM_TIMEOUT: {
     status: 504,

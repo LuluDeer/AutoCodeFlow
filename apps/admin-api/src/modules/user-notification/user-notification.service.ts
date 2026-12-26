@@ -66,11 +66,26 @@ export class UserNotificationService {
   /**
    * 写入一条通知（由审批侧 best-effort 调用；失败由调用方 warn 降级）。
    *
-   * DND 挂钩语义（W3-6）：inbox 行始终落库（不破坏收件箱查询）；被 DND 拦下的
+   * 个人类别静默（C-3）：若用户配置了 `mutedKinds` 且命中 `input.kind`，直接跳过
+   * 落库与延迟缓冲并返回 `null`；偏好查询异常时 fail-open 照常投递。
+   *
+   * DND 挂钩语义（W3-6）：未静默的 inbox 行始终落库（不破坏收件箱查询）；被 DND 拦下的
    * 非 critical 项额外记入摘要缓冲，供到点合并摘要。无偏好 / 偏好服务缺席时
    * 与 HEAD 逐字节一致。
    */
-  async create(input: CreateUserNotificationInput): Promise<UserNotification> {
+  async create(
+    input: CreateUserNotificationInput,
+  ): Promise<UserNotification | null> {
+    if (this.prefs && typeof this.prefs.isKindMutedForUser === "function") {
+      try {
+        if (await this.prefs.isKindMutedForUser(input.userId, input.kind)) {
+          return null;
+        }
+      } catch {
+        // 偏好读取失败 fail-open：继续写站内通知，避免静默逻辑异常导致丢消息。
+      }
+    }
+
     const severity: NotificationSeverity = input.severity ?? "info";
     let pushAllowed = true;
     if (this.prefs) {

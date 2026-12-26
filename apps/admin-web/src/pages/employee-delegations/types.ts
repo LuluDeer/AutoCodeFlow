@@ -32,6 +32,13 @@ export interface DelegationEvent {
   createdAt: string;
 }
 
+/** 子单 / 列表汇总（与后端 DelegationSummaryDto 同构）。 */
+export interface DelegationSummary {
+  total: number;
+  statusCounts: Record<DelegationStatus, number>;
+  lastCompletedAt: string | null;
+}
+
 /** 委派单行（列表行）。 */
 export interface Delegation {
   id: string;
@@ -51,6 +58,14 @@ export interface Delegation {
   rejectReason: string | null;
   returnReason: string | null;
   dueAt: string | null;
+  /** 链根委派单 id（链根行等于自身 id）；旧记录可能缺字段。 */
+  rootId?: string | null;
+  /** 链内层级，含链根从 1 起；旧记录可能缺字段。 */
+  depth?: number;
+  /** 父委派单 id；链根为 null。 */
+  parentDelegationId?: string | null;
+  /** 直接子单汇总；无子单为 null（仅列表读面返回）。 */
+  childSummary?: DelegationSummary | null;
   createdAt: string;
   updatedAt: string;
   /** 编排派发状态；旧记录缺字段时为 null。 */
@@ -76,6 +91,8 @@ export interface DelegationListResponse {
   total: number;
   page: number;
   pageSize: number;
+  /** 顶层汇总：覆盖过滤 + 可见性范围内的全量条目。 */
+  summary: DelegationSummary;
 }
 
 /** 列表查询参数。 */
@@ -84,6 +101,8 @@ export interface DelegationListParams {
   fromEmployeeId?: string;
   toEmployeeId?: string;
   status?: DelegationStatus;
+  /** 按父委派单 id 过滤：只返回该父单的直接子委派。 */
+  parentDelegationId?: string;
   page?: number;
   pageSize?: number;
 }

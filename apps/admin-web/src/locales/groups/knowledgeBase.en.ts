@@ -73,4 +73,9 @@ export default {
   'knowledgeBase.history.restoreOk':
     'Restored to v{{version}} (new snapshot created)',
   'knowledgeBase.history.restoreFailed': 'Restore failed',
+
+  'knowledgeBase.export.button': 'Export',
+  'knowledgeBase.export.md': 'Markdown',
+  'knowledgeBase.export.json': 'JSON',
+  'knowledgeBase.export.failed': 'Export failed',
 };

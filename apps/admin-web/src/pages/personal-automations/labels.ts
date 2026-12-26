@@ -1,5 +1,9 @@
 /**
  * W7-10 个人自动化规则文案标签（静态 key，避免动态 `t(key)` 触发缺键守卫）。
+ *
+ * Wave 42 AUTO-1：新增的 `webhook` / `run_employee` / `run_task` 枚举值
+ * 暂未在本页 locale 单元登记（locale 文件不在本切片 owned boundary），
+ * 用稳定的英文标签兜底，不新增 t() 动态键。
  */
 import type { TFunction } from 'i18next';
 
@@ -15,9 +19,15 @@ export const TRIGGER_TYPE_OPTIONS: PersonalAutomationTriggerType[] = [
   'mention',
   'schedule',
   'manual',
+  'webhook',
 ];
 
-export const ACTION_TYPE_OPTIONS: PersonalAutomationActionType[] = ['notify', 'record'];
+export const ACTION_TYPE_OPTIONS: PersonalAutomationActionType[] = [
+  'notify',
+  'record',
+  'run_employee',
+  'run_task',
+];
 
 export const RUN_STATUS_OPTIONS: PersonalAutomationRunStatus[] = ['ok', 'failed', 'skipped'];
 
@@ -33,6 +43,8 @@ export function triggerTypeLabel(t: TFunction, type: string): string {
       return t('personalAutomations.trigger.schedule');
     case 'manual':
       return t('personalAutomations.trigger.manual');
+    case 'webhook':
+      return 'Webhook';
     default:
       return type;
   }
@@ -44,6 +56,10 @@ export function actionTypeLabel(t: TFunction, type: string): string {
       return t('personalAutomations.action.notify');
     case 'record':
       return t('personalAutomations.action.record');
+    case 'run_employee':
+      return 'Digital employee';
+    case 'run_task':
+      return 'Run task';
     default:
       return type;
   }

@@ -17,11 +17,13 @@ import { HeartbeatMonitor } from './heartbeat';
 import { TrayManager } from './tray';
 import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
+import { registerQuickAskIpc } from './quick-ask-ipc';
 import { setLocalSessionAttentionHandler } from './local-agent/ipc';
 import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesFromTray } from './updater';
 import { Notifier } from './notifier';
 import { startEmployeeAttentionPolling } from './acf-console/employee-attention-wiring';
+import { startKbFolderSync, stopKbFolderSync } from './acf-console/kb-folder-sync';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
 import { scanRunningCount } from './running-count';
 import { resolveStoredTheme } from './theme-bridge';
@@ -286,6 +288,7 @@ app.on('before-quit', (e) => {
   });
   heartbeat.stop();
   historyWatcher.stop();
+  stopKbFolderSync();
   // N-06①：agent worker 硬杀——中断的指派由 journal running 阶段恢复
   //（与崩溃恢复同语义），绝不阻塞退出链。
   agentHost?.kill();
@@ -528,6 +531,12 @@ app.whenReady().then(async () => {
 
   // 注册所有 IPC handlers
   registerIpcHandlers();
+  // W42 DESK-1：Spotlight 式快捷提问窗（4 条 acfConsole:quickAsk* 通道 + 预创建隐藏窗口）。
+  registerQuickAskIpc();
+  // W42 DESK-3：本机文件夹 → 知识库同步（watcher + 去抖对账；启动失败不阻断主流程）。
+  void startKbFolderSync().catch((err: unknown) => {
+    log.warn(`kb-folder-sync start failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
   // 阶段 A（ADR-044）：独立工作台的窄 channel 面，独立于四页注册链；
   // ipc-handlers.ts 是棘轮文件，新增段放在 workbench-ipc.ts（既有 handler 零改动）。
   registerWorkbenchIpcHandlers({

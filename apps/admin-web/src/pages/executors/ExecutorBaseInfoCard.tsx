@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import type { Executor, ExecutorMetrics } from '../../api/executors';
 import { formatDateTime } from '../../utils/timeFormat';
 import { runtimeLabel } from '../../utils/runtime-label';
+import OwnerNoteItem from './OwnerNoteItem';
 
 const { Text } = Typography;
 
@@ -153,6 +154,7 @@ export default function ExecutorBaseInfoCard({
           column」告警）；filled 在 xs/sm/md 均与原渲染产物一致（md 下与
           心跳项同行 1+2 填满、sm/xs 独占整行）。 */}
       <Descriptions.Item label={t('executorDetail.field.description')} span="filled"><Text style={{ wordBreak: 'break-all' }}>{executor.description || '—'}</Text></Descriptions.Item>
+      <OwnerNoteItem executor={executor} />
       <Descriptions.Item label={t('executorDetail.field.runningExecutions')}>
         {reportedIds === undefined || reportedIds === null ? (
           <Tooltip title={t('executorDetail.running.notReportedTip')}>

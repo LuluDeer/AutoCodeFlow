@@ -2,7 +2,7 @@
  * 运行实例（含 run 级动作及深链节点处置）+ 只读 trace 时间线。错误态与空态严格区分；
  * 所有 span 均来自 GET /orchestration-runs/:id/trace，不写 trace、不重放事件。
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NodeRun, RunDetail, RunRow, TraceSpan } from '../api';
 import { useT } from '../view';
 import { displayDuration, displayTime, isHandleableState, useNowMs } from '../view';
@@ -16,6 +16,7 @@ import RunActions from './RunActions';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
 import WaitingOnPanel from './WaitingOnPanel';
+import RunOverviewDrawer from './RunOverviewDrawer';
 
 interface RunTracePanelProps {
   runs: readonly RunRow[];
@@ -60,6 +61,7 @@ export default function RunTracePanel({
   onRunError,
 }: RunTracePanelProps) {
   const t = useT();
+  const [overviewRunId, setOverviewRunId] = useState<string | null>(null);
 
   const nodeRuns: readonly NodeRun[] = runDetail?.nodeRuns ?? [];
   const handleable = nodeRuns.filter((run) => isHandleableState(run.state));
@@ -205,12 +207,28 @@ export default function RunTracePanel({
                 <div className="acf-orch-timeline__meta">
                   <span>{span.spanId}</span>
                   {span.endedAt ? <span>{displayDuration(new Date(span.endedAt).getTime() - new Date(span.startedAt).getTime())}</span> : null}
+                  {span.agentRunId ? (
+                    <button
+                      type="button"
+                      className="acf-orch-run-overview__link"
+                      data-testid="orch-overview-open"
+                      onClick={() => setOverviewRunId(span.agentRunId ?? null)}
+                    >
+                      {t('orch.overview.open')}
+                    </button>
+                  ) : null}
                 </div>
               </li>
             ))}
           </ol>
         )}
       </section>
+
+      <RunOverviewDrawer
+        agentRunId={overviewRunId}
+        open={overviewRunId !== null}
+        onClose={() => setOverviewRunId(null)}
+      />
     </aside>
   );
 }

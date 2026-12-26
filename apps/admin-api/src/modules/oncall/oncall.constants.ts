@@ -50,3 +50,15 @@ export type AlertLogStatus = (typeof ALERT_LOG_STATUSES)[number];
 
 /** 升级接收人缺省：规则未配 `escalateToUserId` 时的兜底目标（站内信 kind 键）。 */
 export const ALERT_INBOX_KIND = "alert_route";
+
+/** 未匹配规则告警小时级汇总通知 kind（C-2）。 */
+export const ALERT_UNMATCHED_DIGEST_KIND = "oncall.alert.unmatched_digest";
+
+/** 未匹配告警汇总节拍：每小时第 15 分执行（仅 Leader）。 */
+export const ALERT_UNMATCHED_DIGEST_CRON = "15 * * * *";
+
+/** 未匹配告警汇总回看窗口（分钟）。 */
+export const ALERT_UNMATCHED_DIGEST_WINDOW_MINUTES = 60;
+
+/** 未匹配告警汇总中附带的标题样例上限。 */
+export const ALERT_UNMATCHED_DIGEST_SAMPLE_LIMIT = 3;

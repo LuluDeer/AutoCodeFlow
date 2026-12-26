@@ -33,6 +33,7 @@ import {
 import { EmployeeDutyCharter } from "./entities/employee-duty-charter.entity";
 import { EmployeeDutyRun } from "./entities/employee-duty-run.entity";
 import { EmployeeDutyError } from "./employee-duty.errors";
+import { recordMissedDutyRuns } from "./employee-duty-missed.util";
 
 /** 错误原因落库长度上限（不回显密钥 / 超长堆栈）。 */
 const DUTY_ERROR_SUMMARY_MAX = 500;
@@ -196,6 +197,25 @@ export class EmployeeDutyRunnerService {
     }
     if (!charter.enabled) {
       return { run: null, claimed: false };
+    }
+
+    // ── 漏跑账本补记（C-1：在 reserveCooldown 推进 lastRunAt 前补记跳过周期，fail-open） ──
+    if (triggerSource === "cron" && charter.lastRunAt) {
+      try {
+        await recordMissedDutyRuns({
+          charter,
+          now,
+          dataSource: this.dataSource,
+          notifications: this.notifications,
+          logger: this.logger,
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `duty charter ${charter.id} missed-run backfill failed (fail-open): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
     }
 
     // ── 冷却门控（原子认领 lastRunAt，避免先 SELECT 再 INSERT 的并发竞态） ──

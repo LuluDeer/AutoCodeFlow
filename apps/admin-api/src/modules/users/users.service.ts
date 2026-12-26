@@ -44,7 +44,14 @@ import { isUniqueViolation } from "../../common/utils/pg-unique-violation.util";
  * sessionVersion / loginFailCount 按旧快照回滚。
  */
 type UpdatableUserColumn =
-  "username" | "email" | "password" | "role" | "isActive";
+  "username" | "email" | "password" | "role" | "isActive" | "department";
+
+/** 归一化可选部门字符串：trim 后非空串保留，空串 / null / undefined 归一为 null。 */
+function normalizeDepartment(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 @Injectable()
 export class UsersService implements OnModuleInit {
@@ -155,6 +162,9 @@ export class UsersService implements OnModuleInit {
     const hashed = await bcrypt.hash(createUserDto.password, 12);
     const user = this.usersRepository.create({
       ...createUserDto,
+      ...(createUserDto.department !== undefined
+        ? { department: normalizeDepartment(createUserDto.department) }
+        : {}),
       password: hashed,
     });
     // P3-3（2026-10-25 审计）：唯一性竞态兜底——预检（上面 findOne）与落库
@@ -422,6 +432,8 @@ export class UsersService implements OnModuleInit {
     // 真值判断会把「禁用」静默吞掉。
     if (updateUserDto.isActive !== undefined)
       patch.isActive = updateUserDto.isActive;
+    if (updateUserDto.department !== undefined)
+      patch.department = normalizeDepartment(updateUserDto.department);
     return patch;
   }
 

@@ -88,6 +88,7 @@ export default {
   'execList.deadLetter': 'Dead-letters {{count}}',
   'execList.deadLetterTooltip': 'Callbacks keep failing and are stored in executor-local dead-letter; manual review needed',
   'execList.dispatchAll': 'All dispatch modes',
+  'execList.mineOnly': 'My devices',
   'execList.dispatchPull': 'Pull (executor dials out)',
   'execList.dispatchPush': 'Push (center dials in)',
   'execList.empty.installFirst': 'Install the first executor',

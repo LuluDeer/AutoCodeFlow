@@ -1,4 +1,12 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Optional,
+  Param,
+  Query,
+  Res,
+  UseGuards,
+} from "@nestjs/common";
 import {
   ApiTags,
   ApiBearerAuth,
@@ -11,15 +19,22 @@ import { Roles } from "../../common/decorators/roles.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
-import { AuditService } from "./audit.service";
+import { AUDIT_EXPORT_ROW_CAP, AuditService } from "./audit.service";
+import { AuditChainService } from "./audit-chain.service";
+import {
+  computeCsvSha256,
+  inspectExportedAuditCsv,
+} from "./audit-hash-chain.util";
 import {
   AuditQueryDto,
   AuditResourceParamsDto,
   AuditResourceQueryDto,
+  AuditVerifyChainQueryDto,
 } from "./dto/audit-query.dto";
 // ARCH-23 / N-12（2026-10-07 A1 批）：审计域响应契约。
 import {
   AuditActionsDto,
+  AuditVerifyChainResponseDto,
   PaginatedAuditLogsDto,
 } from "./dto/audit-response.dto";
 
@@ -41,7 +56,11 @@ import {
 @UseGuards(JwtAuthGuard)
 @Controller("audit")
 export class AuditController {
-  constructor(private readonly svc: AuditService) {}
+  constructor(
+    private readonly svc: AuditService,
+    @Optional()
+    private readonly chainSvc?: AuditChainService | null,
+  ) {}
 
   // R4 P1-2: filters (action/resource/username/startTime/endTime) are declared
   // on AuditQueryDto; the previous split of @Query() PaginationDto + separate
@@ -110,6 +129,34 @@ export class AuditController {
   }
 
   /**
+   * W41-E（r77 E-1）：防篡改审计哈希链校验端点（仅 ADMIN）。
+   *
+   * 静态路由段排在参数路由 `resource/:resource/:resourceId` 之前，不会被参数路由误捕。
+   */
+  @Get("verify-chain")
+  @ApiOkResponse({ type: AuditVerifyChainResponseDto })
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    description:
+      "按确定性 (id ASC) 顺序，从最早一条非空 rowHash 起逐行重算 SHA-256 并校验 prevHash 衔接关系。存量旧行（rowHash IS NULL）自动跳过。仅管理员可调用。",
+    summary: "校验审计日志哈希链完整性（仅管理员）",
+  })
+  async verifyChain(
+    @Query() query?: AuditVerifyChainQueryDto,
+  ): Promise<AuditVerifyChainResponseDto> {
+    if (!this.chainSvc) {
+      return {
+        ok: true,
+        checkedCount: 0,
+        chainStartAt: null,
+        brokenRowId: null,
+        reason: null,
+      };
+    }
+    return this.chainSvc.verifyChain(query?.limit);
+  }
+
+  /**
    * W11-4（参考库候选 #7）：按单资源句柄的受控审计读面。
    *
    * 为什么放在 `/audit/export` 之后：本控制器所有静态段均排在参数路由之前；
@@ -155,7 +202,7 @@ export class AuditController {
     summary: "导出审计日志为 CSV（最多 10 000 行，仅管理员）",
   })
   async exportCsv(@Query() query: AuditQueryDto, @Res() res?: Response) {
-    const csv = await this.svc.exportCsv({
+    const filterOpts = {
       action: query.action,
       actionLike: query.actionLike,
       resource: query.resource,
@@ -165,12 +212,31 @@ export class AuditController {
       endTime: query.endTime,
       userId: query.userId,
       result: query.result,
-    });
+    };
+    const csv = await this.svc.exportCsv(filterOpts);
+    const meta = inspectExportedAuditCsv(csv);
+    let totalCount = meta.exportedRows;
+    if (this.chainSvc) {
+      try {
+        const counted = await this.chainSvc.countForExport(filterOpts);
+        if (typeof counted === "number" && Number.isFinite(counted)) {
+          totalCount = Math.max(counted, meta.exportedRows);
+        }
+      } catch {
+        // fail-open：统计总数失败不阻断 CSV 下载
+      }
+    }
+    const truncated =
+      meta.hasTruncatedMarker || totalCount > AUDIT_EXPORT_ROW_CAP;
+    const digest = computeCsvSha256(csv);
     res!.setHeader("Content-Type", "text/csv; charset=utf-8");
     res!.setHeader(
       "Content-Disposition",
       'attachment; filename="audit-logs.csv"',
     );
+    res!.setHeader("X-Audit-Digest", `sha256=${digest}`);
+    res!.setHeader("X-Audit-Truncated", truncated ? "true" : "false");
+    res!.setHeader("X-Audit-Total-Count", String(totalCount));
     res!.send(csv);
   }
 }

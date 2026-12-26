@@ -259,7 +259,7 @@ describe("EmployeeBudgetService.reserve（P3-C §2.2）", () => {
     expect(updateCalls[0].params[1]).toBe("25.0000");
   });
 
-  it("某层条件 UPDATE 0 行 → 409 EMPLOYEE_BUDGET_EXHAUSTED，params.layer 为该层 scope（availableRu 扣 childrenSum）", async () => {
+  it("某层条件 UPDATE 0 行 → 409 EMPLOYEE_BUDGET_EXHAUSTED，归一闸层 employee_budget + scope 为该层 scope（availableRu 扣 childrenSum）", async () => {
     const root = row({
       amount_ru: "100.0000",
       reserved: "10.0000",
@@ -274,7 +274,8 @@ describe("EmployeeBudgetService.reserve（P3-C §2.2）", () => {
     expect(err.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
     expect(err.getStatus()).toBe(409);
     expect(err.params).toMatchObject({
-      layer: "employee",
+      layer: "employee_budget",
+      scope: "employee",
       scopeId: root.scope_id,
       availableRu: 10,
       requestedRu: 20,

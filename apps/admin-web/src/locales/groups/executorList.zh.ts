@@ -88,6 +88,7 @@ export default {
   'execList.deadLetter': '死信 {{count}}',
   'execList.deadLetterTooltip': '回调持续失败已落盘执行器本地 dead-letter，需人工排查',
   'execList.dispatchAll': '全部派发模式',
+  'execList.mineOnly': '我的设备',
   'execList.dispatchPull': 'Pull（执行器回连）',
   'execList.dispatchPush': 'Push（中台拨入）',
   'execList.empty.installFirst': '安装第一个执行器',

@@ -16,14 +16,21 @@ import { UserNotificationService } from "../user-notification/user-notification.
 import { UsersService } from "../users/users.service";
 import {
   ALERT_INBOX_KIND,
+  ALERT_UNMATCHED_DIGEST_CRON,
   type AlertLogStatus,
   type AlertRouteChannel,
 } from "./oncall.constants";
 import {
+  isAlertLogInCooldown,
+  listAlertLogEntries,
+  pickMatchingAlertRule,
+  resolveAlertRuleSchedule,
+} from "./oncall-alert-log.util";
+import { executeUnmatchedAlertDigest } from "./oncall-unmatched-digest.util";
+import {
   computeFingerprint,
   computeOncallUserAt,
   findActiveOverride,
-  matchAlertRule,
   nextRotationAt,
   type OncallScheduleRotation,
 } from "./oncall.rotation";
@@ -44,14 +51,6 @@ import {
 
 /** 单轮升级扫描拾取上限（防积压一轮打爆通知面）。 */
 const ESCALATION_SCAN_LIMIT = 100;
-
-/** 冷却窗口内视为「同一活跃告警」的状态。 */
-const ACTIVE_LOG_STATUSES: AlertLogStatus[] = [
-  "routed",
-  "escalated",
-  "acknowledged",
-  "deduped",
-];
 
 /**
  * W3-5 值班表 + 告警路由服务。
@@ -332,7 +331,10 @@ export class OncallService {
         lock: { mode: "pessimistic_write" },
       });
 
-      if (existing && (await this.inCooldown(existing, now))) {
+      if (
+        existing &&
+        (await isAlertLogInCooldown(existing, now, this.ruleRepo))
+      ) {
         await manager.update(
           AlertRouteLog,
           { id: existing.id },
@@ -350,10 +352,10 @@ export class OncallService {
         };
       }
 
-      const rule = await this.matchRule(input);
+      const rule = await pickMatchingAlertRule(this.ruleRepo, input);
       let oncallUserId: number | null = null;
       if (rule) {
-        const schedule = await this.resolveRuleSchedule(rule);
+        const schedule = await resolveAlertRuleSchedule(rule, this);
         if (schedule) {
           oncallUserId = this.resolveOncall(schedule, now).userId;
         }
@@ -391,6 +393,14 @@ export class OncallService {
       deduped: settled.deduped,
       routed: settled.routed,
     };
+  }
+
+  /** 路由日志列表（支持按 status 过滤与条数上限，按创建时间倒序）。 */
+  listAlertLogs(query?: {
+    status?: AlertLogStatus;
+    limit?: number;
+  }): Promise<AlertRouteLog[]> {
+    return listAlertLogEntries(this.logRepo, query);
   }
 
   /** 确认告警：条件 UPDATE 防并发重复 ack；已关闭记录返回 409。 */
@@ -464,6 +474,35 @@ export class OncallService {
     return escalated;
   }
 
+  // ── 未匹配告警小时级汇总（C-2：Leader 门禁 + 异常闸）─────────────────────
+
+  /** 每小时第 15 分汇总近 1 小时未匹配规则告警（仅 Leader 执行）。 */
+  @Cron(ALERT_UNMATCHED_DIGEST_CRON)
+  async unmatchedAlertDigestTick(): Promise<void> {
+    if (this.leaderGate && !this.leaderGate.isLeader) {
+      this.logger.debug("oncall unmatched digest skipped: not the cron leader");
+      return;
+    }
+    await guardedCron("oncall.unmatchedDigest", this.logger, () =>
+      this.runUnmatchedAlertDigest(new Date()),
+    );
+  }
+
+  /** 汇总近 1 小时 `unmatched` 告警并向当前值班人（无值班人时回落 ADMIN）发一条聚合告警。 */
+  async runUnmatchedAlertDigest(
+    now: Date = new Date(),
+  ): Promise<{ unmatchedCount: number; notifiedUserId: number | null }> {
+    return executeUnmatchedAlertDigest({
+      logRepo: this.logRepo,
+      now,
+      listSchedules: () => this.listSchedules(),
+      resolveOncall: (s, at) => this.resolveOncall(s, at),
+      dataSource: this.dataSource,
+      notifications: this.userNotification,
+      logger: this.logger,
+    });
+  }
+
   // ── 内部辅助 ────────────────────────────────────────────────────────────
 
   private async validateMembers(userIds: number[]): Promise<void> {
@@ -497,49 +536,6 @@ export class OncallService {
       position,
     }));
     await this.memberRepo.save(rows);
-  }
-
-  private async matchRule(
-    input: RouteAlertDto,
-  ): Promise<AlertRouteRule | null> {
-    const rules = await this.ruleRepo.find({ where: { enabled: true } });
-    const sorted = [...rules].sort(
-      (a, b) =>
-        b.priority - a.priority ||
-        a.createdAt.getTime() - b.createdAt.getTime(),
-    );
-    for (const rule of sorted) {
-      if (matchAlertRule(rule, input)) return rule;
-    }
-    return null;
-  }
-
-  private async resolveRuleSchedule(
-    rule: AlertRouteRule,
-  ): Promise<(OncallSchedule & { members: OncallMember[] }) | null> {
-    if (rule.scheduleId) {
-      try {
-        return await this.getSchedule(rule.scheduleId);
-      } catch {
-        return null;
-      }
-    }
-    const schedules = await this.listSchedules();
-    const enabled = schedules.filter((s) => s.enabled);
-    return enabled[0] ?? null;
-  }
-
-  private async inCooldown(log: AlertRouteLog, now: Date): Promise<boolean> {
-    if (!ACTIVE_LOG_STATUSES.includes(log.status as AlertLogStatus))
-      return false;
-    let cooldownMinutes = 15;
-    if (log.ruleId) {
-      const rule = await this.ruleRepo.findOne({ where: { id: log.ruleId } });
-      if (rule) cooldownMinutes = rule.cooldownMinutes;
-    }
-    const cooldownMs = cooldownMinutes * 60_000;
-    const createdAt = new Date(log.createdAt).getTime();
-    return now.getTime() - createdAt < cooldownMs;
   }
 
   /** 投递：站内信走 UserNotificationService；其余渠道走 NotificationService 扇出。 */

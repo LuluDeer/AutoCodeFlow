@@ -41,6 +41,7 @@ import { UsersController } from "../../../modules/users/users.controller";
 import { UsersService } from "../../../modules/users/users.service";
 import { UserOffboardingService } from "../../../modules/users/user-offboarding.service";
 import { UserImportService } from "../../../modules/users/user-import.service";
+import { UserLocalFileAccessService } from "../../../modules/users/user-local-file-access.service";
 import { TaskTemplateController } from "../../../modules/task-template/task-template.controller";
 import { TaskTemplateService } from "../../../modules/task-template/task-template.service";
 import { SystemConfigService } from "../../../modules/config/config.service";
@@ -125,6 +126,11 @@ describe("F-41 深链 ID 形态校验（400 形态错 / 404 不存在，不再 5
         { provide: UserOffboardingService, useValue: { offboard: jest.fn() } },
         // R348：UsersController 再增 import 依赖，深链形态测试不触达该端点。
         { provide: UserImportService, useValue: { importUsers: jest.fn() } },
+        // W43-H：UsersController 本地文件访问读面依赖，深链形态测试不触达该端点。
+        {
+          provide: UserLocalFileAccessService,
+          useValue: { listForUser: jest.fn() },
+        },
         { provide: TaskTemplateService, useValue: taskTemplateService },
         // F-9：webhook 写端点（enable/rotate/disable）的 service 替身——
         // 断言「管道 400 时不被触达」。

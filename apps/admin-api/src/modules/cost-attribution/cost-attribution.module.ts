@@ -2,17 +2,17 @@ import { Module } from "@nestjs/common";
 
 import { CostAttributionController } from "./cost-attribution.controller";
 import { CostAttributionService } from "./cost-attribution.service";
+import { CostAttributionSnapshotService } from "./cost-attribution-snapshot.service";
 
 /**
- * W16-10：成本按项目 / 团队分摊模块（严格只读、无迁移）。
+ * W16-10 / W41 Slice D：企业级成本分摊模块（项目等分 / 部门维度 / Agent 步骤对账 /
+ * 点时单价 / 月度冻结快照）。
  *
- * 仅依赖全局 `DataSource` 与全局导出的 `AuditService`（`@Optional()`），
- * 不注册任何实体、不写任何表；接入时由 lead 在 `app.module.ts` 的 `imports`
- * 加入 `CostAttributionModule` 即可。
+ * 依赖全局 `DataSource`、全局 `LeaderGateService` 与全局导出的 `AuditService`（`@Optional()`）。
  */
 @Module({
   controllers: [CostAttributionController],
-  providers: [CostAttributionService],
-  exports: [CostAttributionService],
+  providers: [CostAttributionService, CostAttributionSnapshotService],
+  exports: [CostAttributionService, CostAttributionSnapshotService],
 })
 export class CostAttributionModule {}

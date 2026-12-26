@@ -21,6 +21,9 @@ import {
   isPushAllowed,
   type DndPrefsLike,
 } from "./dnd-window.util";
+import { isKindMuted, normalizeMutedKinds } from "./muted-kinds.util";
+
+export { isKindMuted };
 
 /** 摘要通知 kind（`user_notification.kind` 无 CHECK 词表，varchar 64）。 */
 export const DIGEST_KIND = "notification.digest";
@@ -126,6 +129,9 @@ export class NotificationPrefsService {
     if (dto.dndUntil !== undefined) {
       patch.dndUntil = dto.dndUntil ? new Date(dto.dndUntil) : null;
     }
+    if (dto.mutedKinds !== undefined) {
+      patch.mutedKinds = normalizeMutedKinds(dto.mutedKinds);
+    }
 
     let row: NotificationUserPrefs;
     if (existing) {
@@ -165,6 +171,16 @@ export class NotificationPrefsService {
   ): Promise<boolean> {
     const prefs = await this.findPrefs(userId);
     return isPushAllowed(prefs, severity, now);
+  }
+
+  /**
+   * 某通知 `kind` 是否命中该用户的个人静默类别/前缀列表（C-3）。
+   * 无偏好记录或列表为空 → false。
+   */
+  async isKindMutedForUser(userId: number, kind: string): Promise<boolean> {
+    const prefs = await this.findPrefs(userId);
+    if (!prefs) return false;
+    return isKindMuted(kind, prefs.mutedKinds);
   }
 
   /** DND 评估详情（service / 测试共用）。 */
@@ -322,6 +338,7 @@ export class NotificationPrefsService {
       digestEnabled: false,
       digestTime: "09:00",
       lastDigestAt: null,
+      mutedKinds: [],
     });
     return row;
   }
@@ -338,6 +355,7 @@ export class NotificationPrefsService {
       digestEnabled: row.digestEnabled,
       digestTime: row.digestTime,
       lastDigestAt: row.lastDigestAt,
+      mutedKinds: Array.isArray(row.mutedKinds) ? row.mutedKinds : [],
     };
   }
 

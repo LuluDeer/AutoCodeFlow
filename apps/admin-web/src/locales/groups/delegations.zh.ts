@@ -47,8 +47,12 @@ export default {
   'delegations.colFrom': '委派方',
   'delegations.colTo': '接收方',
   'delegations.colStatus': '状态',
+  'delegations.colChildren': '子单',
   'delegations.colDueAt': '截止时间',
   'delegations.colCreatedAt': '创建时间',
+
+  'delegations.childrenCount': '{{count}} 条子单',
+  'delegations.backToAll': '返回全部委派',
 
   'delegations.status.pending': '待接收',
   'delegations.status.accepted': '已接受',

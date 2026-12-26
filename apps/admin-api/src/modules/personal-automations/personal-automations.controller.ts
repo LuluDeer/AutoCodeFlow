@@ -36,7 +36,10 @@ import {
   PersonalAutomationRunListDto,
   PersonalAutomationRunViewDto,
   PersonalAutomationViewDto,
+  RotatePersonalAutomationWebhookTokenResultDto,
 } from "./dto/personal-automation-view.dto";
+import { PersonalAutomationRecipeListDto } from "./dto/personal-automation-recipe.dto";
+import { listPersonalAutomationRecipes } from "./personal-automation-recipes.catalog";
 
 /**
  * 个人自动化规则（W7-10）——`/personal-automations`。
@@ -85,7 +88,18 @@ export class PersonalAutomationsController {
     return view;
   }
 
-  // 静态段 `runs` 必须声明在 `:id` 之前，避免被动态段吞掉。
+  // 静态段 `runs` / `recipes` 必须声明在 `:id` 之前，避免被动态段吞掉。
+  @Get("recipes")
+  @ApiOperation({
+    summary: "内置精选个人自动化模板（6 条）",
+    description:
+      "返回可直接预填触发器 + 动作的精选模板目录（数字员工 / 入站 Webhook / 定时 / 任务），不落库、不按用户隔离。",
+  })
+  @ApiOkResponse({ type: PersonalAutomationRecipeListDto })
+  listRecipes(): PersonalAutomationRecipeListDto {
+    return { items: listPersonalAutomationRecipes() };
+  }
+
   @Get("runs")
   @ApiOperation({
     summary: "当前用户全部规则的运行记录（分页，时间倒序）",
@@ -187,6 +201,22 @@ export class PersonalAutomationsController {
     @Param("id", ParseUuidShapePipe) id: string,
   ): Promise<PersonalAutomationRunViewDto> {
     return this.automations.run(user, id);
+  }
+
+  @Post(":id/webhook-token/rotate")
+  @WriteGuard("personal-automations", { scope: "authenticated" })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "生成 / 轮换入站 Webhook 令牌（仅本人）",
+    description:
+      "生成 32 字节随机令牌，明文仅在本次响应返回一次；库内只存 sha256 哈希与前缀，旧令牌立即失效。",
+  })
+  @ApiOkResponse({ type: RotatePersonalAutomationWebhookTokenResultDto })
+  rotateWebhookToken(
+    @CurrentUser() user: AuthUser,
+    @Param("id", ParseUuidShapePipe) id: string,
+  ): Promise<RotatePersonalAutomationWebhookTokenResultDto> {
+    return this.automations.rotateWebhookToken(user, id);
   }
 
   /**

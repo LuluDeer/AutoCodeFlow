@@ -24,6 +24,7 @@ import {
 import { AuditService } from "../audit/audit.service";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { User } from "../users/entities/user.entity";
+import { notifyPendingGrantRequest } from "../approval-center/approval-recipient.util";
 import {
   EmployeeGrantRequestApproveResponseDto,
   EmployeeGrantRequestBatchDecisionDto,
@@ -210,6 +211,18 @@ export class EmployeeGrantRequestService {
         reason: dto.reason ?? null,
         requestedAt,
       },
+    });
+    // W41 A-3：pending 申请新建后向启用 ADMIN（及生效受托人）写站内通知；fail-open 旁路。
+    await notifyPendingGrantRequest({
+      notifications: this.notifications,
+      dataSource: this.dataSource,
+      requestId: id,
+      employeeId,
+      employeeName: employee.name,
+      requesterUserId: user.id,
+      requesterUsername: user.username,
+      reason: dto.reason ?? null,
+      logger: this.logger,
     });
     return { id, status: "pending", requestedAt };
   }

@@ -50,6 +50,14 @@ export class AgentSessionDto {
 
   @ApiProperty({
     nullable: true,
+    type: Number,
+    description:
+      "会话交接接收人用户编号（只读可见，写与 steer 仍限原发起人与管理员）；null = 未交接",
+  })
+  assignedToUserId: number | null;
+
+  @ApiProperty({
+    nullable: true,
     format: "uuid",
     description: "子会话血缘（sop_review 会话在此串联）",
   })

@@ -16,6 +16,7 @@ import { AGENT_SESSION_STATUS_COLOR } from '../../utils/status-color';
 import { agentKindLabel, agentStatusLabel } from '../../utils/agent-label';
 import { incidentCause, incidentTitleWithTaskName } from '../../utils/incident';
 import AgentIncidentCause from '../../components/AgentIncidentCause';
+import { readAssignedToUserId } from './sessionAssign';
 
 const { Text } = Typography;
 
@@ -78,9 +79,21 @@ export function buildSessionColumns(
       ellipsis: true,
       render: (_, s) => {
         const title = s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t);
+        const assignedToUserId = readAssignedToUserId(s);
         return (
           <div style={{ minWidth: 0 }}>
             <Text strong ellipsis={{ tooltip: title }} style={{ display: 'block' }}>{title}</Text>
+            {assignedToUserId !== null && (
+              <Tag
+                color="cyan"
+                data-testid="agent-session-assignee-badge"
+                style={{ marginTop: 4 }}
+              >
+                {t('agents.assign.badge', {
+                  userId: assignedToUserId,
+                })}
+              </Tag>
+            )}
             {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
               <AgentIncidentCause session={s} prefix />
             </Text>}

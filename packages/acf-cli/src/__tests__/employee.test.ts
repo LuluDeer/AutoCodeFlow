@@ -101,9 +101,9 @@ beforeEach(() => {
 });
 
 describe('employee 命令注册', () => {
-  it('注册 7 个叶子命令', () => {
+  it('注册 8 个叶子命令', () => {
     const names = employeeCommand().commands.map((c) => c.name());
-    expect(names).toEqual(['list', 'chat', 'sessions', 'board', 'approvals', 'approve', 'deny']);
+    expect(names).toEqual(['list', 'chat', 'ask', 'sessions', 'board', 'approvals', 'approve', 'deny']);
   });
 });
 

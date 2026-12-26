@@ -4,6 +4,7 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager, type Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
+import { employeeBudgetRejectionParams } from "../../common/errors/budget-rejection";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PageQueryDto } from "../../common/dto/pagination.dto";
 import { isUniqueViolation } from "../../common/utils/pg-unique-violation.util";
@@ -474,13 +475,16 @@ export class OrchestrationService {
         : budgetGate.reason;
     if (budgetGate.verdict === "deny") {
       // 复用既有预算耗尽码（409）：不新增错误码表条目。
-      throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-        layer: "run",
-        scopeId: runId,
-        availableRu: 0,
-        requestedRu: 0,
-        reason: gateReason,
-      });
+      throw new AppError(
+        ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+        employeeBudgetRejectionParams({
+          scope: "run",
+          scopeId: runId,
+          availableRu: 0,
+          requestedRu: 0,
+          reason: gateReason,
+        }),
+      );
     }
     // degrade 在本入口没有对应的「派生」动作可拒：只把 verdict 记进 run 的
     // 可观测字段（contextSnapshot.runBudgetGate），不造新表 / 新列。

@@ -38,6 +38,8 @@ import EmployeeWorkItemsTab from './employee-detail/EmployeeWorkItemsTab';
 import EmployeeOrgTab from './employee-detail/EmployeeOrgTab';
 import EmployeeRoleMemoriesPanel from './employee-detail/EmployeeRoleMemoriesPanel';
 import EmployeeSessionArchivesPanel from './employee-detail/EmployeeSessionArchivesPanel';
+import EmployeeLifecyclePanel from './employee-detail/EmployeeLifecyclePanel';
+import EmployeeReactivateAction from './employee-detail/EmployeeReactivateAction';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
@@ -268,26 +270,29 @@ export default function EmployeeDetailPage() {
       key: 'overview',
       label: t('empDetail.tab.overview'),
       children: (
-        <EmployeeOverviewTab
-          employee={employee}
-          infoSaving={infoSaving}
-          archived={archived}
-          onInfoSave={handleInfoSave}
-          versions={sortedVersions}
-          loading={versionsLoading}
-          loadError={versionsError}
-          selectedVersion={selectedVersion}
-          onSelectVersion={setSelectedVersionId}
-          onCreateVersion={handleCreateVersion}
-          onRetry={() => void fetchVersions()}
-          capabilities={capabilities}
-          capabilitiesLoadError={capabilitiesLoadError}
-          versionSaving={versionSaving}
-          versionCreating={versionCreating}
-          publishing={publishing}
-          onVersionSave={handleVersionSave}
-          onPublish={handlePublishClick}
-        />
+        <>
+          <EmployeeOverviewTab
+            employee={employee}
+            infoSaving={infoSaving}
+            archived={archived}
+            onInfoSave={handleInfoSave}
+            versions={sortedVersions}
+            loading={versionsLoading}
+            loadError={versionsError}
+            selectedVersion={selectedVersion}
+            onSelectVersion={setSelectedVersionId}
+            onCreateVersion={handleCreateVersion}
+            onRetry={() => void fetchVersions()}
+            capabilities={capabilities}
+            capabilitiesLoadError={capabilitiesLoadError}
+            versionSaving={versionSaving}
+            versionCreating={versionCreating}
+            publishing={publishing}
+            onVersionSave={handleVersionSave}
+            onPublish={handlePublishClick}
+          />
+          {id && <EmployeeLifecyclePanel employeeId={id} employee={employee} />}
+        </>
       ),
     },
     {
@@ -364,6 +369,13 @@ export default function EmployeeDetailPage() {
         extra={
           <Space wrap>
             {id && <EmployeeDecisionBadge employeeId={id} />}
+            {id && (
+              <EmployeeReactivateAction
+                employeeId={id}
+                archived={archived}
+                onDone={refreshAfterMutation}
+              />
+            )}
             <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/employees')}>
               {t('empDetail.back')}
             </Button>

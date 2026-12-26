@@ -336,4 +336,47 @@ describe('W15-2 AccessReviewsPage', () => {
     expect(screen.queryByTestId('state-error')).toBeNull();
     expect(mockedList).toHaveBeenCalledTimes(2);
   });
+
+  it('W41-E: 高亮已逾期进行中活动红色徽章，并支持按已逾期筛选', async () => {
+    const overdueActive = campaign({
+      id: 'camp-overdue',
+      name: '已逾期复核活动',
+      status: 'active',
+      dueAt: '2020-01-01T00:00:00.000Z',
+      overdue: true,
+    });
+    const normalActive = campaign({
+      id: 'camp-normal',
+      name: '正常复核活动',
+      status: 'active',
+      dueAt: '2099-01-01T00:00:00.000Z',
+      overdue: false,
+    });
+
+    mockedList
+      .mockResolvedValueOnce(pageOf([overdueActive, normalActive]))
+      .mockResolvedValueOnce(pageOf([overdueActive]));
+
+    renderPage();
+
+    expect(await screen.findByText('已逾期复核活动')).toBeTruthy();
+    expect(screen.getByTestId('access-review-overdue-badge-camp-overdue')).toBeTruthy();
+    expect(screen.queryByTestId('access-review-overdue-badge-camp-normal')).toBeNull();
+
+    const filterGroup = screen.getByTestId('access-review-overdue-filter');
+    const overdueOption = Array.from(filterGroup.querySelectorAll('label, span')).find(
+      (el) => el.textContent?.trim() === '已逾期',
+    );
+    expect(overdueOption).toBeTruthy();
+    fireEvent.click(overdueOption!);
+
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        { page: 1, pageSize: 20, overdueOnly: true },
+        expect.any(AbortSignal),
+      );
+    });
+    expect(screen.queryByText('正常复核活动')).toBeNull();
+    expect(screen.getByText('已逾期复核活动')).toBeTruthy();
+  });
 });

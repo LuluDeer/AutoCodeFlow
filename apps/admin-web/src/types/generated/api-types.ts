@@ -430,6 +430,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent-collab/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["SopCollabController_listModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent-collab/poll": {
         parameters: {
             query?: never;
@@ -2091,6 +2107,23 @@ export interface paths {
          * @description 短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录用户（普通用户仅限本人会话），策略指纹由服务端当前策略快照重算，请求体自报一律忽略。
          */
         post: operations["AgentController_decideApprovalByPhrase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 交接 Agent 会话只读归属（或清空交接人） */
+        post: operations["AgentController_assignSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4140,7 +4173,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 批量批准 / 拒绝（逐条走底层 service，可部分成功） */
+        /** 批量批准 / 拒绝（逐条服务层鉴权 + 底层 service 处置，可部分成功） */
         post: operations["ApprovalCenterController_batchDecision"];
         delete?: never;
         options?: never;
@@ -4195,7 +4228,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 跨源待办统一列表（数据库层 UNION ALL 排序分页） */
+        /** 跨源待办统一列表（ADMIN 全量；普通用户限本人待办与生效委托） */
         get: operations["ApprovalCenterController_listItems"];
         put?: never;
         post?: never;
@@ -4643,6 +4676,26 @@ export interface paths {
          * @description 按 (resource, resourceId) 精确过滤审计日志（同 GET /audit 的 {data,total} 信封，排序 createdAt DESC, id DESC，复用分页与 action/actionLike/result 过滤）。登录用户可访问，但逐资源校验归属：task / task_execution 仅任务 ownerUserId 或 ADMIN；project / project_member 仅项目 admin/owner 或 ADMIN；employee / employee_grant / employee_grant_request 仅持有 status=active 的 employee_grant 或 ADMIN；其它 resource 仅 ADMIN（fail-closed）。无权与资源不存在同形返回 403，不泄露存在性。只读 append-only 审计表。
          */
         get: operations["AuditController_findByResource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit/verify-chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 校验审计日志哈希链完整性（仅管理员）
+         * @description 按确定性 (id ASC) 顺序，从最早一条非空 rowHash 起逐行重算 SHA-256 并校验 prevHash 衔接关系。存量旧行（rowHash IS NULL）自动跳过。仅管理员可调用。
+         */
+        get: operations["AuditController_verifyChain"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5844,8 +5897,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 按项目 / 团队 / 员工分摊 LLM 调用成本（ADMIN，只读查询时归因）
-         * @description 聚合成功调用并按既有归属链归因；无价格的行标记 unpricedCalls 且 cost 记 0。
+         * 按项目 / 团队（部门） / 员工分摊 LLM 调用成本（ADMIN）
+         * @description 聚合成功调用并按点时单价与多项目等分规则归因，可选与 Agent 步骤成本并排对账；无价格的行标记 unpricedCalls 且 cost 记 0。
          */
         get: operations["CostAttributionController_list"];
         put?: never;
@@ -5865,11 +5918,51 @@ export interface paths {
         };
         /**
          * 导出成本分摊 CSV（UTF-8 BOM、字段转义，与列表同筛选）
-         * @description 按项目 / 团队 / 员工导出只读归因结果；未命中单价的行金额恒为 0，不编造金额。
+         * @description 按项目 / 团队（部门） / 员工导出只读归因结果；未命中单价的行金额恒为 0，不编造金额。
          */
         get: operations["CostAttributionController_exportCsv"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cost-attribution/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出已冻结的月度成本分摊快照（ADMIN）
+         * @description 按账期倒序返回月度冻结快照（支持按 periodMonth / groupBy 过滤）。
+         */
+        get: operations["CostAttributionController_listSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cost-attribution/snapshots/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 手工生成或刷新指定月份的成本分摊冻结快照（ADMIN）
+         * @description 按自然月计算并写入 cost_attribution_snapshots（默认生成 project / team / employee 全部维度）。
+         */
+        post: operations["CostAttributionController_generateSnapshot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6139,7 +6232,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 委派列表（sent/received/all 视角 + 状态/员工筛选，分页） */
+        /** 委派列表（sent/received/all 视角 + 状态/员工/父单筛选，分页；带子单与顶层汇总） */
         get: operations["EmployeeDelegationController_list"];
         put?: never;
         /** 发起内部委派（选择源员工与目标员工，附交接说明） */
@@ -7331,6 +7424,23 @@ export interface paths {
         patch: operations["EmployeeController_update"];
         trace?: never;
     };
+    "/employees/{id}/appointments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 员工任免/异动时间线（按生效时刻倒序） */
+        get: operations["EmployeeAppointmentController_listAppointments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/archive": {
         parameters: {
             query?: never;
@@ -7601,6 +7711,23 @@ export interface paths {
         get: operations["EmployeeOffboardingController_getChecklist"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 复职：archived 员工条件复活为 draft（不自动恢复触发器/章程/授权/旧委派） */
+        post: operations["EmployeeAppointmentController_reactivate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8691,6 +8818,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executors/{id}/oplog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取执行器实时运维日志
+         * @description 仅 ADMIN：代理读取在线 push 执行器 /api/oplog（30s 缓存，refresh=1 强制刷新）。
+         */
+        get: operations["ExecutorController_getExecutorOplog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/executors/{id}/reload-config": {
         parameters: {
             query?: never;
@@ -9376,6 +9523,23 @@ export interface paths {
         put?: never;
         /** 新建知识文档（project 可见需为该项目成员或 ADMIN） */
         post: operations["KbDocController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-docs/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出知识库文档（md / json 流式下载，沿用可见性过滤） */
+        get: operations["KbDocController_exportDocs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11070,7 +11234,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** 列出告警路由日志（支持按 status 过滤） */
+        get: operations["OncallController_listAlertLogs"];
         put?: never;
         /** 上报告警：规则匹配 → 冷却去重 → 路由投递 */
         post: operations["OncallController_routeAlert"];
@@ -11886,6 +12051,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personal-automations/recipes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 内置精选个人自动化模板（6 条）
+         * @description 返回可直接预填触发器 + 动作的精选模板目录（数字员工 / 入站 Webhook / 定时 / 任务），不落库、不按用户隔离。
+         */
+        get: operations["PersonalAutomationsController_listRecipes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/personal-automations/runs": {
         parameters: {
             query?: never;
@@ -11900,6 +12085,26 @@ export interface paths {
         get: operations["PersonalAutomationsController_listAllRuns"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automations/webhooks/{automationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 入站 Webhook 触发个人自动化规则
+         * @description 公开机器调用端点。需要 Authorization: Bearer <token> 或 X-Webhook-Token 请求头，令牌通过 POST /api/personal-automations/:id/webhook-token/rotate 一次性获取。请求体为 JSON（≤64KB），其字段会作为 `{{event.*}}` 变量供 run_employee 模板渲染；触发同样经过规则级冷却与回环防护。
+         */
+        post: operations["PersonalAutomationWebhookController_receive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11982,6 +12187,26 @@ export interface paths {
          * @description 条件写：并发状态变更未命中时返回 409 INVALID_STATE。
          */
         post: operations["PersonalAutomationsController_toggle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automations/{id}/webhook-token/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 生成 / 轮换入站 Webhook 令牌（仅本人）
+         * @description 生成 32 字节随机令牌，明文仅在本次响应返回一次；库内只存 sha256 哈希与前缀，旧令牌立即失效。
+         */
+        post: operations["PersonalAutomationsController_rotateWebhookToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12515,6 +12740,23 @@ export interface paths {
         put?: never;
         /** 用已保存预设触发一次真实工单 / 任务 */
         post: operations["RunPresetsController_runById"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{runId}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 聚合一次 agent_run 的会话 / 工具调用计数 / 工作项 / 产物 / 成本，各分段独立降级 */
+        get: operations["RunOverviewController_overview"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -14163,6 +14405,23 @@ export interface paths {
         patch: operations["UsersController_update"];
         trace?: never;
     };
+    "/users/{id}/local-file-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看用户的本地文件访问授权（设备凭据指纹前缀、过期时间、关联员工/会话） */
+        get: operations["UsersController_localFileAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{id}/offboard": {
         parameters: {
             query?: never;
@@ -14208,6 +14467,23 @@ export interface paths {
         put?: never;
         /** OpenAI 兼容聊天补全（非流式 / SSE 流式） */
         post: operations["LlmGatewayController_chatCompletions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/embeddings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** OpenAI 兼容文本向量（/v1/embeddings 透传） */
+        post: operations["LlmGatewayController_createEmbeddings"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14752,6 +15028,8 @@ export interface components {
             /** @description 活动内复核项计数（全量，不受详情 500 项展示上限影响） */
             itemCounts: components["schemas"]["AccessReviewCountsDto"];
             name: string;
+            /** @description 活动是否已逾期（仅 active 且 dueAt < now 时为 true） */
+            overdue: boolean;
             /** Format: date-time */
             startedAt?: string | null;
             /** @enum {string} */
@@ -15556,6 +15834,8 @@ export interface components {
             toolCalls: components["schemas"]["AgentToolCallDto"][];
         };
         AgentSessionDto: {
+            /** @description 会话交接接收人用户编号（只读可见，写与 steer 仍限原发起人与管理员）；null = 未交接 */
+            assignedToUserId: number | null;
             /** @description 自动续跑次数（LLM 瞬态耗尽后的延迟补跑，服务端每会话最多自动补 1 次）；0 = 未用过。与 backlogReenqueueCount 语义不同，不要合并读数 */
             autoResumeCount: number;
             /** @description 自动补入队次数（会话 pending 却无队列 job 时的自动修复）；0 = 未用过。列可空（存量行），读数按 0 处理 */
@@ -16241,6 +16521,28 @@ export interface components {
              * Format: date-time
              * @description 会话最近更新时间
              */
+            updatedAt: string;
+        };
+        AlertRouteLogDto: {
+            /** Format: date-time */
+            ackedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            dedupCount: number;
+            /** @description 各渠道投递结果快照 { channel: sent|failed|skipped|blocked } */
+            delivery: Record<string, never>;
+            /** Format: date-time */
+            escalatedAt?: string | null;
+            fingerprint: string;
+            id: string;
+            oncallUserId?: number | null;
+            ruleId?: string | null;
+            ruleName?: string | null;
+            severity: string;
+            source?: string | null;
+            status: string;
+            title: string;
+            /** Format: date-time */
             updatedAt: string;
         };
         AlertmanagerAlertDto: {
@@ -16947,6 +17249,11 @@ export interface components {
              * @description 待办创建时间
              */
             createdAt: string;
+            /**
+             * @description 当前用户对该待办的处置授权依据
+             * @enum {string}
+             */
+            decisionBasis?: "admin" | "owner" | "delegation";
             /** @description 目标员工 id（仅员工授权申请） */
             employeeId?: string | null;
             /** @description 底层表行 uuid（审计追溯，可空） */
@@ -16960,6 +17267,10 @@ export interface components {
             expiresAt?: string | null;
             /** @description 决策键（批量处置用）：agent_approval = approvalKey；其余 = 行 id */
             id: string;
+            /** @description 受托代办时的原委托人用户 id */
+            onBehalfOfUserId?: string | null;
+            /** @description 受托代办时的原委托人用户名（可空） */
+            onBehalfOfUsername?: string | null;
             /** @description 跳转原页面路由（只读来源处置入口） */
             originPath?: string;
             /** @description 发起人标识（可空） */
@@ -16968,7 +17279,7 @@ export interface components {
              * @description 待办来源
              * @enum {string}
              */
-            source: "agent_approval" | "employee_grant_request";
+            source: "agent_approval" | "employee_grant_request" | "employee_decision";
             /** @description 摘要（≤200 字，可空） */
             summary?: string | null;
             /** @description 标题（工具名 / 员工名） */
@@ -17111,6 +17422,21 @@ export interface components {
             ids: string[];
             kind: string;
         };
+        AssignAgentSessionDto: {
+            /** @description 交接接收人用户编号（正整数，须为已启用用户）；传 null 清空交接接收人 */
+            assignedToUserId: number | null;
+        };
+        AssignAgentSessionResponseDto: {
+            /** @description 更新后的交接接收人用户编号；null = 未交接 */
+            assignedToUserId: number | null;
+            /**
+             * Format: uuid
+             * @description 会话编号
+             */
+            id: string;
+            /** @description 更新前的交接接收人用户编号；null = 原未交接 */
+            previousAssignedToUserId: number | null;
+        };
         AssignAiRouteDto: {
             /** @description 覆盖模型名（可选） */
             model?: string;
@@ -17170,13 +17496,29 @@ export interface components {
             } | null;
             id: number;
             ip: string | null;
+            /** @description 前驱审计行的 SHA-256 哈希（起链行或存量历史行为 null） */
+            prevHash?: string | null;
             resource: string | null;
             resourceId: string | null;
             /** @description 审计落库时记录的写入结果（缺省 'success'） */
             result: string;
+            /** @description 本审计行的 SHA-256 链式摘要（存量历史行为 null） */
+            rowHash?: string | null;
             userId: number | null;
             /** @description 操作人用户名的快照（用户被删除后仍保留） */
             username: string | null;
+        };
+        AuditVerifyChainResponseDto: {
+            /** @description 首个检测到异常的审计行 id；校验通过时为 null */
+            brokenRowId?: number | null;
+            /** @description 最早一条链式审计行的创建时间（ISO 8601）；尚无链式记录时为 null */
+            chainStartAt?: string | null;
+            /** @description 本次实际校验的链式审计行数量 */
+            checkedCount: number;
+            /** @description 审计哈希链校验是否通过（true = 无篡改/断裂） */
+            ok: boolean;
+            /** @description 异常原因（prev_hash_mismatch / row_hash_mismatch / missing_row_hash）；校验通过时为 null */
+            reason?: string | null;
         };
         AuthLogoutDto: {
             /** @enum {boolean} */
@@ -17279,11 +17621,16 @@ export interface components {
              * @description 待办来源
              * @enum {string}
              */
-            source: "agent_approval" | "employee_grant_request";
+            source: "agent_approval" | "employee_grant_request" | "employee_decision";
         };
         BatchDecisionItemResultDto: {
             /** @description 会签进度摘要 */
             approvalProgress?: Record<string, never>;
+            /**
+             * @description 本次处置采用的授权依据
+             * @enum {string}
+             */
+            basis?: "admin" | "owner" | "delegation";
             /** @description 失败错误码（源自底层 service / 中心校验） */
             errorCode?: string;
             /** @description 决策键 */
@@ -17292,13 +17639,15 @@ export interface components {
             message?: string;
             /** @description 该条目是否处置成功 */
             ok: boolean;
+            /** @description 若为委托代办，原委托人标识 */
+            onBehalfOf?: string | null;
             /** @description 是否仍在等待下一位审批人 */
             pendingSecond?: boolean;
             /**
              * @description 待办来源
              * @enum {string}
              */
-            source: "agent_approval" | "employee_grant_request";
+            source: "agent_approval" | "employee_grant_request" | "employee_decision";
         };
         BatchDecisionResultDto: {
             /** @description 失败条数 */
@@ -17905,6 +18254,8 @@ export interface components {
             content: string;
             /** @enum {string} */
             role: "system" | "user" | "assistant" | "tool";
+            /** @description assistant 发起的工具调用（OpenAI tool_calls 形态） */
+            tool_calls?: Record<string, never>[];
         };
         ChatCompletionRequestDto: {
             /** @description 最大输出 token 数 */
@@ -17913,10 +18264,18 @@ export interface components {
             messages: string[];
             /** @description 模型名或稳定别名 */
             model: string;
+            /** @description 结构化输出约束：{type:'json_object'|'text'}（json_schema 暂不支持） */
+            response_format?: Record<string, never>;
             /** @description 是否流式返回（SSE） */
             stream?: boolean;
             /** @description 采样温度 */
             temperature?: number;
+            /** @description 工具选择策略：auto / none / required / {type:'function',function:{name}} */
+            tool_choice?: Record<string, never>;
+            /** @description OpenAI tools（function calling）定义数组；逐条形态在 mapOpenAiMessages 侧校验 */
+            tools?: Record<string, never>[];
+            /** @description 核采样 top_p */
+            top_p?: number;
             /** @description 终端用户标识（用作会话粘性键之一） */
             user?: string;
         };
@@ -18409,6 +18768,12 @@ export interface components {
             username: string;
         };
         CostAttributionItemDto: {
+            /** @description Agent 步骤成本（微美元整数串；source 为 both / agent_step 时返回） */
+            agentStepCostMicroUsd?: string;
+            /** @description Agent 步骤成本（USD；source 为 both / agent_step 时返回） */
+            agentStepCostUsd?: number;
+            /** @description 已计价 Agent 步骤数（source 为 both / agent_step 时返回） */
+            agentStepCount?: number;
             /** @description 成功调用次数 */
             calls: number;
             /** @description 输出 token 合计 */
@@ -18423,6 +18788,10 @@ export interface components {
             pricedCalls: number;
             /** @description 输入 token 合计 */
             promptTokens: number;
+            /** @description 网关与 Agent 步骤对账差额（微美元整数串；gateway - agent_step） */
+            reconciliationDeltaMicroUsd?: string;
+            /** @description 网关与 Agent 步骤对账差额（USD；gateway - agent_step） */
+            reconciliationDeltaUsd?: number;
             /** @description 未命中单价的调用次数（金额恒记 0，不编造） */
             unpricedCalls: number;
         };
@@ -18434,7 +18803,35 @@ export interface components {
             /** @description 分组总数（与分页无关） */
             total: number;
         };
+        CostAttributionSnapshotDto: {
+            /** @description 该冻结月份是否存在未计价调用（true 表示总额为下界） */
+            amountIsLowerBound: boolean;
+            /** @description 快照生成时间（ISO 8601） */
+            createdAt: string;
+            /** @enum {string} */
+            groupBy: "project" | "team" | "employee";
+            id: string;
+            payload: {
+                [key: string]: unknown;
+            };
+            /** @example 2026-12 */
+            periodMonth: string;
+        };
+        CostAttributionSnapshotListDto: {
+            items: components["schemas"]["CostAttributionSnapshotDto"][];
+            total: number;
+        };
         CostAttributionSummaryDto: {
+            /** @description Agent 步骤总成本（USD；source 为 both / agent_step 时返回） */
+            agentStepCostUsd?: number;
+            /** @description 汇总金额是否仅为下界（unpricedCalls > 0 时为 true） */
+            amountIsLowerBound: boolean;
+            /** @description 总对账差额（微美元整数串；gateway - agent_step） */
+            reconciliationDeltaMicroUsd?: string;
+            /** @description 总对账差额（USD；gateway - agent_step） */
+            reconciliationDeltaUsd?: number;
+            /** @description Agent 步骤总成本（微美元整数串；source 为 both / agent_step 时返回） */
+            totalAgentStepCostMicroUsd?: string;
             /** @description 成功调用总次数 */
             totalCalls: number;
             /** @description 总成本（微美元整数，bigint 字符串） */
@@ -19432,13 +19829,13 @@ export interface components {
             /** @description 动作配置（notify 的 title / body；record 为空对象） */
             actionConfig?: components["schemas"]["PersonalAutomationActionConfigDto"];
             /** @enum {string} */
-            actionType: "notify" | "record";
+            actionType: "notify" | "record" | "run_employee" | "run_task";
             description?: string | null;
             name: string;
             /** @description 触发配置（如 taskId / projectId / cron / keyword） */
             triggerConfig?: components["schemas"]["PersonalAutomationTriggerConfigDto"];
             /** @enum {string} */
-            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual" | "webhook";
         };
         CreatePrivacyRequestDto: {
             /**
@@ -19611,7 +20008,7 @@ export interface components {
              * @description 适用来源
              * @enum {string}
              */
-            source: "all" | "agent_approval" | "employee_grant_request";
+            source: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
         };
         CreateSopSessionDto: {
             /** @description 首轮补充说明（可空） */
@@ -19879,6 +20276,11 @@ export interface components {
             scopes?: string[];
         };
         CreateUserDto: {
+            /**
+             * @description 所属部门（可选，至多 128 字符；空白归一为 null）
+             * @example 平台工程部
+             */
+            department?: string | null;
             /** @example admin@example.com */
             email: string;
             /** @description 至少 8 个字符，且必须包含大写字母、小写字母、数字和特殊字符 */
@@ -20121,6 +20523,7 @@ export interface components {
             reason?: string;
         };
         DelegationDetailDto: {
+            childSummary?: components["schemas"]["DelegationSummaryDto"] | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -20198,9 +20601,11 @@ export interface components {
             data: components["schemas"]["DelegationResponseDto"][];
             page: number;
             pageSize: number;
+            summary: components["schemas"]["DelegationSummaryDto"];
             total: number;
         };
         DelegationResponseDto: {
+            childSummary?: components["schemas"]["DelegationSummaryDto"] | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -20258,6 +20663,19 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             workItemId?: string | null;
+        };
+        DelegationSummaryDto: {
+            /**
+             * Format: date-time
+             * @description 最近一次完成时间（completed 条目 decidedAt 最大值；无则 null）
+             */
+            lastCompletedAt?: string | null;
+            /** @description 各状态计数（五态全量键，无条目为 0） */
+            statusCounts: {
+                [key: string]: number;
+            };
+            /** @description 条目总数 */
+            total: number;
         };
         DeleteSessionReferenceDto: {
             /** @description 删除成功标记（恒为 true） */
@@ -20634,7 +21052,7 @@ export interface components {
             /** Format: date-time */
             startedAt: string;
             /** @enum {string} */
-            status: "running" | "succeeded" | "skipped_cooldown" | "skipped_budget" | "failed";
+            status: "running" | "succeeded" | "skipped_cooldown" | "skipped_budget" | "failed" | "missed";
             summary?: string | null;
             /** @enum {string} */
             triggerSource: "cron" | "manual";
@@ -20645,6 +21063,69 @@ export interface components {
             delegation?: components["schemas"]["ApprovalDelegationViewDto"] | null;
             /** @description 命中条数（>1 表示存在多条重叠委托，已按最新选取） */
             matchedCount: number;
+        };
+        EmbeddingDataDto: {
+            /** @description 向量（float 数组或 base64 字符串，取决于 encoding_format） */
+            embedding: Record<string, never>;
+            index: number;
+            /** @enum {string} */
+            object: "embedding";
+        };
+        EmbeddingRequestDto: {
+            /** @description 输出向量维度（上游支持时透传） */
+            dimensions?: number;
+            /**
+             * @description 向量编码格式（上游支持时透传）
+             * @enum {string}
+             */
+            encoding_format?: "float" | "base64";
+            /** @description 输入：字符串 / 字符串数组 / token 数组 / token 数组的数组 */
+            input: Record<string, never>;
+            /** @description 模型名或稳定别名 */
+            model: string;
+            /** @description 终端用户标识（用作会话粘性键之一） */
+            user?: string;
+        };
+        EmbeddingResponseDto: {
+            data: components["schemas"]["EmbeddingDataDto"][];
+            model: string;
+            object: string;
+            usage: components["schemas"]["EmbeddingUsageDto"];
+        };
+        EmbeddingUsageDto: {
+            prompt_tokens: number;
+            total_tokens: number;
+        };
+        EmployeeAppointmentDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 事件生效时刻
+             */
+            effectiveAt: string;
+            /** @description 所属员工 ID（uuid） */
+            employeeId: string;
+            /** @description 事件 ID（uuid） */
+            id: string;
+            /**
+             * @description 事件类型：入职 / 转正（人事）/ 调岗 / 离职
+             * @enum {string}
+             */
+            kind: "hire" | "regularize" | "transfer" | "offboard";
+            /** @description 操作者快照（username） */
+            operatorId?: string | null;
+            /** @description 事件补充上下文（自由键值对象） */
+            payload: {
+                [key: string]: unknown;
+            };
+        };
+        EmployeeAppointmentListDto: {
+            data: components["schemas"]["EmployeeAppointmentDto"][];
+            /** @description 本页条数上限 */
+            limit: number;
+            /** @description 命中总数 */
+            total: number;
         };
         EmployeeBudgetAllocationDto: {
             amountRu: number;
@@ -21049,6 +21530,11 @@ export interface components {
              * @enum {string}
              */
             grade: "L1" | "L2";
+            /**
+             * Format: date-time
+             * @description 入职时刻（人事域；NULL = 尚未登记）
+             */
+            hiredAt?: string | null;
             /** @description 员工 ID（uuid） */
             id: string;
             /** @description 直接主管员工 ID */
@@ -21060,6 +21546,11 @@ export interface components {
             /** Format: date-time */
             publishedAt?: string | null;
             publishedBy?: string | null;
+            /**
+             * Format: date-time
+             * @description 转正时刻（人事域；NULL = 尚未转正）
+             */
+            regularizedAt?: string | null;
             /** @description draft / published / archived */
             status: string;
             /** @description 岗位头衔 */
@@ -21305,6 +21796,11 @@ export interface components {
              * @enum {string}
              */
             grade: "L1" | "L2";
+            /**
+             * Format: date-time
+             * @description 入职时刻（人事域；NULL = 尚未登记）
+             */
+            hiredAt?: string | null;
             /** @description 员工 ID（uuid） */
             id: string;
             /** @description 直接主管员工 ID */
@@ -21316,6 +21812,11 @@ export interface components {
             /** Format: date-time */
             publishedAt?: string | null;
             publishedBy?: string | null;
+            /**
+             * Format: date-time
+             * @description 转正时刻（人事域；NULL = 尚未转正）
+             */
+            regularizedAt?: string | null;
             /** @description draft / published / archived */
             status: string;
             /** @description 岗位头衔 */
@@ -21484,6 +21985,12 @@ export interface components {
             maxActive?: number | null;
             monthlyRuns?: number | null;
         };
+        EmployeeReactivateResultDto: {
+            /** @description 复职后的员工快照 */
+            employee: Record<string, never>;
+            /** @description 复职后仍未自动恢复的对象（触发器 / 值守章程 / 授权 / 旧委派） */
+            notRestored: components["schemas"]["ReactivateNotRestoredItem"][];
+        };
         EmployeeResourceLeaseResponseDto: {
             /** Format: date-time */
             expiresAt: string;
@@ -21509,6 +22016,11 @@ export interface components {
              * @enum {string}
              */
             grade: "L1" | "L2";
+            /**
+             * Format: date-time
+             * @description 入职时刻（人事域；NULL = 尚未登记）
+             */
+            hiredAt?: string | null;
             /** @description 员工 ID（uuid） */
             id: string;
             /** @description 直接主管员工 ID */
@@ -21520,6 +22032,11 @@ export interface components {
             /** Format: date-time */
             publishedAt?: string | null;
             publishedBy?: string | null;
+            /**
+             * Format: date-time
+             * @description 转正时刻（人事域；NULL = 尚未转正）
+             */
+            regularizedAt?: string | null;
             /** @description draft / published / archived */
             status: string;
             /** @description 岗位头衔 */
@@ -22620,6 +23137,11 @@ export interface components {
             /** @description python_task_multiversion：解释器缓存池清单。缺省 → 保留已存值；[] → 已上报且池为空；结构非法 → 整字段被拒绝。 */
             interpreters?: components["schemas"]["ExecutorInterpreterDto"][];
             /**
+             * @description 执行器配置的日志保留天数（正整数 1..3650）。缺省 → 保留 DB 旧值；非法 → warn 并保留旧值。
+             * @example 7
+             */
+            logRetentionDays?: number | null;
+            /**
              * @description E9：更新后的最大并发任务数（热更新容量）
              * @example 10
              */
@@ -22634,6 +23156,11 @@ export interface components {
              * @example 2
              */
             networkLatency?: number;
+            /**
+             * @description 执行器本地日志目录下最早保留日志的 mtime（ISO-8601）。缺省 → 保留 DB 旧值；null → 无保留日志文件；非法串 → warn 并保留旧值。
+             * @example 2026-12-20T00:00:00.000Z
+             */
+            oldestLogAt?: string | null;
             /**
              * @description 方案 b（协议 v8，接管自愈死锁修复）：执行器的 /token 409 慢性冲突自报——自最近一次 409 起持续至成功取回 token。三态：缺席 = 未上报（旧执行器/python，中台按旧语义不动活性判定）；false = 已上报且当前无冲突（executor-node 恒发送，含 false）；true = 冲突中——中台消费判据：true 且心跳指纹与行已存真实指纹错位 → 活性四列（status/offlineReason/consecutiveHeartbeatMisses/lastHeartbeat）不登记，心跳不再把冲突行保持 ONLINE（sweep 判死 → 接管窗 → E-1 CAS 收敛）。仅文档用：本类不挂 class-validator（内联 body 元类型 = Object），实际采纳在 controller F-7 白名单与 service 侧判据。
              * @example false
@@ -22739,6 +23266,8 @@ export interface components {
              * @description 最近一次被接受的心跳
              */
             lastHeartbeat: string | null;
+            /** @description 执行器心跳上报的日志保留天数（null = 未上报） */
+            logRetentionDays?: number | null;
             /** @description 派发门禁容量；null = 不限 */
             maxConcurrentTasks: number | null;
             memUsage: number | null;
@@ -22751,6 +23280,13 @@ export interface components {
              * @enum {string|null}
              */
             offlineReason: "manual" | "stale_timeout" | null;
+            /**
+             * Format: date-time
+             * @description 执行器本地最早保留日志时间（null = 未上报或无文件）
+             */
+            oldestLogAt?: string | null;
+            /** @description W43-F：管理员人工备注（纯备注列，不参与派发/准入判定） */
+            ownerNote: string | null;
             /** Format: uuid */
             projectId: string | null;
             /** @description 注册时协商的协议版本（pull 控制面门禁） */
@@ -22891,6 +23427,8 @@ export interface components {
              * @description 最近一次被接受的心跳
              */
             lastHeartbeat: string | null;
+            /** @description 执行器心跳上报的日志保留天数（null = 未上报） */
+            logRetentionDays?: number | null;
             /** @description 派发门禁容量；null = 不限 */
             maxConcurrentTasks: number | null;
             memUsage: number | null;
@@ -22902,6 +23440,13 @@ export interface components {
              * @enum {string|null}
              */
             offlineReason: "manual" | "stale_timeout" | null;
+            /**
+             * Format: date-time
+             * @description 执行器本地最早保留日志时间（null = 未上报或无文件）
+             */
+            oldestLogAt?: string | null;
+            /** @description W43-F：管理员人工备注（纯备注列，不参与派发/准入判定） */
+            ownerNote: string | null;
             /** Format: uuid */
             projectId: string | null;
             /** @description 注册时协商的协议版本（pull 控制面门禁） */
@@ -22986,6 +23531,29 @@ export interface components {
             /** @enum {boolean} */
             success: true;
         };
+        ExecutorOplogResponseDto: {
+            /** @description 是否命中 admin-api 30s 内存缓存 */
+            cached: boolean;
+            /** @description 本次快照采集时间戳（ISO-8601） */
+            collectedAt: string;
+            /**
+             * @description ok=false 时的结构化原因码（离线 / pull-only / 不可达 / 认证失败）
+             * @enum {string}
+             */
+            errorCode?: "OFFLINE" | "PULL_ONLY" | "UNREACHABLE" | "UNAUTHORIZED" | "INVALID_RESPONSE";
+            /** @description ok=false 时的可读提示文案（不回显底层 axios 细节） */
+            errorMessage?: string;
+            /** @description 最新 N 行脱敏后的执行器进程/运维日志 */
+            lines: string[];
+            /** @description 执行器当前配置的日志保留天数（未上报时为 null） */
+            logRetentionDays: number | null;
+            /** @description 是否成功从执行器拉取到运维日志 */
+            ok: boolean;
+            /** @description 执行器本地仍保留的最早日志时间戳（ISO-8601；无文件/未上报为 null） */
+            oldestLogAt: string | null;
+            /** @description 执行器内存环形缓冲区当前缓存的总行数 */
+            totalBuffered: number;
+        };
         ExecutorPackageListDto: {
             /** @description 包分页 */
             items: components["schemas"]["ExecutorPackageResponseDto"][];
@@ -23039,6 +23607,27 @@ export interface components {
             projectId?: string | null;
             /** @description 对各执行器的推送尝试记录 */
             pushHistory?: components["schemas"]["ExecutorPackagePushRecordDto"][];
+            /** @description W43-F：灰度元信息（批次/百分比/失败目标/原因/时间戳） */
+            rolloutMeta?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description W43-F：percent 策略目标百分比（其余策略为 null） */
+            rolloutPercent?: number | null;
+            /**
+             * @description W43-F：ring 策略批次环（其余策略为 null）
+             * @enum {string|null}
+             */
+            rolloutRing?: "canary" | "1" | "10" | "50" | "100" | null;
+            /**
+             * @description W43-F：灰度状态；任一失败即停在当前环（不自动回滚旧版本）
+             * @enum {string|null}
+             */
+            rolloutState?: "pending" | "in_progress" | "completed" | "paused" | "failed" | null;
+            /**
+             * @description W43-F：本次推送灰度策略（null = 旧全量推送）
+             * @enum {string|null}
+             */
+            rolloutStrategy?: "ring" | "percent" | null;
             /** @description 生命周期状态（active / deprecated / …） */
             status: string;
             /** @description 包类型（runtime/tooling 分类） */
@@ -23319,6 +23908,8 @@ export interface components {
              * @description 最近一次被接受的心跳
              */
             lastHeartbeat: string | null;
+            /** @description 执行器心跳上报的日志保留天数（null = 未上报） */
+            logRetentionDays?: number | null;
             /** @description 派发门禁容量；null = 不限 */
             maxConcurrentTasks: number | null;
             memUsage: number | null;
@@ -23329,6 +23920,13 @@ export interface components {
              * @enum {string|null}
              */
             offlineReason: "manual" | "stale_timeout" | null;
+            /**
+             * Format: date-time
+             * @description 执行器本地最早保留日志时间（null = 未上报或无文件）
+             */
+            oldestLogAt?: string | null;
+            /** @description W43-F：管理员人工备注（纯备注列，不参与派发/准入判定） */
+            ownerNote: string | null;
             /** @description R9 幂等语义：同 (address, startupId) 重注册返回 null（不轮换）；首次注册/真实重启才发新 token */
             perExecutorToken?: string | null;
             /** Format: uuid */
@@ -23433,6 +24031,8 @@ export interface components {
              * @description 最近一次被接受的心跳
              */
             lastHeartbeat: string | null;
+            /** @description 执行器心跳上报的日志保留天数（null = 未上报） */
+            logRetentionDays?: number | null;
             /** @description 派发门禁容量；null = 不限 */
             maxConcurrentTasks: number | null;
             memUsage: number | null;
@@ -23443,6 +24043,13 @@ export interface components {
              * @enum {string|null}
              */
             offlineReason: "manual" | "stale_timeout" | null;
+            /**
+             * Format: date-time
+             * @description 执行器本地最早保留日志时间（null = 未上报或无文件）
+             */
+            oldestLogAt?: string | null;
+            /** @description W43-F：管理员人工备注（纯备注列，不参与派发/准入判定） */
+            ownerNote: string | null;
             /** Format: uuid */
             projectId: string | null;
             /** @description 注册时协商的协议版本（pull 控制面门禁） */
@@ -23654,6 +24261,23 @@ export interface components {
             nodeRunId: string;
             /** @description 处置后的节点状态 */
             nodeState: string;
+        };
+        GenerateCostSnapshotDto: {
+            /**
+             * @description 可选单维度；缺省同时生成 project / team / employee 三份快照
+             * @enum {string}
+             */
+            groupBy?: "project" | "team" | "employee";
+            /**
+             * @description 待冻结的自然月账期（YYYY-MM）
+             * @example 2026-12
+             */
+            periodMonth: string;
+        };
+        GenerateCostSnapshotResponseDto: {
+            /** @example 2026-12 */
+            periodMonth: string;
+            snapshots: components["schemas"]["CostAttributionSnapshotDto"][];
         };
         GenerateDigestDto: {
             /**
@@ -26180,10 +26804,54 @@ export interface components {
         };
         PersonalAutomationActionConfigDto: {
             body?: string;
+            /** @description run_employee 动作使用的数字员工 id */
+            employeeId?: string;
+            /** @description run_employee 动作成功后是否向规则所有者发送摘要站内通知 */
+            notifySummary?: boolean;
+            /** @description run_employee 动作的提示词模板（支持 {{event.*}} 事件变量，≤4000 字） */
+            promptTemplate?: string;
+            /** @description run_task 动作触发的任务 id */
+            taskId?: string;
             title?: string;
+        };
+        PersonalAutomationDispatchResultDto: {
+            /** @description 命中的 enabled 且 triggerType 匹配的规则数 */
+            matched: number;
+            runs: components["schemas"]["PersonalAutomationRunViewDto"][];
+            /** @description 本次事件分发中被规则级冷却窗合并跳过的匹配规则数（0 冷却时省略） */
+            skippedByCooldown?: number;
+            /** @description 本次事件分发中被回环防护拦下的匹配规则数（未触发时省略） */
+            skippedByLoopGuard?: number;
         };
         PersonalAutomationListDto: {
             items: components["schemas"]["PersonalAutomationViewDto"][];
+        };
+        PersonalAutomationRecipeDto: {
+            actionConfig: Record<string, never>;
+            /** @enum {string} */
+            actionType: "notify" | "record" | "run_employee" | "run_task";
+            /** @enum {string} */
+            category: "employee" | "webhook" | "schedule" | "task";
+            /** @description 模板说明（中文） */
+            description: string;
+            /** @description 配方英文说明（英文界面用） */
+            descriptionEn: string;
+            /** @description 模板稳定 id */
+            id: string;
+            /** @description 模板展示名（中文） */
+            name: string;
+            /** @description 配方英文展示名（英文界面用） */
+            nameEn: string;
+            /** @description promptTemplate 中使用的 `{{event.*}}` 变量提示 */
+            promptVariables?: string[];
+            /** @description 创建后是否需要生成/轮换 Webhook 令牌 */
+            requiresWebhookToken: boolean;
+            triggerConfig: Record<string, never>;
+            /** @enum {string} */
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual" | "webhook";
+        };
+        PersonalAutomationRecipeListDto: {
+            items: components["schemas"]["PersonalAutomationRecipeDto"][];
         };
         PersonalAutomationRunListDto: {
             items: components["schemas"]["PersonalAutomationRunViewDto"][];
@@ -26194,7 +26862,7 @@ export interface components {
         };
         PersonalAutomationRunViewDto: {
             /** @enum {string} */
-            actionType: "notify" | "record";
+            actionType: "notify" | "record" | "run_employee" | "run_task";
             automationId: string;
             /** Format: date-time */
             createdAt: string;
@@ -26204,12 +26872,14 @@ export interface components {
             id: string;
             ownerUserId: string;
             payload: Record<string, never>;
+            /** @description run_employee 动作创建的数字员工会话 id（可直接跳转会话详情） */
+            sessionId?: string | null;
             /** Format: date-time */
             startedAt: string;
             /** @enum {string} */
             status: "ok" | "failed" | "skipped";
             /** @enum {string} */
-            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual" | "webhook";
         };
         PersonalAutomationScheduleListDto: {
             items: components["schemas"]["PersonalAutomationScheduleViewDto"][];
@@ -26252,11 +26922,13 @@ export interface components {
         PersonalAutomationViewDto: {
             actionConfig: Record<string, never>;
             /** @enum {string} */
-            actionType: "notify" | "record";
+            actionType: "notify" | "record" | "run_employee" | "run_task";
             /** Format: date-time */
             createdAt: string;
             description?: string | null;
             enabled: boolean;
+            /** @description 是否已生成入站 Webhook 令牌 */
+            hasWebhookToken: boolean;
             id: string;
             /** Format: date-time */
             lastRunAt?: string | null;
@@ -26265,9 +26937,11 @@ export interface components {
             runCount: number;
             triggerConfig: Record<string, never>;
             /** @enum {string} */
-            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual" | "webhook";
             /** Format: date-time */
             updatedAt: string;
+            /** @description 入站 Webhook 令牌前缀（仅用于展示；明文令牌不落库） */
+            webhookTokenPrefix?: string | null;
         };
         PlanCardAiSuggestionsDto: {
             /** @description 大模型建议的验收说明 */
@@ -26661,6 +27335,12 @@ export interface components {
             bump?: "patch" | "minor" | "major";
             changelog?: string;
         };
+        ReactivateNotRestoredItem: {
+            /** @description 当前未自动恢复的行数；null = 计数不可用，仅列类型 */
+            count?: number | null;
+            /** @enum {string} */
+            kind: "trigger" | "charter" | "grant" | "delegation";
+        };
         ReadSharedResponseDto: {
             /** Format: date-time */
             createdAt: string;
@@ -26995,6 +27675,15 @@ export interface components {
             reason?: string;
         };
         RolloutStrategyDto: Record<string, never>;
+        RotatePersonalAutomationWebhookTokenResultDto: {
+            automation: components["schemas"]["PersonalAutomationViewDto"];
+            /** @description 入站 Webhook 相对路径（需带 `/api` 前缀访问） */
+            webhookPath: string;
+            /** @description 明文 Webhook 令牌（仅在本次响应返回一次，随后只存 sha256 哈希） */
+            webhookToken: string;
+            /** @description 令牌前缀（与 automation.webhookTokenPrefix 一致） */
+            webhookTokenPrefix: string;
+        };
         RotateUserCredentialDto: {
             /**
              * @description 新的过期时刻（ISO 8601）；省略 = 沿用原值
@@ -27086,6 +27775,20 @@ export interface components {
              * @default false
              */
             dryRun?: boolean;
+        };
+        RunOverviewResponseDto: {
+            /** @description 产物分段信封 OverviewSegment<RunOverviewArtifactSummary[]> */
+            artifacts: Record<string, never>;
+            /** @description 成本分段信封 OverviewSegment<RunOverviewCostSummary> */
+            cost: Record<string, never>;
+            /** @description agent_run 本体投影（RunOverviewRunSummary） */
+            run: Record<string, never>;
+            /** @description 关联会话分段信封 OverviewSegment<RunOverviewSessionSummary> */
+            session: Record<string, never>;
+            /** @description 工具调用计数分段信封 OverviewSegment<RunOverviewToolCallSummary> */
+            toolCalls: Record<string, never>;
+            /** @description 工作项分段信封 OverviewSegment<RunOverviewWorkItemSummary[]> */
+            workItems: Record<string, never>;
         };
         RunPersonalAutomationScheduleResultDto: {
             lastError?: string | null;
@@ -27433,7 +28136,7 @@ export interface components {
              * @description 投递渠道（缺省取首个已配置渠道）
              * @enum {string}
              */
-            channel?: "dingtalk" | "feishu" | "webhook";
+            channel?: "dingtalk" | "webhook" | "feishu";
             /** @description 审批决策键（approvalKey / 申请 id） */
             id: string;
             /** @description 收件人标识（外部 id / 群备注，可空） */
@@ -29548,6 +30251,14 @@ export interface components {
             dndStart?: string;
             /** @description 手动临时免打扰截止时刻（ISO 8601）；传 null 清除 */
             dndUntil?: string;
+            /**
+             * @description 个人静默的通知类别或尾部 * 前缀列表（最多 50 项，单条最长 64 字符）
+             * @example [
+             *       "employee.duty.*",
+             *       "recommendation.*"
+             *     ]
+             */
+            mutedKinds?: string[];
             /** @description IANA 时区，默认 Asia/Shanghai */
             timezone?: string;
         };
@@ -29563,12 +30274,12 @@ export interface components {
         UpdatePersonalAutomationDto: {
             actionConfig?: components["schemas"]["PersonalAutomationActionConfigDto"];
             /** @enum {string} */
-            actionType?: "notify" | "record";
+            actionType?: "notify" | "record" | "run_employee" | "run_task";
             description?: string | null;
             name?: string;
             triggerConfig?: components["schemas"]["PersonalAutomationTriggerConfigDto"];
             /** @enum {string} */
-            triggerType?: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+            triggerType?: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual" | "webhook";
         };
         UpdatePrivateMemoryDto: {
             /** @description 新记忆正文（服务端 trim 后非空；不传则不改） */
@@ -29636,7 +30347,7 @@ export interface components {
              * @description 适用来源
              * @enum {string}
              */
-            source?: "all" | "agent_approval" | "employee_grant_request";
+            source?: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
         };
         UpdateSopDto: {
             bodyMarkdown?: string;
@@ -29819,6 +30530,11 @@ export interface components {
         UpdateUserDto: {
             /** @description 非 admin 用户修改自己的密码时必填（SEC-12）；service 落库前会剥离该字段（R19） */
             currentPassword?: string;
+            /**
+             * @description 所属部门（可选，至多 128 字符；空白归一为 null）
+             * @example 平台工程部
+             */
+            department?: string | null;
             /** @example admin@example.com */
             email?: string;
             /** @description 账号启用/禁用（ADMIN-only；禁用后登录 403 且在途会话立即失效） */
@@ -30077,6 +30793,64 @@ export interface components {
             /** @enum {boolean} */
             deleted: true;
         };
+        UserLocalFileAccessItemDto: {
+            /**
+             * Format: date-time
+             * @description 票据创建时间
+             */
+            createdAt: string;
+            /** @description 设备凭据哈希前缀（前 8 位；票据未绑定时为 null） */
+            credentialHashPrefix: string | null;
+            /** @description 节点设备指纹前缀（前 8 位；无节点绑定或指纹缺失时为 null） */
+            deviceFingerprintPrefix: string | null;
+            /**
+             * Format: uuid
+             * @description 关联员工 ID
+             */
+            employeeId: string;
+            /** @description 关联员工名称（员工已归档/删除时为 null） */
+            employeeName: string | null;
+            /**
+             * Format: date-time
+             * @description 授权过期时间
+             */
+            expiresAt: string;
+            /**
+             * Format: uuid
+             * @description 绑定的个人桌面节点 ID
+             */
+            nodeId: string | null;
+            /**
+             * Format: uuid
+             * @description 本地文件访问票据 ID
+             */
+            requestId: string;
+            /**
+             * @description 授权范围
+             * @enum {string}
+             */
+            scope: "file" | "directory";
+            /**
+             * Format: uuid
+             * @description 关联会话 ID
+             */
+            sessionId: string;
+            /**
+             * @description 票据状态
+             * @enum {string}
+             */
+            state: "created" | "bound" | "approved" | "denied" | "consumed";
+            /**
+             * Format: uuid
+             * @description 关联线程 ID
+             */
+            threadId: string;
+        };
+        UserLocalFileAccessListDto: {
+            items: components["schemas"]["UserLocalFileAccessItemDto"][];
+            /** @description 被查询的用户 ID */
+            userId: number;
+        };
         UserNotificationItemDto: {
             /**
              * Format: date-time
@@ -30150,6 +30924,8 @@ export interface components {
         UserResponseDto: {
             /** Format: date-time */
             createdAt: string;
+            /** @description 所属部门（可选，成本分摊团队维度事实源） */
+            department: string | null;
             /** @description 唯一 */
             email: string;
             id: number;
@@ -30825,6 +31601,8 @@ export interface operations {
                 page?: Record<string, never>;
                 pageSize?: Record<string, never>;
                 status?: "draft" | "active" | "completed" | "cancelled";
+                /** @description 仅返回已逾期的进行中活动（status = active 且 dueAt < now） */
+                overdueOnly?: boolean;
             };
             header?: never;
             path?: never;
@@ -31290,6 +32068,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabLlmRelayResponseDto"];
+                };
+            };
+        };
+    };
+    SopCollabController_listModels: {
+        parameters: {
+            query?: {
+                /** @description 执行器地址；缺失时按 SOP_COLLAB_ADDRESS_REQUIRED 拒绝 */
+                address?: string;
+                /** @description 稳定设备指纹（可选；同址多行定位） */
+                deviceFingerprint?: string;
+            };
+            header: {
+                authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        models: {
+                            contextWindow?: number;
+                            /** @example qwen/qwen-vl-max */
+                            id: string;
+                            /** @example 通义千问 · qwen-vl-max */
+                            label: string;
+                            /** @example qwen */
+                            provider: string;
+                            supportsTools: boolean;
+                            supportsVision: boolean;
+                        }[];
+                    };
                 };
             };
         };
@@ -33984,6 +34800,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentApprovalDecisionResponseDto"];
+                };
+            };
+        };
+    };
+    AgentController_assignSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignAgentSessionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignAgentSessionResponseDto"];
                 };
             };
         };
@@ -37306,7 +38147,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 按来源过滤；缺省 `all`（全部来源） */
-                source?: "agent_approval" | "employee_grant_request";
+                source?: "agent_approval" | "employee_grant_request" | "employee_decision";
                 /** @description 关键词（模糊匹配标题 / 摘要，后端转义 % _） */
                 keyword?: string;
                 /** @description 只返回已等待至少多少分钟的待办（可选） */
@@ -38115,6 +38956,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginatedAuditLogsDto"];
+                };
+            };
+        };
+    };
+    AuditController_verifyChain: {
+        parameters: {
+            query?: {
+                /** @description 最多校验的链式审计日志条数（默认 10000，范围 1..50000） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditVerifyChainResponseDto"];
                 };
             };
         };
@@ -40455,8 +41318,10 @@ export interface operations {
     CostAttributionController_list: {
         parameters: {
             query?: {
-                /** @description 归因维度：project / team / employee */
+                /** @description 归因维度：project / team（部门）/ employee */
                 groupBy?: "project" | "team" | "employee";
+                /** @description 数据来源：gateway（仅网关，默认）/ agent_step（仅 Agent 步骤）/ both（网关与 Agent 步骤并排对账） */
+                source?: "gateway" | "agent_step" | "both";
                 /** @description 窗起点（ISO 时刻或 YYYY-MM-DD，缺省回看 30 天） */
                 from?: string;
                 /** @description 窗终点（ISO 时刻或 YYYY-MM-DD，缺省为当前时刻） */
@@ -40499,8 +41364,10 @@ export interface operations {
     CostAttributionController_exportCsv: {
         parameters: {
             query?: {
-                /** @description 归因维度：project / team / employee */
+                /** @description 归因维度：project / team（部门）/ employee */
                 groupBy?: "project" | "team" | "employee";
+                /** @description 数据来源：gateway（仅网关，默认）/ agent_step（仅 Agent 步骤）/ both（网关与 Agent 步骤并排对账） */
+                source?: "gateway" | "agent_step" | "both";
                 /** @description 窗起点（ISO 时刻或 YYYY-MM-DD，缺省回看 30 天） */
                 from?: string;
                 /** @description 窗终点（ISO 时刻或 YYYY-MM-DD，缺省为当前时刻） */
@@ -40523,6 +41390,83 @@ export interface operations {
                 };
                 content: {
                     "text/csv": string;
+                };
+            };
+            /** @description COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COST_ATTRIBUTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CostAttributionController_listSnapshots: {
+        parameters: {
+            query?: {
+                /** @description 按自然月过滤（YYYY-MM） */
+                periodMonth?: string;
+                /** @description 按归因维度过滤（project / team / employee） */
+                groupBy?: "project" | "team" | "employee";
+                /** @description 返回快照条数上限 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostAttributionSnapshotListDto"];
+                };
+            };
+            /** @description COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COST_ATTRIBUTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CostAttributionController_generateSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateCostSnapshotDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerateCostSnapshotResponseDto"];
                 };
             };
             /** @description COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE */
@@ -40715,7 +41659,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer / scopeId / availableRu / requestedRu） */
+            /** @description EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer=employee_budget，params.scope / scopeId / availableRu / requestedRu） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -41051,6 +41995,8 @@ export interface operations {
                 fromEmployeeId?: string;
                 toEmployeeId?: string;
                 status?: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
+                /** @description 按父委派单 id 过滤：只返回该父单直接派生的子委派（X-6 fan-in 读面） */
+                parentDelegationId?: string;
             };
             header?: never;
             path?: never;
@@ -42002,7 +42948,7 @@ export interface operations {
                 page?: Record<string, never>;
                 pageSize?: Record<string, never>;
                 /** @description 按账本状态过滤 */
-                status?: "running" | "succeeded" | "skipped_cooldown" | "skipped_budget" | "failed";
+                status?: "running" | "succeeded" | "skipped_cooldown" | "skipped_budget" | "failed" | "missed";
             };
             header?: never;
             path: {
@@ -43262,6 +44208,37 @@ export interface operations {
             };
         };
     };
+    EmployeeAppointmentController_listAppointments: {
+        parameters: {
+            query?: {
+                /** @description 返回条数（默认 20、上限 100） */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeAppointmentListDto"];
+                };
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EmployeeController_archive: {
         parameters: {
             query?: never;
@@ -43762,6 +44739,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OffboardingChecklistDto"];
+                };
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeAppointmentController_reactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeReactivateResultDto"];
                 };
             };
             /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
@@ -45035,6 +46040,18 @@ export interface operations {
                 "application/json": {
                     /** @description 目标执行器 ID 列表，为空 = 全部 */
                     executorIds?: string[];
+                    /** @description percent 策略目标百分比（strategy=percent 时生效） */
+                    percent?: number;
+                    /**
+                     * @description ring 策略批次环（strategy=ring 时生效）
+                     * @enum {string}
+                     */
+                    ring?: "canary" | "1" | "10" | "50" | "100";
+                    /**
+                     * @description 灰度策略：ring=按批次环，percent=按百分比；缺省=全量推送
+                     * @enum {string}
+                     */
+                    strategy?: "ring" | "percent";
                 };
             };
         };
@@ -45056,7 +46073,10 @@ export interface operations {
     };
     ExecutorController_findAll: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 仅返回当前用户绑定/关联的执行器（1/true 开启；ApiKey 机器凭据返回空列表） */
+                mine?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -45814,6 +46834,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExecutorMetricsDto"];
+                };
+            };
+        };
+    };
+    ExecutorController_getExecutorOplog: {
+        parameters: {
+            query?: {
+                /** @description 返回日志末尾行数 */
+                tail?: string;
+                /** @description 1 = 跳过 30s 缓存强制刷新 */
+                refresh?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorOplogResponseDto"];
                 };
             };
         };
@@ -47046,6 +48092,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbDocResponseDto"];
+                };
+            };
+        };
+    };
+    KbDocController_exportDocs: {
+        parameters: {
+            query: {
+                /** @description 按所属项目过滤；省略 = 当前调用者可见的全部文档 */
+                projectId?: string;
+                /** @description 导出格式：md（Markdown 文本）/ json（结构化 JSON） */
+                format: "md" | "json";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Markdown / JSON 附件导出（Res 直传，UTF-8） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                    "text/markdown": string;
                 };
             };
         };
@@ -50016,6 +51088,30 @@ export interface operations {
             };
         };
     };
+    OncallController_listAlertLogs: {
+        parameters: {
+            query?: {
+                /** @description 按路由状态过滤 */
+                status?: "routed" | "acknowledged" | "escalated" | "deduped" | "unmatched";
+                /** @description 返回条数上限（默认 50，最大 200） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRouteLogDto"][];
+                };
+            };
+        };
+    };
     OncallController_routeAlert: {
         parameters: {
             query?: never;
@@ -51540,6 +52636,25 @@ export interface operations {
             };
         };
     };
+    PersonalAutomationsController_listRecipes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationRecipeListDto"];
+                };
+            };
+        };
+    };
     PersonalAutomationsController_listAllRuns: {
         parameters: {
             query?: {
@@ -51559,6 +52674,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonalAutomationRunListDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationWebhookController_receive: {
+        parameters: {
+            query?: never;
+            header: {
+                authorization: string;
+                "x-webhook-token": string;
+                "content-length": string;
+            };
+            path: {
+                /** @description 规则 UUID（triggerType=webhook） */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationDispatchResultDto"];
                 };
             };
         };
@@ -51696,6 +52837,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonalAutomationViewDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_rotateWebhookToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotatePersonalAutomationWebhookTokenResultDto"];
                 };
             };
         };
@@ -52688,6 +53850,35 @@ export interface operations {
             };
         };
     };
+    RunOverviewController_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 聚合概览（分段信封，degraded 段 data 为 null） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOverviewResponseDto"];
+                };
+            };
+            /** @description ORCH_AGENT_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ScimAdminController_list: {
         parameters: {
             query?: never;
@@ -52806,10 +53997,10 @@ export interface operations {
     };
     ScimV2Controller_listGroups: {
         parameters: {
-            query: {
-                filter: string;
-                startIndex: string;
-                count: string;
+            query?: {
+                filter?: string;
+                startIndex?: string;
+                count?: string;
             };
             header?: never;
             path?: never;
@@ -52919,10 +54110,10 @@ export interface operations {
     };
     ScimV2Controller_listUsers: {
         parameters: {
-            query: {
-                filter: string;
-                startIndex: string;
-                count: string;
+            query?: {
+                filter?: string;
+                startIndex?: string;
+                count?: string;
             };
             header?: never;
             path?: never;
@@ -55467,6 +56658,27 @@ export interface operations {
             };
         };
     };
+    UsersController_localFileAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserLocalFileAccessListDto"];
+                };
+            };
+        };
+    };
     UsersController_offboard: {
         parameters: {
             query?: never;
@@ -55532,6 +56744,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatCompletionResponseDto"];
+                };
+            };
+        };
+    };
+    LlmGatewayController_createEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmbeddingRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingResponseDto"];
                 };
             };
         };

@@ -57,6 +57,10 @@ export class NotificationUserPrefs {
   @Column({ type: "timestamptz", nullable: true })
   lastDigestAt: Date | null;
 
+  /** 个人静默的通知类别/前缀列表（如 `["employee.duty.*", "recommendation.*"]`），上限 50 项。 */
+  @Column({ type: "jsonb", default: () => "'[]'::jsonb" })
+  mutedKinds: string[];
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;
 

@@ -787,3 +787,57 @@ html[data-theme="dark"] .acf-orch-node--employee,
   font-variant-numeric: tabular-nums;
   color: var(--acf-color-text-tertiary);
 }
+
+/* W43-D · run overview 抽屉：各分段面板 + 字段行 + 主工作项徽标 + span 概览入口。 */
+.acf-orch-run-overview {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--acf-space-4);
+}
+
+.acf-orch-run-overview__field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-1) 0;
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-run-overview__label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-run-overview__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acf-orch-run-overview__badge {
+  margin-left: var(--acf-space-2);
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  padding: 0 var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-run-overview__link {
+  margin-left: auto;
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--acf-color-info-text);
+  font-size: var(--acf-font-xs);
+  cursor: pointer;
+}
+
+.acf-orch-run-overview__link:hover {
+  text-decoration: underline;
+}

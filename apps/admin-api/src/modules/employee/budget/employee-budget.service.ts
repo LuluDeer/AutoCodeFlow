@@ -3,6 +3,7 @@ import { DataSource, EntityManager } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
+import { employeeBudgetRejectionParams } from "../../../common/errors/budget-rejection";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
   clampPage,
@@ -419,7 +420,8 @@ function resolveSettleAttribution(
  *
  * 所有写路径都走事务 + 条件 UPDATE；reserve 先按 root→leaf 顺序
  * `SELECT ... FOR UPDATE` 锁链再逐层扣减，任一层 0 行即整事务回滚并报
- * `EMPLOYEE_BUDGET_EXHAUSTED`（params.layer = 该层 scope）。
+ * `EMPLOYEE_BUDGET_EXHAUSTED`（归一参数见 `budget-rejection`：`layer` = 闸层
+ * `employee_budget`，`scope` = 该层 scope，`scopeId` = 被拒范围）。
  */
 @Injectable()
 export class EmployeeBudgetService {
@@ -602,12 +604,15 @@ export class EmployeeBudgetService {
           await tx.query(RESERVE_LAYER_SQL, [row.id, amountText]),
         );
         if (updated.length === 0) {
-          throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-            layer: row.scope,
-            scopeId: row.scope_id,
-            availableRu: amountRuToNumber(availableUnitsOf(row)),
-            requestedRu: amountRuToNumber(amountUnits),
-          });
+          throw new AppError(
+            ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+            employeeBudgetRejectionParams({
+              scope: row.scope,
+              scopeId: row.scope_id,
+              availableRu: amountRuToNumber(availableUnitsOf(row)),
+              requestedRu: amountRuToNumber(amountUnits),
+            }),
+          );
         }
         if (item.id === allocationId) leaf = updated[0];
       }

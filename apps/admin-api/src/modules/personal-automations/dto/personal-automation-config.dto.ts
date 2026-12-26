@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -8,7 +9,10 @@ import {
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 
-import { PERSONAL_AUTOMATION_COOLDOWN_MAX_MS } from "../personal-automations.constants";
+import {
+  PERSONAL_AUTOMATION_COOLDOWN_MAX_MS,
+  PERSONAL_AUTOMATION_PROMPT_TEMPLATE_MAX,
+} from "../personal-automations.constants";
 
 /**
  * 触发配置（写入面）。
@@ -69,8 +73,11 @@ export class PersonalAutomationTriggerConfigDto {
 /**
  * 动作配置（写入面）。
  *
- * `notify` 使用 `title` / `body`（均可选，缺省 title 回落规则名）；
- * `record` 忽略本对象内容，服务层归一化为 `{}`。
+ * - `notify`：`title` / `body`（均可选，缺省 title 回落规则名）；
+ * - `record`：忽略本对象内容，服务层归一化为 `{}`；
+ * - `run_employee`：`employeeId` + `promptTemplate`（必填，≤4000 字）+ 可选
+ *   `notifySummary`；
+ * - `run_task`：`taskId`（必填）。
  */
 export class PersonalAutomationActionConfigDto {
   @ApiPropertyOptional({ maxLength: 200 })
@@ -84,4 +91,39 @@ export class PersonalAutomationActionConfigDto {
   @IsString()
   @MaxLength(2000)
   body?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 64,
+    description: "run_employee 动作使用的数字员工 id",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  employeeId?: string;
+
+  @ApiPropertyOptional({
+    maxLength: PERSONAL_AUTOMATION_PROMPT_TEMPLATE_MAX,
+    description:
+      "run_employee 动作的提示词模板（支持 {{event.*}} 事件变量，≤4000 字）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(PERSONAL_AUTOMATION_PROMPT_TEMPLATE_MAX)
+  promptTemplate?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 64,
+    description: "run_task 动作触发的任务 id",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  taskId?: string;
+
+  @ApiPropertyOptional({
+    description: "run_employee 动作成功后是否向规则所有者发送摘要站内通知",
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifySummary?: boolean;
 }

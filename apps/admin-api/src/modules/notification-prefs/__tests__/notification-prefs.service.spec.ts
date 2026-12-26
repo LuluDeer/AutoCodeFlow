@@ -1,6 +1,11 @@
-import { NotificationPrefsService } from "../notification-prefs.service";
+import {
+  NotificationPrefsService,
+  isKindMuted,
+} from "../notification-prefs.service";
+import { normalizeMutedKinds } from "../muted-kinds.util";
 import { NotificationUserPrefs } from "../entities/notification-user-prefs.entity";
 import { NotificationDeferredItem } from "../entities/notification-deferred-item.entity";
+import { UserNotificationService } from "../../user-notification/user-notification.service";
 
 const ALICE = 2;
 
@@ -251,5 +256,91 @@ describe("NotificationPrefsService（W3-6）", () => {
     );
     expect(second.digested).toBe(0);
     expect(notifier.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("C-3: isKindMuted 支持精确匹配与尾部 * 前缀匹配，拒绝裸 * 误静音", () => {
+    expect(isKindMuted("employee.duty.succeeded", ["employee.duty.*"])).toBe(
+      true,
+    );
+    expect(isKindMuted("employee.duty", ["employee.duty.*"])).toBe(false);
+    expect(isKindMuted("recommendation.upgrade", ["recommendation.*"])).toBe(
+      true,
+    );
+    expect(isKindMuted("alert_route", ["alert_route"])).toBe(true);
+    expect(isKindMuted("approval.pending", ["*"])).toBe(false);
+    expect(isKindMuted("approval.pending", [])).toBe(false);
+  });
+
+  it("C-3: upsertPrefs 归一化并持久化 mutedKinds，拒绝非法模式或超过 50 项", async () => {
+    const prefsRepo = makePrefsRepo();
+    const svc = makeService(prefsRepo, makeDeferredRepo());
+
+    const view = await svc.upsertPrefs(ALICE, {
+      mutedKinds: [" employee.duty.* ", "recommendation.*", "employee.duty.*"],
+    });
+    expect(view.mutedKinds).toEqual(["employee.duty.*", "recommendation.*"]);
+    expect(await svc.isKindMutedForUser(ALICE, "employee.duty.succeeded")).toBe(
+      true,
+    );
+    expect(await svc.isKindMutedForUser(ALICE, "approval.pending")).toBe(false);
+
+    expect(() => normalizeMutedKinds(["*"])).toThrow();
+    expect(() =>
+      normalizeMutedKinds(Array.from({ length: 51 }, (_, i) => `k.${i}`)),
+    ).toThrow();
+  });
+
+  it("C-3: UserNotificationService.create 命中 mutedKinds 时跳过落库返回 null，查偏好失败时 fail-open", async () => {
+    const prefsRepo = makePrefsRepo();
+    const prefsSvc = makeService(prefsRepo, makeDeferredRepo());
+    await prefsSvc.upsertPrefs(ALICE, { mutedKinds: ["employee.duty.*"] });
+
+    const inserted: unknown[] = [];
+    const noteRepo = {
+      insert: jest.fn(async (row: unknown) => {
+        inserted.push(row);
+        return { identifiers: [{ id: "n1" }] };
+      }),
+    };
+    const userNotifSvc = new UserNotificationService(
+      noteRepo as never,
+      prefsSvc,
+    );
+
+    const muted = await userNotifSvc.create({
+      userId: ALICE,
+      kind: "employee.duty.succeeded",
+      payload: { ok: true },
+    });
+    expect(muted).toBeNull();
+    expect(inserted).toHaveLength(0);
+
+    const allowed = await userNotifSvc.create({
+      userId: ALICE,
+      kind: "approval.pending",
+      payload: { id: "a1" },
+    });
+    expect(allowed).not.toBeNull();
+    expect(inserted).toHaveLength(1);
+
+    // 偏好查询抛错 → fail-open 照常写库
+    const brokenPrefs = {
+      isKindMutedForUser: jest.fn(async () => {
+        throw new Error("db unavailable");
+      }),
+      isPushAllowed: jest.fn(async () => true),
+      recordDeferred: jest.fn(),
+    };
+    const failOpenSvc = new UserNotificationService(
+      noteRepo as never,
+      brokenPrefs as never,
+    );
+    const created = await failOpenSvc.create({
+      userId: ALICE,
+      kind: "employee.duty.succeeded",
+      payload: {},
+    });
+    expect(created).not.toBeNull();
+    expect(inserted).toHaveLength(2);
   });
 });

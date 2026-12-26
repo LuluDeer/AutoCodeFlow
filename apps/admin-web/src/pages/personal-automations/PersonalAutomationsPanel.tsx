@@ -16,7 +16,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 import StateError from '../../components/StateError';
@@ -31,11 +31,16 @@ import {
 } from '../../api/personalAutomations';
 import AutomationRunsDrawer from './AutomationRunsDrawer';
 import PersonalAutomationEditor from './PersonalAutomationEditor';
+import PersonalAutomationRecipesModal from './PersonalAutomationRecipesModal';
 import { actionTypeLabel, triggerTypeLabel } from './labels';
-import type { PersonalAutomation } from './types';
+import type {
+  CreatePersonalAutomationPayload,
+  PersonalAutomation,
+  PersonalAutomationRecipe,
+} from './types';
 
 export default function PersonalAutomationsPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   const [rows, setRows] = useState<PersonalAutomation[]>([]);
   const [loading, setLoading] = useState(false);
@@ -43,6 +48,8 @@ export default function PersonalAutomationsPanel() {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<PersonalAutomation | null>(null);
+  const [prefill, setPrefill] = useState<CreatePersonalAutomationPayload | null>(null);
+  const [recipesOpen, setRecipesOpen] = useState(false);
 
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
@@ -72,12 +79,39 @@ export default function PersonalAutomationsPanel() {
 
   const openCreate = useCallback(() => {
     setEditing(null);
+    setPrefill(null);
     setEditorOpen(true);
   }, []);
 
   const openEdit = useCallback((automation: PersonalAutomation) => {
+    setPrefill(null);
     setEditing(automation);
     setEditorOpen(true);
+  }, []);
+
+  const handleSelectRecipe = useCallback(
+    (recipe: PersonalAutomationRecipe) => {
+      const isZh = (i18n.language ?? '').toLowerCase().startsWith('zh');
+      const payload: CreatePersonalAutomationPayload = {
+        name: isZh ? recipe.name : recipe.nameEn,
+        description: isZh ? recipe.description : recipe.descriptionEn,
+        triggerType: recipe.triggerType,
+        triggerConfig: { ...recipe.triggerConfig },
+        actionType: recipe.actionType,
+        actionConfig: { ...recipe.actionConfig },
+      };
+      setEditing(null);
+      setPrefill(payload);
+      setRecipesOpen(false);
+      setEditorOpen(true);
+    },
+    [i18n.language],
+  );
+
+  const closeEditor = useCallback(() => {
+    setEditorOpen(false);
+    setEditing(null);
+    setPrefill(null);
   }, []);
 
   const openRuns = useCallback((automation: PersonalAutomation | null) => {
@@ -240,6 +274,9 @@ export default function PersonalAutomationsPanel() {
         <Button onClick={() => openRuns(null)}>
           {t('personalAutomations.allRunsLabel')}
         </Button>
+        <Button icon={<AppstoreOutlined />} onClick={() => setRecipesOpen(true)}>
+          Start from Recipe
+        </Button>
         <Button type="primary" onClick={openCreate}>
           {t('personalAutomations.createLabel')}
         </Button>
@@ -259,16 +296,20 @@ export default function PersonalAutomationsPanel() {
         />
       )}
 
+      <PersonalAutomationRecipesModal
+        open={recipesOpen}
+        onClose={() => setRecipesOpen(false)}
+        onSelect={handleSelectRecipe}
+      />
+
       <PersonalAutomationEditor
         open={editorOpen}
         automation={editing}
-        onClose={() => {
-          setEditorOpen(false);
-          setEditing(null);
-        }}
+        prefill={prefill}
+        onClose={closeEditor}
+        onTokenRotated={() => void load()}
         onSaved={() => {
-          setEditorOpen(false);
-          setEditing(null);
+          closeEditor();
           void load();
         }}
       />

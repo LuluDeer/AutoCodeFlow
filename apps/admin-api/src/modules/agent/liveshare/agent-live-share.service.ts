@@ -98,7 +98,12 @@ export class AgentLiveShareService {
     options: CreateShareOptions = {},
     viewer?: AuthUser | null,
   ): Promise<CreateShareResult> {
-    const session = await this.requireAccessibleSession(sessionId, viewer);
+    // Wave 41（r77 B-1）：创建分享属写操作，交接接收人只读不可创建。
+    const session = await this.requireAccessibleSession(
+      sessionId,
+      viewer,
+      "write",
+    );
 
     const ttlHours = options.ttlHours ?? LIVE_SHARE_TTL_DEFAULT_HOURS;
     if (!isValidShareTtlHours(ttlHours)) {
@@ -148,7 +153,11 @@ export class AgentLiveShareService {
     const row = await this.shares.findOne({ where: { id } });
     if (!row) throw liveShareError("LIVE_SHARE_NOT_FOUND");
     const session = await this.sessions.findById(row.sessionId);
-    if (!session || !canAccessAgentSession(viewer, session)) {
+    // Wave 41（r77 B-1）：撤销分享属写操作，交接接收人只读不可撤销。
+    if (
+      !session ||
+      !canAccessAgentSession(viewer, session, { mode: "write" })
+    ) {
       throw liveShareError("LIVE_SHARE_NOT_FOUND");
     }
 
@@ -241,9 +250,10 @@ export class AgentLiveShareService {
   private async requireAccessibleSession(
     sessionId: string,
     viewer?: AuthUser | null,
+    mode: "read" | "write" = "read",
   ): Promise<AgentSession> {
     const session = await this.sessions.findById(sessionId);
-    if (!session || !canAccessAgentSession(viewer, session)) {
+    if (!session || !canAccessAgentSession(viewer, session, { mode })) {
       throw liveShareError("LIVE_SHARE_NOT_FOUND");
     }
     return session;

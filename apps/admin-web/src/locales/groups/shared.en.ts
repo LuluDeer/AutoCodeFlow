@@ -75,6 +75,7 @@ export default {
   'common.copyFailed': 'Copy failed — check clipboard permissions',
   'common.listSep.comma': ', ',
   'common.listSep.semicolon': '; ',
+  'common.retry': 'Retry',
   'cron.desc.daily': 'Daily at {{times}}',
   'cron.desc.everyMinute': 'Every minute',
   'cron.desc.everyNMinutes': 'Every {{n}} min',

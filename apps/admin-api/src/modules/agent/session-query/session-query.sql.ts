@@ -9,7 +9,10 @@
  * `(d."createdAt", d."id") < ($x, $y)`：id 是主键，倒序二元组无并列，所以翻页
  * 不会重复也不会漏。
  */
-import type { SessionQueryCursor } from "./session-query.util";
+import {
+  buildSessionVisibilityPredicate,
+  type SessionQueryCursor,
+} from "./session-query.util";
 
 export interface SessionSearchConditions {
   pattern: string;
@@ -19,6 +22,8 @@ export interface SessionSearchConditions {
   to?: Date | null;
   cursor?: SessionQueryCursor | null;
   ownerTokens?: string[] | null;
+  /** Wave 41（r77 B-1）：非 ADMIN 读面放行交接给本人的会话（`s."assignedToUserId" = $n`）。 */
+  assigneeUserId?: number | null;
 }
 
 export interface SessionSearchSql {
@@ -53,8 +58,13 @@ function buildSessionSearchWhere(conditions: SessionSearchConditions): {
     clauses.push(`d."createdAt" <= $${params.length}`);
   }
   if (conditions.ownerTokens !== null && conditions.ownerTokens !== undefined) {
-    params.push(conditions.ownerTokens);
-    clauses.push(`s."createdBy" = ANY($${params.length}::text[])`);
+    const visibility = buildSessionVisibilityPredicate(
+      conditions.ownerTokens,
+      conditions.assigneeUserId,
+      params.length + 1,
+    );
+    params.push(...visibility.params);
+    clauses.push(visibility.clause);
   }
   if (conditions.cursor) {
     params.push(conditions.cursor.createdAt);

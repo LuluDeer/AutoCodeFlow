@@ -44,14 +44,15 @@ import {
 } from "./dto/approval-center.dto";
 
 /**
- * 统一审批中心（R40-W2）——`/approval-center`。
+ * 统一审批中心（R40-W2 / W41 A-1+A-2）——`/approval-center`。
  *
  * ## 鉴权口径
  *
- * 两个底层审批管理面：员工授权申请全部 ADMIN-only；Agent 会话处置类级 ADMIN、
- * 方法级放宽 ADMIN+USER 仅限本人会话。本中心聚合了跨他人待办的敏感摘要，按最严
- * 口径整个控制器收口为 `@Roles(ADMIN)`（与 employee-grant-request 控制器同款：
- * 角色门控即满足写面声明，不叠加 `@WriteGuard`）。
+ * - 类级 `@Roles(ADMIN)` 守住管理面（SLA 规则 CRUD、设置会签门槛）；
+ * - `GET /items`、`POST /batch-decision`、`GET /cosign/:approvalKey` 方法级放宽
+ *   `@Roles(ADMIN, USER)`，并在服务层按 `assertCanDecide` / `listItems` 可见性精确
+ *   收口：普通用户仅可见/处置本人会话的 `agent_approval` 或生效委托覆盖范围内的待办；
+ * - 角色门控即满足写面声明，不叠加 `@WriteGuard`。
  */
 @ApiTags("Approval Center")
 @ApiBearerAuth()
@@ -62,18 +63,24 @@ export class ApprovalCenterController {
   constructor(private readonly approvalCenter: ApprovalCenterService) {}
 
   @Get("items")
-  @ApiOperation({ summary: "跨源待办统一列表（数据库层 UNION ALL 排序分页）" })
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "跨源待办统一列表（ADMIN 全量；普通用户限本人待办与生效委托）",
+  })
   @ApiOkResponse({ type: ApprovalItemListDto })
   listItems(
     @Query() query: ListApprovalItemsQueryDto,
+    @CurrentUser() user: AuthUser,
   ): Promise<ApprovalItemListDto> {
-    return this.approvalCenter.listItems(query);
+    return this.approvalCenter.listItems(query, user);
   }
 
   @Post("batch-decision")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @HttpCode(200)
   @ApiOperation({
-    summary: "批量批准 / 拒绝（逐条走底层 service，可部分成功）",
+    summary:
+      "批量批准 / 拒绝（逐条服务层鉴权 + 底层 service 处置，可部分成功）",
   })
   @ApiOkResponse({ type: BatchDecisionResultDto })
   batchDecision(

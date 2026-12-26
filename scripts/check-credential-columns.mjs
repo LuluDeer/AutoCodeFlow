@@ -177,6 +177,18 @@ export const CREDENTIAL_EXEMPTION_KINDS = [
  */
 export const CREDENTIAL_COLUMN_EXEMPTIONS = [
   {
+    file: "apps/admin-api/src/modules/personal-automations/entities/personal-automation.entity.ts",
+    property: "webhookTokenHash",
+    kind: "hashed",
+    note: "W42 AUTO-1 入站 Webhook 令牌的 sha256 十六进制摘要（personal-automation-webhook.util.ts 只落 hash/prefix，明文只在创建/轮换响应返回一次、从不落库）；校验路径按 automationId 读回比对，无明文可泄。",
+  },
+  {
+    file: "apps/admin-api/src/modules/personal-automations/entities/personal-automation.entity.ts",
+    property: "webhookTokenPrefix",
+    kind: "not-a-credential",
+    note: "W42 AUTO-1 Webhook 令牌的展示前缀（仅前 12 字符，personal-automation-webhook.util.ts 定义），用于列表/详情展示定位，长度不足以还原 256-bit 令牌；不是凭据本体。",
+  },
+  {
     file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
     property: "sessionId",
     kind: "not-a-credential",

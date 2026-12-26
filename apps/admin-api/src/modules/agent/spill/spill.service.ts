@@ -183,12 +183,14 @@ export class AgentSpillService {
     viewer?: AuthUser | null,
   ): Promise<void> {
     const session = await this.sessions.requireById(sessionId);
-    assertAgentSessionAccess(viewer, session);
+    // Wave 41（r77 B-1）：保存溢写属写操作，交接接收人只读不可写。
+    assertAgentSessionAccess(viewer, session, { mode: "write" });
   }
 
   private async assertArtifactAccess(
     row: AgentSpillArtifact,
     viewer?: AuthUser | null,
+    mode: "read" | "write" = "read",
   ): Promise<void> {
     let session: { id: string; createdBy?: string | null };
     try {
@@ -196,7 +198,7 @@ export class AgentSpillService {
     } catch {
       throw spillError("SPILL_NOT_FOUND");
     }
-    if (!canAccessAgentSession(viewer, session)) {
+    if (!canAccessAgentSession(viewer, session, { mode })) {
       // 与不存在同形：不泄露别的会话是否有这条溢写。
       throw spillError("SPILL_NOT_FOUND");
     }
@@ -325,7 +327,8 @@ export class AgentSpillService {
     if (!isSpillArtifactId(id)) throw spillError("SPILL_INVALID_LOCATOR");
     const row = await this.artifacts.findOne({ where: { id } });
     if (!row) throw spillError("SPILL_NOT_FOUND");
-    await this.assertArtifactAccess(row, viewer);
+    // Wave 41（r77 B-1）：删除溢写属写操作，交接接收人只读不可删。
+    await this.assertArtifactAccess(row, viewer, "write");
     await this.deleteRow(row);
     return true;
   }

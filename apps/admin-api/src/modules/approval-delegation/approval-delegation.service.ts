@@ -64,6 +64,21 @@ export interface ApprovalDelegationReminderResult {
   failed: number;
 }
 
+/** 内部跨模块消费的生效委托记录（审批中心鉴权 / 催办收件人解析共用）。 */
+export interface EffectiveDelegationRecord {
+  id: string;
+  delegatorUserId: string;
+  delegatorUsername: string | null;
+  delegatorRole: UserRole | null;
+  delegateUserId: string;
+  delegateUsername: string | null;
+  sourceScope: ApprovalDelegationSource;
+  startsAt: Date;
+  endsAt: Date;
+  reason: string | null;
+  enabled: boolean;
+}
+
 /** 来源的中文标签（仅用于通知正文，前端另有 i18n 词条）。 */
 const SOURCE_LABELS: Record<ApprovalDelegationSource, string> = {
   all: "全部审批",
@@ -198,6 +213,64 @@ export class ApprovalDelegationService {
       delegation: matched.length ? this.toView(matched[0], at, names) : null,
       matchedCount: matched.length,
     };
+  }
+
+  /**
+   * 内部服务接口（W41 A-2）：返回受托人 `userId` 在 `at` 时刻全部生效委托
+   * （`enabled = true && startsAt <= at < endsAt`），按 `startsAt DESC` 排序。
+   */
+  async effectiveFor(
+    userId: number | string,
+    at: Date = new Date(),
+  ): Promise<EffectiveDelegationRecord[]> {
+    const delegateUserId = String(userId).trim();
+    if (!delegateUserId) return [];
+    const rows = await this.delegations.find({
+      where: {
+        delegateUserId,
+        enabled: true,
+        startsAt: LessThanOrEqual(at),
+        endsAt: MoreThan(at),
+      },
+    });
+    if (rows.length === 0) return [];
+    rows.sort(
+      (a, b) =>
+        b.startsAt.getTime() - a.startsAt.getTime() ||
+        b.createdAt.getTime() - a.createdAt.getTime(),
+    );
+    const meta = await this.resolveUserMeta(rows);
+    return rows.map((row) => this.toEffectiveRecord(row, meta));
+  }
+
+  /**
+   * 内部服务接口（W41 A-3）：返回在 `at` 时刻覆盖指定审批来源的全部生效委托
+   * （`sourceScope = 'all' OR sourceScope = source`），用于待办创建 / 催办收件人解析。
+   */
+  async findActiveForSource(
+    source: ApprovalDelegationSource,
+    at: Date = new Date(),
+  ): Promise<EffectiveDelegationRecord[]> {
+    const rows = await this.delegations.find({
+      where: {
+        enabled: true,
+        startsAt: LessThanOrEqual(at),
+        endsAt: MoreThan(at),
+      },
+      order: { startsAt: "DESC" },
+      take: REMINDER_SCAN_LIMIT,
+    });
+    const matched = rows.filter(
+      (row) =>
+        source === "all" ||
+        row.sourceScope === "all" ||
+        row.sourceScope === source,
+    );
+    if (matched.length === 0) return [];
+    const meta = await this.resolveUserMeta(matched);
+    return matched
+      .filter((row) => meta.get(row.delegateUserId)?.isActive !== false)
+      .map((row) => this.toEffectiveRecord(row, meta));
   }
 
   // ── 写面 ──────────────────────────────────────────────────────────────────
@@ -586,12 +659,14 @@ export class ApprovalDelegationService {
   }
 
   /**
-   * 批量解析用户名（仅数字 id；解析失败/非数字回落 null，前端展示 id）。
+   * 批量解析用户元信息（用户名 / 角色 / 启用态；解析失败回落空 Map）。
    * 只用于调用方已有权看到的那批行，不做任何越权枚举。
    */
-  private async resolveUsernames(
+  private async resolveUserMeta(
     rows: ApprovalDelegation[],
-  ): Promise<Map<string, string>> {
+  ): Promise<
+    Map<string, { username: string; role: UserRole | null; isActive: boolean }>
+  > {
     const ids = new Set<string>();
     for (const row of rows) {
       ids.add(row.delegatorUserId);
@@ -603,13 +678,55 @@ export class ApprovalDelegationService {
     if (numeric.length === 0) return new Map();
     try {
       const users = await this.users.find({ where: { id: In(numeric) } });
-      return new Map(users.map((u) => [String(u.id), u.username]));
+      return new Map(
+        users.map((u) => [
+          String(u.id),
+          {
+            username: u.username,
+            role: u.role ?? null,
+            isActive: u.isActive !== false,
+          },
+        ]),
+      );
     } catch (err: unknown) {
       this.logger.warn(
         `resolve delegation usernames failed (fail-open): ${String(err)}`,
       );
       return new Map();
     }
+  }
+
+  private async resolveUsernames(
+    rows: ApprovalDelegation[],
+  ): Promise<Map<string, string>> {
+    const meta = await this.resolveUserMeta(rows);
+    return new Map(
+      [...meta.entries()].map(([id, entry]) => [id, entry.username]),
+    );
+  }
+
+  private toEffectiveRecord(
+    row: ApprovalDelegation,
+    meta: Map<
+      string,
+      { username: string; role: UserRole | null; isActive: boolean }
+    >,
+  ): EffectiveDelegationRecord {
+    const delegator = meta.get(row.delegatorUserId);
+    const delegate = meta.get(row.delegateUserId);
+    return {
+      id: row.id,
+      delegatorUserId: row.delegatorUserId,
+      delegatorUsername: delegator?.username ?? null,
+      delegatorRole: delegator?.role ?? null,
+      delegateUserId: row.delegateUserId,
+      delegateUsername: delegate?.username ?? null,
+      sourceScope: row.sourceScope,
+      startsAt: row.startsAt,
+      endsAt: row.endsAt,
+      reason: row.reason,
+      enabled: row.enabled,
+    };
   }
 
   private toView(

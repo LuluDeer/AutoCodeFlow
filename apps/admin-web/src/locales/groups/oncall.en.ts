@@ -97,4 +97,7 @@ export default {
   'oncall.alert.status.unmatched': 'No rule matched',
 
   'oncall.common.submit': 'Submit',
+  'oncall.alert.logsRefresh': 'Refresh',
+  'oncall.alert.col.dedup': 'Dedup',
+  'oncall.alert.col.time': 'Time',
 };

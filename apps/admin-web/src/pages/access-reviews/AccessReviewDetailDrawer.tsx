@@ -36,6 +36,7 @@ import {
   campaignStatusLabel,
   decisionColor,
   decisionLabel,
+  isCampaignOverdue,
 } from './labels';
 import type {
   AccessReviewCampaignDetail,
@@ -293,15 +294,26 @@ export default function AccessReviewDetailDrawer({
                   key: 'status',
                   label: t('accessReviews.columns.status'),
                   children: (
-                    <Tag color={campaignStatusColor(campaign.status)}>
-                      {campaignStatusLabel(t, campaign.status)}
-                    </Tag>
+                    <Space size={4} wrap>
+                      <Tag color={campaignStatusColor(campaign.status)}>
+                        {campaignStatusLabel(t, campaign.status)}
+                      </Tag>
+                      {isCampaignOverdue(campaign) ? (
+                        <Tag color="error">{t('accessReviews.status.overdue')}</Tag>
+                      ) : null}
+                    </Space>
                   ),
                 },
                 {
                   key: 'dueAt',
                   label: t('accessReviews.columns.dueAt'),
-                  children: formatDateTime(campaign.dueAt),
+                  children: isCampaignOverdue(campaign) ? (
+                    <Typography.Text type="danger" strong>
+                      {formatDateTime(campaign.dueAt)}
+                    </Typography.Text>
+                  ) : (
+                    formatDateTime(campaign.dueAt)
+                  ),
                 },
                 {
                   key: 'createdBy',

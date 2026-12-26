@@ -1,3 +1,4 @@
+/* ALLOW: Wave 42 AUTO-1 个人自动化规则服务：CRUD/调度/执行器/草稿校验集中在本服务，非注释行 951 属本切片增量；拆分属独立重构任务。 */
 import { randomUUID } from "node:crypto";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -35,7 +36,14 @@ import {
   PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX,
   PERSONAL_AUTOMATION_COOLDOWN_MAX_MS,
   PERSONAL_AUTOMATION_DEFAULT_COOLDOWN_MS,
+  PERSONAL_AUTOMATION_PROMPT_TEMPLATE_MAX,
 } from "./personal-automations.constants";
+import { PersonalAutomationActionRunnerService } from "./personal-automation-action-runner.service";
+import { PersonalAutomationWebhookError } from "./personal-automation-webhook.errors";
+import {
+  generatePersonalAutomationWebhookToken,
+  verifyPersonalAutomationWebhookToken,
+} from "./personal-automation-webhook.util";
 import { CreatePersonalAutomationDto } from "./dto/create-personal-automation.dto";
 import { UpdatePersonalAutomationDto } from "./dto/update-personal-automation.dto";
 import { TogglePersonalAutomationDto } from "./dto/toggle-personal-automation.dto";
@@ -46,6 +54,7 @@ import {
   PersonalAutomationRunListDto,
   PersonalAutomationRunViewDto,
   PersonalAutomationViewDto,
+  RotatePersonalAutomationWebhookTokenResultDto,
 } from "./dto/personal-automation-view.dto";
 
 /** 每用户个人自动化规则上限。 */
@@ -120,6 +129,9 @@ export class PersonalAutomationsService {
     private readonly cooldownStore?: PersonalAutomationCooldownStore | null,
     @Optional()
     private readonly loopGuard?: LoopGuardService | null,
+    // Wave 42 AUTO-1：run_employee / run_task 副作用协作者（@Optional 保持旧单测装配兼容）。
+    @Optional()
+    private readonly actionRunner?: PersonalAutomationActionRunnerService | null,
   ) {}
 
   // ── 读面 ──────────────────────────────────────────────────────────────
@@ -196,6 +208,8 @@ export class PersonalAutomationsService {
       triggerConfig,
       actionType,
       actionConfig,
+      webhookTokenHash: null,
+      webhookTokenPrefix: null,
       enabled: true,
       lastRunAt: null,
       runCount: 0,
@@ -346,6 +360,10 @@ export class PersonalAutomationsService {
     ) {
       return { matched: 0, runs: [] };
     }
+    // webhook 规则只能经 triggerWebhook 的规则级令牌入口触发，事件总线不得绕过鉴权。
+    if (trigger === "webhook") {
+      return { matched: 0, runs: [] };
+    }
     const eventPayload =
       payload && typeof payload === "object" && !Array.isArray(payload)
         ? { ...payload }
@@ -373,52 +391,19 @@ export class PersonalAutomationsService {
     for (const rule of rules) {
       // W17-3：个人自动化回环防护 —— pair = owner + rule + trigger。
       // 必须在既有冷却判断之前计数：被冷却窗合并的重复触发也是同一对的重复回合。
-      if (this.loopGuard && loopGuardConfig) {
-        const pair = loopGuardAutomationPair(ownerUserId, rule.id, trigger);
-        try {
-          const verdict = await this.loopGuard.checkAndHit({
-            sender: pair.sender,
-            receiver: pair.receiver,
-            scope: "automation",
-            windowMs: loopGuardConfig.windowMs,
-            maxTurns: loopGuardConfig.maxTurns,
-            cooldownMs: loopGuardConfig.cooldownMs,
-          });
-          if (!verdict.allowed) {
-            skippedByLoopGuard += 1;
-            continue;
-          }
-        } catch (err: unknown) {
-          // 回环防护基础设施故障 fail-open：不阻断正常事件分发。
-          this.logger.warn(
-            "loop guard check failed (fail-open): " + String(err),
-          );
-        }
+      const gate = await this.evaluateDispatchGate(
+        rule,
+        trigger,
+        loopGuardConfig,
+        now,
+      );
+      if (gate === "loop_guard") {
+        skippedByLoopGuard += 1;
+        continue;
       }
-      const cooldownMs = this.resolveCooldownMs(rule);
-      if (this.cooldownStore) {
-        const acquired = await this.cooldownStore.tryAcquire(
-          ownerUserId,
-          rule.id,
-          cooldownMs,
-        );
-        if (!acquired) {
-          skippedByCooldown += 1;
-          continue;
-        }
-      } else {
-        // 仅 cooldownStore 缺席时的降级路径（旧单测兼容，多副本不共享）。
-        const key = this.cooldownKey(ownerUserId, rule.id);
-        const previous = this.cooldownUntilByRule.get(key);
-        if (previous !== undefined && cooldownMs > 0 && now < previous) {
-          skippedByCooldown += 1;
-          continue;
-        }
-        if (cooldownMs > 0) {
-          this.touchCooldown(key, now + cooldownMs);
-        } else {
-          this.cooldownUntilByRule.delete(key);
-        }
+      if (gate === "cooldown") {
+        skippedByCooldown += 1;
+        continue;
       }
       try {
         const run = await this.executeAutomation(rule, eventPayload, null);
@@ -436,11 +421,172 @@ export class PersonalAutomationsService {
         runs,
         skippedByCooldown,
         ...(skippedByLoopGuard > 0 ? { skippedByLoopGuard } : {}),
-      } as PersonalAutomationDispatchResultDto & {
-        skippedByLoopGuard?: number;
       };
     }
     return { matched: rules.length, runs };
+  }
+
+  /**
+   * Wave 42 Slice AUTO-1：轮换入站 Webhook 令牌（仅规则所有者）。
+   *
+   * 生成 32 字节随机令牌（`paw_` + base64url），库内只存 sha256 十六进制哈希与
+   * 前 12 字符展示前缀；明文只在本次响应返回一次。旧令牌立即失效。
+   */
+  async rotateWebhookToken(
+    user: AuthUser,
+    id: string,
+  ): Promise<RotatePersonalAutomationWebhookTokenResultDto> {
+    const ownerUserId = String(user.id);
+    const row = await this.loadOwned(ownerUserId, id);
+    const generated = generatePersonalAutomationWebhookToken();
+    const now = new Date();
+    await this.automations.update(
+      { id: row.id, ownerUserId },
+      {
+        webhookTokenHash: generated.hash,
+        webhookTokenPrefix: generated.prefix,
+        updatedAt: now,
+      },
+    );
+    const updated: PersonalAutomation = {
+      ...row,
+      webhookTokenHash: generated.hash,
+      webhookTokenPrefix: generated.prefix,
+      updatedAt: now,
+    };
+    await this.writeAudit(
+      user,
+      "personal_automation.webhook_token.rotate",
+      row.id,
+      {
+        webhookTokenPrefix: generated.prefix,
+      },
+    );
+    return {
+      automation: this.toView(updated),
+      webhookToken: generated.token,
+      webhookTokenPrefix: generated.prefix,
+      webhookPath: `/api/personal-automations/webhooks/${row.id}`,
+    };
+  }
+
+  /**
+   * Wave 42 Slice AUTO-1：入站 Webhook 触发单条规则（公开机器面）。
+   *
+   * fail-closed 鉴权：规则不存在 / 非 `webhook` 触发 / 已停用 / 未生成令牌 /
+   * 令牌不匹配一律抛同一个 401（不泄露存在性）；令牌比对使用
+   * `crypto.timingSafeEqual`。触发同样经过规则级回环防护与冷却窗（与
+   * `dispatchEvent` 同一门禁），执行结果按 dispatch 信封返回。
+   */
+  async triggerWebhook(
+    automationId: string,
+    token: string,
+    rawPayload: unknown,
+  ): Promise<PersonalAutomationDispatchResultDto> {
+    const row = await this.automations.findOne({
+      where: { id: automationId },
+    });
+    const normalizedToken = typeof token === "string" ? token.trim() : "";
+    if (
+      !row ||
+      row.triggerType !== "webhook" ||
+      !row.enabled ||
+      !row.webhookTokenHash ||
+      !normalizedToken ||
+      !verifyPersonalAutomationWebhookToken(
+        normalizedToken,
+        row.webhookTokenHash,
+      )
+    ) {
+      throw new PersonalAutomationWebhookError(
+        "PERSONAL_AUTOMATION_WEBHOOK_UNAUTHORIZED",
+      );
+    }
+
+    const base =
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? { ...(rawPayload as Record<string, unknown>) }
+        : Array.isArray(rawPayload)
+          ? { items: rawPayload }
+          : rawPayload === null || rawPayload === undefined
+            ? {}
+            : { value: rawPayload };
+    const eventPayload: Record<string, unknown> = {
+      ...base,
+      source: "webhook",
+      receivedAt: new Date().toISOString(),
+    };
+
+    const loopGuardConfig: LoopGuardConfig | null = this.loopGuard
+      ? await this.loopGuard.getConfig()
+      : null;
+    const gate = await this.evaluateDispatchGate(
+      row,
+      "webhook",
+      loopGuardConfig,
+      this.cooldownNow(),
+    );
+    if (gate === "loop_guard") {
+      return { matched: 1, runs: [], skippedByLoopGuard: 1 };
+    }
+    if (gate === "cooldown") {
+      return { matched: 1, runs: [], skippedByCooldown: 1 };
+    }
+    const run = await this.executeAutomation(row, eventPayload, null);
+    return { matched: 1, runs: [this.toRunView(run)] };
+  }
+
+  /**
+   * 规则级触发门禁（回环防护 → 冷却窗）：`dispatchEvent` 与 `triggerWebhook`
+   * 共用，保证两条入口语义一致。
+   *
+   * 回环防护基础设施故障 fail-open；`cooldownStore` 在场走跨副本 Redis 原子窗，
+   * 缺席时降级为进程内内存 Map（仅兼容旧单测，多副本不共享）。
+   */
+  private async evaluateDispatchGate(
+    rule: PersonalAutomation,
+    trigger: string,
+    loopGuardConfig: LoopGuardConfig | null,
+    now: number,
+  ): Promise<"ok" | "cooldown" | "loop_guard"> {
+    if (this.loopGuard && loopGuardConfig) {
+      const pair = loopGuardAutomationPair(rule.ownerUserId, rule.id, trigger);
+      try {
+        const verdict = await this.loopGuard.checkAndHit({
+          sender: pair.sender,
+          receiver: pair.receiver,
+          scope: "automation",
+          windowMs: loopGuardConfig.windowMs,
+          maxTurns: loopGuardConfig.maxTurns,
+          cooldownMs: loopGuardConfig.cooldownMs,
+        });
+        if (!verdict.allowed) return "loop_guard";
+      } catch (err: unknown) {
+        // 回环防护基础设施故障 fail-open：不阻断正常事件分发。
+        this.logger.warn("loop guard check failed (fail-open): " + String(err));
+      }
+    }
+    const cooldownMs = this.resolveCooldownMs(rule);
+    if (this.cooldownStore) {
+      const acquired = await this.cooldownStore.tryAcquire(
+        rule.ownerUserId,
+        rule.id,
+        cooldownMs,
+      );
+      return acquired ? "ok" : "cooldown";
+    }
+    // 仅 cooldownStore 缺席时的降级路径（旧单测兼容，多副本不共享）。
+    const key = this.cooldownKey(rule.ownerUserId, rule.id);
+    const previous = this.cooldownUntilByRule.get(key);
+    if (previous !== undefined && cooldownMs > 0 && now < previous) {
+      return "cooldown";
+    }
+    if (cooldownMs > 0) {
+      this.touchCooldown(key, now + cooldownMs);
+    } else {
+      this.cooldownUntilByRule.delete(key);
+    }
+    return "ok";
   }
 
   /** 冷却窗口：规则配置优先（0–300000ms），否则按 triggerType 默认值。 */
@@ -524,6 +670,7 @@ export class PersonalAutomationsService {
       status: outcome.status,
       detail: outcome.detail ? outcome.detail.slice(0, RUN_DETAIL_MAX) : null,
       payload,
+      sessionId: outcome.sessionId ?? null,
       startedAt,
       finishedAt,
       createdAt: finishedAt,
@@ -554,9 +701,43 @@ export class PersonalAutomationsService {
   private async performAction(
     automation: PersonalAutomation,
     payload: Record<string, unknown>,
-  ): Promise<{ status: PersonalAutomationRunStatus; detail: string | null }> {
+  ): Promise<{
+    status: PersonalAutomationRunStatus;
+    detail: string | null;
+    sessionId?: string | null;
+  }> {
     if (automation.actionType === "record") {
       return { status: "ok", detail: "recorded" };
+    }
+
+    if (
+      automation.actionType === "run_employee" ||
+      automation.actionType === "run_task"
+    ) {
+      if (!this.actionRunner) {
+        return { status: "failed", detail: "action runner unavailable" };
+      }
+      try {
+        const outcome = await this.actionRunner.execute(automation, payload);
+        return {
+          status: outcome.status,
+          detail: outcome.detail,
+          sessionId: outcome.sessionId ?? null,
+        };
+      } catch (err: unknown) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `personal automation ${automation.id} ${automation.actionType} failed: ${reason}`,
+        );
+        return {
+          status: "failed",
+          detail: `${automation.actionType} failed: ${reason}`.slice(
+            0,
+            RUN_DETAIL_MAX,
+          ),
+          sessionId: null,
+        };
+      }
     }
 
     if (!this.notifications) {
@@ -804,7 +985,14 @@ export class PersonalAutomationsService {
     raw: unknown,
     actionType: PersonalAutomationActionType,
   ): PersonalAutomationActionConfig {
-    if (raw === null || raw === undefined) return {};
+    if (raw === null || raw === undefined) {
+      if (actionType === "run_employee" || actionType === "run_task") {
+        throw new PersonalAutomationsError(
+          "PERSONAL_AUTOMATION_INVALID_ACTION",
+        );
+      }
+      return {};
+    }
     if (typeof raw !== "object" || Array.isArray(raw)) {
       throw new PersonalAutomationsError("PERSONAL_AUTOMATION_INVALID_ACTION");
     }
@@ -812,6 +1000,47 @@ export class PersonalAutomationsService {
 
     const source = raw as Record<string, unknown>;
     const config: PersonalAutomationActionConfig = {};
+
+    if (actionType === "run_employee") {
+      const employeeId = this.optionalActionString(source.employeeId, 64);
+      if (!employeeId) {
+        throw new PersonalAutomationsError(
+          "PERSONAL_AUTOMATION_INVALID_ACTION",
+        );
+      }
+      const promptTemplate = this.optionalActionString(
+        source.promptTemplate,
+        PERSONAL_AUTOMATION_PROMPT_TEMPLATE_MAX,
+      );
+      if (!promptTemplate) {
+        throw new PersonalAutomationsError(
+          "PERSONAL_AUTOMATION_INVALID_ACTION",
+        );
+      }
+      config.employeeId = employeeId;
+      config.promptTemplate = promptTemplate;
+      if (source.notifySummary !== undefined && source.notifySummary !== null) {
+        if (typeof source.notifySummary !== "boolean") {
+          throw new PersonalAutomationsError(
+            "PERSONAL_AUTOMATION_INVALID_ACTION",
+          );
+        }
+        config.notifySummary = source.notifySummary;
+      }
+      return config;
+    }
+
+    if (actionType === "run_task") {
+      const taskId = this.optionalActionString(source.taskId, 64);
+      if (!taskId) {
+        throw new PersonalAutomationsError(
+          "PERSONAL_AUTOMATION_INVALID_ACTION",
+        );
+      }
+      config.taskId = taskId;
+      return config;
+    }
+
     const title = this.optionalActionString(source.title, NOTIFY_TITLE_MAX);
     if (title) config.title = title;
     const body = this.optionalActionString(source.body, NOTIFY_BODY_MAX);
@@ -887,6 +1116,8 @@ export class PersonalAutomationsService {
       enabled: row.enabled,
       lastRunAt: row.lastRunAt ?? null,
       runCount: row.runCount,
+      webhookTokenPrefix: row.webhookTokenPrefix ?? null,
+      hasWebhookToken: Boolean(row.webhookTokenHash),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -902,6 +1133,7 @@ export class PersonalAutomationsService {
       status: row.status,
       detail: row.detail ?? null,
       payload: row.payload ?? {},
+      sessionId: row.sessionId ?? null,
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
       createdAt: row.createdAt,

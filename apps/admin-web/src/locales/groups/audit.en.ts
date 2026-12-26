@@ -236,6 +236,8 @@ export default {
     'Revoke session-level approval grant',
   'audit.action.agent_session_grant_export':
     'Export session-level approval grants',
+  'audit.action.agent_session_assign': 'Assign session (read-only handover)',
+  'audit.action.employee_reactivate': 'Reactivate employee',
   // R39: app authorization / user credentials / capability versions and reviews.
   'audit.action.apikey_set_principal': 'Set API key principal',
   'audit.action.authorization_grant': 'App authorization granted',
@@ -436,4 +438,35 @@ export default {
   'audit.action.loop_guard_suppressed': 'Loop guard suppressed',
   'audit.action.employee_memory_remember': 'Employee saved private memory',
   'audit.action.guardrails_inbound_blocked': 'Inbound content blocked by guardrail',
+  'audit.export.truncatedWarning':
+    'Export truncated at 10,000 rows. Narrow filters to export all matching records.',
+  'audit.export.truncatedTitle':
+    'CSV export was truncated at 10,000 rows. Narrow your filters to export the complete set.',
+  'audit.export.truncatedTitleWithCount':
+    'CSV export was truncated at 10,000 rows ({{totalCount}} total matching). Narrow your filters to export the complete set.',
+  'audit.export.digestLabel': 'Export digest: ',
+  'audit.chainVerify.button': 'Verify Integrity',
+  'audit.chainVerify.modalTitle': 'Audit Hash Chain Integrity',
+  'audit.chainVerify.close': 'Close',
+  'audit.chainVerify.verifyFailed': 'Failed to verify audit hash chain',
+  'audit.chainVerify.okTitle': 'Audit hash chain verified — no tampering detected',
+  'audit.chainVerify.okEmpty':
+    'No hash-chained audit entries exist yet (legacy pre-chain rows are skipped).',
+  'audit.chainVerify.okChecked':
+    'Verified {{count}} chained record(s) in deterministic ID order.',
+  'audit.chainVerify.brokenTitle': 'Integrity violation detected at row #{{rowId}}',
+  'audit.chainVerify.reason.prevHashMismatch':
+    'Previous row hash mismatch (missing, deleted, or reordered record)',
+  'audit.chainVerify.reason.rowHashMismatch':
+    'Row hash mismatch (audit record payload was altered)',
+  'audit.chainVerify.reason.missingRowHash': 'Missing rowHash after hash chain start',
+  'audit.chainVerify.reason.unknown': 'Unknown integrity mismatch',
+  'audit.chainVerify.field.status': 'Status',
+  'audit.chainVerify.status.ok': 'Verified',
+  'audit.chainVerify.status.broken': 'Broken',
+  'audit.chainVerify.field.checkedCount': 'Checked Records',
+  'audit.chainVerify.field.chainStartAt': 'Chain Start Time',
+  'audit.chainVerify.notStarted': 'Not started yet',
+  'audit.chainVerify.field.brokenRowId': 'Broken Row ID',
+  'audit.chainVerify.field.reason': 'Reason Code',
 } as const;

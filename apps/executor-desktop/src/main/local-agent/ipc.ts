@@ -44,6 +44,8 @@ import { parseTerminalSessionId } from './terminal-session-id';
 import { WORKSPACE_FILE_CHANGE_CHANNEL, WorkspaceFileWatcher } from './workspace-file-watcher';
 import { SESSION_PERMISSION_MODES, type SessionPermissionMode, type TerminalSessionResult } from './types';
 import { registerR31IpcHandlers } from './r31-ipc';
+import { registerGitCheckpointIpc } from './git-checkpoint-ipc';
+import { registerHybridModelsIpc } from './hybrid-models-ipc';
 import { openWorkspaceFolderFromIpc, revealWorkspacePathFromIpc } from './workspace-open-external';
 
 // R33：reveal 的纯路径解析下沉到 workspace-open-external.ts；这里保留命名导出，
@@ -922,6 +924,10 @@ function registerRuntimeIpcHandlers(
     }),
   );
   registerGitWriteIpcHandler(ipcMain);
+  // W42 DESK-2：影子 git 工作区检查点（list / diff / restore，会话经可信 workspace root 二次校验）。
+  registerGitCheckpointIpc(ipcMain, {
+    resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }),
+  });
   registerR31IpcHandlers(ipcMain, {
     resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }), isWriteEnabled: () => isGitWriteEnabled(),
     bridgeEvents: bridgeLocalAgentEvents, localAgentCall, settingsCall, errorText: localAgentErrorText,
@@ -1081,4 +1087,6 @@ export function registerLocalAgentIpcHandlers(
   registerRuntimeIpcHandlers(ipcMain, deps);
   registerWorkspaceIpcHandlers(ipcMain, deps);
   registerSettingsIpcHandlers(ipcMain);
+  // W42 DESK-4：混合模型快照（本机已配置 + 本机探测 + 企业中继只读列表）。
+  registerHybridModelsIpc(ipcMain);
 }

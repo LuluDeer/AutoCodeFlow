@@ -1,4 +1,5 @@
 import * as os from 'os';
+import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { config, EXECUTOR_VERSION, PROTOCOL_VERSION } from './config';
 import { logger } from './logger';
@@ -10,6 +11,7 @@ import { getDeviceFingerprint } from './device-identity';
 import { adoptExecutorTokenHash, unwrapAdminResponseData } from './admin-envelope';
 // A7（第四轮审计）：磁盘水位随心跳透出（admin 既有 diskUsage 列，免迁移）。
 import { diskUsagePercentOrNull } from './file-logger';
+import { getOldestLogAtCached } from './oplog';
 // R3-B（部署模型评审 2026-10-23 §4.3/§P5）：设备级应用版本事实随心跳上报。
 import { collectDeployedAppsForHeartbeat } from './deployed-apps';
 // P10（executor 包版本收敛）：已安装执行器包清单随心跳上报（失败语义与
@@ -401,6 +403,9 @@ async function sendHeartbeat() {
       // 直跑，故这里报 '' 是**诚实**的（不是「猜」）。协议取值域只有 '' 与
       // 'bwrap'，见 protocol.json compatibilityMatrix v9。
       taskSandbox: config.taskSandbox === 'bwrap' ? 'bwrap' : '',
+      // Wave 41 Slice F (F-2): log retention policy & oldest retained log mtime (cached 60s).
+      logRetentionDays: config.logRetentionDays,
+      oldestLogAt: getOldestLogAtCached(path.resolve(path.join(config.workDir, 'logs'))),
     });
     // R9 (round-8 P1 W3): the heartbeat response echoes admin's current
     // stored tokenHash (same adoption as register/POST /token), so the

@@ -4,6 +4,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, type FindOptionsWhere } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
+import { employeeBudgetRejectionParams } from "../../../common/errors/budget-rejection";
 import { isBudgetExhaustedError } from "../../../common/errors/error-code-guards";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -349,7 +350,8 @@ export class EmployeeTriggerRunService {
    *    幂等，不重复通知。
    *
    * 拒绝形状复用既有 `EMPLOYEE_BUDGET_EXHAUSTED`(409)：不新增错误码表条目
-   * （`layer=employee` 指向真正判出没钱的层，运维不用去查一个无关的分配行）。
+   * （归一参数见 `budget-rejection`：`scope=employee` 指向真正判出没钱的层，
+   * 运维不用去查一个无关的分配行）。
    */
   async guardBudget(
     trigger: EmployeeTrigger,
@@ -381,13 +383,16 @@ export class EmployeeTriggerRunService {
     // 直接调熔断（而非等异常冒到 catch）：判据只看已落库记录，此刻记录已在上面写好。
     await this.registerBudgetBreaker(trigger);
 
-    throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-      layer: "employee",
-      scopeId: trigger.employeeId,
-      availableRu: availableRu ?? 0,
-      requestedRu: 0,
-      reason: BUDGET_GATE_DENY_REASON,
-    });
+    throw new AppError(
+      ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+      employeeBudgetRejectionParams({
+        scope: "employee",
+        scopeId: trigger.employeeId,
+        availableRu: availableRu ?? 0,
+        requestedRu: 0,
+        reason: BUDGET_GATE_DENY_REASON,
+      }),
+    );
   }
 
   /**

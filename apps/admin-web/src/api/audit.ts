@@ -18,6 +18,10 @@ export interface AuditLog {
   ip?: string;
   result: 'success' | 'failure';
   detail?: Record<string, unknown>;
+  /** W41 审计哈希链：前一行 rowHash（创世行为 null）。 */
+  prevHash?: string | null;
+  /** W41 审计哈希链：本行链式哈希。 */
+  rowHash?: string | null;
   createdAt: string;
 }
 

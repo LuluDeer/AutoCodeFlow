@@ -166,7 +166,8 @@ describe("startRun · run 级预算闸接线（内存替身）", () => {
     expect(err.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
     expect(err.getStatus()).toBe(409);
     expect(err.params).toMatchObject({
-      layer: "run",
+      layer: "employee_budget",
+      scope: "run",
       reason: RUN_BUDGET_REASONS.exceeded,
     });
     expect(h.transaction).not.toHaveBeenCalled();

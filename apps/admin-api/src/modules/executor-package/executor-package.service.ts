@@ -40,6 +40,7 @@ import {
   UpdateExecutorPackageDto,
   QueryExecutorPackageDto,
 } from "./dto/executor-package.dto";
+import { selectRolloutIds, type ResolvedRollout } from "./rollout.strategy";
 import { ExecutorStatus } from "../executor/entities/executor.entity";
 // ARCH-33（ADR-016）：pull 执行器的包推送改走命令队列（控制面 pull 通道）。
 import { ExecutorService } from "../executor/executor.service";
@@ -892,14 +893,20 @@ export class ExecutorPackageService implements OnModuleInit {
     executorIds?: string[],
     executorRepo?: import("../executor/entities/executor.entity").Executor[],
     sharedToken?: string,
+    rollout?: ResolvedRollout | null,
   ): Promise<ExecutorPushResult[]> {
     const pkg = await this.findOne(id);
 
     const all = executorRepo ?? [];
-    const targets =
+    const candidates =
       executorIds && executorIds.length > 0
         ? all.filter((e) => executorIds.includes(e.id))
         : all.filter((e) => e.status === ExecutorStatus.ONLINE);
+
+    // W43-F：灰度选台（ring/percent 按 executor id 哈希取模，确定性）。
+    // rollout 为 null（旧全量推送）时 selectRolloutIds 原样返回全部候选。
+    const selectedIds = new Set(selectRolloutIds(candidates, rollout ?? null));
+    const targets = candidates.filter((e) => selectedIds.has(e.id));
 
     if (targets.length === 0) {
       throw new AppError("EXECUTOR_PACKAGE_PUSH_NO_TARGETS");
@@ -1032,7 +1039,7 @@ export class ExecutorPackageService implements OnModuleInit {
       }),
     );
 
-    return results.map((r, i) =>
+    const outcomes: ExecutorPushResult[] = results.map((r, i) =>
       r.status === "fulfilled"
         ? r.value
         : {
@@ -1043,6 +1050,63 @@ export class ExecutorPackageService implements OnModuleInit {
             error: (r.reason as Error)?.message ?? String(r.reason),
           },
     );
+
+    // W43-F：灰度结果落库。任一台失败即停在当前环（**不自动回滚**旧版本），
+    // 状态与失败目标写入包行，可查询、可审计。旧全量推送（rollout=null）不改写灰度列。
+    if (rollout) {
+      await this.persistRolloutOutcome(pkg.id, rollout, outcomes);
+    }
+
+    return outcomes;
+  }
+
+  /**
+   * W43-F：把本次灰度的终态写回包行。失败不回滚——只把状态停在当前环、
+   * 记录失败目标与原因；逐台终态收敛仍由既有 push-result 回调链路承担。
+   * 落库失败只告警不阻断响应（与 appendPushHistory 的 best-effort 口径一致）。
+   */
+  private async persistRolloutOutcome(
+    pkgId: string,
+    rollout: ResolvedRollout,
+    outcomes: ExecutorPushResult[],
+  ): Promise<void> {
+    const failed = outcomes.filter((r) => r.status === "error");
+    const state: ExecutorPackage["rolloutState"] =
+      failed.length > 0 ? "paused" : "completed";
+    const meta: Record<string, unknown> = {
+      strategy: rollout.mode,
+      ring: rollout.ring,
+      percent: rollout.percent,
+      attemptedAt: new Date().toISOString(),
+      total: outcomes.length,
+      succeeded: outcomes.filter((r) => r.status === "success").length,
+      queued: outcomes.filter((r) => r.status === "queued").length,
+      failed: failed.length,
+      failedTargets: failed.map((r) => ({
+        executorId: r.executorId,
+        address: r.address,
+        error: r.error,
+      })),
+    };
+    try {
+      // adr-026-exempt: W43-F 灰度推送结果投影（rolloutState/rolloutMeta 仅展示不参与派发准入）；同一包的推送请求由控制面管理员串行发起，后写者覆盖前写者不影响准入语义
+      await this.repo.update(
+        { id: pkgId },
+        {
+          rolloutStrategy: rollout.mode,
+          rolloutRing: rollout.ring,
+          rolloutPercent: rollout.percent,
+          rolloutState: state,
+          rolloutMeta: meta,
+        },
+      );
+    } catch (e: unknown) {
+      this.logger.warn(
+        `Failed to persist rollout outcome for package ${pkgId}: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+    }
   }
 
   async deprecate(id: string): Promise<ExecutorPackage> {

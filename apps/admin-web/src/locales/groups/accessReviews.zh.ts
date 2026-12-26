@@ -42,4 +42,6 @@ export default {
   'accessReviews.item.decision': '决定',
   'accessReviews.item.decidedBy': '裁决人',
   'accessReviews.item.note': '备注',
+  'accessReviews.status.overdue': '已逾期',
+  'accessReviews.filter.all': '全部',
 };

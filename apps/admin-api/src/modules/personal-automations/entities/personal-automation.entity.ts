@@ -14,12 +14,18 @@ export const PERSONAL_AUTOMATION_TRIGGER_TYPES = [
   "mention",
   "schedule",
   "manual",
+  "webhook",
 ] as const;
 export type PersonalAutomationTriggerType =
   (typeof PERSONAL_AUTOMATION_TRIGGER_TYPES)[number];
 
 /** 动作类型封闭枚举（与迁移 CHECK 约束、服务白名单同口径）。 */
-export const PERSONAL_AUTOMATION_ACTION_TYPES = ["notify", "record"] as const;
+export const PERSONAL_AUTOMATION_ACTION_TYPES = [
+  "notify",
+  "record",
+  "run_employee",
+  "run_task",
+] as const;
 export type PersonalAutomationActionType =
   (typeof PERSONAL_AUTOMATION_ACTION_TYPES)[number];
 
@@ -31,6 +37,7 @@ export type PersonalAutomationActionType =
  * - `mention`：可选 `keyword`；
  * - `schedule`：必填严格 5 字段 cron（分 时 日 月 周，`computeNextCronRun`
  *   计算下次落点，`PersonalAutomationScheduleService` 每分钟认领执行）；
+ * - `webhook`：无必填字段（入站令牌经 `POST /:id/webhook-token/rotate` 单独轮换）；
  * - `manual`：无必填字段。
  *
  * 所有触发类型均可配 `cooldownMs`（0–300000 毫秒）覆盖 `dispatchEvent` 的默认冷却。
@@ -43,21 +50,36 @@ export interface PersonalAutomationTriggerConfig {
   cooldownMs?: number;
 }
 
-/** 动作配置：`notify` 用 title/body；`record` 为空对象。 */
+/**
+ * 动作配置：
+ * - `notify`：`title` / `body`；
+ * - `record`：空对象；
+ * - `run_employee`：`employeeId` + `promptTemplate`（≤4000 字，支持
+ *   `{{event.*}}` 事件变量）+ 可选 `notifySummary`；
+ * - `run_task`：`taskId`。
+ */
 export interface PersonalAutomationActionConfig {
   title?: string;
   body?: string;
+  employeeId?: string;
+  promptTemplate?: string;
+  taskId?: string;
+  notifySummary?: boolean;
 }
 
 /**
- * 个人自动化规则（`personal_automations`，迁移 1790000000313）。
+ * 个人自动化规则（`personal_automations`，迁移 1790000000313，
+ * 1790000000381 扩展动作 / 触发值域与入站 Webhook 令牌列）。
  *
  * 一行 = 某用户的一条「当…则…」规则。归属强约束在 `ownerUserId`
  * （varchar(64)，与 JWT 用户 id 的字符串形态比较）；全部读 / 写按 owner
  * 过滤，越权访问他人规则一律 404（不泄露存在性）。
  *
- * `triggerConfig` / `actionConfig` 为 jsonb，当前仅存配置不调度；`runCount`
- * 与 `lastRunAt` 在每次执行后以原子条件写更新（`runCount = runCount + 1`）。
+ * `triggerConfig` / `actionConfig` 为 jsonb；`runCount` 与 `lastRunAt` 在每次
+ * 执行后以原子条件写更新（`runCount = runCount + 1`）。
+ *
+ * `webhookTokenHash` 存 sha256 十六进制（64 字符），`webhookTokenPrefix` 只存
+ * 令牌前缀用于展示；明文令牌仅在轮换响应返回一次，不落库。
  *
  * 列名逐字 camelCase（与迁移 DDL 一致）。
  */
@@ -93,6 +115,12 @@ export class PersonalAutomation {
 
   @Column({ type: "jsonb", default: () => "'{}'::jsonb" })
   actionConfig: PersonalAutomationActionConfig;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  webhookTokenHash: string | null;
+
+  @Column({ type: "varchar", length: 16, nullable: true })
+  webhookTokenPrefix: string | null;
 
   @Column({ type: "boolean", default: true })
   enabled: boolean;

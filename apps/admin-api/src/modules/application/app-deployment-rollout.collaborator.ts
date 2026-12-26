@@ -22,6 +22,7 @@ import {
 import type { DeploymentTriggerContext } from "./application-approval.collaborator";
 import type { UserRole } from "../users/entities/user.entity";
 import type { ApplicationVersion } from "./entities/application-version.entity";
+import { DeploymentRolloutPersist } from "./deployment-rollout-persist";
 import { canaryBatchSize } from "./dto/rollout.dto";
 
 /** 灰度默认百分比（未指定时取 50）。 */
@@ -139,6 +140,11 @@ export interface AppDeploymentRolloutDeps {
   /** Facade 的 `isRolloutClaimUniqueViolation`。 */
   isRolloutClaimUniqueViolation: (err: unknown) => boolean;
   /** 该应用 cron 是否由本实例执行（@Cron 门禁在 Facade）。 */
+  /**
+   * X-10：批次台账持久化端口（deployment_rollouts）。必填：Facade 装配时必传
+   * （`app-deployment.service.ts` 构造处提供），漏接线由类型检查直接报错。
+   */
+  persist: DeploymentRolloutPersist;
 }
 
 export class AppDeploymentRollout {
@@ -163,6 +169,7 @@ export class AppDeploymentRollout {
   private readonly findByIdRawViaFacade: AppDeploymentRolloutDeps["findByIdRaw"];
   private readonly buildVersionRestoreDtoViaFacade: AppDeploymentRolloutDeps["buildVersionRestoreDto"];
   private readonly isRolloutClaimUniqueViolationViaFacade: AppDeploymentRolloutDeps["isRolloutClaimUniqueViolation"];
+  private readonly persist: DeploymentRolloutPersist;
 
   constructor(deps: AppDeploymentRolloutDeps) {
     this.repo = deps.repo;
@@ -177,6 +184,7 @@ export class AppDeploymentRollout {
     this.buildVersionRestoreDtoViaFacade = deps.buildVersionRestoreDto;
     this.isRolloutClaimUniqueViolationViaFacade =
       deps.isRolloutClaimUniqueViolation;
+    this.persist = deps.persist;
   }
 
   /** Facade 探针用：活引用（每次调用读当前状态，不是快照）。 */
@@ -236,6 +244,37 @@ export class AppDeploymentRollout {
 
   markInterruptedRolloutsFailed(): Promise<number> {
     return this.markInterruptedRolloutsFailedImpl();
+  }
+
+  /** X-10：批次创建/推进时 upsert 台账行（端口 fail-open 在 persist 内部收口）。 */
+  private persistBatchRow(batch: RolloutBatch, state: string): Promise<void> {
+    return this.persist.upsert(batch, state);
+  }
+
+  /** X-10：批次终态收口（promoted / failed / rolled_back），写 finishedAt。 */
+  private markBatchTerminal(batch: RolloutBatch, state: string): Promise<void> {
+    return this.persist.markTerminal(batch, state);
+  }
+
+  /** X-10：按在途行推导状态并 upsert 台账行。 */
+  private persistSyncFromRows(
+    batch: RolloutBatch,
+    rows: AppDeployment[],
+  ): Promise<void> {
+    return this.persist.syncFromRows(batch, rows);
+  }
+
+  /** X-10：10s 推进器扫描体——从台账在途行重建内存批次并续推（协作者自身即 helpers）。 */
+  resumePersistedBatchesBody(): Promise<void> {
+    return this.persist.resumeActive(this);
+  }
+
+  hasRolloutBatch(appId: string): boolean {
+    return this.batches.has(appId);
+  }
+
+  registerRolloutBatch(appId: string, batch: RolloutBatch): void {
+    this.batches.set(appId, batch);
   }
 
   markRolloutState(
@@ -703,6 +742,8 @@ export class AppDeploymentRollout {
       }
     }
     await this.touchRolloutLeaseImpl(batch);
+    // X-10：批次本体落台账（DB 行是重启后续推的事实源；rolloutMeta 保留读面缓存）。
+    await this.persistBatchRow(batch, RolloutState.PENDING);
     this.logger.log(
       `Rollout batch ${batchId} started for app ${appId}: canary ` +
         `${batch.upgradedIds.length}/${deployments.length} (percentage=${percentage}), ` +
@@ -1156,6 +1197,8 @@ export class AppDeploymentRollout {
     // pending/probing（例如它已被心跳推到 promoted），那条 claim 不会被上面
     // 的条件 UPDATE 命中 ⇒ 必须**无条件再释放一次**（带 batchId 守卫，幂等）。
     await this.releaseRolloutClaimImpl(appId, batchId);
+    // X-10：台账行收口为 promoted（写 finishedAt）。
+    await this.markBatchTerminal(batch, RolloutState.PROMOTED);
     this.logger.log(`Rollout batch ${batchId} finished (promoted all)`);
   }
 
@@ -1238,6 +1281,7 @@ export class AppDeploymentRollout {
       );
       this.clearBatchTimersImpl(batch);
       this.batches.delete(batch.applicationId);
+      await this.markBatchTerminal(batch, RolloutState.FAILED);
       return;
     }
     this.clearBatchTimersImpl(batch);
@@ -1298,6 +1342,8 @@ export class AppDeploymentRollout {
     // 但它只命 pending/probing 的行；若 owner 行在此前已被心跳推到终态
     // （promoted / failed），那条 claim 不会被命中 ⇒ 再显式释放一次（幂等）。
     await this.releaseRolloutClaimImpl(batch.applicationId, batch.batchId);
+    // X-10：台账行收口为 failed（写 finishedAt）。
+    await this.markBatchTerminal(batch, RolloutState.FAILED);
   }
 
   /** DEP-03：逐台健康探测——GET http://<host>:<port><path>，
@@ -1625,6 +1671,8 @@ export class AppDeploymentRollout {
     }
 
     // ARCH-31: 刷新活性租约（滚动重启时新起的实例据此保留在途批次）
+    // X-10：同步台账行进度（state / cursor），重启后续推据此恢复。
+    await this.persistSyncFromRows(batch, rows);
     await this.touchRolloutLeaseImpl(batch);
     this.scheduleRolloutTickImpl(appId, ROLLOUT_TICK_MS);
   }

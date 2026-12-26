@@ -58,6 +58,35 @@ export default {
   'llmGateway.capabilities.save': '保存能力表',
   'llmGateway.capabilities.saved': '能力表已保存',
   'llmGateway.capabilities.empty': '暂无模型能力条目',
+  'llmGateway.capabilities.chipsLabel': '协议能力',
+  'llmGateway.capabilities.chip.tools': '工具调用',
+  'llmGateway.capabilities.chip.embeddings': '向量 Embeddings',
+  'llmGateway.capabilities.chip.vision': '视觉 Vision',
+  'llmGateway.capabilities.chip.streaming': '流式 Streaming',
+
+  // ── 快速接入（OpenAI SDK / curl / CLI）──────────────────────────────────
+  'llmGateway.quickConnect.button': '快速接入',
+  'llmGateway.quickConnect.title': '快速接入',
+  'llmGateway.quickConnect.description':
+    '把 OpenAI SDK、curl 或编码 CLI / IDE 指向当前网关：Base URL 为当前站点 origin + /api/v1，模型使用稳定别名。',
+  'llmGateway.quickConnect.baseUrl': 'Base URL',
+  'llmGateway.quickConnect.modelAlias': '模型别名',
+  'llmGateway.quickConnect.modelAliasHint':
+    '选择示例使用的稳定别名；标为「未配置」的别名在后台保存映射后才可调用。',
+  'llmGateway.quickConnect.aliasUnconfigured': '未配置',
+  'llmGateway.quickConnect.apiKeyHint':
+    '把 acf_your_gateway_key 替换为你在 API Key 页面创建的网关 Key。',
+  'llmGateway.quickConnect.snippet.node': 'OpenAI Node SDK',
+  'llmGateway.quickConnect.snippet.python': 'OpenAI Python SDK',
+  'llmGateway.quickConnect.snippet.curl': 'curl',
+  'llmGateway.quickConnect.snippet.cli': '编码 CLI / IDE 环境变量',
+  'llmGateway.quickConnect.cliHint':
+    '设置以下环境变量后，兼容 OpenAI 的编码 CLI 与 IDE 插件会直接经由 LLM 网关转发。',
+  'llmGateway.quickConnect.embeddingNote':
+    '向量接口：POST /api/v1/embeddings，model 填真实 embeddings 模型名（如 text-embedding-3-small）。',
+  'llmGateway.quickConnect.copy': '复制',
+  'llmGateway.quickConnect.copied': '已复制',
+  'llmGateway.quickConnect.copyFailed': '复制失败，请手动选择文本复制',
 
   // ── 调用台账 ──────────────────────────────────────────────────────────
   'llmGateway.logs.col.time': '时间',

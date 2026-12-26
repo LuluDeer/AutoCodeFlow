@@ -22,13 +22,14 @@ export const DUTY_ACTION_TYPES = [
 ] as const;
 export type DutyActionType = (typeof DUTY_ACTION_TYPES)[number];
 
-/** 巡检账本状态机终态/中间态。 */
+/** 巡检账本状态机终态/中间态（与迁移 1790000000377 的 PG CHECK 同值）。 */
 export const DUTY_RUN_STATUSES = [
   "running",
   "succeeded",
   "skipped_cooldown",
   "skipped_budget",
   "failed",
+  "missed",
 ] as const;
 export type DutyRunStatus = (typeof DUTY_RUN_STATUSES)[number];
 
@@ -61,6 +62,15 @@ export const DUTY_TICK_CRON = "0 */1 * * * *";
 
 /** 站内通知 kind（`user_notification.kind` 无 CHECK 词表，varchar 64）。 */
 export const DUTY_NOTIFICATION_KIND = "employee_duty.charter";
+
+/** 值守巡检漏跑告警通知 kind（单次恢复补记 >= 3 个周期时触发）。 */
+export const DUTY_MISSED_NOTIFICATION_KIND = "employee.duty.missed";
+
+/** 单次恢复 tick 最多补记的漏跑槽位上限（防长时间停机后无界回填）。 */
+export const DUTY_MISSED_MAX_SLOTS_PER_TICK = 24;
+
+/** 单次恢复补记达到该阈值时触发高优先级漏跑告警。 */
+export const DUTY_MISSED_ALERT_THRESHOLD = 3;
 
 /** 工作项来源（与 `work_item.source` 冻结词表对齐）。 */
 export const DUTY_WORK_ITEM_SOURCE = "trigger";

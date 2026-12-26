@@ -332,7 +332,8 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
     ).rejects.toMatchObject({
       errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
       params: expect.objectContaining({
-        layer: "run",
+        layer: "employee_budget",
+        scope: "run",
         scopeId: RUN,
         requestedRu: "0.5000",
         availableRu: "0.0000",
@@ -387,7 +388,8 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
     const { service, budget } = makeHarness();
     budget.reserve.mockRejectedValueOnce(
       new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
-        layer: "employee",
+        layer: "employee_budget",
+        scope: "employee",
         scopeId: "emp-A",
         availableRu: 0,
         requestedRu: 1,
@@ -395,7 +397,10 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
     );
     await expect(service.fork(RUN, PARENT, [child()])).rejects.toMatchObject({
       errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
-      params: expect.objectContaining({ layer: "employee" }),
+      params: expect.objectContaining({
+        layer: "employee_budget",
+        scope: "employee",
+      }),
     });
   });
 
@@ -648,7 +653,8 @@ describe("P0 · fork 的 run 级上限来源（行 > 键 > 缺失）", () => {
     ).rejects.toMatchObject({
       errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
       params: expect.objectContaining({
-        layer: "run",
+        layer: "employee_budget",
+        scope: "run",
         scopeId: RUN,
         requestedRu: "1.0000",
         availableRu: "0.5000",
@@ -689,7 +695,8 @@ describe("P0 · fork 的 run 级上限来源（行 > 键 > 缺失）", () => {
     ).rejects.toMatchObject({
       errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
       params: expect.objectContaining({
-        layer: "run",
+        layer: "employee_budget",
+        scope: "run",
         scopeId: RUN,
         availableRu: "0.0000",
         reason: RUN_BUDGET_REASONS.exceeded,

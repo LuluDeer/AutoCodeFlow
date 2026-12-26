@@ -83,6 +83,90 @@ export type RunWaitingOn = Schemas['OrchestrationRunWaitingOnDto'];
  */
 export type RunDetail = RunDto;
 
+// ── W43-D · run overview 聚合概览（各段独立降级）─────────────────────────────
+
+/** 单段降级信封：`status=ok` 取数成功；`degraded` 时 `data` 为 null，`reason` 为受控短码。 */
+export interface OverviewSegment<T> {
+  status: 'ok' | 'degraded';
+  reason: string | null;
+  data: T | null;
+}
+
+/** agent_run 本体投影。 */
+export interface RunOverviewRunSummary {
+  id: string;
+  nodeRunId: string | null;
+  workItemId: string | null;
+  employeeId: string | null;
+  cloneId: string | null;
+  sessionId: string | null;
+  threadId: string | null;
+  attempt: number;
+  state: string;
+  errorCode: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface RunOverviewSessionSummary {
+  id: string;
+  title: string | null;
+  status: string;
+  kind: string;
+  createdAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface RunOverviewToolCallSummary {
+  total: number;
+  byStatus: Record<string, number>;
+  byTier: Record<string, number>;
+}
+
+export interface RunOverviewWorkItemSummary {
+  id: string;
+  state: string;
+  source: string;
+  priority: number;
+  employeeId: string | null;
+  cloneId: string | null;
+  primary: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface RunOverviewArtifactSummary {
+  id: string;
+  path: string;
+  display: string | null;
+  source: string;
+  added: number;
+  deleted: number;
+  binary: boolean;
+  turnSeq: number;
+  createdAt: string | null;
+}
+
+export interface RunOverviewCostSummary {
+  stepCount: number;
+  tokensIn: number;
+  tokensOut: number;
+  costMicroUsd: string | null;
+  pricedStepCount: number;
+  unpricedStepCount: number;
+}
+
+/** GET /runs/:runId/overview 响应：run 本体 + 五个独立降级分段。 */
+export interface RunOverviewResponse {
+  run: RunOverviewRunSummary;
+  session: OverviewSegment<RunOverviewSessionSummary>;
+  toolCalls: OverviewSegment<RunOverviewToolCallSummary>;
+  workItems: OverviewSegment<RunOverviewWorkItemSummary[]>;
+  artifacts: OverviewSegment<RunOverviewArtifactSummary[]>;
+  cost: OverviewSegment<RunOverviewCostSummary>;
+}
+
 export interface PageResult<T> {
   data: T[];
   total: number;
@@ -203,6 +287,11 @@ export const orchestrationApi = {
     client.get(`/orchestration-runs/${encodeURIComponent(id)}/trace`, {
       ...(signal ? { signal } : {}),
     }) as Promise<TraceSpan[]>,
+  /** W43-D · 一次 run 一张图：聚合会话 / 工具调用计数 / 工作项 / 产物 / 成本，各段独立降级。 */
+  getRunOverview: (runId: string, signal?: AbortSignal) =>
+    client.get(`/runs/${encodeURIComponent(runId)}/overview`, {
+      ...(signal ? { signal } : {}),
+    }) as Promise<RunOverviewResponse>,
   /** 非根节点实例建行（幂等；201 返回 OrchestrationNodeRunDto，不做乐观更新）。 */
   createNodeRun: (runId: string, payload: CreateNodeRunPayload): Promise<NodeRun> =>
     client.post(

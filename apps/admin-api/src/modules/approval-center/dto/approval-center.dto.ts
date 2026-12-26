@@ -255,6 +255,24 @@ export class ApprovalItemDto {
 
   @ApiPropertyOptional({ description: "跳转原页面路由（只读来源处置入口）" })
   originPath?: string;
+
+  @ApiPropertyOptional({
+    enum: ["admin", "owner", "delegation"],
+    description: "当前用户对该待办的处置授权依据",
+  })
+  decisionBasis?: "admin" | "owner" | "delegation";
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "受托代办时的原委托人用户 id",
+  })
+  onBehalfOfUserId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "受托代办时的原委托人用户名（可空）",
+  })
+  onBehalfOfUsername?: string | null;
 }
 
 /** GET /approval-center/items 响应信封。 */
@@ -297,6 +315,18 @@ export class BatchDecisionItemResultDto {
 
   @ApiPropertyOptional({ description: "会签进度摘要" })
   approvalProgress?: { approved: number; required: number };
+
+  @ApiPropertyOptional({
+    enum: ["admin", "owner", "delegation"],
+    description: "本次处置采用的授权依据",
+  })
+  basis?: "admin" | "owner" | "delegation";
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "若为委托代办，原委托人标识",
+  })
+  onBehalfOf?: string | null;
 }
 
 /** POST /approval-center/batch-decision 响应。 */

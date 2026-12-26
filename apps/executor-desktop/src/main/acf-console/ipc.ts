@@ -67,6 +67,7 @@ import { registerEmployeeTaskBoardWriteIpcHandlers } from './employee-taskboard-
 import { registerGlobalShortcutIpcHandlers } from '../global-shortcut-ipc';
 import { registerEmployeeLocalExecutionIpcHandlers } from './employee-local-execution';
 import { registerEmployeeSessionCacheIpcHandlers } from './employee-session-cache';
+import { registerKbFolderSyncIpc } from './kb-folder-sync-ipc';
 import { stopAllEmployeeStreamSubscriptions } from './employee-stream';
 
 /** 过 IPC 的统一包络（与 A-CORE 的 AcfResult 同形，但错误串额外脱敏）。 */
@@ -341,4 +342,6 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerGlobalShortcutIpcHandlers(acfIpc);
   registerEmployeeLocalExecutionIpcHandlers(acfIpc);
   registerEmployeeSessionCacheIpcHandlers(acfIpc);
+  // W42 DESK-3：本机文件夹 → 知识库同步（5 条 acfConsole:kbSync* channel）。
+  registerKbFolderSyncIpc(acfIpc);
 }

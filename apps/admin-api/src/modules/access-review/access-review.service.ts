@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, EntityManager, In, Repository } from "typeorm";
+import { DataSource, EntityManager, In, LessThan, Repository } from "typeorm";
 
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
@@ -13,6 +13,7 @@ import { AuditService } from "../audit/audit.service";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { AccessReviewErrors } from "./access-review.errors";
+import { isAccessReviewCampaignOverdue } from "./access-review-overdue.service";
 import { AccessReviewCampaign } from "./entities/access-review-campaign.entity";
 import { AccessReviewItem } from "./entities/access-review-item.entity";
 import type { CreateAccessReviewCampaignDto } from "./dto/create-access-review-campaign.dto";
@@ -183,13 +184,28 @@ export class AccessReviewService {
     return this.toCampaignView(row, emptyCounts());
   }
 
-  /** 分页列表（status 过滤；createdAt DESC，id DESC 兜同批时间戳）。 */
+  /** 分页列表（status / overdueOnly 过滤；createdAt DESC，id DESC 兜同批时间戳）。 */
   async list(
     query: ListAccessReviewCampaignsQueryDto,
   ): Promise<AccessReviewCampaignListDto> {
     const page = clampPage(query?.page);
     const pageSize = clampPageSize(query?.pageSize);
-    const where = query?.status ? { status: query.status } : {};
+
+    if (query?.overdueOnly && query?.status && query.status !== "active") {
+      return {
+        items: [],
+        total: 0,
+        page,
+        pageSize,
+        totalPages: 0,
+      };
+    }
+
+    const where = query?.overdueOnly
+      ? { status: "active" as const, dueAt: LessThan(new Date()) }
+      : query?.status
+        ? { status: query.status }
+        : {};
 
     const [rows, total] = await this.campaigns.findAndCount({
       where,
@@ -548,6 +564,7 @@ export class AccessReviewService {
       description: row.description ?? null,
       status: row.status,
       dueAt: row.dueAt ?? null,
+      overdue: isAccessReviewCampaignOverdue(row),
       createdByUserId: row.createdByUserId,
       createdByUsername: row.createdByUsername ?? null,
       startedAt: row.startedAt ?? null,

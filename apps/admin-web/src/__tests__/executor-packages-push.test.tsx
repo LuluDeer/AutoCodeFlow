@@ -152,7 +152,8 @@ describe('P2-8 推送到全部在线调度机', () => {
     fireEvent.click(startPushButton());
 
     await waitFor(() => {
-      expect(pushPackage).toHaveBeenCalledWith('pkg-1', ['ex-on']);
+      // 第三参为灰度策略；默认全量推送时返回 undefined（不发灰度字段）。
+      expect(pushPackage).toHaveBeenCalledWith('pkg-1', ['ex-on'], undefined);
     });
     const sentIds = vi.mocked(pushPackage).mock.calls[0][1];
     expect(sentIds).not.toContain('ex-off');

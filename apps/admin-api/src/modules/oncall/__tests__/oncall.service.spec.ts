@@ -351,4 +351,135 @@ describe("OncallService 告警路由", () => {
     expect(r.userId).toBe(303);
     expect(r.via).toBe("override");
   });
+
+  it("listAlertLogs：支持按 status 过滤与 limit 截断", async () => {
+    const logs = [
+      {
+        id: "l1",
+        status: "unmatched",
+        title: "无规则告警 1",
+        severity: "warning",
+        createdAt: "2026-01-05T10:00:00.000Z",
+      },
+      {
+        id: "l2",
+        status: "routed",
+        title: "已路由告警",
+        severity: "critical",
+        createdAt: "2026-01-05T10:05:00.000Z",
+      },
+      {
+        id: "l3",
+        status: "unmatched",
+        title: "无规则告警 2",
+        severity: "info",
+        createdAt: "2026-01-05T10:10:00.000Z",
+      },
+    ];
+    const { service } = buildService({ logs });
+    const unmatched = await service.listAlertLogs({ status: "unmatched" });
+    expect(unmatched.map((r) => r.id)).toEqual(["l1", "l3"]);
+    const limited = await service.listAlertLogs({
+      status: "unmatched",
+      limit: 1,
+    });
+    expect(limited).toHaveLength(1);
+  });
+
+  it("runUnmatchedAlertDigest：聚合近 1 小时未匹配告警并向当前值班人发 1 条 warning 通知（附最多 3 条标题）", async () => {
+    const now = new Date("2026-01-05T12:15:00.000Z");
+    const logs = [
+      {
+        id: "old",
+        status: "unmatched",
+        title: "两小时前旧告警",
+        severity: "warning",
+        createdAt: new Date(now.getTime() - 120 * 60_000).toISOString(),
+      },
+      {
+        id: "u1",
+        status: "unmatched",
+        title: "未匹配告警 A",
+        severity: "warning",
+        createdAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
+      },
+      {
+        id: "u2",
+        status: "unmatched",
+        title: "未匹配告警 B",
+        severity: "critical",
+        createdAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      },
+      {
+        id: "u3",
+        status: "unmatched",
+        title: "未匹配告警 C",
+        severity: "info",
+        createdAt: new Date(now.getTime() - 20 * 60_000).toISOString(),
+      },
+      {
+        id: "u4",
+        status: "unmatched",
+        title: "未匹配告警 D",
+        severity: "info",
+        createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+      },
+    ];
+    const inbox = jest.fn(async () => ({}));
+    const { service } = buildService({ logs, schedules: [schedule], inbox });
+
+    const outcome = await service.runUnmatchedAlertDigest(now);
+    expect(outcome).toEqual({ unmatchedCount: 4, notifiedUserId: 101 });
+    expect(inbox).toHaveBeenCalledTimes(1);
+    expect(inbox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 101,
+        kind: "oncall.alert.unmatched_digest",
+        severity: "warning",
+        payload: expect.objectContaining({
+          count: 4,
+          sampleTitles: ["未匹配告警 A", "未匹配告警 B", "未匹配告警 C"],
+        }),
+      }),
+    );
+  });
+
+  it("runUnmatchedAlertDigest：无启用值班表时回落活跃 ADMIN；无未匹配告警不发通知", async () => {
+    const now = new Date("2026-01-05T12:15:00.000Z");
+    const logRepo = memoryRepo([
+      {
+        id: "u1",
+        status: "unmatched",
+        title: "孤立告警",
+        severity: "warning",
+        createdAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      },
+    ]);
+    const inbox = jest.fn(async () => ({}));
+    const dataSource = {
+      ...makeDataSource(logRepo as any),
+      query: jest.fn(async () => [{ id: 1 }]),
+    };
+    const service = new OncallService(
+      memoryRepo([]) as any,
+      memoryRepo([]) as any,
+      memoryRepo([]) as any,
+      memoryRepo([]) as any,
+      logRepo as any,
+      dataSource as any,
+      { findByIdOrNull: jest.fn(async () => user) } as any,
+      null,
+      { create: inbox } as any,
+      { isLeader: false } as any,
+    );
+
+    // 非 leader 时定时入口直接跳过
+    await service.unmatchedAlertDigestTick();
+    expect(inbox).not.toHaveBeenCalled();
+
+    // 直接跑主流程：无值班表 → 回落 ADMIN id=1
+    const outcome = await service.runUnmatchedAlertDigest(now);
+    expect(outcome).toEqual({ unmatchedCount: 1, notifiedUserId: 1 });
+    expect(inbox).toHaveBeenCalledTimes(1);
+  });
 });

@@ -80,6 +80,14 @@ export class Employee {
   @Column({ name: "published_at", type: "timestamptz", nullable: true })
   publishedAt: Date | null;
 
+  /** 入职时刻（人事域；NULL = 尚未登记入职，与发布开关语义无关）。 */
+  @Column({ name: "hired_at", type: "timestamptz", nullable: true })
+  hiredAt: Date | null;
+
+  /** 转正时刻（人事域；NULL = 尚未转正，不与部署域 promoted 文案混用）。 */
+  @Column({ name: "regularized_at", type: "timestamptz", nullable: true })
+  regularizedAt: Date | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

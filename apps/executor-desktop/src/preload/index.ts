@@ -1619,6 +1619,49 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('clipboard:write-text', normalized);
   },
 
+  // W42 DESK-1：Spotlight 式快捷提问窗的窄桥（剪贴板读取 / Pin / 隐藏 / 展开回主窗）。
+  quickAsk: {
+    clipboardRead: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskClipboardRead'),
+        (data) => data,
+      ),
+    togglePin: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskTogglePin'),
+        (data) => data,
+      ),
+    hide: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskHide'),
+        () => null,
+      ),
+    expand: (input: { target?: unknown; sessionId?: unknown; employeeId?: unknown; prompt?: unknown }) => {
+      const raw = isLocalRecord(input) ? input : {};
+      const target = raw.target === 'employee' || raw.target === 'local' ? raw.target : null;
+      if (!target) return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
+      const payload: Record<string, unknown> = { target };
+      if (typeof raw.sessionId === 'string' && raw.sessionId.trim()) {
+        payload.sessionId = raw.sessionId.trim().slice(0, 128);
+      }
+      if (target === 'employee' && typeof raw.employeeId === 'string' && raw.employeeId.trim()) {
+        payload.employeeId = raw.employeeId.trim().slice(0, 128);
+      }
+      if (typeof raw.prompt === 'string' && raw.prompt.trim()) {
+        payload.prompt = raw.prompt.trim().slice(0, 2000);
+      }
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskExpand', payload),
+        (data) => data,
+      );
+    },
+    onExpand: (cb: (payload: unknown) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
+      ipcRenderer.on('quick-ask:expand', handler);
+      return () => ipcRenderer.removeListener('quick-ask:expand', handler);
+    },
+  },
+
   // 日志流（主进程 → 渲染进程，单向推送）
   onLogLine: (cb: (line: string) => void) => {
     const handler = (_: Electron.IpcRendererEvent, line: string) => cb(line);
@@ -1937,6 +1980,34 @@ contextBridge.exposeInMainWorld('electronAPI', {
           error: typeof data.error === 'string' ? data.error.slice(0, 64) : undefined,
         };
       },
+    );
+  },
+  // W42 DESK-2：影子 git 工作区检查点（隔离 GIT_DIR，不碰用户 .git/index）。
+  listGitCheckpoints: (input: { sessionId: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:listCheckpoints', { sessionId: asString(value.sessionId) }),
+      (data) => (Array.isArray(data) ? data.filter(isLocalRecord) : []),
+    );
+  },
+  diffGitCheckpoint: (input: { sessionId: string; ref: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:diffCheckpoint', {
+        sessionId: asString(value.sessionId), ref: asString(value.ref),
+      }),
+      (data) => (isLocalRecord(data) && Array.isArray(data.files)
+        ? { files: data.files.filter(isLocalRecord), ...(data.truncated === true ? { truncated: true } : {}) } // mutation-residue-ok: 派生字段按真实截断/错误分支取值，非钉死常量
+        : { files: [] }),
+    );
+  },
+  restoreGitCheckpoint: (input: { sessionId: string; ref: string; force?: boolean }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:restoreCheckpoint', {
+        sessionId: asString(value.sessionId), ref: asString(value.ref), force: value.force === true,
+      }),
+      (data) => (isLocalRecord(data) ? data : { ok: false, conflicts: [] }),
     );
   },
   getProviders: () => invokeLocalAgent(
@@ -2420,6 +2491,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const candidates = Array.isArray(data.candidates) ? data.candidates.slice(0, 32) : [];
       const failures = Array.isArray(data.failures) ? data.failures.slice(0, 32) : [];
       return { candidates, failures };
+    },
+  ),
+  // W42 DESK-4：混合模型快照（已配置本机 / 探测本机 / 企业中继只读模型表）。
+  listHybridModels: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:listHybridModels'),
+    (data) => {
+      if (!isLocalRecord(data)) {
+        return { localConfigured: [], localDiscovered: [], enterpriseRelayModels: [], probedAt: '' };
+      }
+      return {
+        localConfigured: Array.isArray(data.localConfigured)
+          ? data.localConfigured.filter(isLocalRecord)
+          : [],
+        localDiscovered: Array.isArray(data.localDiscovered)
+          ? data.localDiscovered.filter(isLocalRecord)
+          : [],
+        enterpriseRelayModels: Array.isArray(data.enterpriseRelayModels)
+          ? data.enterpriseRelayModels.filter(isLocalRecord)
+          : [],
+        probedAt: typeof data.probedAt === 'string' ? data.probedAt : '',
+      };
     },
   ),
 
@@ -3086,6 +3178,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
         return { ok: false, error: 'acf_console_failed' };
       }
     },
+    // W42 DESK-1：快捷提问窗的全局快捷键槽位（默认关闭，设置页 opt-in）。
+    quickAskShortcutStatus: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskShortcutStatus'),
+        (data) => data,
+      ),
+    quickAskShortcutSet: async (input: { enabled: boolean }) => {
+      try {
+        const res: unknown = await ipcRenderer.invoke('acfConsole:quickAskShortcutSet', {
+          enabled: (input as { enabled?: unknown })?.enabled === true,
+        });
+        if (isLocalRecord(res) && res.ok === true) return { ok: true, data: res.data };
+        const rec = isLocalRecord(res) ? res : {};
+        return {
+          ok: false,
+          error: safeLocalText(rec.error, 300) || 'acf_console_failed',
+          ...(rec.reason === 'unsupported' || rec.reason === 'conflict' || rec.reason === 'invalid'
+            ? { reason: rec.reason }
+            : {}),
+          ...(rec.data === undefined ? {} : { data: rec.data }),
+        };
+      } catch {
+        return { ok: false, error: 'acf_console_failed' };
+      }
+    },
     // Wave 25 C1：员工会话全文检索（跨会话命中 + seq 定位）。
     employeeSessionSearch: (input: {
       q: string;
@@ -3228,6 +3345,61 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('acfConsole:employeeNotificationSeenChanged', listener);
       return () => {
         ipcRenderer.removeListener('acfConsole:employeeNotificationSeenChanged', listener);
+      };
+    },
+    // W42 DESK-3：本机文件夹 → 知识库同步（列表/选目录添加/移除/暂停/立即同步/状态广播）。
+    kbSyncList: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:kbSyncList'), (data) => data),
+    kbSyncPickAndAdd: (input: { kbFolder?: string; visibility?: 'private' | 'team' | 'authenticated' }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:kbSyncPickAndAdd', {
+            ...(typeof value.kbFolder === 'string' && value.kbFolder.trim()
+              ? { kbFolder: asString(value.kbFolder, 500) }
+              : {}),
+            ...(typeof value.visibility === 'string'
+              ? { visibility: asString(value.visibility, 32) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    kbSyncRemove: (input: { id: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:kbSyncRemove', { id: asString(value.id, 80) }),
+        (data) => data,
+      );
+    },
+    kbSyncTogglePause: (input: { id: string; paused?: boolean }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:kbSyncTogglePause', {
+            id: asString(value.id, 80),
+            ...(typeof value.paused === 'boolean' ? { paused: value.paused } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    kbSyncNow: (input?: { id?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke(
+            'acfConsole:kbSyncNow',
+            typeof value.id === 'string' && value.id.trim() ? { id: asString(value.id, 80) } : {},
+          ),
+        (data) => data,
+      );
+    },
+    onKbSyncStatusChanged: (handler: (payload: unknown) => void) => {
+      if (typeof handler !== 'function') return () => {};
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on('acfConsole:kbSyncStatusChanged', listener);
+      return () => {
+        ipcRenderer.removeListener('acfConsole:kbSyncStatusChanged', listener);
       };
     },
     // W32（Wave 32）：会话三条只读事实（队列成因 / 折叠账本 / 交付物分组）。

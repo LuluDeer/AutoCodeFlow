@@ -159,6 +159,7 @@ export const queryKeys = {
   executors: {
     all: ['executors'] as const,
     list: ['executors', 'list'] as const,
+    mine: ['executors', 'mine'] as const,
     detail: (id: string) => ['executors', 'detail', id] as const,
     metrics: (id: string) => ['executors', 'metrics', id] as const,
     groups: ['executors', 'groups'] as const,
@@ -1082,6 +1083,26 @@ export function useExecutorsList(
     // R7：默认周期走 jittered（按 executors.list 散相）；调用方显式覆盖时尊重覆盖值。
     refetchInterval: options?.refetchInterval ?? jittered(30_000, queryKeys.executors.list),
     ...(polling ? pollingQueryOptions() : null), // R8
+  });
+}
+
+/**
+ * W43-F：GET /executors?mine=1 —— 当前用户绑定/关联的执行器（后端按
+ * lastHeartbeat DESC、id DESC 稳定排序）。独立 queryKey，不与全量列表缓存合并。
+ */
+export function useExecutorsMineList(
+  options?: { refetchInterval?: number | false; enabled?: boolean },
+): UseQueryResult<Executor[]> {
+  const polling = options?.refetchInterval !== false;
+  return useQuery({
+    queryKey: queryKeys.executors.mine,
+    queryFn: polling
+      ? pollingQueryFn((signal) => executorsApi.list(signal, { mine: true }))
+      : ({ signal }) => executorsApi.list(signal, { mine: true }),
+    // 默认全量视图下不发起 mine 请求；仅勾选「只看我的设备」时才拉取。
+    enabled: options?.enabled ?? true,
+    refetchInterval: options?.refetchInterval ?? jittered(30_000, queryKeys.executors.mine),
+    ...(polling ? pollingQueryOptions() : null),
   });
 }
 

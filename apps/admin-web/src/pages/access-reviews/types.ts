@@ -29,6 +29,7 @@ export interface AccessReviewCampaign {
   description: string | null;
   status: AccessReviewCampaignStatus;
   dueAt: string | null;
+  overdue?: boolean;
   createdByUserId: number;
   createdByUsername: string | null;
   startedAt: string | null;
@@ -91,6 +92,7 @@ export interface ListAccessReviewCampaignsQuery {
   page?: number;
   pageSize?: number;
   status?: AccessReviewCampaignStatus;
+  overdueOnly?: boolean;
 }
 
 /** 启动 / 完成 / 取消的返回：直接 campaign 或 `{campaign, counts|pendingCount}`（做容忍）。 */

@@ -8,15 +8,7 @@ import { DataSource, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
-import {
-  guardDistinctApprover,
-  resolveSodSelfApprovalPolicy,
-} from "../../common/authz/sod.util";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
-import {
-  clampPage,
-  clampPageSize,
-} from "../../common/utils/pagination-bounds.util";
 import { AuditService } from "../audit/audit.service";
 import { DOMAIN_EVENTS } from "../../common/events/domain-events";
 import type { ApprovalDecidedEventPayload } from "../../common/events/domain-events";
@@ -37,6 +29,22 @@ import { manualResumeJobOptions } from "../agent/runtime/agent-job-options";
 import type { AgentSession } from "../agent/entities/agent-session.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { EmployeeGrantRequestService } from "../employee/employee-grant-request.service";
+import type { EffectiveDelegationRecord } from "../approval-delegation/approval-delegation.service";
+import {
+  assertCanDecide,
+  type ApprovalDecisionBasis,
+} from "./approval-decide-authz.util";
+import { listApprovalItemsPage } from "./approval-center-list.util";
+import {
+  assertCosignReadableWithAuthz,
+  buildDecisionAuditDetail,
+  executeGrantRequestDecision,
+  resolveEffectiveDelegationsFor,
+  resolveSessionCreatedBy,
+  resolveSessionOwner,
+  runWithConcurrency,
+  writeApprovalAudit,
+} from "./approval-center-decision.util";
 import { cosignError } from "./approval-cosign.errors";
 import {
   insertCosignDecision,
@@ -47,10 +55,8 @@ import {
   type CosignDecisionRow,
 } from "./approval-cosign.collaborator";
 import {
-  APPROVAL_CENTER_SOURCES,
   APPROVAL_DECISIONS,
   BATCH_DECISION_MAX_ITEMS,
-  SOURCE_ORIGIN_PATH,
   type ApprovalCenterSource,
   type ApprovalDecision,
 } from "./approval-center.constants";
@@ -62,7 +68,6 @@ import {
 } from "./dto/approval-cosign.dto";
 import { ApprovalSlaRule } from "./entities/approval-sla-rule.entity";
 import {
-  ApprovalItemDto,
   ApprovalItemListDto,
   BatchDecisionDto,
   BatchDecisionItemResultDto,
@@ -130,28 +135,17 @@ export class ApprovalCenterService {
     );
   }
 
-  /**
-   * W17-1：读员工授权申请的申请人 userId（审批中心 SoD 前置校验用）。
-   * 查询失败返回 null，交给底层 EmployeeGrantRequestService 的权威校验兜底。
-   */
-  private async findGrantRequestRequesterUserId(
-    id: string,
-  ): Promise<string | number | null> {
-    try {
-      const rows = await this.dataSource.query(
-        `SELECT "user_id" AS "userId" FROM "employee_grant_request" WHERE "id" = $1 LIMIT 1`,
-        [id],
-      );
-      const row = Array.isArray(rows)
-        ? (rows[0] as { userId?: unknown } | undefined)
-        : undefined;
-      const value = row?.userId;
-      return typeof value === "number" || typeof value === "string"
-        ? value
-        : null;
-    } catch {
-      return null;
-    }
+  /** 惰性解析审批外出委托服务（W41 A-2；缺席按无委托 fail-closed）。 */
+  private resolveEffectiveDelegations(
+    userId: number | string,
+    at: Date = new Date(),
+  ): Promise<EffectiveDelegationRecord[]> {
+    return resolveEffectiveDelegationsFor({
+      moduleRef: this.moduleRef,
+      userId,
+      at,
+      logger: this.logger,
+    });
   }
 
   /** 惰性解析 agent-jobs 队列（W3-4：审批批量决策后显式恢复入队）。 */
@@ -258,118 +252,46 @@ export class ApprovalCenterService {
   // ── 统一待读列表 ──────────────────────────────────────────────────────────
 
   /**
-   * 跨源 pending 待办聚合：数据库层 UNION ALL + 排序 +  LIMIT/OFFSET 分页，
+   * 跨源 pending 待办聚合：数据库层 UNION ALL + 排序 + LIMIT/OFFSET 分页，
    * 不在内存里 slice 全表。
+   *
+   * W41 A-2：当传入非 ADMIN `user` 时，在 SQL 层按本人会话 + 生效委托范围收口，
+   * 并标注 `decisionBasis` / `onBehalfOfUserId` / `onBehalfOfUsername`。
    */
-  async listItems(query: {
-    source?: string;
-    keyword?: string;
-    minAgeMinutes?: number;
-    page?: number;
-    pageSize?: number;
-  }): Promise<ApprovalItemListDto> {
-    const page = clampPage(query.page);
-    const pageSize = clampPageSize(query.pageSize, 20);
-    const sourceFilter =
-      query.source &&
-      query.source !== "all" &&
-      APPROVAL_CENTER_SOURCES.includes(query.source as ApprovalCenterSource)
-        ? query.source
-        : null;
-    const cutoff =
-      typeof query.minAgeMinutes === "number" &&
-      Number.isFinite(query.minAgeMinutes)
-        ? new Date(Date.now() - query.minAgeMinutes * 60_000)
-        : null;
-
-    const like =
-      query.keyword && query.keyword.trim() !== ""
-        ? `%${escapeLike(query.keyword.trim())}%`
-        : null;
-
-    const union = `
-      SELECT 'agent_approval' AS source,
-             a."approvalKey" AS id,
-             a."id" AS "entityId",
-             a."toolName" AS title,
-             left(coalesce(a."reason", ''), 200) AS summary,
-             s."createdBy" AS "requesterId",
-             CAST(NULL AS varchar) AS "employeeId",
-             a."createdAt" AS "createdAt",
-             a."expiresAt" AS "expiresAt"
-      FROM agent_approvals a
-      LEFT JOIN agent_sessions s ON s.id = a."sessionId"
-      WHERE a.status = 'pending'
-      UNION ALL
-      SELECT 'employee_grant_request' AS source,
-             r.id::varchar,
-             r.id,
-             coalesce(e.name, r.employee_id::varchar),
-             left(coalesce(r.reason, ''), 200),
-             u.username,
-             r.employee_id::varchar,
-             r.requested_at,
-             CAST(NULL AS timestamptz)
-      FROM employee_grant_request r
-      LEFT JOIN employee e ON e.id = r.employee_id
-      LEFT JOIN users u ON u.id = r.user_id
-      WHERE r.status = 'pending'
-    `;
-
-    const where = `
-      ($1::varchar IS NULL OR x.source = $1)
-      AND ($2::timestamptz IS NULL OR x."createdAt" <= $2)
-      AND ($3::varchar IS NULL OR x.title ILIKE $4 ESCAPE '\\' OR x.summary ILIKE $4 ESCAPE '\\')
-    `;
-    const whereParams = [sourceFilter, cutoff, like, like];
-
-    const countRows = await this.dataSource.query(
-      `WITH "items" AS (${union}) SELECT COUNT(*) AS "total" FROM "items" x WHERE ${where}`,
-      whereParams,
-    );
-    const total = Number(countRows?.[0]?.total ?? 0);
-
-    const offset = (page - 1) * pageSize;
-    const rows = (await this.dataSource.query(
-      `WITH "items" AS (${union})
-       SELECT x.*,
-         (SELECT COUNT(*) FROM approval_escalation_events ev
-           WHERE ev.source = x.source AND ev."targetId" = x.id) AS "escalationCount",
-         COALESCE(EXTRACT(EPOCH FROM now() - x."createdAt"), 0)::bigint AS "ageSeconds"
-       FROM "items" x
-       WHERE ${where}
-       ORDER BY x."createdAt" DESC
-       LIMIT $5 OFFSET $6`,
-      [...whereParams, pageSize, offset],
-    )) as ApprovalItemRow[];
-
-    const items: ApprovalItemDto[] = rows.map((row) => ({
-      source: row.source as ApprovalCenterSource,
-      id: row.id,
-      entityId: row.entityId ?? null,
-      title: row.title,
-      summary: row.summary ?? null,
-      requesterId: row.requesterId ?? null,
-      employeeId: row.employeeId ?? null,
-      createdAt: row.createdAt,
-      expiresAt: row.expiresAt ?? null,
-      escalationCount: Number(row.escalationCount ?? 0),
-      ageSeconds: Number(row.ageSeconds ?? 0),
-      originPath: SOURCE_ORIGIN_PATH[row.source as ApprovalCenterSource],
-    }));
-
-    return { items, total, page, pageSize };
+  async listItems(
+    query: {
+      source?: string;
+      keyword?: string;
+      minAgeMinutes?: number;
+      page?: number;
+      pageSize?: number;
+    },
+    user?: AuthUser,
+  ): Promise<ApprovalItemListDto> {
+    const now = new Date();
+    const delegations =
+      user && user.role !== UserRole.ADMIN
+        ? await this.resolveEffectiveDelegations(user.id, now)
+        : [];
+    return listApprovalItemsPage({
+      dataSource: this.dataSource,
+      query,
+      user,
+      delegations,
+      now,
+    });
   }
 
   // ── 批量处置 ─────────────────────────────────────────────────────────────
 
   /**
-   * 批量批准 / 拒绝：逐条走底层审批 service，独立 try/catch，单条失败不阻断后续；
-   * 并发上限 5。返回逐条结果 + 成功 / 失败计数，整体 best-effort 写一条汇总审计。
+   * 批量批准 / 拒绝：逐条服务层鉴权 + 底层审批 service，独立 try/catch，单条失败
+   * 不阻断后续；并发上限 5。每条成功均落逐条授权依据审计（E-2），整体写汇总审计。
    */
   async batchDecide(
     user: AuthUser,
     dto: BatchDecisionDto,
+    options?: { channel?: string },
   ): Promise<BatchDecisionResultDto> {
     const decision: ApprovalDecision = dto.decision;
     if (![...APPROVAL_DECISIONS].includes(decision)) {
@@ -397,19 +319,31 @@ export class ApprovalCenterService {
       });
     }
 
-    const results = await this.runPool(items, 5, (item) =>
-      this.decideOne(user, item.source, item.id, decision, dto.reason),
+    const now = new Date();
+    const channel = options?.channel ?? "web";
+    const delegations =
+      user.role === UserRole.ADMIN
+        ? []
+        : await this.resolveEffectiveDelegations(user.id, now);
+
+    const results = await runWithConcurrency(items, 5, (item) =>
+      this.decideOne(user, item.source, item.id, decision, dto.reason, {
+        delegations,
+        channel,
+        now,
+      }),
     );
 
     const succeeded = results.filter((r) => r.ok).length;
     const failed = results.length - succeeded;
 
-    await this.writeAudit({
+    await writeApprovalAudit(this.audit, this.logger, {
       user,
       action: "approval_center.batch_decision",
       resourceId: null,
       detail: {
         decision,
+        channel,
         total: items.length,
         succeeded,
         failed,
@@ -417,6 +351,8 @@ export class ApprovalCenterService {
           source: r.source,
           id: r.id,
           ok: r.ok,
+          basis: r.basis ?? null,
+          onBehalfOf: r.onBehalfOf ?? null,
           errorCode: r.errorCode ?? null,
         })),
       },
@@ -425,43 +361,26 @@ export class ApprovalCenterService {
     return { total: items.length, succeeded, failed, results };
   }
 
-  /** 并发池：固定并发上限，结果保持输入顺序；worker 内部必须自吞异常。 */
-  private async runPool<T, R>(
-    inputs: T[],
-    concurrency: number,
-    worker: (item: T) => Promise<R>,
-  ): Promise<R[]> {
-    const results: R[] = new Array(inputs.length);
-    let cursor = 0;
-    const workers = Array.from(
-      { length: Math.min(concurrency, inputs.length) },
-      async () => {
-        while (true) {
-          const i = cursor++;
-          if (i >= inputs.length) break;
-          results[i] = await worker(inputs[i]);
-        }
-      },
-    );
-    await Promise.all(workers);
-    return results;
-  }
-
   /** 单条处置：底层 service 缺席 → 如实降级为 UNSUPPORTED_SOURCE；其余错误逐条捕获。 */
-  /** 回查会话创建者（纯数字 id 才作为个人自动化归属；失败不抛）。 */
-  private async resolveSessionOwner(sessionId: string): Promise<string | null> {
-    try {
-      const rows = await this.dataSource.query(
-        `SELECT "createdBy" FROM "agent_sessions" WHERE "id" = $1 LIMIT 1`,
-        [sessionId],
-      );
-      const createdBy = rows?.[0]?.createdBy;
-      return typeof createdBy === "string" && /^\d+$/.test(createdBy)
-        ? createdBy
-        : null;
-    } catch {
-      return null;
-    }
+  /** E-2：单条审批决策成功后的逐条授权依据审计（复用已登记的 approval_center.batch_decision）。 */
+  private async recordDecisionAudit(
+    user: AuthUser,
+    input: {
+      source: ApprovalCenterSource;
+      id: string;
+      decision: ApprovalDecision;
+      basis: ApprovalDecisionBasis;
+      onBehalfOf?: number | string | null;
+      channel: string;
+      pendingSecond?: boolean;
+    },
+  ): Promise<void> {
+    await writeApprovalAudit(this.audit, this.logger, {
+      user,
+      action: "approval_center.batch_decision",
+      resourceId: input.id,
+      detail: buildDecisionAuditDetail(input),
+    });
   }
 
   private async decideOne(
@@ -469,7 +388,12 @@ export class ApprovalCenterService {
     source: ApprovalCenterSource,
     id: string,
     decision: ApprovalDecision,
-    reason?: string,
+    reason: string | undefined,
+    ctx: {
+      delegations: EffectiveDelegationRecord[];
+      channel: string;
+      now: Date;
+    },
   ): Promise<
     BatchDecisionItemResultDto & {
       resumeWarning?: string;
@@ -482,33 +406,57 @@ export class ApprovalCenterService {
       if (source === "agent_approval") {
         const approvals = this.resolveAgentApprovals();
         if (!approvals) {
+          assertCanDecide({
+            actor: user,
+            source,
+            delegations: ctx.delegations,
+            now: ctx.now,
+          });
           return this.unsupported(source, id);
         }
         const approval = await approvals.findByKey(id);
         if (!approval) {
+          assertCanDecide({
+            actor: user,
+            source,
+            delegations: ctx.delegations,
+            now: ctx.now,
+          });
           throw new AppError(ErrorCode.AGENT_APPROVAL_NOT_FOUND, {
             approvalKey: id,
           });
         }
+        const sessions = this.resolveAgentSessions();
+        const session = sessions
+          ? await sessions.findById(approval.sessionId)
+          : null;
+        const sessionCreatedBy =
+          session?.createdBy ??
+          (await resolveSessionCreatedBy(this.dataSource, approval.sessionId));
+        // W41 A-1：服务层强制鉴权（覆盖 HTTP 与 IM 回调等全部入口）。
+        const authz = assertCanDecide({
+          actor: user,
+          source,
+          sessionCreatedBy,
+          delegations: ctx.delegations,
+          now: ctx.now,
+        });
+        const onBehalfOf =
+          authz.onBehalfOf !== undefined ? String(authz.onBehalfOf) : null;
         // 四眼原则：批准前复刻 controller 口径（deny 不涉及自批放行）。
-        if (decision === "approve") {
-          const sessions = this.resolveAgentSessions();
-          const session = sessions
-            ? await sessions.findById(approval.sessionId)
-            : null;
-          if (
-            isApprovalSelfDecision({
-              createdBy: session?.createdBy,
-              username: user.username,
-              userId: user.id,
-              toolName: approval.toolName,
-              config: this.config,
-            })
-          ) {
-            throw new AppError(ErrorCode.AGENT_APPROVAL_SELF_DENIED, {
-              approvalKey: id,
-            });
-          }
+        if (
+          decision === "approve" &&
+          isApprovalSelfDecision({
+            createdBy: sessionCreatedBy,
+            username: user.username,
+            userId: user.id,
+            toolName: approval.toolName,
+            config: this.config,
+          })
+        ) {
+          throw new AppError(ErrorCode.AGENT_APPROVAL_SELF_DENIED, {
+            approvalKey: id,
+          });
         }
         // W16-4 会签分支：requiredApprovers >= 2 且尚未 complete 时改走逐人轨迹；
         // 默认 requiredApprovers = 1 的存量单不进入本分支，行为逐字节不变。
@@ -526,9 +474,20 @@ export class ApprovalCenterService {
             reason,
           );
           if (!cosign.reached) {
+            await this.recordDecisionAudit(user, {
+              source,
+              id,
+              decision,
+              basis: authz.basis,
+              onBehalfOf,
+              channel: ctx.channel,
+              pendingSecond: true,
+            });
             return {
               ...base,
               ok: true,
+              basis: authz.basis,
+              ...(onBehalfOf ? { onBehalfOf } : {}),
               pendingSecond: true,
               approvalProgress: {
                 approved: cosign.approvedCount,
@@ -538,7 +497,7 @@ export class ApprovalCenterService {
           }
         } else if (inCosign && decision === "deny") {
           await this.applyCosignDecision(user, approval, "reject", reason);
-          await this.writeAudit({
+          await writeApprovalAudit(this.audit, this.logger, {
             user,
             action: "approval_center.cosign_rejected",
             resourceId: id,
@@ -547,6 +506,9 @@ export class ApprovalCenterService {
               rejectedBy: user.username,
               requiredApprovers,
               cosignStatus,
+              basis: authz.basis,
+              onBehalfOf,
+              channel: ctx.channel,
             },
           });
         }
@@ -563,6 +525,14 @@ export class ApprovalCenterService {
             approvalKey: id,
           });
         }
+        await this.recordDecisionAudit(user, {
+          source,
+          id,
+          decision,
+          basis: authz.basis,
+          onBehalfOf,
+          channel: ctx.channel,
+        });
         // R44-W8：审批裁决既成事实 → 领域事件（个人自动化 approval_pending 等订阅方消费）。
         // 只带标识与状态，不带审批理由与参数预览；fail-open。
         try {
@@ -574,7 +544,12 @@ export class ApprovalCenterService {
               decidedBy: user.username,
               occurredAt: new Date().toISOString(),
               ...(approval.sessionId
-                ? { owner: await this.resolveSessionOwner(approval.sessionId) }
+                ? {
+                    owner: await resolveSessionOwner(
+                      this.dataSource,
+                      approval.sessionId,
+                    ),
+                  }
                 : {}),
             },
           );
@@ -633,41 +608,54 @@ export class ApprovalCenterService {
         return {
           ...base,
           ok: true,
+          basis: authz.basis,
+          ...(onBehalfOf ? { onBehalfOf } : {}),
           ...(resumeWarning ? { resumeWarning } : {}),
         };
       }
 
       if (source === "employee_grant_request") {
-        const grantSvc = this.resolveGrantRequest();
-        if (!grantSvc) {
+        const outcome = await executeGrantRequestDecision({
+          user,
+          source,
+          id,
+          decision,
+          reason,
+          delegations: ctx.delegations,
+          now: ctx.now,
+          config: this.config,
+          dataSource: this.dataSource,
+          grantSvc: this.resolveGrantRequest(),
+          writeAudit: (payload) =>
+            writeApprovalAudit(this.audit, this.logger, payload),
+        });
+        if (outcome.kind === "unsupported") {
           return this.unsupported(source, id);
         }
-        const dto = { note: reason };
-        if (decision === "approve") {
-          // W17-1：审批中心入口先过统一 SoD 自批拦截；底层 approve 已有同一
-          // 校验，用 sodChecked 告知以免重复审计。
-          const requesterUserId =
-            await this.findGrantRequestRequesterUserId(id);
-          const sodChecked = requesterUserId !== null;
-          if (sodChecked) {
-            await guardDistinctApprover({
-              actorUserId: user.id,
-              requesterUserId,
-              actorRole: user.role,
-              policy: resolveSodSelfApprovalPolicy(
-                this.config,
-                "employee_grant_request",
-              ),
-              resourceId: id,
-              writeAudit: (action, detail) =>
-                this.writeAudit({ user, action, resourceId: id, detail }),
-            });
-          }
-          await grantSvc.approve(id, dto, user, { sodChecked });
-        } else {
-          await grantSvc.reject(id, dto, user);
-        }
-        return { ...base, ok: true };
+        await this.recordDecisionAudit(user, {
+          source,
+          id,
+          decision,
+          basis: outcome.basis,
+          onBehalfOf: outcome.onBehalfOf,
+          channel: ctx.channel,
+        });
+        return {
+          ...base,
+          ok: true,
+          basis: outcome.basis,
+          ...(outcome.onBehalfOf ? { onBehalfOf: outcome.onBehalfOf } : {}),
+        };
+      }
+
+      if (source === "employee_decision") {
+        assertCanDecide({
+          actor: user,
+          source,
+          delegations: ctx.delegations,
+          now: ctx.now,
+        });
+        return this.unsupported(source, id);
       }
 
       throw new AppError(ErrorCode.APPROVAL_CENTER_INVALID_SOURCE, { source });
@@ -718,7 +706,7 @@ export class ApprovalCenterService {
     };
   }
 
-  /** 读面可见性：ADMIN / 会话创建人 / 已投票审批人，其余 403。 */
+  /** 读面可见性：ADMIN / 会话创建人 / 已投票审批人 / 生效受托人，其余 403。 */
   private async assertCosignReadable(
     user: AuthUser,
     approval: { sessionId: string },
@@ -730,15 +718,15 @@ export class ApprovalCenterService {
     const session = sessions
       ? await sessions.findById(approval.sessionId)
       : null;
-    const createdBy = session?.createdBy;
-    const candidates = [
-      `user:${user.username}`,
-      `user:${String(user.id)}`,
-      user.username,
-      String(user.id),
-    ];
-    if (createdBy && candidates.includes(createdBy)) return;
-    throw cosignError("APPROVAL_COSIGN_FORBIDDEN");
+    const createdBy =
+      session?.createdBy ??
+      (await resolveSessionCreatedBy(this.dataSource, approval.sessionId));
+    const delegations = await this.resolveEffectiveDelegations(user.id);
+    assertCosignReadableWithAuthz({
+      user,
+      sessionCreatedBy: createdBy,
+      delegations,
+    });
   }
 
   /** GET /approval-center/cosign/:approvalKey —— 决策轨迹与进度。 */
@@ -818,7 +806,7 @@ export class ApprovalCenterService {
         status: currentStatus,
       });
     }
-    await this.writeAudit({
+    await writeApprovalAudit(this.audit, this.logger, {
       user,
       action: "approval_center.cosign_required",
       resourceId: approvalKey,
@@ -946,7 +934,7 @@ export class ApprovalCenterService {
         status: cosignStatus,
       });
     }
-    await this.writeAudit({
+    await writeApprovalAudit(this.audit, this.logger, {
       user,
       action: reached
         ? "approval_center.cosign_complete"
@@ -1021,50 +1009,6 @@ export class ApprovalCenterService {
   }
 
   // ── 审计（best-effort）────────────────────────────────────────────────────
-
-  private async writeAudit(payload: {
-    user: AuthUser;
-    action: string;
-    resourceId: string | null;
-    detail: Record<string, unknown>;
-  }): Promise<void> {
-    if (!this.audit) return;
-    try {
-      await this.audit.log({
-        userId: payload.user.id,
-        username: payload.user.username,
-        action: payload.action,
-        resource: "approval_center",
-        resourceId: payload.resourceId ?? undefined,
-        detail: payload.detail,
-      });
-    } catch (err: unknown) {
-      this.logger.warn(
-        `Audit write failed for ${payload.action}: ` +
-          (err instanceof Error ? err.message : String(err)),
-      );
-    }
-  }
-}
-
-/** LIKE 关键词转义：反斜杠 / % / _ 必须转义，避免用户输入被当通配符。 */
-function escapeLike(keyword: string): string {
-  return keyword.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-}
-
-/** dataSource.query 回读行（与 SELECT 列一一对应）。 */
-interface ApprovalItemRow {
-  source: string;
-  id: string;
-  entityId: string | null;
-  title: string;
-  summary: string | null;
-  requesterId: string | null;
-  employeeId: string | null;
-  createdAt: Date;
-  expiresAt: Date | null;
-  escalationCount: number | string;
-  ageSeconds: number | string;
 }
 
 /** 实体 → 视图 DTO。 */

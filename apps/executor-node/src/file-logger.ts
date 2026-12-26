@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { config } from './config';
 import { logger } from './logger';
+import { invalidateOldestLogAtCache } from './oplog';
 // A6: 死信侧车后缀（死信计数与保留扫描都要排除它，见 getDeadLetterCount）
 import {
   deadLetterPayloadName,
@@ -476,6 +477,9 @@ export async function deleteOldLogs(retentionDays: number): Promise<number> {
     logger.error(`Error deleting old logs: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  if (deletedCount > 0) {
+    invalidateOldestLogAtCache();
+  }
   return deletedCount;
 }
 

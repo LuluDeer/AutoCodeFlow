@@ -113,4 +113,14 @@ describe("LANG-ERR-01 · ErrorCode 值形态契约", () => {
     expect(err.errorCode).toBe("EXECUTOR_NOT_FOUND");
     expect(err.getStatus()).toBe(404);
   });
+
+  it("DELEGATION_BACKLOG_FULL 映射 429（在办委派背压闸，X-7）", () => {
+    const err = new AppError(ErrorCode.DELEGATION_BACKLOG_FULL, {
+      limit: 20,
+      count: 20,
+    });
+    expect(err.errorCode).toBe("DELEGATION_BACKLOG_FULL");
+    expect(err.getStatus()).toBe(429);
+    expect(err.params).toEqual({ limit: 20, count: 20 });
+  });
 });

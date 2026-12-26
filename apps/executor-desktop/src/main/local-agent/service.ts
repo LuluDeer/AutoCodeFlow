@@ -1,3 +1,4 @@
+/* ALLOW: Wave 42 DESK-2/3/4 IPC 门面：git-checkpoint/hybrid-models/quick-ask/KB 同步方法集中在本门面，非注释行 928；拆分属独立重构任务。 */
 /**
  * 离线本地 Agent 工作台门面。IPC 桥只调用这里的方法，拿到的是 data 本体；
  * {ok,error} 包络由桥统一包裹。每次状态变更向 localAgent:event 订阅者广播。
@@ -28,9 +29,9 @@ import {
 } from './provider';
 import {
   createRelayLlmFactory,
-  RELAY_MODEL_LITERAL,
   type RelayLlmDeps,
 } from './relay-llm';
+import { relayNotConnectedMessage, relaySelectionModel } from './model-routing';
 import {
   applyRewind,
   compensateRewind,
@@ -40,6 +41,7 @@ import {
 } from './revert';
 import { buildGitWriteAuditStep, type GitWriteAudit } from './git-write';
 import { buildGitWorktreeAuditStep, type GitWorktreeAudit } from './git-worktree';
+import { createTurnCheckpoint } from './git-checkpoint';
 import type { LlmClient } from '../agent/runtime';
 import {
   buildSessionExport,
@@ -467,21 +469,33 @@ export class LocalWorkbenchService {
   /** 每次建会话/续跑都现读配置：向导写盘后的下一次调用立即生效。 */
   private llmFor(model: string, thoughtLevel?: string): LlmClient {
     const state = this.currentRelayState();
-    if (state.deps) {
-      const key = relayConfigFingerprint(state.deps);
-      if (!this.relayFactory || this.relayFactoryKey !== key) {
-        this.relayFactory = createRelayLlmFactory(state.deps);
-        this.relayFactoryKey = key;
-      }
-      return this.relayFactory(model);
-    }
-    if (model === RELAY_MODEL_LITERAL) {
-      throw new Error(`中台 relay 未连接：缺少 ${state.missing.join('/')}`);
+    // W42 DESK-4（混合模型）：明确的中继选择（__relay__ / __relay_model__|…）直接走中继；
+    // 其余先按本机 provider 解析（即使中台已连接也优先本机直连），解析不到再回落中继透传。
+    const relayModel = relaySelectionModel(model);
+    if (relayModel !== null) {
+      if (!state.deps) throw new Error(relayNotConnectedMessage(state.missing));
+      return this.relayLlmFor(relayModel, state.deps);
     }
     // R27：relay 路径不猜测思考档位；只有本地 provider 请求体支持 override。
     const opts = thoughtLevel ? { reasoningEffortOverride: thoughtLevel } : undefined;
-    if (this.llmFactory) return opts ? this.llmFactory(model, opts) : this.llmFactory(model);
-    return opts ? resolveProviderLlm(model, this.configStore, opts) : resolveProviderLlm(model, this.configStore);
+    try {
+      if (this.llmFactory) return opts ? this.llmFactory(model, opts) : this.llmFactory(model);
+      return opts ? resolveProviderLlm(model, this.configStore, opts) : resolveProviderLlm(model, this.configStore);
+    } catch (localErr) {
+      const raw = typeof model === 'string' ? model.trim() : '';
+      if (state.deps && raw) return this.relayLlmFor(raw, state.deps);
+      throw localErr;
+    }
+  }
+
+  /** 按当前 relay 配置指纹惰性重建 factory（显式中继与回落中继共用）。 */
+  private relayLlmFor(model: string, deps: RelayLlmDeps): LlmClient {
+    const key = relayConfigFingerprint(deps);
+    if (!this.relayFactory || this.relayFactoryKey !== key) {
+      this.relayFactory = createRelayLlmFactory(deps);
+      this.relayFactoryKey = key;
+    }
+    return this.relayFactory(model);
   }
 
   /** ConfigStore 实况优先；构造期注入只在配置尚未齐全时兜底旧 selftest。 */
@@ -560,12 +574,15 @@ export class LocalWorkbenchService {
         });
         if ('early' in started) return started.early;
         // 锁已释放：运行中的 sendMessage 可经 handle.injectMessage 进入下一轮 prompt。
-        return await started.handle.done
+        const finalSession = await started.handle.done
           .catch((err: unknown) => this.persist(id, (s) => {
             s.status = 'failed';
             s.error = errText(err).slice(0, 4_000);
             s.lastFailure = classifyLocalFailure(err, { signal: controller.signal, steps: s.steps });
           }, 'error', started.runEpoch));
+        // W42 DESK-2：回合收尾的影子 git 快照（best-effort；shell/生成文件也入快照，失败不影响本轮结果）。
+        await this.createTurnCheckpointBestEffort(id, finalSession?.workspaceRoot ?? _session.workspaceRoot);
+        return finalSession;
       } finally {
         this.controllers.delete(id);
         this.handles.delete(id);
@@ -579,6 +596,32 @@ export class LocalWorkbenchService {
     })();
     this.runs.set(id, task);
     return task;
+  }
+
+  /**
+   * W42 DESK-2：回合结束后的 best-effort 影子 git 检查点。
+   * 锚定本轮最近一个 user step（缺 stepId 的旧会话用 runEpoch+seq 合成稳定 id），
+   * 任何失败都被吞掉——绝不影响本地运行结果或队列槽位释放。
+   */
+  private async createTurnCheckpointBestEffort(id: string, workspaceRoot: string): Promise<void> {
+    try {
+      const root = typeof workspaceRoot === 'string' ? workspaceRoot.trim() : '';
+      if (!root) return;
+      const snapshot = (await this.store.get(id)) ?? null;
+      const steps = Array.isArray(snapshot?.steps) ? snapshot.steps : [];
+      const userSteps = steps.filter((step) => step.kind === 'user');
+      const anchor = userSteps[userSteps.length - 1] ?? steps[steps.length - 1];
+      const explicitStepId = typeof anchor?.stepId === 'string' && anchor.stepId.trim() ? anchor.stepId.trim() : '';
+      const stepId = explicitStepId
+        || `turn-${snapshot?.runEpoch ?? 0}-${typeof anchor?.seq === 'number' ? anchor.seq : steps.length}`;
+      const label = String(anchor?.summary || snapshot?.goal || 'Turn checkpoint')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120) || 'Turn checkpoint';
+      await createTurnCheckpoint(root, id, stepId, label);
+    } catch {
+      /* best-effort：影子快照失败不影响本地运行结果 */
+    }
   }
 
   /**

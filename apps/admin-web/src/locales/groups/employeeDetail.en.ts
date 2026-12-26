@@ -464,4 +464,27 @@ export default {
   'empDetail.org.emptyReports': 'No direct reports',
   'empDetail.org.loadFail': 'Failed to load organization data',
   'empDetail.org.nodeDirectReports': 'Reports: {{count}}',
+
+  'empDetail.lifecycle.title': 'Lifecycle',
+  'empDetail.lifecycle.hiredAt': 'Hired at',
+  'empDetail.lifecycle.regularizedAt': 'Regularized at',
+  'empDetail.lifecycle.appointments': 'Appointment timeline',
+  'empDetail.lifecycle.empty': 'No appointment records yet',
+  'empDetail.lifecycle.kind.hire': 'Hire',
+  'empDetail.lifecycle.kind.regularize': 'Regularized (HR)',
+  'empDetail.lifecycle.kind.transfer': 'Transfer',
+  'empDetail.lifecycle.kind.offboard': 'Offboard',
+
+  'empDetail.reactivate.button': 'Reactivate',
+  'empDetail.reactivate.confirmTitle': 'Reactivate employee?',
+  'empDetail.reactivate.confirmDesc':
+    'Reactivation only restores the employee to draft; the following are NOT restored automatically and must be re-enabled or handled manually after reactivation:',
+  'empDetail.reactivate.ok': 'Reactivate',
+  'empDetail.reactivate.cancel': 'Cancel',
+  'empDetail.reactivate.success': 'Reactivated; not restored: {{items}}',
+  'empDetail.reactivate.fail': 'Reactivation failed',
+  'empDetail.reactivate.item.trigger': 'Scheduled triggers',
+  'empDetail.reactivate.item.charter': 'Duty charters',
+  'empDetail.reactivate.item.grant': 'Employee grants',
+  'empDetail.reactivate.item.delegation': 'Existing delegations',
 };

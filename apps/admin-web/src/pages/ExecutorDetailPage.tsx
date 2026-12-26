@@ -9,7 +9,7 @@ import { Modal as confirmModal } from '../utils/modal';
 import RunningMetricsCard from '../components/executor/RunningMetricsCard';
 // 摘要头与 RunningMetricsCard/列表页同一换算（R62：三处一个口径）
 import { resolveRunningCount } from '../utils/executor-metrics';
-import { KeyOutlined, ReloadOutlined, DeleteOutlined, ArrowLeftOutlined, MoreOutlined } from '@ant-design/icons';
+import { KeyOutlined, ReloadOutlined, DeleteOutlined, ArrowLeftOutlined, MoreOutlined, FileTextOutlined } from '@ant-design/icons';
 // FEAT-04: 24h 资源趋势折线图（Tooltip 别名避开 antd Tooltip，DashboardPage 同法）
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartTooltip, Legend, ResponsiveContainer } from 'recharts';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
@@ -43,6 +43,8 @@ import { CHART_COLORS, SEMANTIC_TEXT } from '../theme/tokens';
 import ExecutorBaseInfoCard from './executors/ExecutorBaseInfoCard';
 // 执行历史 ≤768px 结构级降级：Table → 卡片列表（桌面表格列定义原样复用）
 import ExecutorExecutionsMobileList from './executor-detail/ExecutorExecutionsMobileList';
+import ExecutorOpsLogsDrawer from './executor-detail/ExecutorOpsLogsDrawer';
+import ExecutorRetentionBadge from './executor-detail/ExecutorRetentionBadge';
 import { useIsMobile } from '../hooks/useIsMobile';
 // R30：<1440 收掉耗时/退出码两个次要列（1024 首屏保住任务/状态/开始时间/错误）。
 import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
@@ -183,6 +185,7 @@ export default function ExecutorDetailPage() {
   const isDark = useThemeStore(selectResolvedTheme) === 'dark';
   const [editOpen, setEditOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const [oplogOpen, setOplogOpen] = useState(false);
   const [execPage, setExecPage] = useState(1);
   // AUTH-05 交接：单台高危操作二次确认（受控 Modal，含可选 reason ≤200）
   const [rotateOpen, setRotateOpen] = useState(false);
@@ -206,6 +209,7 @@ export default function ExecutorDetailPage() {
     setExecPage(1);
     setEditOpen(false);
     setConfigOpen(false);
+    setOplogOpen(false);
     setRotateOpen(false);
     setRemoveOpen(false);
     setRemoveImpact(null);
@@ -383,6 +387,7 @@ export default function ExecutorDetailPage() {
   if (!executor) return <div style={{ padding: 80 }}><Empty description={t('executorDetail.notFound')} /></div>;
 
   const isOnline = executor.status === 'online';
+  const retentionMeta = executor as { logRetentionDays?: number | null; oldestLogAt?: string | null };
   const maxConcurrent = executor.maxConcurrentTasks ?? 0;
   // FEAT-04: 24h 资源趋势采样点（后端 15 分钟 AVG 桶，≤96 点，升序；
   // history 缺失（旧响应）与空数组同视——走空态兜底）。
@@ -537,7 +542,7 @@ export default function ExecutorDetailPage() {
           描述行承载实体名、返回与管理操作进 extra。按钮组自 Card extra 原样迁移，
           可见性判定（N-02③/AUTH-05）与各提示语义不变。） */}
       <PageHeader
-        title={<Space size={8} align="center"><span className="ui09-pageheader-description" title={executor.appName}>{executor.appName}</span><Badge status={isOnline ? 'success' : 'default'} text={`${isOnline ? t('execList.status.online') : t('execList.status.offline')}\u200B`} /></Space>}
+        title={<Space size={8} align="center"><span className="ui09-pageheader-description" title={executor.appName}>{executor.appName}</span><Badge status={isOnline ? 'success' : 'default'} text={`${isOnline ? t('execList.status.online') : t('execList.status.offline')}\u200B`} /><ExecutorRetentionBadge logRetentionDays={retentionMeta.logRetentionDays} oldestLogAt={retentionMeta.oldestLogAt} /></Space>}
         breadcrumb={[
           { title: t('executorDetail.breadcrumb.list'), to: '/executors' },
           // UI-09 第二轮同款：超长不可断执行器名会撑破面包屑（li min-width:auto
@@ -548,6 +553,9 @@ export default function ExecutorDetailPage() {
         extra={
           <Space wrap size={4}>
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/executors')}>{t('executorDetail.backToList')}</Button>
+            {isAdmin && (
+              <Button icon={<FileTextOutlined />} onClick={() => setOplogOpen(true)}>{t('executorDetail.oplog.title')}</Button>
+            )}
             {canManageMetadata && (
               <>
                 <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreMenuItems, onClick: onMoreMenuClick }}>
@@ -871,6 +879,7 @@ export default function ExecutorDetailPage() {
           <Form.Item name="groupName" label={t('executorDetail.editModal.groupName')}><Input maxLength={300} /></Form.Item>
           <Form.Item name="tags" label={t('executorDetail.editModal.tags')} tooltip={t('executorDetail.editModal.tagsTip')}><Select mode="tags" tokenSeparators={[',', ' ']} placeholder={t('executorDetail.editModal.tagsPlaceholder')} /></Form.Item>
           <Form.Item name="description" label={t('executorDetail.editModal.description')}><Input.TextArea rows={3} maxLength={1000} /></Form.Item>
+          <Form.Item name="ownerNote" label={t('executorDetail.editModal.ownerNote')}><Input.TextArea rows={2} maxLength={1000} /></Form.Item>
           {/* P1-2（UI 审计）：在线执行器的心跳白名单含 maxConcurrentTasks（设备侧
               last-writer-wins，≤30s 回写一次）——编辑弹窗改这个值会被下一次心跳
               静默覆盖。放在字段上方而不是 Form.Item extra：extra 已承载「清空=保留
@@ -1029,6 +1038,15 @@ export default function ExecutorDetailPage() {
           </Form.Item>
         </Form>
       </Modal>
+
+      <ExecutorOpsLogsDrawer
+        open={oplogOpen}
+        onClose={() => setOplogOpen(false)}
+        executorId={executor.id}
+        executorName={executor.appName}
+        isOnline={isOnline}
+        dispatchMode={executor.dispatchMode}
+      />
     </div>
   );
 }

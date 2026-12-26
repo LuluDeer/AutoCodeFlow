@@ -61,6 +61,8 @@ function seedAutomation(
     triggerConfig: { cron: "*/5 * * * *" } as PersonalAutomationTriggerConfig,
     actionType: "record",
     actionConfig: {},
+    webhookTokenHash: null,
+    webhookTokenPrefix: null,
     enabled: true,
     lastRunAt: null,
     runCount: 0,

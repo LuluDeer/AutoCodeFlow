@@ -14,6 +14,7 @@ import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { ExecutorTokenCacheSyncService } from "./token-cache-sync.service";
 // ARCH-32: pull 模式派发队列（Redis per-executor List，ADR-015）
 import { ExecutorPullService } from "./executor-pull.service";
+import { ExecutorOplogCollaborator } from "./executor-oplog.collaborator";
 // correctness #3 收口（2026-12-02）：广播释放闸的 SETNX 依赖；本仓惯例是
 // 「每个模块各提供一份 RedisLockService」（无共享状态，见 task.module.ts:32 注释）。
 import { RedisLockService } from "../../common/services/redis-lock.service";
@@ -97,6 +98,7 @@ import { ProjectsModule } from "../project/projects.module";
   providers: [
     ExecutorService,
     ExecutorPullService,
+    ExecutorOplogCollaborator,
     ExecutorTokenCacheSyncService,
     ExecutorBindingService,
     AgentApprovalsService,

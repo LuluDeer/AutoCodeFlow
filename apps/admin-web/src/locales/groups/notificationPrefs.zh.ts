@@ -21,4 +21,11 @@ export default {
   'notificationPrefs.saved': '偏好已保存',
   'notificationPrefs.manualCleared': '手动免打扰已关闭',
   'notificationPrefs.lastDigestAt': '上一次摘要：{{time}}',
+  'notificationPrefs.mutedKinds.label': '静默通知类别 / 前缀',
+  'notificationPrefs.mutedKinds.invalid': '请输入精确通知类别或以 * 结尾的前缀（如 employee.duty.*），单条最长 64 字符',
+  'notificationPrefs.mutedKinds.max': '最多可配置 {{max}} 条静默模式',
+  'notificationPrefs.mutedKinds.presetsLabel': '常用预设：',
+  'notificationPrefs.mutedKinds.placeholder': '自定义通知类别或前缀（如 employee.duty.*）',
+  'notificationPrefs.mutedKinds.add': '添加',
+  'notificationPrefs.mutedKinds.empty': '暂未配置静默类别（所有通知类别正常接收）。',
 };

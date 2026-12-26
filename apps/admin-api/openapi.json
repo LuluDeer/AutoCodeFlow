@@ -533,6 +533,11 @@
           "name": {
             "type": "string"
           },
+          "overdue": {
+            "description": "活动是否已逾期（仅 active 且 dueAt < now 时为 true）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the campaign is overdue (true only when active and dueAt < now)"
+          },
           "startedAt": {
             "format": "date-time",
             "nullable": true,
@@ -556,6 +561,7 @@
           "id",
           "name",
           "status",
+          "overdue",
           "createdByUserId",
           "itemCounts",
           "createdAt",
@@ -3011,6 +3017,12 @@
       },
       "AgentSessionDto": {
         "properties": {
+          "assignedToUserId": {
+            "description": "会话交接接收人用户编号（只读可见，写与 steer 仍限原发起人与管理员）；null = 未交接",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Session handoff recipient user ID (visible read-only; writes and steer remain restricted to the original initiator and admins); null = not handed off"
+          },
           "autoResumeCount": {
             "description": "自动续跑次数（LLM 瞬态耗尽后的延迟补跑，服务端每会话最多自动补 1 次）；0 = 未用过。与 backlogReenqueueCount 语义不同，不要合并读数",
             "type": "number",
@@ -3278,6 +3290,7 @@
           "title",
           "triggerSource",
           "createdBy",
+          "assignedToUserId",
           "parentSessionId",
           "contextJson",
           "scopeJson",
@@ -5025,6 +5038,79 @@
           "provider",
           "questionsAsked",
           "remainingQuestions",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AlertRouteLogDto": {
+        "properties": {
+          "ackedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dedupCount": {
+            "type": "number"
+          },
+          "delivery": {
+            "description": "各渠道投递结果快照 { channel: sent|failed|skipped|blocked }",
+            "type": "object",
+            "x-i18n-en": "Per-channel delivery result snapshot { channel: sent|failed|skipped|blocked }"
+          },
+          "escalatedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "oncallUserId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "ruleId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ruleName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "source": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fingerprint",
+          "severity",
+          "title",
+          "delivery",
+          "status",
+          "dedupCount",
           "createdAt",
           "updatedAt"
         ],
@@ -6950,6 +7036,16 @@
             "type": "string",
             "x-i18n-en": "Todo creation time"
           },
+          "decisionBasis": {
+            "description": "当前用户对该待办的处置授权依据",
+            "enum": [
+              "admin",
+              "owner",
+              "delegation"
+            ],
+            "type": "string",
+            "x-i18n-en": "Authorization basis for the current user to act on this todo"
+          },
           "employeeId": {
             "description": "目标员工 id（仅员工授权申请）",
             "nullable": true,
@@ -6979,6 +7075,18 @@
             "type": "string",
             "x-i18n-en": "Decision key (for batch handling): agent_approval = approvalKey; others = row id"
           },
+          "onBehalfOfUserId": {
+            "description": "受托代办时的原委托人用户 id",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Original principal user id when acting as a delegate"
+          },
+          "onBehalfOfUsername": {
+            "description": "受托代办时的原委托人用户名（可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Original principal username when acting as a delegate (nullable)"
+          },
           "originPath": {
             "description": "跳转原页面路由（只读来源处置入口）",
             "type": "string",
@@ -6994,7 +7102,8 @@
             "description": "待办来源",
             "enum": [
               "agent_approval",
-              "employee_grant_request"
+              "employee_grant_request",
+              "employee_decision"
             ],
             "type": "string",
             "x-i18n-en": "Todo source"
@@ -7505,6 +7614,48 @@
         ],
         "type": "object"
       },
+      "AssignAgentSessionDto": {
+        "properties": {
+          "assignedToUserId": {
+            "description": "交接接收人用户编号（正整数，须为已启用用户）；传 null 清空交接接收人",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Handoff recipient user ID (positive integer; must be an enabled user); pass null to clear the handoff recipient"
+          }
+        },
+        "required": [
+          "assignedToUserId"
+        ],
+        "type": "object"
+      },
+      "AssignAgentSessionResponseDto": {
+        "properties": {
+          "assignedToUserId": {
+            "description": "更新后的交接接收人用户编号；null = 未交接",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Handoff recipient user ID after update; null = not handed off"
+          },
+          "id": {
+            "description": "会话编号",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Session number"
+          },
+          "previousAssignedToUserId": {
+            "description": "更新前的交接接收人用户编号；null = 原未交接",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Handoff recipient user ID before update; null = previously not handed off"
+          }
+        },
+        "required": [
+          "id",
+          "assignedToUserId",
+          "previousAssignedToUserId"
+        ],
+        "type": "object"
+      },
       "AssignAiRouteDto": {
         "properties": {
           "model": {
@@ -7670,6 +7821,12 @@
             "nullable": true,
             "type": "string"
           },
+          "prevHash": {
+            "description": "前驱审计行的 SHA-256 哈希（起链行或存量历史行为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "SHA-256 hash of the previous audit row (null for the chain start row or legacy rows)"
+          },
           "resource": {
             "nullable": true,
             "type": "string"
@@ -7682,6 +7839,12 @@
             "description": "审计落库时记录的写入结果（缺省 'success'）",
             "type": "string",
             "x-i18n-en": "Write result recorded when the audit entry is persisted (default 'success')"
+          },
+          "rowHash": {
+            "description": "本审计行的 SHA-256 链式摘要（存量历史行为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "SHA-256 chain digest of this audit row (null for legacy rows)"
           },
           "userId": {
             "nullable": true,
@@ -7705,6 +7868,43 @@
           "ip",
           "result",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "AuditVerifyChainResponseDto": {
+        "properties": {
+          "brokenRowId": {
+            "description": "首个检测到异常的审计行 id；校验通过时为 null",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "ID of the first anomalous audit row; null when verification passes"
+          },
+          "chainStartAt": {
+            "description": "最早一条链式审计行的创建时间（ISO 8601）；尚无链式记录时为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Creation time of the earliest chained audit row (ISO 8601); null when no chained records exist yet"
+          },
+          "checkedCount": {
+            "description": "本次实际校验的链式审计行数量",
+            "type": "number",
+            "x-i18n-en": "Number of chained audit rows actually verified in this run"
+          },
+          "ok": {
+            "description": "审计哈希链校验是否通过（true = 无篡改/断裂）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the audit hash chain verification passed (true = no tampering/breaks)"
+          },
+          "reason": {
+            "description": "异常原因（prev_hash_mismatch / row_hash_mismatch / missing_row_hash）；校验通过时为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Anomaly reason (prev_hash_mismatch / row_hash_mismatch / missing_row_hash); null when verification passes"
+          }
+        },
+        "required": [
+          "ok",
+          "checkedCount"
         ],
         "type": "object"
       },
@@ -7992,7 +8192,8 @@
             "description": "待办来源",
             "enum": [
               "agent_approval",
-              "employee_grant_request"
+              "employee_grant_request",
+              "employee_decision"
             ],
             "type": "string",
             "x-i18n-en": "Todo source"
@@ -8010,6 +8211,16 @@
             "description": "会签进度摘要",
             "type": "object",
             "x-i18n-en": "Cosign progress summary"
+          },
+          "basis": {
+            "description": "本次处置采用的授权依据",
+            "enum": [
+              "admin",
+              "owner",
+              "delegation"
+            ],
+            "type": "string",
+            "x-i18n-en": "Authorization basis used for this decision"
           },
           "errorCode": {
             "description": "失败错误码（源自底层 service / 中心校验）",
@@ -8031,6 +8242,12 @@
             "type": "boolean",
             "x-i18n-en": "Whether this item was handled successfully"
           },
+          "onBehalfOf": {
+            "description": "若为委托代办，原委托人标识",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Original principal identifier when acting as a delegate"
+          },
           "pendingSecond": {
             "description": "是否仍在等待下一位审批人",
             "type": "boolean",
@@ -8040,7 +8257,8 @@
             "description": "待办来源",
             "enum": [
               "agent_approval",
-              "employee_grant_request"
+              "employee_grant_request",
+              "employee_decision"
             ],
             "type": "string",
             "x-i18n-en": "Todo source"
@@ -9507,6 +9725,14 @@
               "tool"
             ],
             "type": "string"
+          },
+          "tool_calls": {
+            "description": "assistant 发起的工具调用（OpenAI tool_calls 形态）",
+            "items": {
+              "type": "object"
+            },
+            "type": "array",
+            "x-i18n-en": "Tool calls issued by the assistant (OpenAI tool_calls shape)"
           }
         },
         "required": [
@@ -9537,6 +9763,11 @@
             "type": "string",
             "x-i18n-en": "Model name or stable alias"
           },
+          "response_format": {
+            "description": "结构化输出约束：{type:'json_object'|'text'}（json_schema 暂不支持）",
+            "type": "object",
+            "x-i18n-en": "Structured output constraint: {type:'json_object'|'text'} (json_schema is not supported yet)"
+          },
           "stream": {
             "description": "是否流式返回（SSE）",
             "type": "boolean",
@@ -9544,9 +9775,30 @@
           },
           "temperature": {
             "description": "采样温度",
+            "maximum": 2,
             "minimum": 0,
             "type": "number",
             "x-i18n-en": "Sampling temperature"
+          },
+          "tool_choice": {
+            "description": "工具选择策略：auto / none / required / {type:'function',function:{name}}",
+            "type": "object",
+            "x-i18n-en": "Tool choice policy: auto / none / required / {type:'function',function:{name}}"
+          },
+          "tools": {
+            "description": "OpenAI tools（function calling）定义数组；逐条形态在 mapOpenAiMessages 侧校验",
+            "items": {
+              "type": "object"
+            },
+            "type": "array",
+            "x-i18n-en": "OpenAI tools (function calling) definitions array; each entry is validated in mapOpenAiMessages"
+          },
+          "top_p": {
+            "description": "核采样 top_p",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Nucleus sampling top_p"
           },
           "user": {
             "description": "终端用户标识（用作会话粘性键之一）",
@@ -11159,6 +11411,21 @@
       },
       "CostAttributionItemDto": {
         "properties": {
+          "agentStepCostMicroUsd": {
+            "description": "Agent 步骤成本（微美元整数串；source 为 both / agent_step 时返回）",
+            "type": "string",
+            "x-i18n-en": "Agent step cost (micro-USD integer string; returned when source is both / agent_step)"
+          },
+          "agentStepCostUsd": {
+            "description": "Agent 步骤成本（USD；source 为 both / agent_step 时返回）",
+            "type": "number",
+            "x-i18n-en": "Agent step cost (USD; returned when source is both / agent_step)"
+          },
+          "agentStepCount": {
+            "description": "已计价 Agent 步骤数（source 为 both / agent_step 时返回）",
+            "type": "number",
+            "x-i18n-en": "Number of priced agent steps (returned when source is both / agent_step)"
+          },
           "calls": {
             "description": "成功调用次数",
             "type": "number",
@@ -11193,6 +11460,16 @@
             "description": "输入 token 合计",
             "type": "number",
             "x-i18n-en": "Total prompt tokens"
+          },
+          "reconciliationDeltaMicroUsd": {
+            "description": "网关与 Agent 步骤对账差额（微美元整数串；gateway - agent_step）",
+            "type": "string",
+            "x-i18n-en": "Reconciliation delta between gateway and agent steps (micro-USD integer string; gateway - agent_step)"
+          },
+          "reconciliationDeltaUsd": {
+            "description": "网关与 Agent 步骤对账差额（USD；gateway - agent_step）",
+            "type": "number",
+            "x-i18n-en": "Reconciliation delta between gateway and agent steps (USD; gateway - agent_step)"
           },
           "unpricedCalls": {
             "description": "未命中单价的调用次数（金额恒记 0，不编造）",
@@ -11244,8 +11521,93 @@
         ],
         "type": "object"
       },
+      "CostAttributionSnapshotDto": {
+        "properties": {
+          "amountIsLowerBound": {
+            "description": "该冻结月份是否存在未计价调用（true 表示总额为下界）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the frozen month contains unpriced calls (true means the total is a lower bound)"
+          },
+          "createdAt": {
+            "description": "快照生成时间（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Snapshot generation time (ISO 8601)"
+          },
+          "groupBy": {
+            "enum": [
+              "project",
+              "team",
+              "employee"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "periodMonth": {
+            "example": "2026-12",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "periodMonth",
+          "groupBy",
+          "payload",
+          "amountIsLowerBound",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "CostAttributionSnapshotListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CostAttributionSnapshotDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "CostAttributionSummaryDto": {
         "properties": {
+          "agentStepCostUsd": {
+            "description": "Agent 步骤总成本（USD；source 为 both / agent_step 时返回）",
+            "type": "number",
+            "x-i18n-en": "Total agent step cost (USD; returned when source is both / agent_step)"
+          },
+          "amountIsLowerBound": {
+            "description": "汇总金额是否仅为下界（unpricedCalls > 0 时为 true）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the aggregated amount is only a lower bound (true when unpricedCalls > 0)"
+          },
+          "reconciliationDeltaMicroUsd": {
+            "description": "总对账差额（微美元整数串；gateway - agent_step）",
+            "type": "string",
+            "x-i18n-en": "Total reconciliation delta (micro-USD integer string; gateway - agent_step)"
+          },
+          "reconciliationDeltaUsd": {
+            "description": "总对账差额（USD；gateway - agent_step）",
+            "type": "number",
+            "x-i18n-en": "Total reconciliation delta (USD; gateway - agent_step)"
+          },
+          "totalAgentStepCostMicroUsd": {
+            "description": "Agent 步骤总成本（微美元整数串；source 为 both / agent_step 时返回）",
+            "type": "string",
+            "x-i18n-en": "Total agent step cost (micro-USD integer string; returned when source is both / agent_step)"
+          },
           "totalCalls": {
             "description": "成功调用总次数",
             "type": "number",
@@ -11271,7 +11633,8 @@
           "totalCostMicroUsd",
           "totalCalls",
           "unpricedCalls",
-          "unpricedCoverage"
+          "unpricedCoverage",
+          "amountIsLowerBound"
         ],
         "type": "object"
       },
@@ -13624,7 +13987,9 @@
           "actionType": {
             "enum": [
               "notify",
-              "record"
+              "record",
+              "run_employee",
+              "run_task"
             ],
             "type": "string"
           },
@@ -13652,7 +14017,8 @@
               "approval_pending",
               "mention",
               "schedule",
-              "manual"
+              "manual",
+              "webhook"
             ],
             "type": "string"
           }
@@ -14068,7 +14434,8 @@
             "enum": [
               "all",
               "agent_approval",
-              "employee_grant_request"
+              "employee_grant_request",
+              "employee_decision"
             ],
             "type": "string",
             "x-i18n-en": "Applicable source"
@@ -14694,6 +15061,14 @@
       },
       "CreateUserDto": {
         "properties": {
+          "department": {
+            "description": "所属部门（可选，至多 128 字符；空白归一为 null）",
+            "example": "平台工程部",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Department (optional, up to 128 characters; blank normalizes to null)"
+          },
           "email": {
             "example": "admin@example.com",
             "type": "string"
@@ -15365,6 +15740,15 @@
       },
       "DelegationDetailDto": {
         "properties": {
+          "childSummary": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DelegationSummaryDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -15590,6 +15974,9 @@
           "pageSize": {
             "type": "number"
           },
+          "summary": {
+            "$ref": "#/components/schemas/DelegationSummaryDto"
+          },
           "total": {
             "type": "number"
           }
@@ -15598,12 +15985,22 @@
           "data",
           "total",
           "page",
-          "pageSize"
+          "pageSize",
+          "summary"
         ],
         "type": "object"
       },
       "DelegationResponseDto": {
         "properties": {
+          "childSummary": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DelegationSummaryDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -15757,6 +16154,35 @@
           "depth",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DelegationSummaryDto": {
+        "properties": {
+          "lastCompletedAt": {
+            "description": "最近一次完成时间（completed 条目 decidedAt 最大值；无则 null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Most recent completion time (max decidedAt among completed items; null when none)"
+          },
+          "statusCounts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "各状态计数（五态全量键，无条目为 0）",
+            "type": "object",
+            "x-i18n-en": "Counts per status (all five statuses present, 0 when empty)"
+          },
+          "total": {
+            "description": "条目总数",
+            "type": "number",
+            "x-i18n-en": "Total number of items"
+          }
+        },
+        "required": [
+          "total",
+          "statusCounts"
         ],
         "type": "object"
       },
@@ -16903,7 +17329,8 @@
               "succeeded",
               "skipped_cooldown",
               "skipped_budget",
-              "failed"
+              "failed",
+              "missed"
             ],
             "type": "string"
           },
@@ -16955,6 +17382,194 @@
         },
         "required": [
           "matchedCount"
+        ],
+        "type": "object"
+      },
+      "EmbeddingDataDto": {
+        "properties": {
+          "embedding": {
+            "description": "向量（float 数组或 base64 字符串，取决于 encoding_format）",
+            "type": "object",
+            "x-i18n-en": "Vector (float array or base64 string, depending on encoding_format)"
+          },
+          "index": {
+            "type": "number"
+          },
+          "object": {
+            "enum": [
+              "embedding"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "index",
+          "embedding"
+        ],
+        "type": "object"
+      },
+      "EmbeddingRequestDto": {
+        "properties": {
+          "dimensions": {
+            "description": "输出向量维度（上游支持时透传）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Output vector dimensions (passed through when supported upstream)"
+          },
+          "encoding_format": {
+            "description": "向量编码格式（上游支持时透传）",
+            "enum": [
+              "float",
+              "base64"
+            ],
+            "type": "string",
+            "x-i18n-en": "Vector encoding format (passed through when supported upstream)"
+          },
+          "input": {
+            "description": "输入：字符串 / 字符串数组 / token 数组 / token 数组的数组",
+            "type": "object",
+            "x-i18n-en": "Input: string / string array / token array / array of token arrays"
+          },
+          "model": {
+            "description": "模型名或稳定别名",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Model name or stable alias"
+          },
+          "user": {
+            "description": "终端用户标识（用作会话粘性键之一）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "End-user identifier (used as one of the sticky session keys)"
+          }
+        },
+        "required": [
+          "model",
+          "input"
+        ],
+        "type": "object"
+      },
+      "EmbeddingResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmbeddingDataDto"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/EmbeddingUsageDto"
+          }
+        },
+        "required": [
+          "object",
+          "data",
+          "model",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "EmbeddingUsageDto": {
+        "properties": {
+          "prompt_tokens": {
+            "type": "number"
+          },
+          "total_tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "prompt_tokens",
+          "total_tokens"
+        ],
+        "type": "object"
+      },
+      "EmployeeAppointmentDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "effectiveAt": {
+            "description": "事件生效时刻",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Event effective time"
+          },
+          "employeeId": {
+            "description": "所属员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Owner employee ID (uuid)"
+          },
+          "id": {
+            "description": "事件 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Event ID (uuid)"
+          },
+          "kind": {
+            "description": "事件类型：入职 / 转正（人事）/ 调岗 / 离职",
+            "enum": [
+              "hire",
+              "regularize",
+              "transfer",
+              "offboard"
+            ],
+            "type": "string",
+            "x-i18n-en": "Event type: hire / regularize / transfer / offboard"
+          },
+          "operatorId": {
+            "description": "操作者快照（username）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Operator snapshot (username)"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "description": "事件补充上下文（自由键值对象）",
+            "type": "object",
+            "x-i18n-en": "Additional event context (free-form key-value object)"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "kind",
+          "effectiveAt",
+          "payload",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeAppointmentListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeAppointmentDto"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "本页条数上限",
+            "type": "number",
+            "x-i18n-en": "Page size limit"
+          },
+          "total": {
+            "description": "命中总数",
+            "type": "number",
+            "x-i18n-en": "Total number of matches"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "limit"
         ],
         "type": "object"
       },
@@ -18169,6 +18784,13 @@
             "type": "string",
             "x-i18n-en": "Grade: L1 executor / L2 supervisor"
           },
+          "hiredAt": {
+            "description": "入职时刻（人事域；NULL = 尚未登记）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Hire time (HR domain; NULL = not recorded)"
+          },
           "id": {
             "description": "员工 ID（uuid）",
             "type": "string",
@@ -18199,6 +18821,13 @@
           "publishedBy": {
             "nullable": true,
             "type": "string"
+          },
+          "regularizedAt": {
+            "description": "转正时刻（人事域；NULL = 尚未转正）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Regularization time (HR domain; NULL = not yet regularized)"
           },
           "status": {
             "description": "draft / published / archived",
@@ -18966,6 +19595,13 @@
             "type": "string",
             "x-i18n-en": "Grade: L1 executor / L2 supervisor"
           },
+          "hiredAt": {
+            "description": "入职时刻（人事域；NULL = 尚未登记）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Hire time (HR domain; NULL = not recorded)"
+          },
           "id": {
             "description": "员工 ID（uuid）",
             "type": "string",
@@ -18996,6 +19632,13 @@
           "publishedBy": {
             "nullable": true,
             "type": "string"
+          },
+          "regularizedAt": {
+            "description": "转正时刻（人事域；NULL = 尚未转正）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Regularization time (HR domain; NULL = not yet regularized)"
           },
           "status": {
             "description": "draft / published / archived",
@@ -19495,6 +20138,28 @@
         },
         "type": "object"
       },
+      "EmployeeReactivateResultDto": {
+        "properties": {
+          "employee": {
+            "description": "复职后的员工快照",
+            "type": "object",
+            "x-i18n-en": "Employee snapshot after reactivation"
+          },
+          "notRestored": {
+            "description": "复职后仍未自动恢复的对象（触发器 / 值守章程 / 授权 / 旧委派）",
+            "items": {
+              "$ref": "#/components/schemas/ReactivateNotRestoredItem"
+            },
+            "type": "array",
+            "x-i18n-en": "Objects not automatically restored after reactivation (triggers / duty charters / grants / legacy delegations)"
+          }
+        },
+        "required": [
+          "employee",
+          "notRestored"
+        ],
+        "type": "object"
+      },
       "EmployeeResourceLeaseResponseDto": {
         "properties": {
           "expiresAt": {
@@ -19565,6 +20230,13 @@
             "type": "string",
             "x-i18n-en": "Grade: L1 executor / L2 supervisor"
           },
+          "hiredAt": {
+            "description": "入职时刻（人事域；NULL = 尚未登记）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Hire time (HR domain; NULL = not recorded)"
+          },
           "id": {
             "description": "员工 ID（uuid）",
             "type": "string",
@@ -19595,6 +20267,13 @@
           "publishedBy": {
             "nullable": true,
             "type": "string"
+          },
+          "regularizedAt": {
+            "description": "转正时刻（人事域；NULL = 尚未转正）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Regularization time (HR domain; NULL = not yet regularized)"
           },
           "status": {
             "description": "draft / published / archived",
@@ -22810,6 +23489,13 @@
             "type": "array",
             "x-i18n-en": "python_task_multiversion: interpreter cache pool manifest. Default -> keep the stored value; [] -> reported with an empty pool; invalid structure -> the entire field is rejected."
           },
+          "logRetentionDays": {
+            "description": "执行器配置的日志保留天数（正整数 1..3650）。缺省 → 保留 DB 旧值；非法 → warn 并保留旧值。",
+            "example": 7,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Log retention days configured for the executor (positive integer 1..3650). Omitted → keep the existing DB value; invalid → warn and keep the existing value."
+          },
           "maxConcurrentTasks": {
             "description": "E9：更新后的最大并发任务数（热更新容量）",
             "example": 10,
@@ -22827,6 +23513,13 @@
             "example": 2,
             "type": "number",
             "x-i18n-en": "Network latency (ms)"
+          },
+          "oldestLogAt": {
+            "description": "执行器本地日志目录下最早保留日志的 mtime（ISO-8601）。缺省 → 保留 DB 旧值；null → 无保留日志文件；非法串 → warn 并保留旧值。",
+            "example": "2026-12-20T00:00:00.000Z",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "mtime (ISO-8601) of the oldest retained log in the executor local log directory. Omitted → keep the existing DB value; null → no retained log files; invalid string → warn and keep the existing value."
           },
           "registrationConflict": {
             "description": "方案 b（协议 v8，接管自愈死锁修复）：执行器的 /token 409 慢性冲突自报——自最近一次 409 起持续至成功取回 token。三态：缺席 = 未上报（旧执行器/python，中台按旧语义不动活性判定）；false = 已上报且当前无冲突（executor-node 恒发送，含 false）；true = 冲突中——中台消费判据：true 且心跳指纹与行已存真实指纹错位 → 活性四列（status/offlineReason/consecutiveHeartbeatMisses/lastHeartbeat）不登记，心跳不再把冲突行保持 ONLINE（sweep 判死 → 接管窗 → E-1 CAS 收敛）。仅文档用：本类不挂 class-validator（内联 body 元类型 = Object），实际采纳在 controller F-7 白名单与 service 侧判据。",
@@ -23042,6 +23735,12 @@
             "type": "string",
             "x-i18n-en": "Most recent accepted heartbeat"
           },
+          "logRetentionDays": {
+            "description": "执行器心跳上报的日志保留天数（null = 未上报）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Log retention days reported by the executor heartbeat (null = not reported)"
+          },
           "maxConcurrentTasks": {
             "description": "派发门禁容量；null = 不限",
             "nullable": true,
@@ -23073,6 +23772,19 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Offline reason (null while online)"
+          },
+          "oldestLogAt": {
+            "description": "执行器本地最早保留日志时间（null = 未上报或无文件）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Earliest retained log time on the executor (null = not reported or no files)"
+          },
+          "ownerNote": {
+            "description": "W43-F：管理员人工备注（纯备注列，不参与派发/准入判定）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: admin free-form note (a pure note column; not used in dispatch/admission decisions)"
           },
           "projectId": {
             "format": "uuid",
@@ -23192,6 +23904,7 @@
           "groupName",
           "tags",
           "description",
+          "ownerNote",
           "projectId",
           "createdAt",
           "updatedAt",
@@ -23506,6 +24219,12 @@
             "type": "string",
             "x-i18n-en": "Most recent accepted heartbeat"
           },
+          "logRetentionDays": {
+            "description": "执行器心跳上报的日志保留天数（null = 未上报）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Log retention days reported by the executor heartbeat (null = not reported)"
+          },
           "maxConcurrentTasks": {
             "description": "派发门禁容量；null = 不限",
             "nullable": true,
@@ -23534,6 +24253,19 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Offline reason (null while online)"
+          },
+          "oldestLogAt": {
+            "description": "执行器本地最早保留日志时间（null = 未上报或无文件）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Earliest retained log time on the executor (null = not reported or no files)"
+          },
+          "ownerNote": {
+            "description": "W43-F：管理员人工备注（纯备注列，不参与派发/准入判定）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: admin free-form note (a pure note column; not used in dispatch/admission decisions)"
           },
           "projectId": {
             "format": "uuid",
@@ -23655,6 +24387,7 @@
           "groupName",
           "tags",
           "description",
+          "ownerNote",
           "projectId",
           "createdAt",
           "updatedAt",
@@ -23830,6 +24563,77 @@
         ],
         "type": "object"
       },
+      "ExecutorOplogResponseDto": {
+        "properties": {
+          "cached": {
+            "description": "是否命中 admin-api 30s 内存缓存",
+            "type": "boolean",
+            "x-i18n-en": "Whether the admin-api 30s in-memory cache was hit"
+          },
+          "collectedAt": {
+            "description": "本次快照采集时间戳（ISO-8601）",
+            "type": "string",
+            "x-i18n-en": "Timestamp when this snapshot was collected (ISO-8601)"
+          },
+          "errorCode": {
+            "description": "ok=false 时的结构化原因码（离线 / pull-only / 不可达 / 认证失败）",
+            "enum": [
+              "OFFLINE",
+              "PULL_ONLY",
+              "UNREACHABLE",
+              "UNAUTHORIZED",
+              "INVALID_RESPONSE"
+            ],
+            "type": "string",
+            "x-i18n-en": "Structured reason code when ok=false (offline / pull-only / unreachable / auth failed)"
+          },
+          "errorMessage": {
+            "description": "ok=false 时的可读提示文案（不回显底层 axios 细节）",
+            "type": "string",
+            "x-i18n-en": "Human-readable hint when ok=false (does not echo underlying axios details)"
+          },
+          "lines": {
+            "description": "最新 N 行脱敏后的执行器进程/运维日志",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Latest N redacted lines of executor process/ops logs"
+          },
+          "logRetentionDays": {
+            "description": "执行器当前配置的日志保留天数（未上报时为 null）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Currently configured executor log retention days (null when not reported)"
+          },
+          "ok": {
+            "description": "是否成功从执行器拉取到运维日志",
+            "type": "boolean",
+            "x-i18n-en": "Whether ops logs were successfully pulled from the executor"
+          },
+          "oldestLogAt": {
+            "description": "执行器本地仍保留的最早日志时间戳（ISO-8601；无文件/未上报为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Timestamp of the earliest log still retained on the executor (ISO-8601; null when no files/not reported)"
+          },
+          "totalBuffered": {
+            "description": "执行器内存环形缓冲区当前缓存的总行数",
+            "type": "number",
+            "x-i18n-en": "Total lines currently buffered in the executor's in-memory ring buffer"
+          }
+        },
+        "required": [
+          "ok",
+          "lines",
+          "totalBuffered",
+          "logRetentionDays",
+          "oldestLogAt",
+          "collectedAt",
+          "cached"
+        ],
+        "type": "object"
+      },
       "ExecutorPackageListDto": {
         "properties": {
           "items": {
@@ -23976,6 +24780,55 @@
             },
             "type": "array",
             "x-i18n-en": "Push attempt records per executor"
+          },
+          "rolloutMeta": {
+            "additionalProperties": true,
+            "description": "W43-F：灰度元信息（批次/百分比/失败目标/原因/时间戳）",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "W43-F: rollout metadata (batch/percentage/failed targets/reason/timestamps)"
+          },
+          "rolloutPercent": {
+            "description": "W43-F：percent 策略目标百分比（其余策略为 null）",
+            "nullable": true,
+            "type": "integer",
+            "x-i18n-en": "W43-F: percent strategy target percentage (null for other strategies)"
+          },
+          "rolloutRing": {
+            "description": "W43-F：ring 策略批次环（其余策略为 null）",
+            "enum": [
+              "canary",
+              "1",
+              "10",
+              "50",
+              "100"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: ring strategy batch ring (null for other strategies)"
+          },
+          "rolloutState": {
+            "description": "W43-F：灰度状态；任一失败即停在当前环（不自动回滚旧版本）",
+            "enum": [
+              "pending",
+              "in_progress",
+              "completed",
+              "paused",
+              "failed"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: rollout state; stops at the current ring on any failure (no automatic rollback to the previous version)"
+          },
+          "rolloutStrategy": {
+            "description": "W43-F：本次推送灰度策略（null = 旧全量推送）",
+            "enum": [
+              "ring",
+              "percent"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: rollout strategy of this push (null = legacy full push)"
           },
           "status": {
             "description": "生命周期状态（active / deprecated / …）",
@@ -24578,6 +25431,12 @@
             "type": "string",
             "x-i18n-en": "Most recent accepted heartbeat"
           },
+          "logRetentionDays": {
+            "description": "执行器心跳上报的日志保留天数（null = 未上报）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Log retention days reported by the executor heartbeat (null = not reported)"
+          },
           "maxConcurrentTasks": {
             "description": "派发门禁容量；null = 不限",
             "nullable": true,
@@ -24603,6 +25462,19 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Offline reason (null while online)"
+          },
+          "oldestLogAt": {
+            "description": "执行器本地最早保留日志时间（null = 未上报或无文件）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Earliest retained log time on the executor (null = not reported or no files)"
+          },
+          "ownerNote": {
+            "description": "W43-F：管理员人工备注（纯备注列，不参与派发/准入判定）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: admin free-form note (a pure note column; not used in dispatch/admission decisions)"
           },
           "perExecutorToken": {
             "description": "R9 幂等语义：同 (address, startupId) 重注册返回 null（不轮换）；首次注册/真实重启才发新 token",
@@ -24733,6 +25605,7 @@
           "groupName",
           "tags",
           "description",
+          "ownerNote",
           "projectId",
           "createdAt",
           "updatedAt",
@@ -24927,6 +25800,12 @@
             "type": "string",
             "x-i18n-en": "Most recent accepted heartbeat"
           },
+          "logRetentionDays": {
+            "description": "执行器心跳上报的日志保留天数（null = 未上报）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Log retention days reported by the executor heartbeat (null = not reported)"
+          },
           "maxConcurrentTasks": {
             "description": "派发门禁容量；null = 不限",
             "nullable": true,
@@ -24952,6 +25831,19 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Offline reason (null while online)"
+          },
+          "oldestLogAt": {
+            "description": "执行器本地最早保留日志时间（null = 未上报或无文件）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Earliest retained log time on the executor (null = not reported or no files)"
+          },
+          "ownerNote": {
+            "description": "W43-F：管理员人工备注（纯备注列，不参与派发/准入判定）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "W43-F: admin free-form note (a pure note column; not used in dispatch/admission decisions)"
           },
           "projectId": {
             "format": "uuid",
@@ -25066,6 +25958,7 @@
           "groupName",
           "tags",
           "description",
+          "ownerNote",
           "projectId",
           "createdAt",
           "updatedAt",
@@ -25588,6 +26481,49 @@
           "attempt",
           "nodeState",
           "leaseReleased"
+        ],
+        "type": "object"
+      },
+      "GenerateCostSnapshotDto": {
+        "properties": {
+          "groupBy": {
+            "description": "可选单维度；缺省同时生成 project / team / employee 三份快照",
+            "enum": [
+              "project",
+              "team",
+              "employee"
+            ],
+            "type": "string",
+            "x-i18n-en": "Optional single dimension; by default generates all three snapshots: project / team / employee"
+          },
+          "periodMonth": {
+            "description": "待冻结的自然月账期（YYYY-MM）",
+            "example": "2026-12",
+            "type": "string",
+            "x-i18n-en": "Calendar month period to freeze (YYYY-MM)"
+          }
+        },
+        "required": [
+          "periodMonth"
+        ],
+        "type": "object"
+      },
+      "GenerateCostSnapshotResponseDto": {
+        "properties": {
+          "periodMonth": {
+            "example": "2026-12",
+            "type": "string"
+          },
+          "snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/CostAttributionSnapshotDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "periodMonth",
+          "snapshots"
         ],
         "type": "object"
       },
@@ -32746,6 +33682,29 @@
             "maxLength": 2000,
             "type": "string"
           },
+          "employeeId": {
+            "description": "run_employee 动作使用的数字员工 id",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Digital employee id used by the run_employee action"
+          },
+          "notifySummary": {
+            "description": "run_employee 动作成功后是否向规则所有者发送摘要站内通知",
+            "type": "boolean",
+            "x-i18n-en": "Whether to send a summary in-app notification to the rule owner after the run_employee action succeeds"
+          },
+          "promptTemplate": {
+            "description": "run_employee 动作的提示词模板（支持 {{event.*}} 事件变量，≤4000 字）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Prompt template for the run_employee action (supports {{event.*}} event variables, <= 4000 chars)"
+          },
+          "taskId": {
+            "description": "run_task 动作触发的任务 id",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Task id triggered by the run_task action"
+          },
           "title": {
             "maxLength": 200,
             "type": "string"
@@ -32753,11 +33712,146 @@
         },
         "type": "object"
       },
+      "PersonalAutomationDispatchResultDto": {
+        "properties": {
+          "matched": {
+            "description": "命中的 enabled 且 triggerType 匹配的规则数",
+            "type": "number",
+            "x-i18n-en": "Number of matched rules that are enabled and match the triggerType"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/PersonalAutomationRunViewDto"
+            },
+            "type": "array"
+          },
+          "skippedByCooldown": {
+            "description": "本次事件分发中被规则级冷却窗合并跳过的匹配规则数（0 冷却时省略）",
+            "type": "number",
+            "x-i18n-en": "Number of matched rules skipped due to rule-level cooldown window in this dispatch (omitted when 0)"
+          },
+          "skippedByLoopGuard": {
+            "description": "本次事件分发中被回环防护拦下的匹配规则数（未触发时省略）",
+            "type": "number",
+            "x-i18n-en": "Number of matched rules blocked by loop protection in this dispatch (omitted when none)"
+          }
+        },
+        "required": [
+          "matched",
+          "runs"
+        ],
+        "type": "object"
+      },
       "PersonalAutomationListDto": {
         "properties": {
           "items": {
             "items": {
               "$ref": "#/components/schemas/PersonalAutomationViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PersonalAutomationRecipeDto": {
+        "properties": {
+          "actionConfig": {
+            "type": "object"
+          },
+          "actionType": {
+            "enum": [
+              "notify",
+              "record",
+              "run_employee",
+              "run_task"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "employee",
+              "webhook",
+              "schedule",
+              "task"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "description": "模板说明（中文）",
+            "type": "string",
+            "x-i18n-en": "Template description (Chinese)"
+          },
+          "descriptionEn": {
+            "description": "配方英文说明（英文界面用）",
+            "type": "string",
+            "x-i18n-en": "Recipe description in English (for English UI)"
+          },
+          "id": {
+            "description": "模板稳定 id",
+            "type": "string",
+            "x-i18n-en": "Stable template id"
+          },
+          "name": {
+            "description": "模板展示名（中文）",
+            "type": "string",
+            "x-i18n-en": "Template display name (Chinese)"
+          },
+          "nameEn": {
+            "description": "配方英文展示名（英文界面用）",
+            "type": "string",
+            "x-i18n-en": "Recipe display name in English (for English UI)"
+          },
+          "promptVariables": {
+            "description": "promptTemplate 中使用的 `{{event.*}}` 变量提示",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Hints for the `{{event.*}}` variables used in promptTemplate"
+          },
+          "requiresWebhookToken": {
+            "description": "创建后是否需要生成/轮换 Webhook 令牌",
+            "type": "boolean",
+            "x-i18n-en": "Whether to generate/rotate a webhook token after creation"
+          },
+          "triggerConfig": {
+            "type": "object"
+          },
+          "triggerType": {
+            "enum": [
+              "task_failed",
+              "approval_pending",
+              "mention",
+              "schedule",
+              "manual",
+              "webhook"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "nameEn",
+          "description",
+          "descriptionEn",
+          "category",
+          "triggerType",
+          "triggerConfig",
+          "actionType",
+          "actionConfig",
+          "requiresWebhookToken"
+        ],
+        "type": "object"
+      },
+      "PersonalAutomationRecipeListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PersonalAutomationRecipeDto"
             },
             "type": "array"
           }
@@ -32802,7 +33896,9 @@
           "actionType": {
             "enum": [
               "notify",
-              "record"
+              "record",
+              "run_employee",
+              "run_task"
             ],
             "type": "string"
           },
@@ -32830,6 +33926,12 @@
           "payload": {
             "type": "object"
           },
+          "sessionId": {
+            "description": "run_employee 动作创建的数字员工会话 id（可直接跳转会话详情）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Digital employee session id created by the run_employee action (can jump straight to session details)"
+          },
           "startedAt": {
             "format": "date-time",
             "type": "string"
@@ -32848,7 +33950,8 @@
               "approval_pending",
               "mention",
               "schedule",
-              "manual"
+              "manual",
+              "webhook"
             ],
             "type": "string"
           }
@@ -33002,7 +34105,9 @@
           "actionType": {
             "enum": [
               "notify",
-              "record"
+              "record",
+              "run_employee",
+              "run_task"
             ],
             "type": "string"
           },
@@ -33016,6 +34121,11 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "hasWebhookToken": {
+            "description": "是否已生成入站 Webhook 令牌",
+            "type": "boolean",
+            "x-i18n-en": "Whether an inbound webhook token has been generated"
           },
           "id": {
             "type": "string"
@@ -33043,13 +34153,20 @@
               "approval_pending",
               "mention",
               "schedule",
-              "manual"
+              "manual",
+              "webhook"
             ],
             "type": "string"
           },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "webhookTokenPrefix": {
+            "description": "入站 Webhook 令牌前缀（仅用于展示；明文令牌不落库）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Inbound webhook token prefix (display only; plaintext tokens are never stored)"
           }
         },
         "required": [
@@ -33062,6 +34179,7 @@
           "actionConfig",
           "enabled",
           "runCount",
+          "hasWebhookToken",
           "createdAt",
           "updatedAt"
         ],
@@ -34276,6 +35394,29 @@
         },
         "type": "object"
       },
+      "ReactivateNotRestoredItem": {
+        "properties": {
+          "count": {
+            "description": "当前未自动恢复的行数；null = 计数不可用，仅列类型",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Count of items not automatically restored; null = count unavailable, types listed only"
+          },
+          "kind": {
+            "enum": [
+              "trigger",
+              "charter",
+              "grant",
+              "delegation"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
       "ReadSharedResponseDto": {
         "properties": {
           "createdAt": {
@@ -35286,6 +36427,35 @@
         "properties": {},
         "type": "object"
       },
+      "RotatePersonalAutomationWebhookTokenResultDto": {
+        "properties": {
+          "automation": {
+            "$ref": "#/components/schemas/PersonalAutomationViewDto"
+          },
+          "webhookPath": {
+            "description": "入站 Webhook 相对路径（需带 `/api` 前缀访问）",
+            "type": "string",
+            "x-i18n-en": "Inbound webhook relative path (must be accessed with the `/api` prefix)"
+          },
+          "webhookToken": {
+            "description": "明文 Webhook 令牌（仅在本次响应返回一次，随后只存 sha256 哈希）",
+            "type": "string",
+            "x-i18n-en": "Plaintext webhook token (returned only once in this response; only its sha256 hash is stored afterwards)"
+          },
+          "webhookTokenPrefix": {
+            "description": "令牌前缀（与 automation.webhookTokenPrefix 一致）",
+            "type": "string",
+            "x-i18n-en": "Token prefix (matches automation.webhookTokenPrefix)"
+          }
+        },
+        "required": [
+          "automation",
+          "webhookToken",
+          "webhookTokenPrefix",
+          "webhookPath"
+        ],
+        "type": "object"
+      },
       "RotateUserCredentialDto": {
         "properties": {
           "expiresAt": {
@@ -35534,6 +36704,49 @@
             "x-i18n-en": "Preview mode: compute only, do not write to the database"
           }
         },
+        "type": "object"
+      },
+      "RunOverviewResponseDto": {
+        "properties": {
+          "artifacts": {
+            "description": "产物分段信封 OverviewSegment<RunOverviewArtifactSummary[]>",
+            "type": "object",
+            "x-i18n-en": "Artifact segment envelope OverviewSegment<RunOverviewArtifactSummary[]>"
+          },
+          "cost": {
+            "description": "成本分段信封 OverviewSegment<RunOverviewCostSummary>",
+            "type": "object",
+            "x-i18n-en": "Cost segment envelope OverviewSegment<RunOverviewCostSummary>"
+          },
+          "run": {
+            "description": "agent_run 本体投影（RunOverviewRunSummary）",
+            "type": "object",
+            "x-i18n-en": "agent_run projection (RunOverviewRunSummary)"
+          },
+          "session": {
+            "description": "关联会话分段信封 OverviewSegment<RunOverviewSessionSummary>",
+            "type": "object",
+            "x-i18n-en": "Related session segment envelope OverviewSegment<RunOverviewSessionSummary>"
+          },
+          "toolCalls": {
+            "description": "工具调用计数分段信封 OverviewSegment<RunOverviewToolCallSummary>",
+            "type": "object",
+            "x-i18n-en": "Tool call count segment envelope OverviewSegment<RunOverviewToolCallSummary>"
+          },
+          "workItems": {
+            "description": "工作项分段信封 OverviewSegment<RunOverviewWorkItemSummary[]>",
+            "type": "object",
+            "x-i18n-en": "Work item segment envelope OverviewSegment<RunOverviewWorkItemSummary[]>"
+          }
+        },
+        "required": [
+          "run",
+          "session",
+          "toolCalls",
+          "workItems",
+          "artifacts",
+          "cost"
+        ],
         "type": "object"
       },
       "RunPersonalAutomationScheduleResultDto": {
@@ -36506,8 +37719,8 @@
             "description": "投递渠道（缺省取首个已配置渠道）",
             "enum": [
               "dingtalk",
-              "feishu",
-              "webhook"
+              "webhook",
+              "feishu"
             ],
             "type": "string",
             "x-i18n-en": "Delivery channel (defaults to the first configured channel)"
@@ -42174,6 +43387,18 @@
             "type": "string",
             "x-i18n-en": "Manual temporary DND end time (ISO 8601); pass null to clear"
           },
+          "mutedKinds": {
+            "description": "个人静默的通知类别或尾部 * 前缀列表（最多 50 项，单条最长 64 字符）",
+            "example": [
+              "employee.duty.*",
+              "recommendation.*"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "List of muted notification categories or suffix * prefixes for the individual (up to 50 items, 64 chars each)"
+          },
           "timezone": {
             "description": "IANA 时区，默认 Asia/Shanghai",
             "type": "string",
@@ -42221,7 +43446,9 @@
           "actionType": {
             "enum": [
               "notify",
-              "record"
+              "record",
+              "run_employee",
+              "run_task"
             ],
             "type": "string"
           },
@@ -42243,7 +43470,8 @@
               "approval_pending",
               "mention",
               "schedule",
-              "manual"
+              "manual",
+              "webhook"
             ],
             "type": "string"
           }
@@ -42421,7 +43649,8 @@
             "enum": [
               "all",
               "agent_approval",
-              "employee_grant_request"
+              "employee_grant_request",
+              "employee_decision"
             ],
             "type": "string",
             "x-i18n-en": "Applicable source"
@@ -42860,6 +44089,14 @@
             "description": "非 admin 用户修改自己的密码时必填（SEC-12）；service 落库前会剥离该字段（R19）",
             "type": "string",
             "x-i18n-en": "Required when a non-admin user changes their own password (SEC-12); the service strips this field before persisting (R19)"
+          },
+          "department": {
+            "description": "所属部门（可选，至多 128 字符；空白归一为 null）",
+            "example": "平台工程部",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Department (optional, up to 128 characters; blank normalizes to null)"
           },
           "email": {
             "example": "admin@example.com",
@@ -43554,6 +44791,127 @@
         ],
         "type": "object"
       },
+      "UserLocalFileAccessItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "票据创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Ticket creation time"
+          },
+          "credentialHashPrefix": {
+            "description": "设备凭据哈希前缀（前 8 位；票据未绑定时为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Device credential hash prefix (first 8 chars; null when the ticket is unbound)"
+          },
+          "deviceFingerprintPrefix": {
+            "description": "节点设备指纹前缀（前 8 位；无节点绑定或指纹缺失时为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Node device fingerprint prefix (first 8 chars; null when no node is bound or the fingerprint is missing)"
+          },
+          "employeeId": {
+            "description": "关联员工 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Related employee ID"
+          },
+          "employeeName": {
+            "description": "关联员工名称（员工已归档/删除时为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Associated employee name (null when the employee is archived/deleted)"
+          },
+          "expiresAt": {
+            "description": "授权过期时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Authorization expiry time"
+          },
+          "nodeId": {
+            "description": "绑定的个人桌面节点 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Bound personal desktop node ID"
+          },
+          "requestId": {
+            "description": "本地文件访问票据 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Local file access ticket ID"
+          },
+          "scope": {
+            "description": "授权范围",
+            "enum": [
+              "file",
+              "directory"
+            ],
+            "type": "string",
+            "x-i18n-en": "Authorization scope"
+          },
+          "sessionId": {
+            "description": "关联会话 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Related session ID"
+          },
+          "state": {
+            "description": "票据状态",
+            "enum": [
+              "created",
+              "bound",
+              "approved",
+              "denied",
+              "consumed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Ticket status"
+          },
+          "threadId": {
+            "description": "关联线程 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Associated thread ID"
+          }
+        },
+        "required": [
+          "requestId",
+          "employeeId",
+          "employeeName",
+          "sessionId",
+          "threadId",
+          "nodeId",
+          "state",
+          "scope",
+          "credentialHashPrefix",
+          "deviceFingerprintPrefix",
+          "expiresAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "UserLocalFileAccessListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserLocalFileAccessItemDto"
+            },
+            "type": "array"
+          },
+          "userId": {
+            "description": "被查询的用户 ID",
+            "type": "number",
+            "x-i18n-en": "Queried user ID"
+          }
+        },
+        "required": [
+          "userId",
+          "items"
+        ],
+        "type": "object"
+      },
       "UserNotificationItemDto": {
         "properties": {
           "createdAt": {
@@ -43751,6 +45109,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "department": {
+            "description": "所属部门（可选，成本分摊团队维度事实源）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Department (optional; the source of truth for the team dimension in cost attribution)"
+          },
           "email": {
             "description": "唯一",
             "type": "string",
@@ -43811,6 +45175,7 @@
           "email",
           "role",
           "isActive",
+          "department",
           "loginFailCount",
           "lockedUntil",
           "totpEnabled",
@@ -45410,6 +46775,16 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "仅返回已逾期的进行中活动（status = active 且 dueAt < now）",
+            "in": "query",
+            "name": "overdueOnly",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "x-i18n-en": "Return only overdue active campaigns (status = active and dueAt < now)"
           }
         ],
         "responses": {
@@ -46105,6 +47480,97 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CollabLlmRelayResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "SopCollab"
+        ]
+      }
+    },
+    "/agent-collab/models": {
+      "get": {
+        "operationId": "SopCollabController_listModels",
+        "parameters": [
+          {
+            "description": "执行器地址；缺失时按 SOP_COLLAB_ADDRESS_REQUIRED 拒绝",
+            "in": "query",
+            "name": "address",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Executor address; rejected with SOP_COLLAB_ADDRESS_REQUIRED when missing"
+          },
+          {
+            "description": "稳定设备指纹（可选；同址多行定位）",
+            "in": "query",
+            "name": "deviceFingerprint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Stable device fingerprint (optional; disambiguates multiple rows sharing an address)"
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "models": {
+                      "items": {
+                        "properties": {
+                          "contextWindow": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "example": "qwen/qwen-vl-max",
+                            "type": "string"
+                          },
+                          "label": {
+                            "example": "通义千问 · qwen-vl-max",
+                            "type": "string"
+                          },
+                          "provider": {
+                            "example": "qwen",
+                            "type": "string"
+                          },
+                          "supportsTools": {
+                            "type": "boolean"
+                          },
+                          "supportsVision": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label",
+                          "provider",
+                          "supportsVision",
+                          "supportsTools"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "models"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -51170,6 +52636,55 @@
         "x-i18n-en": {
           "description": "Accepted phrases: allow or its Chinese-language equivalent / allow once / approve or its Chinese-language equivalent / deny or its Chinese-language equivalent. The decider is the current logged-in user (regular users only for their own sessions) and the policy fingerprint is recomputed from the server's current policy snapshot; any self-reported value in the request body is ignored.",
           "summary": "Dispose an Agent approval with a phrase (one-time authorization)."
+        }
+      }
+    },
+    "/agent/sessions/{id}/assign": {
+      "post": {
+        "operationId": "AgentController_assignSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignAgentSessionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignAgentSessionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "交接 Agent 会话只读归属（或清空交接人）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Hand off an agent session's read-only ownership (or clear the handoff recipient)"
         }
       }
     },
@@ -57344,12 +58859,12 @@
             "bearer": []
           }
         ],
-        "summary": "批量批准 / 拒绝（逐条走底层 service，可部分成功）",
+        "summary": "批量批准 / 拒绝（逐条服务层鉴权 + 底层 service 处置，可部分成功）",
         "tags": [
           "Approval Center"
         ],
         "x-i18n-en": {
-          "summary": "Batch approve / deny (calls underlying service per item; partial success supported)"
+          "summary": "Batch approve / reject (per-item service-layer authorization + underlying service handling; partial success allowed)"
         }
       }
     },
@@ -57472,7 +58987,8 @@
             "schema": {
               "enum": [
                 "agent_approval",
-                "employee_grant_request"
+                "employee_grant_request",
+                "employee_decision"
               ],
               "type": "string"
             },
@@ -57537,12 +59053,12 @@
             "bearer": []
           }
         ],
-        "summary": "跨源待办统一列表（数据库层 UNION ALL 排序分页）",
+        "summary": "跨源待办统一列表（ADMIN 全量；普通用户限本人待办与生效委托）",
         "tags": [
           "Approval Center"
         ],
         "x-i18n-en": {
-          "summary": "Unified cross-source todo list (database-level UNION ALL ordered pagination)"
+          "summary": "Unified cross-source todo list (full for ADMIN; regular users limited to their own todos and active delegations)"
         }
       }
     },
@@ -59383,6 +60899,51 @@
         "x-i18n-en": {
           "description": "Filter audit logs exactly by (resource, resourceId) (same {data,total} envelope as GET /audit, ordered createdAt DESC, id DESC, reusing pagination and action/actionLike/result filters). Accessible to logged-in users, with per-resource ownership checks: task / task_execution requires the task's ownerUserId or ADMIN; project / project_member requires the project's admin/owner or ADMIN; employee / employee_grant / employee_grant_request requires holding an employee_grant with status=active, or ADMIN; any other resource is ADMIN-only (fail-closed). Unauthorized access and a nonexistent resource both return 403, without leaking existence. Read-only append-only audit table.",
           "summary": "Query the audit trail by a single resource handle (per-resource ownership check)"
+        }
+      }
+    },
+    "/audit/verify-chain": {
+      "get": {
+        "description": "按确定性 (id ASC) 顺序，从最早一条非空 rowHash 起逐行重算 SHA-256 并校验 prevHash 衔接关系。存量旧行（rowHash IS NULL）自动跳过。仅管理员可调用。",
+        "operationId": "AuditController_verifyChain",
+        "parameters": [
+          {
+            "description": "最多校验的链式审计日志条数（默认 10000，范围 1..50000）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 50000,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum number of chained audit log rows to verify (default 10000, range 1..50000)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerifyChainResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "校验审计日志哈希链完整性（仅管理员）",
+        "tags": [
+          "audit"
+        ],
+        "x-i18n-en": {
+          "description": "In deterministic (id ASC) order, recompute SHA-256 row by row starting from the earliest non-null rowHash and verify prevHash linkage. Legacy rows (rowHash IS NULL) are skipped automatically. Admin only.",
+          "summary": "Verify audit log hash chain integrity (admin only)"
         }
       }
     },
@@ -63407,11 +64968,11 @@
     },
     "/cost-attribution": {
       "get": {
-        "description": "聚合成功调用并按既有归属链归因；无价格的行标记 unpricedCalls 且 cost 记 0。",
+        "description": "聚合成功调用并按点时单价与多项目等分规则归因，可选与 Agent 步骤成本并排对账；无价格的行标记 unpricedCalls 且 cost 记 0。",
         "operationId": "CostAttributionController_list",
         "parameters": [
           {
-            "description": "归因维度：project / team / employee",
+            "description": "归因维度：project / team（部门）/ employee",
             "in": "query",
             "name": "groupBy",
             "required": false,
@@ -63424,7 +64985,23 @@
               ],
               "type": "string"
             },
-            "x-i18n-en": "Attribution dimension: project / team / employee"
+            "x-i18n-en": "Attribution dimension: project / team (department) / employee"
+          },
+          {
+            "description": "数据来源：gateway（仅网关，默认）/ agent_step（仅 Agent 步骤）/ both（网关与 Agent 步骤并排对账）",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "gateway",
+              "enum": [
+                "gateway",
+                "agent_step",
+                "both"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Data source: gateway (gateway only, default) / agent_step (agent steps only) / both (gateway and agent steps reconciled side by side)"
           },
           {
             "description": "窗起点（ISO 时刻或 YYYY-MM-DD，缺省回看 30 天）",
@@ -63495,23 +65072,23 @@
             "bearer": []
           }
         ],
-        "summary": "按项目 / 团队 / 员工分摊 LLM 调用成本（ADMIN，只读查询时归因）",
+        "summary": "按项目 / 团队（部门） / 员工分摊 LLM 调用成本（ADMIN）",
         "tags": [
           "CostAttribution"
         ],
         "x-i18n-en": {
-          "description": "Aggregates successful calls along the existing attribution chain; rows without a price count as unpricedCalls with cost 0.",
-          "summary": "Allocate LLM call costs by project, team, or employee (ADMIN, read-only query-time attribution)"
+          "description": "Aggregates successful calls and attributes them using point-in-time prices and multi-project even-split rules, optionally reconciled side by side with agent step costs; rows without a price are flagged unpricedCalls with cost 0.",
+          "summary": "Attribute LLM call costs by project / team (department) / employee (ADMIN)"
         }
       }
     },
     "/cost-attribution/export": {
       "get": {
-        "description": "按项目 / 团队 / 员工导出只读归因结果；未命中单价的行金额恒为 0，不编造金额。",
+        "description": "按项目 / 团队（部门） / 员工导出只读归因结果；未命中单价的行金额恒为 0，不编造金额。",
         "operationId": "CostAttributionController_exportCsv",
         "parameters": [
           {
-            "description": "归因维度：project / team / employee",
+            "description": "归因维度：project / team（部门）/ employee",
             "in": "query",
             "name": "groupBy",
             "required": false,
@@ -63524,7 +65101,23 @@
               ],
               "type": "string"
             },
-            "x-i18n-en": "Attribution dimension: project / team / employee"
+            "x-i18n-en": "Attribution dimension: project / team (department) / employee"
+          },
+          {
+            "description": "数据来源：gateway（仅网关，默认）/ agent_step（仅 Agent 步骤）/ both（网关与 Agent 步骤并排对账）",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "gateway",
+              "enum": [
+                "gateway",
+                "agent_step",
+                "both"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Data source: gateway (gateway only, default) / agent_step (agent steps only) / both (gateway and agent steps reconciled side by side)"
           },
           {
             "description": "窗起点（ISO 时刻或 YYYY-MM-DD，缺省回看 30 天）",
@@ -63601,8 +65194,134 @@
           "CostAttribution"
         ],
         "x-i18n-en": {
-          "description": "Exports read-only attribution grouped by project, team, or employee; unpriced rows always carry 0 cost and are never fabricated.",
+          "description": "Export read-only attribution results by project / team (department) / employee; rows without a matched price have amount 0 — amounts are never fabricated.",
           "summary": "Export cost attribution CSV (UTF-8 BOM, escaped fields, same filters as list)"
+        }
+      }
+    },
+    "/cost-attribution/snapshots": {
+      "get": {
+        "description": "按账期倒序返回月度冻结快照（支持按 periodMonth / groupBy 过滤）。",
+        "operationId": "CostAttributionController_listSnapshots",
+        "parameters": [
+          {
+            "description": "按自然月过滤（YYYY-MM）",
+            "in": "query",
+            "name": "periodMonth",
+            "required": false,
+            "schema": {
+              "example": "2026-12",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by calendar month (YYYY-MM)"
+          },
+          {
+            "description": "按归因维度过滤（project / team / employee）",
+            "in": "query",
+            "name": "groupBy",
+            "required": false,
+            "schema": {
+              "enum": [
+                "project",
+                "team",
+                "employee"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by attribution dimension (project / team / employee)"
+          },
+          {
+            "description": "返回快照条数上限",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 36,
+              "maximum": 120,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum number of snapshots to return"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostAttributionSnapshotListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE"
+          },
+          "403": {
+            "description": "COST_ATTRIBUTION_FORBIDDEN"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出已冻结的月度成本分摊快照（ADMIN）",
+        "tags": [
+          "CostAttribution"
+        ],
+        "x-i18n-en": {
+          "description": "Returns monthly frozen snapshots ordered by period descending (supports periodMonth / groupBy filters).",
+          "summary": "List frozen monthly cost attribution snapshots (ADMIN)"
+        }
+      }
+    },
+    "/cost-attribution/snapshots/generate": {
+      "post": {
+        "description": "按自然月计算并写入 cost_attribution_snapshots（默认生成 project / team / employee 全部维度）。",
+        "operationId": "CostAttributionController_generateSnapshot",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateCostSnapshotDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateCostSnapshotResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE"
+          },
+          "403": {
+            "description": "COST_ATTRIBUTION_FORBIDDEN"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "手工生成或刷新指定月份的成本分摊冻结快照（ADMIN）",
+        "tags": [
+          "CostAttribution"
+        ],
+        "x-i18n-en": {
+          "description": "Computes by calendar month and writes to cost_attribution_snapshots (generates all dimensions: project / team / employee by default).",
+          "summary": "Manually generate or refresh the frozen cost attribution snapshot for a given month (ADMIN)"
         }
       }
     },
@@ -63881,8 +65600,8 @@
             "description": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND"
           },
           "409": {
-            "description": "EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer / scopeId / availableRu / requestedRu）",
-            "x-i18n-en": "EMPLOYEE_BUDGET_EXHAUSTED: a level has insufficient balance (params.layer / scopeId / availableRu / requestedRu)"
+            "description": "EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer=employee_budget，params.scope / scopeId / availableRu / requestedRu）",
+            "x-i18n-en": "EMPLOYEE_BUDGET_EXHAUSTED: insufficient balance at a layer (params.layer=employee_budget, params.scope / scopeId / availableRu / requestedRu)"
           }
         },
         "security": [
@@ -64686,6 +66405,17 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "按父委派单 id 过滤：只返回该父单直接派生的子委派（X-6 fan-in 读面）",
+            "in": "query",
+            "name": "parentDelegationId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by parent delegation id: returns only child delegations directly derived from that parent (X-6 fan-in read surface)"
           }
         ],
         "responses": {
@@ -64705,12 +66435,12 @@
             "bearer": []
           }
         ],
-        "summary": "委派列表（sent/received/all 视角 + 状态/员工筛选，分页）",
+        "summary": "委派列表（sent/received/all 视角 + 状态/员工/父单筛选，分页；带子单与顶层汇总）",
         "tags": [
           "EmployeeDelegation"
         ],
         "x-i18n-en": {
-          "summary": "Delegation list (sent/received/all perspective + status/employee filters, paginated)"
+          "summary": "Delegation list (sent/received/all views + status/employee/parent filters, paginated; includes child summary and top-level summary)"
         }
       },
       "post": {
@@ -66659,7 +68389,8 @@
                 "succeeded",
                 "skipped_cooldown",
                 "skipped_budget",
-                "failed"
+                "failed",
+                "missed"
               ],
               "type": "string"
             },
@@ -69017,6 +70748,61 @@
         }
       }
     },
+    "/employees/{id}/appointments": {
+      "get": {
+        "operationId": "EmployeeAppointmentController_listAppointments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "返回条数（默认 20、上限 100）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Number of items to return (default 20, max 100)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeAppointmentListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "EMPLOYEE_NOT_FOUND：员工不存在",
+            "x-i18n-en": "EMPLOYEE_NOT_FOUND: employee not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "员工任免/异动时间线（按生效时刻倒序）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee appointment/transfer timeline (ordered by effective time descending)"
+        }
+      }
+    },
     "/employees/{id}/archive": {
       "post": {
         "operationId": "EmployeeController_archive",
@@ -70134,6 +71920,49 @@
         ],
         "x-i18n-en": {
           "summary": "Offboarding checklist for archiving an employee (read-only: open work items / unclosed delegations / pending decision requests / enabled charters / valid leases)"
+        }
+      }
+    },
+    "/employees/{id}/reactivate": {
+      "post": {
+        "operationId": "EmployeeAppointmentController_reactivate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeReactivateResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "EMPLOYEE_NOT_FOUND：员工不存在",
+            "x-i18n-en": "EMPLOYEE_NOT_FOUND: employee not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "复职：archived 员工条件复活为 draft（不自动恢复触发器/章程/授权/旧委派）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Reactivate: conditionally revive an archived employee to draft (does not auto-restore triggers/charters/grants/legacy delegations)"
         }
       }
     },
@@ -72381,6 +74210,34 @@
                     },
                     "type": "array",
                     "x-i18n-en": "List of target executor IDs; empty = all"
+                  },
+                  "percent": {
+                    "description": "percent 策略目标百分比（strategy=percent 时生效）",
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer",
+                    "x-i18n-en": "Target percentage for the percent strategy (effective when strategy=percent)"
+                  },
+                  "ring": {
+                    "description": "ring 策略批次环（strategy=ring 时生效）",
+                    "enum": [
+                      "canary",
+                      "1",
+                      "10",
+                      "50",
+                      "100"
+                    ],
+                    "type": "string",
+                    "x-i18n-en": "Batch ring for the ring strategy (effective when strategy=ring)"
+                  },
+                  "strategy": {
+                    "description": "灰度策略：ring=按批次环，percent=按百分比；缺省=全量推送",
+                    "enum": [
+                      "ring",
+                      "percent"
+                    ],
+                    "type": "string",
+                    "x-i18n-en": "Rollout strategy: ring = by batch ring, percent = by percentage; omitted = full push"
                   }
                 },
                 "type": "object"
@@ -72425,7 +74282,18 @@
       "get": {
         "description": "获取执行器列表（按 createdAt 降序），包含在线状态、分组与标签。**不支持分页**：page/pageSize 等查询参数不被接受（忽略而非报错）；服务端按创建时间只返回最新 EXECUTOR_LIST_LIMIT（500）台，超出部分被截断。截断信号：GET /executors/runtime-config 的 listLimit/executorTotal 字段，调用方在 total > listLimit 时须呈现「仅显示前 N / 共 M 台」类告警，不得把截断结果当作全量。",
         "operationId": "ExecutorController_findAll",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "仅返回当前用户绑定/关联的执行器（1/true 开启；ApiKey 机器凭据返回空列表）",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Only return executors bound to / associated with the current user (1/true to enable; API key machine credentials get an empty list)"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -73702,6 +75570,67 @@
         "x-i18n-en": {
           "description": "Get the executor's performance metrics for the last 7 days, including total execution count, success rate, and average duration. FEAT-04: the response also carries `history` - executor_metrics_history samples from the last 24 hours aggregated into fixed 15-minute AVG buckets (<=96 points, ascending; each point is {timestamp, cpuUsage, memUsage, runningTaskCount}; when a bucket has no reported values, cpuUsage/memUsage are null). An empty array is returned when the executor has no historical samples - the admin console renders its empty state from this.",
           "summary": "Get executor performance metrics"
+        }
+      }
+    },
+    "/executors/{id}/oplog": {
+      "get": {
+        "description": "仅 ADMIN：代理读取在线 push 执行器 /api/oplog（30s 缓存，refresh=1 强制刷新）。",
+        "operationId": "ExecutorController_getExecutorOplog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "返回日志末尾行数",
+            "in": "query",
+            "name": "tail",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Number of trailing log lines to return"
+          },
+          {
+            "description": "1 = 跳过 30s 缓存强制刷新",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "1 = bypass the 30s cache and force refresh"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorOplogResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "获取执行器实时运维日志",
+        "tags": [
+          "Executors"
+        ],
+        "x-i18n-en": {
+          "description": "ADMIN only: proxy-read the online push executor's /api/oplog (30s cache; refresh=1 forces a refresh).",
+          "summary": "Fetch live executor ops logs"
         }
       }
     },
@@ -75814,6 +77743,68 @@
         ],
         "x-i18n-en": {
           "summary": "Create knowledge document (project visibility requires project membership or ADMIN)"
+        }
+      }
+    },
+    "/kb-docs/export": {
+      "get": {
+        "operationId": "KbDocController_exportDocs",
+        "parameters": [
+          {
+            "description": "按所属项目过滤；省略 = 当前调用者可见的全部文档",
+            "in": "query",
+            "name": "projectId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by project; omitted = all documents visible to the caller"
+          },
+          {
+            "description": "导出格式：md（Markdown 文本）/ json（结构化 JSON）",
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "enum": [
+                "md",
+                "json"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Export format: md (Markdown text) / json (structured JSON)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Markdown / JSON 附件导出（Res 直传，UTF-8）",
+            "x-i18n-en": "Markdown / JSON attachment export (passed through via Res, UTF-8)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "导出知识库文档（md / json 流式下载，沿用可见性过滤）",
+        "tags": [
+          "Knowledge Base"
+        ],
+        "x-i18n-en": {
+          "summary": "Export knowledge base documents (md / json streaming download, reusing visibility filters)"
         }
       }
     },
@@ -80935,6 +82926,65 @@
       }
     },
     "/oncall/alerts": {
+      "get": {
+        "operationId": "OncallController_listAlertLogs",
+        "parameters": [
+          {
+            "description": "按路由状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "routed",
+                "acknowledged",
+                "escalated",
+                "deduped",
+                "unmatched"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by routing status"
+          },
+          {
+            "description": "返回条数上限（默认 50，最大 200）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum number of items to return (default 50, max 200)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AlertRouteLogDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出告警路由日志（支持按 status 过滤）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "List alert routing logs (supports filtering by status)"
+        }
+      },
       "post": {
         "operationId": "OncallController_routeAlert",
         "parameters": [],
@@ -83348,6 +85398,38 @@
         }
       }
     },
+    "/personal-automations/recipes": {
+      "get": {
+        "description": "返回可直接预填触发器 + 动作的精选模板目录（数字员工 / 入站 Webhook / 定时 / 任务），不落库、不按用户隔离。",
+        "operationId": "PersonalAutomationsController_listRecipes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAutomationRecipeListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "内置精选个人自动化模板（6 条）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "Returns a curated template catalog that can prefill triggers + actions (digital employee / inbound webhook / schedule / task); not persisted and not per-user.",
+          "summary": "Built-in curated personal automation templates (6)"
+        }
+      }
+    },
     "/personal-automations/runs": {
       "get": {
         "description": "可按 status（ok / failed / skipped）过滤。",
@@ -83411,6 +85493,68 @@
         "x-i18n-en": {
           "description": "Can be filtered by status (ok / failed / skipped).",
           "summary": "Paginated run records across all of the current user's rules (newest first)"
+        }
+      }
+    },
+    "/personal-automations/webhooks/{automationId}": {
+      "post": {
+        "description": "公开机器调用端点。需要 Authorization: Bearer <token> 或 X-Webhook-Token 请求头，令牌通过 POST /api/personal-automations/:id/webhook-token/rotate 一次性获取。请求体为 JSON（≤64KB），其字段会作为 `{{event.*}}` 变量供 run_employee 模板渲染；触发同样经过规则级冷却与回环防护。",
+        "operationId": "PersonalAutomationWebhookController_receive",
+        "parameters": [
+          {
+            "description": "规则 UUID（triggerType=webhook）",
+            "in": "path",
+            "name": "automationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Rule UUID (triggerType=webhook)"
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-webhook-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "content-length",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAutomationDispatchResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "入站 Webhook 触发个人自动化规则",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "Public machine-call endpoint. Requires an Authorization: Bearer <token> or X-Webhook-Token header; obtain the token once via POST /api/personal-automations/:id/webhook-token/rotate. The request body is JSON (<= 64KB) and its fields are exposed as `{{event.*}}` variables for run_employee template rendering; triggers also go through rule-level cooldown and loop protection.",
+          "summary": "Inbound webhook triggers a personal automation rule"
         }
       }
     },
@@ -83696,6 +85840,47 @@
         "x-i18n-en": {
           "description": "Conditional write: returns 409 INVALID_STATE when a concurrent status change makes the condition unmatched.",
           "summary": "Enable / disable a personal automation rule (owner only)"
+        }
+      }
+    },
+    "/personal-automations/{id}/webhook-token/rotate": {
+      "post": {
+        "description": "生成 32 字节随机令牌，明文仅在本次响应返回一次；库内只存 sha256 哈希与前缀，旧令牌立即失效。",
+        "operationId": "PersonalAutomationsController_rotateWebhookToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatePersonalAutomationWebhookTokenResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "生成 / 轮换入站 Webhook 令牌（仅本人）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "Generates a 32-byte random token; the plaintext is returned only once in this response. Only its sha256 hash and prefix are stored, and the old token is invalidated immediately.",
+          "summary": "Generate / rotate the inbound webhook token (owner only)"
         }
       }
     },
@@ -85404,6 +87589,49 @@
         }
       }
     },
+    "/runs/{runId}/overview": {
+      "get": {
+        "operationId": "RunOverviewController_overview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOverviewResponseDto"
+                }
+              }
+            },
+            "description": "聚合概览（分段信封，degraded 段 data 为 null）",
+            "x-i18n-en": "Aggregated overview (sectioned envelope; data is null for degraded sections)"
+          },
+          "404": {
+            "description": "ORCH_AGENT_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "聚合一次 agent_run 的会话 / 工具调用计数 / 工作项 / 产物 / 成本，各分段独立降级",
+        "tags": [
+          "RunOverview"
+        ],
+        "x-i18n-en": {
+          "summary": "Aggregate session / tool call counts / work items / artifacts / cost for one agent_run, each section degrading independently"
+        }
+      }
+    },
     "/scim/admin/tokens": {
       "get": {
         "operationId": "ScimAdminController_list",
@@ -85560,7 +87788,7 @@
           {
             "in": "query",
             "name": "filter",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85568,7 +87796,7 @@
           {
             "in": "query",
             "name": "startIndex",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85576,7 +87804,7 @@
           {
             "in": "query",
             "name": "count",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85714,7 +87942,7 @@
           {
             "in": "query",
             "name": "filter",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85722,7 +87950,7 @@
           {
             "in": "query",
             "name": "startIndex",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85730,7 +87958,7 @@
           {
             "in": "query",
             "name": "count",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -90675,6 +92903,45 @@
         }
       }
     },
+    "/users/{id}/local-file-access": {
+      "get": {
+        "operationId": "UsersController_localFileAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLocalFileAccessListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "查看用户的本地文件访问授权（设备凭据指纹前缀、过期时间、关联员工/会话）",
+        "tags": [
+          "Users"
+        ],
+        "x-i18n-en": {
+          "summary": "View a user's local file access authorizations (device credential fingerprint prefix, expiry, associated employee/session)"
+        }
+      }
+    },
     "/users/{id}/offboard": {
       "post": {
         "operationId": "UsersController_offboard",
@@ -90800,6 +93067,46 @@
         ],
         "x-i18n-en": {
           "summary": "OpenAI-compatible chat completion (non-streaming or SSE streaming)"
+        }
+      }
+    },
+    "/v1/embeddings": {
+      "post": {
+        "operationId": "LlmGatewayController_createEmbeddings",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddingRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbeddingResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "OpenAI 兼容文本向量（/v1/embeddings 透传）",
+        "tags": [
+          "LLM 网关"
+        ],
+        "x-i18n-en": {
+          "summary": "OpenAI-compatible text embeddings (/v1/embeddings passthrough)"
         }
       }
     },

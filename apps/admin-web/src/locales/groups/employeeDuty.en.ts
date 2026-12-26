@@ -69,6 +69,7 @@ export default {
   'employeeDuty.status.skipped_cooldown': 'Skipped (Cooldown)',
   'employeeDuty.status.skipped_budget': 'Skipped (Budget)',
   'employeeDuty.status.failed': 'Failed',
+  'employeeDuty.status.missed': 'Missed',
 
   'employeeDuty.source.cron': 'Scheduled',
   'employeeDuty.source.manual': 'Manual',

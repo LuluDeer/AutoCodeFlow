@@ -11,7 +11,10 @@ import { UserRole } from "../../users/entities/user.entity";
 import { escapeLikePattern } from "../../audit/audit.service";
 import { AGENT_STEP_ROLES } from "../entities/agent-step.entity";
 import type { AgentStep } from "../entities/agent-step.entity";
-import { viewerOwnerTokens } from "../runtime/agent-session-ownership";
+import {
+  resolveViewerUserId,
+  viewerOwnerTokens,
+} from "../runtime/agent-session-ownership";
 import {
   SESSION_QUERY_DEFAULT_LIMIT,
   SESSION_QUERY_MAX_DOC_TEXT_CHARS,
@@ -219,6 +222,51 @@ export function resolveSessionQueryOwnerTokens(
   if (viewer === null) return []; // 显式无主体：fail-closed
   if (viewer.role === UserRole.ADMIN) return null; // 管理员全量
   return viewerOwnerTokens(viewer);
+}
+
+/**
+ * Wave 41（r77 B-1）：非 ADMIN 读面可见的受托用户编号。
+ * ADMIN / 内部调用 / 显式无主体均返回 null；普通用户返回正安全整数用户 id。
+ */
+export function resolveSessionQueryAssigneeId(
+  viewer?: AuthUser | null,
+): number | null {
+  if (viewer === undefined || viewer === null) return null;
+  if (viewer.role === UserRole.ADMIN) return null;
+  return resolveViewerUserId(viewer);
+}
+
+/**
+ * Wave 41（r77 B-1）：构造非 ADMIN 会话只读可见性的 SQL 谓词片段。
+ * 放行原发起人（`s."createdBy" = ANY($n::text[])`）或交接接收人
+ * （`s."assignedToUserId" = $m`）；两者皆空时 fail-closed 返回 `1 = 0`。
+ */
+export function buildSessionVisibilityPredicate(
+  ownerTokens: string[],
+  assigneeUserId: number | null | undefined,
+  startParamIndex: number,
+): { clause: string; params: unknown[] } {
+  const params: unknown[] = [];
+  const parts: string[] = [];
+  if (ownerTokens.length > 0) {
+    params.push(ownerTokens);
+    parts.push(
+      `s."createdBy" = ANY($${startParamIndex + params.length - 1}::text[])`,
+    );
+  }
+  if (
+    typeof assigneeUserId === "number" &&
+    Number.isSafeInteger(assigneeUserId) &&
+    assigneeUserId > 0
+  ) {
+    params.push(assigneeUserId);
+    parts.push(
+      `s."assignedToUserId" = $${startParamIndex + params.length - 1}`,
+    );
+  }
+  if (parts.length === 0) return { clause: "1 = 0", params };
+  if (parts.length === 1) return { clause: parts[0], params };
+  return { clause: `(${parts.join(" OR ")})`, params };
 }
 
 /** 一篇待 upsert 的检索文档。 */

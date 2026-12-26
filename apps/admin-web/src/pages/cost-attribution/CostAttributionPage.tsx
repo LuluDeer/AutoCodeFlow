@@ -8,8 +8,15 @@ import {
   Segmented,
   Space,
   Statistic,
+  Tabs,
+  Tag,
+  Tooltip,
 } from 'antd';
-import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  DownloadOutlined,
+  InfoCircleOutlined,
+  ReloadOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { Dayjs } from 'dayjs';
 
@@ -20,16 +27,29 @@ import {
 import PageHeader from '../../components/PageHeader';
 import { message } from '../../utils/toast';
 import { getErrMsg } from '../../utils/error';
+import CostAttributionSnapshotsPanel from './CostAttributionSnapshotsPanel';
 import CostAttributionTable from './CostAttributionTable';
-import { formatCoverage, formatMicroUsd } from './costAttributionFormat';
-import type { CostAttributionGroupBy, CostAttributionResult } from './types';
+import {
+  formatCoverage,
+  formatMicroUsd,
+  formatSignedMicroUsd,
+} from './costAttributionFormat';
+import type {
+  CostAttributionGroupBy,
+  CostAttributionResult,
+  CostAttributionSource,
+} from './types';
 
 type DateRange = [Dayjs | null, Dayjs | null] | null;
 
-/** W16-10 成本分摊页（ADMIN-only，只读）：groupBy 切换 + 日期范围 + 汇总 + CSV。 */
+/** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 月度冻结快照。 */
 export default function CostAttributionPage() {
   const { t } = useTranslation();
+  const [activeTab, setActiveTab] = useState<'realtime' | 'snapshots'>(
+    'realtime',
+  );
   const [groupBy, setGroupBy] = useState<CostAttributionGroupBy>('project');
+  const [source, setSource] = useState<CostAttributionSource>('both');
   const [range, setRange] = useState<DateRange>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -40,6 +60,7 @@ export default function CostAttributionPage() {
 
   const buildFilter = useCallback((): {
     groupBy: CostAttributionGroupBy;
+    source: CostAttributionSource;
     from?: string;
     to?: string;
   } => {
@@ -47,10 +68,11 @@ export default function CostAttributionPage() {
     const to = range?.[1]?.format('YYYY-MM-DD');
     return {
       groupBy,
+      source,
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
     };
-  }, [groupBy, range]);
+  }, [groupBy, source, range]);
 
   const reload = useCallback(
     async (signal?: AbortSignal) => {
@@ -73,13 +95,19 @@ export default function CostAttributionPage() {
   );
 
   useEffect(() => {
+    if (activeTab !== 'realtime') return;
     const controller = new AbortController();
     void reload(controller.signal);
     return () => controller.abort();
-  }, [reload]);
+  }, [activeTab, reload]);
 
   const handleGroupByChange = useCallback((next: CostAttributionGroupBy) => {
     setGroupBy(next);
+    setPage(1);
+  }, []);
+
+  const handleSourceChange = useCallback((next: CostAttributionSource) => {
+    setSource(next);
     setPage(1);
   }, []);
 
@@ -117,33 +145,13 @@ export default function CostAttributionPage() {
   }, [buildFilter, t]);
 
   const summary = data?.summary;
+  const showReconciliation = source !== 'gateway';
+  const isLowerBound = Boolean(
+    summary?.amountIsLowerBound || (summary?.unpricedCalls ?? 0) > 0,
+  );
 
-  return (
-    <div data-testid="cost-attribution-page">
-      <PageHeader
-        title={t('costAttribution.title')}
-        description={t('costAttribution.description')}
-        extra={
-          <Space>
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={() => void reload()}
-              loading={loading}
-            >
-              {t('costAttribution.action.refresh')}
-            </Button>
-            <Button
-              type="primary"
-              icon={<DownloadOutlined />}
-              onClick={() => void handleExport()}
-              loading={exporting}
-            >
-              {t('costAttribution.export.button')}
-            </Button>
-          </Space>
-        }
-      />
-
+  const realtimeContent = (
+    <>
       <Space wrap style={{ marginBottom: 16 }}>
         <Segmented<CostAttributionGroupBy>
           value={groupBy}
@@ -152,6 +160,15 @@ export default function CostAttributionPage() {
             { label: t('costAttribution.groupBy.project'), value: 'project' },
             { label: t('costAttribution.groupBy.team'), value: 'team' },
             { label: t('costAttribution.groupBy.employee'), value: 'employee' },
+          ]}
+        />
+        <Segmented<CostAttributionSource>
+          value={source}
+          onChange={handleSourceChange}
+          options={[
+            { label: t('costAttribution.source.both'), value: 'both' },
+            { label: t('costAttribution.source.gateway'), value: 'gateway' },
+            { label: t('costAttribution.source.agentStep'), value: 'agent_step' },
           ]}
         />
         <DatePicker.RangePicker
@@ -175,15 +192,51 @@ export default function CostAttributionPage() {
       ) : null}
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={24} sm={8}>
+        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8}>
           <Card size="small">
             <Statistic
-              title={t('costAttribution.summary.totalCost')}
+              title={
+                <Space size={6}>
+                  <span>{t('costAttribution.summary.totalCost')}</span>
+                  {isLowerBound ? (
+                    <Tooltip
+                      title={t('costAttribution.summary.lowerBoundTooltip', {
+                        count: summary?.unpricedCalls ?? 0,
+                      })}
+                    >
+                      <Tag color="orange" icon={<InfoCircleOutlined />}>
+                        {t('costAttribution.tag.lowerBound')}
+                      </Tag>
+                    </Tooltip>
+                  ) : null}
+                </Space>
+              }
               value={formatMicroUsd(summary?.totalCostMicroUsd)}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={8}>
+        {showReconciliation ? (
+          <Col xs={24} sm={12} lg={6}>
+            <Card size="small">
+              <Statistic
+                title={t('costAttribution.summary.agentStepCost')}
+                value={formatMicroUsd(
+                  summary?.totalAgentStepCostMicroUsd ?? '0',
+                )}
+                suffix={
+                  <Tooltip title={t('costAttribution.summary.reconciliationTooltip')}>
+                    <span style={{ fontSize: 12, marginInlineStart: 6 }}>
+                      {t('costAttribution.summary.deltaSuffix', {
+                        delta: formatSignedMicroUsd(summary?.reconciliationDeltaMicroUsd ?? '0'),
+                      })}
+                    </span>
+                  </Tooltip>
+                }
+              />
+            </Card>
+          </Col>
+        ) : null}
+        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8}>
           <Card size="small">
             <Statistic
               title={t('costAttribution.summary.totalCalls')}
@@ -191,7 +244,7 @@ export default function CostAttributionPage() {
             />
           </Card>
         </Col>
-        <Col xs={24} sm={8}>
+        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8}>
           <Card size="small">
             <Statistic
               title={t('costAttribution.summary.unpricedCoverage')}
@@ -209,9 +262,57 @@ export default function CostAttributionPage() {
           page={data?.page ?? page}
           pageSize={data?.pageSize ?? pageSize}
           total={data?.total ?? 0}
+          showReconciliation={showReconciliation}
           onPageChange={handlePageChange}
         />
       </Card>
+    </>
+  );
+
+  return (
+    <div data-testid="cost-attribution-page">
+      <PageHeader
+        title={t('costAttribution.title')}
+        description={t('costAttribution.description')}
+        extra={
+          activeTab === 'realtime' ? (
+            <Space>
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={() => void reload()}
+                loading={loading}
+              >
+                {t('costAttribution.action.refresh')}
+              </Button>
+              <Button
+                type="primary"
+                icon={<DownloadOutlined />}
+                onClick={() => void handleExport()}
+                loading={exporting}
+              >
+                {t('costAttribution.export.button')}
+              </Button>
+            </Space>
+          ) : null
+        }
+      />
+
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setActiveTab(key as 'realtime' | 'snapshots')}
+        items={[
+          {
+            key: 'realtime',
+            label: t('costAttribution.tab.realtime'),
+            children: realtimeContent,
+          },
+          {
+            key: 'snapshots',
+            label: t('costAttribution.tab.snapshots'),
+            children: <CostAttributionSnapshotsPanel />,
+          },
+        ]}
+      />
     </div>
   );
 }

@@ -48,6 +48,18 @@ export function ApprovalDetailDrawer({
           <Descriptions.Item label={t('approvalCenter.drawer.requester')}>
             {item.requesterId ?? '—'}
           </Descriptions.Item>
+          {item.decisionBasis === 'delegation' || item.onBehalfOfUserId ? (
+            <Descriptions.Item
+              label={t('approvalCenter.delegation.basisLabel')}
+            >
+              <Tag color="purple" data-testid="approval-delegation-badge">
+                {t('approvalCenter.delegation.onBehalfOf', {
+                  name:
+                    item.onBehalfOfUsername ?? item.onBehalfOfUserId ?? '—',
+                })}
+              </Tag>
+            </Descriptions.Item>
+          ) : null}
           <Descriptions.Item label={t('approvalCenter.drawer.employee')}>
             {item.employeeId ?? '—'}
           </Descriptions.Item>

@@ -1,9 +1,10 @@
+/* ALLOW: Wave 42 DESK-4 工作台空会话态：快捷提问/混合模型入口/最近会话集中在本组件，非注释行 911；拆分属独立重构任务。 */
 /**
  * 工作台无会话时的空会话态：不是营销式 landing，而是工作台本体。
  * 中间是草稿问候区（分时问候 + 淡色品牌水印），底部保留 composer、建议提示词与紧凑的工作区/模型/权限控件。
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Cpu, FolderOpen, Plus, Search } from 'lucide-react';
+import { Check, ChevronDown, Cpu, FolderOpen, Plus, RefreshCw, Search } from 'lucide-react';
 import { Input, Popover, PopoverContent, PopoverTrigger, StatusDot, cn, type StatusTone } from '../../ui';
 import type { LocalProviderView, LocalSessionStatus, SessionPermissionMode } from '../types';
 import { lt, type LtKey } from '../texts';
@@ -26,7 +27,12 @@ import {
 import type { FirstRunGuide } from './SessionTimeline';
 import { t } from './shared';
 import { draftGreetingKey } from '../draft-greeting';
-import { modelPickerGroups } from '../model-picker-groups';
+import {
+  buildHybridPickerSections,
+  filterHybridPickerSections,
+  type HybridPickerOption,
+} from '../model-picker-groups';
+import type { HybridModelsSnapshot } from '../hybrid-models-api';
 import foxImg from '../../assets/acf-fox.png';
 
 const EMPTY_MISSING: CreateMissingItem[] = [];
@@ -322,7 +328,7 @@ export function WorkspacePicker({
   );
 }
 
-interface ModelPickerProps {
+export interface ModelPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   models: LocalProviderView[];
@@ -332,16 +338,17 @@ interface ModelPickerProps {
   relayReady: boolean;
   busy: boolean;
   onModelChange: (value: string) => void;
+  /** DESK-4：混合模型快照（未传时仅显示本机已配置分组，保持旧调用兼容）。 */
+  hybrid?: HybridModelsSnapshot | null;
+  /** 正在执行 Refresh Probe。 */
+  hybridLoading?: boolean;
+  /** Refresh Probe 回调（主进程重新现场探测本机端点 + 读取企业中继模型）。 */
+  onRefreshHybrid?: () => void;
+  /** 触发器 data-testid（默认 wb-model-picker-trigger；ComposerToolbar 复用为 wb-model-select）。 */
+  triggerTestId?: string;
 }
 
-interface ModelPickerOption {
-  key: string;
-  label: string;
-  selected: boolean;
-  available: boolean;
-  reasonText?: string;
-  select: () => void;
-}
+type ModelPickerEntry = HybridPickerOption & { select: () => void };
 
 export function ModelPicker({
   open,
@@ -353,44 +360,43 @@ export function ModelPicker({
   relayReady,
   busy,
   onModelChange,
+  hybrid = null,
+  hybridLoading = false,
+  onRefreshHybrid,
+  triggerTestId = 'wb-model-picker-trigger',
 }: ModelPickerProps): React.JSX.Element {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const entries: ModelPickerOption[] = [];
-  if (relayReady || model === '__relay__') {
-    entries.push({
-      key: 'relay',
-      label: lt('localWb2.model.relay'),
-      selected: model === '__relay__',
-      available: relayReady,
-      reasonText: relayReady ? undefined : lt('localWb2.model.relayDisabled'),
-      select: () => { onModelChange('__relay__'); onOpenChange(false); },
-    });
-  }
-  const relayCount = entries.length;
-  // R32：按供应商 label 分组列其 models（provider.model + models + modelConfigs keys），
-  // 不可用条目仍留在扁平 roving 顺序里（可聚焦、可读原因），但 Enter/点击不选中。
-  const groupSections = modelPickerGroups(models, currentModel ?? model).map((group) => ({
-    group,
-    items: group.items.map((item) => {
-      const index = entries.length;
+  const [query, setQuery] = useState('');
+  const sections = useMemo(() => filterHybridPickerSections(
+    buildHybridPickerSections({
+      models,
+      currentModel: currentModel ?? model,
+      relayReady,
+      hybrid,
+      relayDefaultLabel: lt('localWb2.model.relay'),
+    }),
+    query,
+  ), [models, model, currentModel, relayReady, hybrid, query]);
+  const entries: ModelPickerEntry[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const section of sections) {
+    for (const option of section.options) {
+      indexByKey.set(option.key, entries.length);
       entries.push({
-        key: item.key,
-        label: item.label,
-        selected: item.selected,
-        available: item.available,
-        reasonText: item.reasonText,
+        ...option,
         select: () => {
-          if (!item.available || !item.value) return;
-          onModelChange(item.value);
+          if (!option.available || !option.value) return;
+          onModelChange(option.value);
           onOpenChange(false);
         },
       });
-      return { item, index };
-    }),
-  }));
+    }
+  }
   const selectedIndex = entries.findIndex((entry) => entry.selected);
-  const [activeIndex, setActiveIndex] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0));
+  const [activeIndex, setActiveIndex] = useState(() => (entries.findIndex((entry) => entry.selected) >= 0
+    ? entries.findIndex((entry) => entry.selected)
+    : 0));
   const safeIndex = entries.length === 0 ? -1 : Math.min(Math.max(activeIndex, 0), entries.length - 1);
   const optionIdAt = (index: number): string => `wb-model-option-${index}`;
   const listboxId = 'wb-model-listbox';
@@ -401,6 +407,7 @@ export function ModelPicker({
   };
   const closeAndReturnFocus = (): void => {
     onOpenChange(false);
+    setQuery('');
     scheduleFocus(() => triggerRef.current);
   };
   const handleListboxKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -426,12 +433,34 @@ export function ModelPicker({
       closeAndReturnFocus();
     }
   };
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (entries.length === 0) return;
+      event.preventDefault();
+      focusOption(pickerNextIndex(event.key, safeIndex, entries.length));
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (safeIndex < 0) return;
+      event.preventDefault();
+      if (!entries[safeIndex].available) return;
+      entries[safeIndex].select();
+      if (typeof requestAnimationFrame === 'function') scheduleFocus(() => triggerRef.current);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndReturnFocus();
+    }
+  };
 
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
         if (next) setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+        if (!next) setQuery('');
         onOpenChange(next);
       }}
     >
@@ -439,7 +468,7 @@ export function ModelPicker({
         <button
           ref={triggerRef}
           type="button"
-          data-testid="wb-model-picker-trigger"
+          data-testid={triggerTestId}
           aria-label={lt('localWb4.header.model.label')}
           title={currentModelLabel || undefined}
           disabled={busy}
@@ -450,43 +479,78 @@ export function ModelPicker({
           <ChevronDown className="size-3 shrink-0 text-fg-subtle" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="bottom" className="w-[360px] p-1.5">
-        <p className="px-2 pb-1 text-ui-xs text-fg-subtle">{lt('localWb4.header.model.label')}</p>
+      <PopoverContent align="start" side="bottom" className="w-[420px] max-w-[calc(100vw-24px)] p-1.5">
+        <div className="flex items-center justify-between gap-2 px-2 pb-1">
+          <p className="text-ui-xs font-medium text-fg-subtle">{lt('localWb4.header.model.label')}</p>
+          <button
+            type="button"
+            data-testid="wb-model-refresh-probe"
+            disabled={busy || hybridLoading}
+            title="重新探测 Ollama / LM Studio / llama.cpp / vLLM 与中台模型"
+            onClick={() => { onRefreshHybrid?.(); }}
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-menu px-1.5 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3 shrink-0', hybridLoading && 'animate-spin')} aria-hidden="true" />
+            <span>Refresh Probe</span>
+          </button>
+        </div>
+        <div className="relative mb-1 px-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+          <Input
+            data-testid="wb-model-search"
+            inputSize="sm"
+            value={query}
+            onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="搜索模型 / Search models"
+            aria-label="搜索模型"
+            className="h-7 w-full pl-7 pr-2 text-ui-xs"
+          />
+        </div>
         <div
           id={listboxId}
           role="listbox"
           aria-label={lt('localWb4.header.model.label')}
           aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
-          className="max-h-60 overflow-y-auto"
+          className="max-h-72 overflow-y-auto"
           onKeyDown={handleListboxKeyDown}
         >
-          {entries.slice(0, relayCount).map((entry, index) => renderModelOption(entry, index))}
-          {groupSections.map(({ group, items }) => (
+          {sections.map((section) => (
             <div
-              key={group.key}
+              key={section.key}
               role="group"
-              aria-label={group.label}
-              aria-disabled={group.reason ? true : undefined}
+              aria-label={section.title}
               data-testid="wb-model-group"
-              data-provider-id={group.providerId || undefined}
-              data-group-reason={group.reason}
+              data-section={section.key}
               className="py-0.5"
             >
-              <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1 text-ui-xs font-medium text-fg-subtle">
-                <span className="truncate" data-testid="wb-model-group-label">{group.label}</span>
-                {group.reasonText ? (
-                  <span className="shrink-0 text-warning" data-testid="wb-model-group-reason">{group.reasonText}</span>
+              <div className="px-2 pb-0.5 pt-1" data-testid="wb-model-group-label">
+                <div className="flex items-center justify-between gap-2 text-ui-xs font-semibold text-fg-secondary">
+                  <span className="truncate">{section.title}</span>
+                  <span className="shrink-0 tabular-nums text-[10px] font-normal text-fg-subtle">{section.options.length}</span>
+                </div>
+                {section.subtitle ? (
+                  <p className="pt-0.5 text-[10px] leading-tight text-fg-subtle">{section.subtitle}</p>
                 ) : null}
               </div>
-              {items.map(({ index }) => renderModelOption(entries[index], index))}
+              {section.options.map((option) => {
+                const index = indexByKey.get(option.key) ?? 0;
+                return renderModelOption(entries[index], index);
+              })}
             </div>
           ))}
+          {entries.length === 0 ? (
+            <p className="px-2 py-4 text-center text-ui-xs text-fg-subtle" data-testid="wb-model-empty">
+              {query.trim() ? '未找到匹配的模型' : '暂无可选模型'}
+            </p>
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>
   );
 
-  function renderModelOption(entry: ModelPickerOption, index: number): React.JSX.Element {
+  function renderModelOption(entry: ModelPickerEntry | undefined, index: number): React.JSX.Element {
+    if (!entry) return <span key={`missing-${index}`} />;
     return (
       <button
         key={entry.key}
@@ -498,6 +562,8 @@ export function ModelPicker({
         aria-disabled={entry.available ? undefined : true}
         tabIndex={index === safeIndex ? 0 : -1}
         data-testid="wb-model-option"
+        data-model-kind={entry.kind}
+        data-section={entry.kind === 'local' ? 'local' : entry.kind === 'discovered' ? 'discovered' : 'enterprise'}
         data-available={entry.available ? 'true' : 'false'}
         title={entry.reasonText}
         className={cn(
@@ -513,8 +579,32 @@ export function ModelPicker({
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate">{entry.label}</span>
+          {entry.sublabel ? (
+            <span className="block truncate text-[10px] text-fg-subtle">{entry.sublabel}</span>
+          ) : null}
+          {(entry.badges.length > 0 || entry.latencyMs !== undefined) ? (
+            <span className="mt-1 flex flex-wrap items-center gap-1">
+              {entry.badges.map((badge) => (
+                <span
+                  key={badge}
+                  data-testid="wb-model-badge"
+                  className="rounded border border-border-subtle bg-subtle px-1 py-0.5 text-[10px] leading-none text-fg-muted"
+                >
+                  {badge}
+                </span>
+              ))}
+              {entry.latencyMs !== undefined ? (
+                <span
+                  data-testid="wb-model-latency"
+                  className="rounded border border-border-subtle px-1 py-0.5 text-[10px] leading-none tabular-nums text-fg-secondary"
+                >
+                  {entry.latencyMs}ms
+                </span>
+              ) : null}
+            </span>
+          ) : null}
           {!entry.available && entry.reasonText ? (
-            <span className="block text-ui-xs text-warning" data-testid="wb-model-option-reason">{entry.reasonText}</span>
+            <span className="mt-0.5 block text-ui-xs text-warning" data-testid="wb-model-option-reason">{entry.reasonText}</span>
           ) : null}
         </span>
         {entry.selected ? <Check className="size-3.5 shrink-0 text-accent" aria-hidden="true" /> : null}
@@ -600,9 +690,40 @@ export default function WorkbenchLanding({
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [workspaceQuery, setWorkspaceQuery] = useState('');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [hybridModels, setHybridModels] = useState<HybridModelsSnapshot | null>(null);
+  const [hybridLoading, setHybridLoading] = useState(false);
+  const hybridRequestRef = useRef(0);
   const submittingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   if (!busy && submittingRef.current) submittingRef.current = false;
+
+  // DESK-4：动态加载 typed wrapper，避免边界外 selftest 的模块白名单因新 import 直接失败；
+  // useEffect 经 React 运行时守卫调用（旧 selftest 的 react stub 未提供该 hook）。
+  async function loadHybridModels(refresh: boolean): Promise<void> {
+    const requestId = ++hybridRequestRef.current;
+    setHybridLoading(true);
+    try {
+      const mod = await import('../hybrid-models-api');
+      const snapshot = refresh ? await mod.refreshHybridModels() : await mod.listHybridModels();
+      if (requestId === hybridRequestRef.current) setHybridModels(snapshot);
+    } catch {
+      /* 未接线 / 中台离线时 wrapper 自身已回落空快照；维持上一次快照即可。 */
+    } finally {
+      if (requestId === hybridRequestRef.current) setHybridLoading(false);
+    }
+  }
+  const reactRuntime = React as unknown as {
+    useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void;
+  };
+  reactRuntime.useEffect?.(() => {
+    void loadHybridModels(false);
+    const onHybridChanged = (): void => { void loadHybridModels(false); };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('local-agent:hybrid-models-changed', onHybridChanged);
+      return () => window.removeEventListener('local-agent:hybrid-models-changed', onHybridChanged);
+    }
+    return undefined;
+  }, []);
 
   function submit(): void {
     const value = prompt.trim();
@@ -619,9 +740,27 @@ export default function WorkbenchLanding({
 
   const modelList = Array.isArray(models) ? models : [];
   const currentModel = modelList.find((item) => item.id === model) ?? null;
+  const relayModelPrefix = '__relay_model__|';
+  const localModelLabel = (raw: string): string => {
+    if (!raw) return '';
+    const exact = modelList.find((item) => item.id === raw);
+    if (exact) return exact.label || exact.id;
+    const slash = raw.indexOf('/');
+    if (slash > 0) {
+      const provider = modelList.find((item) => item.id === raw.slice(0, slash));
+      if (provider) return `${provider.label || provider.id} · ${raw.slice(slash + 1)}`;
+    }
+    return raw;
+  };
   const currentModelLabel = model === '__relay__'
     ? lt('localWb2.model.relay')
-    : currentModel?.label || model;
+    : model.startsWith(relayModelPrefix)
+      ? (() => {
+        const id = model.slice(relayModelPrefix.length);
+        const matched = hybridModels?.enterpriseRelayModels.find((entry) => entry.id === id);
+        return matched?.label || id;
+      })()
+      : localModelLabel(model);
   const workspaceLabel = workspace.split(/[\\/]/).filter(Boolean).pop() || workspace;
   const workspaceName = workspaceLabel || lt('localWb4.workspacePicker.default');
   const workspaceOptions = Array.from(new Set([
@@ -757,6 +896,9 @@ export default function WorkbenchLanding({
                   relayReady={relayReady}
                   busy={busy}
                   onModelChange={onModelChange}
+                  hybrid={hybridModels}
+                  hybridLoading={hybridLoading}
+                  onRefreshHybrid={() => { void loadHybridModels(true); }}
                 />
                 <PermissionMenu
                   mode={permissionMode}

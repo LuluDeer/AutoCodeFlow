@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Table, Typography, Tag, Button, Input, Select, Space,
-  Empty, Modal, notification, Tooltip, Alert, theme,
+  Empty, Modal, notification, Tooltip, Alert, theme, Checkbox,
 } from 'antd';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
@@ -9,7 +9,7 @@ import { SearchOutlined, FilterOutlined, PlusCircleOutlined } from '@ant-design/
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { type Executor } from '../api/executors';
-import { useExecutorsList, useExecutorGroups, useExecutorRuntimeConfig } from '../api/queries';
+import { useExecutorsList, useExecutorGroups, useExecutorRuntimeConfig, useExecutorsMineList } from '../api/queries';
 // MOBILE-CARD-01：≤768px 强制卡片视图（表格在 375px 不可用，见组件注释）
 import { useIsMobile } from '../hooks/useIsMobile';
 // R30：<1440 收掉分组/资源两列（1024 首屏保住心跳与操作），<1024 再压名称列下限。
@@ -174,11 +174,18 @@ export default function ExecutorListPage() {
   // FEAT-17: TanStack Query 改造——useRequest(30s 轮询) 换 useExecutorsList
   // （refetchInterval 承担轮询节奏；状态翻转通知改由 useEffect 监听数据变化，
   // 语义与原 onSuccess 回调一致：首轮建基线不通知，之后翻转才弹）。
+  // W43-F：「我的设备」开关——仅取当前用户绑定/关联的执行器（后端 lastHeartbeat DESC 稳定排序）。
+  const [mineOnly, setMineOnly] = useState(false);
   const { data, isLoading: loading, error, refetch } = useExecutorsList();
+  const { data: mineData, isLoading: mineLoading, error: mineError, refetch: refetchMine } = useExecutorsMineList({ enabled: mineOnly });
+  const source = mineOnly ? mineData : data;
+  const sourceLoading = mineOnly ? mineLoading : loading;
+  const sourceError = mineOnly ? mineError : error;
+  const sourceRefetch = mineOnly ? refetchMine : refetch;
 
   useEffect(() => {
-    if (!data) return;
-    const executors = data;
+    if (!source) return;
+    const executors = source;
     if (isFirstLoad.current) {
       executors.forEach((ex) => { prevStatusMap.current[ex.id] = ex.status; });
       isFirstLoad.current = false;
@@ -208,7 +215,7 @@ export default function ExecutorListPage() {
     // 语言切换都重建 effect 并重放首轮基线（isFirstLoad 已翻 false 后的
     // 重复通知风险）。刻意不列，勿补。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, notifApi]);
+  }, [source, notifApi]);
 
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
@@ -266,8 +273,8 @@ export default function ExecutorListPage() {
     }
   };
 
-  // 稳定引用：data 未变时 executors 身份不变，避免下游 useMemo 每渲染失效
-  const polledExecutors: Executor[] = useMemo(() => data ?? [], [data]);
+  // 稳定引用：source 未变时 executors 身份不变，避免下游 useMemo 每渲染失效
+  const polledExecutors: Executor[] = useMemo(() => source ?? [], [source]);
 
   // UI-07 ④：/metrics/stream executors 段覆盖（状态/CPU/内存/任务数 3s 实时；
   // 断线时覆盖层回退轮询快照——list 接口仍是数据源，SSE 只做覆盖加速）
@@ -324,7 +331,7 @@ export default function ExecutorListPage() {
   const hasFilters = !!(searchText || statusFilter || groupFilter || modeFilter || offlineReasonFilter);
   const onlineCount = executors.filter(e => e.status === 'online').length;
   // P2-3：列表请求失败时数组为空，不能把「加载失败」表达成 0/0 台在线。
-  const statsUnknown = !!error;
+  const statsUnknown = !!sourceError;
 
   // UI-07 ③：选中执行器实体（批量操作条需要 status/appName/address）。
   // P3-3（UI 审计）：选中集合与筛选**解耦修正**——旧实现 selectedExecutors 取自
@@ -491,6 +498,9 @@ export default function ExecutorListPage() {
             { value: 'pull', label: t('execList.dispatchPull') },
           ]}
         />
+        <Checkbox checked={mineOnly} onChange={e => setMineOnly(e.target.checked)}>
+          {t('execList.mineOnly')}
+        </Checkbox>
         {/* P3-11（executor lifecycle audit）：分组拉取失败时筛选器不再静默
             消失——原位给出可重试的错误入口，避免用户误以为执行器都没有分组。 */}
         {groupsError ? (
@@ -550,12 +560,12 @@ export default function ExecutorListPage() {
         {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
             （安装命令等写操作失败仍走 Modal.error，语义不变）。错误块与两种视图
             并列，不塞进三元分支（三元每支只能有一个根元素）。 */}
-        {error ? (
+        {sourceError ? (
           <div className="cx-card-body">
             <StateError
-              error={error}
+              error={sourceError}
               title={t('execList.error.title')}
-              onRetry={() => void refetch()}
+              onRetry={() => void sourceRefetch()}
             />
           </div>
         ) : null}
@@ -565,12 +575,12 @@ export default function ExecutorListPage() {
             「没有数据」；表格分支只有 antd 内建 spinner，与全站列表页形态不一致。
             数据到达后（含轮询拍）不再进此分支，筛选/空态语义不变。 */}
         <div className={effectiveViewMode === 'card' ? 'cx-card-body' : 'cx-card-body cx-card-body--table'}>
-      {loading && !error && executors.length === 0 ? (
+      {sourceLoading && !sourceError && executors.length === 0 ? (
         <PageSkeleton variant="table" rows={6} />
       ) : effectiveViewMode === 'card' ? (
         <ExecutorCardGrid
           executors={filtered}
-          loadError={error}
+          loadError={sourceError}
           emptyDescription={hasFilters ? t('execList.empty.noMatch') : t('execList.empty.none')}
           selectedIds={selectedRowKeys}
           onToggleSelect={toggleSelect}
@@ -599,7 +609,7 @@ export default function ExecutorListPage() {
           rowKey="id"
           columns={tableColumns}
           dataSource={filtered}
-          loading={loading}
+          loading={sourceLoading}
           // UI 打磨：补齐 scroll.x（固定列合计 956 含弹性列最小宽；心跳列 120→136）。
           // R30：紧凑 700 / 窄屏 600，均在 1024/820 内容宽内，不再把心跳/操作推到屏外。
           scroll={{ x: scrollX }}
@@ -608,7 +618,7 @@ export default function ExecutorListPage() {
           rowSelection={{ selectedRowKeys, onChange: (keys) => setSelectedRowKeys(keys as string[]) }}
           pagination={{ pageSize: 20, showTotal: (t2) => t('execList.table.count', { count: t2 }) }}
           locale={{
-            emptyText: error ? null : hasFilters ? (
+            emptyText: sourceError ? null : hasFilters ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('execList.empty.noMatch')}>
                 {/* B-7：与卡片空态同一复位口径（含分组筛选） */}
                 <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>

@@ -43,6 +43,20 @@ export class AuditLogDto {
   @ApiProperty({ description: "审计落库时记录的写入结果（缺省 'success'）" })
   result: string;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "前驱审计行的 SHA-256 哈希（起链行或存量历史行为 null）",
+  })
+  prevHash?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "本审计行的 SHA-256 链式摘要（存量历史行为 null）",
+  })
+  rowHash?: string | null;
+
   @ApiProperty()
   createdAt: Date;
 }
@@ -110,4 +124,36 @@ export class AuditActionsDto {
       "库里出现过（去重、按字母序）的审计动作取值。来源于 audit_logs.action 的历史写入，故可能包含已下线的动作。",
   })
   actions: string[];
+}
+
+/** W41-E（r77 E-1）：`GET /audit/verify-chain` 审计哈希链完整性校验结果。 */
+export class AuditVerifyChainResponseDto {
+  @ApiProperty({ description: "审计哈希链校验是否通过（true = 无篡改/断裂）" })
+  ok: boolean;
+
+  @ApiProperty({ description: "本次实际校验的链式审计行数量" })
+  checkedCount: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "最早一条链式审计行的创建时间（ISO 8601）；尚无链式记录时为 null",
+  })
+  chainStartAt: string | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: "首个检测到异常的审计行 id；校验通过时为 null",
+  })
+  brokenRowId: number | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "异常原因（prev_hash_mismatch / row_hash_mismatch / missing_row_hash）；校验通过时为 null",
+  })
+  reason: string | null;
 }

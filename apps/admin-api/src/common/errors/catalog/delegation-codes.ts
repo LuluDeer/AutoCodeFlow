@@ -59,4 +59,16 @@ export const DELEGATION_CODES = {
     zh: "委派链 {{chainRootId}} 内出现回环，已拒绝本次委派",
     en: "Delegation chain cycle detected under root {{chainRootId}}",
   },
+  /**
+   * 在办委派背压闸（X-7）：同一发起方在办（open）委派数已达上限。
+   *
+   * 429 而非 409：这是**资源公平性**约束，不是请求结构或当前链路状态错——
+   * 完成 / 撤回若干在办单后即可放行，客户端可按 429 语义稍后重试。与
+   * `LOOP_GUARD_SUPPRESSED` 的速率限流不同，本闸判据是存量在办数，与节奏无关。
+   */
+  DELEGATION_BACKLOG_FULL: {
+    status: 429,
+    zh: "在办委派已达上限（{{limit}} 条，当前 {{count}} 条），请先完成或撤回部分委派后再发起",
+    en: "Open delegations reached the limit ({{limit}}; currently {{count}}); complete or cancel some before proposing more",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

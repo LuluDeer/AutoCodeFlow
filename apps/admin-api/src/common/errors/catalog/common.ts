@@ -236,6 +236,11 @@ export const COMMON_CODES = {
     zh: "编排运行不存在",
     en: "Orchestration run not found",
   },
+  ORCH_AGENT_RUN_NOT_FOUND: {
+    status: 404,
+    zh: "Agent 执行行不存在",
+    en: "Agent run not found",
+  },
   ORCH_RUN_IDEMPOTENCY_CONFLICT: {
     status: 409,
     zh: "编排运行的幂等键已被使用",

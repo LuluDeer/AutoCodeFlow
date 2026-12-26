@@ -381,6 +381,13 @@ const TS_TO_PG = {
  */
 const ALLOWLIST = [
   {
+    // W43-D / Wave 43：GET /runs/:runId/overview 各分段的降级原因码。只出现在
+    // 响应信封的 reason 字段与日志里，不落任何列值域，没有 PG enum 可以比。
+    name: "DEGRADED_REASON",
+    reason:
+      "run 概览分段降级原因码（只出现在响应 reason 与日志，不落列值域、非 PG enum）",
+  },
+  {
     // R74 / Wave 37：run 上限「来源」的说明性标签表（值是一句话，不是枚举值域）。
     // 只用于日志/快照里的可读描述，没有 PG enum 可以比。
     name: "RUN_LIMIT_SOURCE_LABELS",

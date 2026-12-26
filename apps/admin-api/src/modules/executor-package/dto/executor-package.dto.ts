@@ -9,6 +9,9 @@ import {
   IsArray,
   IsUUID,
   ArrayMaxSize,
+  IsIn,
+  IsInt,
+  Max,
 } from "class-validator";
 import { Type } from "class-transformer";
 import {
@@ -170,4 +173,36 @@ export class PushExecutorPackageDto {
   @IsUUID("4", { each: true })
   @ArrayMaxSize(100)
   executorIds?: string[];
+
+  /**
+   * W43-F：灰度策略。缺省 = 旧的全量推送；`ring` 按批次环，`percent` 按百分比。
+   * 跨字段合法性（ring 取值 / percent 区间）由服务端 resolveRollout 复核。
+   */
+  @ApiPropertyOptional({
+    enum: ["ring", "percent"],
+    description: "灰度推送策略：ring=按批次环，percent=按百分比；缺省=全量推送",
+  })
+  @IsOptional()
+  @IsIn(["ring", "percent"])
+  strategy?: string;
+
+  @ApiPropertyOptional({
+    enum: ["canary", "1", "10", "50", "100"],
+    description: "ring 策略批次环（strategy=ring 时生效）",
+  })
+  @IsOptional()
+  @IsIn(["canary", "1", "10", "50", "100"])
+  ring?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 100,
+    description: "percent 策略目标百分比 1..100（strategy=percent 时生效）",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  @Type(() => Number)
+  percent?: number;
 }

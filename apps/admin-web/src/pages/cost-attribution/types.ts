@@ -10,6 +10,8 @@
  */
 export type CostAttributionGroupBy = 'project' | 'team' | 'employee';
 
+export type CostAttributionSource = 'gateway' | 'agent_step' | 'both';
+
 export interface CostAttributionItem {
   key: string;
   label: string;
@@ -19,6 +21,11 @@ export interface CostAttributionItem {
   costMicroUsd: string;
   pricedCalls: number;
   unpricedCalls: number;
+  agentStepCostMicroUsd?: string;
+  agentStepCostUsd?: number;
+  reconciliationDeltaMicroUsd?: string;
+  reconciliationDeltaUsd?: number;
+  agentStepCount?: number;
 }
 
 export interface CostAttributionSummary {
@@ -27,6 +34,12 @@ export interface CostAttributionSummary {
   unpricedCalls: number;
   /** 未计价覆盖率（unpricedCalls / totalCalls，0..1）。 */
   unpricedCoverage: number;
+  /** 是否存在未计价调用：为 true 时汇总金额仅为下界。 */
+  amountIsLowerBound?: boolean;
+  totalAgentStepCostMicroUsd?: string;
+  agentStepCostUsd?: number;
+  reconciliationDeltaMicroUsd?: string;
+  reconciliationDeltaUsd?: number;
 }
 
 export interface CostAttributionResult {
@@ -39,8 +52,43 @@ export interface CostAttributionResult {
 
 export interface CostAttributionParams {
   groupBy: CostAttributionGroupBy;
+  source?: CostAttributionSource;
   from?: string;
   to?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface CostAttributionSnapshotPayload {
+  periodMonth: string;
+  groupBy: CostAttributionGroupBy;
+  from: string;
+  to: string;
+  items: CostAttributionItem[];
+  total: number;
+  summary: CostAttributionSummary;
+}
+
+export interface CostAttributionSnapshotRecord {
+  id: string;
+  periodMonth: string;
+  groupBy: CostAttributionGroupBy;
+  payload: CostAttributionSnapshotPayload;
+  amountIsLowerBound: boolean;
+  createdAt: string;
+}
+
+export interface CostAttributionSnapshotListResult {
+  items: CostAttributionSnapshotRecord[];
+  total: number;
+}
+
+export interface GenerateCostSnapshotRequest {
+  periodMonth: string;
+  groupBy?: CostAttributionGroupBy;
+}
+
+export interface GenerateCostSnapshotResult {
+  periodMonth: string;
+  snapshots: CostAttributionSnapshotRecord[];
 }

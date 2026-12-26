@@ -83,6 +83,15 @@ export const EMPLOYEE_CODES = {
     en: "Employee grant {{grantId}} is not active and cannot be revoked",
   },
   /**
+   * W43-A 复职：目标员工不在 `archived` 状态（draft / published，或并发下已被
+   * 别的写面改动），CAS 条件写不命中；409 冲突语义而非参数错误。
+   */
+  EMPLOYEE_NOT_ARCHIVED: {
+    status: 409,
+    zh: "员工 {{employeeId}} 不是归档状态（当前：{{status}}），不可复职",
+    en: "Employee {{employeeId}} is not archived (current: {{status}}) and cannot be reactivated",
+  },
+  /**
    * 工位 v1（§2.3）：员工/当前版本未发布，不能发起员工会话。
    */
   EMPLOYEE_NOT_PUBLISHED: {
@@ -409,11 +418,14 @@ export const EMPLOYEE_CODES = {
     zh: "{{scope}} {{scopeId}} 在该周期内已有预算分配",
     en: "A budget allocation already exists for {{scope}} {{scopeId}} in this period",
   },
-  /** P3-C §2.2：逐层预留在该层余额不足（params.layer 指明层）。 */
+  /**
+   * P3-C §2.2：逐层预留在该层余额不足。归一参数（`budget-rejection`）：
+   * `layer` = 闸层 `employee_budget`，`scope` = 账本层 scope，`scopeId` = 被拒范围。
+   */
   EMPLOYEE_BUDGET_EXHAUSTED: {
     status: 409,
-    zh: "预算层 {{layer}}（{{scopeId}}）可用额度不足：可用 {{availableRu}}，请求 {{requestedRu}}",
-    en: "Budget layer {{layer}} ({{scopeId}}) has insufficient budget: available {{availableRu}}, requested {{requestedRu}}",
+    zh: "预算层 {{scope}}（{{scopeId}}）可用额度不足：可用 {{availableRu}}，请求 {{requestedRu}}",
+    en: "Budget layer {{scope}} ({{scopeId}}) has insufficient budget: available {{availableRu}}, requested {{requestedRu}}",
   },
   /** P3-C：预算分配参数非法（层级 / 金额 / 周期）或 settle/release 超出 reserved。 */
   EMPLOYEE_BUDGET_INVALID: {

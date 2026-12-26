@@ -674,6 +674,13 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "ApprovalImController.callback",
         // Wave 4 W4-1：OpenAI 兼容 /v1/chat/completions 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key。
         "LlmGatewayController.chatCompletions",
+        // Wave 42 GW-1：/v1/embeddings 向量透传与 chat 面同源鉴权（@Public + LlmGatewayKeyGuard）。
+        "LlmGatewayController.createEmbeddings",
+        // Wave 42 AUTO-1：个人自动化入站 webhook（@Public + @WriteGuard scope=public），
+        // 凭规则级令牌（Authorization: Bearer paw_… 或 X-Webhook-Token；库内只存
+        // sha256 + timingSafeEqual 比对）触发；规则不存在/停用/令牌错一律同一 401，
+        // 不泄露规则存在性，载荷 64KB 上限。
+        "PersonalAutomationWebhookController.receive",
         "ScimV2Controller.createUser",
         "ScimV2Controller.patchUser",
         "ScimV2Controller.createGroup",

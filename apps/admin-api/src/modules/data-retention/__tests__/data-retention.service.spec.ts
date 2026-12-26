@@ -38,6 +38,7 @@ interface CandidateRow {
   id: string;
   createdAt: Date;
   userId?: number;
+  ownerUserId?: number;
   taskId?: string;
   executionId?: string;
   employeeId?: string;
@@ -75,6 +76,32 @@ const FIXTURE: Record<string, CandidateRow[]> = {
       id: "exec-other",
       createdAt: new Date("2026-01-01T00:00:00Z"),
       taskId: "task-1",
+    },
+  ],
+  memory: [
+    {
+      id: "mem-protected",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      ownerUserId: 42,
+      employeeId: "emp-1",
+    },
+    {
+      id: "mem-other",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      ownerUserId: 7,
+      employeeId: "emp-2",
+    },
+  ],
+  kb_docs: [
+    {
+      id: "doc-protected",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      ownerUserId: 42,
+    },
+    {
+      id: "doc-other",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      ownerUserId: 7,
     },
   ],
 };
@@ -179,6 +206,8 @@ class Harness extends DataRetentionService {
         const protectedByRow =
           (row.userId !== undefined &&
             userHolds.includes(String(row.userId))) ||
+          (row.ownerUserId !== undefined &&
+            userHolds.includes(String(row.ownerUserId))) ||
           (row.taskId !== undefined && taskHolds.includes(row.taskId)) ||
           (row.employeeId !== undefined &&
             employeeHolds.includes(row.employeeId)) ||
@@ -228,12 +257,22 @@ describe("DataRetentionService (smoke)", () => {
       deleted: 1,
       skippedByHold: 1,
     });
+    expect(result.results.find((r) => r.dataClass === "memory")).toMatchObject({
+      deleted: 1,
+      skippedByHold: 1,
+    });
+    expect(result.results.find((r) => r.dataClass === "kb_docs")).toMatchObject(
+      {
+        deleted: 1,
+        skippedByHold: 1,
+      },
+    );
     expect(svc.deletedByTable).toEqual({});
     const lastAudit = svc.auditCalls[svc.auditCalls.length - 1];
     expect(lastAudit?.action).toBe("data_retention.sweep");
     const detail = lastAudit?.detail;
     expect(JSON.stringify(detail)).not.toContain("法务保全");
-    expect(detail?.classes).toHaveLength(4);
+    expect(detail?.classes).toHaveLength(6);
     for (const cls of detail?.classes as Array<Record<string, unknown>>) {
       expect(Object.keys(cls).sort()).toEqual([
         "dataClass",
@@ -264,6 +303,36 @@ describe("DataRetentionService (smoke)", () => {
     expect(svc.deletedByTable["llm_gateway_call_logs"]).toBeUndefined();
     expect(svc.deletedByTable["audit_logs"]).toEqual(["1", "2"]);
     expect(svc.deletedByTable["task_executions"]).toEqual(["exec-other"]);
+  });
+
+  it("memory / kb_docs：user 法律保留命中行跳过，未保护行删除并连带清理子表", async () => {
+    const svc = new Harness();
+    svc.holdRows.push(makeHold("user", "42"));
+
+    const result = await svc.sweep(ADMIN, {});
+
+    const mem = result.results.find((r) => r.dataClass === "memory");
+    expect(mem).toMatchObject({ deleted: 1, skippedByHold: 1 });
+    const docs = result.results.find((r) => r.dataClass === "kb_docs");
+    expect(docs).toMatchObject({ deleted: 1, skippedByHold: 1 });
+
+    expect(svc.deletedByTable["memory"]).toEqual(["mem-other"]);
+    expect(svc.deletedByTable["kb_docs"]).toEqual(["doc-other"]);
+
+    // 无 FK 级联的派生子表：血缘 origins 与检索分块 chunks 随主行连带清理。
+    const childCleanup = svc.queries
+      .map((q) => q.sql)
+      .filter((sql) =>
+        /DELETE FROM "(memory_origins|kb_doc_chunks)"/.test(sql),
+      );
+    expect(childCleanup).toHaveLength(2);
+
+    // 审计只记类级计数，不记保全原因或正文。
+    const lastAudit = svc.auditCalls[svc.auditCalls.length - 1];
+    const memAudit = (
+      lastAudit?.detail?.classes as Array<Record<string, unknown>>
+    ).find((c) => c.dataClass === "memory");
+    expect(memAudit).toMatchObject({ deleted: 1, skippedByHold: 1 });
   });
 
   it("releaseHold enforces active state", async () => {

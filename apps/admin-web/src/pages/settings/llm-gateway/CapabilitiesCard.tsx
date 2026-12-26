@@ -9,6 +9,7 @@ import {
   Space,
   Switch,
   Table,
+  Tag,
   Typography,
 } from 'antd';
 import { message } from '../../../utils/toast';
@@ -118,11 +119,39 @@ export default function CapabilitiesCard({ compact = false }: { compact?: boolea
     }
   };
 
+  const visionCount = rows.filter((r) => r.visionSupported).length;
+
   return (
     <Card size={compact ? 'small' : 'default'} title={t('llmGateway.tab.capabilities')}>
       <Typography.Paragraph type="secondary">
         {t('llmGateway.capabilities.hint')}
       </Typography.Paragraph>
+      <Space
+        wrap
+        size={8}
+        align="center"
+        style={{ marginBottom: 12 }}
+        aria-label={t('llmGateway.capabilities.chipsLabel')}
+      >
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t('llmGateway.capabilities.chipsLabel')}
+        </Typography.Text>
+        <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+          {t('llmGateway.capabilities.chip.tools')}
+        </Tag>
+        <Tag color="cyan" style={{ marginInlineEnd: 0 }}>
+          {t('llmGateway.capabilities.chip.embeddings')}
+        </Tag>
+        <Tag
+          color={visionCount > 0 ? 'purple' : 'default'}
+          style={{ marginInlineEnd: 0 }}
+        >
+          {t('llmGateway.capabilities.chip.vision')}
+        </Tag>
+        <Tag color="green" style={{ marginInlineEnd: 0 }}>
+          {t('llmGateway.capabilities.chip.streaming')}
+        </Tag>
+      </Space>
       {loadError ? (
         <Alert type="error" showIcon title={t('llmGateway.common.loadFailed')} />
       ) : null}

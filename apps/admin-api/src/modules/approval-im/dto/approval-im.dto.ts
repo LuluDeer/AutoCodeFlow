@@ -6,18 +6,29 @@ import {
   MaxLength,
   MinLength,
 } from "class-validator";
+import {
+  APPROVAL_BINARY_DECISION_SOURCES,
+  type ApprovalBinaryDecisionSource,
+} from "../../approval-center/approval-center.constants";
+import { AlertChannel } from "../../notification/notification.service";
 
-/** 审批来源白名单（与审批中心 APPROVAL_CENTER_SOURCES 对齐）。 */
-const APPROVAL_SOURCES = ["agent_approval", "employee_grant_request"] as const;
+/** 审批来源白名单（与审批中心可二元决策来源同源，W41 A-4）。 */
+const APPROVAL_SOURCES = APPROVAL_BINARY_DECISION_SOURCES;
 
-/** 投递渠道白名单（与通知渠道名对齐）。 */
-const CARD_CHANNELS = ["dingtalk", "feishu", "webhook"] as const;
+/** 投递渠道白名单：审批交互卡片只支持 IM 机器人渠道（dingtalk/feishu/webhook），
+ * 从 AlertChannel 派生并排除邮件/企业微信/Slack，避免手抄清单再漏值。 */
+const CARD_CHANNELS = Object.values(AlertChannel).filter(
+  (c) =>
+    c !== AlertChannel.EMAIL &&
+    c !== AlertChannel.WECOM &&
+    c !== AlertChannel.SLACK,
+);
 
 /** POST /api/approval-im/cards 请求体：为指定审批单推送交互卡片。 */
 export class SendCardDto {
   @ApiProperty({ enum: APPROVAL_SOURCES, description: "审批来源" })
   @IsIn([...APPROVAL_SOURCES])
-  source: (typeof APPROVAL_SOURCES)[number];
+  source: ApprovalBinaryDecisionSource;
 
   @ApiProperty({
     description: "审批决策键（approvalKey / 申请 id）",

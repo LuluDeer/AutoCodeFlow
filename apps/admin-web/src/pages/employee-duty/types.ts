@@ -14,7 +14,8 @@ export type DutyRunStatus =
   | 'succeeded'
   | 'skipped_cooldown'
   | 'skipped_budget'
-  | 'failed';
+  | 'failed'
+  | 'missed';
 
 /** 触发来源。 */
 export type DutyTriggerSource = 'cron' | 'manual';

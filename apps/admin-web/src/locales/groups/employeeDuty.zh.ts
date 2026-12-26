@@ -69,6 +69,7 @@ export default {
   'employeeDuty.status.skipped_cooldown': '冷却跳过',
   'employeeDuty.status.skipped_budget': '预算跳过',
   'employeeDuty.status.failed': '失败',
+  'employeeDuty.status.missed': '漏跑',
 
   'employeeDuty.source.cron': '定时',
   'employeeDuty.source.manual': '手动',

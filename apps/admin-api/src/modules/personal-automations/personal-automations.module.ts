@@ -11,9 +11,11 @@ import { PersonalAutomationsController } from "./personal-automations.controller
 import { PersonalAutomationEventsListener } from "./personal-automation-events.listener";
 import { PersonalAutomationScheduleService } from "./personal-automation-schedule.service";
 import { PersonalAutomationScheduleController } from "./personal-automation-schedule.controller";
+import { PersonalAutomationActionRunnerService } from "./personal-automation-action-runner.service";
+import { PersonalAutomationWebhookController } from "./personal-automation-webhook.controller";
 
 /**
- * W7-10：个人自动化规则独立模块。
+ * W7-10：个人自动化规则独立模块（Wave 42 AUTO-1 扩展动作与入站 Webhook）。
  *
  * 依赖面：
  *  - `forFeature` 注册本模块三个实体（PersonalAutomation /
@@ -25,6 +27,10 @@ import { PersonalAutomationScheduleController } from "./personal-automation-sche
  *    ConfigService 由 @Global 的 ConfigModule 提供；
  *  - cron 调度服务每分钟自动同步 schedule 规则并认领到期计划，LeaderGate
  *    为 @Global 且按 `@Optional()` 注入；
+ *  - Wave 42：`PersonalAutomationActionRunnerService` 持有 `ModuleRef`，仅在执行
+ *    `run_employee` / `run_task` 时以 `{ strict: false }` 惰性解析
+ *    EmployeeGrantService / EmployeeDeskService / TaskService，**不 import** 大模块，
+ *    无环；`PersonalAutomationWebhookController` 提供公开机器面入站 Webhook；
  *  - 不反向依赖其他业务模块，无环。
  *
  * 由 lead 集成时在 `app.module.ts` 的 `imports` 接入本模块。
@@ -41,9 +47,11 @@ import { PersonalAutomationScheduleController } from "./personal-automation-sche
   controllers: [
     PersonalAutomationsController,
     PersonalAutomationScheduleController,
+    PersonalAutomationWebhookController,
   ],
   providers: [
     PersonalAutomationCooldownStore,
+    PersonalAutomationActionRunnerService,
     PersonalAutomationsService,
     PersonalAutomationEventsListener,
     PersonalAutomationScheduleService,

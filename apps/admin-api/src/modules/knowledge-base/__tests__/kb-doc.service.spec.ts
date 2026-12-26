@@ -9,6 +9,7 @@
  *  ⑤ 创建成功在事务内写 version=1 快照；
  *  ⑥ 纯函数：标签 / ACL 归一、LIKE 元字符转义。
  */
+import { Brackets } from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuditService } from "../../audit/audit.service";
@@ -286,6 +287,59 @@ describe("纯函数", () => {
   it("escapeLikePattern：转义反斜杠 / % / _", () => {
     expect(escapeLikePattern("100%_x")).toBe("100\\%\\_x");
     expect(escapeLikePattern("a\\b")).toBe("a\\\\b");
+  });
+});
+
+describe("KbDocService · 导出取数可见性", () => {
+  function makeQb(rows: KbDoc[]) {
+    const qb = {
+      where: jest.fn(() => qb),
+      andWhere: jest.fn(() => qb),
+      orderBy: jest.fn(() => qb),
+      addOrderBy: jest.fn(() => qb),
+      getMany: jest.fn(async () => rows),
+    };
+    return qb;
+  }
+
+  it("非 ADMIN：先查项目成员集，再追加可见性谓词（谓词进 SQL，不先召回内存过滤）", async () => {
+    const { service, repo } = makeRepoBound();
+    repo.manager.query.mockResolvedValueOnce(["proj-1"]);
+    const qb = makeQb([makeDoc({ ownerUserId: OWNER })]);
+    repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+    const rows = await service.exportDocs({ id: OTHER, role: UserRole.USER });
+
+    expect(repo.manager.query).toHaveBeenCalledWith(
+      expect.stringContaining("project_members"),
+      [OTHER],
+    );
+    expect(qb.where).toHaveBeenCalledWith("doc.archivedAt IS NULL");
+    expect(qb.andWhere).toHaveBeenCalledWith(expect.any(Brackets));
+    expect(qb.getMany).toHaveBeenCalledTimes(1);
+    expect(rows).toHaveLength(1);
+  });
+
+  it("ADMIN：不查成员集，不追加可见性谓词", async () => {
+    const { service, repo } = makeRepoBound();
+    const qb = makeQb([makeDoc()]);
+    repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+    await service.exportDocs({ id: ADMIN, role: UserRole.ADMIN });
+    expect(repo.manager.query).not.toHaveBeenCalled();
+    expect(qb.andWhere).not.toHaveBeenCalled();
+  });
+
+  it("projectId 收窄：trim 空白后追加项目等值过滤", async () => {
+    const { service, repo } = makeRepoBound();
+    repo.manager.query.mockResolvedValueOnce([]);
+    const qb = makeQb([makeDoc()]);
+    repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+    await service.exportDocs({ id: OWNER, role: UserRole.USER }, "  proj-1 ");
+    expect(qb.andWhere).toHaveBeenCalledWith("doc.projectId = :projectId", {
+      projectId: "proj-1",
+    });
   });
 });
 

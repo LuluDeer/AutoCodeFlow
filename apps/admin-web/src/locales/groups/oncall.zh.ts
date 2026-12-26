@@ -96,4 +96,7 @@ export default {
   'oncall.alert.status.unmatched': '未匹配规则',
 
   'oncall.common.submit': '提交',
+  'oncall.alert.logsRefresh': '刷新',
+  'oncall.alert.col.dedup': '去重',
+  'oncall.alert.col.time': '时间',
 };

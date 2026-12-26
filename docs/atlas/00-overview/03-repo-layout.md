@@ -10,7 +10,7 @@ AutoCodeFlow/
 │   │       ├── modules/         26 个业务模块（auth/task/scheduler/executor/sop/agent/...）
 │   │       ├── common/          守卫/拦截器/过滤器/装饰器
 │   │       ├── config/          配置加载与校验（ARCH-27）
-│   │       ├── migrations/      TypeORM 迁移（161 个）
+│   │       ├── migrations/      TypeORM 迁移（323 个）
 │   │       ├── data-source.ts   TypeORM 数据源定义
 │   │       └── main.ts          启动入口
 │   ├── admin-web/               React 19 管理台（Vite 8 / Ant Design 6）

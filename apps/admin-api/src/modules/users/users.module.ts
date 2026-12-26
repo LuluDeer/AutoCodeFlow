@@ -8,6 +8,8 @@ import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
 import { AgentThread } from "../employee/entities/agent-thread.entity";
 import { Node } from "../node/entities/node.entity";
 import { UserCredential } from "../user-credentials/entities/user-credential.entity";
+import { Employee } from "../employee/entities/employee.entity";
+import { EmployeeLocalFileAccess } from "../employee/local-file-access/employee-local-file-access.entity";
 import { AppAuthorization } from "../app-authorizations/entities/app-authorization.entity";
 import { ApiKey } from "../api-keys/entities/api-key.entity";
 import { ImIdentity } from "../im-identity/entities/im-identity.entity";
@@ -17,6 +19,7 @@ import { UserImportService } from "./user-import.service";
 import { OffboardingReportService } from "./offboarding/offboarding-report.service";
 import { OffboardingController } from "./offboarding/offboarding.controller";
 import { UserOffboardingReport } from "./offboarding/entities/user-offboarding-report.entity";
+import { UserLocalFileAccessService } from "./user-local-file-access.service";
 
 // R-14: RefreshToken 仅以实体仓储形式注入 UsersService（删除用户时回收令牌行），
 // 不引入 AuthModule 服务 —— 避免 AuthModule↔UsersModule 的循环依赖。
@@ -37,6 +40,8 @@ import { UserOffboardingReport } from "./offboarding/entities/user-offboarding-r
       ApiKey,
       ImIdentity,
       UserOffboardingReport,
+      Employee,
+      EmployeeLocalFileAccess,
     ]),
     AuditModule,
   ],
@@ -46,6 +51,7 @@ import { UserOffboardingReport } from "./offboarding/entities/user-offboarding-r
     UserOffboardingService,
     UserImportService,
     OffboardingReportService,
+    UserLocalFileAccessService,
   ],
   exports: [UsersService],
 })

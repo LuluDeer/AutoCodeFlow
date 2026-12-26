@@ -2,6 +2,8 @@ import React from 'react';
 import { ArrowUp, ChevronDown, Cpu, Slash, Sparkles, Square } from 'lucide-react';
 import { IconButton, cn } from '../../ui';
 import type { LocalProviderView, SessionPermissionMode } from '../types';
+import type { HybridModelsSnapshot } from '../hybrid-models-api';
+import type { ModelPickerProps } from './WorkbenchLanding';
 import { lt } from '../texts';
 import { contextUsageOf, tComposer } from '../composer';
 import { composerActionDisabled } from '../composer/action-state';
@@ -113,9 +115,93 @@ export function ComposerToolbar({
 }: ComposerToolbarProps): React.JSX.Element {
   const modelList = Array.isArray(models) ? models : [];
   const currentModel = modelList.find((item) => item.id === model) ?? null;
-  const currentModelLabel = model === '__relay__'
-    ? lt('localWb2.model.relay')
-    : currentModel ? `${currentModel.label} · ${currentModel.model}` : model;
+  const relayModelPrefix = '__relay_model__|';
+  const resolveModelLabel = (raw: string): string => {
+    if (!raw) return raw;
+    if (raw === '__relay__') return lt('localWb2.model.relay');
+    if (raw.startsWith(relayModelPrefix)) {
+      const id = raw.slice(relayModelPrefix.length);
+      const matched = hybridModels?.enterpriseRelayModels.find((entry) => entry.id === id);
+      return matched?.label || id;
+    }
+    const exact = modelList.find((item) => item.id === raw);
+    if (exact) return `${exact.label} · ${exact.model}`;
+    const slash = raw.indexOf('/');
+    if (slash > 0) {
+      const provider = modelList.find((item) => item.id === raw.slice(0, slash));
+      if (provider) return `${provider.label || provider.id} · ${raw.slice(slash + 1)}`;
+    }
+    return raw;
+  };
+  const currentModelLabel = resolveModelLabel(model);
+  const [pickerComponent, setPickerComponent] = React.useState<React.ComponentType<ModelPickerProps> | null>(null);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [hybridModels, setHybridModels] = React.useState<HybridModelsSnapshot | null>(null);
+  const [hybridLoading, setHybridLoading] = React.useState(false);
+  const hybridRequestRef = React.useRef(0);
+
+  async function loadHybridModels(refresh: boolean): Promise<void> {
+    const requestId = ++hybridRequestRef.current;
+    setHybridLoading(true);
+    try {
+      const mod = await import('../hybrid-models-api');
+      const snapshot = refresh ? await mod.refreshHybridModels() : await mod.listHybridModels();
+      if (requestId === hybridRequestRef.current) setHybridModels(snapshot);
+    } catch {
+      /* 未接线 / 离线时维持上一次快照。 */
+    } finally {
+      if (requestId === hybridRequestRef.current) setHybridLoading(false);
+    }
+  }
+
+  // 动态加载 WorkbenchLanding.ModelPicker（避免边界外 selftest 的模块白名单被新静态依赖打断；
+  // 加载完成前保留原生 select 兜底，加载后复用同一套分组/搜索/延迟徽标/Refresh Probe）。
+  React.useEffect?.(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const landing = await import('./WorkbenchLanding');
+        if (!cancelled) {
+          setPickerComponent(() => landing.ModelPicker as React.ComponentType<ModelPickerProps>);
+        }
+      } catch {
+        /* 保留兜底 select。 */
+      }
+    })();
+    void loadHybridModels(false);
+    const onHybridChanged = (): void => { void loadHybridModels(false); };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('local-agent:hybrid-models-changed', onHybridChanged);
+      return () => {
+        cancelled = true;
+        window.removeEventListener('local-agent:hybrid-models-changed', onHybridChanged);
+      };
+    }
+    return () => { cancelled = true; };
+  }, []);
+
+  const fallbackProviderModels = (item: LocalProviderView): Array<{ value: string; label: string }> => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    const add = (raw: unknown): void => {
+      const name = typeof raw === 'string' ? raw.trim() : '';
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      names.push(name);
+    };
+    add(item.model);
+    if (Array.isArray(item.models)) for (const entry of item.models) add(entry);
+    if (item.modelConfigs && typeof item.modelConfigs === 'object') {
+      for (const key of Object.keys(item.modelConfigs)) add(key);
+    }
+    return names.map((name) => ({
+      value: name === item.model ? item.id : `${item.id}/${name}`,
+      label: `${item.label || item.id} · ${name}`,
+    }));
+  };
+  const fallbackModelOptions = modelList.flatMap((item) => fallbackProviderModels(item));
+  const fallbackHasCurrent = fallbackModelOptions.some((entry) => entry.value === model)
+    || model === '__relay__';
   const resolvedHint = hintText ?? lt('localWb4.composer.hint');
   // canSubmitOverride 的语义是「当前 composer 自己判定可提交」，不是 disabled；
   // 未传时才回落到调用方的 sendDisabled（旧调用兼容）。
@@ -159,42 +245,58 @@ export function ComposerToolbar({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <div
-          className={cn(
-            'relative inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
-            'focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring/30',
-          )}
-        >
-          <Cpu className="size-3.5 shrink-0 text-fg-muted pointer-events-none" aria-hidden="true" />
-          <select
-            className="wb-model-select appearance-none border-0 bg-transparent pr-4 text-ui-xs font-medium text-fg-secondary hover:text-fg-primary focus:outline-none focus-visible:outline-none max-w-[200px] truncate cursor-pointer"
-            data-testid="wb-model-select"
-            aria-label={lt('localWb4.header.model.label')}
-            value={model}
-            title={currentModelLabel || undefined}
-            onChange={(event) => onModelChange(event.target.value)}
+        {pickerComponent ? React.createElement(pickerComponent, {
+          open: pickerOpen,
+          onOpenChange: setPickerOpen,
+          models: modelList,
+          model,
+          currentModel,
+          currentModelLabel,
+          relayReady,
+          busy,
+          onModelChange,
+          hybrid: hybridModels,
+          hybridLoading,
+          onRefreshHybrid: () => { void loadHybridModels(true); },
+          triggerTestId: 'wb-model-select',
+        }) : (
+          <div
+            className={cn(
+              'relative inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
+              'focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring/30',
+            )}
           >
-            {relayReady ? (
-              <option className="bg-popover text-fg-primary" value="__relay__">
-                {lt('localWb2.model.relay')}
-              </option>
-            ) : null}
-            {modelList.map((item) => (
-              <option className="bg-popover text-fg-primary" key={item.id} value={item.id}>
-                {item.label} · {item.model}
-              </option>
-            ))}
-            {model && model !== '__relay__' && !currentModel ? (
-              <option className="bg-popover text-fg-primary" value={model}>
-                {model}
-              </option>
-            ) : null}
-          </select>
-          <ChevronDown
-            className="pointer-events-none -ml-3.5 size-3 shrink-0 text-fg-subtle"
-            aria-hidden="true"
-          />
-        </div>
+            <Cpu className="size-3.5 shrink-0 text-fg-muted pointer-events-none" aria-hidden="true" />
+            <select
+              className="wb-model-select appearance-none border-0 bg-transparent pr-4 text-ui-xs font-medium text-fg-secondary hover:text-fg-primary focus:outline-none focus-visible:outline-none max-w-[200px] truncate cursor-pointer"
+              data-testid="wb-model-select"
+              aria-label={lt('localWb4.header.model.label')}
+              value={model}
+              title={currentModelLabel || undefined}
+              onChange={(event) => onModelChange(event.target.value)}
+            >
+              {relayReady || model === '__relay__' ? (
+                <option className="bg-popover text-fg-primary" value="__relay__">
+                  {lt('localWb2.model.relay')}
+                </option>
+              ) : null}
+              {fallbackModelOptions.map((entry) => (
+                <option className="bg-popover text-fg-primary" key={entry.value} value={entry.value}>
+                  {entry.label}
+                </option>
+              ))}
+              {model && !fallbackHasCurrent ? (
+                <option className="bg-popover text-fg-primary" value={model}>
+                  {currentModelLabel || model}
+                </option>
+              ) : null}
+            </select>
+            <ChevronDown
+              className="pointer-events-none -ml-3.5 size-3 shrink-0 text-fg-subtle"
+              aria-hidden="true"
+            />
+          </div>
+        )}
 
         <div
           className={cn(

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Tabs } from 'antd';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../../components/PageHeader';
+import { isAdminUser, useAuthStore } from '../../store/auth';
 import { PendingApprovalTable } from './components/PendingApprovalTable';
 import { RuleManagement } from './components/RuleManagement';
 import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
@@ -9,16 +10,19 @@ import PolicySnapshotDrawer from './PolicySnapshotDrawer';
 import ApprovalCosignPanel from './ApprovalCosignPanel';
 
 /**
- * R40-W2 统一审批中心页面（ADMIN-only，路由挂载由 lead 包 `<RequireAdmin>`）。
+ * R40-W2 统一审批中心页面（W41 A-2：ADMIN 或持有生效委托的普通用户可进入待办/会签）。
  *
  * · Tab「统一待办」：跨源 pending 聚合、多选批量批准 / 拒绝、详情抽屉、结果汇总；
- * · Tab「SLA 催办规则」：规则 CRUD 与启停。
+ * · Tab「SLA 催办规则」/「IM 交互卡片」：仅 ADMIN 可见（后端同样 ADMIN-only）；
+ * · Tab「双人复核 / 会签」：ADMIN 或审批相关人 / 生效受托人可见。
  *
- * 鉴权口径全部由后端收口（`ApprovalCenterController` 类级 `@Roles(ADMIN)`）；
- * 本组件不另做角色判断。
+ * 决策鉴权口径全部由后端服务层收口（ApprovalCenterService.decideOne）；
+ * 本组件只按角色隐藏无权访问的管理端 Tab，避免无谓 403。
  */
 export function ApprovalCenterPage() {
   const { t } = useTranslation();
+  const user = useAuthStore((state) => state.user);
+  const isAdmin = isAdminUser(user);
   const [activeTab, setActiveTab] = useState('pending');
   const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
 
@@ -42,16 +46,20 @@ export function ApprovalCenterPage() {
             label: t('approvalCenter.tab.pending'),
             children: <PendingApprovalTable />,
           },
-          {
-            key: 'rules',
-            label: t('approvalCenter.tab.rules'),
-            children: <RuleManagement />,
-          },
-          {
-            key: 'imCards',
-            label: t('approvalIm.title'),
-            children: <ApprovalImCardsPanel />,
-          },
+          ...(isAdmin
+            ? [
+                {
+                  key: 'rules',
+                  label: t('approvalCenter.tab.rules'),
+                  children: <RuleManagement />,
+                },
+                {
+                  key: 'imCards',
+                  label: t('approvalIm.title'),
+                  children: <ApprovalImCardsPanel />,
+                },
+              ]
+            : []),
           {
             key: 'cosign',
             label: t('approvalCosign.panel.title'),

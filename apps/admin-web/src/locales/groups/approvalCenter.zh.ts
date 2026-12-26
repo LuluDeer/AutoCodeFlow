@@ -23,6 +23,9 @@ export default {
   'approvalCenter.source.all': '全部来源',
   'approvalCenter.source.agent_approval': 'Agent 工具审批',
   'approvalCenter.source.employee_grant_request': '员工授权申请',
+  'approvalCenter.source.employee_decision': '员工裁决请示',
+  'approvalCenter.delegation.onBehalfOf': '代办: {{name}}',
+  'approvalCenter.delegation.basisLabel': '授权依据',
 
   'approvalCenter.batch.selected': '已选 {{count}} 条',
   'approvalCenter.batch.approve': '批量批准',

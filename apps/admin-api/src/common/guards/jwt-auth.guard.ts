@@ -87,9 +87,9 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "asset-transfers",
   "run-presets",
   "me/todo",
-  // R43 Wave 6：企业场景新模块——委托关系、交接单、入职清单、回答反馈、全局搜索、
-  // 团队提示词库、文档复审、隐私请求、会议纪要都是「人或管理面身份」语义；
-  // 知识库网页导入是服务端出站抓取（SSRF 面），同样不向 acf_ API Key 开放。
+  // R43 Wave 6：保留路由——审批委托、回答反馈、全局搜索、文档复审、隐私请求均为
+  // 「人或管理面身份」语义；知识库网页导入是服务端出站抓取（SSRF 面），同样不向
+  // acf_ API Key 开放。
   "approval-delegations",
   "agent-feedback",
   "search",
@@ -97,8 +97,8 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "kb-docs/sources",
   "kb-doc-reviews",
   "privacy-requests",
-  // R44 Wave 7：企业场景第二辑——公告/反馈/服务台/个人规则等均为「人或管理面身份」
-  // 语义；内容护栏、合规巡检、评测集与文档评论同样是组织治理动作，不向 acf_ Key 开放。
+  // R44 Wave 7：保留路由——定时采集同步、内容护栏、员工评测、合规巡检、个人自动化、
+  // 运维质量均为组织治理或「人/管理面身份」语义，不向 acf_ API Key 开放。
   "kb-ingest-schedules",
   "guardrails",
   "agent-evals",

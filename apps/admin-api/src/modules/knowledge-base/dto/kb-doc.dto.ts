@@ -221,6 +221,30 @@ export class ListKbDocsQueryDto extends PageQueryDto {
   visibility?: KbDocVisibility;
 }
 
+/** 导出格式封闭枚举（md / json）。 */
+export const KB_DOC_EXPORT_FORMATS = ["md", "json"] as const;
+
+/** 导出格式类型。 */
+export type KbDocExportFormat = (typeof KB_DOC_EXPORT_FORMATS)[number];
+
+/** GET /kb-docs/export 查询：projectId 可选 + 导出格式。 */
+export class ExportKbDocsQueryDto {
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "按所属项目过滤；省略 = 当前调用者可见的全部文档",
+  })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
+
+  @ApiProperty({
+    enum: KB_DOC_EXPORT_FORMATS,
+    description: "导出格式：md（Markdown 文本）/ json（结构化 JSON）",
+  })
+  @IsIn(KB_DOC_EXPORT_FORMATS as readonly string[])
+  format: KbDocExportFormat;
+}
+
 /** 知识文档响应行（只暴露允许给调用方的字段）。 */
 export class KbDocResponseDto {
   @ApiProperty({ description: "文档 ID（uuid）" })

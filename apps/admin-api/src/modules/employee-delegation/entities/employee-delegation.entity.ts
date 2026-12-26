@@ -31,6 +31,18 @@ export const DELEGATION_STATUSES = [
 ] as const satisfies readonly DelegationStatus[];
 
 /**
+ * 在办（未收尾）委派状态：`pending` / `accepted`；`completed` / `rejected` /
+ * `cancelled` 为终态，不计入在办背压计数。
+ *
+ * 与 `employee-offboarding.service.ts` 导出的 `OPEN_DELEGATION_STATUSES` 同源同值；
+ * 两侧都只判「非终态」，改动状态机时必须同步。
+ */
+export const OPEN_DELEGATION_STATUSES = [
+  "pending",
+  "accepted",
+] as const satisfies readonly DelegationStatus[];
+
+/**
  * 显式派发链路状态（W3-4，与迁移 1790000000274 CHECK 同值）：
  *  - `pending_dispatch`：已 accepted，等待派发（初始态）；
  *  - `dispatching`：CAS 抢占中，另一请求正在派发；

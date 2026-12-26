@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**164** 个 controller 文件，**134** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-26 · 对应代码: apps/admin-api/src/modules/*（**164** 个 controller 文件，**136** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -712,3 +712,10 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | `/employees/:id/work-schedule` | JWT（写 ADMIN） | 数字员工工作时段窗 |
 | `/agent/hooks` | JWT（ADMIN） | Agent 生命周期钩子：CRUD、试跑、账本 |
 | `/memory-provenance` | JWT（写 ADMIN） | 记忆来源血缘、按源遗忘与排除 |
+
+## Wave 41–43 补登（2026-12-26）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/runs` | JWT | 一次 run 一张图读面：`GET /runs/:runId/overview` 六段信封（run/session/toolCalls/workItems/artifacts/cost，降级段 data=null） |
+| `/personal-automations/webhooks` | 公开（令牌） | 入站 Webhook 触发：`POST /personal-automations/webhooks/:automationId` 校验令牌哈希、规则级回环/冷却门禁 |

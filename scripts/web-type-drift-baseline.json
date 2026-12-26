@@ -1035,6 +1035,13 @@
       "reason": "事件订阅过滤 DSL 的 { all: [...] } 视图模型；后端 filter 列为 jsonb，OpenAPI 不生成独立 schema（W16-5）。",
       "owner": "arch-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/executor-packages.ts",
+      "name": "RolloutPushPayload",
+      "reason": "POST /executor-packages/{id}/push 的灰度推送请求视图模型（strategy/ring/percent 三字段，仅前端组装 payload 用）；后端 RolloutStrategyDto 在 OpenAPI 中是空壳 Record<string, never>，无结构可派生。",
+      "owner": "arch-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

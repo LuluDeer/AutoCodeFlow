@@ -4,9 +4,24 @@
 import type { TFunction } from 'i18next';
 
 import type {
+  AccessReviewCampaign,
   AccessReviewCampaignStatus,
   AccessReviewItemDecision,
 } from './types';
+
+/**
+ * 判断复核活动是否已逾期：优先信任后端计算的 `overdue` 布尔字段，
+ * 缺省时按 `status === 'active' && dueAt < now` 兜底判定。
+ */
+export function isCampaignOverdue(
+  campaign: Pick<AccessReviewCampaign, 'status' | 'dueAt' | 'overdue'>,
+  nowMs: number = Date.now(),
+): boolean {
+  if (typeof campaign.overdue === 'boolean') return campaign.overdue;
+  if (campaign.status !== 'active' || !campaign.dueAt) return false;
+  const dueMs = Date.parse(campaign.dueAt);
+  return !Number.isNaN(dueMs) && dueMs < nowMs;
+}
 
 export function campaignStatusLabel(t: TFunction, status: AccessReviewCampaignStatus): string {
   switch (status) {

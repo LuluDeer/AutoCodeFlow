@@ -1,7 +1,8 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
 import {
+  DataSource,
   In,
   IsNull,
   LessThan,
@@ -15,6 +16,8 @@ import {
   type AgentApprovalStatus,
 } from "../entities/agent-approval.entity";
 import type { AgentEventInput } from "../entities/agent-event.entity";
+import { UserNotificationService } from "../../user-notification/user-notification.service";
+import { notifyPendingAgentApproval } from "../../approval-center/approval-recipient.util";
 // N17：一句话审批的解析口径（纯函数，唯一事实源）。
 import { parseApprovalPhrase } from "./approval-phrases";
 // R9：23505 **按约束名归因**（只认 `UQ_agent_approvals_approvalKey`；见 util 头注）。
@@ -377,6 +380,12 @@ export class AgentApprovalsService {
   constructor(
     @InjectRepository(AgentApproval)
     private readonly approvals: Repository<AgentApproval>,
+    // W41 A-3：待办送达（会话创建人 + 启用 ADMIN + 生效受托人）为纯旁路；
+    // @Optional 保证既有 `new AgentApprovalsService(repo)` 单测与裁剪装配零破坏。
+    @Optional()
+    private readonly dataSource?: DataSource | null,
+    @Optional()
+    private readonly notifications?: UserNotificationService | null,
   ) {}
 
   /**
@@ -459,7 +468,9 @@ export class AgentApprovalsService {
     });
     try {
       // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
-      return await this.approvals.save(row);
+      const saved = await this.approvals.save(row);
+      await this.notifyPendingApproval(saved);
+      return saved;
     } catch (err: unknown) {
       // 唯一约束冲突 = 同一 approvalKey 已申请过（重试/重放）：返回既有单，
       // 让幂等语义对调用方透明。
@@ -519,11 +530,45 @@ export class AgentApprovalsService {
           // （另一次 request 的复位、或人工处置）刚改过它，此时返回最新状态
           // 才是事实；抛错会让模型这一轮无谓失败。
           const latest = await this.findByKey(input.approvalKey);
+          // W41 A-3：过期复活开启新一轮 pending 窗口，仅真正的复位赢家补发待办通知。
+          if ((revived.affected ?? 0) > 0 && latest?.status === "pending") {
+            await this.notifyPendingApproval(latest);
+          }
           return latest ?? existing;
         }
         return existing;
       }
       throw err;
+    }
+  }
+
+  /**
+   * W41 A-3：pending 审批单新建 / 过期复活后向会话创建人 + 启用 ADMIN（及生效受托人）
+   * 写入站内通知 `agent.approval.pending`。通知是纯旁路：任何失败只 warn，绝不阻断审批创建。
+   */
+  private async notifyPendingApproval(row: {
+    approvalKey: string;
+    sessionId: string;
+    toolName: string;
+    reason?: string | null;
+  }): Promise<void> {
+    try {
+      await notifyPendingAgentApproval({
+        notifications: this.notifications ?? null,
+        dataSource: this.dataSource ?? null,
+        approval: {
+          approvalKey: row.approvalKey,
+          sessionId: row.sessionId,
+          toolName: row.toolName,
+          reason: row.reason ?? null,
+        },
+        logger: this.logger,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `agent approval pending notification failed (fail-open) key=${row.approvalKey}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
     }
   }
 

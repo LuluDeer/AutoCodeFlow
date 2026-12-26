@@ -10,6 +10,7 @@ import { LlmGatewayKeyPolicy } from "./entities/llm-gateway-key-policy.entity";
 import { LlmGatewayCallLog } from "./entities/llm-gateway-call-log.entity";
 import { ModelPrice } from "./entities/model-price.entity";
 import { LlmGatewayError } from "./llm-gateway.errors";
+import { gatewayCapRejectionParams } from "../../common/errors/budget-rejection";
 import { llmBudgetError } from "./llm-budget.errors";
 import {
   type LlmBudgetPeriod,
@@ -300,13 +301,18 @@ export class LlmGatewayBudgetService {
       },
       result: "failure",
     });
-    throw new LlmGatewayError("LLM_BUDGET_EXCEEDED", {
-      period,
-      capMicroUsd,
-      spendMicroUsd,
-      estimateMicroUsd,
-      reason,
-    });
+    // W43-C：与员工预算账本层同形（layer / scopeId + 既有数字字段），统一拒绝形状。
+    throw new LlmGatewayError(
+      "LLM_BUDGET_EXCEEDED",
+      gatewayCapRejectionParams({
+        scopeId: String(apiKeyId),
+        period,
+        capMicroUsd,
+        spendMicroUsd,
+        estimateMicroUsd,
+        reason,
+      }),
+    );
   }
 
   /**

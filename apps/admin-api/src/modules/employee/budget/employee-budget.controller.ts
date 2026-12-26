@@ -96,7 +96,7 @@ export class EmployeeBudgetController {
   @ApiNotFoundResponse({ description: "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND" })
   @ApiConflictResponse({
     description:
-      "EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer / scopeId / availableRu / requestedRu）",
+      "EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer=employee_budget，params.scope / scopeId / availableRu / requestedRu）",
   })
   @ApiOkResponse({ type: EmployeeBudgetAllocationDto })
   reserve(

@@ -1,8 +1,13 @@
+/* ALLOW: Wave 42 AUTO-1 个人自动化规则编辑器：表单/触发器配置/动作编排集中在本组件，主函数 327 行属本切片新增；拆分属独立重构任务。 */
 /**
  * W7-10：个人自动化规则编辑器（新建 / 编辑，Drawer）。
  *
- * 触发配置按触发类型显示简单字段（taskId / projectId / cron / keyword）；
- * schedule 仅存 cron 不调度，前端只做 5/6 段非空校验，完整校验由后端兜底。
+ * Wave 42 AUTO-1 扩展：
+ * - schedule 增加可视化 Cron 预设（Weekdays 9:00 / Daily 8:30 / Hourly / Every 30m / Custom）；
+ * - webhook 触发：可复制 Webhook URL + Generate / Rotate Token（一次性明文展示）；
+ * - run_employee 动作：员工选择器 + Prompt 模板编辑（{{event.*}} 变量 chips）+ 可选摘要通知；
+ * - run_task 动作：任务选择器 / Task ID 输入。
+ * 触发器 / 动作配置子表单拆到同目录独立组件，主编辑器只负责状态与提交校验。
  */
 import { useEffect, useState } from 'react';
 import {
@@ -22,7 +27,17 @@ import {
   createPersonalAutomation,
   updatePersonalAutomation,
 } from '../../api/personalAutomations';
-import { ACTION_TYPE_OPTIONS, TRIGGER_TYPE_OPTIONS, actionTypeLabel, triggerTypeLabel } from './labels';
+import CronPresetField from './CronPresetField';
+import EmployeeActionFields from './EmployeeActionFields';
+import TaskActionFields from './TaskActionFields';
+import WebhookTriggerFields from './WebhookTriggerFields';
+import { detectCronPreset } from './cronPresets';
+import {
+  ACTION_TYPE_OPTIONS,
+  TRIGGER_TYPE_OPTIONS,
+  actionTypeLabel,
+  triggerTypeLabel,
+} from './labels';
 import type {
   CreatePersonalAutomationPayload,
   PersonalAutomation,
@@ -32,19 +47,27 @@ import type {
   PersonalAutomationTriggerType,
 } from './types';
 
+const PROMPT_TEMPLATE_MAX = 4000;
+
 interface PersonalAutomationEditorProps {
   open: boolean;
   /** null = 新建；非 null = 编辑既有规则。 */
   automation: PersonalAutomation | null;
+  /** 新建时从精选模板预填的初始值（编辑模式忽略）。 */
+  prefill?: CreatePersonalAutomationPayload | null;
   onClose: () => void;
   onSaved: () => void;
+  /** Webhook 令牌轮换成功后的回调（刷新列表展示前缀）。 */
+  onTokenRotated?: () => void;
 }
 
 export default function PersonalAutomationEditor({
   open,
   automation,
+  prefill = null,
   onClose,
   onSaved,
+  onTokenRotated,
 }: PersonalAutomationEditorProps) {
   const { t } = useTranslation();
 
@@ -54,25 +77,39 @@ export default function PersonalAutomationEditor({
   const [taskId, setTaskId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [cron, setCron] = useState('');
+  const [cronPreset, setCronPreset] = useState('custom');
   const [keyword, setKeyword] = useState('');
   const [actionType, setActionType] = useState<PersonalAutomationActionType>('record');
   const [notifyTitle, setNotifyTitle] = useState('');
   const [notifyBody, setNotifyBody] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
+  const [promptTemplate, setPromptTemplate] = useState('');
+  const [notifySummary, setNotifySummary] = useState(false);
+  const [actionTaskId, setActionTaskId] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setName(automation?.name ?? '');
-    setDescription(automation?.description ?? '');
-    setTriggerType(automation?.triggerType ?? 'manual');
-    setTaskId(automation?.triggerConfig?.taskId ?? '');
-    setProjectId(automation?.triggerConfig?.projectId ?? '');
-    setCron(automation?.triggerConfig?.cron ?? '');
-    setKeyword(automation?.triggerConfig?.keyword ?? '');
-    setActionType(automation?.actionType ?? 'record');
-    setNotifyTitle(automation?.actionConfig?.title ?? '');
-    setNotifyBody(automation?.actionConfig?.body ?? '');
-  }, [open, automation]);
+    const sourceTrigger = automation?.triggerConfig ?? prefill?.triggerConfig ?? {};
+    const sourceAction = automation?.actionConfig ?? prefill?.actionConfig ?? {};
+    const nextCron = sourceTrigger.cron ?? '';
+
+    setName(automation?.name ?? prefill?.name ?? '');
+    setDescription(automation?.description ?? prefill?.description ?? '');
+    setTriggerType(automation?.triggerType ?? prefill?.triggerType ?? 'manual');
+    setTaskId(sourceTrigger.taskId ?? '');
+    setProjectId(sourceTrigger.projectId ?? '');
+    setCron(nextCron);
+    setCronPreset(detectCronPreset(nextCron));
+    setKeyword(sourceTrigger.keyword ?? '');
+    setActionType(automation?.actionType ?? prefill?.actionType ?? 'record');
+    setNotifyTitle(sourceAction.title ?? '');
+    setNotifyBody(sourceAction.body ?? '');
+    setEmployeeId(sourceAction.employeeId ?? '');
+    setPromptTemplate(sourceAction.promptTemplate ?? '');
+    setNotifySummary(Boolean(sourceAction.notifySummary));
+    setActionTaskId(sourceAction.taskId ?? '');
+  }, [open, automation, prefill]);
 
   const handleSave = async () => {
     const trimmedName = name.trim();
@@ -87,6 +124,26 @@ export default function PersonalAutomationEditor({
         return;
       }
     }
+    if (actionType === 'run_employee') {
+      if (!employeeId.trim()) {
+        message.error(t('personalAutomations.form.employeeRequired'));
+        return;
+      }
+      if (!promptTemplate.trim()) {
+        message.error(t('personalAutomations.form.promptRequired'));
+        return;
+      }
+      if (promptTemplate.trim().length > PROMPT_TEMPLATE_MAX) {
+        message.error(
+          t('personalAutomations.form.promptTooLong', { max: PROMPT_TEMPLATE_MAX }),
+        );
+        return;
+      }
+    }
+    if (actionType === 'run_task' && !actionTaskId.trim()) {
+      message.error(t('personalAutomations.form.taskRequired'));
+      return;
+    }
 
     const triggerConfig: PersonalAutomationTriggerConfig = {};
     if (triggerType === 'task_failed' || triggerType === 'approval_pending') {
@@ -95,11 +152,23 @@ export default function PersonalAutomationEditor({
     }
     if (triggerType === 'schedule' && cron.trim()) triggerConfig.cron = cron.trim();
     if (triggerType === 'mention' && keyword.trim()) triggerConfig.keyword = keyword.trim();
+    // 事件规则级冷却窗不在本轮表单里改，编辑时原样保留。
+    const cooldownMs =
+      automation?.triggerConfig?.cooldownMs ?? prefill?.triggerConfig?.cooldownMs;
+    if (typeof cooldownMs === 'number') triggerConfig.cooldownMs = cooldownMs;
 
     const actionConfig: PersonalAutomationActionConfig = {};
     if (actionType === 'notify') {
       if (notifyTitle.trim()) actionConfig.title = notifyTitle.trim();
       if (notifyBody.trim()) actionConfig.body = notifyBody.trim();
+    }
+    if (actionType === 'run_employee') {
+      actionConfig.employeeId = employeeId.trim();
+      actionConfig.promptTemplate = promptTemplate.trim();
+      actionConfig.notifySummary = notifySummary;
+    }
+    if (actionType === 'run_task') {
+      actionConfig.taskId = actionTaskId.trim();
     }
 
     const payload: CreatePersonalAutomationPayload = {
@@ -132,7 +201,7 @@ export default function PersonalAutomationEditor({
     <Drawer
       open={open}
       onClose={onClose}
-      size={560}
+      size={600}
       keyboard
       destroyOnHidden
       title={
@@ -236,20 +305,26 @@ export default function PersonalAutomationEditor({
 
         {triggerType === 'schedule' ? (
           <>
-            <div>
-              <Typography.Text type="secondary">
-                {t('personalAutomations.form.cron')}
-              </Typography.Text>
-              <Input
-                value={cron}
-                onChange={(event) => setCron(event.target.value)}
-                maxLength={120}
-                placeholder="*/5 * * * *"
-                aria-label={t('personalAutomations.form.cron')}
-              />
-            </div>
+            <CronPresetField
+              presetKey={cronPreset}
+              onPresetChange={setCronPreset}
+              cron={cron}
+              onCronChange={setCron}
+              presetsLabel="Schedule preset"
+              cronLabel={t('personalAutomations.form.cron')}
+              customHint="Standard 5-field cron: minute hour day-of-month month day-of-week"
+            />
             <Alert type="info" showIcon title={t('personalAutomations.form.scheduleHint')} />
           </>
+        ) : null}
+
+        {triggerType === 'webhook' ? (
+          <WebhookTriggerFields
+            automationId={automation?.id ?? null}
+            tokenPrefix={automation?.webhookTokenPrefix ?? null}
+            hasToken={automation?.hasWebhookToken ?? false}
+            onRotated={onTokenRotated}
+          />
         ) : null}
 
         {triggerType === 'manual' ? (
@@ -298,9 +373,26 @@ export default function PersonalAutomationEditor({
               />
             </div>
           </>
-        ) : (
+        ) : null}
+
+        {actionType === 'record' ? (
           <Alert type="info" showIcon title={t('personalAutomations.form.recordHint')} />
-        )}
+        ) : null}
+
+        {actionType === 'run_employee' ? (
+          <EmployeeActionFields
+            employeeId={employeeId}
+            onEmployeeIdChange={setEmployeeId}
+            promptTemplate={promptTemplate}
+            onPromptTemplateChange={setPromptTemplate}
+            notifySummary={notifySummary}
+            onNotifySummaryChange={setNotifySummary}
+          />
+        ) : null}
+
+        {actionType === 'run_task' ? (
+          <TaskActionFields taskId={actionTaskId} onTaskIdChange={setActionTaskId} />
+        ) : null}
       </Space>
     </Drawer>
   );

@@ -22,6 +22,7 @@ import request from "supertest";
 
 import { CostAttributionService } from "../cost-attribution.service";
 import { CostAttributionController } from "../cost-attribution.controller";
+import { CostAttributionSnapshotService } from "../cost-attribution-snapshot.service";
 import { AuditLog } from "../../audit/entities/audit-log.entity";
 import { AuditService } from "../../audit/audit.service";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
@@ -192,7 +193,11 @@ beforeAll(async () => {
       TypeOrmModule.forFeature([AuditLog]),
     ],
     controllers: [CostAttributionController],
-    providers: [CostAttributionService, AuditService],
+    providers: [
+      CostAttributionService,
+      CostAttributionSnapshotService,
+      AuditService,
+    ],
   })
     .overrideGuard(JwtAuthGuard)
     .useValue(jwtGuardStub)
@@ -333,11 +338,11 @@ describeWithPg("W17-10 真 PG：cost-attribution 成本分摊", () => {
     const p2 = body.items.find((i: any) => i.key === P2);
     expect(p2).toMatchObject({
       label: P2_NAME,
-      calls: 2,
+      calls: 3,
       promptTokens: 3000,
       completionTokens: 1000,
       costMicroUsd: "9200000000000004000",
-      pricedCalls: 2,
+      pricedCalls: 3,
       unpricedCalls: 0,
     });
     expect(typeof p2.costMicroUsd).toBe("string");
@@ -368,6 +373,7 @@ describeWithPg("W17-10 真 PG：cost-attribution 成本分摊", () => {
       totalCalls: 8,
       unpricedCalls: 2,
       unpricedCoverage: 0.25,
+      amountIsLowerBound: true,
     });
   });
 
@@ -377,22 +383,13 @@ describeWithPg("W17-10 真 PG：cost-attribution 成本分摊", () => {
       .query({ groupBy: "team", from: FROM, to: TO })
       .set("x-test-role", "admin")
       .expect(200);
-    const teamKeys = team.body.items.map((i: any) => i.key).sort();
-    expect(teamKeys).toEqual(
-      [`team:${P2}`, `team:${P1}`, "team:unassigned"].sort(),
-    );
-    expect(
-      team.body.items.find((i: any) => i.key === `team:${P1}`),
-    ).toMatchObject({
-      label: P1_NAME,
-      calls: 5,
-      costMicroUsd: "2503",
-    });
+    // W41 D-1：users.department 未填写时归入 team:unassigned / 未分组
     expect(
       team.body.items.find((i: any) => i.key === "team:unassigned"),
     ).toMatchObject({
       label: "未分组",
-      unpricedCalls: 1,
+      calls: 8,
+      unpricedCalls: 2,
     });
 
     const emp = await request(app.getHttpServer())
@@ -455,7 +452,7 @@ describeWithPg("W17-10 真 PG：cost-attribution 成本分摊", () => {
     // 公式前缀 = 加单引号，再按 RFC4180 用双引号包住并把内部引号翻倍。
     expect(p1line).toBe(`${P1},"'=SUM(1,2),""Alpha""",5,1601,551,2503,4,1`);
     expect(lines.find((l) => l.startsWith(`${P2},`))).toBe(
-      `${P2},${P2_NAME},2,3000,1000,9200000000000004000,2,0`,
+      `${P2},${P2_NAME},3,3000,1000,9200000000000004000,3,0`,
     );
   });
 

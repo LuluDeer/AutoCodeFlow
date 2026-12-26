@@ -5,6 +5,7 @@ import { AuditActionReadController } from "./audit-action-read.controller";
 import { AuditActionReadService } from "./audit-action-read.service";
 import { AuditLog } from "./entities/audit-log.entity";
 import { AuditService } from "./audit.service";
+import { AuditChainService } from "./audit-chain.service";
 import { AuditController } from "./audit.controller";
 import { ProjectMember } from "../project/entities/project-member.entity";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
@@ -31,7 +32,7 @@ import { TaskExecution } from "../task/entities/task-execution.entity";
     ]),
   ],
   controllers: [AuditController, AuditActionReadController],
-  providers: [AuditService, AuditActionReadService],
-  exports: [AuditService],
+  providers: [AuditService, AuditActionReadService, AuditChainService],
+  exports: [AuditService, AuditChainService],
 })
 export class AuditModule {}

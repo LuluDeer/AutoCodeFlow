@@ -137,6 +137,7 @@ function makeDataSource(
     sessionRows?: Record<string, unknown>[];
     auditRows?: Record<string, unknown>[];
     memoryRows?: Record<string, unknown>[];
+    kbDocRows?: Record<string, unknown>[];
     feedbackColumns?: string[];
     executed?: string[];
   },
@@ -156,7 +157,23 @@ function makeDataSource(
         ? ["displayName"]
         : []),
     ],
-    memory: ["id", "content", "kind", "created_at", "owner_user_id", "scope"],
+    memory: [
+      "id",
+      "content",
+      "kind",
+      "created_at",
+      "owner_user_id",
+      "scope",
+      "employee_id",
+      "thread_id",
+      "status",
+    ],
+    memory_origins: ["id", "memoryId", "sessionId", "sourceType"],
+    memory_ingest_exclusions: ["id", "sessionId", "reason", "createdBy"],
+    agent_thread: ["id", "user_id", "session_id"],
+    agent_sessions: ["id", "createdBy"],
+    kb_docs: ["id", "visibility", "ownerUserId", "aclUserIds", "archivedAt"],
+    kb_doc_chunks: ["id", "docId", "ordinal", "text"],
     refresh_tokens: ["id", "userId", "revoked"],
     audit_logs: [
       "id",
@@ -179,13 +196,15 @@ function makeDataSource(
     }
     if (sql.includes('FROM "users"')) return handlers.userRows ?? [];
     if (sql.includes('FROM "tasks"')) return handlers.taskRows ?? [];
-    if (sql.includes('FROM "agent_sessions"'))
+    if (sql.includes('FROM "agent_sessions"') && sql.startsWith("SELECT"))
       return handlers.sessionRows ?? [];
     if (sql.includes('FROM "audit_logs"')) {
       return sql.includes("COUNT")
         ? [{ count: (handlers.auditRows ?? []).length }]
         : (handlers.auditRows ?? []);
     }
+    if (sql.includes('FROM "kb_docs"') && sql.startsWith("SELECT"))
+      return handlers.kbDocRows ?? [];
     if (sql.includes('FROM "memory"') && sql.startsWith("SELECT"))
       return handlers.memoryRows ?? [];
     if (sql.includes('FROM "privacy_requests"')) return [];
@@ -433,6 +452,92 @@ describe("PrivacyService · W6-9 数据合规导出与匿名化删除", () => {
     expect((summary.anonymized as Record<string, unknown>).email).toBe(
       "anonymized-2@anonymized.invalid",
     );
+  });
+
+  it("(h) erasure 补齐记忆/血缘/知识清理：private+task 硬删、共享记忆归档、origins/exclusions 清理、私有文档硬删+分块清空、共享文档归档", async () => {
+    const repo = makeRepo([
+      requestRow({
+        id: "req-3",
+        type: "erasure",
+        status: "approved",
+        subjectUserId: SUBJECT,
+      }),
+    ]);
+    const { dataSource, executed } = makeDataSource(
+      {
+        userRows: [
+          {
+            id: 2,
+            username: "alice",
+            email: "alice@x",
+            role: "user",
+            isActive: true,
+            createdAt: "t",
+          },
+        ],
+        sessionRows: [{ id: "sess-1" }],
+        kbDocRows: [
+          { id: "doc-private", visibility: "private", ownerUserId: 2 },
+          { id: "doc-shared", visibility: "project", ownerUserId: 2 },
+        ],
+      },
+      repo as never,
+    );
+    const svc = new PrivacyService(repo as never, dataSource as never, null);
+
+    const done = await svc.execute(ADMIN, "req-3");
+    expect(done.status).toBe("completed");
+    const detail = await svc.get(ADMIN, "req-3");
+    const summary = detail.result as Record<string, unknown>;
+
+    // 记忆：private 硬删、task 按线程归属硬删、role/team 归档。
+    const memPrivateDelete = executed.find(
+      (sql) =>
+        sql.startsWith('DELETE FROM "memory"') && sql.includes("'private'"),
+    )!;
+    expect(memPrivateDelete).toBeTruthy();
+    const memTaskDelete = executed.find(
+      (sql) => sql.startsWith('DELETE FROM "memory"') && sql.includes("'task'"),
+    )!;
+    expect(memTaskDelete).toContain('FROM "agent_thread"');
+    const memArchive = executed.find((sql) =>
+      sql.startsWith('UPDATE "memory"'),
+    )!;
+    expect(memArchive).toContain("'role'");
+    expect(memArchive).toContain("'team'");
+
+    // 血缘 / 摄入排除按主体会话清理。
+    expect(
+      executed.some((sql) => sql.startsWith('DELETE FROM "memory_origins"')),
+    ).toBe(true);
+    expect(
+      executed.some((sql) =>
+        sql.startsWith('DELETE FROM "memory_ingest_exclusions"'),
+      ),
+    ).toBe(true);
+
+    // 知识：私有文档硬删 + 分块清空；共享文档归档 + 分块清空。
+    const docDelete = executed.find((sql) =>
+      sql.startsWith('DELETE FROM "kb_docs"'),
+    )!;
+    expect(docDelete).toBeTruthy();
+    const docArchive = executed.find((sql) =>
+      sql.startsWith('UPDATE "kb_docs"'),
+    )!;
+    expect(docArchive).toContain('"archivedAt" = now()');
+    const chunkDeletes = executed.filter((sql) =>
+      sql.startsWith('DELETE FROM "kb_doc_chunks"'),
+    );
+    expect(chunkDeletes.length).toBe(2);
+
+    expect(summary.deletedPrivateMemories).toBe(1);
+    expect(summary.deletedTaskMemories).toBe(1);
+    expect(summary.archivedSharedMemories).toBe(1);
+    expect(summary.deletedMemoryOrigins).toBe(1);
+    expect(summary.deletedIngestExclusions).toBe(1);
+    expect(summary.purgedPrivateKbDocs).toBe(1);
+    expect(summary.archivedSharedKbDocs).toBe(1);
+    expect(summary.clearedKbChunks).toBe(2);
   });
 
   it("(f) execute 非 approved → 409；下载非 completed 导出 → 409", async () => {

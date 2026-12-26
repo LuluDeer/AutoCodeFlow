@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Headers,
   HttpCode,
   HttpStatus,
@@ -8,6 +9,7 @@ import {
   Logger,
   Param,
   Post,
+  Query,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -50,6 +52,8 @@ import {
   type MultimodalPart,
   type ToolCall,
 } from "../ai/ai.service";
+import { isModelAllowed, type AiProviderEntry } from "../ai/ai-providers";
+import { parseProviderModelVariant } from "../ai/provider-ref";
 import {
   POLL_ASSIGNMENTS_MAX,
   SopService,
@@ -227,6 +231,22 @@ export class AgentCollabPollDto {
   @IsOptional()
   @IsObject()
   report?: Record<string, unknown>;
+}
+
+/** GET /api/agent-collab/models 查询参数（只读模型清单；机器鉴权同 body 端点）。 */
+export class AgentCollabModelsQueryDto {
+  @ApiPropertyOptional({
+    description: "执行器地址；缺失时按 SOP_COLLAB_ADDRESS_REQUIRED 拒绝",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  address?: string;
+  @ApiPropertyOptional({ description: "稳定设备指纹（可选；同址多行定位）" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  deviceFingerprint?: string;
 }
 
 export class AgentCollabCapabilityDto {
@@ -645,6 +665,99 @@ export class SopCollabController {
     }
   }
 
+  /**
+   * 只读模型清单（DESK-4）：给执行器工作台渲染「企业云端中继」模型分组与能力徽标。
+   *
+   * 鉴权与 sibling 机器面一致（per-executor token + address，可选指纹），且只回
+   * id / label / provider / 能力位——**绝不回 baseUrl、apiKey、hasApiKey 或任何内部字段**。
+   * 只列已启用、未被出域策略禁用、可经 agent relay 路由（OpenAI 兼容带 key 或
+   * ollama 转 OpenAI 兼容）的 provider，并按 allowedModels / deniedModels /
+   * modelEnabled 收敛可切换模型（与 llmRelay 的 routeFor 校验同口径）。
+   */
+  @Get("models")
+  @ApiOkResponse({
+    schema: {
+      type: "object",
+      required: ["models"],
+      properties: {
+        models: {
+          type: "array",
+          items: {
+            type: "object",
+            required: [
+              "id",
+              "label",
+              "provider",
+              "supportsVision",
+              "supportsTools",
+            ],
+            properties: {
+              id: { type: "string", example: "qwen/qwen-vl-max" },
+              label: { type: "string", example: "通义千问 · qwen-vl-max" },
+              provider: { type: "string", example: "qwen" },
+              supportsVision: { type: "boolean" },
+              supportsTools: { type: "boolean" },
+              contextWindow: { type: "number" },
+            },
+          },
+        },
+      },
+    },
+  })
+  async listModels(
+    @Query() query: AgentCollabModelsQueryDto,
+    @Headers("authorization") auth: string,
+  ) {
+    await this.authenticate(query?.address, auth, query?.deviceFingerprint);
+    const { providers } = await this.ai.listProviderViews();
+    const models: Array<{
+      id: string;
+      label: string;
+      provider: string;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+    }> = [];
+    const seen = new Set<string>();
+    const addModel = (entry: AiProviderEntry, raw: unknown): void => {
+      const modelName = typeof raw === "string" ? raw.trim().slice(0, 200) : "";
+      if (!modelName || !isModelAllowed(entry, modelName)) return;
+      // 与 llmRelay 的 provider/model 覆盖语法保持同一形态闸：不列无法透传的模型名。
+      if (!parseProviderModelVariant(`${entry.id}/${modelName}`)) return;
+      const id = `${entry.id}/${modelName}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      models.push({
+        id,
+        label: `${entry.label || entry.id} · ${modelName}`,
+        provider: entry.id,
+        supportsVision: entry.supportsVideo === true,
+        supportsTools:
+          entry.transport === "openai" || entry.transport === "ollama",
+      });
+    };
+    for (const entry of providers) {
+      if (models.length >= 200) break;
+      if (!entry || entry.enabled !== true || entry.deniedForUse) continue;
+      if (!/^https?:\/\//i.test(entry.baseUrl || "")) continue;
+      if (entry.transport === "openai" && !entry.hasApiKey) continue;
+      const names: string[] = [];
+      const pushName = (raw: unknown): void => {
+        const value = typeof raw === "string" ? raw.trim().slice(0, 200) : "";
+        if (value && !names.includes(value)) names.push(value);
+      };
+      pushName(entry.model);
+      if (Array.isArray(entry.allowedModels)) {
+        for (const allowed of entry.allowedModels) pushName(allowed);
+      }
+      for (const name of names) {
+        if (models.length >= 200) break;
+        addModel(entry, name);
+      }
+    }
+    return { models };
+  }
+
   /** 上报能力清单（覆盖式）。接 SOP 派发的机器在此声明 `agent:sop`。 */
   @WriteGuard("agent-collab-capability", {
     scope: "token",
@@ -865,6 +978,8 @@ export class SopCollabController {
         tool_calls?: unknown;
       }>;
       tools?: unknown;
+      /** 显式模型选择（`provider/model` 或 `__relay__`）；缺省走中台默认路由。 */
+      model?: unknown;
     },
     @Headers("authorization") auth: string,
   ) {
@@ -880,9 +995,24 @@ export class SopCollabController {
       throw new AppError(ErrorCode.SOP_COLLAB_TOOLS_TOO_MANY);
     }
 
+    // DESK-4：工作台选中的企业云端模型经既有 provider 覆盖通道透传给 routeFor；
+    // 只接受严格的 provider/model（+可选 #variant）形态，畸形输入 400 而不是静默回落。
+    const selectedModel =
+      typeof body?.model === "string" ? body.model.trim() : "";
+    let providerOverride: string | undefined;
+    if (selectedModel && selectedModel !== "__relay__") {
+      if (!parseProviderModelVariant(selectedModel)) {
+        throw new AppError(ErrorCode.AI_PROVIDER_INVALID, {
+          detail: "model 必须形如 provider/model",
+        });
+      }
+      providerOverride = selectedModel;
+    }
+
     const res = await this.ai.chatMultimodal({
       messages,
       ...(tools ? { tools: tools as never } : {}),
+      ...(providerOverride ? { provider: providerOverride } : {}),
     });
     // fail-open 语义此前让"provider 不可用"以 200 空串回给执行器，模型真的
     // 说"没内容"与"根本没答"无法区分——执行器可能据此误判为终态结论。

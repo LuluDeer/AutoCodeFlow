@@ -464,4 +464,27 @@ export default {
   'empDetail.org.emptyReports': '暂无直接下级',
   'empDetail.org.loadFail': '组织信息加载失败',
   'empDetail.org.nodeDirectReports': '下级 {{count}}',
+
+  'empDetail.lifecycle.title': '人事信息',
+  'empDetail.lifecycle.hiredAt': '入职时间',
+  'empDetail.lifecycle.regularizedAt': '转正时间（人事）',
+  'empDetail.lifecycle.appointments': '任免 / 异动时间线',
+  'empDetail.lifecycle.empty': '暂无任免 / 异动记录',
+  'empDetail.lifecycle.kind.hire': '入职',
+  'empDetail.lifecycle.kind.regularize': '转正（人事）',
+  'empDetail.lifecycle.kind.transfer': '调岗',
+  'empDetail.lifecycle.kind.offboard': '离职',
+
+  'empDetail.reactivate.button': '复职',
+  'empDetail.reactivate.confirmTitle': '确认复职？',
+  'empDetail.reactivate.confirmDesc':
+    '复职只会把员工状态从「已归档」恢复为草稿；以下对象不会自动恢复，需复职后逐项重新启用或处理：',
+  'empDetail.reactivate.ok': '确认复职',
+  'empDetail.reactivate.cancel': '取消',
+  'empDetail.reactivate.success': '已复职；未自动恢复：{{items}}',
+  'empDetail.reactivate.fail': '复职失败',
+  'empDetail.reactivate.item.trigger': '定时触发器',
+  'empDetail.reactivate.item.charter': '值守章程',
+  'empDetail.reactivate.item.grant': '员工授权',
+  'empDetail.reactivate.item.delegation': '旧委派',
 };

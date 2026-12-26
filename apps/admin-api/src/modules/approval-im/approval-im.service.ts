@@ -9,6 +9,8 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { verifyWebhookSignature } from "../../common/utils/webhook-hmac.util";
 import { getEnvVar } from "../../config/env";
 import { ApprovalCenterService } from "../approval-center/approval-center.service";
+import type { ApprovalBinaryDecisionSource } from "../approval-center/approval-center.constants";
+import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { ImIdentityService } from "../im-identity/im-identity.service";
 import { UsersService } from "../users/users.service";
 import { SystemConfigService } from "../config/config.service";
@@ -198,7 +200,9 @@ export class ApprovalImCardService {
       throw new AppError(ErrorCode.APPROVAL_IM_IDENTITY_UNBOUND);
     }
 
-    const authUser = {
+    // W41 A-1：一律传入由内部用户表解析出的 AuthUser（含真实 role / id），
+    // 由 ApprovalCenterService.decideOne 统一做服务层鉴权，IM 群卡片不能绕过角色校验。
+    const authUser: AuthUser = {
       id: user.id,
       username: user.username,
       email: user.email,
@@ -211,16 +215,21 @@ export class ApprovalImCardService {
     let message: string | null = null;
 
     try {
-      const result = await this.approvalCenter.batchDecide(authUser, {
-        decision: action,
-        reason: dto.reason,
-        items: [
-          {
-            source: card.source as "agent_approval" | "employee_grant_request",
-            id: card.approvalId,
-          },
-        ],
-      });
+      const result = await this.approvalCenter.batchDecide(
+        authUser,
+        {
+          decision: action,
+          reason: dto.reason,
+          items: [
+            {
+              source: card.source as ApprovalBinaryDecisionSource,
+              id: card.approvalId,
+            },
+          ],
+        },
+        // E-2：逐条审计的 channel 标注为 IM 回调入口（区别于 web 中心操作）。
+        { channel: "im" },
+      );
       const item = result.results.find((r) => r.id === card.approvalId);
       if (item?.ok) {
         decisionStatus = DECISION_STATUS[action];

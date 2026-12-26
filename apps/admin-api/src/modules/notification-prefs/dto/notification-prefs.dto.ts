@@ -1,5 +1,20 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsBoolean, IsOptional, IsString, Matches } from "class-validator";
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from "class-validator";
+
+import {
+  MUTED_KIND_MAX_LENGTH,
+  MUTED_KIND_PATTERN,
+  MUTED_KINDS_MAX_ITEMS,
+} from "../muted-kinds.util";
 
 /** `HH:MM`（24h）封闭正则，与 `dnd-window.util.ts` 的 `HHMM_RE` 同口径。 */
 export const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -59,6 +74,25 @@ export class UpdateNotificationPrefsDto {
   @IsOptional()
   @Matches(HHMM_PATTERN, { message: "digestTime must be HH:MM (24h)" })
   digestTime?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ["employee.duty.*", "recommendation.*"],
+    description:
+      "个人静默的通知类别或尾部 * 前缀列表（最多 50 项，单条最长 64 字符）",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MUTED_KINDS_MAX_ITEMS)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(MUTED_KIND_MAX_LENGTH, { each: true })
+  @Matches(MUTED_KIND_PATTERN, {
+    each: true,
+    message:
+      "mutedKinds entries must be non-empty exact kind names or trailing-* prefixes",
+  })
+  mutedKinds?: string[];
 }
 
 /** 偏好读模型响应（不暴露内部 id 以外的敏感字段；与实体字段一一对应）。 */
@@ -73,4 +107,5 @@ export interface NotificationPrefsViewDto {
   digestEnabled: boolean;
   digestTime: string;
   lastDigestAt: Date | null;
+  mutedKinds: string[];
 }

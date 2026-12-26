@@ -88,6 +88,15 @@ export class ListDelegationQueryDto extends PageQueryDto {
   @IsOptional()
   @IsIn(DELEGATION_STATUSES)
   status?: DelegationStatus;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "按父委派单 id 过滤：只返回该父单直接派生的子委派（X-6 fan-in 读面）",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  parentDelegationId?: string;
 }
 
 /**
@@ -136,6 +145,34 @@ export class DelegationEventDto {
 
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: Date;
+}
+
+/**
+ * 委派子单 / 列表汇总（X-6 只读聚合，不引入新表）。
+ *
+ * - `total`：纳入汇总的条目总数；
+ * - `statusCounts`：五态计数，无条目的状态键为 0；
+ * - `lastCompletedAt`：`completed` 条目的 `decidedAt` 最大值；无完成条目为 null。
+ */
+export class DelegationSummaryDto {
+  @ApiProperty({ description: "条目总数" })
+  total: number;
+
+  @ApiProperty({
+    description: "各状态计数（五态全量键，无条目为 0）",
+    type: "object",
+    additionalProperties: { type: "number" },
+  })
+  statusCounts: Record<DelegationStatus, number>;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: "date-time",
+    nullable: true,
+    description:
+      "最近一次完成时间（completed 条目 decidedAt 最大值；无则 null）",
+  })
+  lastCompletedAt: Date | null;
 }
 
 /** 委派单行（列表 / 详情共用）。 */
@@ -236,6 +273,13 @@ export class DelegationResponseDto {
   @ApiPropertyOptional({ format: "uuid", nullable: true })
   parentDelegationId: string | null;
 
+  /**
+   * 该委派直接派生的子单汇总（X-6）；无子单时为 null。
+   * 仅列表读面返回，详情 DTO 不挂载。
+   */
+  @ApiPropertyOptional({ type: DelegationSummaryDto, nullable: true })
+  childSummary: DelegationSummaryDto | null;
+
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: Date;
 
@@ -251,6 +295,10 @@ export class DelegationListDto {
   @ApiProperty() total: number;
   @ApiProperty() page: number;
   @ApiProperty() pageSize: number;
+
+  /** 顶层汇总：覆盖当前过滤 + 可见性范围内的全量条目（不随分页截断）。 */
+  @ApiProperty({ type: DelegationSummaryDto })
+  summary: DelegationSummaryDto;
 }
 
 /** GET /api/employee-delegations/:id 详情：委派单 + 最近 50 条事件。 */

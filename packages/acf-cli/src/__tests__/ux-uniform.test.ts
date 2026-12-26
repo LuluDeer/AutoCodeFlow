@@ -140,12 +140,13 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
   });
 
   it('命令树规模护栏：叶子命令数量符合预期（防止守卫意外失效/空转）', () => {
-    // 81 个叶子 = login(1)+whoami(1)+logout(1)+task(23,含 webhook/glue)
+    // 85 个叶子 = login(1)+whoami(1)+logout(1)+task(23,含 webhook/glue)
     //            +app(14,含 upload/upgrade-all/releases/set-current-version/deploy-version)
     //            +executor(4)+deploy(4,含 list/remove)+audit(1)+exec(1)+project(2)
-    //            +sop(2)+agent(1)+employee(7: list/chat/sessions/board/approvals/approve/deny)
+    //            +sop(2)+agent(1)+employee(8: list/chat/ask/sessions/board/approvals/approve/deny)
     //            +apikey(3)+approval(4)+config(3)
     //            +mutex(4: list/create/update/delete) +artifact(3) +template(2)
+    //            +chat(1)+plan(1)+watch(1)  ← Wave 42：交互会话 / 计划审批 / 实时看板
     // whoami/logout 由 CLI-AGENT-UX-AUDIT（2026-10-08）补：agent 开工前需要
     // 自检身份/角色（后端大量 ADMIN-only 面），收工时需要吊销并清本地凭据。
     // mutex 由 MUTEX-CLI（2026-10）补：后端 4 端点自 MUTEX-01 起就存在且中台
@@ -158,7 +159,7 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
     // employee(7) 由 CLI 员工命令组补：employee-desk（我的员工/目录/开会话/
     // 会话历史/任务板）+ agent 待审批队列与 grant/deny 处置（后者 ADMIN-only）。
     const leaves = leafCommands(program);
-    expect(leaves.length).toBe(81);
+    expect(leaves.length).toBe(85);
   });
 });
 

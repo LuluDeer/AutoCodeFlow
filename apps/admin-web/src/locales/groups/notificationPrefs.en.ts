@@ -21,4 +21,14 @@ export default {
   'notificationPrefs.saved': 'Preferences saved',
   'notificationPrefs.manualCleared': 'Manual DND has been cleared',
   'notificationPrefs.lastDigestAt': 'Last digest: {{time}}',
+  'notificationPrefs.mutedKinds.label': 'Muted notification kinds / prefixes',
+  'notificationPrefs.mutedKinds.invalid':
+    'Enter an exact notification kind or a prefix ending with * (e.g. employee.duty.*), up to 64 characters',
+  'notificationPrefs.mutedKinds.max': 'Up to {{max}} muted kinds can be configured',
+  'notificationPrefs.mutedKinds.presetsLabel': 'Common presets: ',
+  'notificationPrefs.mutedKinds.placeholder':
+    'Custom kind or prefix (e.g. employee.duty.*)',
+  'notificationPrefs.mutedKinds.add': 'Add',
+  'notificationPrefs.mutedKinds.empty':
+    'No muted kinds configured (all notification kinds are received normally).',
 };

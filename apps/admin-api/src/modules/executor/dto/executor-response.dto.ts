@@ -181,8 +181,26 @@ export class ExecutorResponseDto {
   @ApiProperty({ nullable: true })
   description: string | null;
 
+  @ApiProperty({
+    nullable: true,
+    description: "W43-F：管理员人工备注（纯备注列，不参与派发/准入判定）",
+  })
+  ownerNote: string | null;
+
   @ApiProperty({ nullable: true, format: "uuid" })
   projectId: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "执行器心跳上报的日志保留天数（null = 未上报）",
+  })
+  logRetentionDays?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "执行器本地最早保留日志时间（null = 未上报或无文件）",
+  })
+  oldestLogAt?: Date | null;
 
   @ApiProperty()
   createdAt: Date;

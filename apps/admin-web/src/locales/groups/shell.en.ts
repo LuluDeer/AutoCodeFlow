@@ -397,6 +397,13 @@ export default {
     'Memory promotion approved',
   'shell.notification.kind.employee_memory_promotion_rejected':
     'Memory promotion rejected',
+  'shell.notification.kind.agent_approval_pending': 'Approval pending',
+  'shell.notification.kind.employee_grant_request_pending': 'Access request pending',
+  'shell.notification.kind.approval_escalation': 'Approval escalated',
+  'shell.notification.kind.agent_session_assigned': 'Session handed over to you',
+  'shell.notification.kind.employee_duty_missed': 'Duty run missed',
+  'shell.notification.kind.oncall_alert_unmatched_digest': 'Unmatched alerts',
+  'shell.notification.kind.access_review_campaign_overdue': 'Access review overdue',
   'shell.notification.kind.unknown': 'New notification',
   'statusLabel.artifact.failed': 'Artifact preview failed',
   'statusLabel.artifact.forbidden':

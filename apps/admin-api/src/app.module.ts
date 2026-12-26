@@ -173,16 +173,15 @@ import { AssetTransferModule } from "./modules/asset-transfer/asset-transfer.mod
 import { RunPresetsModule } from "./modules/run-presets/run-presets.module";
 import { MyTodoModule } from "./modules/my-todo/my-todo.module";
 import { WorkbenchPinsModule } from "./modules/workbench-pins/workbench-pins.module";
-// R43 Wave 6：企业场景十切片（审批委托 / 班次交接 / 入职清单 / 回答反馈 / 全局搜索 /
-// 团队提示词库 / 知识库文档复审 / 隐私请求 / 会议纪要）。知识库网页导入挂在既有
-// KnowledgeBaseModule 内，无需在此新增。
+// R43 Wave 6：保留模块（审批委托 / 回答反馈 / 全局搜索 / 知识库文档复审 / 隐私请求）。
+// 知识库网页导入挂在既有 KnowledgeBaseModule 内，无需在此新增。
 import { ApprovalDelegationModule } from "./modules/approval-delegation/approval-delegation.module";
 import { AgentFeedbackModule } from "./modules/agent-feedback/agent-feedback.module";
 import { SearchModule } from "./modules/search/search.module";
 import { DocReviewModule } from "./modules/doc-review/doc-review.module";
 import { PrivacyModule } from "./modules/privacy/privacy.module";
-// R44 Wave 7：企业场景与员工需求第二辑（公告回执 / 采集定时同步[挂 KnowledgeBaseModule] /
-// 内容护栏 / 员工评测 / 换班审批 / 反馈箱 / 文档评论 / 服务台 / 合规巡检 / 个人自动化）。
+// R44 Wave 7：保留模块（采集定时同步[挂 KnowledgeBaseModule] / 内容护栏 /
+// 员工评测 / 合规巡检 / 个人自动化）。
 import { GuardrailsModule } from "./modules/guardrails/guardrails.module";
 import { AgentEvalsModule } from "./modules/agent-evals/agent-evals.module";
 import { ComplianceChecksModule } from "./modules/compliance-checks/compliance-checks.module";
@@ -210,6 +209,8 @@ import { EmployeeBudgetModule } from "./modules/employee/budget/employee-budget.
 import { EmployeeQuotaLayerModule } from "./modules/employee/quota-layers/employee-quota-layer.module";
 // P1.5：数字员工会话归档（独立模块，直接装配，不动 employee.module.ts）。
 import { SessionArchiveModule } from "./modules/employee/session-archive/session-archive.module";
+// W43-A：员工人事生命周期（任免/异动时间线 + 复职；独立模块，不动 employee.module.ts）。
+import { EmployeeLifecycleModule } from "./modules/employee/lifecycle/lifecycle.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
@@ -1035,6 +1036,7 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     EmployeeBudgetModule,
     EmployeeQuotaLayerModule,
     SessionArchiveModule,
+    EmployeeLifecycleModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Table, Select, Input, Button, Space, Tooltip, Modal, DatePicker } from 'antd';
+import { Alert, Table, Select, Input, Button, Space, Tooltip, Modal, DatePicker } from 'antd';
 import type { TablePaginationConfig } from 'antd';
 import { SearchOutlined, ReloadOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -13,7 +13,9 @@ import { auditEmptyNode, auditPagerState } from './auditEmptyState';
 // A-12: 审计 CSV 导出（GET /audit/export，携带当前筛选，axios blob 下载）
 // AUDIT-KEYSET: 列表请求也挪进 api 层——游标三态（undefined / '' / 非空）由
 // buildAuditListQuery 一处把关，页面不再手拼 URLSearchParams。
-import { exportAuditCsv, listAuditActions, listAuditLogs } from '../../api/audit';
+import { listAuditActions, listAuditLogs } from '../../api/audit';
+import AuditChainVerifyButton from './AuditChainVerifyButton';
+import { exportAuditCsvWithMeta, type AuditCsvExportMeta } from './auditChainApi';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
@@ -314,14 +316,24 @@ export default function AuditLogPage() {
   // A-12: 导出 CSV（携带当前已应用的 filters）。blob 4xx 在 client 拦截器里只把
   // 错误文案挂到 reject 值、刻意不弹（MEDIA-TOAST-01），本层必须 showApiError 兜底。
   const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<AuditCsvExportMeta | null>(null);
   const handleExport = async () => {
     setExporting(true);
     try {
       const exportRest = Object.fromEntries(
         Object.entries(filters).filter(([key]) => key !== 'action'),
       ) as typeof filters;
-      await exportAuditCsv({ ...exportRest, ...splitActionFilter(filters) } as typeof filters);
-      message.success(t('audit.export.ok'));
+      const meta = await exportAuditCsvWithMeta({
+        ...exportRest,
+        ...splitActionFilter(filters),
+      } as typeof filters);
+      if (meta.truncated) {
+        setExportNotice(meta);
+        message.warning(t('audit.export.truncatedWarning'));
+      } else {
+        setExportNotice(null);
+        message.success(t('audit.export.ok'));
+      }
     } catch (err: unknown) {
       showApiError(err, t('stateError.requestFailed'));
     } finally {
@@ -386,8 +398,38 @@ export default function AuditLogPage() {
       <PageHeader
         title={t('audit.title')}
         description={t('audit.description')}
-        extra={<Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>{t('audit.action.export')}</Button>}
+        extra={
+          <Space size={8}>
+            <AuditChainVerifyButton />
+            <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+              {t('audit.action.export')}
+            </Button>
+          </Space>
+        }
       />
+
+      {exportNotice?.truncated ? (
+        <Alert
+          type="warning"
+          showIcon
+          closable
+          data-testid="audit-export-truncated-alert"
+          style={{ marginBottom: 12 }}
+          onClose={() => setExportNotice(null)}
+          title={
+            exportNotice.totalCount !== null
+              ? t('audit.export.truncatedTitleWithCount', {
+                  totalCount: exportNotice.totalCount,
+                })
+              : t('audit.export.truncatedTitle')
+          }
+          description={
+            exportNotice.digest
+              ? `${t('audit.export.digestLabel')}${exportNotice.digest}`
+              : undefined
+          }
+        />
+      ) : null}
 
       {error && (
         <StateError

@@ -1,5 +1,6 @@
 import { client } from '../../api/client';
 import type {
+  AlertLogStatus,
   AlertRouteLog,
   AlertRouteRule,
   CreateOverrideBody,
@@ -78,6 +79,16 @@ export function deleteRule(id: string): Promise<void> {
 export function getCurrent(scheduleId?: string): Promise<CurrentOncall[]> {
   return client.get('/oncall/current', {
     params: scheduleId ? { scheduleId } : undefined,
+  });
+}
+
+/** GET /oncall/alerts?status=&limit= 告警路由日志列表（支持按 status 过滤）。 */
+export function listAlertLogs(params?: {
+  status?: AlertLogStatus;
+  limit?: number;
+}): Promise<AlertRouteLog[]> {
+  return client.get('/oncall/alerts', {
+    params: params?.status || params?.limit ? params : undefined,
   });
 }
 

@@ -34,6 +34,7 @@ import { Modal } from '../../utils/modal';
 import { kbDocsApi } from './api';
 import DocDetailDrawer from './components/DocDetailDrawer';
 import DocFilterBar from './components/DocFilterBar';
+import ExportDocsButton from './components/ExportDocsButton';
 import DocFormModal, { type DocFormValues } from './components/DocFormModal';
 import DocHistoryDrawer from './components/DocHistoryDrawer';
 import SensitivityTag from './components/SensitivityTag';
@@ -190,6 +191,7 @@ export function KnowledgeBasePage() {
             <Button icon={<ReloadOutlined />} onClick={() => void load()}>
               {t('knowledgeBase.refresh')}
             </Button>
+            <ExportDocsButton />
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               {t('knowledgeBase.createBtn')}
             </Button>

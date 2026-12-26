@@ -45,6 +45,12 @@ export interface ExecutorPackage {
   projectId?: components['schemas']['ExecutorPackageResponseDto']['projectId'];
   pushHistory?: components['schemas']['ExecutorPackageResponseDto']['pushHistory'];
   uploadedBy?: components['schemas']['ExecutorPackageResponseDto']['uploadedBy'];
+  // W43-F：执行器包灰度字段（后端 ExecutorPackageResponseDto 已下发）。
+  rolloutState?: components['schemas']['ExecutorPackageResponseDto']['rolloutState'];
+  rolloutStrategy?: components['schemas']['ExecutorPackageResponseDto']['rolloutStrategy'];
+  rolloutRing?: components['schemas']['ExecutorPackageResponseDto']['rolloutRing'];
+  rolloutPercent?: components['schemas']['ExecutorPackageResponseDto']['rolloutPercent'];
+  rolloutMeta?: components['schemas']['ExecutorPackageResponseDto']['rolloutMeta'];
 }
 
 /**
@@ -96,6 +102,18 @@ export interface ExecutorPackageListResult {
   total: number;
   /** keyset 分支专有：字符串 = 下一页令牌，`null` = 末页。OFFSET 分支该键不存在。 */
   nextCursor?: string | null;
+}
+
+/**
+ * W43-F：推送灰度策略载荷。缺省（undefined）= 旧的全量推送；
+ * - `strategy='ring'`：按批次环 `ring`（canary/1/10/50/100）；
+ * - `strategy='percent'`：按 `percent`（1..100 整数）选台。
+ * 选台确定性由后端按 executor id 哈希取模保证。
+ */
+export interface RolloutPushPayload {
+  strategy?: 'ring' | 'percent';
+  ring?: 'canary' | '1' | '10' | '50' | '100';
+  percent?: number;
 }
 
 /**
@@ -175,9 +193,9 @@ export const executorPackagesApi = {
   get: (id: string) =>
     client.get(`/executor-packages/${id}`) as Promise<ExecutorPackage>,
 
-  /** 推送包到执行器节点（留空 executorIds = 推送所有在线执行器） */
-  push: (id: string, executorIds?: string[]) =>
-    client.post(`/executor-packages/${id}/push`, { executorIds }) as Promise<PushResult[]>,
+  /** 推送包到执行器节点（留空 executorIds = 推送所有在线执行器；rollout 缺省 = 全量） */
+  push: (id: string, executorIds?: string[], rollout?: RolloutPushPayload) =>
+    client.post(`/executor-packages/${id}/push`, { executorIds, ...(rollout ?? {}) }) as Promise<PushResult[]>,
 
   /**
    * 上传新包。B-12：可选 onUploadProgress 透传 axios 上传进度事件，
@@ -245,7 +263,7 @@ export const uploadPackage = (
   onUploadProgress?: (progressEvent: { loaded: number; total?: number }) => void,
 ) => executorPackagesApi.upload(formData, onUploadProgress);
 export const deletePackage = (id: string) => executorPackagesApi.remove(id);
-export const pushPackage = (id: string, executorIds?: string[]) => executorPackagesApi.push(id, executorIds);
+export const pushPackage = (id: string, executorIds?: string[], rollout?: RolloutPushPayload) => executorPackagesApi.push(id, executorIds, rollout);
 export const deprecatePackage = (id: string) => executorPackagesApi.deprecate(id);
 export const activatePackage = (id: string) => executorPackagesApi.activate(id);
 export const downloadPackage = (id: string, filename?: string) => executorPackagesApi.download(id, filename);

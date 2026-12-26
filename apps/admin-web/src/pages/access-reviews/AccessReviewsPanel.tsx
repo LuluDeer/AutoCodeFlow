@@ -1,3 +1,4 @@
+/* ALLOW: 授权复核列表面板：列表/详情/决策操作集中在同一组件，本轮改造后主函数 315 行；拆分属独立重构任务。 */
 /**
  * W15-2 授权复核列表面板（仅 ADMIN）。
  *
@@ -7,7 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
-import { Button, Empty, Space, Table, Tag, Typography } from 'antd';
+import { Button, Empty, Segmented, Space, Table, Tag, Typography } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -24,7 +25,7 @@ import {
 import AccessReviewCreateDrawer from './AccessReviewCreateDrawer';
 import AccessReviewDetailDrawer from './AccessReviewDetailDrawer';
 import CountsTags from './CountsTags';
-import { campaignStatusColor, campaignStatusLabel } from './labels';
+import { campaignStatusColor, campaignStatusLabel, isCampaignOverdue } from './labels';
 import type { AccessReviewCampaign, AccessReviewItemCounts } from './types';
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -44,6 +45,7 @@ export default function AccessReviewsPanel() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -55,7 +57,10 @@ export default function AccessReviewsPanel() {
       setLoading(true);
       setLoadError(null);
       try {
-        const data = await listAccessReviewCampaigns({ page, pageSize }, signal);
+        const query = overdueOnly
+          ? { page, pageSize, overdueOnly: true }
+          : { page, pageSize };
+        const data = await listAccessReviewCampaigns(query, signal);
         if (signal?.aborted) return;
         setRows(data.items);
         setTotal(data.total);
@@ -66,7 +71,7 @@ export default function AccessReviewsPanel() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [page, pageSize],
+    [page, pageSize, overdueOnly],
   );
 
   useEffect(() => {
@@ -206,16 +211,30 @@ export default function AccessReviewsPanel() {
       {
         title: t('accessReviews.columns.status'),
         dataIndex: 'status',
-        width: 110,
-        render: (value: AccessReviewCampaign['status']) => (
-          <Tag color={campaignStatusColor(value)}>{campaignStatusLabel(t, value)}</Tag>
+        width: 160,
+        render: (value: AccessReviewCampaign['status'], record: AccessReviewCampaign) => (
+          <Space size={4} wrap>
+            <Tag color={campaignStatusColor(value)}>{campaignStatusLabel(t, value)}</Tag>
+            {isCampaignOverdue(record) ? (
+              <Tag color="error" data-testid={`access-review-overdue-badge-${record.id}`}>
+                {t('accessReviews.status.overdue')}
+              </Tag>
+            ) : null}
+          </Space>
         ),
       },
       {
         title: t('accessReviews.columns.dueAt'),
         dataIndex: 'dueAt',
         width: 180,
-        render: (value: string | null) => formatDateTime(value),
+        render: (value: string | null, record: AccessReviewCampaign) =>
+          isCampaignOverdue(record) ? (
+            <Typography.Text type="danger" strong>
+              {formatDateTime(value)}
+            </Typography.Text>
+          ) : (
+            formatDateTime(value)
+          ),
       },
       {
         title: t('accessReviews.columns.counts'),
@@ -248,6 +267,11 @@ export default function AccessReviewsPanel() {
     [t, renderActions],
   );
 
+  const visibleRows = useMemo(
+    () => (overdueOnly ? rows.filter((record) => isCampaignOverdue(record)) : rows),
+    [overdueOnly, rows],
+  );
+
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Space wrap size="middle">
@@ -266,6 +290,18 @@ export default function AccessReviewsPanel() {
         >
           {t('accessReviews.refreshLabel')}
         </Button>
+        <Segmented
+          data-testid="access-review-overdue-filter"
+          value={overdueOnly ? 'overdue' : 'all'}
+          onChange={(val) => {
+            setOverdueOnly(val === 'overdue');
+            setPage(1);
+          }}
+          options={[
+            { value: 'all', label: t('accessReviews.filter.all') },
+            { value: 'overdue', label: t('accessReviews.status.overdue') },
+          ]}
+        />
       </Space>
 
       {loadError ? (
@@ -279,7 +315,7 @@ export default function AccessReviewsPanel() {
           data-testid="access-reviews-table"
           rowKey="id"
           columns={columns}
-          dataSource={rows}
+          dataSource={visibleRows}
           loading={loading}
           scroll={{ x: 1280 }}
           locale={{

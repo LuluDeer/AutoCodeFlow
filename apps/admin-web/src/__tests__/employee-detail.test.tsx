@@ -30,6 +30,8 @@ vi.mock('../api/employees', () => ({
     listGrants: vi.fn(),
     createGrant: vi.fn(),
     revokeGrant: vi.fn(),
+    listAppointments: vi.fn(),
+    reactivate: vi.fn(),
   },
   getEmployeeOrgTree: vi.fn(),
   getEmployeeReports: vi.fn(),
@@ -135,6 +137,10 @@ beforeEach(() => {
   vi.mocked(employeesApi.listGrants).mockReset().mockResolvedValue([]);
   vi.mocked(employeesApi.createGrant).mockReset();
   vi.mocked(employeesApi.revokeGrant).mockReset();
+  vi.mocked(employeesApi.listAppointments)
+    .mockReset()
+    .mockResolvedValue({ data: [], total: 0, limit: 50 });
+  vi.mocked(employeesApi.reactivate).mockReset();
   vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue([]);
   vi.mocked(listAuditActions).mockReset().mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 50 });
   useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } } as never);
