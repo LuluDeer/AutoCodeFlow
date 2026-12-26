@@ -28,7 +28,14 @@ import {
   registerSopTools,
   registerTurnaroundTools,
   registerEmployeeTools,
+  registerEnterpriseTools,
+  registerWave48DiagnosticTools,
 } from "./tools";
+import { registerResources } from "./resources";
+import { registerPrompts } from "./prompts";
+import { runDoctor } from "./doctor";
+import { redactUrlUserInfo } from "./redact";
+import { sanitizeErrorText } from "./error-hints";
 
 // ---------------------------------------------------------------------------
 // Server
@@ -56,6 +63,13 @@ registerProjectTools(registering, apiRequest);
 registerSopTools(registering, apiRequest);
 registerTurnaroundTools(registering, apiRequest);
 registerEmployeeTools(registering, apiRequest);
+registerEnterpriseTools(registering, apiRequest);
+registerWave48DiagnosticTools(registering, apiRequest);
+
+// Read-only MCP Resources (5 ResourceTemplates) and enterprise Prompts (4 templates).
+// Resources are strictly read-only GET projections reusing apiRequest without adding privileges.
+registerResources(server, apiRequest);
+registerPrompts(server);
 
 // ---------------------------------------------------------------------------
 // CLI — argument handling for the bin entry (autocodeflow-mcp)
@@ -64,12 +78,14 @@ registerEmployeeTools(registering, apiRequest);
 export const VERSION = pkg.version;
 
 export interface CliDecision {
-  /** 'run' starts the stdio MCP server; 'exit' prints `output` and exits. */
-  action: "run" | "exit";
+  /** 'run' starts the stdio MCP server; 'exit' prints `output` and exits; 'doctor' runs self-check. */
+  action: "run" | "exit" | "doctor";
   /** Text to write to stdout when action === 'exit' (help / version). */
   output: string;
   /** Process exit code when action === 'exit'. */
   exitCode: number;
+  /** Only populated when action === 'doctor': emit JSON output instead of text. */
+  json?: boolean;
 }
 
 /**
@@ -85,6 +101,17 @@ export function parseCliArgs(argv: string[]): CliDecision {
   if (first === "--version" || first === "-v") {
     return { action: "exit", exitCode: 0, output: `${VERSION}\n` };
   }
+  if (
+    first === "--doctor" ||
+    (first === "--json" && argv.includes("--doctor"))
+  ) {
+    return {
+      action: "doctor",
+      output: "",
+      exitCode: 0,
+      json: argv.includes("--json"),
+    };
+  }
   return { action: "run", output: "", exitCode: 0 };
 }
 
@@ -99,9 +126,10 @@ function helpText(): string {
     "(Claude Desktop, Cursor, ...) instead of invoking it manually.",
     "",
     "Usage:",
-    "  autocodeflow-mcp            Start the MCP server (stdio)",
-    "  autocodeflow-mcp --help     Show this help and exit",
-    "  autocodeflow-mcp --version  Show version and exit",
+    "  autocodeflow-mcp                   Start the MCP server (stdio)",
+    "  autocodeflow-mcp --doctor [--json] Check API connectivity, credential validity, and policy stats",
+    "  autocodeflow-mcp --help            Show this help and exit",
+    "  autocodeflow-mcp --version         Show version and exit",
     "",
     "Environment variables:",
     "  AUTOCODEFLOW_API_URL     Admin API base URL (default: http://localhost:3105)",
@@ -113,6 +141,24 @@ function helpText(): string {
     "  On 401: " + API_KEY_REFRESH_HINT + ".",
     "",
   ].join("\n");
+}
+
+/**
+ * BUG-PLAT-06: Sanitize API URL for startup logs: scrub URL userinfo before
+ * truncation and neutralize ANSI/control/newline characters.
+ */
+export function formatStartupApiUrl(apiUrl: string): string {
+  return sanitizeErrorText(redactUrlUserInfo(apiUrl));
+}
+
+/**
+ * BUG-PLAT-06: Safely extract and sanitize fatal error text for stderr output
+ * (handles non-Error throws, scrubs URL userinfo before 256-char truncation,
+ * and strips ANSI/control/newline sequences).
+ */
+export function formatFatalError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return sanitizeErrorText(redactUrlUserInfo(raw));
 }
 
 // ---------------------------------------------------------------------------
@@ -131,12 +177,14 @@ async function main() {
   }
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  process.stderr.write(`[autocodeflow-mcp] Server started. API: ${API_URL}\n`);
+  process.stderr.write(
+    `[autocodeflow-mcp] Server started. API: ${formatStartupApiUrl(API_URL)}\n`,
+  );
 }
 
 /**
- * Bin entry: resolve CLI args first (--help / --version exit 0 before any
- * server work), otherwise start the stdio server as before.
+ * Bin entry: resolve CLI args first (--help / --version / --doctor exit
+ * before starting stdio transport), otherwise start the stdio server as before.
  */
 export function runCli(argv: string[]): void {
   const decision = parseCliArgs(argv);
@@ -144,8 +192,22 @@ export function runCli(argv: string[]): void {
     process.stdout.write(decision.output);
     process.exit(decision.exitCode);
   }
-  main().catch((err) => {
-    process.stderr.write(`[autocodeflow-mcp] Fatal: ${err.message}\n`);
+  if (decision.action === "doctor") {
+    runDoctor({ json: Boolean(decision.json) })
+      .then((result) => {
+        process.stdout.write(result.output);
+        process.exit(result.exitCode);
+      })
+      .catch((err: unknown) => {
+        process.stderr.write(
+          `[autocodeflow-mcp] Doctor fatal: ${formatFatalError(err)}\n`,
+        );
+        process.exit(1);
+      });
+    return;
+  }
+  main().catch((err: unknown) => {
+    process.stderr.write(`[autocodeflow-mcp] Fatal: ${formatFatalError(err)}\n`);
     process.exit(1);
   });
 }

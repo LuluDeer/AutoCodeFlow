@@ -34,6 +34,8 @@ import {
   registerSopTools,
   registerTurnaroundTools,
   registerEmployeeTools,
+  registerEnterpriseTools,
+  registerWave48DiagnosticTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -53,6 +55,8 @@ const registerFns = [
   registerSopTools,
   registerTurnaroundTools,
   registerEmployeeTools,
+  registerEnterpriseTools,
+  registerWave48DiagnosticTools,
 ];
 
 function setup(): {
@@ -182,6 +186,21 @@ describe("tool registry surface", () => {
       "employee_chat_start",
       "employee_sessions",
       "employee_task_board",
+      // enterprise capabilities (presence, session export, prompt snippets, webhook health, credentials, mcp hub, evidence packs)
+      "get_presence_overview",
+      "export_session_markdown",
+      "list_prompt_snippets",
+      "get_event_subscriptions_health",
+      "list_expiring_credentials",
+      "search_mcp_cached_tools",
+      "verify_evidence_pack",
+      "render_prompt_snippet",
+      "probe_mcp_server",
+      // Wave 48 diagnostic & comparison read-only tools (4):
+      "compare_task_executions",
+      "get_ops_briefing",
+      "preflight_employee",
+      "diff_sop_versions",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });

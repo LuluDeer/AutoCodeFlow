@@ -66,6 +66,7 @@ const SENSITIVE_STEMS = [
   'webhooksecret',
   'credential',
   'authorization',
+  'cookie',
   'token',
 ] as const;
 
@@ -74,7 +75,7 @@ const SENSITIVE_STEMS = [
  *
  * 其余词干（`password` / `passwd` / `apikey` / `privatekey` / `accesstoken` /
  * `refreshtoken` / `tokenhash` / `clientsecret` / `webhooksecret` / `credential` /
- * `authorization`）**一律无条件剥**，不进任何例外分支 —— 它们的语义就是「凭据本身」，
+ * `authorization` / `cookie`）**一律无条件剥**，不进任何例外分支 —— 它们的语义就是「凭据本身」，
  * 不存在「关于它的计数」。这条边界是上一版的缺陷修正：上一版用一个全局限定词表，
  * `passwordInput` 剥掉尾词 `input` 后恰好剩 `password`，被判成「关于密码的元信息」
  * 而放行；`apiKeyInput` / `privateKeyInput` / `credentialInput` 同理 —— 但它们都是
@@ -357,11 +358,11 @@ export function redactSensitive(value: unknown, depth = 0, seen = new WeakSet<ob
  *  - scp-like `git@host:path`（无 `//`）不匹配：这种形态结构上不能带密码，且
  *    用户名不是凭据。
  */
-const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)([^\s/?#\[\],;]+)@/gi;
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]{0,31}:\/\/)([^\s/?#\[\],;]+)@/gi;
 
-/** 文本里的 URL userinfo → `[redacted]`；无 `@` 走快路径（长文本保护）。 */
+/** 文本里的 URL userinfo → `[redacted]`；无 `@` 或无 `://` 走快路径（长文本保护）。 */
 export function redactUrlUserInfo(text: string): string {
-  if (!text.includes('@')) return text;
+  if (!text.includes('@') || !text.includes('://')) return text;
   return text.replace(
     URL_USERINFO_RE,
     (whole: string, scheme: string, userinfo: string) => {

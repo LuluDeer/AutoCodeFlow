@@ -10,9 +10,9 @@
  * `index.ts` 与 5 个 spec 的 `from "../tools"` 一个字都不用改。
  *
  * 已搬出：audit(1) / project(3) / executor(3) / task(21) / deployment(9) /
- * employee(4)。
+ * employee(4) / enterprise(9)。
  * 仍在本文件：application(6) / mutex(4) / observability(3) / sop(6)。
- * 搬迁纪律：`server.tool` 调用块**整块搬移、逐字节不改**（67 个工具的
+ * 搬迁纪律：`server.tool` 调用块**整块搬移、逐字节不改**（76 个工具的
  * name/description/schema 是对外契约，`tool-schema-fidelity.test.ts` 守着）。
  *
  * ⚠️ **application 组已评估、结论是「不拆」** —— 理由写在 `registerApplicationTools`
@@ -62,7 +62,7 @@ export {
 /**
  * R31-E2 注册边界 + N27 按需检索入口。
  *
- * 真实 MCP server 在这里拿到 `tool_search`；既有 register*Tools 的 67 工具面
+ * 真实 MCP server 在这里拿到 `tool_search`；既有 register*Tools 的 76 工具面
  * 不动（tools.test.ts 的 full-surface 断言仍按原集合校验）。handler 读的是
  * SDK 的 `_registeredTools`，即运行时真实工具表，不是测试夹具。
  */
@@ -76,7 +76,7 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
   // ---- tool_search ----------------------------------------------------------
   server.tool(
     "tool_search",
-    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 67 tools into the model context.",
+    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 80 tools into the model context.",
     {
       keyword: z.string().optional().describe("Keyword matched against tool names and descriptions"),
       tags: z.array(z.string()).optional().describe("Optional tags; any matching tag keeps a tool"),
@@ -120,6 +120,8 @@ export { registerExecutorTools } from "./tools/executor";
 export { registerProjectTools } from "./tools/project";
 export { registerTurnaroundTools } from "./tools/turnaround-tools";
 export { registerEmployeeTools } from "./tools/employee";
+export { registerEnterpriseTools } from "./tools/enterprise";
+export { registerWave48DiagnosticTools } from "./tools/wave48-diagnostics";
 
 // N27：ToolSearch 纯函数的对外出口；注册块见下方 withStructuredToolErrors 包装。
 import { searchTools, type ToolDefinition } from "./tool-search";

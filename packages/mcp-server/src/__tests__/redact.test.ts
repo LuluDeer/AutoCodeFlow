@@ -13,7 +13,12 @@ import {
   redactUrlUserInfo,
   redactUrlUserInfoDeep,
 } from '../redact.js';
-import { withStructuredToolErrors } from '../tools/shared.js';
+import {
+  JSON_CONTENT,
+  JSON_ERROR,
+  withStructuredToolErrors,
+} from '../tools/shared.js';
+import { formatFatalError, formatStartupApiUrl } from '../index.js';
 
 /** 把含敏感叶子的对象包 levels 层：敏感对象恰好落在 depth = levels。 */
 function nestSecrets(levels: number, value: string): Record<string, unknown> {
@@ -393,6 +398,14 @@ describe('R147 URL userinfo 打码', () => {
     started = performance.now();
     expect(redactUrlUserInfo(emails)).toBe(emails);
     expect(performance.now() - started).toBeLessThan(100);
+
+    // 含真实 URL + 100KB 连续字母串（防 scheme 量词二次回溯 ReDoS）。
+    const urlPlusRun = `https://u:p@h/x ${'Z'.repeat(100 * 1024)}`;
+    started = performance.now();
+    expect(redactUrlUserInfo(urlPlusRun)).toBe(
+      `https://[redacted]@h/x ${'Z'.repeat(100 * 1024)}`,
+    );
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 
@@ -523,5 +536,93 @@ describe('R147 错误通道两层清洗（withStructuredToolErrors）', () => {
       a: ['https://u:p@h/x'],
       b: { c: 'ssh://git@host/y' },
     });
+  });
+});
+
+describe('BUG-PLAT-06 cookie 脱敏、JSON_CONTENT/JSON_ERROR 双层清洗与启动/Fatal 脱敏', () => {
+  it('SENSITIVE_STEMS 覆盖 cookie 及其所有变体（含 env 子键）', () => {
+    const input = {
+      cookie: 'sid=secret_1',
+      Cookie: 'sid=secret_2',
+      'set-cookie': 'sid=secret_3; HttpOnly',
+      'Set-Cookie': 'sid=secret_4',
+      session_cookie: 'sid=secret_5',
+      cookieHeader: 'a=1; b=2',
+      cookies: ['c=1'],
+      emptyCookie: null,
+      env: {
+        SESSION_COOKIE: 'sid=secret_6',
+        PLAIN_FLAG: 'enabled',
+      },
+    };
+    const out = redactSensitive(input) as Record<string, any>;
+    expect(out.cookie).toBe(REDACTED);
+    expect(out.Cookie).toBe(REDACTED);
+    expect(out['set-cookie']).toBe(REDACTED);
+    expect(out['Set-Cookie']).toBe(REDACTED);
+    expect(out.session_cookie).toBe(REDACTED);
+    expect(out.cookieHeader).toBe(REDACTED);
+    expect(out.cookies).toBe(REDACTED);
+    expect(out.emptyCookie).toBeNull();
+    expect(out.env.SESSION_COOKIE).toBe(REDACTED);
+    expect(out.env.PLAIN_FLAG).toBe('enabled');
+    expect(JSON.stringify(out)).not.toContain('secret_');
+  });
+
+  it('JSON_CONTENT 同时执行敏感键脱敏与嵌套 URL userinfo 打码', () => {
+    const input = {
+      repoUrl: 'https://deploy:ghp_secret@github.example.com/org/repo.git',
+      headers: { Cookie: 'session=abc123', Accept: 'application/json' },
+      env: { DATABASE_URL: 'postgres://admin:dbpass@db.internal:5432/acf' },
+      items: ['redis://:rpass@cache:6379/0'],
+    };
+    const res = JSON_CONTENT(input);
+    const parsed = JSON.parse(res.content[0].text);
+    expect(parsed.repoUrl).toBe('https://[redacted]@github.example.com/org/repo.git');
+    expect(parsed.headers.Cookie).toBe(REDACTED);
+    expect(parsed.headers.Accept).toBe('application/json');
+    expect(parsed.env.DATABASE_URL).toBe('postgres://[redacted]@db.internal:5432/acf');
+    expect(parsed.items[0]).toBe('redis://[redacted]@cache:6379/0');
+    expect(res.content[0].text).not.toContain('ghp_secret');
+    expect(res.content[0].text).not.toContain('dbpass');
+    expect(res.content[0].text).not.toContain('rpass');
+    expect(res.content[0].text).not.toContain('abc123');
+    // Input must remain unmutated.
+    expect(input.repoUrl).toContain('ghp_secret');
+  });
+
+  it('JSON_ERROR 同时执行敏感键脱敏与嵌套 URL userinfo 打码并保留 isError:true', () => {
+    const res = JSON_ERROR({
+      error: 'UPSTREAM_FAILED',
+      url: 'https://bot:topsecret@api.internal/hook',
+      cookie: 'sid=leaked',
+      details: ['ssh://git@private.host/repo.git'],
+    });
+    expect(res.isError).toBe(true);
+    const parsed = JSON.parse(res.content[0].text);
+    expect(parsed.url).toBe('https://[redacted]@api.internal/hook');
+    expect(parsed.cookie).toBe(REDACTED);
+    expect(parsed.details[0]).toBe('ssh://[redacted]@private.host/repo.git');
+    expect(res.content[0].text).not.toContain('topsecret');
+    expect(res.content[0].text).not.toContain('leaked');
+  });
+
+  it('index.ts 启动日志 API_URL 与 Fatal 错误统一脱敏且安全处理非 Error 抛出值', () => {
+    expect(
+      formatStartupApiUrl('https://svc:s3cr3t@api.internal:3105/api\nFAKE\u001b[31m'),
+    ).toBe('https://[redacted]@api.internal:3105/api FAKE');
+
+    const boundaryUrl = `${'a'.repeat(240)} https://admin:verysecretpassword@db.internal:5432/prod`;
+    const fatalFromError = formatFatalError(new Error(`${boundaryUrl}\nstack line`));
+    expect(fatalFromError).not.toContain('verysecretpassword');
+    expect(fatalFromError).not.toContain('\n');
+    expect(fatalFromError.length).toBeLessThanOrEqual(256);
+
+    // Non-Error throws must never crash with TypeError reading `.message`
+    expect(formatFatalError('raw https://u:p@host/x\u001b[0m')).toBe(
+      'raw https://[redacted]@host/x',
+    );
+    expect(formatFatalError(null)).toBe('null');
+    expect(formatFatalError(undefined)).toBe('undefined');
   });
 });

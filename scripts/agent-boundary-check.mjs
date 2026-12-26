@@ -643,6 +643,27 @@ console.log("── 1. 工具注册表 ──");
     "employee_chat_start",
     "employee_sessions",
     "employee_task_board",
+    // 企业运维与外部 MCP 客户端集成面（enterprise.ts 9 个工具）：面向外部 MCP
+    // 客户端（IDE/桌面助手/运维集成）的只读观测与受控管理动作，非内置 Agent 推理循环
+    // 直接消费工具——其中 MCP 工具发现会话内部已有内置工具 list_mcp_tools /
+    // describe_mcp_tool，证据包验签/凭据到期巡检/事件健康/在席总览/会话导出与
+    // 提示词片段渲染均属人机操作面或管理员运维面，刻意排除。
+    "get_presence_overview",
+    "export_session_markdown",
+    "list_prompt_snippets",
+    "render_prompt_snippet",
+    "get_event_subscriptions_health",
+    "list_expiring_credentials",
+    "probe_mcp_server",
+    "search_mcp_cached_tools",
+    "verify_evidence_pack",
+    // Wave 48 只读诊断与对比工具组（wave48-diagnostics.ts 4 个工具）：面向外部 MCP
+    // 客户端（IDE/桌面助手/值班巡检）的只读对比、运营简报、员工发版预检与 SOP 差异对比，
+    // 非内置 Agent 推理循环默认工具面，刻意排除。
+    "compare_task_executions",
+    "get_ops_briefing",
+    "preflight_employee",
+    "diff_sop_versions",
   ];
 
   const ungated = mcpNames.filter(

@@ -27,7 +27,7 @@
 export type ToolTier = "readonly" | "mutating" | "destructive";
 
 /**
- * 67 个已注册工具的静态分级表（事实源）。
+ * 80 个已注册工具的静态分级表（事实源）。
  *
  * 定级依据：SDK 注解（readOnlyHint / destructiveHint）+ HTTP 方法 + 语义复核。
  * `access-policy.test.ts` 守两条不变量：
@@ -35,7 +35,7 @@ export type ToolTier = "readonly" | "mutating" | "destructive";
  *  2. 注解 readOnlyHint:true 的工具必须落在 readonly，destructiveHint:true 的必须落在 destructive。
  */
 export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
-  // ---- 只读（35） ----
+  // ---- 只读（46） ----
   tool_search: "readonly",
   list_applications: "readonly",
   get_application: "readonly",
@@ -71,8 +71,19 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   employee_list: "readonly",
   employee_sessions: "readonly",
   employee_task_board: "readonly",
+  get_presence_overview: "readonly",
+  export_session_markdown: "readonly",
+  list_prompt_snippets: "readonly",
+  get_event_subscriptions_health: "readonly",
+  list_expiring_credentials: "readonly",
+  search_mcp_cached_tools: "readonly",
+  verify_evidence_pack: "readonly",
+  compare_task_executions: "readonly",
+  get_ops_briefing: "readonly",
+  preflight_employee: "readonly",
+  diff_sop_versions: "readonly",
 
-  // ---- 可变写操作（13） ----
+  // ---- 可变写操作（15） ----
   create_application: "mutating",
   analyze_application: "mutating",
   create_mutex_group: "mutating",
@@ -86,6 +97,8 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   create_task: "mutating",
   send_agent_message: "mutating",
   employee_chat_start: "mutating",
+  render_prompt_snippet: "mutating",
+  probe_mcp_server: "mutating",
 
   // ---- 破坏性 / 高影响（19） ----
   update_application: "destructive",

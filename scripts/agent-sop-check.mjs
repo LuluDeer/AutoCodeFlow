@@ -1227,6 +1227,23 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "employee_chat_start",
     "employee_sessions",
     "employee_task_board",
+    // 企业运维与外部 MCP 客户端集成面（enterprise.ts 9 个工具，与 agent-boundary-check
+    // 同源口径）：面向外部 MCP 客户端的只读观测与受控运维动作，非内置 Agent 工具循环
+    // 直接消费工具（MCP 工具发现会话内部已有 list_mcp_tools / describe_mcp_tool）。
+    "get_presence_overview",
+    "export_session_markdown",
+    "list_prompt_snippets",
+    "render_prompt_snippet",
+    "get_event_subscriptions_health",
+    "list_expiring_credentials",
+    "probe_mcp_server",
+    "search_mcp_cached_tools",
+    "verify_evidence_pack",
+    // Wave 48 只读诊断与对比工具组（wave48-diagnostics.ts 4 个工具，与 agent-boundary-check 同源口径）。
+    "compare_task_executions",
+    "get_ops_briefing",
+    "preflight_employee",
+    "diff_sop_versions",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。
@@ -1282,8 +1299,9 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "raise_decision",
     "resolve_subordinate_decision",
     "dispatch_to_my_node",
-    // R40 入站 MCP 桥：list_mcp_tools（read）/ call_mcp_tool（write，默认需审批）。
+    // R40 入站 MCP 桥：list_mcp_tools / describe_mcp_tool（read）/ call_mcp_tool（write，默认需审批）。
     "list_mcp_tools",
+    "describe_mcp_tool",
     "call_mcp_tool",
     // W3-3：会话内子代理 spawn / control。
     "spawn_subagent",
@@ -1308,6 +1326,12 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     // GATE_INVENTORY 登记 upstream-gated；能力键 deliverable.declare）——它是
     // `agent_turn_deliverables` 表的第一个生产者，所以必须在这张清单里显式亮名。
     "present",
+    // 会话附件只读读取、内建网页检索、超大工具结果溢出分页回读、结构化追问用户。
+    "list_attachments",
+    "read_attachment",
+    "web_search",
+    "read_spill",
+    "ask_user",
   ];
   check(
     `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,

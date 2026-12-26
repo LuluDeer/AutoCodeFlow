@@ -207,8 +207,11 @@ child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
       // 57 → 63（新增 6 个高杠杆工具：create_task/delete_task/list_artifacts/
       // send_agent_message/cancel_agent_session/decide_agent_approval）；
       // 63 → 67（数字员工组 employee_list/employee_chat_start/
-      // employee_sessions/employee_task_board）。
-      const EXPECTED_TOOLS = 67;
+      // employee_sessions/employee_task_board）；
+      // 67 → 76（企业运维工具组 enterprise.ts 9 个工具）；
+      // 76 → 80（Wave 48 只读诊断与对比工具组 wave48-diagnostics.ts 4 个工具：
+      // compare_task_executions/get_ops_briefing/preflight_employee/diff_sop_versions）。
+      const EXPECTED_TOOLS = 80;
       if (tools.length !== EXPECTED_TOOLS) {
         failures.push(
           `tool count is ${tools.length}, expected ${EXPECTED_TOOLS} — if you added/removed a tool, ` +
