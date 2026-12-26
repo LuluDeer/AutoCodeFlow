@@ -1,6 +1,10 @@
 import { ErrorCode } from "../../../../common/errors/error-codes";
 import { RUN_BUDGET_REASONS } from "../run-budget-gate.util";
 import {
+  RUN_LIMIT_SOURCE_LABELS,
+  type RunLimitResolution,
+} from "../run-budget-limit.util";
+import {
   SELECT_RESERVATION_TARGET_SQL,
   isBudgetExhaustedError,
   judgeNodeReservation,
@@ -170,5 +174,207 @@ describe("预留判定的记账与归类", () => {
         errorCode: ErrorCode.ORCH_FORK_SNAPSHOT_INVALID,
       }),
     ).toBe(false);
+  });
+});
+
+/** 一次「已解析好的 run 级上限」：默认 run 桶 5 RU、已占 4.5 RU。 */
+function runLimitOf(
+  over: Partial<RunLimitResolution> = {},
+): RunLimitResolution {
+  return {
+    source: "run_allocation",
+    limitRu: "5.0000",
+    usedRu: "4.5000",
+    settledRu: "0.0000",
+    checkedSources: [RUN_LIMIT_SOURCE_LABELS.allocation],
+    configInvalid: null,
+    configRaw: null,
+    limitMissing: false,
+    ...over,
+  };
+}
+
+/** 配置键来源：没有 run 账本行 ⇒ 累计占用由被扣行兜底。 */
+function configRunLimitOf(limitRu: string): RunLimitResolution {
+  return runLimitOf({
+    source: "config_key",
+    limitRu,
+    usedRu: null,
+    settledRu: null,
+    checkedSources: [
+      RUN_LIMIT_SOURCE_LABELS.allocation,
+      RUN_LIMIT_SOURCE_LABELS.configKey,
+    ],
+  });
+}
+
+describe("judgeNodeReservation · run 级上限（两层取更严）", () => {
+  it("run 层更紧 ⇒ deny 由 run_limit 判出，错误点名 run + runId", async () => {
+    const check = await judgeNodeReservation(
+      {
+        query: queryOf([
+          row({ scope: "work_item", amountRu: "100.0000", reserved: "0.0000" }),
+        ]),
+      },
+      {
+        allocationId: ALLOC,
+        requestedRu: "1.0000",
+        runId: RUN,
+        runLimit: runLimitOf(),
+      },
+    );
+    expect(check).toMatchObject({
+      verdict: "deny",
+      reason: RUN_BUDGET_REASONS.exceeded,
+      deniedBy: "run_limit",
+      runId: RUN,
+      // 两层里更紧的那一个是 run 桶的 0.5 RU。
+      availableRu: "0.5000",
+    });
+    const err = nodeReservationDeniedError(check);
+    expect(err.params).toMatchObject({
+      layer: "run",
+      scopeId: RUN,
+      availableRu: "0.5000",
+      requestedRu: "1.0000",
+      reason: RUN_BUDGET_REASONS.exceeded,
+    });
+  });
+
+  it("被扣行更紧 ⇒ deny 由 allocation 判出，错误仍指向那一行", async () => {
+    const check = await judgeNodeReservation(
+      { query: queryOf([row({ amountRu: "1.0000", reserved: "1.0000" })]) },
+      {
+        allocationId: ALLOC,
+        requestedRu: "1.0000",
+        runId: RUN,
+        runLimit: runLimitOf({ limitRu: "100.0000", usedRu: "0.0000" }),
+      },
+    );
+    expect(check).toMatchObject({ verdict: "deny", deniedBy: "allocation" });
+    const err = nodeReservationDeniedError(check);
+    expect(err.params).toMatchObject({ layer: "run", scopeId: RUN });
+    expect(
+      (err.params as { availableRu?: string } | undefined)?.availableRu,
+    ).toBe("0.0000");
+  });
+
+  it("上限来自配置键：累计占用按被扣行兜底（没有 run 账本行）", async () => {
+    const check = await judgeNodeReservation(
+      {
+        query: queryOf([
+          row({ scope: "work_item", amountRu: "100.0000", reserved: "9.0000" }),
+        ]),
+      },
+      {
+        allocationId: ALLOC,
+        requestedRu: "2.0000",
+        runId: RUN,
+        runLimit: configRunLimitOf("10.0000"),
+      },
+    );
+    expect(check).toMatchObject({
+      verdict: "deny",
+      deniedBy: "run_limit",
+      availableRu: "1.0000",
+      runLimit: { source: "config_key", limitRu: "10.0000" },
+    });
+  });
+
+  it("degrade 阈值仍按既有 80%：settled 8 / 上限 10（键来源）⇒ degrade", async () => {
+    const check = await judgeNodeReservation(
+      {
+        query: queryOf([
+          row({
+            scope: "work_item",
+            amountRu: "100.0000",
+            reserved: "0.0000",
+            settled: "8.0000",
+          }),
+        ]),
+      },
+      {
+        allocationId: ALLOC,
+        requestedRu: "0.5000",
+        runId: RUN,
+        runLimit: configRunLimitOf("10.0000"),
+      },
+    );
+    expect(check).toMatchObject({
+      verdict: "degrade",
+      reason: RUN_BUDGET_REASONS.settledNearLimit,
+      deniedBy: null,
+    });
+  });
+
+  it("上限缺失 ⇒ 该层不参与判定（不收紧），reason 与被扣行口径一致", async () => {
+    const limited = await judgeNodeReservation(
+      { query: queryOf([row({ reserved: "1.0000" })]) },
+      {
+        allocationId: ALLOC,
+        requestedRu: "1.0000",
+        runId: RUN,
+        runLimit: runLimitOf({
+          source: "none",
+          limitRu: null,
+          usedRu: null,
+          settledRu: null,
+          limitMissing: true,
+          checkedSources: [
+            RUN_LIMIT_SOURCE_LABELS.allocation,
+            RUN_LIMIT_SOURCE_LABELS.configKey,
+          ],
+        }),
+      },
+    );
+    expect(limited).toMatchObject({
+      verdict: "allow",
+      reason: RUN_BUDGET_REASONS.withinLimit,
+      deniedBy: null,
+    });
+  });
+
+  it("键值非法 ⇒ allow + reason=limit_invalid（配置写错不判死 run）", async () => {
+    const check = await judgeNodeReservation(
+      { query: queryOf([]) },
+      {
+        allocationId: ALLOC,
+        requestedRu: "1.0000",
+        runId: RUN,
+        runLimit: runLimitOf({
+          source: "none",
+          limitRu: null,
+          usedRu: null,
+          settledRu: null,
+          limitMissing: true,
+          configInvalid: "值不是非负金额（numeric(18,4) 内）：abc",
+          configRaw: "abc",
+        }),
+      },
+    );
+    expect(check).toMatchObject({
+      verdict: "allow",
+      reason: RUN_BUDGET_REASONS.limitInvalid,
+      runLimit: { configRaw: "abc", limitMissing: true },
+    });
+  });
+
+  it("summary 带上 run 级上限的来源证据（一轮 fork 一条）", () => {
+    const base = {
+      allocationId: ALLOC,
+      runId: RUN,
+      scope: "work_item",
+      scopeId: ALLOC,
+      requestedRu: "1.0000",
+      availableRu: "0.5000",
+      verdict: "allow" as const,
+      reason: RUN_BUDGET_REASONS.withinLimit,
+      deniedBy: null,
+      runLimit: configRunLimitOf("10.0000"),
+    };
+    expect(summarizeNodeReservationChecks(ALLOC, [base])).toMatchObject({
+      verdict: "allow",
+      runLimit: { source: "config_key", limitRu: "10.0000" },
+    });
   });
 });

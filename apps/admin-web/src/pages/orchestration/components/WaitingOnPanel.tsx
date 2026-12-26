@@ -28,11 +28,10 @@
  * 摘要行点名主节点、列表只补其余节点，合起来覆盖全部等待节点且面板里不会出现
  * 同一个节点两遍。
  */
-import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { slaRemainingInfo } from '../../../api/employee-decisions';
 import type { RunDetail, WaitingNode } from '../api';
-import { displayDuration, displayTime, useT } from '../view';
+import { displayDuration, displayTime, useNowMs, useT } from '../view';
 
 /**
  * 5 个闭集值各一个人话标签；未知取值落 other，绝不把 code 摊给用户看。
@@ -58,21 +57,6 @@ function kindLabel(t: TFunction, kind: string): string {
     default:
       return t('orch.waiting.kind.other');
   }
-}
-
-/**
- * 每秒推进的「现在」。只在真有 SLA 要倒数时才起表——run 详情页会长期开着，
- * 没有倒计时就不该常驻一个 1s 定时器。取值口径与 EmployeeDecisionsPage 一致：
- * `useState(() => Date.now())` + 1s `setInterval`。
- */
-function useNowMs(active: boolean): number {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return undefined;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return nowMs;
 }
 
 interface CellProps {

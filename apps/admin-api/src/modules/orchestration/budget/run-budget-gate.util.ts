@@ -42,6 +42,11 @@ export type RunBudgetVerdict = "allow" | "deny" | "degrade";
 export const RUN_BUDGET_REASONS = {
   /** runLimit 缺失或不可解析：刻意 fail-open，不收紧。 */
   limitMissing: "run_budget_limit_missing_fail_open",
+  /**
+   * 可选配置键存在但值不是合法金额（非数字 / 负值 / 科学计数法 / 超位数）：
+   * 同样刻意 fail-open——配置写错不该把正常 run 全判死，但必须留痕并可被日志点名。
+   */
+  limitInvalid: "run_budget_limit_invalid_fail_open",
   /** reserved + requested 未超限，且 settle 未逼近上限。 */
   withinLimit: "run_budget_within_limit",
   /** reserved + requested 超过 limit：拒绝新占用。 */
@@ -109,6 +114,20 @@ function ruUnits(raw: unknown): bigint | null {
  */
 export function toRuUnits(raw: unknown): bigint | null {
   return ruUnits(raw);
+}
+
+/**
+ * 归一 driver 的两种返回形状（[rows, affected] 元组 / 裸 rows）后取首行。
+ *
+ * 账本读面（`reserve` 的 SELECT … FOR UPDATE、本模块的只读判定）都只关心首行；
+ * 这一份实现是唯一的一份——判定侧与上限解析侧各写一遍必然漂移。
+ */
+export function firstRowOf<T>(result: unknown): T | null {
+  if (Array.isArray(result) && Array.isArray(result[0])) {
+    return ((result[0] as T[] | undefined) ?? [])[0] ?? null;
+  }
+  const rows = Array.isArray(result) ? (result as T[]) : [];
+  return rows[0] ?? null;
 }
 
 /** 1e-4 RU 整数 → numeric(18,4) 文本（定点换算，全程不经过浮点）。 */

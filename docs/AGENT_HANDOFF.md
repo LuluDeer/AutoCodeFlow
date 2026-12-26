@@ -14,6 +14,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R74 / Wave 37 结构性防线、上限来源、执行器账本）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | `apps/admin-api` 15 文件（5 新增）+ `apps/admin-web` 9 文件（3 新增）+ `apps/executor-node` 5 文件（3 新增）+ `apps/executor-python/maintenance.py` + 守卫/基线/文档。**零迁移**、无新错误码。 |
+| W37-1 provider 图判据 | 新增 `src/common/__tests__/app-module-di-graph.{checker,spec}.ts`（静态解析 227 模块 / 498 类，复刻 Nest 两条注入规则）。**真启动这条路否掉了**：`Test.createTestingModule({imports:[AppModule]})` 即使换掉 DataSource/BullMQ 替身，230 模块只完成 33 个、loadInstance 在 1060 处持平 ≥300s 且零 socket ⇒ Nest 12 loader 死等。判据**能真失败**：摘掉 `@InjectDataSource()` 后两条用例转红并点名 `WorkItemReadPortAdapter 第 0 个构造参数 = Object`。口径修正：同一条 `import type` 参数 **tsc 发 `Function`、ts-jest 发 `Object`**。 |
+| W37-2 run 上限 | 解析顺序：① `budget_allocation` 的 run 行 ② `SystemConfig` 键 `orchestration.run.budget_ru` ③ 缺失。**键不需迁移 seed**（`system_configs` 有管理端 CRUD、`validateConfig` 无 key 白名单、写面 pub/sub 逐出缓存）⇒ 运维 `PUT /api/config` 一行即生效。非法键值**不拦 run**（记 `limit_invalid_fail_open` + warn 点名键值）；**不用节点预算之和估上限**（`child.budgetRu` 来自 `input_snapshot.forkBudgetRu`）。`startRun` 那道闸仍不 deny（`requested=0`），只记账。 |
+| W37-3 执行器账本 | 新增 `apps/executor-node/src/claim-ledger.ts`：`<WORK_DIR>/.claim-ledger/<executionId>.json`，状态 `claimed/finished/failed-recovered/superseded`。**不寄居 `meta/`**（受 TTL 清扫、只保护在跑 id，崩溃后恰恰不再在跑）；进 `PROTECTED_WORKDIR_NAMES`，python 侧 `_PROTECTED_WORKDIR_NAMES` 也补了同名项。原子写 tmp+rename，**失败 fail-open**（盘满不该让整机不接任务，代价用 `writeFailures` 可观测）。**恢复 = 补发一次 failed 回调，不重跑**（任意代码无法假设幂等）。`attemptSeq` 更高世代允许重领、同世代拒绝一次并收敛。**claim 放在 `createExecutionEntry` 之前**（否则 `release()` 会把在跑那条写成 finished）。 |
+| W37-4 blocked 原因 | 前端确认 `nodeRuns[].result` 原样透出（`{...row}` 展开、不被 `ClassSerializerInterceptor` 裁）⇒ 无需后端补字段。新增 `BlockedReasonNote` 挂 `RunTracePanel` 与 `NodeDetailDrawer`，覆盖预算四终态 + 推进器收敛，倒计时复用 `slaRemainingInfo()`。**抓到假阳性**：resume/升级放回不清 `result.dispatch.budget`，照读会把已恢复/已成功的节点重标成卡住 ⇒ 加状态自洽闸门（终态原因只在 blocked/escalated 成立、暂时态只在 queued 成立）。 |
+| W37-5 非根半状态 | 缺口成立且更不偶然：`claim` 不判根、`deriveDispatchWorkItemId` 只在无入边时回退 root ⇒ 缺 `workItemId` 的非根节点每拍 `work_item_missing` 零写入。放宽收敛判据去掉根过滤，只用事实不用时间启发式：**每个写 queued 的出口都是租约先行或同事务** ⇒「queued 且无活租约」的唯一出路已作废。误判代价 = 一条带 reason 的 blocked，resume 可救。 |
+| W37-6 调研 | r74 数字员工产出与价值证明 550 行：P0 4 / P1 6 / P2 4。最硬四条：**交付物表全仓无生产者**（present 工具从未实现、唯一写口两个 HTTP 端点零 POST 调用者）、员工↔交付物无直连键、唯一四元组 agent_run 只在编排节点写、`work_item` 有 employeeId 却无 sessionId/runId。 |
+| 验证 | 后端 135 套 / 1612 例绿（2 套 real-pg 存量无库红）；前端 `pages/orchestration` 22 套 / 262 例绿；`executor-node` 105 套 / 2670 例绿；`executor-python` `test_maintenance.py` 23 例绿（`--no-cov`）；守卫链 **12/157 零新增**（中途 `size-caps`/`enum-drift`/`desktop-bundle-drift` 真红，已按判据处理：`execute.ts` 重签 1080/24.9、`RUN_LIMIT_SOURCE_LABELS` 登记、`digest:regen`）。 |
+| 未验证（诚实） | ① 判据只到元数据层：不证明 `onModuleInit` 不炸、scope 配错、外部资源可达；**「能编译出来」到「能跑起来」那条线仍未跨过**；② 无真 PG：join 上限判定、推进器收敛、预算门只到单测与内存替身；③ 执行器账本未做真进程集成（无 `kill -9` + 真 admin/Redis 的端到端），且**中台侧仍无「已领取」回执**（只有本地账本）；④ 中台重投是否真的抬高 `attemptSeq` 未实测（若不自增，第一轮重投会失败、第二轮成功，不会双跑）；⑤ `BlockedReasonNote` 只有组件测试、无浏览器；⑥ resume 不清命名空间仍是兜底而非根治。 |
+| 下一批 | ① r74 P0-1「让交付物表有写者」（它是所有产出证明的根，且**先跑一条 count 证伪「零行」**）；② P0-2+P0-4 合并补两个归属键（`agent_turn_deliverables.employeeId`、`work_item.executedBySessionId/RunId`）；③ P1-1+P1-2 成本双写（token 账补 sessionId、RU 结算同事务追成本事件）；④ 中台侧「已领取」回执（`POST /api/executors/pull/ack` 或 pull 信封带 acked ids）；⑤ resume 清 `dispatch.budget`/`promoter` 命名空间。 |
+
 ## 本次交接（2026-12-26 · R73 / Wave 36 收口：把接缝变成能力，把越权面关上）
 
 | 项 | 内容 |

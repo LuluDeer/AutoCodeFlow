@@ -598,6 +598,16 @@ const PROTECTED_WORKDIR_NAMES = new Set([
   // ⇒ 下一个进程会创建一个**新 inode** ⇒ 跨进程互斥**彻底失效**。
   // python 侧同名同源（maintenance.py::_PROTECTED_WORKDIR_NAMES）。
   '.cache-locks',
+  // W37-3（r73 P0-1）：`.claim-ledger` 是执行器**领取账本**（claim-ledger.ts）——
+  // `<workDir>/.claim-ledger/<executionId>.json`，记录「已领取未完成」的判据。
+  // **必须保护**：第 1 段清扫按 mtime 删一切非保护顶层条目，而账本恰恰要在
+  // 「进程崩溃后无人写、mtime 停在领取时刻」的状态下被下一次启动读到——被清扫
+  // 就等于把"不许静默丢弃"重构掉了。回收由账本自己的保留期负责
+  // （CLAIM_LEDGER_RETENTION_MS，且永不回收未终结记录）。
+  // python 侧暂无对应实现（python 执行器没有领取账本），故不在
+  // maintenance._PROTECTED_WORKDIR_NAMES 里——与 `.cache-locks` / `.pkg-cache`
+  // 的既有不对称同源。
+  '.claim-ledger',
 ]);
 
 // E-08: active-execution guard for the workdir sweep. The set of live

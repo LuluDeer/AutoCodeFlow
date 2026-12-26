@@ -1,3 +1,5 @@
+import { Logger } from "@nestjs/common";
+
 import { AppError } from "../../../../common/errors/app-error";
 import { OrchestrationService } from "../../orchestration.service";
 import {
@@ -6,6 +8,10 @@ import {
   RUN_BUDGET_SETTLED_DEGRADE_PERCENT,
   SELECT_ACTIVE_RUN_BUDGET_SQL,
 } from "../run-budget-gate.util";
+import {
+  RUN_BUDGET_RUN_LIMIT_CONFIG_KEY,
+  RUN_LIMIT_SOURCE_LABELS,
+} from "../run-budget-limit.util";
 
 /**
  * P1-3 · startRun 落闸的接线验证（内存替身，第 2 级）。
@@ -58,7 +64,10 @@ function makeRepo(rows: FakeRow[]) {
 
 type BudgetQueryResult = unknown | (() => Promise<unknown> | unknown);
 
-function makeHarness(budgetQuery: BudgetQueryResult) {
+function makeHarness(
+  budgetQuery: BudgetQueryResult,
+  systemConfig: { findOne: (key: string) => Promise<unknown> } | null = null,
+) {
   const repos: Record<string, ReturnType<typeof makeRepo>> = {
     OrchestrationGraph: makeRepo([
       { id: G, version: 1, name: "g", ownerEmployeeId: WORK_ITEM },
@@ -103,7 +112,10 @@ function makeHarness(budgetQuery: BudgetQueryResult) {
     transaction,
     query,
   };
-  const service = new OrchestrationService(dataSource as never);
+  const service = new OrchestrationService(
+    dataSource as never,
+    systemConfig as never,
+  );
   return { service, repos, manager, transaction, query };
 }
 
@@ -222,6 +234,81 @@ describe("startRun · run 级预算闸接线（内存替身）", () => {
       [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
         verdict: "allow",
         reason: RUN_BUDGET_REASONS.limitMissing,
+      },
+    });
+  });
+});
+
+describe("startRun · run 级上限的可选配置键（仍不阻断建 run）", () => {
+  const configOf = (value: unknown) => ({
+    findOne: jest.fn(async (key: string) => ({ key, value })),
+  });
+
+  it("键存在 ⇒ 快照记 limitSource=config_key（来源②生效，照常建 run）", async () => {
+    const h = makeHarness([], configOf("40"));
+    const result = await h.service.startRun(G, { ...START_RUN });
+    const inserted = h.repos.OrchestrationRun.rows[0];
+
+    expect(result.id).toBe(inserted.id);
+    expect(h.repos.OrchestrationRun.rows).toHaveLength(1);
+    expect(inserted.contextSnapshot).toMatchObject({
+      [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
+        verdict: "allow",
+        reason: RUN_BUDGET_REASONS.withinLimit,
+        limitSource: "config_key",
+        limitRu: "40.0000",
+        limitMissing: false,
+        checkedSources: [
+          RUN_LIMIT_SOURCE_LABELS.allocation,
+          RUN_LIMIT_SOURCE_LABELS.configKey,
+        ],
+      },
+    });
+  });
+
+  it("键值非法 ⇒ 仍 allow（不把配置写错判成拒绝），快照记 limit_invalid + 日志点名", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const h = makeHarness([], configOf("abc"));
+      const result = await h.service.startRun(G, { ...START_RUN });
+      const inserted = h.repos.OrchestrationRun.rows[0];
+
+      expect(result.id).toBe(inserted.id);
+      expect(inserted.contextSnapshot).toMatchObject({
+        [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
+          verdict: "allow",
+          reason: RUN_BUDGET_REASONS.limitInvalid,
+          limitSource: "none",
+          limitRu: null,
+          limitMissing: true,
+        },
+      });
+      const logged = String(warn.mock.calls[0]?.[0] ?? "");
+      expect(logged).toContain(RUN_BUDGET_RUN_LIMIT_CONFIG_KEY);
+      expect(logged).toContain("abc");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("缺 key（findOne 抛 CONFIG_ITEM_NOT_FOUND）⇒ 视同没配，照常建 run", async () => {
+    const h = makeHarness([], {
+      findOne: jest.fn(async () => {
+        throw new Error("CONFIG_ITEM_NOT_FOUND");
+      }),
+    });
+    const result = await h.service.startRun(G, { ...START_RUN });
+    const inserted = h.repos.OrchestrationRun.rows[0];
+
+    expect(result.id).toBe(inserted.id);
+    expect(inserted.contextSnapshot).toMatchObject({
+      [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
+        verdict: "allow",
+        reason: RUN_BUDGET_REASONS.limitMissing,
+        limitSource: "none",
+        limitMissing: true,
       },
     });
   });

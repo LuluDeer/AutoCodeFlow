@@ -73,6 +73,13 @@ _PROTECTED_WORKDIR_NAMES = {
     # （退化成两个进程各锁各的）。node 侧同名同源
     # （file-logger.ts PROTECTED_WORKDIR_NAMES 的 '.cache-locks'）。
     file_lock.CACHE_LOCK_DIR_NAME,
+    # R74 / Wave 37：node 侧执行器的领取账本目录（`<work_dir>/.claim-ledger/`，
+    # 一执行一文件，见 apps/executor-node/src/claim-ledger.ts）。python 侧自己
+    # 不写账本，但**共享 work_dir 时**它的清扫会按 mtime 把 node 的账本连同
+    # 「未终结」记录整棵删掉 ⇒ 重启后那些执行会被当成从没跑过。与 .cache-locks
+    # 同一类：这是判据不是缓存，必须保护（node 侧
+    # PROTECTED_WORKDIR_NAMES 同名同源）。
+    '.claim-ledger',
 }
 
 

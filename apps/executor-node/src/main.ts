@@ -52,6 +52,8 @@ import { recordRegistration } from './heartbeat-state';
 // ARCH-36（ADR-017 阶段 2）：稳定设备指纹（register/heartbeat 同源，memo 一次）。
 import { getDeviceFingerprint } from './device-identity';
 import { setExecutorShuttingDown, isExecutorShuttingDown } from './shutdown-state';
+// W37-3：领取账本的启动期恢复（见下方 listen 之前的调用点与模块头）。
+import { reconcileClaimsOnStartup } from './claim-ledger';
 import { taskWorkerManager } from './task-worker';
 import { startPullLoop, stopPullLoop } from './pull';
 import { killRunningTaskProcesses, abortAllLiveExecutions } from './routes/execute';
@@ -435,6 +437,14 @@ process.on('uncaughtException', (err) => {
 // E-25（DEEP_REVIEW 0ef3bbe）：默认绑定 127.0.0.1（BIND_ADDRESS 可覆盖为
 // 0.0.0.0），避免裸机部署在 token 缺失时暴露公开 RCE 面。容器场景由
 // compose 显式设 BIND_ADDRESS=0.0.0.0。
+//
+// W37-3（r73 P0-1/P0-3）：**先恢复上一世代的领取账本，再开门接单**。
+// 上一进程崩溃时留下的「已领取未完成」记录在这里被收敛成一次 failed 回调 +
+// 终态记录（不重跑，理由见 claim-ledger.ts 模块头）。位置刻意选在 listen 之前：
+// 放在 listen 回调里会有一段"已经在接单、账本还没恢复"的窗口。
+// pushCallback 在回调线程尚未启动时走落盘路径（callbacks/），由随后的
+// startCallbackThread 重放，故此处即使 admin 不可达也不会丢回执。
+reconcileClaimsOnStartup();
 const server = app.listen(config.port, config.bindAddress, async () => {
   try {
     logger.info(`Executor started: ${config.appName} @ ${config.executorAddress}`);

@@ -175,6 +175,22 @@ export default {
   'orch.waiting.overdue': '已超时 {{duration}}',
   'orch.waiting.noSla': '未设 SLA',
   'orch.waiting.slaUnknown': 'SLA 时刻无法解析',
+  // P1 卡住的原因（run 详情节点列表 + 图详情页节点抽屉）：后端把「为什么起不来」
+  // 写进 node_run.result 的两个命名空间（dispatch.budget.* / promoter.*），
+  // 这里翻成人话。五个稳定 code 各一条标签，未知取值落 unknown 并另起片段
+  // 显示原始 code —— 排障要看得出是哪个词，但界面不能变成技术栈错误。
+  // 倒计时与「已卡住多久」的数值复用等待面板同一份实现，文案只有这两条新增
+  // （SLA 剩余/超时/未设/无法解析直接复用 orch.waiting.*，避免同一句话两份）。
+  'orch.blockedReason.reason.budget_exhausted': '预算已耗尽：该预算分配的可用额度已归零',
+  'orch.blockedReason.reason.budget_allocation_missing': '预算分配不存在：节点指向的分配行已不在',
+  'orch.blockedReason.reason.budget_reservation_timeout': '预算预留超时：多次推迟后仍未就绪，转人工处置',
+  'orch.blockedReason.reason.budget_reservation_pending': '预算未预留：仍在按退避重试，尚未判死',
+  'orch.blockedReason.reason.queued_without_live_lease': '推进器收敛：节点已排队但没有活租约，派不出去',
+  'orch.blockedReason.reason.unknown': '未知原因',
+  'orch.blockedReason.code': '原因码 {{code}}',
+  'orch.blockedReason.needsHuman': '需要人工处理',
+  'orch.blockedReason.retrying': '自动重试中',
+  'orch.blockedReason.stuckFor': '已卡住 {{duration}}',
   // 闸门节点人工操作（P4-D）：human_approval 的批准/拒绝与 wait_event 的事件上报。
   // 判据只有「闸门类型 + state=running」（见 ../gates）：传输层不改节点状态，所以
   // 「在等」就是 running；blocked / escalated 各有自己的收口入口，不在这里重复。

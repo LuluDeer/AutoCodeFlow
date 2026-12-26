@@ -8,6 +8,9 @@ import {
   deriveExecutionTaskId,
 } from '../path-safety';
 import { findExecutionKeyCollision } from './execution-key-collision';
+// W37-3（r73 P0-1）：领取账本——「同一 executionId 不被跑两次」的跨重启判据。
+// 见 claim-ledger.ts 模块头（持久化载体、崩溃语义、attemptSeq 世代规则）。
+import { claimExecution, finishClaim } from '../claim-ledger';
 import { logger, runWithTrace } from '../logger';
 import {
   getRunningCountArray,
@@ -355,6 +358,9 @@ function createExecutionEntry(executionId: string, taskId: string, gitRepo?: str
       liveExecutions.delete(entry.executionId);
       unpinLogFilePath(entry.executionId);
       forgetDispatchAttemptSeq(entry.executionId);
+      // W37-3：领取账本转终态（幂等；别的世代的记录不碰，见 finishClaim）。
+      // 放在最后：前面任一释放动作抛错也不影响「这次执行已经结束」的记账。
+      finishClaim(entry.executionId);
     },
   };
   return entry;
@@ -852,6 +858,19 @@ export function acceptExecution(
 
     // 登记 + 立即 accepted。prepare（clone/checkout、依赖安装）与 spawn
     // 在后台执行（经 worker 按 taskId 串行，见 dispatch）。
+    // W37-3：先过领取账本，再建 entry、再登记进 liveExecutions 表。
+    //
+    // 顺序是判据的一部分，不是风格问题：拒绝路径**必须不碰账本**。若先建 entry
+    // 再拒绝，reject() 会走 entry.release() → finishClaim()，把「正在跑的那一条」
+    // 记录（同名 executionId、同世代）写成 finished —— 崩溃后它不再被恢复，等于把
+    // 「静默丢弃」从后门放回来。此刻 entry 为 null，reject() 只归还容量槽（预占模式
+    // 下槽位所有权在调用方，pull 循环的 finally 统一释放）。
+    //
+    // 409 = 冲突（不是请求畸形）：调用方（push 的 HTTP 适配层 / pull 循环）按既有
+    // 「非 200 ⇒ 补发 failed 回调」路径处置，与改前 findExecutionKeyCollision 返回
+    // 400 时的处置逐字相同——不新增协议面。
+    const claim = claimExecution({ executionId, taskId: String(body.task.id || executionId), attemptSeq: body.attemptSeq });
+    if (!claim.claimed) return reject(409, claim.message);
     entry = createExecutionEntry(executionId, String(body.task.id || executionId), gitRepo);
     liveExecutions.set(executionId, entry);
     // 派发世代：顶层 attemptSeq 是可选整数（协议闸门已验形状）；登记成功后

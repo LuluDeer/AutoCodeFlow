@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
@@ -21,6 +21,12 @@ import {
   summarizeNodeReservationChecks,
   type NodeReservationCheck,
 } from "../budget/run-budget-reservation.util";
+import {
+  invalidLimitConfigWarning,
+  resolveRunLimit,
+  runLimitConfigReader,
+} from "../budget/run-budget-limit.util";
+import { SystemConfigService } from "../../config/config.service";
 import { CANCEL_AGENT_RUN_SQL } from "../intervention/intervention-reclaim.util";
 import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import {
@@ -271,7 +277,15 @@ export class OrchestrationJoinService {
     @Optional()
     @Inject(ORCH_BRAIN_DECISION_PORT)
     private readonly brain: OrchestrationBrainDecisionPort | null = null,
+    // P0 · run 级上限的可选配置键读面（`orchestration.run.budget_ru`）。
+    // @Optional 与 `OrchestrationRunPromoterService` 同一姿态：既有单测按位置构造、
+    // 不提供该 provider 时为 null ⇒ 上限只剩「run-scope 分配行」这一个来源，
+    // 不装配也不改变今天的断言。
+    @Optional()
+    private readonly systemConfig: SystemConfigService | null = null,
   ) {}
+
+  private readonly logger = new Logger(OrchestrationJoinService.name);
 
   /** fork：四层快照校验 + 逐子预留 + 整批回滚 + fork span。 */
   async fork(
@@ -311,6 +325,22 @@ export class OrchestrationJoinService {
     // checkChildren 已校验过（缺 id 在更早的 verify 抛 422）；这里显式收窄，
     // 让下方「预留前判定」拿到非空 allocation id。
     if (!isUuid(allocationId)) throw this.snapshotError(parentId, "budget");
+    // P0 · run 级上限一次解析（一轮 fork 共用，不按子放大）：① run-scope 分配行
+    // （scope='run' AND scope_id=<runId> AND period @> now()）、② 可选配置键
+    // orchestration.run.budget_ru、③ 都没有 ⇒ fail-open，但「查过哪些来源」会随
+    // budgetGate 落 fork span。
+    // 刻意在事务**之外**：上面四层快照读同款（都是事务前只读），且配置读走的是
+    // 另一条连接——放进事务里会在持锁期间再借一条连接，没必要冒这个风险；判定
+    // 本身是旁路，权威仍是账本的条件 UPDATE。
+    const runLimit = await resolveRunLimit(
+      {
+        query: (sql, params) => this.dataSource.query(sql, params),
+        readConfig: runLimitConfigReader(this.systemConfig),
+      },
+      { runId: run },
+    );
+    const limitWarning = invalidLimitConfigWarning(runLimit, run);
+    if (limitWarning !== null) this.logger.warn(limitWarning);
 
     try {
       return await this.dataSource.transaction(async (manager) => {
@@ -322,7 +352,7 @@ export class OrchestrationJoinService {
           // deny ⇒ 在写之前抛出 ⇒ 事务回滚：既不预留，也不留任何节点事实行。
           const check = await judgeNodeReservation(
             { query: (sql, params) => manager.query(sql, params) },
-            { allocationId, requestedRu: child.budgetRu },
+            { allocationId, requestedRu: child.budgetRu, runId: run, runLimit },
           );
           if (check.verdict === "deny") {
             throw nodeReservationDeniedError(check);

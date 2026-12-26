@@ -107,15 +107,6 @@ function hasLiveLease(world: World, nodeRunId: string): boolean {
   );
 }
 
-function isRootOfRun(world: World, nodeRun: WorldNodeRun): boolean {
-  const node = nodeOf(world, nodeRun);
-  const run = runOf(world, nodeRun);
-  if (!node || !run) return false;
-  return !world.edges.some(
-    (edge) => edge.graphId === run.graphId && edge.toNodeId === node.id,
-  );
-}
-
 /** 复刻 SELECT_PROMOTION_CANDIDATES_SQL：run created + 图 active + 根 + node_run created。 */
 function simulateCandidates(
   world: World,
@@ -179,7 +170,11 @@ function simulateCandidates(
     .map((seed) => seed.row);
 }
 
-/** 复刻 CONVERGE_STALLED_PROMOTION_SQL（queued + 无活租约 + 根 + run 仍 created/running）。 */
+/**
+ * 复刻 CONVERGE_STALLED_PROMOTION_SQL（queued + 无活租约 + run 仍 created/running）。
+ *
+ * **不判根**：与 SQL 同一口径（根由候选 SQL 判，收敛面对任何 queued 节点）。
+ */
 function simulateConvergence(
   world: World,
   limit: number,
@@ -192,7 +187,6 @@ function simulateConvergence(
       return run !== undefined && ["created", "running"].includes(run.state);
     })
     .filter((nr) => !hasLiveLease(world, nr.id))
-    .filter((nr) => isRootOfRun(world, nr))
     .sort((a, b) => {
       const runA = runOf(world, a)!.createdAt;
       const runB = runOf(world, b)!.createdAt;
@@ -599,7 +593,55 @@ describe("P0 · OrchestrationRunPromoterService（单测/内存替身）", () =>
       expect(world.nodeRuns[0].state).toBe("queued");
     });
 
-    it("非根节点（有入边）⇒ 不收（留给它的所有者）", async () => {
+    /**
+     * 上一轮缺口：只收敛根 ⇒ 非根永久停在 queued。
+     *
+     * 非根恰恰是 `work_item_missing` 结构性成立的一类（有入边就不回退 root_work_item_id），
+     * 而 `POST /claim` 不判根、run 级 resume 也不判根 ⇒ 必须由这里收。
+     */
+    it("非根节点（有入边）+ 无活租约 ⇒ 同样收敛（上一轮缺口）", async () => {
+      const world = stalledWorld({ leaseExpiresAtMs: null });
+      world.nodes.push({
+        id: "n2",
+        graphId: "g1",
+        nodeKey: "child",
+        createdAt: "2026-01-02T00:00:00Z",
+        config: {},
+        slaMs: null,
+      });
+      world.edges.push({ graphId: "g1", toNodeId: "n2" });
+      world.nodeRuns.push({
+        id: "nr2",
+        runId: "r1",
+        nodeId: "n2",
+        state: "queued",
+        // 缺 workItemId：非根不回退 root_work_item_id ⇒ dispatch 永远 work_item_missing。
+        assignedEmployeeId: EMPLOYEE,
+        inputSnapshot: {},
+        result: null,
+        slaAtMs: null,
+      });
+      const { svc } = makeHarness({ world, configValue: "true" });
+      const result = await svc.promoteOnce();
+      expect(result.convergedNodeRunIds).toEqual(["nr1", "nr2"]);
+      const child = world.nodeRuns.find((nr) => nr.id === "nr2");
+      expect(child?.state).toBe("blocked");
+      expect(child?.slaAtMs).toBe(
+        world.nowMs + ORCH_PROMOTER_BLOCK_DEFAULT_SLA_MS,
+      );
+      const patch = (child?.result ?? {})[PROMOTER_RESULT_KEY] as Record<
+        string,
+        unknown
+      >;
+      expect(patch.reason).toBe(PROMOTER_CONVERGED_REASON);
+    });
+
+    /**
+     * 时间窗：合法「等 dispatch」的非根节点恒持活租约（claim/recover/resume 都是
+     * 租约先行或同事务，TTL 300s = dispatch 5 拍）⇒ 绝不能被收走。
+     */
+    it("非根节点 + 活租约仍在 ⇒ 不收（不夺走 dispatch 还能派的机会）", async () => {
+      // 同一拍里：根（无租约）收，非根（活租约）不收 —— 判据是租约事实，不是根否。
       const world = stalledWorld({ leaseExpiresAtMs: null });
       world.nodes.push({
         id: "n2",
@@ -619,6 +661,10 @@ describe("P0 · OrchestrationRunPromoterService（单测/内存替身）", () =>
         inputSnapshot: { workItemId: WORK_ITEM },
         result: null,
         slaAtMs: null,
+      });
+      world.leases.push({
+        holderRunId: "nr2",
+        expiresAtMs: WORLD_NOW_MS + CLAIM_LEASE_MS,
       });
       const { svc } = makeHarness({ world, configValue: "true" });
       const result = await svc.promoteOnce();
@@ -644,6 +690,37 @@ describe("P0 · OrchestrationRunPromoterService（单测/内存替身）", () =>
       expect(second.convergedNodeRunIds).toEqual([]);
       // 状态离开谓词 ⇒ 第二拍一行都不动。
       expect(world.nodeRuns[0]).toEqual(snapshot);
+      expect(logger.log).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    /**
+     * 与 intervention resume 并发：resume 也写 queued，但它**先换发租约**
+     * （`rotateLease` / `acquireDispositionLease`，intervention.service:399,873,1318）。
+     * 所以 resume 赢下来的那一行必然带活租约 ⇒ 本 pass 下一拍不会碰它。
+     */
+    it("与 resume 并发：resume 赢（queued + 新租约）⇒ 本拍 0 行、静默、不改状态", async () => {
+      const { svc, world, logger } = makeHarness({
+        world: stalledWorld({ leaseExpiresAtMs: WORLD_NOW_MS - 1000 }),
+        configValue: "true",
+      });
+      expect((await svc.promoteOnce()).convergedNodeRunIds).toEqual(["nr1"]);
+
+      // 人点了 resume：先换发租约，再把节点写回 queued。
+      const nr = world.nodeRuns[0];
+      world.leases.push({
+        holderRunId: nr.id,
+        expiresAtMs: WORLD_NOW_MS + CLAIM_LEASE_MS,
+      });
+      nr.state = "queued";
+      nr.slaAtMs = null;
+      logger.log.mockClear();
+      logger.warn.mockClear();
+
+      const second = await svc.promoteOnce();
+      expect(second.convergedNodeRunIds).toEqual([]);
+      expect(nr.state).toBe("queued");
+      expect(nr.slaAtMs).toBeNull();
       expect(logger.log).not.toHaveBeenCalled();
       expect(logger.warn).not.toHaveBeenCalled();
     });
@@ -743,6 +820,22 @@ describe("P0 · OrchestrationRunPromoterService（单测/内存替身）", () =>
         7,
       );
     });
+
+    it("非根半状态也占批上限：给节点加入边后 10 条全非根，limit=3 ⇒ 只收 3 条", async () => {
+      const world = manyRuns(10);
+      for (const nr of world.nodeRuns) nr.state = "queued";
+      // 同一张图里给 n1 加一条入边 ⇒ 10 个 run 的节点都变成「有入边」。
+      world.edges.push({ graphId: "g1", toNodeId: "n1" });
+      const { svc } = makeHarness({ world, configValue: "true" });
+      const result = await svc.promoteOnce({ limit: 3 });
+      expect(result.converged).toBe(3);
+      expect(
+        world.nodeRuns.filter((nr) => nr.state === "blocked"),
+      ).toHaveLength(3);
+      expect(world.nodeRuns.filter((nr) => nr.state === "queued")).toHaveLength(
+        7,
+      );
+    });
   });
 
   describe("多副本门禁", () => {
@@ -827,7 +920,7 @@ describe("P0 · OrchestrationRunPromoterService（单测/内存替身）", () =>
       expect(CONVERGE_STALLED_PROMOTION_SQL).toContain(
         "n.\"state\" = 'queued'",
       );
-      // 判据：没有活租约（holder=本节点且未过期）+ run 仍 created/running + 根。
+      // 判据：没有活租约（holder=本节点且未过期）+ run 仍 created/running。
       expect(CONVERGE_STALLED_PROMOTION_SQL).toContain(
         'FROM "resource_lease" l',
       );
@@ -837,9 +930,11 @@ describe("P0 · OrchestrationRunPromoterService（单测/内存替身）", () =>
       expect(CONVERGE_STALLED_PROMOTION_SQL).toContain(
         "r.\"state\" IN ('created','running')",
       );
-      expect(CONVERGE_STALLED_PROMOTION_SQL).toContain(
-        'e."to_node_id" = nd."id"',
+      // 不再按入边收窄：非根恰恰是 work_item_missing 结构性成立的一类。
+      expect(CONVERGE_STALLED_PROMOTION_SQL).not.toContain(
+        "orchestration_edge",
       );
+      expect(CONVERGE_STALLED_PROMOTION_SQL).not.toContain("NOT EXISTS");
       expect(CONVERGE_STALLED_PROMOTION_SQL).toContain("LIMIT $1::int");
       // reason 落既有 result 的 promoter 命名空间（不新增列）。
       expect(CONVERGE_STALLED_PROMOTION_SQL).toContain("'promoter'");

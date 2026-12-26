@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager, type Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
@@ -48,9 +48,15 @@ import {
 import {
   judgeRunBudget,
   RUN_BUDGET_GATE_SNAPSHOT_KEY,
-  SELECT_ACTIVE_RUN_BUDGET_SQL,
-  type RunBudgetAllocationRow,
+  RUN_BUDGET_REASONS,
 } from "./budget/run-budget-gate.util";
+import {
+  invalidLimitConfigWarning,
+  limitUnavailableReason,
+  resolveRunLimit,
+  runLimitConfigReader,
+} from "./budget/run-budget-limit.util";
+import { SystemConfigService } from "../config/config.service";
 
 /** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
 const GRAPH_LOCK_PREFIX = "orchgraph:";
@@ -59,7 +65,10 @@ const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
 /**
  * P4-A 编排图定义与运行实例的服务面。
  *
- * 只注入 DataSource（仓储按调用时 `getRepository` 取），构造参数恒为 1。
+ * 只注入 DataSource（仓储按调用时 `getRepository` 取）；构造参数 1 个必选 + 1 个
+ * `@Optional` 尾参（`SystemConfigService`，仅用于读 run 级上限的可选配置键
+ * `orchestration.run.budget_ru`；缺席时上限只剩「run-scope 分配行」一个来源，行为
+ * 与今天一字不差）。
  * 严格边界：本服务写 graph / node / edge / run / node_run 五张表，并在同事务
  * 内补写 graph.start / graph.end 两个编排层 span；绝不写 employee_node /
  * agent_run / checkpoint，不入队，不调用 agent / employee / lease / budget 的
@@ -67,7 +76,13 @@ const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
  */
 @Injectable()
 export class OrchestrationService {
-  constructor(private readonly dataSource: DataSource) {}
+  private readonly logger = new Logger(OrchestrationService.name);
+
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional()
+    private readonly systemConfig: SystemConfigService | null = null,
+  ) {}
 
   private graphs(): Repository<OrchestrationGraph> {
     return this.dataSource.getRepository(OrchestrationGraph);
@@ -363,39 +378,13 @@ export class OrchestrationService {
   // ── 运行实例 ────────────────────────────────────────────────────────────
 
   /**
-   * 只读该 run 当前生效的 run-scope 预算分配（`scope='run'` + `scope_id=runId`，
-   * `period @> now()`，多条取最新一条）。
-   *
-   * ⚠️ **今天这道闸不具备否决力**，保留只为并发 / 重放兜底，别把它当既有防线：
-   * `runId` 就在 `startRun` 里才生成，此刻不可能存在 `scope_id=runId` 的分配行
-   * （全仓没有任何代码会在这一刻建 run 级分配行——行由 employee 预算 API 预先
-   * 配置），读不到行 ⇒ runLimit 缺失 ⇒ fail-open；即便真有行，`requested` 也只能
-   * 传 0，而 `reserved + 0 > amount` 被 `chk_budget_not_over` 排除，同样永不 deny。
-   *
-   * 真正的否决点在**额度被申请**的那一步：
-   * `join/orchestration-join.service.ts` 的 `fork()` 逐子预留前调
-   * `judgeNodeReservation`（`budget/run-budget-reservation.util.ts`）。
-   *
-   * 任何读取失败（含旧测试 schema 没有 `budget_allocation` 表）都视同「没有这一
-   * 行」，绝不因读预算而阻断 startRun。
-   */
-  private async readActiveRunBudget(
-    runId: string,
-  ): Promise<RunBudgetAllocationRow | null> {
-    try {
-      const rows: unknown = await this.dataSource.query(
-        SELECT_ACTIVE_RUN_BUDGET_SQL,
-        [runId],
-      );
-      if (!Array.isArray(rows) || rows.length === 0) return null;
-      return rows[0] as RunBudgetAllocationRow;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
    * 幂等键命中 ⇒ 原样返回既有 run（零新增 node_run）；版本不符 ⇒ 409；
+   *
+   * 上限来源按序解析（`budget/run-budget-limit.util.ts` 的 `resolveRunLimit`）：
+   * ① `scope='run'` + `scope_id=runId` + `period @> now()` 的分配行；② 否则读可选
+   * 配置键 `orchestration.run.budget_ru`；③ 都没有 ⇒ fail-open，但来源清单落快照。
+   * 任何读取失败（旧 schema 无 `budget_allocation` / 缺键）都视同「没有这个来源」，
+   * 绝不因读预算而阻断 startRun。
    * 否则先过 run 级预算闸（deny 不建 run），再建 run + **恰好一个**
    * state=created、attempt=1 的根 node_run。
    */
@@ -451,20 +440,38 @@ export class OrchestrationService {
       ordered.find((node) => indegree.get(node.id) === 0) ?? ordered[0];
 
     const runId = randomUUID();
-    // P1-3 · run 级预算闸：事务之前只读账本并判定；deny ⇒ 不建 run（不开始事务）。
-    // ⚠️ 如上（`readActiveRunBudget`）：本入口今天恒 fail-open，**不具备否决力**，
-    // 只作并发 / 重放兜底；真正会拦住「额度不够」的是 fork 预留前的
-    // `judgeNodeReservation`（budget/run-budget-reservation.util.ts）。
+    // P1-3 · run 级预算闸：事务之前只读上限来源并判定；deny ⇒ 不建 run（不开始事务）。
+    // 上限来源按序解析：① run-scope 分配行 ② 可选键 orchestration.run.budget_ru
+    // ③ 都没有 ⇒ fail-open（见 budget/run-budget-limit.util.ts）。
+    // ⚠️ 本入口仍**不具备否决力**，只作并发 / 重放兜底与可观测：`runId` 就在本方法里
+    // 才生成，此刻不可能存在 `scope_id=runId` 的分配行，`requested` 也只能传 0，而
+    // `reserved + 0 > amount` 被 `chk_budget_not_over` 排除 ⇒ 即便配上键也永不 deny；
+    // 配上键的收益是快照里能看出「上限是多少、来自哪一层」。真正会拦住「额度不够」
+    // 的是 fork 预留前的 `judgeNodeReservation`（budget/run-budget-reservation.util.ts）。
     // requested 传 0：startRun 阶段还没有节点，图和节点定义也没有「节点预算金额」
     // 字段（node.config 无此约定），不臆造估算；本入口只判既有账本事实，不做任何
     // 预留（不 UPDATE reserved）。
-    const runBudget = await this.readActiveRunBudget(runId);
+    const runLimit = await resolveRunLimit(
+      {
+        query: (sql, params) => this.dataSource.query(sql, params),
+        readConfig: runLimitConfigReader(this.systemConfig),
+      },
+      { runId },
+    );
+    // 配置写错不拦 run（fail-open），但必须点名键与值，否则「闸没生效」无从查起。
+    const limitWarning = invalidLimitConfigWarning(runLimit, runId);
+    if (limitWarning !== null) this.logger.warn(limitWarning);
     const budgetGate = judgeRunBudget({
-      runReserved: runBudget?.reserved ?? null,
-      runSettled: runBudget?.settled ?? null,
-      runLimit: runBudget?.amountRu ?? null,
+      runReserved: runLimit.usedRu,
+      runSettled: runLimit.settledRu,
+      runLimit: runLimit.limitRu,
       requested: 0,
     });
+    // 上限没生效时把「配错了」与「没配」分开记（与 fork 侧同一个 helper，不各写一份）。
+    const gateReason =
+      budgetGate.reason === RUN_BUDGET_REASONS.limitMissing
+        ? limitUnavailableReason(runLimit)
+        : budgetGate.reason;
     if (budgetGate.verdict === "deny") {
       // 复用既有预算耗尽码（409）：不新增错误码表条目。
       throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
@@ -472,16 +479,25 @@ export class OrchestrationService {
         scopeId: runId,
         availableRu: 0,
         requestedRu: 0,
-        reason: budgetGate.reason,
+        reason: gateReason,
       });
     }
     // degrade 在本入口没有对应的「派生」动作可拒：只把 verdict 记进 run 的
     // 可观测字段（contextSnapshot.runBudgetGate），不造新表 / 新列。
+    // limitMissing / limitSource / checkedSources 是「这道闸今天为什么没上限」的
+    // 唯一答案（既有故障排查要翻三处代码才能回答的问题）。
     const contextSnapshot: Record<string, unknown> = {
       ...(dto.contextSnapshot ?? {}),
       [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
         verdict: budgetGate.verdict,
-        reason: budgetGate.reason,
+        reason: gateReason,
+        limitSource: runLimit.source,
+        limitRu: runLimit.limitRu,
+        limitMissing: runLimit.limitMissing,
+        checkedSources: runLimit.checkedSources,
+        ...(runLimit.configInvalid !== null
+          ? { limitInvalid: runLimit.configInvalid }
+          : {}),
       },
     };
     const traceId = dto.traceId || randomUUID();

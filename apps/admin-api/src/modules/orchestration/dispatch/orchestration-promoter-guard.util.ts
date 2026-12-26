@@ -194,35 +194,71 @@ export function affectedRowsOf<T>(value: unknown): T[] {
 }
 
 /**
- * 半状态收敛：把「queued 但已经没有任何活租约」的根节点条件写成 `blocked` + `sla_at`。
+ * 半状态收敛：把「queued 但已经没有任何活租约」的节点条件写成 `blocked` + `sla_at`。
  *
- * ## 为什么这个谓词是安全上界
+ * ## 为什么这个谓词是安全上界（对任何节点，不只根）
  *
  * `start` 的取租约是**硬前置**（`node-runtime.service.ts:470-477`）：没有「holder 是本节点
  * 且 `expires_at > now()`」的租约 ⇒ 必然 `ORCH_LEASE_REQUIRED`，而 dispatch 对它的处理是
  * `skipped: lease_required` + **零写入**（`orchestration-dispatch.service.ts:76,390-401`）。
  * 也就是说：**一个 queued 且没有活租约的节点，本来就已经派不出去了**，收敛不会夺走任何
  * 「dispatch 还能做成」的机会，只把「查不出来的死等」变成「带期限的人可见状态」。
- * 收敛后果是既有 SLA 扫描在 `sla_at` 到期后升级成 `escalated`（`blocked` 被
- * `chk_orch_node_run_sla` 强制带期限，见迁移 1790000000244:67-69），进入待处置视图；
- * `blocked` 不是终态，intervention resume / `recover` 都能把它放回队列。
  *
- * ## 为什么加「根」和「run state」两条收窄
+ * 更强的一步：这个状态是**吸收态**，仓内没有任何出口能把它救回来 ——
+ *   · `claim` 的唯一写入谓词是 `state='created'`（`node-runtime.service.ts:340-343`）
+ *     ⇒ 已经是 queued 的行不再可抢；
+ *   · `recover` 先读活租约再 `requireToken`，无活租约时 token=0 ⇒ VALIDATION_FAILED
+ *     （`node-runtime.service.ts:698-708`）⇒ 进不去；
+ *   · intervention retry 是 `failed → created`（`intervention-sql.util.ts:141-146`）
+ *     ⇒ 不认 queued。
+ * 所以不收敛的结局是**永久 queued**，不是「下一拍自愈」。收敛后果是既有 SLA 扫描在
+ * `sla_at` 到期后升级成 `escalated`（`blocked` 被 `chk_orch_node_run_sla` 强制带期限，
+ * 见迁移 1790000000244:67-69），进入待处置视图；`blocked` 不是终态，intervention resume
+ * 能把它放回队列（并换发新租约）。
  *
- * · **根**：仓内会自己写 `queued` 的其它出口（`recover` 的 `RESUME_SQL`、intervention
- *   resume、retry sweep 的 `UPDATE_RETRY_SQL`）中，intervention resume 会**同时取租约**
- *   （`orchestration-intervention.service.ts:1269-1278`），因此不会被这里误判；
- *   把范围限制在「本 run 的根」让爆炸半径只覆盖推进器自己会 claim 的那一类行，
- *   非根节点的半状态留给它的所有者收口。
- * · **run 仍是 created/running**：paused / blocked / 终态 run 的节点由干预面持有，不碰。
+ * ## 为什么范围必须覆盖非根（修正上一轮的缺口）
  *
- * ## 已知残余竞态（诚实登记）
+ * 上一轮把范围收在「本 run 的根」，理由是「非根半状态留给它的所有者」。这条理由站不住，
+ * 因为它把**唯一撞不上这个失败的类别**当成了过滤器：
+ *   · `work_item_missing` 对**根**是结构性不可能的 —— `deriveDispatchWorkItemId` 在节点无入边时
+ *     回退 `run.root_work_item_id`（`orchestration-dispatch.util.ts:176-187`）；
+ *   · 对**有入边的节点**恰好相反：不回退 ⇒ 只要 `input_snapshot.workItemId` 缺席，dispatch
+ *     每一拍都记 `work_item_missing` 且零写入。
+ * 而非根建行面 `POST /orchestration-runs/:id/node-runs` 允许 `inputSnapshot` 缺这个键
+ * （`orchestration.service.ts:544-636`，落 `state='created'`），紧接的
+ * `POST /orchestration-node-runs/:id/claim` 又**不判根**（controller:69-83，uuid 形状管道之外
+ * 无谓词）⇒ 两步就进死局，且此后无路可走。同理，run 级 resume 会把 run 里**所有** blocked
+ * 节点置回 queued 并轮转租约（`intervention-run-resume.ts:141-155`）——非根也在内。
+ *
+ * ## 时间窗：为什么不会误判「正在等 dispatch 的合法 queued」
+ *
+ * 每一个会把节点写成 `queued` 的仓内出口，都在**同一事务内**或**租约先行**的前提下持有 300s
+ * 租约（`NODE_LEASE_TTL_SECONDS` / `LEASE_TTL_SECONDS` 都是 300）：
+ *   · `claim`：先取租约再返回，取租约失败还补偿回 created（node-runtime:340-370）；
+ *   · `recover`：写 queued 前必须已有活租约，否则上面那条 VALIDATION_FAILED；
+ *   · intervention resume / run-resume / 闸门 resume / 升级处置 resume：`rotateLease` 或
+ *     `acquireDispositionLease` 先换发租约（intervention.service:399,873,1318、run-resume:155），
+ *     run-resume 更是与状态写在同一个事务里；
+ *   · retry 是 `failed → created`，根本不产生 queued。
+ * dispatch 每 60s 一拍（`0 * * * * *`），300s = **5 拍**：合法等待期内的节点恒有活租约，
+ * 判据（要求「无活租约」）碰不到它；而租约一旦过期，它又**再也不可能**被任何出口拉起。
+ * 两侧都成立，所以这条判据不是时间启发式，而是「唯一能拉起它的东西已经作废」的事实判据。
+ *
+ * ## 已知残余竞态（诚实登记，未因放宽范围而放大）
  *
  * `claim` 的「改 queued」与「取租约」之间不是同一个事务（`node-runtime.service.ts:340-360`），
  * 外部 `/claim` 恰好在这几毫秒内命中时，本语句会把它看成「无租约」。缓解有三条：
  * ① 本服务的 claim 在**本拍收敛之前**跑完（同一 tick 串行 await），自身的窗口不可能被自家
- * 收敛看到；② 只有 leader 执行，不存在两个收敛者并发；③ 即便命中，后果是「带 reason 的
- * blocked + 可 resume」，不是丢数据。彻底消除需要一列「promoted_at」——本片按纪律不新增列。
+ * 收敛看到；② 只有 leader 执行，不存在两个收敛者并发；③ 窗口宽度是一次 `acquire`（单条
+ * INSERT + advisory lock，毫秒级）而收敛每 30s 一拍，量级 ~1e-4；即便命中，后果是「带 reason 的
+ * blocked + 可 resume」，不是丢数据。run-resume 的「写 queued 再看租约」不是竞态：它在同一
+ * 事务里轮转租约，提交前别的会话看不到那个 queued。
+ * 彻底消除需要一列「promoted_at」——本片按纪律不新增列。
+ *
+ * ## 仍然保留的一条收窄
+ *
+ * **run 仍是 created/running**：paused / 终态 run 的节点由干预面持有（pause 会回收租约），
+ * 在这里改状态会与 pause/resume 的语义打架；这类节点留给 run 级 resume 重新排队。
  *
  * ## 租约那一半为什么是「一次分组 pass」而不是相关子查询
  *
@@ -264,12 +300,6 @@ export const CONVERGE_STALLED_PROMOTION_SQL = `
      WHERE n."state" = 'queued'
        AND r."state" IN ('created','running')
        AND lf."hasLive" IS NOT TRUE
-       AND NOT EXISTS (
-             SELECT 1
-               FROM "orchestration_edge" e
-              WHERE e."to_node_id" = nd."id"
-                AND e."graph_id" = r."graph_id"
-           )
      ORDER BY r."created_at" ASC, n."id" ASC
      LIMIT $1::int
   )

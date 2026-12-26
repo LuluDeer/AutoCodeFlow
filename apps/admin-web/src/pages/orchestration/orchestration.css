@@ -747,3 +747,43 @@ html[data-theme="dark"] .acf-orch-node--employee,
   color: var(--acf-color-text-tertiary);
 }
 
+/* P1 卡住的原因：紧跟在节点状态后面的一行「为什么起不来」。终态用 danger token
+   与错误条同源，暂时态（还在按退避重试）保持中性——把「等一下就好」画成红色
+   会训练用户忽略红色。倒计时复用 .acf-orch-wait__sla（含 --overdue 红态），
+   不另立色值。 */
+.acf-orch-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-1);
+  font-size: var(--acf-font-sm);
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-orch-blocked--terminal .acf-orch-blocked__reason {
+  color: var(--acf-color-danger-text);
+}
+
+.acf-orch-blocked__reason {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-blocked__code {
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-orch-blocked__handling {
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  padding: 0 var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-orch-blocked__stuck {
+  font-variant-numeric: tabular-nums;
+  color: var(--acf-color-text-tertiary);
+}

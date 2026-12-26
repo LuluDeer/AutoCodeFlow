@@ -1,6 +1,15 @@
+import { Logger } from "@nestjs/common";
+
 import { AppError } from "../../../../common/errors/app-error";
 import { ErrorCode } from "../../../../common/errors/error-codes";
-import { RUN_BUDGET_REASONS } from "../../budget/run-budget-gate.util";
+import {
+  RUN_BUDGET_REASONS,
+  SELECT_ACTIVE_RUN_BUDGET_SQL,
+} from "../../budget/run-budget-gate.util";
+import {
+  RUN_BUDGET_RUN_LIMIT_CONFIG_KEY,
+  RUN_LIMIT_SOURCE_LABELS,
+} from "../../budget/run-budget-limit.util";
 import { SELECT_ORPHAN_NODE_SLICES_SQL } from "../../sweep/orchestration-budget-reclaim.util";
 import {
   OrchestrationJoinService,
@@ -13,7 +22,10 @@ const NODE = "33333333-3333-4333-8333-333333333333";
 const ALLOC = "44444444-4444-4444-8444-444444444444";
 const BO = "55555555-5555-4555-8555-555555555555";
 
-function makeHarness(over: Record<string, unknown> = {}) {
+function makeHarness(
+  over: Record<string, unknown> = {},
+  systemConfig: { findOne: (key: string) => Promise<unknown> } | null = null,
+) {
   const state = {
     parent: {
       id: PARENT,
@@ -48,6 +60,13 @@ function makeHarness(over: Record<string, unknown> = {}) {
     allocation: {
       scope: "run",
       scopeId: RUN,
+      amountRu: "100.0000",
+      reserved: "0.0000",
+      settled: "0.0000",
+    } as Record<string, unknown> | null,
+    // P0 · run 级上限的来源①（scope='run' + scope_id=<runId> + period @> now()）。
+    // 默认也给一行宽额度，保证既有 fork 用例的判定口径不变（仍 allow）。
+    runAllocation: {
       amountRu: "100.0000",
       reserved: "0.0000",
       settled: "0.0000",
@@ -92,6 +111,10 @@ function makeHarness(over: Record<string, unknown> = {}) {
       }
       if (/FROM "orchestration_trace_span"/.test(sql)) return state.spans;
       if (/FROM "merge_decision"/.test(sql)) return state.merges;
+      // P0 · run 级上限的来源①：run-scope 分配行（事务前只读）。
+      if (sql === SELECT_ACTIVE_RUN_BUDGET_SQL) {
+        return state.runAllocation ? [state.runAllocation] : [];
+      }
       if (/forkParentNodeRunId/.test(sql)) return state.branches;
       if (sql === SELECT_ORPHAN_NODE_SLICES_SQL) {
         return state.branches
@@ -156,7 +179,11 @@ function makeHarness(over: Record<string, unknown> = {}) {
               >,
             });
           }
-          // P0 · 预留前判定对 budget_allocation 的只读 SELECT。
+          // P0 · run 级上限的来源①：run-scope 分配行（按 scope + scope_id + period 查）。
+          if (sql === SELECT_ACTIVE_RUN_BUDGET_SQL) {
+            return state.runAllocation ? [state.runAllocation] : [];
+          }
+          // P0 · 预留前判定对 budget_allocation 的只读 SELECT（按 id 读被扣行）。
           if (/FROM "budget_allocation"/.test(sql) && Array.isArray(params)) {
             return state.allocation ? [state.allocation] : [];
           }
@@ -176,6 +203,7 @@ function makeHarness(over: Record<string, unknown> = {}) {
       budget as any,
       leases as any,
       null,
+      systemConfig as any,
     ),
     state,
     fakeDs,
@@ -574,5 +602,185 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
         "b-escalated": "escalated",
       });
     });
+  });
+});
+
+/** 配置读面的内存替身：键存在（值任意，含非法值）。 */
+function configOf(value: unknown) {
+  return {
+    findOne: jest.fn(async (key: string) => ({ key, value })),
+  };
+}
+
+/**
+ * P0 · run 级上限的来源（fork 预留前，内存替身第 2 级）。
+ *
+ * 只证明「上限来源的优先级 + deny 在写任何事实行之前生效」；不证明真实 PG 上的
+ * 并发 / 约束行为——那由账本的条件 UPDATE 与真 PG spec 兜底。
+ */
+describe("P0 · fork 的 run 级上限来源（行 > 键 > 缺失）", () => {
+  const warnSpy = () =>
+    jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+
+  it("deny：run-scope 分配行比被扣行紧 ⇒ 预留前抛 409，行优先于键", async () => {
+    const { service, state, budget } = makeHarness(
+      {
+        // 被扣行自己是 work_item 且有 100 RU 余量：不足以放行——上限在 run 层。
+        allocation: {
+          scope: "work_item",
+          scopeId: ALLOC,
+          amountRu: "100.0000",
+          reserved: "0.0000",
+          settled: "0.0000",
+        },
+        runAllocation: {
+          amountRu: "5.0000",
+          reserved: "4.5000",
+          settled: "0.0000",
+        },
+      },
+      // 键给到 1000：若键优先就 allow ⇒ 本用例同时证明「行 > 键」。
+      configOf("1000.0000"),
+    );
+
+    await expect(
+      service.fork(RUN, PARENT, [child({ budgetRu: "1.0000" })]),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+      params: expect.objectContaining({
+        layer: "run",
+        scopeId: RUN,
+        requestedRu: "1.0000",
+        availableRu: "0.5000",
+        reason: RUN_BUDGET_REASONS.exceeded,
+      }),
+    });
+    // 写任何事实行之前就失败：不预留、不建 node_run / work_item。
+    expect(budget.reserve).not.toHaveBeenCalled();
+    expect(
+      state.inserts.some((sql: string) =>
+        sql.includes('INSERT INTO "orchestration_node_run"'),
+      ),
+    ).toBe(false);
+    expect(
+      state.inserts.some((sql: string) =>
+        sql.includes('INSERT INTO "work_item"'),
+      ),
+    ).toBe(false);
+  });
+
+  it("deny：没有 run 分配行时由可选配置键给出上限，错误点名 run + runId", async () => {
+    const { service, budget } = makeHarness(
+      {
+        allocation: {
+          scope: "work_item",
+          scopeId: ALLOC,
+          amountRu: "100.0000",
+          reserved: "1.0000",
+          settled: "0.0000",
+        },
+        runAllocation: null,
+      },
+      configOf("1.0000"),
+    );
+
+    await expect(
+      service.fork(RUN, PARENT, [child({ budgetRu: "1.0000" })]),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+      params: expect.objectContaining({
+        layer: "run",
+        scopeId: RUN,
+        availableRu: "0.0000",
+        reason: RUN_BUDGET_REASONS.exceeded,
+      }),
+    });
+    expect(budget.reserve).not.toHaveBeenCalled();
+  });
+
+  it("allow：两个来源都没有 ⇒ 不收紧，但 span 记 limit_missing 与查过的来源", async () => {
+    const { service, state, budget } = makeHarness(
+      {
+        allocation: {
+          scope: "work_item",
+          scopeId: ALLOC,
+          amountRu: "100.0000",
+          reserved: "0.0000",
+          settled: "0.0000",
+        },
+        runAllocation: null,
+      },
+      // 缺 key 时 SystemConfigService.findOne 抛 CONFIG_ITEM_NOT_FOUND——常态而非错误。
+      {
+        findOne: jest.fn(async () => {
+          throw new Error("CONFIG_ITEM_NOT_FOUND");
+        }),
+      },
+    );
+
+    const handle = await service.fork(RUN, PARENT, [child()]);
+    expect(handle.children).toHaveLength(1);
+    expect(budget.reserve).toHaveBeenCalledTimes(1);
+    const forkSpan = state.spans.find(
+      (span: { payload: Record<string, unknown> }) =>
+        Boolean(span.payload?.budgetGate),
+    );
+    expect(forkSpan?.payload.budgetGate).toMatchObject({
+      verdict: "allow",
+      runLimit: {
+        source: "none",
+        limitRu: null,
+        limitMissing: true,
+        configInvalid: null,
+        checkedSources: [
+          RUN_LIMIT_SOURCE_LABELS.allocation,
+          RUN_LIMIT_SOURCE_LABELS.configKey,
+        ],
+      },
+    });
+  });
+
+  it("键值非法：仍 allow（不把配置写错判成拒绝），span 留痕 + 日志点名键与值", async () => {
+    const warn = warnSpy();
+    try {
+      const { service, state, budget } = makeHarness(
+        {
+          allocation: {
+            scope: "work_item",
+            scopeId: ALLOC,
+            amountRu: "100.0000",
+            reserved: "0.0000",
+            settled: "0.0000",
+          },
+          runAllocation: null,
+        },
+        configOf("abc"),
+      );
+
+      await service.fork(RUN, PARENT, [child()]);
+      expect(budget.reserve).toHaveBeenCalledTimes(1);
+      const forkSpan = state.spans.find(
+        (span: { payload: Record<string, unknown> }) =>
+          Boolean(span.payload?.budgetGate),
+      );
+      expect(forkSpan?.payload.budgetGate).toMatchObject({
+        verdict: "allow",
+        reason: RUN_BUDGET_REASONS.limitInvalid,
+        runLimit: { source: "none", limitMissing: true, configRaw: "abc" },
+      });
+      const evidence = (
+        forkSpan?.payload.budgetGate as {
+          runLimit?: { configInvalid?: string | null };
+        }
+      ).runLimit;
+      expect(String(evidence?.configInvalid ?? "")).toContain("abc");
+      // 配置写错必须能被日志点名（键 + 值 + 原因）。
+      expect(warn).toHaveBeenCalledTimes(1);
+      const logged = String(warn.mock.calls[0]?.[0] ?? "");
+      expect(logged).toContain(RUN_BUDGET_RUN_LIMIT_CONFIG_KEY);
+      expect(logged).toContain("abc");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

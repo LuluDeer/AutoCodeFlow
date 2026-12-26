@@ -5,7 +5,9 @@
 import { useEffect, useRef } from 'react';
 import type { NodeRun, RunDetail, RunRow, TraceSpan } from '../api';
 import { useT } from '../view';
-import { displayDuration, displayTime, isHandleableState } from '../view';
+import { displayDuration, displayTime, isHandleableState, useNowMs } from '../view';
+import { readNodeRunBlockedReason } from '../blockedReason';
+import BlockedReasonNote from './BlockedReasonNote';
 import { RunStateLabel, SpanKindLabel } from './Labels';
 import InterventionActions from './InterventionActions';
 import NodeRunCreate from './NodeRunCreate';
@@ -61,6 +63,10 @@ export default function RunTracePanel({
 
   const nodeRuns: readonly NodeRun[] = runDetail?.nodeRuns ?? [];
   const handleable = nodeRuns.filter((run) => isHandleableState(run.state));
+  // 有原因才起表：倒计时与「已卡住多久」都要每秒推进，没有原因就不该常驻定时器。
+  const nowMs = useNowMs(
+    nodeRuns.some((run) => readNodeRunBlockedReason(run) !== null),
+  );
   const targetId = nodeIntervention ? highlightedNodeRunId : undefined;
   const target = handleable.find((run) => run.id === targetId && run.runId === selectedRunId);
   const targetRef = useRef<HTMLLIElement>(null);
@@ -157,6 +163,7 @@ export default function RunTracePanel({
                   <span>{run.nodeId}</span>
                   <RunStateLabel state={run.state} />
                 </div>
+                <BlockedReasonNote nodeRun={run} nowMs={nowMs} />
                 {nodeIntervention && run === target ? (
                   <InterventionActions
                     run={run}

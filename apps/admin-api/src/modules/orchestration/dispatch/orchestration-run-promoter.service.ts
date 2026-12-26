@@ -282,7 +282,8 @@ export class OrchestrationRunPromoterService {
     }
     result.promoted = result.promotedNodeRunIds.length;
 
-    // ③ 半状态收敛（同一个 limit，独立一次条件写）。
+    // ③ 半状态收敛（同一个 limit，独立一次条件写）：根与非根一视同仁 ——
+    // 非根才是 `work_item_missing` 结构性成立的那一类，见 CONVERGE_STALLED_PROMOTION_SQL 头注。
     result.convergedNodeRunIds = await this.convergeStalledOnce(limit);
     result.converged = result.convergedNodeRunIds.length;
 
@@ -312,11 +313,13 @@ export class OrchestrationRunPromoterService {
   }
 
   /**
-   * pass 2：把「queued 且没有活租约」的根节点收敛成 `blocked` + `sla_at`。
+   * pass 2：把「queued 且没有活租约」的节点收敛成 `blocked` + `sla_at`
+   * （**不限根**：pass 1 只 claim 根，但 queued 可以由 `POST /claim`、run 级 resume、
+   * `recover` 在非根上产生，而那些出口都不再能被重入 ⇒ 只有本 pass 能收)。
    *
    * 调用方负责过闸（kill-switch / leader）；本方法只做一次条件写并返回被收敛的 id。
-   * `affected=0` 是**正常**结局（重复扫 / 已被别处推进）⇒ 返回空数组、不打日志。
-   * 判据与安全论证见 `CONVERGE_STALLED_PROMOTION_SQL` 的头注。
+   * `affected=0` 是**正常**结局（重复扫 / 已被别处推进 / 并发者先写了）⇒ 返回空数组、不打日志。
+   * 判据与安全论证（时间窗、吸收态、残余竞态）见 `CONVERGE_STALLED_PROMOTION_SQL` 的头注。
    */
   async convergeStalledOnce(limit: number): Promise<string[]> {
     // 这条语句是 UPDATE ... RETURNING，`query()` 给的是 [rows, affected] 元组，

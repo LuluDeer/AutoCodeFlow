@@ -176,6 +176,23 @@ export default {
   'orch.waiting.overdue': 'Overdue by {{duration}}',
   'orch.waiting.noSla': 'No SLA set',
   'orch.waiting.slaUnknown': 'SLA time unreadable',
+  // P1 why-it-is-stuck (run detail node list + graph detail node drawer): the backend
+  // records the cause in two namespaces of node_run.result (dispatch.budget.* /
+  // promoter.*). One label per stable code; unknown values fall back to "unknown" and
+  // render the raw code in a separate fragment so triage still sees the exact term
+  // without turning the UI into a stack trace. Countdown and elapsed time reuse the
+  // waiting panel's implementation, and SLA phrasings reuse orch.waiting.* verbatim
+  // so the same sentence never exists twice.
+  'orch.blockedReason.reason.budget_exhausted': 'Budget exhausted: no allowance left on this allocation',
+  'orch.blockedReason.reason.budget_allocation_missing': 'Budget allocation missing: the referenced row is gone',
+  'orch.blockedReason.reason.budget_reservation_timeout': 'Budget reservation timed out: still not ready after repeated deferrals, handed to a human',
+  'orch.blockedReason.reason.budget_reservation_pending': 'Budget not reserved yet: still retrying with backoff, not a terminal failure',
+  'orch.blockedReason.reason.queued_without_live_lease': 'Promoter converged: queued with no live lease, so dispatch can never pick it up',
+  'orch.blockedReason.reason.unknown': 'Cause unknown',
+  'orch.blockedReason.code': 'Reason code {{code}}',
+  'orch.blockedReason.needsHuman': 'Needs a human',
+  'orch.blockedReason.retrying': 'Retrying automatically',
+  'orch.blockedReason.stuckFor': 'Stuck for {{duration}}',
   // Gate node actions (P4-D): approve/deny for human_approval and event delivery for
   // wait_event. The only criterion is gate node type + state=running (see ../gates):
   // the transport layer deliberately keeps the node running while it waits, and

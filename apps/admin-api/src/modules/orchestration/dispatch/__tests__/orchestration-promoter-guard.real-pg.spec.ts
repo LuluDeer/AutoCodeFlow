@@ -440,14 +440,44 @@ describeWithPg("推进器 guard · 真实 PG（独立 schema）", () => {
       expect((await readNodeRun(seeded.nodeRunId)).state).toBe("queued");
     });
 
-    it("非根节点（有入边）⇒ 一行不动", async () => {
+    /**
+     * 上一轮缺口：只收敛「本 run 的根」⇒ 非根半状态永久停在 queued。
+     *
+     * 非根恰恰是 `work_item_missing` **结构性**成立的一类（有入边就不回退
+     * `root_work_item_id`），而 `POST /orchestration-node-runs/:id/claim` 与 run 级 resume
+     * 都不判根 ⇒ 这些行只有本 pass 能收。
+     */
+    it("非根节点（有入边）+ 租约已过期 ⇒ 同样收敛成 blocked + sla_at", async () => {
       const seeded = await seed({
         nodeRunState: "queued",
         withIncomingEdge: true,
-        lease: null,
+        // 缺 workItemId 且无员工：这正是 dispatch 每拍零写入 skip 的那一类。
+        inputSnapshot: {},
+        assignedEmployeeId: null,
+        config: {},
+        lease: "expired",
+      });
+      expect(await converge()).toContain(seeded.nodeRunId);
+      const row = await readNodeRun(seeded.nodeRunId);
+      expect(row.state).toBe("blocked");
+      expect(row.slaAt).not.toBeNull();
+      const patch = (row.result ?? {})[PROMOTER_RESULT_KEY] as Record<
+        string,
+        unknown
+      >;
+      expect(patch.reason).toBe(PROMOTER_CONVERGED_REASON);
+    });
+
+    it("非根节点 + 活租约仍在 ⇒ 一行不动（合法等待 dispatch 的时间窗）", async () => {
+      const seeded = await seed({
+        nodeRunState: "queued",
+        withIncomingEdge: true,
+        lease: "live",
       });
       expect(await converge()).not.toContain(seeded.nodeRunId);
-      expect((await readNodeRun(seeded.nodeRunId)).state).toBe("queued");
+      const row = await readNodeRun(seeded.nodeRunId);
+      expect(row.state).toBe("queued");
+      expect(row.slaAt).toBeNull();
     });
 
     it("节点声明 sla_ms ⇒ 期限按它算，不用兜底值", async () => {
@@ -473,6 +503,36 @@ describeWithPg("推进器 guard · 真实 PG（独立 schema）", () => {
       expect(second.state).toBe("blocked");
       expect(second.slaAtEpoch).toBe(first.slaAtEpoch);
       expect(second.result).toEqual(first.result);
+    });
+
+    /**
+     * 与 resume 并发：resume 的次序是「先换发租约，再写回 queued」（rotateLease →
+     * RESUME_NODE_SQL）⇒ 它赢下来的行必然带活租约，本语句不得再抢；反过来若本语句
+     * 先收成 blocked，resume 的 `WHERE state='blocked'` 才会命中。两侧都不重叠写同一格。
+     */
+    it("与 resume 并发：resume 写回 queued + 新租约 ⇒ 本拍 0 行、状态一字不动", async () => {
+      const seeded = await seed({ nodeRunState: "queued", lease: "expired" });
+      expect(await converge()).toContain(seeded.nodeRunId);
+
+      // 人点 resume：换发租约（fencing 2）+ 写回 queued。
+      await exec(
+        'INSERT INTO "resource_lease" ' +
+          '("resource_key","holder_run_id","mode","fencing_token","expires_at") ' +
+          "VALUES ($1,$2,'exclusive',2, now() + interval '300 seconds') " +
+          'ON CONFLICT ("resource_key") DO UPDATE ' +
+          'SET "fencing_token" = 2, "expires_at" = now() + interval \'300 seconds\'',
+        ["node:" + seeded.nodeRunId, seeded.nodeRunId],
+      );
+      await exec(
+        'UPDATE "orchestration_node_run" ' +
+          'SET "state" = \'queued\', "sla_at" = NULL WHERE "id" = $1::uuid',
+        [seeded.nodeRunId],
+      );
+
+      expect(await converge()).not.toContain(seeded.nodeRunId);
+      const row = await readNodeRun(seeded.nodeRunId);
+      expect(row.state).toBe("queued");
+      expect(row.slaAt).toBeNull();
     });
 
     it("批上限：4 条半状态 + LIMIT 2 ⇒ 2 行，最老 run 优先", async () => {

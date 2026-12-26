@@ -381,6 +381,13 @@ const TS_TO_PG = {
  */
 const ALLOWLIST = [
   {
+    // R74 / Wave 37：run 上限「来源」的说明性标签表（值是一句话，不是枚举值域）。
+    // 只用于日志/快照里的可读描述，没有 PG enum 可以比。
+    name: "RUN_LIMIT_SOURCE_LABELS",
+    reason:
+      "run 上限来源的说明性标签（日志与快照里的可读描述），不是枚举值域、无对应 PG enum",
+  },
+  {
     // R73 / Wave 36：推进器「派不出去」的跳过原因码。它只出现在 Logger 摘要与
     // result jsonb 里，没有 PG enum 可以比。
     name: "PROMOTION_SKIP_REASONS",
