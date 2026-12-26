@@ -38,57 +38,43 @@ import ModalFocusTrap from '../components/ui/ModalFocusTrap';
 
 /**
  * UI-01：设计系统 antd token 映射。
- * 亮/暗两面共用同一份常量源（src/theme/tokens.ts），强调色 #22C55E
- * （MASTER.md Accent/CTA）双主题同源；背景/边框/文字随 algorithm 切换。
+ * 亮/暗两面共用实心控件填充；前景、焦点和选中面随主题切换。
  * 独立于 main.tsx（渲染入口）导出，便于测试直接消费。
  */
 export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
   const isDark = resolved === 'dark';
   const face = isDark ? DARK_TOKENS : LIGHT_TOKENS;
   const linkColor = SEMANTIC_TEXT.link[resolved];
-  const linkHover = isDark ? '#86efac' : '#166534';
+  const linkHover = SEMANTIC_TEXT.linkHover[resolved];
+  const linkActive = SEMANTIC_TEXT.linkActive[resolved];
+  const selectedBg = isDark ? '#192e4c' : '#eaf2ff';
   const infoColor = SEMANTIC_TEXT.info[resolved];
-  // T3（P2，WCAG 1.4.11）：亮色品牌绿 #22C55E 在白底 2.28:1 / 布局底 2.18:1，
-  // Switch 开轨、Checkbox 勾选、Badge 纯色状态点都低于非文本 3:1。主 token
-  // 不动（品牌色相保留），只在组件级 alias 覆盖为既有 PRIMARY_BUTTON 深绿档；
-  // hover/active 一并替换（默认派生的 #45D174 白底仅 ~1.9:1）。
-  // 暗色面 #20AA53/#4ADE80 已达标，不覆盖。
-  const controlColorOverride = isDark
-    ? {}
-    : {
-        colorPrimary: PRIMARY_BUTTON.bg,
-        colorPrimaryHover: PRIMARY_BUTTON.hoverBg,
-        colorPrimaryActive: PRIMARY_BUTTON.activeBg,
-      };
+  const solidControl = {
+    colorPrimary: PRIMARY_BUTTON.bg,
+    colorPrimaryHover: PRIMARY_BUTTON.hoverBg,
+    colorPrimaryActive: PRIMARY_BUTTON.activeBg,
+  };
   return {
     algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
-      // MASTER.md Accent/CTA——antd 主色与强调色共源（保持 #22C55E 品牌色相）
-      colorPrimary: DESIGN_TOKENS.accent,
+      colorPrimary: linkColor,
+      colorPrimaryHover: linkHover,
+      colorPrimaryActive: linkActive,
+      colorPrimaryBg: selectedBg,
+      // antd 的键盘 outline 读 colorPrimaryBorder，默认派生的浅描边不够醒目。
+      colorPrimaryBorder: linkColor,
       colorPrimaryText: linkColor,
+      colorPrimaryTextHover: linkHover,
+      colorPrimaryTextActive: linkActive,
       colorLink: linkColor,
       colorLinkHover: linkHover,
-      colorLinkActive: isDark ? '#22c55e' : '#14532d',
-      // 信息语义色回归语义蓝（亮 #2563EB 5.17:1 / 暗 #60A5FA >7:1），
-      // 避免全站 <Alert type="info"> 与 processing 状态点被品牌绿染绿
+      colorLinkActive: linkActive,
+      // 运行、成功、警告、失败不能随主操作变色。
       colorInfo: infoColor,
       colorInfoText: infoColor,
-      // 语义 success 的**文本**色不能是品牌亮绿 #22C55E（白底 2.28:1）：
-      // 全站 12 处 `token.colorSuccess` 都用于文字/数字（成功率、心跳时效、
-      // 建议 Cron），实测 executor-detail 的成功率 62.5 / 55.0 只有 1.9–2.28:1。
-      // colorSuccess 保留给图形（进度条/点/图标描边在 3:1 档下可接受），
-      // 文字侧统一走 colorSuccessText（亮 #15803d 5.02:1 / 暗 #86efac）。
-      // 语义 success 不取品牌亮绿 #22C55E（白底 2.28:1）：全站 12 处
-      // `token.colorSuccess` 都落在**文字/数字**上（成功率、心跳时效、建议
-      // Cron），24px 数字按大文本档也要 ≥3:1，实测 executor-detail 的
-      // 62.5 / 55.0 只有 1.9–2.28:1。亮面收敛到 CTA 深绿 #15803d（5.02:1，
-      // 同时满足图形 3:1），暗面保留品牌绿（深底 7.25:1）。
-      colorSuccess: isDark ? DESIGN_TOKENS.accent : PRIMARY_BUTTON.bg,
+      colorSuccess: SEMANTIC_TEXT.success[resolved],
       colorSuccessText: SEMANTIC_TEXT.success[resolved],
-      // 图形用 warning 在亮面 #F59E0B 白底 2.15:1，作为 24px 数字不可读；
-      // antd 的 colorWarning 又是 #faad14（1.9:1）。24px 半粗数字属大文本档
-      // （≥3:1），这里提到 --acf-color-warning（亮 #b45309 → 5.0:1）。
-      colorWarning: isDark ? DESIGN_TOKENS.accent : SEMANTIC_TEXT.warning[resolved],
+      colorWarning: SEMANTIC_TEXT.warning[resolved],
       colorWarningText: SEMANTIC_TEXT.warning[resolved],
       colorError: DESIGN_TOKENS.destructive,
       colorErrorText: SEMANTIC_TEXT.danger[resolved],
@@ -112,12 +98,12 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       // 卡片圆角统一走组件令牌（容器档 14px），与全局控制档 6px 区分：卡片视觉上
       // 比按钮/输入框更圆。样式层 `.ant-card` 同样落到 --acf-radius-lg。
       Card: { borderRadius: CARD_RADIUS },
-      // 侧边栏选中项 AA 对比度（替代 #22C55E 在白底 2.28:1 低对比）
       Menu: {
         itemSelectedColor: linkColor,
         subMenuItemSelectedColor: linkColor,
-        itemSelectedBg: isDark ? 'rgba(74, 222, 128, 0.14)' : '#f0fdf4',
+        itemSelectedBg: selectedBg,
       },
+      Table: { rowSelectedBg: selectedBg, rowSelectedHoverBg: selectedBg },
       // 实心单选按钮 AA 对比度（修 TaskForm 运行时等选中态白字 2.28:1）
       Radio: {
         buttonSolidCheckedBg: PRIMARY_BUTTON.bg,
@@ -147,10 +133,10 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
         // 预设色（cyan/magenta/pink/lime）的文字色改由
         // styles/acf-components.css 的 `.ant-tag-*` 段逐色覆盖（含实测值注释）。
       },
-      // T3：组件级 alias 覆盖（仅控件，不改全局 colorPrimary/colorSuccess）
-      Switch: { ...controlColorOverride },
-      Checkbox: { ...controlColorOverride },
-      Badge: isDark ? {} : { colorSuccess: PRIMARY_BUTTON.bg },
+      // 开关、复选框的白色滑块/勾选标记需要实心底，不能继承暗主题文字蓝。
+      Switch: solidControl,
+      Checkbox: solidControl,
+      Badge: { colorSuccess: SEMANTIC_TEXT.success[resolved] },
       Pagination: {
         itemActiveColor: linkColor,
         itemActiveColorHover: linkHover,
@@ -161,8 +147,7 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
         // 只有 itemActiveColorDisabled，管的是「当前页恰好被禁用」那一种），
         // 常规禁用项的 `rgba(0,0,0,0.25)` 无法从 token 层改。
         // ⇒ 落到 CSS：styles/acf-components.css 的 `.ant-pagination-*` 段把
-        //   上/下一页禁用按钮的文字色钉到 --acf-color-text-tertiary（亮 #64748b
-        //   on #f5f5f5 = 4.54:1，暗 #94a3b8 更高）。此处只留注释作为证据锚点。
+        //   上/下一页禁用按钮的文字色钉到 --acf-color-text-tertiary。
       },
     },
   };

@@ -116,10 +116,11 @@ describe('Inspector 产物列表去重（R5）', () => {
     expect(within(row).queryAllByTestId('workbench-artifact-download')).toHaveLength(0);
   });
 
-  it('空态只保留产物一处空提示', () => {
+  it('没有计划、审批或产物时只保留一条合并提示', () => {
     renderInspector(session({ artifacts: [] }));
     const pane = factsPane();
-    expect(within(pane).getByText(String(i18n.t('workbench.inspector.noArtifacts')))).toBeTruthy();
+    expect(within(pane).getByText(String(i18n.t('workbench.inspector.emptyFacts')))).toBeTruthy();
+    expect(within(pane).queryByText(String(i18n.t('workbench.inspector.artifacts')))).toBeNull();
     expect(within(pane).queryByText(String(i18n.t('workbench.v2.noFileContext')))).toBeNull();
   });
 });

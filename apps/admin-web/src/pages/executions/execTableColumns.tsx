@@ -54,7 +54,7 @@ export function buildExecColumns({
         <Link
           to={`/tasks/${r.taskId}`}
           title={name || r.taskId}
-          style={{ fontWeight: 500, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          className="exec-task-name lpx-ellipsis"
         >
           {name || r.taskId}
         </Link>
@@ -77,27 +77,20 @@ export function buildExecColumns({
       // P1-17：走唯一事实源 triggerLabel（已知值本地化、未知值回退原 token），
       // 不再直接渲染 {v || '-'} 裸枚举。
       // ADR-048（S0-c）：主文本仍是 triggerType（列宽 90 不变、不新增列）；
-      // 有 triggerContext.actorLabel 时在同一单元格追加 11px 次要文本，
+      // 有 triggerContext.actorLabel 时在同一单元格追加次要文本，
       // 截断 + title 保留全文，避免 1024 列宽/横滚回归。
       render: (v: string, r: TaskExecution) => {
         const label = triggerLabel(v, t);
         const actorLabel = r.triggerContext?.actorLabel?.trim();
         return (
           <div style={{ minWidth: 0 }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>{label || '—'}</Text>
+            <Text type="secondary">{label || '—'}</Text>
             {actorLabel && (
               <Text
                 type="secondary"
                 title={actorLabel}
                 data-testid="exec-trigger-actor"
-                style={{
-                  display: 'block',
-                  fontSize: 11,
-                  lineHeight: 1.3,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
+                className="lpx-sub lpx-ellipsis"
               >
                 {actorLabel}
               </Text>
@@ -119,7 +112,7 @@ export function buildExecColumns({
         const name = nameOf(r);
         const fallback = v || null;
         if (!name && !fallback) {
-          return <Text type="secondary" style={{ fontSize: 12 }}>—</Text>;
+          return <Text type="secondary">—</Text>;
         }
         // §8.3 工单 10：名字旁标注**行 id 前 8 位**（tooltip 给地址与完整 id）。
         // 同址多行时（pull 各自成行 / DHCP 复用同一 IP）名字与地址都可能相同，
@@ -130,10 +123,10 @@ export function buildExecColumns({
           .join('\n');
         return (
           <Tooltip title={tooltip}>
-            <span style={{ fontSize: 12 }}>
+            <span>
               {name ?? fallback}
               {rowId && (
-                <Text type="secondary" style={{ fontSize: 11 }}>
+                <Text type="secondary" className="lpx-sub">
                   {' '}#{rowId}
                 </Text>
               )}
@@ -148,7 +141,7 @@ export function buildExecColumns({
       width: 130,
       render: (v: string) => v ? (
         <Tooltip title={formatDateTime(v)}>
-          <Text style={{ fontSize: 12 }}>{formatRelativeTime(v, t)}</Text>
+          <span className="lpx-num">{formatRelativeTime(v, t)}</span>
         </Tooltip>
       ) : '—',
     },
@@ -158,14 +151,14 @@ export function buildExecColumns({
       width: 90,
       ...hideOnMobile,
       // UI-08：时长如「32分46秒」窄列会折成两行，nowrap 保证单行可扫读
-      render: (v: number) => v != null ? <Text style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{formatDuration(v, t)}</Text> : '—',
+      render: (v: number) => v != null ? <span className="lpx-num">{formatDuration(v, t)}</span> : '—',
     },
     {
       title: t('execs.col.error'),
       dataIndex: 'errorMessage',
       minWidth: 160,
       ellipsis: true,
-      render: (v: string) => v ? <Text type="danger" style={{ fontSize: 12, display: 'block' }} ellipsis={{ tooltip: v }}>{v}</Text> : '—',
+      render: (v: string) => v ? <Text type="danger" className="exec-error" ellipsis={{ tooltip: v }}>{v}</Text> : '—',
     },
     {
       title: t('execs.col.action'),

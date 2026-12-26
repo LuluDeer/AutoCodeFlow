@@ -1,0 +1,89 @@
+/* 仅限已选会话的事实页；停靠栏与抽屉共用同一排版。 */
+.cxwb-facts .cxwb-section-head {
+  justify-content: flex-start;
+  margin: 0 0 var(--acf-space-2);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
+}
+
+.cxwb-facts .cxwb-section-title,
+.cxwb-facts .cxwb-fact-name,
+.cxwb-facts .cxwb-artifact-name {
+  font-size: var(--acf-font-sm);
+}
+
+.cxwb-facts .cxwb-section-count,
+.cxwb-facts .cxwb-inspector-row-sub,
+.cxwb-facts .cxwb-inspector-row-tail,
+.cxwb-facts .cxwb-inspector-jump.ant-btn,
+.cxwb-facts .cxwb-inspector-link,
+.cxwb-facts .cxwb-artifact-meta,
+.cxwb-facts .cxwb-facts-meta {
+  font-size: var(--acf-font-xs);
+}
+
+.cxwb-facts .cxwb-facts-pending .cxwb-section-count {
+  padding-inline: var(--acf-space-2);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+
+.cxwb-facts-more > summary {
+  width: fit-content;
+  padding-block: var(--acf-space-1);
+  cursor: pointer;
+  color: var(--acf-color-link);
+  font-size: var(--acf-font-sm);
+}
+
+.cxwb-facts-more > summary:hover { text-decoration: underline; }
+.cxwb-facts-more > summary:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.cxwb-facts-meta {
+  display: grid;
+  gap: var(--acf-space-2);
+}
+
+/* 有实际用量时保留原组件整行进度条和明细，只有「未知」缩成键值行。 */
+.cxwb-facts-session,
+.cxwb-facts-meta .cxwb-context-usage:has(> .cxwb-context-usage-missing) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-1);
+}
+
+.cxwb-facts .cxwb-facts-meta .cxwb-context-usage,
+.cxwb-facts .cxwb-facts-meta h3 {
+  margin: 0;
+}
+
+.cxwb-facts .cxwb-facts-meta h3 {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+}
+
+.cxwb-facts-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin: 0;
+  padding-block: var(--acf-space-3);
+  border-top: 1px solid var(--acf-color-border);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+@media (pointer: coarse) {
+  .cxwb-facts-more > summary {
+    width: auto;
+    line-height: var(--acf-touch-target);
+    padding-block: 0;
+  }
+}

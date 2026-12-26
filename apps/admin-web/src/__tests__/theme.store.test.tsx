@@ -9,6 +9,8 @@ import userEvent from '@testing-library/user-event';
 import { theme as antdTheme } from 'antd';
 import { useThemeStore, resolveTheme, applyThemeAttribute, subscribeSystemTheme, THEME_STORAGE_KEY } from '../theme/store';
 import { buildAntdTheme, ThemedProviders } from '../theme/ThemeProviders';
+import { CHART_COLORS, DESIGN_TOKENS, PRIMARY_BUTTON, SEMANTIC_TEXT } from '../theme/tokens';
+import { contrast, themeColor } from './theme-color-contract';
 import ThemeToggleFixture from './ThemeToggleFixture';
 
 beforeEach(() => {
@@ -126,87 +128,78 @@ describe('buildAntdTheme — antd algorithm 映射（UI-01 验收）', () => {
     expect(cfg.token?.colorBgLayout).toBe('#020617');
   });
 
-  it('双主题共用强调色 #22C55E（MASTER.md Accent/CTA）', () => {
-    expect(buildAntdTheme('light').token?.colorPrimary).toBe('#22C55E');
-    expect(buildAntdTheme('dark').token?.colorPrimary).toBe('#22C55E');
-  });
+  for (const [mode, link, info, success, warning] of [
+    ['light', '#175cd3', '#2563EB', '#15803d', '#b45309'],
+    ['dark', '#93c5fd', '#60A5FA', '#4ade80', '#fbbf24'],
+  ] as const) {
+    const cfg = buildAntdTheme(mode);
+    const resolved = antdTheme.getDesignToken(cfg);
+    const css = (name: string) => themeColor(mode, name);
+    const selected = css('--acf-color-accent-soft');
 
-  it('colorInfo 回归语义蓝、colorLink 与高频组件选中态均达 AA 对比度', () => {
-    const light = buildAntdTheme('light');
-    const dark = buildAntdTheme('dark');
-    expect(light.token?.colorInfo).toBe('#2563EB');
-    expect(dark.token?.colorInfo).toBe('#60A5FA');
-    expect(light.token?.colorLink).toBe('#15803d');
-    expect(dark.token?.colorLink).toBe('#4ade80');
-    expect(light.components?.Menu?.itemSelectedColor).toBe('#15803d');
-    expect(dark.components?.Menu?.itemSelectedColor).toBe('#4ade80');
-    expect(light.components?.Radio?.buttonSolidCheckedBg).toBe('#15803d');
-    expect(light.components?.Tabs?.itemSelectedColor).toBe('#15803d');
-    expect(dark.components?.Tabs?.itemSelectedColor).toBe('#4ade80');
-  });
+    it(`${mode}：导航、表单、分页、选中行、工作台与 antd 交互色一致`, () => {
+      expect(cfg.token?.colorPrimary).toBe(link);
+      expect(cfg.token?.colorLink).toBe(link);
+      expect(cfg.components?.Menu?.itemSelectedColor).toBe(link);
+      expect(cfg.components?.Tabs?.itemSelectedColor).toBe(link);
+      expect(cfg.components?.Pagination?.colorPrimary).toBe(link);
+      expect(cfg.components?.Menu?.itemSelectedBg).toBe(selected);
+      expect(cfg.components?.Table?.rowSelectedBg).toBe(selected);
+      expect(cfg.components?.Table?.rowSelectedHoverBg).toBe(selected);
+      expect(css('--cx-accent-soft')).toBe(selected);
+      expect(css('--cx-accent-ink')).toBe(link);
+      expect(css('--color-link')).toBe(link);
+      expect(css('--color-link-hover')).toBe(cfg.token?.colorLinkHover);
+      expect(resolved.colorPrimaryBorder).toBe(css('--color-focus-ring'));
+      for (const bg of [selected, resolved.colorBgLayout, resolved.colorBgContainer, css('--cx-surface')]) {
+        for (const color of [link, resolved.colorLink, resolved.colorLinkHover, resolved.colorLinkActive, resolved.colorPrimaryText]) {
+          expect(contrast(color, bg), `${color} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrast(resolved.colorPrimaryBorder, bg)).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it(`${mode}：品牌、成功趋势、警告、运行、失败各自独立`, () => {
+      expect(DESIGN_TOKENS.accent).toBe('#22C55E');
+      expect(css('--color-accent')).toBe(DESIGN_TOKENS.accent.toLowerCase());
+      expect(cfg.token?.colorInfo).toBe(info);
+      expect(cfg.token?.colorSuccess).toBe(success);
+      expect(cfg.token?.colorSuccessText).toBe(success);
+      expect(cfg.components?.Badge?.colorSuccess).toBe(success);
+      expect(cfg.token?.colorWarning).toBe(warning);
+      expect(cfg.token?.colorWarningText).toBe(warning);
+      expect(cfg.token?.colorErrorText).toBe(css('--acf-color-danger-text'));
+      expect(CHART_COLORS.success).toBe('var(--chart-success-color)');
+      expect(css('--chart-success-color')).toBe(success);
+      expect(contrast(success, css('--cx-surface'))).toBeGreaterThanOrEqual(3);
+      expect(contrast(resolved.colorWarning, resolved.colorWarningBg)).toBeGreaterThanOrEqual(3);
+      for (const color of [success, warning, info, SEMANTIC_TEXT.danger[mode]]) {
+        expect(contrast(color, resolved.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
 });
 
-describe('T3 — 亮色控件非文本对比度（WCAG 1.4.11 ≥3:1）', () => {
-  // 与 primary-button-contrast.ux.test.ts 同一 WCAG 相对亮度算法。
-  function relLuminance(hex: string): number {
-    const c = hex.replace('#', '');
-    const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
-    const f = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-  }
-  function contrast(a: string, b: string): number {
-    const [x, y] = [relLuminance(a), relLuminance(b)].sort((p, q) => q - p);
-    return (x + 0.05) / (y + 0.05);
-  }
-
-  it('Switch / Checkbox / Badge 组件级亮色覆盖：白底与布局底均 ≥3:1', () => {
-    const light = buildAntdTheme('light');
-    // 主 token 保持品牌色（不新造 hex、不动 tokens.ts）——仅组件级覆盖生效
-    expect(light.token?.colorPrimary).toBe('#22C55E');
-    // 2026-12-01：`colorSuccess` 不再等于品牌亮绿。全站 12 处 `token.colorSuccess`
-    // 都落在**文字/数字**上（成功率、心跳时效、建议 Cron），#22C55E 白底 2.28:1，
-    // 24px 数字按大文本档也要 ≥3:1（实测 executor-detail 62.5/55.0 只有 1.9–2.28）。
-    // 亮面收敛到 CTA 深绿：色相不变、白底 5.02:1；暗面仍取品牌绿（深底 7.25:1）。
-    // 这里断言语义**契约**而不是写死 hex：亮面必须 ≥4.5:1（文字档），暗面 ≥3:1。
-    for (const [mode, bg, need] of [
-      ['light', '#FFFFFF', 4.5],
-      ['dark', '#1A1E2F', 3],
-    ] as const) {
-      const c = buildAntdTheme(mode).token?.colorSuccess;
-      expect(c, `${mode}.colorSuccess 缺失`).toBeTruthy();
-      const r = contrast(c!, bg);
-      expect(r, `${mode}.colorSuccess ${c} on ${bg} 仅 ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(need);
-    }
-    expect(light.token?.colorSuccessText).toBeTruthy();
-    const cases: [string, string | undefined][] = [
-      ['Switch.colorPrimary', light.components?.Switch?.colorPrimary],
-      ['Checkbox.colorPrimary', light.components?.Checkbox?.colorPrimary],
-      ['Badge.colorSuccess', light.components?.Badge?.colorSuccess],
-    ];
-    for (const [name, color] of cases) {
-      expect(color, `${name} 缺少组件级覆盖`).toBeTruthy();
-      for (const [surface, bg] of [['白底', '#FFFFFF'], ['布局底', '#F8FAFC']] as const) {
-        const r = contrast(color!, bg);
-        expect(r, `${name} ${color} / ${surface} 仅 ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(3);
+describe('T3 — 控件与标记对比度', () => {
+  for (const mode of ['light', 'dark'] as const) {
+    it(`${mode}：实心单选、开关及复选三态均用白字操作蓝`, () => {
+      const components = buildAntdTheme(mode).components;
+      const radio = components?.Radio;
+      expect(radio?.buttonSolidCheckedColor).toBe(PRIMARY_BUTTON.text);
+      for (const [control, button, fill] of [
+        ['colorPrimary', 'buttonSolidCheckedBg', PRIMARY_BUTTON.bg],
+        ['colorPrimaryHover', 'buttonSolidCheckedHoverBg', PRIMARY_BUTTON.hoverBg],
+        ['colorPrimaryActive', 'buttonSolidCheckedActiveBg', PRIMARY_BUTTON.activeBg],
+      ] as const) {
+        expect(components?.Switch?.[control]).toBe(fill);
+        expect(components?.Checkbox?.[control]).toBe(fill);
+        expect(radio?.[button]).toBe(fill);
+        expect(contrast(fill, PRIMARY_BUTTON.text)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(fill, '#F8FAFC')).toBeGreaterThanOrEqual(3);
       }
-    }
-  });
-
-  it('交互态 hover / active 一并加深（默认派生 #45D174 白底不达标）', () => {
-    const light = buildAntdTheme('light');
-    for (const name of ['colorPrimaryHover', 'colorPrimaryActive'] as const) {
-      const color = light.components?.Switch?.[name];
-      expect(color, `Switch.${name} 未覆盖`).toBeTruthy();
-      expect(contrast(color!, '#FFFFFF')).toBeGreaterThanOrEqual(3);
-    }
-  });
-
-  it('暗色面已达标，不做组件级覆盖（品牌色在深底保持原样）', () => {
-    const dark = buildAntdTheme('dark');
-    expect(dark.components?.Switch).toEqual({});
-    expect(dark.components?.Checkbox).toEqual({});
-    expect(dark.components?.Badge).toEqual({});
-  });
+      expect(contrast(components!.Badge!.colorSuccess!, themeColor(mode, '--acf-color-bg'))).toBeGreaterThanOrEqual(3);
+    });
+  }
 
   it('反例存档：亮色品牌绿当控件状态色低于 3:1', () => {
     expect(contrast('#22c55e', '#ffffff')).toBeLessThan(3);

@@ -285,8 +285,12 @@ describe('WorkbenchShell 工作台试点壳层', () => {
     target.scrollIntoView = vi.fn();
     if (width < 1280) fireEvent.click(screen.getByTestId('workbench-inspector-toggle'));
     const rows = await screen.findAllByTestId('workbench-inspector-approval');
-    expect(rows[1].closest('.cxwb-section')?.querySelector('.cxwb-section-count')?.textContent).toBe('1');
-    fireEvent.click(rows[1]);
+    const pending = rows.find((row) => row.textContent?.includes('write'))!;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toBe(pending);
+    expect(pending.closest('.cxwb-section')?.querySelector('.cxwb-section-title')?.textContent).toBe(i18n.t('workbench.v2.pendingApprovals'));
+    expect(pending.closest('.cxwb-section')?.querySelector('.cxwb-section-count')?.textContent).toBe('1');
+    fireEvent.click(pending);
     await waitFor(() => expect(document.activeElement).toBe(target));
     expect(group.open).toBe(true);
     expect(target.scrollIntoView).toHaveBeenCalledOnce();

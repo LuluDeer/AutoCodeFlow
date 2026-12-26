@@ -31,6 +31,8 @@ export default {
   'inbox.empty.pendingBeyondRows':
     '{{n}} item(s) are counted in the total but not listed below (the rows could not be assembled this time).',
   'inbox.empty.section': 'No items in this category',
+  'inbox.empty.show': 'Show empty categories ({{n}})',
+  'inbox.empty.hide': 'Hide empty categories ({{n}})',
   'inbox.empty.unknownSection':
     'No items were returned for this section. The total is unknown, so there may still be work to do.',
   'inbox.failed.analysisFailed': 'AI review failed: {{message}}',
@@ -51,6 +53,8 @@ export default {
   'inbox.inspectProgress':
     'Open the session to see when its last step was recorded',
   'inbox.group.collapse': 'Collapse',
+  'inbox.group.coordination': 'Human input and follow-up',
+  'inbox.group.diagnostics': 'Issues and queues',
   'inbox.group.expand': 'Expand',
   'inbox.loadFailed': 'Failed to load this category',
   'inbox.mobile.loadMore': 'Load more',

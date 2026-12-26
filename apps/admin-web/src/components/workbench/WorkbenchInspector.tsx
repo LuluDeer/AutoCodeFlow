@@ -1,8 +1,7 @@
 /**
  * Console V5 —— 右栏检查面板。
  *
- * 「事实 / 说明」两个页签：事实页是 3 个统计块 + 计划 / 审批 / 产物
- * 的行化列表（产物与「文件上下文」同源，已收口为唯一列表）；说明页是引导、
+ * 「事实 / 说明」两个页签：事实页按需展示审批 / 产物 / 计划与会话信息；说明页是引导、
  * 只读说明、校验详情与历史。产物仍可预览/下载。
  * 审批处置仍然只在主时间线，这里只做只读摘要与跳转。既有 data-testid 全部保留。
  */
@@ -12,7 +11,6 @@ import { useTranslation } from 'react-i18next';
 import { fetchWorkbenchArtifactPreview } from '../../api/workbench';
 import { artifactsApi } from '../../api/artifacts';
 import type {
-  WorkbenchApprovalItem,
   WorkbenchArtifact,
   WorkbenchArtifactPreview,
   WorkbenchSessionDetail,
@@ -109,12 +107,6 @@ export default function WorkbenchInspector({
    */
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
   useEffect(() => { setImageLoadFailed(false); }, [preview.imageUrl]);
-  const approvals: WorkbenchApprovalItem[] = detail?.approvalItems ?? [];
-  const artifacts = detail?.artifacts ?? [];
-  const hasPlan = Boolean(detail?.phase || detail?.waitingFor || detail?.conclusion);
-  const pendingApprovals = approvals.filter((item) => item.status === 'pending').length;
-  const decidedApprovals = approvals.length - pendingApprovals;
-  const artifactLabel = t('workbench.inspector.artifacts', { count: '' }).replace(/[（(]\s*[）)]/, '');
   const navigate = useContext(InspectorNavigation);
   const focusTimeline = () => {
     const node = document.getElementById('wb-ux-center-timeline');
@@ -163,13 +155,8 @@ export default function WorkbenchInspector({
 
   const facts = (
     <InspectorFacts
+      key={detail?.sessionId}
       detail={detail}
-      hasPlan={hasPlan}
-      approvals={approvals}
-      artifacts={artifacts}
-      pendingApprovals={pendingApprovals}
-      decidedApprovals={decidedApprovals}
-      artifactLabel={artifactLabel}
       onFocusTimeline={() => navigate(focusTimeline)}
       onFocusApproval={(key) => navigate(() => focusApproval(key))}
       onPreview={setPreviewTarget}

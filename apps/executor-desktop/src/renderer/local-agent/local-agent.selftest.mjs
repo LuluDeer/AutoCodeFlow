@@ -974,7 +974,6 @@ await import('./conversation-turn-navigator.selftest.mjs');
 // 全客户端对齐第二轮：顶栏上下文条 / 侧栏时间线视图。
 await import('./header-context.selftest.mjs');
 await import('./rail-timeline.selftest.mjs');
-await import('./rail-ux.selftest.mjs');
 // 全客户端对齐第二轮续：顶栏更多菜单 / 全局快捷键。
 await import('./header-more-menu.selftest.mjs');
 await import('../shortcuts/workbench-shortcuts.selftest.mjs');
@@ -988,7 +987,6 @@ await import('./header-help.selftest.mjs');
 await import('./workbench-empty.selftest.mjs');
 await import('../pages/executor/overview-density.selftest.mjs');
 await import('../pages/settings/settings-density.selftest.mjs');
-await import('../pages/settings/settings-hierarchy.selftest.mjs');
 // 成熟度 R3：对话状态条、文件/Git 自动刷新（history/命令中心由各自 selftest 入口覆盖）。
 await import('./conversation-status.selftest.mjs');
 await import('./refresh-on-focus.selftest.mjs');

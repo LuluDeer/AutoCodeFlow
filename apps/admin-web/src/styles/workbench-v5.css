@@ -31,8 +31,10 @@
 
 .cxwb-title {
   color: var(--text-primary);
-  font-size: var(--ui-text-xl);
-  line-height: var(--wb-leading-tight);
+  font-size: var(--acf-font-xl);
+  font-weight: var(--acf-fw-semibold);
+  line-height: var(--acf-lh-tight);
+  letter-spacing: var(--acf-tracking-tight);
 }
 
 .cxwb-top-main {
@@ -1270,7 +1272,7 @@
 
 .cxwb-session[aria-current='true']::before,
 .cxwb-session--active::before {
-  background: var(--cx-accent);
+  background: var(--cx-accent-ink);
 }
 
 .cxwb-session > .cxwb-dot {
@@ -1661,7 +1663,7 @@
 /* 发送：禁用态是「灰面 + 无边框」，可用态走 CTA 令牌；两者一眼可分。
  * 底用 surface-2（#f8f9fb）而不是 surface-3（#eef1f5）：ink-3 #616e83 在
  * surface-3 上只有 4.39:1（差 0.11 到 4.5），换浅一档后 4.90:1 达标；
- * 与可用态（品牌 CTA）的区分度不变——仍是「无边框浅灰 vs 实心绿」。 */
+ * 与可用态的区分度不变——仍是「无边框浅灰 vs 实心蓝」。 */
 .cxwb-composer .ant-btn-primary[disabled],
 .cxwb-composer .ant-btn-primary.ant-btn-loading {
   border-color: var(--cx-border);
@@ -2597,32 +2599,13 @@
 
 /* ── 0. 作用域令牌 ────────────────────────────────────────────────────── */
 .cxwb {
-  --wb-primary: #175cd3;
-  --wb-primary-hover: #155eab;
-  --wb-primary-active: #0f4f9e;
   --wb-radius: 8px;
   --wb-col-max: 800px;
 }
 
-/* 作用域内主操作映射动作蓝：index.css 的 `.ant-btn-primary` 规则带 5 个 :not 伪类，
-   特异性高于单类选择器；这里镜像其选择器结构并在 `.cxwb` 下后置压过。
-   全局 --color-cta* 与对比守卫保持不动。白字对比 5.99:1（≥4.5 AA）。
-   禁用 / 加载态沿用 composer 既有中性面，不被蓝色覆盖。 */
-.cxwb .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous) {
-  background: var(--wb-primary) !important;
-  border-color: var(--wb-primary) !important;
-  color: #fff !important;
+/* 颜色和禁用、危险态由全局按钮规则处理。 */
+.cxwb .ant-btn-primary {
   box-shadow: none;
-}
-
-.cxwb .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):hover {
-  background: var(--wb-primary-hover) !important;
-  border-color: var(--wb-primary-hover) !important;
-}
-
-.cxwb .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):active {
-  background: var(--wb-primary-active) !important;
-  border-color: var(--wb-primary-active) !important;
 }
 
 /* ── 2. 居中对话列：限宽居中，左右留白充分 ──────────────────────────── */
@@ -2854,22 +2837,13 @@
    第 13 轮修复 · L4 独立验收回填（2026-12-18）
    P1-1 窄屏控件收敛 28–30px；P2-2 会话行紧凑单行；P2-1 会话栏底部入口图标化；
    P2-3 复制钮 / Inspector 行字号；
-   P2-6 作用域 focus-visible 对齐动作蓝（不动全局 --color-focus-ring / a11y 守卫）。
+   P2-6 作用域 focus-visible 对齐动作蓝。
    ═══════════════════════════════════════════════════════════════════════ */
 
-/* ── 焦点环：作用域内动作蓝；亮面 #175cd3（vs 白 5.99:1），暗面 #3b73d6（vs #151920 3.87:1），
-   均 ≥3:1。全局 --color-focus-ring 与对比守卫未改。 ── */
+/* 抽屉通过 Portal 挂载，与主工作区共用全局焦点色。 */
 .cxwb,
 .cxwb-drawer {
-  --wb-focus: #175cd3;
-}
-
-html[data-theme='dark'],
-[data-theme='dark'] {
-  .cxwb,
-  .cxwb-drawer {
-    --wb-focus: #3b73d6;
-  }
+  --wb-focus: var(--color-focus-ring);
 }
 
 .cxwb-session:focus-visible,
@@ -2882,7 +2856,7 @@ html[data-theme='dark'],
   outline-color: var(--wb-focus);
 }
 
-/* antd 按钮焦点：清掉组件默认绿环，统一蓝色 halo（只在 .cxwb 作用域内）。 */
+/* 工作区内的按钮焦点加一层浅色光晕。 */
 .cxwb .ant-btn:focus-visible,
 .cxwb .cxwb-toggle:focus-visible {
   outline: 2px solid var(--wb-focus);
@@ -3082,8 +3056,8 @@ html[data-theme='dark'],
 }
 
 .cxwb-session[aria-current='true'] {
-  background: var(--surface-card-selected);
-  border-color: var(--status-info-border);
+  background: var(--cx-accent-soft);
+  border-color: var(--cx-accent-line);
   box-shadow: none;
 }
 

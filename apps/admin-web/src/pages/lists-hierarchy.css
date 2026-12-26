@@ -1,6 +1,13 @@
 /* 本地列表层级：工具与内容分组，不改变共享表格、卡片或主题。 */
 .exec-history .cx-toolbar {
   background: var(--cx-surface);
+  gap: var(--space-sm);
+}
+
+/* 日期输入有自己的字号，不会自动跟随选择器和搜索框。 */
+.exec-history .exec-filters .ant-picker-input > input {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-snug);
 }
 
 .exec-history .exec-filters,
@@ -32,7 +39,7 @@
 }
 
 .exec-history .exec-filter-actions .ant-btn {
-  padding-inline: 8px;
+  padding-inline: var(--space-sm);
 }
 
 .exec-history .exec-view-tools .lpx-views {
@@ -58,6 +65,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 保留 24px 点击区域与单行省略，避免任务名撑开窄列。 */
+.exec-history .ant-table-tbody td a.exec-task-name {
+  display: block;
+  min-height: 24px;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-base);
+}
+
+.exec-history .exec-error.ant-typography {
+  display: block;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-snug);
+}
+
 .exec-history .lpx-card-title {
   flex: 1;
 }
@@ -72,9 +94,18 @@
 }
 
 .inbox-list .qp-filterbar .ant-segmented-item-label {
-  padding-inline: 12px;
+  padding-inline: var(--acf-space-3);
   line-height: 30px;
-  font-size: 13px;
+}
+
+.inbox-list .cx-card-title {
+  font-size: var(--fs-md);
+  line-height: var(--lh-snug);
+}
+
+.inbox-list .cx-section-title .cx-pill {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
 }
 
 .inbox-list .qp-section .cx-section-head {
@@ -95,7 +126,8 @@
 }
 
 .inbox-list .qp-row-title {
-  font-size: 14px;
+  font-size: var(--fs-base);
+  line-height: var(--lh-snug);
   overflow-wrap: anywhere;
   color: var(--cx-ink);
 }
@@ -104,22 +136,33 @@
 .inbox-list .qp-row-time,
 .inbox-list .qp-count {
   color: var(--cx-ink-2);
-  font-size: 12px;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
   overflow-wrap: anywhere;
 }
 
 .inbox-list .qp-row-sub {
   display: block;
   overflow: visible;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
 }
 
 .inbox-list .qp-row-actions .ant-space {
-  column-gap: 10px !important;
+  gap: var(--space-sm) !important;
+}
+
+.inbox-list .qp-row-actions .ant-space-item {
+  display: flex;
+  align-items: center;
 }
 
 .inbox-list .qp-row-actions .qp-act-link {
   margin: 0;
   color: var(--cx-accent-ink);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-snug);
 }
 
 @media (max-width: 1150px) {
@@ -156,18 +199,35 @@
     align-items: center;
   }
 
+  .inbox-list .inbox-filters .ant-input-affix-wrapper .ant-input,
+  .exec-history .cx-toolbar .ant-input-affix-wrapper .ant-input {
+    height: auto;
+    min-height: 0;
+  }
+
   .inbox-list .qp-row-actions .qp-act-link {
     min-height: 40px;
   }
 }
 
 @media (max-width: 660px) {
-  .exec-history .exec-filters .ant-picker,
-  .exec-history .exec-filter-actions {
-    grid-column: 1 / -1;
+  /* 允许日期和更多筛选同排。带清除按钮、长译文或窄于可用宽度时自动分行。 */
+  .exec-history .exec-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+  }
+
+  .exec-history .exec-filters > :is(.ant-input-affix-wrapper, .ant-select) {
+    flex: 1 1 calc(50% - var(--space-xs));
+  }
+
+  .exec-history .exec-filters > .ant-picker {
+    flex: 1 1 210px;
   }
 
   .exec-history .exec-filter-actions {
+    flex: 1 1 auto;
     justify-content: space-between;
   }
 

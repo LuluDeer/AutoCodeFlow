@@ -501,10 +501,14 @@ export function StepGroupRow({
   const expanded = open ?? uncontrolledOpen;
   const summary = stepGroupSummary(steps, { elapsedMs, failedCount, cancelledCount });
   const single = steps.length === 1 ? steps[0] : null;
+  // 正在运行或失败时先说是哪一步；只复用单步人话标题，不从命令参数或输出拼摘要。
+  const focusStatus = summary.tone === 'failed' ? 'error' : summary.tone === 'running' ? 'running' : null;
+  const focusStep = !single && focusStatus ? steps.find((step) => stepHumanStatus(step) === focusStatus) : null;
+  const focusTitle = focusStep ? sanitizeToolText(humanStepTitle(focusStep, focusStep.toolPart?.change?.path), 80) : null;
   const summaryText = single
     ? (single.kind === 'plan'
       ? (single.summary && single.summary.length <= 72 ? single.summary : lt('localWb2.tool.thinking'))
-      : humanStepTitle(single))
+      : sanitizeToolText(humanStepTitle(single, single.toolPart?.change?.path), 80))
     : summary.text;
   const toneIcon = summary.tone === 'running'
     ? (
@@ -517,14 +521,14 @@ export function StepGroupRow({
       : <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />;
   return (
     <details
-      className="group min-w-0 flex-1 rounded-lg transition-colors hover:bg-subtle/50 open:bg-subtle/30"
+      className="group min-w-0 flex-1 rounded-lg"
       data-testid="step-group"
       data-tone={summary.tone}
       open={expanded}
     >
       <summary
         className={cn(
-          'flex min-w-0 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-left select-none [&::-webkit-details-marker]:hidden',
+          'flex min-h-8 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md py-1 pr-2 text-left select-none transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring [&::-webkit-details-marker]:hidden',
           headerTestId,
         )}
         data-testid={headerTestId}
@@ -541,7 +545,20 @@ export function StepGroupRow({
         }}
       >
         {toneIcon}
-        <span data-testid="step-group-summary" className="wb-turn-activity-text min-w-0 flex-1 truncate text-ui-sm text-fg-secondary">
+        {focusTitle ? (
+          <span
+            data-testid="step-group-action"
+            className={cn('min-w-0 truncate text-ui-sm font-medium', summary.tone === 'failed' ? 'text-danger' : 'text-fg-primary')}
+            title={focusTitle}
+          >
+            {focusTitle}
+          </span>
+        ) : null}
+        <span data-testid="step-group-summary" className={cn(
+          'wb-turn-activity-text min-w-0 truncate text-ui-sm text-fg-secondary',
+          // 有独立的失败数时，读屏仍可获知整组的总步数。
+          focusTitle && summary.tone === 'failed' && headerExtra && 'sr-only',
+        )}>
           {summaryText}
         </span>
         {headerExtra}

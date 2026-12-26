@@ -22,7 +22,7 @@ import {
   Typography,
 } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
@@ -39,6 +39,7 @@ import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 import '../styles/queue-pages-v5.css';
 import './inbox/inbox-row.css';
 import './lists-hierarchy.css';
+import './inbox/inbox-density.css';
 import { showApiError } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
 import { agentKindLabel } from '../utils/agent-label';
@@ -46,12 +47,14 @@ import { formatRelativeTime } from '../utils/timeFormat';
 import { useAuthStore, isAdminUser } from '../store/auth';
 import { isAdminOnlyRoute } from '../routes/route-registry';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { isInboxSectionClear } from '../api/inbox-all-clear';
 import {
   isInboxAllClear,
   isSectionVisible,
   isSelfDeployment,
   blockedHours,
   loadInbox,
+  sectionNotices,
   sortInboxItemsByWaitingSince,
   truncateFailureReason,
   type InboxItem,
@@ -416,6 +419,17 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   );
 }
 
+// 仅收起已确认空且无警告的类别。积压数缺字段时仍有告警；健康队列的一行是横幅，不是待办。
+function canFoldSection(section: InboxSectionState) {
+  return isInboxSectionClear(section) && !sectionNotices(section).length
+    && (section.key !== 'queueStall' || !section.snapshot || section.snapshot.pendingJobs === 0);
+}
+
+function needsAttention(section: InboxSectionState) {
+  return section.status !== 'ready' || sectionNotices(section).length > 0
+    || ((section.key === 'queueStall' || !section.items.length) && !isInboxSectionClear(section));
+}
+
 export default function InboxPage() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
@@ -432,8 +446,7 @@ export default function InboxPage() {
   const [loadError, setLoadError] = useState<unknown>(null);
   const [filterMode, setFilterMode] = useState<InboxFilterMode>('all');
   const [query, setQuery] = useState('');
-  // R12 · 375：小屏把三张分组卡做成手风琴——默认只展开第一组（首屏主操作可见），
-  // 其余组折叠。桌面端 isMobile=false ⇒ 全部展开，DOM 与改动前一致。
+  const [showEmpty, setShowEmpty] = useState(false);
   const isMobile = useIsMobile();
   const [groupOverrides, setGroupOverrides] = useState<Record<string, boolean>>({});
   const toggleGroup = (key: string, defaultExpanded: boolean) => {
@@ -510,11 +523,14 @@ export default function InboxPage() {
       && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(section.key)),
     ),
   })).filter((group) => group.sections.length > 0) : [];
-  // 375 首屏默认展开组：优先第一个**有行**的分组（部署/审批都为空时自动落到
-  // 等待输入组，接管/恢复主按钮仍会在首屏）；全空时展开第一组显示空态说明。
+  // 不用搜索命中数判空；指定范围或分段筛选时保留原来的小节和空态。
+  const emptySections = !sectionFilter && filterMode === 'all' && !query.trim()
+    ? visibleGroups.flatMap(group => group.sections.filter(canFoldSection)) : [];
+  const folded = showEmpty ? [] : emptySections;
+  // 优先展开第一个有实际行的分组；队列快照不能抢占主操作的位置。
   const defaultExpandedGroupKey = visibleGroups.find((group) =>
-    group.sections.some((section) => section.items.length > 0),
-  )?.key ?? visibleGroups[0]?.key;
+    group.sections.some(section => section.key !== 'queueStall' && section.items.length > 0),
+  )?.key ?? visibleGroups.find(group => group.sections.some(section => !folded.includes(section)))?.key;
 
   const showFullInbox = () => {
     setFilterMode('all');
@@ -554,13 +570,15 @@ export default function InboxPage() {
       )
     : section.items;
 
-  const renderSection = (section: InboxSectionState) => {
+  const renderSection = (section: InboxSectionState, standalone: boolean) => {
     const filtered = filterSectionItems(section);
 
     return (
       <InboxSection
         key={section.key}
         sectionKey={section.key}
+        hidden={folded.includes(section)}
+        standalone={standalone}
         section={section}
         rows={sortInboxItemsByWaitingSince(filtered).map(renderRow)}
         queueStall={queueStall ?? undefined}
@@ -632,25 +650,44 @@ export default function InboxPage() {
             </div>
           )}
           {visibleGroups.map((group) => {
+            const shown = group.sections.filter(section => !folded.includes(section));
+            const attention = shown.some(needsAttention);
+            const standalone = !isMobile && group.key !== 'approvals' && shown.length === 1;
             // 搜索时强制展开全部组：否则命中项藏在折叠组里，等于「搜了但看不见」。
-            const defaultExpanded = group.key === defaultExpandedGroupKey;
+            const defaultExpanded = group.key === defaultExpandedGroupKey || attention
+              || (showEmpty && shown.some(section => emptySections.includes(section)));
             const expanded = !isMobile
               || query.trim().length > 0
               || (groupOverrides[group.key] ?? defaultExpanded);
-            const itemCount = group.sections.reduce((sum, section) => sum + filterSectionItems(section).length, 0);
+            const itemCount = shown.reduce((sum, section) =>
+              section.key === 'queueStall' ? sum : sum + filterSectionItems(section).length, 0);
             return (
               <InboxGroupCard
                 key={group.key}
                 group={group}
-                itemCount={itemCount}
+                hidden={!shown.length}
+                standalone={standalone}
+                itemCount={!attention && (!expanded || shown.length > 1) ? itemCount : null}
                 mobile={isMobile}
                 expanded={expanded}
                 onToggle={() => toggleGroup(group.key, defaultExpanded)}
               >
-                {group.sections.map(renderSection)}
+                {group.sections.map(section => renderSection(section, standalone))}
               </InboxGroupCard>
             );
           })}
+          {emptySections.length > 0 && (
+            <Button
+              type="text"
+              className="inbox-toggle-empty"
+              data-testid="inbox-toggle-empty"
+              icon={showEmpty ? <DownOutlined /> : <RightOutlined />}
+              aria-expanded={showEmpty}
+              onClick={() => setShowEmpty(!showEmpty)}
+            >
+              {t(showEmpty ? 'inbox.empty.hide' : 'inbox.empty.show', { n: emptySections.length })}
+            </Button>
+          )}
         </>
       )}
 

@@ -312,6 +312,25 @@ export function focusableIn(root: HTMLElement): HTMLElement[] {
       && !isInClosedDetails(el));
 }
 
+let focusBeforeRailDrawer: HTMLElement | null = null;
+
+/** 抽屉/常驻侧栏切换时的焦点保存与归还（从 SessionRail 迁出，行为不变）。 */
+export function handleRailPanelRef(node: HTMLElement | null, drawerOpen: boolean): void {
+  if (!node) return;
+  if (drawerOpen) {
+    if (!node.contains(document.activeElement)) {
+      const active = document.activeElement;
+      focusBeforeRailDrawer = active instanceof HTMLElement ? active : null;
+      node.focus();
+    }
+    return;
+  }
+  if (focusBeforeRailDrawer?.isConnected) {
+    focusBeforeRailDrawer.focus();
+    focusBeforeRailDrawer = null;
+  }
+}
+
 // ── S1 懒加载包装：模块未到位时返回 null，不影响既有 selftest ──────────────
 
 export function RailUnreadChip(props: { active: boolean; count: number; onToggle: () => void }): React.JSX.Element | null {

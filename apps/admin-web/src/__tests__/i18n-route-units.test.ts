@@ -244,6 +244,13 @@ const REMOVED_KEYS = new Set<string>([
     'nav.operation-quality',
     'palette.pageNav.operation-qualityDesc',
   ],
+  // UX-1227：检查栏三个空提示合并为 emptyFacts，审批数量改在待审批和已处置分组标题显示。
+  ...[
+    'workbench.inspector.approvalSummary',
+    'workbench.inspector.noApprovals',
+    'workbench.inspector.noArtifacts',
+    'workbench.inspector.noPlan',
+  ],
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

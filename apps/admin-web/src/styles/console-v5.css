@@ -96,15 +96,6 @@
 /* 执行总览/工作台曾经把这条线藏掉，导致这两页比其余页面少一条分隔线。
    现在与全站一致：保留 PageHeader 的 divider。 */
 
-.cx-page-head .acf-page-header-row {
-  align-items: flex-end !important;
-}
-
-.cx-page-head .acf-page-header .acf-page-title.ant-typography {
-  font-size: 26px !important;
-  letter-spacing: -0.022em !important;
-}
-
 /* antd 控件在页面顶条里的密度统一（不改变尺寸 token，只统一圆角与高度）。 */
 .cx-page-head .ant-segmented { padding: 3px; border-radius: var(--cx-radius-sm); }
 .cx-page-head .ant-segmented .ant-segmented-item { border-radius: 7px; font-size: 12px; }
@@ -800,7 +791,7 @@
 .cxwb-search.ant-input-affix-wrapper:hover { border-color: var(--cx-border-strong); }
 .cxwb-search.ant-input-affix-wrapper-focused {
   background: var(--cx-surface);
-  border-color: var(--cx-accent);
+  border-color: var(--color-focus-ring);
   box-shadow: 0 0 0 3px var(--cx-accent-soft);
 }
 
@@ -854,7 +845,7 @@
 .cxwb-session[aria-current='true'] {
   background: var(--cx-accent-soft);
   border-color: var(--cx-accent-line);
-  box-shadow: inset 2px 0 0 var(--cx-accent);
+  box-shadow: inset 2px 0 0 var(--cx-accent-ink);
 }
 
 .cxwb-session:focus-visible {
@@ -1054,7 +1045,7 @@
 }
 
 .cxwb-suggest-item:focus-visible {
-  outline: 2px solid var(--cx-accent);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -1101,7 +1092,7 @@
 }
 
 .cxwb-composer:focus-within {
-  border-color: var(--cx-accent);
+  border-color: var(--color-focus-ring);
   box-shadow: 0 0 0 3px var(--cx-accent-soft);
 }
 

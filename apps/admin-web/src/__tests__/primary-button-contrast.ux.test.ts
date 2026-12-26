@@ -1,81 +1,27 @@
 /**
  * 阶段一设计遗留（设计建议#1）：主操作按钮白字对比度守卫。
  *
- * 症状：antd `type="primary"` 按钮白字落在品牌绿 #22C55E 上，实测仅 2.28:1，
- * 低于 WCAG 2.1 AA SC 1.4.11 正文 4.5:1。品牌绿已被团队刻意保留（ux09 注释、
- * BRAND_GRADIENT、状态点），故只把主按钮填充加深到 green-700 #15803d
- * （白字 5.02:1），品牌绿在渐变/状态点/链接场景原样保留。
+ * 品牌绿 #22C55E 上白字仅 2.28:1。所有实心主操作沿用工作台操作蓝。
  *
  * 与 ux09 焦点环守卫同一哲学：既断言"值改对了"，也**自己算对比度**——
  * 不把选色依据留成注释里的口头承诺。亮/暗双主题同源（按钮填充不随主题翻转，
  * 文字恒为 antd colorTextLightSolid 白），故对两主题做同一组断言。
  *
- * 反证：把 index.css 的 #15803d 改回 #22c55e（或删整块覆盖），对应用例立即变红。
+ * 反证：把任一态令牌改回 #22c55e（或删整块覆盖），对应用例立即变红。
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { DANGER_BUTTON, PRIMARY_BUTTON } from '../theme/tokens';
+import { contrast, readCss, themeColor } from './theme-color-contract';
 
-const SRC = join(__dirname, '..');
-const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');
-
-/** 去掉 CSS 注释——注释里引用旧值不算违规。 */
-const stripCssComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '');
-
-/** 取某个主题块内某个自定义属性的值（花括号配对）。 */
-function tokenIn(css: string, blockSelector: string, name: string): string | null {
-  const clean = stripCssComments(css);
-  const start = clean.indexOf(blockSelector);
-  if (start === -1) return null;
-  const open = clean.indexOf('{', start);
-  if (open === -1) return null;
-  let depth = 0;
-  let end = -1;
-  for (let i = open; i < clean.length; i++) {
-    if (clean[i] === '{') depth++;
-    else if (clean[i] === '}') {
-      depth--;
-      if (depth === 0) {
-        end = i;
-        break;
-      }
-    }
-  }
-  if (end === -1) return null;
-  const block = clean.slice(open, end);
-  const m = new RegExp(`${name}\\s*:\\s*([^;]+);`).exec(block);
-  return m ? m[1].trim() : null;
-}
-
-// ── WCAG 相对亮度与对比度 ──
-function relLuminance(hex: string): number {
-  const c = hex.replace('#', '');
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
-  const f = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-}
-function contrast(a: string, b: string): number {
-  const [x, y] = [relLuminance(a), relLuminance(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
-}
-
-const CSS = read('index.css');
-const cleanCss = stripCssComments(CSS);
-const WB_CSS = read('styles/workbench-v2.css');
-const cleanWbCss = stripCssComments(WB_CSS);
-const tokensTs = read('theme/tokens.ts');
-const primaryBlock = /PRIMARY_BUTTON\s*=\s*\{([\s\S]*?)\}\s*as const/.exec(tokensTs)?.[1] ?? '';
-/** 从 tokens.ts 的 PRIMARY_BUTTON 取某一态 hex，避免只钉住 bg 一例。 */
-function primaryToken(name: 'bg' | 'hoverBg' | 'activeBg' | 'text'): string | null {
-  return new RegExp(`\\b${name}\\s*:\\s*'(#[0-9a-fA-F]{6})'`).exec(primaryBlock)?.[1].toLowerCase() ?? null;
-}
+const cleanCss = readCss('index.css');
+const cleanWbCss = readCss('styles/workbench-v2.css');
 
 /** 解析 hex 或 var(--token)，令牌从 :root 取值；兼容重构前后的两种写法。 */
 function cssColor(value: string | undefined): string | null {
   if (!value) return null;
   const raw = value.trim();
   const variable = /^var\((--[\w-]+)\)$/.exec(raw);
-  return (variable ? tokenIn(CSS, ':root', variable[1]) : raw)?.toLowerCase() ?? null;
+  return variable ? themeColor('light', variable[1]) : raw.toLowerCase();
 }
 
 /** 从 .ant-btn-primary 覆盖块里抽某一态的完整选择器与背景色（不含危险按钮）。 */
@@ -118,7 +64,7 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
     expect(active, '缺少 .ant-btn-primary:active 覆盖块').toBeTruthy();
   });
 
-  it('反回归：三态绿底覆盖选择器必须排除危险按钮（防危险确认按钮被 !important 染绿）', () => {
+  it('三态主按钮覆盖选择器必须排除危险、幽灵及禁用按钮', () => {
     for (const [name, rule] of [
       ['base', baseRule],
       ['hover', hoverRule],
@@ -127,6 +73,9 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
       expect(rule, `缺少 .ant-btn-primary ${name} 规则`).toBeTruthy();
       expect(rule!.selector, `${name} 未排除 .ant-btn-dangerous`).toContain(':not(.ant-btn-dangerous)');
       expect(rule!.selector, `${name} 未排除 .ant-btn-color-dangerous`).toContain(':not(.ant-btn-color-dangerous)');
+      for (const excluded of ['.ant-btn-background-ghost', ':disabled', '.ant-btn-disabled']) {
+        expect(rule!.selector).toContain(`:not(${excluded})`);
+      }
     }
   });
 
@@ -135,18 +84,18 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
     const dangerHover = dangerButtonRule('hover');
     const dangerActive = dangerButtonRule('active');
     for (const [name, rule] of [
-      ['base', dangerBase],
-      ['hover', dangerHover],
-      ['active', dangerActive],
+      ['bg', dangerBase],
+      ['hoverBg', dangerHover],
+      ['activeBg', dangerActive],
     ] as const) {
       expect(rule, `缺少危险实心主按钮 ${name} 规则`).toBeTruthy();
-      expect(rule!.bg, `危险按钮 ${name} 不得落回绿色`).not.toBe(base);
+      expect(rule!.bg).not.toBe(base);
+      expect(rule!.bg).toBe(DANGER_BUTTON[name]);
+      expect(rule!.color).toBe('#ffffff');
       const r = contrast(rule!.bg, rule!.color);
       expect(r, `危险实心按钮 ${name} ${rule!.bg} on ${rule!.color} 仅 ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
     }
-    const m = /DANGER_BUTTON\s*=\s*\{[^}]*bg:\s*'(#[0-9a-fA-F]{6})'/.exec(tokensTs);
-    expect(m, 'tokens.ts 缺少 DANGER_BUTTON.bg').toBeTruthy();
-    expect(m![1].toLowerCase()).toBe(dangerBase!.bg);
+    expect(DANGER_BUTTON.text.toLowerCase()).toBe('#ffffff');
   });
 
   it('base / hover / active 白字对比度均 ≥4.5:1', () => {
@@ -170,7 +119,7 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
   });
 
   it('品牌绿在非文字场景保留——--color-accent 仍为 #22c55e', () => {
-    const accentLight = tokenIn(CSS, ':root', '--color-accent');
+    const accentLight = themeColor('light', '--color-accent');
     expect(accentLight).toBe('#22c55e');
   });
 
@@ -182,16 +131,17 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
     ] as const) {
       const rule = primaryButtonRule(state);
       expect(rule, `缺少 .ant-btn-primary ${state} 规则`).toBeTruthy();
-      expect(primaryToken(name), `tokens.ts 缺少 PRIMARY_BUTTON.${name}`).toBe(rule!.bg);
-      expect(tokenIn(CSS, ':root', `--color-cta${state === 'base' ? '' : `-${state}`}`)).toBe(rule!.bg);
+      expect(PRIMARY_BUTTON[name]).toBe(rule!.bg);
+      expect(rule!.color).toBe('#ffffff');
+      expect(themeColor('light', `--color-cta${state === 'base' ? '' : `-${state}`}`)).toBe(rule!.bg);
     }
-    expect(primaryToken('text')).toBe(baseRule!.color);
-    expect(tokenIn(CSS, ':root', '--color-on-cta')).toBe(baseRule!.color);
+    expect(PRIMARY_BUTTON.text.toLowerCase()).toBe(baseRule!.color);
+    expect(themeColor('light', '--color-on-cta')).toBe(baseRule!.color);
   });
 
   it('反例存档：品牌绿直接当主按钮底色是不达标的（解释为何要加深）', () => {
     expect(contrast('#22c55e', '#ffffff')).toBeLessThan(4.5);
-    // 任务建议的 #16a34a 实测只有 3.30:1，同样不达标——故取更深的 #15803d（5.02:1）
+    // 同色系 #16a34a 不达标；现在的成功文字色 #15803d 在白底可读。
     expect(contrast('#16a34a', '#ffffff')).toBeLessThan(4.5);
     expect(contrast('#15803d', '#ffffff')).toBeGreaterThanOrEqual(4.5);
   });
@@ -211,12 +161,15 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
     }
     // WorkbenchComposer 的 antd 主按钮显式挂同一组令牌。
     expect(cleanWbCss).toMatch(/\.wb2-cta-token\.ant-btn-primary[^{]*\{[^}]*var\(--color-cta\)/);
-    expect(tokenIn(CSS, ':root', '--color-cta')).toBe(base);
+    expect(themeColor('light', '--color-cta')).toBe(base);
+    expect(readCss('styles/workbench-v5.css')).not.toMatch(/--(?:wb-primary|color-cta)[\w-]*\s*:/);
   });
 
   it('亮/暗主题 CTA 令牌同源，暗面不得回退亮绿', () => {
     for (const name of ['--color-cta', '--color-cta-hover', '--color-cta-active', '--color-on-cta']) {
-      expect(tokenIn(CSS, "html[data-theme='dark']", name)).toBe(tokenIn(CSS, ':root', name));
+      expect(themeColor('dark', name)).toBe(themeColor('light', name));
     }
+    expect([base, hover, active]).toEqual(['#175cd3', '#155eab', '#0f4f9e']);
+    expect(cleanCss).not.toMatch(/--(?:color-cta|color-on-cta|acf-color-primary)[\w-]*\s*:/);
   });
 });

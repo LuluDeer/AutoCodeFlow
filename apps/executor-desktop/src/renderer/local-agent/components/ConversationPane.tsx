@@ -48,7 +48,7 @@ import {
 } from './ComposerMentionPopover';
 import { ComposerToolbar } from './ComposerToolbar';
 import { MessageQueuePanel } from './MessageQueuePanel';
-import { messageQueueT } from '../message-queue-texts';
+import { queueComposerCopy } from '../message-queue-texts';
 import type { ConversationMessageQueue } from '../conversation/message-queue';
 import BackgroundWorksPanel from './BackgroundWorksPanel';
 import type { BackgroundWorksView } from '../conversation/background-works';
@@ -400,8 +400,8 @@ export default function ConversationPane({
   const [rewindResult, setRewindResult] = useState<RewindResult | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [newCount, setNewCount] = useState(0);
-  const [approvalCursor, setApprovalCursor] = useState(0);
-  const [receipt, setReceipt] = useState<{ decision: 'grant' | 'deny'; scope: string; at: string; title: string } | null>(null);
+  const [selectedApprovalKey, setSelectedApprovalKey] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<{ sessionId: string; key: string; at: string } | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   // R31：activity 开合状态存 window-local LRU 缓存（按 sessionId + activityKey），切会话不丢；
@@ -552,7 +552,9 @@ export default function ConversationPane({
   const usageTitle = !hasUsage
     ? lt('localWb4.header.usage.emptyTitle')
     : lt('localWb4.header.usage.title', usageTotal.toLocaleString('en-US'));
-  const primaryApproval = pendingItems.length > 0 ? pendingItems[approvalCursor % pendingItems.length] : null;
+  // 按原请求定位，不在提交时跳回队首；失败或队列重排也不卸载仍待处理的卡片。
+  const approvalCursor = Math.max(0, pendingItems.findIndex((item) => item.key === selectedApprovalKey));
+  const primaryApproval = pendingItems[approvalCursor] ?? null;
   const anchorKey = primaryApproval?.key ?? decidedItems[0]?.key;
   const approvalGroup = turnGroups.find((group) => group.approvals.some((item) => item.key === anchorKey))
     ?? turnGroups[turnGroups.length - 1];
@@ -653,13 +655,22 @@ export default function ConversationPane({
     : { truncated: false, total: 0, shown: 0 };
   const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function' ? getActionErrorSnapshot() : null;
   const recoveryPlan = error && actionErrorSnapshot?.info.message === error ? actionErrorSnapshot.plan : null;
+  const decisionError = recoveryPlan && actionErrorSnapshot?.info.action === 'decide';
+  const failedTarget = decisionError ? actionErrorSnapshot.info.approval : undefined;
+  const failedApproval = failedTarget?.sessionId === activeSession.id && failedTarget.key === primaryApproval?.key
+    ? failedTarget : undefined;
+
+  // 点击只记下请求标识；同会话、同审批实际落定后才展示结果并开始消退计时。
+  const confirmedApproval = receipt?.sessionId === activeSession.id && !pendingApproval
+    ? decidedItems.find((item) => item.key === receipt.key)
+    : undefined;
 
   // W2 成功提示 transient：复制成功 / fork 已创建 / 审批回执 / rewind 成功到时自动
   // 消退（不建全局 toast）；错误类提示不自动消退，等用户处理。
   useFlowSuccessTransient([
     { token: copyFeedback?.tone === 'ok' ? copyFeedback : null, clear: () => setCopyFeedback(null) },
     { token: forkCreated, clear: () => setForkCreated(false) },
-    { token: receipt, clear: () => setReceipt(null) },
+    { token: confirmedApproval ? receipt : null, clear: () => setReceipt(null) },
     { token: rewindResult?.ok ? rewindResult : null, clear: () => setRewindResult(null) },
   ]);
 
@@ -679,7 +690,7 @@ export default function ConversationPane({
     setForkCreated(false);
     setRewindResult(null);
     setRewindTarget(null);
-    setApprovalCursor(0);
+    setSelectedApprovalKey(null);
     setReceipt(null);
     setFilePickerOpen(false);
     setCopyFeedback(null);
@@ -833,6 +844,19 @@ export default function ConversationPane({
     };
   }, [pendingApproval, activeSession.id, firstApprovalKey]);
 
+  // 错误紧随操作区。仅在新失败时滚动消息区，避开浮动输入栏，不移动焦点。
+  usePaneEffect(() => {
+    if (!failedApproval) return;
+    const scroller = scrollRef.current;
+    const notice = approvalsAnchorRef.current?.querySelector<HTMLElement>('[data-testid="wb-action-error"]');
+    if (!scroller || !notice) return;
+    const viewport = scroller.getBoundingClientRect();
+    const bottom = Math.min(viewport.bottom, composerFooterRef.current?.getBoundingClientRect().top ?? Infinity);
+    const rect = notice.getBoundingClientRect();
+    if (rect.bottom > bottom - 8) scroller.scrollTop += rect.bottom - bottom + 8;
+    else if (rect.top < viewport.top + 8) scroller.scrollTop += rect.top - viewport.top - 8;
+  }, [failedApproval]);
+
   function syncActiveTurnNav(node: HTMLElement): void {
     if (!node || typeof node.querySelectorAll !== 'function' || typeof node.getBoundingClientRect !== 'function') return;
     const viewport = node.getBoundingClientRect();
@@ -902,6 +926,11 @@ export default function ConversationPane({
     if (target?.closest?.('[data-wb-approval-card]')) return;
 
     if (pendingApproval) {
+      // 工具行、链接和菜单的回车只操作当前控件，不能向上冒泡成一次审批。
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key !== 'Escape' && target?.closest?.(
+        'button, a, summary, [contenteditable="true"], [role="button"], [role="menuitem"], [role="switch"], [role="tab"]',
+      )) return;
       // 有待审批时 Esc 只做 cancelDeny（既有语义），绝不停止运行。
       const api = approvalCardApiRef.current;
       if (!api || actingKey) return;
@@ -1182,8 +1211,22 @@ export default function ConversationPane({
   }
 
   function jumpToApprovals(): void {
-    if (focusApprovalDock()) return;
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { focusApprovalDock(); });
+    // 显式定位要移动消息滚动区，不能只把键盘焦点送到屏外的按钮。
+    const reveal = () => {
+      const anchor = approvalsAnchorRef.current;
+      const card = anchor?.querySelector<HTMLElement>('[data-approval-current="true"]');
+      if (!anchor || !card) return false;
+      alignApprovalsTop();
+      const grant = card.querySelector<HTMLButtonElement>('.wb-approval-grant-btn:not(:disabled)');
+      const reason = card.querySelector<HTMLInputElement>('[data-wb-approval-row="reason"] input:not(:disabled)');
+      // 拒绝编辑中回到理由框；超高卡片优先呈现请求，避免把焦点放在不可见的确认键上。
+      const control = grant ?? reason;
+      const bottom = composerFooterRef.current?.getBoundingClientRect().top ?? Infinity;
+      const visible = control && control.getBoundingClientRect().bottom <= bottom;
+      (visible ? control : anchor).focus({ preventScroll: true });
+      return true;
+    };
+    if (!reveal() && typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal);
   }
 
   function injectedStatusOf(path: string): { label: string; detail: string; truncated: boolean; binary: boolean } {
@@ -1207,18 +1250,17 @@ export default function ConversationPane({
     };
   }
 
-  function scopeText(scope: string): string {
+  function scopeText(scope: LocalApproval['scope']): string {
     return scope === 'session'
       ? lt('localWb2.approval.session')
       : scope === 'workspace' ? lt('localWb2.approval.workspace') : lt('localWb2.approval.once');
   }
 
   function handleDecide(key: string, decision: 'grant' | 'deny', extras?: DecisionExtras): void {
-    const item = approvals.find((entry) => entry.key === key);
     onDecide(key, decision, extras);
-    if (item) {
-      setReceipt({ decision, scope: extras?.scope ?? item.scope ?? 'once', at: new Date().toISOString(), title: item.title });
-      setApprovalCursor(0);
+    if (primaryApproval?.key === key) {
+      setReceipt({ sessionId: activeSession.id, key, at: new Date().toISOString() });
+      setSelectedApprovalKey(key);
     }
   }
 
@@ -1316,6 +1358,51 @@ export default function ConversationPane({
     if (result.ok && result.sessionId) onRewindComplete?.(result);
   }
 
+  const retryLabel = lt('localWb4.action.retry');
+  const retryDecision = failedApproval?.decision === 'grant'
+    ? `${t('localWb.approval.grant')} · ${scopeText(failedApproval.scope)}`
+    : t('localWb.approval.deny');
+  const actionErrorNotice = noticePlan.error === 'actionError' && error ? (
+    recoveryPlan ? (
+      <ConversationNotice
+        tone="error"
+        title={error}
+        description={recoveryPlan.hint ? lt(ACTION_ERROR_HINT_KEY[recoveryPlan.hint]) : undefined}
+        testId="wb-action-error"
+        actions={[
+          ...recoveryPlan.actions
+            .filter((kind) => kind !== 'retry' || !decisionError || (failedApproval && !actingKey))
+            .map((kind) => kind === 'retry'
+              ? {
+                label: failedApproval ? `${retryLabel} · ${retryDecision}` : retryLabel,
+                testId: 'wb-action-error-retry',
+                onClick: () => {
+                  if (decisionError && getActionErrorSnapshot() !== actionErrorSnapshot) return;
+                  actionErrorSnapshot?.retry?.();
+                },
+              }
+              : {
+                label: lt('localWb4.action.openConfig'),
+                testId: 'wb-action-error-config',
+                onClick: onOpenConfig,
+              }),
+          {
+            label: t('localWb.action.dismiss'),
+            testId: 'wb-action-error-dismiss',
+            onClick: onDismissError,
+          },
+        ]}
+      />
+    ) : (
+      <ConversationNotice
+        tone="error"
+        title={error}
+        ctaLabel={t('localWb.action.dismiss')}
+        onCta={onDismissError}
+      />
+    )
+  ) : null;
+
   const turnApprovalAnchor = (
     <div
       className="wb-approvals-anchor space-y-2.5"
@@ -1334,27 +1421,34 @@ export default function ConversationPane({
           registerApi={(api) => { approvalCardApiRef.current = api; }}
         />
       ) : null}
+      {failedApproval ? actionErrorNotice : null}
       {pendingItems.length > 1 ? (
         <div data-testid="wb-approval-queue" className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-subtle/60 px-3 py-1.5 text-xs text-fg-secondary" role="status">
           <span className="truncate">
             {lt('localWb4.approval.queue', pendingItems.length - 1)} · {pendingItems[(approvalCursor + 1) % pendingItems.length]?.title}
           </span>
-          <Button type="button" variant="ghost" size="xs" onClick={() => setApprovalCursor((v) => v + 1)}>
+          <Button type="button" variant="ghost" size="xs" disabled={Boolean(actingKey)} onClick={() => setSelectedApprovalKey(pendingItems[(approvalCursor + 1) % pendingItems.length].key)}>
             {lt('localWb4.approval.queueNext')}
           </Button>
         </div>
       ) : null}
-      {receipt && !pendingApproval ? (
-        <div className="rounded-lg border border-border-subtle bg-subtle/50 px-3 py-1.5 text-xs text-fg-muted" role="status">
-          {lt('localWb4.approval.receipt', scopeText(receipt.scope), formatClock(receipt.at))} · {receipt.title}
-        </div>
-      ) : null}
       {decidedItems.length > 0 ? (
-        <details className="group rounded-lg border border-border-subtle bg-elevated/60 px-3 py-2 text-xs" data-testid="wb-decided-approvals">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-fg-muted hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
-            <Shield className="size-3.5 text-fg-subtle" />
-            <span>
+        <details className="group text-ui-sm" data-testid="wb-decided-approvals">
+          <summary className="flex min-h-7 cursor-pointer list-none flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md text-fg-muted hover:text-fg-primary select-none focus-visible:ring-2 focus-visible:ring-focus-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
+            <Shield className="size-3.5" aria-hidden="true" />
+            {confirmedApproval && receipt ? (
+              <span role="status" data-testid="wb-approval-receipt" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 [overflow-wrap:anywhere]">
+                <strong className={cn('font-medium', confirmedApproval.status === 'granted' ? 'text-success' : 'text-danger')}>
+                  {confirmedApproval.status === 'granted'
+                    ? `${t('localWb.approval.granted')} · ${scopeText(confirmedApproval.scope)}`
+                    : t('localWb.approval.denied')}
+                </strong>
+                <span className="text-fg-secondary">{confirmedApproval.title || t('localWb.approval.untitled')}</span>
+                <time className="tabular-nums" dateTime={receipt.at}>{formatClock(receipt.at)}</time>
+              </span>
+            ) : null}
+            <span className={confirmedApproval ? 'text-ui-xs' : undefined}>
               {decidedSummaryText(
                 lt('localWb4.approval.receipt', '', '').split('·')[0].trim(),
                 t('localWb.inspector.approvals'),
@@ -1366,7 +1460,9 @@ export default function ConversationPane({
             {decidedItems.map((item) => (
               <li className="flex flex-wrap items-center gap-2 text-xs" key={item.key} data-approval-key={item.key}>
                 <Badge tone={item.status === 'granted' ? 'success' : 'danger'} size="sm">
-                  {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
+                  {item.status === 'granted'
+                    ? `${t('localWb.approval.granted')} · ${scopeText(item.scope)}`
+                    : t('localWb.approval.denied')}
                 </Badge>
                 <span className="font-medium text-fg-primary">{item.title || t('localWb.approval.untitled')}</span>
                 {item.createdAt ? (
@@ -1385,7 +1481,7 @@ export default function ConversationPane({
 
   return (
     <div
-      className="wb-conversation-wrap relative flex h-full min-h-0 flex-col bg-surface [anchor-scope:--wb-stream,--wb-composer]"
+      className="wb-conversation-wrap relative flex h-full min-h-0 flex-col bg-surface [anchor-scope:--wb-stream,--wb-column,--wb-composer]"
       onKeyDown={handleConversationFindKeyDown}
     >
       {findOpen ? (
@@ -1454,7 +1550,7 @@ export default function ConversationPane({
         </div>
       ) : null}
       <div
-        className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto focus:outline-none [anchor-name:--wb-stream]"
+        className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto pl-4 pr-[48px] lg:pl-[48px] focus:outline-none [anchor-name:--wb-stream]"
         ref={scrollRef}
         onScroll={handleScroll}
         onMouseUp={handleSelectionQuotePointerUp}
@@ -1465,7 +1561,7 @@ export default function ConversationPane({
         aria-label={t('localWb.title')}
       >
         <div
-          className="wb-conversation mx-auto w-full max-w-[720px] space-y-6 px-6 py-6 focus:outline-none"
+          className="wb-conversation mx-auto w-full max-w-[680px] space-y-6 py-6 focus:outline-none [anchor-name:--wb-column]"
           data-testid="wb-conversation"
           tabIndex={-1}
         >
@@ -1501,41 +1597,7 @@ export default function ConversationPane({
             onLocateApprovals={jumpToApprovals}
           />
 
-          {noticePlan.error === 'actionError' && error ? (
-            recoveryPlan ? (
-              <ConversationNotice
-                tone="error"
-                title={error}
-                description={recoveryPlan.hint ? lt(ACTION_ERROR_HINT_KEY[recoveryPlan.hint]) : undefined}
-                testId="wb-action-error"
-                actions={[
-                  ...recoveryPlan.actions.map((kind) => kind === 'retry'
-                    ? {
-                      label: lt('localWb4.action.retry'),
-                      testId: 'wb-action-error-retry',
-                      onClick: () => actionErrorSnapshot?.retry?.(),
-                    }
-                    : {
-                      label: lt('localWb4.action.openConfig'),
-                      testId: 'wb-action-error-config',
-                      onClick: onOpenConfig,
-                    }),
-                  {
-                    label: t('localWb.action.dismiss'),
-                    testId: 'wb-action-error-dismiss',
-                    onClick: onDismissError,
-                  },
-                ]}
-              />
-            ) : (
-              <ConversationNotice
-                tone="error"
-                title={error}
-                ctaLabel={t('localWb.action.dismiss')}
-                onCta={onDismissError}
-              />
-            )
-          ) : null}
+          {!failedApproval ? actionErrorNotice : null}
 
           {noticePlan.warn === 'detailError' && detailError ? (
             <ConversationNotice
@@ -1661,13 +1723,7 @@ export default function ConversationPane({
           ) : null}
 
           {idleEmpty ? <EmptySessionCard /> : turnGroups.map((group) => (
-            <section className="wb-turn acf-fade-up space-y-4" data-testid="wb-turn" data-turn-index={group.index} key={group.key}>
-              {group.startedAt ? (
-                <div className="text-center text-xs text-fg-subtle/80 tabular-nums" aria-hidden="true">
-                  <time dateTime={group.startedAt}>{formatClock(group.startedAt)}</time>
-                </div>
-              ) : null}
-
+            <section className="wb-turn acf-fade-up min-w-0 space-y-3" data-testid="wb-turn" data-turn-index={group.index} key={group.key}>
               {group.units.map((unit, unitIndex) => {
                 if (unit.kind === 'message') {
                   const step = unit.step;
@@ -1759,12 +1815,9 @@ export default function ConversationPane({
                 // 多步=「已完成 N 步 · 用时约 X」/失败/取消/运行中一行）；展开状态
                 // 仍由 foldDisclosureCache 受控，徽标/待审批/回滚菜单行为不变。
                 const activityKey = `${group.key}:activity-${unitIndex}`;
-                const groupHasPending = activeSession.status === 'waiting_approval'
-                  && group.approvals.some((item) => item.status === 'pending');
                 const singleStep = unit.sourceMessageCount === 1 ? unit.steps[0] : null;
-                const defaultActivityExpanded = !singleStep && groupHasPending;
-                // R31：按 (sessionId, disclosure=activityKey) 读 window-local LRU 缓存，切会话回来保留。
-                const activityExpanded = foldDisclosureCache.get(activeSession.id, activityKey) ?? defaultActivityExpanded;
+                // 审批卡在过程列表之外，待审批不应自动摊开整轮历史。显式开合仍按会话记忆。
+                const activityExpanded = foldDisclosureCache.get(activeSession.id, activityKey) ?? false;
                 const hasError = unit.failedCount > 0;
                 const hasCancelled = unit.cancelledCount > 0;
 
@@ -1776,10 +1829,10 @@ export default function ConversationPane({
                 return (
                   <div
                     key={activityKey}
-                    className="wb-turn-activity pl-8"
+                    className="wb-turn-activity min-w-0"
                     data-testid="wb-turn-activity"
                   >
-                    <div className="flex flex-wrap items-start gap-2 text-xs min-w-0">
+                    <div className="flex min-w-0 items-start gap-2">
                       <StepGroupRow
                         steps={unit.steps}
                         texts={t as CfgText}
@@ -1828,12 +1881,12 @@ export default function ConversationPane({
                       {unit.pendingApprovalCount > 0 ? (
                         <button
                           type="button"
-                          className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning hover:opacity-90 cursor-pointer"
+                          className="mt-0.5 inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-warning-soft px-2 text-ui-sm font-medium text-warning hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                           data-testid="wb-turn-activity-pending"
                           title={lt('localWb4.composer.jumpApproval')}
                           onClick={jumpToApprovals}
                         >
-                          <Shield className="size-3" />
+                          <Shield className="size-3.5" aria-hidden="true" />
                           {lt('localWb4.execution.pendingCount', unit.pendingApprovalCount)}
                         </button>
                       ) : null}
@@ -1847,18 +1900,17 @@ export default function ConversationPane({
           ))}
           {turnGroups.length === 0 ? turnApprovalAnchor : null}
 
-          {(resultActionsVisible || changedPaths.length > 0) ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-8 mt-2 text-xs text-fg-muted">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-ui-sm text-fg-secondary" hidden={idleEmpty}>
               {resultActionsVisible ? (
                 <div
-                  className="inline-flex flex-wrap items-center gap-3"
+                  className="inline-flex flex-wrap items-center gap-x-3 gap-y-1"
                   data-testid="wb-result-actions"
                   role="group"
                   aria-label={tDiag('diag.result.aria')}
                 >
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                    className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md font-medium transition-colors hover:text-fg-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                     data-testid="wb-result-view-artifacts"
                     onClick={onViewArtifacts ?? onToggleInspector}
                   >
@@ -1867,7 +1919,7 @@ export default function ConversationPane({
                   </button>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md font-medium transition-colors enabled:hover:text-fg-primary enabled:hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50"
                     data-testid="wb-result-copy"
                     disabled={!copyBridgeReady || !conclusionStep}
                     onClick={() => void handleCopyConclusion()}
@@ -1887,66 +1939,60 @@ export default function ConversationPane({
                 </div>
               ) : null}
 
-              {resultActionsVisible && changedPaths.length > 0 ? (
-                <span className="text-border-strong select-none" aria-hidden="true">·</span>
-              ) : null}
-
               {changedPaths.length > 0 ? (
                 <div
-                  className="inline-flex flex-wrap items-center gap-2.5 text-xs text-fg-muted"
+                  className="inline-flex flex-wrap items-center gap-x-3 gap-y-1"
                   data-testid="wb-changes-entry"
                   role="group"
                   aria-label={tRevert('revert.summary.title')}
                 >
-                  <span>{lt('localWb4.result.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}</span>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                    className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md font-medium transition-colors hover:text-fg-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                     data-testid="wb-changes-view"
+                    title={tRevert('change.entry.view')}
                     onClick={() => {
-                      setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
-                      setExecutionOpen(true);
+                      if (!executionOpen) toggleExecution();
+                      executionRef.current?.querySelector('summary')?.focus();
                     }}
                   >
-                    {tRevert('change.entry.view')}
+                    <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{lt('localWb4.result.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}</span>
                   </button>
                   {canUndoHere && rewindPoint ? (
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                      className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md transition-colors hover:text-fg-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                       data-testid="wb-changes-undo"
                       onClick={() => { setRewindResult(null); setRewindTarget(rewindPoint); }}
                     >
-                      <RotateCcw className="size-3" />
+                      <RotateCcw className="size-3.5" aria-hidden="true" />
                       <span>{tRevert('rewind.button')}</span>
                     </button>
                   ) : (
-                    <span className="text-xs text-fg-subtle" title={undoDisabledReason}>{undoDisabledReason}</span>
+                    <span className="text-ui-xs text-fg-muted" title={undoDisabledReason}>{undoDisabledReason}</span>
                   )}
                 </div>
               ) : null}
-            </div>
-          ) : null}
-
           {workingStage ? (
             <div
-              className="wb-msg is-working flex items-center gap-2.5 text-xs text-fg-muted pl-10"
+              className="wb-msg is-working flex min-h-8 items-center gap-2 text-ui-sm text-fg-muted"
               data-testid="wb-working"
               data-stage={workingStage.kind}
               role="status"
               aria-live="polite"
               aria-atomic="false"
             >
-              <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden="true" />
+              <Loader2 className="size-4 motion-safe:animate-spin text-accent" aria-hidden="true" />
               <span className="wb-working-stage font-medium text-fg-secondary">{tDiag(workingStage.labelKey)}</span>
               {stagedElapsed ? (
-                <span className="wb-working-elapsed text-xs text-fg-subtle tabular-nums" aria-hidden="true">· {stagedElapsed}</span>
+                <span className="wb-working-elapsed text-ui-xs text-fg-muted tabular-nums" aria-hidden="true">· {stagedElapsed}</span>
               ) : null}
             </div>
           ) : null}
 
           <details
-            className="wb-execution rounded-xl border border-border-subtle bg-elevated/60 p-3 text-xs"
+            className="wb-execution min-w-0 max-w-full open:w-full"
             data-testid="wb-execution-details"
             ref={executionRef}
             open={executionOpen}
@@ -1954,17 +2000,19 @@ export default function ConversationPane({
           >
             <summary
               data-testid="wb-execution-toggle"
-              className="wb-execution-toggle flex cursor-pointer list-none items-center gap-1.5 font-medium text-fg-secondary hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden"
+              className="wb-execution-toggle flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-fg-muted hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring select-none [&::-webkit-details-marker]:hidden"
+              title={executionOpen ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', steps.length)}
+              aria-expanded={executionOpen}
               onClick={(e) => {
                 e.preventDefault();
                 toggleExecution();
               }}
             >
-              <ChevronRight className={cn('size-3.5 transition-transform', executionOpen && 'rotate-90')} />
-              <span>{executionOpen ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', steps.length)}</span>
+              <ChevronRight className={cn('size-3.5 transition-transform', executionOpen && 'rotate-90')} aria-hidden="true" />
+              <span>{executionOpen ? lt('localWb4.execution.hide') : lt('localWb4.inspector.execution.title')}</span>
             </summary>
             {executionOpen ? (
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-1 space-y-1 border-l-2 border-border-subtle pl-2">
                 {steps.length === 0 ? (
                   <p className="text-fg-muted">{t('localWb.timeline.empty')}</p>
                 ) : (
@@ -2011,6 +2059,7 @@ export default function ConversationPane({
               </div>
             ) : null}
           </details>
+          </div>
         </div>
       </div>
 
@@ -2050,6 +2099,13 @@ export default function ConversationPane({
 
       {/* Modern Floating/Docked Composer */}
       {(() => {
+        const queueCopy = active && messageQueue ? queueComposerCopy({
+          approvalBlocked: sendBlockedByApproval,
+          queued: activeSession.status === 'queued',
+          panelVisible: messageQueue.items.length > 0,
+          paused: messageQueue.paused,
+          busy: busy || Boolean(messageQueue.sendingId),
+        }) : null;
         return (
           <footer
             ref={composerFooterRef}
@@ -2064,7 +2120,7 @@ export default function ConversationPane({
           >
             <div
               className={cn(
-                'relative mx-auto w-full max-w-[740px] rounded-2xl border border-border-subtle bg-elevated p-3 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-md',
+                'relative mx-auto w-full max-w-[740px] rounded-2xl border border-border-default bg-elevated px-3 py-2.5 shadow-xs transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-sm',
                 composerDropActive && 'border-accent ring-2 ring-accent/20',
               )}
               data-testid="wb-composer-drop"
@@ -2112,7 +2168,7 @@ export default function ConversationPane({
                       >
                         <FileText className="size-3 shrink-0 text-fg-muted" />
                         <span className="truncate max-w-[160px] font-mono font-medium" title={path}>{chip.label}</span>
-                        <span className="font-mono text-ui-xs text-fg-muted" title={chip.canonical}>{chip.canonical}</span>
+                        <span className="min-w-0 truncate font-mono text-ui-xs text-fg-muted" title={chip.canonical}>{chip.canonical}</span>
                         <span className="text-ui-xs text-fg-muted shrink-0" title={status.detail || undefined}>{status.label}</span>
                         <X className="size-3 shrink-0 text-fg-subtle" aria-hidden="true" />
                       </button>
@@ -2127,7 +2183,7 @@ export default function ConversationPane({
                     <span key={att.id} className="inline-flex max-w-[240px] items-center gap-1 rounded-md border border-border-subtle bg-subtle px-2 py-0.5 text-ui-xs text-fg-secondary">
                       <span className="truncate font-medium text-fg-primary" title={att.name}>{att.name}</span>
                       <span className="text-fg-subtle">{formatAttachmentSize(att.size)}</span>
-                      <span className="text-fg-subtle">{att.mime}</span>
+                      <span className="truncate text-fg-subtle" title={att.mime}>{att.mime}</span>
                       {att.kind === 'image' && att.preview
                         ? <img src={att.preview} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
                         : null}
@@ -2143,23 +2199,26 @@ export default function ConversationPane({
               ) : null}
               {composerCore.attachmentError ? <p role="alert" className="mb-2 px-1 text-ui-xs text-danger">{composerCore.attachmentError}</p> : null}
 
-              {messageQueue && active ? (
+              {queueCopy ? (
                 <p
-                  className="mb-2 rounded-md border border-info/25 bg-info-soft/30 px-2.5 py-1.5 text-ui-xs text-fg-secondary"
+                  id="wb-queue-composer-hint"
+                  role="status"
+                  className="mb-0.5 px-1.5 text-ui-sm text-fg-muted"
                   data-testid="wb-queue-composer-hint"
                 >
-                  {messageQueueT('messageQueue.composerHint')}
+                  {queueCopy.status}
                 </p>
               ) : null}
 
               <textarea
                 ref={composerInputRef}
-                className="wb-composer-input w-full resize-none bg-transparent px-1.5 py-1 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
+                className="wb-composer-input block max-h-[max(44px,24vh)] w-full resize-none bg-transparent px-1.5 py-1 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
                 rows={2}
                 value={message}
                 disabled={!activeSession || busy}
                 placeholder={t('localWb.composer.placeholder')}
                 aria-label={lt('localWb4.composer.label')}
+                aria-describedby={queueCopy ? 'wb-queue-composer-hint' : undefined}
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   composerCore.setCaret(e.target.selectionStart ?? nextVal.length);
@@ -2219,7 +2278,7 @@ export default function ConversationPane({
 
               <ComposerToolbar
                 fileTriggerSlot={(
-                  <div className="relative">
+                  <div className="relative flex shrink-0 items-center gap-0.5">
                     <IconButton
                       ref={addFileRef}
                       type="button"
@@ -2236,7 +2295,7 @@ export default function ConversationPane({
                         if (next) fileBridge?.refreshFiles();
                       }}
                     >
-                      <Paperclip className="size-3.5" />
+                      <FileText className="size-4" aria-hidden="true" />
                     </IconButton>
 
                     <IconButton
@@ -2248,7 +2307,7 @@ export default function ConversationPane({
                       title={tComposer('composer.attach.add')}
                       onClick={() => attachmentInputRef.current?.click()}
                     >
-                      <FileText className="size-3.5" />
+                      <Paperclip className="size-4" aria-hidden="true" />
                     </IconButton>
                     <input
                       ref={attachmentInputRef}
@@ -2355,36 +2414,39 @@ export default function ConversationPane({
                 canCancel={canCancel}
                 sendDisabled={sendDisabled}
                 canSubmitOverride={!composerCore.submitDisabled && !sendBlockedByApproval && !sendDisabled}
+                queueLabel={queueCopy?.queueLabel}
                 onSend={composerCore.submit}
                 onCancel={onCancel}
-                hintText={lt('localWb4.composer.hint')}
+                hintText={queueCopy?.status ?? lt('localWb4.composer.hint')}
               />
             </div>
           </footer>
         );
       })()}
 
-      {/* 浮动 footer 须先于锚定元素；消息区底边已避开队列，再取它与输入区顶边中较高的一条。 */}
+      {/* 按钮放在正文右侧常驻留白中，显隐不改变滚动尺寸；下沿避开队列和浮动输入区。 */}
       {!atBottom ? (
-        <button
+        <IconButton
           type="button"
+          label={jumpLatestText(
+            newCount,
+            lt('localWb4.conversation.backToLatest'),
+            (count) => lt('localWb4.conversation.newMessages', count),
+          )}
           className={cn(
-            'absolute left-1/2 z-10 mb-2 -translate-x-1/2 [position-visibility:no-overflow]',
+            'absolute left-[anchor(--wb-column_right)] z-10 mb-2 ml-[8px] size-[30px] rounded-full shadow-sm [position-visibility:no-overflow]',
             'bottom-[max(anchor(--wb-stream_bottom),anchor(--wb-composer_top))]',
-            'inline-flex items-center gap-1.5 rounded-full border border-border-default bg-elevated px-3 py-1.5 text-xs font-medium text-fg-primary shadow-md transition-colors hover:bg-subtle cursor-pointer',
           )}
           data-testid="wb-jump-latest"
           onClick={jumpToLatest}
         >
-          <ArrowDown className="size-3.5 text-accent" />
-          <span>
-            {jumpLatestText(
-              newCount,
-              lt('localWb4.conversation.backToLatest'),
-              (count) => lt('localWb4.conversation.newMessages', count),
-            )}
-          </span>
-        </button>
+          <ArrowDown aria-hidden="true" />
+          {newCount > 0 ? (
+            <span aria-hidden="true" className="absolute bottom-full right-0 mb-0.5 min-w-4 rounded-full bg-accent px-1 text-ui-caption font-medium tabular-nums text-accent-fg">
+              {newCount > 99 ? '99+' : newCount}
+            </span>
+          ) : null}
+        </IconButton>
       ) : null}
 
       {rewindTarget ? (

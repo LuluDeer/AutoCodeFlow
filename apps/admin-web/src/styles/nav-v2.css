@@ -8,7 +8,7 @@
  * 现在的分工：
  *   · 当前域（父分组）：只加粗 + 主文字色，不加底色、不加条 —— 它是「分区」，
  *     不是可点击的目的地；
- *   · 当前页（子项）：浅品牌底 + 3px 左侧条 + 600 字重 —— 唯一强调点；
+ *   · 当前页（子项）：浅蓝底 + 3px 左侧条 + 600 字重 —— 唯一强调点；
  *   · 展开的分组容器背景透明，不再出现一整块灰底「大卡片」；
  *   · 一级叶子（工作台）与二级项共用同样的 36px 行高与 8px 圆角。
  *
@@ -56,14 +56,14 @@
   font-size: 13px;
 }
 
-/* 当前页：唯一的强调点——浅品牌底 + 左侧 3px 条 + 600 字重。
+/* 当前页：唯一的强调点——浅蓝底 + 左侧 3px 条 + 600 字重。
    antd 自己也会画一条 ::after（acf-components.css 里改成了 focus-ring 色），
    这里统一收到本规则，避免两条 3px 条叠在一起。 */
 .acf-nav-v2 .ant-menu-item-selected {
   font-weight: 600;
   color: var(--acf-color-link) !important;
   background: var(--acf-color-accent-soft) !important;
-  box-shadow: inset 3px 0 0 var(--acf-color-accent);
+  box-shadow: inset 3px 0 0 currentColor;
 }
 
 .acf-nav-v2 .ant-menu-item-selected::after {

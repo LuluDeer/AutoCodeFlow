@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Typography, Breadcrumb, Space } from 'antd';
+import { Typography, Breadcrumb } from 'antd';
 import { Link } from 'react-router-dom';
 import '../styles/page-header.css';
 
@@ -60,7 +60,8 @@ export default function PageHeader({ title, description, extra, breadcrumb }: Pa
             </Text>
           )}
         </div>
-        {extra != null && <Space wrap className="acf-page-actions">{extra}</Space>}
+        {/* 直接排列各操作：无需给隐藏的播报节点或未渲染的条件操作留出间距。 */}
+        {extra != null && <div className="acf-page-actions">{extra}</div>}
       </div>
       {/* 分隔线：色值由 CSS var(--color-border) 跟随亮暗主题，不再由 JS 分支注入 */}
       <div className="acf-page-divider" />

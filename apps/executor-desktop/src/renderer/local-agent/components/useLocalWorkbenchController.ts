@@ -173,6 +173,8 @@ export interface ActionErrorInfo {
   message: string;
   action: ActionErrorAction;
   kind: ActionErrorKind;
+  /** 仅审批失败附带重试目标；拒绝理由只留在原重试闭包。 */
+  approval?: { sessionId: string; key: string; decision: Decision; scope?: ApprovalScope };
 }
 
 // 先判更具体的语义，再判更宽的关键字：「缺少模型」应算校验缺项而不是模型故障。
@@ -1499,9 +1501,11 @@ export function useLocalWorkbenchController(active: boolean) {
       // DK-01：审批按钮随状态刷新卸载，成功后把焦点还给 composer/会话区。
       focusWorkbenchConversation();
     } catch (err) {
-      fail(
-        ipcErrorMessage(err) || t('localWb.error.approvalFailed'),
-        'decide',
+      setActionError(
+        {
+          ...classifyActionError(ipcErrorMessage(err) || t('localWb.error.approvalFailed'), 'decide'),
+          approval: { sessionId: id, key, decision, scope: decision === 'grant' ? extras?.scope : undefined },
+        },
         // 记住本次决策的全部输入：重试仍提交同一个 key / decision / scope / reason。
         () => { void decide(key, decision, extras); },
       );

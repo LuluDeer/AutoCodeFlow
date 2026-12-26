@@ -187,19 +187,18 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
   transition: background-color var(--acf-dur-fast) var(--acf-ease);
 }
 
-.ant-table-tbody > tr:hover:not(.ant-table-expanded-row):not(.ant-table-placeholder) > td,
-.acf-table-enhanced .ant-table-tbody > tr:hover > td,
-.acf-table-striped .ant-table-tbody > tr:hover > td {
+/* 选中态优先；斑马纹和 hover 都不能盖住选中行（包括固定列）。 */
+.acf-table-striped .ant-table-tbody > tr:nth-child(even):not(.ant-table-row-selected):not(:hover) > td {
+  background: var(--acf-color-table-zebra) !important;
+}
+
+.ant-table-tbody > tr:hover:not(.ant-table-row-selected, .ant-table-expanded-row, .ant-table-placeholder) > td {
   background: var(--acf-color-table-row-hover) !important;
 }
 
 .ant-table-tbody > tr.ant-table-row-selected > td,
 .acf-table-striped .ant-table-tbody > tr.ant-table-row-selected > td {
   background: var(--acf-color-accent-soft) !important;
-}
-
-.acf-table-striped .ant-table-tbody > tr:nth-child(even) > td {
-  background: var(--acf-color-table-zebra) !important;
 }
 
 .ant-table-cell-fix-left,
@@ -293,7 +292,7 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 .acf-table-cell-editing .ant-input,
 .acf-table-cell-editing .ant-select,
 .acf-table-cell-editing .ant-select-selector {
-  border: 1px solid var(--acf-color-primary) !important;
+  border: 1px solid var(--acf-color-focus-ring) !important;
   box-shadow: 0 0 0 3px var(--acf-color-accent-soft) !important;
 }
 
@@ -501,11 +500,13 @@ button:disabled,
 .ant-input:focus,
 .ant-input-focused,
 .ant-input-affix-wrapper-focused,
+.ant-input-number-focused,
+.ant-select-focused,
 .ant-select-focused .ant-select,
 .ant-select-focused .ant-select-content,
 .ant-select-focused .ant-select-selector,
 .ant-picker-focused {
-  border-color: var(--acf-color-primary) !important;
+  border-color: var(--acf-color-focus-ring) !important;
   box-shadow: 0 0 0 3px var(--acf-color-accent-soft) !important;
 }
 
@@ -536,18 +537,14 @@ button:disabled,
 
 .ant-switch-checked { background: var(--acf-color-primary) !important; }
 .ant-switch-checked:hover:not(.ant-switch-disabled) { background: var(--acf-color-primary-hover) !important; }
-.ant-checkbox-checked .ant-checkbox-inner {
-  border-color: var(--acf-color-primary) !important;
-  background-color: var(--acf-color-primary) !important;
+/* antd v6 将边框画在复选框本体。暗面保留白勾深蓝底，仅提亮完整勾选的轮廓；
+   表格、表单和弹层共用，悬停时也不因组件默认透明边框而消失。 */
+html[data-theme='dark'] .ant-checkbox-wrapper .ant-checkbox.ant-checkbox-checked:not(.ant-checkbox-disabled):not(.ant-checkbox-indeterminate) {
+  border-color: var(--acf-color-link);
 }
-.ant-checkbox-checked:hover .ant-checkbox-inner {
-  border-color: var(--acf-color-primary-hover) !important;
-  background-color: var(--acf-color-primary-hover) !important;
-}
-.ant-radio-checked .ant-radio-inner { border-color: var(--acf-color-primary) !important; }
-.ant-radio-checked .ant-radio-inner::after { background-color: var(--acf-color-primary) !important; }
-.ant-progress-bg,
-.ant-progress-success-bg { background-color: var(--acf-color-primary) !important; }
+.ant-radio-checked .ant-radio-inner { border-color: var(--acf-color-link) !important; }
+.ant-radio-checked .ant-radio-inner::after { background-color: var(--acf-color-link) !important; }
+.ant-progress-success-bg { background-color: var(--acf-color-success); }
 .ant-progress-line .ant-progress-bg,
 .ant-progress-line .ant-progress-inner { border-radius: 100px !important; }
 .ant-progress-line .ant-progress-inner { background: var(--acf-color-surface-raised) !important; }
@@ -659,15 +656,12 @@ html[data-theme='dark'] .ant-tag-violet:not(.ant-tag-filled),
 /* antd 的「四级文字」`rgba(0,0,0,.25)`（白底 1.83:1）落在两处会真实伤到人：
    ① 单选/复选的说明行（TaskForm「广播（全部执行）」）；
    ② Select 的**已选值**在禁用态（「部署设备优先（可回落）」）。
-   二者都是必须读到的信息，不是装饰。统一提到 --acf-color-text-tertiary
-   （亮 #64748b → 白底 4.76:1）。不改 token 本身：placeholder 已单独定档，
-   跟着变深会让「可输入」与「已填写」不可辨。 */
+   禁用态走专用前景色，与可用控件的占位和已选值分开。 */
 .ant-select-disabled .ant-select-content,
 .ant-select-disabled .ant-select-selection-item,
 .ant-select-disabled .ant-select-placeholder,
 .ant-radio-wrapper-disabled .ant-radio + span,
 .ant-checkbox-wrapper-disabled .ant-checkbox + span {
-  /* 用 --acf-disabled-ink 而不是三级文字色：#f5f5f5 底上 5.83:1（前者 4.36）。 */
   color: var(--acf-disabled-ink) !important;
 }
 
@@ -686,18 +680,11 @@ html[data-theme='dark'] .ant-tag-violet:not(.ant-tag-filled),
   color: var(--acf-disabled-ink) !important;
 }
 
-/* Select 的**占位与已选值**在浅底上差一点点（#64748b on #f5f5f5 = 4.36:1）。
-   这两处是表单里必须读到的内容。antd v6 把 placeholder 与已选值都放在
-   `.ant-select-*content/placeholder` 上，且直接吃 `--ant-color-text-placeholder`
-   的解析值（不是可继承的 color），所以必须点名类选择器而不是走继承。
-   深一档到 #5b6879 → on #f5f5f5 5.20:1，与「更浅的 placeholder」观感差异仍在。 */
+/* antd v6 的 placeholder 不继承外层文字色。占位用三级文字，已选值用正文。 */
 .ant-select-placeholder {
-  /* placeholder 停在三级文字色（#64748b）：它是「还没填」的弱提示。 */
   color: var(--acf-color-text-tertiary) !important;
 }
 
-/* 已选值不能与 placeholder 同色：它必须读得到。三级文字色在 #f5f5f5 上只有
- * 4.36:1（差 0.14），而「已填写」又是必须读到的内容 ⇒ 直接用正文色。 */
 .ant-select-content.ant-select-content-has-value,
 .ant-select-content-has-value .ant-select-content-value {
   color: var(--acf-color-text) !important;
@@ -705,7 +692,7 @@ html[data-theme='dark'] .ant-tag-violet:not(.ant-tag-filled),
 
 /* 危险文字按钮 / 链接按钮（删除、拒绝、重新生成 Token 等）：
    antd 暗色算法把 colorError 派生成 #ce3d3d，在 #1a1e2f 上仅 3.43:1。
-   统一走 --acf-color-danger-text（亮面 #dc2626 白底 4.83:1，暗面 #fca5a5 → 8.71:1）。 */
+   统一走 --acf-color-danger-text，选中行的蓝色底上也需达到 4.5:1。 */
 .ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-background-ghost),
 .ant-btn-color-dangerous:not(.ant-btn-primary),
 .ant-btn-link.ant-btn-dangerous,
@@ -780,10 +767,7 @@ a.ant-typography.ant-typography-danger,
 .acf-chart-colorblind-safe .recharts-bar:nth-child(1) { fill: url(#pattern-dots); }
 .acf-chart-colorblind-safe .recharts-bar:nth-child(2) { fill: url(#pattern-stripes); }
 
-/* CheckableTag 选中态（分组筛选「全部 / ssh / 未分组」）：
-   antd 用 colorPrimary = #22C55E 作底 + 白字 = 2.28:1，实测 executors 页
-   「全部」只有 2.28:1。与主按钮同源收敛到 --acf-color-primary（#15803d，
-   白字 5.02:1）；未选中态本来是 defaultBg + 正文色，无需处理。 */
+/* 可勾选标签选中态与实心按钮共用白字操作色。 */
 .ant-tag-checkable-checked,
 .ant-tag-checkable.ant-tag-checkable-checked {
   background: var(--acf-color-primary) !important;
@@ -792,16 +776,16 @@ a.ant-typography.ant-typography-danger,
 .ant-tag-checkable:not(.ant-tag-checkable-checked):hover {
   color: var(--acf-color-link) !important;
 }
+.ant-tag-checkable.ant-tag-checkable-checked:hover {
+  background: var(--acf-color-primary-hover) !important;
+}
 
-/* ghost/文字型 primary 按钮（「详情」这类行内动作）：
-   antd 的 ghost primary 文案色直接取 colorPrimary = #22C55E，白底 2.28:1。
-   这类按钮在列表里出现极频繁，必须可读 → 走 --acf-color-link（亮 #15803d 5.02:1）。
-   实心 primary 不受影响（它由 index.css 的 --color-cta 块接管）。 */
-.ant-btn-primary.ant-btn-background-ghost {
+/* 幽灵按钮用文字蓝，危险、禁用状态由组件自身处理。 */
+.ant-btn-primary.ant-btn-background-ghost:not(.ant-btn-dangerous, .ant-btn-color-dangerous, :disabled, .ant-btn-disabled) {
   color: var(--acf-color-link) !important;
   border-color: var(--acf-color-link) !important;
 }
-.ant-btn-primary.ant-btn-background-ghost:hover {
+.ant-btn-primary.ant-btn-background-ghost:not(.ant-btn-dangerous, .ant-btn-color-dangerous, :disabled, .ant-btn-disabled):hover {
   color: var(--acf-color-link-hover) !important;
   border-color: var(--acf-color-link-hover) !important;
 }
@@ -848,7 +832,7 @@ a.ant-typography.ant-typography-danger,
   font-size: var(--acf-font-xs);
   line-height: var(--acf-lh-base);
 }
-.acf-form-help-icon { flex-shrink: 0; color: var(--acf-color-primary); }
+.acf-form-help-icon { flex-shrink: 0; color: var(--acf-color-link); }
 
 .ant-form-item-has-error .ant-input,
 .ant-form-item-has-error .ant-input-number,
@@ -937,7 +921,7 @@ a.ant-typography.ant-typography-danger,
   user-select: none;
   transition: color var(--acf-dur-fast) var(--acf-ease);
 }
-.acf-form-advanced-trigger:hover { color: var(--acf-color-primary); }
+.acf-form-advanced-trigger:hover { color: var(--acf-color-link-hover); }
 .acf-form-advanced-icon { transition: transform var(--acf-dur-normal) var(--acf-ease); }
 .acf-form-advanced.expanded .acf-form-advanced-icon { transform: rotate(180deg); }
 .acf-form-conditional-field { animation: acf-rise-in var(--acf-dur-normal) var(--acf-ease); }
@@ -1037,7 +1021,7 @@ a.ant-typography.ant-typography-danger,
 .ant-menu-submenu-title:hover { background: var(--acf-color-surface-raised) !important; }
 .ant-menu-item-disabled { opacity: var(--acf-opacity-disabled); cursor: not-allowed; }
 .ant-breadcrumb a { text-decoration: none !important; }
-.ant-breadcrumb a:hover { color: var(--acf-color-primary); }
+.ant-breadcrumb a:hover { color: var(--acf-color-link-hover); }
 
 /* ── Links, lists, disclosure ──────────────────────────────────────────── */
 a.ant-typography,
@@ -1056,6 +1040,11 @@ a.ant-typography:hover,
 }
 .ant-table-tbody a { text-decoration: none; }
 .ant-table-tbody a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* 执行记录：任务名以正文为主，悬停/键盘聚焦时显示链接色；详情始终是操作色。 */
+.exec-history .ant-table-tbody a[href^='/tasks/']:not(:hover, :focus-visible) {
+  color: var(--acf-color-text);
+}
 
 .acf-list-item {
   display: flex;
@@ -1264,17 +1253,6 @@ a.ant-typography:hover,
  *   pink    同 magenta 色相                → #9d174d
  *   lime    #7cb305 on #fcffe6 = 2.85:1  → #3f6212（≈6.0:1）
  * gold 已在别处处理，这里不重复。只改文字色，底色不动（保持 antd 语义面）。 */
-/* ── 可勾选 Tag 的选中态（CheckableTag）────────────────────────────────────
- * antd 默认选中底是 token.colorPrimary（品牌亮绿 #22C55E）+ 白字 = 2.28:1。
- * 实测出现位置：executor 列表的分组聚合条「全部」。改用 PRIMARY_BUTTON 的深绿
- * 档（--acf-color-primary #15803d）+ 白字 = 5.02:1；未选中的默认 Tag 不受影响。 */
-.ant-tag-checkable.ant-tag-checkable-checked {
-  background: var(--acf-color-primary);
-  color: var(--acf-color-on-primary) !important;
-}
-.ant-tag-checkable.ant-tag-checkable-checked:hover {
-  background: var(--acf-color-primary-hover);
-}
 
 .ant-tag-cyan { color: #155e75 !important; }
 .ant-tag-magenta,

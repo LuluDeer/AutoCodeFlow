@@ -68,10 +68,83 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
         reason: '命令会删除未确认的临时文件',
       });
       await expect(panel.locator('[data-wb-approval-card]')).toHaveCount(0, { timeout: 10000 });
+      expect((await readRec(app)).decideCalls).toHaveLength(2);
       await expect(panel.locator('[data-testid="wb-decided-approvals"]')).toBeVisible();
       await panel.locator('[data-testid="wb-decided-approvals"] summary').click();
       await expect(panel.locator('[data-testid="wb-decided-approvals"]')).toContainText('执行本地脚本');
       await expect(panel.locator('[data-testid="wb-decided-approvals"]')).toContainText('删除临时目录');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('审批键盘：展开、复制与取消拒绝均不提交，恢复「仅本次」后授权只过桥一次', async () => {
+    const approval = {
+      key: 'apr-keyboard', title: '生成报告', detail: '命令：npm run report',
+      tool: 'run_command', status: 'pending', createdAt: NOW,
+    };
+    const session = makeSession({
+      status: 'waiting_approval', approvals: [approval],
+      steps: [
+        { seq: 1, kind: 'user', summary: '检查并生成报告', timestamp: NOW },
+        { seq: 2, kind: 'tool', summary: '读取目录', timestamp: NOW, toolPart: { tool: 'local.list', status: 'ok' } },
+        { seq: 3, kind: 'tool', summary: '读取配置', timestamp: NOW, toolPart: { tool: 'local.read', status: 'ok' } },
+      ],
+    });
+    const ctx = await launchRound29({ sessions: [session] });
+    try {
+      const { panel, app } = ctx;
+      const region = panel.getByTestId('timeline-approvals');
+      const card = region.locator('[data-wb-approval-card]');
+      await expect(card).toContainText(approval.title, { timeout: 15000 });
+      const toggle = panel.getByTestId('wb-turn-activity-toggle');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.press('Enter');
+      await expect(panel.getByTestId('wb-turn-activity-list')).toBeVisible();
+      expect((await readRec(app)).decideCalls).toEqual([]);
+
+      // 只截获此隔离进程的剪贴板写入，避免覆盖宿主剪贴板。
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('clipboard:write-text');
+        ipcMain.handle('clipboard:write-text', (_event, text) => {
+          globalThis.__r29.copied = text;
+          return { ok: true };
+        });
+      });
+      await card.locator('[data-wb-approval-row="meta"] button').press('Enter');
+      await expect.poll(async () => (await readRec(app)).copied).toBe('npm run report');
+      const details = card.locator('[data-wb-approval-row="decision"] button[aria-expanded]');
+      await details.press('Enter');
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+      expect((await readRec(app)).decideCalls).toEqual([]);
+
+      const workspace = card.locator('[data-approval-scope="workspace"]');
+      const deny = card.locator('.wb-approval-deny-btn');
+      const cancel = card.getByRole('button', { name: '取消', exact: true });
+      for (const exit of ['取消', 'Escape']) {
+        await workspace.press('Enter');
+        await expect(workspace).toHaveAttribute('aria-pressed', 'true');
+        await deny.press('Enter');
+        await expect(cancel).toBeVisible();
+        await expect(card.locator('.wb-approval-grant-btn')).toHaveCount(0);
+        await deny.press('y');
+        await region.press('y');
+        await expect(cancel).toBeVisible();
+        expect((await readRec(app)).decideCalls).toEqual([]);
+        if (exit === '取消') await cancel.press('Enter');
+        else await card.locator('[data-wb-approval-row="reason"] input').press('Escape');
+        await expect(cancel).toHaveCount(0);
+        await expect(deny).toBeFocused();
+        await expect(card.locator('[data-approval-scope="once"]')).toHaveAttribute('aria-pressed', 'true');
+        await expect(workspace).toHaveAttribute('aria-pressed', 'false');
+        expect((await readRec(app)).decideCalls).toEqual([]);
+      }
+
+      await card.locator('.wb-approval-grant-btn').press('Enter');
+      await expect(card).toHaveCount(0);
+      expect(await waitForCalls(app, 'decideCalls', 1)).toEqual([
+        { id: session.id, key: approval.key, decision: 'grant' },
+      ]);
     } finally {
       await ctx.close();
     }

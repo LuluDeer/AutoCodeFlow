@@ -31,6 +31,8 @@ export default {
   'inbox.empty.pendingBeyondRows':
     '有 {{n}} 条只计入总数、未在下方列出（本次未能装配出对应条目）。',
   'inbox.empty.section': '本类暂无待办',
+  'inbox.empty.show': '显示空分类（{{n}}）',
+  'inbox.empty.hide': '收起空分类（{{n}}）',
   'inbox.empty.unknownSection':
     '本节暂无条目，总数也尚未确认，不能据此认为「没有待办」。',
   'inbox.failed.analysisFailed': 'AI 复盘失败：{{message}}',
@@ -49,6 +51,8 @@ export default {
   'inbox.searchPlaceholder': '搜索待办标题或摘要',
   'inbox.inspectProgress': '打开会话查看最近一步的时间',
   'inbox.group.collapse': '收起',
+  'inbox.group.coordination': '人工协作',
+  'inbox.group.diagnostics': '异常与队列',
   'inbox.group.expand': '展开',
   'inbox.loadFailed': '该类待办读取失败',
   'inbox.mobile.loadMore': '加载更多',

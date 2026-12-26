@@ -6,7 +6,7 @@
  *     （actorLabel 优先、actorType 组合）/ 执行谱系（correlation / parent /
  *     agentSession），以及「四字段全 null 时完全保持改动前渲染」。
  *  2) buildExecColumns —— 「触发方式」列主文本不变、有 actorLabel 时同单元格
- *     追加 11px 次要文本，且不新增列/不改列宽（1024 列宽回归面）。
+ *     追加次要文本，且不新增列/不改列宽（1024 列宽回归面）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -202,7 +202,7 @@ describe('buildExecColumns —— 触发方式列（ADR-048 次要文本）', ()
     expect(cols.some((c) => (c as { dataIndex?: string }).dataIndex === 'triggerSource')).toBe(false);
   });
 
-  it('主文本不变；有 actorLabel 时同单元格追加 11px 截断次要文本 + title', () => {
+  it('主文本不变；有 actorLabel 时同单元格追加截断次要文本 + title', () => {
     const triggerCol = columns().find((c) => (c as { dataIndex?: string }).dataIndex === 'triggerType')!;
     const node = (triggerCol.render as (v: string, r: TaskExecution) => ReactElement)(
       'cron',
@@ -214,9 +214,8 @@ describe('buildExecColumns —— 触发方式列（ADR-048 次要文本）', ()
     expect(secondary).toBeTruthy();
     expect(secondary!.textContent).toBe('ops-agent');
     expect(secondary!.getAttribute('title')).toBe('ops-agent');
-    expect(secondary!.style.fontSize).toBe('11px');
-    expect(secondary!.style.textOverflow).toBe('ellipsis');
-    expect(secondary!.style.whiteSpace).toBe('nowrap');
+    expect(secondary!.classList.contains('lpx-sub')).toBe(true);
+    expect(secondary!.classList.contains('lpx-ellipsis')).toBe(true);
   });
 
   it('无 actorLabel 时不追加次要文本（渲染与改动前一致）', () => {

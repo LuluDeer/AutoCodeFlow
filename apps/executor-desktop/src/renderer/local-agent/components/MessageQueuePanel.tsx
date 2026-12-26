@@ -219,10 +219,23 @@ export function MessageQueuePanel({
                 </div>
               ) : (
                 <div className="flex flex-wrap items-start gap-2">
-                  <div className="flex min-w-0 flex-1 items-start gap-1.5">
-                    <span className="shrink-0 pt-0.5 tabular-nums text-fg-subtle">{index + 1}.</span>
-                    <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-fg-primary">{item.text}</span>
-                  </div>
+                  <details className="group/preview min-w-32 flex-1">
+                    <summary
+                      className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm text-ui-sm hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                      data-testid="wb-queue-preview"
+                      title={item.text}
+                    >
+                      {list.length > 1 ? <span className="shrink-0 tabular-nums text-fg-subtle">{index + 1}.</span> : null}
+                      <span className="min-w-0 flex-1 truncate text-fg-primary group-open/preview:hidden">{item.text}</span>
+                      <span className="shrink-0 text-fg-muted group-open/preview:hidden">{messageQueueT('messageQueue.expand')}</span>
+                      <span className="hidden text-fg-muted group-open/preview:inline">{messageQueueT('messageQueue.collapse')}</span>
+                    </summary>
+                    <p
+                      className="mt-1 max-h-[6lh] overflow-y-auto whitespace-pre-wrap break-words text-ui-sm text-fg-primary"
+                      data-testid="wb-queue-full-text"
+                      tabIndex={0}
+                    >{item.text}</p>
+                  </details>
                   {item.injectedMessages && item.injectedMessages.length > 0 ? (
                     <span
                       className="shrink-0 rounded-md bg-subtle px-1.5 py-0.5 text-ui-xs text-fg-muted"
@@ -236,29 +249,33 @@ export function MessageQueuePanel({
                       {messageQueueT('messageQueue.sending')}
                     </span>
                   ) : null}
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      className={actionButtonClass}
-                      data-testid="wb-queue-up"
-                      aria-label={messageQueueT('messageQueue.upAria', index + 1, item.text)}
-                      title={reorderLocked ? messageQueueT('messageQueue.reorderBlocked') : undefined}
-                      disabled={reorderLocked || index === 0}
-                      onClick={() => onMove?.(item.id, -1)}
-                    >
-                      {messageQueueT('messageQueue.up')}
-                    </button>
-                    <button
-                      type="button"
-                      className={actionButtonClass}
-                      data-testid="wb-queue-down"
-                      aria-label={messageQueueT('messageQueue.downAria', index + 1, item.text)}
-                      title={reorderLocked ? messageQueueT('messageQueue.reorderBlocked') : undefined}
-                      disabled={reorderLocked || index === list.length - 1}
-                      onClick={() => onMove?.(item.id, 1)}
-                    >
-                      {messageQueueT('messageQueue.down')}
-                    </button>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    {list.length > 1 ? (
+                      <>
+                        <button
+                          type="button"
+                          className={actionButtonClass}
+                          data-testid="wb-queue-up"
+                          aria-label={messageQueueT('messageQueue.upAria', index + 1, item.text)}
+                          title={reorderLocked ? messageQueueT('messageQueue.reorderBlocked') : undefined}
+                          disabled={reorderLocked || index === 0}
+                          onClick={() => onMove?.(item.id, -1)}
+                        >
+                          {messageQueueT('messageQueue.up')}
+                        </button>
+                        <button
+                          type="button"
+                          className={actionButtonClass}
+                          data-testid="wb-queue-down"
+                          aria-label={messageQueueT('messageQueue.downAria', index + 1, item.text)}
+                          title={reorderLocked ? messageQueueT('messageQueue.reorderBlocked') : undefined}
+                          disabled={reorderLocked || index === list.length - 1}
+                          onClick={() => onMove?.(item.id, 1)}
+                        >
+                          {messageQueueT('messageQueue.down')}
+                        </button>
+                      </>
+                    ) : null}
                     <button
                       type="button"
                       className={actionButtonClass}

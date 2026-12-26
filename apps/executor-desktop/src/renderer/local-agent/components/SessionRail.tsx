@@ -20,11 +20,11 @@ import type {
 } from './rail-organization';
 import {
   RailDiagnosticsButton, RailEmptyState, RailFooter, RailHeader,
-  RailToolbar, emptyRailReasonOf, focusableIn, nextSessionIndex, resolveRovingSessionId,
+  RailToolbar, emptyRailReasonOf, focusableIn, handleRailPanelRef, nextSessionIndex, resolveRovingSessionId,
   useRailRuntime,
 } from './session-rail-parts';
 import {
-  groupIdOf, isUnread, loadOrganization, moveIds, projectKeyOfSession, reconcileOrder, sameOrder, sortSessions, unreadAtOf,
+  groupIdOf, isUnread, loadOrganization, moveIds, projectKeyOfSession, railSessionIndex, reconcileOrder, sameOrder, sortSessions, unreadAtOf,
   type StoredOrganization,
 } from './session-rail-ordering';
 import { RailChromeFooter, RailLoadingSkeleton } from './session-rail-shell';
@@ -39,21 +39,6 @@ type RailNoticeKey = Parameters<RailRuntime['rt']>[0];
 
 export { forkLabelOf, nextSessionIndex, resolveRovingSessionId, emptyRailReasonOf } from './session-rail-parts';
 export type { EmptyRailReason } from './session-rail-parts';
-
-let focusBeforeRailDrawer: HTMLElement | null = null;
-
-/**
- * R33 PERF：渲染期 `id → 会话` 索引。原实现 `renderRow` 每渲染一行都
- * `railSessions.find(...)` 一遍（O(S) × S 行 = O(S²)）；这里一次建表 O(S)，
- * 查找 O(1)。同 id 重复时保留第一个，与 `Array#find` 的语义一致。
- */
-function railSessionIndex(sessions: readonly RailSession[]): Map<string, RailSession> {
-  const index = new Map<string, RailSession>();
-  for (const session of sessions) {
-    if (!index.has(session.id)) index.set(session.id, session);
-  }
-  return index;
-}
 
 /** 工作区本地偏好（名称 / 隐藏 / 分组顺序）；纯本地持久化，无 IPC。 */
 function useWorkspacePreferences(): {
@@ -91,22 +76,6 @@ function useWorkspacePreferences(): {
     workspaceNames, setWorkspaceNames, hiddenWorkspaces, setHiddenWorkspaces,
     workspaceOrder, changeWorkspaceOrder,
   };
-}
-
-function handleRailPanelRef(node: HTMLElement | null, drawerOpen: boolean): void {
-  if (!node) return;
-  if (drawerOpen) {
-    if (!node.contains(document.activeElement)) {
-      const active = document.activeElement;
-      focusBeforeRailDrawer = active instanceof HTMLElement ? active : null;
-      node.focus();
-    }
-    return;
-  }
-  if (focusBeforeRailDrawer?.isConnected) {
-    focusBeforeRailDrawer.focus();
-    focusBeforeRailDrawer = null;
-  }
 }
 
 export interface SessionRailProps {

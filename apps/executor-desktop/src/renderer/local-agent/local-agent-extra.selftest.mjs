@@ -29,3 +29,10 @@ await import('./rewind-ui.selftest.mjs');
 await import('./spec-tests.selftest.mjs');
 await import('./unread-write.selftest.mjs');
 await import('./workspace-hub.selftest.mjs');
+// 2026-12-26/27 对齐轮：侧栏交互、设置层级、对话审批/输入密度/步骤阅读。
+// 主入口已贴 900 行体量闸，按本文件既有分工继续由第二个聚合器串起。
+await import('./rail-ux.selftest.mjs');
+await import('../pages/settings/settings-hierarchy.selftest.mjs');
+await import('./approval-reading.selftest.mjs');
+await import('./composer-density.selftest.mjs');
+await import('./flow-reading.selftest.mjs');

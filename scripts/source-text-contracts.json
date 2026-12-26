@@ -1424,8 +1424,8 @@
       "id": "STC-082",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/focus-ring-token.ux09.test.ts",
-      "specLine": 30,
-      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "specLine": 5,
+      "needle": "const focus = readCss('styles/a11y-focus.css');",
       "reads": [
         "apps/admin-web/src/index.css",
         "apps/admin-web/src/styles/a11y-focus.css"
@@ -1563,8 +1563,8 @@
       "id": "STC-090",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/primary-button-contrast.ux.test.ts",
-      "specLine": 20,
-      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "specLine": 16,
+      "needle": "const cleanCss = readCss('index.css');",
       "reads": [
         "apps/admin-web/src/index.css",
         "apps/admin-web/src/theme/tokens.ts",
@@ -2619,8 +2619,8 @@
       "id": "STC-152",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/workbench-focus-ring.ux.test.ts",
-      "specLine": 18,
-      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "specLine": 5,
+      "needle": "const wb = readCss('styles/workbench-v5.css');",
       "reads": [
         "apps/admin-web/src/styles/workbench-v5.css"
       ],

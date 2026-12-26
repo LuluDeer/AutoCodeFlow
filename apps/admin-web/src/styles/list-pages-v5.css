@@ -23,12 +23,9 @@
   border-bottom: 0;
 }
 
-/* 表头底色与卡片内嵌区一致（表格贴边后表头需要一条明确的起止边界）。 */
+/* 表头字阶和字重由共享表格令牌提供。 */
 .lpx-panel .cx-card-body--table .ant-table-thead > tr > th {
   background: var(--cx-surface-2);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
   color: var(--cx-ink-3);
   white-space: nowrap;
 }
@@ -54,8 +51,8 @@
 /* 文件/任务等以等宽字呈现的标识符，13px 保证 ≥11px 硬线。 */
 .lpx-mono {
   font-family: var(--acf-font-family-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
 }
 
 /* antd 的 <code>（Typography code）默认按 0.85em 缩放——12px 会落到 10.2px，
@@ -66,10 +63,11 @@
   line-height: 1.5;
 }
 
-.lpx-sub {
+.lpx-sub,
+.lpx-panel .ant-typography.lpx-sub {
   color: var(--cx-ink-2);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-snug);
 }
 
 /* ── 批量操作条：与工具条同色系，不再是一片高饱和主色块 ────────────────── */
@@ -141,9 +139,9 @@
 .lpx-card-title {
   min-width: 0;
   color: var(--cx-ink);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-medium);
+  line-height: var(--acf-lh-snug);
 }
 
 .lpx-card-meta {
@@ -153,15 +151,15 @@
   flex-wrap: wrap;
   min-width: 0;
   color: var(--cx-ink-2);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
 }
 
 .lpx-card-error {
   margin: 0;
   color: var(--cx-danger);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -210,14 +208,13 @@
 .lpx-views .ant-select,
 .lpx-views .ant-input-affix-wrapper,
 .lpx-views .ant-input {
-  font-size: 12px;
+  font-size: var(--acf-font-sm);
 }
 
 .lpx-views .ant-btn {
   height: 32px;
   padding: 0 10px;
   border-radius: var(--cx-radius-sm);
-  font-size: 12px;
 }
 
 .lpx-views-error {
@@ -226,11 +223,10 @@
   line-height: 1.4;
 }
 
-/* 列设置：按钮与弹层同密度（32px / 12px），弹层内行高 28px。 */
+/* 列设置入口跟随工具条字号，弹层内行高 28px。 */
 .lpx-colset-trigger.ant-btn {
   height: 32px;
   border-radius: var(--cx-radius-sm);
-  font-size: 12px;
 }
 
 .lpx-colset {

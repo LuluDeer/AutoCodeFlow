@@ -14,7 +14,6 @@ import {
   ExternalLink,
   FileText,
   ShieldAlert,
-  Terminal,
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
@@ -80,39 +79,34 @@ export function ApprovalCardHeader({
   effects: ApprovalEffect[];
 }): React.JSX.Element {
   return (
-    <div className="wb-approval-head flex items-start justify-between gap-3">
-      <div className="flex min-w-0 items-start gap-2" data-wb-approval-row="action">
-        <Terminal className="mt-0.5 size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <p className="wb-approval-title text-ui-base font-medium tracking-[-0.01em] text-fg-primary leading-snug break-words">
-              {item.title || t('localWb.approval.untitled')}
-            </p>
-            {item.tool ? (
-              <code className="font-mono text-ui-xs text-fg-subtle" data-wb-approval-row="risk">
-                {item.tool}
-              </code>
-            ) : null}
+    <div className="wb-approval-head [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1" data-wb-approval-row="action">
+        {item.status === 'pending' ? (
+          <span className="inline-flex items-center gap-1 text-ui-sm font-medium text-warning">
+            <ShieldAlert className="size-4" aria-hidden="true" />
+            {lt('localWb4.rail.pending')}
+          </span>
+        ) : null}
+        <p className="wb-approval-title text-ui-base font-semibold text-fg-primary">
+          {item.title || t('localWb.approval.untitled')}
+        </p>
+        {item.tool ? (
+          <code className="font-mono text-ui-xs text-fg-muted" data-wb-approval-row="risk">
+            {item.tool}
+          </code>
+        ) : null}
+        {effects.length > 0 ? (
+          <div className="wb-approval-action-title ml-auto flex flex-wrap gap-x-2 gap-y-1 text-ui-sm font-medium" data-wb-approval-row="effects">
+            {effects.map((effect) => (
+              <span key={effect} className={effect === 'destructive' ? 'is-destructive text-danger' : 'text-warning'}>
+                {approvalEffectLabel(effect)}
+              </span>
+            ))}
           </div>
-          {reasonText ? (
-            <p className="mt-0.5 text-ui-xs leading-relaxed text-fg-muted break-words">{reasonText}</p>
-          ) : null}
-        </div>
+        ) : null}
       </div>
-      {effects.length > 0 ? (
-        <div className="wb-approval-action-title flex shrink-0 items-center gap-1" data-wb-approval-row="effects">
-          {effects.map((effect) => (
-            <span
-              key={effect}
-              className={cn(
-                'inline-flex items-center rounded-md border border-border-subtle bg-sidebar/80 px-1.5 py-0.5 text-ui-xs text-fg-muted',
-                effect === 'destructive' && 'is-destructive border-danger/30 text-danger',
-              )}
-            >
-              {approvalEffectLabel(effect)}
-            </span>
-          ))}
-        </div>
+      {reasonText && reasonText !== item.title ? (
+        <p className="mt-1 text-ui-caption text-fg-secondary">{reasonText}</p>
       ) : null}
     </div>
   );
@@ -121,39 +115,47 @@ export function ApprovalCardHeader({
 export function ApprovalCommandStrip({
   command,
   cwd,
+  isCommand = true,
   cmdCopied,
   onCopy,
 }: {
   command: string;
   cwd: string | null;
+  isCommand?: boolean;
   cmdCopied: boolean;
   onCopy: () => void;
 }): React.JSX.Element | null {
-  if (!command) return null;
+  if (!command && !cwd) return null;
   return (
     <div
-      className="mt-2.5 flex items-start justify-between gap-2 rounded-xl border border-border-subtle/80 bg-sidebar/70 px-3 py-2"
+      className="mt-2 flex items-start gap-2 rounded-lg bg-sidebar/70 px-2.5 py-2"
       data-wb-approval-row="meta"
     >
-      <div className="min-w-0 flex-1 space-y-0.5">
-        {cwd ? (
-          <p className="truncate font-mono text-ui-xs text-fg-subtle">{cwd}</p>
+      <dl className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2.5 gap-y-1 text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
+        {command ? (
+          <>
+            <dt>{isCommand ? lt('historyx.detail.command') : lt('localWb4.approval.impact')}</dt>
+            <dd><pre className="m-0 select-text whitespace-pre-wrap font-mono text-ui-caption text-fg-primary">{command}</pre></dd>
+          </>
         ) : null}
-        <pre className="m-0 w-full overflow-x-auto font-mono text-ui-sm leading-relaxed text-fg-primary whitespace-pre-wrap break-words">
-          {command}
-        </pre>
-      </div>
+        {cwd ? (
+          <>
+            <dt>{lt('historyx.detail.workDir')}</dt>
+            <dd className="select-text whitespace-pre-wrap font-mono text-fg-secondary">{cwd}</dd>
+          </>
+        ) : null}
+      </dl>
       <button
         type="button"
         className={cn(
-          'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
-          cmdCopied ? 'text-success' : 'text-fg-subtle hover:bg-menu-hover hover:text-fg-primary',
+          'inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring',
+          cmdCopied ? 'text-success' : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
         )}
         onClick={onCopy}
-        title={cmdCopied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyCommand')}
-        aria-label={cmdCopied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyCommand')}
+        title={cmdCopied ? messageRenderT('messageRender.copied') : isCommand ? messageRenderT('messageRender.copyCommand') : messageRenderT('messageRender.copy')}
+        aria-label={cmdCopied ? messageRenderT('messageRender.copied') : isCommand ? messageRenderT('messageRender.copyCommand') : messageRenderT('messageRender.copy')}
       >
-        {cmdCopied ? <Check className="size-3" /> : <Copy className="size-3" />}
+        {cmdCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       </button>
     </div>
   );
@@ -166,20 +168,23 @@ export function ApprovalScopeOptionList({
   onSelect,
   onGrant,
 }: {
-  scopeItems: Array<{ value: ApprovalScope; label: string; hint?: string }>;
+  scopeItems: Array<{ value: ApprovalScope; label: string }>;
   selectedIndex: number;
   acting: boolean;
   onSelect: (scope: ApprovalScope) => void;
   onGrant: (scope: ApprovalScope) => void;
 }): React.JSX.Element {
   return (
-    <>
+    <div role="group" aria-label={lt('localWb2.approval.scope')} className="flex flex-wrap items-center gap-1">
+      <span className="mr-1 text-ui-sm text-fg-muted">{lt('localWb2.approval.scope')}</span>
       {scopeItems.map((opt, idx) => {
         const isSelected = selectedIndex === idx;
         return (
           <button
             key={opt.value}
             type="button"
+            data-approval-scope={opt.value}
+            aria-keyshortcuts={String(idx + 1)}
             disabled={acting}
             aria-pressed={isSelected}
             onClick={() => onSelect(opt.value)}
@@ -187,30 +192,19 @@ export function ApprovalScopeOptionList({
               if (!acting) onGrant(opt.value);
             }}
             className={cn(
-              'flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-ui-sm transition-colors cursor-pointer select-none',
+              'inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-ui-sm transition-colors cursor-pointer select-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus-ring',
               isSelected
-                ? 'bg-card-selected text-fg-primary font-medium'
-                : 'text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
+                ? 'border-border-strong bg-card-selected text-fg-primary font-medium'
+                : 'border-transparent text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
             )}
           >
-            <span
-              className={cn(
-                'w-4 shrink-0 font-mono text-ui-xs tabular-nums',
-                isSelected ? 'text-fg-primary' : 'text-fg-subtle',
-              )}
-            >
-              {idx + 1}.
-            </span>
-            <span className="min-w-0 flex-1 truncate">{opt.label}</span>
-            {opt.hint ? (
-              <kbd className="rounded border border-border-subtle px-1 font-mono text-ui-xs text-fg-subtle">
-                {opt.hint}
-              </kbd>
-            ) : null}
+            <kbd className="font-mono text-ui-xs tabular-nums text-fg-muted">{idx + 1}</kbd>
+            <span>{opt.label}</span>
+            <Check className={cn('size-3.5', !isSelected && 'invisible')} aria-hidden="true" />
           </button>
         );
       })}
-    </>
+    </div>
   );
 }
 
@@ -427,16 +421,16 @@ export function ConversationReceiptCard({
     });
   }
 
-  // W1（DESIGN.md 第 2 节）：结论卡与助手消息同规——去图标框/姓名/时间常驻行与
-  // 正文缩进，元信息与操作进 hover / focus-within 层；已复制/已反馈常驻显形。
+  // 与普通消息一样，操作跟在正文后面，不悬浮到上一行审批或工具操作上。
   const chromePinned = copied || currentFeedback !== null;
   return (
-    <div className="wb-msg is-assistant group/msg relative" data-testid="wb-msg-receipt">
+    <div className="wb-msg is-assistant group/msg min-w-0" data-testid="wb-msg-receipt">
       <span className="sr-only">{lt('localWb4.conversation.agent')}</span>
+      {receiptBody()}
       <div
         data-testid="wb-msg-actions"
         className={cn(
-          'absolute -top-3 right-0 z-10 flex items-center gap-0.5 rounded-lg border border-border-subtle bg-popover px-1 py-0.5 shadow-sm transition-opacity',
+          'mt-1 flex flex-wrap items-center gap-0.5 transition-opacity focus-within:transition-none',
           chromePinned
             ? 'opacity-100'
             : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100',
@@ -450,7 +444,7 @@ export function ConversationReceiptCard({
         <button
           type="button"
           className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
             copied ? 'text-success' : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
           )}
           onClick={handleCopySummary}
@@ -469,7 +463,7 @@ export function ConversationReceiptCard({
               aria-pressed={currentFeedback === 'up'}
               onClick={() => handleReceiptFeedback('up')}
               className={cn(
-                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+                'inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 currentFeedback === 'up' ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-subtle',
               )}
             >
@@ -483,7 +477,7 @@ export function ConversationReceiptCard({
               aria-pressed={currentFeedback === 'down'}
               onClick={() => handleReceiptFeedback('down')}
               className={cn(
-                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+                'inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 currentFeedback === 'down' ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-subtle',
               )}
             >
@@ -497,22 +491,27 @@ export function ConversationReceiptCard({
           {feedbackState.notice}
         </span>
       ) : null}
+    </div>
+  );
+
+  function receiptBody(): React.JSX.Element {
+    return (
       <div className="min-w-0">
-        <div className="rounded-xl border border-border-subtle bg-card/70 px-4 py-3 space-y-2.5">
+        <div className="space-y-2.5 [overflow-wrap:anywhere]">
           <div className="[&_p]:text-[calc(var(--ui-font-size)_+_1px)] [&_p]:leading-[1.75] [&_li]:text-[calc(var(--ui-font-size)_+_1px)] [&_li]:leading-[1.75]">
             <MarkdownProse text={summary} testId="wb-receipt-summary" />
           </div>
           {(files.length > 0 || showDetailsAction) ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/70 pt-2 text-ui-xs">
+            <div className="flex flex-wrap items-center gap-2 text-ui-sm">
               {files.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <span className="text-ui-xs text-fg-muted">{t('localWb.msg.receiptArtifacts')}</span>
-                  <ul className="flex flex-wrap gap-1.5">
+                  <span className="text-fg-muted">{t('localWb.msg.receiptArtifacts')}</span>
+                  <ul className="flex min-w-0 flex-wrap gap-1.5">
                     {files.map((file) => (
                       <li
                         key={file}
                         data-url={file}
-                        className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-subtle/70 px-2 py-0.5 font-mono text-ui-xs text-fg-secondary"
+                        className="inline-flex min-w-0 items-center gap-1 rounded-md bg-subtle px-2 py-1 font-mono text-ui-sm text-fg-secondary"
                       >
                         <FileText className="size-3 text-fg-muted shrink-0" />
                         <span className="break-all">{file}</span>
@@ -524,7 +523,7 @@ export function ConversationReceiptCard({
               {showDetailsAction && onDetails ? (
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg-primary cursor-pointer"
+                  className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-fg-secondary transition-colors hover:bg-subtle hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                   data-testid="wb-receipt-details"
                   onClick={onDetails}
                 >
@@ -535,7 +534,7 @@ export function ConversationReceiptCard({
           ) : null}
           {hasDetail ? (
             <details className="group pt-0.5">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-ui-xs font-medium text-fg-muted hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden">
+              <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 rounded-md text-ui-sm font-medium text-fg-secondary hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring select-none [&::-webkit-details-marker]:hidden">
                 <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
                 <span>{lt('localWb2.conclusion.details')}</span>
               </summary>
@@ -546,8 +545,8 @@ export function ConversationReceiptCard({
           ) : null}
         </div>
       </div>
-    </div>
-  );
+    );
+  }
 }
 
 function askStatusText(status: string | undefined): string {

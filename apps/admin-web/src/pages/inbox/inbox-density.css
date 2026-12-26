@@ -1,0 +1,15 @@
+/* 卡片与小节都有显式 display，不能只依赖浏览器对 hidden 的默认样式。 */
+.inbox-list .qp-group[hidden],
+.inbox-list .qp-section[hidden] {
+  display: none;
+}
+
+.inbox-list .qp-section:nth-child(1 of :not([hidden])) {
+  border-top: 0;
+}
+
+.inbox-list .inbox-toggle-empty {
+  align-self: flex-start;
+  min-height: 40px;
+  color: var(--cx-ink-2);
+}

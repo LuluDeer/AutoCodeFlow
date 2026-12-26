@@ -75,9 +75,12 @@ import {
 import {
   snapshotExecFilters,
   restoreExecFilters,
+  hasExecViewFilters,
+  hasAdvancedExecFilters,
   isExecViewFilters,
   type ExecViewFilters,
 } from './executions/execViewFilters';
+import ExecActiveFilters from './executions/ExecActiveFilters';
 import { reportBatchKillOutcome } from './executions/execBatchReport';
 import { buildExecColumns } from './executions/execTableColumns';
 import ExecutionsBatchKillButton from '../components/executions/ExecutionsBatchKillButton';
@@ -296,7 +299,7 @@ export default function ExecutionsPage() {
   const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('runtime'), RUNTIME_PARAM_VALUES));
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('triggerType'), TRIGGER_TYPE_PARAM_VALUES));
   const advancedId = useId();
-  const [advancedOpen, setAdvancedOpen] = useState(!!(runtimeFilter || triggerTypeFilter || executorFilter));
+  const [advancedOpen, setAdvancedOpen] = useState(hasAdvancedExecFilters(executorFilter, runtimeFilter, triggerTypeFilter));
   // 时间范围从 URL 起止 ISO 串还原（P2-2 起纳入深链）；任一时刻非法/缺失则回落空区间。
   // 兼容 Dashboard 失败卡/窗口卡传来的 from/to（summary 的 30 天窗口）——
   // 深链口径必须与 Dashboard「近 30 天」一致，否则卡片 N 与列表 total 对不上。
@@ -638,7 +641,7 @@ export default function ExecutionsPage() {
     setCursorState((s) => (s.index > 0 ? { ...s, index: s.index - 1 } : s));
   };
 
-  const hasFilters = !!(search || statuses.length > 0 || executorFilter || runtimeFilter || triggerTypeFilter || timeRange);
+  const hasFilters = hasExecViewFilters({ search, statusFilter: statuses, executorFilter, runtimeFilter, triggerTypeFilter, timeRange });
 
   // F-48（UIAUDIT P3）：越界页（如 ?page=999）——本页无行但 total>0 时，旧文案
   // 「暂无执行记录 共 17452 条」自相矛盾（数据明明存在，只是请求页越过了末页）。
@@ -986,13 +989,12 @@ export default function ExecutionsPage() {
               allowClear
             />
           </div>
-          {!advancedOpen && (runtimeFilter || triggerTypeFilter || executorFilter) && (
-            <div className="exec-active-filters">
-              {runtimeFilter && <Tag>{runtimeLabel(runtimeFilter, t)}</Tag>}
-              {triggerTypeFilter && <Tag>{triggerLabel(triggerTypeFilter, t)}</Tag>}
-              {executorFilter && <Tag>{t('execs.executorPlaceholder')}: {executorFilter}</Tag>}
-            </div>
-          )}
+          <ExecActiveFilters
+            open={advancedOpen}
+            runtimeFilter={runtimeFilter}
+            triggerTypeFilter={triggerTypeFilter}
+            executorFilter={executorFilter}
+          />
           <div className="exec-view-tools">
             <SavedViewsBar
               views={execViews.views}

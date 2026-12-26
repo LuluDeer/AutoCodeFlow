@@ -52,7 +52,7 @@ a:hover {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--acf-color-accent) 24%, transparent);
+  background: color-mix(in srgb, var(--acf-color-link) 24%, transparent);
   color: var(--acf-color-text);
 }
 

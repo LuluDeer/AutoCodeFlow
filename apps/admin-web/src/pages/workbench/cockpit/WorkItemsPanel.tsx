@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Alert, Button, Empty, Input, Pagination, Select, Space, Table, Tag, Tooltip, Typography, theme,
+  Alert, Button, Empty, Pagination, Space, Table, Tag, Tooltip, Typography, theme,
 } from 'antd';
 import type { TableProps } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import type { TFunction } from 'i18next';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -17,16 +17,14 @@ import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useRaceGuard } from '../../../utils/raceGuard';
 import { formatDateTime } from '../../../utils/timeFormat';
 import PanelFrame from './PanelFrame';
+import WorkItemsFilterBar from './WorkItemsFilterBar';
 import {
-  displayName, employeeSelectLabel, firstDisplayableString, shortId,
+  displayName, firstDisplayableString, shortId,
   truncateSummary, workItemSourceLabel, workItemStateColor, workItemStateLabel,
 } from './utils';
 
 const { Text } = Typography;
 const PAGE_SIZE = 20;
-const STATE_GROUPS: readonly string[] = [
-  'all', 'assigned', 'running', 'blocked', 'escalated', 'done', 'failed', 'cancelled',
-];
 const PRIORITY_RANK: Record<WorkItemState, number> = {
   blocked: 0,
   escalated: 0,
@@ -37,6 +35,84 @@ const PRIORITY_RANK: Record<WorkItemState, number> = {
   failed: 2,
   cancelled: 2,
 };
+
+/** 工作项表格列（自 WorkItemsPanel 主函数外提，行为与 data-testid 逐字不变）。 */
+function buildWorkItemColumns(
+  t: TFunction,
+  renderOwner: (row: WorkItem) => ReactNode,
+  renderState: (value: WorkItemState) => ReactNode,
+  renderSla: (row: WorkItem) => ReactNode,
+): TableProps<WorkItem>['columns'] {
+  return [
+    {
+      title: t('workbench.cockpit.col.workItem'),
+      key: 'workItem',
+      width: 260,
+      render: (_: unknown, row) => {
+        const summary = firstDisplayableString(row.acceptanceCriteria);
+        return (
+          <Space orientation="vertical" size={0}>
+            <Tooltip title={summary ?? row.id}>
+              <Text data-testid="cockpit-work-summary" title={summary ?? row.id}>
+                {summary ? truncateSummary(summary) : shortId(row.id)}
+              </Text>
+            </Tooltip>
+            {renderOwner(row)}
+          </Space>
+        );
+      },
+    },
+    {
+      title: t('workbench.cockpit.col.businessObject'),
+      key: 'businessObject',
+      width: 180,
+      render: (_: unknown, row) => {
+        const name = displayName(row.businessObjectName);
+        return (
+          <Tooltip title={name ?? row.businessObjectId}>
+            <span data-testid="cockpit-work-object" title={name ?? row.businessObjectId}>
+              {name ?? shortId(row.businessObjectId)}
+            </span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: t('workbench.cockpit.col.state'),
+      dataIndex: 'state',
+      key: 'state',
+      width: 110,
+      render: renderState,
+    },
+    {
+      title: t('workbench.cockpit.col.priority'),
+      dataIndex: 'priority',
+      key: 'priority',
+      width: 80,
+      render: (value: number) => <Text strong>{value}</Text>,
+    },
+    {
+      title: t('workbench.cockpit.col.source'),
+      dataIndex: 'source',
+      key: 'source',
+      width: 100,
+      render: (value: string) => workItemSourceLabel(t, value),
+    },
+    {
+      title: t('workbench.cockpit.col.dueSla'),
+      key: 'sla',
+      width: 180,
+      render: (_: unknown, row) => renderSla(row),
+    },
+    {
+      title: t('workbench.cockpit.col.updatedAt'),
+      dataIndex: 'updatedAt',
+      key: 'updatedAt',
+      width: 170,
+      render: (value: string) => formatDateTime(value),
+    },
+  ];
+}
 
 export interface WorkItemsPanelProps {
   employeeId: string;
@@ -174,132 +250,7 @@ export default function WorkItemsPanel({
     </div>
   );
 
-  const columns: TableProps<WorkItem>['columns'] = [
-    {
-      title: t('workbench.cockpit.col.workItem'),
-      key: 'workItem',
-      width: 260,
-      render: (_: unknown, row) => {
-        const summary = firstDisplayableString(row.acceptanceCriteria);
-        return (
-          <Space orientation="vertical" size={0}>
-            <Tooltip title={summary ?? row.id}>
-              <Text data-testid="cockpit-work-summary" title={summary ?? row.id}>
-                {summary ? truncateSummary(summary) : shortId(row.id)}
-              </Text>
-            </Tooltip>
-            {renderOwner(row)}
-          </Space>
-        );
-      },
-    },
-    {
-      title: t('workbench.cockpit.col.businessObject'),
-      key: 'businessObject',
-      width: 180,
-      render: (_: unknown, row) => {
-        const name = displayName(row.businessObjectName);
-        return (
-          <Tooltip title={name ?? row.businessObjectId}>
-            <span data-testid="cockpit-work-object" title={name ?? row.businessObjectId}>
-              {name ?? shortId(row.businessObjectId)}
-            </span>
-          </Tooltip>
-        );
-      },
-    },
-    {
-      title: t('workbench.cockpit.col.state'),
-      dataIndex: 'state',
-      key: 'state',
-      width: 110,
-      render: renderState,
-    },
-    {
-      title: t('workbench.cockpit.col.priority'),
-      dataIndex: 'priority',
-      key: 'priority',
-      width: 80,
-      render: (value: number) => <Text strong>{value}</Text>,
-    },
-    {
-      title: t('workbench.cockpit.col.source'),
-      dataIndex: 'source',
-      key: 'source',
-      width: 100,
-      render: (value: string) => workItemSourceLabel(t, value),
-    },
-    {
-      title: t('workbench.cockpit.col.dueSla'),
-      key: 'sla',
-      width: 180,
-      render: (_: unknown, row) => renderSla(row),
-    },
-    {
-      title: t('workbench.cockpit.col.updatedAt'),
-      dataIndex: 'updatedAt',
-      key: 'updatedAt',
-      width: 170,
-      render: (value: string) => formatDateTime(value),
-    },
-  ];
-
-  const refreshLabel = (
-    <Space className="cockpit-work-filters" size={8} wrap style={{ width: '100%' }}>
-      <Select
-        allowClear
-        showSearch
-        style={isMobile ? undefined : { minWidth: 200 }}
-        placeholder={t('workbench.cockpit.filter.employee')}
-        aria-label={t('workbench.cockpit.filter.employee')}
-        data-testid="cockpit-work-employee"
-        value={employeeId || undefined}
-        filterOption={(input, option) =>
-          String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-        options={employees.map((item) => ({ value: item.id, label: employeeSelectLabel(item, t) }))}
-        onChange={(value) => { onEmployeeChange(value ?? ''); onCloneChange(''); onPageChange(1); }}
-      />
-      <Select
-        allowClear
-        style={isMobile ? undefined : { minWidth: 140 }}
-        placeholder={t('workbench.cockpit.filter.clone')}
-        aria-label={t('workbench.cockpit.filter.clone')}
-        data-testid="cockpit-work-clone"
-        value={cloneId || undefined}
-        options={cloneOptions}
-        onChange={(value) => { onCloneChange(value ?? ''); onPageChange(1); }}
-      />
-      <Select
-        style={isMobile ? undefined : { minWidth: 130 }}
-        aria-label={t('workbench.cockpit.filter.stateGroup')}
-        data-testid="cockpit-work-state"
-        value={state}
-        options={STATE_GROUPS.map((value) => ({
-          value,
-          label: value === 'all'
-            ? t('workbench.filter.all')
-            : workItemStateLabel(t, value as WorkItemState),
-        }))}
-        onChange={(value) => { onStateChange(value); onPageChange(1); }}
-      />
-      <Input
-        allowClear
-        style={isMobile ? undefined : { maxWidth: 200 }}
-        placeholder={t('workbench.cockpit.filter.businessObject')}
-        aria-label={t('workbench.cockpit.filter.businessObject')}
-        data-testid="cockpit-work-object-filter"
-        value={businessObjectId}
-        onChange={(event) => onBusinessObjectChange(event.target.value)}
-      />
-      <Button
-        aria-label={t('workbench.cockpit.refresh')}
-        icon={<ReloadOutlined aria-hidden />}
-        data-testid="cockpit-work-refresh"
-        loading={loading}
-        onClick={() => void load()}
-      />
-    </Space>
-  );
+  const columns = buildWorkItemColumns(t, renderOwner, renderState, renderSla);
 
   const empty = (
     <Empty
@@ -332,7 +283,24 @@ export default function WorkItemsPanel({
         rows={rows.length}
         onRetry={() => void load()}
         onDismissStale={() => setStale(false)}
-        refreshLabel={refreshLabel}
+        refreshLabel={(
+          <WorkItemsFilterBar
+            isMobile={isMobile}
+            employees={employees}
+            employeeId={employeeId}
+            cloneId={cloneId}
+            state={state}
+            businessObjectId={businessObjectId}
+            cloneOptions={cloneOptions}
+            loading={loading}
+            onEmployeeChange={onEmployeeChange}
+            onCloneChange={onCloneChange}
+            onStateChange={onStateChange}
+            onBusinessObjectChange={onBusinessObjectChange}
+            onPageChange={onPageChange}
+            onRefresh={() => void load()}
+          />
+        )}
       >
         {rows.length === 0 ? (
           <div style={{ padding: token.padding }}>{empty}</div>

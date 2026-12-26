@@ -14,6 +14,13 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-27 · 对话审批与中台视觉）
+
+- 客户端：工具摘要 → 审批定位 → 授权或拒绝 → 回执，运行时按需入队。中台统一蓝色交互、状态色和标题，待办空分类可展开，检查栏优先待决项。
+- 验收：中台 5790 通过、1 跳过；两端构建 + Chromium 离线替身，10 项按键无误裁决。证据 `artifacts/verification/ux-1227/` 不入库。
+- 发布前：重建两端，补真服务与原生 Electron（round29 审批、浮动输入及快捷键）；无迁移，未发布。
+- 收尾（接手）：`check:size-caps` 清零——`ExecutionsPage` 分支密度 23.1→21.2（`execViewFilters` 提 helper + `ExecActiveFilters` 组件）、`WorkItemsPanel` 主函数 349→241（`WorkItemsFilterBar` + `buildWorkItemColumns` 外提）、`SessionRail` 912→889（`railSessionIndex`→ordering、`handleRailPanelRef`→parts）、`local-agent.selftest` 905→900（5 条 import 移 `local-agent-extra`）。`check:source-text-contracts` 3 条 needle 随 spec 重构更新（STC-082/090/152）。`make check` 11/11；`test:guards:chain` 2/157（其中 `source-text-contracts` 已修绿；余红 `e2e-migration-readiness` 是 `autoflow_test` 台账 308≠323 的环境存量，与本轮无关）。
+
 ## 本次交接（2026-12-26 · 双端工作台与常用页面减法）
 
 - **入口**：中台 `/workbench` 的示例、常用语与执行频率；会话搜索、`?view=cockpit&section=work-items` 的移动列表；管理员直达工作台、待办及执行记录。客户端本地工作台保留一套输入，目录/模型/权限在输入区选择，检索空态与设置搜索支持窄窗口。

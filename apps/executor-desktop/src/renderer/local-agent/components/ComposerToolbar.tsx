@@ -1,6 +1,6 @@
 import React from 'react';
-import { ArrowUp, ChevronDown, Cpu, Slash, Sparkles, Square } from 'lucide-react';
-import { IconButton, cn } from '../../ui';
+import { ArrowUp, ChevronDown, Cpu, ListPlus, Slash, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
+import { IconButton, Popover, PopoverContent, PopoverTrigger, cn } from '../../ui';
 import type { LocalProviderView, SessionPermissionMode } from '../types';
 import type { HybridModelsSnapshot } from '../hybrid-models-api';
 import type { ModelPickerProps } from './WorkbenchLanding';
@@ -76,6 +76,8 @@ export interface ComposerToolbarProps {
   sendDisabled: boolean;
   /** 发送回调 */
   onSend: () => void;
+  /** 运行中允许入队时提供；点击与 Enter 共用提交路径，不替代停止。 */
+  queueLabel?: string;
   /** 停止/取消回调 */
   onCancel: () => void;
   /** 可选快捷键提示文案 */
@@ -110,6 +112,7 @@ export function ComposerToolbar({
   canCancel,
   sendDisabled,
   onSend,
+  queueLabel,
   onCancel,
   hintText,
 }: ComposerToolbarProps): React.JSX.Element {
@@ -133,12 +136,12 @@ export function ComposerToolbar({
     }
     return raw;
   };
-  const currentModelLabel = resolveModelLabel(model);
   const [pickerComponent, setPickerComponent] = React.useState<React.ComponentType<ModelPickerProps> | null>(null);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [hybridModels, setHybridModels] = React.useState<HybridModelsSnapshot | null>(null);
   const [hybridLoading, setHybridLoading] = React.useState(false);
   const hybridRequestRef = React.useRef(0);
+  const currentModelLabel = resolveModelLabel(model);
 
   async function loadHybridModels(refresh: boolean): Promise<void> {
     const requestId = ++hybridRequestRef.current;
@@ -217,10 +220,14 @@ export function ComposerToolbar({
   const thoughtLevelHint = thoughtLevelDisabled
     ? (thoughtLevelTitle ?? tComposer('composer.thought.relayDisabled'))
     : (thoughtLevelTitle ?? tComposer('composer.thought.title'));
+  const contextTitle = contextWindow == null && usageTitle ? `${context.title} · ${usageTitle}` : context.title;
+  const contextWarning = context.tone === 'danger' || context.tone === 'warn';
+  const optionsLabel = `${tComposer('composer.thought.label')} · ${tComposer('composer.context.label')}`;
+  const submitClass = 'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-ui-sm font-medium transition-colors duration-fast disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
 
   return (
-    <div className="wb-composer-actions mt-2 flex min-w-0 items-center gap-2 border-t border-border-subtle/70 pt-2">
-      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+    <div className="wb-composer-actions mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         {fileTriggerSlot}
 
         {onToggleSlash ? (
@@ -240,11 +247,11 @@ export function ComposerToolbar({
             onMouseDown={(event) => event.preventDefault()}
             onClick={onToggleSlash}
           >
-            <Slash className="size-3.5" aria-hidden="true" />
+            <Slash className="size-4" aria-hidden="true" />
           </IconButton>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex min-w-24 max-w-[220px] flex-1 items-center [&>button]:min-w-0 [&>button]:max-w-full">
         {pickerComponent ? React.createElement(pickerComponent, {
           open: pickerOpen,
           onOpenChange: setPickerOpen,
@@ -262,13 +269,13 @@ export function ComposerToolbar({
         }) : (
           <div
             className={cn(
-              'relative inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
+              'relative inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
               'focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring/30',
             )}
           >
             <Cpu className="size-3.5 shrink-0 text-fg-muted pointer-events-none" aria-hidden="true" />
             <select
-              className="wb-model-select appearance-none border-0 bg-transparent pr-4 text-ui-xs font-medium text-fg-secondary hover:text-fg-primary focus:outline-none focus-visible:outline-none max-w-[200px] truncate cursor-pointer"
+              className="wb-model-select min-w-0 appearance-none border-0 bg-transparent pr-4 text-ui-xs font-medium text-fg-secondary hover:text-fg-primary focus:outline-none focus-visible:outline-none max-w-[200px] truncate cursor-pointer"
               data-testid="wb-model-select"
               aria-label={lt('localWb4.header.model.label')}
               value={model}
@@ -297,62 +304,80 @@ export function ComposerToolbar({
             />
           </div>
         )}
-
-        <div
-          className={cn(
-            'relative inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
-            'focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring/30',
-            thoughtLevelInactive && 'opacity-60',
-          )}
-        >
-          <Sparkles className="size-3.5 shrink-0 text-fg-muted pointer-events-none" aria-hidden="true" />
-          <select
-            className="wb-thought-level-select appearance-none border-0 bg-transparent pr-4 text-ui-xs font-medium text-fg-secondary hover:text-fg-primary focus:outline-none focus-visible:outline-none max-w-[120px] truncate cursor-pointer disabled:cursor-not-allowed"
-            data-testid="wb-thought-level"
-            aria-label={tComposer('composer.thought.label')}
-            value={thoughtLevelValue}
-            disabled={thoughtLevelInactive}
-            title={thoughtLevelHint}
-            onChange={(event) => onThoughtLevelChange?.(event.target.value || undefined)}
-          >
-            <option className="bg-popover text-fg-primary" value="">
-              {tComposer('composer.thought.default')}
-            </option>
-            {thoughtLevelValues.map((value) => (
-              <option className="bg-popover text-fg-primary" key={value} value={value}>
-                {value === 'off' ? tComposer('composer.thought.off') : value}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            className="pointer-events-none -ml-3.5 size-3 shrink-0 text-fg-subtle"
-            aria-hidden="true"
-          />
-        </div>
-
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
         <PermissionMenu
           mode={permissionMode}
           disabled={permissionDisabled}
           onChange={onPermissionModeChange}
         />
-        <span
-          className={cn(
-            'inline-flex h-6 items-center rounded-md border px-2 font-mono text-ui-xs tabular-nums',
-            context.tone === 'danger'
-              ? 'border-danger/30 bg-danger-soft/50 text-danger'
-              : context.tone === 'warn'
-                ? 'border-warning/30 bg-warning-soft/50 text-warning'
-                : 'border-border-subtle bg-menu text-fg-muted',
-          )}
-          data-testid="wb-header-usage"
-          aria-label={`${tComposer('composer.context.label')} ${usageText}`}
-          title={contextWindow == null && usageTitle ? `${context.title} · ${usageTitle}` : context.title}
-        >
-          <span className="text-fg-subtle">{tComposer('composer.context.label')}</span>
-          <span className="ml-1" data-empty={hasUsage ? 'false' : 'true'}>{context.text}</span>
-          {hasUsage ? <span className="ml-0.5 font-sans text-fg-subtle">{usageUnit}</span> : null}
-        </span>
-
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              data-testid="wb-composer-options"
+              aria-label={`${lt('localWb4.rail.moreActions')} · ${optionsLabel}${contextWarning ? ` ${context.text}` : ''}`}
+              title={`${optionsLabel} · ${contextTitle}`}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-ui-sm text-fg-secondary hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring data-[state=open]:bg-menu-hover"
+            >
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+              {lt('localWb4.rail.moreActions')}
+              {contextWarning ? (
+                <span className={cn('tabular-nums', context.tone === 'danger' ? 'text-danger' : 'text-warning')}>
+                  {context.text}
+                </span>
+              ) : null}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent side="top" aria-label={optionsLabel} className="w-64 space-y-2 text-ui-sm">
+            <label className="flex items-center gap-1.5 text-fg-secondary" title={thoughtLevelHint}>
+              <Sparkles className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+              {tComposer('composer.thought.label')}
+              <select
+                className="wb-thought-level-select ml-auto h-8 max-w-[55%] cursor-pointer truncate rounded-md border border-border-subtle bg-menu px-1.5 text-fg-primary hover:bg-menu-hover focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-60"
+                data-testid="wb-thought-level"
+                aria-label={tComposer('composer.thought.label')}
+                value={thoughtLevelValue}
+                disabled={thoughtLevelInactive}
+                title={thoughtLevelHint}
+                onChange={(event) => onThoughtLevelChange?.(event.target.value || undefined)}
+              >
+                <option className="bg-popover text-fg-primary" value="">{tComposer('composer.thought.default')}</option>
+                {thoughtLevelValues.map((value) => (
+                  <option className="bg-popover text-fg-primary" key={value} value={value}>
+                    {value === 'off' ? tComposer('composer.thought.off') : value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {thoughtLevelDisabled ? <p className="text-fg-muted">{thoughtLevelHint}</p> : null}
+            <div className="border-t border-border-subtle pt-2" data-testid="wb-header-usage" title={contextTitle}>
+              <div className="flex items-center justify-between gap-2 text-fg-secondary">
+                {tComposer('composer.context.label')}
+                <span className="tabular-nums" data-empty={hasUsage ? 'false' : 'true'}>
+                  {hasUsage ? `${usageText} ${usageUnit}` : '—'}
+                </span>
+              </div>
+              <p className={cn('mt-1 tabular-nums', context.tone === 'danger' ? 'text-danger' : contextWarning ? 'text-warning' : 'text-fg-muted')}>
+                {context.title}
+              </p>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {active && queueLabel && canSubmitOverride && !sendDisabled && !busy ? (
+          <button
+            type="button"
+            data-testid="wb-queue-submit"
+            title={resolvedHint}
+            onClick={onSend}
+            className={cn(submitClass, 'bg-accent text-accent-fg hover:bg-accent-hover')}
+          >
+            <ListPlus className="size-4" aria-hidden="true" />
+            {queueLabel}
+          </button>
+        ) : null}
         <button
           type="button"
           data-testid="wb-send"
@@ -362,9 +387,7 @@ export function ComposerToolbar({
           onClick={active ? onCancel : onSend}
           title={active ? lt('localWb4.composer.stop') : `${lt('localWb.action.send')} · ${resolvedHint}`}
           className={cn(
-            'inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-ui-xs font-medium whitespace-nowrap select-none cursor-pointer transition-all duration-fast ease-standard',
-            'disabled:pointer-events-none disabled:opacity-45',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+            submitClass,
             active
               ? 'border border-danger/25 bg-danger-soft text-danger hover:bg-danger hover:text-on-danger'
               : 'bg-accent text-accent-fg shadow-xs hover:bg-accent-hover',
@@ -372,10 +395,6 @@ export function ComposerToolbar({
         >
           {active ? (
             <>
-              <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-65" />
-                <span className="relative inline-flex size-1.5 rounded-full bg-current" />
-              </span>
               <Square className="size-2.5 shrink-0 fill-current" aria-hidden="true" />
               <span>{lt('localWb4.composer.stop')}</span>
             </>

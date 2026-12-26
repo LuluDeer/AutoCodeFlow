@@ -93,3 +93,29 @@ export function restoreExecFilters(setters: ExecFilterSetters, f: ExecViewFilter
   setters.setPage(f.page);
   setters.setPageSize(f.pageSize);
 }
+
+type ExecFilterFlagInputs = Pick<
+  ExecFilterInputs,
+  'search' | 'statusFilter' | 'executorFilter' | 'runtimeFilter' | 'triggerTypeFilter' | 'timeRange'
+>;
+
+/** 「清除筛选」按钮与空态文案共用的生效口径：任一筛选非空即真。 */
+export function hasExecViewFilters(inputs: ExecFilterFlagInputs): boolean {
+  return Boolean(
+    inputs.search
+    || inputs.statusFilter?.length
+    || inputs.executorFilter
+    || inputs.runtimeFilter
+    || inputs.triggerTypeFilter
+    || inputs.timeRange,
+  );
+}
+
+/** 次级筛选（运行时 / 触发方式 / 执行器）有值时默认展开，深链与保存视图回填不被藏起来。 */
+export function hasAdvancedExecFilters(
+  executorFilter: string,
+  runtimeFilter: string | undefined,
+  triggerTypeFilter: string | undefined,
+): boolean {
+  return Boolean(executorFilter || runtimeFilter || triggerTypeFilter);
+}
