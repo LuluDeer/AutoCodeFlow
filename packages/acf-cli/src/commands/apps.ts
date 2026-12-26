@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import * as path from 'path';
 import { get, post, put, del, ANALYZE_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../client.js';
-import { intOption, pageOption } from '../args.js';
+import { encodePathParam, intOption, pageOption } from '../args.js';
 import { emitError, emitUsageError, statusColor, UsageError, confirmDestructive } from '../ui.js';
 
 interface Application {
@@ -201,7 +201,7 @@ export function appsCommand(): Command {
     .action(async (id, opts: { json?: boolean }) => {
       const spinner = ora('Fetching application…').start();
       try {
-        const a = await get<Application>(`/applications/${id}`);
+        const a = await get<Application>(`/applications/${encodePathParam(id)}`);
         spinner.stop();
         if (opts.json) {
           console.log(JSON.stringify(a, null, 2));
@@ -362,7 +362,7 @@ export function appsCommand(): Command {
               'Remove "name" from the payload.',
           );
         }
-        const a = await put<Application>(`/applications/${id}`, body);
+        const a = await put<Application>(`/applications/${encodePathParam(id)}`, body);
         spinner.succeed(`Application updated: ${a.id}`);
         console.log(chalk.gray(`  name: ${a.name}  version: ${a.version ?? '-'}  status: ${statusColor('application', a.status)(a.status)}`));
       } catch (e: unknown) {
@@ -379,7 +379,7 @@ export function appsCommand(): Command {
       if (!(await confirmDestructive(`Delete application ${id}?`, { yes: opts.yes }))) return;
       const spinner = ora('Deleting application…').start();
       try {
-        await del(`/applications/${id}`);
+        await del(`/applications/${encodePathParam(id)}`);
         spinner.succeed(`Application ${id} deleted`);
       } catch (e: unknown) {
         emitError('Failed to delete application', e, { spinner });
@@ -399,7 +399,7 @@ export function appsCommand(): Command {
           appName: string;
           analysis: string;
           stats: { totalTasks: number; avgSuccessRate: number; avgDuration: number; criticalTasks: string[] };
-        }>(`/applications/${id}/analyze`, undefined, ANALYZE_TIMEOUT_MS);
+        }>(`/applications/${encodePathParam(id)}/analyze`, undefined, ANALYZE_TIMEOUT_MS);
         spinner.stop();
         console.log(chalk.bold(`\nAI Health Analysis — ${result.appName}`));
         console.log(chalk.gray('─'.repeat(60)));
@@ -480,7 +480,7 @@ export function appsCommand(): Command {
           status?: string;
           executorId?: string;
           approvalStatus?: string | null;
-        }>(`/app-deployments/applications/${id}/deploy`, body);
+        }>(`/app-deployments/applications/${encodePathParam(id)}/deploy`, body);
         // F2（本轮审计）：DEP-04 审批门打开时，后端返回 status=pending +
         // approvalStatus=pending_approval 且**不下发**。旧实现无条件打印
         // `✔ Deployment triggered` 并 exit 0 —— `acf app deploy && …` 会把
@@ -594,7 +594,7 @@ export function appsCommand(): Command {
                 },
               }
             : allExtras;
-        const r = await post<UpgradeAllResult>(`/applications/${appId}/upgrade-all`, body);
+        const r = await post<UpgradeAllResult>(`/applications/${encodePathParam(appId)}/upgrade-all`, body);
         spinner.stop();
         if (opts.json) {
           // ECO-02：响应对象直出（含 rollout 批次信息），退出码语义与下面的人读
@@ -688,7 +688,7 @@ export function appsCommand(): Command {
       const spinner = ora('Setting current version…').start();
       try {
         const r = await post<SetCurrentVersionResult>(
-          `/applications/${appId}/set-current-version`,
+          `/applications/${encodePathParam(appId)}/set-current-version`,
           { versionId },
         );
         spinner.stop();
@@ -733,7 +733,7 @@ export function appsCommand(): Command {
       }
       const spinner = ora('Dispatching version…').start();
       try {
-        const r = await post<DeployVersionResult>(`/applications/${appId}/deploy-version`, {
+        const r = await post<DeployVersionResult>(`/applications/${encodePathParam(appId)}/deploy-version`, {
           versionId,
           ...(executorIds ? { executorIds } : {}),
         });
@@ -823,7 +823,7 @@ export function appsCommand(): Command {
         // getVersionHistory returns `commit` / `deployedAt` (no gitCommit / changeNote)
         const versions = await get<
           Array<{ id: string; version: string; commit?: string; deployedAt?: string; createdAt?: string; status?: string }>
-        >(`/applications/${id}/versions`);
+        >(`/applications/${encodePathParam(id)}/versions`);
         spinner.stop();
         if (opts.json) {
           console.log(JSON.stringify(versions, null, 2));
@@ -891,7 +891,7 @@ export function appsCommand(): Command {
           truncated?: boolean;
           retainedButTruncated?: string[];
         }>(
-          `/applications/${appId}/releases`,
+          `/applications/${encodePathParam(appId)}/releases`,
           { page: opts.page, pageSize: opts.pageSize },
         );
         spinner.stop();

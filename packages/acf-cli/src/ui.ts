@@ -320,15 +320,22 @@ export function exitCodeFor(e: unknown): number {
  */
 const VALUE_TAKING_OPTIONS: ReadonlySet<string> = new Set([
   '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-q', '-s',
-  '--action', '--action-like', '--api-url', '--application', '--body', '--code',
-  '--description', '--end-time', '--env', '--execution', '--executor', '--executors',
-  '--expires', '--ext', '--file', '--from', '--from-line', '--ids', '--json',
-  '--kind', '--keyword', '--language', '--limit', '--max-bytes', '--max-concurrent',
-  '--name', '--note', '--output', '--page', '--page-size', '--params', '--password',
-  '--percentage', '--query', '--reason', '--resource', '--run-mode', '--runtime',
-  '--scope', '--search', '--start-command', '--start-time', '--status', '--strategy',
-  '--tail', '--task', '--to', '--token', '--url', '--user', '--user-id', '--username',
-  '--version', '--wait-timeout',
+  '--action', '--action-like', '--api-url', '--application', '--body', '--category',
+  '--checks', '--code', '--context', '--description', '--end-time', '--env',
+  '--event-type', '--execution', '--executor', '--executors', '--expected-hash',
+  '--expires', '--expires-hours', '--ext', '--file', '--format', '--from',
+  '--from-line', '--hours', '--ids', '--json', '--key-id', '--kind', '--keyword',
+  '--lang', '--language', '--limit', '--max-bytes', '--max-concurrent',
+  '--max-lines', '--max-tokens', '--model', '--models', '--name', '--note',
+  '--output', '--page', '--page-size', '--params', '--password', '--percentage',
+  '--project', '--query', '--reason', '--resource', '--retention-days',
+  '--retention-until', '--run-mode', '--runtime', '--sample-inputs',
+  '--sample-prompt', '--scope', '--scope-id', '--search', '--server', '--session',
+  '--slash', '--slug', '--start-command', '--start-time', '--status',
+  '--sticky-key', '--strategy', '--system-prompt', '--tail', '--task',
+  '--temperature', '--title', '--to', '--token', '--tokens', '--url', '--user',
+  '--user-id', '--username', '--var', '--version', '--visibility',
+  '--wait-timeout',
 ]);
 
 /**

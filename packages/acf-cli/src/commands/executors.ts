@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
+import { encodePathParam } from '../args.js';
 import { emitError, statusColor, confirmDestructive } from '../ui.js';
 
 // Field names aligned with the Executor entity
@@ -142,7 +143,7 @@ export function executorsCommand(): Command {
     .action(async (id, opts: { json?: boolean }) => {
       const spinner = ora('Fetching executor…').start();
       try {
-        const e = await get<Executor>(`/executors/${id}`);
+        const e = await get<Executor>(`/executors/${encodePathParam(id)}`);
         spinner.stop();
         if (opts.json) {
           console.log(JSON.stringify(e, null, 2));
@@ -185,20 +186,22 @@ export function executorsCommand(): Command {
   // id-scoped routes; accepting the appName keeps the UX aligned with
   // `executor list` where the short id is what operators see.
   async function resolveExecutorId(nameOrId: string): Promise<string> {
+    const encoded = encodePathParam(nameOrId, 'nameOrId');
+    const trimmed = nameOrId.trim();
     let exec: Executor | undefined;
     try {
-      exec = await get<Executor>(`/executors/${nameOrId}`);
+      exec = await get<Executor>(`/executors/${encoded}`);
     } catch {
       exec = undefined;
     }
     if (exec?.id) return exec.id;
     const data = await get<Executor[] | { list: Executor[] }>('/executors');
     const executors: Executor[] = Array.isArray(data) ? data : (data.list ?? []);
-    const byName = executors.find((e) => e.appName === nameOrId);
-    const byShortId = executors.find((e) => e.id.startsWith(nameOrId));
+    const byName = executors.find((e) => e.appName === trimmed);
+    const byShortId = executors.find((e) => e.id.startsWith(trimmed));
     const found = byName ?? byShortId;
     if (!found?.id) {
-      throw new Error(`Executor "${nameOrId}" not found (no id match, no appName match, no short-id match)`);
+      throw new Error(`Executor "${trimmed}" not found (no id match, no appName match, no short-id match)`);
     }
     return found.id;
   }
@@ -227,7 +230,7 @@ export function executorsCommand(): Command {
         // (ADMIN-only). Returns { token } — the plaintext is persisted nowhere
         // and never shown again (AUTH-05: optional reason goes to the audit).
         const r = await post<{ token: string }>(
-          `/executors/${id}/rotate-token`,
+          `/executors/${encodePathParam(id)}/rotate-token`,
           opts.reason ? { reason: opts.reason } : undefined,
         );
         spinner.succeed(`Token rotated for executor ${id}`);
@@ -248,7 +251,7 @@ export function executorsCommand(): Command {
         // POST /executors/:id/set-offline — ExecutorController.setOffline
         // (ADMIN-only; distinct from the @Public /executors/offline
         // executor-shutdown callback which is not an admin surface).
-        const e = await post<Executor>(`/executors/${id}/set-offline`);
+        const e = await post<Executor>(`/executors/${encodePathParam(id)}/set-offline`);
         spinner.succeed(`Executor ${id} marked offline`);
         console.log(chalk.gray(`  status: ${e?.status ?? 'offline'}  address: ${e?.address ?? '-'}`));
       } catch (e: unknown) {

@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { get, post, put, patch, del, ANALYZE_TIMEOUT_MS } from '../client.js';
-import { intOption, pageOption } from '../args.js';
+import { encodePathParam, intOption, pageOption } from '../args.js';
 import { emitError, emitErrorJson, emitUsageError, statusColor, UsageError, confirmDestructive, broadcastLabel } from '../ui.js';
 
 interface Task {
@@ -183,7 +183,7 @@ export function tasksCommand(): Command {
     .action(async (id, opts: { json?: boolean }) => {
       const spinner = ora('Fetching task…').start();
       try {
-        const t = await get<Task>(`/tasks/${id}`);
+        const t = await get<Task>(`/tasks/${encodePathParam(id)}`);
         spinner.stop();
         if (opts.json) {
           // ECO-02: --json —— CI/脚本消费面（pretty print 便于人工核查）
@@ -260,7 +260,7 @@ export function tasksCommand(): Command {
         // body 只收显式旗标（undefined 的键不出现）；都不给 ⇒ 单参 post，与改动前逐字节一致。
         const bodyEntries: Array<[string, unknown]> = [['params', params], ['consumeNextFirePoint', opts.consumeNextFirePoint]];
         const body = Object.fromEntries(bodyEntries.filter(([, v]) => v !== undefined));
-        const exec = Object.keys(body).length > 0 ? await post<Execution>(`/tasks/${id}/trigger`, body) : await post<Execution>(`/tasks/${id}/trigger`);
+        const exec = Object.keys(body).length > 0 ? await post<Execution>(`/tasks/${encodePathParam(id)}/trigger`, body) : await post<Execution>(`/tasks/${encodePathParam(id)}/trigger`);
         if (opts.json) {
           // ECO-02 同款：--json —— ora 默认写 stderr，stdout 仍是干净 JSON。
           // P2（CLI-AGENT-UX-AUDIT）：--json **且** --wait 时不在这里输出中间态，
@@ -311,7 +311,7 @@ export function tasksCommand(): Command {
       try {
         // 后端 PaginationDto 只认 page/pageSize——不发送 `limit`，
         // 否则开启 forbidNonWhitelisted 后必然 400（N7/N10）。
-        const data = await get<{ list: Execution[]; total: number }>(`/tasks/${id}/executions`, {
+        const data = await get<{ list: Execution[]; total: number }>(`/tasks/${encodePathParam(id)}/executions`, {
           pageSize: opts.limit,
           page: 1,
         });
@@ -321,7 +321,7 @@ export function tasksCommand(): Command {
         if (opts.showBroadcast && !opts.json) {
           for (const e of data.list ?? []) {
             if (e.isBroadcast !== true) continue;
-            const detail = await get<Execution>(`/tasks/${id}/executions/${e.id}`);
+            const detail = await get<Execution>(`/tasks/${encodePathParam(id)}/executions/${encodePathParam(e.id)}`);
             const ids = detail.broadcastTargetIds;
             // 详情里 `broadcastTargetIds` 为 NULL = 广播行「没有目标集合」
             // （存量行 / 扇出无执行器接单 / 超过扇出上限）⇒ 0，不是缺失。
@@ -397,13 +397,13 @@ export function tasksCommand(): Command {
           // 数值已在 commander 层校验（intOption）：这里不再做 parseInt 兜底——
           // 曾经的 `Math.max(1, parseInt(x) || 50)` 会把 --tail 5o 静默变成 50。
           const tail = opts.tail;
-          const head = await get<{ totalLines: number }>(`/tasks/executions/${execId}/logs`, {
+          const head = await get<{ totalLines: number }>(`/tasks/executions/${encodePathParam(execId)}/logs`, {
             fromLine: 0,
             limit: 1,
           });
           const from = Math.max(0, head.totalLines - tail);
           const data = await get<{ lines: string[]; totalLines: number }>(
-            `/tasks/executions/${execId}/logs`,
+            `/tasks/executions/${encodePathParam(execId)}/logs`,
             { fromLine: from, limit: tail },
           );
           spinner.stop();
@@ -417,7 +417,7 @@ export function tasksCommand(): Command {
         } else {
           const fromLine = opts.fromLine;
           const data = await get<{ lines: string[]; totalLines: number; hasMore: boolean }>(
-            `/tasks/executions/${execId}/logs`,
+            `/tasks/executions/${encodePathParam(execId)}/logs`,
             { fromLine, limit: opts.limit },
           );
           spinner.stop();
@@ -446,7 +446,7 @@ export function tasksCommand(): Command {
         // NETOPT-6④：同步 AI 端点（服务端预算 60s×2）用 120s per-call 覆盖，
         // 否则默认 30s 结构性小于服务端预算，AI 跑满预算成功返回时 CLI 已超时。
         const result = await post<{ aiAnalysis: string }>(
-          `/tasks/${taskId}/executions/${execId}/analyze`,
+          `/tasks/${encodePathParam(taskId)}/executions/${encodePathParam(execId)}/analyze`,
           undefined,
           ANALYZE_TIMEOUT_MS,
         );
@@ -466,7 +466,7 @@ export function tasksCommand(): Command {
       try {
         // NETOPT-6④：同上——suggest-schedule 也是同步 AI 端点。
         const result = await post<{ suggestedCron: string; currentCron: string | null; reasoning: string }>(
-          `/tasks/${id}/suggest-schedule`,
+          `/tasks/${encodePathParam(id)}/suggest-schedule`,
           undefined,
           ANALYZE_TIMEOUT_MS,
         );
@@ -489,7 +489,7 @@ export function tasksCommand(): Command {
     .action(async (id, opts: { json?: boolean }) => {
       const spinner = ora('Fetching stats…').start();
       try {
-        const s = await get<{ successRate: number; avgDuration: number; totalRuns: number; recentExecutions: Execution[] }>(`/tasks/${id}/stats`);
+        const s = await get<{ successRate: number; avgDuration: number; totalRuns: number; recentExecutions: Execution[] }>(`/tasks/${encodePathParam(id)}/stats`);
         spinner.stop();
         if (opts.json) {
           console.log(JSON.stringify(s, null, 2));
@@ -513,7 +513,7 @@ export function tasksCommand(): Command {
       const spinner = ora('Fetching task versions…').start();
       try {
         const versions = await get<Array<{ id: string; version: string; gitCommit?: string; createdBy?: string; description?: string; createdAt: string }>>(
-          `/tasks/${id}/versions`,
+          `/tasks/${encodePathParam(id)}/versions`,
         );
         spinner.stop();
         if (opts.json) {
@@ -559,7 +559,7 @@ export function tasksCommand(): Command {
       }
       const spinner = ora('Rolling back task…').start();
       try {
-        const t = await post<Task>(`/tasks/${id}/versions/${opts.version}/rollback`);
+        const t = await post<Task>(`/tasks/${encodePathParam(id)}/versions/${encodePathParam(opts.version)}/rollback`);
         spinner.succeed(`Task rolled back: ${t.id}`);
         console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
@@ -576,7 +576,7 @@ export function tasksCommand(): Command {
       const spinner = ora('Comparing versions…').start();
       try {
         const diff = await get<Record<string, { old: unknown; new: unknown }>>(
-          `/tasks/${id}/versions/${versionId1}/compare/${versionId2}`,
+          `/tasks/${encodePathParam(id)}/versions/${encodePathParam(versionId1)}/compare/${encodePathParam(versionId2)}`,
         );
         spinner.stop();
         if (opts.json) {
@@ -697,7 +697,7 @@ export function tasksCommand(): Command {
         }
         // R7 (N20): 显式 --executor 覆盖/补写 body.executorId（pinning）。
         if (opts.executor) body.executorId = opts.executor;
-        const t = await patch<Task>(`/tasks/${id}`, body);
+        const t = await patch<Task>(`/tasks/${encodePathParam(id)}`, body);
         spinner.succeed(`Task updated: ${t.id}`);
         console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
@@ -721,7 +721,7 @@ export function tasksCommand(): Command {
       }
       const spinner = ora('Deleting task…').start();
       try {
-        await del(`/tasks/${id}`);
+        await del(`/tasks/${encodePathParam(id)}`);
         spinner.succeed(`Task ${id} deleted`);
       } catch (e: unknown) {
         emitError('Failed to delete task', e, { spinner });
@@ -734,7 +734,7 @@ export function tasksCommand(): Command {
     .action(async (id) => {
       const spinner = ora('Pausing task…').start();
       try {
-        const t = await post<Task>(`/tasks/${id}/pause`);
+        const t = await post<Task>(`/tasks/${encodePathParam(id)}/pause`);
         spinner.succeed(`Task ${id} paused`);
         console.log(chalk.gray(`  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
@@ -748,7 +748,7 @@ export function tasksCommand(): Command {
     .action(async (id) => {
       const spinner = ora('Resuming task…').start();
       try {
-        const t = await post<Task>(`/tasks/${id}/resume`);
+        const t = await post<Task>(`/tasks/${encodePathParam(id)}/resume`);
         spinner.succeed(`Task ${id} resumed`);
         console.log(chalk.gray(`  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
@@ -766,7 +766,7 @@ export function tasksCommand(): Command {
     .action(async (id: string, opts: { output?: string }) => {
       const spinner = ora('Exporting task…').start();
       try {
-        const payload = await get<TaskExportPayload>(`/tasks/${id}/export`);
+        const payload = await get<TaskExportPayload>(`/tasks/${encodePathParam(id)}/export`);
         if (opts.output) {
           try {
             await fs.promises.writeFile(opts.output, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
@@ -863,7 +863,7 @@ export function tasksCommand(): Command {
       try {
         // Promise.all 保序：results[i] 对应 taskIds[i]（失败项为 { id, error }）。
         const results = await post<Array<Record<string, unknown> | undefined>>(
-          `/tasks/batch/${action}`,
+          `/tasks/batch/${encodePathParam(action)}`,
           { taskIds },
         );
         spinner.stop();
@@ -929,7 +929,7 @@ export function tasksCommand(): Command {
       const spinner = ora('Cancelling execution…').start();
       try {
         const r = await post<{ success: boolean; message: string }>(
-          `/tasks/${taskId}/executions/${execId}/kill`,
+          `/tasks/${encodePathParam(taskId)}/executions/${encodePathParam(execId)}/kill`,
         );
         spinner.succeed(r.message || 'Execution cancelled');
       } catch (e: unknown) {
@@ -972,7 +972,7 @@ export function tasksCommand(): Command {
       const spinner = ora(`Task webhook ${action}…`).start();
       try {
         if (action === 'status') {
-          const s = await get<{ enabled: boolean; url: string }>(`/tasks/${taskId}/webhook`);
+          const s = await get<{ enabled: boolean; url: string }>(`/tasks/${encodePathParam(taskId)}/webhook`);
           spinner.stop();
           if (opts.json) {
             console.log(JSON.stringify(s));
@@ -985,7 +985,7 @@ export function tasksCommand(): Command {
           return;
         }
         if (action === 'disable') {
-          const r = await post<{ enabled: false }>(`/tasks/${taskId}/webhook/disable`);
+          const r = await post<{ enabled: false }>(`/tasks/${encodePathParam(taskId)}/webhook/disable`);
           spinner.stop();
           if (opts.json) {
             console.log(JSON.stringify(r));
@@ -999,8 +999,8 @@ export function tasksCommand(): Command {
         // 但 consumer-routes 守卫的静态对账无法把两段参数模板对上 openapi。
         const actionPath =
           action === 'enable'
-            ? `/tasks/${taskId}/webhook/enable`
-            : `/tasks/${taskId}/webhook/rotate`;
+            ? `/tasks/${encodePathParam(taskId)}/webhook/enable`
+            : `/tasks/${encodePathParam(taskId)}/webhook/rotate`;
         const r = await post<{ url: string; secret: string }>(actionPath);
         spinner.stop();
         if (opts.json) {
@@ -1084,7 +1084,7 @@ export function tasksCommand(): Command {
             );
           }
         }
-        const t = await put<Task>(`/tasks/${taskId}/glue`, { source, language });
+        const t = await put<Task>(`/tasks/${encodePathParam(taskId)}/glue`, { source, language });
         spinner.succeed(`Glue script updated: ${t.id}`);
         console.log(
           chalk.gray(`  name: ${t.name}  language: ${language}  bytes: ${Buffer.byteLength(source, 'utf-8')}`),
@@ -1193,14 +1193,14 @@ async function pollExecution(
   waitTimeoutSeconds = 600,
   opts: { json?: boolean } = {},
 ): Promise<void> {
-  const INTERVAL = 2000;
-  const MAX_WAIT = waitTimeoutSeconds * 1000;
+  const encodedExecId = encodePathParam(execId);
+  const INTERVAL = 2000, MAX_WAIT = waitTimeoutSeconds * 1000;
   const spinner = ora('Waiting for execution…').start();
   const start = Date.now();
   while (Date.now() - start < MAX_WAIT) {
     await sleep(INTERVAL);
     try {
-      const exec = await get<Execution>(`/tasks/executions/${execId}`);
+      const exec = await get<Execution>(`/tasks/executions/${encodedExecId}`);
       // killed 是后端 ExecutionStatus 的合法终态（acf task kill / Web 端），
       // 遗漏会让 --wait 在被 kill 后空转到 MAX_WAIT 并误报超时（N10）。
       if (['success', 'failed', 'timeout', 'cancelled', 'killed'].includes(exec.status)) {

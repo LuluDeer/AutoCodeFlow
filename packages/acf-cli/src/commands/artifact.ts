@@ -15,7 +15,7 @@ import { Command } from 'commander';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import { get, getRaw, type RawResponse } from '../client.js';
-import { intOption, pageOption } from '../args.js';
+import { encodePathParam, intOption, pageOption } from '../args.js';
 import { emitError, UsageError } from '../ui.js';
 
 interface ArtifactRow {
@@ -92,7 +92,7 @@ export function artifactCommand(): Command {
         try {
           if (opts.execution) {
             const rows = (await get<ArtifactManifestItem[]>(
-              `/tasks/executions/${opts.execution}/artifacts`,
+              `/tasks/executions/${encodePathParam(opts.execution)}/artifacts`,
             )) ?? [];
             if (opts.json) {
               console.log(JSON.stringify(rows, null, 2));
@@ -168,7 +168,7 @@ export function artifactCommand(): Command {
       ) => {
         try {
           const preview = await get<ArtifactPreview>(
-            `/tasks/executions/${execId}/artifacts/${encodeURIComponent(name)}/preview`,
+            `/tasks/executions/${encodePathParam(execId)}/artifacts/${encodePathParam(name)}/preview`,
             opts.maxBytes ? { maxBytes: opts.maxBytes } : undefined,
           );
           if (opts.json) {
@@ -205,7 +205,7 @@ export function artifactCommand(): Command {
     .action(async (execId: string, name: string, opts: { output?: string }) => {
       try {
         const res: RawResponse = await getRaw(
-          `/tasks/executions/${execId}/artifacts/${encodeURIComponent(name)}`,
+          `/tasks/executions/${encodePathParam(execId)}/artifacts/${encodePathParam(name)}`,
         );
         const dest = opts.output ?? safeArtifactFileName(name);
         if (dest === '-') {

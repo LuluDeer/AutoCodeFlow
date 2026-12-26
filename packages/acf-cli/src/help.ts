@@ -157,6 +157,14 @@ export const EXAMPLES: Record<string, string[]> = {
   'project members': ['acf project members <projectId> --json'],
   'sop list': ['acf sop list --status published', 'acf sop list --json'],
   'sop show': ['acf sop show <sopId> --json'],
+  'sop validate': [
+    'acf sop validate ./daily-report.sop.md   # dry-run schema + security scan (exits 1 when invalid)',
+    'acf sop validate ./daily-report.sop.md --slug daily-report --expected-hash <sha256> --json',
+  ],
+  'sop pull': [
+    'acf sop pull daily-report   # writes ./daily-report.sop.md with YAML front-matter + body',
+    'acf sop pull daily-report -o ./sops/daily-report.sop.md --json',
+  ],
   'agent sessions': [
     'acf agent sessions --status waiting_input',
     'acf agent sessions --json',
@@ -260,6 +268,128 @@ export const EXAMPLES: Record<string, string[]> = {
   'template use': [
     'acf template use <templateId> --name nightly-backup',
     `acf template use <templateId> --name sync --body '{"params":{"KEY":"value"}}'`,
+  ],
+  presence: [
+    'acf presence   # one-screen status of executors, personal nodes, and digital employees',
+    'acf presence --json',
+  ],
+  'agent export': [
+    'acf agent export <sessionId> --format md -o incident-report.md',
+    'acf agent export <sessionId> --format html -o incident-report.html   # self-contained printable HTML',
+    'acf agent export <sessionId> --format json   # raw transcript to stdout',
+  ],
+  'agent kill-switch status': [
+    'acf agent kill-switch status',
+    'acf agent kill-switch status --json',
+  ],
+  'agent kill-switch pause': [
+    'acf agent kill-switch pause --reason "P0 incident: halting all agents"   # global emergency brake (ADMIN)',
+    'acf agent kill-switch pause --project <projectId> --reason "deploy freeze"',
+  ],
+  'agent kill-switch resume': [
+    'acf agent kill-switch resume   # lift global kill switch (ADMIN)',
+    'acf agent kill-switch resume --project <projectId> --reason "incident resolved"',
+  ],
+  'subscriptions health': [
+    'acf subscriptions health   # 24h delivery rates, pending/retrying backlog, dead letters',
+    'acf subscriptions health --status failing --json',
+    'acf subscriptions health <subscriptionId>   # single subscription + last 10 delivery samples',
+  ],
+  'subscriptions replay-all': [
+    'acf subscriptions replay-all <subscriptionId>   # replay up to 50 recent dead letters',
+    'acf subscriptions replay-all <subscriptionId> --json',
+  ],
+  'snippets list': [
+    'acf snippets list   # private + team snippets (pinned first)',
+    'acf snippets list --scope team -q deploy --json',
+  ],
+  'snippets render': [
+    'acf snippets render <snippetId> --var env=prod --var service=billing',
+    'acf snippets render <snippetId> --var env=staging --json',
+  ],
+  'mcp probe': [
+    'acf mcp probe   # probe all registered MCP servers',
+    'acf mcp probe <serverId> --json   # probe a single MCP server',
+  ],
+  'mcp tools': [
+    'acf mcp tools   # list cached tools across MCP servers',
+    'acf mcp tools -q invoice --json',
+  ],
+  'evidence list': [
+    'acf evidence list   # list compliance evidence packs (ADMIN)',
+    'acf evidence list --scope employee --status sealed --json',
+  ],
+  'evidence create': [
+    'acf evidence create --scope employee --scope-id <employeeUuid> --title "Q4 Audit Pack" --from 2026-10-01T00:00:00Z --to 2026-12-31T23:59:59Z',
+    'acf evidence create --scope project --scope-id <projectUuid> --title "Release Handover" --from 2026-12-01T00:00:00Z --to 2026-12-26T23:59:59Z --retention-days 365 --json',
+  ],
+  'evidence verify': [
+    'acf evidence verify <packId>   # recompute canonical SHA-256 and detect tampering (exits 1 on mismatch)',
+    'acf evidence verify <packId> --json',
+  ],
+  doctor: [
+    'acf doctor   # zero-cost 7-domain control-plane self-check (exit 0 ok/warn, 1 problem, 2 unreachable)',
+    'acf doctor --checks infra,key_pools,encryption',
+    'acf doctor --json',
+  ],
+  'gateway dry-run': [
+    'acf gateway dry-run --model balanced --tokens 4000 --max-tokens 1024',
+    'acf gateway dry-run --model reasoning --key-id 3 --vision --tools --json   # exits 1 when denied',
+  ],
+  'orch list': [
+    'acf orch list   # list multi-employee orchestration graphs',
+    'acf orch list -p 1 -n 20 --json',
+  ],
+  'orch export': [
+    'acf orch export <graphId> -o workflow.json   # GitOps declarative JSON export',
+    'acf orch export <graphId> --json',
+  ],
+  'orch validate': [
+    'acf orch validate ./workflow.json   # dry-run DAG + schema validation (exits 1 when invalid)',
+    'acf orch validate ./workflow.json --json',
+  ],
+  'orch status': [
+    'acf orch status <runId>   # inspect run state, waitingOn summary, and node runs',
+    'acf orch status <runId> --json',
+  ],
+  briefing: [
+    'acf briefing   # 24h enterprise ops briefing dashboard (health score, pass rate, action items)',
+    'acf briefing --hours 72 --lang en --json',
+    'acf briefing --hours 24 --markdown > handover.md   # pipe clean Markdown directly into a handover file',
+  ],
+  'exec-diff': [
+    'acf exec-diff <baseId> <targetId>   # compare status, duration delta, param diffs, root-cause clues, and log hunks',
+    'acf exec-diff --last-success <taskId> <executionId>   # compare against the most recent successful run',
+    'acf exec-diff <baseId> <targetId> --max-lines 500 --context 5 --json',
+  ],
+  arena: [
+    'acf arena "Compare Postgres partitioning vs sharding" --models fast,balanced',
+    'acf arena "Draft an incident summary" --models fast,balanced,reasoning --temperature 0.3 --max-tokens 1024 --json',
+  ],
+  'session-share create': [
+    'acf session-share create <sessionId> --expires-hours 24 --note "Incident handover"   # prints plaintext token ONCE',
+    'acf session-share create <sessionId> --expires-hours 168 --visibility private_link --json',
+  ],
+  'session-share list': [
+    'acf session-share list <sessionId>   # list active/expired/revoked shares (metadata only)',
+    'acf session-share list <sessionId> --json',
+  ],
+  'session-share revoke': [
+    'acf session-share revoke <shareId>   # immediately invalidate a share link (idempotent)',
+    'acf session-share revoke <shareId> --json',
+  ],
+  'employee-preflight': [
+    'acf employee-preflight <employeeId>   # exit 0 ready/warnings, 2 blocked',
+    'acf employee-preflight <employeeId> --version <versionId> --project <projectId> --strict   # CI gate: warnings exit 1',
+    'acf employee-preflight <employeeId> --json',
+  ],
+  radar: [
+    'acf radar   # live single-screen ops radar: health bar, kill-switch lamp, presence & backlog',
+    'acf radar --hours 72 --json   # structured telemetry snapshot for dashboards & scripts',
+  ],
+  'init-ci': [
+    'acf init-ci --provider github   # preview GitHub Actions gate workflow (doctor + sop validate + preflight)',
+    'acf init-ci --provider gitlab --strict --output .gitlab-ci.yml   # write strict CI gate pipeline',
   ],
   'config show': ['acf config show', 'acf config show --json'],
   'config set-url': ['acf config set-url http://localhost:3105'],

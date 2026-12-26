@@ -22,8 +22,22 @@
  *   acf exec tail <execId>
  *   acf task lint <file>
  *   acf audit list
- *   acf sop list | show <sopId>
- *   acf agent sessions
+ *   acf sop list | show <sopId> | validate <file> [--slug <slug>] [--expected-hash <sha256>] | pull <slug> [-o <file>]
+ *   acf doctor [--checks <csv>]
+ *   acf gateway dry-run --model <aliasOrModel> [--key-id <id>] [--tokens <n>] [--max-tokens <n>] [--vision] [--tools]
+ *   acf orch list | export <graphId> [-o <file>] | validate <file> | status <runId>
+ *   acf agent sessions | export <sessionId> [--format md|html|json] [-o <file>]
+ *   acf agent kill-switch status | pause --reason <text> [--project <id>] | resume [--project <id>]
+ *   acf presence
+ *   acf subscriptions health [id] | replay-all <id>
+ *   acf snippets list [--scope all|private|team] [-q <query>] | render <id> [--var key=val ...]
+ *   acf mcp probe [serverId] | tools [-q <query>]
+ *   acf evidence list | create --scope <type> --scope-id <id> --title <title> --from <iso> --to <iso> | verify <id>
+ *   acf briefing [--hours 24] [--markdown] [--lang zh|en]
+ *   acf exec-diff <baseId> <targetId> | --last-success <taskId> <executionId>
+ *   acf arena <prompt> --models <m1,m2[,m3]> [--temperature 0.3] [--max-tokens 1024]
+ *   acf session-share create <sessionId> [--expires-hours 24] [--note "..."] | list <sessionId> | revoke <shareId>
+ *   acf employee-preflight <employeeId> [--version <id>] [--project <id>] [--strict]
  *   acf employee list [--directory -q <text>] | chat <employeeId> <message...> | sessions <employeeId> | board <employeeId>
  *   acf employee approvals | approve <sessionId> <approvalKey> [--scope once|session] | deny <sessionId> <approvalKey>
  *   acf apikey create --name <name> --scope <readonly|trigger|manage> [--expires <days>]
@@ -56,6 +70,22 @@ import { templateCommand } from './commands/template.js';
 import { registerChatCommand } from './commands/chat.js';
 import { registerPlanCommand } from './commands/plan.js';
 import { registerWatchCommand } from './commands/watch.js';
+import { presenceCommand } from './commands/presence.js';
+import { subscriptionsCommand } from './commands/subscriptions.js';
+import { snippetsCommand } from './commands/snippets.js';
+import { mcpCommand } from './commands/mcp.js';
+import { evidenceCommand } from './commands/evidence.js';
+import { doctorCommand } from './commands/doctor.js';
+import { gatewayCommand } from './commands/gateway.js';
+import { orchestrationCommand } from './commands/orchestration.js';
+import {
+  briefingCommand,
+  execDiffCommand,
+  arenaCommand,
+  sessionShareCommand,
+  employeePreflightCommand,
+} from './commands/wave48-ops.js';
+import { registerInnovRadarCommands } from './commands/innov-radar.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { redactUrlUserInfo } from './redact.js';
 import { applyExamples } from './help.js';
@@ -157,6 +187,25 @@ program.addCommand(templateCommand());
 registerChatCommand(program);
 registerPlanCommand(program);
 registerWatchCommand(program);
+// Wave 44 CLI-1：企业运维与员工高频效率命令组（在场速览 / 订阅健康与重放 /
+// 指令片段库 / MCP 探活与工具检索 / 合规证据包）。
+program.addCommand(presenceCommand());
+program.addCommand(subscriptionsCommand());
+program.addCommand(snippetsCommand());
+program.addCommand(mcpCommand());
+program.addCommand(evidenceCommand());
+// Wave 46 CLI-2：零消耗控制面自检 Doctor / LLM 网关 Dry-Run / 多员工编排图 CLI。
+program.addCommand(doctorCommand());
+program.addCommand(gatewayCommand());
+program.addCommand(orchestrationCommand());
+// Wave 48 CLI-3：企业运行简报 / 执行对比 / 多模型竞技场 / 会话脱敏分享 / 员工发布前体检。
+program.addCommand(briefingCommand());
+program.addCommand(execDiffCommand());
+program.addCommand(arenaCommand());
+program.addCommand(sessionShareCommand());
+program.addCommand(employeePreflightCommand());
+// Wave 50 INNOV-13：企业运维单屏雷达（radar）与 CI/CD 自动化门禁生成器（init-ci）。
+registerInnovRadarCommands(program);
 
 // acf config show / set
 const configCmd = new Command('config').description('View or update CLI configuration');

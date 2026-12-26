@@ -21,6 +21,7 @@ import { Command } from 'commander';
 import axios from 'axios';
 import chalk from 'chalk';
 import { get, post, normalizeApiBase } from '../client.js';
+import { encodePathParam } from '../args.js';
 import { getApiUrl } from '../config.js';
 import { emitError, emitErrorJson, EXIT_CODES } from '../ui.js';
 // 失败原因 → 可操作建议（与 task trigger --wait 的出口同源，见 tasks.ts）。
@@ -127,7 +128,8 @@ export function execCommand(): Command {
     .option('--json', 'Emit raw JSON lines instead of plain text')
     .action(async (execId: string, opts: { json?: boolean }) => {
       try {
-        const exec = await get<ExecutionRef>(`/tasks/executions/${execId}`);
+        const encodedExecId = encodePathParam(execId, 'execId');
+        const exec = await get<ExecutionRef>(`/tasks/executions/${encodedExecId}`);
         if (!exec?.taskId) {
           throw new Error(`Execution ${execId} not found`);
         }
@@ -138,7 +140,7 @@ export function execCommand(): Command {
           let printed = 0;
           for (;;) {
             const page = await get<LogsPage>(
-              `/tasks/executions/${execId}/logs?fromLine=${fromLine}&limit=2000`,
+              `/tasks/executions/${encodedExecId}/logs?fromLine=${fromLine}&limit=2000`,
             );
             const lines = toLines(page?.lines);
             if (lines.length > 0) {
@@ -179,7 +181,7 @@ export function execCommand(): Command {
         // 2026-10-07 修过的普通请求同类缺陷，SSE 直连 axios 绕过了归一）。
         const { ticket } = await post<SseTicketResponse>('/auth/sse-ticket');
         const base = normalizeApiBase(getApiUrl());
-        const url = `${base}/tasks/${exec.taskId}/executions/${execId}/logs/stream?ticket=${encodeURIComponent(ticket)}`;
+        const url = `${base}/tasks/${encodePathParam(exec.taskId)}/executions/${encodedExecId}/logs/stream?ticket=${encodeURIComponent(ticket)}`;
         const res = await axios.get(url, { responseType: 'stream', timeout: 0 });
 
         // --json：stderr 只留给「单行 JSON 错误」，进度/收尾人读行不写

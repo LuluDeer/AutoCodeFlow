@@ -798,4 +798,68 @@ describe("R36 S1：错误文本里的裸 Bearer / JWT 打码", () => {
       exitSpy.mockRestore();
     }
   });
+
+  it("BUG-PLAT-13：本平台 acf_ API Key 在文本/URL/错误详情/formatApiError/apiErrorToJson 均被脱敏，环境变量名与短串不受影响", async () => {
+    const { redactCredentialText, redactUrlUserInfo, redactErrorDetail } =
+      await import("../redact.js");
+    const { formatApiError } = await import("../client.js");
+    const { apiErrorToJson } = await import("../ui.js");
+
+    const key1 = "acf_12345678";
+    const key2 = "acf_live_a1b2c3d4.e5f6-7890";
+    expect(redactCredentialText(`X-API-Key: ${key1}`)).toBe(
+      "X-API-Key: [redacted]",
+    );
+    expect(
+      redactUrlUserInfo(`https://hooks.example.com/ev?key=${key2}&ok=1`),
+    ).toBe("https://hooks.example.com/ev?key=[redacted]&ok=1");
+    expect(redactCredentialText("[redacted]")).toBe("[redacted]");
+
+    // 大写环境变量名、长度不足 8、以及标识符中间拼接不被误伤
+    for (const safe of [
+      "ACF_API_KEY",
+      "ACF_TOKEN",
+      "ACF_API_URL",
+      "acf_1234567",
+      "my_acf_12345678",
+    ]) {
+      expect(redactCredentialText(safe), safe).toBe(safe);
+    }
+
+    const detail = redactErrorDetail({
+      note: `failed with ${key2}`,
+      list: [key1],
+    });
+    expect(detail).toEqual({ note: "failed with [redacted]", list: [REDACTED] });
+    expect(JSON.stringify(detail)).not.toContain(key1);
+    expect(JSON.stringify(detail)).not.toContain(key2);
+
+    const formatted = formatApiError(axiosError(401, `bad key ${key2}`));
+    expect(formatted).toContain("bad key [redacted]");
+    expect(formatted).not.toContain(key2);
+
+    const errJson = apiErrorToJson("scope", axiosError(401, `bad ${key1}`));
+    expect(errJson.message).toBe("bad [redacted]");
+  });
+});
+
+describe("BUG-PLAT-05：encodePathParam 路径段编码与空白/穿越拒止", () => {
+  it("去首尾空白并 encodeURIComponent 路径穿越与 query/fragment 注入字符", async () => {
+    const { encodePathParam } = await import("../args.js");
+    expect(encodePathParam("  sess-123  ")).toBe("sess-123");
+    expect(encodePathParam("../admin?force=1#frag")).toBe(
+      "..%2Fadmin%3Fforce%3D1%23frag",
+    );
+    expect(encodePathParam("a/b c%20d")).toBe("a%2Fb%20c%2520d");
+  });
+
+  it("拒绝空白字符串与裸 . / ..（抛 UsageError → 退出码 2）", async () => {
+    const { encodePathParam } = await import("../args.js");
+    const { UsageError } = await import("../ui.js");
+    for (const bad of ["", "   ", "\t\n", ".", "..", " .. "]) {
+      expect(() => encodePathParam(bad, "taskId"), JSON.stringify(bad)).toThrow(
+        UsageError,
+      );
+    }
+  });
 });

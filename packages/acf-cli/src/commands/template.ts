@@ -9,6 +9,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
+import { encodePathParam } from '../args.js';
 import { emitError, emitUsageError, UsageError } from '../ui.js';
 
 interface TaskTemplate {
@@ -105,7 +106,7 @@ export function templateCommand(): Command {
       }
       const spinner = ora('Creating task from template…').start();
       try {
-        const task = await post<InstantiatedTask>(`/task-templates/${id}/instantiate`, {
+        const task = await post<InstantiatedTask>(`/task-templates/${encodePathParam(id)}/instantiate`, {
           ...overrides,
           name: opts.name,
         });

@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
-import { pageOption } from '../args.js';
+import { encodePathParam, pageOption } from '../args.js';
 import { emitError, emitUsageError, statusColor } from '../ui.js';
 
 /**
@@ -183,7 +183,7 @@ export function approvalCommand(): Command {
       try {
         // ApprovalActionDto 白名单：{ reason? }（≤200）。未给 note 时不发 body。
         const dep = await post<ApprovalDeployment>(
-          `/app-deployments/${id}/approval/approve`,
+          `/app-deployments/${encodePathParam(id)}/approval/approve`,
           opts.note ? { reason: opts.note } : undefined,
         );
         if (isDispatchConfirmed(dep)) {
@@ -223,7 +223,7 @@ export function approvalCommand(): Command {
       const spinner = ora('Rejecting deployment…').start();
       try {
         const dep = await post<ApprovalDeployment>(
-          `/app-deployments/${id}/approval/reject`,
+          `/app-deployments/${encodePathParam(id)}/approval/reject`,
           opts.note ? { reason: opts.note } : undefined,
         );
         if (isTerminalOutcome(dep, 'rejected')) {
@@ -256,7 +256,7 @@ export function approvalCommand(): Command {
     .action(async (id: string) => {
       const spinner = ora('Cancelling pending request…').start();
       try {
-        const dep = await post<ApprovalDeployment>(`/app-deployments/${id}/approval/cancel`);
+        const dep = await post<ApprovalDeployment>(`/app-deployments/${encodePathParam(id)}/approval/cancel`);
         if (isTerminalOutcome(dep, 'cancelled')) {
           spinner.succeed('Pending deployment request cancelled (row lands FAILED)');
           const approval = dep?.approvalStatus ?? '-';
