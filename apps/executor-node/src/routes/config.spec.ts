@@ -308,4 +308,29 @@ describe('config reload — workDir (WORK_DIR)', () => {
     expect(res.body.error).toMatch(/path traversal/);
     expect(validateExecutionWorkDir).toHaveBeenCalled();
   });
+
+  it('validates workDir and candidate adminUrls atomically before mutating any config field', async () => {
+    const resBadWorkDir = await authPost({
+      maxConcurrentTasks: 4,
+      taskTimeoutSeconds: 99,
+      workDir: 'relative/bad',
+    });
+    expect(resBadWorkDir.status).toBe(400);
+    expect(mockConfig.maxConcurrentTasks).toBe(10);
+    expect(mockConfig.taskTimeoutSeconds).toBe(300);
+
+    // 清空现有 fallback 后传入空 adminApiUrlInternal + 空 adminApiUrls → 400 且零部分写入
+    mockConfig.adminApiUrl = '';
+    const resEmptyAdmin = await authPost({
+      maxConcurrentTasks: 6,
+      adminApiUrlInternal: '',
+      adminApiUrls: ['   '],
+    });
+    expect(resEmptyAdmin.status).toBe(400);
+    expect(resEmptyAdmin.body.error).toMatch(/未配置任何中台/);
+    expect(mockConfig.maxConcurrentTasks).toBe(10);
+    expect(mockConfig.adminApiUrlInternal).toBe('http://old-admin:3105');
+    expect(mockConfig.adminApiUrls).toEqual(['http://old-admin:3105']);
+    expect(initAdminClients).not.toHaveBeenCalled();
+  });
 });

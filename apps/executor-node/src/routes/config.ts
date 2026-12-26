@@ -8,6 +8,7 @@ import * as path from 'path';
 import { verifyToken } from '../middleware/auth';
 import { config } from '../config';
 import { initAdminClients } from '../admin-client';
+import { normalizeAdminApiBaseUrl } from '../admin-api-url';
 import { logger } from '../logger';
 import { listActiveExecutionIds, validateExecutionWorkDir } from './execute';
 // A3-C：协议闸门/响应契约（由 packages/executor-protocol/protocol.json 生成，勿手改产物）
@@ -33,14 +34,21 @@ interface ConfigReloadRequest {
   WORK_DIR?: string;
 }
 
-function rebuildAdminApiUrls(explicitUrls?: string[]): string[] {
+function rebuildAdminApiUrls(
+  explicitUrls?: string[],
+  candidates?: { adminApiUrlInternal?: string; adminApiUrl?: string },
+): string[] {
   const configuredUrls = (explicitUrls ?? [])
     .map((url) => url.trim())
     .filter(Boolean);
 
   if (configuredUrls.length > 0) return configuredUrls;
-  if (config.adminApiUrlInternal) return [config.adminApiUrlInternal];
-  if (config.adminApiUrl) return [config.adminApiUrl];
+  const internalUrl = (
+    candidates ? candidates.adminApiUrlInternal : config.adminApiUrlInternal
+  )?.trim();
+  if (internalUrl) return [internalUrl];
+  const primaryUrl = (candidates ? candidates.adminApiUrl : config.adminApiUrl)?.trim();
+  if (primaryUrl) return [primaryUrl];
   return [];
 }
 
@@ -152,40 +160,9 @@ configRouter.post('/config/reload', async (req: Request, res: Response) => {
       return;
     }
 
-    if (body.maxConcurrentTasks !== undefined) {
-      if (body.maxConcurrentTasks < 1) {
-        res.status(400).json({ error: 'maxConcurrentTasks 必须 >= 1' });
-        return;
-      }
-      config.maxConcurrentTasks = body.maxConcurrentTasks;
-      updatedFields.push('maxConcurrentTasks');
-      logger.info(`Hot-reloaded maxConcurrentTasks=${body.maxConcurrentTasks}`);
-    }
-
-    if (body.taskTimeoutSeconds !== undefined) {
-      if (body.taskTimeoutSeconds < 1) {
-        res.status(400).json({ error: 'taskTimeoutSeconds 必须 >= 1' });
-        return;
-      }
-      config.taskTimeoutSeconds = body.taskTimeoutSeconds;
-      updatedFields.push('taskTimeoutSeconds');
-      logger.info(`Hot-reloaded taskTimeoutSeconds=${body.taskTimeoutSeconds}`);
-    }
-
-    if (body.heartbeatIntervalSeconds !== undefined) {
-      if (body.heartbeatIntervalSeconds < 5 || body.heartbeatIntervalSeconds > 60) {
-        res.status(400).json({ error: 'heartbeatIntervalSeconds 必须在 5 到 60 之间' });
-        return;
-      }
-      config.heartbeatIntervalSeconds = body.heartbeatIntervalSeconds;
-      updatedFields.push('heartbeatIntervalSeconds');
-      logger.info(`Hot-reloaded heartbeatIntervalSeconds=${body.heartbeatIntervalSeconds}`);
-    }
-
-    // WORK_DIR 热切换：新基目录必须是绝对路径、无 ".." 段、真实存在且非
-    // symlink，并复用 execute.ts 的同一套校验（validateExecutionWorkDir，
-    // 规则不得漂移）；存在仍在旧目录运行的执行时拒绝切换，避免运行中的
-    // 任务目录与后续清理/日志回捞路径脱钩。
+    // Phase 1: 原子预校验——在改写任何 config.* / process.env / adminUrls 之前，
+    // 把 workDir 与候选 adminApiUrls 全部校验完毕，拒绝时零部分写入。
+    let resolvedNewWorkDir: string | undefined;
     if (body.workDir !== undefined || body.WORK_DIR !== undefined) {
       const raw = String(body.workDir ?? body.WORK_DIR).trim();
       const isAbsolute = path.isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw);
@@ -219,18 +196,15 @@ configRouter.post('/config/reload', async (req: Request, res: Response) => {
         res.status(400).json({ error: `旧目录上仍有 ${active.length} 个执行在运行，此时不能切换 workDir` });
         return;
       }
-      // config.workDir 是读 process.env 的 getter——热更新写 env 即全链路生效
-      // （含 workDir 派生的日志/回调目录解析路径）。E10：file-logger 的
-      // logsDir 已改惰性解析（getLogsDir 每次经 config.workDir 重算），与
-      // routes/logs.ts 的读路径、callback.ts 的 getCallbackDir 对齐；新增
-      // workDir 派生路径时必须保持"调用期解析"，不得模块加载期固化。
-      process.env.WORK_DIR = resolvedNew;
-      updatedFields.push('workDir');
-      logger.info(`Hot-reloaded workDir=${resolvedNew}`);
+      resolvedNewWorkDir = resolvedNew;
     }
 
     let adminApiUrlsChanged = false;
     let explicitAdminApiUrls: string[] | undefined;
+    let hasValidAdminApiUrl = false;
+    let ignoredEmptyAdminApiUrl = false;
+    let nextAdminApiUrl = config.adminApiUrl;
+    let nextAdminApiUrlInternal = config.adminApiUrlInternal;
 
     if (body.adminApiUrl !== undefined) {
       // Pull-mode config reload root-cause (R12-fix): admin-api omits
@@ -239,24 +213,90 @@ configRouter.post('/config/reload', async (req: Request, res: Response) => {
       // admin client URLs to [] and permanently kills long-poll/heartbeat.
       // An empty value carries no usable information; ignore it (keep the
       // current connection topology) instead of clobbering it.
-      if (typeof body.adminApiUrl === "string" && body.adminApiUrl.trim().length > 0) {
-        config.adminApiUrl = body.adminApiUrl;
+      if (typeof body.adminApiUrl === 'string' && body.adminApiUrl.trim().length > 0) {
+        nextAdminApiUrl = body.adminApiUrl;
         if (body.adminApiUrlInternal === undefined && body.adminApiUrls === undefined) {
-          config.adminApiUrlInternal = body.adminApiUrl;
+          nextAdminApiUrlInternal = body.adminApiUrl;
         }
-        updatedFields.push("adminApiUrl");
+        hasValidAdminApiUrl = true;
         adminApiUrlsChanged = true;
-        logger.info(`Hot-reloaded adminApiUrl=${body.adminApiUrl}`);
       } else {
-        ignoredFields.push("adminApiUrl(empty)");
-        logger.warn("Config reload ignored empty adminApiUrl (kept existing admin URLs)");
+        ignoredEmptyAdminApiUrl = true;
       }
+    }
+
+    if (body.adminApiUrlInternal !== undefined) {
+      nextAdminApiUrlInternal = body.adminApiUrlInternal;
+      adminApiUrlsChanged = true;
+    }
+
+    if (body.adminApiUrls !== undefined) {
+      explicitAdminApiUrls = body.adminApiUrls;
+      adminApiUrlsChanged = true;
+    }
+
+    let nextAdminUrls: string[] | undefined;
+    if (adminApiUrlsChanged) {
+      nextAdminUrls = rebuildAdminApiUrls(explicitAdminApiUrls, {
+        adminApiUrlInternal: nextAdminApiUrlInternal,
+        adminApiUrl: nextAdminApiUrl,
+      });
+      if (nextAdminUrls.map(normalizeAdminApiBaseUrl).filter(Boolean).length === 0) {
+        res.status(400).json({ error: '未配置任何中台（admin）地址' });
+        return;
+      }
+    }
+
+    // Phase 2: 全部校验通过，先切换 admin client（原子，若异常则尚未改写任何 config.*），
+    // 再统一提交内存配置与日志。
+    if (adminApiUrlsChanged && nextAdminUrls) {
+      initAdminClients(nextAdminUrls);
+    }
+
+    if (body.maxConcurrentTasks !== undefined) {
+      config.maxConcurrentTasks = body.maxConcurrentTasks;
+      updatedFields.push('maxConcurrentTasks');
+      logger.info(`Hot-reloaded maxConcurrentTasks=${body.maxConcurrentTasks}`);
+    }
+
+    if (body.taskTimeoutSeconds !== undefined) {
+      config.taskTimeoutSeconds = body.taskTimeoutSeconds;
+      updatedFields.push('taskTimeoutSeconds');
+      logger.info(`Hot-reloaded taskTimeoutSeconds=${body.taskTimeoutSeconds}`);
+    }
+
+    if (body.heartbeatIntervalSeconds !== undefined) {
+      config.heartbeatIntervalSeconds = body.heartbeatIntervalSeconds;
+      updatedFields.push('heartbeatIntervalSeconds');
+      logger.info(`Hot-reloaded heartbeatIntervalSeconds=${body.heartbeatIntervalSeconds}`);
+    }
+
+    if (resolvedNewWorkDir !== undefined) {
+      // config.workDir 是读 process.env 的 getter——热更新写 env 即全链路生效
+      // （含 workDir 派生的日志/回调目录解析路径）。E10：file-logger 的
+      // logsDir 已改惰性解析（getLogsDir 每次经 config.workDir 重算），与
+      // routes/logs.ts 的读路径、callback.ts 的 getCallbackDir 对齐；新增
+      // workDir 派生路径时必须保持"调用期解析"，不得模块加载期固化。
+      process.env.WORK_DIR = resolvedNewWorkDir;
+      updatedFields.push('workDir');
+      logger.info(`Hot-reloaded workDir=${resolvedNewWorkDir}`);
+    }
+
+    if (hasValidAdminApiUrl) {
+      config.adminApiUrl = nextAdminApiUrl;
+      if (body.adminApiUrlInternal === undefined && body.adminApiUrls === undefined) {
+        config.adminApiUrlInternal = nextAdminApiUrlInternal;
+      }
+      updatedFields.push('adminApiUrl');
+      logger.info(`Hot-reloaded adminApiUrl=${body.adminApiUrl}`);
+    } else if (ignoredEmptyAdminApiUrl) {
+      ignoredFields.push('adminApiUrl(empty)');
+      logger.warn('Config reload ignored empty adminApiUrl (kept existing admin URLs)');
     }
 
     if (body.adminApiUrlInternal !== undefined) {
       config.adminApiUrlInternal = body.adminApiUrlInternal;
       updatedFields.push('adminApiUrlInternal');
-      adminApiUrlsChanged = true;
       logger.info(`Hot-reloaded adminApiUrlInternal=${body.adminApiUrlInternal}`);
     }
 
@@ -267,15 +307,12 @@ configRouter.post('/config/reload', async (req: Request, res: Response) => {
     }
 
     if (body.adminApiUrls !== undefined) {
-      explicitAdminApiUrls = body.adminApiUrls;
       updatedFields.push('adminApiUrls');
-      adminApiUrlsChanged = true;
       logger.info(`Hot-reloaded adminApiUrls=${body.adminApiUrls.join(',')}`);
     }
 
-    if (adminApiUrlsChanged) {
-      config.adminApiUrls = rebuildAdminApiUrls(explicitAdminApiUrls);
-      initAdminClients(config.adminApiUrls);
+    if (adminApiUrlsChanged && nextAdminUrls) {
+      config.adminApiUrls = nextAdminUrls;
     }
 
     if (ignoredFields.length > 0) {

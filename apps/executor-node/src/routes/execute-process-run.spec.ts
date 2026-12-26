@@ -198,4 +198,26 @@ describe('BUG-PLAT-12: runProcess 超时与内存看门狗强杀清理', () => {
     expect(proc.stdout.listenerCount('data')).toBe(0);
     expect(proc.stderr.listenerCount('data')).toBe(0);
   });
+
+  it('spawn error 分支：rejected Error 携带已收集的 .logs 与 .exitCode = -1', async () => {
+    const proc = makeFakeProc(9104);
+    spawnMock.mockReturnValueOnce(proc);
+
+    const promise = runProcess('missing-bin', ['a.js'], '/tmp', {}, 30, 'exec-spawn-err');
+    const settledErr = promise.then(
+      () => null,
+      (err: Error & { logs?: string; exitCode?: number }) => err,
+    );
+
+    proc.stdout.emit('data', Buffer.from('partial-before-err\n'));
+    const spawnErr = Object.assign(new Error('spawn missing-bin ENOENT'), { code: 'ENOENT' });
+    proc.emit('error', spawnErr);
+
+    const err = await settledErr;
+    expect(err).toBeInstanceOf(Error);
+    expect(err?.message).toContain('spawn missing-bin ENOENT');
+    expect(err?.logs).toContain('partial-before-err');
+    expect(err?.exitCode).toBe(-1);
+    expect(runningTaskProcessCount()).toBe(0);
+  });
 });

@@ -346,3 +346,50 @@ def test_probe_paths_mirror_executor_node():
     assert "healthRouter.get('/health/live'" in source
     # 本轮补的 alias（与 /health/ready 同一个 handler）
     assert "healthRouter.get('/health/readiness'" in source
+
+
+def test_readiness_returns_503_when_shutting_down(client, monkeypatch):
+    """停机排水期间 /health/ready 必须优先返回 503 not_ready，不再继续接流。"""
+    check_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(health_module, '_is_shutting_down', lambda: True)
+    monkeypatch.setattr(health_module, '_check_admin_api', check_mock)
+    monkeypatch.setattr(health_module, '_resources_ok', lambda: (True, None))
+
+    resp = client.get('/health/ready')
+
+    assert resp.status_code == 503
+    assert resp.json() == {
+        'status': 'not_ready',
+        'reason': 'executor is shutting down',
+    }
+    check_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_readiness_failure_scrubs_admin_url_userinfo(monkeypatch):
+    """adminApiUrl 含 user:pass@ 时，/health/ready 503 载荷必须剥离凭据段。"""
+    monkeypatch.setattr(
+        settings, 'admin_api_url', 'https://deploy-user:s3cr3t@admin.local:3105/api/',
+    )
+    monkeypatch.setattr(settings, 'admin_api_url_internal', '')
+    monkeypatch.setattr(settings, 'admin_api_url_external', '')
+    monkeypatch.setattr(health_module, '_is_shutting_down', lambda: False)
+    monkeypatch.setattr(health_module, '_check_admin_api', AsyncMock(return_value=False))
+
+    resp = await health_module.readiness()
+
+    assert resp.status_code == 503
+    payload = json.loads(resp.body)
+    assert payload['adminApiUrl'] == 'https://admin.local:3105/api'
+    assert 's3cr3t' not in payload['adminApiUrl']
+    assert 'deploy-user' not in payload['adminApiUrl']
+
+
+def test_health_token_delegates_to_auth_static_token_including_dotenv(monkeypatch):
+    """_get_health_token 委托 auth.get_static_token，.env 中的 settings 令牌也能被 /health 正确上报。"""
+    monkeypatch.delenv('EXECUTOR_SHARED_TOKEN', raising=False)
+    monkeypatch.delenv('EXECUTOR_SECRET', raising=False)
+    monkeypatch.setattr(settings, 'executor_shared_token', 'dotenv-shared-token')
+    monkeypatch.setattr(settings, 'executor_secret', '')
+
+    assert health_module._get_health_token() == 'dotenv-shared-token'

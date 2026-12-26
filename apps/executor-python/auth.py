@@ -104,6 +104,7 @@ def _clear_token_conflict() -> None:
 _dynamic_token = None
 _token_expires_at = None
 _token_refresh_interval = 30 * 60  # 30 minutes
+_refresh_seq = 0
 
 # E-11 (parity with executor-node middleware/auth.ts TOKEN_FETCH_BACKOFF_MS):
 # monotonic timestamp of the last failed /token fetch — inbound /api requests
@@ -319,38 +320,44 @@ async def _fetch_token() -> Optional[str]:
     return None
 
 
+async def _refresh_token_locked() -> None:
+    """Refresh token while the caller already holds ``_get_refresh_lock()``."""
+    global _dynamic_token, _token_expires_at, _token_fetch_failed_at, _refresh_seq
+    # E-11 (parity with executor-node middleware/auth.ts TOKEN_FETCH_BACKOFF_MS):
+    # after a failed /token fetch, back off for 30s so admin-api being
+    # unreachable does not make every inbound /api request block on a ~10s
+    # fetch timeout. Clock is monotonic (not wall-clock) — immune to system
+    # time changes.
+    now_mono = time.monotonic()
+    # P1-1（协议 v8）：409 冲突退避优先——单独按指数间隔（30s→10min）计算，
+    # 不与普通失败退避叠加；非 409 失败仍用固定 30s（与 node 对齐）。
+    effective_backoff = (
+        _token_conflict_interval_seconds if _registration_conflict
+        else _TOKEN_FETCH_BACKOFF_SECONDS
+    )
+    if _token_fetch_failed_at and (now_mono - _token_fetch_failed_at) < effective_backoff:
+        return
+    now = datetime.now(timezone.utc)
+    # Refresh if no token, expired, or within 5 minutes of expiration
+    if _token_expires_at is None or now >= _token_expires_at - timedelta(minutes=5):
+        new_token = await _fetch_token()
+        if new_token:
+            _dynamic_token = new_token
+            _token_expires_at = now + timedelta(seconds=_token_refresh_interval)
+            _token_fetch_failed_at = 0.0  # E-11: 成功重置退避计时
+            _refresh_seq += 1
+        else:
+            # E-11: 失败计时——退避期内 inbound 请求跳过刷新，避免每请求一发
+            # 10s 超时炮灰（admin 不可达时 verify_token 每请求走 refresh 链）。
+            _token_fetch_failed_at = now_mono
+
+
 async def _refresh_token_if_needed() -> None:
     """Refresh token if expired or about to expire."""
-    global _dynamic_token, _token_expires_at, _token_fetch_failed_at
     # E-27: 整段「判定 + _fetch_token」持锁执行——并发调用者串行进锁，第一个
     # 刷新后 _token_expires_at 落到未来 30min，后续进锁者重读后直接 return。
     async with _get_refresh_lock():
-        # E-11 (parity with executor-node middleware/auth.ts TOKEN_FETCH_BACKOFF_MS):
-        # after a failed /token fetch, back off for 30s so admin-api being
-        # unreachable does not make every inbound /api request block on a ~10s
-        # fetch timeout. Clock is monotonic (not wall-clock) — immune to system
-        # time changes.
-        now_mono = time.monotonic()
-        # P1-1（协议 v8）：409 冲突退避优先——单独按指数间隔（30s→10min）计算，
-        # 不与普通失败退避叠加；非 409 失败仍用固定 30s（与 node 对齐）。
-        effective_backoff = (
-            _token_conflict_interval_seconds if _registration_conflict
-            else _TOKEN_FETCH_BACKOFF_SECONDS
-        )
-        if _token_fetch_failed_at and (now_mono - _token_fetch_failed_at) < effective_backoff:
-            return
-        now = datetime.now(timezone.utc)
-        # Refresh if no token, expired, or within 5 minutes of expiration
-        if _token_expires_at is None or now >= _token_expires_at - timedelta(minutes=5):
-            new_token = await _fetch_token()
-            if new_token:
-                _dynamic_token = new_token
-                _token_expires_at = now + timedelta(seconds=_token_refresh_interval)
-                _token_fetch_failed_at = 0.0  # E-11: 成功重置退避计时
-            else:
-                # E-11: 失败计时——退避期内 inbound 请求跳过刷新，避免每请求一发
-                # 10s 超时炮灰（admin 不可达时 verify_token 每请求走 refresh 链）。
-                _token_fetch_failed_at = now_mono
+        await _refresh_token_locked()
 
 
 def require_token_enabled() -> bool:
@@ -436,7 +443,7 @@ async def get_current_token() -> str | None:
     return _dynamic_token or _get_static_token() or None
 
 
-async def force_token_refresh() -> Optional[str]:
+async def force_token_refresh(failed_token: Optional[str] = None) -> Optional[str]:
     """R11 (round-11, port of executor-node R10 gap #3 ``forceTokenRefresh``):
     force an immediate token re-fetch, bypassing the 30-minute refresh
     schedule.
@@ -449,20 +456,25 @@ async def force_token_refresh() -> Optional[str]:
     to adopt the matching tokenHash (R9/W3). So one call here heals BOTH the
     bearer credential and the N26 per-execution callback HMAC secret.
 
-    E-11 (parity with executor-node middleware/auth.ts TOKEN_FETCH_BACKOFF_MS):
-    this module's ``_refresh_token_if_needed`` now applies a 30s fetch-failure
-    backoff (the original had none) so a down admin-api does not make every
-    inbound request block on the ~10s fetch timeout. A failed fetch records
-    ``_token_fetch_failed_at`` (monotonic) and the next call within the window
-    returns early; ``request_with_self_heal`` still only reaches here after
-    admin-api actually answered (a 401 verdict, not a connect failure). Returns
-    the current dynamic token
-    (``None`` when the fetch failed, in which case the caller must NOT retry).
+    Lock & generation dedup: ``_token_expires_at`` is invalidated INSIDE
+    ``_get_refresh_lock()`` only after confirming no concurrent refresh already
+    replaced ``failed_token`` (or advanced ``_refresh_seq``). Concurrent 401s
+    therefore share a single ``POST /token`` call instead of clobbering the
+    freshly armed expiry and firing duplicate requests.
     """
     global _token_expires_at
-    _token_expires_at = None
-    await _refresh_token_if_needed()
-    return _dynamic_token
+    seq_before = _refresh_seq
+    async with _get_refresh_lock():
+        # constant-time-exempt: 同源令牌变更检测（非凭据校验）：两侧都是本进程持有
+        # 的令牌值（_dynamic_token 与 failed_token），仅用于并发刷新去重。
+        if _dynamic_token and (
+            (failed_token is not None and _dynamic_token != failed_token)
+            or _refresh_seq != seq_before
+        ):
+            return _dynamic_token
+        _token_expires_at = None
+        await _refresh_token_locked()
+        return _dynamic_token
 
 
 async def request_with_self_heal(
@@ -506,7 +518,7 @@ async def request_with_self_heal(
     if response.status_code != 401:
         return response
 
-    fresh = await force_token_refresh()
+    fresh = await force_token_refresh(failed_token=token)
     # constant-time-exempt: 同源令牌变更检测（非凭据校验）：两侧都是本进程持有的值（fresh=刚取回的 per-executor token，token=刚发出的那个，调用方均传 get_current_token()），无攻击者可控输入，时序无秘密可泄；真校验在 verify_token 用 hmac.compare_digest。
     if not fresh or fresh == token:
         # No usable heal (admin unreachable / token unchanged) — do not retry.

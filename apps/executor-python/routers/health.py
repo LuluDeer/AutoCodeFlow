@@ -1,12 +1,14 @@
 import math
+import re
 import time
+from urllib.parse import urlsplit, urlunsplit
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, PlainTextResponse
 from datetime import datetime, timezone
 from typing import Literal
 from pydantic import ValidationError
 import psutil
-import os
+import auth
 from admin_api import build_admin_api_url, get_admin_api_base_url
 from auth import has_dynamic_token, is_registration_conflict_active
 from config import settings, EXECUTOR_VERSION, PROTOCOL_VERSION
@@ -49,8 +51,28 @@ def _uptime_sec() -> int:
 
 
 def _get_health_token() -> str:
-    """Return the executor auth token using the same precedence as auth.py."""
-    return os.environ.get('EXECUTOR_SHARED_TOKEN') or os.environ.get('EXECUTOR_SECRET') or ''
+    """Return the executor auth token using the same precedence as auth.py (including .env settings)."""
+    return auth.get_static_token() or ''
+
+
+def _is_shutting_down() -> bool:
+    """Read the process-wide shutdown drain flag owned by ``main.py``."""
+    from main import is_shutting_down
+    return is_shutting_down()
+
+
+def _scrub_url_userinfo(url: str) -> str:
+    """Strip embedded userinfo (user[:pass]@) before surfacing a URL in probe payloads."""
+    if not url:
+        return url
+    try:
+        parts = urlsplit(url)
+        if '@' in parts.netloc:
+            _, _, hostport = parts.netloc.rpartition('@')
+            return urlunsplit((parts.scheme, hostport, parts.path, parts.query, parts.fragment))
+    except Exception:
+        pass
+    return re.sub(r'([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#\[\],;]+@', r'\1', url)
 
 
 def record_heartbeat(success: bool) -> None:
@@ -240,7 +262,12 @@ def _ready_json(status_code: int, content: dict) -> JSONResponse:
 
 
 async def _readiness() -> JSONResponse:
-    """Readiness probe — admin 连通性 + 本机资源（A3 三方契约同形）。"""
+    """Readiness probe — shutdown drain gate + admin 连通性 + 本机资源（A3 三方契约同形）。"""
+    if _is_shutting_down():
+        return _ready_json(
+            503,
+            {'status': 'not_ready', 'reason': 'executor is shutting down'},
+        )
     admin_api_ok = await _check_admin_api()
     if not admin_api_ok:
         return _ready_json(
@@ -248,7 +275,7 @@ async def _readiness() -> JSONResponse:
             {
                 'status': 'not_ready',
                 'reason': 'admin-api 不可达',
-                'adminApiUrl': get_admin_api_base_url(),
+                'adminApiUrl': _scrub_url_userinfo(get_admin_api_base_url()),
             },
         )
     ok, reason = _resources_ok()

@@ -343,9 +343,13 @@ async function maybePullConfig(adminConfigVersion: unknown): Promise<void> {  if
     // 复用本地 /api/config/reload 的校验 + 应用路径（schema 闸门 + workDir
     // 校验 + ignored_fields 上报），与 admin 主动推送行为逐字节一致。
     const localUrl = `http://127.0.0.1:${config.port}/api/config/reload`;
+    const authToken = getExecutorAuthToken();
     const local = await axios.post(localUrl, body, {
-      headers: { Authorization: `Bearer ${getExecutorAuthToken()}` },
+      headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
       timeout: 10_000,
+      // 本地回环，不经代理也不跟随重定向（对齐 commands.ts，防止 HTTP_PROXY 截获 Authorization 凭据）。
+      proxy: false,
+      maxRedirects: 0,
     });
     if (local.status >= 200 && local.status < 300) {
       appliedConfigVersion = adminConfigVersion;

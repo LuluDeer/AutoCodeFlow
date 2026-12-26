@@ -357,4 +357,80 @@ describe('P2-B: /api/deploy 的 gitRepo SSRF/凭据闸（真实路由）', () =>
     expect(message).not.toContain('s3cr3t-token');
     expect(message).toContain('git.example.com/team/repo.git');
   });
+
+  it('浅克隆后检出历史 gitCommit：首次 checkout 失败时先按 SHA fetch，再退回 --unshallow 并重试 checkout', async () => {
+    const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    const seenGitArgs: string[][] = [];
+    let checkoutAttempt = 0;
+    jest.spyOn(runCommandLib, 'runCommand').mockImplementation(async (cmd, args) => {
+      if (cmd === 'git') {
+        seenGitArgs.push([...args]);
+        if (args[0] === 'clone') {
+          return { status: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'checkout') {
+          checkoutAttempt += 1;
+          if (checkoutAttempt === 1) {
+            return { status: 1, stdout: '', stderr: `fatal: reference is not a tree: ${sha}` };
+          }
+          return { status: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'fetch' && args.includes('--depth')) {
+          return { status: 1, stdout: '', stderr: 'fatal: remote error: upload-pack: not our ref' };
+        }
+        if (args[0] === 'fetch' && args.includes('--unshallow')) {
+          return { status: 0, stdout: '', stderr: '' };
+        }
+      }
+      return { status: 0, stdout: '', stderr: '' };
+    });
+
+    const res = await request(app)
+      .post('/api/deploy')
+      .send({
+        ...basePayload,
+        deploymentId: 'deploy-pinned-commit',
+        applicationId: 'app-pinned-commit',
+        gitRepo: 'https://example.com/repo.git',
+        gitCommit: sha,
+      });
+    expect(res.status).toBe(200);
+
+    await waitFor(() => checkoutAttempt === 2);
+    expect(seenGitArgs).toEqual([
+      ['clone', '--depth', '1', '--branch', 'main', 'https://example.com/repo.git', '.'],
+      ['checkout', sha],
+      ['fetch', '--depth', '1', 'origin', sha],
+      ['fetch', '--unshallow'],
+      ['checkout', sha],
+    ]);
+  });
+
+  it('git checkout 最终失败时对 stderr 的 URL userinfo 打码', async () => {
+    const sha = 'b1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    jest.spyOn(runCommandLib, 'runCommand').mockImplementation(async (_cmd, args) => {
+      if (args[0] === 'clone') return { status: 0, stdout: '', stderr: '' };
+      return {
+        status: 1,
+        stdout: '',
+        stderr: "error: unable to checkout from 'https://ci:top-secret-pw@git.example.com/org/app.git'",
+      };
+    });
+
+    const res = await request(app)
+      .post('/api/deploy')
+      .send({
+        ...basePayload,
+        deploymentId: 'deploy-co-redact',
+        applicationId: 'app-co-redact',
+        gitRepo: 'https://example.com/repo.git',
+        gitCommit: sha,
+      });
+    expect(res.status).toBe(200);
+
+    await waitFor(() => failedHeartbeats().length > 0);
+    const message = String(failedHeartbeats()[0]?.message ?? '');
+    expect(message).toContain('https://***@git.example.com/org/app.git');
+    expect(message).not.toContain('top-secret-pw');
+  });
 });

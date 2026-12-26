@@ -2246,3 +2246,61 @@ class TestPullCadence:
         assert elapsed < 1.0, f'3 轮满载长轮询耗时 {elapsed:.3f}s —— 仍在客户端叠固定 sleep'
         assert scheduler_module.get_running_count() == 1
         self._reset()
+
+
+class TestPullNonTerminalRejections:
+    """409（重复领取活跃任务）与 503（停机/磁盘水位等瞬态拒绝）不得发 failed 回调。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('status_code,detail', [
+        (409, '执行 exec-dup 已在本执行器上活跃'),
+        (503, '执行器正在停机，不再接收新任务'),
+    ])
+    async def test_pull_once_treats_409_and_503_as_non_terminal(
+        self, monkeypatch, status_code, detail,
+    ):
+        import scheduler as scheduler_module
+        import routers.execute as execute_module
+
+        saved_running = scheduler_module.running_count
+        saved_reserved = scheduler_module._pull_reserved_slots
+        scheduler_module.running_count = 0
+        scheduler_module._pull_reserved_slots = 0
+        scheduler_module.reset_pull_dedup_state_for_test()
+        try:
+            monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 2)
+            monkeypatch.setattr(
+                scheduler_module, 'get_current_token',
+                AsyncMock(return_value='static-token'),
+            )
+            fake_resp = _pull_response(task=_pulled_payload('exec-nonterm'))
+            monkeypatch.setattr(
+                scheduler_module, 'request_with_self_heal',
+                AsyncMock(return_value=fake_resp),
+            )
+            monkeypatch.setattr(scheduler_module, 'run_control_commands', AsyncMock())
+            monkeypatch.setattr(scheduler_module, 'maybe_pull_config', lambda _v: None)
+
+            def reject_accept(*_a, **_kw):
+                raise execute_module.ExecutionRejected(status_code, detail)
+
+            monkeypatch.setattr(execute_module, 'accept_execution', reject_accept)
+            reject_cb = AsyncMock()
+            monkeypatch.setattr(execute_module, 'reject_pulled_execution', reject_cb)
+            warns = []
+            monkeypatch.setattr(
+                scheduler_module.logger, 'warning',
+                lambda msg, *a, **k: warns.append(msg % a if a else msg),
+            )
+
+            outcome = await scheduler_module._pull_once()
+
+            assert outcome == scheduler_module._PULL_OUTCOME_IDLE
+            reject_cb.assert_not_awaited()
+            assert scheduler_module.get_running_count() == 0
+            assert scheduler_module.get_pull_reserved_slots() == 0
+            assert any(f'HTTP {status_code}' in w for w in warns), warns
+        finally:
+            scheduler_module.running_count = saved_running
+            scheduler_module._pull_reserved_slots = saved_reserved
+            scheduler_module.reset_pull_dedup_state_for_test()

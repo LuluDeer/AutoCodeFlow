@@ -33,8 +33,9 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { logger } from '../logger';
-import { post } from '../admin-client';
+import { postWithStaticToken } from '../admin-client';
 import { config } from '../config';
+import { getExecutorInstanceId } from '../executor-instance-id';
 import { downloadFile } from '../lib/download';
 import { assertSafeHttpUrl } from '../lib/ssrf-guard';
 import { isSafePathSegment } from '../safe-path';
@@ -305,9 +306,9 @@ updatePackageRouter.post('/update-package', async (req: Request, res: Response) 
       }
 
       // 3. Report success back to admin-api
-      await post('/api/executor-packages/push-result', {
+      await postWithStaticToken('/api/executor-packages/push-result', {
         packageId: body.packageId,
-        executorId: config.executorId || undefined,
+        executorId: getExecutorInstanceId() || config.executorId || undefined,
         status: 'downloaded',
         version: body.version,
       }).catch((e) => logger.warn(`[update-package] Failed to report push result: ${e.message}`));
@@ -331,9 +332,9 @@ updatePackageRouter.post('/update-package', async (req: Request, res: Response) 
         if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
       } catch (_) { /* already gone */ }
 
-      await post('/api/executor-packages/push-result', {
+      await postWithStaticToken('/api/executor-packages/push-result', {
         packageId: body.packageId,
-        executorId: config.executorId || undefined,
+        executorId: getExecutorInstanceId() || config.executorId || undefined,
         status: 'failed',
         error: msg,
       }).catch(() => {});

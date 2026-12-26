@@ -1622,28 +1622,36 @@ def list_live_execution_entries() -> list['_LiveExecution']:
 # uv venv 窗口、glue、无依赖 python 三处）；注销点：ensure_venv 的 finally、
 # run_task spawn 前 killed 检查点早退、run_task 的 finally（幂等 discard）。
 # main.py lifespan 通过 maintenance.register_live_pool_paths_provider 接线。
-_live_pool_interpreters: set[str] = set()
+_live_pool_interpreters: dict[str, int] = {}
 _live_pool_interpreters_lock = threading.Lock()
 
 
 def _register_live_pool_interpreter(path: 'str | Path') -> None:
-    """登记一个正在被使用的池解释器路径（幂等；str 化后存集合）。"""
+    """登记一个正在被使用的池解释器路径（引用计数 +1，防并发任务间误解除）。"""
+    key = str(path)
     with _live_pool_interpreters_lock:
-        _live_pool_interpreters.add(str(path))
+        _live_pool_interpreters[key] = _live_pool_interpreters.get(key, 0) + 1
 
 
 def _unregister_live_pool_interpreter(path: 'str | Path | None') -> None:
-    """解除登记（幂等 discard；None 或未登记的路径均为无害 no-op）。"""
+    """解除一次池解释器登记（引用计数 -1，归零删除；None 或未登记路径为无害 no-op）。"""
     if path is None:
         return
+    key = str(path)
     with _live_pool_interpreters_lock:
-        _live_pool_interpreters.discard(str(path))
+        count = _live_pool_interpreters.get(key, 0)
+        if count <= 1:
+            _live_pool_interpreters.pop(key, None)
+        else:
+            _live_pool_interpreters[key] = count - 1
 
 
 def list_live_pool_interpreter_paths() -> list[str]:
     """maintenance.register_live_pool_paths_provider 的数据源（快照副本）。"""
     with _live_pool_interpreters_lock:
-        return sorted(_live_pool_interpreters)
+        return sorted(
+            path for path, count in _live_pool_interpreters.items() if count > 0
+        )
 
 
 def _get_task_lock(task_id: str) -> asyncio.Lock:
@@ -3596,7 +3604,7 @@ def accept_execution(
                 f'（大小写不敏感文件系统会共享 .venvs 目录）'
             )
         raise ExecutionRejected(
-            400,
+            409,
             detail,
         )
     # 派发世代：只在传入有限整数时记入上下文；旧中台不派该键 ⇒ 终态回调
@@ -5379,21 +5387,23 @@ async def ensure_venv(
 
     if not venv_dir.exists():
         venv_args = [UV_BIN, 'venv']
-        if python_version is not None:
-            # 已缓存的 venv 直接复用，不需要解释器池参与（AC-16b：同版本复用，
-            # 不重复探测/下载）；只有真要新建 venv 时才解析解释器。
-            pool_python = await _ensure_interpreter(
-                str(python_version), timeout=_interpreter_download_timeout()
-            )
-            venv_args.extend(['--python', str(pool_python)])
-            # NETOPT-6②：`uv venv` 进行中该池目录还没有任何 venv 的 pyvenv.cfg
-            # home 指向它（venv 依赖扫描覆盖不了这个窗口），先登记防并发 LRU
-            # 回收；venv 建成后由 pyvenv.cfg home 接管，失败清理后自然解除。
-            _register_live_pool_interpreter(str(pool_python))
-        # 兼容红线 §4.1：无版本分支的剩余 argv 与改造前逐字节相同。
-        venv_args.extend(['--no-project', str(venv_dir)])
-        logger.info(f'Creating venv with uv: {venv_dir}')
+        pool_python_registered: str | None = None
         try:
+            if python_version is not None:
+                # 已缓存的 venv 直接复用，不需要解释器池参与（AC-16b：同版本复用，
+                # 不重复探测/下载）；只有真要新建 venv 时才解析解释器。
+                pool_python = await _ensure_interpreter(
+                    str(python_version), timeout=_interpreter_download_timeout()
+                )
+                venv_args.extend(['--python', str(pool_python)])
+                # NETOPT-6②：`uv venv` 进行中该池目录还没有任何 venv 的 pyvenv.cfg
+                # home 指向它（venv 依赖扫描覆盖不了这个窗口），先登记防并发 LRU
+                # 回收；venv 建成后由 pyvenv.cfg home 接管，失败清理后自然解除。
+                _register_live_pool_interpreter(str(pool_python))
+                pool_python_registered = str(pool_python)
+            # 兼容红线 §4.1：无版本分支的剩余 argv 与改造前逐字节相同。
+            venv_args.extend(['--no-project', str(venv_dir)])
+            logger.info(f'Creating venv with uv: {venv_dir}')
             try:
                 code, out = await _run_uv(venv_args, UV_VENV_TIMEOUT_SECONDS, env=install_env)
             except asyncio.TimeoutError:
@@ -5410,11 +5420,9 @@ async def ensure_venv(
                 raise RuntimeError(f'uv venv 执行失败：{_truncate_error_message(out)}')
         finally:
             # NETOPT-6②：成功 → pyvenv.cfg home 已指向池目录（依赖扫描接管）；
-            # 失败 → venv 已删/未建成，无依赖者。两条路径都可解除登记。
-            # 条件短路保证 python_version 为 None（pool_python 未绑定）时不求值。
-            _unregister_live_pool_interpreter(
-                str(pool_python) if python_version is not None else None
-            )
+            # 失败 → venv 已删/未建成，无依赖者。严格按是否已登记 1:1 解除。
+            if pool_python_registered is not None:
+                _unregister_live_pool_interpreter(pool_python_registered)
 
     # A-5 检查点：venv 已建好、尚未 pip install——kill 命中即不再装依赖
     # （半成品 venv 留给下次 _venv_reuse_problem 重建，无需特殊清理）。
@@ -5946,6 +5954,17 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     # ---------------------------------------------------------------------
     interpreter_failure: dict | None = None
     resolved_interpreter: str | None = None
+    registered_pool_interpreter: str | None = None
+    pool_interpreter_registered = False
+
+    def _release_registered_pool_interpreter() -> None:
+        nonlocal pool_interpreter_registered, registered_pool_interpreter
+        if pool_interpreter_registered and registered_pool_interpreter is not None:
+            pool_interpreter_registered = False
+            path_to_release = registered_pool_interpreter
+            registered_pool_interpreter = None
+            _unregister_live_pool_interpreter(path_to_release)
+
     if runtime_version is not None and runtime == 'python' and glue_source:
         # AC-11a：glue 不建 venv（FR-11/AC-11b 既有语义逐字保留），但声明了
         # 版本就必须用该版本的解释器执行脚本（仅 python glue 需要解释器；
@@ -5955,9 +5974,11 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 await _ensure_interpreter(runtime_version, timeout=_interpreter_download_timeout())
             )
             # NETOPT-6②：glue 用池解释器直接当 cmd[0] 跑（不建 venv，pyvenv.cfg
-            # 依赖扫描覆盖不了），登记进 liveness 集合阻止 LRU 回收在跑期间删
-            # 目录；run_task 的 finally（与 spawn 前 killed 早退）注销。
+            # 依赖扫描覆盖不了），登记进引用计数表阻止 LRU 回收在跑期间删
+            # 目录；run_task 任一退出路径通过 _release_registered_pool_interpreter 严格 1:1 注销。
             _register_live_pool_interpreter(resolved_interpreter)
+            registered_pool_interpreter = resolved_interpreter
+            pool_interpreter_registered = True
         except Exception as exc:  # noqa: BLE001 - 全部归类为解释器不可获取
             if not _is_interpreter_unavailable(exc):
                 raise
@@ -5969,19 +5990,20 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             return _interpreter_failure_result(
                 runtime_version, exc, pool, started_at, req.executionId,
             )
-
-    if runtime == 'python' and not requirements and runtime_version is not None:
+    elif runtime == 'python' and not requirements and runtime_version is not None:
         # AC-04c + D14：无依赖的 python 任务**同样**要按声明版本运行——它不建
         # venv，但解释器必须换。这条分支此前只在 glue 里处理，于是无依赖 +
         # 声明版本的任务会静默落回宿主解释器（D14 明令禁止的降级）。取不到
-        # 就明确失败，绝不回退。
+        # 就明确失败，绝不回退。使用 elif 避免 glue+无依赖场景重复登记。
         try:
             resolved_interpreter = str(
                 await _ensure_interpreter(runtime_version, timeout=_interpreter_download_timeout())
             )
             # NETOPT-6②：无依赖 python 同样直接跑池解释器（不建 venv），登记
-            # 进 liveness 集合；run_task 的 finally（与 spawn 前 killed 早退）注销。
+            # 进引用计数表；任一退出路径通过 _release_registered_pool_interpreter 严格 1:1 注销。
             _register_live_pool_interpreter(resolved_interpreter)
+            registered_pool_interpreter = resolved_interpreter
+            pool_interpreter_registered = True
         except Exception as exc:  # noqa: BLE001 - 全部归类为解释器不可获取
             if not _is_interpreter_unavailable(exc):
                 raise
@@ -5994,126 +6016,129 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 runtime_version, exc, pool, started_at, req.executionId,
             )
 
-    if runtime == 'python':
-        if requirements:
-            # Each task ID maps to a persistent venv; same task reuses the same env
-            _validate_requirements(requirements)
-            # FR-16/D6: task_id already carries the version signature
-            # (_derive_task_key) — `.venvs/<id>` vs `.venvs/<id>-3.7` — so a
-            # declared-version change can never reuse the old venv (AC-16a).
-            venv_dir = Path(settings.work_dir) / '.venvs' / task_id
-            # 第十一轮审计 R6（P0/P1）防御纵深：即使上面的键校验被短路/未来重构
-            # 绕过，也绝不让拼接后的目录逃出 `.venvs`。resolve() 后必须是该根的直接
-            # 子目录且末段与 task_id 逐字一致；违反即抛出，走 _run_and_callback 的
-            # 既有失败通道（与非法 requirements 同族，不是未捕获 500）。
-            venvs_root = (Path(settings.work_dir) / '.venvs').resolve()
-            resolved_venv_dir = venv_dir.resolve()
-            if resolved_venv_dir.parent != venvs_root or resolved_venv_dir.name != task_id:
-                raise UnsafeTaskKeyError(
-                    f'不安全的 venv 目录：{venv_dir} 解析为 {resolved_venv_dir}，'
-                    f'不是 {venvs_root} 的直接子目录'
+    entered_exec_try = False
+    try:
+        if runtime == 'python':
+            if requirements:
+                # Each task ID maps to a persistent venv; same task reuses the same env
+                _validate_requirements(requirements)
+                # FR-16/D6: task_id already carries the version signature
+                # (_derive_task_key) — `.venvs/<id>` vs `.venvs/<id>-3.7` — so a
+                # declared-version change can never reuse the old venv (AC-16a).
+                venv_dir = Path(settings.work_dir) / '.venvs' / task_id
+                # 第十一轮审计 R6（P0/P1）防御纵深：即使上面的键校验被短路/未来重构
+                # 绕过，也绝不让拼接后的目录逃出 `.venvs`。resolve() 后必须是该根的直接
+                # 子目录且末段与 task_id 逐字一致；违反即抛出，走 _run_and_callback 的
+                # 既有失败通道（与非法 requirements 同族，不是未捕获 500）。
+                venvs_root = (Path(settings.work_dir) / '.venvs').resolve()
+                resolved_venv_dir = venv_dir.resolve()
+                if resolved_venv_dir.parent != venvs_root or resolved_venv_dir.name != task_id:
+                    raise UnsafeTaskKeyError(
+                        f'不安全的 venv 目录：{venv_dir} 解析为 {resolved_venv_dir}，'
+                        f'不是 {venvs_root} 的直接子目录'
+                    )
+                # E6: ensure_venv mutates .venvs/<task_id> — its only production
+                # call site is here inside run_task, which only runs under the
+                # per-task lock from _run_and_callback, so venv creation/install
+                # never runs concurrently for the same task (E8 additionally
+                # protects a live task's venv dir from the disk TTL sweep).
+                try:
+                    python_bin = await ensure_venv(
+                        venv_dir, requirements, python_version=runtime_version,
+                        # A-5：kill 已下达时中断 venv/依赖安装，静默收敛。
+                        should_cancel=lambda: _prepare_cancelled(entry),
+                        # 第十一轮审计 R6：ensure_venv 内部所有 rmtree 前的最后一道根断言。
+                        venvs_root=Path(settings.work_dir) / '.venvs',
+                    )
+                except _PrepareCancelled:
+                    # A-5：kill 在 venv/依赖安装阶段下达——killed 回调已由 kill
+                    # 端点推送（proc is None 分支），这里静默早退、释放槽位。
+                    return _killed_prepare_result(started_at)
+                except Exception as exc:  # noqa: BLE001 - 仅解释器类失败改写留痕
+                    if not _is_interpreter_unavailable(exc):
+                        raise
+                    return _interpreter_failure_result(
+                        str(runtime_version), exc, _pool_summary(), started_at, req.executionId,
+                    )
+                resolved_interpreter = str(python_bin)
+                cmd = [str(python_bin), entrypoint]
+            else:
+                # W-02 follow-up (windows-findings): hardcoded `python3` is absent on
+                # Windows (Store stub returns 9009), so every non-venv python runtime
+                # and python glue task failed to launch there. sys.executable is the
+                # interpreter running this executor and exists on every platform; the
+                # task inherits the same stdlib the executor was validated against.
+                #
+                # AC-10a/AC-04c 兼容红线：无声明版本 → `sys.executable` 逐字节不变。
+                # 声明版本 → 用池内该版本解释器（解析已在上面完成，取不到即已返回
+                # 失败，绝不落到这里）。
+                cmd = [resolved_interpreter or sys.executable, entrypoint]
+        elif runtime == 'node':
+            node_exe = 'node.exe' if sys.platform == 'win32' else 'node'
+            cmd = [node_exe, entrypoint]
+            if requirements:
+                # P3-18（执行器服务审计，2026-10-26）：node 依赖在本执行器上
+                # **显式失败**而不是带着警告继续——旧实现只 warn 后照跑，任务
+                # 在运行期以 MODULE_NOT_FOUND 死掉且无 failureReason 分类。
+                # 归 runtime_missing（与 node 侧「runtime 不可用」同族：声明的
+                # 运行面在这台机器上不完整，处置动作 = 改派 node 执行器）。
+                # 正常调度按 capabilities 过滤不会把 node+requirements 任务派到
+                # 本侧；这条闸只对直连派发 / 能力误报的路径快速失败。
+                logger.warning(
+                    'Task %s: runtime=node with requirements %s rejected — '
+                    'npm dependency installation is not supported on the python '
+                    'executor (dispatch should filter by capabilities)',
+                    task.get('name'), requirements,
                 )
-            # E6: ensure_venv mutates .venvs/<task_id> — its only production
-            # call site is here inside run_task, which only runs under the
-            # per-task lock from _run_and_callback, so venv creation/install
-            # never runs concurrently for the same task (E8 additionally
-            # protects a live task's venv dir from the disk TTL sweep).
-            try:
-                python_bin = await ensure_venv(
-                    venv_dir, requirements, python_version=runtime_version,
-                    # A-5：kill 已下达时中断 venv/依赖安装，静默收敛。
-                    should_cancel=lambda: _prepare_cancelled(entry),
-                    # 第十一轮审计 R6：ensure_venv 内部所有 rmtree 前的最后一道根断言。
-                    venvs_root=Path(settings.work_dir) / '.venvs',
-                )
-            except _PrepareCancelled:
-                # A-5：kill 在 venv/依赖安装阶段下达——killed 回调已由 kill
-                # 端点推送（proc is None 分支），这里静默早退、释放槽位。
-                return _killed_prepare_result(started_at)
-            except Exception as exc:  # noqa: BLE001 - 仅解释器类失败改写留痕
-                if not _is_interpreter_unavailable(exc):
-                    raise
-                return _interpreter_failure_result(
-                    str(runtime_version), exc, _pool_summary(), started_at, req.executionId,
-                )
-            resolved_interpreter = str(python_bin)
-            cmd = [str(python_bin), entrypoint]
+                return {
+                    'success': False,
+                    'logs': '',
+                    'exitCode': None,
+                    # 文案同时承载两个职责：给用户指路（改派/去依赖）+ 命中
+                    # _refine_failure_reason 的 runtime_missing 规则（`runtime
+                    # "node" 不可用` 骨架，与 node 侧「runtime "node" 不可用」
+                    # 同族，两侧行为同判）。
+                    'errorMessage': (
+                        '本执行器（python executor）不支持 runtime=node 的依赖安装：'
+                        'runtime "node" 不可用（该任务声明了 requirements，'
+                        '本执行器不具备 node 依赖运行面）；'
+                        '请改派 node 执行器或去掉依赖声明'
+                    ),
+                    'durationMs': int((time.monotonic() - started_at) * 1000),
+                }
+        elif runtime == 'shell':
+            cmd = _build_shell_cmd(work_dir, entrypoint)
         else:
-            # W-02 follow-up (windows-findings): hardcoded `python3` is absent on
-            # Windows (Store stub returns 9009), so every non-venv python runtime
-            # and python glue task failed to launch there. sys.executable is the
-            # interpreter running this executor and exists on every platform; the
-            # task inherits the same stdlib the executor was validated against.
-            #
-            # AC-10a/AC-04c 兼容红线：无声明版本 → `sys.executable` 逐字节不变。
-            # 声明版本 → 用池内该版本解释器（解析已在上面完成，取不到即已返回
-            # 失败，绝不落到这里）。
-            cmd = [resolved_interpreter or sys.executable, entrypoint]
-    elif runtime == 'node':
-        node_exe = 'node.exe' if sys.platform == 'win32' else 'node'
-        cmd = [node_exe, entrypoint]
-        if requirements:
-            # P3-18（执行器服务审计，2026-10-26）：node 依赖在本执行器上
-            # **显式失败**而不是带着警告继续——旧实现只 warn 后照跑，任务
-            # 在运行期以 MODULE_NOT_FOUND 死掉且无 failureReason 分类。
-            # 归 runtime_missing（与 node 侧「runtime 不可用」同族：声明的
-            # 运行面在这台机器上不完整，处置动作 = 改派 node 执行器）。
-            # 正常调度按 capabilities 过滤不会把 node+requirements 任务派到
-            # 本侧；这条闸只对直连派发 / 能力误报的路径快速失败。
-            logger.warning(
-                'Task %s: runtime=node with requirements %s rejected — '
-                'npm dependency installation is not supported on the python '
-                'executor (dispatch should filter by capabilities)',
-                task.get('name'), requirements,
-            )
             return {
                 'success': False,
                 'logs': '',
                 'exitCode': None,
-                # 文案同时承载两个职责：给用户指路（改派/去依赖）+ 命中
-                # _refine_failure_reason 的 runtime_missing 规则（`runtime
-                # "node" 不可用` 骨架，与 node 侧「runtime "node" 不可用」
-                # 同族，两侧行为同判）。
-                'errorMessage': (
-                    '本执行器（python executor）不支持 runtime=node 的依赖安装：'
-                    'runtime "node" 不可用（该任务声明了 requirements，'
-                    '本执行器不具备 node 依赖运行面）；'
-                    '请改派 node 执行器或去掉依赖声明'
-                ),
+                'errorMessage': f'不支持的 runtime：{runtime}',
                 'durationMs': int((time.monotonic() - started_at) * 1000),
             }
-    elif runtime == 'shell':
-        cmd = _build_shell_cmd(work_dir, entrypoint)
-    else:
-        return {
-            'success': False,
-            'logs': '',
-            'exitCode': None,
-            'errorMessage': f'不支持的 runtime：{runtime}',
-            'durationMs': int((time.monotonic() - started_at) * 1000),
-        }
 
-    logger.info(f'Running task {task.get("name")} [{req.executionId}]: {cmd}')
+        logger.info(f'Running task {task.get("name")} [{req.executionId}]: {cmd}')
 
-    # E4: kill arrived while still queued/preparing (no live process yet) — the
-    # kill endpoint already pushed the terminal killed callback and unregistered
-    # the execution; bail out before spawning anything.
-    if entry is not None and entry.cancelled:
-        # NETOPT-6②：尚未 spawn，先解除池解释器 liveness 登记再退出
-        # （下方大 try 的 finally 覆盖不到这里；幂等 discard，其余路径为 no-op）。
-        _unregister_live_pool_interpreter(resolved_interpreter)
-        return {
-            'success': False,
-            'logs': '',
-            'exitCode': None,
-            'errorMessage': '已按中台请求终止该执行',
-            'durationMs': int((time.monotonic() - started_at) * 1000),
-        }
+        # E4: kill arrived while still queued/preparing (no live process yet) — the
+        # kill endpoint already pushed the terminal killed callback and unregistered
+        # the execution; bail out before spawning anything.
+        if entry is not None and entry.cancelled:
+            return {
+                'success': False,
+                'logs': '',
+                'exitCode': None,
+                'errorMessage': '已按中台请求终止该执行',
+                'durationMs': int((time.monotonic() - started_at) * 1000),
+            }
 
-    log_file = work_dir / f'{req.executionId}.log'
-    # S4-C2：看门狗句柄在 try 之前初始化——finally 才能无条件 stop（spawn 之前
-    # 就抛异常时它是 None，stop 是零开销）。
-    memory_watchdog = None
+        log_file = work_dir / f'{req.executionId}.log'
+        # S4-C2：看门狗句柄在 try 之前初始化——finally 才能无条件 stop（spawn 之前
+        # 就抛异常时它是 None，stop 是零开销）。
+        memory_watchdog = None
+        entered_exec_try = True
+    finally:
+        if not entered_exec_try:
+            _release_registered_pool_interpreter()
     try:
         # SEC-NEW (F-1): 沙箱包装——bwrap 用户命名空间 + 只读根文件系统 +
         # PrivateTmp（TASK_SANDBOX=bwrap 时生效）。fail-closed：配置启用但
@@ -6431,8 +6456,6 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         # callback ownership), matching node's release-on-completion posture.
         if entry is not None:
             entry.proc = None
-        # NETOPT-6②：解除池解释器 liveness 登记（幂等 discard——glue/无依赖
-        # python 路径登记过 resolved_interpreter；venv 路径的 python_bin 是
-        # venv shim 而非池路径，discard 未登记键为无害 no-op。变量在解释器
-        # 解析段无条件初始化为 None，finally 处必已绑定）。
-        _unregister_live_pool_interpreter(resolved_interpreter)
+        # NETOPT-6②：按本地登记标记严格 1:1 解除池解释器引用计数（若此前早退已释放，
+        # 此处为无害 no-op，绝不二次递减）。
+        _release_registered_pool_interpreter()

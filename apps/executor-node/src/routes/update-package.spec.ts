@@ -29,10 +29,14 @@ jest.mock('../admin-client', () => ({
   },
   // Named exports used by update-package route
   post: jest.fn().mockResolvedValue({ data: {} }),
+  postWithStaticToken: jest.fn().mockResolvedValue({ data: {} }),
   get: jest.fn().mockResolvedValue({ data: {} }),
   put: jest.fn().mockResolvedValue({ data: {} }),
   del: jest.fn().mockResolvedValue({ data: {} }),
   reportExecutorStatus: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../executor-instance-id', () => ({
+  getExecutorInstanceId: jest.fn(() => 'exec-inst-from-id'),
 }));
 
 import { updatePackageRouter } from './update-package';
@@ -125,7 +129,10 @@ async function closeServer(server: http.Server): Promise<void> {
 describe('C7: GET /api/update-package/status — 相位读面', () => {
   const app = makeApp();
   const actualCrypto = jest.requireActual('crypto') as typeof import('crypto');
-  const { post } = jest.requireMock('../admin-client') as { post: jest.Mock };
+  const { post, postWithStaticToken } = jest.requireMock('../admin-client') as {
+    post: jest.Mock;
+    postWithStaticToken: jest.Mock;
+  };
   // 相位全集：读面只允许这五个字面量（多一个 = 未经分支证明的相位）。
   const PHASES = ['idle', 'downloading', 'verifying', 'applying', 'failed'];
 
@@ -271,7 +278,7 @@ describe('C7: GET /api/update-package/status — 相位读面', () => {
     const downloadSpy = jest.spyOn(downloadLib, 'downloadFile').mockResolvedValue(payload.length);
     const phases: string[] = [];
     try {
-      post.mockResolvedValue({ data: {} });
+      postWithStaticToken.mockResolvedValue({ data: {} });
       const res = await request(app)
         .post('/api/update-package')
         .send({
@@ -301,11 +308,16 @@ describe('C7: GET /api/update-package/status — 相位读面', () => {
       // 成功终态**不得**留旧错误（否则桌面会把一次好推送显示成失败原因）。
       expect(settled.body.error).toBeUndefined();
       // 下载+校验通过只算「已下载」，回中台的状态仍是 downloaded 而不是 applied。
-      const pushed = post.mock.calls.find(
+      const pushed = postWithStaticToken.mock.calls.find(
         (c: unknown[]) => c[0] === '/api/executor-packages/push-result',
       );
+      expect(post).not.toHaveBeenCalled();
       expect((pushed as unknown[])[1]).toEqual(
-        expect.objectContaining({ status: 'downloaded', version: '4.4.0' }),
+        expect.objectContaining({
+          executorId: 'exec-inst-from-id',
+          status: 'downloaded',
+          version: '4.4.0',
+        }),
       );
       // E-43：本执行器不做解包/替换 ⇒ 全程不得出现 applying（那是「已生效」的暗示）。
       expect(phases).not.toContain('applying');
@@ -560,7 +572,10 @@ describe('POST /api/update-package — download behaviour', () => {
   const actualFs = jest.requireActual('fs') as typeof fs;
   const actualHttp = jest.requireActual('http') as typeof import('http');
   const actualCrypto = jest.requireActual('crypto') as typeof import('crypto');
-  const { post } = jest.requireMock('../admin-client') as { post: jest.Mock };
+  const { post, postWithStaticToken } = jest.requireMock('../admin-client') as {
+    post: jest.Mock;
+    postWithStaticToken: jest.Mock;
+  };
 
   const app = makeApp();
 
@@ -638,7 +653,7 @@ describe('POST /api/update-package — download behaviour', () => {
     const _realCwd = process.cwd();
     const spyCwd = jest.spyOn(process, 'cwd').mockReturnValue(tmpDir);
     try {
-      post.mockResolvedValue({ data: {} });
+      postWithStaticToken.mockResolvedValue({ data: {} });
       const res = await request(app)
         .post('/api/update-package')
         .send({
@@ -654,7 +669,7 @@ describe('POST /api/update-package — download behaviour', () => {
       // Wait until the flow settles
       for (let i = 0; i < 200; i++) {
         const status = await request(app).get('/api/update-package/status');
-        if (status.body.inProgress === false && seen.length > 0 && post.mock.calls.length > 0) break;
+        if (status.body.inProgress === false && seen.length > 0 && postWithStaticToken.mock.calls.length > 0) break;
         await new Promise((r) => setTimeout(r, 25));
       }
 
@@ -664,10 +679,15 @@ describe('POST /api/update-package — download behaviour', () => {
       expect(settled.body.inProgress).toBe(false);
 
       expect(seen).toEqual(['Bearer test-shared-token']);
-      const pushed = post.mock.calls.find((c: unknown[]) => c[0] === '/api/executor-packages/push-result');
+      expect(post).not.toHaveBeenCalled();
+      const pushed = postWithStaticToken.mock.calls.find((c: unknown[]) => c[0] === '/api/executor-packages/push-result');
       expect(pushed).toBeDefined();
       expect((pushed as unknown[])[1]).toEqual(
-        expect.objectContaining({ packageId: 'pkg-download-test', status: 'downloaded' }),
+        expect.objectContaining({
+          packageId: 'pkg-download-test',
+          executorId: 'exec-inst-from-id',
+          status: 'downloaded',
+        }),
       );
       // The downloaded file is kept for the deployment pipeline
       expect(actualFs.existsSync(path.join(tmpDir, '.pkg-updates', 'pkg-download-test.zip'))).toBe(true);
@@ -707,7 +727,7 @@ describe('POST /api/update-package — download behaviour', () => {
     const wrongChecksum = 'f'.repeat(64); // 与 payload 的真实 sha256 必然不同
     const tmpFile = path.join(tmpDir, '.pkg-updates', 'pkg-sum-test.zip');
     try {
-      post.mockResolvedValue({ data: {} });
+      postWithStaticToken.mockResolvedValue({ data: {} });
       const res = await request(app)
         .post('/api/update-package')
         .send({
@@ -723,15 +743,17 @@ describe('POST /api/update-package — download behaviour', () => {
       // 等到失败回执真正推出（推回执发生在 catch 里、unlink 之后）
       let pushed: unknown[] | undefined;
       for (let i = 0; i < 200; i++) {
-        pushed = post.mock.calls.find((c: unknown[]) => c[0] === '/api/executor-packages/push-result');
+        pushed = postWithStaticToken.mock.calls.find((c: unknown[]) => c[0] === '/api/executor-packages/push-result');
         const settled = await request(app).get('/api/update-package/status');
         if (pushed && settled.body.inProgress === false) break;
         await new Promise((r) => setTimeout(r, 25));
       }
+      expect(post).not.toHaveBeenCalled();
       expect(pushed).toBeDefined();
       expect((pushed as unknown[])[1]).toEqual(
         expect.objectContaining({
           packageId: 'pkg-sum-test',
+          executorId: 'exec-inst-from-id',
           status: 'failed',
           error: expect.stringMatching(/校验和不匹配/),
         }),

@@ -572,9 +572,13 @@ export function runProcess(
           ? '（cwd 路径超过 Windows MAX_PATH（260）——请启用 LongPathsEnabled '
             + '或缩短 WORK_DIR）'
           : '';
-      (err as Error & { logs?: string; exitCode?: number }).logs = logBuffer.toString();
-      (err as Error & { exitCode?: number }).exitCode = -1;
-      reject(new Error(`${err.message}${hint}`));
+      const wrapped = new Error(`${err.message}${hint}`) as Error & {
+        logs?: string;
+        exitCode?: number;
+      };
+      wrapped.logs = logBuffer.toString();
+      wrapped.exitCode = -1;
+      reject(wrapped);
     });
   });
 }

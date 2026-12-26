@@ -2604,10 +2604,10 @@ def test_execute_module_registers_heartbeat_provider():
         execute_module.unregister_live_execution('exec-wired')
 
 
-def test_execute_duplicate_execution_id_returns_400(auth_client, monkeypatch):
-    """E7 (node execute.ts:339-342 parity): a second /execute for an
+def test_execute_duplicate_execution_id_returns_409(auth_client, monkeypatch):
+    """E7 (node execute.ts parity): a second /execute for an
     executionId still live on this executor (queued/prepare/running) is
-    refused with 400 — the 429→BullMQ retry chain can otherwise re-dispatch a
+    refused with 409 — the 429→BullMQ retry chain can otherwise re-dispatch a
     merely-slow execution and double-run it."""
     from routers import execute as execute_module
 
@@ -2634,7 +2634,7 @@ def test_execute_duplicate_execution_id_returns_400(auth_client, monkeypatch):
 
     assert first.status_code == 200
     assert first.json()['status'] == 'accepted'
-    assert second.status_code == 400
+    assert second.status_code == 409
     assert '已在本执行器上活跃' in second.json()['detail']
     # the rejected duplicate must not leak a second registry entry
     assert list(execute_module._live_executions) == ['exec-double-dispatch']

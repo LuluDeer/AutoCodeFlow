@@ -1365,30 +1365,63 @@ describe('R62: pull 账本并发正确性（track/untrack 与 ±1 同落点）',
       }
     });
 
-    it('非 admin-api 出站（本地 /config/reload）不带该头', async () => {
+    it('非 admin-api 出站（本地 /config/reload）不带该头，且禁用代理/重定向并仅在令牌非空时附 Authorization', async () => {
       const axios = require('axios');
       const postSpy = jest
         .spyOn(axios, 'post')
         .mockResolvedValue({ status: 200, data: { updated_fields: [] } });
+      const savedShared = process.env.EXECUTOR_SHARED_TOKEN;
+      const savedSecret = process.env.EXECUTOR_SECRET;
       try {
+        // 1) 无令牌时：不发空的 "Bearer " 头，且强制 proxy: false, maxRedirects: 0
+        delete process.env.EXECUTOR_SHARED_TOKEN;
+        delete process.env.EXECUTOR_SECRET;
         postMock.mockResolvedValueOnce({
-          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr' } },
+          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr-notok' } },
         });
         requestMock.mockResolvedValueOnce({ data: { data: { maxConcurrentTasks: 3 } } });
 
         await pullOnce();
 
         expect(postSpy).toHaveBeenCalledTimes(1);
-        const [url, , cfg] = postSpy.mock.calls[0] as [
+        const [url1, , cfg1] = postSpy.mock.calls[0] as [
           string,
           unknown,
-          { headers: Record<string, string> },
+          { headers: Record<string, string>; proxy?: boolean; maxRedirects?: number },
         ];
         // 本地回环（执行器自己的 /config/reload），不是 admin-api。
-        expect(url).toContain('127.0.0.1');
-        expect(cfg.headers).not.toHaveProperty('x-executor-address');
-        expect(cfg.headers['Authorization']).toMatch(/^Bearer /);
+        expect(url1).toContain('127.0.0.1');
+        expect(cfg1.headers).not.toHaveProperty('x-executor-address');
+        expect(cfg1.headers).not.toHaveProperty('Authorization');
+        expect(cfg1.proxy).toBe(false);
+        expect(cfg1.maxRedirects).toBe(0);
+
+        // 2) 配置令牌后：附 Authorization: Bearer <token>，仍强制 proxy: false, maxRedirects: 0
+        resetConfigPullThrottleForTest();
+        process.env.EXECUTOR_SHARED_TOKEN = 'loopback-reload-secret';
+        postMock.mockResolvedValueOnce({
+          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr' } },
+        });
+        requestMock.mockResolvedValueOnce({ data: { data: { maxConcurrentTasks: 4 } } });
+
+        await pullOnce();
+
+        expect(postSpy).toHaveBeenCalledTimes(2);
+        const [url2, , cfg2] = postSpy.mock.calls[1] as [
+          string,
+          unknown,
+          { headers: Record<string, string>; proxy?: boolean; maxRedirects?: number },
+        ];
+        expect(url2).toContain('127.0.0.1');
+        expect(cfg2.headers).not.toHaveProperty('x-executor-address');
+        expect(cfg2.headers['Authorization']).toBe('Bearer loopback-reload-secret');
+        expect(cfg2.proxy).toBe(false);
+        expect(cfg2.maxRedirects).toBe(0);
       } finally {
+        if (savedShared === undefined) delete process.env.EXECUTOR_SHARED_TOKEN;
+        else process.env.EXECUTOR_SHARED_TOKEN = savedShared;
+        if (savedSecret === undefined) delete process.env.EXECUTOR_SECRET;
+        else process.env.EXECUTOR_SECRET = savedSecret;
         postSpy.mockRestore();
       }
     });

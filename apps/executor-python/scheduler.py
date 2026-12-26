@@ -981,6 +981,17 @@ async def _pull_once() -> str:
                     '(admin stale sweep converges the orphan RUNNING row)',
                     execution_id,
                 )
+            elif e.status_code in (409, 503):
+                # 409（重复领取：同一 executionId / task 键已在本机活跃）与
+                # 503（停机 drain / 磁盘临界水位等瞬态不可接收）均非载荷校验失败，
+                # 不得补发 failed 回调——否则 409 会将 admin 侧在跑任务行误杀为 failed，
+                # 503 会将停机窗口内的任务固化为永久失败。释放预留（finally）、
+                # 记 warn、不补发 failed 回调（对齐 node pull.ts）。
+                logger.warning(
+                    'Pulled execution %s not claimed (HTTP %s): %s '
+                    '— releasing reservation, no failed callback',
+                    execution_id, e.status_code, e.detail,
+                )
             else:
                 # 真失败（校验被拒）：维持既有语义，补发 failed 回调。
                 await reject_pulled_execution(
