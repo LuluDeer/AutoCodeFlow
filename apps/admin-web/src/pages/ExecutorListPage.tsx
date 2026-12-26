@@ -1,8 +1,9 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, type CSSProperties } from 'react';
 import {
   Table, Typography, Tag, Button, Input, Select, Space,
   Empty, Modal, notification, Tooltip, Alert, theme, Checkbox,
 } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
 import { SearchOutlined, FilterOutlined, PlusCircleOutlined } from '@ant-design/icons';
@@ -35,7 +36,9 @@ import { useExecutorLive } from '../hooks/useExecutorLive';
 import {
   HEARTBEAT_TIMEOUT_FALLBACK_MS,
   LONG_OFFLINE_BANNER_MS,
+  isHeartbeatStale,
 } from '../utils/executorLiveness';
+import { LiveStatusPulse, AnimatedMetricNumber, type LiveStatusTone } from '../components/ux';
 // P1-ERRCODE：client 拦截器 reject 的是 err.response?.data || err（errorCode 在
 // 顶层，.response 已剥掉）。复用 sops 的顶层码读取，避免再次读不存在的嵌套路径。
 import { extractApiErrorCode } from './sops/sop-deeplink';
@@ -160,6 +163,77 @@ export function OfflineReasonDiagnosis({
         </>
       )}
     </Space>
+  );
+}
+
+const OFFLINE_ERROR_REASONS = new Set<string>(['stale_timeout', 'no_heartbeat_409']);
+const pickTone = (active: boolean, tone: LiveStatusTone): LiveStatusTone => (active ? tone : 'idle');
+const pickValueClass = (active: boolean, mod: string): string => (active ? `cx-stat-value ${mod}` : 'cx-stat-value');
+
+function isExecutorDegraded(ex: Executor, heartbeatTimeoutMs: number): boolean {
+  if (ex.status !== 'online') return false;
+  const hbMs = Date.parse(String(ex.lastHeartbeat));
+  if (Number.isFinite(hbMs) && isHeartbeatStale(hbMs, Date.now(), heartbeatTimeoutMs)) return true;
+  return Number(ex.deadLetterCount) > 0 || ex.versionCompliant === false;
+}
+
+function enhanceExecutorStatusColumns(columns: ColumnsType<Executor>, t: TFunc, heartbeatTimeoutMs: number): ColumnsType<Executor> {
+  return columns.map((col) => {
+    if (col.key !== 'status') return col;
+    return {
+      ...col,
+      render: (v: string, r: Executor) => {
+        const isOnline = v === 'online';
+        const pulseStatus: LiveStatusTone = isOnline
+          ? (isExecutorDegraded(r, heartbeatTimeoutMs) ? 'warning' : 'online')
+          : pickTone(OFFLINE_ERROR_REASONS.has(String(r.offlineReason)), 'error');
+        const hasDeadLetters = Number(r.deadLetterCount) > 0;
+        return (
+          <Space orientation="vertical" size={0}>
+            <LiveStatusPulse status={pulseStatus} animate={isOnline} size="sm" label={isOnline ? t('execList.status.online') : t('execList.status.offline')} testId={`executor-status-pulse-${r.id}`} />
+            <OfflineReasonDiagnosis t={t} status={v} reason={r.offlineReason} lastHeartbeat={r.lastHeartbeat} consecutiveHeartbeatMisses={r.consecutiveHeartbeatMisses} />
+            {hasDeadLetters && <Tooltip title={t('execList.deadLetterTooltip')}><Tag color="orange" style={{ marginInlineEnd: 0 }}>{t('execList.deadLetter', { count: r.deadLetterCount })}</Tag></Tooltip>}
+            {r.dispatchMode === 'pull' && <Tooltip title={t('execList.pullModeTooltip')}><Tag color="purple" style={{ marginInlineEnd: 0 }}>{t('execList.pullMode')}</Tag></Tooltip>}
+            {r.versionCompliant === false && <Tooltip title={t('execList.versionDriftTooltip')}><Tag color="volcano" style={{ marginInlineEnd: 0 }}>{t('execList.versionDrift')}</Tag></Tooltip>}
+          </Space>
+        );
+      },
+    };
+  });
+}
+
+function ExecutorSummaryStrip({
+  t, total, onlineCount, offlineCount, degradedCount, runningTasks, statusFilter, onToggleStatus,
+}: {
+  t: TFunc; total: number; onlineCount: number; offlineCount: number; degradedCount: number; runningTasks: number;
+  statusFilter: string | undefined; onToggleStatus: (next: 'online' | 'offline') => void;
+}) {
+  const tiles = [
+    { id: 'online', filter: 'online' as const, label: t('dashboard.kpi.onlineExecutors'), value: onlineCount, suffix: ` / ${total}`, tone: pickTone(onlineCount > 0, 'online'), animate: onlineCount > 0, valueClass: 'cx-stat-value cx-stat-value--accent', invert: false },
+    { id: 'offline', filter: 'offline' as const, label: t('execDetail.failure.executorOffline'), value: offlineCount, suffix: undefined, tone: pickTone(offlineCount > 0, 'error'), animate: false, valueClass: pickValueClass(offlineCount > 0, 'cx-stat-value--danger'), invert: true },
+    { id: 'degraded', filter: undefined, label: t('activation.quota.status.warn'), value: degradedCount, suffix: undefined, tone: pickTone(degradedCount > 0, 'warning'), animate: degradedCount > 0, valueClass: pickValueClass(degradedCount > 0, 'cx-stat-value--warn'), invert: true },
+    { id: 'running', filter: undefined, label: t('resPg.execDetail.summary.running'), value: runningTasks, suffix: undefined, tone: pickTone(runningTasks > 0, 'running'), animate: runningTasks > 0, valueClass: 'cx-stat-value', invert: false },
+  ];
+  return (
+    <div className="cx-stat-grid" data-testid="executor-kpi-grid">
+      {tiles.map((tile, idx) => {
+        const active = tile.filter === statusFilter && tile.filter !== undefined;
+        const style: CSSProperties & { '--stagger-index': number } = { '--stagger-index': idx };
+        if (tile.filter) style.cursor = 'pointer';
+        if (active) style.borderColor = 'var(--acf-color-primary)';
+        const inner = (
+          <>
+            <span className="cx-stat-label"><LiveStatusPulse status={tile.tone} animate={tile.animate} size="sm" label={tile.label} testId={`executor-kpi-${tile.id}-pulse`} /></span>
+            <span className={tile.valueClass}><AnimatedMetricNumber value={tile.value} suffix={tile.suffix} invertDeltaTone={tile.invert} testId={`executor-kpi-${tile.id}-value`} /></span>
+          </>
+        );
+        if (tile.filter) {
+          const targetFilter = tile.filter;
+          return <button key={tile.id} type="button" className="cx-stat acf-surface-lift acf-stagger-item" data-testid={`executor-kpi-${tile.id}`} aria-pressed={active} style={style} onClick={() => onToggleStatus(targetFilter)}>{inner}</button>;
+        }
+        return <div key={tile.id} className="cx-stat acf-surface-lift acf-stagger-item" data-testid={`executor-kpi-${tile.id}`} style={style}>{inner}</div>;
+      })}
+    </div>
   );
 }
 
@@ -329,7 +403,20 @@ export default function ExecutorListPage() {
   }), [executors, searchText, statusFilter, groupFilter, modeFilter, offlineReasonFilter]);
 
   const hasFilters = !!(searchText || statusFilter || groupFilter || modeFilter || offlineReasonFilter);
-  const onlineCount = executors.filter(e => e.status === 'online').length;
+  const fleetStats = useMemo(() => {
+    let online = 0;
+    let degraded = 0;
+    let runningTasks = 0;
+    for (const ex of executors) {
+      if (ex.status === 'online') {
+        online += 1;
+        if (isExecutorDegraded(ex, heartbeatTimeoutMs)) degraded += 1;
+      }
+      runningTasks += Math.max(0, ex.runningTaskCount ?? 0);
+    }
+    return { online, offline: executors.length - online, degraded, runningTasks };
+  }, [executors, heartbeatTimeoutMs]);
+  const onlineCount = fleetStats.online;
   // P2-3：列表请求失败时数组为空，不能把「加载失败」表达成 0/0 台在线。
   const statsUnknown = !!sourceError;
 
@@ -362,7 +449,7 @@ export default function ExecutorListPage() {
     writeViewMode(typeof localStorage !== 'undefined' ? localStorage : undefined, mode);
   };
 
-  const { columns: tableColumns, scrollX } = buildExecutorListColumns({
+  const { columns: baseTableColumns, scrollX } = buildExecutorListColumns({
     t,
     token,
     heartbeatTimeoutMs,
@@ -371,6 +458,10 @@ export default function ExecutorListPage() {
     isNarrowTable,
     Diagnosis: OfflineReasonDiagnosis,
   });
+  const tableColumns = useMemo(
+    () => enhanceExecutorStatusColumns(baseTableColumns, t, heartbeatTimeoutMs),
+    [baseTableColumns, t, heartbeatTimeoutMs],
+  );
 
   return (
     <div className="cx-page cx-list-page cx-res-page">
@@ -401,6 +492,18 @@ export default function ExecutorListPage() {
           </Space>
         }
       />
+      {!statsUnknown && executors.length > 0 && (
+        <ExecutorSummaryStrip
+          t={t}
+          total={executors.length}
+          onlineCount={fleetStats.online}
+          offlineCount={fleetStats.offline}
+          degradedCount={fleetStats.degraded}
+          runningTasks={fleetStats.runningTasks}
+          statusFilter={statusFilter}
+          onToggleStatus={(next) => setStatusFilter((prev) => (prev === next ? undefined : next))}
+        />
+      )}
       {hasLongOffline && (
         <Alert
           type="warning"
@@ -439,12 +542,15 @@ export default function ExecutorListPage() {
               {statsUnknown ? t('execList.statsUnknown') : t('resPg.execList.onlineOf', { online: onlineCount, total: executors.length })}
             </span>
             {/* UI-07 ④：SSE 连接状态点（live=实时，connecting/reconnecting=30s 轮询兜底） */}
-            <Tooltip title={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}>
-              <span className="cx-chip">
-                <span className={`cx-dot${isLive ? ' cx-dot--live' : ' cx-dot--warn'}`} aria-hidden />
-                {isLive ? t('execList.live') : t('execList.poll')}
-              </span>
-            </Tooltip>
+            <LiveStatusPulse
+              status={isLive ? 'online' : 'warning'}
+              variant="pill"
+              size="sm"
+              live
+              label={isLive ? t('execList.live') : t('execList.poll')}
+              tooltip={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}
+              testId="executor-live-status-pulse"
+            />
             {/* MOBILE-CARD-01：移动端恒卡片，视图切换无意义故隐藏 */}
             {!isMobile && (
               <span className="cx-res-hint" title={t('resPg.execList.cardHint')}>

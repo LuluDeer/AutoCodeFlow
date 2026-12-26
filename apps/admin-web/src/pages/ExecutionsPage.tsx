@@ -1,16 +1,6 @@
-import { useState, useEffect, useId, useMemo, useRef } from 'react';
-import { Table,
-  Button,
-  Input,
-  Select,
-  Space,
-  Empty,
-  Tooltip,
-  DatePicker,
-  Pagination,
-  Alert,
-  Tag } from 'antd';
-import type { TablePaginationConfig } from 'antd';
+import { useState, useEffect, useId, useMemo, useRef, type CSSProperties } from 'react';
+import { Table, Button, Input, Select, Space, Empty, Tooltip, DatePicker, Pagination, Alert, Tag } from 'antd';
+import type { TablePaginationConfig, ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 import {
   SearchOutlined, FilterOutlined, ReloadOutlined, DownOutlined, UpOutlined,
@@ -69,30 +59,16 @@ import TableDensityToggle from '../components/TableDensityToggle';
 import { useSavedViews, type SaveResult } from '../hooks/useSavedViews';
 import SavedViewsBar from '../components/views/SavedViewsBar';
 import { useBatchKill } from '../hooks/useBatchKill';
-import {
-  EXEC_COLUMN_REGISTRY,
-  EXEC_COLUMN_ACCESSOR,
-  execColumnOptions,
-} from './executions/execColumns';
-import {
-  snapshotExecFilters,
-  restoreExecFilters,
-  hasExecViewFilters,
-  hasAdvancedExecFilters,
-  isExecViewFilters,
-  type ExecViewFilters,
-} from './executions/execViewFilters';
+import { EXEC_COLUMN_REGISTRY, EXEC_COLUMN_ACCESSOR, execColumnOptions } from './executions/execColumns';
+import { snapshotExecFilters, restoreExecFilters, hasExecViewFilters, hasAdvancedExecFilters, isExecViewFilters, type ExecViewFilters } from './executions/execViewFilters';
 import ExecActiveFilters from './executions/ExecActiveFilters';
 import { reportBatchKillOutcome } from './executions/execBatchReport';
 import { buildExecColumns } from './executions/execTableColumns';
 import ExecutionsBatchKillButton from '../components/executions/ExecutionsBatchKillButton';
-import {
-  parseStatusFilter,
-  formatStatusFilter,
-  selectValueFor,
-} from './executions/statusFilter';
+import { parseStatusFilter, formatStatusFilter, selectValueFor } from './executions/statusFilter';
 import PagingModePopover from './executions/PagingModePopover';
 import ExecMobileCard from './executions/mobileCards';
+import { LiveStatusPulse, AnimatedMetricNumber, type LiveStatusTone } from '../components/ux';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
@@ -271,6 +247,107 @@ function buildExecutionsCsv(
     ].map(csvCell).join(','));
   }
   return `\ufeff${lines.join('\r\n')}`;
+}
+
+const EXEC_PULSE_MAP: Record<string, { tone: LiveStatusTone; animate: boolean }> = {
+  running: { tone: 'running', animate: true }, pending: { tone: 'idle', animate: false },
+  waiting: { tone: 'warning', animate: true }, success: { tone: 'online', animate: false },
+  failed: { tone: 'error', animate: false }, timeout: { tone: 'warning', animate: false },
+  killed: { tone: 'error', animate: false }, cancelled: { tone: 'idle', animate: false },
+};
+const EXEC_PULSE_FALLBACK = { tone: 'idle' as LiveStatusTone, animate: false };
+const pickExecTone = (active: boolean, tone: LiveStatusTone): LiveStatusTone => (active ? tone : 'idle');
+const colAccessor = (c: unknown): string => {
+  const rec = c as Record<string, unknown>;
+  return String(rec.key || rec.dataIndex || '');
+};
+
+function enhanceExecStatusColumns(
+  columns: ColumnsType<TaskExecution>,
+  statusMap: Record<string, { badge: BadgeStatus; label: string }>,
+): ColumnsType<TaskExecution> {
+  return columns.map((col) => {
+    if ((col as Record<string, unknown>).dataIndex !== 'status') return col;
+    return {
+      ...col,
+      render: (s: string, r: TaskExecution) => {
+        const entry = statusMap[s];
+        const pulse = EXEC_PULSE_MAP[s] || EXEC_PULSE_FALLBACK;
+        return <LiveStatusPulse status={pulse.tone} animate={pulse.animate} size="sm" label={entry ? entry.label : s} testId={`exec-status-pulse-${r.id}`} />;
+      },
+    };
+  });
+}
+
+function summarizeExecutionsPage(rows: TaskExecution[]) {
+  const running = rows.filter((r) => r.status === 'running').length;
+  const success = rows.filter((r) => r.status === 'success').length;
+  const failed = rows.filter((r) => r.status === 'failed').length;
+  const settled = success + failed + rows.filter((r) => r.status === 'timeout').length;
+  return { running, success, failed, successRate: settled > 0 ? Math.round((success / settled) * 100) : 0 };
+}
+
+function ExecutionsSummaryStrip({
+  t, total, rows, statuses, onToggleStatus,
+}: {
+  t: import('i18next').TFunction; total: number; rows: TaskExecution[]; statuses: string[];
+  onToggleStatus: (status: string) => void;
+}) {
+  const stats = useMemo(() => summarizeExecutionsPage(rows), [rows]);
+  const single = statuses.join(',');
+  const filterTiles = [
+    {
+      id: 'running', filter: 'running', label: t('resPg.execDetail.summary.running'),
+      value: stats.running, suffix: undefined, tone: pickExecTone(stats.running > 0, 'running'),
+      animate: stats.running > 0, cls: 'cx-stat-value cx-stat-value--accent', invert: false,
+    },
+    {
+      id: 'success', filter: 'success', label: t('dashboard.successRate'),
+      value: stats.successRate, suffix: '%', tone: pickExecTone(stats.success > 0, 'online'),
+      animate: false, cls: 'cx-stat-value', invert: false,
+    },
+    {
+      id: 'failed', filter: 'failed', label: t('taskDetail.stats.failed'),
+      value: stats.failed, suffix: undefined, tone: pickExecTone(stats.failed > 0, 'error'),
+      animate: stats.failed > 0, cls: stats.failed > 0 ? 'cx-stat-value cx-stat-value--danger' : 'cx-stat-value', invert: true,
+    },
+  ];
+  return (
+    <div className="cx-stat-grid" data-testid="executions-kpi-grid">
+      <div className="cx-stat acf-surface-lift acf-stagger-item" data-testid="executions-kpi-total" style={{ '--stagger-index': 0 } as CSSProperties}>
+        <span className="cx-stat-label">
+          <LiveStatusPulse status="idle" animate={false} size="sm" label={t('executorDetail.stats.totalExecutions')} testId="executions-kpi-total-pulse" />
+        </span>
+        <span className="cx-stat-value">
+          <AnimatedMetricNumber value={total} testId="executions-kpi-total-value" />
+        </span>
+      </div>
+      {filterTiles.map((tile, idx) => {
+        const active = single === tile.filter;
+        const style = {
+          '--stagger-index': idx + 1,
+          cursor: 'pointer',
+          borderColor: active ? 'var(--acf-color-primary)' : undefined,
+        } as CSSProperties;
+        return (
+          <button
+            key={tile.id} type="button"
+            className="cx-stat acf-surface-lift acf-stagger-item"
+            data-testid={`executions-kpi-${tile.id}`}
+            aria-pressed={active} style={style}
+            onClick={() => onToggleStatus(tile.filter)}
+          >
+            <span className="cx-stat-label">
+              <LiveStatusPulse status={tile.tone} animate={tile.animate} size="sm" label={tile.label} testId={`executions-kpi-${tile.id}-pulse`} />
+            </span>
+            <span className={tile.cls}>
+              <AnimatedMetricNumber value={tile.value} suffix={tile.suffix} invertDeltaTone={tile.invert} testId={`executions-kpi-${tile.id}-value`} />
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function ExecutionsPage() {
@@ -773,7 +850,7 @@ export default function ExecutionsPage() {
 
   // UI-09：375px 可用性——关键列=任务/状态/开始时间/错误/操作（值班首查项），
   const statusMap = STATUS_MAP(t);
-  const columns = buildExecColumns({ t, statusMap, nameOf, nav, onKill: handleKill, killingId });
+  const columns = enhanceExecStatusColumns(buildExecColumns({ t, statusMap, nameOf, nav, onKill: handleKill, killingId }), statusMap);
 
   // COLSET：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
   // S3（R8）：紧凑模式（<1440）收掉触发方式/执行器/耗时三个低优先列；
@@ -783,18 +860,9 @@ export default function ExecutionsPage() {
     ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.executions : []),
   ]);
   const visibleColumns = cols.orderedVisible
-    .map((key) =>
-      columns.find((c) => {
-        const col = c as { key?: string; dataIndex?: string };
-        return String(col.key ?? col.dataIndex ?? '') === EXEC_COLUMN_ACCESSOR[key];
-      }),
-    )
+    .map((key) => columns.find((c) => colAccessor(c) === EXEC_COLUMN_ACCESSOR[key]))
     .filter((c): c is (typeof columns)[number] => Boolean(c))
-    .filter((c) => {
-      if (!isCompactTable) return true;
-      const col = c as { key?: string; dataIndex?: string };
-      return !compactHiddenAccessors.has(String(col.key ?? col.dataIndex ?? ''));
-    });
+    .filter((c) => !isCompactTable || !compactHiddenAccessors.has(colAccessor(c)));
 
   // 快捷区间（events/audit 页先例形态，2026-10-25 补齐）：执行记录的高频问法是
   // 「最近 1/24 小时出过什么执行」——此前只有手调时刻一途。预设按**时刻粒度**
@@ -833,12 +901,7 @@ export default function ExecutionsPage() {
           <>
             {/* 审计 P2：导出当前筛选结果的当前页为 CSV（空页禁用，无可导内容）。
                 ⚠️ 语义**保持不变**：仍只导这一页。全量导出是右边那个独立按钮。 */}
-            <Button
-              type="text"
-              icon={<DownloadOutlined />}
-              disabled={executions.length === 0}
-              onClick={handleExportCsv}
-            >
+            <Button type="text" icon={<DownloadOutlined />} disabled={executions.length === 0} onClick={handleExportCsv}>
               {t('execs.exportCsv')}
             </Button>
             {/* 全量导出（GET /tasks/executions/export，@Roles(ADMIN)）。
@@ -846,19 +909,10 @@ export default function ExecutionsPage() {
                 （一个带「当前页」语义在成功提示里，一个写「导出全部」）。
                 非 ADMIN 禁用并在 Tooltip 里说明原因：点一个必然 403 的按钮
                 只会让人以为系统坏了。 */}
-            <Tooltip
-              title={isAdmin ? t('execs.exportAll.hint') : t('execs.exportAll.adminOnly')}
-            >
+            <Tooltip title={isAdmin ? t('execs.exportAll.hint') : t('execs.exportAll.adminOnly')}>
               {/* 禁用按钮不触发鼠标事件 → 包一层 span 让 Tooltip 仍能提示 */}
               <span>
-                <Button
-                  type="text"
-                  icon={<DownloadOutlined />}
-                  loading={exportingAll}
-                  disabled={!isAdmin || exportingAll}
-                  aria-busy={exportingAll}
-                  onClick={() => void handleExportAll()}
-                >
+                <Button type="text" icon={<DownloadOutlined />} loading={exportingAll} disabled={!isAdmin || exportingAll} aria-busy={exportingAll} onClick={() => void handleExportAll()}>
                   {t('execs.exportAll')}
                 </Button>
               </span>
@@ -867,12 +921,7 @@ export default function ExecutionsPage() {
                 读屏用户错过后没有可回访的在途状态。播报文案与 toast 同源（同一
                 键），视觉隐藏、礼貌播报；结束清空。样式取共享契约
                 （components/a11y/SrAnnouncement），DOM 层级保持不变。 */}
-            <span
-              role="status"
-              aria-live="polite"
-              data-testid="execs-export-all-announcement"
-              style={VISUALLY_HIDDEN_STYLE}
-            >
+            <span role="status" aria-live="polite" data-testid="execs-export-all-announcement" style={VISUALLY_HIDDEN_STYLE}>
               {exportingAll ? t('execs.exportAll.running') : ''}
             </span>
             <Button icon={<ReloadOutlined />} onClick={() => void refetch()}>{t('execs.refresh')}</Button>
@@ -882,13 +931,14 @@ export default function ExecutionsPage() {
 
       {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
           （写操作失败仍走 toast，语义不变） */}
-      {error ? (
-        <StateError
-          error={error}
-          title={t('execs.error.title')}
-          onRetry={() => void refetch()}
+      {error ? <StateError error={error} title={t('execs.error.title')} onRetry={() => void refetch()} /> : null}
+
+      {!error && executions.length > 0 && (
+        <ExecutionsSummaryStrip
+          t={t} total={total} rows={executions} statuses={statuses}
+          onToggleStatus={(next) => { setStatuses((prev) => (prev.join(',') === next ? [] : [next])); setPage(1); resetCursorStack(stablePaging); }}
         />
-      ) : null}
+      )}
 
       {/* 2026-10-23：失败原因分布。一次批量故障里，运维真正想知道的是
           「这些失败是不是同一个原因」——是平台侧的 sandbox_unavailable，
@@ -898,6 +948,7 @@ export default function ExecutionsPage() {
         <Alert
           type="warning"
           showIcon
+          className="acf-stagger-item"
           data-testid="execs-failure-buckets"
           title={
             <Space size={8} wrap>
@@ -938,16 +989,7 @@ export default function ExecutionsPage() {
                 setPage(1);
                 resetCursorStack(stablePaging);
               }}
-              options={[
-                { value: 'pending',   label: t('execs.status.pending') },
-                { value: 'running',   label: t('execs.status.running') },
-                { value: 'waiting',   label: t('execs.status.waiting') },
-                { value: 'success',   label: t('execs.status.success') },
-                { value: 'failed',    label: t('execs.status.failed') },
-                { value: 'timeout',   label: t('execs.status.timeout') },
-                { value: 'killed',    label: t('execs.status.killed') },
-                { value: 'cancelled', label: t('execs.status.cancelled') },
-              ]}
+              options={STATUS_PARAM_VALUES.map((value) => ({ value, label: statusMap[value].label }))}
             />
             <RangePicker
               showTime
@@ -968,65 +1010,19 @@ export default function ExecutionsPage() {
             </div>
           </div>
           <div id={advancedId} className="exec-secondary" hidden={!advancedOpen}>
-            <Select
-              aria-label={t('execs.runtimeAll')}
-              placeholder={t('execs.runtimeAll')}
-              allowClear
-              value={runtimeFilter}
-              onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-              options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))}
-            />
-            <Select
-              aria-label={t('execs.triggerAll')}
-              placeholder={t('execs.triggerAll')}
-              allowClear
-              value={triggerTypeFilter}
-              onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-              options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))}
-            />
-            <Input
-              aria-label={t('execs.executorPlaceholder')}
-              placeholder={t('execs.executorPlaceholder')}
-              value={executorFilter}
-              onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-              allowClear
-            />
+            <Select aria-label={t('execs.runtimeAll')} placeholder={t('execs.runtimeAll')} allowClear value={runtimeFilter} onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }} options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))} />
+            <Select aria-label={t('execs.triggerAll')} placeholder={t('execs.triggerAll')} allowClear value={triggerTypeFilter} onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }} options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))} />
+            <Input aria-label={t('execs.executorPlaceholder')} placeholder={t('execs.executorPlaceholder')} value={executorFilter} onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }} allowClear />
           </div>
-          <ExecActiveFilters
-            open={advancedOpen}
-            runtimeFilter={runtimeFilter}
-            triggerTypeFilter={triggerTypeFilter}
-            executorFilter={executorFilter}
-          />
+          <ExecActiveFilters open={advancedOpen} runtimeFilter={runtimeFilter} triggerTypeFilter={triggerTypeFilter} executorFilter={executorFilter} />
           <div className="exec-view-tools">
-            <SavedViewsBar
-              views={execViews.views}
-              activeId={execViews.activeId}
-              onSave={saveExecView}
-              onRename={(id, name) => execViews.rename(id, name)}
-              onRemove={execViews.remove}
-              onApply={applyExecView}
-              onClearActive={() => execViews.activate(null)}
-            />
+            <SavedViewsBar views={execViews.views} activeId={execViews.activeId} onSave={saveExecView} onRename={(id, name) => execViews.rename(id, name)} onRemove={execViews.remove} onApply={applyExecView} onClearActive={() => execViews.activate(null)} />
             <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
             {!isMobile && (
-              <ColumnSettingsPopover
-                buttonTestId="executions-column-settings"
-                buttonLabel={t('execs.columnSettings')}
-                options={execColumnOptions(t)}
-                prefs={cols.prefs}
-                hidden={cols.hidden}
-                onToggle={cols.toggle}
-                onMove={cols.move}
-                onReset={cols.reset}
-              />
+              <ColumnSettingsPopover buttonTestId="executions-column-settings" buttonLabel={t('execs.columnSettings')} options={execColumnOptions(t)} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
             )}
             {!isMobile && (
-              <TableDensityToggle
-                value={tableDensity.density}
-                onChange={tableDensity.setDensity}
-                testId="executions-density-toggle"
-              />
+              <TableDensityToggle value={tableDensity.density} onChange={tableDensity.setDensity} testId="executions-density-toggle" />
             )}
           </div>
         </div>

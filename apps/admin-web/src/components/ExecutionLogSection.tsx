@@ -14,8 +14,14 @@
  * - `reconnectKey`：父页「重新连接」按钮递增此键，强制重建 SSE 连接
  *   （effect 依赖含此键，重建时内部自行复位断流标记）。
  */
-import { Card, Typography, Button, Space, Alert } from 'antd';
-import { DownloadOutlined, BookOutlined, ExperimentOutlined, LinkOutlined } from '@ant-design/icons';
+import { Card, Typography, Button, Space, Alert, theme, type InputRef } from 'antd';
+import {
+  DownloadOutlined,
+  BookOutlined,
+  ExperimentOutlined,
+  LinkOutlined,
+  VerticalAlignBottomOutlined,
+} from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
@@ -37,6 +43,7 @@ import {
   type LogJumpTarget,
 } from '../utils/log-line-index';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
+import { isEditableTarget, isInsideOverlay } from '../hooks/useGlobalHotkeys';
 import '../styles/ux-execution-logs.css';
 // R284-LOGPURGE-01：空日志区三态判定（已清理 / 真没输出 / 无法判定）
 import { useEmptyLogsVerdict } from '../hooks/useEmptyLogsVerdict';
@@ -45,7 +52,11 @@ import EmptyLogsAlert from './EmptyLogsAlert';
 // UI-05: 失败定位映射（语义镜像 mcp FAILURE_RUNBOOK，BUG-10 分类 + 解释器不可用）
 import { failureRunbookAction, FAILURE_CARD_STATUSES } from '../pages/failure-runbook';
 // LOG-WIN-01：大日志窗口化渲染组件（零依赖虚拟滚动，见组件头注释）
-import LogWindow, { JsonLine, JsonPrettyPopover } from './LogWindow';
+import LogWindow, {
+  JsonLine,
+  JsonPrettyPopover,
+  LOG_STICK_BOTTOM_THRESHOLD_PX,
+} from './LogWindow';
 import ExecutionLogToolbar, { LOG_LEVEL_FILTER_ALL, logPreWrapStyle, type LogLevelFilter } from './ExecutionLogToolbar';
 
 const { Text } = Typography;
@@ -245,7 +256,9 @@ export default function ExecutionLogSection({
   onJumpToReport,
 }: ExecutionLogSectionProps) {
   const { t } = useTranslation();
+  const { token } = theme.useToken();
   const logRef = useRef<HTMLPreElement>(null);
+  const searchInputRef = useRef<InputRef>(null);
   const [wrapLines, setWrapLines] = useState(true);
   const [streamLines, setStreamLines] = useState<string[] | null>(null);
   // LOG-HARDEN-01：以真实行号为准的权威行表。SSE 帧 / REST 分页 / 断流轮询
@@ -330,6 +343,51 @@ export default function ExecutionLogSection({
   const [focusedPreLine, setFocusedPreLine] = useState<LogJumpTarget | null>(null);
   const preFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPreJumpSeqRef = useRef<number | null>(null);
+  // <pre> 路径（≤500 行）stick-to-bottom（镜像 LogWindow 语义：阈值 40px + 上翻态 +N 新行计数）
+  const [atBottom, setAtBottom] = useState(true);
+  const atBottomRef = useRef(true);
+  const [pendingPreLines, setPendingPreLines] = useState(0);
+  const prevPreLineCountRef = useRef<number | null>(null);
+  const lastPreScrollTopRef = useRef(0);
+  const jumpScrollLockUntilRef = useRef(0);
+  const logLineCountRef = useRef(0);
+  const isLiveRef = useRef(isLive);
+  isLiveRef.current = isLive;
+
+  const measurePreBottom = useCallback((el: HTMLPreElement) => {
+    const prevTop = lastPreScrollTopRef.current;
+    const nextTop = el.scrollTop;
+    lastPreScrollTopRef.current = nextTop;
+    const near =
+      el.scrollHeight - nextTop - el.clientHeight <= LOG_STICK_BOTTOM_THRESHOLD_PX;
+    // F8 / 跳行触发 smooth scrollIntoView 刚起步的数帧仍距底 ≤40px，
+    // 若此时滚动方向向上（远离底部）则维持脱底态，防止 SSE 追加将用户拽回底部。
+    if (
+      near
+      && !atBottomRef.current
+      && Date.now() < jumpScrollLockUntilRef.current
+      && nextTop <= prevTop
+    ) {
+      return;
+    }
+    atBottomRef.current = near;
+    setAtBottom(near);
+    if (near) {
+      jumpScrollLockUntilRef.current = 0;
+      setPendingPreLines(0);
+    }
+  }, []);
+
+  const scrollPreToBottom = useCallback(() => {
+    const el = logRef.current;
+    if (!el) return;
+    jumpScrollLockUntilRef.current = 0;
+    el.scrollTop = el.scrollHeight;
+    lastPreScrollTopRef.current = el.scrollTop;
+    atBottomRef.current = true;
+    setAtBottom(true);
+    setPendingPreLines(0);
+  }, []);
 
   /**
    * SSE 生命周期 → 父页（页头徽标/断流告警）。合并去重避免无谓的父渲染。
@@ -553,6 +611,12 @@ export default function ExecutionLogSection({
     setJumpTarget(null);
     setFocusedPreLine(null);
     lastPreJumpSeqRef.current = null;
+    atBottomRef.current = true;
+    setAtBottom(true);
+    setPendingPreLines(0);
+    prevPreLineCountRef.current = null;
+    lastPreScrollTopRef.current = 0;
+    jumpScrollLockUntilRef.current = 0;
     if (preFocusTimerRef.current !== null) {
       clearTimeout(preFocusTimerRef.current);
       preFocusTimerRef.current = null;
@@ -595,6 +659,7 @@ export default function ExecutionLogSection({
     [displayLogs, activeKeyword],
   );
   const logLineCount = lineIndex.totalLines;
+  logLineCountRef.current = logLineCount;
   const isVirtualized = logLineCount > LOG_VIRTUAL_THRESHOLD;
 
   const activeErrorIndex =
@@ -672,7 +737,28 @@ export default function ExecutionLogSection({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lineIndex.errorLines.length, handleJumpError]);
 
-  // UX-OPT-5：<pre> 路径（≤500 行）接收 jumpTarget 后挂 900ms 聚焦闪烁态
+  // `/` 日志搜索快捷键：非输入态、非弹层且日志 Tab 可见时聚焦并全选搜索框
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      if (isInsideOverlay(e.target) || isInsideOverlay(document.activeElement)) return;
+      if (hasOpenOverlay()) return;
+      const searchRef = searchInputRef.current;
+      const inputEl = searchRef?.input;
+      if (!searchRef || !inputEl || inputEl.disabled) return;
+      if (inputEl.closest('[hidden], .ant-tabs-tabpane-hidden') !== null) return;
+      e.preventDefault();
+      searchRef.focus({ cursor: 'all' });
+      searchRef.select();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // UX-OPT-5：<pre> 路径（≤500 行）接收 jumpTarget 后挂 900ms 聚焦闪烁态；
+  // 跳向非底部行时立即解除自动吸底，避免后续 SSE 帧把用户拽离定位行。
   useEffect(() => {
     if (!jumpTarget || isVirtualized) return;
     if (jumpTarget.seq === lastPreJumpSeqRef.current) return;
@@ -680,6 +766,20 @@ export default function ExecutionLogSection({
 
     lastPreJumpSeqRef.current = jumpTarget.seq;
     const clampedIndex = Math.max(0, Math.min(jumpTarget.lineIndex, lineIndex.totalLines - 1));
+    const preEl = logRef.current;
+    const isLastLine = clampedIndex >= lineIndex.totalLines - 1;
+    if (!isLastLine) {
+      const hasRealLayout = !!preEl && preEl.clientHeight > 0;
+      const maxScroll = hasRealLayout
+        ? Math.max(0, preEl.scrollHeight - preEl.clientHeight)
+        : 0;
+      const canScroll = !hasRealLayout || maxScroll > LOG_STICK_BOTTOM_THRESHOLD_PX;
+      if (canScroll || isLiveRef.current) {
+        atBottomRef.current = false;
+        setAtBottom(false);
+        jumpScrollLockUntilRef.current = Date.now() + 600;
+      }
+    }
     setFocusedPreLine({ lineIndex: clampedIndex, seq: jumpTarget.seq });
 
     if (preFocusTimerRef.current !== null) {
@@ -700,6 +800,41 @@ export default function ExecutionLogSection({
       `[data-log-line="${focusedPreLine.lineIndex}"]`,
     );
     if (!targetEl) return;
+
+    lastPreScrollTopRef.current = preEl.scrollTop;
+    const totalLines = logLineCountRef.current;
+    const hasRealLayout = preEl.clientHeight > 0;
+    const maxScroll = hasRealLayout
+      ? Math.max(0, preEl.scrollHeight - preEl.clientHeight)
+      : 0;
+    let nearBottom: boolean;
+    if (!hasRealLayout) {
+      nearBottom = focusedPreLine.lineIndex >= totalLines - 1;
+    } else if (maxScroll <= LOG_STICK_BOTTOM_THRESHOLD_PX) {
+      nearBottom = !(isLiveRef.current && focusedPreLine.lineIndex < totalLines - 1);
+    } else {
+      const preRect = preEl.getBoundingClientRect();
+      const targetRect = targetEl.getBoundingClientRect();
+      const targetCenterInScroll =
+        targetRect.height > 0
+          ? targetRect.top - preRect.top + preEl.scrollTop + targetRect.height / 2
+          : (focusedPreLine.lineIndex + 0.5) * (preEl.scrollHeight / Math.max(1, totalLines));
+      const projectedScrollTop = Math.max(
+        0,
+        Math.min(maxScroll, targetCenterInScroll - preEl.clientHeight / 2),
+      );
+      nearBottom = maxScroll - projectedScrollTop <= LOG_STICK_BOTTOM_THRESHOLD_PX;
+    }
+
+    atBottomRef.current = nearBottom;
+    setAtBottom(nearBottom);
+    if (nearBottom) {
+      jumpScrollLockUntilRef.current = 0;
+      setPendingPreLines(0);
+    } else {
+      jumpScrollLockUntilRef.current = Date.now() + 600;
+    }
+
     const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
     if (typeof targetEl.scrollIntoView === 'function') {
       targetEl.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
@@ -738,10 +873,32 @@ export default function ExecutionLogSection({
       ? fullLogsTruncated
       : LOG_TRUNCATION_MARKER.test(rawLogs);
 
-  // 日志滚动到底部（displayLogs 覆盖流式追加/加载完整日志/切换过滤视图）
+  // <pre> 路径（≤500 行）stick-to-bottom：仅贴底时跟随追加（上翻或 F8 跳行后保持位置并累计 +N 新行）
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [displayLogs]);
+    if (isVirtualized) {
+      prevPreLineCountRef.current = null;
+      return;
+    }
+    const el = logRef.current;
+    const prevCount = prevPreLineCountRef.current;
+    prevPreLineCountRef.current = logLineCount;
+
+    if (el && atBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      lastPreScrollTopRef.current = el.scrollTop;
+      setPendingPreLines(0);
+      return;
+    }
+
+    if (prevCount !== null) {
+      const delta = logLineCount - prevCount;
+      if (delta > 0) {
+        setPendingPreLines((prev) => prev + delta);
+      } else if (delta < 0) {
+        setPendingPreLines(0);
+      }
+    }
+  }, [displayLogs, logLineCount, isVirtualized]);
 
   /**
    * UI-05: 行级高亮（OBS-03 口径）× 关键词高亮双维度分段。
@@ -897,6 +1054,12 @@ export default function ExecutionLogSection({
     setSearchNav({ keyword: '', cursor: -1 });
     setJumpTarget(null);
     setFocusedPreLine(null);
+    atBottomRef.current = true;
+    setAtBottom(true);
+    setPendingPreLines(0);
+    prevPreLineCountRef.current = null;
+    lastPreScrollTopRef.current = 0;
+    jumpScrollLockUntilRef.current = 0;
     const seq = ++levelFetchSeq.current;
     const loadSeq = ++levelLoadingSeq.current;
     setLoadingFilteredLogs(true);
@@ -1031,6 +1194,7 @@ export default function ExecutionLogSection({
             searchMatchCount={lineIndex.searchMatchLines.length}
             activeSearchIndex={activeSearchIndex}
             onJumpSearch={handleJumpSearch}
+            searchInputRef={searchInputRef}
           />
         }
       >
@@ -1085,35 +1249,89 @@ export default function ExecutionLogSection({
             jumpTarget={jumpTarget}
           />
         ) : (
-          <pre
-            ref={logRef}
-            data-testid="log-pre"
-            style={{
-              // UI-02：SSE 日志区双主题（亮面白底深字 / 暗面 MASTER OLED 画布）
-              background: 'var(--log-bg)',
-              color: 'var(--log-text)',
-              padding: 16,
-              borderRadius: 8,
-              maxHeight: 'min(62vh, 640px)',
-              overflow: 'auto',
-              fontSize: 12,
-              margin: 0,
-              // UI-01：MASTER.md §Typography——日志/等宽场景用 Fira Code
-              fontFamily: 'var(--font-mono)',
-              lineHeight: 1.6,
-              ...logPreWrapStyle(wrapLines),
-            }}
-          >
-            {logSegments === null
-              ? displayLogs
-              : logSegments.map((seg, i) =>
-                  renderLogSegment(seg, i, activeKeyword, focusedPreLine),
+          <div style={{ position: 'relative' }}>
+            <pre
+              ref={logRef}
+              data-testid="log-pre"
+              onScroll={(e) => measurePreBottom(e.currentTarget)}
+              style={{
+                // UI-02：SSE 日志区双主题（亮面白底深字 / 暗面 MASTER OLED 画布）
+                background: 'var(--log-bg)',
+                color: 'var(--log-text)',
+                padding: 16,
+                borderRadius: 8,
+                maxHeight: 'min(62vh, 640px)',
+                overflow: 'auto',
+                fontSize: 12,
+                margin: 0,
+                // UI-01：MASTER.md §Typography——日志/等宽场景用 Fira Code
+                fontFamily: 'var(--font-mono)',
+                lineHeight: 1.6,
+                ...logPreWrapStyle(wrapLines),
+              }}
+            >
+              {logSegments === null
+                ? displayLogs
+                : logSegments.map((seg, i) =>
+                    renderLogSegment(seg, i, activeKeyword, focusedPreLine),
+                  )}
+            </pre>
+            {!atBottom && (
+              <Button
+                size="small"
+                shape="round"
+                icon={<VerticalAlignBottomOutlined />}
+                onClick={scrollPreToBottom}
+                className="acf-log-back-to-bottom"
+                data-testid="log-pre-back-to-bottom"
+                aria-label={
+                  pendingPreLines > 0
+                    ? t('execDetail.log.backToBottomWithNewAria', { count: pendingPreLines })
+                    : t('execDetail.log.backToBottom')
+                }
+                style={{
+                  position: 'absolute',
+                  right: 16,
+                  bottom: 12,
+                  zIndex: 2,
+                  boxShadow: token.boxShadowSecondary,
+                  transitionProperty: 'transform, opacity, background-color, border-color, box-shadow',
+                  transitionDuration: prefersReducedMotion() ? '0.01ms' : '160ms',
+                  transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+              >
+                <span>{t('execDetail.log.backToBottom')}</span>
+                {pendingPreLines > 0 && (
+                  <span
+                    className="acf-log-new-lines-badge"
+                    data-testid="log-pre-new-lines"
+                  >
+                    {t('execDetail.log.newLinesCount', { count: pendingPreLines })}
+                  </span>
                 )}
-          </pre>
+              </Button>
+            )}
+          </div>
         )}
       </Card>
     </>
   );
+}
+
+/** 是否有全局 Modal / Drawer / ARIA dialog 打开中（打开时 `/` 让渡给弹层内部交互） */
+function hasOpenOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  const overlays = document.querySelectorAll(
+    '.ant-modal-wrap, .ant-drawer-open, [role="dialog"][aria-modal="true"]',
+  );
+  for (const el of overlays) {
+    if (!(el instanceof HTMLElement)) continue;
+    if (el.hidden || el.style.display === 'none' || el.getAttribute('aria-hidden') === 'true') {
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 interface PlainLogSegment {

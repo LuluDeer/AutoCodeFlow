@@ -15,6 +15,7 @@
  */
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
+import type { InputRef } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
   G_SEQUENCE_TIMEOUT_MS,
@@ -29,11 +30,15 @@ const ACTIVE_ATTR = 'data-kb-active';
 export interface UseInboxKeyboardNavOptions {
   /** 是否启用键盘巡检（例如加载中 / 全清零 / 弹窗打开时为 false）。 */
   enabled?: boolean;
+  /** 可选：自定义 `/` 聚焦搜索框回调（未传时自动聚焦并全选 `searchInputRef`）。 */
+  onFocusSearch?: () => void;
 }
 
 export interface UseInboxKeyboardNavResult {
   /** 挂载到收件箱根容器，用于限定行查询范围。 */
   containerRef: RefObject<HTMLDivElement | null>;
+  /** 挂载到收件箱搜索框，按 `/` 时自动聚焦并全选。 */
+  searchInputRef: RefObject<InputRef | null>;
   /** 当前键盘激活行的下标（无选中为 -1）。 */
   activeIndex: number;
   /** 顶部精简 `J / K` + `Enter` 键帽提示。 */
@@ -91,9 +96,10 @@ function resolveEnterTarget(row: HTMLElement): { kind: 'focus' | 'click'; el: HT
 export function useInboxKeyboardNav(
   options: UseInboxKeyboardNavOptions = {},
 ): UseInboxKeyboardNavResult {
-  const { enabled = true } = options;
+  const { enabled = true, onFocusSearch } = options;
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<InputRef | null>(null);
   const activeRowIdRef = useRef<string | null>(null);
   const gPendingRef = useRef(false);
   const gTimerRef = useRef<number | null>(null);
@@ -157,6 +163,27 @@ export function useInboxKeyboardNav(
         return;
       }
 
+      // `/` 快捷聚焦并全选收件箱搜索框（置于 rows.length === 0 之前：即使搜索筛到 0 行失焦仍可一键回搜）。
+      if (e.key === '/' && !e.shiftKey) {
+        if (onFocusSearch) {
+          e.preventDefault();
+          onFocusSearch();
+          return;
+        }
+        const inputEl = searchInputRef.current?.input;
+        if (inputEl) {
+          e.preventDefault();
+          inputEl.focus();
+          inputEl.select();
+          return;
+        }
+        if (searchInputRef.current) {
+          e.preventDefault();
+          searchInputRef.current.focus();
+          return;
+        }
+      }
+
       const container = containerRef.current;
       const rows = getVisibleRows(container);
       if (rows.length === 0) return;
@@ -210,7 +237,7 @@ export function useInboxKeyboardNav(
       window.removeEventListener('keydown', onKeyDown);
       resetGPending();
     };
-  }, [enabled, activateRow, resetGPending]);
+  }, [enabled, activateRow, resetGPending, onFocusSearch]);
 
   const navigateLabel = t('inbox.hotkey.navigate');
   const openLabel = t('inbox.hotkey.open');
@@ -243,7 +270,7 @@ export function useInboxKeyboardNav(
     [ariaLabel, navigateLabel, openLabel],
   );
 
-  return { containerRef, activeIndex, kbdHint };
+  return { containerRef, searchInputRef, activeIndex, kbdHint };
 }
 
 export default useInboxKeyboardNav;

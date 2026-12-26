@@ -1,4 +1,5 @@
-import { Badge, Button, Checkbox, Input, Select, Space } from 'antd';
+import type { Ref } from 'react';
+import { Badge, Button, Checkbox, Input, Select, Space, type InputRef } from 'antd';
 import {
   CopyOutlined,
   DownloadOutlined,
@@ -44,6 +45,8 @@ export interface ExecutionLogToolbarProps {
   searchMatchCount?: number;
   activeSearchIndex?: number;
   onJumpSearch?: (direction: 1 | -1) => void;
+  /** 日志搜索框 ref（供 `/` 快捷键聚焦并全选） */
+  searchInputRef?: Ref<InputRef>;
 }
 
 export default function ExecutionLogToolbar({
@@ -67,6 +70,7 @@ export default function ExecutionLogToolbar({
   searchMatchCount = 0,
   activeSearchIndex = -1,
   onJumpSearch,
+  searchInputRef,
 }: ExecutionLogToolbarProps) {
   const { t } = useTranslation();
   const searchCurrentDisplay =
@@ -164,16 +168,33 @@ export default function ExecutionLogToolbar({
       )}
       <span className="acf-log-search-group">
         <Input
+          ref={searchInputRef}
           size="small"
           allowClear
           prefix={<SearchOutlined />}
+          suffix={
+            !inputKeyword ? (
+              <kbd
+                className="acf-log-kbd"
+                data-testid="log-search-kbd"
+                aria-hidden="true"
+                style={{ pointerEvents: 'none' }}
+              >
+                /
+              </kbd>
+            ) : undefined
+          }
           placeholder={t('execDetail.log.searchPlaceholder')}
           aria-label={t('execDetail.log.searchAria')}
           data-testid="log-search-input"
-          style={{ width: 180 }}
+          style={{ width: 196 }}
           value={inputKeyword}
           onChange={(e) => onInputKeywordChange(e.target.value)}
           onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+              e.currentTarget.blur();
+              return;
+            }
             if (
               e.key === 'Enter'
               && !e.nativeEvent.isComposing

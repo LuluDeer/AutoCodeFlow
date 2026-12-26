@@ -102,28 +102,121 @@ function fetchOpsBriefingSummarySilent(
   });
 }
 
+type BannerState =
+  | { status: 'loading' }
+  | { status: 'ready'; summary: OpsBriefingSummary }
+  | { status: 'empty' };
+
+/** 管理员首次加载中预留与真实脉搏横幅等高（~52px）的骨架占位，避免接口回包后产生纵向跳动（CLS=0）。 */
+function OpsBriefingQuickBannerSkeleton({
+  className,
+  testId,
+  ariaLabel,
+}: {
+  className?: string;
+  testId: string;
+  ariaLabel: string;
+}) {
+  const skeletonClassName = className
+    ? `acf-ops-pulse-skeleton ${className}`
+    : 'acf-ops-pulse-skeleton';
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={ariaLabel}
+      data-testid={`${testId}-skeleton`}
+      data-banner-state="loading"
+      className={skeletonClassName}
+      style={{
+        boxSizing: 'border-box',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '12px 18px',
+        width: '100%',
+        minHeight: 52,
+        padding: '12px 16px 12px 18px',
+        borderRadius: 'var(--cx-radius, var(--acf-radius-md, 10px))',
+        border: '1px solid var(--acf-ops-pulse-border)',
+        borderLeft: '3px solid var(--acf-ent-border-strong)',
+        background: 'var(--acf-ops-pulse-bg)',
+        boxShadow: 'var(--acf-ops-pulse-shadow)',
+      }}
+    >
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <span
+          className="acf-motion-shimmer"
+          aria-hidden="true"
+          style={{ width: 8, height: 8, borderRadius: 999, display: 'inline-block' }}
+        />
+        <span
+          className="acf-motion-shimmer"
+          aria-hidden="true"
+          style={{ width: 96, height: 14, borderRadius: 6, display: 'inline-block' }}
+        />
+        <span
+          className="acf-motion-shimmer"
+          aria-hidden="true"
+          style={{ width: 58, height: 20, borderRadius: 999, display: 'inline-block' }}
+        />
+      </span>
+      <span
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flex: '1 1 auto',
+          gap: 18,
+          minWidth: 0,
+        }}
+        aria-hidden="true"
+      >
+        {[88, 92, 74, 78].map((w, idx) => (
+          <span
+            key={idx}
+            className="acf-motion-shimmer"
+            style={{ width: w, height: 16, borderRadius: 6, display: 'inline-block' }}
+          />
+        ))}
+      </span>
+      <span
+        className="acf-motion-shimmer"
+        aria-hidden="true"
+        style={{ width: 72, height: 24, borderRadius: 999, display: 'inline-block', marginLeft: 'auto' }}
+      />
+    </div>
+  );
+}
+
 export function OpsBriefingQuickBanner({
   windowHours = DEFAULT_WINDOW_HOURS,
   className,
   testId = 'ops-briefing-quick-banner',
 }: OpsBriefingQuickBannerProps) {
   const navigate = useNavigate();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const user = useAuthStore((s) => s.user);
-  const blockedByNonAdmin = user !== null && !isAdminUser(user);
+  const isAdmin = isAdminUser(user);
+  const blockedByNonAdmin = user !== null && !isAdmin;
 
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
     .toLowerCase()
     .startsWith('en');
   const bi = useCallback((zh: string, en: string) => (isEn ? en : zh), [isEn]);
 
-  const [summary, setSummary] = useState<OpsBriefingSummary | null>(null);
+  const [bannerState, setBannerState] = useState<BannerState>(() =>
+    blockedByNonAdmin ? { status: 'empty' } : { status: 'loading' },
+  );
 
   useEffect(() => {
     if (blockedByNonAdmin) {
-      setSummary(null);
+      setBannerState({ status: 'empty' });
       return;
     }
+
+    setBannerState((prev) => (prev.status === 'ready' ? prev : { status: 'loading' }));
 
     const controller = new AbortController();
     let active = true;
@@ -131,11 +224,15 @@ export function OpsBriefingQuickBanner({
     void fetchOpsBriefingSummarySilent(windowHours, controller.signal)
       .then((res) => {
         if (!active || controller.signal.aborted) return;
-        setSummary(isValidOpsBriefingSummary(res) ? res : null);
+        setBannerState(
+          isValidOpsBriefingSummary(res)
+            ? { status: 'ready', summary: res }
+            : { status: 'empty' },
+        );
       })
       .catch(() => {
         if (!active || controller.signal.aborted) return;
-        setSummary(null);
+        setBannerState({ status: 'empty' });
       });
 
     return () => {
@@ -143,6 +240,8 @@ export function OpsBriefingQuickBanner({
       controller.abort();
     };
   }, [blockedByNonAdmin, windowHours]);
+
+  const summary = bannerState.status === 'ready' ? bannerState.summary : null;
 
   const metrics = useMemo(() => {
     if (!summary) return null;
@@ -174,7 +273,22 @@ export function OpsBriefingQuickBanner({
     };
   }, [summary, windowHours]);
 
-  if (blockedByNonAdmin || !metrics) {
+  if (blockedByNonAdmin || bannerState.status === 'empty') {
+    return null;
+  }
+
+  if (bannerState.status === 'loading') {
+    if (!isAdmin) return null;
+    return (
+      <OpsBriefingQuickBannerSkeleton
+        className={className}
+        testId={testId}
+        ariaLabel={t('nav.opsBriefing')}
+      />
+    );
+  }
+
+  if (!metrics) {
     return null;
   }
 
@@ -233,8 +347,10 @@ export function OpsBriefingQuickBanner({
       type="button"
       className={rootClassName}
       data-testid={testId}
+      data-banner-state="ready"
       data-health-level={metrics.healthLevel}
       aria-label={bannerAriaLabel}
+      style={{ minHeight: 52 }}
       onClick={() => navigate('/ops-briefing')}
     >
       <span className="acf-ops-pulse-head">

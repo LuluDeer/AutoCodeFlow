@@ -128,7 +128,7 @@ export default function AutomationRunsDrawer({
         render: (_: unknown, record: PersonalAutomationRun) =>
           record.sessionId ? (
             <Link
-              to={`/agent-sessions?sessionId=${encodeURIComponent(record.sessionId)}`}
+              to={`/agent-sessions?session=${encodeURIComponent(record.sessionId)}`}
               aria-label={t('personalAutomations.runs.openSession')}
             >
               {t('personalAutomations.runs.openSession')}

@@ -70,33 +70,106 @@
   line-height: var(--acf-lh-snug);
 }
 
-/* ── 批量操作条：与工具条同色系，不再是一片高饱和主色块 ────────────────── */
+/* ── 产物文件名可点预览触发器 ─────────────────────────────────────────── */
+
+.lpx-artifact-name-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--acf-radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition-property: color, opacity;
+  transition-duration: var(--acf-motion-micro, 130ms);
+  transition-timing-function: var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.lpx-artifact-name-btn:hover code {
+  color: var(--acf-color-link);
+  border-color: var(--cx-accent-line, var(--acf-color-accent-line));
+}
+
+.lpx-artifact-name-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ── 批量操作条：底部吸底毛玻璃悬浮胶囊（零表格纵移，双主题一致） ───────── */
+
+@keyframes lpx-bulkbar-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 
 .lpx-bulkbar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 24px);
   min-width: 0;
-  margin: 0;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--cx-accent-line);
-  background: var(--cx-accent-soft);
-  color: var(--cx-ink);
+  margin: 0 auto;
+  padding: 8px 16px;
+  border: 1px solid var(--cx-accent-line, var(--acf-color-accent-line));
+  border-radius: 999px;
+  background: var(--acf-polish-glass-bg, color-mix(in srgb, var(--acf-color-surface) 88%, transparent));
+  -webkit-backdrop-filter: blur(var(--acf-polish-glass-blur, 12px));
+  backdrop-filter: blur(var(--acf-polish-glass-blur, 12px));
+  box-shadow:
+    var(--acf-polish-overlay-shadow, var(--acf-shadow-3)),
+    inset 0 1px 0 var(--acf-polish-rim-highlight, transparent);
+  color: var(--cx-ink, var(--acf-color-text));
+  animation: lpx-bulkbar-dock-in var(--acf-motion-fast, 180ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  transition-property: transform, opacity, box-shadow, border-color, background-color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.lpx-bulkbar.acf-bulkbar-enter {
+  animation: lpx-bulkbar-dock-in var(--acf-motion-fast, 180ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.lpx-panel > .lpx-bulkbar {
+  margin: 10px auto;
+}
+
+[data-theme='dark'] .lpx-bulkbar {
+  border-color: var(--acf-polish-glass-border, var(--acf-color-border-strong));
+  background: var(--acf-polish-glass-bg, color-mix(in srgb, var(--acf-color-surface) 82%, transparent));
 }
 
 .lpx-bulkbar-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--cx-accent-ink);
+  color: var(--cx-accent-ink, var(--acf-color-primary));
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .lpx-bulkbar-spacer {
-  margin-left: auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--cx-border-strong, var(--acf-color-border-strong));
+  flex: 0 0 auto;
 }
 
 /* ── 工具条内的「筛选口径」提示串：灰色说明 + 错误态红字 ─────────────────── */
@@ -283,7 +356,18 @@
 
 @media (max-width: 819px) {
   .lpx-bulkbar {
+    bottom: 12px;
+    width: calc(100% - 16px);
+    max-width: calc(100% - 16px);
     padding: 8px 12px;
+    border-radius: var(--acf-radius-lg);
+  }
+
+  .lpx-bulkbar-spacer {
+    width: auto;
+    height: auto;
+    margin: 0 0 0 auto;
+    background: transparent;
   }
 
   .lpx-card {
@@ -292,6 +376,18 @@
 
   .lpx-colset {
     width: min(244px, calc(100vw - 64px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lpx-bulkbar,
+  .lpx-bulkbar.acf-bulkbar-enter {
+    animation: none;
+    transition-duration: 0.001ms;
+  }
+
+  .lpx-artifact-name-btn {
+    transition-duration: 0.001ms;
   }
 }
 

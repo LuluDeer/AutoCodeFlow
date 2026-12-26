@@ -24,8 +24,9 @@ import { useInRouterContext, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import '../i18n';
-import { GOTO_HOTKEYS } from '../hooks/useGlobalHotkeys';
+import { getVisibleGoToHotkeys } from '../hooks/useGlobalHotkeys';
 import type { GoToHotkey } from '../hooks/useGlobalHotkeys';
+import { isAdminUser, useAuthStore } from '../store/auth';
 import { isMacPlatform, searchShortcutHint } from '../layouts/shortcut-hint';
 import { WorkbenchKbd } from '@autocodeflow/workbench-ui';
 
@@ -75,10 +76,22 @@ export function resolveShortcutSectionFromPath(pathname: string): ShortcutSectio
 /** 跳转目标 → i18n 键（静态键面，供 i18n-source-guard 守卫成对校验） */
 function gotoLabel(t: TFunction, id: GoToHotkey['id']): string {
   switch (id) {
+    case 'workbench':
+      return t('nav.workbench');
+    case 'inbox':
+      return t('inbox.title');
+    case 'sops':
+      return t('nav.sops');
     case 'dashboard':
       return t('hotkeys.goto.dashboard');
     case 'tasks':
       return t('hotkeys.goto.tasks');
+    case 'orchestrationGraphs':
+      return t('nav.orchestrationGraphs');
+    case 'artifacts':
+      return t('nav.artifacts');
+    case 'employees':
+      return t('nav.employees');
     case 'executors':
       return t('hotkeys.goto.executors');
     case 'executions':
@@ -108,6 +121,9 @@ function ShortcutHelpModalContent({
 }: ShortcutHelpModalContentProps) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
+  const user = useAuthStore((s) => s.user);
+  // 已登录非管理员屏蔽 adminOnly 快捷键（避免 403）；孤立单测未设 user 时展示全集。
+  const showAdminHotkeys = user === null ? true : isAdminUser(user);
 
   // Esc 显式关闭（见头注：兜底 antd keyboard 默认行为 + 提供可单测的关闭路径）
   useEffect(() => {
@@ -126,7 +142,7 @@ function ShortcutHelpModalContent({
       { keys: searchKeysHint(), label: t('hotkeys.palette') },
       { keys: '?', label: t('hotkeys.help') },
     ];
-    const gotoRows: HotkeyRow[] = GOTO_HOTKEYS.map((h) => ({
+    const gotoRows: HotkeyRow[] = getVisibleGoToHotkeys(showAdminHotkeys).map((h) => ({
       keys: `g ${h.secondKey}`,
       label: gotoLabel(t, h.id),
     }));
@@ -171,7 +187,7 @@ function ShortcutHelpModalContent({
     const pinned = baseSections.find((s) => s.id === activeSectionId);
     if (!pinned) return baseSections;
     return [pinned, ...baseSections.filter((s) => s.id !== activeSectionId)];
-  }, [activeSectionId, t]);
+  }, [activeSectionId, showAdminHotkeys, t]);
 
   // 键帽：共享 WorkbenchKbd 承担语义结构；tokens.css 只在工作台路由加载，
   // 速查弹窗可在任意页面打开，故沿用 antd token 驱动的内联键帽样式（暗色跟随、
@@ -192,23 +208,27 @@ function ShortcutHelpModalContent({
     whiteSpace: 'nowrap',
   };
 
-  const renderRows = (rows: readonly HotkeyRow[], isHighlightedCard: boolean) => (
-    <div
-      style={
-        isHighlightedCard
-          ? {
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-              columnGap: 20,
-              rowGap: 4,
-            }
-          : {
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2,
-            }
-      }
-    >
+  const renderRows = (rows: readonly HotkeyRow[], isHighlightedCard: boolean) => {
+    const useGrid = isHighlightedCard || rows.length > 6;
+    return (
+      <div
+        style={
+          useGrid
+            ? {
+                display: 'grid',
+                gridTemplateColumns: isHighlightedCard
+                  ? 'repeat(auto-fit, minmax(220px, 1fr))'
+                  : 'repeat(auto-fit, minmax(176px, 1fr))',
+                columnGap: 18,
+                rowGap: 4,
+              }
+            : {
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+              }
+        }
+      >
       {rows.map((row) => (
         <div
           key={row.keys}
@@ -229,7 +249,8 @@ function ShortcutHelpModalContent({
         </div>
       ))}
     </div>
-  );
+    );
+  };
 
   const subGroupTitleStyle: React.CSSProperties = {
     display: 'block',

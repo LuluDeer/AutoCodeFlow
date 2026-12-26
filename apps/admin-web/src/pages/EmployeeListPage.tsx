@@ -269,7 +269,7 @@ export default function EmployeeListPage() {
       {viewMode === 'roi' ? (
         <section className="cx-card cx-res-panel" style={{ padding: 16 }}>
           <Suspense fallback={<PageSkeleton variant="cards" rows={4} />}>
-            <EmployeeRoiScorecardPanel projectId={backendProjectId} />
+            <EmployeeRoiScorecardPanel />
           </Suspense>
         </section>
       ) : null}

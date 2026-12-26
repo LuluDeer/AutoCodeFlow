@@ -27,6 +27,8 @@ import {
   selectResolvedTheme,
   applyThemeAttribute,
   subscribeSystemTheme,
+  systemPrefersDark,
+  type ThemeMode,
 } from './store';
 // TOAST-01：把 App 上下文的 message 实例注册给 utils/toast（静态 message
 // 不吃主题的收口，见 toast.ts 头注释）
@@ -162,24 +164,31 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
 export function wireThemeSync(): void {
   const store = useThemeStore;
   let unsubscribeSystem: (() => void) | null = null;
+  let lastMode: ThemeMode | null = null;
 
-  const rewireSystemSubscription = (mode: 'light' | 'dark' | 'system') => {
+  const rewireSystemSubscription = (mode: ThemeMode) => {
+    if (mode === lastMode) return;
+    lastMode = mode;
     unsubscribeSystem?.();
     unsubscribeSystem = null;
     if (mode === 'system') {
+      store.getState().setSystemDark(systemPrefersDark());
       unsubscribeSystem = subscribeSystemTheme(
         () => store.getState().mode,
-        (resolved) => applyThemeAttribute(resolved),
+        (resolved) => {
+          store.getState().setSystemDark(resolved === 'dark');
+          applyThemeAttribute(resolved);
+        },
       );
     }
   };
 
-  const sync = (mode: 'light' | 'dark' | 'system') => {
-    applyThemeAttribute(selectResolvedTheme(store.getState()));
+  const sync = (mode: ThemeMode) => {
     rewireSystemSubscription(mode);
+    applyThemeAttribute(selectResolvedTheme(store.getState()));
   };
 
-  // 初次同步（含 system 初值），此后随每次 setMode/cycleMode 派发
+  // 初次同步（含 system 初值），此后随每次 setMode/cycleMode/setSystemDark 派发
   sync(store.getState().mode);
   store.subscribe((state) => sync(state.mode));
 }

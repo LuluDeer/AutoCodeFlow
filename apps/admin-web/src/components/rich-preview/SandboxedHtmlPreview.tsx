@@ -34,13 +34,18 @@ export interface SandboxedHtmlPreviewProps {
   height?: number;
 }
 
-function buildSrcDoc(content: string, isSvg: boolean): string {
+function buildSrcDoc(
+  content: string,
+  isSvg: boolean,
+  bgColor: string,
+  textColor: string,
+): string {
   if (!isSvg) return content;
   return [
     '<!doctype html>',
     '<html><head><meta charset="utf-8">',
     '<style>',
-    'html,body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#ffffff;}',
+    `html,body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:${bgColor};color:${textColor};}`,
     'svg{max-width:100%;height:auto;}',
     '</style></head><body>',
     content,
@@ -68,7 +73,10 @@ export default function SandboxedHtmlPreview({
     };
   }, []);
 
-  const srcDoc = useMemo(() => buildSrcDoc(content, isSvg), [content, isSvg]);
+  const srcDoc = useMemo(
+    () => buildSrcDoc(content, isSvg, token.colorBgContainer, token.colorText),
+    [content, isSvg, token.colorBgContainer, token.colorText],
+  );
 
   const handleCopy = async () => {
     const ok = await copyText(content);
@@ -175,7 +183,7 @@ export default function SandboxedHtmlPreview({
             width: '100%',
             height,
             border: 0,
-            backgroundColor: 'white',
+            backgroundColor: token.colorBgContainer,
           }}
         />
       ) : (

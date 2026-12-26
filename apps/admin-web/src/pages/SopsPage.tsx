@@ -3,24 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Alert,
-  Button,
-  Card,
-  Drawer,
-  Empty,
-  Form,
-  Input,
-  Modal,
-  Pagination,
-  Popconfirm,
-  Select,
-  Space,
-  Table,
-  Tabs,
-  Tag,
-  Tooltip,
-  Typography,
-  theme,
+  Alert, Button, Card, Drawer, Empty, Form, Input, Modal,
+  Pagination, Segmented, Space, Table, Tabs, Tag, Typography, theme,
 } from 'antd';
 // TOAST-01：与全站一致走 utils/toast 出口（App 实例优先，暗色主题下样式正确；
 // 此前直接用 antd message 是本文件的历史偏离）。
@@ -30,11 +14,8 @@ import { Modal as confirmModal } from '../utils/modal';
 // 归档/恢复的 409（有未结束指派）要透出后端文案而非通用失败
 import { showApiError } from '../utils/error';
 import {
-  FileAddOutlined,
-  FileTextOutlined,
-  ReloadOutlined,
-  RobotOutlined,
-  VideoCameraOutlined,
+  FileAddOutlined, FileTextOutlined, ReloadOutlined,
+  RobotOutlined, SearchOutlined, VideoCameraOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 
@@ -73,6 +54,11 @@ import AssignmentActionCell from './sops/AssignmentActionCell';
 import AssignmentClarificationsList from './sops/AssignmentClarificationsList';
 import CancelAssignmentModal from './sops/CancelAssignmentModal';
 import EditDraftModal from './sops/EditDraftModal';
+import PublishSopModal from './sops/PublishSopModal';
+import { SopDetailHeaderActions, SopRowActions } from './sops/SopToolActions';
+import { SopToolModals } from './sops/SopToolModals';
+import { SopVersionsTab } from './sops/SopVersionsTab';
+import { useSopToolModals } from './sops/useSopToolModals';
 import { useCancelAssignment } from './sops/useCancelAssignment';
 // Round13-B：澄清答复的提交前判据（sop_amended 必须有修订内容，与后端同口径）
 import { planClarificationReply } from './sops/reply-plan';
@@ -89,13 +75,7 @@ import {
 } from './sops/sop-deeplink';
 // SOPS-TIME-01：时间列统一走 formatDateTime（locale 感知 + 空值回退 '—'）
 import { formatDateTime } from '../utils/timeFormat';
-import type {
-  Sop,
-  SopAssignment,
-  SopClarification,
-  SopMedia,
-  SopVersion,
-} from '../api/sops';
+import type { Sop, SopAssignment, SopClarification, SopMedia, SopVersion } from '../api/sops';
 
 /**
  * P5/P6：SOP 管理页（ADMIN-only）。
@@ -236,8 +216,69 @@ function renderSopsZeroEmpty(
   );
 }
 
+type SopStatusFilter = 'all' | Sop['status'];
+
+const SOP_ROW_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, .ant-popover, .ant-popconfirm';
+
+function isInteractiveRowClick(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(SOP_ROW_INTERACTIVE_SELECTOR) !== null;
+}
+
+function filterSopsByQuery(items: Sop[], rawQuery: string): Sop[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (s) => s.slug.toLowerCase().includes(q) || (s.title ?? '').toLowerCase().includes(q),
+  );
+}
+
+function SopsFilterToolbar({
+  statusFilter, searchQuery, isEn, t, onStatusChange, onSearchChange, onReset,
+}: {
+  statusFilter: SopStatusFilter; searchQuery: string; isEn: boolean;
+  t: ReturnType<typeof useTranslation>['t'];
+  onStatusChange: (next: SopStatusFilter) => void;
+  onSearchChange: (next: string) => void;
+  onReset: () => void;
+}) {
+  const searchPlaceholder = isEn ? 'Search slug or title (current page)' : '搜索标识或标题（当前页）';
+  return (
+    <div className="cx-toolbar" data-testid="sops-toolbar">
+      <div className="cx-toolbar-row">
+        <Segmented<SopStatusFilter>
+          size="small"
+          data-testid="sops-status-filter"
+          value={statusFilter}
+          onChange={onStatusChange}
+          options={[
+            { value: 'all', label: isEn ? 'All' : '全部' },
+            { value: 'draft', label: t('sops.status.draft') },
+            { value: 'published', label: t('sops.status.published') },
+            { value: 'deprecated', label: t('sops.status.deprecated') },
+          ]}
+        />
+        <Input
+          className="cx-toolbar-search"
+          size="small"
+          allowClear
+          data-testid="sops-search-input"
+          prefix={<SearchOutlined aria-hidden />}
+          placeholder={searchPlaceholder}
+          aria-label={searchPlaceholder}
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+        />
+        {(statusFilter !== 'all' || searchQuery.trim().length > 0) && (
+          <Button size="small" onClick={onReset}>{t('common.clearFilters')}</Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function SopsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const { token } = theme.useToken();
   const navigate = useNavigate();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片、抽屉满宽）
@@ -249,6 +290,8 @@ export default function SopsPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [statusFilter, setStatusFilter] = useState<SopStatusFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   // 2026-10-23：归档/恢复逐行 loading（同一时刻只允许一个动作在飞）。
   const [archivingId, setArchivingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -264,6 +307,17 @@ export default function SopsPage() {
   // versions/assignments 来自同一个 Promise.all，故共用一份 loading/error。
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<unknown>(null);
+  const {
+    runnerTarget,
+    diffTarget,
+    openRunner,
+    closeRunner,
+    openRowDiff,
+    openDetailDiff,
+    openDetailVersionCompare,
+    openDetailWorkingCopyDiff,
+    closeDiff,
+  } = useSopToolModals({ detail, versions, detailLoading, detailError });
   // 指派媒体逐条读取失败：局部错误态（不再写 [] 伪装成「没有媒体」）
   const [mediaError, setMediaError] = useState<unknown>(null);
   const [clarifications, setClarifications] = useState<Record<string, SopClarification[]>>({});
@@ -325,7 +379,9 @@ export default function SopsPage() {
     const seq = raceGuard.next();
     if (!opts?.silent) setLoading(true);
     try {
-      const res = await sopsApi.list({ page, pageSize });
+      const res = await sopsApi.list(
+        statusFilter === 'all' ? { page, pageSize } : { status: statusFilter, page, pageSize },
+      );
       if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（不覆盖更新的一页）
       const nextSig = JSON.stringify(res.items, ['id', 'status', 'title', 'slug', 'currentVersion', 'updatedAt']); // R5 浅比较
       if (nextSig !== itemsSigRef.current) { itemsSigRef.current = nextSig; setItems(res.items); }
@@ -346,7 +402,7 @@ export default function SopsPage() {
     } finally {
       if (raceGuard.isLatest(seq) && !opts?.silent) setLoading(false);
     }
-  }, [page, pageSize, t, raceGuard]);
+  }, [page, pageSize, statusFilter, t, raceGuard]);
 
   useEffect(() => {
     void load();
@@ -784,39 +840,17 @@ export default function SopsPage() {
    */
   // R5：列数组 useMemo 的依赖必须稳定——renderSopActions 包成 useCallback，
   // 否则每次渲染都新建，sopColumns 的 memo 会跟着失效。
-  const renderSopActions = useCallback((record: Sop) => (
-    <Space size={4}>
-      <Button size="small" type="primary" ghost onClick={() => void openDetail(record)}>
-        {t('sops.view')}
-      </Button>
-      {record.status === 'deprecated' ? (
-        <Popconfirm
-          title={t('sops.restore.confirmTitle', { slug: record.slug })}
-          description={t('sops.restore.confirmDesc')}
-          okText={t('sops.restore.okBtn')}
-          cancelText={t('sops.cancel')}
-          onConfirm={() => void mutateArchive(record, 'restore')}
-        >
-          <Button size="small" type="text" className="qp-act-link" data-testid={`sop-restore-${record.slug}`} loading={archivingId === record.id}>
-            {t('sops.restore.btn')}
-          </Button>
-        </Popconfirm>
-      ) : (
-        <Popconfirm
-          title={t('sops.archive.confirmTitle', { slug: record.slug })}
-          description={t('sops.archive.confirmDesc')}
-          okText={t('sops.archive.okBtn')}
-          okButtonProps={{ danger: true }}
-          cancelText={t('sops.cancel')}
-          onConfirm={() => void mutateArchive(record, 'deprecate')}
-        >
-          <Button size="small" type="text" danger className="qp-act-link" data-testid={`sop-archive-${record.slug}`} loading={archivingId === record.id}>
-            {t('sops.archive.btn')}
-          </Button>
-        </Popconfirm>
-      )}
-    </Space>
-  ), [archivingId, mutateArchive, openDetail, t]);
+  const renderSopActions = useCallback((record: Sop, compact = true) => (
+    <SopRowActions
+      record={record}
+      archiving={archivingId === record.id}
+      compact={compact}
+      onView={(r) => void openDetail(r)}
+      onRun={openRunner}
+      onDiff={openRowDiff}
+      onArchiveAction={(r, act) => void mutateArchive(r, act)}
+    />
+  ), [archivingId, mutateArchive, openDetail, openRowDiff, openRunner]);
 
   const sopColumns = useMemo<ColumnsType<Sop>>(() => [
     { title: t('sops.col.slug'), dataIndex: 'slug', width: 200 },
@@ -828,30 +862,9 @@ export default function SopsPage() {
       title: t('sops.col.actions'),
       width: 200,
       fixed: 'right' as const,
-      render: (_, record) => renderSopActions(record),
+      render: (_, record) => renderSopActions(record, true),
     },
   ], [t, renderSopActions]);
-
-  const versionColumns: ColumnsType<SopVersion> = [
-    { title: t('sops.col.version'), dataIndex: 'version', width: 90 },
-    { title: t('sops.col.contentHash'), dataIndex: 'contentHash', width: 130, render: (h: string) => <Text copyable={{ text: h }}>{h.slice(0, 12)}…</Text> },
-    {
-      title: t('sops.col.publishedBy'),
-      dataIndex: 'publishedBy',
-      width: 160,
-      // P3-⑤（审计）：后端 publishedBy 存的是**主体标识**（人工 = `user:<id>`，
-      // 代理工具 = `agent:tool-call`），响应不带用户名——裸渲染内部 ID「user:1」
-      // 对运维零信息量。人工发布者恒为 ADMIN（控制器 @Roles(ADMIN)），
-      // `user:<id>` 统一显示中性文案「管理员」；代理标识本身可读，原样保留。
-      render: (v: string | null) => {
-        if (!v) return '—';
-        if (/^user:\d+$/.test(v)) return t('sops.publishedBy.admin');
-        return v;
-      },
-    },
-    { title: t('sops.col.publishedAt'), dataIndex: 'publishedAt', width: 170, render: (v: string) => formatDateTime(v) },
-    { title: t('sops.col.changelog'), dataIndex: 'changelog', ellipsis: true },
-  ];
 
   const assignmentColumns: ColumnsType<SopAssignment> = [
     {
@@ -904,12 +917,16 @@ export default function SopsPage() {
     && detail.status !== 'deprecated'
     && !!detail.frontMatterJson
     && !!detail.bodyMarkdown;
-  const isZeroData = !loading && !loadError && items.length === 0 && total === 0;
+  const visibleItems = useMemo(() => filterSopsByQuery(items, searchQuery), [items, searchQuery]);
+  const hasFilter = statusFilter !== 'all' || searchQuery.trim().length > 0;
+  const isZeroData = !loading && !loadError && !hasFilter && items.length === 0 && total === 0;
   const zeroEmptyActions = {
     onNewDraft: () => setDraftOpen(true),
     onFromVideo: () => navigate('/sops/from-video'),
     onWorkbench: () => navigate('/workbench'),
   };
+  const handleStatusFilterChange = (next: SopStatusFilter) => { setStatusFilter(next); setPage(1); };
+  const handleResetFilters = () => { setStatusFilter('all'); setSearchQuery(''); setPage(1); };
 
   return (
     <div className="cx-page cx-list-page">
@@ -920,10 +937,8 @@ export default function SopsPage() {
         /* QUEUE-PAGES-V5：描述限宽后与操作区稳定同排；主操作只留「新建草稿」一个主按钮。 */
         extra={
           <Space wrap>
-            <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void load()}>{t('sops.refresh')}</Button>
-            <Button icon={<VideoCameraOutlined aria-hidden />} onClick={() => navigate('/sops/from-video')}>
-              {t('sops.fromVideo')}
-            </Button>
+            <Button icon={<ReloadOutlined aria-hidden />} loading={loading} onClick={() => void load()}>{t('sops.refresh')}</Button>
+            <Button icon={<VideoCameraOutlined aria-hidden />} onClick={() => navigate('/sops/from-video')}>{t('sops.fromVideo')}</Button>
             <Button type="primary" onClick={() => setDraftOpen(true)}>{t('sops.newDraft')}</Button>
           </Space>
         }
@@ -931,37 +946,20 @@ export default function SopsPage() {
       {/* UX-05：首次/手动加载失败 → 页内错误块（重试=重新拉取），不再只靠
           一条瞬时 toast + 空表误导。后台静默轮询失败不打扰（保留旧数据）。 */}
       {loadError !== null && (
-        <StateError
-          error={loadError}
-          title={t('sops.loadFailed')}
-          onRetry={() => void load()}
-          style={{ marginBottom: 16 }}
-        />
+        <StateError error={loadError} title={t('sops.loadFailed')} onRetry={() => void load()} style={{ marginBottom: 16 }} />
       )}
       {/* 静默轮询失败：旧数据仍在，但必须标明「可能不是最新」并给手动刷新。 */}
       {loadStale !== null && loadError === null && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 16 }}
-          title={t('sops.listStale')}
-          action={<Button size="small" onClick={() => void load()}>{t('sops.refresh')}</Button>}
-          data-testid="sop-list-stale"
-        />
+        <Alert type="warning" showIcon style={{ marginBottom: 16 }} title={t('sops.listStale')} action={<Button size="small" onClick={() => void load()}>{t('sops.refresh')}</Button>} data-testid="sop-list-stale" />
       )}
       {/* 深链 /sops?sop=<id> 单取失败：页内错误 + 重试，不再静默停在列表。 */}
       {deepLinkError !== null && (
-        <StateError
-          error={deepLinkError}
-          title={t('sops.deepLinkLoadFailed')}
-          onRetry={() => {
-            const target = failedDeepLink.current;
-            if (!target) return;
-            setDeepLinkError(null);
-            void loadDeepLinkTarget(target);
-          }}
-          style={{ marginBottom: 16 }}
-        />
+        <StateError error={deepLinkError} title={t('sops.deepLinkLoadFailed')} style={{ marginBottom: 16 }} onRetry={() => {
+          const target = failedDeepLink.current;
+          if (!target) return;
+          setDeepLinkError(null);
+          void loadDeepLinkTarget(target);
+        }} />
       )}
       {/* UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——
           SOP 卡按首查信息组织：slug+状态 → 标题 → 版本/更新时间 → 操作；
@@ -969,29 +967,27 @@ export default function SopsPage() {
           与桌面 locale 口径一致），避免把失败读成空列表。 */}
       {isMobile ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {/* UI-08：移动端首屏同样不能用「暂无 SOP」冒充「还没读到」。 */}
-          {shouldShowSkeleton(loading, loadError, items.length) && (
-            <PageSkeleton variant="cards" />
+          {!isZeroData && (
+            <SopsFilterToolbar statusFilter={statusFilter} searchQuery={searchQuery} isEn={isEn} t={t}
+              onStatusChange={handleStatusFilterChange} onSearchChange={setSearchQuery} onReset={handleResetFilters} />
           )}
+          {/* UI-08：移动端首屏同样不能用「暂无 SOP」冒充「还没读到」。 */}
+          {shouldShowSkeleton(loading, loadError, items.length) && <PageSkeleton variant="cards" />}
           {isZeroData && renderSopsZeroEmpty(t, zeroEmptyActions)}
-          {!loading && !loadError && items.length === 0 && !isZeroData && (
+          {!loading && !loadError && visibleItems.length === 0 && !isZeroData && (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('sops.empty')} />
           )}
-          {items.map((sop) => (
+          {visibleItems.map((sop) => (
             <Card key={sop.id} size="small">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>{sop.slug}</Text>
                 <span className="cx-status-strip">{statusTag(sop.status, t)}</span>
               </div>
-              {sop.title && (
-                <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>{sop.title}</div>
-              )}
+              {sop.title && <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>{sop.title}</div>}
               <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
                 {t('sops.col.version_colon')}{sop.currentVersion ?? '—'} · {t('sops.col.updatedAt_colon')}{formatDateTime(sop.updatedAt)}
               </div>
-              <div style={{ marginTop: 8 }}>
-                {renderSopActions(sop)}
-              </div>
+              <div style={{ marginTop: 8 }}>{renderSopActions(sop, false)}</div>
             </Card>
           ))}
           {items.length > 0 && (
@@ -1005,6 +1001,10 @@ export default function SopsPage() {
       ) : (
         /* QUEUE-PAGES-V5：一张表 = 一张卡；分页挪到 `cx-panel-foot`（与「共 N 条」同一条底栏）。 */
         <section className="cx-card qp-panel">
+          {!isZeroData && (
+            <SopsFilterToolbar statusFilter={statusFilter} searchQuery={searchQuery} isEn={isEn} t={t}
+              onStatusChange={handleStatusFilterChange} onSearchChange={setSearchQuery} onReset={handleResetFilters} />
+          )}
           <div className="cx-card-body cx-card-body--table">
             {isZeroData ? (
               <div style={{ padding: 24 }}>{renderSopsZeroEmpty(t, zeroEmptyActions)}</div>
@@ -1013,11 +1013,15 @@ export default function SopsPage() {
                 rowKey="id"
                 loading={loading}
                 columns={sopColumns}
-                dataSource={items}
+                dataSource={visibleItems}
                 pagination={false}
                 size="middle"
                 /* 2026-10-23：此前无 scroll——列宽合计 ≈930，抽屉/小窗下会把操作列挤到看不见。 */
                 scroll={{ x: 940 }}
+                onRow={(record) => ({
+                  style: { cursor: 'pointer' },
+                  onClick: (e) => { if (!isInteractiveRowClick(e.target)) void openDetail(record); },
+                })}
                 /* UX-05 + UI-08：加载失败不渲染「暂无数据」空态（上方 StateError 已如实呈现）；
                    首屏（无数据未出错）以骨架替代 Spin，翻页/刷新仍走表格 loading。 */
                 locale={loadError ? { emptyText: null }
@@ -1043,22 +1047,21 @@ export default function SopsPage() {
         // SOP-PUBLISH-UI-01：发布入口放抽屉 extra——三个 Tab 都可达（契约 Tab
         // 正是「要发布的工作副本」的上下文）；已归档/缺内容的行禁用并给原因。
         extra={
-          detail && detail.status !== 'deprecated' && (
-            <Tooltip title={publishable ? undefined : t('sops.publish.noContent')}>
-              <Button
-                type="primary"
-                size="small"
-                disabled={!publishable}
-                data-testid={`sop-publish-${detail.slug}`}
-                onClick={() => {
-                  // 每次打开重置表单（上次输入的 changelog 不残留到别的 SOP）
-                  setPublishForm({ bump: 'patch', changelog: '' });
-                  setPublishTarget(detail);
-                }}
-              >
-                {t('sops.publish.btn')}
-              </Button>
-            </Tooltip>
+          detail && (
+            <SopDetailHeaderActions
+              detail={detail}
+              versions={versions}
+              detailLoading={detailLoading}
+              detailError={detailError}
+              publishable={publishable}
+              onRun={openRunner}
+              onDiff={openDetailDiff}
+              onPublish={(target) => {
+                // 每次打开重置表单（上次输入的 changelog 不残留到别的 SOP）
+                setPublishForm({ bump: 'patch', changelog: '' });
+                setPublishTarget(target);
+              }}
+            />
           )
         }
         // antd 6：width 已并入 size（number|string|'large'|'default'）——
@@ -1077,12 +1080,7 @@ export default function SopsPage() {
             放在 Tabs 之上而不是每个 Tab 内：一份失败只报告一次，且在「契约」Tab 上
             也看得见（否则用户要先切 Tab 才知道是读取失败）。 */}
         {detailError !== null && (
-          <StateError
-            error={detailError}
-            title={t('sops.detailLoadFailed')}
-            onRetry={() => { if (detail) void openDetail(detail, detailTab); }}
-            style={{ marginBottom: 16 }}
-          />
+          <StateError error={detailError} title={t('sops.detailLoadFailed')} onRetry={() => { if (detail) void openDetail(detail, detailTab); }} style={{ marginBottom: 16 }} />
         )}
         {detail && (
           <Tabs
@@ -1116,8 +1114,8 @@ export default function SopsPage() {
                 key: 'versions',
                 label: t('sops.tab.versions'),
                 children: (
-                  <Table<SopVersion> rowKey="id" columns={versionColumns} dataSource={versions} pagination={false} size="small"
-                    scroll={{ x: 720 }} loading={detailLoading} locale={{ emptyText: detailError ? null : undefined }} />
+                  <SopVersionsTab sop={detail} versions={versions} loading={detailLoading} error={detailError}
+                    onCompareRevisions={openDetailVersionCompare} onCompareWorkingCopy={openDetailWorkingCopyDiff} />
                 ),
               },
               {
@@ -1126,33 +1124,14 @@ export default function SopsPage() {
                 children: (
                   <>
                     <Space style={{ marginBottom: 12 }}>
-                      <Button
-                        type="primary"
-                        size="small"
-                        disabled={detail.status !== 'published'}
-                        onClick={() => openAssign(detail)}
-                      >
-                        {t('sops.assign')}
-                      </Button>
+                      <Button type="primary" size="small" disabled={detail.status !== 'published'} onClick={() => openAssign(detail)}>{t('sops.assign')}</Button>
                       <Text type="secondary">{t('sops.assignHint')}</Text>
                     </Space>
                     {assignmentLinkMissing && (
-                      <Alert
-                        type="info"
-                        showIcon
-                        style={{ marginBottom: 8 }}
-                        title={t('sops.assignmentDeepLinkMissing')}
-                        data-testid="sop-assignment-deeplink-missing"
-                      />
+                      <Alert type="info" showIcon style={{ marginBottom: 8 }} title={t('sops.assignmentDeepLinkMissing')} data-testid="sop-assignment-deeplink-missing" />
                     )}
                     <Table<SopAssignment>
-                      rowKey="id"
-                      columns={assignmentColumns}
-                      dataSource={assignments}
-                      pagination={false}
-                      size="small"
-                      scroll={{ x: 850 }}
-                      loading={detailLoading}
+                      rowKey="id" columns={assignmentColumns} dataSource={assignments} pagination={false} size="small" scroll={{ x: 850 }} loading={detailLoading}
                       locale={{ emptyText: detailError ? null : undefined }}
                       onRow={(record) => {
                         const isHighlighted = highlightedAssignmentId === record.id;
@@ -1164,26 +1143,15 @@ export default function SopsPage() {
                       }}
                     />
                     {mediaError !== null && (
-                      <Alert
-                        type="warning"
-                        showIcon
-                        style={{ marginBottom: 8 }}
-                        title={t('sops.mediaLoadFailed')}
-                        action={<Button size="small" onClick={() => { if (detail) void openDetail(detail, detailTab); }}>{t('sops.retry')}</Button>}
-                        data-testid="sop-media-error"
-                      />
+                      <Alert type="warning" showIcon style={{ marginBottom: 8 }} title={t('sops.mediaLoadFailed')}
+                        action={<Button size="small" onClick={() => { if (detail) void openDetail(detail, detailTab); }}>{t('sops.retry')}</Button>} data-testid="sop-media-error" />
                     )}
-                    <AssignmentClarificationsList
-                      assignments={assignments}
-                      clarifications={clarifications}
-                      media={media}
-                      highlightedAssignmentId={highlightedAssignmentId}
+                    <AssignmentClarificationsList assignments={assignments} clarifications={clarifications} media={media} highlightedAssignmentId={highlightedAssignmentId}
                       onReply={(assignmentId, clarificationId) => {
                         setReplyTarget({ assignmentId, clarificationId });
                         setReply({ resolution: 'answered', answer: '', amendedYaml: '', amendedBody: '' });
                       }}
-                      onViewMedia={(platformPath) => void viewClarificationMedia(platformPath)}
-                    />
+                      onViewMedia={(platformPath) => void viewClarificationMedia(platformPath)} />
                   </>
                 ),
               },
@@ -1217,89 +1185,17 @@ export default function SopsPage() {
           </Space>
         </Form>
       </Modal>
-      {/* Round13-B：答复弹窗外提至 pages/sops/ReplyClarificationModal.tsx
-          （本页棘轮顶格；状态与提交仍由本页编排，见该文件头注） */}
-      <ReplyClarificationModal
-        open={replyTarget !== null}
-        draft={reply}
-        onDraftChange={setReply}
-        submitting={replying}
-        onSubmit={() => void submitReply()}
-        onCancel={() => setReplyTarget(null)}
-      />
-      {/* P3-1：指派对话框外提（页面体量棘轮顶格；且「可接指派执行器的三态
-          渲染」在 pages/sops/ 下有唯一实现点——读取失败 ≠ 数据为空） */}
-      <AssignSopModal
-        open={assignTarget !== null}
-        form={assignForm}
-        onFormChange={setAssignForm}
-        versions={versions}
-        assignable={assignable}
-        submitting={assigning}
-        onSubmit={() => void submitAssign()}
-        onCancel={() => setAssignTarget(null)}
-      />
-      <CancelAssignmentModal
-        target={cancelFlow.target}
-        reason={cancelFlow.reason}
-        onReasonChange={cancelFlow.setReason}
-        submitting={cancelFlow.submitting}
-        onSubmit={() => void cancelFlow.submit()}
-        onCancel={cancelFlow.close}
-      />
-      {/* SOP-PUBLISH-UI-01：发布确认弹窗——弹窗即确认（选定版本档位 + 点
-          「确认发布」才发请求），changelog 选填、≤2000 字对齐 PublishSopDto。 */}
-      <Modal
-        title={t('sops.publish.title', { slug: publishTarget?.slug ?? '' })}
-        open={publishTarget !== null}
-        onOk={() => void submitPublish()}
-        onCancel={() => setPublishTarget(null)}
-        confirmLoading={publishing}
-        // A11Y: antd v6 confirmLoading 不下发 aria-busy，发布在途读屏需显式「忙」提示。
-        okButtonProps={{ 'aria-busy': publishing }}
-        width={560}
-        okText={t('sops.publish.confirmBtn')}
-      >
-        {/* A11Y-SOPS-01：版本档位与变更说明补可见标签 */}
-        <Form layout="vertical" component={false}>
-          <Space orientation="vertical" style={{ width: '100%' }} size="small">
-            <Form.Item
-              label={t('sops.field.publishBump')}
-              htmlFor={SOPS_FIELD_ID.publishBump}
-              style={FIELD_ITEM_STYLE}
-            >
-              <Select
-                id={SOPS_FIELD_ID.publishBump}
-                style={{ width: '100%' }}
-                value={publishForm.bump}
-                onChange={(v) => setPublishForm({ ...publishForm, bump: v })}
-                options={[
-                  { value: 'patch', label: t('sops.publish.bump.patch') },
-                  { value: 'minor', label: t('sops.publish.bump.minor') },
-                  { value: 'major', label: t('sops.publish.bump.major') },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item
-              label={t('sops.field.publishChangelog')}
-              htmlFor={SOPS_FIELD_ID.publishChangelog}
-              style={FIELD_ITEM_STYLE}
-            >
-              <Input.TextArea
-                id={SOPS_FIELD_ID.publishChangelog}
-                rows={3}
-                placeholder={t('sops.publish.changelogPlaceholder')}
-                value={publishForm.changelog}
-                // maxLength 对齐 PublishSopDto @MaxLength(2000)：超长提交只剩一条
-                // 泛化失败 toast，用户长文当场丢失（与回复正文 maxLength 同款纪律）
-                maxLength={2000}
-                onChange={(e) => setPublishForm({ ...publishForm, changelog: e.target.value })}
-              />
-            </Form.Item>
-            <Text type="secondary">{t('sops.publish.note')}</Text>
-          </Space>
-        </Form>
-      </Modal>
+      {/* Round13-B：答复弹窗外提至 pages/sops/ReplyClarificationModal.tsx（本页棘轮顶格） */}
+      <ReplyClarificationModal open={replyTarget !== null} draft={reply} onDraftChange={setReply} submitting={replying}
+        onSubmit={() => void submitReply()} onCancel={() => setReplyTarget(null)} />
+      {/* P3-1：指派对话框外提（页面体量棘轮顶格；读取失败 ≠ 数据为空） */}
+      <AssignSopModal open={assignTarget !== null} form={assignForm} onFormChange={setAssignForm} versions={versions}
+        assignable={assignable} submitting={assigning} onSubmit={() => void submitAssign()} onCancel={() => setAssignTarget(null)} />
+      <CancelAssignmentModal target={cancelFlow.target} reason={cancelFlow.reason} onReasonChange={cancelFlow.setReason}
+        submitting={cancelFlow.submitting} onSubmit={() => void cancelFlow.submit()} onCancel={cancelFlow.close} />
+      {/* SOP-PUBLISH-UI-01：发布确认弹窗外提至 pages/sops/PublishSopModal.tsx（守页面体量棘轮）。 */}
+      <PublishSopModal target={publishTarget} form={publishForm} onFormChange={setPublishForm} submitting={publishing}
+        onSubmit={() => void submitPublish()} onCancel={() => setPublishTarget(null)} />
       {/* SOP-DRAFT-EDIT-UI：表单状态与提交全在 EditDraftModal；页面只管 target 与回调。 */}
       <EditDraftModal target={editTarget} onClose={() => setEditTarget(null)}
         onSaved={(updated) => {
@@ -1308,6 +1204,7 @@ export default function SopsPage() {
           if (detail?.id === updated.id) void openDetail(updated, detailTab);
           void load();
         }} />
+      <SopToolModals runnerTarget={runnerTarget} diffTarget={diffTarget} onCloseRunner={closeRunner} onCloseDiff={closeDiff} onNavigate={(path) => navigate(path)} />
     </div>
   );
 }

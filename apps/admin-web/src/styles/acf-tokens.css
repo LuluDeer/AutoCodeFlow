@@ -39,6 +39,7 @@
   --acf-color-surface-raised: #f1f5f9;
   --acf-color-border: #e2e8f0;
   --acf-color-border-strong: #cbd5e1;
+  --acf-color-scrim: rgba(15, 23, 42, 0.42);
 
   /* Semantic colors. Light values are darker than the legacy 2.x:1 hues. */
   --acf-color-success: #15803d;
@@ -312,6 +313,7 @@ html[data-theme='dark'],
   --acf-color-surface-raised: #1a1e2f;
   --acf-color-border: #334155;
   --acf-color-border-strong: #475569;
+  --acf-color-scrim: rgba(2, 6, 23, 0.68);
 
   --acf-color-success: #4ade80;
   --acf-color-warning: #fcd34d;

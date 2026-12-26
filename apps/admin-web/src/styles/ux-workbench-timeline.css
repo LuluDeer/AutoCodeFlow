@@ -26,6 +26,21 @@
   --wb-ux-pill-warn-border: var(--cx-warn);
   --wb-ux-pill-warn-ink: var(--cx-warn);
   --wb-ux-pill-warn-ring: color-mix(in srgb, var(--cx-warn) 24%, transparent);
+  --wb-ux-pill-live-dot: var(--cx-info);
+  --wb-ux-pill-live-border: var(--cx-info-line);
+  --wb-ux-pill-live-ring: color-mix(in srgb, var(--cx-info) 22%, transparent);
+  --wb-ux-action-bg: color-mix(in srgb, var(--cx-surface) 92%, transparent);
+  --wb-ux-action-border: var(--cx-border);
+  --wb-ux-action-hover-bg: var(--cx-surface-2);
+  --wb-ux-action-ink: var(--cx-ink-3);
+  --wb-ux-action-hover-ink: var(--cx-ink);
+  --wb-ux-find-bg: var(--acf-wb-quote-glass-bg, var(--cx-surface));
+  --wb-ux-find-border: var(--cx-border-strong);
+  --wb-ux-find-shadow: var(--acf-wb-quote-shadow, var(--cx-shadow-hover));
+  --wb-ux-match-bg: color-mix(in srgb, var(--cx-warn-soft) 64%, transparent);
+  --wb-ux-match-active-bg: color-mix(in srgb, var(--cx-accent-soft) 68%, transparent);
+  --wb-ux-match-active-ring: color-mix(in srgb, var(--cx-accent) 32%, transparent);
+  --wb-ux-jump-ring: color-mix(in srgb, var(--cx-info) 30%, transparent);
 }
 
 html[data-theme='dark'],
@@ -46,6 +61,54 @@ html[data-theme='dark'],
   --wb-ux-pill-warn-border: var(--cx-warn);
   --wb-ux-pill-warn-ink: var(--cx-warn);
   --wb-ux-pill-warn-ring: color-mix(in srgb, var(--cx-warn) 32%, transparent);
+  --wb-ux-pill-live-dot: var(--cx-info);
+  --wb-ux-pill-live-border: var(--cx-info-line);
+  --wb-ux-pill-live-ring: color-mix(in srgb, var(--cx-info) 30%, transparent);
+  --wb-ux-action-bg: color-mix(in srgb, var(--cx-surface-2) 92%, transparent);
+  --wb-ux-action-border: var(--cx-border);
+  --wb-ux-action-hover-bg: var(--cx-surface-3);
+  --wb-ux-action-ink: var(--cx-ink-3);
+  --wb-ux-action-hover-ink: var(--cx-ink);
+  --wb-ux-find-bg: var(--acf-wb-quote-glass-bg, var(--cx-surface-2));
+  --wb-ux-find-border: var(--cx-border-strong);
+  --wb-ux-find-shadow: var(--acf-wb-quote-shadow, 0 12px 28px rgba(0, 0, 0, 0.55));
+  --wb-ux-match-bg: color-mix(in srgb, var(--cx-warn-soft) 72%, transparent);
+  --wb-ux-match-active-bg: color-mix(in srgb, var(--cx-accent-soft) 78%, transparent);
+  --wb-ux-match-active-ring: color-mix(in srgb, var(--cx-info) 38%, transparent);
+  --wb-ux-jump-ring: color-mix(in srgb, var(--cx-info) 38%, transparent);
+}
+
+/* ── 0. 时间线宿主壳、内部内容流容器与 Live Draft 头像列对齐 ───────────── */
+
+.wb-ux-timeline-host {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.cxwb-timeline-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wb-ux-timeline-scroll--with-minimap {
+  padding-inline-end: 36px;
+}
+
+.wb-ux-timeline-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.cxwb-timeline .cxwb-live-draft .cxwb-msg-avatar {
+  box-shadow: 0 0 0 2px var(--wb-ux-pill-live-ring);
 }
 
 /* ── 1. StreamingReasoningPanel & 流式脉动光标 ────────────────────────── */
@@ -266,7 +329,30 @@ html[data-theme='dark'],
   box-shadow: 0 0 0 2px var(--cx-accent-soft);
 }
 
-/* ── 3. TimelineScrollPill 未读计数胶囊 + 新审批 warning 轻弹 ─────────── */
+/* ── 3. TimelineScrollPill 未读计数胶囊 + 流式脉动 + 新审批 warning 轻弹 ── */
+
+@keyframes wb-ux-pill-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+@keyframes wb-ux-pill-live-pulse {
+  0%,
+  100% {
+    opacity: 0.96;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.36;
+    transform: scale(0.76);
+  }
+}
 
 @keyframes wb-ux-pill-nudge {
   0%,
@@ -287,13 +373,29 @@ html[data-theme='dark'],
 .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding-inline: 12px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  animation: wb-ux-pill-enter 180ms var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
   transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
   transition-duration: var(--acf-dur-fast, 140ms) !important;
   transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--live.ant-btn {
+  border-color: var(--wb-ux-pill-live-border);
+  box-shadow: 0 0 0 2px var(--wb-ux-pill-live-ring), var(--cx-shadow-hover);
+}
+
+.wb-ux-scroll-pill-live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--wb-ux-pill-live-dot);
+  animation: wb-ux-pill-live-pulse 1.5s var(--acf-ease) infinite;
 }
 
 .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--warning.ant-btn {
@@ -428,6 +530,243 @@ html[data-theme='dark'],
   box-shadow: 0 0 0 2px var(--cx-danger-soft);
 }
 
+/* ── 5. 单条消息悬停/聚焦操作条（复制 Markdown / 引用 / 重跑） ────────── */
+
+.cxwb-timeline .cxwb-msg--assistant .cxwb-msg-head {
+  width: 100%;
+}
+
+.wb-ux-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border: 1px solid var(--wb-ux-action-border);
+  border-radius: 999px;
+  background: var(--wb-ux-action-bg);
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  transition-property: opacity, transform, background-color, border-color !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-msg--assistant .wb-ux-msg-actions {
+  margin-inline-start: auto;
+}
+
+.cxwb-msg:hover .wb-ux-msg-actions,
+.cxwb-msg:focus-within .wb-ux-msg-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.wb-ux-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wb-ux-action-ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition-property: background-color, color, transform !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-msg-action-btn:hover {
+  background: var(--wb-ux-action-hover-bg);
+  color: var(--wb-ux-action-hover-ink);
+}
+
+.wb-ux-msg-action-btn:active {
+  transform: scale(0.92);
+}
+
+.wb-ux-msg-action-btn:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.wb-ux-msg-action-btn.is-copied {
+  color: var(--cx-success);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .wb-ux-msg-actions {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+/* ── 6. 会话内浮动查找条（Ctrl/Cmd+Shift+F）与步骤命中/跳转高亮 ────────── */
+
+@keyframes wb-ux-find-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.wb-ux-find-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--cx-radius-sm, 6px);
+  background: transparent;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  cursor: pointer;
+  transition-property: background-color, border-color, color !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-find-trigger:hover,
+.wb-ux-find-trigger.is-active {
+  border-color: var(--cx-border);
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+}
+
+.wb-ux-find-trigger:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.wb-ux-find-bar {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 10px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--wb-ux-find-border);
+  border-radius: 999px;
+  background: var(--wb-ux-find-bg);
+  box-shadow: var(--wb-ux-find-shadow);
+  backdrop-filter: saturate(165%) blur(12px);
+  -webkit-backdrop-filter: saturate(165%) blur(12px);
+  animation: wb-ux-find-enter 160ms var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.wb-ux-find-bar--with-minimap {
+  inset-inline-end: 40px;
+  max-width: calc(100% - 50px);
+}
+
+.wb-ux-find-icon {
+  flex: 0 0 auto;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+}
+
+.wb-ux-find-input {
+  width: 172px;
+  min-width: 96px;
+  max-width: 44vw;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--cx-ink);
+  font-size: 12px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.wb-ux-find-input::placeholder {
+  color: var(--cx-ink-3);
+}
+
+.wb-ux-find-count {
+  flex: 0 0 auto;
+  padding-inline: 4px;
+  color: var(--cx-ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-ux-find-count.is-empty {
+  color: var(--cx-danger);
+}
+
+.wb-ux-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cx-ink-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition-property: background-color, color, opacity !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-find-btn:hover:not(:disabled) {
+  background: var(--wb-ux-action-hover-bg);
+  color: var(--cx-ink);
+}
+
+.wb-ux-find-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.wb-ux-find-btn:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-match,
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-active,
+.cxwb-timeline .cxwb-msg.wb-ux-step--jump-highlight {
+  border-radius: var(--cx-radius-sm, 8px);
+  transition-property: background-color, box-shadow !important;
+  transition-duration: var(--acf-dur-normal, 220ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-match {
+  background: var(--wb-ux-match-bg);
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-active {
+  background: var(--wb-ux-match-active-bg);
+  box-shadow: inset 0 0 0 1.5px var(--wb-ux-match-active-ring);
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--jump-highlight {
+  box-shadow: inset 0 0 0 1.5px var(--wb-ux-jump-ring);
+}
+
 /* ── 完整 prefers-reduced-motion 降级 ─────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -439,9 +778,18 @@ html[data-theme='dark'],
   .cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold,
   .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn,
   .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--nudge.ant-btn,
+  .wb-ux-scroll-pill-live-dot,
   .wb-ux-approval-wait,
   .wb-ux-kbd-cap,
-  .cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm {
+  .cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm,
+  .wb-ux-msg-actions,
+  .wb-ux-msg-action-btn,
+  .wb-ux-find-trigger,
+  .wb-ux-find-bar,
+  .wb-ux-find-btn,
+  .cxwb-timeline .cxwb-msg.wb-ux-step--find-match,
+  .cxwb-timeline .cxwb-msg.wb-ux-step--find-active,
+  .cxwb-timeline .cxwb-msg.wb-ux-step--jump-highlight {
     animation: none !important;
     transition-duration: 0.001ms !important;
   }

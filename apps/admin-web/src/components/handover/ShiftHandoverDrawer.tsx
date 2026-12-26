@@ -477,7 +477,7 @@ function resolveSessionRoute(session: ShiftHandoverActiveSession): string {
   const explicit = nonEmptyString(session.route);
   if (explicit) return resolveSafeRoute(explicit, '/workbench');
   const sid = nonEmptyString(session.sessionId) ?? nonEmptyString(session.id);
-  if (sid) return `/workbench?sessionId=${encodeURIComponent(sid)}`;
+  if (sid) return `/workbench?session=${encodeURIComponent(sid)}`;
   return '/workbench';
 }
 

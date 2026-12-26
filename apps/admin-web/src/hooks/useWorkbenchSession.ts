@@ -46,6 +46,8 @@ const cancelWorkbenchSession = pickApi('cancelWorkbenchSession');
 const decideWorkbenchApproval = pickApi('decideWorkbenchApproval');
 
 const SESSION_QUERY_KEY = 'session';
+const SESSION_QUERY_ALIAS_KEY = 'sessionId';
+const LAUNCH_STARTER_QUERY_KEYS = ['starter', 'prompt'] as const;
 const SESSION_STORAGE_KEY = 'workbench.sessionId';
 const ANCHOR_STORAGE_KEY = 'workbench.anchor';
 const COMMIT_STORAGE_KEY = 'workbench.commitResult';
@@ -125,12 +127,20 @@ function removeStorage(key: string): void {
   }
 }
 
+function hasLaunchStarterParam(params: URLSearchParams): boolean {
+  return LAUNCH_STARTER_QUERY_KEYS.some((key) => Boolean(params.get(key)?.trim()));
+}
+
 export function readSessionId(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const url = new URL(window.location.href);
-    const fromUrl = url.searchParams.get(SESSION_QUERY_KEY);
-    if (isSessionId(fromUrl)) return fromUrl;
+    const fromSession = url.searchParams.get(SESSION_QUERY_KEY)?.trim();
+    if (isSessionId(fromSession)) return fromSession;
+    const fromAlias = url.searchParams.get(SESSION_QUERY_ALIAS_KEY)?.trim();
+    if (isSessionId(fromAlias)) return fromAlias;
+    // 无显式会话深链但携带 starter/prompt 启动参数时，不回落旧 localStorage 会话。
+    if (hasLaunchStarterParam(url.searchParams)) return null;
   } catch {
     // Malformed URL: fall through to localStorage.
   }
@@ -143,6 +153,7 @@ export function persistSessionId(id: string): void {
   try {
     const url = new URL(window.location.href);
     url.searchParams.set(SESSION_QUERY_KEY, id);
+    url.searchParams.delete(SESSION_QUERY_ALIAS_KEY);
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   } catch {
     // History API unavailable: localStorage fallback still applies.
@@ -154,8 +165,11 @@ export function clearSessionId(): void {
   if (typeof window !== 'undefined') {
     try {
       const url = new URL(window.location.href);
-      if (url.searchParams.has(SESSION_QUERY_KEY)) {
+      const hadSession = url.searchParams.has(SESSION_QUERY_KEY);
+      const hadAlias = url.searchParams.has(SESSION_QUERY_ALIAS_KEY);
+      if (hadSession || hadAlias) {
         url.searchParams.delete(SESSION_QUERY_KEY);
+        url.searchParams.delete(SESSION_QUERY_ALIAS_KEY);
         window.history.replaceState(
           window.history.state,
           '',

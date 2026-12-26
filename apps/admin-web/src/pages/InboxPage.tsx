@@ -546,7 +546,7 @@ export default function InboxPage() {
   // 队列未停摆 / 没有「只计入总数却没行」的待办）收在 api/inbox.isInboxAllClear
   // 里——页面只读一个布尔，判定不再散落在组件体里（check:size-caps 是结构闸）。
   const allClear = sections ? isInboxAllClear(sections) : false;
-  const { containerRef, kbdHint } = useInboxKeyboardNav({ enabled: !loading && !allClear && !rejectTarget });
+  const { containerRef, searchInputRef, kbdHint } = useInboxKeyboardNav({ enabled: !loading && !allClear && !rejectTarget });
   const queueStall = sections?.queueStall.snapshot;
   // 分组标题、实际小节和筛选空态共享同一份交集。计数未知或读取失败的小节仍可见。
   const visibleGroups = sections ? INBOX_GROUPS.map((group) => ({
@@ -653,12 +653,14 @@ export default function InboxPage() {
           <div className="cx-toolbar-row inbox-filters">
             <InboxFilterBar value={filterMode} onChange={setFilterMode} />
             <Input
+              ref={searchInputRef}
               allowClear
               className="cx-toolbar-search"
               aria-label={t('nav.search.aria')}
               aria-description={t('inbox.searchPlaceholder')}
               placeholder={t('inbox.searchPlaceholder')}
               prefix={<SearchOutlined aria-hidden />}
+              suffix={<kbd className="acf-kbd" aria-hidden="true" style={{ pointerEvents: 'none', opacity: query ? 0.5 : 0.85 }}>/</kbd>}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />

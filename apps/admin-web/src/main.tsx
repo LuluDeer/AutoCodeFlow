@@ -30,6 +30,7 @@ import './styles/console-v5.css';
 import './styles/console-lists-v5.css';
 import './styles/motion-polish.css';
 import './styles/workbench-polish.css';
+import './styles/ux-delight-wave51.css';
 
 // UI-02：data-theme 属性 + system 态 matchMedia 订阅（模块加载期接线一次）
 wireThemeSync();

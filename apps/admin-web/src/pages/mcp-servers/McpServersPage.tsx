@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   Alert,
   Button,
@@ -28,12 +29,15 @@ import {
   Tag,
   Tooltip,
   Typography,
+  theme,
 } from 'antd';
 import {
   CheckOutlined,
   CloudServerOutlined,
   DeleteOutlined,
   EditOutlined,
+  ExperimentOutlined,
+  EyeOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -41,6 +45,16 @@ import {
 } from '@ant-design/icons';
 import { mcpServersApi } from './api';
 import { McpHealthAndToolsPanel } from './McpHealthAndToolsPanel';
+import { McpOAuthActionButton } from './McpOAuthActionButton';
+import {
+  McpToolPlaygroundDrawer,
+  type McpCachedToolItem,
+  type McpPlaygroundTarget,
+} from './McpToolPlaygroundDrawer';
+import {
+  hasOAuthEndpointConfig,
+  type McpOAuthConfigSummary,
+} from '../../api/mcpOAuth';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -154,9 +168,7 @@ function ServerFormModal({
 
   return (
     <Modal
-      title={t(
-        mode === 'create' ? 'mcpServers.createTitle' : 'mcpServers.editTitle',
-      )}
+      title={t(mode === 'create' ? 'mcpServers.createTitle' : 'mcpServers.editTitle')}
       open={open}
       onOk={handleSubmit}
       onCancel={onClose}
@@ -177,22 +189,17 @@ function ServerFormModal({
         >
           <Input placeholder={t('mcpServers.namePlaceholder')} />
         </Form.Item>
-
         <Form.Item
           name="url"
           label={t('mcpServers.fieldUrl')}
           rules={[
             { required: true, message: t('mcpServers.fieldRequired') },
             { max: 500, message: t('mcpServers.fieldTooLong') },
-            {
-              pattern: /^https?:\/\//,
-              message: t('mcpServers.urlProtocolHint'),
-            },
+            { pattern: /^https?:\/\//, message: t('mcpServers.urlProtocolHint') },
           ]}
         >
           <Input placeholder="https://example.com/mcp" />
         </Form.Item>
-
         <Form.Item
           name="bearerToken"
           label={t('mcpServers.fieldToken')}
@@ -200,36 +207,17 @@ function ServerFormModal({
         >
           <Input.Password
             autoComplete="new-password"
-            placeholder={
-              mode === 'edit'
-                ? t('mcpServers.tokenPlaceholderEdit')
-                : t('mcpServers.tokenPlaceholderCreate')
-            }
+            placeholder={mode === 'edit' ? t('mcpServers.tokenPlaceholderEdit') : t('mcpServers.tokenPlaceholderCreate')}
           />
         </Form.Item>
-
         <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-          <Form.Item
-            name="enabled"
-            label={t('mcpServers.fieldEnabled')}
-            valuePropName="checked"
-          >
+          <Form.Item name="enabled" label={t('mcpServers.fieldEnabled')} valuePropName="checked">
             <Switch />
           </Form.Item>
-
-          <Form.Item
-            name="allowPrivateNetwork"
-            label={t('mcpServers.fieldAllowPrivate')}
-            valuePropName="checked"
-          >
+          <Form.Item name="allowPrivateNetwork" label={t('mcpServers.fieldAllowPrivate')} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Alert
-            type="warning"
-            showIcon
-            title={t('mcpServers.privateRiskTitle')}
-            description={t('mcpServers.privateRiskDesc')}
-          />
+          <Alert type="warning" showIcon title={t('mcpServers.privateRiskTitle')} description={t('mcpServers.privateRiskDesc')} />
         </Space>
       </Form>
     </Modal>
@@ -240,7 +228,9 @@ function ServerFormModal({
 
 interface ToolsDrawerProps {
   target: McpClientView | null;
+  isEn: boolean;
   onClose: () => void;
+  onOpenPlayground: (server: McpClientView, tool: McpCachedTool) => void;
 }
 
 interface SchemaProperty {
@@ -265,7 +255,12 @@ function schemaProps(
   }));
 }
 
-function ToolsDrawer({ target, onClose }: ToolsDrawerProps) {
+function ToolsDrawer({
+  target,
+  isEn,
+  onClose,
+  onOpenPlayground,
+}: ToolsDrawerProps) {
   const { t } = useTranslation();
   const tools = target?.toolsCache ?? [];
 
@@ -282,24 +277,114 @@ function ToolsDrawer({ target, onClose }: ToolsDrawerProps) {
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           {tools.map((tool) => (
             <div key={tool.name} className="acf-mcp-tool-card">
-              <Text strong code>
-                {tool.name}
-              </Text>
-              {tool.description ? (
-                <Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
-                  {tool.description}
-                </Paragraph>
-              ) : (
-                <Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
-                  —
-                </Paragraph>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <Space size={6} wrap>
+                  <Text strong code>{tool.name}</Text>
+                  {tool.readOnlyHint && (
+                    <Tag color="cyan" icon={<EyeOutlined />} style={{ marginInlineEnd: 0 }}>readOnly</Tag>
+                  )}
+                </Space>
+                {target && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    ghost
+                    icon={<ExperimentOutlined />}
+                    data-testid={`mcp-tools-drawer-playground-btn-${tool.name}`}
+                    onClick={() => {
+                      onClose();
+                      onOpenPlayground(target, tool);
+                    }}
+                  >
+                    {isEn ? 'Tool Playground' : '工具调试'}
+                  </Button>
+                )}
+              </div>
+              <Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
+                {tool.description || '—'}
+              </Paragraph>
               <SchemaTable tool={tool} />
             </div>
           ))}
         </Space>
       )}
     </Drawer>
+  );
+}
+
+// ───────────────────────── 展开行工具清单 ─────────────────────────
+
+interface ExpandedServerToolsProps {
+  row: McpClientView;
+  isEn: boolean;
+  onOpenPlayground: (server: McpClientView, tool: McpCachedTool) => void;
+}
+
+function ExpandedServerTools({
+  row,
+  isEn,
+  onOpenPlayground,
+}: ExpandedServerToolsProps) {
+  const { token } = theme.useToken();
+  const tools = row.toolsCache ?? [];
+
+  if (tools.length === 0) {
+    return (
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        {isEn
+          ? 'No cached tools yet. Test connection to refresh.'
+          : '暂无已缓存工具，请先点击测试连接刷新。'}
+      </Text>
+    );
+  }
+
+  return (
+      <Space orientation="vertical" size={8} style={{ width: '100%', paddingBlock: 4 }} data-testid={`mcp-expanded-tools-${row.id}`}>
+        {tools.map((tool) => {
+          const paramCount = schemaProps(tool.inputSchema ?? {}).length;
+          return (
+            <div
+              key={tool.name}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '8px 12px',
+                borderRadius: token.borderRadiusLG,
+                backgroundColor: token.colorFillQuaternary,
+                border: `1px solid ${token.colorBorderSecondary}`,
+              }}
+            >
+              <Space orientation="vertical" size={2} style={{ flex: 1, minWidth: 220 }}>
+                <Space size={6} wrap>
+                  <Text code strong>{tool.name}</Text>
+                  <Tag style={{ marginInlineEnd: 0 }}>
+                    {isEn ? `${paramCount} param(s)` : `${paramCount} 个参数`}
+                  </Tag>
+                  {tool.readOnlyHint && (
+                    <Tag color="cyan" icon={<EyeOutlined />} style={{ marginInlineEnd: 0 }}>readOnly</Tag>
+                  )}
+                </Space>
+                {tool.description && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>{tool.description}</Text>
+                )}
+              </Space>
+              <Button
+                size="small"
+                type="primary"
+                ghost
+                icon={<ExperimentOutlined />}
+                data-testid={`mcp-expanded-playground-btn-${row.id}-${tool.name}`}
+                onClick={() => onOpenPlayground(row, tool)}
+              >
+                {isEn ? 'Tool Playground' : '工具调试'}
+              </Button>
+            </div>
+          );
+        })}
+      </Space>
   );
 }
 
@@ -447,13 +532,205 @@ function InvokeModal({ target, onClose, onRefreshed }: InvokeModalProps) {
   );
 }
 
+// ───────────────────────── 主页面辅助 ─────────────────────────
+
+type McpClientRow = McpClientView & {
+  oauthConfigJson?: McpOAuthConfigSummary | null;
+};
+
+interface PlaygroundState {
+  target: McpPlaygroundTarget;
+  tool: McpCachedToolItem | null;
+  tools: McpCachedToolItem[];
+  trustReadOnlyAnnotations?: boolean;
+}
+
+function shouldShowOAuthControls(row: McpClientRow): boolean {
+  return Boolean(row.authRequired) || hasOAuthEndpointConfig(row.oauthConfigJson);
+}
+
+function toCachedToolItem(item: McpCachedTool): McpCachedToolItem {
+  return {
+    name: item.name,
+    description: item.description,
+    inputSchema: item.inputSchema,
+    readOnlyHint: item.readOnlyHint,
+    destructiveHint: item.destructiveHint,
+    openWorldHint: item.openWorldHint,
+    idempotentHint: item.idempotentHint,
+    annotations: item.annotations ?? null,
+  };
+}
+
+function buildPlaygroundState(
+  row: McpClientView,
+  specificTool?: McpCachedTool,
+): PlaygroundState {
+  const cachedTools = (row.toolsCache ?? []).map(toCachedToolItem);
+  const chosenTool = specificTool ? toCachedToolItem(specificTool) : (cachedTools[0] ?? null);
+  return {
+    target: {
+      serverId: row.id,
+      serverName: row.name,
+      name: chosenTool?.name ?? '',
+      description: chosenTool?.description ?? null,
+      inputSchema: chosenTool?.inputSchema ?? null,
+      readOnlyHint: chosenTool?.readOnlyHint,
+      destructiveHint: chosenTool?.destructiveHint,
+      openWorldHint: chosenTool?.openWorldHint,
+      idempotentHint: chosenTool?.idempotentHint,
+      annotations: chosenTool?.annotations ?? null,
+      trustReadOnlyAnnotations: row.trustReadOnlyAnnotations,
+      serverUrl: row.url,
+      serverEnabled: row.enabled,
+    },
+    tool: chosenTool,
+    tools: cachedTools,
+    trustReadOnlyAnnotations: row.trustReadOnlyAnnotations,
+  };
+}
+
+interface ServerColumnsArgs {
+  t: TFunction;
+  isEn: boolean;
+  connectingId: string | null;
+  deletingId: string | null;
+  onToggleEnabled: (row: McpClientView, enabled: boolean) => void;
+  onOpenPlayground: (row: McpClientView) => void;
+  onConnect: (row: McpClientView) => void;
+  onOpenTools: (row: McpClientView) => void;
+  onOpenInvoke: (row: McpClientView) => void;
+  onOpenEdit: (row: McpClientView) => void;
+  onDelete: (row: McpClientView) => void;
+  onReload: () => void;
+}
+
+function buildServerColumns(args: ServerColumnsArgs) {
+  const { t, isEn, connectingId, deletingId } = args;
+  return [
+    {
+      title: t('mcpServers.colName'),
+      dataIndex: 'name',
+      key: 'name',
+      render: (_: unknown, row: McpClientRow) => (
+        <Space orientation="vertical" size={0}>
+          <Text strong>{row.name}</Text>
+          <Text type="secondary" code>{row.url}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: t('mcpServers.colEnabled'),
+      dataIndex: 'enabled',
+      key: 'enabled',
+      render: (enabled: boolean, row: McpClientRow) => (
+        <Switch
+          checked={enabled}
+          loading={deletingId === row.id}
+          onChange={(val) => args.onToggleEnabled(row, val)}
+        />
+      ),
+    },
+    {
+      title: t('mcpServers.colStatus'),
+      key: 'status',
+      render: (_: unknown, row: McpClientRow) => {
+        const tag = STATUS_TAG[row.status];
+        return (
+          <Space size={[4, 4]} wrap>
+            <Tag color={tag.color}>{t(tag.key)}</Tag>
+            {row.lastError && (
+              <Tooltip title={row.lastError}>
+                <Tag color="red">{t('mcpServers.lastErrorTag')}</Tag>
+              </Tooltip>
+            )}
+          </Space>
+        );
+      },
+    },
+    { title: t('mcpServers.colToolCount'), dataIndex: 'toolCount', key: 'toolCount' },
+    {
+      title: t('mcpServers.colLastConnected'),
+      dataIndex: 'lastConnectedAt',
+      key: 'lastConnectedAt',
+      render: (value: string | null) =>
+        value ? formatDateTime(value) : <Text type="secondary">—</Text>,
+    },
+    {
+      title: t('mcpServers.colToken'),
+      key: 'hasToken',
+      render: (_: unknown, row: McpClientRow) => {
+        if (row.hasToken) {
+          return <Tag icon={<CheckOutlined />}>{t('mcpServers.hasToken')}</Tag>;
+        }
+        if (shouldShowOAuthControls(row)) {
+          return <Tag color="blue">OAuth 2.1</Tag>;
+        }
+        return <Text type="secondary">—</Text>;
+      },
+    },
+    {
+      title: t('mcpServers.colActions'),
+      key: 'actions',
+      render: (_: unknown, row: McpClientRow) => (
+        <Space size={4} wrap>
+          {shouldShowOAuthControls(row) && (
+            <McpOAuthActionButton
+              serverId={row.id}
+              serverName={row.name}
+              authRequired={row.authRequired}
+              oauthConfigJson={row.oauthConfigJson}
+              onChanged={args.onReload}
+            />
+          )}
+          <Tooltip
+            title={
+              isEn
+                ? 'Open interactive JSON Schema form & live tool tester'
+                : '打开 JSON Schema 参数表单与实时工具调试台'
+            }
+          >
+            <Button
+              size="small"
+              type="link"
+              icon={<ExperimentOutlined />}
+              data-testid={`mcp-server-playground-btn-${row.id}`}
+              onClick={() => args.onOpenPlayground(row)}
+            >
+              {isEn ? 'Tool Playground' : '工具调试'}
+            </Button>
+          </Tooltip>
+          <Tooltip title={t('mcpServers.actionConnect')}>
+            <Button size="small" type="text" icon={<ReloadOutlined />} loading={connectingId === row.id} onClick={() => args.onConnect(row)} />
+          </Tooltip>
+          <Tooltip title={t('mcpServers.actionTools')}>
+            <Button size="small" type="text" icon={<UnorderedListOutlined />} onClick={() => args.onOpenTools(row)} />
+          </Tooltip>
+          <Tooltip title={t('mcpServers.actionInvoke')}>
+            <Button size="small" type="text" icon={<PlayCircleOutlined />} onClick={() => args.onOpenInvoke(row)} />
+          </Tooltip>
+          <Tooltip title={t('mcpServers.actionEdit')}>
+            <Button size="small" type="text" icon={<EditOutlined />} onClick={() => args.onOpenEdit(row)} />
+          </Tooltip>
+          <Popconfirm
+            title={t('mcpServers.deleteConfirm')}
+            onConfirm={() => args.onDelete(row)}
+            okText={t('common.confirm')}
+            cancelText={t('common.cancel')}
+          >
+            <Button size="small" type="text" danger icon={<DeleteOutlined />} loading={deletingId === row.id} />
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+}
+
 // ───────────────────────── 主页面 ─────────────────────────
 
 export function McpServersPage() {
   const { t, i18n } = useTranslation();
-  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
-    .toLowerCase()
-    .startsWith('en');
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const [activeTab, setActiveTab] = useState<'servers' | 'health'>('servers');
   const [list, setList] = useState<ListState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
@@ -466,8 +743,13 @@ export function McpServersPage() {
 
   const [toolsTarget, setToolsTarget] = useState<McpClientView | null>(null);
   const [invokeTarget, setInvokeTarget] = useState<McpClientView | null>(null);
+  const [playgroundState, setPlaygroundState] = useState<PlaygroundState | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const openPlayground = useCallback((row: McpClientView, specificTool?: McpCachedTool) => {
+    setPlaygroundState(buildPlaygroundState(row, specificTool));
+  }, []);
 
   const reload = useCallback(() => setReloadToken((v) => v + 1), []);
 
@@ -516,14 +798,9 @@ export function McpServersPage() {
     try {
       const res = await mcpServersApi.connect(row.id);
       if (res.ok) {
-        message.success(
-          t('mcpServers.connectSuccess', { count: res.toolCount }),
-        );
+        message.success(t('mcpServers.connectSuccess', { count: res.toolCount }));
       } else {
-        showApiError(
-          new Error(res.lastError ?? t('mcpServers.connectFail')),
-          t('mcpServers.connectFail'),
-        );
+        showApiError(new Error(res.lastError ?? t('mcpServers.connectFail')), t('mcpServers.connectFail'));
       }
       reload();
     } catch (err: unknown) {
@@ -548,129 +825,23 @@ export function McpServersPage() {
   };
 
   const columns = useMemo(
-    () => [
-      {
-        title: t('mcpServers.colName'),
-        dataIndex: 'name',
-        key: 'name',
-        render: (_: unknown, row: McpClientView) => (
-          <Space orientation="vertical" size={0}>
-            <Text strong>{row.name}</Text>
-            <Text type="secondary" code>
-              {row.url}
-            </Text>
-          </Space>
-        ),
-      },
-      {
-        title: t('mcpServers.colEnabled'),
-        dataIndex: 'enabled',
-        key: 'enabled',
-        render: (enabled: boolean, row: McpClientView) => (
-          <Switch
-            checked={enabled}
-            loading={deletingId === row.id}
-            onChange={(val) => handleToggleEnabled(row, val)}
-          />
-        ),
-      },
-      {
-        title: t('mcpServers.colStatus'),
-        key: 'status',
-        render: (_: unknown, row: McpClientView) => {
-          const tag = STATUS_TAG[row.status];
-          return (
-            <Space size={[4, 4]} wrap>
-              <Tag color={tag.color}>{t(tag.key)}</Tag>
-              {row.lastError && (
-                <Tooltip title={row.lastError}>
-                  <Tag color="red">{t('mcpServers.lastErrorTag')}</Tag>
-                </Tooltip>
-              )}
-            </Space>
-          );
-        },
-      },
-      {
-        title: t('mcpServers.colToolCount'),
-        dataIndex: 'toolCount',
-        key: 'toolCount',
-      },
-      {
-        title: t('mcpServers.colLastConnected'),
-        dataIndex: 'lastConnectedAt',
-        key: 'lastConnectedAt',
-        render: (value: string | null) =>
-          value ? formatDateTime(value) : <Text type="secondary">—</Text>,
-      },
-      {
-        title: t('mcpServers.colToken'),
-        key: 'hasToken',
-        render: (_: unknown, row: McpClientView) =>
-          row.hasToken ? (
-            <Tag icon={<CheckOutlined />}>{t('mcpServers.hasToken')}</Tag>
-          ) : (
-            <Text type="secondary">—</Text>
-          ),
-      },
-      {
-        title: t('mcpServers.colActions'),
-        key: 'actions',
-        render: (_: unknown, row: McpClientView) => (
-          <Space size={4} wrap>
-            <Tooltip title={t('mcpServers.actionConnect')}>
-              <Button
-                size="small"
-                type="text"
-                icon={<ReloadOutlined />}
-                loading={connectingId === row.id}
-                onClick={() => handleConnect(row)}
-              />
-            </Tooltip>
-            <Tooltip title={t('mcpServers.actionTools')}>
-              <Button
-                size="small"
-                type="text"
-                icon={<UnorderedListOutlined />}
-                onClick={() => setToolsTarget(row)}
-              />
-            </Tooltip>
-            <Tooltip title={t('mcpServers.actionInvoke')}>
-              <Button
-                size="small"
-                type="text"
-                icon={<PlayCircleOutlined />}
-                onClick={() => setInvokeTarget(row)}
-              />
-            </Tooltip>
-            <Tooltip title={t('mcpServers.actionEdit')}>
-              <Button
-                size="small"
-                type="text"
-                icon={<EditOutlined />}
-                onClick={() => openEdit(row)}
-              />
-            </Tooltip>
-            <Popconfirm
-              title={t('mcpServers.deleteConfirm')}
-              onConfirm={() => handleDelete(row)}
-              okText={t('common.confirm')}
-              cancelText={t('common.cancel')}
-            >
-              <Button
-                size="small"
-                type="text"
-                danger
-                icon={<DeleteOutlined />}
-                loading={deletingId === row.id}
-              />
-            </Popconfirm>
-          </Space>
-        ),
-      },
-    ],
+    () =>
+      buildServerColumns({
+        t,
+        isEn,
+        connectingId,
+        deletingId,
+        onToggleEnabled: handleToggleEnabled,
+        onOpenPlayground: openPlayground,
+        onConnect: handleConnect,
+        onOpenTools: setToolsTarget,
+        onOpenInvoke: setInvokeTarget,
+        onOpenEdit: openEdit,
+        onDelete: handleDelete,
+        onReload: reload,
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, connectingId, deletingId],
+    [t, isEn, connectingId, deletingId, openPlayground, reload],
   );
 
   return (
@@ -709,6 +880,16 @@ export function McpServersPage() {
                     size="middle"
                     dataSource={list.items}
                     columns={columns}
+                    expandable={{
+                      rowExpandable: (row) => (row.toolsCache?.length ?? 0) > 0,
+                      expandedRowRender: (row) => (
+                        <ExpandedServerTools
+                          row={row}
+                          isEn={isEn}
+                          onOpenPlayground={openPlayground}
+                        />
+                      ),
+                    }}
                     pagination={{
                       current: page,
                       pageSize,
@@ -745,11 +926,23 @@ export function McpServersPage() {
         onClose={() => setFormOpen(false)}
         onSaved={reload}
       />
-      <ToolsDrawer target={toolsTarget} onClose={() => setToolsTarget(null)} />
+      <ToolsDrawer
+        target={toolsTarget}
+        isEn={isEn}
+        onClose={() => setToolsTarget(null)}
+        onOpenPlayground={openPlayground}
+      />
       <InvokeModal
         target={invokeTarget}
         onClose={() => setInvokeTarget(null)}
         onRefreshed={reload}
+      />
+      <McpToolPlaygroundDrawer
+        target={playgroundState?.target ?? null}
+        tool={playgroundState?.tool ?? null}
+        tools={playgroundState?.tools}
+        trustReadOnlyAnnotations={playgroundState?.trustReadOnlyAnnotations}
+        onClose={() => setPlaygroundState(null)}
       />
 
       <div className="acf-mcp-page-meta">

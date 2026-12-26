@@ -1,22 +1,30 @@
 import { Button, Descriptions, Drawer, Space, Tag, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import ApprovalRiskHighlightCard from '../../../components/approvals/ApprovalRiskHighlightCard';
 import { formatDateTime } from '../../../utils/timeFormat';
 import type { ApprovalItem } from '../types';
+import { buildApprovalRiskInput } from './approval-risk';
 import { SelfApprovalNotice } from './SelfApprovalNotice';
 
 /**
- * 待办详情抽屉：展示标题 / 摘要 / 发起人 / 目标员工 / 时间与催办徽标；
- * 处置跳转原页面（中心只读或未覆盖的口径都回到来源自身页面）。
+ * 待办详情抽屉：展示高风险指令高亮与防误点确认门禁、标题 / 摘要 / 发起人 / 目标员工 / 时间与催办徽标；
+ * 处置可直接放行或拒绝，亦可跳转原页面处理。
  */
 export function ApprovalDetailDrawer({
   item,
   open,
   onClose,
+  acting = false,
+  onApprove,
+  onReject,
 }: {
   item: ApprovalItem | null;
   open: boolean;
   onClose: () => void;
+  acting?: boolean;
+  onApprove?: (target: ApprovalItem) => Promise<void> | void;
+  onReject?: (target: ApprovalItem) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -25,13 +33,14 @@ export function ApprovalDetailDrawer({
 
   const originPath = item.originPath;
   const sourceLabel = t(`approvalCenter.source.${item.source}`);
+  const riskInput = buildApprovalRiskInput(item);
 
   return (
     <Drawer
       title={t('approvalCenter.drawer.title')}
       open={open}
       onClose={onClose}
-      size={420}
+      size={520}
     >
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <SelfApprovalNotice />
@@ -41,6 +50,14 @@ export function ApprovalDetailDrawer({
             {item.title}
           </Typography.Title>
         </div>
+        <ApprovalRiskHighlightCard
+          {...riskInput}
+          pending
+          acting={acting}
+          confirmMode="auto"
+          onConfirmApprove={onApprove ? () => onApprove(item) : undefined}
+          onReject={onReject ? () => onReject(item) : undefined}
+        />
         <Descriptions column={1} size="small" bordered>
           <Descriptions.Item label={t('approvalCenter.drawer.summary')}>
             {item.summary ?? '—'}

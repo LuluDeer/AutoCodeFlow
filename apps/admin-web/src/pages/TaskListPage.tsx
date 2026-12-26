@@ -979,29 +979,6 @@ export default function TaskListPage() {
           </div>
         </div>
 
-        {selectedRowKeys.length > 0 && (
-          <div className="lpx-bulkbar acf-bulkbar-enter">
-            <span className="lpx-bulkbar-label">
-              <CheckSquareOutlined />
-              <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
-            </span>
-            <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
-              <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
-            </Popconfirm>
-            <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.confirm')}>
-              <Button size="small" loading={batchAction === 'pause'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchPause')}</Button>
-            </Popconfirm>
-            <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
-              <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
-            </Popconfirm>
-            <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
-              <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
-            </Popconfirm>
-            <span className="lpx-bulkbar-spacer" />
-            <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
-          </div>
-        )}
-
         <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
             /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下 10 列表格横向滚动、
@@ -1121,6 +1098,29 @@ export default function TaskListPage() {
           )}
         </div>
       </section>
+
+      {selectedRowKeys.length > 0 && (
+        <div className="lpx-bulkbar acf-bulkbar-enter">
+          <span className="lpx-bulkbar-label">
+            <CheckSquareOutlined />
+            <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
+          </span>
+          <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
+            <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
+          </Popconfirm>
+          <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.confirm')}>
+            <Button size="small" loading={batchAction === 'pause'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchPause')}</Button>
+          </Popconfirm>
+          <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
+            <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
+          </Popconfirm>
+          <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
+            <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
+          </Popconfirm>
+          <span className="lpx-bulkbar-spacer" />
+          <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
+        </div>
+      )}
 
       <Modal
         title={<Space><ThunderboltOutlined /> {t('taskList.triggerModal.title', { name: triggerTarget?.name })}</Space>}

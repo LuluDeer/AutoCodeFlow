@@ -76,7 +76,6 @@ export type EmployeeRoiSortKey =
 /** `GET /api/employees/analytics/roi-scorecard` 查询参数。 */
 export interface EmployeeRoiScorecardQuery {
   days?: EmployeeRoiWindowDays | number;
-  projectId?: string;
 }
 
 /** 结构化调优建议条目（兼容中英双语字段与纯文本）。 */
@@ -225,8 +224,6 @@ export interface EmployeeRoiScorecardResponse {
 export interface EmployeeRoiScorecardPanelProps {
   /** 默认统计回看窗口（默认 30 天）。 */
   initialDays?: EmployeeRoiWindowDays;
-  /** 可选项目范围过滤。 */
-  projectId?: string;
   /** 可选覆盖员工详情跳转回调（缺省导航至 `/employees/:employeeId`）。 */
   onSelectEmployee?: (employeeId: string) => void;
 }
@@ -675,7 +672,6 @@ function degradedSectionLabel(section: string, L: LocalizeFn): string {
  */
 export function EmployeeRoiScorecardPanel({
   initialDays = 30,
-  projectId,
   onSelectEmployee,
 }: EmployeeRoiScorecardPanelProps) {
   const { i18n } = useTranslation();
@@ -709,10 +705,7 @@ export function EmployeeRoiScorecardPanel({
     setLoading(true);
     setError(null);
 
-    getEmployeeRoiScorecard(
-      { days: windowDays, ...(projectId ? { projectId } : {}) },
-      controller.signal,
-    )
+    getEmployeeRoiScorecard({ days: windowDays }, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
         setData(res ?? {});
@@ -727,7 +720,7 @@ export function EmployeeRoiScorecardPanel({
     return () => {
       controller.abort();
     };
-  }, [windowDays, projectId, reloadNonce]);
+  }, [windowDays, reloadNonce]);
 
   const handleRetry = useCallback(() => {
     setReloadNonce((n) => n + 1);

@@ -1,0 +1,1038 @@
+/* ============================================================================
+ * AutoCodeFlow UX & Micro-Animation Polish Kit (Wave 51)
+ *
+ * Purposeful, GPU-composited micro-interactions & structural workbench
+ * primitives built directly on top of `--acf-*` and `--cx-*` design tokens.
+ *
+ * Guardrails:
+ *  - Explicit non-layout `transition-property` on every transitioned rule
+ *    (NEVER `transition: all`; NEVER `width`/`height`/`left`/`top`/`inset`/
+ *    `margin`/`padding`/`flex`/`grid`).
+ *  - Snappy enterprise timing (`120ms`–`220ms`, `cubic-bezier(0.2, 0.8, 0.2, 1)`).
+ *  - Paired light (`:root`) and dark (`html[data-theme='dark'], [data-theme='dark']`)
+ *    custom properties using token `color-mix()` — zero light-only opaque fills.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade for every
+ *    keyframe and transition.
+ * ============================================================================ */
+
+:root {
+  /* ── Wave 51 Motion Scale ─────────────────────────────────────────────── */
+  --acf-w51-dur-snappy: 120ms;
+  --acf-w51-dur-fast: 160ms;
+  --acf-w51-dur-base: 210ms;
+  --acf-w51-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --acf-w51-stagger-step: 28ms;
+  --acf-w51-stagger-max: 10;
+
+  /* ── Surface Lift Tokens (Light) ──────────────────────────────────────── */
+  --acf-w51-lift-border: color-mix(in srgb, var(--acf-color-primary) 26%, var(--acf-color-border-strong));
+  --acf-w51-lift-bg-hover: color-mix(in srgb, var(--acf-color-surface) 94%, var(--acf-color-accent-soft));
+  --acf-w51-lift-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.09), 0 10px 24px -12px rgba(15, 23, 42, 0.13);
+  --acf-w51-focus-halo: color-mix(in srgb, var(--acf-color-focus-ring) 22%, transparent);
+
+  /* ── Live Pulse Semantic Tokens (Light) ───────────────────────────────── */
+  --acf-w51-pulse-online: var(--acf-color-success);
+  --acf-w51-pulse-online-ring: color-mix(in srgb, var(--acf-color-success) 32%, transparent);
+  --acf-w51-pulse-online-bg: var(--acf-color-success-bg);
+  --acf-w51-pulse-online-border: var(--acf-color-success-border);
+  --acf-w51-pulse-online-text: var(--acf-color-success-text);
+
+  --acf-w51-pulse-running: var(--acf-color-info);
+  --acf-w51-pulse-running-ring: color-mix(in srgb, var(--acf-color-info) 34%, transparent);
+  --acf-w51-pulse-running-bg: var(--acf-color-info-bg);
+  --acf-w51-pulse-running-border: var(--acf-color-info-border);
+  --acf-w51-pulse-running-text: var(--acf-color-info-text);
+
+  --acf-w51-pulse-warning: var(--acf-color-warning);
+  --acf-w51-pulse-warning-ring: color-mix(in srgb, var(--acf-color-warning) 32%, transparent);
+  --acf-w51-pulse-warning-bg: var(--acf-color-warning-bg);
+  --acf-w51-pulse-warning-border: var(--acf-color-warning-border);
+  --acf-w51-pulse-warning-text: var(--acf-color-warning-text);
+
+  --acf-w51-pulse-error: var(--acf-color-danger);
+  --acf-w51-pulse-error-ring: color-mix(in srgb, var(--acf-color-danger) 32%, transparent);
+  --acf-w51-pulse-error-bg: var(--acf-color-danger-bg);
+  --acf-w51-pulse-error-border: var(--acf-color-danger-border);
+  --acf-w51-pulse-error-text: var(--acf-color-danger-text);
+
+  --acf-w51-pulse-idle: var(--acf-color-text-tertiary);
+  --acf-w51-pulse-idle-ring: color-mix(in srgb, var(--acf-color-text-tertiary) 24%, transparent);
+  --acf-w51-pulse-idle-bg: var(--acf-color-neutral-bg);
+  --acf-w51-pulse-idle-border: var(--acf-color-neutral-border);
+  --acf-w51-pulse-idle-text: var(--acf-color-neutral-text);
+
+  /* ── Split Pane Handle Tokens (Light) ─────────────────────────────────── */
+  --acf-w51-split-track: var(--cx-border, var(--acf-color-border));
+  --acf-w51-split-hover-track: color-mix(in srgb, var(--acf-color-primary) 52%, var(--acf-color-border-strong));
+  --acf-w51-split-hover-bg: color-mix(in srgb, var(--acf-color-primary) 8%, transparent);
+  --acf-w51-split-active-track: var(--acf-color-primary);
+  --acf-w51-split-active-bg: color-mix(in srgb, var(--acf-color-primary) 14%, transparent);
+  --acf-w51-split-grip: color-mix(in srgb, var(--acf-color-text-tertiary) 52%, transparent);
+  --acf-w51-split-grip-active: var(--acf-color-primary);
+  --acf-w51-split-collapse-bg: var(--cx-surface, var(--acf-color-surface));
+  --acf-w51-split-collapse-border: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-w51-split-collapse-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+
+  /* ── Floating Pill / Contextual Dock Tokens (Light) ───────────────────── */
+  --acf-w51-pill-bg: color-mix(in srgb, var(--cx-surface, var(--acf-color-surface)) 86%, transparent);
+  --acf-w51-pill-border: color-mix(in srgb, var(--cx-border-strong, var(--acf-color-border-strong)) 76%, transparent);
+  --acf-w51-pill-rim: rgba(255, 255, 255, 0.72);
+  --acf-w51-pill-shadow: 0 14px 36px -10px rgba(15, 23, 42, 0.2), 0 2px 8px rgba(15, 23, 42, 0.08), inset 0 1px 0 var(--acf-w51-pill-rim);
+  --acf-w51-pill-blur: 14px;
+  --acf-w51-pill-divider: color-mix(in srgb, var(--acf-color-border-strong) 70%, transparent);
+  --acf-w51-pill-count-bg: var(--acf-color-accent-soft);
+  --acf-w51-pill-count-border: var(--acf-color-accent-line);
+  --acf-w51-pill-count-ink: var(--acf-color-primary);
+  --acf-w51-pill-kbd-bg: var(--acf-color-surface-raised);
+  --acf-w51-pill-kbd-border: var(--acf-color-border-strong);
+
+  /* ── Shimmer Activity Bar Tokens (Light) ──────────────────────────────── */
+  --acf-w51-shimmer-track: color-mix(in srgb, var(--acf-color-border) 62%, transparent);
+  --acf-w51-shimmer-accent: var(--acf-color-info);
+  --acf-w51-shimmer-glow: color-mix(in srgb, var(--acf-color-info) 38%, transparent);
+
+  /* ── Metric Delta Tokens (Light) ──────────────────────────────────────── */
+  --acf-w51-delta-up-bg: var(--acf-color-success-bg);
+  --acf-w51-delta-up-ink: var(--acf-color-success-text);
+  --acf-w51-delta-up-border: var(--acf-color-success-border);
+  --acf-w51-delta-down-bg: var(--acf-color-danger-bg);
+  --acf-w51-delta-down-ink: var(--acf-color-danger-text);
+  --acf-w51-delta-down-border: var(--acf-color-danger-border);
+  --acf-w51-delta-flat-bg: var(--acf-color-neutral-bg);
+  --acf-w51-delta-flat-ink: var(--acf-color-neutral-text);
+  --acf-w51-delta-flat-border: var(--acf-color-neutral-border);
+  --acf-w51-flash-up: color-mix(in srgb, var(--acf-color-success) 16%, transparent);
+  --acf-w51-flash-down: color-mix(in srgb, var(--acf-color-danger) 16%, transparent);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  /* ── Surface Lift Tokens (Dark) ───────────────────────────────────────── */
+  --acf-w51-lift-border: color-mix(in srgb, var(--acf-color-link) 36%, var(--acf-color-border-strong));
+  --acf-w51-lift-bg-hover: color-mix(in srgb, var(--acf-color-surface-raised) 86%, var(--acf-color-accent-soft));
+  --acf-w51-lift-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(148, 163, 184, 0.14);
+  --acf-w51-focus-halo: color-mix(in srgb, var(--acf-color-focus-ring) 30%, transparent);
+
+  /* ── Live Pulse Semantic Tokens (Dark) ────────────────────────────────── */
+  --acf-w51-pulse-online: var(--acf-color-success);
+  --acf-w51-pulse-online-ring: color-mix(in srgb, var(--acf-color-success) 40%, transparent);
+  --acf-w51-pulse-online-bg: var(--acf-color-success-bg);
+  --acf-w51-pulse-online-border: var(--acf-color-success-border);
+  --acf-w51-pulse-online-text: var(--acf-color-success-text);
+
+  --acf-w51-pulse-running: var(--acf-color-info);
+  --acf-w51-pulse-running-ring: color-mix(in srgb, var(--acf-color-info) 42%, transparent);
+  --acf-w51-pulse-running-bg: var(--acf-color-info-bg);
+  --acf-w51-pulse-running-border: var(--acf-color-info-border);
+  --acf-w51-pulse-running-text: var(--acf-color-info-text);
+
+  --acf-w51-pulse-warning: var(--acf-color-warning);
+  --acf-w51-pulse-warning-ring: color-mix(in srgb, var(--acf-color-warning) 40%, transparent);
+  --acf-w51-pulse-warning-bg: var(--acf-color-warning-bg);
+  --acf-w51-pulse-warning-border: var(--acf-color-warning-border);
+  --acf-w51-pulse-warning-text: var(--acf-color-warning-text);
+
+  --acf-w51-pulse-error: var(--acf-color-danger);
+  --acf-w51-pulse-error-ring: color-mix(in srgb, var(--acf-color-danger) 40%, transparent);
+  --acf-w51-pulse-error-bg: var(--acf-color-danger-bg);
+  --acf-w51-pulse-error-border: var(--acf-color-danger-border);
+  --acf-w51-pulse-error-text: var(--acf-color-danger-text);
+
+  --acf-w51-pulse-idle: var(--acf-color-text-tertiary);
+  --acf-w51-pulse-idle-ring: color-mix(in srgb, var(--acf-color-text-tertiary) 30%, transparent);
+  --acf-w51-pulse-idle-bg: var(--acf-color-neutral-bg);
+  --acf-w51-pulse-idle-border: var(--acf-color-neutral-border);
+  --acf-w51-pulse-idle-text: var(--acf-color-neutral-text);
+
+  /* ── Split Pane Handle Tokens (Dark) ──────────────────────────────────── */
+  --acf-w51-split-track: var(--cx-border, var(--acf-color-border));
+  --acf-w51-split-hover-track: color-mix(in srgb, var(--acf-color-link) 62%, var(--acf-color-border-strong));
+  --acf-w51-split-hover-bg: color-mix(in srgb, var(--acf-color-link) 12%, transparent);
+  --acf-w51-split-active-track: var(--acf-color-link);
+  --acf-w51-split-active-bg: color-mix(in srgb, var(--acf-color-link) 20%, transparent);
+  --acf-w51-split-grip: color-mix(in srgb, var(--acf-color-text-tertiary) 64%, transparent);
+  --acf-w51-split-grip-active: var(--acf-color-link);
+  --acf-w51-split-collapse-bg: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-w51-split-collapse-border: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-w51-split-collapse-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+
+  /* ── Floating Pill / Contextual Dock Tokens (Dark) ────────────────────── */
+  --acf-w51-pill-bg: color-mix(in srgb, var(--cx-surface-2, var(--acf-color-surface-raised)) 82%, transparent);
+  --acf-w51-pill-border: color-mix(in srgb, var(--cx-border-strong, var(--acf-color-border-strong)) 84%, transparent);
+  --acf-w51-pill-rim: rgba(255, 255, 255, 0.08);
+  --acf-w51-pill-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(148, 163, 184, 0.16), inset 0 1px 0 var(--acf-w51-pill-rim);
+  --acf-w51-pill-blur: 16px;
+  --acf-w51-pill-divider: color-mix(in srgb, var(--acf-color-border-strong) 80%, transparent);
+  --acf-w51-pill-count-bg: var(--acf-color-accent-soft);
+  --acf-w51-pill-count-border: var(--acf-color-accent-line);
+  --acf-w51-pill-count-ink: var(--acf-color-link);
+  --acf-w51-pill-kbd-bg: var(--acf-color-surface);
+  --acf-w51-pill-kbd-border: var(--acf-color-border-strong);
+
+  /* ── Shimmer Activity Bar Tokens (Dark) ───────────────────────────────── */
+  --acf-w51-shimmer-track: color-mix(in srgb, var(--acf-color-border) 54%, transparent);
+  --acf-w51-shimmer-accent: var(--acf-color-info);
+  --acf-w51-shimmer-glow: color-mix(in srgb, var(--acf-color-info) 46%, transparent);
+
+  /* ── Metric Delta Tokens (Dark) ───────────────────────────────────────── */
+  --acf-w51-delta-up-bg: var(--acf-color-success-bg);
+  --acf-w51-delta-up-ink: var(--acf-color-success-text);
+  --acf-w51-delta-up-border: var(--acf-color-success-border);
+  --acf-w51-delta-down-bg: var(--acf-color-danger-bg);
+  --acf-w51-delta-down-ink: var(--acf-color-danger-text);
+  --acf-w51-delta-down-border: var(--acf-color-danger-border);
+  --acf-w51-delta-flat-bg: var(--acf-color-neutral-bg);
+  --acf-w51-delta-flat-ink: var(--acf-color-neutral-text);
+  --acf-w51-delta-flat-border: var(--acf-color-neutral-border);
+  --acf-w51-flash-up: color-mix(in srgb, var(--acf-color-success) 24%, transparent);
+  --acf-w51-flash-down: color-mix(in srgb, var(--acf-color-danger) 24%, transparent);
+}
+
+/* ============================================================================
+ * Keyframes (GPU-composited `transform` and `opacity` only)
+ * ============================================================================ */
+
+@keyframes acf-w51-stagger-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes acf-w51-live-sonar {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  75%,
+  100% {
+    opacity: 0;
+    transform: scale(2.35);
+  }
+}
+
+@keyframes acf-w51-shimmer-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes acf-w51-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-w51-pill-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-w51-pane-reveal {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes acf-w51-metric-flash-up {
+  0% {
+    background-color: var(--acf-w51-flash-up);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes acf-w51-metric-flash-down {
+  0% {
+    background-color: var(--acf-w51-flash-down);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/* ============================================================================
+ * 1. `.acf-stagger-item` — Capped Stagger Entrance
+ * ============================================================================ */
+
+.acf-stagger-item {
+  animation-name: acf-w51-stagger-enter;
+  animation-duration: var(--acf-w51-dur-base);
+  animation-timing-function: var(--acf-w51-ease);
+  animation-fill-mode: backwards;
+  animation-delay: calc(
+    min(max(var(--stagger-index, 0), 0), var(--acf-w51-stagger-max, 10)) *
+      var(--acf-w51-stagger-step, 28ms)
+  );
+}
+
+/* ============================================================================
+ * 2. `.acf-surface-lift` — Crisp Hover Elevation for Cards & Tiles
+ * ============================================================================ */
+
+.acf-surface-lift {
+  transition-property: transform, box-shadow, border-color, background-color;
+  transition-duration: var(--acf-w51-dur-fast);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-surface-lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--acf-w51-lift-border);
+  box-shadow: var(--acf-w51-lift-shadow);
+}
+
+.acf-surface-lift:active {
+  transform: translateY(0) scale(0.995);
+}
+
+.acf-surface-lift:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-w51-focus-halo);
+}
+
+/* ============================================================================
+ * 3. `.acf-live-pulse` — Dual-Ring Semantic Live Status Dot & Badge
+ * ============================================================================ */
+
+.acf-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1.3;
+  color: var(--acf-color-text);
+  vertical-align: middle;
+}
+
+.acf-live-badge--pill {
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w51-badge-border, var(--acf-color-border));
+  background-color: var(--acf-w51-badge-bg, var(--acf-color-surface-raised));
+  color: var(--acf-w51-badge-text, var(--acf-color-text));
+  font-weight: var(--acf-fw-medium, 500);
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-live-badge--online {
+  --acf-w51-badge-bg: var(--acf-w51-pulse-online-bg);
+  --acf-w51-badge-border: var(--acf-w51-pulse-online-border);
+  --acf-w51-badge-text: var(--acf-w51-pulse-online-text);
+}
+
+.acf-live-badge--running {
+  --acf-w51-badge-bg: var(--acf-w51-pulse-running-bg);
+  --acf-w51-badge-border: var(--acf-w51-pulse-running-border);
+  --acf-w51-badge-text: var(--acf-w51-pulse-running-text);
+}
+
+.acf-live-badge--warning {
+  --acf-w51-badge-bg: var(--acf-w51-pulse-warning-bg);
+  --acf-w51-badge-border: var(--acf-w51-pulse-warning-border);
+  --acf-w51-badge-text: var(--acf-w51-pulse-warning-text);
+}
+
+.acf-live-badge--error {
+  --acf-w51-badge-bg: var(--acf-w51-pulse-error-bg);
+  --acf-w51-badge-border: var(--acf-w51-pulse-error-border);
+  --acf-w51-badge-text: var(--acf-w51-pulse-error-text);
+}
+
+.acf-live-badge--idle {
+  --acf-w51-badge-bg: var(--acf-w51-pulse-idle-bg);
+  --acf-w51-badge-border: var(--acf-w51-pulse-idle-border);
+  --acf-w51-badge-text: var(--acf-w51-pulse-idle-text);
+}
+
+.acf-live-badge__label {
+  white-space: nowrap;
+}
+
+.acf-live-pulse {
+  --acf-w51-pulse-size: 8px;
+  --acf-w51-pulse-core: var(--acf-w51-pulse-online);
+  --acf-w51-pulse-halo: var(--acf-w51-pulse-online-ring);
+  --acf-w51-pulse-dur: 1.9s;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--acf-w51-pulse-size);
+  height: var(--acf-w51-pulse-size);
+  border-radius: 999px;
+  flex-shrink: 0;
+  background-color: var(--acf-w51-pulse-core);
+  box-shadow: 0 0 0 2.5px var(--acf-w51-pulse-halo);
+}
+
+.acf-live-pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--acf-w51-pulse-core);
+  pointer-events: none;
+  animation: acf-w51-live-sonar var(--acf-w51-pulse-dur) var(--acf-w51-ease) infinite;
+}
+
+.acf-live-pulse--sm {
+  --acf-w51-pulse-size: 6px;
+}
+
+.acf-live-pulse--md {
+  --acf-w51-pulse-size: 8px;
+}
+
+.acf-live-pulse--lg {
+  --acf-w51-pulse-size: 10px;
+}
+
+.acf-live-pulse--online,
+.acf-live-pulse--green {
+  --acf-w51-pulse-core: var(--acf-w51-pulse-online);
+  --acf-w51-pulse-halo: var(--acf-w51-pulse-online-ring);
+  --acf-w51-pulse-dur: 2.2s;
+}
+
+.acf-live-pulse--running,
+.acf-live-pulse--blue {
+  --acf-w51-pulse-core: var(--acf-w51-pulse-running);
+  --acf-w51-pulse-halo: var(--acf-w51-pulse-running-ring);
+  --acf-w51-pulse-dur: 1.5s;
+}
+
+.acf-live-pulse--warning,
+.acf-live-pulse--amber {
+  --acf-w51-pulse-core: var(--acf-w51-pulse-warning);
+  --acf-w51-pulse-halo: var(--acf-w51-pulse-warning-ring);
+  --acf-w51-pulse-dur: 2s;
+}
+
+.acf-live-pulse--error,
+.acf-live-pulse--red {
+  --acf-w51-pulse-core: var(--acf-w51-pulse-error);
+  --acf-w51-pulse-halo: var(--acf-w51-pulse-error-ring);
+  --acf-w51-pulse-dur: 1.65s;
+}
+
+.acf-live-pulse--idle,
+.acf-live-pulse--neutral {
+  --acf-w51-pulse-core: var(--acf-w51-pulse-idle);
+  --acf-w51-pulse-halo: var(--acf-w51-pulse-idle-ring);
+}
+
+.acf-live-pulse--idle::after,
+.acf-live-pulse--neutral::after,
+.acf-live-pulse--static::after {
+  animation: none;
+  opacity: 0;
+}
+
+/* ============================================================================
+ * 4. `.acf-split-handle` & `.acf-split-pane` — Tactile Resizer Bar
+ * ============================================================================ */
+
+.acf-split-pane {
+  display: flex;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.acf-split-pane--horizontal {
+  flex-direction: row;
+}
+
+.acf-split-pane--vertical {
+  flex-direction: column;
+}
+
+.acf-split-pane--dragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.acf-split-pane__first,
+.acf-split-pane__second {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  animation: acf-w51-pane-reveal var(--acf-w51-dur-snappy) var(--acf-w51-ease);
+}
+
+.acf-split-pane__first--collapsed,
+.acf-split-pane__second--collapsed {
+  display: none;
+}
+
+.acf-split-handle {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: transparent;
+  touch-action: none;
+  outline: none;
+  z-index: 2;
+  transition-property: background-color, opacity;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-split-handle--horizontal {
+  width: 11px;
+  cursor: col-resize;
+}
+
+.acf-split-handle--vertical {
+  height: 11px;
+  cursor: row-resize;
+}
+
+/* Hairline track line centered inside the comfortable pointer hit area. */
+.acf-split-handle::before {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+  background-color: var(--acf-w51-split-track);
+  transition-property: background-color, transform, opacity;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-split-handle--horizontal::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+.acf-split-handle--vertical::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.acf-split-handle:hover {
+  background-color: var(--acf-w51-split-hover-bg);
+}
+
+.acf-split-handle:hover::before {
+  background-color: var(--acf-w51-split-hover-track);
+}
+
+.acf-split-handle--horizontal:hover::before {
+  transform: translateX(-50%) scaleX(2);
+}
+
+.acf-split-handle--vertical:hover::before {
+  transform: translateY(-50%) scaleY(2);
+}
+
+.acf-split-handle--dragging,
+.acf-split-handle[data-dragging='true'] {
+  background-color: var(--acf-w51-split-active-bg);
+}
+
+.acf-split-handle--dragging::before,
+.acf-split-handle[data-dragging='true']::before {
+  background-color: var(--acf-w51-split-active-track);
+}
+
+.acf-split-handle--horizontal.acf-split-handle--dragging::before,
+.acf-split-handle--horizontal[data-dragging='true']::before {
+  transform: translateX(-50%) scaleX(2.5);
+}
+
+.acf-split-handle--vertical.acf-split-handle--dragging::before,
+.acf-split-handle--vertical[data-dragging='true']::before {
+  transform: translateY(-50%) scaleY(2.5);
+}
+
+.acf-split-handle:focus-visible {
+  background-color: var(--acf-w51-split-hover-bg);
+  box-shadow: inset 0 0 0 2px var(--acf-color-focus-ring);
+}
+
+.acf-split-handle__grip {
+  position: relative;
+  z-index: 1;
+  border-radius: 999px;
+  background-color: var(--acf-w51-split-grip);
+  pointer-events: none;
+  opacity: 0.72;
+  transition-property: transform, background-color, opacity;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-split-handle--horizontal .acf-split-handle__grip {
+  width: 3px;
+  height: 28px;
+}
+
+.acf-split-handle--vertical .acf-split-handle__grip {
+  width: 28px;
+  height: 3px;
+}
+
+.acf-split-handle:hover .acf-split-handle__grip {
+  opacity: 1;
+  background-color: var(--acf-w51-split-grip-active);
+}
+
+.acf-split-handle--horizontal:hover .acf-split-handle__grip {
+  transform: scaleY(1.18);
+}
+
+.acf-split-handle--vertical:hover .acf-split-handle__grip {
+  transform: scaleX(1.18);
+}
+
+.acf-split-handle--dragging .acf-split-handle__grip,
+.acf-split-handle[data-dragging='true'] .acf-split-handle__grip {
+  opacity: 1;
+  background-color: var(--acf-w51-split-grip-active);
+}
+
+.acf-split-handle--horizontal.acf-split-handle--dragging .acf-split-handle__grip,
+.acf-split-handle--horizontal[data-dragging='true'] .acf-split-handle__grip {
+  transform: scaleX(1.25) scaleY(1.32);
+}
+
+.acf-split-handle--vertical.acf-split-handle--dragging .acf-split-handle__grip,
+.acf-split-handle--vertical[data-dragging='true'] .acf-split-handle__grip {
+  transform: scaleY(1.25) scaleX(1.32);
+}
+
+.acf-split-handle__collapse {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w51-split-collapse-border);
+  background-color: var(--acf-w51-split-collapse-bg);
+  color: var(--acf-color-text-secondary);
+  box-shadow: var(--acf-w51-split-collapse-shadow);
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.92;
+  transition-property: transform, opacity, background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-split-handle--horizontal .acf-split-handle__collapse {
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.acf-split-handle--vertical .acf-split-handle__collapse {
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.acf-split-handle__collapse:hover {
+  opacity: 1;
+  color: var(--acf-color-primary);
+  border-color: var(--acf-w51-split-active-track);
+}
+
+.acf-split-handle--horizontal .acf-split-handle__collapse:hover {
+  transform: translateX(-50%) scale(1.08);
+}
+
+.acf-split-handle--vertical .acf-split-handle__collapse:hover {
+  transform: translateY(-50%) scale(1.08);
+}
+
+.acf-split-handle__collapse:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-w51-focus-halo);
+}
+
+/* ============================================================================
+ * 5. `.acf-floating-pill` — Frosted Glass Floating Contextual Action Dock
+ * ============================================================================ */
+
+.acf-floating-pill-anchor {
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.acf-floating-pill-anchor--fixed {
+  position: fixed;
+  left: 0;
+  right: 0;
+  padding-inline: var(--acf-space-4, 16px);
+}
+
+.acf-floating-pill-anchor--fixed.acf-floating-pill-anchor--bottom {
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+}
+
+.acf-floating-pill-anchor--fixed.acf-floating-pill-anchor--top {
+  top: calc(var(--acf-header-height, 56px) + 12px);
+}
+
+.acf-floating-pill-anchor--sticky {
+  position: sticky;
+  padding-inline: var(--acf-space-3, 12px);
+}
+
+.acf-floating-pill-anchor--sticky.acf-floating-pill-anchor--bottom {
+  bottom: 16px;
+}
+
+.acf-floating-pill-anchor--sticky.acf-floating-pill-anchor--top {
+  top: 12px;
+}
+
+.acf-floating-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: min(92vw, 860px);
+  padding: 7px 10px 7px 12px;
+  border-radius: 999px;
+  background-color: var(--acf-w51-pill-bg);
+  border: 1px solid var(--acf-w51-pill-border);
+  box-shadow: var(--acf-w51-pill-shadow);
+  color: var(--acf-color-text);
+  backdrop-filter: saturate(170%) blur(var(--acf-w51-pill-blur));
+  -webkit-backdrop-filter: saturate(170%) blur(var(--acf-w51-pill-blur));
+  animation: acf-w51-pill-in var(--acf-w51-dur-base) var(--acf-w51-ease) backwards;
+  transition-property: opacity, transform, box-shadow, border-color;
+  transition-duration: var(--acf-w51-dur-fast);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-floating-pill--top {
+  animation-name: acf-w51-pill-in-top;
+}
+
+.acf-floating-pill--exiting {
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+  pointer-events: none;
+}
+
+.acf-floating-pill--top.acf-floating-pill--exiting {
+  transform: translateY(-10px) scale(0.97);
+}
+
+.acf-floating-pill__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w51-pill-count-border);
+  background-color: var(--acf-w51-pill-count-bg);
+  color: var(--acf-w51-pill-count-ink);
+  font-size: var(--acf-font-xs, 12px);
+  font-weight: var(--acf-fw-semibold, 600);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  white-space: nowrap;
+}
+
+.acf-floating-pill__divider {
+  width: 1px;
+  height: 18px;
+  background-color: var(--acf-w51-pill-divider);
+  flex-shrink: 0;
+}
+
+.acf-floating-pill__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acf-floating-pill__kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  padding: 0 5px;
+  height: 17px;
+  border-radius: 4px;
+  border: 1px solid var(--acf-w51-pill-kbd-border);
+  background-color: var(--acf-w51-pill-kbd-bg);
+  color: var(--acf-color-text-secondary);
+  font-family: var(--acf-font-family-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.acf-floating-pill__dismiss {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--acf-color-text-secondary);
+  cursor: pointer;
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1;
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-floating-pill__dismiss:hover {
+  background-color: var(--acf-color-surface-raised);
+  border-color: var(--acf-color-border);
+  color: var(--acf-color-text);
+}
+
+.acf-floating-pill__dismiss:active {
+  transform: scale(0.96);
+}
+
+.acf-floating-pill__dismiss:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-w51-focus-halo);
+}
+
+/* ============================================================================
+ * 6. `.acf-shimmer-bar` — Subtle GPU-Composited Streaming Activity Bar
+ * ============================================================================ */
+
+.acf-shimmer-bar {
+  --acf-w51-shimmer-color: var(--acf-w51-shimmer-accent);
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background-color: var(--acf-w51-shimmer-track);
+}
+
+.acf-shimmer-bar--sm {
+  height: 2px;
+}
+
+.acf-shimmer-bar--md {
+  height: 3px;
+}
+
+.acf-shimmer-bar--info {
+  --acf-w51-shimmer-color: var(--acf-color-info);
+}
+
+.acf-shimmer-bar--success {
+  --acf-w51-shimmer-color: var(--acf-color-success);
+}
+
+.acf-shimmer-bar--warning {
+  --acf-w51-shimmer-color: var(--acf-color-warning);
+}
+
+.acf-shimmer-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  border-radius: inherit;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--acf-w51-shimmer-color) 50%,
+    transparent 100%
+  );
+  will-change: transform;
+  animation: acf-w51-shimmer-sweep 1.35s var(--acf-w51-ease) infinite;
+}
+
+.acf-shimmer-bar--idle::after {
+  animation: none;
+  opacity: 0;
+}
+
+/* ============================================================================
+ * 7. `.acf-metric-number` — Tabular KPI Counter & Delta Chip
+ * ============================================================================ */
+
+.acf-metric-number {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  border-radius: var(--acf-radius-sm, 6px);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+.acf-metric-number--flash-up {
+  animation: acf-w51-metric-flash-up 420ms var(--acf-w51-ease);
+}
+
+.acf-metric-number--flash-down {
+  animation: acf-w51-metric-flash-down 420ms var(--acf-w51-ease);
+}
+
+.acf-metric-number__main {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+.acf-metric-number__delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72em;
+  font-weight: var(--acf-fw-semibold, 600);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  border: 1px solid var(--acf-w51-delta-flat-border);
+  background-color: var(--acf-w51-delta-flat-bg);
+  color: var(--acf-w51-delta-flat-ink);
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--acf-w51-dur-snappy);
+  transition-timing-function: var(--acf-w51-ease);
+}
+
+.acf-metric-number__delta--positive {
+  border-color: var(--acf-w51-delta-up-border);
+  background-color: var(--acf-w51-delta-up-bg);
+  color: var(--acf-w51-delta-up-ink);
+}
+
+.acf-metric-number__delta--negative {
+  border-color: var(--acf-w51-delta-down-border);
+  background-color: var(--acf-w51-delta-down-bg);
+  color: var(--acf-w51-delta-down-ink);
+}
+
+/* ============================================================================
+ * 8. Complete Reduced-Motion Downgrade
+ * ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-stagger-item,
+  .acf-live-pulse::after,
+  .acf-floating-pill,
+  .acf-floating-pill--top,
+  .acf-split-pane__first,
+  .acf-split-pane__second,
+  .acf-shimmer-bar::after,
+  .acf-metric-number--flash-up,
+  .acf-metric-number--flash-down {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  /* Keep streaming state perceptible statically without sweeping motion. */
+  .acf-shimmer-bar:not(.acf-shimmer-bar--idle)::after {
+    width: 100%;
+    transform: none !important;
+    opacity: 0.55;
+  }
+
+  .acf-surface-lift,
+  .acf-surface-lift:hover,
+  .acf-surface-lift:active,
+  .acf-live-badge--pill,
+  .acf-split-handle,
+  .acf-split-handle::before,
+  .acf-split-handle--horizontal:hover::before,
+  .acf-split-handle--vertical:hover::before,
+  .acf-split-handle--horizontal.acf-split-handle--dragging::before,
+  .acf-split-handle--vertical.acf-split-handle--dragging::before,
+  .acf-split-handle--horizontal[data-dragging='true']::before,
+  .acf-split-handle--vertical[data-dragging='true']::before,
+  .acf-split-handle__grip,
+  .acf-split-handle--horizontal:hover .acf-split-handle__grip,
+  .acf-split-handle--vertical:hover .acf-split-handle__grip,
+  .acf-split-handle--horizontal.acf-split-handle--dragging .acf-split-handle__grip,
+  .acf-split-handle--vertical.acf-split-handle--dragging .acf-split-handle__grip,
+  .acf-split-handle--horizontal[data-dragging='true'] .acf-split-handle__grip,
+  .acf-split-handle--vertical[data-dragging='true'] .acf-split-handle__grip,
+  .acf-split-handle__collapse,
+  .acf-floating-pill,
+  .acf-floating-pill--exiting,
+  .acf-floating-pill--top.acf-floating-pill--exiting,
+  .acf-floating-pill__dismiss,
+  .acf-floating-pill__dismiss:active,
+  .acf-metric-number__delta {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .acf-surface-lift:hover,
+  .acf-surface-lift:active,
+  .acf-floating-pill--exiting,
+  .acf-floating-pill--top.acf-floating-pill--exiting,
+  .acf-floating-pill__dismiss:active,
+  .acf-split-handle:hover .acf-split-handle__grip,
+  .acf-split-handle--dragging .acf-split-handle__grip,
+  .acf-split-handle[data-dragging='true'] .acf-split-handle__grip {
+    transform: none !important;
+  }
+
+  .acf-split-handle--horizontal .acf-split-handle__collapse:hover {
+    transform: translateX(-50%) !important;
+  }
+
+  .acf-split-handle--vertical .acf-split-handle__collapse:hover {
+    transform: translateY(-50%) !important;
+  }
+}

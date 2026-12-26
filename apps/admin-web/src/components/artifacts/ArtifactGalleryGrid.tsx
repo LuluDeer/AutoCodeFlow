@@ -59,10 +59,7 @@ import {
   TableOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import {
-  ARTIFACT_PREVIEW_MAX_BYTES,
-  artifactsApi,
-} from '../../api/artifacts';
+import { artifactsApi } from '../../api/artifacts';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { parseArtifactUrl } from '../../pages/workbench/format';
 import { FONT_STACKS } from '../../theme/tokens';
@@ -168,6 +165,12 @@ export interface ArtifactGalleryGridProps {
   onSourceClick?: (item: ArtifactGalleryItem) => void;
   /** 无数据时的自定义空态文案 */
   emptyDescription?: string;
+  /** 隐藏内部「卡片网格 / 紧凑列表」切换（外层页面已提供 Table / Gallery 切换时使用） */
+  hideViewToggle?: boolean;
+  /** 隐藏内部关键字搜索框（外层已有服务端搜索筛选栏时避免重复搜索框） */
+  hideSearch?: boolean;
+  /** 外部筛选变化令牌：变化时重置内部类型分组与关键字筛选，避免旧分组遮挡新过滤结果 */
+  filterResetKey?: string | number;
   /** 容器自定义 className */
   className?: string;
   /** 容器自定义样式 */
@@ -647,7 +650,7 @@ function useGalleryPreview(
         const res = await artifactsApi.previewArtifact(
           target.execId,
           target.name,
-          ARTIFACT_PREVIEW_MAX_BYTES,
+          undefined,
           controller.signal,
         );
         if (controller.signal.aborted) return;
@@ -1110,6 +1113,7 @@ interface GalleryPreviewModalProps {
   downloadingId: string | null;
   copiedId: string | null;
   onLoadPreview?: ArtifactGalleryGridProps['onLoadPreview'];
+  onSourceClick?: (item: ArtifactGalleryItem) => void;
   onNavigate: (nextIndex: number) => void;
   onClose: () => void;
   onDownload: (item: ArtifactGalleryItem) => void;
@@ -1135,6 +1139,7 @@ function GalleryPreviewModal({
   downloadingId,
   copiedId,
   onLoadPreview,
+  onSourceClick,
   onNavigate,
   onClose,
   onDownload,
@@ -1200,7 +1205,19 @@ function GalleryPreviewModal({
             </Tag>
           </div>
           <Space size={8} wrap>
-            <SourceBadge source={source} item={activeItem} isZh={isZh} />
+            <SourceBadge
+              source={source}
+              item={activeItem}
+              isZh={isZh}
+              onSourceClick={
+                onSourceClick
+                  ? (target) => {
+                      onClose();
+                      onSourceClick(target);
+                    }
+                  : undefined
+              }
+            />
             <Text type="secondary" style={{ fontSize: 12, fontFamily: FONT_STACKS.mono }}>
               {formatArtifactSize(activeItem.size)}
             </Text>
@@ -1352,6 +1369,9 @@ export function ArtifactGalleryGrid({
   getCopyPath,
   onSourceClick,
   emptyDescription,
+  hideViewToggle = false,
+  hideSearch = false,
+  filterResetKey,
   className,
   style,
 }: ArtifactGalleryGridProps) {
@@ -1367,6 +1387,19 @@ export function ArtifactGalleryGrid({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const downloadingIdRef = useRef<string | null>(null);
+  const prevFilterResetKeyRef = useRef<string | number | undefined>(filterResetKey);
+
+  useEffect(() => {
+    if (prevFilterResetKeyRef.current !== filterResetKey) {
+      prevFilterResetKeyRef.current = filterResetKey;
+      setCategory(defaultCategory);
+      setKeyword('');
+      setActiveId(null);
+    }
+  }, [filterResetKey, defaultCategory]);
+
+  const effectiveViewMode: ArtifactGalleryViewMode = hideViewToggle ? defaultViewMode : viewMode;
 
   useEffect(() => {
     return () => {
@@ -1442,7 +1475,8 @@ export function ArtifactGalleryGrid({
 
   const handleDownload = useCallback(
     async (item: ArtifactGalleryItem) => {
-      if (downloadingId) return;
+      if (downloadingIdRef.current) return;
+      downloadingIdRef.current = item.id;
       setDownloadingId(item.id);
       try {
         if (onDownload) {
@@ -1459,10 +1493,11 @@ export function ArtifactGalleryGrid({
       } catch (err: unknown) {
         showApiError(err, pickMsg(isZh, 'downloadFail'));
       } finally {
+        downloadingIdRef.current = null;
         setDownloadingId(null);
       }
     },
-    [downloadingId, onDownload, isZh],
+    [onDownload, isZh],
   );
 
   const handleCopyPath = useCallback(
@@ -1565,7 +1600,7 @@ export function ArtifactGalleryGrid({
     }
 
     const body =
-      viewMode === 'grid' ? (
+      effectiveViewMode === 'grid' ? (
         <div
           className="acf-agg-grid"
           data-testid="artifact-gallery-grid"
@@ -1625,7 +1660,7 @@ export function ArtifactGalleryGrid({
     <section
       className={className ? `acf-agg-root ${className}` : 'acf-agg-root'}
       data-testid="artifact-gallery"
-      data-view-mode={viewMode}
+      data-view-mode={effectiveViewMode}
       style={cssVars}
     >
       <style data-testid="artifact-gallery-style">{GALLERY_STYLES}</style>
@@ -1673,44 +1708,50 @@ export function ArtifactGalleryGrid({
             })}
           </div>
 
-          <div className="acf-agg-controls">
-            <Input
-              allowClear
-              size="small"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-              placeholder={pickMsg(isZh, 'searchPlaceholder')}
-              data-testid="artifact-gallery-search"
-              style={{ width: isMobile ? '100%' : 230 }}
-            />
-            <Segmented
-              size="small"
-              value={viewMode}
-              onChange={(v) => setViewMode(v as ArtifactGalleryViewMode)}
-              data-testid="artifact-gallery-view-toggle"
-              options={[
-                {
-                  value: 'grid',
-                  label: (
-                    <Space size={4}>
-                      <AppstoreOutlined />
-                      <span>{pickMsg(isZh, 'viewGrid')}</span>
-                    </Space>
-                  ),
-                },
-                {
-                  value: 'list',
-                  label: (
-                    <Space size={4}>
-                      <BarsOutlined />
-                      <span>{pickMsg(isZh, 'viewList')}</span>
-                    </Space>
-                  ),
-                },
-              ]}
-            />
-          </div>
+          {!hideSearch || !hideViewToggle ? (
+            <div className="acf-agg-controls">
+              {!hideSearch ? (
+                <Input
+                  allowClear
+                  size="small"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                  placeholder={pickMsg(isZh, 'searchPlaceholder')}
+                  data-testid="artifact-gallery-search"
+                  style={{ width: isMobile ? '100%' : 230 }}
+                />
+              ) : null}
+              {!hideViewToggle ? (
+                <Segmented
+                  size="small"
+                  value={viewMode}
+                  onChange={(v) => setViewMode(v as ArtifactGalleryViewMode)}
+                  data-testid="artifact-gallery-view-toggle"
+                  options={[
+                    {
+                      value: 'grid',
+                      label: (
+                        <Space size={4}>
+                          <AppstoreOutlined />
+                          <span>{pickMsg(isZh, 'viewGrid')}</span>
+                        </Space>
+                      ),
+                    },
+                    {
+                      value: 'list',
+                      label: (
+                        <Space size={4}>
+                          <BarsOutlined />
+                          <span>{pickMsg(isZh, 'viewList')}</span>
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {items.length > 0 ? (
@@ -1759,6 +1800,7 @@ export function ArtifactGalleryGrid({
         downloadingId={downloadingId}
         copiedId={copiedId}
         onLoadPreview={onLoadPreview}
+        onSourceClick={onSourceClick}
         onNavigate={(idx) => {
           const next = filteredItems[idx];
           if (next) setActiveId(next.id);

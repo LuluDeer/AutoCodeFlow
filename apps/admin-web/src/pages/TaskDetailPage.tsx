@@ -1070,8 +1070,16 @@ export default function TaskDetailPage() {
         ) : aiSuggestion ? (
           <div>
             <Descriptions size="small" column={1} bordered style={{ marginBottom: 16 }}>
-              <Descriptions.Item label={t('taskDetail.ai.successRate')}>{(aiSuggestion.successRate * 100).toFixed(1)}%</Descriptions.Item>
-              <Descriptions.Item label={t('taskDetail.ai.p95')}>{aiSuggestion.p95Duration ? formatDuration(aiSuggestion.p95Duration, t) : '—'}</Descriptions.Item>
+              {typeof aiSuggestion.successRate === 'number' && Number.isFinite(aiSuggestion.successRate) ? (
+                <Descriptions.Item label={t('taskDetail.ai.successRate')}>
+                  {(aiSuggestion.successRate * 100).toFixed(1)}%
+                </Descriptions.Item>
+              ) : null}
+              {typeof aiSuggestion.p95Duration === 'number' && Number.isFinite(aiSuggestion.p95Duration) ? (
+                <Descriptions.Item label={t('taskDetail.ai.p95')}>
+                  {aiSuggestion.p95Duration > 0 ? formatDuration(aiSuggestion.p95Duration, t) : '—'}
+                </Descriptions.Item>
+              ) : null}
               <Descriptions.Item label={t('taskDetail.ai.currentCron')}>{aiSuggestion.currentCron || t('taskDetail.ai.none')}</Descriptions.Item>
               <Descriptions.Item label={t('taskDetail.ai.suggestedCron')}><Text code style={{ color: token.colorSuccess }}>{aiSuggestion.suggestedCron || t('taskDetail.ai.noSuggestion')}</Text></Descriptions.Item>
             </Descriptions>

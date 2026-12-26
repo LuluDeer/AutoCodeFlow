@@ -21,8 +21,6 @@ import {
   Segmented,
   Select,
   Space,
-  Spin,
-  Table,
   Tag,
   Tooltip,
   Typography,
@@ -62,6 +60,13 @@ import PageSkeleton from '../components/PageSkeleton';
 import ActionableEmptyState from '../components/feedback/ActionableEmptyState';
 import StateError from '../components/StateError';
 import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
+import ArtifactsDisplayModeToggle from './artifacts/ArtifactsDisplayModeToggle';
+import ArtifactsExecutionView from './artifacts/ArtifactsExecutionView';
+import {
+  readArtifactsDisplayMode,
+  writeArtifactsDisplayMode,
+  type ArtifactsDisplayMode,
+} from './artifacts/displayMode';
 const ArtifactHubPanel = lazy(() => import('./artifacts/ArtifactHubPanel'));
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
@@ -423,13 +428,19 @@ function buildArtifactColumns(
       minWidth: compact ? 190 : 220,
       ellipsis: { showTitle: false },
       render: (name: string, row: ArtifactRow) => (
-        <Text
-          code
-          ellipsis={{ tooltip: `${name} (${t('artifactLibrary.preview.sha256')}: ${row.sha256})` }}
-          style={{ fontSize: 12, maxWidth: '100%' }}
+        <button
+          type="button"
+          className="lpx-artifact-name-btn"
+          onClick={() => onPreview(row)}
         >
-          {name}
-        </Text>
+          <Text
+            code
+            ellipsis={{ tooltip: `${name} (${t('artifactLibrary.preview.sha256')}: ${row.sha256})` }}
+            style={{ fontSize: 12, maxWidth: '100%' }}
+          >
+            {name}
+          </Text>
+        </button>
       ),
     },
     {
@@ -670,6 +681,13 @@ export default function ArtifactsPage() {
   const nav = useNavigate();
   const isMobile = useIsMobile();
   const [libraryView, setLibraryView] = useState<'executions' | 'hub'>('executions');
+  const [displayMode, setDisplayMode] = useState<ArtifactsDisplayMode>(() =>
+    readArtifactsDisplayMode(),
+  );
+  const handleDisplayModeChange = (mode: ArtifactsDisplayMode) => {
+    setDisplayMode(mode);
+    writeArtifactsDisplayMode(mode);
+  };
   // AR-389-02：<1440 收掉类型/大小与产出时间两列；移动端卡片继续用全列。
   const isCompactTable = useListTableCompact() && !isMobile;
 
@@ -784,20 +802,13 @@ export default function ArtifactsPage() {
   };
 
   const appOptions = (apps ?? []).map((a) => ({ value: a.id, label: a.name || a.id }));
-  const taskOptions = (allTasks?.items ?? []).map((task) => ({
-    value: task.id,
-    label: task.name || task.id,
-  }));
-  const extOptions = ARTIFACT_EXTENSION_FILTERS.map((e) => ({
-    value: e,
-    label: e.toUpperCase(),
-  }));
+  const taskOptions = (allTasks?.items ?? []).map((task) => ({ value: task.id, label: task.name || task.id }));
+  const extOptions = ARTIFACT_EXTENSION_FILTERS.map((e) => ({ value: e, label: e.toUpperCase() }));
 
   const columns = buildArtifactColumns(
     t,
     {
-      taskMap,
-      appMap,
+      taskMap, appMap,
       onPreview: (row) => setPreviewRow(row),
       onDownload: handleDownload,
       onCopyLink: handleCopyLink,
@@ -807,24 +818,19 @@ export default function ArtifactsPage() {
   );
 
   const clearAllFilters = () => {
-    setApplicationId(undefined);
-    setTaskId(undefined);
-    setQ(undefined);
-    setFrom(undefined);
-    setTo(undefined);
-    setExt(undefined);
-    resetPage();
+    setApplicationId(undefined); setTaskId(undefined); setQ(undefined);
+    setFrom(undefined); setTo(undefined); setExt(undefined); resetPage();
   };
 
   const renderEmpty = () => renderArtifactsEmpty(t, {
-    outOfRange,
-    total,
-    hasFilters,
+    outOfRange, total, hasFilters,
     onFirst: () => setPage(1),
     onClear: clearAllFilters,
     onOpenWorkbench: () => nav('/workbench'),
     onOpenExecutions: () => nav('/executions'),
   });
+
+  const previewIdx = previewRow ? list.findIndex((r) => r.id === previewRow.id) : -1;
 
   // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
   // + 贴边表格 + 底栏分页）。五个筛选控件不再铺在页头下面当一排裸控件：它们收进
@@ -868,114 +874,71 @@ export default function ArtifactsPage() {
       ) : null}
 
       <section className="cx-card lpx-panel" data-testid="artifacts-panel">
-        <div className="cx-card-head">
+        <div className="cx-card-head artifacts-panel-head">
           <div>
             <h2 className="cx-card-title">{t('nav.artifacts')}</h2>
             <p className="cx-card-sub">{t('artifactLibrary.filter.note')}</p>
           </div>
+          <div className="cx-card-tools">
+            <ArtifactsDisplayModeToggle value={displayMode} onChange={handleDisplayModeChange} />
+          </div>
         </div>
 
         <div className="cx-toolbar" data-testid="artifacts-toolbar">
-          {/* 筛选口径说明原先是一条常驻 Alert，占了首屏一整条高度却只在说「支持
-              哪些筛选」——它现在进卡头副标题（cx-card-sub），说明与控件同卡。 */}
           <ArtifactFilterBar
-            applicationId={applicationId}
-            taskId={taskId}
-            q={q}
-            from={from}
-            to={to}
-            ext={ext}
-            hasFilters={hasFilters}
-            appOptions={appOptions}
-            taskOptions={taskOptions}
-            extOptions={extOptions}
-            onApplicationChange={(v) => {
-              setApplicationId(v);
-              resetPage();
-            }}
-            onTaskChange={(v) => {
-              setTaskId(v);
-              resetPage();
-            }}
-            onQChange={(v) => {
-              setQ(v);
-              resetPage();
-            }}
-            onRangeChange={(range) => {
-              setFrom(range?.[0]);
-              setTo(range?.[1]);
-              resetPage();
-            }}
-            onExtChange={(v) => {
-              setExt(v);
-              resetPage();
-            }}
+            applicationId={applicationId} taskId={taskId} q={q} from={from} to={to} ext={ext}
+            hasFilters={hasFilters} appOptions={appOptions} taskOptions={taskOptions} extOptions={extOptions}
+            onApplicationChange={(v) => { setApplicationId(v); resetPage(); }}
+            onTaskChange={(v) => { setTaskId(v); resetPage(); }}
+            onQChange={(v) => { setQ(v); resetPage(); }}
+            onRangeChange={(range) => { setFrom(range?.[0]); setTo(range?.[1]); resetPage(); }}
+            onExtChange={(v) => { setExt(v); resetPage(); }}
             onClearFilters={clearAllFilters}
           />
         </div>
 
         <div className="cx-card-body cx-card-body--table">
-          {isLoading ? (
-            <div style={{ padding: 16 }}>
-              <PageSkeleton variant="table" rows={6} />
-            </div>
-          ) : isError ? null : list.length === 0 ? (
-            <div style={{ padding: 24 }}>{renderEmpty()}</div>
-          ) : isMobile ? (
-            // P2：移动端与桌面共用同一套 total/showTotal/分页回调，旧结果保留 + 更新中旋转。
-            <Spin spinning={isFetching}>
-              <div className="lpx-card-stack" style={{ padding: 12 }}>
-                {list.map((row) => renderArtifactCard(t, row, {
-                  taskMap,
-                  appMap,
-                  onPreview: setPreviewRow,
-                  onDownload: handleDownload,
-                  onCopyLink: handleCopyLink,
-                }))}
-              </div>
-            </Spin>
-          ) : (
-            <Spin spinning={isFetching}>
-              <Table
-                rowKey="id"
-                columns={columns}
-                dataSource={list}
-                loading={isFetching}
-                // 版式（列表页 V5）：表格自身**不渲染**页码器——页码器统一住在
-                // 底栏 `cx-panel-foot`，与左侧真实总数同一条底带。antd 的内建页码器
-                // 自带一条 border-top，与 panel-foot 叠成「两条底带」。
-                pagination={false}
-                scroll={{ x: isCompactTable ? 660 : 1130 }}
-              />
-            </Spin>
-          )}
+          <ArtifactsExecutionView
+            displayMode={displayMode}
+            list={list}
+            isLoading={isLoading}
+            isFetching={Boolean(isFetching)}
+            isError={isError}
+            isMobile={isMobile}
+            isCompactTable={isCompactTable}
+            taskMap={taskMap}
+            appMap={appMap}
+            columns={columns}
+            filterResetKey={`${indexQuery.applicationId ?? ''}|${indexQuery.taskId ?? ''}|${indexQuery.q ?? ''}|${indexQuery.from ?? ''}|${indexQuery.to ?? ''}|${indexQuery.ext ?? ''}|${indexQuery.page}|${indexQuery.pageSize}`}
+            renderEmpty={renderEmpty}
+            renderMobileCard={(row) =>
+              renderArtifactCard(t, row, {
+                taskMap, appMap, onPreview: setPreviewRow, onDownload: handleDownload, onCopyLink: handleCopyLink,
+              })
+            }
+            onNavigate={(path) => nav(path)}
+          />
         </div>
 
-        {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。移动端与桌面共用一套
-            分页回调（P2：旧结果保留 + 更新中由上方 Spin 提示）。 */}
         <div className="cx-panel-foot">
           <span className="cx-panel-foot-info" data-testid="artifacts-total">
             {isError ? '' : t('artifactLibrary.total', { count: total })}
           </span>
           {total > 0 && !isError ? (
             <Pagination
-              current={page}
-              pageSize={pageSize}
-              // 真实 total（后端过滤后总数）；页码器与总数都以它为准。
-              total={total}
-              showSizeChanger={false}
-              // 总数已在左侧 artifacts-total，不再渲染第二份。
-              showTotal={undefined}
-              onChange={(nextPage, nextPageSize) => {
-                setPage(nextPage);
-                setPageSize(parsePageSize(nextPageSize));
-              }}
+              current={page} pageSize={pageSize} total={total} showSizeChanger={false} showTotal={undefined}
+              onChange={(nextPage, nextPageSize) => { setPage(nextPage); setPageSize(parsePageSize(nextPageSize)); }}
             />
           ) : null}
         </div>
       </section>
 
-      <ArtifactPreviewModal key={previewRow?.id ?? 'closed'} row={previewRow} onClose={() => setPreviewRow(null)} />
+      <ArtifactPreviewModal
+        row={previewRow}
+        onClose={() => setPreviewRow(null)}
+        onPrev={previewIdx > 0 ? () => setPreviewRow(list[previewIdx - 1]) : undefined}
+        onNext={previewIdx >= 0 && previewIdx < list.length - 1 ? () => setPreviewRow(list[previewIdx + 1]) : undefined}
+      />
       </>
       )}
     </div>

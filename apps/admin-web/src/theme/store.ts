@@ -20,9 +20,12 @@ export type ResolvedTheme = 'light' | 'dark';
 interface ThemeState {
   /** 用户意愿三态 */
   mode: ThemeMode;
+  /** OS prefers-color-scheme: dark 实时响应式镜像（不持久化，由 wireThemeSync 随 matchMedia 同步） */
+  systemDark: boolean;
   /** matchMedia 是否已绑定 system 监听（订阅去重） */
   _subscribed: boolean;
   setMode: (mode: ThemeMode) => void;
+  setSystemDark: (dark: boolean) => void;
   /** 循环切换 light → dark → system → light（头部按钮用） */
   cycleMode: () => void;
   setSubscribed: (subscribed: boolean) => void;
@@ -80,8 +83,11 @@ export const useThemeStore = create<ThemeState>()(
   persist(
     (set, get) => ({
       mode: 'system',
+      systemDark: systemPrefersDark(),
       _subscribed: false,
       setMode: (mode) => set({ mode }),
+      setSystemDark: (dark) =>
+        set((state) => (state.systemDark === dark ? state : { systemDark: dark })),
       cycleMode: () => {
         const order: ThemeMode[] = ['light', 'dark', 'system'];
         const next = order[(order.indexOf(get().mode) + 1) % order.length];
@@ -99,4 +105,4 @@ export const useThemeStore = create<ThemeState>()(
 
 /** 便捷选择器：当前实际主题 */
 export const selectResolvedTheme = (state: ThemeState): ResolvedTheme =>
-  resolveTheme(state.mode, systemPrefersDark());
+  resolveTheme(state.mode, state.systemDark);

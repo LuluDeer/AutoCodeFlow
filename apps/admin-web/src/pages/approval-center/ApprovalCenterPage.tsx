@@ -1,13 +1,19 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, Tabs } from 'antd';
 import { useTranslation } from 'react-i18next';
+import ApprovalRiskHighlightCard from '../../components/approvals/ApprovalRiskHighlightCard';
 import PageHeader from '../../components/PageHeader';
 import { isAdminUser, useAuthStore } from '../../store/auth';
+import {
+  buildApprovalRiskInput,
+  pickHighestRiskSelected,
+} from './components/approval-risk';
 import { PendingApprovalTable } from './components/PendingApprovalTable';
 import { RuleManagement } from './components/RuleManagement';
 import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
 import PolicySnapshotDrawer from './PolicySnapshotDrawer';
 import ApprovalCosignPanel from './ApprovalCosignPanel';
+import type { ApprovalItem } from './types';
 
 /**
  * R40-W2 统一审批中心页面（W41 A-2：ADMIN 或持有生效委托的普通用户可进入待办/会签）。
@@ -25,6 +31,11 @@ export function ApprovalCenterPage() {
   const isAdmin = isAdminUser(user);
   const [activeTab, setActiveTab] = useState('pending');
   const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
+  const [selectedPendingItems, setSelectedPendingItems] = useState<ApprovalItem[]>([]);
+  const focusedHighRiskItem = useMemo(
+    () => pickHighestRiskSelected(selectedPendingItems),
+    [selectedPendingItems],
+  );
 
   return (
     <div>
@@ -44,7 +55,20 @@ export function ApprovalCenterPage() {
           {
             key: 'pending',
             label: t('approvalCenter.tab.pending'),
-            children: <PendingApprovalTable />,
+            children: (
+              <>
+                {focusedHighRiskItem ? (
+                  <ApprovalRiskHighlightCard
+                    {...buildApprovalRiskInput(focusedHighRiskItem)}
+                    pending={false}
+                    style={{ marginBottom: 16 }}
+                  />
+                ) : null}
+                <PendingApprovalTable
+                  onSelectedItemsChange={setSelectedPendingItems}
+                />
+              </>
+            ),
           },
           ...(isAdmin
             ? [

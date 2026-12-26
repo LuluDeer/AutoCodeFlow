@@ -29,6 +29,7 @@ import {
   Empty,
   Input,
   InputNumber,
+  Popconfirm,
   Row,
   Segmented,
   Select,
@@ -46,6 +47,7 @@ import {
   CheckCircleOutlined,
   CheckOutlined,
   ClearOutlined,
+  ClockCircleOutlined,
   CloseCircleOutlined,
   CloudServerOutlined,
   CodeOutlined,
@@ -57,11 +59,13 @@ import {
   FileSearchOutlined,
   FormOutlined,
   GlobalOutlined,
+  PlayCircleOutlined,
   QuestionCircleOutlined,
   ReloadOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
   StopOutlined,
+  SwapOutlined,
   ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -103,7 +107,8 @@ export interface McpCachedToolItem {
 export interface McpPlaygroundTarget {
   serverId: string;
   serverName: string;
-  name: string;
+  /** 可选：工具名；留空时自动拉取服务器详情并默认选中首个缓存工具。 */
+  name?: string;
   description?: string | null;
   inputSchema?: Record<string, unknown> | null;
   readOnlyHint?: boolean;
@@ -118,17 +123,38 @@ export interface McpPlaygroundTarget {
 }
 
 export interface McpToolPlaygroundDrawerProps {
-  /** 要检查与演练的目标工具；为 `null` 时关闭抽屉。 */
+  /** 要检查与演练的目标服务器/工具；为 `null` 时关闭抽屉。 */
   target: McpPlaygroundTarget | null;
   /** 关闭抽屉回调。 */
   onClose: () => void;
   /** 可选：调用方已持有的完整缓存工具对象（含 `inputSchema` 时可跳过首屏详情请求）。 */
   tool?: McpCachedToolItem | null;
+  /** 可选：所属服务器已缓存的完整工具列表，用于在抽屉内快捷切换不同工具。 */
+  tools?: McpCachedToolItem[];
   /** 可选：显式覆盖该服务器是否授信 `readOnlyHint` 注解。 */
   trustReadOnlyAnnotations?: boolean;
+  /** 可选：实时试调完成后的回调。 */
+  onInvoked?: () => void;
 }
 
 // ───────────────────────── 内部接口与类型 ─────────────────────────
+
+interface LiveInvokeResponse {
+  ok: boolean;
+  isError: boolean;
+  content: string;
+  truncated: boolean;
+}
+
+interface LiveInvokeOutcome {
+  result: LiveInvokeResponse;
+  latencyMs: number;
+  executedAt: string;
+  toolName: string;
+  parsedJson: string | null;
+}
+
+type OutputViewMode = 'pretty' | 'raw';
 
 interface McpServerDetailResponse {
   id: string;
@@ -346,6 +372,36 @@ interface CopyBundle {
     fieldCountTag: (total: number, required: number) => string;
     copySchemaBtn: string;
   };
+  toolSwitcher: {
+    label: string;
+    placeholder: string;
+    countTag: (count: number) => string;
+    noCachedToolsTitle: string;
+    noCachedToolsDesc: (serverName: string) => string;
+  };
+  invoke: {
+    cardTitle: string;
+    runBtn: string;
+    runningBtn: string;
+    clearOutputBtn: string;
+    idleHint: string;
+    runningHint: (toolName: string) => string;
+    serverDisabledHint: string;
+    invalidJsonBeforeRun: string;
+    schemaWarnHint: string;
+    requestFailTitle: string;
+    successTag: string;
+    remoteErrorTag: string;
+    truncatedTag: string;
+    viewPretty: string;
+    viewRaw: string;
+    copyOutputBtn: string;
+    emptyOutput: string;
+    destructiveConfirmTitle: string;
+    destructiveConfirmDesc: (toolName: string) => string;
+    destructiveConfirmOk: string;
+    destructiveConfirmCancel: string;
+  };
 }
 
 const COPY: Record<'zh' | 'en', CopyBundle> = {
@@ -493,6 +549,40 @@ const COPY: Record<'zh' | 'en', CopyBundle> = {
       fieldCountTag: (total, required) => `${total} 个字段 · ${required} 个必填`,
       copySchemaBtn: '复制 Schema',
     },
+    toolSwitcher: {
+      label: '当前调试工具',
+      placeholder: '选择该服务器上的 MCP 工具',
+      countTag: (count) => `共 ${count} 个工具`,
+      noCachedToolsTitle: '该服务器暂无已缓存工具',
+      noCachedToolsDesc: (serverName) =>
+        `服务器「${serverName}」尚未缓存任何工具定义。请先在服务器列表点击「测试连接」或执行健康探活以拉取工具清单。`,
+    },
+    invoke: {
+      cardTitle: '实时试调与响应输出',
+      runBtn: '试调执行',
+      runningBtn: '执行中…',
+      clearOutputBtn: '清空结果',
+      idleHint:
+        '点击右上角「试调执行」，直接通过控制面 POST /mcp-servers/:id/invoke 向远端 MCP 服务器发送真实调用并检查返回内容。',
+      runningHint: (toolName) => `正在向远端 MCP 服务器调用工具 ${toolName}…`,
+      serverDisabledHint: '该 MCP 服务器当前已停用，启用后方可执行实时试调。',
+      invalidJsonBeforeRun: '当前 JSON 参数存在语法或格式错误，请先修正后再执行。',
+      schemaWarnHint:
+        '当前参数存在未通过的 Schema 校验项；仍可尝试调用，但远端 MCP 服务器可能拒绝入参。',
+      requestFailTitle: 'MCP 工具试调失败',
+      successTag: '远端返回正常',
+      remoteErrorTag: '远端返回错误 (isError)',
+      truncatedTag: '输出已截断',
+      viewPretty: 'JSON 格式化',
+      viewRaw: '原始输出',
+      copyOutputBtn: '复制输出',
+      emptyOutput: '（远端返回空内容）',
+      destructiveConfirmTitle: '确认执行破坏性 MCP 工具？',
+      destructiveConfirmDesc: (toolName) =>
+        `工具「${toolName}」标记了 destructiveHint=true，可能触发不可逆写入或删除，确认立即向远端发起调用？`,
+      destructiveConfirmOk: '确认执行',
+      destructiveConfirmCancel: '取消',
+    },
   },
   en: {
     listSep: ', ',
@@ -639,8 +729,60 @@ const COPY: Record<'zh' | 'en', CopyBundle> = {
       fieldCountTag: (total, required) => `${total} fields · ${required} required`,
       copySchemaBtn: 'Copy Schema',
     },
+    toolSwitcher: {
+      label: 'Active Tool',
+      placeholder: 'Select a tool on this MCP server',
+      countTag: (count) => `${count} tool(s)`,
+      noCachedToolsTitle: 'No cached tools on this server',
+      noCachedToolsDesc: (serverName) =>
+        `Server "${serverName}" has no cached tool definitions yet. Run "Test Connection" or a health probe first to fetch its tool catalog.`,
+    },
+    invoke: {
+      cardTitle: 'Live Execution & Output Inspector',
+      runBtn: 'Run Tool',
+      runningBtn: 'Running…',
+      clearOutputBtn: 'Clear Output',
+      idleHint:
+        'Click "Run Tool" to send a live request via POST /mcp-servers/:id/invoke and inspect the remote MCP response directly here.',
+      runningHint: (toolName) => `Invoking remote MCP tool ${toolName}…`,
+      serverDisabledHint:
+        'This MCP server is currently disabled. Enable it before running a live test invocation.',
+      invalidJsonBeforeRun:
+        'JSON arguments have syntax or type errors. Fix them before running.',
+      schemaWarnHint:
+        'Current arguments have schema validation issues; you can still run to test remote validation behavior.',
+      requestFailTitle: 'MCP tool invocation failed',
+      successTag: 'Success',
+      remoteErrorTag: 'Remote Error (isError)',
+      truncatedTag: 'Truncated',
+      viewPretty: 'Pretty JSON',
+      viewRaw: 'Raw Output',
+      copyOutputBtn: 'Copy Output',
+      emptyOutput: '(Remote returned empty content)',
+      destructiveConfirmTitle: 'Run destructive MCP tool?',
+      destructiveConfirmDesc: (toolName) =>
+        `Tool "${toolName}" declares destructiveHint=true and may cause irreversible changes. Send a live call now?`,
+      destructiveConfirmOk: 'Run Anyway',
+      destructiveConfirmCancel: 'Cancel',
+    },
   },
 };
+
+function tryPrettyJson(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed !== null && typeof parsed === 'object') {
+      return JSON.stringify(parsed, null, 2);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 // ───────────────────────── Schema 解析、示例生成与实时校验 ─────────────────────────
 
@@ -1896,7 +2038,9 @@ export function McpToolPlaygroundDrawer({
   target,
   onClose,
   tool: explicitTool,
+  tools: explicitTools,
   trustReadOnlyAnnotations,
+  onInvoked,
 }: McpToolPlaygroundDrawerProps) {
   const { token } = theme.useToken();
   const { i18n } = useTranslation();
@@ -1912,6 +2056,9 @@ export function McpToolPlaygroundDrawer({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  // 同服务器多工具切换状态（当用户在抽屉内切换工具时生效）
+  const [selectedToolName, setSelectedToolName] = useState<string | null>(null);
+
   // 表单 / 原始 JSON 双向演练状态
   const [editorMode, setEditorMode] = useState<EditorMode>('form');
   const [argsObject, setArgsObject] = useState<Record<string, unknown>>({});
@@ -1920,14 +2067,35 @@ export function McpToolPlaygroundDrawer({
   const [complexDrafts, setComplexDrafts] = useState<Record<string, string>>({});
   const [complexErrors, setComplexErrors] = useState<Record<string, string>>({});
 
-  const targetKey = target ? `${target.serverId}::${target.name}` : null;
+  // 实时试调执行与输出检查状态
+  const [invoking, setInvoking] = useState(false);
+  const [invokeOutcome, setInvokeOutcome] = useState<LiveInvokeOutcome | null>(
+    null,
+  );
+  const [invokeError, setInvokeError] = useState<{
+    message: string;
+    latencyMs: number;
+  } | null>(null);
+  const [outputView, setOutputView] = useState<OutputViewMode>('pretty');
+  const invokeSeqRef = useRef(0);
+
+  const targetKey = target ? `${target.serverId}::${target.name ?? ''}` : null;
   const hasInlineSchema = Boolean(
-    isPlainObject(explicitTool?.inputSchema) ||
-      isPlainObject(target?.inputSchema),
+    target?.name &&
+      (isPlainObject(explicitTool?.inputSchema) ||
+        isPlainObject(target?.inputSchema) ||
+        Boolean(
+          explicitTools?.some(
+            (item) =>
+              item.name === target.name && isPlainObject(item.inputSchema),
+          ),
+        )),
   );
 
-  // 切换目标工具时重置演练态
+  // 切换目标服务器/工具时重置演练态
   useEffect(() => {
+    invokeSeqRef.current += 1;
+    setSelectedToolName(null);
     setArgsObject({});
     setRawJsonText('{}');
     setRawJsonError(null);
@@ -1936,7 +2104,19 @@ export function McpToolPlaygroundDrawer({
     setEditorMode('form');
     setServerDetail(null);
     setDetailError(null);
+    setReloadNonce(0);
+    setInvoking(false);
+    setInvokeOutcome(null);
+    setInvokeError(null);
+    setOutputView('pretty');
   }, [targetKey]);
+
+  // 组件卸载时使在途调用失效，避免卸载后 setState
+  useEffect(() => {
+    return () => {
+      invokeSeqRef.current += 1;
+    };
+  }, []);
 
   // 当未直接提供 inputSchema 或用户手动点击「刷新 Schema」时拉取 GET /api/mcp-servers/:id
   useEffect(() => {
@@ -1977,19 +2157,49 @@ export function McpToolPlaygroundDrawer({
     return () => controller.abort();
   }, [target, targetKey, hasInlineSchema, reloadNonce, copy.loadSchemaFail]);
 
-  // 合并最终工具定义：显式刷新后的 serverDetail 优先，其次 explicitTool，最后 target
+  // 当前服务器可用工具列表（优先已刷新的 serverDetail，其次父页面传入的 tools）
+  const availableTools = useMemo<McpCachedToolItem[]>(() => {
+    if (serverDetail?.toolsCache) return serverDetail.toolsCache;
+    if (explicitTools && explicitTools.length > 0) return explicitTools;
+    return [];
+  }, [serverDetail, explicitTools]);
+
+  // 实际生效的工具名：抽屉内手动选择 > 初始 target.name > 服务器缓存首个工具
+  const effectiveToolName = useMemo(() => {
+    if (!target) return '';
+    if (selectedToolName) return selectedToolName;
+    if (target.name) return target.name;
+    return availableTools[0]?.name ?? '';
+  }, [target, selectedToolName, availableTools]);
+
+  const isSwitchedTool = Boolean(
+    target &&
+      effectiveToolName &&
+      target.name &&
+      effectiveToolName !== target.name,
+  );
+
+  // 合并最终工具定义：显式刷新后的 serverDetail 优先，其次 explicitTool / explicitTools，最后 target
   const matchedCachedTool = useMemo<McpCachedToolItem | null>(() => {
-    if (!target) return null;
+    if (!target || !effectiveToolName) return null;
     if (serverDetail?.toolsCache) {
-      const found = serverDetail.toolsCache.find((item) => item.name === target.name);
+      const found = serverDetail.toolsCache.find(
+        (item) => item.name === effectiveToolName,
+      );
       if (found) return found;
     }
-    if (explicitTool && explicitTool.name === target.name) {
+    if (explicitTool && explicitTool.name === effectiveToolName) {
       return explicitTool;
     }
-    if (isPlainObject(target.inputSchema)) {
+    if (explicitTools && explicitTools.length > 0) {
+      const found = explicitTools.find(
+        (item) => item.name === effectiveToolName,
+      );
+      if (found) return found;
+    }
+    if (!isSwitchedTool && isPlainObject(target.inputSchema)) {
       return {
-        name: target.name,
+        name: effectiveToolName,
         description: target.description ?? null,
         inputSchema: target.inputSchema,
         readOnlyHint: target.readOnlyHint,
@@ -2001,30 +2211,81 @@ export function McpToolPlaygroundDrawer({
       };
     }
     return null;
-  }, [target, serverDetail, explicitTool]);
+  }, [
+    target,
+    effectiveToolName,
+    serverDetail,
+    explicitTool,
+    explicitTools,
+    isSwitchedTool,
+  ]);
+
+  const effectiveTarget = useMemo<McpPlaygroundTarget | null>(() => {
+    if (!target) return null;
+    if (!isSwitchedTool && target.name) return target;
+    return {
+      serverId: target.serverId,
+      serverName: serverDetail?.name ?? target.serverName,
+      name: effectiveToolName,
+      description: matchedCachedTool?.description ?? null,
+      inputSchema: matchedCachedTool?.inputSchema ?? null,
+      readOnlyHint: matchedCachedTool?.readOnlyHint,
+      destructiveHint: matchedCachedTool?.destructiveHint,
+      openWorldHint: matchedCachedTool?.openWorldHint,
+      idempotentHint: matchedCachedTool?.idempotentHint,
+      trustedReadOnly: matchedCachedTool?.trustedReadOnly,
+      annotations: matchedCachedTool?.annotations ?? null,
+      trustReadOnlyAnnotations:
+        serverDetail?.trustReadOnlyAnnotations ??
+        target.trustReadOnlyAnnotations,
+      serverUrl: serverDetail?.url ?? target.serverUrl,
+      serverEnabled: serverDetail?.enabled ?? target.serverEnabled,
+    };
+  }, [
+    target,
+    isSwitchedTool,
+    effectiveToolName,
+    matchedCachedTool,
+    serverDetail,
+  ]);
 
   const missingInCache = Boolean(
     target &&
+      effectiveToolName &&
       !loadingDetail &&
       serverDetail?.toolsCache &&
-      !serverDetail.toolsCache.some((item) => item.name === target.name) &&
+      !serverDetail.toolsCache.some((item) => item.name === effectiveToolName) &&
       !hasInlineSchema,
   );
 
+  const noCachedTools = Boolean(
+    target && !loadingDetail && !detailError && !effectiveToolName,
+  );
+
   const parsedSchema = useMemo(
-    () => parseInputSchema(matchedCachedTool?.inputSchema ?? target?.inputSchema),
-    [matchedCachedTool, target],
+    () =>
+      parseInputSchema(
+        matchedCachedTool?.inputSchema ??
+          (!isSwitchedTool ? target?.inputSchema : null),
+      ),
+    [matchedCachedTool, target, isSwitchedTool],
   );
 
   const securityAssessment = useMemo<SecurityAssessment | null>(() => {
-    if (!target) return null;
+    if (!effectiveTarget || !effectiveToolName) return null;
     return assessSecurityBoundary(
-      target,
+      effectiveTarget,
       matchedCachedTool,
       serverDetail,
       trustReadOnlyAnnotations,
     );
-  }, [target, matchedCachedTool, serverDetail, trustReadOnlyAnnotations]);
+  }, [
+    effectiveTarget,
+    effectiveToolName,
+    matchedCachedTool,
+    serverDetail,
+    trustReadOnlyAnnotations,
+  ]);
 
   // 实时校验结果
   const validationIssues = useMemo(
@@ -2231,23 +2492,123 @@ export function McpToolPlaygroundDrawer({
     setComplexErrors({});
   }, []);
 
+  // 在同一 MCP 服务器内切换调试目标工具
+  const handleSwitchTool = useCallback((nextToolName: string) => {
+    invokeSeqRef.current += 1;
+    setSelectedToolName(nextToolName);
+    setArgsObject({});
+    setRawJsonText('{}');
+    setRawJsonError(null);
+    setComplexDrafts({});
+    setComplexErrors({});
+    setInvoking(false);
+    setInvokeOutcome(null);
+    setInvokeError(null);
+    setOutputView('pretty');
+  }, []);
+
+  // 实时试调当前 MCP 工具（POST /mcp-servers/:id/invoke）
+  const handleRunTool = useCallback(async () => {
+    if (!target || !effectiveToolName) return;
+    if (rawJsonError || Object.keys(complexErrors).length > 0) {
+      message.error(copy.invoke.invalidJsonBeforeRun);
+      return;
+    }
+    const seq = ++invokeSeqRef.current;
+    setInvoking(true);
+    setInvokeError(null);
+    const startedAt = Date.now();
+    try {
+      const res = await client.post<LiveInvokeResponse>(
+        `/mcp-servers/${encodeURIComponent(target.serverId)}/invoke`,
+        { toolName: effectiveToolName, args: argsObject },
+        { skipGlobalToast: true },
+      );
+      if (invokeSeqRef.current !== seq) return;
+      const latencyMs = Math.max(0, Date.now() - startedAt);
+      const content = typeof res?.content === 'string' ? res.content : '';
+      const parsedJson = tryPrettyJson(content);
+      setInvokeOutcome({
+        result: {
+          ok: Boolean(res?.ok),
+          isError: Boolean(res?.isError),
+          content,
+          truncated: Boolean(res?.truncated),
+        },
+        latencyMs,
+        executedAt: new Date().toLocaleTimeString(),
+        toolName: effectiveToolName,
+        parsedJson,
+      });
+      setOutputView(parsedJson ? 'pretty' : 'raw');
+      onInvoked?.();
+    } catch (err: unknown) {
+      if (invokeSeqRef.current !== seq) return;
+      const latencyMs = Math.max(0, Date.now() - startedAt);
+      setInvokeOutcome(null);
+      setInvokeError({
+        message: getErrMsg(err, copy.invoke.requestFailTitle),
+        latencyMs,
+      });
+    } finally {
+      if (invokeSeqRef.current === seq) {
+        setInvoking(false);
+      }
+    }
+  }, [
+    target,
+    effectiveToolName,
+    rawJsonError,
+    complexErrors,
+    argsObject,
+    copy.invoke.invalidJsonBeforeRun,
+    copy.invoke.requestFailTitle,
+    onInvoked,
+  ]);
+
+  const handleClearInvokeOutput = useCallback(() => {
+    setInvokeOutcome(null);
+    setInvokeError(null);
+  }, []);
+
   const effectiveDescription =
-    matchedCachedTool?.description ?? target?.description ?? null;
+    matchedCachedTool?.description ??
+    (!isSwitchedTool ? target?.description : null) ??
+    null;
   const effectiveServerName = serverDetail?.name ?? target?.serverName ?? '';
   const effectiveServerUrl = serverDetail?.url ?? target?.serverUrl;
+  const effectiveServerEnabled =
+    serverDetail?.enabled ?? target?.serverEnabled ?? true;
+  const hasJsonSyntaxErrors =
+    rawJsonError !== null || Object.keys(complexErrors).length > 0;
+  const canInvoke =
+    Boolean(effectiveToolName) &&
+    effectiveServerEnabled &&
+    !hasJsonSyntaxErrors;
+  const showToolSwitcher =
+    availableTools.length > 1 ||
+    (availableTools.length >= 1 && !target?.name);
+
+  const displayedInvokeOutput = useMemo(() => {
+    if (!invokeOutcome) return '';
+    if (outputView === 'pretty' && invokeOutcome.parsedJson !== null) {
+      return invokeOutcome.parsedJson;
+    }
+    return invokeOutcome.result.content;
+  }, [invokeOutcome, outputView]);
 
   const snippets = useMemo(() => {
-    if (!target) {
+    if (!target || !effectiveToolName) {
       return { jsonRpc: '', workbench: '', cli: '' };
     }
     return buildInvocationSnippets({
       serverId: target.serverId,
       serverName: effectiveServerName,
-      toolName: target.name,
+      toolName: effectiveToolName,
       args: argsObject,
       isEn,
     });
-  }, [target, effectiveServerName, argsObject, isEn]);
+  }, [target, effectiveServerName, effectiveToolName, argsObject, isEn]);
 
   const rawSchemaJson = useMemo(
     () => JSON.stringify(parsedSchema.rawSchema, null, 2),
@@ -2281,13 +2642,15 @@ export function McpToolPlaygroundDrawer({
         target ? (
           <Space size={8} wrap>
             <ExperimentOutlined style={{ color: token.colorPrimary }} />
-            <Text code strong style={{ fontSize: 14 }}>
-              {target.name}
-            </Text>
+            {effectiveToolName && (
+              <Text code strong style={{ fontSize: 14 }}>
+                {effectiveToolName}
+              </Text>
+            )}
             <Tag icon={<CloudServerOutlined />} color="blue" style={{ marginInlineEnd: 0 }}>
               {effectiveServerName}
             </Tag>
-            {serverDetail?.enabled === false && (
+            {!effectiveServerEnabled && (
               <Tag color="default" style={{ marginInlineEnd: 0 }}>
                 {copy.serverDisabledTag}
               </Tag>
@@ -2303,16 +2666,18 @@ export function McpToolPlaygroundDrawer({
       extra={
         target ? (
           <Space size={8}>
-            <Tag
-              data-testid="mcp-playground-header-status"
-              color={isValid ? 'success' : 'error'}
-              icon={isValid ? <CheckCircleOutlined /> : <CloseCircleOutlined />}
-              style={{ marginInlineEnd: 0 }}
-            >
-              {isValid
-                ? copy.validation.validBadge
-                : copy.validation.invalidBadge(validationIssues.length)}
-            </Tag>
+            {effectiveToolName && (
+              <Tag
+                data-testid="mcp-playground-header-status"
+                color={isValid ? 'success' : 'error'}
+                icon={isValid ? <CheckCircleOutlined /> : <CloseCircleOutlined />}
+                style={{ marginInlineEnd: 0 }}
+              >
+                {isValid
+                  ? copy.validation.validBadge
+                  : copy.validation.invalidBadge(validationIssues.length)}
+              </Tag>
+            )}
             <Button
               size="small"
               icon={<ReloadOutlined />}
@@ -2327,20 +2692,65 @@ export function McpToolPlaygroundDrawer({
     >
       {target && (
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-          {/* 顶部简介与描述 */}
-          <div>
+          {/* 顶部简介、工具切换与描述 */}
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
               {copy.drawerSubtitle}
             </Text>
-            <Paragraph
-              style={{ margin: '4px 0 0', color: token.colorText }}
-              type={effectiveDescription ? undefined : 'secondary'}
-            >
-              {effectiveDescription ?? copy.noDescription}
-            </Paragraph>
-          </div>
 
-          {/* Schema 加载中 / 错误 / 漂移缺失提示 */}
+            {showToolSwitcher && (
+              <div
+                data-testid="mcp-playground-tool-switcher"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  padding: '8px 10px',
+                  borderRadius: token.borderRadiusLG,
+                  backgroundColor: token.colorFillQuaternary,
+                  border: `1px solid ${token.colorBorderSecondary}`,
+                }}
+              >
+                <Space size={6}>
+                  <SwapOutlined style={{ color: token.colorPrimary }} />
+                  <Text strong style={{ fontSize: 12 }}>
+                    {copy.toolSwitcher.label}
+                  </Text>
+                  <Tag style={{ marginInlineEnd: 0 }}>
+                    {copy.toolSwitcher.countTag(availableTools.length)}
+                  </Tag>
+                </Space>
+                <Select
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ flex: 1, minWidth: 220 }}
+                  data-testid="mcp-playground-tool-select"
+                  placeholder={copy.toolSwitcher.placeholder}
+                  value={effectiveToolName || undefined}
+                  onChange={handleSwitchTool}
+                  options={availableTools.map((item) => ({
+                    value: item.name,
+                    label: item.description
+                      ? `${item.name} — ${item.description}`
+                      : item.name,
+                  }))}
+                />
+              </div>
+            )}
+
+            {effectiveToolName && (
+              <Paragraph
+                style={{ margin: 0, color: token.colorText }}
+                type={effectiveDescription ? undefined : 'secondary'}
+              >
+                {effectiveDescription ?? copy.noDescription}
+              </Paragraph>
+            )}
+          </Space>
+
+          {/* Schema 加载中 / 错误 / 无工具 / 漂移缺失提示 */}
           {loadingDetail && (
             <div
               style={{
@@ -2371,14 +2781,35 @@ export function McpToolPlaygroundDrawer({
             />
           )}
 
+          {noCachedTools && (
+            <Empty
+              data-testid="mcp-playground-no-tools"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <Space orientation="vertical" size={4}>
+                  <Text strong>{copy.toolSwitcher.noCachedToolsTitle}</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {copy.toolSwitcher.noCachedToolsDesc(effectiveServerName)}
+                  </Text>
+                </Space>
+              }
+            />
+          )}
+
           {missingInCache && (
             <Alert
               type="warning"
               showIcon
               title={copy.toolNotFoundTitle}
-              description={copy.toolNotFoundDesc(target.name, effectiveServerName)}
+              description={copy.toolNotFoundDesc(
+                effectiveToolName,
+                effectiveServerName,
+              )}
             />
           )}
+
+          {!noCachedTools && (
+            <>
 
           {/* ──────────── 1. 工具安全边界可视化卡片 ──────────── */}
           {securityAssessment && (
@@ -2589,7 +3020,195 @@ export function McpToolPlaygroundDrawer({
             </Space>
           </Card>
 
-          {/* ──────────── 3. 一键多端调用代码片段 ──────────── */}
+          {/* ──────────── 3. 实时试调执行与响应输出检查 ──────────── */}
+          <Card
+            size="small"
+            data-testid="mcp-live-invoke-card"
+            title={
+              <Space size={8}>
+                <PlayCircleOutlined style={{ color: token.colorPrimary }} />
+                <span>{copy.invoke.cardTitle}</span>
+              </Space>
+            }
+            extra={
+              <Space size={8} wrap>
+                {(invokeOutcome || invokeError) && (
+                  <Button
+                    size="small"
+                    icon={<ClearOutlined />}
+                    data-testid="mcp-clear-invoke-output-btn"
+                    onClick={handleClearInvokeOutput}
+                  >
+                    {copy.invoke.clearOutputBtn}
+                  </Button>
+                )}
+                {securityAssessment?.destructiveHint === true ? (
+                  <Popconfirm
+                    title={copy.invoke.destructiveConfirmTitle}
+                    description={copy.invoke.destructiveConfirmDesc(
+                      effectiveToolName,
+                    )}
+                    okText={copy.invoke.destructiveConfirmOk}
+                    cancelText={copy.invoke.destructiveConfirmCancel}
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => void handleRunTool()}
+                  >
+                    <Button
+                      size="small"
+                      type="primary"
+                      danger
+                      icon={<PlayCircleOutlined />}
+                      loading={invoking}
+                      disabled={!canInvoke}
+                      data-testid="mcp-playground-run-btn"
+                    >
+                      {invoking ? copy.invoke.runningBtn : copy.invoke.runBtn}
+                    </Button>
+                  </Popconfirm>
+                ) : (
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<PlayCircleOutlined />}
+                    loading={invoking}
+                    disabled={!canInvoke}
+                    data-testid="mcp-playground-run-btn"
+                    onClick={() => void handleRunTool()}
+                  >
+                    {invoking ? copy.invoke.runningBtn : copy.invoke.runBtn}
+                  </Button>
+                )}
+              </Space>
+            }
+            styles={{ body: { padding: 14 } }}
+          >
+            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+              {!effectiveServerEnabled && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={copy.invoke.serverDisabledHint}
+                />
+              )}
+
+              {effectiveServerEnabled && !isValid && !hasJsonSyntaxErrors && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={copy.invoke.schemaWarnHint}
+                />
+              )}
+
+              {invoking && (
+                <div
+                  style={{
+                    textAlign: 'center',
+                    padding: '16px 0',
+                    borderRadius: token.borderRadiusLG,
+                    backgroundColor: token.colorFillQuaternary,
+                  }}
+                >
+                  <Spin description={copy.invoke.runningHint(effectiveToolName)} />
+                </div>
+              )}
+
+              {!invoking && invokeError && (
+                <Alert
+                  type="error"
+                  showIcon
+                  data-testid="mcp-invoke-error"
+                  title={copy.invoke.requestFailTitle}
+                  description={`${invokeError.message} (${invokeError.latencyMs} ms)`}
+                />
+              )}
+
+              {!invoking && invokeOutcome && (
+                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                    }}
+                  >
+                    <Space size={6} wrap>
+                      <Tag
+                        data-testid="mcp-invoke-status-tag"
+                        color={invokeOutcome.result.isError ? 'error' : 'success'}
+                        icon={
+                          invokeOutcome.result.isError ? (
+                            <CloseCircleOutlined />
+                          ) : (
+                            <CheckCircleOutlined />
+                          )
+                        }
+                        style={{ marginInlineEnd: 0 }}
+                      >
+                        {invokeOutcome.result.isError
+                          ? copy.invoke.remoteErrorTag
+                          : copy.invoke.successTag}
+                      </Tag>
+                      {invokeOutcome.result.truncated && (
+                        <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                          {copy.invoke.truncatedTag}
+                        </Tag>
+                      )}
+                      <Tag
+                        icon={<ClockCircleOutlined />}
+                        style={{ marginInlineEnd: 0 }}
+                      >
+                        {invokeOutcome.latencyMs} ms
+                      </Tag>
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        {invokeOutcome.executedAt}
+                      </Text>
+                    </Space>
+
+                    <Space size={6} wrap>
+                      {invokeOutcome.parsedJson !== null && (
+                        <Segmented<OutputViewMode>
+                          size="small"
+                          value={outputView}
+                          onChange={setOutputView}
+                          options={[
+                            { value: 'pretty', label: copy.invoke.viewPretty },
+                            { value: 'raw', label: copy.invoke.viewRaw },
+                          ]}
+                        />
+                      )}
+                      <CopySnippetButton
+                        text={displayedInvokeOutput}
+                        label={copy.invoke.copyOutputBtn}
+                        copiedLabel={copy.snippets.copiedBtn}
+                        copiedToast={copy.snippets.copiedToast}
+                        copyFailToast={copy.snippets.copyFailToast}
+                        testId="mcp-copy-invoke-output"
+                      />
+                    </Space>
+                  </div>
+
+                  <pre
+                    data-testid="mcp-invoke-output"
+                    style={{ ...codeBlockStyle, maxHeight: 360 }}
+                  >
+                    <code>
+                      {displayedInvokeOutput || copy.invoke.emptyOutput}
+                    </code>
+                  </pre>
+                </Space>
+              )}
+
+              {!invoking && !invokeError && !invokeOutcome && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {copy.invoke.idleHint}
+                </Text>
+              )}
+            </Space>
+          </Card>
+
+          {/* ──────────── 4. 一键多端调用代码片段 ──────────── */}
           <Card
             size="small"
             data-testid="mcp-snippets-card"
@@ -2713,7 +3332,7 @@ export function McpToolPlaygroundDrawer({
             />
           </Card>
 
-          {/* ──────────── 4. 原始 JSON Schema 折叠预览 ──────────── */}
+          {/* ──────────── 5. 原始 JSON Schema 折叠预览 ──────────── */}
           <Collapse
             size="small"
             data-testid="mcp-raw-schema-collapse"
@@ -2750,6 +3369,8 @@ export function McpToolPlaygroundDrawer({
               },
             ]}
           />
+            </>
+          )}
         </Space>
       )}
     </Drawer>

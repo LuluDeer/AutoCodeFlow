@@ -44,6 +44,7 @@ import {
   CloudServerOutlined,
   DiffOutlined,
   ExclamationCircleOutlined,
+  ExperimentOutlined,
   EyeOutlined,
   FilterOutlined,
   KeyOutlined,
@@ -77,6 +78,10 @@ import {
   formatLatencyMs,
   formatRelativeTime,
 } from '../../utils/timeFormat';
+import {
+  McpToolPlaygroundDrawer,
+  type McpPlaygroundTarget,
+} from './McpToolPlaygroundDrawer';
 
 const { Text, Paragraph } = Typography;
 
@@ -189,6 +194,8 @@ interface CopyBundle {
   actionProbe: string;
   actionDriftDiff: string;
   actionFilterTools: string;
+  actionPlayground: string;
+  actionPlaygroundTooltip: string;
   healthEmptyAll: string;
   healthEmptyFiltered: string;
   resetFilter: string;
@@ -246,6 +253,9 @@ interface CopyBundle {
     colDescription: string;
     colReadOnlyHint: string;
     colTrustedReadOnly: string;
+    colActions: string;
+    actionPlayground: string;
+    actionPlaygroundTooltip: string;
     readOnlyHintTrue: string;
     readOnlyHintFalse: string;
     trustedExemptBadge: string;
@@ -349,6 +359,8 @@ const COPY: Record<'zh' | 'en', CopyBundle> = {
     actionProbe: '重探',
     actionDriftDiff: '漂移 Diff',
     actionFilterTools: '查工具',
+    actionPlayground: '工具调试',
+    actionPlaygroundTooltip: '打开该 MCP 服务器的工具调试台（JSON Schema 表单与实时调用）',
     healthEmptyAll: '暂无已登记的 MCP 服务器，请先登记并启用后执行探活巡检',
     healthEmptyFiltered: '当前筛选条件下无匹配服务器',
     resetFilter: '查看全部',
@@ -414,6 +426,9 @@ const COPY: Record<'zh' | 'en', CopyBundle> = {
       colDescription: '单行描述摘要',
       colReadOnlyHint: 'readOnlyHint',
       colTrustedReadOnly: '可信只读免审',
+      colActions: '操作',
+      actionPlayground: '工具调试',
+      actionPlaygroundTooltip: '加载完整 Schema 并在调试台中演练与测试此工具',
       readOnlyHintTrue: '只读声明',
       readOnlyHintFalse: '未声明 / 读写',
       trustedExemptBadge: '可信只读免审',
@@ -518,6 +533,8 @@ const COPY: Record<'zh' | 'en', CopyBundle> = {
     actionProbe: 'Probe',
     actionDriftDiff: 'Drift Diff',
     actionFilterTools: 'Tools',
+    actionPlayground: 'Playground',
+    actionPlaygroundTooltip: 'Open Tool Playground for this MCP server',
     healthEmptyAll:
       'No registered MCP servers yet. Register and enable a server to run health probes.',
     healthEmptyFiltered: 'No servers match the active filter',
@@ -585,6 +602,9 @@ const COPY: Record<'zh' | 'en', CopyBundle> = {
       colDescription: 'Single-Line Summary',
       colReadOnlyHint: 'readOnlyHint',
       colTrustedReadOnly: 'Trusted Read-Only',
+      colActions: 'Actions',
+      actionPlayground: 'Tool Playground',
+      actionPlaygroundTooltip: 'Inspect JSON Schema and test this tool interactively',
       readOnlyHintTrue: 'readOnlyHint',
       readOnlyHintFalse: 'Read-Write / Unspecified',
       trustedExemptBadge: 'Trusted Read-Only · Exempt',
@@ -1348,11 +1368,13 @@ export function McpHealthAndToolsPanel({
   const [healthFilter, setHealthFilter] = useState<HealthFilterKey>('all');
   const [showDisabled, setShowDisabled] = useState(false);
 
-  // ── 2. 漂移 Diff 抽屉状态 ──
+  // ── 2. 漂移 Diff 抽屉与工具调试台抽屉状态 ──
   const [driftDrawerServerId, setDriftDrawerServerId] = useState<string | null>(
     null,
   );
   const [driftDrawerNonce, setDriftDrawerNonce] = useState(0);
+  const [playgroundTarget, setPlaygroundTarget] =
+    useState<McpPlaygroundTarget | null>(null);
 
   // ── 3. 渐进式工具检索器状态 ──
   const [searchInput, setSearchInput] = useState('');
@@ -1692,6 +1714,35 @@ export function McpHealthAndToolsPanel({
     });
   }, []);
 
+  const handleOpenServerPlayground = useCallback((row: HealthServerRow) => {
+    setPlaygroundTarget({
+      serverId: row.serverId,
+      serverName: row.serverName,
+      name: '',
+      trustReadOnlyAnnotations: row.trustReadOnlyAnnotations,
+      serverUrl: row.url ?? undefined,
+      serverEnabled: row.enabled,
+    });
+  }, []);
+
+  const handleOpenToolPlayground = useCallback(
+    (item: McpCompactToolItem) => {
+      const serverRow = rows.find((r) => r.serverId === item.serverId);
+      setPlaygroundTarget({
+        serverId: item.serverId,
+        serverName: item.serverName,
+        name: item.name,
+        description: item.description,
+        readOnlyHint: item.readOnlyHint,
+        trustedReadOnly: item.trustedReadOnly,
+        trustReadOnlyAnnotations: serverRow?.trustReadOnlyAnnotations,
+        serverUrl: serverRow?.url ?? undefined,
+        serverEnabled: serverRow?.enabled,
+      });
+    },
+    [rows],
+  );
+
   // ── 渐进式工具过滤后的列表与统计 ──
   const displayedTools = useMemo(() => {
     if (!trustedOnly) return toolsResult.items;
@@ -1939,12 +1990,23 @@ export function McpHealthAndToolsPanel({
       {
         title: copy.colHealth.actions,
         key: 'actions',
-        width: 235,
+        width: 315,
         fixed: 'right',
         render: (_: unknown, row: HealthServerRow) => {
           const isProbing = probingIds.has(row.serverId);
           return (
             <Space size={4} wrap>
+              <Tooltip title={copy.actionPlaygroundTooltip}>
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<ExperimentOutlined />}
+                  data-testid={`mcp-health-playground-btn-${row.serverId}`}
+                  onClick={() => handleOpenServerPlayground(row)}
+                >
+                  {copy.actionPlayground}
+                </Button>
+              </Tooltip>
               <Button
                 size="small"
                 icon={<SyncOutlined />}
@@ -1990,6 +2052,7 @@ export function McpHealthAndToolsPanel({
       token.colorPrimary,
       probingIds,
       probingAll,
+      handleOpenServerPlayground,
       handleProbeSingle,
       handleJumpToServerTools,
     ],
@@ -2094,8 +2157,27 @@ export function McpHealthAndToolsPanel({
           );
         },
       },
+      {
+        title: copy.tools.colActions,
+        key: 'actions',
+        width: 132,
+        fixed: 'right',
+        render: (_: unknown, row: McpCompactToolItem) => (
+          <Tooltip title={copy.tools.actionPlaygroundTooltip}>
+            <Button
+              size="small"
+              type="link"
+              icon={<ExperimentOutlined />}
+              data-testid={`mcp-catalog-playground-btn-${row.serverId}-${row.name}`}
+              onClick={() => handleOpenToolPlayground(row)}
+            >
+              {copy.tools.actionPlayground}
+            </Button>
+          </Tooltip>
+        ),
+      },
     ],
-    [copy, selectedServerId],
+    [copy, selectedServerId, handleOpenToolPlayground],
   );
 
   const hasToolFilters = Boolean(
@@ -2407,7 +2489,7 @@ export function McpHealthAndToolsPanel({
             loading={serversLoading || probingAll}
             dataSource={filteredHealthRows}
             columns={healthColumns}
-            scroll={{ x: 1120 }}
+            scroll={{ x: 1200 }}
             pagination={{
               pageSize: 10,
               hideOnSinglePage: true,
@@ -2646,7 +2728,7 @@ export function McpHealthAndToolsPanel({
               loading={toolsLoading}
               dataSource={displayedTools}
               columns={toolColumns}
-              scroll={{ x: 960 }}
+              scroll={{ x: 1090 }}
               pagination={{
                 pageSize: 10,
                 showSizeChanger: true,
@@ -2694,6 +2776,12 @@ export function McpHealthAndToolsPanel({
         onClose={() => setDriftDrawerServerId(null)}
         onReprobe={handleProbeSingle}
         refreshNonce={driftDrawerNonce}
+      />
+
+      {/* ──────────── MCP 工具 Schema 检查与实时调试抽屉 ──────────── */}
+      <McpToolPlaygroundDrawer
+        target={playgroundTarget}
+        onClose={() => setPlaygroundTarget(null)}
       />
     </Space>
   );

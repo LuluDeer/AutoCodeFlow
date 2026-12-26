@@ -26,6 +26,22 @@ export interface McpCachedTool {
   description: string | null;
   /** 参数 JSON Schema（对象；前端只读展示其 properties）。 */
   inputSchema: Record<string, unknown>;
+  /** 远端工具声明的只读提示注解（可选）。 */
+  readOnlyHint?: boolean;
+  /** 远端工具声明的破坏性提示注解（可选）。 */
+  destructiveHint?: boolean;
+  /** 远端工具声明的外部世界交互注解（可选）。 */
+  openWorldHint?: boolean;
+  /** 远端工具声明的幂等性注解（可选）。 */
+  idempotentHint?: boolean;
+  /** MCP 协议嵌套注解对象（可选）。 */
+  annotations?: {
+    title?: string;
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint?: boolean;
+  } | null;
 }
 
 /** MCP 服务器脱敏读面（对齐后端 `McpClientViewDto`）。 */
@@ -45,6 +61,10 @@ export interface McpClientView {
   toolsHash: string | null;
   /** 是否已配置 Bearer Token（永不下发明文）。 */
   hasToken: boolean;
+  /** 是否信任远端 readOnlyHint=true 注解（后端默认 false，可选兼容旧测试夹具）。 */
+  trustReadOnlyAnnotations?: boolean;
+  /** 是否检测到 401/403 需重新鉴权（可选）。 */
+  authRequired?: boolean;
   /** 缓存工具清单（列表可省略，详情 / 抽屉场景填充）。 */
   toolsCache: McpCachedTool[];
   createdBy: number | null;

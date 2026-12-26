@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Segmented, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
@@ -8,7 +8,7 @@ import {
 } from '@ant-design/icons';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { SchedulerMetricsResponse } from '../api/metrics';
+import type { DailyTrend, SchedulerMetricsResponse } from '../api/metrics';
 import {
   useMetricsSummary,
   useMetricsTrend,
@@ -40,6 +40,8 @@ import {
   buildExecutionsHref, buildTasksHref, SUMMARY_WINDOW_DAYS,
 } from '../components/dashboard/dashboardLinks';
 import { useOnboardingGuide } from '../hooks/useOnboardingGuide';
+import { useLazyMount } from '../hooks/useLazyMount';
+import { useReducedMotion } from '../components/feedback/useReducedMotion';
 import { useMetricsStream, useMetricsStreamDegraded, type MetricsStreamStatus } from '../hooks/useMetricsStream';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { isAdminUser, useAuthStore } from '../store/auth';
@@ -190,12 +192,130 @@ export function streamStatusBadge(status: MetricsStreamStatus): { color: string;
   }
 }
 
+/**
+ * 执行趋势卡片：切换 7d/14d/30d 时保留上一次数据并做柔和透明度降暗，
+ * 同时固定最小高度（296px = 260px 图表 + 脚注），消除骨架切换造成的纵向跳动（CLS）。
+ */
+function DashboardTrendCard({
+  trendDays,
+  onChangeDays,
+  trendData,
+  latestRate,
+  isInitialLoading,
+  isSwitching,
+  isDark,
+  readFailed,
+  reducedMotion,
+}: {
+  trendDays: number;
+  onChangeDays: (days: number) => void;
+  trendData: ReturnType<typeof buildTrendSeries>;
+  latestRate: number | null;
+  isInitialLoading: boolean;
+  isSwitching: boolean;
+  isDark: boolean;
+  readFailed: boolean;
+  reducedMotion: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section className="cx-card cx-col-8 dash5-trend">
+      <div className="cx-card-head">
+        <div>
+          <h2 className="cx-card-title">{t('dashboard.trend')}</h2>
+        </div>
+        <div className="cx-card-tools dash5-trend-tools">
+          <Segmented
+            size="small"
+            value={trendDays}
+            onChange={value => onChangeDays(Number(value))}
+            options={[
+              { label: t('dashboard.trend.7d'), value: 7 },
+              { label: t('dashboard.trend.14d'), value: 14 },
+              { label: t('dashboard.trend.30d'), value: 30 },
+            ]}
+          />
+        </div>
+      </div>
+      <div
+        className="cx-card-body dash5-trend-body"
+        aria-busy={isInitialLoading || isSwitching || undefined}
+        data-trend-switching={isSwitching ? 'true' : 'false'}
+        style={{ minHeight: 296 }}
+      >
+        {isInitialLoading ? (
+          <PageSkeleton variant="table" rows={3} />
+        ) : (
+          <div
+            style={{
+              opacity: isSwitching ? 0.55 : 1,
+              transition: reducedMotion
+                ? 'none'
+                : 'opacity var(--acf-motion-fast, 165ms) var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1))',
+            }}
+          >
+            <TrendChart trendData={trendData} isDark={isDark} t={t} readFailed={readFailed} />
+            <div className="dash5-trend-foot">
+              <span className="dash5-rate-summary" data-testid="dashboard-trend-rate">
+                <span>{t('dashboard.trend.rate')}</span>
+                <b>{latestRate == null ? '—' : `${latestRate}%`}</b>
+              </span>
+              <span className="dash5-foot-sep" aria-hidden>·</span>
+              <Tooltip title={t('dashboard.trend.rateHint')}>
+                <p className="dash5-foot" title={t('dashboard.trend.rateHint')}>
+                  {t('dashboard.trend.rateHint')}
+                </p>
+              </Tooltip>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** 7d/14d/30d 切窗时保留同项目上一帧趋势样本，避免退回骨架导致容器高度跳动。 */
+function useStableTrendData(
+  trend: DailyTrend[] | undefined,
+  trendDays: number,
+  backendProjectId: string | undefined,
+  trendFetching: boolean,
+  trendError: unknown,
+) {
+  const lastTrendRef = useRef<{ projectId?: string; days: number; data: DailyTrend[] } | null>(null);
+  if (trend !== undefined) {
+    lastTrendRef.current = { projectId: backendProjectId, days: trendDays, data: trend };
+  }
+  const keepPrev =
+    trend === undefined &&
+    trendFetching &&
+    !trendError &&
+    lastTrendRef.current !== null &&
+    lastTrendRef.current.projectId === backendProjectId;
+  const effectiveTrend = keepPrev ? lastTrendRef.current!.data : trend;
+  const effectiveDays = keepPrev ? lastTrendRef.current!.days : trendDays;
+  const trendData = buildTrendSeries(effectiveTrend, effectiveDays);
+  const latestRate = [...trendData].reverse().find(point => point.rate != null)?.rate ?? null;
+  const isSwitching = keepPrev || (trendFetching && trend !== undefined);
+  return { effectiveTrend, trendData, latestRate, isSwitching };
+}
+
 export default function DashboardPage() {
   const nav = useNavigate();
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const [trendDays, setTrendDays] = useState<number>(7);
   const [handoverOpen, setHandoverOpen] = useState(false);
+  const handoverMounted = useLazyMount(handoverOpen);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const reducedMotion = useReducedMotion();
   const isDark = useThemeStore(selectResolvedTheme) === 'dark';
   const isAdmin = isAdminUser(useAuthStore(s => s.user));
 
@@ -204,27 +324,18 @@ export default function DashboardPage() {
   const streamStatus = useMetricsStream();
   const streamDegraded = useMetricsStreamDegraded();
 
-  const { data: summary, isLoading: summaryLoading, refetch: refetchSummary, error: summaryError } = useMetricsSummary(backendProjectId);
-  const { data: globalSummary, refetch: refetchGlobalSummary } = useMetricsSummary(
-    undefined,
-    { enabled: !backendProjectId }, // F7-d①：仅在未按项目筛选时启用（理由见文件头 F7-d 注）
-  );
-  const { data: trend, isLoading: trendLoading, refetch: refetchTrend, error: trendError } = useMetricsTrend(trendDays, backendProjectId);
+  const { data: summary, isLoading: summaryLoading, isFetching: summaryFetching, refetch: refetchSummary, error: summaryError } = useMetricsSummary(backendProjectId);
+  // F7-d①：仅在未按项目筛选时启用（理由见文件头 F7-d 注）
+  const { data: globalSummary, isFetching: globalSummaryFetching, refetch: refetchGlobalSummary } = useMetricsSummary(undefined, { enabled: !backendProjectId });
+  const { data: trend, isLoading: trendLoading, isFetching: trendFetching, refetch: refetchTrend, error: trendError } = useMetricsTrend(trendDays, backendProjectId);
   const sparkWindowIsMain = trendDays === 7; // F7-d②：7 天档主图与 sparkline 同 key
-  const { data: independentSparkTrend } = useMetricsTrend(7, backendProjectId, {
-    enabled: !sparkWindowIsMain,
-  });
+  const { data: independentSparkTrend } = useMetricsTrend(7, backendProjectId, { enabled: !sparkWindowIsMain });
   const sparkTrend = sparkWindowIsMain ? trend : independentSparkTrend;
-  const { data: executorStats, isLoading: execLoading, refetch: refetchExecutors, error: execError } = useExecutorStats();
-  const { data: failures, isLoading: failLoading, refetch: refetchFailures, error: failError } = useRecentFailures(backendProjectId);
+  const { data: executorStats, isLoading: execLoading, isFetching: execFetching, refetch: refetchExecutors, error: execError } = useExecutorStats();
+  const { data: failures, isLoading: failLoading, isFetching: failFetching, refetch: refetchFailures, error: failError } = useRecentFailures(backendProjectId);
   const { data: schedulerMetrics, error: schedMetricsError, refetch: refetchSchedMetrics } = useSchedulerMetrics();
   const { data: schedulerStats, error: schedStatsError, refetch: refetchSchedStats } = useSchedulerStats();
-  const {
-    data: recentExecutions,
-    isLoading: recentLoading,
-    error: recentError,
-    refetch: refetchRecent,
-  } = useExecutionsList({ page: 1, pageSize: 8, projectId: backendProjectId });
+  const { data: recentExecutions, isLoading: recentLoading, error: recentError, refetch: refetchRecent } = useExecutionsList({ page: 1, pageSize: 8, projectId: backendProjectId });
 
   interface DashboardSummary {
     successRate?: number;
@@ -244,19 +355,25 @@ export default function DashboardPage() {
   // 最近执行读失败只在自己的分区显示「状态暂不可用」，不伪造 0，也不整页盖错误块。
   const dashboardError = [summaryError, trendError, execError, failError, schedMetricsError, schedStatsError].find(Boolean);
 
+  const isRefreshing = manualRefreshing || Boolean(s && (summaryFetching || (!backendProjectId && globalSummaryFetching) || execFetching || failFetching));
+
   const refetchAll = () => {
-    void refetchSummary();
+    setManualRefreshing(true);
+    const jobs: Promise<unknown>[] = [
+      refetchSummary(), refetchTrend(), refetchExecutors(),
+      refetchFailures(), refetchSchedMetrics(), refetchSchedStats(), refetchRecent(),
+    ];
     // F7-d④：refetch() 绕过 enabled（实测仍打网络），故刷新按钮须在同一门控下跳过。
-    if (!backendProjectId) void refetchGlobalSummary();
-    void refetchTrend(); void refetchExecutors();
-    void refetchFailures(); void refetchSchedMetrics(); void refetchSchedStats(); void refetchRecent();
+    if (!backendProjectId) jobs.push(refetchGlobalSummary());
+    void Promise.allSettled(jobs).finally(() => { if (mountedRef.current) setManualRefreshing(false); });
   };
 
   const executionsHref = (status?: string, windowDays?: number) =>
     buildExecutionsHref({ status, projectId: backendProjectId, windowDays });
 
-  const trendData = buildTrendSeries(trend, trendDays);
-  const latestRate = [...trendData].reverse().find(point => point.rate != null)?.rate ?? null;
+  const { effectiveTrend, trendData, latestRate, isSwitching: isTrendSwitching } = useStableTrendData(
+    trend, trendDays, backendProjectId, trendFetching, trendError,
+  );
   const schedMetrics = schedulerMetrics as SchedulerMetricsResponse | undefined;
 
   // 起步引导：从大卡收成快捷入口里的一行紧凑 CTA；状态机与 localStorage 语义不变。
@@ -288,49 +405,19 @@ export default function DashboardPage() {
     />
   );
 
-  // 区2 左：执行趋势（时间范围 Segmented 收进卡头；单 Y 轴后成功率摘要与
-  // 口径说明落到图例下方的卡片脚注，不再占右轴/第二条线）。
+  // 区2 左：执行趋势（时间范围 Segmented 收进卡头；切换窗口保持容器高度稳定 + 柔和降暗）。
   const trendSection = (
-    <section className="cx-card cx-col-8 dash5-trend">
-      <div className="cx-card-head">
-        <div>
-          <h2 className="cx-card-title">{t('dashboard.trend')}</h2>
-        </div>
-        <div className="cx-card-tools dash5-trend-tools">
-          <Segmented
-            size="small"
-            value={trendDays}
-            onChange={value => setTrendDays(Number(value))}
-            options={[
-              { label: t('dashboard.trend.7d'), value: 7 },
-              { label: t('dashboard.trend.14d'), value: 14 },
-              { label: t('dashboard.trend.30d'), value: 30 },
-            ]}
-          />
-        </div>
-      </div>
-      <div className="cx-card-body dash5-trend-body">
-        {trendLoading && !trend ? (
-          <PageSkeleton variant="table" rows={3} />
-        ) : (
-          <>
-            <TrendChart trendData={trendData} isDark={isDark} t={t} readFailed={!!trendError} />
-            <div className="dash5-trend-foot">
-              <span className="dash5-rate-summary" data-testid="dashboard-trend-rate">
-                <span>{t('dashboard.trend.rate')}</span>
-                <b>{latestRate == null ? '—' : `${latestRate}%`}</b>
-              </span>
-              <span className="dash5-foot-sep" aria-hidden>·</span>
-              <Tooltip title={t('dashboard.trend.rateHint')}>
-                <p className="dash5-foot" title={t('dashboard.trend.rateHint')}>
-                  {t('dashboard.trend.rateHint')}
-                </p>
-              </Tooltip>
-            </div>
-          </>
-        )}
-      </div>
-    </section>
+    <DashboardTrendCard
+      trendDays={trendDays}
+      onChangeDays={setTrendDays}
+      trendData={trendData}
+      latestRate={latestRate}
+      isInitialLoading={trendLoading && !effectiveTrend}
+      isSwitching={isTrendSwitching}
+      isDark={isDark}
+      readFailed={!!trendError}
+      reducedMotion={reducedMotion}
+    />
   );
 
   // 区2 右：行动中心。CTA 在卡头，列表行由 ActionCenterSection 输出。
@@ -420,7 +507,7 @@ export default function DashboardPage() {
                   </span>
                 </Tooltip>
               ) : null}
-              <Button icon={<ReloadOutlined />} size="small" onClick={refetchAll}>
+              <Button icon={<ReloadOutlined />} size="small" loading={isRefreshing} onClick={refetchAll}>
                 {t('dashboard.refresh')}
               </Button>
               {isAdmin ? (
@@ -483,9 +570,9 @@ export default function DashboardPage() {
           </div>
         }
       />
-      {handoverOpen ? (
+      {handoverMounted ? (
         <Suspense fallback={null}>
-          <ShiftHandoverDrawer open onClose={() => setHandoverOpen(false)} />
+          <ShiftHandoverDrawer open={handoverOpen} onClose={() => setHandoverOpen(false)} />
         </Suspense>
       ) : null}
     </div>
