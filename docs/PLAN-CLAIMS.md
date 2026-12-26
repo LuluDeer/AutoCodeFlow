@@ -389,6 +389,19 @@
 | 1790000000411 | AddHotPathPerformanceIndexes | Core Hot Tables | Wave 48（PERF-BE-3）5 张高频热表 7 个复合性能索引（`ai_usage_ledger`、`llm_gateway_call_logs`、`agent_tool_calls`、`agent_approvals`、`agent_sessions`），消除热路径全表扫描；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000412 | AddOrchestrationGraphRevisions | OrchestrationRevisionsModule | Wave 49（W49-5）编排图不可变版本快照与安全回滚底座：新建 `orchestration_graph_revisions` 表（`(graph_id, version)` 唯一约束与 JSONB 快照校验）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000413 | ExtendInboundTriggerDeliveryReplay | InboundTriggersModule | Wave 49（W49-6）入站触发器脱敏载荷存档与历史重放溯源：`agent_inbound_trigger_deliveries` 增 `raw_payload_redacted`/`headers_redacted`/`signature_verified`/`replayed_from_delivery_id` 四列与部分索引；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000414 | AddMaintenanceWindows | MaintenanceWindowsModule | Wave 51 企业级维护窗口与发布冻结日历：新建 `maintenance_windows` 表（全局/项目/标签作用域、一次性与周期排程及 freeze_block/require_approval/advisory 三策略模式）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000415 | AddConfigPromotions | EnvPromotionModule | Wave 51 跨环境配置晋升归档（Dev → Staging → Prod）：新建 `config_promotion_bundles` 表（SHA-256 内容指纹、双人复核门控、预检报告与回滚快照）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000416 | AddSessionPinnedArtifacts | SessionWorkspaceModule | Wave 51 工作台实时会话画布与置顶产物：新建 `session_workspace_items` 表（支持版本历史快照、排序置顶与知识库晋升追溯）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000417 | AddImPairingRequests | ImIdentityModule | Wave 51 自服务 IM 通道发送方配对码：新建 `im_pairing_requests` 表（10 分钟 8 位无歧义配对码、幂等复用与审批原子绑定）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000418 | AddMemoryConsolidationRevisions | MemoryGovernanceModule | Wave 51 记忆自动整合版本修订：新建 `memory_consolidation_revisions` 表（单调 `revision_seq`、分组 Diff 快照与单次幂等原子回滚）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000419 | AddEmployeeEvolutionProposals | EmployeeEvolutionModule | Wave 51 数字员工受控自进化提案与反思显著性：新建 `employee_evolution_proposals` 与 `employee_reflection_states` 表（批准仅暂存草稿资产，不静默修改已发布版本）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000420 | AddAgentArenaVotes | AgentArenaModule | Wave 51 多模型对比竞技场盲测与成对投票：新建 `agent_arena_runs` 与 `agent_arena_votes` 表（唯一 `(arena_run_id, user_id)` 防重复投票与确定性 Elo 重放索引）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000421 | AddPromptSnippetVersions | PromptSnippetsModule | Wave 51 提示词片段不可变版本历史：新建 `prompt_snippet_versions` 表（每次创建/编辑/回滚留存完整变量与指令快照）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000422 | ExtendSessionFolderContext | AgentSessionFoldersModule | Wave 51 上下文承载型工作区文件夹：`agent_session_folders` 增 `system_prompt_override`/`bound_kb_doc_ids`/`kb_folder_prefix`/`default_model_ref`/`default_employee_id`/`default_executor_id`/`default_working_dir`/`memory_mode` 八列；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000423 | AddAgentFollowupsAndWakes | AgentFollowupsModule | Wave 52 跨会话可操作跟进待办与有界会话自唤醒：新建 `agent_followup_todos`、`agent_followup_todo_dismissals` 与 `agent_session_wakes` 三表（含抑制窗口与连续接力硬上限）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000424 | ExtendEmployeeDutyHardening | EmployeeDutyModule | Wave 52 值守章程加固与巡检效能度量：`employee_duty_charters` 增 `max_work_items_per_round`/`consecutive_noop_runs`/`noop_stepdown_threshold`/`last_effectiveness_json` 等列及 CHECK 约束；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000425 | AddModelPresetsAndRbac | ModelPresetsModule | Wave 52 受治理虚拟模型预设与模型 RBAC：新建 `model_presets` 与 `model_preset_versions` 表（封装基础模型、受控系统前缀、知识库/护栏绑定与 deny-wins 访问规则）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000426 | AddNodePairingAndCommandSurface | NodeModule | Wave 52 个人节点两阶段配对审批与命令面治理：新建 `node_pairing_requests` 表并扩展 `"node"` 表 `declared_commands_json`/`approved_commands_json`/`pending_commands_json`/`surface_reviewed_at` 四列；up/down 全 IF [NOT] EXISTS 逆序对称 |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 
