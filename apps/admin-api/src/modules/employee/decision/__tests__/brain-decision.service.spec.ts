@@ -22,6 +22,9 @@ function row(overrides: Partial<EmployeeDecision> = {}): EmployeeDecision {
     decidedBy: null,
     needsHuman: false,
     slaAt: new Date(),
+    // 迁移 1790000000365：升级链两列（缺省「未升级」，见 escalation 迁移头注）。
+    escalatedToEmployeeId: null,
+    escalatedAt: null,
     createdAt: new Date(),
     decidedAt: null,
     ...overrides,

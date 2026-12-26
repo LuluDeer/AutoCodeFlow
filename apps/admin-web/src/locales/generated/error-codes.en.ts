@@ -247,6 +247,8 @@ export default {
   'err.DATA_RETENTION_INVALID_POLICY': 'Invalid data retention policy or subject parameter: {{reason}}',
   'err.DATA_RETENTION_INVALID_STATE': 'The current legal hold status ({{status}}) does not allow this operation',
   'err.DATA_RETENTION_NOT_FOUND': 'Legal hold not found or not visible',
+  'err.DELEGATION_CHAIN_CYCLE': 'Delegation chain cycle detected under root {{chainRootId}}',
+  'err.DELEGATION_CHAIN_DEPTH_EXCEEDED': 'Delegation chain too deep: at most {{maxDepth}} levels, this would be level {{depth}} under root {{chainRootId}}',
   'err.DELEGATION_FORBIDDEN': 'Not permitted to operate on this delegation',
   'err.DELEGATION_INVALID_STATE': 'Delegation in status {{status}} does not allow this action',
   'err.DELEGATION_NOT_FOUND': 'Delegation {{delegationId}} not found',

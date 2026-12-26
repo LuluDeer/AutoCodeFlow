@@ -7,11 +7,20 @@ import {
   UpdateDateColumn,
 } from "typeorm";
 
-/** 委托来源：`all` = 覆盖全部已接入审批来源。 */
+/**
+ * 委托来源：`all` = 覆盖全部已接入审批来源。
+ *
+ * `employee_decision` = 员工裁决请示（迁移 1790000000366 把它追加进
+ * `chk_approval_delegations_source`）：请示超时升级到主管后，主管可以按
+ * 这一类来源把代办委托出去，与 `agent_approval` / `employee_grant_request`
+ * 并列。新增值必须同时改**迁移里的 CHECK**，否则写入时是 23514 而不是
+ * 校验错误。
+ */
 export const APPROVAL_DELEGATION_SOURCES = [
   "all",
   "agent_approval",
   "employee_grant_request",
+  "employee_decision",
 ] as const;
 
 export type ApprovalDelegationSource =

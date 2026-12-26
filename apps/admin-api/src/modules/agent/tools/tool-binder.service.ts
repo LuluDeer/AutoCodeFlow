@@ -1,4 +1,4 @@
-/* ALLOW: R279 日志工具参数/分页修正 + R286-3b-2 employee_run 求值门禁接线，非注释行 1086；拆分 binder 属独立重构任务。 */
+/* ALLOW: R279 日志工具参数/分页修正 + R286-3b-2 employee_run 求值门禁接线 + R71 Wave 34 员工协作面四工具绑定（工作项读取 / 无人值守请示 / 委派 / 会话员工主体解析），非注释行 1690；拆分 binder 属独立重构任务。 */
 import {
   Inject,
   Injectable,
@@ -62,6 +62,27 @@ import { EmployeeLeaseService } from "../../employee/lease/employee-lease.servic
 // ADR-055：dispatch_to_my_node 执行体（归属收窄逻辑独立成文件便于单测）；
 // NodeService 经 ModuleRef 惰性解析，AgentModule 不 import NodeModule。
 import { dispatchToMyNode } from "./dispatch-to-my-node";
+// Wave 34 · W34-3：员工侧委派工具（发起方只取会话快照；落库走
+// EmployeeDelegationService.proposeAsEmployee，ModuleRef 惰性解析）。
+import {
+  DELEGATE_TOOL_NAME,
+  executeDelegateToEmployee,
+  type DelegateToolArgs,
+} from "./delegate-tool";
+import { EmployeeDelegationService } from "../../employee-delegation/delegation.service";
+// Wave 34 · W34-1：会话 → 员工主体的解析与待办摘要注入共用一个判据。
+import {
+  executeWorkItemTool,
+  GET_WORK_ITEM_TOOL_NAME,
+  LIST_MY_WORK_ITEMS_TOOL_NAME,
+  resolveSessionEmployeeId,
+} from "./work-item-tools";
+// Wave 34 · W34-4：无人值守侧的请示通道（与 raise_decision 同一执行体）。
+import {
+  executeRaiseDecisionAsync,
+  RAISE_DECISION_ASYNC_TOOL_NAME,
+  type RaiseDecisionAsyncArgs,
+} from "./raise-decision-async";
 import { NodeService } from "../../node/node.service";
 // R40-W2：入站 MCP 客户端服务（ModuleRef 惰性解析；AgentModule 单向 import
 // McpClientModule，McpClientModule 不反向依赖 AgentModule ⇒ 无环）。
@@ -194,6 +215,10 @@ export class ToolBinderService implements OnModuleInit {
     this.bindDecisionTools();
     // ADR-055：员工会话派活到本人 personal 执行器（仅 employee_chat）。
     this.bindDispatchTools();
+    // Wave 34 · W34-3：员工会话把一件事交给别的员工（仅 employee_chat）。
+    this.bindDelegateTools();
+    // Wave 34 · W34-1：员工读取派给自己的单子（只读面，员工会话自动可见）。
+    this.bindWorkItemTools();
     // Wave 33 · C03/C04：知识库检索（只读面，已进入通用只读白名单）。
     this.bindKbTools();
     // Wave 33 · C05：运行期写记忆（仅 employee_chat 白名单放行 + 能力投影裁剪）。
@@ -1205,6 +1230,24 @@ export class ToolBinderService implements OnModuleInit {
       );
       return decisions.raiseFromSession(args, ctx?.sessionId);
     });
+    // Wave 34 · W34-4：无人值守侧的请示通道。与 raise_decision **同一个落库
+    // 入口**（raiseFromSession）——本工具只换名字、换白名单位置（read tier ⇒ 自动
+    // 进 employee_run）并给返回值加 blocking 语义，不复制任何校验。
+    // 为什么无人值守必须能请示：定时作业撞上口径冲突时，原来只能静默按一种口径
+    // 走完，人根本不知道有个未决项。
+    this.api.register(RAISE_DECISION_ASYNC_TOOL_NAME, async (args, ctx) =>
+      executeRaiseDecisionAsync(
+        args as RaiseDecisionAsyncArgs,
+        { sessionId: ctx?.sessionId },
+        {
+          raiseFromSession: (input, sessionId) =>
+            this.resolveAdjacent(
+              EmployeeDecisionService,
+              RAISE_DECISION_ASYNC_TOOL_NAME,
+            ).raiseFromSession(input, sessionId),
+        },
+      ),
+    );
     // P3-B：主管裁决。manager 身份只由服务层从 session.contextJson 读取；
     // 工具参数（decisionId/chosen/rationale）不携带、也不接受 employeeId。
     this.api.register("resolve_subordinate_decision", async (args, ctx) => {
@@ -1213,6 +1256,110 @@ export class ToolBinderService implements OnModuleInit {
         "resolve_subordinate_decision",
       );
       return decisions.resolveByManagerFromSession(ctx?.sessionId, args);
+    });
+  }
+
+  /**
+   * Wave 34 · W34-1：list_my_work_items / get_work_item。
+   *
+   * 主体由 `sessionEmployeeId` 从会话快照解析（与待办摘要注入**同一份判据**，
+   * 避免「工具读得到、摘要读不到」或反过来的两套口径）；解析不出主体时执行体
+   * 返回空结果 + 可读 note，**不查库**——不给跨员工探路留下「有/没有」这种
+   * 可枚举的信号。
+   *
+   * 端口未装配（单测直装 / 裁剪装配）同样走执行体的 no-port note：读面是一层
+   * 便利，不该把会话跑挂。
+   */
+  private bindWorkItemTools(): void {
+    for (const name of [
+      LIST_MY_WORK_ITEMS_TOOL_NAME,
+      GET_WORK_ITEM_TOOL_NAME,
+    ]) {
+      this.api.register(name, async (args, ctx) =>
+        executeWorkItemTool(name, args, {
+          employeeId: await this.sessionEmployeeId(ctx?.sessionId),
+        }),
+      );
+    }
+  }
+
+  /**
+   * 会话 → 员工主体（Wave 34）。
+   *
+   * 只读会话行的两个服务端写入字段（`createdBy` / `contextJson`），判据全部在
+   * `resolveSessionEmployeeId`：`createdBy` 必须是 `user:` / `system:` 形态，
+   * 员工 id 只读顶层与 `extra.employeeId`。会话仓储未装配、会话不存在、解析不出
+   * 主体一律返回空串（调用方据此 fail-closed，**不回落**到任何模型可写字段）。
+   */
+  private async sessionEmployeeId(sessionId?: string): Promise<string> {
+    if (!sessionId || !this.sessionRepo) return "";
+    const session = await this.sessionRepo.findOne({
+      where: { id: sessionId },
+    });
+    if (!session) return "";
+    return resolveSessionEmployeeId({
+      createdBy: session.createdBy ?? null,
+      contextJson: (session.contextJson ?? null) as Record<
+        string,
+        unknown
+      > | null,
+    });
+  }
+
+  /**
+   * Wave 34 · W34-3：delegate_to_employee。
+   *
+   * 主体收窄全部在 executeDelegateToEmployee（`createdBy` + `contextJson.employeeId`，
+   * 与待办摘要注入同一套判据）；这里只装配两件事：
+   *
+   *  1. `loadSessionSubject`：**一次**会话读取同时给出「哪个员工在派」与「真人是谁」。
+   *     分两次读会让「员工 A 的会话 + 用户 B 的 createdBy」这种半真半假的主体有机会
+   *     落库。`createdBy` 只认 `user:` 前缀——`system:` 发起的值守会话是无人值守的，
+   *     无人值守会话**不该**有横向派活面（同 `remember` 的理由：写进未来提示面 =
+   *     持久化注入通道），因此这里返回 null 让执行体 fail-closed。
+   *  2. `proposeAsEmployee`：ModuleRef 惰性解析（AgentModule 不 import
+   *     EmployeeDelegationModule，模块依赖方向保持单向），内部复用 `propose` 的
+   *     全部判据（grant / 链深 / 链内回环 / 归档禁用）。
+   */
+  private bindDelegateTools(): void {
+    this.api.register(DELEGATE_TOOL_NAME, async (args, ctx) => {
+      const repo = this.sessionRepo;
+      if (!repo) {
+        throw new Error(
+          "delegate_to_employee: 会话仓储未装配（内部装配错误），未发起委派",
+        );
+      }
+      return executeDelegateToEmployee(
+        args as DelegateToolArgs,
+        { sessionId: ctx?.sessionId },
+        {
+          loadSessionSubject: async (sessionId) => {
+            const session = await repo.findOne({ where: { id: sessionId } });
+            if (!session) return null;
+            const employeeId = resolveSessionEmployeeId({
+              createdBy: session.createdBy ?? null,
+              contextJson: (session.contextJson ?? null) as Record<
+                string,
+                unknown
+              > | null,
+            });
+            if (!employeeId) return null;
+            const createdBy =
+              typeof session.createdBy === "string"
+                ? session.createdBy.trim()
+                : "";
+            if (!createdBy.startsWith("user:")) return null;
+            const user = await this.lookupSessionUser(createdBy.slice(5));
+            if (!user || !user.isActive) return null;
+            return { employeeId, actorUserId: user.id };
+          },
+          proposeAsEmployee: (input, subject) =>
+            this.resolveAdjacent(
+              EmployeeDelegationService,
+              DELEGATE_TOOL_NAME,
+            ).proposeAsEmployee(input, subject),
+        },
+      );
     });
   }
 

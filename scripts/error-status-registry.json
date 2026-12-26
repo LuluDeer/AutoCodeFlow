@@ -1021,6 +1021,18 @@
       "from": 409,
       "to": 409,
       "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "DELEGATION_CHAIN_CYCLE",
+      "from": 409,
+      "to": 409,
+      "reason": "R71 Wave 34 新增业务错误码首次登记入快照，非存量 status 变更（链内 (from,to) 重复即拒）"
+    },
+    {
+      "code": "DELEGATION_CHAIN_DEPTH_EXCEEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "R71 Wave 34 新增业务错误码首次登记入快照，非存量 status 变更（委派链深超 MAX_DELEGATION_DEPTH）"
     }
   ],
   "fragments": {
@@ -2930,6 +2942,14 @@
     },
     "delegation-codes": {
       "codes": [
+        {
+          "code": "DELEGATION_CHAIN_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "DELEGATION_CHAIN_DEPTH_EXCEEDED",
+          "status": 409
+        },
         {
           "code": "DELEGATION_FORBIDDEN",
           "status": 403

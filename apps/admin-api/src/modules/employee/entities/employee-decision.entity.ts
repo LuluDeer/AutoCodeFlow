@@ -118,6 +118,24 @@ export class EmployeeDecision {
   @Column({ name: "sla_at", type: "timestamptz", nullable: true })
   slaAt: Date | null;
 
+  /**
+   * 升级链：接管人的员工 id（迁移 1790000000365）。
+   *
+   * `null` 有两种含义，靠 `escalatedAt` 区分：
+   *  - `escalatedAt === null` ⇒ 尚未升级（自动裁决链仍然有效）；
+   *  - `escalatedAt !== null && escalatedTo === null` ⇒ 已升级但**没有主管**
+   *    （走 `needsHuman`，人工接管）。
+   */
+  @Column({ name: "escalated_to_employee_id", type: "uuid", nullable: true })
+  escalatedToEmployeeId: string | null;
+
+  /**
+   * 升级动作发生的时刻；**同时是幂等闸**——超时扫描与条件写都带
+   * `escalated_at IS NULL`，重复 sweep 不会重复建单。
+   */
+  @Column({ name: "escalated_at", type: "timestamptz", nullable: true })
+  escalatedAt: Date | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

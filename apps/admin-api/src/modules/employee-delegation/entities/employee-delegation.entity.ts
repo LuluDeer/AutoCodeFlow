@@ -73,6 +73,27 @@ export class EmployeeDelegation {
   @Column({ name: "from_user_id", type: "int" })
   fromUserId: number;
 
+  /**
+   * 链根委派单 id（迁移 1790000000363 回填 `root_id = id`）；链根行等于自身 id。
+   *
+   * 链内回环判重的**范围键**：判「同一段交接是否在链里重复出现」必须以一条链为
+   * 范围，否则跨链的合法重复会被误杀。列可空是 DDL 事实（回填前无值），
+   * 新写入恒有值。
+   */
+  @Column({ name: "root_id", type: "uuid", nullable: true })
+  rootId: string | null;
+
+  /**
+   * 链内层级（含链根为 1）。业务上限 `MAX_DELEGATION_DEPTH`=3；
+   * DB CHECK 放宽到 1..8 作外层栅栏（见迁移 1790000000363 的注释）。
+   */
+  @Column({ name: "depth", type: "int", default: 1 })
+  depth: number;
+
+  /** 链上直接前驱委派单 id；链根为 NULL（自引用外键，RESTRICT）。 */
+  @Column({ name: "parent_delegation_id", type: "uuid", nullable: true })
+  parentDelegationId: string | null;
+
   @Column({ name: "title", type: "varchar", length: 200 })
   title: string;
 

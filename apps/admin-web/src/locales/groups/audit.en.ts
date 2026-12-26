@@ -74,6 +74,7 @@ export default {
   'audit.action.node_dispatch_denied':
     'Deny task dispatch to another user personal node',
   'audit.action.employee_session_start': 'Start employee session',
+  'audit.action.decision_escalate': 'Escalate employee decision',
   'audit.action.decision_raise': 'Raise employee decision',
   'audit.action.decision_resolve': 'Resolve employee decision',
   'audit.action.decision_override': 'Override employee decision',

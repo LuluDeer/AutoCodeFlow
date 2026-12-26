@@ -49,6 +49,8 @@ import type {
   AgentToolTier,
 } from "../entities/agent-tool-call.entity";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
+// Wave 33 · 员工可见性：待办摘要（纯渲染 + 端口；端口未装配即零注入，行为不变）。
+import { withWorkItemDigest } from "../tools/work-item-tools";
 // W4-6 / W5-5：上下文守卫（分级修剪 / 脱敏定界 / 防循环 / 超时 / 重复 advisory），纯函数链。
 import {
   pruneForModel,
@@ -762,6 +764,30 @@ export class AgentRuntimeService {
           new Error(inbound.reason),
         );
       }
+    }
+
+    // ── 待办摘要（Wave 33 · 员工可见性）──────────────────────────────
+    //
+    // 员工第一次能「不调工具就看到」自己名下被派的单子：最高 5 条，只放 id /
+    // 标题 / state / dueAt / 来源。位置刻意落在入站护栏**之后**、循环之前：
+    //   · 摘要正文由系统写入（不是用户这一轮说的话），不该被入站判定当成外部输入；
+    //   · 循环里（steer / 工具轮）都以这份 messages 为基，注入一次即覆盖整轮 run；
+    //   · 每次 run 都从 DB 重建 messages ⇒ 不会跨 run 重复叠加。
+    //
+    // 只注入标题不注入正文，是这一层刻意的取舍：handoffNote / expectedOutcome /
+    // acceptanceCriteria 是别的员工或外部调用方写的自由文本，每轮无条件进上下文
+    // 等于把一条没人请求过的注入面常驻在提示里。正文只走 get_work_item（模型显式
+    // 给出 id 时才读），摘要负责让模型知道「有哪些单子、要不要去读哪一张」。
+    //
+    // 失败语义（fail-closed 到「与改造前逐字相同」）：端口未装配 / 会话解析不出员工
+    // 主体 / 读口抛错 ⇒ withWorkItemDigest 返回空串，messages 一个字节都不改。
+    // 摘要是一层便利，绝不允许它把会话跑挂；读口故障只 warn（与记忆上下文的
+    // onError 同款纪律：观测失败不改变零注入结论）。
+    const workItemDigest = await withWorkItemDigest(session, (message) =>
+      this.logger.warn(message),
+    );
+    if (workItemDigest) {
+      messages = [...messages, { role: "user", content: workItemDigest }];
     }
 
     // 跨副本 abort 消费：本地 requestAbort 与 relay abort 都走 subscribeAbort。

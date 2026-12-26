@@ -69,6 +69,7 @@ const SOURCE_LABELS: Record<ApprovalDelegationSource, string> = {
   all: "全部审批",
   agent_approval: "Agent 审批",
   employee_grant_request: "员工授权申请",
+  employee_decision: "员工裁决请示",
 };
 
 /**

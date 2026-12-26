@@ -1,5 +1,14 @@
 import type { AgentToolTier } from "../entities/agent-tool-call.entity";
 import { DISPATCH_TO_MY_NODE_SPEC } from "./dispatch-to-my-node";
+// Wave 34 · W34-1：工作项读取通道（只读面，员工只读得到派给自己的单子）。
+import {
+  GET_WORK_ITEM_TOOL_SPEC,
+  LIST_MY_WORK_ITEMS_TOOL_SPEC,
+} from "./work-item-tools";
+// Wave 34 · W34-3：员工侧委派（写面，仅 employee_chat 放行 + delegation.propose 能力）。
+import { DELEGATE_TOOL_SPEC } from "./delegate-tool";
+// Wave 34 · W34-4：无人值守侧的请示通道（read tier，靠 tier 自动进 employee_run）。
+import { RAISE_DECISION_ASYNC_TOOL_SPEC } from "./raise-decision-async";
 
 /**
  * P3（agent-and-deployment）：Agent 工具注册表（设计文档 03）。
@@ -1482,6 +1491,17 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
   KB_SEARCH_TOOL_SPEC,
   // Wave 33 · C05：运行期写记忆（写面；默认只 private 域，暴露面由白名单与能力投影收窄）。
   REMEMBER_TOOL_SPEC,
+  // Wave 34 · W34-1：工作项读取通道。read tier ⇒ 由 isGenericReadTool 自动进入
+  // employee_run / employee_chat 等只读面，不必手写白名单（这正是「干活的人得先
+  // 看得见派给自己的单子」该有的默认）。
+  LIST_MY_WORK_ITEMS_TOOL_SPEC,
+  GET_WORK_ITEM_TOOL_SPEC,
+  // Wave 34 · W34-4：无人值守请示。read tier 同上，自动进 employee_run——那恰恰是
+  // 最需要请示的一侧（raise_decision 被 EMPLOYEE_CHAT_ONLY_TOOLS 挡在外面）。
+  RAISE_DECISION_ASYNC_TOOL_SPEC,
+  // Wave 34 · W34-3：员工侧委派。write tier ⇒ 不进通用只读面，只在 employee_chat
+  // 白名单里显式放行（有人值守）；无人值守会话不做横向派活。
+  DELEGATE_TOOL_SPEC,
   ...MCP_META_TOOL_SPECS,
   // W3-3：会话内子代理（spawn/control）内部工具。
   ...AUTONOMY_TOOL_SPECS,
@@ -1658,6 +1678,19 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
       // （不是「看得见但必然被拒」）。域由装配处的 allowedScopes 再收一次：只放 private。
       "remember",
       "raise_decision",
+      // Wave 34 · W34-3：把一件事交给别的员工。
+      //
+      // 只给 employee_chat、**不给** employee_run：无人值守会话不该有横向派活面
+      // （写面工具 + 无人监督 = 可以无限转发，且委派正文会成为接收方无人值守
+      // 执行时的指令依据）。执行体另外要求 createdBy 是 `user:` 主体，`system:`
+      // 发起的值守会话即使被放进这个白名单也会被拒。
+      //
+      // 放行不等于无条件执行：write tier ⇒ employee_chat 门禁按
+      // CAPABILITY_TO_TOOLS 求 delegation.propose，员工版本未授予即 fail-closed；
+      // 投影侧同一条映射决定「未授予时模型看不见这个工具」。落库复用
+      // EmployeeDelegationService.propose 的全部判据（grant / 链深 / 链内回环 /
+      // 归档禁用），本工具不新增授权通道。
+      "delegate_to_employee",
       // P3-B：主管裁决（同上；模型参数不能指定 manager）。
       "resolve_subordinate_decision",
     ],

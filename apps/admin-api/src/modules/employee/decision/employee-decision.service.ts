@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { IsNull, Repository } from "typeorm";
+import { IsNull, LessThanOrEqual, Repository } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
@@ -17,6 +17,7 @@ import { AgentThread } from "../entities/agent-thread.entity";
 import { AuditAction } from "../entities/audit-action.entity";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeDecision } from "../entities/employee-decision.entity";
+import { WorkItemService } from "../objects/work-item.service";
 import {
   EmployeeDecisionKind,
   EmployeeDecisionOption,
@@ -36,6 +37,34 @@ import {
 
 /** 任务书 §3.3：sla_at = 创建时刻 + 30min。 */
 export const DECISION_SLA_MS = 30 * 60 * 1000;
+
+/** 升级链：单轮最多升级多少条（积压时一轮不许把工作项表打爆）。 */
+export const ESCALATION_BATCH_LIMIT = 50;
+
+/**
+ * 升级链：「待裁决」工作项的 dedupeKey 前缀。
+ *
+ * 幂等的**第二道闸**（第一道是 `escalated_at IS NULL` 条件写）：`work_item` 在
+ * `(employee_id, dedupe_key)` 上有部分唯一索引，同一份请示对同一个主管只会
+ * 有一条工作项。前缀 + decision.id 是稳定键，重跑 sweep 不会造出第二条。
+ */
+export const ESCALATION_DEDUPE_PREFIX = "employee_decision.escalation:";
+
+/**
+ * 升级链审计的 principal：升级由 sweep 触发，不是某个会话发起的。
+ *
+ * `audit_action.principal_id` 是 varchar(64)，"system:..." 前缀在本仓只用于
+ * 无人类/无会话主体的系统动作。
+ */
+export const ESCALATION_PRINCIPAL_ID = "system:employee_decision_escalation";
+
+/** 升级链：`escalateOverdue` 的返回（两个计数分开报，sweep 日志才看得出卡在哪）。 */
+export interface EscalationSweepResult {
+  /** 已升级到主管（条件写赢得竞态）的条数。 */
+  escalated: number;
+  /** 没有主管、落到人工（needs_human=true）的条数。 */
+  needsHuman: number;
+}
 
 /** raise_decision 的工具参数（模型可控，全部在服务层重新校验）。 */
 export interface RaiseDecisionArgs {
@@ -163,6 +192,10 @@ export class EmployeeDecisionService {
     @Optional()
     @InjectRepository(Employee)
     private readonly employees: Repository<Employee> | null = null,
+    // 升级链：超时请示要建「待裁决」工作项（复用工作项服务的 dedupeKey 幂等）。
+    // @Optional 同理——未装配时升级只写库、不建单（并 log.warn，不假装成功）。
+    @Optional()
+    private readonly workItems: WorkItemService | null = null,
   ) {}
 
   // ── 工具入口 ────────────────────────────────────────────────────────────
@@ -654,6 +687,216 @@ export class EmployeeDecisionService {
     return this.get(id);
   }
 
+  // ── 升级链（无人值守侧）───────────────────────────────────────────────────
+
+  /**
+   * 升级链：把超过 SLA 仍挂着的请示从「自动裁决链」里摘出来，交给能裁决的人。
+   *
+   * ## 为什么需要它（权限倒挂的另一半）
+   *
+   * `raise_decision` 只在 `employee_chat` 暴露（`EMPLOYEE_CHAT_ONLY_TOOLS` 刻意把
+   * 它排除在通用只读集之外），而主管恰恰是在 **`employee_run`** 里用
+   * `resolve_subordinate_decision` 裁决。于是下属在无人值守会话里提出的请示只有
+   * 「有人恰好看到」这一条路：主管既不被通知、也不被指派。本方法补的就是这一段——
+   * 超时后由**服务端**把请示移交给 `employee.manager_id` 指向的主管，并落一条
+   * 「待裁决」工作项到主管的工作队列。
+   *
+   * ## 扫描口径
+   *
+   * `status='proposed' AND sla_at <= now AND escalated_at IS NULL`（正好命中迁移
+   * 1790000000365 的部分索引），按 `sla_at` 升序取 `ESCALATION_BATCH_LIMIT` 条：
+   * 最老的请示先升级，积压时一轮只处理一批，下一轮接着来。
+   *
+   * ## 两个分支
+   *
+   *  - 有**可裁决**的主管（存在、`grade='L2'`、未归档——与 `resolveByManager`
+   *    的授权谓词同口径）⇒ 条件写 `escalated_to_employee_id + escalated_at`，
+   *    并给主管建「待裁决」工作项；
+   *  - 否则 ⇒ 条件写 `escalated_at + needs_human=true`，人工接管。
+   *    主管已归档/降级也走这条路：升给一个按 `resolveByManager` 必然 403 的人，
+   *    等于把卡点换个队列继续躺着。
+   *
+   * ## 幂等（三道）
+   *
+   *  ① 扫描谓词带 `escalated_at IS NULL`；
+   *  ② 条件写带同一个谓词（0 行 ⇒ 别的副本刚升过，本轮跳过）；
+   *  ③ 工作项 `dedupeKey`（`work_item` 的 `(employee_id, dedupe_key)` 部分唯一索引）。
+   *
+   * 因此每 10 分钟一轮、多副本并发都安全：重复调用不重复升级、不重复建单。
+   *
+   * ## 为什么先建单、后落升级事实
+   *
+   * 反过来的顺序（先写 `escalated_at` 再建单）在两步之间崩掉就永久丢单：下一轮的
+   * 扫描谓词已经把该行排除。先建单则两个落库点各自幂等——建单命中 `dedupeKey`
+   * 直接返回既有行，升级事实按条件写补上。
+   */
+  async escalateOverdue(
+    now: Date = new Date(),
+  ): Promise<EscalationSweepResult> {
+    const overdue = await this.decisions.find({
+      where: {
+        status: "proposed",
+        slaAt: LessThanOrEqual(now),
+        escalatedAt: IsNull(),
+      },
+      order: { slaAt: "ASC", id: "ASC" },
+      take: ESCALATION_BATCH_LIMIT,
+    });
+
+    let escalated = 0;
+    let needsHuman = 0;
+    for (const row of overdue) {
+      // 主管归属只看 `employee.manager_id` 这一处事实（与 resolveByManager 同源）。
+      const target = await this.loadEmployee(row.employeeId);
+      const managerId = target?.managerId ?? null;
+      const manager = managerId
+        ? await this.findEscalationManager(managerId)
+        : null;
+      const canDecide =
+        !!manager && manager.grade === "L2" && manager.status !== "archived";
+
+      if (manager && canDecide) {
+        try {
+          await this.ensureEscalationWorkItem(row, manager.id, now);
+        } catch (err) {
+          // 建单失败**不落升级事实**（下一轮重试，不产生「已升级但没人知道」）。
+          this.logger.warn(
+            `decision.escalate work item failed (${row.id} → ${manager.id}): ${this.errText(err)}`,
+          );
+          continue;
+        }
+        const result = await this.decisions.update(
+          { id: row.id, status: "proposed", escalatedAt: IsNull() },
+          { escalatedToEmployeeId: manager.id, escalatedAt: now },
+        );
+        if (!result.affected) continue;
+        escalated += 1;
+        await this.writeEscalationAudit(row, {
+          escalatedToEmployeeId: manager.id,
+          reason: "manager_takeover",
+        });
+        continue;
+      }
+
+      // 没有可裁决的主管：落到人工。needs_human 是 fail-closed 标记，
+      // 只能由人工 resolve/override 收敛（与 markNeedsHuman 同一语义）。
+      const result = await this.decisions.update(
+        { id: row.id, status: "proposed", escalatedAt: IsNull() },
+        { escalatedToEmployeeId: null, escalatedAt: now, needsHuman: true },
+      );
+      if (!result.affected) continue;
+      needsHuman += 1;
+      await this.writeEscalationAudit(row, {
+        escalatedToEmployeeId: null,
+        reason: managerId ? "manager_unavailable" : "no_manager",
+      });
+    }
+    return { escalated, needsHuman };
+  }
+
+  /**
+   * 升级链：员工归档时把它名下**仍 proposed** 的请示交给人工（归档切片调用）。
+   *
+   * 归档的员工不会再醒来裁决，它留下的请示必须立刻脱离自动链：`needs_human=true`
+   * 并写 `escalated_at`（同一个幂等闸，之后 `escalateOverdue` 不会再把它们升给
+   * 别人）。返回受影响行数。
+   *
+   * 刻意**不**清空 `escalated_to_employee_id`：那一列是「曾经升给谁」的历史，
+   * 归档后谁该管它由 `needs_human` 决定，抹掉历史只会让审计链断掉。
+   *
+   * 审计由归档切片自己记一条（这里逐行写会把一次归档放大成 N 条流水）。
+   */
+  async escalateOnArchive(
+    employeeId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    if (!isUuidShape(employeeId)) return 0;
+    const result = await this.decisions.update(
+      { employeeId, status: "proposed" },
+      { needsHuman: true, escalatedAt: now },
+    );
+    return result.affected ?? 0;
+  }
+
+  /** 升级链：读主管行（不存在/非 uuid 返回 null，由调用方判「不可裁决」）。 */
+  private async findEscalationManager(
+    managerEmployeeId: string,
+  ): Promise<Employee | null> {
+    if (!this.employees) {
+      throw bad("decision.escalate: 员工仓储未装配（内部装配错误）");
+    }
+    return isUuidShape(managerEmployeeId)
+      ? this.employees.findOne({ where: { id: managerEmployeeId } })
+      : null;
+  }
+
+  /**
+   * 升级链：给主管建一条「待裁决」工作项（重复调用只命中 `dedupeKey`）。
+   *
+   * - 归属**主管**而不是下属：待办要落在能裁决的人的队列里，落在下属队列只是把
+   *   同一个卡点换个地方显示；
+   * - 业务对象用 `internal + employee:<managerId>`：`work_item.business_object_id`
+   *   必填，而内部待办不该为一条请示新建业务对象；
+   * - `source='trigger'`：这条待办由 sweep 触发产生（不是人建的）；
+   * - `slaAt` 从升级时刻重新起算（`DECISION_SLA_MS`）：主管拿到的是一个**新**的
+   *   时限，而不是接手一个已经逾期的单；
+   * - 失败向上抛：调用方据此**不写**升级事实，下一轮重试。
+   */
+  private async ensureEscalationWorkItem(
+    row: EmployeeDecision,
+    managerId: string,
+    now: Date,
+  ): Promise<void> {
+    if (!this.workItems) {
+      throw bad("decision.escalate: 工作项服务未装配（内部装配错误）");
+    }
+    await this.workItems.create({
+      employeeId: managerId,
+      cloneId: null,
+      objectType: "internal",
+      externalRef: `employee:${managerId}`,
+      source: "trigger",
+      dedupeKey: `${ESCALATION_DEDUPE_PREFIX}${row.id}`,
+      // 契约是 ISO 字符串（`CreateWorkItemDto.slaAt?: string | null`）。
+      slaAt: new Date(now.getTime() + DECISION_SLA_MS).toISOString(),
+      acceptanceCriteria: {
+        decisionId: row.id,
+        question: row.question,
+        kind: row.kind,
+        subjectType: row.subjectType,
+        subjectId: row.subjectId,
+        raisedByEmployeeId: row.employeeId,
+        escalatedAt: now.toISOString(),
+      },
+    });
+  }
+
+  /** 升级链的审计：升给主管记 `MANAGER_ESCALATED`，落人工记 `NEEDS_HUMAN`。 */
+  private async writeEscalationAudit(
+    row: EmployeeDecision,
+    detail: { escalatedToEmployeeId: string | null; reason: string },
+  ): Promise<void> {
+    const toManager = detail.escalatedToEmployeeId !== null;
+    await this.writeAudit(
+      "decision.escalate",
+      row,
+      {
+        escalatedToEmployeeId: detail.escalatedToEmployeeId,
+        escalationReason: detail.reason,
+        decisionBy: null,
+        needsHuman: !toManager,
+        reason: detail.reason,
+        cloneId: row.cloneId,
+      },
+      undefined,
+      {
+        principalId: ESCALATION_PRINCIPAL_ID,
+        managerEmployeeId: detail.escalatedToEmployeeId,
+        reasonCode: toManager ? "MANAGER_ESCALATED" : "NEEDS_HUMAN",
+      },
+    );
+  }
+
   // ── 校验 / 审计 ─────────────────────────────────────────────────────────
 
   private validateRaiseArgs(
@@ -793,7 +1036,11 @@ export class EmployeeDecisionService {
   }
 
   private async writeAudit(
-    action: "decision.raise" | "decision.resolve" | "decision.override",
+    action:
+      | "decision.raise"
+      | "decision.resolve"
+      | "decision.override"
+      | "decision.escalate",
     row: EmployeeDecision,
     detail: Record<string, unknown>,
     session?: AgentSession,

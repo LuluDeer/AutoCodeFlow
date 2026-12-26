@@ -5,12 +5,13 @@ import { getQueueToken } from "@nestjs/bullmq";
 import type { Queue } from "bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
-import { DataSource, Repository } from "typeorm";
+import { DataSource, In, Repository } from "typeorm";
 
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../common/utils/cron-guard.util";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { OncallService } from "../oncall/oncall.service";
+import { Employee } from "../employee/entities/employee.entity";
 import { WorkItemService } from "../employee/objects/work-item.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import {
@@ -122,7 +123,18 @@ export class EmployeeDutyRunnerService {
   /** 扫描到期且启用的 charter，逐本执行（单本失败不拖累其余）。 */
   async scanDueCharters(now: Date = new Date()): Promise<void> {
     const charters = await this.charterRepo.find({ where: { enabled: true } });
+    // ── 防御性双保险：归档员工绝不跑值守 ─────────────────────────────────────
+    // charter.enabled 只是一面旗，真正的停机在 EmployeeService.archive →
+    // EmployeeOffboardingService.onArchive 里关掉。这里再按**员工生命周期状态**
+    // 过滤一次，是为了挡住两条漏网路径：
+    //   ① 停机事务失败 / offboarding 未装配 → charter 仍是 enabled=true；
+    //   ② 归档与扫描并发 → 本轮扫描可能拿到「关旗之前」的 charter 快照。
+    // 语义等价于 inner join employee ON employee.id = charter.employeeId
+    // AND employee.status = 'published'；实现上拆成一次 IN 查询（省一次多表
+    // 扫描，也让假仓储单测能直接喂行），对内存做集合判定。
+    const eligible = await this.loadDutyEligibleEmployeeIds(charters);
     for (const charter of charters) {
+      if (eligible && !eligible.has(charter.employeeId)) continue;
       if (!this.isDue(charter, now)) continue;
       try {
         await this.runCharter(charter.id, "cron", undefined, now);
@@ -131,6 +143,34 @@ export class EmployeeDutyRunnerService {
           `duty charter ${charter.id} run failed: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+  }
+
+  /**
+   * 本次扫描里「还值得跑」的员工集合（employee.status = 'published'）。
+   *
+   * 返回 `null` 表示这次元数据查询本身失败：此时**回退成只看 charter.enabled**
+   * （与改动前完全同行为）并 warn。取舍理由：把一整轮值守因为一次员工状态查询
+   * 失败全部停掉，代价比漏挡一个已归档员工更大；而「归档即关章程」的主链仍在，
+   * 漏挡只是双保险失效一层。
+   */
+  private async loadDutyEligibleEmployeeIds(
+    charters: EmployeeDutyCharter[],
+  ): Promise<Set<string> | null> {
+    const employeeIds = [...new Set(charters.map((c) => c.employeeId))];
+    if (employeeIds.length === 0) return new Set();
+    try {
+      const rows = await this.dataSource.getRepository(Employee).find({
+        where: { id: In(employeeIds), status: "published" },
+        select: { id: true },
+      });
+      return new Set(rows.map((row) => row.id));
+    } catch (err: unknown) {
+      this.logger.warn(
+        "duty scan employee-status filter unavailable, falling back to " +
+          `charter.enabled only: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
     }
   }
 

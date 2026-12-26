@@ -68,6 +68,7 @@ export default {
   'audit.action.node_executor_unbind': '解绑节点执行器',
   'audit.action.node_dispatch_denied': '拒绝跨用户派发到个人节点',
   'audit.action.employee_session_start': '发起员工会话',
+  'audit.action.decision_escalate': '升级员工请示',
   'audit.action.decision_raise': '发起员工裁决',
   'audit.action.decision_resolve': '裁决员工请示',
   'audit.action.decision_override': '覆盖员工裁决',

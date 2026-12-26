@@ -37,4 +37,26 @@ export const DELEGATION_CODES = {
     zh: "拒绝原因不能为空",
     en: "Rejection reason is required",
   },
+  /**
+   * 委派链层级超限（R71）：超过 `MAX_DELEGATION_DEPTH`（3）层。
+   *
+   * 409 而不是 400：这不是请求格式错，而是**当前链路状态**不允许再往下派生一层
+   * （同一条请求换一条更浅的链就能过），与 `DELEGATION_INVALID_STATE` 同类语义。
+   */
+  DELEGATION_CHAIN_DEPTH_EXCEEDED: {
+    status: 409,
+    zh: "委派链层级超限：最多 {{maxDepth}} 层，链根 {{chainRootId}} 下会派生出第 {{depth}} 层",
+    en: "Delegation chain too deep: at most {{maxDepth}} levels, this would be level {{depth}} under root {{chainRootId}}",
+  },
+  /**
+   * 链内回环（R71）：同一条链里同一 `(from,to)` 已存在，或父指针本身成环。
+   *
+   * 与 `loop-guard` 的 `LOOP_GUARD_SUPPRESSED`（429，速率判据）分开：这里是**链路
+   * 判据**，与节奏无关——放慢也不会放行，属于请求在结构上就不该成立（409）。
+   */
+  DELEGATION_CHAIN_CYCLE: {
+    status: 409,
+    zh: "委派链 {{chainRootId}} 内出现回环，已拒绝本次委派",
+    en: "Delegation chain cycle detected under root {{chainRootId}}",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

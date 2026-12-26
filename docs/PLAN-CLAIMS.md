@@ -337,6 +337,10 @@
 | 1790000000360 | CreateMemoryProvenance | MemoryProvenanceModule | W21-9 记忆来源血缘与按源遗忘（R58 Wave 21） |
 | 1790000000361 | AddEmployeeLocalFileAccessScope | EmployeeLocalFileAccessModule | W24 C6 目录级本地授权：`employee_local_file_access` 新增 `scope`（file 缺省 / directory），旧票据零回填 |
 | 1790000000362 | AddAgentStepClientMessageId | AgentInteractionModule | W29 C6 发送幂等键：`agent_steps` 新增 `clientMessageId`（varchar 64，NULL 不参与）+ 部分唯一索引 `uq_agent_steps_client_message(sessionId, clientMessageId) WHERE clientMessageId IS NOT NULL`，存量行零回填 |
+| 1790000000363 | AddEmployeeDelegationChain | EmployeeDelegationModule | R71 W34-2 委派链：`employee_delegations` 新增 `root_id` / `depth` / `parent_delegation_id`（链根 root_id = 自身 id、depth 从 1 起；DB CHECK depth 1..8 是外层栅栏，业务上限 3 在 delegation-chain.util.ts），存量行按「父为空即自成一链」回填 |
+| 1790000000364 | AddDelegationLoopGuardScope | LoopGuardModule | R71 W34-2 回环防护第三作用域：`pair_loop_guards` 的 scope CHECK 值域加入 `delegation`（DROP + 同名 ADD，与 loop-guard.constants.ts 的 LOOP_GUARD_SCOPES 对齐），存量行零回填 |
+| 1790000000365 | AddEmployeeDecisionEscalation | EmployeeModule | R71 W34-4 升级链：`employee_decision` 新增 `escalated_to_employee_id`（自关联 employee.id，ON DELETE SET NULL）与 `escalated_at`；判据落库而不是每次 sweep 重新推导，否则同一条超时请示会被重复升级，存量行零回填 |
+| 1790000000366 | AddEmployeeDecisionApprovalDelegationSource | ApprovalDelegationModule | R71 W34-4 主管代办来源：`approval_delegations.sourceScope` CHECK 值域追加 `employee_decision`（DROP + 同名 ADD，与 approval-delegation 的 APPROVAL_DELEGATION_SOURCES 对齐），存量行零回填 |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

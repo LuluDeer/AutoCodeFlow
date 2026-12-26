@@ -298,6 +298,24 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
       "（与 notify.send 同一理由）；effectBound=persisted 已如实声明「写入的内容会进后续提示」。" +
       "落库口径见 memory/remember-fact.service.ts（sha256 去重 / sourceSessionId 必填 / 审计 fail-open）。",
   },
+  {
+    name: "delegate_to_employee",
+    kind: "create-only",
+    note:
+      "只新建一条 pending 状态的委派单（+ 一条状态事件 + 审计），不改任何既有对象：" +
+      "委派是**双人**动作，接收方 accept 之后才会建工作项、才会真正开始执行，所以这次调用本身" +
+      "的效果边界是「把球发出去」。发起方只从会话快照取（createdBy 必须是 user: 主体，system: " +
+      "发起的值守会话一律拒），员工 id 不可由模型参数指定；落库复用 " +
+      "EmployeeDelegationService.propose 的全部判据（assertCanPropose 的 grant 判据 / " +
+      "MAX_DELEGATION_DEPTH 链深 / 链内 (from,to) 回环 / 归档员工禁用），不新增授权通道。" +
+      "逐工具 approvalRequired 刻意不挂：审批位置在接收方的 accept，提前让发起人点头既不改变" +
+      "任何既有对象，也挡不住真正该挡的东西（与 resolve_subordinate_decision 同一条理由）；" +
+      "发放面由上游两道收窄——① 只进 employee_chat 白名单，employee_run 刻意不给（无人值守会话" +
+      "不做横向派活）；② write tier ⇒ employee_chat 门禁按 CAPABILITY_TO_TOOLS 求 " +
+      "delegation.propose，未授予即 fail-closed，投影侧同一条映射还会把工具从模型眼前裁掉。" +
+      "effectBound 如实声明为 persisted：handoffNote 会进编排 contextSnapshot，成为接收方" +
+      "无人值守执行时的指令依据。",
+  },
 ];
 
 /** 审计结果：全为空才算绿。 */

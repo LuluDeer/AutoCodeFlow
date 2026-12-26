@@ -56,6 +56,15 @@ export class CreateDelegationDto {
   @IsOptional()
   @IsISO8601()
   dueAt?: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "父委派单 id（可选）：填了就接在那条委派之后——继承链根、层级 +1，并受链深上限与链内回环判据约束；不填自成一链（链根为自身）",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  parentDelegationId?: string | null;
 }
 
 /** GET /api/employee-delegations 查询参数。 */
@@ -214,6 +223,18 @@ export class DelegationResponseDto {
 
   @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
   dueAt: Date | null;
+
+  /** 链根委派单 id（链根行等于自身 id）。 */
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  rootId: string | null;
+
+  /** 链内层级（含链根为 1）。 */
+  @ApiProperty({ description: "链内层级，含链根从 1 起" })
+  depth: number;
+
+  /** 父委派单 id；链根为 null。 */
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  parentDelegationId: string | null;
 
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: Date;

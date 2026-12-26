@@ -54,6 +54,23 @@ export function loopGuardSenderOfPrincipal(principal: {
 }
 
 /**
+ * 员工委派链的链路闸门 pair：同一 `(chainRootId, fromEmployeeId)`。
+ *
+ * 两侧都进键（sender 放发起人、receiver 放链根），由
+ * `canonicalLoopGuardPairKey` 排序后成键——排序不影响语义：这两个部件本来就是
+ * 同一对的固定两方，排序只保证"换个传参顺序得到同一把键"。
+ */
+export function loopGuardDelegationChainPair(
+  chainRootId: string,
+  fromEmployeeId: string,
+): { sender: string; receiver: string } {
+  return {
+    sender: `from:${fromEmployeeId}`,
+    receiver: `chain:${chainRootId}`,
+  };
+}
+
+/**
  * 个人自动化的 pair = owner + rule + trigger。
  * sender 放 trigger，receiver 放 owner+rule（两侧都进入排序后的 pairKey）。
  */

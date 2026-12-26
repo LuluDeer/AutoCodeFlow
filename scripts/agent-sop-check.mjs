@@ -1292,6 +1292,18 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     // （tier=write，默认只 private 域；SOP 会话无员工主体 ⇒ 绑定期即空结果 + note）。
     "kb_search",
     "remember",
+    // R71 / Wave 34：员工协作面四个工具。
+    //  · list_my_work_items / get_work_item —— 工作项读取通道（tier=read ⇒ 由
+    //    isGenericReadTool 自动进 ops_watch / incident / employee_run 等只读面，
+    //    这是刻意的：干活的人得先看得见派给自己的单子）；
+    //  · raise_decision_async —— 无人值守侧的请示通道（tier=read，靠 tier 自动进
+    //    employee_run；raise_decision 被 EMPLOYEE_CHAT_ONLY_TOOLS 挡在外面）；
+    //  · delegate_to_employee —— 员工侧委派（tier=write，只进 employee_chat 白名单，
+    //    GATE_INVENTORY 登记为 create-only；能力键 delegation.propose）。
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "delegate_to_employee",
   ];
   check(
     `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,

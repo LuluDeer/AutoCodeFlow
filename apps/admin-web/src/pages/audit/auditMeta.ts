@@ -146,6 +146,9 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'executor.rotate_token': 'audit.action.executor_rotate_token',
   'executor.delete': 'audit.action.executor_delete',
   'executor.install_cmd_viewed': 'audit.action.executor_install_cmd_viewed',
+  // R71 Wave 34：请示超时升级（主管接管 / 落人工）——与 raise/resolve 同域，
+  // 但它不是人做的决定，是 sweep 做的：标签要说清「升级」，不能读成一次裁决。
+  'decision.escalate': 'audit.action.decision_escalate',
   'decision.raise': 'audit.action.decision_raise',
   'decision.resolve': 'audit.action.decision_resolve',
   'decision.override': 'audit.action.decision_override',

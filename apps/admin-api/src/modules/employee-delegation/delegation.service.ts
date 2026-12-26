@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
@@ -18,7 +20,10 @@ import { AuditService } from "../audit/audit.service";
 import { OrchestrationService } from "../orchestration/orchestration.service";
 import { Employee } from "../employee/entities/employee.entity";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
-import { EmployeeDelegation } from "./entities/employee-delegation.entity";
+import {
+  EmployeeDelegation,
+  type DelegationStatus,
+} from "./entities/employee-delegation.entity";
 import { EmployeeDelegationEvent } from "./entities/employee-delegation-event.entity";
 import type { DelegationEventAction } from "./entities/employee-delegation-event.entity";
 import {
@@ -28,12 +33,54 @@ import {
   DelegationResponseDto,
   ListDelegationQueryDto,
 } from "./dto/delegation.dto";
+import {
+  computeDelegationChain,
+  DelegationChainRuleError,
+  delegationPairKey,
+  MAX_DELEGATION_DEPTH,
+  MAX_DELEGATION_WALK_STEPS,
+  type DelegationChainNode,
+  type DelegationChainPosition,
+} from "./delegation-chain.util";
 
 /** 详情接口返回的事件条数上限。 */
 const DETAIL_EVENT_LIMIT = 50;
 
 /** 派发失败摘要落库长度上限（与迁移列 varchar(500) 同口径）。 */
 const DISPATCH_ERROR_MAX_LENGTH = 500;
+
+/**
+ * 交接正文 / 期望产出落进编排 `contextSnapshot` 的长度上限（2KB 量级，按 UTF-16
+ * 码元计）。
+ *
+ * 为什么不整段搬：`contextSnapshot` 是 jsonb，编排每个 node 运行取上下文都要反序列化
+ * 一次；而 `handoff_note` 单行上限 4000 字符（全中文在 UTF-8 下约 12KB）。链深最多 3
+ * 层，整段搬等于每次派发往里塞一份几 KB 到十几 KB 的文本，快照体积随链深和节点数
+ * 相乘放大。而快照的用途是让执行侧**判断这是什么活、要不要继续往下派**，不是读完整
+ * 简报——正文仍在 `employee_delegations.handoff_note`，凭 `delegationId` 可回查。
+ *
+ * 截断一律在尾部补 `…`：读到的人能立刻知道后面还有内容，不会把半句话当成全文。
+ */
+const HANDOFF_CONTEXT_MAX_LENGTH = 2048;
+
+/** 归档联动写事件 / 决策备注的长度上限（与 DTO 的 2000 字符同口径）。 */
+const CANCEL_NOTE_MAX_LENGTH = 2000;
+
+/**
+ * 把一段人写文本压到 `maxLength` 以内（含尾部 `…`）。
+ *
+ * 空白（含只有空格的串）归一为 `null` —— 调用方据此在快照里落 null 而不是 `""`，
+ * 前端渲染"未填写"时不必再判空串。非空且未超长时按原样（已 trim）返回。
+ */
+export function truncateHandoff(
+  text: string | null | undefined,
+  maxLength = HANDOFF_CONTEXT_MAX_LENGTH,
+): string | null {
+  const value = (text ?? "").trim();
+  if (value === "") return null;
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, Math.max(0, maxLength - 1))}…`;
+}
 
 /** 编排服务 / 运行时服务的跨模块令牌（惰性解析，避免静态 imports 成环）。 */
 type OrchestrationServiceLike = {
@@ -48,6 +95,20 @@ type OrchestrationServiceLike = {
     },
   ): Promise<{ id: string; nodeRuns?: Array<{ id: string }> }>;
 };
+
+/**
+ * 员工会话主体（`proposeAsEmployee` 的入参）。
+ *
+ * 形状刻意与 `agent/tools/delegate-tool.ts` 的 `DelegateSessionSubject` 同构，
+ * 但本模块**不 import agent 模块**（方向相反：agent 侧依赖业务模块）：两边各自
+ * 声明结构类型，靠结构兼容对接，避免 util/service 之间成环。
+ */
+export interface EmployeeDelegationSubject {
+  /** 发起委派的员工（取自会话快照，不是模型参数）。 */
+  employeeId: string;
+  /** 会话背后的真人主键（审计 fromUserId / 撤回归属）。 */
+  actorUserId: number;
+}
 
 const AUDIT_RESOURCE = "employee-delegation";
 const AUDIT_ACTIONS = {
@@ -121,12 +182,79 @@ export class EmployeeDelegationService {
     }
     await this.assertCanPropose(user, from.id);
 
+    // ── 链路：root / depth / 链内回环（R71）───────────────────────────────
+    // 先在本进程生成委派单 id：链根的 `rootId` 必须等于**自身 id**，而
+    // `@PrimaryGeneratedColumn` 的值要等 INSERT 返回才知道；事后补一条 UPDATE
+    // 既多一次往返，也会让 root_id 有一小段可见的 NULL 窗口（链内判重正读它）。
+    const selfId = randomUUID();
+    const parentDelegationId = this.normalizeOptionalId(dto.parentDelegationId);
+    const ancestors = await this.loadChainAncestors(parentDelegationId);
+    const parent = parentDelegationId
+      ? (ancestors.get(parentDelegationId) ?? null)
+      : null;
+    if (parentDelegationId && !parent) {
+      // 指定了一条不存在的父委派：fail-closed。静默退化成「自成一链」会让
+      // parent_delegation_id 悬空、链根也跟着错。
+      throw new AppError(ErrorCode.DELEGATION_NOT_FOUND, {
+        delegationId: parentDelegationId,
+      });
+    }
+    // 报错文案里的链根：链位置还没算出来，直接用父行的（父行可能是脏数据，故回落父自身）。
+    const chainRootHint = parent ? (parent.rootId ?? parent.id) : selfId;
+    let chain: DelegationChainPosition;
+    try {
+      chain = computeDelegationChain(
+        selfId,
+        parent,
+        (id) => ancestors.get(id)?.parentDelegationId ?? null,
+      );
+    } catch (err: unknown) {
+      if (err instanceof DelegationChainRuleError) {
+        throw new AppError(err.code, {
+          chainRootId: chainRootHint,
+          depth: (parent?.depth ?? 0) + 1,
+          maxDepth: MAX_DELEGATION_DEPTH,
+        });
+      }
+      throw err;
+    }
+    // 链内回环：同一条链里同一 (from,to) 只允许出现一次。
+    // 判重**排除 rejected / cancelled**——它们代表「这段交接没有发生」，不该永久
+    // 占用链内位置，否则一次误发起就把同一条交接路永久锁死。
+    if (parent) {
+      const chainRows = await this.delegations.find({
+        where: { rootId: chain.rootId },
+      });
+      const pairKey = delegationPairKey(chain.rootId, from.id, to.id);
+      const duplicated = chainRows.some(
+        (row) =>
+          row.id !== selfId &&
+          row.status !== "rejected" &&
+          row.status !== "cancelled" &&
+          delegationPairKey(
+            row.rootId ?? row.id,
+            row.fromEmployeeId,
+            row.toEmployeeId,
+          ) === pairKey,
+      );
+      if (duplicated) {
+        throw new AppError(ErrorCode.DELEGATION_CHAIN_CYCLE, {
+          chainRootId: chain.rootId,
+        });
+      }
+    }
+
     const handoffNote = dto.handoffNote.trim();
     const title = dto.title.trim();
     const delegation = this.delegations.create({
+      id: selfId,
       fromEmployeeId: from.id,
       toEmployeeId: to.id,
       fromUserId: user.id,
+      // 链路位置：链根行 rootId === id、depth === 1。
+      rootId: chain.rootId,
+      depth: chain.depth,
+      parentDelegationId: parent ? parent.id : null,
       title,
       handoffNote,
       expectedOutcome: dto.expectedOutcome?.trim() ?? null,
@@ -156,6 +284,66 @@ export class EmployeeDelegationService {
       title: saved.title,
     });
     return this.getDetail(saved.id, user);
+  }
+
+  // ── 员工侧发起（Wave 34 · W34-3）───────────────────────────────────────
+
+  /**
+   * 员工会话发起的委派（`delegate_to_employee` 工具的唯一落库路径）。
+   *
+   * ## 与 `propose` 的关系：**不是**第二条路径
+   *
+   * 本方法只是一层薄壳：把 `fromEmployeeId` 换成**会话快照**里的员工，从库里取
+   * 发起人的真身构造 `AuthUser`，然后原样调用 `propose`。链深上限、链内
+   * `(from,to)` 回环、归档员工禁用、`assertCanPropose` 的 grant 判据全部沿用——
+   * 复制一份校验等于给自己造第二个真相源，两份口径迟早漂移。
+   *
+   * ## 为什么从库里取真身，而不是构造一个 `role: USER` 的壳
+   *
+   * 员工会话里的用户就是**真实登录的那个用户**：`assertCanPropose` 对 ADMIN
+   * 短路、`getDetail` 的可见性也看 role。若这里把 role 硬压成 USER，管理员在
+   * 员工会话里发起委派会拿到「详情不可见」的错，而 REST 路径同样的人做同样的
+   * 事是通的——同一个主体两套判定，是比越权更难查的 bug。
+   *
+   * 所以口径只有一条：**同一个真人，同一套判据**。工具不新增授权通道，也不削弱它。
+   *
+   * ## 身份来源不可协商
+   *
+   * `employeeId` 由调用方从 `session.contextJson` 取（`delegate-tool.ts` 里
+   * `loadSessionEmployeeId`），模型参数里的任何员工 id 都不参与「谁在派」的判定。
+   * 这里再挡一次空值：漏传时 fail-closed，绝不回落到 dto 里可能被塞进来的字段。
+   */
+  async proposeAsEmployee(
+    dto: Omit<CreateDelegationDto, "fromEmployeeId">,
+    subject: EmployeeDelegationSubject,
+  ): Promise<DelegationDetailDto> {
+    const fromEmployeeId = this.normalizeOptionalId(subject?.employeeId);
+    if (!fromEmployeeId) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "缺少员工主体，无法确定委派发起方",
+      });
+    }
+    const actorUserId = Number(subject?.actorUserId);
+    const actor =
+      Number.isSafeInteger(actorUserId) && actorUserId > 0
+        ? await this.dataSource.getRepository(User).findOne({
+            where: { id: actorUserId },
+          })
+        : null;
+    if (!actor || !actor.isActive) {
+      // 会话主体指向不存在/已停用的账号：这不是模型能修的参数错，直接拒。
+      throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+    }
+    return this.propose(
+      { ...dto, fromEmployeeId },
+      {
+        id: actor.id,
+        username: actor.username,
+        email: actor.email,
+        role: actor.role,
+        isActive: actor.isActive,
+      },
+    );
   }
 
   // ── 查询 ──────────────────────────────────────────────────────────────
@@ -366,6 +554,13 @@ export class EmployeeDelegationService {
           employeeId: row.toEmployeeId,
           title: row.title,
           source: "delegation",
+          // 链路位置：执行侧据此知道这一单在链里的深度，不再无脑往下派。
+          chainRootId: row.rootId,
+          chainDepth: row.depth,
+          // 交接正文 / 期望产出按 2KB 截断（原因见 HANDOFF_CONTEXT_MAX_LENGTH）；
+          // 正文全量仍留在 employee_delegations，凭 delegationId 回查。
+          handoffNote: truncateHandoff(row.handoffNote),
+          expectedOutcome: truncateHandoff(row.expectedOutcome),
         },
       });
       const nodeRunId = run.nodeRuns?.[0]?.id ?? null;
@@ -518,6 +713,77 @@ export class EmployeeDelegationService {
     return this.getDetail(id, user);
   }
 
+  /**
+   * 归档联动（供员工归档切片直接调用，**签名不要改**）：把该员工 pending /
+   * accepted 的委派全部置 `cancelled`，返回**实际迁移**的行数。
+   *
+   * 口径与取舍：
+   *  - **双向收口**：既是接收方（to：收件箱里没人干了）也是发起方（from：人已走，
+   *    无法再为结果负责）。只收一侧会留下一半「挂在一具尸体上」的委派；
+   *  - **handoffNote / expectedOutcome 原样保留**：归档要收掉的是「还会不会被执行」，
+   *    不是「当时交代了什么」。正文是事后复盘与交接审计的唯一凭据，抹掉等于把历史
+   *    改成没发生过；这里从不写这两列，故无需任何"备份"动作；
+   *  - 每行写一条 `cancel` 事件（note = 原因），**不写审计**：本方法没有真人
+   *    actor，`audit_logs` 的发起人字段无处安放（归档动作自身的审计由调用侧负责）；
+   *  - **幂等**：只挑 pending/accepted，重复调用第二次命中 0 行、返回 0；逐行 CAS
+   *    带 `version`，与并发的 accept/cancel 只有一方能改成功（另一方 affected=0，
+   *    不计入返回值）。
+   */
+  async cancelForArchivedEmployee(
+    employeeId: string,
+    reason: string,
+  ): Promise<number> {
+    const target = this.normalizeOptionalId(employeeId);
+    if (!target) return 0;
+
+    const [inbound, outbound] = await Promise.all([
+      this.delegations.find({
+        where: {
+          toEmployeeId: target,
+          status: In<DelegationStatus>(["pending", "accepted"]),
+        },
+      }),
+      this.delegations.find({
+        where: {
+          fromEmployeeId: target,
+          status: In<DelegationStatus>(["pending", "accepted"]),
+        },
+      }),
+    ]);
+    // 按 id 去重：DB CHECK 已禁止 from = to，这里只是防御脏数据，避免同一行被写两次事件。
+    const rows = new Map<string, EmployeeDelegation>();
+    for (const row of [...inbound, ...outbound]) rows.set(row.id, row);
+    if (rows.size === 0) return 0;
+
+    const note =
+      truncateHandoff(reason, CANCEL_NOTE_MAX_LENGTH) ??
+      "员工已归档，委派自动撤回";
+
+    let cancelled = 0;
+    for (const row of rows.values()) {
+      const cas = await this.delegations.update(
+        { id: row.id, status: row.status, version: row.version },
+        {
+          status: "cancelled",
+          decidedAt: new Date(),
+          version: () => "version + 1",
+        },
+      );
+      if ((cas.affected ?? 0) === 0) continue;
+      await this.recordEvent(
+        null,
+        row.id,
+        null,
+        "cancel",
+        row.status,
+        "cancelled",
+        note,
+      );
+      cancelled += 1;
+    }
+    return cancelled;
+  }
+
   // ── 授权与可见性 ──────────────────────────────────────────────────────
 
   private isAdmin(user: AuthUser): boolean {
@@ -645,6 +911,10 @@ export class EmployeeDelegationService {
       rejectReason: r.rejectReason,
       returnReason: r.returnReason,
       dueAt: r.dueAt,
+      // 链路三列：链根/层级/父单，客户端据此渲染链路与判断可否继续下派。
+      rootId: r.rootId,
+      depth: r.depth,
+      parentDelegationId: r.parentDelegationId,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     }));
@@ -706,6 +976,44 @@ export class EmployeeDelegationService {
     return typeof configured === "string" && configured.trim() !== ""
       ? configured.trim()
       : null;
+  }
+
+  /**
+   * 向上加载父链（最多 `MAX_DELEGATION_WALK_STEPS` 跳），返回 id → 链节点。
+   *
+   * 一次发起派生的实际查询数 = 链深（≤ `MAX_DELEGATION_DEPTH`），因为到了业务
+   * 上限就没人会再往深处发起；`ancestors.has` 提前 break 让脏数据成环不至于真的
+   * 走满 64 跳——环的判定交给 `computeDelegationChain` 的 `assertNoChainCycle`，
+   * 那里会因为"已访问节点再次出现"抛 `DELEGATION_CHAIN_CYCLE`。
+   */
+  private async loadChainAncestors(
+    parentDelegationId: string | null,
+  ): Promise<Map<string, DelegationChainNode>> {
+    const ancestors = new Map<string, DelegationChainNode>();
+    let cursor = parentDelegationId;
+    let steps = 0;
+    while (cursor && steps < MAX_DELEGATION_WALK_STEPS) {
+      if (ancestors.has(cursor)) break;
+      const row = await this.delegations.findOne({ where: { id: cursor } });
+      if (!row) break;
+      ancestors.set(row.id, {
+        id: row.id,
+        parentDelegationId: row.parentDelegationId,
+        rootId: row.rootId,
+        depth: row.depth,
+        status: row.status,
+      });
+      cursor = row.parentDelegationId;
+      steps += 1;
+    }
+    return ancestors;
+  }
+
+  /** 可选 id 入参归一：`null` / `undefined` / 空白串一律视为「没传」。 */
+  private normalizeOptionalId(value: string | null | undefined): string | null {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed === "" ? null : trimmed;
   }
 
   private truncateDispatchError(message: string): string {

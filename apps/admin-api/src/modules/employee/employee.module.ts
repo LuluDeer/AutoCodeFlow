@@ -27,6 +27,11 @@ import { EmployeeGrantRequestController } from "./employee-grant-request.control
 import { EmployeeGrantRequestService } from "./employee-grant-request.service";
 import { EmployeeGrantExpiryService } from "./employee-grant-expiry.service";
 import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
+// Wave 34 · W34-5：归档停机（三步副作用）+ 离职清单只读盘点。
+import { EmployeeOffboardingService } from "./offboarding/employee-offboarding.service";
+import { EmployeeOffboardingController } from "./offboarding/employee-offboarding.controller";
+// Wave 34 · W34-1：工作项读端口的唯一实现（自注册到 agent 工具层的端口 setter）。
+import { WorkItemReadPortAdapter } from "./objects/work-item-read.port";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
 import { EmployeeUsageService } from "./employee-usage.service";
@@ -113,6 +118,10 @@ import { WorkItemService } from "./objects/work-item.service";
     WorkItemController,
     EmployeeProactiveController,
     EmployeeTriggerRunController,
+    // Wave 34 · W34-5：归档停机盘点（GET /employees/:id/offboarding-checklist，只读）。
+    // 单独一个 controller 而不是往 employee.controller.ts 加方法：停机面的读写同源，
+    // 且能避免与并发改动同一文件。
+    EmployeeOffboardingController,
   ],
   providers: [
     EmployeeService,
@@ -141,6 +150,12 @@ import { WorkItemService } from "./objects/work-item.service";
     WorkItemService,
     EmployeeProactiveReportService,
     EmployeeProactiveSweepService,
+    // Wave 34 · W34-5：归档即停机（值守章程 / 未决请示 / 未收尾委派）。
+    // EmployeeService.archive 构造注入它（@Optional 末位参数，缺席只 warn+跳过）。
+    EmployeeOffboardingService,
+    // Wave 34 · W34-1：工作项读端口（员工只看得到派给自己的单子）。
+    // 自注册：本类 onModuleInit 调 setWorkItemReadPort(this)，端口缺席 ⇒ 摘要零注入。
+    WorkItemReadPortAdapter,
   ],
   exports: [
     EmployeeService,

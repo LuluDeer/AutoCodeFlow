@@ -17,6 +17,7 @@ import {
 } from "./loop-guard.config";
 import {
   LOOP_GUARD_AUDIT_ACTION,
+  LOOP_GUARD_CHAIN_MAX_TURNS,
   LOOP_GUARD_CONFIG_KEY,
   LOOP_GUARD_DEFAULT_CONFIG,
   LOOP_GUARD_SCOPES,
@@ -32,6 +33,7 @@ import { loopGuardError } from "./loop-guard.errors";
 import {
   canonicalLoopGuardPairKey,
   hashLoopGuardPairKey,
+  loopGuardDelegationChainPair,
 } from "./loop-guard.util";
 
 /**
@@ -121,6 +123,43 @@ export class LoopGuardService {
     FROM hit
   `;
 
+  /**
+   * 链路闸门的原子计数：**没有窗口重置、没有冷却**，只有单调递增的计数。
+   *
+   * 为什么单独一条 SQL 而不是复用 `CHECK_AND_HIT_SQL`：那条的 CASE 会在窗口过期
+   * 或冷却到期时把计数重置成 1——正是"速率判据"。链路判据要求"同一
+   * `(chainRootId, fromEmployeeId)` 第 2 次即拦，**与时间无关**"，等一小时再来也
+   * 必须拦，所以计数只能涨不能清。`ON CONFLICT DO UPDATE` 让"判定 + 计数"仍是
+   * 一条语句，并发 hit 由 PostgreSQL 行锁串行化，不会丢计数也不会双放行。
+   *
+   * pairKey 与窗口计数共用一张表但键空间不重叠：链路键是
+   * `delegation:[chain, from]`，窗口键是 `delegation:[sender, receiver]`——同一
+   * scope 下两行互不影响。
+   */
+  private static readonly CHAIN_HIT_SQL = `
+    WITH hit AS (
+      INSERT INTO "pair_loop_guards" AS g (
+        "id", "pairKey", "scope", "windowCount", "windowStartedAt",
+        "cooldownUntil", "createdAt", "updatedAt"
+      )
+      VALUES (
+        gen_random_uuid(), $1, $2, 1,
+        statement_timestamp(), NULL, statement_timestamp(), statement_timestamp()
+      )
+      ON CONFLICT ("pairKey", "scope") DO UPDATE SET
+        "windowCount" = g."windowCount" + 1,
+        "updatedAt" = statement_timestamp()
+      RETURNING g."windowCount"
+    )
+    SELECT
+      "windowCount",
+      CASE
+        WHEN "windowCount" > $3::int THEN 'chain'
+        ELSE 'allowed'
+      END AS "decision"
+    FROM hit
+  `;
+
   /** 读配置：system_config 的 loop_guard.config（缺省 windowMs=60s / maxTurns=6 / cooldownMs=300s）。 */
   async getConfig(): Promise<LoopGuardConfig> {
     if (!this.config) return { ...LOOP_GUARD_DEFAULT_CONFIG };
@@ -171,7 +210,7 @@ export class LoopGuardService {
   ): Promise<LoopGuardDecision> {
     if (!LOOP_GUARD_SCOPES.includes(input.scope)) {
       throw loopGuardError("LOOP_GUARD_INVALID_CONFIG", {
-        detail: "scope must be one of a2a, automation",
+        detail: "scope must be one of a2a, automation, delegation",
       });
     }
     if (!input.sender || !input.receiver) {
@@ -191,6 +230,38 @@ export class LoopGuardService {
       });
     }
 
+    // ── 第一道：链路闸门（与时间无关）──────────────────────────────────
+    // 先于窗口计数：链路不成立时不该先去消耗窗口配额，否则一条注定被拒的委派
+    // 会把"其实从未发生的窗口超限"记进账本。
+    const chainRootId = this.resolveChainRootId(input);
+    if (chainRootId) {
+      const chainPair = loopGuardDelegationChainPair(chainRootId, input.sender);
+      const chainPairKey = canonicalLoopGuardPairKey(
+        "delegation",
+        chainPair.sender,
+        chainPair.receiver,
+      );
+      const chainRaw = (await this.guards.query(
+        LoopGuardService.CHAIN_HIT_SQL,
+        [chainPairKey, "delegation", LOOP_GUARD_CHAIN_MAX_TURNS],
+      )) as unknown;
+      const chainDecision = LoopGuardService.pickDecision(chainRaw);
+      if (chainDecision === "chain") {
+        await this.recordSuppressed(
+          "delegation",
+          hashLoopGuardPairKey(chainPairKey),
+          "chain",
+        );
+        return { allowed: false, reason: "chain" };
+      }
+      if (chainDecision !== "allowed") {
+        throw new Error(
+          `回环防护链路闸门返回未知判定：${String(chainDecision)}`,
+        );
+      }
+    }
+
+    // ── 第二道：原窗口计数 / 冷却（速率判据，保持 W17-3 语义不变）──────
     const pairKey = canonicalLoopGuardPairKey(
       input.scope,
       input.sender,
@@ -204,12 +275,7 @@ export class LoopGuardService {
       input.maxTurns,
       input.cooldownMs,
     ])) as unknown;
-    // pg 驱动对 CTE SELECT 返回 rows 数组；个别 TypeORM 版本会包一层 [rows, count]。
-    const rows = Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : raw;
-    const row = Array.isArray(rows)
-      ? (rows[0] as { decision?: string } | undefined)
-      : undefined;
-    const decision = row?.decision;
+    const decision = LoopGuardService.pickDecision(raw);
 
     if (decision === "allowed") return { allowed: true };
     if (decision === "cooldown" || decision === "window") {
@@ -217,6 +283,37 @@ export class LoopGuardService {
       return { allowed: false, reason: decision };
     }
     throw new Error(`回环防护 checkAndHit 返回未知判定：${String(decision)}`);
+  }
+
+  /**
+   * 从 CTE SELECT 的结果里取 `decision`。
+   *
+   * pg 驱动对 CTE SELECT 返回 rows 数组；个别 TypeORM 版本会包一层 `[rows, count]`。
+   * 两处 SQL（窗口 / 链路）共用这一份解包逻辑：写两遍迟早只改一处。
+   */
+  private static pickDecision(raw: unknown): string | undefined {
+    const rows = Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : raw;
+    if (!Array.isArray(rows)) return undefined;
+    return (rows[0] as { decision?: string } | undefined)?.decision;
+  }
+
+  /**
+   * `chainRootId` 入参归一：只有 `scope = "delegation"` 认它。
+   *
+   * 别的 scope 传了 chainRootId 属配置错，**fail-closed 抛错而不是静默忽略**：
+   * 静默忽略会让人以为链路闸门生效了，而实际只有速率判据在跑——正是这次要修的
+   * 「判据是速率不是链路」的隐蔽版本。
+   */
+  private resolveChainRootId(input: LoopGuardCheckAndHitInput): string | null {
+    const raw = input.chainRootId;
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed === "") return null;
+    if (input.scope !== "delegation") {
+      throw loopGuardError("LOOP_GUARD_INVALID_CONFIG", {
+        detail: "chainRootId is only supported for scope=delegation",
+      });
+    }
+    return trimmed;
   }
 
   /** 读审计的 loop_guard.suppressed 命中记录（按时间倒序分页）。 */
@@ -236,7 +333,9 @@ export class LoopGuardService {
     const items: LoopGuardViolationItem[] = result.data.map((row) => {
       const detail = (row.detail ?? {}) as Record<string, unknown>;
       const reason: LoopGuardSuppressReason | null =
-        detail.reason === "cooldown" || detail.reason === "window"
+        detail.reason === "cooldown" ||
+        detail.reason === "window" ||
+        detail.reason === "chain"
           ? detail.reason
           : null;
       return {

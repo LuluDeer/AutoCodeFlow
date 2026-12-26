@@ -247,6 +247,8 @@ export default {
   'err.DATA_RETENTION_INVALID_POLICY': '数据保留策略或主体参数不合法：{{reason}}',
   'err.DATA_RETENTION_INVALID_STATE': '当前法律保留状态（{{status}}）不允许该操作',
   'err.DATA_RETENTION_NOT_FOUND': '法律保留单不存在或不可见',
+  'err.DELEGATION_CHAIN_CYCLE': '委派链 {{chainRootId}} 内出现回环，已拒绝本次委派',
+  'err.DELEGATION_CHAIN_DEPTH_EXCEEDED': '委派链层级超限：最多 {{maxDepth}} 层，链根 {{chainRootId}} 下会派生出第 {{depth}} 层',
   'err.DELEGATION_FORBIDDEN': '无权操作该委派单',
   'err.DELEGATION_INVALID_STATE': '委派单当前状态（{{status}}）不允许该操作',
   'err.DELEGATION_NOT_FOUND': '委派单 {{delegationId}} 不存在',

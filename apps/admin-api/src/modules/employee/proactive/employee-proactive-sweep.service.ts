@@ -1,10 +1,11 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, LessThanOrEqual, MoreThanOrEqual, Not, Repository } from "typeorm";
 
 import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { SchedulerService } from "../../scheduler/scheduler.service";
+import { EmployeeDecisionService } from "../decision/employee-decision.service";
 import { AgentThread } from "../entities/agent-thread.entity";
 import { EmployeeDecision } from "../entities/employee-decision.entity";
 import { WorkItem } from "../objects/entities/work-item.entity";
@@ -69,6 +70,15 @@ export class EmployeeProactiveSweepService {
     private readonly threads: Repository<AgentThread>,
     private readonly reports: EmployeeProactiveReportService,
     private readonly scheduler: SchedulerService,
+    /**
+     * 升级链（无人值守侧）：请示超时后的接管动作由裁决服务提供。
+     *
+     * `@Optional()` 与同模块的既有取舍一致：两个既有单测按位置构造本服务（5 个
+     * 参数），未装配时这一小步整体跳过并记 warn——它不该让「主动汇报」这条既有
+     * 链路因为升级链缺件而整轮失败。
+     */
+    @Optional()
+    private readonly decisionEscalation: EmployeeDecisionService | null = null,
   ) {}
 
   /**
@@ -94,6 +104,42 @@ export class EmployeeProactiveSweepService {
   async sweepBody(now: Date = new Date()): Promise<void> {
     for (const signal of await this.collectSignals(now)) {
       await this.reports.ingest(signal);
+    }
+    await this.escalateOverdueDecisions(now);
+  }
+
+  /**
+   * 升级链（无人值守侧）：`collectOverdueApprovals` 只**报告**超时请示，不改变
+   * 谁该管它——报告发给老板以后，请示仍然停在「等自动裁决」的状态里，而无人值守
+   * 会话根本拿不到 `raise_decision` 的后续动作。这一段接上就断掉的那一环：把
+   * 超时请示移交给主管（无主管则落人工），并给主管落一条「待裁决」工作项。
+   *
+   * 顺序：先在信号摄入之后，保证「报告」与「接管」在同一条链路上、同一批行。
+   * 幂等由 `escalateOverdue` 内部三道闸保证（扫描谓词 / 条件写 / 工作项
+   * dedupeKey），所以每 10 分钟一轮重复调用是安全的。
+   *
+   * 失败只降级：升级链坏掉不该让报告也不发（catch 后记 warn，本轮照常结束）。
+   */
+  private async escalateOverdueDecisions(now: Date): Promise<void> {
+    if (!this.decisionEscalation) {
+      this.logger.warn(
+        "proactive sweep: 裁决服务未装配，本轮跳过升级（超时请示不会有人接管）",
+      );
+      return;
+    }
+    try {
+      const { escalated, needsHuman } =
+        await this.decisionEscalation.escalateOverdue(now);
+      if (escalated > 0 || needsHuman > 0) {
+        this.logger.log(
+          `decision escalation: manager=${escalated} human=${needsHuman}`,
+        );
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        "proactive sweep degraded for decision_escalation: " +
+          (err instanceof Error ? err.message : String(err)),
+      );
     }
   }
 

@@ -7,7 +7,9 @@
 import { A2aTaskService } from "../../a2a/a2a-task.service";
 import { PersonalAutomationsService } from "../../personal-automations/personal-automations.service";
 import {
+  LOOP_GUARD_CHAIN_MAX_TURNS,
   LOOP_GUARD_DEFAULT_CONFIG,
+  LOOP_GUARD_SCOPES,
   type LoopGuardConfig,
 } from "../loop-guard.constants";
 import {
@@ -192,6 +194,97 @@ describe("loop-guard · checkAndHit 判定与审计脱敏", () => {
         }),
       }),
     );
+  });
+});
+
+describe("loop-guard · 委派链链路闸门（与时间无关）", () => {
+  it("chainRootId 命中第 2 次 → reason:'chain'，且只查链路 SQL、不消耗窗口计数", async () => {
+    const { service, query, audit } = harness([
+      { windowCount: 2, decision: "chain" },
+    ]);
+    const result = await service.checkAndHit({
+      sender: "from:emp-a",
+      receiver: "chain:root-1",
+      scope: "delegation",
+      chainRootId: "root-1",
+      ...LOOP_GUARD_DEFAULT_CONFIG,
+    });
+    expect(result).toEqual({ allowed: false, reason: "chain" });
+    // 只发了链路那一条 SQL；窗口 SQL 完全没跑（链路不成立时不该消耗窗口配额）
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, params] = query.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toContain('"windowCount" = g."windowCount" + 1');
+    // 链路计数只涨不清：没有窗口重置、没有冷却（否则"等一会儿再来"就能绕过）
+    expect(sql).not.toContain('"cooldownUntil" = CASE');
+    expect(sql).not.toContain("interval '1 millisecond'");
+    expect(params.slice(1)).toEqual(["delegation", LOOP_GUARD_CHAIN_MAX_TURNS]);
+    expect(audit.log).toHaveBeenCalledTimes(1);
+    const payload = audit.log.mock.calls[0][0] as {
+      detail: Record<string, unknown>;
+    };
+    expect(payload.detail.scope).toBe("delegation");
+    expect(payload.detail.reason).toBe("chain");
+    // 脱敏：链路 pairKey 只落 hash，不落 chainRootId 原文
+    expect(JSON.stringify(payload.detail)).not.toContain("root-1");
+  });
+
+  it("链路闸门放行后继续走窗口计数（第二道判据仍在）", async () => {
+    const { service, query } = harness([
+      { windowCount: 1, decision: "allowed" },
+      { windowCount: 1, cooldownUntil: null, decision: "allowed" },
+    ]);
+    const result = await service.checkAndHit({
+      sender: "from:emp-a",
+      receiver: "chain:root-1",
+      scope: "delegation",
+      chainRootId: "root-1",
+      ...LOOP_GUARD_DEFAULT_CONFIG,
+    });
+    expect(result).toEqual({ allowed: true });
+    expect(query).toHaveBeenCalledTimes(2);
+    const [firstSql] = query.mock.calls[0] as unknown as [string];
+    const [secondSql, secondParams] = query.mock.calls[1] as unknown as [
+      string,
+      unknown[],
+    ];
+    expect(firstSql).not.toContain('"cooldownUntil" = CASE');
+    expect(secondSql).toContain('ON CONFLICT ("pairKey", "scope") DO UPDATE');
+    expect(secondSql).toContain('"cooldownUntil" = CASE');
+    // 窗口 SQL 的 scope 参数仍是 delegation，窗口与链路两行键空间不重叠
+    expect(secondParams[1]).toBe("delegation");
+  });
+
+  it("不传 chainRootId → 唯一一条 SQL 仍是窗口计数（既有 a2a 语义不变）", async () => {
+    const { service, query } = harness([
+      { windowCount: 1, cooldownUntil: null, decision: "allowed" },
+    ]);
+    await service.checkAndHit({
+      sender: "user:42",
+      receiver: "e-1",
+      scope: "a2a",
+      ...LOOP_GUARD_DEFAULT_CONFIG,
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql] = query.mock.calls[0] as unknown as [string];
+    expect(sql).toContain("cooldownUntil");
+  });
+
+  it("chainRootId 配非 delegation scope → fail-closed 抛 LOOP_GUARD_INVALID_CONFIG", async () => {
+    const { service, query } = harness([]);
+    await expect(
+      service.checkAndHit({
+        sender: "user:42",
+        receiver: "e-1",
+        scope: "a2a",
+        chainRootId: "root-1",
+        ...LOOP_GUARD_DEFAULT_CONFIG,
+      }),
+    ).rejects.toMatchObject({ errorCode: "LOOP_GUARD_INVALID_CONFIG" });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("delegation 已在 LOOP_GUARD_SCOPES 值域内", () => {
+    expect(LOOP_GUARD_SCOPES).toContain("delegation");
   });
 });
 

@@ -33,6 +33,7 @@ import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
+import { EmployeeOffboardingService } from "./offboarding/employee-offboarding.service";
 
 /**
  * 组织结构写串行化锁（事务级 advisory lock）。
@@ -78,6 +79,15 @@ export class EmployeeService {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
+    /**
+     * 归档停机（值守章程 / 未决请示 / 未收尾委派）的跨域副作用收口。
+     *
+     * `@Optional`：既有单测直装与裁剪装配缺席时降级为 warn + 跳过，归档主链
+     * 不因停机面缺席而中断；生产装配点在 EmployeeModule.providers（lead 收口）。
+     * 参数放在末位且带默认值——既有 4 参构造调用点因此不用改。
+     */
+    @Optional()
+    private readonly offboarding: EmployeeOffboardingService | null = null,
   ) {}
 
   async findAll(opts: {
@@ -361,6 +371,9 @@ export class EmployeeService {
       { employeeId: id, enabled: true },
       { enabled: false },
     );
+    // 归档停机（本切片）：值守章程 / 未决请示 / 未收尾委派。放在条件写之后，
+    // 「重复归档」时三步谓词都命中 0 行，不会重复写委派事件。
+    await this.stopEmployeeSurfaces(id);
     await this.writeAudit({
       userId: user?.id,
       username: user?.username,
@@ -369,6 +382,38 @@ export class EmployeeService {
       detail: { status: "archived" },
     });
     return this.findById(id);
+  }
+
+  /**
+   * 归档停机串联：把「停机面」委派给 EmployeeOffboardingService。
+   *
+   * 失败只 warn 不抛：`status = 'archived'` 与触发器停用已经落库，此刻抛错会让
+   * 调用方看到 500 却实际归档成功，误判成「可重试」而覆盖真实错误。停机事务
+   * 回滚时的兜底是 EmployeeDutyRunnerService 的 `e.status = 'published'` 过滤
+   * （防御性双保险）——归档员工照样不会被扫到。
+   */
+  private async stopEmployeeSurfaces(id: string): Promise<void> {
+    if (!this.offboarding) {
+      this.logger.warn(
+        `EmployeeOffboardingService not wired: employee ${id} archived without ` +
+          "duty/decision/delegation stop (charters stay enabled until manual cleanup)",
+      );
+      return;
+    }
+    try {
+      const result = await this.offboarding.onArchive(id);
+      this.logger.debug(
+        `employee ${id} offboarding applied: charters=${result.chartersDisabled} ` +
+          `decisions=${result.decisionsMarkedNeedsHuman} ` +
+          `delegations=${result.delegationsCancelled} ` +
+          `events=${result.delegationEventsAppended}`,
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee ${id} offboarding failed (main chain keeps archived): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
   }
 
   private async writeAudit(payload: {

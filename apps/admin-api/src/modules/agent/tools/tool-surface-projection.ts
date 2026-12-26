@@ -68,6 +68,9 @@ export const CAPABILITY_TO_TOOLS: Readonly<Record<string, readonly string[]>> =
     // employee_chat 门禁按 UNMAPPED_TOOL fail-closed（白名单放行也没用）；
     // 投影侧同一条映射决定「未授予时模型看不见 remember」。
     "memory.write": Object.freeze(["remember"]),
+    // Wave 34 · W34-3：员工侧委派（delegate_to_employee，仅 employee_chat）。
+    // 同一个键复用既有语义「把活交出去」：没有它可以读、可以请示，就是不能派活。
+    "delegation.propose": Object.freeze(["delegate_to_employee"]),
   });
 
 /**

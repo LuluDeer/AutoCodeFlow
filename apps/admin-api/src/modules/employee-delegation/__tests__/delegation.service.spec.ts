@@ -4,7 +4,11 @@ import { AuditService } from "../../audit/audit.service";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { WorkItemService } from "../../employee/objects/work-item.service";
 import { UserRole } from "../../users/entities/user.entity";
-import { EmployeeDelegationService } from "../delegation.service";
+import {
+  EmployeeDelegationService,
+  truncateHandoff,
+} from "../delegation.service";
+import { MAX_DELEGATION_DEPTH } from "../delegation-chain.util";
 
 /**
  * R40-S4 委派服务单测（假仓储 + 内存替身，未接真实 PG）。
@@ -75,6 +79,12 @@ const matchEq = (where: any, row: any): boolean => {
     "userId",
     "principalKind",
     "dispatchStatus",
+    // R71 链路：propose 的链内回环判重按 rootId 收范围；归档联动按
+    // to/from + status 挑行，两处都走 find({ where })，替身必须认这几个键。
+    "rootId",
+    "parentDelegationId",
+    "fromEmployeeId",
+    "toEmployeeId",
   ].every((k) =>
     where[k] === undefined ? true : matchField(where[k], row[k]),
   );
@@ -387,5 +397,189 @@ describe("EmployeeDelegationService", () => {
       expect.objectContaining({ employeeId: EMP_B.id }),
       expect.anything(),
     );
+  });
+
+  // ── R71 委派链：root / depth / 链内回环 / 归档联动 ────────────────────
+  // 直接往内存替身里塞历史行（等于库里的既有链），不走 propose，避免用被测逻辑
+  // 造测试数据。
+
+  /** 造一条历史委派行并塞进替身仓储。 */
+  const seedDelegation = (overrides: Record<string, any> = {}) => {
+    const row: any = {
+      id: "seed-1",
+      fromEmployeeId: EMP_C.id,
+      toEmployeeId: EMP_B.id,
+      fromUserId: ALICE.id,
+      rootId: "seed-1",
+      depth: 1,
+      parentDelegationId: null,
+      title: "历史委派",
+      handoffNote: "历史交接正文：客户账单需要核对",
+      expectedOutcome: "输出核对结果",
+      status: "pending",
+      workItemId: null,
+      decidedByUserId: null,
+      decidedAt: null,
+      rejectReason: null,
+      returnReason: null,
+      dueAt: null,
+      dispatchStatus: "pending_dispatch",
+      version: 1,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      updatedAt: new Date("2026-01-01T00:00:00Z"),
+      ...overrides,
+    };
+    repos.delegations.push(row);
+    return row;
+  };
+
+  it("(g) 正常继承 rootId：接在父单之后 → 同 rootId、depth+1、parent 指向父单", async () => {
+    const parent = seedDelegation({ id: "root-1", rootId: "root-1", depth: 1 });
+    const detail = await propose(ALICE, { parentDelegationId: parent.id });
+    expect(detail.rootId).toBe("root-1");
+    expect(detail.depth).toBe(2);
+    expect(detail.parentDelegationId).toBe("root-1");
+    // 落库行同口径（不是只在返回体里算对）
+    const saved = repos.delegations.find((r) => r.id === detail.id)!;
+    expect(saved.rootId).toBe("root-1");
+    expect(saved.depth).toBe(2);
+    expect(saved.parentDelegationId).toBe("root-1");
+  });
+
+  it("(g) 不传 parentDelegationId → 自成一链：rootId 等于自身 id、depth=1", async () => {
+    const detail = await propose(ALICE);
+    expect(detail.rootId).toBe(detail.id);
+    expect(detail.depth).toBe(1);
+    expect(detail.parentDelegationId).toBeNull();
+  });
+
+  it("(g) 超深：父单已在第 3 层 → 409 DELEGATION_CHAIN_DEPTH_EXCEEDED，不落库", async () => {
+    const root = seedDelegation({
+      id: "root-1",
+      rootId: "root-1",
+      depth: 1,
+      fromEmployeeId: EMP_C.id,
+      toEmployeeId: EMP_B.id,
+    });
+    const mid = seedDelegation({
+      id: "d-2",
+      rootId: "root-1",
+      depth: 2,
+      parentDelegationId: root.id,
+      fromEmployeeId: EMP_B.id,
+      toEmployeeId: EMP_C.id,
+    });
+    const leaf = seedDelegation({
+      id: "d-3",
+      rootId: "root-1",
+      depth: 3,
+      parentDelegationId: mid.id,
+      fromEmployeeId: EMP_C.id,
+      toEmployeeId: EMP_A.id,
+    });
+    expect(MAX_DELEGATION_DEPTH).toBe(3);
+    const before = repos.delegations.length;
+    await expect(
+      propose(ALICE, { parentDelegationId: leaf.id }),
+    ).rejects.toMatchObject({ errorCode: "DELEGATION_CHAIN_DEPTH_EXCEEDED" });
+    expect(repos.delegations).toHaveLength(before);
+  });
+
+  it("(g) 链内回环：同一条链里重复同一 (from,to) → 409 DELEGATION_CHAIN_CYCLE", async () => {
+    // 链根就是 A→B；再从它派生一次 A→B（同一段交接在链里重复）
+    const root = seedDelegation({
+      id: "root-1",
+      rootId: "root-1",
+      depth: 1,
+      fromEmployeeId: EMP_A.id,
+      toEmployeeId: EMP_B.id,
+    });
+    const before = repos.delegations.length;
+    await expect(
+      propose(ALICE, { parentDelegationId: root.id }),
+    ).rejects.toMatchObject({ errorCode: "DELEGATION_CHAIN_CYCLE" });
+    expect(repos.delegations).toHaveLength(before);
+  });
+
+  it("(g) 链内回环判重排除 rejected/cancelled：没发生的交接不永久占位", async () => {
+    const root = seedDelegation({
+      id: "root-1",
+      rootId: "root-1",
+      depth: 1,
+      fromEmployeeId: EMP_A.id,
+      toEmployeeId: EMP_B.id,
+      status: "cancelled",
+    });
+    const detail = await propose(ALICE, { parentDelegationId: root.id });
+    expect(detail.depth).toBe(2);
+    expect(detail.rootId).toBe("root-1");
+  });
+
+  it("(h) cancelForArchivedEmployee：双向收口 pending/accepted，且幂等", async () => {
+    const inbound = seedDelegation({
+      id: "in-1",
+      toEmployeeId: EMP_B.id,
+      status: "pending",
+    });
+    const outbound = seedDelegation({
+      id: "out-1",
+      fromEmployeeId: EMP_B.id,
+      toEmployeeId: EMP_C.id,
+      status: "accepted",
+    });
+    const done = seedDelegation({
+      id: "done-1",
+      toEmployeeId: EMP_B.id,
+      status: "completed",
+    });
+    const rejected = seedDelegation({
+      id: "rej-1",
+      fromEmployeeId: EMP_B.id,
+      toEmployeeId: EMP_C.id,
+      status: "rejected",
+    });
+
+    await expect(
+      service.cancelForArchivedEmployee(EMP_B.id, " 员工已离职归档 "),
+    ).resolves.toBe(2);
+
+    expect(inbound.status).toBe("cancelled");
+    expect(outbound.status).toBe("cancelled");
+    // 终态行不动
+    expect(done.status).toBe("completed");
+    expect(rejected.status).toBe("rejected");
+    // 交接正文原样保留（归档只收「会不会被执行」，不改历史）
+    expect(inbound.handoffNote).toBe("历史交接正文：客户账单需要核对");
+    expect(inbound.expectedOutcome).toBe("输出核对结果");
+    // 每行一条 cancel 事件，note 为原因（已 trim）
+    const cancels = repos.events.filter((e) => e.action === "cancel");
+    expect(cancels.map((e) => e.delegationId).sort()).toEqual([
+      "in-1",
+      "out-1",
+    ]);
+    expect(cancels.every((e) => e.toStatus === "cancelled")).toBe(true);
+    expect(cancels.every((e) => e.note === "员工已离职归档")).toBe(true);
+
+    // 幂等：第二次没有可迁移行 → 0，且不重复写事件
+    await expect(
+      service.cancelForArchivedEmployee(EMP_B.id, "员工已离职归档"),
+    ).resolves.toBe(0);
+    expect(repos.events.filter((e) => e.action === "cancel")).toHaveLength(2);
+  });
+
+  it("(h) cancelForArchivedEmployee：空 employeeId → 0，不查库", async () => {
+    await expect(service.cancelForArchivedEmployee("  ", "x")).resolves.toBe(0);
+    expect(repos.delegationRepo.find).not.toHaveBeenCalled();
+  });
+
+  it("(i) truncateHandoff：2KB 截断并保留尾部省略号，空白归一为 null", () => {
+    expect(truncateHandoff("  短正文 ")).toBe("短正文");
+    expect(truncateHandoff("   ")).toBeNull();
+    expect(truncateHandoff(null)).toBeNull();
+    const long = "账".repeat(5000);
+    const cut = truncateHandoff(long)!;
+    expect(cut.length).toBe(2048);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(cut.slice(0, 2047)).toBe(long.slice(0, 2047));
   });
 });
