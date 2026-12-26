@@ -95,10 +95,10 @@ describe("runDoctor", () => {
       executorsOnline: 3,
     });
     expect(textRun.report.policy.tools).toEqual({
-      total: 80,
-      enabled: 61,
+      total: 84,
+      enabled: 65,
       blocked: 19,
-      readonly: { total: 46, enabled: 46, blocked: 0 },
+      readonly: { total: 50, enabled: 50, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 0, blocked: 19 },
     });
@@ -119,7 +119,7 @@ describe("runDoctor", () => {
     expect(jsonRun.output).not.toContain(secretKey);
     const parsed = JSON.parse(jsonRun.output);
     expect(parsed.ok).toBe(true);
-    expect(parsed.policy.tools.total).toBe(80);
+    expect(parsed.policy.tools.total).toBe(84);
   });
 
   it("falls back /health/ready → /health and validates JWT identity via /auth/profile without leaking tokens", async () => {
@@ -312,10 +312,10 @@ describe("runDoctor", () => {
     );
     expect(readonlyPolicy.readonlyMode).toBe(true);
     expect(readonlyPolicy.tools).toEqual({
-      total: 80,
-      enabled: 46,
+      total: 84,
+      enabled: 50,
       blocked: 34,
-      readonly: { total: 46, enabled: 46, blocked: 0 },
+      readonly: { total: 50, enabled: 50, blocked: 0 },
       mutating: { total: 15, enabled: 0, blocked: 15 },
       destructive: { total: 19, enabled: 0, blocked: 19 },
     });
@@ -331,10 +331,10 @@ describe("runDoctor", () => {
       "update_task",
     ]);
     expect(allowlistPolicy.tools).toEqual({
-      total: 80,
-      enabled: 63,
+      total: 84,
+      enabled: 67,
       blocked: 17,
-      readonly: { total: 46, enabled: 46, blocked: 0 },
+      readonly: { total: 50, enabled: 50, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 2, blocked: 17 },
     });
@@ -344,10 +344,10 @@ describe("runDoctor", () => {
     );
     expect(wildcardPolicy.allowDestructiveMode).toBe("all");
     expect(wildcardPolicy.tools).toEqual({
-      total: 80,
-      enabled: 80,
+      total: 84,
+      enabled: 84,
       blocked: 0,
-      readonly: { total: 46, enabled: 46, blocked: 0 },
+      readonly: { total: 50, enabled: 50, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 19, blocked: 0 },
     });

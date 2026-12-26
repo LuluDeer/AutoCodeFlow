@@ -220,3 +220,127 @@ describe("R249 SEC: method/path in Error.message must be sanitized", () => {
     expect((await captureFrom("GET", clean)).message).toBe("ECONNREFUSED");
   });
 });
+
+// ---------------------------------------------------------------------------
+// P1 SEC: Pre-Truncation Credential Leak — credentials straddling the 256/512
+// truncation boundary must be scrubbed BEFORE sanitizeErrorText truncates,
+// otherwise the `@` / JWT dot / suffix gets clipped and partial plaintext leaks.
+// ---------------------------------------------------------------------------
+describe("P1 SEC: pre-truncation credential redaction in buildHttpError & sanitizeThrownError", () => {
+  const DETAIL_CAP = 256;
+  const SKELETON_CAP = 512;
+  const SAMPLE_JWT =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJhZG1pbiJ9.superSecretSig999";
+
+  async function captureFrom(
+    method: string,
+    path: string,
+    timeoutMs?: number,
+  ): Promise<Error> {
+    try {
+      await apiRequest(method, path, undefined, timeoutMs);
+    } catch (e) {
+      return e as Error;
+    }
+    throw new Error("expected apiRequest to reject");
+  }
+
+  it("scrubs URL userinfo straddling the 256-char cap in rawDetail BEFORE truncation", async () => {
+    const prefix = "x".repeat(DETAIL_CAP - 22);
+    const evilDetail = `${prefix} https://admin:SUPERSECRET99@db.internal:5432/prod`;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(false, { code: 500, message: evilDetail }, 500),
+    );
+    const err = await captureFrom("GET", "/tasks");
+    expect(err.message).not.toContain("SUPERSECRET99");
+    expect(err.message).not.toContain("admin:");
+    expect(err.message).toContain("https://[redact");
+  });
+
+  it("scrubs Bearer, acf_ key, and JWT straddling the 256-char cap in rawDetail and raw text", async () => {
+    const pad = "p".repeat(DETAIL_CAP - 15);
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        false,
+        { code: 401, message: `${pad} Bearer TOPSECRET_BEARER_TOKEN_123456` },
+        401,
+      ),
+    );
+    const errBearer = await captureFrom("GET", "/tasks");
+    expect(errBearer.message).not.toContain("TOPSECRET_BEARER");
+    expect(errBearer.message).toContain("Bearer [red");
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new Error("not json");
+      },
+      text: async () =>
+        `${"r".repeat(DETAIL_CAP - 10)} acf_live_secretKey9876543210 ${SAMPLE_JWT}`,
+    });
+    const errRaw = await captureFrom("GET", "/tasks");
+    expect(errRaw.message).not.toContain("acf_live_secretKey");
+    expect(errRaw.message).not.toContain("superSecretSig999");
+    expect(errRaw.message).not.toContain("eyJhbGciOi");
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        false,
+        { code: 500, message: `${"j".repeat(DETAIL_CAP - 20)} ${SAMPLE_JWT}` },
+        500,
+      ),
+    );
+    const errJwt = await captureFrom("GET", "/tasks");
+    expect(errJwt.message).not.toContain("eyJhbGciOi");
+    expect(errJwt.message).not.toContain("superSecretSig999");
+  });
+
+  it("scrubs credentials in path (512-char boundary) on raw-text HTTP error and timeout", async () => {
+    const pad = "a".repeat(SKELETON_CAP - 25);
+    const dirtyPath = `/proxy/${pad}?url=https://bot:PASSWD_LEAK@host.internal/x&k=acf_pathSecretKey12345`;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(false, { statusCode: 502, detail: "bad" }, 502),
+    );
+    const errHttp = await captureFrom("GET", dirtyPath);
+    expect(errHttp.message).not.toContain("PASSWD_LEAK");
+    expect(errHttp.message).not.toContain("acf_pathSecretKey");
+
+    fetchMock.mockImplementationOnce(
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_res, rej) => {
+          init.signal.addEventListener("abort", () => {
+            const e = new Error("aborted");
+            e.name = "AbortError";
+            rej(e);
+          });
+        }),
+    );
+    const errTimeout = await captureFrom("GET", dirtyPath, 20);
+    expect(errTimeout.message).not.toContain("PASSWD_LEAK");
+    expect(errTimeout.message).not.toContain("acf_pathSecretKey");
+  });
+
+  it("scrubs credentials straddling 512-char cap in thrown err.message and cause.message", async () => {
+    const pad = "e".repeat(SKELETON_CAP - 24);
+    const cause = new Error(
+      `${pad} https://svc:CAUSE_SECRET_PW@api.internal/v1 Bearer CAUSE_BEARER_TOK ${SAMPLE_JWT}`,
+    );
+    const net = new Error(
+      `${pad} connect failed https://ops:NET_SECRET_PW@api.internal acf_netSecretKey99999`,
+    );
+    Object.defineProperty(net, "cause", {
+      value: cause,
+      enumerable: true,
+      configurable: true,
+    });
+    fetchMock.mockRejectedValueOnce(net);
+
+    const err = await captureFrom("GET", "/x");
+    expect(err.message).not.toContain("NET_SECRET_PW");
+    expect(err.message).not.toContain("acf_netSecretKey");
+    expect(cause.message).not.toContain("CAUSE_SECRET_PW");
+    expect(cause.message).not.toContain("CAUSE_BEARER_TOK");
+    expect(cause.message).not.toContain("eyJhbGciOi");
+  });
+});

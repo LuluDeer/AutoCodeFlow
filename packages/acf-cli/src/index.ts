@@ -26,12 +26,16 @@
  *   acf doctor [--checks <csv>]
  *   acf gateway dry-run --model <aliasOrModel> [--key-id <id>] [--tokens <n>] [--max-tokens <n>] [--vision] [--tools]
  *   acf orch list | export <graphId> [-o <file>] | validate <file> | status <runId>
- *   acf agent sessions | export <sessionId> [--format md|html|json] [-o <file>]
+ *   acf agent sessions | export <sessionId> [--format md|html|json] [-o <file>] | open <sessionId> [--desktop|--web]
  *   acf agent kill-switch status | pause --reason <text> [--project <id>] | resume [--project <id>]
  *   acf presence
  *   acf subscriptions health [id] | replay-all <id>
  *   acf snippets list [--scope all|private|team] [-q <query>] | render <id> [--var key=val ...]
- *   acf mcp probe [serverId] | tools [-q <query>]
+ *   acf mcp probe [serverId] | tools [-q <query>] [--limit <n>] [--read-only] | oauth-status <id> | oauth-start <id> | oauth-revoke <id>
+ *   acf trigger <triggerId> [message] [--idempotency-key <key>] [--spool] | flush
+ *   acf maintenance list | active | calendar [--days 14]
+ *   acf delivery summary [--hours 24] | failures | endpoints | replay <ids...> [--dry-run]
+ *   acf policy explain [--tool ...] [--command ...] [--path ...] [--host ...] [--employee ...]
  *   acf evidence list | create --scope <type> --scope-id <id> --title <title> --from <iso> --to <iso> | verify <id>
  *   acf briefing [--hours 24] [--markdown] [--lang zh|en]
  *   acf exec-diff <baseId> <targetId> | --last-success <taskId> <executionId>
@@ -86,6 +90,10 @@ import {
   employeePreflightCommand,
 } from './commands/wave48-ops.js';
 import { registerInnovRadarCommands } from './commands/innov-radar.js';
+import { triggerCommand } from './commands/trigger.js';
+import { maintenanceCommand } from './commands/maintenance.js';
+import { deliveryCommand } from './commands/delivery.js';
+import { policyCommand } from './commands/policy.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { redactUrlUserInfo } from './redact.js';
 import { applyExamples } from './help.js';
@@ -206,6 +214,11 @@ program.addCommand(sessionShareCommand());
 program.addCommand(employeePreflightCommand());
 // Wave 50 INNOV-13：企业运维单屏雷达（radar）与 CI/CD 自动化门禁生成器（init-ci）。
 registerInnovRadarCommands(program);
+// Wave 51：入站触发器 + 本地持久 Spool / 维护窗口 / 出站投递诊断与重放 / 7 层策略溯源。
+program.addCommand(triggerCommand());
+program.addCommand(maintenanceCommand());
+program.addCommand(deliveryCommand());
+program.addCommand(policyCommand());
 
 // acf config show / set
 const configCmd = new Command('config').description('View or update CLI configuration');

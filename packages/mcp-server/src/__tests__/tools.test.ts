@@ -36,6 +36,7 @@ import {
   registerEmployeeTools,
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
+  registerGovernanceTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -57,6 +58,7 @@ const registerFns = [
   registerEmployeeTools,
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
+  registerGovernanceTools,
 ];
 
 function setup(): {
@@ -201,6 +203,11 @@ describe("tool registry surface", () => {
       "get_ops_briefing",
       "preflight_employee",
       "diff_sop_versions",
+      // Enterprise governance read-only tools (4):
+      "explain_policy",
+      "simulate_change_impact",
+      "check_maintenance_windows",
+      "get_delivery_diagnostics",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });

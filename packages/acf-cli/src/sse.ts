@@ -36,6 +36,7 @@ import axios from 'axios';
 import { StringDecoder } from 'node:string_decoder';
 import { normalizeApiBase } from './client.js';
 import { getApiUrl } from './config.js';
+import { redactCredentialText } from './redact.js';
 
 export interface SseMessage {
   event: string;
@@ -360,9 +361,10 @@ export async function streamAgentSession(
 
   const fail = (message: string): void => {
     if (finished) return;
-    emitFrame({ type: 'error', message });
+    const safeMessage = redactCredentialText(message);
+    emitFrame({ type: 'error', message: safeMessage });
     try {
-      options.onError?.(new Error(message));
+      options.onError?.(new Error(safeMessage));
     } catch {
       // ignore
     }

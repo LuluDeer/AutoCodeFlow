@@ -21,6 +21,7 @@ import {
   registerEmployeeTools,
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
+  registerGovernanceTools,
   registerTurnaroundTools,
   searchTools as reExported,
   withStructuredToolErrors,
@@ -255,7 +256,7 @@ describe("tool_search — MCP 注册", () => {
  *  - tags:["write"] / tags:["read"] 分别就是 34 / 42 个工具；
  *  - domain 标签 = TOOL_TIERS 的 tier（mutating / destructive / readonly）。
  */
-describe("tool_search — 生产 80 工具面的 access/domain 标签（R35-Q2）", () => {
+describe("tool_search — 生产 84 工具面的 access/domain 标签（R35-Q2）", () => {
   type Handler = (
     args: Record<string, unknown>,
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
@@ -301,6 +302,7 @@ describe("tool_search — 生产 80 工具面的 access/domain 标签（R35-Q2�
       registerEmployeeTools,
       registerEnterpriseTools,
       registerWave48DiagnosticTools,
+      registerGovernanceTools,
     ]) {
       (fn as (s: never, c: never) => void)(wrapped as never, call);
     }
@@ -319,7 +321,7 @@ describe("tool_search — 生产 80 工具面的 access/domain 标签（R35-Q2�
         .map(([name]) => name),
     );
 
-  it("34 个写工具全部 access=write 且不再带 read；46 个只读工具仍 read", async () => {
+  it("34 个写工具全部 access=write 且不再带 read；50 个只读工具仍 read", async () => {
     const handler = setupFullSurface().get("tool_search")!;
 
     const writeRows = await rowsOf(handler, { tags: ["write"], limit: 50 });
@@ -333,7 +335,7 @@ describe("tool_search — 生产 80 工具面的 access/domain 标签（R35-Q2�
     );
     expect(new Set(readRows.map((r) => r.name))).toEqual(namesOfTier("readonly"));
     expect(writeRows).toHaveLength(34);
-    expect(readRows).toHaveLength(46);
+    expect(readRows).toHaveLength(50);
     expect(writeRows.length + readRows.length).toBe(
       Object.keys(TOOL_TIERS).length,
     );

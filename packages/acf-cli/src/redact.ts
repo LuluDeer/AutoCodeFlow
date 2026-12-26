@@ -84,8 +84,15 @@ const JWT_RE =
 const ACF_API_KEY_RE = /(?<![A-Za-z0-9_-])acf_[A-Za-z0-9._-]{8,}/g;
 
 /**
+ * SSE 建流短效票据查询参数（`?ticket=<val>` / `&ticket=<val>` / `ticket=<val>`）：
+ * 防止 axios / 网络流报错把带 `?ticket=...` 的完整 URL 打印到终端或 NDJSON。
+ * 负向前瞻排除已打码的 `[redacted]` 与文档占位 `<...>`（幂等）。
+ */
+const SSE_TICKET_PARAM_RE = /(\bticket=)(?!\[redacted\]|<[^>\s]+>)[^&\s"'#)\]]+/gi;
+
+/**
  * R36 S1 + BUG-PLAT-13：文本凭据统一打码
- * （URL userinfo → 裸 Bearer → 裸 JWT → 本平台 `acf_` API Key）。
+ * （URL userinfo → 裸 Bearer → 裸 JWT → 本平台 `acf_` API Key → SSE `ticket=`）。
  *
  * 幂等：已打码的 `[redacted]` 不再命中任何一条规则。只做字符串替换，不 trim、
  * 不折叠空白——调用方（formatApiError）随后仍走 sanitizeErrorText。
@@ -97,6 +104,9 @@ export function redactCredentialText(text: string): string {
   }
   if (out.includes('eyJ')) out = out.replace(JWT_RE, REDACTED);
   if (out.includes('acf_')) out = out.replace(ACF_API_KEY_RE, REDACTED);
+  if (out.toLowerCase().includes('ticket=')) {
+    out = out.replace(SSE_TICKET_PARAM_RE, (_whole: string, prefix: string) => prefix + REDACTED);
+  }
   return out;
 }
 

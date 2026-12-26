@@ -30,6 +30,7 @@ import {
   registerEmployeeTools,
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
+  registerGovernanceTools,
 } from "./tools";
 import { registerResources } from "./resources";
 import { registerPrompts } from "./prompts";
@@ -65,6 +66,7 @@ registerTurnaroundTools(registering, apiRequest);
 registerEmployeeTools(registering, apiRequest);
 registerEnterpriseTools(registering, apiRequest);
 registerWave48DiagnosticTools(registering, apiRequest);
+registerGovernanceTools(registering, apiRequest);
 
 // Read-only MCP Resources (5 ResourceTemplates) and enterprise Prompts (4 templates).
 // Resources are strictly read-only GET projections reusing apiRequest without adding privileges.

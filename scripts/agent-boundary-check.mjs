@@ -664,6 +664,14 @@ console.log("── 1. 工具注册表 ──");
     "get_ops_briefing",
     "preflight_employee",
     "diff_sop_versions",
+    // 企业治理与诊断只读工具组（governance.ts 4 个工具）：面向外部 MCP 客户端（管理员/
+    // IDE/运维巡检）的策略溯源、变更爆炸半径模拟、维护窗口冻结评估与投递健康诊断，
+    // 属平台治理与变更前预检面（部分为 ADMIN-only 策略元观测），非内置 Agent 推理循环
+    // 默认工具面，刻意排除。
+    "explain_policy",
+    "simulate_change_impact",
+    "check_maintenance_windows",
+    "get_delivery_diagnostics",
   ];
 
   const ungated = mcpNames.filter(

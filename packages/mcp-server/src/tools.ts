@@ -76,7 +76,7 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
   // ---- tool_search ----------------------------------------------------------
   server.tool(
     "tool_search",
-    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 80 tools into the model context.",
+    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 84 tools into the model context.",
     {
       keyword: z.string().optional().describe("Keyword matched against tool names and descriptions"),
       tags: z.array(z.string()).optional().describe("Optional tags; any matching tag keeps a tool"),
@@ -122,6 +122,7 @@ export { registerTurnaroundTools } from "./tools/turnaround-tools";
 export { registerEmployeeTools } from "./tools/employee";
 export { registerEnterpriseTools } from "./tools/enterprise";
 export { registerWave48DiagnosticTools } from "./tools/wave48-diagnostics";
+export { registerGovernanceTools } from "./tools/governance";
 
 // N27：ToolSearch 纯函数的对外出口；注册块见下方 withStructuredToolErrors 包装。
 import { searchTools, type ToolDefinition } from "./tool-search";

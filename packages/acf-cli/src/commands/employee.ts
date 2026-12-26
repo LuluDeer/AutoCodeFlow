@@ -564,7 +564,7 @@ export function employeeCommand(): Command {
             );
             console.log(
               chalk.gray(
-                `  Next: acf employee ask ${employeeId} --session ${sid} --stream`,
+                `  Next: acf employee ask ${employeeId} --session ${sid} --stream "<message>"`,
               ),
             );
             return;
@@ -608,7 +608,7 @@ export function employeeCommand(): Command {
           }
           console.log(
             chalk.gray(
-              `  Next: acf employee ask ${employeeId} --session ${started.sessionId} --stream   # follow the reply live`,
+              `  Next: acf employee ask ${employeeId} --session ${started.sessionId} --stream "<message>"   # continue and stream the reply`,
             ),
           );
           return;

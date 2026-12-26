@@ -1,19 +1,22 @@
 /**
- * `acf mcp` — MCP server health probing and cached tool discovery.
+ * `acf mcp` — MCP server health probing, cached tool discovery, and OAuth 2.1 governance.
  *
  * Routes:
  *   POST /mcp-servers/:id/probe
  *   POST /mcp-servers/probe-all
  *   GET  /mcp-servers/tools/search
+ *   GET  /mcp-clients/:id/oauth/status
+ *   POST /mcp-clients/:id/oauth/start
+ *   POST /mcp-clients/:id/oauth/revoke
  */
 import { Command } from 'commander';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
-import { encodePathParam, pageOption } from '../args.js';
+import { encodePathParam, intOption } from '../args.js';
 import { redactUrlUserInfo } from '../redact.js';
-import { emitError } from '../ui.js';
+import { emitError, emitUsageError } from '../ui.js';
 
 export interface McpProbeItem {
   id?: string;
@@ -58,6 +61,7 @@ export interface McpToolSearchItem {
   name?: string;
   toolName?: string;
   description?: string | null;
+  readOnlyHint?: boolean;
   inputSchema?: Record<string, unknown>;
 }
 
@@ -66,8 +70,36 @@ export interface McpToolSearchEnvelope {
   tools?: McpToolSearchItem[];
   list?: McpToolSearchItem[];
   total?: number;
-  page?: number;
-  pageSize?: number;
+}
+
+export interface McpOAuthStatusResponse {
+  serverId: string;
+  serverName?: string;
+  configured: boolean;
+  authorized: boolean;
+  authRequired: boolean;
+  tokenExpiresAt: string | null;
+  tokenExpired: boolean;
+  scopes: string[];
+  fingerprintValid: boolean;
+  hasRefreshToken: boolean;
+  lastRefreshedAt: string | null;
+  revocationSupported: boolean;
+}
+
+export interface McpOAuthStartResponse {
+  authorizationUrl: string;
+  state: string;
+  expiresAt: string;
+  redirectUri: string;
+}
+
+export interface McpOAuthRevokeResponse {
+  ok: boolean;
+  serverId: string;
+  revoked: boolean;
+  remoteRevoked: boolean;
+  authRequired: boolean;
 }
 
 function isProbeOk(item: McpProbeItem): boolean {
@@ -265,23 +297,26 @@ export function mcpCommand(): Command {
       }
     });
 
-  // acf mcp tools [-q <query>]
+  // acf mcp tools [-q <query>] [--server <id>] [--limit <n>] [--read-only]
   cmd
     .command('tools')
     .description('Search cached tools across registered MCP servers')
-    .option('-q, --query <text>', 'Search keyword matching tool name, description, or server name')
+    .option('-q, --query <text>', 'Search keyword matching tool name, description, or server name (max 200 chars)')
     .option('--server <serverId>', 'Restrict results to a specific MCP server ID')
-    .option('-p, --page <n>', 'Page number', pageOption('--page'))
-    .option('-n, --page-size <n>', 'Page size', pageOption('--page-size'))
+    .option('--limit <n>', 'Max results to return (1..100)', intOption('--limit', 1, 100))
+    .option('--read-only', 'Only return tools declaring readOnlyHint=true')
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     .action(
       async (opts: {
         query?: string;
         server?: string;
-        page?: number;
-        pageSize?: number;
+        limit?: number;
+        readOnly?: boolean;
         json?: boolean;
       }) => {
+        if (opts.query && opts.query.length > 200) {
+          emitUsageError(`--query is limited to 200 characters (got ${opts.query.length})`);
+        }
         const spinner = ora('Searching MCP tools…').start();
         try {
           const data = await get<McpToolSearchEnvelope | McpToolSearchItem[]>(
@@ -289,8 +324,8 @@ export function mcpCommand(): Command {
             {
               q: opts.query,
               serverId: opts.server,
-              page: opts.page,
-              pageSize: opts.pageSize,
+              limit: opts.limit,
+              readOnlyOnly: opts.readOnly ? true : undefined,
             },
           );
           spinner.stop();
@@ -325,6 +360,166 @@ export function mcpCommand(): Command {
         }
       },
     );
+
+  // acf mcp oauth-status <id>
+  cmd
+    .command('oauth-status <id>')
+    .description('Inspect non-secret OAuth 2.1 authorization status for an MCP client (ADMIN)')
+    .option('--json', 'Emit raw JSON (CI-consumable)')
+    .action(async (id: string, opts: { json?: boolean }) => {
+      const spinner = ora(`Fetching OAuth 2.1 status for MCP client ${id}…`).start();
+      try {
+        const encodedId = encodePathParam(id, 'id');
+        const status = await get<McpOAuthStatusResponse>(
+          `/mcp-clients/${encodedId}/oauth/status`,
+        );
+        spinner.stop();
+        if (opts.json) {
+          console.log(JSON.stringify(status));
+          return;
+        }
+
+        const label = status.serverName ?? status.serverId ?? id;
+        const authBadge = status.authorized
+          ? chalk.green('authorized')
+          : status.authRequired
+            ? chalk.yellow('auth_required')
+            : chalk.gray('not_authorized');
+        console.log(`${chalk.bold('MCP Client :')} ${label} (${status.serverId ?? id})`);
+        console.log(`  Configured   : ${status.configured ? chalk.green('yes') : chalk.yellow('no')}`);
+        console.log(`  Auth State   : ${authBadge}`);
+        console.log(
+          `  Token Expiry : ${status.tokenExpiresAt ?? '-'}${status.tokenExpired ? chalk.red(' [expired]') : ''}`,
+        );
+        console.log(
+          `  Refresh Token: ${status.hasRefreshToken ? chalk.green('present') : chalk.gray('none')}`,
+        );
+        console.log(
+          `  Fingerprint  : ${status.fingerprintValid ? chalk.green('valid') : chalk.red('mismatch')}`,
+        );
+        console.log(
+          `  Scopes       : ${status.scopes?.length ? status.scopes.join(', ') : '-'}`,
+        );
+        console.log(
+          chalk.gray(
+            `  Last Refresh : ${status.lastRefreshedAt ?? '-'}  Revocation: ${status.revocationSupported ? 'supported' : 'local-only'}`,
+          ),
+        );
+      } catch (e: unknown) {
+        emitError('Failed to fetch MCP OAuth status', e, { spinner });
+      }
+    });
+
+  // acf mcp oauth-start <id>
+  cmd
+    .command('oauth-start <id>')
+    .description('Start OAuth 2.1 + PKCE (S256) authorization flow for an MCP client (ADMIN)')
+    .option('--redirect-uri <uri>', 'Override callback redirect URI (max 500 chars)')
+    .option('--scopes <csv>', 'Comma-separated OAuth scope overrides (max 50 scopes)')
+    .option('--resource <uri>', 'Optional RFC 8707 resource indicator URI (max 500 chars)')
+    .option('--json', 'Emit raw JSON (CI-consumable)')
+    .action(
+      async (
+        id: string,
+        opts: {
+          redirectUri?: string;
+          scopes?: string;
+          resource?: string;
+          json?: boolean;
+        },
+      ) => {
+        const body: Record<string, unknown> = {};
+        if (opts.redirectUri !== undefined) {
+          const trimmed = opts.redirectUri.trim();
+          if (!trimmed || trimmed.length > 500) {
+            emitUsageError('--redirect-uri must be 1..500 characters');
+          }
+          body.redirectUri = trimmed;
+        }
+        if (opts.scopes !== undefined) {
+          const scopes = opts.scopes
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (scopes.length === 0 || scopes.length > 50) {
+            emitUsageError('--scopes must contain 1..50 non-empty scopes');
+          }
+          if (scopes.some((s) => s.length > 128)) {
+            emitUsageError('Each OAuth scope must be at most 128 characters');
+          }
+          body.scopes = scopes;
+        }
+        if (opts.resource !== undefined) {
+          const trimmed = opts.resource.trim();
+          if (trimmed.length > 500) {
+            emitUsageError('--resource must be at most 500 characters');
+          }
+          if (trimmed) body.resource = trimmed;
+        }
+
+        const spinner = ora(`Starting OAuth 2.1 flow for MCP client ${id}…`).start();
+        try {
+          const encodedId = encodePathParam(id, 'id');
+          const started = await post<McpOAuthStartResponse>(
+            `/mcp-clients/${encodedId}/oauth/start`,
+            body,
+          );
+          if (opts.json) {
+            spinner.stop();
+            console.log(JSON.stringify(started));
+            return;
+          }
+          spinner.succeed(`OAuth 2.1 + PKCE authorization started for ${id}`);
+          console.log(`  Authorization URL : ${redactUrlUserInfo(started.authorizationUrl)}`);
+          console.log(chalk.gray(`  Redirect URI      : ${redactUrlUserInfo(started.redirectUri)}`));
+          console.log(chalk.gray(`  State             : ${started.state}`));
+          console.log(chalk.gray(`  Expires At        : ${started.expiresAt}`));
+          console.log(
+            chalk.cyan(
+              '  Next: Open the Authorization URL in your browser to complete consent before state expires.',
+            ),
+          );
+        } catch (e: unknown) {
+          emitError('Failed to start MCP OAuth flow', e, { spinner });
+        }
+      },
+    );
+
+  // acf mcp oauth-revoke <id>
+  cmd
+    .command('oauth-revoke <id>')
+    .description('Revoke stored OAuth 2.1 tokens for an MCP client and mark authRequired=true (ADMIN)')
+    .option('--json', 'Emit raw JSON (CI-consumable)')
+    .action(async (id: string, opts: { json?: boolean }) => {
+      const spinner = ora(`Revoking OAuth 2.1 tokens for MCP client ${id}…`).start();
+      try {
+        const encodedId = encodePathParam(id, 'id');
+        const result = await post<McpOAuthRevokeResponse>(
+          `/mcp-clients/${encodedId}/oauth/revoke`,
+        );
+        if (opts.json) {
+          spinner.stop();
+          console.log(JSON.stringify(result));
+          if (result.ok === false) process.exitCode = 1;
+          return;
+        }
+        if (result.ok !== false) {
+          spinner.succeed(`OAuth 2.1 tokens revoked for ${result.serverId ?? id}`);
+        } else {
+          spinner.fail(`OAuth 2.1 revoke did not complete for ${result.serverId ?? id}`);
+          process.exitCode = 1;
+        }
+        console.log(`  Local Revoked  : ${result.revoked ? chalk.green('yes') : chalk.yellow('no')}`);
+        console.log(
+          `  Remote Revoked : ${result.remoteRevoked ? chalk.green('yes') : chalk.gray('no')}`,
+        );
+        console.log(
+          `  Auth Required  : ${result.authRequired ? chalk.yellow('yes') : chalk.green('no')}`,
+        );
+      } catch (e: unknown) {
+        emitError('Failed to revoke MCP OAuth tokens', e, { spinner });
+      }
+    });
 
   return cmd;
 }

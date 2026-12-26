@@ -167,8 +167,11 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
     // 跨执行索引与模板实例化（两组顶层入口，README 与命令地图同步 74）。
     // employee(7) 由 CLI 员工命令组补：employee-desk（我的员工/目录/开会话/
     // 会话历史/任务板）+ agent 待审批队列与 grant/deny 处置（后者 ADMIN-only）。
+    // Wave 51：mcp oauth-status/start/revoke(+3) + agent open(+1) + trigger flush(+1)
+    //          + maintenance list/active/calendar(+3) + delivery summary/failures/endpoints/replay(+4)
+    //          + policy explain(+1) = +13 → 129
     const leaves = leafCommands(program);
-    expect(leaves.length).toBe(116);
+    expect(leaves.length).toBe(129);
   });
 });
 

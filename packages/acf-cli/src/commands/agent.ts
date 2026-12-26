@@ -1,10 +1,12 @@
 import { Command, InvalidArgumentError } from 'commander';
+import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
 import { encodePathParam, pageOption } from '../args.js';
+import { getApiUrl } from '../config.js';
 import { emitError, emitUsageError, statusColor, UsageError } from '../ui.js';
 
 // Field names aligned with the AgentSession entity
@@ -58,6 +60,112 @@ const EXPORT_FORMATS = ['md', 'markdown', 'html', 'json'] as const;
 const DEFAULT_RESUME_REASON = 'Resumed via acf CLI';
 const KILL_SWITCH_REASON_MAX = 500;
 const KILL_SWITCH_SCOPE_ID_MAX = 128;
+
+const ALLOWED_HANDOFF_SCHEMES = ['autocodeflow://', 'http://', 'https://'] as const;
+
+export interface SessionHandoffUrls {
+  sessionId: string;
+  desktopUrl: string;
+  webUrl: string;
+}
+
+/**
+ * Derive the Web Workbench origin cleanly from `--web-url` / `ACF_WEB_URL` /
+ * `getApiUrl()`, stripping any embedded URL userinfo and trailing `/api` prefix.
+ */
+function resolveWebBaseUrl(override?: string): string {
+  const raw = (override?.trim() || process.env['ACF_WEB_URL']?.trim() || getApiUrl()).trim();
+  try {
+    const parsed = new URL(raw);
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    let pathname = parsed.pathname.replace(/\/+$/, '');
+    if (pathname.endsWith('/api')) {
+      pathname = pathname.slice(0, -4).replace(/\/+$/, '');
+    }
+    parsed.pathname = pathname || '/';
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return raw.replace(/\/+$/, '').replace(/\/api$/, '');
+  }
+}
+
+/**
+ * Build Desktop (`autocodeflow://employee-session/<id>`) and Web
+ * (`<origin>/workbench?session=<id>`) handoff URLs for an agent session.
+ */
+export function buildSessionHandoffUrls(
+  sessionId: string,
+  opts: { employeeId?: string; webUrl?: string } = {},
+): SessionHandoffUrls {
+  const encodedSessionId = encodePathParam(sessionId, 'sessionId');
+  const trimmedSessionId = sessionId.trim();
+  const employeeId = opts.employeeId?.trim();
+  const employeeQuery = employeeId ? `employee=${encodeURIComponent(employeeId)}` : '';
+
+  const desktopUrl =
+    `autocodeflow://employee-session/${encodedSessionId}` +
+    (employeeQuery ? `?${employeeQuery}` : '');
+  const webBase = resolveWebBaseUrl(opts.webUrl);
+  const webUrl =
+    `${webBase}/workbench?session=${encodedSessionId}` +
+    (employeeQuery ? `&${employeeQuery}` : '');
+
+  return {
+    sessionId: trimmedSessionId,
+    desktopUrl,
+    webUrl,
+  };
+}
+
+/**
+ * Best-effort OS URL handler launch without shell interpolation.
+ */
+export function launchExternalUrl(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ launched: boolean; error?: string }> {
+  const allowed = ALLOWED_HANDOFF_SCHEMES.some((prefix) => url.startsWith(prefix));
+  if (!allowed || /[\s\x00-\x1f\x7f]/.test(url)) {
+    return Promise.resolve({ launched: false, error: 'Refused to launch unsafe URL' });
+  }
+  const [cmd, args]: [string, string[]] =
+    platform === 'darwin'
+      ? ['open', [url]]
+      : platform === 'win32'
+        ? ['cmd', ['/c', 'start', '', url]]
+        : ['xdg-open', [url]];
+
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(cmd, args, {
+        detached: true,
+        stdio: 'ignore',
+        ...(platform === 'win32' ? { windowsHide: true } : {}),
+      });
+      let settled = false;
+      const done = (result: { launched: boolean; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      child.once('error', (err: Error) => {
+        done({ launched: false, error: err.message });
+      });
+      child.once('spawn', () => {
+        if (typeof child.unref === 'function') child.unref();
+        done({ launched: true });
+      });
+    } catch (err: unknown) {
+      resolve({
+        launched: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+}
 
 function parseExportFormat(raw: string): ExportFormat {
   const normalized = raw.trim().toLowerCase();
@@ -415,6 +523,89 @@ export function agentCommand(): Command {
         emitError('Failed to resume kill switch', e, { spinner });
       }
     });
+
+  // acf agent open <sessionId> [--desktop|--web]
+  cmd
+    .command('open <sessionId>')
+    .description(
+      'Print or launch a CLI→Desktop (autocodeflow://employee-session/<id>) or Web Workbench handoff URL for an agent session',
+    )
+    .option('--desktop', 'Target AutoCodeFlow Desktop deep link (autocodeflow://employee-session/<id>) [default]')
+    .option('--web', 'Target Web Workbench URL (<origin>/workbench?session=<id>)')
+    .option('--employee <employeeId>', 'Optional employee ID hint appended to the handoff URL')
+    .option('--web-url <url>', 'Override Web console base URL (default: ACF_WEB_URL or derived from API URL)')
+    .option('--no-launch', 'Print the handoff URL without invoking the OS URL launcher')
+    .option('--json', 'Emit raw JSON without launching a GUI handler (CI-consumable)')
+    .action(
+      async (
+        sessionId: string,
+        opts: {
+          desktop?: boolean;
+          web?: boolean;
+          employee?: string;
+          webUrl?: string;
+          launch?: boolean;
+          json?: boolean;
+        },
+      ) => {
+        if (opts.desktop && opts.web) {
+          emitUsageError('Choose either --desktop or --web (not both)');
+        }
+        let urls: SessionHandoffUrls;
+        try {
+          urls = buildSessionHandoffUrls(sessionId, {
+            employeeId: opts.employee,
+            webUrl: opts.webUrl,
+          });
+        } catch (e: unknown) {
+          if (e instanceof UsageError) emitUsageError(e.message);
+          throw e;
+        }
+
+        const target: 'desktop' | 'web' = opts.web ? 'web' : 'desktop';
+        const url = target === 'web' ? urls.webUrl : urls.desktopUrl;
+
+        if (opts.json) {
+          console.log(
+            JSON.stringify({
+              sessionId: urls.sessionId,
+              target,
+              url,
+              desktopUrl: urls.desktopUrl,
+              webUrl: urls.webUrl,
+              launched: false,
+            }),
+          );
+          return;
+        }
+
+        let launched = false;
+        let launchError: string | undefined;
+        if (opts.launch !== false) {
+          const res = await launchExternalUrl(url);
+          launched = res.launched;
+          launchError = res.error;
+        }
+
+        const label = target === 'web' ? 'Web Workbench' : 'AutoCodeFlow Desktop';
+        console.log(
+          launched
+            ? chalk.green(`✔ Opened session ${urls.sessionId} in ${label}`)
+            : chalk.cyan(`Session handoff (${label}):`),
+        );
+        console.log(`  URL     : ${url}`);
+        if (target === 'desktop') {
+          console.log(chalk.gray(`  Web URL : ${urls.webUrl}`));
+        } else {
+          console.log(chalk.gray(`  Desktop : ${urls.desktopUrl}`));
+        }
+        if (launchError) {
+          console.log(
+            chalk.yellow(`  Note    : could not auto-launch (${launchError}) — open the URL manually`),
+          );
+        }
+      },
+    );
 
   return cmd;
 }

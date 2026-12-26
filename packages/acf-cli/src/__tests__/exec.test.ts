@@ -660,4 +660,59 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
       t.restore();
     }
   });
+
+  it('P2: reassembles multi-byte UTF-8 split across Buffer chunks and flushes trailing EOF done frame', async () => {
+    const t = await bootTail(false);
+    try {
+      const fullUtf8 = Buffer.from('data: "中文日志🚀"\n\nevent: done\ndata: [DONE]', 'utf8');
+      // Split right inside the 3-byte UTF-8 sequence for "中" (bytes 0xe4 0xb8 0xad)
+      const splitPoint = fullUtf8.indexOf(0xe4) + 1;
+      t.listeners['data']![0]!(fullUtf8.subarray(0, splitPoint));
+      t.listeners['data']![0]!(fullUtf8.subarray(splitPoint));
+      t.listeners['end']![0]!();
+      await t.join();
+
+      expect(t.stdout.join('')).toBe('中文日志🚀\n');
+      expect(t.stdout.join('')).not.toContain('\uFFFD');
+      expect(exitSpy).toHaveBeenCalledWith(0);
+      expect(process.exitCode).toBeUndefined();
+    } finally {
+      t.restore();
+    }
+  });
+
+  it('P2: scrubs SSE ticket=, URL userinfo, and Bearer credentials from stream error in human & --json modes', async () => {
+    const leakyErr = new Error(
+      'GET https://ops:s3cret@acf.internal/api/tasks/t-1/executions/e-1/logs/stream?ticket=TK-SECRET-999 failed with Bearer RAW_TOK_123',
+    );
+
+    const tHuman = await bootTail(false);
+    try {
+      tHuman.listeners['error']![0]!(leakyErr);
+      await tHuman.join();
+      const errOut = tHuman.stderr.join('');
+      expect(errOut).not.toContain('TK-SECRET-999');
+      expect(errOut).not.toContain('s3cret');
+      expect(errOut).not.toContain('RAW_TOK_123');
+      expect(errOut).toContain('ticket=[redacted]');
+      expect(errOut).toContain('https://[redacted]@acf.internal');
+      expect(errOut).toContain('Bearer [redacted]');
+    } finally {
+      tHuman.restore();
+    }
+
+    const tJson = await bootTail(true);
+    try {
+      tJson.listeners['error']![0]!(leakyErr);
+      await tJson.join();
+      expect(tJson.stderr).toHaveLength(1);
+      const payload = JSON.parse(tJson.stderr[0]!);
+      expect(payload.message).not.toContain('TK-SECRET-999');
+      expect(payload.message).not.toContain('s3cret');
+      expect(payload.message).not.toContain('RAW_TOK_123');
+      expect(payload.message).toContain('ticket=[redacted]');
+    } finally {
+      tJson.restore();
+    }
+  });
 });

@@ -1,7 +1,7 @@
 /**
  * PKG-03（S4-4）破坏性收敛闸单测：
  *
- * 1. 分级表覆盖不变量：TOOL_TIERS 键集合 == 运行时实际注册集合（80 个），防新增工具漏定级。
+ * 1. 分级表覆盖不变量：TOOL_TIERS 键集合 == 运行时实际注册集合（84 个），防新增工具漏定级。
  * 2. 注解不变量：readOnlyHint:true → readonly；destructiveHint:true → destructive。
  * 3. decideAccess 策略矩阵：默认拒绝破坏性；白名单 / wildcard 放行；只读模式全拒写；
  *    只读工具任何模式下不受影响。
@@ -25,6 +25,7 @@ import {
   registerEmployeeTools,
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
+  registerGovernanceTools,
   withStructuredToolErrors,
 } from "../tools";
 import {
@@ -52,6 +53,7 @@ const registerFns = [
   registerEmployeeTools,
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
+  registerGovernanceTools,
 ];
 
 function collectRegistered(): {
@@ -75,7 +77,7 @@ function collectRegistered(): {
   const call = vi.fn().mockResolvedValue({ ok: true });
   for (const fn of registerFns) fn(fakeServer as never, call as never);
   // tool_search 由结构化错误包装器注册（tools.ts 的 withStructuredToolErrors），
-  // 与 index.ts 的真实装配一致，这里同样过一遍以收集全部 80 个。
+  // 与 index.ts 的真实装配一致，这里同样过一遍以收集全部 84 个。
   withStructuredToolErrors(fakeServer as never);
   return { names, annotations };
 }
@@ -83,10 +85,10 @@ function collectRegistered(): {
 const DEFAULT_POLICY: AccessPolicy = { readonlyMode: false, allowDestructive: new Set() };
 
 describe("分级表覆盖不变量", () => {
-  it("分级表恰好覆盖全部已注册工具（实测 80 个），无多余 / 缺失", () => {
+  it("分级表恰好覆盖全部已注册工具（实测 84 个），无多余 / 缺失", () => {
     const { names } = collectRegistered();
-    expect(names).toHaveLength(80);
-    expect(new Set(names).size).toBe(80);
+    expect(names).toHaveLength(84);
+    expect(new Set(names).size).toBe(84);
     expect(Object.keys(TOOL_TIERS).sort()).toEqual([...new Set(names)].sort());
   });
 

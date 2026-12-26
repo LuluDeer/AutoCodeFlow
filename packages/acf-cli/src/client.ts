@@ -215,7 +215,7 @@ function getClient(): AxiosInstance {
 
 export async function get<T>(
   path: string,
-  params?: Record<string, string | number | undefined>,
+  params?: Record<string, string | number | boolean | undefined>,
 ): Promise<T> {
   const r = await getClient().get<unknown>(path, { params });
   return unwrap<T>(r.data);
@@ -229,7 +229,7 @@ export interface RawResponse {
 
 export async function getRaw(
   path: string,
-  params?: Record<string, string | number | undefined>,
+  params?: Record<string, string | number | boolean | undefined>,
 ): Promise<RawResponse> {
   const r = await getClient().get<ArrayBuffer>(path, {
     params,

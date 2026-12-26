@@ -374,6 +374,46 @@ export function redactUrlUserInfo(text: string): string {
 }
 
 /**
+ * `Bearer <token>`（RFC 6750 b64token 字符集）：大小写不敏感，保留原 `Bearer ` 前缀。
+ * `[` / `<` 不在字符集内，已打码的 `Bearer [redacted]` 与占位 `Bearer <token>` 幂等。
+ */
+const BEARER_TOKEN_RE = /(\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
+
+/**
+ * 裸 JWT：三段 base64url，header 与 payload 均以 `eyJ` 开头（JSON `{"` 前缀）。
+ */
+const JWT_RE =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g;
+
+/**
+ * 平台 API Key（`acf_<body ≥ 8 chars>`，大小写敏感：不误伤 `ACF_API_KEY` 环境变量名）。
+ */
+const ACF_API_KEY_RE = /(?<![A-Za-z0-9_-])acf_[A-Za-z0-9._-]{8,}/g;
+
+/**
+ * 错误通道文本凭据统一清洗（URL userinfo → 裸 Bearer → 裸 JWT → `acf_` API Key）。
+ *
+ * 必须在任何长度截断（`sanitizeErrorText` 256/512 字符封顶）**之前**调用：
+ * 否则横跨截断边界的 `https://user:pass@host`、`Bearer ...`、`acf_...` 或 JWT 会被
+ * 截掉特征边界（如 `@` 或第三段），使下游脱敏漏网并把半截明文凭据送入 LLM 上下文。
+ *
+ * 幂等：已打码的 `[redacted]` 不再命中任何一条规则；无凭据文本逐字节不变。
+ */
+export function redactCredentialText(text: string): string {
+  let out = redactUrlUserInfo(text);
+  if (out.toLowerCase().includes('bearer')) {
+    out = out.replace(BEARER_TOKEN_RE, (_whole: string, prefix: string) => prefix + REDACTED);
+  }
+  if (out.includes('eyJ')) {
+    out = out.replace(JWT_RE, REDACTED);
+  }
+  if (out.includes('acf_')) {
+    out = out.replace(ACF_API_KEY_RE, REDACTED);
+  }
+  return out;
+}
+
+/**
  * 对任意嵌套结构里的**字符串叶子**做 URL userinfo 打码（返回新结构，不改原值）。
  *
  * 用于 `structuredContent.params`：先经 `redactSensitive` 做键级剥除，再走本函数

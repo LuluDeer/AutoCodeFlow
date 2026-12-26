@@ -814,7 +814,7 @@ describe('acf mcp', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('tools calls GET /mcp-servers/tools/search with -q query', async () => {
+  it('tools calls GET /mcp-servers/tools/search with strict McpToolSearchQueryDto params', async () => {
     mockedGet.mockResolvedValueOnce({
       items: [
         {
@@ -828,15 +828,89 @@ describe('acf mcp', () => {
     });
     const logs = captureConsoleLog();
 
-    await runCmd(mcpCommand(), ['mcp', 'tools', '-q', 'jira']);
+    await runCmd(mcpCommand(), [
+      'mcp',
+      'tools',
+      '-q',
+      'jira',
+      '--server',
+      'srv-1',
+      '--limit',
+      '25',
+      '--read-only',
+    ]);
 
     expect(mockedGet).toHaveBeenCalledWith('/mcp-servers/tools/search', {
       q: 'jira',
-      serverId: undefined,
-      page: undefined,
-      pageSize: undefined,
+      serverId: 'srv-1',
+      limit: 25,
+      readOnlyOnly: true,
     });
     expect(logs.join('\n')).toContain('jira_create_issue');
+  });
+
+  it('tools rejects removed --page and out-of-range --limit at parse stage', async () => {
+    await expect(
+      runCmd(mcpCommand(), ['mcp', 'tools', '--page', '1']),
+    ).rejects.toBeInstanceOf(CommanderError);
+    await expect(
+      runCmd(mcpCommand(), ['mcp', 'tools', '--limit', '101']),
+    ).rejects.toBeInstanceOf(CommanderError);
+    expect(mockedGet).not.toHaveBeenCalled();
+  });
+
+  it('oauth-status, oauth-start, and oauth-revoke call /mcp-clients/:id/oauth/* with encoded id', async () => {
+    mockedGet.mockResolvedValueOnce({
+      serverId: 'srv/1',
+      serverName: 'github-mcp',
+      configured: true,
+      authorized: true,
+      authRequired: false,
+      tokenExpiresAt: '2026-12-27T00:00:00.000Z',
+      tokenExpired: false,
+      scopes: ['repo:read'],
+      fingerprintValid: true,
+      hasRefreshToken: true,
+      lastRefreshedAt: '2026-12-26T20:00:00.000Z',
+      revocationSupported: true,
+    });
+    const statusLogs = captureConsoleLog();
+    await runCmd(mcpCommand(), ['mcp', 'oauth-status', 'srv/1']);
+    expect(mockedGet).toHaveBeenCalledWith('/mcp-clients/srv%2F1/oauth/status');
+    expect(statusLogs.join('\n')).toContain('github-mcp');
+    expect(statusLogs.join('\n')).toContain('authorized');
+
+    mockedPost.mockResolvedValueOnce({
+      authorizationUrl: 'https://auth.example.com/authorize?state=st-1',
+      state: 'st-1',
+      expiresAt: '2026-12-26T21:00:00.000Z',
+      redirectUri: 'https://acf.example.com/api/mcp-clients/oauth/callback',
+    });
+    const startLogs = captureConsoleLog();
+    await runCmd(mcpCommand(), [
+      'mcp',
+      'oauth-start',
+      'srv/1',
+      '--scopes',
+      'repo:read,issues:write',
+      '--json',
+    ]);
+    expect(mockedPost).toHaveBeenCalledWith('/mcp-clients/srv%2F1/oauth/start', {
+      scopes: ['repo:read', 'issues:write'],
+    });
+    expect(JSON.parse(startLogs[0]!)).toMatchObject({ state: 'st-1' });
+
+    mockedPost.mockResolvedValueOnce({
+      ok: true,
+      serverId: 'srv/1',
+      revoked: true,
+      remoteRevoked: true,
+      authRequired: true,
+    });
+    const revokeLogs = captureConsoleLog();
+    await runCmd(mcpCommand(), ['mcp', 'oauth-revoke', 'srv/1', '--json']);
+    expect(mockedPost).toHaveBeenCalledWith('/mcp-clients/srv%2F1/oauth/revoke');
+    expect(JSON.parse(revokeLogs[0]!)).toMatchObject({ ok: true, revoked: true });
   });
 
   it('BUG-PLAT-13: redacts url, error, and lastError on single & batch probe (human & --json)', async () => {

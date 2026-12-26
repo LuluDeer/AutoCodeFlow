@@ -795,6 +795,12 @@ export function parseDtoClass(rawText, className) {
       j += 1;
     }
     const declText = body.slice(i, j);
+    // 跳过静态辅助字段/方法（如 `static formatDeniedError = ...`），它们不是实例请求 DTO 字段。
+    if (/^\s*(?:(?:public|private|protected)\s+)?static\b/.test(declText)) {
+      decorators = [];
+      i = j + 1;
+      continue;
+    }
     const pm = /^\s*([A-Za-z0-9_$]+)\s*(\?)?\s*(?::\s*([^;=]+))?/.exec(declText);
     if (pm) {
       const type = pm[3] ? pm[3].trim() : null;

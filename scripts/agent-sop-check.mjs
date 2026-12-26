@@ -1244,6 +1244,12 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "get_ops_briefing",
     "preflight_employee",
     "diff_sop_versions",
+    // 企业治理与诊断只读工具组（governance.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的只读策略溯源、变更影响模拟、维护窗口检查与投递健康诊断，非内置 Agent 工具面。
+    "explain_policy",
+    "simulate_change_impact",
+    "check_maintenance_windows",
+    "get_delivery_diagnostics",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。

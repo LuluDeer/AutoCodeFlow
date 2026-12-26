@@ -18,11 +18,13 @@
  * 两者叠加使 `acf exec tail` 在任何路径上都不工作。
  */
 import { Command } from 'commander';
+import { StringDecoder } from 'node:string_decoder';
 import axios from 'axios';
 import chalk from 'chalk';
 import { get, post, normalizeApiBase } from '../client.js';
 import { encodePathParam } from '../args.js';
 import { getApiUrl } from '../config.js';
+import { redactCredentialText } from '../redact.js';
 import { emitError, emitErrorJson, EXIT_CODES } from '../ui.js';
 // 失败原因 → 可操作建议（与 task trigger --wait 的出口同源，见 tasks.ts）。
 import { FAILURE_REASON_HINTS } from './tasks.js';
@@ -49,6 +51,8 @@ export interface SseMessage {
  */
 export function createSseParser(onMessage: (msg: SseMessage) => void): {
   feed: (chunk: string) => void;
+  /** Flush any trailing partial line / frame at EOF without a final blank line. */
+  flush: () => void;
 } {
   let buffer = '';
   let eventName = 'message';
@@ -81,6 +85,19 @@ export function createSseParser(onMessage: (msg: SseMessage) => void): {
           dataLines.push(line.slice(5).trimStart());
         }
       }
+    },
+    flush() {
+      if (buffer.length > 0) {
+        let line = buffer;
+        buffer = '';
+        if (line.endsWith('\r')) line = line.slice(0, -1);
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      dispatch();
     },
   };
 }
@@ -197,11 +214,20 @@ export function execCommand(): Command {
         // …` 把断流当成功。sawDone 记录是否见过 done 帧：见过才 exit(0)，
         // 否则明示日志流中断并以非零码退出。
         let sawDone = false;
+        let idleTimer: NodeJS.Timeout | undefined;
+        const clearIdleTimer = (): void => {
+          if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = undefined;
+          }
+        };
         const parser = createSseParser((msg) => {
           if (msg.event === 'done') {
             sawDone = true;
+            clearIdleTimer();
             if (!opts.json) process.stderr.write(chalk.gray('[tail] done\n'));
             process.exit(0);
+            return;
           }
           if (msg.event !== 'message') return;
           try {
@@ -225,7 +251,6 @@ export function execCommand(): Command {
         // 永不返回）。自收到首帧起，任意数据帧重置窗口；连续 60s 无任何数据帧
         // 即判静默，以非零码退出并提示重连。
         const IDLE_TIMEOUT_MS = 60_000;
-        let idleTimer: NodeJS.Timeout | undefined;
         const armIdleTimer = (): void => {
           if (idleTimer) clearTimeout(idleTimer);
           idleTimer = setTimeout(() => {
@@ -248,21 +273,24 @@ export function execCommand(): Command {
           // 不绑架退出；测试里不残留挂起定时器拖慢 vitest）。
           if (typeof idleTimer.unref === 'function') idleTimer.unref();
         };
-        const clearIdleTimer = (): void => {
-          if (idleTimer) {
-            clearTimeout(idleTimer);
-            idleTimer = undefined;
-          }
-        };
         armIdleTimer();
 
         const stream = res.data as NodeJS.ReadableStream;
+        // Use StringDecoder('utf8') so multi-byte UTF-8 sequences split across TCP
+        // chunks are reassembled cleanly instead of emitting replacement characters.
+        const decoder = new StringDecoder('utf8');
         stream.on('data', (chunk: Buffer | string) => {
           armIdleTimer(); // 任意数据帧（含心跳注释行）都重置空闲窗口
-          parser.feed(chunk.toString('utf-8'));
+          const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+          if (text) parser.feed(text);
         });
         stream.on('end', () => {
           clearIdleTimer();
+          const tail = decoder.end();
+          if (tail) parser.feed(tail);
+          // Flush any trailing line/frame delivered before EOF without a final blank line
+          // BEFORE checking sawDone so a trailing `event: done` or final log line is never dropped.
+          parser.flush();
           if (sawDone) {
             process.exit(0);
             // 防穿透：测试里 process.exit 常被钉成桩（正常返回），结构上
@@ -288,13 +316,14 @@ export function execCommand(): Command {
         });
         stream.on('error', (err: Error) => {
           clearIdleTimer();
+          const safeMsg = redactCredentialText(err?.message || 'unknown stream error');
           if (opts.json) {
             emitErrorJson(
               'tail stream error',
-              localStreamError('CLI_EXEC_STREAM_ERROR', `[tail] stream error: ${err.message}`),
+              localStreamError('CLI_EXEC_STREAM_ERROR', `[tail] stream error: ${safeMsg}`),
             );
           } else {
-            process.stderr.write(chalk.red(`[tail] stream error: ${err.message}\n`));
+            process.stderr.write(chalk.red(`[tail] stream error: ${safeMsg}\n`));
           }
           process.exit(1);
         });

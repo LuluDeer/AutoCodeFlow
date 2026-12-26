@@ -193,7 +193,7 @@ export const EXAMPLES: Record<string, string[]> = {
   'employee ask': [
     'acf employee ask <employeeId> "summarize the daily orders" --stream',
     'git diff | acf employee ask <employeeId> --stream   # piped stdin',
-    'acf employee ask <employeeId> --session <agentSessionId> --stream --json',
+    'acf employee ask <employeeId> --session <agentSessionId> "follow up" --stream --json',
     'acf employee ask <employeeId> "review this" --file report.md --plan',
   ],
   'employee sessions': [
@@ -278,6 +278,11 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf agent export <sessionId> --format html -o incident-report.html   # self-contained printable HTML',
     'acf agent export <sessionId> --format json   # raw transcript to stdout',
   ],
+  'agent open': [
+    'acf agent open <sessionId> --desktop   # print/launch autocodeflow://employee-session/<id>',
+    'acf agent open <sessionId> --web --no-launch   # print Web Workbench URL',
+    'acf agent open <sessionId> --desktop --json   # structured handoff URLs for scripts',
+  ],
   'agent kill-switch status': [
     'acf agent kill-switch status',
     'acf agent kill-switch status --json',
@@ -313,7 +318,59 @@ export const EXAMPLES: Record<string, string[]> = {
   ],
   'mcp tools': [
     'acf mcp tools   # list cached tools across MCP servers',
-    'acf mcp tools -q invoice --json',
+    'acf mcp tools -q invoice --limit 20 --read-only --json',
+  ],
+  'mcp oauth-status': [
+    'acf mcp oauth-status <serverId>   # inspect non-secret OAuth 2.1 posture (ADMIN)',
+    'acf mcp oauth-status <serverId> --json',
+  ],
+  'mcp oauth-start': [
+    'acf mcp oauth-start <serverId>   # start OAuth 2.1 + PKCE (S256) authorization flow (ADMIN)',
+    'acf mcp oauth-start <serverId> --scopes read,write --json',
+  ],
+  'mcp oauth-revoke': [
+    'acf mcp oauth-revoke <serverId>   # revoke stored OAuth tokens and mark authRequired=true (ADMIN)',
+    'acf mcp oauth-revoke <serverId> --json',
+  ],
+  trigger: [
+    'acf trigger <triggerId> "deploy release v1.2" --idempotency-key rel-2026-12-26',
+    'cat event.json | acf trigger <triggerId> - --spool   # read payload from stdin; spool locally if offline',
+  ],
+  'trigger flush': [
+    'acf trigger flush   # drain queued offline triggers from ~/.acf/trigger-spool/inbox',
+    'acf trigger flush --retry-failed --json',
+  ],
+  'maintenance list': [
+    'acf maintenance list   # list configured enterprise maintenance windows',
+    'acf maintenance list --mode freeze_block --enabled --json',
+  ],
+  'maintenance active': [
+    'acf maintenance active   # check if a release freeze or maintenance window is active now',
+    'acf maintenance active --project <projectId> --tags prod,billing --json',
+  ],
+  'maintenance calendar': [
+    'acf maintenance calendar --days 14   # 14-day maintenance timeline & scheduled-task collision summary',
+    'acf maintenance calendar --days 30 --project <projectId> --json',
+  ],
+  'delivery summary': [
+    'acf delivery summary --hours 24   # outbound delivery health across subscriptions, outbox, IM & A2A',
+    'acf delivery summary --hours 72 --json',
+  ],
+  'delivery failures': [
+    'acf delivery failures --source event_subscription --status-code 502',
+    'acf delivery failures --hours 24 --json',
+  ],
+  'delivery endpoints': [
+    'acf delivery endpoints --status failing   # per-destination health scorecards',
+    'acf delivery endpoints --hours 24 --json',
+  ],
+  'delivery replay': [
+    'acf delivery replay <id1> <id2> --dry-run   # preview dead-letter replay without sending HTTP',
+    'acf delivery replay <id1> --reason "downstream recovered" --json',
+  ],
+  'policy explain': [
+    'acf policy explain --tool trigger_task --employee <employeeId>   # trace all 7 governance layers',
+    'acf policy explain --command "rm -rf /tmp/x" --path /etc/hosts --host api.github.com --json',
   ],
   'evidence list': [
     'acf evidence list   # list compliance evidence packs (ADMIN)',
