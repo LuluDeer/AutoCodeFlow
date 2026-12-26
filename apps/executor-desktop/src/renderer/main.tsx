@@ -11,6 +11,7 @@ import {
 import { applyStoredUiFontSize } from './theme/ui-font-size';
 import { ipcErrorMessage } from './ipc-error';
 import './styles/globals.css';
+import './styles/desktop-motion-polish.css';
 
 // 启动即恢复界面字号：在 React 挂载与任何异步 IPC 之前同步写入根元素，
 // 避免重启后先以 14px 默认值渲染、进设置页才生效的闪动。

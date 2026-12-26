@@ -49,9 +49,12 @@
  * 仍会再做一次白名单归一，是本层之后的第二道闸。
  */
 export const DEEP_LINK_SCHEME_PREFIX = 'acf://';
+/** UX-F8：云端员工会话接力协议前缀（仅允许白名单 `employee-session/<sessionId>` 路由）。 */
+export const AUTOCODEFLOW_SCHEME_PREFIX = 'autocodeflow://';
+export const EMPLOYEE_SESSION_DEEP_LINK_HOST = 'employee-session';
 
 /** 与 renderer `TAB_WHITELIST` 对齐；顺序无意义。 */
-export const DEEP_LINK_TABS = ['status', 'config', 'history', 'apps', 'workbench', 'console'] as const;
+export const DEEP_LINK_TABS = ['status', 'config', 'history', 'apps', 'workbench', 'console', 'employee'] as const;
 
 export type DeepLinkTab = (typeof DEEP_LINK_TABS)[number];
 export type DeepLinkHistoryStatus = 'success' | 'failed' | 'running';
@@ -64,6 +67,8 @@ export interface TabSwitchDetailLike {
   historyStatusFilter?: DeepLinkHistoryStatus;
   executorId?: string;
   workbenchSessionId?: string;
+  employeeSessionId?: string;
+  employeeId?: string;
 }
 
 /** 单字段上限，与 renderer `DEEP_LINK_FIELD_MAX` / preload `SWITCH_TAB_FIELD_MAX` 一致。 */
@@ -72,6 +77,12 @@ export const DEEP_LINK_FIELD_MAX = 256;
 export const DEEP_LINK_URL_MAX = 8192;
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+/**
+ * 云端员工会话 ID / 员工 ID 严格 UUID 形状白名单（8-4-4-4-12 十六进制，大小写不敏感）。
+ * 与 renderer `employee-popout.ts`、主进程 `employee-window.ts` 及后端 `ParseUuidShapePipe`
+ * 保持逐字节一致：保证深链放行的 sessionId 绝不被 employee-popout 静默丢弃。
+ */
+export const EMPLOYEE_SESSION_ID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const EXECUTION_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 const EXECUTOR_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 // \p{L}/\p{N} 含中文等 Unicode 字母数字；空格、点、下划线、连字符是任务名常见字符。
@@ -133,6 +144,13 @@ function applyQueryField(detail: TabSwitchDetailLike, key: string, value: string
     case 'console':
       if (key === 'executor' && isValidExecutorId(value)) detail.executorId = value;
       return;
+    case 'employee':
+      if (key === 'session' && !detail.employeeSessionId && EMPLOYEE_SESSION_ID_RE.test(value)) {
+        detail.employeeSessionId = value;
+      } else if (key === 'employee' && EMPLOYEE_SESSION_ID_RE.test(value)) {
+        detail.employeeId = value;
+      }
+      return;
     default:
       // status / config / apps：没有任何可携带字段，全部丢弃。
       return;
@@ -140,15 +158,68 @@ function applyQueryField(detail: TabSwitchDetailLike, key: string, value: string
 }
 
 /**
+ * 解析 `autocodeflow://employee-session/<sessionId>` 白名单接力深链：
+ * 只允许 `employee-session/<sessionId>`（可带可选单前导/尾斜杠及可选 `?employee=<id>`），
+ * 路径段未经 URL 解码直接走严格 UUID 形状正则（与 `employee-popout.ts` / `employee-window.ts`
+ * 同口径）；可选 `?employee=` 非法时仅丢弃该查询字段并保留合法 `sessionId`。
+ */
+function parseEmployeeSessionDeepLink(rest: string): TabSwitchDetailLike | null {
+  const queryStart = rest.indexOf('?');
+  const rawTarget = queryStart === -1 ? rest : rest.slice(0, queryStart);
+  const queryPart = queryStart === -1 ? '' : rest.slice(queryStart + 1);
+  if (queryPart.includes('?')) return null;
+
+  let normalized = rawTarget;
+  if (normalized.startsWith('/')) normalized = normalized.slice(1);
+  if (normalized.endsWith('/')) normalized = normalized.slice(0, -1);
+  const segments = normalized.split('/');
+  if (segments.length !== 2) return null;
+  const [host, sessionId] = segments;
+  if (host !== EMPLOYEE_SESSION_DEEP_LINK_HOST) return null;
+  if (!EMPLOYEE_SESSION_ID_RE.test(sessionId)) return null;
+
+  const detail: TabSwitchDetailLike = {
+    tab: 'employee',
+    employeeSessionId: sessionId,
+  };
+  if (queryPart === '') return detail;
+
+  const seen = new Set<string>();
+  for (const segment of queryPart.split('&')) {
+    if (segment === '') continue;
+    const eq = segment.indexOf('=');
+    if (eq <= 0) continue;
+    const key = segment.slice(0, eq);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const value = decodeQueryValue(segment.slice(eq + 1));
+    if (value === null || value.length > DEEP_LINK_FIELD_MAX) continue;
+    // 路径已给出权威 sessionId，query 仅允许补充合法 employeeId，不覆盖 sessionId。
+    if (key === 'employee' && EMPLOYEE_SESSION_ID_RE.test(value)) {
+      detail.employeeId = value;
+    }
+  }
+  return detail;
+}
+
+/**
  * 把一条系统深链解析成 `TabSwitchDetail` 形状；任何不合法形态返回 null。
+ *
+ * 支持两条封闭白名单协议：
+ *  1) `acf://<tab>[?query]`；
+ *  2) `autocodeflow://employee-session/<sessionId>[?employee=<employeeId>]`。
  *
  * 纯函数：不读环境、不抛错、不修改入参；`undefined` / `null` / 非字符串一律 null。
  */
 export function parseDeepLink(url: string | undefined | null): TabSwitchDetailLike | null {
   if (typeof url !== 'string') return null;
   if (url.length === 0 || url.length > DEEP_LINK_URL_MAX) return null;
-  if (!url.startsWith(DEEP_LINK_SCHEME_PREFIX)) return null;
   if (RAW_FORBIDDEN_RE.test(url)) return null;
+
+  if (url.startsWith(AUTOCODEFLOW_SCHEME_PREFIX)) {
+    return parseEmployeeSessionDeepLink(url.slice(AUTOCODEFLOW_SCHEME_PREFIX.length));
+  }
+  if (!url.startsWith(DEEP_LINK_SCHEME_PREFIX)) return null;
 
   const rest = url.slice(DEEP_LINK_SCHEME_PREFIX.length);
   const queryStart = rest.indexOf('?');
@@ -178,14 +249,19 @@ export function parseDeepLink(url: string | undefined | null): TabSwitchDetailLi
 }
 
 /**
- * 从 argv（`process.argv` / `second-instance` 的 argv）里找**第一个**以 `acf://`
- * 开头的参数并原样返回；找不到返回 null。不校验内容（交给 `parseDeepLink`），
- * 不 trim、不匹配其它协议、不扫描非字符串项。
+ * 从 argv（`process.argv` / `second-instance` 的 argv）里找**第一个**以受支持协议
+ * (`acf://` 或 `autocodeflow://`) 开头的参数并原样返回；找不到返回 null。不校验内容
+ * （交给 `parseDeepLink`），不 trim、不匹配其它协议、不扫描非字符串项。
  */
 export function deepLinkFromArgv(argv: readonly string[]): string | null {
   if (!Array.isArray(argv)) return null;
   for (const arg of argv) {
-    if (typeof arg === 'string' && arg.startsWith(DEEP_LINK_SCHEME_PREFIX)) return arg;
+    if (
+      typeof arg === 'string' &&
+      (arg.startsWith(DEEP_LINK_SCHEME_PREFIX) || arg.startsWith(AUTOCODEFLOW_SCHEME_PREFIX))
+    ) {
+      return arg;
+    }
   }
   return null;
 }

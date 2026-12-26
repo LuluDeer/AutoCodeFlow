@@ -39,7 +39,7 @@ import {
 import { createSettingsResourcesService, decodeWorkspaceTarget, isSettingsResourceKind, type SettingsBridgeEnvelope, type SettingsResourcesService } from './settings-resources';
 import { probeLocalProviders, testLocalProvider } from './provider';
 import { ConfigStore } from '../config-store';
-import { activeTerminalCount, createTerminalSession, killTerminal, onTerminalData, resizeTerminal, writeTerminal } from './terminal-pty';
+import { activeTerminalCount, createTerminalSession, disposeAllTerminals, killTerminal, onTerminalData, resizeTerminal, writeTerminal } from './terminal-pty';
 import { parseTerminalSessionId } from './terminal-session-id';
 import { WORKSPACE_FILE_CHANGE_CHANNEL, WorkspaceFileWatcher } from './workspace-file-watcher';
 import { SESSION_PERMISSION_MODES, type SessionPermissionMode, type TerminalSessionResult } from './types';
@@ -675,9 +675,9 @@ function registerSessionIpcHandlers(
 
   ipcMain.handle('localAgent:getSession', (_event, id: unknown) => localAgentCall('getSession', () => localAgentService.getSession(localAgentString(id, 'id'))));
 
-  ipcMain.handle('localAgent:createSession', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('createSession', async () => {
+  ipcMain.handle('localAgent:createSession', (_event, input: unknown) =>
+    localAgentCall('createSession', async () => {
+      const value = localAgentRecord(input);
       const parentId = typeof value.parentId === 'string' ? localAgentString(value.parentId, 'parentId') : '';
       if (value.originStepId !== undefined && value.originStepId !== null && typeof value.originStepId !== 'string') {
         throw new Error(parentId ? '来源步骤不存在' : 'invalid_input');
@@ -694,110 +694,116 @@ function registerSessionIpcHandlers(
       // 过了闸的 root 才登记；登记失败不回滚会话，但下次启动会重新要求用户 pick。
       workspaceTrustRegistry().remember(workspaceRoot);
       return session;
-    });
-  });
+    }),
+  );
 
-  ipcMain.handle('localAgent:sendMessage', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('sendMessage', () =>
-      localAgentService.sendMessage({
+  ipcMain.handle('localAgent:sendMessage', (_event, input: unknown) =>
+    localAgentCall('sendMessage', () => {
+      const value = localAgentRecord(input);
+      return localAgentService.sendMessage({
         id: localAgentString(value.id, 'id'),
         message: localAgentString(value.message, 'message'),
         ...(value.injectedMessages !== undefined
           ? { injectedMessages: localAgentStringList(value.injectedMessages, 'injectedMessages') }
           : {}),
-      }),
-    );
-  });
+      });
+    }),
+  );
 
   ipcMain.handle('localAgent:cancel', (_event, id: unknown) => localAgentCall('cancel', () => localAgentService.cancel(localAgentString(id, 'id'))));
 
-  ipcMain.handle('localAgent:decideApproval', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const decision = value.decision === 'grant' || value.decision === 'deny' ? value.decision : 'deny';
-    const scope = value.scope === 'once' || value.scope === 'session' || value.scope === 'workspace'
-      ? value.scope
-      : undefined;
-    return localAgentCall('decideApproval', () =>
-      localAgentService.decideApproval({
+  ipcMain.handle('localAgent:decideApproval', (_event, input: unknown) =>
+    localAgentCall('decideApproval', () => {
+      const value = localAgentRecord(input);
+      const decision = value.decision === 'grant' || value.decision === 'deny' ? value.decision : 'deny';
+      const scope = value.scope === 'once' || value.scope === 'session' || value.scope === 'workspace'
+        ? value.scope
+        : undefined;
+      return localAgentService.decideApproval({
         id: localAgentString(value.id, 'id'),
         key: localAgentString(value.key, 'key'),
         decision,
         ...(scope ? { scope } : {}),
         ...(typeof value.reason === 'string' ? { reason: value.reason.slice(0, 2_000) } : {}),
-      }),
-    );
-  });
+      });
+    }),
+  );
 
   ipcMain.handle('localAgent:deleteSession', (_event, id: unknown) =>
     localAgentCall('deleteSession', () => localAgentService.deleteSession(localAgentString(id, 'id'))),
   );
 
   // 会话生命周期：重命名 / 权限模式 / 软删 / 恢复 / 彻底删除 / 导出备份。
-  ipcMain.handle('localAgent:renameSession', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('renameSession', () =>
-      localAgentService.renameSession(localAgentString(value.id, 'id'), localAgentString(value.title, 'title').slice(0, 200)),
-    );
-  });
-  ipcMain.handle('localAgent:setPermissionMode', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const permissionMode = typeof value.permissionMode === 'string'
-      && (SESSION_PERMISSION_MODES as readonly string[]).includes(value.permissionMode)
-      ? (value.permissionMode as SessionPermissionMode)
-      : null;
-    if (!permissionMode) return { ok: false as const, error: 'invalid_input' };
-    return localAgentCall('setPermissionMode', () =>
-      localAgentService.setPermissionMode({
+  ipcMain.handle('localAgent:renameSession', (_event, input: unknown) =>
+    localAgentCall('renameSession', () => {
+      const value = localAgentRecord(input);
+      return localAgentService.renameSession(
+        localAgentString(value.id, 'id'),
+        localAgentString(value.title, 'title').slice(0, 200),
+      );
+    }),
+  );
+  ipcMain.handle('localAgent:setPermissionMode', (_event, input: unknown) =>
+    localAgentCall('setPermissionMode', () => {
+      const value = localAgentRecord(input);
+      const permissionMode = typeof value.permissionMode === 'string'
+        && (SESSION_PERMISSION_MODES as readonly string[]).includes(value.permissionMode)
+        ? (value.permissionMode as SessionPermissionMode)
+        : null;
+      if (!permissionMode) throw new Error('invalid_input');
+      return localAgentService.setPermissionMode({
         id: localAgentString(value.id, 'id'),
         permissionMode,
-      }),
-    );
-  });
-  ipcMain.handle('localAgent:setSessionThoughtLevel', (_event, input: unknown) => {
-    const value = localAgentRecord(input); const raw = value.thoughtLevel;
-    if (raw !== undefined && (typeof raw !== 'string' || raw.length > 32)) return { ok: false as const, error: 'invalid_input' };
-    return localAgentCall('setSessionThoughtLevel', () => localAgentService.setSessionThoughtLevel(localAgentString(value.id, 'id'), raw));
-  });
-  ipcMain.handle('localAgent:markSessionRead', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const marker = value.onlyAt === null || value.onlyAt === undefined
-      ? null
-      : localAgentString(value.onlyAt, 'onlyAt').slice(0, 64);
-    return localAgentCall('markSessionRead', () =>
-      localAgentService.markSessionRead(localAgentString(value.id, 'id'), marker),
-    );
-  });
-  ipcMain.handle('localAgent:setSessionPinned', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('setSessionPinned', () =>
-      localAgentService.setSessionPinned(localAgentString(value.id, 'id'), value.pinned === true),
-    );
-  });
-  ipcMain.handle('localAgent:setSessionArchived', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('setSessionArchived', () =>
-      localAgentService.setSessionArchived(localAgentString(value.id, 'id'), value.archived === true),
-    );
-  });
-  ipcMain.handle('localAgent:setSessionGroup', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const groupId = value.groupId === null || value.groupId === undefined
-      ? null
-      : localAgentString(value.groupId, 'groupId').trim().slice(0, 128) || null;
-    return localAgentCall('setSessionGroup', () =>
-      localAgentService.setSessionGroup(localAgentString(value.id, 'id'), groupId),
-    );
-  });
-  ipcMain.handle('localAgent:reorderSession', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const beforeId = value.beforeId === null || value.beforeId === undefined
-      ? null
-      : localAgentString(value.beforeId, 'beforeId');
-    return localAgentCall('reorderSession', () =>
-      localAgentService.reorderSession(localAgentString(value.id, 'id'), beforeId),
-    );
-  });
+      });
+    }),
+  );
+  ipcMain.handle('localAgent:setSessionThoughtLevel', (_event, input: unknown) =>
+    localAgentCall('setSessionThoughtLevel', () => {
+      const value = localAgentRecord(input);
+      const raw = value.thoughtLevel;
+      if (raw !== undefined && (typeof raw !== 'string' || raw.length > 32)) throw new Error('invalid_input');
+      return localAgentService.setSessionThoughtLevel(localAgentString(value.id, 'id'), raw);
+    }),
+  );
+  ipcMain.handle('localAgent:markSessionRead', (_event, input: unknown) =>
+    localAgentCall('markSessionRead', () => {
+      const value = localAgentRecord(input);
+      const marker = value.onlyAt === null || value.onlyAt === undefined
+        ? null
+        : localAgentString(value.onlyAt, 'onlyAt').slice(0, 64);
+      return localAgentService.markSessionRead(localAgentString(value.id, 'id'), marker);
+    }),
+  );
+  ipcMain.handle('localAgent:setSessionPinned', (_event, input: unknown) =>
+    localAgentCall('setSessionPinned', () => {
+      const value = localAgentRecord(input);
+      return localAgentService.setSessionPinned(localAgentString(value.id, 'id'), value.pinned === true);
+    }),
+  );
+  ipcMain.handle('localAgent:setSessionArchived', (_event, input: unknown) =>
+    localAgentCall('setSessionArchived', () => {
+      const value = localAgentRecord(input);
+      return localAgentService.setSessionArchived(localAgentString(value.id, 'id'), value.archived === true);
+    }),
+  );
+  ipcMain.handle('localAgent:setSessionGroup', (_event, input: unknown) =>
+    localAgentCall('setSessionGroup', () => {
+      const value = localAgentRecord(input);
+      const groupId = value.groupId === null || value.groupId === undefined
+        ? null
+        : localAgentString(value.groupId, 'groupId').trim().slice(0, 128) || null;
+      return localAgentService.setSessionGroup(localAgentString(value.id, 'id'), groupId);
+    }),
+  );
+  ipcMain.handle('localAgent:reorderSession', (_event, input: unknown) =>
+    localAgentCall('reorderSession', () => {
+      const value = localAgentRecord(input);
+      const beforeId = value.beforeId === null || value.beforeId === undefined
+        ? null
+        : localAgentString(value.beforeId, 'beforeId');
+      return localAgentService.reorderSession(localAgentString(value.id, 'id'), beforeId);
+    }),
+  );
   ipcMain.handle('localAgent:softDeleteSession', (_event, id: unknown) =>
     localAgentCall('softDeleteSession', () => localAgentService.softDeleteSession(localAgentString(id, 'id'))),
   );
@@ -823,21 +829,23 @@ function registerRuntimeIpcHandlers(
       return createTerminalSessionFromIpc(input, deps);
     }),
   );
-  ipcMain.handle('localAgent:writeTerminal', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const sessionId = localAgentString(value.sessionId, 'sessionId');
-    const data = localAgentString(value.data, 'data').slice(0, 64 * 1024);
-    return localAgentCall('writeTerminal', () => ({ written: writeTerminal(sessionId, data) }));
-  });
-  ipcMain.handle('localAgent:resizeTerminal', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const sessionId = localAgentString(value.sessionId, 'sessionId');
-    const cols = Number(value.cols);
-    const rows = Number(value.rows);
-    return localAgentCall('resizeTerminal', () => ({
-      resized: resizeTerminal(sessionId, cols, rows),
-    }));
-  });
+  ipcMain.handle('localAgent:writeTerminal', (_event, input: unknown) =>
+    localAgentCall('writeTerminal', () => {
+      const value = localAgentRecord(input);
+      const sessionId = localAgentString(value.sessionId, 'sessionId');
+      const data = localAgentString(value.data, 'data').slice(0, 64 * 1024);
+      return { written: writeTerminal(sessionId, data) };
+    }),
+  );
+  ipcMain.handle('localAgent:resizeTerminal', (_event, input: unknown) =>
+    localAgentCall('resizeTerminal', () => {
+      const value = localAgentRecord(input);
+      const sessionId = localAgentString(value.sessionId, 'sessionId');
+      const cols = Number(value.cols);
+      const rows = Number(value.rows);
+      return { resized: resizeTerminal(sessionId, cols, rows) };
+    }),
+  );
   ipcMain.handle('localAgent:killTerminal', (_event, sessionId: unknown) =>
     localAgentCall('killTerminal', () => ({
       killed: killTerminal(localAgentString(sessionId, 'sessionId')),
@@ -856,27 +864,27 @@ function registerRuntimeIpcHandlers(
     localAgentCall('refreshRelay', () => localAgentService.refreshRelay()),
   );
 
-  ipcMain.handle('localAgent:saveProvider', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('saveProvider', () =>
-      localAgentService.saveProvider({
+  ipcMain.handle('localAgent:saveProvider', (_event, input: unknown) =>
+    localAgentCall('saveProvider', () => {
+      const value = localAgentRecord(input);
+      return localAgentService.saveProvider({
         id: localAgentString(value.id, 'id'),
         config: localAgentProviderConfig(value.config),
-      }),
-    );
-  });
+      });
+    }),
+  );
 
-  ipcMain.handle('localAgent:testProvider', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const rawHeaders = value.headers && typeof value.headers === 'object' && !Array.isArray(value.headers)
-      ? Object.fromEntries(
-        Object.entries(value.headers as Record<string, unknown>)
-          .filter(([, v]) => typeof v === 'string')
-          .map(([k, v]) => [k, String(v)]),
-      )
-      : undefined;
-    return localAgentCall('testProvider', () =>
-      testLocalProvider(new ConfigStore(), {
+  ipcMain.handle('localAgent:testProvider', (_event, input: unknown) =>
+    localAgentCall('testProvider', () => {
+      const value = localAgentRecord(input);
+      const rawHeaders = value.headers && typeof value.headers === 'object' && !Array.isArray(value.headers)
+        ? Object.fromEntries(
+          Object.entries(value.headers as Record<string, unknown>)
+            .filter(([, v]) => typeof v === 'string')
+            .map(([k, v]) => [k, String(v)]),
+        )
+        : undefined;
+      return testLocalProvider(new ConfigStore(), {
         id: typeof value.id === 'string' ? value.id : undefined,
         baseUrl: typeof value.baseUrl === 'string' ? value.baseUrl : undefined,
         apiKey: typeof value.apiKey === 'string' ? value.apiKey : undefined,
@@ -887,9 +895,9 @@ function registerRuntimeIpcHandlers(
             ? value.apiFormat
             : undefined,
         headers: rawHeaders,
-      }),
-    );
-  });
+      });
+    }),
+  );
 
   ipcMain.handle('localAgent:listWorkspaceFiles', (_event, input: unknown) =>
     localAgentCall('listWorkspaceFiles', () => listWorkspaceFilesForIpcRequest(input, deps)),
@@ -1001,18 +1009,18 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain, deps?: Partial<Ip
     }),
   );
 
-  ipcMain.handle('localAgent:forkSession', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    // 只有 string 才透传；非 string 视为未传。空串/超长/非 user 步由 service 统一校验并给出可读错误。
-    const messageOverride = typeof value.messageOverride === 'string' ? value.messageOverride : undefined;
-    return localAgentCall('forkSession', () =>
-      localAgentService.forkSession({
+  ipcMain.handle('localAgent:forkSession', (_event, input: unknown) =>
+    localAgentCall('forkSession', () => {
+      const value = localAgentRecord(input);
+      // 只有 string 才透传；非 string 视为未传。空串/超长/非 user 步由 service 统一校验并给出可读错误。
+      const messageOverride = typeof value.messageOverride === 'string' ? value.messageOverride : undefined;
+      return localAgentService.forkSession({
         id: localAgentString(value.id, 'id'),
         targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
         ...(messageOverride !== undefined ? { messageOverride } : {}),
-      }),
-    );
-  });
+      });
+    }),
+  );
 
   // 文件改动撤销：renderer 只传 sessionId+seq；root 先过可信闸，真实 change 在主进程取。
   ipcMain.handle('localAgent:revertFile', (_event, input: unknown) =>
@@ -1029,14 +1037,14 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain, deps?: Partial<Ip
   );
 
   // checkpoint 原子回退：renderer 只传定位符 + 范围；workspaceRoot / 未脱敏 change 在主进程取。
-  ipcMain.handle('localAgent:rewindToCheckpoint', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    const scope = value.scope === 'conversation' || value.scope === 'workspace' || value.scope === 'both'
-      ? value.scope
-      : null;
-    if (!scope) return { ok: false, error: 'invalid_input' };
-    return localAgentCall('rewindToCheckpoint', () =>
-      rewindToCheckpointFromIpc(
+  ipcMain.handle('localAgent:rewindToCheckpoint', (_event, input: unknown) =>
+    localAgentCall('rewindToCheckpoint', () => {
+      const value = localAgentRecord(input);
+      const scope = value.scope === 'conversation' || value.scope === 'workspace' || value.scope === 'both'
+        ? value.scope
+        : null;
+      if (!scope) throw new Error('invalid_input');
+      return rewindToCheckpointFromIpc(
         {
           id: localAgentString(value.id, 'id'),
           targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
@@ -1046,9 +1054,9 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain, deps?: Partial<Ip
           resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }, deps),
           rewind: (payload) => localAgentService.rewindToCheckpoint(payload),
         },
-      ),
-    );
-  });
+      );
+    }),
+  );
 
   // 中台连接：真实探活 / 断连原因 / 本机程序只读列举。
   // relayReady 由 service 现读配置四元组得出（不含 token 明文），renderer 不再拿
@@ -1082,7 +1090,10 @@ export function registerLocalAgentIpcHandlers(
   ipcMain: GuardedIpcMain,
   deps?: Partial<IpcWorkspaceRootDeps>,
 ): void {
-  app.once('before-quit', () => workspaceFileWatcher?.stop());
+  app.once('before-quit', () => {
+    try { workspaceFileWatcher?.stop(); } catch { /* 退出清理不阻断 quit */ }
+    try { disposeAllTerminals(); } catch { /* 退出清理不阻断 quit */ }
+  });
   registerSessionIpcHandlers(ipcMain, deps);
   registerRuntimeIpcHandlers(ipcMain, deps);
   registerWorkspaceIpcHandlers(ipcMain, deps);

@@ -25,6 +25,7 @@ import EmployeeList from './EmployeeList';
 import EmployeeSearchDrawer from './EmployeeSearchDrawer';
 import EmployeeArchiveDrawer from './EmployeeArchiveDrawer';
 import { tEmployee } from './texts';
+import { resolveEmployeeSessionEmployeeId } from './api';
 import { useEmployeeDesk } from './useEmployeeDesk';
 import {
   EMPLOYEE_SHORTCUT_EVENT,
@@ -66,21 +67,39 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
     return () => window.removeEventListener(EMPLOYEE_SHORTCUT_EVENT, onShortcut);
   }, []);
 
-  // C12：独立窗口（或主窗）收到主进程深链后，App 经 acf:employee-popout-open 把
-  // 「打开哪个会话」送到这里——与 C10 快捷键同一条「事件驱动、不改 props」的路子。
-  // 有 employeeId 就先选中该员工再开会话（会话在别人的名下也能直开）；
-  // 只给 sessionId 时按当前员工打开（best-effort，找不到就停在员工面板）。
+  // C12 & UX-F8：独立窗口（或主窗协议深链 autocodeflow://employee-session/<id>）收到深链后，
+  // App 经 acf:employee-popout-open 把「打开哪个会话」送到这里——与 C10 快捷键同一条「事件驱动、
+  // 不改 props」的路子。有 employeeId 直接选中该员工并打开会话；仅给 sessionId 时先打开并异步
+  // 反查会话所属 employeeId（确保未预选员工时也能直接落到云端员工会话视图）。
   useEffect(() => {
+    let resolveSeq = 0;
+    let alive = true;
     const onPopoutOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId?: unknown; employeeId?: unknown }>).detail;
       const target = normalizeEmployeePopoutTarget(detail);
       if (!target) return;
+      resolveSeq += 1;
+      const seq = resolveSeq;
       const current = deskRef.current;
-      if (target.employeeId) current.openSessionAt(target.employeeId, target.sessionId);
-      else current.openSession(target.sessionId);
+      if (target.employeeId) {
+        current.openSessionAt(target.employeeId, target.sessionId);
+        return;
+      }
+      current.openSession(target.sessionId);
+      void resolveEmployeeSessionEmployeeId(target.sessionId)
+        .then((employeeId) => {
+          if (!alive || seq !== resolveSeq || !employeeId) return;
+          deskRef.current.openSessionAt(employeeId, target.sessionId);
+        })
+        .catch(() => {
+          /* 无法反查归属员工时保持 openSession(sessionId) 的既有兜底态 */
+        });
     };
     window.addEventListener(EMPLOYEE_POPOUT_OPEN_EVENT, onPopoutOpen);
-    return () => window.removeEventListener(EMPLOYEE_POPOUT_OPEN_EVENT, onPopoutOpen);
+    return () => {
+      alive = false;
+      window.removeEventListener(EMPLOYEE_POPOUT_OPEN_EVENT, onPopoutOpen);
+    };
   }, []);
 
   // 记录「上次员工/会话」：employee-last 唯一的数据来源（仅本机 localStorage）。

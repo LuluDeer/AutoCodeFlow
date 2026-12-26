@@ -321,9 +321,10 @@ const workbenchMode = process.argv.slice(2).includes('--workbench');
 app.whenReady().then(async () => {
   // 移除默认菜单栏（File/Edit/View 等），Linux/Windows 上会显示原生菜单
   Menu.setApplicationMenu(null);
-  // R31：注册 acf:// 深链协议（打包后由安装包写入系统协议表；开发态尽力而为）。
+  // R31 & UX-F8：注册 acf:// 与 autocodeflow:// 深链协议（打包后由安装包写入系统协议表；开发态尽力而为）。
   try {
     app.setAsDefaultProtocolClient('acf');
+    app.setAsDefaultProtocolClient('autocodeflow');
   } catch (err) {
     log.warn(`deeplink: setAsDefaultProtocolClient failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -1065,4 +1066,10 @@ export function getAgentHostStatus(): AgentStatusSnapshot {
     polling: agentTimer !== null,
     ...(agentHost?.stats ?? { working: false, lastAssignmentId: null, lastOutcome: null, processed: 0, lastEffectiveProfile: null }),
   };
+}
+
+/** IPC 面（UX-F8）：本机个人节点实时活动浮条一键中止正在运行的云端 Agent 指派。 */
+export function cancelAgentHostAssignment(assignmentId?: string): boolean {
+  const host = agentHost;
+  return host !== null && host.cancel(assignmentId);
 }

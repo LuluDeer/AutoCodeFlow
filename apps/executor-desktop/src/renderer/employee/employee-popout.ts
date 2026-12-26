@@ -25,8 +25,8 @@ export interface EmployeePopoutOpenDetail {
   employeeId?: string;
 }
 
-/** 与主进程 employee-window.ts 同口径的 UUID 形状（主进程仍会再校验一次）。 */
-const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+/** 与主进程 employee-window.ts / deeplink.ts 同口径的 UUID 形状（主进程仍会再校验一次）。 */
+export const EMPLOYEE_POPOUT_ID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MAX_ID_LENGTH = 64;
 
 /** 桥面最小形状：只取本切片用到的这一枚（正式类型由 electron-api.d.ts 收口）。 */
@@ -46,7 +46,7 @@ function asId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (trimmed === '' || trimmed.length > MAX_ID_LENGTH) return null;
-  return UUID_RE.test(trimmed) ? trimmed : null;
+  return EMPLOYEE_POPOUT_ID_RE.test(trimmed) ? trimmed : null;
 }
 
 /**

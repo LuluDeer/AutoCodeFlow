@@ -1,31 +1,55 @@
 /**
- * Wave 42 DESK-1：Quick-Ask / Spotlight 悬浮启动器（渲染层）。
+ * Wave 42 DESK-1 & UX-F8：Quick-Ask / Spotlight 悬浮启动器（渲染层）。
  *
  * 由 App.tsx 在 `#quick-ask` 路由下整窗挂载（见交付说明 wiring snippet）：
  *  · 目标选择：已授权数字员工（既有 employeeList IPC）或 本地 Agent；
  *  · 1-click「附加剪贴板」chip（acfConsole:quickAskClipboardRead，≤8KB）；
+ *  · Cmd/Ctrl+V 粘贴剪贴板截图预览 chip（quickAsk:readClipboardImage，PNG ≤2MB）；
+ *  · 拖放本机文本文件生成只读摘录 chip（quickAsk:readDroppedFileExcerpt，≤16KB，不泄露路径）；
  *  · 单输入框：Enter 提交、Esc 隐藏、Pin 置顶按钮；
  *  · 流式回答预览：数字员工复用 employee-stream-client，本地 Agent 复用事件+轮询；
  *  · 回答区「复制」与「在桌面打开」（Expand in Desk → 主窗聚焦 + 打开会话）。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Clipboard, Copy, ExternalLink, Pin, PinOff, Sparkles, X } from 'lucide-react';
-import { Button, Input, Kbd, NativeSelect, Spinner, StatusDot } from '../ui';
 import {
+  Check,
+  Clipboard,
+  Copy,
+  ExternalLink,
+  FileText,
+  Image as ImageIcon,
+  Pin,
+  PinOff,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import { Button, Input, Kbd, NativeSelect, Spinner, StatusDot, cn } from '../ui';
+import {
+  QUICK_ASK_CLIPBOARD_IMAGE_MAX_BYTES,
+  QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS,
+  QUICK_ASK_LOCAL_MESSAGE_MAX_CHARS,
+  QUICK_ASK_MAX_DROPPED_FILES,
+  composeQuickAskMessage,
   copyQuickAskText,
   describeQuickAskStatus,
   executeQuickAskTurn,
   expandQuickAskInDesk,
+  formatQuickAskBytes,
   hideQuickAskWindow,
   isQuickAskBridgeAvailable,
   quickAskErrorMessage,
   readQuickAskClipboard,
+  readQuickAskClipboardImage,
+  readQuickAskDroppedFileExcerpt,
   readStoredQuickAskTarget,
   resetQuickAskTurn,
   storeQuickAskTarget,
   stopEmployeeWatch,
   stopLocalWatch,
   toggleQuickAskPin,
+  type QuickAskClipboardImageAttachment,
+  type QuickAskDroppedFileAttachment,
   type QuickAskStatusTone,
   type QuickAskTargetSelection,
   type QuickAskTurnContext,
@@ -64,6 +88,22 @@ interface QuickAskCopy {
   failed: string;
   submitHint: string;
   bridgeUnavailable: string;
+  screenshotLabel: string;
+  screenshotAlt: string;
+  removeScreenshot: string;
+  screenshotEmpty: string;
+  screenshotError: string;
+  dropHint: string;
+  dropSubHint: string;
+  fileExcerptTruncated: string;
+  fileExcerptChars: (count: number) => string;
+  removeFile: string;
+  fileDropLimit: string;
+  fileDropError: string;
+  imageDropTooLarge: string;
+  imageDropError: string;
+  clipboardTypeLabel: string;
+  contextHint: string;
 }
 
 const COPY: Record<'zh' | 'en', QuickAskCopy> = {
@@ -72,26 +112,149 @@ const COPY: Record<'zh' | 'en', QuickAskCopy> = {
     loadingEmployees: '加载数字员工…', employeesError: '数字员工不可用，仍可使用本地 Agent',
     attachClipboard: '附加剪贴板', clipboardAttached: '已附加剪贴板', clipboardTruncated: '已截断至 8 KB',
     removeClipboard: '移除剪贴板', clipboardEmpty: '剪贴板为空', clipboardError: '读取剪贴板失败',
-    placeholder: '输入问题，Enter 提交…', ask: '提问', pin: '置顶', pinned: '已置顶', pinError: '置顶切换失败',
+    placeholder: '输入问题，Enter / ⌘↵ 发送，↑ 回填上条…', ask: '提问', pin: '置顶', pinned: '已置顶', pinError: '置顶切换失败',
     copy: '复制', copied: '已复制', copyError: '复制失败', expand: '在桌面打开', expandError: '打开桌面失败',
-    previewEmpty: '回答会在这里流式显示。Enter 提交 · Esc 隐藏。',
+    previewEmpty: '回答会在这里流式显示。Enter / ⌘↵ 发送 · ↑ 回填 · Esc 清空/隐藏。',
     running: '生成中…', waitingApproval: '等待在桌面审批', done: '已完成', failed: '失败',
-    submitHint: 'Enter 提交 · Esc 隐藏', bridgeUnavailable: 'Quick-Ask IPC 桥不可用',
+    submitHint: 'Enter / ⌘↵ 发送 · ↑ 回填 · Esc 清空/隐藏', bridgeUnavailable: 'Quick-Ask IPC 桥不可用',
+    screenshotLabel: '剪贴板截图', screenshotAlt: '已粘贴的剪贴板截图预览',
+    removeScreenshot: '移除截图', screenshotEmpty: '剪贴板中没有图片', screenshotError: '读取剪贴板截图失败',
+    dropHint: `松开添加附件摘录 / 图片，最多 ${QUICK_ASK_MAX_DROPPED_FILES} 个`,
+    dropSubHint: '纯文本 / 源码摘录 ≤ 16 KB（不泄露本机路径）· 图片 ≤ 2 MB',
+    fileExcerptTruncated: '已截断',
+    fileExcerptChars: (count: number) => `${count} 字`,
+    removeFile: '移除文件摘录',
+    fileDropLimit: `最多同时附加 ${QUICK_ASK_MAX_DROPPED_FILES} 个文件摘录`,
+    fileDropError: '仅支持 ≤ 16 KB 的纯文本/源码文件或 ≤ 2 MB 的图片',
+    imageDropTooLarge: '图片超过 2 MB 上限',
+    imageDropError: '读取图片失败',
+    clipboardTypeLabel: 'TEXT',
+    contextHint: '⌘/Ctrl+V 贴截图 · 拖入文件/图片',
   },
   en: {
     title: 'Quick Ask', targetLabel: 'Ask target', localAgent: 'Local Agent',
     loadingEmployees: 'Loading digital employees…', employeesError: 'Digital employees unavailable — Local Agent still works',
     attachClipboard: 'Attach Clipboard', clipboardAttached: 'Clipboard attached', clipboardTruncated: 'truncated to 8 KB',
     removeClipboard: 'Remove clipboard', clipboardEmpty: 'Clipboard is empty', clipboardError: 'Failed to read clipboard',
-    placeholder: 'Ask anything — press Enter to send…', ask: 'Ask', pin: 'Pin', pinned: 'Pinned', pinError: 'Failed to toggle pin',
+    placeholder: 'Ask anything — Enter / ⌘↵ to send, ↑ to recall…', ask: 'Ask', pin: 'Pin', pinned: 'Pinned', pinError: 'Failed to toggle pin',
     copy: 'Copy', copied: 'Copied', copyError: 'Copy failed', expand: 'Expand in Desk', expandError: 'Failed to expand in Desk',
-    previewEmpty: 'Answers stream here. Enter to ask · Esc to hide.',
+    previewEmpty: 'Answers stream here. Enter / ⌘↵ to send · ↑ recall · Esc clear/hide.',
     running: 'Working…', waitingApproval: 'Waiting for approval in Desk', done: 'Done', failed: 'Failed',
-    submitHint: 'Enter to ask · Esc to hide', bridgeUnavailable: 'Quick-Ask IPC bridge unavailable',
+    submitHint: 'Enter / ⌘↵ send · ↑ recall · Esc clear/hide', bridgeUnavailable: 'Quick-Ask IPC bridge unavailable',
+    screenshotLabel: 'Screenshot', screenshotAlt: 'Attached image preview',
+    removeScreenshot: 'Remove screenshot', screenshotEmpty: 'No image in clipboard', screenshotError: 'Failed to read clipboard image',
+    dropHint: `Drop to attach file excerpts / image (up to ${QUICK_ASK_MAX_DROPPED_FILES} files)`,
+    dropSubHint: 'UTF-8 text / code ≤ 16 KB (no local paths) · Image ≤ 2 MB',
+    fileExcerptTruncated: 'truncated',
+    fileExcerptChars: (count: number) => `${count} chars`,
+    removeFile: 'Remove file excerpt',
+    fileDropLimit: `Up to ${QUICK_ASK_MAX_DROPPED_FILES} file excerpts can be attached`,
+    fileDropError: 'Only UTF-8 text/source files (≤ 16 KB) or images (≤ 2 MB) are supported',
+    imageDropTooLarge: 'Image exceeds 2 MB limit',
+    imageDropError: 'Failed to read dropped image',
+    clipboardTypeLabel: 'TEXT',
+    contextHint: 'Cmd/Ctrl+V screenshot · Drop files/images',
   },
 };
 
 type ClipboardAttachment = { text: string; truncated: boolean };
+
+interface DroppedFileMeta {
+  bytes: number;
+  typeLabel: string;
+}
+
+interface AttachedImageMeta {
+  name: string;
+  typeLabel: string;
+}
+
+const MAX_PROMPT_HISTORY = 20;
+const CHIP_EXIT_DURATION_MS = 135;
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function utf8ByteLength(text: string): number {
+  try {
+    return new TextEncoder().encode(text).length;
+  } catch {
+    return text.length;
+  }
+}
+
+function describeFileType(name: string, mime?: string): string {
+  const extMatch = /\.([A-Za-z0-9]{1,8})$/.exec(name.trim());
+  if (extMatch && extMatch[1]) {
+    return extMatch[1].toUpperCase();
+  }
+  if (mime && mime.includes('/')) {
+    const sub = mime.split('/')[1]?.split('+')[0]?.trim();
+    if (sub) return sub.slice(0, 8).toUpperCase();
+  }
+  return 'TEXT';
+}
+
+function hasDraggedFiles(dataTransfer: DataTransfer | null | undefined): boolean {
+  if (!dataTransfer) return false;
+  const types = Array.from(dataTransfer.types ?? []);
+  if (types.includes('Files')) return true;
+  const items = Array.from(dataTransfer.items ?? []);
+  return items.some((item) => item.kind === 'file');
+}
+
+function readDroppedImageFile(
+  file: File,
+  copy: QuickAskCopy,
+): Promise<{ ok: true; image: QuickAskClipboardImageAttachment; meta: AttachedImageMeta } | { ok: false; error: string }> {
+  if (file.size > QUICK_ASK_CLIPBOARD_IMAGE_MAX_BYTES) {
+    return Promise.resolve({ ok: false, error: copy.imageDropTooLarge });
+  }
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve({ ok: false, error: copy.imageDropError });
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl.startsWith('data:image/')) {
+        resolve({ ok: false, error: copy.imageDropError });
+        return;
+      }
+      const meta: AttachedImageMeta = {
+        name: file.name || copy.screenshotLabel,
+        typeLabel: describeFileType(file.name || '', file.type || 'image/png'),
+      };
+      const img = new Image();
+      img.onload = () => {
+        resolve({
+          ok: true,
+          image: {
+            dataUrl,
+            bytes: file.size,
+            width: img.naturalWidth || 0,
+            height: img.naturalHeight || 0,
+          },
+          meta,
+        });
+      };
+      img.onerror = () => {
+        resolve({
+          ok: true,
+          image: { dataUrl, bytes: file.size, width: 0, height: 0 },
+          meta,
+        });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function resolveCopy(): QuickAskCopy {
   try {
@@ -145,6 +308,7 @@ function QuickAskControls({
   employeesError,
   clipboard,
   clipboardBusy,
+  clipboardExiting,
   copy,
   onTargetChange,
   onAttachClipboard,
@@ -156,12 +320,14 @@ function QuickAskControls({
   employeesError: string | null;
   clipboard: ClipboardAttachment | null;
   clipboardBusy: boolean;
+  clipboardExiting: boolean;
   copy: QuickAskCopy;
   onTargetChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   onAttachClipboard: () => void;
   onRemoveClipboard: () => void;
 }): React.ReactElement {
   const selectedValue = target.kind === 'employee' ? `employee:${target.employeeId}` : 'local';
+  const clipboardBytes = clipboard ? utf8ByteLength(clipboard.text) : 0;
   return (
     <>
       <div className="flex items-center gap-2">
@@ -185,18 +351,25 @@ function QuickAskControls({
           ))}
         </NativeSelect>
         {clipboard ? (
-          <span className="flex min-w-0 max-w-[52%] items-center gap-1 rounded-full border border-border-subtle bg-subtle px-2 py-0.5 text-xs text-fg-secondary">
+          <span
+            title={`${copy.clipboardAttached} · ${copy.clipboardTypeLabel} · ${formatQuickAskBytes(clipboardBytes)} (${copy.fileExcerptChars(clipboard.text.length)})${clipboard.truncated ? ` · ${copy.clipboardTruncated}` : ''}`}
+            className={cn(
+              'qa-chip group flex min-w-0 max-w-[54%] items-center gap-1 rounded-full border border-border-subtle bg-subtle px-2 py-0.5 text-xs text-fg-secondary',
+              clipboardExiting ? 'qa-chip-exit' : 'qa-chip-enter',
+            )}
+          >
             <Clipboard className="size-3 shrink-0 text-accent" aria-hidden="true" />
-            <span className="truncate">
-              {clipboard.truncated
-                ? `${copy.clipboardAttached} · ${copy.clipboardTruncated}`
-                : `${copy.clipboardAttached} · ${clipboard.text.length}`}
+            <span className="truncate font-medium text-fg-primary">
+              {copy.clipboardAttached}
+            </span>
+            <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-[10px] text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
+              {copy.clipboardTypeLabel} · {formatQuickAskBytes(clipboardBytes)}
             </span>
             <button
               type="button"
               aria-label={copy.removeClipboard}
               data-testid="quick-ask-clipboard-remove"
-              className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-muted hover:text-fg-primary"
+              className="qa-chip-remove ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-muted hover:text-fg-primary"
               onClick={onRemoveClipboard}
             >
               <X className="size-3" aria-hidden="true" />
@@ -225,11 +398,118 @@ function QuickAskControls({
   );
 }
 
+function QuickAskAttachmentChips({
+  clipboardImage,
+  imageMeta,
+  droppedFiles,
+  fileMetaByName,
+  exitingChips,
+  copy,
+  onRemoveImage,
+  onRemoveFile,
+}: {
+  clipboardImage: QuickAskClipboardImageAttachment | null;
+  imageMeta: AttachedImageMeta | null;
+  droppedFiles: readonly QuickAskDroppedFileAttachment[];
+  fileMetaByName: Readonly<Record<string, DroppedFileMeta>>;
+  exitingChips: Readonly<Record<string, boolean>>;
+  copy: QuickAskCopy;
+  onRemoveImage: () => void;
+  onRemoveFile: (name: string) => void;
+}): React.ReactElement | null {
+  if (!clipboardImage && droppedFiles.length === 0) return null;
+  const imageLabel = imageMeta?.name || copy.screenshotLabel;
+  const imageType = imageMeta?.typeLabel || 'PNG';
+  const imageDims = clipboardImage && clipboardImage.width > 0 && clipboardImage.height > 0
+    ? `${clipboardImage.width}×${clipboardImage.height}`
+    : '';
+  const imageSize = clipboardImage ? formatQuickAskBytes(clipboardImage.bytes) : '';
+  return (
+    <div
+      data-testid="quick-ask-attachments"
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      {clipboardImage && (
+        <span
+          data-testid="quick-ask-image-chip"
+          title={[imageLabel, imageType, imageDims, imageSize].filter(Boolean).join(' · ')}
+          className={cn(
+            'qa-chip group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-subtle px-1.5 py-1 text-xs text-fg-secondary',
+            exitingChips.image ? 'qa-chip-exit' : 'qa-chip-enter',
+          )}
+        >
+          <img
+            src={clipboardImage.dataUrl}
+            alt={copy.screenshotAlt}
+            className="h-7 w-10 shrink-0 rounded border border-border-subtle object-cover"
+          />
+          <ImageIcon className="size-3 shrink-0 text-accent" aria-hidden="true" />
+          <span className="max-w-[140px] truncate font-medium text-fg-primary">
+            {imageLabel}
+          </span>
+          <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-[10px] text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
+            {imageType}
+            {imageDims ? ` · ${imageDims}` : ''}
+            {` · ${imageSize}`}
+          </span>
+          <button
+            type="button"
+            aria-label={copy.removeScreenshot}
+            data-testid="quick-ask-image-remove"
+            className="qa-chip-remove ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-muted hover:text-fg-primary"
+            onClick={onRemoveImage}
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        </span>
+      )}
+      {droppedFiles.map((file) => {
+        const meta = fileMetaByName[file.name];
+        const typeLabel = meta?.typeLabel ?? describeFileType(file.name);
+        const bytes = meta?.bytes ?? utf8ByteLength(file.text);
+        const sizeLabel = formatQuickAskBytes(bytes);
+        const charsLabel = copy.fileExcerptChars(Array.from(file.text).length);
+        const tooltipHeader = `${file.name} · ${typeLabel} · ${sizeLabel} (${charsLabel})${file.truncated ? ` · ${copy.fileExcerptTruncated}` : ''}`;
+        const previewText = file.text.slice(0, 220);
+        const exitKey = `file:${file.name}`;
+        return (
+          <span
+            key={file.name}
+            data-testid="quick-ask-file-chip"
+            title={`${tooltipHeader}\n${previewText}`}
+            className={cn(
+              'qa-chip group inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border-subtle bg-subtle px-2 py-0.5 text-xs text-fg-secondary',
+              exitingChips[exitKey] ? 'qa-chip-exit' : 'qa-chip-enter',
+            )}
+          >
+            <FileText className="size-3 shrink-0 text-accent" aria-hidden="true" />
+            <span className="max-w-[150px] truncate font-medium text-fg-primary">{file.name}</span>
+            <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-[10px] text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
+              {typeLabel} · {sizeLabel}
+              {file.truncated ? ` · ${copy.fileExcerptTruncated}` : ''}
+            </span>
+            <button
+              type="button"
+              aria-label={`${copy.removeFile} ${file.name}`}
+              data-testid="quick-ask-file-remove"
+              className="qa-chip-remove ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-muted hover:text-fg-primary"
+              onClick={() => onRemoveFile(file.name)}
+            >
+              <X className="size-3" aria-hidden="true" />
+            </button>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 function QuickAskPromptRow({
   inputRef,
   prompt,
   running,
   canSubmit,
+  recalled,
   copy,
   onPromptChange,
   onKeyDown,
@@ -239,6 +519,7 @@ function QuickAskPromptRow({
   prompt: string;
   running: boolean;
   canSubmit: boolean;
+  recalled: boolean;
   copy: QuickAskCopy;
   onPromptChange: (value: string) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
@@ -251,7 +532,7 @@ function QuickAskPromptRow({
         id="quick-ask-input"
         data-testid="quick-ask-input"
         inputSize="md"
-        className="min-w-0 flex-1"
+        className={cn('min-w-0 flex-1', recalled && 'qa-input-recalled')}
         autoFocus
         spellCheck={false}
         value={prompt}
@@ -264,11 +545,13 @@ function QuickAskPromptRow({
         variant="primary"
         size="md"
         data-testid="quick-ask-submit"
+        aria-busy={running || undefined}
         loading={running}
         disabled={!canSubmit}
+        className={cn('qa-submit-btn shrink-0', running && 'qa-submit-btn-running')}
         onClick={onSubmit}
       >
-        {copy.ask}
+        <span>{running ? copy.running : copy.ask}</span>
       </Button>
     </div>
   );
@@ -396,6 +679,13 @@ export default function QuickAskOverlay(): React.ReactElement {
   const [target, setTarget] = useState<QuickAskTargetSelection>({ kind: 'local' });
   const [clipboard, setClipboard] = useState<ClipboardAttachment | null>(null);
   const [clipboardBusy, setClipboardBusy] = useState(false);
+  const [clipboardImage, setClipboardImage] = useState<QuickAskClipboardImageAttachment | null>(null);
+  const [imageMeta, setImageMeta] = useState<AttachedImageMeta | null>(null);
+  const [droppedFiles, setDroppedFiles] = useState<QuickAskDroppedFileAttachment[]>([]);
+  const [fileMetaByName, setFileMetaByName] = useState<Record<string, DroppedFileMeta>>({});
+  const [exitingChips, setExitingChips] = useState<Record<string, boolean>>({});
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [recalled, setRecalled] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState('idle');
@@ -420,6 +710,17 @@ export default function QuickAskOverlay(): React.ReactElement {
   const localUnsubRef = useRef<(() => void) | null>(null);
   const localPollRef = useRef<number | null>(null);
   const lastPromptRef = useRef('');
+  const promptHistoryRef = useRef<string[]>([]);
+  const historyIndexRef = useRef(-1);
+  const promptRef = useRef('');
+  const draggingFileRef = useRef(false);
+  const dragCounterRef = useRef(0);
+  const exitTimersRef = useRef<Map<string, number>>(new Map());
+  const recallTimerRef = useRef<number | null>(null);
+  const submitRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
+  promptRef.current = prompt;
+  draggingFileRef.current = draggingFile;
 
   const bridgeAvailable = useMemo(() => isQuickAskBridgeAvailable(), []);
   const ctx = useMemo<QuickAskTurnContext>(
@@ -433,14 +734,23 @@ export default function QuickAskOverlay(): React.ReactElement {
 
   useEffect(() => {
     mountedRef.current = true;
+    const timers = exitTimersRef.current;
     return () => {
       mountedRef.current = false;
       stopEmployeeWatch(ctx);
       stopLocalWatch(ctx);
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+      if (recallTimerRef.current !== null) {
+        window.clearTimeout(recallTimerRef.current);
+        recallTimerRef.current = null;
+      }
     };
   }, [ctx]);
 
-  // 窗口显示 / 聚焦时把焦点交还输入框（预创建隐藏窗口首次唤起即可打字）。
+  // 窗口显示 / 聚焦时把焦点交还输入框；失焦或拖动终止时复位拖拽计数避免蒙层残留。
   useEffect(() => {
     const focusInput = (): void => {
       const input = inputRef.current;
@@ -448,17 +758,47 @@ export default function QuickAskOverlay(): React.ReactElement {
       input.focus();
       input.select();
     };
+    const clearDragState = (): void => {
+      if (dragCounterRef.current !== 0 || draggingFileRef.current) {
+        dragCounterRef.current = 0;
+        setDraggingFile(false);
+      }
+    };
     focusInput();
     window.addEventListener('focus', focusInput);
-    return () => window.removeEventListener('focus', focusInput);
+    window.addEventListener('blur', clearDragState);
+    window.addEventListener('dragend', clearDragState);
+    return () => {
+      window.removeEventListener('focus', focusInput);
+      window.removeEventListener('blur', clearDragState);
+      window.removeEventListener('dragend', clearDragState);
+    };
   }, []);
 
-  // Esc 隐藏（输入框失焦时也生效）。
+  // 全局极速键盘流：Esc 优先关闭拖拽蒙层 → 清空输入 → 隐藏浮层；Cmd/Ctrl+Enter 随时发送。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      void hideQuickAskWindow();
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (draggingFileRef.current || dragCounterRef.current > 0) {
+          dragCounterRef.current = 0;
+          setDraggingFile(false);
+          return;
+        }
+        if (promptRef.current.length > 0) {
+          historyIndexRef.current = -1;
+          setPrompt('');
+          inputRef.current?.focus();
+          return;
+        }
+        void hideQuickAskWindow();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        void submitRef.current();
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -478,12 +818,43 @@ export default function QuickAskOverlay(): React.ReactElement {
     setCopied(false);
   }, [ctx]);
 
-  const composedMessage = useMemo(() => {
-    const typed = prompt.trim();
-    const clipBlock = clipboard?.text.trim() ?? '';
-    if (!clipBlock) return typed;
-    return typed ? `${typed}\n\n${clipBlock}` : clipBlock;
-  }, [clipboard, prompt]);
+  const removeChipWithExit = useCallback((key: string, commit: () => void): void => {
+    if (exitTimersRef.current.has(key)) return;
+    const finish = (): void => {
+      exitTimersRef.current.delete(key);
+      if (!mountedRef.current) return;
+      commit();
+      setExitingChips((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      inputRef.current?.focus();
+    };
+    if (prefersReducedMotion()) {
+      finish();
+      return;
+    }
+    setExitingChips((prev) => ({ ...prev, [key]: true }));
+    const timerId = window.setTimeout(finish, CHIP_EXIT_DURATION_MS);
+    exitTimersRef.current.set(key, timerId);
+  }, []);
+
+  const composedMessage = useMemo(
+    () =>
+      composeQuickAskMessage({
+        prompt,
+        clipboard,
+        droppedFiles,
+        clipboardImage,
+        maxChars:
+          target.kind === 'employee'
+            ? QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS
+            : QUICK_ASK_LOCAL_MESSAGE_MAX_CHARS,
+      }),
+    [clipboard, clipboardImage, droppedFiles, prompt, target.kind],
+  );
 
   const handleSubmit = useCallback(async (): Promise<void> => {
     if (running) return;
@@ -491,6 +862,14 @@ export default function QuickAskOverlay(): React.ReactElement {
     const message = composedMessage.trim();
     if (!message) return;
     lastPromptRef.current = typed;
+    if (typed) {
+      const hist = promptHistoryRef.current;
+      if (hist[hist.length - 1] !== typed) {
+        hist.push(typed);
+        if (hist.length > MAX_PROMPT_HISTORY) hist.shift();
+      }
+    }
+    historyIndexRef.current = -1;
     setNotice(null);
     setCopied(false);
     setRunning(true);
@@ -503,6 +882,11 @@ export default function QuickAskOverlay(): React.ReactElement {
       if (employeeSessionRef.current) setEmployeeSessionId(employeeSessionRef.current);
       if (localSessionRef.current) setLocalSessionId(localSessionRef.current);
       setPrompt('');
+      setClipboard(null);
+      setClipboardImage(null);
+      setImageMeta(null);
+      setDroppedFiles([]);
+      setFileMetaByName({});
     } catch (err: unknown) {
       if (!mountedRef.current) return;
       if (employeeSessionRef.current) setEmployeeSessionId(employeeSessionRef.current);
@@ -510,6 +894,139 @@ export default function QuickAskOverlay(): React.ReactElement {
       setNotice(quickAskErrorMessage(err));
     }
   }, [composedMessage, ctx, prompt, running, target]);
+
+  submitRef.current = handleSubmit;
+
+  const handlePaste = useCallback(
+    async (event: React.ClipboardEvent<HTMLDivElement>): Promise<void> => {
+      const data = event.clipboardData;
+      const items = data ? Array.from(data.items ?? []) : [];
+      const files = data ? Array.from(data.files ?? []) : [];
+      const hasImageItem =
+        items.some((item) => item.kind === 'file' && item.type.startsWith('image/')) ||
+        files.some((file) => file.type.startsWith('image/'));
+      const plainText = data?.getData('text/plain') ?? '';
+      // 普通文本粘贴让输入框原生处理；仅当剪贴板含图片或无纯文本时读取主进程 PNG 截图。
+      if (!hasImageItem && plainText.length > 0) return;
+      if (hasImageItem) event.preventDefault();
+      setNotice(null);
+      const result = await readQuickAskClipboardImage();
+      if (!mountedRef.current) return;
+      if (!result.ok) {
+        if (hasImageItem) setNotice(result.error ?? copy.screenshotError);
+        return;
+      }
+      if (!result.image) {
+        if (hasImageItem) setNotice(copy.screenshotEmpty);
+        return;
+      }
+      setClipboardImage(result.image);
+      setImageMeta({ name: copy.screenshotLabel, typeLabel: 'PNG' });
+      inputRef.current?.focus();
+    },
+    [copy.screenshotEmpty, copy.screenshotError, copy.screenshotLabel],
+  );
+
+  const handleDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>): void => {
+    if (!hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current += 1;
+    if (dragCounterRef.current === 1) {
+      setDraggingFile(true);
+    }
+  }, []);
+
+  const handleDragOver = useCallback((event: React.DragEvent<HTMLDivElement>): void => {
+    if (!hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+  }, []);
+
+  const handleDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>): void => {
+    if (!draggingFileRef.current && dragCounterRef.current === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setDraggingFile(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    async (event: React.DragEvent<HTMLDivElement>): Promise<void> => {
+      event.preventDefault();
+      event.stopPropagation();
+      dragCounterRef.current = 0;
+      setDraggingFile(false);
+      const dropped = Array.from(event.dataTransfer?.files ?? []);
+      if (dropped.length === 0) return;
+      setNotice(null);
+
+      const imageFiles = dropped.filter((file) => file.type.startsWith('image/'));
+      const nonImageFiles = dropped.filter((file) => !file.type.startsWith('image/'));
+
+      const added: QuickAskDroppedFileAttachment[] = [];
+      const addedMeta: Record<string, DroppedFileMeta> = {};
+      let attachedImage = false;
+      let firstError: string | null = null;
+
+      if (imageFiles.length > 0) {
+        const imgResult = await readDroppedImageFile(imageFiles[0], copy);
+        if (!mountedRef.current) return;
+        if (imgResult.ok) {
+          setClipboardImage(imgResult.image);
+          setImageMeta(imgResult.meta);
+          attachedImage = true;
+        } else {
+          firstError = imgResult.error;
+        }
+      }
+
+      for (const file of nonImageFiles.slice(0, QUICK_ASK_MAX_DROPPED_FILES)) {
+        const result = await readQuickAskDroppedFileExcerpt(file);
+        if (!mountedRef.current) return;
+        if (result.ok && result.file) {
+          added.push(result.file);
+          addedMeta[result.file.name] = {
+            bytes: file.size > 0 ? file.size : utf8ByteLength(result.file.text),
+            typeLabel: describeFileType(file.name || result.file.name, file.type),
+          };
+        } else if (!firstError) {
+          firstError = result.error ?? copy.fileDropError;
+        }
+      }
+
+      if (added.length > 0) {
+        let exceeded = false;
+        setDroppedFiles((prev) => {
+          const byName = new Map(prev.map((item) => [item.name, item]));
+          for (const item of added) {
+            if (!byName.has(item.name) && byName.size >= QUICK_ASK_MAX_DROPPED_FILES) {
+              exceeded = true;
+              continue;
+            }
+            byName.set(item.name, item);
+          }
+          return Array.from(byName.values());
+        });
+        setFileMetaByName((prev) => ({ ...prev, ...addedMeta }));
+        if (exceeded || nonImageFiles.length > QUICK_ASK_MAX_DROPPED_FILES) {
+          setNotice(copy.fileDropLimit);
+        } else if (firstError) {
+          setNotice(firstError);
+        }
+        inputRef.current?.focus();
+      } else if (attachedImage) {
+        if (firstError) setNotice(firstError);
+        inputRef.current?.focus();
+      } else if (firstError) {
+        setNotice(firstError);
+      }
+    },
+    [copy],
+  );
 
   const handleAttachClipboard = useCallback(async (): Promise<void> => {
     if (clipboardBusy) return;
@@ -593,13 +1110,76 @@ export default function QuickAskOverlay(): React.ReactElement {
     [resetConversation],
   );
 
+  const triggerRecallFlash = useCallback((): void => {
+    if (prefersReducedMotion()) return;
+    if (recallTimerRef.current !== null) {
+      window.clearTimeout(recallTimerRef.current);
+    }
+    setRecalled(true);
+    recallTimerRef.current = window.setTimeout(() => {
+      recallTimerRef.current = null;
+      if (mountedRef.current) setRecalled(false);
+    }, 360);
+  }, []);
+
+  const handlePromptChange = useCallback((value: string): void => {
+    historyIndexRef.current = -1;
+    setPrompt(value);
+  }, []);
+
   const handleInputKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>): void => {
-      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-      event.preventDefault();
-      void handleSubmit();
+      if (event.nativeEvent.isComposing) return;
+
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void handleSubmit();
+        return;
+      }
+
+      if (event.key === 'ArrowUp') {
+        const history = promptHistoryRef.current;
+        if (history.length === 0) return;
+        const browsingHistory = historyIndexRef.current !== -1;
+        if (prompt !== '' && !browsingHistory) return;
+        event.preventDefault();
+        const nextIndex = browsingHistory
+          ? Math.max(0, historyIndexRef.current - 1)
+          : history.length - 1;
+        historyIndexRef.current = nextIndex;
+        const recalledText = history[nextIndex] ?? '';
+        setPrompt(recalledText);
+        triggerRecallFlash();
+        window.requestAnimationFrame(() => {
+          const input = inputRef.current;
+          if (!input) return;
+          const end = recalledText.length;
+          input.setSelectionRange(end, end);
+        });
+        return;
+      }
+
+      if (event.key === 'ArrowDown' && historyIndexRef.current !== -1) {
+        const history = promptHistoryRef.current;
+        event.preventDefault();
+        if (historyIndexRef.current >= history.length - 1) {
+          historyIndexRef.current = -1;
+          setPrompt('');
+          return;
+        }
+        const nextIndex = historyIndexRef.current + 1;
+        historyIndexRef.current = nextIndex;
+        const nextText = history[nextIndex] ?? '';
+        setPrompt(nextText);
+        window.requestAnimationFrame(() => {
+          const input = inputRef.current;
+          if (!input) return;
+          const end = nextText.length;
+          input.setSelectionRange(end, end);
+        });
+      }
     },
-    [handleSubmit],
+    [handleSubmit, prompt, triggerRecallFlash],
   );
 
   const statusView = describeQuickAskStatus(status, running, copy);
@@ -614,8 +1194,32 @@ export default function QuickAskOverlay(): React.ReactElement {
   return (
     <div
       data-testid="quick-ask-overlay"
-      className="flex h-screen w-screen flex-col overflow-hidden rounded-xl border border-border-default bg-surface text-fg-primary shadow-2xl"
+      onPaste={(event) => void handlePaste(event)}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={(event) => void handleDrop(event)}
+      className="qa-overlay-shell relative flex h-screen w-screen flex-col overflow-hidden rounded-xl border border-border-default bg-surface text-fg-primary shadow-2xl"
     >
+      {draggingFile && (
+        <div
+          data-testid="quick-ask-drop-overlay"
+          aria-live="polite"
+          className="qa-drop-overlay pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-3"
+        >
+          <div className="qa-drop-frame flex h-full w-full flex-col items-center justify-center gap-2.5 rounded-xl px-5 text-center">
+            <div className="qa-drop-icon-badge flex size-11 items-center justify-center rounded-xl shadow-xs">
+              <Upload className="size-5" aria-hidden="true" />
+            </div>
+            <p className="text-sm font-semibold tracking-tight text-fg-primary">
+              {copy.dropHint}
+            </p>
+            <p className="max-w-sm text-xs leading-relaxed text-fg-secondary">
+              {copy.dropSubHint}
+            </p>
+          </div>
+        </div>
+      )}
       <QuickAskHeader
         pinned={pinned}
         copy={copy}
@@ -630,12 +1234,37 @@ export default function QuickAskOverlay(): React.ReactElement {
           employeesError={employeesError}
           clipboard={clipboard}
           clipboardBusy={clipboardBusy}
+          clipboardExiting={exitingChips.clipboard === true}
           copy={copy}
           onTargetChange={handleTargetChange}
           onAttachClipboard={() => void handleAttachClipboard()}
           onRemoveClipboard={() => {
-            setClipboard(null);
-            inputRef.current?.focus();
+            removeChipWithExit('clipboard', () => setClipboard(null));
+          }}
+        />
+        <QuickAskAttachmentChips
+          clipboardImage={clipboardImage}
+          imageMeta={imageMeta}
+          droppedFiles={droppedFiles}
+          fileMetaByName={fileMetaByName}
+          exitingChips={exitingChips}
+          copy={copy}
+          onRemoveImage={() => {
+            removeChipWithExit('image', () => {
+              setClipboardImage(null);
+              setImageMeta(null);
+            });
+          }}
+          onRemoveFile={(name) => {
+            removeChipWithExit(`file:${name}`, () => {
+              setDroppedFiles((prev) => prev.filter((item) => item.name !== name));
+              setFileMetaByName((prev) => {
+                if (!(name in prev)) return prev;
+                const next = { ...prev };
+                delete next[name];
+                return next;
+              });
+            });
           }}
         />
         {!bridgeAvailable && (
@@ -648,13 +1277,14 @@ export default function QuickAskOverlay(): React.ReactElement {
           prompt={prompt}
           running={running}
           canSubmit={composedMessage.trim() !== '' && !running}
+          recalled={recalled}
           copy={copy}
-          onPromptChange={setPrompt}
+          onPromptChange={handlePromptChange}
           onKeyDown={handleInputKeyDown}
           onSubmit={() => void handleSubmit()}
         />
         {notice && (
-          <p role="status" className="truncate text-xs text-fg-secondary" data-testid="quick-ask-notice">
+          <p role="status" className="acf-fade-up truncate text-xs text-fg-secondary" data-testid="quick-ask-notice">
             {notice}
           </p>
         )}
@@ -670,9 +1300,9 @@ export default function QuickAskOverlay(): React.ReactElement {
           onCopy={() => void handleCopy()}
           onExpand={() => void handleExpand()}
         />
-        <div className="flex shrink-0 items-center justify-between text-[11px] text-fg-subtle">
-          <span>{copy.submitHint}</span>
-          {running && <span>{copy.running}</span>}
+        <div className="flex shrink-0 items-center justify-between gap-2 text-[11px] text-fg-subtle">
+          <span className="truncate">{copy.submitHint} · {copy.contextHint}</span>
+          {running && <span className="shrink-0 font-medium text-fg-secondary">{copy.running}</span>}
         </div>
       </div>
     </div>

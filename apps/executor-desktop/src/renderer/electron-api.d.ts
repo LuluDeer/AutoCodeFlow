@@ -60,7 +60,13 @@ import type { QuickAskExpandPayload } from './quick-ask-api';
 export type SwitchTabPayload = string | (
   Pick<
     TabSwitchDetail,
-    'historyExecutionId' | 'historyTaskQuery' | 'historyStatusFilter' | 'executorId' | 'workbenchSessionId'
+    | 'historyExecutionId'
+    | 'historyTaskQuery'
+    | 'historyStatusFilter'
+    | 'executorId'
+    | 'workbenchSessionId'
+    | 'employeeSessionId'
+    | 'employeeId'
   > & { tab: string }
 );
 
@@ -347,6 +353,8 @@ export interface PersonalNodeStatusView {
 export interface PersonalNodeBridge {
   getStatus: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
   reconnect: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
+  abortExecution?: (executionId: string) => Promise<AcfConsoleResult<{ aborted: boolean }>>;
+  cancelAssignment?: (assignmentId?: string) => Promise<AcfConsoleResult<{ cancelled: boolean }>>;
   onChanged: (cb: (status: PersonalNodeStatusView) => void) => () => void;
 }
 
@@ -868,9 +876,15 @@ export interface ElectronApiBridge {
 
   // ── 剪贴板 / 事件订阅 ──
   writeClipboardText: (text: string) => Promise<any>;
-  /** W42 DESK-1：Spotlight 式快捷提问窗窄桥（剪贴板读取 / Pin / 隐藏 / 展开回主窗）。 */
+  /** W42 DESK-1 & UX-F8：Spotlight 式快捷提问窗窄桥（剪贴板文本/截图 / 拖放摘录 / Pin / 隐藏 / 展开回主窗）。 */
   quickAsk: {
     clipboardRead: () => Promise<AcfConsoleResult<{ text: string; truncated: boolean }>>;
+    readClipboardImage: () => Promise<
+      AcfConsoleResult<{ dataUrl: string; bytes: number; width: number; height: number } | null>
+    >;
+    readDroppedFileExcerpt: (
+      input: File | { file?: File; filePath?: string } | string,
+    ) => Promise<AcfConsoleResult<{ name: string; text: string; truncated: boolean } | null>>;
     togglePin: () => Promise<AcfConsoleResult<{ pinned: boolean }>>;
     hide: () => Promise<AcfConsoleResult<null>>;
     expand: (input: QuickAskExpandPayload) => Promise<AcfConsoleResult<{ delivered: boolean }>>;

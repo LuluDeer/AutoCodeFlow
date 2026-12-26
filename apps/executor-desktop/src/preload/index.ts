@@ -1,5 +1,5 @@
 /** ALLOW: L-BRIDGE 字段白名单新增 forkSession/revertFile/projectLocalStep.stepId 投影与会话生命周期通道，非注释行 928>900；拆分桥面属独立任务。 */
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 // R102-A1：桥形参归一（fail-closed）。签名只是类型声明，运行时可以是任何形状
 // ——主进程的 sender 闸只校验 frame，不校验参数，所以这里先收成
 // string / number / boolean 再投递（理由见 bridge-args.ts 文件头）。
@@ -57,6 +57,8 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
   historyStatusFilter?: string;
   executorId?: string;
   workbenchSessionId?: string;
+  employeeSessionId?: string;
+  employeeId?: string;
 } {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
   const tab = typeof raw === 'string' ? raw : obj?.tab;
@@ -69,16 +71,22 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
     historyStatusFilter?: string;
     executorId?: string;
     workbenchSessionId?: string;
+    employeeSessionId?: string;
+    employeeId?: string;
   } = { tab };
   const id = switchTabField(obj, 'historyExecutionId');
   const query = switchTabField(obj, 'historyTaskQuery');
   const status = obj.historyStatusFilter;
   const executorId = switchTabField(obj, 'executorId');
   const workbenchSessionId = switchTabField(obj, 'workbenchSessionId');
+  const employeeSessionId = switchTabField(obj, 'employeeSessionId');
+  const employeeId = switchTabField(obj, 'employeeId');
   if (id) payload.historyExecutionId = id;
   if (query) payload.historyTaskQuery = query;
   if (executorId) payload.executorId = executorId;
   if (workbenchSessionId) payload.workbenchSessionId = workbenchSessionId;
+  if (employeeSessionId) payload.employeeSessionId = employeeSessionId;
+  if (employeeId) payload.employeeId = employeeId;
   if (SWITCH_TAB_FILTERS.includes(String(status))) payload.historyStatusFilter = String(status);
   return Object.keys(payload).length > 1 ? payload : tab;
 }
@@ -1619,13 +1627,65 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('clipboard:write-text', normalized);
   },
 
-  // W42 DESK-1：Spotlight 式快捷提问窗的窄桥（剪贴板读取 / Pin / 隐藏 / 展开回主窗）。
+  // W42 DESK-1 & UX-F8：Spotlight 式快捷提问窗的窄桥（剪贴板文本/截图 / 拖放摘录 / Pin / 隐藏 / 展开回主窗）。
   quickAsk: {
     clipboardRead: () =>
       invokeAcfConsole(
         () => ipcRenderer.invoke('acfConsole:quickAskClipboardRead'),
         (data) => data,
       ),
+    readClipboardImage: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('quickAsk:readClipboardImage'),
+        (data) => {
+          if (data === null) return null;
+          if (!isLocalRecord(data)) return null;
+          const dataUrl = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+          if (!dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 2 * 1024 * 1024) {
+            return null;
+          }
+          const bytes = typeof data.bytes === 'number' && Number.isFinite(data.bytes) && data.bytes >= 0
+            ? Math.trunc(data.bytes) : 0;
+          const width = typeof data.width === 'number' && Number.isFinite(data.width) && data.width >= 0
+            ? Math.trunc(data.width) : 0;
+          const height = typeof data.height === 'number' && Number.isFinite(data.height) && data.height >= 0
+            ? Math.trunc(data.height) : 0;
+          return { dataUrl, bytes, width, height };
+        },
+      ),
+    readDroppedFileExcerpt: (input: unknown) => {
+      // BUG-PLAT-01：仅接受真实 OS 拖放 File 经 Electron webUtils.getPathForFile 解析出的路径，
+      // 严禁接受原始字符串 input / input.filePath / input.path 兜底回落（fail-closed）。
+      let resolvedPath = '';
+      const candidateFile = isLocalRecord(input) && 'file' in input ? input.file : input;
+      if (
+        candidateFile &&
+        typeof candidateFile === 'object' &&
+        !Array.isArray(candidateFile) &&
+        typeof webUtils?.getPathForFile === 'function'
+      ) {
+        try {
+          const fromWebUtils = webUtils.getPathForFile(candidateFile as File);
+          if (typeof fromWebUtils === 'string') resolvedPath = fromWebUtils;
+        } catch {
+          resolvedPath = '';
+        }
+      }
+      const safePath = asString(resolvedPath, MAX_STRING_ARG).trim();
+      if (!safePath || safePath.includes('\u0000')) {
+        return Promise.resolve({ ok: false as const, error: 'dropped file path unavailable' });
+      }
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('quickAsk:readDroppedFileExcerpt', { filePath: safePath }),
+        (data) => {
+          if (!isLocalRecord(data)) return null;
+          const name = typeof data.name === 'string' ? data.name.slice(0, 160) : '';
+          const text = typeof data.text === 'string' ? data.text.slice(0, 16_384) : '';
+          if (!name || !text) return null;
+          return { name, text, truncated: data.truncated === true };
+        },
+      );
+    },
     togglePin: () =>
       invokeAcfConsole(
         () => ipcRenderer.invoke('acfConsole:quickAskTogglePin'),
@@ -1684,6 +1744,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     historyExecutionId?: string;
     historyTaskQuery?: string;
     historyStatusFilter?: string;
+    executorId?: string;
+    workbenchSessionId?: string;
+    employeeSessionId?: string;
+    employeeId?: string;
   }) => void) => {
     // R23：订阅前的消息由 switchTabBuffer 暂存，subscribe 时同步补投并清空；
     // 实时消息直接分发。订阅/退订不再各自挂 ipcRenderer 监听。
@@ -2515,7 +2579,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   ),
 
-  // C1（R361）：本机 personal 节点状态（只读 + 重连）。载荷是白名单投影：
+  // C1（R361）& UX-F8：本机 personal 节点状态（只读 / 重连 / 中止在跑云端任务）。载荷是白名单投影：
   // 全量指纹 / 设备令牌 / 原始错误串永不跨桥。
   personalNode: {
     getStatus: () => invokeAcfConsole(
@@ -2525,6 +2589,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     reconnect: () => invokeAcfConsole(
       () => ipcRenderer.invoke('personalNode:reconnect'),
       (data) => projectPersonalNodeStatus(data),
+    ),
+    abortExecution: (executionId: string) => invokeAcfConsole(
+      () => ipcRenderer.invoke('personalNode:abortExecution', {
+        executionId: asString(executionId, 256),
+      }),
+      (data) => ({ aborted: isLocalRecord(data) && data.aborted === true }),
+    ),
+    cancelAssignment: (assignmentId?: string) => invokeAcfConsole(
+      () => ipcRenderer.invoke(
+        'personalNode:cancelAssignment',
+        typeof assignmentId === 'string' && assignmentId.trim()
+          ? { assignmentId: asString(assignmentId, 256) }
+          : {},
+      ),
+      (data) => ({ cancelled: isLocalRecord(data) && data.cancelled === true }),
     ),
     onChanged: (cb: (status: PersonalNodeStatusView) => void) => {
       const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {

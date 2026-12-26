@@ -14,6 +14,11 @@ import {
   sendMessage as sendEmployeeMessage,
   startSession as startEmployeeSession,
 } from './employee/api';
+import {
+  EMPLOYEE_ATTACHMENT_DRAFT_MAX,
+  appendExcerptToDraft,
+  attachmentFileName,
+} from './employee/employee-local-attachment';
 import type { SessionDetailView } from './employee/model';
 import {
   subscribeEmployeeSessionStream,
@@ -36,6 +41,11 @@ import { RELAY_MODEL_ID, type LocalSession } from './local-agent/types';
 
 export const QUICK_ASK_ROUTE_HASH = '#quick-ask';
 export const QUICK_ASK_CLIPBOARD_MAX_BYTES = 8 * 1024;
+export const QUICK_ASK_CLIPBOARD_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+export const QUICK_ASK_DROPPED_FILE_MAX_BYTES = 16 * 1024;
+export const QUICK_ASK_MAX_DROPPED_FILES = 3;
+export const QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS = EMPLOYEE_ATTACHMENT_DRAFT_MAX;
+export const QUICK_ASK_LOCAL_MESSAGE_MAX_CHARS = 12_000;
 export const QUICK_ASK_PROMPT_MAX_CHARS = 2000;
 const QUICK_ASK_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -43,6 +53,31 @@ export interface QuickAskClipboardResult {
   ok: boolean;
   text: string;
   truncated: boolean;
+  error?: string;
+}
+
+export interface QuickAskClipboardImageAttachment {
+  dataUrl: string;
+  bytes: number;
+  width: number;
+  height: number;
+}
+
+export interface QuickAskClipboardImageResult {
+  ok: boolean;
+  image: QuickAskClipboardImageAttachment | null;
+  error?: string;
+}
+
+export interface QuickAskDroppedFileAttachment {
+  name: string;
+  text: string;
+  truncated: boolean;
+}
+
+export interface QuickAskDroppedFileResult {
+  ok: boolean;
+  file: QuickAskDroppedFileAttachment | null;
   error?: string;
 }
 
@@ -98,6 +133,8 @@ export interface QuickAskTurnContext {
 
 interface QuickAskBridgeSurface {
   clipboardRead?: () => Promise<unknown>;
+  readClipboardImage?: () => Promise<unknown>;
+  readDroppedFileExcerpt?: (input: unknown) => Promise<unknown>;
   togglePin?: () => Promise<unknown>;
   hide?: () => Promise<unknown>;
   expand?: (input: QuickAskExpandPayload) => Promise<unknown>;
@@ -134,6 +171,8 @@ export function resolveQuickAskBridge(source?: unknown): QuickAskBridgeSurface |
   if (!isRecord(raw)) return null;
   const hasMethod =
     typeof raw.clipboardRead === 'function' ||
+    typeof raw.readClipboardImage === 'function' ||
+    typeof raw.readDroppedFileExcerpt === 'function' ||
     typeof raw.togglePin === 'function' ||
     typeof raw.hide === 'function' ||
     typeof raw.expand === 'function';
@@ -233,6 +272,153 @@ export async function readQuickAskClipboard(source?: unknown): Promise<QuickAskC
       error: errorText(err instanceof Error ? err.message : err, 'failed to read clipboard'),
     };
   }
+}
+
+export async function readQuickAskClipboardImage(
+  source?: unknown,
+): Promise<QuickAskClipboardImageResult> {
+  const bridge = resolveQuickAskBridge(source);
+  const fn = bridge?.readClipboardImage;
+  if (!bridge || typeof fn !== 'function') {
+    return { ok: false, image: null, error: 'quick ask clipboard image bridge unavailable' };
+  }
+  try {
+    const raw = await fn.call(bridge);
+    const env = unwrapEnvelope(raw);
+    if (!env.ok) return { ok: false, image: null, error: env.error };
+    if (env.data === null || env.data === undefined) return { ok: true, image: null };
+    if (!isRecord(env.data)) {
+      return { ok: false, image: null, error: 'invalid clipboard image response' };
+    }
+    const dataUrl = typeof env.data.dataUrl === 'string' ? env.data.dataUrl : '';
+    if (
+      !dataUrl.startsWith('data:image/png;base64,') ||
+      dataUrl.length > QUICK_ASK_CLIPBOARD_IMAGE_MAX_BYTES
+    ) {
+      return { ok: false, image: null, error: 'invalid or oversized clipboard image' };
+    }
+    const bytes = typeof env.data.bytes === 'number' && Number.isFinite(env.data.bytes) && env.data.bytes >= 0
+      ? Math.trunc(env.data.bytes) : 0;
+    const width = typeof env.data.width === 'number' && Number.isFinite(env.data.width) && env.data.width >= 0
+      ? Math.trunc(env.data.width) : 0;
+    const height = typeof env.data.height === 'number' && Number.isFinite(env.data.height) && env.data.height >= 0
+      ? Math.trunc(env.data.height) : 0;
+    return { ok: true, image: { dataUrl, bytes, width, height } };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      image: null,
+      error: errorText(err instanceof Error ? err.message : err, 'failed to read clipboard image'),
+    };
+  }
+}
+
+export async function readQuickAskDroppedFileExcerpt(
+  fileOrInput: File | { file?: File; filePath?: string } | string,
+  source?: unknown,
+): Promise<QuickAskDroppedFileResult> {
+  const bridge = resolveQuickAskBridge(source);
+  const fn = bridge?.readDroppedFileExcerpt;
+  if (!bridge || typeof fn !== 'function') {
+    return { ok: false, file: null, error: 'quick ask file drop bridge unavailable' };
+  }
+  try {
+    const raw = await fn.call(bridge, fileOrInput);
+    const env = unwrapEnvelope(raw);
+    if (!env.ok) return { ok: false, file: null, error: env.error };
+    if (!isRecord(env.data)) {
+      return { ok: false, file: null, error: 'invalid dropped file response' };
+    }
+    const name = attachmentFileName(env.data.name);
+    const text = typeof env.data.text === 'string' ? env.data.text : '';
+    if (!name || !text.trim()) {
+      return { ok: false, file: null, error: 'file is empty or unsupported' };
+    }
+    return {
+      ok: true,
+      file: {
+        name,
+        text,
+        truncated: env.data.truncated === true,
+      },
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      file: null,
+      error: errorText(err instanceof Error ? err.message : err, 'failed to read dropped file'),
+    };
+  }
+}
+
+export function formatQuickAskBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function clipCodePoints(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const kept: string[] = [];
+  let used = 0;
+  for (const ch of Array.from(text)) {
+    if (used + ch.length > maxChars) break;
+    kept.push(ch);
+    used += ch.length;
+  }
+  return kept.join('');
+}
+
+/**
+ * 安全拼装发给数字员工 / 本地 Agent 的上下文消息：
+ *  - 优先保留用户输入；
+ *  - 拖放文件走既有 `appendExcerptToDraft` 引用块格式（仅文件名与摘录，绝不含绝对路径）；
+ *  - 剪贴板截图附带结构化元信息标签（绝不把 MB 级 base64 塞爆文本接口）；
+ *  - 严格收敛在目标上限内（数字员工 ≤ 4000 字符）。
+ */
+export function composeQuickAskMessage(input: {
+  prompt: string;
+  clipboard: QuickAskClipboardAttachment | null;
+  droppedFiles: readonly QuickAskDroppedFileAttachment[];
+  clipboardImage: QuickAskClipboardImageAttachment | null;
+  maxChars?: number;
+}): string {
+  const limit = Math.max(
+    256,
+    Math.floor(input.maxChars ?? QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS),
+  );
+  let draft = clipCodePoints(input.prompt.trim(), limit);
+
+  const clipText = input.clipboard?.text.trim() ?? '';
+  if (clipText) {
+    const sep = draft ? '\n\n' : '';
+    const remaining = limit - draft.length - sep.length;
+    if (remaining > 0) {
+      draft += sep + clipCodePoints(clipText, remaining);
+    }
+  }
+
+  for (const file of input.droppedFiles) {
+    const appended = appendExcerptToDraft(draft, file, limit);
+    if (appended.inserted) {
+      draft = appended.draft;
+    }
+  }
+
+  if (input.clipboardImage) {
+    const { width, height, bytes } = input.clipboardImage;
+    const dims = width > 0 && height > 0 ? `${width}×${height} · ` : '';
+    const marker = `【附件截图：clipboard.png · ${dims}${formatQuickAskBytes(bytes)}】`;
+    const sep = draft ? '\n\n' : '';
+    if (draft.length + sep.length + marker.length <= limit) {
+      draft += sep + marker;
+    } else if (!draft) {
+      draft = clipCodePoints(marker, limit);
+    }
+  }
+
+  return draft.trim();
 }
 
 export async function toggleQuickAskPin(source?: unknown): Promise<QuickAskPinResult> {

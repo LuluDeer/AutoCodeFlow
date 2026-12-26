@@ -41,7 +41,9 @@ function loadTsModule(file) {
 }
 
 const mod = loadTsModule(resolve(here, 'employee-popout.ts'));
+const deeplinkMod = loadTsModule(resolve(here, '../../main/deeplink.ts'));
 const {
+  EMPLOYEE_POPOUT_ID_RE,
   EMPLOYEE_POPOUT_OPEN_EVENT,
   drainPendingEmployeePopoutOpen,
   isEmployeePopoutSupported,
@@ -237,6 +239,53 @@ check('无 window：请求/消费一律安全返回 false，不抛错', () => {
 
 check('事件名与主进程深链口径一致（字面量守卫）', () => {
   assert.equal(EMPLOYEE_POPOUT_OPEN_EVENT, 'acf:employee-popout-open');
+});
+
+// ── ⑥ BUG-PLAT-10：与主进程 deeplink.ts ID 校验契约端到端对齐 ────────────────
+check('BUG-PLAT-10：deeplink.ts 与 employee-popout.ts 使用完全一致的 UUID 形状正则', () => {
+  assert.equal(
+    deeplinkMod.EMPLOYEE_SESSION_ID_RE.source,
+    EMPLOYEE_POPOUT_ID_RE.source,
+    '两侧员工会话/员工 ID 正则必须逐字符一致，避免深链放行后渲染层静默丢弃',
+  );
+});
+
+check('BUG-PLAT-10：deeplink.ts 放行的合法 sessionId 永不被 employee-popout.ts 丢弃，非法 ?employee= 仅丢该字段', () => {
+  const validUrls = [
+    `autocodeflow://employee-session/${SESSION_ID}`,
+    `autocodeflow://employee-session/${SESSION_ID.toUpperCase()}`,
+    `autocodeflow://employee-session/${SESSION_ID}?employee=${EMPLOYEE_ID}`,
+    `autocodeflow://employee-session/${SESSION_ID}?employee=not-a-uuid`,
+    `autocodeflow://employee-session/${SESSION_ID}?employee=emp_01`,
+    `acf://employee?session=${SESSION_ID}&employee=bad_emp`,
+  ];
+  for (const url of validUrls) {
+    resetEmployeePopoutStateForTest();
+    const parsed = deeplinkMod.parseDeepLink(url);
+    assert.ok(parsed && parsed.tab === 'employee' && parsed.employeeSessionId, `应解析成功: ${url}`);
+    const host = fakeWindow({});
+    withWindow(host, () => {
+      const queued = queueEmployeePopoutOpen({
+        sessionId: parsed.employeeSessionId,
+        employeeId: parsed.employeeId,
+      });
+      assert.equal(queued, true, `deeplink 放行的载荷不得被 employee-popout 静默丢弃: ${url}`);
+      assert.equal(drainPendingEmployeePopoutOpen(), true);
+      assert.equal(host.events.length, 1);
+      assert.equal(host.events[0].detail.sessionId, parsed.employeeSessionId);
+      assert.equal(host.events[0].detail.employeeId, parsed.employeeId);
+    });
+  }
+  assert.equal(
+    deeplinkMod.parseDeepLink('autocodeflow://employee-session/sess_01-A'),
+    null,
+    '非 UUID sessionId 必须在 deeplink.ts 阶段 fail-closed',
+  );
+  assert.equal(
+    normalizeEmployeePopoutTarget({ sessionId: 'sess_01-A' }),
+    null,
+    '非 UUID sessionId 在 employee-popout.ts 同样拒绝',
+  );
 });
 
 console.log(`\nemployee-popout.selftest: ${cases} cases passed`);

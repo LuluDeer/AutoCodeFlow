@@ -69,6 +69,8 @@ function cleanup(entry: TerminalEntry): void {
 
 function attach(entry: TerminalEntry): void {
   const { child, sessionId } = entry;
+  // 子进程退出/管道关闭后若恰逢写入，stdin 会异步发射 EPIPE；必须监听防主进程崩溃。
+  child.stdin.on('error', () => { /* 忽略管道写错误 */ });
   child.stdout.on('data', (chunk: Buffer | string) => {
     const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
     if (text.length > MAX_DATA_PAYLOAD) {
@@ -94,6 +96,57 @@ function attach(entry: TerminalEntry): void {
   });
 }
 
+/** 跨平台终止整棵终端进程树：POSIX 杀独立进程组 (-pid)，Windows 走 taskkill /T /F。 */
+function signalTerminalTree(
+  child: ChildProcessWithoutNullStreams,
+  signal: 'SIGTERM' | 'SIGKILL',
+): void {
+  const pid = child.pid;
+  if (process.platform === 'win32') {
+    if (typeof pid === 'number' && pid > 0) {
+      try {
+        const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          detached: true,
+          stdio: 'ignore',
+        });
+        killer.on('error', () => { /* taskkill 不可用时忽略 */ });
+        killer.unref?.();
+        return;
+      } catch {
+        /* 回落到直接 kill */
+      }
+    }
+    try { child.kill(signal); } catch { /* 已退出 */ }
+    return;
+  }
+  if (typeof pid === 'number' && pid > 0) {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      /* 进程组不存在或已退出时回落单进程 kill */
+    }
+  }
+  try { child.kill(signal); } catch { /* 已退出 */ }
+}
+
+function stopTerminalEntry(entry: TerminalEntry, force: boolean): void {
+  cleanup(entry);
+  if (force) {
+    signalTerminalTree(entry.child, 'SIGKILL');
+    return;
+  }
+  signalTerminalTree(entry.child, 'SIGTERM');
+  const timer = setTimeout(() => {
+    if (entry.child.exitCode === null && entry.child.signalCode === null) {
+      signalTerminalTree(entry.child, 'SIGKILL');
+    }
+  }, 1000);
+  timer.unref?.();
+  entry.child.once('exit', () => { clearTimeout(timer); });
+}
+
 /** 创建会话：workspaceRoot 必须由调用方（IPC 层）按 sessionId 归属校验后传入。 */
 export function createTerminalSession(input: {
   sessionId: string;
@@ -113,7 +166,8 @@ export function createTerminalSession(input: {
       env: safeEnv(),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      detached: false,
+      // POSIX 独立进程组，便于 kill(-pid) 一次回收 shell 及其派生孙进程；Windows 走 taskkill /T /F。
+      detached: process.platform !== 'win32',
     });
   } catch {
     return { ok: false, error: 'spawn_failed' };
@@ -129,14 +183,20 @@ export function writeTerminal(sessionId: string, data: string): boolean {
   if (!entry || typeof data !== 'string') return false;
   const payload = Buffer.from(data, 'utf8');
   if (payload.length === 0 || payload.length > MAX_WRITE_BYTES) return false;
-  if (!entry.child.stdin.write(payload)) entry.child.stdin.write('');
-  return true;
+  if (entry.child.stdin.destroyed || !entry.child.stdin.writable) return false;
+  try {
+    entry.child.stdin.write(payload);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function resizeTerminal(sessionId: string, cols: number, rows: number): boolean {
   const entry = active.get(sessionId);
   if (!entry) return false;
   if (!Number.isFinite(cols) || !Number.isFinite(rows)) return false;
+  if (entry.child.stdin.destroyed || !entry.child.stdin.writable) return false;
   const width = Math.max(1, Math.min(500, Math.trunc(cols)));
   const height = Math.max(1, Math.min(500, Math.trunc(rows)));
   try {
@@ -151,13 +211,7 @@ export function resizeTerminal(sessionId: string, cols: number, rows: number): b
 export function killTerminal(sessionId: string): boolean {
   const entry = active.get(sessionId);
   if (!entry) return false;
-  cleanup(entry);
-  try { entry.child.kill('SIGTERM'); } catch { /* 已退出 */ }
-  setTimeout(() => {
-    if (!entry.child.killed) {
-      try { entry.child.kill('SIGKILL'); } catch { /* 已退出 */ }
-    }
-  }, 1000).unref?.();
+  stopTerminalEntry(entry, false);
   return true;
 }
 
@@ -171,7 +225,7 @@ export function activeTerminalCount(): number {
   return active.size;
 }
 
-/** selftest 用：清空所有活跃会话，不影响真实 UI。 */
+/** 同步回收所有活跃终端进程树（主进程 before-quit 与 selftest 共用）。 */
 export function disposeAllTerminals(): void {
-  for (const id of [...active.keys()]) killTerminal(id);
+  for (const entry of [...active.values()]) stopTerminalEntry(entry, true);
 }

@@ -5,6 +5,7 @@ import type {
 } from 'react';
 import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import CommandPalette from './components/CommandPalette';
+import PersonalNodeActivityBanner from './components/PersonalNodeActivityBanner';
 import { ShellSidebar } from './components/shell/Sidebar';
 import { ShellTitleBar } from './components/shell/TitleBar';
 import { ShellContent } from './components/shell/ShellContent';
@@ -162,6 +163,8 @@ export function AppWindowShell({
                   onDoubleClick={onTitlebarDoubleClick}
                 />
               )}
+
+              <PersonalNodeActivityBanner />
 
               <main
                 className={

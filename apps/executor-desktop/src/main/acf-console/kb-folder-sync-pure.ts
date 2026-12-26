@@ -25,7 +25,7 @@
  */
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import { TextDecoder } from 'node:util';
 
@@ -207,37 +207,74 @@ export function sha256Hex(buffer: Uint8Array): string {
 }
 
 const O_NOFOLLOW_FLAG = typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0;
+const O_NONBLOCK_FLAG = typeof constants.O_NONBLOCK === 'number' ? constants.O_NONBLOCK : 0;
+
+interface ExpectedFileIdentity {
+  dev: bigint;
+  ino: bigint;
+}
+
+function isRealPathInsideRoot(candidateReal: string, rootReal: string): boolean {
+  const normRoot = process.platform === 'win32' ? rootReal.toLowerCase() : rootReal;
+  const normCandidate = process.platform === 'win32' ? candidateReal.toLowerCase() : candidateReal;
+  const rel = path.relative(normRoot, normCandidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
 
 type ReadCandidate =
   | { ok: true; buffer: Buffer; text: string; sizeBytes: number; mtimeMs: number }
   | { ok: false; reason: KbSkipReason };
 
 /**
- * 只读打开单个候选文件（O_NOFOLLOW + fstat 复核）：先查大小上限再读，
- * 读后复核字节数（读取期间被改/被截断 ⇒ unreadable，不落半份内容）。
+ * 只读打开单个候选文件（O_NOFOLLOW + O_NONBLOCK + bigint fstat (dev, ino) 复核）：
+ * - O_NONBLOCK 防 FIFO 命名管道 TOCTOU 永久挂起 open()；
+ * - fstat({ bigint: true }) 核验 isFile() 与 lstat 时的 (dev, ino) 一致；
+ * - 无 O_NOFOLLOW 平台（如 Windows）额外核验 realpath 仍在 rootReal 内，防软链/重解析点逃逸；
+ * - 读后复核字节数（读取期间被改/被截断 ⇒ unreadable，不落半份内容）。
  */
-async function readCandidateFile(absPath: string, maxFileBytes: number): Promise<ReadCandidate> {
+async function readCandidateFile(
+  absPath: string,
+  maxFileBytes: number,
+  expected: ExpectedFileIdentity,
+  rootReal: string,
+): Promise<ReadCandidate> {
+  if (O_NOFOLLOW_FLAG === 0) {
+    try {
+      const resolvedBefore = await realpath(absPath);
+      if (!isRealPathInsideRoot(resolvedBefore, rootReal)) return { ok: false, reason: 'symlink' };
+    } catch {
+      return { ok: false, reason: 'unreadable' };
+    }
+  }
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    handle = await open(absPath, constants.O_RDONLY | O_NOFOLLOW_FLAG);
+    handle = await open(absPath, constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG);
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     if (code === 'ELOOP') return { ok: false, reason: 'symlink' };
     return { ok: false, reason: 'unreadable' };
   }
   try {
-    const st = await handle.stat();
+    const st = await handle.stat({ bigint: true });
     if (!st.isFile()) return { ok: false, reason: 'not_file' };
-    if (st.size <= 0) return { ok: false, reason: 'empty' };
-    if (st.size > maxFileBytes) return { ok: false, reason: 'too_large' };
-    const buffer = Buffer.allocUnsafe(st.size);
+    if (O_NOFOLLOW_FLAG === 0) {
+      const resolvedAfter = await realpath(absPath);
+      if (!isRealPathInsideRoot(resolvedAfter, rootReal)) return { ok: false, reason: 'symlink' };
+    }
+    if (st.dev !== expected.dev || st.ino !== expected.ino) {
+      return { ok: false, reason: 'unreadable' };
+    }
+    if (st.size <= 0n) return { ok: false, reason: 'empty' };
+    if (st.size > BigInt(maxFileBytes)) return { ok: false, reason: 'too_large' };
+    const sizeBytes = Number(st.size);
+    const buffer = Buffer.allocUnsafe(sizeBytes);
     let offset = 0;
-    while (offset < st.size) {
-      const { bytesRead } = await handle.read(buffer, offset, st.size - offset, offset);
+    while (offset < sizeBytes) {
+      const { bytesRead } = await handle.read(buffer, offset, sizeBytes - offset, offset);
       if (bytesRead <= 0) break;
       offset += bytesRead;
     }
-    if (offset !== st.size) return { ok: false, reason: 'unreadable' };
+    if (offset !== sizeBytes) return { ok: false, reason: 'unreadable' };
     if (!isKbTextBuffer(buffer)) return { ok: false, reason: 'binary' };
     let text: string;
     try {
@@ -246,7 +283,7 @@ async function readCandidateFile(absPath: string, maxFileBytes: number): Promise
       return { ok: false, reason: 'binary' };
     }
     if (text.trim().length === 0) return { ok: false, reason: 'empty' };
-    return { ok: true, buffer, text, sizeBytes: st.size, mtimeMs: st.mtimeMs };
+    return { ok: true, buffer, text, sizeBytes, mtimeMs: Number(st.mtimeMs) };
   } catch {
     return { ok: false, reason: 'unreadable' };
   } finally {
@@ -302,6 +339,12 @@ export async function scanKbFolder(
   }
   if (rootStat.isSymbolicLink()) return empty('不允许同步符号链接文件夹');
   if (!rootStat.isDirectory()) return empty('所选路径不是文件夹');
+  let rootReal: string;
+  try {
+    rootReal = await realpath(root);
+  } catch {
+    return empty('文件夹不存在或无法访问');
+  }
 
   const walk = async (dir: string, depth: number): Promise<void> => {
     if (truncated) return;
@@ -324,7 +367,7 @@ export async function scanKbFolder(
       }
       let st;
       try {
-        st = await lstat(absPath);
+        st = await lstat(absPath, { bigint: true });
       } catch {
         skip('unreadable');
         continue;
@@ -342,6 +385,18 @@ export async function scanKbFolder(
           skip('depth');
           continue;
         }
+        if (O_NOFOLLOW_FLAG === 0) {
+          try {
+            const dirReal = await realpath(absPath);
+            if (!isRealPathInsideRoot(dirReal, rootReal)) {
+              skip('symlink');
+              continue;
+            }
+          } catch {
+            skip('unreadable');
+            continue;
+          }
+        }
         await walk(absPath, depth + 1);
         continue;
       }
@@ -357,11 +412,11 @@ export async function scanKbFolder(
         skip('extension');
         continue;
       }
-      if (st.size <= 0) {
+      if (st.size <= 0n) {
         skip('empty');
         continue;
       }
-      if (st.size > maxFileBytes) {
+      if (st.size > BigInt(maxFileBytes)) {
         skip('too_large');
         continue;
       }
@@ -369,7 +424,12 @@ export async function scanKbFolder(
         truncated = true;
         return;
       }
-      const read = await readCandidateFile(absPath, maxFileBytes);
+      const read = await readCandidateFile(
+        absPath,
+        maxFileBytes,
+        { dev: st.dev, ino: st.ino },
+        rootReal,
+      );
       if (!read.ok) {
         skip(read.reason);
         continue;
