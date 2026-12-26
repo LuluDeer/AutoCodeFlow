@@ -1,6 +1,10 @@
 # packages/docs-site — AutoCodeFlow SDK 文档站
 
-基于 VitePress 构建的 AutoCodeFlow SDK 文档站，采用**独立目录与独立 lockfile**，不进入任何运行时构建产物（`vitepress` 仅作为本目录的 `devDependency`）。
+> **受众**：维护或本地预览 SDK 文档站的开发者。
+> **状态**：稳定 · **最后更新**：2026-12-26
+> 只想使用 SDK？直接打开[在线文档站](https://luludeer.github.io/AutoCodeFlow/)或[本地快速开始](getting-started.md)，无需安装 VitePress。
+
+文档站有独立的依赖锁文件和[私有包清单](package.json)。站点包不发布到 npm，也不进入平台运行时产物。它的版本号**不是 SDK 版本**。
 
 ## 托管与发布
 
@@ -26,15 +30,17 @@
 | `release.md` | 同步自 `docs/sdk-guide.md` 的版本发布流程说明 |
 | `tutorials.md` / `tutorial-01..05` | 镜像自 `docs/tutorials/index.md` 及对应生产实战教程 |
 
-版本号与 `@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server` 保持 lockstep 一致（当前基线 `2.6.0`），发布时由 `release-please` 通过 `x-release-please-version` 锚点统一广播。
+页面中展示的 SDK 版本与 CLI、MCP Server 同步，参见[版本矩阵](release.md)。[发布配置](../../release-please-config.json)只更新指定页面上带 `x-release-please-version` 的行；编辑时保留这些标记，不要在其他页面手抄版本号。
 
 ## 本地开发与构建
 
+从仓库根目录开始，使用与 Pages 工作流相同的 Node.js 24。只检查文档同步时无需安装站点依赖，直接运行下节的根目录命令即可。
+
 ```bash
 cd packages/docs-site
-npm install        # 安装依赖（仅限本目录，独立 lockfile）
+npm ci             # 使用本站的独立锁文件
 npm test           # 运行同步校验器自检与主校验（与 CI 一致）
-npm run dev        # 启动本地热更新预览（默认 http://localhost:5173/AutoCodeFlow/）
+npm run dev        # 按终端输出的地址浏览；按 Ctrl+C 停止后再构建
 npm run build      # 构建静态产物至 .vitepress/dist/（不入库）
 npm run preview    # 本地预览构建产物
 ```

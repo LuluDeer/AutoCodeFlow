@@ -1,132 +1,119 @@
 # Quick Start
 
-> 🌐 **Language**: **English** · [中文](quickstart.md)
-> **Audience**: Developers trying AutoCodeFlow locally or integrating via CLI / MCP.
-> **Status**: Stable · **Last checked**: 2026-12-17
-> Three onboarding paths: a one-command local demo, a customizable Docker Compose trial, and direct CLI / MCP access. For local source development, see the [Development Guide](development.md).
+> **English** · [中文](quickstart.md)
+>
+> **Audience**: Developers trying AutoCodeFlow locally or connecting to an existing service via CLI or MCP.
+> **Status**: Stable · **Last updated**: 2026-12-26
+
+Start a local demo and inspect a successful run, an **intentional failure**, and a task created from a template. No AI key is required. Already have a server? Skip to [CLI & MCP Integration](#cli--mcp-integration). For source changes or server setup, see the [Development Guide](development.md) or [Deployment Guide](deployment.md).
 
 ## Prerequisites
 
-| Tool | Requirement | Notes |
+- Install Git, Bash, `curl`, and Node.js on the host. The demo script checks for Node.js ≥ 18 and needs no `npm install`. Use Node.js ≥ 24 if you also plan to develop from source.
+- Start Docker. Check that `docker info` works and `docker compose version` reports Compose v2 or newer with [`!override`](https://docs.docker.com/reference/compose-file/merge/#replace-value) support. The [demo override](../docker-compose.demo.yml) uses it to replace ports and the environment file.
+- The default loopback ports are `8088` (Web), `3105` (API), `8002` (Node executor), and `8001` (Python executor). The first run pulls images, builds services, and runs database migrations.
+
+## Initialize the demo
+
+Run these commands in order. If you already have a checkout, start in the repository root and skip the first two lines.
+
+```bash
+git clone https://github.com/LuluDeer/AutoCodeFlow.git
+cd AutoCodeFlow
+./scripts/demo.sh --status &&
+  node -e 'const fs = require("node:fs"), file = ".env.demo";
+    if (!/^SEC_SECRETS_KEY=/m.test(fs.readFileSync(file, "utf8")))
+      fs.appendFileSync(file, "\nSEC_SECRETS_KEY=" + require("node:crypto").randomBytes(32).toString("hex") + "\n")' &&
+  ./scripts/demo.sh
+```
+
+1. `--status` creates or reuses `.env.demo` and lists containers for the default Compose project, `acf-demo`, without starting services. An empty list is normal at first. The script leaves the root `.env` untouched.
+2. The default demo runs with `NODE_ENV=production`. The API requires `SEC_SECRETS_KEY`, but the [demo script](../scripts/demo.sh) does not yet generate it. The Node command appends a random key only if the entry is missing. **Do not commit, share, or casually rotate these secrets.** Preserve the original key for existing data.
+3. The last command starts the services, seeds sample data, and verifies task executions. For subsequent starts with the same configuration, run `./scripts/demo.sh` (or `make demo`).
+
+If ports are busy, use free ones in the last command, for example `./scripts/demo.sh --port 8090 --api-port 3110 --executor-port 8102 --python-executor-port 8101`. Reuse those options on later starts and adjust the URLs below.
+
+## Verify your first task
+
+Wait for the script to finish. **Only exit code `0` indicates a complete demo.** Sign in to the [Web console](http://localhost:8088) with the `User` (default `admin`) and `Password` printed in the terminal. Search the task list by name and open the execution history:
+
+| Task | Expected result | What to check |
 |---|---|---|
-| Docker + Docker Compose | Compose `>= 2.24.3` | Compose overrides use `!override` / `!reset` syntax |
-| Node.js | `>= 24` | Required by root `package.json`; demo seed scripts run with zero dependencies |
-| `curl` | System built-in | Used by the one-command demo to poll service health checks |
-| Python + `uv` | Python `3.12` | Only needed for local source development of the Python executor |
+| `demo-hello-fixed` | `success` | Look for `demo run complete` in the logs. This task keeps running at a fixed interval. |
+| `demo-fragile` | `failed` by design | Check for a specific failure reason and `demo intentional failure` in the execution logs. |
+| `demo-from-template` | `success` | The script creates or reuses this task from the `webhook_ping` template and runs it. |
 
----
+The [seed script](../scripts/demo-seed.mjs) reports 3 tasks (`demo-hello-fixed`, `demo-cron-report`, and `demo-fragile`), 3 SOPs, and 1 application (`demo-app`) in `ACF_SEED_SUMMARY`. The later verification step creates `demo-from-template`, so it is not one of the 3 seeded tasks. Rerunning the demo reuses existing resources but creates new execution records.
 
-## Option A: One-Command Local Demo (Recommended)
+Want to write your own task? Follow [Your First Scheduled Task](tutorials/01-first-scheduled-task.md) to create a separate task and preserve the examples for the next verification run.
 
-No manual `.env` edits and no `:80` port conflicts — ideal for seeing the full loop on your first run (~3–8 minutes on initial build, ~30 seconds afterwards):
-
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-./scripts/demo.sh          # equivalent to: make demo
-```
-
-The script automatically:
-
-1. Generates `.env.demo` with strong random passwords (**leaves your `.env` untouched**);
-2. Starts an isolated Compose project bound to `127.0.0.1` only (default UI `http://localhost:8088`, API docs `http://127.0.0.1:3105/api/docs`);
-3. Seeds 3 sample tasks (`demo-hello-fixed`, `demo-cron-report`, `demo-fragile`), 3 demo SOPs, and 1 sample application (`demo-app`);
-4. Triggers `demo-hello-fixed`, waits for execution `SUCCESS`, and prints the UI URL and admin password.
-
-Common subcommands and options:
+## Inspect, stop, or reset the demo
 
 ```bash
-./scripts/demo.sh --status        # Inspect container status
-./scripts/demo.sh --logs          # Tail live logs
-./scripts/demo.sh --port 8090     # Use another UI port to avoid conflicts
-./scripts/demo.sh --build         # Rebuild images after code changes
-./scripts/demo.sh --down          # Stop services while keeping data volumes
-./scripts/demo.sh --reset         # Stop services and delete volumes + .env.demo
+./scripts/demo.sh --status    # List demo containers
+./scripts/demo.sh --logs      # Follow logs; Ctrl+C stops watching only
 ```
 
-> To connect an OpenAI-compatible model during initial `.env.demo` generation, pass environment variables before launching:
-> `ACF_LLM_API_KEY=... ACF_LLM_BASE_URL=... ACF_LLM_MODEL=... ./scripts/demo.sh`
+- **Stop for now**: `./scripts/demo.sh --down` keeps the data volumes and `.env.demo`.
+- **Reset**: Run `./scripts/demo.sh --reset` only if you no longer need the demo data. It attempts to remove the project's volumes and deletes `.env.demo`. Next time, [initialize the demo](#initialize-the-demo) again. Do not use reset for routine restarts.
 
----
+## Troubleshooting
 
-## Option B: Customizable Docker Compose Trial
+| Symptom | What to do |
+|---|---|
+| Blank page or `admin-api` not ready | Use `--status` and `--logs` above to inspect the correct Compose project. Run `curl -fsS http://127.0.0.1:3105/api/health/ready` to check API readiness. If logs mention a missing `SEC_SECRETS_KEY`, complete initialization first. |
+| The printed `/api/docs` URL does not work | Swagger is disabled in the default production-mode demo. See the [API Reference](api-reference.md) or use Swagger in a [development environment](development.md). |
+| No available executor | Check registration and heartbeat logs for `executor-node` and `executor-python`. Confirm an executor is online in the console before retrying. Containers use `http://admin-api:3105`, not the host loopback address. |
+| `demo is ready` appears but the script exits nonzero | The UI may be available even when data is incomplete. Inspect failures or skips in `ACF_SEED_SUMMARY` and earlier errors, fix the cause, and rerun the startup command. `--no-seed` skips data creation but still checks the sample tasks; do not use it on an empty database. |
+| Forgot the demo password | If unchanged, check `INITIAL_ADMIN_PASSWORD` in your local `.env.demo`. Otherwise run `./scripts/reset-admin-password.sh --demo` interactively against the running default demo stack. The reset does not update `.env.demo`; match the password there before rerunning the demo. |
 
-Use this path when you want custom ports, domains, or persistent configuration:
+## Customizable Docker Compose Trial
 
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-cp .env.example .env
-```
-
-Edit `.env` and update at least these two settings before starting:
-
-- `INITIAL_ADMIN_PASSWORD`: set a strong password of at least 8 characters (`admin-api` rejects template placeholders on startup);
-- Add `ALLOW_LOOPBACK_CORS=true` for local loopback trials; **do not** enable it on real domain deployments — set `CORS_ORIGINS=https://<your-domain>` instead.
-
-Start the stack and verify service health:
-
-```bash
-docker compose up -d
-docker compose ps          # Ready when all core services report STATUS: healthy
-```
-
-Open `http://localhost`, sign in as `admin` with your `INITIAL_ADMIN_PASSWORD`, then open **System → User Management** and click **Reset Password** on the `admin` row to rotate the initial password.
+For custom domains, volumes, or production services, follow the [Deployment Guide](deployment.md) to prepare a separate root `.env`. Check the [required variables](deployment.md#必填环境变量), including `SEC_SECRETS_KEY`, `REGISTRY_PASS`, the advertised addresses of both executors, and CORS settings. Do not reuse `.env.demo`. The base Compose stack defaults to Web port `80` and also binds `127.0.0.1:3105`; stop the demo first if ports overlap.
 
 ### Optional: Seed Demo Data
 
-Run the idempotent seed scripts if you want realistic data in the console right away:
+Use a **dedicated test instance only**. This Bash example prompts for the admin password without echoing it and writes sample data to the specified instance. `--skip-trigger` skips explicit triggers by the seed script; it does not disable scheduled runs.
 
 ```bash
-# Seed 3 sample tasks + 3 SOPs + 1 sample application (append `-- --skip-trigger` to skip auto-trigger)
-ACF_PASSWORD='<ADMIN_PASSWORD>' npm run demo:seed
-
-# Seed digital-employee workbench data (employees, capabilities, business users, grants; append `--clean` to remove)
-node scripts/demo-employee-desk-seed.mjs \
-  --base-url http://localhost:3105 \
-  --username admin \
-  --password '<ADMIN_PASSWORD>'
+(
+  read -rsp 'Admin password: ' ACF_PASSWORD || exit 1
+  echo
+  export ACF_PASSWORD
+  npm run demo:seed -- --base-url http://127.0.0.1:3105 --username admin --skip-trigger
+)
 ```
 
-### Run Your First Task Manually
-
-1. **Create an application**: Go to **Applications → Application Management**, click **New Application**, enter a name, and save.
-2. **Create a task**: Go to **Tasks → Task Scheduling**, click **New Task**, select the application, schedule (e.g. `Cron` `*/5 * * * *`), and script runtime (`JavaScript` / `Python`), paste the snippet, and click **Save & Enable**:
-
-```javascript
-const msg = `Hello from AutoCodeFlow! Time: ${new Date().toISOString()}`;
-console.log(msg);
-return { message: msg, success: true };
-```
-
-3. **Trigger immediately**: Click **Run Now** on the task detail page, then switch to **Execution History** to watch live logs and results.
-4. **Inspect executors**: Check built-in executor health under **Executors → Executor List**; click **Install Wizard** to generate onboarding commands for another host.
-
----
+To try the digital-employee workbench instead, replace the `npm run` line with `node scripts/demo-employee-desk-seed.mjs --base-url http://127.0.0.1:3105 --username admin`. Append `--clean` to revoke demo grants, archive the demo employee, and remove the demo user while keeping shared capabilities.
 
 ## CLI & MCP Integration
 
-Once the stack is healthy, manage tasks and executions directly from the terminal or your AI client without clicking through the browser.
+The examples use the default demo API URL. Substitute your actual server URL for other deployments and use HTTPS for remote connections.
 
 ### CLI (`@autocodeflow/cli`)
 
-Installing the package exposes the `acf` command-line tool (74 subcommands):
+Use Node.js ≥ 22.12.0. Enter the password when prompted. If TOTP is enabled, append `--code` followed by your current code to the login command.
 
 ```bash
 npm install -g @autocodeflow/cli
-acf login --url http://localhost:3105 --user admin                 # Add --code <6-digits> when TOTP is enabled
-acf task create --file examples/daily-report/task.example.json     # Create a task from an example JSON file
-acf task trigger <taskId> --wait                                   # Trigger immediately and wait for completion
-acf task logs <execId> --tail 200                                  # Tail execution logs
-# Non-interactive / CI usage (API key is never persisted to disk and takes precedence over JWT):
-ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
+acf login --url http://127.0.0.1:3105 --user admin
+acf task list --keyword demo-hello-fixed --json
 ```
 
-> `acf task create` accepts `--file <path>` or `--body <json>` (there is no `-f` short flag). Run `acf --help` and `acf task create --help` to inspect all subcommands and options; see the [Examples Library](../examples/README.md) for more task payloads.
+Copy the full task ID from the JSON output (the default table shows only a prefix). Enter it when prompted, then enter the ID of the new execution:
+
+```bash
+read -rp 'Task ID: ' task_id
+acf task trigger "$task_id" --wait
+read -rp 'Execution ID: ' exec_id
+acf task logs "$exec_id" --tail 200
+```
+
+Use `acf task create --file` or `--body` to create tasks. Check the [Examples Library](../examples/README.md) for entrypoint and parameter requirements and the [CLI Guide](../packages/acf-cli/README.md) for additional options.
 
 ### MCP Server (`autocodeflow-mcp-server`)
 
-The MCP Server exposes 67 tools over stdio for Claude Desktop, Cursor, and other MCP clients. Use `npx` for zero-build setup:
+Use Node.js ≥ 20.19 and an MCP client with stdio support. Start with a read-only API key from the console. Replace the placeholder in the client's private configuration; do not commit credentials to a repository.
 
 ```json
 {
@@ -135,96 +122,40 @@ The MCP Server exposes 67 tools over stdio for Claude Desktop, Cursor, and other
       "command": "npx",
       "args": ["-y", "autocodeflow-mcp-server"],
       "env": {
-        "AUTOCODEFLOW_API_URL": "http://localhost:3105",
-        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
+        "AUTOCODEFLOW_API_URL": "http://127.0.0.1:3105",
+        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>",
+        "AUTOCODEFLOW_MCP_READONLY": "1"
       }
     }
   }
 }
 ```
 
-When debugging from local source, build `packages/mcp-server` with `npm ci && npm run build`, then point `"command"` to `"node"` and `"args"` to `["/path/to/packages/mcp-server/dist/index.js"]`.
+Restart the client and call `list_tasks` to verify the connection. If `AUTOCODEFLOW_API_KEY` is unset, supply `AUTOCODEFLOW_API_TOKEN`; JWT mode also accepts `AUTOCODEFLOW_API_REFRESH_TOKEN`. Read-only mode rejects writes. See the [MCP Guide](../packages/mcp-server/README.md) for configuration and access policies.
 
-MCP environment variables (matching `packages/mcp-server/src/api.ts`):
-
-| Variable | Required | Description |
-|---|---|---|
-| `AUTOCODEFLOW_API_URL` | No | Admin API base URL; defaults to `http://localhost:3105` (`/api` prefix added automatically) |
-| `AUTOCODEFLOW_API_KEY` | One of two | Recommended for long-lived MCP servers (`acf_...`), sent as a Bearer credential |
-| `AUTOCODEFLOW_API_TOKEN` | One of two | User JWT or API key; required when `AUTOCODEFLOW_API_KEY` is unset |
-| `AUTOCODEFLOW_API_REFRESH_TOKEN` | No | JWT mode only; refreshes and replays once on HTTP 401 |
-| `AUTOCODEFLOW_MCP_READONLY` | No | Set to `1` to reject all write/destructive tools and allow read-only queries only |
-| `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE` | No | Comma-separated allowlist of destructive tools (`*` enables all); disabled by default |
-
-Frequently used tools (discover the rest on demand with `tool_search`):
-
-| Tool | Purpose |
+| Goal | Read-only tools |
 |---|---|
-| `list_tasks` / `get_task` / `trigger_task` | List tasks, inspect details, and trigger runs manually |
-| `list_executions` / `get_execution` / `get_execution_logs` | Inspect execution records, details, and paginated logs |
-| `list_applications` / `analyze_application` | List applications and trigger AI health analysis |
-| `tool_search` | Search registered tools by keyword without flooding client context |
-
----
+| Inspect tasks | `list_tasks`, `get_task` |
+| Inspect executions and logs | `list_executions`, `get_execution`, `get_execution_logs` |
+| Discover more tools | `tool_search` |
 
 ## Other Demos & Enabling AI Capabilities
 
-### Desktop GUI & Agent Demos (Linux X11/Xvfb, No Docker)
+Workbench AI sessions, failure analysis, and video-to-SOP drafting need a model provider. As an administrator, open **Settings → AI Configuration** (`/settings?tab=ai`), enable a provider, and route the relevant use cases to it. Without a route, AI sessions may return `route_unavailable`; this does not affect the task demo above.
 
-On a Linux host with `xvfb xfwm4 xdotool xprop ffmpeg python3-tk` installed, you can run the desktop automation chain directly (install dependencies under `apps/executor-desktop` on first run):
-
-```bash
-./scripts/demo-desktop-gui.sh               # Verify the X11 GUI driver
-./scripts/demo-desktop-agent.sh             # SOP → plan → GUI actions → sandbox trial run → acceptance (scripted planner by default)
-./scripts/demo-desktop-agent-diagnose.sh    # Invalid input → screenshot diagnosis → LLM fix (requires ACF_LLM_*)
-```
-
-To try the console ops Agent or the headless executor Agent (requires a configured AI Provider), run `node scripts/demo-ops-agent.mjs` or `node scripts/demo-headless-agent.mjs`.
-
-### Enabling AI Capabilities
-
-AI workbench sessions, failure log analysis, and video-to-SOP draft conversion are disabled by default (`AI_PROVIDER=disabled`; sessions created while unconfigured terminate with `route_unavailable` by design). Enable AI using either method:
-
-1. **Console settings (recommended)**: Sign in as admin, open **Settings → AI Configuration** (`/settings?tab=ai`), add and enable an OpenAI-compatible provider, then bind it to the target routes (`analysis` / `agent` / `video`).
-2. **Environment variables**: Set `AI_PROVIDER=openai | qwen | ollama` and the corresponding credentials in `.env` (see `.env.example`), then restart `admin-api`.
-
----
-
-## Troubleshooting
-
-### Blank page after startup?
-
-Ingress traffic is proxied by the nginx instance inside `admin-web`. Check both container logs first:
+On Linux with `xvfb xfwm4 xdotool xprop ffmpeg python3-tk` installed, prepare dependencies per the [Desktop Executor Guide](../apps/executor-desktop/README.md), then choose a demo:
 
 ```bash
-docker compose logs admin-web
-docker compose logs admin-api
+./scripts/demo-desktop-gui.sh               # X11 GUI driver
+./scripts/demo-desktop-agent.sh             # Scripted planning, GUI actions, and verification
+./scripts/demo-desktop-agent-diagnose.sh    # Screenshot diagnosis and correction with simulated responses by default
 ```
 
-### "No available executor" when triggering a task?
-
-1. Run `docker compose ps executor-node` and `docker compose logs executor-node` to verify the executor is online;
-2. Inside containers, `ADMIN_API_URL` must use the service hostname `http://admin-api:3105`, never `localhost`;
-3. Allow 10–15 seconds after initial registration for the first heartbeat sync, then retry.
-
-### Forgot the admin password?
-
-Reset it with the bundled script (generates a bcrypt hash via Postgres `pgcrypto` and revokes old sessions):
-
-```bash
-./scripts/reset-admin-password.sh                 # Interactive reset for the production .env stack
-./scripts/reset-admin-password.sh --demo          # Reset password for the local demo stack
-./scripts/reset-admin-password.sh --dry-run       # Print SQL only (for non-Docker databases)
-```
-
----
+The last two scripts can use a real model via `ACF_LLM_API_KEY`, `ACF_LLM_BASE_URL`, and `ACF_LLM_MODEL`. Check that you may send demo content and screenshots to that service before enabling it.
 
 ## Next Steps
 
-- [Tutorials: From Zero to Production](tutorials/index.md) — scheduled tasks, private registries, multi-executor scaling, alerting, and SOP demos
-- [Examples Library](../examples/README.md) — 8 self-contained runnable task examples
-- [Deployment Guide](deployment.md) & [Deployment Assets](../deploy/README.md) — production rollout, dual-mode scripts, HTTPS, and intranet tunnels
-- [Development Guide](development.md) — local source environment, test gates, and coding conventions
-- [SDK Guide](sdk-guide.md) — Node.js / Python SDKs and private package registries
-- [API Reference](api-reference.md) — REST contracts and external system integration
-- [Positioning](POSITIONING.md#english) & [Roadmap](ROADMAP.md#english) — capability boundaries and upcoming milestones
+- [Tutorials](tutorials/index.md) and [Examples](../examples/README.md): scheduled tasks, private registries, multiple executors, and alerts.
+- [SDK Guide](sdk-guide.md) and [API Reference](api-reference.md): use the Node.js or Python SDK in tasks or integrate external systems.
+- [Deployment Guide](deployment.md), [Deployment Assets](../deploy/README.md), and [Operations Guide](operations.md): deploy, back up, upgrade, and troubleshoot.
+- [Positioning](POSITIONING.md#english) and [Roadmap](ROADMAP.md#english): current capabilities and planned work.

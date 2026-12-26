@@ -2,26 +2,34 @@
 
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-> **Package**: `@autocodeflow/cli` (command: `acf`) · **Version**: `2.6.0` · **License**: `MIT` · **Runtime**: Node.js `>= 22.12.0`
+> **Package**: `@autocodeflow/cli` (command: `acf`) · **Source version**: [package.json](package.json) · **License**: `MIT` · **Runtime**: Node.js `>= 22.12.0`
 
 ## English
 
-Official CLI for AutoCodeFlow covering **19 top-level commands/groups and 81 commands** to manage tasks, executions, application deployments, executors, approvals, mutex groups, artifacts, templates, SOPs, Agent sessions, and digital employees from terminals and CI/CD pipelines. See the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md) for the full command reference.
+Use the official AutoCodeFlow CLI to manage tasks, inspect runs, and automate deployments from a terminal or CI pipeline.
 
 ### Installation & Quick Start
 
 ```bash
 npm install -g @autocodeflow/cli
+acf --version
+acf --help
+```
 
+Choose one way to list tasks:
+
+```bash
 # Option 1: Interactive login (local credentials saved with 0600 permissions)
 acf login
 acf task list --status active
-acf task trigger <taskId> --wait
-acf exec tail <execId>
-
-# Option 2: CI / automation using a scoped API Key (nothing written to disk)
-ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 ```
+
+```bash
+# Option 2: have CI inject ACF_API_KEY as a scoped secret before this step
+ACF_API_URL=http://localhost:3105 acf task list
+```
+
+To run a task intentionally, replace the placeholders in `acf task trigger <taskId> --wait` and `acf exec tail <execId>` with the task ID and the resulting execution ID, respectively.
 
 > **Automatic API URL Normalization**: All `admin-api` business routes are mounted under `/api`. `--api-url`, `ACF_API_URL`, and `acf login` automatically append `/api` when missing and preserve URLs that already end with `/api`.
 
@@ -29,7 +37,7 @@ Every command supports `acf <command> --help` for full option lists and copyable
 
 ### Command Groups Overview
 
-**19 top-level entry points** totaling **81 commands** (see the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md)):
+The table describes the [source command tree](src/index.ts). New commands may not be published yet. Check `acf --help` for your installed version and the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md) for examples.
 
 | Domain | Top-Level Commands / Groups | Key Capabilities |
 | --- | --- | --- |
@@ -40,6 +48,7 @@ Every command supports `acf <command> --help` for full option lists and copyable
 | Infrastructure & Access | `executor`, `apikey`, `project`, `audit` | Executor inspection & token rotation, scoped API Key management, projects & member roles, and audit log queries |
 | SOP & Agent | `sop`, `agent` | SOP listing/details/assignment inspection, Agent session inspection and tracking |
 | Digital Employees | `employee` | My employees & published directory, start chat sessions, session history, read-only task board, pending tool-approval queue with grant/deny (ADMIN-only server-side today) |
+| Interactive terminal | `chat`, `plan`, `watch` | Chat with an employee, review a session plan, or monitor approvals, sessions, and executor health |
 
 ### Exit Code Contract
 
@@ -107,7 +116,7 @@ npm run build     # tsc output to dist/
 
 ### Related Documentation
 
-- [CLI Command Map (81 commands)](../../docs/atlas/05-interfaces/cli.md)
+- [CLI Command Map](../../docs/atlas/05-interfaces/cli.md)
 - [SDK Guide](../../docs/sdk-guide.md)
 - [Shared Contract Fixtures](../contract-fixtures/README.md)
 
@@ -115,22 +124,30 @@ npm run build     # tsc output to dist/
 
 ## 中文
 
-AutoCodeFlow 官方命令行工具，覆盖 **19 个顶层命令/命令组、81 个命令**，用于在终端与 CI/CD 中管理任务、执行记录、应用部署、执行器、审批、互斥组、产物、模板、SOP、Agent 会话与数字员工。完整命令表见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)。
+使用 AutoCodeFlow 官方命令行工具，在终端或 CI 流程中管理任务、查看执行记录和自动化部署应用。
 
 ### 安装与快速开始
 
 ```bash
 npm install -g @autocodeflow/cli
+acf --version
+acf --help
+```
 
+任选一种方式查询任务：
+
+```bash
 # 方式一：交互式登录（本地凭据以 0600 权限落盘）
 acf login
 acf task list --status active
-acf task trigger <taskId> --wait
-acf exec tail <execId>
-
-# 方式二：CI / 自动化直接使用作用域 API Key（不落盘）
-ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 ```
+
+```bash
+# 方式二：提前由 CI 的机密变量注入最小权限的 ACF_API_KEY
+ACF_API_URL=http://localhost:3105 acf task list
+```
+
+确认可以触发任务后，把 `acf task trigger <taskId> --wait` 中的占位符换成任务 ID；要跟踪日志，把 `acf exec tail <execId>` 中的占位符换成本次执行 ID。
 
 > **API 地址自动规范化**：`admin-api` 所有业务路由挂载于 `/api` 前缀下。`--api-url`、`ACF_API_URL` 与 `acf login` 对未带 `/api` 尾段的地址会在请求时自动补全 `/api`；已含 `/api` 的地址保持原样。
 
@@ -138,7 +155,7 @@ ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 
 ### 命令分组总览
 
-共 **19 个顶层入口**（合计 81 个命令，详见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)）：
+下表对应[源码中的命令树](src/index.ts)。新命令可能尚未发布，已安装版本支持哪些命令请看 `acf --help`，用法示例见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)。
 
 | 领域 | 顶层命令 / 组 | 主要能力 |
 | --- | --- | --- |
@@ -149,6 +166,7 @@ ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 | 基础设施与权限 | `executor`、`apikey`、`project`、`audit` | 执行器查看与令牌轮换、作用域 API Key 管理、项目与成员角色、审计日志查询 |
 | SOP 与 Agent | `sop`、`agent` | SOP 列表/详情/指派查看、Agent 会话查看与跟踪 |
 | 数字员工 | `employee` | 我的员工与已发布目录、发起会话、会话历史、只读任务板、待审批队列与批准/拒绝（服务端当前 ADMIN-only） |
+| 交互式终端 | `chat`、`plan`、`watch` | 与员工对话、查看并审批会话计划、监控审批队列与会话和执行器状态 |
 
 ### 退出码契约
 
@@ -216,6 +234,6 @@ npm run build     # tsc 输出至 dist/
 
 ### 相关文档
 
-- [CLI 命令地图（81 个命令完整清单）](../../docs/atlas/05-interfaces/cli.md)
+- [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)
 - [SDK 使用指南](../../docs/sdk-guide.md)
 - [共享契约测试向量（contract-fixtures）](../contract-fixtures/README.md)

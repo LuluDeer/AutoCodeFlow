@@ -1,25 +1,27 @@
 # AutoCodeFlow 文档中心
 
-> **受众**：所有使用者、运维、开发者与 AI 协作代理。
-> **状态**：稳定 · **最后核对**：2026-12-17
-> 本文件是 `docs/` 的**唯一入口**；版本基线以 [version.txt](../version.txt) 与 GitHub Releases 为准（当前平台 `v2.6.0` · 桌面执行器 `desktop-v1.12.4` · Python 辅助库 `0.3.5`）。
+> **受众**：第一次试用、编写任务、管理平台或参与开发的读者。
+> **状态**：稳定 · **最后更新**：2026-12-26
+> 从要完成的任务开始。查源码版本看 [version.txt](../version.txt)，查发布内容看[更新日志](../CHANGELOG.md)，下载安装包看 [Releases](https://github.com/LuluDeer/AutoCodeFlow/releases)。桌面端和 Python 辅助库独立发版。
 
----
+**第一次使用？** [启动本地演示](quickstart.md) → [创建并验证第一个定时任务](tutorials/01-first-scheduled-task.md) → [了解任务从调度到回调的全过程](atlas/04-flows/task-lifecycle.md)。演示环境与正式部署使用不同配置，已有实例可直接从教程开始。
+
+**English** · [Project overview](../README.en.md) · [Quick Start](quickstart.en.md) · [Roadmap](ROADMAP.md#english) · [Get help](../SUPPORT.md#english)
 
 ## 一、按角色选路线
 
-| 你是谁 | 从这几篇开始 |
+| 我要做什么 | 建议阅读顺序 |
 |---|---|
-| **运维 / 自动化工程师（主用户）** | [产品总览](atlas/00-overview/01-product-overview.md) → [快速上手](quickstart.md) / [Quick Start (EN)](quickstart.en.md) → [任务生命周期](atlas/04-flows/task-lifecycle.md) → [执行器](atlas/01-apps/executor-node/README.md) |
-| **第一次接触项目** | `./scripts/demo.sh` → [快速上手](quickstart.md) / [Quick Start (EN)](quickstart.en.md) → [产品定位](POSITIONING.md) → [路线图](ROADMAP.md) |
-| **平台管理员 / 数字员工治理** | [数字员工专项规划](plan/digital-employee-program.md) → [员工模块](atlas/01-apps/admin-api/modules/employee.md) → [编排模块](atlas/01-apps/admin-api/modules/orchestration.md) → [记忆模块](atlas/01-apps/admin-api/modules/memory.md) |
-| **业务人员 / 流程负责人** | [产品总览](atlas/00-overview/01-product-overview.md) → [工作台契约](design/workbench-contract.md) → [工作台模块](atlas/01-apps/admin-api/modules/workbench.md) → [业务工作台策略](plan/agent-workbench-strategy.md) |
-| **要部署到生产** | [部署指南](deployment.md) → [运维手册](operations.md) → [发布检查清单](release-checklist.md) → [升级手册](UPGRADING.md) |
-| **要开发后端模块** | [开发指南](development.md) → [新增 API 模块](atlas/08-workflows/add-new-api-module.md) → [数据实体](atlas/03-data/README.md) |
-| **要开发前端页面** | [开发指南](development.md) → [新增 Web 页面](atlas/08-workflows/add-new-web-page.md) → [admin-web 拆解](atlas/01-apps/admin-web/README.md) |
-| **要接 SDK / CLI / MCP** | [SDK 指南](sdk-guide.md) → [CLI 用法](atlas/05-interfaces/cli.md) → [MCP 工具](atlas/05-interfaces/mcp-tools.md) |
-| **要排查线上问题** | [运维手册·故障排查](operations.md) → [已知问题](atlas/08-workflows/troubleshooting/known-issues.md) → [可观测性](observability/README.md) |
-| **AI Agent 接任务** | [任务认领板](PLAN-CLAIMS.md) → [任务卡规范](atlas/08-workflows/task-board/README.md) → [会话交接](AGENT_HANDOFF.md) → [多 Agent 审计循环](AGENT-SWARM-PLAYBOOK.md) |
+| **判断是否适合团队** | [产品定位与边界](POSITIONING.md) → [系统总览](atlas/00-overview/01-product-overview.md) → [路线图](ROADMAP.md) |
+| **编写与运行任务** | [应用开发指南](app-development-guide.md) → [私服依赖](tutorials/02-private-registry-deps.md) → [多执行器扩容](tutorials/03-multi-executor-scaling.md) |
+| **将流程交给 Agent** | [SOP 实战](tutorials/05-sop-agent-demo.md) → [工作台行为](design/workbench-contract.md) → [授权与撤销](agent-grant-governance.md) |
+| **管理数字员工** | [员工与权限](atlas/01-apps/admin-api/modules/employee.md) → [显式编排](atlas/01-apps/admin-api/modules/orchestration.md) → [记忆](atlas/01-apps/admin-api/modules/memory.md) |
+| **接入现有工具** | [选包与运行时](../packages/README.md) → [SDK 指南](sdk-guide.md) · [CLI](../packages/acf-cli/README.md) · [MCP](../packages/mcp-server/README.md) · [REST API](api-reference.md) |
+| **部署到生产** | [部署指南](deployment.md) → [运维手册](operations.md) → [发布检查清单](release-checklist.md) → [升级手册](UPGRADING.md) |
+| **排查线上问题** | [运维手册](operations.md) → [已知问题](atlas/08-workflows/troubleshooting/known-issues.md) → [监控与追踪](observability/README.md) → [求助清单](../SUPPORT.md) |
+| **修改平台源码** | [开发环境](development.md) → [新增 API 模块](atlas/08-workflows/add-new-api-module.md) / [新增 Web 页面](atlas/08-workflows/add-new-web-page.md) → [贡献指南](../CONTRIBUTING.md) |
+
+查设计取舍看[架构决策](adr/README.md)；参与维护看[内部协作与专项规划](#26-内部协作与专项规划)。规划和历史记录不代表已发布功能。
 
 ---
 
@@ -29,7 +31,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [quickstart.md](quickstart.md) · [Quick Start (EN)](quickstart.en.md) | 一键隔离演示栈（`scripts/demo.sh`）与 Docker / 源码启动路径（中/英文独立文档） |
+| [quickstart.md](quickstart.md) · [Quick Start (EN)](quickstart.en.md) | 启动隔离演示栈、确认运行结果、停止或重置 |
 | [POSITIONING.md](POSITIONING.md) | 产品定位、真实能力矩阵与明确不做清单（中英双语） |
 | [ROADMAP.md](ROADMAP.md) | 开源路线图：已交付里程碑、近期重点与中长期探索（中英双语） |
 | [deployment.md](deployment.md) | 部署形态、环境变量、迁移顺序与回滚方案 |
@@ -65,16 +67,16 @@
 
 | 目录 / 文档 | 内容 |
 |---|---|
-| [adr/](adr/README.md) | 架构决策记录（ADR-001 ~ ADR-053），**改架构前必读** |
+| [adr/](adr/README.md) | 架构决策记录、替代方案和现行状态 |
 | [design/agent-and-deployment/](design/agent-and-deployment/README.md) | Agent 协作与跨平台部署设计文档集 |
 | [design/desktop-self-contained-runtime/](design/desktop-self-contained-runtime/DESIGN.md) | 桌面端自包含运行时设计 |
 | [design/python-task-upload-and-multiversion/](design/python-task-upload-and-multiversion/) | Python 任务上传与多版本支持设计 |
 | [design/console-redesign-2026-11.md](design/console-redesign-2026-11.md) | 中台「执行总览 / 工作台」重构设计稿 |
 | [design/dashboard-contract.md](design/dashboard-contract.md) | 执行总览（`/dashboard`）行为契约与验证基准 |
 | [design/workbench-contract.md](design/workbench-contract.md) | 工作台（`/workbench`）行为契约与验证基准 |
-| [design/workbench-admin-redesign-spec.md](design/workbench-admin-redesign-spec.md) | 中台 AI 工作台重设计 spec（R1/R4/R6/R7/R8 参考 + R7/R8 校验） |
-| [design/client-workbench-redesign-spec.md](design/client-workbench-redesign-spec.md) | 客户端 Electron AI 工作台重设计 spec（R1/R4/R6/R7/R8 参考 + R7/R8 校验） |
-| [design/client-ui-design-system.md](design/client-ui-design-system.md) | 客户端 UI 设计系统规范 v1：语义令牌、共享原语、页面组合与守卫（借 R9 的设计逻辑） |
+| [design/workbench-admin-redesign-spec.md](design/workbench-admin-redesign-spec.md) | 中台 AI 工作台设计规范 |
+| [design/client-workbench-redesign-spec.md](design/client-workbench-redesign-spec.md) | 桌面端 AI 工作台设计规范 |
+| [design/client-ui-design-system.md](design/client-ui-design-system.md) | 桌面端界面设计规范：颜色与间距、共享组件、页面组合与检查 |
 | [requirements/python-task-upload-and-multiversion/](requirements/python-task-upload-and-multiversion/REQUIREMENTS.md) | Python 任务上传与多版本需求规格 |
 | [../design-system/brand/](../design-system/brand/README.md) | 品牌视觉资产源文件与构建方式 |
 
@@ -83,7 +85,7 @@
 | 文档 | 内容 |
 |---|---|
 | [observability/README.md](observability/README.md) | Prometheus 指标抓取、Grafana 面板、告警规则与排查手册 |
-| [observability/alerting-rules.yml](observability/alerting-rules.yml) | 告警规则事实源（CI 守卫校验） |
+| [生效配置](../config/monitoring/alerts.yml) · [阅读版](observability/alerting-rules.yml) | Prometheus 告警规则；调试时先核对实际挂载的配置 |
 | [observability/grafana-dashboard.json](observability/grafana-dashboard.json) | Grafana 监控面板定义 |
 | [health-baseline.md](health-baseline.md) | 全仓健康基线（由 `npm run health:snapshot` 生成，勿手工改数字） |
 | [ARCH-MULTI-INSTANCE-MATRIX.md](ARCH-MULTI-INSTANCE-MATRIX.md) | 控制面多实例行为矩阵 |
@@ -96,9 +98,11 @@
 
 ### 2.5 教程
 
-[`tutorials/`](tutorials/index.md) — 五篇按真实上线顺序编排的实战教程，可独立阅读也可连读。
+[教程索引与阅读前提](tutorials/index.md) · [定时任务](tutorials/01-first-scheduled-task.md) → [私服依赖](tutorials/02-private-registry-deps.md) → [执行器扩容](tutorials/03-multi-executor-scaling.md) → [告警值班](tutorials/04-alerting-oncall.md) → [SOP 与 Agent](tutorials/05-sop-agent-demo.md)
 
 ### 2.6 内部协作与专项规划
+
+接手工作先看[会话交接](AGENT_HANDOFF.md)和[任务卡规范](atlas/08-workflows/task-board/README.md)。专项设计见[数字员工](plan/digital-employee-program.md)、[业务工作台](plan/agent-workbench-strategy.md)和[工作台模块](atlas/01-apps/admin-api/modules/workbench.md)。
 
 | 文档 / 目录 | 内容 |
 |---|---|
@@ -122,9 +126,9 @@
 ## 三、维护规则
 
 1. **遵循写作规范**：新建或大改文档前先阅读 [DOCS-STYLE.md](DOCS-STYLE.md)。
-2. **代码与文档同改**：改动实现时同步更新对应文档，并在文首更新「最后核对」日期。
+2. **代码与文档同改**：局部修改标「最后更新」，逐段复核全文后再标「最后核对」。
 3. **入口唯一、零孤儿**：新文档必须能从本文件（直接或经由 `plan/`、`atlas/` 等子索引）链达，否则 CI 会判孤儿。
 4. **一次性产物进归档**：临时审计、排查与验收报告放进 `docs/archive/`，不要堆积在 `docs/` 根目录。
-5. **自动守卫校验**：死链、孤儿、裸路径与锚点由 `scripts/docs/check-docs.mjs` 校验；结构、新鲜度与格式由 `scripts/docs/check-doc-style.mjs` 校验。
+5. **提交前验证**：仓库根目录运行 `npm run check:docs`，检查相对路径、文档可达性、行号、格式、CLI 参数和示例；标题锚点和外链另行核对。改动 SDK 文档站时再运行 `npm run check:docs-site-sync` 和 `npm run build:docs-site`（先按[站点说明](../packages/docs-site/README.md)安装依赖）。
 6. **小文件与单一事实源**：单篇建议控制在 80–200 行，超长按主题拆分；版本号、指标等统一引用事实源。
 7. **禁止编造**：路径、命令与接口必须与仓库实现一致；暂未核实的内容明确标出 `> ⚠️ 待核实`。

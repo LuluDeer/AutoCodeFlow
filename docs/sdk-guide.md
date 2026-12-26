@@ -1,30 +1,37 @@
 # SDK 使用指南
 
-> **受众**：在任务脚本里接入 Node/Python SDK 的开发者 · **状态**：稳定 · **最后核对**：2026-11-22
-> 本文件是 SDK 文档的**源头事实**（ECO-01 能力矩阵/差异裁定/缺口计划）。
-> ECO-05 起另有按导航重组的 VitePress 文档站（`packages/docs-site/`，
-> 内容全部镜像自本文件与双 SDK README/examples——修改请改本文件后同步）：
-> 本地 `cd packages/docs-site && npm install && npm run dev` 即可浏览，
-> 构建说明见该目录 README。
+> **受众**：在任务脚本中接入 Node.js 或 Python SDK 的开发者。
+> **状态**：稳定 · **最后更新**：2026-12-26
+> 本文对照两种 SDK 的任务上下文、日志与回调行为。只需跑一个本地示例？先看[快速开始](../packages/docs-site/getting-started.md)。
+
+## 选择工具
+
+| 你想做什么 | 从这里开始 |
+|---|---|
+| 用 JavaScript / TypeScript 读取任务参数、记录日志或上报结果 | [Node.js SDK](../packages/autocodeflow-node-sdk/README.md) · `@autocodeflow/sdk` |
+| 在 Python 任务里使用相同的回调契约 | [Python SDK](../packages/autoflow-sdk/README.md) · 安装 `autoflow-sdk`，导入 `autoflow_sdk` |
+| 管理平台上的任务，而不是编写任务脚本 | [CLI 与 MCP 接入](quickstart.md#一行接入cli--mcp) |
+| 将已有任务打包交给执行器运行 | [应用开发指南](app-development-guide.md) · [官方示例](../examples/README.md) |
+
+在任务项目目录或已激活的 Python 虚拟环境里安装对应 SDK，**无需同时安装两套**。[SDK 矩阵](#sdk-矩阵)列的是任务脚本的运行要求，不是从源码构建整个平台的要求。在线阅读可访问 [SDK 文档站](https://luludeer.github.io/AutoCodeFlow/)；维护镜像请参阅[站点说明](../packages/docs-site/README.md)。
 
 ## 一行接入（CLI / MCP）
 
-服务端就绪后，除了在脚本里用 SDK，还可以用 CLI / MCP **一行接入**创建任务或让 AI 客户端托管任务管理。完整的可复制命令、MCP `mcpServers.autocodeflow` JSON 片段、环境变量口径与「高频工具速查」表统一放在 [快速上手指南 · 一行接入](quickstart.md#一行接入cli--mcp)，本文件不重复。两个关键口径先在此对齐，避免与 quickstart 漂移：
+服务端就绪后，可用 CLI 创建任务或用 MCP 连接 AI 客户端。登录命令和客户端配置见[快速上手指南](quickstart.md#一行接入cli--mcp)。
 
 - CLI：`npm install -g @autocodeflow/cli` → `acf login` → `acf task create --file <task.example.json>`；载荷旗标是 `--file` / `--body`，**没有 `-f` 短选项**（`packages/acf-cli/src/commands/tasks.ts:579,581`）。示例可直接用 [examples/daily-report/task.example.json](../examples/daily-report/task.example.json)、[examples/intranet-inspection/task.example.json](../examples/intranet-inspection/task.example.json)、[examples/desktop-data-entry/task.example.json](../examples/desktop-data-entry/task.example.json)。
 - MCP：bin 名 `autocodeflow-mcp`，stdio 传输；环境变量真名 `AUTOCODEFLOW_API_URL`（默认 `http://localhost:3105`）、`AUTOCODEFLOW_API_TOKEN`（必填）、`AUTOCODEFLOW_API_REFRESH_TOKEN`（可选），见 `packages/mcp-server/src/api.ts:12,40,65`。
 
 ## SDK 矩阵
 
-双 SDK（Node/Python）回调契约已于第九轮对齐：同一 `CallbackItemDto` 请求体、
-同一 per-execution token 鉴权链（N23/N26/N27）、同一 enabled/disabled
-fail-closed 语义。能力对照如下：
+两种 SDK 使用相同的 `CallbackItemDto` 请求体。执行器为每次执行单独提供回调令牌；未配置回调地址或凭证时，仍可在本地读取任务参数，但不能主动上报结果。
 
 | 能力 | Node.js `@autocodeflow/sdk` | Python `autoflow-sdk` |
 |------|------------------------|----------------------|
 | 包目录 | `packages/autocodeflow-node-sdk` | `packages/autoflow-sdk` |
-| 安装 | `npm install @autocodeflow/sdk` | `pip install autoflow-sdk` |
-| 运行时 | Node ≥ 18（executor-node 注入 env） | Python ≥ 3.10（executor-python 注入 env） |
+| 运行时 | [Node.js ≥ 20](../packages/autocodeflow-node-sdk/package.json) | [Python ≥ 3.10](../packages/autoflow-sdk/pyproject.toml) |
+| 安装 | `npm install @autocodeflow/sdk` | `python -m pip install autoflow-sdk` |
+| 查看实际安装版本 | `npm ls @autocodeflow/sdk --depth=0` | `python -m pip show autoflow-sdk` |
 | 执行上下文 | `TaskContext.fromEnv()`（缺 `EXECUTION_ID`/`TASK_ID`/`TASK_NAME` 抛错）；`TaskContext.create(env)` 显式构造 | `TaskContext.from_env()`（缺失变量回落 `"unknown"`）；`AUTOFLOW_*` 归入 `ctx.params`，凭证三件套除外 |
 | HTTP 客户端 | `ctx.http` / `new HttpClient(baseURL, token, traceId?, executorAddress?)`（axios；`enabled`/`disabledReason`） | `autoflow_sdk.HttpClient` / `AsyncHttpClient`（httpx，通用请求）+ `ctx.callback`（`CallbackClient`，回调专用） |
 | 回调上报 | `ctx.http.post('/api/executions/callback', [item])`，`executorAddress` 自动补齐（N27）；**ECO-01 起**另有 `ctx.reportSuccess()` / `ctx.reportFailure()` 便捷方法 | `ctx.report_success()` / `ctx.report_failure(e, failure_reason=...)` / `ctx.callback.report([item])`，`executionId`/`executorAddress` 自动补齐 |
@@ -49,7 +56,7 @@ fail-closed 语义。能力对照如下：
 | **log: 结构化 buffer** | ✅ `getLogs()/clear()`，随 `ctx.success()/failure()` 进 `TaskResult.logs` — `logger.ts`、`context.ts` | ❌ 无内存 buffer（stdout/stderr 由执行器采集为执行日志） — `logger.py` | ⚠️ node 独有（执行器采集路径不同：executor-node 消费 handler 返回的 logs，executor-python 捕获 stdout） |
 | **log: meta 字段** | ✅ `logger.info(msg, {meta})` 结构化元数据 | ❌ printf 风格（`ctx.log.info("%s", x)`） | ⚠️ node 独有；py 侧结构化信息走返回值 |
 | **callback: report_success** | ✅ `ctx.reportSuccess({ summary?, durationMs? })`（ECO-01 补齐） — `packages/autocodeflow-node-sdk/src/context.ts` | ✅ `ctx.report_success(summary=..., duration_ms=...)` — `autoflow_sdk/context.py:84` | ✅ 对等 |
-| **callback: report_failure** | ✅ `ctx.reportFailure(error, { summary?, durationMs?, failureReason? })`（ECO-01 补齐，默认 `script_error`） — `context.ts` | ✅ `ctx.report_failure(error, summary=..., duration_ms=..., failure_reason=...)`（默认 `script_error`） — `context.py:92` | ✅ 对等：两侧都在客户端做 12 项白名单早拒（node 抛 `TypeError`、py 抛 `ValueError`；白名单 = `protocol.json` 的 `failureReason.executorReportable`）。**差异只在抛错形态**：py 在 `report_failure` 内 `raise`（调用方 `await` 后拿到 reject），node 的 `reportFailure` 是**非 async** 方法、非法值**同步 throw**——`try { await f() } catch` 写法一致可用，但 `f().catch(...)` 接不到 |
+| **callback: report_failure** | ✅ `ctx.reportFailure(error, { summary?, durationMs?, failureReason? })`（默认 `script_error`） — `context.ts` | ✅ `ctx.report_failure(error, summary=..., duration_ms=..., failure_reason=...)`（默认 `script_error`） — `context.py` | ✅ 两侧都按 `protocol.json` 的 `failureReason.executorReportable` 校验。非法值在 Python 中同步抛出 `ValueError`；Node.js 同步抛出 `TypeError`，请用 `try { await ctx.reportFailure(...) } catch {}`，单独用 `.catch(...)` 接不到同步错误。 |
 | **callback: 批量/自定义字段** | ✅ `ctx.http.post('/api/executions/callback', [items])`（executorAddress 仅对 callback URL 自动补齐） — `http-client.ts:122-138` | ✅ `ctx.callback.report([items])`（executionId/executorAddress 全量自动补齐） — `callback.py:195-208` | ✅ 对等 |
 | **callback: 截断上限** | ✅ `ERROR_MESSAGE_MAX_LENGTH=4096` / `LOGS_MAX_LENGTH=512_000`（ECO-01 起导出，与 py 同值） — `context.ts` | 同值常量 — `callback.py:44-45` | ✅ 对等（ECO-01 前 node 无便捷方法故无上限常量） |
 | **callback: 不可用异常** | 请求方法 rejects `HttpClientDisabledError`（继承 `Error`，包入口已导出，原因含缺失变量名） — `http-client.ts:272-277` | `CallbackDisabledError`（原因含缺失变量名） — `callback.py:66,155-156` | ✅ 语义等价 fail-closed（各自导出专用错误类） |
@@ -83,7 +90,7 @@ fail-closed 语义。能力对照如下：
    （`callback.py:514`），node 抛 `TypeError`（`context.ts:451`，NETOPT-F
    P3-2 起）。**唯一差异是抛错形态**：node 的 `reportFailure` 是非 `async`
    方法，非法值**同步 throw**（`ctx.reportFailure(...).catch(...)` 接不到）；
-   `try { await ctx.reportFailure(...) } catch {}` 两侧写法一致。
+   Node.js 使用 `try { await ctx.reportFailure(...) } catch {}`，Python 使用 `try` / `except ValueError`，无需 `await`。
 4. **可靠性层（重试 + 熔断）**：node 自 B-4 起默认开启（幂等方法 + 终态回调
    POST 都有界重试，并带进程内熔断）；py 只有 `CallbackClient.report()` 有界
    重试（3 次尝试），通用 `HttpClient` 无重试、两侧都无「按请求关闭重试」的
@@ -120,7 +127,7 @@ fail-closed 语义。能力对照如下：
 
 ### 官方示例（examples/）
 
-仓库提供 **8 组**自包含官方示例（含 3 组 v2.3.0 零依赖业务场景示例、4 组双 SDK 回调/私服示例与 1 组桌面 RPA 脚本集合），总索引见 [examples/README.md](../examples/README.md)：
+仓库提供 **8 组**官方示例（含 3 组零依赖业务场景示例、4 组双 SDK 回调/私服示例与 1 组桌面 RPA 脚本集合），环境要求和入口见[示例索引](../examples/README.md)：
 
 | 示例 | 语言 | 演示内容 | 目录 |
 |------|------|---------|------|
@@ -146,44 +153,16 @@ fail-closed 语义。能力对照如下：
 
 四包（`@autocodeflow/sdk`、`autoflow-sdk`、`autocodeflow-mcp-server`、
 `@autocodeflow/cli`）走 **lockstep** 单版本线（当前 `2.7.0`）。<!-- x-release-please-version -->
-版本号由 release-please 从 `release-please-config.json` 的单一 root 条目（`.`）
-统一广播到下列各文件；发布只由 push tag `vX.Y.Z` 触发
-[.github/workflows/release.yml](../.github/workflows/release.yml)：
 
-1. `version-guard`：校验 tag 与上述各包 `package.json` / `pyproject.toml` /
-   `__init__.py` 的 version 完全一致，不一致即 fail（无 `workflow_dispatch`，
-   杜绝手动误触发真发布）；
-2. `publish-npm` / `publish-pypi` 并行发布（各自先跑 `--dry-run` /
-   `python -m build` 结构校验），并经 GitHub
-   `environment: release` 人工审批闸门。
+这里的版本指本次检出的源码，不代表你当前环境已安装或私有镜像已同步。查看安装版本用上方 [SDK 矩阵](#sdk-矩阵)中的命令；查询已发布的包用 [npm](https://www.npmjs.com/package/@autocodeflow/sdk) 或 [PyPI](https://pypi.org/project/autoflow-sdk/)。GitHub 的 **Latest** 留给桌面端更新，不能用来判断 SDK 版本。
 
-**tag 级联前提（2026-09-11 v1.1.1 实测修正）**：release-please 打 tag 使用
-`secrets.RELEASE_PLEASE_TOKEN || github.token`。GitHub 会抑制所有由 `GITHUB_TOKEN`
-产生的事件（含 `on: push: tags`）以防递归，因此**未配置 `RELEASE_PLEASE_TOKEN`
-时 tag 不会触发 release.yml**（实测：tag 已生成、Release 流水线零 run）。故：
-① 一次性配置仓库 secret `RELEASE_PLEASE_TOKEN`（fine-grained PAT：Contents
-read/write + Pull requests read/write）→ 此后 Release PR 合并即全自动发布；
-② 未配置时的恢复路径：以人工凭据重推同名 tag（内容不变、且**尚未发布任何产物**
-时安全）——`git push origin --delete vX.Y.Z` 后
-`git push origin <sha>:refs/tags/vX.Y.Z`。
-③ **2026-09-13 补充（R19 根因修复）**：v1.1.1/v1.2.0 需人工推 tag 的另一半根因
-是 release-please-action@v4 缺 `command: github-release` step（只有默认
-release-pr，无人创建 tag）——workflow 已补双 step 形态，v1.3.0 起 Release PR
-合并 → 自动打 tag → 自动触发 release.yml（人工重推降级为兜底恢复路径）。
-v1.3.0 发布轮按 release-checklist.md 验证。
+发布维护者请按[发版检查清单](release-checklist.md)操作：
 
-**幂等与恢复**：版本号一经发布即不可复用——同版本重发 npm 必报
-EP409、PyPI 必回 400（File already exists），发布链无覆盖逻辑。发布
-部分失败后的标准恢复路径是修复后 `gh run rerun <run-id> --failed`
-（只重跑失败的 publish job，已成功的 job 与 version-guard 不重跑，
-审批门需重新 Approve）；仅当需要更换 tag 指向的内容时才删 tag 重打，
-且已发布成功的一侧必须 bump 版本换新 tag（详见 release.yml 头注释）。
+1. [release-please](../.github/workflows/release-please.yml) 按[版本配置](../release-please-config.json)更新 Release PR；缺少 `RELEASE_PLEASE_TOKEN` 时会停止，不会自动改用默认令牌。
+2. 合并后，`vX.Y.Z` 标签触发[包发布工作流](../.github/workflows/release.yml)，`version-guard` 先核对标签、四包元数据与 Python `__version__`，再由 `release` 环境控制发布。
+3. 在 npm 和 PyPI 分别核对产物。部分失败时先核对哪些版本已经上传，避免覆盖已发布的版本。详见[版本矩阵与恢复说明](../packages/docs-site/release.md)。
 
-> 四包（含已改名为 `@autocodeflow/cli` 的 CLI，勿用被占用的 `@autoflow/*`）均已接入
-> `release.yml` lockstep 发布矩阵；桌面执行器（`apps/executor-desktop`）独立走
-> `desktop-v*` tag 与 `.github/workflows/release-desktop.yml`。本地演练（不真发布）：
-> `npm publish --access public --dry-run`（node 包）、
-> `python -m build --wheel`（python 包，产物 `dist/` 已 gitignore）。
+桌面执行器、Python 任务辅助库和文档站自身有各自的版本线，不参与以上四包同步发布。
 
 ## 概述
 
@@ -376,7 +355,7 @@ tasks:
 
 ### 安装
 
-Python 执行器会直接运行任务脚本；如果任务需要第三方依赖，请在 manifest 的 `requirements` 中声明，或在执行器镜像中预装。
+本地安装 SDK 用 `python -m pip install autoflow-sdk`。下面的基础脚本直接读取环境变量，另需 `requests`，不依赖 SDK；本节末尾的任务内回调示例才使用 SDK。部署打包任务时，在 `requirements` 中声明实际使用的包；Glue 内联脚本不会安装 `requirements`。
 
 ### 基础任务脚本（tasks/fetch_data.py）
 
@@ -472,29 +451,27 @@ def do_work() -> dict:
 `ctx.callback.enabled` 判断，再决定是否主动回调。
 
 ```python
-from autoflow_sdk import TaskContext, CallbackDisabledError
+from autoflow_sdk import TaskContext
 
 
 def main() -> dict:
     ctx = TaskContext.from_env()
 
-    if not ctx.callback.enabled:
-        # 旧版执行器未注入回调凭证：跳过主动回调，结果仍由执行器统一上报
-        ctx.log.warning("callback capability unavailable on this executor")
-        return {"ok": True}
-
     try:
-        rows = do_work()
-        # 例：向平台回报一次成功回调（POST /api/executions/callback）。
-        # executionId / executorAddress 由 SDK 自动补齐；summary 写入 logs 字段。
-        ctx.report_success(summary=f"{rows} rows written", duration_ms=1234)
-        return {"ok": True, "rows": rows}
-    except Exception as e:
-        # 失败上报：error 映射为 errorMessage（截断至 4 KB），
-        # failure_reason 取 admin-api 的 ExecutionFailureReason 枚举
-        # （默认 script_error，可选 timeout / killed / unknown 等）。
-        ctx.report_failure(e, failure_reason="script_error")
+        limit = int(ctx.get_param("limit", 1))
+        if limit < 0:
+            raise ValueError("limit must be non-negative")
+        rows = ["A", "B", "C"][:limit]
+    except (TypeError, ValueError) as exc:
+        if ctx.callback.enabled:
+            ctx.report_failure(exc, failure_reason="script_error")
         raise
+
+    # 没有回调凭证也要执行业务逻辑；只跳过向平台主动上报这一步。
+    ctx.log.info("processed %d rows", len(rows))
+    if ctx.callback.enabled:
+        ctx.report_success(summary=f"{len(rows)} rows processed")
+    return {"ok": True, "rows": rows}
 
 
 if __name__ == "__main__":
@@ -511,9 +488,10 @@ if __name__ == "__main__":
 from autoflow_sdk import TaskContext
 
 ctx = TaskContext.from_env()  # 与上一段示例同一个 ctx；片段里显式给出，避免「ctx 从哪来」的歧义
-ctx.callback.report([
-    {"status": "success", "durationMs": 800},
-])  # executionId / executorAddress 自动补齐，显式书写的值不会被覆盖
+if ctx.callback.enabled:
+    ctx.callback.report([
+        {"status": "success", "durationMs": 800},
+    ])  # executionId / executorAddress 自动补齐，显式书写的值不会被覆盖
 ```
 
 > 注意：per-execution token 只对 `POST /api/executions/callback` 的回调鉴权

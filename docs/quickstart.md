@@ -1,130 +1,119 @@
 # 快速上手指南
 
-> 🌐 **Language**: **中文** · [English](quickstart.en.md)
-> **受众**：首次体验、本地试跑或快速接入 CLI / MCP 的开发者 · **状态**：稳定 · **最后核对**：2026-12-17
+> **中文** · [English](quickstart.en.md)
+>
+> **受众**：首次试用 AutoCodeFlow，或要通过 CLI / MCP 连接已有服务的开发者。
+> **状态**：稳定 · **最后更新**：2026-12-26
 
-本指南提供三条上手路径：先用**一键本地 Demo** 几分钟跑通完整闭环，再按需切换到 **Docker Compose 自定义试跑**，或直接通过 **CLI / MCP** 接入现有服务。如需本地源码开发，请见 [开发指南](development.md)。
+第一次试用？在本机启动演示环境，查看一次成功执行、一次**预期失败**和一次从模板创建的任务。全程不需要 AI 密钥。已有服务可直接跳到 [CLI / MCP](#一行接入cli--mcp)；要修改源码或部署到服务器，请看[开发指南](development.md)或[部署指南](deployment.md)。
 
 ## 环境要求
 
-| 工具 | 版本要求 | 说明 |
-|------|----------|------|
-| Docker + Docker Compose | Compose `>= 2.24.3` | 覆盖文件使用了 `!override` / `!reset` 语法 |
-| Node.js | `>= 24` | 仓库根 `package.json` 要求；Demo 引导脚本零依赖直接运行 |
-| curl | 系统自带 | 一键 Demo 用于轮询服务健康检查 |
-| Python + `uv` | Python `3.12` | 仅本地源码开发 Python 执行器时需要 |
+- 宿主机安装 Git、Bash、`curl` 和 Node.js。演示脚本要求 Node.js ≥ 18，无需 `npm install`；后续要开发源码，建议直接用 Node.js ≥ 24。
+- 启动 Docker，确认 `docker info` 可用，`docker compose version` 显示支持 [`!override`](https://docs.docker.com/reference/compose-file/merge/#replace-value) 的 Compose v2 或更新版本。[演示覆盖文件](../docker-compose.demo.yml)依靠该语法替换端口与环境文件。
+- 默认占用本机回环端口 `8088`（Web）、`3105`（API）、`8002`（Node 执行器）、`8001`（Python 执行器）。首次运行需要拉取镜像、构建服务并执行数据库迁移。
 
----
+## 初始化演示配置
 
-## 路径 A：一键本地 Demo（推荐）
-
-无需手动编辑 `.env` 或争抢 `:80` 端口，适合第一次运行直接看完整效果（首次构建约 3–8 分钟，之后约 30 秒）：
+首次从仓库根目录按以下顺序运行；已经克隆过的项目跳过前两行。
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git
 cd AutoCodeFlow
-./scripts/demo.sh          # 等价于 make demo
+./scripts/demo.sh --status &&
+  node -e 'const fs = require("node:fs"), file = ".env.demo";
+    if (!/^SEC_SECRETS_KEY=/m.test(fs.readFileSync(file, "utf8")))
+      fs.appendFileSync(file, "\nSEC_SECRETS_KEY=" + require("node:crypto").randomBytes(32).toString("hex") + "\n")' &&
+  ./scripts/demo.sh
 ```
 
-脚本会自动完成以下步骤：
+1. `--status` 创建或复用 `.env.demo`，查看默认 Compose 项目 `acf-demo` 的容器，不启动服务。首次显示空列表正常。脚本不改根目录的 `.env`。
+2. 默认演示以 `NODE_ENV=production` 运行，API 要求 `SEC_SECRETS_KEY`，但[演示脚本](../scripts/demo.sh)生成的新配置尚未包含它。上面的 Node 命令只在缺少该键时追加随机值。**不要提交、分享或随意更换此文件中的密钥**；已有数据的环境应保留原密钥。
+3. 最后一步启动服务、写入演示数据并验证执行结果。下次保留配置启动时只需 `./scripts/demo.sh`（或 `make demo`）。
 
-1. 生成 `.env.demo`（含强随机口令，**不会修改**你的 `.env`）；
-2. 启动隔离的 Compose 项目，仅绑定 `127.0.0.1`（UI 默认 `http://localhost:8088`，API 文档 `http://127.0.0.1:3105/api/docs`）；
-3. 注入 3 个示例任务（`demo-hello-fixed`、`demo-cron-report`、`demo-fragile`）、3 条演示 SOP 与 1 个示例应用（`demo-app`）；
-4. 自动触发 `demo-hello-fixed` 并等待执行 `SUCCESS`，最后在终端打印访问地址与管理员密码。
+端口冲突时，给最后一步指定其他空闲端口，例如 `./scripts/demo.sh --port 8090 --api-port 3110 --executor-port 8102 --python-executor-port 8101`。之后启动时沿用相同参数，并相应调整下文地址。
 
-常用运维子命令与选项：
+## 确认首个任务
+
+等脚本退出，**退出码为 `0` 才算完整通过**。用终端打印的 `User`（默认 `admin`）和 `Password` 登录 [Web 控制台](http://localhost:8088)，在任务列表中按名称搜索，打开执行记录对照结果：
+
+| 任务 | 预期结果 | 看哪里 |
+|---|---|---|
+| `demo-hello-fixed` | `success` | 日志中可看到 `demo run complete`，之后会按固定频率运行 |
+| `demo-fragile` | `failed`，这是故意的 | 失败原因应有明确分类，执行日志含 `demo intentional failure` |
+| `demo-from-template` | `success` | 脚本从 `webhook_ping` 模板创建或复用此任务并执行 |
+
+[种子脚本](../scripts/demo-seed.mjs)的 `ACF_SEED_SUMMARY` 统计 3 个任务（`demo-hello-fixed`、`demo-cron-report`、`demo-fragile`）、3 条 SOP 和 1 个应用 `demo-app`。`demo-from-template` 是后续验证创建的，不计入这 3 个任务。重复运行会复用已有资源，但会产生新的执行记录。
+
+想自己写一个任务？按[第一个定时任务](tutorials/01-first-scheduled-task.md)创建独立任务，保留演示任务供下次验证。
+
+## 查看状态、停止与清理
 
 ```bash
-./scripts/demo.sh --status        # 查看容器状态
-./scripts/demo.sh --logs          # 实时查看日志
-./scripts/demo.sh --port 8090     # 指定其他 UI 端口（避免端口冲突）
-./scripts/demo.sh --build         # 修改代码后重建镜像
-./scripts/demo.sh --down          # 停止服务，保留数据卷
-./scripts/demo.sh --reset         # 停止并删除数据卷与 .env.demo
+./scripts/demo.sh --status    # 查看演示容器
+./scripts/demo.sh --logs      # 跟踪日志，Ctrl+C 只退出查看
 ```
 
-> 首次生成 `.env.demo` 时如想一并接入 OpenAI 兼容模型，可在启动前传入环境变量：
-> `ACF_LLM_API_KEY=... ACF_LLM_BASE_URL=... ACF_LLM_MODEL=... ./scripts/demo.sh`
+- **暂时停止**：`./scripts/demo.sh --down`，保留数据卷和 `.env.demo`。
+- **彻底重置**：仅当确定不要演示数据时，执行 `./scripts/demo.sh --reset`。脚本会尝试删除项目数据卷并删除 `.env.demo`；下次从[初始化演示配置](#初始化演示配置)重新开始。不要把重置当作日常重启。
 
----
+## 常见问题
 
-## 路径 B：Docker Compose 自定义试跑
+| 现象 | 处理方式 |
+|---|---|
+| 页面打不开，或 `admin-api` 未就绪 | 先用上面的 `--status` 和 `--logs`，不要用其他 Compose 项目的日志。运行 `curl -fsS http://127.0.0.1:3105/api/health/ready` 检查 API 就绪状态。若日志提示缺少 `SEC_SECRETS_KEY`，先完成初始化。 |
+| 脚本打印的 `/api/docs` 打不开 | 默认演示按生产模式启动，不开放 Swagger。查看 [API 参考](api-reference.md)，或在[本地开发环境](development.md)使用 Swagger。 |
+| 无可用执行器 | 查看 `executor-node`、`executor-python` 的注册与心跳日志；在控制台确认执行器在线后重试。容器访问 API 使用 `http://admin-api:3105`，不是宿主机回环地址。 |
+| 出现 `demo is ready` 但退出码非零 | 界面可用不代表所有数据就绪。查看 `ACF_SEED_SUMMARY` 中失败、跳过的项目和此前的报错，解决后重跑启动命令。`--no-seed` 只跳过写入示例数据，仍会检查示例任务，不适合空库首跑。 |
+| 忘记演示密码 | 未改过密码时查看本机 `.env.demo` 的 `INITIAL_ADMIN_PASSWORD`。如已改过，可在默认演示栈运行时用 `./scripts/reset-admin-password.sh --demo` 交互重置；脚本不会同步更新 `.env.demo`，再次运行演示前需确保其登录口令一致。 |
 
-适合自定义端口、域名与持久化配置的场景：
+## Docker Compose 自定义试跑
 
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-cp .env.example .env
-```
-
-编辑 `.env`，至少修改以下两项后再启动：
-
-- `INITIAL_ADMIN_PASSWORD`：改为至少 8 位的强密码（保留模板占位值会被 `admin-api` 启动校验直接拒绝）；
-- 本机回环试跑需添加 `ALLOW_LOOPBACK_CORS=true`；真实域名部署请勿开启，改为设置 `CORS_ORIGINS=https://<你的域名>`。
-
-启动服务并确认健康状态：
-
-```bash
-docker compose up -d
-docker compose ps          # 所有核心服务 STATUS 为 healthy 即就绪
-```
-
-浏览器打开 `http://localhost`，使用用户名 `admin` 与你设置的 `INITIAL_ADMIN_PASSWORD` 登录，随后在 **「系统 → 用户管理」** 对应行点击 **「重置密码」** 更新初始口令。
+如果要配置域名、持久卷或生产服务，请按[部署指南](deployment.md)准备根目录 `.env`，核对包括 `SEC_SECRETS_KEY`、`REGISTRY_PASS`、两个执行器的对外地址和 CORS 在内的[必填环境变量](deployment.md#必填环境变量)。不要直接复用 `.env.demo`。根 Compose 默认 Web 端口为 `80`，API 也会占用 `127.0.0.1:3105`；先停止端口冲突的演示栈。
 
 ### 可选：注入演示数据
 
-如果希望立即体验完整界面数据，可按需运行幂等种子脚本：
+仅对**独立测试实例**运行。以下命令从 Bash 隐藏输入读取管理员口令，向指定实例写入样例。`--skip-trigger` 仅跳过种子脚本主动触发，不会禁用定时调度。
 
 ```bash
-# 注入 3 个示例任务 + 3 条 SOP + 1 个示例应用（不自动触发可追加 -- --skip-trigger）
-ACF_PASSWORD='<管理员密码>' npm run demo:seed
-
-# 注入数字员工工位演示数据（员工、能力、业务用户与授权；追加 --clean 可清理）
-node scripts/demo-employee-desk-seed.mjs \
-  --base-url http://localhost:3105 \
-  --username admin \
-  --password '<管理员密码>'
+(
+  read -rsp 'Admin password: ' ACF_PASSWORD || exit 1
+  echo
+  export ACF_PASSWORD
+  npm run demo:seed -- --base-url http://127.0.0.1:3105 --username admin --skip-trigger
+)
 ```
 
-### 手动跑通第一个任务
+若要体验数字员工工位，可将上面的 `npm run` 一行换成 `node scripts/demo-employee-desk-seed.mjs --base-url http://127.0.0.1:3105 --username admin`。追加 `--clean` 可撤销演示授权、归档演示员工并删除演示用户，保留共享能力注册表。
 
-1. **创建应用**：进入 **「应用 → 应用管理」**，点击 **「新建应用」**，填写名称后保存。
-2. **创建任务**：进入 **「任务 → 任务调度」**，点击 **「新建任务」**，选择所属应用、调度方式（如 `Cron` `*/5 * * * *`）与脚本类型（`JavaScript` / `Python`），粘贴脚本并点击 **「保存并启用」**：
+## 一行接入（CLI / MCP）
 
-```javascript
-const msg = `Hello from AutoCodeFlow! Time: ${new Date().toISOString()}`;
-console.log(msg);
-return { message: msg, success: true };
-```
-
-3. **立即执行**：在任务详情页点击 **「立即执行」**，切到 **「执行记录」** 查看实时日志与结果。
-4. **查看执行器**：在 **「执行器 → 执行器列表」** 可查看内置执行器在线状态；如需接入其他主机，点击 **「安装向导」** 生成目标机安装命令。
-
----
-
-## CLI 与 MCP 一行接入
-
-服务就绪后，无需反复操作浏览器，即可通过 CLI 或 MCP 直接管理任务与执行记录。
+下列示例使用演示 API 的默认地址。接入其他服务时请替换为实际地址，远程连接使用 HTTPS。
 
 ### CLI 接入（`@autocodeflow/cli`）
 
-安装后提供 `acf` 命令行工具（共 74 个子命令）：
+使用 Node.js ≥ 22.12.0。登录时按提示输入口令；启用 TOTP 的账号可追加 `--code` 和当前验证码。
 
 ```bash
 npm install -g @autocodeflow/cli
-acf login --url http://localhost:3105 --user admin                 # 启用 TOTP 时追加 --code <6 位>
-acf task create --file examples/daily-report/task.example.json     # 从示例 JSON 创建任务
-acf task trigger <taskId> --wait                                   # 立即触发并等待结束
-acf task logs <execId> --tail 200                                  # 查看执行日志尾部
+acf login --url http://127.0.0.1:3105 --user admin
+acf task list --keyword demo-hello-fixed --json
 ```
 
-> `acf task create` 通过 `--file <path>` 或 `--body <json>` 传入载荷（不提供 `-f` 短选项）。可用 `acf --help` 与 `acf task create --help` 查看所有子命令和参数；更多任务示例见 [官方示例库](../examples/README.md)。
+从 JSON 中复制完整任务 ID（默认表格只显示前缀），再按提示输入任务 ID 和新执行记录的 ID：
+
+```bash
+read -rp 'Task ID: ' task_id
+acf task trigger "$task_id" --wait
+read -rp 'Execution ID: ' exec_id
+acf task logs "$exec_id" --tail 200
+```
+
+创建新任务可用 `acf task create --file` 或 `--body`。先对照[示例库](../examples/README.md)配置脚本入口和参数；更多选项见 [CLI 手册](../packages/acf-cli/README.md)。
 
 ### MCP 接入（`autocodeflow-mcp-server`）
 
-MCP Server 通过 stdio 提供 67 个工具，支持 Claude Desktop、Cursor 等客户端。推荐直接使用 `npx` 免构建接入：
+使用 Node.js ≥ 20.19 和支持 stdio 的 MCP 客户端。建议先在控制台创建只读 API Key，在客户端的私有配置里替换占位符，不要把真实凭据提交到仓库。
 
 ```json
 {
@@ -133,95 +122,40 @@ MCP Server 通过 stdio 提供 67 个工具，支持 Claude Desktop、Cursor 等
       "command": "npx",
       "args": ["-y", "autocodeflow-mcp-server"],
       "env": {
-        "AUTOCODEFLOW_API_URL": "http://localhost:3105",
-        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
+        "AUTOCODEFLOW_API_URL": "http://127.0.0.1:3105",
+        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>",
+        "AUTOCODEFLOW_MCP_READONLY": "1"
       }
     }
   }
 }
 ```
 
-若在仓库本地源码调试，可先在 `packages/mcp-server` 执行 `npm ci && npm run build`，再将上面配置中的 `command` 改为 `"node"`、`args` 改为 `["/path/to/packages/mcp-server/dist/index.js"]`。
+客户端重启后，调用 `list_tasks` 检查连接。未设置 `AUTOCODEFLOW_API_KEY` 时必须提供 `AUTOCODEFLOW_API_TOKEN`；JWT 模式可另配 `AUTOCODEFLOW_API_REFRESH_TOKEN`。只读模式拒绝写操作。完整配置和访问策略见 [MCP 手册](../packages/mcp-server/README.md)。
 
-MCP 环境变量说明（与 `packages/mcp-server/src/api.ts` 保持一致）：
-
-| 变量名 | 是否必填 | 说明 |
-|--------|----------|------|
-| `AUTOCODEFLOW_API_URL` | 否 | Admin API 基址，默认 `http://localhost:3105`（请求自动补 `/api` 前缀） |
-| `AUTOCODEFLOW_API_KEY` | 二选一 | 推荐用于常驻 MCP 服务，格式 `acf_...`，作为 Bearer 凭据发送 |
-| `AUTOCODEFLOW_API_TOKEN` | 二选一 | 用户 JWT 或 API Key；未设置 `AUTOCODEFLOW_API_KEY` 时必填 |
-| `AUTOCODEFLOW_API_REFRESH_TOKEN` | 否 | 仅 JWT 模式生效；遇到 401 时自动刷新并重放一次请求 |
-| `AUTOCODEFLOW_MCP_READONLY` | 否 | 设为 `1` 时拒绝所有写/破坏性工具，仅保留只读查询 |
-| `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE` | 否 | 逗号分隔的破坏性工具白名单（`*` 为全部放开），默认关闭 |
-
-日常高频工具（其余工具可通过 `tool_search` 按需检索）：
-
-| 工具名 | 用途 |
-|--------|------|
-| `list_tasks` / `get_task` / `trigger_task` | 查询任务列表、查看详情、手动触发任务 |
-| `list_executions` / `get_execution` / `get_execution_logs` | 查看执行记录、详情与分页日志 |
-| `list_applications` / `analyze_application` | 查看应用列表与触发 AI 健康分析 |
-| `tool_search` | 按关键词检索已注册工具，避免一次性注入过多工具描述 |
-
----
+| 要做什么 | 只读工具 |
+|---|---|
+| 查任务和详情 | `list_tasks`、`get_task` |
+| 看执行记录和日志 | `list_executions`、`get_execution`、`get_execution_logs` |
+| 查找更多工具 | `tool_search` |
 
 ## 其他演示与启用 AI 能力
 
-### 桌面 GUI 与 Agent 演示（Linux X11/Xvfb，无需 Docker）
+工作台 AI 会话、失败分析、录屏转 SOP 等功能需要额外配置模型。管理员可在**设置 → AI 配置**（`/settings?tab=ai`）添加并启用模型服务，再为对应用途选择路由。没有可用路由时，AI 会话可能返回 `route_unavailable`，不影响上面的任务演示。
 
-在安装了 `xvfb xfwm4 xdotool xprop ffmpeg python3-tk` 的 Linux 环境下可直接体验桌面自动化链路（首次运行需在 `apps/executor-desktop` 安装依赖）：
-
-```bash
-./scripts/demo-desktop-gui.sh               # 验证 X11 GUI 驱动
-./scripts/demo-desktop-agent.sh             # SOP → 规划 → GUI 动作 → 沙箱试跑 → 验收（默认脚本化规划）
-./scripts/demo-desktop-agent-diagnose.sh    # 错误输入 → 截图诊断 → 模型修正（需设置 ACF_LLM_*）
-```
-
-如需体验中台运维 Agent 或无桌面 Headless 执行器 Agent（需先配置 AI Provider），可分别运行 `node scripts/demo-ops-agent.mjs` 与 `node scripts/demo-headless-agent.mjs`。
-
-### 启用 AI 能力
-
-AI 工作台会话、失败日志分析与 SOP 录屏转草稿等能力默认关闭（`AI_PROVIDER=disabled`，未配置时创建的 AI 会话会以 `route_unavailable` 结束，属预期行为）。启用方式二选一：
-
-1. **控制台配置（推荐）**：管理员登录后打开 **「设置 → AI 配置」**（`/settings?tab=ai`），新增 OpenAI 兼容 Provider 并启用，再为对应用途路由（`analysis` / `agent` / `video`）选择该 Provider。
-2. **环境变量配置**：在 `.env` 设置 `AI_PROVIDER=openai | qwen | ollama` 及对应密钥（字段定义见 `.env.example`），重启 `admin-api` 生效。
-
----
-
-## 常见问题
-
-### 启动后访问页面空白？
-
-入口流量由 `admin-web` 容器内置的 nginx 转发，先排查前后端容器日志：
+在已安装 `xvfb xfwm4 xdotool xprop ffmpeg python3-tk` 的 Linux 上，先按照[桌面执行器说明](../apps/executor-desktop/README.md)准备依赖，再按需选择以下演示：
 
 ```bash
-docker compose logs admin-web
-docker compose logs admin-api
+./scripts/demo-desktop-gui.sh               # X11 GUI 驱动
+./scripts/demo-desktop-agent.sh             # 脚本化规划、GUI 操作与验收
+./scripts/demo-desktop-agent-diagnose.sh    # 截图诊断与修正，默认模拟模型响应
 ```
 
-### 触发任务提示「无可用执行器」？
-
-1. 运行 `docker compose ps executor-node` 与 `docker compose logs executor-node` 确认执行器正常在线；
-2. 容器内 `ADMIN_API_URL` 必须使用容器服务名 `http://admin-api:3105`，不可填 `localhost`；
-3. 执行器首次注册后需等待 10–15 秒完成心跳同步，稍后重试即可。
-
-### 忘记管理员密码？
-
-使用仓库自带脚本重置（使用 Postgres `pgcrypto` 生成 bcrypt 哈希并自动吊销旧会话）：
-
-```bash
-./scripts/reset-admin-password.sh                 # 交互重置生产 .env 栈密码
-./scripts/reset-admin-password.sh --demo          # 重置本地 Demo 栈密码
-./scripts/reset-admin-password.sh --dry-run       # 仅输出 SQL（适用于非 Docker 数据库）
-```
-
----
+后两个脚本可通过 `ACF_LLM_API_KEY`、`ACF_LLM_BASE_URL`、`ACF_LLM_MODEL` 接入真实模型。启用前请确认允许向该服务发送演示内容与截图。
 
 ## 下一步
 
-- [教程系列：从 0 到生产](tutorials/index.md) — 定时任务、私服依赖、多执行器扩容与告警值班
-- [官方示例库](../examples/README.md) — 8 组自包含可运行任务示例
-- [部署指南](deployment.md)与[部署资产索引](../deploy/README.md) — 生产部署、双模脚本、HTTPS 与跨网隧道
-- [开发指南](development.md) — 本地源码环境搭建、测试门与代码规范
-- [SDK 指南](sdk-guide.md) — Node.js / Python SDK 与私有包仓库用法
-- [API 参考](api-reference.md) — REST 接口与外部系统集成
+- [实战教程](tutorials/index.md)和[官方示例](../examples/README.md)：定时任务、私服依赖、多执行器与告警。
+- [SDK 指南](sdk-guide.md)和[API 参考](api-reference.md)：在任务中使用 Node.js / Python SDK 或对接外部系统。
+- [部署指南](deployment.md)、[部署资产](../deploy/README.md)和[运维手册](operations.md)：部署、备份、升级与排障。
+- [产品定位](POSITIONING.md#中文)和[路线图](ROADMAP.md#中文)：明确现有能力和规划。

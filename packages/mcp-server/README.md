@@ -2,17 +2,17 @@
 
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-> **Package**: `autocodeflow-mcp-server` (command: `autocodeflow-mcp`) · **Version**: `2.6.0` · **License**: `MIT` · **Runtime**: Node.js `>= 20.19`
+> **Package**: `autocodeflow-mcp-server` (command: `autocodeflow-mcp`) · **Source version**: [package.json](package.json) · **License**: `MIT` · **Runtime**: Node.js `>= 20.19`
 
 ## English
 
-Official AutoCodeFlow MCP (Model Context Protocol) server using `stdio` transport. It exposes **67 tools** to MCP-compatible AI clients such as Claude Desktop and Cursor for managing tasks, executions, templates, applications, deployment approvals, mutex groups, executors, projects, audit logs, SOPs, and Agent sessions. See the [MCP Tools Catalog](../../docs/atlas/05-interfaces/mcp-tools.md) for full parameter references.
+The official AutoCodeFlow MCP (Model Context Protocol) server connects AI clients to AutoCodeFlow over `stdio`. Use it to inspect tasks and executions, manage deployments, or work with digital employees. See the [MCP Tools Catalog](../../docs/atlas/05-interfaces/mcp-tools.md) for parameters.
 
 ### Quick Setup
 
 #### Option 1: Run via `npx` (Recommended)
 
-No repository clone or local build required. Add the following configuration to Claude Desktop, Cursor, or any standard stdio MCP client:
+No clone or local build required. Run `npx -y autocodeflow-mcp-server --version` to check the package without starting the server. Then configure your client to launch it without `--version`. Start with a read-only key, replace the placeholder locally, and keep credentials out of version control.
 
 ```json
 {
@@ -73,9 +73,9 @@ Point your MCP client configuration to the built `dist/index.js`:
 - **Scoped API Key (recommended for persistent MCP)**: Create a key in Admin Web under **Settings → API Keys** with the desired scope (`readonly`, `trigger`, or `manage`), then place the `acf_...` token in `AUTOCODEFLOW_API_KEY` (or `AUTOCODEFLOW_API_TOKEN`). API Keys never expire by default and can be revoked anytime, but cannot invoke `ADMIN`-only tools requiring an admin JWT (such as deployment approvals and mutex group writes).
 - **User JWT (required for `ADMIN`-only tools)**: Run `acf login --url http://localhost:3105 --user <you>`, inspect the `0600` local config path reported by `acf config show`, and copy `token` (15-minute TTL) and `refreshToken` (30-day TTL) into `AUTOCODEFLOW_API_TOKEN` and `AUTOCODEFLOW_API_REFRESH_TOKEN`.
 
-### Exposed 67 Tools
+### Available tools
 
-The server registers **67 MCP tools** (implemented in `src/tools.ts` and `src/tools/`), classified into `readonly`, `mutating`, and `destructive` access tiers (source of truth in `src/access-policy.ts`):
+Check `tools/list` in your MCP client for the running server's actual tool set. The [source access policy](src/access-policy.ts) classifies tools as `readonly`, `mutating`, or `destructive`:
 
 | Domain | Count | Tools |
 | --- | --- | --- |
@@ -121,13 +121,13 @@ After building, run `npm run test:mcp-tool-surface` from the repository root to 
 
 ## 中文
 
-AutoCodeFlow 官方 MCP（Model Context Protocol）服务端，采用 `stdio` 传输，向 Claude Desktop、Cursor 等支持 MCP 的 AI 客户端暴露 **67 个工具**，直接管理任务、执行、模板、应用、部署审批、互斥组、执行器、项目、审计、SOP 与 Agent 会话。详细参数说明见 [MCP 工具目录](../../docs/atlas/05-interfaces/mcp-tools.md)。
+AutoCodeFlow 官方 MCP（Model Context Protocol）服务端通过 `stdio` 连接 AI 客户端与 AutoCodeFlow，供客户端查询任务和执行记录、管理部署或与数字员工协作。详细参数见 [MCP 工具目录](../../docs/atlas/05-interfaces/mcp-tools.md)。
 
 ### 快速配置
 
 #### 方式一：通过 `npx` 直接运行（推荐）
 
-无需克隆仓库或本地编译，在支持 MCP 的客户端（Claude Desktop、Cursor 或任意通用 stdio MCP 客户端）中添加如下配置：
+无需克隆仓库或本地编译。先运行 `npx -y autocodeflow-mcp-server --version` 核对版本，此命令不会启动服务。随后让客户端按下方配置启动，不要在启动参数中保留 `--version`。建议先用只读密钥，在本地替换占位符，不要将真实凭据提交到版本库。
 
 ```json
 {
@@ -188,9 +188,9 @@ npm run build
 - **作用域 API Key（常驻 MCP 推荐）**：在管理台「设置 → API Keys」新建密钥并选择权限范围（`readonly` 只读、`trigger` 含手动触发、`manage` 含读写），将 `acf_...` 明文填入 `AUTOCODEFLOW_API_KEY`（或 `AUTOCODEFLOW_API_TOKEN`）。API Key 默认永不过期且可随时撤销，但不适用于需要管理员 JWT 的 `ADMIN`-only 工具（如部署审批、互斥组写操作）。
 - **用户 JWT（需调用 `ADMIN`-only 工具时）**：通过 `acf login --url http://localhost:3105 --user <you>` 登录，从 `acf config show` 指向的本地配置文件（`0600` 权限）读取 `token`（15 分钟）与 `refreshToken`（30 天）分别填入 `AUTOCODEFLOW_API_TOKEN` 与 `AUTOCODEFLOW_API_REFRESH_TOKEN`。
 
-### 暴露的 67 个工具
+### 可用工具
 
-服务端共注册 **67 个 MCP 工具**（实现见 `src/tools.ts` 与 `src/tools/`），并按访问分级划分为 `readonly`、`mutating` 与 `destructive` 三档（分级事实源见 `src/access-policy.ts`）：
+在 MCP 客户端通过 `tools/list` 确认运行中服务的工具清单。[源码访问策略](src/access-policy.ts)将工具分为 `readonly`、`mutating` 与 `destructive` 三档：
 
 | 能力域 | 数量 | 工具清单 |
 | --- | --- | --- |

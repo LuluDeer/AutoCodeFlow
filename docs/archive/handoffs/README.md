@@ -7,7 +7,9 @@
 | 文档 | 覆盖 |
 |---|---|
 | [agent-handoff-2026-11.md](agent-handoff-2026-11.md) | 2026-09 ~ 2026-11-30 |
-| [agent-handoff-2026-12.md](agent-handoff-2026-12.md) | 2026-12-03 ~ 2026-12-20（412 段） |
+| [agent-handoff-2026-12.md](agent-handoff-2026-12.md) | 2026-12-03 ~ 2026-12-24 |
+| [agent-handoff-2026-12-2.md](agent-handoff-2026-12-2.md) | 2026-12-24 ~ 2026-12-25 |
+| [agent-handoff-2026-12-3.md](agent-handoff-2026-12-3.md) | 2026-12-25 |
 
 早期独立快照：
 
