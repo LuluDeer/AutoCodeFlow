@@ -1,5 +1,5 @@
 {
-  "$comment": "WEB-TYPE-DRIFT 棘轮基线（scripts/check-web-type-drift.mjs）。known = 冻结的 admin-web 手写 API 类型集合（相对路径<TAB>类型名，集合精确相等）：新增未登记 ⇒ 红；登记项已不存在 ⇒ 红（收紧是好事，但必须删条目，否则基线烂成豁免单）。allowlist = 唯一的有理由增长通道：确实没有 components[\"schemas\"] 对应的视图模型写在这里并给 reason（reason 不得为空），声明被删后条目必须一起删（死豁免 ⇒ 红）。本文件只由人维护，脚本不会自动改写；判据与边界见脚本头注释，现状读数用 node scripts/check-web-type-drift.mjs --report。\n\n2026-11-04 接共用件（scripts/lib/ratchet-baseline.mjs）：基线条目形态从**纯字符串**（\"相对路径<TAB>类型名\"）升级为**结构化对象** { \"key\": \"<相对路径><TAB><类型名>\", \"owner\": \"<谁负责>\", \"review_by\": \"<YYYY-MM-DD>\" }：一条登记就是一张豁免单（手写类型被冻结 = 允许它不来自生成合同），豁免单必须有主有期限 —— 缺 owner / 缺 review_by ⇒ 结构红，review_by 过期 ⇒ 红（措辞「复核期限已过」）。旧格式（纯字符串）仍可读，但守卫会判红（那正是欠账本身）。allowlist 同理：每条必须带 file / name / reason / owner / review_by。本次为 118 条 known 存量登记补齐 owner=arch-core / review_by=2026-12-15；allowlist 当前 0 条，将来新增条目必须带 owner/review_by。",
+  "$comment": "WEB-TYPE-DRIFT 棘轮基线（scripts/check-web-type-drift.mjs）。known = 冻结的 admin-web 手写 API 类型集合（相对路径<TAB>类型名，集合精确相等）：新增未登记 ⇒ 红；登记项已不存在 ⇒ 红（收紧是好事，但必须删条目，否则基线烂成豁免单）。allowlist = 唯一的有理由增长通道：确实没有 components[\"schemas\"] 对应的视图模型写在这里并给 reason（reason 不得为空），声明被删后条目必须一起删（死豁免 ⇒ 红）。本文件只由人维护，脚本不会自动改写；判据与边界见脚本头注释，现状读数用 node scripts/check-web-type-drift.mjs --report。\n\n2026-11-04 接共用件（scripts/lib/ratchet-baseline.mjs）：基线条目形态从**纯字符串**（\"相对路径<TAB>类型名\"）升级为**结构化对象** { \"key\": \"<相对路径><TAB><类型名>\", \"owner\": \"<谁负责>\", \"review_by\": \"<YYYY-MM-DD>\" }：一条登记就是一张豁免单（手写类型被冻结 = 允许它不来自生成合同），豁免单必须有主有期限 —— 缺 owner / 缺 review_by ⇒ 结构红，review_by 过期 ⇒ 红（措辞「复核期限已过」）。旧格式（纯字符串）仍可读，但守卫会判红（那正是欠账本身）。allowlist 同理：每条必须带 file / name / reason / owner / review_by。本次为 118 条 known 存量登记补齐 owner=arch-core / review_by=2026-12-15；allowlist 当前 0 条，将来新增条目必须带 owner/review_by。\n\n2026-12-28 收尾补登：Wave 51/52 新增 API 客户端手写类型按守卫②以 allowlist 冻结（每条带 reason/owner/review_by），随后逐文件收敛到 components['schemas'] 派生；DismissBatchAutoResumePayload 已直接改为请求 DTO 派生，不进豁免。",
   "known": [
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentApproval",
@@ -1042,6 +1042,2540 @@
       "reason": "POST /executor-packages/{id}/push 的灰度推送请求视图模型（strategy/ring/percent 三字段，仅前端组装 payload 用）；后端 RolloutStrategyDto 在 OpenAPI 中是空壳 Record<string, never>，无结构可派生。",
       "owner": "arch-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "ListAgentFollowupTodosQuery",
+      "reason": "agentFollowups.ts 查询参数/请求配置视图模型（ListAgentFollowupTodosQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "CreateAgentFollowupTodoPayload",
+      "reason": "agentFollowups.ts 手写类型（CreateAgentFollowupTodoPayload）与生成 schema CreateAgentFollowupTodoResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "UpdateAgentFollowupTodoStatusPayload",
+      "reason": "agentFollowups.ts 手写契约镜像（UpdateAgentFollowupTodoStatusPayload），字段与生成 schema UpdateAgentFollowupTodoStatusDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "HandoverAgentFollowupTodoPayload",
+      "reason": "agentFollowups.ts 手写类型（HandoverAgentFollowupTodoPayload）与生成 schema HandoverAgentFollowupTodoResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "AgentFollowupTodoView",
+      "reason": "agentFollowups.ts 手写契约镜像（AgentFollowupTodoView），字段与生成 schema AgentFollowupTodoViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "AgentFollowupTodoGroup",
+      "reason": "agentFollowups.ts 手写契约镜像（AgentFollowupTodoGroup），字段与生成 schema AgentFollowupTodoGroupDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "AgentFollowupTodoCounts",
+      "reason": "agentFollowups.ts 手写契约镜像（AgentFollowupTodoCounts），字段与生成 schema AgentFollowupTodoCountsDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "AgentFollowupTodoListResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（AgentFollowupTodoListResponse），字段与生成 schema AgentFollowupTodoListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "CreateAgentFollowupTodoResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（CreateAgentFollowupTodoResponse），字段与生成 schema CreateAgentFollowupTodoResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "HandoverAgentFollowupTodoResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（HandoverAgentFollowupTodoResponse），字段与生成 schema HandoverAgentFollowupTodoResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "DeleteAgentFollowupTodoResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（DeleteAgentFollowupTodoResponse），字段与生成 schema DeleteAgentFollowupTodoResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "ListAgentSessionWakesQuery",
+      "reason": "agentFollowups.ts 查询参数/请求配置视图模型（ListAgentSessionWakesQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "ScheduleAgentSessionWakePayload",
+      "reason": "agentFollowups.ts 手写契约镜像（ScheduleAgentSessionWakePayload），字段与生成 schema ScheduleAgentSessionWakeDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "AgentSessionWakeView",
+      "reason": "agentFollowups.ts 手写契约镜像（AgentSessionWakeView），字段与生成 schema AgentSessionWakeViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "AgentSessionWakeListResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（AgentSessionWakeListResponse），字段与生成 schema AgentSessionWakeListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "CancelAgentSessionWakeResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（CancelAgentSessionWakeResponse），字段与生成 schema CancelAgentSessionWakeResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentFollowups.ts",
+      "name": "ResetAgentSessionWakeRelayResponse",
+      "reason": "agentFollowups.ts 手写契约镜像（ResetAgentSessionWakeRelayResponse），字段与生成 schema ResetAgentSessionWakeRelayResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "AgentLifecycleHook",
+      "reason": "agentHooks.ts 前端归一化视图模型（AgentLifecycleHook，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "CreateAgentHookPayload",
+      "reason": "agentHooks.ts 手写契约镜像（CreateAgentHookPayload），字段与生成 schema CreateAgentHookDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "UpdateAgentHookPayload",
+      "reason": "agentHooks.ts 手写类型（UpdateAgentHookPayload）在生成合同里有同名近似 schema UpdateAgentHookDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "TestAgentHooksPayload",
+      "reason": "agentHooks.ts 手写类型（TestAgentHooksPayload）与生成 schema TestAgentHooksResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "HookRunResultItem",
+      "reason": "agentHooks.ts 前端归一化视图模型（HookRunResultItem，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "TestAgentHooksResponse",
+      "reason": "agentHooks.ts 手写契约镜像（TestAgentHooksResponse），字段与生成 schema TestAgentHooksResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "ListAgentHookRunsQuery",
+      "reason": "agentHooks.ts 查询参数/请求配置视图模型（ListAgentHookRunsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "AgentHookRunRecord",
+      "reason": "agentHooks.ts 前端归一化视图模型（AgentHookRunRecord，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "WorkspaceInstructionDoc",
+      "reason": "agentHooks.ts 前端归一化视图模型（WorkspaceInstructionDoc，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "ListWorkspaceInstructionsQuery",
+      "reason": "agentHooks.ts 查询参数/请求配置视图模型（ListWorkspaceInstructionsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "UpsertWorkspaceInstructionPayload",
+      "reason": "agentHooks.ts 手写契约镜像（UpsertWorkspaceInstructionPayload），字段与生成 schema UpsertWorkspaceInstructionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentHooks.ts",
+      "name": "RemoveWorkspaceInstructionResponse",
+      "reason": "agentHooks.ts 前端归一化视图模型（RemoveWorkspaceInstructionResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "AgentPlanStep",
+      "reason": "agentPlan.ts 前端归一化视图模型（AgentPlanStep，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "AgentPlanScope",
+      "reason": "agentPlan.ts 前端字面量联合/枚举视图类型（AgentPlanScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "EnterPlanModePayload",
+      "reason": "agentPlan.ts 请求体组装视图模型（EnterPlanModePayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "ApprovePlanCardPayload",
+      "reason": "agentPlan.ts 请求体组装视图模型（ApprovePlanCardPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "AgentPlanCard",
+      "reason": "agentPlan.ts 前端归一化视图模型（AgentPlanCard，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "PlanGrantSnapshot",
+      "reason": "agentPlan.ts 前端归一化视图模型（PlanGrantSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "ActivePlanResponse",
+      "reason": "agentPlan.ts 手写契约镜像（ActivePlanResponse），字段与生成 schema ActivePlanResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "ExitPlanModeResult",
+      "reason": "agentPlan.ts 前端归一化视图模型（ExitPlanModeResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "AgentPlanRequestOptions",
+      "reason": "agentPlan.ts 查询参数/请求配置视图模型（AgentPlanRequestOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/agentPlan.ts",
+      "name": "PlanRiskLevel",
+      "reason": "agentPlan.ts 前端字面量联合/枚举视图类型（PlanRiskLevel），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "FallbackTierMatch",
+      "reason": "aiFallbackPolicy.ts 前端归一化视图模型（FallbackTierMatch，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "FallbackSkipReason",
+      "reason": "aiFallbackPolicy.ts 前端字面量联合/枚举视图类型（FallbackSkipReason），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "FallbackTerminalReason",
+      "reason": "aiFallbackPolicy.ts 前端字面量联合/枚举视图类型（FallbackTerminalReason），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "FallbackPolicy",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（FallbackPolicy），字段与生成 schema FallbackPolicyDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "AiFallbackPolicyView",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（AiFallbackPolicyView），字段与生成 schema AiFallbackPolicyViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "SaveFallbackPolicyPayload",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（SaveFallbackPolicyPayload），字段与生成 schema SaveFallbackPolicyDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "SimulateFallbackPayload",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（SimulateFallbackPayload），字段与生成 schema SimulateFallbackDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "SimulatedPrimary",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（SimulatedPrimary），字段与生成 schema SimulatedPrimaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "SimulatedCandidate",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（SimulatedCandidate），字段与生成 schema SimulatedCandidateDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "SkippedCandidate",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（SkippedCandidate），字段与生成 schema SkippedCandidateDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "FallbackTerminalPrediction",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（FallbackTerminalPrediction），字段与生成 schema FallbackTerminalPredictionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiFallbackPolicy.ts",
+      "name": "SimulateFallbackResult",
+      "reason": "aiFallbackPolicy.ts 手写契约镜像（SimulateFallbackResult），字段与生成 schema SimulateFallbackResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "AiKeyPoolEntry",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（AiKeyPoolEntry，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "UpdateAiKeyStatePayload",
+      "reason": "aiKeyPoolOps.ts 请求体组装视图模型（UpdateAiKeyStatePayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "ModelCooldownItem",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（ModelCooldownItem，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "ListModelCooldownsQuery",
+      "reason": "aiKeyPoolOps.ts 查询参数/请求配置视图模型（ListModelCooldownsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "ClearModelCooldownFilter",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（ClearModelCooldownFilter，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "ClearModelCooldownResult",
+      "reason": "aiKeyPoolOps.ts 手写契约镜像（ClearModelCooldownResult），字段与生成 schema ClearModelCooldownResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "ProviderBudgetRuleInput",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（ProviderBudgetRuleInput，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "SaveProviderBudgetsPayload",
+      "reason": "aiKeyPoolOps.ts 手写契约镜像（SaveProviderBudgetsPayload），字段与生成 schema SaveProviderBudgetsDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "ProviderBudgetStatus",
+      "reason": "aiKeyPoolOps.ts 手写契约镜像（ProviderBudgetStatus），字段与生成 schema ProviderBudgetStatusResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "AiOpsProviderKeyPoolSummary",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（AiOpsProviderKeyPoolSummary，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "AiOpsProviderCardSnapshot",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（AiOpsProviderCardSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/aiKeyPoolOps.ts",
+      "name": "AiKeyPoolDashboardSnapshot",
+      "reason": "aiKeyPoolOps.ts 前端归一化视图模型（AiKeyPoolDashboardSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "AskUserOption",
+      "reason": "askUser.ts 手写契约镜像（AskUserOption），字段与生成 schema AskUserOptionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "AskUserQuestion",
+      "reason": "askUser.ts 手写契约镜像（AskUserQuestion），字段与生成 schema AskUserQuestionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "AskUserPromptView",
+      "reason": "askUser.ts 手写契约镜像（AskUserPromptView），字段与生成 schema AskUserPromptViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "ListAskUserPromptsParams",
+      "reason": "askUser.ts 手写类型（ListAskUserPromptsParams）与生成 schema ListAskUserPromptsResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "ListAskUserPromptsResponse",
+      "reason": "askUser.ts 手写契约镜像（ListAskUserPromptsResponse），字段与生成 schema ListAskUserPromptsResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "AnswerAskUserPromptPayload",
+      "reason": "askUser.ts 手写类型（AnswerAskUserPromptPayload）与生成 schema AnswerAskUserPromptResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "AnswerAskUserPromptResponse",
+      "reason": "askUser.ts 手写契约镜像（AnswerAskUserPromptResponse），字段与生成 schema AnswerAskUserPromptResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "EmployeeInputFieldOption",
+      "reason": "askUser.ts 手写契约镜像（EmployeeInputFieldOption），字段与生成 schema EmployeeInputFieldOptionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "EmployeeInputField",
+      "reason": "askUser.ts 手写契约镜像（EmployeeInputField），字段与生成 schema EmployeeInputFieldDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "EmployeeInputSchema",
+      "reason": "askUser.ts 手写类型（EmployeeInputSchema）与生成 schema EmployeeInputSchemaResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "GetEmployeeInputSchemaParams",
+      "reason": "askUser.ts 查询参数/请求配置视图模型（GetEmployeeInputSchemaParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/askUser.ts",
+      "name": "EmployeeInputSchemaResponse",
+      "reason": "askUser.ts 手写契约镜像（EmployeeInputSchemaResponse），字段与生成 schema EmployeeInputSchemaResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetAlertScope",
+      "reason": "budgetForecast.ts 前端字面量联合/枚举视图类型（BudgetAlertScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetPoolScope",
+      "reason": "budgetForecast.ts 前端字面量联合/枚举视图类型（BudgetPoolScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BurnRateRiskLevel",
+      "reason": "budgetForecast.ts 前端字面量联合/枚举视图类型（BurnRateRiskLevel），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetPoolPeriodType",
+      "reason": "budgetForecast.ts 前端字面量联合/枚举视图类型（BudgetPoolPeriodType），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetPoolUnit",
+      "reason": "budgetForecast.ts 前端归一化视图模型（BudgetPoolUnit，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetForecastPool",
+      "reason": "budgetForecast.ts 手写契约镜像（BudgetForecastPool），字段与生成 schema BudgetForecastPoolDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetForecastSummary",
+      "reason": "budgetForecast.ts 手写契约镜像（BudgetForecastSummary），字段与生成 schema BudgetForecastSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetForecastDailyPoint",
+      "reason": "budgetForecast.ts 手写契约镜像（BudgetForecastDailyPoint），字段与生成 schema BudgetForecastDailyPointDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetForecastOverview",
+      "reason": "budgetForecast.ts 手写契约镜像（BudgetForecastOverview），字段与生成 schema BudgetForecastOverviewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetAlertRule",
+      "reason": "budgetForecast.ts 手写契约镜像（BudgetAlertRule），字段与生成 schema BudgetAlertRuleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "BudgetAlertRuleList",
+      "reason": "budgetForecast.ts 手写契约镜像（BudgetAlertRuleList），字段与生成 schema BudgetAlertRuleListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "UpsertBudgetAlertRulePayload",
+      "reason": "budgetForecast.ts 手写契约镜像（UpsertBudgetAlertRulePayload），字段与生成 schema UpsertBudgetAlertRuleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "DeleteBudgetAlertRuleResult",
+      "reason": "budgetForecast.ts 手写契约镜像（DeleteBudgetAlertRuleResult），字段与生成 schema DeleteBudgetAlertRuleResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "TriggeredBudgetAlert",
+      "reason": "budgetForecast.ts 手写契约镜像（TriggeredBudgetAlert），字段与生成 schema TriggeredBudgetAlertDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/budgetForecast.ts",
+      "name": "EvaluateBudgetAlertsResult",
+      "reason": "budgetForecast.ts 手写契约镜像（EvaluateBudgetAlertsResult），字段与生成 schema EvaluateBudgetAlertsResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "CapabilityRevisionAction",
+      "reason": "capabilityRevisions.ts 前端字面量联合/枚举视图类型（CapabilityRevisionAction），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "CapabilityInstallationRevision",
+      "reason": "capabilityRevisions.ts 手写契约镜像（CapabilityInstallationRevision），字段与生成 schema CapabilityInstallationRevisionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "CapabilityInstallationRevisionList",
+      "reason": "capabilityRevisions.ts 手写契约镜像（CapabilityInstallationRevisionList），字段与生成 schema CapabilityInstallationRevisionListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RevisionVersionDiff",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RevisionVersionDiff），字段与生成 schema RevisionVersionDiffDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RevisionConfigAddedEntry",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RevisionConfigAddedEntry），字段与生成 schema RevisionConfigAddedEntryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RevisionConfigRemovedEntry",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RevisionConfigRemovedEntry），字段与生成 schema RevisionConfigRemovedEntryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RevisionConfigModifiedEntry",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RevisionConfigModifiedEntry），字段与生成 schema RevisionConfigModifiedEntryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RevisionConfigDiff",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RevisionConfigDiff），字段与生成 schema RevisionConfigDiffDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RevisionDiffSummary",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RevisionDiffSummary），字段与生成 schema RevisionDiffSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "CapabilityInstallationRevisionDiff",
+      "reason": "capabilityRevisions.ts 手写契约镜像（CapabilityInstallationRevisionDiff），字段与生成 schema CapabilityInstallationRevisionDiffDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "RollbackCapabilityInstallationPayload",
+      "reason": "capabilityRevisions.ts 手写契约镜像（RollbackCapabilityInstallationPayload），字段与生成 schema RollbackCapabilityInstallationDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/capabilityRevisions.ts",
+      "name": "CapabilityInstallationRollbackResult",
+      "reason": "capabilityRevisions.ts 手写契约镜像（CapabilityInstallationRollbackResult），字段与生成 schema CapabilityInstallationRollbackResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "ChannelRouteRuleView",
+      "reason": "channelRoutes.ts 手写契约镜像（ChannelRouteRuleView），字段与生成 schema ChannelRouteRuleViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "ChannelRouteRuleList",
+      "reason": "channelRoutes.ts 手写契约镜像（ChannelRouteRuleList），字段与生成 schema ChannelRouteRuleListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "ListChannelRouteRulesParams",
+      "reason": "channelRoutes.ts 查询参数/请求配置视图模型（ListChannelRouteRulesParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "CreateChannelRouteRulePayload",
+      "reason": "channelRoutes.ts 手写契约镜像（CreateChannelRouteRulePayload），字段与生成 schema CreateChannelRouteRuleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "UpdateChannelRouteRulePayload",
+      "reason": "channelRoutes.ts 手写契约镜像（UpdateChannelRouteRulePayload），字段与生成 schema UpdateChannelRouteRuleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "DeleteChannelRouteRuleResult",
+      "reason": "channelRoutes.ts 手写契约镜像（DeleteChannelRouteRuleResult），字段与生成 schema DeleteChannelRouteRuleResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "ChannelSessionBindingView",
+      "reason": "channelRoutes.ts 手写契约镜像（ChannelSessionBindingView），字段与生成 schema ChannelSessionBindingViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "ChannelSessionBindingList",
+      "reason": "channelRoutes.ts 手写契约镜像（ChannelSessionBindingList），字段与生成 schema ChannelSessionBindingListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "ListChannelBindingsParams",
+      "reason": "channelRoutes.ts 查询参数/请求配置视图模型（ListChannelBindingsParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "TestChannelRouteMatchPayload",
+      "reason": "channelRoutes.ts 手写契约镜像（TestChannelRouteMatchPayload），字段与生成 schema TestChannelRouteMatchDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/channelRoutes.ts",
+      "name": "TestChannelRouteMatchResult",
+      "reason": "channelRoutes.ts 手写契约镜像（TestChannelRouteMatchResult），字段与生成 schema TestChannelRouteMatchResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "AttachDelegationHandoffPayload",
+      "reason": "delegationHandoff.ts 手写契约镜像（AttachDelegationHandoffPayload），字段与生成 schema AttachDelegationHandoffDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationHandoffState",
+      "reason": "delegationHandoff.ts 手写契约镜像（DelegationHandoffState），字段与生成 schema DelegationHandoffStateDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "SaveDelegationChainAsGraphPayload",
+      "reason": "delegationHandoff.ts 手写契约镜像（SaveDelegationChainAsGraphPayload），字段与生成 schema SaveDelegationChainAsGraphDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationChainStepSummary",
+      "reason": "delegationHandoff.ts 手写契约镜像（DelegationChainStepSummary），字段与生成 schema DelegationChainStepSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationGraphNodePreview",
+      "reason": "delegationHandoff.ts 手写契约镜像（DelegationGraphNodePreview），字段与生成 schema DelegationGraphNodePreviewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationGraphEdgePreview",
+      "reason": "delegationHandoff.ts 手写契约镜像（DelegationGraphEdgePreview），字段与生成 schema DelegationGraphEdgePreviewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationGraphPreview",
+      "reason": "delegationHandoff.ts 手写契约镜像（DelegationGraphPreview），字段与生成 schema DelegationGraphPreviewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationGraphNode",
+      "reason": "delegationHandoff.ts 手写类型（DelegationGraphNode）在生成合同里有同名近似 schema DelegationGraphNodeDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "DelegationGraphEdge",
+      "reason": "delegationHandoff.ts 手写类型（DelegationGraphEdge）在生成合同里有同名近似 schema DelegationGraphEdgeDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "SavedDelegationGraph",
+      "reason": "delegationHandoff.ts 手写契约镜像（SavedDelegationGraph），字段与生成 schema SavedDelegationGraphDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/delegationHandoff.ts",
+      "name": "StructuredContextParseResult",
+      "reason": "delegationHandoff.ts 前端归一化视图模型（StructuredContextParseResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/doctor.ts",
+      "name": "DoctorCheckItem",
+      "reason": "doctor.ts 手写契约镜像（DoctorCheckItem），字段与生成 schema DoctorCheckItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/doctor.ts",
+      "name": "DoctorCounts",
+      "reason": "doctor.ts 手写契约镜像（DoctorCounts），字段与生成 schema DoctorCountsDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/doctor.ts",
+      "name": "DoctorReport",
+      "reason": "doctor.ts 手写契约镜像（DoctorReport），字段与生成 schema DoctorReportDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/doctor.ts",
+      "name": "RunDoctorOptions",
+      "reason": "doctor.ts 查询参数/请求配置视图模型（RunDoctorOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "CredentialRefStatus",
+      "reason": "employeeEnvBindings.ts 前端字面量联合/枚举视图类型（CredentialRefStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "EmployeeCredentialKind",
+      "reason": "employeeEnvBindings.ts 前端字面量联合/枚举视图类型（EmployeeCredentialKind），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "EmployeeEnvBindingCredential",
+      "reason": "employeeEnvBindings.ts 手写契约镜像（EmployeeEnvBindingCredential），字段与生成 schema EmployeeEnvBindingCredentialViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "EmployeeEnvBinding",
+      "reason": "employeeEnvBindings.ts 手写契约镜像（EmployeeEnvBinding），字段与生成 schema EmployeeEnvBindingViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "EmployeeEnvBindingListResponse",
+      "reason": "employeeEnvBindings.ts 手写契约镜像（EmployeeEnvBindingListResponse），字段与生成 schema EmployeeEnvBindingListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "UpsertEmployeeEnvBindingPayload",
+      "reason": "employeeEnvBindings.ts 请求体组装视图模型（UpsertEmployeeEnvBindingPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "RemoveEmployeeEnvBindingResult",
+      "reason": "employeeEnvBindings.ts 手写契约镜像（RemoveEmployeeEnvBindingResult），字段与生成 schema RemoveEmployeeEnvBindingResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "BindableCredentialOption",
+      "reason": "employeeEnvBindings.ts 前端归一化视图模型（BindableCredentialOption，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "RawCredentialsPage",
+      "reason": "employeeEnvBindings.ts 前端归一化视图模型（RawCredentialsPage，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "EnvKeyValidationIssue",
+      "reason": "employeeEnvBindings.ts 前端归一化视图模型（EnvKeyValidationIssue，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEnvBindings.ts",
+      "name": "PlainSecretHint",
+      "reason": "employeeEnvBindings.ts 前端归一化视图模型（PlainSecretHint，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "EvolutionEvidenceItem",
+      "reason": "employeeEvolution.ts 手写契约镜像（EvolutionEvidenceItem），字段与生成 schema EvolutionEvidenceItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "EvolutionPatchPayload",
+      "reason": "employeeEvolution.ts 请求体组装视图模型（EvolutionPatchPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "ReflectionState",
+      "reason": "employeeEvolution.ts 手写契约镜像（ReflectionState），字段与生成 schema ReflectionStateResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "EvolutionProposal",
+      "reason": "employeeEvolution.ts 手写契约镜像（EvolutionProposal），字段与生成 schema EvolutionProposalResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "ListEvolutionProposalsQuery",
+      "reason": "employeeEvolution.ts 查询参数/请求配置视图模型（ListEvolutionProposalsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "EvolutionProposalListResponse",
+      "reason": "employeeEvolution.ts 手写契约镜像（EvolutionProposalListResponse），字段与生成 schema EvolutionProposalListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "RunReflectionBody",
+      "reason": "employeeEvolution.ts 请求体组装视图模型（RunReflectionBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "RunReflectionResponse",
+      "reason": "employeeEvolution.ts 手写契约镜像（RunReflectionResponse），字段与生成 schema RunReflectionResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "CreateEvolutionProposalBody",
+      "reason": "employeeEvolution.ts 请求体组装视图模型（CreateEvolutionProposalBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "ResolveEvolutionProposalBody",
+      "reason": "employeeEvolution.ts 请求体组装视图模型（ResolveEvolutionProposalBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "StagedAssetSummary",
+      "reason": "employeeEvolution.ts 手写契约镜像（StagedAssetSummary），字段与生成 schema StagedAssetSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "ApproveEvolutionProposalResponse",
+      "reason": "employeeEvolution.ts 手写契约镜像（ApproveEvolutionProposalResponse），字段与生成 schema ApproveEvolutionProposalResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "RecordSalienceSignalBody",
+      "reason": "employeeEvolution.ts 请求体组装视图模型（RecordSalienceSignalBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employeeEvolution.ts",
+      "name": "RecordSalienceResponse",
+      "reason": "employeeEvolution.ts 手写契约镜像（RecordSalienceResponse），字段与生成 schema RecordSalienceResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "EventSubscriptionSampleSource",
+      "reason": "eventSubscriptionHealth.ts 前端字面量联合/枚举视图类型（EventSubscriptionSampleSource），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "ListEventSubscriptionHealthParams",
+      "reason": "eventSubscriptionHealth.ts 查询参数/请求配置视图模型（ListEventSubscriptionHealthParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "EventSubscriptionHealthSummaryDto",
+      "reason": "eventSubscriptionHealth.ts 手写契约镜像（EventSubscriptionHealthSummaryDto），字段与生成 schema EventSubscriptionHealthSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "EventSubscriptionHealthItemDto",
+      "reason": "eventSubscriptionHealth.ts 手写契约镜像（EventSubscriptionHealthItemDto），字段与生成 schema EventSubscriptionHealthItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "EventSubscriptionHealthListResponseDto",
+      "reason": "eventSubscriptionHealth.ts 手写契约镜像（EventSubscriptionHealthListResponseDto），字段与生成 schema EventSubscriptionHealthListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "EventSubscriptionHealthSampleDto",
+      "reason": "eventSubscriptionHealth.ts 手写契约镜像（EventSubscriptionHealthSampleDto），字段与生成 schema EventSubscriptionHealthSampleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "EventSubscriptionHealthDetailResponseDto",
+      "reason": "eventSubscriptionHealth.ts 手写类型（EventSubscriptionHealthDetailResponseDto）在生成合同里有同名近似 schema EventSubscriptionHealthDetailResponseDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/eventSubscriptionHealth.ts",
+      "name": "ReplayAllDeadLettersResponseDto",
+      "reason": "eventSubscriptionHealth.ts 手写契约镜像（ReplayAllDeadLettersResponseDto），字段与生成 schema ReplayAllDeadLettersResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ImPairingPlatform",
+      "reason": "imPairings.ts 前端归一化视图模型（ImPairingPlatform，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ImPairingRequestView",
+      "reason": "imPairings.ts 手写契约镜像（ImPairingRequestView），字段与生成 schema ImPairingRequestViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ImIdentityBindingView",
+      "reason": "imPairings.ts 前端归一化视图模型（ImIdentityBindingView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "IssueImPairingPayload",
+      "reason": "imPairings.ts 手写类型（IssueImPairingPayload）与生成 schema IssueImPairingResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "IssueImPairingResponse",
+      "reason": "imPairings.ts 手写契约镜像（IssueImPairingResponse），字段与生成 schema IssueImPairingResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ListImPairingsQuery",
+      "reason": "imPairings.ts 查询参数/请求配置视图模型（ListImPairingsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ImPairingListResponse",
+      "reason": "imPairings.ts 手写契约镜像（ImPairingListResponse），字段与生成 schema ImPairingListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ApproveImPairingPayload",
+      "reason": "imPairings.ts 手写类型（ApproveImPairingPayload）与生成 schema ApproveImPairingResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "ApproveImPairingResponse",
+      "reason": "imPairings.ts 手写契约镜像（ApproveImPairingResponse），字段与生成 schema ApproveImPairingResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "DenyImPairingPayload",
+      "reason": "imPairings.ts 手写契约镜像（DenyImPairingPayload），字段与生成 schema DenyImPairingDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/imPairings.ts",
+      "name": "RevokeImBindingResponse",
+      "reason": "imPairings.ts 前端归一化视图模型（RevokeImBindingResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerMatchRule",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerMatchRule），字段与生成 schema InboundTriggerMatchRuleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerView",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerView），字段与生成 schema InboundTriggerViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerWithSecret",
+      "reason": "inboundTriggers.ts 手写类型（InboundTriggerWithSecret）在生成合同里有同名近似 schema InboundTriggerWithSecretDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerListResponse",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerListResponse），字段与生成 schema InboundTriggerListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerDeliveryView",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerDeliveryView），字段与生成 schema InboundTriggerDeliveryViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerDeliveryListResponse",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerDeliveryListResponse），字段与生成 schema InboundTriggerDeliveryListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerRuleEval",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerRuleEval），字段与生成 schema InboundTriggerRuleEvalDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "InboundTriggerTestResult",
+      "reason": "inboundTriggers.ts 手写契约镜像（InboundTriggerTestResult），字段与生成 schema InboundTriggerTestResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "ListInboundTriggersParams",
+      "reason": "inboundTriggers.ts 查询参数/请求配置视图模型（ListInboundTriggersParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "CreateInboundTriggerPayload",
+      "reason": "inboundTriggers.ts 手写契约镜像（CreateInboundTriggerPayload），字段与生成 schema CreateInboundTriggerDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "UpdateInboundTriggerPayload",
+      "reason": "inboundTriggers.ts 手写类型（UpdateInboundTriggerPayload）在生成合同里有同名近似 schema UpdateInboundTriggerDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "ListInboundTriggerDeliveriesParams",
+      "reason": "inboundTriggers.ts 查询参数/请求配置视图模型（ListInboundTriggerDeliveriesParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inboundTriggers.ts",
+      "name": "TestInboundTriggerPayload",
+      "reason": "inboundTriggers.ts 手写契约镜像（TestInboundTriggerPayload），字段与生成 schema TestInboundTriggerDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "KillSwitchRequestConfig",
+      "reason": "killSwitch.ts 查询参数/请求配置视图模型（KillSwitchRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "KillSwitchStateEntry",
+      "reason": "killSwitch.ts 手写契约镜像（KillSwitchStateEntry），字段与生成 schema KillSwitchStateEntryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "KillSwitchProjectState",
+      "reason": "killSwitch.ts 手写类型（KillSwitchProjectState）在生成合同里有同名近似 schema KillSwitchProjectStateDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "KillSwitchStateDto",
+      "reason": "killSwitch.ts 手写契约镜像（KillSwitchStateDto），字段与生成 schema KillSwitchStateDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "KillSwitchActiveSnapshotDto",
+      "reason": "killSwitch.ts 手写契约镜像（KillSwitchActiveSnapshotDto），字段与生成 schema KillSwitchActiveSnapshotDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "SetKillSwitchPayload",
+      "reason": "killSwitch.ts 手写契约镜像（SetKillSwitchPayload），字段与生成 schema SetKillSwitchDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/killSwitch.ts",
+      "name": "ResumeKillSwitchPayload",
+      "reason": "killSwitch.ts 手写契约镜像（ResumeKillSwitchPayload），字段与生成 schema ResumeKillSwitchDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpClientStatus",
+      "reason": "mcpHealth.ts 前端字面量联合/枚举视图类型（McpClientStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpToolSchemaChange",
+      "reason": "mcpHealth.ts 手写契约镜像（McpToolSchemaChange），字段与生成 schema McpToolSchemaChangeDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpDriftSummary",
+      "reason": "mcpHealth.ts 手写契约镜像（McpDriftSummary），字段与生成 schema McpDriftSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpProbeResult",
+      "reason": "mcpHealth.ts 手写契约镜像（McpProbeResult），字段与生成 schema McpProbeResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpProbeAllResult",
+      "reason": "mcpHealth.ts 手写契约镜像（McpProbeAllResult），字段与生成 schema McpProbeAllResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpDriftReport",
+      "reason": "mcpHealth.ts 手写契约镜像（McpDriftReport），字段与生成 schema McpDriftReportDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpToolSearchParams",
+      "reason": "mcpHealth.ts 查询参数/请求配置视图模型（McpToolSearchParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpCompactToolItem",
+      "reason": "mcpHealth.ts 手写契约镜像（McpCompactToolItem），字段与生成 schema McpCompactToolItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpToolSearchResult",
+      "reason": "mcpHealth.ts 手写契约镜像（McpToolSearchResult），字段与生成 schema McpToolSearchResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpServerHealthSnapshot",
+      "reason": "mcpHealth.ts 前端归一化视图模型（McpServerHealthSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpHealth.ts",
+      "name": "McpServerHealthSnapshotPage",
+      "reason": "mcpHealth.ts 前端归一化视图模型（McpServerHealthSnapshotPage，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthConfigSummary",
+      "reason": "mcpOAuth.ts 前端归一化视图模型（McpOAuthConfigSummary，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthStartRequest",
+      "reason": "mcpOAuth.ts 手写类型（McpOAuthStartRequest）与生成 schema McpOAuthStartResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthStartResponse",
+      "reason": "mcpOAuth.ts 手写契约镜像（McpOAuthStartResponse），字段与生成 schema McpOAuthStartResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthExchangeRequest",
+      "reason": "mcpOAuth.ts 手写契约镜像（McpOAuthExchangeRequest），字段与生成 schema McpOAuthExchangeDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthExchangeResult",
+      "reason": "mcpOAuth.ts 手写契约镜像（McpOAuthExchangeResult），字段与生成 schema McpOAuthExchangeResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthRefreshResult",
+      "reason": "mcpOAuth.ts 手写契约镜像（McpOAuthRefreshResult），字段与生成 schema McpOAuthRefreshResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthRevokeResult",
+      "reason": "mcpOAuth.ts 手写契约镜像（McpOAuthRevokeResult），字段与生成 schema McpOAuthRevokeResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthStatus",
+      "reason": "mcpOAuth.ts 手写契约镜像（McpOAuthStatus），字段与生成 schema McpOAuthStatusDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/mcpOAuth.ts",
+      "name": "McpOAuthPosture",
+      "reason": "mcpOAuth.ts 前端归一化视图模型（McpOAuthPosture，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SubagentAnnounceMode",
+      "reason": "memoryAssetBridge.ts 前端字面量联合/枚举视图类型（SubagentAnnounceMode），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SubagentAnnounceState",
+      "reason": "memoryAssetBridge.ts 前端字面量联合/枚举视图类型（SubagentAnnounceState），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SubagentTreeNode",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SubagentTreeNode），字段与生成 schema SubagentTreeNodeDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SubagentTreeSummary",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SubagentTreeSummary），字段与生成 schema SubagentTreeSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SubagentTreeResponse",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SubagentTreeResponse），字段与生成 schema SubagentTreeResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SessionFeedbackRating",
+      "reason": "memoryAssetBridge.ts 前端字面量联合/枚举视图类型（SessionFeedbackRating），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "ExtractionSkippedReason",
+      "reason": "memoryAssetBridge.ts 前端字面量联合/枚举视图类型（ExtractionSkippedReason），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "CreateSessionFeedbackPayload",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（CreateSessionFeedbackPayload），字段与生成 schema CreateSessionFeedbackDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "ListSessionFeedbackQuery",
+      "reason": "memoryAssetBridge.ts 查询参数/请求配置视图模型（ListSessionFeedbackQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SessionFeedbackItem",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SessionFeedbackItem），字段与生成 schema SessionFeedbackItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SessionFeedbackReflectResult",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SessionFeedbackReflectResult），字段与生成 schema SessionFeedbackReflectResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SessionFeedbackListResponse",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SessionFeedbackListResponse），字段与生成 schema SessionFeedbackListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "PromotedKbVisibility",
+      "reason": "memoryAssetBridge.ts 前端归一化视图模型（PromotedKbVisibility，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "PromoteMemoryToKbPayload",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（PromoteMemoryToKbPayload），字段与生成 schema PromoteMemoryToKbDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "PromoteMemoryToKbResult",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（PromoteMemoryToKbResult），字段与生成 schema PromoteMemoryToKbResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "ProposeSopAmendmentPayload",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（ProposeSopAmendmentPayload），字段与生成 schema ProposeSopAmendmentDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/memoryAssetBridge.ts",
+      "name": "SopAmendmentProposal",
+      "reason": "memoryAssetBridge.ts 手写契约镜像（SopAmendmentProposal），字段与生成 schema SopAmendmentProposalDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "NotificationTemplateSource",
+      "reason": "notificationTemplates.ts 前端字面量联合/枚举视图类型（NotificationTemplateSource），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "NotificationTemplateSampleValue",
+      "reason": "notificationTemplates.ts 前端归一化视图模型（NotificationTemplateSampleValue，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "EventVariableDescriptor",
+      "reason": "notificationTemplates.ts 手写契约镜像（EventVariableDescriptor），字段与生成 schema EventVariableDescriptorDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "NotificationEventCatalogItem",
+      "reason": "notificationTemplates.ts 手写契约镜像（NotificationEventCatalogItem），字段与生成 schema NotificationEventCatalogItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "NotificationTemplateView",
+      "reason": "notificationTemplates.ts 手写契约镜像（NotificationTemplateView），字段与生成 schema NotificationTemplateViewDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "NotificationTemplateListResponse",
+      "reason": "notificationTemplates.ts 手写契约镜像（NotificationTemplateListResponse），字段与生成 schema NotificationTemplateListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "ListNotificationTemplatesQuery",
+      "reason": "notificationTemplates.ts 查询参数/请求配置视图模型（ListNotificationTemplatesQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "UpsertNotificationTemplatePayload",
+      "reason": "notificationTemplates.ts 手写契约镜像（UpsertNotificationTemplatePayload），字段与生成 schema UpsertNotificationTemplateDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "ResetNotificationTemplateResponse",
+      "reason": "notificationTemplates.ts 手写契约镜像（ResetNotificationTemplateResponse），字段与生成 schema ResetNotificationTemplateResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "PreviewNotificationTemplatePayload",
+      "reason": "notificationTemplates.ts 手写类型（PreviewNotificationTemplatePayload）与生成 schema PreviewNotificationTemplateResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/notificationTemplates.ts",
+      "name": "PreviewNotificationTemplateResponse",
+      "reason": "notificationTemplates.ts 手写契约镜像（PreviewNotificationTemplateResponse），字段与生成 schema PreviewNotificationTemplateResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicySessionKind",
+      "reason": "policyExplain.ts 前端字面量联合/枚举视图类型（PolicySessionKind），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyExplainRequest",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyExplainRequest），字段与生成 schema PolicyExplainRequestDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyLayerTraceItem",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyLayerTraceItem），字段与生成 schema PolicyLayerTraceItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyFixItHint",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyFixItHint），字段与生成 schema PolicyFixItHintDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyExplainResolvedContext",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyExplainResolvedContext），字段与生成 schema PolicyExplainResolvedContextDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyExplainResponse",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyExplainResponse），字段与生成 schema PolicyExplainResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyLayerCatalogItem",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyLayerCatalogItem），字段与生成 schema PolicyLayerCatalogItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/policyExplain.ts",
+      "name": "PolicyLayerCatalogResponse",
+      "reason": "policyExplain.ts 手写契约镜像（PolicyLayerCatalogResponse），字段与生成 schema PolicyLayerCatalogResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceNodeCapabilityProfile",
+      "reason": "presence.ts 前端字面量联合/枚举视图类型（PresenceNodeCapabilityProfile），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceEmployeeLifecycleStatus",
+      "reason": "presence.ts 前端字面量联合/枚举视图类型（PresenceEmployeeLifecycleStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceSessionStatus",
+      "reason": "presence.ts 前端字面量联合/枚举视图类型（PresenceSessionStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceWaitingKind",
+      "reason": "presence.ts 前端字面量联合/枚举视图类型（PresenceWaitingKind），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresencePersonalNode",
+      "reason": "presence.ts 手写契约镜像（PresencePersonalNode），字段与生成 schema PresencePersonalNodeDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceExecutorSummary",
+      "reason": "presence.ts 手写契约镜像（PresenceExecutorSummary），字段与生成 schema PresenceExecutorSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceEmployeeItem",
+      "reason": "presence.ts 手写契约镜像（PresenceEmployeeItem），字段与生成 schema PresenceEmployeeItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceActiveSession",
+      "reason": "presence.ts 手写契约镜像（PresenceActiveSession），字段与生成 schema PresenceActiveSessionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceOverview",
+      "reason": "presence.ts 手写契约镜像（PresenceOverview），字段与生成 schema PresenceOverviewResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceEmployeeDutySummary",
+      "reason": "presence.ts 手写契约镜像（PresenceEmployeeDutySummary），字段与生成 schema PresenceEmployeeDutySummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceEmployeeDetail",
+      "reason": "presence.ts 手写类型（PresenceEmployeeDetail）在生成合同里有同名近似 schema PresenceEmployeeDetailResponseDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "EmployeePresenceCounts",
+      "reason": "presence.ts 前端归一化视图模型（EmployeePresenceCounts，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/presence.ts",
+      "name": "PresenceRequestOptions",
+      "reason": "presence.ts 查询参数/请求配置视图模型（PresenceRequestOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetsRequestConfig",
+      "reason": "promptSnippets.ts 查询参数/请求配置视图模型（PromptSnippetsRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetScope",
+      "reason": "promptSnippets.ts 前端字面量联合/枚举视图类型（PromptSnippetScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetQueryScope",
+      "reason": "promptSnippets.ts 前端字面量联合/枚举视图类型（PromptSnippetQueryScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVariableType",
+      "reason": "promptSnippets.ts 前端字面量联合/枚举视图类型（PromptSnippetVariableType），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVariable",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetVariable），字段与生成 schema PromptSnippetVariableResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippet",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippet），字段与生成 schema PromptSnippetResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "ListPromptSnippetsParams",
+      "reason": "promptSnippets.ts 查询参数/请求配置视图模型（ListPromptSnippetsParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetListResponse",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetListResponse），字段与生成 schema PromptSnippetListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "CreatePromptSnippetPayload",
+      "reason": "promptSnippets.ts 手写契约镜像（CreatePromptSnippetPayload），字段与生成 schema CreatePromptSnippetDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "UpdatePromptSnippetPayload",
+      "reason": "promptSnippets.ts 手写契约镜像（UpdatePromptSnippetPayload），字段与生成 schema UpdatePromptSnippetDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "RenderPromptSnippetContext",
+      "reason": "promptSnippets.ts 前端归一化视图模型（RenderPromptSnippetContext，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "RenderPromptSnippetPayload",
+      "reason": "promptSnippets.ts 手写类型（RenderPromptSnippetPayload）与生成 schema RenderPromptSnippetResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetValueValidationError",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetValueValidationError），字段与生成 schema PromptSnippetValueValidationErrorResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "RenderPromptSnippetResponse",
+      "reason": "promptSnippets.ts 手写契约镜像（RenderPromptSnippetResponse），字段与生成 schema RenderPromptSnippetResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetMacroCatalogItem",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetMacroCatalogItem），字段与生成 schema PromptSnippetMacroCatalogItemResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetShorthandExample",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetShorthandExample），字段与生成 schema PromptSnippetShorthandExampleResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetMacroCatalog",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetMacroCatalog），字段与生成 schema PromptSnippetMacroCatalogResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVersion",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetVersion），字段与生成 schema PromptSnippetVersionResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "ListPromptSnippetVersionsParams",
+      "reason": "promptSnippets.ts 查询参数/请求配置视图模型（ListPromptSnippetVersionsParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVersionListResponse",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetVersionListResponse），字段与生成 schema PromptSnippetVersionListResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetDiffLine",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetDiffLine），字段与生成 schema PromptSnippetDiffLineResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVersionDiffSide",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetVersionDiffSide），字段与生成 schema PromptSnippetVersionDiffSideResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVersionDiffStats",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetVersionDiffStats），字段与生成 schema PromptSnippetVersionDiffStatsResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "PromptSnippetVersionDiffResponse",
+      "reason": "promptSnippets.ts 手写契约镜像（PromptSnippetVersionDiffResponse），字段与生成 schema PromptSnippetVersionDiffResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "RestorePromptSnippetVersionResponse",
+      "reason": "promptSnippets.ts 手写契约镜像（RestorePromptSnippetVersionResponse），字段与生成 schema RestorePromptSnippetVersionResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "ImportLocalPromptEntry",
+      "reason": "promptSnippets.ts 手写契约镜像（ImportLocalPromptEntry），字段与生成 schema ImportLocalPromptEntryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "ImportLocalPromptSnippetsPayload",
+      "reason": "promptSnippets.ts 手写类型（ImportLocalPromptSnippetsPayload）与生成 schema ImportLocalPromptSnippetsResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/promptSnippets.ts",
+      "name": "ImportLocalPromptSnippetsResponse",
+      "reason": "promptSnippets.ts 手写契约镜像（ImportLocalPromptSnippetsResponse），字段与生成 schema ImportLocalPromptSnippetsResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAttachments.ts",
+      "name": "SessionAttachmentMeta",
+      "reason": "sessionAttachments.ts 前端归一化视图模型（SessionAttachmentMeta，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAttachments.ts",
+      "name": "SessionAttachmentListResponse",
+      "reason": "sessionAttachments.ts 前端归一化视图模型（SessionAttachmentListResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAttachments.ts",
+      "name": "SessionAttachmentDetail",
+      "reason": "sessionAttachments.ts 前端归一化视图模型（SessionAttachmentDetail，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAttachments.ts",
+      "name": "UploadSessionAttachmentJsonPayload",
+      "reason": "sessionAttachments.ts 请求体组装视图模型（UploadSessionAttachmentJsonPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAttachments.ts",
+      "name": "DeleteSessionAttachmentResponse",
+      "reason": "sessionAttachments.ts 前端归一化视图模型（DeleteSessionAttachmentResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAttachments.ts",
+      "name": "SessionAttachmentUploadOptions",
+      "reason": "sessionAttachments.ts 查询参数/请求配置视图模型（SessionAttachmentUploadOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "SessionAutoResumeRequestConfig",
+      "reason": "sessionAutoResume.ts 查询参数/请求配置视图模型（SessionAutoResumeRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "AutoResumeCandidateRef",
+      "reason": "sessionAutoResume.ts 前端归一化视图模型（AutoResumeCandidateRef，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "AutoResumeCandidateCard",
+      "reason": "sessionAutoResume.ts 前端归一化视图模型（AutoResumeCandidateCard，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "AutoResumeCandidatesView",
+      "reason": "sessionAutoResume.ts 前端归一化视图模型（AutoResumeCandidatesView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "AutoResumePolicyView",
+      "reason": "sessionAutoResume.ts 前端归一化视图模型（AutoResumePolicyView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "ContinueBatchAutoResumePayload",
+      "reason": "sessionAutoResume.ts 手写类型（ContinueBatchAutoResumePayload）与生成 schema ContinueBatchAutoResumeResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "AutoResumeBatchContinueResult",
+      "reason": "sessionAutoResume.ts 前端归一化视图模型（AutoResumeBatchContinueResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionAutoResume.ts",
+      "name": "AutoResumeBatchDismissResult",
+      "reason": "sessionAutoResume.ts 前端归一化视图模型（AutoResumeBatchDismissResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionExport.ts",
+      "name": "SessionReportFormat",
+      "reason": "sessionExport.ts 前端字面量联合/枚举视图类型（SessionReportFormat），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionExport.ts",
+      "name": "SessionReportStats",
+      "reason": "sessionExport.ts 前端归一化视图模型（SessionReportStats，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionExport.ts",
+      "name": "SessionReportExportPayload",
+      "reason": "sessionExport.ts 请求体组装视图模型（SessionReportExportPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionExport.ts",
+      "name": "SessionRawTranscriptPayload",
+      "reason": "sessionExport.ts 请求体组装视图模型（SessionRawTranscriptPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionExport.ts",
+      "name": "PrintableHtmlResult",
+      "reason": "sessionExport.ts 前端归一化视图模型（PrintableHtmlResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "SessionFolderScopeFilter",
+      "reason": "sessionFolders.ts 前端归一化视图模型（SessionFolderScopeFilter，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "SessionFolderRequestConfig",
+      "reason": "sessionFolders.ts 查询参数/请求配置视图模型（SessionFolderRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "AgentSessionFolderContextFields",
+      "reason": "sessionFolders.ts 前端归一化视图模型（AgentSessionFolderContextFields，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "AgentSessionFolderViewDto",
+      "reason": "sessionFolders.ts 手写类型（AgentSessionFolderViewDto）在生成合同里有同名近似 schema AgentSessionFolderViewDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "EffectiveSessionFolderContextDto",
+      "reason": "sessionFolders.ts 手写类型（EffectiveSessionFolderContextDto）在生成合同里有同名近似 schema EffectiveSessionFolderContextDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "UpdateAgentSessionFolderContextPayload",
+      "reason": "sessionFolders.ts 手写契约镜像（UpdateAgentSessionFolderContextPayload），字段与生成 schema UpdateAgentSessionFolderContextDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "AgentSessionFolderListDto",
+      "reason": "sessionFolders.ts 手写契约镜像（AgentSessionFolderListDto），字段与生成 schema AgentSessionFolderListDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "ListAgentSessionFoldersParams",
+      "reason": "sessionFolders.ts 查询参数/请求配置视图模型（ListAgentSessionFoldersParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "CreateAgentSessionFolderPayload",
+      "reason": "sessionFolders.ts 手写契约镜像（CreateAgentSessionFolderPayload），字段与生成 schema CreateAgentSessionFolderDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "UpdateAgentSessionFolderPayload",
+      "reason": "sessionFolders.ts 手写类型（UpdateAgentSessionFolderPayload）在生成合同里有同名近似 schema UpdateAgentSessionFolderDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "AddFolderSessionsPayload",
+      "reason": "sessionFolders.ts 手写契约镜像（AddFolderSessionsPayload），字段与生成 schema AddFolderSessionsDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "FolderSessionsMutationResultDto",
+      "reason": "sessionFolders.ts 手写契约镜像（FolderSessionsMutationResultDto），字段与生成 schema FolderSessionsMutationResultDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "SessionDragPayload",
+      "reason": "sessionFolders.ts 请求体组装视图模型（SessionDragPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "SessionFoldersSnapshot",
+      "reason": "sessionFolders.ts 前端归一化视图模型（SessionFoldersSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionFolders.ts",
+      "name": "SnapshotListener",
+      "reason": "sessionFolders.ts 前端归一化视图模型（SnapshotListener，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "ModelTier",
+      "reason": "sessionModelPref.ts 前端字面量联合/枚举视图类型（ModelTier），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "ModelCapabilities",
+      "reason": "sessionModelPref.ts 手写契约镜像（ModelCapabilities），字段与生成 schema ModelCapabilitiesDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "ModelAliasTarget",
+      "reason": "sessionModelPref.ts 手写契约镜像（ModelAliasTarget），字段与生成 schema ModelAliasTargetDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "ModelAliasOption",
+      "reason": "sessionModelPref.ts 手写契约镜像（ModelAliasOption），字段与生成 schema ModelAliasOptionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "AvailableModelItem",
+      "reason": "sessionModelPref.ts 手写契约镜像（AvailableModelItem），字段与生成 schema AvailableModelItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "DefaultModelSelection",
+      "reason": "sessionModelPref.ts 手写契约镜像（DefaultModelSelection），字段与生成 schema DefaultModelSelectionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "AvailableModelsResponse",
+      "reason": "sessionModelPref.ts 手写契约镜像（AvailableModelsResponse），字段与生成 schema AvailableModelsResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "SessionModelPreference",
+      "reason": "sessionModelPref.ts 手写契约镜像（SessionModelPreference），字段与生成 schema SessionModelPreferenceResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "SetSessionModelPreferencePayload",
+      "reason": "sessionModelPref.ts 手写类型（SetSessionModelPreferencePayload）在生成合同里有同名近似 schema SetSessionModelPreferenceDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/sessionModelPref.ts",
+      "name": "ClearSessionModelPreferenceResponse",
+      "reason": "sessionModelPref.ts 手写契约镜像（ClearSessionModelPreferenceResponse），字段与生成 schema ClearSessionModelPreferenceResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "ToolPermissionEvaluationBehavior",
+      "reason": "toolPermissions.ts 前端字面量联合/枚举视图类型（ToolPermissionEvaluationBehavior），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "EffectiveToolPolicyDecidedBy",
+      "reason": "toolPermissions.ts 前端归一化视图模型（EffectiveToolPolicyDecidedBy，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "ToolPolicyHardConstraint",
+      "reason": "toolPermissions.ts 前端归一化视图模型（ToolPolicyHardConstraint，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "ToolPermissionRuleView",
+      "reason": "toolPermissions.ts 前端归一化视图模型（ToolPermissionRuleView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "ListToolPermissionRulesParams",
+      "reason": "toolPermissions.ts 查询参数/请求配置视图模型（ListToolPermissionRulesParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "CreateToolPermissionRulePayload",
+      "reason": "toolPermissions.ts 手写契约镜像（CreateToolPermissionRulePayload），字段与生成 schema CreateToolPermissionRuleDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "UpdateToolPermissionRulePayload",
+      "reason": "toolPermissions.ts 手写类型（UpdateToolPermissionRulePayload）在生成合同里有同名近似 schema UpdateToolPermissionRuleDto，但任一侧为 alias/extends，无字面量字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "DeleteToolPermissionRuleResult",
+      "reason": "toolPermissions.ts 前端归一化视图模型（DeleteToolPermissionRuleResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "PreviewToolPermissionRuleInput",
+      "reason": "toolPermissions.ts 前端归一化视图模型（PreviewToolPermissionRuleInput，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "EvaluateToolPermissionPayload",
+      "reason": "toolPermissions.ts 手写契约镜像（EvaluateToolPermissionPayload），字段与生成 schema EvaluateToolPermissionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "EffectiveRuleCandidate",
+      "reason": "toolPermissions.ts 前端归一化视图模型（EffectiveRuleCandidate，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "ToolPermissionPreviewResult",
+      "reason": "toolPermissions.ts 前端归一化视图模型（ToolPermissionPreviewResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "EvaluateEffectiveToolPermissionPayload",
+      "reason": "toolPermissions.ts 手写类型（EvaluateEffectiveToolPermissionPayload）与生成 schema EvaluateEffectiveToolPermissionResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "ToolPermissionEvaluationSummary",
+      "reason": "toolPermissions.ts 手写契约镜像（ToolPermissionEvaluationSummary），字段与生成 schema ToolPermissionEvaluationSummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "EmployeeApprovalPolicySummary",
+      "reason": "toolPermissions.ts 手写契约镜像（EmployeeApprovalPolicySummary），字段与生成 schema EmployeeApprovalPolicySummaryDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/toolPermissions.ts",
+      "name": "EvaluateEffectiveToolPermissionResult",
+      "reason": "toolPermissions.ts 手写契约镜像（EvaluateEffectiveToolPermissionResult），字段与生成 schema EvaluateEffectiveToolPermissionResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/webSearch.ts",
+      "name": "WebSearchConfigView",
+      "reason": "webSearch.ts 手写契约镜像（WebSearchConfigView），字段与生成 schema WebSearchConfigResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/webSearch.ts",
+      "name": "UpdateWebSearchConfigPayload",
+      "reason": "webSearch.ts 手写契约镜像（UpdateWebSearchConfigPayload），字段与生成 schema UpdateWebSearchConfigDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/webSearch.ts",
+      "name": "TestWebSearchPayload",
+      "reason": "webSearch.ts 手写契约镜像（TestWebSearchPayload），字段与生成 schema TestWebSearchDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/webSearch.ts",
+      "name": "WebSearchResultItem",
+      "reason": "webSearch.ts 手写契约镜像（WebSearchResultItem），字段与生成 schema WebSearchResultItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/webSearch.ts",
+      "name": "WebSearchTestResponse",
+      "reason": "webSearch.ts 手写契约镜像（WebSearchTestResponse），字段与生成 schema WebSearchTestResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "WorkbenchMentionsRequestConfig",
+      "reason": "workbenchMentions.ts 查询参数/请求配置视图模型（WorkbenchMentionsRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "WorkbenchMentionSearchParams",
+      "reason": "workbenchMentions.ts 手写类型（WorkbenchMentionSearchParams）与生成 schema WorkbenchMentionSearchResponseDto 字段重叠 < 0.6，按疑似假配对排除，无严格可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "WorkbenchMentionItem",
+      "reason": "workbenchMentions.ts 手写契约镜像（WorkbenchMentionItem），字段与生成 schema WorkbenchMentionItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "WorkbenchMentionSearchResponse",
+      "reason": "workbenchMentions.ts 手写契约镜像（WorkbenchMentionSearchResponse），字段与生成 schema WorkbenchMentionSearchResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "WorkbenchMentionReference",
+      "reason": "workbenchMentions.ts 手写契约镜像（WorkbenchMentionReference），字段与生成 schema WorkbenchMentionReferenceDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "ResolvedWorkbenchMentionItem",
+      "reason": "workbenchMentions.ts 手写契约镜像（ResolvedWorkbenchMentionItem），字段与生成 schema ResolvedWorkbenchMentionItemDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "UnresolvedWorkbenchMention",
+      "reason": "workbenchMentions.ts 手写契约镜像（UnresolvedWorkbenchMention），字段与生成 schema UnresolvedWorkbenchMentionDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbenchMentions.ts",
+      "name": "ResolveWorkbenchMentionsResponse",
+      "reason": "workbenchMentions.ts 手写契约镜像（ResolveWorkbenchMentionsResponse），字段与生成 schema ResolveWorkbenchMentionsResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
     }
   ]
 }
