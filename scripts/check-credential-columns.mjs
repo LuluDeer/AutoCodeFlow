@@ -665,6 +665,108 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
     kind: "sanitized-at-write",
     note: "仅存非密 OAuth 2.1 发现元数据（authorizationEndpoint / tokenEndpoint / scopes / clientId）；create/update 写入点均强制经 sanitizeOAuthConfig（mcp-health.util.ts:246-337）按四键白名单清洗并显式拒绝任何 secret/refreshToken/accessToken 键，绝不存密钥，视图展示与发现流程需常规读取。",
   },
+  {
+    file: "apps/admin-api/src/modules/agent/arena/entities/agent-arena-run.entity.ts",
+    property: "promptPreview",
+    kind: "sanitized-at-write",
+    note: "W44–58 Agent 竞技场：提示词摘要经 RuntimeSecretScrubber 脱敏且截断至 300 字符后落库（实体注释已注明），列里不是明文凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee-duty/entities/employee-duty-charter.entity.ts",
+    property: "precheckConfig",
+    kind: "not-a-credential",
+    note: "W44–58 员工值守预检门控配置 JSON（DutyPrecheckConfig：规则/阈值）；注释里的 token 指 LLM token 计数，不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/inbound-email/entities/inbound-email-trigger.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "W44–58 入站邮件触发器关联的 user_credentials uuid 外键（非凭据本体），列表/详情需要展示引用。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "label",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：管理员可辨识的账号凭据标签（如 OpenAI Enterprise Primary），展示名非凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "encryptedApiKey",
+    kind: "masked-at-read",
+    note: "W44–58 LLM 凭据池：AES-256-GCM 加密信封 enc:v1:<iv>:<tag>:<ciphertext>，无明文；调度解密路径按需读取该列，加 select:false 会破坏解密调用路径。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "baseUrlOverride",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：可选自定义上游 Base URL（已做 http(s)/SSRF 校验、禁内嵌凭据），不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "tpmLimit",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：单 Key 每分钟 Token 上限（整数配额，默认 120000）；token 指 LLM token 计数，不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "lastErrorCode",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：最近一次失败/熔断的简短错误码（enums，实体注释注明不含任何凭据）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/shadow/entities/llm-shadow-sample.entity.ts",
+    property: "maskedDiffPreview",
+    kind: "sanitized-at-write",
+    note: "W44–58 LLM 影子采样：响应差异摘要预览经敏感信息擦除后落库（实体注释注明绝不存明文密钥）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/quota-guardrails/entities/quota-guardrail-budget.entity.ts",
+    property: "limitTokens",
+    kind: "not-a-credential",
+    note: "W44–58 配额护栏预算：可选 Token 消耗上限（整数 LLM token 计数），不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/saved-views/entities/agent-step-tag.entity.ts",
+    property: "color",
+    kind: "not-a-credential",
+    note: "W44–58 Agent 步骤标签：视觉徽标色令牌/hex（1..24 字符），不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/saved-views/entities/agent-step-tag.entity.ts",
+    property: "note",
+    kind: "sanitized-at-write",
+    note: "W44–58 Agent 步骤标签：证据备注经 secret-scrubbed 后落库（最长 300 字符，实体注释注明）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/shift-handover/roster/entities/employee-shift-handoff-brief.entity.ts",
+    property: "summaryMarkdown",
+    kind: "sanitized-at-write",
+    note: "W44–58 交接班简报：确定性渲染并做 secret-scrubbed 的 Markdown 摘要（实体注释注明）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-endpoint-circuit.entity.ts",
+    property: "hasSigningSecret",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 熔断表：布尔标志（是否配置签名密钥），非凭据本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-endpoint-circuit.entity.ts",
+    property: "signingSecretPrefix",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 熔断表：签名密钥展示前缀（≤24 字符，用于定位），不是密钥本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-outbox-delivery.entity.ts",
+    property: "hasSigningSecret",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 发件箱投递表：布尔标志（是否配置签名密钥），非凭据本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-outbox-delivery.entity.ts",
+    property: "signingSecretPrefix",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 发件箱投递表：签名密钥展示前缀（≤24 字符），不是密钥本体。",
+  },
 ];
 
 // ── 文本工具 ────────────────────────────────────────────────────────────────

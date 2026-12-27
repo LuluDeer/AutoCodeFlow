@@ -41,7 +41,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 import { ensureDatabase } from "./pg-provision.lib.mjs";
-import { hermeticEnv } from "./lib/selftest-hermetic.mjs";
+import { describeSpawnFailure, hermeticEnv } from "./lib/selftest-hermetic.mjs";
 
 const require = createRequire(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -85,7 +85,7 @@ const ok = (name, pass, detail = "") => {
   console.log(`${pass ? "✔" : "✘"} ${name}${pass || !detail ? "" : `\n    ${String(detail).slice(0, 800)}`}`);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", timeout: 180_000, ...opts });
+const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", timeout: 180_000, maxBuffer: 64 * 1024 * 1024, ...opts });
 const hasCommand = (cmd) => run("sh", ["-c", `command -v ${cmd}`]).status === 0;
 
 function baseEnv(port, { epochMode }) {
@@ -180,7 +180,7 @@ async function main() {
     if (build.status !== 0) return summary();
 
     const migrate = run("npm", ["run", "migration:run"], { cwd: API_DIR, env: baseEnv(PORT_A, { epochMode: "on" }) });
-    ok("空库迁移链真跑通过（含 1790000000097 tokenRotationEpoch）", migrate.status === 0, migrate.stderr || migrate.stdout);
+    ok("空库迁移链真跑通过（含 1790000000097 tokenRotationEpoch）", migrate.status === 0, describeSpawnFailure(migrate));
     if (migrate.status !== 0) return summary();
 
     // 两个实例：A 恒 on；B 在 mixed 模式关（灰度混跑）

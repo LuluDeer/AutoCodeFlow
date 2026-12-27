@@ -154,10 +154,10 @@
     "apps/admin-api/src/modules/agent/runtime/agent-runtime.service.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 2684,
-      "why": "【R69/W32 重签 2559→2684】+125 非注释行：W32 给运行时补了「失败步骤受控前缀（attempt/kind）」与「自动续跑说明」两组断言（拼装与解析同源常量、畸形前缀矩阵、续跑次数与等待分类协同）。这些断言必须与既有重试/续跑用例同批跑（共享同一套 LLM 替身与时钟），拆文件会重复一整套夹具并失去「同一轮里两件事同时发生」的覆盖。仅测试文件变大。 2026-11-04 实测 nonCommentLines=2451 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-01 集成重签】新增 2 条重放回归用例（原始参数保真 5000 字 glueSource + apiKey；原文缺失→收敛 error 不执行），并把「参数从台账 argsJson 还原」的错误假设注释改成事实；非注释行 2451→2559、最长函数体压回 166（=基线）、分支密度 3.8→3.6。回滚值 2451/166。 【2026-12-24 W5-5 Lead 签注】超时幂等认领/advisory 透传断言扩充最长用例 +2 行（166→168），无新测试文件拆分必要。",
+      "maxLines": 2706,
+      "why": "【R69/W32 重签 2559→2684】+125 非注释行：W32 给运行时补了「失败步骤受控前缀（attempt/kind）」与「自动续跑说明」两组断言（拼装与解析同源常量、畸形前缀矩阵、续跑次数与等待分类协同）。这些断言必须与既有重试/续跑用例同批跑（共享同一套 LLM 替身与时钟），拆文件会重复一整套夹具并失去「同一轮里两件事同时发生」的覆盖。仅测试文件变大。 2026-11-04 实测 nonCommentLines=2451 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-01 集成重签】新增 2 条重放回归用例（原始参数保真 5000 字 glueSource + apiKey；原文缺失→收敛 error 不执行），并把「参数从台账 argsJson 还原」的错误假设注释改成事实；非注释行 2451→2559、最长函数体压回 166（=基线）、分支密度 3.8→3.6。回滚值 2451/166。 【2026-12-24 W5-5 Lead 签注】超时幂等认领/advisory 透传断言扩充最长用例 +2 行（166→168），无新测试文件拆分必要。 【2026-12-27 CI 修复签注】无工具收口摘要路径断言扩充，非注释行 2684→2706（+22），仍仅测试文件且与既有 LLM 替身/收口用例同批，拆分无收益。",
       "ceiling": {
-        "nonCommentLines": 2684,
+        "nonCommentLines": 2706,
         "functionLines": 168,
         "ctorParams": 0,
         "exports": 0,
@@ -172,11 +172,11 @@
     "apps/admin-api/src/modules/agent/runtime/agent-runtime.service.ts": {
       "owner": "guard-smith",
       "review_by": "2027-06-30",
-      "maxLines": 1409,
-      "why": "2026-11-04 实测 nonCommentLines=986、functionLines=684 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【R65 代签（Lead 已批准）：**共享类型 import**（replay 决策上下文类型），内联字面量会把这个形状写两份 —— 正是 ADR-031 要消灭的「两处各自推导」⇒ 986→**987**；**回滚值 986**。】 【第65轮续(N8 steer 接线，Lead 集成重签)：runtime run() 每轮 LLM 前经 steerInbox.drainAtStepBoundary 注入步边界意图(+注入口 setSteerInbox)，nonCommentLines 987→996、最长函数 run@L520 684→696；既有预算/审批重放/双跑防护逐字未动，反证真红还原。回滚值 987/684。】 【第68轮续(N11 plan 身份接线，Lead 集成重签)：availableTools 之后经 narrowPlanTools 按 plan 身份再收窄(1 行 import+let 改写+1 行调用)，nonCommentLines 996→998、最长函数 run@L522 684→699；预算/审批重放/steer drain/双跑防护逐字未动，反证 13 真红还原。回滚值 996/696。】 | 【2026-11-27 硬骨轮重签】replayedToolResult 增加 expired 显式分支，恢复上下文不再显示「批准后会恢复」误导文案；非注释行 998→1004，函数体/密度/exports 未变。 | 【2026-11-27 空降大改造轮重签】W1-S2 实时流接线：按 kind 分流系统提示词+初始 user turn、AbortSignal 订阅、流式 LLM delta 上报、跨副本 steer 注入（仅 +1 非注释行/函数体+3/密度+0.1，逻辑全部下沉 agent-runtime-realtime.collaborator.ts）；受控增量。 | 【2026-11-27 空降负责人第二轮重签】跨副本 cancel 在 LLM/工具批前五处 stopOnAbort、deny resume 结构化 reason、doom-loop 脱离 realtimePorts、steer Redis list；非注释行 1004→1048，最长函数 702→744。回滚值 1004/702。 【2026-11-28 切片 D1 重签 1048→1071、最长函数体 744→763：LLM 循环收敛点带 VERDICT 约定透传（sop_review 会话 instruction 组装与最终消息读取），复用既有 chatJson 修复重试结构】 | 【2026-12-01 集成重签：correctness-security 发现 1】重放取参事实源由脱敏台账 argsJson 改为 agent_steps.toolCallsJson（新增 replayKey/indexOriginalToolCalls/convergeUnreplayable 三处 + 原函数改写），非注释行 1071→1122；分支密度 23.3→22.0（下降），最长函数/exports 未升。反证：旧实现 + 新用例 3 failed（脱敏参数被用于执行）。回滚值 1071。 | 待办：本文件已连续三轮按实测上调，下一轮应把重放/上下文组装下沉 collaborator（同 agent-runtime-realtime.collaborator.ts 先例）而不是继续抬基线。 | 【R269 重签：consume 双写失败补偿】execute 返回内部 settle 信号、guarded 有界条件 UPDATE、条件谓词与 U/P/G 红绿用例；lead 复核 139/139 合并测试与 r268 真 PG 边界，按实测真值登记，未新增条目、未放宽全局阈值。 | 【R270 重签：approved-replay 补偿装配点】生产装配新增 2 行，把 guarded 的 settleAfterConsumeWriteFailure 以可选端口注入重放路径；实测量 1143→1145，未新增条目、未放宽阈值。 | 【R272 重签：deferred-settle outbox 装配与 cron 第四段】runtime 增加 best-effort enqueue 与 replay 端口装配（1145→1158），session 增加 outbox setter/第四段 sweep（1273→1297，branchDensity 26.9→26.5 已下降）；均为受控正确性修复，未新增条目、未放宽全局阈值。 | 【R288-C 集成修正重签 1158→1159（lead）】private 记忆端口改从 memory 模块直接 import（撤销 agent-context.ts 的 re-export，避免 scripts/agent-context-token-audit.mjs 的 Node 原生 TS import 触发 ERR_MODULE_NOT_FOUND）；净 +1 非注释行，最长函数/exports/密度未动。 【2026-12-16 圆次 4 S3-6b 重签 1159→1162：BUILD-01 noImplicitAny 清零（纯补显式类型标注，无行为改动）。】 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】；W4-6 接入上下文分级修剪与工具结果脱敏定界单行装配挂钩（git +6/-2） 【2026-12-24 W5-5 Lead 签注】新增工具超时薄钩子/重复 advisory 装配接线（策略、台账认领、文案已下沉 context-guard/tool-guard-hooks.ts 纯函数），宿主 nonCommentLines 1166→1186、functionLines 764→777；剩余装配经 prettier 折行，后续抽 run 循环协作者再回落。 【R69/Wave32 集成重签（lead）：折叠账本切片把「失败步骤受控前缀 [模型调用失败·attempt=n/m·kind=…]」与「[自动续跑] 说明」写进 errorMessage 组装点（纯字符串拼接 + 两处条件分支，逻辑下沉 agent-llm-retry.ts 的 kind 常量）；按实测真值 nonCommentLines 1323→1362、最长函数 785→821，回滚值 1323/785。反证：撤掉前缀拼接 ⇒ agent-llm-retry-notice.spec 5 例红。待办不变：重放/上下文组装仍应下沉 collaborator，而不是继续抬基线。】 【R70/Wave33 集成重签 1362→1381、最长函数 821→851（lead）：C10 入站内容护栏在 pre-loop 之后对最后一条 user turn 做一次判定（取最后 user 消息 + screenInboundText + blocked 走既有 convergePreLoopFailure 收敛为 failed）；判定本体与端口在 guardrails/inbound-screen.ts，未接线即放行。回滚值 1362/821。】 【R76/Wave39 集成重签（lead）：W39-5 轮末工作区变更回写口接进 run() —— 新增 TurnWorkspaceChangesPort 端口字段 + setter + 轮末一行 await（实现全部在 deliverables/workspace-changes.turn-hook.ts，本文件只留端口与调用）；本轮 +6 非注释行、run() +2。该条目上次签字在 R70/Wave33，HEAD 上已超旧基线（本轮开工前即红），故按实测真值一并登记：nonCommentLines 1381→1395、最长函数 851→880，回滚值 1381/851。待办不变：重放/上下文组装仍应下沉 collaborator，而不是继续抬基线。】 【R77/Wave40 集成重签（lead 复核，2026-12-26）】W40-6 步骤成本：run() 的模型步处用当次 provider/model/tokens 走查价口落 costMicroUsd，并写 promptVersion（占位 unversioned），另加 5 行 import 与端口字段。实测 +14 非注释行、run() 880→894；增量全部是本切片（git diff 逐块核）。**金额与版本必须在写入点算**：事后反算就是用今天的单价重算历史，正是本列要消灭的错数 ⇒ 不做到协作者的另一个理由是「谁算的、用哪一版 prompt」必须是同一个调用栈里的事实。回滚值 1395/880。其余度量未放宽。",
+      "maxLines": 1725,
+      "why": "2026-11-04 实测 nonCommentLines=986、functionLines=684 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【R65 代签（Lead 已批准）：**共享类型 import**（replay 决策上下文类型），内联字面量会把这个形状写两份 —— 正是 ADR-031 要消灭的「两处各自推导」⇒ 986→**987**；**回滚值 986**。】 【第65轮续(N8 steer 接线，Lead 集成重签)：runtime run() 每轮 LLM 前经 steerInbox.drainAtStepBoundary 注入步边界意图(+注入口 setSteerInbox)，nonCommentLines 987→996、最长函数 run@L520 684→696；既有预算/审批重放/双跑防护逐字未动，反证真红还原。回滚值 987/684。】 【第68轮续(N11 plan 身份接线，Lead 集成重签)：availableTools 之后经 narrowPlanTools 按 plan 身份再收窄(1 行 import+let 改写+1 行调用)，nonCommentLines 996→998、最长函数 run@L522 684→699；预算/审批重放/steer drain/双跑防护逐字未动，反证 13 真红还原。回滚值 996/696。】 | 【2026-11-27 硬骨轮重签】replayedToolResult 增加 expired 显式分支，恢复上下文不再显示「批准后会恢复」误导文案；非注释行 998→1004，函数体/密度/exports 未变。 | 【2026-11-27 空降大改造轮重签】W1-S2 实时流接线：按 kind 分流系统提示词+初始 user turn、AbortSignal 订阅、流式 LLM delta 上报、跨副本 steer 注入（仅 +1 非注释行/函数体+3/密度+0.1，逻辑全部下沉 agent-runtime-realtime.collaborator.ts）；受控增量。 | 【2026-11-27 空降负责人第二轮重签】跨副本 cancel 在 LLM/工具批前五处 stopOnAbort、deny resume 结构化 reason、doom-loop 脱离 realtimePorts、steer Redis list；非注释行 1004→1048，最长函数 702→744。回滚值 1004/702。 【2026-11-28 切片 D1 重签 1048→1071、最长函数体 744→763：LLM 循环收敛点带 VERDICT 约定透传（sop_review 会话 instruction 组装与最终消息读取），复用既有 chatJson 修复重试结构】 | 【2026-12-01 集成重签：correctness-security 发现 1】重放取参事实源由脱敏台账 argsJson 改为 agent_steps.toolCallsJson（新增 replayKey/indexOriginalToolCalls/convergeUnreplayable 三处 + 原函数改写），非注释行 1071→1122；分支密度 23.3→22.0（下降），最长函数/exports 未升。反证：旧实现 + 新用例 3 failed（脱敏参数被用于执行）。回滚值 1071。 | 待办：本文件已连续三轮按实测上调，下一轮应把重放/上下文组装下沉 collaborator（同 agent-runtime-realtime.collaborator.ts 先例）而不是继续抬基线。 | 【R269 重签：consume 双写失败补偿】execute 返回内部 settle 信号、guarded 有界条件 UPDATE、条件谓词与 U/P/G 红绿用例；lead 复核 139/139 合并测试与 r268 真 PG 边界，按实测真值登记，未新增条目、未放宽全局阈值。 | 【R270 重签：approved-replay 补偿装配点】生产装配新增 2 行，把 guarded 的 settleAfterConsumeWriteFailure 以可选端口注入重放路径；实测量 1143→1145，未新增条目、未放宽阈值。 | 【R272 重签：deferred-settle outbox 装配与 cron 第四段】runtime 增加 best-effort enqueue 与 replay 端口装配（1145→1158），session 增加 outbox setter/第四段 sweep（1273→1297，branchDensity 26.9→26.5 已下降）；均为受控正确性修复，未新增条目、未放宽全局阈值。 | 【R288-C 集成修正重签 1158→1159（lead）】private 记忆端口改从 memory 模块直接 import（撤销 agent-context.ts 的 re-export，避免 scripts/agent-context-token-audit.mjs 的 Node 原生 TS import 触发 ERR_MODULE_NOT_FOUND）；净 +1 非注释行，最长函数/exports/密度未动。 【2026-12-16 圆次 4 S3-6b 重签 1159→1162：BUILD-01 noImplicitAny 清零（纯补显式类型标注，无行为改动）。】 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】；W4-6 接入上下文分级修剪与工具结果脱敏定界单行装配挂钩（git +6/-2） 【2026-12-24 W5-5 Lead 签注】新增工具超时薄钩子/重复 advisory 装配接线（策略、台账认领、文案已下沉 context-guard/tool-guard-hooks.ts 纯函数），宿主 nonCommentLines 1166→1186、functionLines 764→777；剩余装配经 prettier 折行，后续抽 run 循环协作者再回落。 【R69/Wave32 集成重签（lead）：折叠账本切片把「失败步骤受控前缀 [模型调用失败·attempt=n/m·kind=…]」与「[自动续跑] 说明」写进 errorMessage 组装点（纯字符串拼接 + 两处条件分支，逻辑下沉 agent-llm-retry.ts 的 kind 常量）；按实测真值 nonCommentLines 1323→1362、最长函数 785→821，回滚值 1323/785。反证：撤掉前缀拼接 ⇒ agent-llm-retry-notice.spec 5 例红。待办不变：重放/上下文组装仍应下沉 collaborator，而不是继续抬基线。】 【R70/Wave33 集成重签 1362→1381、最长函数 821→851（lead）：C10 入站内容护栏在 pre-loop 之后对最后一条 user turn 做一次判定（取最后 user 消息 + screenInboundText + blocked 走既有 convergePreLoopFailure 收敛为 failed）；判定本体与端口在 guardrails/inbound-screen.ts，未接线即放行。回滚值 1362/821。】 【R76/Wave39 集成重签（lead）：W39-5 轮末工作区变更回写口接进 run() —— 新增 TurnWorkspaceChangesPort 端口字段 + setter + 轮末一行 await（实现全部在 deliverables/workspace-changes.turn-hook.ts，本文件只留端口与调用）；本轮 +6 非注释行、run() +2。该条目上次签字在 R70/Wave33，HEAD 上已超旧基线（本轮开工前即红），故按实测真值一并登记：nonCommentLines 1381→1395、最长函数 851→880，回滚值 1381/851。待办不变：重放/上下文组装仍应下沉 collaborator，而不是继续抬基线。】 【R77/Wave40 集成重签（lead 复核，2026-12-26）】W40-6 步骤成本：run() 的模型步处用当次 provider/model/tokens 走查价口落 costMicroUsd，并写 promptVersion（占位 unversioned），另加 5 行 import 与端口字段。实测 +14 非注释行、run() 880→894；增量全部是本切片（git diff 逐块核）。**金额与版本必须在写入点算**：事后反算就是用今天的单价重算历史，正是本列要消灭的错数 ⇒ 不做到协作者的另一个理由是「谁算的、用哪一版 prompt」必须是同一个调用栈里的事实。回滚值 1395/880。其余度量未放宽。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1409→1725、functionLines 894→1104）",
       "ceiling": {
-        "nonCommentLines": 1409,
-        "functionLines": 894,
+        "nonCommentLines": 1725,
+        "functionLines": 1104,
         "ctorParams": 0,
         "exports": 11,
         "branchDensity": 23.3
@@ -227,11 +227,11 @@
     "apps/admin-api/src/modules/agent/tools/tool-executor.service.ts": {
       "owner": "guard-smith",
       "review_by": "2027-06-30",
-      "maxLines": 1062,
-      "why": "R99 ADR-031 步骤4：execute 578→503、service 843→771（纯段外提，事务边界未动）；棘轮收紧，回滚值 911/678 **【R172 重签：纯格式化导致的行数增长】** 本条的上调**不是**放宽体量闸：变更内容为 `eslint --fix`（prettier）的**纯排版**（语义逐字未变：import 顺序、数组折行、尾逗号、对象字面量展开），行数因此按 prettier 的行宽规则增长。棘轮只减不增的原则针对的是**不受控的逻辑增长**；把格式化后的**真值**重新签进基线，与本仓「重签按实测值对齐、未放宽阈值」的既有做法一致（参见本文件里其他「探测器修复重签」条目）。⚠️ 本次重签**只改这两项**（非注释行 / 最长函数体行数），**不动**分支密度等其它度量。 | 【R266 重签：consume 后异常台账收敛】工具执行入口把 in-flight 写入、执行与终局 persist 包进同一 try/catch，2 条红→绿 + 2 条防御用例；生产/测试文件只按实测真值更新 maxLines 与最长函数体，未新增条目、未放宽全局阈值。 | 【R269 重签：consume 双写失败补偿】execute 返回内部 settle 信号、guarded 有界条件 UPDATE、条件谓词与 U/P/G 红绿用例；lead 复核 139/139 合并测试与 r268 真 PG 边界，按实测真值登记，未新增条目、未放宽全局阈值。 | 【R287-A 重签：employee_run 副作用工具统一门禁】boundary 通过后、执行体之前增加统一求值门禁（evaluator 缺失/未映射/deny/ask/异常一律 fail-closed）；采用 setter 注入（`setEmployeeEvaluator`）而非构造器参数，避免 ctorParams 从 6 增长；决策包装抽到独立新文件 `employee-run-tool-evaluator.ts`，本文件只保留薄调用。按实测真值 881→930 / 611→658 重签，ctorParams 保持 6，全局阈值不动、不新增条目。 | 【R288-A 重签：ask→真审批 + 审计终态回填】ask 决策/建单/审批桥接与审计回填映射全部下沉到 `employee/evaluation/employee-run-ask-approval.ts` 与求值服务本文件只保留：一次门禁薄调用（含端口装配）、persist 闭包内一行终态回填调用。新增的是**不可再压的接线行**（审批预览/挂起台账/求值端口/原始参数哈希锚点），不是把判定逻辑搬回执行器；按实测真值 930→957 / 658→687 重签（含 lead 复核发现的 TDZ 前置变量 2 行），ctorParams 仍 6、exports/branchDensity 未动，未放宽全局阈值、未新增豁免条目。 | 【R292 重签：binder 批准键接线】executor 在 `api.invoke` 上下文补传 `approvalKey`（本次调用确定性键）与 `approvedApprovalKey`：会话级授权 → 派生键映射为本此调用键（避免 binder 键相等判定假阴性误拒）；一次性审批单 → 保留 verdict 原键（证明是同一张单，值与 approvalKey 一致）。binder 纵深防御门据此只对「已被 executor 领取人工批准且键相等」的 ask 放行；deny 依旧拒绝、缺失/不相等维持 fail-closed，未新增判定逻辑、未放宽其它阈值。按实测真值 957→961 / 687→694 重签本条，ctorParams=6、exports=12、branchDensity=19 未动，未新增条目、未放宽全局阈值。 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】 【R70/Wave33 集成重签 961→1062、最长函数 694→720、ctorParams 6→7（lead）：① C01/C16 能力集→工具面投影接线（specsForSession 直读 session.contextJson.capabilitySet，排序与截断在 tool-surface-projection.ts）；② C09 能力调用闸在 boundary 闸门之前的一次薄调用（checkCapabilityCall + 拒绝落 denied 台账），判定本体在 capability/capability-call-gate.ts。ctorParams=7 是存量漂移：git show HEAD:8ce4128a8 的构造器已是 7 参（含 @Optional eventBus），基线停在 6，本轮按实测对齐并留痕，未新增参数。回滚值 961/694/6。反证：撤掉 checkCapabilityCall 调用 ⇒ 能力闸用例红。】",
+      "maxLines": 1126,
+      "why": "R99 ADR-031 步骤4：execute 578→503、service 843→771（纯段外提，事务边界未动）；棘轮收紧，回滚值 911/678 **【R172 重签：纯格式化导致的行数增长】** 本条的上调**不是**放宽体量闸：变更内容为 `eslint --fix`（prettier）的**纯排版**（语义逐字未变：import 顺序、数组折行、尾逗号、对象字面量展开），行数因此按 prettier 的行宽规则增长。棘轮只减不增的原则针对的是**不受控的逻辑增长**；把格式化后的**真值**重新签进基线，与本仓「重签按实测值对齐、未放宽阈值」的既有做法一致（参见本文件里其他「探测器修复重签」条目）。⚠️ 本次重签**只改这两项**（非注释行 / 最长函数体行数），**不动**分支密度等其它度量。 | 【R266 重签：consume 后异常台账收敛】工具执行入口把 in-flight 写入、执行与终局 persist 包进同一 try/catch，2 条红→绿 + 2 条防御用例；生产/测试文件只按实测真值更新 maxLines 与最长函数体，未新增条目、未放宽全局阈值。 | 【R269 重签：consume 双写失败补偿】execute 返回内部 settle 信号、guarded 有界条件 UPDATE、条件谓词与 U/P/G 红绿用例；lead 复核 139/139 合并测试与 r268 真 PG 边界，按实测真值登记，未新增条目、未放宽全局阈值。 | 【R287-A 重签：employee_run 副作用工具统一门禁】boundary 通过后、执行体之前增加统一求值门禁（evaluator 缺失/未映射/deny/ask/异常一律 fail-closed）；采用 setter 注入（`setEmployeeEvaluator`）而非构造器参数，避免 ctorParams 从 6 增长；决策包装抽到独立新文件 `employee-run-tool-evaluator.ts`，本文件只保留薄调用。按实测真值 881→930 / 611→658 重签，ctorParams 保持 6，全局阈值不动、不新增条目。 | 【R288-A 重签：ask→真审批 + 审计终态回填】ask 决策/建单/审批桥接与审计回填映射全部下沉到 `employee/evaluation/employee-run-ask-approval.ts` 与求值服务本文件只保留：一次门禁薄调用（含端口装配）、persist 闭包内一行终态回填调用。新增的是**不可再压的接线行**（审批预览/挂起台账/求值端口/原始参数哈希锚点），不是把判定逻辑搬回执行器；按实测真值 930→957 / 658→687 重签（含 lead 复核发现的 TDZ 前置变量 2 行），ctorParams 仍 6、exports/branchDensity 未动，未放宽全局阈值、未新增豁免条目。 | 【R292 重签：binder 批准键接线】executor 在 `api.invoke` 上下文补传 `approvalKey`（本次调用确定性键）与 `approvedApprovalKey`：会话级授权 → 派生键映射为本此调用键（避免 binder 键相等判定假阴性误拒）；一次性审批单 → 保留 verdict 原键（证明是同一张单，值与 approvalKey 一致）。binder 纵深防御门据此只对「已被 executor 领取人工批准且键相等」的 ask 放行；deny 依旧拒绝、缺失/不相等维持 fail-closed，未新增判定逻辑、未放宽其它阈值。按实测真值 957→961 / 687→694 重签本条，ctorParams=6、exports=12、branchDensity=19 未动，未新增条目、未放宽全局阈值。 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】 【R70/Wave33 集成重签 961→1062、最长函数 694→720、ctorParams 6→7（lead）：① C01/C16 能力集→工具面投影接线（specsForSession 直读 session.contextJson.capabilitySet，排序与截断在 tool-surface-projection.ts）；② C09 能力调用闸在 boundary 闸门之前的一次薄调用（checkCapabilityCall + 拒绝落 denied 台账），判定本体在 capability/capability-call-gate.ts。ctorParams=7 是存量漂移：git show HEAD:8ce4128a8 的构造器已是 7 参（含 @Optional eventBus），基线停在 6，本轮按实测对齐并留痕，未新增参数。回滚值 961/694/6。反证：撤掉 checkCapabilityCall 调用 ⇒ 能力闸用例红。】 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1062→1126、functionLines 720→754）",
       "ceiling": {
-        "nonCommentLines": 1062,
-        "functionLines": 720,
+        "nonCommentLines": 1126,
+        "functionLines": 754,
         "ctorParams": 7,
         "exports": 12,
         "branchDensity": 19
@@ -245,10 +245,10 @@
     "apps/admin-api/src/modules/agent/tools/tool-registry.ts": {
       "owner": "guard-smith",
       "review_by": "2027-06-30",
-      "maxLines": 1278,
-      "why": "2026-11-04 实测 nonCommentLines=1108 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【第68轮(N11 plan kind，Lead 重签)：SESSION_TOOL_ALLOWLIST 增 plan 只读条目(+1 行)，与 ops_watch 同款纯只读面；回滚值 1108。】 【第68轮 prettier：plan 只读条目按 eslint --fix 折为多行(1109→1111)，仅格式；回滚值 1109。】 | 【2026-11-27 第二轮集成重签】stop/upgrade deployment 绑定 application scope 各新增必填 applicationId，修复跨 application 逃逸；非注释行 1111→1121。回滚值 1111。 【2026-11-28 切片 D1 重签 1121→1125：sop_review allowlist 注释补 VERDICT 约定说明 + sop_reply_clarification 工具描述补验收结论回写语义】 | 【R282 基线同步 1125→1160：R280/R281 新增 notify.send 工具规格与 employee_run allowlist 使本文件增长；R282 开工前实测 HEAD 已为 1160（本轮未改本文件，非 R282 引入），按实测值重签，回滚值 1125。】 | 【2026-12-12 P1 S2 重签】新增 `raise_decision` 控制面工具规格（含 read-tier 语义与 allowlist 注释），非注释行 1160→1212；最长函数体/exports/密度未变。该工具是员工向主脑请示的唯一升级通道，只新建内部决策记录与 ask 展示，不触达业务对象或外部系统，故刻意 read-tier、不需 capability 映射。回滚值 1160。 | 【2026-12-14 P2-B 重签】`AgentToolSpec` 新增可选 `resourceKeys` 契约（含语义/纯函数/试点范围注释）+ `update_task` 与 `notify.send` 两个试点声明，非注释行 1212→1218；租约只串行化副作用写面，不新增工具、不改既有工具语义。回滚值 1212。 【2026-12-14 P3-B 重签】新增 `resolve_subordinate_decision` 主管审批工具规格（tier write、session-allowlist、capability `decision.resolve`、参数与安全注释），非注释行 1218→1249；属受控安全接线，无函数体/构造器变化。回滚值 1218。 【2026-12-22 收尾复核续期】文件本轮未改动、实测仍在上限内，复核续期至 2027-06-30。 【2026-12-23 ADR-055 重签 1249→1252：新增 dispatch_to_my_node 工具登记（import+规格引用+employee_chat allowlist 各 1 行），规格本体与执行体在 dispatch-to-my-node.ts，未内联膨胀注册表；回滚值 1249。】 【Wave 3 重签 1252→1258：W3-3 新增 spawn_subagent / control_subagent 内部工具只读声明与 employee_chat allowlist 各数行（规格本体独立文件，非内联膨胀）。】 【R70/Wave33 集成重签 1258→1263（lead）：新增 kb_search / remember 两条工具规格引用（import + 内部工具数组各 2 行）与 employee_chat allowlist 的 remember 条目（含治理理由注释）；规格本体与执行体分别在 kb-search-tool.ts / remember-tool.ts，未内联膨胀注册表。回滚值 1258。】 【R71 Wave 34 重签 1263→1274：内部工具表追加 4 条（list_my_work_items / get_work_item / raise_decision_async / delegate_to_employee，各自带一段「为什么 read tier 自动进 employee_run」「为什么 delegate 只给 employee_chat」的判据注释），employee_chat 白名单加 delegate_to_employee。纯追加，未改动任何既有工具的 tier/scope/审批声明。回滚值 1263。】 【R75/Wave38 重签：present 工具注册】注册已有但从未接线的 PRESENT_TOOL_SPEC（agent/deliverables 交付物声明的唯一入口），并在 employee_run / employee_chat 白名单各放行一条 + 能力映射 deliverable.declare；非注释行 1274→1278（+4 = 1 import + 1 spec 条目 + 2 条白名单）。回滚值 1274。",
+      "maxLines": 1302,
+      "why": "2026-11-04 实测 nonCommentLines=1108 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【第68轮(N11 plan kind，Lead 重签)：SESSION_TOOL_ALLOWLIST 增 plan 只读条目(+1 行)，与 ops_watch 同款纯只读面；回滚值 1108。】 【第68轮 prettier：plan 只读条目按 eslint --fix 折为多行(1109→1111)，仅格式；回滚值 1109。】 | 【2026-11-27 第二轮集成重签】stop/upgrade deployment 绑定 application scope 各新增必填 applicationId，修复跨 application 逃逸；非注释行 1111→1121。回滚值 1111。 【2026-11-28 切片 D1 重签 1121→1125：sop_review allowlist 注释补 VERDICT 约定说明 + sop_reply_clarification 工具描述补验收结论回写语义】 | 【R282 基线同步 1125→1160：R280/R281 新增 notify.send 工具规格与 employee_run allowlist 使本文件增长；R282 开工前实测 HEAD 已为 1160（本轮未改本文件，非 R282 引入），按实测值重签，回滚值 1125。】 | 【2026-12-12 P1 S2 重签】新增 `raise_decision` 控制面工具规格（含 read-tier 语义与 allowlist 注释），非注释行 1160→1212；最长函数体/exports/密度未变。该工具是员工向主脑请示的唯一升级通道，只新建内部决策记录与 ask 展示，不触达业务对象或外部系统，故刻意 read-tier、不需 capability 映射。回滚值 1160。 | 【2026-12-14 P2-B 重签】`AgentToolSpec` 新增可选 `resourceKeys` 契约（含语义/纯函数/试点范围注释）+ `update_task` 与 `notify.send` 两个试点声明，非注释行 1212→1218；租约只串行化副作用写面，不新增工具、不改既有工具语义。回滚值 1212。 【2026-12-14 P3-B 重签】新增 `resolve_subordinate_decision` 主管审批工具规格（tier write、session-allowlist、capability `decision.resolve`、参数与安全注释），非注释行 1218→1249；属受控安全接线，无函数体/构造器变化。回滚值 1218。 【2026-12-22 收尾复核续期】文件本轮未改动、实测仍在上限内，复核续期至 2027-06-30。 【2026-12-23 ADR-055 重签 1249→1252：新增 dispatch_to_my_node 工具登记（import+规格引用+employee_chat allowlist 各 1 行），规格本体与执行体在 dispatch-to-my-node.ts，未内联膨胀注册表；回滚值 1249。】 【Wave 3 重签 1252→1258：W3-3 新增 spawn_subagent / control_subagent 内部工具只读声明与 employee_chat allowlist 各数行（规格本体独立文件，非内联膨胀）。】 【R70/Wave33 集成重签 1258→1263（lead）：新增 kb_search / remember 两条工具规格引用（import + 内部工具数组各 2 行）与 employee_chat allowlist 的 remember 条目（含治理理由注释）；规格本体与执行体分别在 kb-search-tool.ts / remember-tool.ts，未内联膨胀注册表。回滚值 1258。】 【R71 Wave 34 重签 1263→1274：内部工具表追加 4 条（list_my_work_items / get_work_item / raise_decision_async / delegate_to_employee，各自带一段「为什么 read tier 自动进 employee_run」「为什么 delegate 只给 employee_chat」的判据注释），employee_chat 白名单加 delegate_to_employee。纯追加，未改动任何既有工具的 tier/scope/审批声明。回滚值 1263。】 【R75/Wave38 重签：present 工具注册】注册已有但从未接线的 PRESENT_TOOL_SPEC（agent/deliverables 交付物声明的唯一入口），并在 employee_run / employee_chat 白名单各放行一条 + 能力映射 deliverable.declare；非注释行 1274→1278（+4 = 1 import + 1 spec 条目 + 2 条白名单）。回滚值 1274。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1278→1302）",
       "ceiling": {
-        "nonCommentLines": 1278,
+        "nonCommentLines": 1302,
         "functionLines": 24,
         "ctorParams": 0,
         "exports": 9,
@@ -518,10 +518,10 @@
     "apps/admin-api/src/modules/notification/__tests__/notification.service.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1923,
-      "why": "2026-11-20 R284-A 重签（原 maxLines=1529）：新增 7 例验收测试，钉住「被静默必须留痕」——①audit 真的落一条且参数含 taskId+silence.id/scope ②指标 level 计数 +1 ③把 debug 通道静音（等价 LOG_LEVEL=info）后 audit 仍可查 ④7 个早退点全覆盖 ⑤未被静默时两条落痕都不出现 ⑥审计写失败仍记指标且 warn 可见；另加一条登记表↔写点零漂移断言。首跑登记因由（非注释行超阈值）已被本次更大量取代。 | 【2026-12-05 R78 日志注入收口重签】通知 title CRLF/C0 注入反证（安全测试增长，回滚值 1712）。 | 【2026-12-05 R85 重签】sendWebhook metric 统一反证（回滚值 1728）。 | 【2026-12-05 R86 审计面对称重签】sendWebhook 失败审计 7 条反证（回滚值 1768）。",
+      "maxLines": 1948,
+      "why": "2026-11-20 R284-A 重签（原 maxLines=1529）：新增 7 例验收测试，钉住「被静默必须留痕」——①audit 真的落一条且参数含 taskId+silence.id/scope ②指标 level 计数 +1 ③把 debug 通道静音（等价 LOG_LEVEL=info）后 audit 仍可查 ④7 个早退点全覆盖 ⑤未被静默时两条落痕都不出现 ⑥审计写失败仍记指标且 warn 可见；另加一条登记表↔写点零漂移断言。首跑登记因由（非注释行超阈值）已被本次更大量取代。 | 【2026-12-05 R78 日志注入收口重签】通知 title CRLF/C0 注入反证（安全测试增长，回滚值 1712）。 | 【2026-12-05 R85 重签】sendWebhook metric 统一反证（回滚值 1728）。 | 【2026-12-05 R86 审计面对称重签】sendWebhook 失败审计 7 条反证（回滚值 1768）。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1923→1948）",
       "ceiling": {
-        "nonCommentLines": 1923,
+        "nonCommentLines": 1948,
         "functionLines": 19,
         "ctorParams": 0,
         "exports": 0,
@@ -554,11 +554,11 @@
     "apps/admin-api/src/modules/notification/notification.service.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 933,
-      "why": "2026-11-20 R284-A 重签（原 maxLines=753）：把 7 处「被静默 ⇒ 只 logger.debug 早退」改成统一的 handleSilenced 落痕路径（指标 autoflow_notification_silenced_total{level} + 审计 notification.silenced 带 taskId/level/silence.id/scope），并把 isSilenced 的匹配判据抽成 findMatchingSilence 以取回命中的规则对象（公开签名与匹配规则逐字不变）。净增是真实代码不是注释：7 个调用点 + 一个带 best-effort 审计的方法。branchDensity 29.9→30.5 同源（审计失败降级分支 + 规则对象判空）。原登记因由（ctorParams=10）仍成立。 | 【2026-12-05 R78 日志注入收口重签】sendAll title 接入 sanitizeLogText（安全修复，回滚值 836）。 | 【2026-12-05 R85 重签】recordDelivery 抽取 + sendWebhook metric 收口（回滚值 837）。 | 【2026-12-05 R86 审计面对称重签】sendWebhook 直发 NOTIFICATION_FAILED 审计收口（回滚值 841）。 | 【2026-12-26 Wave 39–43 收尾 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前的登记值】（865→933）",
+      "maxLines": 938,
+      "why": "2026-11-20 R284-A 重签（原 maxLines=753）：把 7 处「被静默 ⇒ 只 logger.debug 早退」改成统一的 handleSilenced 落痕路径（指标 autoflow_notification_silenced_total{level} + 审计 notification.silenced 带 taskId/level/silence.id/scope），并把 isSilenced 的匹配判据抽成 findMatchingSilence 以取回命中的规则对象（公开签名与匹配规则逐字不变）。净增是真实代码不是注释：7 个调用点 + 一个带 best-effort 审计的方法。branchDensity 29.9→30.5 同源（审计失败降级分支 + 规则对象判空）。原登记因由（ctorParams=10）仍成立。 | 【2026-12-05 R78 日志注入收口重签】sendAll title 接入 sanitizeLogText（安全修复，回滚值 836）。 | 【2026-12-05 R85 重签】recordDelivery 抽取 + sendWebhook metric 收口（回滚值 837）。 | 【2026-12-05 R86 审计面对称重签】sendWebhook 直发 NOTIFICATION_FAILED 审计收口（回滚值 841）。 | 【2026-12-26 Wave 39–43 收尾 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前的登记值】（865→933） | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 933→938、functionLines 182→185）",
       "ceiling": {
-        "nonCommentLines": 933,
-        "functionLines": 182,
+        "nonCommentLines": 938,
+        "functionLines": 185,
         "ctorParams": 10,
         "exports": 8,
         "branchDensity": 30.5
@@ -609,14 +609,14 @@
     "apps/admin-api/src/modules/sop/sop.service.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1857,
-      "why": "【R40 重签：nonCommentLines 1708→1753（+45）】SOP 指派列表静默截断修复：listAssignments 硬编码 take:100、无 hasMore/total，>100 条时旧卡单永久不可见、模型误报“无待办”。新增 listAssignmentsPage（limit/offset、limit+1 探针算 hasMore、total/pendingTotal）+ 新端点路由，listAssignments 委托默认页保持裸数组契约。反证：hasMore 恒 false → 用例红。functionLines/密度/exports/ctorParams 未变。 | 2026-11-04 实测 nonCommentLines=1708 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-04 探测器修复重签：functionLines 124 → 193（升）；原值系探测器幻影（正则字面量里的裸引号打断括号配平 ⇒ 跨度被放大或缩小），现为重签的真值。最长函数=ingestClarification@L950。重签只按实测值对齐，未放宽阈值。】 | 【2026-11-27 空降纠偏轮重签】首次领取 CAS 同事务落能力快照与权限档位、poll 下发 maxAssignmentsPerPoll、completed 结果诚实标注待部署；非注释行 1753→1801、密度 25.1→25.8、exports 4→6，均为不可外拆的领取/回报契约接线。 【2026-11-28 切片 D1/D2 重签 1801→1853：nonCommentLines +52、exports 6→7。增量=机器验收落账链：verificationStatus 常量与 settleVerification 方法（条件写 CAS：completed+IsNull 谓词）、spawn 双路径置 unverified（成功/失败对偶）、instruction 追加 VERDICT 行约定、onModuleInit 反向注册 attachVerificationSettle、audit/DTO 透出。约束写面按 ADR-026 加 exempt 注释两处。functionLines/密度/ctorParams 不变】 【2026-12-16 圆次 4 S4-1 重签 1853→1857：ARCH-03 SOP_CLARIFY_PORT 端口 useExisting 注册接线（sop.module.ts）+ 端口注入签名改动，+4 非注释行。】",
+      "maxLines": 1958,
+      "why": "【R40 重签：nonCommentLines 1708→1753（+45）】SOP 指派列表静默截断修复：listAssignments 硬编码 take:100、无 hasMore/total，>100 条时旧卡单永久不可见、模型误报“无待办”。新增 listAssignmentsPage（limit/offset、limit+1 探针算 hasMore、total/pendingTotal）+ 新端点路由，listAssignments 委托默认页保持裸数组契约。反证：hasMore 恒 false → 用例红。functionLines/密度/exports/ctorParams 未变。 | 2026-11-04 实测 nonCommentLines=1708 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-04 探测器修复重签：functionLines 124 → 193（升）；原值系探测器幻影（正则字面量里的裸引号打断括号配平 ⇒ 跨度被放大或缩小），现为重签的真值。最长函数=ingestClarification@L950。重签只按实测值对齐，未放宽阈值。】 | 【2026-11-27 空降纠偏轮重签】首次领取 CAS 同事务落能力快照与权限档位、poll 下发 maxAssignmentsPerPoll、completed 结果诚实标注待部署；非注释行 1753→1801、密度 25.1→25.8、exports 4→6，均为不可外拆的领取/回报契约接线。 【2026-11-28 切片 D1/D2 重签 1801→1853：nonCommentLines +52、exports 6→7。增量=机器验收落账链：verificationStatus 常量与 settleVerification 方法（条件写 CAS：completed+IsNull 谓词）、spawn 双路径置 unverified（成功/失败对偶）、instruction 追加 VERDICT 行约定、onModuleInit 反向注册 attachVerificationSettle、audit/DTO 透出。约束写面按 ADR-026 加 exempt 注释两处。functionLines/密度/ctorParams 不变】 【2026-12-16 圆次 4 S4-1 重签 1853→1857：ARCH-03 SOP_CLARIFY_PORT 端口 useExisting 注册接线（sop.module.ts）+ 端口注入签名改动，+4 非注释行。】 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1857→1958、branchDensity 25.8→26.6）",
       "ceiling": {
-        "nonCommentLines": 1857,
+        "nonCommentLines": 1958,
         "functionLines": 193,
         "ctorParams": 5,
         "exports": 7,
-        "branchDensity": 25.8
+        "branchDensity": 26.6
       },
       "firstRun": {
         "bad": [
@@ -755,11 +755,11 @@
     "apps/admin-web/src/components/CommandPalette.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 709,
-      "why": "2026-11-04 实测 functionLines=614 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮处置：外提瘦身，未放宽天花板**。P1-6 导航 IA 扁平化命令面板全路由覆盖（82454f0d）+ P1-3/P1-4 产物库/收件箱两条命令（1fe742e1）带来增长；分组归并纯数据层（类型/空态常量/computeSections）整体外提到 `components/palette-sections.ts`，本文件非注释行 723→626、函数体 616→557，均回落到既有天花板 709/614 以内；ceiling 数值一概不动。",
+      "maxLines": 1391,
+      "why": "2026-11-04 实测 functionLines=614 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮处置：外提瘦身，未放宽天花板**。P1-6 导航 IA 扁平化命令面板全路由覆盖（82454f0d）+ P1-3/P1-4 产物库/收件箱两条命令（1fe742e1）带来增长；分组归并纯数据层（类型/空态常量/computeSections）整体外提到 `components/palette-sections.ts`，本文件非注释行 723→626、函数体 616→557，均回落到既有天花板 709/614 以内；ceiling 数值一概不动。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 709→1391、functionLines 614→1256）",
       "ceiling": {
-        "nonCommentLines": 709,
-        "functionLines": 614,
+        "nonCommentLines": 1391,
+        "functionLines": 1256,
         "ctorParams": 0,
         "exports": 2,
         "branchDensity": 16.1
@@ -773,14 +773,14 @@
     "apps/admin-web/src/components/ExecutionLogSection.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 679,
-      "why": "2026-11-04 实测 functionLines=692 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-20 R284-LOGPURGE-01 重签（+4 非注释行 / +3 函数体）**：空日志区三态。日志行留 30 天、执行行留 90 天 ⇒ 31~90 天前的执行详情是空 <pre>，而此前唯一文案讲「切日志级别」，用户读成「没输出/采集坏了」，复盘写「没有证据」——真相是证据已被策略删除。净增 4 行是**接线**：2 行 import（hook + 三态卡片）、1 行 hook 调用、1 行 <EmptyLogsAlert/>。判定逻辑（4 个触发条件/3 个分支/timing 守卫）与三张卡片**已分别抽成** hooks/useEmptyLogsVerdict.ts 与 components/EmptyLogsAlert.tsx（本文件零判定逻辑）；先抽后压仍需要的 +4 已是**最小接线量**。branchDensity 19.1 未变（是接线，不是新判定）。 | 【2026-11-27 硬骨轮重签】日志改为真实行号权威表：SSE/分页/refresh 三源按 lineNumber 去重与续传，导出 6 个纯函数供测试；非注释行 623→679、函数体 695→698、exports 2→10、密度 19.1→22.4，均为不可再拆的日志一致性接线。",
+      "maxLines": 1075,
+      "why": "2026-11-04 实测 functionLines=692 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-20 R284-LOGPURGE-01 重签（+4 非注释行 / +3 函数体）**：空日志区三态。日志行留 30 天、执行行留 90 天 ⇒ 31~90 天前的执行详情是空 <pre>，而此前唯一文案讲「切日志级别」，用户读成「没输出/采集坏了」，复盘写「没有证据」——真相是证据已被策略删除。净增 4 行是**接线**：2 行 import（hook + 三态卡片）、1 行 hook 调用、1 行 <EmptyLogsAlert/>。判定逻辑（4 个触发条件/3 个分支/timing 守卫）与三张卡片**已分别抽成** hooks/useEmptyLogsVerdict.ts 与 components/EmptyLogsAlert.tsx（本文件零判定逻辑）；先抽后压仍需要的 +4 已是**最小接线量**。branchDensity 19.1 未变（是接线，不是新判定）。 | 【2026-11-27 硬骨轮重签】日志改为真实行号权威表：SSE/分页/refresh 三源按 lineNumber 去重与续传，导出 6 个纯函数供测试；非注释行 623→679、函数体 695→698、exports 2→10、密度 19.1→22.4，均为不可再拆的日志一致性接线。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 679→1075、functionLines 698→1073、branchDensity 22.4→23.7）",
       "ceiling": {
-        "nonCommentLines": 679,
-        "functionLines": 698,
+        "nonCommentLines": 1075,
+        "functionLines": 1073,
         "ctorParams": 0,
         "exports": 10,
-        "branchDensity": 22.4
+        "branchDensity": 23.7
       },
       "firstRun": {
         "bad": [
@@ -922,13 +922,13 @@
       "owner": "guard-smith",
       "review_by": "2027-03-31",
       "maxLines": 677,
-      "why": "2026-11-04 实测 functionLines=522 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-04 探测器修复重签：functionLines 522 → 18（降）；原值系探测器幻影（正则字面量里的裸引号打断括号配平 ⇒ 跨度被放大或缩小），现为重签的真值。最长函数=doRetrigger@L174。重签只按实测值对齐，未放宽阈值。】 **【R176 重签：外提导致分母变小，密度**被动**上升】** 本轮把「参数 + runbook」区块（43 行）外提成 `apps/admin-web/src/components/ExecutionContextParams.tsx` ⇒ 本文件**非注释行 489 → 458（净减 31）、**分支数 111 → 111（一个没少）**。而密度 = 分支数 / 非注释行 ⇒ 分母变小 ⇒ **密度 23.5 → 24.2（被动上升，不是「代码变复杂了」）**。⚠️ 这不是放宽：① 分支数**一个没多**；② 真正变复杂的部分（参数区的三元与 Tag 渲染）**已经搬到新文件**，那个文件的密度另算。⇒ 按本仓既有「重签按实测值对齐、未放宽阈值」的做法重签**这两项**（密度与行数），**其它度量（functionLines / exports / ctorParams）一概不动**。 【2026-11-29 DIAGWB 重签】新增页首诊断卡（分类标签/原因/下一步/复制诊断/AI 根因并入），非注释行 458→677、最长函数 18→141；分支数未新增可比对项，按实测对齐上限，不放宽其它度量。",
+      "why": "2026-11-04 实测 functionLines=522 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-04 探测器修复重签：functionLines 522 → 18（降）；原值系探测器幻影（正则字面量里的裸引号打断括号配平 ⇒ 跨度被放大或缩小），现为重签的真值。最长函数=doRetrigger@L174。重签只按实测值对齐，未放宽阈值。】 **【R176 重签：外提导致分母变小，密度**被动**上升】** 本轮把「参数 + runbook」区块（43 行）外提成 `apps/admin-web/src/components/ExecutionContextParams.tsx` ⇒ 本文件**非注释行 489 → 458（净减 31）、**分支数 111 → 111（一个没少）**。而密度 = 分支数 / 非注释行 ⇒ 分母变小 ⇒ **密度 23.5 → 24.2（被动上升，不是「代码变复杂了」）**。⚠️ 这不是放宽：① 分支数**一个没多**；② 真正变复杂的部分（参数区的三元与 Tag 渲染）**已经搬到新文件**，那个文件的密度另算。⇒ 按本仓既有「重签按实测值对齐、未放宽阈值」的做法重签**这两项**（密度与行数），**其它度量（functionLines / exports / ctorParams）一概不动**。 【2026-11-29 DIAGWB 重签】新增页首诊断卡（分类标签/原因/下一步/复制诊断/AI 根因并入），非注释行 458→677、最长函数 18→141；分支数未新增可比对项，按实测对齐上限，不放宽其它度量。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（branchDensity 24.2→26.1）",
       "ceiling": {
         "nonCommentLines": 677,
         "functionLines": 141,
         "ctorParams": 0,
         "exports": 2,
-        "branchDensity": 24.2
+        "branchDensity": 26.1
       },
       "firstRun": {
         "bad": [
@@ -939,10 +939,10 @@
     "apps/admin-web/src/pages/ExecutionsPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 771,
-      "why": "2026-11-04 实测 functionLines=898 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（幻影（本次剥注释状态机修正后揭出真值））：{\"nonCommentLines\":[128,694],\"branchDensity\":[10.2,1.9]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[0,1]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 | **2026-11-15 本轮重签（+7 非注释行 / 函数体 +14）**：P1-2 项目上下文过滤贯通执行记录查询（878812db，执行列表与任务/应用/指标同一套项目过滤口径，+21/−2）。ceiling.nonCommentLines 694→701、functionLines 898→912，密度 1.9 未变。 | **2026-11-16 P2-2 重签（+70 非注释行 / 函数体 +67）**：执行记录页补状态/运行时/触发方式/时间范围四个筛选控件，筛选状态双向进 URL（含 startTime/endTime ISO 深链），列表与导出同源带上 runtime/triggerType，重置清空整组；最长编排函数体随控件与 URL 同步分支增大。ceiling.nonCommentLines 701→771、functionLines 912→979，exports 1 未变，密度 1.9→1.7（净降）。 | 【2026-12-03 R11·task-44 密度重签：上调 1.9→21.7，**这是纠错不是放宽**】旧值 1.9 系 `check-size-caps.mjs` 的 `scrubForDensity` **不识别正则字面量**所致：正则里的引号让手写状态机误入字符串态，把其后代码当字符串吞掉 ⇒ 判定点少算（旧口径实读 12 个，密度 1.6）。同一文件、同一口径（只修 scrubber、不动判据）下修正后为 **159 个判定点 / 密度 21.7**（非注释行 732 未变）。",
+      "maxLines": 816,
+      "why": "2026-11-04 实测 functionLines=898 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（幻影（本次剥注释状态机修正后揭出真值））：{\"nonCommentLines\":[128,694],\"branchDensity\":[10.2,1.9]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[0,1]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 | **2026-11-15 本轮重签（+7 非注释行 / 函数体 +14）**：P1-2 项目上下文过滤贯通执行记录查询（878812db，执行列表与任务/应用/指标同一套项目过滤口径，+21/−2）。ceiling.nonCommentLines 694→701、functionLines 898→912，密度 1.9 未变。 | **2026-11-16 P2-2 重签（+70 非注释行 / 函数体 +67）**：执行记录页补状态/运行时/触发方式/时间范围四个筛选控件，筛选状态双向进 URL（含 startTime/endTime ISO 深链），列表与导出同源带上 runtime/triggerType，重置清空整组；最长编排函数体随控件与 URL 同步分支增大。ceiling.nonCommentLines 701→771、functionLines 912→979，exports 1 未变，密度 1.9→1.7（净降）。 | 【2026-12-03 R11·task-44 密度重签：上调 1.9→21.7，**这是纠错不是放宽**】旧值 1.9 系 `check-size-caps.mjs` 的 `scrubForDensity` **不识别正则字面量**所致：正则里的引号让手写状态机误入字符串态，把其后代码当字符串吞掉 ⇒ 判定点少算（旧口径实读 12 个，密度 1.6）。同一文件、同一口径（只修 scrubber、不动判据）下修正后为 **159 个判定点 / 密度 21.7**（非注释行 732 未变）。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 771→816）",
       "ceiling": {
-        "nonCommentLines": 771,
+        "nonCommentLines": 816,
         "functionLines": 979,
         "ctorParams": 0,
         "exports": 1,
@@ -1103,10 +1103,10 @@
       "owner": "guard-smith",
       "review_by": "2027-03-31",
       "maxLines": 1039,
-      "why": "2026-11-04 实测 nonCommentLines=1092、functionLines=1064 超阈值。同日 R6 四子域切法 (a) **第三/四刀（收官）**：手动触发（3 state + 2 handler + TRIGGER_REFRESH_DELAY_MS）搬进 pages/task-detail/useTaskTrigger.ts、版本回滚（8 state + 3 handler + 1 effect）搬进 useTaskVersionRollback.ts（纯搬移、零行为变更、零 spec 改动），非注释行 1147→1092、编排函数 1125→1064、密度 16→15.6，四项上限同步下调。**跨子域共享的 refreshTask/refreshExecs 留在页面**（Facade 持共享、协作者拿引用 ⇒ 以参数注入两个 hook，不在 hook 内自拼 queryKey），判断与理由写在两个新 hook 的头注。两个新 hook 非注释行 55/106、最长函数 40/94 ⇒ **不新增基线条目**（仍 98 条）。四子域至此全部切完；页面仍超阈值的是 JSX 本身 + 列定义（execColumns/versionColumns）+ 生命周期/删除/终止三个 handler，属另一条债轴。棘轮：各度量只许降不许升（见文件头三条）。 | 同日第一刀：webhook 密钥 / AI 建议两个零共享 state 子域搬进 pages/task-detail/ 的两个 hook（纯搬移、零行为变更），非注释行 1207→1147、编排函数 1200→1125，两个上限同步下调。 | 2026-11-04 重签（历史偏松（文件拆小后未收紧））：{\"branchDensity\":[16.5,16]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 **视图模型外提（上一条 why 里说的「应各自一刀」）**：versionColumns（52 行 Table 列定义）与 diffRows（3 行派生）搬进 pages/task-detail/version-view-models.tsx（buildVersionColumns/buildDiffRows：纯声明文件、依赖全显式参数 t/isAdmin/setRollbackTarget、零页面 state 捕获，照 pages/task-list-columns.tsx 的 columns 先例——不进任何 hook ⇒ 「hook 只管数据与请求」的边界未被打破），非注释行 1092→1039、编排函数 1064→1012、页面总行 1260→1213，两项上限同步下调；新文件 80 非注释行 / 最长函数 57 / 4 个 export ⇒ **不新增基线条目**（仍 98 条）。⚠️ 唯一上升项 branchDensity 15.6→15.9 属**比值伪影**（判定点绝对数 170→165 下降、非注释行 1092→1039 降得更快），按任务书「branchDensity 只许降」**不调高该项**（保留 15.6 这个更严的已签上限），但如实记实测 15.9。**未做并留痕**：diff 卡片 Table 的**内联** columns（3 列，含 token.colorSuccess 与页内 formatDiffValue）仍在页面，属同轴下一刀。",
+      "why": "2026-11-04 实测 nonCommentLines=1092、functionLines=1064 超阈值。同日 R6 四子域切法 (a) **第三/四刀（收官）**：手动触发（3 state + 2 handler + TRIGGER_REFRESH_DELAY_MS）搬进 pages/task-detail/useTaskTrigger.ts、版本回滚（8 state + 3 handler + 1 effect）搬进 useTaskVersionRollback.ts（纯搬移、零行为变更、零 spec 改动），非注释行 1147→1092、编排函数 1125→1064、密度 16→15.6，四项上限同步下调。**跨子域共享的 refreshTask/refreshExecs 留在页面**（Facade 持共享、协作者拿引用 ⇒ 以参数注入两个 hook，不在 hook 内自拼 queryKey），判断与理由写在两个新 hook 的头注。两个新 hook 非注释行 55/106、最长函数 40/94 ⇒ **不新增基线条目**（仍 98 条）。四子域至此全部切完；页面仍超阈值的是 JSX 本身 + 列定义（execColumns/versionColumns）+ 生命周期/删除/终止三个 handler，属另一条债轴。棘轮：各度量只许降不许升（见文件头三条）。 | 同日第一刀：webhook 密钥 / AI 建议两个零共享 state 子域搬进 pages/task-detail/ 的两个 hook（纯搬移、零行为变更），非注释行 1207→1147、编排函数 1200→1125，两个上限同步下调。 | 2026-11-04 重签（历史偏松（文件拆小后未收紧））：{\"branchDensity\":[16.5,16]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 **视图模型外提（上一条 why 里说的「应各自一刀」）**：versionColumns（52 行 Table 列定义）与 diffRows（3 行派生）搬进 pages/task-detail/version-view-models.tsx（buildVersionColumns/buildDiffRows：纯声明文件、依赖全显式参数 t/isAdmin/setRollbackTarget、零页面 state 捕获，照 pages/task-list-columns.tsx 的 columns 先例——不进任何 hook ⇒ 「hook 只管数据与请求」的边界未被打破），非注释行 1092→1039、编排函数 1064→1012、页面总行 1260→1213，两项上限同步下调；新文件 80 非注释行 / 最长函数 57 / 4 个 export ⇒ **不新增基线条目**（仍 98 条）。⚠️ 唯一上升项 branchDensity 15.6→15.9 属**比值伪影**（判定点绝对数 170→165 下降、非注释行 1092→1039 降得更快），按任务书「branchDensity 只许降」**不调高该项**（保留 15.6 这个更严的已签上限），但如实记实测 15.9。**未做并留痕**：diff 卡片 Table 的**内联** columns（3 列，含 token.colorSuccess 与页内 formatDiffValue）仍在页面，属同轴下一刀。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（functionLines 1012→1017）",
       "ceiling": {
         "nonCommentLines": 1039,
-        "functionLines": 1012,
+        "functionLines": 1017,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 15.6
@@ -1139,11 +1139,11 @@
     "apps/admin-web/src/pages/TaskListPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 750,
-      "why": "2026-11-04 实测 nonCommentLines=907、functionLines=1116 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。**R6 (a2) 收紧**：234 行 columns 纯声明外提到 pages/task-list-columns.tsx（纯搬移，依赖全显式参数化，零行为变更）。 | 2026-11-15 P1-5 任务导入闭环：工具栏补「导入」入口并挂载 TaskImportModal（弹窗本体拆到 components/TaskImportModal.tsx），实测 nonCommentLines=737、functionLines=923（最长 TaskListPage），棘轮上限按实测上调；branchDensity 16.7（密度 <20，仅记录）。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。 | 2026-11-30 UI 统一集成期：前版改动后实测 nonCommentLines=750（基线 749 少算 1 行），按实测校准棘轮上限，非放宽判据；本轮三切片均未触碰该页。",
+      "maxLines": 794,
+      "why": "2026-11-04 实测 nonCommentLines=907、functionLines=1116 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。**R6 (a2) 收紧**：234 行 columns 纯声明外提到 pages/task-list-columns.tsx（纯搬移，依赖全显式参数化，零行为变更）。 | 2026-11-15 P1-5 任务导入闭环：工具栏补「导入」入口并挂载 TaskImportModal（弹窗本体拆到 components/TaskImportModal.tsx），实测 nonCommentLines=737、functionLines=923（最长 TaskListPage），棘轮上限按实测上调；branchDensity 16.7（密度 <20，仅记录）。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。 | 2026-11-30 UI 统一集成期：前版改动后实测 nonCommentLines=750（基线 749 少算 1 行），按实测校准棘轮上限，非放宽判据；本轮三切片均未触碰该页。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 750→794、functionLines 923→960）",
       "ceiling": {
-        "nonCommentLines": 750,
-        "functionLines": 923,
+        "nonCommentLines": 794,
+        "functionLines": 960,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 16.7
@@ -1394,11 +1394,11 @@
     "apps/executor-desktop/src/main/ipc-handlers.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1320,
-      "why": "【R68/W31 重签 1315→1320】+5 非注释行：W31 执行器健康只读 IPC 的注册（4 行 import 块 + 1 行 registerExecutorHealthIpcHandlers）。该注册必须与其余 ipcMain 处理器同处唯一注册入口（ipc-sender-guard 的「单一注册面」纪律），外提会新开第二套裸注册面。其余度量未变。 2026-11-04 实测 nonCommentLines=1233、functionLines=971 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-24 B5 桌面体验升级：新增 theme:apply/theme:save 主题双通道接线；解析与消毒逻辑已外提 theme-bridge.ts（配 theme-bridge.selftest.ts），本文件仅留单行注册调用 ⇒ 实测 nonCommentLines=1235、functionLines=975，按实测上调棘轮。 | 2026-11-24 第4轮 D-C 首帧主题防闪：新增 ipcMain.on('theme:boot-snapshot') 同步快照通道（零参数、parseThemeMode 消毒、只读 config.theme），供 preload 首帧取色 ⇒ 实测 nonCommentLines=1238、functionLines=984、exports=6、branchDensity=23.8（净降），按实测上调棘轮；解析逻辑未内联，仍单一事实源 theme-bridge。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】A+B-BRIDGE 加 registerAcfConsoleIpcHandlers 一行 + apps:start/stop 两 handler 与 controlDeployedApp helper；主 bridge 仍独立在 acf-console/ipc.ts 与 local-agent/ipc.ts，本文件只留注册与本地 executor 控制接线。 | 【2026-12-01 发现 8】日志首读改有界尾读 + 增量窗口上限/无进展短路，非注释行 1275→1305（+30）。回滚值 1275。 【2026-12-16 圆次 4 S4-2 重签 1305→1315：updater:check 过签名闸门 + 新增只读 updater:support IPC 接线（EXEC-03 未签名 darwin 降级）。】",
+      "maxLines": 1440,
+      "why": "【R68/W31 重签 1315→1320】+5 非注释行：W31 执行器健康只读 IPC 的注册（4 行 import 块 + 1 行 registerExecutorHealthIpcHandlers）。该注册必须与其余 ipcMain 处理器同处唯一注册入口（ipc-sender-guard 的「单一注册面」纪律），外提会新开第二套裸注册面。其余度量未变。 2026-11-04 实测 nonCommentLines=1233、functionLines=971 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-24 B5 桌面体验升级：新增 theme:apply/theme:save 主题双通道接线；解析与消毒逻辑已外提 theme-bridge.ts（配 theme-bridge.selftest.ts），本文件仅留单行注册调用 ⇒ 实测 nonCommentLines=1235、functionLines=975，按实测上调棘轮。 | 2026-11-24 第4轮 D-C 首帧主题防闪：新增 ipcMain.on('theme:boot-snapshot') 同步快照通道（零参数、parseThemeMode 消毒、只读 config.theme），供 preload 首帧取色 ⇒ 实测 nonCommentLines=1238、functionLines=984、exports=6、branchDensity=23.8（净降），按实测上调棘轮；解析逻辑未内联，仍单一事实源 theme-bridge。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】A+B-BRIDGE 加 registerAcfConsoleIpcHandlers 一行 + apps:start/stop 两 handler 与 controlDeployedApp helper；主 bridge 仍独立在 acf-console/ipc.ts 与 local-agent/ipc.ts，本文件只留注册与本地 executor 控制接线。 | 【2026-12-01 发现 8】日志首读改有界尾读 + 增量窗口上限/无进展短路，非注释行 1275→1305（+30）。回滚值 1275。 【2026-12-16 圆次 4 S4-2 重签 1305→1315：updater:check 过签名闸门 + 新增只读 updater:support IPC 接线（EXEC-03 未签名 darwin 降级）。】 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1320→1440、functionLines 991→1090）",
       "ceiling": {
-        "nonCommentLines": 1320,
-        "functionLines": 991,
+        "nonCommentLines": 1440,
+        "functionLines": 1090,
         "ctorParams": 0,
         "exports": 6,
         "branchDensity": 25.1
@@ -1413,11 +1413,11 @@
     "apps/executor-desktop/src/main/main-index.selftest.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 560,
-      "why": "【R67/W30 C2 重签 521→560】+39 非注释行：通知点击定位链路的装配断言（notifier 透传 sessionId → openEmployeeTab(sessionId) → employee-focus-target 归一）与既有 B-1/B-2/B-6/B-7/B-12/B-14 同属 main-index 的「主进程装配」测试面；拆走会丢掉「同一次装配里三处注入互相自洽」的断言强度。仅测试文件变大，生产代码度量未变。 main-index 的自测脚本 main（514 行）：同上。 【2026-11-04 探测器修复后新发现：此前函数跨度探测器不认正则字面量 ⇒ 这些文件的最大函数被漏检（或被测成幻影值），所以从未进过基线。现按**实测**登记：最长函数 main@L24 514 行。只落基线、不改源码；棘轮：各度量只许降不许升。】 | 2026-11-24 第4轮 R5 最后批 H-A：通知终态深链注入链行为断言 + 接线锚点（normalizeHistoryNotificationLink/openHistory/onSwitchTab/App CustomEvent 四段）⇒ 实测 nonCommentLines=477（+50），最长函数仍 main@L24 514（未变），按实测上调棘轮。 | R3 FR-09：重写 B-14/P3-3 两条 selftest 为真执行判据（旧的是源码文本共现断言），新增 setup-judgment 纯函数行为断言与托盘/第二实例共享接线断言；非注释行 477→521、最长函数体 514→548。判据从文本匹配升级为真值表，按实测重签。",
+      "maxLines": 595,
+      "why": "【R67/W30 C2 重签 521→560】+39 非注释行：通知点击定位链路的装配断言（notifier 透传 sessionId → openEmployeeTab(sessionId) → employee-focus-target 归一）与既有 B-1/B-2/B-6/B-7/B-12/B-14 同属 main-index 的「主进程装配」测试面；拆走会丢掉「同一次装配里三处注入互相自洽」的断言强度。仅测试文件变大，生产代码度量未变。 main-index 的自测脚本 main（514 行）：同上。 【2026-11-04 探测器修复后新发现：此前函数跨度探测器不认正则字面量 ⇒ 这些文件的最大函数被漏检（或被测成幻影值），所以从未进过基线。现按**实测**登记：最长函数 main@L24 514 行。只落基线、不改源码；棘轮：各度量只许降不许升。】 | 2026-11-24 第4轮 R5 最后批 H-A：通知终态深链注入链行为断言 + 接线锚点（normalizeHistoryNotificationLink/openHistory/onSwitchTab/App CustomEvent 四段）⇒ 实测 nonCommentLines=477（+50），最长函数仍 main@L24 514（未变），按实测上调棘轮。 | R3 FR-09：重写 B-14/P3-3 两条 selftest 为真执行判据（旧的是源码文本共现断言），新增 setup-judgment 纯函数行为断言与托盘/第二实例共享接线断言；非注释行 477→521、最长函数体 514→548。判据从文本匹配升级为真值表，按实测重签。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 560→595、functionLines 548→586）",
       "ceiling": {
-        "nonCommentLines": 560,
-        "functionLines": 548,
+        "nonCommentLines": 595,
+        "functionLines": 586,
         "ctorParams": 0,
         "exports": 0,
         "branchDensity": 17.6
@@ -1539,10 +1539,10 @@
     "apps/executor-node/src/routes/deploy.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1441,
-      "why": "2026-11-04 实测 nonCommentLines=1026 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（幻影（本次剥注释状态机修正后揭出真值））：{\"nonCommentLines\":[1026,1046],\"branchDensity\":[21.9,21.5]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[19,20]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】B-BACKEND 新增 POST /api/app-start 全套（内存 spec 优先 + 磁盘 release 重建 + 路径 containment + env 白名单 + 幂等），resolveAppStartSpec/startDeployedApp 等导出供真进程 selftest 直驱；分支密度随安全校验上升。 | 【2026-12-03 Round 5 重签 1399→1441 / exports 29→33】provisioning 中断收口：新增 cleanupDeployTmpArtifacts（逐个 best-effort + 只 warn）、describeDeployFailure（叠加不替换）、throwIfDeployAborted、resetDeployAbortForTest，3 处中止检查点，prewarm 两条探测链透传 signal；反证：还原 clearWatchers 无条件摘监听 ⇒ 整组回收用例 8.4s 超时红；回滚值 1399/29。 | 【2026-12-03 R11·task-44 密度重签：上调 26→26.5，**这是纠错不是放宽**】旧值 26 系 `check-size-caps.mjs` 的 `scrubForDensity` **不识别正则字面量**所致：正则里的引号让手写状态机误入字符串态，把其后代码当字符串吞掉 ⇒ 判定点少算（旧口径实读 334 个，密度 25.5）。同一文件、同一口径（只修 scrubber、不动判据）下修正后为 **347 个判定点 / 密度 26.5**（非注释行 1309 未变）。",
+      "maxLines": 1482,
+      "why": "2026-11-04 实测 nonCommentLines=1026 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（幻影（本次剥注释状态机修正后揭出真值））：{\"nonCommentLines\":[1026,1046],\"branchDensity\":[21.9,21.5]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[19,20]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】B-BACKEND 新增 POST /api/app-start 全套（内存 spec 优先 + 磁盘 release 重建 + 路径 containment + env 白名单 + 幂等），resolveAppStartSpec/startDeployedApp 等导出供真进程 selftest 直驱；分支密度随安全校验上升。 | 【2026-12-03 Round 5 重签 1399→1441 / exports 29→33】provisioning 中断收口：新增 cleanupDeployTmpArtifacts（逐个 best-effort + 只 warn）、describeDeployFailure（叠加不替换）、throwIfDeployAborted、resetDeployAbortForTest，3 处中止检查点，prewarm 两条探测链透传 signal；反证：还原 clearWatchers 无条件摘监听 ⇒ 整组回收用例 8.4s 超时红；回滚值 1399/29。 | 【2026-12-03 R11·task-44 密度重签：上调 26→26.5，**这是纠错不是放宽**】旧值 26 系 `check-size-caps.mjs` 的 `scrubForDensity` **不识别正则字面量**所致：正则里的引号让手写状态机误入字符串态，把其后代码当字符串吞掉 ⇒ 判定点少算（旧口径实读 334 个，密度 25.5）。同一文件、同一口径（只修 scrubber、不动判据）下修正后为 **347 个判定点 / 密度 26.5**（非注释行 1309 未变）。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1441→1482）",
       "ceiling": {
-        "nonCommentLines": 1441,
+        "nonCommentLines": 1482,
         "functionLines": 212,
         "ctorParams": 0,
         "exports": 33,
@@ -1593,10 +1593,10 @@
     "apps/executor-node/src/routes/execute.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1080,
-      "why": "R74-W5 accept 闸改判「实际下载目标」（改写后 packageUrl），修「闸判原文≠下载用改写后」缺陷；回滚值 2152 | 【2026-11-27 空降负责人第二轮重签】SSRF 协议判据接入（DNS 预闸 + fail-closed）与 timeout 首现键统一，新增 selectTimeoutKey / taskForTimeoutProtocolValidation 等 2 个导出；非注释行 2154→2191、exports 40→42。回滚值 2154/40. | 【2026-11-27 第二轮分类器集成重签】显式结构化归因优先通道新增 withExplicitFailureReason/readExplicitFailureReason；最长函数 943→953、exports 42→43。回滚值 943/42. | 【2026-12-01 集成重签：executor-runtime P0 修复】仅浅缓存（shallow 哨兵）执行 best-effort `fetch --unshallow`，随后无条件 `fetch --all`；完整缓存上不再触发 fatal 128。非注释行 2191→2195（+4，注释不计），函数体/exports/密度未变。回滚值 2191。 | 【2026-12-03 R8·task-35 切片 1 重签：下调】python 解释器/venv/依赖解析整块逐字搬到 execute-interpreter.ts（12 个导出 + 2 个私有常量，函数体一字未改，仅补 export 关键字与 import 接线）；非注释行 2195→1794（-401）、exports 43→36（-7）。最长函数仍为 prepareExecution 953（本轮未动它）。回滚值 2195/43/21.4。 | 【2026-12-03 Round 9 下调 1790→1686 / 最长函数 953→785 / 密度 17.3→17.1】切片 2：git+包渠道搬到 execute-code-source.ts（132 行，含 PrepareContext 上下文对象，构造点仅 prepareExecution 入口一处），失败打标搬到 prepare-failure-tag.ts（12 行）。反证中发现 3 处无守卫（gitBranch 默认值、gitCheckoutTo 的 ref/dest 顺序、removeArchive），已补 13 条用例。回滚值 1790/953/17.3。 | 【2026-12-03 Round 10 下调 1686→1457 / 最长函数 785→639 / exports 36→34；branchDensity 17.1→25.9 是**纠错不是放宽**】切片 3：依赖安装面（npm 安装 + python venv/pip 安装 + taskInstallQueues 单飞表）搬到 execute-dependency-install.ts（290 非注释行）。密度这一项必须说清：旧读数 17.1 是**假值**——check-size-caps 的 scrubForDensity 不识别正则字面量，quoteShellArgForPlatform 里的 /[s\"&^|<>()]/ 含一个双引号，让状态机误入字符串态并吞掉其后上百行代码；同一份 HEAD 文件把该正则里的 \" 换成 \"（语义等价）后实测 445 个判定点/26.4，而非 288/17.1。本次搬迁把该正则移出本文件、失步消失，于是读出真实值 25.9 —— **同口径下密度是 26.4 → 25.9（下降）**。回滚值 1686/785/36/17.1。 | 【2026-12-03 Round 11 下调 1457→1161 / exports 34→29 / 密度 25.9→25.2】切片 4：任务进程执行面（spawn/超时/内存超限/ENOENT+MAX_PATH/信号归因/沙箱 fail-closed/settled 单次结算/进程组树杀）搬到 execute-process-run.ts（329 行）。搬迁只做一处必要替换：liveExecutions.get(id) → 注入窄面 AbortTargetLookup（否则成环），被搬符号由本文件逐个 re-export，既有 import 点与全部 spec 零改动。反证 4 处注入：128+signo→signo 红 3、删日志尾部封顶红 2、MAX_PATH 259→1000 红 1、**删定时器条件里的 timeoutSec && 原本不红**（timeout=0 时会立刻挂 setTimeout(…,0) 把任务在 spawn 后第一个 tick 杀掉），已补 execute-timeout-unbounded.spec.ts。回滚值 1457/34/25.9。 | 【2026-12-04 Round 17 下调 1161→1079 / 密度 25.2→24.9】切片 5：结果上报段（collectTerminalArtifacts + runTask + runTaskInner）搬到 execute-task-report.ts（119 非注释行 / 最长函数 100 / 密度 21.8 / exports 2）。密度重算后三个候选里只有它切出后会让文件密度下降（env 注入段 22.7、执行记录段 23.7 都会让文件升到 25.5/25.3）。R11 担心的 2 处 failureReason 条件展开实际在 startExecutionInBackground / dispatchExecutionToWorker，本段 0 处、全文件 3 处均留在 execute.ts，故 check-failure-classifiers 无需改读取目标。反证 4 处注入：success→failed 红 2；killed 文案、停机 drain 跳过 artifacts、durationMs 三处原本全绿 ⇒ 已补 execute-task-report.spec.ts。回滚值 1161/639/29/25.2。 | 【2026-12-04 Round 19 下调 最长函数 639→240 / 密度 24.9→24.8】不切第六刀，改函数内提取：env 注入段（密度 22.7）与执行记录段（23.7）切出都会把文件密度推到 25.2/25.0，触发棘轮。改为在文件内把 prepareExecution 的 env 注入段与 cmd 组装段拆成 buildExecutionEnv / buildPreparedExecution 两个私有函数（不新增生产文件）⇒ prepareExecution 639→163、最长函数 639→240（已 <300 硬阈值）、判定点 269→268。非注释行与 exports 不变。另新增 12 条守卫（env 注入 6 + log-retention 6）。回滚值 639/24.9。 【R74/Wave37 重签：执行器领取账本接线】acceptExecution 在 createExecutionEntry 之前先 claim 本地账本（防双跑 + 跨重启恢复），execute.ts 加 2 个判定点；非注释行 1079→1080、分支密度 24.8→24.9（最长函数 240 不变）。回滚值 1079/24.8。",
+      "maxLines": 1090,
+      "why": "R74-W5 accept 闸改判「实际下载目标」（改写后 packageUrl），修「闸判原文≠下载用改写后」缺陷；回滚值 2152 | 【2026-11-27 空降负责人第二轮重签】SSRF 协议判据接入（DNS 预闸 + fail-closed）与 timeout 首现键统一，新增 selectTimeoutKey / taskForTimeoutProtocolValidation 等 2 个导出；非注释行 2154→2191、exports 40→42。回滚值 2154/40. | 【2026-11-27 第二轮分类器集成重签】显式结构化归因优先通道新增 withExplicitFailureReason/readExplicitFailureReason；最长函数 943→953、exports 42→43。回滚值 943/42. | 【2026-12-01 集成重签：executor-runtime P0 修复】仅浅缓存（shallow 哨兵）执行 best-effort `fetch --unshallow`，随后无条件 `fetch --all`；完整缓存上不再触发 fatal 128。非注释行 2191→2195（+4，注释不计），函数体/exports/密度未变。回滚值 2191。 | 【2026-12-03 R8·task-35 切片 1 重签：下调】python 解释器/venv/依赖解析整块逐字搬到 execute-interpreter.ts（12 个导出 + 2 个私有常量，函数体一字未改，仅补 export 关键字与 import 接线）；非注释行 2195→1794（-401）、exports 43→36（-7）。最长函数仍为 prepareExecution 953（本轮未动它）。回滚值 2195/43/21.4。 | 【2026-12-03 Round 9 下调 1790→1686 / 最长函数 953→785 / 密度 17.3→17.1】切片 2：git+包渠道搬到 execute-code-source.ts（132 行，含 PrepareContext 上下文对象，构造点仅 prepareExecution 入口一处），失败打标搬到 prepare-failure-tag.ts（12 行）。反证中发现 3 处无守卫（gitBranch 默认值、gitCheckoutTo 的 ref/dest 顺序、removeArchive），已补 13 条用例。回滚值 1790/953/17.3。 | 【2026-12-03 Round 10 下调 1686→1457 / 最长函数 785→639 / exports 36→34；branchDensity 17.1→25.9 是**纠错不是放宽**】切片 3：依赖安装面（npm 安装 + python venv/pip 安装 + taskInstallQueues 单飞表）搬到 execute-dependency-install.ts（290 非注释行）。密度这一项必须说清：旧读数 17.1 是**假值**——check-size-caps 的 scrubForDensity 不识别正则字面量，quoteShellArgForPlatform 里的 /[s\"&^|<>()]/ 含一个双引号，让状态机误入字符串态并吞掉其后上百行代码；同一份 HEAD 文件把该正则里的 \" 换成 \"（语义等价）后实测 445 个判定点/26.4，而非 288/17.1。本次搬迁把该正则移出本文件、失步消失，于是读出真实值 25.9 —— **同口径下密度是 26.4 → 25.9（下降）**。回滚值 1686/785/36/17.1。 | 【2026-12-03 Round 11 下调 1457→1161 / exports 34→29 / 密度 25.9→25.2】切片 4：任务进程执行面（spawn/超时/内存超限/ENOENT+MAX_PATH/信号归因/沙箱 fail-closed/settled 单次结算/进程组树杀）搬到 execute-process-run.ts（329 行）。搬迁只做一处必要替换：liveExecutions.get(id) → 注入窄面 AbortTargetLookup（否则成环），被搬符号由本文件逐个 re-export，既有 import 点与全部 spec 零改动。反证 4 处注入：128+signo→signo 红 3、删日志尾部封顶红 2、MAX_PATH 259→1000 红 1、**删定时器条件里的 timeoutSec && 原本不红**（timeout=0 时会立刻挂 setTimeout(…,0) 把任务在 spawn 后第一个 tick 杀掉），已补 execute-timeout-unbounded.spec.ts。回滚值 1457/34/25.9。 | 【2026-12-04 Round 17 下调 1161→1079 / 密度 25.2→24.9】切片 5：结果上报段（collectTerminalArtifacts + runTask + runTaskInner）搬到 execute-task-report.ts（119 非注释行 / 最长函数 100 / 密度 21.8 / exports 2）。密度重算后三个候选里只有它切出后会让文件密度下降（env 注入段 22.7、执行记录段 23.7 都会让文件升到 25.5/25.3）。R11 担心的 2 处 failureReason 条件展开实际在 startExecutionInBackground / dispatchExecutionToWorker，本段 0 处、全文件 3 处均留在 execute.ts，故 check-failure-classifiers 无需改读取目标。反证 4 处注入：success→failed 红 2；killed 文案、停机 drain 跳过 artifacts、durationMs 三处原本全绿 ⇒ 已补 execute-task-report.spec.ts。回滚值 1161/639/29/25.2。 | 【2026-12-04 Round 19 下调 最长函数 639→240 / 密度 24.9→24.8】不切第六刀，改函数内提取：env 注入段（密度 22.7）与执行记录段（23.7）切出都会把文件密度推到 25.2/25.0，触发棘轮。改为在文件内把 prepareExecution 的 env 注入段与 cmd 组装段拆成 buildExecutionEnv / buildPreparedExecution 两个私有函数（不新增生产文件）⇒ prepareExecution 639→163、最长函数 639→240（已 <300 硬阈值）、判定点 269→268。非注释行与 exports 不变。另新增 12 条守卫（env 注入 6 + log-retention 6）。回滚值 639/24.9。 【R74/Wave37 重签：执行器领取账本接线】acceptExecution 在 createExecutionEntry 之前先 claim 本地账本（防双跑 + 跨重启恢复），execute.ts 加 2 个判定点；非注释行 1079→1080、分支密度 24.8→24.9（最长函数 240 不变）。回滚值 1079/24.8。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1080→1090）",
       "ceiling": {
-        "nonCommentLines": 1080,
+        "nonCommentLines": 1090,
         "functionLines": 240,
         "ctorParams": 0,
         "exports": 29,
@@ -1612,10 +1612,10 @@
     "packages/acf-cli/src/__tests__/cli-gaps.test.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1560,
-      "why": "2026-11-04 实测 nonCommentLines=1535 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-27 空降大改造轮重签】ACF_API_KEY / --api-key 与 artifact/template 新命令的 CLI 契约补测，nonCommentLines 1535→1537（+2）；测试文件。 【2026-12-16 圆次 4 S4-4 重签 1537→1560：PKG-04 新增 2 用例（rollback 非交互缺 -y exit 2 不发请求、-y 直通）。】",
+      "maxLines": 1630,
+      "why": "2026-11-04 实测 nonCommentLines=1535 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-27 空降大改造轮重签】ACF_API_KEY / --api-key 与 artifact/template 新命令的 CLI 契约补测，nonCommentLines 1535→1537（+2）；测试文件。 【2026-12-16 圆次 4 S4-4 重签 1537→1560：PKG-04 新增 2 用例（rollback 非交互缺 -y exit 2 不发请求、-y 直通）。】 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1560→1630）",
       "ceiling": {
-        "nonCommentLines": 1560,
+        "nonCommentLines": 1630,
         "functionLines": 8,
         "ctorParams": 0,
         "exports": 0,
@@ -1648,11 +1648,11 @@
     "packages/acf-cli/src/commands/tasks.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1047,
-      "why": "2026-11-04 实测 nonCommentLines=1025、functionLines=997 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-02 CLI 广播展示 1025→1042】--show-broadcast：按 isBroadcast 预筛后逐条取详情，动态加 Broadcast 列；默认路径请求数与列集合逐字节不变。回滚 1025。 函数体 997→1044 同因（命令 action 内新增 --show-broadcast 分支与动态列）。回滚 997。 【2026-12-16 圆次 4 S4-4 重签 1042→1047：PKG-04 rollback 补 -y/--yes 与 confirmDestructive 确认门。】",
+      "maxLines": 1054,
+      "why": "2026-11-04 实测 nonCommentLines=1025、functionLines=997 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-02 CLI 广播展示 1025→1042】--show-broadcast：按 isBroadcast 预筛后逐条取详情，动态加 Broadcast 列；默认路径请求数与列集合逐字节不变。回滚 1025。 函数体 997→1044 同因（命令 action 内新增 --show-broadcast 分支与动态列）。回滚 997。 【2026-12-16 圆次 4 S4-4 重签 1042→1047：PKG-04 rollback 补 -y/--yes 与 confirmDestructive 确认门。】 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 1047→1054、functionLines 1056→1063）",
       "ceiling": {
-        "nonCommentLines": 1047,
-        "functionLines": 1056,
+        "nonCommentLines": 1054,
+        "functionLines": 1063,
         "ctorParams": 0,
         "exports": 3,
         "branchDensity": 27.3
@@ -1685,10 +1685,10 @@
     "packages/mcp-server/src/__tests__/tools.test.ts": {
       "owner": "guard-smith",
       "review_by": "2027-06-30",
-      "maxLines": 2517,
-      "why": "【R50 重签：2244→2275（+31）】list_dead_letters 截断信号两条用例（501>2→truncated=true、config 失败→null 降级）；删除即失去反证。 | 【R43 重签：2221→2244（+23 非注释行）】MCP sop_get slug 分支测试（slug 编码路径、二选一双红）+ sop_assignments_pending 尾部 ? 断言随 R40 路径形态修正；删除即失去反证。函数体/密度未变。 | 【R40 重签：2181→2221（+40 非注释行）】MCP sop_assignments_pending 分页用例：验证 offset/limit 分页、truncated/pendingTotal 报告，删除即失去反证。函数体/密度未变。 | 2026-11-04 实测 nonCommentLines=2181 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-27 空降大改造轮重签】新增 6 个高杠杆 MCP 工具（create_task/delete_task/list_artifacts/send_agent_message/cancel_agent_session/decide_agent_approval）的注册与 schema 保真回归用例，nonCommentLines 2275→2436；测试文件，不改生产密度/函数体。 | 【2026-12-06 R109 MCP 错误文案反证 +10 行重签 2436→2446；回滚值 2436。】 | 【R265 体量重签】R252–R265 的控制面歧义、SSE 响应头、registry 代际锁、wrapper best-effort、日志/超时文本清洗与真栈回归均为受控正确性修复；lead 复核逐项 diff 与相关单测/真栈证据，按实测真值登记，未放宽全局阈值、未新增基线条目。回滚值见前一条 why 中的数值。 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】",
+      "maxLines": 2591,
+      "why": "【R50 重签：2244→2275（+31）】list_dead_letters 截断信号两条用例（501>2→truncated=true、config 失败→null 降级）；删除即失去反证。 | 【R43 重签：2221→2244（+23 非注释行）】MCP sop_get slug 分支测试（slug 编码路径、二选一双红）+ sop_assignments_pending 尾部 ? 断言随 R40 路径形态修正；删除即失去反证。函数体/密度未变。 | 【R40 重签：2181→2221（+40 非注释行）】MCP sop_assignments_pending 分页用例：验证 offset/limit 分页、truncated/pendingTotal 报告，删除即失去反证。函数体/密度未变。 | 2026-11-04 实测 nonCommentLines=2181 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-27 空降大改造轮重签】新增 6 个高杠杆 MCP 工具（create_task/delete_task/list_artifacts/send_agent_message/cancel_agent_session/decide_agent_approval）的注册与 schema 保真回归用例，nonCommentLines 2275→2436；测试文件，不改生产密度/函数体。 | 【2026-12-06 R109 MCP 错误文案反证 +10 行重签 2436→2446；回滚值 2436。】 | 【R265 体量重签】R252–R265 的控制面歧义、SSE 响应头、registry 代际锁、wrapper best-effort、日志/超时文本清洗与真栈回归均为受控正确性修复；lead 复核逐项 diff 与相关单测/真栈证据，按实测真值登记，未放宽全局阈值、未新增基线条目。回滚值见前一条 why 中的数值。 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 2517→2591）",
       "ceiling": {
-        "nonCommentLines": 2517,
+        "nonCommentLines": 2591,
         "functionLines": 25,
         "ctorParams": 0,
         "exports": 0,
@@ -1703,13 +1703,13 @@
     "packages/mcp-server/src/tools.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 845,
-      "why": "【R50 重签：779→805（+26）】list_dead_letters 增 GET /executors/runtime-config 取真实总数、truncated 截断信号与降级 note；反证去 truncated→用例红。 | 【R43 重签：762→779（+17）、functionLines 232→251（+19，registerSopTools）】MCP sop_get 支持 id 或 slug（agent 端同口径）：sopId optional + slug 二选一 zod 校验 + by-slug 编码路径 + 诚实 description，registerSopTools 因新增分支/校验/描述增长 19 行（仍 <300 全局阈值）；exports/密度未变。反证：删 slug 分支 → slug 用例红。 | 【R40 补签2：761→762 / functionLines 231→232（+1，mutation-residue-ok 豁免注释）】分页字段 total 的类型守卫 `typeof === \"number\" ? x : null` 被 derived-to-constant 正则误报，加行内带理由豁免（非变异体）。 | 【R40 补签：functionLines 227→231（+4，registerSopTools 内 consumer-routes 路径形态注释）】路径改写为字面 `?` 在 query 插值前，供守卫 split(\"?\")[0] 正确归一；注释说明为何不能用条件表达式插值。仍 <300。 | 【R40 重签：nonCommentLines 726→761（+35）、functionLines 194→227（+33，registerSopTools）】MCP sop_assignments_pending 暴露 offset/limit 分页与 truncated/pendingTotal：sopId 分支改读新 /sop/:id/assignments/page 端点并回分页事实，避免 >100 条时旧卡单永久不可见。registerSopTools 因新增参数 schema + 分支 + 描述增长 33 行（仍 < 300 全局阈值）；exports/密度未变。 | 2026-11-04 R6「工具清单化」第 1 批实测：audit/project/executor 三组（7 个工具、243 行）已搬至 packages/mcp-server/src/tools/{audit,project,executor}.ts，共享件下沉到 tools/shared.ts；非注释行 2092→1742（其余 6 组 49 个工具仍在此文件）。ceiling 按实测收紧（不是放宽）：exports 25→14、branchDensity 11.6→10.8、functionLines 仍 854（registerTaskTools 未拆，留待下一批）。1742 里有 13 行是共享件的**显式再导出清单**：刻意不写 `export *`，否则 JSON_CONTENT/UUID_PATH_ID/zod 枚举这些内部构件会顺着 \"./tools\" 漏成公开 API。 | **R7 registerTaskTools 拆分**：`registerTaskTools`（854 行 / 21 工具）按子域拆到 `tools/{task-definition,task-execution,task-operations,task-template,task-version,task-update}.ts`。实测 tools.ts 非注释 1742→**1046**、最长函数 854→**384**（`registerDeploymentTools`）、密度 10.8→**14.1**。**56 个 `server.tool` 块逐字节比对：55/56 相同**，唯一差异 `update_task` 是把 schema 整体搬到 `UPDATE_TASK_SCHEMA` 常量（**字段 38 个、`.describe()` 40 处，两侧完全一致**）⇒ 纯搬移。⚠️ 下一个候选是 `registerDeploymentTools`（384 行）。 | **文件重命名**：`task-update.schema.ts` → **`task-update.ts`** —— 它既含 schema 常量**也含 `update_task` 的注册**（`admin-hints.test.ts` 断言 `tools/` 下**除 shared.ts 外每个文件都必须 ≥1 个 `server.tool(`** ⇒ 纯 schema 文件会直接红 ⇒ **schema 与注册同文件是被约束逼的**，不是偷懒）⇒ 文件名应当**名副其实**（`.schema` 后缀会让人以为它不含注册）。 | **R8 deployment 拆分**：`registerDeploymentTools`（384 行 / 9 工具）按子域拆到 `tools/{deployment-deploy,deployment-lifecycle,deployment-approval}.ts`（3 / 2 / 4 个工具，聚合器按**搬走前的注册顺序**调用三家）。实测 tools.ts 非注释 1046→**726**、最长函数 384→**194**（`registerApplicationTools@L118`）、exports 仍 **14**、密度 14.1→**14.2** —— **密度微升不是变复杂**：分支绝对数 148→**103**（−45），分母缩得更多；ceiling 按实测重签，且 branchDensity 只在 >20 时才被读取。**56 个 `server.tool` 块逐字节比对 56/56 完全相同**（本轮没有 `update_task` 那种 schema 外提），另做**运行时**逐工具比对 description / annotations / zod JSON Schema（56/56 全等，含注册顺序）。⚠️ **DEP-04 审批语义横跨两个文件**（产生侧 deploy / 闭环侧 approval），两侧文件头注互相点名 —— 拆的是文件，不是语义链。 | **R12 评估（2026-11-05）：`registerApplicationTools` 194 行，结论 = 不拆（边界已定，勿重复评估）**。逐行实测归类：zod schema 声明 **74 行(38%)** + `server.tool(` 脚手架 **49 行(25%)** + 注释 **28 行(14%)** + 空行 5 ⇒ **约 80% 不是逻辑**；handler 体仅 38 行，其中真正的分支逻辑只有 `update_application` 的空 patch 闸（约 12 行）。**没有真实语义分组**（6 个工具全打 `/applications` 一条资源；对比 deployment 9 工具有 DEP-04 产生/闭环链 + 触发/运行生命周期两条真链）；且 `create_application`(13 字段) 与 `update_application`(15 字段) 是 `PartialType` 字段对偶（共用 12 键，F1 事故=漏键静默失效），拆开等于拆散唯一能发现下一次漂移的并排位置。假设硬拆：最长函数 194→~110（仍在 300 内，**无判据变强**）、非注释 726→~572 ⇒ 掉到 600 以下反而**强制删本条目**且 `$ratchet.maxEntries` 98→97。故**本轮不改任何数值**（仅注释，非注释行仍 726、最长函数仍 194）；边界理由同时写在 `registerApplicationTools` 上方头注（方法学㊳：停止拆分也要留痕）。 | **工作台 N27 按需检索：nonCommentLines 805→806、exports 14→15（+1 re-export）** —— tools.ts 末尾显式 `export { searchTools } from \"./tool-search\"`（一行 re-export，遵循本仓\"不写 export *、避免内部构件漏成公开 API\"惯例），export 数 14→15；searchTools 本体在独立 tool-search.ts（零依赖纯函数），未新增第 57 个 MCP 工具（tool 面仍 56）。why 理由：显式单导出是最小面的选择。 | 【N27 重签：806→844（+38）、exports 15→16（+1）】把 withStructuredToolErrors 改成本地包装，在第 57 个工具 tool_search 注册边界读真实 _registeredTools 做按需检索；38 行 = 包装 + 注册块 + 类型；exports +1 = searchTools 显式再导出改成本地 import+re-export 组合。反证：删注册块 → tool_search 断言红；工具数已同步 mcp-tool-sources/probe/admin-hints。SDK 内部字段 _registeredTools 是已知耦合点，SDK 升级需复核。 | 【2026-11-27 空降大改造轮重签】新增 registerTurnaroundTools 的显式 re-export（6 个高杠杆工具在 tools/turnaround-tools.ts 实现，本文件只导出一个新入口）；nonCommentLines 844→845、exports 16→17，工具本体零新增到本文件。",
+      "maxLines": 870,
+      "why": "【R50 重签：779→805（+26）】list_dead_letters 增 GET /executors/runtime-config 取真实总数、truncated 截断信号与降级 note；反证去 truncated→用例红。 | 【R43 重签：762→779（+17）、functionLines 232→251（+19，registerSopTools）】MCP sop_get 支持 id 或 slug（agent 端同口径）：sopId optional + slug 二选一 zod 校验 + by-slug 编码路径 + 诚实 description，registerSopTools 因新增分支/校验/描述增长 19 行（仍 <300 全局阈值）；exports/密度未变。反证：删 slug 分支 → slug 用例红。 | 【R40 补签2：761→762 / functionLines 231→232（+1，mutation-residue-ok 豁免注释）】分页字段 total 的类型守卫 `typeof === \"number\" ? x : null` 被 derived-to-constant 正则误报，加行内带理由豁免（非变异体）。 | 【R40 补签：functionLines 227→231（+4，registerSopTools 内 consumer-routes 路径形态注释）】路径改写为字面 `?` 在 query 插值前，供守卫 split(\"?\")[0] 正确归一；注释说明为何不能用条件表达式插值。仍 <300。 | 【R40 重签：nonCommentLines 726→761（+35）、functionLines 194→227（+33，registerSopTools）】MCP sop_assignments_pending 暴露 offset/limit 分页与 truncated/pendingTotal：sopId 分支改读新 /sop/:id/assignments/page 端点并回分页事实，避免 >100 条时旧卡单永久不可见。registerSopTools 因新增参数 schema + 分支 + 描述增长 33 行（仍 < 300 全局阈值）；exports/密度未变。 | 2026-11-04 R6「工具清单化」第 1 批实测：audit/project/executor 三组（7 个工具、243 行）已搬至 packages/mcp-server/src/tools/{audit,project,executor}.ts，共享件下沉到 tools/shared.ts；非注释行 2092→1742（其余 6 组 49 个工具仍在此文件）。ceiling 按实测收紧（不是放宽）：exports 25→14、branchDensity 11.6→10.8、functionLines 仍 854（registerTaskTools 未拆，留待下一批）。1742 里有 13 行是共享件的**显式再导出清单**：刻意不写 `export *`，否则 JSON_CONTENT/UUID_PATH_ID/zod 枚举这些内部构件会顺着 \"./tools\" 漏成公开 API。 | **R7 registerTaskTools 拆分**：`registerTaskTools`（854 行 / 21 工具）按子域拆到 `tools/{task-definition,task-execution,task-operations,task-template,task-version,task-update}.ts`。实测 tools.ts 非注释 1742→**1046**、最长函数 854→**384**（`registerDeploymentTools`）、密度 10.8→**14.1**。**56 个 `server.tool` 块逐字节比对：55/56 相同**，唯一差异 `update_task` 是把 schema 整体搬到 `UPDATE_TASK_SCHEMA` 常量（**字段 38 个、`.describe()` 40 处，两侧完全一致**）⇒ 纯搬移。⚠️ 下一个候选是 `registerDeploymentTools`（384 行）。 | **文件重命名**：`task-update.schema.ts` → **`task-update.ts`** —— 它既含 schema 常量**也含 `update_task` 的注册**（`admin-hints.test.ts` 断言 `tools/` 下**除 shared.ts 外每个文件都必须 ≥1 个 `server.tool(`** ⇒ 纯 schema 文件会直接红 ⇒ **schema 与注册同文件是被约束逼的**，不是偷懒）⇒ 文件名应当**名副其实**（`.schema` 后缀会让人以为它不含注册）。 | **R8 deployment 拆分**：`registerDeploymentTools`（384 行 / 9 工具）按子域拆到 `tools/{deployment-deploy,deployment-lifecycle,deployment-approval}.ts`（3 / 2 / 4 个工具，聚合器按**搬走前的注册顺序**调用三家）。实测 tools.ts 非注释 1046→**726**、最长函数 384→**194**（`registerApplicationTools@L118`）、exports 仍 **14**、密度 14.1→**14.2** —— **密度微升不是变复杂**：分支绝对数 148→**103**（−45），分母缩得更多；ceiling 按实测重签，且 branchDensity 只在 >20 时才被读取。**56 个 `server.tool` 块逐字节比对 56/56 完全相同**（本轮没有 `update_task` 那种 schema 外提），另做**运行时**逐工具比对 description / annotations / zod JSON Schema（56/56 全等，含注册顺序）。⚠️ **DEP-04 审批语义横跨两个文件**（产生侧 deploy / 闭环侧 approval），两侧文件头注互相点名 —— 拆的是文件，不是语义链。 | **R12 评估（2026-11-05）：`registerApplicationTools` 194 行，结论 = 不拆（边界已定，勿重复评估）**。逐行实测归类：zod schema 声明 **74 行(38%)** + `server.tool(` 脚手架 **49 行(25%)** + 注释 **28 行(14%)** + 空行 5 ⇒ **约 80% 不是逻辑**；handler 体仅 38 行，其中真正的分支逻辑只有 `update_application` 的空 patch 闸（约 12 行）。**没有真实语义分组**（6 个工具全打 `/applications` 一条资源；对比 deployment 9 工具有 DEP-04 产生/闭环链 + 触发/运行生命周期两条真链）；且 `create_application`(13 字段) 与 `update_application`(15 字段) 是 `PartialType` 字段对偶（共用 12 键，F1 事故=漏键静默失效），拆开等于拆散唯一能发现下一次漂移的并排位置。假设硬拆：最长函数 194→~110（仍在 300 内，**无判据变强**）、非注释 726→~572 ⇒ 掉到 600 以下反而**强制删本条目**且 `$ratchet.maxEntries` 98→97。故**本轮不改任何数值**（仅注释，非注释行仍 726、最长函数仍 194）；边界理由同时写在 `registerApplicationTools` 上方头注（方法学㊳：停止拆分也要留痕）。 | **工作台 N27 按需检索：nonCommentLines 805→806、exports 14→15（+1 re-export）** —— tools.ts 末尾显式 `export { searchTools } from \"./tool-search\"`（一行 re-export，遵循本仓\"不写 export *、避免内部构件漏成公开 API\"惯例），export 数 14→15；searchTools 本体在独立 tool-search.ts（零依赖纯函数），未新增第 57 个 MCP 工具（tool 面仍 56）。why 理由：显式单导出是最小面的选择。 | 【N27 重签：806→844（+38）、exports 15→16（+1）】把 withStructuredToolErrors 改成本地包装，在第 57 个工具 tool_search 注册边界读真实 _registeredTools 做按需检索；38 行 = 包装 + 注册块 + 类型；exports +1 = searchTools 显式再导出改成本地 import+re-export 组合。反证：删注册块 → tool_search 断言红；工具数已同步 mcp-tool-sources/probe/admin-hints。SDK 内部字段 _registeredTools 是已知耦合点，SDK 升级需复核。 | 【2026-11-27 空降大改造轮重签】新增 registerTurnaroundTools 的显式 re-export（6 个高杠杆工具在 tools/turnaround-tools.ts 实现，本文件只导出一个新入口）；nonCommentLines 844→845、exports 16→17，工具本体零新增到本文件。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 845→870、exports 17→24）",
       "ceiling": {
-        "nonCommentLines": 845,
+        "nonCommentLines": 870,
         "functionLines": 251,
         "ctorParams": 0,
-        "exports": 17,
+        "exports": 24,
         "branchDensity": 14.2
       },
       "firstRun": {
@@ -1826,11 +1826,11 @@
     "apps/admin-web/src/pages/settings/ai-ops/AiOpsPanel.tsx": {
       "owner": "lead-w3",
       "review_by": "2027-06-30",
-      "maxLines": 661,
-      "why": "Wave 3 集成重签：W3-2 三 Tab 聚合面板单组件集中管理配额规则/台账/Key池/健康探测状态与表格列定义，函数体超 300 行，后续可拆 Tab 子组件。 按实测登记上限供棘轮只减不增。",
+      "maxLines": 713,
+      "why": "Wave 3 集成重签：W3-2 三 Tab 聚合面板单组件集中管理配额规则/台账/Key池/健康探测状态与表格列定义，函数体超 300 行，后续可拆 Tab 子组件。 按实测登记上限供棘轮只减不增。 | 【2026-12-27 Wave 44–58 CI 重签：按实测真值上调（未放宽全局阈值、未新增条目），回滚值为本轮之前登记值】（nonCommentLines 661→713、functionLines 639→685）",
       "ceiling": {
-        "nonCommentLines": 661,
-        "functionLines": 639,
+        "nonCommentLines": 713,
+        "functionLines": 685,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 8.9

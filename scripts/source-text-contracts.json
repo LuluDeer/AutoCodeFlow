@@ -1753,7 +1753,7 @@
       "id": "STC-101",
       "tier": "P1",
       "spec": "packages/mcp-server/src/__tests__/tools.test.ts",
-      "specLine": 2541,
+      "specLine": 2633,
       "needle": "const src = readFileSync(join(__dirname, \"..\", \"index.ts\"), \"utf8\");",
       "reads": [
         "packages/mcp-server/src/index.ts"
@@ -1763,7 +1763,7 @@
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "读 packages/mcp-server/src/index.ts 源码断工具清单；packages/ 本轮不拆。 【2026-12-06 R109 MCP 错误文案反证插行 2429→2456，同步 specLine；needle 未变。】"
+      "dispositionNote": "读 packages/mcp-server/src/index.ts 源码断工具清单；packages/ 本轮不拆。 【2026-12-06 R109 MCP 错误文案反证插行 2429→2456，同步 specLine；needle 未变。】 【2026-12-27 CI 修复：spec 行号漂移 2541→2633，同步 specLine；needle 未变。】"
     },
     {
       "id": "STC-102",
@@ -2667,7 +2667,7 @@
       "id": "STC-155",
       "tier": "P1",
       "spec": "apps/executor-node/src/__tests__/executor-protocol-endpoints.spec.ts",
-      "specLine": 429,
+      "specLine": 459,
       "needle": "return readFileSync(path.join(REPO_ROOT, rel), 'utf-8');",
       "reads": [
         "packages/executor-protocol/protocol.json",
@@ -2684,7 +2684,7 @@
       "owner": "executor-parity",
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
-      "dispositionNote": "**这条的源文本断言就是判据本身**，不是「顺手读源码」：C8 的缺陷形态是「协议登记了但实现没有 / 实现了但没登记」，而协议与实现之间没有任何编译期耦合 —— 只有把两侧的**文本集合**取出来才能对拍（import 符号做不到：路由注册是 express 运行时字符串）。故 keep-and-accept。⚠️ 脆弱点已被显式兜住：① 扫描器带结构下界（挂载数 / router 数 / 路由数 / desktop 文件数 / 字面量数），改扫描面会让它**红**而不是静默变空；② 变异自检证明「删一条登记」「多打一条路由」「retryable: false」都会红。若将来把 /api 路由搬进别的模块形态（如路由表常量），必须同批改 parseMounts / parseRouterSource 的正则与本次 specLine/needle。"
+      "dispositionNote": "**这条的源文本断言就是判据本身**，不是「顺手读源码」：C8 的缺陷形态是「协议登记了但实现没有 / 实现了但没登记」，而协议与实现之间没有任何编译期耦合 —— 只有把两侧的**文本集合**取出来才能对拍（import 符号做不到：路由注册是 express 运行时字符串）。故 keep-and-accept。⚠️ 脆弱点已被显式兜住：① 扫描器带结构下界（挂载数 / router 数 / 路由数 / desktop 文件数 / 字面量数），改扫描面会让它**红**而不是静默变空；② 变异自检证明「删一条登记」「多打一条路由」「retryable: false」都会红。若将来把 /api 路由搬进别的模块形态（如路由表常量），必须同批改 parseMounts / parseRouterSource 的正则与本次 specLine/needle。 【2026-12-27 CI 修复：spec 行号漂移 429→459，同步 specLine；needle 未变。】"
     },
     {
       "id": "STC-156",
@@ -2749,6 +2749,40 @@
       "owner": "arch-core",
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-160",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/motion-polish-css.test.ts",
+      "specLine": 335,
+      "needle": "const mainSrc = readFileSync(MAIN_TSX, 'utf-8');",
+      "reads": [
+        "apps/admin-web/src/main.tsx",
+        "apps/admin-web/src/styles/motion-polish.css",
+        "apps/admin-web/src/styles/workbench-polish.css"
+      ],
+      "asserts": "读 main.tsx 与两份精修 CSS 源码文本：入口 import 接线、无 transition: all/布局属性过渡、显式 transition-property、prefers-reduced-motion 全覆盖、暗色主题成对覆盖（并用恶意 CSS 片段反证）",
+      "disposition": "keep-and-accept",
+      "owner": "web-ui",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "dispositionNote": "判据对象就是 CSS/入口文件的文本形态（禁止裸写 transition: all、必须带 reduced-motion 降级、暗色令牌成对），运行时 DOM 观测不到「CSS 里有没有写死白底或漏写降级」⇒ 只能读源码文本；若改选择器/令牌/入口 import，必须同批更新本 spec 与 needle。"
+    },
+    {
+      "id": "STC-161",
+      "tier": "P1",
+      "spec": "apps/executor-node/src/main-shutdown.spec.ts",
+      "specLine": 35,
+      "needle": "const mainSource = fs.readFileSync(MAIN_TS_PATH, 'utf8');",
+      "reads": [
+        "apps/executor-node/src/main.ts"
+      ],
+      "asserts": "从 main.ts 源码中提取并转译 createShutdownCoordinator，在隔离 VM 中执行以回归关停重入保护与硬退出看门狗，并断言信号处理走统一协调器（不直接 import main.ts，避免触发 dotenv 与 Express 启动）",
+      "disposition": "keep-and-accept",
+      "owner": "executor-parity",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "dispositionNote": "断言对象就是 main.ts 的关停接线形态：直接 import main.ts 会加载 dotenv 并起 Express，违反 executor-node spec 环境隔离守卫，只有从源码提取协调器函数才能在零网络/零环境副作用下回归；若重构 main.ts 协调器定义，必须同批调整提取逻辑与 needle。"
     }
   ],
   "discipline": [

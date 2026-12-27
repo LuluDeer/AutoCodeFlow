@@ -131,3 +131,22 @@ export function scanAdminSpawns(scriptsDir) {
   }
   return { offenders, wired, scanned };
 }
+
+/**
+ * 子进程失败诊断摘要：退出码 / 信号 / spawn 错误码 / stderr 尾 / stdout 尾。
+ *
+ * 为什么取尾部：空库迁移链的 TypeORM logging=query 输出可达数百 KB，
+ * 原来的 `String(detail).slice(0, 700)` 只留头部 npm 头 + 几条 query，
+ * 真正的报错（或 spawn 层错误码）全被截掉。诊断统一走这里，失败时可读。
+ */
+export function describeSpawnFailure(result) {
+  if (!result) return "（spawn 无返回）";
+  const lines = [
+    `exit=${result.status ?? "-"} signal=${result.signal ?? "-"} error=${result.error?.code ?? "-"}`,
+  ];
+  const err = String(result.stderr ?? "").trim();
+  const out = String(result.stdout ?? "").trim();
+  if (err) lines.push(`stderr 尾部:\n${err.slice(-1200)}`);
+  if (out) lines.push(`stdout 尾部:\n${out.slice(-1200)}`);
+  return lines.join("\n");
+}

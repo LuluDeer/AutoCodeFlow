@@ -66,6 +66,26 @@ export const ENUMS = [
 
 const SKIP_DIRS = new Set(["node_modules", ".venv", "dist", "build", "out", "coverage"]);
 
+/**
+ * 误报白名单：文件内确有与某枚举 ≥2 个值同名、但语义上与该枚举无关的数组字面量。
+ * `missing` 记录登记时命中的缺失值列表 —— 若未来数组内容变化导致命中形态不同，
+ * 白名单不会静默放行（必须重新确认并更新登记）。
+ */
+export const ALLOWLIST = [
+  {
+    file: "apps/admin-api/src/modules/briefing-schedules/entities/briefing-schedule.entity.ts",
+    reason:
+      "BRIEFING_DELIVERY_CHANNELS 是简报投递渠道（inbox/webhook/im_route/email），不是 AlertChannel 的消费者清单；email/webhook 只是同名巧合",
+    missing: ["dingtalk", "wecom", "slack", "feishu"],
+  },
+  {
+    file: "apps/admin-api/src/modules/im-warroom/entities/im-warroom-channel-binding.entity.ts",
+    reason:
+      "IM_WARROOM_PLATFORMS 是 IM 作战室平台清单（slack/lark/feishu/dingtalk/wecom/generic），不是 AlertChannel 的消费者清单",
+    missing: ["email", "webhook"],
+  },
+];
+
 /** 字符串成员：`= "x"` / `= 'x'`（单引号 T4 补上：旧实现只认双引号，写法一变就"零命中"）。 */
 const MEMBER_RE = /=\s*["']([^"']+)["']/g;
 
@@ -145,6 +165,7 @@ export function check({ root = process.cwd(), enums = ENUMS } = {}) {
   const errors = [];
   const problems = [];
   const stats = { declarations: 0, files: 0, arrayLiterals: 0, values: {} };
+  const allowed = [];
   const srcDir = join(root, SRC_REL);
 
   if (!existsSync(srcDir)) {
@@ -199,11 +220,26 @@ export function check({ root = process.cwd(), enums = ENUMS } = {}) {
         const body = m[1];
         const found = values.filter((v) => body.includes(`"${v}"`) || body.includes(`'${v}'`));
         if (found.length >= 2 && found.length < values.length) {
+          const rel = f.split("\\").join("/");
+          const missing = values.filter((v) => !found.includes(v));
+          const relForMatch = rel.startsWith(root.split("\\").join("/") + "/")
+            ? rel.slice(root.split("\\").join("/").length + 1)
+            : rel;
+          const allow = ALLOWLIST.find(
+            (a) =>
+              a.file === relForMatch &&
+              a.missing.length === missing.length &&
+              a.missing.every((v, i) => v === missing[i]),
+          );
+          if (allow) {
+            allowed.push({ file: relForMatch, line: text.slice(0, m.index).split("\n").length, reason: allow.reason });
+            continue;
+          }
           problems.push({
             name,
-            file: f.split("\\").join("/"),
+            file: rel,
             line: text.slice(0, m.index).split("\n").length,
-            missing: values.filter((v) => !found.includes(v)),
+            missing,
           });
         }
       }
@@ -216,7 +252,8 @@ export function check({ root = process.cwd(), enums = ENUMS } = {}) {
     }
   }
 
-  return { errors, problems, stats };
+  stats.allowed = allowed;
+  return { errors, problems, stats, allowed };
 }
 
 // ── 自检（T4：全部跑真脚本子进程）─────────────────────────────────────────
@@ -417,6 +454,9 @@ if (isMain) {
         "✔ 枚举消费清单一致：登记枚举的每个数组字面量要么是全集，要么占比 <2（不视为清单）；" +
           `同名声明值集合一致（${stats.declarations} 处声明 / ${stats.arrayLiterals} 个数组字面量）。`,
       );
+      for (const a of stats.allowed ?? []) {
+        console.log(`  · ALLOWLIST 豁免：${a.file}:${a.line} —— ${a.reason}`);
+      }
       process.exit(0);
     }
 

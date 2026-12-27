@@ -384,7 +384,17 @@ export function check({ root = process.cwd() } = {}) {
   }
 
   // 入口根：优先从 test:renderer 脚本里解析 `node <*.selftest.mjs>`；解析不到再退回显式清单。
-  // 剥掉两种前缀：全仓相对路径（apps/executor-desktop/src/renderer/…）与脚本里的 src/renderer/…。
+  // 脚本里的入口路径有两种基线：
+  //   · `src/renderer/...`（或全仓相对 apps/executor-desktop/src/renderer/…）→ 相对 renderer 根；
+  //   · `tests/...`（app 根相对：desktop 集成级 selftest，如 local-workspace-tools）→ 相对 apps/executor-desktop。
+  const DESKTOP_APP_REL = "apps/executor-desktop";
+  const desktopAppDir = join(root, DESKTOP_APP_REL);
+  const toDesktopAppRel = (rel) => {
+    let n = normalizeRendererSpec(rel);
+    const p = `${DESKTOP_APP_REL}/`;
+    if (n.startsWith(p)) n = n.slice(p.length);
+    return n;
+  };
   const toRendererRel = (rel) => {
     let n = normalizeRendererSpec(rel);
     for (const p of [`${RENDERER_SRC_REL}/`, "src/renderer/"]) {
@@ -397,15 +407,27 @@ export function check({ root = process.cwd() } = {}) {
   const NODE_SELFTEST_CMD_RE =
     /(?:^|&&|\|\||;)\s*node\s+([^\s&|;]*\.selftest\.mjs)(?![\w.-])/g;
   const rendererEntryRels = RENDERER_ENTRY_RELS.map((rel) => toRendererRel(rel));
-  const scriptEntryRels = typeof testRenderer === "string"
-    ? [...testRenderer.matchAll(NODE_SELFTEST_CMD_RE)].map((m) => toRendererRel(m[1]))
+  const rawScriptEntryRels = typeof testRenderer === "string"
+    ? [...testRenderer.matchAll(NODE_SELFTEST_CMD_RE)].map((m) => m[1])
     : [];
-  const entryRels = scriptEntryRels.length > 0 ? scriptEntryRels : rendererEntryRels;
+  const scriptRendererEntryRels = rawScriptEntryRels
+    .map((r) => toDesktopAppRel(r))
+    .filter((r) => r.startsWith("src/renderer/"))
+    .map((r) => r.slice("src/renderer/".length));
+  const appEntryRels = rawScriptEntryRels
+    .map((r) => toDesktopAppRel(r))
+    .filter((r) => !r.startsWith("src/renderer/"));
+  const entryRels = scriptRendererEntryRels.length > 0 ? scriptRendererEntryRels : rendererEntryRels;
 
   // 入口文件缺失 → 结构红（不是「都接好了」）。
   for (const rel of entryRels) {
     if (!existsSync(join(rendererDir, rel))) {
       structure.push(`读不到 renderer 入口 ${RENDERER_SRC_REL}/${rel} —— 无法核对 renderer selftest 接线（不是「都接好了」）。`);
+    }
+  }
+  for (const rel of appEntryRels) {
+    if (!existsSync(join(desktopAppDir, rel))) {
+      structure.push(`读不到 desktop 入口 ${DESKTOP_APP_REL}/${rel} —— 无法核对 renderer selftest 接线（不是「都接好了」）。`);
     }
   }
   let rendererNotWired = [];

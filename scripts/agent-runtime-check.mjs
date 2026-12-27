@@ -869,8 +869,23 @@ const usage = (tIn, tOut) => ({ tokensIn: tIn, tokensOut: tOut });
   check("  恰好跑到 maxSteps 就停（未多跑一轮）", outcome.steps === 3, `steps=${outcome.steps}`);
   const fin = await ss.findById(session.id);
   check("  会话状态落库为 budget_exceeded", fin.status === "budget_exceeded");
-  // 闸门在循环开头判定：跑满 3 步后第 4 轮开头被拦
-  check("  模型调用次数等于步数（未在第 4 轮发起推理）", ai._calls.length === 3, `calls=${ai._calls.length}`);
+  // 闸门在循环开头判定：跑满 3 步后第 4 轮开头被拦；W45-3 允许一次无工具
+  // 收口摘要调用（tools=[] + toolChoice="none"），不得发起第 4 轮常规推理。
+  check("  3 步推理 + 1 次无工具收口摘要", ai._calls.length === 4, `calls=${ai._calls.length}`);
+  const reasoningCalls = ai._calls.slice(0, 3);
+  const finalizerCall = ai._calls[3];
+  check(
+    "  未在第 4 轮发起常规推理（前 3 次均为常规对话，非收口摘要）",
+    reasoningCalls.every(
+      (c) => c.toolChoice !== "none" && !String(c.messages?.[0]?.content ?? "").includes("收口"),
+    ),
+  );
+  check(
+    "  收口摘要调用不带工具且 toolChoice=none",
+    Array.isArray(finalizerCall?.tools) &&
+      finalizerCall.tools.length === 0 &&
+      finalizerCall.toolChoice === "none",
+  );
 }
 {
   // 场景：令牌预算触顶

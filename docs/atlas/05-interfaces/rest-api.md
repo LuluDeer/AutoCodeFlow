@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-26 · 对应代码: apps/admin-api/src/modules/*（**164** 个 controller 文件，**136** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**296** 个 controller 文件，**246** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -719,3 +719,160 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 |---|---|---|
 | `/runs` | JWT | 一次 run 一张图读面：`GET /runs/:runId/overview` 六段信封（run/session/toolCalls/workItems/artifacts/cost，降级段 data=null） |
 | `/personal-automations/webhooks` | 公开（令牌） | 入站 Webhook 触发：`POST /personal-automations/webhooks/:automationId` 校验令牌哈希、规则级回环/冷却门禁 |
+
+## Wave 44–58 新域补登（2026-12-27）
+
+### LLM 网关与 AI 默认值
+
+| 域前缀 | 说明 |
+|---|---|
+| `/admin/llm-gateway/catalog` | LLM 模型目录同步 |
+| `/admin/llm-gateway/credential-pool` | LLM 凭据池管理 |
+| `/admin/llm-gateway/fallback-simulator` | 降级链路模拟器 |
+| `/admin/llm-gateway/prompt-cache-advisor` | Prompt 缓存建议 |
+| `/admin/llm-gateway/shadow` | LLM 影子流量对比 |
+| `/ai/llm-gateway/masking-policy` | LLM 脱敏策略 |
+| `/v1/messages` | Anthropic Messages 兼容入口 |
+| `/ai-defaults` | AI 默认值级联 |
+| `/ai/cognitive-profiles` | 认知档位 |
+| `/ai/modality-sanitizer` | 多模态净化 |
+| `/ai/provider-health` | 供应商健康检查 |
+| `/model-presets` | 模型预设 |
+| `/prompt-snippets` | Prompt 片段 |
+
+### Agent 运行内核与诊断
+
+| 域前缀 | 说明 |
+|---|---|
+| `/agent-followups` | Agent 跟进队列 |
+| `/agent-plan/cards/:cardId` | 计划步骤卡决策 |
+| `/agent-topic-bus` | 会话主题总线 |
+| `/agent/arena` | Agent 竞技场 |
+| `/agent/context-pins` | 上下文固定项 |
+| `/agent/context-tools` | 工具检索与微压缩 |
+| `/agent/durable-approvals` | 持久化审批 |
+| `/agent/ephemeral` | 临时会话 |
+| `/agent/goal-controller` | 目标控制器 |
+| `/agent/plan-crew` | 规划协作思维图 |
+| `/agent/ptc` | 程序化工具调用（PTC） |
+| `/agent/replay-fixtures` | 回放夹具 |
+| `/agent/safety` | 安全分类器 |
+| `/agent/session-folders` | 会话文件夹 |
+| `/agent/session-profiler` | 会话画像与性能分析 |
+| `/agent/sessions/:id/branches` | 会话分支 |
+| `/agent/sessions/:sessionId` | 会话诊断链路瀑布 |
+| `/agent/sessions/:sessionId/ask-user` | 向用户提问与回答 |
+| `/agent/sessions/:sessionId/attachments` | 会话附件 |
+| `/agent/sessions/:sessionId/compaction` | 上下文压缩预览 |
+| `/agent/sessions/:sessionId/manifest` | 会话清单 |
+| `/agent/sessions/:sessionId/rewind` | 会话回退 |
+| `/agent/sessions/:sessionId/workspace-items` | 会话工作区条目 |
+| `/agent/tool-sandbox` | 工具回放沙箱 |
+| `/agent/web-search` | Agent 联网搜索 |
+| `/workbench/mentions` | 工作台 @ 提及 |
+| `/saved-views` | 保存的视图 |
+
+### 审批、权限与护栏
+
+| 域前缀 | 说明 |
+|---|---|
+| `/approval-auto-policy` | 审批自动策略 |
+| `/approval-escalation` | 审批升级链 |
+| `/permission-rules` | 权限规则 |
+| `/sandbox-policies` | 沙箱策略 |
+| `/guardrails/egress-firewall` | 出网防火墙 |
+| `/guardrails/redteam` | 护栏红队测试 |
+| `/quota-guardrails` | 配额护栏 |
+
+### 数字员工与组织协作
+
+| 域前缀 | 说明 |
+|---|---|
+| `/employees/:employeeId/activity-replay` | 员工活动回放 |
+| `/employees/:employeeId/env-bindings` | 员工环境绑定 |
+| `/employees/:employeeId/evolution-proposals` | 员工进化提案 |
+| `/employees/:employeeId/input-schema` | 员工输入模式 |
+| `/employees/:employeeId/preflight` | 员工启动前检查 |
+| `/employees/:employeeId/shadow-campaigns` | 员工影子对比活动 |
+| `/employees/analytics` | 员工 ROI 分析 |
+| `/employees/skill-matrix` | 员工技能矩阵 |
+| `/roundtables` | 员工圆桌 |
+| `/shift-handover` | 交接班 |
+| `/shift-roster` | 排班表 |
+| `/presence` | 在线状态 |
+
+### 知识库与记忆
+
+| 域前缀 | 说明 |
+|---|---|
+| `/kb-batch` | 知识库批量上传 |
+| `/kb-retrieval/grounding` | 检索溯源校验 |
+| `/kb-watch` | 知识监听 |
+| `/memory-governance/crystallizer` | 记忆结晶器 |
+| `/memory-governance/session-feedback` | 会话记忆反馈 |
+| `/memory/active-recall` | 主动记忆召回 |
+
+### 编排、SOP 与手册
+
+| 域前缀 | 说明 |
+|---|---|
+| `/orchestration-blueprints` | 编排蓝图 |
+| `/orchestrations/runs/:runId` | 编排泳道图 |
+| `/orchestrations/runs/:runId/blackboard` | 编排黑板 |
+| `/sop-recipes` | SOP 配方模板 |
+| `/sop-step-debug` | SOP 步骤调试 |
+| `/sops` | SOP 差异对比 |
+| `/runbook-packs` | 运行手册包 |
+| `/evidence-packs` | 证据包 |
+| `/evidence-packs/compliance-posture` | 合规态势 |
+
+### 调度、任务与能力
+
+| 域前缀 | 说明 |
+|---|---|
+| `/scheduler/cron-governance` | Cron 治理 |
+| `/scheduler/dependency-dag` | 调度依赖 DAG |
+| `/automation-rules` | 自动化规则 |
+| `/briefing-schedules` | 简报计划 |
+| `/ops-briefing` | 运维简报 |
+| `/tasks/reliability` | 任务可靠性 |
+| `/tasks/schedule-advisor` | 排程建议 |
+| `/capabilities/surface` | 能力面差异 |
+| `/capability-gap-radar` | 能力缺口雷达 |
+| `/capability-installations` | 能力安装 |
+| `/executors/capacity` | 执行器容量 |
+| `/artifacts/hub` | 产物枢纽 |
+
+### 运行运维、治理与审计
+
+| 域前缀 | 说明 |
+|---|---|
+| `/maintenance-windows` | 维护窗口 |
+| `/runtime-ops` | 运行运维 |
+| `/runtime-ops/traffic-lanes` | 运行流量车道 |
+| `/health/config-drift` | 配置漂移检测 |
+| `/health/diagnostic-bundle` | 健康诊断包导出 |
+| `/delivery-diagnostics` | 投递诊断 |
+| `/incident-war-room` | 事故作战室 |
+| `/im-warroom` | IM 作战室 |
+| `/metrics/genai-traces` | GenAI OTel Traces |
+| `/audit/compliance-export` | 审计合规导出 |
+| `/governance/change-impact` | 变更影响分析 |
+| `/governance/policy-explain` | 策略解释 |
+| `/env-promotion` | 环境晋升 |
+| `/cost-attribution/optimizer` | 成本优化器 |
+| `/source-investigations` | 来源调查 |
+
+### IM、入站集成与通知
+
+| 域前缀 | 说明 |
+|---|---|
+| `/im-identity/pairings` | IM 身份配对 |
+| `/im-identity/routes` | IM 通道路由 |
+| `/inbound-email-triggers` | 入站邮件触发 |
+| `/inbound-triggers` | 入站触发模拟器 |
+| `/notification-templates` | 通知模板 |
+| `/webhook-outbox` | Webhook 发件箱 |
+| `/mcp-clients` | MCP 客户端 OAuth 授权 |
+| `/mcp-hub` | MCP Hub |
+| `/user-credentials` | 用户级凭据库 |
