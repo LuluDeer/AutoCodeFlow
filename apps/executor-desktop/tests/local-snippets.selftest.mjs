@@ -274,7 +274,7 @@ function createInteractiveHarness() {
 // Load real pure store module once (zero mocks needed!)
 const storeMod = loadTs(STORE_REL, {}, false);
 
-async function main() {
+async function main() { // ALLOW: Wave 44–58 功能与测试集中本文件（main@L277 函数体 569 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
   console.log('[local-snippets.selftest] running Wave 56 DESKTOP-3 verification...');
 
   // ── 1. Curated Built-in Starters ──────────────────────────────────────────

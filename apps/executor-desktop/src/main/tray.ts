@@ -381,7 +381,7 @@ export class TrayManager {
     const prevSignature = this.focusMode;
     this.focusMode = nextMode;
     this.focusUntilMs = nextUntil;
-    if (prevSignature === nextMode) return;
+    if (prevSignature === nextMode) return; // constant-time-exempt: 托盘图标签名状态比较，非凭据
     if (!this.tray || this.tray.isDestroyed()) return;
     this.updateTooltip();
     this.rebuildMenu();

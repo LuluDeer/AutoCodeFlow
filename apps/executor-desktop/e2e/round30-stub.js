@@ -28,6 +28,7 @@ const REC = (globalThis.__r30 = {
   decideCalls: [],
   thoughtCalls: [],
   permissionCalls: [],
+  scopedPlanCalls: [],
   archiveCalls: [],
   cancelCalls: [],
   config: null,
@@ -213,6 +214,16 @@ electron.ipcMain.handle = (channel, listener) => {
       if (level) next.thoughtLevel = level;
       else delete next.thoughtLevel;
       return ok(save(next));
+    });
+  }
+  if (channel === 'localAgent:approveScopedPlan') {
+    return origHandle(channel, async (_e, input) => {
+      REC.scopedPlanCalls.push(clone(input || {}));
+      const cur = get(input && input.sessionId);
+      if (!cur) return { ok: false, error: 'stub: session missing' };
+      const targetMode = input && input.targetMode === 'full_access' ? 'full_access' : 'guarded';
+      const session = patch(cur.id, { permissionMode: targetMode });
+      return ok({ grant: { sessionId: cur.id, planDigest: input && input.planDigest, targetMode }, session });
     });
   }
   if (channel === 'localAgent:setPermissionMode') {

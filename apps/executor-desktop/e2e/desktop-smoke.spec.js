@@ -242,6 +242,26 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           // 执行器健康投影、诊断包导出、本地 Agent 混合模型与 Git 检查点。
           'getExecutorHealth', 'exportDiagnosticsBundle', 'listHybridModels',
           'listGitCheckpoints', 'diffGitCheckpoint', 'restoreGitCheckpoint',
+          // Wave 44–58 桌面新桥面：文件触发器 / 本地任务队列 / 焦点模式 / 加密库 /
+          // 桌面自检 / 结构化 Plan 审批 / 终端块 / 日志文件等，均已在 preload 落地。
+          'approveScopedPlan', 'exportVault', 'importVault', 'inspectVault',
+          'fileTriggers', 'fileTriggers.clearHistory', 'fileTriggers.list',
+          'fileTriggers.onFired', 'fileTriggers.onHistoryUpdated', 'fileTriggers.pickDirectory',
+          'fileTriggers.simulate', 'fileTriggers.sync',
+          'getFocusMode', 'setFocusMode', 'getJobStatus', 'listJobs',
+          'onFocusModeChanged', 'onJobChanged', 'readJobOutput', 'readLogFile',
+          'runLocalDoctor', 'startJob', 'stopJob', 'terminalBlocks', 'terminalLastFailedBlock',
+          'localAgent',
+          'localAgent.approveScopedPlan', 'localAgent.captureBrowserSnapshot',
+          'localAgent.dryRunWorkspaceHooks', 'localAgent.formatBrowserErrorsPrompt',
+          'localAgent.getBrowserAllowlist', 'localAgent.getJobStatus',
+          'localAgent.inspectWorkspaceHooksAndMcp', 'localAgent.listJobs',
+          'localAgent.onJobChanged', 'localAgent.readJobOutput',
+          'localAgent.setBrowserAllowlist', 'localAgent.startJob', 'localAgent.stopJob',
+          'localAgent.terminalBlocks', 'localAgent.terminalLastFailedBlock',
+          'localAgent.validateBrowserUrl',
+          'personalNode.abortExecution', 'personalNode.cancelAssignment',
+          'quickAsk.readClipboardImage', 'quickAsk.readDroppedFileExcerpt',
         ].sort(),
       );
     } finally {

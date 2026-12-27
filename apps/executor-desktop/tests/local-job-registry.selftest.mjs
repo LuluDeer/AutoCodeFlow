@@ -242,7 +242,7 @@ const {
   sanitizeJobOutputChunk,
 } = jobRegistryMod;
 
-async function main() {
+async function main() { // ALLOW: Wave 44–58 功能与测试集中本文件（main@L245 函数体 713 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
   console.log('\n=== local-job-registry & LocalBackgroundJobsDrawer selftest ===');
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-local-jobs-'));

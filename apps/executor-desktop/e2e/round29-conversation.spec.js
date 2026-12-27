@@ -154,26 +154,36 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
     const session = makeSession({ status: 'succeeded', thoughtLevel: 'medium', approvals: [] });
     const ctx = await launchRound29({ sessions: [session] });
     try {
-      const { panel, app } = ctx;
+      const { panel, win, app } = ctx;
       await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15000 });
-      const select = panel.locator('[data-testid="wb-thought-level"]');
-      await expect(select).toBeVisible({ timeout: 10000 });
+      // Wave 44–58：思考档位收进 composer「更多选项」弹层（Portal 挂 body）。
+      const select = win.locator('[data-testid="wb-thought-level"]');
+      const ensureOptionsOpen = async () => {
+        if (!(await select.isVisible().catch(() => false))) {
+          await panel.locator('[data-testid="wb-composer-options"]').click();
+        }
+        await expect(select).toBeVisible({ timeout: 10000 });
+      };
+      await ensureOptionsOpen();
       await expect(select).toBeEnabled();
       await expect(select).toHaveValue('medium');
 
       await select.selectOption('high');
       await expect.poll(async () => (await readRec(app)).thoughtCalls.length).toBe(1);
       expect((await readRec(app)).thoughtCalls[0]).toEqual({ id: session.id, thoughtLevel: 'high' });
-      await expect(select).toHaveValue('high');
 
+      await ensureOptionsOpen();
+      await expect(select).toHaveValue('high');
       await select.selectOption('off');
       await expect.poll(async () => (await readRec(app)).thoughtCalls.length).toBe(2);
       expect((await readRec(app)).thoughtCalls[1]).toEqual({ id: session.id, thoughtLevel: 'off' });
-      await expect(select).toHaveValue('off');
 
+      await ensureOptionsOpen();
+      await expect(select).toHaveValue('off');
       await select.selectOption('');
       await expect.poll(async () => (await readRec(app)).thoughtCalls.length).toBe(3);
       expect((await readRec(app)).thoughtCalls[2]).toEqual({ id: session.id, thoughtLevel: '' });
+      await ensureOptionsOpen();
       await expect(select).toHaveValue('');
     } finally {
       await ctx.close();
@@ -241,15 +251,21 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
     try {
       const { panel, win, app } = ctx;
       await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15000 });
-      const card = panel.locator('[data-testid="wb-plan-approval"]');
+      // Wave 57：可解析步骤的 plan 走结构化审批卡（按步勾选 + SHA-256 planDigest）。
+      const card = panel.locator('[data-testid="wb-structured-plan-exit"]');
       await expect(card).toBeVisible({ timeout: 15000 });
-      await expect(panel.locator('[data-testid="wb-plan-approval-text"]')).toContainText('验证结果');
+      await expect(card.locator('[data-testid="wb-plan-exit-step"]')).toContainText('验证结果');
 
-      await panel.locator('[data-testid="wb-plan-approval-accept"]').click();
+      await card.locator('[data-testid="wb-plan-exit-approve"]').click();
       await expect(card).toHaveCount(0, { timeout: 10000 });
 
-      const permissions = await waitForCalls(app, 'permissionCalls', 1);
-      expect(permissions[0]).toEqual({ id: session.id, permissionMode: 'guarded' });
+      const scoped = await waitForCalls(app, 'scopedPlanCalls', 1);
+      expect(scoped[0]).toMatchObject({
+        sessionId: session.id,
+        targetMode: 'guarded',
+      });
+      expect(scoped[0].planDigest).toMatch(/^[0-9a-f]{64}$/);
+      expect(scoped[0].approvedStepIds.length).toBe(3);
       const sends = await waitForCalls(app, 'sendCalls', 1);
       expect(sends[0]).toMatchObject({ id: session.id, message: '已批准，请按计划执行' });
 

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1148 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * AutoCodeFlow Desktop — Local File-Watch Automation Triggers (Pure Engine)
  *
@@ -696,7 +697,7 @@ function compileSegmentTokens(patternSeg: string): SegToken[] {
 
 function tokenMatchesChar(token: Exclude<SegToken, { kind: 'star' }>, ch: string): boolean {
   if (token.kind === 'qmark') return true;
-  if (token.kind === 'char') return token.ch === ch;
+  if (token.kind === 'char') return token.ch === ch; // constant-time-exempt: 字符级 token 匹配，非凭据
   const code = ch.charCodeAt(0);
   let hit = token.chars.has(ch);
   if (!hit) {
@@ -751,7 +752,7 @@ function matchSingleSegment(patternSeg: string, targetSeg: string): boolean {
   while (pi < tokens.length && tokens[pi].kind === 'star') {
     pi += 1;
   }
-  return pi === tokens.length;
+  return pi === tokens.length; // constant-time-exempt: 分词游标长度比较，非凭据
 }
 
 /**

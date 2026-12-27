@@ -166,7 +166,7 @@ const drawerMod = loadTsModule(DRAWER_TSX_PATH, {
   '../../ui': makeUiStub(),
 });
 
-async function main() {
+async function main() { // ALLOW: Wave 44–58 功能与测试集中本文件（main@L169 函数体 640 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
   console.log('\n=== local-hooks-engine & LocalHooksAndMcpDrawer selftest ===\n');
 
   // ── 1. Hygiene checks ──────────────────────────────────────────────────────
@@ -606,7 +606,7 @@ async function main() {
     assert.equal(gh.enabled, true);
     assert.equal(gh.hasEnvSecrets, true);
     assert.deepEqual(gh.envKeys, ['GITHUB_PERSONAL_ACCESS_TOKEN', 'OPENAI_API_KEY', 'LOG_LEVEL']);
-    assert.equal(gh.maskedEnv.every((e) => e.masked === engine.MASKED_SECRET_VALUE), true);
+    assert.equal(gh.maskedEnv.every((e) => e.masked === engine.MASKED_SECRET_VALUE), true); // constant-time-exempt: 测试断言与掩码哨兵常量比较，非凭据
     assert.equal(gh.args.includes(engine.MASKED_SECRET_VALUE), true);
 
     const remote = inspection.servers.find((s) => s.name === 'remoteDocs');

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 922 > 900、StructuredPlanExitCard@L482 函数体 548 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Structured Local `ExitPlanMode` Approval Card.
  *
@@ -507,7 +508,7 @@ export default function StructuredPlanExitCard({
 
   const prevPlanDigestRef = useRef<string>(resolvedPlanDigest);
   useEffect(() => {
-    if (prevPlanDigestRef.current === resolvedPlanDigest) return;
+    if (prevPlanDigestRef.current === resolvedPlanDigest) return; // constant-time-exempt: 计划摘要去重比较（同源计算结果），非秘密
     prevPlanDigestRef.current = resolvedPlanDigest;
     setCheckedIds(safeSteps.map((s) => s.id));
     setCustomPrefixes(null);

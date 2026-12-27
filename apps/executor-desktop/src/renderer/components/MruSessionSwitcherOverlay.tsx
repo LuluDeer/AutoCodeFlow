@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1288 > 900、MruSessionSwitcherOverlay@L920 函数体 597 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 55 DESKTOP-4 — MRU Session & Workspace Switcher Overlay (R14 #7)
  *
@@ -519,7 +520,7 @@ export function fuzzyScoreField(text: string, queryToken: string): FuzzyFieldMat
   if (m > n) return null;
 
   // 1. Exact match
-  if (lower === token) {
+  if (lower === token) { // constant-time-exempt: 模糊搜索词与标题比较，非凭据
     return { score: 140, indices: makeRangeIndices(0, m) };
   }
 
@@ -553,7 +554,7 @@ export function fuzzyScoreField(text: string, queryToken: string): FuzzyFieldMat
   if (m > 64) return null;
   let ti = 0;
   for (let si = 0; si < n && ti < m; si += 1) {
-    if (lower[si] === token[ti]) ti += 1;
+    if (lower[si] === token[ti]) ti += 1; // constant-time-exempt: 模糊搜索词在标题中的字符匹配，非凭据
   }
   if (ti < m) return null;
 
@@ -566,7 +567,7 @@ export function fuzzyScoreField(text: string, queryToken: string): FuzzyFieldMat
   prev.fill(-1);
 
   for (let j = 0; j < n; j += 1) {
-    if (lower[j] === token[0]) {
+    if (lower[j] === token[0]) { // constant-time-exempt: 模糊搜索词在标题中的字符匹配，非凭据
       const boundaryBonus = isWordBoundary(cappedText, j) ? 14 : 0;
       dp[j] = 6 + boundaryBonus - Math.min(14, j * 0.4);
     }
