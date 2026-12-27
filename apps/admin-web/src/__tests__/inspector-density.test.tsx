@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
+import { InspectorDismiss } from '../components/workbench/inspector/InspectorDismiss';
 import i18n, { setLanguage } from '../i18n';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
 
@@ -28,6 +29,36 @@ afterEach(() => {
 });
 
 describe('检查栏信息密度', () => {
+  it('壳层收起释放面板，不继承旧版仅折叠内容的空栏偏好', () => {
+    const dismiss = vi.fn();
+    const key = 'acf.wb.inspector.userCollapsed.demo-02';
+    localStorage.setItem(key, '1');
+    try {
+      render(<InspectorDismiss.Provider value={dismiss}>{inspector()}</InspectorDismiss.Provider>);
+      expect(screen.getByTestId('workbench-inspector-facts')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('workbench-inspector-collapse'));
+      expect(dismiss).toHaveBeenCalledOnce();
+      expect(screen.queryByTestId('workbench-inspector-collapsed')).toBeNull();
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it('等待原因引用待审批单时合并到审批区；无对应审批单仍保留独立说明', () => {
+    const state = { waitingFor: 'approval:req-44', status: 'running', phase: 'running' };
+    const { rerender } = render(inspector({
+      ...state, approvalItems: [{ approvalKey: 'req-44', toolName: 'apply', status: 'pending' }],
+    }));
+    const facts = within(screen.getByTestId('workbench-inspector-facts'));
+    expect(facts.getByText('req-44')).toBeTruthy();
+    expect(facts.queryByText('approval:req-44')).toBeNull();
+    expect(facts.queryByText(i18n.t('workbench.inspector.plan'))).toBeNull();
+    expect(facts.getByText(i18n.t('workbench.session.status.running'))).toBeTruthy();
+    rerender(inspector(state));
+    expect(facts.getByText(i18n.t('workbench.inspector.awaitingApproval'))).toBeTruthy();
+    expect(facts.getByText('req-44')).toBeTruthy();
+  });
+
   it.each(['zh', 'en'] as const)('%s：空会话只有一条提示，不把未知用量当成 0', async (lang) => {
     await setLanguage(lang);
     render(inspector());

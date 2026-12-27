@@ -268,7 +268,8 @@ describe('WorkbenchPage 契约修复', () => {
     const railList = () => screen.getByTestId('workbench-session-list');
 
     // 1. 触发跨会话跳转到 Session B step 2，此时 Session B 详情尚未返回
-    fireEvent.click(screen.getByTestId('workbench-rail-cross-search-btn'));
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    fireEvent.click(await screen.findByTestId('workbench-rail-cross-search-btn'));
     fireEvent.click(await screen.findByTestId('mock-jump-session-b-step-2'));
 
     // Session A（即使存在 step 2）绝不能错误消费 Session B 的待跳转序号
@@ -294,7 +295,8 @@ describe('WorkbenchPage 契约修复', () => {
     fireEvent.click(within(railList()).getByText('Session A'));
     await screen.findByText('Session A assistant answer');
 
-    fireEvent.click(screen.getByTestId('workbench-rail-cross-search-btn'));
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    fireEvent.click(await screen.findByTestId('workbench-rail-cross-search-btn'));
     fireEvent.click(await screen.findByTestId('mock-jump-session-b-step-2'));
 
     await screen.findByText('Session B assistant answer');
@@ -309,9 +311,10 @@ describe('WorkbenchPage 契约修复', () => {
     deferB = true;
     fireEvent.click(within(railList()).getByText('Session A'));
     await screen.findByText('Session A assistant answer');
-    fireEvent.click(screen.getByTestId('workbench-rail-cross-search-btn'));
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    fireEvent.click(await screen.findByTestId('workbench-rail-cross-search-btn'));
     fireEvent.click(await screen.findByTestId('mock-jump-session-b-step-2'));
-    fireEvent.click(screen.getByTestId('workbench-new-session'));
+    fireEvent.click(screen.getByTestId('workbench-start-task'));
     await screen.findByTestId('workbench-empty-composer');
     deferB = false;
     await act(async () => {

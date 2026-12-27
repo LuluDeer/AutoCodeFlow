@@ -123,6 +123,22 @@ describe('UI-12 LoginPage — 表单语义', () => {
     expect(submit.getAttribute('type')).toBe('submit');
   });
 
+  it('提交未填的登录表单后聚焦首个出错字段，保留必填语义', async () => {
+    const user = userEvent.setup();
+    renderLogin();
+    const submit = screen.getByRole('button', { name: /登\s*录/ });
+    const username = screen.getByLabelText('用户名');
+    const password = screen.getByLabelText('密码');
+    expect(username.getAttribute('aria-required')).toBe('true');
+    expect(password.getAttribute('aria-required')).toBe('true');
+    await user.click(submit);
+    await waitFor(() => expect(document.activeElement).toBe(username));
+    await user.type(username, 'alice');
+    await user.click(submit);
+    await waitFor(() => expect(document.activeElement).toBe(password));
+    expect(authApi.login).not.toHaveBeenCalled();
+  });
+
   it('Tab 从用户名推进到密码框（无 tabindex 陷阱），Enter 即可提交表单', async () => {
     const user = userEvent.setup();
     vi.mocked(authApi.login).mockResolvedValue({
@@ -219,8 +235,13 @@ describe('UI-12 LoginPage — 失败播报与 TOTP 阶段', () => {
     const form = document.querySelector('form.ant-form') as HTMLFormElement;
     expect(form.getAttribute('aria-labelledby')).toBe('login-form-title-totp');
     expect(document.getElementById('login-form-title-totp')?.textContent).toBe('两步验证');
+    expect(document.getElementById(code.getAttribute('aria-describedby')!)?.textContent)
+      .toBe('请打开验证器应用获取动态码');
     // 动态码框自动聚焦（autoFocus），键盘用户可直接输入
     await waitFor(() => expect(document.activeElement).toBe(code));
+    await userEvent.setup().click(screen.getByRole('button', { name: '验证并登录' }));
+    await waitFor(() => expect(document.activeElement).toBe(code));
+    expect(authApi.verifyLogin).not.toHaveBeenCalled();
   });
 
   it('动态码校验失败同样落到页内 role=alert 块', async () => {

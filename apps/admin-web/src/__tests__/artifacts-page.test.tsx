@@ -75,6 +75,15 @@ const envelope = (rows: typeof ROW[], total = rows.length) => ({
   totalPages: Math.max(1, Math.ceil(total / 20)),
 });
 
+function renderDeepLink(initialEntry: string) {
+  const router = createMemoryRouter(
+    [{ path: '/artifacts', element: <ArtifactsPage /> }],
+    { initialEntries: [initialEntry] },
+  );
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
 beforeEach(() => {
   refetch.mockReset();
   vi.mocked(useIsMobile).mockReturnValue(false);
@@ -116,6 +125,7 @@ describe('ArtifactsPage 列表渲染', () => {
     expect(screen.getByText('订单应用')).toBeTruthy();
     // 来源执行短链（前 8 位）
     expect(screen.getByText('#exec-123')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /查看执行 #exec-123/ }).getAttribute('href')).toContain('/executions/exec-123');
     // 大小格式化
     expect(screen.getByText('2.0 KB')).toBeTruthy();
   });
@@ -127,6 +137,8 @@ describe('ArtifactsPage 列表渲染', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/文件名关键字/)).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: '搜索文件名' })).toBeTruthy();
+    expect(screen.getByTestId('artifacts-total').getAttribute('role')).toBe('status');
   });
 });
 
@@ -554,15 +566,6 @@ describe('ArtifactsPage 移动端分页 / 更新中', () => {
 // `list.length > 0` 时渲染 ⇒ 没有回退入口。`?pageSize=999` 则会被原样发给后端
 // 触发英文校验错误。本组钉移动端越界态、桌面端自动钳制与 pageSize 钳制。
 describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
-  function renderArtifactsRouter(initialEntry: string) {
-    const router = createMemoryRouter(
-      [{ path: '/artifacts', element: <ArtifactsPage /> }],
-      { initialEntries: [initialEntry] },
-    );
-    render(<RouterProvider router={router} />);
-    return router;
-  }
-
   it('移动端 ?page=999：显示「当前页无数据」+「回到第一页」，不谎报空库', async () => {
     // 反证口径（修复前的旧代码上必红）：
     //   · 旧 renderEmpty 只看 hasFilters（此用例无筛选）⇒ 固定渲染
@@ -582,7 +585,7 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
         refetch,
       } as never;
     });
-    const router = renderArtifactsRouter('/artifacts?page=999');
+    const router = renderDeepLink('/artifacts?page=999');
 
     expect(await screen.findByText('当前页无数据（共 25 条产物）')).toBeTruthy();
     expect(screen.queryByText(/还没有任何执行产物/)).toBeNull();
@@ -616,7 +619,7 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
         refetch,
       } as never;
     });
-    const router = renderArtifactsRouter('/artifacts?page=999');
+    const router = renderDeepLink('/artifacts?page=999');
 
     expect(await screen.findByText('report.csv')).toBeTruthy();
     await waitFor(() =>
@@ -638,7 +641,7 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
       error: null,
       refetch,
     } as never);
-    renderArtifactsRouter('/artifacts');
+    renderDeepLink('/artifacts');
 
     expect(await screen.findByText(/还没有任何执行产物/)).toBeTruthy();
     expect(screen.queryByText(/当前页无数据/)).toBeNull();
@@ -662,7 +665,7 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
       error: null,
       refetch,
     }) as never);
-    const router = renderArtifactsRouter('/artifacts?page=2');
+    const router = renderDeepLink('/artifacts?page=2');
 
     expect(await screen.findByText(/还没有任何执行产物/)).toBeTruthy();
     await waitFor(() => expect(router.state.location.search).toBe(''));
@@ -682,7 +685,7 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
       error: null,
       refetch,
     } as never);
-    renderArtifactsRouter('/artifacts?q=不存在');
+    renderDeepLink('/artifacts?q=不存在');
 
     expect(await screen.findByText(/该筛选条件下没有产物/)).toBeTruthy();
     // 工具条与空态各有一个「清除筛选」入口（既有行为不变）
@@ -701,7 +704,7 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
       error: null,
       refetch,
     } as never);
-    const router = renderArtifactsRouter('/artifacts?pageSize=999');
+    const router = renderDeepLink('/artifacts?pageSize=999');
 
     expect(await screen.findByText('report.csv')).toBeTruthy();
     const calls = vi.mocked(useArtifactsIndex).mock.calls;
@@ -716,15 +719,6 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
 
 // ─── 深链首屏：筛选必须从第一帧进入查询，不能先发无过滤请求 ───────────────
 describe('ArtifactsPage 深链首屏筛选', () => {
-  function renderDeepLink(initialEntry: string) {
-    const router = createMemoryRouter(
-      [{ path: '/artifacts', element: <ArtifactsPage /> }],
-      { initialEntries: [initialEntry] },
-    );
-    render(<RouterProvider router={router} />);
-    return router;
-  }
-
   it('首帧查询即带全部深链筛选（applicationId/taskId/q/from/to/ext/page/pageSize）', async () => {
     // 反证口径（修复前必红）：筛选 state 全部 useState 空初始化，首帧只会发
     // {page,pageSize}；筛选由 useUrlStateSync 的 effect 在挂载后才回填，第二次
@@ -846,15 +840,6 @@ describe('ArtifactsPage 深链首屏筛选', () => {
 
 // ─── 深链非法筛选：非法值不得进入请求（否则后端 400，页面只剩错误态）────────
 describe('ArtifactsPage 深链非法筛选校验', () => {
-  function renderDeepLink(initialEntry: string) {
-    const router = createMemoryRouter(
-      [{ path: '/artifacts', element: <ArtifactsPage /> }],
-      { initialEntries: [initialEntry] },
-    );
-    render(<RouterProvider router={router} />);
-    return router;
-  }
-
   /**
    * 把「后端 400」如实模拟成 isError：非法值一旦进入请求，页面就会进错误态。
    * 这是本组用例的反证口径——修复前首帧会把 from/ext/q 原样下推，直接红。
@@ -1041,14 +1026,6 @@ describe('ArtifactsPage 深链非法筛选校验', () => {
 
 // ─── 后端 @Max(10000) 页号上限：深链 ?page=99999 不得把 400 引到页面 ───────
 describe('ArtifactsPage page 深链上限（后端 @Max(10000)）', () => {
-  function renderDeepLink(initialEntry: string) {
-    const router = createMemoryRouter(
-      [{ path: '/artifacts', element: <ArtifactsPage /> }],
-      { initialEntries: [initialEntry] },
-    );
-    render(<RouterProvider router={router} />);
-    return router;
-  }
   const pagesOfCalls = () =>
     vi.mocked(useArtifactsIndex).mock.calls.map(
       ([query]) => (query as { page?: number }).page ?? 1,

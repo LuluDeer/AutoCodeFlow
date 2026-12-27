@@ -645,6 +645,8 @@ describe('WorkbenchPage 发现员工接线', () => {
       renderWorkbench(<WorkbenchPage />);
     });
 
+    // V2 decluttered rail: when 0 employees, "Discover employees" lives cleanly inside the rail filter popover.
+    fireEvent.click(await screen.findByTestId('workbench-rail-filter-toggle'));
     const trigger = await screen.findByTestId('workbench-employee-discover');
     fireEvent.click(trigger);
 

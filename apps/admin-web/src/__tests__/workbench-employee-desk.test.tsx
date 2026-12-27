@@ -512,8 +512,10 @@ describe('工作台「我的员工」入口', () => {
     await renderPage();
 
     await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalled());
-    expect(screen.getByTestId('workbench-employees')).toBeTruthy();
-    expect(screen.getByTestId('workbench-employee-discover')).toBeTruthy();
+    // V2 decluttered rail: hide empty employee block at rest; Discover entry remains reachable via rail filter popover.
+    expect(screen.queryByTestId('workbench-employees')).toBeNull();
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    expect(await screen.findByTestId('workbench-employee-discover')).toBeTruthy();
   });
 
   it('desk 读取失败 ⇒ 员工区仍保留发现入口，通用路径不受影响', async () => {
@@ -522,8 +524,9 @@ describe('工作台「我的员工」入口', () => {
     await renderPage();
 
     await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalled());
-    expect(screen.getByTestId('workbench-employees')).toBeTruthy();
-    expect(screen.getByTestId('workbench-employee-discover')).toBeTruthy();
+    expect(screen.queryByTestId('workbench-employees')).toBeNull();
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    expect(await screen.findByTestId('workbench-employee-discover')).toBeTruthy();
 
     // 通用提交仍走 chat-sessions，不碰员工端点。
     await submitPrompt('普通提问');
