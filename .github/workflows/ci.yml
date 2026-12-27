@@ -57,7 +57,8 @@ permissions:
 # 是 Docker Hub 官方镜像的镜像源，**digest 与 Docker Hub 完全一致**（内容寻址，
 # 校验不变）。2026-12-27 起 ECR 镜像源也出现 `toomanyrequests: Data limit
 # exceeded`，因此改为**首次走 Docker Hub，重跑（run_attempt>1）切 ECR**；
-# 两个源都保留 failover。只切仓库前缀，镜像名和固定摘要始终相同。
+# 两个源都保留 failover。只切仓库前缀，镜像名和固定摘要始终相同；
+# docker-multiarch-build 通过 build-arg 把同一口径传给各 Dockerfile 的 FROM。
 
 # ── 2026-12-14 CI 成本优化（两处，可独立回退）────────────────────────────
 # ① `check-migrations` 的 100+ 个静态守卫改为 collect-all：每个守卫 step 带
@@ -246,6 +247,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: false
           tags: autocodeflow/${{ matrix.image.name }}:ci-${{ matrix.runner }}
+          build-args: |
+            BASE_REGISTRY=${{ github.run_attempt == '1' && 'docker.io' || 'public.ecr.aws/docker' }}
 
   # ── Node.js services & packages ──────────────────────────
   # U-2（审计修复）：2961 例单 runner 串行已逼近 30min 上限。拆成三个职责：
