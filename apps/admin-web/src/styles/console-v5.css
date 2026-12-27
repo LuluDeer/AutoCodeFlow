@@ -1446,6 +1446,9 @@
 }
 
 
-/* 免审授权页：双行页头（标题 + 描述）高于右侧单行按钮，操作组与描述底边对齐。 */
-.agent-grants-page .acf-page-header-row { align-items: flex-end; }
+/* 免审授权页：双行页头（标题 + 描述）高于右侧单行按钮，操作组与描述底边对齐。
+   提高特异性到 (0,3,0)：shellNavigation.css 的 `.acf-page-header .acf-page-header-row`
+   同为 (0,2,0) 但后者加载更晚，若不加 `.acf-page-header` 会把这里的 flex-end
+   覆盖成 flex-start，导致描述块底边与按钮组底边错位 ~17px。 */
+.agent-grants-page .acf-page-header .acf-page-header-row { align-items: flex-end; }
 .agent-grants-page .acf-page-actions { padding-bottom: 1px; }

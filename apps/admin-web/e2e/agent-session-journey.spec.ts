@@ -697,17 +697,15 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         await grantsItem.first().click();
         await expect(page).toHaveURL(/\/agent-grants/);
 
-        // 页面头（PageHeader）视觉统一后，操作组与整个标题+描述块垂直居中
-        // （.acf-page-header-row 的 align-items:center）；导出/刷新按钮在视口内。
+        // 页面头（PageHeader）描述块与右侧按钮组底边对齐（CSS align-items:flex-end，
+        // 操作区 padding-bottom:1px）；导出/刷新按钮在视口内。
         const descBox = await page.getByTestId('grant-toolbar-desc').boundingBox();
         const actionsBox = await page.getByTestId('grant-toolbar-actions').boundingBox();
-        const headingBox = await page.locator('.acf-page-header-row .acf-page-heading').boundingBox();
         expect(descBox, '描述块已渲染').not.toBeNull();
         expect(actionsBox, '按钮组已渲染').not.toBeNull();
-        expect(headingBox, '标题块已渲染').not.toBeNull();
-        const actionsCenter = actionsBox!.y + actionsBox!.height / 2;
-        const headingCenter = headingBox!.y + headingBox!.height / 2;
-        expect(Math.abs(actionsCenter - headingCenter)).toBeLessThanOrEqual(4);
+        const descBottom = descBox!.y + descBox!.height;
+        const actionsBottom = actionsBox!.y + actionsBox!.height;
+        expect(Math.abs(descBottom - actionsBottom)).toBeLessThanOrEqual(4);
         const exportBtn = page.getByRole('button', { name: /导\s*出\s*CSV/ });
         const refreshBtn = page.getByRole('button', { name: /刷\s*新/ });
         await expect(exportBtn).toBeInViewport();
