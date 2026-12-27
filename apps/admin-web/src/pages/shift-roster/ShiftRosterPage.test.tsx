@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
+import { employeesApi } from '../../api/employees';
 import {
   shiftRosterApi,
   type ShiftCoverageCellDto,
@@ -492,6 +493,7 @@ describe('ShiftRosterPage', () => {
     const gapCell = screen.getByTestId('coverage-cell-1-2');
     const overlapCell = screen.getByTestId('coverage-cell-1-9');
     const coveredCell = screen.getByTestId('coverage-cell-1-10');
+    expect(cells.filter((cell) => cell.tabIndex === 0)).toEqual([gapCell]);
     expect(gapCell.getAttribute('data-status')).toBe('uncovered');
     expect(overlapCell.getAttribute('data-status')).toBe('overlap');
     expect(coveredCell.getAttribute('data-status')).toBe('covered');
@@ -505,6 +507,9 @@ describe('ShiftRosterPage', () => {
 
     // Keyboard arrow right navigates from Mon 09:00 to Mon 10:00 (covered)
     fireEvent.keyDown(overlapCell, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(coveredCell);
+    expect(cells.filter((cell) => cell.tabIndex === 0)).toEqual([coveredCell]);
+    expect(coveredCell.getAttribute('aria-selected')).toBe('true');
     expect(inspector.textContent).toContain('Covered');
     expect(inspector.textContent).toContain('10:00');
 
@@ -525,6 +530,7 @@ describe('ShiftRosterPage', () => {
     renderPage();
     await waitFor(() => {
       expect(screen.getByTestId('create-shift-btn')).toBeTruthy();
+      expect(screen.getByTestId(`edit-shift-btn-${SHIFT_DAY.id}`)).toBeTruthy();
     });
 
     // Create flow with overnight preset
@@ -694,6 +700,137 @@ describe('ShiftRosterPage', () => {
       URL.revokeObjectURL = origRevoke;
       successSpy.mockRestore();
       errorSpy.mockRestore();
+    }
+  });
+
+  it('defensively handles omitted coverage arrays without throwing .find crash', async () => {
+    expect(getCoverageCellByDayHour(undefined, 1, 9)).toBeUndefined();
+    mockedApi.listShifts.mockResolvedValueOnce({ items: [], total: 0 });
+    mockedApi.getCoverage.mockResolvedValueOnce({
+      targetTimezone: undefined,
+      roleSlotFilter: null,
+      projectId: null,
+      referenceWeekStartIso: '2026-12-21T00:00:00.000Z',
+      totalHours: undefined,
+      coveredHours: undefined,
+      uncoveredHours: 168,
+      overlapHours: 0,
+      coveragePct: 0,
+      activeShiftCount: 0,
+      cells: undefined,
+      gapRanges: undefined,
+      overlapRanges: undefined,
+      employeeLoads: undefined,
+      overloadedEmployeeIds: undefined,
+      generatedAt: '2026-12-27T00:00:00.000Z',
+    } as unknown as ShiftCoverageResponseDto);
+    mockedApi.listHandoffBriefs.mockResolvedValueOnce({ items: [], total: 0 });
+
+    renderPage();
+    expect(await screen.findByTestId('kpi-coverage-pct')).toBeTruthy();
+    expect(screen.getByTestId('kpi-coverage-pct').textContent).toContain('0.0%');
+    expect(document.body.textContent).not.toContain('undefined');
+  });
+
+  it('backfills default employee when create modal opens before employees catalog finishes loading', async () => {
+    let resolveEmployees!: (res: {
+      items: Array<{ id: string; name: string; status: string }>;
+      total: number;
+    }) => void;
+    const deferredEmployees = new Promise<{
+      items: Array<{ id: string; name: string; status: string }>;
+      total: number;
+    }>((resolve) => {
+      resolveEmployees = resolve;
+    });
+    vi.mocked(employeesApi.list).mockImplementationOnce(
+      () => deferredEmployees as ReturnType<typeof employeesApi.list>,
+    );
+    mockedApi.listShifts.mockResolvedValueOnce({ items: [], total: 0 });
+
+    renderPage();
+    // Open create modal immediately before employeesApi.list resolves
+    fireEvent.click(screen.getByTestId('create-shift-btn'));
+    expect(screen.getByTestId('shift-form-modal')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('shift-name-input'), {
+      target: { value: 'Early Click Overnight SRE' },
+    });
+    fireEvent.click(screen.getByTestId('shift-preset-overnight'));
+
+    // Now employees finish loading while the modal is open
+    resolveEmployees({
+      items: [{ id: EMP_ALPHA_ID, name: 'SRE Alpha', status: 'published' }],
+      total: 1,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('shift-employee-select').textContent).toContain(
+        'SRE Alpha',
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('shift-form-submit-btn'));
+
+    await waitFor(() => {
+      expect(mockedApi.createShift).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Early Click Overnight SRE',
+          employeeId: EMP_ALPHA_ID,
+          startMinute: 1320,
+          endMinute: 360,
+        }),
+      );
+    });
+  });
+
+  it('drops sticky right-fixed actions column on mobile viewport (<=768px) while preserving it on desktop', async () => {
+    const originalMatchMedia = window.matchMedia;
+    try {
+      // Mobile (<=768px): actions column must not stick to right edge
+      window.matchMedia = ((q: string) => ({
+        matches: q === '(max-width: 768px)',
+        media: q,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia;
+
+      const { unmount } = renderPage();
+      await screen.findByTestId(`shift-handoff-btn-${SHIFT_DAY.id}`);
+      const mobileTable = screen.getByTestId('shift-roster-table');
+      expect(
+        mobileTable.querySelector(
+          '.ant-table-cell-fix, .ant-table-cell-fix-end, .ant-table-cell-fix-right',
+        ),
+      ).toBeNull();
+      unmount();
+
+      // Desktop (>768px): actions column remains fixed right
+      window.matchMedia = ((q: string) => ({
+        matches: false,
+        media: q,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia;
+
+      renderPage();
+      await screen.findByTestId(`shift-handoff-btn-${SHIFT_DAY.id}`);
+      const desktopTable = screen.getByTestId('shift-roster-table');
+      expect(
+        desktopTable.querySelector(
+          '.ant-table-cell-fix, .ant-table-cell-fix-end, .ant-table-cell-fix-right',
+        ),
+      ).not.toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
     }
   });
 });

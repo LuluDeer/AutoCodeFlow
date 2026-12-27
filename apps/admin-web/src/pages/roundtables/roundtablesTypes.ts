@@ -356,8 +356,9 @@ export function formatShortSha256(hash: string | null | undefined): string {
   return `${trimmed.slice(0, 12)}...${trimmed.slice(-4)}`;
 }
 
-export function sanitizeDownloadFilename(raw: string): string {
-  const slug = raw
+export function sanitizeDownloadFilename(raw: string | null | undefined): string {
+  const safe = typeof raw === 'string' ? raw : '';
+  const slug = safe
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
     .replace(/-+/g, '-')
@@ -383,10 +384,13 @@ export function canManageRoundtable(
  * Group chronological turns by `roundNo` in ascending order while preserving
  * intra-round order.
  */
-export function groupTurnsByRound(turns: readonly RoundtableTurnDto[]): RoundGroup[] {
+export function groupTurnsByRound(
+  turns: readonly RoundtableTurnDto[] | null | undefined,
+): RoundGroup[] {
+  if (!Array.isArray(turns)) return [];
   const ordered = [...turns].sort((a, b) => {
     if (a.roundNo !== b.roundNo) return a.roundNo - b.roundNo;
-    return a.createdAt.localeCompare(b.createdAt);
+    return (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
   });
   const groups: RoundGroup[] = [];
   for (const turn of ordered) {
@@ -407,21 +411,22 @@ export function groupTurnsByRound(turns: readonly RoundtableTurnDto[]): RoundGro
  */
 export function resolveExpectedDispatchIds(
   room: Pick<RoundtableRoomSummaryDto, 'moderatorMode'>,
-  participants: readonly RoundtableParticipantDto[],
+  participants: readonly RoundtableParticipantDto[] | null | undefined,
   draftContent: string,
   explicitMentionIds: readonly string[],
 ): string[] {
-  const sorted = [...participants].sort((a, b) => a.sortOrder - b.sortOrder);
+  if (!Array.isArray(participants) || participants.length === 0) return [];
+  const sorted = [...participants].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   if (room.moderatorMode === 'round_robin' || room.moderatorMode === 'debate') {
     return sorted.map((p) => p.employeeId);
   }
-  const mentioned = new Set<string>(explicitMentionIds);
-  const lower = draftContent.toLowerCase();
+  const mentioned = new Set<string>(Array.isArray(explicitMentionIds) ? explicitMentionIds : []);
+  const lower = (typeof draftContent === 'string' ? draftContent : '').toLowerCase();
   for (const p of sorted) {
     const tokens = [
-      `@${p.displayName.toLowerCase()}`,
-      `@${p.roleLabel.toLowerCase()}`,
-      `@${p.employeeId.toLowerCase()}`,
+      `@${(p.displayName ?? '').toLowerCase()}`,
+      `@${(p.roleLabel ?? '').toLowerCase()}`,
+      `@${(p.employeeId ?? '').toLowerCase()}`,
     ];
     if (tokens.some((tok) => tok.length > 1 && lower.includes(tok))) {
       mentioned.add(p.employeeId);
@@ -438,8 +443,8 @@ export function resolveExpectedDispatchIds(
  * adjacent spaces.
  */
 export function appendMentionToDraft(draft: string, displayName: string): string {
-  const token = `@${displayName.trim()}`;
-  const trimmedEnd = draft.trimEnd();
+  const token = `@${(typeof displayName === 'string' ? displayName : '').trim()}`;
+  const trimmedEnd = (typeof draft === 'string' ? draft : '').trimEnd();
   if (!trimmedEnd) return `${token} `;
   return `${trimmedEnd} ${token} `;
 }

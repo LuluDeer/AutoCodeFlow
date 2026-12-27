@@ -189,7 +189,7 @@ export function useTaskFormValidation({
           // 段 A 自己滚到字段级，故 section 返回 null（不叠分区滚动）。
           const namePath = fields[0]?.name;
           if (namePath && namePath.length > 0) {
-            form.scrollToField(namePath, { behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+            form.scrollToField(namePath, { behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center', focus: true });
           }
           return { blocked: true, gate: 'form', section: null, announcement: failureText };
         }

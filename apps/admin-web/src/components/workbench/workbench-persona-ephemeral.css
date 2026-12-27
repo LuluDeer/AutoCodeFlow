@@ -499,6 +499,16 @@
   flex-shrink: 0;
 }
 
+.wb-ephemeral-inactive--compact {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
 .wb-ephemeral-inactive__hint {
   display: inline-flex;
   align-items: center;
@@ -509,7 +519,88 @@
 .wb-ephemeral-inactive__controls {
   display: inline-flex;
   align-items: center;
-  gap: var(--acf-space-2);
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Uniform 26px control heights in .wb-ephemeral-inactive__controls (eliminates 24px vs 32px row misalignment) */
+.wb-ephemeral-inactive__controls .ant-select,
+.wb-ephemeral-inactive__controls .ant-select-selector,
+.wb-ephemeral-inactive__controls .ant-btn {
+  height: 26px !important;
+  min-height: 26px !important;
+  font-size: 12px;
+  line-height: 24px !important;
+}
+
+.wb-ephemeral-inactive__controls .ant-select-selection-item {
+  line-height: 24px !important;
+}
+
+.wb-ephemeral-inactive__controls .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 8px;
+}
+
+/* Merged slim Persona + Ephemeral single row inside WorkbenchCenter */
+.cxwb-persona-ephemeral-strip .wb-persona-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  padding: 0;
+  gap: 6px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.cxwb-persona-ephemeral-strip .wb-persona-bar__left {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.cxwb-persona-ephemeral-strip .wb-persona-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.cxwb-persona-ephemeral-strip .wb-persona-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.cxwb-persona-ephemeral-strip .wb-persona-bar__right {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.cxwb-persona-ephemeral-strip .wb-persona-bar .ant-btn {
+  height: 26px;
+  min-height: 26px;
+  padding-inline: 7px;
+  font-size: 12px;
+  line-height: 24px;
+}
+
+.cxwb-persona-ephemeral-strip .wb-preset-chip {
+  height: 24px;
+  max-width: 148px;
+}
+
+@container (max-width: 720px) {
+  .cxwb-persona-ephemeral-strip .wb-knobs-summary-code,
+  .cxwb-persona-ephemeral-strip .wb-persona-bar__label {
+    display: none;
+  }
+}
+
+@container (max-width: 480px) {
+  .cxwb-persona-ephemeral-strip .wb-ephemeral-inactive__controls .ant-select {
+    display: none;
+  }
 }
 
 /* ── Dark Mode Explicit Refinements ──────────────────────────────────────── */

@@ -17,9 +17,9 @@
   justify-content: space-between;
   gap: var(--acf-space-3);
   padding: var(--acf-space-3) var(--acf-space-4);
-  background: var(--acf-color-surface-raised);
+  background: var(--acf-color-surface);
   border: 1px solid var(--acf-color-border);
-  border-radius: var(--acf-radius-md);
+  border-radius: var(--acf-radius-lg);
 }
 
 .acf-rp-category-pills {
@@ -105,7 +105,7 @@
   background: var(--acf-color-surface);
   border: 1px solid var(--acf-color-border);
   border-radius: var(--acf-radius-lg);
-  box-shadow: var(--acf-shadow-1);
+  box-shadow: none;
   transition:
     border-color var(--acf-dur-fast) var(--acf-ease),
     box-shadow var(--acf-dur-fast) var(--acf-ease);
@@ -113,7 +113,7 @@
 
 .acf-rp-card:hover {
   border-color: var(--acf-color-border-strong);
-  box-shadow: var(--acf-shadow-2);
+  box-shadow: var(--acf-shadow-1);
 }
 
 .acf-rp-card-top {

@@ -70,6 +70,7 @@ export default {
   'taskList.batchTriggerFail': '批量触发失败',
   'taskList.cancelSelect': '取消选择',
   'taskList.clearFilters': '清除筛选',
+  'taskList.filterViews': '筛选视图',
   'taskList.cloneFail': '克隆失败',
   'taskList.cloned': '已克隆为 {{name}}（参数与依赖引用原样复制）',
   'taskList.col.actions': '操作',

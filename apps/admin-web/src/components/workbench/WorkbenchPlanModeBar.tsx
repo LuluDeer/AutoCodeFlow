@@ -114,6 +114,10 @@ export interface WorkbenchPlanModeBarProps {
   ) => void | boolean | Promise<void | boolean>;
   /** Fires whenever Plan Mode or the active plan card state changes. */
   onPlanStateChange?: (event: PlanStateChangeEvent) => void;
+  /** Compact inline Execute-mode segmented switch (expands full card once Plan Mode or a notice is active). */
+  compactExecute?: boolean;
+  /** Hide bar completely while in normal Execute mode with no active plan card or notice (mode switch lives inside Composer). */
+  hideWhenExecute?: boolean;
   /** Optional root CSS className. */
   className?: string;
 }
@@ -337,6 +341,8 @@ export default function WorkbenchPlanModeBar({
   refreshKey = null,
   onRequestRevision,
   onPlanStateChange,
+  compactExecute = false,
+  hideWhenExecute = false,
   className,
 }: WorkbenchPlanModeBarProps) {
   const { i18n } = useTranslation();
@@ -579,6 +585,17 @@ export default function WorkbenchPlanModeBar({
     sessionTitle,
     validSessionId,
   ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onEnterPlan = () => {
+      void handleEnterPlanMode();
+    };
+    window.addEventListener('acf:wb-enter-plan-mode', onEnterPlan);
+    return () => {
+      window.removeEventListener('acf:wb-enter-plan-mode', onEnterPlan);
+    };
+  }, [handleEnterPlanMode]);
 
   const handleExitPlanMode = useCallback(async () => {
     if (!validSessionId || !canMutate || isBusy) return;
@@ -915,11 +932,21 @@ export default function WorkbenchPlanModeBar({
 
   // ── Derived Display State ───────────────────────────────────────────────
 
+  const isCompactInline = Boolean(
+    compactExecute && !isPlanMode && !card && !notice && !recentRevisionNote,
+  );
+
+  if (hideWhenExecute && !isPlanMode && !card && !notice && !recentRevisionNote) {
+    return null;
+  }
+
   const barVariantClass = isApproved
     ? 'acf-plan-bar--approved'
     : isPlanMode
       ? 'acf-plan-bar--plan'
-      : 'acf-plan-bar--execute';
+      : isCompactInline
+        ? 'acf-plan-bar--execute acf-plan-bar--compact-inline'
+        : 'acf-plan-bar--execute';
 
   const statusPillClass = isApproved
     ? 'acf-plan-status-pill--approved'
@@ -987,28 +1014,30 @@ export default function WorkbenchPlanModeBar({
       <div className="acf-plan-bar__shell">
         {/* ── Header Strip: Status Pill + Sliding Mode Toggle ── */}
         <div className="acf-plan-bar__header">
-          <div className="acf-plan-bar__status-group">
-            <span
-              className={['acf-plan-status-pill', statusPillClass].filter(Boolean).join(' ')}
-              data-testid="workbench-plan-status-pill"
-              role="status"
-              aria-live="polite"
-            >
-              <span className="acf-plan-status-dot" aria-hidden="true" />
-              {isApproved ? (
-                <SafetyCertificateOutlined aria-hidden="true" />
-              ) : isPlanMode ? (
-                <LockOutlined aria-hidden="true" />
-              ) : (
-                <ThunderboltOutlined aria-hidden="true" />
-              )}
-              <span>{statusPillLabel}</span>
-            </span>
+          {!isCompactInline ? (
+            <div className="acf-plan-bar__status-group">
+              <span
+                className={['acf-plan-status-pill', statusPillClass].filter(Boolean).join(' ')}
+                data-testid="workbench-plan-status-pill"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="acf-plan-status-dot" aria-hidden="true" />
+                {isApproved ? (
+                  <SafetyCertificateOutlined aria-hidden="true" />
+                ) : isPlanMode ? (
+                  <LockOutlined aria-hidden="true" />
+                ) : (
+                  <ThunderboltOutlined aria-hidden="true" />
+                )}
+                <span>{statusPillLabel}</span>
+              </span>
 
-            <span className="acf-plan-posture-hint" data-testid="workbench-plan-posture-hint">
-              {postureHint}
-            </span>
-          </div>
+              <span className="acf-plan-posture-hint" data-testid="workbench-plan-posture-hint">
+                {postureHint}
+              </span>
+            </div>
+          ) : null}
 
           <div className="acf-plan-bar__controls">
             {/* Re-create draft CTA when in Plan Mode without an active card */}
@@ -1073,7 +1102,7 @@ export default function WorkbenchPlanModeBar({
             ) : null}
 
             {/* Sliding Execute <-> Plan Mode Toggle */}
-            <Tooltip title={toggleTooltip}>
+            <Tooltip title={toggleTooltip ?? (isCompactInline ? postureHint : undefined)}>
               <div
                 className={[
                   'acf-plan-toggle',

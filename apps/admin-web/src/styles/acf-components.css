@@ -24,7 +24,12 @@ h4.ant-typography {
   line-height: var(--acf-lh-tight) !important;
 }
 
-h1.ant-typography { font-size: 26px !important; font-weight: var(--acf-fw-semibold) !important; letter-spacing: -0.022em !important; }
+h1.ant-typography {
+  font-size: var(--acf-font-page-title, 22px) !important;
+  font-weight: var(--acf-fw-semibold) !important;
+  letter-spacing: -0.02em !important;
+  line-height: 1.3 !important;
+}
 h2.ant-typography { font-size: var(--acf-font-xl) !important; }
 h3.ant-typography { font-size: var(--acf-font-lg) !important; }
 h4.ant-typography { font-size: var(--acf-font-md) !important; }
@@ -39,6 +44,26 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 .ant-typography.ant-typography-secondary {
   color: var(--acf-color-text-secondary) !important;
   font-size: var(--acf-font-sm);
+}
+
+/* AntD 可复制文本的图标按钮：默认只有图标大小（实测 13.3×15px），低于
+   WCAG 2.5.8 的 24×24 触控下限。全站统一扩大热区并居中，图标视觉尺寸不变。 */
+.ant-typography-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  vertical-align: middle;
+}
+
+/* 密码可见性切换：默认 14×14px 图标，同样只补热区、不改图标视觉大小。 */
+.ant-input-password-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
 }
 
 .acf-page-header {
@@ -56,10 +81,10 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 .acf-page-title {
   margin: 0;
   color: var(--acf-color-text);
-  font-size: 26px;
+  font-size: var(--acf-font-page-title, 22px);
   font-weight: var(--acf-fw-semibold);
-  letter-spacing: -0.022em;
-  line-height: 1.2;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
 }
 
 .acf-page-subtitle,
@@ -75,7 +100,7 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: var(--acf-space-3);
+  gap: var(--acf-space-2);
 }
 
 .acf-section { margin-bottom: var(--acf-space-5); }
@@ -109,21 +134,45 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 }
 
 .ant-card-head {
-  min-height: 46px !important;
-  padding: 0 18px !important;
+  min-height: 44px !important;
+  padding: 0 16px !important;
   border-bottom: 1px solid var(--acf-color-border) !important;
 }
 
 .ant-card-head-title {
-  padding: 11px 0 !important;
+  padding: 10px 0 !important;
   color: var(--acf-color-text) !important;
-  font-size: 14.5px !important;
+  font-size: 14px !important;
   font-weight: var(--acf-fw-semibold) !important;
   letter-spacing: -0.01em !important;
 }
 
-.ant-card-body { padding: 18px !important; }
+/* SectionBlock 卡片头承载「标题 + 说明」两行内容，但 antd 默认给
+   .ant-card-head-title 设 white-space: nowrap 并继承给子元素，长说明会横向
+   溢出标题盒（ops-briefing 实测 1280 +22.9px / 390 +84.8px）。允许换行收敛。 */
+.acf-section-block .ant-card-head-title {
+  white-space: normal;
+  min-width: 0;
+}
+
+.acf-section-block .ant-card-head-title > div {
+  max-width: 100%;
+}
+
+.ant-card-body { padding: 16px !important; }
 .ant-card-small > .ant-card-body { padding: var(--acf-space-3) var(--acf-space-4) !important; }
+
+/* 反「卡中卡」套娃阴影（anti-borderitis）：嵌套卡片去掉二次阴影，
+   使用柔和抬升内嵌表面与 8px 内圆角区分层级。 */
+.ant-card .ant-card,
+.cx-card .cx-card,
+.ant-card .cx-card,
+.cx-card .ant-card {
+  box-shadow: none !important;
+  background: var(--acf-color-surface-raised);
+  border-color: var(--acf-color-border);
+  border-radius: var(--acf-radius-md) !important;
+}
 
 .ant-card[role='button'],
 .ant-card.clickable,
@@ -169,7 +218,7 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 
 /* ── Tables ────────────────────────────────────────────────────────────── */
 .ant-table-thead > tr > th {
-  padding: 10px 14px !important;
+  padding: 10px 16px !important;
   border-bottom: 1px solid var(--acf-color-border) !important;
   background: var(--acf-color-table-head) !important;
   color: var(--acf-color-text-secondary) !important;
@@ -180,11 +229,40 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 
 .ant-table-thead > tr > th::before { display: none !important; }
 
-.ant-table-tbody > tr > td {
-  padding: 11px 14px !important;
+/* rc-table 要保留测宽单元格，但它不是数据行。:where 不改变各密度档的优先级。 */
+.ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td {
+  padding: 12px 16px !important;
   border-bottom: 1px solid var(--acf-color-border) !important;
   font-size: var(--acf-font-sm);
   transition: background-color var(--acf-dur-fast) var(--acf-ease);
+}
+
+/* 表格展开按钮默认 17×17px + scale(0.94) → 实测 16×16px，低于 ≥24×24px 点击基线。
+   扩大为 24×24px 方形热区、取消缩放并用百分比居中加/减号，保留折叠旋转动效与
+   -spaced 不可展开占位；展开列收紧水平内边距以在不扩宽表列的前提下完整容纳按钮。 */
+.ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td.ant-table-row-expand-icon-cell {
+  padding-inline: 8px !important;
+}
+.ant-table-wrapper button.ant-table-row-expand-icon {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  line-height: 22px;
+  transform: none;
+  vertical-align: middle;
+}
+.ant-table-wrapper button.ant-table-row-expand-icon::before {
+  top: calc(50% - 0.5px);
+  inset-inline-start: 6px;
+  inset-inline-end: 6px;
+  height: 1px;
+}
+.ant-table-wrapper button.ant-table-row-expand-icon::after {
+  top: 6px;
+  bottom: 6px;
+  inset-inline-start: calc(50% - 0.5px);
+  width: 1px;
 }
 
 /* 选中态优先；斑马纹和 hover 都不能盖住选中行（包括固定列）。 */
@@ -226,12 +304,12 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 .acf-table-col-secondary { color: var(--acf-color-text-secondary); font-size: var(--acf-font-xs); }
 
 .acf-table-enhanced .ant-table-thead > tr > th { padding: var(--acf-space-3) var(--acf-space-4) !important; }
-.acf-table-enhanced .ant-table-tbody > tr > td {
+.acf-table-enhanced .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td {
   padding: var(--acf-space-4) !important;
   line-height: var(--acf-lh-base);
 }
-.acf-table-comfortable .ant-table-tbody > tr > td { padding: var(--acf-space-5) var(--acf-space-4) !important; }
-.acf-table-compact .ant-table-tbody > tr > td { padding: var(--acf-space-3) var(--acf-space-4) !important; }
+.acf-table-comfortable .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td { padding: var(--acf-space-5) var(--acf-space-4) !important; }
+.acf-table-compact .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td { padding: var(--acf-space-3) var(--acf-space-4) !important; }
 .acf-table-placeholder,
 .acf-table-enhanced .ant-table-placeholder { padding: var(--acf-space-8) var(--acf-space-6) !important; }
 
@@ -388,8 +466,12 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 .ant-btn.ant-btn-icon-only { font-size: 14px !important; }
 
 .ant-btn {
-  border-radius: var(--acf-radius-sm) !important;
+  border-radius: var(--acf-radius-md) !important;
   font-weight: var(--acf-fw-medium);
+}
+
+.ant-btn.ant-btn-sm {
+  border-radius: var(--acf-radius-sm) !important;
 }
 
 .ant-btn:not(:disabled):active { transform: translateY(1px); }
@@ -473,9 +555,9 @@ button:disabled,
   pointer-events: none;
 }
 
-/* 控件圆角统一到控制档 --acf-radius-sm(6px)。antd v6 Select 的外层是
-   `.ant-select`、内层内容是 `.ant-select-content`（旧 v5 为 `.ant-select-selector`），
-   两个代际的类都列出，避免外层包装继续吃 antd 全局 8px 圆角。 */
+/* 控件圆角统一到常规控件档 --acf-radius-md(8px)，与 ThemeProviders borderRadius:8
+   及桌面端 --radius-control:8px 对齐。antd v6 Select 外层 `.ant-select` 与旧 v5
+   `.ant-select-selector` 同步收敛。 */
 .ant-input,
 .ant-input-affix-wrapper,
 .ant-input-number,
@@ -483,7 +565,18 @@ button:disabled,
 .ant-select,
 .ant-select-selector,
 .ant-picker {
-  border-radius: var(--acf-radius-sm) !important;
+  border-radius: var(--acf-radius-md) !important;
+}
+
+/* 搜索框/带前后缀输入框统一垂直居中（桌面与移动端均不出现占位文字贴顶）。 */
+.ant-input-affix-wrapper {
+  display: inline-flex;
+  align-items: center;
+}
+.ant-input-affix-wrapper > input.ant-input {
+  padding-block: 0;
+  line-height: 1.4;
+  height: auto;
 }
 
 .ant-input,
@@ -524,6 +617,56 @@ button:disabled,
 
 .ant-badge-status-text { font-size: var(--acf-font-sm) !important; white-space: nowrap; }
 .ant-badge-status-dot { width: 8px !important; height: 8px !important; }
+
+/* ── 全局 WCAG AA 对比度兜底（Badge 计数 / Avatar 渐变 / <kbd> 键帽）────── */
+/* 1. AntD Badge 计数红底：#dc2626 上白字 4.83:1 ≥ AA（替代原 #ef4444 3.76:1）。
+      保留显式内联自定义 background 的徽标，只收敛默认错误红计数。 */
+.ant-badge .ant-badge-count:not([style*='background']),
+.ant-badge .ant-scroll-number.ant-badge-count:not([style*='background']),
+html[data-theme='dark'] .ant-badge .ant-badge-count:not([style*='background']),
+[data-theme='dark'] .ant-badge .ant-badge-count:not([style*='background']),
+html[data-theme='dark'] .ant-badge .ant-scroll-number.ant-badge-count:not([style*='background']),
+[data-theme='dark'] .ant-badge .ant-scroll-number.ant-badge-count:not([style*='background']) {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+/* 2. AntD Avatar：提供深绿实色兜底（#15803d 上白字 5.14:1 ≥ AA）。当内联使用
+      `background: linear-gradient(...)` 简写时，浏览器会将 background-color 重置
+      为 transparent 导致计算对比度跌成 1:1；background-color: #15803d !important
+      仅补实色底盘，background-image 渐变图层仍绘制在上层。 */
+.ant-avatar:not(.ant-avatar-image) {
+  background-color: #15803d;
+  color: #ffffff;
+}
+.ant-avatar[style*='gradient'] {
+  background-color: #15803d !important;
+  color: #ffffff;
+}
+
+/* 3. 键盘键帽 <kbd>：禁止低于 11px；暗面显式使用 #e2e8f0（在 #353948 上 8.94:1、
+      在 #1a1e2f 上 12.8:1，彻底消除 #94a3b8 on #353948 4.47:1 低于 AA 的缺陷）。 */
+kbd {
+  font-family: var(--acf-font-family-mono);
+  font-size: max(11px, 0.85em);
+}
+.ant-typography kbd {
+  font-size: 11px !important;
+  background: var(--acf-color-surface-raised) !important;
+  border: 1px solid var(--acf-color-border-strong) !important;
+  color: var(--acf-color-text) !important;
+}
+html[data-theme='dark'] kbd:not(.wb-kbd),
+[data-theme='dark'] kbd:not(.wb-kbd),
+html[data-theme='dark'] .ant-typography kbd,
+[data-theme='dark'] .ant-typography kbd {
+  color: #e2e8f0 !important;
+}
+html[data-theme='dark'] .wb-kbd,
+[data-theme='dark'] .wb-kbd {
+  color: var(--wb-kbd-fg, #e2e8f0);
+}
+
 .ant-divider { margin: var(--acf-space-5) 0 !important; }
 .ant-descriptions,
 .ant-descriptions .ant-descriptions-item-label,
@@ -549,6 +692,15 @@ html[data-theme='dark'] .ant-checkbox-wrapper .ant-checkbox.ant-checkbox-checked
 .ant-progress-line .ant-progress-inner { border-radius: 100px !important; }
 .ant-progress-line .ant-progress-inner { background: var(--acf-color-surface-raised) !important; }
 
+.ant-alert .ant-alert-close-icon,
+.ant-alert button.ant-alert-close-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
 .ant-alert-success {
   border-color: var(--acf-color-success-border) !important;
   background-color: var(--acf-color-success-bg) !important;
@@ -693,16 +845,10 @@ html[data-theme='dark'] .ant-tag-violet:not(.ant-tag-filled),
 /* 危险文字按钮 / 链接按钮（删除、拒绝、重新生成 Token 等）：
    antd 暗色算法把 colorError 派生成 #ce3d3d，在 #1a1e2f 上仅 3.43:1。
    统一走 --acf-color-danger-text，选中行的蓝色底上也需达到 4.5:1。 */
-.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-background-ghost),
-.ant-btn-color-dangerous:not(.ant-btn-primary),
-.ant-btn-link.ant-btn-dangerous,
-.ant-btn-text.ant-btn-dangerous {
+:is(.ant-btn-dangerous, .ant-btn-color-dangerous):not(.ant-btn-primary, .ant-btn-background-ghost, :disabled, .ant-btn-disabled) {
   color: var(--acf-color-danger-text) !important;
 }
-.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-background-ghost):hover,
-.ant-btn-color-dangerous:not(.ant-btn-primary):hover,
-.ant-btn-link.ant-btn-dangerous:hover,
-.ant-btn-text.ant-btn-dangerous:hover {
+:is(.ant-btn-dangerous, .ant-btn-color-dangerous):not(.ant-btn-primary, .ant-btn-background-ghost, :disabled, .ant-btn-disabled):hover {
   color: var(--acf-color-danger) !important;
 }
 a.ant-typography.ant-typography-danger,
@@ -850,8 +996,8 @@ a.ant-typography.ant-typography-danger,
 }
 .ant-form-item-has-warning .ant-input,
 .ant-form-item-has-warning .ant-select { border-color: var(--acf-color-warning) !important; }
-.ant-form-item-has-success .ant-input,
-.ant-form-item-has-success .ant-select { border-color: var(--acf-color-success) !important; }
+/* 预填或用户编辑过的字段也会被标为 success，不将其误画为已校验；
+   显式 hasFeedback 仍由 Ant 的状态图标表示，焦点边框保留。 */
 .ant-form-item-is-validating .ant-input,
 .ant-form-item-is-validating .ant-select { border-color: var(--acf-color-info) !important; }
 .ant-form-item-explain-error {
@@ -950,37 +1096,65 @@ a.ant-typography.ant-typography-danger,
 
 /* ── Overlays ──────────────────────────────────────────────────────────── */
 .ant-modal-mask { backdrop-filter: blur(2px); }
-.ant-modal-content {
-  border-radius: var(--acf-radius-lg) !important;
-  box-shadow: var(--acf-shadow-3) !important;
+/* Ant 6 将内距放在 container。标准对话框只在三段内留白；
+   确认框的按钮嵌在正文中，保留其原生布局。 */
+.ant-modal-wrap .ant-modal {
+  --acf-modal-gutter: var(--acf-space-6);
+  --acf-modal-offset: min(8dvh, 80px);
+  --acf-modal-close-size: 32px;
+  --acf-modal-heading: calc(2 * var(--acf-space-4) + var(--acf-space-6));
 }
-.ant-modal-header {
-  padding: var(--acf-space-5) var(--acf-space-6) !important;
-  border-bottom: 1px solid var(--acf-color-border) !important;
-  border-radius: var(--acf-radius-lg) var(--acf-radius-lg) 0 0 !important;
+.ant-modal-wrap:not(.ant-modal-centered) .ant-modal { top: var(--acf-modal-offset); }
+.ant-modal:where(:not(.ant-modal-confirm)) .ant-modal-container {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 2 * var(--acf-modal-offset));
+  padding: 0;
+  border-radius: var(--acf-radius-lg);
+  box-shadow: var(--acf-shadow-3);
 }
-.ant-modal-title {
-  color: var(--acf-color-text) !important;
-  font-size: var(--acf-font-xl) !important;
-  font-weight: var(--acf-fw-semibold) !important;
+.ant-modal-container > .ant-modal-header {
+  flex: none;
+  margin: 0;
+  padding: var(--acf-space-4) var(--acf-modal-gutter);
+  border-bottom: 1px solid var(--acf-color-border);
 }
-.ant-modal-body {
-  padding: var(--acf-space-6) !important;
-  font-size: var(--acf-font-sm) !important;
-  line-height: var(--acf-lh-base) !important;
+.ant-modal .ant-modal-container > .ant-modal-close {
+  top: calc((var(--acf-modal-heading) - var(--acf-modal-close-size)) / 2);
+  inset-inline-end: calc((var(--acf-modal-heading) - var(--acf-modal-close-size)) / 2);
+  width: var(--acf-modal-close-size);
+  height: var(--acf-modal-close-size);
 }
-.ant-modal-footer {
-  padding: var(--acf-space-4) var(--acf-space-6) !important;
-  border-top: 1px solid var(--acf-color-border) !important;
-  border-radius: 0 0 var(--acf-radius-lg) var(--acf-radius-lg) !important;
+.ant-modal-close ~ .ant-modal-header { padding-inline-end: var(--acf-modal-heading); }
+.ant-modal-header .ant-modal-title {
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+  line-height: var(--acf-space-6);
+  overflow-wrap: anywhere;
+}
+.ant-modal:where(:not(.ant-modal-confirm)) .ant-modal-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--acf-space-5) var(--acf-modal-gutter);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-base);
+}
+.ant-modal-body > .ant-form:last-child > .ant-form-item:last-child { margin-bottom: 0; }
+.ant-modal-container > .ant-modal-footer {
+  flex: none;
+  margin: 0;
+  padding: var(--acf-space-3) var(--acf-modal-gutter);
+  border-top: 1px solid var(--acf-color-border);
 }
 .ant-drawer-content { border-radius: var(--acf-radius-lg) 0 0 var(--acf-radius-lg) !important; }
 .ant-drawer-header {
-  padding: var(--acf-space-5) var(--acf-space-6) !important;
+  padding: var(--acf-space-4) var(--acf-space-6);
   border-bottom: 1px solid var(--acf-color-border) !important;
 }
-.ant-drawer-title { font-size: var(--acf-font-xl) !important; font-weight: var(--acf-fw-semibold) !important; }
-.ant-drawer-body { padding: var(--acf-space-6) !important; }
+.ant-drawer-title { font-size: var(--acf-font-lg) !important; font-weight: var(--acf-fw-semibold) !important; overflow-wrap: anywhere; }
+.ant-drawer-body { overscroll-behavior: contain; }
 .ant-message-notice-content {
   padding: var(--acf-space-3) var(--acf-space-5) !important;
   border-radius: var(--acf-radius-md) !important;

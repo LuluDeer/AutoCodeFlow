@@ -186,11 +186,13 @@ export function formatModelFallbackReason(
 export async function listAvailableModels(
   employeeId?: string | null,
   signal?: AbortSignal,
+  options?: { skipGlobalToast?: boolean },
 ): Promise<AvailableModelsResponse> {
   const cleanEmployeeId = employeeId?.trim();
   const res = await client.get<AvailableModelsResponse>('/agent/models/available', {
     params: cleanEmployeeId ? { employeeId: cleanEmployeeId } : undefined,
     signal,
+    ...options,
   });
   // 防御：模型目录是工作台可选挂件，契约异常（例如代理/旧夹具回 `{items,total}`）
   // 不得让 SessionModelSelector 在渲染期读 catalog.models.length 炸掉整页主链。
@@ -209,10 +211,11 @@ export async function listAvailableModels(
 export function getSessionModelPreference(
   sessionId: string,
   signal?: AbortSignal,
+  options?: { skipGlobalToast?: boolean },
 ): Promise<SessionModelPreference> {
   return client.get<SessionModelPreference>(
     sessionModelPreferencePath(sessionId),
-    { signal },
+    { signal, ...options },
   );
 }
 

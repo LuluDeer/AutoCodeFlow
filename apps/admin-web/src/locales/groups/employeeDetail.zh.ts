@@ -5,6 +5,7 @@ export default {
   'empDetail.back': '返回列表',
   'empDetail.refresh': '刷新',
   'empDetail.title': '员工详情',
+  'empDetail.allSections': '全部员工详情栏目',
   'empDetail.notFound': '员工不存在或已被归档',
   'empDetail.loadFail': '员工详情加载失败',
   'empDetail.archivedNotice': '该员工已归档：定时触发器已停用，不可再新建版本或发布；已有版本保留可查。',

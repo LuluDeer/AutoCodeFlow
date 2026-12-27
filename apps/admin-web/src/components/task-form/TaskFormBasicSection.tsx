@@ -16,10 +16,9 @@
  * useTaskFormReferenceData（数据源）+ TaskFormPage（codeSource 同步）。
  */
 import { useMemo } from 'react';
-import { Alert, Card, Form, Input, Radio, Select, Space, Spin, Typography } from 'antd';
+import { Alert, Card, Form, Input, Radio, Select, Space, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
-import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import { LAYOUT_TOKENS } from '../../theme/tokens';
@@ -38,7 +37,7 @@ import {
   type InterpreterFleetAdvisory,
 } from '../../pages/executor-mode';
 import type { AppOptionSource } from '../../hooks/useTaskFormReferenceData';
-import { CONTROL_CHARS_RE } from '../../utils/control-chars';
+import { AppSelectNotFound, validateTaskName } from './task-form-basic-helpers';
 
 const { Text } = Typography;
 
@@ -117,39 +116,18 @@ export default function TaskFormBasicSection({
     [apps, t],
   );
 
-  /**
-   * APP-SELECT-01：应用下拉空态三分支。区分「没有应用」与「搜索无命中」——
-   * 两者用户要做的动作完全不同（去创建应用 vs 改关键词），混用一个
-   * "No data" 会把新用户卡死在空表单前。
-   */
-  const renderAppSelectNotFound = () => {
-    if (appsLoading) return <Spin size="small" />;
-    if (apps.length === 0) {
-      return (
-        <div style={{ padding: '8px 12px', maxWidth: 320 }} data-testid="app-select-empty-guide">
-          <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 4 }}>
-            {t('taskForm.field.applicationId.emptyHint')}
-          </Typography.Paragraph>
-          <Link to="/applications" style={{ fontSize: 12 }}>
-            {t('taskForm.field.applicationId.goManage')}
-          </Link>
-        </div>
-      );
-    }
-    return (
-      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 12px' }}>
-        {t('taskForm.field.applicationId.noMatch')}
-      </Typography.Text>
-    );
-  };
+  const appSelectNotFound = (
+    <AppSelectNotFound appsLoading={appsLoading} appsCount={apps.length} t={t} />
+  );
 
   const sectionTitleStyle = { margin: '0 0 4px' };
 
   return (
     <div id="sec-basic" data-testid="section-basic" role="region" aria-label={t('taskForm.section.basic')} style={{ scrollMarginTop: LAYOUT_TOKENS.anchorScrollOffset }}>
       <Typography.Title level={5} style={sectionTitleStyle}>{t('taskForm.section.basic')}</Typography.Title>
-      <Card style={{ marginBottom: 20 }}>
+      <Card className="task-form-basic" style={{ marginBottom: 20 }}>
         <Form.Item
+          className="task-form-paired"
           name="name"
           label={t('taskForm.field.name')}
           rules={[
@@ -162,28 +140,7 @@ export default function TaskFormBasicSection({
             // 不再是"不可变标识"，旧注释里"编辑态套白名单会拦死存量任务"的
             // 顾虑随之消失（存量非 ASCII 名现在本就合法）。
             {
-              validator: (_rule, value) => {
-                if (value === undefined || value === null || value === '') {
-                  return Promise.resolve(); // 空值交给 required
-                }
-                if (typeof value !== 'string') {
-                  return Promise.reject(new Error(t('taskForm.field.name.invalid')));
-                }
-                if (value !== value.trim()) {
-                  return Promise.reject(new Error(t('taskForm.field.name.trimmed')));
-                }
-                // 控制字符（含换行/制表符）：会进日志行与通知标题，伪造结构
-                if (CONTROL_CHARS_RE.test(value)) {
-                  return Promise.reject(new Error(t('taskForm.field.name.controlChars')));
-                }
-                // 长度按**码点**计，与后端 TASK_NAME_MAX_LENGTH 及 PG
-                // varchar(255) 同口径。`value.length` 数的是 UTF-16 码元，
-                // 对 emoji 会多算一倍——用它会把 DB 完全接受的名字拦死。
-                if (Array.from(value).length > 255) {
-                  return Promise.reject(new Error(t('taskForm.field.name.tooLong')));
-                }
-                return Promise.resolve();
-              },
+              validator: (_rule, value) => validateTaskName(value, t),
             },
           ]}
           tooltip={{ title: isEdit ? t('taskForm.field.name.tooltipEdit') : t('taskForm.field.name.tooltip'), icon: <InfoCircleOutlined /> }}
@@ -198,7 +155,7 @@ export default function TaskFormBasicSection({
           <Input placeholder="daily-report" />
         </Form.Item>
 
-        <Form.Item name="description" label={t('taskForm.field.description.optional')}>
+        <Form.Item className="task-form-paired" name="description" label={t('taskForm.field.description.optional')}>
           <Input placeholder={t('taskForm.field.description.placeholder')} />
         </Form.Item>
 
@@ -210,6 +167,7 @@ export default function TaskFormBasicSection({
             后端仅 ADMIN 或该项目的 editor/admin 可设置，故非管理员看到
             的选项受限（后端仍会兜底校验）。 */}
         <Form.Item
+          className="task-form-paired"
           name="projectId"
           label={t('taskForm.field.projectId')}
           tooltip={{ title: t('taskForm.field.projectId.tooltip'), icon: <InfoCircleOutlined /> }}
@@ -223,6 +181,7 @@ export default function TaskFormBasicSection({
         </Form.Item>
 
         <Form.Item
+          className="task-form-paired"
           name="runtime"
           label={t('taskForm.field.runtime')}
           rules={[{ required: true, message: t('taskForm.field.runtime.required') }]}
@@ -236,6 +195,7 @@ export default function TaskFormBasicSection({
         </Form.Item>
 
         <Form.Item
+          className={runtimeWatch === 'python' ? 'task-form-paired task-form-entry-with-version' : undefined}
           name="entrypoint"
           label={t('taskForm.field.entrypoint')}
           rules={[{ required: true, message: t('taskForm.field.entrypoint.required') }]}
@@ -300,6 +260,7 @@ export default function TaskFormBasicSection({
           tooltip={{ title: t('taskForm.field.codeSource.tooltip'), icon: <InfoCircleOutlined /> }}
         >
           <Radio.Group
+            className="task-form-sources"
             value={codeSource}
             onChange={(e) => onCodeSourceChange(e.target.value as CodeSource)}
             data-testid="code-source-select"
@@ -307,7 +268,7 @@ export default function TaskFormBasicSection({
             <Space orientation="vertical" style={{ width: '100%' }}>
               {codeSourceOptions(t).map((o) => (
                 <Radio key={o.value} value={o.value} data-testid={`code-source-${o.value}`}>
-                  <Space>
+                  <Space wrap size={[8, 2]}>
                     <span style={{ fontWeight: 500 }}>{o.label}</span>
                     <Text type="secondary" style={{ fontSize: 12 }}>{o.desc}</Text>
                   </Space>
@@ -331,13 +292,14 @@ export default function TaskFormBasicSection({
               {t('taskForm.field.gitRepo.credentialHint')}
             </Typography.Paragraph>
             <Form.Item
+              className="task-form-paired"
               name="gitRepo"
               label={t('taskForm.field.gitRepo')}
               tooltip={{ title: t('taskForm.field.gitRepo.tooltip'), icon: <InfoCircleOutlined /> }}
             >
               <Input placeholder={t('taskForm.field.gitRepo.placeholder')} />
             </Form.Item>
-            <Form.Item name="gitBranch" label={t('taskForm.field.gitBranch')}>
+            <Form.Item className="task-form-paired" name="gitBranch" label={t('taskForm.field.gitBranch')}>
               <Input placeholder={t('taskForm.field.gitBranch.placeholder')} />
             </Form.Item>
           </>
@@ -365,7 +327,7 @@ export default function TaskFormBasicSection({
                 optionLabelProp="name"
                 options={zipAppOptions}
                 filterOption={appSelectFilterOption}
-                notFoundContent={renderAppSelectNotFound()}
+                notFoundContent={appSelectNotFound}
               />
             </Form.Item>
             {/* AC-19a：应用 runtime 必须与任务 runtime 一致。只在两侧都有
@@ -427,7 +389,7 @@ export default function TaskFormBasicSection({
               optionLabelProp="name"
               options={bindAppOptions}
               filterOption={appSelectFilterOption}
-              notFoundContent={renderAppSelectNotFound()}
+              notFoundContent={appSelectNotFound}
             />
           </Form.Item>
         )}

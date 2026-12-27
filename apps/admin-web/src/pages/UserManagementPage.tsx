@@ -3,14 +3,12 @@ import type { ReactElement, ReactNode } from 'react';
 import {
   Table,
   Button,
-  Space,
   Form,
   Input,
   Tag,
   Popconfirm,
   Card,
   Empty,
-  Typography,
   Switch,
   Tooltip,
   Pagination,
@@ -73,8 +71,8 @@ import '../styles/system-pages-v5.css';
 import './user-management/user-management.css';
 
 const ROLE_COLORS: Record<string, string> = {
-  admin: 'red',
-  user: 'blue',
+  admin: 'blue',
+  user: 'default',
 };
 
 const ROLE_LABELS = (t: (k: string) => string): Record<string, string> => ({
@@ -112,7 +110,7 @@ function UserActiveSwitch(props: {
   const { user, busy, isSelf, onToggle } = props;
   const sw = (
     <Switch
-      size="small"
+      size="default"
       checked={user.isActive !== false}
       loading={busy}
       disabled={isSelf}
@@ -419,10 +417,9 @@ export default function UserManagementPage() {
 
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
-  // S3（R8）：1024 内容宽 762，六列 1070 会内部横滚 308px。
-  // <1440 只保留用户名/状态/创建时间/操作；邮箱/角色收进紧凑模式，≥1440 全部恢复。
+  // 紧凑表将邮箱和角色并入用户名单元，避免隐藏主要识别信息。
   const isCompactTable = useListTableCompact();
-  // AR-381-06：<1024 第二档——820 内容宽 698，再收「创建时间」（720→540）。
+  // <1024 时再收起创建时间列。
   const isNarrowTable = useListTableNarrow();
 
   // 桌面端：越界 page 数据到达后钳到末页（antd 分页器只视觉夹取、不触发 onChange，
@@ -433,20 +430,75 @@ export default function UserManagementPage() {
     }
   }, [isMobile, page, totalPages]);
 
+  const renderStatus = (record: User) => (
+    <div className="user-status" role="group" aria-label={`${record.username} · ${t('users.col.status')}`}>
+      <UserActiveSwitch
+        user={record}
+        busy={setActiveMutation.isPending && setActiveMutation.variables?.id === record.id}
+        isSelf={record.id === currentUserId}
+        onToggle={toggleActive}
+      />
+      <span>{record.isActive === false ? t('users.status.disabled') : t('users.status.active')}</span>
+    </div>
+  );
+
+  // 所有入口在桌面和手机上使用同一顺序；危险操作独立成组，确认与在途状态不分叉。
+  const renderActions = (record: User) => (
+    <div className="user-row-actions" role="group" aria-label={`${record.username} · ${t('users.col.actions')}`}>
+      <Button type="link" size="small" icon={<EditOutlined aria-hidden />} onClick={() => openEdit(record)}>
+        {t('users.action.edit')}
+      </Button>
+      <Button type="link" size="small" icon={<LockOutlined aria-hidden />} onClick={() => handleResetPwd(record)}>
+        {t('users.action.resetPwd')}
+      </Button>
+      <LocalFileAccessEntry user={record} />
+      <div className="user-destructive-actions">
+        <Popconfirm
+          title={t('users.deleteConfirm')}
+          description={t('users.deleteConfirmDesc', { name: record.username })}
+          onConfirm={() => deleteMutation.mutate(record.id)}
+          okText={t('users.action.delete')}
+          cancelText={t('users.cancel')}
+          okButtonProps={{ danger: true }}
+        >
+          <Button
+            type="text"
+            size="small"
+            danger
+            icon={<DeleteOutlined aria-hidden />}
+            loading={deleteMutation.isPending && deleteMutation.variables === record.id}
+          >
+            {t('users.action.delete')}
+          </Button>
+        </Popconfirm>
+        <UserOffboardingTrigger
+          user={record}
+          isSelf={record.id === currentUserId}
+          onClick={() => setOffboardingUser(record)}
+        />
+      </div>
+    </div>
+  );
+
   const columns = [
     {
       title: t('users.col.username'),
       dataIndex: 'username',
       key: 'username',
-      width: 160,
-      ellipsis: true,
-      render: (text: string) => <strong>{text}</strong>,
+      width: isCompactTable ? 160 : 148,
+      render: (text: string, record: User) => (
+        <div className="user-identity">
+          <strong>{text}</strong>
+          {isCompactTable && <span>{roleLabels[record.role] ?? record.role}</span>}
+          {isCompactTable && record.email && <span>{record.email}</span>}
+        </div>
+      ),
     },
     {
       title: t('users.col.email'),
       dataIndex: 'email',
       key: 'email',
-      width: 250,
+      width: 188,
       ellipsis: true,
       render: (text: string) => renderEmailCell(text, token.colorTextQuaternary),
     },
@@ -455,38 +507,22 @@ export default function UserManagementPage() {
       title: t('users.col.role'),
       dataIndex: 'role',
       key: 'role',
-      width: 100,
+      width: 128,
       render: (role: string) => renderRoleTag(role, roleLabels),
     },
     {
-      // P1-1：状态列补行内启用/禁用开关（对齐 TaskListPage 行内启停形态）。
-      // 开关与 Tag 并排：Tag 是状态展示（口径不变），Switch 是操作入口——
-      // 两者读同一字段，状态天然一致；成功后统一失效 ['users'] 回正。
+      // 文字和开关共用同一份服务端状态，不只靠颜色区分。
       title: t('users.col.status'),
       dataIndex: 'isActive',
       key: 'isActive',
       width: 130,
-      render: (isActive: boolean | undefined, record: User) => (
-        <Space size={6}>
-          <UserActiveSwitch
-            user={record}
-            busy={setActiveMutation.isPending && setActiveMutation.variables?.id === record.id}
-            isSelf={record.id === currentUserId}
-            onToggle={toggleActive}
-          />
-          {isActive === false ? (
-            <Tag color="orange">{t('users.status.disabled')}</Tag>
-          ) : (
-            <Tag color="green">{t('users.status.active')}</Tag>
-          )}
-        </Space>
-      ),
+      render: (_: unknown, record: User) => renderStatus(record),
     },
     {
       title: t('users.col.createdAt'),
       dataIndex: 'createdAt',
       key: 'createdAt',
-      width: 180,
+      width: isCompactTable ? 160 : 170,
       // 空/非法值由 formatDateTime 统一兜底为 '—'（原 hour12:false 收敛进共享
       // 设施后，en 界面回到 en-US 惯用的 12 小时 AM/PM 排版，与其它已统一页面一致）
       render: (v: string) => formatDateTime(v),
@@ -494,68 +530,9 @@ export default function UserManagementPage() {
     {
       title: t('users.col.actions'),
       key: 'actions',
-      // UI 打磨：编辑/重置密码/删除三个带文字按钮合计 ~230px，原无宽度与
-      // email 列抢空间导致按钮组换行；fixed right + scroll.x 成对。
-      // R17 task-68：真机实测三个按钮的 Space 实际 245px，240px 的列宽让
-      // 行内内容溢出 5px，表格 scrollWidth=1065 > width=1060——滚到最右时
-      // fixed-end 与容器右缘正好差这 5px。列宽改 250（留 5px 余量），
-      // scroll.x 同步 1060→1070（六列固定宽合计 1070）。
-      width: 250,
+      width: isCompactTable ? 250 : 262,
       fixed: 'right' as const,
-      render: (_: unknown, record: User) => (
-        // 加入本地文件访问后，五个入口在窄列按需换行，避免溢出撑大
-        // scrollWidth，导致横滚到最右时固定操作列与可视区右缘错位。
-        <Space size={4} wrap>
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            style={{ paddingInline: 0 }}
-            onClick={() => openEdit(record)}
-          >
-            {t('users.action.edit')}
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<LockOutlined />}
-            style={{ paddingInline: 0 }}
-            onClick={() => handleResetPwd(record)}
-          >
-            {t('users.action.resetPwd')}
-          </Button>
-          <LocalFileAccessEntry user={record} />
-          <Popconfirm
-            title={t('users.deleteConfirm')}
-            description={t('users.deleteConfirmDesc', {
-              name: record.username,
-            })}
-            onConfirm={() => deleteMutation.mutate(record.id)}
-            okText={t('users.action.delete')}
-            cancelText={t('users.cancel')}
-            okButtonProps={{ danger: true }}
-          >
-            {/* 防重复提交+在途反馈：删除请求飞行中该行按钮置 loading（antd loading
-                同时禁用点击），避免连点触发第二次 remove（第二次必然 404 报错噪音）。
-                口径对齐 ProjectsPage 成员移除按钮（mutation.variables 精确到行）。 */}
-            <Button
-              type="link"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              style={{ paddingInline: 0 }}
-              loading={deleteMutation.isPending && deleteMutation.variables === record.id}
-            >
-              {t('users.action.delete')}
-            </Button>
-          </Popconfirm>
-          <UserOffboardingTrigger
-            user={record}
-            isSelf={record.id === currentUserId}
-            onClick={() => setOffboardingUser(record)}
-          />
-        </Space>
-      ),
+      render: (_: unknown, record: User) => renderActions(record),
     },
   ];
 
@@ -583,12 +560,7 @@ export default function UserManagementPage() {
 
       {error ? <StateError error={error} title={t('users.error.title')} onRetry={() => void refetch()} /> : null}
 
-      <section className="cx-card">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('users.title')}</h2>
-          </div>
-        </div>
+      <section className="cx-card" aria-label={t('users.title')}>
         {/* 搜索与表格同卡：此前搜索框单独占一条（页头下方一块裸控件），
             与「一页一个面板 + 工具条」的骨架不一致。 */}
         <div className="cx-toolbar">
@@ -596,6 +568,7 @@ export default function UserManagementPage() {
             <Input
               className="cx-toolbar-search"
               placeholder={t('users.searchPlaceholder')}
+              aria-label={t('users.searchPlaceholder')}
               prefix={<SearchOutlined />}
               allowClear
               value={searchText}
@@ -605,17 +578,7 @@ export default function UserManagementPage() {
         </div>
         <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
-            /* MOBILE-CARD-01：≤768px 卡片列表——6 列定宽表格在 375px 需横向滚动。
-               卡片按首查信息组织：用户名+角色·状态 / 邮箱 / 创建时间 / 操作。 */
-            <div
-              className="cx-mobile-cards"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                padding: '12px 0',
-              }}
-            >
+            <div className="cx-mobile-cards">
               {users.length === 0 ? (
                 error ? null : isLoading ? (
                   <PageSkeleton variant="table" rows={4} />
@@ -640,112 +603,16 @@ export default function UserManagementPage() {
               ) : (
                 users.map((record: User) => (
                   <Card key={record.id} size="small">
-                    <div
-                      className="user-card-head"
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 8,
-                      }}
-                    >
-                      <Typography.Text
-                        strong
-                        style={{
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {record.username}
-                      </Typography.Text>
-                      <Space size={4} className="user-card-tags">
-                        <Tag color={ROLE_COLORS[record.role] ?? 'default'} style={{ marginInlineEnd: 0 }}>
-                          {roleLabels[record.role] ?? record.role}
-                        </Tag>
-                        {record.isActive === false ? (
-                          <Tag color="orange" style={{ marginInlineEnd: 0 }}>
-                            {t('users.status.disabled')}
-                          </Tag>
-                        ) : (
-                          <Tag color="green" style={{ marginInlineEnd: 0 }}>
-                            {t('users.status.active')}
-                          </Tag>
-                        )}
-                      </Space>
+                    <div className="user-card-head">
+                      <strong>{record.username}</strong>
+                      {renderStatus(record)}
                     </div>
-                    <div
-                      style={{
-                        marginTop: 6,
-                        fontSize: 12,
-                        color: 'var(--chart-axis-text)',
-                      }}
-                    >
-                      {record.email || '—'}
+                    <div className="user-card-email">{record.email || '—'}</div>
+                    <div className="user-card-meta">
+                      {renderRoleTag(record.role, roleLabels)}
+                      <span>{t('users.col.createdAt_colon')}{formatDateTime(record.createdAt)}</span>
                     </div>
-                    <div
-                      style={{
-                        marginTop: 4,
-                        fontSize: 12,
-                        color: 'var(--chart-axis-text)',
-                      }}
-                    >
-                      {t('users.col.createdAt_colon')}
-                      {formatDateTime(record.createdAt)}
-                    </div>
-                    <div
-                      className="user-card-actions"
-                      style={{
-                        marginTop: 8,
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        gap: 4,
-                        alignItems: 'center',
-                      }}
-                    >
-                      {/* P1-1：卡片同款启用/禁用开关——MOBILE-CARD-01 功能对等口径，
-                          与桌面共用 UserActiveSwitch（确认弹窗/自禁置灰逻辑单源） */}
-                      <UserActiveSwitch
-                        user={record}
-                        busy={setActiveMutation.isPending && setActiveMutation.variables?.id === record.id}
-                        isSelf={record.id === currentUserId}
-                        onToggle={toggleActive}
-                      />
-                      <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>
-                        {t('users.action.edit')}
-                      </Button>
-                      <Button type="link" size="small" icon={<LockOutlined />} onClick={() => handleResetPwd(record)}>
-                        {t('users.action.resetPwd')}
-                      </Button>
-                      <LocalFileAccessEntry user={record} />
-                      <Popconfirm
-                        title={t('users.deleteConfirm')}
-                        description={t('users.deleteConfirmDesc', {
-                          name: record.username,
-                        })}
-                        onConfirm={() => deleteMutation.mutate(record.id)}
-                        okText={t('users.action.delete')}
-                        cancelText={t('users.cancel')}
-                        okButtonProps={{ danger: true }}
-                      >
-                        {/* 同桌面口径：删除在途该行按钮 loading（防重复提交） */}
-                        <Button
-                          type="link"
-                          size="small"
-                          danger
-                          icon={<DeleteOutlined />}
-                          loading={deleteMutation.isPending && deleteMutation.variables === record.id}
-                        >
-                          {t('users.action.delete')}
-                        </Button>
-                      </Popconfirm>
-                      <UserOffboardingTrigger
-                        user={record}
-                        isSelf={record.id === currentUserId}
-                        onClick={() => setOffboardingUser(record)}
-                      />
-                    </div>
+                    {renderActions(record)}
                   </Card>
                 ))
               )}
@@ -775,10 +642,8 @@ export default function UserManagementPage() {
               // UI 打磨：loading 直传——此前恒 false，refetch 期间无任何反馈；
               // emptyText 首屏骨架保留（UI-08 语义不变）
               loading={isLoading}
-              // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
-              // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
-              // S3（R8）：紧凑四列（160+130+180+250=720）在 1024 内容宽内，无内部横滚。
-              scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 720 : 1210 }}
+              // 与各档固定列总宽配对；1440px 展开侧栏的可用宽度约 1170。
+              scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 700 : 1166 }}
               pagination={
                 error
                   ? false

@@ -415,11 +415,14 @@ html[data-theme='dark'],
 }
 
 .acf-read-aloud-btn {
+  /* 朗读是纯图标按钮：实测 22×22px，低于 24px 触控下限。
+     只把按钮盒抬到 24×24，其中图标 font-size 保持 12px、padding 仍为 0，
+     视觉图标大小与横向留白都不变（`--default` 变体本就是 26×26，不受影响）。 */
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 999px;

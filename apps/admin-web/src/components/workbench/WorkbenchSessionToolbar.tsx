@@ -1,22 +1,27 @@
-// ALLOW: Wave 44–58 功能与测试集中本文件（WorkbenchSessionToolbar@L87 函数体 409 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
- * 会话级紧凑动作条（挂在对话头部下方）：
- * 收拢检查点分支、模型偏好切换、报告导出、资产沉淀、LLM Trace 与桌面端接力，
- * 保持主对话区零噪音；所有弹窗/抽屉按需挂载，不阻塞主路径。
+ * 会话级单行紧凑动作条（38px，挂在对话头部下方）：
+ * - 左侧主控区：检查点/分支 + 模型选择 + 上下文用量表；
+ * - 右侧快捷区：书签快捷图标 + 报告导出 + 「工具箱」弹层（收纳 Trace/对比/剖析/锚点/预检/PTC/画布/沉淀/分享/跟进/侧问/桌面接力）；
+ * 所有重型弹窗/抽屉按需懒加载挂载，并支持快捷键/斜杠指令/推荐卡片的事件直达。
  */
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { Button, Divider, Tooltip, theme } from 'antd';
+import { Button, Popover, Tooltip } from 'antd';
+import { useSessionPopover } from './useSessionPopover';
 import {
   AppstoreOutlined,
   CodeOutlined,
+  DownOutlined,
   ExperimentOutlined,
   FireOutlined,
   PushpinOutlined,
   RadarChartOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
+  SearchOutlined,
   ShareAltOutlined,
+  SplitCellsOutlined,
   SwapOutlined,
+  ToolOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { sessionBookmarkStore } from '../../api/sessionBookmarks';
@@ -44,6 +49,30 @@ const SessionProfilerAndGroundingDrawer = lazy(
   () => import('./SessionProfilerAndGroundingDrawer'),
 );
 
+export type WorkbenchToolbarActionName =
+  | 'trace'
+  | 'arena'
+  | 'canvas'
+  | 'crystallize'
+  | 'profiler';
+
+const WORKBENCH_TOOLBAR_ACTION_EVENT = 'acf:wb-toolbar-action';
+
+/**
+ * 程序化触发会话工具箱中的分析/协作面板（供全局快捷键、斜杠指令、时间线推荐卡片调用），
+ * 即使「工具箱」弹层当前未展开也可直达对应弹窗或抽屉。返回是否有活跃工具条接管。
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function dispatchWorkbenchToolbarAction(action: WorkbenchToolbarActionName): boolean {
+  if (typeof window === 'undefined') return false;
+  const event = new CustomEvent<{ action: WorkbenchToolbarActionName; handled: boolean }>(
+    WORKBENCH_TOOLBAR_ACTION_EVENT,
+    { detail: { action, handled: false } },
+  );
+  window.dispatchEvent(event);
+  return event.detail.handled;
+}
+
 export interface WorkbenchSessionToolbarProps {
   sessionId: string | null | undefined;
   detail: WorkbenchSessionDetail | null;
@@ -68,6 +97,430 @@ export interface WorkbenchSessionToolbarProps {
   /** 外部受控打开「执行火焰图剖析与 RAG 溯源核验」抽屉。 */
   profilerOpen?: boolean;
   onProfilerOpenChange?: (open: boolean) => void;
+  /** Compact inline mode: render ONLY the 30px Tools popover trigger (inside single 48px session bar). */
+  inlineTrigger?: boolean;
+  /** Optional split-compare state & toggle surfaced inside the Tools popover when tab strip is hidden. */
+  splitCompareActive?: boolean;
+  onToggleSplitCompare?: () => void;
+}
+
+const TOOLBAR_COPY = {
+  zh: {
+    arenaLabel: '模型对比',
+    arenaTip: '多模型并行竞技对比',
+    profilerLabel: '性能剖析',
+    profilerTip: '执行火焰图剖析与 RAG 溯源核验',
+    contextPinsLabel: '上下文锚点',
+    contextPinsTip: '上下文预算分布与置顶锚点',
+    preflightLabel: '工具预检',
+    preflightTip: '工具调用前置校验与沙箱预检',
+    ptcLabLabel: 'PTC 实验室',
+    ptcLabTip: '代码编排、多模态与记忆召回实验室',
+    canvasLabel: '画布',
+    canvasTip: '打开会话工作画布（产物、文档与对比）',
+    shareLabel: '分享',
+    shareTip: '创建只读脱敏复盘分享链接',
+    followupsLabel: '跟进',
+    followupsTip: '跨会话跟进待办与定时自唤醒',
+  },
+  en: {
+    arenaLabel: 'Arena',
+    arenaTip: 'Compare 2–3 models side-by-side in Arena',
+    profilerLabel: 'Profiler',
+    profilerTip: 'Execution Flamegraph Profiler & RAG Grounding Verifier',
+    contextPinsLabel: 'Context Pins',
+    contextPinsTip: 'Context Budget & Pinned Items',
+    preflightLabel: 'Preflight',
+    preflightTip: 'Dry-run Tool Call Preflight & Sandbox Check',
+    ptcLabLabel: 'PTC Lab',
+    ptcLabTip: 'Code-Mode PTC, Modality & Recall Lab',
+    canvasLabel: 'Canvas',
+    canvasTip: 'Open Session Workspace Canvas (Artifacts, Docs & Diffs)',
+    shareLabel: 'Share',
+    shareTip: 'Create read-only redacted review share link',
+    followupsLabel: 'Follow-ups',
+    followupsTip: 'Follow-up Todos & Scheduled Self-Wakes',
+  },
+} as const;
+
+type ToolbarOverlayKind =
+  | 'trace'
+  | 'arena'
+  | 'profiler'
+  | 'contextPins'
+  | 'preflight'
+  | 'ptcLab'
+  | 'canvas'
+  | 'crystallize'
+  | 'share'
+  | 'followups';
+
+interface ToolsPopoverBodyProps {
+  panelProps: ReturnType<typeof useSessionPopover>['panelProps'];
+  sessionId: string;
+  sessionTitle: string | null;
+  running: boolean;
+  isEn: boolean;
+  inlineTrigger: boolean;
+  splitCompareActive?: boolean;
+  onToggleSplitCompare?: () => void;
+  onClosePopover: () => void;
+  t: (key: string) => string;
+  onAction: (kind: ToolbarOverlayKind) => void;
+}
+
+function ToolbarToolsPopoverBody({
+  panelProps,
+  sessionId,
+  sessionTitle,
+  running,
+  isEn,
+  inlineTrigger,
+  splitCompareActive,
+  onToggleSplitCompare,
+  onClosePopover,
+  t,
+  onAction,
+}: ToolsPopoverBodyProps) {
+  const copy = isEn ? TOOLBAR_COPY.en : TOOLBAR_COPY.zh;
+  const analysisItems = [
+    {
+      key: 'trace' as const,
+      testId: 'session-llm-trace-button',
+      icon: <RadarChartOutlined aria-hidden />,
+      label: t('workbench.toolbar.trace'),
+      tip: t('workbench.toolbar.traceTip'),
+    },
+    {
+      key: 'arena' as const,
+      testId: 'session-arena-button',
+      icon: <SwapOutlined aria-hidden />,
+      label: copy.arenaLabel,
+      tip: copy.arenaTip,
+    },
+    {
+      key: 'profiler' as const,
+      testId: 'session-profiler-grounding-button',
+      icon: <FireOutlined aria-hidden />,
+      label: copy.profilerLabel,
+      tip: copy.profilerTip,
+    },
+    {
+      key: 'contextPins' as const,
+      testId: 'session-context-pins-button',
+      icon: <PushpinOutlined aria-hidden />,
+      label: copy.contextPinsLabel,
+      tip: copy.contextPinsTip,
+    },
+    {
+      key: 'preflight' as const,
+      testId: 'session-tool-preflight-button',
+      icon: <SafetyCertificateOutlined aria-hidden />,
+      label: copy.preflightLabel,
+      tip: copy.preflightTip,
+    },
+    {
+      key: 'ptcLab' as const,
+      testId: 'session-ptc-modality-lab-button',
+      icon: <CodeOutlined aria-hidden />,
+      label: copy.ptcLabLabel,
+      tip: copy.ptcLabTip,
+    },
+  ];
+
+  const workspaceItems = [
+    {
+      key: 'canvas' as const,
+      testId: 'session-workspace-canvas-button',
+      icon: <AppstoreOutlined aria-hidden />,
+      label: copy.canvasLabel,
+      tip: copy.canvasTip,
+    },
+    {
+      key: 'crystallize' as const,
+      testId: 'crystallize-asset-button',
+      icon: <ExperimentOutlined aria-hidden />,
+      label: t('workbench.toolbar.crystallize'),
+      tip: t('workbench.toolbar.crystallizeTip'),
+    },
+    {
+      key: 'share' as const,
+      testId: 'session-share-button',
+      icon: <ShareAltOutlined aria-hidden />,
+      label: copy.shareLabel,
+      tip: copy.shareTip,
+    },
+    {
+      key: 'followups' as const,
+      testId: 'session-followup-todos-button',
+      icon: <ScheduleOutlined aria-hidden />,
+      label: copy.followupsLabel,
+      tip: copy.followupsTip,
+    },
+  ];
+
+  return (
+    <div {...panelProps} className="cxwb-tools-popover" data-testid="workbench-toolbar-tools-popover">
+      {inlineTrigger ? (
+        <div className="cxwb-tools-popover-quick">
+          <span
+            data-testid="workbench-toolbar-bookmarks"
+            className="cxwb-toolbar-bookmarks"
+          >
+            <SessionBookmarkQuickActions
+              sessionId={sessionId}
+              size="small"
+              showInlineTags={false}
+              placement="bottomRight"
+            />
+          </span>
+          <SessionReportExportButton
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            size="small"
+            type="text"
+            className="cxwb-toolbar-export-btn"
+          />
+          <Button
+            size="small"
+            type="text"
+            icon={<SearchOutlined aria-hidden />}
+            data-testid="workbench-timeline-find-trigger"
+            onClick={() => {
+              onClosePopover();
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('acf:wb-open-find'));
+              }
+            }}
+          >
+            {t('workbench.memory.search')}
+          </Button>
+          {onToggleSplitCompare ? (
+            <Button
+              size="small"
+              type={splitCompareActive ? 'primary' : 'text'}
+              icon={<SplitCellsOutlined aria-hidden />}
+              data-testid="workbench-tools-split-compare"
+              onClick={() => {
+                onClosePopover();
+                onToggleSplitCompare();
+              }}
+            >
+              {t('workbench.tabs.splitCompare')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="cxwb-tools-popover-section">
+        <div className="cxwb-tools-popover-heading">
+          {isEn ? 'Diagnostics & Analysis' : t('nav.group.quality')}
+        </div>
+        <div className="cxwb-tools-popover-grid">
+          {analysisItems.map((item) => (
+            <Tooltip key={item.key} title={item.tip} placement="left">
+              <Button
+                size="small"
+                type="text"
+                icon={item.icon}
+                data-testid={item.testId}
+                className="cxwb-tools-popover-item"
+                onClick={() => onAction(item.key)}
+              >
+                {item.label}
+              </Button>
+            </Tooltip>
+          ))}
+        </div>
+      </div>
+
+      <div className="cxwb-tools-popover-section">
+        <div className="cxwb-tools-popover-heading">
+          {isEn ? 'Workspace & Sharing' : t('workbench.v2.moreOptions')}
+        </div>
+        <div className="cxwb-tools-popover-grid">
+          {workspaceItems.map((item) => (
+            <Tooltip key={item.key} title={item.tip} placement="left">
+              <Button
+                size="small"
+                type="text"
+                icon={item.icon}
+                data-testid={item.testId}
+                className="cxwb-tools-popover-item"
+                onClick={() => onAction(item.key)}
+              >
+                {item.label}
+              </Button>
+            </Tooltip>
+          ))}
+        </div>
+      </div>
+
+      <div className="cxwb-tools-popover-footer">
+        <SideQuestionBtwPopover
+          sessionId={sessionId}
+          running={running}
+          size="small"
+          placement="bottomRight"
+        />
+        <PersonalNodeHandoffChip sessionId={sessionId} />
+      </div>
+    </div>
+  );
+}
+
+interface ToolbarOverlaysProps {
+  sessionId: string;
+  sessionTitle: string | null;
+  running: boolean;
+  employeeId: string | null;
+  refreshKey: number;
+  latestReplyText: string;
+  onSessionsChanged?: () => void;
+  openState: {
+    crystallize: boolean;
+    trace: boolean;
+    share: boolean;
+    arena: boolean;
+    canvas: boolean;
+    followups: boolean;
+    compactionPreview: boolean;
+    contextPins: boolean;
+    preflight: boolean;
+    ptcLab: boolean;
+    profiler: boolean;
+  };
+  onClose: (kind: ToolbarOverlayKind | 'compactionPreview') => void;
+}
+
+function WorkbenchSessionToolbarOverlays({
+  sessionId,
+  sessionTitle,
+  running,
+  employeeId,
+  refreshKey,
+  latestReplyText,
+  onSessionsChanged,
+  openState,
+  onClose,
+}: ToolbarOverlaysProps) {
+  return (
+    <>
+      {openState.crystallize ? (
+        <Suspense fallback={null}>
+          <CrystallizeAssetModal
+            open
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            onClose={() => onClose('crystallize')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.trace ? (
+        <Suspense fallback={null}>
+          <SessionLlmTraceDrawer
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            open
+            onClose={() => onClose('trace')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.share ? (
+        <Suspense fallback={null}>
+          <SessionShareModal
+            open
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            onClose={() => onClose('share')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.arena ? (
+        <Suspense fallback={null}>
+          <MultiModelArenaModal
+            open
+            sessionId={sessionId}
+            employeeId={employeeId}
+            onClose={() => onClose('arena')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.canvas ? (
+        <Suspense fallback={null}>
+          <SessionWorkspaceCanvasDrawer
+            open
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            refreshKey={refreshKey}
+            onClose={() => onClose('canvas')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.followups ? (
+        <Suspense fallback={null}>
+          <FollowUpTodosDrawer
+            open
+            sessionId={sessionId}
+            employeeId={employeeId}
+            onClose={() => onClose('followups')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.compactionPreview ? (
+        <Suspense fallback={null}>
+          <CompactionPreviewModal
+            key={sessionId}
+            open
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            running={running}
+            onClose={() => onClose('compactionPreview')}
+            onCompacted={() => onSessionsChanged?.()}
+          />
+        </Suspense>
+      ) : null}
+      {openState.contextPins ? (
+        <Suspense fallback={null}>
+          <ContextBudgetAndPinsDrawer
+            key={sessionId}
+            open
+            sessionId={sessionId}
+            sessionTitle={sessionTitle}
+            onClose={() => onClose('contextPins')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.preflight ? (
+        <Suspense fallback={null}>
+          <ToolPreflightSandboxModal
+            open
+            defaultEmployeeId={employeeId}
+            onClose={() => onClose('preflight')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.ptcLab ? (
+        <Suspense fallback={null}>
+          <PtcAndModalityLabDrawer
+            open
+            onClose={() => onClose('ptcLab')}
+          />
+        </Suspense>
+      ) : null}
+      {openState.profiler ? (
+        <Suspense fallback={null}>
+          <SessionProfilerAndGroundingDrawer
+            key={sessionId}
+            open
+            sessionId={sessionId}
+            latestReplyText={latestReplyText}
+            onClose={() => onClose('profiler')}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
 }
 
 export default function WorkbenchSessionToolbar({
@@ -85,10 +538,15 @@ export default function WorkbenchSessionToolbar({
   onCompactionPreviewOpenChange,
   profilerOpen: controlledProfilerOpen,
   onProfilerOpenChange,
+  inlineTrigger = false,
+  splitCompareActive = false,
+  onToggleSplitCompare,
 }: WorkbenchSessionToolbarProps) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
-  const { token } = theme.useToken();
+  const toolsTriggerLabel = isEn ? 'Tools' : t('workbench.role.tool');
+  const tools = useSessionPopover(toolsTriggerLabel);
+  const { open: toolsOpen, setOpen: setToolsOpen } = tools;
   const [innerCrystallizeOpen, setInnerCrystallizeOpen] = useState(false);
   const [innerTraceOpen, setInnerTraceOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -156,21 +614,156 @@ export default function WorkbenchSessionToolbar({
   const activeSessionId = sessionId?.trim() || null;
 
   useEffect(() => {
+    setToolsOpen(false);
     setInnerCompactionPreviewOpen(false);
     setContextPinsOpen(false);
     setPreflightOpen(false);
     setPtcLabOpen(false);
     setInnerProfilerOpen(false);
-  }, [activeSessionId]);
+  }, [activeSessionId, setToolsOpen]);
 
   useEffect(() => {
     if (!activeSessionId || sessionBookmarkStore.getSnapshot().loaded) return;
     void sessionBookmarkStore.ensureLoaded().catch(() => undefined);
   }, [activeSessionId]);
 
+  useEffect(() => {
+    if (!activeSessionId || typeof window === 'undefined') return undefined;
+    const onToolbarAction = (event: Event) => {
+      const custom = event as CustomEvent<{
+        action: WorkbenchToolbarActionName;
+        handled: boolean;
+      }>;
+      const action = custom.detail?.action;
+      if (!action) return;
+      custom.detail.handled = true;
+      setToolsOpen(false);
+      if (action === 'trace') {
+        setInnerTraceOpen(true);
+        onTraceOpenChange?.(true);
+      } else if (action === 'arena') {
+        setArenaOpen(true);
+      } else if (action === 'canvas') {
+        setCanvasOpen(true);
+      } else if (action === 'crystallize') {
+        setInnerCrystallizeOpen(true);
+        onCrystallizeOpenChange?.(true);
+      } else if (action === 'profiler') {
+        setInnerProfilerOpen(true);
+        onProfilerOpenChange?.(true);
+      }
+    };
+    window.addEventListener(WORKBENCH_TOOLBAR_ACTION_EVENT, onToolbarAction);
+    return () => {
+      window.removeEventListener(WORKBENCH_TOOLBAR_ACTION_EVENT, onToolbarAction);
+    };
+  }, [activeSessionId, onCrystallizeOpenChange, onProfilerOpenChange, onTraceOpenChange, setToolsOpen]);
+
   if (!activeSessionId) return null;
 
   const sessionTitle = detail?.title?.trim() || null;
+
+  const setOverlayOpen = (kind: ToolbarOverlayKind | 'compactionPreview', next: boolean) => {
+    const map: Record<ToolbarOverlayKind | 'compactionPreview', (v: boolean) => void> = {
+      trace: setTraceOpen,
+      arena: setArenaOpen,
+      profiler: setProfilerOpen,
+      contextPins: setContextPinsOpen,
+      preflight: setPreflightOpen,
+      ptcLab: setPtcLabOpen,
+      canvas: setCanvasOpen,
+      crystallize: setCrystallizeOpen,
+      share: setShareOpen,
+      followups: setFollowupsOpen,
+      compactionPreview: setCompactionPreviewOpen,
+    };
+    map[kind](next);
+  };
+
+  const handleToolsMenuAction = (kind: ToolbarOverlayKind) => {
+    setToolsOpen(false);
+    setOverlayOpen(kind, true);
+  };
+
+  const toolsPopoverTrigger = (
+    <Popover
+      open={toolsOpen}
+      onOpenChange={setToolsOpen}
+      afterOpenChange={tools.afterOpenChange}
+      trigger="click"
+      placement="bottom"
+      content={
+        <ToolbarToolsPopoverBody
+          panelProps={tools.panelProps}
+          sessionId={activeSessionId}
+          sessionTitle={sessionTitle}
+          running={running}
+          isEn={isEn}
+          inlineTrigger={inlineTrigger}
+          splitCompareActive={splitCompareActive}
+          onToggleSplitCompare={onToggleSplitCompare}
+          onClosePopover={() => setToolsOpen(false)}
+          t={t}
+          onAction={handleToolsMenuAction}
+        />
+      }
+    >
+      <Button
+        {...tools.triggerProps}
+        size="small"
+        type="text"
+        icon={<ToolOutlined aria-hidden />}
+        title={toolsTriggerLabel}
+        aria-label={toolsTriggerLabel}
+        data-testid="workbench-toolbar-tools-btn"
+        className={inlineTrigger ? 'cxwb-header-icon-btn cxwb-toolbar-tools-btn' : 'cxwb-toolbar-tools-btn'}
+        aria-expanded={toolsOpen}
+        aria-haspopup="dialog"
+      >
+        {inlineTrigger ? null : (
+          <>
+            <span className="cxwb-toolbar-tools-label">{toolsTriggerLabel}</span>
+            <DownOutlined className="cxwb-toolbar-tools-caret" aria-hidden />
+          </>
+        )}
+      </Button>
+    </Popover>
+  );
+
+  const overlays = (
+    <WorkbenchSessionToolbarOverlays
+      sessionId={activeSessionId}
+      sessionTitle={sessionTitle}
+      running={running}
+      employeeId={employeeId}
+      refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+      latestReplyText={latestReplyText}
+      onSessionsChanged={onSessionsChanged}
+      openState={{
+        crystallize: crystallizeOpen,
+        trace: traceOpen,
+        share: shareOpen,
+        arena: arenaOpen,
+        canvas: canvasOpen,
+        followups: followupsOpen,
+        compactionPreview: compactionPreviewOpen,
+        contextPins: contextPinsOpen,
+        preflight: preflightOpen,
+        ptcLab: ptcLabOpen,
+        profiler: profilerOpen,
+      }}
+      onClose={(kind) => setOverlayOpen(kind, false)}
+    />
+  );
+
+  if (inlineTrigger) {
+    return (
+      <>
+        {toolsPopoverTrigger}
+        {overlays}
+      </>
+    );
+  }
 
   return (
     <div
@@ -178,27 +771,8 @@ export default function WorkbenchSessionToolbar({
       data-testid="workbench-session-toolbar"
       role="toolbar"
       aria-label={t('workbench.toolbar.aria')}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: 6,
-        padding: '4px 16px',
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
-        background: token.colorFillAlter,
-        flexShrink: 0,
-      }}
     >
-      <div
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 4,
-          minWidth: 0,
-        }}
-      >
+      <div className="cxwb-session-toolbar-left">
         <SessionBranchBar
           sessionId={activeSessionId}
           maxStepSeq={maxStepSeq}
@@ -208,7 +782,7 @@ export default function WorkbenchSessionToolbar({
           compact
           refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
         />
-        <Divider orientation="vertical" style={{ marginInline: 2 }} />
+        <span className="cxwb-toolbar-sep" aria-hidden="true" />
         <SessionModelSelector
           sessionId={activeSessionId}
           employeeId={employeeId}
@@ -220,277 +794,36 @@ export default function WorkbenchSessionToolbar({
           sessionId={activeSessionId}
           detail={detail}
           running={running}
+          compact
           onOpenTrace={() => setTraceOpen(true)}
           onOpenCompactionPreview={() => setCompactionPreviewOpen(true)}
         />
       </div>
 
-      <div
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 4,
-          minWidth: 0,
-        }}
-      >
+      <div className="cxwb-session-toolbar-right">
         <span
           data-testid="workbench-toolbar-bookmarks"
-          style={{ display: 'inline-flex', alignItems: 'center' }}
+          className="cxwb-toolbar-bookmarks"
         >
           <SessionBookmarkQuickActions
             sessionId={activeSessionId}
             size="small"
-            showInlineTags
+            showInlineTags={false}
             placement="bottomRight"
           />
         </span>
-        <Divider orientation="vertical" style={{ marginInline: 2 }} />
+        <span className="cxwb-toolbar-sep" aria-hidden="true" />
         <SessionReportExportButton
           sessionId={activeSessionId}
           sessionTitle={sessionTitle}
           size="small"
           type="text"
+          className="cxwb-toolbar-export-btn"
         />
-        <Tooltip title={t('workbench.toolbar.crystallizeTip')}>
-          <Button
-            size="small"
-            type="text"
-            icon={<ExperimentOutlined aria-hidden />}
-            data-testid="crystallize-asset-button"
-            onClick={() => setCrystallizeOpen(true)}
-          >
-            {t('workbench.toolbar.crystallize')}
-          </Button>
-        </Tooltip>
-        <Tooltip title={t('workbench.toolbar.traceTip')}>
-          <Button
-            size="small"
-            type="text"
-            icon={<RadarChartOutlined aria-hidden />}
-            data-testid="session-llm-trace-button"
-            onClick={() => setTraceOpen(true)}
-          >
-            {t('workbench.toolbar.trace')}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Compare 2–3 models side-by-side in Arena' : '多模型并行竞技对比'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<SwapOutlined aria-hidden />}
-            data-testid="session-arena-button"
-            onClick={() => setArenaOpen(true)}
-          >
-            {isEn ? 'Arena' : '模型对比'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Create read-only redacted review share link' : '创建只读脱敏复盘分享链接'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<ShareAltOutlined aria-hidden />}
-            data-testid="session-share-button"
-            onClick={() => setShareOpen(true)}
-          >
-            {isEn ? 'Share' : '分享'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Open Session Workspace Canvas (Artifacts, Docs & Diffs)' : '打开会话工作画布（产物、文档与对比）'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<AppstoreOutlined aria-hidden />}
-            data-testid="session-workspace-canvas-button"
-            onClick={() => setCanvasOpen(true)}
-          >
-            {isEn ? 'Canvas' : '画布'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Follow-up Todos & Scheduled Self-Wakes' : '跨会话跟进待办与定时自唤醒'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<ScheduleOutlined aria-hidden />}
-            data-testid="session-followup-todos-button"
-            onClick={() => setFollowupsOpen(true)}
-          >
-            {isEn ? 'Follow-ups' : '跟进'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Context Budget & Pinned Items' : '上下文预算分布与置顶锚点'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<PushpinOutlined aria-hidden />}
-            data-testid="session-context-pins-button"
-            onClick={() => setContextPinsOpen(true)}
-          >
-            {isEn ? 'Context Pins' : '上下文锚点'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Dry-run Tool Call Preflight & Sandbox Check' : '工具调用前置校验与沙箱预检'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<SafetyCertificateOutlined aria-hidden />}
-            data-testid="session-tool-preflight-button"
-            onClick={() => setPreflightOpen(true)}
-          >
-            {isEn ? 'Preflight' : '工具预检'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={isEn ? 'Code-Mode PTC, Modality & Recall Lab' : '代码编排、多模态与记忆召回实验室'}>
-          <Button
-            size="small"
-            type="text"
-            icon={<CodeOutlined aria-hidden />}
-            data-testid="session-ptc-modality-lab-button"
-            onClick={() => setPtcLabOpen(true)}
-          >
-            {isEn ? 'PTC Lab' : 'PTC 实验室'}
-          </Button>
-        </Tooltip>
-        <Tooltip
-          title={
-            isEn
-              ? 'Execution Flamegraph Profiler & RAG Grounding Verifier'
-              : '执行火焰图剖析与 RAG 溯源核验'
-          }
-        >
-          <Button
-            size="small"
-            type="text"
-            icon={<FireOutlined aria-hidden />}
-            data-testid="session-profiler-grounding-button"
-            onClick={() => setProfilerOpen(true)}
-          >
-            {isEn ? 'Profiler' : '性能剖析'}
-          </Button>
-        </Tooltip>
-        <SideQuestionBtwPopover
-          sessionId={activeSessionId}
-          running={running}
-          size="small"
-          placement="bottomRight"
-        />
-        <Divider orientation="vertical" style={{ marginInline: 2 }} />
-        <PersonalNodeHandoffChip sessionId={activeSessionId} />
+        {toolsPopoverTrigger}
       </div>
 
-      {crystallizeOpen ? (
-        <Suspense fallback={null}>
-          <CrystallizeAssetModal
-            open
-            sessionId={activeSessionId}
-            sessionTitle={sessionTitle}
-            onClose={() => setCrystallizeOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {traceOpen ? (
-        <Suspense fallback={null}>
-          <SessionLlmTraceDrawer
-            sessionId={activeSessionId}
-            sessionTitle={sessionTitle}
-            open
-            onClose={() => setTraceOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {shareOpen ? (
-        <Suspense fallback={null}>
-          <SessionShareModal
-            open
-            sessionId={activeSessionId}
-            sessionTitle={sessionTitle}
-            onClose={() => setShareOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {arenaOpen ? (
-        <Suspense fallback={null}>
-          <MultiModelArenaModal
-            open
-            sessionId={activeSessionId}
-            employeeId={employeeId}
-            onClose={() => setArenaOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {canvasOpen ? (
-        <Suspense fallback={null}>
-          <SessionWorkspaceCanvasDrawer
-            open
-            sessionId={activeSessionId}
-            sessionTitle={sessionTitle}
-            refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
-            onClose={() => setCanvasOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {followupsOpen ? (
-        <Suspense fallback={null}>
-          <FollowUpTodosDrawer
-            open
-            sessionId={activeSessionId}
-            employeeId={employeeId}
-            onClose={() => setFollowupsOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {compactionPreviewOpen ? (
-        <Suspense fallback={null}>
-          <CompactionPreviewModal
-            key={activeSessionId}
-            open
-            sessionId={activeSessionId}
-            sessionTitle={sessionTitle}
-            running={running}
-            onClose={() => setCompactionPreviewOpen(false)}
-            onCompacted={() => onSessionsChanged?.()}
-          />
-        </Suspense>
-      ) : null}
-      {contextPinsOpen ? (
-        <Suspense fallback={null}>
-          <ContextBudgetAndPinsDrawer
-            key={activeSessionId}
-            open
-            sessionId={activeSessionId}
-            sessionTitle={sessionTitle}
-            onClose={() => setContextPinsOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {preflightOpen ? (
-        <Suspense fallback={null}>
-          <ToolPreflightSandboxModal
-            open
-            defaultEmployeeId={employeeId}
-            onClose={() => setPreflightOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {ptcLabOpen ? (
-        <Suspense fallback={null}>
-          <PtcAndModalityLabDrawer
-            open
-            onClose={() => setPtcLabOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {profilerOpen ? (
-        <Suspense fallback={null}>
-          <SessionProfilerAndGroundingDrawer
-            key={activeSessionId}
-            open
-            sessionId={activeSessionId}
-            latestReplyText={latestReplyText}
-            onClose={() => setProfilerOpen(false)}
-          />
-        </Suspense>
-      ) : null}
+      {overlays}
     </div>
   );
 }

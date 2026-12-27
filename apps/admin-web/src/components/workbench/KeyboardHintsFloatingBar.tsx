@@ -276,10 +276,10 @@ export function KeyboardHintsFloatingBar({
   const miniKbdStyle = useMemo<CSSProperties>(
     () => ({
       ...frostedKbdStyle,
-      minWidth: 18,
-      height: 18,
+      minWidth: 20,
+      height: 20,
       padding: '0 5px',
-      fontSize: 10,
+      fontSize: 11.5,
       borderRadius: 5,
       borderBottomWidth: 1.5,
       color: isOpen ? token.colorPrimary : token.colorTextSecondary,

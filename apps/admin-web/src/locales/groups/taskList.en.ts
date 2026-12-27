@@ -73,6 +73,7 @@ export default {
   'taskList.batchTriggerFail': 'Batch trigger failed',
   'taskList.cancelSelect': 'Clear selection',
   'taskList.clearFilters': 'Clear filters',
+  'taskList.filterViews': 'Filter views',
   'taskList.cloneFail': 'Clone failed',
   'taskList.cloned': 'Cloned as {{name}} (params & deps references copied as-is)',
   'taskList.col.actions': 'Actions',

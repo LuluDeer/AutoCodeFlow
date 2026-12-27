@@ -59,6 +59,7 @@ import PageHeader from '../components/PageHeader';
 // V5（2026-11 详情页打磨）：本页私有版式（锚点条对齐 / 常驻提交条外壳）。
 // 只消费 --cx-* / --acf-* 令牌，类名作用域 `cdp-`。
 import '../styles/detail-pages-v5.css';
+import './task-form/task-form.css';
 // REFACTOR-TASKFORM-01/02：参数与 Glue 分区展示组件（原内联 JSX 原样迁出）
 import TaskFormParamsSection from '../components/task-form/TaskFormParamsSection';
 import TaskFormGlueSection from '../components/task-form/TaskFormGlueSection';
@@ -92,6 +93,7 @@ import { useTaskFormPayload } from './task-form/useTaskFormPayload';
 // R7 刀 4：提交编排（段 H 调 API + 成功副作用 + 成功后导航 / 段 I 错误映射含 409
 // 乐观锁分支 + finally）整块迁入该 hook——两段共享同一个 try/catch/finally，只能同批。
 import { useTaskFormSubmit } from './task-form/useTaskFormSubmit';
+import { revealTaskField } from './task-form/revealTaskField';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 
@@ -858,7 +860,7 @@ export default function TaskFormPage() {
 
   if (loadingTask) {
     // UI-08：首屏骨架屏替代裸 Spin（仅此加载区块；表单结构不动）
-    return <PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />;
+    return <div className="cdp-page cdp-loading-state"><PageSkeleton variant="table" rows={6} /></div>;
   }
 
   // F-46（UIUX 审计 P2-4）：编辑态详情加载失败——不再渲染 33% 完成度的空白
@@ -877,14 +879,7 @@ export default function TaskFormPage() {
       />
     );
     if (isNotFoundError(taskLoadError)) {
-      return (
-        <div>
-          {loadFailedHeader}
-          <Empty description={t('taskDetail.notFound')} style={{ padding: 80 }}>
-            <Button onClick={() => nav('/tasks')}>{t('taskDetail.backToList')}</Button>
-          </Empty>
-        </div>
-      );
+      return <div className="cdp-page">{loadFailedHeader}<div className="cdp-empty-state"><Empty description={t('taskDetail.notFound')}><Button onClick={() => nav('/tasks')}>{t('taskDetail.backToList')}</Button></Empty></div></div>;
     }
     return (
       <div>
@@ -920,7 +915,7 @@ export default function TaskFormPage() {
     //   被拉伸到近 1500px，可读性与扫视效率明显变差。
     // 因此这不是"忘了删的旧限制"，而是权衡后保留的现行设计；若要再次放开，
     // 应连同本注释与 FORM-WIDTH-01 一起改，避免第二处矛盾。
-    <div className="cdp-page">
+    <div className="cdp-page task-form-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，面包屑语义=任务→新建/编辑；
           原返回按钮保留于 extra 首位，行为不变） */}
       <PageHeader
@@ -986,7 +981,7 @@ export default function TaskFormPage() {
             Glue 编辑器在此宽度下同样可用。
             注：该上限曾被 4e0206aa 移除、f84accc6 加回（见页面顶部 return 处
             的完整沿革注释）；当前**保留**，改动前请同步那处说明。 */}
-        <div className="cdp-form-main">
+        <div className="cdp-form-main" onFocusCapture={revealTaskField}>
           <Form
             form={form}
             layout="vertical"

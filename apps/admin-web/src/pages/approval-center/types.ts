@@ -12,6 +12,35 @@ export type ApprovalCenterSource =
   | 'employee_grant_request'
   | 'employee_decision';
 
+export const KNOWN_APPROVAL_SOURCES: ReadonlySet<string> = new Set([
+  'agent_approval',
+  'employee_grant_request',
+  'employee_decision',
+]);
+
+/** 安全解析待办来源标签，缺省或未知来源不渲染原始 i18n key（如 approvalCenter.source.undefined）。 */
+export function resolveApprovalSourceLabel(
+  source: unknown,
+  t: (key: string) => string,
+  allowAll = false,
+): string {
+  if (typeof source !== 'string') return '—';
+  const trimmed = source.trim();
+  if (!trimmed) return '—';
+  switch (trimmed) {
+    case 'all':
+      return allowAll ? t('approvalCenter.source.all') : trimmed;
+    case 'agent_approval':
+      return t('approvalCenter.source.agent_approval');
+    case 'employee_grant_request':
+      return t('approvalCenter.source.employee_grant_request');
+    case 'employee_decision':
+      return t('approvalCenter.source.employee_decision');
+    default:
+      return trimmed;
+  }
+}
+
 /** 服务层判定出的决策授权依据（W41 A-1/A-2）。 */
 export type ApprovalDecisionBasis = 'admin' | 'owner' | 'delegation';
 

@@ -3,7 +3,7 @@ import { Table, Button, Input, Select, Space, Empty, Tooltip, DatePicker, Pagina
 import type { TablePaginationConfig, ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 import {
-  SearchOutlined, FilterOutlined, ReloadOutlined, DownOutlined, UpOutlined,
+  SearchOutlined, FilterOutlined, ReloadOutlined, DownOutlined, UpOutlined, BookOutlined,
   SwapOutlined, DownloadOutlined, LeftOutlined, RightOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -62,7 +62,7 @@ import SavedViewsBar from '../components/views/SavedViewsBar';
 const ServerSavedViewsBar = lazy(() => import('../components/views/ServerSavedViewsBar'));
 import { useBatchKill } from '../hooks/useBatchKill';
 import { EXEC_COLUMN_REGISTRY, EXEC_COLUMN_ACCESSOR, execColumnOptions } from './executions/execColumns';
-import { snapshotExecFilters, restoreExecFilters, hasExecViewFilters, hasAdvancedExecFilters, isExecViewFilters, type ExecViewFilters } from './executions/execViewFilters';
+import { execRangeFromUrl, snapshotExecFilters, restoreExecFilters, hasExecViewFilters, hasAdvancedExecFilters, isExecViewFilters, type ExecViewFilters } from './executions/execViewFilters';
 import ExecActiveFilters from './executions/ExecActiveFilters';
 import { reportBatchKillOutcome } from './executions/execBatchReport';
 import { buildExecColumns } from './executions/execTableColumns';
@@ -71,11 +71,12 @@ import { parseStatusFilter, formatStatusFilter, selectValueFor } from './executi
 import PagingModePopover from './executions/PagingModePopover';
 import ExecMobileCard from './executions/mobileCards';
 import { LiveStatusPulse, AnimatedMetricNumber, ContextualActionDock, type LiveStatusTone } from '../components/ux';
-// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
-import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
 import './task-list/list-slice.css';
 import './lists-hierarchy.css';
+// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌），后置确保卡头与单行工具条规约优先生效
+import '../styles/list-pages-v5.css';
+import './executions/execution-list.css';
 
 const { RangePicker } = DatePicker;
 
@@ -406,18 +407,14 @@ export default function ExecutionsPage() {
   const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('runtime'), RUNTIME_PARAM_VALUES));
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('triggerType'), TRIGGER_TYPE_PARAM_VALUES));
   const advancedId = useId();
+  const viewsId = useId();
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(hasAdvancedExecFilters(executorFilter, runtimeFilter, triggerTypeFilter));
   // 时间范围从 URL 起止 ISO 串还原（P2-2 起纳入深链）；任一时刻非法/缺失则回落空区间。
   // 兼容 Dashboard 失败卡/窗口卡传来的 from/to（summary 的 30 天窗口）——
   // 深链口径必须与 Dashboard「近 30 天」一致，否则卡片 N 与列表 total 对不上。
-  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(() => {
-    const start = searchParams.get('startTime') ?? searchParams.get('from');
-    const end = searchParams.get('endTime') ?? searchParams.get('to');
-    const sd = start ? dayjs(start) : null;
-    const ed = end ? dayjs(end) : null;
-    if (sd && ed && sd.isValid() && ed.isValid()) return [sd, ed];
-    return null;
-  });
+  const [timeRange, setTimeRange] = useState(() => execRangeFromUrl(searchParams));
   const [killingId, setKillingId] = useState<string | null>(null);
   /** 全量导出的在途标记（流式下载可能几十秒，必须给反馈并防重复触发）。 */
   const [exportingAll, setExportingAll] = useState(false);
@@ -427,6 +424,12 @@ export default function ExecutionsPage() {
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
   // FEAT-03: 多选对比——选中本页行后一键打开指标对比 modal
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // 第一次勾选会新增吸底工具条；为靠近屏幕底边的卡片 / 行预留其高度。
+  useEffect(() => {
+    if (!selectedIds.length) return;
+    const row = document.activeElement?.closest('.exec-history :is(.lpx-card, tr[data-row-key])');
+    row?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selectedIds]);
   const [compareOpen, setCompareOpen] = useState(false);
   // COLSET：列显隐 + 顺序偏好（信封持久化；本页无旧版列存量，直接新键）
   const cols = useColumnPrefs('autoflow-executions-columns:v1', EXEC_COLUMN_REGISTRY);
@@ -550,15 +553,7 @@ export default function ExecutionsPage() {
     execViews.activate(view.id);
   };
 
-  const saveExecView = (name: string): SaveResult =>
-    execViews.save(
-      name,
-      snapshotExecFilters({
-        search, statusFilter: statuses, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, page, pageSize,
-      }),
-    );
-
-  const serverViewFilters = useMemo<Record<string, unknown>>(
+  const serverViewFilters = useMemo(
     () => ({
       ...snapshotExecFilters({
         search,
@@ -573,6 +568,14 @@ export default function ExecutionsPage() {
     }),
     [search, statuses, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, page, pageSize],
   );
+
+  const saveExecView = (name: string): SaveResult => execViews.save(name, serverViewFilters);
+
+  // 口径变动后同名选项必须能再次触发 onChange，否则无法一键还原刚保存的筛选。
+  const currentView = execViews.views.find(v => v.id === execViews.activeId);
+  const activeViewId = currentView && (Object.keys(serverViewFilters) as (keyof ExecViewFilters)[]).every(
+    key => currentView.filters[key] === serverViewFilters[key],
+  ) ? currentView.id : null;
 
   const applyServerExecFilters = useCallback(
     (rawFilters: Record<string, unknown>) => {
@@ -610,26 +613,10 @@ export default function ExecutionsPage() {
   // 的 setter 包一层：任何筛选/页码的外部写入都顺带把栈重置回起点。
   // P2-2：时间范围起止也进 URL。URL→state 方向按单边还原：只改一端时保留另一端，
   // 避免另一端被默认值 undefined 清掉；非法时刻回落原区间（不抛错、不空屏）。
-  const applyUrlTimeSide = (side: 'start' | 'end') => (v: string | undefined) => {
-    setTimeRange((prev) => {
-      const curStart = prev?.[0] ?? null;
-      const curEnd = prev?.[1] ?? null;
-      // 单边缺失时不塌缩成零宽区间 [curEnd,curEnd]：
-      // ① 用户清除 RangePicker 是成对清除，不会只清一端；
-      // ② 单边 undefined 只可能来自 URL 规范化（如 Dashboard 传 from/to，
-      //    useUrlStateSync 只认 startTime/endTime 而把 from/to 视为清空）。
-      // 两种情况都应保留已还原的区间，否则卡片「近 30 天」深链落地即退化成
-      // 「某一瞬间」几乎必空。
-      if (!v) return prev;
-      if (side === 'start') {
-        const sd = dayjs(v);
-        if (!sd.isValid()) return prev;
-        return [sd, curEnd ?? sd];
-      }
-      const ed = dayjs(v);
-      if (!ed.isValid()) return prev;
-      return [curStart ?? ed, ed];
-    });
+  const applyUrlRange = () => {
+    const next = execRangeFromUrl(searchParams, timeRange);
+    if (next === timeRange) return;
+    setTimeRange(next);
     setPage(1);
     resetCursorStack(stablePaging);
   };
@@ -645,8 +632,12 @@ export default function ExecutionsPage() {
       triggerType: triggerTypeFilter,
       startTime: timeRange?.[0]?.toISOString(),
       endTime: timeRange?.[1]?.toISOString(),
+      // Dashboard 日期别名只读入，回写统一使用 startTime/endTime。
+      // 否则清除筛选后 from/to 仍留在地址栏，刷新会恢复已清除的日期。
+      from: undefined,
+      to: undefined,
     },
-    { page: 1, pageSize: DEFAULT_PAGE_SIZE, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
+    { page: 1, pageSize: DEFAULT_PAGE_SIZE, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined, from: undefined, to: undefined },
     {
       // 外部深链可能带 ?page=99999 / ?pageSize=999（parseUrlState 只挡非正整数，不挡
       // 上界），这里是 URL→state 的唯一入口，必须再钳一次，否则首帧归一化会被覆盖。
@@ -657,8 +648,10 @@ export default function ExecutionsPage() {
       executor: (v) => { setExecutorFilter(v); resetCursorStack(stablePaging); },
       runtime: (v) => { setRuntimeFilter(normalizeEnumParam(v, RUNTIME_PARAM_VALUES)); setPage(1); resetCursorStack(stablePaging); },
       triggerType: (v) => { setTriggerTypeFilter(normalizeEnumParam(v, TRIGGER_TYPE_PARAM_VALUES)); setPage(1); resetCursorStack(stablePaging); },
-      startTime: applyUrlTimeSide('start'),
-      endTime: applyUrlTimeSide('end'),
+      startTime: applyUrlRange,
+      endTime: applyUrlRange,
+      from: applyUrlRange,
+      to: applyUrlRange,
     },
   );
 
@@ -1030,34 +1023,48 @@ export default function ExecutionsPage() {
         />
       )}
 
-      <section className="cx-card lpx-panel" data-testid="executions-panel" aria-label={t('nav.executions')}>
-        <div className="cx-toolbar" data-testid="executions-toolbar">
-          <div className="cx-toolbar-row exec-filters">
+      <section className="cx-card lpx-panel lpx-exec-panel" data-testid="executions-panel" aria-label={t('nav.executions')}>
+        <div className="cx-toolbar lpx-exec-toolbar" data-testid="executions-toolbar">
+          <div className="exec-query-row">
             <Input
-              className="cx-toolbar-search" aria-label={t('execs.searchPlaceholder')} placeholder={t('execs.searchPlaceholder')}
+              aria-label={t('execs.searchPlaceholder')} placeholder={t('execs.searchPlaceholder')}
               prefix={<SearchOutlined />} value={search} allowClear
               onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
             />
             <Select
-              mode="multiple" aria-label={t('execs.statusAll')} placeholder={t('execs.statusAll')} allowClear
+              className="lpx-exec-status" mode="multiple" maxTagCount="responsive"
+              aria-label={t('execs.statusAll')} placeholder={t('execs.statusAll')} allowClear
               value={selectValueFor(statuses)}
               onChange={(v) => { setStatuses((v as string[]).map(String)); setPage(1); resetCursorStack(stablePaging); }}
               options={STATUS_PARAM_VALUES.map((value) => ({ value, label: statusMap[value].label }))}
             />
             <RangePicker
-              showTime format="MM-DD HH:mm" presets={timePresets}
+              className="lpx-exec-picker" showTime format="MM-DD HH:mm" presets={timePresets}
               aria-label={`${t('execs.timeStart')} - ${t('execs.timeEnd')}`}
               placeholder={[t('execs.timeStart'), t('execs.timeEnd')]} value={timeRange}
-              onOpenChange={(open) => { if (open) setPresetAnchor(dayjs()); }}
+              onOpenChange={(open) => { setPickerOpen(open); if (open) setPresetAnchor(dayjs()); }}
               onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
             />
-            <div className="exec-filter-actions">
-              <Button type="text" icon={<FilterOutlined aria-hidden />} aria-expanded={advancedOpen}
-                aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}>
-                {t('execs.moreFilters')}
-                {advancedOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
-              </Button>
-              {hasFilters && <Button type="link" onClick={clearFilters}>{t('execs.clearFilters')}</Button>}
+            <div className="exec-query-tools">
+              <div className="exec-filter-actions">
+                <Button type="text" icon={<FilterOutlined aria-hidden />} aria-expanded={advancedOpen}
+                  aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}>
+                  {t('execs.moreFilters')}
+                  {advancedOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
+                </Button>
+                <Button icon={<BookOutlined aria-hidden />} aria-expanded={viewsOpen} aria-controls={viewsId}
+                  data-testid="executions-views-toggle" onClick={() => setViewsOpen(open => !open)}>
+                  {t('execs.filterViews')}
+                  {viewsOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
+                </Button>
+                {hasFilters && <Button type="link" onClick={clearFilters}>{t('execs.clearFilters')}</Button>}
+              </div>
+              {!isMobile && (
+                <div className="lpx-exec-head-tools">
+                  <ColumnSettingsPopover buttonTestId="executions-column-settings" buttonLabel={t('execs.columnSettings')} options={execColumnOptions(t)} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
+                  <TableDensityToggle className="lpx-density-toggle" value={tableDensity.density} onChange={tableDensity.setDensity} testId="executions-density-toggle" />
+                </div>
+              )}
             </div>
           </div>
           <div id={advancedId} className="exec-secondary" hidden={!advancedOpen}>
@@ -1066,28 +1073,16 @@ export default function ExecutionsPage() {
             <Input aria-label={t('execs.executorPlaceholder')} placeholder={t('execs.executorPlaceholder')} value={executorFilter} onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }} allowClear />
           </div>
           <ExecActiveFilters open={advancedOpen} runtimeFilter={runtimeFilter} triggerTypeFilter={triggerTypeFilter} executorFilter={executorFilter} />
-          <div className="exec-view-tools">
-            <SavedViewsBar views={execViews.views} activeId={execViews.activeId} onSave={saveExecView} onRename={(id, name) => execViews.rename(id, name)} onRemove={execViews.remove} onApply={applyExecView} onClearActive={() => execViews.activate(null)} />
-            <Suspense fallback={null}>
-              <ServerSavedViewsBar
-                scope="executions"
-                projectId={
-                  backendProjectId === 'default'
-                    ? DEFAULT_PROJECT_ID
-                    : (backendProjectId ?? null)
-                }
-                currentFilters={serverViewFilters}
-                onApplyFilters={applyServerExecFilters}
-              />
-            </Suspense>
-            <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
-            {!isMobile && (
-              <>
-                <ColumnSettingsPopover buttonTestId="executions-column-settings" buttonLabel={t('execs.columnSettings')} options={execColumnOptions(t)} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
-                <TableDensityToggle value={tableDensity.density} onChange={tableDensity.setDensity} testId="executions-density-toggle" />
-              </>
-            )}
-          </div>
+        </div>
+
+        {/* 保持挂载，折叠后不丢失已选范围、活动视图或尚未保存的本地名称。 */}
+        <div id={viewsId} className="exec-views-panel" hidden={!viewsOpen} role="region" aria-label={t('execs.filterViews')}>
+          <strong>{t('execs.accountViews')}</strong>
+          <Suspense fallback={<span aria-busy="true" />}>
+            <ServerSavedViewsBar className="lpx-sv-bar-inline" scope="executions" projectId={backendProjectId === 'default' ? DEFAULT_PROJECT_ID : (backendProjectId ?? null)} currentFilters={serverViewFilters} onApplyFilters={applyServerExecFilters} />
+          </Suspense>
+          <strong>{t('execs.browserViews')}</strong>
+          <SavedViewsBar views={execViews.views} activeId={activeViewId} onSave={saveExecView} onRename={(id, name) => execViews.rename(id, name)} onRemove={execViews.remove} onApply={applyExecView} onClearActive={() => execViews.activate(null)} />
         </div>
 
         <div className="cx-card-body cx-card-body--table">
@@ -1204,9 +1199,12 @@ export default function ExecutionsPage() {
             两者都只有「上一页 / 下一页」+ 总数，表格与移动端卡片共用同一份数据。 */}
         <div className="cx-panel-foot">
           {/* F-44（UIUX 审计 P2-2）：错误态不显示「共 0 条」计数（同上方 StateError 分流） */}
-          <span className="cx-panel-foot-info" data-testid="executions-total">
-            {error ? '' : t('execs.count', { count: total })}
-          </span>
+          <div className="exec-page-mode">
+            <span className="cx-panel-foot-info" data-testid="executions-total">
+              {error ? '' : t('execs.count', { count: total })}
+            </span>
+            <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
+          </div>
           {/* P2-1：错误态不渲染任何分页器（桌面 Pagination / 移动端与 keyset 的
               上一页·下一页）——错误块已提供重试入口，此处既无数据可翻又会误导。 */}
           {error ? null : stablePaging || isMobile ? (
@@ -1254,6 +1252,7 @@ export default function ExecutionsPage() {
 
       <ContextualActionDock
         position="sticky" placement="bottom" selectedCount={selectedIds.length}
+        showEscHint={!isMobile} dismissOnEsc={!pickerOpen && !compareOpen} zIndex={90}
         selectionLabel={(count) => t('bulkOps.selectedCount', { count })}
         onDismiss={() => setSelectedIds([])} dismissLabel={t('execCompare.clearSelection')}
         ariaLabel={t('nav.executions')} testId="executions-bulkbar"

@@ -5,8 +5,9 @@
  * ALLOW: P3-UI 两个只读 Tab 的组装集中在 304 行，拆分属独立重构任务
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Space, Tabs } from 'antd';
+import { Alert, Button, Dropdown, Empty, Tabs } from 'antd';
 import {
+  AppstoreOutlined,
   ArrowLeftOutlined,
   MessageOutlined,
   ReloadOutlined,
@@ -30,6 +31,7 @@ import {
   showApiError,
 } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { employeeWorkbenchHash } from '../routes/workbench-employee-link';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
@@ -69,6 +71,7 @@ const EmployeeSkillMatrixDrawer = lazy(
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
+import './employee-detail/employee-detail.css';
 
 
 /**
@@ -101,11 +104,12 @@ function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
     : EMP_DETAIL_TAB_DEFAULT;
 }
 
-/** 员工详情：8 个 Tab 组织基本信息/版本、授权与权限、工作项、组织、运行与使用、审计与记忆、岗位记忆与会话归档。 */
+/** 员工详情：URL 中的 tab 对应各业务面板。 */
 export default function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
   const { t, i18n } = useTranslation();
+  const isMobile = useIsMobile();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminUser(user);
@@ -466,10 +470,13 @@ export default function EmployeeDetailPage() {
     },
   ];
 
+  const sectionLabel = t('empDetail.allSections');
   if (notFound) {
     return (
       <div className="cx-page">
-        <Empty description={t('empDetail.notFound')} />
+        <Empty description={t('empDetail.notFound')}>
+          <Button onClick={() => nav('/employees')}>{t('empDetail.back')}</Button>
+        </Empty>
       </div>
     );
   }
@@ -492,7 +499,13 @@ export default function EmployeeDetailPage() {
           { title: employee?.name ?? t('empDetail.title') },
         ]}
         extra={
-          <Space wrap>
+          <>
+            <Button
+              icon={<ArrowLeftOutlined aria-hidden />}
+              aria-label={t('empDetail.back')}
+              title={t('empDetail.back')}
+              onClick={() => nav('/employees')}
+            />
             {id && <EmployeeDecisionBadge employeeId={id} />}
             {id && (
               <EmployeeReactivateAction
@@ -501,9 +514,6 @@ export default function EmployeeDetailPage() {
                 onDone={refreshAfterMutation}
               />
             )}
-            <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/employees')}>
-              {t('empDetail.back')}
-            </Button>
             {id && !archived && (
               <Button
                 icon={<SafetyCertificateOutlined />}
@@ -520,9 +530,13 @@ export default function EmployeeDetailPage() {
             >
               {isEn ? 'Skill Matrix & Handover' : '技能矩阵与交接'}
             </Button>
-            <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
-              {t('empDetail.refresh')}
-            </Button>
+            <Button
+              icon={<ReloadOutlined aria-hidden />}
+              title={t('empDetail.refresh')}
+              aria-label={t('empDetail.refresh')}
+              onClick={refreshAfterMutation}
+              loading={loading}
+            />
             {id && (
               <Button
                 type="primary"
@@ -535,7 +549,7 @@ export default function EmployeeDetailPage() {
                 {isEn ? 'Chat in Workbench' : '在工作台对话'}
               </Button>
             )}
-          </Space>
+          </>
         }
       />
 
@@ -548,7 +562,28 @@ export default function EmployeeDetailPage() {
       )}
 
       <Tabs
-        className="cx-res-tabs cx-res-tabs--scroll-hint emp-detail-tabs"
+        className="emp-detail-tabs"
+        more={{ trigger: 'click' }}
+        tabBarExtraContent={isMobile && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              items: tabItems.map(({ key, label }) => ({ key, label })),
+              selectedKeys: [activeTab],
+              onClick: ({ key }) => handleTabChange(key),
+              className: 'employee-section-menu',
+            }}
+          >
+            <Button
+              icon={<AppstoreOutlined aria-hidden />}
+              title={sectionLabel}
+              aria-label={sectionLabel}
+              data-testid="employee-section-switcher"
+            />
+          </Dropdown>
+        )}
+        tabBarGutter={20}
         activeKey={activeTab}
         onChange={handleTabChange}
         destroyOnHidden={false}
