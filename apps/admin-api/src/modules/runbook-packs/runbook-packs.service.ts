@@ -1,0 +1,1104 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { In, Repository } from "typeorm";
+
+import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import {
+  isApiKeyUser,
+  type RequestUser,
+} from "../../common/interfaces/auth-user.interface";
+import { AuditService, type AuditLogPayload } from "../audit/audit.service";
+import { Capability } from "../capability/entities/capability.entity";
+import { Sop } from "../sop/entities/sop.entity";
+import { SOP_CAPABILITIES } from "../sop/sop-frontmatter";
+import {
+  BUNDLED_RUNBOOK_PACK_MAP,
+  BUNDLED_RUNBOOK_PACKS,
+} from "./bundled-runbook-packs";
+import {
+  CreateCustomRunbookPackDto,
+  InstallRunbookPackDto,
+  InstallRunbookPackResponseDto,
+  ListRunbookPackInstallsQueryDto,
+  ListRunbookPacksQueryDto,
+  PreflightRunbookPackDto,
+  RunbookPackInstallListResponseDto,
+  RunbookPackInstallViewDto,
+  RunbookPackListResponseDto,
+  RunbookPackPlannedRoleSpecDto,
+  RunbookPackPlannedSopDto,
+  RunbookPackPlannedTriggerDto,
+  RunbookPackPreflightResponseDto,
+  RunbookPackViewDto,
+} from "./dto/runbook-packs.dto";
+import { CustomRunbookPack } from "./entities/custom-runbook-pack.entity";
+import { RunbookPackInstall } from "./entities/runbook-pack-install.entity";
+import {
+  assessSurfaceRisk,
+  buildTargetSopSlug,
+  normalizeAndValidatePackManifest,
+  normalizeSlugPrefix,
+  renderTemplateString,
+  resolvePackParameters,
+  RUNBOOK_PACK_CATEGORIES,
+  verifyPackManifestDigest,
+  type RunbookPackCollisionStrategy,
+  type RunbookPackCreatedResources,
+  type RunbookPackCreatedRoleResource,
+  type RunbookPackCreatedSopResource,
+  type RunbookPackCreatedTriggerResource,
+  type RunbookPackManifest,
+  type RunbookPackSource,
+} from "./runbook-pack-manifest.util";
+
+export const RUNBOOK_PACK_AUDIT_ACTIONS = {
+  customCreate: "runbook_pack.custom_create",
+  install: "runbook_pack.install",
+} as const;
+
+const RECENT_INSTALL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_INSTALL_LIST_LIMIT = 50;
+const MAX_INSTALL_LIST_LIMIT = 200;
+const MAX_SUFFIX_ATTEMPTS = 50;
+
+const SAFE_DRAFT_NOTICE =
+  "Safe-by-default installation: all SOPs are created in draft state and all trigger/schedule templates remain disabled until explicitly reviewed and activated by an administrator.";
+
+interface ResolvedPack {
+  source: RunbookPackSource;
+  manifest: RunbookPackManifest;
+  manifestSha256: string;
+  verified: boolean;
+  createdBy: number | null;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+interface PackInstallStats {
+  installCount: number;
+  recentInstallCount: number;
+  lastInstalledAt: string | null;
+}
+
+function toIsoOrNull(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function resolveRequiredUserId(user?: RequestUser | null): number {
+  if (!user) {
+    throw new UnauthorizedException("Authenticated user is required.");
+  }
+  const candidate = isApiKeyUser(user) ? user.userId : user.id;
+  if (!Number.isInteger(candidate) || candidate <= 0) {
+    throw new UnauthorizedException("Authenticated user id is invalid.");
+  }
+  return candidate;
+}
+
+function resolveAuditActor(user?: RequestUser | null): {
+  userId?: number;
+  username?: string;
+} {
+  if (!user) return {};
+  if (isApiKeyUser(user)) {
+    return {
+      userId: user.userId,
+      username: `apiKey:${user.keyPrefix}`,
+    };
+  }
+  return {
+    userId: user.id,
+    username: user.username,
+  };
+}
+
+function getPgErrorCode(err: unknown): string | null {
+  if (!err || typeof err !== "object") return null;
+  const obj = err as { code?: unknown; driverError?: { code?: unknown } };
+  if (typeof obj.code === "string") return obj.code;
+  if (obj.driverError && typeof obj.driverError.code === "string") {
+    return obj.driverError.code;
+  }
+  return null;
+}
+
+function clampInstallLimit(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_INSTALL_LIST_LIMIT;
+  }
+  return Math.min(MAX_INSTALL_LIST_LIMIT, Math.max(1, Math.trunc(raw)));
+}
+
+@Injectable()
+export class RunbookPacksService {
+  private readonly logger = new Logger(RunbookPacksService.name);
+
+  constructor(
+    @InjectRepository(RunbookPackInstall)
+    private readonly installRepo: Repository<RunbookPackInstall>,
+    @InjectRepository(CustomRunbookPack)
+    private readonly customPackRepo: Repository<CustomRunbookPack>,
+    @Optional()
+    private readonly audit: AuditService | null = null,
+    @Optional()
+    @InjectRepository(Sop)
+    private readonly sopRepo: Repository<Sop> | null = null,
+    @Optional()
+    @InjectRepository(Capability)
+    private readonly capabilityRepo: Repository<Capability> | null = null,
+  ) {}
+
+  /**
+   * List built-in curated enterprise packs merged with organization-registered
+   * custom packs, enriched with install counts and filtered by category/search.
+   */
+  async listPacks(
+    query: ListRunbookPacksQueryDto = {},
+  ): Promise<RunbookPackListResponseDto> {
+    const customRows = await this.customPackRepo.find({
+      order: { updatedAt: "DESC" },
+    });
+
+    const statsMap = await this.loadInstallStatsMap();
+
+    const allPacks: ResolvedPack[] = [
+      ...BUNDLED_RUNBOOK_PACKS.map((pack): ResolvedPack => ({
+        source: "builtin",
+        manifest: pack.manifest,
+        manifestSha256: pack.manifestSha256,
+        verified: verifyPackManifestDigest(pack.manifest, pack.manifestSha256),
+        createdBy: null,
+        createdAt: null,
+        updatedAt: null,
+      })),
+      ...customRows.map((row): ResolvedPack => ({
+        source: "custom",
+        manifest: row.manifestJson,
+        manifestSha256: row.manifestSha256,
+        verified: verifyPackManifestDigest(
+          row.manifestJson,
+          row.manifestSha256,
+        ),
+        createdBy: row.createdBy ?? null,
+        createdAt: row.createdAt ?? null,
+        updatedAt: row.updatedAt ?? null,
+      })),
+    ];
+
+    const categoryFilter = query.category?.trim().toLowerCase() || null;
+    const sourceFilter = query.source?.trim().toLowerCase() || null;
+    const searchNeedle = query.search?.trim().toLowerCase() || null;
+
+    const filtered = allPacks.filter((pack) => {
+      if (categoryFilter && pack.manifest.category !== categoryFilter) {
+        return false;
+      }
+      if (sourceFilter && pack.source !== sourceFilter) {
+        return false;
+      }
+      if (searchNeedle) {
+        const haystack = [
+          pack.manifest.slug,
+          pack.manifest.name,
+          pack.manifest.description,
+          pack.manifest.category,
+          ...pack.manifest.tags,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(searchNeedle)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const items = filtered.map((pack) =>
+      this.toPackView(pack, statsMap.get(pack.manifest.slug)),
+    );
+
+    return {
+      items,
+      total: items.length,
+      categories: [...RUNBOOK_PACK_CATEGORIES],
+    };
+  }
+
+  /**
+   * List persisted pack installation history ordered by most recent first.
+   */
+  async listInstalls(
+    query: ListRunbookPackInstallsQueryDto = {},
+  ): Promise<RunbookPackInstallListResponseDto> {
+    const limit = clampInstallLimit(query.limit);
+    const where: Partial<
+      Pick<RunbookPackInstall, "packSlug" | "projectId" | "status">
+    > = {};
+
+    if (query.packSlug) {
+      where.packSlug = query.packSlug.trim().toLowerCase();
+    }
+    if (query.projectId) {
+      where.projectId = this.requireUuid(query.projectId, "projectId");
+    }
+    if (query.status) {
+      where.status = query.status;
+    }
+
+    const [rows, total] = await this.installRepo.findAndCount({
+      where,
+      order: { installedAt: "DESC", createdAt: "DESC" },
+      take: limit,
+    });
+
+    return {
+      items: rows.map((row) => this.toInstallView(row)),
+      total,
+    };
+  }
+
+  /**
+   * Register a validated custom signed pack (`acf-runbook-pack/1`).
+   * Rejects prototype pollution keys, unsafe auto-publish/auto-enable flags,
+   * digest mismatches, and slug collisions. Emits `runbook_pack.custom_create`.
+   */
+  async createCustomPack(
+    dto: CreateCustomRunbookPackDto,
+    user?: RequestUser | null,
+  ): Promise<RunbookPackViewDto> {
+    const userId = resolveRequiredUserId(user);
+    const { manifest, manifestSha256 } = normalizeAndValidatePackManifest(
+      dto.manifest,
+    );
+
+    if (
+      dto.expectedManifestSha256 !== undefined &&
+      !verifyPackManifestDigest(manifest, dto.expectedManifestSha256)
+    ) {
+      throw new BadRequestException(
+        "expectedManifestSha256 does not match canonical manifest SHA-256 digest.",
+      );
+    }
+
+    if (BUNDLED_RUNBOOK_PACK_MAP.has(manifest.slug)) {
+      throw new ConflictException(
+        `Runbook pack slug "${manifest.slug}" is reserved by a built-in pack.`,
+      );
+    }
+
+    const existing = await this.customPackRepo.findOne({
+      where: { slug: manifest.slug },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `Custom runbook pack "${manifest.slug}" already exists.`,
+      );
+    }
+
+    const entity = this.customPackRepo.create({
+      slug: manifest.slug,
+      name: manifest.name,
+      category: manifest.category,
+      version: manifest.version,
+      description: manifest.description,
+      manifestJson: manifest,
+      manifestSha256,
+      createdBy: userId,
+    });
+
+    let saved: CustomRunbookPack;
+    try {
+      saved = await this.customPackRepo.save(entity);
+    } catch (err) {
+      if (getPgErrorCode(err) === "23505") {
+        throw new ConflictException(
+          `Custom runbook pack "${manifest.slug}" already exists.`,
+        );
+      }
+      throw err;
+    }
+
+    const actor = resolveAuditActor(user);
+    await this.writeAuditFailOpen({
+      userId: actor.userId,
+      username: actor.username,
+      action: "runbook_pack.custom_create",
+      resource: "custom_runbook_pack",
+      resourceId: saved.id,
+      detail: {
+        slug: saved.slug,
+        version: saved.version,
+        category: saved.category,
+        manifestSha256: saved.manifestSha256,
+        sopCount: manifest.sopTemplates.length,
+        roleSpecCount: manifest.roleSpecs.length,
+        triggerTemplateCount: manifest.triggerTemplates.length,
+        dangerousFlags: manifest.declaredSurface.dangerousFlags,
+      },
+      result: "success",
+    });
+
+    return this.toPackView(
+      {
+        source: "custom",
+        manifest: saved.manifestJson,
+        manifestSha256: saved.manifestSha256,
+        verified: true,
+        createdBy: saved.createdBy,
+        createdAt: saved.createdAt,
+        updatedAt: saved.updatedAt,
+      },
+      undefined,
+    );
+  }
+
+  /**
+   * Dry-run compatibility, capability-surface, env-key, and SOP slug collision
+   * preview. Strictly performs ZERO database writes.
+   */
+  async preflightPack(
+    slug: string,
+    dto: PreflightRunbookPackDto = {},
+  ): Promise<RunbookPackPreflightResponseDto> {
+    if (dto.projectId !== undefined && dto.projectId !== null) {
+      this.requireUuid(dto.projectId, "projectId");
+    }
+
+    const pack = await this.resolvePackBySlug(slug);
+    const manifest = pack.manifest;
+    const slugPrefix = normalizeSlugPrefix(dto.slugPrefix);
+    const { resolved: resolvedParams, missingRequiredParams } =
+      resolvePackParameters(manifest.parameters, dto.params);
+
+    const requiredCapabilities = [...manifest.requiredCapabilities];
+    const availableCapsSet = await this.resolveAvailableCapabilities(
+      requiredCapabilities,
+      dto.availableCapabilities,
+    );
+    const availableCapabilities = Array.from(availableCapsSet).sort();
+    const missingCapabilities = requiredCapabilities.filter(
+      (cap) => !availableCapsSet.has(cap),
+    );
+
+    const requiredEnvKeys = [...manifest.declaredSurface.envKeys];
+    const callerDeclaredEnv = Array.isArray(dto.availableEnvKeys);
+    const declaredEnvSet = new Set(
+      (dto.availableEnvKeys ?? [])
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0),
+    );
+    const missingEnvKeys = callerDeclaredEnv
+      ? requiredEnvKeys.filter((k) => !declaredEnvSet.has(k))
+      : [...requiredEnvKeys];
+    const envCheckMode: "caller_declared" | "advisory_only" = callerDeclaredEnv
+      ? "caller_declared"
+      : "advisory_only";
+
+    const surfaceRisk = assessSurfaceRisk(manifest.declaredSurface);
+
+    const targetSlugs = manifest.sopTemplates.map((tpl) =>
+      buildTargetSopSlug(tpl.slug, slugPrefix),
+    );
+    const existingSlugSet = await this.findExistingSopSlugs(targetSlugs);
+
+    const plannedSops: RunbookPackPlannedSopDto[] = manifest.sopTemplates.map(
+      (tpl, idx) => {
+        const targetSlug = targetSlugs[idx];
+        const titleRender = renderTemplateString(tpl.title, resolvedParams);
+        const bodyRender = renderTemplateString(
+          tpl.bodyMarkdown,
+          resolvedParams,
+        );
+        const unresolvedParams = Array.from(
+          new Set([
+            ...titleRender.unresolvedKeys,
+            ...bodyRender.unresolvedKeys,
+          ]),
+        ).sort();
+        return {
+          templateSlug: tpl.slug,
+          targetSlug,
+          title: titleRender.rendered,
+          initialStatus: "draft",
+          collides: existingSlugSet.has(targetSlug),
+          unresolvedParams,
+        };
+      },
+    );
+
+    const sopSlugCollisions = plannedSops
+      .filter((s) => s.collides)
+      .map((s) => s.targetSlug);
+
+    const plannedRoleSpecs: RunbookPackPlannedRoleSpecDto[] =
+      manifest.roleSpecs.map((role) => ({
+        roleKey: role.roleKey,
+        title: role.title,
+        status: "draft",
+        approvalGateRequired: role.approvalGateRequired,
+        defaultPermissionProfile: role.defaultPermissionProfile,
+      }));
+
+    const plannedTriggerTemplates: RunbookPackPlannedTriggerDto[] =
+      manifest.triggerTemplates.map((trigger) => ({
+        key: trigger.key,
+        name: trigger.name,
+        kind: trigger.kind,
+        initialEnabled: false,
+        status: "disabled",
+      }));
+
+    const warnings: string[] = [...surfaceRisk.surfaceWarnings];
+    if (!pack.verified) {
+      warnings.push(
+        "Stored manifest SHA-256 digest does not match manifest content; installation will be blocked.",
+      );
+    }
+    if (missingCapabilities.length > 0) {
+      warnings.push(
+        `Missing required capabilities: ${missingCapabilities.join(", ")}.`,
+      );
+    }
+    if (missingEnvKeys.length > 0) {
+      warnings.push(
+        envCheckMode === "caller_declared"
+          ? `Missing declared environment keys: ${missingEnvKeys.join(", ")}.`
+          : `Verify required environment keys before activating triggers: ${missingEnvKeys.join(", ")}.`,
+      );
+    }
+    if (sopSlugCollisions.length > 0) {
+      warnings.push(
+        `Existing SOP slug collisions detected: ${sopSlugCollisions.join(", ")}. Provide slugPrefix or choose collisionStrategy="suffix"|"skip".`,
+      );
+    }
+    if (missingRequiredParams.length > 0) {
+      warnings.push(
+        `Missing required parameters: ${missingRequiredParams.join(", ")}.`,
+      );
+    }
+
+    const canInstall =
+      pack.verified &&
+      sopSlugCollisions.length === 0 &&
+      missingRequiredParams.length === 0;
+    const compatible = canInstall && missingCapabilities.length === 0;
+
+    return {
+      packSlug: manifest.slug,
+      packVersion: manifest.version,
+      packName: manifest.name,
+      source: pack.source,
+      schema: manifest.schema,
+      manifestSha256: pack.manifestSha256,
+      manifestVerified: pack.verified,
+      dryRunOnly: true,
+      zeroDbWrites: true,
+      compatible,
+      canInstall,
+      requiresRiskAck: surfaceRisk.requiresRiskAck,
+      riskLevel: surfaceRisk.riskLevel,
+      declaredSurface: manifest.declaredSurface,
+      requiredCapabilities,
+      availableCapabilities,
+      missingCapabilities,
+      requiredEnvKeys,
+      missingEnvKeys,
+      envCheckMode,
+      missingRequiredParams,
+      sopSlugCollisions,
+      surfaceWarnings: surfaceRisk.surfaceWarnings,
+      warnings,
+      draftNotice: SAFE_DRAFT_NOTICE,
+      plannedSops,
+      plannedRoleSpecs,
+      plannedTriggerTemplates,
+    };
+  }
+
+  /**
+   * Safe-by-default enterprise runbook pack installer.
+   * Creates draft SOPs (`status: "draft"`, `currentVersion: null`) when the
+   * `sops` table is present (or returns a clean draft plan manifest otherwise),
+   * keeps all trigger/schedule templates disabled, persists a
+   * `runbook_pack_installs` record, and writes audit `runbook_pack.install`.
+   */
+  async installPack(
+    slug: string,
+    dto: InstallRunbookPackDto = {},
+    user?: RequestUser | null,
+  ): Promise<InstallRunbookPackResponseDto> {
+    const userId = resolveRequiredUserId(user);
+    const projectId =
+      dto.projectId !== undefined && dto.projectId !== null
+        ? this.requireUuid(dto.projectId, "projectId")
+        : null;
+    const slugPrefix = normalizeSlugPrefix(dto.slugPrefix);
+    const collisionStrategy: RunbookPackCollisionStrategy =
+      dto.collisionStrategy ?? "fail";
+
+    const pack = await this.resolvePackBySlug(slug);
+    const manifest = pack.manifest;
+
+    if (!pack.verified) {
+      throw new ConflictException(
+        `Runbook pack "${manifest.slug}" failed SHA-256 manifest integrity verification.`,
+      );
+    }
+
+    const { resolved: resolvedParams, missingRequiredParams } =
+      resolvePackParameters(manifest.parameters, dto.params);
+    if (missingRequiredParams.length > 0) {
+      throw new BadRequestException(
+        `Missing required pack parameters: ${missingRequiredParams.join(", ")}.`,
+      );
+    }
+
+    const surfaceRisk = assessSurfaceRisk(manifest.declaredSurface);
+    if (surfaceRisk.requiresRiskAck && dto.acknowledgeRisk !== true) {
+      throw new BadRequestException(
+        `Pack "${manifest.slug}" declares high-risk capability surface (${manifest.declaredSurface.dangerousFlags.join(", ") || surfaceRisk.surfaceWarnings.join("; ")}). Pass acknowledgeRisk=true after review to proceed.`,
+      );
+    }
+
+    const warnings: string[] = [...surfaceRisk.surfaceWarnings];
+    const sopOutcome = await this.provisionDraftSops(
+      manifest,
+      resolvedParams,
+      slugPrefix,
+      collisionStrategy,
+      userId,
+      warnings,
+    );
+
+    const roleSpecs: RunbookPackCreatedRoleResource[] = manifest.roleSpecs.map(
+      (role) => ({
+        roleKey: role.roleKey,
+        title: role.title,
+        status: "draft",
+        approvalGateRequired: role.approvalGateRequired,
+        defaultPermissionProfile: role.defaultPermissionProfile,
+      }),
+    );
+
+    const triggerTemplates: RunbookPackCreatedTriggerResource[] =
+      manifest.triggerTemplates.map((trigger) => ({
+        key: trigger.key,
+        name: trigger.name,
+        kind: trigger.kind,
+        enabled: false,
+        status: "disabled",
+      }));
+
+    const createdResources: RunbookPackCreatedResources = {
+      sopPersistenceMode: sopOutcome.sopPersistenceMode,
+      allDraftOrDisabled: true,
+      sops: sopOutcome.sops,
+      roleSpecs,
+      triggerTemplates,
+      warnings,
+    };
+
+    const now = new Date();
+    const installEntity = this.installRepo.create({
+      packSlug: manifest.slug,
+      packVersion: manifest.version,
+      projectId,
+      manifestSha256: pack.manifestSha256,
+      status: "installed",
+      createdResources,
+      installedBy: userId,
+      installedAt: now,
+    });
+
+    const savedInstall = await this.installRepo.save(installEntity);
+
+    const actor = resolveAuditActor(user);
+    await this.writeAuditFailOpen({
+      userId: actor.userId,
+      username: actor.username,
+      action: "runbook_pack.install",
+      resource: "runbook_pack_install",
+      resourceId: savedInstall.id,
+      detail: {
+        packSlug: manifest.slug,
+        packVersion: manifest.version,
+        projectId,
+        manifestSha256: pack.manifestSha256,
+        sopPersistenceMode: sopOutcome.sopPersistenceMode,
+        createdSopCount: sopOutcome.sops.filter((s) => s.action === "created")
+          .length,
+        plannedSopCount: sopOutcome.sops.filter((s) => s.action === "planned")
+          .length,
+        skippedSopCount: sopOutcome.sops.filter((s) => s.action === "skipped")
+          .length,
+        roleSpecCount: roleSpecs.length,
+        triggerTemplateCount: triggerTemplates.length,
+        allDraftOrDisabled: true,
+      },
+      result: "success",
+    });
+
+    return {
+      installId: savedInstall.id,
+      packSlug: savedInstall.packSlug,
+      packVersion: savedInstall.packVersion,
+      projectId: savedInstall.projectId ?? null,
+      manifestSha256: savedInstall.manifestSha256,
+      status: "installed",
+      allDraftOrDisabled: true,
+      sopPersistenceMode: sopOutcome.sopPersistenceMode,
+      createdResources,
+      warnings,
+      installedBy: savedInstall.installedBy ?? null,
+      installedAt: toIsoOrNull(savedInstall.installedAt) ?? now.toISOString(),
+    };
+  }
+
+  // ─── Internal Helpers ────────────────────────────────────────────────────
+
+  private async provisionDraftSops(
+    manifest: RunbookPackManifest,
+    resolvedParams: Record<string, string | number | boolean>,
+    slugPrefix: string | null,
+    collisionStrategy: RunbookPackCollisionStrategy,
+    userId: number,
+    warnings: string[],
+  ): Promise<{
+    sopPersistenceMode: "persisted" | "plan_only";
+    sops: RunbookPackCreatedSopResource[];
+  }> {
+    const initialTargets = manifest.sopTemplates.map((tpl) =>
+      buildTargetSopSlug(tpl.slug, slugPrefix),
+    );
+
+    if (!this.sopRepo) {
+      warnings.push(
+        "SOP repository is unavailable; returning draft SOP plan manifest without inserting into sops.",
+      );
+      return {
+        sopPersistenceMode: "plan_only",
+        sops: manifest.sopTemplates.map(
+          (tpl, idx): RunbookPackCreatedSopResource => ({
+            id: null,
+            slug: initialTargets[idx],
+            title: renderTemplateString(tpl.title, resolvedParams).rendered,
+            status: "draft",
+            action: "planned",
+          }),
+        ),
+      };
+    }
+
+    let existingSlugSet: Set<string>;
+    try {
+      const existing = await this.sopRepo.find({
+        where: { slug: In(initialTargets) },
+        select: { slug: true },
+      });
+      existingSlugSet = new Set(existing.map((row) => row.slug));
+    } catch (err) {
+      if (getPgErrorCode(err) === "42P01") {
+        warnings.push(
+          "sops table is not initialized; returning draft SOP plan manifest cleanly.",
+        );
+        return {
+          sopPersistenceMode: "plan_only",
+          sops: manifest.sopTemplates.map(
+            (tpl, idx): RunbookPackCreatedSopResource => ({
+              id: null,
+              slug: initialTargets[idx],
+              title: renderTemplateString(tpl.title, resolvedParams).rendered,
+              status: "draft",
+              action: "planned",
+            }),
+          ),
+        };
+      }
+      throw err;
+    }
+
+    // Pre-validate all collisions under "fail" strategy before writing any row.
+    if (collisionStrategy === "fail") {
+      const collisions = initialTargets.filter((s) => existingSlugSet.has(s));
+      if (collisions.length > 0) {
+        throw new ConflictException(
+          `SOP slug collision detected: ${collisions.join(", ")}. Specify slugPrefix or collisionStrategy="suffix"|"skip".`,
+        );
+      }
+    }
+
+    const allocatedInBatch = new Set<string>();
+    const results: RunbookPackCreatedSopResource[] = [];
+
+    for (let i = 0; i < manifest.sopTemplates.length; i += 1) {
+      const tpl = manifest.sopTemplates[i];
+      const baseTarget = initialTargets[i];
+      const renderedTitle = renderTemplateString(
+        tpl.title,
+        resolvedParams,
+      ).rendered;
+      const renderedBody = renderTemplateString(
+        tpl.bodyMarkdown,
+        resolvedParams,
+      ).rendered;
+
+      let chosenSlug = baseTarget;
+      const collides =
+        existingSlugSet.has(chosenSlug) || allocatedInBatch.has(chosenSlug);
+
+      if (collides) {
+        if (collisionStrategy === "skip") {
+          warnings.push(
+            `Skipped SOP "${chosenSlug}" because an SOP with that slug already exists.`,
+          );
+          results.push({
+            id: null,
+            slug: chosenSlug,
+            title: renderedTitle,
+            status: "draft",
+            action: "skipped",
+          });
+          continue;
+        }
+        if (collisionStrategy === "suffix") {
+          chosenSlug = await this.allocateUniqueSuffixedSlug(
+            tpl.slug,
+            slugPrefix,
+            existingSlugSet,
+            allocatedInBatch,
+          );
+        }
+      }
+
+      allocatedInBatch.add(chosenSlug);
+      const sopEntity = this.sopRepo.create({
+        slug: chosenSlug,
+        title: renderedTitle,
+        currentVersion: null,
+        status: "draft",
+        applicationId: null,
+        frontMatterJson: {
+          ...tpl.frontMatter,
+          packOrigin: {
+            packSlug: manifest.slug,
+            packVersion: manifest.version,
+            templateSlug: tpl.slug,
+          },
+        },
+        bodyMarkdown: renderedBody,
+        createdBy: `user:${userId}`,
+        convertKey: null,
+      });
+
+      let savedSop: Sop;
+      try {
+        savedSop = await this.sopRepo.save(sopEntity);
+      } catch (err) {
+        if (getPgErrorCode(err) === "23505") {
+          throw new ConflictException(
+            `Concurrent SOP slug collision on "${chosenSlug}".`,
+          );
+        }
+        throw err;
+      }
+
+      results.push({
+        id: savedSop.id,
+        slug: savedSop.slug,
+        title: savedSop.title,
+        status: "draft",
+        action: "created",
+      });
+    }
+
+    return {
+      sopPersistenceMode: "persisted",
+      sops: results,
+    };
+  }
+
+  private async allocateUniqueSuffixedSlug(
+    templateSlug: string,
+    slugPrefix: string | null,
+    knownExisting: Set<string>,
+    allocatedInBatch: Set<string>,
+  ): Promise<string> {
+    for (let n = 2; n < 2 + MAX_SUFFIX_ATTEMPTS; n += 1) {
+      const candidate = buildTargetSopSlug(templateSlug, slugPrefix, String(n));
+      if (knownExisting.has(candidate) || allocatedInBatch.has(candidate)) {
+        continue;
+      }
+      if (this.sopRepo) {
+        const hit = await this.sopRepo.findOne({
+          where: { slug: candidate },
+          select: { slug: true },
+        });
+        if (hit) {
+          knownExisting.add(candidate);
+          continue;
+        }
+      }
+      return candidate;
+    }
+    throw new ConflictException(
+      `Unable to allocate a unique suffixed slug for template "${templateSlug}" after ${MAX_SUFFIX_ATTEMPTS} attempts.`,
+    );
+  }
+
+  private async resolvePackBySlug(rawSlug: string): Promise<ResolvedPack> {
+    const slug = rawSlug?.trim().toLowerCase() ?? "";
+    if (!slug) {
+      throw new BadRequestException("Pack slug is required.");
+    }
+
+    const builtIn = BUNDLED_RUNBOOK_PACK_MAP.get(slug);
+    if (builtIn) {
+      return {
+        source: "builtin",
+        manifest: builtIn.manifest,
+        manifestSha256: builtIn.manifestSha256,
+        verified: verifyPackManifestDigest(
+          builtIn.manifest,
+          builtIn.manifestSha256,
+        ),
+        createdBy: null,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+
+    const custom = await this.customPackRepo.findOne({ where: { slug } });
+    if (!custom) {
+      throw new NotFoundException(`Runbook pack "${slug}" not found.`);
+    }
+
+    return {
+      source: "custom",
+      manifest: custom.manifestJson,
+      manifestSha256: custom.manifestSha256,
+      verified: verifyPackManifestDigest(
+        custom.manifestJson,
+        custom.manifestSha256,
+      ),
+      createdBy: custom.createdBy ?? null,
+      createdAt: custom.createdAt ?? null,
+      updatedAt: custom.updatedAt ?? null,
+    };
+  }
+
+  private async resolveAvailableCapabilities(
+    requiredCapabilities: string[],
+    callerCapabilities?: string[],
+  ): Promise<Set<string>> {
+    const available = new Set<string>(
+      (callerCapabilities ?? [])
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0),
+    );
+
+    if (!this.capabilityRepo) {
+      for (const cap of SOP_CAPABILITIES) {
+        available.add(cap);
+      }
+      return available;
+    }
+
+    if (requiredCapabilities.length === 0) {
+      return available;
+    }
+
+    try {
+      const rows = await this.capabilityRepo.find({
+        where: {
+          key: In(requiredCapabilities),
+          enabled: true,
+        },
+        select: { key: true },
+      });
+      for (const row of rows) {
+        available.add(row.key);
+      }
+    } catch (err) {
+      if (getPgErrorCode(err) === "42P01") {
+        for (const cap of SOP_CAPABILITIES) {
+          available.add(cap);
+        }
+        return available;
+      }
+      throw err;
+    }
+
+    return available;
+  }
+
+  private async findExistingSopSlugs(
+    targetSlugs: string[],
+  ): Promise<Set<string>> {
+    if (!this.sopRepo || targetSlugs.length === 0) {
+      return new Set<string>();
+    }
+    try {
+      const rows = await this.sopRepo.find({
+        where: { slug: In(targetSlugs) },
+        select: { slug: true },
+      });
+      return new Set(rows.map((r) => r.slug));
+    } catch (err) {
+      if (getPgErrorCode(err) === "42P01") {
+        return new Set<string>();
+      }
+      throw err;
+    }
+  }
+
+  private async loadInstallStatsMap(): Promise<Map<string, PackInstallStats>> {
+    const recentSince = new Date(Date.now() - RECENT_INSTALL_WINDOW_MS);
+    const map = new Map<string, PackInstallStats>();
+
+    if (typeof this.installRepo.createQueryBuilder === "function") {
+      const rows = await this.installRepo
+        .createQueryBuilder("inst")
+        .select("inst.packSlug", "packSlug")
+        .addSelect("COUNT(*)", "installCount")
+        .addSelect(
+          "COUNT(*) FILTER (WHERE inst.installed_at >= :recentSince)",
+          "recentInstallCount",
+        )
+        .addSelect("MAX(inst.installed_at)", "lastInstalledAt")
+        .where("inst.status = :status", {
+          status: "installed",
+          recentSince,
+        })
+        .groupBy("inst.packSlug")
+        .getRawMany<{
+          packSlug: string;
+          installCount: string | number;
+          recentInstallCount: string | number;
+          lastInstalledAt: Date | string | null;
+        }>();
+
+      for (const r of rows) {
+        map.set(r.packSlug, {
+          installCount: Number(r.installCount) || 0,
+          recentInstallCount: Number(r.recentInstallCount) || 0,
+          lastInstalledAt: toIsoOrNull(r.lastInstalledAt),
+        });
+      }
+      return map;
+    }
+
+    const installs = await this.installRepo.find({
+      where: { status: "installed" },
+    });
+    for (const row of installs) {
+      const prev = map.get(row.packSlug) ?? {
+        installCount: 0,
+        recentInstallCount: 0,
+        lastInstalledAt: null,
+      };
+      prev.installCount += 1;
+      const installedMs = row.installedAt
+        ? new Date(row.installedAt).getTime()
+        : 0;
+      if (installedMs >= recentSince.getTime()) {
+        prev.recentInstallCount += 1;
+      }
+      const iso = toIsoOrNull(row.installedAt);
+      if (iso && (!prev.lastInstalledAt || iso > prev.lastInstalledAt)) {
+        prev.lastInstalledAt = iso;
+      }
+      map.set(row.packSlug, prev);
+    }
+    return map;
+  }
+
+  private toPackView(
+    pack: ResolvedPack,
+    stats?: PackInstallStats,
+  ): RunbookPackViewDto {
+    const m = pack.manifest;
+    return {
+      slug: m.slug,
+      name: m.name,
+      category: m.category,
+      version: m.version,
+      description: m.description,
+      source: pack.source,
+      isCustom: pack.source === "custom",
+      schema: m.schema,
+      manifestSha256: pack.manifestSha256,
+      verified: pack.verified,
+      tags: [...m.tags],
+      requiredCapabilities: [...m.requiredCapabilities],
+      declaredSurface: {
+        tools: [...m.declaredSurface.tools],
+        egressHosts: [...m.declaredSurface.egressHosts],
+        envKeys: [...m.declaredSurface.envKeys],
+        dangerousFlags: [...m.declaredSurface.dangerousFlags],
+      },
+      parameters: m.parameters,
+      roleSpecs: m.roleSpecs,
+      triggerTemplates: m.triggerTemplates,
+      sopTemplates: m.sopTemplates,
+      sopCount: m.sopTemplates.length,
+      roleSpecCount: m.roleSpecs.length,
+      triggerTemplateCount: m.triggerTemplates.length,
+      installCount: stats?.installCount ?? 0,
+      recentInstallCount: stats?.recentInstallCount ?? 0,
+      lastInstalledAt: stats?.lastInstalledAt ?? null,
+      createdBy: pack.createdBy,
+      createdAt: toIsoOrNull(pack.createdAt),
+      updatedAt: toIsoOrNull(pack.updatedAt),
+    };
+  }
+
+  private toInstallView(row: RunbookPackInstall): RunbookPackInstallViewDto {
+    return {
+      id: row.id,
+      packSlug: row.packSlug,
+      packVersion: row.packVersion,
+      projectId: row.projectId ?? null,
+      manifestSha256: row.manifestSha256,
+      status: row.status,
+      createdResources: row.createdResources,
+      installedBy: row.installedBy ?? null,
+      installedAt: toIsoOrNull(row.installedAt) ?? new Date(0).toISOString(),
+      createdAt: toIsoOrNull(row.createdAt) ?? new Date(0).toISOString(),
+    };
+  }
+
+  private requireUuid(raw: string, fieldName: string): string {
+    if (typeof raw !== "string") {
+      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+    }
+    const trimmed = raw.trim();
+    if (!isUuidShape(trimmed)) {
+      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+    }
+    return trimmed;
+  }
+
+  private async writeAuditFailOpen(payload: AuditLogPayload): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log(payload);
+    } catch (err) {
+      this.logger.warn(
+        `audit ${payload.action} failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+}

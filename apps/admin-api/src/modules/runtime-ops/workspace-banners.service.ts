@@ -33,7 +33,8 @@ import type {
 
 const SCRIPT_OR_STYLE_BLOCK_RE =
   /<(script|style|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi;
-const RAW_HTML_TAG_RE = /<\/?[a-zA-Z][^>]{0,512}>/g;
+const RAW_HTML_TAG_RE = /<\/?[a-zA-Z][^<>]{0,512}>/g;
+const MAX_HTML_STRIP_PASSES = 8;
 const UNSAFE_SCHEME_PREFIX_RE = /^\s*(?:javascript|vbscript|data)\s*:/i;
 
 const CTRL_CHARS_WITH_NEWLINE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
@@ -129,12 +130,18 @@ export function sanitizeBannerText(
   raw: string,
   options: { allowNewlines: boolean; maxLength: number },
 ): string {
-  const normalized = String(raw ?? "").replace(/\r\n?/g, "\n");
-  let cleaned = stripUnsafeMarkdownLinks(
-    normalized
+  let stripped = String(raw ?? "").replace(/\r\n?/g, "\n");
+  for (let pass = 0; pass < MAX_HTML_STRIP_PASSES; pass += 1) {
+    const next = stripped
       .replace(SCRIPT_OR_STYLE_BLOCK_RE, "")
-      .replace(RAW_HTML_TAG_RE, ""),
-  );
+      .replace(RAW_HTML_TAG_RE, "");
+    if (next === stripped) break;
+    stripped = next;
+  }
+
+  let cleaned = stripUnsafeMarkdownLinks(stripped)
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 
   if (options.allowNewlines) {
     cleaned = cleaned.replace(CTRL_CHARS_WITH_NEWLINE_RE, "");

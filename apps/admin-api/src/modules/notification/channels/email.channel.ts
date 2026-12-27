@@ -138,7 +138,7 @@ export class EmailChannel extends BaseChannel implements OnModuleDestroy {
       saved.user ||
       this.config.get<string>("notification.email.user");
     const to =
-      override.to ||
+      override.to?.trim() ||
       saved.to ||
       this.config.get<string>("notification.email.to");
     // Q8: skip silently when email is not configured
@@ -185,7 +185,9 @@ export class EmailChannel extends BaseChannel implements OnModuleDestroy {
           text: p.content,
         });
       });
-      this.logger.log(`[Email] sent: ${sanitizeLogText(p.title)} -> ${to}`);
+      this.logger.log(
+        `[Email] sent: ${sanitizeLogText(p.title)} -> ${sanitizeLogText(to)}`,
+      );
       return "sent";
     } catch (error) {
       // R150-A1（轴2）：括号里是失败原因分类（http_4xx/http_5xx/3xx/timeout/

@@ -254,6 +254,22 @@ describe("WorkspaceBannersService", () => {
       }),
     ).toBe("点击这里查看 **详情**");
 
+    // Nested obfuscated HTML tags and leftover angle brackets must not survive
+    const nested = sanitizeBannerText(
+      "<scr<b>ipt>alert(1)</scr<b>ipt>安全公告<scr<scr<b>ipt>ipt>x</scr<scr<b>ipt>ipt>",
+      { allowNewlines: false, maxLength: 200 },
+    );
+    expect(nested).toBe("安全公告");
+    expect(nested).not.toContain("<");
+    expect(nested).not.toContain(">");
+
+    const unclosed = sanitizeBannerText("提示 <script src=//evil", {
+      allowNewlines: false,
+      maxLength: 200,
+    });
+    expect(unclosed).not.toContain("<");
+    expect(unclosed).toContain("&lt;script");
+
     expect(normalizeBannerActionUrl("/runtime-ops")).toBe("/runtime-ops");
     expect(normalizeBannerActionUrl("https://status.example.com/notice")).toBe(
       "https://status.example.com/notice",

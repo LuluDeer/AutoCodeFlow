@@ -1280,6 +1280,7 @@ export async function collectLocalComparisonState(
       FROM "user_credentials"
       WHERE "revokedAt" IS NULL
         AND ("expiresAt" IS NULL OR "expiresAt" > now())
+        AND "refreshState" <> 'failed'
       `,
       [],
       logger,

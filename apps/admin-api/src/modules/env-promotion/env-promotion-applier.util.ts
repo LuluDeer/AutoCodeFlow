@@ -1,6 +1,8 @@
 import { ConflictException } from "@nestjs/common";
 import type { EntityManager } from "typeorm";
 
+import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { validateEnvKey } from "../employee/env-bindings/env-binding.validation";
 import { normalizeTaskPriorityLabel } from "./env-promotion-collector.util";
 import type {
   ApplyItemOutcome,
@@ -586,6 +588,15 @@ async function applyEmployeeVersionItem(
 
   if (desiredBindings.length > 0 && actorUserId !== null) {
     for (const binding of desiredBindings) {
+      const envKeyCheck = validateEnvKey(binding?.envKey);
+      if (!envKeyCheck.ok) {
+        warnings.push(
+          `Skipped env binding '${String(binding?.envKey ?? "")}': ${envKeyCheck.reason}`,
+        );
+        continue;
+      }
+      const safeEnvKey = envKeyCheck.envKey;
+
       if (binding.valueKind === "plain_config") {
         await manager.query(
           `
@@ -605,7 +616,7 @@ async function applyEmployeeVersionItem(
           `,
           [
             employeeId,
-            binding.envKey,
+            safeEnvKey,
             binding.plainValue ?? "",
             binding.description ?? null,
             Boolean(binding.enabled),
@@ -619,27 +630,48 @@ async function applyEmployeeVersionItem(
         const parsed = parseCredentialRefName(binding.credentialRef);
         if (!parsed) {
           warnings.push(
-            `Skipped env binding '${binding.envKey}': credential_ref '${binding.credentialRef}' cannot be resolved by provider:label`,
+            `Skipped env binding '${safeEnvKey}': credential_ref '${binding.credentialRef}' cannot be resolved by provider:label`,
           );
           continue;
         }
+        // 仅允许绑定当前操作人名下凭据，或已对目标员工显式授予有效 CredentialGrant 的凭据；
+        // 同时过滤 refreshState = 'failed'，并在跨用户多命中时告警跳过而不静默劫持他人凭据。
         const matchedCred = (await manager.query(
           `
-          SELECT "id"
-          FROM "user_credentials"
-          WHERE "providerKey" = $1
-            AND "label" = $2
-            AND "revokedAt" IS NULL
-            AND ("expiresAt" IS NULL OR "expiresAt" > now())
-          ORDER BY "updatedAt" DESC
-          LIMIT 1
+          SELECT uc."id", uc."userId"
+          FROM "user_credentials" uc
+          WHERE uc."providerKey" = $1
+            AND uc."label" = $2
+            AND uc."revokedAt" IS NULL
+            AND (uc."expiresAt" IS NULL OR uc."expiresAt" > now())
+            AND uc."refreshState" <> 'failed'
+            AND (
+              uc."userId" = $3
+              OR EXISTS (
+                SELECT 1
+                FROM "credential_grants" cg
+                WHERE cg."credentialId" = uc."id"
+                  AND cg."subjectKind" = 'employee'
+                  AND cg."subjectId" = $4
+                  AND cg."revokedAt" IS NULL
+                  AND (cg."expiresAt" IS NULL OR cg."expiresAt" > now())
+              )
+            )
+          ORDER BY (CASE WHEN uc."userId" = $3 THEN 0 ELSE 1 END) ASC, uc."updatedAt" DESC
+          LIMIT 2
           `,
-          [parsed.providerKey, parsed.label],
-        )) as Array<{ id: string }>;
+          [parsed.providerKey, parsed.label, actorUserId, employeeId],
+        )) as Array<{ id: string; userId?: number }>;
 
         if (matchedCred.length === 0) {
           warnings.push(
-            `Skipped env binding '${binding.envKey}': active credential '${binding.credentialRef}' not found in target environment`,
+            `Skipped env binding '${safeEnvKey}': active credential '${binding.credentialRef}' owned by actor or granted to employee not found in target environment`,
+          );
+          continue;
+        }
+        if (matchedCred.length > 1) {
+          warnings.push(
+            `Skipped env binding '${safeEnvKey}': ambiguous credential_ref '${binding.credentialRef}' matched multiple users' credentials in target environment`,
           );
           continue;
         }
@@ -662,7 +694,7 @@ async function applyEmployeeVersionItem(
           `,
           [
             employeeId,
-            binding.envKey,
+            safeEnvKey,
             matchedCred[0].id,
             binding.description ?? null,
             Boolean(binding.enabled),
@@ -719,10 +751,14 @@ async function applyOrchestrationGraphItem(
     )) as Array<{ id: string }>;
     resolvedOwnerId = byName[0]?.id ?? null;
   }
-  if (!resolvedOwnerId && typeof def.ownerEmployeeId === "string") {
+  if (
+    !resolvedOwnerId &&
+    typeof def.ownerEmployeeId === "string" &&
+    isUuidShape(def.ownerEmployeeId)
+  ) {
     const byId = (await manager.query(
       `SELECT "id" FROM "employee" WHERE "id" = $1 LIMIT 1`,
-      [def.ownerEmployeeId],
+      [def.ownerEmployeeId.trim()],
     )) as Array<{ id: string }>;
     resolvedOwnerId = byId[0]?.id ?? null;
   }

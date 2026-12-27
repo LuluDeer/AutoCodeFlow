@@ -2290,4 +2290,33 @@ describe("NotificationService", () => {
       }
     });
   });
+
+  describe("sendToChannels per-call emailTo override", () => {
+    it("forwards options.emailTo as configOverride.to to EmailChannel.send and preserves 1-arg call when omitted", async () => {
+      email.send.mockResolvedValue("sent");
+
+      const payload = {
+        title: "Daily Ops Briefing",
+        content: "All systems nominal",
+        level: "info" as const,
+      };
+
+      const withOverride = await service.sendToChannels(
+        payload,
+        [AlertChannel.EMAIL],
+        undefined,
+        { emailTo: "  briefing-ops@example.com  " },
+      );
+      expect(withOverride).toEqual({ email: "sent" });
+      expect(email.send).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: "Daily Ops Briefing" }),
+        { to: "briefing-ops@example.com" },
+      );
+
+      email.send.mockClear();
+      await service.sendToChannels(payload, [AlertChannel.EMAIL]);
+      expect(email.send).toHaveBeenCalledTimes(1);
+      expect(email.send.mock.calls[0]).toHaveLength(1);
+    });
+  });
 });

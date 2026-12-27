@@ -710,7 +710,7 @@ export class EnvPromotionService {
     if (
       preflight.riskLevel === "high" &&
       bundle.targetEnv === "prod" &&
-      dto.force === false &&
+      dto.force !== true &&
       preflight.missingDependencies.length > 0
     ) {
       throw new ConflictException(
@@ -987,14 +987,57 @@ export class EnvPromotionService {
       if (
         !item ||
         typeof item !== "object" ||
+        Array.isArray(item) ||
         !PROMOTION_ASSET_TYPES.includes(item.assetType) ||
         typeof item.naturalKey !== "string" ||
         !item.naturalKey.trim() ||
         !item.definition ||
-        typeof item.definition !== "object"
+        typeof item.definition !== "object" ||
+        Array.isArray(item.definition)
       ) {
         throw new BadRequestException(
-          "Each manifest item must specify valid assetType, naturalKey, and definition",
+          "Each manifest item must specify valid assetType, naturalKey, and plain object definition",
+        );
+      }
+
+      if (item.dependencyRefs === undefined) {
+        item.dependencyRefs = [];
+      } else if (
+        !Array.isArray(item.dependencyRefs) ||
+        !item.dependencyRefs.every(
+          (dep) =>
+            dep !== null &&
+            typeof dep === "object" &&
+            !Array.isArray(dep) &&
+            typeof dep.kind === "string" &&
+            typeof dep.ref === "string" &&
+            typeof dep.requiredBy === "string",
+        )
+      ) {
+        throw new BadRequestException(
+          "Each manifest item.dependencyRefs must be an array of { kind, ref, requiredBy }",
+        );
+      }
+
+      if (item.credentialRefs === undefined) {
+        item.credentialRefs = [];
+      } else if (
+        !Array.isArray(item.credentialRefs) ||
+        !item.credentialRefs.every((ref) => typeof ref === "string")
+      ) {
+        throw new BadRequestException(
+          "Each manifest item.credentialRefs must be an array of strings",
+        );
+      }
+
+      if (item.strippedSecretFields === undefined) {
+        item.strippedSecretFields = [];
+      } else if (
+        !Array.isArray(item.strippedSecretFields) ||
+        !item.strippedSecretFields.every((field) => typeof field === "string")
+      ) {
+        throw new BadRequestException(
+          "Each manifest item.strippedSecretFields must be an array of strings",
         );
       }
     }

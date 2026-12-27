@@ -403,6 +403,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     payload: NotificationPayload,
     channels: AlertChannel[],
     webhookUrl?: string,
+    options?: { emailTo?: string },
   ): Promise<ChannelDeliveryResults> {
     // FEAT-10: per-channel template rendering. When the sender attached a
     // template variable table (vars) AND the target channel's saved config
@@ -423,11 +424,15 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
       name: string;
       promise: Promise<ChannelDeliveryStatus | void>;
     }> = [];
-    if (channels.includes(AlertChannel.EMAIL))
+    if (channels.includes(AlertChannel.EMAIL)) {
+      const emailTo = options?.emailTo?.trim();
       entries.push({
         name: "email",
-        promise: this.email.send(rendered.email ?? base),
+        promise: emailTo
+          ? this.email.send(rendered.email ?? base, { to: emailTo })
+          : this.email.send(rendered.email ?? base),
       });
+    }
     if (channels.includes(AlertChannel.SLACK))
       entries.push({
         name: "slack",

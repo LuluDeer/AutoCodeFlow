@@ -10,11 +10,13 @@ import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { AddConfigPromotions1790000000415 } from "../../../migrations/1790000000415-AddConfigPromotions";
 import { UserRole } from "../../users/entities/user.entity";
 import { ConfigPromotionBundle } from "../entities/config-promotion-bundle.entity";
+import { applyPromotionManifestInTx } from "../env-promotion-applier.util";
 import {
   buildSanitizedEmployeeVersionItem,
   buildSanitizedOrchestrationGraphItem,
   buildSanitizedSopItem,
   buildSanitizedTaskItem,
+  collectLocalComparisonState,
 } from "../env-promotion-collector.util";
 import {
   canonicalJson,
@@ -679,6 +681,450 @@ describe("env-promotion utilities & service", () => {
       await expect(
         service.rejectBundle(draft.id, { reason: "again" }, ADMIN_BOB),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it("blocks high-risk prod promotion with warnings when force is omitted (requires force=true)", async () => {
+      const { service } = createHarness();
+
+      // Build a high-risk prod manifest with a non-blocking warning (blockingErrorCount=0,
+      // missingDependencies.length=1 with severity="warning", riskLevel="high")
+      const sopItem = buildSanitizedSopItem({
+        id: SOP_ID,
+        slug: "daily-close",
+        title: "Daily Close SOP v2",
+        currentVersion: "2.0.0",
+        status: "published",
+        frontMatterJson: { owner: "ops" },
+        bodyMarkdown: "# Daily Close v2",
+      });
+      sopItem.dependencyRefs = [
+        {
+          kind: "executor_group",
+          ref: "missing-prod-pool",
+          requiredBy: "sop:daily-close",
+        },
+      ];
+
+      const manifest: PromotionManifest = {
+        schemaVersion: "1.0",
+        title: "High-risk prod deploy with warning",
+        sourceEnv: "staging",
+        targetEnv: "prod",
+        changeNotes: null,
+        items: [sopItem],
+        summary: {
+          totalItems: 1,
+          byType: {
+            task: 0,
+            sop: 1,
+            employee_version: 0,
+            orchestration_graph: 0,
+          },
+          strippedSecretCount: 0,
+          credentialRefCount: 0,
+        },
+      };
+      const { contentHash } = computeManifestHash(manifest);
+      const imported = await service.importBundle(
+        {
+          manifest,
+          contentHash,
+          targetEnv: "prod",
+          submitForApproval: true,
+        },
+        ADMIN_ALICE,
+      );
+      await service.approveBundle(imported.id, {}, ADMIN_BOB);
+
+      // Omitting `force` MUST NOT bypass the high-risk production gate
+      await expect(
+        service.applyBundle(imported.id, {}, ADMIN_BOB),
+      ).rejects.toThrow(
+        "High-risk production promotion with warnings requires explicit acknowledgement",
+      );
+
+      // Explicit force: false also blocks
+      await expect(
+        service.applyBundle(imported.id, { force: false }, ADMIN_BOB),
+      ).rejects.toThrow(
+        "High-risk production promotion with warnings requires explicit acknowledgement",
+      );
+
+      // Explicit force: true succeeds
+      const applied = await service.applyBundle(
+        imported.id,
+        { force: true },
+        ADMIN_BOB,
+      );
+      expect(applied.bundle.status).toBe("applied");
+    });
+
+    it("rejects malformed manifest shapes (array definition / non-array refs) and guards non-UUID ownerEmployeeId", async () => {
+      const { service } = createHarness();
+
+      // 1. Array definition is rejected with 400
+      await expect(
+        service.previewImport({
+          contentHash: "0".repeat(64),
+          manifest: {
+            schemaVersion: "1.0",
+            title: "Bad Def",
+            sourceEnv: "staging",
+            targetEnv: "prod",
+            items: [
+              {
+                assetType: "sop",
+                naturalKey: "bad-sop",
+                definition: ["not", "an", "object"],
+                dependencyRefs: [],
+                credentialRefs: [],
+                strippedSecretFields: [],
+              },
+            ],
+          } as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. Non-array dependencyRefs / credentialRefs / strippedSecretFields rejected with 400
+      await expect(
+        service.previewImport({
+          contentHash: "0".repeat(64),
+          manifest: {
+            schemaVersion: "1.0",
+            title: "Bad Deps",
+            sourceEnv: "staging",
+            targetEnv: "prod",
+            items: [
+              {
+                assetType: "sop",
+                naturalKey: "bad-deps",
+                definition: { slug: "bad-deps" },
+                dependencyRefs: "not-an-array",
+                credentialRefs: [],
+                strippedSecretFields: [],
+              },
+            ],
+          } as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.previewImport({
+          contentHash: "0".repeat(64),
+          manifest: {
+            schemaVersion: "1.0",
+            title: "Bad Creds",
+            sourceEnv: "staging",
+            targetEnv: "prod",
+            items: [
+              {
+                assetType: "sop",
+                naturalKey: "bad-creds",
+                definition: { slug: "bad-creds" },
+                dependencyRefs: [],
+                credentialRefs: { bad: true },
+                strippedSecretFields: [],
+              },
+            ],
+          } as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 3. Omitted optional array fields normalize cleanly to [] without crashing preflight
+      const minimalManifest = {
+        schemaVersion: "1.0",
+        title: "Minimal SOP",
+        sourceEnv: "staging",
+        targetEnv: "prod",
+        items: [
+          {
+            assetType: "sop",
+            sourceId: SOP_ID,
+            naturalKey: "daily-close",
+            displayName: "Daily Close",
+            definition: { slug: "daily-close", title: "Daily Close" },
+          },
+        ],
+      };
+      const preview = await service.previewImport({
+        contentHash: "0".repeat(64),
+        manifest: minimalManifest as never,
+      });
+      expect(preview.items).toHaveLength(1);
+
+      // 4. Non-UUID ownerEmployeeId must NOT be queried against PG uuid column
+      const graphQueries: Array<{ sql: string; params: unknown[] }> = [];
+      const mockManager = {
+        query: jest.fn(async (sql: string, params: unknown[] = []) => {
+          graphQueries.push({ sql, params });
+          return [];
+        }),
+      } as unknown as EntityManager;
+
+      await expect(
+        applyPromotionManifestInTx({
+          manager: mockManager,
+          bundleId: "bundle-1",
+          contentHash: "a".repeat(64),
+          actorLabel: "bob",
+          actorUserId: ADMIN_BOB.id,
+          manifest: {
+            schemaVersion: "1.0",
+            title: "Graph bad owner",
+            sourceEnv: "staging",
+            targetEnv: "prod",
+            changeNotes: null,
+            items: [
+              {
+                assetType: "orchestration_graph",
+                sourceId: GRAPH_ID,
+                naturalKey: "bad-owner-graph",
+                displayName: "Bad Owner Graph",
+                definition: {
+                  dedupeKey: "bad-owner-graph",
+                  name: "Bad Owner Graph",
+                  ownerEmployeeId: "not-a-valid-uuid",
+                  nodes: [],
+                  edges: [],
+                },
+                dependencyRefs: [],
+                credentialRefs: [],
+                strippedSecretFields: [],
+              },
+            ],
+            summary: {
+              totalItems: 1,
+              byType: {
+                task: 0,
+                sop: 0,
+                employee_version: 0,
+                orchestration_graph: 1,
+              },
+              strippedSecretCount: 0,
+              credentialRefCount: 0,
+            },
+          },
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      // Verify SELECT FROM "employee" WHERE "id" = $1 was NEVER executed with invalid UUID
+      expect(
+        graphQueries.some(
+          (q) =>
+            q.sql.includes('FROM "employee"') &&
+            q.sql.includes('WHERE "id" = $1'),
+        ),
+      ).toBe(false);
+    });
+
+    it("enforces validateEnvKey, excludes failed-refresh credentials, and prevents cross-user credential hijacking", async () => {
+      // 1. Collector credential query must filter refreshState <> 'failed'
+      const collectorSqls: string[] = [];
+      const collectorDs = {
+        query: jest.fn(async (sql: string) => {
+          collectorSqls.push(sql);
+          return [];
+        }),
+      } as unknown as DataSource;
+
+      await collectLocalComparisonState(
+        collectorDs,
+        [
+          {
+            assetType: "employee_version",
+            sourceId: EMP_VER_ID,
+            naturalKey: "ops-bot",
+            displayName: "ops-bot",
+            definition: { employeeName: "ops-bot" },
+            credentialRefs: ["jira:prod"],
+            dependencyRefs: [
+              {
+                kind: "credential",
+                ref: "jira:prod",
+                requiredBy: "employee_version:ops-bot",
+              },
+            ],
+            strippedSecretFields: [],
+          },
+        ],
+        "prod",
+      );
+      const credSelectSql = collectorSqls.find((s) =>
+        s.includes('FROM "user_credentials"'),
+      );
+      expect(credSelectSql).toBeDefined();
+      expect(credSelectSql).toContain(`"refreshState" <> 'failed'`);
+
+      // 2. Applier validates env keys, scopes credential lookup to actor/employee grants, and skips cross-user ambiguity
+      const insertedEnvKeys: string[] = [];
+      const credQueries: Array<{ sql: string; params: unknown[] }> = [];
+      const applierManager = {
+        query: jest.fn(async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('FROM "employee"') && sql.includes('WHERE "name"')) {
+            return [
+              {
+                id: EMP_ID,
+                name: "ops-bot",
+                title: "Ops Bot",
+                grade: "L1",
+                status: "published",
+                current_version_id: EMP_VER_ID,
+              },
+            ];
+          }
+          if (
+            sql.includes('FROM "employee_version"') &&
+            sql.includes('MAX("version")')
+          ) {
+            return [{ max_ver: 1 }];
+          }
+          if (sql.includes('INSERT INTO "employee_version"')) {
+            return [{ id: "77777777-7777-4777-8777-777777777777" }];
+          }
+          if (sql.includes('FROM "user_credentials"')) {
+            credQueries.push({ sql, params });
+            const label = String(params[1]);
+            if (label === "ambiguous") {
+              // Simulate cross-user ambiguity (2 matching credentials)
+              return [
+                { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", userId: 2 },
+                { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", userId: 99 },
+              ];
+            }
+            if (label === "actor-owned") {
+              return [{ id: CRED_ID, userId: ADMIN_BOB.id }];
+            }
+            return [];
+          }
+          if (sql.includes('INSERT INTO "employee_env_bindings"')) {
+            insertedEnvKeys.push(String(params[1]));
+            return [];
+          }
+          return [];
+        }),
+      } as unknown as EntityManager;
+
+      const applied = await applyPromotionManifestInTx({
+        manager: applierManager,
+        bundleId: "bundle-env-guard",
+        contentHash: "b".repeat(64),
+        actorLabel: "bob",
+        actorUserId: ADMIN_BOB.id,
+        manifest: {
+          schemaVersion: "1.0",
+          title: "Env binding hardening",
+          sourceEnv: "staging",
+          targetEnv: "prod",
+          changeNotes: null,
+          items: [
+            {
+              assetType: "employee_version",
+              sourceId: EMP_VER_ID,
+              naturalKey: "ops-bot",
+              displayName: "ops-bot",
+              definition: {
+                employeeName: "ops-bot",
+                employeeTitle: "Ops Bot",
+                employeeGrade: "L1",
+                personaPrompt: "Ops prompt",
+                capabilitySet: [],
+                memoryPolicy: {},
+                triggerConfig: [],
+                approvalPolicy: {},
+                envBindings: [
+                  {
+                    envKey: "LD_PRELOAD",
+                    valueKind: "plain_config",
+                    plainValue: "/tmp/evil.so",
+                    credentialRef: null,
+                    credentialKind: null,
+                    description: null,
+                    enabled: true,
+                  },
+                  {
+                    envKey: "NODE_OPTIONS",
+                    valueKind: "plain_config",
+                    plainValue: "--require=/tmp/evil.js",
+                    credentialRef: null,
+                    credentialKind: null,
+                    description: null,
+                    enabled: true,
+                  },
+                  {
+                    envKey: "JWT_SECRET",
+                    valueKind: "plain_config",
+                    plainValue: "override",
+                    credentialRef: null,
+                    credentialKind: null,
+                    description: null,
+                    enabled: true,
+                  },
+                  {
+                    envKey: "SAFE_ENDPOINT",
+                    valueKind: "plain_config",
+                    plainValue: "https://api.example.com",
+                    credentialRef: null,
+                    credentialKind: null,
+                    description: null,
+                    enabled: true,
+                  },
+                  {
+                    envKey: "AMBIGUOUS_CRED",
+                    valueKind: "credential_ref",
+                    plainValue: null,
+                    credentialRef: "jira:ambiguous",
+                    credentialKind: "api_key",
+                    description: null,
+                    enabled: true,
+                  },
+                  {
+                    envKey: "VALID_CRED",
+                    valueKind: "credential_ref",
+                    plainValue: null,
+                    credentialRef: "jira:actor-owned",
+                    credentialKind: "api_key",
+                    description: null,
+                    enabled: true,
+                  },
+                ],
+              },
+              dependencyRefs: [],
+              credentialRefs: ["jira:ambiguous", "jira:actor-owned"],
+              strippedSecretFields: [],
+            },
+          ],
+          summary: {
+            totalItems: 1,
+            byType: {
+              task: 0,
+              sop: 0,
+              employee_version: 1,
+              orchestration_graph: 0,
+            },
+            strippedSecretCount: 0,
+            credentialRefCount: 2,
+          },
+        },
+      });
+
+      // Only SAFE_ENDPOINT and VALID_CRED should have been written
+      expect(insertedEnvKeys).toEqual(["SAFE_ENDPOINT", "VALID_CRED"]);
+      // Forbidden keys and ambiguous credential must be warned/skipped
+      const itemWarnings = applied.applyResult.items[0].warnings;
+      expect(itemWarnings.some((w) => w.includes("LD_PRELOAD"))).toBe(true);
+      expect(itemWarnings.some((w) => w.includes("NODE_OPTIONS"))).toBe(true);
+      expect(itemWarnings.some((w) => w.includes("JWT_SECRET"))).toBe(true);
+      expect(itemWarnings.some((w) => w.includes("ambiguous"))).toBe(true);
+
+      // Credential query must filter refreshState <> 'failed' AND scope to actorUserId or employee grant
+      expect(credQueries.length).toBeGreaterThanOrEqual(2);
+      for (const q of credQueries) {
+        expect(q.sql).toContain(`"refreshState" <> 'failed'`);
+        expect(q.sql).toContain(`uc."userId" = $3`);
+        expect(q.sql).toContain(`"credential_grants"`);
+        expect(q.params[2]).toBe(ADMIN_BOB.id);
+        expect(q.params[3]).toBe(EMP_ID);
+      }
     });
   });
 
