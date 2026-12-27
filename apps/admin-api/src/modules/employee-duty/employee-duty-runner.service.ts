@@ -53,6 +53,7 @@ import { EmployeeDutyCharter } from "./entities/employee-duty-charter.entity";
 import { EmployeeDutyRun } from "./entities/employee-duty-run.entity";
 import { EmployeeDutyError } from "./employee-duty.errors";
 import { recordMissedDutyRuns } from "./employee-duty-missed.util";
+import { findSemanticDuplicateWorkItem } from "./duty-work-item-dedup.util";
 
 /** 错误原因落库长度上限（不回显密钥 / 超长堆栈）。 */
 const DUTY_ERROR_SUMMARY_MAX = 500;
@@ -1069,8 +1070,35 @@ export class EmployeeDutyRunnerService {
       const skippedCount = Math.max(0, targets.length - allowed.length);
       const createdIds: string[] = [];
       const dedupedIds: string[] = [];
+      const openDutyItems = explicitItems
+        ? matches.map((m) => ({
+            id: m.id,
+            title: m.objectName ?? "",
+          }))
+        : [];
 
       for (const target of allowed) {
+        if (explicitItems && target.label) {
+          const semanticDedup = findSemanticDuplicateWorkItem(
+            target.label,
+            openDutyItems,
+            { now: _now },
+          );
+          if (semanticDedup.isDuplicate && semanticDedup.matchedItemId) {
+            this.logger.log(
+              JSON.stringify({
+                event: "employee_duty.work_item_semantic_dedup",
+                charterId: charter.id,
+                runId,
+                matchedItemId: semanticDedup.matchedItemId,
+                similarity: semanticDedup.similarity,
+                note: semanticDedup.suggestedRecurrenceNote,
+              }),
+            );
+            dedupedIds.push(semanticDedup.matchedItemId);
+            continue;
+          }
+        }
         const dedupeKey = `duty-${charter.id}-${bucket}-${target.key}`;
         const result = await this.workItems.create({
           employeeId: charter.employeeId,
@@ -1136,6 +1164,35 @@ export class EmployeeDutyRunnerService {
         unitUsage: createdIds.length + dedupedIds.length,
         actionable: createdIds.length > 0 || dedupedIds.length > 0,
       };
+    }
+
+    if (
+      params.semanticDedup === true &&
+      typeof config.template?.title === "string" &&
+      config.template.title.trim()
+    ) {
+      const semanticDedup = findSemanticDuplicateWorkItem(
+        config.template.title,
+        matches.map((m) => ({ id: m.id, title: m.objectName ?? "" })),
+        { now: _now },
+      );
+      if (semanticDedup.isDuplicate && semanticDedup.matchedItemId) {
+        this.logger.log(
+          JSON.stringify({
+            event: "employee_duty.work_item_semantic_dedup",
+            charterId: charter.id,
+            runId,
+            matchedItemId: semanticDedup.matchedItemId,
+            similarity: semanticDedup.similarity,
+            note: semanticDedup.suggestedRecurrenceNote,
+          }),
+        );
+        return {
+          summary: `语义去重命中既有工作项 ${semanticDedup.matchedItemId}`,
+          unitUsage: matchedCount,
+          actionable: true,
+        };
+      }
     }
 
     const dedupeKey = `duty-${charter.id}-${bucket}`;

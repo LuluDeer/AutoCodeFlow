@@ -9,12 +9,12 @@ import {
   IsObject,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   ValidateNested,
 } from "class-validator";
+import { IsUuidShape } from "../../../../common/decorators/is-uuid-shape.decorator";
 import {
   BLAST_RADIUS_SEVERITIES,
   BlastRadiusSeverity,
@@ -43,7 +43,7 @@ export class DependencyDagGraphQueryDto {
     format: "uuid",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 }
 
@@ -159,7 +159,7 @@ export class SimulateBlastRadiusDto {
     format: "uuid",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 
   @ApiPropertyOptional({

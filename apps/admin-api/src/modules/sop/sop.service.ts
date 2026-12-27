@@ -179,37 +179,80 @@ const FORBIDDEN_RUN_PARAM_KEYS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 const RUN_PARAM_STRING_MAX_LENGTH = 4_000;
+const RUN_PARAM_MAX_DEPTH = 12;
+const SAFE_RUN_PARAM_TOKEN_COUNT_KEY_RE =
+  /^(?:max[_-]?tokens?|token[_-]?(?:count|limit|budget))$/i;
+const SENSITIVE_RUN_PARAM_KEY_RE =
+  /password|passwd|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|authorization|cookie|credential|signing[-_]?key/i;
+
+function isSensitiveRunParamKey(key: string): boolean {
+  if (!key || SAFE_RUN_PARAM_TOKEN_COUNT_KEY_RE.test(key)) return false;
+  return SENSITIVE_RUN_PARAM_KEY_RE.test(key);
+}
+
+function sanitizeSopRunParamValue(
+  val: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+): unknown {
+  if (val === null) return null;
+  if (typeof val === "string") {
+    return sanitizeSecrets(val, { maxLength: RUN_PARAM_STRING_MAX_LENGTH });
+  }
+  if (typeof val === "boolean") {
+    return val;
+  }
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? val : null;
+  }
+  if (val instanceof Date) {
+    return Number.isFinite(val.getTime()) ? val.toISOString() : null;
+  }
+  if (typeof val !== "object") {
+    return undefined;
+  }
+  if (seen.has(val) || depth >= RUN_PARAM_MAX_DEPTH) {
+    return null;
+  }
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      const items: unknown[] = [];
+      for (const item of val) {
+        const cleaned = sanitizeSopRunParamValue(item, depth + 1, seen);
+        if (cleaned !== undefined) {
+          items.push(cleaned);
+        }
+      }
+      return items;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(val as Record<string, unknown>)) {
+      if (!key || FORBIDDEN_RUN_PARAM_KEYS.has(key) || entry === undefined) {
+        continue;
+      }
+      if (isSensitiveRunParamKey(key)) {
+        out[key] = "[REDACTED]";
+        continue;
+      }
+      const cleaned = sanitizeSopRunParamValue(entry, depth + 1, seen);
+      if (cleaned !== undefined) {
+        out[key] = cleaned;
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(val);
+  }
+}
 
 function sanitizeSopRunParams(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
-    if (!key || FORBIDDEN_RUN_PARAM_KEYS.has(key) || val === undefined) {
-      continue;
-    }
-    if (typeof val === "string") {
-      out[key] = sanitizeSecrets(val, {
-        maxLength: RUN_PARAM_STRING_MAX_LENGTH,
-      });
-    } else if (
-      typeof val === "boolean" ||
-      val === null ||
-      (typeof val === "number" && Number.isFinite(val))
-    ) {
-      out[key] = val;
-    } else {
-      try {
-        const scrubbed = sanitizeSecrets(JSON.stringify(val), {
-          maxLength: RUN_PARAM_STRING_MAX_LENGTH,
-        });
-        out[key] = JSON.parse(scrubbed);
-      } catch {
-        out[key] = sanitizeSecrets(String(val), {
-          maxLength: RUN_PARAM_STRING_MAX_LENGTH,
-        });
-      }
-    }
+  const cleaned = sanitizeSopRunParamValue(raw, 0, new WeakSet<object>());
+  if (!cleaned || typeof cleaned !== "object" || Array.isArray(cleaned)) {
+    return null;
   }
+  const out = cleaned as Record<string, unknown>;
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -775,19 +818,11 @@ export class SopService {
       },
       this.executors,
       (capabilities, fm) => this.requireSopCapabilities(capabilities, fm),
-      input,
+      {
+        ...input,
+        initialProgressJson: cleanParams ? { runParams: cleanParams } : null,
+      },
     );
-    if (cleanParams) {
-      const nextProgressJson: Record<string, unknown> = {
-        ...(savedAssignment.progressJson ?? {}),
-        runParams: cleanParams,
-      };
-      await this.assignments.update(
-        { id: savedAssignment.id },
-        { progressJson: nextProgressJson },
-      );
-      savedAssignment.progressJson = nextProgressJson;
-    }
     // R41-A1：指派 / 重派（重派 = 再建一张指派行）留痕——「把哪张单指派给
     // 了谁」是 SOP 流程的核心追责点。resource 用 sop_assignment：resourceId
     // 可直接在审计页反查这张工单（sop 行只有资源 id，答不出目标机器）。
@@ -1569,7 +1604,7 @@ export class SopService {
     const existingRunParams = extractAssignmentRunParams(a);
     const nextProgressJson =
       input.progressJson && existingRunParams
-        ? { runParams: existingRunParams, ...input.progressJson }
+        ? { ...input.progressJson, runParams: existingRunParams }
         : (input.progressJson ?? a.progressJson);
     await this.assignments.update(
       {

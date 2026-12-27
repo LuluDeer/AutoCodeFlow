@@ -14,8 +14,13 @@ import {
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
+import { CurrentUser } from "../../../common/decorators/current-user.decorator";
 import { Roles } from "../../../common/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
+import {
+  isApiKeyUser,
+  type RequestUser,
+} from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import {
   AnalyzePromptPrefixRequestDto,
@@ -40,13 +45,13 @@ import { PromptCacheAdvisorService } from "./prompt-cache-advisor.service";
 @ApiTags("LLM 网关 Prompt Cache 前缀稳定性分析")
 @ApiBearerAuth("JWT")
 @UseGuards(JwtAuthGuard)
-@Roles(UserRole.ADMIN, UserRole.USER)
+@Roles(UserRole.ADMIN)
 @Controller("admin/llm-gateway/prompt-cache-advisor")
 export class PromptCacheAdvisorController {
   constructor(private readonly advisor: PromptCacheAdvisorService) {}
 
   @Get("report")
-  @Roles(UserRole.ADMIN, UserRole.USER)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({
     summary:
       "聚合 ai_usage_ledger 的 KV-Cache 命中率、实际节省与错失节省（按 Provider 与模型拆分，fail-open）",
@@ -74,7 +79,10 @@ export class PromptCacheAdvisorController {
   })
   async analyzePrefix(
     @Body() dto: AnalyzePromptPrefixRequestDto,
+    @CurrentUser() user?: RequestUser,
   ): Promise<AnalyzePromptPrefixResponseDto> {
-    return this.advisor.analyzePrefix(dto);
+    const isAdmin =
+      !!user && !isApiKeyUser(user) && user.role === UserRole.ADMIN;
+    return this.advisor.analyzePrefix(dto, { isAdmin });
   }
 }

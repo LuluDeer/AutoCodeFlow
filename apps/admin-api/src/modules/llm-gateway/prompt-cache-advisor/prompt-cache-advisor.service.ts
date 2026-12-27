@@ -233,12 +233,13 @@ export class PromptCacheAdvisorService {
 
   async analyzePrefix(
     dto: AnalyzePromptPrefixRequestDto,
-    options?: { nowMs?: number },
+    options?: { nowMs?: number; isAdmin?: boolean },
   ): Promise<AnalyzePromptPrefixResponseDto> {
     const nowDate = new Date(options?.nowMs ?? Date.now());
     const pricing = await this.resolvePricingForAnalysis(
       dto.providerId,
       dto.model,
+      options?.isAdmin === true,
     );
 
     return analyzePromptPrefixStability({
@@ -255,6 +256,7 @@ export class PromptCacheAdvisorService {
   private async resolvePricingForAnalysis(
     rawProviderId?: string,
     rawModel?: string,
+    allowOrgPriceBook = false,
   ): Promise<AnalyzePromptPrefixPricingInput> {
     const model = (rawModel ?? "").trim();
     const providerId = (rawProviderId ?? "").trim();
@@ -268,11 +270,14 @@ export class PromptCacheAdvisorService {
       };
     }
 
-    const loaded = await this.loadPriceBook().catch((): LoadedPriceBook => ({
+    const emptyPriceBook: LoadedPriceBook = {
       book: createPriceBook(),
       sourceByComposite: new Map(),
       sourceByModel: new Map(),
-    }));
+    };
+    const loaded = allowOrgPriceBook
+      ? await this.loadPriceBook().catch((): LoadedPriceBook => emptyPriceBook)
+      : emptyPriceBook;
 
     const resolved = resolveModelCachePricing({
       providerId,

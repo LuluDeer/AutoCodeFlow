@@ -306,6 +306,18 @@ import { DependencyDagModule } from "./modules/scheduler/dependency-dag";
 import { EmployeeSkillMatrixModule } from "./modules/employee/skill-matrix";
 import { ToolReplaySandboxModule } from "./modules/agent/tool-replay-sandbox";
 import { FallbackSimulatorModule } from "./modules/llm-gateway/fallback-simulator";
+// Wave 57：受控虚拟 MCP Hub、多数字员工结构化圆桌会议室、外部问题源自动排查与受控回写、
+// 自主目标执行控制器、入站认证邮件（IMAP）触发器、可编程工具调用（PTC）只读沙箱、
+// 主动深度记忆召回侧车、知识库多文件批量入库与目录树、Plan-to-Crew 协作派发与探索图注脚（零循环依赖）。
+import { McpHubModule } from "./modules/mcp-hub/mcp-hub.module";
+import { EmployeeRoundtableModule } from "./modules/employee-roundtable";
+import { SourceInvestigationsModule } from "./modules/source-investigations";
+import { GoalControllerModule } from "./modules/agent/goal-controller/goal-controller.module";
+import { InboundEmailModule } from "./modules/inbound-email";
+import { AgentPtcModule } from "./modules/agent/ptc";
+import { ActiveMemoryRecallModule } from "./modules/memory/active-recall";
+import { KbBatchModule } from "./modules/knowledge-base/batch-upload";
+import { PlanCrewMindMapModule } from "./modules/agent/plan-crew-mindmap/plan-crew-mindmap.module";
 
 @Module({
   imports: [
@@ -1281,6 +1293,16 @@ import { FallbackSimulatorModule } from "./modules/llm-gateway/fallback-simulato
     DependencyDagModule,
     ToolReplaySandboxModule,
     FallbackSimulatorModule,
+    // Wave 57（BE-7/BE-8/BE-9 已分别挂入 AiModule / HealthModule / RuntimeOpsModule）
+    McpHubModule,
+    EmployeeRoundtableModule,
+    SourceInvestigationsModule,
+    GoalControllerModule,
+    InboundEmailModule,
+    AgentPtcModule,
+    ActiveMemoryRecallModule,
+    KbBatchModule,
+    PlanCrewMindMapModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

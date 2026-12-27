@@ -4,6 +4,7 @@ import {
   NotFoundException,
   RequestMethod,
   UnauthorizedException,
+  ValidationPipe,
 } from "@nestjs/common";
 import {
   GUARDS_METADATA,
@@ -19,6 +20,10 @@ import { AuthUser } from "../../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../../users/entities/user.entity";
 import { DependencyDagController } from "../dependency-dag.controller";
 import { DependencyDagService } from "../dependency-dag.service";
+import {
+  DependencyDagGraphQueryDto,
+  SimulateBlastRadiusDto,
+} from "../dto/dependency-dag.dto";
 import {
   DependencyGraph,
   DependencyGraphNode,
@@ -1040,6 +1045,47 @@ describe("DependencyDag — Tarjan SCC cycles, orphans/SPOFs, cascading blast-ra
       expect(
         Reflect.getMetadata(WRITE_GUARD_KEY, blastHandler),
       ).toBeUndefined();
+    });
+
+    it("accepts DEFAULT_PROJECT_ID (00000000-0000-0000-0000-000000000001) in ValidationPipe and rejects non-UUID strings with 400", async () => {
+      const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
+      const pipe = new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      });
+
+      const validGraphQuery = (await pipe.transform(
+        { projectId: DEFAULT_PROJECT_ID },
+        { type: "query", metatype: DependencyDagGraphQueryDto },
+      )) as DependencyDagGraphQueryDto;
+      expect(validGraphQuery.projectId).toBe(DEFAULT_PROJECT_ID);
+
+      const validBlastDto = (await pipe.transform(
+        {
+          targetNodeId: `task:${TASK_1}`,
+          projectId: DEFAULT_PROJECT_ID,
+        },
+        { type: "body", metatype: SimulateBlastRadiusDto },
+      )) as SimulateBlastRadiusDto;
+      expect(validBlastDto.projectId).toBe(DEFAULT_PROJECT_ID);
+
+      await expect(
+        pipe.transform(
+          { projectId: "not-a-uuid" },
+          { type: "query", metatype: DependencyDagGraphQueryDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            targetNodeId: `task:${TASK_1}`,
+            projectId: "not-a-uuid",
+          },
+          { type: "body", metatype: SimulateBlastRadiusDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

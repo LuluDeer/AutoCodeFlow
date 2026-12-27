@@ -98,6 +98,12 @@ import {
   type RealtimePorts,
 } from "./agent-runtime-realtime.collaborator";
 import type { AgentEventStreamService } from "./agent-event-stream.service";
+import { offloadHistoricalImages } from "../../ai/modality-sanitizer/image-offload.util";
+import {
+  planLengthContinuation,
+  stitchContinuedReply,
+} from "./length-recovery.util";
+import { evaluateUnattendedWrapUp } from "./unattended-wrapup-guard.util";
 import type { AgentDoomLoopGuard } from "./agent-doom-loop.guard";
 import {
   convergePreLoopFailure,
@@ -919,6 +925,11 @@ export class AgentRuntimeService {
      * 正是本列（迁移 1790000000093）要消灭的东西。缺口可数：每次 run 至多一条。
      */
     let lastStepEventSeq: number | null = null;
+    let lengthContinuationsUsed = 0;
+    let pendingContinuedText: string | null = null;
+    let unattendedSoftNudgeSent = false;
+    let unattendedSubstanceRetryUsed = false;
+    let successfulToolCallCount = 0;
     try {
       for (;;) {
         // 闸门 1：预算（在循环**开头**——末尾判会让最后一轮副作用已发生）
@@ -1263,11 +1274,50 @@ export class AgentRuntimeService {
         }
 
         const deadlineAt = this.retryDeadline(fresh);
+        let workingMessages = prunedMessages;
+        const unattendedGuardEnabled =
+          (fresh.contextJson as Record<string, unknown> | null)
+            ?.enableUnattendedWrapUpGuard === true;
+        if (unattendedGuardEnabled) {
+          const maxSteps =
+            (fresh.budgetJson as { maxSteps?: number } | null)?.maxSteps ??
+            DEFAULT_BUDGET.maxSteps;
+          const preStepDecision = evaluateUnattendedWrapUp({
+            sessionKind: fresh.kind ?? "",
+            currentStep: usage.steps,
+            maxSteps,
+            softNudgeAlreadySent: unattendedSoftNudgeSent,
+            toolCallCount: usage.toolCalls,
+            successfulToolCallCount,
+            artifactCount: 0,
+            candidateFinalReply: null,
+            substanceRetryAlreadyUsed: unattendedSubstanceRetryUsed,
+          });
+          if (
+            preStepDecision.action === "soft_wrapup_nudge" &&
+            preStepDecision.nudgeMessage
+          ) {
+            unattendedSoftNudgeSent = true;
+            messages = [
+              ...messages,
+              { role: "user", content: preStepDecision.nudgeMessage },
+            ];
+            workingMessages = [
+              ...workingMessages,
+              { role: "user", content: preStepDecision.nudgeMessage },
+            ];
+          }
+        }
+        const imageOffload = offloadHistoricalImages(workingMessages);
+        const outboundMessages =
+          imageOffload.offloadedCount > 0
+            ? imageOffload.messages
+            : workingMessages;
 
         const preferredProviderRef = await resolveSessionModelOverride(
           this.extPorts,
           sessionId,
-          prunedMessages,
+          outboundMessages,
           tools.length > 0,
         );
         // 本轮实际发送给 provider 的请求体（提出来是因为 S7-G1 要在**调用之前**
@@ -1277,7 +1327,7 @@ export class AgentRuntimeService {
           // 只进记账上下文，不进出站请求体。
           sessionId,
           ...(preferredProviderRef ? { provider: preferredProviderRef } : {}),
-          messages: prunedMessages,
+          messages: outboundMessages,
           tools:
             tools.length > 0
               ? tools.map((t) => ({
@@ -1509,8 +1559,60 @@ export class AgentRuntimeService {
         // 把 assistant 消息放进上下文（下一轮要能看到自己说了什么）
         messages = this.pushAssistant(messages, replyContent, res.toolCalls);
 
+        const effectiveReply =
+          pendingContinuedText !== null &&
+          (!res.toolCalls || res.toolCalls.length === 0)
+            ? stitchContinuedReply(pendingContinuedText, replyContent)
+            : replyContent;
+        const lengthPlan = planLengthContinuation({
+          finishReason: res.finishReason,
+          replyContent: effectiveReply,
+          tokensOut: res.usage?.tokensOut,
+          rawToolCalls: res.toolCalls,
+          continuationsUsed: lengthContinuationsUsed,
+        });
+        if (lengthPlan.shouldContinue && lengthPlan.continuationPrompt) {
+          lengthContinuationsUsed += 1;
+          pendingContinuedText = lengthPlan.shouldStitchReply
+            ? effectiveReply
+            : null;
+          messages = [
+            ...messages,
+            { role: "user", content: lengthPlan.continuationPrompt },
+          ];
+          continue;
+        }
+        pendingContinuedText = null;
+
         // ── 终态判定：模型不再要求调工具 = 给出结论 ──
         if (!res.toolCalls || res.toolCalls.length === 0) {
+          if (unattendedGuardEnabled && effectiveReply.trim()) {
+            const maxSteps =
+              (fresh.budgetJson as { maxSteps?: number } | null)?.maxSteps ??
+              DEFAULT_BUDGET.maxSteps;
+            const wrapDecision = evaluateUnattendedWrapUp({
+              sessionKind: fresh.kind ?? "",
+              currentStep: usage.steps + 1,
+              maxSteps,
+              softNudgeAlreadySent: unattendedSoftNudgeSent,
+              toolCallCount: usage.toolCalls,
+              successfulToolCallCount,
+              artifactCount: 0,
+              candidateFinalReply: effectiveReply,
+              substanceRetryAlreadyUsed: unattendedSubstanceRetryUsed,
+            });
+            if (
+              wrapDecision.action === "substance_gate_retry" &&
+              wrapDecision.nudgeMessage
+            ) {
+              unattendedSubstanceRetryUsed = true;
+              messages = [
+                ...messages,
+                { role: "user", content: wrapDecision.nudgeMessage },
+              ];
+              continue;
+            }
+          }
           // A1（P1）：**空响应 ≠ 给出结论**。
           //
           // AiService 在路由不可用（未配置/disabled/missing_key/能力不符）时
@@ -1565,7 +1667,7 @@ export class AgentRuntimeService {
           //     不同，不产生明文。最坏情况是把占位符切一半成 `[REDA…`——难看，
           //     但不是凭据。
           // ⇒ 安全优先：宁可摘要的截断位置随打码浮动，也不让半截凭据落地。
-          const conclusion = redactForStorage(replyContent);
+          const conclusion = redactForStorage(effectiveReply);
           const summary = this.summarize(conclusion);
           await this.sessionService.finish(sessionId, "succeeded", {
             result: { conclusion },
@@ -1671,6 +1773,9 @@ export class AgentRuntimeService {
               messages,
             );
             if (results[i].needsApproval) waitingForApproval = true;
+            if (!results[i].isError && !results[i].needsApproval) {
+              successfulToolCallCount += 1;
+            }
             if (
               isSuccessfulAskUserResult(
                 res.toolCalls[i].function?.name,
@@ -1736,6 +1841,9 @@ export class AgentRuntimeService {
             messages = h.advisory(sessionId, call, result, messages);
 
             if (result.needsApproval) waitingForApproval = true;
+            if (!result.isError && !result.needsApproval) {
+              successfulToolCallCount += 1;
+            }
             if (isSuccessfulAskUserResult(call.function?.name, result)) {
               waitingForAskUser = true;
             }

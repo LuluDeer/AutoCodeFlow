@@ -2,6 +2,7 @@ import "reflect-metadata";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpStatus,
   NotFoundException,
 } from "@nestjs/common";
@@ -16,6 +17,8 @@ import { validate } from "class-validator";
 import { randomUUID } from "node:crypto";
 import {
   getMetadataArgsStorage,
+  type DataSource,
+  type FindOptionsWhere,
   type QueryRunner,
   type Repository,
 } from "typeorm";
@@ -27,7 +30,8 @@ import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { AddRunbookTemplatesAndPacks1790000000439 } from "../../../migrations/1790000000439-AddRunbookTemplatesAndPacks";
 import type { AuditLogPayload, AuditService } from "../../audit/audit.service";
 import type { Capability } from "../../capability/entities/capability.entity";
-import type { Sop } from "../../sop/entities/sop.entity";
+import type { ProjectRole } from "../../project/entities/project-member.entity";
+import { Sop } from "../../sop/entities/sop.entity";
 import { validateFrontMatter } from "../../sop/sop-frontmatter";
 import { UserRole } from "../../users/entities/user.entity";
 import { BUNDLED_RUNBOOK_PACKS } from "../bundled-runbook-packs";
@@ -44,6 +48,7 @@ import {
   ACF_RUNBOOK_PACK_SCHEMA,
   computePackManifestSha256,
   normalizeAndValidatePackManifest,
+  resolvePackParameters,
   verifyPackManifestDigest,
   type RunbookPackManifest,
 } from "../runbook-pack-manifest.util";
@@ -55,6 +60,14 @@ const ADMIN_USER: AuthUser = {
   username: "ops-admin",
   email: "ops-admin@example.com",
   role: UserRole.ADMIN,
+  isActive: true,
+};
+
+const REGULAR_USER: AuthUser = {
+  id: 202,
+  username: "ops-user",
+  email: "ops-user@example.com",
+  role: UserRole.USER,
   isActive: true,
 };
 
@@ -156,11 +169,19 @@ function createHarness(options?: {
   omitSopRepo?: boolean;
   sopTableMissing?: boolean;
   auditThrows?: boolean;
+  failSopSaveOnSlug?: string;
+  omitDataSource?: boolean;
+  projectMemberships?: Array<{
+    projectId: string;
+    userId: number;
+    role: ProjectRole;
+  }>;
 }) {
   const installStore: RunbookPackInstall[] = [];
   const customPackStore = new Map<string, CustomRunbookPack>();
   const sopStore = new Map<string, Sop>();
   const auditLogs: AuditLogPayload[] = [];
+  const projectMemberships = [...(options?.projectMemberships ?? [])];
 
   for (const seed of options?.existingSops ?? []) {
     const now = new Date();
@@ -220,19 +241,43 @@ function createHarness(options?: {
       return installStore.filter((row) => !status || row.status === status);
     },
     async findAndCount(opts?: {
-      where?: Partial<
-        Pick<RunbookPackInstall, "packSlug" | "projectId" | "status">
-      >;
+      where?:
+        | FindOptionsWhere<RunbookPackInstall>
+        | FindOptionsWhere<RunbookPackInstall>[];
       take?: number;
     }): Promise<[RunbookPackInstall[], number]> {
-      const w = opts?.where ?? {};
+      const clauses = Array.isArray(opts?.where)
+        ? opts.where
+        : opts?.where
+          ? [opts.where]
+          : [{}];
+      const matchesClause = (
+        row: RunbookPackInstall,
+        clause: FindOptionsWhere<RunbookPackInstall>,
+      ): boolean => {
+        const w = clause as Record<string, unknown>;
+        if (w.packSlug !== undefined && row.packSlug !== w.packSlug) {
+          return false;
+        }
+        if (w.status !== undefined && row.status !== w.status) {
+          return false;
+        }
+        if (w.installedBy !== undefined && row.installedBy !== w.installedBy) {
+          return false;
+        }
+        if (w.projectId !== undefined) {
+          if (typeof w.projectId === "string") {
+            if (row.projectId !== w.projectId) return false;
+          } else {
+            const allowed = extractInList(w.projectId);
+            if (!row.projectId || !allowed.includes(row.projectId))
+              return false;
+          }
+        }
+        return true;
+      };
       const filtered = installStore
-        .filter((r) => {
-          if (w.packSlug && r.packSlug !== w.packSlug) return false;
-          if (w.projectId && r.projectId !== w.projectId) return false;
-          if (w.status && r.status !== w.status) return false;
-          return true;
-        })
+        .filter((r) => clauses.some((c) => matchesClause(r, c)))
         .sort((a, b) => b.installedAt.getTime() - a.installedAt.getTime());
       const limited =
         typeof opts?.take === "number"
@@ -335,6 +380,12 @@ function createHarness(options?: {
   } as unknown as Repository<CustomRunbookPack>;
 
   const sopRepoSave = jest.fn(async (entity: Sop) => {
+    if (
+      options?.failSopSaveOnSlug &&
+      entity.slug === options.failSopSaveOnSlug
+    ) {
+      throw new Error(`Simulated DB write failure on "${entity.slug}"`);
+    }
     if (sopStore.has(entity.slug)) {
       const err = new Error("duplicate key") as Error & { code: string };
       err.code = "23505";
@@ -418,12 +469,60 @@ function createHarness(options?: {
     }),
   } as unknown as AuditService;
 
+  const dataSource = options?.omitDataSource
+    ? null
+    : ({
+        transaction: jest.fn(
+          async <T>(
+            cb: (manager: {
+              getRepository: (target: unknown) => unknown;
+            }) => Promise<T>,
+          ): Promise<T> => {
+            const sopSnapshot = new Map<string, Sop>(
+              Array.from(sopStore.entries()).map(([k, v]) => [k, { ...v }]),
+            );
+            const installSnapshot = installStore.map((row) => ({ ...row }));
+            const manager = {
+              getRepository(target: unknown) {
+                if (target === RunbookPackInstall) return installRepo;
+                if (target === Sop) return sopRepo;
+                if (target === CustomRunbookPack) return customPackRepo;
+                throw new Error(
+                  `Unexpected repository target in mock transaction`,
+                );
+              },
+            };
+            try {
+              return await cb(manager);
+            } catch (err) {
+              sopStore.clear();
+              for (const [k, v] of sopSnapshot.entries()) {
+                sopStore.set(k, v);
+              }
+              installStore.length = 0;
+              installStore.push(...installSnapshot);
+              throw err;
+            }
+          },
+        ),
+        query: jest.fn(async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('FROM "project_members"')) {
+            const userId = params[0];
+            return projectMemberships
+              .filter((m) => m.userId === userId)
+              .map((m) => ({ projectId: m.projectId, role: m.role }));
+          }
+          return [];
+        }),
+      } as unknown as DataSource);
+
   const service = new RunbookPacksService(
     installRepo,
     customPackRepo,
     audit,
     sopRepo,
     capabilityRepo,
+    dataSource,
   );
 
   return {
@@ -433,6 +532,7 @@ function createHarness(options?: {
     sopStore,
     auditLogs,
     audit,
+    dataSource,
     spies: {
       installRepoSave,
       customPackRepoSave,
@@ -880,10 +980,13 @@ describe("RunbookPacksService — Safe-By-Default Installer & Install History", 
 
     // Verify install history persisted and reflected in listPacks install counts
     expect(installStore).toHaveLength(1);
-    const history = await service.listInstalls({
-      packSlug: "release-canary-gate-kit",
-      projectId: PROJECT_A_ID,
-    });
+    const history = await service.listInstalls(
+      {
+        packSlug: "release-canary-gate-kit",
+        projectId: PROJECT_A_ID,
+      },
+      ADMIN_USER,
+    );
     expect(history.total).toBe(1);
     expect(history.items[0].id).toBe(result.installId);
     expect(history.items[0].installedBy).toBe(ADMIN_USER.id);
@@ -1018,6 +1121,213 @@ describe("RunbookPacksService — Safe-By-Default Installer & Install History", 
       action: "planned",
     });
     expect(installStore).toHaveLength(1);
+  });
+
+  it("rejects >256-char string params and >255-char rendered SOP titles with 400 BadRequestException before INSERT", async () => {
+    const { service, sopStore, installStore, spies } = createHarness();
+
+    // >256-char string parameter rejected in resolvePackParameters and installPack
+    const over256 = "x".repeat(257);
+    expect(() =>
+      resolvePackParameters(
+        [
+          {
+            key: "serviceName",
+            label: "Service",
+            description: "Target service name",
+            type: "string",
+            required: true,
+          },
+        ],
+        { serviceName: over256 },
+      ),
+    ).toThrow(BadRequestException);
+
+    await expect(
+      service.installPack(
+        "release-canary-gate-kit",
+        {
+          params: {
+            repoSlug: over256,
+          },
+        },
+        ADMIN_USER,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    // Valid <=256-char parameter that pushes composite renderedTitle over 255 chars -> 400 BEFORE INSERT
+    const longTitlePack = makeValidCustomManifest({
+      slug: "org-long-title-pack",
+      parameters: [
+        {
+          key: "suffix",
+          label: "Suffix",
+          description: "Suffix appended to SOP title",
+          type: "string",
+          required: true,
+        },
+      ],
+      sopTemplates: [
+        {
+          slug: "org-long-title-sop",
+          title: `Operational Verification Runbook For Service — {{suffix}}`,
+          summary: "Check long rendered title guard.",
+          initialStatus: "draft",
+          frontMatter: {
+            capabilities: ["http"],
+            acceptance: [{ kind: "command", run: "true" }],
+            constraints: { maxDurationSec: 300 },
+          },
+          bodyMarkdown: "# Body\n{{suffix}}",
+        },
+      ],
+    });
+    await service.createCustomPack(
+      { manifest: longTitlePack as unknown as Record<string, unknown> },
+      ADMIN_USER,
+    );
+
+    const validParam240 = "a".repeat(240); // <= 256 chars, but renderedTitle is 47 + 240 = 287 > 255
+    await expect(
+      service.installPack(
+        "org-long-title-pack",
+        { params: { suffix: validParam240 } },
+        ADMIN_USER,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(sopStore.size).toBe(0);
+    expect(installStore).toHaveLength(0);
+    expect(spies.sopRepoSave).not.toHaveBeenCalled();
+    expect(spies.installRepoSave).not.toHaveBeenCalled();
+  });
+
+  it("rolls back SOP #1 cleanly inside DataSource.transaction when SOP #2 fails, leaving zero orphaned SOPs", async () => {
+    const { service, sopStore, installStore } = createHarness({
+      failSopSaveOnSlug: "atomic-sop-two",
+    });
+
+    const twoSopPack = makeValidCustomManifest({
+      slug: "org-two-sop-atomic-pack",
+      sopTemplates: [
+        {
+          slug: "atomic-sop-one",
+          title: "Atomic SOP One",
+          summary: "First SOP in transaction.",
+          initialStatus: "draft",
+          frontMatter: {
+            capabilities: ["http"],
+            acceptance: [{ kind: "command", run: "true" }],
+            constraints: { maxDurationSec: 300 },
+          },
+          bodyMarkdown: "# One",
+        },
+        {
+          slug: "atomic-sop-two",
+          title: "Atomic SOP Two",
+          summary: "Second SOP fails mid-install.",
+          initialStatus: "draft",
+          frontMatter: {
+            capabilities: ["http"],
+            acceptance: [{ kind: "command", run: "true" }],
+            constraints: { maxDurationSec: 300 },
+          },
+          bodyMarkdown: "# Two",
+        },
+      ],
+    });
+
+    await service.createCustomPack(
+      { manifest: twoSopPack as unknown as Record<string, unknown> },
+      ADMIN_USER,
+    );
+
+    await expect(
+      service.installPack("org-two-sop-atomic-pack", {}, ADMIN_USER),
+    ).rejects.toThrow('Simulated DB write failure on "atomic-sop-two"');
+
+    // Transaction rolled back SOP #1 cleanly -> zero orphaned SOPs and zero install records
+    expect(sopStore.has("atomic-sop-one")).toBe(false);
+    expect(sopStore.has("atomic-sop-two")).toBe(false);
+    expect(sopStore.size).toBe(0);
+    expect(installStore).toHaveLength(0);
+  });
+
+  it("scopes listInstalls for non-ADMIN callers to own installs or member projects and blocks unauthorized projectId with 403", async () => {
+    const { service, installStore } = createHarness({
+      projectMemberships: [
+        { projectId: PROJECT_A_ID, userId: REGULAR_USER.id, role: "viewer" },
+      ],
+    });
+
+    // ADMIN installs into PROJECT_A, PROJECT_B, and unscoped (null)
+    const installA = await service.installPack(
+      "release-canary-gate-kit",
+      { projectId: PROJECT_A_ID, slugPrefix: "proj-a" },
+      ADMIN_USER,
+    );
+    const installB = await service.installPack(
+      "db-ops-hygiene-kit",
+      { projectId: PROJECT_B_ID, slugPrefix: "proj-b" },
+      ADMIN_USER,
+    );
+    const installUnscopedAdmin = await service.installPack(
+      "security-drift-audit-kit",
+      { slugPrefix: "unscoped-admin" },
+      ADMIN_USER,
+    );
+
+    // Simulate a historical install created by REGULAR_USER (unscoped)
+    installStore.push({
+      id: randomUUID(),
+      packSlug: "sre-incident-triage-kit",
+      packVersion: "1.0.0",
+      projectId: null,
+      manifestSha256: "a".repeat(64),
+      status: "installed",
+      createdResources: {
+        sopPersistenceMode: "plan_only",
+        allDraftOrDisabled: true,
+        sops: [],
+        roleSpecs: [],
+        triggerTemplates: [],
+        warnings: [],
+      },
+      installedBy: REGULAR_USER.id,
+      installedAt: new Date(Date.now() + 1000),
+      createdAt: new Date(Date.now() + 1000),
+    });
+
+    // Non-ADMIN sees ONLY PROJECT_A (member) + own install; NEVER PROJECT_B or unscoped ADMIN install
+    const userList = await service.listInstalls({}, REGULAR_USER);
+    expect(userList.total).toBe(2);
+    const userVisibleIds = userList.items.map((item) => item.id);
+    expect(userVisibleIds).toContain(installA.installId);
+    expect(userVisibleIds).not.toContain(installB.installId);
+    expect(userVisibleIds).not.toContain(installUnscopedAdmin.installId);
+
+    // Non-ADMIN explicitly filtering by authorized PROJECT_A succeeds
+    const userProjectA = await service.listInstalls(
+      { projectId: PROJECT_A_ID },
+      REGULAR_USER,
+    );
+    expect(userProjectA.total).toBe(1);
+    expect(userProjectA.items[0].id).toBe(installA.installId);
+
+    // Non-ADMIN explicitly filtering by unauthorized PROJECT_B gets 403 Forbidden
+    await expect(
+      service.listInstalls({ projectId: PROJECT_B_ID }, REGULAR_USER),
+    ).rejects.toThrow(ForbiddenException);
+
+    // ADMIN sees all 4 installs and can filter by PROJECT_B freely
+    const adminAll = await service.listInstalls({}, ADMIN_USER);
+    expect(adminAll.total).toBe(4);
+    const adminProjectB = await service.listInstalls(
+      { projectId: PROJECT_B_ID },
+      ADMIN_USER,
+    );
+    expect(adminProjectB.total).toBe(1);
+    expect(adminProjectB.items[0].id).toBe(installB.installId);
   });
 });
 

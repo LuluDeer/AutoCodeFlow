@@ -96,6 +96,10 @@ function matchesWhere<T extends object>(
         if (Number(actual) < Number(threshold)) return false;
         continue;
       }
+      if (expected.type === "in" && Array.isArray(expected.value)) {
+        if (!expected.value.includes(actual)) return false;
+        continue;
+      }
     }
     if (actual !== expected) return false;
   }
@@ -107,10 +111,13 @@ interface TestHarness {
   deliveries: Map<string, WebhookOutboxDelivery>;
   circuits: Map<string, WebhookEndpointCircuit>;
   auditLogs: AuditLogPayload[];
+  deliveryRepo: Record<string, jest.Mock>;
+  circuitRepo: Record<string, jest.Mock>;
 }
 
 function createHarness(options?: {
   urlValidator?: WebhookOutboxUrlValidator;
+  withAtomicUpdate?: boolean;
 }): TestHarness {
   const deliveries = new Map<string, WebhookOutboxDelivery>();
   const circuits = new Map<string, WebhookEndpointCircuit>();
@@ -175,6 +182,7 @@ function createHarness(options?: {
     }),
     find: jest.fn(
       async (opts?: {
+        select?: Record<string, boolean>;
         where?: Record<string, unknown>;
         order?: { createdAt?: "ASC" | "DESC" };
         take?: number;
@@ -187,6 +195,17 @@ function createHarness(options?: {
           typeof opts?.take === "number"
             ? filtered.slice(0, opts.take)
             : filtered;
+        if (opts?.select) {
+          return sliced.map((row) => {
+            const projected: Record<string, unknown> = {};
+            for (const [k, include] of Object.entries(opts.select ?? {})) {
+              if (include) {
+                projected[k] = (row as unknown as Record<string, unknown>)[k];
+              }
+            }
+            return projected as unknown as WebhookOutboxDelivery;
+          });
+        }
         return sliced.map(cloneDelivery);
       },
     ),
@@ -207,6 +226,32 @@ function createHarness(options?: {
         return [sliced.map(cloneDelivery), filtered.length] as const;
       },
     ),
+    ...(options?.withAtomicUpdate
+      ? {
+          update: jest.fn(
+            async (
+              criteria: Record<string, unknown>,
+              partial: Partial<WebhookOutboxDelivery>,
+            ) => {
+              let affected = 0;
+              for (const [id, row] of deliveries.entries()) {
+                if (matchesWhere(row, criteria)) {
+                  deliveries.set(
+                    id,
+                    cloneDelivery({
+                      ...row,
+                      ...partial,
+                      updatedAt: partial.updatedAt ?? new Date(),
+                    }),
+                  );
+                  affected += 1;
+                }
+              }
+              return { affected };
+            },
+          ),
+        }
+      : {}),
   } as unknown as Repository<WebhookOutboxDelivery>;
 
   const circuitRepo = {
@@ -241,11 +286,40 @@ function createHarness(options?: {
       }
       return null;
     }),
-    find: jest.fn(async () => {
-      return [...circuits.values()]
+    find: jest.fn(async (opts?: { take?: number }) => {
+      const sorted = [...circuits.values()]
         .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
         .map(cloneCircuit);
+      return typeof opts?.take === "number"
+        ? sorted.slice(0, opts.take)
+        : sorted;
     }),
+    ...(options?.withAtomicUpdate
+      ? {
+          update: jest.fn(
+            async (
+              criteria: Record<string, unknown>,
+              partial: Partial<WebhookEndpointCircuit>,
+            ) => {
+              let affected = 0;
+              for (const [key, row] of circuits.entries()) {
+                if (matchesWhere(row, criteria)) {
+                  circuits.set(
+                    key,
+                    cloneCircuit({
+                      ...row,
+                      ...partial,
+                      updatedAt: partial.updatedAt ?? new Date(),
+                    }),
+                  );
+                  affected += 1;
+                }
+              }
+              return { affected };
+            },
+          ),
+        }
+      : {}),
   } as unknown as Repository<WebhookEndpointCircuit>;
 
   const audit = {
@@ -262,7 +336,14 @@ function createHarness(options?: {
     options?.urlValidator,
   );
 
-  return { service, deliveries, circuits, auditLogs };
+  return {
+    service,
+    deliveries,
+    circuits,
+    auditLogs,
+    deliveryRepo: deliveryRepo as unknown as Record<string, jest.Mock>,
+    circuitRepo: circuitRepo as unknown as Record<string, jest.Mock>,
+  };
 }
 
 describe("AddWebhookOutboxAndDeliverySlo1790000000440 — Migration Symmetry & Zero @Index", () => {
@@ -951,6 +1032,508 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
       resourceId: "ep.bulk",
     });
   });
+
+  it("queries getDeliverySlo with narrow projection (no payloadJson) and bounded take cap", async () => {
+    const { service, deliveryRepo, circuitRepo } = createHarness();
+    const now = new Date("2026-12-27T06:00:00.000Z");
+
+    const enq = await service.enqueueDelivery(
+      {
+        endpointKey: "slo.bounded",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "job.completed",
+        payload: { hugeBlob: "x".repeat(4096) },
+      },
+      ADMIN_USER,
+      now,
+    );
+    await service.recordDeliveryAttemptOutcome(
+      enq.delivery.id,
+      { success: true, httpStatus: 200, latencyMs: 120 },
+      now,
+    );
+
+    deliveryRepo.find.mockClear();
+    circuitRepo.find.mockClear();
+
+    const slo = await service.getDeliverySlo({ windowHours: 24 }, now);
+    expect(slo.slo.total).toBe(1);
+    expect(slo.slo.delivered).toBe(1);
+    expect(slo.slo.p50LatencyMs).toBe(120);
+
+    expect(deliveryRepo.find).toHaveBeenCalledTimes(1);
+    const findArg = deliveryRepo.find.mock.calls[0][0] as {
+      select?: Record<string, boolean>;
+      take?: number;
+    };
+    expect(findArg.select).toEqual({ status: true, lastLatencyMs: true });
+    expect(findArg.select?.payloadJson).toBeUndefined();
+    expect(findArg.take).toBe(10_000);
+
+    const circuitFindArg = circuitRepo.find.mock.calls[0][0] as {
+      take?: number;
+    };
+    expect(circuitFindArg.take).toBe(500);
+  });
+
+  it("recovers cleanly from concurrent 23505 duplicate-PK circuit init race without throwing", async () => {
+    const { service, circuits, circuitRepo } = createHarness();
+    const now = new Date("2026-12-27T06:30:00.000Z");
+
+    // Simulate another concurrent request winning the INSERT for `race.endpoint`
+    // right between our findOne() -> null and save() -> PG 23505.
+    const originalSave = circuitRepo.save.getMockImplementation()!;
+    let injected23505 = false;
+    circuitRepo.save.mockImplementation(
+      async (entity: WebhookEndpointCircuit) => {
+        if (!injected23505 && entity.endpointKey === "race.endpoint") {
+          injected23505 = true;
+          circuits.set("race.endpoint", {
+            endpointKey: "race.endpoint",
+            targetUrl: PUBLIC_WEBHOOK_URL,
+            state: "closed",
+            consecutiveFailures: 0,
+            failureThreshold: 5,
+            openedAt: null,
+            cooldownUntil: null,
+            lastError: null,
+            hasSigningSecret: true,
+            signingSecretPrefix: "whsec_wi***",
+            updatedAt: now,
+          });
+          const pgErr = Object.assign(
+            new Error(
+              'duplicate key value violates unique constraint "webhook_endpoint_circuits_pkey"',
+            ),
+            { code: "23505" },
+          );
+          throw pgErr;
+        }
+        return originalSave(entity);
+      },
+    );
+
+    const result = await service.enqueueDelivery(
+      {
+        endpointKey: "race.endpoint",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "race.created",
+        payload: { ok: true },
+      },
+      ADMIN_USER,
+      now,
+    );
+
+    expect(injected23505).toBe(true);
+    expect(result.delivery.status).toBe("pending");
+    expect(result.circuitState).toBe("closed");
+    expect(result.delivery.hasSigningSecret).toBe(true);
+    expect(result.delivery.signingSecretPrefix).toBe("whsec_wi***");
+  });
+
+  it("prevents double-enqueue on concurrent replayDelivery & bulkReplayDeliveries via atomic conditional update", async () => {
+    const { service, deliveries, deliveryRepo, auditLogs } = createHarness({
+      withAtomicUpdate: true,
+    });
+    const t0 = new Date("2026-12-27T07:00:00.000Z");
+
+    const enq = await service.enqueueDelivery(
+      {
+        endpointKey: "race.replay",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "job.failed",
+        payload: { id: 1 },
+      },
+      ADMIN_USER,
+      t0,
+    );
+    await service.recordDeliveryAttemptOutcome(
+      enq.delivery.id,
+      { success: false, httpStatus: 400, latencyMs: 30, error: "400" },
+      t0,
+    );
+
+    // Pause both concurrent replayDelivery calls after findOne so BOTH observe `dead_letter`
+    const originalFindOne = deliveryRepo.findOne.getMockImplementation()!;
+    let waitingFindOnes = 0;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+
+    deliveryRepo.findOne.mockImplementationOnce(async (opts) => {
+      const row = await originalFindOne(opts);
+      waitingFindOnes += 1;
+      if (waitingFindOnes === 2) releaseBarrier();
+      await barrier;
+      return row;
+    });
+    deliveryRepo.findOne.mockImplementationOnce(async (opts) => {
+      const row = await originalFindOne(opts);
+      waitingFindOnes += 1;
+      if (waitingFindOnes === 2) releaseBarrier();
+      await barrier;
+      return row;
+    });
+
+    const [rA, rB] = await Promise.allSettled([
+      service.replayDelivery(
+        enq.delivery.id,
+        ADMIN_USER,
+        new Date(t0.getTime() + 1_000),
+      ),
+      service.replayDelivery(
+        enq.delivery.id,
+        ADMIN_USER,
+        new Date(t0.getTime() + 1_000),
+      ),
+    ]);
+
+    const fulfilled = [rA, rB].filter((r) => r.status === "fulfilled");
+    const rejected = [rA, rB].filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+      BadRequestException,
+    );
+
+    // Exactly ONE replay audit entry was written (no double-enqueue/double-audit)
+    const replayAudits = auditLogs.filter(
+      (a) => a.action === WEBHOOK_OUTBOX_AUDIT_ACTIONS.REPLAY,
+    );
+    expect(replayAudits).toHaveLength(1);
+
+    // Now test concurrent bulkReplayDeliveries: seed 1 dead_letter row and race two bulk calls
+    const bulkId = makeUuid(9001);
+    deliveries.set(bulkId, {
+      id: bulkId,
+      endpointKey: "race.bulk",
+      targetUrl: PUBLIC_WEBHOOK_URL,
+      eventType: "job.failed",
+      payloadJson: { n: 1 },
+      payloadSha256: "c".repeat(64),
+      status: "dead_letter",
+      attemptCount: 5,
+      maxAttempts: 5,
+      nextAttemptAt: null,
+      lastHttpStatus: 500,
+      lastLatencyMs: 50,
+      lastError: "500",
+      hasSigningSecret: false,
+      signingSecretPrefix: null,
+      createdBy: 42,
+      deliveredAt: null,
+      createdAt: t0,
+      updatedAt: t0,
+    });
+
+    const [bA, bB] = await Promise.all([
+      service.bulkReplayDeliveries(
+        { endpointKey: "race.bulk" },
+        ADMIN_USER,
+        t0,
+      ),
+      service.bulkReplayDeliveries(
+        { endpointKey: "race.bulk" },
+        ADMIN_USER,
+        t0,
+      ),
+    ]);
+    expect(bA.replayedCount + bB.replayedCount).toBe(1);
+    expect([...bA.replayedIds, ...bB.replayedIds]).toEqual([bulkId]);
+  });
+
+  it("preserves concurrent failure increments via CAS retry and avoids clobbering concurrent resetCircuit()", async () => {
+    const { service, circuits, circuitRepo } = createHarness({
+      withAtomicUpdate: true,
+    });
+    const t0 = new Date("2026-12-27T08:00:00.000Z");
+
+    const d1 = await service.enqueueDelivery(
+      {
+        endpointKey: "race.circuit",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "order.created",
+        payload: { n: 1 },
+        failureThreshold: 2,
+      },
+      ADMIN_USER,
+      t0,
+    );
+    const d2 = await service.enqueueDelivery(
+      {
+        endpointKey: "race.circuit",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "order.created",
+        payload: { n: 2 },
+      },
+      ADMIN_USER,
+      t0,
+    );
+
+    // 1) Concurrent failures on closed circuit: neither increment is lost (0 -> 1 -> 2 => open)
+    await Promise.all([
+      service.recordDeliveryAttemptOutcome(
+        d1.delivery.id,
+        { success: false, httpStatus: 503, latencyMs: 100, error: "503 A" },
+        new Date(t0.getTime() + 1_000),
+      ),
+      service.recordDeliveryAttemptOutcome(
+        d2.delivery.id,
+        { success: false, httpStatus: 503, latencyMs: 120, error: "503 B" },
+        new Date(t0.getTime() + 1_000),
+      ),
+    ]);
+    const afterConcurrentFails = circuits.get("race.circuit")!;
+    expect(afterConcurrentFails.consecutiveFailures).toBe(2);
+    expect(afterConcurrentFails.state).toBe("open");
+
+    // 2) Concurrent resetCircuit() mid-flight during stale failure must NOT be clobbered back to open
+    const d3 = await service.enqueueDelivery(
+      {
+        endpointKey: "race.circuit",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "order.created",
+        payload: { n: 3 },
+      },
+      ADMIN_USER,
+      new Date(t0.getTime() + 2_000),
+    );
+    const originalCircuitUpdate = circuitRepo.update.getMockImplementation()!;
+    let resetInjected = false;
+    circuitRepo.update.mockImplementationOnce(async (criteria, partial) => {
+      // Simulate admin resetting the circuit right before the stale worker writes its failure
+      if (!resetInjected) {
+        resetInjected = true;
+        await service.resetCircuit(
+          "race.circuit",
+          ADMIN_USER,
+          new Date(t0.getTime() + 3_000),
+        );
+      }
+      return originalCircuitUpdate(criteria, partial);
+    });
+
+    const staleOutcome = await service.recordDeliveryAttemptOutcome(
+      d3.delivery.id,
+      { success: false, httpStatus: 502, latencyMs: 200, error: "stale 502" },
+      new Date(t0.getTime() + 2_500),
+    );
+
+    expect(resetInjected).toBe(true);
+    expect(staleOutcome.circuit.state).toBe("closed");
+    expect(staleOutcome.circuit.consecutiveFailures).toBe(0);
+    expect(circuits.get("race.circuit")?.state).toBe("closed");
+    expect(circuits.get("race.circuit")?.consecutiveFailures).toBe(0);
+  });
+
+  it("uses QueryBuilder orIgnore() for circuit init and conditional WHERE predicates for atomic replay & failure updates", async () => {
+    const { service, deliveries, circuits, deliveryRepo, circuitRepo } =
+      createHarness({ withAtomicUpdate: true });
+    const t0 = new Date("2026-12-27T09:00:00.000Z");
+
+    const circuitSqlLog: Array<{
+      op: string;
+      orIgnore?: boolean;
+      wheres: string[];
+    }> = [];
+    circuitRepo.createQueryBuilder = jest.fn(() => {
+      let op = "";
+      let usedOrIgnore = false;
+      let insertVal: Partial<WebhookEndpointCircuit> | null = null;
+      let setVal: Record<string, unknown> | null = null;
+      const wheres: string[] = [];
+      let params: Record<string, unknown> = {};
+      const qb = {
+        insert: () => {
+          op = "insert";
+          return qb;
+        },
+        into: () => qb,
+        values: (v: Partial<WebhookEndpointCircuit>) => {
+          insertVal = v;
+          return qb;
+        },
+        orIgnore: () => {
+          usedOrIgnore = true;
+          return qb;
+        },
+        update: () => {
+          op = "update";
+          return qb;
+        },
+        set: (v: Record<string, unknown>) => {
+          setVal = v;
+          return qb;
+        },
+        where: (sql: string, p?: Record<string, unknown>) => {
+          wheres.push(sql);
+          if (p) params = { ...params, ...p };
+          return qb;
+        },
+        andWhere: (sql: string, p?: Record<string, unknown>) => {
+          wheres.push(sql);
+          if (p) params = { ...params, ...p };
+          return qb;
+        },
+        setParameters: (p: Record<string, unknown>) => {
+          params = { ...params, ...p };
+          return qb;
+        },
+        execute: async () => {
+          circuitSqlLog.push({
+            op,
+            orIgnore: usedOrIgnore,
+            wheres: [...wheres],
+          });
+          if (op === "insert" && insertVal) {
+            const key = String(insertVal.endpointKey);
+            if (!circuits.has(key)) {
+              circuits.set(
+                key,
+                cloneCircuit({
+                  endpointKey: key,
+                  targetUrl: insertVal.targetUrl ?? "",
+                  state: insertVal.state ?? "closed",
+                  consecutiveFailures: insertVal.consecutiveFailures ?? 0,
+                  failureThreshold: insertVal.failureThreshold ?? 5,
+                  openedAt: insertVal.openedAt ?? null,
+                  cooldownUntil: insertVal.cooldownUntil ?? null,
+                  lastError: insertVal.lastError ?? null,
+                  hasSigningSecret: insertVal.hasSigningSecret ?? false,
+                  signingSecretPrefix: insertVal.signingSecretPrefix ?? null,
+                  updatedAt: insertVal.updatedAt ?? t0,
+                }),
+              );
+              return {
+                identifiers: [{ endpointKey: key }],
+                raw: [{ endpoint_key: key }],
+              };
+            }
+            return { identifiers: [], raw: [] };
+          }
+          if (op === "update" && setVal) {
+            const key = String(params.endpointKey);
+            const cur = circuits.get(key);
+            if (!cur) return { affected: 0 };
+            const hasResetGuard = wheres.some((w) =>
+              w.includes(
+                'NOT ("state" = :closedState AND "consecutive_failures" = 0)',
+              ),
+            );
+            if (
+              hasResetGuard &&
+              cur.state === "closed" &&
+              cur.consecutiveFailures === 0
+            ) {
+              return { affected: 0 };
+            }
+            const next = cloneCircuit(cur);
+            if (typeof setVal.consecutiveFailures === "function") {
+              next.consecutiveFailures += 1;
+              if (next.consecutiveFailures >= next.failureThreshold) {
+                next.state = "open";
+                next.openedAt = new Date(String(params.nowIso));
+                next.cooldownUntil = new Date(String(params.cooldownUntilIso));
+              }
+            }
+            if (typeof setVal.lastError === "string") {
+              next.lastError = setVal.lastError;
+            }
+            circuits.set(key, next);
+            return { affected: 1 };
+          }
+          return { affected: 0 };
+        },
+      };
+      return qb;
+    });
+
+    const deliveryReplayWheres: string[] = [];
+    deliveryRepo.createQueryBuilder = jest.fn(() => {
+      let setVal: Partial<WebhookOutboxDelivery> | null = null;
+      let params: Record<string, unknown> = {};
+      const wheres: string[] = [];
+      const qb = {
+        update: () => qb,
+        set: (v: Partial<WebhookOutboxDelivery>) => {
+          setVal = v;
+          return qb;
+        },
+        where: (sql: string, p?: Record<string, unknown>) => {
+          wheres.push(sql);
+          if (p) params = { ...params, ...p };
+          return qb;
+        },
+        andWhere: (sql: string, p?: Record<string, unknown>) => {
+          wheres.push(sql);
+          if (p) params = { ...params, ...p };
+          return qb;
+        },
+        returning: () => qb,
+        execute: async () => {
+          deliveryReplayWheres.push(...wheres);
+          if (typeof params.id === "string") {
+            const cur = deliveries.get(params.id);
+            const allowed = (params.replayable as string[]) ?? [];
+            if (!cur || !allowed.includes(cur.status)) {
+              return { affected: 0, raw: [] };
+            }
+            deliveries.set(params.id, cloneDelivery({ ...cur, ...setVal }));
+            return { affected: 1, raw: [{ id: cur.id }] };
+          }
+          if (Array.isArray(params.ids)) {
+            const raw: Array<{ id: string }> = [];
+            for (const id of params.ids as string[]) {
+              const cur = deliveries.get(id);
+              if (cur && cur.status === params.deadLetterStatus) {
+                deliveries.set(id, cloneDelivery({ ...cur, ...setVal }));
+                raw.push({ id });
+              }
+            }
+            return { affected: raw.length, raw };
+          }
+          return { affected: 0, raw: [] };
+        },
+      };
+      return qb;
+    });
+
+    const d = await service.enqueueDelivery(
+      {
+        endpointKey: "qb.endpoint",
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "qb.test",
+        payload: { ok: true },
+        failureThreshold: 2,
+      },
+      ADMIN_USER,
+      t0,
+    );
+    expect(circuitSqlLog[0]).toMatchObject({ op: "insert", orIgnore: true });
+
+    await service.recordDeliveryAttemptOutcome(
+      d.delivery.id,
+      { success: false, httpStatus: 400, latencyMs: 50, error: "400" },
+      new Date(t0.getTime() + 1_000),
+    );
+    const replayed = await service.replayDelivery(
+      d.delivery.id,
+      ADMIN_USER,
+      new Date(t0.getTime() + 2_000),
+    );
+    expect(replayed.delivery.status).toBe("pending");
+    expect(deliveryReplayWheres).toContain('"status" IN (:...replayable)');
+
+    // Second replay must fail atomically with BadRequestException
+    await expect(
+      service.replayDelivery(
+        d.delivery.id,
+        ADMIN_USER,
+        new Date(t0.getTime() + 3_000),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
 });
 
 describe("WebhookOutboxController — Route Ordering, HTTP Codes & AuthZ Metadata", () => {
@@ -1020,7 +1603,7 @@ describe("WebhookOutboxController — Route Ordering, HTTP Codes & AuthZ Metadat
     expect(singleReplayIdx).toBeGreaterThan(bulkIdx);
 
     const roleMap = new Map(routes.map((r) => [r.name, r.roles]));
-    expect(roleMap.get("getSlo")).toEqual([UserRole.ADMIN, UserRole.USER]);
+    expect(roleMap.get("getSlo")).toEqual([UserRole.ADMIN]);
     expect(roleMap.get("listDeliveries")).toEqual([UserRole.ADMIN]);
     expect(roleMap.get("enqueueDelivery")).toEqual([UserRole.ADMIN]);
     expect(roleMap.get("bulkReplayDeliveries")).toEqual([UserRole.ADMIN]);

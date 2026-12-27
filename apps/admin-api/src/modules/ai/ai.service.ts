@@ -191,6 +191,8 @@ export interface MultimodalResponse {
   model: string;
   /** 实际命中的 provider id（多 provider 下"这一步是谁答的"必须可归因）。 */
   provider?: string;
+  /** 上游模型返回的终止原因（如 `stop` / `length` / `tool_calls`），缺席时省略。 */
+  finishReason?: string;
 }
 
 interface CallKeyTrace {
@@ -1507,6 +1509,11 @@ export class AiService {
       );
     }
 
+    const finishReason =
+      typeof choice?.finish_reason === "string" && choice.finish_reason
+        ? choice.finish_reason
+        : undefined;
+
     return {
       content,
       toolCalls,
@@ -1517,6 +1524,7 @@ export class AiService {
       },
       model: route.model,
       provider: route.provider,
+      ...(finishReason ? { finishReason } : {}),
     };
   }
 
@@ -1750,6 +1758,7 @@ export class AiService {
       },
       model: route.model,
       provider: route.provider,
+      ...(streamed.finishReason ? { finishReason: streamed.finishReason } : {}),
     };
   }
 

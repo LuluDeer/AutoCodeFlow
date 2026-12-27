@@ -375,6 +375,49 @@ describe("StreamDegenerateLoopDetector", () => {
         ),
       ).toThrow(LlmStreamDegenerateLoopError);
     });
+
+    it("guards against exponential ReDoS on adversarial zero/quote cycles (< 50ms) while still catching 0000, empty-string, and null floods", () => {
+      const adversarialPayloads = [
+        ("0".repeat(119) + "x").repeat(6),
+        ('"'.repeat(119) + "x").repeat(6),
+        ("'".repeat(119) + "x").repeat(6),
+        ("0".repeat(38) + "x").repeat(6),
+      ];
+
+      for (const payload of adversarialPayloads) {
+        const detector = createStreamDegenerateLoopDetector({
+          borderRunawayChars: 1_000,
+        });
+        const start = performance.now();
+        expect(() => detector.pushText(payload)).toThrow(
+          LlmStreamDegenerateLoopError,
+        );
+        const elapsedMs = performance.now() - start;
+        expect(elapsedMs).toBeLessThan(50);
+      }
+
+      // Still catches runaway "0000", '""', and "null" cycles once >= borderRunawayChars
+      const zeroCycle = createStreamDegenerateLoopDetector();
+      expect(() =>
+        zeroCycle.pushText(
+          "0000".repeat(Math.ceil(DEFAULT_BORDER_RUNAWAY_CHARS / 4) + 2),
+        ),
+      ).toThrow(LlmStreamDegenerateLoopError);
+
+      const emptyStringCycle = createStreamDegenerateLoopDetector();
+      expect(() =>
+        emptyStringCycle.pushText(
+          '""'.repeat(Math.ceil(DEFAULT_BORDER_RUNAWAY_CHARS / 2) + 2),
+        ),
+      ).toThrow(LlmStreamDegenerateLoopError);
+
+      const nullCycle = createStreamDegenerateLoopDetector();
+      expect(() =>
+        nullCycle.pushText(
+          "null, ".repeat(Math.ceil(DEFAULT_BORDER_RUNAWAY_CHARS / 6) + 2),
+        ),
+      ).toThrow(LlmStreamDegenerateLoopError);
+    });
   });
 
   describe("lifecycle helpers (enabled, reset, onDetected)", () => {

@@ -9,7 +9,7 @@ import {
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
-import { type FindOptionsWhere, Repository } from "typeorm";
+import { type FindOptionsWhere, In, Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity";
 
 import {
@@ -114,17 +114,6 @@ function toIsoOrNull(value: Date | string | null | undefined): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
-function compareWarRoomsNewestFirst(
-  a: IncidentWarRoom,
-  b: IncidentWarRoom,
-): number {
-  const updDiff = toTimestampMs(b.updatedAt) - toTimestampMs(a.updatedAt);
-  if (updDiff !== 0) return updDiff;
-  const createdDiff = toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt);
-  if (createdDiff !== 0) return createdDiff;
-  return String(b.id ?? "").localeCompare(String(a.id ?? ""));
-}
-
 @Injectable()
 export class IncidentWarRoomService {
   private readonly logger = new Logger(IncidentWarRoomService.name);
@@ -172,46 +161,49 @@ export class IncidentWarRoomService {
         : undefined;
     const limit = this.normalizeListLimit(query.limit);
 
-    const where: FindOptionsWhere<IncidentWarRoom> = {};
-    if (status) where.status = status;
-    if (severity) where.severity = severity;
-    if (projectId) where.projectId = projectId;
+    const baseWhere: FindOptionsWhere<IncidentWarRoom> = {};
+    if (status) baseWhere.status = status;
+    if (severity) baseWhere.severity = severity;
+    if (projectId) baseWhere.projectId = projectId;
 
-    const candidates = await this.warRooms.find({ where });
+    let where:
+      FindOptionsWhere<IncidentWarRoom> | FindOptionsWhere<IncidentWarRoom>[];
 
-    let memberProjectIds: Set<string> = new Set();
-    if (!actor.isAdmin) {
-      const needsMembershipLookup = candidates.some(
-        (row) =>
-          row.projectId !== null &&
-          row.createdBy !== actor.userId &&
-          row.leadUserId !== actor.userId,
-      );
-      if (needsMembershipLookup) {
-        memberProjectIds = await this.listUserProjectIds(actor.userId);
+    if (actor.isAdmin) {
+      where = baseWhere;
+    } else {
+      const memberProjectIds = await this.listUserProjectIds(actor.userId);
+      if (projectId) {
+        where = memberProjectIds.has(projectId)
+          ? baseWhere
+          : [
+              { ...baseWhere, createdBy: actor.userId },
+              { ...baseWhere, leadUserId: actor.userId },
+            ];
+      } else {
+        const visibilityClauses: FindOptionsWhere<IncidentWarRoom>[] = [
+          { ...baseWhere, createdBy: actor.userId },
+          { ...baseWhere, leadUserId: actor.userId },
+        ];
+        if (memberProjectIds.size > 0) {
+          visibilityClauses.push({
+            ...baseWhere,
+            projectId: In(Array.from(memberProjectIds)),
+          });
+        }
+        where = visibilityClauses;
       }
     }
 
-    const visible = candidates
-      .filter((row) => {
-        if (status && row.status !== status) return false;
-        if (severity && row.severity !== severity) return false;
-        if (projectId && row.projectId !== projectId) return false;
-
-        if (actor.isAdmin) return true;
-        if (row.createdBy === actor.userId || row.leadUserId === actor.userId) {
-          return true;
-        }
-        if (row.projectId !== null && memberProjectIds.has(row.projectId)) {
-          return true;
-        }
-        return false;
-      })
-      .sort(compareWarRoomsNewestFirst);
+    const [rows, total] = await this.warRooms.findAndCount({
+      where,
+      order: { updatedAt: "DESC", createdAt: "DESC", id: "DESC" },
+      take: limit,
+    });
 
     return {
-      items: visible.slice(0, limit).map((row) => this.toWarRoomDto(row)),
-      total: visible.length,
+      items: rows.map((row) => this.toWarRoomDto(row)),
+      total,
     };
   }
 
@@ -266,10 +258,10 @@ export class IncidentWarRoomService {
         : "";
     const projectId = this.normalizeOptionalUuid(dto.projectId, "projectId");
     if (projectId !== null && !actor.isAdmin) {
-      const isMember = await this.isProjectMember(actor.userId, projectId);
-      if (!isMember) {
+      const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
+      if (!canWrite) {
         throw new ForbiddenException(
-          "You must be a member of the specified project to open a project-scoped war room",
+          "You must have editor or admin role in the specified project to open a project-scoped war room",
         );
       }
     }
@@ -585,6 +577,21 @@ export class IncidentWarRoomService {
     const id = this.requireUuid(warRoomId, "id");
     const warRoom = await this.findVisibleWarRoomOrThrow(actor, id);
 
+    const canDirectlyMutate =
+      actor.isAdmin ||
+      warRoom.createdBy === actor.userId ||
+      warRoom.leadUserId === actor.userId;
+    if (!canDirectlyMutate) {
+      const hasProjectWrite =
+        warRoom.projectId !== null &&
+        (await this.hasProjectWriteRole(actor.userId, warRoom.projectId));
+      if (!hasProjectWrite) {
+        throw new ForbiddenException(
+          "Only project editors/admins, the incident creator, lead, or an administrator can append timeline events",
+        );
+      }
+    }
+
     const eventKind = this.assertValidEventKind(dto.eventKind);
     const title = this.requireScrubbedSingleLine(
       dto.title,
@@ -748,6 +755,27 @@ export class IncidentWarRoomService {
       );
       this.logger.warn(
         `Project membership check failed (fail-closed) for user ${userId}: ${safeErr}`,
+      );
+      return false;
+    }
+  }
+
+  private async hasProjectWriteRole(
+    userId: number,
+    projectId: string,
+  ): Promise<boolean> {
+    try {
+      const row = await this.projectMembers.findOne({
+        where: { projectId, userId },
+      });
+      return !!row && (row.role === "editor" || row.role === "admin");
+    } catch (err: unknown) {
+      const safeErr = sanitizeSecrets(
+        err instanceof Error ? err.message : String(err),
+        { maxLength: 200 },
+      );
+      this.logger.warn(
+        `Project write-role check failed (fail-closed) for user ${userId}: ${safeErr}`,
       );
       return false;
     }

@@ -178,6 +178,8 @@ const PROTOTYPE_POLLUTION_KEYS: ReadonlySet<string> = new Set([
 const MAX_MANIFEST_WALK_DEPTH = 16;
 export const MAX_MANIFEST_BYTES = 256 * 1024;
 export const MAX_SOP_TEMPLATES_PER_PACK = 20;
+export const MAX_PARAM_STRING_LENGTH = 256;
+export const MAX_RENDERED_SOP_TITLE_LENGTH = 255;
 export const MAX_ROLE_SPECS_PER_PACK = 10;
 export const MAX_TRIGGER_TEMPLATES_PER_PACK = 20;
 export const MAX_PARAMETERS_PER_PACK = 30;
@@ -1001,8 +1003,15 @@ export function resolvePackParameters(
 
     if (hasProvided) {
       const val = provided[spec.key];
-      if (spec.type === "string" && typeof val !== "string") {
-        throw new BadRequestException(`params.${spec.key} must be a string.`);
+      if (spec.type === "string") {
+        if (typeof val !== "string") {
+          throw new BadRequestException(`params.${spec.key} must be a string.`);
+        }
+        if (val.length > MAX_PARAM_STRING_LENGTH) {
+          throw new BadRequestException(
+            `params.${spec.key} must be at most ${MAX_PARAM_STRING_LENGTH} characters.`,
+          );
+        }
       }
       if (
         spec.type === "number" &&

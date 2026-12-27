@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { FindOptionsWhere, MoreThanOrEqual, Repository } from "typeorm";
+import { FindOptionsWhere, In, MoreThanOrEqual, Repository } from "typeorm";
 
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { assertSafeHttpUrl } from "../../common/utils/safe-http.util";
@@ -40,6 +40,7 @@ import {
 import {
   WEBHOOK_DELIVERY_STATUSES,
   WEBHOOK_OUTBOX_DELIVERY_AUDIT_RESOURCE,
+  WEBHOOK_REPLAYABLE_STATUSES,
   WebhookOutboxDelivery,
   type WebhookDeliveryStatus,
   type WebhookReplayableStatus,
@@ -71,7 +72,16 @@ const MIN_MAX_ATTEMPTS = 1;
 const MAX_MAX_ATTEMPTS = 20;
 const MIN_FAILURE_THRESHOLD = 1;
 const MAX_FAILURE_THRESHOLD = 50;
+const MAX_SLO_DELIVERY_SAMPLE = 10_000;
+const MAX_SLO_CIRCUITS_LIMIT = 500;
+const MAX_CIRCUIT_CAS_RETRIES = 4;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; driverError?: { code?: unknown } };
+  return rec.code === "23505" || rec.driverError?.code === "23505";
+}
 
 /**
  * Optional DI token allowing unit tests to override the outbound URL validator
@@ -338,6 +348,229 @@ export class WebhookOutboxService {
   }
 
   /**
+   * Ensures a circuit row exists for `endpointKey` without failing on concurrent
+   * duplicate-PK (`23505`) inserts.
+   */
+  private async ensureCircuitRow(
+    initial: Partial<WebhookEndpointCircuit> & { endpointKey: string },
+  ): Promise<{ circuit: WebhookEndpointCircuit; inserted: boolean }> {
+    if (typeof this.circuitRepo.createQueryBuilder === "function") {
+      const insertResult = await this.circuitRepo
+        .createQueryBuilder()
+        .insert()
+        .into(WebhookEndpointCircuit)
+        .values(initial)
+        .orIgnore()
+        .execute();
+      const fetched = await this.circuitRepo.findOne({
+        where: { endpointKey: initial.endpointKey },
+      });
+      if (fetched) {
+        const inserted =
+          (Array.isArray(insertResult?.identifiers) &&
+            insertResult.identifiers.length > 0) ||
+          (Array.isArray(insertResult?.raw) && insertResult.raw.length > 0);
+        return { circuit: fetched, inserted };
+      }
+    }
+
+    const existing = await this.circuitRepo.findOne({
+      where: { endpointKey: initial.endpointKey },
+    });
+    if (existing) {
+      return { circuit: existing, inserted: false };
+    }
+
+    try {
+      const created = await this.circuitRepo.save(
+        this.circuitRepo.create(initial),
+      );
+      return { circuit: created, inserted: true };
+    } catch (err: unknown) {
+      if (isPgUniqueViolation(err)) {
+        const raced = await this.circuitRepo.findOne({
+          where: { endpointKey: initial.endpointKey },
+        });
+        if (raced) {
+          return { circuit: raced, inserted: false };
+        }
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Conditionally transitions an `open` circuit whose cooldown has elapsed to `half_open`,
+   * without clobbering concurrent `resetCircuit()` or failure updates.
+   */
+  private async transitionOpenCircuitToHalfOpen(
+    endpointKey: string,
+    now: Date,
+  ): Promise<void> {
+    if (typeof this.circuitRepo.createQueryBuilder === "function") {
+      await this.circuitRepo
+        .createQueryBuilder()
+        .update(WebhookEndpointCircuit)
+        .set({ state: "half_open", updatedAt: now })
+        .where('"endpoint_key" = :endpointKey', { endpointKey })
+        .andWhere('"state" = :openState', { openState: "open" })
+        .andWhere('("cooldown_until" IS NULL OR "cooldown_until" <= :now)', {
+          now,
+        })
+        .execute();
+      return;
+    }
+
+    if (typeof this.circuitRepo.update === "function") {
+      await this.circuitRepo.update(
+        { endpointKey, state: "open" },
+        { state: "half_open", updatedAt: now },
+      );
+    }
+  }
+
+  /**
+   * Applies a delivery-attempt failure to the endpoint circuit atomically:
+   *  - Never loses concurrent failure increments (`consecutive_failures + 1`);
+   *  - Never clobbers a concurrent `resetCircuit()` (`state = 'closed' AND consecutive_failures = 0`)
+   *    when the caller observed a previously open or failing circuit;
+   *  - Never overwrites metadata columns (`targetUrl`, `failureThreshold`, `signingSecretPrefix`).
+   */
+  private async recordCircuitFailureOutcome(
+    initialCircuit: WebhookEndpointCircuit,
+    sanitizedErr: string,
+    cooldownUntil: Date,
+    now: Date,
+  ): Promise<WebhookEndpointCircuit> {
+    const endpointKey = initialCircuit.endpointKey;
+    const hadPriorFailuresOrOpen =
+      initialCircuit.state !== "closed" ||
+      initialCircuit.consecutiveFailures > 0;
+
+    if (typeof this.circuitRepo.createQueryBuilder === "function") {
+      const tripCondition =
+        `"state" = 'half_open' ` +
+        `OR ("state" = 'open' AND ("cooldown_until" IS NULL OR "cooldown_until" <= CAST(:nowIso AS timestamptz))) ` +
+        `OR ("consecutive_failures" + 1) >= "failure_threshold"`;
+      const qb = this.circuitRepo
+        .createQueryBuilder()
+        .update(WebhookEndpointCircuit)
+        .set({
+          consecutiveFailures: () => '"consecutive_failures" + 1',
+          lastError: sanitizedErr,
+          state: () =>
+            `CASE WHEN ${tripCondition} THEN 'open' ELSE "state" END`,
+          openedAt: () =>
+            `CASE WHEN ${tripCondition} THEN CAST(:nowIso AS timestamptz) ELSE "opened_at" END`,
+          cooldownUntil: () =>
+            `CASE WHEN ${tripCondition} THEN CAST(:cooldownUntilIso AS timestamptz) ELSE "cooldown_until" END`,
+          updatedAt: () =>
+            `GREATEST("updated_at", CAST(:nowIso AS timestamptz))`,
+        })
+        .where('"endpoint_key" = :endpointKey', { endpointKey })
+        .setParameters({
+          nowIso: now.toISOString(),
+          cooldownUntilIso: cooldownUntil.toISOString(),
+        });
+
+      if (hadPriorFailuresOrOpen) {
+        qb.andWhere(
+          'NOT ("state" = :closedState AND "consecutive_failures" = 0)',
+          { closedState: "closed" },
+        );
+      }
+
+      await qb.execute();
+      const reloaded = await this.circuitRepo.findOne({
+        where: { endpointKey },
+      });
+      if (reloaded) return reloaded;
+    }
+
+    if (typeof this.circuitRepo.update === "function") {
+      let current: WebhookEndpointCircuit = initialCircuit;
+      for (let attempt = 0; attempt < MAX_CIRCUIT_CAS_RETRIES; attempt += 1) {
+        if (attempt > 0) {
+          const fresh = await this.circuitRepo.findOne({
+            where: { endpointKey },
+          });
+          if (!fresh) break;
+          current = fresh;
+        }
+
+        if (
+          hadPriorFailuresOrOpen &&
+          current.state === "closed" &&
+          current.consecutiveFailures === 0
+        ) {
+          return current;
+        }
+
+        const effectiveBefore = resolveEffectiveCircuitState(
+          current,
+          now,
+        ).effectiveState;
+        const nextFailures = current.consecutiveFailures + 1;
+        const shouldTrip =
+          effectiveBefore === "half_open" ||
+          nextFailures >= current.failureThreshold;
+
+        const patch: Partial<WebhookEndpointCircuit> = {
+          consecutiveFailures: nextFailures,
+          lastError: sanitizedErr,
+          updatedAt:
+            current.updatedAt.getTime() > now.getTime()
+              ? current.updatedAt
+              : now,
+        };
+        if (shouldTrip) {
+          patch.state = "open";
+          patch.openedAt = now;
+          patch.cooldownUntil = cooldownUntil;
+        }
+
+        const res = await this.circuitRepo.update(
+          {
+            endpointKey,
+            state: current.state,
+            consecutiveFailures: current.consecutiveFailures,
+          },
+          patch,
+        );
+        if (res.affected && res.affected > 0) {
+          const reloaded = await this.circuitRepo.findOne({
+            where: { endpointKey },
+          });
+          return reloaded ?? { ...current, ...patch };
+        }
+      }
+
+      const finalRow = await this.circuitRepo.findOne({
+        where: { endpointKey },
+      });
+      if (finalRow) return finalRow;
+    }
+
+    // Minimal repository double fallback (no createQueryBuilder / update).
+    const effectiveBefore = resolveEffectiveCircuitState(
+      initialCircuit,
+      now,
+    ).effectiveState;
+    initialCircuit.consecutiveFailures += 1;
+    initialCircuit.lastError = sanitizedErr;
+    initialCircuit.updatedAt = now;
+    if (
+      effectiveBefore === "half_open" ||
+      initialCircuit.consecutiveFailures >= initialCircuit.failureThreshold
+    ) {
+      initialCircuit.state = "open";
+      initialCircuit.openedAt = now;
+      initialCircuit.cooldownUntil = cooldownUntil;
+    }
+    return this.circuitRepo.save(initialCircuit);
+  }
+
+  /**
    * GET /webhook-outbox/slo?windowHours=24
    * Returns Delivery SLO KPIs + per-endpoint circuit-breaker health list.
    */
@@ -350,11 +583,17 @@ export class WebhookOutboxService {
 
     const [windowDeliveries, rawCircuits] = await Promise.all([
       this.deliveryRepo.find({
+        select: {
+          status: true,
+          lastLatencyMs: true,
+        },
         where: { createdAt: MoreThanOrEqual(windowStart) },
         order: { createdAt: "DESC" },
+        take: MAX_SLO_DELIVERY_SAMPLE,
       }),
       this.circuitRepo.find({
         order: { updatedAt: "DESC" },
+        take: MAX_SLO_CIRCUITS_LIMIT,
       }),
     ]);
 
@@ -500,23 +739,31 @@ export class WebhookOutboxService {
 
     const secretMeta = maskSigningSecret(dto?.signingSecret);
 
-    let circuit = await this.circuitRepo.findOne({ where: { endpointKey } });
+    const { circuit: ensuredCircuit, inserted: circuitInserted } =
+      await this.ensureCircuitRow({
+        endpointKey,
+        targetUrl,
+        state: "closed",
+        consecutiveFailures: 0,
+        failureThreshold:
+          requestedThreshold ?? WEBHOOK_DEFAULT_FAILURE_THRESHOLD,
+        openedAt: null,
+        cooldownUntil: null,
+        lastError: null,
+        hasSigningSecret: secretMeta.hasSigningSecret,
+        signingSecretPrefix: secretMeta.signingSecretPrefix,
+        updatedAt: now,
+      });
+
+    let circuit = ensuredCircuit;
     let deliveryStatus: WebhookDeliveryStatus = "pending";
     let nextAttemptAt: Date | null = now;
     let initialError: string | null = null;
     let enqueuedAsCircuitOpen = false;
 
-    if (circuit) {
-      circuit.targetUrl = targetUrl;
-      if (requestedThreshold !== undefined) {
-        circuit.failureThreshold = requestedThreshold;
-      }
-      if (secretMeta.hasSigningSecret) {
-        circuit.hasSigningSecret = true;
-        circuit.signingSecretPrefix = secretMeta.signingSecretPrefix;
-      }
-
+    if (!circuitInserted) {
       const resolved = resolveEffectiveCircuitState(circuit, now);
+      let transitionedToHalfOpen = false;
       if (circuit.state === "open" && resolved.effectiveState === "open") {
         deliveryStatus = "circuit_open";
         nextAttemptAt = circuit.cooldownUntil ?? now;
@@ -528,28 +775,62 @@ export class WebhookOutboxService {
         circuit.state === "open" &&
         resolved.effectiveState === "half_open"
       ) {
-        circuit.state = "half_open";
+        transitionedToHalfOpen = true;
       }
 
-      circuit.updatedAt = now;
-      circuit = await this.circuitRepo.save(circuit);
-    } else {
-      circuit = await this.circuitRepo.save(
-        this.circuitRepo.create({
-          endpointKey,
-          targetUrl,
-          state: "closed",
-          consecutiveFailures: 0,
-          failureThreshold:
-            requestedThreshold ?? WEBHOOK_DEFAULT_FAILURE_THRESHOLD,
-          openedAt: null,
-          cooldownUntil: null,
-          lastError: null,
-          hasSigningSecret: secretMeta.hasSigningSecret,
-          signingSecretPrefix: secretMeta.signingSecretPrefix,
-          updatedAt: now,
-        }),
-      );
+      const metadataPatch: Partial<WebhookEndpointCircuit> = {
+        targetUrl,
+        updatedAt: now,
+      };
+      if (requestedThreshold !== undefined) {
+        metadataPatch.failureThreshold = requestedThreshold;
+      }
+      if (secretMeta.hasSigningSecret) {
+        metadataPatch.hasSigningSecret = true;
+        metadataPatch.signingSecretPrefix = secretMeta.signingSecretPrefix;
+      }
+
+      const canTargetedUpdate =
+        typeof this.circuitRepo.createQueryBuilder === "function" ||
+        typeof this.circuitRepo.update === "function";
+
+      if (canTargetedUpdate) {
+        if (transitionedToHalfOpen) {
+          await this.transitionOpenCircuitToHalfOpen(endpointKey, now);
+        }
+        const metadataChanged =
+          circuit.targetUrl !== targetUrl ||
+          (requestedThreshold !== undefined &&
+            circuit.failureThreshold !== requestedThreshold) ||
+          (secretMeta.hasSigningSecret &&
+            (!circuit.hasSigningSecret ||
+              circuit.signingSecretPrefix !== secretMeta.signingSecretPrefix));
+        if (metadataChanged && typeof this.circuitRepo.update === "function") {
+          await this.circuitRepo.update({ endpointKey }, metadataPatch);
+        } else if (
+          metadataChanged &&
+          typeof this.circuitRepo.createQueryBuilder === "function"
+        ) {
+          await this.circuitRepo
+            .createQueryBuilder()
+            .update(WebhookEndpointCircuit)
+            .set(metadataPatch)
+            .where('"endpoint_key" = :endpointKey', { endpointKey })
+            .execute();
+        }
+        const refreshed = await this.circuitRepo.findOne({
+          where: { endpointKey },
+        });
+        if (refreshed) {
+          circuit = refreshed;
+        }
+      } else {
+        Object.assign(circuit, metadataPatch);
+        if (transitionedToHalfOpen) {
+          circuit.state = "half_open";
+        }
+        circuit = await this.circuitRepo.save(circuit);
+      }
     }
 
     const effectiveHasSecret =
@@ -628,14 +909,67 @@ export class WebhookOutboxService {
     }
 
     const previousStatus: WebhookReplayableStatus = existing.status;
-    existing.status = "pending";
-    existing.attemptCount = 0;
-    existing.nextAttemptAt = now;
-    existing.lastError = null;
-    existing.deliveredAt = null;
-    existing.updatedAt = now;
+    const replayPatch: Partial<WebhookOutboxDelivery> = {
+      status: "pending",
+      attemptCount: 0,
+      nextAttemptAt: now,
+      lastError: null,
+      deliveredAt: null,
+      updatedAt: now,
+    };
 
-    const saved = await this.deliveryRepo.save(existing);
+    let saved: WebhookOutboxDelivery;
+    if (typeof this.deliveryRepo.createQueryBuilder === "function") {
+      const updateResult = await this.deliveryRepo
+        .createQueryBuilder()
+        .update(WebhookOutboxDelivery)
+        .set(replayPatch)
+        .where('"id" = :id', { id })
+        .andWhere('"status" IN (:...replayable)', {
+          replayable: [...WEBHOOK_REPLAYABLE_STATUSES],
+        })
+        .execute();
+
+      if (!updateResult.affected || updateResult.affected === 0) {
+        const current = await this.deliveryRepo.findOne({ where: { id } });
+        if (!current) {
+          throw new NotFoundException(
+            `Webhook outbox delivery ${id} not found.`,
+          );
+        }
+        throw new BadRequestException(
+          `Only dead_letter or circuit_open deliveries can be replayed (current status: ${current.status}).`,
+        );
+      }
+
+      saved =
+        (await this.deliveryRepo.findOne({ where: { id } })) ??
+        Object.assign(existing, replayPatch);
+    } else if (typeof this.deliveryRepo.update === "function") {
+      const updateResult = await this.deliveryRepo.update(
+        { id, status: In([...WEBHOOK_REPLAYABLE_STATUSES]) },
+        replayPatch,
+      );
+
+      if (!updateResult.affected || updateResult.affected === 0) {
+        const current = await this.deliveryRepo.findOne({ where: { id } });
+        if (!current) {
+          throw new NotFoundException(
+            `Webhook outbox delivery ${id} not found.`,
+          );
+        }
+        throw new BadRequestException(
+          `Only dead_letter or circuit_open deliveries can be replayed (current status: ${current.status}).`,
+        );
+      }
+
+      saved =
+        (await this.deliveryRepo.findOne({ where: { id } })) ??
+        Object.assign(existing, replayPatch);
+    } else {
+      Object.assign(existing, replayPatch);
+      saved = await this.deliveryRepo.save(existing);
+    }
 
     await this.writeAudit({
       user: actor,
@@ -690,22 +1024,71 @@ export class WebhookOutboxService {
     if (endpointKey) where.endpointKey = endpointKey;
     if (eventType) where.eventType = eventType;
 
+    const canConditionalUpdate =
+      typeof this.deliveryRepo.createQueryBuilder === "function" ||
+      typeof this.deliveryRepo.update === "function";
+
     const candidates = await this.deliveryRepo.find({
+      ...(canConditionalUpdate ? { select: { id: true } } : {}),
       where,
       order: { createdAt: "ASC" },
       take: limit,
     });
 
+    const replayPatch: Partial<WebhookOutboxDelivery> = {
+      status: "pending",
+      attemptCount: 0,
+      nextAttemptAt: now,
+      lastError: null,
+      deliveredAt: null,
+      updatedAt: now,
+    };
+
     const replayedIds: string[] = [];
-    for (const row of candidates) {
-      row.status = "pending";
-      row.attemptCount = 0;
-      row.nextAttemptAt = now;
-      row.lastError = null;
-      row.deliveredAt = null;
-      row.updatedAt = now;
-      const saved = await this.deliveryRepo.save(row);
-      replayedIds.push(saved.id);
+    if (candidates.length > 0) {
+      if (typeof this.deliveryRepo.createQueryBuilder === "function") {
+        const candidateIds = candidates.map((row) => row.id);
+        const updateResult = await this.deliveryRepo
+          .createQueryBuilder()
+          .update(WebhookOutboxDelivery)
+          .set(replayPatch)
+          .where('"id" IN (:...ids)', { ids: candidateIds })
+          .andWhere('"status" = :deadLetterStatus', {
+            deadLetterStatus: "dead_letter",
+          })
+          .returning(["id"])
+          .execute();
+
+        const rawRows = Array.isArray(updateResult.raw)
+          ? (updateResult.raw as Array<{ id?: unknown }>)
+          : [];
+        const transitioned = new Set<string>(
+          rawRows
+            .map((r) => (typeof r?.id === "string" ? r.id : ""))
+            .filter((val) => val.length > 0),
+        );
+        for (const candidateId of candidateIds) {
+          if (transitioned.has(candidateId)) {
+            replayedIds.push(candidateId);
+          }
+        }
+      } else if (typeof this.deliveryRepo.update === "function") {
+        for (const row of candidates) {
+          const updateResult = await this.deliveryRepo.update(
+            { id: row.id, status: "dead_letter" },
+            replayPatch,
+          );
+          if (updateResult.affected && updateResult.affected > 0) {
+            replayedIds.push(row.id);
+          }
+        }
+      } else {
+        for (const row of candidates) {
+          Object.assign(row, replayPatch);
+          const saved = await this.deliveryRepo.save(row);
+          replayedIds.push(saved.id);
+        }
+      }
     }
 
     await this.writeAudit({
@@ -752,14 +1135,25 @@ export class WebhookOutboxService {
     }
 
     const previousState: WebhookCircuitState = circuit.state;
-    circuit.state = "closed";
-    circuit.consecutiveFailures = 0;
-    circuit.openedAt = null;
-    circuit.cooldownUntil = null;
-    circuit.lastError = null;
-    circuit.updatedAt = now;
+    const resetPatch: Partial<WebhookEndpointCircuit> = {
+      state: "closed",
+      consecutiveFailures: 0,
+      openedAt: null,
+      cooldownUntil: null,
+      lastError: null,
+      updatedAt: now,
+    };
 
-    const saved = await this.circuitRepo.save(circuit);
+    let saved: WebhookEndpointCircuit;
+    if (typeof this.circuitRepo.update === "function") {
+      await this.circuitRepo.update({ endpointKey }, resetPatch);
+      saved =
+        (await this.circuitRepo.findOne({ where: { endpointKey } })) ??
+        Object.assign(circuit, resetPatch);
+    } else {
+      Object.assign(circuit, resetPatch);
+      saved = await this.circuitRepo.save(circuit);
+    }
 
     await this.writeAudit({
       user: actor,
@@ -802,24 +1196,19 @@ export class WebhookOutboxService {
       );
     }
 
-    let circuit = await this.circuitRepo.findOne({
-      where: { endpointKey: delivery.endpointKey },
+    const { circuit } = await this.ensureCircuitRow({
+      endpointKey: delivery.endpointKey,
+      targetUrl: delivery.targetUrl,
+      state: "closed",
+      consecutiveFailures: 0,
+      failureThreshold: WEBHOOK_DEFAULT_FAILURE_THRESHOLD,
+      openedAt: null,
+      cooldownUntil: null,
+      lastError: null,
+      hasSigningSecret: delivery.hasSigningSecret,
+      signingSecretPrefix: delivery.signingSecretPrefix,
+      updatedAt: now,
     });
-    if (!circuit) {
-      circuit = this.circuitRepo.create({
-        endpointKey: delivery.endpointKey,
-        targetUrl: delivery.targetUrl,
-        state: "closed",
-        consecutiveFailures: 0,
-        failureThreshold: WEBHOOK_DEFAULT_FAILURE_THRESHOLD,
-        openedAt: null,
-        cooldownUntil: null,
-        lastError: null,
-        hasSigningSecret: delivery.hasSigningSecret,
-        signingSecretPrefix: delivery.signingSecretPrefix,
-        updatedAt: now,
-      });
-    }
 
     const normalizedLatency =
       typeof outcome.latencyMs === "number" &&
@@ -833,28 +1222,54 @@ export class WebhookOutboxService {
         ? outcome.httpStatus
         : null;
 
-    delivery.attemptCount += 1;
-    delivery.lastHttpStatus = normalizedHttpStatus;
-    delivery.lastLatencyMs = normalizedLatency;
-    delivery.updatedAt = now;
+    const nextAttemptCount = delivery.attemptCount + 1;
 
     if (outcome.success) {
-      delivery.status = "delivered";
-      delivery.lastError = null;
-      delivery.nextAttemptAt = null;
-      delivery.deliveredAt = now;
+      const deliveryPatch: Partial<WebhookOutboxDelivery> = {
+        attemptCount: nextAttemptCount,
+        lastHttpStatus: normalizedHttpStatus,
+        lastLatencyMs: normalizedLatency,
+        status: "delivered",
+        lastError: null,
+        nextAttemptAt: null,
+        deliveredAt: now,
+        updatedAt: now,
+      };
+      const circuitClosePatch: Partial<WebhookEndpointCircuit> = {
+        state: "closed",
+        consecutiveFailures: 0,
+        openedAt: null,
+        cooldownUntil: null,
+        lastError: null,
+        updatedAt: now,
+      };
 
-      circuit.state = "closed";
-      circuit.consecutiveFailures = 0;
-      circuit.openedAt = null;
-      circuit.cooldownUntil = null;
-      circuit.lastError = null;
-      circuit.updatedAt = now;
+      let savedDelivery: WebhookOutboxDelivery;
+      let savedCircuit: WebhookEndpointCircuit;
 
-      const [savedDelivery, savedCircuit] = await Promise.all([
-        this.deliveryRepo.save(delivery),
-        this.circuitRepo.save(circuit),
-      ]);
+      if (typeof this.deliveryRepo.update === "function") {
+        await this.deliveryRepo.update({ id: delivery.id }, deliveryPatch);
+        savedDelivery =
+          (await this.deliveryRepo.findOne({ where: { id: delivery.id } })) ??
+          Object.assign(delivery, deliveryPatch);
+      } else {
+        Object.assign(delivery, deliveryPatch);
+        savedDelivery = await this.deliveryRepo.save(delivery);
+      }
+
+      if (typeof this.circuitRepo.update === "function") {
+        await this.circuitRepo.update(
+          { endpointKey: delivery.endpointKey },
+          circuitClosePatch,
+        );
+        savedCircuit =
+          (await this.circuitRepo.findOne({
+            where: { endpointKey: delivery.endpointKey },
+          })) ?? Object.assign(circuit, circuitClosePatch);
+      } else {
+        Object.assign(circuit, circuitClosePatch);
+        savedCircuit = await this.circuitRepo.save(circuit);
+      }
 
       return {
         delivery: this.toDeliveryView(savedDelivery, now),
@@ -872,49 +1287,57 @@ export class WebhookOutboxService {
       1_000,
       Math.trunc(outcome.cooldownMs ?? WEBHOOK_DEFAULT_COOLDOWN_MS),
     );
+    const cooldownUntil = new Date(now.getTime() + cooldownMs);
 
-    const effectiveBefore = resolveEffectiveCircuitState(
+    const savedCircuit = await this.recordCircuitFailureOutcome(
       circuit,
+      sanitizedErr,
+      cooldownUntil,
       now,
-    ).effectiveState;
-    circuit.consecutiveFailures += 1;
-    circuit.lastError = sanitizedErr;
-    circuit.updatedAt = now;
-
-    if (
-      effectiveBefore === "half_open" ||
-      circuit.consecutiveFailures >= circuit.failureThreshold
-    ) {
-      circuit.state = "open";
-      circuit.openedAt = now;
-      circuit.cooldownUntil = new Date(now.getTime() + cooldownMs);
-    }
+    );
 
     const retryable = isRetryableHttpStatus(normalizedHttpStatus);
-    delivery.lastError = sanitizedErr;
-    delivery.deliveredAt = null;
+    let nextStatus: WebhookDeliveryStatus;
+    let nextAttemptAt: Date | null;
 
-    if (!retryable || delivery.attemptCount >= delivery.maxAttempts) {
-      delivery.status = "dead_letter";
-      delivery.nextAttemptAt = null;
-    } else if (circuit.state === "open") {
-      delivery.status = "circuit_open";
-      delivery.nextAttemptAt = circuit.cooldownUntil;
+    if (!retryable || nextAttemptCount >= delivery.maxAttempts) {
+      nextStatus = "dead_letter";
+      nextAttemptAt = null;
+    } else if (savedCircuit.state === "open") {
+      nextStatus = "circuit_open";
+      nextAttemptAt = savedCircuit.cooldownUntil;
     } else {
       const backoffMs = computeRetryBackoffMs(
-        delivery.attemptCount,
+        nextAttemptCount,
         outcome.backoffBaseMs ?? WEBHOOK_DEFAULT_BACKOFF_BASE_MS,
         outcome.backoffMaxMs ?? WEBHOOK_DEFAULT_BACKOFF_MAX_MS,
         delivery.id,
       );
-      delivery.status = "retrying";
-      delivery.nextAttemptAt = new Date(now.getTime() + backoffMs);
+      nextStatus = "retrying";
+      nextAttemptAt = new Date(now.getTime() + backoffMs);
     }
 
-    const [savedDelivery, savedCircuit] = await Promise.all([
-      this.deliveryRepo.save(delivery),
-      this.circuitRepo.save(circuit),
-    ]);
+    const deliveryPatch: Partial<WebhookOutboxDelivery> = {
+      attemptCount: nextAttemptCount,
+      lastHttpStatus: normalizedHttpStatus,
+      lastLatencyMs: normalizedLatency,
+      status: nextStatus,
+      lastError: sanitizedErr,
+      nextAttemptAt,
+      deliveredAt: null,
+      updatedAt: now,
+    };
+
+    let savedDelivery: WebhookOutboxDelivery;
+    if (typeof this.deliveryRepo.update === "function") {
+      await this.deliveryRepo.update({ id: delivery.id }, deliveryPatch);
+      savedDelivery =
+        (await this.deliveryRepo.findOne({ where: { id: delivery.id } })) ??
+        Object.assign(delivery, deliveryPatch);
+    } else {
+      Object.assign(delivery, deliveryPatch);
+      savedDelivery = await this.deliveryRepo.save(delivery);
+    }
 
     return {
       delivery: this.toDeliveryView(savedDelivery, now),
@@ -944,6 +1367,16 @@ export class WebhookOutboxService {
     }
     const resolved = resolveEffectiveCircuitState(circuit, now);
     if (circuit.state === "open" && resolved.effectiveState === "half_open") {
+      const canConditionalUpdate =
+        typeof this.circuitRepo.createQueryBuilder === "function" ||
+        typeof this.circuitRepo.update === "function";
+      if (canConditionalUpdate) {
+        await this.transitionOpenCircuitToHalfOpen(cleanKey, now);
+        const refreshed = await this.circuitRepo.findOne({
+          where: { endpointKey: cleanKey },
+        });
+        return this.toCircuitView(refreshed ?? circuit, now);
+      }
       circuit.state = "half_open";
       circuit.updatedAt = now;
       const saved = await this.circuitRepo.save(circuit);

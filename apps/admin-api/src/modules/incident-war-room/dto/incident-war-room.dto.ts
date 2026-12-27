@@ -8,13 +8,14 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
   ValidateNested,
 } from "class-validator";
+
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 
 import {
   INCIDENT_ACTION_ITEM_KINDS,
@@ -149,7 +150,7 @@ export class ListIncidentWarRoomsQueryDto {
   })
   @Transform(emptyStringToUndefined)
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 
   @ApiPropertyOptional({
@@ -191,7 +192,7 @@ export class CreateIncidentWarRoomDto {
     description: "Optional project UUID (non-ADMIN must be a project member)",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string | null;
 
   @ApiPropertyOptional({
@@ -437,7 +438,7 @@ export class CreateIncidentWarRoomEventDto {
     description: "Optional digital employee UUID associated with this event",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   actorEmployeeId?: string | null;
 
   @ApiPropertyOptional({

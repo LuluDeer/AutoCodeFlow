@@ -1,17 +1,23 @@
 import "reflect-metadata";
-import { HttpStatus, RequestMethod } from "@nestjs/common";
+import {
+  type ExecutionContext,
+  HttpStatus,
+  RequestMethod,
+} from "@nestjs/common";
 import {
   GUARDS_METADATA,
   HTTP_CODE_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { Reflector } from "@nestjs/core";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { IS_PUBLIC_KEY } from "../../../../common/decorators/public.decorator";
 import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
+import { RolesGuard } from "../../../../common/guards/roles.guard";
 import type { AiProviderHealthService } from "../../../ai/ai-provider-health";
 import { LEGACY_DEFAULTS } from "../../../ai/ai-providers";
 import type { AiService } from "../../../ai/ai.service";
@@ -838,7 +844,20 @@ describe("FallbackSimulatorService live integration, fail-open & zero-mutation",
 });
 
 describe("FallbackSimulatorController authz metadata & DTO validation", () => {
-  it("enforces JwtAuthGuard + Roles(ADMIN, USER), no @WriteGuard, no @Public, and HTTP 200 on POST /run", () => {
+  function makeRoleContext(
+    handler: (...args: unknown[]) => unknown,
+    role: UserRole,
+  ): ExecutionContext {
+    return {
+      getHandler: () => handler,
+      getClass: () => FallbackSimulatorController,
+      switchToHttp: () => ({
+        getRequest: () => ({ user: { id: 1, role } }),
+      }),
+    } as unknown as ExecutionContext;
+  }
+
+  it("enforces JwtAuthGuard + ADMIN-only @Roles (denies USER with 403), no @WriteGuard, no @Public, and HTTP 200 on POST /run", () => {
     const controllerPath = Reflect.getMetadata(
       PATH_METADATA,
       FallbackSimulatorController,
@@ -855,7 +874,7 @@ describe("FallbackSimulatorController authz metadata & DTO validation", () => {
       ROLES_KEY,
       FallbackSimulatorController,
     ) as UserRole[];
-    expect(classRoles).toEqual([UserRole.ADMIN, UserRole.USER]);
+    expect(classRoles).toEqual([UserRole.ADMIN]);
 
     expect(
       Reflect.getMetadata(WRITE_GUARD_KEY, FallbackSimulatorController),
@@ -875,7 +894,6 @@ describe("FallbackSimulatorController authz metadata & DTO validation", () => {
     );
     expect(Reflect.getMetadata(ROLES_KEY, runHandler)).toEqual([
       UserRole.ADMIN,
-      UserRole.USER,
     ]);
     expect(Reflect.getMetadata(WRITE_GUARD_KEY, runHandler)).toBeUndefined();
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, runHandler)).toBeUndefined();
@@ -889,10 +907,24 @@ describe("FallbackSimulatorController authz metadata & DTO validation", () => {
     );
     expect(Reflect.getMetadata(ROLES_KEY, paretoHandler)).toEqual([
       UserRole.ADMIN,
-      UserRole.USER,
     ]);
     expect(Reflect.getMetadata(WRITE_GUARD_KEY, paretoHandler)).toBeUndefined();
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, paretoHandler)).toBeUndefined();
+
+    // RolesGuard denies regular USER (HTTP 403) and allows ADMIN on both routes
+    const rolesGuard = new RolesGuard(new Reflector());
+    expect(
+      rolesGuard.canActivate(makeRoleContext(runHandler, UserRole.USER)),
+    ).toBe(false);
+    expect(
+      rolesGuard.canActivate(makeRoleContext(paretoHandler, UserRole.USER)),
+    ).toBe(false);
+    expect(
+      rolesGuard.canActivate(makeRoleContext(runHandler, UserRole.ADMIN)),
+    ).toBe(true);
+    expect(
+      rolesGuard.canActivate(makeRoleContext(paretoHandler, UserRole.ADMIN)),
+    ).toBe(true);
   });
 
   it("validates RunFallbackSimulationDto and ParetoQueryDto cleanly", async () => {

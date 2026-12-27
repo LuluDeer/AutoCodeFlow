@@ -62,12 +62,13 @@ export class WebhookOutboxController {
   // ─── Static Routes (strictly BEFORE parameterized routes) ────────────────
 
   @Get("slo")
-  @Roles(UserRole.ADMIN, UserRole.USER)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({
     summary:
-      "Query outbound webhook delivery SLO KPIs (24h/7d) and per-endpoint circuit breaker health",
+      "Query outbound webhook delivery SLO KPIs (24h/7d) and per-endpoint circuit breaker health (ADMIN only)",
   })
   @ApiOkResponse({ type: WebhookOutboxSloResponseDto })
+  @ApiForbiddenResponse({ description: "Admin role required" })
   getSlo(
     @Query() query: GetWebhookOutboxSloQueryDto,
   ): Promise<WebhookOutboxSloResponseDto> {

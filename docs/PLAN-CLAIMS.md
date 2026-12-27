@@ -418,6 +418,11 @@
 | 1790000000440 | AddWebhookOutboxAndDeliverySlo | WebhookOutboxModule | Wave 56 出站 Webhook 可靠 Outbox、熔断器与投递 SLO：新建 `webhook_outbox_deliveries` 与 `webhook_endpoint_circuits` 两表（载荷 SHA-256 完整性哈希、退避重试/死信状态、每端点熔断状态与冷却窗口）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000441 | AddKnowledgeWatchSources | KbWatchModule | Wave 56 知识库新鲜度策略与重建索引触发台账：新建 `kb_freshness_policies` 表（每文档唯一最大有效期、内容摘要、负责人与人工核验/重建索引时间锚）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000442 | AddAgentQuotaBudgetsAndAlerts | QuotaGuardrailsModule | Wave 56 实时多作用域 AI 预算护栏与自动限流策略：新建 `quota_guardrail_budgets` 表（org/project/employee/user 四级作用域、daily/monthly 周期、整数微美元/Token 上限与软告警/降级/审批/阻断动作）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000443 | AddMcpHubProfiles | McpHubModule | Wave 57 受控虚拟 MCP Hub（Streamable-HTTP JSON-RPC 2.0 代理与凭据隔离）：新建 `mcp_hub_profiles` 表（唯一 `slug`、下游 `allowed_server_ids`、ReDoS 安全 allow/deny glob、只读门禁、渐进发现阈值与每分钟速率限制）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000444 | AddEmployeeRoundtables | EmployeeRoundtableModule | Wave 57 多数字员工结构化圆桌会议室与协作决策纪要：新建 `roundtable_rooms`、`roundtable_participants`、`roundtable_turns` 三表（支持 mention/round_robin/debate 主持模式、有界轮次、按房隔离公共讨论记录与 SHA-256 决议纪要）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000445 | AddSourceInvestigations | SourceInvestigationsModule | Wave 57 外部问题/告警源自动排查、运行中漂移对账与受控回写：新建 `source_investigation_runs` 与 `source_writeback_logs` 两表（支持 github/gitlab/jira/sentry/generic_rest 来源快照对比、漂移暂停/恢复与脱敏回写审计流水）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000446 | AddGoalControllerFields | GoalControllerModule | Wave 57 自主目标执行控制器扩展字段：`agent_session_goals` 增 `auto_continue`、`wall_clock_deadline_at`、`pending_nudge`、`linked_employee_goal_id`、`last_verdict_json` 五列（受控多轮自主推进与运行中微调指令）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000447 | AddInboundEmailTriggers | InboundEmailModule | Wave 57 入站认证邮件（IMAP）触发器与受限读取投递流水：新建 `inbound_email_triggers` 与 `inbound_email_deliveries` 两表（缺省关闭、SSRF 内网开关、单调 `last_seen_uid` 高水位、`sender_allowlist`/SPF-DKIM 强制与 `(trigger_id, message_id)` 幂等去重）；up/down 全 IF [NOT] EXISTS 逆序对称（下一可用时间戳：`1790000000448`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

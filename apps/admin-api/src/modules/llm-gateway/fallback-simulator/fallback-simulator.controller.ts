@@ -35,13 +35,13 @@ import { FallbackSimulatorService } from "./fallback-simulator.service";
 @ApiTags("LLM 网关多 Provider 故障演练与帕累托前沿")
 @ApiBearerAuth("JWT")
 @UseGuards(JwtAuthGuard)
-@Roles(UserRole.ADMIN, UserRole.USER)
+@Roles(UserRole.ADMIN)
 @Controller("admin/llm-gateway/fallback-simulator")
 export class FallbackSimulatorController {
   constructor(private readonly simulator: FallbackSimulatorService) {}
 
   @Post("run")
-  @Roles(UserRole.ADMIN, UserRole.USER)
+  @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
@@ -59,7 +59,7 @@ export class FallbackSimulatorController {
   }
 
   @Get("pareto")
-  @Roles(UserRole.ADMIN, UserRole.USER)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({
     summary: "计算活跃配置与内置目录模型的 2D/3D 成本-延迟-能力帕累托最优前沿",
   })

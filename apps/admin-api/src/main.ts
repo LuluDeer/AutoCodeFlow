@@ -88,6 +88,7 @@ import { sseAwareCompressionFilter } from "./common/utils/sse-compression.util";
 import { createUploadAuthMiddleware } from "./common/middleware/upload-auth.middleware";
 import { createIpCeilingMiddleware } from "./common/middleware/ip-ceiling.middleware";
 import { PrometheusMetricsService } from "./modules/metrics/prometheus-metrics.service";
+import { TrafficLaneInterceptor } from "./modules/runtime-ops/traffic-lanes";
 import { SystemConfigService } from "./modules/config/config.service";
 import { UsersService } from "./modules/users/users.service";
 import { DataSource, DataSourceOptions } from "typeorm";
@@ -475,6 +476,7 @@ async function bootstrap() {
   // 的进程内快照，与 /api/metrics 抓取端点解耦。
   app.useGlobalInterceptors(
     new HttpMetricsInterceptor(app.get(PrometheusMetricsService)),
+    app.get(TrafficLaneInterceptor),
     new TimeoutInterceptor(app.get(Reflector), app.get(ConfigService)),
     new ClassSerializerInterceptor(app.get(Reflector)),
     new ResponseInterceptor(),

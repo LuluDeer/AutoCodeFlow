@@ -21,6 +21,7 @@ import {
   lookupModelPrice,
   mergeConfigPrices,
   MODEL_PRICES_CONFIG_KEYS,
+  type ModelPrice,
   type PriceBook,
 } from "../cost-attribution/cost-attribution.pricing";
 import { UserRole } from "../users/entities/user.entity";
@@ -1061,23 +1062,15 @@ export class QuotaGuardrailsService {
     }
 
     try {
-      const projectList = Array.from(projectIds);
-      const empRows = (
-        projectList.length > 0
-          ? await this.runQuery(
-              `SELECT "id"::text AS "id"
-                 FROM "employee"
-                WHERE "project_id" IS NULL
-                   OR LOWER("project_id"::text) = ANY($1::text[])`,
-              [projectList],
-            )
-          : await this.runQuery(
-              `SELECT "id"::text AS "id"
-                 FROM "employee"
-                WHERE "project_id" IS NULL`,
-              [],
-            )
-      ) as Array<{ id?: unknown }>;
+      const empRows = (await this.runQuery(
+        `SELECT DISTINCT "employee_id"::text AS "id"
+           FROM "employee_grant"
+          WHERE "user_id" = $1
+            AND "principal_kind" = 'user'
+            AND "status" = 'active'
+            AND ("expiry_at" IS NULL OR "expiry_at" > now())`,
+        [actorUserId],
+      )) as Array<{ id?: unknown }>;
 
       if (Array.isArray(empRows)) {
         for (const row of empRows) {
@@ -1090,7 +1083,7 @@ export class QuotaGuardrailsService {
       }
     } catch (err: unknown) {
       this.logger.warn(
-        `quota guardrails accessible employee lookup failed (fail-closed): ${
+        `quota guardrails accessible employee grant lookup failed (fail-closed): ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
@@ -1147,14 +1140,25 @@ export class QuotaGuardrailsService {
 
       const lookupKey =
         providerId && model ? `${providerId}/${model}` : model || providerId;
-      const price = lookupModelPrice(priceBook, lookupKey);
+      const rawPrice = lookupModelPrice(priceBook, lookupKey);
+      // Aggregated daily/monthly window sums represent many individual calls;
+      // disable per-call long-context tiered pricing so cumulative token sums
+      // never falsely trigger >=200k per-call multiplier tiers.
+      const windowPrice: ModelPrice | undefined = rawPrice
+        ? { ...rawPrice, tieredPricing: null }
+        : undefined;
 
-      const dayCost = computeCallCostMicroUsd(dayIn, dayOut, price, {
+      const dayCost = computeCallCostMicroUsd(dayIn, dayOut, windowPrice, {
         cachedInputTokens: dayCached > 0 ? dayCached : undefined,
       });
-      const monthCost = computeCallCostMicroUsd(monthIn, monthOut, price, {
-        cachedInputTokens: monthCached > 0 ? monthCached : undefined,
-      });
+      const monthCost = computeCallCostMicroUsd(
+        monthIn,
+        monthOut,
+        windowPrice,
+        {
+          cachedInputTokens: monthCached > 0 ? monthCached : undefined,
+        },
+      );
 
       const delta = {
         dayCostMicroUsd: dayCost ?? 0n,

@@ -301,10 +301,9 @@ export class ComplianceExportService {
 
     const truncatedByLimit = candidates.length > limit;
     const truncatedBySourceCap =
-      candidates.length >= limit &&
-      (auditRead.hitFetchCap ||
-        approvalRead.hitFetchCap ||
-        autoPolicyRead.hitFetchCap);
+      auditRead.hitFetchCap ||
+      approvalRead.hitFetchCap ||
+      autoPolicyRead.hitFetchCap;
     const truncated = truncatedByLimit || truncatedBySourceCap;
 
     const boundedCandidates = truncatedByLimit

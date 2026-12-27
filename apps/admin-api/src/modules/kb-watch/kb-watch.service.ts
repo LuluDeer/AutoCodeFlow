@@ -56,6 +56,23 @@ const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
 const FORBIDDEN_URI_SCHEME_RE = /^(?:javascript|vbscript|data):/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
+const POLICY_PROP_TO_COLUMN: Readonly<Record<string, string>> = {
+  maxAgeDays: "max_age_days",
+  sourceUri: "source_uri",
+  contentSha256: "content_sha256",
+  ownerUserId: "owner_user_id",
+  lastVerifiedAt: "last_verified_at",
+  lastVerifiedBy: "last_verified_by",
+  reindexRequestedAt: "reindex_requested_at",
+  updatedAt: "updated_at",
+};
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; driverError?: { code?: unknown } };
+  return rec.code === "23505" || rec.driverError?.code === "23505";
+}
+
 interface RawKbDocRow {
   id?: unknown;
   title?: unknown;
@@ -497,65 +514,68 @@ export class KbWatchService {
     docId: string,
     dto: UpsertKbFreshnessPolicyDto,
     actor?: AuthUser,
+    now: Date = new Date(),
   ): Promise<KbFreshnessPolicyViewDto> {
     const normalizedDocId = assertValidDocId(docId);
-    const existing = await this.policyRepo.findOne({
-      where: { docId: normalizedDocId },
-    });
 
-    const maxAgeDays =
-      dto.maxAgeDays !== undefined
-        ? validateMaxAgeDaysInput(dto.maxAgeDays)
-        : (existing?.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS);
+    const ownedPatch: Partial<
+      Omit<KbFreshnessPolicy, "id" | "docId" | "createdAt">
+    > = {};
 
-    const sourceUri =
-      dto.sourceUri !== undefined
-        ? sanitizeSourceUri(dto.sourceUri)
-        : (existing?.sourceUri ?? null);
+    let insertMaxAgeDays = DEFAULT_MAX_AGE_DAYS;
+    if (dto.maxAgeDays !== undefined) {
+      const validated = validateMaxAgeDaysInput(dto.maxAgeDays);
+      insertMaxAgeDays = validated;
+      ownedPatch.maxAgeDays = validated;
+    }
 
-    let ownerUserId: number | null;
-    if (dto.ownerUserId === undefined) {
-      ownerUserId = existing?.ownerUserId ?? null;
-    } else if (dto.ownerUserId === null) {
-      ownerUserId = null;
-    } else {
-      const parsedOwner = parsePositiveIntUserId(dto.ownerUserId);
-      if (parsedOwner === null) {
-        throw new BadRequestException(
-          "ownerUserId must be a positive integer.",
-        );
+    let insertSourceUri: string | null = null;
+    if (dto.sourceUri !== undefined) {
+      const sanitized = sanitizeSourceUri(dto.sourceUri);
+      insertSourceUri = sanitized;
+      ownedPatch.sourceUri = sanitized;
+    }
+
+    let insertOwnerUserId: number | null = null;
+    if (dto.ownerUserId !== undefined) {
+      if (dto.ownerUserId === null) {
+        insertOwnerUserId = null;
+        ownedPatch.ownerUserId = null;
+      } else {
+        const parsedOwner = parsePositiveIntUserId(dto.ownerUserId);
+        if (parsedOwner === null) {
+          throw new BadRequestException(
+            "ownerUserId must be a positive integer.",
+          );
+        }
+        insertOwnerUserId = parsedOwner;
+        ownedPatch.ownerUserId = parsedOwner;
       }
-      ownerUserId = parsedOwner;
     }
 
-    let contentSha256: string | null;
+    let insertContentSha256: string | null;
     if (dto.contentSha256 !== undefined) {
-      contentSha256 = validateSha256Input(dto.contentSha256);
-    } else if (existing?.contentSha256) {
-      contentSha256 = existing.contentSha256;
+      const validatedSha = validateSha256Input(dto.contentSha256);
+      insertContentSha256 = validatedSha;
+      ownedPatch.contentSha256 = validatedSha;
     } else {
-      contentSha256 = await this.computeDocSha256Safe(normalizedDocId);
+      insertContentSha256 = await this.computeDocSha256Safe(normalizedDocId);
     }
 
-    const entity = existing
-      ? Object.assign(existing, {
-          maxAgeDays,
-          sourceUri,
-          ownerUserId,
-          contentSha256,
-        })
-      : this.policyRepo.create({
-          docId: normalizedDocId,
-          maxAgeDays,
-          sourceUri,
-          ownerUserId,
-          contentSha256,
-          lastVerifiedAt: null,
-          lastVerifiedBy: null,
-          reindexRequestedAt: null,
-        });
-
-    const saved = await this.policyRepo.save(entity);
+    const saved = await this.upsertPolicyOwnedColumns(
+      normalizedDocId,
+      {
+        maxAgeDays: insertMaxAgeDays,
+        sourceUri: insertSourceUri,
+        ownerUserId: insertOwnerUserId,
+        contentSha256: insertContentSha256,
+        lastVerifiedAt: null,
+        lastVerifiedBy: null,
+        reindexRequestedAt: null,
+      },
+      ownedPatch,
+      now,
+    );
 
     await this.writeAuditLog(actor, "kb_watch.policy_upsert", saved.docId, {
       policyId: saved.id,
@@ -576,30 +596,30 @@ export class KbWatchService {
   ): Promise<KbFreshnessPolicyViewDto> {
     const normalizedDocId = assertValidDocId(docId);
     const verifiedBy = parsePositiveIntUserId(actor?.id);
-    const existing = await this.policyRepo.findOne({
-      where: { docId: normalizedDocId },
-    });
-
     const latestSha256 = await this.computeDocSha256Safe(normalizedDocId);
 
-    const entity = existing
-      ? Object.assign(existing, {
-          lastVerifiedAt: now,
-          lastVerifiedBy: verifiedBy,
-          ...(latestSha256 ? { contentSha256: latestSha256 } : {}),
-        })
-      : this.policyRepo.create({
-          docId: normalizedDocId,
-          maxAgeDays: DEFAULT_MAX_AGE_DAYS,
-          sourceUri: null,
-          contentSha256: latestSha256,
-          ownerUserId: null,
-          lastVerifiedAt: now,
-          lastVerifiedBy: verifiedBy,
-          reindexRequestedAt: null,
-        });
+    const ownedPatch: Partial<
+      Omit<KbFreshnessPolicy, "id" | "docId" | "createdAt">
+    > = {
+      lastVerifiedAt: now,
+      lastVerifiedBy: verifiedBy,
+      ...(latestSha256 ? { contentSha256: latestSha256 } : {}),
+    };
 
-    const saved = await this.policyRepo.save(entity);
+    const saved = await this.upsertPolicyOwnedColumns(
+      normalizedDocId,
+      {
+        maxAgeDays: DEFAULT_MAX_AGE_DAYS,
+        sourceUri: null,
+        contentSha256: latestSha256,
+        ownerUserId: null,
+        lastVerifiedAt: now,
+        lastVerifiedBy: verifiedBy,
+        reindexRequestedAt: null,
+      },
+      ownedPatch,
+      now,
+    );
 
     await this.writeAuditLog(actor, "kb_watch.verify_fresh", saved.docId, {
       policyId: saved.id,
@@ -619,26 +639,23 @@ export class KbWatchService {
   ): Promise<KbWatchReindexResponseDto> {
     const normalizedDocId = assertValidDocId(docId);
     const requestedBy = parsePositiveIntUserId(actor?.id);
-    const existing = await this.policyRepo.findOne({
-      where: { docId: normalizedDocId },
-    });
 
-    const entity = existing
-      ? Object.assign(existing, {
-          reindexRequestedAt: now,
-        })
-      : this.policyRepo.create({
-          docId: normalizedDocId,
-          maxAgeDays: DEFAULT_MAX_AGE_DAYS,
-          sourceUri: null,
-          contentSha256: null,
-          ownerUserId: null,
-          lastVerifiedAt: null,
-          lastVerifiedBy: null,
-          reindexRequestedAt: now,
-        });
-
-    const saved = await this.policyRepo.save(entity);
+    const saved = await this.upsertPolicyOwnedColumns(
+      normalizedDocId,
+      {
+        maxAgeDays: DEFAULT_MAX_AGE_DAYS,
+        sourceUri: null,
+        contentSha256: null,
+        ownerUserId: null,
+        lastVerifiedAt: null,
+        lastVerifiedBy: null,
+        reindexRequestedAt: now,
+      },
+      {
+        reindexRequestedAt: now,
+      },
+      now,
+    );
     const requestedAtIso = (saved.reindexRequestedAt ?? now).toISOString();
 
     let eventEmitted = false;
@@ -670,6 +687,105 @@ export class KbWatchService {
   }
 
   // ─── Internal Helpers ───────────────────────────────────────────────────────
+
+  /**
+   * 原子按列 upsert `kb_freshness_policies`：
+   *  - 真实 PostgreSQL 仓储走 `INSERT ... ON CONFLICT ("doc_id") DO UPDATE SET <仅本次动作拥有的列>`，
+   *    彻底消除并发 `UNIQUE(doc_id)` `23505` 与全行 `.save()` 互相覆盖；
+   *  - 仅含 `update` 或仅含 `findOne/create/save` 的单测替身走定向更新 + `23505` 捕获重读合并。
+   */
+  private async upsertPolicyOwnedColumns(
+    docId: string,
+    insertDefaults: Omit<
+      KbFreshnessPolicy,
+      "id" | "docId" | "createdAt" | "updatedAt"
+    >,
+    ownedPatch: Partial<Omit<KbFreshnessPolicy, "id" | "docId" | "createdAt">>,
+    now: Date,
+  ): Promise<KbFreshnessPolicy> {
+    const patchWithTs: Partial<
+      Omit<KbFreshnessPolicy, "id" | "docId" | "createdAt">
+    > = {
+      ...ownedPatch,
+      updatedAt: now,
+    };
+
+    if (typeof this.policyRepo.createQueryBuilder === "function") {
+      const overwriteColumns = Object.keys(patchWithTs)
+        .map((prop) => POLICY_PROP_TO_COLUMN[prop])
+        .filter((col): col is string => Boolean(col));
+
+      const qb = this.policyRepo
+        .createQueryBuilder()
+        .insert()
+        .into(KbFreshnessPolicy)
+        .values({
+          ...insertDefaults,
+          ...patchWithTs,
+          docId,
+        });
+
+      if (overwriteColumns.length > 0) {
+        qb.orUpdate(overwriteColumns, ["doc_id"]);
+      } else {
+        qb.orIgnore();
+      }
+
+      await qb.execute();
+      const reloaded = await this.policyRepo.findOne({ where: { docId } });
+      if (reloaded) return reloaded;
+    }
+
+    if (typeof this.policyRepo.update === "function") {
+      const updateResult = await this.policyRepo.update({ docId }, patchWithTs);
+      if (updateResult.affected && updateResult.affected > 0) {
+        const updated = await this.policyRepo.findOne({ where: { docId } });
+        if (updated) return updated;
+      }
+
+      try {
+        return await this.policyRepo.save(
+          this.policyRepo.create({
+            ...insertDefaults,
+            ...patchWithTs,
+            docId,
+          }),
+        );
+      } catch (err: unknown) {
+        if (isPgUniqueViolation(err)) {
+          await this.policyRepo.update({ docId }, patchWithTs);
+          const raced = await this.policyRepo.findOne({ where: { docId } });
+          if (raced) return raced;
+        }
+        throw err;
+      }
+    }
+
+    const existing = await this.policyRepo.findOne({ where: { docId } });
+    if (existing) {
+      Object.assign(existing, patchWithTs);
+      return this.policyRepo.save(existing);
+    }
+
+    try {
+      return await this.policyRepo.save(
+        this.policyRepo.create({
+          ...insertDefaults,
+          ...patchWithTs,
+          docId,
+        }),
+      );
+    } catch (err: unknown) {
+      if (isPgUniqueViolation(err)) {
+        const raced = await this.policyRepo.findOne({ where: { docId } });
+        if (raced) {
+          Object.assign(raced, patchWithTs);
+          return this.policyRepo.save(raced);
+        }
+      }
+      throw err;
+    }
+  }
 
   private async loadPoliciesSafe(): Promise<KbFreshnessPolicy[]> {
     try {

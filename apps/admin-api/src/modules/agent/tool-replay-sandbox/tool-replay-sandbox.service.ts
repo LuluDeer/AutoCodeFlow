@@ -1,14 +1,20 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   Optional,
 } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
+import {
+  isApiKeyUser,
+  type RequestUser,
+} from "../../../common/interfaces/auth-user.interface";
 import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import type { AutoPolicyRuleLike } from "../../approval-auto-policy/evaluator.util";
 import type { PermissionRuleLike } from "../../permission-rules/matcher.util";
+import { UserRole } from "../../users/entities/user.entity";
 import {
   TOOL_SANDBOX_MAX_BATCH_SIZE,
   TOOL_SANDBOX_MAX_POLICY_RULES_LOADED,
@@ -77,10 +83,48 @@ ORDER BY priority ASC, created_at ASC, id ASC
 LIMIT $4
 `.trim();
 
+const SQL_CHECK_PROJECT_MEMBERSHIP = `
+SELECT 1
+FROM "project_members"
+WHERE "projectId" = $1
+  AND "userId" = $2
+LIMIT 1
+`.trim();
+
+const SQL_CHECK_ACTIVE_EMPLOYEE_GRANT = `
+SELECT 1
+FROM "employee_grant"
+WHERE "employee_id" = $1
+  AND "user_id" = $2
+  AND "principal_kind" = 'user'
+  AND "status" = 'active'
+  AND ("expiry_at" IS NULL OR "expiry_at" > now())
+LIMIT 1
+`.trim();
+
 function normalizeOptionalScopeId(raw?: string | null): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolveCaller(user?: RequestUser | null): {
+  isAdmin: boolean;
+  userId: number | null;
+} {
+  if (!user) return { isAdmin: false, userId: null };
+  if (isApiKeyUser(user)) {
+    const id = Number(user.userId);
+    return {
+      isAdmin: false,
+      userId: Number.isInteger(id) && id > 0 ? id : null,
+    };
+  }
+  const id = Number(user.id);
+  return {
+    isAdmin: user.role === UserRole.ADMIN,
+    userId: Number.isInteger(id) && id > 0 ? id : null,
+  };
 }
 
 /**
@@ -89,6 +133,7 @@ function normalizeOptionalScopeId(raw?: string | null): string | null {
  * Hard guarantees:
  *  - ZERO tool execution (`executed: false`, `dryRunOnly: true`).
  *  - ZERO database writes (strictly read-only parameterized `SELECT` queries only).
+ *  - Fail-closed authorization on non-ADMIN `projectId` / `employeeId` scopes.
  *  - Fail-open degradation when optional policy tables are empty or unavailable.
  */
 @Injectable()
@@ -99,11 +144,19 @@ export class ToolReplaySandboxService {
 
   async preflight(
     input: ToolSandboxPreflightInput,
-    options?: { preDetectedPrototypeKeys?: readonly string[] },
+    options?: {
+      user?: RequestUser;
+      preDetectedPrototypeKeys?: readonly string[];
+    },
   ): Promise<ToolSandboxPreflightResult> {
     this.assertValidSingleInput(input);
     const projectId = normalizeOptionalScopeId(input.projectId);
     const employeeId = normalizeOptionalScopeId(input.employeeId);
+    await this.assertScopeAccess(
+      options?.user,
+      projectId ? [projectId] : [],
+      employeeId ? [employeeId] : [],
+    );
     const snapshot = await this.loadPolicySnapshot(projectId, employeeId);
     return runToolCallPreflightPure(
       input,
@@ -116,6 +169,7 @@ export class ToolReplaySandboxService {
   async preflightBatch(
     calls: readonly ToolSandboxPreflightInput[],
     options?: {
+      user?: RequestUser;
       preDetectedPrototypeKeysByIndex?: ReadonlyMap<number, readonly string[]>;
     },
   ): Promise<ToolSandboxPreflightBatchResult> {
@@ -129,9 +183,20 @@ export class ToolReplaySandboxService {
         `Batch preflight supports at most ${TOOL_SANDBOX_MAX_BATCH_SIZE} tool calls per request (got ${calls.length}).`,
       );
     }
+    const requestedProjectIds = new Set<string>();
+    const requestedEmployeeIds = new Set<string>();
     for (let i = 0; i < calls.length; i += 1) {
       this.assertValidSingleInput(calls[i], i);
+      const pid = normalizeOptionalScopeId(calls[i].projectId);
+      const eid = normalizeOptionalScopeId(calls[i].employeeId);
+      if (pid) requestedProjectIds.add(pid);
+      if (eid) requestedEmployeeIds.add(eid);
     }
+    await this.assertScopeAccess(
+      options?.user,
+      requestedProjectIds,
+      requestedEmployeeIds,
+    );
 
     const now = new Date();
     const scopeCache = new Map<string, ToolSandboxPolicySnapshot>();
@@ -215,6 +280,86 @@ export class ToolReplaySandboxService {
       throw new BadRequestException(
         `${prefix}toolName must be a non-empty string.`,
       );
+    }
+  }
+
+  private async assertScopeAccess(
+    user: RequestUser | undefined,
+    projectIds: Iterable<string>,
+    employeeIds: Iterable<string>,
+  ): Promise<void> {
+    const projects = new Set(projectIds);
+    const employees = new Set(employeeIds);
+    if (projects.size === 0 && employees.size === 0) {
+      return;
+    }
+
+    const caller = resolveCaller(user);
+    if (caller.isAdmin) {
+      return;
+    }
+
+    if (caller.userId === null || !this.dataSource) {
+      throw new ForbiddenException(
+        "Forbidden: caller is not authorized to inspect scoped policy rules.",
+      );
+    }
+
+    for (const projectId of projects) {
+      const member = await this.hasProjectMembership(projectId, caller.userId);
+      if (!member) {
+        throw new ForbiddenException(
+          "Forbidden: no access to requested project policy scope.",
+        );
+      }
+    }
+
+    for (const employeeId of employees) {
+      const granted = await this.hasActiveEmployeeGrant(
+        employeeId,
+        caller.userId,
+      );
+      if (!granted) {
+        throw new ForbiddenException(
+          "Forbidden: no active grant for requested employee policy scope.",
+        );
+      }
+    }
+  }
+
+  private async hasProjectMembership(
+    projectId: string,
+    userId: number,
+  ): Promise<boolean> {
+    try {
+      const rows = await this.runReadOnlySelect(SQL_CHECK_PROJECT_MEMBERSHIP, [
+        projectId,
+        userId,
+      ]);
+      return rows.length > 0;
+    } catch (err) {
+      this.logger.warn(
+        `[ToolReplaySandbox] Project membership check failed (fail-closed): ${sanitizeSecrets(err instanceof Error ? err.message : String(err), { maxLength: 200 })}`,
+      );
+      return false;
+    }
+  }
+
+  private async hasActiveEmployeeGrant(
+    employeeId: string,
+    userId: number,
+  ): Promise<boolean> {
+    try {
+      const rows = await this.runReadOnlySelect(
+        SQL_CHECK_ACTIVE_EMPLOYEE_GRANT,
+        [employeeId, userId],
+      );
+      return rows.length > 0;
+    } catch (err) {
+      this.logger.warn(
+        `[ToolReplaySandbox] Employee grant check failed (fail-closed): ${sanitizeSecrets(err instanceof Error ? err.message : String(err), { maxLength: 200 })}`,
+      );
+      return false;
     }
   }
 

@@ -5,6 +5,11 @@ import { EventLoopWatchdogService } from "./event-loop-watchdog.service";
 import { RuntimeOpsController } from "./runtime-ops.controller";
 import { StorageHygieneService } from "./storage-hygiene.service";
 import { WorkspaceBannersService } from "./workspace-banners.service";
+import {
+  TrafficLaneInterceptor,
+  TrafficLaneService,
+  TrafficLanesController,
+} from "./traffic-lanes";
 
 /**
  * 企业级运行时运维模块（零 DB 迁移）：
@@ -16,16 +21,20 @@ import { WorkspaceBannersService } from "./workspace-banners.service";
  */
 @Module({
   imports: [ConfigModule, SystemConfigModule],
-  controllers: [RuntimeOpsController],
+  controllers: [RuntimeOpsController, TrafficLanesController],
   providers: [
     WorkspaceBannersService,
     EventLoopWatchdogService,
     StorageHygieneService,
+    TrafficLaneService,
+    TrafficLaneInterceptor,
   ],
   exports: [
     WorkspaceBannersService,
     EventLoopWatchdogService,
     StorageHygieneService,
+    TrafficLaneService,
+    TrafficLaneInterceptor,
   ],
 })
 export class RuntimeOpsModule {}

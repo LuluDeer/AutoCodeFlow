@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   type ExecutionContext,
+  ForbiddenException,
   HttpStatus,
   RequestMethod,
   ValidationPipe,
@@ -17,6 +18,10 @@ import type { DataSource } from "typeorm";
 import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
+import type {
+  ApiKeyUser,
+  AuthUser,
+} from "../../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../../users/entities/user.entity";
 import {
   PreflightToolCallBatchDto,
@@ -33,17 +38,61 @@ import {
   TOOL_SANDBOX_MAX_BATCH_SIZE,
 } from "../tool-replay-sandbox.types";
 
+const ADMIN_USER: AuthUser = {
+  id: 1,
+  username: "admin",
+  email: "admin@example.com",
+  role: UserRole.ADMIN,
+  isActive: true,
+};
+
+const REGULAR_USER: AuthUser = {
+  id: 42,
+  username: "alice",
+  email: "alice@example.com",
+  role: UserRole.USER,
+  isActive: true,
+};
+
+const API_KEY_USER: ApiKeyUser = {
+  type: "apiKey",
+  userId: 42,
+  keyPrefix: "acf_test",
+  apiKeyId: 7,
+  scope: "readonly",
+};
+
 interface MockDbOptions {
   permissionRows?: Record<string, unknown>[];
   autoPolicyRows?: Record<string, unknown>[];
   permissionError?: unknown;
   autoPolicyError?: unknown;
+  projectMembers?: Array<{ projectId: string; userId: number }>;
+  employeeGrants?: Array<{ employeeId: string; userId: number }>;
+  projectMemberError?: unknown;
+  employeeGrantError?: unknown;
 }
 
 function createMockDataSource(options: MockDbOptions = {}) {
   const executedSql: Array<{ sql: string; params: unknown[] }> = [];
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     executedSql.push({ sql, params });
+    if (/FROM\s+"?project_members"?\b/i.test(sql)) {
+      if (options.projectMemberError) throw options.projectMemberError;
+      const [projectId, userId] = params;
+      const matched = (options.projectMembers ?? []).some(
+        (m) => m.projectId === projectId && m.userId === userId,
+      );
+      return matched ? [{ "?column?": 1 }] : [];
+    }
+    if (/FROM\s+"?employee_grant"?\b/i.test(sql)) {
+      if (options.employeeGrantError) throw options.employeeGrantError;
+      const [employeeId, userId] = params;
+      const matched = (options.employeeGrants ?? []).some(
+        (g) => g.employeeId === employeeId && g.userId === userId,
+      );
+      return matched ? [{ "?column?": 1 }] : [];
+    }
     if (/FROM\s+agent_permission_rules\b/i.test(sql)) {
       if (options.permissionError) throw options.permissionError;
       return options.permissionRows ?? [];
@@ -305,7 +354,7 @@ describe("ToolReplaySandboxService & ToolReplaySandboxController", () => {
         metatype: PreflightToolCallDto,
       })) as PreflightToolCallDto;
 
-      const res = await controller.preflight(dto, req);
+      const res = await controller.preflight(dto, REGULAR_USER, req);
 
       expect(res.executed).toBe(false);
       expect(res.hygiene.blocked).toBe(true);
@@ -406,12 +455,15 @@ describe("ToolReplaySandboxService & ToolReplaySandboxController", () => {
       });
       const service = new ToolReplaySandboxService(dataSource);
 
-      const res = await service.preflight({
-        toolName: "http_post",
-        projectId: "proj-1",
-        riskTier: "low",
-        args: { url: "https://admin.example.com/v1/users" },
-      });
+      const res = await service.preflight(
+        {
+          toolName: "http_post",
+          projectId: "proj-1",
+          riskTier: "low",
+          args: { url: "https://admin.example.com/v1/users" },
+        },
+        { user: ADMIN_USER },
+      );
 
       expect(res.governance.finalVerdict).toBe("deny");
       expect(res.governance.verdictSource).toBe("permission_deny");
@@ -551,34 +603,41 @@ describe("ToolReplaySandboxService & ToolReplaySandboxController", () => {
         });
       const service = new ToolReplaySandboxService(dataSource);
 
-      const batch = await service.preflightBatch([
-        // 1. allow (read-only shell)
-        { toolName: "run_shell", command: "git status", projectId: "proj-a" },
-        // 2. auto_approve
-        {
-          toolName: "write_note",
-          riskTier: "low",
-          args: { text: "ok" },
-          projectId: "proj-a",
-        },
-        // 3. require_approval (mutating shell)
-        {
-          toolName: "run_shell",
-          command: "npm run build",
-          projectId: "proj-a",
-        },
-        // 4. deny (hard-denied destructive shell)
-        { toolName: "run_shell", command: "rm -rf /", projectId: "proj-a" },
-        // 5. require_approval with 2 secret leaks
-        {
-          toolName: "http_get",
-          args: {
-            apiKey: "sk-proj-LeakSecretValue1234567890",
-            password: "plainPassword99",
+      const batch = await service.preflightBatch(
+        [
+          // 1. allow (read-only shell)
+          {
+            toolName: "run_shell",
+            command: "git status",
+            projectId: "proj-a",
           },
-          projectId: "proj-a",
-        },
-      ]);
+          // 2. auto_approve
+          {
+            toolName: "write_note",
+            riskTier: "low",
+            args: { text: "ok" },
+            projectId: "proj-a",
+          },
+          // 3. require_approval (mutating shell)
+          {
+            toolName: "run_shell",
+            command: "npm run build",
+            projectId: "proj-a",
+          },
+          // 4. deny (hard-denied destructive shell)
+          { toolName: "run_shell", command: "rm -rf /", projectId: "proj-a" },
+          // 5. require_approval with 2 secret leaks
+          {
+            toolName: "http_get",
+            args: {
+              apiKey: "sk-proj-LeakSecretValue1234567890",
+              password: "plainPassword99",
+            },
+            projectId: "proj-a",
+          },
+        ],
+        { user: ADMIN_USER },
+      );
 
       expect(batch.executed).toBe(false);
       expect(batch.dryRunOnly).toBe(true);
@@ -642,6 +701,195 @@ describe("ToolReplaySandboxService & ToolReplaySandboxController", () => {
       await expect(service.preflightBatch([])).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  // ─── Scope Authorization (Cross-Project & Cross-Employee IDOR Guard) ───────
+
+  describe("Scope Authorization — Cross-Project & Cross-Employee IDOR Prevention", () => {
+    it("denies non-ADMIN with 403 Forbidden on unauthorized projectId and runs zero policy rule queries", async () => {
+      const { dataSource, executedSql } = createMockDataSource({
+        projectMembers: [{ projectId: "proj-own", userId: REGULAR_USER.id }],
+      });
+      const controller = new ToolReplaySandboxController(
+        new ToolReplaySandboxService(dataSource),
+      );
+
+      await expect(
+        controller.preflight(
+          { toolName: "read_file", projectId: "proj-other" },
+          REGULAR_USER,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Checked project_members with exact column names, never loaded policy rules
+      expect(executedSql).toHaveLength(1);
+      expect(executedSql[0].sql).toContain('"project_members"');
+      expect(executedSql[0].sql).toContain('"projectId" = $1');
+      expect(executedSql[0].sql).toContain('"userId" = $2');
+      expect(executedSql[0].params).toEqual(["proj-other", REGULAR_USER.id]);
+    });
+
+    it("denies non-ADMIN with 403 Forbidden on unauthorized employeeId and runs zero policy rule queries", async () => {
+      const { dataSource, executedSql } = createMockDataSource({
+        employeeGrants: [{ employeeId: "emp-own", userId: REGULAR_USER.id }],
+      });
+      const controller = new ToolReplaySandboxController(
+        new ToolReplaySandboxService(dataSource),
+      );
+
+      await expect(
+        controller.preflight(
+          { toolName: "read_file", employeeId: "emp-other" },
+          REGULAR_USER,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(executedSql).toHaveLength(1);
+      expect(executedSql[0].sql).toContain('"employee_grant"');
+      expect(executedSql[0].sql).toContain('"employee_id" = $1');
+      expect(executedSql[0].sql).toContain('"user_id" = $2');
+      expect(executedSql[0].sql).toContain("\"principal_kind\" = 'user'");
+      expect(executedSql[0].sql).toContain("\"status\" = 'active'");
+      expect(executedSql[0].sql).toContain(
+        '("expiry_at" IS NULL OR "expiry_at" > now())',
+      );
+      expect(executedSql[0].params).toEqual(["emp-other", REGULAR_USER.id]);
+    });
+
+    it("allows non-ADMIN on own projectId and actively granted employeeId", async () => {
+      const { dataSource, executedSql } = createMockDataSource({
+        projectMembers: [{ projectId: "proj-own", userId: REGULAR_USER.id }],
+        employeeGrants: [{ employeeId: "emp-own", userId: REGULAR_USER.id }],
+      });
+      const controller = new ToolReplaySandboxController(
+        new ToolReplaySandboxService(dataSource),
+      );
+
+      const res = await controller.preflight(
+        {
+          toolName: "read_file",
+          projectId: "proj-own",
+          employeeId: "emp-own",
+        },
+        REGULAR_USER,
+      );
+
+      expect(res.executed).toBe(false);
+      expect(res.governance.finalVerdict).toBe("allow");
+      // 2 scope checks + 2 policy rule SELECTs
+      expect(executedSql).toHaveLength(4);
+    });
+
+    it("rejects non-ADMIN preflightBatch if any call targets an unauthorized projectId or employeeId, and allows authorized batches", async () => {
+      const { dataSource, executedSql } = createMockDataSource({
+        projectMembers: [{ projectId: "proj-own", userId: REGULAR_USER.id }],
+        employeeGrants: [{ employeeId: "emp-own", userId: REGULAR_USER.id }],
+      });
+      const controller = new ToolReplaySandboxController(
+        new ToolReplaySandboxService(dataSource),
+      );
+
+      await expect(
+        controller.preflightBatch(
+          {
+            calls: [
+              { toolName: "read_file", projectId: "proj-own" },
+              { toolName: "read_file", projectId: "proj-secret" },
+            ],
+          },
+          REGULAR_USER,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Policy rule tables were never queried because batch scope check failed up front
+      expect(
+        executedSql.some((q) => /agent_permission_rules/i.test(q.sql)),
+      ).toBe(false);
+
+      executedSql.length = 0;
+      const okBatch = await controller.preflightBatch(
+        {
+          calls: [
+            {
+              toolName: "read_file",
+              projectId: "proj-own",
+              employeeId: "emp-own",
+            },
+            {
+              toolName: "read_file",
+              projectId: "proj-own",
+              employeeId: "emp-own",
+            },
+          ],
+        },
+        REGULAR_USER,
+      );
+      expect(okBatch.totalCount).toBe(2);
+      expect(okBatch.allowedCount).toBe(2);
+      // Deduplicated: 1 project_members + 1 employee_grant + 2 policy rule queries
+      expect(executedSql).toHaveLength(4);
+    });
+
+    it("fails closed with 403 Forbidden for non-ADMIN when DB lookup errors or DataSource is absent, and treats ApiKeyUser as non-ADMIN", async () => {
+      const { dataSource: failingDs } = createMockDataSource({
+        projectMemberError: new Error("permission denied"),
+      });
+      const failingService = new ToolReplaySandboxService(failingDs);
+
+      await expect(
+        failingService.preflight(
+          { toolName: "read_file", projectId: "proj-1" },
+          { user: REGULAR_USER },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // No DataSource -> fail-closed 403 when scoped
+      const offlineService = new ToolReplaySandboxService(undefined);
+      await expect(
+        offlineService.preflight(
+          { toolName: "read_file", employeeId: "emp-1" },
+          { user: REGULAR_USER },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // ApiKeyUser cannot bypass scope check
+      const { dataSource: apiKeyDs } = createMockDataSource({
+        projectMembers: [
+          { projectId: "proj-own", userId: API_KEY_USER.userId },
+        ],
+      });
+      const apiKeyService = new ToolReplaySandboxService(apiKeyDs);
+      await expect(
+        apiKeyService.preflight(
+          { toolName: "read_file", projectId: "proj-other" },
+          { user: API_KEY_USER },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it("keeps ADMIN unrestricted across any projectId and employeeId without membership lookups", async () => {
+      const { dataSource, executedSql } = createMockDataSource();
+      const controller = new ToolReplaySandboxController(
+        new ToolReplaySandboxService(dataSource),
+      );
+
+      const res = await controller.preflight(
+        {
+          toolName: "read_file",
+          projectId: "any-proj",
+          employeeId: "any-emp",
+        },
+        ADMIN_USER,
+      );
+
+      expect(res.executed).toBe(false);
+      expect(res.governance.finalVerdict).toBe("allow");
+      // Only 2 policy rule queries; zero membership/grant checks
+      expect(executedSql).toHaveLength(2);
+      expect(
+        executedSql.some((q) => /project_members|employee_grant/i.test(q.sql)),
+      ).toBe(false);
     });
   });
 

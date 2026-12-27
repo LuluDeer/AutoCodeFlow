@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   HttpStatus,
   NotFoundException,
+  ValidationPipe,
 } from "@nestjs/common";
 import {
   GUARDS_METADATA,
@@ -38,6 +39,8 @@ import type {
 } from "../../project/entities/project-member.entity";
 import { UserRole } from "../../users/entities/user.entity";
 import {
+  CreateIncidentWarRoomDto,
+  CreateIncidentWarRoomEventDto,
   INCIDENT_POSTMORTEM_SCHEMA_VERSION,
   ListIncidentWarRoomsQueryDto,
 } from "../dto/incident-war-room.dto";
@@ -92,6 +95,7 @@ const ALICE_API_KEY: ApiKeyUser = {
   scope: "trigger",
 };
 
+const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 const PROJECT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PROJECT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const EXEC_1 = "11111111-1111-4111-8111-111111111111";
@@ -111,6 +115,18 @@ function matchesWhereClause<T extends object>(
   )) {
     if (expected === undefined) continue;
     const actual = (row as Record<string, unknown>)[key];
+    if (
+      expected &&
+      typeof expected === "object" &&
+      "_type" in (expected as Record<string, unknown>) &&
+      (expected as { _type: string })._type === "in" &&
+      Array.isArray((expected as { _value?: unknown[] })._value)
+    ) {
+      if (!(expected as { _value: unknown[] })._value.includes(actual)) {
+        return false;
+      }
+      continue;
+    }
     if (actual !== expected) return false;
   }
   return true;
@@ -164,6 +180,10 @@ function createHarness(opts: HarnessOptions = {}) {
     criteria: FindOptionsWhere<IncidentWarRoom>;
     partial: Partial<IncidentWarRoom>;
   }> = [];
+  const roomFindCalls: Array<FindManyOptions<IncidentWarRoom> | undefined> = [];
+  const roomFindAndCountCalls: Array<
+    FindManyOptions<IncidentWarRoom> | undefined
+  > = [];
   let roomSaveCount = 0;
 
   let clockMs = Date.parse("2026-12-27T01:00:00.000Z");
@@ -204,6 +224,7 @@ function createHarness(opts: HarnessOptions = {}) {
     find: async (
       options?: FindManyOptions<IncidentWarRoom>,
     ): Promise<IncidentWarRoom[]> => {
+      roomFindCalls.push(options);
       const where = options?.where as
         | FindOptionsWhere<IncidentWarRoom>
         | FindOptionsWhere<IncidentWarRoom>[]
@@ -211,6 +232,30 @@ function createHarness(opts: HarnessOptions = {}) {
       return [...roomsStore.values()]
         .filter((row) => matchesWhere(row, where))
         .map(cloneRoom);
+    },
+    findAndCount: async (
+      options?: FindManyOptions<IncidentWarRoom>,
+    ): Promise<[IncidentWarRoom[], number]> => {
+      roomFindAndCountCalls.push(options);
+      const where = options?.where as
+        | FindOptionsWhere<IncidentWarRoom>
+        | FindOptionsWhere<IncidentWarRoom>[]
+        | undefined;
+      const matched = [...roomsStore.values()]
+        .filter((row) => matchesWhere(row, where))
+        .sort((a, b) => {
+          const updDiff = b.updatedAt.getTime() - a.updatedAt.getTime();
+          if (updDiff !== 0) return updDiff;
+          const createdDiff = b.createdAt.getTime() - a.createdAt.getTime();
+          if (createdDiff !== 0) return createdDiff;
+          return String(b.id).localeCompare(String(a.id));
+        });
+      const total = matched.length;
+      const limited =
+        typeof options?.take === "number"
+          ? matched.slice(0, options.take)
+          : matched;
+      return [limited.map(cloneRoom), total];
     },
     findOne: async (
       options: FindOneOptions<IncidentWarRoom>,
@@ -345,6 +390,8 @@ function createHarness(opts: HarnessOptions = {}) {
     eventsStore,
     auditLogs,
     roomUpdateCalls,
+    roomFindCalls,
+    roomFindAndCountCalls,
     getRoomSaveCount: () => roomSaveCount,
     addMembership,
   };
@@ -474,7 +521,7 @@ describe("IncidentWarRoomService — RBAC, Project Isolation & Ownership", () =>
     ).rejects.toThrow(NotFoundException);
   });
 
-  it("enforces project membership on create, list, detail, events, postmortem, and creator/lead/ADMIN on PATCH", async () => {
+  it("enforces project membership on read, editor/admin role on create/appendEvent (viewer gets 403), and creator/lead/ADMIN on PATCH", async () => {
     const { service, addMembership } = createHarness();
     addMembership(PROJECT_A, ALICE.id, "editor");
     addMembership(PROJECT_A, BOB.id, "viewer");
@@ -487,7 +534,15 @@ describe("IncidentWarRoomService — RBAC, Project Isolation & Ownership", () =>
       }),
     ).rejects.toThrow(ForbiddenException);
 
-    // Member Alice opens a project-scoped war room (lead defaults to Alice)
+    // Read-only project viewer Bob cannot open a project-scoped war room (403)
+    await expect(
+      service.createWarRoom(BOB, {
+        title: "Viewer attempted war room",
+        projectId: PROJECT_A,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Editor Alice opens a project-scoped war room (lead defaults to Alice)
     const roomA = await service.createWarRoom(ALICE, {
       title: "Payment webhook queue saturation",
       severity: "SEV1",
@@ -503,32 +558,48 @@ describe("IncidentWarRoomService — RBAC, Project Isolation & Ownership", () =>
       projectId: PROJECT_B,
     });
 
-    // Bob (member of PROJECT_A only) sees roomA, NOT roomB
+    // Bob (viewer of PROJECT_A only) sees roomA, NOT roomB
     const bobList = await service.listWarRooms(BOB);
     expect(bobList.total).toBe(1);
     expect(bobList.items[0].id).toBe(roomA.id);
 
-    // Bob can read detail, append timeline event, and export postmortem on roomA
+    // Bob (viewer) retains read access on detail and postmortem export
     const bobDetail = await service.getWarRoomDetail(BOB, roomA.id);
     expect(bobDetail.id).toBe(roomA.id);
-
-    const bobEvent = await service.appendEvent(BOB, roomA.id, {
-      eventKind: "triage",
-      title: "Confirmed queue backlog on shard 3",
-      detail: "Depth exceeded 12,000 messages.",
-    });
-    expect(bobEvent.actorUserId).toBe(BOB.id);
 
     const bobExport = await service.generatePostmortem(BOB, roomA.id);
     expect(bobExport.warRoomId).toBe(roomA.id);
 
-    // Bob is neither ADMIN, creator, nor lead -> PATCH must return 403 Forbidden
+    // Bob (viewer) gets 403 Forbidden on mutations: appendEvent AND updateWarRoom
+    await expect(
+      service.appendEvent(BOB, roomA.id, {
+        eventKind: "triage",
+        title: "Viewer attempted timeline write",
+        detail: "Read-only viewer must not mutate timeline.",
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
     await expect(
       service.updateWarRoom(BOB, roomA.id, { status: "mitigating" }),
     ).rejects.toThrow(ForbiddenException);
 
-    // Alice transfers lead to Bob -> Bob can now PATCH!
+    // Project editor Charlie CAN append timeline events even without being creator/lead
+    addMembership(PROJECT_A, CHARLIE.id, "editor");
+    const editorEvent = await service.appendEvent(CHARLIE, roomA.id, {
+      eventKind: "triage",
+      title: "Confirmed queue backlog on shard 3",
+      detail: "Depth exceeded 12,000 messages.",
+    });
+    expect(editorEvent.actorUserId).toBe(CHARLIE.id);
+
+    // Alice transfers lead to Bob -> Bob (as leadUserId) can now appendEvent AND PATCH
     await service.updateWarRoom(ALICE, roomA.id, { leadUserId: BOB.id });
+    const bobLeadEvent = await service.appendEvent(BOB, roomA.id, {
+      eventKind: "mitigation",
+      title: "Scaled worker pool as assigned lead",
+    });
+    expect(bobLeadEvent.actorUserId).toBe(BOB.id);
+
     const patchedByNewLead = await service.updateWarRoom(BOB, roomA.id, {
       status: "mitigating",
       statusNote: "Scaled worker replicas from 4 to 12.",
@@ -540,6 +611,49 @@ describe("IncidentWarRoomService — RBAC, Project Isolation & Ownership", () =>
     expect((await service.getWarRoomDetail(ADMIN_USER, roomB.id)).id).toBe(
       roomB.id,
     );
+  });
+
+  it("pushes ordering, bounded take, and SQL visibility clauses into findAndCount in listWarRooms", async () => {
+    const { service, addMembership, roomFindCalls, roomFindAndCountCalls } =
+      createHarness();
+    addMembership(PROJECT_A, ALICE.id, "editor");
+    addMembership(PROJECT_A, BOB.id, "viewer");
+
+    const r1 = await service.createWarRoom(ALICE, {
+      title: "Room 1",
+      projectId: PROJECT_A,
+    });
+    const r2 = await service.createWarRoom(ALICE, {
+      title: "Room 2",
+      projectId: PROJECT_A,
+    });
+    const r3 = await service.createWarRoom(ALICE, {
+      title: "Room 3",
+      projectId: PROJECT_A,
+    });
+    await service.createWarRoom(ADMIN_USER, {
+      title: "Admin Room B",
+      projectId: PROJECT_B,
+    });
+
+    const bobLimited = await service.listWarRooms(BOB, { limit: 2 });
+    expect(bobLimited.total).toBe(3);
+    expect(bobLimited.items).toHaveLength(2);
+    expect(bobLimited.items.map((item) => item.id)).toEqual([r3.id, r2.id]);
+    expect(bobLimited.items.map((item) => item.id)).not.toContain(r1.id);
+
+    // Must never perform an unbounded warRooms.find() table scan
+    expect(roomFindCalls).toHaveLength(0);
+    expect(roomFindAndCountCalls).toHaveLength(1);
+    const call = roomFindAndCountCalls[0]!;
+    expect(call.take).toBe(2);
+    expect(call.order).toEqual({
+      updatedAt: "DESC",
+      createdAt: "DESC",
+      id: "DESC",
+    });
+    expect(Array.isArray(call.where)).toBe(true);
+    expect(call.where).toHaveLength(3);
   });
 
   it("treats API key principals as non-ADMIN and fails closed on project_members lookup errors", async () => {
@@ -990,5 +1104,60 @@ describe("IncidentWarRoomController — Route Ordering, AuthZ Metadata & Query D
     expect(dto.severity).toBeUndefined();
     expect(dto.projectId).toBeUndefined();
     expect(dto.limit).toBe(25);
+  });
+
+  it("accepts DEFAULT_PROJECT_ID (non-RFC-4122 version-0 UUID) through ValidationPipe and rejects non-UUID strings with 400", async () => {
+    const pipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+    const validQuery = (await pipe.transform(
+      { projectId: DEFAULT_PROJECT_ID },
+      { type: "query", metatype: ListIncidentWarRoomsQueryDto },
+    )) as ListIncidentWarRoomsQueryDto;
+    expect(validQuery.projectId).toBe(DEFAULT_PROJECT_ID);
+
+    const validCreate = (await pipe.transform(
+      { title: "Default project incident", projectId: DEFAULT_PROJECT_ID },
+      { type: "body", metatype: CreateIncidentWarRoomDto },
+    )) as CreateIncidentWarRoomDto;
+    expect(validCreate.projectId).toBe(DEFAULT_PROJECT_ID);
+
+    const validEvent = (await pipe.transform(
+      {
+        eventKind: "triage",
+        title: "Investigating default project",
+        actorEmployeeId: DEFAULT_PROJECT_ID,
+      },
+      { type: "body", metatype: CreateIncidentWarRoomEventDto },
+    )) as CreateIncidentWarRoomEventDto;
+    expect(validEvent.actorEmployeeId).toBe(DEFAULT_PROJECT_ID);
+
+    await expect(
+      pipe.transform(
+        { projectId: "not-a-uuid" },
+        { type: "query", metatype: ListIncidentWarRoomsQueryDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        { title: "Invalid project", projectId: "not-a-uuid" },
+        { type: "body", metatype: CreateIncidentWarRoomDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        {
+          eventKind: "triage",
+          title: "Invalid employee UUID",
+          actorEmployeeId: "not-a-uuid",
+        },
+        { type: "body", metatype: CreateIncidentWarRoomEventDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 });

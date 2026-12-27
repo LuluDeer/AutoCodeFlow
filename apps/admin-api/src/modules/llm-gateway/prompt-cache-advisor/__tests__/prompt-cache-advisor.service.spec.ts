@@ -1,10 +1,11 @@
 import "reflect-metadata";
-import { HttpStatus } from "@nestjs/common";
+import { type ExecutionContext, HttpStatus } from "@nestjs/common";
 import {
   GUARDS_METADATA,
   HTTP_CODE_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { Reflector } from "@nestjs/core";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import type { DataSource } from "typeorm";
@@ -12,6 +13,8 @@ import type { DataSource } from "typeorm";
 import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
+import { RolesGuard } from "../../../../common/guards/roles.guard";
+import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../../users/entities/user.entity";
 import {
   AnalyzePromptPrefixRequestDto,
@@ -636,7 +639,35 @@ describe("PromptCacheAdvisorService — SQL aggregation, pricing & fail-open", (
 });
 
 describe("PromptCacheAdvisorController — AuthZ metadata, HTTP codes & DTO validation", () => {
-  it("enforces JwtAuthGuard, @Roles(ADMIN, USER), HTTP 200 on POST, and zero @WriteGuard decorators", () => {
+  const ADMIN_USER: AuthUser = {
+    id: 1,
+    username: "admin",
+    email: "admin@example.com",
+    role: UserRole.ADMIN,
+    isActive: true,
+  };
+  const REGULAR_USER: AuthUser = {
+    id: 42,
+    username: "alice",
+    email: "alice@example.com",
+    role: UserRole.USER,
+    isActive: true,
+  };
+
+  function makeRoleContext(
+    handler: (...args: never[]) => unknown,
+    role: UserRole,
+  ): ExecutionContext {
+    return {
+      getHandler: () => handler,
+      getClass: () => PromptCacheAdvisorController,
+      switchToHttp: () => ({
+        getRequest: () => ({ user: { id: 1, role } }),
+      }),
+    } as unknown as ExecutionContext;
+  }
+
+  it("enforces JwtAuthGuard, ADMIN-only GET /report (403 for USER), ADMIN+USER on POST /analyze-prefix, HTTP 200 on POST, and zero @WriteGuard decorators", () => {
     const proto = PromptCacheAdvisorController.prototype;
 
     expect(
@@ -651,10 +682,9 @@ describe("PromptCacheAdvisorController — AuthZ metadata, HTTP codes & DTO vali
 
     expect(
       Reflect.getMetadata(ROLES_KEY, PromptCacheAdvisorController),
-    ).toEqual([UserRole.ADMIN, UserRole.USER]);
+    ).toEqual([UserRole.ADMIN]);
     expect(Reflect.getMetadata(ROLES_KEY, proto.getReport)).toEqual([
       UserRole.ADMIN,
-      UserRole.USER,
     ]);
     expect(Reflect.getMetadata(ROLES_KEY, proto.analyzePrefix)).toEqual([
       UserRole.ADMIN,
@@ -675,6 +705,106 @@ describe("PromptCacheAdvisorController — AuthZ metadata, HTTP codes & DTO vali
     expect(
       Reflect.getMetadata(WRITE_GUARD_KEY, proto.analyzePrefix),
     ).toBeUndefined();
+
+    // RolesGuard denies USER (HTTP 403) on GET /report, allows ADMIN on GET /report,
+    // and allows both ADMIN and USER on POST /analyze-prefix
+    const rolesGuard = new RolesGuard(new Reflector());
+    expect(
+      rolesGuard.canActivate(makeRoleContext(proto.getReport, UserRole.USER)),
+    ).toBe(false);
+    expect(
+      rolesGuard.canActivate(makeRoleContext(proto.getReport, UserRole.ADMIN)),
+    ).toBe(true);
+    expect(
+      rolesGuard.canActivate(
+        makeRoleContext(proto.analyzePrefix, UserRole.USER),
+      ),
+    ).toBe(true);
+    expect(
+      rolesGuard.canActivate(
+        makeRoleContext(proto.analyzePrefix, UserRole.ADMIN),
+      ),
+    ).toBe(true);
+  });
+
+  it("skips org custom model_prices/system_configs lookups for non-ADMIN on analyzePrefix while allowing ADMIN to use org price overrides", async () => {
+    const { dataSource, queryMock } = makeMockDataSource(async (sql) => {
+      if (sql.includes('FROM "model_prices"')) {
+        return [
+          {
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            inputMicroUsdPer1k: "9999",
+            outputMicroUsdPer1k: "19999",
+            cacheReadMicroUsdPer1k: "111",
+            cacheWriteMicroUsdPer1k: null,
+            tieredPricing: null,
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            provider: "private-cluster",
+            model: "org-secret-model-v9",
+            inputMicroUsdPer1k: "7777",
+            outputMicroUsdPer1k: "15555",
+            cacheReadMicroUsdPer1k: "777",
+            cacheWriteMicroUsdPer1k: null,
+            tieredPricing: null,
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
+          },
+        ];
+      }
+      if (sql.includes('FROM "system_configs"')) {
+        return [];
+      }
+      return [];
+    });
+
+    const service = new PromptCacheAdvisorService(dataSource);
+    const controller = new PromptCacheAdvisorController(service);
+
+    // Non-ADMIN calling analyzePrefix for a custom org model -> ZERO DB queries, falls back to default_benchmark
+    const userCustomRes = await controller.analyzePrefix(
+      {
+        systemPrompt: `Current time: 2026-12-27T03:47:52Z\n\n${buildLongStaticRules(50)}`,
+        providerId: "private-cluster",
+        model: "org-secret-model-v9",
+      },
+      REGULAR_USER,
+    );
+    expect(queryMock).not.toHaveBeenCalled();
+    expect(userCustomRes.savingsAssumptions.pricingSource).toBe(
+      "default_benchmark",
+    );
+    expect(userCustomRes.savingsAssumptions.inputMicroUsdPer1k).not.toBe(7777);
+
+    // Non-ADMIN calling analyzePrefix for a bundled model -> ZERO DB queries, uses bundled_catalog instead of custom org rate 9999
+    const userBundledRes = await controller.analyzePrefix(
+      {
+        systemPrompt: `Current time: 2026-12-27T03:47:52Z\n\n${buildLongStaticRules(50)}`,
+        providerId: "anthropic",
+        model: "claude-sonnet-4",
+      },
+      REGULAR_USER,
+    );
+    expect(queryMock).not.toHaveBeenCalled();
+    expect(userBundledRes.savingsAssumptions.pricingSource).toBe(
+      "bundled_catalog",
+    );
+    expect(userBundledRes.savingsAssumptions.inputMicroUsdPer1k).not.toBe(9999);
+
+    // ADMIN calling analyzePrefix DOES read org model_prices override
+    const adminRes = await controller.analyzePrefix(
+      {
+        systemPrompt: `Current time: 2026-12-27T03:47:52Z\n\n${buildLongStaticRules(50)}`,
+        providerId: "anthropic",
+        model: "claude-sonnet-4",
+      },
+      ADMIN_USER,
+    );
+    expect(queryMock).toHaveBeenCalled();
+    expect(adminRes.savingsAssumptions.pricingSource).toBe("model_price_table");
+    expect(adminRes.savingsAssumptions.inputMicroUsdPer1k).toBe(9999);
+    expect(adminRes.savingsAssumptions.cacheReadMicroUsdPer1k).toBe(111);
   });
 
   it("delegates controller endpoints cleanly to PromptCacheAdvisorService", async () => {
@@ -685,10 +815,13 @@ describe("PromptCacheAdvisorController — AuthZ metadata, HTTP codes & DTO vali
     expect(report.windowDays).toBe(14);
     expect(report.degraded).toBe(true);
 
-    const analysis = await controller.analyzePrefix({
-      systemPrompt: "Short prompt",
-      toolNames: ["b_tool", "a_tool"],
-    });
+    const analysis = await controller.analyzePrefix(
+      {
+        systemPrompt: "Short prompt",
+        toolNames: ["b_tool", "a_tool"],
+      },
+      REGULAR_USER,
+    );
     expect(analysis.findings.map((f) => f.code)).toEqual([
       "unsorted_or_unstable_tools",
       "below_cache_min_tokens",

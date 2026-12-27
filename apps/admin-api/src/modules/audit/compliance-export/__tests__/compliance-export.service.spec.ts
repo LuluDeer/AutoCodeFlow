@@ -864,6 +864,63 @@ describe("Tamper-Evident Audit Chain Verifier & Compliance Evidence Bundle Expor
       expect(capped.truncated).toBe(true);
     });
 
+    it("sets bundle.truncated=true when auditRead hits fetchCap even if domain filter matches fewer than limit rows", async () => {
+      // With limit=10, auditFetchCap = Math.min(10 + 500, 4001) = 510.
+      // Provide 510 audit rows where only 1 matches `access_and_rbac` and 509 do not.
+      const limit = 10;
+      const auditFetchCap = limit + 500;
+      const denseAuditRows: AuditLogRawRow[] = [
+        {
+          id: 1,
+          userId: 1,
+          username: "alice",
+          action: "permission_rules.update",
+          resource: "permission_rule",
+          resourceId: "rule-1",
+          detail: { reason: "matched domain" },
+          ip: "10.0.0.1",
+          result: "success",
+          createdAt: "2026-12-20T08:00:00.000Z",
+        },
+      ];
+      for (let i = 2; i <= auditFetchCap; i += 1) {
+        denseAuditRows.push({
+          id: i,
+          userId: 2,
+          username: "bob",
+          action: "env_promotion.bundle.apply",
+          resource: "env_promotion",
+          resourceId: `promo-${i}`,
+          detail: { targetEnv: "staging" },
+          ip: "10.0.0.2",
+          result: "success",
+          createdAt: "2026-12-21T08:00:00.000Z",
+        });
+      }
+
+      const { service } = makeHarness({
+        auditRows: denseAuditRows,
+        approvalRows: [],
+        autoPolicyRows: [],
+      });
+
+      const res = await service.generate(
+        {
+          from: "2026-12-01T00:00:00.000Z",
+          to: "2026-12-27T00:00:00.000Z",
+          domains: ["access_and_rbac"],
+          limit,
+        },
+        ADMIN_USER,
+        FIXED_NOW,
+      );
+
+      expect(res.recordCount).toBe(1);
+      expect(res.recordCount).toBeLessThan(limit);
+      expect(res.truncated).toBe(true);
+      expect(res.bundle.truncated).toBe(true);
+    });
+
     it("degrades fail-open on missing optional tables (PG 42P01) and handles legacy agent_approvals (PG 42703)", async () => {
       const { service } = makeHarness({
         approvalRows: makePgError(

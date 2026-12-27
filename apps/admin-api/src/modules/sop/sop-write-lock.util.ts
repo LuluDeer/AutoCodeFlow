@@ -63,6 +63,7 @@ export interface SopAssignGuardInput {
   executorId: string;
   parentSessionId?: string | null;
   assignedBy: string;
+  initialProgressJson?: Record<string, unknown> | null;
 }
 
 /** 能力读取端口的最小形状（helper 不反向依赖 ExecutorService）。 */
@@ -105,6 +106,7 @@ export async function createAssignmentWithSopLock(
       maxRounds: resolveMaxRounds(fm),
       parentSessionId: input.parentSessionId ?? null,
       assignedBy: input.assignedBy,
+      progressJson: input.initialProgressJson ?? null,
     });
     const savedAssignment = await tx.assignments.save(assignment);
     return { savedAssignment, sop, version };

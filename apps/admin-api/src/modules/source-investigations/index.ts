@@ -1,0 +1,65 @@
+export { SourceInvestigationsModule } from "./source-investigations.module";
+export { SourceInvestigationsController } from "./source-investigations.controller";
+export {
+  SOURCE_INVESTIGATION_HTTP_DISPATCHER,
+  SOURCE_INVESTIGATION_URL_VALIDATOR,
+  SourceInvestigationsService,
+  type SourceInvestigationHttpDispatcher,
+  type SourceInvestigationUrlValidator,
+  type SourceWritebackHttpDispatchRequest,
+  type SourceWritebackHttpDispatchResult,
+} from "./source-investigations.service";
+export {
+  SOURCE_INVESTIGATION_AUDIT_ACTIONS,
+  SOURCE_INVESTIGATION_AUDIT_RESOURCE,
+  SOURCE_INVESTIGATION_KINDS,
+  SOURCE_INVESTIGATION_STATUSES,
+  SourceInvestigationRun,
+  type ExternalSourceFacts,
+  type SourceInvestigationKind,
+  type SourceInvestigationStatus,
+} from "./entities/source-investigation-run.entity";
+export {
+  SOURCE_WRITEBACK_ORIGINS,
+  SOURCE_WRITEBACK_OUTCOMES,
+  SourceWritebackLog,
+  type SourceWritebackOrigin,
+  type SourceWritebackOutcome,
+} from "./entities/source-writeback-log.entity";
+export {
+  BOT_ATTRIBUTION_MARKER,
+  CLOSED_OR_RESOLVED_EXTERNAL_STATES,
+  MAX_FACT_LABELS,
+  MAX_FACT_STRING_LENGTH,
+  MAX_TARGET_STATUS_LENGTH,
+  MAX_WRITEBACK_COMMENT_LENGTH,
+  canonicalizeWritebackPayload,
+  isBotAssignee,
+  isClosedOrResolvedState,
+  normalizeExternalSourceFacts,
+  prepareRedactedWriteback,
+  reconcileExternalSourceFacts,
+  type PrepareRedactedWritebackInput,
+  type PreparedRedactedWriteback,
+  type SourceFactDiff,
+  type SourceFactDiffField,
+  type SourceReconcileResult,
+} from "./source-investigations.util";
+export {
+  CreateSourceInvestigationDto,
+  DEFAULT_INVESTIGATION_LIST_LIMIT,
+  ExecuteSourceWritebackDto,
+  ExecuteSourceWritebackResponseDto,
+  ListSourceInvestigationsQueryDto,
+  MAX_INVESTIGATION_LIST_LIMIT,
+  PreviewSourceWritebackDto,
+  ReconcileSourceInvestigationDto,
+  ReconcileSourceInvestigationResponseDto,
+  ResumeSourceInvestigationDto,
+  SourceFactDiffDto,
+  SourceInvestigationDetailDto,
+  SourceInvestigationListResponseDto,
+  SourceInvestigationRunViewDto,
+  SourceWritebackLogViewDto,
+  SourceWritebackPreviewDto,
+} from "./dto/source-investigations.dto";

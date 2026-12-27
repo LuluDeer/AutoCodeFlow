@@ -77,10 +77,14 @@ export class RunbookPacksController {
     summary: "查询 Runbook Pack 安装历史与已创建资源快照",
   })
   @ApiOkResponse({ type: RunbookPackInstallListResponseDto })
+  @ApiForbiddenResponse({
+    description: "非管理员按未授权项目 ID 过滤安装历史时返回 403",
+  })
   listInstalls(
     @Query() query: ListRunbookPackInstallsQueryDto,
+    @CurrentUser() user: RequestUser,
   ): Promise<RunbookPackInstallListResponseDto> {
-    return this.service.listInstalls(query);
+    return this.service.listInstalls(query, user);
   }
 
   @Post("custom")

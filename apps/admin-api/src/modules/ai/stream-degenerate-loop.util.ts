@@ -51,7 +51,7 @@ const BASE64_ZERO_OR_PADDING_RE = /^[A=]+$/;
  * and Markdown table cells (`| N/A |`), exempt up to `borderRunawayChars`.
  */
 const REPETITIVE_LITERAL_OR_SEPARATOR_RE =
-  /^(?:0+|null|none|nil|n\/a|true|false|""|''|\?|[-\s=|_:+*~.#/\\,;'"`[\]{}()])+$/i;
+  /^(?:null|none|nil|n\/a|true|false|[0?\-\s=|_:+*~.#/\\,;'"`[\]{}()])+$/i;
 
 export type DegenerateLoopReason =
   "cyclic_repetition" | "whitespace_runaway" | "repeated_lines";

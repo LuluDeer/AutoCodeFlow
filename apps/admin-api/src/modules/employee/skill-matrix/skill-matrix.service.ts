@@ -9,6 +9,11 @@ import {
   isApiKeyUser,
   type RequestUser,
 } from "../../../common/interfaces/auth-user.interface";
+import {
+  canViewCapability,
+  isAdminViewer,
+  type CapabilityViewer,
+} from "../../capability/capability-visibility";
 import { UserRole } from "../../users/entities/user.entity";
 import type {
   HandoverPlanRequestDto,
@@ -87,6 +92,7 @@ interface RawCapabilityRow {
   label: string | null;
   visibility: string | null;
   enabled: boolean;
+  createdBy?: string | null;
   owner: string | null;
   backer: string | null;
 }
@@ -262,6 +268,20 @@ function resolveActorContext(actor?: RequestUser | null): {
   };
 }
 
+function toCapabilityViewer(
+  actor?: RequestUser | null,
+): CapabilityViewer | null {
+  if (!actor) return null;
+  if (isApiKeyUser(actor)) {
+    return { id: actor.userId, role: UserRole.USER };
+  }
+  return {
+    id: typeof actor.id === "number" ? actor.id : undefined,
+    username: actor.username || undefined,
+    role: actor.role,
+  };
+}
+
 /**
  * Governed Digital Employee Capability Matrix, SPOF Overlap Analyzer & Safe Handover Service.
  *
@@ -346,7 +366,7 @@ export class EmployeeSkillMatrixService {
       employeeIds.length > 0
         ? this.loadEnvBindings(employeeIds, degradedSources)
         : Promise.resolve<RawEnvBindingRow[]>([]),
-      this.loadCapabilities(degradedSources),
+      this.loadCapabilities(actor, degradedSources),
       employeeIds.length > 0
         ? this.loadActiveTriggers(employeeIds, degradedSources)
         : Promise.resolve<RawTriggerRow[]>([]),
@@ -422,13 +442,14 @@ export class EmployeeSkillMatrixService {
     if (!targetRow) {
       throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
     }
+    const normalizedEmployeeId = targetRow.id;
 
     const degradedSources: string[] = [];
 
     // Load full non-archived fleet so replacement candidates can be ranked cleanly
     const fleetRows = await this.loadEmployees(null, null, degradedSources);
     const allEmployeesMap = new Map<string, RawEmployeeRow>();
-    allEmployeesMap.set(targetRow.id, targetRow);
+    allEmployeesMap.set(normalizedEmployeeId, targetRow);
     for (const row of fleetRows) {
       allEmployeesMap.set(row.id, row);
     }
@@ -448,11 +469,11 @@ export class EmployeeSkillMatrixService {
       this.loadEmployeeVersions(allEmployeeIds, degradedSources),
       this.loadEnvBindings(allEmployeeIds, degradedSources),
       this.loadActiveTriggers(allEmployeeIds, degradedSources),
-      this.loadTriggerRunStats([employeeId], now, degradedSources),
+      this.loadTriggerRunStats([normalizedEmployeeId], now, degradedSources),
       this.loadActiveTopicSubscriptions(allEmployeeIds, degradedSources),
       this.loadActiveOrchestrationNodes(degradedSources),
-      this.loadActiveOwnedGraphs(employeeId, degradedSources),
-      this.loadActiveGrants([employeeId], now, degradedSources),
+      this.loadActiveOwnedGraphs(normalizedEmployeeId, degradedSources),
+      this.loadActiveGrants([normalizedEmployeeId], now, degradedSources),
     ]);
 
     const allEmployeeIdSet = new Set(allEmployeeIds);
@@ -461,8 +482,12 @@ export class EmployeeSkillMatrixService {
       versions,
       new Map<string, number>(),
     );
-    const targetInput = employeeInputs.find((e) => e.id === employeeId)!;
-    const candidateInputs = employeeInputs.filter((e) => e.id !== employeeId);
+    const targetInput = employeeInputs.find(
+      (e) => e.id === normalizedEmployeeId,
+    )!;
+    const candidateInputs = employeeInputs.filter(
+      (e) => e.id !== normalizedEmployeeId,
+    );
 
     const mappedBindings = this.mapEnvBindings(allBindings);
     const candidateBindingsByEmployeeId = new Map<
@@ -471,7 +496,7 @@ export class EmployeeSkillMatrixService {
     >();
     const targetBindings: SkillMatrixEnvBindingInput[] = [];
     for (const binding of mappedBindings) {
-      if (binding.employeeId === employeeId) {
+      if (binding.employeeId === normalizedEmployeeId) {
         targetBindings.push(binding);
       } else {
         const list =
@@ -494,7 +519,7 @@ export class EmployeeSkillMatrixService {
     // Compute active load per candidate so tie-breaking favors less burdened backups
     const candidateLoadByEmployeeId = new Map<string, number>();
     for (const t of allTriggerInputs) {
-      if (!t.enabled || t.employeeId === employeeId) continue;
+      if (!t.enabled || t.employeeId === normalizedEmployeeId) continue;
       candidateLoadByEmployeeId.set(
         t.employeeId,
         (candidateLoadByEmployeeId.get(t.employeeId) ?? 0) + 1,
@@ -504,7 +529,7 @@ export class EmployeeSkillMatrixService {
       if (
         node.graphStatus !== "active" ||
         !node.employeeId ||
-        node.employeeId === employeeId
+        node.employeeId === normalizedEmployeeId
       ) {
         continue;
       }
@@ -515,10 +540,10 @@ export class EmployeeSkillMatrixService {
     }
 
     const targetTriggers = allTriggerInputs.filter(
-      (t) => t.employeeId === employeeId,
+      (t) => t.employeeId === normalizedEmployeeId,
     );
     const targetGraphNodes = mappedGraphNodes.filter(
-      (n) => n.employeeId === employeeId,
+      (n) => n.employeeId === normalizedEmployeeId,
     );
     const mappedOwnedGraphs: HandoverOwnedGraphInput[] = ownedGraphs.map(
       (g) => ({
@@ -912,9 +937,41 @@ export class EmployeeSkillMatrixService {
   }
 
   private async loadCapabilities(
+    actor: RequestUser | null | undefined,
     degradedSources: string[],
   ): Promise<RawCapabilityRow[]> {
-    return this.safeQueryRows<RawCapabilityRow>(
+    const viewer = toCapabilityViewer(actor);
+    const isAdmin = isAdminViewer(viewer);
+    const whereClauses: string[] = [`c."enabled" = true`];
+    const params: unknown[] = [];
+
+    if (!isAdmin) {
+      const ownerOr: string[] = [];
+      if (viewer?.id !== undefined) {
+        params.push(`user:${viewer.id}|%`);
+        const idIdx = params.length;
+        ownerOr.push(
+          `c."createdBy" LIKE $${idIdx}`,
+          `c."owner" LIKE $${idIdx}`,
+        );
+      }
+      if (viewer?.username) {
+        params.push(viewer.username);
+        const nameIdx = params.length;
+        ownerOr.push(`c."createdBy" = $${nameIdx}`, `c."owner" = $${nameIdx}`);
+      }
+      const privateMatch = ownerOr.length
+        ? `(${ownerOr.join(" OR ")})`
+        : "FALSE";
+      whereClauses.push(
+        `(c."visibility" = 'global' OR (c."visibility" = 'private' AND ${privateMatch}))`,
+      );
+    }
+
+    params.push(MAX_AUX_SCAN);
+    const limitParam = `$${params.length}`;
+
+    const rows = await this.safeQueryRows<RawCapabilityRow>(
       SKILL_MATRIX_SOURCES.capabilities,
       `
       SELECT
@@ -924,15 +981,31 @@ export class EmployeeSkillMatrixService {
         c."label",
         c."visibility",
         c."enabled",
+        c."createdBy",
         c."owner",
         c."backer"
       FROM "capabilities" c
-      WHERE c."enabled" = true
+      WHERE ${whereClauses.join(" AND ")}
       ORDER BY c."key" ASC
-      LIMIT $1
+      LIMIT ${limitParam}
       `,
-      [MAX_AUX_SCAN],
+      params,
       degradedSources,
+    );
+
+    if (isAdmin) {
+      return rows;
+    }
+
+    return rows.filter((row) =>
+      canViewCapability(
+        {
+          visibility: row.visibility ?? "",
+          createdBy: row.createdBy ?? null,
+          owner: row.owner ?? null,
+        },
+        viewer,
+      ),
     );
   }
 

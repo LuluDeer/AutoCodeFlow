@@ -87,6 +87,7 @@ function clonePolicy(row: KbFreshnessPolicy): KbFreshnessPolicy {
 interface TestHarness {
   service: KbWatchService;
   policyStore: Map<string, KbFreshnessPolicy>;
+  repo: Record<string, jest.Mock>;
   auditLogs: AuditLogPayload[];
   emittedEvents: Array<{ event: string; payload: unknown }>;
   queries: Array<{ sql: string; params?: unknown[] }>;
@@ -179,6 +180,7 @@ function createHarness(options?: { withDataSource?: boolean }): TestHarness {
   return {
     service,
     policyStore,
+    repo: repo as unknown as Record<string, jest.Mock>,
     auditLogs,
     emittedEvents,
     queries,
@@ -875,6 +877,180 @@ describe("KbWatchService — Radar, Confidential Masking, Policies, Verify & Rei
       FIXED_NOW,
     );
     expect(resAfterAuditErr.queued).toBe(true);
+  });
+
+  it("recovers cleanly from concurrent UNIQUE(doc_id) 23505 race and preserves winner columns", async () => {
+    const harness = createHarness();
+    const originalSave = harness.repo.save.getMockImplementation()!;
+    let injected23505 = false;
+
+    // Simulate concurrent verifyFresh() winning the initial INSERT right between
+    // upsertPolicy()'s findOne() -> null and save() -> PG 23505.
+    harness.repo.save.mockImplementation(async (entity: KbFreshnessPolicy) => {
+      if (!injected23505) {
+        injected23505 = true;
+        harness.policyStore.set(DOC_STALE_ID.toLowerCase(), {
+          id: makePolicyUuid(77),
+          docId: DOC_STALE_ID.toLowerCase(),
+          maxAgeDays: 90,
+          sourceUri: null,
+          contentSha256: "a".repeat(64),
+          ownerUserId: null,
+          lastVerifiedAt: FIXED_NOW,
+          lastVerifiedBy: ADMIN_USER.id,
+          reindexRequestedAt: null,
+          createdAt: FIXED_NOW,
+          updatedAt: FIXED_NOW,
+        });
+        throw Object.assign(
+          new Error(
+            'duplicate key value violates unique constraint "uq_kb_freshness_policies_doc_id"',
+          ),
+          { code: "23505" },
+        );
+      }
+      return originalSave(entity);
+    });
+
+    const view = await harness.service.upsertPolicy(
+      DOC_STALE_ID,
+      { maxAgeDays: 30, ownerUserId: 42 },
+      ADMIN_USER,
+      FIXED_NOW,
+    );
+
+    expect(injected23505).toBe(true);
+    expect(view.id).toBe(makePolicyUuid(77));
+    expect(view.maxAgeDays).toBe(30);
+    expect(view.ownerUserId).toBe(42);
+    // Winner's verifyFresh columns MUST be preserved (not overwritten with null!)
+    expect(view.lastVerifiedAt).toBe(FIXED_NOW.toISOString());
+    expect(view.lastVerifiedBy).toBe(ADMIN_USER.id);
+    expect(view.contentSha256).toBe("a".repeat(64));
+  });
+
+  it("uses ON CONFLICT (doc_id) DO UPDATE with action-owned columns only so concurrent upsertPolicy / verifyFresh / requestReindex never clobber each other", async () => {
+    const harness = createHarness();
+    const recordedOrUpdates: Array<{
+      overwrite: string[];
+      conflictTarget: string | string[] | undefined;
+    }> = [];
+
+    const colToProp: Record<string, keyof KbFreshnessPolicy> = {
+      max_age_days: "maxAgeDays",
+      source_uri: "sourceUri",
+      content_sha256: "contentSha256",
+      owner_user_id: "ownerUserId",
+      last_verified_at: "lastVerifiedAt",
+      last_verified_by: "lastVerifiedBy",
+      reindex_requested_at: "reindexRequestedAt",
+      updated_at: "updatedAt",
+    };
+
+    // Attach Postgres-like createQueryBuilder().insert().orUpdate() simulator
+    harness.repo.createQueryBuilder = jest.fn(() => {
+      let pendingValues: Partial<KbFreshnessPolicy> | null = null;
+      let pendingOverwrite: string[] | null = null;
+      let pendingConflictTarget: string | string[] | undefined;
+      const qb = {
+        insert: () => qb,
+        into: () => qb,
+        values: (vals: Partial<KbFreshnessPolicy>) => {
+          pendingValues = vals;
+          return qb;
+        },
+        orUpdate: (overwrite: string[], conflictTarget?: string | string[]) => {
+          pendingOverwrite = overwrite;
+          pendingConflictTarget = conflictTarget;
+          recordedOrUpdates.push({ overwrite: [...overwrite], conflictTarget });
+          return qb;
+        },
+        orIgnore: () => {
+          pendingOverwrite = [];
+          return qb;
+        },
+        execute: async () => {
+          const vals = pendingValues!;
+          const docKey = String(vals.docId).toLowerCase();
+          const existing = harness.policyStore.get(docKey);
+          if (!existing) {
+            harness.policyStore.set(
+              docKey,
+              clonePolicy({
+                id: makePolicyUuid(901),
+                docId: docKey,
+                maxAgeDays: vals.maxAgeDays ?? 90,
+                sourceUri: vals.sourceUri ?? null,
+                contentSha256: vals.contentSha256 ?? null,
+                ownerUserId: vals.ownerUserId ?? null,
+                lastVerifiedAt: vals.lastVerifiedAt ?? null,
+                lastVerifiedBy: vals.lastVerifiedBy ?? null,
+                reindexRequestedAt: vals.reindexRequestedAt ?? null,
+                createdAt: FIXED_NOW,
+                updatedAt: vals.updatedAt ?? FIXED_NOW,
+              }),
+            );
+          } else if (pendingOverwrite && pendingOverwrite.length > 0) {
+            const merged = clonePolicy(existing);
+            for (const col of pendingOverwrite) {
+              const prop = colToProp[col];
+              if (prop) {
+                (merged as unknown as Record<string, unknown>)[prop] = (
+                  vals as unknown as Record<string, unknown>
+                )[prop];
+              }
+            }
+            harness.policyStore.set(docKey, merged);
+          }
+          expect(pendingConflictTarget).toEqual(["doc_id"]);
+          return { identifiers: [], raw: [] };
+        },
+      };
+      return qb;
+    });
+
+    const tVerify = new Date("2026-12-27T01:00:00.000Z");
+    const tReindex = new Date("2026-12-27T02:00:00.000Z");
+
+    await Promise.all([
+      harness.service.upsertPolicy(
+        DOC_STALE_ID,
+        { maxAgeDays: 45, ownerUserId: 42 },
+        ADMIN_USER,
+        FIXED_NOW,
+      ),
+      harness.service.verifyFresh(DOC_STALE_ID, ADMIN_USER, tVerify),
+      harness.service.requestReindex(DOC_STALE_ID, ADMIN_USER, tReindex),
+    ]);
+
+    const finalRow = harness.policyStore.get(DOC_STALE_ID.toLowerCase())!;
+    expect(finalRow).toBeDefined();
+    // All 3 concurrent actions' columns survived without overwriting each other!
+    expect(finalRow.maxAgeDays).toBe(45);
+    expect(finalRow.ownerUserId).toBe(42);
+    expect(finalRow.lastVerifiedAt?.toISOString()).toBe(tVerify.toISOString());
+    expect(finalRow.lastVerifiedBy).toBe(ADMIN_USER.id);
+    expect(finalRow.reindexRequestedAt?.toISOString()).toBe(
+      tReindex.toISOString(),
+    );
+
+    // Verify each action strictly restricted its conflict overwrite column list
+    expect(recordedOrUpdates).toHaveLength(3);
+    const overwriteSets = recordedOrUpdates.map((r) => [...r.overwrite].sort());
+    expect(overwriteSets).toContainEqual([
+      "max_age_days",
+      "owner_user_id",
+      "updated_at",
+    ]);
+    expect(overwriteSets).toContainEqual([
+      "last_verified_at",
+      "last_verified_by",
+      "updated_at",
+    ]);
+    expect(overwriteSets).toContainEqual([
+      "reindex_requested_at",
+      "updated_at",
+    ]);
   });
 });
 

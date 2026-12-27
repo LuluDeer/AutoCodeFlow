@@ -82,6 +82,14 @@ function matchesWhere(
   });
 }
 
+interface MockEmployeeGrant {
+  employeeId: string;
+  userId: number | null;
+  principalKind?: "user" | "system";
+  status?: "active" | "revoked" | "expired";
+  expiryAt?: Date | null;
+}
+
 interface QueryMockConfig {
   ledgerRows?: Record<string, unknown>[];
   ledgerPrimaryError?: Error | null;
@@ -90,7 +98,9 @@ interface QueryMockConfig {
   modelPriceRows?: Record<string, unknown>[];
   systemConfigRows?: Array<{ key: string; value: string }>;
   projectMembersByUser?: Record<number, string[]>;
-  employeesByProject?: Array<{ id: string; projectId: string | null }>;
+  employeeGrants?: MockEmployeeGrant[];
+  /** Reference time for evaluating `expiry_at > now()` in mocked `employee_grant` queries. */
+  grantNow?: Date;
 }
 
 function createHarness(queryCfg: QueryMockConfig = {}) {
@@ -175,18 +185,32 @@ function createHarness(queryCfg: QueryMockConfig = {}) {
         return projects.map((projectId) => ({ projectId }));
       }
 
-      if (sql.includes('FROM "employee"')) {
-        const allowedProjects = Array.isArray(params[0])
-          ? new Set((params[0] as string[]).map((p) => p.toLowerCase()))
-          : new Set<string>();
-        const all = queryCfg.employeesByProject ?? [];
-        return all
-          .filter(
-            (e) =>
-              e.projectId === null ||
-              allowedProjects.has(e.projectId.toLowerCase()),
-          )
-          .map((e) => ({ id: e.id }));
+      if (sql.includes('FROM "employee_grant"')) {
+        const uid = Number(params[0]);
+        const nowMs = (queryCfg.grantNow ?? MIDDAY_UTC8).getTime();
+        const seen = new Set<string>();
+        const matched: Array<{ id: string }> = [];
+        for (const grant of queryCfg.employeeGrants ?? []) {
+          const kind = grant.principalKind ?? "user";
+          const status = grant.status ?? "active";
+          const notExpired =
+            grant.expiryAt === undefined ||
+            grant.expiryAt === null ||
+            grant.expiryAt.getTime() > nowMs;
+          if (
+            grant.userId === uid &&
+            kind === "user" &&
+            status === "active" &&
+            notExpired
+          ) {
+            const key = grant.employeeId.toLowerCase();
+            if (!seen.has(key)) {
+              seen.add(key);
+              matched.push({ id: grant.employeeId });
+            }
+          }
+        }
+        return matched;
       }
 
       return [];
@@ -720,9 +744,9 @@ describe("Wave 56 BE-5 — Quota Guardrails", () => {
         projectMembersByUser: {
           [REGULAR_USER.id]: [PROJECT_A],
         },
-        employeesByProject: [
-          { id: EMPLOYEE_A, projectId: PROJECT_A },
-          { id: EMPLOYEE_B, projectId: PROJECT_B },
+        employeeGrants: [
+          { employeeId: EMPLOYEE_A, userId: REGULAR_USER.id },
+          { employeeId: EMPLOYEE_B, userId: 99 },
         ],
       });
 
@@ -935,7 +959,7 @@ describe("Wave 56 BE-5 — Quota Guardrails", () => {
           },
         ],
         projectMembersByUser: { [REGULAR_USER.id]: [PROJECT_A] },
-        employeesByProject: [{ id: EMPLOYEE_A, projectId: PROJECT_A }],
+        employeeGrants: [{ employeeId: EMPLOYEE_A, userId: REGULAR_USER.id }],
       });
 
       // Org: soft warn only (limit 1_000_000, spend 900_000 -> soft_warn)
@@ -1056,9 +1080,9 @@ describe("Wave 56 BE-5 — Quota Guardrails", () => {
     it("prevents non-ADMIN from probing another user or inaccessible project/employee", async () => {
       const { service } = createHarness({
         projectMembersByUser: { [REGULAR_USER.id]: [PROJECT_A] },
-        employeesByProject: [
-          { id: EMPLOYEE_A, projectId: PROJECT_A },
-          { id: EMPLOYEE_B, projectId: PROJECT_B },
+        employeeGrants: [
+          { employeeId: EMPLOYEE_A, userId: REGULAR_USER.id },
+          { employeeId: EMPLOYEE_B, userId: 99 },
         ],
       });
 
@@ -1081,6 +1105,201 @@ describe("Wave 56 BE-5 — Quota Guardrails", () => {
           MIDDAY_UTC8,
         ),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it("derives non-ADMIN employee scope strictly from active non-expired user employee_grant (blocks ungranted project_id IS NULL employees)", async () => {
+      const EMPLOYEE_GLOBAL_UNGRANTED = "55555555-5555-4555-8555-555555555555";
+      const EMPLOYEE_EXPIRED = "66666666-6666-4666-8666-666666666666";
+      const EMPLOYEE_REVOKED = "77777777-7777-4777-8777-777777777777";
+      const EMPLOYEE_SYSTEM_ONLY = "88888888-8888-4888-8888-888888888888";
+
+      const { service, dataSource } = createHarness({
+        projectMembersByUser: { [REGULAR_USER.id]: [PROJECT_A] },
+        grantNow: MIDDAY_UTC8,
+        employeeGrants: [
+          // Active non-expired user grant -> MUST be accessible
+          {
+            employeeId: EMPLOYEE_A,
+            userId: REGULAR_USER.id,
+            principalKind: "user",
+            status: "active",
+            expiryAt: new Date(MIDDAY_UTC8.getTime() + 86_400_000),
+          },
+          // Expired grant -> MUST NOT be accessible
+          {
+            employeeId: EMPLOYEE_EXPIRED,
+            userId: REGULAR_USER.id,
+            principalKind: "user",
+            status: "active",
+            expiryAt: new Date(MIDDAY_UTC8.getTime() - 1_000),
+          },
+          // Revoked grant -> MUST NOT be accessible
+          {
+            employeeId: EMPLOYEE_REVOKED,
+            userId: REGULAR_USER.id,
+            principalKind: "user",
+            status: "revoked",
+            expiryAt: null,
+          },
+          // System principal grant -> MUST NOT be accessible to user principal
+          {
+            employeeId: EMPLOYEE_SYSTEM_ONLY,
+            userId: REGULAR_USER.id,
+            principalKind: "system",
+            status: "active",
+            expiryAt: null,
+          },
+          // EMPLOYEE_GLOBAL_UNGRANTED has NO grant for REGULAR_USER at all
+          // (even if its employee.project_id were NULL in the employee table).
+          {
+            employeeId: EMPLOYEE_GLOBAL_UNGRANTED,
+            userId: 99,
+            principalKind: "user",
+            status: "active",
+            expiryAt: null,
+          },
+        ],
+      });
+
+      await service.createBudget(
+        {
+          name: "Granted Employee A",
+          scopeType: "employee",
+          scopeId: EMPLOYEE_A,
+          period: "daily",
+          limitMicroUsd: 1_000_000,
+          hardAction: "warn_only",
+        },
+        ADMIN_USER,
+        MIDDAY_UTC8,
+      );
+      for (const [label, empId] of [
+        ["Global Ungranted Employee", EMPLOYEE_GLOBAL_UNGRANTED],
+        ["Expired Grant Employee", EMPLOYEE_EXPIRED],
+        ["Revoked Grant Employee", EMPLOYEE_REVOKED],
+        ["System Grant Employee", EMPLOYEE_SYSTEM_ONLY],
+      ] as const) {
+        await service.createBudget(
+          {
+            name: label,
+            scopeType: "employee",
+            scopeId: empId,
+            period: "daily",
+            limitMicroUsd: 1_000_000,
+            hardAction: "block",
+          },
+          ADMIN_USER,
+          MIDDAY_UTC8,
+        );
+      }
+
+      // Non-ADMIN listBudgets sees ONLY the active non-expired user-granted employee
+      const list = await service.listBudgets({}, REGULAR_USER, MIDDAY_UTC8);
+      expect(list.items.map((b) => b.name)).toEqual(["Granted Employee A"]);
+
+      // Non-ADMIN evaluateGuardrails succeeds for granted EMPLOYEE_A
+      const grantedEval = await service.evaluateGuardrails(
+        { employeeId: EMPLOYEE_A },
+        REGULAR_USER,
+        MIDDAY_UTC8,
+      );
+      expect(grantedEval.matchedBudgets).toHaveLength(1);
+      expect(grantedEval.matchedBudgets[0].scopeId).toBe(EMPLOYEE_A);
+
+      // Non-ADMIN evaluateGuardrails is Forbidden for ungranted (incl. project_id IS NULL), expired, revoked, system
+      for (const blockedEmpId of [
+        EMPLOYEE_GLOBAL_UNGRANTED,
+        EMPLOYEE_EXPIRED,
+        EMPLOYEE_REVOKED,
+        EMPLOYEE_SYSTEM_ONLY,
+      ]) {
+        await expect(
+          service.evaluateGuardrails(
+            { employeeId: blockedEmpId },
+            REGULAR_USER,
+            MIDDAY_UTC8,
+          ),
+        ).rejects.toThrow(ForbiddenException);
+      }
+
+      // Verify SQL queries hit employee_grant with exact predicates and NEVER fall back to `FROM "employee"`
+      const executedSql = dataSource.query.mock.calls.map((c) => String(c[0]));
+      const grantQueries = executedSql.filter((s) =>
+        s.includes('FROM "employee_grant"'),
+      );
+      expect(grantQueries.length).toBeGreaterThan(0);
+      expect(grantQueries[0]).toContain("\"principal_kind\" = 'user'");
+      expect(grantQueries[0]).toContain("\"status\" = 'active'");
+      expect(grantQueries[0]).toContain(
+        '"expiry_at" IS NULL OR "expiry_at" > now()',
+      );
+      expect(
+        executedSql.some((s) => /FROM\s+"employee"(?!_grant)/i.test(s)),
+      ).toBe(false);
+    });
+
+    it("bills aggregated daily/monthly window sums at base rate without falsely tripping per-call >=200k 2x tiered pricing", async () => {
+      // Model has base rate $10 / 1M in ($10_000 microUSD/1k) and $30 / 1M out ($30_000 microUSD/1k),
+      // plus a 2x long-context tier for single calls >= 200k input tokens.
+      // 50 small calls of 5k input + 1k output each => 250k input + 50k output in the daily window.
+      // Must be billed at base rate: 250 * 10_000 + 50 * 30_000 = 4_000_000 micro-USD (NOT 8_000_000!).
+      const { service } = createHarness({
+        modelPriceRows: [
+          {
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            inputMicroUsdPer1k: 10_000,
+            outputMicroUsdPer1k: 30_000,
+            tieredPricing: [
+              {
+                minInputTokens: 200_000,
+                inputMicroUsdPer1k: 20_000,
+                outputMicroUsdPer1k: 60_000,
+              },
+            ],
+            effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+          },
+        ],
+        ledgerRows: [
+          {
+            providerId: "anthropic",
+            model: "claude-sonnet-4",
+            userKey: "42",
+            employeeKey: EMPLOYEE_A,
+            projectKey: PROJECT_A,
+            dayTokensIn: "250000", // 50 x 5k
+            dayTokensOut: "50000", // 50 x 1k
+            dayCachedTokens: "0",
+            dayCalls: "50",
+            monthTokensIn: "250000",
+            monthTokensOut: "50000",
+            monthCachedTokens: "0",
+            monthCalls: "50",
+          },
+        ],
+      });
+
+      await service.createBudget(
+        {
+          name: "Org Daily Tiered-Safe Check",
+          scopeType: "org",
+          period: "daily",
+          limitMicroUsd: 5_000_000,
+          softWarnPct: 85,
+          hardAction: "block",
+        },
+        ADMIN_USER,
+        MIDDAY_UTC8,
+      );
+
+      const list = await service.listBudgets({}, ADMIN_USER, MIDDAY_UTC8);
+      expect(list.items).toHaveLength(1);
+      expect(list.items[0].spentMicroUsd).toBe(4_000_000);
+      expect(list.items[0].spentTokens).toBe(300_000);
+      // 4_000_000 / 5_000_000 = 80% < 85% softWarnPct => ok/allow (would have falsely blocked at 160% if 2x tier tripped!)
+      expect(list.items[0].utilizationPct).toBe(80);
+      expect(list.items[0].status).toBe("ok");
+      expect(list.items[0].recommendedAction).toBe("allow");
     });
 
     it("enforces JwtAuthGuard + @Roles, zero @WriteGuard, HTTP 200 on evaluate, and static routes before :id", () => {

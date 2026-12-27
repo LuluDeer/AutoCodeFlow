@@ -1,14 +1,15 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import { InjectRepository } from "@nestjs/typeorm";
-import { In, Repository } from "typeorm";
+import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
+import { DataSource, type FindOptionsWhere, In, Repository } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
@@ -17,8 +18,10 @@ import {
 } from "../../common/interfaces/auth-user.interface";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import { Capability } from "../capability/entities/capability.entity";
+import { isProjectRole } from "../project/entities/project-member.entity";
 import { Sop } from "../sop/entities/sop.entity";
 import { SOP_CAPABILITIES } from "../sop/sop-frontmatter";
+import { UserRole } from "../users/entities/user.entity";
 import {
   BUNDLED_RUNBOOK_PACK_MAP,
   BUNDLED_RUNBOOK_PACKS,
@@ -44,6 +47,7 @@ import { RunbookPackInstall } from "./entities/runbook-pack-install.entity";
 import {
   assessSurfaceRisk,
   buildTargetSopSlug,
+  MAX_RENDERED_SOP_TITLE_LENGTH,
   normalizeAndValidatePackManifest,
   normalizeSlugPrefix,
   renderTemplateString,
@@ -159,6 +163,9 @@ export class RunbookPacksService {
     @Optional()
     @InjectRepository(Capability)
     private readonly capabilityRepo: Repository<Capability> | null = null,
+    @Optional()
+    @InjectDataSource()
+    private readonly dataSource: DataSource | null = null,
   ) {}
 
   /**
@@ -239,23 +246,62 @@ export class RunbookPacksService {
 
   /**
    * List persisted pack installation history ordered by most recent first.
+   *
+   * Visibility policy:
+   *  - Global `ADMIN`: all installs across all projects;
+   *  - Non-ADMIN (`USER` or API key): installs where `installedBy === userId`
+   *    OR `projectId` belongs to caller's `project_members`; explicitly
+   *    filtering by an unauthorized `projectId` throws `403 Forbidden`.
    */
   async listInstalls(
     query: ListRunbookPackInstallsQueryDto = {},
+    user?: RequestUser | null,
   ): Promise<RunbookPackInstallListResponseDto> {
+    const userId = resolveRequiredUserId(user);
+    const isAdmin =
+      Boolean(user) && !isApiKeyUser(user) && user.role === UserRole.ADMIN;
     const limit = clampInstallLimit(query.limit);
-    const where: Partial<
-      Pick<RunbookPackInstall, "packSlug" | "projectId" | "status">
-    > = {};
+    const baseWhere: FindOptionsWhere<RunbookPackInstall> = {};
 
     if (query.packSlug) {
-      where.packSlug = query.packSlug.trim().toLowerCase();
+      baseWhere.packSlug = query.packSlug.trim().toLowerCase();
     }
+    let requestedProjectId: string | null = null;
     if (query.projectId) {
-      where.projectId = this.requireUuid(query.projectId, "projectId");
+      requestedProjectId = this.requireUuid(query.projectId, "projectId");
+      baseWhere.projectId = requestedProjectId;
     }
     if (query.status) {
-      where.status = query.status;
+      baseWhere.status = query.status;
+    }
+
+    let where:
+      | FindOptionsWhere<RunbookPackInstall>
+      | FindOptionsWhere<RunbookPackInstall>[];
+
+    if (isAdmin) {
+      where = baseWhere;
+    } else {
+      const memberProjectIds = await this.loadUserProjectIds(userId);
+      if (requestedProjectId) {
+        if (!memberProjectIds.has(requestedProjectId)) {
+          throw new ForbiddenException(
+            "You do not have access to view runbook pack install history for the requested project.",
+          );
+        }
+        where = baseWhere;
+      } else {
+        const clauses: FindOptionsWhere<RunbookPackInstall>[] = [
+          { ...baseWhere, installedBy: userId },
+        ];
+        if (memberProjectIds.size > 0) {
+          clauses.push({
+            ...baseWhere,
+            projectId: In(Array.from(memberProjectIds)),
+          });
+        }
+        where = clauses;
+      }
     }
 
     const [rows, total] = await this.installRepo.findAndCount({
@@ -574,14 +620,58 @@ export class RunbookPacksService {
     }
 
     const warnings: string[] = [...surfaceRisk.surfaceWarnings];
-    const sopOutcome = await this.provisionDraftSops(
-      manifest,
-      resolvedParams,
-      slugPrefix,
-      collisionStrategy,
-      userId,
-      warnings,
+    const initialTargets = manifest.sopTemplates.map((tpl) =>
+      buildTargetSopSlug(tpl.slug, slugPrefix),
     );
+
+    // Pre-render and bound every SOP title against `sops.title` varchar(255)
+    // BEFORE opening a transaction or issuing any INSERT (prevents PG 22001).
+    for (const tpl of manifest.sopTemplates) {
+      const renderedTitle = renderTemplateString(
+        tpl.title,
+        resolvedParams,
+      ).rendered;
+      if (renderedTitle.length > MAX_RENDERED_SOP_TITLE_LENGTH) {
+        throw new BadRequestException(
+          `Rendered title for SOP "${tpl.slug}" exceeds maximum length of ${MAX_RENDERED_SOP_TITLE_LENGTH} characters (${renderedTitle.length}).`,
+        );
+      }
+    }
+
+    // Probe `sops` existence outside the write transaction so a missing `sops`
+    // table (PG 42P01) never poisons an active PostgreSQL transaction block.
+    let precheckedExistingSlugs: Set<string> | null = null;
+    let sopTableMissing = false;
+    if (this.sopRepo) {
+      try {
+        const existing = await this.sopRepo.find({
+          where: { slug: In(initialTargets) },
+          select: { slug: true },
+        });
+        precheckedExistingSlugs = new Set(existing.map((row) => row.slug));
+      } catch (err) {
+        if (getPgErrorCode(err) === "42P01") {
+          sopTableMissing = true;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (
+      !sopTableMissing &&
+      precheckedExistingSlugs &&
+      collisionStrategy === "fail"
+    ) {
+      const collisions = initialTargets.filter((s) =>
+        precheckedExistingSlugs!.has(s),
+      );
+      if (collisions.length > 0) {
+        throw new ConflictException(
+          `SOP slug collision detected: ${collisions.join(", ")}. Specify slugPrefix or collisionStrategy="suffix"|"skip".`,
+        );
+      }
+    }
 
     const roleSpecs: RunbookPackCreatedRoleResource[] = manifest.roleSpecs.map(
       (role) => ({
@@ -602,28 +692,71 @@ export class RunbookPacksService {
         status: "disabled",
       }));
 
-    const createdResources: RunbookPackCreatedResources = {
-      sopPersistenceMode: sopOutcome.sopPersistenceMode,
-      allDraftOrDisabled: true,
-      sops: sopOutcome.sops,
-      roleSpecs,
-      triggerTemplates,
-      warnings,
+    const executeInstallWrites = async (
+      txInstallRepo: Repository<RunbookPackInstall>,
+      txSopRepo: Repository<Sop> | null,
+    ): Promise<{
+      sopOutcome: {
+        sopPersistenceMode: "persisted" | "plan_only";
+        sops: RunbookPackCreatedSopResource[];
+      };
+      createdResources: RunbookPackCreatedResources;
+      savedInstall: RunbookPackInstall;
+      now: Date;
+    }> => {
+      const sopOutcome = await this.provisionDraftSops(
+        manifest,
+        resolvedParams,
+        slugPrefix,
+        collisionStrategy,
+        userId,
+        warnings,
+        {
+          sopRepo: txSopRepo,
+          sopTableMissing,
+          precheckedExistingSlugs,
+        },
+      );
+
+      const createdResources: RunbookPackCreatedResources = {
+        sopPersistenceMode: sopOutcome.sopPersistenceMode,
+        allDraftOrDisabled: true,
+        sops: sopOutcome.sops,
+        roleSpecs,
+        triggerTemplates,
+        warnings,
+      };
+
+      const now = new Date();
+      const installEntity = txInstallRepo.create({
+        packSlug: manifest.slug,
+        packVersion: manifest.version,
+        projectId,
+        manifestSha256: pack.manifestSha256,
+        status: "installed",
+        createdResources,
+        installedBy: userId,
+        installedAt: now,
+      });
+
+      const savedInstall = await txInstallRepo.save(installEntity);
+      return { sopOutcome, createdResources, savedInstall, now };
     };
 
-    const now = new Date();
-    const installEntity = this.installRepo.create({
-      packSlug: manifest.slug,
-      packVersion: manifest.version,
-      projectId,
-      manifestSha256: pack.manifestSha256,
-      status: "installed",
-      createdResources,
-      installedBy: userId,
-      installedAt: now,
-    });
-
-    const savedInstall = await this.installRepo.save(installEntity);
+    const { sopOutcome, createdResources, savedInstall, now } =
+      this.dataSource && typeof this.dataSource.transaction === "function"
+        ? await this.dataSource.transaction(async (manager) => {
+            const txInstallRepo = manager.getRepository(RunbookPackInstall);
+            const txSopRepo =
+              this.sopRepo && !sopTableMissing
+                ? manager.getRepository(Sop)
+                : null;
+            return executeInstallWrites(txInstallRepo, txSopRepo);
+          })
+        : await executeInstallWrites(
+            this.installRepo,
+            sopTableMissing ? null : this.sopRepo,
+          );
 
     const actor = resolveAuditActor(user);
     await this.writeAuditFailOpen({
@@ -676,25 +809,72 @@ export class RunbookPacksService {
     collisionStrategy: RunbookPackCollisionStrategy,
     userId: number,
     warnings: string[],
+    opts: {
+      sopRepo?: Repository<Sop> | null;
+      sopTableMissing?: boolean;
+      precheckedExistingSlugs?: Set<string> | null;
+    } = {},
   ): Promise<{
     sopPersistenceMode: "persisted" | "plan_only";
     sops: RunbookPackCreatedSopResource[];
   }> {
+    const activeSopRepo =
+      opts.sopRepo !== undefined ? opts.sopRepo : this.sopRepo;
     const initialTargets = manifest.sopTemplates.map((tpl) =>
       buildTargetSopSlug(tpl.slug, slugPrefix),
     );
 
-    if (!this.sopRepo) {
+    const renderedSops = manifest.sopTemplates.map((tpl, idx) => {
+      const renderedTitle = renderTemplateString(
+        tpl.title,
+        resolvedParams,
+      ).rendered;
+      if (renderedTitle.length > MAX_RENDERED_SOP_TITLE_LENGTH) {
+        throw new BadRequestException(
+          `Rendered title for SOP "${tpl.slug}" exceeds maximum length of ${MAX_RENDERED_SOP_TITLE_LENGTH} characters (${renderedTitle.length}).`,
+        );
+      }
+      const renderedBody = renderTemplateString(
+        tpl.bodyMarkdown,
+        resolvedParams,
+      ).rendered;
+      return {
+        tpl,
+        baseTarget: initialTargets[idx],
+        renderedTitle,
+        renderedBody,
+      };
+    });
+
+    if (opts.sopTableMissing) {
+      warnings.push(
+        "sops table is not initialized; returning draft SOP plan manifest cleanly.",
+      );
+      return {
+        sopPersistenceMode: "plan_only",
+        sops: renderedSops.map(
+          ({ baseTarget, renderedTitle }): RunbookPackCreatedSopResource => ({
+            id: null,
+            slug: baseTarget,
+            title: renderedTitle,
+            status: "draft",
+            action: "planned",
+          }),
+        ),
+      };
+    }
+
+    if (!activeSopRepo) {
       warnings.push(
         "SOP repository is unavailable; returning draft SOP plan manifest without inserting into sops.",
       );
       return {
         sopPersistenceMode: "plan_only",
-        sops: manifest.sopTemplates.map(
-          (tpl, idx): RunbookPackCreatedSopResource => ({
+        sops: renderedSops.map(
+          ({ baseTarget, renderedTitle }): RunbookPackCreatedSopResource => ({
             id: null,
-            slug: initialTargets[idx],
-            title: renderTemplateString(tpl.title, resolvedParams).rendered,
+            slug: baseTarget,
+            title: renderedTitle,
             status: "draft",
             action: "planned",
           }),
@@ -703,31 +883,38 @@ export class RunbookPacksService {
     }
 
     let existingSlugSet: Set<string>;
-    try {
-      const existing = await this.sopRepo.find({
-        where: { slug: In(initialTargets) },
-        select: { slug: true },
-      });
-      existingSlugSet = new Set(existing.map((row) => row.slug));
-    } catch (err) {
-      if (getPgErrorCode(err) === "42P01") {
-        warnings.push(
-          "sops table is not initialized; returning draft SOP plan manifest cleanly.",
-        );
-        return {
-          sopPersistenceMode: "plan_only",
-          sops: manifest.sopTemplates.map(
-            (tpl, idx): RunbookPackCreatedSopResource => ({
-              id: null,
-              slug: initialTargets[idx],
-              title: renderTemplateString(tpl.title, resolvedParams).rendered,
-              status: "draft",
-              action: "planned",
-            }),
-          ),
-        };
+    if (opts.precheckedExistingSlugs) {
+      existingSlugSet = new Set(opts.precheckedExistingSlugs);
+    } else {
+      try {
+        const existing = await activeSopRepo.find({
+          where: { slug: In(initialTargets) },
+          select: { slug: true },
+        });
+        existingSlugSet = new Set(existing.map((row) => row.slug));
+      } catch (err) {
+        if (getPgErrorCode(err) === "42P01") {
+          warnings.push(
+            "sops table is not initialized; returning draft SOP plan manifest cleanly.",
+          );
+          return {
+            sopPersistenceMode: "plan_only",
+            sops: renderedSops.map(
+              ({
+                baseTarget,
+                renderedTitle,
+              }): RunbookPackCreatedSopResource => ({
+                id: null,
+                slug: baseTarget,
+                title: renderedTitle,
+                status: "draft",
+                action: "planned",
+              }),
+            ),
+          };
+        }
+        throw err;
       }
-      throw err;
     }
 
     // Pre-validate all collisions under "fail" strategy before writing any row.
@@ -743,18 +930,12 @@ export class RunbookPacksService {
     const allocatedInBatch = new Set<string>();
     const results: RunbookPackCreatedSopResource[] = [];
 
-    for (let i = 0; i < manifest.sopTemplates.length; i += 1) {
-      const tpl = manifest.sopTemplates[i];
-      const baseTarget = initialTargets[i];
-      const renderedTitle = renderTemplateString(
-        tpl.title,
-        resolvedParams,
-      ).rendered;
-      const renderedBody = renderTemplateString(
-        tpl.bodyMarkdown,
-        resolvedParams,
-      ).rendered;
-
+    for (const {
+      tpl,
+      baseTarget,
+      renderedTitle,
+      renderedBody,
+    } of renderedSops) {
       let chosenSlug = baseTarget;
       const collides =
         existingSlugSet.has(chosenSlug) || allocatedInBatch.has(chosenSlug);
@@ -779,12 +960,13 @@ export class RunbookPacksService {
             slugPrefix,
             existingSlugSet,
             allocatedInBatch,
+            activeSopRepo,
           );
         }
       }
 
       allocatedInBatch.add(chosenSlug);
-      const sopEntity = this.sopRepo.create({
+      const sopEntity = activeSopRepo.create({
         slug: chosenSlug,
         title: renderedTitle,
         currentVersion: null,
@@ -805,7 +987,7 @@ export class RunbookPacksService {
 
       let savedSop: Sop;
       try {
-        savedSop = await this.sopRepo.save(sopEntity);
+        savedSop = await activeSopRepo.save(sopEntity);
       } catch (err) {
         if (getPgErrorCode(err) === "23505") {
           throw new ConflictException(
@@ -835,14 +1017,15 @@ export class RunbookPacksService {
     slugPrefix: string | null,
     knownExisting: Set<string>,
     allocatedInBatch: Set<string>,
+    sopRepo: Repository<Sop> | null = this.sopRepo,
   ): Promise<string> {
     for (let n = 2; n < 2 + MAX_SUFFIX_ATTEMPTS; n += 1) {
       const candidate = buildTargetSopSlug(templateSlug, slugPrefix, String(n));
       if (knownExisting.has(candidate) || allocatedInBatch.has(candidate)) {
         continue;
       }
-      if (this.sopRepo) {
-        const hit = await this.sopRepo.findOne({
+      if (sopRepo) {
+        const hit = await sopRepo.findOne({
           where: { slug: candidate },
           select: { slug: true },
         });
@@ -856,6 +1039,38 @@ export class RunbookPacksService {
     throw new ConflictException(
       `Unable to allocate a unique suffixed slug for template "${templateSlug}" after ${MAX_SUFFIX_ATTEMPTS} attempts.`,
     );
+  }
+
+  private async loadUserProjectIds(userId: number): Promise<Set<string>> {
+    if (!this.dataSource || typeof this.dataSource.query !== "function") {
+      return new Set<string>();
+    }
+    try {
+      const rows = await this.dataSource.query<
+        Array<{ projectId?: unknown; role?: unknown }>
+      >(
+        `SELECT pm."projectId" AS "projectId", pm."role" AS "role"
+         FROM "project_members" pm
+         WHERE pm."userId" = $1`,
+        [userId],
+      );
+      const ids = new Set<string>();
+      for (const row of rows) {
+        if (
+          typeof row.projectId === "string" &&
+          isUuidShape(row.projectId) &&
+          (row.role === undefined || isProjectRole(row.role))
+        ) {
+          ids.add(row.projectId);
+        }
+      }
+      return ids;
+    } catch (err) {
+      this.logger.warn(
+        `Project membership lookup failed (fail-closed) for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return new Set<string>();
+    }
   }
 
   private async resolvePackBySlug(rawSlug: string): Promise<ResolvedPack> {

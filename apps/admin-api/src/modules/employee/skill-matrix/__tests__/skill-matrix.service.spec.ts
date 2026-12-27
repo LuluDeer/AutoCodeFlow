@@ -698,7 +698,10 @@ describe("EmployeeSkillMatrixService — SQL scoping, 42P01 fail-open & error ha
       if (sql.includes('FROM "employee"')) {
         if (fail.has("employee")) throw makePg42P01Error("employee");
         if (sql.includes('WHERE e."id" = $1')) {
-          return state.employees.filter((e) => e.id === params[0]);
+          const targetId = String(params[0]).toLowerCase();
+          return state.employees.filter(
+            (e) => String(e.id).toLowerCase() === targetId,
+          );
         }
         if (sql.includes('e."id" = ANY($1::uuid[])')) {
           const ids = (params[0] as string[]) ?? [];
@@ -1044,6 +1047,192 @@ describe("EmployeeSkillMatrixService — SQL scoping, 42P01 fail-open & error ha
     );
     expect(filtered.employees.map((e) => e.employeeId)).toEqual([EMP_DBA]);
     expect(filtered.employees[0].isSpofOwner).toBe(true);
+  });
+
+  it("filters private and admin-only project capabilities for non-ADMIN callers using capability-visibility rules", async () => {
+    const state = makeFullState();
+    state.capabilities = [
+      {
+        id: "c-global",
+        key: "k8s.read",
+        kind: "mcp",
+        label: "K8s Read",
+        visibility: "global",
+        enabled: true,
+        createdBy: null,
+        owner: null,
+        backer: null,
+      },
+      {
+        id: "c-own-priv-id",
+        key: "own.private.byid",
+        kind: "skill",
+        label: "Own Private By ID",
+        visibility: "private",
+        enabled: true,
+        createdBy: `user:${USER_ACTOR.id}|${USER_ACTOR.username}`,
+        owner: null,
+        backer: null,
+      },
+      {
+        id: "c-own-priv-legacy",
+        key: "own.private.legacy",
+        kind: "skill",
+        label: "Own Private Legacy",
+        visibility: "private",
+        enabled: true,
+        createdBy: null,
+        owner: USER_ACTOR.username,
+        backer: null,
+      },
+      {
+        id: "c-other-priv",
+        key: "other.private.secret",
+        kind: "skill",
+        label: "Other User Private Cap",
+        visibility: "private",
+        enabled: true,
+        createdBy: "user:999|mallory",
+        owner: "user:999|mallory",
+        backer: null,
+      },
+      {
+        id: "c-project-only",
+        key: "project.restricted.cap",
+        kind: "skill",
+        label: "Project Scoped Cap",
+        visibility: "project",
+        enabled: true,
+        createdBy: `user:${USER_ACTOR.id}|${USER_ACTOR.username}`,
+        owner: null,
+        backer: null,
+      },
+    ];
+
+    const { dataSource, executedSql } = createMockDataSource(state);
+    const service = new EmployeeSkillMatrixService(dataSource);
+
+    const userMatrix = await service.getSkillMatrix({}, USER_ACTOR, FIXED_NOW);
+    const userColumnKeys = userMatrix.capabilityColumns.map((c) => c.key);
+    const userGapKeys = userMatrix.coverageGaps.map((g) => g.capabilityKey);
+
+    expect(userColumnKeys).toContain("k8s.read");
+    expect(userColumnKeys).toContain("own.private.byid");
+    expect(userColumnKeys).toContain("own.private.legacy");
+    expect(userColumnKeys).not.toContain("other.private.secret");
+    expect(userColumnKeys).not.toContain("project.restricted.cap");
+    expect(userGapKeys).not.toContain("other.private.secret");
+    expect(userGapKeys).not.toContain("project.restricted.cap");
+
+    const userCapSql = executedSql.find((sql) =>
+      sql.includes('FROM "capabilities"'),
+    );
+    expect(userCapSql).toBeDefined();
+    expect(userCapSql).toContain('c."createdBy"');
+    expect(userCapSql).toContain(`c."visibility" = 'global'`);
+    expect(userCapSql).toContain(`c."visibility" = 'private'`);
+
+    // ADMIN sees all capabilities including other users' private and project capabilities
+    const adminMatrix = await service.getSkillMatrix(
+      {},
+      ADMIN_ACTOR,
+      FIXED_NOW,
+    );
+    const adminColumnKeys = adminMatrix.capabilityColumns.map((c) => c.key);
+    expect(adminColumnKeys).toEqual(
+      expect.arrayContaining([
+        "k8s.read",
+        "own.private.byid",
+        "own.private.legacy",
+        "other.private.secret",
+        "project.restricted.cap",
+      ]),
+    );
+  });
+
+  it("normalizes uppercase UUIDs in getHandoverPlan using targetRow.id so downstream matching does not crash", async () => {
+    const EMP_HEX = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeeeffff";
+    const state = makeFullState();
+    state.employees.push({
+      id: EMP_HEX,
+      projectId: PROJ_CORE,
+      name: "Hex-UUID-Employee",
+      title: "Platform Responder",
+      grade: "L2",
+      currentVersionId: "ver-hex",
+      status: "published",
+    });
+    state.versions.push({
+      id: "ver-hex",
+      employeeId: EMP_HEX,
+      version: 1,
+      capabilitySet: ["k8s.read", "logs.query"],
+      status: "published",
+    });
+    state.bindings.push({
+      id: "b-hex",
+      employeeId: EMP_HEX,
+      envKey: "PROD_HEX_ENDPOINT",
+      valueKind: "plain_config",
+      credentialId: null,
+      description: "Hex prod binding",
+      enabled: true,
+    });
+    state.triggers.push({
+      id: "t-hex",
+      employeeId: EMP_HEX,
+      employeeVersionId: "ver-hex",
+      kind: "cron",
+      cronExpression: "0 4 * * *",
+      timezone: "UTC",
+      params: { name: "Hex Nightly Check", environment: "prod" },
+      enabled: true,
+      nextRunAt: "2026-12-28T04:00:00.000Z",
+      lastRunAt: "2026-12-27T04:00:00.000Z",
+      consecutiveFailures: 0,
+    });
+    state.ownedGraphs.push({
+      graphId: "g-hex",
+      graphName: "Hex Graph",
+      graphVersion: 1,
+      ownerEmployeeId: EMP_HEX,
+    });
+    state.grants.push({
+      id: "gr-hex",
+      employeeId: EMP_HEX,
+      userId: USER_ACTOR.id,
+      principalKind: "user",
+      principalRef: null,
+      capabilitySubset: ["k8s.read"],
+      expiryAt: null,
+      status: "active",
+      grantedBy: "admin",
+      grantedAt: "2026-12-01T00:00:00.000Z",
+    });
+
+    const { dataSource } = createMockDataSource(state);
+    const service = new EmployeeSkillMatrixService(dataSource);
+
+    const uppercaseId = EMP_HEX.toUpperCase();
+    expect(uppercaseId).not.toBe(EMP_HEX);
+
+    const plan = await service.getHandoverPlan(
+      uppercaseId,
+      { action: "pause" },
+      FIXED_NOW,
+    );
+
+    expect(plan.targetEmployee.employeeId).toBe(EMP_HEX);
+    expect(plan.targetEmployee.name).toBe("Hex-UUID-Employee");
+    expect(plan.candidates.some((c) => c.employeeId === EMP_HEX)).toBe(false);
+    expect(plan.checklist.map((i) => i.category)).toEqual(
+      expect.arrayContaining([
+        "cron_trigger",
+        "orchestration_slot",
+        "env_binding",
+        "user_grant",
+      ]),
+    );
   });
 });
 
