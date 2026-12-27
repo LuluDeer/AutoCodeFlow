@@ -254,7 +254,7 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
       // Wave 57：可解析步骤的 plan 走结构化审批卡（按步勾选 + SHA-256 planDigest）。
       const card = panel.locator('[data-testid="wb-structured-plan-exit"]');
       await expect(card).toBeVisible({ timeout: 15000 });
-      await expect(card.locator('[data-testid="wb-plan-exit-step"]')).toContainText('验证结果');
+      await expect(card.locator('[data-testid="wb-plan-exit-step"]').filter({ hasText: '验证结果' })).toBeVisible();
 
       await card.locator('[data-testid="wb-plan-exit-approve"]').click();
       await expect(card).toHaveCount(0, { timeout: 10000 });
