@@ -63,6 +63,7 @@ def test_metrics_returns_prometheus_0_0_4_with_all_required_series(auth_client, 
     resp = auth_client.get('/metrics')
     assert resp.status_code == 200
     assert resp.headers['content-type'] == 'text/plain; version=0.0.4; charset=utf-8'
+    assert resp.headers.get('cache-control') == 'no-store'
 
     body = resp.text
     assert body.endswith('\n')
@@ -150,6 +151,7 @@ def test_diagnostics_returns_expected_fields_and_real_sandbox_checks(
 
     resp = auth_client.get('/api/diagnostics')
     assert resp.status_code == 200
+    assert resp.headers.get('cache-control') == 'no-store'
     data = resp.json()
 
     assert data['runtime'] == 'python'
@@ -1168,4 +1170,79 @@ def test_w57_p1_metrics_auth_modes_and_dedicated_token_parity(client, auth_clien
     monkeypatch.setenv('EXECUTOR_METRICS_TOKEN', 'prom-dedicated-secret-123')
     assert client.get('/metrics', headers={'Authorization': 'Bearer prom-dedicated-secret-123'}).status_code == 401
     assert auth_client.get('/metrics').status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# 8. Wave 58 P1-4 Parity Fixes: /api/drain strict 400 validation & no-store headers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'bad_body',
+    [
+        [],
+        'bad',
+        123,
+        True,
+        {'cancel': 'false'},
+        {'cancel': 'true'},
+        {'cancel': 'yes'},
+        {'cancel': 1},
+        {'cancel': 0},
+        {'cancel': None},
+        {'cancelDrain': 'false'},
+        {'cancelDrain': 1},
+        {'cancelDrain': 'yes'},
+        {'cancel_drain': 'false'},
+        {'cancel_drain': 1},
+        {'cancel_drain': 'yes'},
+        {'timeoutMs': '500'},
+        {'timeoutMs': True},
+        {'timeoutMs': None},
+        {'timeoutMs': -1},
+        {'timeout_ms': '500'},
+        {'timeout_ms': False},
+        {'timeout_ms': -10},
+        {'unknownKey': True},
+        {'cancel': False, 'extraField': 1},
+    ],
+)
+def test_w58_p1_4_drain_rejects_invalid_types_non_object_and_unknown_keys_with_400(
+    auth_client, bad_body
+):
+    resp = auth_client.post('/api/drain', json=bad_body)
+    assert resp.status_code == 400
+
+
+@pytest.mark.parametrize(
+    'raw_payload',
+    [
+        b'null',
+        b'{not-json',
+        b'{"timeoutMs": NaN}',
+        b'{"timeoutMs": Infinity}',
+    ],
+)
+def test_w58_p1_4_drain_rejects_malformed_or_non_finite_json_with_400(auth_client, raw_payload):
+    resp = auth_client.post(
+        '/api/drain',
+        content=raw_payload,
+        headers={'Content-Type': 'application/json'},
+    )
+    assert resp.status_code == 400
+
+
+def test_w58_p1_4_metrics_and_diagnostics_set_cache_control_no_store(auth_client):
+    r_metrics = auth_client.get('/metrics')
+    assert r_metrics.status_code == 200
+    assert r_metrics.headers.get('cache-control') == 'no-store'
+
+    r_diag = auth_client.get('/api/diagnostics')
+    assert r_diag.status_code == 200
+    assert r_diag.headers.get('cache-control') == 'no-store'
+
+    # Empty object on /api/drain still engages drain cleanly
+    r_drain = auth_client.post('/api/drain', json={})
+    assert r_drain.status_code == 200
+    assert r_drain.json()['draining'] is True
 

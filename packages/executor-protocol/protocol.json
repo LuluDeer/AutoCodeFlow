@@ -1279,6 +1279,184 @@
           "401": "缺少或无效的 Bearer 执行器令牌",
           "503": "未配置任何执行器令牌（fail-closed）"
         }
+      },
+      "GET /api/telemetry/runtime": {
+        "$comment": "Wave 58 运行时资源遥测与产物磁盘预算观测面（Node/Python 双端对等）。实现事实源 = apps/executor-node/src/routes/runtime-telemetry.ts 的 runtimeTelemetryRouter.get('/telemetry/runtime')（经 main.ts app.use('/api', runtimeTelemetryRouter) 挂载，路由内强制 verifyToken 鉴权）；executor-python 侧在 routers/runtime_telemetry.py 提供对等路由。仅白名单暴露进程内存、事件循环延迟分位（P50/P95/Max）、在途作业并发利用率与排空状态、workDir 磁盘余量及产物磁盘预算健康态，绝不泄露凭据、环境变量、命令行参数或文件系统路径。",
+        "request": {
+          "type": "null",
+          "description": "无请求体；鉴权走 Authorization: Bearer <EXECUTOR_TOKEN>"
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "platform",
+            "pid",
+            "uptimeSec",
+            "processMemory",
+            "eventLoop",
+            "activeJobs",
+            "workDirDisk",
+            "artifactBudget",
+            "timestamp"
+          ],
+          "properties": {
+            "runtime": {
+              "type": "string",
+              "description": "执行器运行时标识（node / python）"
+            },
+            "platform": {
+              "type": "string"
+            },
+            "nodeVersion": {
+              "type": "string",
+              "description": "Node.js 版本号（executor-node）"
+            },
+            "pythonVersion": {
+              "type": "string",
+              "description": "Python 版本号（executor-python）"
+            },
+            "pid": {
+              "type": "integer"
+            },
+            "uptimeSec": {
+              "type": "number",
+              "description": "进程运行时长（秒；executor-node 为整数，executor-python 保留 0.1s 精度）"
+            },
+            "processMemory": {
+              "type": "object",
+              "required": [
+                "rssBytes"
+              ],
+              "properties": {
+                "rssBytes": {
+                  "type": "integer"
+                },
+                "heapUsedBytes": {
+                  "type": "integer",
+                  "description": "V8 堆已用字节（executor-node）"
+                },
+                "heapTotalBytes": {
+                  "type": "integer",
+                  "description": "V8 堆总字节（executor-node）"
+                },
+                "externalBytes": {
+                  "type": "integer",
+                  "description": "外部 C++ 对象内存字节（executor-node）"
+                },
+                "vmsBytes": {
+                  "type": "integer",
+                  "description": "进程虚拟内存字节（executor-python）"
+                }
+              }
+            },
+            "eventLoop": {
+              "type": "object",
+              "required": [
+                "lagP50Ms",
+                "lagP95Ms",
+                "lagMaxMs"
+              ],
+              "properties": {
+                "lagP50Ms": {
+                  "type": "number"
+                },
+                "lagP95Ms": {
+                  "type": "number"
+                },
+                "lagMaxMs": {
+                  "type": "number"
+                }
+              }
+            },
+            "activeJobs": {
+              "type": "object",
+              "required": [
+                "count",
+                "maxConcurrency",
+                "utilizationPct",
+                "draining"
+              ],
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "maxConcurrency": {
+                  "type": "integer"
+                },
+                "utilizationPct": {
+                  "type": "number"
+                },
+                "draining": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "workDirDisk": {
+              "type": "object",
+              "required": [
+                "available",
+                "totalBytes",
+                "freeBytes",
+                "usedPct",
+                "lowDiskWarning"
+              ],
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "totalBytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "freeBytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "usedPct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "lowDiskWarning": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "artifactBudget": {
+              "type": "object",
+              "required": [
+                "maxArtifactBytes",
+                "minFreeDiskBytes",
+                "healthy"
+              ],
+              "properties": {
+                "maxArtifactBytes": {
+                  "type": "integer"
+                },
+                "minFreeDiskBytes": {
+                  "type": "integer"
+                },
+                "healthy": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "返回脱敏运行时资源遥测与产物磁盘预算快照（Cache-Control: no-store）",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
       }
     },
     "xConsumption": "guard-only",

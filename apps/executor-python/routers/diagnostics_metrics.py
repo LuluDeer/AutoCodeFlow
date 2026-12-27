@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import math
 import os
 import platform
@@ -20,7 +21,7 @@ import time
 from typing import Any, Literal
 
 import psutil
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -357,12 +358,14 @@ async def prometheus_metrics() -> Response:
         content=body,
         status_code=200,
         media_type=PROMETHEUS_CONTENT_TYPE,
+        headers={'Cache-Control': 'no-store'},
     )
 
 
 @api_router.get('/diagnostics', dependencies=[Depends(verify_token)])
-async def diagnostics() -> dict[str, Any]:
+async def diagnostics(response: Response) -> dict[str, Any]:
     """Pre-flight runtime, admin-topology, sandbox, and memory diagnostics."""
+    response.headers['Cache-Control'] = 'no-store'
     configured_urls = get_configured_admin_api_urls()
     work_dir = settings.work_dir
     return {
@@ -410,30 +413,81 @@ async def diagnostics() -> dict[str, Any]:
     }
 
 
-@api_router.post('/drain', dependencies=[Depends(verify_token)])
-async def drain(body: DrainRequest | None = Body(default=None)):
-    """Engage or cancel graceful drain mode on this executor."""
-    from main import is_shutting_down, mark_drained_if_zero, set_draining
+def _reject_non_finite_json_constant(token: str) -> Any:
+    raise ValueError(f'不允许非有限数字常量：{token}')
 
-    cancel = False
-    raw_timeout: int | float | None = None
-    if body is not None:
-        cancel_candidates = (body.cancel, body.cancelDrain, body.cancel_drain)
-        for cand in cancel_candidates:
-            if cand is not None:
-                cancel = bool(cand)
-                break
-        raw_timeout = body.timeoutMs if body.timeoutMs is not None else body.timeout_ms
-        if raw_timeout is not None:
+
+def _parse_drain_body(raw_bytes: bytes) -> tuple[bool, int | float | None]:
+    """Strictly parse and validate raw JSON body for ``POST /api/drain`` (HTTP 400)."""
+    if not raw_bytes or not raw_bytes.strip():
+        return False, None
+
+    try:
+        parsed_body = json.loads(
+            raw_bytes.decode('utf-8'),
+            parse_constant=_reject_non_finite_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail='无效的 JSON 请求体',
+        ) from None
+
+    if not isinstance(parsed_body, dict):
+        raise HTTPException(
+            status_code=400,
+            detail='请求体必须为 JSON 对象',
+        )
+
+    allowed_keys = {'cancel', 'cancelDrain', 'cancel_drain', 'timeoutMs', 'timeout_ms'}
+    unknown_keys = sorted(str(k) for k in parsed_body if k not in allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=400,
+            detail=f'包含未知字段：{", ".join(unknown_keys)}',
+        )
+
+    for key in ('cancel', 'cancelDrain', 'cancel_drain'):
+        if key in parsed_body and not isinstance(parsed_body[key], bool):
+            raise HTTPException(
+                status_code=400,
+                detail=f'{key} 必须为布尔值',
+            )
+
+    for key in ('timeoutMs', 'timeout_ms'):
+        if key in parsed_body:
+            val = parsed_body[key]
             if (
-                isinstance(raw_timeout, bool)
-                or not math.isfinite(float(raw_timeout))
-                or float(raw_timeout) < 0
+                isinstance(val, bool)
+                or not isinstance(val, (int, float))
+                or not math.isfinite(float(val))
+                or float(val) < 0
             ):
                 raise HTTPException(
                     status_code=400,
                     detail='timeoutMs 必须为非负有限数字（毫秒）',
                 )
+
+    cancel = False
+    for key in ('cancel', 'cancelDrain', 'cancel_drain'):
+        if key in parsed_body:
+            cancel = parsed_body[key]
+            break
+
+    raw_timeout: int | float | None = (
+        parsed_body['timeoutMs']
+        if 'timeoutMs' in parsed_body
+        else parsed_body.get('timeout_ms')
+    )
+    return cancel, raw_timeout
+
+
+@api_router.post('/drain', dependencies=[Depends(verify_token)])
+async def drain(request: Request):
+    """Engage or cancel graceful drain mode on this executor."""
+    from main import is_shutting_down, mark_drained_if_zero, set_draining
+
+    cancel, raw_timeout = _parse_drain_body(await request.body())
 
     if cancel:
         active_jobs = _active_jobs_count()

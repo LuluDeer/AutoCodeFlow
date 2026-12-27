@@ -25,6 +25,7 @@ import socket
 import sys
 from types import SimpleNamespace
 
+import httpcore
 import pytest
 
 import auth as auth_module
@@ -101,6 +102,11 @@ def test_probe_egress_requires_auth_and_fails_closed_without_token(client, monke
 @pytest.mark.parametrize(
     'bad_body',
     [
+        [],
+        'bad',
+        123,
+        True,
+        None,
         {},
         {'urls': []},
         {'urls': [f'https://93.184.216.{i}/' for i in range(1, 12)]},
@@ -109,15 +115,40 @@ def test_probe_egress_requires_auth_and_fails_closed_without_token(client, monke
         {'urls': ['https://93.184.216.34/'], 'timeoutMs': 499},
         {'urls': ['https://93.184.216.34/'], 'timeoutMs': 10001},
         {'urls': ['https://93.184.216.34/'], 'timeoutMs': '3000'},
+        {'urls': ['https://93.184.216.34/'], 'timeoutMs': 3000.5},
         {'urls': ['https://93.184.216.34/'], 'timeoutMs': True},
+        {'urls': ['https://93.184.216.34/'], 'timeoutMs': None},
         {'urls': ['https://93.184.216.34/'], 'dryRunPolicyOnly': 'true'},
+        {'urls': ['https://93.184.216.34/'], 'dryRunPolicyOnly': 'false'},
         {'urls': ['https://93.184.216.34/'], 'dryRunPolicyOnly': 1},
+        {'urls': ['https://93.184.216.34/'], 'dryRunPolicyOnly': None},
         {'urls': ['https://93.184.216.34/'], 'proxyUrl': 8080},
     ],
 )
-def test_probe_egress_strict_pydantic_validation(auth_client, bad_body):
+def test_probe_egress_strict_validation_returns_400_with_no_store(auth_client, bad_body):
     resp = auth_client.post('/api/probe-egress', json=bad_body)
-    assert resp.status_code == 422
+    assert resp.status_code == 400
+    assert resp.headers.get('cache-control') == 'no-store'
+
+
+@pytest.mark.parametrize(
+    'raw_payload',
+    [
+        b'',
+        b'   ',
+        b'null',
+        b'{not-valid-json',
+        b'{"urls": ["https://93.184.216.34/"], "timeoutMs": NaN}',
+    ],
+)
+def test_probe_egress_malformed_raw_body_returns_400_with_no_store(auth_client, raw_payload):
+    resp = auth_client.post(
+        '/api/probe-egress',
+        content=raw_payload,
+        headers={'Content-Type': 'application/json'},
+    )
+    assert resp.status_code == 400
+    assert resp.headers.get('cache-control') == 'no-store'
 
 
 def test_probe_egress_defaults_dry_run_no_store_and_parity_envelope(auth_client, monkeypatch):
@@ -316,7 +347,7 @@ def test_probe_egress_blocks_dns_rebinding_and_fails_closed_on_live_probe(
     ]
 
 
-def test_probe_egress_respects_allow_private_network_and_allow_hosts_policy(
+def test_probe_egress_blocks_private_network_even_when_env_enabled_and_enforces_allowlist(
     auth_client, monkeypatch
 ):
     _clear_proxy_and_policy_env(monkeypatch)
@@ -325,24 +356,63 @@ def test_probe_egress_respects_allow_private_network_and_allow_hosts_policy(
 
     # 1. Private IPv4 denied by default
     targets = [
+        'http://10.0.0.1/health',
         'http://10.0.0.5:8080/health',
         'http://172.16.1.2/health',
         'http://192.168.1.20/health',
     ]
     r_off = auth_client.post('/api/probe-egress', json={'urls': targets})
     assert r_off.status_code == 200
+    assert r_off.headers.get('cache-control') == 'no-store'
     d_off = r_off.json()
     assert d_off['effectivePolicy']['denyPrivateNetwork'] is True
+    assert d_off['summary']['ssrfSafeCount'] == 0
     assert d_off['summary']['allowedCount'] == 0
     assert all(item['blockedReason'] == 'private_network_denied' for item in d_off['results'])
 
-    # 2. Private IPv4 unlocked via EXECUTOR_ALLOW_PRIVATE_NETWORK=true
+    # 2. Strict fail-closed parity with executor-node: EVEN when
+    # EXECUTOR_ALLOW_PRIVATE_NETWORK=true is enabled for internal ADMIN_API_URL,
+    # /api/probe-egress MUST STILL block RFC1918 targets, private-IP DNS answers,
+    # and private proxyUrl!
     monkeypatch.setenv('EXECUTOR_ALLOW_PRIVATE_NETWORK', 'true')
+    monkeypatch.setattr(settings, 'allow_private_network', True)
+
     r_on = auth_client.post('/api/probe-egress', json={'urls': targets})
     assert r_on.status_code == 200
+    assert r_on.headers.get('cache-control') == 'no-store'
     d_on = r_on.json()
-    assert d_on['effectivePolicy']['denyPrivateNetwork'] is False
-    assert d_on['summary']['allowedCount'] == 3
+    assert d_on['effectivePolicy']['denyPrivateNetwork'] is True
+    assert d_on['summary']['ssrfSafeCount'] == 0
+    assert d_on['summary']['allowedCount'] == 0
+    assert all(
+        item['ssrfSafe'] is False and item['blockedReason'] == 'private_network_denied'
+        for item in d_on['results']
+    )
+
+    # Private proxyUrl MUST also be rejected with 400 + Cache-Control: no-store
+    r_priv_proxy = auth_client.post(
+        '/api/probe-egress',
+        json={
+            'urls': ['https://pypi.org/simple/'],
+            'proxyUrl': 'http://10.0.0.5:3128',
+        },
+    )
+    assert r_priv_proxy.status_code == 400
+    assert r_priv_proxy.headers.get('cache-control') == 'no-store'
+
+    # Hostname resolving to RFC1918 IP during live probe is also blocked
+    r_priv_dns = auth_client.post(
+        '/api/probe-egress',
+        json={
+            'urls': ['https://internal.corp.local/api'],
+            'dryRunPolicyOnly': False,
+        },
+    )
+    assert r_priv_dns.status_code == 200
+    d_priv_dns = r_priv_dns.json()
+    assert d_priv_dns['summary']['probedCount'] == 0
+    assert d_priv_dns['results'][0]['ssrfSafe'] is False
+    assert d_priv_dns['results'][0]['blockedReason'] == 'private_network_denied'
 
     # 3. Allowlist mode via EXECUTOR_EGRESS_ALLOW_HOSTS
     monkeypatch.setenv('EXECUTOR_EGRESS_ALLOW_HOSTS', 'pypi.org, *.example.com')
@@ -360,6 +430,7 @@ def test_probe_egress_respects_allow_private_network_and_allow_hosts_policy(
     d_allow = r_allow.json()
     assert d_allow['effectivePolicy']['policyMode'] == 'allowlist'
     assert d_allow['effectivePolicy']['allowHosts'] == ['pypi.org', '*.example.com']
+    assert d_allow['effectivePolicy']['denyPrivateNetwork'] is True
     assert d_allow['summary'] == {
         'total': 3,
         'ssrfSafeCount': 3,
@@ -509,9 +580,10 @@ def test_probe_egress_live_probe_blocks_ssrf_targets_and_proxy_dns_rebinding(
 ):
     _clear_proxy_and_policy_env(monkeypatch)
     probe_module.set_dns_resolver_fn(_public_resolver)
+    monkeypatch.setenv('EXECUTOR_ALLOW_PRIVATE_NETWORK', 'true')
     monkeypatch.setattr(settings, 'allow_private_network', True)
 
-    # Case A: mixed batch with public + metadata + unreachable via allowed RFC1918 proxy
+    # Case A: mixed batch with public + metadata + unreachable via public corporate proxy
     seen_calls: list[tuple[str, str | None, int]] = []
 
     async def fake_probe(url: str, proxy_url: str | None, timeout_ms: int) -> dict:
@@ -530,14 +602,15 @@ def test_probe_egress_live_probe_blocks_ssrf_targets_and_proxy_dns_rebinding(
                 'http://169.254.169.254/latest/meta-data/',
                 'https://registry.npmjs.org/',
             ],
-            'proxyUrl': 'http://10.0.0.5:3128',
+            'proxyUrl': 'http://proxy.corp.example:3128',
             'timeoutMs': 2500,
             'dryRunPolicyOnly': False,
         },
     )
     assert r1.status_code == 200
     d1 = r1.json()
-    assert d1['effectivePolicy']['proxyOrigin'] == 'http://10.0.0.5:3128'
+    assert d1['effectivePolicy']['proxyOrigin'] == 'http://proxy.corp.example:3128'
+    assert d1['effectivePolicy']['denyPrivateNetwork'] is True
     assert d1['summary'] == {
         'total': 3,
         'ssrfSafeCount': 2,
@@ -546,8 +619,8 @@ def test_probe_egress_live_probe_blocks_ssrf_targets_and_proxy_dns_rebinding(
         'reachableCount': 1,
     }
     assert seen_calls == [
-        ('https://pypi.org/simple/', 'http://10.0.0.5:3128', 2500),
-        ('https://registry.npmjs.org/', 'http://10.0.0.5:3128', 2500),
+        ('https://pypi.org/simple/', 'http://proxy.corp.example:3128', 2500),
+        ('https://registry.npmjs.org/', 'http://proxy.corp.example:3128', 2500),
     ]
     assert d1['results'][0]['httpStatus'] == 200
     assert d1['results'][1]['ssrfSafe'] is False
@@ -569,6 +642,200 @@ def test_probe_egress_live_probe_blocks_ssrf_targets_and_proxy_dns_rebinding(
     assert d2['results'][0]['ssrfSafe'] is False
     assert d2['results'][0]['reachable'] is False
     assert d2['results'][0]['blockedReason'] == 'proxy_blocked:metadata_address'
+
+
+@pytest.mark.asyncio
+async def test_probe_egress_dns_pinning_prevents_rebinding_second_lookup_direct_and_proxy(
+    monkeypatch,
+):
+    """P0-3: Stateful DNS resolver returns 93.184.216.34 on call 1 and
+    169.254.169.254 on call 2; transport MUST dial strictly 93.184.216.34 with
+    ZERO second DNS lookup while preserving TLS SNI and HTTP Host header."""
+    _clear_proxy_and_policy_env(monkeypatch)
+    monkeypatch.setattr(settings, 'allow_private_network', False)
+
+    # Guard against any sneaky OS-level second getaddrinfo call during connect.
+    def _forbid_os_dns(*args, **kwargs):
+        raise AssertionError(f'Unpinned OS DNS lookup attempted: {args!r}')
+
+    monkeypatch.setattr(socket, 'getaddrinfo', _forbid_os_dns)
+
+    class _FakeNetworkStream(httpcore.AsyncNetworkStream):
+        def __init__(self, log: list[tuple]) -> None:
+            self._log = log
+            self._resp = b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            chunk, self._resp = self._resp[:max_bytes], self._resp[max_bytes:]
+            return chunk
+
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            if buffer:
+                self._log.append(('write', buffer.decode('latin1')))
+
+        async def aclose(self) -> None:
+            return None
+
+        async def start_tls(
+            self,
+            ssl_context,
+            server_hostname: str | None = None,
+            timeout: float | None = None,
+        ) -> httpcore.AsyncNetworkStream:
+            self._log.append(('start_tls', server_hostname))
+            return self
+
+        def get_extra_info(self, info: str):
+            return None
+
+    # --- Case 1: Direct HTTPS probe with stateful rebinding resolver ---
+    direct_events: list[tuple] = []
+    direct_dns_calls = 0
+
+    def stateful_direct_resolver(host: str) -> list[str]:
+        nonlocal direct_dns_calls
+        assert host == 'rebind-target.example'
+        direct_dns_calls += 1
+        if direct_dns_calls == 1:
+            return ['93.184.216.34']
+        return ['169.254.169.254']
+
+    async def fake_anyio_connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ) -> httpcore.AsyncNetworkStream:
+        direct_events.append(('connect_tcp', host, port))
+        return _FakeNetworkStream(direct_events)
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, 'connect_tcp', fake_anyio_connect_tcp)
+
+    req_direct = probe_module.ProbeEgressRequest(
+        urls=['https://rebind-target.example/health'],
+        dryRunPolicyOnly=False,
+        timeoutMs=2000,
+    )
+    direct_out = await probe_module.run_egress_probe(
+        req_direct,
+        resolver=stateful_direct_resolver,
+    )
+
+    assert direct_dns_calls == 1
+    assert direct_out['summary'] == {
+        'total': 1,
+        'ssrfSafeCount': 1,
+        'allowedCount': 1,
+        'probedCount': 1,
+        'reachableCount': 1,
+    }
+    assert direct_out['results'][0]['reachable'] is True
+    assert direct_out['results'][0]['httpStatus'] == 200
+    assert ('connect_tcp', '93.184.216.34', 443) in direct_events
+    assert all(
+        ev[1] == '93.184.216.34'
+        for ev in direct_events
+        if ev[0] == 'connect_tcp'
+    )
+    assert ('start_tls', 'rebind-target.example') in direct_events
+    written_direct = ''.join(ev[1] for ev in direct_events if ev[0] == 'write')
+    assert 'HEAD /health HTTP/1.1\r\n' in written_direct
+    assert 'Host: rebind-target.example\r\n' in written_direct
+
+    # --- Case 2: Proxy TCP connection with stateful rebinding resolver ---
+    proxy_events: list[tuple] = []
+    proxy_dns_calls = 0
+
+    def stateful_proxy_resolver(host: str) -> list[str]:
+        nonlocal proxy_dns_calls
+        assert host == 'rebind-proxy-live.example'
+        proxy_dns_calls += 1
+        if proxy_dns_calls == 1:
+            return ['93.184.216.34']
+        return ['169.254.169.254']
+
+    async def fake_anyio_connect_tcp_proxy(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ) -> httpcore.AsyncNetworkStream:
+        proxy_events.append(('connect_tcp', host, port))
+        return _FakeNetworkStream(proxy_events)
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, 'connect_tcp', fake_anyio_connect_tcp_proxy)
+
+    req_proxy = probe_module.ProbeEgressRequest(
+        urls=['http://pypi.org/simple/'],
+        proxyUrl='http://corp:SecretPin99@rebind-proxy-live.example:3128',
+        dryRunPolicyOnly=False,
+        timeoutMs=2000,
+    )
+    proxy_out = await probe_module.run_egress_probe(
+        req_proxy,
+        resolver=stateful_proxy_resolver,
+    )
+
+    assert proxy_dns_calls == 1
+    assert proxy_out['summary']['reachableCount'] == 1
+    assert proxy_out['results'][0]['reachable'] is True
+    assert proxy_out['results'][0]['httpStatus'] == 200
+    assert proxy_out['effectivePolicy']['proxyOrigin'] == 'http://rebind-proxy-live.example:3128'
+    assert ('connect_tcp', '93.184.216.34', 3128) in proxy_events
+    assert all(
+        ev[1] == '93.184.216.34'
+        for ev in proxy_events
+        if ev[0] == 'connect_tcp'
+    )
+    written_proxy = ''.join(ev[1] for ev in proxy_events if ev[0] == 'write')
+    assert 'Host: pypi.org\r\n' in written_proxy
+    assert 'SecretPin99' not in str(proxy_out)
+
+    # --- Case 3: Direct default_egress_probe() call without pre-passed pinned_hosts ---
+    standalone_events: list[tuple] = []
+    standalone_dns_calls = 0
+
+    def stateful_standalone_resolver(host: str) -> list[str]:
+        nonlocal standalone_dns_calls
+        standalone_dns_calls += 1
+        if standalone_dns_calls == 1:
+            return ['93.184.216.34']
+        return ['169.254.169.254']
+
+    async def fake_anyio_connect_tcp_standalone(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ) -> httpcore.AsyncNetworkStream:
+        standalone_events.append(('connect_tcp', host, port))
+        return _FakeNetworkStream(standalone_events)
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, 'connect_tcp', fake_anyio_connect_tcp_standalone)
+    standalone_out = await probe_module.default_egress_probe(
+        'https://rebind-standalone.example/ping',
+        None,
+        2000,
+        resolver=stateful_standalone_resolver,
+    )
+    assert standalone_dns_calls == 1
+    assert standalone_out['reachable'] is True
+    assert standalone_out['httpStatus'] == 200
+    assert ('connect_tcp', '93.184.216.34', 443) in standalone_events
+    assert ('start_tls', 'rebind-standalone.example') in standalone_events
+
+    # --- Case 4: _PinnedAsyncNetworkBackend fails closed on unpinned host / unix socket ---
+    pinned_backend = probe_module._PinnedAsyncNetworkBackend({'pinned.example': ['93.184.216.34']})
+    with pytest.raises(httpcore.ConnectError, match='unpinned'):
+        await pinned_backend.connect_tcp('unpinned.example', 443)
+    with pytest.raises(httpcore.ConnectError, match='Unix'):
+        await pinned_backend.connect_unix_socket('/var/run/docker.sock')
 
 
 def test_probe_egress_enforces_timeout_on_hanging_injected_probe(auth_client, monkeypatch):
@@ -613,6 +880,55 @@ def test_sandbox_self_test_requires_auth_and_fails_closed(client, monkeypatch):
     monkeypatch.setattr(auth_module, '_dynamic_token', None)
 
     assert client.post('/api/sandbox/self-test').status_code == 503
+
+
+@pytest.mark.parametrize(
+    'bad_body',
+    [
+        [],
+        ['not-an-object'],
+        'bad',
+        123,
+        True,
+        {'unknownField': True},
+    ],
+)
+def test_sandbox_self_test_rejects_non_object_or_unknown_body_with_400_no_store(
+    auth_client, bad_body
+):
+    resp = auth_client.post('/api/sandbox/self-test', json=bad_body)
+    assert resp.status_code == 400
+    assert resp.headers.get('cache-control') == 'no-store'
+
+
+@pytest.mark.parametrize(
+    'raw_payload',
+    [
+        b'null',
+        b'{malformed-json',
+        b'{"a": NaN}',
+    ],
+)
+def test_sandbox_self_test_rejects_malformed_json_and_accepts_empty_object(
+    auth_client, tmp_path, monkeypatch, raw_payload
+):
+    work_dir = tmp_path / 'work'
+    work_dir.mkdir()
+    monkeypatch.setattr(settings, 'work_dir', str(work_dir))
+    monkeypatch.setattr(settings, 'task_sandbox', '')
+
+    r_bad = auth_client.post(
+        '/api/sandbox/self-test',
+        content=raw_payload,
+        headers={'Content-Type': 'application/json'},
+    )
+    assert r_bad.status_code == 400
+    assert r_bad.headers.get('cache-control') == 'no-store'
+
+    r_ok = auth_client.post('/api/sandbox/self-test', json={})
+    assert r_ok.status_code == 200
+    assert r_ok.headers.get('cache-control') == 'no-store'
+    assert r_ok.json()['overallPass'] is True
 
 
 def test_sandbox_self_test_non_bwrap_mode_is_non_destructive_and_passes(

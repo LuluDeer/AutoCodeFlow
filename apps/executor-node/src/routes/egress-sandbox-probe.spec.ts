@@ -604,6 +604,53 @@ describe('Wave 57 EXEC-NODE-1: POST /api/probe-egress & POST /api/sandbox/self-t
       expect(badProxyOut.error).not.toContain('MyEnvSecret');
     });
 
+    it('does not increment summary.probedCount when DNS rebinding triggers ssrfViolation in active probe', async () => {
+      const resolveDns = jest.fn(async (hostname: string) => {
+        if (hostname === 'rebind-meta.example.com') {
+          return [{ address: '169.254.169.254', family: 4 }];
+        }
+        return [{ address: '10.0.0.42', family: 4 }];
+      });
+
+      // Omit custom probeFn so router executes defaultProbeFn -> verifyDnsSsrfSafe -> ssrfViolation: true
+      const app = buildApp({ resolveDns });
+      const res = await request(app)
+        .post('/api/probe-egress')
+        .set('Authorization', 'Bearer test-executor-token-wave57')
+        .send({
+          urls: [
+            'https://rebind-meta.example.com/latest',
+            'https://rebind-priv.example.com/internal',
+          ],
+          dryRunPolicyOnly: false,
+        });
+
+      expect(res.status).toBe(200);
+      expect(resolveDns).toHaveBeenCalledTimes(2);
+      expect(res.body.results).toHaveLength(2);
+      expect(res.body.results[0]).toMatchObject({
+        url: 'https://rebind-meta.example.com/latest',
+        allowedByPolicy: false,
+        ssrfSafe: false,
+        reachable: false,
+        error: expect.stringContaining('169.254.169.254'),
+      });
+      expect(res.body.results[1]).toMatchObject({
+        url: 'https://rebind-priv.example.com/internal',
+        allowedByPolicy: false,
+        ssrfSafe: false,
+        reachable: false,
+        error: expect.stringContaining('10.0.0.42'),
+      });
+      expect(res.body.summary).toEqual({
+        total: 2,
+        ssrfSafeCount: 0,
+        allowedCount: 0,
+        probedCount: 0,
+        reachableCount: 0,
+      });
+    });
+
     it('verifies helper functions for allowlist, NO_PROXY, URL validation, and credential scrubbing', async () => {
       expect(hostMatchesAllowlist('api.npmjs.org', ['*.npmjs.org'])).toBe(true);
       expect(hostMatchesAllowlist('npmjs.org', ['*.npmjs.org'])).toBe(false);

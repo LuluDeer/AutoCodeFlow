@@ -6,6 +6,7 @@ from . import (
     diagnostics_metrics,
     maintenance_ops,
     egress_sandbox_probe,
+    runtime_telemetry,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     'diagnostics_metrics',
     'maintenance_ops',
     'egress_sandbox_probe',
+    'runtime_telemetry',
 ]

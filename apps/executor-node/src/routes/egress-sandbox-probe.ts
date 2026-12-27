@@ -1709,7 +1709,6 @@ export function createEgressSandboxProbeRouter(
         }
       }
 
-      probedCount += 1;
       const probeOutcome = await runProbeWithTimeout(
         activeProbeFn,
         {
@@ -1736,6 +1735,7 @@ export function createEgressSandboxProbeRouter(
         continue;
       }
 
+      probedCount += 1;
       ssrfSafeCount += 1;
       allowedCount += 1;
       if (probeOutcome.reachable) {

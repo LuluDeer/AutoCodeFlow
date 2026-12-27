@@ -19,6 +19,7 @@ from routers import (
     diagnostics_metrics,
     maintenance_ops,
     egress_sandbox_probe,
+    runtime_telemetry,
 )
 import maintenance
 from admin_api import (
@@ -705,6 +706,7 @@ app.include_router(config_router.router, prefix='/api')
 app.include_router(diagnostics_metrics.api_router, prefix='/api')
 app.include_router(maintenance_ops.router, prefix='/api')
 app.include_router(egress_sandbox_probe.router, prefix='/api')
+app.include_router(runtime_telemetry.router, prefix='/api')
 
 if __name__ == '__main__':
     import uvicorn

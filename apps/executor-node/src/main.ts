@@ -62,6 +62,7 @@ import { healthRouter } from './routes/health';
 import { metricsRouter, diagnosticsRouter } from './routes/diagnostics-metrics';
 import { maintenanceOpsRouter } from './routes/maintenance-ops';
 import { egressSandboxProbeRouter } from './routes/egress-sandbox-probe';
+import { runtimeTelemetryRouter } from './routes/runtime-telemetry';
 import { executeRouter } from './routes/execute';
 import { configRouter } from './routes/config';
 import { logsRouter } from './routes/logs';
@@ -86,6 +87,7 @@ app.use('/api', configRouter);
 app.use('/api', diagnosticsRouter);
 app.use('/api', maintenanceOpsRouter);
 app.use('/api', egressSandboxProbeRouter);
+app.use('/api', runtimeTelemetryRouter);
 
 /**
  * POST /api/shutdown —— 仅本机可达的优雅关停端点（executor-desktop 的

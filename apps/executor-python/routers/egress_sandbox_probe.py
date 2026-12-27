@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 import ipaddress
+import json
 import logging
 import os
 from pathlib import Path
@@ -28,12 +30,13 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Literal
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+import httpcore
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError
 
 from admin_api import (
     _AWS_IPV6_IMDS,
@@ -437,8 +440,8 @@ async def _verify_dns_ssrf_safe(
     allow_private: bool,
     resolver: HostResolver | None,
     dns_timeout_seconds: float,
-) -> tuple[bool, str | None, str | None]:
-    """Resolve hostname and verify EVERY resolved IP passes SSRF + network_policy."""
+) -> tuple[bool, str | None, str | None, list[str]]:
+    """Resolve hostname, verify EVERY resolved IP passes SSRF + policy, and return them."""
     zone_stripped = _normalize_host_token(hostname)
     addresses = await _resolve_host_ips(
         zone_stripped,
@@ -446,24 +449,30 @@ async def _verify_dns_ssrf_safe(
         timeout_seconds=dns_timeout_seconds,
     )
     if not addresses:
-        return False, 'dns_resolution_failed', 'reserved'
+        return False, 'dns_resolution_failed', 'reserved', []
 
+    validated_ips: list[str] = []
     for raw_addr in addresses:
         addr_clean = _normalize_host_token(raw_addr)
         if not addr_clean:
-            return False, 'dns_resolution_failed', 'reserved'
+            return False, 'dns_resolution_failed', 'reserved', []
         if network_policy._is_nonstandard_ipv4(addr_clean):
-            return False, 'nonstandard_ipv4', 'reserved'
+            return False, 'nonstandard_ipv4', 'reserved', []
         if network_policy.is_metadata_address(addr_clean):
-            return False, 'metadata_address', 'reserved'
+            return False, 'metadata_address', 'reserved', []
         try:
             resolved_ip = ipaddress.ip_address(addr_clean)
         except ValueError:
-            return False, 'dns_resolution_failed', 'reserved'
+            return False, 'dns_resolution_failed', 'reserved', []
         reason, category = _classify_ip_for_egress(resolved_ip, allow_private=allow_private)
         if reason is not None:
-            return False, reason, category
-    return True, None, None
+            return False, reason, category, []
+        canonical = str(resolved_ip)
+        if canonical not in validated_ips:
+            validated_ips.append(canonical)
+    if not validated_ips:
+        return False, 'dns_resolution_failed', 'reserved', []
+    return True, None, None, validated_ips
 
 
 def _parse_allow_hosts_from_env() -> list[str]:
@@ -627,51 +636,259 @@ async def _validate_proxy_host_for_live_probe(
     allow_private: bool,
     resolver: HostResolver | None,
     dns_timeout_seconds: float,
-) -> tuple[bool, str | None]:
-    """Syntactic + DNS SSRF validation for a proxy URL prior to live network I/O."""
+) -> tuple[bool, str | None, list[str]]:
+    """Syntactic + DNS SSRF validation for a proxy URL prior to live network I/O.
+
+    Returns ``(ok, error_reason, validated_pinned_ips)`` so the caller can dial
+    the validated proxy IP directly without a second unpinned DNS lookup.
+    """
     candidate = raw_proxy.strip()
     if not candidate or len(candidate) > PROBE_MAX_URL_LENGTH or _has_control_or_whitespace(candidate):
-        return False, 'invalid_proxy_url'
+        return False, 'invalid_proxy_url', []
     try:
         parsed = urlsplit(candidate)
         scheme = parsed.scheme.lower()
         hostname = parsed.hostname
         _ = parsed.port
     except ValueError:
-        return False, 'invalid_proxy_url'
+        return False, 'invalid_proxy_url', []
     if scheme not in ('http', 'https') or not parsed.netloc or not hostname:
-        return False, 'invalid_proxy_url'
+        return False, 'invalid_proxy_url', []
 
     safe, reason, _category, is_ip = _check_host_ssrf_syntactic(
         hostname,
         allow_private=allow_private,
     )
     if not safe:
-        return False, f'proxy_blocked:{reason}'
-    if not is_ip:
-        dns_ok, dns_reason, _dns_cat = await _verify_dns_ssrf_safe(
-            hostname,
-            allow_private=allow_private,
-            resolver=resolver,
-            dns_timeout_seconds=dns_timeout_seconds,
+        return False, f'proxy_blocked:{reason}', []
+    if is_ip:
+        try:
+            canonical_ip = str(ipaddress.ip_address(_normalize_host_token(hostname)))
+        except ValueError:
+            return False, 'invalid_proxy_url', []
+        return True, None, [canonical_ip]
+
+    dns_ok, dns_reason, _dns_cat, resolved_ips = await _verify_dns_ssrf_safe(
+        hostname,
+        allow_private=allow_private,
+        resolver=resolver,
+        dns_timeout_seconds=dns_timeout_seconds,
+    )
+    if not dns_ok:
+        return False, f'proxy_blocked:{dns_reason}', []
+    return True, None, resolved_ips
+
+
+def _canonical_pin_key(host: str) -> str:
+    """Normalize a hostname or IP literal for pinned-host map lookups."""
+    token = _normalize_host_token(host)
+    if not token:
+        return ''
+    try:
+        return str(ipaddress.ip_address(token))
+    except ValueError:
+        return token
+
+
+class _PinnedAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Fail-closed ``httpcore.AsyncNetworkBackend`` wrapping ``httpcore.AnyIOBackend``.
+
+    Dials pre-validated pinned IP addresses directly on ``connect_tcp`` so a
+    second unpinned DNS lookup can never happen (eliminating DNS-rebinding TOCTOU)
+    while ``httpcore`` preserves the original hostname for TLS SNI
+    (``server_hostname``) and the HTTP ``Host`` header.
+    """
+
+    def __init__(
+        self,
+        pinned_hosts: dict[str, list[str]],
+        *,
+        inner: httpcore.AsyncNetworkBackend | None = None,
+    ) -> None:
+        normalized_map: dict[str, list[str]] = {}
+        for raw_host, ips in pinned_hosts.items():
+            if not ips:
+                continue
+            clean_ips = list(ips)
+            key = _canonical_pin_key(raw_host)
+            if key:
+                normalized_map[key] = clean_ips
+                # Also register IDNA ASCII punycode form for non-ASCII hostnames
+                # because httpcore passes Origin.host as ASCII punycode.
+                try:
+                    ascii_key = key.encode('idna').decode('ascii').lower().rstrip('.')
+                except UnicodeError:
+                    ascii_key = ''
+                if ascii_key and ascii_key != key:
+                    normalized_map[ascii_key] = clean_ips
+        self._pinned_hosts = normalized_map
+        self._inner: httpcore.AsyncNetworkBackend = (
+            inner if inner is not None else httpcore.AnyIOBackend()
         )
-        if not dns_ok:
-            return False, f'proxy_blocked:{dns_reason}'
-    return True, None
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        key = _canonical_pin_key(host)
+        pinned_ips = self._pinned_hosts.get(key)
+        if not pinned_ips:
+            raise httpcore.ConnectError(
+                f'Refusing unpinned TCP connection to host: {host}'
+            )
+
+        deadline = (time.monotonic() + timeout) if timeout is not None else None
+        last_exc: Exception | None = None
+        for pinned_ip in pinned_ips:
+            attempt_timeout = timeout
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise httpcore.ConnectTimeout('Pinned TCP connection timed out')
+                attempt_timeout = remaining
+            try:
+                return await self._inner.connect_tcp(
+                    host=pinned_ip,
+                    port=port,
+                    timeout=attempt_timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
+                last_exc = exc
+                continue
+        assert last_exc is not None
+        raise last_exc
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError('Unix domain sockets are forbidden for egress probes')
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+class _PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
+    """``httpx.AsyncHTTPTransport`` wired to a custom ``httpcore.AsyncNetworkBackend``.
+
+    Supports both direct connections (``httpcore.AsyncConnectionPool``) and
+    HTTP/HTTPS proxy connections (``httpcore.AsyncHTTPProxy``) without letting
+    ``httpx.AsyncClient`` create an unpinned proxy mount.
+    """
+
+    def __init__(
+        self,
+        *,
+        network_backend: httpcore.AsyncNetworkBackend,
+        proxy: str | httpx.Proxy | None = None,
+        trust_env: bool = False,
+    ) -> None:
+        super().__init__(proxy=proxy, trust_env=trust_env)
+        self._pool._network_backend = network_backend
 
 
 async def default_egress_probe(
     url: str,
     proxy_url: str | None,
     timeout_ms: int,
+    *,
+    pinned_hosts: dict[str, list[str]] | None = None,
+    resolver: HostResolver | None = None,
 ) -> dict[str, Any]:
-    """Perform a single non-redirecting ``HEAD`` probe using ``httpx.AsyncClient``."""
+    """Perform a single DNS-pinned non-redirecting ``HEAD`` probe via ``httpx.AsyncClient``."""
     timeout_seconds = max(0.05, timeout_ms / 1000.0)
+    dns_timeout_seconds = min(timeout_seconds, PROBE_DNS_TIMEOUT_SECONDS)
     proxy_secrets = _extract_secret_tokens_from_url(proxy_url)
     started = time.monotonic()
+
+    effective_pinned_hosts: dict[str, list[str]]
+    if pinned_hosts is not None:
+        effective_pinned_hosts = {
+            host: list(ips) for host, ips in pinned_hosts.items() if ips
+        }
+        if not effective_pinned_hosts:
+            latency_ms = max(0, int((time.monotonic() - started) * 1000))
+            return {
+                'reachable': False,
+                'latencyMs': latency_ms,
+                'ssrfViolation': True,
+                'error': 'Missing validated pinned IP addresses for egress probe',
+            }
+    elif proxy_url:
+        proxy_ok, proxy_err, proxy_ips = await _validate_proxy_host_for_live_probe(
+            proxy_url,
+            allow_private=False,
+            resolver=resolver,
+            dns_timeout_seconds=dns_timeout_seconds,
+        )
+        if not proxy_ok or not proxy_ips:
+            latency_ms = max(0, int((time.monotonic() - started) * 1000))
+            return {
+                'reachable': False,
+                'latencyMs': latency_ms,
+                'ssrfViolation': True,
+                'error': _scrub_credentials_from_text(
+                    proxy_err or 'proxy_blocked',
+                    proxy_secrets,
+                ),
+            }
+        proxy_hostname = urlsplit(proxy_url.strip()).hostname or ''
+        effective_pinned_hosts = {_normalize_host_token(proxy_hostname): proxy_ips}
+    else:
+        try:
+            parsed_target = urlsplit(url.strip())
+            target_hostname = parsed_target.hostname or ''
+        except ValueError:
+            target_hostname = ''
+        safe_host, blocked_reason, _cat, is_ip = _check_host_ssrf_syntactic(
+            target_hostname,
+            allow_private=False,
+        )
+        if not safe_host:
+            latency_ms = max(0, int((time.monotonic() - started) * 1000))
+            return {
+                'reachable': False,
+                'latencyMs': latency_ms,
+                'ssrfViolation': True,
+                'error': f'Target host blocked by SSRF/network policy ({blocked_reason})',
+            }
+        if is_ip:
+            canonical_ip = str(ipaddress.ip_address(_normalize_host_token(target_hostname)))
+            effective_pinned_hosts = {_normalize_host_token(target_hostname): [canonical_ip]}
+        else:
+            dns_ok, dns_reason, _dns_cat, resolved_ips = await _verify_dns_ssrf_safe(
+                target_hostname,
+                allow_private=False,
+                resolver=resolver,
+                dns_timeout_seconds=dns_timeout_seconds,
+            )
+            if not dns_ok or not resolved_ips:
+                latency_ms = max(0, int((time.monotonic() - started) * 1000))
+                return {
+                    'reachable': False,
+                    'latencyMs': latency_ms,
+                    'ssrfViolation': True,
+                    'error': f'Target host DNS blocked by SSRF/network policy ({dns_reason})',
+                }
+            effective_pinned_hosts = {_normalize_host_token(target_hostname): resolved_ips}
+
+    pinned_backend = _PinnedAsyncNetworkBackend(effective_pinned_hosts)
+    transport = _PinnedAsyncHTTPTransport(
+        network_backend=pinned_backend,
+        proxy=proxy_url,
+        trust_env=False,
+    )
     try:
         async with httpx.AsyncClient(
-            proxy=proxy_url,
+            transport=transport,
             timeout=timeout_seconds,
             follow_redirects=False,
             trust_env=False,
@@ -702,7 +919,11 @@ async def run_egress_probe(
     resolver: HostResolver | None = None,
 ) -> dict[str, Any]:
     """Execute policy evaluation and optional live probes for ``POST /api/probe-egress``."""
-    allow_private = _effective_allow_private_network()
+    # Strict fail-closed SSRF posture (parity with executor-node): probe-egress
+    # ALWAYS denies private/RFC1918/loopback/link-local/metadata/CGNAT/reserved
+    # addresses even when EXECUTOR_ALLOW_PRIVATE_NETWORK=true is enabled for
+    # internal ADMIN_API_URL connectivity.
+    allow_private = False
     deny_private = not allow_private
     allow_hosts = _parse_allow_hosts_from_env()
     policy_mode: PolicyMode = 'allowlist' if allow_hosts else 'unrestricted_public'
@@ -856,8 +1077,9 @@ async def run_egress_probe(
         ]))
 
         # Validate proxy host (including DNS) before making live connection through it
+        pinned_hosts: dict[str, list[str]] = {}
         if per_url_proxy is not None:
-            proxy_ok, proxy_err = await _validate_proxy_host_for_live_probe(
+            proxy_ok, proxy_err, proxy_pinned_ips = await _validate_proxy_host_for_live_probe(
                 per_url_proxy,
                 allow_private=allow_private,
                 resolver=resolver,
@@ -873,32 +1095,50 @@ async def run_egress_probe(
                     'error': proxy_err,
                 })
                 continue
+            proxy_host = urlsplit(per_url_proxy.strip()).hostname or ''
+            pinned_hosts = {_normalize_host_token(proxy_host): proxy_pinned_ips}
 
-        # Enforce DNS rebinding & fail-closed resolution for direct hostname connections
-        if per_url_proxy is None and not is_ip:
-            dns_ok, dns_reason, dns_cat = await _verify_dns_ssrf_safe(
-                hostname,
-                allow_private=allow_private,
-                resolver=resolver,
-                dns_timeout_seconds=dns_timeout_seconds,
-            )
-            if not dns_ok:
-                results.append({
-                    'url': sanitized,
-                    'allowedByPolicy': False,
-                    'ssrfSafe': False,
-                    'reachable': False,
-                    'blockedReason': dns_reason,
-                    'restrictedCategory': dns_cat,
-                    'error': f'Target host DNS blocked by SSRF/network policy ({dns_reason})',
-                })
-                continue
+        # Enforce DNS rebinding & fail-closed resolution for direct connections
+        if per_url_proxy is None:
+            if is_ip:
+                canonical_ip = str(ipaddress.ip_address(_normalize_host_token(hostname)))
+                pinned_hosts = {_normalize_host_token(hostname): [canonical_ip]}
+            else:
+                dns_ok, dns_reason, dns_cat, resolved_ips = await _verify_dns_ssrf_safe(
+                    hostname,
+                    allow_private=allow_private,
+                    resolver=resolver,
+                    dns_timeout_seconds=dns_timeout_seconds,
+                )
+                if not dns_ok:
+                    results.append({
+                        'url': sanitized,
+                        'allowedByPolicy': False,
+                        'ssrfSafe': False,
+                        'reachable': False,
+                        'blockedReason': dns_reason,
+                        'restrictedCategory': dns_cat,
+                        'error': f'Target host DNS blocked by SSRF/network policy ({dns_reason})',
+                    })
+                    continue
+                pinned_hosts = {_normalize_host_token(hostname): resolved_ips}
 
         probed_count += 1
         started = time.monotonic()
         try:
+            probe_coro = (
+                default_egress_probe(
+                    sanitized,
+                    per_url_proxy,
+                    timeout_ms,
+                    pinned_hosts=pinned_hosts,
+                    resolver=resolver,
+                )
+                if effective_probe_fn is default_egress_probe
+                else effective_probe_fn(sanitized, per_url_proxy, timeout_ms)
+            )
             outcome = await asyncio.wait_for(
-                effective_probe_fn(sanitized, per_url_proxy, timeout_ms),
+                probe_coro,
                 timeout=max(0.05, timeout_ms / 1000.0),
             )
         except asyncio.TimeoutError:
@@ -1006,13 +1246,112 @@ async def run_egress_probe(
     }
 
 
+def _reject_non_finite_json_constant(token: str) -> Any:
+    raise ValueError(f'Non-finite JSON constant not allowed: {token}')
+
+
+def _parse_probe_egress_body(raw_bytes: bytes) -> ProbeEgressRequest:
+    """Strictly parse and validate raw JSON body for ``POST /api/probe-egress`` (HTTP 400)."""
+    no_store_headers = {'Cache-Control': 'no-store'}
+    if not raw_bytes or not raw_bytes.strip():
+        raise HTTPException(
+            status_code=400,
+            detail='Request body must be a JSON object',
+            headers=no_store_headers,
+        )
+    try:
+        parsed_body = json.loads(
+            raw_bytes.decode('utf-8'),
+            parse_constant=_reject_non_finite_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail='Invalid JSON request body',
+            headers=no_store_headers,
+        ) from None
+
+    if not isinstance(parsed_body, dict):
+        raise HTTPException(
+            status_code=400,
+            detail='Request body must be a JSON object',
+            headers=no_store_headers,
+        )
+
+    allowed_keys = {'urls', 'proxyUrl', 'timeoutMs', 'dryRunPolicyOnly'}
+    unknown_keys = sorted(k for k in parsed_body if k not in allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=400,
+            detail=f'Unknown field(s): {", ".join(unknown_keys)}',
+            headers=no_store_headers,
+        )
+
+    urls = parsed_body.get('urls')
+    if (
+        not isinstance(urls, list)
+        or len(urls) < PROBE_MIN_URLS
+        or len(urls) > PROBE_MAX_URLS
+        or not all(isinstance(u, str) for u in urls)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f'urls must be an array of {PROBE_MIN_URLS}..{PROBE_MAX_URLS} strings',
+            headers=no_store_headers,
+        )
+
+    if 'dryRunPolicyOnly' in parsed_body:
+        if not isinstance(parsed_body['dryRunPolicyOnly'], bool):
+            raise HTTPException(
+                status_code=400,
+                detail='dryRunPolicyOnly must be a boolean',
+                headers=no_store_headers,
+            )
+
+    if 'timeoutMs' in parsed_body:
+        raw_timeout = parsed_body['timeoutMs']
+        if (
+            isinstance(raw_timeout, bool)
+            or not isinstance(raw_timeout, int)
+            or raw_timeout < PROBE_MIN_TIMEOUT_MS
+            or raw_timeout > PROBE_MAX_TIMEOUT_MS
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f'timeoutMs must be an integer between '
+                    f'{PROBE_MIN_TIMEOUT_MS} and {PROBE_MAX_TIMEOUT_MS}'
+                ),
+                headers=no_store_headers,
+            )
+
+    if 'proxyUrl' in parsed_body:
+        raw_proxy = parsed_body['proxyUrl']
+        if raw_proxy is not None and not isinstance(raw_proxy, str):
+            raise HTTPException(
+                status_code=400,
+                detail='proxyUrl must be a string or null',
+                headers=no_store_headers,
+            )
+
+    try:
+        return ProbeEgressRequest.model_validate(parsed_body)
+    except ValidationError:
+        raise HTTPException(
+            status_code=400,
+            detail='Invalid probe-egress request body',
+            headers=no_store_headers,
+        ) from None
+
+
 @router.post('/probe-egress', dependencies=[Depends(verify_token)])
 async def probe_egress(
-    body: ProbeEgressRequest,
+    request: Request,
     response: Response,
 ) -> dict[str, Any]:
     """Pre-deploy egress policy & connectivity probe (SSRF-hardened, no-store)."""
     response.headers['Cache-Control'] = 'no-store'
+    body = _parse_probe_egress_body(await request.body())
     return await run_egress_probe(body)
 
 
@@ -1311,8 +1650,45 @@ def run_sandbox_self_test() -> dict[str, Any]:
     }
 
 
+def _validate_sandbox_self_test_body(raw_bytes: bytes) -> None:
+    """Strictly validate optional JSON body for ``POST /api/sandbox/self-test`` (HTTP 400)."""
+    no_store_headers = {'Cache-Control': 'no-store'}
+    if not raw_bytes or not raw_bytes.strip():
+        return
+    try:
+        parsed_body = json.loads(
+            raw_bytes.decode('utf-8'),
+            parse_constant=_reject_non_finite_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail='Invalid JSON request body',
+            headers=no_store_headers,
+        ) from None
+
+    if not isinstance(parsed_body, dict):
+        raise HTTPException(
+            status_code=400,
+            detail='Request body must be a JSON object',
+            headers=no_store_headers,
+        )
+
+    if parsed_body:
+        unknown_keys = sorted(str(k) for k in parsed_body)
+        raise HTTPException(
+            status_code=400,
+            detail=f'Unknown field(s): {", ".join(unknown_keys)}',
+            headers=no_store_headers,
+        )
+
+
 @router.post('/sandbox/self-test', dependencies=[Depends(verify_token)])
-async def sandbox_self_test(response: Response) -> dict[str, Any]:
+async def sandbox_self_test(
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
     """Non-destructive pre-deploy sandbox self-test (no-store)."""
     response.headers['Cache-Control'] = 'no-store'
+    _validate_sandbox_self_test_body(await request.body())
     return await asyncio.to_thread(run_sandbox_self_test)
