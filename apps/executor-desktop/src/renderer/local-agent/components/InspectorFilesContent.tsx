@@ -24,12 +24,21 @@ import {
   tryBeginRefresh,
 } from '../refresh-on-focus';
 import GitChangeReviewPane from './GitChangeReviewPane';
+import { BinaryPreviewPane, isBinaryPreviewablePath } from './BinaryPreviewPane';
 import { CodePreviewPane } from './CodePreviewPane';
 import { DiffPreviewPane, type DiffFileEntry } from './DiffPreviewPane';
 import { GitStatusPane } from './GitStatusPane';
 import { WorkspaceFileTreeView, setInspectorChangedFullListDemand } from './WorkspaceFileTreeView';
 
 export type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
+
+function buildLocalMediaUrlForPreview(
+  preview: NonNullable<FilesContentProps['filePreview']>,
+): string | undefined {
+  if (!preview.path.toLowerCase().endsWith('.svg')) return undefined;
+  if (preview.binary || typeof preview.content !== 'string' || !preview.content.trim()) return undefined;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(preview.content)}`;
+}
 
 function looksBinaryDiff(text: string): boolean {
   if (!text) return false;
@@ -391,17 +400,29 @@ function FilesTreePanel({
 
       {filePreview ? (
         <div className="max-h-72 overflow-hidden rounded-lg border border-border-subtle">
-          <CodePreviewPane
-            path={filePreview.path}
-            content={filePreview.content}
-            size={filePreview.size}
-            binary={filePreview.binary}
-            truncated={filePreview.truncated}
-            totalChars={filePreview.totalChars}
-            sessionId={sessionId}
-            onReveal={() => void onReveal(filePreview.path)}
-            revealReady={revealReady}
-          />
+          {isBinaryPreviewablePath(filePreview.path) ? (
+            <BinaryPreviewPane
+              path={filePreview.path}
+              size={filePreview.size}
+              content={filePreview.content}
+              mediaUrl={buildLocalMediaUrlForPreview(filePreview)}
+              sessionId={sessionId}
+              onReveal={() => void onReveal(filePreview.path)}
+              revealReady={revealReady}
+            />
+          ) : (
+            <CodePreviewPane
+              path={filePreview.path}
+              content={filePreview.content}
+              size={filePreview.size}
+              binary={filePreview.binary}
+              truncated={filePreview.truncated}
+              totalChars={filePreview.totalChars}
+              sessionId={sessionId}
+              onReveal={() => void onReveal(filePreview.path)}
+              revealReady={revealReady}
+            />
+          )}
         </div>
       ) : null}
     </>
@@ -486,17 +507,29 @@ function FilesGitPanel({
       ) : null}
       {filePreview ? (
         <div className="max-h-72 overflow-hidden rounded-lg border border-border-subtle">
-          <CodePreviewPane
-            path={filePreview.path}
-            content={filePreview.content}
-            size={filePreview.size}
-            binary={filePreview.binary}
-            truncated={filePreview.truncated}
-            totalChars={filePreview.totalChars}
-            sessionId={activeSession.id}
-            onReveal={() => void onReveal(filePreview.path)}
-            revealReady={revealReady}
-          />
+          {isBinaryPreviewablePath(filePreview.path) ? (
+            <BinaryPreviewPane
+              path={filePreview.path}
+              size={filePreview.size}
+              content={filePreview.content}
+              mediaUrl={buildLocalMediaUrlForPreview(filePreview)}
+              sessionId={activeSession.id}
+              onReveal={() => void onReveal(filePreview.path)}
+              revealReady={revealReady}
+            />
+          ) : (
+            <CodePreviewPane
+              path={filePreview.path}
+              content={filePreview.content}
+              size={filePreview.size}
+              binary={filePreview.binary}
+              truncated={filePreview.truncated}
+              totalChars={filePreview.totalChars}
+              sessionId={activeSession.id}
+              onReveal={() => void onReveal(filePreview.path)}
+              revealReady={revealReady}
+            />
+          )}
         </div>
       ) : null}
     </>

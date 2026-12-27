@@ -258,6 +258,7 @@ export function renderRailSection({
 }
 
 export interface HeaderSectionArgs {
+  active?: boolean;
   c: Controller;
   shell: Shell;
   connectionText: string;
@@ -272,9 +273,10 @@ export interface HeaderSectionArgs {
 }
 
 export function renderWorkbenchHeader({
-  c, shell, connectionText, connectionTone, connectionOpen, headerSession, sidebarCollapsed, restoreAutoCollapseLatch,
+  active, c, shell, connectionText, connectionTone, connectionOpen, headerSession, sidebarCollapsed, restoreAutoCollapseLatch,
   toggleConnection, toggleTerminal, startNewSession,
 }: HeaderSectionArgs): React.JSX.Element {
+  const shortcutsEnabled = Boolean(active ?? shell.active);
   // 每次渲染按当前 workspaceRoot + sessions 重算；切换工作区或新事件自然刷新，无轮询。
   const lastActiveAt = headerSession
     ? deriveWorkspaceLastActive(c.sessions, headerSession.workspaceRoot)
@@ -326,7 +328,7 @@ export function renderWorkbenchHeader({
               && shell.pinnedLayoutPreset === shell.activeLayoutPreset,
             )}
             onTogglePin={shell.toggleLayoutPresetPin}
-            enableKeyboardShortcuts
+            enableKeyboardShortcuts={shortcutsEnabled}
             compact
             size="sm"
           />
@@ -373,6 +375,9 @@ export function buildConversationProps(
     permissionMode: c.activeSession!.permissionMode ?? 'guarded',
     onPermissionModeChange: (mode) => { void c.setPermissionMode(mode); },
     onApprovePlan: () => { void c.approvePlan(); },
+    ...(typeof c.approveScopedPlan === 'function'
+      ? { onApproveScopedPlan: (payload) => { void c.approveScopedPlan(payload); } }
+      : {}),
     usageTotal: shell.usageTotal,
     onDecide,
     onMessageChange: c.setMessage,

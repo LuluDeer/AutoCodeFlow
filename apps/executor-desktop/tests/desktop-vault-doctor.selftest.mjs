@@ -38,6 +38,10 @@ const DRAWER_PATH = path.join(
   DESKTOP_ROOT,
   'src/renderer/components/DesktopVaultAndDoctorDrawer.tsx',
 );
+const OVERLAYS_PATH = path.join(
+  DESKTOP_ROOT,
+  'src/renderer/components/shell/DesktopWorkstationOverlays.tsx',
+);
 
 let passed = 0;
 async function test(name, fn) {
@@ -542,6 +546,108 @@ await test('executor_health: reflects active work count, stopped warn, and 409 c
   assert.equal(stoppedClean.overallStatus, 'degraded');
 });
 
+await test('sanitizeDoctorText & timedCheck meta: redacts acf_*, underscore GitHub PATs, raw 3-part JWTs, and nested check.meta strings', async () => {
+  const acfKey = 'acf_live_secret_token_99887766';
+  const ghpToken = 'ghp_1234567890abcdef1234567890abcdef1234';
+  const ghrToken = 'ghr_RefreshTokenExample1234567890';
+  const ghoToken = 'gho_OauthTokenExample1234567890';
+  const ghuToken = 'ghu_UserToServerExample1234567890';
+  const ghsToken = 'ghs_ServerToServerExample1234567890';
+  const skToken = 'sk-proj-secretKeyValue12345678';
+  const glpatToken = 'glpat-' + 'GitLabSecret12345678';
+  const rawJwt =
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  const trailingDashJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig123456-';
+
+  const input = [
+    `acf=${acfKey}`,
+    `ghp=${ghpToken}`,
+    `ghr=${ghrToken}`,
+    `gho=${ghoToken}`,
+    `ghu=${ghuToken}`,
+    `ghs=${ghsToken}`,
+    `sk=${skToken}`,
+    `glpat=${glpatToken}`,
+    `jwt=${rawJwt}`,
+    `jwt2=${trailingDashJwt}`,
+    'env=ACF_ADMIN_API_URL format=acf-local-doctor/1 dir=work-directory',
+  ].join(' ');
+
+  const cleaned = doctor.sanitizeDoctorText(input, { homeDir: '/Users/secretperson', maxChars: 2_000 });
+  for (const secret of [
+    acfKey,
+    ghpToken,
+    ghrToken,
+    ghoToken,
+    ghuToken,
+    ghsToken,
+    skToken,
+    glpatToken,
+    rawJwt,
+    trailingDashJwt,
+  ]) {
+    assert.ok(!cleaned.includes(secret), `sanitizeDoctorText leaked secret: ${secret}`);
+  }
+  assert.ok(cleaned.includes('ACF_ADMIN_API_URL'), 'Must not mangle uppercase ACF_* env var names');
+  assert.ok(cleaned.includes('acf-local-doctor/1'), 'Must not mangle acf-local-doctor format identifier');
+  assert.ok(cleaned.includes('work-directory'), 'Must not mangle ordinary hyphenated words');
+
+  // Direct recursive meta sanitizer check (nested objects, arrays, circular refs, depth limit)
+  const cyclic = { label: `token ${acfKey}`, count: 3, ok: true, empty: null };
+  cyclic.self = cyclic;
+  const deep = { a: { b: { c: { d: { e: `deep ${ghpToken}` } } } } };
+  const cleanedMeta = doctor.sanitizeDoctorMeta(
+    {
+      nested: { jwt: rawJwt, path: '/Users/secretperson/project' },
+      list: [ghpToken, 42, false],
+      cyclic,
+      deep,
+    },
+    (s) => doctor.sanitizeDoctorText(s, { homeDir: '/Users/secretperson' }),
+  );
+  const metaJson = JSON.stringify(cleanedMeta);
+  assert.ok(!metaJson.includes(acfKey), 'meta sanitizer leaked acf_*');
+  assert.ok(!metaJson.includes(ghpToken), 'meta sanitizer leaked ghp_*');
+  assert.ok(!metaJson.includes(rawJwt), 'meta sanitizer leaked JWT');
+  assert.ok(!metaJson.includes('secretperson'), 'meta sanitizer leaked homeDir');
+  assert.equal(cleanedMeta.list[1], 42);
+  assert.equal(cleanedMeta.list[2], false);
+  assert.equal(cleanedMeta.cyclic.self, '[circular]');
+  assert.equal(cleanedMeta.deep.a.b.c, '[depth-limit]');
+
+  // End-to-end timedCheck meta sanitization: subprocess stdout echoed into check.meta is scrubbed
+  const report = await doctor.runLocalWorkstationDoctor(
+    makeHealthyDeps({
+      homeDir: '/Users/secretperson',
+      runCommand: async (cmd) => {
+        if (cmd === 'git') {
+          return {
+            ok: true,
+            stdout: `custom-git-wrapper ${acfKey} ${ghpToken} ${rawJwt} /Users/secretperson/bin\n`,
+            stderr: '',
+          };
+        }
+        if (cmd === 'uv') {
+          return {
+            ok: true,
+            stdout: `uv-wrapper ${ghrToken} /Users/secretperson/.local/bin\n`,
+            stderr: '',
+          };
+        }
+        return makeHealthyDeps().runCommand(cmd, ['--version'], 1000);
+      },
+    }),
+  );
+  const gitCheck = report.checks.find((c) => c.id === 'git_cli');
+  const pyCheck = report.checks.find((c) => c.id === 'python_runtime');
+  assert.equal(typeof gitCheck.meta.version, 'string');
+  assert.equal(typeof pyCheck.meta.uvVersion, 'string');
+  const fullSerialized = JSON.stringify(report);
+  for (const leaked of [acfKey, ghpToken, ghrToken, rawJwt, 'secretperson']) {
+    assert.ok(!fullSerialized.includes(leaked), `Doctor report (including check.meta) leaked: ${leaked}`);
+  }
+});
+
 await test('real OS smoke test: executes default Node/FS probes cleanly against a real temp workDir', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-local-doctor-smoke-'));
   try {
@@ -706,6 +812,180 @@ await test('SSR renders Doctor tab (with report & remediation) and Vault tab in 
   assert.ok(vaultZhHtml.includes('导出 .acfvault'));
   assert.ok(vaultZhHtml.includes('选择并检视 .acfvault'));
   assert.ok(vaultZhHtml.includes('解密并恢复备份'));
+});
+
+await test('copySanitizedDoctorReport & DesktopWorkstationOverlays clipboard bridge handle ok:false and missing bridge truthfully', async () => {
+  // 1. Drawer helper: explicit true succeeds without calling navigator fallback
+  let navCalls = [];
+  const okDirect = await drawerMod.copySanitizedDoctorReport('# Report', {
+    onCopyReport: async () => true,
+    clipboardWriteText: async (text) => {
+      navCalls.push(text);
+    },
+  });
+  assert.equal(okDirect, true);
+  assert.deepEqual(navCalls, [], 'Must not invoke fallback when onCopyReport returns true');
+
+  // 2. Drawer helper: explicit false fails without invoking fallback
+  navCalls = [];
+  const failDirect = await drawerMod.copySanitizedDoctorReport('# Report', {
+    onCopyReport: async () => false,
+    clipboardWriteText: async (text) => {
+      navCalls.push(text);
+    },
+  });
+  assert.equal(failDirect, false);
+  assert.deepEqual(navCalls, [], 'Must not invoke fallback when onCopyReport returns false');
+
+  // 3. Drawer helper: undefined from onCopyReport falls through to clipboardWriteText (success when present)
+  navCalls = [];
+  const fallbackOk = await drawerMod.copySanitizedDoctorReport('# Report', {
+    onCopyReport: () => undefined,
+    clipboardWriteText: async (text) => {
+      navCalls.push(text);
+    },
+  });
+  assert.equal(fallbackOk, true);
+  assert.deepEqual(navCalls, ['# Report'], 'undefined result must fall through to navigator clipboard');
+
+  // 4. Drawer helper: undefined from onCopyReport + no navigator.clipboard fails truthfully (NOT falsely copied)
+  const prevNavigator = globalThis.navigator;
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+    const fallbackMissing = await drawerMod.copySanitizedDoctorReport('# Report', {
+      onCopyReport: () => undefined,
+    });
+    assert.equal(fallbackMissing, false, 'Must report failure when onCopyReport returns undefined and clipboard is unavailable');
+
+    // 5. Drawer helper: undefined from onCopyReport + rejecting navigator.clipboard fails truthfully
+    const fallbackReject = await drawerMod.copySanitizedDoctorReport('# Report', {
+      onCopyReport: async () => undefined,
+      clipboardWriteText: async () => {
+        throw new Error('clipboard permission denied');
+      },
+    });
+    assert.equal(fallbackReject, false);
+  } finally {
+    if (prevNavigator === undefined) {
+      delete globalThis.navigator;
+    } else {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: prevNavigator,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+
+  // 6. DesktopWorkstationOverlays copyDoctorReportViaDesktopBridge: checks res.ok === true & falls back truthfully
+  const noopModule = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === '__esModule') return true;
+        if (prop === 'default') return () => null;
+        return () => null;
+      },
+    },
+  );
+  const overlaysSource = fs.readFileSync(OVERLAYS_PATH, 'utf8');
+  const overlaysTranspiled = ts.transpileModule(overlaysSource, {
+    fileName: OVERLAYS_PATH,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const overlaysMod = { exports: {} };
+  new Function('exports', 'module', 'require', '__filename', '__dirname', 'process', overlaysTranspiled)(
+    overlaysMod.exports,
+    overlaysMod,
+    (spec) => {
+      if (spec === 'react') return React;
+      if (spec === 'lucide-react') return makeLucideStub();
+      return noopModule;
+    },
+    OVERLAYS_PATH,
+    path.dirname(OVERLAYS_PATH),
+    process,
+  );
+
+  const copyViaDesktop = overlaysMod.exports.copyDoctorReportViaDesktopBridge;
+  assert.equal(typeof copyViaDesktop, 'function', 'copyDoctorReportViaDesktopBridge must be exported');
+
+  // { ok: true } -> true
+  assert.equal(
+    await copyViaDesktop('# Report', {
+      writeClipboardText: async () => ({ ok: true }),
+      clipboardWriteText: undefined,
+    }),
+    true,
+  );
+
+  // { ok: false, error: 'denied' } -> false (must NOT swallow ok:false!)
+  let fallbackUsedOnDenied = false;
+  assert.equal(
+    await copyViaDesktop('# Report', {
+      writeClipboardText: async () => ({ ok: false, error: 'denied' }),
+      clipboardWriteText: async () => {
+        fallbackUsedOnDenied = true;
+      },
+    }),
+    false,
+  );
+  assert.equal(fallbackUsedOnDenied, false, 'Explicit { ok: false } from Electron bridge must return false');
+
+  // Rejected Electron bridge -> false
+  assert.equal(
+    await copyViaDesktop('# Report', {
+      writeClipboardText: async () => {
+        throw new Error('ipc boom');
+      },
+      clipboardWriteText: undefined,
+    }),
+    false,
+  );
+
+  // Missing writeClipboardText -> falls back to navigator.clipboard.writeText truthfully
+  const copiedFallback = [];
+  assert.equal(
+    await copyViaDesktop('# Report', {
+      writeClipboardText: undefined,
+      clipboardWriteText: async (text) => {
+        copiedFallback.push(text);
+      },
+    }),
+    true,
+  );
+  assert.deepEqual(copiedFallback, ['# Report']);
+
+  // Missing writeClipboardText + missing navigator.clipboard -> false
+  assert.equal(
+    await copyViaDesktop('# Report', {
+      writeClipboardText: undefined,
+      clipboardWriteText: undefined,
+    }),
+    false,
+  );
+
+  // Falsy undefined bridge response -> falls back to navigator.clipboard.writeText
+  const copiedFromFalsy = [];
+  assert.equal(
+    await copyViaDesktop('# Report', {
+      writeClipboardText: async () => undefined,
+      clipboardWriteText: async (text) => {
+        copiedFromFalsy.push(text);
+      },
+    }),
+    true,
+  );
+  assert.deepEqual(copiedFromFalsy, ['# Report']);
 });
 
 await test('static hygiene: zero Electron in local-doctor, zero AntD/raw-hex/transition-all/any/eslint-disable', () => {

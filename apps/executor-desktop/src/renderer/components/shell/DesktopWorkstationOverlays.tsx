@@ -310,6 +310,54 @@ function syncFocusModeToMain(nextConfig: FocusFilterConfig): void {
   }
 }
 
+export async function copyDoctorReportViaDesktopBridge(
+  markdown: string,
+  deps?: {
+    writeClipboardText?: (text: string) => Promise<unknown>;
+    clipboardWriteText?: (text: string) => Promise<void> | void;
+  },
+): Promise<boolean> {
+  const writeClip =
+    deps && 'writeClipboardText' in deps
+      ? deps.writeClipboardText
+      : typeof window === 'undefined'
+        ? undefined
+        : window.electronAPI?.writeClipboardText;
+
+  if (typeof writeClip === 'function') {
+    try {
+      const res: unknown = await writeClip(markdown);
+      const record = asRecord(res);
+      if (record !== null) {
+        return record.ok === true;
+      }
+      if (typeof res === 'boolean') {
+        return res;
+      }
+      // Unhandled/falsy bridge result (e.g. undefined/null): fall back to navigator.clipboard.
+    } catch {
+      return false;
+    }
+  }
+
+  const navWrite =
+    deps && 'clipboardWriteText' in deps
+      ? deps.clipboardWriteText
+      : typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function'
+        ? (text: string) => navigator.clipboard.writeText(text)
+        : undefined;
+
+  if (typeof navWrite === 'function') {
+    try {
+      await navWrite(markdown);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function DesktopWorkstationOverlays({
   tab: _tab,
   daemonOnline,
@@ -1591,16 +1639,7 @@ export function DesktopWorkstationOverlays({
         onOpenChange={setVaultDoctorOpen}
         defaultTab={vaultDoctorTab}
         locale={locale}
-        onCopyReport={(markdown) => {
-          const writeClip =
-            typeof window === 'undefined' ? undefined : window.electronAPI?.writeClipboardText;
-          if (typeof writeClip === 'function') {
-            return writeClip(markdown)
-              .then(() => true)
-              .catch(() => false);
-          }
-          return undefined;
-        }}
+        onCopyReport={(markdown) => copyDoctorReportViaDesktopBridge(markdown)}
         onVaultImported={(res) => {
           flashNotice(copy.vaultImportedToast(res.fileName, res.configApplied));
         }}

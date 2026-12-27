@@ -519,10 +519,129 @@ await test('useWorkspaceLayoutPresetShortcuts binds and cleans up window keydown
     assert.equal(typeof cleanupFn, 'function');
     cleanupFn();
     assert.equal(listeners.has('keydown'), false);
+
+    // When enabled: false (inactive/hidden tab), no keydown listener is registered at all
+    cleanupFn = null;
+    hookMod.useWorkspaceLayoutPresetShortcuts({
+      enabled: false,
+      onSelect: (presetId, snapshot) => selected.push({ presetId, snapshot }),
+    });
+    assert.equal(listeners.has('keydown'), false, 'enabled:false must not register global keydown listener');
+    assert.equal(cleanupFn, undefined);
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
   }
+});
+
+await test('LocalWorkbenchRender threads active into WorkspaceLayoutPresetBar enableKeyboardShortcuts (inactive tab disables global shortcuts)', () => {
+  const renderPath = resolve(desktopRoot, 'src/renderer/pages/LocalWorkbenchRender.tsx');
+  const shellPath = resolve(desktopRoot, 'src/renderer/pages/LocalWorkbenchShell.tsx');
+  const renderSource = readFileSync(renderPath, 'utf8');
+  const shellSource = readFileSync(shellPath, 'utf8');
+
+  assert.ok(
+    /\bactive\s*:\s*args\.active\b/.test(shellSource),
+    'useWorkbenchShell must expose active: args.active for renderWorkbenchHeader',
+  );
+  assert.ok(
+    !/enableKeyboardShortcuts\s*\n/.test(renderSource) && /enableKeyboardShortcuts=\{/.test(renderSource),
+    'LocalWorkbenchRender must bind enableKeyboardShortcuts dynamically instead of hardcoding true',
+  );
+
+  const transpiled = ts.transpileModule(renderSource, {
+    fileName: renderPath,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+
+  let capturedPresetProps = null;
+  function StubWorkbenchHeader(props) {
+    if (props.layoutPresetSlot && props.layoutPresetSlot.props) {
+      capturedPresetProps = props.layoutPresetSlot.props;
+    }
+    return null;
+  }
+  function StubPresetBar() {
+    return null;
+  }
+  const noopProxy = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === '__esModule') return true;
+        if (prop === 'default') return () => null;
+        return () => null;
+      },
+    },
+  );
+  const renderMod = { exports: {} };
+  new Function('exports', 'module', 'require', transpiled)(renderMod.exports, renderMod, (spec) => {
+    if (spec === 'react') return React;
+    if (spec === '../local-agent/components/WorkbenchHeader') {
+      return { __esModule: true, default: StubWorkbenchHeader };
+    }
+    if (spec === '../components/WorkspaceLayoutPresetBar') {
+      return { __esModule: true, default: StubPresetBar, WorkspaceLayoutPresetBar: StubPresetBar };
+    }
+    if (spec === '../local-agent/texts') return { lt: (k) => k };
+    return noopProxy;
+  });
+
+  const makeHeaderArgs = (shellActive, explicitActive) => ({
+    ...(explicitActive !== undefined ? { active: explicitActive } : {}),
+    c: { activeSession: null, busy: false, sessions: [], setDrawer: () => {}, openConfig: () => {} },
+    shell: {
+      active: shellActive,
+      showNewSession: true,
+      effectiveDrawer: 'none',
+      narrow900: false,
+      railCollapsed: false,
+      onRelaunch: () => {},
+      fullView: { active: false, exit: () => {} },
+      toggleInspectorManually: () => {},
+      inspectorDrawer: false,
+      terminalOpen: false,
+      inspectorInline: false,
+      toggleSidebarCollapse: () => {},
+      activeLayoutPreset: 'full_monitor',
+      pinnedLayoutPreset: null,
+      activeWorkspaceRoot: '/workspace/demo',
+      applyLayoutPreset: () => {},
+      toggleLayoutPresetPin: () => {},
+      pendingApprovalEntry: {},
+    },
+    connectionText: 'ok',
+    connectionTone: 'ok',
+    connectionOpen: false,
+    headerSession: null,
+    sidebarCollapsed: false,
+    restoreAutoCollapseLatch: () => {},
+    toggleConnection: () => {},
+    toggleTerminal: () => {},
+    startNewSession: () => {},
+  });
+
+  // Inactive tab -> enableKeyboardShortcuts must be false
+  capturedPresetProps = null;
+  ReactDOMServer.renderToStaticMarkup(renderMod.exports.renderWorkbenchHeader(makeHeaderArgs(false)));
+  assert.ok(capturedPresetProps, 'WorkspaceLayoutPresetBar must render in header layoutPresetSlot');
+  assert.equal(capturedPresetProps.enableKeyboardShortcuts, false, 'Inactive LocalWorkbench tab must disable global preset shortcuts');
+
+  // Active tab -> enableKeyboardShortcuts must be true
+  capturedPresetProps = null;
+  ReactDOMServer.renderToStaticMarkup(renderMod.exports.renderWorkbenchHeader(makeHeaderArgs(true)));
+  assert.ok(capturedPresetProps, 'WorkspaceLayoutPresetBar must render when active');
+  assert.equal(capturedPresetProps.enableKeyboardShortcuts, true, 'Active LocalWorkbench tab must enable global preset shortcuts');
+
+  // Explicit active=false overrides shell.active=true
+  capturedPresetProps = null;
+  ReactDOMServer.renderToStaticMarkup(renderMod.exports.renderWorkbenchHeader(makeHeaderArgs(true, false)));
+  assert.equal(capturedPresetProps.enableKeyboardShortcuts, false, 'Explicit active=false must disable shortcuts');
 });
 
 // ============================================================================

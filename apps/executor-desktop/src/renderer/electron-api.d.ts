@@ -1135,6 +1135,10 @@ export interface ElectronApiBridge {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => Promise<LocalAgentResult<LocalSession>>;
+  /** Wave 57 DESKTOP-1：结构化 Plan Exit 审批（摘要绑定 + 收窄权限范围 + 切换模式）。 */
+  approveScopedPlan?: (input: ApproveScopedPlanBridgeInput) => Promise<
+    LocalAgentResult<ApproveScopedPlanBridgeResult>
+  >;
   /** R27：会话级思考档位；level 空串/缺省表示清除覆盖。 */
   setSessionThoughtLevel: (id: string, thoughtLevel?: string) => Promise<LocalAgentResult<LocalSession>>;
   markSessionRead: (id: string, onlyAt?: string | null) => Promise<LocalAgentResult<LocalSession>>;
@@ -1151,6 +1155,25 @@ export interface ElectronApiBridge {
   killTerminal: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   /** 可选能力：缺桥时返回 void，UI 用 typeof 守卫即可。 */
   onTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => (() => void) | void;
+  /** Wave 57 DESKTOP-3：读取终端 OSC 133 命令块列表（已本地脱敏）。 */
+  terminalBlocks?: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView[]>>;
+  /** Wave 57 DESKTOP-3：读取终端最近一条失败的 OSC 133 命令块。 */
+  terminalLastFailedBlock?: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView | null>>;
+  /** Wave 57 DESKTOP-2：本地后台作业管理（启动/状态/列表/增量输出/停止/事件订阅）。 */
+  startJob?: (input: StartLocalJobBridgeInput) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  getJobStatus?: (jobId: string) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  listJobs?: (sessionId?: string | { sessionId?: string }) => Promise<LocalAgentResult<LocalJobSnapshotView[]>>;
+  readJobOutput?: (input: {
+    jobId: string;
+    cursor?: number;
+    maxBytes?: number;
+  }) => Promise<LocalAgentResult<LocalJobReadOutputView | null>>;
+  stopJob?: (
+    input: string | { jobId: string; force?: boolean; graceMs?: number },
+  ) => Promise<LocalAgentResult<LocalJobStopResultView | null>>;
+  onJobChanged?: (cb: (snapshot: LocalJobSnapshotView) => void) => () => void;
+  /** Wave 57：结构化 localAgent 子命名空间（Plan Exit / 后台作业 / OSC 133 命令块）。 */
+  localAgent?: LocalAgentSubBridge;
   softDeleteSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
   restoreSession: (id: string) => Promise<LocalAgentResult<{ restored: boolean }>>;
   purgeSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
@@ -1362,6 +1385,134 @@ export interface ElectronApiBridge {
   getStorageUsage: () => Promise<SettingsBridgeEnvelope<LocalStorageUsage>>;
   /** R31：清理明确缓存目录（仅 caches）。 */
   clearStorageCache: () => Promise<SettingsBridgeEnvelope<LocalStorageCleanResult>>;
+}
+
+export interface LocalPlanApprovalGrantView {
+  version: 1;
+  planDigest: string;
+  approvedStepIds: string[];
+  skippedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  sessionId?: string;
+  approvedAt: string;
+}
+
+export interface ApproveScopedPlanBridgeInput {
+  sessionId: string;
+  steps: ReadonlyArray<{
+    id: string;
+    text: string;
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    estimatedSideEffects?: number;
+  }>;
+  planDigest: string;
+  approvedStepIds: readonly string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope?: {
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    maxSideEffects?: number;
+  };
+}
+
+export interface ApproveScopedPlanBridgeResult {
+  grant: LocalPlanApprovalGrantView | null;
+  session: LocalSession | null;
+}
+
+export type LocalJobStatusView = 'running' | 'completed' | 'failed' | 'stopped';
+
+export interface LocalJobSnapshotView {
+  jobId: string;
+  sessionId: string;
+  label: string;
+  command: string;
+  args: string[];
+  cwdRelative: string;
+  status: LocalJobStatusView;
+  pid: number | null;
+  startedAt: number;
+  startedAtIso: string;
+  endedAt: number | null;
+  endedAtIso: string | null;
+  elapsedMs: number;
+  exitCode: number | null;
+  signal: string | null;
+  errorMessage: string | null;
+  outputTotalBytes: number;
+  outputStartCursor: number;
+  outputTruncated: boolean;
+}
+
+export interface LocalJobReadOutputView {
+  jobId: string;
+  sessionId: string;
+  status: LocalJobStatusView;
+  chunk: string;
+  fromCursor: number;
+  nextCursor: number;
+  earliestCursor: number;
+  totalBytes: number;
+  droppedBeforeCursor: boolean;
+  hasMore: boolean;
+  eof: boolean;
+}
+
+export interface LocalJobStopResultView {
+  jobId: string;
+  stopped: boolean;
+  alreadyTerminal: boolean;
+  signalSent: 'SIGTERM' | 'SIGKILL' | null;
+  status: LocalJobStatusView;
+}
+
+export interface StartLocalJobBridgeInput {
+  sessionId: string;
+  command: string;
+  args?: readonly string[];
+  cwd?: string;
+  label?: string;
+  env?: Readonly<Record<string, string>>;
+}
+
+export interface TerminalCommandBlockView {
+  id: string;
+  seq: number;
+  command: string;
+  outputPreview: string;
+  exitCode: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  status: 'running' | 'ok' | 'failed';
+  redactionCount: number;
+  outputTruncated: boolean;
+}
+
+export interface LocalAgentSubBridge {
+  approveScopedPlan: (input: ApproveScopedPlanBridgeInput) => Promise<
+    LocalAgentResult<ApproveScopedPlanBridgeResult>
+  >;
+  startJob: (input: StartLocalJobBridgeInput) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  getJobStatus: (jobId: string) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  listJobs: (sessionId?: string | { sessionId?: string }) => Promise<LocalAgentResult<LocalJobSnapshotView[]>>;
+  readJobOutput: (input: {
+    jobId: string;
+    cursor?: number;
+    maxBytes?: number;
+  }) => Promise<LocalAgentResult<LocalJobReadOutputView | null>>;
+  stopJob: (
+    input: string | { jobId: string; force?: boolean; graceMs?: number },
+  ) => Promise<LocalAgentResult<LocalJobStopResultView | null>>;
+  onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => () => void;
+  terminalBlocks: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView[]>>;
+  terminalLastFailedBlock: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView | null>>;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────

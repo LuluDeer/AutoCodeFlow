@@ -3,6 +3,7 @@
  * 形状严格对齐 artifacts/overhaul/contracts/local-workbench-ipc.md §1。
  * renderer 可复刻同形（不得从 main 目录跨层 import 运行时代码）。
  */
+import type { LocalPlanApprovalGrant } from './local-plan-exit';
 
 export type LocalSessionStatus =
   | 'idle'
@@ -61,6 +62,8 @@ export interface LocalSessionSummary {
   model: string;           // provider/model 标签
   /** 单会话权限模式：缺省等价 'guarded'（按需审批）；'plan' 只读规划；'full_access' 自动放行。 */
   permissionMode?: SessionPermissionMode;
+  /** Wave 57 DESKTOP-1：结构化 Plan Exit 审批授予范围（含 SHA-256 计划摘要与收窄工具/路径/副作用上限）。 */
+  activePlanGrant?: LocalPlanApprovalGrant;
   /** R27：会话级思考档位覆盖；缺省跟随模型配置，'off' 表示显式关闭。 */
   thoughtLevel?: string;
   /** 审批记忆规则：tool 命中后不再弹出审批；session 随会话落盘，workspace 另存工作区规则文件。 */

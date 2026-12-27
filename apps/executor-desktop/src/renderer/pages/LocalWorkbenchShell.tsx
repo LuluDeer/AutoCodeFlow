@@ -907,6 +907,7 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
   const usageTotal = usageTotalTokensOf(c.activeSession?.steps ?? []);
 
   return {
+    active: args.active,
     inspectorRequest, lastTab, openInspector, toggleInspector, onInspectorTabChange,
     onDecide, onRelaunch, loading, firstRun, terminalOpen, mainLoadErrorKey,
     narrow900, wide1280, sheet560, railCollapsed, connectionOpen, centerRef, connectionPopoverRef,

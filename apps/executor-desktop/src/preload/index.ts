@@ -1301,6 +1301,222 @@ function projectGitWorktreeResult(raw: unknown): Record<string, unknown> {
   };
 }
 
+/** Wave 57 DESKTOP-1：结构化 Plan Exit 授予范围白名单投影（绝不把绝对 workspaceRoot 传回 renderer）。 */
+interface LocalPlanApprovalGrantView {
+  version: 1;
+  planDigest: string;
+  approvedStepIds: string[];
+  skippedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  sessionId?: string;
+  approvedAt: string;
+}
+
+function projectLocalPlanGrant(raw: unknown): LocalPlanApprovalGrantView | null {
+  if (!isLocalRecord(raw) || raw.version !== 1) return null;
+  const planDigest = boundedText(raw.planDigest, 64).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(planDigest)) return null;
+  const targetMode = raw.targetMode === 'guarded' || raw.targetMode === 'full_access'
+    ? raw.targetMode
+    : null;
+  if (!targetMode || !isLocalRecord(raw.allowedScope)) return null;
+  const approvedStepIds = Array.isArray(raw.approvedStepIds)
+    ? raw.approvedStepIds.map((id) => boundedText(id, 128)).filter(Boolean).slice(0, 200)
+    : [];
+  const skippedStepIds = Array.isArray(raw.skippedStepIds)
+    ? raw.skippedStepIds.map((id) => boundedText(id, 128)).filter(Boolean).slice(0, 200)
+    : [];
+  const scope = raw.allowedScope;
+  const tools = Array.isArray(scope.tools)
+    ? scope.tools.map((t) => boundedText(t, 64)).filter(Boolean).slice(0, 128)
+    : [];
+  const pathPrefixes = Array.isArray(scope.pathPrefixes)
+    ? scope.pathPrefixes.map((p) => projectRelativePath(p)).filter(Boolean).slice(0, 128)
+    : [];
+  const maxSideEffects = typeof scope.maxSideEffects === 'number' && Number.isFinite(scope.maxSideEffects) && scope.maxSideEffects >= 0
+    ? Math.min(200, Math.floor(scope.maxSideEffects))
+    : 0;
+  const sessionId = boundedText(raw.sessionId, 128);
+  return {
+    version: 1,
+    planDigest,
+    approvedStepIds,
+    skippedStepIds,
+    targetMode,
+    allowedScope: { tools, pathPrefixes, maxSideEffects },
+    ...(sessionId ? { sessionId } : {}),
+    approvedAt: boundedText(raw.approvedAt, 64),
+  };
+}
+
+/** Wave 57 DESKTOP-2：本地后台作业快照白名单投影（仅相对 cwd，脱敏字段）。 */
+const LOCAL_JOB_STATUSES = ['running', 'completed', 'failed', 'stopped'] as const;
+type LocalJobStatusView = (typeof LOCAL_JOB_STATUSES)[number];
+
+interface LocalJobSnapshotView {
+  jobId: string;
+  sessionId: string;
+  label: string;
+  command: string;
+  args: string[];
+  cwdRelative: string;
+  status: LocalJobStatusView;
+  pid: number | null;
+  startedAt: number;
+  startedAtIso: string;
+  endedAt: number | null;
+  endedAtIso: string | null;
+  elapsedMs: number;
+  exitCode: number | null;
+  signal: string | null;
+  errorMessage: string | null;
+  outputTotalBytes: number;
+  outputStartCursor: number;
+  outputTruncated: boolean;
+}
+
+function projectLocalJobSnapshot(raw: unknown): LocalJobSnapshotView | null {
+  if (!isLocalRecord(raw)) return null;
+  const jobId = boundedText(raw.jobId, 128);
+  const sessionId = boundedText(raw.sessionId, 128);
+  if (!jobId || !sessionId) return null;
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  const rawCwd = typeof raw.cwdRelative === 'string' ? raw.cwdRelative.trim() : '.';
+  const cwdRelative = rawCwd === '.' ? '.' : (projectRelativePath(rawCwd) || '.');
+  return {
+    jobId,
+    sessionId,
+    label: safeLocalText(raw.label, 160),
+    command: safeLocalText(raw.command, 512),
+    args: Array.isArray(raw.args)
+      ? raw.args.slice(0, 64).map((a) => safeLocalText(a, 1024))
+      : [],
+    cwdRelative,
+    status: oneOf(raw.status, LOCAL_JOB_STATUSES, 'failed'),
+    pid: numOrNull(raw.pid),
+    startedAt: nonNeg(raw.startedAt),
+    startedAtIso: boundedText(raw.startedAtIso, 64),
+    endedAt: numOrNull(raw.endedAt),
+    endedAtIso: boundedText(raw.endedAtIso, 64) || null,
+    elapsedMs: nonNeg(raw.elapsedMs),
+    exitCode: numOrNull(raw.exitCode),
+    signal: boundedText(raw.signal, 32) || null,
+    errorMessage: typeof raw.errorMessage === 'string' && raw.errorMessage
+      ? safeLocalText(raw.errorMessage, 512)
+      : null,
+    outputTotalBytes: nonNeg(raw.outputTotalBytes),
+    outputStartCursor: nonNeg(raw.outputStartCursor),
+    outputTruncated: raw.outputTruncated === true,
+  };
+}
+
+interface LocalJobReadOutputView {
+  jobId: string;
+  sessionId: string;
+  status: LocalJobStatusView;
+  chunk: string;
+  fromCursor: number;
+  nextCursor: number;
+  earliestCursor: number;
+  totalBytes: number;
+  droppedBeforeCursor: boolean;
+  hasMore: boolean;
+  eof: boolean;
+}
+
+function projectLocalJobReadOutput(raw: unknown): LocalJobReadOutputView | null {
+  if (!isLocalRecord(raw)) return null;
+  const jobId = boundedText(raw.jobId, 128);
+  const sessionId = boundedText(raw.sessionId, 128);
+  if (!jobId || !sessionId) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  return {
+    jobId,
+    sessionId,
+    status: oneOf(raw.status, LOCAL_JOB_STATUSES, 'failed'),
+    chunk: typeof raw.chunk === 'string' ? raw.chunk.slice(0, 256 * 1024) : '',
+    fromCursor: nonNeg(raw.fromCursor),
+    nextCursor: nonNeg(raw.nextCursor),
+    earliestCursor: nonNeg(raw.earliestCursor),
+    totalBytes: nonNeg(raw.totalBytes),
+    droppedBeforeCursor: raw.droppedBeforeCursor === true,
+    hasMore: raw.hasMore === true,
+    eof: raw.eof === true,
+  };
+}
+
+interface LocalJobStopResultView {
+  jobId: string;
+  stopped: boolean;
+  alreadyTerminal: boolean;
+  signalSent: 'SIGTERM' | 'SIGKILL' | null;
+  status: LocalJobStatusView;
+}
+
+function projectLocalJobStopResult(raw: unknown): LocalJobStopResultView | null {
+  if (!isLocalRecord(raw)) return null;
+  const jobId = boundedText(raw.jobId, 128);
+  if (!jobId) return null;
+  const signalSent = raw.signalSent === 'SIGTERM' || raw.signalSent === 'SIGKILL'
+    ? raw.signalSent
+    : null;
+  return {
+    jobId,
+    stopped: raw.stopped === true,
+    alreadyTerminal: raw.alreadyTerminal === true,
+    signalSent,
+    status: oneOf(raw.status, LOCAL_JOB_STATUSES, 'stopped'),
+  };
+}
+
+/** Wave 57 DESKTOP-3：OSC 133 终端命令块只读投影（字段白名单 + 4 KiB 有界输出）。 */
+const TERMINAL_BLOCK_STATUSES = ['running', 'ok', 'failed'] as const;
+interface TerminalCommandBlockView {
+  id: string;
+  seq: number;
+  command: string;
+  outputPreview: string;
+  exitCode: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  status: (typeof TERMINAL_BLOCK_STATUSES)[number];
+  redactionCount: number;
+  outputTruncated: boolean;
+}
+
+function projectTerminalCommandBlock(raw: unknown): TerminalCommandBlockView | null {
+  if (!isLocalRecord(raw)) return null;
+  const id = boundedText(raw.id, 160);
+  if (!id) return null;
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  return {
+    id,
+    seq: nonNeg(raw.seq),
+    command: typeof raw.command === 'string' ? raw.command.slice(0, 1024) : '',
+    outputPreview: typeof raw.outputPreview === 'string' ? raw.outputPreview.slice(0, 8 * 1024) : '',
+    exitCode: numOrNull(raw.exitCode),
+    startedAt: nonNeg(raw.startedAt),
+    finishedAt: numOrNull(raw.finishedAt),
+    durationMs: numOrNull(raw.durationMs),
+    status: oneOf(raw.status, TERMINAL_BLOCK_STATUSES, 'ok'),
+    redactionCount: nonNeg(raw.redactionCount),
+    outputTruncated: raw.outputTruncated === true,
+  };
+}
+
 // 中台连接状态/本机程序：字段白名单投影。凭据字段在此处被结构性丢弃。
 const CONNECTION_STATE_VALUES = ['unconfigured', 'connecting', 'connected', 'unreachable', 'auth_invalid'] as const;
 const CONNECTION_REASON_VALUES = ['unconfigured', 'not_probed', 'ok', 'network', 'unauthorized', 'version', 'timeout'] as const;
@@ -2104,6 +2320,74 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => projectLocalSession(data),
     );
   },
+  approveScopedPlan: (input: {
+    sessionId: string;
+    steps: ReadonlyArray<{
+      id: string;
+      text: string;
+      tools?: readonly string[];
+      pathPrefixes?: readonly string[];
+      estimatedSideEffects?: number;
+    }>;
+    planDigest: string;
+    approvedStepIds: readonly string[];
+    targetMode: 'guarded' | 'full_access';
+    allowedScope?: {
+      tools?: readonly string[];
+      pathPrefixes?: readonly string[];
+      maxSideEffects?: number;
+    };
+  }) => {
+    const value = localAgentInput(input);
+    const steps = Array.isArray(value.steps)
+      ? value.steps.slice(0, 200).filter(isLocalRecord).map((step) => ({
+        id: asString(step.id, 128),
+        text: asString(step.text, 4_000),
+        ...(Array.isArray(step.tools)
+          ? { tools: step.tools.slice(0, 64).map((t) => asString(t, 64)).filter(Boolean) }
+          : {}),
+        ...(Array.isArray(step.pathPrefixes)
+          ? { pathPrefixes: step.pathPrefixes.slice(0, 64).map((p) => asString(p, 512)).filter(Boolean) }
+          : {}),
+        ...(typeof step.estimatedSideEffects === 'number' && Number.isFinite(step.estimatedSideEffects)
+          ? { estimatedSideEffects: Math.trunc(step.estimatedSideEffects) }
+          : {}),
+      }))
+      : [];
+    const approvedStepIds = Array.isArray(value.approvedStepIds)
+      ? value.approvedStepIds.slice(0, 200).map((id) => asString(id, 128)).filter(Boolean)
+      : [];
+    const allowedScope = isLocalRecord(value.allowedScope)
+      ? {
+        ...(Array.isArray(value.allowedScope.tools)
+          ? { tools: value.allowedScope.tools.slice(0, 128).map((t) => asString(t, 64)).filter(Boolean) }
+          : {}),
+        ...(Array.isArray(value.allowedScope.pathPrefixes)
+          ? { pathPrefixes: value.allowedScope.pathPrefixes.slice(0, 128).map((p) => asString(p, 512)).filter(Boolean) }
+          : {}),
+        ...(typeof value.allowedScope.maxSideEffects === 'number' && Number.isFinite(value.allowedScope.maxSideEffects)
+          ? { maxSideEffects: Math.trunc(value.allowedScope.maxSideEffects) }
+          : {}),
+      }
+      : undefined;
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:approveScopedPlan', {
+        sessionId: asString(value.sessionId ?? value.id, 128),
+        steps,
+        planDigest: asString(value.planDigest, 128),
+        approvedStepIds,
+        targetMode: value.targetMode === 'full_access' ? 'full_access' : 'guarded',
+        ...(allowedScope ? { allowedScope } : {}),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { grant: null, session: null };
+        return {
+          grant: projectLocalPlanGrant(data.grant),
+          session: projectLocalSession(data.session),
+        };
+      },
+    );
+  },
   setSessionThoughtLevel: (id: string, thoughtLevel?: string) => {
     // 超长/非字符串不能经 asString 折成空串（那会变成「清除覆盖」的静默成功）。
     if (thoughtLevel !== undefined && (typeof thoughtLevel !== 'string' || thoughtLevel.length > 32)) {
@@ -2493,6 +2777,280 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
     ipcRenderer.on('localAgent:terminalData', handler);
     return () => ipcRenderer.removeListener('localAgent:terminalData', handler);
+  },
+  terminalBlocks: (sessionId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:terminalBlocks', { sessionId: asString(sessionId, 256) }),
+      (data) => (Array.isArray(data)
+        ? data.map(projectTerminalCommandBlock).filter((b): b is TerminalCommandBlockView => b !== null)
+        : []),
+    ),
+  terminalLastFailedBlock: (sessionId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:terminalLastFailedBlock', { sessionId: asString(sessionId, 256) }),
+      (data) => (data === null ? null : projectTerminalCommandBlock(data)),
+    ),
+
+  // Wave 57 DESKTOP-2：本地可分离后台作业受保护桥（顶层与 localAgent 子命名空间均可用）。
+  startJob: (input: {
+    sessionId: string;
+    command: string;
+    args?: readonly string[];
+    cwd?: string;
+    label?: string;
+    env?: Readonly<Record<string, string>>;
+  }) => {
+    const value = localAgentInput(input);
+    const args = Array.isArray(value.args)
+      ? value.args.slice(0, 64).filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 8 * 1024))
+      : undefined;
+    let env: Record<string, string> | undefined;
+    if (isLocalRecord(value.env)) {
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(value.env).slice(0, 64)) {
+        if (typeof v === 'string' && k.length <= 128 && v.length <= 4_096) clean[k] = v;
+      }
+      if (Object.keys(clean).length > 0) env = clean;
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:startJob', {
+        sessionId: asString(value.sessionId, 128),
+        command: asString(value.command, 512),
+        ...(args ? { args } : {}),
+        ...(typeof value.cwd === 'string' && value.cwd.trim() ? { cwd: asString(value.cwd, 4_096) } : {}),
+        ...(typeof value.label === 'string' && value.label.trim() ? { label: asString(value.label, 160) } : {}),
+        ...(env ? { env } : {}),
+      }),
+      (data) => projectLocalJobSnapshot(data),
+    );
+  },
+  getJobStatus: (jobId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:getJobStatus', { jobId: asString(jobId, 128) }),
+      (data) => (data === null ? null : projectLocalJobSnapshot(data)),
+    ),
+  listJobs: (sessionId?: string | { sessionId?: string }) => {
+    const sid = typeof sessionId === 'string'
+      ? asString(sessionId, 128)
+      : isLocalRecord(sessionId) && typeof sessionId.sessionId === 'string'
+        ? asString(sessionId.sessionId, 128)
+        : undefined;
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:listJobs', sid ? { sessionId: sid } : undefined),
+      (data) => (Array.isArray(data)
+        ? data.map(projectLocalJobSnapshot).filter((j): j is LocalJobSnapshotView => j !== null)
+        : []),
+    );
+  },
+  readJobOutput: (input: { jobId: string; cursor?: number; maxBytes?: number }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:readJobOutput', {
+        jobId: asString(value.jobId, 128),
+        ...(typeof value.cursor === 'number' && Number.isFinite(value.cursor) && value.cursor >= 0
+          ? { cursor: Math.floor(value.cursor) }
+          : {}),
+        ...(typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes) && value.maxBytes > 0
+          ? { maxBytes: Math.floor(value.maxBytes) }
+          : {}),
+      }),
+      (data) => projectLocalJobReadOutput(data),
+    );
+  },
+  stopJob: (input: string | { jobId: string; force?: boolean; graceMs?: number }) => {
+    const payload = typeof input === 'string'
+      ? { jobId: asString(input, 128) }
+      : {
+        jobId: asString(localAgentInput(input).jobId, 128),
+        ...(localAgentInput(input).force === true ? { force: true } : {}),
+        ...(typeof localAgentInput(input).graceMs === 'number' && Number.isFinite(localAgentInput(input).graceMs)
+          ? { graceMs: Math.max(0, Math.trunc(localAgentInput(input).graceMs as number)) }
+          : {}),
+      };
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:stopJob', payload),
+      (data) => projectLocalJobStopResult(data),
+    );
+  },
+  onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+      const snapshot = projectLocalJobSnapshot(raw);
+      if (snapshot) cb(snapshot);
+    };
+    ipcRenderer.on('localAgent:jobChanged', handler);
+    return () => ipcRenderer.removeListener('localAgent:jobChanged', handler);
+  },
+
+  /** Wave 57：结构化 localAgent 子命名空间（Plan Exit / 后台作业 / OSC 133 命令块）。 */
+  localAgent: {
+    approveScopedPlan: (input: {
+      sessionId: string;
+      steps: ReadonlyArray<{
+        id: string;
+        text: string;
+        tools?: readonly string[];
+        pathPrefixes?: readonly string[];
+        estimatedSideEffects?: number;
+      }>;
+      planDigest: string;
+      approvedStepIds: readonly string[];
+      targetMode: 'guarded' | 'full_access';
+      allowedScope?: {
+        tools?: readonly string[];
+        pathPrefixes?: readonly string[];
+        maxSideEffects?: number;
+      };
+    }) => {
+      const value = localAgentInput(input);
+      const steps = Array.isArray(value.steps)
+        ? value.steps.slice(0, 200).filter(isLocalRecord).map((step) => ({
+          id: asString(step.id, 128),
+          text: asString(step.text, 4_000),
+          ...(Array.isArray(step.tools)
+            ? { tools: step.tools.slice(0, 64).map((t) => asString(t, 64)).filter(Boolean) }
+            : {}),
+          ...(Array.isArray(step.pathPrefixes)
+            ? { pathPrefixes: step.pathPrefixes.slice(0, 64).map((p) => asString(p, 512)).filter(Boolean) }
+            : {}),
+          ...(typeof step.estimatedSideEffects === 'number' && Number.isFinite(step.estimatedSideEffects)
+            ? { estimatedSideEffects: Math.trunc(step.estimatedSideEffects) }
+            : {}),
+        }))
+        : [];
+      const approvedStepIds = Array.isArray(value.approvedStepIds)
+        ? value.approvedStepIds.slice(0, 200).map((id) => asString(id, 128)).filter(Boolean)
+        : [];
+      const allowedScope = isLocalRecord(value.allowedScope)
+        ? {
+          ...(Array.isArray(value.allowedScope.tools)
+            ? { tools: value.allowedScope.tools.slice(0, 128).map((t) => asString(t, 64)).filter(Boolean) }
+            : {}),
+          ...(Array.isArray(value.allowedScope.pathPrefixes)
+            ? { pathPrefixes: value.allowedScope.pathPrefixes.slice(0, 128).map((p) => asString(p, 512)).filter(Boolean) }
+            : {}),
+          ...(typeof value.allowedScope.maxSideEffects === 'number' && Number.isFinite(value.allowedScope.maxSideEffects)
+            ? { maxSideEffects: Math.trunc(value.allowedScope.maxSideEffects) }
+            : {}),
+        }
+        : undefined;
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:approveScopedPlan', {
+          sessionId: asString(value.sessionId ?? value.id, 128),
+          steps,
+          planDigest: asString(value.planDigest, 128),
+          approvedStepIds,
+          targetMode: value.targetMode === 'full_access' ? 'full_access' : 'guarded',
+          ...(allowedScope ? { allowedScope } : {}),
+        }),
+        (data) => {
+          if (!isLocalRecord(data)) return { grant: null, session: null };
+          return {
+            grant: projectLocalPlanGrant(data.grant),
+            session: projectLocalSession(data.session),
+          };
+        },
+      );
+    },
+    startJob: (input: {
+      sessionId: string;
+      command: string;
+      args?: readonly string[];
+      cwd?: string;
+      label?: string;
+      env?: Readonly<Record<string, string>>;
+    }) => {
+      const value = localAgentInput(input);
+      const args = Array.isArray(value.args)
+        ? value.args.slice(0, 64).filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 8 * 1024))
+        : undefined;
+      let env: Record<string, string> | undefined;
+      if (isLocalRecord(value.env)) {
+        const clean: Record<string, string> = {};
+        for (const [k, v] of Object.entries(value.env).slice(0, 64)) {
+          if (typeof v === 'string' && k.length <= 128 && v.length <= 4_096) clean[k] = v;
+        }
+        if (Object.keys(clean).length > 0) env = clean;
+      }
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:startJob', {
+          sessionId: asString(value.sessionId, 128),
+          command: asString(value.command, 512),
+          ...(args ? { args } : {}),
+          ...(typeof value.cwd === 'string' && value.cwd.trim() ? { cwd: asString(value.cwd, 4_096) } : {}),
+          ...(typeof value.label === 'string' && value.label.trim() ? { label: asString(value.label, 160) } : {}),
+          ...(env ? { env } : {}),
+        }),
+        (data) => projectLocalJobSnapshot(data),
+      );
+    },
+    getJobStatus: (jobId: string) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:getJobStatus', { jobId: asString(jobId, 128) }),
+        (data) => (data === null ? null : projectLocalJobSnapshot(data)),
+      ),
+    listJobs: (sessionId?: string | { sessionId?: string }) => {
+      const sid = typeof sessionId === 'string'
+        ? asString(sessionId, 128)
+        : isLocalRecord(sessionId) && typeof sessionId.sessionId === 'string'
+          ? asString(sessionId.sessionId, 128)
+          : undefined;
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:listJobs', sid ? { sessionId: sid } : undefined),
+        (data) => (Array.isArray(data)
+          ? data.map(projectLocalJobSnapshot).filter((j): j is LocalJobSnapshotView => j !== null)
+          : []),
+      );
+    },
+    readJobOutput: (input: { jobId: string; cursor?: number; maxBytes?: number }) => {
+      const value = localAgentInput(input);
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:readJobOutput', {
+          jobId: asString(value.jobId, 128),
+          ...(typeof value.cursor === 'number' && Number.isFinite(value.cursor) && value.cursor >= 0
+            ? { cursor: Math.floor(value.cursor) }
+            : {}),
+          ...(typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes) && value.maxBytes > 0
+            ? { maxBytes: Math.floor(value.maxBytes) }
+            : {}),
+        }),
+        (data) => projectLocalJobReadOutput(data),
+      );
+    },
+    stopJob: (input: string | { jobId: string; force?: boolean; graceMs?: number }) => {
+      const payload = typeof input === 'string'
+        ? { jobId: asString(input, 128) }
+        : {
+          jobId: asString(localAgentInput(input).jobId, 128),
+          ...(localAgentInput(input).force === true ? { force: true } : {}),
+          ...(typeof localAgentInput(input).graceMs === 'number' && Number.isFinite(localAgentInput(input).graceMs)
+            ? { graceMs: Math.max(0, Math.trunc(localAgentInput(input).graceMs as number)) }
+            : {}),
+        };
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:stopJob', payload),
+        (data) => projectLocalJobStopResult(data),
+      );
+    },
+    onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+        const snapshot = projectLocalJobSnapshot(raw);
+        if (snapshot) cb(snapshot);
+      };
+      ipcRenderer.on('localAgent:jobChanged', handler);
+      return () => ipcRenderer.removeListener('localAgent:jobChanged', handler);
+    },
+    terminalBlocks: (sessionId: string) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:terminalBlocks', { sessionId: asString(sessionId, 256) }),
+        (data) => (Array.isArray(data)
+          ? data.map(projectTerminalCommandBlock).filter((b): b is TerminalCommandBlockView => b !== null)
+          : []),
+      ),
+    terminalLastFailedBlock: (sessionId: string) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:terminalLastFailedBlock', { sessionId: asString(sessionId, 256) }),
+        (data) => (data === null ? null : projectTerminalCommandBlock(data)),
+      ),
   },
 
   // C-CORE 文件上下文：只回有界相对路径 / 有界内容，绝对路径与主进程 size 不进 renderer。

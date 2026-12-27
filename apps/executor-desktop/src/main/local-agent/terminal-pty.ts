@@ -11,21 +11,42 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import * as os from 'node:os';
 import { normalize as pathNormalize, resolve as pathResolve } from 'node:path';
 import type { TerminalDataPayload, TerminalSessionResult } from './types';
+import {
+  createTerminalBlockIndex,
+  formatBlockForAgentPrompt,
+  getLastFailedBlock,
+  type FormatTerminalBlockOptions,
+  type TerminalBlockIndex,
+  type TerminalCommandBlock,
+} from './terminal-block-index';
 
 const MAX_SESSIONS = 4;
 const MAX_WRITE_BYTES = 64 * 1024;
 const MAX_DATA_PAYLOAD = 64 * 1024;
+const MAX_RETAINED_BLOCK_INDEXES = 16;
 
 interface TerminalEntry {
   sessionId: string;
   workspaceRoot: string;
   child: ChildProcessWithoutNullStreams;
+  blockIndex: TerminalBlockIndex;
   cols?: number;
   rows?: number;
 }
 
 const active = new Map<string, TerminalEntry>();
+const recentBlockIndexes = new Map<string, TerminalBlockIndex>();
 const dataSubscribers = new Set<(payload: TerminalDataPayload) => void>();
+
+function rememberBlockIndex(sessionId: string, blockIndex: TerminalBlockIndex): void {
+  recentBlockIndexes.delete(sessionId);
+  recentBlockIndexes.set(sessionId, blockIndex);
+  while (recentBlockIndexes.size > MAX_RETAINED_BLOCK_INDEXES) {
+    const oldest = recentBlockIndexes.keys().next().value;
+    if (oldest === undefined) break;
+    recentBlockIndexes.delete(oldest);
+  }
+}
 
 function workspaceKey(raw: string): string {
   const normalized = pathNormalize(pathResolve(raw));
@@ -75,6 +96,7 @@ function attach(entry: TerminalEntry): void {
   child.stdin.on('error', () => { /* 忽略管道写错误 */ });
   child.stdout.on('data', (chunk: Buffer | string) => {
     const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    entry.blockIndex.feed(text);
     if (text.length > MAX_DATA_PAYLOAD) {
       for (let i = 0; i < text.length; i += MAX_DATA_PAYLOAD) {
         broadcast(sessionId, text.slice(i, i + MAX_DATA_PAYLOAD));
@@ -85,6 +107,7 @@ function attach(entry: TerminalEntry): void {
   });
   child.stderr.on('data', (chunk: Buffer | string) => {
     const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    entry.blockIndex.feed(text);
     broadcast(sessionId, text.length > MAX_DATA_PAYLOAD ? text.slice(0, MAX_DATA_PAYLOAD) : text);
   });
   const onExit = (): void => {
@@ -174,8 +197,15 @@ export function createTerminalSession(input: {
   } catch {
     return { ok: false, error: 'spawn_failed' };
   }
-  const entry: TerminalEntry = { sessionId, workspaceRoot: workspaceKey(workspaceRoot), child };
+  const blockIndex = createTerminalBlockIndex({ sessionId });
+  const entry: TerminalEntry = {
+    sessionId,
+    workspaceRoot: workspaceKey(workspaceRoot),
+    child,
+    blockIndex,
+  };
   active.set(sessionId, entry);
+  rememberBlockIndex(sessionId, blockIndex);
   attach(entry);
   return { ok: true, sessionId };
 }
@@ -225,7 +255,32 @@ export function activeTerminalCount(): number {
   return active.size;
 }
 
+/** 返回指定终端会话的 OSC 133 命令块列表（已本地脱敏且受环形容量约束）。 */
+export function getTerminalBlocks(sessionId: string): TerminalCommandBlock[] {
+  const cleanId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!cleanId) return [];
+  const index = active.get(cleanId)?.blockIndex ?? recentBlockIndexes.get(cleanId);
+  return index ? [...index.getBlocks()] : [];
+}
+
+/** 返回指定终端会话最近一条失败的 OSC 133 命令块；无失败块返回 null。 */
+export function getLastFailedTerminalBlock(sessionId: string): TerminalCommandBlock | null {
+  const cleanId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!cleanId) return null;
+  const index = active.get(cleanId)?.blockIndex ?? recentBlockIndexes.get(cleanId);
+  return index ? getLastFailedBlock(index) : null;
+}
+
+/** 将 OSC 133 命令块格式化为 ≤4 KiB 的本地脱敏 Agent Prompt 文本。 */
+export function formatTerminalBlockPrompt(
+  block: TerminalCommandBlock,
+  options?: FormatTerminalBlockOptions,
+): string {
+  return formatBlockForAgentPrompt(block, options);
+}
+
 /** 同步回收所有活跃终端进程树（主进程 before-quit 与 selftest 共用）。 */
 export function disposeAllTerminals(): void {
   for (const entry of [...active.values()]) stopTerminalEntry(entry, true);
+  recentBlockIndexes.clear();
 }

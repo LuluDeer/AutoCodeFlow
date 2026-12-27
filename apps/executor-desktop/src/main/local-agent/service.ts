@@ -42,6 +42,15 @@ import {
 import { buildGitWriteAuditStep, GIT_WRITE_ACTIONS, type GitWriteAudit } from './git-write';
 import { buildGitWorktreeAuditStep, type GitWorktreeAudit } from './git-worktree';
 import { createTurnCheckpoint } from './git-checkpoint';
+import { getDefaultLocalJobRegistry } from './job-registry';
+import {
+  createLocalPlanApprovalGrant,
+  LocalPlanScopeError,
+  type LocalPlanAllowedScope,
+  type LocalPlanApprovalGrant,
+  type LocalPlanStepSpec,
+  type LocalPlanTargetMode,
+} from './local-plan-exit';
 import type { LlmClient } from '../agent/runtime';
 import {
   buildSessionExport,
@@ -239,10 +248,56 @@ export class LocalWorkbenchService {
     if (!id) throw new Error('会话 id 不能为空');
     const permissionMode = input?.permissionMode;
     if (typeof permissionMode !== 'string' || !(SESSION_PERMISSION_MODES as readonly string[]).includes(permissionMode)) throw new Error(`非法权限模式: ${String(permissionMode).slice(0, 64)}`);
-    const updated = typeof this.store.setPermissionMode === 'function' ? await this.store.setPermissionMode(id, permissionMode as SessionPermissionMode) : await this.store.update(id, (s) => { s.permissionMode = permissionMode as SessionPermissionMode; });
+    const updated = typeof this.store.setPermissionMode === 'function' ? await this.store.setPermissionMode(id, permissionMode as SessionPermissionMode) : await this.store.update(id, (s) => { s.permissionMode = permissionMode as SessionPermissionMode; if (permissionMode === 'plan') delete s.activePlanGrant; });
     if (!updated) throw new Error('会话不存在');
     this.emit('status', updated);
     return updated;
+  }
+
+  /**
+   * Wave 57 DESKTOP-1：结构化 Plan Exit 审批。
+   * 校验会话当前处于 `plan` 模式、使用 `createLocalPlanApprovalGrant` 校验摘要与收窄范围，
+   * 将权限模式切换为 `grant.targetMode` 并持久化 `activePlanGrant`，广播 status 事件。
+   */
+  async approveScopedPlan(input: {
+    id: string;
+    steps: readonly LocalPlanStepSpec[];
+    approvedStepIds: readonly string[];
+    targetMode: LocalPlanTargetMode;
+    allowedScope?: Partial<LocalPlanAllowedScope>;
+    planDigest?: string;
+    workspaceRoot?: string;
+  }): Promise<{ grant: LocalPlanApprovalGrant; session: LocalSession }> {
+    const id = typeof input?.id === 'string' ? input.id.trim() : '';
+    if (!id) throw new LocalPlanScopeError('invalid_plan', 'Session id is required');
+    const current = await this.store.get(id);
+    if (!current) throw new Error('会话不存在');
+    if (current.permissionMode !== 'plan') {
+      throw new LocalPlanScopeError(
+        'invalid_target_mode',
+        `Session permissionMode is "${current.permissionMode ?? 'guarded'}", expected "plan"`,
+      );
+    }
+    const trustedRoot = typeof input.workspaceRoot === 'string' && input.workspaceRoot.trim()
+      ? input.workspaceRoot.trim()
+      : current.workspaceRoot;
+    const grant = createLocalPlanApprovalGrant({
+      steps: input.steps,
+      approvedStepIds: input.approvedStepIds,
+      targetMode: input.targetMode,
+      requestedScope: input.allowedScope,
+      ...(input.planDigest !== undefined ? { expectedPlanDigest: input.planDigest } : {}),
+      sessionId: id,
+      workspaceRoot: trustedRoot,
+      now: this.now(),
+    });
+    const updated = await this.store.update(id, (s) => {
+      s.permissionMode = grant.targetMode;
+      s.activePlanGrant = grant;
+    });
+    if (!updated) throw new Error('会话不存在');
+    this.emit('status', updated);
+    return { grant, session: updated };
   }
 
   /** R27：更新会话级思考档位；空串清除覆盖，非法值 fail-closed。 */
@@ -319,6 +374,7 @@ export class LocalWorkbenchService {
     this.queuedRuns.clearFollowUp(id);
     this.controllers.get(id)?.abort();
     this.gate.cancelAll(id);
+    try { getDefaultLocalJobRegistry().disposeSession(id, { force: true }); } catch { /* 会话软删清理后台任务不阻断主链 */ }
     const deleted = await this.store.softDelete(id, this.now());
     this.controllers.delete(id);
     this.handles.delete(id);
@@ -339,6 +395,7 @@ export class LocalWorkbenchService {
 
   /** 彻底删除：物理删除文件，仅在「显示已删除」里二次确认后调用。 */
   async purgeSession(id: string): Promise<{ deleted: boolean }> {
+    try { getDefaultLocalJobRegistry().disposeSession(id, { force: true }); } catch { /* 彻底删除清理后台任务不阻断主链 */ }
     return this.deleteSession(id);
   }
 
@@ -1035,6 +1092,7 @@ export class LocalWorkbenchService {
     this.queuedRuns.clearFollowUp(id);
     this.controllers.get(id)?.abort();
     this.gate.cancelAll(id);
+    try { getDefaultLocalJobRegistry().disposeSession(id, { force: true }); } catch { /* 会话删除清理后台任务不阻断主链 */ }
     const deleted = await this.store.delete(id);
     this.controllers.delete(id);
     this.handles.delete(id);
@@ -1114,6 +1172,15 @@ export const localAgentService = {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => instance().setPermissionMode(input),
+  approveScopedPlan: (input: {
+    id: string;
+    steps: readonly LocalPlanStepSpec[];
+    approvedStepIds: readonly string[];
+    targetMode: LocalPlanTargetMode;
+    allowedScope?: Partial<LocalPlanAllowedScope>;
+    planDigest?: string;
+    workspaceRoot?: string;
+  }) => instance().approveScopedPlan(input),
   setSessionThoughtLevel: (id: string, thoughtLevel?: string) => instance().setSessionThoughtLevel(id, thoughtLevel),
   markSessionRead: (id: string, onlyAt?: string | null) => instance().markSessionRead(id, onlyAt),
   setSessionPinned: (id: string, pinned: boolean) => instance().setSessionPinned(id, pinned),

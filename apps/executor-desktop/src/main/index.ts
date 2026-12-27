@@ -29,6 +29,7 @@ import { createQuitGuard } from './quit-guard';
 import { FileWatchTriggerManager } from './local-triggers/file-watch-triggers';
 import { loadPersistedFileWatchRules } from './local-triggers/file-watch-triggers-ipc';
 import { localAgentService } from './local-agent/service';
+import { getDefaultLocalJobRegistry } from './local-agent/job-registry';
 import {
   activeEmployeeStreamCount,
   onAllEmployeeStreamsStopped,
@@ -216,10 +217,12 @@ export const fileWatchTriggerManager = new FileWatchTriggerManager({
   },
 });
 
-// Wave 55 DESKTOP-2 (R9 #8): 活跃运行时退出保护——仅在有运行中任务/流/待落盘本地任务时拦截 before-quit。
+// Wave 55 DESKTOP-2 (R9 #8) + Wave 57 DESKTOP-2: 活跃运行时退出保护——仅在有运行中任务/后台作业/流/待落盘本地任务时拦截 before-quit。
 export const quitGuard = createQuitGuard({
   getActiveWork: () => {
-    const runningExecutions = executorProcess.isRunning() ? lastRunningCount : 0;
+    const runningExecutions =
+      (executorProcess.isRunning() ? lastRunningCount : 0)
+      + getDefaultLocalJobRegistry().getActiveJobCount();
     const localWork = localAgentService.getActiveWorkCounts();
     const activeStreams = activeEmployeeStreamCount() + localWork.activeRuns;
     const pendingTasks = localWork.queuedRuns;
@@ -267,6 +270,15 @@ onAllEmployeeStreamsStopped(() => {
 
 localAgentService.onActiveWorkChanged(() => {
   quitGuard.notifyWorkDrained();
+});
+
+// Wave 57 DESKTOP-2: 本地后台作业活跃计数联动 OS 防休眠守卫与退出保护排空信号。
+const localJobRegistry = getDefaultLocalJobRegistry();
+localJobRegistry.onActiveCountChanged((count) => {
+  powerHold.setHold('local-background-jobs', count > 0);
+  if (count === 0) {
+    quitGuard.notifyWorkDrained();
+  }
 });
 
 /**

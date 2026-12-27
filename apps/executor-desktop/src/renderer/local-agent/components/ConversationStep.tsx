@@ -49,6 +49,28 @@ void Promise.all([
   notifyMessageFeedbackRuntime();
 }).catch(() => undefined);
 
+// Wave 57 DESKTOP-3：实时流式助手正文平滑节拍动态装载（保持旧 selftest 依赖表兼容）。
+type SmoothStreamModule = typeof import('../../hooks/useSmoothStream');
+let smoothStreamRuntime: SmoothStreamModule | null = null;
+void import('../../hooks/useSmoothStream').then((mod) => {
+  smoothStreamRuntime = mod;
+  notifyMessageFeedbackRuntime();
+}).catch(() => undefined);
+
+function SmoothStreamingMessageText({
+  text,
+  className,
+  testId,
+}: {
+  text: string;
+  className?: string;
+  testId?: string;
+}): React.JSX.Element {
+  const hook = smoothStreamRuntime?.useSmoothStream;
+  const displayed = hook ? hook(text, { streaming: true }) : text;
+  return MarkdownProse({ text: displayed, className, testId });
+}
+
 export {
   ConversationNotice,
   EmployeeStateLine,
@@ -211,6 +233,7 @@ export function ConversationMessage({
   text,
   detail,
   time,
+  streaming = false,
   onEdit,
   editDisabled,
   editLabel,
@@ -221,6 +244,8 @@ export function ConversationMessage({
   text: string;
   detail?: string;
   time?: string;
+  /** Wave 57 DESKTOP-3：仅活跃流式助手消息设为 true，启用平滑帧节拍；非流式立即对齐原文。 */
+  streaming?: boolean;
   /** 仅 user 消息：提供后渲染「编辑消息」入口（表单由上层渲染）。 */
   onEdit?: () => void;
   editDisabled?: boolean;
@@ -337,7 +362,11 @@ export function ConversationMessage({
     <div className="wb-msg is-assistant group/msg min-w-0">
       <span className="sr-only">{lt('localWb4.conversation.agent')}</span>
       <div className="[&_p]:text-[calc(var(--ui-font-size)_+_1px)] [&_p]:leading-[1.75] [&_li]:text-[calc(var(--ui-font-size)_+_1px)] [&_li]:leading-[1.75]">
-        <MessageText text={text} />
+        {streaming && smoothStreamRuntime ? (
+          <SmoothStreamingMessageText text={text} />
+        ) : (
+          <MessageText text={text} />
+        )}
       </div>
       <div
         data-testid="wb-msg-actions"

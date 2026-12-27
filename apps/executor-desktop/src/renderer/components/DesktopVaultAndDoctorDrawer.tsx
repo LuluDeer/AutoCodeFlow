@@ -128,7 +128,11 @@ export interface DesktopVaultAndDoctorDrawerProps {
   onRunDoctor?: () => Promise<LocalDoctorReport>;
   /** Optional pre-populated doctor report. */
   initialReport?: LocalDoctorReport | null;
-  /** Optional custom clipboard writer (defaults to `navigator.clipboard.writeText`). */
+  /**
+   * Optional custom clipboard writer (defaults to `navigator.clipboard.writeText`).
+   * Return `true` on success, `false` on failure, or `undefined` to fall through
+   * to `navigator.clipboard.writeText`.
+   */
   onCopyReport?: (markdown: string) => Promise<boolean | void> | boolean | void;
   /** Optional vault bridge override (defaults to `window.electronAPI.{exportVault,inspectVault,importVault}`). */
   vaultBridge?: DesktopVaultBridge;
@@ -588,6 +592,37 @@ function strengthTextClass(level: PassphraseStrengthLevel): string {
   return 'text-success';
 }
 
+export async function copySanitizedDoctorReport(
+  markdown: string,
+  options: {
+    onCopyReport?: (markdown: string) => Promise<boolean | void> | boolean | void;
+    clipboardWriteText?: (text: string) => Promise<void> | void;
+  } = {},
+): Promise<boolean> {
+  if (!markdown) return false;
+  try {
+    let handled = false;
+    if (options.onCopyReport) {
+      const res = await options.onCopyReport(markdown);
+      if (res === false) return false;
+      if (res === true) handled = true;
+      // `res === undefined` is treated as unhandled -> fall through to navigator.clipboard.
+    }
+    if (!handled) {
+      const writeText =
+        options.clipboardWriteText ??
+        (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function'
+          ? (text: string) => navigator.clipboard.writeText(text)
+          : undefined);
+      if (typeof writeText !== 'function') return false;
+      await writeText(markdown);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /* ============================================================================
  * 4. Component Implementation
  * ========================================================================== */
@@ -740,26 +775,15 @@ export function DesktopVaultAndDoctorDrawer({
       copyResetTimerRef.current = null;
     }
 
-    try {
-      if (onCopyReport) {
-        const res = await onCopyReport(doctorReport.summaryMarkdown);
-        if (res === false) {
-          setCopiedState('failed');
-          return;
-        }
-      } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(doctorReport.summaryMarkdown);
-      } else {
-        setCopiedState('failed');
-        return;
-      }
-      setCopiedState('copied');
-      copyResetTimerRef.current = setTimeout(() => {
-        setCopiedState('idle');
-      }, 2400);
-    } catch {
+    const ok = await copySanitizedDoctorReport(doctorReport.summaryMarkdown, { onCopyReport });
+    if (!ok) {
       setCopiedState('failed');
+      return;
     }
+    setCopiedState('copied');
+    copyResetTimerRef.current = setTimeout(() => {
+      setCopiedState('idle');
+    }, 2400);
   }, [doctorReport, onCopyReport]);
 
   // ── Vault Handlers ──

@@ -38,6 +38,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Square } from 'lucide-react';
 import { Badge, Button, Spinner } from '../ui';
+import { useSmoothStream } from '../hooks/useSmoothStream';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 import * as api from './api';
 import {
@@ -369,7 +370,20 @@ export default function SessionPane({
   useEffect(() => { sessionRef.current = sessionId; }, [sessionId]);
 
   // 流式草稿（未落 step 的 token 累积）以尾部合成 assistant step 呈现。
-  const detail = useMemo(() => withStreamingStep(stream), [stream]);
+  // Wave 57 DESKTOP-3：对实时流式正文应用 useSmoothStream 帧节拍平滑渲染，非流式/终态或 reduced-motion 下立即对齐。
+  const rawStatus = stream.detail?.session.status ?? null;
+  const rawTerminal = rawStatus !== null && isTerminalStatus(rawStatus);
+  const smoothedStreaming = useSmoothStream(stream.streaming, {
+    streaming: stream.streaming.length > 0 && !rawTerminal,
+  });
+  const detail = useMemo(
+    () => withStreamingStep(
+      smoothedStreaming === stream.streaming
+        ? stream
+        : { ...stream, streaming: smoothedStreaming },
+    ),
+    [stream, smoothedStreaming],
+  );
   const status = detail?.session.status ?? null;
   const terminal = status !== null && isTerminalStatus(status);
   const cacheTexts = employeeSessionCacheTexts();

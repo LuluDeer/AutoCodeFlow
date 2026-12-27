@@ -49,6 +49,12 @@ import { callRewindToCheckpoint, hasRewindBridge } from '../rewind-bridge';
 import { detectErrorSnippet, type DetectedErrorSnippet } from '../../utils/smart-error-detector';
 import ConversationPaneImpl, { type ConversationPaneProps } from './ConversationPane';
 import LocalSnippetsPopover from './LocalSnippetsPopover';
+import {
+  LocalBackgroundJobsDrawer,
+  LocalBackgroundJobsPill,
+  type LocalJobReadOutputResult,
+  type LocalJobSnapshot,
+} from './LocalBackgroundJobsDrawer';
 
 export type WorkbenchConversationProps = Omit<ConversationPaneProps, 'onSend'> & {
   /** Supports optional extra injected messages (e.g. active workspace rules addendum) when wired by controller. */
@@ -225,6 +231,116 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
   const [previewOpen, setPreviewOpen] = useState(false);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [loadedFileContents, setLoadedFileContents] = useState<Record<string, string>>({});
+  const [backgroundJobs, setBackgroundJobs] = useState<LocalJobSnapshot[]>([]);
+  const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
+
+  // Wave 57 DESKTOP-2: Safely read optional localAgent background-job bridge (SSR / selftest safe).
+  const refreshBackgroundJobs = useCallback(async (): Promise<void> => {
+    if (typeof window === 'undefined') return;
+    const localBridge = window.electronAPI?.localAgent;
+    const listJobsFn = typeof localBridge?.listJobs === 'function'
+      ? localBridge.listJobs
+      : typeof window.electronAPI?.listJobs === 'function'
+        ? window.electronAPI.listJobs
+        : null;
+    if (!listJobsFn) return;
+    try {
+      const res = await listJobsFn(sessionId ? { sessionId } : undefined);
+      if (res && typeof res === 'object' && 'ok' in res) {
+        if (res.ok && Array.isArray(res.data)) {
+          setBackgroundJobs(res.data as LocalJobSnapshot[]);
+        }
+      } else if (Array.isArray(res)) {
+        setBackgroundJobs(res as LocalJobSnapshot[]);
+      }
+    } catch {
+      /* ignore background jobs poll failures in non-Electron environments */
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    let alive = true;
+    void refreshBackgroundJobs();
+    if (typeof window === 'undefined') return undefined;
+    const localBridge = window.electronAPI?.localAgent;
+    const onJobChangedFn = typeof localBridge?.onJobChanged === 'function'
+      ? localBridge.onJobChanged
+      : typeof window.electronAPI?.onJobChanged === 'function'
+        ? window.electronAPI.onJobChanged
+        : null;
+    if (!onJobChangedFn) return undefined;
+    const off = onJobChangedFn((snapshot) => {
+      if (!alive || !snapshot) return;
+      if (sessionId && snapshot.sessionId !== sessionId) return;
+      setBackgroundJobs((prev) => {
+        const next = prev.filter((item) => item.jobId !== snapshot.jobId);
+        next.push(snapshot as LocalJobSnapshot);
+        next.sort((a, b) => {
+          const aRun = a.status === 'running' ? 0 : 1;
+          const bRun = b.status === 'running' ? 0 : 1;
+          if (aRun !== bRun) return aRun - bRun;
+          return b.startedAt - a.startedAt;
+        });
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+      if (typeof off === 'function') off();
+    };
+  }, [refreshBackgroundJobs, sessionId]);
+
+  const handleReadBackgroundJobOutput = useCallback(
+    async (jobId: string, cursor: number): Promise<LocalJobReadOutputResult> => {
+      const localBridge = typeof window !== 'undefined' ? window.electronAPI?.localAgent : undefined;
+      const readFn = typeof localBridge?.readJobOutput === 'function'
+        ? localBridge.readJobOutput
+        : typeof window !== 'undefined' && typeof window.electronAPI?.readJobOutput === 'function'
+          ? window.electronAPI.readJobOutput
+          : null;
+      if (!readFn) {
+        throw new Error(isEn ? 'Background job output bridge unavailable' : '后台任务输出桥接不可用');
+      }
+      const res = await readFn({ jobId, cursor });
+      if (!res || !res.ok || !res.data) {
+        throw new Error(
+          (res && !res.ok && res.error)
+          || (isEn ? 'Failed to read job output' : '读取后台任务输出失败'),
+        );
+      }
+      return res.data as LocalJobReadOutputResult;
+    },
+    [isEn],
+  );
+
+  const handleStopBackgroundJob = useCallback(
+    async (jobId: string, options?: { force?: boolean }): Promise<{ stopped: boolean }> => {
+      const localBridge = typeof window !== 'undefined' ? window.electronAPI?.localAgent : undefined;
+      const stopFn = typeof localBridge?.stopJob === 'function'
+        ? localBridge.stopJob
+        : typeof window !== 'undefined' && typeof window.electronAPI?.stopJob === 'function'
+          ? window.electronAPI.stopJob
+          : null;
+      if (!stopFn) {
+        throw new Error(isEn ? 'Background job stop bridge unavailable' : '后台任务停止桥接不可用');
+      }
+      const res = await stopFn({ jobId, force: options?.force === true });
+      if (!res || !res.ok || !res.data) {
+        throw new Error(
+          (res && !res.ok && res.error)
+          || (isEn ? 'Failed to stop background job' : '停止后台任务失败'),
+        );
+      }
+      void refreshBackgroundJobs();
+      return { stopped: res.data.stopped === true };
+    },
+    [isEn, refreshBackgroundJobs],
+  );
+
+  const runningBackgroundJobsCount = useMemo(
+    () => backgroundJobs.filter((item) => item.status === 'running').length,
+    [backgroundJobs],
+  );
 
   // Reset per-session filmstrip & preview state whenever switching sessions.
   useEffect(() => {
@@ -609,6 +725,15 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
             triggerVariant="pill"
             align="start"
           />
+
+          <LocalBackgroundJobsPill
+            runningCount={runningBackgroundJobsCount}
+            totalCount={backgroundJobs.length}
+            open={jobsDrawerOpen}
+            drawerId="wb-local-background-jobs-drawer"
+            locale={locale}
+            onClick={() => setJobsDrawerOpen((prev) => !prev)}
+          />
         </div>
 
         {previewableArtifacts.length > 0 ? (
@@ -733,6 +858,17 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
           />
         </div>
       ) : null}
+
+      <LocalBackgroundJobsDrawer
+        id="wb-local-background-jobs-drawer"
+        open={jobsDrawerOpen}
+        onOpenChange={setJobsDrawerOpen}
+        jobs={backgroundJobs}
+        locale={locale}
+        onReadOutput={handleReadBackgroundJobOutput}
+        onStopJob={handleStopBackgroundJob}
+        onRefresh={refreshBackgroundJobs}
+      />
     </div>
   );
 }

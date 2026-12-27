@@ -239,10 +239,15 @@ export function sanitizeDoctorText(
     `$1${REDACTED}`,
   );
 
-  // 3. Scrub common credential formats (`Bearer ...`, `enc:ss:...`, `sk-...`, `ghp_...`, key=value).
-  text = text.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}\b/gi, `$1${REDACTED}`);
+  // 3. Scrub common credential formats (`Bearer ...`, `enc:ss:...`, raw 3-part JWTs, `sk-...`, `ghp_...`, `acf_...`, key=value).
+  text = text.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, `$1${REDACTED}`);
   text = text.replace(/\benc:ss:[^\s,;'"`]+/gi, REDACTED);
-  text = text.replace(/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|glpat|xoxb|xoxp)-[A-Za-z0-9_-]{8,}\b/g, REDACTED);
+  text = text.replace(
+    /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{3,}\.eyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])/g,
+    REDACTED,
+  );
+  text = text.replace(/(?<![A-Za-z0-9_-])(?:sk|pk|rk|glpat|xoxb|xoxp)-[A-Za-z0-9._-]{8,}/gi, REDACTED);
+  text = text.replace(/(?<![A-Za-z0-9_-])(?:ghp|gho|ghu|ghs|ghr|acf)_[A-Za-z0-9._-]{8,}/g, REDACTED);
   text = text.replace(
     /\b(token|api[_-]?key|secret|password|passwd|authorization)\s*([:=])\s*(['"]?)([^\s'",;]{4,})\3/gi,
     `$1$2${REDACTED}`,
@@ -511,6 +516,52 @@ interface CheckContext {
   deps: LocalDoctorDeps;
 }
 
+const DOCTOR_META_MAX_DEPTH = 4;
+const DOCTOR_META_MAX_ENTRIES = 64;
+
+function sanitizeDoctorMetaValue(
+  value: unknown,
+  sanitize: (text: string) => string,
+  depth: number,
+  seen: WeakSet<object>,
+): unknown {
+  if (typeof value === 'string') return sanitize(value);
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value !== 'object') return value;
+  if (depth >= DOCTOR_META_MAX_DEPTH) return '[depth-limit]';
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const limit = Math.min(value.length, DOCTOR_META_MAX_ENTRIES);
+      const out: unknown[] = new Array(limit);
+      for (let i = 0; i < limit; i += 1) {
+        out[i] = sanitizeDoctorMetaValue(value[i], sanitize, depth + 1, seen);
+      }
+      return out;
+    }
+    const out: Record<string, unknown> = {};
+    let count = 0;
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (count >= DOCTOR_META_MAX_ENTRIES) break;
+      out[key] = sanitizeDoctorMetaValue(entry, sanitize, depth + 1, seen);
+      count += 1;
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+export function sanitizeDoctorMeta<T extends Record<string, unknown>>(
+  meta: T,
+  sanitize: (text: string) => string,
+): T {
+  return sanitizeDoctorMetaValue(meta, sanitize, 0, new WeakSet<object>()) as T;
+}
+
 async function timedCheck(
   id: LocalDoctorCheckId,
   label: string,
@@ -527,7 +578,7 @@ async function timedCheck(
       summary: sanitize(result.summary),
       ...(result.detail ? { detail: sanitize(result.detail) } : {}),
       ...(result.remediation ? { remediation: sanitize(result.remediation) } : {}),
-      ...(result.meta ? { meta: result.meta } : {}),
+      ...(result.meta ? { meta: sanitizeDoctorMeta(result.meta, sanitize) } : {}),
       durationMs: Math.max(0, Date.now() - started),
     };
   } catch (err: unknown) {

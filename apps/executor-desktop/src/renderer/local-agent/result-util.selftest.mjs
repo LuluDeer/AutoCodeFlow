@@ -273,7 +273,36 @@ try {
         },
       },
       './settings-resources': { createSettingsResourcesService: () => ({}), decodeWorkspaceTarget: () => null, isSettingsResourceKind: () => false },
-      './terminal-pty': { activeTerminalCount: () => 0, createTerminalSession: () => ({}), killTerminal: () => {}, onTerminalData: () => {}, resizeTerminal: () => {}, writeTerminal: () => {} },
+      './terminal-pty': {
+        activeTerminalCount: () => 0,
+        createTerminalSession: () => ({}),
+        disposeAllTerminals: () => {},
+        getTerminalBlocks: () => [],
+        getLastFailedTerminalBlock: () => null,
+        killTerminal: () => {},
+        onTerminalData: () => {},
+        resizeTerminal: () => {},
+        writeTerminal: () => {},
+      },
+      './job-registry': {
+        LocalJobRegistryError: class LocalJobRegistryError extends Error {
+          constructor(code, message) { super(message); this.code = code; }
+        },
+        getDefaultLocalJobRegistry: () => ({
+          onJobChanged: () => () => {},
+          disposeAll: () => ({ stoppedCount: 0 }),
+          listJobs: () => [],
+          getJobStatus: () => null,
+          startJob: () => ({}),
+          readJobOutput: () => ({}),
+          stopJob: () => ({}),
+        }),
+      },
+      './local-plan-exit': {
+        LocalPlanScopeError: class LocalPlanScopeError extends Error {
+          constructor(code, message) { super(message); this.code = code; }
+        },
+      },
       './terminal-session-id': { parseTerminalSessionId: () => null },
       './workspace-file-watcher': { WORKSPACE_FILE_CHANGE_CHANNEL: 'workspace-file-change', WorkspaceFileWatcher: class { close() {} } },
       './types': { SESSION_PERMISSION_MODES: [] },

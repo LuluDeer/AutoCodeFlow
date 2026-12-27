@@ -488,6 +488,7 @@ const statusFixture = {
         tryBeginRefresh: () => true,
       },
       './GitChangeReviewPane': { __esModule: true, default: () => null },
+      './BinaryPreviewPane': { BinaryPreviewPane: () => null, isBinaryPreviewablePath: () => false },
       './CodePreviewPane': { CodePreviewPane: () => null },
       './DiffPreviewPane': { DiffPreviewPane: () => null },
       './GitStatusPane': { GitStatusPane: GitStatusPaneProbe },

@@ -44,6 +44,11 @@ import {
   runPreflight,
   type PreflightEditApprovalArgs,
 } from './tool-preflight';
+import {
+  assertActionWithinLocalPlanScope,
+  LocalPlanScopeError,
+  type LocalPlanApprovalGrant,
+} from './local-plan-exit';
 
 export type LocalRunnerEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 export type LocalApprovalDecision = 'granted' | 'denied';
@@ -805,6 +810,53 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   /** 预检 edit 已写盘的文件；trialRun 包装据此过滤 candidate.files，防整文件覆盖。 */
   let editedPaths: string[] = [];
   let appliedMessages = 0;
+  let planGrantSideEffectsUsed = 0;
+  const activePlanGrantOf = (): LocalPlanApprovalGrant | undefined => session?.activePlanGrant;
+  const checkActivePlanScope = (action: {
+    tool: string;
+    path?: string;
+    paths?: string[];
+    sideEffect?: boolean;
+  }): { ok: true } | { ok: false; error: LocalPlanScopeError } => {
+    const grant = activePlanGrantOf();
+    if (!grant) return { ok: true };
+    try {
+      assertActionWithinLocalPlanScope(grant, {
+        ...action,
+        planDigest: grant.planDigest,
+        sessionId,
+        sideEffectsUsed: planGrantSideEffectsUsed,
+      });
+      if (action.sideEffect !== false) {
+        planGrantSideEffectsUsed += 1;
+      }
+      return { ok: true };
+    } catch (err: unknown) {
+      if (err instanceof LocalPlanScopeError) {
+        return { ok: false, error: err };
+      }
+      return {
+        ok: false,
+        error: new LocalPlanScopeError(
+          'invalid_grant',
+          err instanceof Error ? err.message : String(err),
+        ),
+      };
+    }
+  };
+  const extractCandidateFilePaths = (candidate: string): string[] => {
+    const obj = extractJsonObject(candidate);
+    if (!obj || !Array.isArray(obj.files)) return [];
+    const paths: string[] = [];
+    for (const item of obj.files) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.path === 'string' && rec.path.trim()) {
+        paths.push(rec.path.trim());
+      }
+    }
+    return paths;
+  };
   const flushInjected = (): void => {
     const injected = deps.injectedMessages ?? [];
     while (appliedMessages < injected.length) {
@@ -880,19 +932,48 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           : trackedLlm;
         const allowPreflightEdit = permissionMode !== 'plan';
         let preflightEditSeq = 0;
-        const approvePreflightEdit = permissionMode === 'guarded' && deps.approvalRequired !== false
+        const needsPreflightApproval =
+          (permissionMode === 'guarded' && deps.approvalRequired !== false)
+          || Boolean(activePlanGrantOf());
+        const approvePreflightEdit = needsPreflightApproval
           ? async (args: PreflightEditApprovalArgs): Promise<boolean> => {
             preflightEditSeq += 1;
-            const target = typeof args.path === 'string' && args.path.trim()
-              ? sanitizeToolText(args.path.trim(), 200)
-              : '(未指定文件)';
-            const decision = await requestApproval(
-              `preflight-edit-${preflightEditSeq}`,
-              `预检请求直接修改工作区文件：${target}`,
-              LOCAL_TOOL_PREFLIGHT,
-              false,
-            );
-            return decision === 'granted';
+            const rawPath = typeof args.path === 'string' ? args.path.trim() : '';
+            const target = rawPath ? sanitizeToolText(rawPath, 200) : '(未指定文件)';
+            const scopeCheck = checkActivePlanScope({
+              tool: 'local.edit',
+              ...(rawPath ? { path: rawPath } : {}),
+              sideEffect: true,
+            });
+            if (!scopeCheck.ok) {
+              await persist('step', (s) => {
+                appendStep(s, {
+                  kind: 'system',
+                  summary: `已拦截计划范围外的预检修改（${scopeCheck.error.code}）`,
+                  detail: sanitizeToolText(scopeCheck.error.message, 2_000),
+                }, timestamp());
+              });
+              if (permissionMode === 'guarded' && deps.approvalRequired !== false) {
+                const decision = await requestApproval(
+                  `preflight-edit-scope-${preflightEditSeq}`,
+                  `超出已批准计划范围（${scopeCheck.error.code}），预检请求修改工作区文件：${target}`,
+                  LOCAL_TOOL_PREFLIGHT,
+                  false,
+                );
+                return decision === 'granted';
+              }
+              return false;
+            }
+            if (permissionMode === 'guarded' && deps.approvalRequired !== false) {
+              const decision = await requestApproval(
+                `preflight-edit-${preflightEditSeq}`,
+                `预检请求直接修改工作区文件：${target}`,
+                LOCAL_TOOL_PREFLIGHT,
+                false,
+              );
+              return decision === 'granted';
+            }
+            return true;
           }
           : undefined;
         editedPaths = await preflightForPlan(
@@ -961,10 +1042,41 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         });
       };
       const currentPermissionMode = resolveSessionPermissionMode(session?.permissionMode);
+      const candidatePaths = extractCandidateFilePaths(input.candidate);
+      const trialScopeCheck = checkActivePlanScope({
+        tool: LOCAL_TOOL_TRIAL,
+        ...(candidatePaths.length > 0 ? { paths: candidatePaths } : {}),
+        sideEffect: true,
+      });
+      if (!trialScopeCheck.ok) {
+        const scopeReason = sanitizeToolText(
+          `超出已批准计划范围（${trialScopeCheck.error.code}）：${trialScopeCheck.error.message}`,
+          2_000,
+        );
+        if (currentPermissionMode === 'guarded' && deps.approvalRequired !== false) {
+          const decision = await requestApproval(
+            `trial-scope-${input.iteration}`,
+            `${scopeReason}\n第 ${input.iteration} 轮候选：${input.candidate.slice(0, 400)}`,
+            LOCAL_TOOL_TRIAL,
+          );
+          if (decision === 'denied') {
+            await persist('step', (s) => {
+              const target = s.steps.find((x) => x.seq === toolStepSeq);
+              if (target?.toolPart) target.toolPart.status = 'error';
+            });
+            if (signal?.aborted) throw new AbortError();
+            throw new Error('用户拒绝执行试跑');
+          }
+          await persist('status', (s) => { s.status = 'running'; });
+        } else {
+          await finishTool('error', scopeReason, scopeReason);
+          throw new Error(scopeReason);
+        }
+      }
       const effectiveApprovalRequired = currentPermissionMode === 'full_access'
         ? false
         : deps.approvalRequired !== false;
-      if (effectiveApprovalRequired) {
+      if (trialScopeCheck.ok && effectiveApprovalRequired) {
         const key = `trial-${input.iteration}`;
         const decision = await requestApproval(
           key,

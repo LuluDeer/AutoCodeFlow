@@ -78,24 +78,47 @@ import {
 
 export const PLAN_APPROVAL_CONTINUE_TEXT = '已批准，请按计划执行';
 
-function parsePlanIds(input: string | null | undefined): string[] {
+export interface ScopedPlanApprovalInputPayload {
+  planDigest: string;
+  approvedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  steps?: ReadonlyArray<{
+    id: string;
+    text: string;
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    estimatedSideEffects?: number;
+    state?: 'pending' | 'in_progress' | 'completed';
+  }>;
+}
+
+function parsePlanStepSpecs(input: string | null | undefined): Array<{ id: string; text: string }> {
   if (typeof input !== 'string' || input.trim() === '') return [];
-  let hash = 2166136261;
-  const ids: string[] = [];
-  let index = 0;
+  const out: Array<{ id: string; text: string }> = [];
   for (const raw of input.split(/\r?\n/)) {
-    if (/^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)(?:\[[ xX✓]\]\s+)?(?:✓\s+)?\S/.test(raw) === false) continue;
-    const text = raw.replace(/^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)(?:\[[ xX✓]\]\s+)?(?:✓\s+)?/, '').trim();
-    if (!text) continue;
-    hash = 2166136261;
+    if (raw.trim() === '') continue;
+    const box = /^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)\[([ xX✓])\]\s+(.+?)\s*$/.exec(raw);
+    const tick = box ? null : /^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)✓\s+(.+?)\s*$/.exec(raw);
+    const numbered = box || tick ? null : /^\s{0,3}\d+[.)]\s+(.+?)\s*$/.exec(raw);
+    const text = box?.[2] ?? tick?.[1] ?? numbered?.[1];
+    if (text === undefined || text.trim() === '') continue;
+    let hash = 2166136261;
     for (let j = 0; j < text.length; j += 1) {
       hash ^= text.charCodeAt(j);
       hash = Math.imul(hash, 16777619);
     }
-    index += 1;
-    ids.push(`plan-${index}-${(hash >>> 0).toString(36)}`);
+    out.push({ id: `plan-${out.length + 1}-${(hash >>> 0).toString(36)}`, text });
   }
-  return ids;
+  return out;
+}
+
+function parsePlanIds(input: string | null | undefined): string[] {
+  return parsePlanStepSpecs(input).map((item) => item.id);
 }
 
 export interface DecisionExtras {
@@ -1456,6 +1479,97 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
+  /**
+   * Wave 57 DESKTOP-1：结构化 Plan Exit 审批（SHA-256 planDigest 绑定 + 收窄范围 + 切模式并续跑）。
+   * 桥可用时调用 `localAgent:approveScopedPlan` 持久化 `LocalPlanApprovalGrant`；旧 preload 缺桥时退回 `setPermissionMode`。
+   */
+  async function approveScopedPlan(payload: ScopedPlanApprovalInputPayload): Promise<void> {
+    const current = activeSession;
+    if (!current || current.permissionMode !== 'plan') return;
+    const id = current.id;
+    let storage: Storage | null = null;
+    try {
+      storage = typeof window === 'undefined' ? null : window.localStorage;
+    } catch {
+      storage = null;
+    }
+    if (!storage || typeof storage.setItem !== 'function' || isActiveStatus(current.status)) return;
+    const planStorage = storage;
+    const sessionSteps = current.steps ?? [];
+    const fallbackSpecs = sessionSteps
+      .filter((step) => step && step.kind === 'plan')
+      .flatMap((step) => parsePlanStepSpecs(
+        typeof step.detail === 'string' && step.detail.trim() !== '' ? step.detail : step.summary,
+      ));
+    const structuredSteps = Array.isArray(payload.steps) && payload.steps.length > 0
+      ? payload.steps
+      : fallbackSpecs;
+    if (structuredSteps.length === 0) return;
+
+    let approvedPlanInjected = '';
+    for (let index = sessionSteps.length - 1; index >= 0; index -= 1) {
+      const step = sessionSteps[index];
+      if (!step || step.kind !== 'plan') continue;
+      approvedPlanInjected = planApprovalInjectedMessage(step);
+      if (approvedPlanInjected) break;
+    }
+    const anchorStepId = structuredSteps[structuredSteps.length - 1]?.id
+      ?? payload.approvedStepIds[payload.approvedStepIds.length - 1]
+      ?? '';
+    if (!anchorStepId) return;
+
+    const lockKey = `${id}:${anchorStepId}`;
+    const extraInjected = approvedPlanInjected ? [approvedPlanInjected] : [];
+    const committed = await commitPlanApproval({
+      inFlight: planApprovalInFlightRef.current,
+      lockKey,
+      setMode: async (mode) => {
+        if (mode !== 'plan') {
+          if (typeof api.hasApproveScopedPlanBridge === 'function' && api.hasApproveScopedPlanBridge()) {
+            try {
+              const approved = await api.approveScopedPlan({
+                sessionId: id,
+                steps: structuredSteps,
+                planDigest: payload.planDigest,
+                approvedStepIds: payload.approvedStepIds,
+                targetMode: payload.targetMode,
+                allowedScope: payload.allowedScope,
+              });
+              if (!approved) return false;
+              setSessions((prev) => mergeSessionIntoList(prev, approved.session));
+              rememberEventSession(eventSessionsRef.current, approved.session.id, approved.session);
+              if (selectedRef.current === id) writeDetail(approved.session);
+              return true;
+            } catch (err) {
+              fail(
+                ipcErrorMessage(err) || '结构化计划审批失败',
+                'unknown',
+                () => { void approveScopedPlan(payload); },
+              );
+              return false;
+            }
+          }
+          return setPermissionMode(payload.targetMode);
+        }
+        try {
+          const restored = await api.setSessionPermissionMode(id, mode);
+          if (!restored) return false;
+          setSessions((prev) => mergeSessionIntoList(prev, restored));
+          rememberEventSession(eventSessionsRef.current, restored.id, restored);
+          if (selectedRef.current === id) writeDetail(restored);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      send: () => send(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected),
+      markApproved: () => markPlanApproved(id, anchorStepId, planStorage),
+    });
+    if (!committed && actionErrorSnapshot) {
+      setActionError(actionErrorSnapshot.info, () => { void approveScopedPlan(payload); });
+    }
+  }
+
   async function cancel(): Promise<void> {
     const id = selectedId;
     if (busy || !id) return;
@@ -1874,7 +1988,7 @@ export function useLocalWorkbenchController(active: boolean) {
     guide, createHint, firstRun,
     setGoal, setModel: changeModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
     draftPermissionMode, setDraftPermissionMode,
-    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide, approvePlan,
+    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide, approvePlan, approveScopedPlan,
     remove, restore, rename, setPermissionMode, setThoughtLevel, exportOne, exportAll, toggleShowDeleted, guideAction,
     pick, useRecentWorkspace, openConfig, selectSession, cancelSession,
     ...fileCtx,

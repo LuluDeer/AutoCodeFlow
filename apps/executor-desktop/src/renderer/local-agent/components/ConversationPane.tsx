@@ -229,14 +229,21 @@ void import('../conversation/SubagentActivityStrip').then((mod) => {
 type PlanApprovalModule = typeof import('./PlanApprovalCard') & Pick<
   typeof import('../conversation/plan-approval'),
   'hasPlanApproval' | 'markPlanApproved'
->;
+> & {
+  StructuredPlanExitCard?: typeof import('./StructuredPlanExitCard').default;
+};
 let planApprovalRuntime: PlanApprovalModule | null = null;
-// R24：批准卡动态装载，避免旧 selftest 的严格依赖表因新增静态 import 变红。
+// R24 + Wave 57 DESKTOP-1：批准卡动态装载，避免旧 selftest 的严格依赖表因新增静态 import 变红。
 void Promise.all([
   import('./PlanApprovalCard'),
   import('../conversation/plan-approval'),
-]).then(([card, approval]) => {
-  planApprovalRuntime = { ...card, ...approval };
+  import('./StructuredPlanExitCard').catch(() => null),
+]).then(([card, approval, structuredCard]) => {
+  planApprovalRuntime = {
+    ...card,
+    ...approval,
+    ...(structuredCard?.default ? { StructuredPlanExitCard: structuredCard.default } : {}),
+  };
   notifyConversationFindRuntime();
 }).catch(() => undefined);
 
@@ -304,6 +311,25 @@ export interface ConversationPaneProps {
   onPermissionModeChange?: (mode: SessionPermissionMode) => void;
   /** R24：批准当前 plan step 后退出只读并继续；缺省时卡片不提供批准动作。 */
   onApprovePlan?: () => void;
+  /** Wave 57 DESKTOP-1：结构化 Plan Exit 审批回调（带 planDigest / approvedStepIds / targetMode / allowedScope）。 */
+  onApproveScopedPlan?: (payload: {
+    planDigest: string;
+    approvedStepIds: string[];
+    targetMode: 'guarded' | 'full_access';
+    allowedScope: {
+      tools: string[];
+      pathPrefixes: string[];
+      maxSideEffects: number;
+    };
+    steps?: ReadonlyArray<{
+      id: string;
+      text: string;
+      tools?: readonly string[];
+      pathPrefixes?: readonly string[];
+      estimatedSideEffects?: number;
+      state?: 'pending' | 'in_progress' | 'completed';
+    }>;
+  }) => void;
   usageTotal: number | null;
   onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
   onMessageChange: (value: string) => void;
@@ -356,6 +382,7 @@ export default function ConversationPane({
   permissionMode,
   onPermissionModeChange,
   onApprovePlan,
+  onApproveScopedPlan,
   usageTotal,
   onDecide,
   onMessageChange,
@@ -1721,18 +1748,31 @@ export default function ConversationPane({
             />
           ) : null}
 
-          {planApprovalVisible && planApprovalRuntime && latestPlanStep && onApprovePlan ? (
-            <planApprovalRuntime.default
-              step={latestPlanStep}
-              onDismiss={() => {
-                setPlanApprovalDismissed(`${activeSession.id}:${latestPlanStep.id}`);
-              }}
-              onAccept={() => {
-                // R31：不在此处预写「已批准」。由 controller.approvePlan 成功 send 后
-                // 才标记；失败会回滚权限模式并释放内存锁，卡片保持可见可重试。
-                onApprovePlan();
-              }}
-            />
+          {planApprovalVisible && planApprovalRuntime && latestPlanStep && (onApproveScopedPlan || onApprovePlan) ? (
+            planApprovalRuntime.StructuredPlanExitCard && planSteps.length > 0 && onApproveScopedPlan ? (
+              <planApprovalRuntime.StructuredPlanExitCard
+                steps={planSteps}
+                busy={busy}
+                onDismiss={() => {
+                  setPlanApprovalDismissed(`${activeSession.id}:${latestPlanStep.id}`);
+                }}
+                onApproveScopedPlan={(payload) => {
+                  onApproveScopedPlan({ ...payload, steps: planSteps });
+                }}
+              />
+            ) : onApprovePlan ? (
+              <planApprovalRuntime.default
+                step={latestPlanStep}
+                onDismiss={() => {
+                  setPlanApprovalDismissed(`${activeSession.id}:${latestPlanStep.id}`);
+                }}
+                onAccept={() => {
+                  // R31：不在此处预写「已批准」。由 controller.approvePlan 成功 send 后
+                  // 才标记；失败会回滚权限模式并释放内存锁，卡片保持可见可重试。
+                  onApprovePlan();
+                }}
+              />
+            ) : null
           ) : null}
 
           {idleEmpty ? <EmptySessionCard /> : turnGroups.map((group) => (
@@ -1803,6 +1843,11 @@ export default function ConversationPane({
                       </div>
                     );
                   }
+                  const isStreamingAssistant =
+                    activeSession.status === 'running'
+                    && step.kind === 'assistant'
+                    && group === turnGroups[turnGroups.length - 1]
+                    && unitIndex === group.units.length - 1;
                   const messageNode = (
                     <ConversationMessage
                       key={key}
@@ -1810,6 +1855,7 @@ export default function ConversationPane({
                       text={step.summary}
                       detail={step.detail}
                       time={step.timestamp}
+                      streaming={isStreamingAssistant}
                       onEdit={canEdit ? () => {
                         setEditDraftSeed(userMessageEditText(step));
                         setEditingStepId(step.stepId ?? null);

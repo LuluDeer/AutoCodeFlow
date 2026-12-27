@@ -39,7 +39,24 @@ import {
 import { createSettingsResourcesService, decodeWorkspaceTarget, isSettingsResourceKind, type SettingsBridgeEnvelope, type SettingsResourcesService } from './settings-resources';
 import { probeLocalProviders, testLocalProvider } from './provider';
 import { ConfigStore } from '../config-store';
-import { activeTerminalCount, createTerminalSession, disposeAllTerminals, killTerminal, onTerminalData, resizeTerminal, writeTerminal } from './terminal-pty';
+import {
+  activeTerminalCount,
+  createTerminalSession,
+  disposeAllTerminals,
+  getLastFailedTerminalBlock,
+  getTerminalBlocks,
+  killTerminal,
+  onTerminalData,
+  resizeTerminal,
+  writeTerminal,
+} from './terminal-pty';
+import { getDefaultLocalJobRegistry, LocalJobRegistryError } from './job-registry';
+import {
+  LocalPlanScopeError,
+  type LocalPlanAllowedScope,
+  type LocalPlanStepSpec,
+  type LocalPlanTargetMode,
+} from './local-plan-exit';
 import { parseTerminalSessionId } from './terminal-session-id';
 import { WORKSPACE_FILE_CHANGE_CHANNEL, WorkspaceFileWatcher } from './workspace-file-watcher';
 import { SESSION_PERMISSION_MODES, type SessionPermissionMode, type TerminalSessionResult } from './types';
@@ -221,14 +238,29 @@ function bridgeLocalAgentEvents(): void {
 
 let terminalEventsBridged = false;
 
+function broadcastToWindows(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+}
+
 /** 终端输出单向广播到所有工作台窗口；只含 sessionId + 有界文本。 */
 function bridgeTerminalEvents(): void {
   if (terminalEventsBridged) return;
   terminalEventsBridged = true;
   onTerminalData((payload) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send('localAgent:terminalData', payload);
-    }
+    broadcastToWindows('localAgent:terminalData', payload);
+  });
+}
+
+let localJobEventsBridged = false;
+
+/** Wave 57 DESKTOP-2：后台作业状态变更单向广播到所有工作台窗口（仅序列化快照）。 */
+function bridgeLocalJobEvents(): void {
+  if (localJobEventsBridged) return;
+  localJobEventsBridged = true;
+  getDefaultLocalJobRegistry().onJobChanged((snapshot) => {
+    broadcastToWindows('localAgent:jobChanged', snapshot);
   });
 }
 
@@ -806,6 +838,105 @@ function registerSessionIpcHandlers(
       });
     }),
   );
+
+  // Wave 57 DESKTOP-1：结构化 Plan Exit 审批——校验可信 workspaceRoot、SHA-256 摘要与收窄范围。
+  ipcMain.handle('localAgent:approveScopedPlan', async (_event, input: unknown) => {
+    bridgeLocalAgentEvents();
+    try {
+      const value = localAgentRecord(input);
+      const sessionId = localAgentString(value.sessionId ?? value.id, 'sessionId');
+      const workspaceRoot = await resolveIpcWorkspaceRoot({ sessionId }, deps);
+      const targetMode = value.targetMode === 'guarded' || value.targetMode === 'full_access'
+        ? (value.targetMode as LocalPlanTargetMode)
+        : null;
+      if (!targetMode) {
+        return { ok: false as const, error: 'invalid_target_mode' };
+      }
+      if (!Array.isArray(value.approvedStepIds)) {
+        return { ok: false as const, error: 'no_approved_steps' };
+      }
+      const approvedStepIds = value.approvedStepIds
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim().slice(0, 128))
+        .slice(0, 200);
+      if (!Array.isArray(value.steps) || value.steps.length === 0) {
+        return { ok: false as const, error: 'invalid_plan' };
+      }
+      const steps: LocalPlanStepSpec[] = [];
+      for (const rawStep of value.steps.slice(0, 200)) {
+        if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) {
+          return { ok: false as const, error: 'invalid_plan' };
+        }
+        const rec = rawStep as Record<string, unknown>;
+        const stepId = typeof rec.id === 'string' ? rec.id.trim().slice(0, 128) : '';
+        const text = typeof rec.text === 'string' ? rec.text.slice(0, 4_000) : '';
+        if (!stepId) return { ok: false as const, error: 'invalid_plan' };
+        const spec: LocalPlanStepSpec = { id: stepId, text };
+        if (Array.isArray(rec.tools)) {
+          spec.tools = rec.tools
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim().slice(0, 64))
+            .slice(0, 64);
+        }
+        if (Array.isArray(rec.pathPrefixes)) {
+          spec.pathPrefixes = rec.pathPrefixes
+            .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+            .map((p) => p.trim().slice(0, 512))
+            .slice(0, 64);
+        }
+        if (typeof rec.estimatedSideEffects === 'number' && Number.isFinite(rec.estimatedSideEffects)) {
+          spec.estimatedSideEffects = rec.estimatedSideEffects;
+        }
+        steps.push(spec);
+      }
+      let allowedScope: Partial<LocalPlanAllowedScope> | undefined;
+      if (value.allowedScope && typeof value.allowedScope === 'object' && !Array.isArray(value.allowedScope)) {
+        const rawScope = value.allowedScope as Record<string, unknown>;
+        allowedScope = {
+          ...(Array.isArray(rawScope.tools)
+            ? {
+              tools: rawScope.tools
+                .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+                .map((t) => t.trim().slice(0, 64))
+                .slice(0, 128),
+            }
+            : {}),
+          ...(Array.isArray(rawScope.pathPrefixes)
+            ? {
+              pathPrefixes: rawScope.pathPrefixes
+                .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+                .map((p) => p.trim().slice(0, 512))
+                .slice(0, 128),
+            }
+            : {}),
+          ...(typeof rawScope.maxSideEffects === 'number' && Number.isFinite(rawScope.maxSideEffects)
+            ? { maxSideEffects: rawScope.maxSideEffects }
+            : {}),
+        };
+      }
+      const planDigest = typeof value.planDigest === 'string'
+        ? value.planDigest.trim().toLowerCase().slice(0, 128)
+        : undefined;
+      const result = await localAgentService.approveScopedPlan({
+        id: sessionId,
+        steps,
+        approvedStepIds,
+        targetMode,
+        ...(allowedScope ? { allowedScope } : {}),
+        ...(planDigest !== undefined ? { planDigest } : {}),
+        workspaceRoot,
+      });
+      return { ok: true as const, data: result };
+    } catch (error) {
+      if (error instanceof LocalPlanScopeError) {
+        log.warn(`localAgent:approveScopedPlan rejected: ${error.code}`);
+        return { ok: false as const, error: error.code };
+      }
+      const message = localAgentErrorText(error);
+      log.warn(`localAgent:approveScopedPlan failed: ${message}`);
+      return { ok: false as const, error: message };
+    }
+  });
   ipcMain.handle('localAgent:setSessionThoughtLevel', (_event, input: unknown) =>
     localAgentCall('setSessionThoughtLevel', () => {
       const value = localAgentRecord(input);
@@ -902,6 +1033,32 @@ function registerRuntimeIpcHandlers(
   );
   ipcMain.handle('localAgent:activeTerminalCount', () =>
     localAgentCall('activeTerminalCount', () => ({ count: activeTerminalCount() })),
+  );
+
+  // Wave 57 DESKTOP-3：终端 OSC 133 命令块只读查询（校验会话归属，输出已本地脱敏）。
+  ipcMain.handle('localAgent:terminalBlocks', (_event, input: unknown) =>
+    localAgentCall('terminalBlocks', async () => {
+      const rawId = typeof input === 'string'
+        ? input
+        : localAgentRecord(input).sessionId;
+      const fullId = localAgentString(rawId, 'sessionId');
+      const parsed = parseTerminalSessionId(fullId);
+      if (!parsed) throw new Error('invalid sessionId');
+      await resolveIpcWorkspaceRoot({ sessionId: parsed.baseSessionId }, deps);
+      return getTerminalBlocks(parsed.terminalId);
+    }),
+  );
+  ipcMain.handle('localAgent:terminalLastFailedBlock', (_event, input: unknown) =>
+    localAgentCall('terminalLastFailedBlock', async () => {
+      const rawId = typeof input === 'string'
+        ? input
+        : localAgentRecord(input).sessionId;
+      const fullId = localAgentString(rawId, 'sessionId');
+      const parsed = parseTerminalSessionId(fullId);
+      if (!parsed) throw new Error('invalid sessionId');
+      await resolveIpcWorkspaceRoot({ sessionId: parsed.baseSessionId }, deps);
+      return getLastFailedTerminalBlock(parsed.terminalId);
+    }),
   );
 
   ipcMain.handle('localAgent:getProviders', () =>
@@ -1137,6 +1294,136 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain, deps?: Partial<Ip
 }
 
 /**
+ * Wave 57 DESKTOP-2：本地可分离后台作业受保护 IPC 注册段。
+ * 独立成函数以保持 registerLocalAgentIpcHandlers 精简；workspaceRoot 强制走
+ * resolveIpcWorkspaceRoot 信任闸，绝不直接信任 renderer 自报路径。
+ */
+function registerLocalJobIpcHandlers(
+  ipcMain: GuardedIpcMain,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): void {
+  bridgeLocalJobEvents();
+
+  async function runJobCall<T>(
+    channel: string,
+    fn: () => Promise<T> | T,
+  ): Promise<LocalAgentResponse<T>> {
+    bridgeLocalJobEvents();
+    try {
+      return { ok: true, data: await fn() };
+    } catch (error) {
+      if (error instanceof LocalJobRegistryError) {
+        log.warn(`localAgent:${channel} rejected: ${error.code}`);
+        return { ok: false, error: error.code };
+      }
+      const message = localAgentErrorText(error);
+      log.warn(`localAgent:${channel} failed: ${message}`);
+      return { ok: false, error: message };
+    }
+  }
+
+  ipcMain.handle('localAgent:startJob', (_event, input: unknown) =>
+    runJobCall('startJob', async () => {
+      const value = localAgentRecord(input);
+      const sessionId = localAgentString(value.sessionId, 'sessionId');
+      const command = localAgentString(value.command, 'command').slice(0, 512);
+      const workspaceRoot = await resolveIpcWorkspaceRoot(
+        { sessionId, workspaceRoot: value.workspaceRoot },
+        deps,
+      );
+      const args = Array.isArray(value.args)
+        ? value.args
+          .filter((item): item is string => typeof item === 'string')
+          .slice(0, 64)
+          .map((item) => item.slice(0, 8 * 1024))
+        : undefined;
+      const cwd = typeof value.cwd === 'string' && value.cwd.trim()
+        ? value.cwd.trim().slice(0, 4_096)
+        : undefined;
+      const label = typeof value.label === 'string' && value.label.trim()
+        ? value.label.trim().slice(0, 160)
+        : undefined;
+      let env: Record<string, string> | undefined;
+      if (value.env && typeof value.env === 'object' && !Array.isArray(value.env)) {
+        const cleanEnv: Record<string, string> = {};
+        for (const [k, v] of Object.entries(value.env as Record<string, unknown>).slice(0, 64)) {
+          if (typeof v === 'string' && k.trim() && k.length <= 128 && v.length <= 4_096) {
+            cleanEnv[k.trim()] = v;
+          }
+        }
+        if (Object.keys(cleanEnv).length > 0) env = cleanEnv;
+      }
+      return getDefaultLocalJobRegistry().startJob({
+        sessionId,
+        workspaceRoot,
+        command,
+        ...(args ? { args } : {}),
+        ...(cwd ? { cwd } : {}),
+        ...(label ? { label } : {}),
+        ...(env ? { env } : {}),
+      });
+    }),
+  );
+
+  ipcMain.handle('localAgent:getJobStatus', (_event, input: unknown) =>
+    runJobCall('getJobStatus', () => {
+      const rawId = typeof input === 'string' ? input : localAgentRecord(input).jobId;
+      const jobId = localAgentString(rawId, 'jobId').slice(0, 128);
+      return getDefaultLocalJobRegistry().getJobStatus(jobId);
+    }),
+  );
+
+  ipcMain.handle('localAgent:listJobs', (_event, input?: unknown) =>
+    runJobCall('listJobs', () => {
+      if (input === undefined || input === null) {
+        return getDefaultLocalJobRegistry().listJobs();
+      }
+      if (typeof input === 'string') {
+        const sid = input.trim().slice(0, 128);
+        return getDefaultLocalJobRegistry().listJobs(sid || undefined);
+      }
+      const value = localAgentRecord(input);
+      const sid = typeof value.sessionId === 'string' && value.sessionId.trim()
+        ? value.sessionId.trim().slice(0, 128)
+        : undefined;
+      return getDefaultLocalJobRegistry().listJobs(sid);
+    }),
+  );
+
+  ipcMain.handle('localAgent:readJobOutput', (_event, input: unknown) =>
+    runJobCall('readJobOutput', () => {
+      const value = localAgentRecord(input);
+      const jobId = localAgentString(value.jobId, 'jobId').slice(0, 128);
+      const cursor = typeof value.cursor === 'number' && Number.isFinite(value.cursor) && value.cursor >= 0
+        ? Math.floor(value.cursor)
+        : 0;
+      const maxBytes = typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes) && value.maxBytes > 0
+        ? Math.floor(value.maxBytes)
+        : undefined;
+      return getDefaultLocalJobRegistry().readJobOutput(jobId, cursor, maxBytes);
+    }),
+  );
+
+  ipcMain.handle('localAgent:stopJob', (_event, input: unknown) =>
+    runJobCall('stopJob', () => {
+      if (typeof input === 'string') {
+        return getDefaultLocalJobRegistry().stopJob(localAgentString(input, 'jobId').slice(0, 128));
+      }
+      const value = localAgentRecord(input);
+      const jobId = localAgentString(value.jobId, 'jobId').slice(0, 128);
+      const force = value.force === true;
+      const graceMs = typeof value.graceMs === 'number' && Number.isFinite(value.graceMs) && value.graceMs >= 0
+        ? Math.trunc(value.graceMs)
+        : undefined;
+      return getDefaultLocalJobRegistry().stopJob(jobId, {
+        force,
+        ...(graceMs !== undefined ? { graceMs } : {}),
+      });
+    }),
+  );
+}
+
+/**
  * 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。
  * `ipcMain` 必须是 `createGuardedIpcMain` 的产物——不接受 electron 原生 ipcMain。
  */
@@ -1147,9 +1434,11 @@ export function registerLocalAgentIpcHandlers(
   app.once('before-quit', () => {
     try { workspaceFileWatcher?.stop(); } catch { /* 退出清理不阻断 quit */ }
     try { disposeAllTerminals(); } catch { /* 退出清理不阻断 quit */ }
+    try { getDefaultLocalJobRegistry().disposeAll(); } catch { /* 退出清理不阻断 quit */ }
   });
   registerSessionIpcHandlers(ipcMain, deps);
   registerRuntimeIpcHandlers(ipcMain, deps);
+  registerLocalJobIpcHandlers(ipcMain, deps);
   registerWorkspaceIpcHandlers(ipcMain, deps);
   registerSettingsIpcHandlers(ipcMain);
   // W42 DESK-4：混合模型快照（本机已配置 + 本机探测 + 企业中继只读列表）。
