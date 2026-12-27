@@ -322,6 +322,11 @@ function normalizeActivePlanGrant(raw: unknown): LocalPlanApprovalGrant | undefi
     .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
     .map((p) => p.trim().slice(0, 512))
     .slice(0, 128);
+  const sideEffectsUsed = typeof g.sideEffectsUsed === 'number'
+    && Number.isInteger(g.sideEffectsUsed)
+    && g.sideEffectsUsed >= 0
+    ? Math.min(10_000, g.sideEffectsUsed)
+    : undefined;
   const approvedAt = typeof g.approvedAt === 'string' && g.approvedAt
     ? g.approvedAt.slice(0, 64)
     : new Date().toISOString();
@@ -336,6 +341,7 @@ function normalizeActivePlanGrant(raw: unknown): LocalPlanApprovalGrant | undefi
       pathPrefixes,
       maxSideEffects: Math.min(200, scope.maxSideEffects),
     },
+    ...(sideEffectsUsed !== undefined ? { sideEffectsUsed } : {}),
     ...(typeof g.sessionId === 'string' && g.sessionId.trim()
       ? { sessionId: g.sessionId.trim().slice(0, 128) }
       : {}),

@@ -753,6 +753,7 @@ async function main() {
         p.lines.map((line) => React.createElement('span', { key: line.id }, line.text))),
     },
     './TerminalSendToAgentBar': { TerminalSendToAgentBar: () => null },
+    './TerminalBlockTimelineRail': { TerminalBlockTimelineRail: () => null },
   }).default;
   const BottomPane = loadTs(resolve(here, 'components', 'BottomTerminalPane.tsx'), {
     react: reactStub,

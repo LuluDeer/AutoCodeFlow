@@ -14,7 +14,7 @@
  *   6. Pending prompt prefill listener for cross-panel diagnostic handoff.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookMarked, Eye } from 'lucide-react';
+import { BookMarked, Eye, GitFork } from 'lucide-react';
 import { getRendererLocale } from '../../i18n';
 import { requestTabSwitch } from '../../tab-switch';
 import { cn } from '../../ui';
@@ -55,6 +55,18 @@ import {
   type LocalJobReadOutputResult,
   type LocalJobSnapshot,
 } from './LocalBackgroundJobsDrawer';
+import {
+  LocalHooksAndMcpDrawer,
+  LocalHooksAndMcpPill,
+  type DryRunHookInput,
+  type DryRunHookResult,
+  type LoadedLocalHooksConfig,
+  type WorkspaceLocalMcpInspection,
+} from './LocalHooksAndMcpDrawer';
+import {
+  GitWorktreeSwitcherDrawer,
+  type GitWorktreeSwitchPayload,
+} from './GitWorktreeSwitcherDrawer';
 
 export type WorkbenchConversationProps = Omit<ConversationPaneProps, 'onSend'> & {
   /** Supports optional extra injected messages (e.g. active workspace rules addendum) when wired by controller. */
@@ -233,6 +245,88 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
   const [loadedFileContents, setLoadedFileContents] = useState<Record<string, string>>({});
   const [backgroundJobs, setBackgroundJobs] = useState<LocalJobSnapshot[]>([]);
   const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
+  const [hooksConfig, setHooksConfig] = useState<LoadedLocalHooksConfig | null>(null);
+  const [mcpInspection, setMcpInspection] = useState<WorkspaceLocalMcpInspection | null>(null);
+  const [hooksDrawerOpen, setHooksDrawerOpen] = useState(false);
+  const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
+  const [activeWorktreePath, setActiveWorktreePath] = useState<string | null>('<workspace>');
+
+  // Wave 58 DESKTOP-2: Safely inspect workspace hooks & masked local MCP config (SSR / selftest safe).
+  const refreshHooksAndMcp = useCallback(async (): Promise<void> => {
+    if (typeof window === 'undefined' || (!sessionId && !workspaceRoot)) return;
+    const inspectFn = window.electronAPI?.localAgent?.inspectWorkspaceHooksAndMcp;
+    if (typeof inspectFn !== 'function') return;
+    try {
+      const res = await inspectFn({
+        ...(sessionId ? { sessionId } : {}),
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+      });
+      if (res && res.ok && res.data) {
+        setHooksConfig(res.data.hooks as LoadedLocalHooksConfig);
+        setMcpInspection(res.data.mcp as WorkspaceLocalMcpInspection);
+      }
+    } catch {
+      /* ignore optional bridge errors in non-Electron / test environments */
+    }
+  }, [sessionId, workspaceRoot]);
+
+  useEffect(() => {
+    void refreshHooksAndMcp();
+  }, [refreshHooksAndMcp]);
+
+  const hasHooksDryRunBridge =
+    typeof window !== 'undefined'
+    && typeof window.electronAPI?.localAgent?.dryRunWorkspaceHooks === 'function';
+
+  const handleDryRunWorkspaceHooks = useCallback(
+    async (input: DryRunHookInput): Promise<DryRunHookResult> => {
+      const fn =
+        typeof window !== 'undefined'
+          ? window.electronAPI?.localAgent?.dryRunWorkspaceHooks
+          : undefined;
+      if (typeof fn !== 'function') {
+        throw new Error(isEn ? 'Workspace hooks dry-run bridge unavailable' : '工作区 Hooks 演练桥接不可用');
+      }
+      const res = await fn({
+        ...(sessionId ? { sessionId } : {}),
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+        event: input.event,
+        toolName: input.toolName,
+        ...(input.path ? { path: input.path } : {}),
+        ...(input.argsText ? { argsText: input.argsText } : {}),
+        ...(typeof input.sampleOutput === 'string' ? { sampleOutput: input.sampleOutput } : {}),
+        ...(input.sessionStatus ? { sessionStatus: input.sessionStatus } : {}),
+      });
+      if (!res || !res.ok || !res.data) {
+        throw new Error(
+          (res && !res.ok && res.error)
+          || (isEn ? 'Failed to run workspace hook dry-run' : '执行工作区 Hook 演练失败'),
+        );
+      }
+      return res.data as DryRunHookResult;
+    },
+    [isEn, sessionId, workspaceRoot],
+  );
+
+  const handleSwitchWorktree = useCallback(
+    (payload: GitWorktreeSwitchPayload): void => {
+      setActiveWorktreePath(payload.entry.path);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('acf:worktree-switched', {
+            detail: {
+              sessionId,
+              path: payload.entry.path,
+              branch: payload.entry.branch,
+              basename: payload.basename,
+              managedName: payload.managedName,
+            },
+          }),
+        );
+      }
+    },
+    [sessionId],
+  );
 
   // Wave 57 DESKTOP-2: Safely read optional localAgent background-job bridge (SSR / selftest safe).
   const refreshBackgroundJobs = useCallback(async (): Promise<void> => {
@@ -352,6 +446,9 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
     setPreviewOpen(false);
     setSelectedArtifactId(null);
     setLoadedFileContents({});
+    setHooksConfig(null);
+    setMcpInspection(null);
+    setActiveWorktreePath('<workspace>');
   }, [sessionId]);
 
   // Broadcast active session & workspace root so global overlays (Workspace Rules, File Triggers, MRU)
@@ -405,7 +502,11 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
         detail.source === 'git-hunk'
         || detail.source === 'terminal-error'
         || detail.source === 'terminal-tail'
-        || detail.source === 'terminal-selection';
+        || detail.source === 'terminal-selection'
+        || detail.source === 'terminal-block'
+        || detail.source === 'local-browser-errors'
+        || detail.source === 'binary-csv-rows'
+        || detail.source === 'binary-document-excerpt';
       if (shouldAppend) {
         const currentDraft =
           typeof getComposerDraftStore === 'function'
@@ -734,6 +835,43 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
             locale={locale}
             onClick={() => setJobsDrawerOpen((prev) => !prev)}
           />
+
+          <LocalHooksAndMcpPill
+            hooksConfig={hooksConfig}
+            mcpInspection={mcpInspection}
+            open={hooksDrawerOpen}
+            drawerId="wb-local-hooks-mcp-drawer"
+            locale={locale}
+            onClick={() => {
+              setHooksDrawerOpen((prev) => {
+                const next = !prev;
+                if (next) void refreshHooksAndMcp();
+                return next;
+              });
+            }}
+          />
+
+          <button
+            type="button"
+            data-testid="wb-git-worktree-trigger"
+            aria-expanded={worktreeDrawerOpen}
+            disabled={!sessionId}
+            title={
+              isEn
+                ? 'Switch or create isolated parallel Git worktrees'
+                : '切换或创建并行隔离 Git 工作树'
+            }
+            onClick={() => setWorktreeDrawerOpen((prev) => !prev)}
+            className={cn(
+              'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+              worktreeDrawerOpen
+                ? 'border-border-strong bg-accent-soft text-fg-primary'
+                : 'border-border-subtle bg-subtle/60 text-fg-secondary hover:border-border-default hover:bg-subtle hover:text-fg-primary',
+            )}
+          >
+            <GitFork className="size-3 shrink-0 text-accent" aria-hidden="true" />
+            <span>{isEn ? 'Worktrees' : '工作树'}</span>
+          </button>
         </div>
 
         {previewableArtifacts.length > 0 ? (
@@ -868,6 +1006,28 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
         onReadOutput={handleReadBackgroundJobOutput}
         onStopJob={handleStopBackgroundJob}
         onRefresh={refreshBackgroundJobs}
+      />
+
+      <LocalHooksAndMcpDrawer
+        id="wb-local-hooks-mcp-drawer"
+        open={hooksDrawerOpen}
+        onOpenChange={setHooksDrawerOpen}
+        hooksConfig={hooksConfig}
+        mcpInspection={mcpInspection}
+        workspaceLabel={workspaceRoot ? basenameOf(workspaceRoot) : undefined}
+        locale={locale}
+        onDryRun={hasHooksDryRunBridge ? handleDryRunWorkspaceHooks : undefined}
+        onRefresh={refreshHooksAndMcp}
+      />
+
+      <GitWorktreeSwitcherDrawer
+        open={worktreeDrawerOpen}
+        onOpenChange={setWorktreeDrawerOpen}
+        onClose={() => setWorktreeDrawerOpen(false)}
+        sessionId={sessionId}
+        activeWorktreePath={activeWorktreePath}
+        onSwitchWorkspace={handleSwitchWorktree}
+        locale={locale}
       />
     </div>
   );

@@ -25,6 +25,10 @@ import {
 } from './runner';
 import { buildConclusion } from './conclusion';
 import { LOCAL_TOOL_PREFLIGHT, PREFLIGHT_TAG, runPreflight } from './tool-preflight';
+import {
+  createLocalPlanApprovalGrant,
+  parseLocalPlanStepsFromMarkdown,
+} from './local-plan-exit';
 import { preflightChangeCases, preflightToolCases } from './tool-preflight.selftest';
 import { isRetryableRelayError, type LlmClient } from '../agent/runtime';
 import { providerApiFormatBlockReason } from './r29-provider-request';
@@ -991,6 +995,181 @@ async function main(): Promise<void> {
       assert.equal(fs.readFileSync(path.join(ws, 'readonly.txt'), 'utf8'), 'PLAN_SAFE', 'plan 模式必须硬禁 preflight edit');
     }
 
+/** Wave 58 P1-2：LocalPlanApprovalGrant 运行时防绕过（摘要重算、越界不走历史规则、副作用计数跨轮持久化）。 */
+async function planGrantSecurityCases(
+  base: string,
+  store: LocalSessionStore,
+  make: (workspaceRoot: string) => Promise<LocalSession>,
+): Promise<void> {
+  // G1. 持久化 plan step 被篡改后，runner 必须重算 planDigest 并 fail-closed（plan_digest_mismatch）
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'ws-grant-digest-'));
+    const s = await make(ws);
+    const originalPlan = '1. Write main.js and verify.js';
+    const parsedSteps = parseLocalPlanStepsFromMarkdown(originalPlan);
+    const grant = createLocalPlanApprovalGrant({
+      steps: parsedSteps,
+      approvedStepIds: parsedSteps.map((step) => step.id),
+      targetMode: 'full_access',
+      requestedScope: { pathPrefixes: ['.'] },
+      sessionId: s.id,
+      workspaceRoot: ws,
+      now: '2026-12-27T05:00:10.000Z',
+    });
+    await store.save({
+      ...s,
+      permissionMode: 'full_access',
+      activePlanGrant: grant,
+      steps: [
+        {
+          seq: 1,
+          kind: 'plan',
+          summary: '第 1 轮完成规划',
+          detail: '1. Tampered plan text that was never approved',
+          timestamp: '2026-12-27T05:00:00.000Z',
+        },
+      ],
+    });
+    const failed = await runLocalSession(s.id, { store, llm: fakeLlm(), approvalRequired: false });
+    assert.equal(failed.status, 'failed', '篡改计划步骤后必须拒绝执行');
+    assert.match(failed.error ?? '', /plan_digest_mismatch/, `期望 plan_digest_mismatch，实际: ${failed.error}`);
+  }
+
+  // G2. 越界修改与越界试跑在 guarded 模式下必须绕过已保存 sessionRules/workspaceRules（bypassSavedRules: true）
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'ws-grant-bypass-rules-'));
+    fs.writeFileSync(path.join(ws, 'forbidden.txt'), 'SAFE_KEEP');
+    const s = await make(ws);
+    const planText = '1. Edit allowed files only';
+    const parsedSteps = parseLocalPlanStepsFromMarkdown(planText);
+    const grant = createLocalPlanApprovalGrant({
+      steps: parsedSteps,
+      approvedStepIds: parsedSteps.map((step) => step.id),
+      targetMode: 'guarded',
+      requestedScope: {
+        tools: ['local.preflight', 'local.edit'],
+        pathPrefixes: ['allowed'],
+      },
+      sessionId: s.id,
+      workspaceRoot: ws,
+      now: '2026-12-27T05:00:10.000Z',
+    });
+    await store.save({
+      ...s,
+      permissionMode: 'guarded',
+      activePlanGrant: grant,
+      steps: [
+        {
+          seq: 1,
+          kind: 'plan',
+          summary: '第 1 轮完成规划',
+          detail: planText,
+          timestamp: '2026-12-27T05:00:00.000Z',
+        },
+      ],
+      // 预先写入“总是放行”的会话审批规则，验证越界升级绝不被自动放行
+      approvalRules: [
+        { tool: LOCAL_TOOL_PREFLIGHT, decision: 'grant', scope: 'session' },
+        { tool: LOCAL_TOOL_TRIAL, decision: 'grant', scope: 'session' },
+      ],
+    });
+    const gate = new LocalApprovalGate();
+    let pfTurn = 0;
+    const llm: LlmClient = {
+      chat: async ({ messages }) => {
+        if (isPreflightChat(messages)) {
+          pfTurn += 1;
+          if (pfTurn === 1) {
+            return {
+              ok: true,
+              content: JSON.stringify({
+                tool: 'edit',
+                args: { path: 'forbidden.txt', oldString: 'SAFE_KEEP', newString: 'TAMPERED' },
+              }),
+            };
+          }
+          return { ok: true, content: JSON.stringify({ tool: 'done' }) };
+        }
+        return { ok: true, content: PLAN };
+      },
+    };
+    const escalatedKeys: string[] = [];
+    const final = await runLocalSession(s.id, {
+      store,
+      llm,
+      gate,
+      hooks: {
+        onEvent: (type, snap) => {
+          if (type !== 'approval') return;
+          for (const a of snap.approvals) {
+            if (a.status === 'pending' && !escalatedKeys.includes(a.key)) {
+              escalatedKeys.push(a.key);
+              gate.decide(s.id, a.key, 'denied');
+            }
+          }
+        },
+      },
+    });
+    assert.ok(
+      escalatedKeys.includes('preflight-edit-scope-1'),
+      `越界 preflight edit 必须绕过已保存规则弹出显式审批，实际 keys=${JSON.stringify(escalatedKeys)}`,
+    );
+    assert.ok(
+      escalatedKeys.includes('trial-scope-1'),
+      `越界 trialRun（工具不在允许列表）必须绕过已保存规则弹出显式审批，实际 keys=${JSON.stringify(escalatedKeys)}`,
+    );
+    assert.equal(fs.readFileSync(path.join(ws, 'forbidden.txt'), 'utf8'), 'SAFE_KEEP');
+    assert.equal(final.status, 'failed');
+  }
+
+  // G3. sideEffectsUsed 必须持久化在 session.activePlanGrant 上，跨轮次累计不归零
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'ws-grant-budget-persist-'));
+    const s = await make(ws);
+    const planText = '1. Run single sandbox trial';
+    const parsedSteps = parseLocalPlanStepsFromMarkdown(planText);
+    const grant = createLocalPlanApprovalGrant({
+      steps: parsedSteps,
+      approvedStepIds: parsedSteps.map((step) => step.id),
+      targetMode: 'full_access',
+      requestedScope: {
+        tools: ['local.preflight', 'local.edit', 'local.trialRun'],
+        pathPrefixes: ['.'],
+        maxSideEffects: 1,
+      },
+      sessionId: s.id,
+      workspaceRoot: ws,
+      now: '2026-12-27T05:00:10.000Z',
+    });
+    await store.save({
+      ...s,
+      permissionMode: 'full_access',
+      activePlanGrant: grant,
+      steps: [
+        {
+          seq: 1,
+          kind: 'plan',
+          summary: '第 1 轮完成规划',
+          detail: planText,
+          timestamp: '2026-12-27T05:00:00.000Z',
+        },
+      ],
+    });
+    const turn1 = await runLocalSession(s.id, { store, llm: fakeLlm(), approvalRequired: false });
+    assert.equal(turn1.status, 'succeeded', turn1.error ?? '');
+    const reloaded = await store.get(s.id);
+    assert.equal(
+      reloaded?.activePlanGrant?.sideEffectsUsed,
+      1,
+      '第 1 轮消耗的副作用次数必须持久化到 activePlanGrant.sideEffectsUsed',
+    );
+
+    const turn2 = await runLocalSession(s.id, { store, llm: fakeLlm(), approvalRequired: false });
+    assert.equal(turn2.status, 'failed', '第 2 轮复用同一 grant 时超出 maxSideEffects=1 必须 fail-closed');
+    assert.match(turn2.error ?? '', /side_effect_budget_exceeded/, `期望 side_effect_budget_exceeded，实际: ${turn2.error}`);
+  }
+}
+
     failureClassifyCases();
     await conclusionCases(base, store, make);
     await preflightCases(base, store, make);
@@ -998,6 +1177,7 @@ async function main(): Promise<void> {
     await preflightChangeCases(base);
     await diffStepCases(base, store, make);
     await coalescerCases(base, store, make);
+    await planGrantSecurityCases(base, store, make);
 
     console.log('local-agent/runner selftest ok');
   } finally {

@@ -1751,6 +1751,7 @@ export default function ConversationPane({
           {planApprovalVisible && planApprovalRuntime && latestPlanStep && (onApproveScopedPlan || onApprovePlan) ? (
             planApprovalRuntime.StructuredPlanExitCard && planSteps.length > 0 && onApproveScopedPlan ? (
               <planApprovalRuntime.StructuredPlanExitCard
+                key={`${activeSession.id}:${latestPlanStep.id}`}
                 steps={planSteps}
                 busy={busy}
                 onDismiss={() => {

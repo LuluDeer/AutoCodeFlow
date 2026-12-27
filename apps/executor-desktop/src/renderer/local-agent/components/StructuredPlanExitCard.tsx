@@ -12,7 +12,7 @@
  * - Strict Tailwind semantic tokens (AA light/dark), targeted `transition-colors` only,
  *   full `motion-reduce:transition-none`, bilingual `zh`/`en`.
  */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Plus,
@@ -74,6 +74,17 @@ const DEFAULT_FALLBACK_TOOLS: readonly string[] = [
   'local.edit',
   'local.trialRun',
 ];
+
+const PATH_REQUIRED_TOOLS: ReadonlySet<string> = new Set([
+  'local.edit',
+  'local.write',
+  'local.delete',
+  'local.gitWrite',
+  'edit',
+  'write_file',
+  'delete_file',
+  'apply_patch',
+]);
 
 const MAX_SIDE_EFFECTS = 200;
 const SAFE_TOOL_NAME_RE = /^[A-Za-z][A-Za-z0-9._:-]{0,63}$/;
@@ -237,15 +248,23 @@ export function normalizePlanPrefixInput(raw: string): string | null {
   }
   const parts = trimmed.replace(/\\/g, '/').split('/');
   const clean: string[] = [];
+  let sawDot = false;
   for (const seg of parts) {
-    if (seg === '' || seg === '.') continue;
+    if (seg === '') continue;
+    if (seg === '.') {
+      sawDot = true;
+      continue;
+    }
     if (seg === '..' || seg.includes(':')) return null;
     clean.push(seg);
   }
-  return clean.length > 0 ? clean.join('/') : null;
+  if (clean.length === 0) return sawDot ? '.' : null;
+  return clean.join('/');
 }
 
 function isPrefixWithinParent(candidate: string, parent: string): boolean {
+  if (parent === '.') return true;
+  if (candidate === '.') return false;
   return candidate === parent || candidate.startsWith(`${parent}/`);
 }
 
@@ -328,9 +347,15 @@ function deriveScopeFromCheckedSteps(
     ? Array.from(toolSet).sort(compareCodeUnits)
     : Array.from(new Set(fallbackTools.filter((t) => SAFE_TOOL_NAME_RE.test(t)))).sort(compareCodeUnits);
 
+  const pathPrefixes = anyExplicitPrefixes
+    ? Array.from(prefixSet).sort(compareCodeUnits)
+    : checkedIds.size > 0
+      ? ['.']
+      : [];
+
   return {
     tools,
-    pathPrefixes: Array.from(prefixSet).sort(compareCodeUnits),
+    pathPrefixes,
     maxSideEffects: Math.min(maxSideEffects, MAX_SIDE_EFFECTS),
     hasExplicitPrefixes: anyExplicitPrefixes,
   };
@@ -353,6 +378,8 @@ export type StructuredPlanExitCopyKey =
   | 'scopeHeading'
   | 'prefixesLabel'
   | 'prefixesEmpty'
+  | 'workspaceRootPrefixBadge'
+  | 'prefixesRequiredWarning'
   | 'prefixPlaceholder'
   | 'prefixAdd'
   | 'prefixRemoveAria'
@@ -386,7 +413,9 @@ export const STRUCTURED_PLAN_EXIT_COPY: Readonly<
     stepCheckboxAria: '切换步骤批准状态',
     scopeHeading: '允许作用域（allowedScope）',
     prefixesLabel: '允许路径前缀',
-    prefixesEmpty: '当前未限定路径前缀（可按需添加相对路径，如 src/main）',
+    prefixesEmpty: '当前未限定路径前缀（可按需添加相对路径，如 src/main，或使用 "." 表示整个工作区）',
+    workspaceRootPrefixBadge: '"." (整个工作区)',
+    prefixesRequiredWarning: '已选工具包含写盘操作，请至少保留 1 个允许路径前缀（或添加 "." 表示整个工作区）。',
     prefixPlaceholder: '添加相对路径前缀，如 src/main',
     prefixAdd: '添加',
     prefixRemoveAria: '移除路径前缀',
@@ -417,7 +446,9 @@ export const STRUCTURED_PLAN_EXIT_COPY: Readonly<
     stepCheckboxAria: 'Toggle step approval',
     scopeHeading: 'Allowed Scope',
     prefixesLabel: 'Allowed Path Prefixes',
-    prefixesEmpty: 'No path prefixes set yet (add workspace-relative prefixes such as src/main)',
+    prefixesEmpty: 'No path prefixes set yet (add workspace-relative prefixes such as src/main, or "." for the entire workspace)',
+    workspaceRootPrefixBadge: '"." (Entire workspace)',
+    prefixesRequiredWarning: 'Selected tools include file mutations; keep at least one allowed path prefix (or add "." for the entire workspace).',
     prefixPlaceholder: 'Add relative path prefix, e.g. src/main',
     prefixAdd: 'Add',
     prefixRemoveAria: 'Remove path prefix',
@@ -474,6 +505,16 @@ export default function StructuredPlanExitCard({
     return computePlanStepsDigest(safeSteps);
   }, [planDigest, safeSteps]);
 
+  const prevPlanDigestRef = useRef<string>(resolvedPlanDigest);
+  useEffect(() => {
+    if (prevPlanDigestRef.current === resolvedPlanDigest) return;
+    prevPlanDigestRef.current = resolvedPlanDigest;
+    setCheckedIds(safeSteps.map((s) => s.id));
+    setCustomPrefixes(null);
+    setPrefixDraft('');
+    setPrefixError(null);
+  }, [resolvedPlanDigest, safeSteps]);
+
   const checkedSet = useMemo(() => {
     const validIds = new Set(safeSteps.map((s) => s.id));
     const filtered = new Set<string>();
@@ -502,7 +543,11 @@ export default function StructuredPlanExitCard({
   const approvedStepIds = safeSteps.filter((s) => checkedSet.has(s.id)).map((s) => s.id);
   const approvedCount = approvedStepIds.length;
   const totalCount = safeSteps.length;
-  const canApprove = !busy && approvedCount > 0 && resolvedPlanDigest !== '';
+  const requiresPathPrefixes = derived.tools.some((tool) => PATH_REQUIRED_TOOLS.has(tool));
+  const missingRequiredPrefixes =
+    approvedCount > 0 && requiresPathPrefixes && effectivePathPrefixes.length === 0;
+  const canApprove =
+    !busy && approvedCount > 0 && resolvedPlanDigest !== '' && !missingRequiredPrefixes;
   const shortDigest = resolvedPlanDigest.slice(0, 12);
 
   function toggleStep(stepId: string): void {
@@ -526,7 +571,7 @@ export default function StructuredPlanExitCard({
     const rawParts = prefixDraft.split(',').map((part) => part.trim()).filter(Boolean);
     if (rawParts.length === 0) return;
 
-    const nextList = [...effectivePathPrefixes];
+    let nextList = [...effectivePathPrefixes];
     for (const rawPart of rawParts) {
       const normalized = normalizePlanPrefixInput(rawPart);
       if (!normalized) {
@@ -540,7 +585,9 @@ export default function StructuredPlanExitCard({
         setPrefixError(copy.prefixOutsideStepCeilingError);
         return;
       }
-      if (!nextList.includes(normalized)) {
+      if (normalized !== '.' && nextList.length === 1 && nextList[0] === '.') {
+        nextList = [normalized];
+      } else if (!nextList.includes(normalized)) {
         nextList.push(normalized);
       }
     }
@@ -775,27 +822,36 @@ export default function StructuredPlanExitCard({
           <span className="block text-ui-xs text-fg-muted">{copy.prefixesLabel}</span>
           {effectivePathPrefixes.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              {effectivePathPrefixes.map((prefix) => (
-                <span
-                  key={prefix}
-                  data-testid="wb-plan-exit-prefix-chip"
-                  data-prefix={prefix}
-                  className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-subtle px-2 py-0.5 font-mono text-ui-xs text-fg-primary"
-                >
-                  <span>{prefix}</span>
-                  <button
-                    type="button"
-                    data-testid="wb-plan-exit-prefix-remove"
+              {effectivePathPrefixes.map((prefix) => {
+                const isWorkspaceRoot = prefix === '.';
+                return (
+                  <span
+                    key={prefix}
+                    data-testid="wb-plan-exit-prefix-chip"
                     data-prefix={prefix}
-                    disabled={busy}
-                    aria-label={`${copy.prefixRemoveAria}: ${prefix}`}
-                    onClick={() => handleRemovePrefix(prefix)}
-                    className="cursor-pointer rounded p-0.5 text-fg-muted transition-colors duration-fast hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none"
+                    data-workspace-root={isWorkspaceRoot ? 'true' : undefined}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-ui-xs',
+                      isWorkspaceRoot
+                        ? 'border-border-default bg-warning-soft text-warning'
+                        : 'border-border-subtle bg-subtle text-fg-primary',
+                    )}
                   >
-                    <X aria-hidden="true" className="size-3" />
-                  </button>
-                </span>
-              ))}
+                    <span>{isWorkspaceRoot ? copy.workspaceRootPrefixBadge : prefix}</span>
+                    <button
+                      type="button"
+                      data-testid="wb-plan-exit-prefix-remove"
+                      data-prefix={prefix}
+                      disabled={busy}
+                      aria-label={`${copy.prefixRemoveAria}: ${isWorkspaceRoot ? copy.workspaceRootPrefixBadge : prefix}`}
+                      onClick={() => handleRemovePrefix(prefix)}
+                      className="cursor-pointer rounded p-0.5 text-fg-muted transition-colors duration-fast hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none"
+                    >
+                      <X aria-hidden="true" className="size-3" />
+                    </button>
+                  </span>
+                );
+              })}
             </div>
           ) : (
             <p className="m-0 text-ui-xs text-fg-muted">{copy.prefixesEmpty}</p>
@@ -925,7 +981,7 @@ export default function StructuredPlanExitCard({
         ) : null}
       </div>
 
-      {/* Fail-closed empty selection warning */}
+      {/* Fail-closed empty selection or missing path prefixes warning */}
       {approvedCount === 0 ? (
         <p
           role="alert"
@@ -933,6 +989,14 @@ export default function StructuredPlanExitCard({
           className="m-0 rounded-md bg-warning-soft px-2.5 py-1.5 text-ui-xs text-warning"
         >
           {copy.noStepsWarning}
+        </p>
+      ) : missingRequiredPrefixes ? (
+        <p
+          role="alert"
+          data-testid="wb-plan-exit-prefixes-required-warning"
+          className="m-0 rounded-md bg-warning-soft px-2.5 py-1.5 text-ui-xs text-warning"
+        >
+          {copy.prefixesRequiredWarning}
         </p>
       ) : null}
 

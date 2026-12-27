@@ -180,8 +180,15 @@ function createHooksHarness() {
       effectCursor += 1;
       const prev = effects[idx];
       if (!prev || depsChanged(prev.deps, deps)) {
-        effects[idx] = { fn, deps };
-        pendingEffects.push({ idx, fn });
+        pendingEffects.push({ idx, fn, deps });
+      }
+    },
+    useLayoutEffect(fn, deps) {
+      const idx = effectCursor;
+      effectCursor += 1;
+      const prev = effects[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        pendingEffects.push({ idx, fn, deps });
       }
     },
   };
@@ -191,6 +198,7 @@ function createHooksHarness() {
     const queue = pendingEffects;
     pendingEffects = [];
     for (const item of queue) {
+      effects[item.idx] = { fn: item.fn, deps: item.deps };
       if (typeof cleanups[item.idx] === 'function') {
         cleanups[item.idx]();
         cleanups[item.idx] = undefined;
@@ -202,13 +210,17 @@ function createHooksHarness() {
     }
   }
 
-  function render(fn) {
+  function renderWithoutEffects(fn) {
     stateCursor = 0;
     refCursor = 0;
     memoCursor = 0;
     effectCursor = 0;
     pendingEffects = [];
-    const result = fn();
+    return fn();
+  }
+
+  function render(fn) {
+    const result = renderWithoutEffects(fn);
     flushEffects();
     return result;
   }
@@ -252,6 +264,8 @@ function createHooksHarness() {
   return {
     reactShim,
     render,
+    renderWithoutEffects,
+    flushEffects,
     unmount,
     byTestId,
     textOf,
@@ -468,6 +482,30 @@ await check('OSC 133: redacts secrets in command & output and enforces <= 4096 U
   assert.equal(Buffer.from(promptZh, 'utf8').toString('utf8'), promptZh);
 });
 
+await check('OSC 133 [W58 P0-2]: QUOTED_KV_SECRET_RE resists catastrophic ReDoS on pathological backslashes (< 50ms)', () => {
+  const payloads = [
+    `password="${'\\'.repeat(64)}`,
+    `password="${'\\\\'.repeat(64)}`,
+    `token='${'\\'.repeat(96)}`,
+  ];
+
+  const start = performance.now();
+  for (const payload of payloads) {
+    const redacted = blockIndexMod.redactTerminalText(payload);
+    assert.equal(typeof redacted.text, 'string');
+    const idx = blockIndexMod.createTerminalBlockIndex({ sessionId: 'term-redos' });
+    idx.feed(`\x1b]133;A\x07$ \x1b]133;B\x07echo test\n\x1b]133;C\x07${payload}\n\x1b]133;D;0\x07`);
+    assert.equal(idx.getBlocks().length, 1);
+  }
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 50, `ReDoS regression: redaction took ${elapsedMs.toFixed(2)}ms (expected < 50ms)`);
+
+  // Escaped quotes & escaped backslashes inside closed quotes still redact properly
+  const escapedQuote = blockIndexMod.redactTerminalText('password="foo\\"bar\\\\baz"');
+  assert.equal(escapedQuote.text, 'password="[REDACTED]"');
+  assert.equal(escapedQuote.redactionCount, 1);
+});
+
 // ============================================================================
 // SECTION 2: useSmoothStream.ts (Smooth Token Frame Pacing Hook)
 // ============================================================================
@@ -598,6 +636,31 @@ await check('useSmoothStream: RAF drains burst when streaming=true, snaps on str
       h.unmount();
       assert.equal(rafQueue.size, 0);
       assert.ok(cancelledIds.length > prevCancelCount);
+    }
+
+    // Case E [W58 P2-2]: React 19 StrictMode double-render preserves buffer-switch snap cleanly
+    {
+      reducedMotionMatches = false;
+      const h = createHooksHarness();
+      const { useSmoothStream } = loadTs('src/renderer/hooks/useSmoothStream.ts', { react: h.reactShim });
+      const bufA = 'Session A streaming payload with plenty of characters to pace smoothly';
+      const bufB = 'Completely different Session B message buffer';
+
+      h.render(() => useSmoothStream(bufA, { streaming: true, charsPerFrame: 4 }));
+      const [[id1, cb1]] = [...rafQueue.entries()];
+      rafQueue.delete(id1);
+      cb1(116.67);
+      const midA = h.render(() => useSmoothStream(bufA, { streaming: true, charsPerFrame: 4 }));
+      assert.ok(midA.length > 0 && midA.length < bufA.length, 'mid-stream should be partial');
+
+      // Simulate StrictMode double invocation before committing effects on buffer switch
+      const strictPass1 = h.renderWithoutEffects(() => useSmoothStream(bufB, { streaming: true, charsPerFrame: 4 }));
+      const strictPass2 = h.renderWithoutEffects(() => useSmoothStream(bufB, { streaming: true, charsPerFrame: 4 }));
+      h.flushEffects();
+      assert.equal(strictPass1, bufB, 'StrictMode pass 1 must snap cleanly to unrelated buffer B');
+      assert.equal(strictPass2, bufB, 'StrictMode pass 2 must stay identical and not slice stale offset');
+      assert.equal(rafQueue.size, 0, 'snapped buffer switch must cancel pending RAF');
+      h.unmount();
     }
   } finally {
     globalThis.window = prevWindow;
@@ -959,6 +1022,48 @@ await check('Static guards: zero transition-all, reduced-motion, zero antd, zero
     'utf8',
   );
   assert.ok(hookSrc.includes('prefers-reduced-motion: reduce'), 'useSmoothStream must honor prefers-reduced-motion');
+
+  // W58 P2-2: zero ref mutations during render body of useSmoothStream, and unconditional hook call in ConversationStep
+  const hookFnStart = hookSrc.indexOf('export function useSmoothStream(');
+  const firstEffectIdx = hookSrc.indexOf('useEffect(', hookFnStart);
+  assert.ok(hookFnStart >= 0 && firstEffectIdx > hookFnStart);
+  const preEffectBody = hookSrc.slice(hookFnStart, firstEffectIdx);
+  assert.ok(!/\.current\s*=/.test(preEffectBody), 'useSmoothStream must not mutate refs during render');
+  const secondEffectIdx = hookSrc.indexOf('useEffect(', firstEffectIdx + 10);
+  const betweenEffectsBody = hookSrc.slice(
+    hookSrc.indexOf('}, [respectReducedMotion]);', firstEffectIdx),
+    secondEffectIdx,
+  );
+  assert.ok(!/\.current\s*=/.test(betweenEffectsBody), 'useSmoothStream must not mutate refs in render body');
+
+  const convStepSrc = fs.readFileSync(
+    path.join(DESKTOP_ROOT, 'src/renderer/local-agent/components/ConversationStep.tsx'),
+    'utf8',
+  );
+  const smoothCompStart = convStepSrc.indexOf('function SmoothStreamingMessageText(');
+  const smoothCompEnd = convStepSrc.indexOf('\n}\n', smoothCompStart);
+  const smoothCompBody = convStepSrc.slice(smoothCompStart, smoothCompEnd);
+  assert.ok(
+    smoothCompBody.includes("hook: SmoothStreamModule['useSmoothStream']") &&
+      smoothCompBody.includes('hook(text, { streaming: true })') &&
+      !/hook\s*\?\s*hook\(/.test(smoothCompBody),
+    'ConversationStep SmoothStreamingMessageText must accept non-nullable hook and call it unconditionally',
+  );
+
+  // W58 P2-1: WorkbenchConversation must append (not overwrite) quotes from binary & terminal-block sources
+  const wbConvSrc = fs.readFileSync(
+    path.join(DESKTOP_ROOT, 'src/renderer/local-agent/components/WorkbenchConversation.tsx'),
+    'utf8',
+  );
+  const shouldAppendStart = wbConvSrc.indexOf('const shouldAppend =');
+  const shouldAppendEnd = wbConvSrc.indexOf('if (shouldAppend)', shouldAppendStart);
+  const shouldAppendBlock = wbConvSrc.slice(shouldAppendStart, shouldAppendEnd);
+  for (const source of ['binary-csv-rows', 'binary-document-excerpt', 'terminal-block']) {
+    assert.ok(
+      shouldAppendBlock.includes(`'${source}'`),
+      `WorkbenchConversation shouldAppend must include '${source}' so drafts are not overwritten`,
+    );
+  }
 });
 
 console.log(`\nPASS: ${passed} checks passed in desktop-osc133-and-preview.selftest.mjs`);

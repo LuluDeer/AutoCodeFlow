@@ -452,9 +452,11 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
               currentCwd = verified.cwd;
               output = verified.cleanedStdout || '(空输出)';
             } else if (verified.escaped) {
+              currentCwd = root;
               output = 'shell 失败：命令执行后工作目录越出工作区边界，已拦截输出。';
             } else {
-              output = verified.cleanedStdout || '(空输出)';
+              currentCwd = root;
+              output = 'shell 失败：命令输出缺少工作目录校验哨兵（cwd 未经验证），已按 fail-closed 原则拦截输出并重置工作目录。';
             }
           } else {
             output = rawOutput || '(空输出)';

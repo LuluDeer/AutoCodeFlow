@@ -450,6 +450,7 @@ async function main() {
     '../terminal-clipboard': clipboardMod,
     './TerminalSessionSearchBar': searchBarMod,
     './TerminalSendToAgentBar': { TerminalSendToAgentBar: () => null },
+    './TerminalBlockTimelineRail': { TerminalBlockTimelineRail: () => null },
   });
   const Pane = PaneMod.default;
 

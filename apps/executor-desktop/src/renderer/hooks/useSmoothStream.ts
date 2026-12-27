@@ -170,39 +170,40 @@ export function useSmoothStream(
 
   const shouldSnap = !streaming || (respectReducedMotion && reducedMotion) || !hasRafSupport();
 
-  const [renderedLen, setRenderedLen] = useState<number>(() =>
-    shouldSnap ? safeTarget.length : 0,
-  );
+  const [streamState, setStreamState] = useState<{ target: string; renderedLen: number }>(() => ({
+    target: safeTarget,
+    renderedLen: shouldSnap ? safeTarget.length : 0,
+  }));
 
-  const renderedLenRef = useRef<number>(renderedLen);
+  const renderedLenRef = useRef<number>(streamState.renderedLen);
   const targetRef = useRef<string>(safeTarget);
-  const prevTargetRef = useRef<string>(safeTarget);
   const rafIdRef = useRef<number | null>(null);
   const lastFrameTsRef = useRef<number | null>(null);
   const optsRef = useRef<SmoothStreamStepOptions>({ charsPerFrame, catchUpRatio });
 
-  optsRef.current = { charsPerFrame, catchUpRatio };
-  targetRef.current = safeTarget;
-
-  // Detect content resets or message switches (e.g. switching sessions while streaming stays true).
-  const prevTarget = prevTargetRef.current;
-  let effectiveRenderedLen = renderedLen;
+  // Pure render-time derivation (zero ref reads/writes during render so React 19 StrictMode
+  // double-rendering remains deterministic and never swallows buffer switches).
+  let effectiveRenderedLen = streamState.renderedLen;
   if (shouldSnap) {
     effectiveRenderedLen = safeTarget.length;
   } else if (safeTarget.length < effectiveRenderedLen) {
     effectiveRenderedLen = safeTarget.length;
   } else if (
-    prevTarget.length > 0
+    streamState.target.length > 0
     && effectiveRenderedLen > 0
-    && !safeTarget.startsWith(prevTarget.slice(0, Math.min(prevTarget.length, effectiveRenderedLen)))
+    && !safeTarget.startsWith(
+      streamState.target.slice(0, Math.min(streamState.target.length, effectiveRenderedLen)),
+    )
   ) {
     // Switched to an unrelated message buffer: snap cleanly instead of slicing with stale offset.
     effectiveRenderedLen = safeTarget.length;
   }
-  prevTargetRef.current = safeTarget;
-  renderedLenRef.current = effectiveRenderedLen;
 
   useEffect(() => {
+    optsRef.current = { charsPerFrame, catchUpRatio };
+    targetRef.current = safeTarget;
+    renderedLenRef.current = effectiveRenderedLen;
+
     const cancelPending = (): void => {
       if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafIdRef.current);
@@ -213,18 +214,17 @@ export function useSmoothStream(
 
     if (shouldSnap) {
       cancelPending();
-      if (renderedLenRef.current !== safeTarget.length) {
-        renderedLenRef.current = safeTarget.length;
+      if (streamState.renderedLen !== safeTarget.length || streamState.target !== safeTarget) {
+        setStreamState({ target: safeTarget, renderedLen: safeTarget.length });
       }
-      setRenderedLen(safeTarget.length);
       return cancelPending;
     }
 
-    if (effectiveRenderedLen !== renderedLen) {
-      setRenderedLen(effectiveRenderedLen);
+    if (effectiveRenderedLen !== streamState.renderedLen || streamState.target !== safeTarget) {
+      setStreamState({ target: safeTarget, renderedLen: effectiveRenderedLen });
     }
 
-    if (renderedLenRef.current >= safeTarget.length) {
+    if (effectiveRenderedLen >= safeTarget.length) {
       cancelPending();
       return cancelPending;
     }
@@ -258,7 +258,7 @@ export function useSmoothStream(
 
       if (safeNext !== current) {
         renderedLenRef.current = safeNext;
-        setRenderedLen(safeNext);
+        setStreamState({ target: latestTarget, renderedLen: safeNext });
       }
 
       if (safeNext < latestTarget.length) {
@@ -271,7 +271,15 @@ export function useSmoothStream(
     rafIdRef.current = requestAnimationFrame(tick);
 
     return undefined;
-  }, [shouldSnap, safeTarget, effectiveRenderedLen, renderedLen]);
+  }, [
+    shouldSnap,
+    safeTarget,
+    effectiveRenderedLen,
+    streamState.renderedLen,
+    streamState.target,
+    charsPerFrame,
+    catchUpRatio,
+  ]);
 
   // Always cancel any pending animation frame on unmount.
   useEffect(() => () => {

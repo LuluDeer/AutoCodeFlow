@@ -64,6 +64,20 @@ import { registerR31IpcHandlers } from './r31-ipc';
 import { registerGitCheckpointIpc } from './git-checkpoint-ipc';
 import { registerHybridModelsIpc } from './hybrid-models-ipc';
 import { openWorkspaceFolderFromIpc, revealWorkspacePathFromIpc } from './workspace-open-external';
+import {
+  createLocalBrowserBridge,
+  formatBrowserErrorsForAgentPrompt,
+  type LocalBrowserBridge,
+  type LocalBrowserLocale,
+  type LocalBrowserSnapshot,
+} from './local-browser-bridge';
+import {
+  dryRunWorkspaceHooks,
+  inspectWorkspaceHooksAndMcp,
+  LOCAL_HOOK_EVENTS,
+  type LocalHookEvent,
+  type LocalSessionStopStatus,
+} from './local-hooks-engine';
 
 // R33：reveal 的纯路径解析下沉到 workspace-open-external.ts；这里保留命名导出，
 // 既服务既有调用方，也避免 ipc.ts 因新增安全接线越过 size-cap。
@@ -1424,6 +1438,180 @@ function registerLocalJobIpcHandlers(
 }
 
 /**
+ * 幂等清理本地工作台运行时（文件监听、PTY 终端、后台任务）。
+ * 仅由主进程 `main/index.ts` 在 `quitGuard.handleBeforeQuit` 放行后以及 `will-quit`
+ * 兜底路径调用，禁止在 `registerLocalAgentIpcHandlers` 内挂独立 `before-quit` 监听器
+ * 以免绕过 QuitGuard 误杀活跃作业。
+ */
+export function disposeLocalAgentRuntime(): void {
+  try { workspaceFileWatcher?.stop(); } catch { /* 退出清理不阻断 quit */ }
+  try { disposeAllTerminals(); } catch { /* 退出清理不阻断 quit */ }
+  try { getDefaultLocalJobRegistry().disposeAll(); } catch { /* 退出清理不阻断 quit */ }
+}
+
+/**
+ * Wave 58 DESKTOP-1：本地协同浏览快照与只读 Console/DOM 检查器受保护 IPC 注册段。
+ * URL 校验、重定向防 SSRF、256 KiB 响应体上限、头白名单与本地脱敏全由 local-browser-bridge 强制执行。
+ */
+let localBrowserBridgeCache: LocalBrowserBridge | null = null;
+
+function localBrowserBridge(): LocalBrowserBridge {
+  return (localBrowserBridgeCache ??= createLocalBrowserBridge());
+}
+
+function boundedBrowserAllowlistInput(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 32)
+    .map((item) => item.trim().slice(0, 256));
+}
+
+function registerLocalBrowserIpcHandlers(ipcMain: GuardedIpcMain): void {
+  ipcMain.handle('localAgent:captureBrowserSnapshot', async (_event, input: unknown) => {
+    bridgeLocalAgentEvents();
+    try {
+      const value = localAgentRecord(input);
+      const url = localAgentString(value.url, 'url').slice(0, 2048);
+      const allowlist = boundedBrowserAllowlistInput(value.allowlist);
+      const timeoutMs =
+        typeof value.timeoutMs === 'number' && Number.isFinite(value.timeoutMs)
+          ? Math.trunc(value.timeoutMs)
+          : undefined;
+      const result = await localBrowserBridge().captureSnapshot({
+        url,
+        ...(allowlist ? { allowlist } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
+      if (!result.ok) {
+        log.warn(`localAgent:captureBrowserSnapshot blocked/failed: ${result.errorCode}`);
+        return {
+          ok: false as const,
+          error: result.error.slice(0, 240),
+          errorCode: result.errorCode,
+        };
+      }
+      return { ok: true as const, data: result.snapshot };
+    } catch (error) {
+      const message = localAgentErrorText(error);
+      log.warn(`localAgent:captureBrowserSnapshot failed: ${message}`);
+      return { ok: false as const, error: message, errorCode: 'fetch_failed' as const };
+    }
+  });
+
+  ipcMain.handle('localAgent:validateBrowserUrl', (_event, input: unknown) =>
+    localAgentCall('validateBrowserUrl', () => {
+      if (typeof input === 'string') {
+        return localBrowserBridge().validateUrl(input.slice(0, 2048));
+      }
+      const value = localAgentRecord(input);
+      const url = localAgentString(value.url, 'url').slice(0, 2048);
+      const allowlist = boundedBrowserAllowlistInput(value.allowlist);
+      return localBrowserBridge().validateUrl(url, allowlist);
+    }),
+  );
+
+  ipcMain.handle('localAgent:getBrowserAllowlist', () =>
+    localAgentCall('getBrowserAllowlist', () => localBrowserBridge().getAllowlist()),
+  );
+
+  ipcMain.handle('localAgent:setBrowserAllowlist', (_event, input: unknown) =>
+    localAgentCall('setBrowserAllowlist', () => {
+      const rawList = Array.isArray(input)
+        ? input
+        : (localAgentRecord(input).allowlist ?? localAgentRecord(input).entries);
+      const entries = boundedBrowserAllowlistInput(rawList) ?? [];
+      return localBrowserBridge().setAllowlist(entries);
+    }),
+  );
+
+  ipcMain.handle('localAgent:formatBrowserErrorsPrompt', (_event, input: unknown) =>
+    localAgentCall('formatBrowserErrorsPrompt', () => {
+      const value = localAgentRecord(input);
+      const rawSnap = value.snapshot;
+      const snapshot: LocalBrowserSnapshot | null =
+        rawSnap && typeof rawSnap === 'object' && !Array.isArray(rawSnap)
+          ? (rawSnap as LocalBrowserSnapshot)
+          : localBrowserBridge().getLatestSnapshot();
+      if (!snapshot || typeof snapshot.url !== 'string' || typeof snapshot.httpStatus !== 'number') {
+        throw new Error('invalid snapshot');
+      }
+      const locale: LocalBrowserLocale = value.locale === 'en' ? 'en' : 'zh';
+      const maxBytes =
+        typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes)
+          ? Math.trunc(value.maxBytes)
+          : undefined;
+      const includeDomSummary = typeof value.includeDomSummary === 'boolean'
+        ? value.includeDomSummary
+        : undefined;
+      return formatBrowserErrorsForAgentPrompt(snapshot, {
+        locale,
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+        ...(includeDomSummary !== undefined ? { includeDomSummary } : {}),
+      });
+    }),
+  );
+}
+
+const VALID_HOOK_STOP_STATUSES = new Set<LocalSessionStopStatus>([
+  'succeeded',
+  'failed',
+  'aborted',
+  'stopped',
+]);
+
+/**
+ * Wave 58 DESKTOP-2：工作区声明式 Hooks 与本地脱敏 MCP 只读检查 / 演练受保护 IPC。
+ * workspaceRoot 强制经 resolveIpcWorkspaceRoot 信任闸解析（fail-closed），绝不接受未登记目录。
+ */
+function registerLocalHooksIpcHandlers(
+  ipcMain: GuardedIpcMain,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): void {
+  ipcMain.handle('localAgent:inspectWorkspaceHooksAndMcp', (_event, input: unknown) =>
+    localAgentCall('inspectWorkspaceHooksAndMcp', async () => {
+      const value = localAgentRecord(input);
+      const root = await resolveIpcWorkspaceRoot(value, deps);
+      return inspectWorkspaceHooksAndMcp(root);
+    }),
+  );
+
+  ipcMain.handle('localAgent:dryRunWorkspaceHooks', (_event, input: unknown) =>
+    localAgentCall('dryRunWorkspaceHooks', async () => {
+      const value = localAgentRecord(input);
+      const root = await resolveIpcWorkspaceRoot(value, deps);
+      const event: LocalHookEvent =
+        typeof value.event === 'string' && (LOCAL_HOOK_EVENTS as readonly string[]).includes(value.event)
+          ? (value.event as LocalHookEvent)
+          : 'PreToolUse';
+      const toolName = typeof value.toolName === 'string' ? value.toolName.slice(0, 256) : '';
+      const relPath = typeof value.path === 'string' && value.path.trim()
+        ? value.path.slice(0, 1024)
+        : undefined;
+      const argsText = typeof value.argsText === 'string'
+        ? value.argsText.slice(0, 16 * 1024)
+        : undefined;
+      const sampleOutput = typeof value.sampleOutput === 'string'
+        ? value.sampleOutput.slice(0, 256 * 1024)
+        : undefined;
+      const sessionStatus =
+        typeof value.sessionStatus === 'string'
+        && VALID_HOOK_STOP_STATUSES.has(value.sessionStatus as LocalSessionStopStatus)
+          ? (value.sessionStatus as LocalSessionStopStatus)
+          : undefined;
+      return dryRunWorkspaceHooks(root, {
+        event,
+        toolName,
+        ...(relPath !== undefined ? { path: relPath } : {}),
+        ...(argsText !== undefined ? { argsText } : {}),
+        ...(sampleOutput !== undefined ? { sampleOutput } : {}),
+        ...(sessionStatus !== undefined ? { sessionStatus } : {}),
+      });
+    }),
+  );
+}
+
+/**
  * 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。
  * `ipcMain` 必须是 `createGuardedIpcMain` 的产物——不接受 electron 原生 ipcMain。
  */
@@ -1431,14 +1619,11 @@ export function registerLocalAgentIpcHandlers(
   ipcMain: GuardedIpcMain,
   deps?: Partial<IpcWorkspaceRootDeps>,
 ): void {
-  app.once('before-quit', () => {
-    try { workspaceFileWatcher?.stop(); } catch { /* 退出清理不阻断 quit */ }
-    try { disposeAllTerminals(); } catch { /* 退出清理不阻断 quit */ }
-    try { getDefaultLocalJobRegistry().disposeAll(); } catch { /* 退出清理不阻断 quit */ }
-  });
   registerSessionIpcHandlers(ipcMain, deps);
   registerRuntimeIpcHandlers(ipcMain, deps);
   registerLocalJobIpcHandlers(ipcMain, deps);
+  registerLocalBrowserIpcHandlers(ipcMain);
+  registerLocalHooksIpcHandlers(ipcMain, deps);
   registerWorkspaceIpcHandlers(ipcMain, deps);
   registerSettingsIpcHandlers(ipcMain);
   // W42 DESK-4：混合模型快照（本机已配置 + 本机探测 + 企业中继只读列表）。

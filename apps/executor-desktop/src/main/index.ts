@@ -20,6 +20,7 @@ import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, op
 import { registerQuickAskIpc } from './quick-ask-ipc';
 import { getQuickAskWindow, setQuickAskResolvedTheme, toggleQuickAskWindow } from './quick-ask-window';
 import {
+  disposeLocalAgentRuntime,
   selectSafeDialogParentWindow,
   setLocalAgentDialogParentResolver,
   setLocalSessionAttentionHandler,
@@ -459,6 +460,7 @@ app.on('activate', () => {
 app.on('will-quit', () => {
   powerHold.releaseAll();
   fileWatchTriggerManager.disposeAll();
+  disposeLocalAgentRuntime();
 });
 
 // before-quit 是同步事件，Electron 不等 async 回调。
@@ -474,6 +476,7 @@ app.on('before-quit', (e) => {
   log.info('App quitting, stopping executor and heartbeat...');
   powerHold.releaseAll();
   fileWatchTriggerManager.disposeAll();
+  disposeLocalAgentRuntime();
   // C1：best-effort 下线（内部 3s 硬上限），与执行器停机并行，不拖慢退出。
   void personalNodeManager.shutdown().catch((err: unknown) => {
     log.warn(`personal-node shutdown failed: ${err instanceof Error ? err.message : String(err)}`);

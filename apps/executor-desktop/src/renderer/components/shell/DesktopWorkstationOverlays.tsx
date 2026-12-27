@@ -15,6 +15,7 @@ import {
   ArrowLeftRight,
   BookMarked,
   BookOpen,
+  Globe,
   Inbox,
   Play,
   Radio,
@@ -49,6 +50,7 @@ import FileWatchTriggersDrawer, {
 } from '../FileWatchTriggersDrawer';
 import FocusFilterPill from '../FocusFilterPill';
 import LocalWorkspaceRulesDrawer from '../LocalWorkspaceRulesDrawer';
+import { LocalBrowserPreviewDrawer } from '../../local-agent/components/LocalBrowserPreviewDrawer';
 import MruSessionSwitcherOverlay, {
   extractWorkspaceBasename,
   loadMruStack,
@@ -106,6 +108,7 @@ import {
   DESKTOP_MRU_VISIT_EVENT,
   DESKTOP_NL_INTENT_EVENT,
   DESKTOP_OPEN_FILE_TRIGGERS_EVENT,
+  DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT,
   DESKTOP_OPEN_MRU_SWITCHER_EVENT,
   DESKTOP_OPEN_PLAYBOOKS_EVENT,
   DESKTOP_OPEN_RUNBOOKS_EVENT,
@@ -122,6 +125,7 @@ import {
   requestWorkbenchPrefill,
   type ActiveWorkspaceChangedDetail,
   type MruVisitDetail,
+  type OpenLocalBrowserInspectorDetail,
   type OpenMruSwitcherDetail,
   type OpenPlaybooksDetail,
   type OpenVaultDoctorDetail,
@@ -168,6 +172,8 @@ const COPY = {
     doctorTip: '运行 7 项本地工作站环境诊断（Node / Python-uv / Git / 磁盘 / 沙箱 / 中台 / 执行器）',
     vaultBtn: '备份保险箱',
     vaultTip: '导出、头校验或恢复 scrypt + AES-256-GCM 加密备份文件（.acfvault）',
+    browserInspectorBtn: '本地浏览',
+    browserInspectorTip: '打开本地协同浏览检查器（仅本地只读捕获 DOM、控制台与网络异常并本地脱敏）',
     vaultImportedToast: (fileName: string, applied: boolean) =>
       applied
         ? `已从「${fileName}」恢复备份并应用配置`
@@ -218,6 +224,8 @@ const COPY = {
     doctorTip: 'Run 7-point Local Workstation Doctor (Node / Python-uv / Git / Disk / Sandbox / Control Plane / Executor)',
     vaultBtn: 'Backup Vault',
     vaultTip: 'Export, inspect & restore scrypt + AES-256-GCM encrypted backup vaults (.acfvault)',
+    browserInspectorBtn: 'Local Browser',
+    browserInspectorTip: 'Open Local Co-Browsing Inspector (read-only localhost DOM, console & network capture with local redaction)',
     vaultImportedToast: (fileName: string, applied: boolean) =>
       applied
         ? `Restored backup "${fileName}" and applied configuration`
@@ -378,6 +386,8 @@ export function DesktopWorkstationOverlays({
   } | null>(null);
   const [vaultDoctorOpen, setVaultDoctorOpen] = useState(false);
   const [vaultDoctorTab, setVaultDoctorTab] = useState<VaultAndDoctorTab>('doctor');
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [browserInitialUrl, setBrowserInitialUrl] = useState<string | undefined>(undefined);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1212,6 +1222,13 @@ export function DesktopWorkstationOverlays({
       setVaultDoctorTab(detail?.tab === 'vault' ? 'vault' : 'doctor');
       setVaultDoctorOpen(true);
     };
+    const onOpenLocalBrowserInspector = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenLocalBrowserInspectorDetail | undefined>).detail;
+      if (detail && typeof detail.url === 'string' && detail.url.trim()) {
+        setBrowserInitialUrl(detail.url.trim());
+      }
+      setBrowserOpen(true);
+    };
     const onOpenRunbooks = (): void => {
       setRunbookEntries(ensureDefaultOfflineRunbooks());
       setRunbooksOpen(true);
@@ -1306,6 +1323,7 @@ export function DesktopWorkstationOverlays({
     window.addEventListener(DESKTOP_OPEN_PLAYBOOKS_EVENT, onOpenPlaybooks);
     window.addEventListener(DESKTOP_OPEN_RUNBOOKS_EVENT, onOpenRunbooks);
     window.addEventListener(DESKTOP_OPEN_VAULT_DOCTOR_EVENT, onOpenVaultDoctor);
+    window.addEventListener(DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT, onOpenLocalBrowserInspector);
     window.addEventListener(DESKTOP_OPEN_WORKSPACE_RULES_EVENT, onOpenWorkspaceRules);
     window.addEventListener(DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT, onActiveWorkspaceChanged);
     window.addEventListener(DESKTOP_OPEN_FILE_TRIGGERS_EVENT, onOpenFileTriggers);
@@ -1319,6 +1337,7 @@ export function DesktopWorkstationOverlays({
       window.removeEventListener(DESKTOP_OPEN_PLAYBOOKS_EVENT, onOpenPlaybooks);
       window.removeEventListener(DESKTOP_OPEN_RUNBOOKS_EVENT, onOpenRunbooks);
       window.removeEventListener(DESKTOP_OPEN_VAULT_DOCTOR_EVENT, onOpenVaultDoctor);
+      window.removeEventListener(DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT, onOpenLocalBrowserInspector);
       window.removeEventListener(DESKTOP_OPEN_WORKSPACE_RULES_EVENT, onOpenWorkspaceRules);
       window.removeEventListener(DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT, onActiveWorkspaceChanged);
       window.removeEventListener(DESKTOP_OPEN_FILE_TRIGGERS_EVENT, onOpenFileTriggers);
@@ -1467,6 +1486,17 @@ export function DesktopWorkstationOverlays({
           >
             <ShieldCheck className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
             <span>{copy.vaultBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="desktop-local-browser-trigger"
+            title={copy.browserInspectorTip}
+            onClick={() => setBrowserOpen(true)}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <Globe className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span>{copy.browserInspectorBtn}</span>
           </button>
 
           {statusNotice ? (
@@ -1642,6 +1672,21 @@ export function DesktopWorkstationOverlays({
         onCopyReport={(markdown) => copyDoctorReportViaDesktopBridge(markdown)}
         onVaultImported={(res) => {
           flashNotice(copy.vaultImportedToast(res.fileName, res.configApplied));
+        }}
+      />
+
+      {/* Wave 58 DESKTOP-1: Managed Local Co-Browsing Snapshot & Read-Only Console/DOM Inspector */}
+      <LocalBrowserPreviewDrawer
+        open={browserOpen}
+        onOpenChange={setBrowserOpen}
+        initialUrl={browserInitialUrl}
+        locale={locale}
+        onDiagnoseErrors={(payload) => {
+          requestWorkbenchPrefill({
+            prompt: payload.promptText,
+            source: payload.kind,
+          });
+          onSelectTab('workbench');
         }}
       />
 

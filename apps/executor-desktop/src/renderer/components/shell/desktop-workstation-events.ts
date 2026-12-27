@@ -24,6 +24,7 @@ export const DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT = 'acf:active-workspace-chan
 export const DESKTOP_OPEN_FILE_TRIGGERS_EVENT = 'acf:open-file-triggers';
 export const DESKTOP_OPEN_MRU_SWITCHER_EVENT = 'acf:open-mru-switcher';
 export const DESKTOP_OPEN_VAULT_DOCTOR_EVENT = 'acf:open-vault-doctor';
+export const DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT = 'acf:open-local-browser-inspector';
 export const DESKTOP_MRU_VISIT_EVENT = 'acf:mru-visit';
 export const DESKTOP_SCAN_ERROR_EVENT = 'acf:scan-error-snippet';
 export const DESKTOP_REPORT_ERROR_EVENT = 'acf:report-error-snippet';
@@ -39,6 +40,10 @@ export interface OpenPlaybooksDetail {
 
 export interface OpenVaultDoctorDetail {
   tab?: 'doctor' | 'vault';
+}
+
+export interface OpenLocalBrowserInspectorDetail {
+  url?: string;
 }
 
 export interface OpenRunbooksDetail {
@@ -145,6 +150,10 @@ export function requestOpenMruSwitcher(detail?: OpenMruSwitcherDetail): void {
 
 export function requestOpenVaultAndDoctor(detail?: OpenVaultDoctorDetail): void {
   dispatchWindowEvent(DESKTOP_OPEN_VAULT_DOCTOR_EVENT, detail);
+}
+
+export function requestOpenLocalBrowserInspector(detail?: OpenLocalBrowserInspectorDetail): void {
+  dispatchWindowEvent(DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT, detail);
 }
 
 export function notifyMruVisit(detail: MruVisitDetail): void {

@@ -59,15 +59,16 @@ void import('../../hooks/useSmoothStream').then((mod) => {
 
 function SmoothStreamingMessageText({
   text,
+  hook,
   className,
   testId,
 }: {
   text: string;
+  hook: SmoothStreamModule['useSmoothStream'];
   className?: string;
   testId?: string;
 }): React.JSX.Element {
-  const hook = smoothStreamRuntime?.useSmoothStream;
-  const displayed = hook ? hook(text, { streaming: true }) : text;
+  const displayed = hook(text, { streaming: true });
   return MarkdownProse({ text: displayed, className, testId });
 }
 
@@ -362,8 +363,8 @@ export function ConversationMessage({
     <div className="wb-msg is-assistant group/msg min-w-0">
       <span className="sr-only">{lt('localWb4.conversation.agent')}</span>
       <div className="[&_p]:text-[calc(var(--ui-font-size)_+_1px)] [&_p]:leading-[1.75] [&_li]:text-[calc(var(--ui-font-size)_+_1px)] [&_li]:leading-[1.75]">
-        {streaming && smoothStreamRuntime ? (
-          <SmoothStreamingMessageText text={text} />
+        {streaming && smoothStreamRuntime?.useSmoothStream ? (
+          <SmoothStreamingMessageText text={text} hook={smoothStreamRuntime.useSmoothStream} />
         ) : (
           <MessageText text={text} />
         )}

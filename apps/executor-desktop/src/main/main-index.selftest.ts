@@ -696,7 +696,45 @@ function main(): void {
     );
   }
 
-  console.log('main-index selftest: all assertions passed (B-1 wiring, B-2 resume+hysteresis behavior, B-6 dead channel, B-7 lock order, B-12 liveness hysteresis, B-14 tray wizard, start-path rejections, V4 update-notify/tray-extension/start-stop-mutex/heartbeat-stop-guard anchors, F-23 autostart symmetry, F-28 wizard window clamp, F-29 focus wizard guard, F-25 wizard-save restart convergence, F-31 tray-agent-poll gating)');
+  // ── W58 P0-1：local-agent 运行时清理必须受 QuitGuard 保护，禁止绕过 before-quit ──
+  {
+    const ipcSrc = read('local-agent/ipc.ts');
+    const ipcCode = ipcSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    assert.ok(
+      !/app\.(?:once|on)\s*\(\s*['"]before-quit['"]/.test(ipcCode),
+      'W58 P0-1: local-agent/ipc.ts 不得注册独立 app.once/on("before-quit")，否则会在 QuitGuard 拒绝退出时误杀终端/作业/文件监听',
+    );
+    assert.ok(
+      /export\s+function\s+disposeLocalAgentRuntime\s*\(\s*\)/.test(ipcCode) &&
+        ipcCode.includes('workspaceFileWatcher?.stop()') &&
+        ipcCode.includes('disposeAllTerminals()') &&
+        ipcCode.includes('getDefaultLocalJobRegistry().disposeAll()'),
+      'W58 P0-1: local-agent/ipc.ts 必须导出幂等 disposeLocalAgentRuntime() 清理 watcher/terminals/jobs',
+    );
+
+    const indexCode = read('index.ts').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    assert.ok(
+      indexCode.includes('disposeLocalAgentRuntime'),
+      'W58 P0-1: main/index.ts 必须引入并调用 disposeLocalAgentRuntime()',
+    );
+    const willQuitStart = indexCode.indexOf("app.on('will-quit'");
+    const beforeQuitStart = indexCode.indexOf("app.on('before-quit'");
+    assert.ok(willQuitStart >= 0 && beforeQuitStart > willQuitStart, 'W58 P0-1: 必须保留 will-quit 与 before-quit 处理器');
+    const willQuitBlock = indexCode.slice(willQuitStart, beforeQuitStart);
+    assert.ok(
+      willQuitBlock.includes('disposeLocalAgentRuntime()'),
+      'W58 P0-1: main/index.ts will-quit 必须兜底调用 disposeLocalAgentRuntime()',
+    );
+    const beforeQuitBlock = indexCode.slice(beforeQuitStart, indexCode.indexOf('parseCliDispatch(', beforeQuitStart));
+    const guardCheckIdx = beforeQuitBlock.indexOf('if (!guardResult.allowed) return;');
+    const disposeIdx = beforeQuitBlock.indexOf('disposeLocalAgentRuntime()');
+    assert.ok(
+      guardCheckIdx >= 0 && disposeIdx > guardCheckIdx,
+      'W58 P0-1: main/index.ts 只能在 quitGuard.handleBeforeQuit 放行后调用 disposeLocalAgentRuntime()',
+    );
+  }
+
+  console.log('main-index selftest: all assertions passed (B-1 wiring, B-2 resume+hysteresis behavior, B-6 dead channel, B-7 lock order, B-12 liveness hysteresis, B-14 tray wizard, start-path rejections, V4 update-notify/tray-extension/start-stop-mutex/heartbeat-stop-guard anchors, F-23 autostart symmetry, F-28 wizard window clamp, F-29 focus wizard guard, F-25 wizard-save restart convergence, F-31 tray-agent-poll gating, W58 P0-1 quit-guard runtime dispose)');
 }
 
 main();

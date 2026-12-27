@@ -298,6 +298,32 @@ try {
           stopJob: () => ({}),
         }),
       },
+      './local-browser-bridge': {
+        createLocalBrowserBridge: () => ({
+          validateUrl: () => ({ ok: false, errorCode: 'invalid_url', reason: 'stub' }),
+          getAllowlist: () => [],
+          setAllowlist: () => [],
+          captureSnapshot: async () => ({ ok: false, errorCode: 'fetch_failed', error: 'stub' }),
+          getLatestSnapshot: () => null,
+        }),
+        formatBrowserErrorsForAgentPrompt: () => '',
+      },
+      './local-hooks-engine': {
+        LOCAL_HOOK_EVENTS: ['PreToolUse', 'PostToolUse', 'OnSessionStop'],
+        inspectWorkspaceHooksAndMcp: () => ({
+          hooks: { workspaceRoot: '', configPath: '.acf/hooks.json', status: 'missing', version: 1, sizeBytes: 0, rules: [], issues: [], loadedAt: '' },
+          mcp: { workspaceRoot: '', sourcePath: null, status: 'missing', sizeBytes: 0, servers: [], issues: [], inspectedAt: '' },
+        }),
+        dryRunWorkspaceHooks: () => ({
+          event: 'PreToolUse',
+          toolName: '',
+          decision: 'allow',
+          matchedRules: [],
+          notices: [],
+          redactionCount: 0,
+          appliedRedactionRuleIds: [],
+        }),
+      },
       './local-plan-exit': {
         LocalPlanScopeError: class LocalPlanScopeError extends Error {
           constructor(code, message) { super(message); this.code = code; }

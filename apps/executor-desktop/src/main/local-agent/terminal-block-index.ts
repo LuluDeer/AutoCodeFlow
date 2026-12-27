@@ -282,7 +282,7 @@ const SECRET_KEY_NAMES =
   '(?:x[_-]?api[_-]?key|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|session[_-]?token|csrf[_-]?token|bearer[_-]?token|executor[_-]?token|client[_-]?secret|signing[_-]?secret|jwt[_-]?secret|private[_-]?key|pgpassword|db[_-]?pass(?:word)?|redis[_-]?pass(?:word)?|mysql[_-]?pass(?:word)?|password|passwd|pwd|secret[_-]?key|secret|token)';
 
 const QUOTED_KV_SECRET_RE = new RegExp(
-  `(["']?\\b${SECRET_KEY_NAMES}\\b["']?\\s*(?:(?<![=!<>])=(?!=)|:)\\s*)(["'])((?:\\\\.|(?!\\2)[^\\n]){1,256})\\2`,
+  `(["']?\\b${SECRET_KEY_NAMES}\\b["']?\\s*(?:(?<![=!<>])=(?!=)|:)\\s*)(["'])((?:\\\\.|(?!\\2)[^\\\\\\n]){1,256})\\2`,
   'gi',
 );
 

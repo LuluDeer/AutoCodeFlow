@@ -1517,6 +1517,611 @@ function projectTerminalCommandBlock(raw: unknown): TerminalCommandBlockView | n
   };
 }
 
+/** Wave 58 DESKTOP-1：本地协同浏览快照白名单投影（仅允许非敏感响应头与有界 DOM/诊断字段）。 */
+const LOCAL_BROWSER_ALLOWED_RESPONSE_HEADERS = new Set<string>([
+  'content-type',
+  'content-length',
+  'cache-control',
+  'content-security-policy',
+  'x-frame-options',
+  'x-content-type-options',
+  'x-powered-by',
+  'server',
+  'etag',
+  'last-modified',
+  'vary',
+  'access-control-allow-origin',
+]);
+const LOCAL_BROWSER_MATCH_SOURCES = ['default_localhost', 'explicit_allowlist'] as const;
+const LOCAL_BROWSER_CONSOLE_LEVELS = ['error', 'warn', 'info'] as const;
+const LOCAL_BROWSER_CONTROL_TAGS = ['a', 'button', 'input', 'select', 'textarea', 'form'] as const;
+
+interface LocalBrowserSnapshotView {
+  id: string;
+  url: string;
+  finalUrl: string;
+  origin: string;
+  matchSource: (typeof LOCAL_BROWSER_MATCH_SOURCES)[number];
+  capturedAt: string;
+  durationMs: number;
+  httpStatus: number;
+  httpStatusText: string;
+  contentType: string;
+  bodyBytes: number;
+  bodyTruncated: boolean;
+  redirectsFollowed: number;
+  responseHeaders: Record<string, string>;
+  title: string;
+  metaDescription: string;
+  headings: Array<{ level: 1 | 2 | 3 | 4 | 5 | 6; text: string; id?: string }>;
+  interactiveControls: Array<{
+    tag: (typeof LOCAL_BROWSER_CONTROL_TAGS)[number];
+    type?: string;
+    role?: string;
+    label: string;
+    name?: string;
+    id?: string;
+    href?: string;
+    disabled: boolean;
+  }>;
+  domTextSummary: string;
+  domTextTruncated: boolean;
+  htmlMeta: {
+    lang?: string;
+    charset?: string;
+    scriptCount: number;
+    stylesheetCount: number;
+    formCount: number;
+    linkCount: number;
+  };
+  consoleEntries: Array<{
+    level: (typeof LOCAL_BROWSER_CONSOLE_LEVELS)[number];
+    message: string;
+    source?: string;
+    line?: number;
+    column?: number;
+    stack?: string;
+    timestamp: string;
+  }>;
+  networkErrors: Array<{
+    url: string;
+    method: string;
+    status: number | null;
+    statusText?: string;
+    errorText?: string;
+    durationMs?: number;
+    timestamp: string;
+  }>;
+  redactionCount: number;
+}
+
+type LocalBrowserUrlValidationView =
+  | {
+    ok: true;
+    normalizedUrl: string;
+    origin: string;
+    protocol: 'http:' | 'https:';
+    hostname: string;
+    port: string;
+    matchSource: (typeof LOCAL_BROWSER_MATCH_SOURCES)[number];
+  }
+  | {
+    ok: false;
+    errorCode: string;
+    reason: string;
+  };
+
+function projectBrowserAllowlist(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 32)
+    .map((item) => item.trim().slice(0, 256));
+}
+
+function projectLocalBrowserUrlValidation(raw: unknown): LocalBrowserUrlValidationView {
+  if (!isLocalRecord(raw)) {
+    return { ok: false, errorCode: 'invalid_url', reason: 'invalid_url' };
+  }
+  if (raw.ok === true) {
+    const protocol = raw.protocol === 'https:' ? 'https:' : 'http:';
+    return {
+      ok: true,
+      normalizedUrl: boundedText(raw.normalizedUrl, 2048),
+      origin: boundedText(raw.origin, 256),
+      protocol,
+      hostname: boundedText(raw.hostname, 256),
+      port: boundedText(raw.port, 16),
+      matchSource: oneOf(raw.matchSource, LOCAL_BROWSER_MATCH_SOURCES, 'default_localhost'),
+    };
+  }
+  return {
+    ok: false,
+    errorCode: boundedText(raw.errorCode, 64) || 'invalid_url',
+    reason: boundedText(raw.reason, 240) || 'invalid_url',
+  };
+}
+
+function projectLocalBrowserSnapshot(raw: unknown): LocalBrowserSnapshotView | null {
+  if (!isLocalRecord(raw)) return null;
+  const id = boundedText(raw.id, 128);
+  const url = boundedText(raw.url, 2048);
+  const finalUrl = boundedText(raw.finalUrl, 2048);
+  if (!id || !url) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+
+  const responseHeaders: Record<string, string> = {};
+  if (isLocalRecord(raw.responseHeaders)) {
+    for (const [k, v] of Object.entries(raw.responseHeaders)) {
+      const lower = k.toLowerCase();
+      if (!LOCAL_BROWSER_ALLOWED_RESPONSE_HEADERS.has(lower)) continue;
+      if (typeof v === 'string') responseHeaders[lower] = v.slice(0, 512);
+    }
+  }
+
+  const headings: LocalBrowserSnapshotView['headings'] = [];
+  if (Array.isArray(raw.headings)) {
+    for (const item of raw.headings.slice(0, 40)) {
+      if (!isLocalRecord(item)) continue;
+      const lvl = typeof item.level === 'number' && Number.isInteger(item.level) && item.level >= 1 && item.level <= 6
+        ? (item.level as 1 | 2 | 3 | 4 | 5 | 6)
+        : 1;
+      const text = boundedText(item.text, 240);
+      if (!text) continue;
+      const hId = boundedText(item.id, 128);
+      headings.push({ level: lvl, text, ...(hId ? { id: hId } : {}) });
+    }
+  }
+
+  const interactiveControls: LocalBrowserSnapshotView['interactiveControls'] = [];
+  if (Array.isArray(raw.interactiveControls)) {
+    for (const item of raw.interactiveControls.slice(0, 60)) {
+      if (!isLocalRecord(item)) continue;
+      const tag = oneOf(item.tag, LOCAL_BROWSER_CONTROL_TAGS, 'button');
+      const label = boundedText(item.label, 240);
+      const ctrlType = boundedText(item.type, 40);
+      const role = boundedText(item.role, 40);
+      const name = boundedText(item.name, 128);
+      const ctrlId = boundedText(item.id, 128);
+      const href = boundedText(item.href, 512);
+      interactiveControls.push({
+        tag,
+        label,
+        disabled: item.disabled === true,
+        ...(ctrlType ? { type: ctrlType } : {}),
+        ...(role ? { role } : {}),
+        ...(name ? { name } : {}),
+        ...(ctrlId ? { id: ctrlId } : {}),
+        ...(href ? { href } : {}),
+      });
+    }
+  }
+
+  const rawMeta = isLocalRecord(raw.htmlMeta) ? raw.htmlMeta : {};
+  const metaLang = boundedText(rawMeta.lang, 32);
+  const metaCharset = boundedText(rawMeta.charset, 32);
+
+  const consoleEntries: LocalBrowserSnapshotView['consoleEntries'] = [];
+  if (Array.isArray(raw.consoleEntries)) {
+    for (const item of raw.consoleEntries.slice(0, 50)) {
+      if (!isLocalRecord(item)) continue;
+      const message = boundedText(item.message, 1024);
+      if (!message) continue;
+      const source = boundedText(item.source, 512);
+      const stack = boundedText(item.stack, 1024);
+      const line = typeof item.line === 'number' && Number.isFinite(item.line) ? Math.trunc(item.line) : undefined;
+      const column = typeof item.column === 'number' && Number.isFinite(item.column) ? Math.trunc(item.column) : undefined;
+      consoleEntries.push({
+        level: oneOf(item.level, LOCAL_BROWSER_CONSOLE_LEVELS, 'info'),
+        message,
+        timestamp: boundedText(item.timestamp, 64),
+        ...(source ? { source } : {}),
+        ...(line !== undefined ? { line } : {}),
+        ...(column !== undefined ? { column } : {}),
+        ...(stack ? { stack } : {}),
+      });
+    }
+  }
+
+  const networkErrors: LocalBrowserSnapshotView['networkErrors'] = [];
+  if (Array.isArray(raw.networkErrors)) {
+    for (const item of raw.networkErrors.slice(0, 50)) {
+      if (!isLocalRecord(item)) continue;
+      const errUrl = boundedText(item.url, 1024);
+      if (!errUrl) continue;
+      const status = typeof item.status === 'number' && Number.isFinite(item.status)
+        ? Math.trunc(item.status)
+        : null;
+      const statusText = boundedText(item.statusText, 128);
+      const errorText = boundedText(item.errorText, 512);
+      const durationMs = typeof item.durationMs === 'number' && Number.isFinite(item.durationMs) && item.durationMs >= 0
+        ? Math.trunc(item.durationMs)
+        : undefined;
+      networkErrors.push({
+        url: errUrl,
+        method: boundedText(item.method, 16) || 'GET',
+        status,
+        timestamp: boundedText(item.timestamp, 64),
+        ...(statusText ? { statusText } : {}),
+        ...(errorText ? { errorText } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+      });
+    }
+  }
+
+  return {
+    id,
+    url,
+    finalUrl: finalUrl || url,
+    origin: boundedText(raw.origin, 256),
+    matchSource: oneOf(raw.matchSource, LOCAL_BROWSER_MATCH_SOURCES, 'default_localhost'),
+    capturedAt: boundedText(raw.capturedAt, 64),
+    durationMs: nonNeg(raw.durationMs),
+    httpStatus: nonNeg(raw.httpStatus),
+    httpStatusText: boundedText(raw.httpStatusText, 128),
+    contentType: boundedText(raw.contentType, 160),
+    bodyBytes: nonNeg(raw.bodyBytes),
+    bodyTruncated: raw.bodyTruncated === true,
+    redirectsFollowed: nonNeg(raw.redirectsFollowed),
+    responseHeaders,
+    title: boundedText(raw.title, 256),
+    metaDescription: boundedText(raw.metaDescription, 512),
+    headings,
+    interactiveControls,
+    domTextSummary: typeof raw.domTextSummary === 'string' ? raw.domTextSummary.slice(0, 8 * 1024) : '',
+    domTextTruncated: raw.domTextTruncated === true,
+    htmlMeta: {
+      ...(metaLang ? { lang: metaLang } : {}),
+      ...(metaCharset ? { charset: metaCharset } : {}),
+      scriptCount: nonNeg(rawMeta.scriptCount),
+      stylesheetCount: nonNeg(rawMeta.stylesheetCount),
+      formCount: nonNeg(rawMeta.formCount),
+      linkCount: nonNeg(rawMeta.linkCount),
+    },
+    consoleEntries,
+    networkErrors,
+    redactionCount: nonNeg(raw.redactionCount),
+  };
+}
+
+/** Wave 58 DESKTOP-2：工作区 Hooks & 本地 MCP 只读检查与演练白名单投影（绝不透出明文密钥与原始绝对路径）。 */
+const LOCAL_HOOK_CONFIG_STATUSES = [
+  'loaded',
+  'missing',
+  'unsafe_path',
+  'too_large',
+  'parse_error',
+  'invalid_schema',
+] as const;
+const LOCAL_HOOK_EVENTS_BRIDGE = ['PreToolUse', 'PostToolUse', 'OnSessionStop'] as const;
+const LOCAL_HOOK_ACTIONS_BRIDGE = ['deny_tool', 'require_approval', 'redact_output', 'notify_banner'] as const;
+const LOCAL_HOOK_SEVERITIES_BRIDGE = ['info', 'warning', 'danger'] as const;
+const LOCAL_HOOK_DECISIONS_BRIDGE = ['allow', 'require_approval', 'deny'] as const;
+const LOCAL_HOOK_STOP_STATUSES_BRIDGE = ['succeeded', 'failed', 'aborted', 'stopped'] as const;
+const LOCAL_MCP_TRANSPORTS_BRIDGE = ['stdio', 'http', 'sse', 'unknown'] as const;
+const MASKED_MCP_ENV_CONSTANT = '••••••••';
+
+interface LocalHookValidationIssueView {
+  code: string;
+  message: string;
+  ruleIndex?: number;
+  ruleId?: string;
+  field?: string;
+}
+
+interface LocalHookRuleView {
+  id: string;
+  name?: string;
+  description?: string;
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  enabled: boolean;
+  action: (typeof LOCAL_HOOK_ACTIONS_BRIDGE)[number];
+  matcher: {
+    tool?: string;
+    pathPrefix?: string;
+    pathGlob?: string;
+    argRegex?: string;
+  };
+  reason?: string;
+  message?: string;
+  severity: (typeof LOCAL_HOOK_SEVERITIES_BRIDGE)[number];
+  pattern?: string;
+  literal?: boolean;
+  flags?: string;
+  replacement?: string;
+  sessionStatuses?: Array<(typeof LOCAL_HOOK_STOP_STATUSES_BRIDGE)[number]>;
+}
+
+interface LoadedLocalHooksConfigView {
+  workspaceRoot: string;
+  configPath: string;
+  status: (typeof LOCAL_HOOK_CONFIG_STATUSES)[number];
+  version: number;
+  sizeBytes: number;
+  rules: LocalHookRuleView[];
+  issues: LocalHookValidationIssueView[];
+  loadedAt: string;
+}
+
+interface LocalMcpServerBridgeView {
+  name: string;
+  transport: (typeof LOCAL_MCP_TRANSPORTS_BRIDGE)[number];
+  enabled: boolean;
+  command?: string;
+  args: string[];
+  url?: string;
+  envKeys: string[];
+  maskedEnv: Array<{ key: string; masked: '••••••••'; sensitive: boolean }>;
+  hasEnvSecrets: boolean;
+  headerKeys: string[];
+  hasHeaderSecrets: boolean;
+}
+
+interface WorkspaceLocalMcpInspectionView {
+  workspaceRoot: string;
+  sourcePath: '.acf/mcp.json' | '.mcp.json' | null;
+  status: (typeof LOCAL_HOOK_CONFIG_STATUSES)[number];
+  sizeBytes: number;
+  servers: LocalMcpServerBridgeView[];
+  issues: LocalHookValidationIssueView[];
+  inspectedAt: string;
+}
+
+interface WorkspaceHooksAndMcpSnapshotView {
+  hooks: LoadedLocalHooksConfigView;
+  mcp: WorkspaceLocalMcpInspectionView;
+}
+
+interface LocalHookMatchedRuleView {
+  ruleId: string;
+  ruleName?: string;
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  action: (typeof LOCAL_HOOK_ACTIONS_BRIDGE)[number];
+  severity: (typeof LOCAL_HOOK_SEVERITIES_BRIDGE)[number];
+  reason?: string;
+  message?: string;
+}
+
+interface LocalHookNoticeView {
+  ruleId: string;
+  ruleName?: string;
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  severity: (typeof LOCAL_HOOK_SEVERITIES_BRIDGE)[number];
+  message: string;
+}
+
+interface DryRunHookResultView {
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  toolName: string;
+  path?: string;
+  decision: (typeof LOCAL_HOOK_DECISIONS_BRIDGE)[number];
+  reason?: string;
+  matchedRules: LocalHookMatchedRuleView[];
+  notices: LocalHookNoticeView[];
+  redactedOutput?: string;
+  redactionCount: number;
+  appliedRedactionRuleIds: string[];
+}
+
+function projectHookIssues(raw: unknown): LocalHookValidationIssueView[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LocalHookValidationIssueView[] = [];
+  for (const item of raw.slice(0, 64)) {
+    if (!isLocalRecord(item)) continue;
+    const code = boundedText(item.code, 64);
+    const message = safeLocalText(item.message, 320);
+    if (!code || !message) continue;
+    const ruleId = boundedText(item.ruleId, 128);
+    const field = boundedText(item.field, 128);
+    const ruleIndex = typeof item.ruleIndex === 'number' && Number.isInteger(item.ruleIndex) && item.ruleIndex >= 0
+      ? item.ruleIndex
+      : undefined;
+    out.push({
+      code,
+      message,
+      ...(ruleIndex !== undefined ? { ruleIndex } : {}),
+      ...(ruleId ? { ruleId } : {}),
+      ...(field ? { field } : {}),
+    });
+  }
+  return out;
+}
+
+function projectHookRules(raw: unknown): LocalHookRuleView[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LocalHookRuleView[] = [];
+  for (const item of raw.slice(0, 64)) {
+    if (!isLocalRecord(item)) continue;
+    const id = boundedText(item.id, 128);
+    if (!id) continue;
+    const mRaw = isLocalRecord(item.matcher) ? item.matcher : {};
+    const tool = boundedText(mRaw.tool, 256);
+    const pathPrefix = boundedText(mRaw.pathPrefix, 512);
+    const pathGlob = boundedText(mRaw.pathGlob, 256);
+    const argRegex = boundedText(mRaw.argRegex, 256);
+    const name = boundedText(item.name, 160);
+    const description = boundedText(item.description, 320);
+    const reason = boundedText(item.reason, 320);
+    const message = boundedText(item.message, 320);
+    const pattern = boundedText(item.pattern, 256);
+    const flags = boundedText(item.flags, 16);
+    const replacement = boundedText(item.replacement, 128);
+    const sessionStatuses = Array.isArray(item.sessionStatuses)
+      ? item.sessionStatuses
+        .filter((s): s is (typeof LOCAL_HOOK_STOP_STATUSES_BRIDGE)[number] =>
+          typeof s === 'string' && (LOCAL_HOOK_STOP_STATUSES_BRIDGE as readonly string[]).includes(s))
+        .slice(0, 8)
+      : undefined;
+    out.push({
+      id,
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
+      event: oneOf(item.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+      enabled: item.enabled !== false,
+      action: oneOf(item.action, LOCAL_HOOK_ACTIONS_BRIDGE, 'notify_banner'),
+      matcher: {
+        ...(tool ? { tool } : {}),
+        ...(pathPrefix ? { pathPrefix } : {}),
+        ...(pathGlob ? { pathGlob } : {}),
+        ...(argRegex ? { argRegex } : {}),
+      },
+      ...(reason ? { reason } : {}),
+      ...(message ? { message } : {}),
+      severity: oneOf(item.severity, LOCAL_HOOK_SEVERITIES_BRIDGE, 'info'),
+      ...(pattern ? { pattern } : {}),
+      ...(item.literal === true ? { literal: true } : {}),
+      ...(flags ? { flags } : {}),
+      ...(replacement ? { replacement } : {}),
+      ...(sessionStatuses && sessionStatuses.length > 0 ? { sessionStatuses } : {}),
+    });
+  }
+  return out;
+}
+
+function projectWorkspaceHooksAndMcpSnapshot(raw: unknown): WorkspaceHooksAndMcpSnapshotView | null {
+  if (!isLocalRecord(raw) || !isLocalRecord(raw.hooks) || !isLocalRecord(raw.mcp)) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  const h = raw.hooks;
+  const m = raw.mcp;
+
+  const servers: LocalMcpServerBridgeView[] = [];
+  if (Array.isArray(m.servers)) {
+    for (const item of m.servers.slice(0, 64)) {
+      if (!isLocalRecord(item)) continue;
+      const name = boundedText(item.name, 120);
+      if (!name) continue;
+      const command = boundedText(item.command, 200);
+      const url = boundedText(item.url, 512);
+      const args = Array.isArray(item.args)
+        ? item.args.slice(0, 48).map((a) => boundedText(a, 240)).filter(Boolean)
+        : [];
+      const envKeys = Array.isArray(item.envKeys)
+        ? item.envKeys.slice(0, 64).map((k) => boundedText(k, 128)).filter(Boolean)
+        : [];
+      const maskedEnv: LocalMcpServerBridgeView['maskedEnv'] = [];
+      if (Array.isArray(item.maskedEnv)) {
+        for (const entry of item.maskedEnv.slice(0, 64)) {
+          if (!isLocalRecord(entry)) continue;
+          const key = boundedText(entry.key, 128);
+          if (!key) continue;
+          // Constant mask literal: never propagate any raw env value or secret metadata across IPC.
+          maskedEnv.push({
+            key,
+            masked: MASKED_MCP_ENV_CONSTANT,
+            sensitive: entry.sensitive === true,
+          });
+        }
+      }
+      const headerKeys = Array.isArray(item.headerKeys)
+        ? item.headerKeys.slice(0, 32).map((k) => boundedText(k, 128)).filter(Boolean)
+        : [];
+      servers.push({
+        name,
+        transport: oneOf(item.transport, LOCAL_MCP_TRANSPORTS_BRIDGE, 'unknown'),
+        enabled: item.enabled !== false,
+        ...(command ? { command } : {}),
+        args,
+        ...(url ? { url } : {}),
+        envKeys,
+        maskedEnv,
+        hasEnvSecrets: item.hasEnvSecrets === true,
+        headerKeys,
+        hasHeaderSecrets: item.hasHeaderSecrets === true,
+      });
+    }
+  }
+
+  const sourcePath: '.acf/mcp.json' | '.mcp.json' | null =
+    m.sourcePath === '.acf/mcp.json' || m.sourcePath === '.mcp.json' ? m.sourcePath : null;
+
+  return {
+    hooks: {
+      // Never echo raw absolute workspaceRoot back through preload.
+      workspaceRoot: '',
+      configPath: boundedText(h.configPath, 128) || '.acf/hooks.json',
+      status: oneOf(h.status, LOCAL_HOOK_CONFIG_STATUSES, 'missing'),
+      version: nonNeg(h.version) || 1,
+      sizeBytes: nonNeg(h.sizeBytes),
+      rules: projectHookRules(h.rules),
+      issues: projectHookIssues(h.issues),
+      loadedAt: boundedText(h.loadedAt, 64),
+    },
+    mcp: {
+      workspaceRoot: '',
+      sourcePath,
+      status: oneOf(m.status, LOCAL_HOOK_CONFIG_STATUSES, 'missing'),
+      sizeBytes: nonNeg(m.sizeBytes),
+      servers,
+      issues: projectHookIssues(m.issues),
+      inspectedAt: boundedText(m.inspectedAt, 64),
+    },
+  };
+}
+
+function projectDryRunHookResult(raw: unknown): DryRunHookResultView | null {
+  if (!isLocalRecord(raw)) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  const matchedRules: LocalHookMatchedRuleView[] = [];
+  if (Array.isArray(raw.matchedRules)) {
+    for (const item of raw.matchedRules.slice(0, 64)) {
+      if (!isLocalRecord(item)) continue;
+      const ruleId = boundedText(item.ruleId, 128);
+      if (!ruleId) continue;
+      const ruleName = boundedText(item.ruleName, 160);
+      const reason = boundedText(item.reason, 320);
+      const message = boundedText(item.message, 320);
+      matchedRules.push({
+        ruleId,
+        ...(ruleName ? { ruleName } : {}),
+        event: oneOf(item.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+        action: oneOf(item.action, LOCAL_HOOK_ACTIONS_BRIDGE, 'notify_banner'),
+        severity: oneOf(item.severity, LOCAL_HOOK_SEVERITIES_BRIDGE, 'info'),
+        ...(reason ? { reason } : {}),
+        ...(message ? { message } : {}),
+      });
+    }
+  }
+  const notices: LocalHookNoticeView[] = [];
+  if (Array.isArray(raw.notices)) {
+    for (const item of raw.notices.slice(0, 16)) {
+      if (!isLocalRecord(item)) continue;
+      const ruleId = boundedText(item.ruleId, 128);
+      const message = boundedText(item.message, 320);
+      if (!ruleId || !message) continue;
+      const ruleName = boundedText(item.ruleName, 160);
+      notices.push({
+        ruleId,
+        ...(ruleName ? { ruleName } : {}),
+        event: oneOf(item.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+        severity: oneOf(item.severity, LOCAL_HOOK_SEVERITIES_BRIDGE, 'info'),
+        message,
+      });
+    }
+  }
+  const relPath = boundedText(raw.path, 1024);
+  const reason = boundedText(raw.reason, 320);
+  const appliedRedactionRuleIds = Array.isArray(raw.appliedRedactionRuleIds)
+    ? raw.appliedRedactionRuleIds.slice(0, 64).map((id) => boundedText(id, 128)).filter(Boolean)
+    : [];
+  return {
+    event: oneOf(raw.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+    toolName: boundedText(raw.toolName, 256),
+    ...(relPath ? { path: relPath } : {}),
+    decision: oneOf(raw.decision, LOCAL_HOOK_DECISIONS_BRIDGE, 'allow'),
+    ...(reason ? { reason } : {}),
+    matchedRules,
+    notices,
+    ...(typeof raw.redactedOutput === 'string'
+      ? { redactedOutput: raw.redactedOutput.slice(0, 256 * 1024) }
+      : {}),
+    redactionCount: nonNeg(raw.redactionCount),
+    appliedRedactionRuleIds,
+  };
+}
+
 // 中台连接状态/本机程序：字段白名单投影。凭据字段在此处被结构性丢弃。
 const CONNECTION_STATE_VALUES = ['unconfigured', 'connecting', 'connected', 'unreachable', 'auth_invalid'] as const;
 const CONNECTION_REASON_VALUES = ['unconfigured', 'not_probed', 'ok', 'network', 'unauthorized', 'version', 'timeout'] as const;
@@ -3051,6 +3656,159 @@ contextBridge.exposeInMainWorld('electronAPI', {
         () => ipcRenderer.invoke('localAgent:terminalLastFailedBlock', { sessionId: asString(sessionId, 256) }),
         (data) => (data === null ? null : projectTerminalCommandBlock(data)),
       ),
+    // Wave 58 DESKTOP-1：本地协同浏览快照与只读 Console/DOM 检查器（仅本地/显式白名单 + 字段白名单投影）。
+    captureBrowserSnapshot: async (input: {
+      url: string;
+      allowlist?: readonly string[];
+      timeoutMs?: number;
+    }): Promise<
+      | { ok: true; data: LocalBrowserSnapshotView }
+      | { ok: false; error: string; errorCode?: string }
+    > => {
+      const value = localAgentInput(input);
+      const url = asString(value.url, 2048);
+      const allowlist = Array.isArray(value.allowlist)
+        ? projectBrowserAllowlist(value.allowlist)
+        : undefined;
+      const timeoutMs =
+        typeof value.timeoutMs === 'number' && Number.isFinite(value.timeoutMs)
+          ? Math.min(15_000, Math.max(100, Math.trunc(value.timeoutMs)))
+          : undefined;
+      try {
+        const res: unknown = await ipcRenderer.invoke('localAgent:captureBrowserSnapshot', {
+          url,
+          ...(allowlist && allowlist.length > 0 ? { allowlist } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
+        if (!isLocalRecord(res) || res.ok !== true) {
+          const errorCode = isLocalRecord(res) ? boundedText(res.errorCode, 64) : '';
+          const error = isLocalRecord(res) && typeof res.error === 'string'
+            ? res.error.slice(0, 240)
+            : 'local_browser_capture_failed';
+          return { ok: false, error, ...(errorCode ? { errorCode } : {}) };
+        }
+        const projected = projectLocalBrowserSnapshot(res.data);
+        if (!projected) {
+          return { ok: false, error: 'invalid_browser_snapshot', errorCode: 'fetch_failed' };
+        }
+        return { ok: true, data: projected };
+      } catch {
+        return { ok: false, error: 'local_browser_capture_failed', errorCode: 'fetch_failed' };
+      }
+    },
+    validateBrowserUrl: (input: string | { url: string; allowlist?: readonly string[] }) => {
+      const payload = typeof input === 'string'
+        ? { url: asString(input, 2048) }
+        : {
+          url: asString(localAgentInput(input).url, 2048),
+          ...(Array.isArray(localAgentInput(input).allowlist)
+            ? { allowlist: projectBrowserAllowlist(localAgentInput(input).allowlist) }
+            : {}),
+        };
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:validateBrowserUrl', payload),
+        (data) => projectLocalBrowserUrlValidation(data),
+      );
+    },
+    getBrowserAllowlist: () =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:getBrowserAllowlist'),
+        (data) => projectBrowserAllowlist(data),
+      ),
+    setBrowserAllowlist: (entries: readonly string[]) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:setBrowserAllowlist', projectBrowserAllowlist(entries)),
+        (data) => projectBrowserAllowlist(data),
+      ),
+    formatBrowserErrorsPrompt: (input: {
+      snapshot?: LocalBrowserSnapshotView;
+      locale?: 'zh' | 'en';
+      maxBytes?: number;
+      includeDomSummary?: boolean;
+    }) => {
+      const value = localAgentInput(input);
+      const snapshot = isLocalRecord(value.snapshot)
+        ? projectLocalBrowserSnapshot(value.snapshot)
+        : null;
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:formatBrowserErrorsPrompt', {
+          ...(snapshot ? { snapshot } : {}),
+          locale: value.locale === 'en' ? 'en' : 'zh',
+          ...(typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes)
+            ? { maxBytes: Math.min(4096, Math.max(256, Math.trunc(value.maxBytes))) }
+            : {}),
+          ...(typeof value.includeDomSummary === 'boolean'
+            ? { includeDomSummary: value.includeDomSummary }
+            : {}),
+        }),
+        (data) => (typeof data === 'string' ? data.slice(0, 4096) : ''),
+      );
+    },
+    // Wave 58 DESKTOP-2：工作区声明式 Hooks 与脱敏本地 MCP 检查/演练（强制常量掩码，零明文密钥）。
+    inspectWorkspaceHooksAndMcp: (input: {
+      sessionId?: string;
+      workspaceRoot?: string;
+      root?: string;
+    }) => {
+      const value = localAgentInput(input);
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:inspectWorkspaceHooksAndMcp', {
+          ...(typeof value.sessionId === 'string' && value.sessionId.trim()
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+          ...(typeof value.workspaceRoot === 'string' && value.workspaceRoot.trim()
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.root === 'string' && value.root.trim()
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+        }),
+        (data) => projectWorkspaceHooksAndMcpSnapshot(data),
+      );
+    },
+    dryRunWorkspaceHooks: (input: {
+      sessionId?: string;
+      workspaceRoot?: string;
+      root?: string;
+      event?: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+      toolName: string;
+      path?: string;
+      argsText?: string;
+      sampleOutput?: string;
+      sessionStatus?: (typeof LOCAL_HOOK_STOP_STATUSES_BRIDGE)[number];
+    }) => {
+      const value = localAgentInput(input);
+      const event = oneOf(value.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse');
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:dryRunWorkspaceHooks', {
+          ...(typeof value.sessionId === 'string' && value.sessionId.trim()
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+          ...(typeof value.workspaceRoot === 'string' && value.workspaceRoot.trim()
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.root === 'string' && value.root.trim()
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+          event,
+          toolName: typeof value.toolName === 'string' ? value.toolName.slice(0, 256) : '',
+          ...(typeof value.path === 'string' && value.path.trim()
+            ? { path: value.path.slice(0, 1024) }
+            : {}),
+          ...(typeof value.argsText === 'string' && value.argsText.length > 0
+            ? { argsText: value.argsText.slice(0, 16 * 1024) }
+            : {}),
+          ...(typeof value.sampleOutput === 'string'
+            ? { sampleOutput: value.sampleOutput.slice(0, 256 * 1024) }
+            : {}),
+          ...(typeof value.sessionStatus === 'string'
+            && (LOCAL_HOOK_STOP_STATUSES_BRIDGE as readonly string[]).includes(value.sessionStatus)
+            ? { sessionStatus: value.sessionStatus }
+            : {}),
+        }),
+        (data) => projectDryRunHookResult(data),
+      );
+    },
   },
 
   // C-CORE 文件上下文：只回有界相对路径 / 有界内容，绝对路径与主进程 size 不进 renderer。

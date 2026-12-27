@@ -85,6 +85,8 @@ export interface LocalPlanApprovalGrant {
   skippedStepIds: string[];
   targetMode: LocalPlanTargetMode;
   allowedScope: LocalPlanAllowedScope;
+  /** Persisted count of side-effecting actions already consumed under this grant across turns. */
+  sideEffectsUsed?: number;
   sessionId?: string;
   workspaceRoot?: string;
   approvedAt: string;
@@ -261,27 +263,80 @@ export function normalizeLocalScopePath(
   const slashNormalized = candidate.replace(/\\/g, '/');
   const rawSegments = slashNormalized.split('/');
   const cleanSegments: string[] = [];
+  let sawDot = false;
 
   for (const seg of rawSegments) {
-    if (seg === '' || seg === '.') continue;
+    if (seg === '') continue;
+    if (seg === '.') {
+      sawDot = true;
+      continue;
+    }
     if (seg === '..') return null;
     if (seg.includes(':')) return null; // Reject drive letters / ADS
     cleanSegments.push(seg);
   }
 
-  if (cleanSegments.length === 0) return null;
+  if (cleanSegments.length === 0) {
+    // Explicit workspace-root sentinel ('.' / './') — only for relative inputs, never absolute paths.
+    return !isWinAbs && !isPosixAbs && sawDot ? '.' : null;
+  }
   return cleanSegments.join('/');
 }
 
 /**
  * Segment-boundary containment check: `src/main/a.ts` is within `src/main`,
  * while `src/main-evil/a.ts` is NOT.
+ * The explicit workspace-root sentinel `'.'` matches any valid normalized
+ * workspace-relative path, while `'.'` is never inside a narrower subdirectory prefix.
  */
 export function isRelativePathWithinPrefix(relPath: string, prefix: string): boolean {
   const normPath = normalizeLocalScopePath(relPath);
   const normPrefix = normalizeLocalScopePath(prefix);
   if (!normPath || !normPrefix) return false;
+  if (normPrefix === '.') return true;
+  if (normPath === '.') return false;
   return normPath === normPrefix || normPath.startsWith(`${normPrefix}/`);
+}
+
+const MARKDOWN_CHECKBOX_RE = /^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)\[([ xX✓])\]\s+(.+?)\s*$/;
+const MARKDOWN_TICK_RE = /^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)✓\s+(.+?)\s*$/;
+const MARKDOWN_NUMBER_RE = /^\s{0,3}\d+[.)]\s+(.+?)\s*$/;
+
+function fnv1a32Base36(text: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Main-process mirror of renderer `parsePlanSteps` so runtime `planDigest`
+ * verification recomputes the exact same canonical step IDs & text from
+ * persisted Markdown plan steps without cross-layer renderer imports.
+ */
+export function parseLocalPlanStepsFromMarkdown(
+  input: string | null | undefined,
+): LocalPlanStepSpec[] {
+  if (typeof input !== 'string' || input.trim() === '') return [];
+  const steps: LocalPlanStepSpec[] = [];
+  for (const raw of input.split(/\r?\n/)) {
+    if (raw.trim() === '') continue;
+    const box = MARKDOWN_CHECKBOX_RE.exec(raw);
+    const tick = box ? null : MARKDOWN_TICK_RE.exec(raw);
+    const numbered = box || tick ? null : MARKDOWN_NUMBER_RE.exec(raw);
+    const text = box?.[2] ?? tick?.[1] ?? numbered?.[1];
+    if (text === undefined || text.trim() === '') continue;
+    const completed = Boolean(box && box[1] !== ' ') || Boolean(tick);
+    const index = steps.length + 1;
+    steps.push({
+      id: `plan-${index}-${fnv1a32Base36(text)}`,
+      text,
+      state: completed ? 'completed' : 'pending',
+    });
+  }
+  return steps;
 }
 
 function normalizeEstimatedSideEffects(value: unknown): number {
@@ -545,6 +600,16 @@ export function createLocalPlanApprovalGrant(
     input.workspaceRoot,
   );
 
+  if (
+    allowedScope.pathPrefixes.length === 0 &&
+    allowedScope.tools.some((tool) => PATH_REQUIRED_TOOLS.has(tool))
+  ) {
+    throw new LocalPlanScopeError(
+      'path_outside_scope',
+      'At least one allowed pathPrefix (or "." for explicit workspace root) is required when path-scoped tools are included',
+    );
+  }
+
   const approvedSet = new Set(
     approvedRaw
       .filter((id): id is string => typeof id === 'string')
@@ -579,6 +644,7 @@ export function createLocalPlanApprovalGrant(
     skippedStepIds,
     targetMode: input.targetMode,
     allowedScope,
+    sideEffectsUsed: 0,
     ...(sessionId ? { sessionId } : {}),
     ...(workspaceRoot ? { workspaceRoot } : {}),
     approvedAt: input.now ?? new Date().toISOString(),
@@ -615,7 +681,11 @@ export function assertActionWithinLocalPlanScope(
     !Array.isArray(grant.allowedScope.pathPrefixes) ||
     typeof grant.allowedScope.maxSideEffects !== 'number' ||
     !Number.isInteger(grant.allowedScope.maxSideEffects) ||
-    grant.allowedScope.maxSideEffects < 0
+    grant.allowedScope.maxSideEffects < 0 ||
+    (grant.sideEffectsUsed !== undefined &&
+      (typeof grant.sideEffectsUsed !== 'number' ||
+        !Number.isInteger(grant.sideEffectsUsed) ||
+        grant.sideEffectsUsed < 0))
   ) {
     throw new LocalPlanScopeError('invalid_grant', 'Malformed LocalPlanApprovalGrant');
   }
@@ -723,7 +793,7 @@ export function assertActionWithinLocalPlanScope(
 
   // 6. Side-effect budget check (defaults to sideEffect = true, fail closed)
   const isSideEffect = action.sideEffect !== false;
-  const used = action.sideEffectsUsed ?? 0;
+  const used = action.sideEffectsUsed ?? grant.sideEffectsUsed ?? 0;
   if (typeof used !== 'number' || !Number.isInteger(used) || used < 0) {
     throw new LocalPlanScopeError(
       'side_effect_budget_exceeded',

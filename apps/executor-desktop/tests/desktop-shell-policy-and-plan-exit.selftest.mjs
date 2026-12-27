@@ -82,8 +82,21 @@ function createUiStub() {
 function createInteractiveHarness() {
   const states = [];
   const refs = [];
+  const effects = [];
+  const cleanups = [];
   let stateCursor = 0;
   let refCursor = 0;
+  let effectCursor = 0;
+  let pendingEffects = [];
+
+  function depsChanged(prev, next) {
+    if (!prev || !next) return true;
+    if (prev.length !== next.length) return true;
+    for (let i = 0; i < prev.length; i += 1) {
+      if (!Object.is(prev[i], next[i])) return true;
+    }
+    return false;
+  }
 
   const reactShim = {
     __esModule: true,
@@ -120,6 +133,15 @@ function createInteractiveHarness() {
       }
       return refs[idx];
     },
+    useEffect(fn, deps) {
+      const idx = effectCursor;
+      effectCursor += 1;
+      const prev = effects[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        effects[idx] = { fn, deps };
+        pendingEffects.push({ idx, fn });
+      }
+    },
   };
   reactShim.default = reactShim;
 
@@ -134,10 +156,41 @@ function createInteractiveHarness() {
     },
   );
 
+  function flushEffects() {
+    const queue = pendingEffects;
+    pendingEffects = [];
+    let ran = false;
+    for (const item of queue) {
+      ran = true;
+      if (typeof cleanups[item.idx] === 'function') {
+        cleanups[item.idx]();
+        cleanups[item.idx] = undefined;
+      }
+      const cleanup = item.fn();
+      if (typeof cleanup === 'function') {
+        cleanups[item.idx] = cleanup;
+      }
+    }
+    return ran;
+  }
+
   function render(Component, props) {
     stateCursor = 0;
     refCursor = 0;
-    return Component(props);
+    effectCursor = 0;
+    pendingEffects = [];
+    const tree = Component(props);
+    if (flushEffects()) {
+      // Re-render once if an effect updated state (mirrors React commit-phase re-render).
+      stateCursor = 0;
+      refCursor = 0;
+      effectCursor = 0;
+      pendingEffects = [];
+      const nextTree = Component(props);
+      flushEffects();
+      return nextTree;
+    }
+    return tree;
   }
 
   function findAll(node, predicate, out = []) {
@@ -842,6 +895,217 @@ await check('StructuredPlanExitCard: interactive approval flow narrows scope and
         stepId: 'step-1',
       }),
     (err) => err instanceof planExit.LocalPlanScopeError && err.code === 'path_outside_scope',
+  );
+});
+
+await check('[W58 P1-1]: workspace-root sentinel "." supports plain Markdown plans while keeping fail-closed guards', () => {
+  // 1. Path normalization & containment semantics for '.'
+  assert.equal(planExit.normalizeLocalScopePath('.'), '.');
+  assert.equal(planExit.normalizeLocalScopePath('./'), '.');
+  assert.equal(planExit.normalizeLocalScopePath('.\\'), '.');
+  assert.equal(planExit.normalizeLocalScopePath('..'), null);
+  assert.equal(planExit.normalizeLocalScopePath('./..'), null);
+  assert.equal(planExit.normalizeLocalScopePath('/etc/passwd'), null);
+  assert.equal(planExit.normalizeLocalScopePath('~/secret'), null);
+
+  assert.equal(planExit.isRelativePathWithinPrefix('src/a.ts', '.'), true);
+  assert.equal(planExit.isRelativePathWithinPrefix('README.md', '.'), true);
+  assert.equal(planExit.isRelativePathWithinPrefix('.', '.'), true);
+  assert.equal(planExit.isRelativePathWithinPrefix('../outside.ts', '.'), false);
+  assert.equal(planExit.isRelativePathWithinPrefix('/etc/passwd', '.'), false);
+  assert.equal(planExit.isRelativePathWithinPrefix('.', 'src/main'), false, 'must never widen subdirectory prefix to "."');
+
+  // 2. Main-process Markdown step parser matches renderer parsePlanSteps bit-for-bit
+  const rendererPlanStepsMod = loadTs('src/renderer/local-agent/conversation/planSteps.ts');
+  const markdown = '1. Update main entry\n- [x] Verify tests\n- [ ] Document changes';
+  const mainParsed = planExit.parseLocalPlanStepsFromMarkdown(markdown);
+  const rendererParsed = rendererPlanStepsMod.parsePlanSteps(markdown);
+  assert.deepEqual(mainParsed, rendererParsed);
+  assert.equal(
+    planExit.computeLocalPlanDigest(mainParsed),
+    ssrCardMod.computePlanStepsDigest(rendererParsed),
+  );
+
+  // 3. createLocalPlanApprovalGrant STILL rejects empty pathPrefixes when path-scoped tools are included
+  assert.throws(
+    () =>
+      planExit.createLocalPlanApprovalGrant({
+        steps: mainParsed,
+        approvedStepIds: mainParsed.map((s) => s.id),
+        targetMode: 'guarded',
+        requestedScope: { pathPrefixes: [] },
+      }),
+    (err) => err instanceof planExit.LocalPlanScopeError && err.code === 'path_outside_scope',
+  );
+  assert.throws(
+    () =>
+      planExit.createLocalPlanApprovalGrant({
+        steps: mainParsed,
+        approvedStepIds: mainParsed.map((s) => s.id),
+        targetMode: 'guarded',
+      }),
+    (err) => err instanceof planExit.LocalPlanScopeError && err.code === 'path_outside_scope',
+  );
+  // Read-only tool list with empty pathPrefixes remains allowed
+  const readOnlyGrant = planExit.createLocalPlanApprovalGrant({
+    steps: mainParsed,
+    approvedStepIds: [mainParsed[0].id],
+    targetMode: 'guarded',
+    requestedScope: { tools: ['local.preflight'], pathPrefixes: [] },
+  });
+  assert.deepEqual(readOnlyGrant.allowedScope.pathPrefixes, []);
+
+  // 4. Attempting to widen a step with explicit ['src/main'] to ['.'] is rejected fail-closed
+  assert.throws(
+    () =>
+      planExit.createLocalPlanApprovalGrant({
+        steps: SAMPLE_STEPS,
+        approvedStepIds: ['step-1'],
+        targetMode: 'guarded',
+        requestedScope: { pathPrefixes: ['.'] },
+      }),
+    (err) => err instanceof planExit.LocalPlanScopeError && err.code === 'path_outside_scope',
+  );
+
+  // 5. Plain Markdown steps in StructuredPlanExitCard default to ['.'] with bilingual workspace badge
+  const Card = ssrCardMod.default;
+  const htmlZh = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(Card, { steps: mainParsed, locale: 'zh', onApproveScopedPlan: () => {} }),
+  );
+  assert.ok(htmlZh.includes('&quot;.&quot; (整个工作区)'), 'zh badge must clearly label "." (整个工作区)');
+  const htmlEn = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(Card, { steps: mainParsed, locale: 'en', onApproveScopedPlan: () => {} }),
+  );
+  assert.ok(htmlEn.includes('&quot;.&quot; (Entire workspace)'), 'en badge must clearly label "." (Entire workspace)');
+
+  // 6. End-to-end plain Markdown card submission -> grant -> runtime scope enforcement & narrowing
+  const harness = createInteractiveHarness();
+  const interactiveMod = loadTs(
+    'src/renderer/local-agent/components/StructuredPlanExitCard.tsx',
+    {
+      react: harness.reactShim,
+      'lucide-react': harness.lucideStub,
+      '../../i18n': { getRendererLocale: () => 'en' },
+      '../../ui': createUiStub(),
+    },
+    true,
+  );
+  const InteractiveCard = interactiveMod.default;
+  const submissions = [];
+  const props = {
+    steps: mainParsed,
+    locale: 'en',
+    onApproveScopedPlan: (payload) => submissions.push(payload),
+  };
+
+  let tree = harness.render(InteractiveCard, props);
+  const initialChips = harness
+    .findAll(tree, (n) => n.props?.['data-testid'] === 'wb-plan-exit-prefix-chip')
+    .map((n) => n.props['data-prefix']);
+  assert.deepEqual(initialChips, ['.']);
+
+  harness.findByTestId(tree, 'wb-plan-exit-approve').props.onClick();
+  assert.equal(submissions.length, 1);
+  assert.deepEqual(submissions[0].allowedScope.pathPrefixes, ['.']);
+
+  const grant = planExit.createLocalPlanApprovalGrant({
+    steps: mainParsed,
+    approvedStepIds: submissions[0].approvedStepIds,
+    targetMode: submissions[0].targetMode,
+    expectedPlanDigest: submissions[0].planDigest,
+    requestedScope: submissions[0].allowedScope,
+  });
+  assert.deepEqual(grant.allowedScope.pathPrefixes, ['.']);
+  assert.equal(grant.sideEffectsUsed, 0);
+  assert.equal(
+    planExit.assertActionWithinLocalPlanScope(grant, {
+      tool: 'local.edit',
+      path: 'src/app.ts',
+      planDigest: submissions[0].planDigest,
+    }).ok,
+    true,
+  );
+  assert.throws(
+    () =>
+      planExit.assertActionWithinLocalPlanScope(grant, {
+        tool: 'local.edit',
+        path: '../escape.ts',
+        planDigest: submissions[0].planDigest,
+      }),
+    (err) => err instanceof planExit.LocalPlanScopeError && err.code === 'invalid_path',
+  );
+
+  // Adding a specific prefix narrows cleanly from ['.'] -> ['src/main']
+  harness.findByTestId(tree, 'wb-plan-exit-prefix-input').props.onChange({ target: { value: 'src/main' } });
+  tree = harness.render(InteractiveCard, props);
+  harness.findByTestId(tree, 'wb-plan-exit-prefix-add').props.onClick();
+  tree = harness.render(InteractiveCard, props);
+  const narrowedChips = harness
+    .findAll(tree, (n) => n.props?.['data-testid'] === 'wb-plan-exit-prefix-chip')
+    .map((n) => n.props['data-prefix']);
+  assert.deepEqual(narrowedChips, ['src/main']);
+
+  // Removing all prefixes disables Approve CTA & displays required-prefix warning
+  harness.findByTestId(tree, 'wb-plan-exit-prefix-remove', (n) => n.props['data-prefix'] === 'src/main').props.onClick();
+  tree = harness.render(InteractiveCard, props);
+  assert.equal(harness.findByTestId(tree, 'wb-plan-exit-approve').props.disabled, true);
+  assert.ok(harness.findByTestId(tree, 'wb-plan-exit-prefixes-required-warning'));
+});
+
+await check('[W58 P1-3]: StructuredPlanExitCard resets stale selection/prefix state when planDigest changes & ConversationPane keys card', () => {
+  const harness = createInteractiveHarness();
+  const interactiveMod = loadTs(
+    'src/renderer/local-agent/components/StructuredPlanExitCard.tsx',
+    {
+      react: harness.reactShim,
+      'lucide-react': harness.lucideStub,
+      '../../i18n': { getRendererLocale: () => 'en' },
+      '../../ui': createUiStub(),
+    },
+    true,
+  );
+  const Card = interactiveMod.default;
+  const planA = [
+    { id: 'a1', text: 'Plan A step 1', pathPrefixes: ['src/a'] },
+    { id: 'a2', text: 'Plan A step 2', pathPrefixes: ['src/b'] },
+  ];
+  const planB = [
+    { id: 'b1', text: 'Plan B step 1', pathPrefixes: ['docs'] },
+    { id: 'b2', text: 'Plan B step 2', pathPrefixes: ['tests'] },
+  ];
+
+  let tree = harness.render(Card, { steps: planA, locale: 'en', onApproveScopedPlan: () => {} });
+  // Mutate selection, custom prefix, draft, and error on Plan A
+  harness.findByTestId(tree, 'wb-plan-exit-step-checkbox', (n) => n.props['data-step-id'] === 'a2').props.onChange();
+  tree = harness.render(Card, { steps: planA, locale: 'en', onApproveScopedPlan: () => {} });
+  harness.findByTestId(tree, 'wb-plan-exit-prefix-input').props.onChange({ target: { value: '../bad' } });
+  tree = harness.render(Card, { steps: planA, locale: 'en', onApproveScopedPlan: () => {} });
+  harness.findByTestId(tree, 'wb-plan-exit-prefix-add').props.onClick();
+  tree = harness.render(Card, { steps: planA, locale: 'en', onApproveScopedPlan: () => {} });
+  assert.ok(harness.findByTestId(tree, 'wb-plan-exit-prefix-error'));
+  assert.equal(harness.findByTestId(tree, 'wb-plan-exit-prefix-input').props.value, '../bad');
+
+  // Switch to Plan B on the SAME mounted instance -> useEffect keyed on resolvedPlanDigest resets all state!
+  tree = harness.render(Card, { steps: planB, locale: 'en', onApproveScopedPlan: () => {} });
+  const checkedB = harness
+    .findAll(tree, (n) => n.props?.['data-testid'] === 'wb-plan-exit-step-checkbox' && n.props.checked)
+    .map((n) => n.props['data-step-id']);
+  assert.deepEqual(checkedB, ['b1', 'b2'], 'all new plan steps must be checked after plan switch');
+  assert.equal(harness.findByTestId(tree, 'wb-plan-exit-prefix-input').props.value, '', 'prefixDraft must reset');
+  assert.equal(harness.findByTestId(tree, 'wb-plan-exit-prefix-error'), null, 'prefixError must reset');
+  const chipsB = harness
+    .findAll(tree, (n) => n.props?.['data-testid'] === 'wb-plan-exit-prefix-chip')
+    .map((n) => n.props['data-prefix']);
+  assert.deepEqual(chipsB, ['docs', 'tests'], 'customPrefixes must reset to new plan defaults');
+
+  // ConversationPane must key StructuredPlanExitCard by `${activeSession.id}:${latestPlanStep.id}`
+  const convPaneSrc = fs.readFileSync(
+    path.join(DESKTOP_ROOT, 'src/renderer/local-agent/components/ConversationPane.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    /<planApprovalRuntime\.StructuredPlanExitCard\s+key=\{`\$\{activeSession\.id\}:\$\{latestPlanStep\.id\}`\}/.test(convPaneSrc),
+    'ConversationPane must key StructuredPlanExitCard by `${activeSession.id}:${latestPlanStep.id}`',
   );
 });
 

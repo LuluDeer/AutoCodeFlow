@@ -1495,6 +1495,197 @@ export interface TerminalCommandBlockView {
   outputTruncated: boolean;
 }
 
+/** Wave 58 DESKTOP-1：本地协同浏览只读快照与 URL 校验投影类型。 */
+export interface LocalBrowserSnapshotBridgeView {
+  id: string;
+  url: string;
+  finalUrl: string;
+  origin: string;
+  matchSource: 'default_localhost' | 'explicit_allowlist';
+  capturedAt: string;
+  durationMs: number;
+  httpStatus: number;
+  httpStatusText: string;
+  contentType: string;
+  bodyBytes: number;
+  bodyTruncated: boolean;
+  redirectsFollowed: number;
+  responseHeaders: Record<string, string>;
+  title: string;
+  metaDescription: string;
+  headings: Array<{ level: 1 | 2 | 3 | 4 | 5 | 6; text: string; id?: string }>;
+  interactiveControls: Array<{
+    tag: 'a' | 'button' | 'input' | 'select' | 'textarea' | 'form';
+    type?: string;
+    role?: string;
+    label: string;
+    name?: string;
+    id?: string;
+    href?: string;
+    disabled: boolean;
+  }>;
+  domTextSummary: string;
+  domTextTruncated: boolean;
+  htmlMeta: {
+    lang?: string;
+    charset?: string;
+    scriptCount: number;
+    stylesheetCount: number;
+    formCount: number;
+    linkCount: number;
+  };
+  consoleEntries: Array<{
+    level: 'error' | 'warn' | 'info';
+    message: string;
+    source?: string;
+    line?: number;
+    column?: number;
+    stack?: string;
+    timestamp: string;
+  }>;
+  networkErrors: Array<{
+    url: string;
+    method: string;
+    status: number | null;
+    statusText?: string;
+    errorText?: string;
+    durationMs?: number;
+    timestamp: string;
+  }>;
+  redactionCount: number;
+}
+
+export type LocalBrowserCaptureBridgeResponse =
+  | { ok: true; data: LocalBrowserSnapshotBridgeView }
+  | { ok: false; error: string; errorCode?: string };
+
+export type LocalBrowserUrlValidationBridgeView =
+  | {
+    ok: true;
+    normalizedUrl: string;
+    origin: string;
+    protocol: 'http:' | 'https:';
+    hostname: string;
+    port: string;
+    matchSource: 'default_localhost' | 'explicit_allowlist';
+  }
+  | {
+    ok: false;
+    errorCode: string;
+    reason: string;
+  };
+
+/** Wave 58 DESKTOP-2：工作区声明式 Hooks 与本地脱敏 MCP 只读检查 / 干跑投影类型。 */
+export type LocalHookEventBridge = 'PreToolUse' | 'PostToolUse' | 'OnSessionStop';
+export type LocalHookActionBridge = 'deny_tool' | 'require_approval' | 'redact_output' | 'notify_banner';
+export type LocalHookSeverityBridge = 'info' | 'warning' | 'danger';
+export type LocalHookConfigStatusBridge =
+  | 'loaded'
+  | 'missing'
+  | 'unsafe_path'
+  | 'too_large'
+  | 'parse_error'
+  | 'invalid_schema';
+export type LocalSessionStopStatusBridge = 'succeeded' | 'failed' | 'aborted' | 'stopped';
+
+export interface LocalHookValidationIssueBridgeView {
+  code: string;
+  message: string;
+  ruleIndex?: number;
+  ruleId?: string;
+  field?: string;
+}
+
+export interface LocalHookRuleBridgeView {
+  id: string;
+  name?: string;
+  description?: string;
+  event: LocalHookEventBridge;
+  enabled: boolean;
+  action: LocalHookActionBridge;
+  matcher: {
+    tool?: string;
+    pathPrefix?: string;
+    pathGlob?: string;
+    argRegex?: string;
+  };
+  reason?: string;
+  message?: string;
+  severity: LocalHookSeverityBridge;
+  pattern?: string;
+  literal?: boolean;
+  flags?: string;
+  replacement?: string;
+  sessionStatuses?: LocalSessionStopStatusBridge[];
+}
+
+export interface LoadedLocalHooksConfigBridgeView {
+  workspaceRoot: string;
+  configPath: string;
+  status: LocalHookConfigStatusBridge;
+  version: number;
+  sizeBytes: number;
+  rules: LocalHookRuleBridgeView[];
+  issues: LocalHookValidationIssueBridgeView[];
+  loadedAt: string;
+}
+
+export interface LocalMcpServerBridgeView {
+  name: string;
+  transport: 'stdio' | 'http' | 'sse' | 'unknown';
+  enabled: boolean;
+  command?: string;
+  args: string[];
+  url?: string;
+  envKeys: string[];
+  maskedEnv: Array<{ key: string; masked: '••••••••'; sensitive: boolean }>;
+  hasEnvSecrets: boolean;
+  headerKeys: string[];
+  hasHeaderSecrets: boolean;
+}
+
+export interface WorkspaceLocalMcpInspectionBridgeView {
+  workspaceRoot: string;
+  sourcePath: '.acf/mcp.json' | '.mcp.json' | null;
+  status: LocalHookConfigStatusBridge;
+  sizeBytes: number;
+  servers: LocalMcpServerBridgeView[];
+  issues: LocalHookValidationIssueBridgeView[];
+  inspectedAt: string;
+}
+
+export interface WorkspaceHooksAndMcpSnapshotBridgeView {
+  hooks: LoadedLocalHooksConfigBridgeView;
+  mcp: WorkspaceLocalMcpInspectionBridgeView;
+}
+
+export interface DryRunHookResultBridgeView {
+  event: LocalHookEventBridge;
+  toolName: string;
+  path?: string;
+  decision: 'allow' | 'require_approval' | 'deny';
+  reason?: string;
+  matchedRules: Array<{
+    ruleId: string;
+    ruleName?: string;
+    event: LocalHookEventBridge;
+    action: LocalHookActionBridge;
+    severity: LocalHookSeverityBridge;
+    reason?: string;
+    message?: string;
+  }>;
+  notices: Array<{
+    ruleId: string;
+    ruleName?: string;
+    event: LocalHookEventBridge;
+    severity: LocalHookSeverityBridge;
+    message: string;
+  }>;
+  redactedOutput?: string;
+  redactionCount: number;
+  appliedRedactionRuleIds: string[];
+}
+
 export interface LocalAgentSubBridge {
   approveScopedPlan: (input: ApproveScopedPlanBridgeInput) => Promise<
     LocalAgentResult<ApproveScopedPlanBridgeResult>
@@ -1513,6 +1704,40 @@ export interface LocalAgentSubBridge {
   onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => () => void;
   terminalBlocks: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView[]>>;
   terminalLastFailedBlock: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView | null>>;
+  /** Wave 58 DESKTOP-1：本地协同浏览只读快照、URL 校验与显式白名单管理。 */
+  captureBrowserSnapshot?: (input: {
+    url: string;
+    allowlist?: readonly string[];
+    timeoutMs?: number;
+  }) => Promise<LocalBrowserCaptureBridgeResponse>;
+  validateBrowserUrl?: (
+    input: string | { url: string; allowlist?: readonly string[] },
+  ) => Promise<LocalAgentResult<LocalBrowserUrlValidationBridgeView>>;
+  getBrowserAllowlist?: () => Promise<LocalAgentResult<string[]>>;
+  setBrowserAllowlist?: (entries: readonly string[]) => Promise<LocalAgentResult<string[]>>;
+  formatBrowserErrorsPrompt?: (input: {
+    snapshot?: LocalBrowserSnapshotBridgeView;
+    locale?: 'zh' | 'en';
+    maxBytes?: number;
+    includeDomSummary?: boolean;
+  }) => Promise<LocalAgentResult<string>>;
+  /** Wave 58 DESKTOP-2：工作区声明式 Hooks 与本地脱敏 MCP 只读检查 / 演练测试。 */
+  inspectWorkspaceHooksAndMcp?: (input: {
+    sessionId?: string;
+    workspaceRoot?: string;
+    root?: string;
+  }) => Promise<LocalAgentResult<WorkspaceHooksAndMcpSnapshotBridgeView | null>>;
+  dryRunWorkspaceHooks?: (input: {
+    sessionId?: string;
+    workspaceRoot?: string;
+    root?: string;
+    event?: LocalHookEventBridge;
+    toolName: string;
+    path?: string;
+    argsText?: string;
+    sampleOutput?: string;
+    sessionStatus?: LocalSessionStopStatusBridge;
+  }) => Promise<LocalAgentResult<DryRunHookResultBridgeView | null>>;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────
