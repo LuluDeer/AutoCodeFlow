@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R30 真 Electron e2e：Plan 批准携带计划正文（injectedMessages）+ 对话查找对
  * assistant receipt 也渲染高亮（计数 / 高亮 / 回环一致）。

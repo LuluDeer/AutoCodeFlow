@@ -9,6 +9,7 @@
 // 其余链路（openHistory → 新窗 → switch-tab → preload → CustomEvent → 选中）全真。
 //
 // 运行：cd apps/executor-desktop && env -u ELECTRON_RUN_AS_NODE npm run test:e2e
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');

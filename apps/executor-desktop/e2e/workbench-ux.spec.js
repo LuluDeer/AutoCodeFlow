@@ -5,6 +5,7 @@
  * 运行：cd apps/executor-desktop && npm run build:main && npm run build:renderer &&
  *   npx playwright test --config=e2e/playwright.config.js e2e/workbench-ux.spec.js --workers=1
  */
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');

@@ -9,6 +9,7 @@
 // 运行方式（Linux 冒烟，CI windows job 同 spec 同入口）：
 //   cd apps/executor-desktop && npm run build && npx playwright test
 //     --config=e2e/playwright.config.js e2e/desktop-smoke.spec.js
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 // Round17：递归收集桥面（含 acfConsole.* 嵌套方法），防"加到嵌套对象里顶层键不变"的假绿。

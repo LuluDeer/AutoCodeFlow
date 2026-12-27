@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R29 真 Electron e2e：消息队列（R22 队列重排 / 暂停）。
  *

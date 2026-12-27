@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R29 真 Electron e2e：审批 scope/reason（R22）、思考档位（R27）、
  * 消息级反馈（R25）、Plan 批准闭环（R24）。
