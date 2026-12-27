@@ -537,7 +537,7 @@ function FollowUpTodosDrawerInner({
     <Drawer
       open={open}
       onClose={onClose}
-      width={isMobile ? '100%' : 620}
+      size={isMobile ? '100%' : 620}
       destroyOnHidden={false}
       title={<Space size={8}><CheckSquareOutlined style={{ color: 'var(--acf-color-primary)' }} /><span>{bi('跨会话待办跟进与定时自唤醒', 'Follow-Up Todos & Session Self-Wakes')}</span></Space>}
       extra={<Button size="small" icon={<ReloadOutlined />} onClick={handleReload} loading={todosLoading || wakesLoading}>{bi('刷新', 'Refresh')}</Button>}

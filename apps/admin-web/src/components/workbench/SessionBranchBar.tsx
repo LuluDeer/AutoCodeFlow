@@ -795,7 +795,7 @@ export default function SessionBranchBar({
         data-testid="session-branch-fork-modal"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Alert type="info" showIcon message={copy.forkModalHint} />
+          <Alert type="info" showIcon title={copy.forkModalHint} />
 
           <div>
             <Text strong style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
@@ -805,7 +805,7 @@ export default function SessionBranchBar({
               value={forkMode}
               onChange={(e) => setForkMode(e.target.value as 'step' | 'checkpoint')}
             >
-              <Space direction="vertical" size={6}>
+              <Space orientation="vertical" size={6}>
                 <Radio value="step">{copy.forkModeStep}</Radio>
                 <Radio value="checkpoint" disabled={checkpoints.length === 0}>
                   {copy.forkModeCheckpoint} ({checkpoints.length})
