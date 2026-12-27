@@ -146,10 +146,12 @@ html[data-theme='dark'],
 @keyframes acf-motion-breathe-glow {
   0%,
   100% {
-    box-shadow: 0 0 0 2px var(--acf-breathe-ring-color, var(--acf-breathe-info-ring));
+    opacity: 0.78;
+    transform: scale(1.2);
   }
   50% {
-    box-shadow: 0 0 0 6px transparent;
+    opacity: 0.14;
+    transform: scale(2.05);
   }
 }
 
@@ -319,26 +321,43 @@ html[data-theme='dark'],
 /* ── 2. Status Breathing Dots (AntD Badge + Console Status Dots) ────────── */
 
 .ant-badge .ant-badge-status-processing {
+  position: relative;
   --acf-breathe-ring-color: var(--acf-breathe-info-ring);
-  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
+  animation: none;
 }
 
 .ant-badge .ant-badge-status-processing::after {
   animation: acf-motion-breathe-halo var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
 }
 
+.cx-dot--live,
+.cx-dot--warn,
+.cx-dot--danger {
+  position: relative;
+  animation: none;
+}
+
 .cx-dot--live {
   --acf-breathe-ring-color: var(--acf-breathe-success-ring);
-  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
 }
 
 .cx-dot--warn {
   --acf-breathe-ring-color: var(--acf-breathe-warning-ring);
-  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
 }
 
 .cx-dot--danger {
   --acf-breathe-ring-color: var(--acf-breathe-danger-ring);
+}
+
+.cx-dot--live::after,
+.cx-dot--warn::after,
+.cx-dot--danger::after {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background-color: var(--acf-breathe-ring-color, var(--acf-breathe-info-ring));
+  content: '';
+  pointer-events: none;
   animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
 }
 
@@ -539,6 +558,20 @@ html[data-theme='dark'],
 /* ── 8. Complete Reduced-Motion Downgrade ───────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-motion-instant: 0.01ms;
+    --acf-motion-micro: 0.01ms;
+    --acf-motion-fast: 0.01ms;
+    --acf-motion-base: 0.01ms;
+    --acf-motion-panel: 0.01ms;
+    --acf-motion-gentle: 0.01ms;
+    --acf-motion-stagger-step: 0.01ms;
+    --acf-motion-shimmer-dur: 0.01ms;
+    --acf-motion-breathe-dur: 0.01ms;
+  }
+
   .acf-motion-enter,
   .acf-motion-rise,
   .acf-motion-scale-in,
@@ -561,8 +594,11 @@ html[data-theme='dark'],
   .ant-badge .ant-badge-status-processing,
   .ant-badge .ant-badge-status-processing::after,
   .cx-dot--live,
+  .cx-dot--live::after,
   .cx-dot--warn,
+  .cx-dot--warn::after,
   .cx-dot--danger,
+  .cx-dot--danger::after,
   .ant-popover-inner,
   .ant-dropdown .ant-dropdown-menu,
   .ant-tabs-tabpane-active {
@@ -570,6 +606,15 @@ html[data-theme='dark'],
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
+  }
+
+  .acf-motion-breathe::after,
+  .ant-badge .ant-badge-status-processing::after,
+  .cx-dot--live::after,
+  .cx-dot--warn::after,
+  .cx-dot--danger::after {
+    opacity: 0 !important;
+    transform: none !important;
   }
 
   .acf-motion-card-lift,

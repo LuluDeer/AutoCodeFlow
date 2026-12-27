@@ -46,7 +46,7 @@ button.cx-stat.qp-stat {
 }
 
 button.cx-stat.qp-stat:focus-visible {
-  outline: 2px solid var(--cx-accent-line);
+  outline: 2px solid var(--acf-color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -129,6 +129,19 @@ button.cx-stat.qp-stat--unknown .cx-stat-value {
   flex-wrap: wrap;
   padding: 10px 0;
   border-bottom: 1px solid var(--cx-border);
+  transition-property: background-color, border-color, box-shadow, transform;
+  transition-duration: 130ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.qp-row:hover {
+  background-color: var(--cx-surface-2);
+  border-bottom-color: var(--cx-border-strong);
+  box-shadow: inset 2px 0 0 var(--acf-color-link);
+}
+
+.qp-row:active {
+  transform: scale(0.995);
 }
 
 .qp-row:last-child {
@@ -207,7 +220,7 @@ a.qp-tap-link {
 }
 
 a.qp-tap-link:focus-visible {
-  outline: 2px solid var(--cx-accent-line);
+  outline: 2px solid var(--acf-color-focus-ring);
   outline-offset: 1px;
 }
 
@@ -233,7 +246,7 @@ a.qp-tap-link:focus-visible {
 }
 
 .qp-group-toggle:focus-visible {
-  outline: 2px solid var(--cx-accent-line);
+  outline: 2px solid var(--acf-color-focus-ring);
   outline-offset: -2px;
 }
 
@@ -329,5 +342,16 @@ a.qp-tap-link:focus-visible {
   .qp-tpl-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qp-row {
+    transition-property: none;
+    transition-duration: 0.01ms;
+  }
+
+  .qp-row:active {
+    transform: none;
   }
 }

@@ -121,22 +121,20 @@ html[data-theme='dark'],
 @keyframes acf-wb-approval-pulse {
   0%,
   100% {
-    border-color: var(--acf-wb-approval-border);
-    box-shadow: 0 0 0 1px var(--acf-wb-approval-glow), 0 2px 10px -4px var(--acf-wb-approval-glow);
+    opacity: 0.35;
   }
   50% {
-    border-color: var(--acf-wb-approval-border-peak);
-    box-shadow: 0 0 0 4px var(--acf-wb-approval-glow-peak), 0 6px 20px -6px var(--acf-wb-approval-glow-peak);
+    opacity: 1;
   }
 }
 
 @keyframes acf-wb-ask-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 1px var(--acf-wb-ask-glow);
+    opacity: 0.3;
   }
   50% {
-    box-shadow: 0 0 0 4px var(--acf-wb-ask-glow);
+    opacity: 0.95;
   }
 }
 
@@ -220,7 +218,17 @@ html[data-theme='dark'],
 }
 
 .acf-motion-wb-approval-pulse {
-  border-color: var(--acf-wb-approval-border);
+  position: relative;
+  border-color: var(--acf-wb-approval-border-peak);
+}
+
+.acf-motion-wb-approval-pulse::after {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px var(--acf-wb-approval-glow-peak), 0 6px 20px -6px var(--acf-wb-approval-glow-peak);
+  content: '';
+  pointer-events: none;
   animation: acf-wb-approval-pulse 2.4s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
 }
 
@@ -388,14 +396,24 @@ html[data-theme='dark'],
 
 .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
 .cxwb-timeline [data-testid='workbench-approval-card'].is-pending {
-  border: 1px solid var(--acf-wb-approval-border);
+  position: relative;
+  border: 1px solid var(--acf-wb-approval-border-peak);
   box-shadow: 0 0 0 1px var(--acf-wb-approval-glow), 0 2px 10px -4px var(--acf-wb-approval-glow);
-  animation:
-    acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards,
-    acf-wb-approval-pulse 2.4s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+  animation: acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
   transition-property: border-color, box-shadow, background-color, transform !important;
   transition-duration: var(--acf-motion-fast, 165ms) !important;
   transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending::after,
+.cxwb-timeline [data-testid='workbench-approval-card'].is-pending::after {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 4px var(--acf-wb-approval-glow-peak), 0 6px 20px -6px var(--acf-wb-approval-glow-peak);
+  content: '';
+  pointer-events: none;
+  animation: acf-wb-approval-pulse 2.4s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
 }
 
 .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending:hover,
@@ -410,10 +428,20 @@ html[data-theme='dark'],
 }
 
 .cxwb-timeline [data-testid^='workbench-ask-user-card-'] {
+  position: relative;
   border-color: var(--acf-wb-ask-border);
-  animation:
-    acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards,
-    acf-wb-ask-pulse 2.8s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+  box-shadow: 0 0 0 1px var(--acf-wb-ask-glow);
+  animation: acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.cxwb-timeline [data-testid^='workbench-ask-user-card-']::after {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 4px var(--acf-wb-ask-glow);
+  content: '';
+  pointer-events: none;
+  animation: acf-wb-ask-pulse 2.8s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
 }
 
 /* ── 5. Workbench Tab Strip & Inspector Tab Switch Transitions ──────────── */
@@ -583,13 +611,27 @@ html[data-theme='dark'],
   transform: scale(1.06);
 }
 
+.cxwb .cxwb-dot--processing,
+.cxwb .cxwb-dot--warning {
+  position: relative;
+}
+
 .cxwb .cxwb-dot--processing {
   --acf-breathe-ring-color: var(--acf-breathe-info-ring, color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 32%, transparent));
-  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur, 2.2s) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) infinite;
 }
 
 .cxwb .cxwb-dot--warning {
   --acf-breathe-ring-color: var(--acf-breathe-warning-ring, color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 32%, transparent));
+}
+
+.cxwb .cxwb-dot--processing::after,
+.cxwb .cxwb-dot--warning::after {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background-color: var(--acf-breathe-ring-color);
+  content: '';
+  pointer-events: none;
   animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur, 2.2s) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) infinite;
 }
 
@@ -601,6 +643,7 @@ html[data-theme='dark'],
   .acf-motion-wb-thinking,
   .acf-wb-thinking-shimmer,
   .acf-motion-wb-approval-pulse,
+  .acf-motion-wb-approval-pulse::after,
   .acf-motion-wb-tab,
   .acf-motion-wb-quote,
   .cxwb-timeline .cxwb-msg,
@@ -616,8 +659,11 @@ html[data-theme='dark'],
   .cxwb-center-tools .cxwb-working,
   .cxwb-center-tools [data-testid='workbench-working-indicator'],
   .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
+  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending::after,
   .cxwb-timeline [data-testid='workbench-approval-card'].is-pending,
+  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending::after,
   .cxwb-timeline [data-testid^='workbench-ask-user-card-'],
+  .cxwb-timeline [data-testid^='workbench-ask-user-card-']::after,
   .cxwb .cxwb-inspector-tabs .ant-tabs-tabpane-active,
   [data-testid='workbench-selection-quote'],
   [data-testid='workbench-selection-quote'][data-placement='below'],
@@ -625,11 +671,23 @@ html[data-theme='dark'],
   [data-testid='workbench-entity-mention-popover'],
   [data-testid='workbench-message-queue'],
   .cxwb .cxwb-dot--processing,
-  .cxwb .cxwb-dot--warning {
+  .cxwb .cxwb-dot--processing::after,
+  .cxwb .cxwb-dot--warning,
+  .cxwb .cxwb-dot--warning::after {
     animation: none !important;
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
+  }
+
+  .acf-motion-wb-approval-pulse::after,
+  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending::after,
+  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending::after,
+  .cxwb-timeline [data-testid^='workbench-ask-user-card-']::after,
+  .cxwb .cxwb-dot--processing::after,
+  .cxwb .cxwb-dot--warning::after {
+    opacity: 0 !important;
+    transform: none !important;
   }
 
   /* Keep static high-signal border visible on pending approvals without pulse. */

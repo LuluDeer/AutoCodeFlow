@@ -9,6 +9,7 @@
  * （UI-09 窄屏降字号钉子），第 4 张「在线执行器」是全局口径，不挂该锚点。
  * 旧版的 96.4% 圆环与重复数字已移除；成功率只出现一次，口径写在脚注。
  */
+import { memo, useCallback, useMemo } from 'react';
 import {
   CheckCircleOutlined, ClockCircleOutlined, GlobalOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -16,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { groupDigits } from '../../utils/number-format';
 import type { DailyTrend } from '../../api/metrics';
 import { CHART_COLORS } from '../../theme/tokens';
+import { AnimatedMetricNumber, LiveStatusPulse } from '../ux';
 import KpiSparkline, { buildSparklineData } from './KpiSparkline';
 import PageSkeleton from '../PageSkeleton';
 import '../../i18n';
@@ -49,7 +51,10 @@ function formatCount(value: number | null | undefined): string {
   return value == null ? UNKNOWN : groupDigits(value);
 }
 
-export default function KpiRow({
+const formatMetricInt = (value: number): string => groupDigits(Math.round(value));
+const formatMetricPercent = (value: number): string => `${Math.round(value * 10) / 10}%`;
+
+const KpiRow = memo(function KpiRow({
   summary, summaryLoading, summaryError, sparkTrend, globalSummary, schedulerStats,
 }: KpiRowProps) {
   const { t } = useTranslation();
@@ -64,7 +69,6 @@ export default function KpiRow({
   const successRate = s?.successRate;
   // 后端 successRate 已是百分数（91.7 = 91.7%），只做一位小数收口。
   const successPercent = successRate == null ? null : Math.round(successRate * 10) / 10;
-  const successText = readFailed || successPercent == null ? UNKNOWN : `${successPercent}%`;
   const online = globalSummary?.onlineExecutors;
   const totalExecutors = globalSummary?.totalExecutors;
   const onlineText = `${formatCount(online)} / ${formatCount(totalExecutors)}`;
@@ -77,8 +81,15 @@ export default function KpiRow({
     count: readFailed ? UNKNOWN : formatCount(assessedSchedules),
   });
 
-  const runSpark = buildSparklineData(sparkTrend, 7);
-  const sparkHasData = runSpark.some(p => p.value > 0);
+  const runSpark = useMemo(() => buildSparklineData(sparkTrend, 7), [sparkTrend]);
+  const sparkHasData = useMemo(() => runSpark.some(p => p.value > 0), [runSpark]);
+  const formatOnlineFraction = useCallback(
+    (value: number) => `${formatCount(Math.round(value))} / ${formatCount(totalExecutors)}`,
+    [totalExecutors],
+  );
+
+  const runningLive = !readFailed && runningCount > 0;
+  const executorsLive = online != null && online > 0;
 
   if (summaryLoading && !s) {
     return <PageSkeleton variant="cards" rows={4} />;
@@ -92,7 +103,17 @@ export default function KpiRow({
           <span>{t('dashboard.successRate')}</span>
         </div>
         <div className="cx-kpi-value">
-          <span className="ui09-kpi-stat">{successText}</span>
+          <span className="ui09-kpi-stat">
+            {readFailed || successPercent == null ? UNKNOWN : (
+              <AnimatedMetricNumber
+                value={successPercent}
+                animateOnMount={false}
+                precision={1}
+                format={formatMetricPercent}
+                testId="kpi-success-rate-value"
+              />
+            )}
+          </span>
         </div>
         <div className="cx-kpi-foot">
           {t('dashboard.success', { count: readFailed ? UNKNOWN : formatCount(execSuccess) })}
@@ -110,7 +131,16 @@ export default function KpiRow({
           <span>{t('dashboard.kpi.todayRuns')}</span>
         </div>
         <div className="cx-kpi-value">
-          <span className="ui09-kpi-stat">{readFailed ? UNKNOWN : formatCount(todayRuns)}</span>
+          <span className="ui09-kpi-stat">
+            {readFailed ? UNKNOWN : (
+              <AnimatedMetricNumber
+                value={todayRuns}
+                animateOnMount={false}
+                format={formatMetricInt}
+                testId="kpi-today-runs-value"
+              />
+            )}
+          </span>
         </div>
         <div className="cx-kpi-foot">{scheduledText}</div>
         <div className="cx-kpi-spark">
@@ -122,9 +152,26 @@ export default function KpiRow({
         <div className="cx-kpi-label">
           <ClockCircleOutlined />
           <span>{t('dashboard.kpi.running')}</span>
+          <LiveStatusPulse
+            status={runningLive ? 'running' : 'idle'}
+            animate={runningLive}
+            size="sm"
+            ariaLabel={t('dashboard.kpi.running')}
+            testId="kpi-running-pulse"
+            style={{ marginLeft: 'auto' }}
+          />
         </div>
         <div className="cx-kpi-value">
-          <span className="ui09-kpi-stat">{readFailed ? UNKNOWN : formatCount(runningCount)}</span>
+          <span className="ui09-kpi-stat">
+            {readFailed ? UNKNOWN : (
+              <AnimatedMetricNumber
+                value={runningCount}
+                animateOnMount={false}
+                format={formatMetricInt}
+                testId="kpi-running-value"
+              />
+            )}
+          </span>
         </div>
         <div className="cx-kpi-foot">{t('console.dash.flowHint')}</div>
         <div className="cx-kpi-spark">
@@ -136,8 +183,25 @@ export default function KpiRow({
         <div className="cx-kpi-label">
           <GlobalOutlined />
           <span>{t('dashboard.kpi.onlineExecutors')}</span>
+          <LiveStatusPulse
+            status={executorsLive ? 'online' : 'idle'}
+            animate={executorsLive}
+            size="sm"
+            ariaLabel={t('dashboard.kpi.onlineExecutors')}
+            testId="kpi-online-executors-pulse"
+            style={{ marginLeft: 'auto' }}
+          />
         </div>
-        <div className="cx-kpi-value">{onlineText}</div>
+        <div className="cx-kpi-value">
+          {online != null && totalExecutors != null ? (
+            <AnimatedMetricNumber
+              value={online}
+              animateOnMount={false}
+              format={formatOnlineFraction}
+              testId="kpi-online-executors-value"
+            />
+          ) : onlineText}
+        </div>
         <div className="cx-kpi-foot">
           {offlineText ? <span>{offlineText}</span> : null}
           {offlineText ? <span className="dash5-foot-sep">·</span> : null}
@@ -149,4 +213,6 @@ export default function KpiRow({
       </div>
     </div>
   );
-}
+});
+
+export default KpiRow;

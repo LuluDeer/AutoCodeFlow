@@ -675,7 +675,7 @@ html[data-theme='dark'],
 
 .acf-split-handle__collapse:hover {
   opacity: 1;
-  color: var(--acf-color-primary);
+  color: var(--acf-color-link);
   border-color: var(--acf-w51-split-active-track);
 }
 
@@ -965,6 +965,15 @@ html[data-theme='dark'],
  * ============================================================================ */
 
 @media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-w51-dur-snappy: 0.01ms;
+    --acf-w51-dur-fast: 0.01ms;
+    --acf-w51-dur-base: 0.01ms;
+    --acf-w51-stagger-step: 0.01ms;
+  }
+
   .acf-stagger-item,
   .acf-live-pulse::after,
   .acf-floating-pill,

@@ -65,8 +65,8 @@ a:hover {
 *::before,
 *::after {
   transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
-  transition-duration: var(--acf-dur-normal) !important;
-  transition-timing-function: var(--acf-ease) !important;
+  transition-duration: var(--acf-dur-normal);
+  transition-timing-function: var(--acf-ease);
 }
 
 /* R16 真机 P1：`transform` 也必须从 antd Tooltip 根节点的过渡里摘掉。

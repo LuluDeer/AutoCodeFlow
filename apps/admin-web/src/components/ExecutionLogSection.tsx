@@ -45,6 +45,7 @@ import {
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 import { isEditableTarget, isInsideOverlay } from '../hooks/useGlobalHotkeys';
 import '../styles/ux-execution-logs.css';
+import '../styles/ux-delight-wave51.css';
 // R284-LOGPURGE-01：空日志区三态判定（已清理 / 真没输出 / 无法判定）
 import { useEmptyLogsVerdict } from '../hooks/useEmptyLogsVerdict';
 // R284-LOGPURGE-01：三态空态卡片（三条文案的唯一出口，见其头注）
@@ -1171,31 +1172,41 @@ export default function ExecutionLogSection({
       <Card
         title={t('execDetail.log.title')}
         className="ui09-log-toolbar-card cdp-log-card"
-        styles={{ body: { paddingTop: 12 } }}
+        styles={{ header: { position: 'relative' }, body: { paddingTop: 12 } }}
         extra={
-          <ExecutionLogToolbar
-            streaming={streaming}
-            inputKeyword={inputKeyword}
-            onInputKeywordChange={setInputKeyword}
-            levelFilter={levelFilter}
-            loadingFilteredLogs={loadingFilteredLogs}
-            onLevelFilterChange={handleLevelFilterChange}
-            wrapLines={wrapLines}
-            onWrapLinesChange={setWrapLines}
-            displayLogs={displayLogs}
-            execId={execId}
-            errorCount={lineIndex.errorLines.length}
-            warnCount={lineIndex.warnLines.length}
-            activeErrorIndex={activeErrorIndex}
-            activeWarnIndex={activeWarnIndex}
-            onJumpError={handleJumpError}
-            onJumpWarn={handleJumpWarn}
-            activeKeyword={activeKeyword}
-            searchMatchCount={lineIndex.searchMatchLines.length}
-            activeSearchIndex={activeSearchIndex}
-            onJumpSearch={handleJumpSearch}
-            searchInputRef={searchInputRef}
-          />
+          <>
+            <ExecutionLogToolbar
+              streaming={streaming}
+              inputKeyword={inputKeyword}
+              onInputKeywordChange={setInputKeyword}
+              levelFilter={levelFilter}
+              loadingFilteredLogs={loadingFilteredLogs}
+              onLevelFilterChange={handleLevelFilterChange}
+              wrapLines={wrapLines}
+              onWrapLinesChange={setWrapLines}
+              displayLogs={displayLogs}
+              execId={execId}
+              errorCount={lineIndex.errorLines.length}
+              warnCount={lineIndex.warnLines.length}
+              activeErrorIndex={activeErrorIndex}
+              activeWarnIndex={activeWarnIndex}
+              onJumpError={handleJumpError}
+              onJumpWarn={handleJumpWarn}
+              activeKeyword={activeKeyword}
+              searchMatchCount={lineIndex.searchMatchLines.length}
+              activeSearchIndex={activeSearchIndex}
+              onJumpSearch={handleJumpSearch}
+              searchInputRef={searchInputRef}
+            />
+            {streaming && (
+              <span
+                className="acf-shimmer-bar acf-shimmer-bar--sm acf-shimmer-bar--info"
+                data-testid="execution-log-shimmer-bar"
+                aria-hidden="true"
+                style={{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: 0, pointerEvents: 'none' }}
+              />
+            )}
+          </>
         }
       >
         {logsTruncated && (

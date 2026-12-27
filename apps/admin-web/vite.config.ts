@@ -276,6 +276,15 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]@ant-design[\\/]icons[\\/]/,
               tags: ['$initial'],
             },
+            // 入口静态图中的 antd / @rc-component 基础微件（如 fallbackProp / mergeProps /
+            // DisabledContext / useClosable / ActionButton 等）在大量懒加载抽屉共享时会被
+            // rolldown 拆成 15+ 个 60B–2KB 小请求；用 tags: ['$initial'] 仅收拢入口已静态
+            // 可达的模块，零额外字节且绝不拉入 Result/Table/DatePicker 等非首屏组件。
+            {
+              name: 'vendor-initial-antd',
+              test: /[\\/]node_modules[\\/](?:antd|@rc-component|rc-|@ant-design[\\/](?:cssinjs|colors|fast-color))[\\/]/,
+              tags: ['$initial'],
+            },
           ],
         },
       },

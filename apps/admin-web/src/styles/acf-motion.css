@@ -90,6 +90,29 @@
 /* Global downgrade: no partial opt-outs. Every element, pseudo-element, antd
    cssinjs wrapper and portal is covered; focus visibility is untouched. */
 @media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-dur-fast: 0.01ms !important;
+    --acf-dur-normal: 0.01ms !important;
+    --acf-dur-slow: 0.01ms !important;
+    --acf-motion-instant: 0.01ms !important;
+    --acf-motion-micro: 0.01ms !important;
+    --acf-motion-fast: 0.01ms !important;
+    --acf-motion-base: 0.01ms !important;
+    --acf-motion-panel: 0.01ms !important;
+    --acf-motion-gentle: 0.01ms !important;
+    --acf-motion-stagger-step: 0.01ms !important;
+    --acf-motion-shimmer-dur: 0.01ms !important;
+    --acf-motion-breathe-dur: 0.01ms !important;
+    --acf-w51-dur-snappy: 0.01ms !important;
+    --acf-w51-dur-fast: 0.01ms !important;
+    --acf-w51-dur-base: 0.01ms !important;
+    --acf-w51-stagger-step: 0.01ms !important;
+    --acf-wb-split-dur-snappy: 0.01ms !important;
+    --acf-wb-split-dur-base: 0.01ms !important;
+  }
+
   html,
   body {
     scroll-behavior: auto !important;
@@ -106,5 +129,56 @@
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
+  }
+
+  /* Match or exceed specificity of acf-base.css class/attribute rules so
+     `(0,1,0) !important` in acf-base.css can never override reduced motion. */
+  .ant-tooltip,
+  .ant-btn,
+  .ant-btn-text,
+  .ant-input,
+  .ant-input-affix-wrapper,
+  .ant-input-number,
+  .ant-select-selector,
+  .ant-picker,
+  .ant-checkbox-wrapper,
+  .ant-radio-wrapper,
+  .ant-switch,
+  .ant-tag,
+  .ant-typography,
+  .ant-breadcrumb a,
+  .ant-table-cell,
+  .ant-menu-item,
+  .ant-menu-submenu-title,
+  .ant-pagination-item,
+  .ant-tabs-tab,
+  .ant-collapse-header,
+  .ant-layout-sider,
+  .ant-drawer-content-wrapper,
+  .ant-drawer-content,
+  .ant-modal,
+  .ant-modal-content,
+  .ant-popover-inner,
+  .ant-dropdown-menu,
+  .ant-image-preview-mask,
+  .ant-upload-list-item,
+  [class*='motion-'],
+  [class*='-motion'],
+  [class*='Motion'],
+  .acf-fade-in,
+  .acf-rise-in,
+  .acf-enter,
+  .acf-progress-spinner,
+  .wb-progress-spinner,
+  .status-dot,
+  .acf-status-dot.pulse {
+    animation: none !important;
+    animation-name: none !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-property: none !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
 }
