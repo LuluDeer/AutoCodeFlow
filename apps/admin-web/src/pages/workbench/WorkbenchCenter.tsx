@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 901 > 900、WorkbenchCenter@L193 函数体 783 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Console V5 —— 工作台主栏。
  *
@@ -297,7 +298,7 @@ export default function WorkbenchCenter({
       let activeToken: string | null = ephemeralSession?.token ?? null;
       const isCurrentRequest = () =>
         reqSeq === ephemeralReqSeqRef.current &&
-        (activeToken === null || ephemeralTokenRef.current === activeToken);
+        (activeToken === null || ephemeralTokenRef.current === activeToken); // constant-time-exempt: 页面内临时会话 token 引用一致性比较，非校验凭据
       try {
         if (!activeToken) {
           const created = await createEphemeralSession({
@@ -340,7 +341,7 @@ export default function WorkbenchCenter({
         }
         setEphemeralTurns((prev) => [...prev, resp.userTurn, resp.assistantTurn]);
         setEphemeralSession((prev) =>
-          prev && prev.token === activeToken
+          prev && prev.token === activeToken // constant-time-exempt: 页面内临时会话 token 引用一致性比较，非校验凭据
             ? {
                 ...prev,
                 expiresAt: resp.expiresAt || prev.expiresAt,

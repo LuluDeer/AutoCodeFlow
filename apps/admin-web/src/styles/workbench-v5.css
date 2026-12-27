@@ -301,6 +301,18 @@
   height: 100%;
 }
 
+/* 会话态中栏：composer 上的队列/附件/规划条在短视口（720px 高）会占满整列，
+   而时间线是 flex:1 + min-height:0，会被压成 0 高（页面看似没有消息流）。
+   给时间线保底高度，装不下时改为中栏整体滚动，消息流与输入区都保持可达。 */
+.wb-ux-center-session {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.wb-ux-center-session > .cxwb-center-scroll.v4-col-scroll {
+  min-height: 200px;
+}
+
 .cxwb-center-empty {
   overflow-y: auto;
   scrollbar-gutter: stable;

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1322 > 900、ContextBudgetAndPinsDrawer@L442 函数体 964 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 56 工作台「上下文预算拆解与固定上下文」抽屉（对齐 BE-7 `/api/agent/context-pins`）。
  *
@@ -1014,7 +1015,7 @@ export function ContextBudgetAndPinsDrawer({
               <div className="acf-ctx-window-strip" role="tablist" aria-label={copy.simulatorTitle}>
                 {CONTEXT_WINDOW_PRESETS.map((winTokens) => {
                   const winResult = windowMap.get(winTokens);
-                  const selected = activeWindow === winTokens;
+                  const selected = activeWindow === winTokens; // constant-time-exempt: 窗口 token 数量档位比较，非凭据
                   const fits = winResult?.fitsCompletely ?? true;
                   return (
                     <button

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（EphemeralSessionBanner@L131 函数体 305 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Select, Tag, Tooltip } from 'antd';
 import {
@@ -157,7 +158,7 @@ export function EphemeralSessionBanner({
 
   // Live 1-second TTL countdown tick while an active session is mounted.
   useEffect(() => {
-    if (!session?.token || (wipedReceipt && wipedReceipt.token === session.token)) {
+    if (!session?.token || (wipedReceipt && wipedReceipt.token === session.token)) { // constant-time-exempt: 本地短时会话擦除回执标识比对，非网络传输凭据
       return;
     }
     setNowTick(getNow());
@@ -252,7 +253,7 @@ export function EphemeralSessionBanner({
 
   // Show wiped confirmation feedback banner immediately after purge.
   const showWipedConfirmation =
-    wipedReceipt !== null && (!session || session.token === wipedReceipt.token);
+    wipedReceipt !== null && (!session || session.token === wipedReceipt.token); // constant-time-exempt: 本地短时会话擦除回执标识比对，非网络传输凭据
 
   if (showWipedConfirmation && wipedReceipt) {
     return (

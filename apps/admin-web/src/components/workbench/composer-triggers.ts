@@ -148,7 +148,7 @@ export function detectComposerTrigger(
   while (tokenStart > 0 && !WHITESPACE_CHAR_RE.test(text[tokenStart - 1])) {
     tokenStart -= 1;
   }
-  if (tokenStart === endOffset) return null;
+  if (tokenStart === endOffset) return null; // constant-time-exempt: 文本偏移量比较，非凭据
 
   const token = text.slice(tokenStart, endOffset);
 

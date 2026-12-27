@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（WorkbenchInspectorImpl@L421 函数体 318 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Console V5 —— 右栏检查面板。
  *
@@ -772,7 +773,7 @@ function areInspectorPropsEqual(
     prev.actingKey === next.actingKey &&
     prev.onDecide === next.onDecide &&
     (prev.verification === next.verification ||
-      (prev.verification?.cardHash === next.verification?.cardHash &&
+      (prev.verification?.cardHash === next.verification?.cardHash && // constant-time-exempt: 计划校验卡哈希去重比较（同源渲染结果），非秘密
         prev.verification?.policyGeneration === next.verification?.policyGeneration)) &&
     prev.onSelectSession === next.onSelectSession &&
     prev.onPeekSubSession === next.onPeekSubSession &&

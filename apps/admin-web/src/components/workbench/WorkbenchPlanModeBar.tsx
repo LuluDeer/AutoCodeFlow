@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1440 > 900、WorkbenchPlanModeBar@L340 函数体 1219 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Plan Mode Switcher & Keyboard-Driven Plan Approval UX for the Web Workbench.
  *
@@ -439,7 +440,7 @@ export default function WorkbenchPlanModeBar({
       const code = extractAgentPlanErrorCode(err);
       const status = extractAgentPlanErrorStatus(err);
 
-      if (code === AGENT_PLAN_ERROR_CODES.DIGEST_MISMATCH) {
+      if (code === AGENT_PLAN_ERROR_CODES.DIGEST_MISMATCH) { // constant-time-exempt: 与错误码枚举常量比较，非凭据
         return { text: copy.errDigestMismatch, tone: 'warning', shouldRefresh: true };
       }
       if (code === AGENT_PLAN_ERROR_CODES.INVALID_STATE || status === 409) {

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1666 > 900、ExecutionFailureTriagePanel@L570 函数体 1198 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 任务失败智能归因与一键拉起排障数字员工面板（W49-4-UI）。
  *
@@ -625,7 +626,45 @@ export function ExecutionFailureTriagePanel({
       try {
         const res = await executionTriageApi.getTriage(taskId, execId, signal);
         if (!raceGuard.isLatest(seq)) return;
-        setTriage(res);
+        // 契约漂移/旧夹具可能回 `{items,total}` 而非 triage 结构；缺 fingerprint /
+        // recurrence 时视作暂无归因数据，绝不让挂件读 undefined 把执行详情整页打崩。
+        const raw = res as Partial<ExecutionTriageResponse> | null;
+        if (
+          !raw ||
+          !raw.fingerprint ||
+          typeof raw.fingerprint.failureCategory !== 'string' ||
+          !Array.isArray(raw.fingerprint.errorLogTail) ||
+          !raw.recurrence ||
+          typeof raw.recurrence.consecutiveFailures !== 'number'
+        ) {
+          setTriage(null);
+          return;
+        }
+        setTriage({
+          taskId: raw.taskId ?? taskId,
+          executionId: raw.executionId ?? execId,
+          status: raw.status ?? '',
+          fingerprint: {
+            failureCategory: raw.fingerprint.failureCategory,
+            exitCode: raw.fingerprint.exitCode ?? null,
+            signatureLine: raw.fingerprint.signatureLine ?? null,
+            errorLogTail: raw.fingerprint.errorLogTail,
+          },
+          recurrence: {
+            consecutiveFailures: raw.recurrence.consecutiveFailures,
+            failuresLast24h: raw.recurrence.failuresLast24h ?? 0,
+            lastSuccessAt: raw.recurrence.lastSuccessAt ?? null,
+          },
+          baselineDiff: raw.baselineDiff ?? {
+            lastSuccessExecutionId: null,
+            versionChanged: false,
+            executorChanged: false,
+            paramKeysDelta: { added: [], removed: [], changed: [] },
+            durationDeltaMs: null,
+          },
+          relatedKnowledge: Array.isArray(raw.relatedKnowledge) ? raw.relatedKnowledge : [],
+          suggestedActions: Array.isArray(raw.suggestedActions) ? raw.suggestedActions : [],
+        });
       } catch (err: unknown) {
         if (isCancel(err) || signal?.aborted) return;
         if (!raceGuard.isLatest(seq)) return;
@@ -774,7 +813,16 @@ export function ExecutionFailureTriagePanel({
   const successTextColor = SEMANTIC_TEXT.success[resolvedTheme];
   const infoTextColor = SEMANTIC_TEXT.info[resolvedTheme];
 
-  const paramKeysDelta = triage?.baselineDiff.paramKeysDelta;
+  // 防御：归因面板是执行详情页的挂件，旧后端/自定义夹具可能暂缺 baselineDiff；
+  // 用空基线兜底，避免渲染期读 undefined 字段把整张执行详情页打成错误页。
+  const baselineDiff: ExecutionTriageBaselineDiff = triage?.baselineDiff ?? {
+    lastSuccessExecutionId: null,
+    versionChanged: false,
+    executorChanged: false,
+    paramKeysDelta: { added: [], removed: [], changed: [] },
+    durationDeltaMs: null,
+  };
+  const paramKeysDelta = baselineDiff.paramKeysDelta;
   const totalParamChanges = paramKeysDelta
     ? paramKeysDelta.added.length + paramKeysDelta.removed.length + paramKeysDelta.changed.length
     : 0;
@@ -1146,14 +1194,14 @@ export function ExecutionFailureTriagePanel({
                 <Space size={8} wrap>
                   <SwapOutlined style={{ color: infoTextColor }} />
                   <Text strong>{copy.baselineCardTitle}</Text>
-                  {triage.baselineDiff.lastSuccessExecutionId && (
-                    <Tooltip title={triage.baselineDiff.lastSuccessExecutionId}>
+                  {baselineDiff.lastSuccessExecutionId && (
+                    <Tooltip title={baselineDiff.lastSuccessExecutionId}>
                       <Tag
                         data-testid="triage-baseline-id-tag"
                         style={{ fontFamily: FONT_STACKS.mono, marginInlineEnd: 0 }}
                       >
                         {copy.baselineExecLabel(
-                          shortUuid(triage.baselineDiff.lastSuccessExecutionId),
+                          shortUuid(baselineDiff.lastSuccessExecutionId),
                         )}
                       </Tag>
                     </Tooltip>
@@ -1165,14 +1213,14 @@ export function ExecutionFailureTriagePanel({
                     size="small"
                     icon={<DiffOutlined />}
                     data-testid="triage-open-diff-btn"
-                    onClick={() => onOpenDiff(triage.baselineDiff.lastSuccessExecutionId)}
+                    onClick={() => onOpenDiff(baselineDiff.lastSuccessExecutionId)}
                   >
                     {copy.openDiffBtn}
                   </Button>
                 )}
               </div>
 
-              {!triage.baselineDiff.lastSuccessExecutionId ? (
+              {!baselineDiff.lastSuccessExecutionId ? (
                 <Alert
                   type="info"
                   showIcon
@@ -1195,9 +1243,9 @@ export function ExecutionFailureTriagePanel({
                         {copy.deltaVersionTitle}
                       </Text>
                       <Tag
-                        color={triage.baselineDiff.versionChanged ? 'warning' : 'success'}
+                        color={baselineDiff.versionChanged ? 'warning' : 'success'}
                         icon={
-                          triage.baselineDiff.versionChanged ? (
+                          baselineDiff.versionChanged ? (
                             <ExclamationCircleOutlined />
                           ) : (
                             <CheckCircleOutlined />
@@ -1205,7 +1253,7 @@ export function ExecutionFailureTriagePanel({
                         }
                         style={{ width: 'fit-content', marginInlineEnd: 0 }}
                       >
-                        {triage.baselineDiff.versionChanged
+                        {baselineDiff.versionChanged
                           ? copy.deltaVersionChanged
                           : copy.deltaVersionUnchanged}
                       </Tag>
@@ -1217,9 +1265,9 @@ export function ExecutionFailureTriagePanel({
                         {copy.deltaExecutorTitle}
                       </Text>
                       <Tag
-                        color={triage.baselineDiff.executorChanged ? 'warning' : 'default'}
+                        color={baselineDiff.executorChanged ? 'warning' : 'default'}
                         icon={
-                          triage.baselineDiff.executorChanged ? (
+                          baselineDiff.executorChanged ? (
                             <ClusterOutlined />
                           ) : (
                             <CheckCircleOutlined />
@@ -1227,7 +1275,7 @@ export function ExecutionFailureTriagePanel({
                         }
                         style={{ width: 'fit-content', marginInlineEnd: 0 }}
                       >
-                        {triage.baselineDiff.executorChanged
+                        {baselineDiff.executorChanged
                           ? copy.deltaExecutorChanged
                           : copy.deltaExecutorUnchanged}
                       </Tag>
@@ -1238,11 +1286,11 @@ export function ExecutionFailureTriagePanel({
                       <Text type="secondary" style={{ fontSize: 12 }}>
                         {copy.deltaDurationTitle}
                       </Text>
-                      {triage.baselineDiff.durationDeltaMs === null ? (
+                      {baselineDiff.durationDeltaMs === null ? (
                         <Text type="secondary" style={{ fontSize: 13 }}>
                           {copy.deltaDurationUnavailable}
                         </Text>
-                      ) : triage.baselineDiff.durationDeltaMs === 0 ? (
+                      ) : baselineDiff.durationDeltaMs === 0 ? (
                         <Text style={{ fontSize: 13 }}>{copy.deltaDurationSteady}</Text>
                       ) : (
                         <Text
@@ -1251,12 +1299,12 @@ export function ExecutionFailureTriagePanel({
                             fontFamily: FONT_STACKS.mono,
                             fontSize: 14,
                             color:
-                              triage.baselineDiff.durationDeltaMs > 0
+                              baselineDiff.durationDeltaMs > 0
                                 ? warningTextColor
                                 : successTextColor,
                           }}
                         >
-                          {formatSignedDurationDelta(triage.baselineDiff.durationDeltaMs)}
+                          {formatSignedDurationDelta(baselineDiff.durationDeltaMs)}
                         </Text>
                       )}
                     </div>
@@ -1273,9 +1321,9 @@ export function ExecutionFailureTriagePanel({
                       ) : (
                         <Text strong style={{ fontSize: 13, fontFamily: FONT_STACKS.mono }}>
                           {copy.deltaParamsSummary(
-                            triage.baselineDiff.paramKeysDelta.added.length,
-                            triage.baselineDiff.paramKeysDelta.removed.length,
-                            triage.baselineDiff.paramKeysDelta.changed.length,
+                            baselineDiff.paramKeysDelta.added.length,
+                            baselineDiff.paramKeysDelta.removed.length,
+                            baselineDiff.paramKeysDelta.changed.length,
                           )}
                         </Text>
                       )}
@@ -1297,7 +1345,7 @@ export function ExecutionFailureTriagePanel({
                       }}
                     >
                       <TagsOutlined style={{ color: token.colorTextSecondary }} />
-                      {triage.baselineDiff.paramKeysDelta.added.map((k) => (
+                      {baselineDiff.paramKeysDelta.added.map((k) => (
                         <Tooltip key={`add-${k}`} title={copy.paramAddedHint}>
                           <Tag
                             color="success"
@@ -1308,7 +1356,7 @@ export function ExecutionFailureTriagePanel({
                           </Tag>
                         </Tooltip>
                       ))}
-                      {triage.baselineDiff.paramKeysDelta.removed.map((k) => (
+                      {baselineDiff.paramKeysDelta.removed.map((k) => (
                         <Tooltip key={`rem-${k}`} title={copy.paramRemovedHint}>
                           <Tag
                             color="error"
@@ -1319,7 +1367,7 @@ export function ExecutionFailureTriagePanel({
                           </Tag>
                         </Tooltip>
                       ))}
-                      {triage.baselineDiff.paramKeysDelta.changed.map((k) => (
+                      {baselineDiff.paramKeysDelta.changed.map((k) => (
                         <Tooltip key={`chg-${k}`} title={copy.paramChangedHint}>
                           <Tag
                             color="warning"

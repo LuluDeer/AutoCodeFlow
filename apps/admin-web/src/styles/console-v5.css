@@ -1435,3 +1435,8 @@
     transition-duration: 0.001ms !important;
   }
 }
+
+
+/* 免审授权页：双行页头（标题 + 描述）高于右侧单行按钮，操作组与描述底边对齐。 */
+.agent-grants-page .acf-page-header-row { align-items: flex-end; }
+.agent-grants-page .acf-page-actions { padding-bottom: 1px; }

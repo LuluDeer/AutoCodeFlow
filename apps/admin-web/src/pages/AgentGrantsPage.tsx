@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（AgentGrantsPage@L56 函数体 324 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * R310/R311：全局会话级免审授权盘点页（ADMIN）。R31 起提供行内撤销。
  *
@@ -325,7 +326,7 @@ export default function AgentGrantsPage() {
   );
 
   return (
-    <div className="cx-page">
+    <div className="cx-page agent-grants-page">
       <PageHeader
         title={t('nav.agentGrants')}
         description={(

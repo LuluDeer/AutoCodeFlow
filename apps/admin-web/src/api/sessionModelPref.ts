@@ -183,15 +183,26 @@ export function formatModelFallbackReason(
 }
 
 /** 查询当前用户（及可选数字员工范围）可用的标准档位与具体模型清单。 */
-export function listAvailableModels(
+export async function listAvailableModels(
   employeeId?: string | null,
   signal?: AbortSignal,
 ): Promise<AvailableModelsResponse> {
   const cleanEmployeeId = employeeId?.trim();
-  return client.get<AvailableModelsResponse>('/agent/models/available', {
+  const res = await client.get<AvailableModelsResponse>('/agent/models/available', {
     params: cleanEmployeeId ? { employeeId: cleanEmployeeId } : undefined,
     signal,
   });
+  // 防御：模型目录是工作台可选挂件，契约异常（例如代理/旧夹具回 `{items,total}`）
+  // 不得让 SessionModelSelector 在渲染期读 catalog.models.length 炸掉整页主链。
+  if (!res || !Array.isArray(res.aliases) || !Array.isArray(res.models)) {
+    return {
+      aliases: [],
+      models: [],
+      defaultSelection: { alias: null, provider: null, model: null },
+      restrictedByPolicy: false,
+    };
+  }
+  return res;
 }
 
 /** 读取指定会话当前的模型偏好配置。 */

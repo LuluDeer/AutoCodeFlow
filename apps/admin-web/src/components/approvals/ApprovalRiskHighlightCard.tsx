@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2016 > 900、ApprovalRiskHighlightCard@L1285 函数体 951 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UX-OPT-APPROVAL-EXPERIENCE —— 审批卡片高风险指令可视化解析与安全确认组件。
  *
@@ -521,7 +522,7 @@ function sanitizeCommandText(raw: string): { text: string; redacted: boolean } {
   result = result.replace(
     /((?:Authorization|X-API-Key|X-Auth-Token|Api-Key)\s*:\s*(?:Bearer\s+|Basic\s+|Token\s+)?)([^\s"';`]+)/gi,
     (_m, prefix: string, val: string) => {
-      if (val === REDACTED_TOKEN) {
+      if (val === REDACTED_TOKEN) { // constant-time-exempt: 与脱敏占位符常量 REDACTED_TOKEN 比较，非凭据
         redacted = true;
         return `${prefix}${REDACTED_TOKEN}`;
       }
@@ -533,7 +534,7 @@ function sanitizeCommandText(raw: string): { text: string; redacted: boolean } {
   result = result.replace(
     /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?KEY|CREDENTIAL)[A-Z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/gi,
     (_m, key: string, val: string) => {
-      if (val === REDACTED_TOKEN) {
+      if (val === REDACTED_TOKEN) { // constant-time-exempt: 与脱敏占位符常量 REDACTED_TOKEN 比较，非凭据
         redacted = true;
         return `${key}=${REDACTED_TOKEN}`;
       }
@@ -545,7 +546,7 @@ function sanitizeCommandText(raw: string): { text: string; redacted: boolean } {
   result = result.replace(
     /(--(?:token|auth-token|access-token|secret|client-secret|password|passwd|api-key|apikey|access-key|private-key|bearer))(\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s;&|]+)/gi,
     (_m, flag: string, sep: string, val: string) => {
-      if (val === REDACTED_TOKEN) {
+      if (val === REDACTED_TOKEN) { // constant-time-exempt: 与脱敏占位符常量 REDACTED_TOKEN 比较，非凭据
         redacted = true;
         return `${flag}${sep}${REDACTED_TOKEN}`;
       }
@@ -618,7 +619,7 @@ function extractResources(
 
   const push = (kind: string, rawVal: string) => {
     const value = rawVal.trim().replace(/[;,'"`]+$/, '');
-    if (!value || value === REDACTED_TOKEN || pills.length >= MAX_RESOURCE_PILLS) return;
+    if (!value || value === REDACTED_TOKEN || pills.length >= MAX_RESOURCE_PILLS) return; // constant-time-exempt: 与脱敏占位符常量 REDACTED_TOKEN 比较，非凭据
     const dedupeKey = `${kind.toLowerCase()}:${value.toLowerCase()}`;
     if (seen.has(dedupeKey)) return;
     seen.add(dedupeKey);

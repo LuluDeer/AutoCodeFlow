@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（SessionBranchBar@L262 函数体 656 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -300,7 +301,9 @@ export default function SessionBranchBar({
         .then(([branchRes, cpList]) => {
           if (signal?.aborted) return;
           setBranchesData(branchRes);
-          setCheckpoints(cpList);
+          // 防御：/checkpoints 正常返回数组；旧/自定义夹具或异常代理可能回信封对象，
+          // 直接 set 会让下方 checkpoints.map 在渲染期炸掉整页（工作台主链不可用）。
+          setCheckpoints(Array.isArray(cpList) ? cpList : []);
         })
         .catch(() => {
           if (signal?.aborted) return;

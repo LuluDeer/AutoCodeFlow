@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1558 > 900、EmployeeEnvBindingsPanel@L441 函数体 1223 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HTMLAttributes } from 'react';
 import {
@@ -658,7 +659,7 @@ export function EmployeeEnvBindingsPanel({
         expiresAt: fromMine.expiresAt,
       };
     }
-    if (editingRow?.credential && editingRow.credential.id === id) {
+    if (editingRow?.credential && editingRow.credential.id === id) { // constant-time-exempt: 环境绑定凭据行 id 标识符比较，非凭据值
       return {
         id: editingRow.credential.id,
         label: editingRow.credential.label ?? tx('credUnnamed'),
