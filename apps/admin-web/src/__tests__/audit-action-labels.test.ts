@@ -105,7 +105,13 @@ const KNOWN_UNLABELED: ReadonlyMap<string, string> = new Map();
  * AST 取字面量既零侵入，又能保证读到的是**真实运行的那份**（不是测试里另抄一份）。
  */
 export function extractLabelMap(source: string): Map<string, string> {
-  const sf = ts.createSourceFile('audit-meta.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const sf = ts.createSourceFile(
+    'audit-meta.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
   let obj: ts.ObjectLiteralExpression | null = null;
   const visit = (node: ts.Node): void => {
     if (
@@ -120,10 +126,17 @@ export function extractLabelMap(source: string): Map<string, string> {
     node.forEachChild(visit);
   };
   visit(sf);
-  if (!obj) throw new Error('audit/auditMeta.ts 里找不到 ACTION_LABEL_KEYS 对象字面量（被重命名/拆分了？）');
+  if (!obj)
+    throw new Error(
+      'audit/auditMeta.ts 里找不到 ACTION_LABEL_KEYS 对象字面量（被重命名/拆分了？）',
+    );
   const map = new Map<string, string>();
   for (const prop of (obj as ts.ObjectLiteralExpression).properties) {
-    if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !ts.isStringLiteral(prop.initializer)) {
+    if (
+      !ts.isPropertyAssignment(prop) ||
+      !ts.isStringLiteral(prop.name) ||
+      !ts.isStringLiteral(prop.initializer)
+    ) {
       throw new Error(`ACTION_LABEL_KEYS 里有非字面量条目，静态判据无法覆盖：${prop.getText()}`);
     }
     map.set(prop.name.text, prop.initializer.text);
@@ -140,7 +153,9 @@ export interface ActionSite {
 }
 
 /** 纯函数版本（反证用例喂假源码，不依赖真实仓库）。 */
-export function scanBackendSources(inputs: { file: string; source: string }[]): Map<string, ActionSite> {
+export function scanBackendSources(
+  inputs: { file: string; source: string }[],
+): Map<string, ActionSite> {
   const found = new Map<string, ActionSite>();
   const add = (value: string, file: string, line: number, how: string): void => {
     if (ACTION_CODE_RE.test(value) && !found.has(value)) found.set(value, { file, line, how });
@@ -166,14 +181,27 @@ export function scanBackendSources(inputs: { file: string; source: string }[]): 
       // ② 审计透传调用：函数名含 audit（auditHighRisk / writeTransitionAudit …）
       if (ts.isCallExpression(node)) {
         const callee = node.expression.getText(sf);
-        if (/audit/i.test(callee)) {
+        // 只认审计“写入/透传”调用；applyAuditFilters / buildAuditQuery 这类
+        // 查询构造方法的字符串实参是列别名（如 "e.action"），不是 action 码。
+        const leaf = callee.split('.').pop() ?? callee;
+        const isQueryHelper =
+          /^(apply|build|parse|query|filter|find|list|count|format|enrich|serialize)/i.test(leaf) ||
+          /^(select|addSelect|where|andWhere|orWhere|orderBy|addOrderBy|leftJoin|innerJoin|groupBy|setParameter)$/.test(
+            leaf,
+          );
+        if (/audit/i.test(callee) && !isQueryHelper) {
           for (const arg of node.arguments) {
             if (ts.isStringLiteral(arg)) add(arg.text, file, lineOf(arg), `call:${callee}`);
           }
         }
       }
       // ③ 形参联合类型：action: "a.b" | "c.d"
-      if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === 'action' && node.type) {
+      if (
+        ts.isParameter(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'action' &&
+        node.type
+      ) {
         if (ts.isUnionTypeNode(node.type)) {
           for (const t of node.type.types) {
             if (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)) {
@@ -190,7 +218,10 @@ export function scanBackendSources(inputs: { file: string; source: string }[]): 
 }
 
 /** 读真实后端源码树；目录不存在（admin-web 单包检出）时返回 skipped。 */
-export function readBackendSources(): { inputs: { file: string; source: string }[]; skipped: boolean } {
+export function readBackendSources(): {
+  inputs: { file: string; source: string }[];
+  skipped: boolean;
+} {
   if (!existsSync(API_SRC)) return { inputs: [], skipped: true };
   const inputs: { file: string; source: string }[] = [];
   const walk = (dir: string): void => {
@@ -199,7 +230,10 @@ export function readBackendSources(): { inputs: { file: string; source: string }
       if (statSync(p).isDirectory()) {
         if (entry !== 'node_modules') walk(p);
       } else if (/\.ts$/.test(entry) && !/\.spec\.ts$/.test(entry)) {
-        inputs.push({ file: p.slice(REPO_ROOT.length + 1).replace(/\\/g, '/'), source: readFileSync(p, 'utf-8') });
+        inputs.push({
+          file: p.slice(REPO_ROOT.length + 1).replace(/\\/g, '/'),
+          source: readFileSync(p, 'utf-8'),
+        });
       }
     }
   };
@@ -238,8 +272,13 @@ export function danglingLabelKeys(
 ): string[] {
   const out: string[] = [];
   for (const [action, key] of [...map.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const missingIn = dicts.map((d, i) => (key in d ? null : i)).filter((i): i is number => i !== null);
-    if (missingIn.length > 0) out.push(`${action} → ${key}（缺于${missingIn.map((i) => (i === 0 ? 'zh' : 'en')).join('/')}）`);
+    const missingIn = dicts
+      .map((d, i) => (key in d ? null : i))
+      .filter((i): i is number => i !== null);
+    if (missingIn.length > 0)
+      out.push(
+        `${action} → ${key}（缺于${missingIn.map((i) => (i === 0 ? 'zh' : 'en')).join('/')}）`,
+      );
   }
   return out;
 }
@@ -320,7 +359,9 @@ describe('审计动作标签映射：覆盖后端可能写入的全部 action', 
     const shape = [...labelMap.entries()]
       .filter(([, key]) => !key.startsWith('audit.action.'))
       .map(([action, key]) => `${action} → ${key}`);
-    expect(reportDiff('非 audit.action.* 的映射值', shape)).toBe('非 audit.action.* 的映射值：共 0 条');
+    expect(reportDiff('非 audit.action.* 的映射值', shape)).toBe(
+      '非 audit.action.* 的映射值：共 0 条',
+    );
 
     const seen = new Map<string, string>();
     const dup: string[] = [];
@@ -336,7 +377,8 @@ describe('审计动作标签映射：覆盖后端可能写入的全部 action', 
     // 词条命名约定：action 代码里的点换成下划线（`task.webhook_enable` →
     // `audit.action.task_webhook_enable`，全仓 84 条词条皆此约定）。
     const stale = [...KNOWN_UNLABELED.keys()].filter(
-      (action) => mappedActions.has(action) || `audit.action.${action.replace(/\./g, '_')}` in zhRec,
+      (action) =>
+        mappedActions.has(action) || `audit.action.${action.replace(/\./g, '_')}` in zhRec,
     );
     expect(reportDiff('已过期的无标签豁免（词条/映射已补齐，请删豁免）', stale)).toBe(
       '已过期的无标签豁免（词条/映射已补齐，请删豁免）：共 0 条',
@@ -414,7 +456,10 @@ describe('守卫自身有牙（反证：不改真实仓库也能证明判据会�
   });
 
   it('映射指向不存在的词条 ⇒ danglingLabelKeys 报出（红路径）', () => {
-    const map = new Map([['task.create', 'audit.action.task_create'], ['task.delete', 'audit.action.nope']]);
+    const map = new Map([
+      ['task.create', 'audit.action.task_create'],
+      ['task.delete', 'audit.action.nope'],
+    ]);
     const zhFake = { 'audit.action.task_create': '创建' };
     const enFake = { 'audit.action.task_create': 'Create' };
     expect(danglingLabelKeys(map, [zhFake, enFake])).toEqual([
@@ -444,11 +489,20 @@ describe('守卫自身有牙（反证：不改真实仓库也能证明判据会�
       this.auditHighRisk("../relative/path");
       this.auditHighRisk("http://x.y/z");
       this.auditHighRisk("Task.Upper");`;
-    expect([...scanBackendSources([{ file: 'fake.ts', source: sample }]).keys()]).toEqual(['task.create']);
+    expect([...scanBackendSources([{ file: 'fake.ts', source: sample }]).keys()]).toEqual([
+      'task.create',
+    ]);
   });
 
   it('文档表解析：按行取反引号、忽略表头（防"把域列当成 action"）', () => {
-    const md = ['## 谁在写审计', '| 域 | action |', '|---|---|', '| `task` | `task.create` · `task.delete` |', '', '## 其他'].join('\n');
+    const md = [
+      '## 谁在写审计',
+      '| 域 | action |',
+      '|---|---|',
+      '| `task` | `task.create` · `task.delete` |',
+      '',
+      '## 其他',
+    ].join('\n');
     expect([...docActions(md)].sort()).toEqual(['task.create', 'task.delete']);
   });
 });
@@ -477,7 +531,13 @@ export interface ResourceSite {
  * 只认字面量：常量/模板拼接会让静态判据失真，直接报错而不是静默少扫。
  */
 export function extractResourceOptions(source: string): Set<string> {
-  const sf = ts.createSourceFile('resourceOptions.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const sf = ts.createSourceFile(
+    'resourceOptions.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
   let groups: ts.ArrayLiteralExpression | null = null;
   const visit = (node: ts.Node): void => {
     if (
@@ -492,10 +552,14 @@ export function extractResourceOptions(source: string): Set<string> {
     node.forEachChild(visit);
   };
   visit(sf);
-  if (!groups) throw new Error('resourceOptions.ts 里找不到 AUDIT_RESOURCE_GROUPS 数组字面量（被重命名/拆分了？）');
+  if (!groups)
+    throw new Error(
+      'resourceOptions.ts 里找不到 AUDIT_RESOURCE_GROUPS 数组字面量（被重命名/拆分了？）',
+    );
   const out = new Set<string>();
   for (const el of (groups as ts.ArrayLiteralExpression).elements) {
-    if (!ts.isObjectLiteralExpression(el)) throw new Error(`AUDIT_RESOURCE_GROUPS 元素非对象字面量：${el.getText()}`);
+    if (!ts.isObjectLiteralExpression(el))
+      throw new Error(`AUDIT_RESOURCE_GROUPS 元素非对象字面量：${el.getText()}`);
     const prop = el.properties.find(
       (p) => ts.isPropertyAssignment(p) && p.name.getText(sf) === 'resources',
     );
@@ -503,7 +567,8 @@ export function extractResourceOptions(source: string): Set<string> {
       throw new Error(`AUDIT_RESOURCE_GROUPS 元素缺 resources 数组字面量：${el.getText()}`);
     }
     for (const item of prop.initializer.elements) {
-      if (!ts.isStringLiteral(item)) throw new Error(`resources 数组含非字符串字面量：${item.getText()}`);
+      if (!ts.isStringLiteral(item))
+        throw new Error(`resources 数组含非字符串字面量：${item.getText()}`);
       out.add(item.text);
     }
   }
@@ -520,7 +585,8 @@ export function scanBackendResources(
 ): Map<string, ResourceSite> {
   const found = new Map<string, ResourceSite>();
   for (const { file, source } of inputs) {
-    if (file.includes('/__tests__/') || /\.spec\.ts$/.test(file) || !/resource\s*:/.test(source)) continue;
+    if (file.includes('/__tests__/') || /\.spec\.ts$/.test(file) || !/resource\s*:/.test(source))
+      continue;
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const lineOf = (node: ts.Node): number =>
       sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
@@ -568,28 +634,57 @@ describe('审计 resource 选项：覆盖后端实际写入的全部 resource', 
 
   it('后端写入的每个 resource 都有筛选选项（新增写入没同步清单就红）', () => {
     expect(
-      reportDiff('前端选项缺失的 resource', missingResources(backendResources.keys(), resourceOptions)),
+      reportDiff(
+        '前端选项缺失的 resource',
+        missingResources(backendResources.keys(), resourceOptions),
+      ),
     ).toBe('前端选项缺失的 resource：共 0 条');
   });
 
   it('audit agent 确证的关键 token 全在选项里（动态判据的显式下限）', () => {
     const confirmed = [
-      'sop', 'auth', 'api_key', 'project', 'app_deployment', 'task', 'task_execution',
-      'task_template', 'registry', 'artifact', 'config', 'user', 'executor', 'application',
-      'notification', 'notification_channel', 'notification_silence', 'notification_digest',
-      'notification_fanout', 'event_subscription', 'event_subscription_dead_letter',
-      'sop_assignment', 'sop_clarification', 'project_member', 'registry-package',
+      'sop',
+      'auth',
+      'api_key',
+      'project',
+      'app_deployment',
+      'task',
+      'task_execution',
+      'task_template',
+      'registry',
+      'artifact',
+      'config',
+      'user',
+      'executor',
+      'application',
+      'notification',
+      'notification_channel',
+      'notification_silence',
+      'notification_digest',
+      'notification_fanout',
+      'event_subscription',
+      'event_subscription_dead_letter',
+      'sop_assignment',
+      'sop_clarification',
+      'project_member',
+      'registry-package',
     ];
-    expect(reportDiff('确证 token 缺失', confirmed.filter((r) => !resourceOptions.has(r)))).toBe(
-      '确证 token 缺失：共 0 条',
-    );
+    expect(
+      reportDiff(
+        '确证 token 缺失',
+        confirmed.filter((r) => !resourceOptions.has(r)),
+      ),
+    ).toBe('确证 token 缺失：共 0 条');
   });
 });
 
 describe('resource 守卫自身有牙（反证：不改真实仓库也能证明判据会红）', () => {
   it('假后端源码新增 resource ⇒ missingResources 报出（红路径）', () => {
     const fake = scanBackendResources([
-      { file: 'fake.service.ts', source: 'this.audit.log({ action: "x.y", resource: "brand_new_resource" });' },
+      {
+        file: 'fake.service.ts',
+        source: 'this.audit.log({ action: "x.y", resource: "brand_new_resource" });',
+      },
     ]);
     expect([...fake.keys()]).toEqual(['brand_new_resource']);
     expect(missingResources(fake.keys(), resourceOptions)).toEqual(['brand_new_resource']);
@@ -598,15 +693,22 @@ describe('resource 守卫自身有牙（反证：不改真实仓库也能证明�
   it('选项提取只认 AUDIT_RESOURCE_GROUPS.resources 的字符串字面量（形状不对即报错）', () => {
     const sample = `export const AUDIT_RESOURCE_GROUPS = [{ label: 'Task', resources: ['task', 'task_template'] }];`;
     expect([...extractResourceOptions(sample)]).toEqual(['task', 'task_template']);
-    expect(() => extractResourceOptions(`export const OTHER = { resources: ['task'] };`)).toThrow(/找不到/);
-    expect(() => extractResourceOptions(`export const AUDIT_RESOURCE_GROUPS = [{ resources: [SOME_CONST] }];`)).toThrow(/非字符串字面量/);
+    expect(() => extractResourceOptions(`export const OTHER = { resources: ['task'] };`)).toThrow(
+      /找不到/,
+    );
+    expect(() =>
+      extractResourceOptions(`export const AUDIT_RESOURCE_GROUPS = [{ resources: [SOME_CONST] }];`),
+    ).toThrow(/非字符串字面量/);
   });
 
   it('后端扫描排掉 spec/__tests__，也不吃动态拼接的 resource', () => {
     const found = scanBackendResources([
       { file: 'src/real.service.ts', source: 'log({ resource: "sop" });' },
       { file: 'src/real.spec.ts', source: 'log({ resource: "synthetic" });' },
-      { file: 'src/__tests__/fixture.ts', source: 'log({ resource: "fixture_only" });' },
+      {
+        file: 'src/__tests__/fixture.ts',
+        source: 'log({ resource: "fixture_only" });',
+      },
       { file: 'src/dyn.service.ts', source: 'log({ resource: `task.${x}` });' },
     ]);
     expect([...found.keys()]).toEqual(['sop']);
