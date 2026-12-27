@@ -628,6 +628,45 @@ describe('Wave 55 EXEC-NODE-1: Prometheus /metrics, /api/diagnostics & /api/drai
       expect(cancelled.body).toEqual({ draining: false, activeJobs: 0 });
       expect(isExecutorDraining()).toBe(false);
 
+      // Python-parity aliases: `cancel` and `cancel_drain` booleans
+      await request(app)
+        .post('/api/drain')
+        .set('Authorization', 'Bearer drain-token')
+        .send({});
+      expect(isExecutorDraining()).toBe(true);
+      const cancelledShort = await request(app)
+        .post('/api/drain')
+        .set('Authorization', 'Bearer drain-token')
+        .send({ cancel: true });
+      expect(cancelledShort.status).toBe(200);
+      expect(cancelledShort.body).toEqual({ draining: false, activeJobs: 0 });
+      expect(isExecutorDraining()).toBe(false);
+
+      await request(app)
+        .post('/api/drain')
+        .set('Authorization', 'Bearer drain-token')
+        .send({});
+      expect(isExecutorDraining()).toBe(true);
+      const cancelledSnake = await request(app)
+        .post('/api/drain')
+        .set('Authorization', 'Bearer drain-token')
+        .send({ cancel_drain: true });
+      expect(cancelledSnake.status).toBe(200);
+      expect(cancelledSnake.body).toEqual({ draining: false, activeJobs: 0 });
+      expect(isExecutorDraining()).toBe(false);
+
+      const badCancelShort = await request(app)
+        .post('/api/drain')
+        .set('Authorization', 'Bearer drain-token')
+        .send({ cancel: 'yes' });
+      expect(badCancelShort.status).toBe(400);
+
+      const badCancelSnake = await request(app)
+        .post('/api/drain')
+        .set('Authorization', 'Bearer drain-token')
+        .send({ cancel_drain: 1 });
+      expect(badCancelSnake.status).toBe(400);
+
       // Permanent shutdown cannot be un-drained
       setExecutorShuttingDown(true);
       const conflict = await request(app)

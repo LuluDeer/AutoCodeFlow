@@ -367,7 +367,7 @@ def test_readiness_returns_503_when_shutting_down(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_readiness_failure_scrubs_admin_url_userinfo(monkeypatch):
-    """adminApiUrl 含 user:pass@ 时，/health/ready 503 载荷必须剥离凭据段。"""
+    """adminApiUrl 含 user:pass@ 时，单地址校验 fail-closed 拒收，且 _scrub_url_userinfo 纵深剥离凭据段。"""
     monkeypatch.setattr(
         settings, 'admin_api_url', 'https://deploy-user:s3cr3t@admin.local:3105/api/',
     )
@@ -376,13 +376,26 @@ async def test_readiness_failure_scrubs_admin_url_userinfo(monkeypatch):
     monkeypatch.setattr(health_module, '_is_shutting_down', lambda: False)
     monkeypatch.setattr(health_module, '_check_admin_api', AsyncMock(return_value=False))
 
-    resp = await health_module.readiness()
+    # (a) Fail-closed: is_safe_single_admin_url rejects embedded userinfo, so get_admin_api_base_url() returns ''
+    resp_fail_closed = await health_module.readiness()
+    assert resp_fail_closed.status_code == 503
+    payload_fail_closed = json.loads(resp_fail_closed.body)
+    assert payload_fail_closed['adminApiUrl'] == ''
+    assert 's3cr3t' not in payload_fail_closed['adminApiUrl']
+    assert 'deploy-user' not in payload_fail_closed['adminApiUrl']
 
-    assert resp.status_code == 503
-    payload = json.loads(resp.body)
-    assert payload['adminApiUrl'] == 'https://admin.local:3105/api'
-    assert 's3cr3t' not in payload['adminApiUrl']
-    assert 'deploy-user' not in payload['adminApiUrl']
+    # (b) Defense-in-depth: even if get_admin_api_base_url surfaces userinfo, _scrub_url_userinfo strips it
+    monkeypatch.setattr(
+        health_module,
+        'get_admin_api_base_url',
+        lambda: 'https://deploy-user:s3cr3t@admin.local:3105/api',
+    )
+    resp_scrubbed = await health_module.readiness()
+    assert resp_scrubbed.status_code == 503
+    payload_scrubbed = json.loads(resp_scrubbed.body)
+    assert payload_scrubbed['adminApiUrl'] == 'https://admin.local:3105/api'
+    assert 's3cr3t' not in payload_scrubbed['adminApiUrl']
+    assert 'deploy-user' not in payload_scrubbed['adminApiUrl']
 
 
 def test_health_token_delegates_to_auth_static_token_including_dotenv(monkeypatch):

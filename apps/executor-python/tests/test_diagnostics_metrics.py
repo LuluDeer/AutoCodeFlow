@@ -176,11 +176,9 @@ def test_diagnostics_returns_expected_fields_and_real_sandbox_checks(
 
 def test_diagnostics_never_leaks_credentials_or_tokens(auth_client, tmp_path, monkeypatch):
     monkeypatch.delenv('ADMIN_API_URLS', raising=False)
-    monkeypatch.setattr(
-        settings,
-        'admin_api_url',
-        'https://deploy-user:super-secret-pass@admin.secure.local:8443/api/v1?token=qs-secret#frag',
-    )
+    monkeypatch.setenv('EXECUTOR_METRICS_TOKEN', 'metrics-canary-secret-777')
+    unsafe_url = 'https://deploy-user:super-secret-pass@admin.secure.local:8443/api/v1?token=qs-secret#frag'
+    monkeypatch.setattr(settings, 'admin_api_url', unsafe_url)
     monkeypatch.setattr(settings, 'admin_api_url_internal', '')
     monkeypatch.setattr(settings, 'admin_api_url_external', '')
     monkeypatch.setattr(settings, 'pypi_registry_url', 'https://pypi.private.local/simple')
@@ -188,20 +186,38 @@ def test_diagnostics_never_leaks_credentials_or_tokens(auth_client, tmp_path, mo
     monkeypatch.setattr(settings, 'pypi_registry_password', 'pypi-secret-pw-999')
     monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
 
-    resp = auth_client.get('/api/diagnostics')
-    assert resp.status_code == 200
-    raw = resp.text
-    data = resp.json()
+    # Defense-in-depth: sanitize_admin_api_origin still strips userinfo/path/query/fragment
+    assert admin_api_module.sanitize_admin_api_origin(unsafe_url) == 'https://admin.secure.local:8443'
 
-    # Sanitized origin ONLY — no userinfo, no path, no query, no fragment
-    assert data['activeAdminApiUrl'] == 'https://admin.secure.local:8443'
-    assert data['flags']['pypiRegistryConfigured'] is True
-
+    # Fail-closed: single-URL fallback rejects URLs with embedded userinfo/query/fragment
+    resp_unsafe = auth_client.get('/api/diagnostics')
+    assert resp_unsafe.status_code == 200
+    assert resp_unsafe.json()['activeAdminApiUrl'] == ''
     for forbidden in (
         'deploy-user',
         'super-secret-pass',
         'qs-secret',
+        'frag',
         'testsecret',
+        'metrics-canary-secret-777',
+        'pypi-secret-user',
+        'pypi-secret-pw-999',
+        'pypi.private.local',
+    ):
+        assert forbidden not in resp_unsafe.text
+
+    # Valid path-bearing URL still exposes sanitized origin ONLY (no path)
+    monkeypatch.setattr(settings, 'admin_api_url', 'https://admin.secure.local:8443/api/v1')
+    resp = auth_client.get('/api/diagnostics')
+    assert resp.status_code == 200
+    raw = resp.text
+    data = resp.json()
+    assert data['activeAdminApiUrl'] == 'https://admin.secure.local:8443'
+    assert data['flags']['pypiRegistryConfigured'] is True
+    assert '/api/v1' not in raw
+    for forbidden in (
+        'testsecret',
+        'metrics-canary-secret-777',
         'pypi-secret-user',
         'pypi-secret-pw-999',
         'pypi.private.local',
@@ -783,20 +799,62 @@ async def test_p1_5_manual_drain_preserves_inflight_artifact_upload_unlike_shutd
 
 
 @pytest.mark.asyncio
-async def test_p1_5_pull_once_skips_polling_during_drain_and_heartbeat_reports_draining(monkeypatch):
+async def test_p1_5_pull_once_polls_control_commands_with_zero_slots_during_drain_and_skips_on_shutdown(monkeypatch):
     # Heartbeat payload carries draining=False normally, draining=True while draining
     assert scheduler_module._heartbeat_payload(1.0, 2.0)['draining'] is False
 
     main_module.set_draining(True, active_jobs=0)
     assert scheduler_module._heartbeat_payload(1.0, 2.0)['draining'] is True
 
-    # _pull_once must NOT reserve a slot or make any HTTP call while draining
-    post_mock = AsyncMock()
-    monkeypatch.setattr(scheduler_module, 'get_http_client', lambda: SimpleNamespace(post=post_mock))
+    # Manual drain parity with executor-node: continue polling /executors/pull with
+    # freeSlots=0 (0 slots reserved) so kill-execution / config-reload control commands
+    # are still delivered, while NEVER claiming any returned task.
+    captured_payloads: list[dict] = []
+    handled_commands: list[list] = []
+
+    async def fake_post(url, **kwargs):
+        captured_payloads.append(dict(kwargs.get('json') or {}))
+        return httpx.Response(
+            200,
+            json={
+                'code': 0,
+                'data': {
+                    'commands': [{'id': 'cmd-kill-1', 'type': 'kill-execution', 'payload': {'executionId': 'exec-1'}}],
+                    'task': {'executionId': 'exec-should-not-claim', 'task': {'type': 'shell', 'command': 'echo hi'}},
+                },
+            },
+            request=httpx.Request('POST', url),
+        )
+
+    async def fake_run_commands(cmds):
+        if cmds:
+            handled_commands.append(list(cmds))
+
+    accept_spy = AsyncMock()
+    monkeypatch.setattr(scheduler_module, 'get_http_client', lambda: SimpleNamespace(post=fake_post))
+    monkeypatch.setattr(scheduler_module, 'get_current_token', AsyncMock(return_value='tok'))
+    monkeypatch.setattr(scheduler_module, 'run_control_commands', fake_run_commands)
+    monkeypatch.setattr(scheduler_module, 'maybe_pull_config', lambda _v: None)
+    monkeypatch.setattr('routers.execute.accept_execution', accept_spy)
     before_running = scheduler_module.get_running_count()
 
     outcome = await scheduler_module._pull_once()
     assert outcome == scheduler_module._PULL_OUTCOME_IDLE
+    assert len(captured_payloads) == 1
+    assert captured_payloads[0]['freeSlots'] == 0
+    assert len(handled_commands) == 1
+    assert handled_commands[0][0]['type'] == 'kill-execution'
+    accept_spy.assert_not_called()
+    assert scheduler_module.get_running_count() == before_running
+    assert scheduler_module.get_pull_reserved_slots() == 0
+
+    # Contrast: during permanent OS shutdown (_shutting_down=True), _pull_once skips polling completely
+    post_mock = AsyncMock()
+    monkeypatch.setattr(scheduler_module, 'get_http_client', lambda: SimpleNamespace(post=post_mock))
+    monkeypatch.setattr(main_module, '_shutting_down', True)
+
+    outcome_shutdown = await scheduler_module._pull_once()
+    assert outcome_shutdown == scheduler_module._PULL_OUTCOME_IDLE
     post_mock.assert_not_awaited()
     assert scheduler_module.get_running_count() == before_running
     assert scheduler_module.get_pull_reserved_slots() == 0
@@ -920,4 +978,194 @@ async def test_p2_3_fetch_token_fails_over_on_5xx_and_network_error_never_on_4xx
     assert await auth_module._fetch_token() is None
     assert len(seen_4xx) == 1
     assert admin_api_module.get_admin_failovers_total() == failovers_before
+
+
+# ---------------------------------------------------------------------------
+# 7. Wave 57 Audit 3 P1 Fixes: pull drain race, concurrent failover, metrics auth
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_w57_p1_pull_reservation_release_does_not_stamp_premature_drained_at(monkeypatch):
+    """Releasing a pull-reserved slot while a real job is running must NOT prematurely
+    stamp ``drainedAt`` by subtracting a stale pull reservation count."""
+    monkeypatch.setattr(settings, 'max_concurrent_tasks', 4)
+
+    # 1 real job is currently running (running_count=1, pull_reserved=0)
+    scheduler_module.increment_running()
+    assert scheduler_module.get_running_count() == 1
+    assert scheduler_module.get_pull_reserved_slots() == 0
+
+    poll_started = asyncio.Event()
+    allow_poll_finish = asyncio.Event()
+
+    async def slow_empty_pull(url, **kwargs):
+        poll_started.set()
+        await allow_poll_finish.wait()
+        return httpx.Response(
+            200,
+            json={'code': 0, 'data': {'task': None, 'commands': []}},
+            request=httpx.Request('POST', url),
+        )
+
+    monkeypatch.setattr(scheduler_module, 'get_http_client', lambda: SimpleNamespace(post=slow_empty_pull))
+    monkeypatch.setattr(scheduler_module, 'get_current_token', AsyncMock(return_value='tok'))
+    monkeypatch.setattr(scheduler_module, 'run_control_commands', AsyncMock())
+    monkeypatch.setattr(scheduler_module, 'maybe_pull_config', lambda _v: None)
+
+    pull_coro = asyncio.create_task(scheduler_module._pull_once())
+    await asyncio.wait_for(poll_started.wait(), timeout=2.0)
+
+    # Pull now holds 1 reservation alongside the 1 real job (total=2, reserved=1, active=1)
+    assert scheduler_module.get_running_count() == 2
+    assert scheduler_module.get_pull_reserved_slots() == 1
+
+    # Operator engages drain while real job is still active
+    main_module.set_draining(True, active_jobs=1)
+    assert main_module.get_drained_at() is None
+
+    # Pull long-poll finishes idle and releases its reservation in finally
+    allow_poll_finish.set()
+    outcome = await pull_coro
+    assert outcome == scheduler_module._PULL_OUTCOME_IDLE
+
+    # Real job is STILL running -> drainedAt MUST remain None!
+    assert scheduler_module.get_running_count() == 1
+    assert scheduler_module.get_pull_reserved_slots() == 0
+    assert main_module.get_drained_at() is None
+
+    # Only when the real job finishes does drainedAt get stamped
+    scheduler_module.decrement_running()
+    assert scheduler_module.get_running_count() == 0
+    assert scheduler_module.get_pull_reserved_slots() == 0
+    assert main_module.get_drained_at() is not None
+
+
+@pytest.mark.asyncio
+async def test_w57_p1_concurrent_requests_failover_once_ring_already_rotated(monkeypatch):
+    """Concurrent requests already in-flight to a failed primary must STILL retry on
+    the active standby even after another request rotated the ring first (without
+    double-counting admin_failovers_total)."""
+    monkeypatch.setenv('ADMIN_API_URLS', 'http://admin-1.local:3105, http://admin-2.local:3105')
+    admin_api_module.reset_admin_failover_for_test()
+
+    # Case 1: Concurrent 503 responses on primary
+    both_on_primary = asyncio.Event()
+    primary_hits = 0
+    seen_by_req: list[str] = []
+
+    async def fake_post_503(url, **kwargs):
+        nonlocal primary_hits
+        seen_by_req.append(url)
+        if 'admin-1.local' in url:
+            primary_hits += 1
+            if primary_hits >= 2:
+                both_on_primary.set()
+            await asyncio.wait_for(both_on_primary.wait(), timeout=2.0)
+            return _http_response(503, url)
+        return _http_response(200, url)
+
+    fake_client = SimpleNamespace(post=fake_post_503)
+    primary_url = admin_api_module.build_admin_api_url('/executors/heartbeat')
+    r1, r2 = await asyncio.gather(
+        auth_module.request_with_self_heal(fake_client, 'post', primary_url, token='tok'),
+        auth_module.request_with_self_heal(fake_client, 'post', primary_url, token='tok'),
+    )
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert seen_by_req.count('http://admin-2.local:3105/api/executors/heartbeat') == 2
+    assert admin_api_module.get_admin_failovers_total() == 1
+
+    # Case 2: Concurrent network errors on current active (admin-2 -> admin-1)
+    both_on_secondary = asyncio.Event()
+    secondary_hits = 0
+    seen_net: list[str] = []
+
+    async def fake_post_net(url, **kwargs):
+        nonlocal secondary_hits
+        seen_net.append(url)
+        if 'admin-2.local' in url:
+            secondary_hits += 1
+            if secondary_hits >= 2:
+                both_on_secondary.set()
+            await asyncio.wait_for(both_on_secondary.wait(), timeout=2.0)
+            raise httpx.ConnectError('connection reset')
+        return _http_response(200, url)
+
+    fake_client_net = SimpleNamespace(post=fake_post_net)
+    secondary_url = admin_api_module.build_admin_api_url('/executors/pull')
+    r3, r4 = await asyncio.gather(
+        auth_module.request_with_self_heal(fake_client_net, 'post', secondary_url, token='tok'),
+        auth_module.request_with_self_heal(fake_client_net, 'post', secondary_url, token='tok'),
+    )
+    assert r3.status_code == 200
+    assert r4.status_code == 200
+    assert seen_net.count('http://admin-1.local:3105/api/executors/pull') == 2
+    assert admin_api_module.get_admin_failovers_total() == 2
+
+
+@pytest.mark.asyncio
+async def test_w57_p1_check_admin_api_connectivity_retries_standby_after_concurrent_rotation(
+    monkeypatch,
+):
+    monkeypatch.setenv('ADMIN_API_URLS', 'http://admin-1.local:3105, http://admin-2.local:3105')
+    admin_api_module.reset_admin_failover_for_test()
+
+    probed: list[str] = []
+
+    class RacingClient:
+        async def get(self, url, timeout):
+            probed.append(url)
+            if 'admin-1.local' in url:
+                # Simulate another concurrent caller rotating admin-1 -> admin-2 first
+                admin_api_module.record_admin_api_failure(
+                    'http://admin-1.local:3105', status_code=503
+                )
+                raise httpx.ConnectError('primary down')
+            return _http_response(200, url)
+
+    monkeypatch.setattr('scheduler.get_http_client', lambda: RacingClient())
+    ok = await admin_api_module.check_admin_api_connectivity(attempts=1, timeout_seconds=2.0)
+
+    assert ok is True
+    assert probed == [
+        'http://admin-1.local:3105/api/health',
+        'http://admin-2.local:3105/api/health',
+    ]
+    assert admin_api_module.get_admin_failovers_total() == 1
+
+
+def test_w57_p1_metrics_auth_modes_and_dedicated_token_parity(client, auth_client, monkeypatch):
+    # 1. Default mode (EXECUTOR_METRICS_AUTH unset): dedicated EXECUTOR_METRICS_TOKEN works alongside executor token
+    monkeypatch.delenv('EXECUTOR_METRICS_AUTH', raising=False)
+    monkeypatch.setenv('EXECUTOR_METRICS_TOKEN', 'prom-dedicated-secret-123')
+    assert dm_module.resolve_metrics_auth_mode() == 'required'
+    assert client.get('/metrics').status_code == 401
+    assert client.get('/metrics', headers={'Authorization': 'Bearer prom-dedicated-secret-123'}).status_code == 200
+    assert auth_client.get('/metrics').status_code == 200
+
+    # 2. EXECUTOR_METRICS_AUTH=none (and alias 'off'): unauthenticated scrapes allowed
+    for mode in ('none', 'off', '0'):
+        monkeypatch.setenv('EXECUTOR_METRICS_AUTH', mode)
+        assert dm_module.resolve_metrics_auth_mode() == 'none'
+        assert client.get('/metrics').status_code == 200
+
+    # 3. EXECUTOR_METRICS_AUTH=token: ONLY EXECUTOR_METRICS_TOKEN accepted; executor token rejected (401); unset -> 503
+    monkeypatch.setenv('EXECUTOR_METRICS_AUTH', 'token')
+    assert dm_module.resolve_metrics_auth_mode() == 'required'
+    assert client.get('/metrics', headers={'Authorization': 'Bearer prom-dedicated-secret-123'}).status_code == 200
+    assert auth_client.get('/metrics').status_code == 401
+    # Non-ASCII bearer token returns 401 cleanly (no 500 TypeError from hmac.compare_digest)
+    from fastapi import HTTPException as FastAPIHTTPException
+    with pytest.raises(FastAPIHTTPException) as exc_info:
+        asyncio.run(dm_module.verify_metrics_auth(authorization='Bearer 密码'))
+    assert exc_info.value.status_code == 401
+    monkeypatch.delenv('EXECUTOR_METRICS_TOKEN', raising=False)
+    assert client.get('/metrics', headers={'Authorization': 'Bearer anything'}).status_code == 503
+
+    # 4. EXECUTOR_METRICS_AUTH=executor_token: ONLY executor token accepted; dedicated token ignored
+    monkeypatch.setenv('EXECUTOR_METRICS_AUTH', 'executor_token')
+    monkeypatch.setenv('EXECUTOR_METRICS_TOKEN', 'prom-dedicated-secret-123')
+    assert client.get('/metrics', headers={'Authorization': 'Bearer prom-dedicated-secret-123'}).status_code == 401
+    assert auth_client.get('/metrics').status_code == 200
 

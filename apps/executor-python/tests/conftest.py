@@ -83,6 +83,7 @@ def app():
     from routers import (
         config as config_router,
         diagnostics_metrics,
+        egress_sandbox_probe,
         execute,
         health,
         logs,
@@ -104,6 +105,7 @@ def app():
     _app.include_router(config_router.router, prefix='/api')
     _app.include_router(diagnostics_metrics.api_router, prefix='/api')
     _app.include_router(maintenance_ops.router, prefix='/api')
+    _app.include_router(egress_sandbox_probe.router, prefix='/api')
     return _app
 
 
@@ -170,15 +172,18 @@ def _clear_shutdown_flag():
 
 @pytest.fixture(autouse=True)
 def _clear_failover_and_metrics_state():
-    """Isolate process-wide Admin API failover ring and Prometheus job counters."""
+    """Isolate process-wide Admin API failover ring, Prometheus counters, and probe hooks."""
     import admin_api as admin_api_module
     from routers import diagnostics_metrics as dm_module
+    from routers import egress_sandbox_probe as probe_module
 
     admin_api_module.reset_admin_failover_for_test()
     dm_module.reset_metrics_for_test()
+    probe_module.reset_probe_hooks_for_test()
     yield
     admin_api_module.reset_admin_failover_for_test()
     dm_module.reset_metrics_for_test()
+    probe_module.reset_probe_hooks_for_test()
 
 
 @pytest.fixture()

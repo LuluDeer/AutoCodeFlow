@@ -744,3 +744,76 @@ def test_health_enrichment_and_degraded_status(client, monkeypatch):
     monkeypatch.setattr(health_module.psutil, 'cpu_percent', lambda: 10.0)
     monkeypatch.setattr(health_module.psutil, 'virtual_memory', lambda: SimpleNamespace(percent=92.5))
     assert client.get('/health').json()['status'] == 'degraded'
+
+
+# ---------------------------------------------------------------------------
+# 8. Wave 57 Audit 3 [P1]: is_safe_single_admin_url + config reload async DNS & log redaction
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'unsafe_url',
+    [
+        'http://user:pass@admin.internal:3105',
+        'https://deploy@admin.internal:8443/api',
+        'http://admin.internal:3105/api?token=secret',
+        'https://admin.internal:8443/api#fragment',
+    ],
+)
+def test_w57_p1_is_safe_single_admin_url_rejects_userinfo_query_fragment(unsafe_url):
+    import admin_api as admin_api_module
+
+    assert admin_api_module.is_safe_single_admin_url(unsafe_url) is False
+
+
+def test_w57_p1_config_reload_rejects_userinfo_query_fragment_and_redacts_logs(
+    auth_client, monkeypatch, caplog
+):
+    import threading
+    import admin_api as admin_api_module
+    from config import settings
+    from routers import config as config_router_module
+
+    monkeypatch.setattr(settings, 'admin_api_url', 'http://safe-admin.local:3105')
+    monkeypatch.setattr(settings, 'admin_api_url_internal', '')
+    monkeypatch.setattr(settings, 'admin_api_url_external', '')
+
+    # 1. Rejects userinfo / query / fragment on all three URL fields with 400
+    for field in ('adminApiUrl', 'adminApiUrlInternal', 'adminApiUrlExternal'):
+        for bad in (
+            'https://admin-user:top-secret-pw@admin.local:8443/api',
+            'https://admin.local:8443/api?api_key=leak-me',
+            'https://admin.local:8443/api#secret-frag',
+        ):
+            r = auth_client.post('/api/config/reload', json={field: bad})
+            assert r.status_code == 400
+
+    # 2. Offloads is_safe_single_admin_url to a worker thread (asyncio.to_thread) and logs origin-only
+    main_thread_ident = threading.get_ident()
+    check_threads: list[int] = []
+    real_check = admin_api_module.is_safe_single_admin_url
+
+    def spy_check(raw):
+        check_threads.append(threading.get_ident())
+        return real_check(raw)
+
+    monkeypatch.setattr(config_router_module, 'is_safe_single_admin_url', spy_check)
+
+    with caplog.at_level('INFO', logger='routers.config'):
+        resp = auth_client.post(
+            '/api/config/reload',
+            json={
+                'adminApiUrl': 'https://reloaded-primary.local:8443/private/secret/path',
+                'adminApiUrlExternal': 'https://reloaded-ext.local:9443/hidden/segment',
+            },
+        )
+    assert resp.status_code == 200
+    assert len(check_threads) == 2
+    # Must NOT have blocked the event-loop thread
+    assert all(tid != main_thread_ident for tid in check_threads)
+
+    logged = '\n'.join(rec.getMessage() for rec in caplog.records)
+    assert 'https://reloaded-primary.local:8443' in logged
+    assert 'https://reloaded-ext.local:9443' in logged
+    assert '/private/secret/path' not in logged
+    assert '/hidden/segment' not in logged

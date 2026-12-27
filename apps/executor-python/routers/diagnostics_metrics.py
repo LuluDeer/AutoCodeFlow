@@ -8,6 +8,7 @@ Exposes:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import math
 import os
 import platform
@@ -16,10 +17,10 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 import psutil
-from fastapi import APIRouter, Body, Depends, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -279,7 +280,76 @@ def render_prometheus_metrics() -> str:
     return '\n'.join(lines) + '\n'
 
 
-@metrics_router.get('/metrics', dependencies=[Depends(verify_token)])
+MetricsAuthMode = Literal['required', 'none']
+
+_METRICS_AUTH_NONE_VALUES = frozenset({'none', 'off', 'false', '0', 'disabled'})
+
+
+def resolve_metrics_auth_mode() -> MetricsAuthMode:
+    """Resolve canonical ``metricsAuthMode`` (``'required' | 'none'``) matching executor-node."""
+    raw = os.environ.get('EXECUTOR_METRICS_AUTH', '').strip().lower()
+    if raw in _METRICS_AUTH_NONE_VALUES:
+        return 'none'
+    return 'required'
+
+
+def _extract_bearer_token(authorization: str) -> str | None:
+    if not authorization:
+        return None
+    parts = authorization.split(' ')
+    if len(parts) != 2 or parts[0].lower() != 'bearer' or not parts[1]:
+        return None
+    return parts[1]
+
+
+def _matches_dedicated_metrics_token(candidate: str | None) -> bool:
+    configured = os.environ.get('EXECUTOR_METRICS_TOKEN', '').strip()
+    if not configured or not candidate:
+        return False
+    return hmac.compare_digest(candidate.encode('utf-8'), configured.encode('utf-8'))
+
+
+async def verify_metrics_auth(authorization: str = Header(default='')) -> None:
+    """Auth dependency for ``GET /metrics`` with executor-node parity.
+
+    Honors ``EXECUTOR_METRICS_AUTH``:
+      - ``none`` (and ``off``/``false``/``0``/``disabled``): allow unauthenticated scrapes.
+      - ``token``: require Bearer token matching ``EXECUTOR_METRICS_TOKEN``
+        (fail-closed 503 if unset, 401 if missing/mismatch).
+      - ``executor_token``: require standard executor token via ``verify_token`` only.
+      - unset / ``required`` / other (default, fail-closed): accept dedicated
+        ``EXECUTOR_METRICS_TOKEN`` when configured, otherwise delegate to ``verify_token``.
+    """
+    raw_mode = os.environ.get('EXECUTOR_METRICS_AUTH', '').strip().lower()
+    if raw_mode in _METRICS_AUTH_NONE_VALUES:
+        return
+
+    candidate = _extract_bearer_token(authorization)
+    if raw_mode == 'token':
+        configured = os.environ.get('EXECUTOR_METRICS_TOKEN', '').strip()
+        if not configured:
+            raise HTTPException(
+                status_code=503,
+                detail='EXECUTOR_METRICS_AUTH=token 需要配置 EXECUTOR_METRICS_TOKEN',
+            )
+        if not _matches_dedicated_metrics_token(candidate):
+            raise HTTPException(
+                status_code=401,
+                detail='指标访问令牌无效或缺失',
+                headers={'WWW-Authenticate': 'Bearer'},
+            )
+        return
+
+    if raw_mode == 'executor_token':
+        await verify_token(authorization=authorization)
+        return
+
+    if _matches_dedicated_metrics_token(candidate):
+        return
+    await verify_token(authorization=authorization)
+
+
+@metrics_router.get('/metrics', dependencies=[Depends(verify_metrics_auth)])
 async def prometheus_metrics() -> Response:
     """Prometheus text exposition endpoint (0.0.4)."""
     body = render_prometheus_metrics()
@@ -335,6 +405,7 @@ async def diagnostics() -> dict[str, Any]:
             ),
             'tokenConfigured': bool(get_static_token()),
             'dynamicTokenActive': bool(has_dynamic_token()),
+            'metricsAuthMode': resolve_metrics_auth_mode(),
         },
     }
 

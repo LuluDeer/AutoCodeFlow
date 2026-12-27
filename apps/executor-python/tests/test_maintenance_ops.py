@@ -16,13 +16,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 
 import pytest
 
 import admin_api as admin_api_module
 import auth as auth_module
-from config import EXECUTOR_VERSION, settings
+from config import EXECUTOR_VERSION, PROTOCOL_VERSION, settings
 import main as main_module
 import maintenance
 from routers import execute as execute_module
@@ -76,20 +77,44 @@ def test_effective_config_returns_allowlisted_fields_and_no_store_header(
     data = resp.json()
     assert data['runtime'] == 'python'
     assert data['executorVersion'] == EXECUTOR_VERSION
+    assert data['protocolVersion'] == PROTOCOL_VERSION
     assert data['workDir'] == str(tmp_path)
     assert data['maxConcurrency'] == 12
+    assert data['timeoutCapMs'] == 600_000
     assert data['timeoutCapSec'] == 600
+    assert data['taskSandbox'] == 'bwrap'
     assert data['sandboxMode'] == 'bwrap'
     assert data['pullMode'] is True
+    assert data['metricsAuthMode'] == 'required'
+    assert isinstance(data['logLimits'], dict)
+    for lk in (
+        'retentionDays',
+        'flushMaxRounds',
+        'flushTimeBudgetMs',
+        'flushShutdownTimeoutMs',
+        'maxPageLines',
+        'maxBufferedBytes',
+    ):
+        assert isinstance(data['logLimits'][lk], int) and data['logLimits'][lk] > 0
+    assert data['adminApiOrigin'] == 'http://admin-primary.local:3105'
     assert data['activeAdminApiOrigin'] == 'http://admin-primary.local:3105'
     assert data['configuredAdminApiUrlsCount'] == 1
     assert data['hasExecutorToken'] is True
     assert data['hasAdminApiToken'] is False
+    assert isinstance(data['timestamp'], str) and data['timestamp'].endswith('Z')
 
     sources = data['sources']
     assert isinstance(sources, dict)
     for key, provenance in sources.items():
-        assert provenance in ('env', 'settings', 'default'), f'invalid provenance for {key}: {provenance}'
+        if isinstance(provenance, dict):
+            for sub_key, sub_prov in provenance.items():
+                assert sub_prov in ('env', 'settings', 'default'), (
+                    f'invalid provenance for {key}.{sub_key}: {sub_prov}'
+                )
+        else:
+            assert provenance in ('env', 'settings', 'default'), (
+                f'invalid provenance for {key}: {provenance}'
+            )
 
 
 def test_effective_config_source_provenance_env_settings_and_default(
@@ -204,20 +229,22 @@ def test_effective_config_canary_secret_leak_zero_exposure(
     canary_pypi_user = 'CANARY_PYPI_USER_5565'
     canary_pypi_pass = 'CANARY_PYPI_PASS_4476'
     canary_callback = 'CANARY_CALLBACK_SECRET_3387'
+    canary_metrics_tok = 'CANARY_METRICS_TOKEN_2298'
 
     monkeypatch.delenv('ADMIN_API_URLS', raising=False)
     monkeypatch.setenv('EXECUTOR_SHARED_TOKEN', canary_shared)
     monkeypatch.setenv('EXECUTOR_SECRET', canary_secret)
     monkeypatch.setenv('ADMIN_API_TOKEN', canary_admin_token)
     monkeypatch.setenv('EXECUTION_CALLBACK_SECRET', canary_callback)
+    monkeypatch.setenv('EXECUTOR_METRICS_TOKEN', canary_metrics_tok)
     monkeypatch.setattr(settings, 'executor_shared_token', canary_shared)
     monkeypatch.setattr(settings, 'executor_secret', canary_secret)
     monkeypatch.setattr(auth_module, '_dynamic_token', canary_dynamic)
-    monkeypatch.setattr(
-        settings,
-        'admin_api_url',
-        f'https://{canary_url_user}:{canary_url_pass}@admin.vault.local:8443/internal/api?token={canary_url_qs}#{canary_url_frag}',
+    unsafe_url = (
+        f'https://{canary_url_user}:{canary_url_pass}@admin.vault.local:8443/internal/api'
+        f'?token={canary_url_qs}#{canary_url_frag}'
     )
+    monkeypatch.setattr(settings, 'admin_api_url', unsafe_url)
     monkeypatch.setattr(settings, 'admin_api_url_internal', '')
     monkeypatch.setattr(settings, 'admin_api_url_external', '')
     monkeypatch.setattr(settings, 'pypi_registry_url', 'https://pypi.private.local/simple')
@@ -225,18 +252,18 @@ def test_effective_config_canary_secret_leak_zero_exposure(
     monkeypatch.setattr(settings, 'pypi_registry_password', canary_pypi_pass)
     monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
 
-    resp = client.get(
+    # 1. Unsafe credential/query/fragment URL is rejected fail-closed with zero secret exposure
+    assert admin_api_module.sanitize_admin_api_origin(unsafe_url) == 'https://admin.vault.local:8443'
+    resp_unsafe = client.get(
         '/api/config/effective',
         headers={'Authorization': f'Bearer {canary_shared}'},
     )
-    assert resp.status_code == 200
-    raw = resp.text
-    data = resp.json()
-
-    assert data['activeAdminApiOrigin'] == 'https://admin.vault.local:8443'
-    assert data['hasExecutorToken'] is True
-    assert data['hasAdminApiToken'] is True
-
+    assert resp_unsafe.status_code == 200
+    data_unsafe = resp_unsafe.json()
+    assert data_unsafe['adminApiOrigin'] is None
+    assert data_unsafe['activeAdminApiOrigin'] == ''
+    assert data_unsafe['hasExecutorToken'] is True
+    assert data_unsafe['hasAdminApiToken'] is True
     for canary in (
         canary_shared,
         canary_secret,
@@ -249,6 +276,36 @@ def test_effective_config_canary_secret_leak_zero_exposure(
         canary_pypi_user,
         canary_pypi_pass,
         canary_callback,
+        canary_metrics_tok,
+        'pypi.private.local',
+        '/internal/api',
+    ):
+        assert canary not in resp_unsafe.text, f'Canary secret leaked into /api/config/effective: {canary}'
+
+    # 2. Valid path-bearing URL exposes origin ONLY (strips /internal/api) with zero secret leaks
+    monkeypatch.setattr(settings, 'admin_api_url', 'https://admin.vault.local:8443/internal/api')
+    resp = client.get(
+        '/api/config/effective',
+        headers={'Authorization': f'Bearer {canary_shared}'},
+    )
+    assert resp.status_code == 200
+    raw = resp.text
+    data = resp.json()
+
+    assert data['adminApiOrigin'] == 'https://admin.vault.local:8443'
+    assert data['activeAdminApiOrigin'] == 'https://admin.vault.local:8443'
+    assert data['hasExecutorToken'] is True
+    assert data['hasAdminApiToken'] is True
+
+    for canary in (
+        canary_shared,
+        canary_secret,
+        canary_admin_token,
+        canary_dynamic,
+        canary_pypi_user,
+        canary_pypi_pass,
+        canary_callback,
+        canary_metrics_tok,
         'pypi.private.local',
         '/internal/api',
     ):
@@ -268,10 +325,13 @@ def test_gc_workdir_requires_auth(client):
     'payload',
     [
         {'maxAgeHours': 0},
+        {'maxAgeHours': 0.5},
         {'maxAgeHours': -1},
         {'maxAgeHours': 721},
-        {'maxAgeHours': 1.5},
+        {'maxAgeHours': 8761},
+        {'maxAgeHours': '24'},
         {'maxAgeHours': True},
+        {'maxAgeHours': False},
         {'maxDeleteCount': 0},
         {'maxDeleteCount': -5},
         {'maxDeleteCount': 501},
@@ -279,6 +339,8 @@ def test_gc_workdir_requires_auth(client):
         {'dryRun': 'false'},
         {'includeVenvs': 'true'},
         {'dry_run': False},  # extra='forbid' prevents silent dry-run typos
+        {'workDir': '/etc'},
+        {'root': '/'},
     ],
 )
 def test_gc_workdir_rejects_invalid_payloads(auth_client, payload):
@@ -589,15 +651,14 @@ def test_gc_workdir_include_venvs_cleans_stale_orphans_and_protects_active_and_u
     assert data['skippedActiveCount'] == 2
     if sys.platform != 'win32':
         assert data['skippedSymlinkCount'] == 1
-    assert data['candidates'] == [
-        {
-            'name': '.venvs/task-orphan',
-            'kind': 'venv',
-            'ageHours': data['candidates'][0]['ageHours'],
-            'sizeBytes': len(b'home = /usr/bin\n'),
-            'deleted': True,
-        }
-    ]
+    assert len(data['candidates']) == 1
+    cand = data['candidates'][0]
+    assert cand['name'] == '.venvs/task-orphan'
+    assert cand['kind'] == 'venv'
+    assert cand['bytes'] == len(b'home = /usr/bin\n')
+    assert cand['sizeBytes'] == len(b'home = /usr/bin\n')
+    assert cand['deleted'] is True
+    assert isinstance(cand['mtimeIso'], str) and cand['mtimeIso'].endswith('Z')
 
     assert not stale_venv.exists()
     assert fresh_venv.exists()
@@ -654,22 +715,32 @@ def test_gc_workdir_fail_closed_when_liveness_provider_fails(
 
 
 def test_gc_workdir_handles_missing_work_dir_gracefully(auth_client, tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, 'work_dir', str(tmp_path / 'nonexistent-workdir'))
+    missing_dir = tmp_path / 'nonexistent-workdir'
+    monkeypatch.setattr(settings, 'work_dir', str(missing_dir))
 
     resp = auth_client.post('/api/gc-workdir', json={'dryRun': False, 'maxAgeHours': 24})
     assert resp.status_code == 200
-    assert resp.json() == {
-        'dryRun': False,
-        'maxAgeHours': 24,
-        'scannedCount': 0,
-        'candidateCount': 0,
-        'deletedCount': 0,
-        'skippedActiveCount': 0,
-        'skippedSymlinkCount': 0,
-        'reclaimableBytes': 0,
-        'reclaimedBytes': 0,
-        'candidates': [],
-    }
+    assert resp.headers.get('cache-control') == 'no-store'
+    data = resp.json()
+    assert data['workDir'] == os.path.abspath(str(missing_dir))
+    assert data['dryRun'] is False
+    assert data['maxAgeHours'] == 24
+    assert data['maxDeleteCount'] == 100
+    assert data['scannedCount'] == 0
+    assert data['candidateCount'] == 0
+    assert data['deletedCount'] == 0
+    assert data['skippedActiveCount'] == 0
+    assert data['skippedSymlinkCount'] == 0
+    assert data['skippedProtectedCount'] == 0
+    assert data['skippedTooNewCount'] == 0
+    assert data['skippedPathEscapeCount'] == 0
+    assert data['skippedErrorCount'] == 0
+    assert data['reclaimableBytes'] == 0
+    assert data['reclaimedBytes'] == 0
+    assert data['truncated'] is False
+    assert data['candidates'] == []
+    assert isinstance(data['cutoffIso'], str) and data['cutoffIso'].endswith('Z')
+    assert isinstance(data['timestamp'], str) and data['timestamp'].endswith('Z')
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='POSIX symlink TOCTOU semantics')
@@ -720,3 +791,122 @@ def test_production_main_app_mounts_maintenance_ops_routes():
     assert 'get' in paths['/api/config/effective']
     assert '/api/gc-workdir' in paths
     assert 'post' in paths['/api/gc-workdir']
+
+
+# ---------------------------------------------------------------------------
+# 3. Wave 57 Audit 3 P1 Fixes: workDir safety, 409 lock, float maxAgeHours, protocol parity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'bad_work_dir',
+    [
+        '',
+        '   ',
+        '/tmp/bad\x00path',
+        '/tmp/foo/../bar',
+        '..',
+        '/',
+        '///',
+    ],
+)
+def test_w57_p1_gc_workdir_rejects_empty_nul_traversal_and_filesystem_root(
+    auth_client, monkeypatch, bad_work_dir
+):
+    monkeypatch.setattr(settings, 'work_dir', bad_work_dir)
+    resp = auth_client.post('/api/gc-workdir', json={'dryRun': True, 'maxAgeHours': 24})
+    assert resp.status_code == 400
+
+
+def test_w57_p1_gc_workdir_accepts_float_max_age_and_rejects_nan_inf(
+    auth_client, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
+    stale = tmp_path / 'exec-2h-old'
+    stale.mkdir()
+    (stale / 'f.bin').write_bytes(b'1234')
+    _age_path(stale, hours=2.0)
+
+    # Numeric JSON float 1.5h matches protocol.json ("type": "number") and finds 2h-old dir
+    resp = auth_client.post('/api/gc-workdir', json={'dryRun': True, 'maxAgeHours': 1.5})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data['maxAgeHours'] == 1.5
+    assert data['candidateCount'] == 1
+    assert data['candidates'][0]['name'] == 'exec-2h-old'
+
+    # Non-finite JSON float literals (NaN / Infinity / -Infinity) must be rejected
+    for raw_json in (b'{"maxAgeHours": NaN}', b'{"maxAgeHours": Infinity}', b'{"maxAgeHours": -Infinity}'):
+        r_bad = auth_client.post(
+            '/api/gc-workdir',
+            content=raw_json,
+            headers={'Content-Type': 'application/json'},
+        )
+        assert r_bad.status_code == 422
+
+
+def test_w57_p1_gc_workdir_destructive_lock_returns_409_and_releases_on_error(
+    auth_client, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
+
+    # Simulate an in-progress destructive GC holding the module-level lock
+    assert ops_module._destructive_gc_lock.acquire(blocking=False) is True
+    try:
+        # Second destructive GC fails fast with HTTP 409
+        r_conflict = auth_client.post('/api/gc-workdir', json={'dryRun': False, 'maxAgeHours': 24})
+        assert r_conflict.status_code == 409
+
+        # Non-destructive dryRun preview is NOT blocked by destructive lock
+        r_dry = auth_client.post('/api/gc-workdir', json={'dryRun': True, 'maxAgeHours': 24})
+        assert r_dry.status_code == 200
+    finally:
+        ops_module._destructive_gc_lock.release()
+
+    # After an error inside destructive GC (e.g. unsafe workDir -> 400), lock MUST be released
+    monkeypatch.setattr(settings, 'work_dir', '/')
+    assert auth_client.post('/api/gc-workdir', json={'dryRun': False, 'maxAgeHours': 24}).status_code == 400
+    monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
+    assert auth_client.post('/api/gc-workdir', json={'dryRun': False, 'maxAgeHours': 24}).status_code == 200
+
+
+def test_w57_p1_maintenance_ops_responses_match_protocol_json_required_keys(
+    auth_client, tmp_path, monkeypatch
+):
+    protocol_path = (
+        Path(__file__).resolve().parents[3]
+        / 'packages'
+        / 'executor-protocol'
+        / 'protocol.json'
+    )
+    protocol = json.loads(protocol_path.read_text(encoding='utf-8'))
+    endpoints = protocol['executorNodeOnly']['endpoints']
+
+    monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
+    stale = tmp_path / 'exec-old-proto'
+    stale.mkdir()
+    (stale / 'x.dat').write_bytes(b'abc')
+    _age_path(stale, hours=48)
+    fresh = tmp_path / 'exec-new-proto'
+    fresh.mkdir()
+    _age_path(fresh, hours=1)
+    (tmp_path / 'logs').mkdir()
+
+    # 1. GET /api/config/effective required keys
+    eff_required = endpoints['GET /api/config/effective']['response']['required']
+    eff_resp = auth_client.get('/api/config/effective')
+    assert eff_resp.status_code == 200
+    eff_data = eff_resp.json()
+    for key in eff_required:
+        assert key in eff_data, f'missing protocol.json required key {key} in /api/config/effective'
+
+    # 2. POST /api/gc-workdir required keys
+    gc_required = endpoints['POST /api/gc-workdir']['response']['required']
+    gc_resp = auth_client.post('/api/gc-workdir', json={'dryRun': True, 'maxAgeHours': 24})
+    assert gc_resp.status_code == 200
+    gc_data = gc_resp.json()
+    for key in gc_required:
+        assert key in gc_data, f'missing protocol.json required key {key} in /api/gc-workdir'
+    assert gc_data['skippedProtectedCount'] == 1
+    assert gc_data['skippedTooNewCount'] == 1
+    assert gc_data['truncated'] is False

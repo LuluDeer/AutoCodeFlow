@@ -182,22 +182,50 @@ export function parseDirectRoutes(mainTs: string): string[] {
 /** 一个 router 文件里的相对路由注册 + 它声明的 router 变量名。 */
 export interface RouterSource { file: string; src: string }
 
+export interface ParsedRouterGroup {
+  routerVar: string;
+  routes: Array<{ method: string; path: string }>;
+}
+
+/**
+ * 解析一个源码文件里**全部** `const <X> = Router()` 声明及其各自挂载的相对路由。
+ *
+ * 使用 `/g` 收集所有 router 变量，防止多 router 文件（如 diagnostics-metrics.ts
+ * 同时声明 metricsRouter 与 diagnosticsRouter）只扫第一个而漏掉后续 `/api/*` 路由。
+ */
 export function parseRouterSource({ src }: RouterSource): {
+  routerVars: string[];
+  groups: ParsedRouterGroup[];
   routerVar: string | null;
   routes: Array<{ method: string; path: string }>;
 } {
   const stripped = stripComments(src);
-  const varMatch = /const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Router\(\)/.exec(stripped);
-  const routerVar = varMatch ? varMatch[1] : null;
-  const routes: Array<{ method: string; path: string }> = [];
-  if (routerVar) {
-    const re = new RegExp(`\\b${routerVar}\\.(get|post|put|patch|delete)\\(\\s*'([^']*)'`, 'g');
+  const varRe = /const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Router\(\)/g;
+  const routerVars: string[] = [];
+  let vm: RegExpExecArray | null;
+  while ((vm = varRe.exec(stripped)) !== null) {
+    if (!routerVars.includes(vm[1])) {
+      routerVars.push(vm[1]);
+    }
+  }
+  const groups: ParsedRouterGroup[] = [];
+  const allRoutes: Array<{ method: string; path: string }> = [];
+  for (const rv of routerVars) {
+    const routes: Array<{ method: string; path: string }> = [];
+    const re = new RegExp(`\\b${rv}\\.(get|post|put|patch|delete)\\(\\s*'([^']*)'`, 'g');
     let m: RegExpExecArray | null;
     while ((m = re.exec(stripped)) !== null) {
       routes.push({ method: m[1].toUpperCase(), path: m[2] });
+      allRoutes.push({ method: m[1].toUpperCase(), path: m[2] });
     }
+    groups.push({ routerVar: rv, routes });
   }
-  return { routerVar, routes };
+  return {
+    routerVars,
+    groups,
+    routerVar: routerVars[0] ?? null,
+    routes: allRoutes,
+  };
 }
 
 /**
@@ -218,8 +246,8 @@ export function scanNodeApiRoutes(
   }
   const routes: string[] = parseDirectRoutes(mainTs);
   for (const router of routers) {
-    const { routerVar, routes: relative } = parseRouterSource(router);
-    if (!routerVar) {
+    const { groups } = parseRouterSource(router);
+    if (groups.length === 0) {
       // routes/ 下还有一批**纯辅助模块**（execute-interpreter / prepare-failure-tag 等），
       // 它们不声明 Router()、也从不注册路由 —— 跳过。但「用了 Router 却没声明」
       // 必须红，否则一个被误改名的 router 文件会静默退出扫描面。
@@ -228,16 +256,18 @@ export function scanNodeApiRoutes(
       }
       continue;
     }
-    const prefix = mounts[routerVar];
-    if (prefix === undefined) {
-      problems.push(`${router.file} 的 router 变量 ${routerVar} 在 main.ts 里没有 app.use 挂载`);
-      continue;
-    }
-    for (const r of relative) {
-      if (/[:*]/.test(r.path)) continue;
-      const full = `${prefix.replace(/\/+$/, '')}${r.path}`;
-      if (!full.startsWith('/api/')) continue;
-      routes.push(`${r.method} ${full}`);
+    for (const { routerVar, routes: relative } of groups) {
+      const prefix = mounts[routerVar];
+      if (prefix === undefined) {
+        problems.push(`${router.file} 的 router 变量 ${routerVar} 在 main.ts 里没有 app.use 挂载`);
+        continue;
+      }
+      for (const r of relative) {
+        if (/[:*]/.test(r.path)) continue;
+        const full = `${prefix.replace(/\/+$/, '')}${r.path}`;
+        if (!full.startsWith('/api/')) continue;
+        routes.push(`${r.method} ${full}`);
+      }
     }
   }
   return { routes: [...new Set(routes)].sort(), problems };
@@ -463,6 +493,15 @@ describe('R67-C8 协议登记 × 实现（executorNodeOnly.endpoints 对拍）',
   });
 
   it('① 桌面回环字面量全部已登记；② node 路由全部已登记或被 schemas 覆盖；③ 登记全部已实现', () => {
+    // 确认多 router 文件（diagnostics-metrics.ts）与 Wave 57 探测路由均进入真实扫描集合
+    for (const expectedRoute of [
+      'GET /api/diagnostics',
+      'POST /api/drain',
+      'POST /api/probe-egress',
+      'POST /api/sandbox/self-test',
+    ]) {
+      expect(nodeScan.routes).toContain(expectedRoute);
+    }
     const violations = auditEndpoints(protocolDoc, nodeScan.routes, desktopScan.paths);
     expect(violations).toEqual([]);
   });
@@ -572,6 +611,22 @@ describe('R67-C8 协议登记 × 实现（executorNodeOnly.endpoints 对拍）',
         { file: 'apps/executor-node/src/routes/deploy.ts', src: readText('apps/executor-node/src/routes/deploy.ts') },
       ]);
       expect(scan.problems.join('\n')).toMatch(/下界|挂载/);
+    });
+
+    it('多 router 文件第二个 Router() 多打一条未登记路由 ⇒ 红（防首 router 遮蔽回归）', () => {
+      const mutatedRouter: RouterSource = {
+        file: 'apps/executor-node/src/routes/diagnostics-metrics.ts',
+        src: readText('apps/executor-node/src/routes/diagnostics-metrics.ts').replace(
+          "diagnosticsRouter.post('/drain'",
+          "diagnosticsRouter.post('/drain-rogue', (_req, res) => res.json({})); diagnosticsRouter.post('/drain'",
+        ),
+      };
+      const scan = scanNodeApiRoutes(mainTs, [mutatedRouter]);
+      expect(scan.routes).toContain('GET /api/diagnostics');
+      expect(scan.routes).toContain('POST /api/drain');
+      expect(scan.routes).toContain('POST /api/drain-rogue');
+      const violations = auditEndpoints(protocolDoc, scan.routes, desktopScan.paths);
+      expect(violations.join('\n')).toContain('POST /api/drain-rogue');
     });
 
     it('探针路径只在一端有 alias ⇒ 红', () => {

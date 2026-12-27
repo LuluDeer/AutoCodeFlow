@@ -740,6 +740,545 @@
           "409": "已有破坏性 workDir GC 正在进行中",
           "503": "未配置任何执行器令牌（fail-closed）"
         }
+      },
+      "GET /api/diagnostics": {
+        "$comment": "执行器预检与运行诊断读面（Node/Python 双端对等）。实现事实源 = apps/executor-node/src/routes/diagnostics-metrics.ts 的 diagnosticsRouter.get('/diagnostics')（经 main.ts app.use('/api', diagnosticsRouter) 挂载，路由内强制 verifyToken 鉴权）；executor-python 侧在 routers/diagnostics_metrics.py 提供对等路由。响应严格使用脱敏白名单，永不泄露凭据或原始环境变量。",
+        "request": null,
+        "response": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "executorVersion",
+            "protocolVersion",
+            "platform",
+            "pid",
+            "uptimeSec",
+            "draining",
+            "shuttingDown",
+            "drainStartedAt",
+            "drainedAt",
+            "activeJobs",
+            "sandbox",
+            "memory"
+          ],
+          "properties": {
+            "runtime": {
+              "type": "string",
+              "description": "执行器运行时标识（node / python）"
+            },
+            "executorVersion": {
+              "type": "string"
+            },
+            "protocolVersion": {
+              "type": "integer"
+            },
+            "nodeVersion": {
+              "type": "string",
+              "description": "Node.js 版本号（executor-node）"
+            },
+            "pythonVersion": {
+              "type": "string",
+              "description": "Python 版本号（executor-python）"
+            },
+            "platform": {
+              "type": "string"
+            },
+            "arch": {
+              "type": "string"
+            },
+            "pid": {
+              "type": "integer"
+            },
+            "uptimeSec": {
+              "type": "integer"
+            },
+            "draining": {
+              "type": "boolean"
+            },
+            "shuttingDown": {
+              "type": "boolean"
+            },
+            "drainStartedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "drainedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeJobs": {
+              "type": "integer"
+            },
+            "jobsTotal": {
+              "type": "object",
+              "properties": {
+                "succeeded": {
+                  "type": "integer"
+                },
+                "failed": {
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "type": "integer"
+                }
+              }
+            },
+            "sandbox": {
+              "type": "object",
+              "required": [
+                "mode",
+                "bwrapAvailable",
+                "workDirWritable",
+                "workDirFreeBytes"
+              ],
+              "properties": {
+                "mode": {
+                  "type": "string"
+                },
+                "bwrapAvailable": {
+                  "type": "boolean"
+                },
+                "bwrapVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workDir": {
+                  "type": "string"
+                },
+                "workDirWritable": {
+                  "type": "boolean"
+                },
+                "workDirFreeBytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "memory": {
+              "type": "object",
+              "required": [
+                "rssBytes"
+              ],
+              "properties": {
+                "rssBytes": {
+                  "type": "integer"
+                },
+                "heapUsedBytes": {
+                  "type": "integer"
+                },
+                "heapTotalBytes": {
+                  "type": "integer"
+                },
+                "externalBytes": {
+                  "type": "integer"
+                },
+                "totalMemBytes": {
+                  "type": "integer"
+                },
+                "freeMemBytes": {
+                  "type": "integer"
+                }
+              }
+            },
+            "disk": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "totalBytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "freeBytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "availableBytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "usedPercent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "config": {
+              "type": "object",
+              "description": "显式白名单非敏感配置标识（executor-node）"
+            },
+            "flags": {
+              "type": "object",
+              "description": "显式白名单非敏感配置标识（executor-python）"
+            },
+            "activeAdminApiUrl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "脱敏后的活跃中台 origin（executor-python）"
+            },
+            "configuredAdminApiUrlsCount": {
+              "type": "integer",
+              "description": "通过 SSRF 校验的中台地址数量（executor-python）"
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "返回脱敏预检诊断快照（Cache-Control: no-store）",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
+      },
+      "POST /api/drain": {
+        "$comment": "执行器优雅排空控制写面（Node/Python 双端对等）。实现事实源 = apps/executor-node/src/routes/diagnostics-metrics.ts 的 diagnosticsRouter.post('/drain')（经 main.ts app.use('/api', diagnosticsRouter) 挂载，强制 verifyToken 鉴权）；executor-python 侧在 routers/diagnostics_metrics.py 提供对等路由。双端统一接受 cancel / cancelDrain / cancel_drain 布尔键取消排空（永久停机窗口返回 409）。",
+        "request": {
+          "type": "object",
+          "properties": {
+            "timeoutMs": {
+              "type": "number",
+              "description": "可选，非负有限毫秒数；>0 且存在在途任务时同步等待归零（上限 300000ms）"
+            },
+            "cancel": {
+              "type": "boolean",
+              "description": "可选，true 时取消排空恢复接单（与 cancelDrain / cancel_drain 等价，优先级 cancel > cancelDrain > cancel_drain）"
+            },
+            "cancelDrain": {
+              "type": "boolean",
+              "description": "可选，true 时取消排空恢复接单"
+            },
+            "cancel_drain": {
+              "type": "boolean",
+              "description": "可选，cancelDrain 的 snake_case 别名（Node/Python 对齐）"
+            }
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "draining",
+            "activeJobs"
+          ],
+          "properties": {
+            "draining": {
+              "type": "boolean"
+            },
+            "activeJobs": {
+              "type": "integer"
+            },
+            "drainedAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "在途任务归零时刻的 ISO-8601 时间戳"
+            },
+            "timedOut": {
+              "type": "boolean",
+              "description": "同步等待 timeoutMs 到期且仍有在途任务时为 true"
+            },
+            "error": {
+              "type": "string",
+              "description": "400/409 诊断文案（executor-node）"
+            },
+            "detail": {
+              "type": "string",
+              "description": "400/409 诊断文案（executor-python）"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "已进入或取消排空状态",
+          "400": "cancel / cancelDrain / cancel_drain 非布尔或 timeoutMs 非非负有限数字",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "409": "执行器已进入永久停机流程，无法取消排空",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
+      },
+      "POST /api/probe-egress": {
+        "$comment": "Wave 57 出网策略与代理连通性安全探测面（Node/Python 双端对等）。实现事实源 = apps/executor-node/src/routes/egress-sandbox-probe.ts 的 egressSandboxProbeRouter.post('/probe-egress')（经 main.ts app.use('/api', egressSandboxProbeRouter) 挂载，路由内强制 verifyToken 鉴权）；executor-python 侧在 routers/egress_sandbox_probe.py 提供对等路由。默认 dryRunPolicyOnly=true（仅做 SSRF 与白名单策略评估，不发起网络请求），主动探测路径使用 DNS pinning、禁止重定向、严格阻断私网/环回/云元数据并擦洗一切凭据与代理 userinfo。",
+        "request": {
+          "type": "object",
+          "required": [
+            "urls"
+          ],
+          "properties": {
+            "urls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "待探测目标 URL 列表（1..10 条，每条 1..2048 字符，仅允许 http/https）"
+            },
+            "proxyUrl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "可选，覆盖环境代理 URL（经安全校验；响应中仅返回脱敏 proxyOrigin，绝不回显凭据）"
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "description": "可选，单 URL 探测超时毫秒数（默认 3000，区间 [500, 10000]）"
+            },
+            "dryRunPolicyOnly": {
+              "type": "boolean",
+              "description": "可选，默认 true（仅执行 SSRF 与策略评估，不发真实网络探测）"
+            }
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "dryRunPolicyOnly",
+            "timeoutMs",
+            "effectivePolicy",
+            "results",
+            "summary",
+            "timestamp"
+          ],
+          "properties": {
+            "runtime": {
+              "type": "string",
+              "description": "执行器运行时标识（node / python）"
+            },
+            "dryRunPolicyOnly": {
+              "type": "boolean"
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "effectivePolicy": {
+              "type": "object",
+              "required": [
+                "policyMode",
+                "allowHosts",
+                "denyPrivateNetwork",
+                "proxyConfigured",
+                "proxyOrigin",
+                "noProxyConfigured"
+              ],
+              "properties": {
+                "policyMode": {
+                  "enum": [
+                    "allowlist",
+                    "unrestricted_public"
+                  ]
+                },
+                "allowHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "denyPrivateNetwork": {
+                  "type": "boolean"
+                },
+                "proxyConfigured": {
+                  "type": "boolean"
+                },
+                "proxyOrigin": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "脱敏代理源站 scheme://host[:port]，绝不含 userinfo"
+                },
+                "noProxyConfigured": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "url",
+                  "allowedByPolicy",
+                  "ssrfSafe"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "剥离 userinfo 后的目标 URL"
+                  },
+                  "allowedByPolicy": {
+                    "type": "boolean"
+                  },
+                  "ssrfSafe": {
+                    "type": "boolean"
+                  },
+                  "reachable": {
+                    "type": "boolean"
+                  },
+                  "httpStatus": {
+                    "type": "integer"
+                  },
+                  "latencyMs": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string",
+                    "description": "经凭据擦洗的失败诊断"
+                  }
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "total",
+                "ssrfSafeCount",
+                "allowedCount",
+                "probedCount",
+                "reachableCount"
+              ],
+              "properties": {
+                "total": {
+                  "type": "integer"
+                },
+                "ssrfSafeCount": {
+                  "type": "integer"
+                },
+                "allowedCount": {
+                  "type": "integer"
+                },
+                "probedCount": {
+                  "type": "integer"
+                },
+                "reachableCount": {
+                  "type": "integer"
+                }
+              }
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "探测或策略干跑评估完成（Cache-Control: no-store）",
+          "400": "请求体非对象、urls 条数/长度非法、timeoutMs 越界、dryRunPolicyOnly 非布尔或 proxyUrl 非法",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
+      },
+      "POST /api/sandbox/self-test": {
+        "$comment": "Wave 57 非破坏性沙箱预检自测试面（Node/Python 双端对等）。实现事实源 = apps/executor-node/src/routes/egress-sandbox-probe.ts 的 egressSandboxProbeRouter.post('/sandbox/self-test')（经 main.ts app.use('/api', egressSandboxProbeRouter) 挂载，路由内强制 verifyToken 鉴权）；executor-python 侧在 routers/egress_sandbox_probe.py 提供对等路由。验证 bwrap 可用性与版本、workDir 非破坏可写性、干跑沙箱 argv 约束及金丝雀密钥环境变量擦洗。",
+        "request": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "可选空 JSON 对象（非破坏性预检，无需请求字段）"
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "platform",
+            "configuredMode",
+            "bwrapAvailable",
+            "bwrapVersion",
+            "workDirWritable",
+            "sampleArgvValid",
+            "envScrubbingVerified",
+            "overallPass",
+            "checks",
+            "timestamp"
+          ],
+          "properties": {
+            "runtime": {
+              "type": "string",
+              "description": "执行器运行时标识（node / python）"
+            },
+            "platform": {
+              "type": "string"
+            },
+            "configuredMode": {
+              "type": "string"
+            },
+            "bwrapAvailable": {
+              "type": "boolean"
+            },
+            "bwrapVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workDirWritable": {
+              "type": "boolean"
+            },
+            "sampleArgvValid": {
+              "type": "boolean"
+            },
+            "envScrubbingVerified": {
+              "type": "boolean"
+            },
+            "overallPass": {
+              "type": "boolean"
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "passed",
+                  "detail"
+                ],
+                "properties": {
+                  "name": {
+                    "enum": [
+                      "bwrap",
+                      "workDirWritable",
+                      "sampleArgv",
+                      "envScrubbing"
+                    ]
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "沙箱非破坏自检完成（Cache-Control: no-store）",
+          "400": "请求体非对象（如数组或原始标量）",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
       }
     },
     "xConsumption": "guard-only",

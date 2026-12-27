@@ -605,12 +605,24 @@ export function createDiagnosticsMetricsRouters(
         ? (req.body as Record<string, unknown>)
         : {};
 
-    const { timeoutMs, cancelDrain } = rawBody;
+    const { timeoutMs, cancel, cancelDrain, cancel_drain } = rawBody;
 
-    if (cancelDrain !== undefined && typeof cancelDrain !== 'boolean') {
-      res.status(400).json({ error: 'cancelDrain 必须为布尔值' });
-      return;
+    for (const [key, value] of [
+      ['cancel', cancel],
+      ['cancelDrain', cancelDrain],
+      ['cancel_drain', cancel_drain],
+    ] as const) {
+      if (value !== undefined && typeof value !== 'boolean') {
+        res.status(400).json({ error: `${key} 必须为布尔值` });
+        return;
+      }
     }
+    const shouldCancel =
+      (cancel as boolean | undefined) ??
+      (cancelDrain as boolean | undefined) ??
+      (cancel_drain as boolean | undefined) ??
+      false;
+
     if (
       timeoutMs !== undefined &&
       (typeof timeoutMs !== 'number' ||
@@ -621,7 +633,7 @@ export function createDiagnosticsMetricsRouters(
       return;
     }
 
-    if (cancelDrain === true) {
+    if (shouldCancel) {
       const activeJobs = Math.max(0, getActiveJobs());
       if (isExecutorShuttingDown()) {
         res.status(409).json({

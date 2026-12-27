@@ -576,8 +576,8 @@ async def request_with_self_heal(
             response = await request(current_url, headers=base_headers, **kwargs)
         except Exception as exc:
             if matched_base is not None and should_failover_exception(exc):
-                rotated, next_base = record_admin_api_failure(matched_base, exc=exc)
-                if rotated and next_base not in tried_bases:
+                _rotated, next_base = record_admin_api_failure(matched_base, exc=exc)
+                if next_base and next_base != matched_base and next_base not in tried_bases:
                     swapped = swap_admin_api_base(current_url, matched_base, next_base)
                     if swapped:
                         current_url = swapped
@@ -586,10 +586,10 @@ async def request_with_self_heal(
 
         status_code = response.status_code
         if matched_base is not None and should_failover_status(status_code):
-            rotated, next_base = record_admin_api_failure(
+            _rotated, next_base = record_admin_api_failure(
                 matched_base, status_code=status_code
             )
-            if rotated and next_base not in tried_bases:
+            if next_base and next_base != matched_base and next_base not in tried_bases:
                 swapped = swap_admin_api_base(current_url, matched_base, next_base)
                 if swapped:
                     current_url = swapped

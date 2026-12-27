@@ -11,18 +11,21 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
+import threading
 import time
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, ValidationError, field_validator
 
 from admin_api import (
     _normalize_configured_url,
@@ -32,9 +35,18 @@ from admin_api import (
     sanitize_admin_api_origin,
 )
 from auth import get_static_token, has_dynamic_token, verify_token
-from config import EXECUTOR_VERSION, MAX_RUNNING_EXECUTION_IDS, Settings, settings
+from config import (
+    DEAD_LETTER_TTL_MAX_DAYS,
+    EXECUTOR_VERSION,
+    MAX_RUNNING_EXECUTION_IDS,
+    PROTOCOL_VERSION,
+    Settings,
+    settings,
+)
+from log_stream_pusher import MAX_BUFFERED_BYTES, MAX_PUSH_ATTEMPTS
 import maintenance
 from routers import execute as execute_module
+from routers.diagnostics_metrics import resolve_metrics_auth_mode
 from routers.execute import normalize_key_for_win32
 
 logger = logging.getLogger(__name__)
@@ -64,8 +76,25 @@ _ACTIVE_META_STATUSES = frozenset({
 _VERSIONED_VENV_SUFFIX_RE = re.compile(r'^(.+)-\d+\.\d+$')
 _TRUTHY_ENV_VALUES = frozenset({'1', 'true', 'yes', 'on', 't', 'y'})
 _FALSY_ENV_VALUES = frozenset({'0', 'false', 'no', 'off', 'f', 'n'})
+_LOG_PAGE_MAX_LINES = 2_000
+_LOG_FLUSH_TIME_BUDGET_MS = 2_000
+_LOG_FLUSH_SHUTDOWN_TIMEOUT_MS = 2_000
+
+_destructive_gc_lock = threading.Lock()
 
 router = APIRouter()
+
+
+def _iso_utc_from_ts(ts: float) -> str:
+    return (
+        datetime.fromtimestamp(ts, tz=timezone.utc)
+        .isoformat(timespec='milliseconds')
+        .replace('+00:00', 'Z')
+    )
+
+
+def _has_parent_traversal_segment(raw: str) -> bool:
+    return any(part == '..' for part in re.split(r'[\\/]', raw))
 
 
 class GcWorkDirRequest(BaseModel):
@@ -74,10 +103,11 @@ class GcWorkDirRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     dryRun: StrictBool = True
-    maxAgeHours: StrictInt = Field(
+    maxAgeHours: StrictInt | StrictFloat = Field(
         default=GC_DEFAULT_MAX_AGE_HOURS,
         ge=GC_MIN_AGE_HOURS,
         le=GC_MAX_AGE_HOURS,
+        allow_inf_nan=False,
     )
     maxDeleteCount: StrictInt = Field(
         default=GC_DEFAULT_MAX_DELETE_COUNT,
@@ -85,6 +115,13 @@ class GcWorkDirRequest(BaseModel):
         le=GC_MAX_DELETE_COUNT,
     )
     includeVenvs: StrictBool = False
+
+    @field_validator('maxAgeHours')
+    @classmethod
+    def _validate_max_age_hours(cls, value: int | float) -> int | float:
+        if isinstance(value, bool) or not math.isfinite(float(value)):
+            raise ValueError('maxAgeHours 必须为有限数字')
+        return value
 
 
 @dataclass
@@ -248,12 +285,15 @@ def build_effective_config() -> dict[str, Any]:
     work_dir = str(settings.work_dir)
     max_concurrency = int(settings.max_concurrent_tasks)
     timeout_cap_sec = int(settings.task_timeout_seconds)
+    timeout_cap_ms = timeout_cap_sec * 1000 if timeout_cap_sec > 0 else 0
     raw_sandbox = str(settings.task_sandbox or '').strip()
     sandbox_mode = raw_sandbox or 'none'
     pull_mode = bool(settings.executor_pull_mode)
+    metrics_auth_mode = resolve_metrics_auth_mode()
 
     configured_urls = get_configured_admin_api_urls()
     active_admin_origin = sanitize_admin_api_origin(get_admin_api_base_url())
+    admin_api_origin = active_admin_origin or None
 
     admin_origin_source, admin_urls_source = _resolve_admin_api_sources()
     has_executor_token, executor_token_source = _resolve_executor_token_state()
@@ -287,15 +327,39 @@ def build_effective_config() -> dict[str, Any]:
         pull_mode,
         bool(_field_default('executor_pull_mode')),
     )
+    metrics_auth_source: ConfigSource = (
+        'env' if os.environ.get('EXECUTOR_METRICS_AUTH', '').strip() else 'default'
+    )
+    retention_days = int(settings.disk_cleanup_ttl_days)
+    retention_days_source = _source_for_int(
+        'DISK_CLEANUP_TTL_DAYS',
+        retention_days,
+        int(_field_default('disk_cleanup_ttl_days')),
+        clamp_min=1,
+        clamp_max=DEAD_LETTER_TTL_MAX_DAYS,
+    )
 
     return {
         'runtime': RUNTIME_LABEL,
         'executorVersion': EXECUTOR_VERSION,
+        'protocolVersion': PROTOCOL_VERSION,
         'workDir': work_dir,
         'maxConcurrency': max_concurrency,
+        'timeoutCapMs': timeout_cap_ms,
         'timeoutCapSec': timeout_cap_sec,
+        'taskSandbox': sandbox_mode,
         'sandboxMode': sandbox_mode,
         'pullMode': pull_mode,
+        'metricsAuthMode': metrics_auth_mode,
+        'logLimits': {
+            'retentionDays': retention_days,
+            'flushMaxRounds': int(MAX_PUSH_ATTEMPTS),
+            'flushTimeBudgetMs': _LOG_FLUSH_TIME_BUDGET_MS,
+            'flushShutdownTimeoutMs': _LOG_FLUSH_SHUTDOWN_TIMEOUT_MS,
+            'maxPageLines': _LOG_PAGE_MAX_LINES,
+            'maxBufferedBytes': int(MAX_BUFFERED_BYTES),
+        },
+        'adminApiOrigin': admin_api_origin,
         'activeAdminApiOrigin': active_admin_origin,
         'configuredAdminApiUrlsCount': len(configured_urls),
         'hasExecutorToken': has_executor_token,
@@ -303,14 +367,25 @@ def build_effective_config() -> dict[str, Any]:
         'sources': {
             'workDir': work_dir_source,
             'maxConcurrency': max_concurrency_source,
+            'timeoutCapMs': timeout_cap_source,
             'timeoutCapSec': timeout_cap_source,
+            'taskSandbox': sandbox_source,
             'sandboxMode': sandbox_source,
             'pullMode': pull_mode_source,
+            'metricsAuthMode': metrics_auth_source,
+            'logLimits': {
+                'retentionDays': retention_days_source,
+                'flushMaxRounds': 'default',
+                'flushTimeBudgetMs': 'default',
+                'flushShutdownTimeoutMs': 'default',
+            },
+            'adminApiOrigin': admin_origin_source,
             'activeAdminApiOrigin': admin_origin_source,
             'configuredAdminApiUrlsCount': admin_urls_source,
             'hasExecutorToken': executor_token_source,
             'hasAdminApiToken': admin_api_token_source,
         },
+        'timestamp': _iso_utc_from_ts(time.time()),
     }
 
 
@@ -551,37 +626,78 @@ def _safe_dir_size_bytes(root_dir: Path) -> int:
     return total
 
 
-def _empty_gc_response(dry_run: bool, max_age_hours: int) -> dict[str, Any]:
+def _empty_gc_response(
+    *,
+    work_dir: str,
+    dry_run: bool,
+    max_age_hours: int | float,
+    max_delete_count: int,
+    now_ts: float,
+    cutoff_ts: float,
+) -> dict[str, Any]:
     return {
+        'workDir': work_dir,
         'dryRun': dry_run,
         'maxAgeHours': max_age_hours,
+        'maxDeleteCount': max_delete_count,
+        'cutoffIso': _iso_utc_from_ts(cutoff_ts),
         'scannedCount': 0,
         'candidateCount': 0,
         'deletedCount': 0,
         'skippedActiveCount': 0,
         'skippedSymlinkCount': 0,
+        'skippedProtectedCount': 0,
+        'skippedTooNewCount': 0,
+        'skippedPathEscapeCount': 0,
+        'skippedErrorCount': 0,
         'reclaimableBytes': 0,
         'reclaimedBytes': 0,
+        'truncated': False,
         'candidates': [],
+        'timestamp': _iso_utc_from_ts(now_ts),
     }
 
 
 def _run_gc_workdir(
     *,
     dry_run: bool,
-    max_age_hours: int,
+    max_age_hours: int | float,
     max_delete_count: int,
     include_venvs: bool,
 ) -> dict[str, Any]:
     raw_work_dir = (settings.work_dir or '').strip()
-    if not raw_work_dir:
-        return _empty_gc_response(dry_run, max_age_hours)
+    if (
+        not raw_work_dir
+        or '\x00' in raw_work_dir
+        or _has_parent_traversal_segment(raw_work_dir)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail='workDir 路径不安全（为空、含 NUL 字节或包含 ".." 穿越片段）',
+        )
 
     raw_root = Path(raw_work_dir).expanduser()
+    lexical_abs = Path(os.path.abspath(str(raw_root)))
+    if lexical_abs == lexical_abs.parent:
+        raise HTTPException(
+            status_code=400,
+            detail='拒绝将文件系统根目录作为 workDir 执行清理',
+        )
+
+    now = time.time()
+    cutoff_ts = now - (float(max_age_hours) * 3600.0)
+
     try:
         root_st = os.lstat(raw_root)
     except FileNotFoundError:
-        return _empty_gc_response(dry_run, max_age_hours)
+        return _empty_gc_response(
+            work_dir=str(lexical_abs),
+            dry_run=dry_run,
+            max_age_hours=max_age_hours,
+            max_delete_count=max_delete_count,
+            now_ts=now,
+            cutoff_ts=cutoff_ts,
+        )
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f'无法访问 work_dir：{exc}')
 
@@ -591,6 +707,11 @@ def _run_gc_workdir(
         raise HTTPException(status_code=400, detail='work_dir 不是有效目录')
 
     resolved_root = raw_root.resolve()
+    if resolved_root == resolved_root.parent:
+        raise HTTPException(
+            status_code=400,
+            detail='拒绝将文件系统根目录作为 workDir 执行清理',
+        )
     root_dev_ino = (root_st.st_dev, root_st.st_ino)
 
     live_snapshot = _collect_live_active_names()
@@ -617,32 +738,43 @@ def _run_gc_workdir(
         except ValueError:
             pass
 
-    now = time.time()
-    cutoff_ts = now - (max_age_hours * 3600.0)
-
     scanned_count = 0
     skipped_active_count = 0
     skipped_symlink_count = 0
+    skipped_protected_count = 0
+    skipped_too_new_count = 0
+    skipped_path_escape_count = 0
+    skipped_error_count = 0
     candidates: list[_GcCandidate] = []
 
     try:
         with os.scandir(resolved_root) as it:
             top_entries = sorted(it, key=lambda e: e.name)
     except OSError:
-        return _empty_gc_response(dry_run, max_age_hours)
+        return _empty_gc_response(
+            work_dir=str(resolved_root),
+            dry_run=dry_run,
+            max_age_hours=max_age_hours,
+            max_delete_count=max_delete_count,
+            now_ts=now,
+            cutoff_ts=cutoff_ts,
+        )
 
     # 1. Scan top-level task workdirs under work_dir
     for entry in top_entries:
         name = entry.name
         if name in protected_names:
+            skipped_protected_count += 1
             continue
         if not _is_safe_child_name(name):
+            skipped_path_escape_count += 1
             continue
 
         entry_path = resolved_root / name
         try:
             st = os.lstat(entry_path)
         except OSError:
+            skipped_error_count += 1
             continue
 
         if stat.S_ISLNK(st.st_mode) or entry_path.is_symlink():
@@ -656,7 +788,10 @@ def _run_gc_workdir(
         scanned_count += 1
 
         if not _is_strictly_contained_child(entry_path, resolved_root):
-            skipped_symlink_count += 1
+            if entry_path.is_symlink():
+                skipped_symlink_count += 1
+            else:
+                skipped_path_escape_count += 1
             continue
 
         meta_active, meta_extra_ids = _is_entry_meta_active(resolved_root, entry_path, name)
@@ -669,6 +804,7 @@ def _run_gc_workdir(
             continue
 
         if st.st_mtime >= cutoff_ts:
+            skipped_too_new_count += 1
             continue
 
         size_bytes = _safe_dir_size_bytes(entry_path)
@@ -705,12 +841,17 @@ def _run_gc_workdir(
                     venv_entries = []
                 for ventry in venv_entries:
                     vname = ventry.name
-                    if vname == '.uv-cache' or not _is_safe_child_name(vname):
+                    if vname == '.uv-cache':
+                        skipped_protected_count += 1
+                        continue
+                    if not _is_safe_child_name(vname):
+                        skipped_path_escape_count += 1
                         continue
                     vpath = venvs_resolved / vname
                     try:
                         st = os.lstat(vpath)
                     except OSError:
+                        skipped_error_count += 1
                         continue
 
                     if stat.S_ISLNK(st.st_mode) or vpath.is_symlink():
@@ -724,7 +865,10 @@ def _run_gc_workdir(
                     scanned_count += 1
 
                     if not _is_strictly_contained_child(vpath, venvs_resolved):
-                        skipped_symlink_count += 1
+                        if vpath.is_symlink():
+                            skipped_symlink_count += 1
+                        else:
+                            skipped_path_escape_count += 1
                         continue
 
                     if _is_venv_active(vname, active_exact, active_norm):
@@ -732,6 +876,7 @@ def _run_gc_workdir(
                         continue
 
                     if st.st_mtime >= cutoff_ts:
+                        skipped_too_new_count += 1
                         continue
 
                     size_bytes = _safe_dir_size_bytes(vpath)
@@ -752,6 +897,7 @@ def _run_gc_workdir(
     candidates.sort(key=lambda c: (c.mtime, c.display_name))
 
     candidate_count = len(candidates)
+    truncated = candidate_count > max_delete_count
     reclaimable_bytes = sum(c.size_bytes for c in candidates)
     deleted_count = 0
     reclaimed_bytes = 0
@@ -770,12 +916,14 @@ def _run_gc_workdir(
             root_unchanged = False
 
         if not root_unchanged:
+            skipped_error_count += 1
             logger.warning('gc-workdir aborted: work_dir root changed during scan')
         else:
             for cand in candidates[:max_delete_count]:
                 # Re-verify live task state right before deletion (TOCTOU guard)
                 fresh_live = _collect_live_active_names()
                 if fresh_live is None:
+                    skipped_error_count += 1
                     logger.warning('gc-workdir aborted deletion: liveness provider failed mid-run')
                     break
                 fresh_exact, fresh_norm = fresh_live
@@ -797,6 +945,7 @@ def _run_gc_workdir(
                 try:
                     st_now = os.lstat(cand.path)
                 except OSError:
+                    skipped_error_count += 1
                     continue
                 if stat.S_ISLNK(st_now.st_mode) or cand.path.is_symlink():
                     skipped_symlink_count += 1
@@ -806,11 +955,13 @@ def _run_gc_workdir(
                     or (st_now.st_dev, st_now.st_ino) != (cand.st_dev, cand.st_ino)
                     or not _is_strictly_contained_child(cand.path, cand.parent_resolved)
                 ):
+                    skipped_path_escape_count += 1
                     continue
 
                 try:
                     shutil.rmtree(cand.path, ignore_errors=False)
                 except OSError as exc:
+                    skipped_error_count += 1
                     logger.warning('gc-workdir failed to delete %s: %s', cand.display_name, exc)
                     continue
 
@@ -824,36 +975,99 @@ def _run_gc_workdir(
                 maintenance._invalidate_venv_deps_cache()
 
     return {
+        'workDir': str(resolved_root),
         'dryRun': dry_run,
         'maxAgeHours': max_age_hours,
+        'maxDeleteCount': max_delete_count,
+        'cutoffIso': _iso_utc_from_ts(cutoff_ts),
         'scannedCount': scanned_count,
         'candidateCount': candidate_count,
         'deletedCount': deleted_count,
         'skippedActiveCount': skipped_active_count,
         'skippedSymlinkCount': skipped_symlink_count,
+        'skippedProtectedCount': skipped_protected_count,
+        'skippedTooNewCount': skipped_too_new_count,
+        'skippedPathEscapeCount': skipped_path_escape_count,
+        'skippedErrorCount': skipped_error_count,
         'reclaimableBytes': reclaimable_bytes,
         'reclaimedBytes': reclaimed_bytes,
+        'truncated': truncated,
         'candidates': [
             {
                 'name': c.display_name,
                 'kind': c.kind,
+                'bytes': c.size_bytes,
+                'mtimeIso': _iso_utc_from_ts(c.mtime),
                 'ageHours': round(max(0.0, (now - c.mtime) / 3600.0), 2),
                 'sizeBytes': c.size_bytes,
                 'deleted': c.deleted,
             }
             for c in candidates[:GC_MAX_DELETE_COUNT]
         ],
+        'timestamp': _iso_utc_from_ts(now),
     }
 
 
+def _reject_non_finite_json_constant(token: str) -> Any:
+    raise ValueError(f'不允许非有限数字常量：{token}')
+
+
 @router.post('/gc-workdir', dependencies=[Depends(verify_token)])
-async def gc_workdir(body: GcWorkDirRequest | None = Body(default=None)) -> dict[str, Any]:
+async def gc_workdir(
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
     """Scan and optionally reclaim stale non-active task work directories."""
-    req = body if body is not None else GcWorkDirRequest()
-    return await asyncio.to_thread(
-        _run_gc_workdir,
-        dry_run=bool(req.dryRun),
-        max_age_hours=int(req.maxAgeHours),
-        max_delete_count=int(req.maxDeleteCount),
-        include_venvs=bool(req.includeVenvs),
-    )
+    raw_bytes = await request.body()
+    if not raw_bytes or not raw_bytes.strip():
+        req = GcWorkDirRequest()
+    else:
+        try:
+            parsed_body = json.loads(
+                raw_bytes.decode('utf-8'),
+                parse_constant=_reject_non_finite_json_constant,
+            )
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f'无效的 JSON 请求体：{exc}',
+            ) from exc
+        if parsed_body is None:
+            req = GcWorkDirRequest()
+        elif not isinstance(parsed_body, dict):
+            raise HTTPException(
+                status_code=422,
+                detail='请求体必须为 JSON 对象',
+            )
+        else:
+            try:
+                req = GcWorkDirRequest.model_validate(parsed_body)
+            except ValidationError as exc:
+                first_err = exc.errors()[0]
+                raise HTTPException(
+                    status_code=422,
+                    detail=f'请求参数无效：{first_err.get("msg", "validation error")}',
+                ) from exc
+
+    dry_run = bool(req.dryRun)
+    lock_acquired = False
+    if not dry_run:
+        lock_acquired = _destructive_gc_lock.acquire(blocking=False)
+        if not lock_acquired:
+            raise HTTPException(
+                status_code=409,
+                detail='已有破坏性 workDir GC 正在进行中，请稍后重试',
+            )
+    try:
+        result = await asyncio.to_thread(
+            _run_gc_workdir,
+            dry_run=dry_run,
+            max_age_hours=req.maxAgeHours,
+            max_delete_count=int(req.maxDeleteCount),
+            include_venvs=bool(req.includeVenvs),
+        )
+    finally:
+        if lock_acquired:
+            _destructive_gc_lock.release()
+    response.headers['Cache-Control'] = 'no-store'
+    return result

@@ -174,6 +174,10 @@ def is_safe_single_admin_url(raw: str | None) -> bool:
         return False
     if scheme not in ('http', 'https') or not parsed.netloc or not hostname:
         return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
     return not _is_unsafe_admin_host(hostname)
 
 
@@ -651,9 +655,10 @@ async def check_admin_api_connectivity(
         max_targets = max(1, len(configured))
         tried: set[str] = set()
 
+        current_base = get_admin_api_base_url()
         for _ in range(max_targets):
-            base_url = get_admin_api_base_url()
-            if base_url in tried:
+            base_url = current_base
+            if not base_url or base_url in tried:
                 break
             tried.add(base_url)
             health_url = build_admin_api_url_for_base(base_url, '/health')
@@ -686,13 +691,18 @@ async def check_admin_api_connectivity(
                 if status is not None and not should_failover_status(status):
                     # 4xx client/auth error: do not rotate to standby
                     break
-                rotated, _ = record_admin_api_failure(
+                if status is None and not should_failover_exception(exc):
+                    # Non-failover exception: do not rotate to standby
+                    break
+                _rotated, next_base = record_admin_api_failure(
                     base_url,
                     status_code=status,
                     exc=exc if status is None else None,
                 )
-                if not rotated:
-                    break
+                if next_base and next_base != base_url and next_base not in tried:
+                    current_base = next_base
+                    continue
+                break
 
         if attempt < attempts:
             logger.warning('Admin API is not reachable yet; retrying in %.1fs', delay)
