@@ -170,6 +170,81 @@ export function hardenConfigPermissions(): void {
 // Run once at module load so every CLI invocation repairs a stale mode.
 hardenConfigPermissions();
 
+/**
+ * Normalize a URL to its scheme+host+port origin for credential isolation.
+ * Two URLs with different origins (e.g. local dev vs staging/prod) must NEVER
+ * implicitly share on-disk JWT access/refresh tokens.
+ */
+function originOf(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin.toLowerCase();
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+/**
+ * In-memory rotated tokens for env-provided JWT sessions (`ACF_TOKEN` +
+ * `ACF_REFRESH_TOKEN`). Held strictly in process memory so refreshing an env
+ * JWT never pollutes the on-disk config store and retries prefer the fresh
+ * rotated token over the stale `process.env.ACF_TOKEN`.
+ */
+let ephemeralEnvAuth: {
+  sourceEnvToken: string;
+  sourceEnvRefresh: string;
+  accessToken: string;
+  refreshToken: string;
+} | null = null;
+
+function activeEphemeralEnvAuth(): { accessToken: string; refreshToken: string } | null {
+  if (!ephemeralEnvAuth) return null;
+  const envToken = process.env.ACF_TOKEN || '';
+  const envRefresh = process.env.ACF_REFRESH_TOKEN || '';
+  if (
+    ephemeralEnvAuth.sourceEnvToken !== envToken ||
+    ephemeralEnvAuth.sourceEnvRefresh !== envRefresh
+  ) {
+    ephemeralEnvAuth = null;
+    return null;
+  }
+  return ephemeralEnvAuth;
+}
+
+/** Whether the active API URL shares the same origin as the on-disk store. */
+export function isStoreOriginMatched(): boolean {
+  const envUrl = process.env.ACF_API_URL?.trim();
+  if (!envUrl) return true;
+  const storedUrl = store.get('apiUrl')?.trim();
+  if (!storedUrl) return false;
+  return originOf(envUrl) === originOf(storedUrl);
+}
+
+/** Whether credentials are currently supplied via `ACF_TOKEN` / `--token`. */
+export function isEnvTokenAuth(): boolean {
+  return Boolean(process.env.ACF_TOKEN);
+}
+
+/**
+ * Store rotated JWT tokens in process memory for an env-provided session
+ * (`ACF_TOKEN` + `ACF_REFRESH_TOKEN`) without writing to disk.
+ */
+export function setEphemeralAuth(accessToken: string, refreshToken?: string): void {
+  const currentRefresh = activeEphemeralEnvAuth()?.refreshToken || process.env.ACF_REFRESH_TOKEN || '';
+  ephemeralEnvAuth = {
+    sourceEnvToken: process.env.ACF_TOKEN || '',
+    sourceEnvRefresh: process.env.ACF_REFRESH_TOKEN || '',
+    accessToken,
+    refreshToken: refreshToken && refreshToken.length > 0 ? refreshToken : currentRefresh,
+  };
+}
+
+/** Clear any in-memory rotated env JWT tokens (does not touch disk store). */
+export function resetEphemeralAuth(): void {
+  ephemeralEnvAuth = null;
+}
+
 export function getApiUrl(): string {
   return process.env.ACF_API_URL || store.get('apiUrl');
 }
@@ -184,15 +259,45 @@ export function getApiKey(): string {
 }
 
 export function getToken(): string {
-  return process.env.ACF_TOKEN || store.get('token');
+  const envToken = process.env.ACF_TOKEN;
+  if (envToken) {
+    return activeEphemeralEnvAuth()?.accessToken || envToken;
+  }
+  if (!isStoreOriginMatched()) return '';
+  return store.get('token');
 }
 
 export function getRefreshToken(): string {
-  return process.env.ACF_REFRESH_TOKEN || store.get('refreshToken');
+  const envToken = process.env.ACF_TOKEN;
+  const envRefresh = process.env.ACF_REFRESH_TOKEN;
+  if (envToken || envRefresh) {
+    return activeEphemeralEnvAuth()?.refreshToken || envRefresh || '';
+  }
+  if (!isStoreOriginMatched()) return '';
+  return store.get('refreshToken');
 }
 
-export function setApiUrl(url: string): void {
+/**
+ * Persist a new API base URL to the config store.
+ *
+ * When switching from a non-empty previous URL to a DIFFERENT origin, clears any
+ * cached JWT access/refresh tokens (both on-disk and in-memory rotated env tokens)
+ * BEFORE writing the new URL so credentials from origin A can never leak to origin B.
+ *
+ * @returns `true` when a non-empty previous URL had a different origin (and cached
+ *          JWT credentials were cleared); `false` for same-origin updates or initial set.
+ */
+export function setApiUrl(url: string): boolean {
+  const previousUrl = store.get('apiUrl')?.trim() ?? '';
+  const prevOrigin = originOf(previousUrl);
+  const nextOrigin = originOf(url);
+  const originChanged = Boolean(prevOrigin && prevOrigin !== nextOrigin);
+  if (originChanged) {
+    clearAuth();
+    resetEphemeralAuth();
+  }
   store.set('apiUrl', url);
+  return originChanged;
 }
 
 export function setToken(token: string): void {

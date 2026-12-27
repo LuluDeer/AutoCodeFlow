@@ -879,9 +879,16 @@ export function tasksCommand(): Command {
           console.log(JSON.stringify(results ?? []));
           if (failed > 0) {
             // 机器可读模式同样要把失败信号交给 shell：stdout 保持纯 JSON
-            // （不污染调用方的 jq），失败原因走 stderr。
-            console.error(
-              `Batch ${action} finished with ${failed} failure(s) out of ${taskIds.length} task(s).`,
+            // （不污染调用方的 jq），失败原因以结构化单行 JSON 走 stderr。
+            emitErrorJson(
+              `Batch ${action} partial failure`,
+              Object.assign(
+                new Error(
+                  `Batch ${action} finished with ${failed} failure(s) out of ${taskIds.length} task(s).`,
+                ),
+                { errorCode: 'CLI_BATCH_PARTIAL_FAILURE' },
+              ),
+              { exitCode: 1 },
             );
             process.exitCode = 1;
           }

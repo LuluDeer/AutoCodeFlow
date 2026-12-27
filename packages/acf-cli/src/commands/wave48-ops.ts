@@ -15,7 +15,7 @@
  *      POST/GET /agent/sessions/:sessionId/shares | DELETE /agent/sessions/shares/:shareId
  *   5. `acf employee-preflight <employeeId> [--version <id>] [--project <id>] [--strict] [--json]`
  *      POST /employees/:employeeId/preflight
- *      Exit codes: ready -> 0, warnings -> 0 (--strict -> 1), blocked -> 2
+ *      Exit codes: ready -> 0, warnings -> 0 (--strict -> 1), blocked -> 10 (dedicated gate code; avoids colliding with EXIT_CODES.USAGE = 2)
  */
 import { Command, InvalidArgumentError } from 'commander';
 import Table from 'cli-table3';
@@ -466,11 +466,14 @@ export function parseSampleInputsJson(raw: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+/** Dedicated exit code when employee preflight readiness is `blocked` (avoids EXIT_CODES.USAGE = 2). */
+export const PREFLIGHT_BLOCKED_EXIT_CODE = 10;
+
 /**
  * Deterministic CI/CD exit code mapping for `acf employee-preflight`:
  *   ready    -> 0
  *   warnings -> 0 (or 1 with --strict)
- *   blocked  -> 2
+ *   blocked  -> 10 (dedicated gate code; does not collide with EXIT_CODES.USAGE = 2)
  */
 export function preflightExitCode(
   readiness: PreflightReadiness | string,
@@ -478,7 +481,7 @@ export function preflightExitCode(
 ): number {
   if (readiness === 'ready') return 0;
   if (readiness === 'warnings') return strict ? 1 : 0;
-  if (readiness === 'blocked') return 2;
+  if (readiness === 'blocked') return PREFLIGHT_BLOCKED_EXIT_CODE;
   return 1;
 }
 
@@ -1641,7 +1644,7 @@ function renderEmployeePreflight(
 export function employeePreflightCommand(): Command {
   return new Command('employee-preflight')
     .description(
-      'Run read-only pre-publish readiness preflight for a digital employee (exit 0 ready/warnings, 1 warnings+--strict, 2 blocked)',
+      `Run read-only pre-publish readiness preflight for a digital employee (exit 0 ready/warnings, 1 warnings+--strict, ${PREFLIGHT_BLOCKED_EXIT_CODE} blocked)`,
     )
     .argument('<employeeId>', 'Digital employee ID')
     .option('--version <id>', 'Optional employee version ID to preflight')

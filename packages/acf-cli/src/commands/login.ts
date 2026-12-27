@@ -3,7 +3,16 @@ import * as readline from 'readline';
 import ora from 'ora';
 import axios from 'axios';
 import { post, get, resetClient } from '../client.js';
-import { setApiUrl, setToken, setRefreshToken, showConfig, getApiUrl, clearAuth } from '../config.js';
+import {
+  setApiUrl,
+  setToken,
+  setRefreshToken,
+  showConfig,
+  getApiUrl,
+  getApiKey,
+  getToken,
+  clearAuth,
+} from '../config.js';
 import { redactUrlUserInfo } from '../redact.js';
 import { emitError, interruptExit, UsageError } from '../ui.js';
 import chalk from 'chalk';
@@ -252,11 +261,59 @@ export function loginCommand(): Command {
  * 开工前自检权限，只能靠「调用 → 403」逐个试错。profile 返回的是 AuthUser，
  * 其中 `role` 是**单值**（不是 roles 数组），ADMIN 判定按此单值。
  */
+/**
+ * Mask an API key so only a short non-sensitive prefix (and trailing 4 chars
+ * when long enough) is displayed. Never prints enough characters to recover
+ * the key or match the credential redactor's `acf_[A-Za-z0-9._-]{8,}` rule.
+ */
+export function maskApiKeyPrefix(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'acf_****';
+  const prefix = trimmed.startsWith('acf_') ? trimmed.slice(0, 8) : trimmed.slice(0, 4);
+  const suffix = trimmed.length >= 12 ? trimmed.slice(-4) : '';
+  return suffix ? `${prefix}****${suffix}` : `${prefix}****`;
+}
+
 export function whoamiCommand(): Command {
   return new Command('whoami')
     .description('Show the identity and role behind the current credential (preflight before ADMIN-only commands)')
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     .action(async (opts: { json?: boolean }) => {
+      const apiKey = getApiKey();
+      const token = getToken();
+      const isApiKeyAuth = Boolean(apiKey) || token.startsWith('acf_');
+
+      if (isApiKeyAuth) {
+        const rawKey = apiKey || token;
+        const spinner = ora('Verifying API key credential…').start();
+        try {
+          const overview = await get<{ checkedAt?: string }>('/presence/overview');
+          spinner.stop();
+          const info = {
+            credentialKind: 'api_key' as const,
+            keyPrefix: maskApiKeyPrefix(rawKey),
+            authenticated: true,
+            apiUrl: redactUrlUserInfo(getApiUrl()),
+            probeEndpoint: '/presence/overview',
+            checkedAt: overview?.checkedAt ?? null,
+            note: 'API key credentials cannot access ADMIN/JWT-only routes (e.g. /auth/profile, doctor, employee-preflight, env-promotion, audit, sop writes). Use a user JWT (`acf login` or ACF_TOKEN) for those commands.',
+          };
+          if (opts.json) {
+            console.log(JSON.stringify(info, null, 2));
+            return;
+          }
+          console.log(chalk.bold('Current identity'));
+          console.log('  Credential :', chalk.cyan('api_key'));
+          console.log('  Key Prefix :', info.keyPrefix);
+          console.log('  Status     :', chalk.green('authenticated'));
+          console.log('  API URL    :', info.apiUrl);
+          console.log(chalk.gray(`  (${info.note})`));
+        } catch (e: unknown) {
+          emitError('Failed to verify API key', e, { spinner, json: opts.json });
+        }
+        return;
+      }
+
       const spinner = ora('Fetching profile…').start();
       try {
         const me = await get<{
@@ -286,7 +343,7 @@ export function whoamiCommand(): Command {
           );
         }
       } catch (e: unknown) {
-        emitError('Failed to fetch profile', e, { spinner });
+        emitError('Failed to fetch profile', e, { spinner, json: opts.json });
       }
     });
 }

@@ -16,14 +16,24 @@
  *   acf app analyze <id>
  *   acf task webhook <enable|rotate|disable|status> <taskId>
  *   acf task glue <taskId> -f <file>
- *   acf approval list | approve <id> --note … | reject <id> | cancel <id>
+ *   acf approval list | approve <id> --note … | reject <id> | cancel <id> | watch [--interval 3] [--employee <id>] [--risk <tier>] [--once] [--json|--ndjson]
+ *   acf run <sopIdOrName> [--param key=val ...] [--params-file <path>] [--no-wait] [--timeout 600] [--fail-on-approval] [--json|--ndjson]
+ *   acf replay export <executionId> [--out <file>] [--json] | verify <fixtureFile> [--offline] [--deny-tool <p>] [--approval-tool <p>] [--json]
+ *   acf incident list [--status <s...>] [--severity <SEV1..4>] | create --title <t> [--severity <SEV2>] [--execution <id>] [--summary <text>] | postmortem <id> [--out <file>]
+ *   acf pack list [--category <c>] [--search <q>] | install <slug> [--dry-run] [--project <id>]
+ *   acf chaos llm-failover [--disable-provider <p>] [--rate-limit-model <m>] [--fail-on-outage] [--json]
  *   acf deploy upgrade <deploymentId> | stop <deploymentId>
  *   acf executor list | get <id> | rotate <name|id> | offline <name|id>
  *   acf exec tail <execId>
+ *   acf exec watch <executionId> [--interval 1500] [--timeout 300] [--json]
+ *   acf completion <zsh|bash|fish> [--install-hint]
+ *   acf profile list | add <name> --url <baseUrl> | use <name> | show [name] | remove <name>
  *   acf task lint <file>
  *   acf audit list
  *   acf sop list | show <sopId> | validate <file> [--slug <slug>] [--expected-hash <sha256>] | pull <slug> [-o <file>]
- *   acf doctor [--checks <csv>]
+ *   acf doctor [--checks <csv>] | --fix [--actions <csv>] [--ttl-hours <n>] [--dry-run] [-y]
+ *   acf diff -f <bundle.json> [--target-env <dev|staging|prod>] [--json]
+ *   acf apply -f <bundle.json> [--dry-run] [-y] [--rollback <bundleId>] [--json]
  *   acf gateway dry-run --model <aliasOrModel> [--key-id <id>] [--tokens <n>] [--max-tokens <n>] [--vision] [--tools]
  *   acf orch list | export <graphId> [-o <file>] | validate <file> | status <runId>
  *   acf agent sessions | export <sessionId> [--format md|html|json] [-o <file>] | open <sessionId> [--desktop|--web]
@@ -80,6 +90,7 @@ import { snippetsCommand } from './commands/snippets.js';
 import { mcpCommand } from './commands/mcp.js';
 import { evidenceCommand } from './commands/evidence.js';
 import { doctorCommand } from './commands/doctor.js';
+import { diffCommand, applyCommand } from './commands/gitops.js';
 import { gatewayCommand } from './commands/gateway.js';
 import { orchestrationCommand } from './commands/orchestration.js';
 import {
@@ -94,6 +105,16 @@ import { triggerCommand } from './commands/trigger.js';
 import { maintenanceCommand } from './commands/maintenance.js';
 import { deliveryCommand } from './commands/delivery.js';
 import { policyCommand } from './commands/policy.js';
+import { completionCommand } from './commands/completion.js';
+import { profileCommand, loadProfileByName } from './commands/profile.js';
+import { registerExecWatchSubcommand } from './commands/exec-watch.js';
+import { runCommand } from './commands/run.js';
+import { replayCommand } from './commands/replay.js';
+import { registerApprovalWatchSubcommand } from './commands/approval-watch.js';
+import { incidentCommand } from './commands/incident.js';
+import { packCommand } from './commands/pack.js';
+import { chaosCommand } from './commands/chaos.js';
+import { resetClient } from './client.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { redactUrlUserInfo } from './redact.js';
 import { applyExamples } from './help.js';
@@ -161,15 +182,59 @@ programAny.unknownOption = (flag: string) => {
 program
   .option('--api-url <url>', 'Override API URL for this invocation (or set ACF_API_URL env var)')
   .option('--api-key <key>', 'Override API key for this invocation (or set ACF_API_KEY env var)')
-  .option('--token <token>', 'Override auth token for this invocation (or set ACF_TOKEN env var)');
+  .option('--token <token>', 'Override auth token for this invocation (or set ACF_TOKEN env var)')
+  .option(
+    '--profile <name>',
+    'Use a named profile from ~/.config/autocodeflow/profiles.json for this invocation (or set ACF_PROFILE env var)',
+  );
 
 program.hook('preAction', (thisCommand) => {
   const opts = thisCommand.opts();
-  if (opts.apiUrl) process.env['ACF_API_URL'] = opts.apiUrl;
+  if (opts.apiUrl) {
+    process.env['ACF_API_URL'] = opts.apiUrl;
+    resetClient();
+  }
   // API keys are long-lived credentials: passed via argv for one-shot use only,
   // never persisted by `acf config set-*`.
   if (opts.apiKey) process.env['ACF_API_KEY'] = opts.apiKey;
   if (opts.token) process.env['ACF_TOKEN'] = opts.token;
+
+  const hasExplicitProfile = opts.profile !== undefined;
+  const explicitProfile = typeof opts.profile === 'string' ? opts.profile.trim() : '';
+  const envProfile = process.env['ACF_PROFILE']?.trim() || '';
+
+  if (hasExplicitProfile) {
+    if (!explicitProfile) {
+      emitUsageError(
+        'Profile name cannot be blank. Run `acf profile list` to see saved profiles.',
+      );
+    }
+    const profile = loadProfileByName(explicitProfile);
+    if (!profile) {
+      emitUsageError(
+        `Profile "${explicitProfile}" not found. Run \`acf profile list\` to see saved profiles.`,
+      );
+    }
+    // Explicit CLI `--profile` takes precedence over `ACF_API_URL` env var
+    // (matching `--api-url`); when both `--api-url` and `--profile` are passed
+    // explicitly, `--api-url` wins for URL after `--profile` is validated.
+    if (!opts.apiUrl) {
+      process.env['ACF_API_URL'] = profile.baseUrl;
+      resetClient();
+    }
+    if (profile.defaultProjectId && !process.env['ACF_DEFAULT_PROJECT_ID']) {
+      process.env['ACF_DEFAULT_PROJECT_ID'] = profile.defaultProjectId;
+    }
+  } else if (envProfile && !opts.apiUrl && !process.env['ACF_API_URL']) {
+    const profile = loadProfileByName(envProfile);
+    if (profile) {
+      process.env['ACF_API_URL'] = profile.baseUrl;
+      if (profile.defaultProjectId && !process.env['ACF_DEFAULT_PROJECT_ID']) {
+        process.env['ACF_DEFAULT_PROJECT_ID'] = profile.defaultProjectId;
+      }
+      resetClient();
+    }
+  }
 });
 
 // ---- sub-commands ----
@@ -181,13 +246,17 @@ program.addCommand(appsCommand());
 program.addCommand(executorsCommand());
 program.addCommand(deployCommand());
 program.addCommand(auditCommand());
-program.addCommand(execCommand());
+const execCmd = execCommand();
+registerExecWatchSubcommand(execCmd);
+program.addCommand(execCmd);
 program.addCommand(projectsCommand());
 program.addCommand(sopCommand());
 program.addCommand(agentCommand());
 program.addCommand(employeeCommand());
 program.addCommand(apikeysCommand());
-program.addCommand(approvalCommand());
+const approvalCmd = approvalCommand();
+registerApprovalWatchSubcommand(approvalCmd);
+program.addCommand(approvalCmd);
 program.addCommand(mutexCommand());
 program.addCommand(artifactCommand());
 program.addCommand(templateCommand());
@@ -204,6 +273,8 @@ program.addCommand(mcpCommand());
 program.addCommand(evidenceCommand());
 // Wave 46 CLI-2：零消耗控制面自检 Doctor / LLM 网关 Dry-Run / 多员工编排图 CLI。
 program.addCommand(doctorCommand());
+program.addCommand(diffCommand());
+program.addCommand(applyCommand());
 program.addCommand(gatewayCommand());
 program.addCommand(orchestrationCommand());
 // Wave 48 CLI-3：企业运行简报 / 执行对比 / 多模型竞技场 / 会话脱敏分享 / 员工发布前体检。
@@ -219,6 +290,16 @@ program.addCommand(triggerCommand());
 program.addCommand(maintenanceCommand());
 program.addCommand(deliveryCommand());
 program.addCommand(policyCommand());
+// CLI Power-User Trio: dynamic shell completions / named multi-env profiles (and exec watch above).
+program.addCommand(completionCommand(() => program));
+program.addCommand(profileCommand());
+// Wave 55 CLI-1: headless CI runner, replay fixture export/verify, and approval watch (wired above).
+program.addCommand(runCommand());
+program.addCommand(replayCommand());
+// Wave 56 CLI-1: enterprise incident war room, runbook packs, and LLM failover chaos gate.
+program.addCommand(incidentCommand());
+program.addCommand(packCommand());
+program.addCommand(chaosCommand());
 
 // acf config show / set
 const configCmd = new Command('config').description('View or update CLI configuration');
@@ -229,9 +310,17 @@ configCmd
   .option('--json', 'Emit raw JSON (CI-consumable)')
   .action((opts: { json?: boolean }) => showConfig({ json: opts.json }));
 configCmd.command('set-url <url>').description('Set API base URL').action((url) => {
-  setApiUrl(url);
+  const originChanged = setApiUrl(url);
+  resetClient();
   // R34-N3：命令行回显同样不得带出 URL userinfo 口令。
   console.log(chalk.green(`✔ API URL set to ${redactUrlUserInfo(url)}`));
+  if (originChanged) {
+    process.stderr.write(
+      chalk.yellow(
+        '⚠ API origin changed — cached JWT credentials from the previous origin were cleared. Run `acf login` (or set ACF_API_KEY/ACF_TOKEN) to authenticate against the new environment.\n',
+      ),
+    );
+  }
 });
 configCmd.command('set-token <token>').description('Set auth token directly').action((token) => {
   setToken(token);

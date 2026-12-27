@@ -12,9 +12,38 @@ import * as path from 'path';
 
 // ora mock 记录每个实例：succeed/fail 文案走 spinner 而非 console.log，
 // 断言「Task exported to / Task imported: <id> / revoked」时要查最后一个实例。
-const { oraInstances } = vi.hoisted(() => ({
+const { oraInstances, fd2, configAuthState } = vi.hoisted(() => ({
   oraInstances: [] as Array<{ start: Mock; succeed: Mock; warn: Mock; fail: Mock; stop: Mock; text: string }>,
+  fd2: { sink: null as string[] | null },
+  configAuthState: { apiKey: '', token: '' },
 }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    writeSync: ((
+      fd: number,
+      buf: Uint8Array,
+      offset?: number | null,
+      length?: number | null,
+    ): number => {
+      const off = offset ?? 0;
+      if (fd === 2) {
+        const bytes = Buffer.from(buf);
+        const n = length ?? bytes.length - off;
+        fd2.sink?.push(bytes.subarray(off, off + n).toString('utf8').replace(/\n$/, ''));
+        return n;
+      }
+      return (actual.writeSync as unknown as (a: number, b: Uint8Array, c?: number, d?: number) => number)(
+        fd,
+        buf,
+        off,
+        length ?? undefined,
+      );
+    }) as unknown as typeof actual.writeSync,
+  };
+});
 
 function lastSpinner(): { start: Mock; succeed: Mock; warn: Mock; fail: Mock; stop: Mock; text: string } {
   const s = oraInstances.at(-1);
@@ -83,8 +112,8 @@ vi.mock('../client.js', () => ({
 
 vi.mock('../config.js', () => ({
   getApiUrl: () => 'http://localhost:3105',
-  getApiKey: () => '',
-  getToken: () => '',
+  getApiKey: () => configAuthState.apiKey,
+  getToken: () => configAuthState.token,
   getRefreshToken: () => '',
   setApiUrl: vi.fn(),
   setToken: vi.fn(),
@@ -133,6 +162,7 @@ function captureStdout(): string[] {
 
 function captureStderr(): string[] {
   const logs: string[] = [];
+  fd2.sink = logs;
   vi.spyOn(console, 'error').mockImplementation(((...a: unknown[]) => {
     logs.push(a.map((x) => String(x)).join(' '));
   }) as never);
@@ -141,6 +171,9 @@ function captureStderr(): string[] {
 
 beforeEach(() => {
   classifyState.value = 'unknown';
+  configAuthState.apiKey = '';
+  configAuthState.token = '';
+  fd2.sink = null;
   vi.clearAllMocks();
   oraInstances.length = 0;
   vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
@@ -149,6 +182,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  fd2.sink = null;
   vi.restoreAllMocks();
   process.exitCode = undefined;
 });
@@ -450,7 +484,7 @@ describe('acf task batch', () => {
   // CLI-EXIT-01 的 --json 缺口（审计 P2，2026-10-17）：此前 `--json` 分支在
   // 失败计数之前就 return，部分失败照样以退出码 0 结束——CI 脚本据此把部分
   // 失败当成功，继续跑本不该跑的下游步骤。
-  it('P2: --json 部分失败 → stdout 仍是纯 JSON，但退出码为 1', async () => {
+  it('P2: --json 部分失败 → stdout 仍是纯 JSON，stderr 是单行结构化 JSON，退出码为 1', async () => {
     const raw = [
       { id: 't1', error: 'task not found' },
       { id: 't2', status: 'paused' },
@@ -460,15 +494,22 @@ describe('acf task batch', () => {
     const errs = captureStderr();
     await run(tasksCommand(), 'task batch pause t1 t2 --json');
 
-    // stdout 保持可被 jq 消费的纯 JSON（失败原因只走 stderr）
+    // stdout 保持可被 jq 消费的纯 JSON（失败原因以单行结构化 JSON 走 stderr）
     const jsonLine = logs.find((l) => l.startsWith('['));
     expect(JSON.parse(jsonLine as string)).toEqual(raw);
     expect(logs.join('\n')).not.toContain('failure(s) out of');
-    expect(errs.join('\n')).toContain('1 failure(s) out of 2');
+    expect(errs).toHaveLength(1);
+    const errPayload = JSON.parse(errs[0]!);
+    expect(errPayload).toMatchObject({
+      ok: false,
+      errorCode: 'CLI_BATCH_PARTIAL_FAILURE',
+      exitCode: 1,
+    });
+    expect(errPayload.message).toContain('1 failure(s) out of 2');
     expect(process.exitCode).toBe(1);
   });
 
-  it('P2: --json 全部失败 → 退出码仍为 1', async () => {
+  it('P2: --json 全部失败 → stderr 为单行结构化 JSON 且退出码为 1', async () => {
     mockedPost.mockResolvedValueOnce([
       { id: 't1', error: 'boom' },
       { id: 't2', error: 'boom' },
@@ -476,7 +517,10 @@ describe('acf task batch', () => {
     captureStdout();
     const errs = captureStderr();
     await run(tasksCommand(), 'task batch trigger t1 t2 --json');
-    expect(errs.join('\n')).toContain('2 failure(s) out of 2');
+    expect(errs).toHaveLength(1);
+    const errPayload = JSON.parse(errs[0]!);
+    expect(errPayload.message).toContain('2 failure(s) out of 2');
+    expect(errPayload.exitCode).toBe(1);
     expect(process.exitCode).toBe(1);
   });
 
@@ -1790,6 +1834,35 @@ describe('P1: whoami / logout', () => {
     await run(whoamiCommand(), 'whoami --json');
     const line = logs.find((l) => l.trim().startsWith('{'));
     expect(JSON.parse(line as string)).toEqual(me);
+  });
+
+  it('whoami（ACF_API_KEY）：探测 /presence/overview，输出 api_key 脱敏前缀与 ADMIN/JWT-only 提示', async () => {
+    configAuthState.apiKey = 'acf_1234567890abcdef9999';
+    mockedGet.mockResolvedValueOnce({ checkedAt: '2026-12-26T20:00:00.000Z' });
+    const logs = captureStdout();
+    await run(whoamiCommand(), 'whoami');
+    expect(mockedGet).toHaveBeenCalledWith('/presence/overview');
+    const out = logs.join('\n');
+    expect(out).toContain('api_key');
+    expect(out).toContain('acf_1234****9999');
+    expect(out).not.toContain('acf_1234567890abcdef9999');
+    expect(out).toContain('ADMIN/JWT-only');
+  });
+
+  it('whoami（--token acf_... + --json）：同样识别为 api_key 并输出结构化 JSON', async () => {
+    configAuthState.token = 'acf_abcd1234efgh5678';
+    mockedGet.mockResolvedValueOnce({ checkedAt: '2026-12-26T20:00:00.000Z' });
+    const logs = captureStdout();
+    await run(whoamiCommand(), 'whoami --json');
+    expect(mockedGet).toHaveBeenCalledWith('/presence/overview');
+    const payload = JSON.parse(logs.join('\n'));
+    expect(payload).toMatchObject({
+      credentialKind: 'api_key',
+      keyPrefix: 'acf_abcd****5678',
+      authenticated: true,
+      probeEndpoint: '/presence/overview',
+    });
+    expect(JSON.stringify(payload)).not.toContain('acf_abcd1234efgh5678');
   });
 
   it('logout：服务端吊销成功 → 本地双清', async () => {

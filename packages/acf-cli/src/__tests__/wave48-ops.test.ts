@@ -995,13 +995,13 @@ describe('acf employee-preflight', () => {
     expect(JSON.parse(strictJsonLogs.join('\n'))).toEqual(warningsReport);
   });
 
-  it('exits 2 on blocked (human + --json) and redacts credentials in prompt preview', async () => {
+  it('exits 10 on blocked (human + --json, never colliding with EXIT_CODES.USAGE=2) and redacts credentials in prompt preview', async () => {
     mockedPost.mockResolvedValueOnce(blockedReport);
     const logs = captureConsoleLog();
 
     await runCmd(employeePreflightCommand(), ['employee-preflight', 'emp-001']);
 
-    expect(process.exitCode).toBe(2);
+    expect(process.exitCode).toBe(10);
     const out = logs.join('\n');
     expect(out).toContain('BLOCKED');
     expect(out).toContain('MISSING_REQUIRED_ENV');
@@ -1012,7 +1012,7 @@ describe('acf employee-preflight', () => {
     mockedPost.mockResolvedValueOnce(blockedReport);
     const jsonLogs = captureConsoleLog();
     await runCmd(employeePreflightCommand(), ['employee-preflight', 'emp-001', '--json']);
-    expect(process.exitCode).toBe(2);
+    expect(process.exitCode).toBe(10);
     expect(JSON.parse(jsonLogs.join('\n'))).toEqual(blockedReport);
   });
 
@@ -1047,8 +1047,8 @@ describe('acf employee-preflight', () => {
     expect(preflightExitCode('ready', true)).toBe(0);
     expect(preflightExitCode('warnings', false)).toBe(0);
     expect(preflightExitCode('warnings', true)).toBe(1);
-    expect(preflightExitCode('blocked', false)).toBe(2);
-    expect(preflightExitCode('blocked', true)).toBe(2);
+    expect(preflightExitCode('blocked', false)).toBe(10);
+    expect(preflightExitCode('blocked', true)).toBe(10);
     expect(preflightExitCode('unknown_state', false)).toBe(1);
   });
 });

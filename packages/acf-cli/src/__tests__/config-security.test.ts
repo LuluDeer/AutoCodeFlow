@@ -158,4 +158,91 @@ describe('acf-cli config at-rest hardening (SEC-NEW-4)', () => {
     expect(cfg.getRefreshToken()).toBe('');
     expect(cfg.getApiUrl()).toBe('http://keep');
   });
+
+  it('P1 #4: isolates disk store credentials when ACF_API_URL differs in origin', async () => {
+    const cfg = await loadConfig();
+    cfg.setApiUrl('http://localhost:3105');
+    cfg.setToken('local-jwt');
+    cfg.setRefreshToken('local-refresh');
+
+    // Same origin with /api path still matches disk store
+    process.env.ACF_API_URL = 'http://localhost:3105/api';
+    expect(cfg.isStoreOriginMatched()).toBe(true);
+    expect(cfg.getToken()).toBe('local-jwt');
+    expect(cfg.getRefreshToken()).toBe('local-refresh');
+
+    // Foreign origin must NOT implicitly attach disk store's token or refreshToken
+    process.env.ACF_API_URL = 'https://prod.acf.example.com';
+    expect(cfg.isStoreOriginMatched()).toBe(false);
+    expect(cfg.getToken()).toBe('');
+    expect(cfg.getRefreshToken()).toBe('');
+  });
+
+  it('P1 #4: ACF_TOKEN without ACF_REFRESH_TOKEN never leaks disk refreshToken; rotated env tokens stay in memory', async () => {
+    const cfg = await loadConfig();
+    cfg.setApiUrl('http://localhost:3105');
+    cfg.setToken('disk-jwt');
+    cfg.setRefreshToken('disk-refresh');
+
+    process.env.ACF_TOKEN = 'env-jwt-1';
+    expect(cfg.isEnvTokenAuth()).toBe(true);
+    expect(cfg.getToken()).toBe('env-jwt-1');
+    expect(cfg.getRefreshToken()).toBe('');
+
+    process.env.ACF_REFRESH_TOKEN = 'env-refresh-1';
+    expect(cfg.getRefreshToken()).toBe('env-refresh-1');
+
+    // Rotating env tokens keeps them strictly in memory (never pollutes disk store)
+    cfg.setEphemeralAuth('env-jwt-2', 'env-refresh-2');
+    expect(cfg.getToken()).toBe('env-jwt-2');
+    expect(cfg.getRefreshToken()).toBe('env-refresh-2');
+
+    const raw = JSON.parse(fs.readFileSync(cfg.getConfigPath(), 'utf8'));
+    expect(raw.token).toBe('disk-jwt');
+    expect(raw.refreshToken).toBe('disk-refresh');
+  });
+
+  it('Wave 55 P0 #2: setApiUrl clears disk + ephemeral JWT auth on cross-origin switch and preserves auth on same-origin path change', async () => {
+    const cfg = await loadConfig();
+    cfg.setApiUrl('https://origin-a.example.com');
+    cfg.setToken('jwt-origin-a');
+    cfg.setRefreshToken('refresh-origin-a');
+
+    // Same-origin path change must preserve cached JWT + refreshToken and return false
+    expect(cfg.setApiUrl('https://origin-a.example.com/api/v2')).toBe(false);
+    expect(cfg.getToken()).toBe('jwt-origin-a');
+    expect(cfg.getRefreshToken()).toBe('refresh-origin-a');
+
+    // Also populate in-memory ephemeral rotated env auth
+    process.env.ACF_TOKEN = 'env-jwt-origin-a';
+    process.env.ACF_REFRESH_TOKEN = 'env-refresh-origin-a';
+    cfg.setEphemeralAuth('rotated-jwt-a', 'rotated-refresh-a');
+    expect(cfg.getToken()).toBe('rotated-jwt-a');
+
+    // Switching to a different origin clears both disk auth and ephemeral rotated auth
+    expect(cfg.setApiUrl('https://origin-b.example.com')).toBe(true);
+
+    // Ephemeral rotation was cleared (falls back only to raw env var if still set)
+    expect(cfg.getToken()).toBe('env-jwt-origin-a');
+    delete process.env.ACF_TOKEN;
+    delete process.env.ACF_REFRESH_TOKEN;
+
+    // Disk store JWT + refreshToken MUST be empty for origin B
+    expect(cfg.getApiUrl()).toBe('https://origin-b.example.com');
+    expect(cfg.getToken()).toBe('');
+    expect(cfg.getRefreshToken()).toBe('');
+    const raw = JSON.parse(fs.readFileSync(cfg.getConfigPath(), 'utf8'));
+    expect(raw).toMatchObject({
+      apiUrl: 'https://origin-b.example.com',
+      token: '',
+      refreshToken: '',
+    });
+
+    // Different port on same host is also a different origin -> clears auth
+    cfg.setToken('jwt-origin-b');
+    cfg.setRefreshToken('refresh-origin-b');
+    expect(cfg.setApiUrl('https://origin-b.example.com:8443')).toBe(true);
+    expect(cfg.getToken()).toBe('');
+    expect(cfg.getRefreshToken()).toBe('');
+  });
 });

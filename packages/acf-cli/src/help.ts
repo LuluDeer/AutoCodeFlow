@@ -153,6 +153,10 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf audit list --json',
   ],
   'exec tail': ['acf exec tail <execId>', 'acf exec tail <execId> --json'],
+  'exec watch': [
+    'acf exec watch <executionId>   # poll status & stream new logs until completion',
+    'acf exec watch <executionId> --interval 1000 --timeout 300 --json   # CI-friendly NDJSON & exit codes (0/1/124)',
+  ],
   'project list': ['acf project list', 'acf project list --json'],
   'project members': ['acf project members <projectId> --json'],
   'sop list': ['acf sop list --status published', 'acf sop list --json'],
@@ -235,6 +239,12 @@ export const EXAMPLES: Record<string, string[]> = {
   ],
   'approval reject': ['acf approval reject <deploymentId> --note "wrong version"'],
   'approval cancel': ['acf approval cancel <deploymentId>   # withdraw your own pending request'],
+  'approval watch': [
+    'acf approval watch   # stream newly arrived pending approvals with risk badges & CLI/Web review hints',
+    'acf approval watch --interval 2 --risk high,critical --employee emp-ops-1',
+    'acf approval watch --once --json   # single JSON snapshot for scripts & CI alerts',
+    'acf approval watch --ndjson   # newline-delimited JSON arrival/resolution stream',
+  ],
   'mutex list': [
     'acf mutex list   # the same options the console shows in the app-form dropdown (id + attached app count)',
     'acf mutex list --json',
@@ -329,8 +339,8 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf mcp oauth-start <serverId> --scopes read,write --json',
   ],
   'mcp oauth-revoke': [
-    'acf mcp oauth-revoke <serverId>   # revoke stored OAuth tokens and mark authRequired=true (ADMIN)',
-    'acf mcp oauth-revoke <serverId> --json',
+    'acf mcp oauth-revoke <serverId>   # revoke stored OAuth tokens and mark authRequired=true (ADMIN; prompts for confirmation)',
+    'acf mcp oauth-revoke <serverId> --yes --json',
   ],
   trigger: [
     'acf trigger <triggerId> "deploy release v1.2" --idempotency-key rel-2026-12-26',
@@ -385,9 +395,20 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf evidence verify <packId> --json',
   ],
   doctor: [
-    'acf doctor   # zero-cost 7-domain control-plane self-check (exit 0 ok/warn, 1 problem, 2 unreachable)',
+    'acf doctor   # zero-cost 7-domain control-plane self-check (exit 0 ok/warn, 1 problem, 4 unreachable)',
     'acf doctor --checks infra,key_pools,encryption',
+    'acf doctor --fix --dry-run   # preview idempotent auto-remediation counts without writing',
+    'acf doctor --fix --actions expire_stale_im_pairings,clear_stale_resume_markers --ttl-hours 168 --yes',
     'acf doctor --json',
+  ],
+  diff: [
+    'acf diff -f release-bundle.json   # preview env-promotion diff, risk rating & missing dependencies (ADMIN)',
+    'acf diff -f release-bundle.json --target-env prod --json',
+  ],
+  apply: [
+    'acf apply -f release-bundle.json --dry-run   # preview without importing or applying (ADMIN)',
+    'acf apply -f release-bundle.json --yes   # preview, import & apply promotion bundle',
+    'acf apply --rollback <bundleId> --reason "incident mitigation" --yes   # roll back an applied bundle',
   ],
   'gateway dry-run': [
     'acf gateway dry-run --model balanced --tokens 4000 --max-tokens 1024',
@@ -436,7 +457,7 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf session-share revoke <shareId> --json',
   ],
   'employee-preflight': [
-    'acf employee-preflight <employeeId>   # exit 0 ready/warnings, 2 blocked',
+    'acf employee-preflight <employeeId>   # exit 0 ready/warnings, 10 blocked',
     'acf employee-preflight <employeeId> --version <versionId> --project <projectId> --strict   # CI gate: warnings exit 1',
     'acf employee-preflight <employeeId> --json',
   ],
@@ -447,6 +468,72 @@ export const EXAMPLES: Record<string, string[]> = {
   'init-ci': [
     'acf init-ci --provider github   # preview GitHub Actions gate workflow (doctor + sop validate + preflight)',
     'acf init-ci --provider gitlab --strict --output .gitlab-ci.yml   # write strict CI gate pipeline',
+  ],
+  completion: [
+    'acf completion zsh   # print Zsh completion script generated from live command tree',
+    'acf completion bash --install-hint   # print one-liner to add to ~/.bashrc',
+    'acf completion fish | source   # enable completions immediately in Fish',
+  ],
+  'profile list': [
+    'acf profile list   # list saved multi-environment profiles (tokens always masked)',
+    'acf profile list --json',
+  ],
+  'profile add': [
+    'acf profile add staging --url https://staging.acf.example.com --auth-mode jwt --project proj-1',
+    'acf profile add prod --url https://prod.acf.example.com --auth-mode api-key --token-hint acf_****9a2f --use',
+  ],
+  'profile use': [
+    'acf profile use staging   # switch active profile and sync CLI API URL',
+    'acf profile use prod --json',
+  ],
+  'profile show': [
+    'acf profile show   # show the currently active profile (tokens always masked)',
+    'acf profile show staging --json',
+  ],
+  'profile remove': [
+    'acf profile remove staging   # remove a saved profile from profiles.json',
+    'acf profile remove staging --json',
+  ],
+  run: [
+    'ACF_TOKEN=<admin-jwt> acf run daily-deploy --param env=staging --param region=us-east --timeout 300   # requires ADMIN JWT (`acf login`), not a scoped `acf_*` API key (exit 0/1/2/3/4)',
+    'acf run daily-deploy --params-file ./ci-params.json --fail-on-approval --json   # exit 4 if blocked awaiting approval',
+    'acf run daily-deploy --no-wait --json   # fire-and-forget trigger and return executionId',
+    'acf run daily-deploy --ndjson   # stream NDJSON status transitions & final summary',
+  ],
+  'replay export': [
+    'acf replay export <sessionId> --out ./fixtures/session.replay.json   # download & verify redacted fixture bundle',
+    'acf replay export <sessionId> --json > ./fixtures/session.replay.json',
+  ],
+  'replay verify': [
+    'acf replay verify ./fixtures/session.replay.json   # verify via control plane (exits 1 on drift)',
+    'acf replay verify ./fixtures/session.replay.json --offline --json   # keyless CI offline schema/SHA-256/assertion check',
+    'acf replay verify ./fixtures/session.replay.json --deny-tool deploy_prod --approval-tool restart_*',
+  ],
+  'incident list': [
+    'acf incident list --status open mitigating --severity SEV1   # filter active critical war rooms',
+    'acf incident list --status open --json',
+  ],
+  'incident create': [
+    'acf incident create --title "Checkout API 503 spike" --severity SEV1 --execution <execId> --summary "Elevated 503 after deploy"',
+    'acf incident create --title "Queue lag warning" --severity SEV2 --json',
+  ],
+  'incident postmortem': [
+    'acf incident postmortem <incidentId> --out ./postmortem.md   # verify contentSha256 and write scrubbed Markdown',
+    'acf incident postmortem <incidentId> --json',
+  ],
+  'pack list': [
+    'acf pack list --category sre   # list built-in and custom SRE runbook packs',
+    'acf pack list --search canary --json',
+  ],
+  'pack install': [
+    'acf pack install sre-incident-triage-kit --dry-run   # zero-write preflight check with surface warnings',
+    'acf pack install sre-incident-triage-kit --project <projectId>   # safe draft SOP + disabled trigger install',
+    'acf pack install release-canary-gate-kit --json',
+  ],
+  'chaos llm-failover': [
+    'acf chaos llm-failover --disable-provider openai   # inspect resilience score, surviving workloads & 503 SPOFs',
+    'acf chaos llm-failover --disable-provider openai --rate-limit-model "gpt-4o*" --fail-on-outage   # CI gate (exits 1 on outage)',
+    'acf chaos llm-failover --disable-provider anthropic --fail-on-outage --json',
   ],
   'config show': ['acf config show', 'acf config show --json'],
   'config set-url': ['acf config set-url http://localhost:3105'],

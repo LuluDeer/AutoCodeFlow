@@ -287,6 +287,131 @@ describe('acf doctor', () => {
       /process\.exit\(3\)/,
     );
   });
+
+  it('--fix --dry-run previews via POST /health/doctor/fix with dryRun=true (human & --json)', async () => {
+    const dryRunReport = {
+      dryRun: true,
+      executedAt: '2026-12-26T21:00:00.000Z',
+      actions: [
+        {
+          actionId: 'expire_stale_im_pairings',
+          status: 'would_fix',
+          affectedCount: 3,
+          summary: 'Would expire 3 stale IM pairing requests',
+        },
+        {
+          actionId: 'clear_stale_resume_markers',
+          status: 'noop',
+          affectedCount: 0,
+          summary: 'No stale resume markers older than 72h',
+        },
+      ],
+    };
+    mockedPost.mockResolvedValueOnce(dryRunReport);
+    const logs = captureConsoleLog();
+
+    await runCmd(doctorCommand(), [
+      'doctor',
+      '--fix',
+      '--actions',
+      'clear_stale_resume_markers,expire_stale_im_pairings',
+      '--ttl-hours',
+      '72',
+      '--dry-run',
+    ]);
+
+    expect(mockedPost).toHaveBeenCalledTimes(1);
+    expect(mockedPost).toHaveBeenCalledWith('/health/doctor/fix', {
+      dryRun: true,
+      actions: ['expire_stale_im_pairings', 'clear_stale_resume_markers'],
+      resumeMarkerTtlHours: 72,
+    });
+    expect(logs.join('\n')).toContain('DRY RUN');
+    expect(logs.join('\n')).toContain('expire_stale_im_pairings');
+    expect(process.exitCode).toBe(0);
+
+    // --json dry-run emits raw DoctorFixReport
+    mockedPost.mockResolvedValueOnce(dryRunReport);
+    const jsonLogs = captureConsoleLog();
+    await runCmd(doctorCommand(), ['doctor', '--fix', '--dry-run', '--json']);
+    expect(JSON.parse(jsonLogs.join('\n'))).toEqual(dryRunReport);
+  });
+
+  it('--fix without --yes in non-interactive mode previews then exits 2 without writing (dryRun=false never sent)', async () => {
+    mockedPost.mockResolvedValueOnce({
+      dryRun: true,
+      executedAt: '2026-12-26T21:00:00.000Z',
+      actions: [
+        { actionId: 'expire_stale_im_pairings', status: 'would_fix', affectedCount: 2, summary: '2 stale' },
+      ],
+    });
+    captureConsoleLog();
+
+    await expect(runCmd(doctorCommand(), ['doctor', '--fix'])).rejects.toThrow(
+      /process\.exit\(2\)/,
+    );
+    expect(mockedPost).toHaveBeenCalledTimes(1);
+    expect(mockedPost).toHaveBeenCalledWith('/health/doctor/fix', { dryRun: true });
+  });
+
+  it('--fix --yes previews dryRun=true first, then executes dryRun=false', async () => {
+    const preview = {
+      dryRun: true,
+      executedAt: '2026-12-26T21:00:00.000Z',
+      actions: [
+        { actionId: 'prune_expired_durable_approvals', status: 'would_fix', affectedCount: 4, summary: '4 expired' },
+      ],
+    };
+    const applied = {
+      dryRun: false,
+      executedAt: '2026-12-26T21:00:01.000Z',
+      actions: [
+        { actionId: 'prune_expired_durable_approvals', status: 'fixed', affectedCount: 4, summary: 'Pruned 4 expired' },
+      ],
+    };
+    mockedPost.mockResolvedValueOnce(preview).mockResolvedValueOnce(applied);
+    const logs = captureConsoleLog();
+
+    await runCmd(doctorCommand(), [
+      'doctor',
+      '--fix',
+      '--actions',
+      'prune_expired_durable_approvals',
+      '--yes',
+      '--json',
+    ]);
+
+    expect(mockedPost).toHaveBeenCalledTimes(2);
+    expect(mockedPost).toHaveBeenNthCalledWith(1, '/health/doctor/fix', {
+      dryRun: true,
+      actions: ['prune_expired_durable_approvals'],
+    });
+    expect(mockedPost).toHaveBeenNthCalledWith(2, '/health/doctor/fix', {
+      dryRun: false,
+      actions: ['prune_expired_durable_approvals'],
+    });
+    expect(JSON.parse(logs.join('\n'))).toEqual(applied);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('rejects invalid --fix flag combinations and out-of-range --ttl-hours', async () => {
+    await expect(
+      runCmd(doctorCommand(), ['doctor', '--dry-run']),
+    ).rejects.toThrow(/process\.exit\(2\)/);
+    await expect(
+      runCmd(doctorCommand(), ['doctor', '--fix', '--checks', 'infra']),
+    ).rejects.toThrow(/process\.exit\(2\)/);
+    await expect(
+      runCmd(doctorCommand(), ['doctor', '--fix', '--actions', 'unknown_action']),
+    ).rejects.toBeInstanceOf(CommanderError);
+    await expect(
+      runCmd(doctorCommand(), ['doctor', '--fix', '--ttl-hours', '0']),
+    ).rejects.toBeInstanceOf(CommanderError);
+    await expect(
+      runCmd(doctorCommand(), ['doctor', '--fix', '--ttl-hours', '8761']),
+    ).rejects.toBeInstanceOf(CommanderError);
+    expect(mockedPost).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------

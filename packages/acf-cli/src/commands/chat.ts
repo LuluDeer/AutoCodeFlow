@@ -198,23 +198,66 @@ export function appendAttachments(
 /**
  * Resolve `@relPath` mentions (quoted `@"path with spaces"` supported) into
  * loaded attachments and a message body with attachment blocks appended.
+ *
+ * Unquoted `@token` rules:
+ * - Skip `@@...` tokens (e.g. unified diff hunk headers `@@ -1,3 +1,3 @@`).
+ * - Forbidden file names (`.env*`, private keys) and path escapes (`../`,
+ *   absolute paths outside `cwd`, or escaping symlinks) STILL hard-error.
+ * - Otherwise, only attach when the resolved file path inside `cwd` actually
+ *   exists as a file/symlink — leaving code/prose mentions like
+ *   `@nestjs/common`, `@Controller`, `@oncall` verbatim.
+ *
+ * Quoted `@"path"` rules:
+ * - Always treated as an explicit attachment request (hard-errors if missing,
+ *   outside `cwd`, forbidden, binary, or oversized).
  */
 export async function parseInlineAttachments(
   input: string,
   opts: { cwd?: string } = {},
 ): Promise<{ text: string; attachments: LoadedAttachment[] }> {
-  const cwd = opts.cwd ?? process.cwd();
+  const cwd = path.resolve(opts.cwd ?? process.cwd());
   const regex = /(^|\s)@(?:"([^"]+)"|([^\s]+))/g;
-  const refs: string[] = [];
+  const refs: Array<{ ref: string; quoted: boolean }> = [];
+  const seenRefs = new Set<string>();
   let match: RegExpExecArray | null;
   while ((match = regex.exec(input)) !== null) {
+    const quoted = match[2] !== undefined;
     const raw = (match[2] ?? match[3] ?? '').trim();
-    const ref = match[2] ? raw : raw.replace(/[.,;:!?)\]}]+$/, '');
-    if (ref && !refs.includes(ref)) refs.push(ref);
+    if (!quoted && raw.startsWith('@')) {
+      // Skip diff hunk headers (`@@ -1,3 +1,3 @@`) and double-at prefixes.
+      continue;
+    }
+    const ref = quoted ? raw : raw.replace(/[.,;:!?)\]}]+$/, '');
+    if (!ref) continue;
+    const dedupeKey = `${quoted ? 'q' : 'u'}:${ref}`;
+    if (!seenRefs.has(dedupeKey)) {
+      seenRefs.add(dedupeKey);
+      refs.push({ ref, quoted });
+    }
   }
   const attachments: LoadedAttachment[] = [];
   const seen = new Set<string>();
-  for (const ref of refs) {
+  for (const { ref, quoted } of refs) {
+    if (!quoted) {
+      const candidate = path.isAbsolute(ref) ? path.resolve(ref) : path.resolve(cwd, ref);
+      const isForbidden = forbiddenAttachmentReason(candidate) !== null;
+      const escapesCwd = !isWithin(cwd, candidate);
+      if (!isForbidden && !escapesCwd) {
+        let stat;
+        try {
+          // Use lstat so symlinks inside cwd (including ones escaping cwd) still
+          // reach loadAttachmentFile and trigger its symlink-escape guard.
+          stat = await fs.lstat(candidate);
+        } catch {
+          // Non-existent unquoted @token (e.g. @nestjs/common, @Controller, @oncall):
+          // leave verbatim in the prompt.
+          continue;
+        }
+        if (stat.isDirectory()) {
+          continue;
+        }
+      }
+    }
     const loaded = await loadAttachmentFile(ref, { cwd, enforceWithinCwd: true });
     if (seen.has(loaded.absPath)) continue;
     seen.add(loaded.absPath);
@@ -224,16 +267,23 @@ export async function parseInlineAttachments(
 }
 
 /**
- * Compose the final prompt: inline `@relPath` attachments first, then explicit
- * `--file` paths (which may live outside cwd but still cannot be `.env*` /
- * private keys / binaries, and are still bounded to 32KB each).
+ * Compose the final prompt: optional inline `@relPath` attachments first, then
+ * explicit `--file` paths (which may live outside cwd but still cannot be
+ * `.env*` / private keys / binaries, and are still bounded to 32KB each).
+ *
+ * Set `parseInline: false` when `message` comes from piped `stdin` (e.g.
+ * `git diff | acf employee ask`) so arbitrary code/diff content is never scanned
+ * for `@file` mentions.
  */
 export async function composeMessageWithAttachments(
   message: string,
-  opts: { files?: string[]; cwd?: string } = {},
+  opts: { files?: string[]; cwd?: string; parseInline?: boolean } = {},
 ): Promise<{ content: string; attachments: LoadedAttachment[] }> {
   const cwd = opts.cwd ?? process.cwd();
-  const inline = await parseInlineAttachments(message ?? '', { cwd });
+  const inline =
+    opts.parseInline === false
+      ? { text: message ?? '', attachments: [] as LoadedAttachment[] }
+      : await parseInlineAttachments(message ?? '', { cwd });
   const attachments = [...inline.attachments];
   const seen = new Set(attachments.map((a) => a.absPath));
   for (const file of opts.files ?? []) {
@@ -286,7 +336,7 @@ export function chatHelpLines(): string[] {
     '  /clear                     Clear the screen',
     '  /exit                      Quit (also /quit)',
     '',
-    '  @relPath                   Attach a text file inline (≤32KB; .env*/private keys/outside cwd rejected)',
+    '  @relPath                   Attach a text file inline (≤32KB/file, combined prompt ≤4000 chars; .env*/private keys/outside cwd rejected)',
   ];
 }
 

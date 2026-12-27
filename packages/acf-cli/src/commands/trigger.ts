@@ -27,7 +27,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { classifyApiError, normalizeApiBase, unwrap } from '../client.js';
+import { classifyApiError, getClient, normalizeApiBase, unwrap } from '../client.js';
 import { encodePathParam, intOption } from '../args.js';
 import { getApiKey, getApiUrl, getToken } from '../config.js';
 import { redactCredentialText } from '../redact.js';
@@ -222,6 +222,21 @@ export function isTransientTriggerError(err: unknown): boolean {
   return false;
 }
 
+/**
+ * Determine whether a failed trigger HTTP call is an authentication error (401).
+ * Unrecoverable 401s must NEVER poison the spool by moving inbox entries to failed/.
+ */
+export function isAuthTriggerError(err: unknown): boolean {
+  if (classifyApiError(err) === 'auth') return true;
+  if (axios.isAxiosError(err)) return err.response?.status === 401;
+  const maybeStatus =
+    err && typeof err === 'object'
+      ? (err as { response?: { status?: number }; status?: number }).response?.status ??
+        (err as { status?: number }).status
+      : undefined;
+  return maybeStatus === 401;
+}
+
 async function sendTriggerHttp(entry: {
   triggerId: string;
   rawBody: string;
@@ -231,14 +246,33 @@ async function sendTriggerHttp(entry: {
   secret?: string;
 }): Promise<TriggerIngestResponse> {
   const encodedId = encodePathParam(entry.triggerId, 'triggerId');
-  const url = `${normalizeApiBase(getApiUrl())}/inbound-triggers/${encodedId}/ingest`;
+  const effectiveSecret = entry.secret?.trim() || process.env['ACF_TRIGGER_SECRET']?.trim() || '';
   const headers = buildTriggerHeaders({
     rawBody: entry.rawBody,
     source: entry.source,
     eventType: entry.eventType,
     idempotencyKey: entry.idempotencyKey,
-    secret: entry.secret,
+    secret: effectiveSecret || undefined,
   });
+
+  if (!effectiveSecret) {
+    // Bearer-JWT / API-key mode: route through getClient() so 401 triggers
+    // single-flight JWT refresh while preserving exact rawBody bytes.
+    const clientHeaders = { ...headers };
+    delete clientHeaders['Authorization'];
+    const res = await getClient().post<unknown>(
+      `/inbound-triggers/${encodedId}/ingest`,
+      entry.rawBody,
+      {
+        headers: clientHeaders,
+        timeout: 30_000,
+        transformRequest: [(data: unknown) => data],
+      },
+    );
+    return unwrap<TriggerIngestResponse>(res.data);
+  }
+
+  const url = `${normalizeApiBase(getApiUrl())}/inbound-triggers/${encodedId}/ingest`;
   const res = await axios.post<unknown>(url, entry.rawBody, {
     headers,
     timeout: 30_000,
@@ -389,6 +423,12 @@ export async function flushTriggerSpool(opts: {
         response,
       });
     } catch (err: unknown) {
+      if (isAuthTriggerError(err)) {
+        // Unrecoverable 401 (after client refresh already failed or was skipped):
+        // abort flush immediately leaving this and all remaining inbox/ entries
+        // intact (NEVER poison failed/). Caller maps 401 -> EXIT_CODES.AUTH (3).
+        throw err;
+      }
       const errMsg = redactCredentialText(err instanceof Error ? err.message : String(err));
       const transient = isTransientTriggerError(err);
       const updated: TriggerSpoolEntry = {

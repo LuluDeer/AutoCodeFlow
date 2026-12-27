@@ -80,7 +80,16 @@ import { CommanderError } from 'commander';
 import { program, parseErrorExitCode } from '../index.js';
 import { post } from '../client.js';
 import pkg from '../../package.json' with { type: 'json' };
-import { EXIT_CODES, exitCodeFor, emitError, emitUsageError, UsageError, confirmDestructive } from '../ui.js';
+import {
+  EXIT_CODES,
+  VALUE_TAKING_OPTIONS,
+  exitCodeFor,
+  emitError,
+  emitUsageError,
+  isJsonInvocation,
+  UsageError,
+  confirmDestructive,
+} from '../ui.js';
 import { maskEcho } from '../commands/login.js';
 
 beforeEach(() => {
@@ -170,8 +179,34 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
     // Wave 51：mcp oauth-status/start/revoke(+3) + agent open(+1) + trigger flush(+1)
     //          + maintenance list/active/calendar(+3) + delivery summary/failures/endpoints/replay(+4)
     //          + policy explain(+1) = +13 → 129
+    // Power-User Trio：completion(+1) + profile list/add/use/show/remove(+5)
+    //          + exec watch(+1) = +7 → 136
+    // Enterprise GitOps：diff(+1) + apply(+1) = +2 → 138
+    // Wave 55 CLI-1：run(+1) + replay export|verify(+2) + approval watch(+1) = +4 → 142
+    // Wave 56 CLI-1：incident list|create|postmortem(+3) + pack list|install(+2) + chaos llm-failover(+1) = +6 → 148
     const leaves = leafCommands(program);
-    expect(leaves.length).toBe(129);
+    expect(leaves.length).toBe(148);
+  });
+
+  it('VALUE_TAKING_OPTIONS 覆盖全命令树所有取值型选项（防止 `--opt --json` 误判）', () => {
+    const missing: Array<{ command: string; flag: string }> = [];
+    const walk = (cmd: typeof program, path: string): void => {
+      for (const opt of cmd.options) {
+        if (!opt.required && !opt.optional) continue;
+        for (const flag of [opt.short, opt.long].filter((f): f is string => Boolean(f))) {
+          if (flag === '--json') continue;
+          if (!VALUE_TAKING_OPTIONS.has(flag) || isJsonInvocation(['node', 'acf', flag, '--json'])) {
+            missing.push({ command: path || 'root', flag });
+          }
+        }
+      }
+      for (const sub of cmd.commands) {
+        if (sub.name() === 'help') continue;
+        walk(sub, path ? `${path} ${sub.name()}` : sub.name());
+      }
+    };
+    walk(program, '');
+    expect(missing).toEqual([]);
   });
 });
 

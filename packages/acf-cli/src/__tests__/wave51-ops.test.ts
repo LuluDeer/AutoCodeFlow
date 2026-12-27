@@ -14,7 +14,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const { oraInstances, axiosPostMock, axiosGetMock, configState } = vi.hoisted(() => ({
+const { oraInstances, axiosPostMock, axiosGetMock, clientPostMock, configState } = vi.hoisted(() => ({
   oraInstances: [] as Array<{
     start: Mock;
     succeed: Mock;
@@ -24,6 +24,7 @@ const { oraInstances, axiosPostMock, axiosGetMock, configState } = vi.hoisted(()
   }>,
   axiosPostMock: vi.fn(),
   axiosGetMock: vi.fn(),
+  clientPostMock: vi.fn(),
   configState: { apiUrl: 'http://localhost:3105' },
 }));
 
@@ -78,6 +79,7 @@ vi.mock('chalk', () => ({
 vi.mock('../client.js', () => ({
   get: vi.fn(),
   post: vi.fn(),
+  getClient: () => ({ post: clientPostMock }),
   normalizeApiBase: (url: string) => {
     const clean = url.replace(/\/+$/, '');
     return clean.endsWith('/api') ? clean : `${clean}/api`;
@@ -93,6 +95,14 @@ vi.mock('../client.js', () => ({
   classifyApiError: (e: unknown) => {
     if (e && typeof e === 'object' && (e as { code?: string }).code === 'ECONNREFUSED') {
       return 'network';
+    }
+    if (
+      e &&
+      typeof e === 'object' &&
+      (e as { isAxiosError?: boolean; response?: { status?: number } }).isAxiosError &&
+      (e as { response?: { status?: number } }).response?.status === 401
+    ) {
+      return 'auth';
     }
     return 'unknown';
   },
@@ -263,7 +273,36 @@ describe('acf trigger + offline spool + flush', () => {
     }
   });
 
-  it('moves non-retryable 4xx spool entries from inbox/ to failed/ and exits 1', async () => {
+  it('routes Bearer-JWT trigger & flush through getClient() preserving rawBody via transformRequest', async () => {
+    clientPostMock.mockResolvedValueOnce({
+      data: { code: 202, message: 'success', data: { status: 'accepted', deliveryId: 'jwt-key-1' } },
+    });
+    const logs = captureLogs();
+
+    await runCmd(triggerCommand(), [
+      'trigger',
+      'trg-jwt',
+      '{"hello":"world"}',
+      '--idempotency-key',
+      'jwt-key-1',
+      '--json',
+    ]);
+
+    expect(axiosPostMock).not.toHaveBeenCalled();
+    expect(clientPostMock).toHaveBeenCalledTimes(1);
+    const [reqPath, rawBody, cfg] = clientPostMock.mock.calls[0] as [
+      string,
+      string,
+      { headers: Record<string, string>; transformRequest: Array<(d: unknown) => unknown> },
+    ];
+    expect(reqPath).toBe('/inbound-triggers/trg-jwt/ingest');
+    expect(rawBody).toBe('{"hello":"world"}');
+    expect(cfg.headers['Authorization']).toBeUndefined();
+    expect(cfg.transformRequest[0]!('exact-raw-bytes')).toBe('exact-raw-bytes');
+    expect(JSON.parse(logs[0]!)).toMatchObject({ status: 'accepted', deliveryId: 'jwt-key-1' });
+  });
+
+  it('moves non-retryable 400 spool entries from inbox/ to failed/ and exits 1', async () => {
     const tmpSpool = await fs.mkdtemp(path.join(os.tmpdir(), 'acf-trigger-fail-'));
     try {
       captureLogs();
@@ -277,11 +316,11 @@ describe('acf trigger + offline spool + flush', () => {
         '--json',
       ]);
 
-      const badReq = Object.assign(new Error('Request failed with status code 401'), {
+      const badReq = Object.assign(new Error('Request failed with status code 400'), {
         isAxiosError: true,
-        response: { status: 401 },
+        response: { status: 400 },
       });
-      axiosPostMock.mockRejectedValueOnce(badReq);
+      clientPostMock.mockRejectedValueOnce(badReq);
 
       const flushLogs = captureLogs();
       await runCmd(triggerCommand(), [
@@ -297,6 +336,56 @@ describe('acf trigger + offline spool + flush', () => {
       expect(await fs.readdir(path.join(tmpSpool, 'inbox'))).toEqual([]);
       expect(await fs.readdir(path.join(tmpSpool, 'failed'))).toHaveLength(1);
       expect(process.exitCode).toBe(1);
+    } finally {
+      await fs.rm(tmpSpool, { recursive: true, force: true });
+    }
+  });
+
+  it('on unrecoverable 401 during flush: aborts with EXIT_CODES.AUTH (3) leaving all inbox/ items intact (never poisons failed/)', async () => {
+    const tmpSpool = await fs.mkdtemp(path.join(os.tmpdir(), 'acf-trigger-401-'));
+    try {
+      captureLogs();
+      await runCmd(triggerCommand(), [
+        'trigger',
+        'trg-a',
+        'first message',
+        '--queue-only',
+        '--spool-dir',
+        tmpSpool,
+        '--json',
+      ]);
+      await runCmd(triggerCommand(), [
+        'trigger',
+        'trg-b',
+        'second message',
+        '--queue-only',
+        '--spool-dir',
+        tmpSpool,
+        '--json',
+      ]);
+      expect(await fs.readdir(path.join(tmpSpool, 'inbox'))).toHaveLength(2);
+
+      const authErr = Object.assign(new Error('Request failed with status code 401'), {
+        isAxiosError: true,
+        response: { status: 401 },
+      });
+      clientPostMock.mockRejectedValueOnce(authErr);
+
+      await expect(
+        runCmd(triggerCommand(), [
+          'trigger',
+          'flush',
+          '--spool-dir',
+          tmpSpool,
+          '--json',
+        ]),
+      ).rejects.toThrow('process.exit(3)');
+
+      // Aborted immediately after first 401: second entry was not even attempted,
+      // and BOTH entries remain safely in inbox/ with zero files in failed/.
+      expect(clientPostMock).toHaveBeenCalledTimes(1);
+      expect(await fs.readdir(path.join(tmpSpool, 'inbox'))).toHaveLength(2);
+      expect(await fs.readdir(path.join(tmpSpool, 'failed'))).toEqual([]);
     } finally {
       await fs.rm(tmpSpool, { recursive: true, force: true });
     }

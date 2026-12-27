@@ -15,7 +15,7 @@ const { axiosInstance, tokenState } = vi.hoisted(() => ({
     request: vi.fn(),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },
-  tokenState: { access: 'cli-token', refresh: '' },
+  tokenState: { access: 'cli-token', refresh: '', apiKey: '' },
 }));
 
 vi.mock('axios', () => ({
@@ -32,7 +32,7 @@ vi.mock('axios', () => ({
 
 vi.mock('../config.js', () => ({
   getApiUrl: () => 'http://localhost:3105',
-  getApiKey: () => '',
+  getApiKey: () => tokenState.apiKey,
   getToken: () => tokenState.access,
   getRefreshToken: () => tokenState.refresh,
   setToken: vi.fn(),
@@ -72,7 +72,7 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-import { createSseParser } from '../commands/exec.js';
+import { createSseParser, normalizeSseLogFrame } from '../commands/exec.js';
 import { get } from '../client.js';
 import { EXIT_CODES } from '../ui.js';
 
@@ -82,6 +82,9 @@ import { EXIT_CODES } from '../ui.js';
 // 会清掉 mockImplementation，故在 beforeEach 里重新装回。
 const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 beforeEach(() => {
+  tokenState.access = 'cli-token';
+  tokenState.refresh = '';
+  tokenState.apiKey = '';
   exitSpy.mockImplementation((() => undefined) as never);
 });
 afterAll(() => exitSpy.mockRestore());
@@ -397,13 +400,16 @@ describe('NETOPT-2②: SSE 断流（无 done 帧）不得静默 exit 0', () => {
     }
   });
 
-  it('收到 done 帧后 end → 仍 exit(0)（回归护栏）', async () => {
+  it('收到 done 帧后 end → 重新拉取终态，success 仍 exit(0)（回归护栏）', async () => {
     const t = await startTail();
     try {
+      (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'success' } },
+      });
       t.listeners['data']![0]!('event: done\ndata: [DONE]\n\n');
       t.listeners['end']![0]!();
       await t.joinTail();
-      expect(exitSpy).toHaveBeenCalledWith(0);
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0));
       expect(process.exitCode).not.toBe(1);
     } finally {
       t.restore();
@@ -664,6 +670,9 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
   it('P2: reassembles multi-byte UTF-8 split across Buffer chunks and flushes trailing EOF done frame', async () => {
     const t = await bootTail(false);
     try {
+      (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'success' } },
+      });
       const fullUtf8 = Buffer.from('data: "中文日志🚀"\n\nevent: done\ndata: [DONE]', 'utf8');
       // Split right inside the 3-byte UTF-8 sequence for "中" (bytes 0xe4 0xb8 0xad)
       const splitPoint = fullUtf8.indexOf(0xe4) + 1;
@@ -672,12 +681,201 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
       t.listeners['end']![0]!();
       await t.join();
 
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0));
       expect(t.stdout.join('')).toBe('中文日志🚀\n');
       expect(t.stdout.join('')).not.toContain('\uFFFD');
-      expect(exitSpy).toHaveBeenCalledWith(0);
       expect(process.exitCode).toBeUndefined();
     } finally {
       t.restore();
+    }
+  });
+
+  it('P0 #1: normalizes live { lineNumber, content } SSE frames in human & --json modes (never [object Object])', async () => {
+    expect(normalizeSseLogFrame('{"lineNumber":5,"content":"hello"}')).toEqual({
+      line: 'hello',
+      lineNumber: 5,
+    });
+    expect(normalizeSseLogFrame('"plain-json"')).toEqual({ line: 'plain-json' });
+    expect(normalizeSseLogFrame('raw text')).toEqual({ line: 'raw text' });
+
+    const tHuman = await bootTail(false);
+    try {
+      tHuman.listeners['data']![0]!('data: {"lineNumber":1,"content":"step 1 ok"}\n\n');
+      await tHuman.join();
+      expect(tHuman.stdout.join('')).toBe('step 1 ok\n');
+      expect(tHuman.stdout.join('')).not.toContain('[object Object]');
+    } finally {
+      tHuman.restore();
+    }
+
+    const tJson = await bootTail(true);
+    try {
+      tJson.listeners['data']![0]!('data: {"lineNumber":7,"content":"step 7 ok"}\n\n');
+      await tJson.join();
+      expect(JSON.parse(tJson.stdout.join('').trim())).toEqual({
+        line: 'step 7 ok',
+        lineNumber: 7,
+      });
+    } finally {
+      tJson.restore();
+    }
+  });
+
+  it('P0 #1: event: done re-fetches execution status and exits 1 on failed (clean stderr under --json)', async () => {
+    // Human mode: prints failure summary + exits 1
+    const tHuman = await bootTail(false);
+    try {
+      (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        data: {
+          code: 0,
+          message: 'success',
+          data: {
+            taskId: 't-1',
+            status: 'failed',
+            exitCode: 137,
+            failureReason: 'oom_killed',
+            errorMessage: 'Killed',
+          },
+        },
+      });
+      tHuman.listeners['data']![0]!('event: done\ndata: [DONE]\n\n');
+      await tHuman.join();
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      expect(tHuman.stderr.join('')).toContain('Exit code      : 137');
+      expect(tHuman.stderr.join('')).toContain('Failure reason : oom_killed');
+    } finally {
+      tHuman.restore();
+    }
+
+    // --json mode: exits 1 with completely clean stderr (no ANSI failure summary)
+    exitSpy.mockClear();
+    const tJson = await bootTail(true);
+    try {
+      (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        data: {
+          code: 0,
+          message: 'success',
+          data: { taskId: 't-1', status: 'failed', exitCode: 1, errorMessage: 'boom' },
+        },
+      });
+      tJson.listeners['data']![0]!('event: done\ndata: [DONE]\n\n');
+      await tJson.join();
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      expect(tJson.stderr).toEqual([]);
+    } finally {
+      tJson.restore();
+    }
+  });
+
+  it('P0 #1: already-finished failed execution under --json keeps stderr clean (no ANSI summary)', async () => {
+    const { execCommand } = await import('../commands/exec.js');
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((c: unknown) => {
+      stdout.push(String(c));
+      return true;
+    }) as never);
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((c: unknown) => {
+      stderr.push(String(c));
+      return true;
+    }) as never);
+    try {
+      (axiosInstance.get as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({
+          data: {
+            code: 0,
+            message: 'success',
+            data: { taskId: 't-1', status: 'failed', exitCode: 2, failureReason: 'interpreter_unavailable' },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { lines: ['err line'], hasMore: false } },
+        });
+      await execCommand().parseAsync(['node', 'acf', 'tail', 'e-1', '--json']);
+      expect(process.exitCode).toBe(1);
+      expect(JSON.parse(stdout.join('').trim())).toEqual({ line: 'err line' });
+      expect(stderr).toEqual([]);
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it('P0 #1: falls back to polling /logs?fromLine=... under ACF_API_KEY and on API_KEY_JWT_ONLY_SURFACE', async () => {
+    vi.useFakeTimers();
+    const { execCommand } = await import('../commands/exec.js');
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((c: unknown) => {
+      stdout.push(String(c));
+      return true;
+    }) as never);
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((c: unknown) => {
+      stderr.push(String(c));
+      return true;
+    }) as never);
+
+    try {
+      // Case A: API key active -> skips /auth/sse-ticket, polls logs until terminal
+      tokenState.apiKey = 'acf_testkey12345678';
+      (axiosInstance.get as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'running' } } })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { lines: ['first'], lineNumbers: [1], nextCursor: 2, hasMore: false } },
+        })
+        .mockResolvedValueOnce({ data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'running' } } })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { lines: ['second'], lineNumbers: [2], nextCursor: 3, hasMore: false } },
+        })
+        .mockResolvedValueOnce({ data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'success' } } })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { lines: [], nextCursor: 3, hasMore: false } },
+        });
+
+      const p1 = execCommand().parseAsync(['node', 'acf', 'tail', 'e-1', '--json']);
+      await vi.advanceTimersByTimeAsync(1_200);
+      await p1;
+
+      expect(axiosInstance.post).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(0);
+      const parsed = stdout
+        .join('')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l));
+      expect(parsed).toEqual([
+        { line: 'first', lineNumber: 1 },
+        { line: 'second', lineNumber: 2 },
+      ]);
+      expect(stderr).toEqual([]);
+
+      // Case B: POST /auth/sse-ticket rejects with API_KEY_JWT_ONLY_SURFACE -> graceful polling fallback
+      stdout.length = 0;
+      tokenState.apiKey = '';
+      process.exitCode = undefined;
+      (axiosInstance.get as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'running' } } })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { lines: ['polled-fail'], hasMore: false } },
+        })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'failed', exitCode: 1 } },
+        })
+        .mockResolvedValueOnce({
+          data: { code: 0, message: 'success', data: { lines: [], hasMore: false } },
+        });
+      (axiosInstance.post as ReturnType<typeof vi.fn>).mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 401, data: { errorCode: 'API_KEY_JWT_ONLY_SURFACE', message: 'JWT only' } },
+      });
+
+      await execCommand().parseAsync(['node', 'acf', 'tail', 'e-1']);
+      expect(process.exitCode).toBe(1);
+      expect(stdout.join('')).toBe('polled-fail\n');
+    } finally {
+      vi.useRealTimers();
+      outSpy.mockRestore();
+      errSpy.mockRestore();
     }
   });
 

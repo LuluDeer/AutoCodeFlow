@@ -16,7 +16,7 @@ import ora from 'ora';
 import { get, post } from '../client.js';
 import { encodePathParam, intOption } from '../args.js';
 import { redactUrlUserInfo } from '../redact.js';
-import { emitError, emitUsageError } from '../ui.js';
+import { confirmDestructive, emitError, emitUsageError } from '../ui.js';
 
 export interface McpProbeItem {
   id?: string;
@@ -489,11 +489,20 @@ export function mcpCommand(): Command {
   cmd
     .command('oauth-revoke <id>')
     .description('Revoke stored OAuth 2.1 tokens for an MCP client and mark authRequired=true (ADMIN)')
+    .option('-y, --yes', 'Skip confirmation prompt', false)
     .option('--json', 'Emit raw JSON (CI-consumable)')
-    .action(async (id: string, opts: { json?: boolean }) => {
+    .action(async (id: string, opts: { yes?: boolean; json?: boolean }) => {
+      const encodedId = encodePathParam(id, 'id');
+      if (
+        !(await confirmDestructive(
+          `Revoke stored OAuth 2.1 tokens for MCP client ${id}? Tools will require re-authorization.`,
+          { yes: opts.yes },
+        ))
+      ) {
+        return;
+      }
       const spinner = ora(`Revoking OAuth 2.1 tokens for MCP client ${id}…`).start();
       try {
-        const encodedId = encodePathParam(id, 'id');
         const result = await post<McpOAuthRevokeResponse>(
           `/mcp-clients/${encodedId}/oauth/revoke`,
         );

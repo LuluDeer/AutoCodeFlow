@@ -900,6 +900,12 @@ describe('acf mcp', () => {
     });
     expect(JSON.parse(startLogs[0]!)).toMatchObject({ state: 'st-1' });
 
+    // oauth-revoke requires confirmation in non-interactive mode (exit 2 without --yes)
+    await expect(
+      runCmd(mcpCommand(), ['mcp', 'oauth-revoke', 'srv/1']),
+    ).rejects.toThrow('process.exit(2)');
+    expect(mockedPost).not.toHaveBeenCalledWith('/mcp-clients/srv%2F1/oauth/revoke');
+
     mockedPost.mockResolvedValueOnce({
       ok: true,
       serverId: 'srv/1',
@@ -908,7 +914,7 @@ describe('acf mcp', () => {
       authRequired: true,
     });
     const revokeLogs = captureConsoleLog();
-    await runCmd(mcpCommand(), ['mcp', 'oauth-revoke', 'srv/1', '--json']);
+    await runCmd(mcpCommand(), ['mcp', 'oauth-revoke', 'srv/1', '--yes', '--json']);
     expect(mockedPost).toHaveBeenCalledWith('/mcp-clients/srv%2F1/oauth/revoke');
     expect(JSON.parse(revokeLogs[0]!)).toMatchObject({ ok: true, revoked: true });
   });

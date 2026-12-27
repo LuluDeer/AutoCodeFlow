@@ -422,13 +422,13 @@ export function employeeCommand(): Command {
   // acf employee ask <employeeId> [message...]
   cmd.command('ask <employeeId> [message...]')
     .description(
-      'Ask an employee and optionally stream the reply live over SSE (--stream). Reads piped stdin when no message is given (git diff | acf employee ask <employeeId> --stream), supports repeatable --file <path> (≤32KB each), --session <id> to append to an existing session, --plan to enter plan mode, and --json for NDJSON frames',
+      `Ask an employee and optionally stream the reply live over SSE (--stream). Reads piped stdin when no message is given (git diff | acf employee ask <employeeId> --stream), supports repeatable --file <path> (≤32KB/file; combined prompt + attachments ≤${MAX_MESSAGE_CHARS} chars), --session <id> to append to an existing session, --plan to enter plan mode, and --json for NDJSON frames`,
     )
     .option('--stream', 'Stream the reply live (SSE deltas + tool-call status) until the session finishes')
     .option('--session <id>', 'Append the message to an existing agent session instead of starting a new one')
     .option(
       '--file <path>',
-      'Attach a file to the message (repeatable, ≤32KB each; .env*/private keys/binary rejected)',
+      `Attach a file to the message (repeatable, ≤32KB per file; combined prompt + all attachments must stay ≤${MAX_MESSAGE_CHARS} chars; .env*/private keys/binary rejected)`,
       (value: string, previous: string[]) => [...previous, value],
       [] as string[],
     )
@@ -453,11 +453,17 @@ export function employeeCommand(): Command {
         // Piped stdin support: `git diff | acf employee ask <employeeId> --stream`.
         // Only read stdin when no positional message was given (keeps
         // `acf employee ask <id> "text"` safe in CI where stdin is not a TTY).
+        // Never scan piped stdin for inline `@file` mentions — diffs and source
+        // code routinely contain `@@ ... @@`, `@Controller`, `@nestjs/common`, etc.
         let prompt = positional;
+        let fromStdin = false;
         if (!prompt && process.stdin.isTTY !== true) {
           try {
             const piped = (await readStdin()).trim();
-            if (piped) prompt = piped;
+            if (piped) {
+              prompt = piped;
+              fromStdin = true;
+            }
           } catch (e: unknown) {
             if (e instanceof UsageError) emitUsageError(e.message);
             throw e;
@@ -476,6 +482,7 @@ export function employeeCommand(): Command {
           const composed = await composeMessageWithAttachments(prompt, {
             files,
             cwd: process.cwd(),
+            parseInline: !fromStdin,
           });
           content = composed.content;
           attachments = composed.attachments;
@@ -489,8 +496,12 @@ export function employeeCommand(): Command {
           );
         }
         if (content.length > MAX_MESSAGE_CHARS) {
+          const attachNote =
+            attachments.length > 0
+              ? ` (including ${attachments.length} inlined attachment(s))`
+              : '';
           emitUsageError(
-            `Message is limited to ${MAX_MESSAGE_CHARS} characters (got ${content.length}) — attachments are inlined into the prompt; trim the message or attach a smaller file`,
+            `Combined prompt is limited to ${MAX_MESSAGE_CHARS} characters (got ${content.length}${attachNote}) — each --file/@file is capped at 32KB raw, and the combined message + all inlined attachments must fit within ${MAX_MESSAGE_CHARS} characters; trim the message or attach smaller/fewer files`,
           );
         }
         const goal = (positional || prompt).slice(0, PLAN_GOAL_MAX_LENGTH);

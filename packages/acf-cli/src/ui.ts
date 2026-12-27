@@ -318,28 +318,34 @@ export function exitCodeFor(e: unknown): number {
  * 因为同一个 token 有两种语义，这里配一条**反向判据**（见 `looksLikeJsonPayload`）：
  * 只有后继 token 确实是 JSON 载荷时才把它当取值跳过，否则仍按开关处理。
  */
-const VALUE_TAKING_OPTIONS: ReadonlySet<string> = new Set([
-  '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-q', '-s',
-  '--action', '--action-like', '--api-url', '--application', '--at', '--body',
-  '--capability', '--category', '--channel', '--checks', '--code', '--command',
-  '--context', '--days', '--description', '--employee', '--end-time', '--endpoint',
-  '--env', '--event-type', '--execution', '--executor', '--executors',
-  '--expected-hash', '--expires', '--expires-hours', '--ext', '--file',
-  '--file-mode', '--format', '--from', '--from-line', '--guardrail-dir', '--host',
-  '--hours', '--idempotency-key', '--ids', '--json', '--key-id', '--kind',
-  '--keyword', '--lang', '--language', '--limit', '--max-attempts', '--max-bytes',
-  '--max-concurrent', '--max-lines', '--max-tokens', '--mcp-server', '--mode',
-  '--model', '--models', '--name', '--note', '--output', '--page', '--page-size',
-  '--params', '--password', '--path', '--percentage', '--project', '--query',
+export const VALUE_TAKING_OPTIONS: ReadonlySet<string> = new Set([
+  '-P', '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-q', '-s', '-u',
+  '--action', '--action-like', '--actions', '--api-key', '--api-url',
+  '--application', '--approval-tool', '--at', '--auth-mode', '--body',
+  '--bundle', '--capability', '--category', '--channel', '--checks', '--code',
+  '--command', '--comment', '--context', '--days', '--deny-tool',
+  '--description', '--digest', '--disable-provider', '--employee', '--end-time',
+  '--endpoint', '--env', '--event-type', '--execution', '--executor',
+  '--executors', '--expected-hash', '--expires', '--expires-hours', '--ext',
+  '--file', '--file-mode', '--format', '--from', '--from-line', '--goal',
+  '--guardrail-dir', '--host', '--hours', '--idempotency-key', '--ids',
+  '--interval', '--json', '--key-id', '--kind', '--keyword', '--lang',
+  '--language', '--limit', '--max-attempts', '--max-bytes', '--max-concurrent',
+  '--max-lines', '--max-tokens', '--mcp-server', '--mode', '--model', '--models',
+  '--name', '--note', '--out', '--output', '--page', '--page-size', '--param',
+  '--params', '--params-file', '--password', '--path', '--percentage',
+  '--profile', '--project', '--provider', '--query', '--rate-limit-model',
   '--reason', '--redirect-uri', '--resource', '--retention-days',
-  '--retention-until', '--run-mode', '--runtime', '--sample-inputs',
-  '--sample-prompt', '--sample-text', '--schedule-type', '--scope', '--scope-id',
-  '--scopes', '--search', '--secret', '--server', '--session', '--slash', '--slug',
-  '--source', '--spool-dir', '--start', '--start-command', '--start-time',
-  '--status', '--status-code', '--sticky-key', '--strategy', '--system-prompt',
-  '--tags', '--tail', '--task', '--temperature', '--title', '--to', '--token',
-  '--tokens', '--tool', '--url', '--user', '--user-id', '--username', '--var',
-  '--version', '--visibility', '--wait-timeout', '--web-url',
+  '--retention-until', '--risk', '--rollback', '--run-mode', '--runtime',
+  '--sample-inputs', '--sample-prompt', '--sample-text', '--schedule-type',
+  '--scope', '--scope-id', '--scopes', '--search', '--secret', '--server',
+  '--session', '--severity', '--slash', '--slug', '--source', '--spool-dir',
+  '--start', '--start-command', '--start-time', '--status', '--status-code',
+  '--sticky-key', '--strategy', '--summary', '--system-prompt', '--tags', '--tail', '--target-env', '--task',
+  '--temperature', '--timeout', '--title', '--to', '--token', '--token-hint',
+  '--tokens', '--tool', '--ttl-hours', '--url', '--user', '--user-id',
+  '--username', '--var', '--version', '--visibility', '--wait-timeout',
+  '--web-url',
 ]);
 
 /**
@@ -374,7 +380,7 @@ export function isJsonInvocation(
       i += 1; // 跳过该选项的值（即便它字面量是 "--json"）
       continue;
     }
-    if (token === '--json') return true;
+    if (token === '--json' || token === '--ndjson') return true;
   }
   return false;
 }

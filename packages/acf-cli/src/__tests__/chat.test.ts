@@ -372,6 +372,27 @@ describe('chat attachments', () => {
     ).rejects.toThrow(/outside the current directory/);
   });
 
+  it('P0 #3: skips @@ diff hunks and leaves non-existent unquoted @tokens verbatim while hard-erroring on quoted @"missing"', async () => {
+    const diffSnippet = [
+      '@@ -10,4 +10,5 @@ export class Foo {',
+      "import { Controller } from '@nestjs/common';",
+      '@Controller("users")',
+      'ping @oncall and check @notes.txt',
+    ].join('\n');
+
+    const res = await parseInlineAttachments(diffSnippet, { cwd: projectDir });
+    expect(res.attachments.map((a) => a.relPath)).toEqual(['notes.txt']);
+    expect(res.text).toContain('@@ -10,4 +10,5 @@');
+    expect(res.text).toContain('@Controller("users")');
+    expect(res.text).toContain('@oncall');
+    expect(res.text).toContain('--- attached file: notes.txt (11 bytes) ---');
+
+    // Quoted @"missing.txt" must still hard-error as an explicit missing attachment
+    await expect(
+      parseInlineAttachments('see @"missing.txt"', { cwd: projectDir }),
+    ).rejects.toThrow(/Attachment not found: missing\.txt/);
+  });
+
   it('forbiddenAttachmentReason flags secret-looking names only', () => {
     expect(forbiddenAttachmentReason('.env.local')).toMatch(/\.env/);
     expect(forbiddenAttachmentReason('secret.pem')).toMatch(/private key/);
@@ -648,5 +669,39 @@ describe('employee ask registration + routing', () => {
     expect(types).toContain('done');
     const done = frames.find((f) => f.type === 'done');
     expect(done).toMatchObject({ reason: 'terminal', status: 'succeeded' });
+  });
+
+  it('P0 #3: piped git diff stdin skips parseInlineAttachments (never crashes on @@, @Controller, @.env, @"missing")', async () => {
+    const realStdin = process.stdin;
+    const fakeStdin = new PassThrough() as PassThrough & { isTTY?: boolean };
+    fakeStdin.isTTY = false;
+    Object.defineProperty(process, 'stdin', { value: fakeStdin, configurable: true });
+    mockedPost.mockResolvedValueOnce({
+      sessionId: 'sess-diff',
+      status: 'running',
+      employee: { id: 'emp-1', name: 'Reviewer' },
+    });
+    const diffText = [
+      'diff --git a/app.ts b/app.ts',
+      '@@ -1,3 +1,5 @@',
+      '+import { Controller } from "@nestjs/common";',
+      '+@Controller("health")',
+      '+// @.env @"missing" @../outside.txt @oncall',
+    ].join('\n');
+
+    try {
+      const pending = runAsk(['employee', 'ask', 'emp-1', '--file', outsideFile]);
+      fakeStdin.write(diffText);
+      fakeStdin.end();
+      await pending;
+    } finally {
+      Object.defineProperty(process, 'stdin', { value: realStdin, configurable: true });
+    }
+
+    const [url, body] = mockedPost.mock.calls[0] as [string, { prompt: string }];
+    expect(url).toBe('/employee-desk/emp-1/sessions');
+    expect(body.prompt).toContain('@@ -1,3 +1,5 @@');
+    expect(body.prompt).toContain('@Controller("health")');
+    expect(body.prompt).toContain('outside content');
   });
 });

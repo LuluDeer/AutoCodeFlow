@@ -574,12 +574,18 @@ describe('INNOV-13: pure CI/CD pipeline generator', () => {
 
     expect(standard.provider).toBe('github');
     expect(standard.stages).toEqual(['doctor', 'sop-validate', 'employee-preflight']);
+    expect(standard.requiredSecrets).toEqual(['ACF_API_URL', 'ACF_TOKEN', 'ACF_EMPLOYEE_ID']);
+    expect(standard.optionalSecrets).toEqual(['ACF_API_KEY']);
     expect(standard.yaml).not.toContain('\t');
     expect(standard.yaml).toContain('name: AutoCodeFlow Enterprise Gate');
     expect(standard.yaml).toContain('contents: read');
     expect(standard.yaml).toContain('ACF_API_URL: ${{ secrets.ACF_API_URL }}');
+    expect(standard.yaml).toContain('ACF_TOKEN: ${{ secrets.ACF_TOKEN }}');
     expect(standard.yaml).toContain('ACF_API_KEY: ${{ secrets.ACF_API_KEY }}');
     expect(standard.yaml).toContain('ACF_EMPLOYEE_ID: ${{ vars.ACF_EMPLOYEE_ID || secrets.ACF_EMPLOYEE_ID }}');
+    // ADMIN/JWT-only gates must use ACF_TOKEN (and unset ACF_API_KEY so it cannot shadow JWT & 403)
+    expect(standard.yaml).toContain('if [ -z "${ACF_API_URL:-}" ] || [ -z "${ACF_TOKEN:-}" ]');
+    expect(standard.yaml).toContain('unset ACF_API_KEY');
     expect(standard.yaml).toContain('acf doctor');
     expect(standard.yaml).toContain('acf sop validate "$sop_file"');
     expect(standard.yaml).toContain('acf employee-preflight "${ACF_EMPLOYEE_ID}"');
@@ -605,9 +611,13 @@ describe('INNOV-13: pure CI/CD pipeline generator', () => {
     const standard = generateCiPipeline({ provider: 'gitlab', strict: false });
     const strict = generateCiPipeline({ provider: 'gitlab', strict: true });
 
+    expect(standard.requiredSecrets).toEqual(['ACF_API_URL', 'ACF_TOKEN', 'ACF_EMPLOYEE_ID']);
+    expect(standard.optionalSecrets).toEqual(['ACF_API_KEY']);
     expect(standard.yaml).not.toContain('\t');
     expect(standard.yaml).toContain('stages:');
     expect(standard.yaml).toContain('image: node:22-alpine');
+    expect(standard.yaml).toContain('if [ -z "${ACF_API_URL:-}" ] || [ -z "${ACF_TOKEN:-}" ]');
+    expect(standard.yaml).toContain('unset ACF_API_KEY');
     expect(standard.yaml).toContain('acf:doctor:');
     expect(standard.yaml).toContain('acf:sop-validate:');
     expect(standard.yaml).toContain('acf:employee-preflight:');
