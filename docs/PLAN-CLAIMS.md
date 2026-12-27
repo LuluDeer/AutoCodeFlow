@@ -402,6 +402,22 @@
 | 1790000000424 | ExtendEmployeeDutyHardening | EmployeeDutyModule | Wave 52 值守章程加固与巡检效能度量：`employee_duty_charters` 增 `max_work_items_per_round`/`consecutive_noop_runs`/`noop_stepdown_threshold`/`last_effectiveness_json` 等列及 CHECK 约束；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000425 | AddModelPresetsAndRbac | ModelPresetsModule | Wave 52 受治理虚拟模型预设与模型 RBAC：新建 `model_presets` 与 `model_preset_versions` 表（封装基础模型、受控系统前缀、知识库/护栏绑定与 deny-wins 访问规则）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000426 | AddNodePairingAndCommandSurface | NodeModule | Wave 52 个人节点两阶段配对审批与命令面治理：新建 `node_pairing_requests` 表并扩展 `"node"` 表 `declared_commands_json`/`approved_commands_json`/`pending_commands_json`/`surface_reviewed_at` 四列；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000427 | AddApprovalEscalationRules | ApprovalEscalationModule | Wave 53 审批 SLA 分级升级与自动催办规则：新建 `approval_escalation_rules` 表（优先级排序、项目/风险等级/工具通配过滤、分级阶梯 `tiers` 与静默时段 `quiet_hours`）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000428 | AddPermissionRuleSets | PermissionRulesModule | Wave 53 声明式 Agent 权限规则引擎：新建 `agent_permission_rules` 表（按 `priority ASC` 有序求值，覆盖工具/命令/路径前缀/主机四维条件及重排/模拟溯源）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000429 | AddBriefingSchedules | BriefingSchedulesModule | Wave 53 定时主动运维简报与订阅投递引擎：新建 `briefing_schedules` 表（覆盖 `ops_briefing`/`cost_anomaly`/`failure_pareto`/`duty_summary` 四类运维态势简报与 cron/时区调度）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000430 | AddAgentRewindCheckpoints | AgentRewindModule | Wave 53 会话检查点回溯：新建 `agent_rewind_checkpoints` 表（按 `(session_id, step_seq)` 记录 manual/pre_tool/post_plan/auto 回溯锚点与受影响产物元数据）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000431 | AddOrchestrationBlackboard | OrchestrationBlackboardModule | Wave 53 多智能体编排共享黑板与同行评审协议：新建 `orchestration_blackboard_entries` 表（run 作用域条目、单调乐观锁 `version` 与结构化评审裁决）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000432 | AddAgentTopicSubscriptions | AgentTopicBusModule | Wave 54 Agent 主题事件总线订阅与级联限流：新建 `agent_topic_subscriptions` 表（通配主题过滤、目标实体路由、级联深度上限 `max_cascade_depth` 与冷却窗）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000433 | AddEmployeeShadowCampaigns | EmployeeShadowModule | Wave 54 数字员工灰度影子演练（Shadow-Run）与差异比对：新建 `employee_shadow_campaigns` 与 `employee_shadow_comparisons` 两表（采样率、写操作拦截、差异评分与人工裁决）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000434 | AddLlmShadowRules | LlmShadowModule | Wave 55 LLM 网关灰度影子流量镜像（Dark-Launch / Shadow-Traffic）：新建 `llm_gateway_shadow_rules` 与 `llm_gateway_shadow_samples` 两表（源别名采样率、日预算微美元上限、主/影子延迟成本与脱敏差异对照）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000435 | AddApprovalAutoPolicies | ApprovalAutoPolicyModule | Wave 55 条件式审批自动放行策略与熔断护栏：新建 `approval_auto_policy_rules` 表（global/project/employee 作用域、缺省关闭、硬约束禁止对 high/critical 风险自动放行）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000436 | AddStepTagsAndSavedViews | SavedViewsModule | Wave 55 服务端持久化保存筛选视图与步骤级证据标签：新建 `saved_filter_views` 与 `agent_step_tags` 两表（private/team 作用域、多业务视图面与会话步骤证据标签）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000437 | AddProjectAiDefaultsAndUserPrefs | AiDefaultsCascadeModule | Wave 55 项目/文件夹/会话级联 AI 默认配置与用户工作台偏好：新建 `project_ai_defaults` 与 `user_workbench_prefs` 两表（项目级默认模型/采样参数/锁定字段列表与用户置顶预设偏好）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000438 | AddIncidentWarRooms | IncidentWarRoomModule | Wave 56 企业 SRE 事件作战室与自动复盘台账：新建 `incident_war_rooms` 与 `incident_war_room_events` 两表（SEV1–SEV4 分级、关联执行/会话/编排/SOP/数字员工、结构化行动项与按序时间线事件）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000439 | AddRunbookTemplatesAndPacks | RunbookPacksModule | Wave 56 企业自动化 Runbook 套件注册表与安装台账：新建 `runbook_pack_installs` 与 `custom_runbook_packs` 两表（`acf-runbook-pack/1` 规范清单 SHA-256 摘要、安装创建资源清册与自定义套件签名存证）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000440 | AddWebhookOutboxAndDeliverySlo | WebhookOutboxModule | Wave 56 出站 Webhook 可靠 Outbox、熔断器与投递 SLO：新建 `webhook_outbox_deliveries` 与 `webhook_endpoint_circuits` 两表（载荷 SHA-256 完整性哈希、退避重试/死信状态、每端点熔断状态与冷却窗口）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000441 | AddKnowledgeWatchSources | KbWatchModule | Wave 56 知识库新鲜度策略与重建索引触发台账：新建 `kb_freshness_policies` 表（每文档唯一最大有效期、内容摘要、负责人与人工核验/重建索引时间锚）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000442 | AddAgentQuotaBudgetsAndAlerts | QuotaGuardrailsModule | Wave 56 实时多作用域 AI 预算护栏与自动限流策略：新建 `quota_guardrail_budgets` 表（org/project/employee/user 四级作用域、daily/monthly 周期、整数微美元/Token 上限与软告警/降级/审批/阻断动作）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 
