@@ -1,17 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1184 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type FindOptionsWhere, In, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
   isApiKeyUser,
@@ -104,11 +96,15 @@ function toIsoOrNull(value: Date | string | null | undefined): string | null {
 
 function resolveRequiredUserId(user?: RequestUser | null): number {
   if (!user) {
-    throw new UnauthorizedException("Authenticated user is required.");
+    throw new AppError("STATUS_UNAUTHORIZED", {
+      detail: "Authenticated user is required.",
+    });
   }
   const candidate = isApiKeyUser(user) ? user.userId : user.id;
   if (!Number.isInteger(candidate) || candidate <= 0) {
-    throw new UnauthorizedException("Authenticated user id is invalid.");
+    throw new AppError("STATUS_UNAUTHORIZED", {
+      detail: "Authenticated user id is invalid.",
+    });
   }
   return candidate;
 }
@@ -286,9 +282,10 @@ export class RunbookPacksService {
       const memberProjectIds = await this.loadUserProjectIds(userId);
       if (requestedProjectId) {
         if (!memberProjectIds.has(requestedProjectId)) {
-          throw new ForbiddenException(
-            "You do not have access to view runbook pack install history for the requested project.",
-          );
+          throw new AppError("STATUS_FORBIDDEN", {
+            detail:
+              "You do not have access to view runbook pack install history for the requested project.",
+          });
         }
         where = baseWhere;
       } else {
@@ -335,24 +332,25 @@ export class RunbookPacksService {
       dto.expectedManifestSha256 !== undefined &&
       !verifyPackManifestDigest(manifest, dto.expectedManifestSha256)
     ) {
-      throw new BadRequestException(
-        "expectedManifestSha256 does not match canonical manifest SHA-256 digest.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "expectedManifestSha256 does not match canonical manifest SHA-256 digest.",
+      });
     }
 
     if (BUNDLED_RUNBOOK_PACK_MAP.has(manifest.slug)) {
-      throw new ConflictException(
-        `Runbook pack slug "${manifest.slug}" is reserved by a built-in pack.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Runbook pack slug "${manifest.slug}" is reserved by a built-in pack.`,
+      });
     }
 
     const existing = await this.customPackRepo.findOne({
       where: { slug: manifest.slug },
     });
     if (existing) {
-      throw new ConflictException(
-        `Custom runbook pack "${manifest.slug}" already exists.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Custom runbook pack "${manifest.slug}" already exists.`,
+      });
     }
 
     const entity = this.customPackRepo.create({
@@ -371,9 +369,9 @@ export class RunbookPacksService {
       saved = await this.customPackRepo.save(entity);
     } catch (err) {
       if (getPgErrorCode(err) === "23505") {
-        throw new ConflictException(
-          `Custom runbook pack "${manifest.slug}" already exists.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Custom runbook pack "${manifest.slug}" already exists.`,
+        });
       }
       throw err;
     }
@@ -600,24 +598,24 @@ export class RunbookPacksService {
     const manifest = pack.manifest;
 
     if (!pack.verified) {
-      throw new ConflictException(
-        `Runbook pack "${manifest.slug}" failed SHA-256 manifest integrity verification.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Runbook pack "${manifest.slug}" failed SHA-256 manifest integrity verification.`,
+      });
     }
 
     const { resolved: resolvedParams, missingRequiredParams } =
       resolvePackParameters(manifest.parameters, dto.params);
     if (missingRequiredParams.length > 0) {
-      throw new BadRequestException(
-        `Missing required pack parameters: ${missingRequiredParams.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Missing required pack parameters: ${missingRequiredParams.join(", ")}.`,
+      });
     }
 
     const surfaceRisk = assessSurfaceRisk(manifest.declaredSurface);
     if (surfaceRisk.requiresRiskAck && dto.acknowledgeRisk !== true) {
-      throw new BadRequestException(
-        `Pack "${manifest.slug}" declares high-risk capability surface (${manifest.declaredSurface.dangerousFlags.join(", ") || surfaceRisk.surfaceWarnings.join("; ")}). Pass acknowledgeRisk=true after review to proceed.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Pack "${manifest.slug}" declares high-risk capability surface (${manifest.declaredSurface.dangerousFlags.join(", ") || surfaceRisk.surfaceWarnings.join("; ")}). Pass acknowledgeRisk=true after review to proceed.`,
+      });
     }
 
     const warnings: string[] = [...surfaceRisk.surfaceWarnings];
@@ -633,9 +631,9 @@ export class RunbookPacksService {
         resolvedParams,
       ).rendered;
       if (renderedTitle.length > MAX_RENDERED_SOP_TITLE_LENGTH) {
-        throw new BadRequestException(
-          `Rendered title for SOP "${tpl.slug}" exceeds maximum length of ${MAX_RENDERED_SOP_TITLE_LENGTH} characters (${renderedTitle.length}).`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Rendered title for SOP "${tpl.slug}" exceeds maximum length of ${MAX_RENDERED_SOP_TITLE_LENGTH} characters (${renderedTitle.length}).`,
+        });
       }
     }
 
@@ -668,9 +666,9 @@ export class RunbookPacksService {
         precheckedExistingSlugs!.has(s),
       );
       if (collisions.length > 0) {
-        throw new ConflictException(
-          `SOP slug collision detected: ${collisions.join(", ")}. Specify slugPrefix or collisionStrategy="suffix"|"skip".`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `SOP slug collision detected: ${collisions.join(", ")}. Specify slugPrefix or collisionStrategy="suffix"|"skip".`,
+        });
       }
     }
 
@@ -831,9 +829,9 @@ export class RunbookPacksService {
         resolvedParams,
       ).rendered;
       if (renderedTitle.length > MAX_RENDERED_SOP_TITLE_LENGTH) {
-        throw new BadRequestException(
-          `Rendered title for SOP "${tpl.slug}" exceeds maximum length of ${MAX_RENDERED_SOP_TITLE_LENGTH} characters (${renderedTitle.length}).`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Rendered title for SOP "${tpl.slug}" exceeds maximum length of ${MAX_RENDERED_SOP_TITLE_LENGTH} characters (${renderedTitle.length}).`,
+        });
       }
       const renderedBody = renderTemplateString(
         tpl.bodyMarkdown,
@@ -922,9 +920,9 @@ export class RunbookPacksService {
     if (collisionStrategy === "fail") {
       const collisions = initialTargets.filter((s) => existingSlugSet.has(s));
       if (collisions.length > 0) {
-        throw new ConflictException(
-          `SOP slug collision detected: ${collisions.join(", ")}. Specify slugPrefix or collisionStrategy="suffix"|"skip".`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `SOP slug collision detected: ${collisions.join(", ")}. Specify slugPrefix or collisionStrategy="suffix"|"skip".`,
+        });
       }
     }
 
@@ -991,9 +989,9 @@ export class RunbookPacksService {
         savedSop = await activeSopRepo.save(sopEntity);
       } catch (err) {
         if (getPgErrorCode(err) === "23505") {
-          throw new ConflictException(
-            `Concurrent SOP slug collision on "${chosenSlug}".`,
-          );
+          throw new AppError("STATUS_CONFLICT", {
+            detail: `Concurrent SOP slug collision on "${chosenSlug}".`,
+          });
         }
         throw err;
       }
@@ -1037,9 +1035,9 @@ export class RunbookPacksService {
       }
       return candidate;
     }
-    throw new ConflictException(
-      `Unable to allocate a unique suffixed slug for template "${templateSlug}" after ${MAX_SUFFIX_ATTEMPTS} attempts.`,
-    );
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `Unable to allocate a unique suffixed slug for template "${templateSlug}" after ${MAX_SUFFIX_ATTEMPTS} attempts.`,
+    });
   }
 
   private async loadUserProjectIds(userId: number): Promise<Set<string>> {
@@ -1077,7 +1075,9 @@ export class RunbookPacksService {
   private async resolvePackBySlug(rawSlug: string): Promise<ResolvedPack> {
     const slug = rawSlug?.trim().toLowerCase() ?? "";
     if (!slug) {
-      throw new BadRequestException("Pack slug is required.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Pack slug is required.",
+      });
     }
 
     const builtIn = BUNDLED_RUNBOOK_PACK_MAP.get(slug);
@@ -1098,7 +1098,9 @@ export class RunbookPacksService {
 
     const custom = await this.customPackRepo.findOne({ where: { slug } });
     if (!custom) {
-      throw new NotFoundException(`Runbook pack "${slug}" not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Runbook pack "${slug}" not found.`,
+      });
     }
 
     return {
@@ -1298,11 +1300,15 @@ export class RunbookPacksService {
 
   private requireUuid(raw: string, fieldName: string): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a valid UUID.`,
+      });
     }
     const trimmed = raw.trim();
     if (!isUuidShape(trimmed)) {
-      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a valid UUID.`,
+      });
     }
     return trimmed;
   }

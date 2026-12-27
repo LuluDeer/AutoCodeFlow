@@ -1,15 +1,9 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../common/errors/app-error";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
   clampPage,
@@ -65,7 +59,9 @@ function resolveActorId(actor: Pick<AuthUser, "id" | "username">): string {
 function parseDateOrThrow(raw: string, field: string): Date {
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) {
-    throw new BadRequestException(`Invalid ${field} timestamp`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Invalid ${field} timestamp`,
+    });
   }
   return parsed;
 }
@@ -109,21 +105,23 @@ export class EvidencePacksService {
 
     const title = (dto.title ?? "").trim();
     if (!title || title.length > 160) {
-      throw new BadRequestException("title must be 1..160 characters");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "title must be 1..160 characters",
+      });
     }
 
     const scopeId = this.validateScopeId(dto.scopeType, dto.scopeId);
     const periodStart = parseDateOrThrow(dto.periodStart, "periodStart");
     const periodEnd = parseDateOrThrow(dto.periodEnd, "periodEnd");
     if (periodEnd.getTime() < periodStart.getTime()) {
-      throw new BadRequestException(
-        "periodEnd must be greater than or equal to periodStart",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "periodEnd must be greater than or equal to periodStart",
+      });
     }
     if (periodEnd.getTime() - periodStart.getTime() > MAX_PERIOD_SPAN_MS) {
-      throw new BadRequestException(
-        "Evidence pack period cannot exceed 3650 days",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Evidence pack period cannot exceed 3650 days",
+      });
     }
 
     const now = new Date();
@@ -279,7 +277,9 @@ export class EvidencePacksService {
     format: EvidencePackDownloadFormat = "json",
   ): Promise<EvidencePackDownloadPayload> {
     if (format !== "json" && format !== "markdown") {
-      throw new BadRequestException("format must be 'json' or 'markdown'");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "format must be 'json' or 'markdown'",
+      });
     }
     const pack = await this.findByIdOrThrow(id);
 
@@ -328,19 +328,22 @@ export class EvidencePacksService {
     const pack = await this.findByIdOrThrow(id);
 
     if (pack.status === "sealed") {
-      throw new ConflictException(
-        "Evidence pack is already sealed and immutable",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Evidence pack is already sealed and immutable",
+      });
     }
     if (pack.status === "expired") {
-      throw new ConflictException("Expired evidence pack cannot be sealed");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Expired evidence pack cannot be sealed",
+      });
     }
 
     const check = fingerprintEvidenceBundle(pack.bundleJson);
     if (!sha256TimingSafeEqual(pack.sha256, check.sha256)) {
-      throw new ConflictException(
-        "Evidence pack integrity verification failed; refusing to seal tampered content",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Evidence pack integrity verification failed; refusing to seal tampered content",
+      });
     }
 
     const now = new Date();
@@ -363,9 +366,10 @@ export class EvidencePacksService {
       .execute();
 
     if (!updateResult.affected) {
-      throw new ConflictException(
-        "Evidence pack status changed concurrently and cannot be sealed",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Evidence pack status changed concurrently and cannot be sealed",
+      });
     }
 
     const updated = await this.findByIdOrThrow(pack.id);
@@ -415,17 +419,18 @@ export class EvidencePacksService {
       pack.retentionUntil === null ||
       pack.retentionUntil.getTime() > now.getTime()
     ) {
-      throw new ConflictException(
-        "Sealed evidence pack cannot be modified or deleted before retentionUntil elapses",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Sealed evidence pack cannot be modified or deleted before retentionUntil elapses",
+      });
     }
   }
 
   private assertAdmin(actor: AuthUser): void {
     if (!actor || actor.role !== UserRole.ADMIN) {
-      throw new ForbiddenException(
-        "Only administrators can manage compliance evidence packs",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Only administrators can manage compliance evidence packs",
+      });
     }
   }
 
@@ -435,13 +440,15 @@ export class EvidencePacksService {
   ): string {
     const trimmed = (rawScopeId ?? "").trim();
     if (!trimmed) {
-      throw new BadRequestException("scopeId must not be empty");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "scopeId must not be empty",
+      });
     }
     if (scopeType === "employee" || scopeType === "project") {
       if (!isUuidShape(trimmed)) {
-        throw new BadRequestException(
-          `scopeId must be a valid UUID for scopeType '${scopeType}'`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `scopeId must be a valid UUID for scopeType '${scopeType}'`,
+        });
       }
       return trimmed;
     }
@@ -451,7 +458,9 @@ export class EvidencePacksService {
       !isUuidShape(trimmed) &&
       !/^[a-zA-Z0-9._:@-]{1,128}$/.test(trimmed)
     ) {
-      throw new BadRequestException("Invalid user scopeId format");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Invalid user scopeId format",
+      });
     }
     return trimmed;
   }
@@ -463,7 +472,9 @@ export class EvidencePacksService {
     if (dto.retentionUntil) {
       const target = parseDateOrThrow(dto.retentionUntil, "retentionUntil");
       if (target.getTime() <= now.getTime()) {
-        throw new BadRequestException("retentionUntil must be in the future");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "retentionUntil must be in the future",
+        });
       }
       return target;
     }
@@ -482,7 +493,9 @@ export class EvidencePacksService {
     if (dto.retentionUntil) {
       candidate = parseDateOrThrow(dto.retentionUntil, "retentionUntil");
       if (candidate.getTime() <= now.getTime()) {
-        throw new BadRequestException("retentionUntil must be in the future");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "retentionUntil must be in the future",
+        });
       }
     } else if (dto.retentionDays !== undefined) {
       candidate = new Date(now.getTime() + dto.retentionDays * DAY_MS);
@@ -493,9 +506,9 @@ export class EvidencePacksService {
         pack.retentionUntil &&
         candidate.getTime() < pack.retentionUntil.getTime()
       ) {
-        throw new BadRequestException(
-          "Sealing cannot shorten an existing retentionUntil deadline",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "Sealing cannot shorten an existing retentionUntil deadline",
+        });
       }
       return candidate;
     }
@@ -509,7 +522,9 @@ export class EvidencePacksService {
   private async findByIdOrThrow(id: string): Promise<EvidencePack> {
     const pack = await this.packRepo.findOne({ where: { id } });
     if (!pack) {
-      throw new NotFoundException(`Evidence pack ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Evidence pack ${id} not found`,
+      });
     }
     return pack;
   }

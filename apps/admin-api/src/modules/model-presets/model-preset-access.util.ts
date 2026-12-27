@@ -1,6 +1,5 @@
-import { BadRequestException } from "@nestjs/common";
-
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../common/errors/app-error";
 import { UserRole } from "../users/entities/user.entity";
 import {
   MODEL_PRESET_LOCKABLE_PARAMS,
@@ -68,9 +67,10 @@ function normalizeProjectToken(raw: unknown): string | null {
 export function normalizeModelPresetSlug(raw: string): string {
   const normalized = (raw ?? "").trim().toLowerCase();
   if (!SLUG_PATTERN.test(normalized)) {
-    throw new BadRequestException(
-      "Preset slug must be 2–80 chars, start with alphanumeric, and contain only lowercase letters, digits, '.', '_', or '-'.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "Preset slug must be 2–80 chars, start with alphanumeric, and contain only lowercase letters, digits, '.', '_', or '-'.",
+    });
   }
   return normalized;
 }
@@ -83,9 +83,9 @@ export function normalizeSystemPromptPrefix(
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length > MODEL_PRESET_SYSTEM_PROMPT_MAX_LENGTH) {
-    throw new BadRequestException(
-      `systemPromptPrefix must not exceed ${MODEL_PRESET_SYSTEM_PROMPT_MAX_LENGTH} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `systemPromptPrefix must not exceed ${MODEL_PRESET_SYSTEM_PROMPT_MAX_LENGTH} characters.`,
+    });
   }
   return trimmed;
 }
@@ -106,9 +106,9 @@ export function normalizeModelPresetParams(
       raw.temperature < 0 ||
       raw.temperature > 2
     ) {
-      throw new BadRequestException(
-        "params.temperature must be a finite number between 0 and 2.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "params.temperature must be a finite number between 0 and 2.",
+      });
     }
     result.temperature = raw.temperature;
   }
@@ -120,9 +120,9 @@ export function normalizeModelPresetParams(
       raw.maxTokens < 1 ||
       raw.maxTokens > MODEL_PRESET_MAX_TOKENS_CAP
     ) {
-      throw new BadRequestException(
-        `params.maxTokens must be an integer between 1 and ${MODEL_PRESET_MAX_TOKENS_CAP}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `params.maxTokens must be an integer between 1 and ${MODEL_PRESET_MAX_TOKENS_CAP}.`,
+      });
     }
     result.maxTokens = raw.maxTokens;
   }
@@ -133,16 +133,18 @@ export function normalizeModelPresetParams(
         raw.reasoningEffort,
       )
     ) {
-      throw new BadRequestException(
-        `params.reasoningEffort must be one of: ${MODEL_PRESET_REASONING_EFFORTS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `params.reasoningEffort must be one of: ${MODEL_PRESET_REASONING_EFFORTS.join(", ")}.`,
+      });
     }
     result.reasoningEffort = raw.reasoningEffort as ModelPresetReasoningEffort;
   }
 
   if (raw.lockedParams !== undefined && raw.lockedParams !== null) {
     if (!Array.isArray(raw.lockedParams)) {
-      throw new BadRequestException("params.lockedParams must be an array.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "params.lockedParams must be an array.",
+      });
     }
     const valid: ModelPresetLockableParam[] = [];
     for (const item of raw.lockedParams) {
@@ -150,9 +152,9 @@ export function normalizeModelPresetParams(
         typeof item !== "string" ||
         !(MODEL_PRESET_LOCKABLE_PARAMS as readonly string[]).includes(item)
       ) {
-        throw new BadRequestException(
-          `params.lockedParams contains unsupported key "${String(item)}". Allowed: ${MODEL_PRESET_LOCKABLE_PARAMS.join(", ")}.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `params.lockedParams contains unsupported key "${String(item)}". Allowed: ${MODEL_PRESET_LOCKABLE_PARAMS.join(", ")}.`,
+        });
       }
       if (!valid.includes(item as ModelPresetLockableParam)) {
         valid.push(item as ModelPresetLockableParam);
@@ -172,22 +174,24 @@ export function normalizeBoundKbDocIds(
 ): string[] {
   if (!raw) return [];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException("boundKbDocIds must be an array of UUIDs.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "boundKbDocIds must be an array of UUIDs.",
+    });
   }
   const normalized: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string" || !isUuidShape(item.trim())) {
-      throw new BadRequestException(
-        `boundKbDocIds contains invalid UUID "${String(item)}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `boundKbDocIds contains invalid UUID "${String(item)}".`,
+      });
     }
     normalized.push(item.trim().toLowerCase());
   }
   const deduped = dedupeStrings(normalized);
   if (deduped.length > MODEL_PRESET_MAX_BOUND_KB_DOCS) {
-    throw new BadRequestException(
-      `boundKbDocIds must not exceed ${MODEL_PRESET_MAX_BOUND_KB_DOCS} documents.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `boundKbDocIds must not exceed ${MODEL_PRESET_MAX_BOUND_KB_DOCS} documents.`,
+    });
   }
   return deduped;
 }
@@ -200,9 +204,9 @@ export function normalizeGuardrailProfileId(
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (!isUuidShape(trimmed)) {
-    throw new BadRequestException(
-      "guardrailProfileId must be a valid UUID string.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "guardrailProfileId must be a valid UUID string.",
+    });
   }
   return trimmed.toLowerCase();
 }
@@ -232,9 +236,9 @@ export function normalizeModelPresetAccessGrants(
     const projects: string[] = [];
     for (const item of raw.allowProjectIds) {
       if (typeof item !== "string" || !isUuidShape(item.trim())) {
-        throw new BadRequestException(
-          `accessGrants.allowProjectIds contains invalid UUID "${String(item)}".`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `accessGrants.allowProjectIds contains invalid UUID "${String(item)}".`,
+        });
       }
       projects.push(item.trim().toLowerCase());
     }

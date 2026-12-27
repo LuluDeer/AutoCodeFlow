@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type EntityManager, Repository } from "typeorm";
@@ -367,16 +362,18 @@ export class SideQuestionService {
 
   private validateQuestion(raw: unknown): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException("question 必须为非空字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "question 必须为非空字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) {
-      throw new BadRequestException("question 不能为空");
+      throw new AppError("STATUS_BAD_REQUEST", { detail: "question 不能为空" });
     }
     if (trimmed.length > SIDE_QUESTION_MAX_LENGTH) {
-      throw new BadRequestException(
-        `question 长度不能超过 ${SIDE_QUESTION_MAX_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `question 长度不能超过 ${SIDE_QUESTION_MAX_LENGTH} 字符`,
+      });
     }
     return trimmed;
   }
@@ -391,9 +388,9 @@ export class SideQuestionService {
       raw < SIDE_QUESTION_MIN_CONTEXT_STEPS ||
       raw > SIDE_QUESTION_MAX_CONTEXT_STEPS
     ) {
-      throw new BadRequestException(
-        `maxContextSteps 必须是 ${SIDE_QUESTION_MIN_CONTEXT_STEPS}..${SIDE_QUESTION_MAX_CONTEXT_STEPS} 之间的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `maxContextSteps 必须是 ${SIDE_QUESTION_MIN_CONTEXT_STEPS}..${SIDE_QUESTION_MAX_CONTEXT_STEPS} 之间的整数`,
+      });
     }
     return raw;
   }
@@ -401,27 +398,31 @@ export class SideQuestionService {
   private validateModelRef(raw: unknown): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("modelRef 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "modelRef 必须为字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) return null;
     if (trimmed.length > SIDE_QUESTION_MODEL_REF_MAX_LENGTH) {
-      throw new BadRequestException(
-        `modelRef 长度不能超过 ${SIDE_QUESTION_MODEL_REF_MAX_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `modelRef 长度不能超过 ${SIDE_QUESTION_MODEL_REF_MAX_LENGTH} 字符`,
+      });
     }
     if (/[/#]/.test(trimmed)) {
       if (!parseProviderModelVariant(trimmed)) {
-        throw new BadRequestException(
-          "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
+        });
       }
       return trimmed;
     }
     if (!PLAIN_PROVIDER_ID_RE.test(trimmed)) {
-      throw new BadRequestException(
-        "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
+      });
     }
     return trimmed;
   }

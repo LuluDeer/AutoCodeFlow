@@ -1,12 +1,8 @@
-import {
-  ConflictException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { type EntityManager, In, Repository } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { AgentSession } from "../../agent/entities/agent-session.entity";
@@ -368,7 +364,9 @@ export class StepDecisionsService {
           cardPatch,
         );
         if ((cas.affected ?? 0) === 0) {
-          throw new ConflictException("计划卡状态或版本已变更，请刷新后重试");
+          throw new AppError("STATUS_CONFLICT", {
+            detail: "计划卡状态或版本已变更，请刷新后重试",
+          });
         }
         if (shouldTightenPlanGrant) {
           const latestSession =
@@ -408,7 +406,9 @@ export class StepDecisionsService {
     );
 
     if ((cas.affected ?? 0) === 0) {
-      throw new ConflictException("计划卡状态或版本已变更，请刷新后重试");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "计划卡状态或版本已变更，请刷新后重试",
+      });
     }
 
     if (shouldTightenPlanGrant) {

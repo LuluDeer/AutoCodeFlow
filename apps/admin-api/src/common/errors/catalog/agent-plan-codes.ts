@@ -70,4 +70,22 @@ export const AGENT_PLAN_CODES = {
     zh: "计划卡载荷不合法：{{detail}}",
     en: "Invalid plan card payload: {{detail}}",
   },
+  /** 并发步骤写作用域冲突（409，携带 collisions / waves 供前端渲染冲突图）。 */
+  CREW_WRITE_SCOPE_COLLISION: {
+    status: 409,
+    zh: "{{message}}",
+    en: "{{message}}",
+  },
+  /** 写作用域路径含上级目录跳转（..）。 */
+  CREW_INVALID_WRITE_SCOPE: {
+    status: 400,
+    zh: "{{message}}",
+    en: "{{message}}",
+  },
+  /** 计划步骤依赖成环。 */
+  CREW_DEPENDENCY_CYCLE: {
+    status: 400,
+    zh: "{{message}}",
+    en: "{{message}}",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

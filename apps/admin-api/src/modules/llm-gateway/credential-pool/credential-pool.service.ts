@@ -1,17 +1,11 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 947 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { createHmac, randomBytes } from "node:crypto";
-import {
-  BadRequestException,
-  Injectable,
-  InternalServerErrorException,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { FindOptionsWhere, Repository } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -172,7 +166,9 @@ function normalizeBoundedInt(
   if (value === undefined) return fallback;
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isInteger(num) || num < min || num > max) {
-    throw new BadRequestException(`${field} 必须为 ${min}..${max} 之间的整数`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} 必须为 ${min}..${max} 之间的整数`,
+    });
   }
   return num;
 }
@@ -187,9 +183,9 @@ function normalizeNullableBudget(
     num < 0 ||
     num > MAX_POOL_DAILY_BUDGET_MICRO_USD
   ) {
-    throw new BadRequestException(
-      `dailyBudgetMicroUsd 必须为 0..${MAX_POOL_DAILY_BUDGET_MICRO_USD} 之间的整数或 null`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `dailyBudgetMicroUsd 必须为 0..${MAX_POOL_DAILY_BUDGET_MICRO_USD} 之间的整数或 null`,
+    });
   }
   return num;
 }
@@ -205,9 +201,9 @@ function normalizeAccountTier(
   ) {
     return raw as LlmPoolAccountTier;
   }
-  throw new BadRequestException(
-    `accountTier 必须为 ${LLM_POOL_ACCOUNT_TIERS.join(" / ")} 之一`,
-  );
+  throw new AppError("STATUS_BAD_REQUEST", {
+    detail: `accountTier 必须为 ${LLM_POOL_ACCOUNT_TIERS.join(" / ")} 之一`,
+  });
 }
 
 function normalizeRoutingStrategy(
@@ -221,33 +217,38 @@ function normalizeRoutingStrategy(
   ) {
     return raw as LlmPoolRoutingStrategy;
   }
-  throw new BadRequestException(
-    `strategy 必须为 ${LLM_POOL_ROUTING_STRATEGIES.join(" / ")} 之一`,
-  );
+  throw new AppError("STATUS_BAD_REQUEST", {
+    detail: `strategy 必须为 ${LLM_POOL_ROUTING_STRATEGIES.join(" / ")} 之一`,
+  });
 }
 
 function normalizeProviderId(raw: unknown): string {
   if (typeof raw !== "string") {
-    throw new BadRequestException("providerId 必须为非空字符串");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "providerId 必须为非空字符串",
+    });
   }
   const trimmed = raw.trim();
   if (!isValidProviderId(trimmed)) {
-    throw new BadRequestException(
-      "providerId 格式非法（仅允许 1..80 位字母、数字、点号、下划线、冒号或短横线）",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "providerId 格式非法（仅允许 1..80 位字母、数字、点号、下划线、冒号或短横线）",
+    });
   }
   return trimmed;
 }
 
 function normalizeLabel(raw: unknown): string {
   if (typeof raw !== "string") {
-    throw new BadRequestException("label 必须为非空字符串");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "label 必须为非空字符串",
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_POOL_LABEL_LENGTH) {
-    throw new BadRequestException(
-      `label 长度必须为 1..${MAX_POOL_LABEL_LENGTH} 字符`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `label 长度必须为 1..${MAX_POOL_LABEL_LENGTH} 字符`,
+    });
   }
   return trimmed;
 }
@@ -320,9 +321,10 @@ export class CredentialPoolService {
     const nodeEnv =
       this.configService?.get<string>("nodeEnv")?.trim().toLowerCase() ?? "";
     if (nodeEnv === "production") {
-      throw new InternalServerErrorException(
-        "LLM 凭据池未配置加密主密钥（SEC_SECRETS_KEY），已拒绝执行凭据加密操作",
-      );
+      throw new AppError("STATUS_INTERNAL_ERROR", {
+        detail:
+          "LLM 凭据池未配置加密主密钥（SEC_SECRETS_KEY），已拒绝执行凭据加密操作",
+      });
     }
 
     // 非生产环境 / 独立单测无 ConfigService 时生成实例级随机 32 字节密钥，仍保证 AES-256-GCM 密文落库
@@ -346,9 +348,9 @@ export class CredentialPoolService {
 
   private decryptApiKey(encryptedEnvelope: string): string {
     if (!isEncryptedSecret(encryptedEnvelope)) {
-      throw new InternalServerErrorException(
-        "凭据池密文信封格式异常，拒绝按明文使用",
-      );
+      throw new AppError("STATUS_INTERNAL_ERROR", {
+        detail: "凭据池密文信封格式异常，拒绝按明文使用",
+      });
     }
     if (this.secretsCrypto?.encryptionEnabled) {
       return this.secretsCrypto.decryptValue(encryptedEnvelope);
@@ -363,21 +365,24 @@ export class CredentialPoolService {
     keySha256Prefix: string;
   } {
     if (typeof rawKey !== "string") {
-      throw new BadRequestException("apiKey 必须为非空字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "apiKey 必须为非空字符串",
+      });
     }
     const trimmed = rawKey.trim();
     if (looksLikeMaskedApiKey(trimmed)) {
-      throw new BadRequestException(
-        "检测到脱敏占位掩码，请提供新的完整 API Key（不会覆盖为掩码串）",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "检测到脱敏占位掩码，请提供新的完整 API Key（不会覆盖为掩码串）",
+      });
     }
     if (
       trimmed.length < MIN_POOL_API_KEY_LENGTH ||
       trimmed.length > MAX_POOL_API_KEY_LENGTH
     ) {
-      throw new BadRequestException(
-        `apiKey 长度必须为 ${MIN_POOL_API_KEY_LENGTH}..${MAX_POOL_API_KEY_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `apiKey 长度必须为 ${MIN_POOL_API_KEY_LENGTH}..${MAX_POOL_API_KEY_LENGTH} 字符`,
+      });
     }
     try {
       const masked = maskProviderApiKey(trimmed);
@@ -387,7 +392,9 @@ export class CredentialPoolService {
         keySha256Prefix: masked.keySha256Prefix,
       };
     } catch {
-      throw new BadRequestException("apiKey 包含非法空白或控制字符");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "apiKey 包含非法空白或控制字符",
+      });
     }
   }
 
@@ -398,7 +405,7 @@ export class CredentialPoolService {
       allowPrivateNetwork: this.allowPrivateNetwork(),
     });
     if ("reason" in verdict) {
-      throw new BadRequestException(verdict.reason);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: verdict.reason });
     }
     return verdict.normalizedUrl;
   }
@@ -886,7 +893,9 @@ export class CredentialPoolService {
     }
 
     if (changedFields.length === 0) {
-      throw new BadRequestException("至少提供一个需要更新的字段");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "至少提供一个需要更新的字段",
+      });
     }
 
     await this.keyRepo.update({ id: existing.id }, patch);
@@ -1062,7 +1071,9 @@ export class CredentialPoolService {
   private async requireKey(id: string): Promise<LlmProviderPoolKey> {
     const found = await this.keyRepo.findOne({ where: { id } });
     if (!found) {
-      throw new NotFoundException("LLM 凭据池条目不存在");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "LLM 凭据池条目不存在",
+      });
     }
     return found;
   }

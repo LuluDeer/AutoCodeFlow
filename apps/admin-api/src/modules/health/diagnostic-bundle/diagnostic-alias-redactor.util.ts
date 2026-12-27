@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { normalizeIpForClassification } from "../../../common/utils/safe-http.util";
+import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 
 /**
  * Counts-only statistics returned by `DiagnosticAliasRedactor.getRedactionStats()`.
@@ -28,13 +29,12 @@ const ALIAS_TOKEN_ONLY_RE = /^\[(?:SECRET|IP|HOST|EMAIL)_\d{2,}\]$/;
 const ALIAS_OR_REDACTED_RE =
   /^\[(?:SECRET|IP|HOST|EMAIL)_\d{2,}\]|\[REDACTED(?:_[A-Z0-9]+)?\]$/;
 
-/** 0a. Closed PEM private key block (never matches public CERTIFICATE blocks). */
-const PEM_PRIVATE_KEY_BLOCK_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
-
-/** 0b. Truncated/unclosed PEM private key block. */
-const PEM_PRIVATE_KEY_UNCLOSED_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:(?:(?:\\r)?\\n|\r?\n)(?:[A-Za-z0-9+/=]{1,120}(?:\.{3})?|(?:Proc-Type|DEK-Info|Version|Hash|Cipher|Comment):[ \t]*[^\r\n\\]+))*/g;
+/**
+ * 候选 PEM 护甲块（是否私钥、是否闭合一律交由共享实现 `sanitizeSecrets` 裁决），
+ * 本文件不保留第二份规则字面量。
+ */
+const PEM_BLOCK_CANDIDATE_RE =
+  /-----BEGIN [^-]*-----[\s\S]*?(?:-----END [^-]*-----|$)/g;
 
 /** Connection URL userinfo: `scheme://[user]:password@host` or `scheme://user@host`. */
 const URL_USERINFO_PASS_RE =
@@ -58,11 +58,14 @@ const SECRET_ASSIGN_RE =
 const JWT_RE =
   /(?<![A-Za-z0-9_-])ey[A-Za-z0-9_-]{4,}\.ey[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g;
 
-/** Well-known provider / platform API key & token prefixes. */
-const KEY_PREFIX_PATTERN =
-  "\\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[A-Za-z0-9_-]{20,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|scim_[A-Za-z0-9_-]{16,}|acf_[A-Za-z0-9_-]{16,})\\b";
-const KEY_PREFIX_RE = new RegExp(KEY_PREFIX_PATTERN, "g");
-const KEY_PREFIX_TEST_RE = new RegExp(KEY_PREFIX_PATTERN);
+/** 已知前缀密钥判定委托共享实现（单源规则，不复制正则字面量）。 */
+function isKnownKeyPrefix(token: string): boolean {
+  return sanitizeSecrets(token) === "[REDACTED]";
+}
+
+/** 共享前缀集之外的平台专有前缀补充（避免放宽原有检测面）。 */
+const EXTRA_KEY_PREFIX_RE =
+  /\b(?:scim_[A-Za-z0-9_-]{16,}|acf_[A-Za-z0-9_-]{16,})\b/g;
 
 /** Email addresses (evaluated BEFORE hostname aliasing so `user@host` maps to `[EMAIL_XX]`). */
 const EMAIL_RE =
@@ -96,7 +99,6 @@ const BARE_LOCALHOST_RE =
   /(?<![A-Za-z0-9_./@-])(localhost(?:\.localdomain)?)(?![A-Za-z0-9_.-])/gi;
 
 /** Fallback unknown secret detectors (long hex / long base64 / high-entropy words). */
-const HEX_LONG_RE = /(?<![A-Za-z0-9_-])([0-9a-fA-F]{32,})(?![A-Za-z0-9_-])/g;
 const B64_LONG_RE =
   /(?<![A-Za-z0-9_/+=-])(?=[A-Za-z0-9+]*[A-Z0-9])([A-Za-z0-9+]{40,}={0,2})(?![A-Za-z0-9_/+=-])/g;
 const ENTROPY_TOKEN_NO_SLASH_RE =
@@ -470,11 +472,10 @@ export class DiagnosticAliasRedactor {
     }
 
     // 2. PEM private key blocks (closed + unclosed; preserves public CERTIFICATE blocks).
-    out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, (match) =>
-      this.aliasSecret(match),
-    );
-    out = out.replace(PEM_PRIVATE_KEY_UNCLOSED_RE, (match) =>
-      this.aliasSecret(match),
+    out = out.replace(PEM_BLOCK_CANDIDATE_RE, (block) =>
+      sanitizeSecrets(block).includes("[REDACTED_PEM]")
+        ? this.aliasSecret(block)
+        : block,
     );
 
     // 3. URL-embedded credentials (`scheme://user:pass@host` / `scheme://:pass@host` / `scheme://user@host`).
@@ -504,7 +505,7 @@ export class DiagnosticAliasRedactor {
           return `${prefix}${user}${at}`;
         }
         const safeUser =
-          user.length >= 16 || KEY_PREFIX_TEST_RE.test(user)
+          user.length >= 16 || isKnownKeyPrefix(user)
             ? this.aliasSecret(user)
             : "[REDACTED]";
         return `${prefix}${safeUser}${at}`;
@@ -573,7 +574,7 @@ export class DiagnosticAliasRedactor {
 
     // 6. Bare JWTs & known secret prefixes.
     out = out.replace(JWT_RE, (match) => this.aliasSecret(match));
-    out = out.replace(KEY_PREFIX_RE, (match) => this.aliasSecret(match));
+    out = out.replace(EXTRA_KEY_PREFIX_RE, (match) => this.aliasSecret(match));
 
     // 7. Emails (MUST run before hostname aliasing).
     out = out.replace(EMAIL_RE, (match) => this.aliasEmail(match));
@@ -643,7 +644,7 @@ export class DiagnosticAliasRedactor {
     }
 
     // 13. Fallback unknown long hex / base64 / high-entropy credentials.
-    out = out.replace(HEX_LONG_RE, (match) => this.aliasSecret(match));
+    out = this.aliasCanonicalSecretTokens(out);
     out = out.replace(B64_LONG_RE, (match) => this.aliasSecret(match));
     out = this.redactHighEntropyWords(out);
 
@@ -822,6 +823,30 @@ export class DiagnosticAliasRedactor {
     const alias = formatAlias("SECRET", this.secretAliases.size + 1);
     this.secretAliases.set(raw, alias);
     return alias;
+  }
+
+  /**
+   * 按词元委托共享实现 `sanitizeSecrets` 识别规范密钥（前缀 / 32+ hex / 40+ base64 /
+   * 高熵词元 / JWT），仅对共享规则真正打码的词元分配稳定别名；不打码的原样返回。
+   */
+  private aliasCanonicalSecretTokens(text: string): string {
+    return text
+      .split(/(\s+)/)
+      .map((part) => {
+        if (!part || /^\s+$/.test(part)) return part;
+        const masked = sanitizeSecrets(part);
+        if (
+          masked === "[REDACTED]" ||
+          masked === "[REDACTED_HEX]" ||
+          masked === "[REDACTED_B64]" ||
+          masked === "[REDACTED_HIGH_ENTROPY]" ||
+          masked === "[REDACTED_JWT]"
+        ) {
+          return this.aliasSecret(part);
+        }
+        return part;
+      })
+      .join("");
   }
 
   private aliasIp(raw: string): string {

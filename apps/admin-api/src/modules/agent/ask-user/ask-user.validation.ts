@@ -1,5 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
-
+import { AppError } from "../../../common/errors/app-error";
 import {
   ASK_USER_MAX_KEY_LENGTH,
   ASK_USER_MAX_LABEL_LENGTH,
@@ -38,14 +37,14 @@ function normalizeOptions(
   contextLabel: string,
 ): AskUserOption[] {
   if (!Array.isArray(rawOptions) || rawOptions.length === 0) {
-    throw new BadRequestException(
-      `${contextLabel}: options 必须是非空数组（至少 1 项）`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${contextLabel}: options 必须是非空数组（至少 1 项）`,
+    });
   }
   if (rawOptions.length > ASK_USER_MAX_OPTIONS) {
-    throw new BadRequestException(
-      `${contextLabel}: options 数量不能超过 ${ASK_USER_MAX_OPTIONS}`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${contextLabel}: options 数量不能超过 ${ASK_USER_MAX_OPTIONS}`,
+    });
   }
 
   const seenValues = new Set<string>();
@@ -54,40 +53,42 @@ function normalizeOptions(
   for (let i = 0; i < rawOptions.length; i += 1) {
     const item = rawOptions[i];
     if (!isPlainRecord(item)) {
-      throw new BadRequestException(`${contextLabel}.options[${i}] 必须是对象`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${contextLabel}.options[${i}] 必须是对象`,
+      });
     }
     const value = typeof item.value === "string" ? item.value.trim() : "";
     if (!value || value.length > ASK_USER_MAX_OPTION_VALUE_LENGTH) {
-      throw new BadRequestException(
-        `${contextLabel}.options[${i}].value 必须是 1..${ASK_USER_MAX_OPTION_VALUE_LENGTH} 字符的非空字符串`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${contextLabel}.options[${i}].value 必须是 1..${ASK_USER_MAX_OPTION_VALUE_LENGTH} 字符的非空字符串`,
+      });
     }
     if (seenValues.has(value)) {
-      throw new BadRequestException(
-        `${contextLabel}: options 中存在重复 value "${value}"`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${contextLabel}: options 中存在重复 value "${value}"`,
+      });
     }
     seenValues.add(value);
 
     const label = typeof item.label === "string" ? item.label.trim() : "";
     if (!label || label.length > ASK_USER_MAX_LABEL_LENGTH) {
-      throw new BadRequestException(
-        `${contextLabel}.options[${i}].label 必须是 1..${ASK_USER_MAX_LABEL_LENGTH} 字符的非空字符串`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${contextLabel}.options[${i}].label 必须是 1..${ASK_USER_MAX_LABEL_LENGTH} 字符的非空字符串`,
+      });
     }
 
     const opt: AskUserOption = { value, label };
     if (item.description !== undefined && item.description !== null) {
       if (typeof item.description !== "string") {
-        throw new BadRequestException(
-          `${contextLabel}.options[${i}].description 必须是字符串`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.options[${i}].description 必须是字符串`,
+        });
       }
       const desc = item.description.trim();
       if (desc.length > ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH) {
-        throw new BadRequestException(
-          `${contextLabel}.options[${i}].description 长度不能超过 ${ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.options[${i}].description 长度不能超过 ${ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH}`,
+        });
       }
       if (desc.length > 0) {
         opt.description = desc;
@@ -113,24 +114,24 @@ function validateDefaultForQuestion(
         typeof defaultValue !== "string" ||
         !optionValues?.has(defaultValue)
       ) {
-        throw new BadRequestException(
-          `${contextLabel}.defaultValue 必须是 options 中合法的 value`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.defaultValue 必须是 options 中合法的 value`,
+        });
       }
       return defaultValue;
     }
     case "multi_select": {
       if (!Array.isArray(defaultValue)) {
-        throw new BadRequestException(
-          `${contextLabel}.defaultValue 对于 multi_select 必须是字符串数组`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.defaultValue 对于 multi_select 必须是字符串数组`,
+        });
       }
       const deduped: string[] = [];
       for (const v of defaultValue) {
         if (typeof v !== "string" || !optionValues?.has(v)) {
-          throw new BadRequestException(
-            `${contextLabel}.defaultValue 包含不在 options 中的值`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `${contextLabel}.defaultValue 包含不在 options 中的值`,
+          });
         }
         if (!deduped.includes(v)) deduped.push(v);
       }
@@ -138,23 +139,23 @@ function validateDefaultForQuestion(
     }
     case "boolean": {
       if (typeof defaultValue !== "boolean") {
-        throw new BadRequestException(
-          `${contextLabel}.defaultValue 对于 boolean 必须是布尔值`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.defaultValue 对于 boolean 必须是布尔值`,
+        });
       }
       return defaultValue;
     }
     case "text": {
       if (typeof defaultValue !== "string") {
-        throw new BadRequestException(
-          `${contextLabel}.defaultValue 对于 text 必须是字符串`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.defaultValue 对于 text 必须是字符串`,
+        });
       }
       const trimmed = defaultValue.trim();
       if (trimmed.length > ASK_USER_MAX_TEXT_ANSWER_LENGTH) {
-        throw new BadRequestException(
-          `${contextLabel}.defaultValue 长度不能超过 ${ASK_USER_MAX_TEXT_ANSWER_LENGTH}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${contextLabel}.defaultValue 长度不能超过 ${ASK_USER_MAX_TEXT_ANSWER_LENGTH}`,
+        });
       }
       return trimmed;
     }
@@ -168,12 +169,14 @@ export function validateAndNormalizeQuestions(
   rawQuestions: unknown,
 ): AskUserQuestion[] {
   if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
-    throw new BadRequestException("questions 必须是非空数组（至少 1 个问题）");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "questions 必须是非空数组（至少 1 个问题）",
+    });
   }
   if (rawQuestions.length > ASK_USER_MAX_QUESTIONS) {
-    throw new BadRequestException(
-      `questions 数量不能超过 ${ASK_USER_MAX_QUESTIONS}`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `questions 数量不能超过 ${ASK_USER_MAX_QUESTIONS}`,
+    });
   }
 
   const seenKeys = new Set<string>();
@@ -183,7 +186,7 @@ export function validateAndNormalizeQuestions(
     const raw = rawQuestions[i];
     const ctx = `questions[${i}]`;
     if (!isPlainRecord(raw)) {
-      throw new BadRequestException(`${ctx} 必须是对象`);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: `${ctx} 必须是对象` });
     }
 
     const key = typeof raw.key === "string" ? raw.key.trim() : "";
@@ -192,27 +195,29 @@ export function validateAndNormalizeQuestions(
       key.length > ASK_USER_MAX_KEY_LENGTH ||
       !FIELD_KEY_RE.test(key)
     ) {
-      throw new BadRequestException(
-        `${ctx}.key 必须是 1..${ASK_USER_MAX_KEY_LENGTH} 字符且仅含字母/数字/下划线/连字符/点号`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}.key 必须是 1..${ASK_USER_MAX_KEY_LENGTH} 字符且仅含字母/数字/下划线/连字符/点号`,
+      });
     }
     if (seenKeys.has(key)) {
-      throw new BadRequestException(`questions 中存在重复 key "${key}"`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `questions 中存在重复 key "${key}"`,
+      });
     }
     seenKeys.add(key);
 
     const label = typeof raw.label === "string" ? raw.label.trim() : "";
     if (!label || label.length > ASK_USER_MAX_LABEL_LENGTH) {
-      throw new BadRequestException(
-        `${ctx}.label 必须是 1..${ASK_USER_MAX_LABEL_LENGTH} 字符的非空字符串`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}.label 必须是 1..${ASK_USER_MAX_LABEL_LENGTH} 字符的非空字符串`,
+      });
     }
 
     const kindRaw = typeof raw.kind === "string" ? raw.kind.trim() : "";
     if (!ASK_USER_KIND_SET.has(kindRaw)) {
-      throw new BadRequestException(
-        `${ctx}.kind 必须是 ${ASK_USER_QUESTION_KINDS.join(" | ")} 之一`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}.kind 必须是 ${ASK_USER_QUESTION_KINDS.join(" | ")} 之一`,
+      });
     }
     const kind = kindRaw as AskUserQuestionKind;
 
@@ -223,16 +228,18 @@ export function validateAndNormalizeQuestions(
       optionValues = new Set(options.map((o) => o.value));
     } else if (raw.options !== undefined && raw.options !== null) {
       if (!Array.isArray(raw.options) || raw.options.length > 0) {
-        throw new BadRequestException(
-          `${ctx}(${key}): ${kind} 类型不允许携带非空 options`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}): ${kind} 类型不允许携带非空 options`,
+        });
       }
     }
 
     let required = false;
     if (raw.required !== undefined) {
       if (typeof raw.required !== "boolean") {
-        throw new BadRequestException(`${ctx}(${key}).required 必须是布尔值`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).required 必须是布尔值`,
+        });
       }
       required = raw.required;
     }
@@ -270,7 +277,9 @@ export function validateAndNormalizeAnswers(
   rawAnswers: unknown,
 ): Record<string, unknown> {
   if (!isPlainRecord(rawAnswers)) {
-    throw new BadRequestException("answers 必须是 JSON 对象");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "answers 必须是 JSON 对象",
+    });
   }
 
   const questionByKey = new Map<string, AskUserQuestion>(
@@ -279,7 +288,9 @@ export function validateAndNormalizeAnswers(
 
   for (const key of Object.keys(rawAnswers)) {
     if (!questionByKey.has(key)) {
-      throw new BadRequestException(`answers 包含未声明的问题键 "${key}"`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `answers 包含未声明的问题键 "${key}"`,
+      });
     }
   }
 
@@ -291,9 +302,9 @@ export function validateAndNormalizeAnswers(
 
     if (isMissing) {
       if (q.required) {
-        throw new BadRequestException(
-          `必填问题 "${q.label}"（${q.key}）尚未作答`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `必填问题 "${q.label}"（${q.key}）尚未作答`,
+        });
       }
       continue;
     }
@@ -301,24 +312,24 @@ export function validateAndNormalizeAnswers(
     switch (q.kind) {
       case "single_select": {
         if (typeof raw !== "string") {
-          throw new BadRequestException(
-            `问题 "${q.label}"（${q.key}）必须提供字符串选项值`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `问题 "${q.label}"（${q.key}）必须提供字符串选项值`,
+          });
         }
         const trimmed = raw.trim();
         if (!trimmed) {
           if (q.required) {
-            throw new BadRequestException(
-              `必填问题 "${q.label}"（${q.key}）尚未选择选项`,
-            );
+            throw new AppError("STATUS_BAD_REQUEST", {
+              detail: `必填问题 "${q.label}"（${q.key}）尚未选择选项`,
+            });
           }
           continue;
         }
         const allowed = new Set((q.options ?? []).map((o) => o.value));
         if (!allowed.has(trimmed)) {
-          throw new BadRequestException(
-            `问题 "${q.label}"（${q.key}）的值 "${trimmed}" 不在允许的选项范围内`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `问题 "${q.label}"（${q.key}）的值 "${trimmed}" 不在允许的选项范围内`,
+          });
         }
         normalized[q.key] = trimmed;
         break;
@@ -326,23 +337,23 @@ export function validateAndNormalizeAnswers(
 
       case "multi_select": {
         if (!Array.isArray(raw)) {
-          throw new BadRequestException(
-            `问题 "${q.label}"（${q.key}）必须提供选项值数组`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `问题 "${q.label}"（${q.key}）必须提供选项值数组`,
+          });
         }
         const allowed = new Set((q.options ?? []).map((o) => o.value));
         const selected: string[] = [];
         for (const item of raw) {
           if (typeof item !== "string") {
-            throw new BadRequestException(
-              `问题 "${q.label}"（${q.key}）的选项值必须为字符串`,
-            );
+            throw new AppError("STATUS_BAD_REQUEST", {
+              detail: `问题 "${q.label}"（${q.key}）的选项值必须为字符串`,
+            });
           }
           const trimmed = item.trim();
           if (!allowed.has(trimmed)) {
-            throw new BadRequestException(
-              `问题 "${q.label}"（${q.key}）包含不在允许范围内的选项 "${trimmed}"`,
-            );
+            throw new AppError("STATUS_BAD_REQUEST", {
+              detail: `问题 "${q.label}"（${q.key}）包含不在允许范围内的选项 "${trimmed}"`,
+            });
           }
           if (!selected.includes(trimmed)) {
             selected.push(trimmed);
@@ -350,9 +361,9 @@ export function validateAndNormalizeAnswers(
         }
         if (selected.length === 0) {
           if (q.required) {
-            throw new BadRequestException(
-              `必填问题 "${q.label}"（${q.key}）至少需选择 1 项`,
-            );
+            throw new AppError("STATUS_BAD_REQUEST", {
+              detail: `必填问题 "${q.label}"（${q.key}）至少需选择 1 项`,
+            });
           }
           continue;
         }
@@ -362,9 +373,9 @@ export function validateAndNormalizeAnswers(
 
       case "boolean": {
         if (typeof raw !== "boolean") {
-          throw new BadRequestException(
-            `问题 "${q.label}"（${q.key}）必须提供布尔值（true/false）`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `问题 "${q.label}"（${q.key}）必须提供布尔值（true/false）`,
+          });
         }
         normalized[q.key] = raw;
         break;
@@ -372,23 +383,23 @@ export function validateAndNormalizeAnswers(
 
       case "text": {
         if (typeof raw !== "string") {
-          throw new BadRequestException(
-            `问题 "${q.label}"（${q.key}）必须提供字符串文本`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `问题 "${q.label}"（${q.key}）必须提供字符串文本`,
+          });
         }
         const trimmed = raw.trim();
         if (trimmed.length === 0) {
           if (q.required) {
-            throw new BadRequestException(
-              `必填问题 "${q.label}"（${q.key}）不能为空文本`,
-            );
+            throw new AppError("STATUS_BAD_REQUEST", {
+              detail: `必填问题 "${q.label}"（${q.key}）不能为空文本`,
+            });
           }
           continue;
         }
         if (trimmed.length > ASK_USER_MAX_TEXT_ANSWER_LENGTH) {
-          throw new BadRequestException(
-            `问题 "${q.label}"（${q.key}）文本长度不能超过 ${ASK_USER_MAX_TEXT_ANSWER_LENGTH}`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `问题 "${q.label}"（${q.key}）文本长度不能超过 ${ASK_USER_MAX_TEXT_ANSWER_LENGTH}`,
+          });
         }
         normalized[q.key] = trimmed;
         break;
@@ -452,48 +463,60 @@ function validateDefaultForEmployeeField(
     case "date":
     case "datetime": {
       if (typeof defaultValue !== "string") {
-        throw new BadRequestException(`${ctx}.defaultValue 必须是字符串`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 必须是字符串`,
+        });
       }
       return defaultValue;
     }
     case "number": {
       if (typeof defaultValue !== "number" || !Number.isFinite(defaultValue)) {
-        throw new BadRequestException(`${ctx}.defaultValue 必须是有限数字`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 必须是有限数字`,
+        });
       }
       if (field.min !== undefined && defaultValue < field.min) {
-        throw new BadRequestException(`${ctx}.defaultValue 不能小于 min`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 不能小于 min`,
+        });
       }
       if (field.max !== undefined && defaultValue > field.max) {
-        throw new BadRequestException(`${ctx}.defaultValue 不能大于 max`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 不能大于 max`,
+        });
       }
       return defaultValue;
     }
     case "boolean": {
       if (typeof defaultValue !== "boolean") {
-        throw new BadRequestException(`${ctx}.defaultValue 必须是布尔值`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 必须是布尔值`,
+        });
       }
       return defaultValue;
     }
     case "single_select": {
       const allowed = new Set((field.options ?? []).map((o) => o.value));
       if (typeof defaultValue !== "string" || !allowed.has(defaultValue)) {
-        throw new BadRequestException(
-          `${ctx}.defaultValue 必须是 options 中合法的 value`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 必须是 options 中合法的 value`,
+        });
       }
       return defaultValue;
     }
     case "multi_select": {
       const allowed = new Set((field.options ?? []).map((o) => o.value));
       if (!Array.isArray(defaultValue)) {
-        throw new BadRequestException(`${ctx}.defaultValue 必须是字符串数组`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}.defaultValue 必须是字符串数组`,
+        });
       }
       const deduped: string[] = [];
       for (const item of defaultValue) {
         if (typeof item !== "string" || !allowed.has(item)) {
-          throw new BadRequestException(
-            `${ctx}.defaultValue 包含不在 options 中的值`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `${ctx}.defaultValue 包含不在 options 中的值`,
+          });
         }
         if (!deduped.includes(item)) deduped.push(item);
       }
@@ -511,16 +534,20 @@ export function validateAndNormalizeEmployeeInputSchema(
 ): EmployeeInputSchema | null {
   if (rawSchema === null) return null;
   if (!isPlainRecord(rawSchema)) {
-    throw new BadRequestException("inputSchema 必须是对象或 null");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "inputSchema 必须是对象或 null",
+    });
   }
 
   if (!Array.isArray(rawSchema.fields)) {
-    throw new BadRequestException("inputSchema.fields 必须是数组");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "inputSchema.fields 必须是数组",
+    });
   }
   if (rawSchema.fields.length > INPUT_SCHEMA_MAX_FIELDS) {
-    throw new BadRequestException(
-      `inputSchema.fields 数量不能超过 ${INPUT_SCHEMA_MAX_FIELDS}`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `inputSchema.fields 数量不能超过 ${INPUT_SCHEMA_MAX_FIELDS}`,
+    });
   }
 
   const out: EmployeeInputSchema = { fields: [] };
@@ -531,46 +558,54 @@ export function validateAndNormalizeEmployeeInputSchema(
       !Number.isInteger(rawSchema.version) ||
       rawSchema.version < 1
     ) {
-      throw new BadRequestException("inputSchema.version 必须是正整数");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "inputSchema.version 必须是正整数",
+      });
     }
     out.version = rawSchema.version;
   }
 
   if (rawSchema.title !== undefined && rawSchema.title !== null) {
     if (typeof rawSchema.title !== "string") {
-      throw new BadRequestException("inputSchema.title 必须是字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "inputSchema.title 必须是字符串",
+      });
     }
     const title = rawSchema.title.trim();
     if (title.length > INPUT_SCHEMA_MAX_TITLE_LENGTH) {
-      throw new BadRequestException(
-        `inputSchema.title 长度不能超过 ${INPUT_SCHEMA_MAX_TITLE_LENGTH}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `inputSchema.title 长度不能超过 ${INPUT_SCHEMA_MAX_TITLE_LENGTH}`,
+      });
     }
     if (title.length > 0) out.title = title;
   }
 
   if (rawSchema.description !== undefined && rawSchema.description !== null) {
     if (typeof rawSchema.description !== "string") {
-      throw new BadRequestException("inputSchema.description 必须是字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "inputSchema.description 必须是字符串",
+      });
     }
     const description = rawSchema.description.trim();
     if (description.length > INPUT_SCHEMA_MAX_DESCRIPTION_LENGTH) {
-      throw new BadRequestException(
-        `inputSchema.description 长度不能超过 ${INPUT_SCHEMA_MAX_DESCRIPTION_LENGTH}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `inputSchema.description 长度不能超过 ${INPUT_SCHEMA_MAX_DESCRIPTION_LENGTH}`,
+      });
     }
     if (description.length > 0) out.description = description;
   }
 
   if (rawSchema.submitLabel !== undefined && rawSchema.submitLabel !== null) {
     if (typeof rawSchema.submitLabel !== "string") {
-      throw new BadRequestException("inputSchema.submitLabel 必须是字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "inputSchema.submitLabel 必须是字符串",
+      });
     }
     const submitLabel = rawSchema.submitLabel.trim();
     if (submitLabel.length > INPUT_SCHEMA_MAX_SUBMIT_LABEL_LENGTH) {
-      throw new BadRequestException(
-        `inputSchema.submitLabel 长度不能超过 ${INPUT_SCHEMA_MAX_SUBMIT_LABEL_LENGTH}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `inputSchema.submitLabel 长度不能超过 ${INPUT_SCHEMA_MAX_SUBMIT_LABEL_LENGTH}`,
+      });
     }
     if (submitLabel.length > 0) out.submitLabel = submitLabel;
   }
@@ -581,7 +616,7 @@ export function validateAndNormalizeEmployeeInputSchema(
     const raw = rawSchema.fields[i];
     const ctx = `inputSchema.fields[${i}]`;
     if (!isPlainRecord(raw)) {
-      throw new BadRequestException(`${ctx} 必须是对象`);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: `${ctx} 必须是对象` });
     }
 
     const key = typeof raw.key === "string" ? raw.key.trim() : "";
@@ -590,27 +625,29 @@ export function validateAndNormalizeEmployeeInputSchema(
       key.length > ASK_USER_MAX_KEY_LENGTH ||
       !FIELD_KEY_RE.test(key)
     ) {
-      throw new BadRequestException(
-        `${ctx}.key 必须是 1..${ASK_USER_MAX_KEY_LENGTH} 字符且仅含字母/数字/下划线/连字符/点号`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}.key 必须是 1..${ASK_USER_MAX_KEY_LENGTH} 字符且仅含字母/数字/下划线/连字符/点号`,
+      });
     }
     if (seenKeys.has(key)) {
-      throw new BadRequestException(`inputSchema.fields 存在重复 key "${key}"`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `inputSchema.fields 存在重复 key "${key}"`,
+      });
     }
     seenKeys.add(key);
 
     const label = typeof raw.label === "string" ? raw.label.trim() : "";
     if (!label || label.length > ASK_USER_MAX_LABEL_LENGTH) {
-      throw new BadRequestException(
-        `${ctx}.label 必须是 1..${ASK_USER_MAX_LABEL_LENGTH} 字符的非空字符串`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}.label 必须是 1..${ASK_USER_MAX_LABEL_LENGTH} 字符的非空字符串`,
+      });
     }
 
     const kindRaw = typeof raw.kind === "string" ? raw.kind.trim() : "";
     if (!INPUT_FIELD_KIND_SET.has(kindRaw)) {
-      throw new BadRequestException(
-        `${ctx}.kind 必须是 ${EMPLOYEE_INPUT_FIELD_KINDS.join(" | ")} 之一`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}.kind 必须是 ${EMPLOYEE_INPUT_FIELD_KINDS.join(" | ")} 之一`,
+      });
     }
     const kind = kindRaw as EmployeeInputFieldKind;
 
@@ -619,16 +656,18 @@ export function validateAndNormalizeEmployeeInputSchema(
       options = normalizeOptions(raw.options, `${ctx}(${key})`);
     } else if (raw.options !== undefined && raw.options !== null) {
       if (!Array.isArray(raw.options) || raw.options.length > 0) {
-        throw new BadRequestException(
-          `${ctx}(${key}): ${kind} 类型不允许携带非空 options`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}): ${kind} 类型不允许携带非空 options`,
+        });
       }
     }
 
     let required = false;
     if (raw.required !== undefined) {
       if (typeof raw.required !== "boolean") {
-        throw new BadRequestException(`${ctx}(${key}).required 必须是布尔值`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).required 必须是布尔值`,
+        });
       }
       required = raw.required;
     }
@@ -637,37 +676,45 @@ export function validateAndNormalizeEmployeeInputSchema(
     let max: number | undefined;
     if (raw.min !== undefined && raw.min !== null) {
       if (typeof raw.min !== "number" || !Number.isFinite(raw.min)) {
-        throw new BadRequestException(`${ctx}(${key}).min 必须是有限数字`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).min 必须是有限数字`,
+        });
       }
       min = raw.min;
     }
     if (raw.max !== undefined && raw.max !== null) {
       if (typeof raw.max !== "number" || !Number.isFinite(raw.max)) {
-        throw new BadRequestException(`${ctx}(${key}).max 必须是有限数字`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).max 必须是有限数字`,
+        });
       }
       max = raw.max;
     }
     if (min !== undefined && max !== undefined && min > max) {
-      throw new BadRequestException(`${ctx}(${key}): min 不能大于 max`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${ctx}(${key}): min 不能大于 max`,
+      });
     }
 
     let pattern: string | undefined;
     if (raw.pattern !== undefined && raw.pattern !== null) {
       if (typeof raw.pattern !== "string") {
-        throw new BadRequestException(`${ctx}(${key}).pattern 必须是字符串`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).pattern 必须是字符串`,
+        });
       }
       if (raw.pattern.length > INPUT_SCHEMA_MAX_PATTERN_LENGTH) {
-        throw new BadRequestException(
-          `${ctx}(${key}).pattern 长度不能超过 ${INPUT_SCHEMA_MAX_PATTERN_LENGTH}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).pattern 长度不能超过 ${INPUT_SCHEMA_MAX_PATTERN_LENGTH}`,
+        });
       }
       if (raw.pattern.length > 0) {
         try {
           new RegExp(raw.pattern);
         } catch {
-          throw new BadRequestException(
-            `${ctx}(${key}).pattern 不是合法的正则表达式`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `${ctx}(${key}).pattern 不是合法的正则表达式`,
+          });
         }
         pattern = raw.pattern;
       }
@@ -682,30 +729,30 @@ export function validateAndNormalizeEmployeeInputSchema(
 
     if (raw.description !== undefined && raw.description !== null) {
       if (typeof raw.description !== "string") {
-        throw new BadRequestException(
-          `${ctx}(${key}).description 必须是字符串`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).description 必须是字符串`,
+        });
       }
       const desc = raw.description.trim();
       if (desc.length > ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH) {
-        throw new BadRequestException(
-          `${ctx}(${key}).description 长度不能超过 ${ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).description 长度不能超过 ${ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH}`,
+        });
       }
       if (desc.length > 0) field.description = desc;
     }
 
     if (raw.placeholder !== undefined && raw.placeholder !== null) {
       if (typeof raw.placeholder !== "string") {
-        throw new BadRequestException(
-          `${ctx}(${key}).placeholder 必须是字符串`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).placeholder 必须是字符串`,
+        });
       }
       const placeholder = raw.placeholder.trim();
       if (placeholder.length > INPUT_SCHEMA_MAX_PLACEHOLDER_LENGTH) {
-        throw new BadRequestException(
-          `${ctx}(${key}).placeholder 长度不能超过 ${INPUT_SCHEMA_MAX_PLACEHOLDER_LENGTH}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${ctx}(${key}).placeholder 长度不能超过 ${INPUT_SCHEMA_MAX_PLACEHOLDER_LENGTH}`,
+        });
       }
       if (placeholder.length > 0) field.placeholder = placeholder;
     }

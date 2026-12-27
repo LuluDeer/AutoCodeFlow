@@ -1,5 +1,6 @@
-import { BadRequestException, PayloadTooLargeException } from "@nestjs/common";
+import { BadRequestException } from "@nestjs/common";
 
+import { AppError } from "../../../common/errors/app-error";
 import { RuntimeSecretScrubber } from "../../../common/utils/runtime-secret-scrubber.util";
 
 /** Maximum UTF-8 byte size permitted for a blackboard entry `valueJson`. */
@@ -79,18 +80,18 @@ function scrubJsonRecursive(
     return value;
   }
   if (depth > MAX_SCRUB_DEPTH) {
-    throw new BadRequestException(
-      `valueJson exceeds maximum nesting depth of ${MAX_SCRUB_DEPTH}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `valueJson exceeds maximum nesting depth of ${MAX_SCRUB_DEPTH}.`,
+    });
   }
   if (typeof value === "string") {
     return scrubber.scrub(value, { preserveDigests: false });
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
-      throw new BadRequestException(
-        "valueJson must not contain non-finite numeric values.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "valueJson must not contain non-finite numeric values.",
+      });
     }
     return value;
   }
@@ -124,12 +125,16 @@ function serializeForSizeCheck(value: Record<string, unknown>): string {
   try {
     const serialized = JSON.stringify(value);
     if (typeof serialized !== "string") {
-      throw new BadRequestException("valueJson must be a valid JSON object.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "valueJson must be a valid JSON object.",
+      });
     }
     return serialized;
   } catch (err) {
     if (err instanceof BadRequestException) throw err;
-    throw new BadRequestException("valueJson must be JSON-serializable.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "valueJson must be JSON-serializable.",
+    });
   }
 }
 
@@ -139,30 +144,34 @@ function assertUtf8WithinCap(
 ): void {
   const bytes = Buffer.byteLength(serialized, "utf8");
   if (bytes > maxBytes) {
-    throw new PayloadTooLargeException(
-      `Blackboard valueJson exceeds the ${maxBytes}-byte (32 KiB) UTF-8 limit (got ${bytes} bytes).`,
-    );
+    throw new AppError("STATUS_PAYLOAD_TOO_LARGE", {
+      detail: `Blackboard valueJson exceeds the ${maxBytes}-byte (32 KiB) UTF-8 limit (got ${bytes} bytes).`,
+    });
   }
 }
 
 /** Validate and normalize a blackboard `entryKey` path parameter. */
 export function normalizeBlackboardKey(raw: string): string {
   if (typeof raw !== "string") {
-    throw new BadRequestException("Blackboard entry key must be a string.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "Blackboard entry key must be a string.",
+    });
   }
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new BadRequestException("Blackboard entry key must not be empty.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "Blackboard entry key must not be empty.",
+    });
   }
   if (trimmed.length > BLACKBOARD_KEY_MAX_LENGTH) {
-    throw new BadRequestException(
-      `Blackboard entry key must not exceed ${BLACKBOARD_KEY_MAX_LENGTH} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Blackboard entry key must not exceed ${BLACKBOARD_KEY_MAX_LENGTH} characters.`,
+    });
   }
   if (CONTROL_CHAR_RE.test(trimmed)) {
-    throw new BadRequestException(
-      "Blackboard entry key must not contain control characters.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "Blackboard entry key must not contain control characters.",
+    });
   }
   return trimmed;
 }
@@ -184,7 +193,9 @@ export function sanitizeAndValidateBlackboardPayload(input: {
   producerNodeKey?: string | null;
 }): SanitizedBlackboardPayload {
   if (!isPlainRecord(input.valueJson)) {
-    throw new BadRequestException("valueJson must be a plain JSON object.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "valueJson must be a plain JSON object.",
+    });
   }
 
   // Reject oversized raw payloads before recursive traversal to prevent DoS.
@@ -218,14 +229,14 @@ export function sanitizeAndValidateBlackboardPayload(input: {
   if (input.producerNodeKey !== undefined && input.producerNodeKey !== null) {
     const trimmed = input.producerNodeKey.trim();
     if (trimmed.length > BLACKBOARD_NODE_KEY_MAX_LENGTH) {
-      throw new BadRequestException(
-        `producerNodeKey must not exceed ${BLACKBOARD_NODE_KEY_MAX_LENGTH} characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `producerNodeKey must not exceed ${BLACKBOARD_NODE_KEY_MAX_LENGTH} characters.`,
+      });
     }
     if (CONTROL_CHAR_RE.test(trimmed)) {
-      throw new BadRequestException(
-        "producerNodeKey must not contain control characters.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "producerNodeKey must not contain control characters.",
+      });
     }
     if (trimmed.length > 0) {
       producerNodeKey = scrubber.scrub(trimmed, {

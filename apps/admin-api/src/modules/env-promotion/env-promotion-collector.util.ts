@@ -1,7 +1,8 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1294 > 900、collectLocalComparisonState@L972 函数体 551 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { Logger, NotFoundException } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import type { DataSource } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import {
   createSanitizeContext,
   sanitizePromotionText,
@@ -928,9 +929,9 @@ export async function snapshotAssetsFromDatabase(
   }
 
   if (missing.length > 0) {
-    throw new NotFoundException(
-      `Requested promotion asset(s) not found: ${missing.join(", ")}`,
-    );
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `Requested promotion asset(s) not found: ${missing.join(", ")}`,
+    });
   }
 
   // 稳定排序保证同一批资产生成确定性 SHA-256 contentHash

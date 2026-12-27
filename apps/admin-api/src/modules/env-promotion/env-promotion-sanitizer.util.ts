@@ -1,4 +1,4 @@
-import { InternalServerErrorException } from "@nestjs/common";
+import { AppError } from "../../common/errors/app-error";
 import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
 
 const MAX_SANITIZE_DEPTH = 32;
@@ -22,9 +22,6 @@ const LLM_TOKEN_COUNT_KEY_RE =
 /** 运行时防泄漏红线：任何清单导出/落库前均须通过此扫描。 */
 const FORBIDDEN_MANIFEST_KEY_RE =
   /^(?:secrets|webhookSecret|webhook_secret|payloadEnc|payload_enc|password|passwd|privateKey|private_key|clientSecret|client_secret|refreshToken|refresh_token|apiKey|api_key)$/i;
-
-const RAW_SECRET_MATERIAL_RE =
-  /(?:^enc:v\d+:|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|Bearer\s+[A-Za-z0-9\-._~+/]{12,}|\bsk-(?:live|test|proj|ant-)?[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b)/;
 
 export interface SanitizeContext {
   strippedSecretFields: string[];
@@ -171,10 +168,15 @@ export function assertNoSecretMaterialInManifest(
 ): void {
   if (depth > MAX_SANITIZE_DEPTH) return;
   if (typeof node === "string") {
-    if (RAW_SECRET_MATERIAL_RE.test(node)) {
-      throw new InternalServerErrorException(
-        `Promotion manifest secret leak guard triggered at ${path}`,
-      );
+    // 明文密钥特征判定复用共享脱敏实现（digest 整体保留与 sanitizePromotionText 同口径），
+    // 不在此处维护第二份规则字面量。
+    if (
+      ENCRYPTED_ENVELOPE_RE.test(node.trim()) ||
+      sanitizeSecrets(node, { preserveDigests: true }) !== node
+    ) {
+      throw new AppError("STATUS_INTERNAL_ERROR", {
+        detail: `Promotion manifest secret leak guard triggered at ${path}`,
+      });
     }
     return;
   }
@@ -192,9 +194,9 @@ export function assertNoSecretMaterialInManifest(
         FORBIDDEN_MANIFEST_KEY_RE.test(key) &&
         !ALLOWED_CREDENTIAL_METADATA_KEY_RE.test(key)
       ) {
-        throw new InternalServerErrorException(
-          `Promotion manifest forbidden secret key detected at ${path}.${key}`,
-        );
+        throw new AppError("STATUS_INTERNAL_ERROR", {
+          detail: `Promotion manifest forbidden secret key detected at ${path}.${key}`,
+        });
       }
       assertNoSecretMaterialInManifest(value, `${path}.${key}`, depth + 1);
     }

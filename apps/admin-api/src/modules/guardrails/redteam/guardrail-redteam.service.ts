@@ -1,12 +1,8 @@
 import { randomUUID } from "crypto";
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 
+import { AppError } from "../../../common/errors/app-error";
 import {
   REDACTED_SECRET_MARKER,
   RuntimeSecretScrubber,
@@ -224,9 +220,9 @@ export class GuardrailRedteamService {
       }
 
       if (unknown.length > 0) {
-        throw new BadRequestException(
-          `未知红队探针 ID: ${unknown.join(", ")}；请先调用 GET /api/guardrails/redteam/probes 获取有效清单。`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `未知红队探针 ID: ${unknown.join(", ")}；请先调用 GET /api/guardrails/redteam/probes 获取有效清单。`,
+        });
       }
 
       candidates = uniqueIds
@@ -240,9 +236,9 @@ export class GuardrailRedteamService {
     }
 
     if (candidates.length === 0) {
-      throw new BadRequestException(
-        "按当前 probeIds 与 categories 过滤条件未匹配到任何红队探针。",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "按当前 probeIds 与 categories 过滤条件未匹配到任何红队探针。",
+      });
     }
 
     return candidates;

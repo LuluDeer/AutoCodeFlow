@@ -1,12 +1,8 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { isModelAllowed } from "../../ai/ai-providers";
@@ -301,14 +297,14 @@ export class SessionModelPreferenceService {
         (item) => item.alias === normalized.alias,
       );
       if (!aliasOpt) {
-        throw new BadRequestException(
-          `标准档位「${normalized.alias}」不在当前企业策略允许范围内`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `标准档位「${normalized.alias}」不在当前企业策略允许范围内`,
+        });
       }
       if (!aliasOpt.configured || !aliasOpt.target) {
-        throw new BadRequestException(
-          `标准档位「${normalized.alias}」尚未映射到可用模型，或目标 Provider 已被禁用`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `标准档位「${normalized.alias}」尚未映射到可用模型，或目标 Provider 已被禁用`,
+        });
       }
     } else if (normalized.provider && normalized.model) {
       const found = catalog.models.find(
@@ -317,9 +313,9 @@ export class SessionModelPreferenceService {
           item.model === normalized.model,
       );
       if (!found) {
-        throw new BadRequestException(
-          `模型「${normalized.provider}/${normalized.model}」不在当前可用清单内（可能不存在、已禁用、未配置密钥或受企业策略禁止）`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `模型「${normalized.provider}/${normalized.model}」不在当前可用清单内（可能不存在、已禁用、未配置密钥或受企业策略禁止）`,
+        });
       }
     }
 
@@ -430,20 +426,21 @@ export class SessionModelPreferenceService {
     const hasModel = rawModel.length > 0;
 
     if (hasAlias && (hasProvider || hasModel)) {
-      throw new BadRequestException(
-        "不能同时指定 alias 与 provider/model，请选择标准档位或显式模型之一",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "不能同时指定 alias 与 provider/model，请选择标准档位或显式模型之一",
+      });
     }
     if (!hasAlias && !hasProvider && !hasModel) {
-      throw new BadRequestException(
-        "必须提供 alias 或 provider + model；如需恢复默认请调用 DELETE",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "必须提供 alias 或 provider + model；如需恢复默认请调用 DELETE",
+      });
     }
     if (hasAlias) {
       if (!VALID_ALIAS_SET.has(rawAlias)) {
-        throw new BadRequestException(
-          `非法模型档位「${rawAlias}」，仅允许：${SESSION_MODEL_ALIAS_KEYS.join(" / ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `非法模型档位「${rawAlias}」，仅允许：${SESSION_MODEL_ALIAS_KEYS.join(" / ")}`,
+        });
       }
       return {
         alias: rawAlias as SessionModelAlias,
@@ -453,9 +450,9 @@ export class SessionModelPreferenceService {
     }
 
     if (!hasProvider || !hasModel) {
-      throw new BadRequestException(
-        "显式指定模型时必须同时提供非空的 provider 与 model",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "显式指定模型时必须同时提供非空的 provider 与 model",
+      });
     }
     return {
       alias: null,

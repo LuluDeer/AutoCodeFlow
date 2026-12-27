@@ -1,15 +1,9 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -146,11 +140,15 @@ function isUndefinedTableError(err: unknown): boolean {
 
 function resolveCaller(user: RequestUser | null | undefined): ResolvedCaller {
   if (!user) {
-    throw new ForbiddenException("Forbidden: authenticated caller required.");
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: "Forbidden: authenticated caller required.",
+    });
   }
   if (isApiKeyUser(user)) {
     if (!Number.isInteger(user.userId) || user.userId <= 0) {
-      throw new ForbiddenException("Forbidden: invalid API key caller.");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Forbidden: invalid API key caller.",
+      });
     }
     return {
       isAdmin: false,
@@ -159,7 +157,9 @@ function resolveCaller(user: RequestUser | null | undefined): ResolvedCaller {
     };
   }
   if (!Number.isInteger(user.id) || user.id <= 0) {
-    throw new ForbiddenException("Forbidden: invalid user identity.");
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: "Forbidden: invalid user identity.",
+    });
   }
   return {
     isAdmin: user.role === UserRole.ADMIN,
@@ -377,13 +377,14 @@ export class MemoryCrystallizerService {
 
       if (rawRows.length === 0) {
         if (!caller.isAdmin) {
-          throw new ForbiddenException(
-            "Forbidden: no accessible active memories found within caller grant scope.",
-          );
+          throw new AppError("STATUS_FORBIDDEN", {
+            detail:
+              "Forbidden: no accessible active memories found within caller grant scope.",
+          });
         }
-        throw new NotFoundException(
-          "No active memories found for the requested memoryIds.",
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: "No active memories found for the requested memoryIds.",
+        });
       }
 
       const employeeNames = await this.loadEmployeeNamesSafe(
@@ -409,9 +410,10 @@ export class MemoryCrystallizerService {
         });
         const target = clusters.find((c) => c.clusterId === clusterId);
         if (!target) {
-          throw new NotFoundException(
-            "Requested episodic cluster was not found within visible memories.",
-          );
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail:
+              "Requested episodic cluster was not found within visible memories.",
+          });
         }
         const idSet = new Set(target.memoryIds);
         selectedItems = pool.filter((item) => idSet.has(item.id));
@@ -434,9 +436,10 @@ export class MemoryCrystallizerService {
       }
 
       if (selectedItems.length === 0) {
-        throw new NotFoundException(
-          "No eligible active memories found to crystallize into an SOP draft.",
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail:
+            "No eligible active memories found to crystallize into an SOP draft.",
+        });
       }
     }
 
@@ -459,9 +462,9 @@ export class MemoryCrystallizerService {
   ): Promise<ArchiveStaleMemoriesResultDto> {
     const caller = resolveCaller(user);
     if (!caller.isAdmin) {
-      throw new ForbiddenException(
-        "Forbidden: only ADMIN may archive stale memories.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Forbidden: only ADMIN may archive stale memories.",
+      });
     }
 
     // Dry-run defaults to TRUE unless caller explicitly sets dryRun: false
@@ -691,7 +694,9 @@ export class MemoryCrystallizerService {
     const trimmed = value.trim();
     if (!trimmed) return null;
     if (!isUuidShape(trimmed)) {
-      throw new BadRequestException(`${field} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid UUID.`,
+      });
     }
     return trimmed;
   }
@@ -703,15 +708,17 @@ export class MemoryCrystallizerService {
   ): string[] | null {
     if (!values) return null;
     if (!Array.isArray(values) || values.length === 0) {
-      throw new BadRequestException(`${field} must be a non-empty array.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty array.`,
+      });
     }
     const deduped: string[] = [];
     const seen = new Set<string>();
     for (const raw of values) {
       if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-        throw new BadRequestException(
-          `${field} contains an invalid UUID value.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${field} contains an invalid UUID value.`,
+        });
       }
       const clean = raw.trim();
       if (!seen.has(clean)) {
@@ -720,9 +727,9 @@ export class MemoryCrystallizerService {
       }
     }
     if (deduped.length > maxLen) {
-      throw new BadRequestException(
-        `${field} exceeds maximum allowed batch size of ${maxLen}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} exceeds maximum allowed batch size of ${maxLen}.`,
+      });
     }
     return deduped;
   }
@@ -741,13 +748,15 @@ export class MemoryCrystallizerService {
       this.logger.warn(
         `[MemoryCrystallizer] employee_grant check failed (fail-closed): ${sanitizeSecrets(err instanceof Error ? err.message : String(err), { maxLength: 200 })}`,
       );
-      throw new ForbiddenException(
-        "Forbidden: active employee_grant required for requested employee.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Forbidden: active employee_grant required for requested employee.",
+      });
     }
-    throw new ForbiddenException(
-      "Forbidden: active employee_grant required for requested employee.",
-    );
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail:
+        "Forbidden: active employee_grant required for requested employee.",
+    });
   }
 
   private async loadVisibleActiveMemories(opts: {
