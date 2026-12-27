@@ -10,12 +10,15 @@
     "components/ExecutionTriggerProvenance.tsx",
     "components/PasswordStrengthMeter.tsx",
     "components/SecretsEditor.tsx",
+    "components/TableDensityToggle.tsx",
     "components/TaskImportModal.tsx",
     "components/TemplateImportModal.tsx",
     "components/dashboard/ExecutorHeatBars.tsx",
     "components/task-form/RuntimeVersionField.tsx",
     "components/task-form/TaskFormExecutorSection.tsx",
     "components/task-form/task-form-app-options.tsx",
+    "components/workbench/ApprovalCardFeedback.tsx",
+    "components/workbench/SlashCommandPopover.tsx",
     "components/workbench/WorkbenchSessionRail.tsx",
     "components/workbench/memory-hub/AggregatedMemorySection.tsx",
     "components/workbench/memory-hub/ExperienceHub.tsx",
@@ -90,6 +93,7 @@
     "pages/meeting-notes/ConclusionPanel.tsx",
     "pages/meeting-notes/MeetingNotesPanel.tsx",
     "pages/memory-hub/governance/GovernanceMemoryTable.tsx",
+    "pages/memory-hub/governance/MemoryGovernancePanel.tsx",
     "pages/my-credentials/CredentialCreateModal.tsx",
     "pages/my-credentials/CredentialPayloadFields.tsx",
     "pages/my-credentials/GrantsDrawer.tsx",
@@ -205,6 +209,10 @@
     "pages/llm-gateway/SpendCapPanel.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
     "pages/employee-detail/EmployeeLifecyclePanel.tsx": "取键来源是本地 kind 白名单（hire/regularize/transfer/offboard）查表映射 empDetail.lifecycle.kind.* 字面量键，值域受后端 CHECK 约束且已落进 zh/en，动态只是「由事件类型查表」，不存在运行期未知键名。",
     "pages/employee-detail/EmployeeReactivateAction.tsx": "取键来源是本地 NOT_RESTORED_KINDS 白名单（trigger/charter/grant/delegation）查表映射 empDetail.reactivate.item.* 字面量键，值域与后端回执枚举一致且已落进 zh/en，动态只是「由类别查表」，不存在运行期未知键名。",
-    "pages/personal-automations/CronPresetField.tsx": "取键来源是 cronPresets.ts 的 CRON_PRESETS[].labelKey：5 个静态字面量键（personalAutomations.cronPresets.weekdays9/daily830/hourly/every30m/custom）已落进 zh/en。"
+    "pages/personal-automations/CronPresetField.tsx": "取键来源是 cronPresets.ts 的 CRON_PRESETS[].labelKey：5 个静态字面量键（personalAutomations.cronPresets.weekdays9/daily830/hourly/every30m/custom）已落进 zh/en。",
+    "components/TableDensityToggle.tsx": "取键来源是 LABEL_KEY / HINT_KEY 显式映射表（table.density.* 字面量键），选项值域固定为三档。",
+    "components/workbench/ApprovalCardFeedback.tsx": "三元分支取固定字面量键 workbench.approval.kbdHintGrant / kbdHintDeny，无运行期拼接。",
+    "components/workbench/SlashCommandPopover.tsx": "取键来源是内建命令与 snippet 的 spec.titleKey/descKey（均为 workbench.slash.* 静态字面量），动态调用带 defaultValue 兜底。",
+    "pages/memory-hub/governance/MemoryGovernancePanel.tsx": "statusLabelKey(status) 取 memoryGov.status.* 显式映射表；status 值域 active/superseded/archived/pending_review 固定且键已落 zh/en。"
   }
 }

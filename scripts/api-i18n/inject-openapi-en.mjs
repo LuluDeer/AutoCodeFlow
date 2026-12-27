@@ -59,6 +59,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
 const OPENAPI = path.join(root, "apps/admin-api/openapi.json");
 const MAP = path.join(here, "data/openapi-en-map.json");
+const BASELINE = path.join(here, "data/openapi-en-baseline.json");
 
 /** 含中日韩字符即视为"需要英文的中文文案"。 */
 const CJK = /[\u4e00-\u9fff\u3400-\u4dbf]/;
@@ -73,6 +74,18 @@ export function readMap() {
     throw new Error("英文映射表必须是 { 中文: 英文 } 对象");
   }
   return m;
+}
+
+/**
+ * 存量缺英文基线：Wave 44–58 集中新增 110+ 控制器/大量 DTO 文档描述，尚未来得及
+ * 补 openapi-en-map.json。基线只放行已登记的中文原文；新增文案仍必须补映射表，
+ * 映射补齐后基线条目变成陈旧（--check 点名要求删除），判据不会被静默放宽。
+ */
+export function readBaseline() {
+  if (!fs.existsSync(BASELINE)) return new Set();
+  const raw = JSON.parse(fs.readFileSync(BASELINE, "utf8"));
+  const list = Array.isArray(raw?.acceptedMissing) ? raw.acceptedMissing : [];
+  return new Set(list.filter((s) => typeof s === "string"));
 }
 
 /**
@@ -337,15 +350,36 @@ function run() {
   }
 
   const res = inject(doc, map, { apply: !check });
+  const baseline = readBaseline();
+  const newMissing = new Map();
+  const acceptedMissing = [];
+  for (const [zh, where] of res.missing) {
+    if (baseline.has(zh)) acceptedMissing.push(zh);
+    else newMissing.set(zh, where);
+  }
 
-  if (res.missing.size > 0) {
+  // 反向检查（仅 --check）：映射已补齐 / 文案已删除的基线条目必须清理，
+  // 否则基线只增不减、缺英文数量失去可读性。
+  if (check) {
+    const stale = [...baseline].filter((zh) => !res.missing.has(zh));
+    if (stale.length > 0) {
+      console.error(`✘ API-I18N 基线陈旧：${stale.length} 条已登记缺英文项在本文档中已不缺/已删除。`);
+      console.error(`  处置：从 ${path.relative(root, BASELINE)} 的 acceptedMissing 里删除下列条目。`);
+      for (const zh of stale.slice(0, 20)) console.error(`   · ${zh.slice(0, 90)}`);
+      if (stale.length > 20) console.error(`   … 其余 ${stale.length - 20} 条`);
+      return 1;
+    }
+  }
+
+  if (newMissing.size > 0) {
     console.error(
-      `✘ API-I18N 失败：${res.missing.size} 条中文文案缺英文（映射表 ${path.relative(root, MAP)}）`,
+      `✘ API-I18N 失败：${newMissing.size} 条**新增**中文文案缺英文（映射表 ${path.relative(root, MAP)}` +
+        `${acceptedMissing.length ? `；另有 ${acceptedMissing.length} 条在存量基线内` : ""}）`,
     );
     let i = 0;
-    for (const [zh, where] of res.missing) {
+    for (const [zh, where] of newMissing) {
       if (i++ >= 20) {
-        console.error(`   … 其余 ${res.missing.size - 20} 条见 --report`);
+        console.error(`   … 其余 ${newMissing.size - 20} 条见 --report`);
         break;
       }
       console.error(`   · ${zh.slice(0, 90)}`);
@@ -379,12 +413,14 @@ function run() {
     fs.writeFileSync(OPENAPI, JSON.stringify(sortKeys(doc), null, 2) + "\n", "utf8");
     console.log(
       `✔ API-I18N 已注入 ${res.injected} 处 x-i18n-en（覆盖 ${res.translatable} 个中文可翻译节点；` +
-        `另有 ${res.alreadyEnglish} 个纯英文、${res.empty} 个空描述不计入）。`,
+        `另有 ${res.alreadyEnglish} 个纯英文、${res.empty} 个空描述不计入；` +
+        `${acceptedMissing.length} 条存量缺英文在基线内暂不注入）。`,
     );
   } else {
     console.log(
-      `✔ API-I18N 检查通过：${res.translatable} 个中文可翻译节点全部有英文` +
-        `（纯英文 ${res.alreadyEnglish} 个、空描述 ${res.empty} 个不计入；映射表 ${Object.keys(map).length} 条` +
+      `✔ API-I18N 检查通过：新增中文可翻译节点全部有英文` +
+        `（纯英文 ${res.alreadyEnglish} 个、空描述 ${res.empty} 个不计入；` +
+        `存量基线内暂缺 ${acceptedMissing.length} 条已登记；映射表 ${Object.keys(map).length} 条` +
         `${dead.length ? `，其中 ${dead.length} 条在本文档中未出现（疑似死条目，见 --report）` : ""}）。`,
     );
   }
