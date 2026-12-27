@@ -44,7 +44,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   const [level, setLevel] = useState<LogsLevelFilter>('all');
   const [query, setQuery] = useState('');
   const [following, setFollowing] = useState(true);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const [copied, setCopied] = useState(false);
   const [fullViewerOpen, setFullViewerOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -262,23 +262,23 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   }, [selected, showNotice, t]);
 
   const handleRefresh = useCallback(() => {
-    setSelected(null);
-    setLiveLines([]);
+    if (!selected) setLiveLines([]);
     setReloadKey((value) => value + 1);
     loadFiles();
-  }, [loadFiles]);
+  }, [loadFiles, selected]);
 
   return (
-    <div data-testid="logs-page" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-app text-fg-primary">
+    <div data-testid="logs-page" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel text-fg-primary">
       <div className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col gap-4 px-6 py-5">
-        <div className="shrink-0 [&_.page-header]:border-b-0 [&_.page-header]:bg-transparent [&_.page-header]:px-0 [&_.page-header]:py-0 [&_.page-header-description]:text-ui-caption [&_.page-header-title]:text-ui-xl">
-          <PageHeader
-            icon={<FileText className="size-4" aria-hidden="true" />}
-            title={t('logs.title')}
-            description={<span className="text-ui-caption">{t('logs.subtitle')}</span>}
-            meta={`${selected ? fileBasename(selected) : t('logs.live.label')} · ${t('logs.files.lines', lines.length)}`}
-          />
-        </div>
+        {/* PageHeader plain 变体保留默认 text-ui-xl 主标题 */}
+        <PageHeader
+          variant="plain"
+          className="shrink-0"
+          icon={<FileText className="size-4" aria-hidden="true" />}
+          title={t('logs.title')}
+          description={t('logs.subtitle')}
+          meta={`${selected ? fileBasename(selected) : t('logs.live.label')} · ${t('logs.files.lines', lines.length)}`}
+        />
         {notice ? (
           <div
             role={notice.kind === 'error' ? 'alert' : 'status'}
@@ -289,14 +289,14 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
             {notice.text}
           </div>
         ) : null}
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-card border border-border-subtle bg-surface">
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-card border border-border-default/80 bg-surface">
           <LogsFileRail
             t={t}
             files={files}
             filesError={filesError}
             fileQuery={fileQuery}
             selected={selected}
-            liveCount={liveLines.length}
+            liveCount={selected ? null : lines.length}
             lineCount={lines.length}
             onQueryChange={setFileQuery}
             onSelect={setSelected}

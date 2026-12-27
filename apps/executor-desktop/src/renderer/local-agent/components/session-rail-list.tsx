@@ -11,7 +11,7 @@ import type { LocalSessionView } from '../api';
 import { lt } from '../texts';
 import type { RailGroup, RailListMode, RailSortMode, RailViewMode } from './rail-organization';
 import {
-  RailArchivePanel, RailGroupManager, RailTimelineGroup, railLocaleOf, railText, useRailRuntime,
+  RailArchivePanel, RailGroupManager, RailTimelineGroup, fitRailMenu, moveRailMenuFocus, railLocaleOf, railText, useRailRuntime,
 } from './session-rail-parts';
 import {
   WORKSPACE_DRAG_MIME, applyWorkspaceOrder, moveWorkspaceByOffset, moveWorkspaceInOrder,
@@ -50,6 +50,30 @@ function projectBucketsInline(
   return buckets;
 }
 
+/** 只给同名目录补一个排重片段，不在列表摊开本地路径；同名上级也相同则用固定序号。 */
+function workspaceHints(buckets: RailProjectGroupsProps['buckets'], names: RailListProps['workspaceNames']): Map<string, string> {
+  const matches = new Map<string, string[]>();
+  for (const { key, label } of buckets) {
+    const name = names?.[key] || label;
+    const group = matches.get(name) ?? [];
+    group.push(key);
+    matches.set(name, group);
+  }
+  const hints = new Map<string, string>();
+  for (const group of matches.values()) {
+    if (group.length < 2) continue;
+    const sorted = group.slice().sort();
+    const parents = sorted.map((key) => {
+      const parts = key.split(/[\\/]/).filter(Boolean);
+      const parent = parts[parts.length - 2];
+      return /^(users|home)$/i.test(parts[parts.length - 3] ?? '') || /^[a-z]:$/i.test(parent) ? '' : parent;
+    });
+    const unique = new Set(parents).size === parents.length;
+    sorted.forEach((key, index) => hints.set(key, unique && parents[index] ? parents[index] : `#${index + 1}`));
+  }
+  return hints;
+}
+
 export interface RailListProps {
   pinned: LocalSessionView[];
   rest: LocalSessionView[];
@@ -66,7 +90,8 @@ export interface RailListProps {
   activeGroupId: string | null;
   expanded: Record<string, boolean>;
   labels: { active: string; recent: string; pinned: string; top: string; showMore: (n: number) => string; collapse: string; count: (n: number) => string };
-  renderRow: (item: LocalSessionView) => React.JSX.Element;
+  renderRow: (item: LocalSessionView, tabStop?: string) => React.JSX.Element;
+  rovingId?: string | null;
   onToggleGroup: (key: string) => void;
   onToggleExpand: (key: string) => void;
   onSelectGroup: (id: string | null) => void;
@@ -141,6 +166,7 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
   // 仅收起无命中的工作区，保留完整 bucketOrder，避免搜索时写坏拖动顺序。
   const visibleBuckets = bucketOrder.filter((bucket) => !(props.hiddenWorkspaces ?? []).includes(bucket.key)
     && (!props.filtering || bucket.sessions.length > 0));
+  const hints = workspaceHints(bucketOrder, props.workspaceNames);
 
   function commitWorkspaceOrder(next: string[]): void {
     if (next.length === 0) return;
@@ -184,7 +210,7 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
     : [];
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5 space-y-3">
+    <div data-rail-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1.5 space-y-3">
       {props.view === 'groups' ? (
         <>
           <RailGroupManager
@@ -198,7 +224,7 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
                 ? props.groups.find((group) => group.id === props.activeGroupId)?.name || labels.top
                 : labels.top}
             </h2>
-            <ul className="space-y-0.5">{pinned.map(props.renderRow)}{rest.map(props.renderRow)}</ul>
+            <ul className="space-y-0.5">{pinned.map(item => props.renderRow(item))}{rest.map(item => props.renderRow(item))}</ul>
           </section>
         </>
       ) : props.view === 'archived' ? (
@@ -212,19 +238,21 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
           {pinned.length > 0 ? (
             <section className="space-y-1" data-testid="wb-pinned-group">
               <h2 className="px-2 text-ui-xs font-medium tracking-wide text-fg-subtle">{labels.pinned}</h2>
-              <ul className="space-y-0.5">{pinned.map(props.renderRow)}</ul>
+              <ul className="space-y-0.5">{pinned.map(item => props.renderRow(item))}</ul>
             </section>
           ) : null}
           {props.listMode === 'project' ? (
             <RailProjectGroups
               props={props}
               buckets={visibleBuckets}
+              hints={hints}
               workspaceMenu={workspaceMenu}
               renamingWorkspace={renamingWorkspace}
               renameDraft={renameDraft}
               draggingWorkspace={draggingWorkspace}
               dropTarget={dropTarget}
               setWorkspaceMenu={setWorkspaceMenu}
+              setPendingFocusRoot={setPendingFocusRoot}
               setRenamingWorkspace={setRenamingWorkspace}
               setRenameDraft={setRenameDraft}
               setDraggingWorkspace={setDraggingWorkspace}
@@ -243,11 +271,11 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
             <>
               <section className="space-y-1">
                 <h2 className="px-2 text-ui-xs font-medium tracking-wide text-fg-subtle">{labels.active}</h2>
-                <ul className="space-y-0.5">{rest.filter((item) => item.status === 'running' || item.status === 'queued' || item.status === 'waiting_approval').map(props.renderRow)}</ul>
+                <ul className="space-y-0.5">{rest.filter((item) => item.status === 'running' || item.status === 'queued' || item.status === 'waiting_approval').map(item => props.renderRow(item))}</ul>
               </section>
               <section className="space-y-1">
                 <h2 className="px-2 text-ui-xs font-medium tracking-wide text-fg-subtle">{labels.recent}</h2>
-                <ul className="space-y-0.5">{rest.filter((item) => item.status !== 'running' && item.status !== 'queued' && item.status !== 'waiting_approval').map(props.renderRow)}</ul>
+                <ul className="space-y-0.5">{rest.filter((item) => item.status !== 'running' && item.status !== 'queued' && item.status !== 'waiting_approval').map(item => props.renderRow(item))}</ul>
               </section>
             </>
           )}
@@ -261,6 +289,7 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
 
 interface RailProjectGroupsProps {
   props: RailListProps;
+  hints: Map<string, string>;
   buckets: Array<{ key: string; label: string; sessions: LocalSessionView[] }>;
   workspaceMenu: string | null;
   renamingWorkspace: string | null;
@@ -268,6 +297,7 @@ interface RailProjectGroupsProps {
   draggingWorkspace: string | null;
   dropTarget: { key: string; position: WorkspaceDropPosition } | null;
   setWorkspaceMenu: React.Dispatch<React.SetStateAction<string | null>>;
+  setPendingFocusRoot: (key: string) => void;
   setRenamingWorkspace: React.Dispatch<React.SetStateAction<string | null>>;
   setRenameDraft: React.Dispatch<React.SetStateAction<string>>;
   setDraggingWorkspace: React.Dispatch<React.SetStateAction<string | null>>;
@@ -283,11 +313,15 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
   const { labels } = props;
   const {
     workspaceMenu, renamingWorkspace, renameDraft, draggingWorkspace, dropTarget,
-    setWorkspaceMenu, setRenamingWorkspace, setRenameDraft, setDraggingWorkspace, setDropTarget,
+    setWorkspaceMenu, setRenamingWorkspace, setRenameDraft, setDraggingWorkspace, setDropTarget, setPendingFocusRoot,
     commitWorkspaceRename, moveWorkspaceTo, handleWorkspaceKey,
   } = p;
+  const shownRows = visibleBuckets.flatMap(({ key, sessions }) => props.expanded[`collapsed:${key}`]
+    ? [] : props.expanded[key] ? sessions : sessions.slice(0, 5));
+  const tabStop = shownRows.some(item => item.id === props.rovingId) || props.pinned.some(item => item.id === props.rovingId)
+    ? props.rovingId : shownRows[0]?.id;
   return (
-    <div className="space-y-2">
+    <div className={props.filtering ? 'space-y-0.5' : 'space-y-2'}>
               {visibleBuckets.map((bucket) => {
                 const collapsed = props.expanded[`collapsed:${bucket.key}`] === true;
                 const open = props.expanded[bucket.key] === true;
@@ -295,6 +329,7 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                 const hidden = bucket.sessions.length - shown.length;
                 const menuOpen = workspaceMenu === bucket.key;
                 const displayLabel = props.workspaceNames?.[bucket.key] || bucket.label;
+                const hint = p.hints.get(bucket.key);
                 return (
                   <section
                     key={bucket.key}
@@ -357,14 +392,15 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                           <Input
                             inputSize="sm"
                             autoFocus
-                            className="h-6 min-w-0 flex-1 text-ui-xs"
+                            className="h-6 min-h-[var(--control-h-xs)] min-w-0 flex-1 text-ui-xs"
                             aria-label={lt('localWb4.rail.workspace.renameLabel')}
                             value={renameDraft}
                             onChange={(event) => setRenameDraft(event.target.value)}
                             onBlur={() => commitWorkspaceRename(bucket.key)}
                             onKeyDown={(event) => {
-                              if (event.key === 'Enter') { event.preventDefault(); commitWorkspaceRename(bucket.key); }
-                              if (event.key === 'Escape') { event.preventDefault(); setRenamingWorkspace(null); }
+                              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                              if (event.key === 'Enter') { event.preventDefault(); commitWorkspaceRename(bucket.key); setPendingFocusRoot(bucket.key); }
+                              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenamingWorkspace(null); setPendingFocusRoot(bucket.key); }
                             }}
                           />
                         </div>
@@ -374,7 +410,8 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                           data-testid="wb-workspace-drag"
                           data-workspace-root={bucket.key}
                           draggable
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left cursor-grab active:cursor-grabbing"
+                          className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left cursor-grab active:cursor-grabbing',
+                            props.filtering ? 'min-h-[26px]' : 'min-h-[28px]')}
                           aria-expanded={!collapsed} title={bucket.key}
                           aria-keyshortcuts="Control+Alt+ArrowUp Control+Alt+ArrowDown Home End"
                           onDragStart={(event) => {
@@ -393,13 +430,24 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                         >
                           <ChevronRight className={cn('size-3 shrink-0 text-fg-subtle transition-transform duration-150', !collapsed && 'rotate-90')} />
                           {collapsed ? <Folder className="size-3.5 shrink-0 text-fg-muted" /> : <FolderOpen className="size-3.5 shrink-0 text-fg-muted" />}
-                          <span className="truncate text-ui-xs font-medium text-fg-secondary">{displayLabel}</span>
-                          <GripVertical className="ml-auto size-3 shrink-0 text-fg-subtle" aria-hidden="true" />
+                          <span className="min-w-0 truncate text-ui-sm font-medium text-fg-secondary">{displayLabel}</span>
+                          {hint && <span className="max-w-[46%] shrink-0 truncate rounded bg-subtle px-1 text-ui-xs font-normal text-fg-muted" data-testid="wb-workspace-hint">{hint}</span>}
+                          <GripVertical className="ml-auto size-3 shrink-0 text-fg-subtle opacity-0 group-hover/proj:opacity-100 group-focus-within/proj:opacity-100" aria-hidden="true" />
                         </button>
                       )}
                       <div
                         data-workspace-menu-root={menuOpen ? '1' : undefined}
-                        className="relative flex w-[52px] shrink-0 items-center justify-end"
+                        className="relative flex h-[26px] w-[52px] shrink-0 items-center justify-end"
+                        onKeyDown={(event) => {
+                          if (!menuOpen || event.key !== 'Escape') return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          event.currentTarget.querySelector<HTMLButtonElement>('[data-testid="wb-workspace-menu-trigger"]')?.focus();
+                          setWorkspaceMenu(null);
+                        }}
+                        onBlur={(event) => {
+                          if (menuOpen && !event.currentTarget.contains(event.relatedTarget)) setWorkspaceMenu(null);
+                        }}
                       >
                         <span className={cn(
                           'shrink-0 rounded-full bg-subtle/80 px-1.5 text-ui-xs tabular-nums text-fg-subtle',
@@ -415,7 +463,7 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                             aria-label={lt('localWb4.rail.workspace.newSession')}
                             title={lt('localWb4.rail.workspace.newSession')}
                             onClick={() => props.onNewSessionInWorkspace?.(bucket.key)}
-                            className="flex size-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+                            className="flex size-[25px] items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
                           >
                             <Plus className="size-3.5" />
                           </button>
@@ -427,7 +475,7 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                             aria-label={lt('localWb4.rail.workspace.more')}
                             title={lt('localWb4.rail.workspace.more')}
                             onClick={() => setWorkspaceMenu(menuOpen ? null : bucket.key)}
-                            className="flex size-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+                            className="flex size-[25px] items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
                           >
                             <MoreHorizontal className="size-3.5" />
                           </button>
@@ -435,9 +483,12 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                           <div
                             role="menu"
                             aria-label={lt('localWb4.rail.workspace.more')}
-                            className="absolute right-0 top-full z-40 mt-1 w-44 rounded-xl border border-border-default bg-popover p-1 shadow-lg"
+                            ref={fitRailMenu}
+                            onKeyDown={moveRailMenuFocus}
+                            className="absolute right-0 top-full z-40 w-[184px] overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-1 shadow-lg [&>button]:min-h-[27px]"
                           >
                             <button
+                              autoFocus
                               type="button"
                               role="menuitem"
                               className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-ui-xs text-fg-primary hover:bg-menu-hover cursor-pointer"
@@ -503,7 +554,7 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                     ) : null}
                     {!collapsed ? (
                       <>
-                        <ul className="space-y-0.5 pl-3">{shown.map(props.renderRow)}</ul>
+                        <ul className="space-y-0.5 pl-3">{shown.map(item => props.renderRow(item, tabStop ?? undefined))}</ul>
                         {hidden > 0 ? (
                           <button
                             type="button" className="ml-3 rounded-md px-1.5 py-0.5 text-ui-xs text-accent hover:bg-menu-hover cursor-pointer"

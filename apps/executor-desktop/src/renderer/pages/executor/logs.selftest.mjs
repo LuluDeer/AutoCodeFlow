@@ -245,6 +245,7 @@ function findByType(node, type, out = null) {
 
   render(); strict.flush(); await settle(); render();
   ok(paneProps.lines.some((line) => line.text.includes('today history')), '首载展示当天历史');
+  eq(railProps.liveCount, paneProps.lines.length, '实时计数包括启动时读取的日志');
   eq(paneProps.loading, false, '首载完成后 loading=false');
 
   // 切到 A：effect 尚未执行（绘制先发生）也不能看到上一份日志。
@@ -257,6 +258,10 @@ function findByType(node, type, out = null) {
   eq(paneProps.lines.length, 0, '加载中不显示旧文件行');
   await settle(); render();
   ok(paneProps.lines.some((line) => line.text.includes('A history line')), 'A 的日志加载完成');
+  eq(railProps.liveCount, null, '查看历史文件时不以实时增量冒充当天总行数');
+  paneProps.onRefresh();
+  render(); strict.flush(); await settle(); render();
+  eq(railProps.selected.path, fileA.path, '刷新历史文件保持当前选择');
   eq(paneProps.error, null, 'A 加载成功无错误');
 
   // 切到 B：立即清掉 A，不能出现「B 文件名 + A 日志」。

@@ -229,6 +229,8 @@ export interface SessionPaneProps {
   onStatusChange?: (sessionId: string, status: string) => void;
   /** C1：检索命中定位 —— detail 加载后滚到该 seq 的步骤并短暂高亮（找不到则不滚）。 */
   focusSeq?: number | null;
+  /** 宿主（EmployeeCenter）已渲染唯一会话标题栏时隐藏重复标题，只保留紧凑状态与动作条。 */
+  hideTitle?: boolean;
 }
 
 export default function SessionPane({
@@ -239,6 +241,7 @@ export default function SessionPane({
   employeeAvatar,
   onStatusChange,
   focusSeq,
+  hideTitle = false,
 }: SessionPaneProps): React.JSX.Element {
   const [stream, setStream] = useState<EmployeeStreamState>(() => emptyEmployeeStreamState());
   const streamRef = useRef<EmployeeStreamState>(stream);
@@ -778,11 +781,18 @@ export default function SessionPane({
 
   return (
     <div ref={paneRootRef} className="flex min-h-0 flex-1 flex-col" data-testid="employee-session-pane">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2">
-        <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-fg-primary">
-          {detail?.session.title ?? tEmployee('employee.center.untitled')}
-        </span>
+      <div
+        className={`flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 ${
+          hideTitle ? 'min-h-8 py-1 bg-panel/60' : 'py-2'
+        }`}
+      >
+        {!hideTitle ? (
+          <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-fg-primary">
+            {detail?.session.title ?? tEmployee('employee.center.untitled')}
+          </span>
+        ) : null}
         {status ? <Badge tone={statusTone(status)}>{sessionStatusText(status)}</Badge> : null}
+        {hideTitle ? <span className="flex-1" aria-hidden="true" /> : null}
         {popoutSupported ? (
           <Button
             type="button"
@@ -918,13 +928,22 @@ export default function SessionPane({
         />
         {/* C3：上下文折叠只读小节（未折叠 / 读不到时**不占位**，读失败才显式提示）。 */}
         <SessionContextFoldSection state={folds} onRetry={reloadFolds} />
-        <SessionArtifactsSection
-          sessionId={sessionId}
-          active={active}
-          onArtifactsLoaded={setArtifacts}
-        />
-        <EmployeeLocalFileAsk sessionId={sessionId} active={active} />
-        <EmployeeLocalDirectoryAsk sessionId={sessionId} active={active} />
+        <details
+          className="mx-auto w-full max-w-3xl rounded-lg border border-border-subtle bg-subtle/30 px-3 py-2 text-ui-xs text-fg-secondary open:space-y-2"
+          open={artifacts === null || artifacts.length > 0}
+        >
+          <summary className="cursor-pointer font-medium">
+            {tEmployee('employee.session.resources')}
+            {artifacts?.length ? <span className="ml-1 tabular-nums">{artifacts.length}</span> : null}
+          </summary>
+          <SessionArtifactsSection
+            sessionId={sessionId}
+            active={active}
+            onArtifactsLoaded={setArtifacts}
+          />
+          <EmployeeLocalFileAsk sessionId={sessionId} active={active} />
+          <EmployeeLocalDirectoryAsk sessionId={sessionId} active={active} />
+        </details>
         {detail?.session.summary ? (
           <div className="mx-auto w-full max-w-3xl rounded-card border border-success/30 bg-success-soft/30 px-4 py-3">
             <div className="mb-1 text-ui-xs font-medium text-fg-secondary">
@@ -951,12 +970,14 @@ export default function SessionPane({
         />
 
         {/* C9：已决审批只读历史（写入口仍在上面「待审批」区块，这里没有按钮）。 */}
-        <SessionApprovalHistory
-          rows={approvalHistory}
-          state={historyState}
-          error={historyError}
-          onRetry={() => void refresh()}
-        />
+        {historyState !== 'ready' || approvalHistory.length > 0 ? (
+          <SessionApprovalHistory
+            rows={approvalHistory}
+            state={historyState}
+            error={historyError}
+            onRetry={() => void refresh()}
+          />
+        ) : null}
       </div>
 
       {/* C3：恢复提示（一次性、可关；草稿发出去/被清空后自然消失）。 */}

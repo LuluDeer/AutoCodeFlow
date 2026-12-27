@@ -189,6 +189,12 @@ const parts = loadTs('apps-parts.tsx', {
   const log = parts.readLogView({ lines: ['[INFO] hello', '[ERROR] failed'], totalLines: 5 }, 3, t, 'k');
   eq(log.lines.map((line) => line.level), ['info', 'error'], '日志行分类');
   eq(log.lines[0].id, 3, '增量行号连续');
+  const stable = parts.readLogView({ lines: [], totalLines: 5 }, 5, t, 'k', log);
+  eq(stable.lines, log.lines, '无新增时日志不闪空');
+  const appended = parts.readLogView({ lines: ['next'], totalLines: 6 }, 5, t, 'k', stable);
+  eq(appended.lines.map(line => line.id), [3, 4, 5], '轮询保留上一段日志');
+  eq(parts.readLogView({ lines: [], totalLines: 5 }, 5, t, 'k', appended).lines, appended.lines, '迟到轮询不吞掉新订阅行');
+  eq(parts.readLogView({ lines: ['new'], totalLines: 1 }, 6, t, 'k', appended).lines.length, 1, '轮转重建日志');
   eq(parts.readLogView({ reason: 'permission' }, 0, t, 'k').error, t('apps2.log.permission'), '权限失败有本地文案');
   eq(parts.readLogView({ missing: true }, 0, t, 'k').error, null, '首读缺文件是合法空态');
 }

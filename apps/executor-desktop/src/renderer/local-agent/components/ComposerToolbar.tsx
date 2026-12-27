@@ -269,7 +269,7 @@ export function ComposerToolbar({
         }) : (
           <div
             className={cn(
-              'relative inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
+              'relative inline-flex h-7 min-h-[28px] min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
               'focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring/30',
             )}
           >
@@ -318,7 +318,7 @@ export function ComposerToolbar({
               data-testid="wb-composer-options"
               aria-label={`${lt('localWb4.rail.moreActions')} · ${optionsLabel}${contextWarning ? ` ${context.text}` : ''}`}
               title={`${optionsLabel} · ${contextTitle}`}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-ui-sm text-fg-secondary hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring data-[state=open]:bg-menu-hover"
+              className="inline-flex h-7 min-h-[28px] cursor-pointer items-center gap-1 rounded-md px-1.5 text-ui-sm text-fg-secondary hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring data-[state=open]:bg-menu-hover"
             >
               <SlidersHorizontal className="size-3.5" aria-hidden="true" />
               {lt('localWb4.rail.moreActions')}

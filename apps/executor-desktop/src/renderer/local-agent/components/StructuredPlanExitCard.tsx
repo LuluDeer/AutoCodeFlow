@@ -876,14 +876,14 @@ export default function StructuredPlanExitCard({
                   handleAddPrefix();
                 }
               }}
-              className="h-7 min-w-0 flex-1 rounded-md border border-border-default bg-input px-2 font-mono text-ui-xs text-fg-primary placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50"
+              className="h-7 min-h-[var(--control-h-sm)] min-w-0 flex-1 rounded-md border border-border-default bg-input px-2 font-mono text-ui-xs text-fg-primary placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50"
             />
             <button
               type="button"
               data-testid="wb-plan-exit-prefix-add"
               disabled={busy || prefixDraft.trim() === ''}
               onClick={handleAddPrefix}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-default bg-elevated px-2.5 text-ui-xs font-medium text-fg-primary transition-colors duration-fast hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
+              className="inline-flex h-7 min-h-[var(--control-h-sm)] shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-default bg-elevated px-2.5 text-ui-xs font-medium text-fg-primary transition-colors duration-fast hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
             >
               <Plus aria-hidden="true" className="size-3.5" />
               {copy.prefixAdd}

@@ -112,80 +112,79 @@ export function SmartErrorDetectorBanner({
       data-confidence={detection.confidence}
       className={cn(
         'acf-fade-up motion-reduce:animate-none motion-reduce:transition-none',
-        'flex flex-wrap items-center justify-between gap-3 rounded-card border bg-elevated px-3.5 py-2.5 text-fg-primary shadow-xs',
+        'flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-elevated/95 px-3 py-2.5 text-fg-primary shadow-md backdrop-blur-sm',
         'transition-colors duration-fast ease-standard',
-        isDangerTone ? 'border-danger/30' : 'border-warning/30',
+        isDangerTone ? 'border-danger/35' : 'border-warning/35',
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <div className="flex min-w-0 flex-[1_1_480px] flex-wrap items-center gap-2">
         <div
           className={cn(
-            'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-control',
+            'flex size-6 shrink-0 items-center justify-center rounded-md',
             isDangerTone ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning',
           )}
           aria-hidden="true"
         >
-          <AlertTriangle className="size-4" />
+          <AlertTriangle className="size-3.5" />
         </div>
 
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className="text-ui-xs font-semibold text-fg-primary"
-              data-testid="smart-error-title"
-            >
-              {copy.bannerTitle}
-            </span>
+        <span
+          className="shrink-0 text-ui-caption font-semibold text-fg-primary"
+          data-testid="smart-error-title"
+        >
+          {copy.bannerTitle}
+        </span>
 
-            <Badge
-              tone={categoryTone}
-              size="sm"
-              data-testid="smart-error-category-badge"
-            >
-              {categoryLabel}
-            </Badge>
+        <Badge
+          tone={categoryTone}
+          size="sm"
+          className="shrink-0"
+          data-testid="smart-error-category-badge"
+        >
+          {categoryLabel}
+        </Badge>
 
-            {detection.redactionCount > 0 ? (
-              <Badge
-                tone="success"
-                size="sm"
-                data-testid="smart-error-redaction-badge"
-              >
-                <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
-                <span>{copy.redactedBadge(detection.redactionCount)}</span>
-              </Badge>
-            ) : (
-              <Badge
-                tone="neutral"
-                size="sm"
-                data-testid="smart-error-local-badge"
-              >
-                <ShieldCheck className="size-3 shrink-0 text-success" aria-hidden="true" />
-                <span>{copy.localOnlyBadge}</span>
-              </Badge>
-            )}
-          </div>
-
-          <p
-            className="min-w-0 truncate rounded-sm border border-border-subtle bg-subtle px-2 py-0.5 font-mono text-ui-xs text-fg-secondary"
-            title={detection.headline}
-            data-testid="smart-error-headline"
+        {detection.redactionCount > 0 ? (
+          <Badge
+            tone="success"
+            size="sm"
+            className="shrink-0"
+            data-testid="smart-error-redaction-badge"
           >
-            {detection.headline}
-          </p>
-        </div>
+            <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
+            <span>{copy.redactedBadge(detection.redactionCount)}</span>
+          </Badge>
+        ) : (
+          <Badge
+            tone="neutral"
+            size="sm"
+            className="shrink-0"
+            data-testid="smart-error-local-badge"
+          >
+            <ShieldCheck className="size-3 shrink-0 text-success" aria-hidden="true" />
+            <span>{copy.localOnlyBadge}</span>
+          </Badge>
+        )}
+
+        <p
+          className="min-w-0 flex-[1_1_200px] truncate rounded-sm border border-border-subtle bg-subtle px-2 py-1 font-mono text-ui-xs text-fg-secondary"
+          title={detection.headline}
+          data-testid="smart-error-headline"
+        >
+          {detection.headline}
+        </p>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
         <Button
           type="button"
-          variant="primary"
+          variant="secondary"
           size="sm"
           data-testid="smart-error-diagnose-btn"
           onClick={handleDiagnose}
         >
-          <Sparkles className="size-3.5" aria-hidden="true" />
+          <Sparkles className="size-3 text-accent" aria-hidden="true" />
           <span>{copy.diagnoseAction}</span>
         </Button>
         <Button
@@ -196,7 +195,7 @@ export function SmartErrorDetectorBanner({
           aria-label={copy.dismissAria}
           onClick={handleDismiss}
         >
-          <X className="size-3.5" aria-hidden="true" />
+          <X className="size-3" aria-hidden="true" />
           <span>{copy.dismissAction}</span>
         </Button>
       </div>
