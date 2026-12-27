@@ -1268,6 +1268,12 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "get_employee_skill_matrix",
     "preflight_tool_call_sandbox",
     "simulate_llm_failover_chaos",
+    // Wave 58 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道只读工具组（wave58-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的虚拟 MCP Hub Profile 列表、多数字员工圆桌讨论室列表、知识库分块索引健康度与运行时流量隔离通道状态，非内置 Agent 工具面。
+    "list_mcp_hub_profiles",
+    "list_employee_roundtables",
+    "get_kb_index_health",
+    "get_traffic_lanes_status",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。

@@ -27,7 +27,7 @@
 export type ToolTier = "readonly" | "mutating" | "destructive";
 
 /**
- * 96 个已注册工具的静态分级表（事实源）。
+ * 100 个已注册工具的静态分级表（事实源）。
  *
  * 定级依据：SDK 注解（readOnlyHint / destructiveHint）+ HTTP 方法 + 语义复核。
  * `access-policy.test.ts` 守两条不变量：
@@ -35,7 +35,7 @@ export type ToolTier = "readonly" | "mutating" | "destructive";
  *  2. 注解 readOnlyHint:true 的工具必须落在 readonly，destructiveHint:true 的必须落在 destructive。
  */
 export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
-  // ---- 只读（62） ----
+  // ---- 只读（66） ----
   tool_search: "readonly",
   list_applications: "readonly",
   get_application: "readonly",
@@ -98,6 +98,10 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   get_employee_skill_matrix: "readonly",
   preflight_tool_call_sandbox: "readonly",
   simulate_llm_failover_chaos: "readonly",
+  list_mcp_hub_profiles: "readonly",
+  list_employee_roundtables: "readonly",
+  get_kb_index_health: "readonly",
+  get_traffic_lanes_status: "readonly",
 
   // ---- 可变写操作（15） ----
   create_application: "mutating",

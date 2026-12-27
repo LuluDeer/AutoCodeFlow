@@ -1045,7 +1045,7 @@ export function resolveDtoEnum(spec, sources, enums) {
   }
   let expr = String(spec.arg ?? "")
     .replace(/\s+as\s+unknown\s+as\s+string\[\]\s*$/, "")
-    .replace(/\s+as\s+string\[\]\s*$/, "")
+    .replace(/\s+as\s+(?:readonly\s+)?string\[\]\s*$/, "")
     .trim();
   const obj = /^Object\.values\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)$/.exec(expr);
   if (obj) {

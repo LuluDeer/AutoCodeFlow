@@ -40,6 +40,7 @@ import {
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
   registerWave57EnterpriseTools,
+  registerWave58EnterpriseTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -65,6 +66,7 @@ const registerFns = [
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
   registerWave57EnterpriseTools,
+  registerWave58EnterpriseTools,
 ];
 
 function setup(): {
@@ -229,6 +231,11 @@ describe("tool registry surface", () => {
       "get_employee_skill_matrix",
       "preflight_tool_call_sandbox",
       "simulate_llm_failover_chaos",
+      // Wave 58 enterprise virtual MCP Hub profiles, roundtables, KB index health & traffic lanes read-only tools (4):
+      "list_mcp_hub_profiles",
+      "list_employee_roundtables",
+      "get_kb_index_health",
+      "get_traffic_lanes_status",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });

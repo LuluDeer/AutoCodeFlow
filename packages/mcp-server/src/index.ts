@@ -34,6 +34,7 @@ import {
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
   registerWave57EnterpriseTools,
+  registerWave58EnterpriseTools,
 } from "./tools";
 import { registerResources } from "./resources";
 import { registerPrompts } from "./prompts";
@@ -73,6 +74,7 @@ registerGovernanceTools(registering, apiRequest);
 registerWave55EnterpriseTools(registering, apiRequest);
 registerWave56EnterpriseTools(registering, apiRequest);
 registerWave57EnterpriseTools(registering, apiRequest);
+registerWave58EnterpriseTools(registering, apiRequest);
 
 // Read-only MCP Resources (5 ResourceTemplates) and enterprise Prompts (4 templates).
 // Resources are strictly read-only GET projections reusing apiRequest without adding privileges.

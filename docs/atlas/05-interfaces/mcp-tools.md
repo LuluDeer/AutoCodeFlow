@@ -1,5 +1,5 @@
-# MCP 工具地图（96 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **96** 个 server.tool，26 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
+# MCP 工具地图（100 个）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **100** 个 server.tool，27 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
 >
 > 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
 
@@ -43,7 +43,7 @@
 
 3. 创建弹窗里的明文 `acf_…` **只显示这一次**（服务端只存 SHA-256），复制后填进 `AUTOCODEFLOW_API_TOKEN`。
 
-API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 96 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`、`simulate_llm_failover_chaos`）及 JWT-only 工具（如 `list_expiring_credentials`、`list_orchestration_blueprints`、Wave 56 四个与 Wave 57 三个 `@Roles(ADMIN, USER)` 工具）需要走路线 B。
+API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 100 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`、`simulate_llm_failover_chaos`、`get_traffic_lanes_status`）及 JWT-only 工具（如 `list_expiring_credentials`、`list_orchestration_blueprints`、Wave 56 四个、Wave 57 三个与 Wave 58 三个 `@Roles(ADMIN, USER)` 工具）需要走路线 B。
 
 ### 路线 B：用户 JWT（只有它能用 ADMIN-only 工具）
 
@@ -69,7 +69,7 @@ acf config show                                    # 打印配置文件路径
 
 请求侧：30s 超时预算（`REQUEST_TIMEOUT_MS`）；工具调用即对应 REST 端点，因此同样受 scope / RBAC / 限流约束——建议给 Agent 建**独立低权用户或 readonly API Key**，而非共用 ADMIN。
 
-## 工具地图（按注册域分组，共 96 个）
+## 工具地图（按注册域分组，共 100 个）
 
 ### Task 域 — registerTaskTools（0 个）
 
@@ -305,6 +305,15 @@ acf config show                                    # 打印配置文件路径
 | `get_employee_skill_matrix` | environment?, status?, capability?, projectId?, spofOnly?, overlapThresholdPct? | 数字员工能力×环境覆盖矩阵、bus-factor-1 SPOF、Jaccard 角色重叠与零覆盖缺口诊断（GET /employees/skill-matrix，JWT-only (USER/ADMIN)，只读） |
 | `preflight_tool_call_sandbox` | toolName, args?, command?, riskTier?, projectId?, employeeId?, environment? | 单条工具调用四层干跑沙箱预检（POST /agent/tool-sandbox/preflight，JWT-only (USER/ADMIN)，零执行、零写库，返回风险分级与脱敏审计预览） |
 | `simulate_llm_failover_chaos` | disabledProviders?, rateLimitedModels?, latencyPenaltyByProviderMs?, budgetMode?, includeLiveWorkloads?, workloads? | 多 Provider LLM 故障演练与容灾韧性干跑模拟（POST /admin/llm-gateway/fallback-simulator/run，ADMIN only，零配置写与外部 LLM 调用，64 KiB 脱敏有界返回） |
+
+### 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道域 — registerWave58EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `list_mcp_hub_profiles` | enabled?, projectId? | 列出受控虚拟 MCP Hub Profile、实时投影工具数、命名空间路由规则、glob 过滤与渐进式 BM25 发现状态（GET /mcp-hub/profiles，JWT-only (USER/ADMIN)，64 KiB 脱敏有界返回） |
+| `list_employee_roundtables` | status?, projectId?, moderatorMode?, limit? | 列出当前用户可见的多数字员工结构化技术圆桌讨论室与席位/主持模式/轮次摘要（GET /roundtables，JWT-only (USER/ADMIN)，64 KiB 脱敏有界返回） |
+| `get_kb_index_health` | folderPath?, visibility? | 检查知识库文档分块覆盖率与过期分块健康统计（GET /kb-batch/index-health，JWT-only (USER/ADMIN)，存储异常时 fail-open 返回 degraded=true，只读） |
+| `get_traffic_lanes_status` | — | 获取运行时控制/交互/后台数据三条流量隔离通道的实时并发、利用率、放行与 429 削峰计数及挂起诊断快照缓冲数（GET /runtime-ops/traffic-lanes/status，ADMIN only，64 KiB 脱敏有界返回） |
 
 ## 与 REST 的对应关系要点
 

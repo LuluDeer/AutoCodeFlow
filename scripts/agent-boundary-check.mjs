@@ -693,6 +693,13 @@ console.log("── 1. 工具注册表 ──");
     "get_employee_skill_matrix",
     "preflight_tool_call_sandbox",
     "simulate_llm_failover_chaos",
+    // Wave 58 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道只读工具组（wave58-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/桌面助手/值班巡检）的虚拟 MCP Hub Profile 列表、多数字员工圆桌讨论室列表、
+    // 知识库分块索引健康度与运行时流量隔离通道实时并发/削峰状态，非内置 Agent 推理循环默认工具面，刻意排除。
+    "list_mcp_hub_profiles",
+    "list_employee_roundtables",
+    "get_kb_index_health",
+    "get_traffic_lanes_status",
   ];
 
   const ungated = mcpNames.filter(
