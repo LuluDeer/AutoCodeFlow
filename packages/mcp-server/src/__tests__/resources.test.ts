@@ -534,4 +534,137 @@ describe("MCP Resources (5 read-only ResourceTemplates)", () => {
       Buffer.byteLength(JSON.stringify(parsed2.nodeRuns), "utf8"),
     ).toBeLessThanOrEqual(MAX_RESPONSE_FIELD_BYTES);
   });
+
+  it("MCP SDK 1.32 list callbacks enumerate bounded resources across all 5 templates and scrub URL credentials", async () => {
+    const call = vi.fn(async (_method: string, path: string) => {
+      if (path.startsWith("/sop?")) {
+        return {
+          items: [
+            {
+              slug: "prod-failover",
+              title: "Prod Failover https://admin:pw@ops.local",
+              description: "Failover runbook",
+            },
+            { slug: "../invalid", title: "Should Skip" },
+          ],
+        };
+      }
+      if (path.startsWith("/employees?")) {
+        return {
+          data: [
+            { id: VALID_UUID_1, name: "SRE Bot", title: "On-Call Responder" },
+            { id: "bad-id", name: "Skip Me" },
+          ],
+        };
+      }
+      if (path.startsWith("/tasks/executions/all?")) {
+        return {
+          data: [{ id: VALID_UUID_2, taskName: "nightly-etl", status: "failed" }],
+        };
+      }
+      if (path.startsWith("/kb-docs?")) {
+        return {
+          data: [
+            { id: VALID_UUID_3, title: "Redis Handbook", folder: "sre/db" },
+          ],
+        };
+      }
+      if (path.startsWith("/orchestration-runs?")) {
+        return {
+          items: [
+            { id: VALID_UUID_4, state: "waiting", traceId: "trace-1" },
+          ],
+        };
+      }
+      return { items: [] };
+    });
+    const { client } = await createConnectedClient(call as unknown as ApiCall);
+
+    const listed = await client.listResources();
+    const uris = listed.resources.map((r) => r.uri);
+    expect(uris).toEqual([
+      "acf://sops/prod-failover",
+      `acf://employees/${VALID_UUID_1}/profile`,
+      `acf://executions/${VALID_UUID_2}/timeline`,
+      `acf://kb/${VALID_UUID_3}`,
+      `acf://orchestration/runs/${VALID_UUID_4}`,
+    ]);
+    expect(listed.resources[0].name).not.toContain(":pw@");
+    expect(listed.resources[0].name).toContain("https://[redacted]@ops.local");
+  });
+
+  it("list callbacks fail open with empty arrays when API calls return 403/500/network errors", async () => {
+    const call = vi.fn(async (_method: string, path: string) => {
+      if (path.startsWith("/kb-docs?")) {
+        return {
+          data: [{ id: VALID_UUID_3, title: "Only Accessible Doc" }],
+        };
+      }
+      throw new Error("API error (403): Forbidden");
+    });
+    const { client } = await createConnectedClient(call as unknown as ApiCall);
+
+    const partial = await client.listResources();
+    expect(partial.resources.map((r) => r.uri)).toEqual([
+      `acf://kb/${VALID_UUID_3}`,
+    ]);
+
+    const totalFailCall = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+    const { client: failingClient } = await createConnectedClient(
+      totalFailCall as unknown as ApiCall,
+    );
+    const empty = await failingClient.listResources();
+    expect(empty.resources).toEqual([]);
+  });
+
+  it("complete callbacks suggest bounded matching identifiers and fail open on API errors", async () => {
+    const call = vi.fn(async (_method: string, path: string) => {
+      if (path.startsWith("/sop?")) {
+        return {
+          items: [
+            { slug: "prod-db-failover", title: "Production DB Failover" },
+            { slug: "staging-deploy", title: "Staging Deploy" },
+            { slug: "prod-cache-flush", title: "Cache Flush" },
+            { slug: "../bad-slug", title: "Invalid" },
+          ],
+        };
+      }
+      if (path.startsWith("/employees?")) {
+        return {
+          data: [
+            { id: VALID_UUID_1, name: "SRE On-Call", title: "Incident Bot" },
+            { id: VALID_UUID_2, name: "Finance Analyst", title: "Reports" },
+          ],
+        };
+      }
+      throw new Error("API error (500): Internal error");
+    });
+    const { client } = await createConnectedClient(call as unknown as ApiCall);
+
+    const sopCompletions = await client.complete({
+      ref: { type: "ref/resource", uri: "acf://sops/{slug}" },
+      argument: { name: "slug", value: "prod" },
+    });
+    expect(sopCompletions.completion.values).toEqual([
+      "prod-db-failover",
+      "prod-cache-flush",
+    ]);
+
+    // Label matching works for UUID-keyed templates too
+    const empCompletions = await client.complete({
+      ref: {
+        type: "ref/resource",
+        uri: "acf://employees/{employeeId}/profile",
+      },
+      argument: { name: "employeeId", value: "sre" },
+    });
+    expect(empCompletions.completion.values).toEqual([VALID_UUID_1]);
+
+    // Fail-open when backend returns an error
+    const failedCompletions = await client.complete({
+      ref: { type: "ref/resource", uri: "acf://kb/{docId}" },
+      argument: { name: "docId", value: "111" },
+    });
+    expect(failedCompletions.completion.values).toEqual([]);
+  });
 });

@@ -32,6 +32,54 @@ import { RESOURCE_TEMPLATES } from "./resources";
 
 export const DEFAULT_DOCTOR_TIMEOUT_MS = 10_000;
 
+/**
+ * Registered MCP tools whose backing admin-api endpoints require a user JWT
+ * and/or ADMIN role (API keys receive 401 API_KEY_JWT_ONLY_SURFACE or 403).
+ * Verified against registered tool descriptions by `doctor.test.ts`.
+ */
+export const JWT_OR_ADMIN_TOOL_NAMES: readonly string[] = [
+  "create_application",
+  "update_application",
+  "delete_application",
+  "analyze_application",
+  "create_mutex_group",
+  "update_mutex_group",
+  "delete_mutex_group",
+  "upgrade_deployment",
+  "stop_deployment",
+  "list_pending_approvals",
+  "approve_deployment",
+  "reject_deployment",
+  "cancel_deployment",
+  "sop_list",
+  "sop_get",
+  "sop_assignments_pending",
+  "agent_session_list",
+  "agent_session_get",
+  "sop_clarification_reply",
+  "send_agent_message",
+  "cancel_agent_session",
+  "decide_agent_approval",
+  "get_event_subscriptions_health",
+  "list_expiring_credentials",
+  "search_mcp_cached_tools",
+  "verify_evidence_pack",
+  "probe_mcp_server",
+  "get_ops_briefing",
+  "preflight_employee",
+  "explain_policy",
+  "simulate_change_impact",
+  "get_delivery_diagnostics",
+  "run_control_plane_doctor",
+  "preview_doctor_fix",
+  "preview_env_promotion",
+  "list_orchestration_blueprints",
+  "classify_shell_readonly",
+  "inspect_cron_fleet_clashes",
+  "inspect_capability_surface",
+  "search_mcp_tools_bm25",
+] as const;
+
 export type CredentialSource =
   | "AUTOCODEFLOW_API_KEY"
   | "AUTOCODEFLOW_API_TOKEN"
@@ -109,6 +157,7 @@ export interface DoctorReport {
   connectivity: DoctorConnectivityCheck;
   auth: DoctorAuthCheck;
   policy: DoctorPolicyReport;
+  warnings: string[];
 }
 
 export interface DoctorOptions {
@@ -630,6 +679,16 @@ export async function diagnoseMcpServer(
     timeoutMs,
   );
 
+  const warnings: string[] = [];
+  if (auth.credentialKind === "api_key") {
+    warnings.push(
+      `API key credential detected (${auth.source ?? "AUTOCODEFLOW_API_KEY"}): ` +
+        `${JWT_OR_ADMIN_TOOL_NAMES.length} of ${policy.tools.total} registered tools require a user JWT and/or ADMIN role ` +
+        `(they will return 401/403 when called with an API key). Use AUTOCODEFLOW_API_TOKEN with a user JWT ` +
+        `(and optionally AUTOCODEFLOW_API_REFRESH_TOKEN) to access ADMIN or JWT-only tools.`,
+    );
+  }
+
   return {
     ok: connectivity.ok && auth.ok,
     version,
@@ -638,6 +697,7 @@ export async function diagnoseMcpServer(
     connectivity,
     auth,
     policy,
+    warnings,
   };
 }
 
@@ -742,6 +802,13 @@ export function formatDoctorText(report: DoctorReport): string {
   lines.push(
     `       Resources: ${pol.resources} read-only templates | Prompts: ${pol.prompts} enterprise templates`,
   );
+
+  if (report.warnings.length > 0) {
+    lines.push("");
+    for (const warning of report.warnings) {
+      lines.push(`[WARN] ${warning}`);
+    }
+  }
 
   lines.push("");
   lines.push(

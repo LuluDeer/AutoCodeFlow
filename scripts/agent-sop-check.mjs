@@ -72,7 +72,7 @@ function readMcpToolSurface(rootDir) {
     }
   }
   const text = files.map((f) => readFileSync(f, "utf8")).join("\n");
-  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z_]+)"/g)].map((m) => m[1]);
+  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
   return { files, text, names };
 }
 
@@ -1250,6 +1250,18 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "simulate_change_impact",
     "check_maintenance_windows",
     "get_delivery_diagnostics",
+    // Wave 55 企业巡检与晋升只读工具组（wave55-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的只读控制面巡检、干跑自愈预演、环境晋升预检与编排蓝图目录查询，非内置 Agent 工具面。
+    "run_control_plane_doctor",
+    "preview_doctor_fix",
+    "preview_env_promotion",
+    "list_orchestration_blueprints",
+    // Wave 56 企业安全分类、Cron 错峰治理、能力权限面与 BM25 工具检索只读工具组（wave56-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的离线 Shell 只读分类、集群 Cron 错峰分析、能力权限面检查与 BM25 工具检索，非内置 Agent 工具面。
+    "classify_shell_readonly",
+    "inspect_cron_fleet_clashes",
+    "inspect_capability_surface",
+    "search_mcp_tools_bm25",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。

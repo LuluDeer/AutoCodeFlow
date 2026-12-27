@@ -93,7 +93,7 @@ function readMcpToolSurface(rootDir) {
     }
   }
   const text = files.map((f) => readFileSync(f, "utf8")).join("\n");
-  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z_]+)"/g)].map((m) => m[1]);
+  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
   return { files, text, names };
 }
 
@@ -672,6 +672,20 @@ console.log("── 1. 工具注册表 ──");
     "simulate_change_impact",
     "check_maintenance_windows",
     "get_delivery_diagnostics",
+    // Wave 55 企业巡检、修复预演、环境晋升预检与编排蓝图只读工具组（wave55-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/发布值班）的只读控制面巡检、干跑自愈预演、晋升包预检与
+    // 内置编排蓝图目录浏览，属运维/治理操作面（前 3 个为 ADMIN-only），非内置 Agent 推理循环默认工具面，刻意排除。
+    "run_control_plane_doctor",
+    "preview_doctor_fix",
+    "preview_env_promotion",
+    "list_orchestration_blueprints",
+    // Wave 56 企业安全分类、Cron 错峰治理、能力权限面与 BM25 工具检索只读工具组（wave56-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/桌面助手/安全巡检）的离线 Shell 只读分类、集群 Cron 惊群分析、
+    // 能力 7 维声明权限面检查与 Okapi BM25 延迟工具检索，非内置 Agent 推理循环默认工具面，刻意排除。
+    "classify_shell_readonly",
+    "inspect_cron_fleet_clashes",
+    "inspect_capability_surface",
+    "search_mcp_tools_bm25",
   ];
 
   const ungated = mcpNames.filter(

@@ -104,6 +104,13 @@ function routeTokens(raw) {
     .map(stemRouteToken);
 }
 
+/** 按完整标识符/词边界匹配，避免 `toolSearch` 误命中 `toolSearchMicrocompactService` 这类前缀子串。 */
+function containsWholeToken(haystack, needle) {
+  if (!needle) return false;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(haystack);
+}
+
 /** 找 local 工具在 controller 里疑似对应的后端路由；找不到返回 null。 */
 function findLocalBackendRoute(toolName, controllerSources) {
   if (!Array.isArray(controllerSources) || controllerSources.length === 0) return null;
@@ -115,7 +122,7 @@ function findLocalBackendRoute(toolName, controllerSources) {
     const file = typeof source === "string" ? "(controller)" : (source.file ?? "(controller)");
     const stripped = stripComments(text);
     const camel = name.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
-    if (name && (stripped.includes(name) || (camel !== name && stripped.includes(camel)))) {
+    if (name && (containsWholeToken(stripped, name) || (camel !== name && containsWholeToken(stripped, camel)))) {
       return `${file}（源码里出现工具名 ${JSON.stringify(name)}）`;
     }
     if (wanted.length === 0) continue;
@@ -1142,7 +1149,7 @@ export function parseControllerMethods(rawText) {
     // 那是 Swagger 元数据，删掉不影响运行期接收）。`@Query("x")` 与 `@Query() dto: Dto`
     // 两种形态都要认；`@Param("x")` 用于把路径参数从 ghost 判据里排除。
     const queryParams = [...params.matchAll(/@Query\(\s*["'`]([^"'`]+)["'`]\s*\)/g)].map((x) => x[1]);
-    const queryDtoM = /@Query\(\)\s*[A-Za-z0-9_$]+\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
+    const queryDtoM = /@Query\(\)\s*[A-Za-z0-9_$]+\s*\??\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
     const paramNames = [...params.matchAll(/@Param\(\s*["'`]([^"'`]+)["'`]/g)].map((x) => x[1]);
     out.push({
       verb: m[1].toUpperCase(),

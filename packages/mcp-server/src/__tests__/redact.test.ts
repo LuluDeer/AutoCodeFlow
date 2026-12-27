@@ -239,6 +239,7 @@ describe('SEC-MCP-REDACT 变体键名（归一化判据）', () => {
       tokenType: 'Bearer',
       secretName: 'prod-signing',
       secretType: 'hmac-sha256',
+      matchedTokens: ['execution', 'logs'],
       budget: { maxTokens: 4000 },
       contextFoldLedger: [{ tokensBefore: 900, tokensAfter: 400, maxTokens: 4000 }],
     };
@@ -262,8 +263,9 @@ describe('SEC-MCP-REDACT 变体键名（归一化判据）', () => {
       tokenType: 'Bearer',
       secretName: 'prod-signing',
       secretType: 'hmac-sha256',
+      matchedTokens: ['execution', 'logs'],
     })) {
-      expect(out[key], key).toBe(expected);
+      expect(out[key], key).toEqual(expected);
     }
     expect(out.budget.maxTokens).toBe(4000);
     // 嵌套在 jsonb 列里的同名字段也照此处理（agent_session_get 的 contextFoldLedger）
@@ -286,6 +288,9 @@ describe('SEC-MCP-REDACT 变体键名（归一化判据）', () => {
       'secretsCount',
       'tokenInput',
       'tokenOutput',
+      // matchedTokens（复数 BM25 词元列表）放行，但单数 matchedToken 与 matchedAccessToken 仍必须剥
+      'matchedToken',
+      'matchedAccessToken',
       // 容器词不在任何限定词白名单里（收进来就等于给 secretCache 开后门）
       'secretCache',
       'tokenStore',

@@ -1,7 +1,7 @@
 /**
  * PKG-03（S4-4）破坏性收敛闸单测：
  *
- * 1. 分级表覆盖不变量：TOOL_TIERS 键集合 == 运行时实际注册集合（84 个），防新增工具漏定级。
+ * 1. 分级表覆盖不变量：TOOL_TIERS 键集合 == 运行时实际注册集合（92 个），防新增工具漏定级。
  * 2. 注解不变量：readOnlyHint:true → readonly；destructiveHint:true → destructive。
  * 3. decideAccess 策略矩阵：默认拒绝破坏性；白名单 / wildcard 放行；只读模式全拒写；
  *    只读工具任何模式下不受影响。
@@ -9,6 +9,9 @@
  * 5. readAccessPolicy 环境变量解析。
  */
 import { describe, it, expect, vi } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 
 import {
@@ -26,6 +29,8 @@ import {
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
   registerGovernanceTools,
+  registerWave55EnterpriseTools,
+  registerWave56EnterpriseTools,
   withStructuredToolErrors,
 } from "../tools";
 import {
@@ -54,6 +59,8 @@ const registerFns = [
   registerEnterpriseTools,
   registerWave48DiagnosticTools,
   registerGovernanceTools,
+  registerWave55EnterpriseTools,
+  registerWave56EnterpriseTools,
 ];
 
 function collectRegistered(): {
@@ -77,7 +84,7 @@ function collectRegistered(): {
   const call = vi.fn().mockResolvedValue({ ok: true });
   for (const fn of registerFns) fn(fakeServer as never, call as never);
   // tool_search 由结构化错误包装器注册（tools.ts 的 withStructuredToolErrors），
-  // 与 index.ts 的真实装配一致，这里同样过一遍以收集全部 84 个。
+  // 与 index.ts 的真实装配一致，这里同样过一遍以收集全部 92 个。
   withStructuredToolErrors(fakeServer as never);
   return { names, annotations };
 }
@@ -85,10 +92,10 @@ function collectRegistered(): {
 const DEFAULT_POLICY: AccessPolicy = { readonlyMode: false, allowDestructive: new Set() };
 
 describe("分级表覆盖不变量", () => {
-  it("分级表恰好覆盖全部已注册工具（实测 84 个），无多余 / 缺失", () => {
+  it("分级表恰好覆盖全部已注册工具（实测 92 个），无多余 / 缺失", () => {
     const { names } = collectRegistered();
-    expect(names).toHaveLength(84);
-    expect(new Set(names).size).toBe(84);
+    expect(names).toHaveLength(92);
+    expect(new Set(names).size).toBe(92);
     expect(Object.keys(TOOL_TIERS).sort()).toEqual([...new Set(names)].sort());
   });
 
@@ -168,20 +175,60 @@ describe("readAccessPolicy 环境变量解析", () => {
 });
 
 describe("denyAccessResult 回执形状", () => {
-  it("破坏性拒绝：isError 且消息给出白名单开启方式", () => {
+  it("破坏性拒绝：isError + 消息给出白名单开启方式 + structuredContent", () => {
     const res = denyAccessResult("delete_task", "destructive", "destructive_disabled");
     expect(res.isError).toBe(true);
     const body = JSON.parse(res.content[0].text);
     expect(body.error).toBe("MCP_DESTRUCTIVE_TOOL_DISABLED");
     expect(body.message).toContain("AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE");
+    expect(res.structuredContent).toEqual({
+      ok: false,
+      errorCode: "MCP_DESTRUCTIVE_TOOL_DISABLED",
+      tier: "destructive",
+      tool: "delete_task",
+    });
   });
 
-  it("只读模式拒绝：isError 且消息给出只读模式说明", () => {
+  it("只读模式拒绝：isError + 消息给出只读模式说明 + structuredContent", () => {
     const res = denyAccessResult("create_task", "mutating", "readonly_mode");
     expect(res.isError).toBe(true);
     const body = JSON.parse(res.content[0].text);
     expect(body.error).toBe("MCP_READONLY_MODE");
     expect(body.message).toContain("AUTOCODEFLOW_MCP_READONLY");
+    expect(res.structuredContent).toEqual({
+      ok: false,
+      errorCode: "MCP_READONLY_MODE",
+      tier: "mutating",
+      tool: "create_task",
+    });
+  });
+
+  it("真实 MCP 协议往返：withAccessGuard 拒绝时保留 structuredContent", async () => {
+    const server = new McpServer({ name: "access-guard-e2e", version: "0.0.0" });
+    const guarded = withAccessGuard(server, DEFAULT_POLICY);
+    guarded.tool(
+      "delete_task",
+      "Delete task",
+      {},
+      { destructiveHint: true },
+      async () => ({ content: [{ type: "text", text: "should-not-run" }] }),
+    );
+    const [clientT, serverT] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverT);
+    const client = new Client({ name: "access-guard-client", version: "0.0.0" });
+    await client.connect(clientT);
+
+    const res: any = await client.callTool({
+      name: "delete_task",
+      arguments: {},
+    });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toEqual({
+      ok: false,
+      errorCode: "MCP_DESTRUCTIVE_TOOL_DISABLED",
+      tier: "destructive",
+      tool: "delete_task",
+    });
   });
 });
 

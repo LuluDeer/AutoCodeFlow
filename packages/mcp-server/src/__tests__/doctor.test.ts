@@ -4,8 +4,33 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { parseCliArgs } from "../index";
-import { computePolicyReport, runDoctor, scrubSecrets } from "../doctor";
-import { readAccessPolicy } from "../access-policy";
+import {
+  JWT_OR_ADMIN_TOOL_NAMES,
+  computePolicyReport,
+  runDoctor,
+  scrubSecrets,
+} from "../doctor";
+import { TOOL_TIERS, readAccessPolicy } from "../access-policy";
+import { PROMPT_CATALOG } from "../prompts";
+import {
+  registerApplicationTools,
+  registerAuditTools,
+  registerDeploymentTools,
+  registerEmployeeTools,
+  registerEnterpriseTools,
+  registerExecutorTools,
+  registerGovernanceTools,
+  registerWave55EnterpriseTools,
+  registerWave56EnterpriseTools,
+  registerMutexTools,
+  registerObservabilityTools,
+  registerProjectTools,
+  registerSopTools,
+  registerTaskTools,
+  registerTurnaroundTools,
+  registerWave48DiagnosticTools,
+  withStructuredToolErrors,
+} from "../tools";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -95,17 +120,24 @@ describe("runDoctor", () => {
       executorsOnline: 3,
     });
     expect(textRun.report.policy.tools).toEqual({
-      total: 84,
-      enabled: 65,
+      total: 92,
+      enabled: 73,
       blocked: 19,
-      readonly: { total: 50, enabled: 50, blocked: 0 },
+      readonly: { total: 58, enabled: 58, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 0, blocked: 19 },
     });
     expect(textRun.report.policy.resources).toBe(5);
-    expect(textRun.report.policy.prompts).toBe(4);
+    expect(textRun.report.policy.prompts).toBe(PROMPT_CATALOG.length);
+    expect(textRun.report.policy.prompts).toBe(7);
+    expect(textRun.report.warnings).toHaveLength(1);
+    expect(textRun.report.warnings[0]).toContain(
+      `${JWT_OR_ADMIN_TOOL_NAMES.length} of 92`,
+    );
+    expect(textRun.report.warnings[0]).toContain("user JWT");
     expect(textRun.output).toContain("[PASS] Connectivity");
     expect(textRun.output).toContain("[PASS] Credential");
+    expect(textRun.output).toContain("[WARN] API key credential detected");
     expect(textRun.output).toContain("Status: OK");
     expect(textRun.output).not.toContain(secretKey);
     expect(textRun.output).not.toContain("acf_live_");
@@ -119,7 +151,9 @@ describe("runDoctor", () => {
     expect(jsonRun.output).not.toContain(secretKey);
     const parsed = JSON.parse(jsonRun.output);
     expect(parsed.ok).toBe(true);
-    expect(parsed.policy.tools.total).toBe(84);
+    expect(parsed.policy.tools.total).toBe(92);
+    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings[0]).toContain("401/403");
   });
 
   it("falls back /health/ready → /health and validates JWT identity via /auth/profile without leaking tokens", async () => {
@@ -168,6 +202,8 @@ describe("runDoctor", () => {
       username: "ops-admin",
       role: "admin",
     });
+    expect(result.report.warnings).toEqual([]);
+    expect(result.output).not.toContain("[WARN]");
     expect(result.output).not.toContain(jwt);
     expect(result.output).not.toContain(refresh);
     expect(result.output).not.toContain("signature_secret_xyz");
@@ -312,10 +348,10 @@ describe("runDoctor", () => {
     );
     expect(readonlyPolicy.readonlyMode).toBe(true);
     expect(readonlyPolicy.tools).toEqual({
-      total: 84,
-      enabled: 50,
+      total: 92,
+      enabled: 58,
       blocked: 34,
-      readonly: { total: 50, enabled: 50, blocked: 0 },
+      readonly: { total: 58, enabled: 58, blocked: 0 },
       mutating: { total: 15, enabled: 0, blocked: 15 },
       destructive: { total: 19, enabled: 0, blocked: 19 },
     });
@@ -331,10 +367,10 @@ describe("runDoctor", () => {
       "update_task",
     ]);
     expect(allowlistPolicy.tools).toEqual({
-      total: 84,
-      enabled: 67,
+      total: 92,
+      enabled: 75,
       blocked: 17,
-      readonly: { total: 50, enabled: 50, blocked: 0 },
+      readonly: { total: 58, enabled: 58, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 2, blocked: 17 },
     });
@@ -344,10 +380,10 @@ describe("runDoctor", () => {
     );
     expect(wildcardPolicy.allowDestructiveMode).toBe("all");
     expect(wildcardPolicy.tools).toEqual({
-      total: 84,
-      enabled: 84,
+      total: 92,
+      enabled: 92,
       blocked: 0,
-      readonly: { total: 50, enabled: 50, blocked: 0 },
+      readonly: { total: 58, enabled: 58, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 19, blocked: 0 },
     });
@@ -431,5 +467,58 @@ describe("runDoctor", () => {
     expect(result.output).not.toContain("opaque_upstream_bearer_token");
     expect(result.report.auth.error).toContain("Bearer [redacted]");
     expect(result.report.auth.error).toContain("token=[redacted]");
+  });
+
+  it("JWT_OR_ADMIN_TOOL_NAMES stays aligned with registered ADMIN-only and JWT-only tool descriptions", () => {
+    const descriptions = new Map<string, string>();
+    const fakeServer = {
+      _registeredTools: {},
+      tool: (name: string, description: string) => {
+        descriptions.set(name, description);
+      },
+    };
+    const wrapped = withStructuredToolErrors(fakeServer as never);
+    const call = vi.fn().mockResolvedValue({ ok: true });
+    for (const fn of [
+      registerTaskTools,
+      registerApplicationTools,
+      registerMutexTools,
+      registerDeploymentTools,
+      registerExecutorTools,
+      registerObservabilityTools,
+      registerAuditTools,
+      registerProjectTools,
+      registerSopTools,
+      registerTurnaroundTools,
+      registerEmployeeTools,
+      registerEnterpriseTools,
+      registerWave48DiagnosticTools,
+      registerGovernanceTools,
+      registerWave55EnterpriseTools,
+      registerWave56EnterpriseTools,
+    ]) {
+      fn(wrapped as never, call as never);
+    }
+
+    const detected = [...descriptions.entries()]
+      .filter(([, desc]) => /ADMIN only|JWT-only|JWT\/ADMIN/i.test(desc))
+      .map(([name]) => name)
+      .sort();
+
+    for (const name of JWT_OR_ADMIN_TOOL_NAMES) {
+      expect(TOOL_TIERS[name], `${name} must exist in TOOL_TIERS`).toBeDefined();
+    }
+    // Regression lock (Auditor 3 P2-1): @Roles(ADMIN, USER) tools reject acf_* API keys
+    // with 403 under RolesGuard (ApiKeyUser has no .role) and must stay in JWT_OR_ADMIN_TOOL_NAMES.
+    for (const rolesGated of [
+      "list_orchestration_blueprints",
+      "classify_shell_readonly",
+      "inspect_cron_fleet_clashes",
+      "inspect_capability_surface",
+      "search_mcp_tools_bm25",
+    ]) {
+      expect(JWT_OR_ADMIN_TOOL_NAMES).toContain(rolesGated);
+    }
+    expect([...JWT_OR_ADMIN_TOOL_NAMES].sort()).toEqual(detected);
   });
 });

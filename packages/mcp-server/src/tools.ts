@@ -37,7 +37,8 @@ import {
   withStructuredToolErrors as withStructuredToolErrorsBase,
 } from "./tools/shared";
 import type { ApiCall } from "./tools/shared";
-import { tierOf } from "./access-policy";
+import { decideAccess, readAccessPolicy, tierOf } from "./access-policy";
+import { boundedSanitizedJsonContent } from "./tools/wave48-diagnostics";
 
 // 共享件的**对外出口保持原路径**（消费方继续 `from "../tools"`），并且**只列拆分前
 // 就已经公开的那 13 个名字** —— 不写 `export *`：否则 `JSON_CONTENT` / `UUID_PATH_ID` /
@@ -76,20 +77,33 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
   // ---- tool_search ----------------------------------------------------------
   server.tool(
     "tool_search",
-    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 84 tools into the model context.",
+    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 92 tools into the model context. Each result includes effective access-policy metadata (tier, allowed, and denyReason when blocked); blocked tools are excluded by default unless includeBlocked=true.",
     {
       keyword: z.string().optional().describe("Keyword matched against tool names and descriptions"),
       tags: z.array(z.string()).optional().describe("Optional tags; any matching tag keeps a tool"),
       limit: z.number().int().optional().describe("Maximum results (default 10, max 50)"),
+      includeBlocked: z
+        .boolean()
+        .optional()
+        .describe(
+          "Include tools currently blocked by AUTOCODEFLOW_MCP_READONLY or AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE (default false)",
+        ),
     }, { readOnlyHint: true },
-    async ({ keyword, tags, limit }) => {
+    async ({ keyword, tags, limit, includeBlocked = false }) => {
       const registered = (
         server as unknown as {
           _registeredTools?: Record<string, RegisteredToolLike>;
         }
       )._registeredTools ?? {};
-      const tools: ToolDefinition[] = Object.entries(registered).map(
-        ([name, definition]) => {
+      const policy = readAccessPolicy();
+      const tools: Array<
+        ToolDefinition & {
+          allowed: boolean;
+          tier: ReturnType<typeof tierOf>;
+          denyReason?: string;
+        }
+      > = Object.entries(registered)
+        .map(([name, definition]) => {
           // R35-Q2：access 必须跟权威分级表（TOOL_TIERS via tierOf），不能看
           // annotations.readOnlyHint === false —— 31 个写工具只声明
           // destructiveHint，没有一个声明 readOnlyHint:false，旧判据于是把它们
@@ -100,13 +114,17 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
           const tier = tierOf(name);
           const access = tier === "readonly" ? "read" : "write";
           const domain = tier;
+          const decision = decideAccess(name, tier, policy);
           return {
             name,
             description: definition.description ?? "",
             tags: Array.from(new Set([access, domain].filter(Boolean))),
+            allowed: decision.allowed,
+            tier,
+            ...(decision.allowed ? {} : { denyReason: decision.denyReason }),
           };
-        },
-      );
+        })
+        .filter((tool) => includeBlocked || tool.allowed);
       return JSON_CONTENT(searchTools({ keyword, tags, limit }, tools));
     },
   );
@@ -123,6 +141,8 @@ export { registerEmployeeTools } from "./tools/employee";
 export { registerEnterpriseTools } from "./tools/enterprise";
 export { registerWave48DiagnosticTools } from "./tools/wave48-diagnostics";
 export { registerGovernanceTools } from "./tools/governance";
+export { registerWave55EnterpriseTools } from "./tools/wave55-enterprise";
+export { registerWave56EnterpriseTools } from "./tools/wave56-enterprise";
 
 // N27：ToolSearch 纯函数的对外出口；注册块见下方 withStructuredToolErrors 包装。
 import { searchTools, type ToolDefinition } from "./tool-search";
@@ -1102,13 +1122,13 @@ export function registerSopTools(server: McpServer, call: ApiCall): void {
   // ---- agent_session_get ------------------------------------------------------
   server.tool(
     "agent_session_get",
-    "ADMIN only. Get one agent session with its full reasoning steps, tool calls and child sessions — the audit trail for what the agent did and why.",
+    "ADMIN only. Get one agent session with its full reasoning steps, tool calls and child sessions — the audit trail for what the agent did and why. Sensitive fields and URL credentials are redacted and oversized payloads are bounded to 64 KiB.",
     {
       sessionId: UUID_PATH_ID.describe("Agent session ID (UUID)"),
     }, { readOnlyHint: true },
     async ({ sessionId }) => {
       const data = await call<unknown>("GET", `/agent/sessions/${sessionId}`);
-      return JSON_CONTENT(data);
+      return boundedSanitizedJsonContent(data);
     },
   );
 

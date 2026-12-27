@@ -1,5 +1,5 @@
-# MCP 工具地图（84 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-26 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **84** 个 server.tool，23 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
+# MCP 工具地图（92 个）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **92** 个 server.tool，25 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
 >
 > 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
 
@@ -43,7 +43,7 @@
 
 3. 创建弹窗里的明文 `acf_…` **只显示这一次**（服务端只存 SHA-256），复制后填进 `AUTOCODEFLOW_API_TOKEN`。
 
-API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 84 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`）及 JWT-only 工具（如 `list_expiring_credentials`）需要走路线 B。
+API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 92 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`）及 JWT-only 工具（如 `list_expiring_credentials`、`list_orchestration_blueprints` 与 Wave 56 四个 `@Roles(ADMIN, USER)` 工具）需要走路线 B。
 
 ### 路线 B：用户 JWT（只有它能用 ADMIN-only 工具）
 
@@ -69,7 +69,7 @@ acf config show                                    # 打印配置文件路径
 
 请求侧：30s 超时预算（`REQUEST_TIMEOUT_MS`）；工具调用即对应 REST 端点，因此同样受 scope / RBAC / 限流约束——建议给 Agent 建**独立低权用户或 readonly API Key**，而非共用 ADMIN。
 
-## 工具地图（按注册域分组，共 84 个）
+## 工具地图（按注册域分组，共 88 个）
 
 ### Task 域 — registerTaskTools（0 个）
 
@@ -278,6 +278,24 @@ acf config show                                    # 打印配置文件路径
 | `simulate_change_impact` | targetKind, targetId, proposedAction | 变更前爆炸半径与单点依赖只读模拟（POST /governance/change-impact/simulate，ADMIN） |
 | `check_maintenance_windows` | projectId?, tags?, at? | 评估当前或指定时刻生效的维护窗口与发布冻结策略（GET /maintenance-windows/active） |
 | `get_delivery_diagnostics` | windowHours? | 统一出站投递健康汇总（Webhook/Outbox/通知/IM 审批卡/A2A 回调，GET /delivery-diagnostics/summary，ADMIN） |
+
+### 企业巡检与晋升域 — registerWave55EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `run_control_plane_doctor` | checks? | 零 LLM Token 只读控制面 7 项健康与配置诊断巡检（GET /health/doctor，ADMIN，64 KiB 脱敏有界返回） |
+| `preview_doctor_fix` | actions?, resumeMarkerTtlHours? | 强制 `dryRun=true` 预演控制面自愈清理动作影响计数（POST /health/doctor/fix，ADMIN，零写库） |
+| `preview_env_promotion` | bundleId, targetEnv? | 环境晋升包 SHA-256 完整性、字段 diff、缺失依赖与风险门禁只读预检（POST /env-promotion/bundles/:id/preflight，ADMIN） |
+| `list_orchestration_blueprints` | category?, search? | 列出内置受治理多智能体编排蓝图目录（GET /orchestration-blueprints，JWT-only (USER/ADMIN)，支持按类别服务端过滤与关键词本地筛选） |
+
+### 企业安全、错峰治理、能力权限面与 BM25 域 — registerWave56EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `classify_shell_readonly` | command | 离线零 I/O Shell 只读安全分类（POST /agent/safety/classify-shell，JWT-only (USER/ADMIN)，识别 read_only_safe / requires_approval / hard_denied，不执行命令，64 KiB 脱敏有界返回） |
+| `inspect_cron_fleet_clashes` | windowHours? | 扫描当前用户可见启用态 Cron 整点/半点惊群峰值与确定性 SHA-256 错峰削峰建议（GET /scheduler/cron-governance/fleet-clashes，JWT-only (USER/ADMIN)，只读） |
+| `inspect_capability_surface` | key | 读取已安装能力的规范 7 维声明权限面与确定性 SHA-256 指纹（GET /capabilities/surface/:key/inspect，JWT-only (USER/ADMIN)，只读） |
+| `search_mcp_tools_bm25` | query, serverId?, limit?, tools? | 零依赖 Okapi BM25 延迟 MCP 工具检索（POST /agent/context-tools/search-bm25，JWT-only (USER/ADMIN)，支持 camelCase/snake_case/CJK 与拼写建议，只读） |
 
 ## 与 REST 的对应关系要点
 

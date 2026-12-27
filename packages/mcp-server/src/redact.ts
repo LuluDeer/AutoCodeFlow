@@ -176,6 +176,14 @@ const TOKEN_SUFFIX_QUALIFIERS = [
  */
 const SECRET_SUFFIX_QUALIFIERS = ['name', 'names', 'label', 'type', 'kind'] as const;
 
+/**
+ * 精确放行的非凭据词法/元数据复数键（归一化后精确相等，不放宽单数形态或其它词干）：
+ *  - `matchedtokens`：`Bm25ToolMatchDto.matchedTokens`（tool-search-microcompact.dto.ts），
+ *    为 Okapi BM25 词法检索命中的词元数组（unigrams/bigrams），不是认证令牌；
+ *    单数 `matchedToken` 与 `matchedAccessToken` 仍按敏感键照剥。
+ */
+const EXACT_SAFE_METADATA_KEYS = new Set<string>(['matchedtokens']);
+
 /** 限定词按**长度降序**匹配：`input` 必须先于 `in` 命中，否则 `inputTokens` 会被
  * 切成 `puttokens`（剥完不是词干）⇒ 计数键被误剥。同理 `output` 先于 `out`。 */
 function longestFirst(list: readonly string[]): readonly string[] {
@@ -245,6 +253,7 @@ function isMetadataOnlyKey(normalized: string, stem: SoftStem): boolean {
 function isSensitiveKey(key: string): boolean {
   const normalized = normalizeKey(key);
   if (normalized.length === 0) return false;
+  if (EXACT_SAFE_METADATA_KEYS.has(normalized)) return false;
   const matched = SENSITIVE_STEMS.filter((stem) => normalized.includes(stem));
   if (matched.length === 0) return false;
   const soft = matched.filter(isSoftStem);

@@ -613,6 +613,82 @@ function jsonResourceResponse(uri: URL, projected: unknown) {
   };
 }
 
+const RESOURCE_LIST_PAGE_SIZE = 20;
+const RESOURCE_COMPLETE_PAGE_SIZE = 50;
+const RESOURCE_COMPLETE_MAX_RESULTS = 20;
+
+interface CompletionCandidate {
+  readonly id: string;
+  readonly label?: string;
+}
+
+function extractListRows(payload: unknown): Record<string, unknown>[] {
+  const raw = Array.isArray(payload)
+    ? payload
+    : isRecord(payload) && Array.isArray(payload.items)
+      ? payload.items
+      : isRecord(payload) && Array.isArray(payload.data)
+        ? payload.data
+        : [];
+  return raw.filter(isRecord);
+}
+
+function safeResourceLabel(value: unknown, maxLen = 160): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  return sanitizeErrorText(redactUrlUserInfo(trimmed), maxLen);
+}
+
+/**
+ * Fail-open read-only collection fetch for ResourceTemplate `list` / `complete`.
+ * Any backend error (401/403/404/5xx/network) returns an empty array so
+ * `resources/list` and `completion/complete` never crash the MCP client.
+ */
+async function safeListRows(
+  call: ApiCall,
+  path: string,
+): Promise<Record<string, unknown>[]> {
+  try {
+    const data = await call<unknown>("GET", path);
+    return extractListRows(data);
+  } catch {
+    return [];
+  }
+}
+
+function filterCompletionCandidates(
+  candidates: readonly CompletionCandidate[],
+  rawValue: string,
+): string[] {
+  const needle = rawValue.trim().toLowerCase();
+  const seen = new Set<string>();
+  const prefixMatches: string[] = [];
+  const otherMatches: string[] = [];
+
+  for (const item of candidates) {
+    if (!item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    if (!needle) {
+      prefixMatches.push(item.id);
+      if (prefixMatches.length >= RESOURCE_COMPLETE_MAX_RESULTS) break;
+      continue;
+    }
+    const idLower = item.id.toLowerCase();
+    const labelLower = (item.label ?? "").toLowerCase();
+    if (idLower.startsWith(needle)) {
+      prefixMatches.push(item.id);
+    } else if (idLower.includes(needle) || labelLower.includes(needle)) {
+      otherMatches.push(item.id);
+    }
+  }
+
+  return [...prefixMatches, ...otherMatches].slice(
+    0,
+    RESOURCE_COMPLETE_MAX_RESULTS,
+  );
+}
+
 /**
  * Register the 5 read-only AutoCodeFlow MCP ResourceTemplates on `server`.
  */
@@ -620,7 +696,47 @@ export function registerResources(server: McpServer, call: ApiCall): void {
   // 1. acf://sops/{slug} → GET /sop/by-slug/:slug
   server.registerResource(
     "sop_by_slug",
-    new ResourceTemplate("acf://sops/{slug}", { list: undefined }),
+    new ResourceTemplate("acf://sops/{slug}", {
+      list: async () => {
+        const rows = await safeListRows(
+          call,
+          `/sop?page=1&pageSize=${RESOURCE_LIST_PAGE_SIZE}`,
+        );
+        const resources = [];
+        for (const row of rows) {
+          const slug = typeof row.slug === "string" ? row.slug.trim() : "";
+          if (!SOP_SLUG_RE.test(slug)) continue;
+          const title = safeResourceLabel(row.title, 120);
+          const desc = safeResourceLabel(row.description, 200);
+          resources.push({
+            uri: `acf://sops/${encodeURIComponent(slug)}`,
+            name: title ? `${title} (${slug})` : slug,
+            description: desc || RESOURCE_TEMPLATES[0].description,
+            mimeType: "application/json",
+          });
+          if (resources.length >= RESOURCE_LIST_PAGE_SIZE) break;
+        }
+        return { resources };
+      },
+      complete: {
+        slug: async (value) => {
+          const rows = await safeListRows(
+            call,
+            `/sop?page=1&pageSize=${RESOURCE_COMPLETE_PAGE_SIZE}`,
+          );
+          const candidates: CompletionCandidate[] = [];
+          for (const row of rows) {
+            const slug = typeof row.slug === "string" ? row.slug.trim() : "";
+            if (!SOP_SLUG_RE.test(slug)) continue;
+            candidates.push({
+              id: slug,
+              label: safeResourceLabel(row.title, 120),
+            });
+          }
+          return filterCompletionCandidates(candidates, value);
+        },
+      },
+    }),
     {
       title: RESOURCE_TEMPLATES[0].title,
       description: RESOURCE_TEMPLATES[0].description,
@@ -641,7 +757,45 @@ export function registerResources(server: McpServer, call: ApiCall): void {
   server.registerResource(
     "employee_profile",
     new ResourceTemplate("acf://employees/{employeeId}/profile", {
-      list: undefined,
+      list: async () => {
+        const rows = await safeListRows(
+          call,
+          `/employees?page=1&pageSize=${RESOURCE_LIST_PAGE_SIZE}`,
+        );
+        const resources = [];
+        for (const row of rows) {
+          const id = typeof row.id === "string" ? row.id.trim() : "";
+          if (!UUID_SHAPE.test(id)) continue;
+          const name = safeResourceLabel(row.name, 120);
+          const title = safeResourceLabel(row.title, 160);
+          resources.push({
+            uri: `acf://employees/${id}/profile`,
+            name: name ? `${name} (${id.slice(0, 8)})` : id,
+            description: title || RESOURCE_TEMPLATES[1].description,
+            mimeType: "application/json",
+          });
+          if (resources.length >= RESOURCE_LIST_PAGE_SIZE) break;
+        }
+        return { resources };
+      },
+      complete: {
+        employeeId: async (value) => {
+          const rows = await safeListRows(
+            call,
+            `/employees?page=1&pageSize=${RESOURCE_COMPLETE_PAGE_SIZE}`,
+          );
+          const candidates: CompletionCandidate[] = [];
+          for (const row of rows) {
+            const id = typeof row.id === "string" ? row.id.trim() : "";
+            if (!UUID_SHAPE.test(id)) continue;
+            candidates.push({
+              id,
+              label: `${safeResourceLabel(row.name, 80)} ${safeResourceLabel(row.title, 80)}`.trim(),
+            });
+          }
+          return filterCompletionCandidates(candidates, value);
+        },
+      },
     }),
     {
       title: RESOURCE_TEMPLATES[1].title,
@@ -660,7 +814,50 @@ export function registerResources(server: McpServer, call: ApiCall): void {
   server.registerResource(
     "execution_timeline",
     new ResourceTemplate("acf://executions/{executionId}/timeline", {
-      list: undefined,
+      list: async () => {
+        const rows = await safeListRows(
+          call,
+          `/tasks/executions/all?page=1&pageSize=${RESOURCE_LIST_PAGE_SIZE}`,
+        );
+        const resources = [];
+        for (const row of rows) {
+          const id = typeof row.id === "string" ? row.id.trim() : "";
+          if (!UUID_SHAPE.test(id)) continue;
+          const taskName = safeResourceLabel(row.taskName, 100);
+          const status = safeResourceLabel(row.status, 32);
+          const labelParts = [
+            taskName || "execution",
+            status ? `[${status}]` : "",
+            `(${id.slice(0, 8)})`,
+          ].filter(Boolean);
+          resources.push({
+            uri: `acf://executions/${id}/timeline`,
+            name: labelParts.join(" "),
+            description: RESOURCE_TEMPLATES[2].description,
+            mimeType: "application/json",
+          });
+          if (resources.length >= RESOURCE_LIST_PAGE_SIZE) break;
+        }
+        return { resources };
+      },
+      complete: {
+        executionId: async (value) => {
+          const rows = await safeListRows(
+            call,
+            `/tasks/executions/all?page=1&pageSize=${RESOURCE_COMPLETE_PAGE_SIZE}`,
+          );
+          const candidates: CompletionCandidate[] = [];
+          for (const row of rows) {
+            const id = typeof row.id === "string" ? row.id.trim() : "";
+            if (!UUID_SHAPE.test(id)) continue;
+            candidates.push({
+              id,
+              label: `${safeResourceLabel(row.taskName, 100)} ${safeResourceLabel(row.status, 32)}`.trim(),
+            });
+          }
+          return filterCompletionCandidates(candidates, value);
+        },
+      },
     }),
     {
       title: RESOURCE_TEMPLATES[2].title,
@@ -681,7 +878,49 @@ export function registerResources(server: McpServer, call: ApiCall): void {
   // 4. acf://kb/{docId} → GET /kb-docs/:docId
   server.registerResource(
     "kb_document",
-    new ResourceTemplate("acf://kb/{docId}", { list: undefined }),
+    new ResourceTemplate("acf://kb/{docId}", {
+      list: async () => {
+        const rows = await safeListRows(
+          call,
+          `/kb-docs?page=1&pageSize=${RESOURCE_LIST_PAGE_SIZE}`,
+        );
+        const resources = [];
+        for (const row of rows) {
+          const id = typeof row.id === "string" ? row.id.trim() : "";
+          if (!UUID_SHAPE.test(id)) continue;
+          const title = safeResourceLabel(row.title, 120);
+          const folder = safeResourceLabel(row.folder, 80);
+          resources.push({
+            uri: `acf://kb/${id}`,
+            name: title ? `${title} (${id.slice(0, 8)})` : id,
+            description: folder
+              ? `Folder: ${folder}`
+              : RESOURCE_TEMPLATES[3].description,
+            mimeType: "application/json",
+          });
+          if (resources.length >= RESOURCE_LIST_PAGE_SIZE) break;
+        }
+        return { resources };
+      },
+      complete: {
+        docId: async (value) => {
+          const rows = await safeListRows(
+            call,
+            `/kb-docs?page=1&pageSize=${RESOURCE_COMPLETE_PAGE_SIZE}`,
+          );
+          const candidates: CompletionCandidate[] = [];
+          for (const row of rows) {
+            const id = typeof row.id === "string" ? row.id.trim() : "";
+            if (!UUID_SHAPE.test(id)) continue;
+            candidates.push({
+              id,
+              label: `${safeResourceLabel(row.title, 100)} ${safeResourceLabel(row.folder, 60)}`.trim(),
+            });
+          }
+          return filterCompletionCandidates(candidates, value);
+        },
+      },
+    }),
     {
       title: RESOURCE_TEMPLATES[3].title,
       description: RESOURCE_TEMPLATES[3].description,
@@ -699,7 +938,50 @@ export function registerResources(server: McpServer, call: ApiCall): void {
   server.registerResource(
     "orchestration_run",
     new ResourceTemplate("acf://orchestration/runs/{runId}", {
-      list: undefined,
+      list: async () => {
+        const rows = await safeListRows(
+          call,
+          `/orchestration-runs?page=1&pageSize=${RESOURCE_LIST_PAGE_SIZE}`,
+        );
+        const resources = [];
+        for (const row of rows) {
+          const id = typeof row.id === "string" ? row.id.trim() : "";
+          if (!UUID_SHAPE.test(id)) continue;
+          const state = safeResourceLabel(row.state, 32);
+          const traceId = safeResourceLabel(row.traceId, 64);
+          const name = state
+            ? `Run [${state}] (${id.slice(0, 8)})`
+            : `Run (${id.slice(0, 8)})`;
+          resources.push({
+            uri: `acf://orchestration/runs/${id}`,
+            name,
+            description: traceId
+              ? `traceId=${traceId}`
+              : RESOURCE_TEMPLATES[4].description,
+            mimeType: "application/json",
+          });
+          if (resources.length >= RESOURCE_LIST_PAGE_SIZE) break;
+        }
+        return { resources };
+      },
+      complete: {
+        runId: async (value) => {
+          const rows = await safeListRows(
+            call,
+            `/orchestration-runs?page=1&pageSize=${RESOURCE_COMPLETE_PAGE_SIZE}`,
+          );
+          const candidates: CompletionCandidate[] = [];
+          for (const row of rows) {
+            const id = typeof row.id === "string" ? row.id.trim() : "";
+            if (!UUID_SHAPE.test(id)) continue;
+            candidates.push({
+              id,
+              label: `${safeResourceLabel(row.state, 32)} ${safeResourceLabel(row.traceId, 64)}`.trim(),
+            });
+          }
+          return filterCompletionCandidates(candidates, value);
+        },
+      },
     }),
     {
       title: RESOURCE_TEMPLATES[4].title,

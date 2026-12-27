@@ -183,7 +183,7 @@ export function registerEnterpriseTools(
   // ---- get_event_subscriptions_health ---------------------------------------
   server.tool(
     "get_event_subscriptions_health",
-    "Inspect outbound webhook event-subscription delivery health and backlog (GET /event-subscriptions/health): global summary counts (total/enabled/healthy/degraded/failing/idle, in-flight pending, retrying, dead letters) plus per-subscription 24h success rate and backlog snapshots. ADMIN sees all subscriptions; regular users see their own. Optional filters: status, enabled, eventType.",
+    "Inspect outbound webhook event-subscription delivery health and backlog (GET /event-subscriptions/health): global summary counts (total/enabled/healthy/degraded/failing/idle, in-flight pending, retrying, dead letters) plus per-subscription 24h success rate and backlog snapshots. ADMIN sees all subscriptions; regular users see their own. Note: JWT-only surface (requires AUTOCODEFLOW_API_TOKEN; API keys are rejected with 401 API_KEY_JWT_ONLY_SURFACE; cross-user view is JWT/ADMIN only.). Optional filters: status, enabled, eventType.",
     {
       status: z
         .enum(["healthy", "degraded", "failing", "idle"])
@@ -273,7 +273,7 @@ export function registerEnterpriseTools(
   // ---- search_mcp_cached_tools ----------------------------------------------
   server.tool(
     "search_mcp_cached_tools",
-    "ADMIN only. Progressively search cached tools exposed by platform-managed external MCP servers (GET /mcp-servers/tools/search) without loading full schemas into context. Returns compact tool entries ({ items, total, truncated }) with readOnlyHint and trustedReadOnly flags. Supports optional keyword q, serverId filter, readOnlyOnly filter, and bounded limit (default 20, max 100).",
+    "ADMIN only. Progressively search cached tools exposed by platform-managed external MCP servers (GET /mcp-servers/tools/search) without loading full schemas into context. JWT/ADMIN only. Requires a user JWT via AUTOCODEFLOW_API_TOKEN (API keys are rejected with 401 API_KEY_JWT_ONLY_SURFACE). Returns compact tool entries ({ items, total, truncated }) with readOnlyHint and trustedReadOnly flags. Supports optional keyword q, serverId filter, readOnlyOnly filter, and bounded limit (default 20, max 100).",
     {
       // 上限对齐 McpToolSearchQueryDto.q 的 @MaxLength(200)
       q: textWithin(200)
@@ -371,7 +371,7 @@ export function registerEnterpriseTools(
   // ---- probe_mcp_server -----------------------------------------------------
   server.tool(
     "probe_mcp_server",
-    "ADMIN only. Trigger an active liveness probe against a platform-managed external MCP server and inspect its tool-schema drift report (POST /mcp-servers/:id/probe). Updates server health status and cached tools, returning { serverId, serverName, ok, status, probedAt, latencyMs, authRequired, toolCount, drift, lastError }.",
+    "ADMIN only. Trigger an active liveness probe against a platform-managed external MCP server and inspect its tool-schema drift report (POST /mcp-servers/:id/probe). JWT/ADMIN only. Requires a user JWT via AUTOCODEFLOW_API_TOKEN (API keys are rejected with 401 API_KEY_JWT_ONLY_SURFACE). Updates server health status and cached tools, returning { serverId, serverName, ok, status, probedAt, latencyMs, authRequired, toolCount, drift, lastError }.",
     {
       serverId: RFC_UUID_ID.describe("Managed MCP server ID (RFC UUID)"),
     },

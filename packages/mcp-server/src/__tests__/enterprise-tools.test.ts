@@ -151,6 +151,20 @@ describe("enterprise 工具组注册面、分级与注解", () => {
         ).toBeGreaterThan(0);
       }
     }
+
+    for (const name of [
+      "get_event_subscriptions_health",
+      "search_mcp_cached_tools",
+      "probe_mcp_server",
+    ]) {
+      const desc = tools.get(name)!.description;
+      expect(desc, `${name} should note JWT/ADMIN only.`).toContain(
+        "JWT/ADMIN only.",
+      );
+      expect(desc, `${name} should mention API_KEY_JWT_ONLY_SURFACE`).toContain(
+        "API_KEY_JWT_ONLY_SURFACE",
+      );
+    }
   });
 
   it("访问策略闸门：只读模式下 7 个只读工具放行、2 个写工具本地拒绝且不发 HTTP", async () => {
