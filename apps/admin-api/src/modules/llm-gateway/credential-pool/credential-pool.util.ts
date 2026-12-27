@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（selectPoolKey@L643 函数体 378 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 

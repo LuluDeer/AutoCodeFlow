@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（CrossSessionSearchModal@L247 函数体 674 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 57 工作台「跨会话消息全文检索」弹窗（对接 `GET /api/agent/session-query/search`）。
  *

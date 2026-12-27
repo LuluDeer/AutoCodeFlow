@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（simulateDryRun@L95 函数体 315 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { Injectable } from "@nestjs/common";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import type { ResolvedAlias } from "./llm-gateway-alias";

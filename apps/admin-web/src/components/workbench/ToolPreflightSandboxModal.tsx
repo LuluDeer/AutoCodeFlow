@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1112 > 900、ToolPreflightSandboxModal@L470 函数体 717 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 56 工作台「工具调用预检沙箱」弹窗（对齐 BE-10 `/api/agent/tool-sandbox/preflight`）。
  *

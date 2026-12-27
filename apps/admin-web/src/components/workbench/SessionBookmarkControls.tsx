@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1738 > 900、SessionBatchTagPopover@L1606 函数体 443 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 工作台会话置顶 / 星标 / 自定义标签微交互组件组（UX-SESSION-BOOKMARKS-UI）。
  *

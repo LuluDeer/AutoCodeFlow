@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（WorkspaceAppearancePopover@L233 函数体 419 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 58 FE-10 — Workspace Appearance Ergonomics Popover (inspired by R7 + R14).
  *

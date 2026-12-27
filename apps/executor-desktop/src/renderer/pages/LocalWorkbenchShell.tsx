@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（useWorkbenchShell@L551 函数体 374 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * LocalWorkbench 的组合层状态与副作用：面板宽度、连接弹层、抽屉/断点、
  * Full View 布局、resize/auto-collapse 收口。从 LocalWorkbench.tsx 原样外提，

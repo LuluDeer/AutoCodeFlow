@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1105 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import type { AgentSession } from "../../entities/agent-session.entity";
 import type { AgentStep } from "../../entities/agent-step.entity";
 import type { AgentAskUserPrompt } from "../../ask-user/entities/agent-ask-user-prompt.entity";

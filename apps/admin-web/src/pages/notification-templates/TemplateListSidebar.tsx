@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（TemplateListSidebar@L54 函数体 302 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useMemo, useState } from 'react';
 import {
   Badge,

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 954 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 46 · CLI-2: Architecture Doctor, LLM Gateway Dry-Run, SOP GitOps
  * Validate/Pull, and Multi-Employee Orchestration Graph CLI.

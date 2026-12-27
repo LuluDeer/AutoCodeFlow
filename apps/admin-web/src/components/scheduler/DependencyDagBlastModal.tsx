@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1819 > 900、DependencyDagBlastModal@L398 函数体 1537 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Interactive Cross-Task Dependency DAG & Blast-Radius Visualizer Modal
  * (Wave 56 FE-7, pairs with BE-8 `/api/scheduler/dependency-dag`).

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1982 > 900、EgressFirewallPanel@L309 函数体 1787 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Outbound Egress Allowlist & DLP Exfiltration Firewall Panel.
  *

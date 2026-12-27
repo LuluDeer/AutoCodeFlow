@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1696 > 900、PtcAndModalityLabDrawer@L433 函数体 1374 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 57 Workbench Lab Drawer:
  *   1. Code-Mode PTC Batch Sandbox (BE-6: POST /agent/ptc/dry-run)

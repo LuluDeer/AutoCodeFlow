@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（TerminalSessionPane@L567 函数体 376 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * S5 工作台可输入终端 UI 底座：textarea 输入 / pre 输出，不引 xterm 等新依赖。
  * bridge 经 typeof 守卫读取；缺桥只显示降级文案，不发 IPC、不崩。

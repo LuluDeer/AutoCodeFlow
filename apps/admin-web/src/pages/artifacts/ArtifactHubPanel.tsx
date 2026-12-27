@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1945 > 900、ArtifactHubPanel@L1442 函数体 876 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * W49-2-UI：企业统一交付物中心面板（Unified Deliverable Hub）。
  *

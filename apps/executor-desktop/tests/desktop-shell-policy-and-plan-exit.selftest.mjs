@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 981 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 57 DESKTOP-1 Selftest:
  *   1. `shell-ast-policy.ts` — fail-closed POSIX shell AST tokenizer/evaluator,

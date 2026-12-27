@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 949 > 900、SessionRail@L721 函数体 301 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 窗口左侧唯一侧栏（S1 UI 切片）：状态机按「状态 / 派生 / 动作」拆成小 hook，
  * 渲染部件在 session-rail-parts / session-row。静态依赖表与既有 selftest 注入表

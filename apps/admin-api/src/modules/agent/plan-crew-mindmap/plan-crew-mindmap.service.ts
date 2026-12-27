@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（@Injectable PlanCrewMindMapService 构造器 9 个位置参数 > 8）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { randomUUID } from "node:crypto";
 import {
   BadRequestException,

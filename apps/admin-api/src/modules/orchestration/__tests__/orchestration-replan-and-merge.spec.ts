@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 901 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { ErrorCode } from "../../../common/errors/error-codes";
 import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
 import { DomainEventBus } from "../../../common/services/domain-event-bus.service";

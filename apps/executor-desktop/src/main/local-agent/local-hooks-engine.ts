@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2045 > 900、validateAndNormalizeRule@L1120 函数体 328 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * AutoCodeFlow Desktop — Workspace Local Agent Lifecycle Hooks Engine
  * & Masked Local MCP Config Inspector (pure Node, zero Electron imports).

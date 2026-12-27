@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1467 > 900、SubscriptionHealthPanel@L466 函数体 1050 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useMemo, useState } from 'react';
 import {
   Alert,

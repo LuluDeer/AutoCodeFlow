@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1879 > 900、DryRunSimulatorSection@L563 函数体 891 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * W46-2 / UI-35：LLM 网关智能策略路由配置与零消耗 Dry-Run 模拟器面板。
  *

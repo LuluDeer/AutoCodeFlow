@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1674 > 900、LocalBrowserPreviewDrawer@L936 函数体 901 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * AutoCodeFlow Desktop — Managed Local Co-Browsing Snapshot & Read-Only Console/DOM Inspector Drawer.
  *

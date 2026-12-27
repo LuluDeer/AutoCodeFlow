@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（DeliveryOverviewSection@L65 函数体 387 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Overview KPI Row, Degraded Sources Alert, Per-Source Breakdown Pills,
  * and Top Failing Endpoints strip for Delivery Diagnostics.

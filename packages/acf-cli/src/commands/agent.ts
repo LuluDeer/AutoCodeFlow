@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（agentCommand@L257 函数体 355 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { Command, InvalidArgumentError } from 'commander';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';

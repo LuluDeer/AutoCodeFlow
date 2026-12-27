@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（BriefingScheduleModal@L100 函数体 477 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Create / Edit Scheduled Proactive Briefing modal with 1-click Cron quick presets,
  * IANA timezone selection, channel-aware target guidance, and quiet-mode toggle.

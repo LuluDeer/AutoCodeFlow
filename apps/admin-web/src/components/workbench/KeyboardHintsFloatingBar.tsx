@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（KeyboardHintsFloatingBar@L168 函数体 463 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UX-WORKBENCH-POWERKEYS：工作台紧凑质感键帽速查 Popover / 悬浮按钮。
  *

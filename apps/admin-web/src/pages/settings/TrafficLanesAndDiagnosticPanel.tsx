@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2081 > 900、TrafficLanesAndDiagnosticPanel@L190 函数体 2053 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Traffic Lanes Bulkhead, Live In-Flight Hang Diagnostics & Consistent-Alias
  * Diagnostic Archive / Pre-Deploy Egress Proxy Validator Panel.

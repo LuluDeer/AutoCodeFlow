@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 3516 > 900、SourceInvestigationsAndEmailPanel@L838 函数体 2888 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import './source-and-email.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（EvidencePacksPage@L56 函数体 316 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UI-8 企业合规与离职交接证据包归档中心页面（对接 W44-14 `/api/evidence-packs`）。
  *

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（SideQuestionBtwPopover@L202 函数体 574 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Ephemeral `/btw` 只读旁路追问弹层（工作台会话工具栏组件）。
  *

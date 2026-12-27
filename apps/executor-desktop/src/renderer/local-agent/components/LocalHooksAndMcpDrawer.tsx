@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1493 > 900、LocalHooksAndMcpDrawer@L847 函数体 769 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * AutoCodeFlow Desktop — Workspace Local Hooks & Masked MCP Inspector Drawer.
  *

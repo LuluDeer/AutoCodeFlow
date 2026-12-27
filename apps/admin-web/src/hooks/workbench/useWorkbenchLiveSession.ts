@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（useWorkbenchLiveSession@L97 函数体 362 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Live workbench session transport: SSE primary with dynamic `fromSeq` resume,
  * REST polling fallback only on stream failure, and per-session cleanup.

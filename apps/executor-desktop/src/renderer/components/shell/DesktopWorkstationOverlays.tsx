@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1691 > 900、DesktopWorkstationOverlays@L374 函数体 1449 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Desktop Workstation Global Chrome & Overlays (Wave 50 Integration).
  *

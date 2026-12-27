@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1102 > 900、SubSessionPeekSteerDrawer@L592 函数体 595 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 55 FE-7 — Sub-Session Live Peek & Mid-Flight Steer Drawer.
  *

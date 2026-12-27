@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（NotificationTemplatesPage@L70 函数体 457 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import '../../styles/ux-enterprise-pages.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {

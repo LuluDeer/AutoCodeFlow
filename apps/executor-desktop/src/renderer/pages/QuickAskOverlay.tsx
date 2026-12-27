@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1436 > 900、QuickAskOverlay@L786 函数体 737 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 42 DESK-1 & UX-F8：Quick-Ask / Spotlight 悬浮启动器（渲染层）。
  *

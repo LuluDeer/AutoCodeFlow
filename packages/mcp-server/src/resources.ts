@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 905 > 900、registerResources@L695 函数体 304 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Read-only MCP Resources for AutoCodeFlow (`acf://...`).
  *

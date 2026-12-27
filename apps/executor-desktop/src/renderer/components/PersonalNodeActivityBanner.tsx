@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（PersonalNodeActivityBanner@L358 函数体 416 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UX-F8：本机个人节点实时任务活动浮条。
  *

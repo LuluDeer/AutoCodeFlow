@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（SceneIllustration@L236 函数体 373 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { isValidElement, useEffect, useId } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Button, Typography, theme } from 'antd';

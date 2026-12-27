@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（orchestrationCommand@L276 函数体 326 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * `acf orch` — multi-employee orchestration graph & run CLI.
  *

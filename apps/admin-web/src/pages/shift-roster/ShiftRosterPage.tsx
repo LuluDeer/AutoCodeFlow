@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2617 > 900、ShiftRosterPage@L242 函数体 2525 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Digital Employee 24x7 Shift Roster & Automated Handoff Briefing Page (`/shift-roster`).
  *

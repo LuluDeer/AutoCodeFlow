@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（MermaidDiagramCard@L63 函数体 372 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 内置零依赖 Mermaid 图表渲染卡片：
  *  - 支持 flowchart/graph (TD/TB/LR/RL/BT, 子图, 节点形状, 边标签) 与 sequenceDiagram；

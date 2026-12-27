@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 946 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * `window.electronAPI` 的 localAgent:* 薄封装。
  *

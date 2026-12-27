@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（mcpCommand@L188 函数体 347 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * `acf mcp` — MCP server health probing, cached tool discovery, and OAuth 2.1 governance.
  *

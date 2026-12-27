@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（run@L234 函数体 627 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 58 DESKTOP-1 Selftest:
  *  1. `local-browser-bridge.ts` — Strict Localhost-Only / Explicit-Allowlist URL guard

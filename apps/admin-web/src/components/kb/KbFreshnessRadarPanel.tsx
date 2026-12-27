@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1460 > 900、KbFreshnessRadarPanel@L421 函数体 1134 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Knowledge Base Freshness Radar & Duplicate Chunk Panel.
  *

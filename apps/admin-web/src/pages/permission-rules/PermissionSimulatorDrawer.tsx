@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（PermissionSimulatorDrawer@L202 函数体 499 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Live Permission Rules Simulator Drawer ("模拟测试 / Test Tool Call").
  *

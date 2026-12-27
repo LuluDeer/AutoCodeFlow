@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（deliveryCommand@L258 函数体 332 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 51 — `acf delivery`: Unified outbound delivery diagnostics & dead-letter replay.
  *

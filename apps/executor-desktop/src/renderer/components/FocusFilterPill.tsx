@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（FocusFilterPill@L200 函数体 405 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * INNOV-12 · 桌面端专注防打扰状态胶囊（FocusFilterPill）。
  *

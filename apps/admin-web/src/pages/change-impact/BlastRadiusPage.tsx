@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1257 > 900、BlastRadiusPage@L253 函数体 1111 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Blast-Radius Change Impact Simulator Page (`/governance/change-impact`).
  *

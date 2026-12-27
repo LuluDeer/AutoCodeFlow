@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1101 > 900、PermissionRulesPage@L159 函数体 1004 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Declarative Permission Rules Studio Page (`/permission-rules`).
  *

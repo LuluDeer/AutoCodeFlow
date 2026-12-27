@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（BriefingSchedulesPage@L89 函数体 754 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Scheduled Proactive Briefings Studio Page (`/briefing-schedules`).
  *

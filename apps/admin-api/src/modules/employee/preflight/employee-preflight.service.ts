@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1977 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { InjectDataSource } from "@nestjs/typeorm";

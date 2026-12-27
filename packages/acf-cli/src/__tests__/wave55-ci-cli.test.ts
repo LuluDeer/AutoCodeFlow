@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1213 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 55 CLI-1 tests:
  *   1. `acf run <sopIdOrName>` — headless CI execution, param parsing/merging,

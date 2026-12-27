@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（runQuitGuardTests@L502 函数体 490 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 55 DESKTOP-2 selftest:
  *   1. `src/main/backup-vault.ts` — Encrypted Portable Backup Vault (`acf-vault-backup/1`)

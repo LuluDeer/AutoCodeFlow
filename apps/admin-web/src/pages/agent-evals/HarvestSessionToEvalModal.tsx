@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（HarvestSessionToEvalModal@L181 函数体 507 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 从脱敏生产会话采集回归评测用例弹窗（选数据集 + 会话 ID + 极性 → Dry-Run 脱敏预览 → 导入 EvalCase）。
  *

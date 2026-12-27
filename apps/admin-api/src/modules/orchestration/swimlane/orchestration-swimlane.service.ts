@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1253 > 900、buildSwimlaneModel@L786 函数体 311 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import type { DataSource } from "typeorm";

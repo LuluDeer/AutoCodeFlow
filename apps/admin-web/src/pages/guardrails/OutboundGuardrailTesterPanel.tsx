@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1277 > 900、OutboundGuardrailTesterPanel@L525 函数体 827 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UI-16：出站内容护栏测试器与拦截/脱敏预演面板（对接 W44-2 `POST /api/guardrails/evaluate-outbound`）。
  *

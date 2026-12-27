@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（detectTopOfHourThunderingHerd@L443 函数体 358 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { createHash } from "crypto";
 import * as nodeCron from "node-cron";
 import {

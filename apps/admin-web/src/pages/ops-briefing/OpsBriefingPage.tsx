@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1839 > 900、OpsBriefingPage@L928 函数体 1032 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 企业自动化运行简报大屏页面（对接 `/api/ops-briefing/summary` 与 `/api/ops-briefing/markdown`）。
  *

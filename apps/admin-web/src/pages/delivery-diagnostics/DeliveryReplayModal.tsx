@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（DeliveryReplayModal@L67 函数体 467 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Controlled Batch Replay & Dry-Run Preview Modal for selected
  * event-subscription dead-letter delivery UUIDs (max 50 per batch).

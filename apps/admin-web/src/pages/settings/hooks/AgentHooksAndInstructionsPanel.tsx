@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 3117 > 900、AgentHooksAndInstructionsPanel@L783 函数体 2487 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {

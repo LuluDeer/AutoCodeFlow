@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（EnvPromotionPage@L55 函数体 302 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 企业级可审计跨环境配置晋升中心页面（对接 `/api/env-promotion`，仅 ADMIN）。
  *

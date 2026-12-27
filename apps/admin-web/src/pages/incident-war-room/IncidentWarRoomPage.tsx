@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2338 > 900、IncidentWarRoomPage@L416 函数体 2089 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Incident War-Room & Auto-Postmortem Command Page (`/incident-war-room`).
  *

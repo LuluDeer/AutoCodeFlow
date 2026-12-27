@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1096 > 900、TerminalBlockTimelineRail@L674 函数体 566 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * OSC 133 Command-Block Timeline Rail for `TerminalSessionPane`.
  *

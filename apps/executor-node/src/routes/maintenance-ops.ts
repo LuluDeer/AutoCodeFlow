@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1114 > 900、runSafeWorkDirGc@L771 函数体 396 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Executor-Node Day-2 Maintenance Operations:
  *   - `GET  /api/config/effective` — explicit allowlisted, 100% secret-redacted

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1581 > 900、DesktopVaultAndDoctorDrawer@L641 函数体 1091 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * AutoCodeFlow Desktop — Local Workstation Doctor & Encrypted Backup Vault Drawer (R9/R12/R14)
  *

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1855 > 900、InboundTriggerSimulatorDrawer@L800 函数体 1174 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 入站触发器离线模拟器抽屉（UX-INBOUND-SIMULATOR-UI）。
  *

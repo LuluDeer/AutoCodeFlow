@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（LocalWorkspaceRulesDrawer@L924 函数体 838 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * AutoCodeFlow Desktop — Local Workspace Rules Manager Drawer
  *

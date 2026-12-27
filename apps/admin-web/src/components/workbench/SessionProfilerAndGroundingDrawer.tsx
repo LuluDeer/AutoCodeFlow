@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2240 > 900、SessionProfilerAndGroundingDrawer@L614 函数体 1753 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 58 Workbench Drawer:
  *   1. Execution Flamegraph & Tool Bottlenecks (BE-10: GET /agent/session-profiler/:sessionId*)

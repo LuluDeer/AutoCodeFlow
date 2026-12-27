@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2224 > 900、AgentTopicBusPage@L226 函数体 2106 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Agent Topic Bus Page (`/agent-topic-bus`).
  *

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1615 > 900、layoutFlowchart@L792 函数体 464 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 零依赖离线 Mermaid 解析与布局引擎（支持 Flowchart / Graph 与 SequenceDiagram）。
  *

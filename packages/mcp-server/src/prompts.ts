@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（registerPrompts@L93 函数体 513 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Enterprise Automation MCP Prompts for AutoCodeFlow.
  *

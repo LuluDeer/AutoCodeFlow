@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1312 > 900、CapabilityRevisionHistoryDrawer@L759 函数体 628 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UI-14：能力 / 技能包安装版本历史、配置 Diff 对比与一键回滚抽屉（对接 W44-11）。
  *

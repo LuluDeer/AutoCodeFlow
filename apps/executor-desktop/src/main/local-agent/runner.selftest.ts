@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1057 > 900、main@L717 函数体 470 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /** runner 自检：fake LlmClient 跑通 happy/审批等待恢复/取消/模型失败。 */
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';

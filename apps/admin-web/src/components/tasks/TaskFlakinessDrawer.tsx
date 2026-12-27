@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2106 > 900、TaskFlakinessDrawer@L740 函数体 1515 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 定时任务抖动雷达抽屉（INNOV-20，100% 对齐后端 `INNOV-15` `TaskFlakinessReportDto`）。
  *

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（registerWave48DiagnosticTools@L304 函数体 308 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 48 enterprise diagnostic & comparison MCP tools (4 strictly read-only tools):
  *

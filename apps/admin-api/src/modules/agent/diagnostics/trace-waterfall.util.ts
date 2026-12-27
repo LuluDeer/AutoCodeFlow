@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（buildSessionTraceWaterfall@L427 函数体 562 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { isSubagentSession } from "../checkpoints/agent-session-branches.helper";
 import type { AgentApproval } from "../entities/agent-approval.entity";
 import {

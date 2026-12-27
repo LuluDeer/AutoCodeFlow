@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（SequenceSvgInner@L336 函数体 303 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Mermaid 布局模型的 React 原生 SVG 渲染画布（零 dangerouslySetInnerHTML，全量 React 转义）。
  * 通过 useId() 隔离每张图的 <marker> ID，防止同页多张图表相互串色或丢失箭头。

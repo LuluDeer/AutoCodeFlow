@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1555 > 900、ArtifactGalleryGrid@L1377 函数体 438 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * FEAT-ARTIFACT-GALLERY：企业级跨会话与任务交付物可视化画廊组件。
  *

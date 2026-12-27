@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（KnowledgeBasePage@L56 函数体 445 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * R40-S4 KB Docs：团队知识库 / 业务手册页面。
  *

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2103 > 900、parseShellCommandAst@L1203 函数体 483 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Fail-closed POSIX shell AST permission evaluator and persistent CWD sentinel helper.
  *

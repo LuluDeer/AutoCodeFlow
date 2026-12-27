@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2536 > 900、GenAiTracesAndDriftPanel@L272 函数体 2464 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * OpenTelemetry `gen_ai.*` Trace Waterfall & Control-Plane Config Drift Panel.
  *

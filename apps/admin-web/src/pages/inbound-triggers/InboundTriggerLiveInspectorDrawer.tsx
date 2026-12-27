@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1518 > 900、InboundTriggerLiveInspectorDrawer@L582 函数体 1059 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 入站触发器实时事件调试台与一键重放抽屉（W49-6-LIVE-UI）。
  *

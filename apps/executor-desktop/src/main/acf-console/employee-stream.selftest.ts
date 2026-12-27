@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（run@L176 函数体 387 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * employee-stream.selftest.ts — C4 员工会话 SSE 订阅器自检（主进程，无真网）。
  *

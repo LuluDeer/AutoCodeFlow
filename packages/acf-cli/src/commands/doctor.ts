@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（doctorCommand@L405 函数体 386 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * `acf doctor` — zero-cost, read-only control-plane self-check across 7
  * diagnostic domains, plus idempotent auto-remediation via `--fix` (ADMIN),

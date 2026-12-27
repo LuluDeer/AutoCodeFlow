@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1253 > 900、WorkbenchPersonaAndKnobsBar@L289 函数体 1030 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,

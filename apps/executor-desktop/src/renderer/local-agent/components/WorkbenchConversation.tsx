@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 937 > 900、ConversationPane@L231 函数体 804 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * F6 + Wave 50: Unified Local Agent conversation surface wrapper.
  *

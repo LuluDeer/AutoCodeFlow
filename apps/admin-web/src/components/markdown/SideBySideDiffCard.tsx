@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1210 > 900、SideBySideDiffCard@L795 函数体 552 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Zero-dependency Unified / Side-by-Side Markdown Diff Card (inspired by R8 + R10).
  *

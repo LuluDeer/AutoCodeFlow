@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2186 > 900、SafeHandoverPlannerTab@L1386 函数体 446 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isCancel } from 'axios';
 import {

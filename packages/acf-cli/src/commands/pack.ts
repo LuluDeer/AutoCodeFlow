@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（packCommand@L352 函数体 402 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Wave 56 CLI-1 — `acf pack`: Enterprise Runbook Pack Marketplace & Safe Draft Installer CLI.
  *

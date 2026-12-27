@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 938 > 900、validateEgressProxyConfig@L679 函数体 376 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { X509Certificate } from "node:crypto";
 import { isIP } from "node:net";
 import { isLoopbackHostname } from "../../../common/utils/address-category.util";

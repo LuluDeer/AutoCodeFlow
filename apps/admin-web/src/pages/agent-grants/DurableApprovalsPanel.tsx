@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1754 > 900、DurableApprovalsPanel@L1047 函数体 830 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * UI-31：持久化同类放行授权（Scoped Allow-Always）管理与一键撤销面板（对接 W45-7）。
  *

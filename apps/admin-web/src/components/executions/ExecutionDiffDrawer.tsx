@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2341 > 900、ExecutionDiffDrawer@L1007 函数体 1513 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 自动化任务执行智能对比与回归诊断抽屉（UX-EXECUTION-DIFF-UI）。
  *

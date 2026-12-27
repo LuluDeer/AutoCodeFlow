@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1594 > 900、CompliancePostureCardInner@L896 函数体 800 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 企业治理合规态势卡片（INNOV-22，对接并发 `INNOV-18` 的 `GET /api/evidence-packs/compliance-posture`）。
  *

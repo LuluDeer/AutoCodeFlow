@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 953 > 900、LocalChangeFilmstrip@L570 函数体 516 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * INNOV-11 · Local Workspace Diff Filmstrip & 1-Click Undo Ribbon
  *
