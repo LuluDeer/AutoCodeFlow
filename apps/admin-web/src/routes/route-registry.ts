@@ -871,6 +871,24 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: false,
     shellVisible: ['admin', 'user'],
   },
+  {
+    path: '/shift-roster',
+    labelKey: 'nav.shiftRoster',
+    descriptionKey: 'palette.pageNav.shiftRosterDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin', 'user'],
+  },
+  {
+    path: '/automation-rules',
+    labelKey: 'nav.automationRules',
+    descriptionKey: 'palette.pageNav.automationRulesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin', 'user'],
+  },
 ];
 
 /** 路径 → 描述符，便于按路径查角色门槛。 */
@@ -956,6 +974,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/agent-grants',
       '/approval-center',
       '/oncall',
+      '/shift-roster',
       '/maintenance-windows',
       '/me/agent-autonomy',
       '/me/todo',
@@ -982,6 +1001,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
     paths: [
       '/sops',
       '/runbook-packs',
+      '/automation-rules',
       '/task-templates',
       '/knowledge-base',
       '/run-presets',

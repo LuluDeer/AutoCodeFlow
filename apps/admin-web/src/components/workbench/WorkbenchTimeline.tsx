@@ -1107,6 +1107,8 @@ export interface WorkbenchTimelineProps {
   onJumpStepConsumed?: () => void;
   /** 用户消息行内编辑并分叉成功后通知宿主切换至新分支会话。 */
   onUserMessageForked?: (forkedSessionId: string) => void;
+  /** 推荐后续操作「预览上下文压缩」触发时打开宿主上下文压缩预览弹窗。 */
+  onOpenCompactionPreview?: () => void;
 }
 
 export default function WorkbenchTimeline({
@@ -1114,6 +1116,7 @@ export default function WorkbenchTimeline({
   hideError = false, onDecide, onRetry, onQuote, onAskUserAnswered,
   onSelectBranch, onRegenerate, onForkBeforeCut, onSelectSession,
   pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
+  onOpenCompactionPreview,
 }: WorkbenchTimelineProps) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
@@ -1553,13 +1556,8 @@ export default function WorkbenchTimeline({
         return;
       }
       if (chip.id === 'preview_compaction') {
-        const compactBtn = document.querySelector<HTMLButtonElement>(
-          '[data-testid="context-window-compaction-btn"], [data-testid="context-window-meter-trigger"]',
-        );
-        if (compactBtn) {
-          compactBtn.click();
-          return;
-        }
+        onOpenCompactionPreview?.();
+        return;
       }
       const promptText = chip.prompt ? (isEn ? chip.prompt.en : chip.prompt.zh) : '';
       if (promptText) {
@@ -1567,7 +1565,7 @@ export default function WorkbenchTimeline({
         else onRetry(promptText);
       }
     },
-    [isEn, onQuote, onRetry],
+    [isEn, onOpenCompactionPreview, onQuote, onRetry],
   );
 
   const resolvedActiveStepSeq = follow ? latestConversationSeq : (activeStepSeq ?? latestConversationSeq);

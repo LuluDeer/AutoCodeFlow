@@ -10,6 +10,7 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { router } from './router';
 import ErrorFallback from './components/ErrorFallback';
 import { ThemedProviders, wireThemeSync } from './theme/ThemeProviders';
+import { wireAppearanceSync } from './utils/appearance-prefs';
 // F-32（DEEP_REVIEW 0ef3bbe）：QueryClient 默认配置（含重试职责归一）抽到
 // api/queryClient.ts，便于单测断言默认值；main.tsx 只负责挂载。
 import { queryClient } from './api/queryClient';
@@ -31,9 +32,11 @@ import './styles/console-lists-v5.css';
 import './styles/motion-polish.css';
 import './styles/workbench-polish.css';
 import './styles/ux-delight-wave51.css';
+import './components/settings/appearance-wave58.css';
 
 // UI-02：data-theme 属性 + system 态 matchMedia 订阅（模块加载期接线一次）
 wireThemeSync();
+wireAppearanceSync();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

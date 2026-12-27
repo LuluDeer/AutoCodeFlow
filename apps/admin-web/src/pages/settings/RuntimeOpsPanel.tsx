@@ -90,6 +90,9 @@ import { message } from '../../utils/toast';
 const TrafficLanesAndDiagnosticPanel = lazy(
   () => import('./TrafficLanesAndDiagnosticPanel'),
 );
+const GenAiTracesAndDriftPanel = lazy(
+  () => import('./GenAiTracesAndDriftPanel'),
+);
 
 const { Text } = Typography;
 
@@ -1325,6 +1328,10 @@ export default function RuntimeOpsPanel() {
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 5 }} />}>
         <TrafficLanesAndDiagnosticPanel canManage={isAdmin} />
+      </Suspense>
+
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 5 }} />}>
+        <GenAiTracesAndDriftPanel canManage={isAdmin} />
       </Suspense>
 
       {/* ── Banner Create / Edit Modal ───────────────────────────────────── */}

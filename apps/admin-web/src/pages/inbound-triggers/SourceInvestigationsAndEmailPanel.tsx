@@ -1,5 +1,5 @@
 import './source-and-email.css';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -60,7 +60,7 @@ import {
 import LoadingState from '../../components/LoadingState';
 import StateError from '../../components/StateError';
 import { copyText } from '../../utils/clipboard';
-import { showApiError } from '../../utils/error';
+import { isCanceledRequest, showApiError } from '../../utils/error';
 import { groupDigits } from '../../utils/number-format';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -107,6 +107,8 @@ import {
 } from './sourceAndEmailTypes';
 
 const { Text } = Typography;
+
+const SEARCH_DEBOUNCE_MS = 250;
 
 const SOURCE_KIND_FILTERS: ReadonlyArray<SourceInvestigationKindFilter> = [
   'all',
@@ -844,6 +846,7 @@ export function SourceInvestigationsAndEmailPanel({
 
   // ── BE-3 State ────────────────────────────────────────────────────────────
   const invGuard = useRaceGuard();
+  const invAbortRef = useRef<AbortController | null>(null);
   const [investigations, setInvestigations] = useState<SourceInvestigationRunView[]>(
     [],
   );
@@ -855,6 +858,7 @@ export function SourceInvestigationsAndEmailPanel({
   const [statusFilter, setStatusFilter] =
     useState<SourceInvestigationStatusFilter>('all');
   const [itemKeySearch, setItemKeySearch] = useState('');
+  const [debouncedItemKeySearch, setDebouncedItemKeySearch] = useState('');
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [reconcileDiffsMap, setReconcileDiffsMap] = useState<
     Record<string, SourceFactDiff[]>
@@ -884,6 +888,12 @@ export function SourceInvestigationsAndEmailPanel({
   const [recLabels, setRecLabels] = useState('');
 
   // Writeback Preview & Execute Drawer State
+  const wbDetailGuard = useRaceGuard();
+  const wbPreviewGuard = useRaceGuard();
+  const wbExecuteGuard = useRaceGuard();
+  const wbDetailAbortRef = useRef<AbortController | null>(null);
+  const wbPreviewAbortRef = useRef<AbortController | null>(null);
+  const wbActiveRunIdRef = useRef<string | null>(null);
   const [wbRunId, setWbRunId] = useState<string | null>(null);
   const [wbDetail, setWbDetail] = useState<SourceInvestigationDetailView | null>(
     null,
@@ -905,6 +915,7 @@ export function SourceInvestigationsAndEmailPanel({
 
   // ── BE-5 State ────────────────────────────────────────────────────────────
   const emailGuard = useRaceGuard();
+  const emailAbortRef = useRef<AbortController | null>(null);
   const [emailLoadedOnce, setEmailLoadedOnce] = useState(false);
   const [emailTriggers, setEmailTriggers] = useState<InboundEmailTriggerView[]>(
     [],
@@ -916,6 +927,7 @@ export function SourceInvestigationsAndEmailPanel({
   const [emailLoading, setEmailLoading] = useState(false);
   const [emailError, setEmailError] = useState<unknown>(null);
   const [emailSearch, setEmailSearch] = useState('');
+  const [debouncedEmailSearch, setDebouncedEmailSearch] = useState('');
   const [emailEnabledFilter, setEmailEnabledFilter] =
     useState<InboundEmailEnabledFilter>('all');
   const [emailTargetFilter, setEmailTargetFilter] =
@@ -947,6 +959,9 @@ export function SourceInvestigationsAndEmailPanel({
   );
 
   // Simulate Email Intake Drawer State
+  const simGuard = useRaceGuard();
+  const simAbortRef = useRef<AbortController | null>(null);
+  const simActiveTriggerIdRef = useRef<string | null>(null);
   const [simTrigger, setSimTrigger] = useState<InboundEmailTriggerView | null>(
     null,
   );
@@ -977,69 +992,130 @@ export function SourceInvestigationsAndEmailPanel({
 
   // ── BE-3 Data Loading & Mutations ─────────────────────────────────────────
 
+  useEffect(() => {
+    return () => {
+      invAbortRef.current?.abort();
+      emailAbortRef.current?.abort();
+      wbDetailAbortRef.current?.abort();
+      wbPreviewAbortRef.current?.abort();
+      simAbortRef.current?.abort();
+      wbActiveRunIdRef.current = null;
+      simActiveTriggerIdRef.current = null;
+      invGuard.next();
+      emailGuard.next();
+      wbDetailGuard.next();
+      wbPreviewGuard.next();
+      wbExecuteGuard.next();
+      simGuard.next();
+    };
+  }, [
+    emailGuard,
+    invGuard,
+    simGuard,
+    wbDetailGuard,
+    wbExecuteGuard,
+    wbPreviewGuard,
+  ]);
+
+  useEffect(() => {
+    const trimmed = itemKeySearch.trim();
+    if (trimmed === debouncedItemKeySearch) return;
+    const timer = setTimeout(() => {
+      setDebouncedItemKeySearch(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [itemKeySearch, debouncedItemKeySearch]);
+
+  useEffect(() => {
+    const trimmed = emailSearch.trim();
+    if (trimmed === debouncedEmailSearch) return;
+    const timer = setTimeout(() => {
+      setDebouncedEmailSearch(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [emailSearch, debouncedEmailSearch]);
+
   const loadInvestigations = useCallback(async () => {
+    invAbortRef.current?.abort();
+    const controller = new AbortController();
+    invAbortRef.current = controller;
     const seq = invGuard.next();
     setInvLoading(true);
     setInvError(null);
     try {
-      const res = await listSourceInvestigations({
-        sourceKind: sourceKindFilter === 'all' ? undefined : sourceKindFilter,
-        status: statusFilter === 'all' ? undefined : statusFilter,
-        externalItemKey: itemKeySearch.trim() || undefined,
-        limit: SOURCE_INVESTIGATIONS_DEFAULT_LIMIT,
-      });
+      const res = await listSourceInvestigations(
+        {
+          sourceKind: sourceKindFilter === 'all' ? undefined : sourceKindFilter,
+          status: statusFilter === 'all' ? undefined : statusFilter,
+          externalItemKey: debouncedItemKeySearch || undefined,
+          limit: SOURCE_INVESTIGATIONS_DEFAULT_LIMIT,
+        },
+        controller.signal,
+      );
       if (!invGuard.isLatest(seq)) return;
       setInvestigations(res.items);
       setInvTotal(res.total);
     } catch (err) {
-      if (!invGuard.isLatest(seq)) return;
+      if (isCanceledRequest(err) || !invGuard.isLatest(seq)) return;
       setInvError(err);
     } finally {
       if (invGuard.isLatest(seq)) {
         setInvLoading(false);
       }
     }
-  }, [invGuard, sourceKindFilter, statusFilter, itemKeySearch]);
+  }, [invGuard, sourceKindFilter, statusFilter, debouncedItemKeySearch]);
 
   const loadEmailTriggers = useCallback(async () => {
+    emailAbortRef.current?.abort();
+    const controller = new AbortController();
+    emailAbortRef.current = controller;
     const seq = emailGuard.next();
     setEmailLoading(true);
     setEmailError(null);
     try {
-      const res = await listInboundEmailTriggers({
-        enabled:
-          emailEnabledFilter === 'all'
-            ? undefined
-            : emailEnabledFilter === 'enabled',
-        targetKind:
-          emailTargetFilter === 'all' ? undefined : emailTargetFilter,
-        search: emailSearch.trim() || undefined,
-      });
+      const res = await listInboundEmailTriggers(
+        {
+          enabled:
+            emailEnabledFilter === 'all'
+              ? undefined
+              : emailEnabledFilter === 'enabled',
+          targetKind:
+            emailTargetFilter === 'all' ? undefined : emailTargetFilter,
+          search: debouncedEmailSearch || undefined,
+        },
+        controller.signal,
+      );
       if (!emailGuard.isLatest(seq)) return;
       setEmailTriggers(res.items);
       setEmailTotal(res.total);
       setEmailPolicy(res.policy);
       setEmailLoadedOnce(true);
     } catch (err) {
-      if (!emailGuard.isLatest(seq)) return;
+      if (isCanceledRequest(err) || !emailGuard.isLatest(seq)) return;
       setEmailError(err);
     } finally {
       if (emailGuard.isLatest(seq)) {
         setEmailLoading(false);
       }
     }
-  }, [emailGuard, emailEnabledFilter, emailTargetFilter, emailSearch]);
+  }, [emailGuard, emailEnabledFilter, emailTargetFilter, debouncedEmailSearch]);
 
   useEffect(() => {
     if (activeTab === 'investigations') {
       void loadInvestigations();
     }
+    return () => {
+      invAbortRef.current?.abort();
+    };
   }, [activeTab, loadInvestigations]);
 
   useEffect(() => {
     if (activeTab === 'email_triggers') {
       void loadEmailTriggers();
     }
+    return () => {
+      emailAbortRef.current?.abort();
+    };
   }, [activeTab, loadEmailTriggers]);
 
   const handleRefresh = useCallback(() => {
@@ -1199,63 +1275,145 @@ export function SourceInvestigationsAndEmailPanel({
     syncUpdatedRun,
   ]);
 
-  const openWritebackDrawer = useCallback(async (run: SourceInvestigationRunView) => {
-    setWbRunId(run.id);
-    setWbDetail({ ...run, writebackLogs: [] });
-    setWbComment(run.draftWritebackComment ?? '');
-    setWbTargetStatus(run.draftTargetStatus ?? '');
-    setWbTargetUrl('');
-    setWbDryRun(false);
-    setWbBlockOnSecrets(false);
-    setWbPreview(null);
-    setWbPreviewStale(false);
-    setWbExecReceipt(null);
-    setWbDetailLoading(true);
-    try {
-      const detail = await getSourceInvestigation(run.id);
-      setWbDetail(detail);
-      setWbComment(detail.draftWritebackComment ?? run.draftWritebackComment ?? '');
-      setWbTargetStatus(detail.draftTargetStatus ?? run.draftTargetStatus ?? '');
-    } catch (err) {
-      showApiError(err);
-    } finally {
-      setWbDetailLoading(false);
-    }
-  }, []);
+  const openWritebackDrawer = useCallback(
+    async (run: SourceInvestigationRunView) => {
+      wbDetailAbortRef.current?.abort();
+      wbPreviewAbortRef.current?.abort();
+      wbPreviewAbortRef.current = null;
+      wbPreviewGuard.next();
+      wbExecuteGuard.next();
+
+      const targetRunId = run.id;
+      wbActiveRunIdRef.current = targetRunId;
+      const controller = new AbortController();
+      wbDetailAbortRef.current = controller;
+      const seq = wbDetailGuard.next();
+
+      setWbRunId(targetRunId);
+      setWbDetail({ ...run, writebackLogs: [] });
+      setWbComment(run.draftWritebackComment ?? '');
+      setWbTargetStatus(run.draftTargetStatus ?? '');
+      setWbTargetUrl('');
+      setWbDryRun(false);
+      setWbBlockOnSecrets(false);
+      setWbPreview(null);
+      setWbPreviewStale(false);
+      setWbPreviewing(false);
+      setWbExecuting(false);
+      setWbExecReceipt(null);
+      setWbDetailLoading(true);
+      try {
+        const detail = await getSourceInvestigation(
+          targetRunId,
+          controller.signal,
+        );
+        if (
+          !wbDetailGuard.isLatest(seq) ||
+          wbActiveRunIdRef.current !== targetRunId
+        ) {
+          return;
+        }
+        setWbDetail(detail);
+        setWbComment(
+          detail.draftWritebackComment ?? run.draftWritebackComment ?? '',
+        );
+        setWbTargetStatus(
+          detail.draftTargetStatus ?? run.draftTargetStatus ?? '',
+        );
+      } catch (err) {
+        if (
+          isCanceledRequest(err) ||
+          !wbDetailGuard.isLatest(seq) ||
+          wbActiveRunIdRef.current !== targetRunId
+        ) {
+          return;
+        }
+        showApiError(err);
+      } finally {
+        if (
+          wbDetailGuard.isLatest(seq) &&
+          wbActiveRunIdRef.current === targetRunId
+        ) {
+          setWbDetailLoading(false);
+        }
+      }
+    },
+    [wbDetailGuard, wbExecuteGuard, wbPreviewGuard],
+  );
 
   const closeWritebackDrawer = useCallback(() => {
+    wbActiveRunIdRef.current = null;
+    wbDetailAbortRef.current?.abort();
+    wbDetailAbortRef.current = null;
+    wbPreviewAbortRef.current?.abort();
+    wbPreviewAbortRef.current = null;
+    wbDetailGuard.next();
+    wbPreviewGuard.next();
+    wbExecuteGuard.next();
     setWbRunId(null);
     setWbDetail(null);
+    setWbDetailLoading(false);
     setWbPreview(null);
     setWbPreviewStale(false);
+    setWbPreviewing(false);
+    setWbExecuting(false);
     setWbExecReceipt(null);
-  }, []);
+  }, [wbDetailGuard, wbExecuteGuard, wbPreviewGuard]);
 
   const handlePreviewWriteback = useCallback(async () => {
-    if (!wbRunId) return;
+    const targetRunId = wbRunId;
+    if (!targetRunId) return;
+    wbPreviewAbortRef.current?.abort();
+    const controller = new AbortController();
+    wbPreviewAbortRef.current = controller;
+    const seq = wbPreviewGuard.next();
     setWbPreviewing(true);
     setWbExecReceipt(null);
     try {
-      const preview = await previewSourceWriteback(wbRunId, {
-        comment: wbComment,
-        targetStatus: wbTargetStatus.trim() || null,
-        saveDraft: true,
-      });
+      const preview = await previewSourceWriteback(
+        targetRunId,
+        {
+          comment: wbComment,
+          targetStatus: wbTargetStatus.trim() || null,
+          saveDraft: true,
+        },
+        controller.signal,
+      );
+      if (
+        !wbPreviewGuard.isLatest(seq) ||
+        wbActiveRunIdRef.current !== targetRunId
+      ) {
+        return;
+      }
       setWbPreview(preview);
       setWbPreviewStale(false);
       message.success(copy.wbPreviewSuccess);
     } catch (err) {
+      if (
+        isCanceledRequest(err) ||
+        !wbPreviewGuard.isLatest(seq) ||
+        wbActiveRunIdRef.current !== targetRunId
+      ) {
+        return;
+      }
       showApiError(err);
     } finally {
-      setWbPreviewing(false);
+      if (
+        wbPreviewGuard.isLatest(seq) &&
+        wbActiveRunIdRef.current === targetRunId
+      ) {
+        setWbPreviewing(false);
+      }
     }
-  }, [copy.wbPreviewSuccess, wbComment, wbRunId, wbTargetStatus]);
+  }, [copy.wbPreviewSuccess, wbComment, wbPreviewGuard, wbRunId, wbTargetStatus]);
 
   const handleExecuteWriteback = useCallback(async () => {
-    if (!wbRunId || !canManage) return;
+    const targetRunId = wbRunId;
+    if (!targetRunId || !canManage) return;
+    const seq = wbExecuteGuard.next();
     setWbExecuting(true);
     try {
-      const res = await executeSourceWriteback(wbRunId, {
+      const res = await executeSourceWriteback(targetRunId, {
         comment: wbComment,
         targetStatus: wbTargetStatus.trim() || null,
         targetUrl: wbTargetUrl.trim() || null,
@@ -1263,12 +1421,18 @@ export function SourceInvestigationsAndEmailPanel({
         dryRun: wbDryRun,
         blockOnSecretWarnings: wbBlockOnSecrets,
       });
+      if (
+        !wbExecuteGuard.isLatest(seq) ||
+        wbActiveRunIdRef.current !== targetRunId
+      ) {
+        return;
+      }
       setWbExecReceipt(res);
       setWbPreview(res.preview);
       setWbPreviewStale(false);
       syncUpdatedRun(res.investigation);
       setWbDetail((prev) =>
-        prev
+        prev && prev.id === targetRunId
           ? {
               ...prev,
               ...res.investigation,
@@ -1285,9 +1449,20 @@ export function SourceInvestigationsAndEmailPanel({
         message.success(copy.wbExecuteSuccess);
       }
     } catch (err) {
+      if (
+        !wbExecuteGuard.isLatest(seq) ||
+        wbActiveRunIdRef.current !== targetRunId
+      ) {
+        return;
+      }
       showApiError(err);
     } finally {
-      setWbExecuting(false);
+      if (
+        wbExecuteGuard.isLatest(seq) &&
+        wbActiveRunIdRef.current === targetRunId
+      ) {
+        setWbExecuting(false);
+      }
     }
   }, [
     canManage,
@@ -1297,6 +1472,7 @@ export function SourceInvestigationsAndEmailPanel({
     wbBlockOnSecrets,
     wbComment,
     wbDryRun,
+    wbExecuteGuard,
     wbRunId,
     wbTargetStatus,
     wbTargetUrl,
@@ -1470,28 +1646,46 @@ export function SourceInvestigationsAndEmailPanel({
     [canManage, copy],
   );
 
-  const openSimulateDrawer = useCallback((trigger: InboundEmailTriggerView) => {
-    setSimTrigger(trigger);
-    const defaultSender =
-      trigger.senderAllowlist.find((rule) => !rule.startsWith('@')) ??
-      (trigger.senderAllowlist[0]?.startsWith('@')
-        ? `alerts${trigger.senderAllowlist[0]}`
-        : 'alerts@ops.example.com');
-    setSimFrom(defaultSender);
-    setSimSubject(
-      trigger.subjectContains
-        ? `${trigger.subjectContains} Production latency alert`
-        : '[P0] Production API latency alert',
-    );
-    setSimBody(
-      'Service checkout-api p99 latency exceeded 2500ms for 5 minutes. Please triage recent deployments and error rates.',
-    );
-    setSimSpfPass(true);
-    setSimDkimPass(true);
-    setSimAuthResults('');
-    setSimUid(null);
+  const openSimulateDrawer = useCallback(
+    (trigger: InboundEmailTriggerView) => {
+      simAbortRef.current?.abort();
+      simAbortRef.current = null;
+      simGuard.next();
+      simActiveTriggerIdRef.current = trigger.id;
+      setSimRunning(false);
+      setSimTrigger(trigger);
+      const defaultSender =
+        trigger.senderAllowlist.find((rule) => !rule.startsWith('@')) ??
+        (trigger.senderAllowlist[0]?.startsWith('@')
+          ? `alerts${trigger.senderAllowlist[0]}`
+          : 'alerts@ops.example.com');
+      setSimFrom(defaultSender);
+      setSimSubject(
+        trigger.subjectContains
+          ? `${trigger.subjectContains} Production latency alert`
+          : '[P0] Production API latency alert',
+      );
+      setSimBody(
+        'Service checkout-api p99 latency exceeded 2500ms for 5 minutes. Please triage recent deployments and error rates.',
+      );
+      setSimSpfPass(true);
+      setSimDkimPass(true);
+      setSimAuthResults('');
+      setSimUid(null);
+      setSimResult(null);
+    },
+    [simGuard],
+  );
+
+  const closeSimulateDrawer = useCallback(() => {
+    simActiveTriggerIdRef.current = null;
+    simAbortRef.current?.abort();
+    simAbortRef.current = null;
+    simGuard.next();
+    setSimTrigger(null);
     setSimResult(null);
-  }, []);
+    setSimRunning(false);
+  }, [simGuard]);
 
   const applyCleanSimPreset = useCallback(() => {
     const rule = simTrigger?.senderAllowlist[0];
@@ -1538,27 +1732,54 @@ export function SourceInvestigationsAndEmailPanel({
   }, [simTrigger]);
 
   const handleRunSimulation = useCallback(async () => {
-    if (!simTrigger) return;
+    const targetTriggerId = simTrigger?.id;
+    if (!targetTriggerId) return;
     if (!simFrom.trim()) {
       message.warning(copy.simFromRequiredErr);
       return;
     }
+    simAbortRef.current?.abort();
+    const controller = new AbortController();
+    simAbortRef.current = controller;
+    const seq = simGuard.next();
     setSimRunning(true);
     try {
-      const res = await simulateInboundEmailIntake(simTrigger.id, {
-        from: simFrom.trim(),
-        subject: simSubject,
-        body: simBody,
-        spfPass: simSpfPass,
-        dkimPass: simDkimPass,
-        authenticationResults: simAuthResults.trim() || undefined,
-        imapUid: simUid ?? undefined,
-      });
+      const res = await simulateInboundEmailIntake(
+        targetTriggerId,
+        {
+          from: simFrom.trim(),
+          subject: simSubject,
+          body: simBody,
+          spfPass: simSpfPass,
+          dkimPass: simDkimPass,
+          authenticationResults: simAuthResults.trim() || undefined,
+          imapUid: simUid ?? undefined,
+        },
+        controller.signal,
+      );
+      if (
+        !simGuard.isLatest(seq) ||
+        simActiveTriggerIdRef.current !== targetTriggerId
+      ) {
+        return;
+      }
       setSimResult(res);
     } catch (err) {
+      if (
+        isCanceledRequest(err) ||
+        !simGuard.isLatest(seq) ||
+        simActiveTriggerIdRef.current !== targetTriggerId
+      ) {
+        return;
+      }
       showApiError(err);
     } finally {
-      setSimRunning(false);
+      if (
+        simGuard.isLatest(seq) &&
+        simActiveTriggerIdRef.current === targetTriggerId
+      ) {
+        setSimRunning(false);
+      }
     }
   }, [
     copy.simFromRequiredErr,
@@ -1566,6 +1787,7 @@ export function SourceInvestigationsAndEmailPanel({
     simBody,
     simDkimPass,
     simFrom,
+    simGuard,
     simSpfPass,
     simSubject,
     simTrigger,
@@ -3105,10 +3327,7 @@ export function SourceInvestigationsAndEmailPanel({
       {/* ── Simulate Email Intake Drawer ──────────────────────────────────── */}
       <Drawer
         open={simTrigger !== null}
-        onClose={() => {
-          setSimTrigger(null);
-          setSimResult(null);
-        }}
+        onClose={closeSimulateDrawer}
         title={
           simTrigger
             ? `${copy.simDrawerTitle}: ${simTrigger.name}`
@@ -3118,13 +3337,7 @@ export function SourceInvestigationsAndEmailPanel({
         destroyOnHidden
         data-testid="sae-simulate-email-drawer"
         extra={
-          <Button
-            size="small"
-            onClick={() => {
-              setSimTrigger(null);
-              setSimResult(null);
-            }}
-          >
+          <Button size="small" onClick={closeSimulateDrawer}>
             {copy.closeBtn}
           </Button>
         }

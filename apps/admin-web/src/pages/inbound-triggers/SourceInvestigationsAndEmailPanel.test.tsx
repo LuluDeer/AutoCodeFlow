@@ -733,4 +733,188 @@ describe('SourceInvestigationsAndEmailPanel (Wave 57 FE-3)', () => {
       );
     });
   });
+
+  it('aborts stale writeback detail/preview requests and blocks slow Run A from overwriting Run B', async () => {
+    const runA = makePausedRun({
+      id: RUN_PAUSED_ID,
+      externalItemKey: 'OPS-404',
+      draftWritebackComment: 'Initial A summary',
+      draftTargetStatus: 'in_progress',
+    });
+    const runB = makeActiveRun({
+      id: RUN_ACTIVE_ID,
+      externalItemKey: 'acme/core#88',
+      draftWritebackComment: 'Run B clean comment',
+      draftTargetStatus: 'resolved',
+    });
+
+    let resolveDetailA!: (value: SourceInvestigationDetailView) => void;
+    const detailAPromise = new Promise<SourceInvestigationDetailView>((resolve) => {
+      resolveDetailA = resolve;
+    });
+    let resolvePreviewA!: (value: SourceWritebackPreviewView) => void;
+    const previewAPromise = new Promise<SourceWritebackPreviewView>((resolve) => {
+      resolvePreviewA = resolve;
+    });
+
+    let detailASignal: AbortSignal | undefined;
+    let previewASignal: AbortSignal | undefined;
+
+    const shaA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const shaB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    mockedGet.mockImplementation(async (url: string, config?: { signal?: unknown }) => {
+      if (url === '/source-investigations') {
+        return { items: [runA, runB], total: 2 };
+      }
+      if (url === `/source-investigations/${RUN_PAUSED_ID}`) {
+        detailASignal = config?.signal as AbortSignal | undefined;
+        return detailAPromise;
+      }
+      if (url === `/source-investigations/${RUN_ACTIVE_ID}`) {
+        return {
+          ...runB,
+          draftWritebackComment: 'Run B authoritative server draft',
+          draftTargetStatus: 'resolved',
+          writebackLogs: [],
+        } satisfies SourceInvestigationDetailView;
+      }
+      return { items: [], total: 0 };
+    });
+
+    mockedPost.mockImplementation(
+      async (url: string, _body?: unknown, config?: { signal?: unknown }) => {
+        if (url === `/source-investigations/${RUN_PAUSED_ID}/writeback/preview`) {
+          previewASignal = config?.signal as AbortSignal | undefined;
+          return previewAPromise;
+        }
+        if (url === `/source-investigations/${RUN_ACTIVE_ID}/writeback/preview`) {
+          return {
+            investigationId: RUN_ACTIVE_ID,
+            sourceKind: 'github',
+            externalItemKey: 'acme/core#88',
+            redactedComment: 'Run B redacted preview',
+            targetStatus: 'resolved',
+            payloadSha256: shaB,
+            attributionMarker: '[AutoCodeFlow Digital Employee]',
+            attributionAdded: true,
+            hadSecretsRedacted: false,
+            secretWarnings: [],
+            blockedByDrift: false,
+            blockedReason: null,
+          } satisfies SourceWritebackPreviewView;
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      },
+    );
+
+    renderWithTheme(<SourceInvestigationsAndEmailPanel canManage />);
+
+    // Open Run A drawer and kick off both slow detail fetch & slow preview
+    fireEvent.click(await screen.findByTestId(`sae-writeback-btn-${RUN_PAUSED_ID}`));
+    await screen.findByTestId('sae-writeback-drawer');
+    fireEvent.click(screen.getByTestId('sae-writeback-preview-btn'));
+
+    await waitFor(() => {
+      expect(detailASignal).toBeDefined();
+      expect(previewASignal).toBeDefined();
+    });
+
+    // Close Run A drawer -> both in-flight Run A requests must be aborted
+    const closeBtns = within(
+      screen.getByTestId('sae-writeback-drawer'),
+    ).getAllByRole('button', { name: 'Close' });
+    fireEvent.click(closeBtns[closeBtns.length - 1]);
+    expect(detailASignal?.aborted).toBe(true);
+    expect(previewASignal?.aborted).toBe(true);
+
+    // Open Run B drawer and fetch Run B detail + preview
+    fireEvent.click(screen.getByTestId(`sae-writeback-btn-${RUN_ACTIVE_ID}`));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId('sae-writeback-comment-input') as HTMLTextAreaElement)
+          .value,
+      ).toBe('Run B authoritative server draft');
+    });
+    fireEvent.click(screen.getByTestId('sae-writeback-preview-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('sae-writeback-preview-sha').textContent).toBe(shaB);
+    });
+
+    // Resolve stale Run A promises AFTER Run B is active -> Run B must stay untouched
+    resolveDetailA({
+      ...runA,
+      draftWritebackComment: 'STALE RUN A OVERWRITE',
+      draftTargetStatus: 'closed',
+      writebackLogs: [],
+    });
+    resolvePreviewA({
+      investigationId: RUN_PAUSED_ID,
+      sourceKind: 'jira',
+      externalItemKey: 'OPS-404',
+      redactedComment: 'STALE RUN A PREVIEW',
+      targetStatus: 'closed',
+      payloadSha256: shaA,
+      attributionMarker: '[AutoCodeFlow Digital Employee]',
+      attributionAdded: true,
+      hadSecretsRedacted: false,
+      secretWarnings: [],
+      blockedByDrift: false,
+      blockedReason: null,
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId('sae-writeback-comment-input') as HTMLTextAreaElement)
+          .value,
+      ).toBe('Run B authoritative server draft');
+      expect(
+        (screen.getByTestId('sae-writeback-status-input') as HTMLInputElement).value,
+      ).toBe('resolved');
+      expect(screen.getByTestId('sae-writeback-preview-sha').textContent).toBe(shaB);
+    });
+  });
+
+  it('debounces search input (~250ms) and aborts prior in-flight list requests via AbortSignal', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    mockedGet.mockImplementation(
+      async (url: string, config?: { params?: unknown; signal?: unknown }) => {
+        if (url === '/source-investigations') {
+          signals.push(config?.signal as AbortSignal | undefined);
+          return { items: [makeActiveRun()], total: 1 };
+        }
+        return { items: [], total: 0 };
+      },
+    );
+
+    renderWithTheme(<SourceInvestigationsAndEmailPanel canManage />);
+
+    await screen.findByTestId('sae-investigations-table');
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+
+    const searchInput = screen.getByTestId('sae-inv-search-input');
+    // Rapid keystrokes within debounce window should NOT fire immediately
+    fireEvent.change(searchInput, { target: { value: 'O' } });
+    fireEvent.change(searchInput, { target: { value: 'OP' } });
+    fireEvent.change(searchInput, { target: { value: 'OPS-404' } });
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+
+    // After debounce elapses (~250ms), a single request fires with externalItemKey and aborts prior signal
+    await waitFor(
+      () => {
+        expect(mockedGet).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 1000 },
+    );
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]).toBeInstanceOf(AbortSignal);
+    expect(mockedGet).toHaveBeenLastCalledWith(
+      '/source-investigations',
+      expect.objectContaining({
+        params: expect.objectContaining({ externalItemKey: 'OPS-404' }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+  });
 });

@@ -72,6 +72,29 @@ vi.mock('../../components/workbench/WorkbenchStarterGallery', () => ({
   default: () => null,
 }));
 
+vi.mock('../../components/workbench/CompactionPreviewModal', () => ({
+  default: ({
+    open,
+    sessionId,
+    onClose,
+  }: {
+    open: boolean;
+    sessionId: string;
+    onClose: () => void;
+  }) =>
+    open ? (
+      <div data-testid="mock-compaction-preview-modal" data-session-id={sessionId}>
+        <button
+          type="button"
+          data-testid="mock-compaction-preview-close"
+          onClick={onClose}
+        >
+          Close
+        </button>
+      </div>
+    ) : null,
+}));
+
 function makeDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -374,5 +397,67 @@ describe('WorkbenchCenter — Wave 57 FIX-WEB-2 regressions', () => {
     const emptyState = screen.getByTestId('workbench-ephemeral-empty');
     expect(emptyState.innerHTML).toContain('var(--acf-color-text)');
     expect(emptyState.innerHTML).not.toContain('var(--acf-color-text-primary)');
+  });
+
+  it('Wave 58 P1-1: preview_compaction follow-up chip directly opens CompactionPreviewModal via lifted state and resets on session switch', async () => {
+    const highUsageDetail = {
+      sessionId: 'sess-compact-001',
+      title: 'Long Context Run',
+      kind: 'chat',
+      status: 'completed',
+      steps: [
+        { seq: 1, role: 'user', content: 'Analyze the full repository' },
+        { seq: 2, role: 'assistant', content: 'Analysis complete with findings.' },
+      ],
+      toolCalls: [],
+      approvalItems: [],
+      artifacts: [],
+      usage: { total: 108_000, window: 128_000 },
+    } as unknown as WorkbenchSessionDetail;
+
+    const { rerender } = render(
+      <WorkbenchCenter
+        {...baseProps()}
+        detail={highUsageDetail}
+        sessionId={highUsageDetail.sessionId}
+        running={false}
+        live={false}
+      />,
+    );
+
+    const chip = await screen.findByTestId('turn-followup-chip-preview_compaction');
+    expect(screen.queryByTestId('mock-compaction-preview-modal')).toBeNull();
+
+    fireEvent.click(chip);
+
+    const modal = await screen.findByTestId('mock-compaction-preview-modal');
+    expect(modal.getAttribute('data-session-id')).toBe('sess-compact-001');
+
+    fireEvent.click(screen.getByTestId('mock-compaction-preview-close'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-compaction-preview-modal')).toBeNull();
+    });
+
+    // Re-open, then switch sessionId -> modal state must reset cleanly
+    fireEvent.click(chip);
+    await screen.findByTestId('mock-compaction-preview-modal');
+
+    const otherDetail = {
+      ...highUsageDetail,
+      sessionId: 'sess-compact-002',
+    } as unknown as WorkbenchSessionDetail;
+    rerender(
+      <WorkbenchCenter
+        {...baseProps()}
+        detail={otherDetail}
+        sessionId={otherDetail.sessionId}
+        running={false}
+        live={false}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-compaction-preview-modal')).toBeNull();
+    });
   });
 });

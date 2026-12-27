@@ -438,7 +438,10 @@ function WorkbenchChatPage() {
   // 员工授权申请 v1：工作台根级「发现员工」抽屉开关（员工会话主路径不变）。
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [crossSearchOpen, setCrossSearchOpen] = useState(false);
-  const [pendingJumpStep, setPendingJumpStep] = useState<number | null>(null);
+  const [pendingJumpStep, setPendingJumpStep] = useState<{
+    sessionId: string;
+    stepSeq: number;
+  } | null>(null);
   const [customSecondarySessionId, setCustomSecondarySessionId] = useState<string | null>(null);
 
   // Lazy forward of session.reset: the form hook must run first (it computes
@@ -551,6 +554,7 @@ function WorkbenchChatPage() {
   }, [t]);
 
   const handleNew = useCallback(() => deskRef.current.changeConversation(() => {
+    setPendingJumpStep(null);
     sessionCtlRef.current.reset();
     setRestoredAnchor(null);
     setTerminalNotice(null);
@@ -560,6 +564,7 @@ function WorkbenchChatPage() {
   }), [resetComposer, closeRail]);
 
   const handleRestore = useCallback((id: string) => deskRef.current.changeConversation(() => {
+    setPendingJumpStep((prev) => (prev && prev.sessionId === id ? prev : null));
     sessionCtlRef.current.restore(id);
     deskRef.current.clearEmployeeLink();
     closeRail();
@@ -780,6 +785,7 @@ function WorkbenchChatPage() {
 
   const handleRestoreEmployeeSession = useCallback((id: string) => {
     deskRef.current.changeConversation(() => {
+      setPendingJumpStep((prev) => (prev && prev.sessionId === id ? prev : null));
       deskRef.current.restoreEmployeeSession(id);
       closeRail();
     });
@@ -847,7 +853,7 @@ function WorkbenchChatPage() {
   const handleJumpToSessionStep = useCallback(
     (targetSessionId: string, stepSeq: number) => {
       setCrossSearchOpen(false);
-      setPendingJumpStep(stepSeq);
+      setPendingJumpStep({ sessionId: targetSessionId, stepSeq });
       if (targetSessionId !== sessionId) {
         handleRestore(targetSessionId);
       }
@@ -950,7 +956,11 @@ function WorkbenchChatPage() {
       projectId={resolvedProjectId}
       folderId={activeFolderId}
       onOpenInspector={handleOpenInspector}
-      pendingJumpStepSeq={pendingJumpStep}
+      pendingJumpStepSeq={
+        pendingJumpStep && detail?.sessionId === pendingJumpStep.sessionId
+          ? pendingJumpStep.stepSeq
+          : null
+      }
       onJumpStepConsumed={handleJumpStepConsumed}
       onUserMessageForked={handleUserMessageForked}
       streamStatus={
@@ -1026,7 +1036,13 @@ function WorkbenchChatPage() {
           errorTitle={errorTitle}
           errorDescription={errorDescription}
           onRetry={aggregatedRetry}
-          fallback={!desk.active && !terminal && !(sessionCtl.detailError && !detail) && streamStatus === 'polling'}
+          fallback={
+            !desk.active &&
+            !terminal &&
+            !(sessionCtl.detailError && !detail) &&
+            streamStatus === 'polling' &&
+            !(sessionId && detail && running && !terminal)
+          }
           working={running}
           streamStatus={sessionId && !terminal && !(sessionCtl.detailError && !detail) ? streamStatus : null}
           sessionCount={sessionCount}

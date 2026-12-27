@@ -719,4 +719,123 @@ describe('RoundtableRoomPage', () => {
     const pageText = screen.getByTestId('roundtable-room-page').textContent ?? '';
     expect(/[：（）【】，。、；！？]/.test(pageText)).toBe(false);
   });
+
+  it('aborts in-flight minutes preview, resets minutes drawer, and prevents Room A postMessage/conclude from overwriting Room B on room switch', async () => {
+    let resolvePostA!: (value: PostRoundtableMessageResponseDto) => void;
+    const postAPromise = new Promise<PostRoundtableMessageResponseDto>((resolve) => {
+      resolvePostA = resolve;
+    });
+    let resolveMinutesA!: (value: {
+      roomId: string;
+      status: 'active';
+      persisted: boolean;
+      minutesSha256: string;
+      minutes: RoundtableMinutesDto;
+    }) => void;
+    const minutesAPromise = new Promise<{
+      roomId: string;
+      status: 'active';
+      persisted: boolean;
+      minutesSha256: string;
+      minutes: RoundtableMinutesDto;
+    }>((resolve) => {
+      resolveMinutesA = resolve;
+    });
+    let resolveConcludeA!: (value: ConcludeRoundtableResponseDto) => void;
+    const concludeAPromise = new Promise<ConcludeRoundtableResponseDto>((resolve) => {
+      resolveConcludeA = resolve;
+    });
+
+    let minutesASignal: AbortSignal | undefined;
+    mockedApi.postMessage.mockImplementation(() => postAPromise);
+    mockedApi.getMinutes.mockImplementation((_id, signal) => {
+      minutesASignal = signal;
+      return minutesAPromise;
+    });
+    mockedApi.conclude.mockImplementation(() => concludeAPromise);
+
+    renderPage();
+
+    // Wait for Room 1 detail to load
+    const textarea = (await screen.findByTestId(
+      'composer-textarea',
+    )) as HTMLTextAreaElement;
+
+    // Kick off in-flight minutes preview, message send, and conclude on Room 1
+    fireEvent.click(screen.getByTestId('preview-minutes-btn'));
+    await waitFor(() => {
+      expect(minutesASignal).toBeDefined();
+    });
+
+    fireEvent.change(textarea, { target: { value: 'Room 1 delayed message' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
+    await waitFor(() => {
+      expect(mockedApi.postMessage).toHaveBeenCalledWith(
+        'rt-1001',
+        expect.objectContaining({ content: 'Room 1 delayed message' }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('conclude-roundtable-btn'));
+    await waitFor(() => {
+      expect(mockedApi.conclude).toHaveBeenCalledWith('rt-1001', {});
+    });
+
+    // Switch immediately to Room 2 while all Room 1 promises are still pending
+    fireEvent.click(screen.getByTestId('roundtable-room-item-rt-1002'));
+
+    // Room 1 minutes preview AbortSignal must be aborted and Room 2 rendered
+    expect(minutesASignal?.aborted).toBe(true);
+    expect(
+      await screen.findByText(/This roundtable is concluded/i),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('minutes-summary-section')).toBeNull();
+
+    // Resolve all stale Room 1 promises AFTER Room 2 is active
+    resolveMinutesA({
+      roomId: 'rt-1001',
+      status: 'active',
+      persisted: false,
+      minutesSha256: MINUTES_SAMPLE.contentSha256,
+      minutes: MINUTES_SAMPLE,
+    });
+    resolvePostA({
+      room: { ...ROOM_1_DETAIL, currentRound: 2, turnCount: 6 },
+      humanTurn: {
+        id: 'turn-stale-a',
+        roomId: 'rt-1001',
+        roundNo: 2,
+        speakerType: 'human',
+        speakerUserId: 1,
+        employeeId: null,
+        speakerLabel: 'ops-lead',
+        content: 'Room 1 delayed message',
+        mentionedEmployeeIds: [],
+        stance: 'neutral',
+        createdAt: '2026-12-27T01:05:00.000Z',
+      },
+      dispatchedTurns: [],
+      participants: PARTICIPANTS_ROOM_1,
+      roundNo: 2,
+      maxRoundsReached: false,
+    });
+    resolveConcludeA({
+      room: {
+        ...ROOM_1_DETAIL,
+        status: 'concluded',
+        concludedAt: '2026-12-27T01:20:00.000Z',
+        minutesSha256: MINUTES_SAMPLE.contentSha256,
+        minutes: MINUTES_SAMPLE,
+      },
+      minutes: MINUTES_SAMPLE,
+      minutesSha256: MINUTES_SAMPLE.contentSha256,
+    });
+
+    // Room 2 detail must remain active; stale Room 1 turn & minutes drawer must NOT appear
+    await waitFor(() => {
+      expect(screen.getByTestId('turn-card-turn-r2-0')).toBeTruthy();
+      expect(screen.queryByTestId('turn-card-turn-stale-a')).toBeNull();
+      expect(screen.queryByTestId('minutes-summary-section')).toBeNull();
+    });
+  });
 });

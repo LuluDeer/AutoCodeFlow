@@ -1,6 +1,6 @@
 /**
  * Markdown 统一代码块渲染入口：
- *  - diff / patch / udiff -> DiffCodePreview（红绿行号高亮 + Unified/Split）；
+ *  - diff / patch / udiff -> SideBySideDiffCard（红绿行号高亮 + Unified/Split + 补丁与纯代码复制）；
  *  - mermaid / mmd -> MermaidDiagramCard（离线 SVG 流程图/时序图 + 缩放/全屏/下载）；
  *  - html / svg（或 <!DOCTYPE / <svg 首部）-> InlineHtmlPreviewCard（懒挂载沙箱预览）；
  *  - 其他代码 -> 增强代码块（>18 行默认折叠 + 行数徽标 + 渐隐遮罩 + 软换行切换 + 一键复制）。
@@ -17,7 +17,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { copyText } from '../../utils/clipboard';
 import { message } from '../../utils/toast';
-import DiffCodePreview from '../rich-preview/DiffCodePreview';
 import { useRichPreviewI18n } from '../rich-preview/rich-preview-i18n';
 import {
   countCodeLines,
@@ -32,6 +31,7 @@ import InlineChartCard, { isChartBlock } from './InlineChartCard';
 import InlineHtmlPreviewCard from './InlineHtmlPreviewCard';
 import { useMarkdownI18n } from './markdown-i18n';
 import MermaidDiagramCard from './MermaidDiagramCard';
+import SideBySideDiffCard from './SideBySideDiffCard';
 import './markdown-code.css';
 
 export interface CodeBlockCardProps {
@@ -65,7 +65,7 @@ export default function CodeBlockCard({ lang, text }: CodeBlockCardProps) {
   if (isDiffBlock(lang)) {
     return (
       <div style={{ margin: '8px 0' }}>
-        <DiffCodePreview content={text} compact maxHeight={360} />
+        <SideBySideDiffCard lang={lang} text={text} compact maxHeight={360} />
       </div>
     );
   }

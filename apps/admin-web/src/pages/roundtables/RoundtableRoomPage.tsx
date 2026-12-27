@@ -288,6 +288,8 @@ export function RoundtableRoomPage() {
   const listGuard = useRaceGuard();
   const detailGuard = useRaceGuard();
   const minutesGuard = useRaceGuard();
+  const mountedRef = useRef(true);
+  const selectedIdRef = useRef<string | null>(selectedId);
   const listAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
   const minutesAbortRef = useRef<AbortController | null>(null);
@@ -296,7 +298,10 @@ export function RoundtableRoomPage() {
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      selectedIdRef.current = null;
       listAbortRef.current?.abort();
       detailAbortRef.current?.abort();
       minutesAbortRef.current?.abort();
@@ -389,13 +394,21 @@ export function RoundtableRoomPage() {
       setDetailError(null);
       try {
         const res = await roundtablesApi.get(roomId, controller.signal);
-        if (!detailGuard.isLatest(seq)) return;
+        if (!detailGuard.isLatest(seq) || selectedIdRef.current !== roomId) {
+          return;
+        }
         setDetail(res);
       } catch (err) {
-        if (isCanceledRequest(err) || !detailGuard.isLatest(seq)) return;
+        if (
+          isCanceledRequest(err) ||
+          !detailGuard.isLatest(seq) ||
+          selectedIdRef.current !== roomId
+        ) {
+          return;
+        }
         setDetailError(err);
       } finally {
-        if (detailGuard.isLatest(seq)) {
+        if (detailGuard.isLatest(seq) && selectedIdRef.current === roomId) {
           setDetailLoading(false);
         }
       }
@@ -404,18 +417,38 @@ export function RoundtableRoomPage() {
   );
 
   useEffect(() => {
+    selectedIdRef.current = selectedId;
+    minutesAbortRef.current?.abort();
+    minutesAbortRef.current = null;
+    minutesGuard.next();
+    setMinutesOpen(false);
+    setMinutesLoading(false);
+    setMinutesData(null);
+    setMinutesPersisted(false);
+    setMinutesSha(null);
+    setMinutesError(null);
+    setClosingNote('');
+    setSending(false);
+    setConcluding(false);
+    setArchiving(false);
     setFocusedEmployeeId(null);
     setOptimisticDispatch({});
     setDraftContent('');
     setDraftMentions([]);
     setDraftStance('neutral');
     if (!selectedId) {
+      detailAbortRef.current?.abort();
+      detailAbortRef.current = null;
+      detailGuard.next();
       setDetail(null);
       setDetailError(null);
+      setDetailLoading(false);
       return;
     }
+    setDetail((prev) => (prev && prev.id === selectedId ? prev : null));
+    setDetailError(null);
     void loadDetail(selectedId);
-  }, [selectedId, loadDetail]);
+  }, [selectedId, loadDetail, detailGuard, minutesGuard]);
 
   const filteredRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -513,6 +546,7 @@ export function RoundtableRoomPage() {
       return;
     }
 
+    const targetRoomId = detail.id;
     const expectedIds = resolveExpectedDispatchIds(
       detail,
       sortedParticipants,
@@ -527,14 +561,18 @@ export function RoundtableRoomPage() {
     setSending(true);
 
     try {
-      const res = await roundtablesApi.postMessage(detail.id, {
+      const res = await roundtablesApi.postMessage(targetRoomId, {
         content: trimmed,
         mentionedEmployeeIds: draftMentions.length > 0 ? draftMentions : undefined,
         stance: draftStance,
       });
 
+      if (!mountedRef.current) return;
+      syncSummaryIntoList({ ...res.room, participants: res.participants });
+      if (selectedIdRef.current !== targetRoomId) return;
+
       setDetail((prev) => {
-        if (!prev || prev.id !== detail.id) return prev;
+        if (!prev || prev.id !== targetRoomId) return prev;
         const existingIds = new Set(prev.turns.map((t) => t.id));
         const appended = [res.humanTurn, ...res.dispatchedTurns].filter(
           (t) => !existingIds.has(t.id),
@@ -546,7 +584,6 @@ export function RoundtableRoomPage() {
           turns: [...prev.turns, ...appended],
         };
       });
-      syncSummaryIntoList({ ...res.room, participants: res.participants });
       setDraftContent('');
       setDraftMentions([]);
       setDraftStance('neutral');
@@ -564,10 +601,13 @@ export function RoundtableRoomPage() {
         threadEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
       });
     } catch (err) {
+      if (!mountedRef.current || selectedIdRef.current !== targetRoomId) return;
       showApiError(err, bi('发送发言失败', 'Failed to send roundtable message'));
     } finally {
-      setSending(false);
-      setOptimisticDispatch({});
+      if (mountedRef.current && selectedIdRef.current === targetRoomId) {
+        setSending(false);
+        setOptimisticDispatch({});
+      }
     }
   }, [
     bi,
@@ -600,20 +640,26 @@ export function RoundtableRoomPage() {
 
   const handleAddParticipantFromCatalog = useCallback(
     (employeeId: string) => {
+      if (createForm.participants.length >= ROUNDTABLE_MAX_PARTICIPANTS) {
+        message.warning(
+          bi(
+            `单场圆桌最多选择 ${ROUNDTABLE_MAX_PARTICIPANTS} 位数字员工。`,
+            `A roundtable supports at most ${ROUNDTABLE_MAX_PARTICIPANTS} digital employees.`,
+          ),
+        );
+        return;
+      }
+      if (createForm.participants.some((p) => p.employeeId === employeeId)) {
+        return;
+      }
+      const match = employeeCatalog.find((e) => e.id === employeeId);
       setCreateForm((prev) => {
-        if (prev.participants.length >= ROUNDTABLE_MAX_PARTICIPANTS) {
-          message.warning(
-            bi(
-              `单场圆桌最多选择 ${ROUNDTABLE_MAX_PARTICIPANTS} 位数字员工。`,
-              `A roundtable supports at most ${ROUNDTABLE_MAX_PARTICIPANTS} digital employees.`,
-            ),
-          );
+        if (
+          prev.participants.length >= ROUNDTABLE_MAX_PARTICIPANTS ||
+          prev.participants.some((p) => p.employeeId === employeeId)
+        ) {
           return prev;
         }
-        if (prev.participants.some((p) => p.employeeId === employeeId)) {
-          return prev;
-        }
-        const match = employeeCatalog.find((e) => e.id === employeeId);
         const presetRole =
           match?.roleTitle ||
           TECHNICAL_ROLE_PRESETS[
@@ -632,7 +678,7 @@ export function RoundtableRoomPage() {
         };
       });
     },
-    [bi, employeeCatalog],
+    [bi, createForm.participants, employeeCatalog],
   );
 
   const handleUpdateParticipantRole = useCallback(
@@ -754,22 +800,40 @@ export function RoundtableRoomPage() {
       return;
     }
 
+    const targetRoomId = detail.id;
     minutesAbortRef.current?.abort();
     const controller = new AbortController();
     minutesAbortRef.current = controller;
     const seq = minutesGuard.next();
     setMinutesLoading(true);
     try {
-      const res = await roundtablesApi.getMinutes(detail.id, controller.signal);
-      if (!minutesGuard.isLatest(seq)) return;
+      const res = await roundtablesApi.getMinutes(
+        targetRoomId,
+        controller.signal,
+      );
+      if (
+        !minutesGuard.isLatest(seq) ||
+        selectedIdRef.current !== targetRoomId
+      ) {
+        return;
+      }
       setMinutesData(res.minutes);
       setMinutesPersisted(res.persisted);
       setMinutesSha(res.minutesSha256 || res.minutes.contentSha256);
     } catch (err) {
-      if (isCanceledRequest(err) || !minutesGuard.isLatest(seq)) return;
+      if (
+        isCanceledRequest(err) ||
+        !minutesGuard.isLatest(seq) ||
+        selectedIdRef.current !== targetRoomId
+      ) {
+        return;
+      }
       setMinutesError(err);
     } finally {
-      if (minutesGuard.isLatest(seq)) {
+      if (
+        minutesGuard.isLatest(seq) &&
+        selectedIdRef.current === targetRoomId
+      ) {
         setMinutesLoading(false);
       }
     }
@@ -777,6 +841,7 @@ export function RoundtableRoomPage() {
 
   const handleConcludeRoom = useCallback(async () => {
     if (!detail || detail.status !== 'active' || concluding) return;
+    const targetRoomId = detail.id;
     setConcluding(true);
     setMinutesError(null);
     setCopiedMd(false);
@@ -784,11 +849,13 @@ export function RoundtableRoomPage() {
     try {
       const trimmedNote = closingNote.trim();
       const res = await roundtablesApi.conclude(
-        detail.id,
+        targetRoomId,
         trimmedNote ? { closingNote: trimmedNote } : {},
       );
-      setDetail(res.room);
+      if (!mountedRef.current) return;
       syncSummaryIntoList(res.room);
+      if (selectedIdRef.current !== targetRoomId) return;
+      setDetail(res.room);
       setMinutesData(res.minutes);
       setMinutesPersisted(true);
       setMinutesSha(res.minutesSha256 || res.minutes.contentSha256);
@@ -802,24 +869,33 @@ export function RoundtableRoomPage() {
         ),
       );
     } catch (err) {
+      if (!mountedRef.current || selectedIdRef.current !== targetRoomId) return;
       showApiError(err, bi('结案生成纪要失败', 'Failed to conclude roundtable'));
     } finally {
-      setConcluding(false);
+      if (mountedRef.current && selectedIdRef.current === targetRoomId) {
+        setConcluding(false);
+      }
     }
   }, [bi, closingNote, concluding, detail, syncSummaryIntoList]);
 
   const handleArchiveRoom = useCallback(async () => {
     if (!detail || detail.status === 'archived' || archiving) return;
+    const targetRoomId = detail.id;
     setArchiving(true);
     try {
-      const archived = await roundtablesApi.archive(detail.id);
-      setDetail(archived);
+      const archived = await roundtablesApi.archive(targetRoomId);
+      if (!mountedRef.current) return;
       syncSummaryIntoList(archived);
+      if (selectedIdRef.current !== targetRoomId) return;
+      setDetail(archived);
       message.success(bi('圆桌已归档。', 'Roundtable archived.'));
     } catch (err) {
+      if (!mountedRef.current || selectedIdRef.current !== targetRoomId) return;
       showApiError(err, bi('归档失败', 'Failed to archive roundtable'));
     } finally {
-      setArchiving(false);
+      if (mountedRef.current && selectedIdRef.current === targetRoomId) {
+        setArchiving(false);
+      }
     }
   }, [archiving, bi, detail, syncSummaryIntoList]);
 

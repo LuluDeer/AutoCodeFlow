@@ -16,6 +16,7 @@ const LlmShadowAndCatalogPanel = lazy(() => import('./LlmShadowAndCatalogPanel')
 const FallbackChaosSimulatorPanel = lazy(
   () => import('./FallbackChaosSimulatorPanel'),
 );
+const CredentialPoolPanel = lazy(() => import('./CredentialPoolPanel'));
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关管理面板（自包含，路由与守卫由 lead 接线）。
@@ -111,6 +112,15 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
             children: (
               <Suspense fallback={<PageSkeleton />}>
                 <FallbackChaosSimulatorPanel compact={compact} />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'credential-pool',
+            label: isEn ? 'Credential Pool & Quota Router' : '凭据池与配额路由',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <CredentialPoolPanel compact={compact} />
               </Suspense>
             ),
           },

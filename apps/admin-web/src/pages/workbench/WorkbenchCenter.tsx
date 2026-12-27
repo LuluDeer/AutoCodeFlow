@@ -28,7 +28,6 @@ import {
   WorkbenchMessageQueue,
   type WorkbenchMessageQueueProps,
 } from '../../components/workbench/WorkbenchMessageQueue';
-import WorkbenchSelectionQuoteBar from '../../components/workbench/WorkbenchSelectionQuoteBar';
 import WorkbenchStructuredLaunchForm from '../../components/workbench/WorkbenchStructuredLaunchForm';
 import type { BuiltinSlashCommandId } from '../../components/workbench/SlashCommandPopover';
 import MarkdownView from '../../components/MarkdownView';
@@ -64,6 +63,12 @@ const WorkbenchStarterGallery = lazy(
 );
 const WorkbenchConnectionBanner = lazy(
   () => import('../../components/workbench/WorkbenchConnectionBanner'),
+);
+const WorkbenchQuickMetricsStrip = lazy(
+  () => import('../../components/workbench/WorkbenchQuickMetricsStrip'),
+);
+const SelectionQuotePopover = lazy(
+  () => import('../../components/workbench/SelectionQuotePopover'),
 );
 
 class CenterOptionalWidgetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -194,6 +199,8 @@ export default function WorkbenchCenter({
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const [crystallizeOpen, setCrystallizeOpen] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
+  const [compactionPreviewOpen, setCompactionPreviewOpen] = useState(false);
+  const [profilerOpen, setProfilerOpen] = useState(false);
   const [ephemeralSession, setEphemeralSession] =
     useState<ActiveEphemeralSessionState | null>(null);
   const [ephemeralTurns, setEphemeralTurns] = useState<EphemeralTurnView[]>([]);
@@ -222,8 +229,14 @@ export default function WorkbenchCenter({
   useEffect(() => {
     setCrystallizeOpen(false);
     setTraceOpen(false);
+    setCompactionPreviewOpen(false);
+    setProfilerOpen(false);
     clearEphemeralState();
   }, [sessionId, clearEphemeralState]);
+
+  const handleOpenCompactionPreview = useCallback(() => {
+    setCompactionPreviewOpen(true);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -370,8 +383,12 @@ export default function WorkbenchCenter({
     insertQuote.current?.(text);
   }, []);
 
-  const handleSelectionQuote = useCallback((quotedText: string) => {
-    insertQuote.current?.(`${quotedText}\n\n`);
+  const handleSelectionQuote = useCallback((quotedMarkdown: string) => {
+    insertQuote.current?.(quotedMarkdown);
+  }, []);
+
+  const handleSelectionAskBtw = useCallback((rawText: string) => {
+    insertQuote.current?.(`/btw ${rawText}`);
   }, []);
 
   const handleStructuredLaunchFill = useCallback((generatedPrompt: string) => {
@@ -733,7 +750,23 @@ export default function WorkbenchCenter({
           onCrystallizeOpenChange={setCrystallizeOpen}
           traceOpen={traceOpen}
           onTraceOpenChange={setTraceOpen}
+          compactionPreviewOpen={compactionPreviewOpen}
+          onCompactionPreviewOpenChange={setCompactionPreviewOpen}
+          profilerOpen={profilerOpen}
+          onProfilerOpenChange={setProfilerOpen}
         />
+      ) : null}
+
+      {!isEphemeralActive && detail ? (
+        <CenterOptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <WorkbenchQuickMetricsStrip
+              detail={detail}
+              running={running}
+              onOpenProfiler={() => setProfilerOpen(true)}
+            />
+          </Suspense>
+        </CenterOptionalWidgetBoundary>
       ) : null}
 
       <CenterOptionalWidgetBoundary>
@@ -884,6 +917,7 @@ export default function WorkbenchCenter({
                   pendingJumpStepSeq={pendingJumpStepSeq}
                   onJumpStepConsumed={onJumpStepConsumed}
                   onUserMessageForked={handleUserMessageForked}
+                  onOpenCompactionPreview={handleOpenCompactionPreview}
                 />
               </>
             ) : detailError != null ? (
@@ -924,11 +958,16 @@ export default function WorkbenchCenter({
         )}
       </div>
 
-      <WorkbenchSelectionQuoteBar
-        containerRef={timelineContainerRef}
-        disabled={isEphemeralActive || !detail}
-        onQuote={handleSelectionQuote}
-      />
+      <CenterOptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <SelectionQuotePopover
+            containerRef={timelineContainerRef}
+            disabled={isEphemeralActive || !detail}
+            onQuoteToComposer={handleSelectionQuote}
+            onAskBtw={handleSelectionAskBtw}
+          />
+        </Suspense>
+      </CenterOptionalWidgetBoundary>
 
       {composer('workbench-composer-dock', false)}
     </div>

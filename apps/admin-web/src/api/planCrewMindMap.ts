@@ -543,12 +543,25 @@ export function extractCrewCollisionPayload(
   const candidates: Array<Record<string, unknown>> = [];
   const top = asRecord(error);
   candidates.push(top);
+  const topParams = asRecord(top.params);
+  if (Object.keys(topParams).length > 0) {
+    candidates.push(topParams);
+  }
   const response = asRecord(top.response);
   if (Object.keys(response).length > 0) {
     const respData = asRecord(response.data);
     candidates.push(respData);
+    const respParams = asRecord(respData.params);
+    if (Object.keys(respParams).length > 0) {
+      candidates.push(respParams);
+    }
     if (respData.data && typeof respData.data === 'object') {
-      candidates.push(asRecord(respData.data));
+      const nestedData = asRecord(respData.data);
+      candidates.push(nestedData);
+      const nestedParams = asRecord(nestedData.params);
+      if (Object.keys(nestedParams).length > 0) {
+        candidates.push(nestedParams);
+      }
     }
     if (respData.details && typeof respData.details === 'object') {
       candidates.push(asRecord(respData.details));
@@ -558,26 +571,59 @@ export function extractCrewCollisionPayload(
     candidates.push(asRecord(top.details));
   }
 
+  let matchedErrorCode = '';
+  let matchedMessage = '';
+  let fallbackMatch: CrewWriteScopeCollisionErrorPayload | null = null;
+
   for (const cand of candidates) {
+    const candErrorCode = asString(cand.errorCode);
+    const candMessage = asString(cand.message);
+    if (!matchedErrorCode && candErrorCode) {
+      matchedErrorCode = candErrorCode;
+    }
+    if (!matchedMessage && candMessage) {
+      matchedMessage = candMessage;
+    }
+
     const rawCollisions = Array.isArray(cand.collisions) ? cand.collisions : null;
-    const errorCode = asString(cand.errorCode);
-    if (
-      (rawCollisions && rawCollisions.length > 0) ||
-      errorCode === 'CREW_WRITE_SCOPE_COLLISION'
-    ) {
-      const collisions = (rawCollisions ?? []).map(normalizeCrewCollision);
+    if (rawCollisions && rawCollisions.length > 0) {
+      const collisions = rawCollisions.map(normalizeCrewCollision);
       const waves = Array.isArray(cand.waves)
         ? cand.waves.map((w, idx) => normalizeCrewWave(w, idx))
         : [];
       return {
-        errorCode: errorCode || 'CREW_WRITE_SCOPE_COLLISION',
-        message: asString(cand.message, ''),
+        errorCode: candErrorCode || matchedErrorCode || 'CREW_WRITE_SCOPE_COLLISION',
+        message: candMessage || matchedMessage,
         collisions,
         waves,
       };
     }
+
+    if (fallbackMatch === null) {
+      if (candErrorCode === 'CREW_WRITE_SCOPE_COLLISION') {
+        const waves = Array.isArray(cand.waves)
+          ? cand.waves.map((w, idx) => normalizeCrewWave(w, idx))
+          : [];
+        fallbackMatch = {
+          errorCode: candErrorCode,
+          message: candMessage || matchedMessage,
+          collisions: [],
+          waves,
+        };
+      }
+    } else if (
+      fallbackMatch.waves.length === 0 &&
+      Array.isArray(cand.waves) &&
+      cand.waves.length > 0
+    ) {
+      const currentFallback: CrewWriteScopeCollisionErrorPayload = fallbackMatch;
+      fallbackMatch = {
+        ...currentFallback,
+        waves: cand.waves.map((w, idx) => normalizeCrewWave(w, idx)),
+      };
+    }
   }
-  return null;
+  return fallbackMatch;
 }
 
 // ── Wave 57 BE-12 Investigation Mind-Map Normalizers & Calls ─────────────────

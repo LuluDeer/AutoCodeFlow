@@ -443,17 +443,18 @@ export function PlanCrewChecklistDock({
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalBarExpanded, setGoalBarExpanded] = useState(defaultGoalBarExpanded);
   const [goalObjective, setGoalObjective] = useState(defaultObjective ?? '');
+  const goalObjectiveDirtyRef = useRef(false);
   const [goalMaxRounds, setGoalMaxRounds] = useState<number>(GOAL_ROUNDS_DEFAULT);
   const [goalMaxMinutes, setGoalMaxMinutes] = useState<number>(GOAL_WALL_CLOCK_DEFAULT);
   const [goalStartConfirmed, setGoalStartConfirmed] = useState(true);
   const [nudgeText, setNudgeText] = useState('');
 
-  // Sync default objective when user has not typed a custom one.
+  // Sync default objective when user has not manually edited the input.
   useEffect(() => {
-    if (defaultObjective && !goalObjective.trim()) {
+    if (defaultObjective && !goalObjectiveDirtyRef.current) {
       setGoalObjective(defaultObjective);
     }
-  }, [defaultObjective, goalObjective]);
+  }, [defaultObjective]);
 
   // ── Stale-Card Safe Checklist Fetch ──────────────────────────────────────
   useEffect(() => {
@@ -515,6 +516,7 @@ export function PlanCrewChecklistDock({
   useEffect(() => {
     if (prevSessionRef.current !== validSessionId) {
       prevSessionRef.current = validSessionId;
+      goalObjectiveDirtyRef.current = false;
       setGoalStatus(null);
       setGoalSessionId(null);
       setGoalError(null);
@@ -541,7 +543,7 @@ export function PlanCrewChecklistDock({
         if (!goalRace.isLatest(seq)) return;
         setGoalStatus(res);
         setGoalSessionId(validSessionId);
-        if (res.objective) {
+        if (res.objective && !goalObjectiveDirtyRef.current) {
           setGoalObjective(res.objective);
         }
       })
@@ -1616,7 +1618,10 @@ export function PlanCrewChecklistDock({
                         value={goalObjective}
                         placeholder={copy.goalObjectivePlaceholder}
                         data-testid="goal-objective-input"
-                        onChange={(e) => setGoalObjective(e.target.value)}
+                        onChange={(e) => {
+                          goalObjectiveDirtyRef.current = true;
+                          setGoalObjective(e.target.value);
+                        }}
                       />
                     </label>
 

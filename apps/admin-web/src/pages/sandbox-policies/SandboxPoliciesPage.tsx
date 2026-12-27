@@ -3,7 +3,7 @@
  * 含 3 个独立 Tab：沙箱策略管理 / 策略交集预演器 / 沙箱拦截审计；内置中英双语自适应。
  */
 import '../../styles/ux-enterprise-pages.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import {
   Alert, Badge, Button, Card, Col, Collapse, DatePicker, Descriptions, Divider,
@@ -24,6 +24,7 @@ import PageHeader from '../../components/PageHeader';
 import PolicyExplainDrawer from './PolicyExplainDrawer';
 import StateError from '../../components/StateError';
 import { MetricTile, PageCanvas, SectionBlock } from '../../components/ui/page-kit';
+import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -39,6 +40,8 @@ import {
 
 const { Text, Paragraph } = Typography;
 const { RangePicker } = DatePicker;
+
+const EgressFirewallPanel = lazy(() => import('./EgressFirewallPanel'));
 
 // ── 契约接口定义（由 api/sandboxPolicies.ts 以 export type 重导出）──────────
 
@@ -923,12 +926,13 @@ function AuditEventsTab({ bi, policyNameById }: { bi: BiFn; policyNameById: Read
 
 // ── 主页面入口组件 ───────────────────────────────────────────────────────────
 
-type SandboxTabKey = 'policies' | 'resolver' | 'audit';
+type SandboxTabKey = 'policies' | 'resolver' | 'audit' | 'egress-firewall';
 
 export default function SandboxPoliciesPage() {
   const { i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const bi: BiFn = useCallback((zh: string, en: string) => (isEn ? en : zh), [isEn]);
+  const user = useAuthStore((s) => s.user);
 
   const [activeTab, setActiveTab] = useState<SandboxTabKey>('policies');
   const [catalog, setCatalog] = useState<SandboxPolicyView[]>([]);
@@ -973,6 +977,16 @@ export default function SandboxPoliciesPage() {
           { key: 'policies', label: <Space size={6}><SafetyOutlined /><span>{bi('沙箱策略管理', 'Sandbox Policies')}</span></Space>, children: <PoliciesTab bi={bi} onSimulatePolicy={handleSimulatePolicy} onCatalogMutated={() => setCatalogSeq((v) => v + 1)} /> },
           { key: 'resolver', label: <Space size={6}><ExperimentOutlined /><span>{bi('策略交集预演器', 'Intersection Simulator')}</span></Space>, children: <ResolverTab bi={bi} catalog={catalog} prefillContext={prefillContext} prefillVersion={prefillVersion} /> },
           { key: 'audit', label: <Space size={6}><AuditOutlined /><span>{bi('沙箱拦截审计', 'Violation Audit Log')}</span></Space>, children: <AuditEventsTab bi={bi} policyNameById={policyNameById} /> },
+          {
+            key: 'egress-firewall',
+            label: <Space size={6}><GlobalOutlined /><span>{bi('出站防火墙与 DLP', 'Egress Firewall & DLP')}</span></Space>,
+            children:
+              activeTab === 'egress-firewall' ? (
+                <Suspense fallback={<Spin />}>
+                  <EgressFirewallPanel canManage={isAdminUser(user)} />
+                </Suspense>
+              ) : null,
+          },
         ]}
       />
     </PageCanvas>

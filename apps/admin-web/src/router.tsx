@@ -782,6 +782,14 @@ export const router = createBrowserRouter(
           path: 'roundtables',
           element: gatedPage([], () => import('./pages/roundtables/RoundtableRoomPage')),
         },
+        {
+          path: 'shift-roster',
+          element: gatedPage([], () => import('./pages/shift-roster/ShiftRosterPage')),
+        },
+        {
+          path: 'automation-rules',
+          element: gatedPage([], () => import('./pages/automation-rules/AutomationRecipesAndRulesPage')),
+        },
       ],
     },
   ],

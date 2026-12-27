@@ -116,6 +116,8 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/incident-war-room': <AlertOutlined />,
   '/runbook-packs': <SafetyCertificateOutlined />,
   '/roundtables': <TeamOutlined />,
+  '/shift-roster': <ScheduleOutlined />,
+  '/automation-rules': <ThunderboltOutlined />,
 };
 
 /** 直达项只放日常工作入口，不能以“未登记分组”推断一个页面是高频入口。 */

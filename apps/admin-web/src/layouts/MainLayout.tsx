@@ -51,6 +51,9 @@ import { useLazyMount } from '../hooks/useLazyMount';
 const GlobalShortcutsCheatSheetModal = lazy(
   () => import('../components/layout/GlobalShortcutsCheatSheetModal'),
 );
+const WorkspaceAppearancePopover = lazy(
+  () => import('../components/settings/WorkspaceAppearancePopover'),
+);
 import { isMacPlatform, searchShortcutHint } from './shortcut-hint';
 import { useThemeStore } from '../theme/store';
 import WorkspaceBroadcastBanners from '../components/layout/WorkspaceBroadcastBanners';
@@ -832,6 +835,12 @@ export default function MainLayout() {
                   onClick={cycleThemeMode}
                 />
               </Tooltip>
+            )}
+
+            {!isMobile && (
+              <Suspense fallback={null}>
+                <WorkspaceAppearancePopover />
+              </Suspense>
             )}
 
             {/* P0-7（UX 审计）：界面语言切换入口。

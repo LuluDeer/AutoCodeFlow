@@ -1019,9 +1019,12 @@ export function PtcAndModalityLabDrawer({
     const totalConsideredImages = offloadStats
       ? offloadStats.offloadedCount + offloadStats.keptCount
       : 0;
-    const offloadRatioPct =
+    const offloadRatio =
       totalConsideredImages > 0 && offloadStats
-        ? Math.min(100, Math.round((offloadStats.offloadedCount / totalConsideredImages) * 100))
+        ? Math.min(
+            1,
+            Math.max(0, Number((offloadStats.offloadedCount / totalConsideredImages).toFixed(4))),
+          )
         : 0;
 
     return (
@@ -1301,7 +1304,8 @@ export function PtcAndModalityLabDrawer({
               <div className="acf-pmr-savings-bar-track" aria-hidden>
                 <div
                   className="acf-pmr-savings-bar-fill"
-                  style={{ width: `${offloadRatioPct}%` }}
+                  data-testid="modality-savings-bar-fill"
+                  style={{ transform: `scaleX(${offloadRatio})` }}
                 />
               </div>
 

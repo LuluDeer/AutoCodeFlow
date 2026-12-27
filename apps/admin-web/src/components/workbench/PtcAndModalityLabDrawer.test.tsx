@@ -407,6 +407,9 @@ describe('PtcAndModalityLabDrawer', () => {
     expect(screen.getByTestId('modality-offloaded-count').textContent).toBe('2');
     expect(screen.getByTestId('modality-kept-count').textContent).toBe('2');
     expect(screen.getByTestId('modality-tokens-saved').textContent).toContain('2,048');
+    const savingsFill = screen.getByTestId('modality-savings-bar-fill');
+    expect(savingsFill.style.transform).toBe('scaleX(0.5)');
+    expect(savingsFill.style.width).toBe('');
     expect(screen.getByTestId('modality-offloaded-ref-0').textContent).toContain('a1b2c3d4e5f6');
     expect(screen.getByTestId('modality-effort-clamp-alert').textContent).toContain('max -> none');
     expect(screen.getByTestId('modality-length-decision-pill').textContent).toContain(

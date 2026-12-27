@@ -102,6 +102,9 @@ import { isAdminUser, useAuthStore } from '../../store/auth';
 const SourceInvestigationsAndEmailPanel = lazy(
   () => import('./SourceInvestigationsAndEmailPanel'),
 );
+const ImWarRoomPanel = lazy(
+  () => import('../im-warroom/ImWarRoomPanel'),
+);
 const InboundTriggerLiveInspectorDrawer = lazy(() =>
   import('./InboundTriggerLiveInspectorDrawer').then((m) => ({
     default: m.InboundTriggerLiveInspectorDrawer,
@@ -934,7 +937,7 @@ export function InboundTriggersPage() {
 
   // ── 新建 / 编辑弹窗状态 ──────────────────────────────────────────────────
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
-  const [activeSection, setActiveSection] = useState<'webhooks' | 'sources-email'>('webhooks');
+  const [activeSection, setActiveSection] = useState<'webhooks' | 'sources-email' | 'im-warroom'>('webhooks');
   const [formOpen, setFormOpen] = useState(false);
   const [liveInspectorOpen, setLiveInspectorOpen] = useState(false);
   const [cronGovernanceOpen, setCronGovernanceOpen] = useState(false);
@@ -1969,7 +1972,7 @@ export function InboundTriggersPage() {
 
       <Tabs
         activeKey={activeSection}
-        onChange={(key) => setActiveSection(key as 'webhooks' | 'sources-email')}
+        onChange={(key) => setActiveSection(key as 'webhooks' | 'sources-email' | 'im-warroom')}
         data-testid="inbound-triggers-section-tabs"
         items={[
           {
@@ -2160,6 +2163,16 @@ export function InboundTriggersPage() {
               activeSection === 'sources-email' ? (
                 <Suspense fallback={<PageSkeleton />}>
                   <SourceInvestigationsAndEmailPanel canManage={isAdmin} />
+                </Suspense>
+              ) : null,
+          },
+          {
+            key: 'im-warroom',
+            label: isZh ? 'IM 作战室缓冲与审批卡' : 'IM War-Room & Approval Cards',
+            children:
+              activeSection === 'im-warroom' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <ImWarRoomPanel canManage={isAdmin} />
                 </Suspense>
               ) : null,
           },

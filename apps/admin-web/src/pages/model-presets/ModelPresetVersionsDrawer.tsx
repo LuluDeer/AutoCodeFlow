@@ -236,8 +236,6 @@ export default function ModelPresetVersionsDrawer({
                   currentVersion={data.currentVersion}
                   candidateVersion={active.version}
                   candidateCreatedAt={active.createdAt}
-                  onRestore={() => void handleRestore(active)}
-                  restoring={restoringVersion === active.version}
                 />
               </Suspense>
             ) : null}

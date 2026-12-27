@@ -17,6 +17,7 @@ import {
   vi,
 } from 'vitest';
 import { client } from '../../api/client';
+import { extractCrewCollisionPayload } from '../../api/planCrewMindMap';
 import { setLanguage } from '../../i18n';
 import { message } from '../../utils/toast';
 import { InvestigationGraphTab } from './InvestigationGraphTab';
@@ -799,5 +800,148 @@ describe('Wave 57 FE-4 — PlanCrewChecklistDock & InvestigationGraphTab', () =>
 
     const fullwidthPunctRe = /[，。：；（）【】「」！？、]/;
     expect(fullwidthPunctRe.test(container.textContent ?? '')).toBe(false);
+  });
+
+  // ── 8. P0-2: HttpExceptionFilter 409 params envelope extraction ─────────
+  it('extracts collisions and waves from HttpExceptionFilter response.data.params and unwrapped params envelopes', async () => {
+    const rawAxiosEnvelope = {
+      response: {
+        status: 409,
+        data: {
+          code: 409,
+          errorCode: 'CREW_WRITE_SCOPE_COLLISION',
+          message: 'Write scope overlap inside wave 0',
+          params: {
+            collisions: [
+              {
+                leftStepId: 'step-1',
+                rightStepId: 'step-2',
+                leftScope: 'apps/admin-web/src/api',
+                rightScope: 'apps/admin-web/src/api/planCrewMindMap.ts',
+                leftWaveIndex: 0,
+                rightWaveIndex: 0,
+                reason: 'Parent/child write scope collision',
+              },
+            ],
+            waves: [
+              {
+                waveIndex: 0,
+                stepIds: ['step-1', 'step-2'],
+                writeScopes: [
+                  'apps/admin-web/src/api',
+                  'apps/admin-web/src/api/planCrewMindMap.ts',
+                ],
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const extractedAxios = extractCrewCollisionPayload(rawAxiosEnvelope);
+    expect(extractedAxios).not.toBeNull();
+    expect(extractedAxios?.errorCode).toBe('CREW_WRITE_SCOPE_COLLISION');
+    expect(extractedAxios?.message).toBe('Write scope overlap inside wave 0');
+    expect(extractedAxios?.collisions).toHaveLength(1);
+    expect(extractedAxios?.collisions[0]?.leftScope).toBe('apps/admin-web/src/api');
+    expect(extractedAxios?.waves).toHaveLength(1);
+    expect(extractedAxios?.waves[0]?.stepIds).toEqual(['step-1', 'step-2']);
+
+    // Also verify interceptor-unwrapped envelope (top.params)
+    const unwrapped = extractCrewCollisionPayload(rawAxiosEnvelope.response.data);
+    expect(unwrapped?.collisions).toHaveLength(1);
+    expect(unwrapped?.waves).toHaveLength(1);
+    expect(unwrapped?.message).toBe('Write scope overlap inside wave 0');
+
+    // End-to-end UI rendering with HttpExceptionFilter-shaped 409 response
+    const checklist = makeChecklist();
+    const goal = makeGoalStatus();
+    mockedGet.mockImplementation(async (url: string) => {
+      if (url.includes('/checklist')) return checklist;
+      if (url.includes('/goal-controller/')) return goal;
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    mockedPost.mockRejectedValueOnce(rawAxiosEnvelope);
+
+    renderWithTheme(
+      <PlanCrewChecklistDock sessionId={SESSION_A} cardId={CARD_A} />,
+    );
+
+    await screen.findByTestId('plan-crew-step-step-1');
+    fireEvent.click(screen.getByTestId('plan-crew-dispatch-btn'));
+
+    const alert = await screen.findByTestId('plan-crew-collision-alert');
+    expect(alert.textContent).toContain('Write scope overlap inside wave 0');
+    expect(alert.textContent).toContain('apps/admin-web/src/api/planCrewMindMap.ts');
+    expect(screen.getByTestId('plan-crew-step-step-1').className).toContain(
+      'acf-plan-crew-step--conflict',
+    );
+    expect(screen.getByTestId('plan-crew-step-step-2').className).toContain(
+      'acf-plan-crew-step--conflict',
+    );
+  });
+
+  // ── 9. P2-2: Clearing goal-objective-input must not auto-repopulate ─────
+  it('keeps goal-objective-input empty after user clears it and resets dirty flag on sessionId change', async () => {
+    const checklist = makeChecklist();
+    const goalA = makeGoalStatus({ sessionId: SESSION_A, exists: false });
+    const goalB = makeGoalStatus({ sessionId: SESSION_B, exists: false });
+
+    mockedGet.mockImplementation(async (url: string) => {
+      if (url.includes('/checklist')) return checklist;
+      if (url.includes(SESSION_B)) return goalB;
+      if (url.includes(SESSION_A)) return goalA;
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const { rerender } = renderWithTheme(
+      <PlanCrewChecklistDock
+        sessionId={SESSION_A}
+        cardId={CARD_A}
+        defaultObjective="Default goal for session A"
+        defaultGoalBarExpanded
+      />,
+    );
+
+    const input = (await screen.findByTestId(
+      'goal-objective-input',
+    )) as HTMLInputElement;
+    expect(input.value).toBe('Default goal for session A');
+
+    // User clears input -> must stay empty and NOT auto-repopulate
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+
+    // Even if defaultObjective prop updates on the same session, keep user's cleared value
+    rerender(
+      <ConfigProvider theme={{ algorithm: antdTheme.defaultAlgorithm }}>
+        <PlanCrewChecklistDock
+          sessionId={SESSION_A}
+          cardId={CARD_A}
+          defaultObjective="Updated default for session A"
+          defaultGoalBarExpanded
+        />
+      </ConfigProvider>,
+    );
+    expect(
+      (screen.getByTestId('goal-objective-input') as HTMLInputElement).value,
+    ).toBe('');
+
+    // Switching sessionId resets dirty flag and populates the new session's defaultObjective
+    rerender(
+      <ConfigProvider theme={{ algorithm: antdTheme.defaultAlgorithm }}>
+        <PlanCrewChecklistDock
+          sessionId={SESSION_B}
+          cardId={CARD_A}
+          defaultObjective="Default goal for session B"
+          defaultGoalBarExpanded
+        />
+      </ConfigProvider>,
+    );
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId('goal-objective-input') as HTMLInputElement).value,
+      ).toBe('Default goal for session B');
+    });
   });
 });

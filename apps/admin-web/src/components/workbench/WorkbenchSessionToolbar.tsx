@@ -9,6 +9,7 @@ import {
   AppstoreOutlined,
   CodeOutlined,
   ExperimentOutlined,
+  FireOutlined,
   PushpinOutlined,
   RadarChartOutlined,
   SafetyCertificateOutlined,
@@ -38,6 +39,9 @@ const CompactionPreviewModal = lazy(() => import('./CompactionPreviewModal'));
 const ContextBudgetAndPinsDrawer = lazy(() => import('./ContextBudgetAndPinsDrawer'));
 const ToolPreflightSandboxModal = lazy(() => import('./ToolPreflightSandboxModal'));
 const PtcAndModalityLabDrawer = lazy(() => import('./PtcAndModalityLabDrawer'));
+const SessionProfilerAndGroundingDrawer = lazy(
+  () => import('./SessionProfilerAndGroundingDrawer'),
+);
 
 export interface WorkbenchSessionToolbarProps {
   sessionId: string | null | undefined;
@@ -57,6 +61,12 @@ export interface WorkbenchSessionToolbarProps {
   /** 外部受控打开「LLM Trace」抽屉（如 `/trace` 快捷指令）。 */
   traceOpen?: boolean;
   onTraceOpenChange?: (open: boolean) => void;
+  /** 外部受控打开「压缩预览」弹窗（如时间线推荐后续操作 `preview_compaction`）。 */
+  compactionPreviewOpen?: boolean;
+  onCompactionPreviewOpenChange?: (open: boolean) => void;
+  /** 外部受控打开「执行火焰图剖析与 RAG 溯源核验」抽屉。 */
+  profilerOpen?: boolean;
+  onProfilerOpenChange?: (open: boolean) => void;
 }
 
 export default function WorkbenchSessionToolbar({
@@ -70,6 +80,10 @@ export default function WorkbenchSessionToolbar({
   onCrystallizeOpenChange,
   traceOpen: controlledTraceOpen,
   onTraceOpenChange,
+  compactionPreviewOpen: controlledCompactionPreviewOpen,
+  onCompactionPreviewOpenChange,
+  profilerOpen: controlledProfilerOpen,
+  onProfilerOpenChange,
 }: WorkbenchSessionToolbarProps) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
@@ -80,10 +94,11 @@ export default function WorkbenchSessionToolbar({
   const [arenaOpen, setArenaOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [followupsOpen, setFollowupsOpen] = useState(false);
-  const [compactionPreviewOpen, setCompactionPreviewOpen] = useState(false);
+  const [innerCompactionPreviewOpen, setInnerCompactionPreviewOpen] = useState(false);
   const [contextPinsOpen, setContextPinsOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [ptcLabOpen, setPtcLabOpen] = useState(false);
+  const [innerProfilerOpen, setInnerProfilerOpen] = useState(false);
 
   const crystallizeOpen = controlledCrystallizeOpen ?? innerCrystallizeOpen;
   const setCrystallizeOpen = (next: boolean) => {
@@ -95,6 +110,19 @@ export default function WorkbenchSessionToolbar({
   const setTraceOpen = (next: boolean) => {
     setInnerTraceOpen(next);
     onTraceOpenChange?.(next);
+  };
+
+  const compactionPreviewOpen =
+    controlledCompactionPreviewOpen ?? innerCompactionPreviewOpen;
+  const setCompactionPreviewOpen = (next: boolean) => {
+    setInnerCompactionPreviewOpen(next);
+    onCompactionPreviewOpenChange?.(next);
+  };
+
+  const profilerOpen = controlledProfilerOpen ?? innerProfilerOpen;
+  const setProfilerOpen = (next: boolean) => {
+    setInnerProfilerOpen(next);
+    onProfilerOpenChange?.(next);
   };
 
   const stepOptions = useMemo<SessionBranchStepOption[]>(() => {
@@ -112,12 +140,26 @@ export default function WorkbenchSessionToolbar({
     return steps.reduce((max, step) => Math.max(max, step.seq), 0);
   }, [detail?.stepCount, detail?.steps]);
 
+  const latestReplyText = useMemo(() => {
+    const steps = detail?.steps ?? [];
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+      const step = steps[i];
+      if (step.role === 'assistant') {
+        const text = (step.content ?? step.contentPreview ?? '').trim();
+        if (text) return text;
+      }
+    }
+    return '';
+  }, [detail?.steps]);
+
   const activeSessionId = sessionId?.trim() || null;
 
   useEffect(() => {
+    setInnerCompactionPreviewOpen(false);
     setContextPinsOpen(false);
     setPreflightOpen(false);
     setPtcLabOpen(false);
+    setInnerProfilerOpen(false);
   }, [activeSessionId]);
 
   useEffect(() => {
@@ -308,6 +350,23 @@ export default function WorkbenchSessionToolbar({
             {isEn ? 'PTC Lab' : 'PTC 实验室'}
           </Button>
         </Tooltip>
+        <Tooltip
+          title={
+            isEn
+              ? 'Execution Flamegraph Profiler & RAG Grounding Verifier'
+              : '执行火焰图剖析与 RAG 溯源核验'
+          }
+        >
+          <Button
+            size="small"
+            type="text"
+            icon={<FireOutlined aria-hidden />}
+            data-testid="session-profiler-grounding-button"
+            onClick={() => setProfilerOpen(true)}
+          >
+            {isEn ? 'Profiler' : '性能剖析'}
+          </Button>
+        </Tooltip>
         <SideQuestionBtwPopover
           sessionId={activeSessionId}
           running={running}
@@ -417,6 +476,17 @@ export default function WorkbenchSessionToolbar({
           <PtcAndModalityLabDrawer
             open
             onClose={() => setPtcLabOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {profilerOpen ? (
+        <Suspense fallback={null}>
+          <SessionProfilerAndGroundingDrawer
+            key={activeSessionId}
+            open
+            sessionId={activeSessionId}
+            latestReplyText={latestReplyText}
+            onClose={() => setProfilerOpen(false)}
           />
         </Suspense>
       ) : null}

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -21,11 +21,16 @@ import { useTranslation } from 'react-i18next';
 import type { Dayjs } from 'dayjs';
 
 import {
+  getBudgetForecast,
+  type BudgetForecastDailyPoint,
+} from '../../api/budgetForecast';
+import {
   exportCostAttributionCsv,
   getCostAttribution,
 } from '../../api/costAttribution';
 import PageHeader from '../../components/PageHeader';
 import PageSkeleton from '../../components/PageSkeleton';
+import { useRaceGuard } from '../../utils/raceGuard';
 import { message } from '../../utils/toast';
 import { getErrMsg } from '../../utils/error';
 import CostAttributionSnapshotsPanel from './CostAttributionSnapshotsPanel';
@@ -51,6 +56,27 @@ const QuotaGuardrailsAndCachePanel = lazy(
 );
 const UsageActivityHeatmap = lazy(() => import('./UsageActivityHeatmap'));
 
+const HEATMAP_LOOKBACK_DAYS = 84;
+
+function resolveDailyCostUsd(point: BudgetForecastDailyPoint): number {
+  if (
+    typeof point.actualUsd === 'number' &&
+    Number.isFinite(point.actualUsd) &&
+    point.actualUsd > 0
+  ) {
+    return point.actualUsd;
+  }
+  if (point.actualMicroUsd) {
+    try {
+      const micro = Number(BigInt(point.actualMicroUsd));
+      if (Number.isFinite(micro) && micro > 0) return micro / 1_000_000;
+    } catch {
+      return 0;
+    }
+  }
+  return 0;
+}
+
 /** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 预算预测与突变告警 + 省钱优化顾问 + 配额护栏与缓存顾问 + 月度冻结快照。 */
 export default function CostAttributionPage() {
   const { t, i18n } = useTranslation();
@@ -67,6 +93,10 @@ export default function CostAttributionPage() {
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const heatmapRaceGuard = useRaceGuard();
+  const heatmapAbortRef = useRef<AbortController | null>(null);
+  const [dailyUsagePoints, setDailyUsagePoints] = useState<DailyUsagePoint[]>([]);
+  const [heatmapUpdatedAt, setHeatmapUpdatedAt] = useState<string | null>(null);
 
   const buildFilter = useCallback((): {
     groupBy: CostAttributionGroupBy;
@@ -110,6 +140,61 @@ export default function CostAttributionPage() {
     void reload(controller.signal);
     return () => controller.abort();
   }, [activeTab, reload]);
+
+  const reloadHeatmap = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      heatmapAbortRef.current?.abort();
+      const controller = new AbortController();
+      heatmapAbortRef.current = controller;
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort();
+          return;
+        }
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      const seq = heatmapRaceGuard.next();
+      try {
+        const res = await getBudgetForecast(
+          { scope: 'global', days: HEATMAP_LOOKBACK_DAYS },
+          controller.signal,
+        );
+        if (controller.signal.aborted || !heatmapRaceGuard.isLatest(seq)) return;
+        const points: DailyUsagePoint[] = (res?.dailySeries ?? [])
+          .filter((pt) => pt && !pt.isForecast && Boolean(pt.date))
+          .map((pt) => ({
+            date: pt.date,
+            sessions: 0,
+            tokens: 0,
+            costUsd: resolveDailyCostUsd(pt),
+            topModel: null,
+          }));
+        setDailyUsagePoints(points);
+        setHeatmapUpdatedAt(res?.generatedAt ?? null);
+      } catch {
+        if (controller.signal.aborted || !heatmapRaceGuard.isLatest(seq)) return;
+        setDailyUsagePoints([]);
+        setHeatmapUpdatedAt(null);
+      } finally {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        if (heatmapAbortRef.current === controller) {
+          heatmapAbortRef.current = null;
+        }
+      }
+    },
+    [heatmapRaceGuard],
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'realtime') return;
+    const controller = new AbortController();
+    void reloadHeatmap(controller.signal);
+    return () => {
+      controller.abort();
+      heatmapAbortRef.current?.abort();
+    };
+  }, [activeTab, reloadHeatmap]);
 
   const handleGroupByChange = useCallback((next: CostAttributionGroupBy) => {
     setGroupBy(next);
@@ -159,37 +244,6 @@ export default function CostAttributionPage() {
   const isLowerBound = Boolean(
     summary?.amountIsLowerBound || (summary?.unpricedCalls ?? 0) > 0,
   );
-
-  const dailyUsagePoints = useMemo<DailyUsagePoint[]>(() => {
-    if (!data || !summary || summary.totalCalls <= 0) return [];
-    const anchorDate =
-      range?.[1]?.format('YYYY-MM-DD') ??
-      range?.[0]?.format('YYYY-MM-DD') ??
-      new Date().toISOString().slice(0, 10);
-    let costUsd: number;
-    try {
-      costUsd = Number(BigInt(summary.totalCostMicroUsd || '0')) / 1_000_000;
-    } catch {
-      costUsd = 0;
-    }
-    const tokens = data.items.reduce(
-      (sum, item) => sum + (item.promptTokens ?? 0) + (item.completionTokens ?? 0),
-      0,
-    );
-    const topItem = data.items.reduce<(typeof data.items)[number] | null>(
-      (best, item) => (!best || item.calls > best.calls ? item : best),
-      null,
-    );
-    return [
-      {
-        date: anchorDate,
-        sessions: summary.totalCalls,
-        tokens,
-        costUsd,
-        topModel: topItem?.label ?? null,
-      },
-    ];
-  }, [data, range, summary]);
 
   const realtimeContent = (
     <>
@@ -298,7 +352,12 @@ export default function CostAttributionPage() {
 
       <div style={{ marginBottom: 16 }}>
         <Suspense fallback={null}>
-          <UsageActivityHeatmap dailyPoints={dailyUsagePoints} />
+          <UsageActivityHeatmap
+            dailyPoints={dailyUsagePoints}
+            endDate={range?.[1]?.format('YYYY-MM-DD')}
+            defaultMetric="costUsd"
+            updatedAt={heatmapUpdatedAt}
+          />
         </Suspense>
       </div>
 
@@ -326,7 +385,10 @@ export default function CostAttributionPage() {
             <Space>
               <Button
                 icon={<ReloadOutlined />}
-                onClick={() => void reload()}
+                onClick={() => {
+                  void reload();
+                  void reloadHeatmap();
+                }}
                 loading={loading}
               >
                 {t('costAttribution.action.refresh')}

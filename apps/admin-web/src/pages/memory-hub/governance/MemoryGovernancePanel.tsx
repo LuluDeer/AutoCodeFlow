@@ -4,11 +4,12 @@
  * 组合：概览统计卡片、冲突对合并、治理列表（归档 / 恢复）。
  * 可选 `employeeId` 传入时全部请求按该员工过滤。挂载点由 lead 负责。
  */
-import { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Progress, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Button, Card, Progress, Select, Skeleton, Space, Table, Tabs, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { BookOutlined, HistoryOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { isAdminUser, useAuthStore } from '../../../store/auth';
 import { message } from '../../../utils/toast';
 import { showApiError } from '../../../utils/error';
 import { formatDateTime } from '../../../utils/timeFormat';
@@ -29,6 +30,8 @@ import type {
 } from './types';
 
 const { Paragraph, Text } = Typography;
+
+const MemoryCrystallizerPanel = lazy(() => import('./MemoryCrystallizerPanel'));
 
 interface MemoryGovernancePanelProps {
   /** 只治理指定员工的记忆（可选）。 */
@@ -181,6 +184,7 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
   const { t, i18n } = useTranslation();
   const consolidationCopy = useConsolidationCopy();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const authUser = useAuthStore((s) => s.user);
   const [promoteTarget, setPromoteTarget] = useState<GovernanceMemory | null>(null);
   const [revisionsOpen, setRevisionsOpen] = useState(false);
 
@@ -453,6 +457,18 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
                   hideStatusFilter
                   actingId={actingId}
                 />
+              ),
+            },
+            {
+              key: 'crystallizer',
+              label: isEn ? 'Decay Radar & SOP Crystallizer' : '衰减雷达与 SOP 结晶',
+              children: (
+                <Suspense fallback={<Skeleton active paragraph={{ rows: 4 }} />}>
+                  <MemoryCrystallizerPanel
+                    employeeId={employeeId}
+                    canManage={isAdminUser(authUser)}
+                  />
+                </Suspense>
               ),
             },
           ]}

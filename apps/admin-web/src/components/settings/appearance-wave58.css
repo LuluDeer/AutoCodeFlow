@@ -1,0 +1,889 @@
+/* ============================================================================
+ * AutoCodeFlow Workspace Appearance Ergonomics (Wave 58 FE-10)
+ *
+ * Scoped design tokens and popover presentation for:
+ *  - `html[data-density='compact' | 'comfortable' | 'spacious']`
+ *  - `html[data-contrast='standard' | 'high']` (paired light + dark parity)
+ *  - `html[data-reduced-motion='true']` + `@media (prefers-reduced-motion: reduce)`
+ *  - `html[data-code-scale='sm' | 'md' | 'lg']`
+ *
+ * Guardrails:
+ *  - ZERO `transition: all` and ZERO layout transition properties.
+ *  - Never alters `html[data-theme='dark']` dark surface palette or `acf-base.css`
+ *    `.ant-tooltip` transform exemption.
+ *  - All popover surfaces use `--acf-*` / `--cx-*` tokens with paired light/dark
+ *    custom properties.
+ * ============================================================================ */
+
+:root {
+  /* ── Default Density & Code Scale Tokens (comfortable / md) ───────────── */
+  --acf-density-pad-y: 9px;
+  --acf-density-pad-x: 14px;
+  --acf-density-gap: 10px;
+  --acf-density-row-h: 44px;
+  --acf-density-card-pad: 18px;
+  --acf-density-section-gap: 18px;
+  --acf-code-font-size: 13px;
+  --acf-code-line-height: 1.55;
+
+  /* ── Appearance Popover Tokens (Light) ────────────────────────────────── */
+  --acf-appearance-dur-fast: 140ms;
+  --acf-appearance-dur-base: 190ms;
+  --acf-appearance-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --acf-appearance-surface: var(--cx-surface, var(--acf-color-surface));
+  --acf-appearance-surface-subtle: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-appearance-surface-hover: color-mix(
+    in srgb,
+    var(--acf-color-accent-soft) 55%,
+    var(--acf-color-surface)
+  );
+  --acf-appearance-border: var(--cx-border, var(--acf-color-border));
+  --acf-appearance-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-appearance-accent: var(--acf-color-primary);
+  --acf-appearance-accent-ink: var(--acf-color-primary);
+  --acf-appearance-accent-bg: color-mix(
+    in srgb,
+    var(--acf-color-primary) 10%,
+    var(--acf-color-surface)
+  );
+  --acf-appearance-accent-border: color-mix(
+    in srgb,
+    var(--acf-color-primary) 54%,
+    var(--acf-color-border)
+  );
+  --acf-appearance-track-bg: color-mix(
+    in srgb,
+    var(--acf-color-border-strong) 72%,
+    var(--acf-color-surface-raised)
+  );
+  --acf-appearance-thumb-bg: var(--acf-color-surface);
+  --acf-appearance-thumb-shadow: 0 1px 3px rgba(15, 23, 42, 0.24);
+  --acf-appearance-mini-bar: color-mix(
+    in srgb,
+    var(--acf-color-text-tertiary) 42%,
+    transparent
+  );
+  --acf-appearance-mini-bar-active: color-mix(
+    in srgb,
+    var(--acf-color-primary) 64%,
+    transparent
+  );
+  --acf-appearance-code-bg: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-appearance-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.18),
+    0 2px 8px rgba(15, 23, 42, 0.06);
+  --acf-appearance-focus-halo: color-mix(
+    in srgb,
+    var(--acf-color-focus-ring) 24%,
+    transparent
+  );
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  /* ── Appearance Popover Tokens (Dark) ─────────────────────────────────── */
+  --acf-appearance-surface: var(--cx-surface, var(--acf-color-surface));
+  --acf-appearance-surface-subtle: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-appearance-surface-hover: color-mix(
+    in srgb,
+    var(--acf-color-accent-soft) 62%,
+    var(--acf-color-surface-raised)
+  );
+  --acf-appearance-border: var(--cx-border, var(--acf-color-border));
+  --acf-appearance-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-appearance-accent: var(--acf-color-link);
+  --acf-appearance-accent-ink: var(--acf-color-link);
+  --acf-appearance-accent-bg: color-mix(
+    in srgb,
+    var(--acf-color-link) 16%,
+    var(--acf-color-surface-raised)
+  );
+  --acf-appearance-accent-border: color-mix(
+    in srgb,
+    var(--acf-color-link) 58%,
+    var(--acf-color-border)
+  );
+  --acf-appearance-track-bg: color-mix(
+    in srgb,
+    var(--acf-color-border-strong) 82%,
+    var(--acf-color-surface)
+  );
+  --acf-appearance-thumb-bg: var(--acf-color-text);
+  --acf-appearance-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.56);
+  --acf-appearance-mini-bar: color-mix(
+    in srgb,
+    var(--acf-color-text-tertiary) 52%,
+    transparent
+  );
+  --acf-appearance-mini-bar-active: color-mix(
+    in srgb,
+    var(--acf-color-link) 76%,
+    transparent
+  );
+  --acf-appearance-code-bg: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-appearance-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(148, 163, 184, 0.14);
+  --acf-appearance-focus-halo: color-mix(
+    in srgb,
+    var(--acf-color-focus-ring) 32%,
+    transparent
+  );
+}
+
+/* ============================================================================
+ * 1. Density Custom Properties (`html[data-density=...]`)
+ * ============================================================================ */
+
+html[data-density='compact'] {
+  --acf-density-pad-y: 5px;
+  --acf-density-pad-x: 10px;
+  --acf-density-gap: 6px;
+  --acf-density-row-h: 34px;
+  --acf-density-card-pad: 12px;
+  --acf-density-section-gap: 12px;
+}
+
+html[data-density='comfortable'] {
+  --acf-density-pad-y: 9px;
+  --acf-density-pad-x: 14px;
+  --acf-density-gap: 10px;
+  --acf-density-row-h: 44px;
+  --acf-density-card-pad: 18px;
+  --acf-density-section-gap: 18px;
+}
+
+html[data-density='spacious'] {
+  --acf-density-pad-y: 13px;
+  --acf-density-pad-x: 18px;
+  --acf-density-gap: 14px;
+  --acf-density-row-h: 54px;
+  --acf-density-card-pad: 24px;
+  --acf-density-section-gap: 24px;
+}
+
+/* Opt-in density helper surface (works across all 3 tiers). */
+.acf-density-surface {
+  gap: var(--acf-density-gap);
+  padding-block: var(--acf-density-pad-y);
+  padding-inline: var(--acf-density-pad-x);
+}
+
+/* Ergonomic cascade when user explicitly selects Compact or Spacious;
+   Comfortable remains untouched so existing layouts have zero visual shift. */
+html[data-density='compact'] .ant-table-wrapper .ant-table-tbody > tr > td,
+html[data-density='compact'] .ant-table-wrapper .ant-table-thead > tr > th,
+html[data-density='spacious'] .ant-table-wrapper .ant-table-tbody > tr > td,
+html[data-density='spacious'] .ant-table-wrapper .ant-table-thead > tr > th {
+  padding-top: var(--acf-density-pad-y);
+  padding-bottom: var(--acf-density-pad-y);
+}
+
+html[data-density='compact'] .ant-list-item,
+html[data-density='spacious'] .ant-list-item {
+  padding-block: var(--acf-density-pad-y);
+}
+
+html[data-density='compact'] .ant-card > .ant-card-body,
+html[data-density='spacious'] .ant-card > .ant-card-body {
+  padding: var(--acf-density-card-pad);
+}
+
+html[data-density='compact'] .acf-shell-sider .ant-menu-item,
+html[data-density='spacious'] .acf-shell-sider .ant-menu-item {
+  height: var(--acf-density-row-h);
+  line-height: var(--acf-density-row-h);
+}
+
+/* ============================================================================
+ * 2. Code Font Scale (`html[data-code-scale='sm' | 'md' | 'lg']`)
+ * ============================================================================ */
+
+html[data-code-scale='sm'] {
+  --acf-code-font-size: 12px;
+  --acf-code-line-height: 1.5;
+}
+
+html[data-code-scale='md'] {
+  --acf-code-font-size: 13px;
+  --acf-code-line-height: 1.55;
+}
+
+html[data-code-scale='lg'] {
+  --acf-code-font-size: 14px;
+  --acf-code-line-height: 1.62;
+}
+
+html[data-code-scale='sm'] pre code,
+html[data-code-scale='lg'] pre code,
+html[data-code-scale='sm'] .acf-code-surface,
+html[data-code-scale='lg'] .acf-code-surface {
+  font-size: var(--acf-code-font-size);
+  line-height: var(--acf-code-line-height);
+}
+
+/* ============================================================================
+ * 3. High-Contrast Boost (`html[data-contrast='high']`, Light + Dark paired)
+ * ============================================================================ */
+
+html[data-contrast='high'] {
+  --acf-color-text: #020617;
+  --acf-color-text-secondary: #1e293b;
+  --acf-color-text-tertiary: #334155;
+  --acf-color-border: #64748b;
+  --acf-color-border-strong: #334155;
+  --acf-color-focus-ring: #0f4f9e;
+
+  --cx-ink: #020617;
+  --cx-ink-2: #1e293b;
+  --cx-ink-3: #334155;
+  --cx-border: #64748b;
+  --cx-border-strong: #334155;
+
+  --acf-focus-ring-width: 3px;
+  --acf-focus-ring-offset: 2px;
+  --acf-focus-ring-halo: rgba(15, 79, 158, 0.28);
+
+  --acf-appearance-border: #64748b;
+  --acf-appearance-border-strong: #334155;
+}
+
+html[data-theme='dark'][data-contrast='high'],
+[data-theme='dark'][data-contrast='high'] {
+  --acf-color-text: #ffffff;
+  --acf-color-text-secondary: #e2e8f0;
+  --acf-color-text-tertiary: #cbd5e1;
+  --acf-color-border: #7c8ea6;
+  --acf-color-border-strong: #94a3b8;
+  --acf-color-link: #bfdbfe;
+  --acf-color-link-hover: #dbeafe;
+  --acf-color-focus-ring: #93c5fd;
+
+  --cx-ink: #ffffff;
+  --cx-ink-2: #e2e8f0;
+  --cx-ink-3: #cbd5e1;
+  --cx-border: #6b7c93;
+  --cx-border-strong: #94a3b8;
+
+  --acf-focus-ring-width: 3px;
+  --acf-focus-ring-offset: 2px;
+  --acf-focus-ring-halo: rgba(147, 197, 253, 0.36);
+
+  --acf-appearance-border: #7c8ea6;
+  --acf-appearance-border-strong: #94a3b8;
+}
+
+html[data-contrast='high'] :focus-visible {
+  outline: var(--acf-focus-ring-width, 3px) solid var(--acf-color-focus-ring) !important;
+  outline-offset: var(--acf-focus-ring-offset, 2px) !important;
+  box-shadow: 0 0 0 5px var(--acf-focus-ring-halo, rgba(15, 79, 158, 0.28));
+}
+
+/* Preserve a11y-focus.css landmark & borderless-input exemptions. */
+html[data-contrast='high'] #main-content:focus,
+html[data-contrast='high'] #main-content:focus-visible,
+html[data-contrast='high'] .cmd-palette-input:focus-visible,
+html[data-contrast='high'] .ant-input-borderless:focus-visible,
+html[data-contrast='high'] .ant-input-affix-wrapper-borderless input:focus-visible {
+  outline: none !important;
+  box-shadow: none;
+}
+
+html[data-contrast='high'] .ant-card,
+html[data-contrast='high'] .ant-popover-inner,
+html[data-contrast='high'] .ant-dropdown-menu,
+html[data-contrast='high'] .ant-modal-content,
+html[data-contrast='high'] .ant-input,
+html[data-contrast='high'] .ant-input-affix-wrapper,
+html[data-contrast='high'] .ant-select-selector,
+html[data-contrast='high'] .ant-btn-default {
+  border-color: var(--acf-color-border-strong);
+}
+
+/* ============================================================================
+ * 4. Reduced Motion Suppression (`html[data-reduced-motion='true']`)
+ * ============================================================================ */
+
+html[data-reduced-motion='true'],
+html[data-reduced-motion='true'][data-theme='dark'] {
+  --acf-dur-fast: 0.01ms !important;
+  --acf-dur-normal: 0.01ms !important;
+  --acf-dur-slow: 0.01ms !important;
+  --acf-motion-instant: 0.01ms !important;
+  --acf-motion-micro: 0.01ms !important;
+  --acf-motion-fast: 0.01ms !important;
+  --acf-motion-base: 0.01ms !important;
+  --acf-motion-panel: 0.01ms !important;
+  --acf-motion-gentle: 0.01ms !important;
+  --acf-motion-stagger-step: 0.01ms !important;
+  --acf-motion-shimmer-dur: 0.01ms !important;
+  --acf-motion-breathe-dur: 0.01ms !important;
+  --acf-w51-dur-snappy: 0.01ms !important;
+  --acf-w51-dur-fast: 0.01ms !important;
+  --acf-w51-dur-base: 0.01ms !important;
+  --acf-w51-stagger-step: 0.01ms !important;
+  --acf-appearance-dur-fast: 0.01ms !important;
+  --acf-appearance-dur-base: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-reduced-motion='true'] body {
+  scroll-behavior: auto !important;
+}
+
+html[data-reduced-motion='true'] *,
+html[data-reduced-motion='true'] *::before,
+html[data-reduced-motion='true'] *::after {
+  animation-name: none !important;
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-property: none !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+/* Match/exceed acf-base.css specificity for common AntD & ACF classes. */
+html[data-reduced-motion='true'] .ant-tooltip,
+html[data-reduced-motion='true'] .ant-btn,
+html[data-reduced-motion='true'] .ant-btn-text,
+html[data-reduced-motion='true'] .ant-input,
+html[data-reduced-motion='true'] .ant-input-affix-wrapper,
+html[data-reduced-motion='true'] .ant-select-selector,
+html[data-reduced-motion='true'] .ant-switch,
+html[data-reduced-motion='true'] .ant-popover-inner,
+html[data-reduced-motion='true'] .ant-dropdown-menu,
+html[data-reduced-motion='true'] .ant-modal,
+html[data-reduced-motion='true'] .ant-modal-content,
+html[data-reduced-motion='true'] .ant-drawer-content-wrapper,
+html[data-reduced-motion='true'] .ant-layout-sider,
+html[data-reduced-motion='true'] [class*='motion-'],
+html[data-reduced-motion='true'] [class*='-motion'],
+html[data-reduced-motion='true'] [class*='Motion'],
+html[data-reduced-motion='true'] .acf-fade-in,
+html[data-reduced-motion='true'] .acf-rise-in,
+html[data-reduced-motion='true'] .acf-enter,
+html[data-reduced-motion='true'] .acf-live-pulse::after {
+  animation: none !important;
+  animation-name: none !important;
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-property: none !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+}
+
+/* ============================================================================
+ * 5. WorkspaceAppearancePopover Presentation (`.acf-appearance-*`)
+ * ============================================================================ */
+
+@keyframes acf-appearance-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.acf-appearance-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-trigger[aria-expanded='true'] {
+  background-color: var(--acf-appearance-accent-bg);
+  color: var(--acf-appearance-accent-ink);
+}
+
+.acf-appearance-trigger__icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.acf-appearance-trigger__dot {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--acf-appearance-accent);
+  box-shadow: 0 0 0 1.5px var(--acf-appearance-surface);
+  pointer-events: none;
+}
+
+.acf-appearance-popover-container {
+  padding: 0 !important;
+  border-radius: var(--acf-radius-lg, 14px) !important;
+  border: 1px solid var(--acf-appearance-border);
+  background-color: var(--acf-appearance-surface) !important;
+  box-shadow: var(--acf-appearance-shadow) !important;
+  overflow: hidden;
+}
+
+.acf-appearance-panel {
+  width: min(312px, calc(100vw - 24px));
+  padding: 14px 14px 12px;
+  color: var(--acf-color-text);
+  background-color: var(--acf-appearance-surface);
+  animation-name: acf-appearance-panel-in;
+  animation-duration: var(--acf-appearance-dur-base);
+  animation-timing-function: var(--acf-appearance-ease);
+  animation-fill-mode: backwards;
+}
+
+.acf-appearance-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--acf-appearance-border);
+}
+
+.acf-appearance-panel__title {
+  font-size: var(--acf-font-md, 14px);
+  font-weight: var(--acf-fw-semibold, 600);
+  line-height: 1.3;
+  color: var(--acf-color-text);
+}
+
+.acf-appearance-panel__subtitle {
+  margin-top: 2px;
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1.35;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-appearance-panel__badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-appearance-accent-border);
+  background-color: var(--acf-appearance-accent-bg);
+  color: var(--acf-appearance-accent-ink);
+  font-size: 11px;
+  font-weight: var(--acf-fw-semibold, 600);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-appearance-section {
+  margin-bottom: 12px;
+}
+
+.acf-appearance-section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.acf-appearance-section__label {
+  font-size: var(--acf-font-xs, 12px);
+  font-weight: var(--acf-fw-semibold, 600);
+  color: var(--acf-color-text);
+  line-height: 1.35;
+}
+
+.acf-appearance-section__meta {
+  font-size: 11px;
+  color: var(--acf-color-text-tertiary);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Density Visual Mini-Preview Cards ──────────────────────────────────── */
+
+.acf-appearance-density-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.acf-appearance-density-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 8px 7px 7px;
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-appearance-border);
+  background-color: var(--acf-appearance-surface-subtle);
+  color: var(--acf-color-text);
+  cursor: pointer;
+  text-align: center;
+  transition-property: background-color, border-color, color, box-shadow, transform;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-density-card:hover {
+  border-color: var(--acf-appearance-accent-border);
+  background-color: var(--acf-appearance-surface-hover);
+  transform: translateY(-1px);
+}
+
+.acf-appearance-density-card:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.acf-appearance-density-card:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-appearance-focus-halo);
+}
+
+.acf-appearance-density-card[aria-checked='true'] {
+  border-color: var(--acf-appearance-accent);
+  background-color: var(--acf-appearance-accent-bg);
+  box-shadow: 0 0 0 1px var(--acf-appearance-accent);
+}
+
+.acf-appearance-density-preview {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 36px;
+  padding: 5px 6px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-appearance-border);
+  background-color: var(--acf-appearance-surface);
+}
+
+.acf-appearance-density-preview--compact {
+  gap: 3px;
+}
+
+.acf-appearance-density-preview--comfortable {
+  gap: 5px;
+}
+
+.acf-appearance-density-preview--spacious {
+  gap: 7px;
+}
+
+.acf-appearance-density-bar {
+  display: block;
+  border-radius: 999px;
+  background-color: var(--acf-appearance-mini-bar);
+  transition-property: background-color, opacity;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-density-card[aria-checked='true'] .acf-appearance-density-bar {
+  background-color: var(--acf-appearance-mini-bar-active);
+}
+
+.acf-appearance-density-preview--compact .acf-appearance-density-bar {
+  height: 3px;
+}
+
+.acf-appearance-density-preview--comfortable .acf-appearance-density-bar {
+  height: 4px;
+}
+
+.acf-appearance-density-preview--spacious .acf-appearance-density-bar {
+  height: 5px;
+}
+
+.acf-appearance-density-bar--primary {
+  width: 72%;
+}
+
+.acf-appearance-density-bar--secondary {
+  width: 96%;
+  opacity: 0.8;
+}
+
+.acf-appearance-density-bar--tertiary {
+  width: 56%;
+  opacity: 0.65;
+}
+
+.acf-appearance-density-name {
+  font-size: 11px;
+  font-weight: var(--acf-fw-medium, 500);
+  line-height: 1.25;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-appearance-density-card[aria-checked='true'] .acf-appearance-density-name {
+  color: var(--acf-appearance-accent-ink);
+  font-weight: var(--acf-fw-semibold, 600);
+}
+
+/* ── High-Contrast Switch Row ───────────────────────────────────────────── */
+
+.acf-appearance-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-appearance-border);
+  background-color: var(--acf-appearance-surface-subtle);
+}
+
+.acf-appearance-switch-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.acf-appearance-switch-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-appearance-switch {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-appearance-border-strong);
+  background-color: var(--acf-appearance-track-bg);
+  cursor: pointer;
+  transition-property: background-color, border-color, box-shadow;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-switch:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-appearance-focus-halo);
+}
+
+.acf-appearance-switch[aria-checked='true'] {
+  border-color: var(--acf-appearance-accent);
+  background-color: var(--acf-color-primary);
+}
+
+.acf-appearance-switch__thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--acf-appearance-thumb-bg);
+  box-shadow: var(--acf-appearance-thumb-shadow);
+  transform: translateX(0);
+  transition-property: transform, background-color;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-switch[aria-checked='true'] .acf-appearance-switch__thumb {
+  transform: translateX(16px);
+  background-color: var(--acf-color-on-primary);
+}
+
+/* ── Segmented Radio Pills (Motion & Code Font Scale) ───────────────────── */
+
+.acf-appearance-segmented {
+  display: grid;
+  gap: 5px;
+  padding: 3px;
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-appearance-border);
+  background-color: var(--acf-appearance-surface-subtle);
+}
+
+.acf-appearance-segmented--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.acf-appearance-segmented--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.acf-appearance-seg-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs, 12px);
+  font-weight: var(--acf-fw-medium, 500);
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition-property: background-color, border-color, color, box-shadow, transform;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-seg-option:hover {
+  color: var(--acf-color-text);
+  background-color: var(--acf-appearance-surface-hover);
+}
+
+.acf-appearance-seg-option:active {
+  transform: scale(0.98);
+}
+
+.acf-appearance-seg-option:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-appearance-focus-halo);
+}
+
+.acf-appearance-seg-option[aria-checked='true'] {
+  border-color: var(--acf-appearance-accent-border);
+  background-color: var(--acf-appearance-surface);
+  color: var(--acf-appearance-accent-ink);
+  font-weight: var(--acf-fw-semibold, 600);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* ── Live Code Font Preview Bar ─────────────────────────────────────────── */
+
+.acf-appearance-code-preview {
+  margin-top: 7px;
+  padding: 6px 9px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-appearance-border);
+  background-color: var(--acf-appearance-code-bg);
+  color: var(--acf-color-text);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-code-font-size, 13px);
+  line-height: var(--acf-code-line-height, 1.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-appearance-code-preview__kw {
+  color: var(--acf-appearance-accent-ink);
+  font-weight: var(--acf-fw-medium, 500);
+}
+
+.acf-appearance-code-preview__val {
+  color: var(--acf-color-success-text);
+}
+
+/* ── Footer & Reset Defaults ────────────────────────────────────────────── */
+
+.acf-appearance-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--acf-appearance-border);
+}
+
+.acf-appearance-footer__status {
+  font-size: 11px;
+  color: var(--acf-color-text-tertiary);
+  line-height: 1.35;
+}
+
+.acf-appearance-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-appearance-border-strong);
+  background-color: var(--acf-appearance-surface-subtle);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-xs, 12px);
+  font-weight: var(--acf-fw-medium, 500);
+  line-height: 1.35;
+  cursor: pointer;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+  transition-duration: var(--acf-appearance-dur-fast);
+  transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-reset-btn:hover:not(:disabled) {
+  border-color: var(--acf-appearance-accent);
+  background-color: var(--acf-appearance-accent-bg);
+  color: var(--acf-appearance-accent-ink);
+}
+
+.acf-appearance-reset-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.acf-appearance-reset-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-appearance-focus-halo);
+}
+
+.acf-appearance-reset-btn:disabled {
+  opacity: var(--acf-opacity-disabled, 0.5);
+  color: var(--acf-disabled-ink, var(--acf-color-text-tertiary));
+  cursor: not-allowed;
+}
+
+/* ============================================================================
+ * 6. Media-Query Reduced-Motion Fallback for Popover Controls
+ * ============================================================================ */
+
+html[data-reduced-motion='true'] .acf-appearance-density-card:hover,
+html[data-reduced-motion='true'] .acf-appearance-density-card:active,
+html[data-reduced-motion='true'] .acf-appearance-seg-option:active,
+html[data-reduced-motion='true'] .acf-appearance-reset-btn:active {
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-appearance-dur-fast: 0.01ms !important;
+    --acf-appearance-dur-base: 0.01ms !important;
+  }
+
+  .acf-appearance-panel,
+  .acf-appearance-trigger,
+  .acf-appearance-density-card,
+  .acf-appearance-density-bar,
+  .acf-appearance-switch,
+  .acf-appearance-switch__thumb,
+  .acf-appearance-seg-option,
+  .acf-appearance-reset-btn {
+    animation-name: none !important;
+    animation-duration: 0.01ms !important;
+    transition-property: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .acf-appearance-density-card:hover,
+  .acf-appearance-density-card:active,
+  .acf-appearance-seg-option:active,
+  .acf-appearance-reset-btn:active {
+    transform: none !important;
+  }
+}
