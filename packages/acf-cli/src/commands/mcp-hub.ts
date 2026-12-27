@@ -125,8 +125,8 @@ function formatDiscoveryMode(
   threshold: number,
 ): string {
   return progressiveMode
-    ? chalk.magenta(`BM25 (>=${threshold})`)
-    : chalk.cyan(`direct (<${threshold})`);
+    ? chalk.magenta(`BM25 (>${threshold})`)
+    : chalk.cyan(`direct (<=${threshold})`);
 }
 
 /**
@@ -343,14 +343,14 @@ export function mcpHubCommand(): Command {
               ? preview.metaToolNames.join(', ')
               : 'search_hub_tools, call_hub_tool';
           console.log(
-            `  Mode        : ${chalk.magenta('ACTIVE (Okapi BM25)')} — projected (${preview.projectedToolCount ?? 0}) >= threshold (${threshold})`,
+            `  Mode        : ${chalk.magenta('ACTIVE (Okapi BM25)')} — projected (${preview.projectedToolCount ?? 0}) > threshold (${threshold})`,
           );
           console.log(
             `  Meta-Tools  : ${chalk.cyan(metaTools)} (${preview.exposedToolCount ?? 0} exposed to client)`,
           );
         } else {
           console.log(
-            `  Mode        : ${chalk.cyan('DIRECT')} — projected (${preview.projectedToolCount ?? 0}) < threshold (${threshold}); all projected tools exposed directly`,
+            `  Mode        : ${chalk.cyan('DIRECT')} — projected (${preview.projectedToolCount ?? 0}) <= threshold (${threshold}); all projected tools exposed directly`,
           );
         }
 

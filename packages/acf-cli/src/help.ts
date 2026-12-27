@@ -561,6 +561,41 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf roundtable conclude <roundtableId> --out ./decision-minutes.md   # verify contentSha256 & write scrubbed Markdown',
     'acf roundtable conclude <roundtableId> --note "Approved for Q1 rollout" --json',
   ],
+  'trace list': [
+    'acf trace list   # list GenAI OpenTelemetry traces in the telemetry ring',
+    'acf trace list --model gpt-4o --limit 25 --json',
+  ],
+  'trace show': [
+    'acf trace show <traceId>   # inspect trace waterfall, critical path, token usage & span timings',
+    'acf trace show <traceId> --json',
+  ],
+  'trace export': [
+    'acf trace export --out ./traces.otlp.json   # export OTLP/JSON, verify payloadSha256 & write file',
+    'acf trace export --trace <traceId> --out ./single-trace.otlp.json --json',
+    'acf trace export --include-sample --json   # synthesize sample trace when ring is empty',
+  ],
+  'shift coverage': [
+    'acf shift coverage   # inspect 7x24 weekly on-call coverage matrix, gaps & employee loads',
+    'acf shift coverage --project <projectId> --timezone Asia/Shanghai --json',
+  ],
+  'shift handoff': [
+    'acf shift handoff --incoming <employeeId> --hours 12 --out ./handoff.md   # verify contentSha256 & write Markdown',
+    'acf shift handoff --incoming <inId> --outgoing <outId> --hours 24 --persist --json',
+  ],
+  'drift check': [
+    'acf drift check   # run 6-dimension control-plane config drift & executor skew audit (ADMIN)',
+    'acf drift check --out ./baseline.json --json   # save reusable baseline snapshot',
+    'acf drift check --fail-on-drift --json   # CI gate: exit 1 when severity is drifted',
+  ],
+  'drift compare': [
+    'acf drift compare --baseline ./baseline.json   # compare saved baseline against live control plane',
+    'acf drift compare --baseline ./prev.json --current ./next.json --fail-on-regression --json',
+  ],
+  'profile-session': [
+    'acf profile-session <sessionId>   # inspect session flamegraph summary, tool bottlenecks & optimization hints',
+    'acf profile-session <sessionId> --export --out ./session-profile.md   # verify profileSha256 & markdownSha256 before writing',
+    'acf profile-session <sessionId> --json',
+  ],
   'config show': ['acf config show', 'acf config show --json'],
   'config set-url': ['acf config set-url http://localhost:3105'],
   // 刻意**不**演示 `set-token <明文>`：命令行 token 会进 shell history 与进程列表。

@@ -56,6 +56,12 @@
  *   acf employee approvals | approve <sessionId> <approvalKey> [--scope once|session] | deny <sessionId> <approvalKey>
  *   acf apikey create --name <name> --scope <readonly|trigger|manage> [--expires <days>]
  *   acf apikey list | revoke <id>
+ *   acf mcp-hub list [--enabled] [--project <id>] | inspect <slug> [-q <query>]
+ *   acf roundtable list [--status <s>] | show <id> | conclude <id> [-o <file>]
+ *   acf trace list [--model <m>] [--limit <n>] | show <traceId> | export [-o <file>] [--trace <id>]
+ *   acf shift coverage [--project <id>] [--timezone <tz>] | handoff --incoming <id> [--outgoing <id>] [--hours <n>] [-o <file>] [--persist]
+ *   acf drift check [-o <file>] [--fail-on-drift] | compare --baseline <file> [--current <file>]
+ *   acf profile-session <sessionId> [--export] [-o <file>] [--json]
  *   acf config show
  *
  * 退出码表（docs 详见 README.md「Exit codes」，单一事实源在 src/ui.ts 的
@@ -116,6 +122,10 @@ import { packCommand } from './commands/pack.js';
 import { chaosCommand } from './commands/chaos.js';
 import { mcpHubCommand } from './commands/mcp-hub.js';
 import { roundtableCommand } from './commands/roundtable.js';
+import { traceCommand } from './commands/trace.js';
+import { shiftCommand } from './commands/shift.js';
+import { driftCommand } from './commands/drift.js';
+import { profileSessionCommand } from './commands/profile-session.js';
 import { resetClient } from './client.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { redactUrlUserInfo } from './redact.js';
@@ -305,6 +315,11 @@ program.addCommand(chaosCommand());
 // Wave 57 CLI-1: Enterprise MCP Hub profiles, multi-employee roundtable, and `doctor bundle` (above).
 program.addCommand(mcpHubCommand());
 program.addCommand(roundtableCommand());
+// Wave 58 CLI-1: GenAI OTel traces, shift roster coverage/handoff, config drift auditor, and session profiler.
+program.addCommand(traceCommand());
+program.addCommand(shiftCommand());
+program.addCommand(driftCommand());
+program.addCommand(profileSessionCommand());
 
 // acf config show / set
 const configCmd = new Command('config').description('View or update CLI configuration');

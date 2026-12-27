@@ -284,7 +284,7 @@ describe('acf mcp-hub', () => {
       expect(out).toContain('prod-read-only');
       expect(out).toContain('Production Read-Only Hub');
       expect(out).toContain('34/2');
-      expect(out).toContain('BM25 (>=20)');
+      expect(out).toContain('BM25 (>20)');
       expect(out).toContain('read-only');
     } finally {
       cap.restore();
@@ -431,6 +431,7 @@ describe('acf mcp-hub', () => {
       );
       const out = cap.logText();
       expect(out).toContain('ACTIVE (Okapi BM25)');
+      expect(out).toContain('projected (34) > threshold (20)');
       expect(out).toContain('search_hub_tools, call_hub_tool');
       expect(out).toContain('pg__list_tables');
       expect(out).toContain('4.125');
@@ -488,6 +489,68 @@ describe('acf mcp-hub', () => {
     } finally {
       exitSpy.mockRestore();
       cap2.restore();
+    }
+  });
+
+  it('renders direct (<=threshold) copy when projectedToolCount equals progressiveDiscoveryThreshold', async () => {
+    const boundaryProfile: McpHubProfileViewDto = {
+      ...sampleProfile,
+      slug: 'boundary-direct',
+      name: 'Boundary Direct Hub',
+      projectedToolCount: 40,
+      exposedToolCount: 40,
+      progressiveDiscoveryThreshold: 40,
+      progressiveMode: false,
+      endpointUrl: 'http://localhost:3105/api/mcp-hub/rpc/boundary-direct',
+    };
+    mockGet.mockResolvedValueOnce({ items: [boundaryProfile], total: 1 });
+    const listCap = captureConsole();
+    try {
+      await makeRoot(mcpHubCommand()).parseAsync(['node', 'acf', 'mcp-hub', 'list']);
+      const listOut = listCap.logText();
+      expect(listOut).toContain('boundary-direct');
+      expect(listOut).toContain('40/40');
+      expect(listOut).toContain('direct (<=40)');
+      expect(listOut).not.toContain('direct (<40)');
+    } finally {
+      listCap.restore();
+    }
+
+    const boundaryPreview: McpHubToolsPreviewResponse = {
+      profile: boundaryProfile,
+      progressiveMode: false,
+      progressiveDiscoveryThreshold: 40,
+      totalCandidateServers: 2,
+      matchedEnabledServers: 2,
+      totalUpstreamTools: 40,
+      filteredByDenyGlob: 0,
+      filteredByAllowGlob: 0,
+      filteredByReadOnly: 0,
+      projectedToolCount: 40,
+      exposedToolCount: 40,
+      metaToolNames: [],
+      tools: [],
+      exposedTools: [],
+      endpointUrl: 'http://localhost:3105/api/mcp-hub/rpc/boundary-direct',
+      clientConfigSnippet: '{"mcpServers":{}}',
+    };
+    mockGet.mockResolvedValueOnce(boundaryPreview);
+    const inspectCap = captureConsole();
+    try {
+      await makeRoot(mcpHubCommand()).parseAsync([
+        'node',
+        'acf',
+        'mcp-hub',
+        'inspect',
+        'boundary-direct',
+      ]);
+      const inspectOut = inspectCap.logText();
+      expect(inspectOut).toContain('DIRECT');
+      expect(inspectOut).toContain('projected (40) <= threshold (40)');
+      expect(inspectOut).toContain('<=');
+      expect(inspectOut).not.toContain('projected (40) < threshold (40)');
+    } finally {
+      inspectCap.restore();
     }
   });
 

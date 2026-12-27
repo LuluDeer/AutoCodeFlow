@@ -1,5 +1,5 @@
-# CLI 命令地图（acf，138 个子命令）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/acf-cli/src（index.ts + commands/ 40+ 个文件；含 `check-cli-doc` 统计口径 138 个子命令与完整叶节点 153 / 154 可调用动作）
+# CLI 命令地图（acf，145 个子命令）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/acf-cli/src（index.ts + commands/ 44+ 个文件；含 `check-cli-doc` 统计口径 145 个子命令与完整叶节点 161 可调用动作）
 
 ## 怎么连
 
@@ -17,7 +17,7 @@
 
 优先级：CLI 选项 > 环境变量 > conf 存储。CLI 不持有 executor token；执行器面操作不在命令范围内。
 
-## 命令地图（按命令域分组，共 138 个子命令）
+## 命令地图（按命令域分组，共 145 个子命令）
 
 ### login / config（6）
 
@@ -323,6 +323,34 @@
 |---|---|---|
 | `acf briefing` | 获取管理员运营值班简报（同文件亦导出 `exec-diff`、`arena`、`employee-preflight`） | `--hours` `--markdown` `--lang` `--json` |
 | `acf session-share create\|list\|revoke <id>` | 创建、列出或立即吊销 Agent 会话脱敏快照分享链接（3 个子命令） | `--json` |
+
+### drift（2）— commands/drift.ts（Wave 58）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf drift check` | 运行 6 维控制面配置漂移与执行器偏斜实时审计（支持保存基线文件与 CI 门禁） | `-o/--out` `--fail-on-drift` `--json` |
+| `acf drift compare` | 对比已保存的基线漂移快照与当前在线控制面或另一份快照，识别回归与配置形状差异 | `--baseline` `--current` `--baseline-label` `--current-label` `--fail-on-regression` `--json` |
+
+### shift（2）— commands/shift.ts（Wave 58）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf shift coverage` | 查看 7×24 周值班覆盖矩阵、空窗期、重叠段与员工周工时负载 | `--project` `--timezone` `--role-slot` `--json` |
+| `acf shift handoff` | 生成值班交接简报并在落盘/输出前使用常时 `timingSafeEqual` 校验 `contentSha256` | `--incoming` `--outgoing` `--project` `--hours` `--role-slot` `--note` `-o/--out` `--persist` `--json` |
+
+### trace（3）— commands/trace.ts（Wave 58）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf trace list` | 列出控制面遥测环形缓冲区中记录的 GenAI OpenTelemetry Trace | `--model` `--system` `--operation` `--status` `--session` `--limit` `--json` |
+| `acf trace show <traceId>` | 查看指定 GenAI Trace 的 Span 瀑布图、关键路径、Token 明细与费用 | `--json` |
+| `acf trace export` | 导出 OTLP/JSON Trace 并使用常时 `timingSafeEqual` 校验规范化 `payloadSha256` | `-o/--out` `--trace` `--limit` `--include-sample` `--json` |
+
+### profile-session — commands/profile-session.ts（Wave 58，单叶根命令）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf profile-session <sessionId>` | 剖析 Agent 会话执行火焰图、工具耗时瓶颈、Token 曲线与优化建议（支持导出脱敏 Markdown 并常时校验 `profileSha256` / `markdownSha256`） | `--export` `-o/--out` `--json` |
 
 ## 常见坑
 

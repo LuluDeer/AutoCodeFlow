@@ -185,8 +185,9 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
     // Wave 55 CLI-1：run(+1) + replay export|verify(+2) + approval watch(+1) = +4 → 142
     // Wave 56 CLI-1：incident list|create|postmortem(+3) + pack list|install(+2) + chaos llm-failover(+1) = +6 → 148
     // Wave 57 CLI-1：mcp-hub list|inspect(+2) + roundtable list|show|conclude(+3) + doctor bundle(+1, doctor 升格为带默认 action 的父命令 -1) = +5 → 153
+    // Wave 58 CLI-1：trace list|show|export(+3) + shift coverage|handoff(+2) + drift check|compare(+2) + profile-session(+1) = +8 → 161
     const leaves = leafCommands(program);
-    expect(leaves.length).toBe(153);
+    expect(leaves.length).toBe(161);
   });
 
   it('VALUE_TAKING_OPTIONS 覆盖全命令树所有取值型选项（防止 `--opt --json` 误判）', () => {
