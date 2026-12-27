@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Segmented, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
@@ -196,7 +196,7 @@ export function streamStatusBadge(status: MetricsStreamStatus): { color: string;
  * 执行趋势卡片：切换 7d/14d/30d 时保留上一次数据并做柔和透明度降暗，
  * 同时固定最小高度（296px = 260px 图表 + 脚注），消除骨架切换造成的纵向跳动（CLS）。
  */
-function DashboardTrendCard({
+const DashboardTrendCard = memo(function DashboardTrendCard({
   trendDays,
   onChangeDays,
   trendData,
@@ -272,7 +272,7 @@ function DashboardTrendCard({
       </div>
     </section>
   );
-}
+});
 
 /** 7d/14d/30d 切窗时保留同项目上一帧趋势样本，避免退回骨架导致容器高度跳动。 */
 function useStableTrendData(
@@ -294,8 +294,14 @@ function useStableTrendData(
     lastTrendRef.current.projectId === backendProjectId;
   const effectiveTrend = keepPrev ? lastTrendRef.current!.data : trend;
   const effectiveDays = keepPrev ? lastTrendRef.current!.days : trendDays;
-  const trendData = buildTrendSeries(effectiveTrend, effectiveDays);
-  const latestRate = [...trendData].reverse().find(point => point.rate != null)?.rate ?? null;
+  const trendData = useMemo(
+    () => buildTrendSeries(effectiveTrend, effectiveDays),
+    [effectiveTrend, effectiveDays],
+  );
+  const latestRate = useMemo(
+    () => [...trendData].reverse().find(point => point.rate != null)?.rate ?? null,
+    [trendData],
+  );
   const isSwitching = keepPrev || (trendFetching && trend !== undefined);
   return { effectiveTrend, trendData, latestRate, isSwitching };
 }
@@ -349,8 +355,10 @@ export default function DashboardPage() {
   const s = summary as unknown as DashboardSummary | undefined;
   const g = globalSummary as unknown as DashboardSummary | undefined;
 
-  const fleetCounts = deriveFleetCounts(executorStats, g); // F7-d③：理由见 deriveFleetCounts 头注
-  const gForKpi = fleetCounts ? { ...g, ...fleetCounts } as DashboardSummary : g;
+  const gForKpi = useMemo(() => {
+    const fleetCounts = deriveFleetCounts(executorStats, g); // F7-d③：理由见 deriveFleetCounts 头注
+    return fleetCounts ? ({ ...g, ...fleetCounts } as DashboardSummary) : g;
+  }, [executorStats, g]);
 
   // 最近执行读失败只在自己的分区显示「状态暂不可用」，不伪造 0，也不整页盖错误块。
   const dashboardError = [summaryError, trendError, execError, failError, schedMetricsError, schedStatsError].find(Boolean);

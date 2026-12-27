@@ -11,12 +11,14 @@
 import '../../styles/ux-enterprise-pages.css';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Space } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import { downloadEvidencePack, listEvidencePacks } from '../../api/evidencePacks';
 import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
 import { PageCanvas, SectionBlock } from '../../components/ui/page-kit';
+import { isAdminUser, useAuthStore } from '../../store/auth';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import CreateEvidencePackModal from './CreateEvidencePackModal';
@@ -26,6 +28,9 @@ import EvidencePackFilterBar, {
 } from './EvidencePackFilterBar';
 import EvidencePackKpiRow from './EvidencePackKpiRow';
 const CompliancePostureCard = lazy(() => import('./CompliancePostureCard'));
+const ComplianceEvidenceExportModal = lazy(
+  () => import('../../components/audit/ComplianceEvidenceExportModal'),
+);
 import EvidencePacksTable from './EvidencePacksTable';
 import SealEvidencePackModal from './SealEvidencePackModal';
 import VerifyEvidencePackModal from './VerifyEvidencePackModal';
@@ -50,6 +55,10 @@ const OVERVIEW_SAMPLE_SIZE = 100;
 
 export default function EvidencePacksPage() {
   const { copy } = useEvidencePacksCopy();
+  const { i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
+  const [complianceExportOpen, setComplianceExportOpen] = useState(false);
 
   const [draft, setDraft] = useState<EvidencePackFilterDraft>(EMPTY_FILTER);
   const [applied, setApplied] = useState<EvidencePackFilterDraft>(EMPTY_FILTER);
@@ -249,6 +258,13 @@ export default function EvidencePacksPage() {
         extra={
           <Space wrap size="small">
             <Button
+              icon={<SafetyCertificateOutlined />}
+              data-testid="evidence-packs-compliance-export-btn"
+              onClick={() => setComplianceExportOpen(true)}
+            >
+              {isEn ? 'Compliance Bundle Export' : '合规审计证据包'}
+            </Button>
+            <Button
               icon={<ReloadOutlined />}
               loading={listLoading || overviewLoading}
               data-testid="evidence-packs-header-refresh"
@@ -341,6 +357,15 @@ export default function EvidencePacksPage() {
         onCancel={() => setSealPack(null)}
         onSealed={handleSealed}
       />
+      {complianceExportOpen ? (
+        <Suspense fallback={null}>
+          <ComplianceEvidenceExportModal
+            open
+            canManage={isAdmin}
+            onClose={() => setComplianceExportOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </PageCanvas>
   );
 }

@@ -17,6 +17,8 @@ export interface SopToolsCopy {
   runRowAria: (slug: string) => string;
   diffBtn: string;
   diffShort: string;
+  debugBtn: string;
+  debugDetailTip: string;
   diffRowTip: string;
   diffDetailTip: string;
   diffWorkingCopyTip: string;
@@ -42,6 +44,8 @@ export const SOP_TOOLS_COPY: Record<SopToolsLang, SopToolsCopy> = {
     runRowAria: (slug) => `交互运行 SOP ${slug}`,
     diffBtn: '版本对比',
     diffShort: '对比',
+    debugBtn: '调试与校验',
+    debugDetailTip: '打开 SOP 步骤调试器（参数校验、依赖图检查与模拟步进）',
     diffRowTip: '版本结构化对比与安全变更审计',
     diffDetailTip: '对比不同已发布版本的契约、步骤与安全变更告警',
     diffWorkingCopyTip: '对比当前工作副本与最新已发布版本的差异与风险',
@@ -65,6 +69,8 @@ export const SOP_TOOLS_COPY: Record<SopToolsLang, SopToolsCopy> = {
     runRowAria: (slug) => `Run SOP ${slug} interactively`,
     diffBtn: 'Version Diff',
     diffShort: 'Diff',
+    debugBtn: 'Debug / Validate',
+    debugDetailTip: 'Open SOP step debugger (parameter validation, flow checks & dry-run stepping)',
     diffRowTip: 'Compare published revisions & security audit',
     diffDetailTip: 'Compare frontmatter, steps & security risk alerts across revisions',
     diffWorkingCopyTip: 'Preview diff & risk alerts between working copy and latest published version',

@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
 import { Alert, Table, Select, Input, Button, Space, Tooltip, Modal, DatePicker } from 'antd';
 import type { TablePaginationConfig } from 'antd';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { SearchOutlined, ReloadOutlined, DownloadOutlined, LeftOutlined, RightOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 // resource 过滤器的完整选项集（外提：本页双顶格 + 守卫可单独 AST 扫描）
@@ -47,6 +47,10 @@ import PageHeader from '../../components/PageHeader';
 // UI-16：toast-only 页补齐页内错误态标准块（错误块 + 重试，对齐 UI-08 形态）
 import StateError from '../../components/StateError';
 import AuditDetailFooter from '../../components/audit/AuditDetailFooter';
+import { isAdminUser, useAuthStore } from '../../store/auth';
+const ComplianceEvidenceExportModal = lazy(
+  () => import('../../components/audit/ComplianceEvidenceExportModal'),
+);
 import './audit-page.css';
 import { StablePagingSwitch } from '../../components/StablePagingSwitch';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
@@ -111,7 +115,7 @@ type CursorStack = {
 const initialCursorStack = (firstPageCursor: string | undefined): CursorStack => ({ stack: [firstPageCursor ?? null], index: 0 });
 
 export default function AuditLogPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
   // AR-389-02：<1440 收掉 ID / 资源类型两列；卡片分支不消费列集合。
@@ -315,6 +319,9 @@ export default function AuditLogPage() {
 
   // A-12: 导出 CSV（携带当前已应用的 filters）。blob 4xx 在 client 拦截器里只把
   // 错误文案挂到 reject 值、刻意不弹（MEDIA-TOAST-01），本层必须 showApiError 兜底。
+  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const [complianceExportOpen, setComplianceExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<AuditCsvExportMeta | null>(null);
   const handleExport = async () => {
@@ -403,6 +410,13 @@ export default function AuditLogPage() {
             <AuditChainVerifyButton />
             <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
               {t('audit.action.export')}
+            </Button>
+            <Button
+              icon={<SafetyCertificateOutlined />}
+              data-testid="audit-compliance-export-btn"
+              onClick={() => setComplianceExportOpen(true)}
+            >
+              {isEn ? 'Compliance Bundle' : '合规证据包'}
             </Button>
           </Space>
         }
@@ -661,6 +675,15 @@ export default function AuditLogPage() {
           onRetryDone={() => { void refetch(); setDetailModal({ open: false }); }}
         />
       </Modal>
+      {complianceExportOpen ? (
+        <Suspense fallback={null}>
+          <ComplianceEvidenceExportModal
+            open
+            canManage={isAdmin}
+            onClose={() => setComplianceExportOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -16,19 +16,27 @@ const LazySopRevisionDiffModal = lazy(
   () => import('../../components/sop/SopRevisionDiffModal'),
 );
 
+const LazySopStepDebuggerDrawer = lazy(
+  () => import('./SopStepDebuggerDrawer'),
+);
+
 export interface SopToolModalsProps {
   runnerTarget: Sop | null;
   diffTarget: SopDiffLaunchTarget | null;
+  debugTarget?: Sop | null;
   onCloseRunner: () => void;
   onCloseDiff: () => void;
+  onCloseDebug?: () => void;
   onNavigate: (path: string) => void;
 }
 
 export function SopToolModals({
   runnerTarget,
   diffTarget,
+  debugTarget = null,
   onCloseRunner,
   onCloseDiff,
+  onCloseDebug,
   onNavigate,
 }: SopToolModalsProps) {
   return (
@@ -61,6 +69,17 @@ export function SopToolModals({
           />
         </Suspense>
       )}
+      {debugTarget !== null && onCloseDebug ? (
+        <Suspense fallback={null}>
+          <LazySopStepDebuggerDrawer
+            key={debugTarget.id}
+            open
+            sopId={debugTarget.id}
+            sopName={debugTarget.title || debugTarget.slug}
+            onClose={onCloseDebug}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

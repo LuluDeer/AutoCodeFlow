@@ -99,7 +99,7 @@ html[data-theme='dark'],
 .ci-kind-btn--active {
   border-color: var(--acf-color-primary);
   background: var(--acf-color-accent-soft);
-  color: var(--acf-color-primary);
+  color: var(--acf-color-link);
   box-shadow: var(--acf-ci-shadow);
 }
 

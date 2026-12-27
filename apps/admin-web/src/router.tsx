@@ -158,7 +158,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'executions',
-          element: gatedPage(['executions', 'dashboard', 'executorDetail', 'taskDetail'], () => import('./pages/ExecutionsPage')),
+          element: gatedPage(['executions', 'dashboard', 'executorDetail', 'taskDetail', 'bulkOps'], () => import('./pages/ExecutionsPage')),
         },
         // P1-3：产物库——业务人员可见"我的交付物"（ADR-044 白名单内自主）；
         // 数据面由后端按 ownerUserId/项目角色过滤，管理页门控不动。
@@ -757,6 +757,26 @@ export const router = createBrowserRouter(
         {
           path: 'shared-sessions/:token',
           element: gatedPage([], () => import('./pages/shared-session/SharedSessionViewPage')),
+        },
+        {
+          path: 'permission-rules',
+          element: gatedPage([], () => import('./pages/permission-rules/PermissionRulesPage')),
+        },
+        {
+          path: 'briefing-schedules',
+          element: gatedPage([], () => import('./pages/briefing-schedules/BriefingSchedulesPage')),
+        },
+        {
+          path: 'agent-topic-bus',
+          element: gatedPage([], () => import('./pages/agent-topic-bus/AgentTopicBusPage')),
+        },
+        {
+          path: 'incident-war-room',
+          element: gatedPage([], () => import('./pages/incident-war-room/IncidentWarRoomPage')),
+        },
+        {
+          path: 'runbook-packs',
+          element: gatedPage([], () => import('./pages/runbook-packs/RunbookPacksPage')),
         },
       ],
     },

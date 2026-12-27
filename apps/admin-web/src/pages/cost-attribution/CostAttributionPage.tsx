@@ -45,14 +45,17 @@ type DateRange = [Dayjs | null, Dayjs | null] | null;
 
 const BudgetForecastPanel = lazy(() => import('./BudgetForecastPanel'));
 const CostOptimizerPanel = lazy(() => import('./CostOptimizerPanel'));
+const QuotaGuardrailsAndCachePanel = lazy(
+  () => import('./QuotaGuardrailsAndCachePanel'),
+);
 
-/** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 预算预测与突变告警 + 省钱优化顾问 + 月度冻结快照。 */
+/** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 预算预测与突变告警 + 省钱优化顾问 + 配额护栏与缓存顾问 + 月度冻结快照。 */
 export default function CostAttributionPage() {
   const { t, i18n } = useTranslation();
   const isEn = i18n.language?.toLowerCase().startsWith('en');
-  const [activeTab, setActiveTab] = useState<'realtime' | 'forecast' | 'optimizer' | 'snapshots'>(
-    'realtime',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'realtime' | 'forecast' | 'optimizer' | 'guardrails' | 'snapshots'
+  >('realtime');
   const [groupBy, setGroupBy] = useState<CostAttributionGroupBy>('project');
   const [source, setSource] = useState<CostAttributionSource>('both');
   const [range, setRange] = useState<DateRange>(null);
@@ -305,7 +308,14 @@ export default function CostAttributionPage() {
       <Tabs
         activeKey={activeTab}
         onChange={(key) =>
-          setActiveTab(key as 'realtime' | 'forecast' | 'optimizer' | 'snapshots')
+          setActiveTab(
+            key as
+              | 'realtime'
+              | 'forecast'
+              | 'optimizer'
+              | 'guardrails'
+              | 'snapshots',
+          )
         }
         items={[
           {
@@ -330,6 +340,16 @@ export default function CostAttributionPage() {
                 <CostOptimizerPanel />
               </Suspense>
             ),
+          },
+          {
+            key: 'guardrails',
+            label: isEn ? 'Quotas & Prompt Cache' : '配额护栏与缓存顾问',
+            children:
+              activeTab === 'guardrails' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <QuotaGuardrailsAndCachePanel />
+                </Suspense>
+              ) : null,
           },
           {
             key: 'snapshots',

@@ -71,6 +71,7 @@ const FallbackPolicyPanel = lazy(() => import('./FallbackPolicyPanel'));
 const KeyPoolAndBudgetsPanel = lazy(() => import('./KeyPoolAndBudgetsPanel'));
 const DoctorReportCard = lazy(() => import('./DoctorReportCard'));
 const CognitiveProfilesPanel = lazy(() => import('./CognitiveProfilesPanel'));
+const ProviderHealthBoardPanel = lazy(() => import('./ProviderHealthBoardPanel'));
 
 /**
  * W3-2：AI Ops 自包含面板。
@@ -667,6 +668,15 @@ export default function AiOpsPanel() {
             children: (
               <Suspense fallback={<PageSkeleton />}>
                 <CognitiveProfilesPanel />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'provider-health-board',
+            label: isEn ? 'Live Health & Quota Burn' : '实时健康与配额消耗',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <ProviderHealthBoardPanel />
               </Suspense>
             ),
           },

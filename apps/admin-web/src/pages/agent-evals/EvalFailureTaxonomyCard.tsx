@@ -682,7 +682,7 @@ export default function EvalFailureTaxonomyCard({
               { label: copy.kpiPending, value: String(report.undeterminedCases), color: 'var(--acf-color-warning)' },
               {
                 label: copy.kpiPassRate,
-                value: report.passRate == null ? '—' : formatPct(report.passRate <= 1 ? report.passRate * 100 : report.passRate),
+                value: report.passRate == null ? '—' : formatPct(report.passRate),
                 color: 'var(--acf-color-info)',
               },
             ].map((kpi) => (

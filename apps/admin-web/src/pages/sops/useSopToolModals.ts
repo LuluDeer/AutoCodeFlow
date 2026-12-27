@@ -73,8 +73,11 @@ export interface UseSopToolModalsContext {
 export interface SopToolModalsState {
   runnerTarget: Sop | null;
   diffTarget: SopDiffLaunchTarget | null;
+  debugTarget: Sop | null;
   openRunner: (sop: Sop) => void;
   closeRunner: () => void;
+  openDebugger: (sop: Sop) => void;
+  closeDebugger: () => void;
   openRowDiff: (sop: Sop) => void;
   openDetailDiff: () => void;
   openDetailVersionCompare: (fromVersion?: string | null, toVersion?: string | null) => void;
@@ -91,6 +94,7 @@ export function useSopToolModals({
   const copy = useSopToolsCopy();
   const [runnerTarget, setRunnerTarget] = useState<Sop | null>(null);
   const [diffTarget, setDiffTarget] = useState<SopDiffLaunchTarget | null>(null);
+  const [debugTarget, setDebugTarget] = useState<Sop | null>(null);
 
   const openRunner = useCallback((sop: Sop) => {
     setRunnerTarget(sop);
@@ -98,6 +102,14 @@ export function useSopToolModals({
 
   const closeRunner = useCallback(() => {
     setRunnerTarget(null);
+  }, []);
+
+  const openDebugger = useCallback((sop: Sop) => {
+    setDebugTarget(sop);
+  }, []);
+
+  const closeDebugger = useCallback(() => {
+    setDebugTarget(null);
   }, []);
 
   const openRowDiff = useCallback((sop: Sop) => {
@@ -163,8 +175,11 @@ export function useSopToolModals({
   return {
     runnerTarget,
     diffTarget,
+    debugTarget,
     openRunner,
     closeRunner,
+    openDebugger,
+    closeDebugger,
     openRowDiff,
     openDetailDiff,
     openDetailVersionCompare,

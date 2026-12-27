@@ -8,9 +8,10 @@
  */
 import '../../styles/ux-enterprise-pages.css';
 import './delivery-diagnostics.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Badge, Button, Segmented, Space, Tabs } from 'antd';
 import {
+  ApiOutlined,
   BugOutlined,
   HeartOutlined,
   ReloadOutlined,
@@ -23,8 +24,10 @@ import {
   type DeliveryWindowHours,
 } from '../../api/deliveryDiagnostics';
 import PageHeader from '../../components/PageHeader';
+import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
 import { PageCanvas } from '../../components/ui/page-kit';
+import { isAdminUser, useAuthStore } from '../../store/auth';
 import { formatDateTime } from '../../utils/timeFormat';
 import {
   buildDrilldownEndpointNeedle,
@@ -42,7 +45,24 @@ import type {
   FailureFilterPreset,
 } from './types';
 
-type DiagnosticsTabKey = 'failures' | 'endpoints';
+const WebhookOutboxPanel = lazy(
+  () => import('../../components/integrations/WebhookOutboxPanel'),
+);
+
+type DiagnosticsTabKey = 'failures' | 'endpoints' | 'webhook_outbox';
+
+const TAB_COUNT_BADGE_STYLES: Record<'danger' | 'warning', CSSProperties> = {
+  danger: {
+    backgroundColor: 'var(--acf-color-danger-bg)',
+    color: 'var(--acf-color-danger-text)',
+    boxShadow: '0 0 0 1px var(--acf-color-danger-border) inset',
+  },
+  warning: {
+    backgroundColor: 'var(--acf-color-warning-bg)',
+    color: 'var(--acf-color-warning-text)',
+    boxShadow: '0 0 0 1px var(--acf-color-warning-border) inset',
+  },
+};
 
 export default function DeliveryDiagnosticsPage() {
   const { i18n } = useTranslation();
@@ -50,6 +70,8 @@ export default function DeliveryDiagnosticsPage() {
     .toLowerCase()
     .startsWith('en');
   const bi: BiFn = useCallback((zh: string, en: string) => (isEn ? en : zh), [isEn]);
+  const user = useAuthStore((s) => s.user);
+  const canManage = isAdminUser(user);
 
   const [windowHours, setWindowHours] = useState<DeliveryWindowHours>(24);
   const [activeTab, setActiveTab] = useState<DiagnosticsTabKey>('failures');
@@ -207,7 +229,7 @@ export default function DeliveryDiagnosticsPage() {
                 <BugOutlined />
                 <span>{bi('失败投递与批量重放', 'Failed Deliveries & Replay')}</span>
                 {failuresBadgeCount !== null && failuresBadgeCount > 0 ? (
-                  <Badge count={failuresBadgeCount} overflowCount={999} color="var(--acf-color-danger)" />
+                  <Badge count={failuresBadgeCount} overflowCount={999} style={TAB_COUNT_BADGE_STYLES.danger} />
                 ) : null}
               </Space>
             ),
@@ -232,10 +254,10 @@ export default function DeliveryDiagnosticsPage() {
                   <Badge
                     count={unhealthyEndpointsCount}
                     overflowCount={99}
-                    color={
+                    style={
                       (endpointsSummary?.failing ?? 0) > 0
-                        ? 'var(--acf-color-danger)'
-                        : 'var(--acf-color-warning)'
+                        ? TAB_COUNT_BADGE_STYLES.danger
+                        : TAB_COUNT_BADGE_STYLES.warning
                     }
                   />
                 ) : null}
@@ -251,6 +273,21 @@ export default function DeliveryDiagnosticsPage() {
                 bi={bi}
               />
             ),
+          },
+          {
+            key: 'webhook_outbox',
+            label: (
+              <Space size={6}>
+                <ApiOutlined />
+                <span>{bi('Webhook 发件箱与熔断', 'Webhook Outbox & SLO')}</span>
+              </Space>
+            ),
+            children:
+              activeTab === 'webhook_outbox' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <WebhookOutboxPanel canManage={canManage} />
+                </Suspense>
+              ) : null,
           },
         ]}
       />

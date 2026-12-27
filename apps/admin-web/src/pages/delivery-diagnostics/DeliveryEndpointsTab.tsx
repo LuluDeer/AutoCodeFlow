@@ -6,7 +6,7 @@
  * recommendation with status (`failing` / `degraded` / `healthy`) & source
  * filters, plus one-click drill-down into Tab 1 (Failures).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import {
   Alert,
@@ -100,6 +100,29 @@ function statusIcon(status: DeliveryEndpointHealthStatus) {
   if (status === 'degraded') return <ExclamationCircleOutlined />;
   return <CheckCircleOutlined />;
 }
+
+const ENDPOINT_COUNT_BADGE_STYLES: Record<'neutral' | 'danger' | 'warning' | 'success', CSSProperties> = {
+  neutral: {
+    backgroundColor: 'var(--acf-color-neutral-bg)',
+    color: 'var(--acf-color-neutral-text)',
+    boxShadow: '0 0 0 1px var(--acf-color-neutral-border) inset',
+  },
+  danger: {
+    backgroundColor: 'var(--acf-color-danger-bg)',
+    color: 'var(--acf-color-danger-text)',
+    boxShadow: '0 0 0 1px var(--acf-color-danger-border) inset',
+  },
+  warning: {
+    backgroundColor: 'var(--acf-color-warning-bg)',
+    color: 'var(--acf-color-warning-text)',
+    boxShadow: '0 0 0 1px var(--acf-color-warning-border) inset',
+  },
+  success: {
+    backgroundColor: 'var(--acf-color-success-bg)',
+    color: 'var(--acf-color-success-text)',
+    boxShadow: '0 0 0 1px var(--acf-color-success-border) inset',
+  },
+};
 
 export default function DeliveryEndpointsTab({
   windowHours,
@@ -327,7 +350,7 @@ export default function DeliveryEndpointsTab({
                 label: (
                   <Space size={6}>
                     <span>{bi('全部端点', 'All')}</span>
-                    <Badge count={summary.total} showZero color="var(--acf-color-neutral-text)" />
+                    <Badge count={summary.total} showZero style={ENDPOINT_COUNT_BADGE_STYLES.neutral} />
                   </Space>
                 ),
               },
@@ -336,7 +359,7 @@ export default function DeliveryEndpointsTab({
                 label: (
                   <Space size={6}>
                     <span>{bi('异常故障', 'Failing')}</span>
-                    <Badge count={summary.failing} showZero color="var(--acf-color-danger)" />
+                    <Badge count={summary.failing} showZero style={ENDPOINT_COUNT_BADGE_STYLES.danger} />
                   </Space>
                 ),
               },
@@ -345,7 +368,7 @@ export default function DeliveryEndpointsTab({
                 label: (
                   <Space size={6}>
                     <span>{bi('降级', 'Degraded')}</span>
-                    <Badge count={summary.degraded} showZero color="var(--acf-color-warning)" />
+                    <Badge count={summary.degraded} showZero style={ENDPOINT_COUNT_BADGE_STYLES.warning} />
                   </Space>
                 ),
               },
@@ -354,7 +377,7 @@ export default function DeliveryEndpointsTab({
                 label: (
                   <Space size={6}>
                     <span>{bi('健康', 'Healthy')}</span>
-                    <Badge count={summary.healthy} showZero color="var(--acf-color-success)" />
+                    <Badge count={summary.healthy} showZero style={ENDPOINT_COUNT_BADGE_STYLES.success} />
                   </Space>
                 ),
               },

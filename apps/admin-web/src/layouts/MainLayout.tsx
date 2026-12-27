@@ -48,8 +48,8 @@ const CommandPalette = lazy(() => import('../components/CommandPalette'));
 import useGlobalHotkeys, { getVisibleGoToHotkeys, type GoToHotkeyId } from '../hooks/useGlobalHotkeys';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useLazyMount } from '../hooks/useLazyMount';
-const ShortcutHelpModal = lazy(
-  () => import('../components/ShortcutHelpModal'),
+const GlobalShortcutsCheatSheetModal = lazy(
+  () => import('../components/layout/GlobalShortcutsCheatSheetModal'),
 );
 import { isMacPlatform, searchShortcutHint } from './shortcut-hint';
 import { useThemeStore } from '../theme/store';
@@ -986,7 +986,13 @@ export default function MainLayout() {
       {/* HOTKEY-01：快捷键速查 Modal——? / Shift+/ 唤起，Esc 关闭（useLazyMount 保留退场动画） */}
       {helpMounted && (
         <Suspense fallback={null}>
-          <ShortcutHelpModal open={helpOpen} onOpenChange={setHelpOpen} />
+          <GlobalShortcutsCheatSheetModal
+            open={helpOpen}
+            onOpenChange={setHelpOpen}
+            currentPathname={location.pathname}
+            showAdminShortcuts={isAdmin}
+            enableQuestionMarkTrigger={false}
+          />
         </Suspense>
       )}
 

@@ -428,11 +428,13 @@ export default function TaskDetailPage() {
     setExecPage(execPageTarget);
   }
 
-  // P1：本页不再依赖「依赖」Tab 里的 SSE hook 才能看到终态。只要任务 active
-  // 或本页有未终态执行行，就按 15s 轮询执行列表（SSE 终态 invalidate 仍并行生效）。
+  // P1：本页不再依赖「依赖」Tab 里的 SSE hook 才能看到终态。
+  // 停止空闲 manual 任务的 15s 无限轮询：仅在存在未终态执行行，或停留在 executions Tab
+  // 且任务为 active 非 manual 调度任务时轮询（SSE 终态 invalidate 仍并行生效）。
   const hasOpenExecution = executions.some((e) => e.status === 'running' || e.status === 'waiting' || e.status === 'pending');
+  const shouldPollExecs = hasOpenExecution || (activeTab === 'executions' && task?.status === 'active' && task.triggerType !== 'manual');
   useEffect(() => {
-    if (!id || !(task?.status === 'active' || hasOpenExecution)) return;
+    if (!id || !shouldPollExecs) return;
     const timer = window.setInterval(() => {
       // R3（web-runtime-round2 P2）：失焦暂停——后台标签页不刷新（对齐
       // ExecutorPackagesPage/AgentSessionsPage 先例），定时器保留，回前台下一拍自然恢复。
@@ -440,7 +442,7 @@ export default function TaskDetailPage() {
       void refetchExecs();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [id, task?.status, hasOpenExecution, refetchExecs]);
+  }, [id, shouldPollExecs, refetchExecs]);
 
   // R6 刀 3：手动触发子域（3 state + 2 handler）已迁到
   // pages/task-detail/useTaskTrigger.ts（纯搬移，页面只做解构）。

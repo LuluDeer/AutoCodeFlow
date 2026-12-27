@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormInstance } from 'antd';
 import {
   Alert,
@@ -13,7 +13,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   capabilitiesApi,
@@ -46,6 +46,10 @@ import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobi
 import CapabilitiesMarketTab from './capabilities-page/CapabilitiesMarketTab';
 import CapabilitiesVersionsTab from './capabilities-page/CapabilitiesVersionsTab';
 import TransferDiffPreview from './capabilities-page/TransferDiffPreview';
+
+const CapabilitySurfaceConsentModal = lazy(
+  () => import('../components/capabilities/CapabilitySurfaceConsentModal'),
+);
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -78,6 +82,7 @@ interface CapabilityTableCardProps {
   onToggle: (cap: Capability) => void | Promise<void>;
   onRemove: (cap: Capability) => void;
   onTransfer: (cap: Capability) => void;
+  onSelect?: (cap: Capability) => void;
 }
 
 /** 列表卡片：刷新 / 新建 / 错误提示 / 桌面表格或 ≤768 移动卡片列表（含 ADMIN 操作）。 */
@@ -95,6 +100,7 @@ function CapabilityTableCard({
   onToggle,
   onRemove,
   onTransfer,
+  onSelect,
 }: CapabilityTableCardProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -177,6 +183,7 @@ function CapabilityTableCard({
             // ApplicationListPage 的 `shouldShowSkeleton(loading, loadError, ...)` 同口径：
             // 错误态由上方 Alert 唯一承担，表体不再补一句假事实。
             locale={{ emptyText: error ? null : t('capabilities.empty') }}
+            onRow={onSelect ? (record) => ({ onClick: () => onSelect(record) }) : undefined}
             columns={columns}
           />
           )}
@@ -630,7 +637,11 @@ function CapabilityDumpCard({
  * 之所以只把**状态与渲染**留在组件里：页签容器需要按角色决定是否挂载治理面，
  * 而非在治理面内部再用布尔藏按钮——藏按钮不是不收窄（事件仍可触发）。
  */
-function CapabilitiesGovernanceBody() {
+function CapabilitiesGovernanceBody({
+  onSelectCapability,
+}: {
+  onSelectCapability?: (cap: Capability) => void;
+}) {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
@@ -646,6 +657,13 @@ function CapabilitiesGovernanceBody() {
     queryKey: ['capabilities'],
     queryFn: ({ signal }) => capabilitiesApi.list(signal),
   });
+
+  const firstCap = capabilities[0] ?? null;
+  useEffect(() => {
+    if (firstCap && onSelectCapability) {
+      onSelectCapability(firstCap);
+    }
+  }, [firstCap, onSelectCapability]);
 
   const [editing, setEditing] = useState<Capability | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
@@ -663,6 +681,7 @@ function CapabilitiesGovernanceBody() {
   const [transferBacker, setTransferBacker] = useState('');
 
   function openTransfer(cap: Capability) {
+    onSelectCapability?.(cap);
     setTransferOwner('');
     setTransferBacker('');
     setTransferTarget(cap);
@@ -717,6 +736,7 @@ function CapabilitiesGovernanceBody() {
   }
 
   function openEdit(cap: Capability) {
+    onSelectCapability?.(cap);
     form.setFieldsValue({
       key: cap.key,
       kind: (cap.kind as CapabilityKind) ?? 'skill',
@@ -851,6 +871,7 @@ function CapabilitiesGovernanceBody() {
         onToggle={toggleEnabled}
         onRemove={(cap) => void removeCap(cap)}
         onTransfer={openTransfer}
+        onSelect={onSelectCapability}
       />
 
       <CapabilityFormModal
@@ -926,6 +947,23 @@ export default function CapabilitiesPage() {
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
   const [pickedTab, setPickedTab] = useState<string | null>(null);
+  const [selectedCapability, setSelectedCapability] = useState<Capability | null>(null);
+  const [surfaceTarget, setSurfaceTarget] = useState<Capability | null>(null);
+  const [surfaceConsentOpen, setSurfaceConsentOpen] = useState(false);
+
+  const handleSelectCapability = useCallback((cap: Capability) => {
+    setSelectedCapability((prev) => (prev?.id === cap.id ? prev : cap));
+  }, []);
+
+  const handleInspectSurface = useCallback((cap?: Capability | null) => {
+    if (cap) {
+      setSelectedCapability(cap);
+      setSurfaceTarget(cap);
+    } else {
+      setSurfaceTarget(null);
+    }
+    setSurfaceConsentOpen(true);
+  }, []);
 
   // R39：版本页签对**所有登录主体**开放（读历史版本不是管理动作）；写按钮在页签内部
   // 按角色隐藏，所以这里不再按 admin 增删整个页签。
@@ -941,23 +979,40 @@ export default function CapabilitiesPage() {
     {
       key: 'market',
       label: t('capabilities.tab.market'),
-      children: <CapabilitiesMarketTab />,
+      children: (
+        <CapabilitiesMarketTab
+          onSelectCapability={handleSelectCapability}
+          onInspectSurface={handleInspectSurface}
+        />
+      ),
     },
     {
       key: 'versions',
       label: t('capabilities.tab.versions'),
-      children: <CapabilitiesVersionsTab />,
+      children: (
+        <CapabilitiesVersionsTab
+          onSelectCapability={handleSelectCapability}
+          onInspectSurface={handleInspectSurface}
+        />
+      ),
     },
     ...(admin
       ? [
           {
             key: 'governance',
             label: t('capabilities.tab.governance'),
-            children: <CapabilitiesGovernanceBody />,
+            children: (
+              <CapabilitiesGovernanceBody onSelectCapability={handleSelectCapability} />
+            ),
           },
         ]
       : []),
   ];
+
+  const activeSurfaceCap = surfaceTarget ?? selectedCapability;
+  const hasSurfaceManifest = Boolean(
+    activeSurfaceCap?.manifest && Object.keys(activeSurfaceCap.manifest).length > 0,
+  );
 
   return (
     <div
@@ -972,6 +1027,15 @@ export default function CapabilitiesPage() {
       <PageHeader
         title={t('nav.capabilities')}
         description={t('capabilities.page.desc')}
+        extra={
+          <Button
+            icon={<SafetyCertificateOutlined aria-hidden />}
+            data-testid="capabilities-surface-consent-btn"
+            onClick={() => handleInspectSurface()}
+          >
+            {t('capabilities.surfaceConsent.btn')}
+          </Button>
+        }
       />
       <Tabs
         className="cx-res-tabs"
@@ -979,6 +1043,27 @@ export default function CapabilitiesPage() {
         onChange={setPickedTab}
         items={tabItems}
       />
+      {surfaceConsentOpen ? (
+        <Suspense fallback={null}>
+          <CapabilitySurfaceConsentModal
+            open
+            capabilityKey={activeSurfaceCap?.key}
+            capabilityName={activeSurfaceCap?.label}
+            currentVersion={activeSurfaceCap?.version}
+            previousManifest={hasSurfaceManifest ? {} : undefined}
+            nextManifest={hasSurfaceManifest ? activeSurfaceCap?.manifest : undefined}
+            allowAdminCriticalOverride={admin}
+            onCancel={() => {
+              setSurfaceConsentOpen(false);
+              setSurfaceTarget(null);
+            }}
+            onConfirm={() => {
+              setSurfaceConsentOpen(false);
+              setSurfaceTarget(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

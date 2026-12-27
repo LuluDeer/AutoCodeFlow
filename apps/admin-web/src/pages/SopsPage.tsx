@@ -276,6 +276,43 @@ function SopsFilterToolbar({
   );
 }
 
+const ASSIGNMENT_DETAIL_CONCURRENCY = 4;
+
+async function fetchAssignmentDetailsBounded(
+  asg: readonly SopAssignment[],
+  isLatest: () => boolean,
+): Promise<{
+  clarifications: Record<string, SopClarification[]>;
+  media: Record<string, SopMedia[]>;
+  mediaError: unknown;
+}> {
+  const clarifications: Record<string, SopClarification[]> = {};
+  const media: Record<string, SopMedia[]> = {};
+  let mediaError: unknown = null;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < asg.length && isLatest()) {
+      const a = asg[cursor++];
+      const [clarRes, mediaRes] = await Promise.allSettled([
+        sopsApi.assignment(a.id),
+        sopsApi.assignmentMedia(a.id),
+      ]);
+      if (!isLatest()) return;
+      if (clarRes.status === 'fulfilled') clarifications[a.id] = clarRes.value.clarifications;
+      if (mediaRes.status === 'fulfilled') {
+        media[a.id] = mediaRes.value;
+      } else {
+        media[a.id] = [];
+        if (mediaError === null) mediaError = mediaRes.reason ?? new Error('media load failed');
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(ASSIGNMENT_DETAIL_CONCURRENCY, asg.length) }, worker),
+  );
+  return { clarifications, media, mediaError };
+}
+
 export default function SopsPage() {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
@@ -308,15 +345,8 @@ export default function SopsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<unknown>(null);
   const {
-    runnerTarget,
-    diffTarget,
-    openRunner,
-    closeRunner,
-    openRowDiff,
-    openDetailDiff,
-    openDetailVersionCompare,
-    openDetailWorkingCopyDiff,
-    closeDiff,
+    runnerTarget, diffTarget, debugTarget, openRunner, closeRunner, openDebugger, closeDebugger,
+    openRowDiff, openDetailDiff, openDetailVersionCompare, openDetailWorkingCopyDiff, closeDiff,
   } = useSopToolModals({ detail, versions, detailLoading, detailError });
   // 指派媒体逐条读取失败：局部错误态（不再写 [] 伪装成「没有媒体」）
   const [mediaError, setMediaError] = useState<unknown>(null);
@@ -422,10 +452,22 @@ export default function SopsPage() {
   // 新详情 resolve，把 versions/assignments/澄清覆盖成旧行的数据。每次调用
   // 自增 fetchSeq，仅最后一次请求允许 setState（与 AppDeploymentPage 同款）。
   const detailSeq = useRef(0);
+  const assignmentHydratedSeq = useRef(-1);
+
+  const hydrateAssignments = useCallback(async (asg: SopAssignment[], seq: number) => {
+    if (asg.length === 0 || assignmentHydratedSeq.current === seq) return;
+    assignmentHydratedSeq.current = seq;
+    const res = await fetchAssignmentDetailsBounded(asg, () => seq === detailSeq.current);
+    if (seq !== detailSeq.current) return;
+    setClarifications(res.clarifications);
+    setMedia(res.media);
+    if (res.mediaError !== null) setMediaError(res.mediaError);
+  }, []);
 
   const openDetail = useCallback(async (sop: Sop, tab = 'contract', targetAssignmentId?: string | null) => {
     setDetailTab(tab);
     const seq = ++detailSeq.current;
+    assignmentHydratedSeq.current = -1;
     setDetail(sop);
     setVersions([]);
     setAssignments([]);
@@ -450,24 +492,7 @@ export default function SopsPage() {
         // 深链目标不在当前指派列表：不静默——给一条中性提示，避免误以为列表漏载。
         setAssignmentLinkMissing(!!targetAssignmentId);
       }
-      const clars: Record<string, SopClarification[]> = {};
-      const med: Record<string, SopMedia[]> = {};
-      await Promise.all(
-        asg.map(async (a) => {
-          const d = await sopsApi.assignment(a.id);
-          clars[a.id] = d.clarifications;
-          try {
-            med[a.id] = await sopsApi.assignmentMedia(a.id);
-          } catch (err: unknown) {
-            // 读不到 ≠ 没有媒体：保留空数组避免整块崩，但记录错误由局部提示呈现。
-            med[a.id] = [];
-            if (seq === detailSeq.current) setMediaError(err);
-          }
-        }),
-      );
-      if (seq !== detailSeq.current) return;
-      setClarifications(clars);
-      setMedia(med);
+      if (tab === 'assignments') void hydrateAssignments(asg, seq);
     } catch (err: unknown) {
       if (seq !== detailSeq.current) return;
       setDetailError(err);
@@ -475,7 +500,13 @@ export default function SopsPage() {
     } finally {
       if (seq === detailSeq.current) setDetailLoading(false);
     }
-  }, [t]);
+  }, [hydrateAssignments, t]);
+
+  useEffect(() => {
+    if (detailTab === 'assignments' && detail && !detailLoading && detailError === null) {
+      void hydrateAssignments(assignments, detailSeq.current);
+    }
+  }, [detailTab, detail, detailLoading, detailError, assignments, hydrateAssignments]);
 
   // R65 / R289：深链 /sops?sop=<id>[&assignment=<aid>]，携带 assignment 自动切指派 Tab 并高亮定位。
   const [searchParams, setSearchParams] = useSearchParams();
@@ -548,6 +579,8 @@ export default function SopsPage() {
   // project（全局项目上下文）等其它查询参数原样保留。antd Drawer 的三条关闭路径
   // （关闭按钮 / 遮罩 / ESC）全部汇入 onClose；全页 detail→null 也只有本函数这一处。
   const closeDetail = useCallback(() => {
+    detailSeq.current += 1;
+    assignmentHydratedSeq.current = -1;
     setDetail(null);
     setHighlightedAssignmentId(null);
     if (!searchParams.has('sop') && !searchParams.has('assignment')) return;
@@ -1056,6 +1089,7 @@ export default function SopsPage() {
               publishable={publishable}
               onRun={openRunner}
               onDiff={openDetailDiff}
+              onDebug={openDebugger}
               onPublish={(target) => {
                 // 每次打开重置表单（上次输入的 changelog 不残留到别的 SOP）
                 setPublishForm({ bump: 'patch', changelog: '' });
@@ -1204,7 +1238,7 @@ export default function SopsPage() {
           if (detail?.id === updated.id) void openDetail(updated, detailTab);
           void load();
         }} />
-      <SopToolModals runnerTarget={runnerTarget} diffTarget={diffTarget} onCloseRunner={closeRunner} onCloseDiff={closeDiff} onNavigate={(path) => navigate(path)} />
+      <SopToolModals runnerTarget={runnerTarget} diffTarget={diffTarget} debugTarget={debugTarget} onCloseRunner={closeRunner} onCloseDiff={closeDiff} onCloseDebug={closeDebugger} onNavigate={(path) => navigate(path)} />
     </div>
   );
 }

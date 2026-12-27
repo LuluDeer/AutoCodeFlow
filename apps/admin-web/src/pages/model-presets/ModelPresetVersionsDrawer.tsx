@@ -66,24 +66,33 @@ export default function ModelPresetVersionsDrawer({
       setError(null);
       try {
         const res = await listModelPresetVersions(presetId, signal);
+        if (signal?.aborted) return;
         setData(res);
         setSelectedVersion(res.items[0]?.version ?? null);
       } catch (err) {
-        if (!isCancel(err)) setError(err);
+        if (!signal?.aborted && !isCancel(err)) setError(err);
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
     },
     [],
   );
 
+  const presetId = preset?.id ?? null;
+
   useEffect(() => {
-    if (!preset) return;
+    setData(null);
+    setError(null);
+    setSelectedVersion(null);
     setRestoreMsg('');
+    if (!presetId) {
+      setLoading(false);
+      return;
+    }
     const ac = new AbortController();
-    void loadVersions(preset.id, ac.signal);
+    void loadVersions(presetId, ac.signal);
     return () => ac.abort();
-  }, [preset, loadVersions]);
+  }, [presetId, loadVersions]);
 
   const handleRestore = async (ver: ModelPresetVersionView) => {
     if (!preset) return;
@@ -136,13 +145,13 @@ export default function ModelPresetVersionsDrawer({
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Typography.Text type="secondary">{c.versionsSubtitle}</Typography.Text>
 
-        {loading && !data && <Skeleton active paragraph={{ rows: 6 }} />}
-        {error != null && !data && preset && (
+        {loading && !data && !error && <Skeleton active paragraph={{ rows: 6 }} />}
+        {error != null && preset && (
           <StateError error={error} onRetry={() => void loadVersions(preset.id)} />
         )}
-        {data && data.items.length === 0 && <Empty />}
+        {!error && data && data.items.length === 0 && <Empty />}
 
-        {data && data.items.length > 0 && (
+        {!error && data && data.items.length > 0 && (
           <Space orientation="vertical" size="small" style={{ width: '100%' }}>
             {data.items.map((item) => {
               const isCurrent = item.version === data.currentVersion;
@@ -173,7 +182,7 @@ export default function ModelPresetVersionsDrawer({
           </Space>
         )}
 
-        {active && data && (
+        {!error && active && data && (
           <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
             <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
               <Typography.Title level={5} style={{ margin: 0 }}>

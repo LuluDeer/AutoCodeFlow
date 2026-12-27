@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { lazy, Suspense, useCallback, useState, useRef } from 'react';
 import { Card,
   Table,
   Button,
@@ -15,7 +15,7 @@ import { Card,
   Popconfirm } from 'antd';
 import { message } from '../../utils/toast';
 import {
-  PlusOutlined, CopyOutlined, ApiOutlined, WarningOutlined,
+  PlusOutlined, ApiOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiKeysApi, ApiKeyView, ApiKeyScope, ApiKeyCreateResult } from '../../api/api-keys';
@@ -34,7 +34,11 @@ import { useListTableCompact, useListTableNarrow } from '../task-list/useListTab
 import { omitColumns, resizeColumns } from './tableColumns';
 import type { ColumnsType } from 'antd/es/table';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
+
+const OneTimeSecretRevealModal = lazy(
+  () => import('../../components/security/OneTimeSecretRevealModal'),
+);
 
 /**
  * AUTH-03: 设置区「API Keys」Tab——限权 API Key 管理（CI/CD 机器认证）。
@@ -87,56 +91,46 @@ function CreateResultModal(props: {
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const handleCopyPlaintext = useCallback(async (secret: string): Promise<boolean> => {
+    // UX-04：剪贴板写入必须按真实结果反馈，失败给出可执行错误提示。
+    const ok = await copyText(secret);
+    if (ok) {
+      return true;
+    }
+    message.error(t('apiKeys.result.copyFail'));
+    return false;
+  }, [t]);
+
   if (!props.result) return null;
   return (
-    <Modal
-      open
-      title={t('apiKeys.result.title')}
-      okText={t('apiKeys.result.savedOk')}
-      cancelText={t('apiKeys.result.close')}
-      onOk={props.onClose}
-      onCancel={props.onClose}
-      footer={[
-        <Button key="copy" icon={<CopyOutlined aria-hidden />} onClick={async () => {
-          // UX-04（本轮体验审查）：此前是
-          //   navigator.clipboard?.writeText(...); setCopied(true);
-          // ——无 await、无 catch，**无条件**置「已复制」。非 HTTPS / iframe
-          // 受限 / 浏览器拒绝剪贴板权限时，用户看到按钮变成「已复制」便关掉
-          // 弹窗，而密钥明文此后**无法再查看**，粘贴时才发现剪贴板是空的。
-          // 这是全站风险最高的一处「假成功」，必须按真实结果反馈。
-          const ok = await copyText(props.result!.plaintext);
-          if (ok) {
-            setCopied(true);
-          } else {
-            message.error(t('apiKeys.result.copyFail'));
-          }
-        }}>
-          {copied ? t('apiKeys.result.copied') : t('apiKeys.result.copyKey')}
-        </Button>,
-        <Button key="ok" type="primary" onClick={props.onClose}>{t('apiKeys.result.savedOk')}</Button>,
-      ]}
-    >
-      <Alert
-        type="warning"
-        showIcon
-        icon={<WarningOutlined aria-hidden />}
-        title={t('apiKeys.result.warnTitle')}
-        description={t('apiKeys.result.warnDesc')}
-        style={{ marginBottom: 16 }}
+    <Suspense fallback={null}>
+      <OneTimeSecretRevealModal
+        open
+        secretValue={props.result.plaintext}
+        secretName={props.result.name}
+        secretType={SCOPE_LABELS(t)[props.result.scope]}
+        keyPrefix={props.result.keyPrefix}
+        createdAt={props.result.createdAt}
+        expiresAt={props.result.expiresAt}
+        title={t('apiKeys.result.title')}
+        warningDescription={t('apiKeys.result.warnTitle')}
+        defaultRevealed
+        copyFn={handleCopyPlaintext}
+        metadataExtra={
+          <Space wrap size={6}>
+            <Text type="secondary">{t('apiKeys.result.name')}</Text>
+            <Text>{props.result.name}</Text>
+            <Text type="secondary">{t('apiKeys.result.scope')}</Text>
+            <Tag color={SCOPE_COLOR[props.result.scope]}>
+              {SCOPE_LABELS(t)[props.result.scope]}
+            </Tag>
+            <Text type="secondary">{t('apiKeys.result.prefix')}</Text>
+            <Text code>{props.result.keyPrefix}</Text>
+          </Space>
+        }
+        onClose={props.onClose}
       />
-      <Paragraph code copyable={false} style={{ wordBreak: 'break-all' }}>
-        {props.result.plaintext}
-      </Paragraph>
-      <Space>
-        <Text type="secondary">{t('apiKeys.result.name')}</Text><Text>{props.result.name}</Text>
-        {/* 第 4 轮 INDEX §3-3：此前硬编码「Scope：」，中文界面下与左右两侧
-            已走 t() 的「名称：/前缀：」混排；改走同排同款 apiKeys.result.* 词条 */}
-        <Text type="secondary">{t('apiKeys.result.scope')}</Text>
-        <Tag color={SCOPE_COLOR[props.result.scope]}>{SCOPE_LABELS(t)[props.result.scope]}</Tag>
-        <Text type="secondary">{t('apiKeys.result.prefix')}</Text><Text code>{props.result.keyPrefix}</Text>
-      </Space>
-    </Modal>
+    </Suspense>
   );
 }
 

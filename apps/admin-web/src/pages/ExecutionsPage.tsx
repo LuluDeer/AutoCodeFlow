@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useMemo, useRef, type CSSProperties } from 'react';
+import { lazy, Suspense, useState, useEffect, useId, useMemo, useCallback, useRef, type CSSProperties, type Key } from 'react';
 import { Table, Button, Input, Select, Space, Empty, Tooltip, DatePicker, Pagination, Alert, Tag } from 'antd';
 import type { TablePaginationConfig, ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
@@ -22,6 +22,7 @@ import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useProjectFilter } from '../hooks/useProjectFilter';
+import { DEFAULT_PROJECT_ID } from '../constants/project';
 import { formatDateTime, formatDuration } from '../utils/timeFormat';
 // ADR-017 阶段 3（决策 §7 读面富化）：执行器可读名解析（id 优先、地址回落）。
 // 阶段 3 起 pull 允许同址多行并存，仅显示 IP:端口 无法回答「哪台机器」。
@@ -58,6 +59,7 @@ import { useTableDensity } from '../hooks/useTableDensity';
 import TableDensityToggle from '../components/TableDensityToggle';
 import { useSavedViews, type SaveResult } from '../hooks/useSavedViews';
 import SavedViewsBar from '../components/views/SavedViewsBar';
+const ServerSavedViewsBar = lazy(() => import('../components/views/ServerSavedViewsBar'));
 import { useBatchKill } from '../hooks/useBatchKill';
 import { EXEC_COLUMN_REGISTRY, EXEC_COLUMN_ACCESSOR, execColumnOptions } from './executions/execColumns';
 import { snapshotExecFilters, restoreExecFilters, hasExecViewFilters, hasAdvancedExecFilters, isExecViewFilters, type ExecViewFilters } from './executions/execViewFilters';
@@ -68,7 +70,7 @@ import ExecutionsBatchKillButton from '../components/executions/ExecutionsBatchK
 import { parseStatusFilter, formatStatusFilter, selectValueFor } from './executions/statusFilter';
 import PagingModePopover from './executions/PagingModePopover';
 import ExecMobileCard from './executions/mobileCards';
-import { LiveStatusPulse, AnimatedMetricNumber, type LiveStatusTone } from '../components/ux';
+import { LiveStatusPulse, AnimatedMetricNumber, ContextualActionDock, type LiveStatusTone } from '../components/ux';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
@@ -287,13 +289,18 @@ function summarizeExecutionsPage(rows: TaskExecution[]) {
   return { running, success, failed, successRate: settled > 0 ? Math.round((success / settled) * 100) : 0 };
 }
 
+interface ExecSummarySnapshot {
+  total: number; rows: TaskExecution[]; opacity: number; placeholder?: boolean;
+}
+
 function ExecutionsSummaryStrip({
-  t, total, rows, statuses, onToggleStatus,
+  t, snapshot, statuses, onToggleStatus,
 }: {
-  t: import('i18next').TFunction; total: number; rows: TaskExecution[]; statuses: string[];
+  t: import('i18next').TFunction; snapshot: ExecSummarySnapshot; statuses: string[];
   onToggleStatus: (status: string) => void;
 }) {
-  const stats = useMemo(() => summarizeExecutionsPage(rows), [rows]);
+  const stats = useMemo(() => summarizeExecutionsPage(snapshot.rows), [snapshot.rows]);
+  if (snapshot.placeholder) return <div className="cx-stat-grid" aria-hidden="true" style={{ minHeight: 84 }} />;
   const single = statuses.join(',');
   const filterTiles = [
     {
@@ -313,13 +320,16 @@ function ExecutionsSummaryStrip({
     },
   ];
   return (
-    <div className="cx-stat-grid" data-testid="executions-kpi-grid">
+    <div
+      className="cx-stat-grid" data-testid="executions-kpi-grid"
+      style={{ opacity: snapshot.opacity, transitionProperty: 'opacity', transitionDuration: '160ms' }}
+    >
       <div className="cx-stat acf-surface-lift acf-stagger-item" data-testid="executions-kpi-total" style={{ '--stagger-index': 0 } as CSSProperties}>
         <span className="cx-stat-label">
           <LiveStatusPulse status="idle" animate={false} size="sm" label={t('executorDetail.stats.totalExecutions')} testId="executions-kpi-total-pulse" />
         </span>
         <span className="cx-stat-value">
-          <AnimatedMetricNumber value={total} testId="executions-kpi-total-value" />
+          <AnimatedMetricNumber value={snapshot.total} testId="executions-kpi-total-value" />
         </span>
       </div>
       {filterTiles.map((tile, idx) => {
@@ -327,7 +337,7 @@ function ExecutionsSummaryStrip({
         const style = {
           '--stagger-index': idx + 1,
           cursor: 'pointer',
-          borderColor: active ? 'var(--acf-color-primary)' : undefined,
+          borderColor: active ? 'var(--acf-color-link)' : undefined,
         } as CSSProperties;
         return (
           <button
@@ -348,6 +358,23 @@ function ExecutionsSummaryStrip({
       })}
     </div>
   );
+}
+
+const EXEC_COMPACT_BASE_HIDDEN = ['triggerType', 'executorAddress', 'duration'] as const;
+const EMPTY_SUMMARY_PLACEHOLDER: ExecSummarySnapshot = { total: 0, rows: [], opacity: 0, placeholder: true };
+
+/** 切筛选/翻页 refetch 期间保留上一帧汇总，避免 100px 纵向跳动（真实错误/空结果照常隐藏）。 */
+function useStableExecutionsSummary(
+  executions: TaskExecution[], total: number, loading: boolean, error: unknown,
+): ExecSummarySnapshot | null {
+  const prevRef = useRef<{ total: number; rows: TaskExecution[] } | null>(null);
+  if (error) return null;
+  if (executions.length > 0) {
+    prevRef.current = { total, rows: executions };
+    return { total, rows: executions, opacity: 1 };
+  }
+  if (!loading) return null;
+  return prevRef.current ? { ...prevRef.current, opacity: 0.65 } : EMPTY_SUMMARY_PLACEHOLDER;
 }
 
 export default function ExecutionsPage() {
@@ -439,9 +466,9 @@ export default function ExecutionsPage() {
    *   · `false` → `stack = [null]`（第 1 页不带 cursor 参数，OFFSET 路径）；
    *   · `true`  → `stack = ['']`（第 1 页带 `cursor=`，keyset 起点）。
    */
-  const resetCursorStack = (keysetStart: boolean) => {
+  const resetCursorStack = useCallback((keysetStart: boolean) => {
     setCursorState(initialCursorStack(keysetStart ? '' : undefined));
-  };
+  }, []);
 
   /**
    * 当前请求应携带的游标。
@@ -469,27 +496,19 @@ export default function ExecutionsPage() {
     setSelectedIds([]);
   }, [page, pageSize, statuses, search, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, cursorState, backendProjectId]);
 
-  const handleKill = async (r: TaskExecution) => {
+  const handleKill = useCallback(async (r: TaskExecution) => {
     setKillingId(r.id);
     try {
       await tasksApi.killExecution(r.taskId, r.id);
       message.success(t('execs.kill.success'));
-      // ARCH-26: 写后失效——执行列表 + Dashboard 汇总面（queryKey 前缀化，
-      // 一处 invalidate 同时刷新两个示范页的缓存）。
       await invalidateExecutionData(queryClient);
-      // §2.1：kill 会改行内容但**不改行位置**——理论上原地重取是对的。但
-      // keyset 下"原地重取"依赖当前页游标仍指向一个存在的行：被 kill 的那行若
-      // 恰好是游标行（本页最后一行）或被并发删除，后端会返回空页 + nextCursor
-      // null（安全提前结束），用户会看到"当前页突然空了"。故 keyset 模式下
-      // 一律回到栈首（第 1 页）重取——语义明确、不需要赌游标行还活着。
-      // OFFSET 模式不受影响：保持原地重取（现有行为，不改）。
       if (stablePaging) resetCursorStack(true);
     } catch (err: unknown) {
       showApiError(err, t('execs.kill.fail'));
     } finally {
       setKillingId(null);
     }
-  };
+  }, [t, queryClient, stablePaging, resetCursorStack]);
 
   /**
    * 批量终止：客户端顺序编排（后端无批量 kill 端点）。逐条调用既有单条端点，
@@ -538,6 +557,43 @@ export default function ExecutionsPage() {
         search, statusFilter: statuses, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, page, pageSize,
       }),
     );
+
+  const serverViewFilters = useMemo<Record<string, unknown>>(
+    () => ({
+      ...snapshotExecFilters({
+        search,
+        statusFilter: statuses,
+        executorFilter,
+        runtimeFilter,
+        triggerTypeFilter,
+        timeRange,
+        page,
+        pageSize,
+      }),
+    }),
+    [search, statuses, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, page, pageSize],
+  );
+
+  const applyServerExecFilters = useCallback(
+    (rawFilters: Record<string, unknown>) => {
+      if (!isExecViewFilters(rawFilters)) return;
+      restoreExecFilters(
+        {
+          setSearch,
+          setStatusFilter: (v) => setStatuses(v ?? []),
+          setExecutorFilter,
+          setRuntimeFilter,
+          setTriggerTypeFilter,
+          setTimeRange,
+          setPage: (v) => setPage(parsePage(v)),
+          setPageSize: (v) => setPageSize(parsePageSize(v)),
+        },
+        rawFilters,
+      );
+      resetCursorStack(stablePaging);
+    },
+    [resetCursorStack, stablePaging],
+  );
 
   // 搜索防抖：避免每击键发一次列表请求
   const debouncedSearch = useDebounce(search);
@@ -655,7 +711,7 @@ export default function ExecutionsPage() {
     prevProjectRef.current = backendProjectId;
     setPage(1);
     resetCursorStack(stablePaging);
-  }, [backendProjectId, stablePaging]);
+  }, [backendProjectId, stablePaging, resetCursorStack]);
 
   // FEAT-16: 执行终态推送流——SSE live 时终态事件即时 invalidate 列表+汇总
   // 缓存（<3s 刷新验收），断线时上方 refetchInterval 兜底轮询自动成为唯一
@@ -739,6 +795,7 @@ export default function ExecutionsPage() {
    * 只有一条失败时不出条（没有"分布"可言，反而挤占首屏）。
    */
   const failureBuckets = useMemo(() => aggregateFailureReasons(executions), [executions]);
+  const failureBucketTotal = useMemo(() => failureBuckets.reduce((n, b) => n + b.count, 0), [failureBuckets]);
 
   /**
    * 表格分页配置：keyset 模式 = `false`（页码器整体消失，改由下方自绘
@@ -849,20 +906,40 @@ export default function ExecutionsPage() {
   };
 
   // UI-09：375px 可用性——关键列=任务/状态/开始时间/错误/操作（值班首查项），
-  const statusMap = STATUS_MAP(t);
-  const columns = enhanceExecStatusColumns(buildExecColumns({ t, statusMap, nameOf, nav, onKill: handleKill, killingId }), statusMap);
-
+  const statusMap = useMemo(() => STATUS_MAP(t), [t]);
+  const columns = useMemo(
+    () => enhanceExecStatusColumns(buildExecColumns({ t, statusMap, nameOf, nav, onKill: handleKill, killingId }), statusMap),
+    [t, statusMap, nameOf, nav, handleKill, killingId],
+  );
   // COLSET：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
   // S3（R8）：紧凑模式（<1440）收掉触发方式/执行器/耗时三个低优先列；
-  // 用户显式勾选的列在窄屏也不渲染，避免把 1024 首屏重新撑爆。
-  const compactHiddenAccessors = new Set([
-    'triggerType', 'executorAddress', 'duration',
-    ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.executions : []),
-  ]);
-  const visibleColumns = cols.orderedVisible
-    .map((key) => columns.find((c) => colAccessor(c) === EXEC_COLUMN_ACCESSOR[key]))
-    .filter((c): c is (typeof columns)[number] => Boolean(c))
-    .filter((c) => !isCompactTable || !compactHiddenAccessors.has(colAccessor(c)));
+  const visibleColumns = useMemo(() => {
+    const compactHiddenAccessors = new Set<string>([
+      ...EXEC_COMPACT_BASE_HIDDEN,
+      ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.executions : []),
+    ]);
+    return cols.orderedVisible
+      .map((key) => columns.find((c) => colAccessor(c) === EXEC_COLUMN_ACCESSOR[key]))
+      .filter((c): c is (typeof columns)[number] => Boolean(c))
+      .filter((c) => !isCompactTable || !compactHiddenAccessors.has(colAccessor(c)));
+  }, [cols.orderedVisible, columns, isCompactTable, isNarrowTable]);
+  const rowSelection = useMemo(() => ({
+    selectedRowKeys: selectedIds,
+    onChange: (keys: Key[]) => setSelectedIds(keys as string[]),
+  }), [selectedIds]);
+  const summarySnapshot = useStableExecutionsSummary(executions, total, loading, error);
+  const handleToggleStatus = useCallback((next: string) => {
+    setStatuses((prev) => (prev.join(',') === next ? [] : [next]));
+    setPage(1);
+    resetCursorStack(stablePaging);
+  }, [stablePaging, resetCursorStack]);
+  const handleOpenCompare = useCallback(() => {
+    if (selectedIds.length > COMPARE_MAX) {
+      message.warning(t('execs.compare.limit', { max: COMPARE_MAX }));
+      return;
+    }
+    setCompareOpen(true);
+  }, [selectedIds.length, t]);
 
   // 快捷区间（events/audit 页先例形态，2026-10-25 补齐）：执行记录的高频问法是
   // 「最近 1/24 小时出过什么执行」——此前只有手调时刻一途。预设按**时刻粒度**
@@ -933,32 +1010,20 @@ export default function ExecutionsPage() {
           （写操作失败仍走 toast，语义不变） */}
       {error ? <StateError error={error} title={t('execs.error.title')} onRetry={() => void refetch()} /> : null}
 
-      {!error && executions.length > 0 && (
-        <ExecutionsSummaryStrip
-          t={t} total={total} rows={executions} statuses={statuses}
-          onToggleStatus={(next) => { setStatuses((prev) => (prev.join(',') === next ? [] : [next])); setPage(1); resetCursorStack(stablePaging); }}
-        />
-      )}
+      {summarySnapshot && <ExecutionsSummaryStrip t={t} snapshot={summarySnapshot} statuses={statuses} onToggleStatus={handleToggleStatus} />}
 
       {/* 2026-10-23：失败原因分布。一次批量故障里，运维真正想知道的是
           「这些失败是不是同一个原因」——是平台侧的 sandbox_unavailable，
           还是几十个任务各自的脚本错误。此前只能一条条点进详情看。
           只在失败 ≥2 条时出现（一条没有"分布"可言）。 */}
-      {failureBuckets.length > 0 && executions.filter((r) => ['failed', 'timeout', 'killed'].includes(r.status)).length > 1 && (
+      {failureBucketTotal > 1 && (
         <Alert
-          type="warning"
-          showIcon
-          className="acf-stagger-item"
-          data-testid="execs-failure-buckets"
+          type="warning" showIcon className="acf-stagger-item" data-testid="execs-failure-buckets"
           title={
             <Space size={8} wrap>
-              <strong>{t('execs.failureBuckets.title', {
-                total: failureBuckets.reduce((n, b) => n + b.count, 0),
-              })}</strong>
+              <strong>{t('execs.failureBuckets.title', { total: failureBucketTotal })}</strong>
               {failureBuckets.map((b) => (
-                <Tag key={b.reason} color={b.reason === 'unknown' ? 'default' : 'red'}>
-                  {failureReasonLabel(b.reason, t)} × {b.count}
-                </Tag>
+                <Tag key={b.reason} color={b.reason === 'unknown' ? 'default' : 'red'}>{failureReasonLabel(b.reason, t)} × {b.count}</Tag>
               ))}
             </Space>
           }
@@ -969,34 +1034,20 @@ export default function ExecutionsPage() {
         <div className="cx-toolbar" data-testid="executions-toolbar">
           <div className="cx-toolbar-row exec-filters">
             <Input
-              className="cx-toolbar-search"
-              aria-label={t('execs.searchPlaceholder')}
-              placeholder={t('execs.searchPlaceholder')}
-              prefix={<SearchOutlined />}
-              value={search}
-              // §2.1：筛选变化必须同时重置游标栈（原因见 resetCursorStack 注释）。
+              className="cx-toolbar-search" aria-label={t('execs.searchPlaceholder')} placeholder={t('execs.searchPlaceholder')}
+              prefix={<SearchOutlined />} value={search} allowClear
               onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-              allowClear
             />
             <Select
-              mode="multiple"
-              aria-label={t('execs.statusAll')}
-              placeholder={t('execs.statusAll')}
-              allowClear
+              mode="multiple" aria-label={t('execs.statusAll')} placeholder={t('execs.statusAll')} allowClear
               value={selectValueFor(statuses)}
-              onChange={(v) => {
-                setStatuses((v as string[]).map(String));
-                setPage(1);
-                resetCursorStack(stablePaging);
-              }}
+              onChange={(v) => { setStatuses((v as string[]).map(String)); setPage(1); resetCursorStack(stablePaging); }}
               options={STATUS_PARAM_VALUES.map((value) => ({ value, label: statusMap[value].label }))}
             />
             <RangePicker
-              showTime
-              format="MM-DD HH:mm"
-              presets={timePresets}
-              placeholder={[t('execs.timeStart'), t('execs.timeEnd')]}
-              value={timeRange}
+              showTime format="MM-DD HH:mm" presets={timePresets}
+              aria-label={`${t('execs.timeStart')} - ${t('execs.timeEnd')}`}
+              placeholder={[t('execs.timeStart'), t('execs.timeEnd')]} value={timeRange}
               onOpenChange={(open) => { if (open) setPresetAnchor(dayjs()); }}
               onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
             />
@@ -1017,41 +1068,27 @@ export default function ExecutionsPage() {
           <ExecActiveFilters open={advancedOpen} runtimeFilter={runtimeFilter} triggerTypeFilter={triggerTypeFilter} executorFilter={executorFilter} />
           <div className="exec-view-tools">
             <SavedViewsBar views={execViews.views} activeId={execViews.activeId} onSave={saveExecView} onRename={(id, name) => execViews.rename(id, name)} onRemove={execViews.remove} onApply={applyExecView} onClearActive={() => execViews.activate(null)} />
+            <Suspense fallback={null}>
+              <ServerSavedViewsBar
+                scope="executions"
+                projectId={
+                  backendProjectId === 'default'
+                    ? DEFAULT_PROJECT_ID
+                    : (backendProjectId ?? null)
+                }
+                currentFilters={serverViewFilters}
+                onApplyFilters={applyServerExecFilters}
+              />
+            </Suspense>
             <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
             {!isMobile && (
-              <ColumnSettingsPopover buttonTestId="executions-column-settings" buttonLabel={t('execs.columnSettings')} options={execColumnOptions(t)} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
-            )}
-            {!isMobile && (
-              <TableDensityToggle value={tableDensity.density} onChange={tableDensity.setDensity} testId="executions-density-toggle" />
+              <>
+                <ColumnSettingsPopover buttonTestId="executions-column-settings" buttonLabel={t('execs.columnSettings')} options={execColumnOptions(t)} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
+                <TableDensityToggle value={tableDensity.density} onChange={tableDensity.setDensity} testId="executions-density-toggle" />
+              </>
             )}
           </div>
         </div>
-
-        {/* 选中态操作条：与工具条同色系，不再挤在筛选行里把两大组控件混在一起 */}
-        {selectedIds.length > 0 && (
-          <div className="lpx-bulkbar">
-            <Button
-              icon={<SwapOutlined />}
-              type="primary"
-              disabled={selectedIds.length < 2}
-              onClick={() => {
-                if (selectedIds.length > COMPARE_MAX) {
-                  message.warning(t('execs.compare.limit', { max: COMPARE_MAX }));
-                  return;
-                }
-                setCompareOpen(true);
-              }}
-            >
-              {t('execs.compare', { count: selectedIds.length })}
-            </Button>
-            <ExecutionsBatchKillButton
-              count={selectedIds.length}
-              busy={batchKill.busy}
-              progress={batchKill.progress}
-              onConfirm={() => void batchKill.run()}
-            />
-          </div>
-        )}
 
         <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
@@ -1116,10 +1153,7 @@ export default function ExecutionsPage() {
             // S3（R8）：紧凑五列（状态 118 + 开始 130 + 错误 160 + 操作 210 + 勾选 32
             // = 650）+ 任务列弹性 ≈ 762 内容宽，取 762 不留内部横滚。
             scroll={{ x: isNarrowTable ? 632 : isCompactTable ? 762 : 1158 }}
-            rowSelection={{
-              selectedRowKeys: selectedIds,
-              onChange: (keys) => setSelectedIds(keys as string[]),
-            }}
+            rowSelection={rowSelection}
             // §2.1：两种分页形态**互斥**——这是本页最关键的一处语义切换。
             //
             // keyset 模式（开关打开）下 `pagination={false}`：游标分页没有"第 N 页"
@@ -1218,12 +1252,19 @@ export default function ExecutionsPage() {
         </div>
       </section>
 
-      <ExecutionCompareModal
-        open={compareOpen}
-        onClose={() => setCompareOpen(false)}
-        executions={executions}
-        compareIds={selectedIds}
-      />
+      <ContextualActionDock
+        position="sticky" placement="bottom" selectedCount={selectedIds.length}
+        selectionLabel={(count) => t('bulkOps.selectedCount', { count })}
+        onDismiss={() => setSelectedIds([])} dismissLabel={t('execCompare.clearSelection')}
+        ariaLabel={t('nav.executions')} testId="executions-bulkbar"
+      >
+        <Button size="small" icon={<SwapOutlined />} type="primary" disabled={selectedIds.length < 2} onClick={handleOpenCompare}>
+          {t('execs.compare', { count: selectedIds.length })}
+        </Button>
+        <ExecutionsBatchKillButton count={selectedIds.length} busy={batchKill.busy} progress={batchKill.progress} onConfirm={() => void batchKill.run()} />
+      </ContextualActionDock>
+
+      <ExecutionCompareModal open={compareOpen} onClose={() => setCompareOpen(false)} executions={executions} compareIds={selectedIds} />
     </div>
   );
 }

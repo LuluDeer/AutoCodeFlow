@@ -174,6 +174,7 @@ export default function ApprovalCosignPanel({
       </Paragraph>
       <Space.Compact style={{ width: '100%', marginBottom: 12 }}>
         <Input
+          aria-label={t('approvalCosign.panel.approvalKey')}
           value={keyInput}
           onChange={(e) => setKeyInput(e.target.value)}
           placeholder={t('approvalCosign.panel.approvalKey')}
@@ -228,7 +229,7 @@ export default function ApprovalCosignPanel({
           </div>
 
           {detail.pendingSecond ? (
-            <Paragraph style={{ color: '#d46b08', marginBottom: 8 }}>
+            <Paragraph style={{ color: 'var(--acf-color-warning-text)', marginBottom: 8 }}>
               {t('approvalCosign.panel.waitSecond', {
                 approved: progress.approved,
                 remaining,
@@ -243,6 +244,7 @@ export default function ApprovalCosignPanel({
           {detail.status === 'pending' && detail.requiredApprovers < 2 ? (
             <Space wrap style={{ marginBottom: 12 }}>
               <InputNumber
+                aria-label={t('approvalCosign.panel.require.button')}
                 min={2}
                 max={5}
                 value={requiredInput}
@@ -261,6 +263,7 @@ export default function ApprovalCosignPanel({
           {detail.status === 'pending' ? (
             <>
               <Input
+                aria-label={t('approvalCosign.panel.notePlaceholder')}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder={t('approvalCosign.panel.notePlaceholder')}

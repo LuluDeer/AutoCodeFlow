@@ -7,6 +7,8 @@ export default {
     'Cross-source pending approvals, batch approve/deny, SLA escalation',
   'approvalCenter.tab.pending': 'Pending Approvals',
   'approvalCenter.tab.rules': 'SLA Escalation Rules',
+  'approvalCenter.tab.escalation': 'SLA Escalation',
+  'approvalCenter.tab.autoPolicy': 'Auto-Policies',
 
   'approvalCenter.filter.keywordPlaceholder': 'Search title / summary',
   'approvalCenter.filter.minAgeMinutes': 'Waiting ≥ (min)',

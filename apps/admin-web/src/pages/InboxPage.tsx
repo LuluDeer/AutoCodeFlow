@@ -750,6 +750,7 @@ export default function InboxPage() {
         </Paragraph>
         <Input.TextArea
           rows={3}
+          aria-label={t('inbox.rejectConfirm.reasonPlaceholder')}
           value={rejectReason}
           onChange={(e) => setRejectReason(e.target.value)}
           placeholder={t('inbox.rejectConfirm.reasonPlaceholder')}

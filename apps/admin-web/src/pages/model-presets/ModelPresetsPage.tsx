@@ -123,17 +123,19 @@ export default function ModelPresetsPage() {
           const enabled =
             enabledFilter === 'enabled' ? true : enabledFilter === 'disabled' ? false : undefined;
           const res = await listModelPresets({ search: trimmed, enabled, page, pageSize }, signal);
+          if (signal?.aborted) return;
           setAdminItems(res.items);
           setTotal(res.total);
         } else {
           const res = await listAvailableModelPresets({ search: trimmed }, signal);
+          if (signal?.aborted) return;
           setAvailableItems(res.items);
           setTotal(res.total);
         }
       } catch (err) {
-        if (!isCancel(err)) setError(err);
+        if (!signal?.aborted && !isCancel(err)) setError(err);
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
     },
     [isAdmin, search, enabledFilter, page, pageSize],

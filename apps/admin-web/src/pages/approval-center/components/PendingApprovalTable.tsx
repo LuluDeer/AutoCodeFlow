@@ -162,6 +162,7 @@ function PendingFilterToolbar({
   return (
     <Space wrap>
       <Select
+        aria-label={t('approvalCenter.column.source')}
         value={source}
         style={{ width: 180 }}
         onChange={onSourceChange}
@@ -172,12 +173,14 @@ function PendingFilterToolbar({
       />
       <Input.Search
         allowClear
+        aria-label={t('approvalCenter.filter.keywordPlaceholder')}
         placeholder={t('approvalCenter.filter.keywordPlaceholder')}
         style={{ width: 220 }}
         onSearch={onKeywordSearch}
       />
       <InputNumber
         min={1}
+        aria-label={t('approvalCenter.filter.minAgeMinutes')}
         placeholder={t('approvalCenter.filter.minAgePlaceholder')}
         addonAfter={t('approvalCenter.filter.minAgeMinutes')}
         style={{ width: 200 }}
@@ -217,6 +220,7 @@ function PendingDenyModal({
     >
       <Input.TextArea
         rows={3}
+        aria-label={t('approvalCenter.batch.denyReasonPlaceholder')}
         value={reason}
         onChange={(e) => onChangeReason(e.target.value)}
         placeholder={t('approvalCenter.batch.denyReasonPlaceholder')}

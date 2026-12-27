@@ -136,6 +136,7 @@ export default {
   'capabilities.market.total': '共 {{total}} 条',
   'capabilities.page.desc': '登记 skill / MCP / 智能体 / 模型渠道等能力，查看分层配置如何合并生效与策略结论。',
   'capabilities.page.title': '中台管控 · 能力注册表',
+  'capabilities.surfaceConsent.btn': '权限面变更 / 安全扫描',
   'capabilities.parse.invalidJson': '{{label}}不是合法 JSON 对象。',
   'capabilities.refresh': '刷新',
   'capabilities.remove.failed': '删除能力失败，请稍后重试。',

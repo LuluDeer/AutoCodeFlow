@@ -1,0 +1,556 @@
+/* ============================================================================
+ * Declarative Permission Rules Studio stylesheet (--acf-* dual-theme tokens)
+ *
+ * Engineering guards:
+ *  - Zero `transition: all` and zero layout-property transitions; every rule
+ *    specifying transition timing declares explicit non-layout
+ *    `transition-property`.
+ *  - Zero hardcoded hex/named colors; all colors consume `--acf-*` tokens and
+ *    `color-mix()` for light and dark theme parity.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` fallback.
+ * ============================================================================ */
+
+:root {
+  --pr-surface: var(--acf-color-surface);
+  --pr-surface-raised: var(--acf-color-surface-raised);
+  --pr-border: var(--acf-color-border);
+  --pr-border-strong: var(--acf-color-border-strong);
+  --pr-ink: var(--acf-color-text);
+  --pr-ink-2: var(--acf-color-text-secondary);
+  --pr-ink-3: var(--acf-color-text-tertiary);
+  --pr-shadow-card: var(--acf-shadow-1);
+  --pr-shadow-hover: var(--acf-shadow-2);
+
+  --pr-allow-bg: var(--acf-color-success-bg);
+  --pr-allow-border: var(--acf-color-success-border);
+  --pr-allow-ink: var(--acf-color-success-text);
+  --pr-allow-dot: var(--acf-color-success);
+
+  --pr-ask-bg: var(--acf-color-warning-bg);
+  --pr-ask-border: var(--acf-color-warning-border);
+  --pr-ask-ink: var(--acf-color-warning-text);
+  --pr-ask-dot: var(--acf-color-warning);
+
+  --pr-deny-bg: var(--acf-color-danger-bg);
+  --pr-deny-border: var(--acf-color-danger-border);
+  --pr-deny-ink: var(--acf-color-danger-text);
+  --pr-deny-dot: var(--acf-color-danger);
+
+  --pr-fallback-bg: var(--acf-color-info-bg);
+  --pr-fallback-border: var(--acf-color-info-border);
+  --pr-fallback-ink: var(--acf-color-info-text);
+  --pr-fallback-dot: var(--acf-color-info);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --pr-surface: var(--acf-color-surface);
+  --pr-surface-raised: var(--acf-color-surface-raised);
+  --pr-border: var(--acf-color-border);
+  --pr-border-strong: var(--acf-color-border-strong);
+  --pr-ink: var(--acf-color-text);
+  --pr-ink-2: var(--acf-color-text-secondary);
+  --pr-ink-3: var(--acf-color-text-tertiary);
+}
+
+/* ── 1. Top KPI Summary Strip ─────────────────────────────────────────────── */
+
+.pr-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--acf-space-3);
+}
+
+.pr-kpi-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+  padding: var(--acf-space-4);
+  border-radius: var(--acf-radius-lg);
+  border: 1px solid var(--pr-border);
+  border-left-width: 4px;
+  background: var(--pr-surface);
+  box-shadow: var(--pr-shadow-card);
+  text-align: left;
+  width: 100%;
+  transition-property: background-color, border-color, box-shadow, transform;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.pr-kpi-card.pr-kpi-interactive {
+  cursor: pointer;
+}
+
+.pr-kpi-card.pr-kpi-interactive:hover {
+  background: var(--pr-surface-raised);
+  box-shadow: var(--pr-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.pr-kpi-card.pr-kpi-interactive:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.pr-kpi-card.pr-kpi-active {
+  border-color: var(--acf-color-primary);
+  background: color-mix(in srgb, var(--acf-color-primary) 6%, var(--pr-surface));
+}
+
+.pr-kpi-card.pr-tone-neutral {
+  border-left-color: var(--acf-color-primary);
+}
+
+.pr-kpi-card.pr-tone-allow {
+  border-left-color: var(--pr-allow-dot);
+}
+
+.pr-kpi-card.pr-tone-ask {
+  border-left-color: var(--pr-ask-dot);
+}
+
+.pr-kpi-card.pr-tone-deny {
+  border-left-color: var(--pr-deny-dot);
+}
+
+.pr-kpi-card.pr-tone-conflict {
+  border-left-color: var(--pr-ask-dot);
+}
+
+.pr-kpi-card.pr-tone-conflict.pr-has-conflicts {
+  border-color: var(--pr-ask-border);
+  border-left-color: var(--pr-deny-dot);
+  background: color-mix(in srgb, var(--pr-ask-bg) 55%, var(--pr-surface));
+}
+
+.pr-kpi-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+}
+
+.pr-kpi-label {
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  color: var(--pr-ink-2);
+}
+
+.pr-kpi-value {
+  font-size: var(--acf-font-2xl);
+  font-weight: var(--acf-fw-bold);
+  font-family: var(--acf-font-family-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--acf-lh-tight);
+  color: var(--pr-ink);
+}
+
+.pr-kpi-value.pr-val-allow {
+  color: var(--pr-allow-ink);
+}
+
+.pr-kpi-value.pr-val-ask {
+  color: var(--pr-ask-ink);
+}
+
+.pr-kpi-value.pr-val-deny {
+  color: var(--pr-deny-ink);
+}
+
+.pr-kpi-hint {
+  font-size: 11px;
+  color: var(--pr-ink-3);
+  line-height: 1.35;
+}
+
+/* ── 2. Conflict / Shadowed Rules Alert Banner ────────────────────────────── */
+
+.pr-conflict-banner {
+  border-radius: var(--acf-radius-lg);
+  border: 1px solid var(--pr-ask-border);
+  background: color-mix(in srgb, var(--pr-ask-bg) 68%, var(--pr-surface));
+  padding: var(--acf-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.pr-conflict-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+}
+
+.pr-conflict-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+}
+
+.pr-conflict-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--pr-ask-border);
+  background: var(--pr-surface);
+}
+
+.pr-conflict-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+/* ── 3. Filter Bar & Rules Table Card ─────────────────────────────────────── */
+
+.pr-table-card {
+  border-radius: var(--acf-radius-lg);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface);
+  box-shadow: var(--pr-shadow-card);
+  padding: var(--acf-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.pr-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+}
+
+.pr-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.pr-priority-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.pr-priority-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  padding: 2px 8px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface-raised);
+  color: var(--pr-ink);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-reorder-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pr-matcher-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pr-matcher-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  padding: 2px 8px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface-raised);
+  color: var(--pr-ink);
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.pr-matcher-pill-key {
+  color: var(--pr-ink-3);
+  font-weight: var(--acf-fw-semibold);
+  flex-shrink: 0;
+}
+
+.pr-matcher-pill-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-matcher-pill.pr-pill-tool {
+  border-color: var(--acf-color-accent-line);
+  background: var(--acf-color-accent-soft);
+}
+
+.pr-matcher-pill.pr-pill-cmd {
+  border-color: var(--pr-ask-border);
+  background: color-mix(in srgb, var(--pr-ask-bg) 60%, var(--pr-surface));
+}
+
+.pr-matcher-pill.pr-pill-path {
+  border-color: var(--pr-fallback-border);
+  background: color-mix(in srgb, var(--pr-fallback-bg) 55%, var(--pr-surface));
+}
+
+.pr-matcher-pill.pr-pill-host {
+  border-color: var(--pr-deny-border);
+  background: color-mix(in srgb, var(--pr-deny-bg) 50%, var(--pr-surface));
+}
+
+.pr-rule-row-conflict > td:first-child {
+  box-shadow: inset 3px 0 0 var(--pr-ask-dot);
+}
+
+.pr-rule-row-highlighted > td {
+  background: color-mix(in srgb, var(--acf-color-primary) 12%, var(--pr-surface));
+  transition-property: background-color;
+  transition-duration: var(--acf-dur-normal);
+  transition-timing-function: var(--acf-ease);
+}
+
+.pr-mono {
+  font-family: var(--acf-font-family-mono);
+}
+
+/* ── 4. Create / Edit Modal Preset Chips & Matcher Box ────────────────────── */
+
+.pr-preset-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-3);
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface-raised);
+  margin-bottom: var(--acf-space-4);
+}
+
+.pr-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+}
+
+.pr-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--pr-border-strong);
+  background: var(--pr-surface);
+  color: var(--pr-ink);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  cursor: pointer;
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.pr-preset-chip:hover {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-accent-soft);
+  box-shadow: var(--pr-shadow-card);
+}
+
+.pr-preset-chip:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.pr-preset-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.pr-preset-dot.pr-effect-allow {
+  background: var(--pr-allow-dot);
+}
+
+.pr-preset-dot.pr-effect-ask {
+  background: var(--pr-ask-dot);
+}
+
+.pr-preset-dot.pr-effect-deny {
+  background: var(--pr-deny-dot);
+}
+
+.pr-matcher-section {
+  padding: var(--acf-space-3) var(--acf-space-4) var(--acf-space-1);
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface-raised);
+  margin-bottom: var(--acf-space-3);
+}
+
+/* ── 5. Simulator Drawer Verdict Banner & Trace Timeline ──────────────────── */
+
+.pr-sim-panel {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.pr-verdict-banner {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--pr-border);
+  padding: var(--acf-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+}
+
+.pr-verdict-banner.pr-verdict-allow {
+  border-color: var(--pr-allow-border);
+  background: var(--pr-allow-bg);
+  color: var(--pr-allow-ink);
+}
+
+.pr-verdict-banner.pr-verdict-ask {
+  border-color: var(--pr-ask-border);
+  background: var(--pr-ask-bg);
+  color: var(--pr-ask-ink);
+}
+
+.pr-verdict-banner.pr-verdict-deny {
+  border-color: var(--pr-deny-border);
+  background: var(--pr-deny-bg);
+  color: var(--pr-deny-ink);
+}
+
+.pr-verdict-banner.pr-verdict-default_fallback {
+  border-color: var(--pr-fallback-border);
+  background: var(--pr-fallback-bg);
+  color: var(--pr-fallback-ink);
+}
+
+.pr-verdict-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  flex-wrap: wrap;
+}
+
+.pr-trace-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+}
+
+.pr-trace-step {
+  display: flex;
+  gap: var(--acf-space-3);
+  align-items: stretch;
+}
+
+.pr-trace-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 22px;
+  flex-shrink: 0;
+}
+
+.pr-trace-line {
+  width: 2px;
+  flex: 1;
+  min-height: 14px;
+  background: var(--pr-border);
+  margin-top: 4px;
+}
+
+.pr-trace-card {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--pr-border);
+  background: var(--pr-surface);
+  padding: var(--acf-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pr-trace-card.pr-trace-matched {
+  border-width: 2px;
+  background: var(--pr-surface-raised);
+}
+
+.pr-trace-card.pr-trace-matched.pr-effect-allow {
+  border-color: var(--pr-allow-border);
+}
+
+.pr-trace-card.pr-trace-matched.pr-effect-ask {
+  border-color: var(--pr-ask-border);
+}
+
+.pr-trace-card.pr-trace-matched.pr-effect-deny {
+  border-color: var(--pr-deny-border);
+}
+
+.pr-trace-card.pr-trace-unmatched {
+  opacity: 0.84;
+}
+
+/* ── 6. Responsive & Reduced Motion ───────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+  .pr-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .pr-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pr-table-card {
+    padding: var(--acf-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-kpi-card,
+  .pr-rule-row-highlighted > td,
+  .pr-preset-chip {
+    transition-duration: 0.001ms;
+  }
+
+  .pr-kpi-card.pr-kpi-interactive:hover {
+    transform: none;
+  }
+}

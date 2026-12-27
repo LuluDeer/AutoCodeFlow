@@ -20,9 +20,11 @@ describe('WEB-2 · entry 不静态包含仅按需使用的浮层', () => {
     expect(layout).toMatch(/lazy\(\(\) => import\('\.\.\/components\/CommandPalette'\)\)/);
   });
 
-  it('ShortcutHelpModal 同样按需加载', () => {
-    expect(layout).not.toMatch(/^import ShortcutHelpModal from/m);
-    expect(layout).toMatch(/import\('\.\.\/components\/ShortcutHelpModal'\)/);
+  it('快捷键速查 Modal 同样按需加载', () => {
+    expect(layout).not.toMatch(/^import (?:ShortcutHelpModal|GlobalShortcutsCheatSheetModal) from/m);
+    expect(layout).toMatch(
+      /import\('\.\.\/components\/(?:ShortcutHelpModal|layout\/GlobalShortcutsCheatSheetModal)'\)/,
+    );
   });
 
   it('两个浮层都只在打开时挂载（未打开不请求各自 chunk）', () => {

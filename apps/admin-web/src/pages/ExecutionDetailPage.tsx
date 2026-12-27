@@ -6,6 +6,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { tasksApi } from '../api/tasks';
 import {
+  queryKeys,
   useExecutionDetail,
   useExecutionReport,
   useExecutionRetryChain,
@@ -136,7 +137,12 @@ export default function ExecutionDetailPage() {
 
   // ===== UI-05: 重试链数据（CORE-02 语义原样迁移，Card 移入「重试链」Tab）=====
   // FEAT-17: 两个 Query 由 React Query 管理，切页/卸载共享 AbortSignal 取消底层请求。
-  const { taskData, siblings, retryPanelLoadError, retryPanelRetry } = useRetryPanelData(taskId, useTaskDetail, useExecutionRetryChain); // R169：次查询 error 此前无人解构
+  // P1-5：仅在需要重试链的 Tab（retry / report）启用 useExecutionRetryChain，避免默认 logs Tab 闲拉。
+  const reportTabActive = activeTab === 'report';
+  const needRetryChain = activeTab === 'retry' || reportTabActive;
+  const useGatedRetryChain = (id: string | undefined) =>
+    useExecutionRetryChain(needRetryChain ? id : undefined);
+  const { taskData, siblings, retryPanelLoadError, retryPanelRetry } = useRetryPanelData(taskId, useTaskDetail, useGatedRetryChain); // R169：次查询 error 此前无人解构
 
   const retryChain: RetryChainLink[] = useMemo(
     () => (data ? buildRetryChain(siblings, { id: data.id, retryCount: data.retryCount ?? 0 }) : []),
@@ -148,18 +154,16 @@ export default function ExecutionDetailPage() {
   // ===== OBS-04: 分析报告 / 时间线 =====
   // 一次性拉取 report 端点（execution 行 + DB 时间戳映射的 timeline +
   // execution_reports 当日聚合行；缺行 report=null 属正常态，面板内降级）。
-  // Query 在路由切换/卸载时将 signal 传到底层 axios。
+  // P1-5：仅在 activeTab === 'report' 时启用，切到日志 Tab 时跳过非当前 Tab 请求。
   const {
     data: reportPayload,
     isLoading: reportLoading,
     error: reportErr,
     refetch: refreshReport,
-  } = useExecutionReport(taskId, execId);
+  } = useExecutionReport(reportTabActive ? taskId : undefined, reportTabActive ? execId : undefined);
   const reportError = reportErr ? getErrMsg(reportErr, t('execDetail.reportLoadFail')) : null;
-  // F-17（DEEP_REVIEW 0ef3bbe）：修复挂载即双发 report。useExecutionReport 的
-  // useQuery 已在挂载时首取一次；旧 effect 在 deps 里无条件 refreshReport()，
-  // mount 即再发一废请求。现用 ref 跳过首帧（prevStatus 初始 undefined），
-  // 仅在执行状态真正变化时重拉 report（running→success 等）。
+  // F-17（DEEP_REVIEW 0ef3bbe）：跳过首帧，仅在执行状态真正变化时重拉（在 report Tab 直接 refetch，
+  // 离 Tab 仅 invalidate 缓存标记过期、切入时再拉）。
   const prevReportStatusRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const status = data?.status;
@@ -169,9 +173,13 @@ export default function ExecutionDetailPage() {
     }
     if (prevReportStatusRef.current !== status) {
       prevReportStatusRef.current = status;
-      void refreshReport();
+      if (reportTabActive) {
+        void refreshReport();
+      } else if (taskId && execId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.executions.report(taskId, execId) });
+      }
     }
-  }, [data?.status, refreshReport]);
+  }, [data?.status, reportTabActive, refreshReport, queryClient, taskId, execId]);
 
   const handleKill = async () => {
     setKilling(true);

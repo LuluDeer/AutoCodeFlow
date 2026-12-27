@@ -18,9 +18,9 @@
  * `version` 且未撤下」。用能力行而不是列表首行：列表默认按发布时间倒序，而回滚之后
  * 最新的发布记录并不是当前版本——按首行判会把状态列显示反。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Modal, Select, Table, Typography } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CAPABILITY_PAGE_SIZE, capabilitiesApi, type Capability } from '../../api/capabilities';
@@ -57,7 +57,15 @@ function failureText(err: unknown, t: Translate): string {
   return t('capabilities.versions.failed');
 }
 
-export default function CapabilitiesVersionsTab() {
+export interface CapabilitiesVersionsTabProps {
+  onSelectCapability?: (cap: Capability) => void;
+  onInspectSurface?: (cap: Capability) => void;
+}
+
+export default function CapabilitiesVersionsTab({
+  onSelectCapability,
+  onInspectSurface,
+}: CapabilitiesVersionsTabProps = {}) {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
@@ -86,6 +94,12 @@ export default function CapabilitiesVersionsTab() {
   const selected: Capability | null =
     capRows.find((row) => row.id === pickedId) ?? capRows[0] ?? null;
   const selectedId = selected?.id ?? null;
+
+  useEffect(() => {
+    if (selected && onSelectCapability) {
+      onSelectCapability(selected);
+    }
+  }, [selected, onSelectCapability]);
 
   const versions = useQuery({
     queryKey: ['capabilities', 'versions', selectedId ?? '', includeYanked],
@@ -160,6 +174,15 @@ export default function CapabilitiesVersionsTab() {
             <p className="cx-card-sub">{t('capabilities.versions.desc')}</p>
           </div>
           <div className="cx-card-tools">
+            {selected && onInspectSurface ? (
+              <Button
+                icon={<SafetyCertificateOutlined aria-hidden />}
+                data-testid="versions-surface-consent-btn"
+                onClick={() => onInspectSurface(selected)}
+              >
+                {t('capabilities.surfaceConsent.btn')}
+              </Button>
+            ) : null}
             {admin ? (
               <Button
                 type="primary"

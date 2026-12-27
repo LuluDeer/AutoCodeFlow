@@ -11,6 +11,7 @@ import {
   MessageOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -47,10 +48,23 @@ import EmployeeRoleMemoriesPanel from './employee-detail/EmployeeRoleMemoriesPan
 import EmployeeSessionArchivesPanel from './employee-detail/EmployeeSessionArchivesPanel';
 import EmployeeLifecyclePanel from './employee-detail/EmployeeLifecyclePanel';
 import EmployeeReactivateAction from './employee-detail/EmployeeReactivateAction';
+import { isAdminUser, useAuthStore } from '../store/auth';
 import { EmployeeEnvBindingsPanel } from './employees/EmployeeEnvBindingsPanel';
 const EmployeePreflightDrawer = lazy(() => import('./employees/EmployeePreflightDrawer'));
 const EmployeeEvolutionProposalsPanel = lazy(
   () => import('../components/employee/EmployeeEvolutionProposalsPanel'),
+);
+const EmployeeShadowRunPanel = lazy(
+  () => import('../components/employee/EmployeeShadowRunPanel'),
+);
+const CapabilityGapRadarPanel = lazy(
+  () => import('../components/employee/CapabilityGapRadarPanel'),
+);
+const EmployeeActivityReplayPanel = lazy(
+  () => import('../components/employee/EmployeeActivityReplayPanel'),
+);
+const EmployeeSkillMatrixDrawer = lazy(
+  () => import('../components/employee/EmployeeSkillMatrixDrawer'),
 );
 import '../i18n';
 import '../styles/resource-pages-v5.css';
@@ -75,6 +89,9 @@ const EMP_DETAIL_TABS = [
   'roleMemories',
   'archives',
   'evolution',
+  'shadowCanary',
+  'gapRadar',
+  'activityReplay',
 ] as const;
 type EmployeeDetailTabKey = (typeof EMP_DETAIL_TABS)[number];
 
@@ -90,6 +107,8 @@ export default function EmployeeDetailPage() {
   const nav = useNavigate();
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = isAdminUser(user);
   const raceGuard = useRaceGuard();
   // 版本请求独立守卫：与员工本体请求分开编号，避免「保存/重试」互相作废。
   const versionsRaceGuard = useRaceGuard();
@@ -114,6 +133,7 @@ export default function EmployeeDetailPage() {
   const [versionCreating, setVersionCreating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
+  const [skillMatrixOpen, setSkillMatrixOpen] = useState(false);
 
   const fetchEmployee = useCallback(async () => {
     if (!id) return;
@@ -181,6 +201,17 @@ export default function EmployeeDetailPage() {
   const sortedVersions = useMemo(
     () => [...versions].sort((a, b) => b.version - a.version),
     [versions],
+  );
+
+  const shadowVersionOptions = useMemo(
+    () =>
+      sortedVersions.map((v) => ({
+        id: v.id,
+        version: v.version,
+        status: v.status,
+        changelog: v.changelog ?? null,
+      })),
+    [sortedVersions],
   );
 
   const selectedVersion = useMemo(() => {
@@ -389,12 +420,64 @@ export default function EmployeeDetailPage() {
         </Suspense>
       ) : null,
     },
+    {
+      key: 'shadowCanary',
+      label: isEn ? 'Shadow Canary' : '影子灰度',
+      children:
+        employee && activeTab === 'shadowCanary' ? (
+          <Suspense fallback={<PageSkeleton />}>
+            <EmployeeShadowRunPanel
+              key={`shadow-canary-${employee.id}`}
+              employeeId={employee.id}
+              versions={shadowVersionOptions}
+              canManage={isAdmin && !archived}
+              onPromoted={refreshAfterMutation}
+            />
+          </Suspense>
+        ) : null,
+    },
+    {
+      key: 'gapRadar',
+      label: isEn ? 'Gap Radar' : '能力缺口雷达',
+      children:
+        employee && activeTab === 'gapRadar' ? (
+          <Suspense fallback={<PageSkeleton />}>
+            <CapabilityGapRadarPanel
+              key={`gap-radar-${employee.id}`}
+              employeeId={employee.id}
+              canManage={isAdmin && !archived}
+            />
+          </Suspense>
+        ) : null,
+    },
+    {
+      key: 'activityReplay',
+      label: isEn ? 'Activity Replay' : '活动时间轴回放',
+      children:
+        employee && activeTab === 'activityReplay' ? (
+          <Suspense fallback={<PageSkeleton />}>
+            <EmployeeActivityReplayPanel
+              key={`activity-replay-${employee.id}`}
+              employeeId={employee.id}
+              employeeName={employee.name}
+            />
+          </Suspense>
+        ) : null,
+    },
   ];
 
   if (notFound) {
     return (
       <div className="cx-page">
         <Empty description={t('empDetail.notFound')} />
+      </div>
+    );
+  }
+
+  if (loading && !employee && !loadError) {
+    return (
+      <div className="cx-page">
+        <PageSkeleton variant="detail" />
       </div>
     );
   }
@@ -430,6 +513,13 @@ export default function EmployeeDetailPage() {
                 {isEn ? 'Preflight' : '发布预检'}
               </Button>
             )}
+            <Button
+              icon={<TeamOutlined />}
+              data-testid="employee-detail-skill-matrix-btn"
+              onClick={() => setSkillMatrixOpen(true)}
+            >
+              {isEn ? 'Skill Matrix & Handover' : '技能矩阵与交接'}
+            </Button>
             <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
               {t('empDetail.refresh')}
             </Button>
@@ -472,6 +562,16 @@ export default function EmployeeDetailPage() {
             employeeName={employee?.name}
             versionId={selectedVersionId ?? undefined}
             onClose={() => setPreflightOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {skillMatrixOpen ? (
+        <Suspense fallback={null}>
+          <EmployeeSkillMatrixDrawer
+            open
+            canManage={isAdmin}
+            initialEmployeeId={employee?.id ?? id}
+            onClose={() => setSkillMatrixOpen(false)}
           />
         </Suspense>
       ) : null}

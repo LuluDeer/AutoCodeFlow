@@ -137,10 +137,18 @@ export default function PromotionBundleDetailDrawer({
     }
     setActiveTab('manifest');
     setPreflightOverrideEnv(undefined);
+    setLivePreflight(null);
+    setError(null);
+  }, [bundleId]);
+
+  useEffect(() => {
+    if (!bundleId) return;
 
     if (cachedDetail && cachedDetail.id === bundleId) {
       setDetail(cachedDetail);
-      setLivePreflight(cachedDetail.preflightJson ?? null);
+      if (cachedDetail.preflightJson != null) {
+        setLivePreflight(cachedDetail.preflightJson);
+      }
       setError(null);
       setLoading(false);
       return;

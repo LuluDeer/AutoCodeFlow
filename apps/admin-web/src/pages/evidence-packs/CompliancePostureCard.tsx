@@ -45,7 +45,7 @@ import {
 } from '@ant-design/icons';
 import { isCancel } from 'axios';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { getCompliancePosture } from '../../api/compliancePosture';
 import StateError from '../../components/StateError';
@@ -887,14 +887,14 @@ function gradePalette(grade: CompliancePostureGrade, isDark: boolean) {
   }
 }
 
-export default function CompliancePostureCard({
+function CompliancePostureCardInner({
   autoLoad = true,
   query,
   refreshSignal,
   onPostureLoaded,
-}: CompliancePostureCardProps) {
+  navigate,
+}: CompliancePostureCardProps & { navigate: (route: string) => void }) {
   const { i18n } = useTranslation();
-  const navigate = useNavigate();
   const { token } = theme.useToken();
   const resolvedTheme = useThemeStore(selectResolvedTheme);
   const isDark = resolvedTheme === 'dark';
@@ -1691,5 +1691,25 @@ export default function CompliancePostureCard({
         </Space>
       </Modal>
     </>
+  );
+}
+
+function CompliancePostureCardWithRouter(props: CompliancePostureCardProps) {
+  const navigate = useNavigate();
+  return <CompliancePostureCardInner {...props} navigate={navigate} />;
+}
+
+export default function CompliancePostureCard(props: CompliancePostureCardProps) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <CompliancePostureCardWithRouter {...props} />;
+  }
+  return (
+    <CompliancePostureCardInner
+      {...props}
+      navigate={(route) => {
+        if (typeof window !== 'undefined') window.location.assign(route);
+      }}
+    />
   );
 }

@@ -49,6 +49,7 @@ import {
   CodeOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DeploymentUnitOutlined,
   EditOutlined,
   ExperimentOutlined,
   ExportOutlined,
@@ -105,6 +106,12 @@ const InboundTriggerSimulatorDrawer = lazy(() =>
   import('./InboundTriggerSimulatorDrawer').then((m) => ({
     default: m.InboundTriggerSimulatorDrawer,
   })),
+);
+const CronGovernanceDrawer = lazy(
+  () => import('../../components/scheduler/CronGovernanceDrawer'),
+);
+const DependencyDagBlastModal = lazy(
+  () => import('../../components/scheduler/DependencyDagBlastModal'),
 );
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { copyText } from '../../utils/clipboard';
@@ -923,6 +930,8 @@ export function InboundTriggersPage() {
   // ── 新建 / 编辑弹窗状态 ──────────────────────────────────────────────────
   const [formOpen, setFormOpen] = useState(false);
   const [liveInspectorOpen, setLiveInspectorOpen] = useState(false);
+  const [cronGovernanceOpen, setCronGovernanceOpen] = useState(false);
+  const [dagOpen, setDagOpen] = useState(false);
   const [simulatorTrigger, setSimulatorTrigger] = useState<InboundTriggerView | null>(null);
   const [editingTrigger, setEditingTrigger] =
     useState<InboundTriggerView | null>(null);
@@ -1908,6 +1917,20 @@ export function InboundTriggersPage() {
               data-testid="inbound-triggers-live-inspector-btn"
             >
               {isZh ? '实时调试台' : 'Live Inspector'}
+            </Button>
+            <Button
+              icon={<ScheduleOutlined />}
+              onClick={() => setCronGovernanceOpen(true)}
+              data-testid="inbound-triggers-cron-governance-btn"
+            >
+              {isZh ? 'Cron 治理 / 错峰' : 'Cron Governance / Stagger'}
+            </Button>
+            <Button
+              icon={<DeploymentUnitOutlined />}
+              onClick={() => setDagOpen(true)}
+              data-testid="inbound-triggers-dependency-dag-btn"
+            >
+              {isZh ? '依赖拓扑 / 爆炸半径' : 'Dependency DAG'}
             </Button>
             {items.length > 0 ? (
               <Button
@@ -3203,6 +3226,22 @@ export function InboundTriggersPage() {
             open
             onClose={() => setSimulatorTrigger(null)}
             onOpenSession={(sid) => navigate(`/agent-sessions?session=${encodeURIComponent(sid)}`)}
+          />
+        </Suspense>
+      ) : null}
+      {cronGovernanceOpen ? (
+        <Suspense fallback={null}>
+          <CronGovernanceDrawer
+            open
+            onClose={() => setCronGovernanceOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {dagOpen ? (
+        <Suspense fallback={null}>
+          <DependencyDagBlastModal
+            open
+            onClose={() => setDagOpen(false)}
           />
         </Suspense>
       ) : null}

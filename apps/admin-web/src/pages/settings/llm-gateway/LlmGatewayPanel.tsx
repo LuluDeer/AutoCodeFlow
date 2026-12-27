@@ -12,6 +12,10 @@ const GatewayStrategyAndDryRunPanel = lazy(
   () => import('../../llm-gateway/GatewayStrategyAndDryRunPanel'),
 );
 const LlmMaskingSandboxTab = lazy(() => import('./LlmMaskingSandboxTab'));
+const LlmShadowAndCatalogPanel = lazy(() => import('./LlmShadowAndCatalogPanel'));
+const FallbackChaosSimulatorPanel = lazy(
+  () => import('./FallbackChaosSimulatorPanel'),
+);
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关管理面板（自包含，路由与守卫由 lead 接线）。
@@ -89,6 +93,24 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
             children: (
               <Suspense fallback={<PageSkeleton />}>
                 <LlmMaskingSandboxTab compact={compact} />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'shadow-catalog',
+            label: isEn ? 'Shadow Canary & Model Catalog' : '影子灰度与模型目录',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <LlmShadowAndCatalogPanel compact={compact} />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'chaos-simulator',
+            label: isEn ? 'Failover Chaos & Pareto' : '容灾混沌演练与帕累托前沿',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <FallbackChaosSimulatorPanel compact={compact} />
               </Suspense>
             ),
           },

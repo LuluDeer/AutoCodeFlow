@@ -8,7 +8,7 @@
  *   与 Popconfirm/禁用门控全部原样保留。
  */
 import { Button, Popconfirm, Space, Tooltip } from 'antd';
-import { DiffOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { BugOutlined, DiffOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { Sop, SopVersion } from '../../api/sops';
 import { hasSopWorkingCopyContent } from './useSopToolModals';
@@ -122,6 +122,7 @@ export interface SopDetailHeaderActionsProps {
   publishable: boolean;
   onRun: (sop: Sop) => void;
   onDiff: () => void;
+  onDebug?: (sop: Sop) => void;
   onPublish: (sop: Sop) => void;
 }
 
@@ -133,6 +134,7 @@ export function SopDetailHeaderActions({
   publishable,
   onRun,
   onDiff,
+  onDebug,
   onPublish,
 }: SopDetailHeaderActionsProps) {
   const { t } = useTranslation();
@@ -178,6 +180,18 @@ export function SopDetailHeaderActions({
           </Button>
         </span>
       </Tooltip>
+      {onDebug ? (
+        <Tooltip title={copy.debugDetailTip}>
+          <Button
+            size="small"
+            icon={<BugOutlined aria-hidden />}
+            data-testid={`sop-detail-debug-${detail.slug}`}
+            onClick={() => onDebug(detail)}
+          >
+            {copy.debugBtn}
+          </Button>
+        </Tooltip>
+      ) : null}
       {detail.status !== 'deprecated' && (
         <Tooltip title={publishable ? undefined : t('sops.publish.noContent')}>
           <Button

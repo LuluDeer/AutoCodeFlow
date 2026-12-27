@@ -10,7 +10,6 @@ import './runtime-ops/runtime-ops.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Badge,
   Button,
   DatePicker,
   Empty,
@@ -796,18 +795,16 @@ export default function RuntimeOpsPanel() {
                         ? bi('延迟偏高', 'Degraded')
                         : bi('运行健康', 'Healthy')}
                   </Tag>
-                  <Badge
-                    count={bi(
+                  <Tag
+                    color={eventLoop.stallCount > 0 ? 'error' : 'success'}
+                    style={{ marginInlineEnd: 0 }}
+                    data-testid="runtime-ops-stall-count-badge"
+                  >
+                    {bi(
                       `卡顿 ${eventLoop.stallCount} 次`,
                       `${eventLoop.stallCount} stalls`,
                     )}
-                    color={
-                      eventLoop.stallCount > 0
-                        ? 'var(--acf-color-danger)'
-                        : 'var(--acf-color-success)'
-                    }
-                    data-testid="runtime-ops-stall-count-badge"
-                  />
+                  </Tag>
                 </>
               ) : null}
             </h3>

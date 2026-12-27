@@ -2,7 +2,7 @@
  * P4-C 只读 DAG 视图：节点按 kind 着色，运行状态按语义着色，边显示分支键与脱敏条件摘要。
  * 支持画布缩放/适配（Ctrl/⌘+滚轮与右上角工具条）、方向键空间导航与 Esc 清除选中。
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { GraphEdge, GraphNode, NodeRun } from '../api';
 import {
   aggregateNodeRuns,
@@ -26,6 +26,7 @@ const WHEEL_ZOOM_STEP = 0.1;
 const NODE_TEXT_PADDING_X = 12;
 const NODE_CLIP_WIDTH = NODE_WIDTH - NODE_TEXT_PADDING_X * 2;
 const NODE_TITLE_MAX_UNITS = 17.5;
+const EMPTY_NODE_RUNS: readonly NodeRun[] = [];
 
 interface GraphDagViewProps {
   nodes: readonly GraphNode[];
@@ -141,7 +142,7 @@ function edgePath(item: PositionedEdge): string {
 export default function GraphDagView({
   nodes,
   edges,
-  nodeRuns = [],
+  nodeRuns = EMPTY_NODE_RUNS,
   selectedNodeId,
   onSelectNode,
   onClearSelection,
@@ -152,10 +153,10 @@ export default function GraphDagView({
   const safeDagId = dagId.replace(/[^a-zA-Z0-9_-]/g, '');
   const arrowId = `acf-orch-arrow-${safeDagId}`;
   const clipPrefix = `acf-orch-clip-${safeDagId}`;
-  const layout = layoutDag(nodes, edges);
+  const layout = useMemo(() => layoutDag(nodes, edges), [nodes, edges]);
   // 多 attempt 聚合：状态按 nodeId 折叠（running 优先 / failed 结算 / pending），
   // 不依赖 nodeRuns 的数组顺序；聚合只叠加状态，节点与边集合仍只来自图定义。
-  const aggregates = aggregateNodeRuns(nodeRuns);
+  const aggregates = useMemo(() => aggregateNodeRuns(nodeRuns), [nodeRuns]);
   const defaultBranch = t('orch.edge.default');
 
   const [zoom, setZoom] = useState(1);

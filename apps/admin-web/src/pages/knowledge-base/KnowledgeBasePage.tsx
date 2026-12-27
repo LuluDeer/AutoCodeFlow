@@ -7,7 +7,7 @@
  * 安全约束：正文不引入 markdown 渲染依赖，纯文本 `<pre>` 白名单预览，
  * 不使用 dangerouslySetInnerHTML。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Col,
@@ -16,11 +16,12 @@ import {
   List,
   Pagination,
   Row,
+  Segmented,
   Space,
   Tag,
   Typography,
 } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, RadarChartOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
@@ -42,9 +43,18 @@ import SensitivityTag from './components/SensitivityTag';
 import type { KbDoc, KbDocVisibility, ProjectOption } from './types';
 
 const PAGE_SIZE = 20;
+const KbRetrievalInspectorDrawer = lazy(
+  () => import('./KbRetrievalInspectorDrawer'),
+);
+const KbFreshnessRadarPanel = lazy(
+  () => import('../../components/kb/KbFreshnessRadarPanel'),
+);
 
 export function KnowledgeBasePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
   const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
@@ -68,6 +78,8 @@ export function KnowledgeBasePage() {
   const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
   const [formDoc, setFormDoc] = useState<KbDoc | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'docs' | 'freshness'>('docs');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -218,6 +230,27 @@ export function KnowledgeBasePage() {
     }
   };
 
+  const handleOpenInspectedDoc = useCallback(
+    (docId: string) => {
+      const existing = docs.find((d) => d.id === docId);
+      if (existing) {
+        setInspectorOpen(false);
+        setDetailDoc(existing);
+        return;
+      }
+      void kbDocsApi
+        .get(encodeURIComponent(docId))
+        .then((doc) => {
+          setInspectorOpen(false);
+          setDetailDoc(doc);
+        })
+        .catch((err) => {
+          showApiError(err, t('knowledgeBase.loadFailed'));
+        });
+    },
+    [docs, t],
+  );
+
   const handleArchive = (doc: KbDoc) => {
     Modal.confirm({
       title: t('knowledgeBase.archive.confirmTitle'),
@@ -243,9 +276,36 @@ export function KnowledgeBasePage() {
         title={t('knowledgeBase.title')}
         description={t('knowledgeBase.description')}
         extra={
-          <Space>
+          <Space wrap>
+            <Segmented<'docs' | 'freshness'>
+              value={activeView}
+              onChange={(val) => setActiveView(val)}
+              data-testid="kb-view-toggle"
+              options={[
+                {
+                  value: 'docs',
+                  label: isEn ? 'Documents' : '文档库',
+                },
+                {
+                  value: 'freshness',
+                  label: (
+                    <Space size={4}>
+                      <RadarChartOutlined aria-hidden="true" />
+                      <span>{isEn ? 'Freshness Radar' : '新鲜度雷达'}</span>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
             <Button icon={<ReloadOutlined />} onClick={() => void load()}>
               {t('knowledgeBase.refresh')}
+            </Button>
+            <Button
+              icon={<SearchOutlined />}
+              data-testid="kb-open-retrieval-inspector-btn"
+              onClick={() => setInspectorOpen(true)}
+            >
+              {isEn ? 'Retrieval Inspector' : '检索诊断'}
             </Button>
             <ExportDocsButton />
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
@@ -255,6 +315,14 @@ export function KnowledgeBasePage() {
         }
       />
 
+      {activeView === 'freshness' ? (
+        <Suspense fallback={<PageSkeleton />}>
+          <KbFreshnessRadarPanel
+            canManage={admin}
+            onOpenDoc={handleOpenInspectedDoc}
+          />
+        </Suspense>
+      ) : (
       <Row gutter={16}>
         <Col xs={24} md={6}>
           <Typography.Text type="secondary">
@@ -362,6 +430,7 @@ export function KnowledgeBasePage() {
           )}
         </Col>
       </Row>
+      )}
 
       <DocDetailDrawer
         doc={detailDoc}
@@ -391,6 +460,17 @@ export function KnowledgeBasePage() {
         }}
         onSubmit={handleSubmit}
       />
+
+      {inspectorOpen ? (
+        <Suspense fallback={null}>
+          <KbRetrievalInspectorDrawer
+            open={inspectorOpen}
+            onClose={() => setInspectorOpen(false)}
+            initialQuery={keyword.trim() || undefined}
+            onOpenDoc={handleOpenInspectedDoc}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

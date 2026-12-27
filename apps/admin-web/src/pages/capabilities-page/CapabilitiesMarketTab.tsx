@@ -15,10 +15,10 @@
  * 服务端可见性收窄）；详情走 `GET /capabilities/:key`（同一可见性约束，不可见 = 404）。
  * 前端**不做**可见性推断：藏匿在前端不是可见性，列表与详情都必须由服务端裁决。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Drawer, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
@@ -77,7 +77,15 @@ function FingerprintCell({ hash, testId }: { hash: string | null | undefined; te
 }
 
 /** 详情抽屉：按 key 读服务端详情（受同一可见性约束），并展示指纹全文。 */
-function CapabilityDetailDrawer({ capKey, onClose }: { capKey: string | null; onClose: () => void }) {
+function CapabilityDetailDrawer({
+  capKey,
+  onClose,
+  onInspectSurface,
+}: {
+  capKey: string | null;
+  onClose: () => void;
+  onInspectSurface?: (cap: Capability) => void;
+}) {
   const { t } = useTranslation();
   const { data, isLoading, error } = useQuery({
     queryKey: ['capabilities', 'detail', capKey],
@@ -90,6 +98,18 @@ function CapabilityDetailDrawer({ capKey, onClose }: { capKey: string | null; on
       onClose={onClose}
       size={520}
       title={t('capabilities.market.detail.title')}
+      extra={
+        data && onInspectSurface ? (
+          <Button
+            size="small"
+            icon={<SafetyCertificateOutlined aria-hidden />}
+            data-testid="market-detail-surface-consent-btn"
+            onClick={() => onInspectSurface(data)}
+          >
+            {t('capabilities.surfaceConsent.btn')}
+          </Button>
+        ) : null
+      }
       data-testid="capability-market-detail"
     >
       {error ? (
@@ -155,7 +175,15 @@ function CapabilityDetailDrawer({ capKey, onClose }: { capKey: string | null; on
  * 与治理表格的关键差别：**没有 ADMIN 操作列**（编辑/移交/启停/删除），也不渲染
  * 治理字段；列表数据同样来自服务端按可见性收窄后的结果。
  */
-export default function CapabilitiesMarketTab() {
+export interface CapabilitiesMarketTabProps {
+  onSelectCapability?: (cap: Capability) => void;
+  onInspectSurface?: (cap: Capability) => void;
+}
+
+export default function CapabilitiesMarketTab({
+  onSelectCapability,
+  onInspectSurface,
+}: CapabilitiesMarketTabProps = {}) {
   const { t } = useTranslation();
   const [filters, setFilters] = useState<MarketFilters>(EMPTY_FILTERS);
   const [qDraft, setQDraft] = useState('');
@@ -192,6 +220,13 @@ export default function CapabilitiesMarketTab() {
   const queryClient = useQueryClient();
 
   const rows = data?.items ?? [];
+  const firstRow = rows[0] ?? null;
+
+  useEffect(() => {
+    if (firstRow && onSelectCapability) {
+      onSelectCapability(firstRow);
+    }
+  }, [firstRow, onSelectCapability]);
 
   /** 三态：未装 / 已装 / 有更新（`updateAvailable` 由服务端判定）。 */
   function installStateOf(capKey: string): MarketInstallState {
@@ -263,7 +298,10 @@ export default function CapabilitiesMarketTab() {
               type="link"
               size="small"
               data-testid={`market-install-${row.key}`}
-              onClick={() => setInstallTarget(row)}
+              onClick={() => {
+                onSelectCapability?.(row);
+                setInstallTarget(row);
+              }}
             >
               {state === 'notInstalled'
                 ? t('capabilities.install.action')
@@ -282,7 +320,10 @@ export default function CapabilitiesMarketTab() {
           type="link"
           size="small"
           data-testid={`cap-detail-${row.key}`}
-          onClick={() => setDetailKey(row.key)}
+          onClick={() => {
+            onSelectCapability?.(row);
+            setDetailKey(row.key);
+          }}
         >
           {t('capabilities.market.detail.open')}
         </Button>
@@ -381,7 +422,11 @@ export default function CapabilitiesMarketTab() {
         </div>
       </section>
       <CapabilitiesInstallsSection />
-      <CapabilityDetailDrawer capKey={detailKey} onClose={() => setDetailKey(null)} />
+      <CapabilityDetailDrawer
+        capKey={detailKey}
+        onClose={() => setDetailKey(null)}
+        onInspectSurface={onInspectSurface}
+      />
       <InstallScopeModal
         capKey={installTarget?.key ?? null}
         capLabel={installTarget?.label}

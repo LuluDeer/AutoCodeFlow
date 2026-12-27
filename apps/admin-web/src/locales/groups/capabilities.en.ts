@@ -136,6 +136,7 @@ export default {
   'capabilities.market.total': '{{total}} total',
   'capabilities.page.desc': 'Register skills, MCP servers, agents, model providers and other capabilities; see how layered configuration merges and what the policy concludes.',
   'capabilities.page.title': 'Admin console · Capability registry',
+  'capabilities.surfaceConsent.btn': 'Surface Diff / Safety Scan',
   'capabilities.parse.invalidJson': '{{label}} is not a valid JSON object.',
   'capabilities.refresh': 'Refresh',
   'capabilities.remove.failed': 'Failed to delete capability — please try again later.',

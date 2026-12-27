@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Button, Tabs } from 'antd';
 import { useTranslation } from 'react-i18next';
 import ApprovalRiskHighlightCard from '../../components/approvals/ApprovalRiskHighlightCard';
 import PageHeader from '../../components/PageHeader';
+import PageSkeleton from '../../components/PageSkeleton';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import {
   buildApprovalRiskInput,
@@ -14,6 +15,9 @@ import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
 import PolicySnapshotDrawer from './PolicySnapshotDrawer';
 import ApprovalCosignPanel from './ApprovalCosignPanel';
 import type { ApprovalItem } from './types';
+
+const ApprovalEscalationPanel = lazy(() => import('./ApprovalEscalationPanel'));
+const ApprovalAutoPolicyPanel = lazy(() => import('./ApprovalAutoPolicyPanel'));
 
 /**
  * R40-W2 统一审批中心页面（W41 A-2：ADMIN 或持有生效委托的普通用户可进入待办/会签）。
@@ -88,6 +92,26 @@ export function ApprovalCenterPage() {
             key: 'cosign',
             label: t('approvalCosign.panel.title'),
             children: <ApprovalCosignPanel />,
+          },
+          {
+            key: 'escalation',
+            label: t('approvalCenter.tab.escalation'),
+            children:
+              activeTab === 'escalation' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <ApprovalEscalationPanel canManage={isAdmin} />
+                </Suspense>
+              ) : null,
+          },
+          {
+            key: 'autoPolicy',
+            label: t('approvalCenter.tab.autoPolicy'),
+            children:
+              activeTab === 'autoPolicy' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <ApprovalAutoPolicyPanel canManage={isAdmin} />
+                </Suspense>
+              ) : null,
           },
         ]}
       />

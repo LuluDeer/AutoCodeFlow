@@ -1,0 +1,210 @@
+/* Agent Topic Bus Studio styles — consumes `--acf-*` design tokens (light & dark AA safe).
+ * Scoped property transitions only; respects `@media (prefers-reduced-motion: reduce)`.
+ */
+
+.acf-topic-bus-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-5);
+}
+
+.acf-topic-bus-directory {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-md);
+}
+
+.acf-topic-bus-directory-label {
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: var(--acf-tracking-wide);
+  margin-right: var(--acf-space-1);
+}
+
+.acf-topic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  padding: 4px 10px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  cursor: pointer;
+  transition: border-color var(--acf-dur-fast) var(--acf-ease),
+    background-color var(--acf-dur-fast) var(--acf-ease),
+    color var(--acf-dur-fast) var(--acf-ease);
+}
+
+.acf-topic-chip:hover {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-accent-soft);
+}
+
+.acf-topic-chip:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-topic-chip--active {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-info-bg);
+  color: var(--acf-color-info-text);
+  font-weight: var(--acf-fw-semibold);
+}
+
+.acf-topic-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text-secondary);
+  font-family: var(--acf-font-family-body);
+  font-size: 11px;
+  font-weight: var(--acf-fw-semibold);
+}
+
+.acf-topic-chip--active .acf-topic-chip-count {
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary);
+}
+
+.acf-topic-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-topic-toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.acf-topic-pattern-code {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+  color: var(--acf-color-text);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  word-break: break-all;
+}
+
+.acf-topic-rule-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.2fr) minmax(130px, 0.9fr) minmax(140px, 1.2fr) auto;
+  gap: var(--acf-space-2);
+  align-items: center;
+  padding: var(--acf-space-2);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+}
+
+.acf-topic-pre {
+  margin: 0;
+  padding: var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-log-bg);
+  color: var(--acf-color-log-text);
+  border: 1px solid var(--acf-color-border);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-snug);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.acf-topic-inspector-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-3);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+}
+
+.acf-topic-inspector-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acf-topic-inspector-label {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-topic-inspector-value {
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-medium);
+  color: var(--acf-color-text);
+  word-break: break-all;
+}
+
+.acf-topic-gate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--acf-space-2);
+}
+
+.acf-topic-gate-card {
+  padding: var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+}
+
+.acf-topic-gate-card--ok {
+  border-color: var(--acf-color-success-border);
+  background: var(--acf-color-success-bg);
+}
+
+.acf-topic-gate-card--warn {
+  border-color: var(--acf-color-warning-border);
+  background: var(--acf-color-warning-bg);
+}
+
+.acf-topic-gate-card--danger {
+  border-color: var(--acf-color-danger-border);
+  background: var(--acf-color-danger-bg);
+}
+
+@media (max-width: 768px) {
+  .acf-topic-rule-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-topic-chip {
+    transition: none;
+  }
+}

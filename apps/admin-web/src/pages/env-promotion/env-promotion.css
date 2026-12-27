@@ -195,7 +195,7 @@ html[data-theme='dark'],
 .acf-promo-route-chip--active {
   background-color: var(--acf-color-accent-soft);
   border-color: var(--acf-color-primary);
-  color: var(--acf-color-primary);
+  color: var(--acf-color-link);
   font-weight: var(--acf-fw-semibold);
 }
 
@@ -235,7 +235,7 @@ html[data-theme='dark'],
   border-radius: 999px;
   border: 1px solid var(--acf-color-accent-line);
   background-color: var(--acf-color-accent-soft);
-  color: var(--acf-color-primary);
+  color: var(--acf-color-link);
   font-size: 11px;
   font-weight: var(--acf-fw-semibold);
   white-space: nowrap;

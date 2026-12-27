@@ -16,6 +16,7 @@ import {
   EyeOutlined,
   LockOutlined,
   SearchOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +27,7 @@ import { showApiError, isFormValidationError } from '../utils/error';
 import { formatRelativeTime } from '../utils/timeFormat';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useProjectFilter } from '../hooks/useProjectFilter';
+import { isAdminUser, useAuthStore } from '../store/auth';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton';
 import StateError from '../components/StateError';
@@ -37,6 +39,9 @@ import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow 
 import { useIsMobile } from '../hooks/useIsMobile';
 import EmployeeMobileList from './employee-list/EmployeeMobileList';
 const EmployeeRoiScorecardPanel = lazy(() => import('./employees/EmployeeRoiScorecardPanel'));
+const EmployeeSkillMatrixDrawer = lazy(
+  () => import('../components/employee/EmployeeSkillMatrixDrawer'),
+);
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/viewport-pages-r13.css';
@@ -47,12 +52,96 @@ const STATUS_COLORS: Record<EmployeeStatus, string> = {
   archived: 'default',
 };
 
+function buildEmployeeColumns(
+  t: ReturnType<typeof useTranslation>['t'],
+  nav: ReturnType<typeof useNavigate>,
+  onArchive: (employee: Employee) => void,
+) {
+  return [
+    {
+      title: t('empList.col.name'),
+      dataIndex: 'name',
+      key: 'name',
+      width: 260,
+      render: (name: string, record: Employee) => (
+        <Link to={`/employees/${record.id}`}>{name}</Link>
+      ),
+    },
+    {
+      title: t('empList.col.title'),
+      dataIndex: 'title',
+      key: 'title',
+      width: 160,
+      render: (title?: string | null) => title || <span>—</span>,
+    },
+    {
+      title: t('empList.col.status'),
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      render: (status: EmployeeStatus) => (
+        <Tag color={STATUS_COLORS[status] || 'default'}>{t(`empList.status.${status}`)}</Tag>
+      ),
+    },
+    {
+      title: t('empList.col.currentVersion'),
+      key: 'currentVersion',
+      width: 120,
+      render: (_: unknown, record: Employee) =>
+        record.currentVersion
+          ? <Tag>{`v${record.currentVersion.version}`}</Tag>
+          : <span style={{ color: 'var(--chart-axis-text)' }}>{t('empList.currentVersion.none')}</span>,
+    },
+    {
+      title: t('empList.col.updatedAt'),
+      dataIndex: 'updatedAt',
+      key: 'updatedAt',
+      width: 130,
+      render: (value: string) => formatRelativeTime(value, t),
+    },
+    {
+      title: t('empList.col.actions'),
+      key: 'actions',
+      width: 200,
+      fixed: 'right' as const,
+      render: (_: unknown, record: Employee) => (
+        <Space>
+          <Button
+            type="link"
+            size="small"
+            icon={<EyeOutlined />}
+            onClick={() => nav(`/employees/${record.id}`)}
+          >
+            {t('empList.action.detail')}
+          </Button>
+          <Tooltip title={record.status === 'archived' ? t('empList.archive.alreadyArchived') : undefined}>
+            <span>
+              <Button
+                type="link"
+                size="small"
+                danger
+                disabled={record.status === 'archived'}
+                icon={<LockOutlined />}
+                onClick={() => onArchive(record)}
+              >
+                {t('empList.action.archive')}
+              </Button>
+            </span>
+          </Tooltip>
+        </Space>
+      ),
+    },
+  ];
+}
+
 /** 列表页：数字员工实体清单（名称 / 岗位 / 状态 / 当前版本 / 更新时间）。 */
 export default function EmployeeListPage() {
   const nav = useNavigate();
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
   const [viewMode, setViewMode] = useState<'list' | 'roi'>('list');
+  const [skillMatrixOpen, setSkillMatrixOpen] = useState(false);
   const { backendProjectId } = useProjectFilter();
   const raceGuard = useRaceGuard();
   // S3（R8）：1024 内容宽 762，六列 980 会内部横滚 218px。
@@ -109,8 +198,8 @@ export default function EmployeeListPage() {
     return matchSearch && matchStatus;
   }), [rows, searchText, statusFilter]);
 
-  const statusLabel = (status: EmployeeStatus): string =>
-    t(`empList.status.${status}`);
+  const statusLabel = useCallback((status: EmployeeStatus): string =>
+    t(`empList.status.${status}`), [t]);
 
   const handleCreate = async (values: CreateEmployeeValues) => {
     setSaving(true);
@@ -132,7 +221,7 @@ export default function EmployeeListPage() {
     }
   };
 
-  const handleArchive = (employee: Employee) => {
+  const handleArchive = useCallback((employee: Employee) => {
     confirmModal.confirm({
       title: t('empList.archive.confirm'),
       content: t('empList.archive.confirmDesc'),
@@ -149,92 +238,22 @@ export default function EmployeeListPage() {
         }
       },
     });
-  };
+  }, [t, refreshAfterMutation]);
 
-  const columns = [
-    {
-      title: t('empList.col.name'),
-      dataIndex: 'name',
-      key: 'name',
-      width: 260,
-      render: (name: string, record: Employee) => (
-        <Link to={`/employees/${record.id}`}>{name}</Link>
-      ),
-    },
-    {
-      title: t('empList.col.title'),
-      dataIndex: 'title',
-      key: 'title',
-      width: 160,
-      render: (title?: string | null) => title || <span>—</span>,
-    },
-    {
-      title: t('empList.col.status'),
-      dataIndex: 'status',
-      key: 'status',
-      width: 110,
-      render: (status: EmployeeStatus) => (
-        <Tag color={STATUS_COLORS[status] || 'default'}>{statusLabel(status)}</Tag>
-      ),
-    },
-    {
-      title: t('empList.col.currentVersion'),
-      key: 'currentVersion',
-      width: 120,
-      render: (_: unknown, record: Employee) =>
-        record.currentVersion
-          ? <Tag>{`v${record.currentVersion.version}`}</Tag>
-          : <span style={{ color: 'var(--chart-axis-text)' }}>{t('empList.currentVersion.none')}</span>,
-    },
-    {
-      title: t('empList.col.updatedAt'),
-      dataIndex: 'updatedAt',
-      key: 'updatedAt',
-      width: 130,
-      render: (value: string) => formatRelativeTime(value, t),
-    },
-    {
-      title: t('empList.col.actions'),
-      key: 'actions',
-      width: 200,
-      fixed: 'right' as const,
-      render: (_: unknown, record: Employee) => (
-        <Space>
-          <Button
-            type="link"
-            size="small"
-            icon={<EyeOutlined />}
-            onClick={() => nav(`/employees/${record.id}`)}
-          >
-            {t('empList.action.detail')}
-          </Button>
-          <Tooltip title={record.status === 'archived' ? t('empList.archive.alreadyArchived') : undefined}>
-            <span>
-              <Button
-                type="link"
-                size="small"
-                danger
-                disabled={record.status === 'archived'}
-                icon={<LockOutlined />}
-                onClick={() => handleArchive(record)}
-              >
-                {t('empList.action.archive')}
-              </Button>
-            </span>
-          </Tooltip>
-        </Space>
-      ),
-    },
-  ];
+  const columns = useMemo(
+    () => buildEmployeeColumns(t, nav, handleArchive),
+    [t, nav, handleArchive],
+  );
 
   // S3（R8）：紧凑模式过滤岗位/当前版本两个低优先列（700px < 762 内容宽）。
-  const compactHiddenKeys = new Set([
-    'title', 'currentVersion',
-    ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.employees : []),
-  ]);
-  const tableColumns = isCompactTable
-    ? columns.filter((c) => !compactHiddenKeys.has(String(c.key)))
-    : columns;
+  const tableColumns = useMemo(() => {
+    if (!isCompactTable) return columns;
+    const compactHiddenKeys = new Set([
+      'title', 'currentVersion',
+      ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.employees : []),
+    ]);
+    return columns.filter((c) => !compactHiddenKeys.has(String(c.key)));
+  }, [columns, isCompactTable, isNarrowTable]);
 
   const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
 
@@ -256,6 +275,13 @@ export default function EmployeeListPage() {
               ]}
             />
             <EmployeeGrantRequestsEntry />
+            <Button
+              icon={<TeamOutlined />}
+              data-testid="employee-list-skill-matrix-btn"
+              onClick={() => setSkillMatrixOpen(true)}
+            >
+              {isEn ? 'Skill Matrix & Handover' : '技能矩阵与交接'}
+            </Button>
             <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
               {t('empList.refresh')}
             </Button>
@@ -287,6 +313,7 @@ export default function EmployeeListPage() {
         <div className="cx-card-head cx-card-head--toolbar">
           <div className="cx-card-tools">
             <Input
+              aria-label={t('empList.searchPlaceholder')}
               placeholder={t('empList.searchPlaceholder')}
               prefix={<SearchOutlined />}
               value={searchText}
@@ -295,6 +322,7 @@ export default function EmployeeListPage() {
               style={{ width: 220 }}
             />
             <Select
+              aria-label={t('empList.statusFilter')}
               placeholder={t('empList.statusFilter')}
               allowClear
               style={{ width: 160 }}
@@ -359,6 +387,15 @@ export default function EmployeeListPage() {
         onOk={handleCreate}
         onCancel={() => setModalOpen(false)}
       />
+      {skillMatrixOpen ? (
+        <Suspense fallback={null}>
+          <EmployeeSkillMatrixDrawer
+            open
+            canManage={isAdmin}
+            onClose={() => setSkillMatrixOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

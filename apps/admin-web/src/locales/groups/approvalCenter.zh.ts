@@ -6,6 +6,8 @@ export default {
   'approvalCenter.subtitle': '跨源待办聚合、批量批准 / 拒绝、SLA 超时催办升级',
   'approvalCenter.tab.pending': '统一待办',
   'approvalCenter.tab.rules': 'SLA 催办规则',
+  'approvalCenter.tab.escalation': 'SLA 升级阶梯',
+  'approvalCenter.tab.autoPolicy': '条件自动策略',
 
   'approvalCenter.filter.keywordPlaceholder': '搜索标题 / 摘要',
   'approvalCenter.filter.minAgeMinutes': '已等待 ≥（分钟）',
