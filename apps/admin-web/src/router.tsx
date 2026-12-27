@@ -778,6 +778,10 @@ export const router = createBrowserRouter(
           path: 'runbook-packs',
           element: gatedPage([], () => import('./pages/runbook-packs/RunbookPacksPage')),
         },
+        {
+          path: 'roundtables',
+          element: gatedPage([], () => import('./pages/roundtables/RoundtableRoomPage')),
+        },
       ],
     },
   ],

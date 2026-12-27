@@ -570,4 +570,81 @@ describe('能力注册表移动端卡片列表（MOBILE-CARD-01）', () => {
     expect(screen.getByTestId('capabilities-mobile-list')).toBeTruthy();
     expect(screen.queryByText('暂无已登记的能力')).toBeNull();
   });
+
+  it('权限面审查弹窗在父组件重渲染时保持 previousManifest 引用稳定，不重复触发 diff 或清空勾选', async () => {
+    const emptySurface = {
+      tools: [],
+      dangerousFlags: [],
+      egressHosts: [],
+      envKeys: [],
+      fsScopes: [],
+      hooks: [],
+      mcpServers: [],
+    };
+    const postSpy = vi.spyOn(client, 'post').mockResolvedValue({
+      hasWidening: true,
+      added: { ...emptySurface, tools: ['browser.navigate'] },
+      removed: emptySurface,
+      previousSurface: emptySurface,
+      nextSurface: { ...emptySurface, tools: ['browser.navigate'] },
+      previousHash: '0'.repeat(64),
+      nextHash: 'a'.repeat(64),
+      riskLevel: 'high',
+      highRiskReasons: ['Added browser.navigate tool'],
+      acceptedSurfaceHash: null,
+      requiresConsent: true,
+      consent: null,
+    });
+
+    try {
+      const qc = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const { rerender } = render(
+        <QueryClientProvider client={qc}>
+          <CapabilitiesPage />
+        </QueryClientProvider>,
+      );
+
+      await screen.findByText('浏览器能力');
+      // Select row with non-empty manifest (`CAPS[0].manifest = { timeout: 60 }`)
+      fireEvent.click(screen.getByText('浏览器能力'));
+      fireEvent.click(screen.getByTestId('capabilities-surface-consent-btn'));
+
+      const consentCheckbox = await screen.findByTestId(
+        'capability-surface-consent-ack',
+      );
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(postSpy).toHaveBeenCalledWith(
+        '/capabilities/surface/diff',
+        expect.objectContaining({
+          previousManifest: {},
+          nextManifest: { timeout: 60 },
+        }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+
+      fireEvent.click(consentCheckbox);
+      expect((consentCheckbox as HTMLInputElement).checked).toBe(true);
+
+      // Trigger parent re-render while modal is open
+      rerender(
+        <QueryClientProvider client={qc}>
+          <CapabilitiesPage />
+        </QueryClientProvider>,
+      );
+
+      await new Promise((r) => setTimeout(r, 0));
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(
+        (
+          screen.getByTestId(
+            'capability-surface-consent-ack',
+          ) as HTMLInputElement
+        ).checked,
+      ).toBe(true);
+    } finally {
+      postSpy.mockRestore();
+    }
+  });
 });

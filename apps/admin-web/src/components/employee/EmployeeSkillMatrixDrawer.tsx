@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isCancel } from 'axios';
 import {
   Alert,
   Badge,
@@ -1851,6 +1852,10 @@ export function EmployeeSkillMatrixDrawer({
   const drawerA11y = useDrawerA11y();
   const matrixRaceGuard = useRaceGuard();
   const handoverRaceGuard = useRaceGuard();
+  const handoverAbortRef = useRef<AbortController | null>(null);
+  const prevInitialEmployeeIdRef = useRef<string | undefined>(
+    initialEmployeeId,
+  );
 
   const [activeTab, setActiveTab] = useState<DrawerTabKey>('matrix');
   const [envFilter, setEnvFilter] = useState<EnvFilterValue>('all');
@@ -1884,13 +1889,36 @@ export function EmployeeSkillMatrixDrawer({
   const [handoverPlan, setHandoverPlan] =
     useState<HandoverPlanResponseDto | null>(null);
 
-  // Sync initialEmployeeId whenever drawer opens with a targeted employee.
+  const resetHandoverState = useCallback(() => {
+    handoverAbortRef.current?.abort();
+    handoverAbortRef.current = null;
+    handoverRaceGuard.next();
+    setHandoverLoading(false);
+    setHandoverPlan(null);
+    setHandoverError(null);
+  }, [handoverRaceGuard]);
+
+  // Abort in-flight handover request and invalidate sequence on unmount.
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      resetHandoverState();
+    };
+  }, [resetHandoverState]);
+
+  // Reset handover state on drawer close and whenever initialEmployeeId changes to another ID.
+  useEffect(() => {
+    if (!open) {
+      resetHandoverState();
+      return;
+    }
     if (initialEmployeeId) {
       setSelectedEmployeeId(initialEmployeeId);
+      if (prevInitialEmployeeIdRef.current !== initialEmployeeId) {
+        resetHandoverState();
+      }
     }
-  }, [open, initialEmployeeId]);
+    prevInitialEmployeeIdRef.current = initialEmployeeId;
+  }, [open, initialEmployeeId, resetHandoverState]);
 
   // Fetch fleet skill matrix when drawer is open or server query filters change.
   useEffect(() => {
@@ -1939,45 +1967,63 @@ export function EmployeeSkillMatrixDrawer({
     matrixRaceGuard,
   ]);
 
-  const handleSelectEmployee = useCallback((employeeId: string) => {
-    setSelectedEmployeeId(employeeId);
-    setHandoverPlan(null);
-    setHandoverError(null);
-  }, []);
+  const handleSelectEmployee = useCallback(
+    (employeeId: string) => {
+      setSelectedEmployeeId(employeeId);
+      resetHandoverState();
+    },
+    [resetHandoverState],
+  );
 
-  const handlePlanHandoverForEmployee = useCallback((employeeId: string) => {
-    setSelectedEmployeeId((prev) => {
-      if (prev !== employeeId) {
-        setHandoverPlan(null);
-        setHandoverError(null);
+  const handlePlanHandoverForEmployee = useCallback(
+    (employeeId: string) => {
+      if (selectedEmployeeId !== employeeId) {
+        resetHandoverState();
       }
-      return employeeId;
-    });
-    setActiveTab('handover');
-  }, []);
+      setSelectedEmployeeId(employeeId);
+      setActiveTab('handover');
+    },
+    [resetHandoverState, selectedEmployeeId],
+  );
 
   const handleGenerateHandoverPlan = useCallback(async () => {
     if (!canManage || !selectedEmployeeId) return;
+    handoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    handoverAbortRef.current = controller;
     const seq = handoverRaceGuard.next();
     setHandoverLoading(true);
     setHandoverError(null);
     try {
-      const result = await generateEmployeeHandoverPlan(selectedEmployeeId, {
-        action: handoverAction,
-        ...(handoverTargetEnv !== 'all'
-          ? { targetEnvironment: handoverTargetEnv }
-          : {}),
-        includeDraftCandidates,
-        minOverlapPct: minCandidateOverlapPct,
-        ...(handoverReason.trim() ? { reason: handoverReason.trim() } : {}),
-      });
-      if (!handoverRaceGuard.isLatest(seq)) return;
+      const result = await generateEmployeeHandoverPlan(
+        selectedEmployeeId,
+        {
+          action: handoverAction,
+          ...(handoverTargetEnv !== 'all'
+            ? { targetEnvironment: handoverTargetEnv }
+            : {}),
+          includeDraftCandidates,
+          minOverlapPct: minCandidateOverlapPct,
+          ...(handoverReason.trim() ? { reason: handoverReason.trim() } : {}),
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || !handoverRaceGuard.isLatest(seq)) return;
       setHandoverPlan(result);
     } catch (err: unknown) {
-      if (!handoverRaceGuard.isLatest(seq)) return;
+      if (
+        controller.signal.aborted ||
+        isCancel(err) ||
+        !handoverRaceGuard.isLatest(seq)
+      ) {
+        return;
+      }
       setHandoverError(err);
       showApiError(err, copy.handoverErrorTitle);
     } finally {
+      if (handoverAbortRef.current === controller) {
+        handoverAbortRef.current = null;
+      }
       if (handoverRaceGuard.isLatest(seq)) {
         setHandoverLoading(false);
       }

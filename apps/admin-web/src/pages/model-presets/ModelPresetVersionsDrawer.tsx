@@ -5,7 +5,7 @@
  * - `GET  /api/model-presets/:id/versions`
  * - `POST /api/model-presets/:id/versions/:version/restore`
  */
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Collapse,
@@ -39,6 +39,10 @@ import type {
   ModelPresetVersionView,
   ModelPresetView,
 } from './types';
+
+const ModelPresetVersionDiffCard = lazy(
+  () => import('./ModelPresetVersionDiffCard'),
+);
 
 export interface ModelPresetVersionsDrawerProps {
   preset: ModelPresetView | null;
@@ -213,6 +217,30 @@ export default function ModelPresetVersionsDrawer({
                 </Popconfirm>
               </Space>
             </Space>
+
+            {preset && active && data && active.version !== data.currentVersion ? (
+              <Suspense fallback={null}>
+                <ModelPresetVersionDiffCard
+                  current={{
+                    baseModelRef: preset.baseModelRef,
+                    systemPromptPrefix: preset.systemPromptPrefix,
+                    params: preset.params,
+                    accessGrants: preset.accessGrants,
+                  }}
+                  candidate={{
+                    baseModelRef: active.snapshot.baseModelRef,
+                    systemPromptPrefix: active.snapshot.systemPromptPrefix,
+                    params: active.snapshot.params,
+                    accessGrants: active.snapshot.accessGrants,
+                  }}
+                  currentVersion={data.currentVersion}
+                  candidateVersion={active.version}
+                  candidateCreatedAt={active.createdAt}
+                  onRestore={() => void handleRestore(active)}
+                  restoring={restoringVersion === active.version}
+                />
+              </Suspense>
+            ) : null}
 
             <Descriptions bordered size="small" column={2}>
               <Descriptions.Item label={c.fieldSlug}>

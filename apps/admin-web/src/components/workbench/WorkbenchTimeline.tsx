@@ -21,6 +21,7 @@ import {
   CloseOutlined,
   CopyOutlined,
   DownOutlined,
+  EditOutlined,
   LoadingOutlined,
   MessageOutlined,
   RedoOutlined,
@@ -55,6 +56,7 @@ import { useViewportAutoScroll } from './useViewportAutoScroll';
 import type { TurnRegeneratePayload } from './TurnRegenerateMenu';
 import type { TurnBranchSibling } from './TurnBranchPicker';
 import type { TurnStopReason } from './TurnTimingAndStoppedFooter';
+import type { TurnFollowUpChip } from './TurnFollowUpChips';
 import '../../styles/ux-workbench-timeline.css';
 
 const StepTagPopover = lazy(() => import('./StepTagPopover'));
@@ -64,6 +66,9 @@ const TurnBranchPicker = lazy(() => import('./TurnBranchPicker'));
 const TurnRegenerateMenu = lazy(() => import('./TurnRegenerateMenu'));
 const InlineGuardrailNoticeCard = lazy(() => import('./InlineGuardrailNoticeCard'));
 const ContextBoundaryDivider = lazy(() => import('./ContextBoundaryDivider'));
+const InlineUserMessageEditor = lazy(() => import('./InlineUserMessageEditor'));
+const TurnToolGroupCard = lazy(() => import('./TurnToolGroupCard'));
+const TurnFollowUpChips = lazy(() => import('./TurnFollowUpChips'));
 
 import type {
   WorkbenchApprovalDecision,
@@ -310,6 +315,11 @@ const StepCard = memo(function StepCard({
   onJumpToStep,
   onSelectSession,
   onForkBeforeCut,
+  editing = false,
+  subsequentRepliesCount = 0,
+  onStartEdit,
+  onCancelEdit,
+  onUserMessageForked,
   findMatch,
   jumpHighlighted = false,
 }: {
@@ -325,6 +335,11 @@ const StepCard = memo(function StepCard({
   onJumpToStep?: (seq: number) => void;
   onSelectSession?: (targetSessionId: string) => void;
   onForkBeforeCut?: (cutBeforeStepSeq: number | null) => void;
+  editing?: boolean;
+  subsequentRepliesCount?: number;
+  onStartEdit?: () => void;
+  onCancelEdit?: () => void;
+  onUserMessageForked?: (forkedSessionId: string) => void;
   findMatch?: 'match' | 'active';
   jumpHighlighted?: boolean;
 }) {
@@ -523,6 +538,18 @@ const StepCard = memo(function StepCard({
                   <RedoOutlined aria-hidden="true" />
                 </button>
               ) : null}
+              {isUser && canRerun && sessionId && onStartEdit ? (
+                <button
+                  type="button"
+                  className="wb-ux-msg-action-btn"
+                  data-testid="workbench-step-edit-fork"
+                  aria-label={isEn ? 'Edit & Fork' : '编辑并分叉'}
+                  title={isEn ? 'Edit & Fork' : '编辑并分叉'}
+                  onClick={onStartEdit}
+                >
+                  <EditOutlined aria-hidden="true" />
+                </button>
+              ) : null}
               {isUser && canRerun && onRetry ? (
                 <button
                   type="button"
@@ -539,7 +566,22 @@ const StepCard = memo(function StepCard({
           ) : null}
         </div>
         <div className="cxwb-msg-body">
-          {body
+          {isUser && editing && sessionId ? (
+            <Suspense fallback={null}>
+              <InlineUserMessageEditor
+                sessionId={sessionId}
+                stepSeq={step.seq}
+                initialContent={body}
+                subsequentRepliesCount={subsequentRepliesCount}
+                disabled={!canRerun}
+                onCancel={onCancelEdit}
+                onForked={(forkedId) => {
+                  onCancelEdit?.();
+                  onUserMessageForked?.(forkedId);
+                }}
+              />
+            </Suspense>
+          ) : body
             ? step.role === 'reasoning'
               ? <StreamingReasoningPanel text={body} streaming={false} createdAt={step.createdAt} />
               : (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
@@ -1059,18 +1101,29 @@ export interface WorkbenchTimelineProps {
   onForkBeforeCut?: (cutBeforeStepSeq: number | null) => void;
   /** 跨会话步骤标签搜索命中时跳转到目标会话。 */
   onSelectSession?: (targetSessionId: string) => void;
+  /** 外部跨会话检索触发的待跳转步骤序号。 */
+  pendingJumpStepSeq?: number | null;
+  /** 步骤定位完成后通知宿主清空待跳转序号。 */
+  onJumpStepConsumed?: () => void;
+  /** 用户消息行内编辑并分叉成功后通知宿主切换至新分支会话。 */
+  onUserMessageForked?: (forkedSessionId: string) => void;
 }
 
 export default function WorkbenchTimeline({
   detail, live, running, actingKey, sessionAutoGrant = false, onDisableAutoGrant,
   hideError = false, onDecide, onRetry, onQuote, onAskUserAnswered,
   onSelectBranch, onRegenerate, onForkBeforeCut, onSelectSession,
+  pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
 }: WorkbenchTimelineProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
   const [processOpen, setProcessOpen] = useState(false);
   const [askUserObservedFor, setAskUserObservedFor] = useState<string | null>(null);
   const [activeStepSeq, setActiveStepSeq] = useState<number | null>(null);
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
+  const [editingUserStepSeq, setEditingUserStepSeq] = useState<number | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
@@ -1203,6 +1256,7 @@ export default function WorkbenchTimeline({
     prevFindQueryRef.current = '';
     setActiveStepSeq(null);
     setHighlightedSeq(null);
+    setEditingUserStepSeq(null);
     setFindOpen(false);
     setFindQuery('');
     setActiveMatchIdx(0);
@@ -1279,6 +1333,13 @@ export default function WorkbenchTimeline({
       setProcessOpen(true);
     }
   }, [pauseAutoFollow, processSteps, scrollToStepSeq]);
+
+  useEffect(() => {
+    if (pendingJumpStepSeq == null) return;
+    if (!detail.steps.some((step) => step.seq === pendingJumpStepSeq)) return;
+    handleJumpToStep(pendingJumpStepSeq);
+    onJumpStepConsumed?.();
+  }, [detail.steps, handleJumpToStep, onJumpStepConsumed, pendingJumpStepSeq]);
 
   useEffect(() => {
     const targetSeq = pendingJumpSeqRef.current;
@@ -1432,7 +1493,83 @@ export default function WorkbenchTimeline({
     }
   };
 
-  const latestConversationSeq = conversationSteps[conversationSteps.length - 1]?.seq ?? null;
+  const latestConversationStep = conversationSteps[conversationSteps.length - 1] ?? null;
+  const latestConversationSeq = latestConversationStep?.seq ?? null;
+  const latestAssistantBody =
+    latestConversationStep?.role === 'assistant'
+      ? stripActorPrefix(
+          'assistant',
+          latestConversationStep.content || latestConversationStep.contentPreview || '',
+        )
+      : '';
+  const showFollowUpChips = Boolean(
+    !isRunning &&
+      !liveDraft &&
+      latestConversationStep?.role === 'assistant' &&
+      latestAssistantBody.trim().length > 0,
+  );
+  const contextUtilizationPct =
+    detail.usage &&
+    typeof detail.usage.total === 'number' &&
+    typeof detail.usage.window === 'number' &&
+    detail.usage.window > 0
+      ? Math.min(100, Math.round((detail.usage.total / detail.usage.window) * 100))
+      : null;
+
+  const subsequentRepliesCountBySeq = useMemo(() => {
+    const map = new Map<number, number>();
+    let assistantAfter = 0;
+    for (let i = conversationSteps.length - 1; i >= 0; i -= 1) {
+      const step = conversationSteps[i];
+      if (step.role === 'assistant') {
+        assistantAfter += 1;
+      } else if (step.role === 'user') {
+        map.set(step.seq, assistantAfter);
+      }
+    }
+    return map;
+  }, [conversationSteps]);
+
+  const handleFollowUpChipAction = useCallback(
+    (chip: TurnFollowUpChip) => {
+      if (chip.id === 'review_blocked_approval') {
+        const node = document.querySelector<HTMLElement>(
+          '[data-testid="workbench-approval-card"]',
+        );
+        node?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        node?.focus?.({ preventScroll: true });
+        return;
+      }
+      if (chip.id === 'open_live_canvas') {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="session-workspace-canvas-button"]')
+          ?.click();
+        return;
+      }
+      if (chip.id === 'crystallize_sop') {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="crystallize-asset-button"]')
+          ?.click();
+        return;
+      }
+      if (chip.id === 'preview_compaction') {
+        const compactBtn = document.querySelector<HTMLButtonElement>(
+          '[data-testid="context-window-compaction-btn"], [data-testid="context-window-meter-trigger"]',
+        );
+        if (compactBtn) {
+          compactBtn.click();
+          return;
+        }
+      }
+      const promptText = chip.prompt ? (isEn ? chip.prompt.en : chip.prompt.zh) : '';
+      if (promptText) {
+        if (onQuote) onQuote(promptText);
+        else onRetry(promptText);
+      }
+    },
+    [isEn, onQuote, onRetry],
+  );
+
   const resolvedActiveStepSeq = follow ? latestConversationSeq : (activeStepSeq ?? latestConversationSeq);
   const hasFindQuery = findQuery.trim().length > 0;
   const findCountText = hasFindQuery
@@ -1601,6 +1738,19 @@ export default function WorkbenchTimeline({
                   onJumpToStep={handleJumpToStep}
                   onSelectSession={onSelectSession}
                   onForkBeforeCut={onForkBeforeCut}
+                  editing={step.role === 'user' && editingUserStepSeq === step.seq}
+                  subsequentRepliesCount={subsequentRepliesCountBySeq.get(step.seq) ?? 0}
+                  onStartEdit={
+                    step.role === 'user'
+                      ? () => setEditingUserStepSeq(step.seq)
+                      : undefined
+                  }
+                  onCancelEdit={
+                    step.role === 'user'
+                      ? () => setEditingUserStepSeq(null)
+                      : undefined
+                  }
+                  onUserMessageForked={onUserMessageForked}
                   findMatch={
                     activeMatchSeq === step.seq
                       ? 'active'
@@ -1611,6 +1761,27 @@ export default function WorkbenchTimeline({
                   jumpHighlighted={highlightedSeq === step.seq}
                 />
               ))}
+              {showFollowUpChips ? (
+                <Suspense fallback={null}>
+                  <TurnFollowUpChips
+                    hasFailedTool={failedToolCalls > 0}
+                    hasArtifactOrCode={
+                      detail.artifacts.length > 0 || /```/.test(latestAssistantBody)
+                    }
+                    contextUtilizationPct={contextUtilizationPct}
+                    hasApprovalBlocked={detail.approvalItems.some(
+                      (item) => item.status === 'pending',
+                    )}
+                    hasCompletedWorkflow={
+                      isTerminal &&
+                      detail.status === 'completed' &&
+                      detail.toolCalls.length >= 2
+                    }
+                    disabled={isRunning}
+                    onAction={handleFollowUpChipAction}
+                  />
+                </Suspense>
+              ) : null}
               {liveDraft ? (
                 <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
                   <span className="cxwb-msg-avatar" aria-hidden="true">{roleIcon('assistant')}</span>
@@ -1630,7 +1801,10 @@ export default function WorkbenchTimeline({
                     ) : null}
                     {liveDraft.content ? (
                       <div className="cxwb-msg-body wb-ux-stream-content" data-testid="workbench-live-draft-content">
-                        <MarkdownView source={liveDraft.content} />
+                        <MarkdownView
+                          source={liveDraft.content}
+                          streaming={live && !isTerminal}
+                        />
                         {live && !isTerminal ? <StreamingCursor /> : null}
                       </div>
                     ) : null}
@@ -1668,6 +1842,18 @@ export default function WorkbenchTimeline({
                   disabled={isTerminal}
                   onAnswered={() => onAskUserAnswered?.()}
                 />
+              ) : null}
+
+              {renderedToolCalls.length > 0 ? (
+                <Suspense fallback={null}>
+                  <TurnToolGroupCard
+                    calls={renderedToolCalls}
+                    active={isRunning}
+                    onExpandedChange={(expanded) => {
+                      if (expanded) handleDisclosureExpand();
+                    }}
+                  />
+                </Suspense>
               ) : null}
 
               {processSteps.length > 0 || detail.toolCalls.length > 0 ? (

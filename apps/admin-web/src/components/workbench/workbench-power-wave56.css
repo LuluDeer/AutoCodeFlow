@@ -653,6 +653,57 @@ html[data-theme='dark'],
   border-radius: 0;
 }
 
+.acf-w56-table-toolbar-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.acf-w56-table-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.acf-w56-table-wrap--embedded {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.acf-w56-table-wrap--embedded:hover,
+.acf-w56-table-wrap--embedded:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.acf-w56-table-wrap--embedded .acf-w56-table-toolbar,
+.acf-w56-table-wrap--embedded[data-interactive='true'] .acf-w56-table-toolbar {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 10px;
+  border: none;
+  border-bottom: 1px solid var(--acf-w56-border);
+  border-radius: 0;
+  background: var(--acf-w56-surface-subtle);
+  box-shadow: none;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.acf-w56-table-wrap--embedded .acf-w56-table-filterbar {
+  border-radius: 0;
+}
+
 .acf-w56-table-btn {
   display: inline-flex;
   align-items: center;

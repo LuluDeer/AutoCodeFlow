@@ -1,0 +1,521 @@
+/* ============================================================================
+ * Wave 57 Workbench Lab Drawer:
+ *   1) Code-Mode PTC Batch Sandbox (BE-6)
+ *   2) Modality Degradation & Image Offload Preview (BE-7)
+ *   3) Conditional Deep-Recall Active Memory Preview (BE-10)
+ *
+ * Design guardrails:
+ *  - Paired light (:root) and dark (html[data-theme='dark'], [data-theme='dark'])
+ *    variables grounded in `--acf-*` design tokens for WCAG AA contrast.
+ *  - Explicit transition-property whitelists only (never `transition: all`).
+ *  - Full `@media (prefers-reduced-motion: reduce)` support.
+ * ============================================================================ */
+
+:root {
+  --acf-pmr-surface: var(--acf-color-surface, #ffffff);
+  --acf-pmr-surface-raised: var(--acf-color-surface-raised, #f8fafc);
+  --acf-pmr-border: var(--acf-color-border, #e2e8f0);
+  --acf-pmr-border-strong: var(--acf-color-border-strong, #cbd5e1);
+  --acf-pmr-ink: var(--acf-color-text, #0f172a);
+  --acf-pmr-ink-2: var(--acf-color-text-secondary, #475569);
+  --acf-pmr-ink-3: var(--acf-color-text-tertiary, #5b6879);
+  --acf-pmr-accent: var(--acf-color-primary, #175cd3);
+  --acf-pmr-accent-soft: var(--acf-color-accent-soft, #eaf2ff);
+  --acf-pmr-accent-line: var(--acf-color-accent-line, #bfd5f7);
+  --acf-pmr-code-bg: var(--acf-color-surface-raised, #f1f5f9);
+  --acf-pmr-code-ink: var(--acf-color-text, #0f172a);
+
+  --acf-pmr-ok-bg: var(--acf-color-success-bg, #ecfdf5);
+  --acf-pmr-ok-border: var(--acf-color-success-border, #a7f3d0);
+  --acf-pmr-ok-ink: var(--acf-color-success-text, #15803d);
+
+  --acf-pmr-warn-bg: var(--acf-color-warning-bg, #fffbeb);
+  --acf-pmr-warn-border: var(--acf-color-warning-border, #fcd34d);
+  --acf-pmr-warn-ink: var(--acf-color-warning-text, #92400e);
+
+  --acf-pmr-danger-bg: var(--acf-color-danger-bg, #fef2f2);
+  --acf-pmr-danger-border: var(--acf-color-danger-border, #fecaca);
+  --acf-pmr-danger-ink: var(--acf-color-danger-text, #b42318);
+
+  --acf-pmr-info-bg: var(--acf-color-info-bg, #eff6ff);
+  --acf-pmr-info-border: var(--acf-color-info-border, #bfdbfe);
+  --acf-pmr-info-ink: var(--acf-color-info-text, #1d4ed8);
+
+  --acf-pmr-neutral-bg: var(--acf-color-neutral-bg, #f1f5f9);
+  --acf-pmr-neutral-border: var(--acf-color-neutral-border, #cbd5e1);
+  --acf-pmr-neutral-ink: var(--acf-color-neutral-text, #475569);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-pmr-surface: var(--acf-color-surface, #0f172a);
+  --acf-pmr-surface-raised: var(--acf-color-surface-raised, #1a1e2f);
+  --acf-pmr-border: var(--acf-color-border, #334155);
+  --acf-pmr-border-strong: var(--acf-color-border-strong, #475569);
+  --acf-pmr-ink: var(--acf-color-text, #f8fafc);
+  --acf-pmr-ink-2: var(--acf-color-text-secondary, #cbd5e1);
+  --acf-pmr-ink-3: var(--acf-color-text-tertiary, #94a3b8);
+  --acf-pmr-accent: var(--acf-color-link, #93c5fd);
+  --acf-pmr-accent-soft: var(--acf-color-accent-soft, #192e4c);
+  --acf-pmr-accent-line: var(--acf-color-accent-line, #315989);
+  --acf-pmr-code-bg: var(--acf-color-log-bg, #020617);
+  --acf-pmr-code-ink: var(--acf-color-log-text, #f8fafc);
+
+  --acf-pmr-ok-bg: var(--acf-color-success-bg, rgba(74, 222, 128, 0.15));
+  --acf-pmr-ok-border: var(--acf-color-success-border, rgba(74, 222, 128, 0.34));
+  --acf-pmr-ok-ink: var(--acf-color-success-text, #86efac);
+
+  --acf-pmr-warn-bg: var(--acf-color-warning-bg, rgba(251, 191, 36, 0.15));
+  --acf-pmr-warn-border: var(--acf-color-warning-border, rgba(251, 191, 36, 0.34));
+  --acf-pmr-warn-ink: var(--acf-color-warning-text, #fcd34d);
+
+  --acf-pmr-danger-bg: var(--acf-color-danger-bg, rgba(248, 113, 113, 0.15));
+  --acf-pmr-danger-border: var(--acf-color-danger-border, rgba(248, 113, 113, 0.34));
+  --acf-pmr-danger-ink: var(--acf-color-danger-text, #fca5a5);
+
+  --acf-pmr-info-bg: var(--acf-color-info-bg, rgba(147, 197, 253, 0.15));
+  --acf-pmr-info-border: var(--acf-color-info-border, rgba(147, 197, 253, 0.34));
+  --acf-pmr-info-ink: var(--acf-color-info-text, #93c5fd);
+
+  --acf-pmr-neutral-bg: var(--acf-color-neutral-bg, rgba(148, 163, 184, 0.15));
+  --acf-pmr-neutral-border: var(--acf-color-neutral-border, rgba(148, 163, 184, 0.34));
+  --acf-pmr-neutral-ink: var(--acf-color-neutral-text, #cbd5e1);
+}
+
+/* ── Shared Layout ──────────────────────────────────────────────────────── */
+
+.acf-pmr-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-4, 16px);
+  color: var(--acf-pmr-ink);
+}
+
+.acf-pmr-card {
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-pmr-border);
+  background: var(--acf-pmr-surface);
+  padding: var(--acf-space-4, 16px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3, 12px);
+}
+
+.acf-pmr-card-raised {
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-pmr-border);
+  background: var(--acf-pmr-surface-raised);
+  padding: var(--acf-space-3, 12px) var(--acf-space-4, 16px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3, 12px);
+}
+
+.acf-pmr-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.acf-pmr-section-title {
+  margin: 0;
+  font-size: var(--acf-font-md, 14px);
+  font-weight: var(--acf-fw-semibold, 600);
+  color: var(--acf-pmr-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.acf-pmr-subtle {
+  font-size: var(--acf-font-xs, 12px);
+  color: var(--acf-pmr-ink-2);
+}
+
+.acf-pmr-mono {
+  font-family: var(--acf-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.acf-pmr-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-pmr-zero-side-effect-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--acf-pmr-info-border);
+  background: var(--acf-pmr-info-bg);
+  color: var(--acf-pmr-info-ink);
+}
+
+/* ── Preset Chips & Controls Grid ───────────────────────────────────────── */
+
+.acf-pmr-preset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2, 8px);
+}
+
+.acf-pmr-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-pmr-border-strong);
+  background: var(--acf-pmr-surface-raised);
+  color: var(--acf-pmr-ink);
+  font-size: var(--acf-font-xs, 12px);
+  font-weight: 500;
+  cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-pmr-preset-btn:hover {
+  border-color: var(--acf-pmr-accent);
+  background: var(--acf-pmr-accent-soft);
+  color: var(--acf-pmr-accent);
+}
+
+.acf-pmr-preset-btn:focus-visible {
+  outline: 2px solid var(--acf-pmr-accent);
+  outline-offset: 2px;
+}
+
+.acf-pmr-preset-btn--active {
+  border-color: var(--acf-pmr-accent);
+  background: var(--acf-pmr-accent-soft);
+  color: var(--acf-pmr-accent);
+}
+
+.acf-pmr-preset-btn--danger:hover,
+.acf-pmr-preset-btn--danger.acf-pmr-preset-btn--active {
+  border-color: var(--acf-pmr-danger-border);
+  background: var(--acf-pmr-danger-bg);
+  color: var(--acf-pmr-danger-ink);
+}
+
+.acf-pmr-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--acf-space-3, 12px);
+}
+
+@media (max-width: 600px) {
+  .acf-pmr-controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.acf-pmr-slider-box {
+  padding: 10px 12px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-pmr-border);
+  background: var(--acf-pmr-surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.acf-pmr-slider-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--acf-font-xs, 12px);
+  color: var(--acf-pmr-ink-2);
+}
+
+.acf-pmr-slider-value {
+  font-weight: 600;
+  color: var(--acf-pmr-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Code Blocks & Editors ──────────────────────────────────────────────── */
+
+.acf-pmr-code-textarea {
+  font-family: var(--acf-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace) !important;
+  font-size: 12px !important;
+  line-height: 1.55 !important;
+  background: var(--acf-pmr-code-bg) !important;
+  color: var(--acf-pmr-code-ink) !important;
+  border-color: var(--acf-pmr-border-strong) !important;
+}
+
+.acf-pmr-code-block {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-pmr-border);
+  background: var(--acf-pmr-code-bg);
+  color: var(--acf-pmr-code-ink);
+  font-family: var(--acf-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-height: 240px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Collapsible Batch Summary Chip (Tab 1: PTC) ────────────────────────── */
+
+.acf-pmr-batch-chip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-pmr-ok-border);
+  background: var(--acf-pmr-ok-bg);
+  color: var(--acf-pmr-ok-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition-property: background-color, border-color, opacity;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-pmr-batch-chip:hover {
+  opacity: 0.92;
+}
+
+.acf-pmr-batch-chip:focus-visible {
+  outline: 2px solid var(--acf-pmr-accent);
+  outline-offset: 2px;
+}
+
+.acf-pmr-batch-chip--blocked {
+  border-color: var(--acf-pmr-danger-border);
+  background: var(--acf-pmr-danger-bg);
+  color: var(--acf-pmr-danger-ink);
+}
+
+.acf-pmr-batch-chip--warn {
+  border-color: var(--acf-pmr-warn-border);
+  background: var(--acf-pmr-warn-bg);
+  color: var(--acf-pmr-warn-ink);
+}
+
+.acf-pmr-batch-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acf-pmr-trace-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.acf-pmr-trace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-pmr-border-strong);
+  background: var(--acf-pmr-surface-raised);
+  color: var(--acf-pmr-ink);
+  font-size: 12px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-pmr-trace-pill--ok {
+  border-color: var(--acf-pmr-ok-border);
+  background: var(--acf-pmr-ok-bg);
+  color: var(--acf-pmr-ok-ink);
+}
+
+.acf-pmr-trace-pill--error {
+  border-color: var(--acf-pmr-danger-border);
+  background: var(--acf-pmr-danger-bg);
+  color: var(--acf-pmr-danger-ink);
+}
+
+.acf-pmr-trace-pill--cached {
+  border-color: var(--acf-pmr-info-border);
+  background: var(--acf-pmr-info-bg);
+  color: var(--acf-pmr-info-ink);
+}
+
+/* ── Inline Status Pills & Metric Tiles (Tabs 2 & 3) ────────────────────── */
+
+.acf-pmr-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-pmr-status-pill--ok {
+  background: var(--acf-pmr-ok-bg);
+  border-color: var(--acf-pmr-ok-border);
+  color: var(--acf-pmr-ok-ink);
+}
+
+.acf-pmr-status-pill--warn {
+  background: var(--acf-pmr-warn-bg);
+  border-color: var(--acf-pmr-warn-border);
+  color: var(--acf-pmr-warn-ink);
+}
+
+.acf-pmr-status-pill--danger {
+  background: var(--acf-pmr-danger-bg);
+  border-color: var(--acf-pmr-danger-border);
+  color: var(--acf-pmr-danger-ink);
+}
+
+.acf-pmr-status-pill--info {
+  background: var(--acf-pmr-info-bg);
+  border-color: var(--acf-pmr-info-border);
+  color: var(--acf-pmr-info-ink);
+}
+
+.acf-pmr-status-pill--neutral {
+  background: var(--acf-pmr-neutral-bg);
+  border-color: var(--acf-pmr-neutral-border);
+  color: var(--acf-pmr-neutral-ink);
+}
+
+.acf-pmr-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--acf-space-2, 8px);
+}
+
+@media (max-width: 600px) {
+  .acf-pmr-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.acf-pmr-metric-tile {
+  padding: 10px 12px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-pmr-border);
+  background: var(--acf-pmr-surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.acf-pmr-metric-label {
+  font-size: 11px;
+  color: var(--acf-pmr-ink-2);
+}
+
+.acf-pmr-metric-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--acf-pmr-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-pmr-savings-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--acf-pmr-neutral-bg);
+  border: 1px solid var(--acf-pmr-border);
+}
+
+.acf-pmr-savings-bar-fill {
+  height: 100%;
+  background: var(--acf-pmr-ok-ink);
+  transition-property: width;
+  transition-duration: var(--acf-dur-normal, 220ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+/* ── Signal Chips & Citations (Tab 3: Active Memory Recall) ─────────────── */
+
+.acf-pmr-signal-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acf-pmr-signal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-pmr-accent-line);
+  background: var(--acf-pmr-accent-soft);
+  color: var(--acf-pmr-accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.acf-pmr-citation-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2, 8px);
+}
+
+.acf-pmr-citation-card {
+  padding: 10px 12px;
+  border-radius: var(--acf-radius-sm, 6px);
+  border: 1px solid var(--acf-pmr-border);
+  background: var(--acf-pmr-surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition-property: border-color, background-color;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-pmr-citation-card:hover {
+  border-color: var(--acf-pmr-border-strong);
+}
+
+.acf-pmr-citation-card--redacted {
+  border-color: var(--acf-pmr-warn-border);
+  background: var(--acf-pmr-warn-bg);
+}
+
+.acf-pmr-citation-snippet {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--acf-pmr-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Reduced Motion ─────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-pmr-preset-btn,
+  .acf-pmr-batch-chip,
+  .acf-pmr-savings-bar-fill,
+  .acf-pmr-citation-card {
+    transition-duration: 0.01ms !important;
+  }
+}

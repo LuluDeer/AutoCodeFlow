@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CanceledError } from 'axios';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import {
   cleanup,
@@ -852,5 +853,143 @@ describe('EmployeeSkillMatrixDrawer', () => {
     );
     expect(apiSource).not.toMatch(/^\s*export\s+interface\s+/m);
     expect(apiSource).not.toMatch(/^\s*export\s+type\s+\w+\s*=/m);
+  });
+
+  it('aborts stale handover requests on employee switch or close and ignores out-of-order responses', async () => {
+    mockedGet.mockResolvedValue(makeSkillMatrix());
+
+    let resolveFirst!: (val: HandoverPlanResponseDto) => void;
+    let resolveSecond!: (val: HandoverPlanResponseDto) => void;
+    let rejectThird!: (err: unknown) => void;
+    const capturedSignals: Array<AbortSignal | undefined> = [];
+
+    mockedPost
+      .mockImplementationOnce((_url, _body, config) => {
+        capturedSignals.push((config as { signal?: AbortSignal })?.signal);
+        return new Promise<HandoverPlanResponseDto>((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce((_url, _body, config) => {
+        capturedSignals.push((config as { signal?: AbortSignal })?.signal);
+        return new Promise<HandoverPlanResponseDto>((resolve) => {
+          resolveSecond = resolve;
+        });
+      })
+      .mockImplementationOnce((_url, _body, config) => {
+        capturedSignals.push((config as { signal?: AbortSignal })?.signal);
+        return new Promise<HandoverPlanResponseDto>((_resolve, reject) => {
+          rejectThird = reject;
+        });
+      });
+
+    const onClose = vi.fn();
+    const { rerender } = renderWithTheme(
+      <EmployeeSkillMatrixDrawer
+        open
+        canManage
+        initialEmployeeId={EMP_SRE}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('skill-matrix-tab-handover')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId('skill-matrix-tab-handover'));
+    await waitFor(() => {
+      expect(screen.getByTestId('generate-handover-plan-btn')).toBeTruthy();
+    });
+
+    // Launch request #1 for EMP_SRE
+    fireEvent.click(screen.getByTestId('generate-handover-plan-btn'));
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledTimes(1);
+    });
+    expect(capturedSignals[0]).toBeInstanceOf(AbortSignal);
+    expect(capturedSignals[0]?.aborted).toBe(false);
+
+    // Switch initialEmployeeId to EMP_BACKUP while request #1 is still pending
+    rerender(
+      <ConfigProvider theme={{ algorithm: antdTheme.defaultAlgorithm }}>
+        <EmployeeSkillMatrixDrawer
+          open
+          canManage
+          initialEmployeeId={EMP_BACKUP}
+          onClose={onClose}
+        />
+      </ConfigProvider>,
+    );
+
+    await waitFor(() => {
+      expect(capturedSignals[0]?.aborted).toBe(true);
+    });
+
+    // Launch request #2 for EMP_BACKUP
+    fireEvent.click(screen.getByTestId('generate-handover-plan-btn'));
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledTimes(2);
+    });
+
+    // Resolve request #2 first (safeToPause=true)
+    resolveSecond(
+      makeBlockedHandoverPlan({
+        targetEmployee: {
+          employeeId: EMP_BACKUP,
+          name: 'Release Guard Beta',
+          title: 'Staging & Incident Responder',
+          grade: 'L1',
+          status: 'published',
+          projectId: 'proj-ops',
+          currentVersion: 1,
+          capabilities: ['incident-triage', 'log-audit'],
+          boundEnvironments: ['staging', 'dev'],
+        },
+        safeToPause: true,
+        readiness: 'safe',
+        blockers: [],
+        checklist: [],
+      }),
+    );
+
+    await waitFor(() => {
+      const verdict = screen.getByTestId('handover-verdict-banner');
+      expect(verdict.getAttribute('data-safe-to-pause')).toBe('true');
+      expect(verdict.getAttribute('data-readiness')).toBe('safe');
+    });
+
+    // Stale request #1 resolves late (safeToPause=false) -> MUST NOT overwrite EMP_BACKUP plan
+    resolveFirst(makeBlockedHandoverPlan());
+    await waitFor(() => {
+      const verdict = screen.getByTestId('handover-verdict-banner');
+      expect(verdict.getAttribute('data-safe-to-pause')).toBe('true');
+      expect(verdict.getAttribute('data-readiness')).toBe('safe');
+    });
+
+    // Launch request #3, then close drawer before it settles -> aborts & suppresses cancel error toast
+    fireEvent.click(screen.getByTestId('generate-handover-plan-btn'));
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledTimes(3);
+    });
+    expect(capturedSignals[2]?.aborted).toBe(false);
+
+    rerender(
+      <ConfigProvider theme={{ algorithm: antdTheme.defaultAlgorithm }}>
+        <EmployeeSkillMatrixDrawer
+          open={false}
+          canManage
+          initialEmployeeId={EMP_BACKUP}
+          onClose={onClose}
+        />
+      </ConfigProvider>,
+    );
+
+    await waitFor(() => {
+      expect(capturedSignals[2]?.aborted).toBe(true);
+    });
+
+    rejectThird(new CanceledError('canceled'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(message.error).not.toHaveBeenCalled();
   });
 });

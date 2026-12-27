@@ -19,6 +19,7 @@ import {
   MessageOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -339,6 +340,8 @@ export interface WorkbenchSessionRailProps {
   onOpenDiscover?: WorkbenchEmployeeSectionProps['onOpenDiscover'];
   /** R353：员工收藏切换后的页面级刷新通知；纯透传，不在此持状态。 */
   onToggleFavorite?: WorkbenchEmployeeSectionProps['onToggleFavorite'];
+  /** 打开跨会话全文检索弹窗。 */
+  onOpenCrossSessionSearch?: () => void;
 }
 
 function WorkbenchSessionRailImpl({
@@ -369,6 +372,7 @@ function WorkbenchSessionRailImpl({
   onOpenMemory,
   onOpenDiscover,
   onToggleFavorite,
+  onOpenCrossSessionSearch,
 }: WorkbenchSessionRailProps) { // ALLOW: R40 侧边栏会话筛选与记忆收藏入口集中在同一主组件，函数体略超 300 行阈值
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
@@ -612,6 +616,20 @@ function WorkbenchSessionRailImpl({
               aria-label={t('workbench.session.reload')}
               onClick={onReload}
             />
+            {onOpenCrossSessionSearch ? (
+              <Tooltip
+                title={isEn ? 'Search across all sessions' : '跨会话全文检索'}
+                placement="bottom"
+              >
+                <Button
+                  type="text"
+                  icon={<SearchOutlined aria-hidden />}
+                  aria-label={isEn ? 'Search across all sessions' : '跨会话全文检索'}
+                  data-testid="workbench-rail-cross-search-btn"
+                  onClick={onOpenCrossSessionSearch}
+                />
+              </Tooltip>
+            ) : null}
             <Tooltip title={t('workbench.v2.quickStartCollapsed')} placement="bottom">
               <Button
                 type="text"

@@ -17,6 +17,8 @@ import {
   type IncidentWarRoomEventDto,
   type IncidentWarRoomListResponseDto,
 } from '../../api/incidentWarRoom';
+import { projectsApi } from '../../api/projects';
+import { sopsApi } from '../../api/sops';
 import i18n from '../../i18n';
 import { useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
@@ -286,7 +288,7 @@ describe('IncidentWarRoomPage', () => {
         id: 1,
         username: 'sre-admin',
         email: 'sre@example.com',
-        role: 'ADMIN',
+        role: 'admin',
       },
       token: 'test-token',
     });
@@ -687,5 +689,145 @@ describe('IncidentWarRoomPage', () => {
         ) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
+  });
+
+  it('does not call ADMIN-only sopsApi.list on non-ADMIN mount and aborts projectsApi.list on unmount', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 99,
+        username: 'observer-user',
+        email: 'observer@example.com',
+        role: 'user',
+      },
+      token: 'test-token',
+    });
+
+    const mockedProjectsList = vi.mocked(projectsApi.list);
+    const mockedSopsList = vi.mocked(sopsApi.list);
+    let capturedSignal: AbortSignal | undefined;
+    mockedProjectsList.mockImplementationOnce((signal?: AbortSignal) => {
+      capturedSignal = signal;
+      return new Promise(() => {});
+    });
+
+    const { unmount } = renderPage();
+
+    await waitFor(() => {
+      expect(mockedApi.list).toHaveBeenCalledTimes(1);
+      expect(mockedProjectsList).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mockedSopsList).not.toHaveBeenCalled();
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it('preserves action-item draft inputs when saving a new action item fails', async () => {
+    const errorSpy = vi
+      .spyOn(message, 'error')
+      .mockImplementation(() => undefined as never);
+    mockedApi.update.mockRejectedValueOnce(new Error('Database unavailable'));
+
+    renderPage();
+    await screen.findByTestId('war-room-action-item-act-1');
+
+    const titleInput = screen.getByTestId(
+      'war-room-action-title-input',
+    ) as HTMLInputElement;
+    const ownerInput = screen.getByTestId(
+      'war-room-action-owner-input',
+    ) as HTMLInputElement;
+
+    fireEvent.change(titleInput, {
+      target: { value: 'Add circuit breaker to shard-03' },
+    });
+    fireEvent.change(ownerInput, {
+      target: { value: 'Payments-SRE' },
+    });
+    fireEvent.click(screen.getByTestId('war-room-action-add-btn'));
+
+    await waitFor(() => {
+      expect(mockedApi.update).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalled();
+    });
+
+    expect(titleInput.value).toBe('Add circuit breaker to shard-03');
+    expect(ownerInput.value).toBe('Payments-SRE');
+  });
+
+  it('clears per-room draft inputs and closes postmortem state when switching war rooms', async () => {
+    const room2Detail: IncidentWarRoomDetailDto = {
+      ...ROOM_2_SUMMARY,
+      events: [],
+    };
+    mockedApi.get.mockImplementation(async (id) =>
+      id === 'wr-1002' ? room2Detail : ROOM_1_DETAIL,
+    );
+
+    renderPage();
+    await screen.findByTestId('war-room-action-item-act-1');
+
+    // Fill per-room draft fields on wr-1001
+    fireEvent.change(screen.getByTestId('war-room-status-note-input'), {
+      target: { value: 'Draft status note for room 1' },
+    });
+    fireEvent.change(screen.getByTestId('war-room-action-title-input'), {
+      target: { value: 'Draft action for room 1' },
+    });
+    fireEvent.change(screen.getByTestId('war-room-action-owner-input'), {
+      target: { value: 'Owner-Room-1' },
+    });
+    fireEvent.change(screen.getByTestId('war-room-event-title-input'), {
+      target: { value: 'Draft event title' },
+    });
+    fireEvent.change(screen.getByTestId('war-room-event-detail-input'), {
+      target: { value: 'Draft event detail' },
+    });
+    fireEvent.change(screen.getByTestId('war-room-event-source-input'), {
+      target: { value: 'exec-draft-1' },
+    });
+
+    // Open postmortem drawer on wr-1001
+    fireEvent.click(screen.getByTestId('war-room-open-postmortem-btn'));
+    await screen.findByTestId('war-room-postmortem-preview');
+
+    // Switch to wr-1002
+    fireEvent.click(screen.getByTestId('war-room-card-wr-1002'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('war-room-detail-title').textContent).toContain(
+        ROOM_2_SUMMARY.title,
+      );
+    });
+
+    // All per-room drafts and postmortem preview must be reset
+    expect(
+      (screen.getByTestId('war-room-status-note-input') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByTestId('war-room-action-title-input') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByTestId('war-room-action-owner-input') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByTestId('war-room-event-title-input') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByTestId('war-room-event-detail-input') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByTestId('war-room-event-source-input') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(screen.queryByTestId('war-room-postmortem-preview')).toBeNull();
   });
 });

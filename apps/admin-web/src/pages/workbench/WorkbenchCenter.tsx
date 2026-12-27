@@ -40,7 +40,11 @@ import { isTerminalStatus } from './session-status';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
 import { DEFAULT_PROJECT_ID } from '../../constants/project';
-import { sendEphemeralMessage } from '../../api/ephemeralAndPrefs';
+import {
+  createEphemeralSession,
+  fetchUserWorkbenchPrefs,
+  sendEphemeralMessage,
+} from '../../api/ephemeralAndPrefs';
 import { getErrMsg } from '../../utils/error';
 import { message } from '../../utils/toast';
 import type {
@@ -57,6 +61,9 @@ const EphemeralSessionBanner = lazy(
 );
 const WorkbenchStarterGallery = lazy(
   () => import('../../components/workbench/WorkbenchStarterGallery'),
+);
+const WorkbenchConnectionBanner = lazy(
+  () => import('../../components/workbench/WorkbenchConnectionBanner'),
 );
 
 class CenterOptionalWidgetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -133,6 +140,16 @@ export interface WorkbenchCenterProps {
   projectId?: string | null;
   /** 可选目录作用域 UUID（用于目录级默认参数继承）。 */
   folderId?: string | null;
+  /** 跨会话检索跳转目标步骤序号。 */
+  pendingJumpStepSeq?: number | null;
+  /** 目标步骤定位完成后清理待跳转序号。 */
+  onJumpStepConsumed?: () => void;
+  /** 用户消息行内编辑并分叉成功后的回调。 */
+  onUserMessageForked?: (forkedSessionId: string) => void;
+  /** 实时流传输状态（供非侵入式连接健康条消费；缺省或终态时不显示）。 */
+  streamStatus?: 'connecting' | 'live' | 'reconnecting' | 'polling' | null;
+  /** 连接降级或重连态下点击「立即重连」的回调。 */
+  onReconnectStream?: () => void;
 }
 
 function EmployeeLinkNotice({
@@ -166,6 +183,8 @@ export default function WorkbenchCenter({
   employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
   onSelectSession, onSessionsChanged, onAskUserAnswered, messageQueueProps = null,
   projectId = DEFAULT_PROJECT_ID, folderId = null,
+  pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
+  streamStatus = null, onReconnectStream,
 }: WorkbenchCenterProps) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
@@ -180,7 +199,9 @@ export default function WorkbenchCenter({
   const [ephemeralTurns, setEphemeralTurns] = useState<EphemeralTurnView[]>([]);
   const [ephemeralSending, setEphemeralSending] = useState(false);
   const ephemeralTokenRef = useRef<string | null>(null);
-  ephemeralTokenRef.current = ephemeralSession?.token ?? null;
+  const ephemeralReqSeqRef = useRef(0);
+  const ephemeralSendingRef = useRef(false);
+  const ephemeralPrefTouchedRef = useRef(false);
   const [effectivePersona, setEffectivePersona] =
     useState<WorkbenchPersonaEffectiveChange | null>(null);
   const [ephemeralByDefault, setEphemeralByDefault] = useState(false);
@@ -190,7 +211,9 @@ export default function WorkbenchCenter({
     projectId === 'default' ? DEFAULT_PROJECT_ID : (projectId ?? DEFAULT_PROJECT_ID);
 
   const clearEphemeralState = useCallback(() => {
+    ephemeralReqSeqRef.current += 1;
     ephemeralTokenRef.current = null;
+    ephemeralSendingRef.current = false;
     setEphemeralSession(null);
     setEphemeralTurns([]);
     setEphemeralSending(false);
@@ -202,6 +225,41 @@ export default function WorkbenchCenter({
     clearEphemeralState();
   }, [sessionId, clearEphemeralState]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    fetchUserWorkbenchPrefs(controller.signal)
+      .then((prefs) => {
+        if (
+          !cancelled &&
+          !ephemeralPrefTouchedRef.current &&
+          typeof prefs?.ephemeralByDefault === 'boolean'
+        ) {
+          setEphemeralByDefault(prefs.ephemeralByDefault);
+        }
+      })
+      .catch(() => {
+        // Non-blocking preference hydration; keep default false when unavailable.
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      ephemeralReqSeqRef.current += 1;
+      ephemeralTokenRef.current = null;
+      ephemeralSendingRef.current = false;
+    };
+  }, []);
+
+  const handleEphemeralByDefaultChange = useCallback((enabled: boolean) => {
+    ephemeralPrefTouchedRef.current = true;
+    setEphemeralByDefault(enabled);
+  }, []);
+
   const handleEffectivePersonaChange = useCallback(
     (change: WorkbenchPersonaEffectiveChange) => {
       setEffectivePersona(change);
@@ -211,17 +269,60 @@ export default function WorkbenchCenter({
 
   const handleComposerSend = useCallback(
     async (draft: ComposerDraft): Promise<boolean> => {
-      if (!ephemeralSession) {
+      const shouldAutoEphemeral =
+        !ephemeralSession && !sessionId && !detail && ephemeralByDefault;
+      if (!ephemeralSession && !shouldAutoEphemeral) {
         const res = await onSend(draft);
         return res !== false;
       }
       const content = draft.prompt.trim();
-      if (!content || ephemeralSending) return false;
-      const activeToken = ephemeralSession.token;
+      if (!content || ephemeralSending || ephemeralSendingRef.current) return false;
+      const reqSeq = ephemeralReqSeqRef.current + 1;
+      ephemeralReqSeqRef.current = reqSeq;
+      ephemeralSendingRef.current = true;
       setEphemeralSending(true);
+      let activeToken: string | null = ephemeralSession?.token ?? null;
+      const isCurrentRequest = () =>
+        reqSeq === ephemeralReqSeqRef.current &&
+        (activeToken === null || ephemeralTokenRef.current === activeToken);
       try {
+        if (!activeToken) {
+          const created = await createEphemeralSession({
+            title: clip(content, 48),
+            ...(employeeDraft?.employeeId?.trim()
+              ? { employeeId: employeeDraft.employeeId.trim() }
+              : {}),
+            ...(effectivePersona?.effective.modelRef?.trim()
+              ? { modelRef: effectivePersona.effective.modelRef.trim() }
+              : {}),
+          });
+          if (reqSeq !== ephemeralReqSeqRef.current) {
+            return false;
+          }
+          const createdToken = created.token?.trim();
+          if (!createdToken) {
+            throw new Error(
+              isEn ? 'Failed to start incognito session' : '启动无痕会话失败',
+            );
+          }
+          activeToken = createdToken;
+          ephemeralTokenRef.current = activeToken;
+          setEphemeralTurns([]);
+          setEphemeralSession({
+            token: createdToken,
+            title: created.title,
+            expiresAt: created.expiresAt,
+            ttlMinutes: created.ttlMinutes,
+            turnCount: created.turnCount ?? 0,
+            zeroPersistence: true,
+            memoryExtractionDisabled: true,
+          });
+        }
         const resp = await sendEphemeralMessage(activeToken, { content });
-        if (ephemeralTokenRef.current !== activeToken) {
+        if (
+          ephemeralTokenRef.current !== activeToken ||
+          reqSeq !== ephemeralReqSeqRef.current
+        ) {
           return false;
         }
         setEphemeralTurns((prev) => [...prev, resp.userTurn, resp.assistantTurn]);
@@ -236,18 +337,33 @@ export default function WorkbenchCenter({
         );
         return true;
       } catch (err) {
-        message.error(
-          getErrMsg(
-            err,
-            isEn ? 'Failed to send incognito message' : '发送无痕消息失败',
-          ),
-        );
+        if (isCurrentRequest()) {
+          message.error(
+            getErrMsg(
+              err,
+              isEn ? 'Failed to send incognito message' : '发送无痕消息失败',
+            ),
+          );
+        }
         return false;
       } finally {
-        setEphemeralSending(false);
+        if (isCurrentRequest()) {
+          ephemeralSendingRef.current = false;
+          setEphemeralSending(false);
+        }
       }
     },
-    [ephemeralSession, ephemeralSending, isEn, onSend],
+    [
+      detail,
+      effectivePersona?.effective.modelRef,
+      employeeDraft?.employeeId,
+      ephemeralByDefault,
+      ephemeralSending,
+      ephemeralSession,
+      isEn,
+      onSend,
+      sessionId,
+    ],
   );
 
   const handleTimelineQuote = useCallback((text: string) => {
@@ -261,6 +377,18 @@ export default function WorkbenchCenter({
   const handleStructuredLaunchFill = useCallback((generatedPrompt: string) => {
     insertQuote.current?.(generatedPrompt, { replace: true });
   }, []);
+
+  const handleUserMessageForked = useCallback(
+    (forkedSessionId: string) => {
+      if (onUserMessageForked) {
+        onUserMessageForked(forkedSessionId);
+        return;
+      }
+      onSessionsChanged?.();
+      onSelectSession?.(forkedSessionId);
+    },
+    [onSelectSession, onSessionsChanged, onUserMessageForked],
+  );
 
   const handleSlashCommand = useCallback((commandId: BuiltinSlashCommandId) => {
     if (commandId === 'crystallize') {
@@ -346,7 +474,7 @@ export default function WorkbenchCenter({
         onCancel={onCancel}
         cancelConfirmation={cancelConfirmation}
         running={isEphemeralActive ? false : running}
-        sending={isEphemeralActive ? ephemeralSending : sending}
+        sending={isEphemeralActive ? ephemeralSending : (sending || ephemeralSending)}
         disabled={employeeLinkStatus !== undefined || employeeAccessBusy}
         initialPrompt={starterPrompt}
         initialCadence={starterCadence}
@@ -366,8 +494,12 @@ export default function WorkbenchCenter({
       session={ephemeralSession}
       employeeId={employeeDraft?.employeeId ?? null}
       modelRef={effectivePersona?.effective.modelRef ?? null}
-      busy={isEphemeralActive ? ephemeralSending : (running || sending)}
+      busy={isEphemeralActive ? ephemeralSending : (running || sending || ephemeralSending)}
       onStarted={(created) => {
+        ephemeralReqSeqRef.current += 1;
+        ephemeralTokenRef.current = created.token;
+        ephemeralSendingRef.current = false;
+        setEphemeralSending(false);
         setEphemeralTurns([]);
         setEphemeralSession({
           token: created.token,
@@ -437,6 +569,7 @@ export default function WorkbenchCenter({
               <Suspense fallback={null}>
                 <div
                   data-testid="workbench-empty-ephemeral-strip"
+                  data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
                   style={{ marginTop: 10 }}
                 >
                   {ephemeralBanner}
@@ -510,36 +643,48 @@ export default function WorkbenchCenter({
         <div className="cxwb-center-head-main">
           <h2 className="cxwb-center-title">{title}</h2>
           <div className="cxwb-center-meta">
-            <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--id">
-              {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
-            </span>
-            {detail?.phase ? (
-              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
-                <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
-                <span className="cxwb-meta-chip-val">{detail.phase}</span>
-              </span>
-            ) : null}
-            {initiator ? (
-              /* 次要 chip：容器查询只隐藏 --id / --phase 两档；本切片无 CSS 写域，
-                 故复用 --phase 让它在窄栏一并让位（保留 --initiator 语义类）。 */
+            {isEphemeralActive ? (
               <span
-                className="cx-chip cxwb-meta-chip cxwb-meta-chip--initiator cxwb-meta-chip--phase"
-                data-testid="workbench-center-initiator"
-                title={`${t('workbench.session.initiator')}${initiatorSep}${initiator}`}
+                className="cx-chip cxwb-meta-chip cxwb-meta-chip--incognito"
+                data-testid="workbench-center-ephemeral-chip"
               >
-                <span className="cxwb-meta-chip-key">{t('workbench.session.initiator')}{initiatorSep}</span>
-                <span className="cxwb-meta-chip-val">{clip(initiator, 40)}</span>
+                <EyeInvisibleOutlined aria-hidden="true" style={{ marginInlineEnd: 4 }} />
+                {isEn ? 'Incognito · Zero persistence' : '无痕模式 · 零持久化'}
               </span>
-            ) : null}
-            {pending > 0 ? (
-              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
-                {t('workbench.approval.pendingCount', { count: pending })}
-              </span>
-            ) : null}
+            ) : (
+              <>
+                <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--id">
+                  {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
+                </span>
+                {detail?.phase ? (
+                  <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
+                    <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
+                    <span className="cxwb-meta-chip-val">{detail.phase}</span>
+                  </span>
+                ) : null}
+                {initiator ? (
+                  /* 次要 chip：容器查询只隐藏 --id / --phase 两档；本切片无 CSS 写域，
+                     故复用 --phase 让它在窄栏一并让位（保留 --initiator 语义类）。 */
+                  <span
+                    className="cx-chip cxwb-meta-chip cxwb-meta-chip--initiator cxwb-meta-chip--phase"
+                    data-testid="workbench-center-initiator"
+                    title={`${t('workbench.session.initiator')}${initiatorSep}${initiator}`}
+                  >
+                    <span className="cxwb-meta-chip-key">{t('workbench.session.initiator')}{initiatorSep}</span>
+                    <span className="cxwb-meta-chip-val">{clip(initiator, 40)}</span>
+                  </span>
+                ) : null}
+                {pending > 0 ? (
+                  <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
+                    {t('workbench.approval.pendingCount', { count: pending })}
+                  </span>
+                ) : null}
+              </>
+            )}
           </div>
         </div>
         <div className="cxwb-center-tools">
-          {running ? (
+          {!isEphemeralActive && running ? (
             <span className="cxwb-working" data-testid="workbench-working-indicator" aria-live="polite">
               <LoadingOutlined aria-hidden />
               {t('workbench.session.status.running')}
@@ -559,7 +704,7 @@ export default function WorkbenchCenter({
             </Button>
           ) : null}
         </div>
-        {running && live ? (
+        {!isEphemeralActive && running && live ? (
           <span
             className="acf-shimmer-bar acf-shimmer-bar--sm acf-shimmer-bar--info"
             data-testid="workbench-live-shimmer"
@@ -613,7 +758,7 @@ export default function WorkbenchCenter({
               sessionId={sessionKey || null}
               disabled={running || ephemeralSending}
               onEffectiveChange={handleEffectivePersonaChange}
-              onEphemeralByDefaultChange={setEphemeralByDefault}
+              onEphemeralByDefaultChange={handleEphemeralByDefaultChange}
             />
             {ephemeralBanner}
           </div>
@@ -648,7 +793,7 @@ export default function WorkbenchCenter({
                 }}
               >
                 <EyeInvisibleOutlined style={{ fontSize: 22 }} aria-hidden="true" />
-                <div style={{ fontWeight: 600, color: 'var(--acf-color-text-primary)' }}>
+                <div style={{ fontWeight: 600, color: 'var(--acf-color-text)' }}>
                   {isEn ? 'Zero-Persistence Incognito Mode' : '零持久化无痕会话'}
                 </div>
                 <div style={{ maxWidth: 440, fontSize: 13 }}>
@@ -704,22 +849,43 @@ export default function WorkbenchCenter({
           <>
             {detail ? <EmployeeLocalFileAccess sessionId={sessionKey} kind={detail.kind} status={detail.status} /> : null}
             {detail ? (
-              <WorkbenchTimeline
-                detail={detail}
-                live={live}
-                running={running}
-                actingKey={actingKey}
-                sessionAutoGrant={sessionAutoGrant}
-                onDisableAutoGrant={onDisableAutoGrant}
-                hideError={hideError}
-                onDecide={onDecide}
-                onRetry={onRetry}
-                onQuote={handleTimelineQuote}
-                onAskUserAnswered={onAskUserAnswered}
-                onSelectSession={
-                  onSelectSession ? (sid) => onSelectSession(sid) : undefined
-                }
-              />
+              <>
+                <CenterOptionalWidgetBoundary>
+                  <Suspense fallback={null}>
+                    <WorkbenchConnectionBanner
+                      state={
+                        running &&
+                        !sessionTerminal &&
+                        streamStatus &&
+                        streamStatus !== 'live'
+                          ? streamStatus
+                          : 'live'
+                      }
+                      reconnecting={detailRetrying}
+                      onReconnect={onReconnectStream ?? onRetryDetail}
+                    />
+                  </Suspense>
+                </CenterOptionalWidgetBoundary>
+                <WorkbenchTimeline
+                  detail={detail}
+                  live={live}
+                  running={running}
+                  actingKey={actingKey}
+                  sessionAutoGrant={sessionAutoGrant}
+                  onDisableAutoGrant={onDisableAutoGrant}
+                  hideError={hideError}
+                  onDecide={onDecide}
+                  onRetry={onRetry}
+                  onQuote={handleTimelineQuote}
+                  onAskUserAnswered={onAskUserAnswered}
+                  onSelectSession={
+                    onSelectSession ? (sid) => onSelectSession(sid) : undefined
+                  }
+                  pendingJumpStepSeq={pendingJumpStepSeq}
+                  onJumpStepConsumed={onJumpStepConsumed}
+                  onUserMessageForked={handleUserMessageForked}
+                />
+              </>
             ) : detailError != null ? (
               <div
                 className="cxwb-center-error"

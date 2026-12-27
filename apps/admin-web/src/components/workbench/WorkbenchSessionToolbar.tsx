@@ -7,6 +7,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Button, Divider, Tooltip, theme } from 'antd';
 import {
   AppstoreOutlined,
+  CodeOutlined,
   ExperimentOutlined,
   PushpinOutlined,
   RadarChartOutlined,
@@ -36,6 +37,7 @@ const FollowUpTodosDrawer = lazy(() => import('./FollowUpTodosDrawer'));
 const CompactionPreviewModal = lazy(() => import('./CompactionPreviewModal'));
 const ContextBudgetAndPinsDrawer = lazy(() => import('./ContextBudgetAndPinsDrawer'));
 const ToolPreflightSandboxModal = lazy(() => import('./ToolPreflightSandboxModal'));
+const PtcAndModalityLabDrawer = lazy(() => import('./PtcAndModalityLabDrawer'));
 
 export interface WorkbenchSessionToolbarProps {
   sessionId: string | null | undefined;
@@ -81,6 +83,7 @@ export default function WorkbenchSessionToolbar({
   const [compactionPreviewOpen, setCompactionPreviewOpen] = useState(false);
   const [contextPinsOpen, setContextPinsOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
+  const [ptcLabOpen, setPtcLabOpen] = useState(false);
 
   const crystallizeOpen = controlledCrystallizeOpen ?? innerCrystallizeOpen;
   const setCrystallizeOpen = (next: boolean) => {
@@ -114,6 +117,7 @@ export default function WorkbenchSessionToolbar({
   useEffect(() => {
     setContextPinsOpen(false);
     setPreflightOpen(false);
+    setPtcLabOpen(false);
   }, [activeSessionId]);
 
   useEffect(() => {
@@ -293,6 +297,17 @@ export default function WorkbenchSessionToolbar({
             {isEn ? 'Preflight' : '工具预检'}
           </Button>
         </Tooltip>
+        <Tooltip title={isEn ? 'Code-Mode PTC, Modality & Recall Lab' : '代码编排、多模态与记忆召回实验室'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<CodeOutlined aria-hidden />}
+            data-testid="session-ptc-modality-lab-button"
+            onClick={() => setPtcLabOpen(true)}
+          >
+            {isEn ? 'PTC Lab' : 'PTC 实验室'}
+          </Button>
+        </Tooltip>
         <SideQuestionBtwPopover
           sessionId={activeSessionId}
           running={running}
@@ -394,6 +409,14 @@ export default function WorkbenchSessionToolbar({
             open
             defaultEmployeeId={employeeId}
             onClose={() => setPreflightOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {ptcLabOpen ? (
+        <Suspense fallback={null}>
+          <PtcAndModalityLabDrawer
+            open
+            onClose={() => setPtcLabOpen(false)}
           />
         </Suspense>
       ) : null}

@@ -52,8 +52,14 @@ const SessionCapabilityManifestDrawer = lazy(
 const ArtifactLiveCanvasDrawer = lazy(
   () => import('./ArtifactLiveCanvasDrawer'),
 );
+const InvestigationGraphTab = lazy(() => import('./InvestigationGraphTab'));
 
-export type WorkbenchInspectorTabKey = 'facts' | 'notes' | 'subagents' | 'preview';
+export type WorkbenchInspectorTabKey =
+  | 'facts'
+  | 'notes'
+  | 'subagents'
+  | 'investigation'
+  | 'preview';
 
 export interface WorkbenchInspectorAutoOpenEvent {
   tab?: WorkbenchInspectorTabKey;
@@ -586,6 +592,21 @@ function WorkbenchInspectorImpl({
         </div>
       ) : null,
     },
+    {
+      key: 'investigation',
+      label: renderTabLabel('investigation', isEn ? 'Investigation' : '推理图谱'),
+      children: activeTab === 'investigation' ? (
+        <div data-testid="workbench-inspector-investigation" style={{ padding: '8px 0' }}>
+          <Suspense fallback={<div style={{ padding: '16px 0', textAlign: 'center' }}><Spin size="small" /></div>}>
+            <InvestigationGraphTab
+              sessionId={detail?.sessionId ?? null}
+              refreshKey={detail?.stepCount}
+              onJumpToStep={(seq) => navigate(() => focusStepDom(seq))}
+            />
+          </Suspense>
+        </div>
+      ) : null,
+    },
     ...(showPreviewTab ? [{
       key: 'preview',
       label: renderTabLabel('preview', it('workbench.inspector.tabs.preview')),
@@ -727,6 +748,7 @@ function areInspectorDetailsEqual(
     prev.status === next.status &&
     prev.phase === next.phase &&
     prev.waitingFor === next.waitingFor &&
+    prev.stepCount === next.stepCount &&
     prev.steps === next.steps &&
     prev.toolCalls === next.toolCalls &&
     prev.approvalItems === next.approvalItems &&

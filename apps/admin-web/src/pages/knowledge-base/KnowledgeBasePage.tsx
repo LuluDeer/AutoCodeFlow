@@ -21,7 +21,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { PlusOutlined, RadarChartOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { FolderOpenOutlined, PlusOutlined, RadarChartOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
@@ -48,6 +48,9 @@ const KbRetrievalInspectorDrawer = lazy(
 );
 const KbFreshnessRadarPanel = lazy(
   () => import('../../components/kb/KbFreshnessRadarPanel'),
+);
+const KbBatchUploadAndTreePanel = lazy(
+  () => import('./KbBatchUploadAndTreePanel'),
 );
 
 export function KnowledgeBasePage() {
@@ -79,7 +82,7 @@ export function KnowledgeBasePage() {
   const [formDoc, setFormDoc] = useState<KbDoc | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [activeView, setActiveView] = useState<'docs' | 'freshness'>('docs');
+  const [activeView, setActiveView] = useState<'docs' | 'freshness' | 'batch'>('docs');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -277,7 +280,7 @@ export function KnowledgeBasePage() {
         description={t('knowledgeBase.description')}
         extra={
           <Space wrap>
-            <Segmented<'docs' | 'freshness'>
+            <Segmented<'docs' | 'freshness' | 'batch'>
               value={activeView}
               onChange={(val) => setActiveView(val)}
               data-testid="kb-view-toggle"
@@ -292,6 +295,15 @@ export function KnowledgeBasePage() {
                     <Space size={4}>
                       <RadarChartOutlined aria-hidden="true" />
                       <span>{isEn ? 'Freshness Radar' : '新鲜度雷达'}</span>
+                    </Space>
+                  ),
+                },
+                {
+                  value: 'batch',
+                  label: (
+                    <Space size={4}>
+                      <FolderOpenOutlined aria-hidden="true" />
+                      <span>{isEn ? 'Batch & Folders' : '批量上传与目录'}</span>
                     </Space>
                   ),
                 },
@@ -320,6 +332,18 @@ export function KnowledgeBasePage() {
           <KbFreshnessRadarPanel
             canManage={admin}
             onOpenDoc={handleOpenInspectedDoc}
+          />
+        </Suspense>
+      ) : activeView === 'batch' ? (
+        <Suspense fallback={<PageSkeleton />}>
+          <KbBatchUploadAndTreePanel
+            canManage={admin}
+            selectedFolderPath={folder ?? null}
+            onSelectFolder={(nextFolder) => {
+              setFolder(nextFolder ?? undefined);
+              setPage(1);
+            }}
+            onUploaded={() => void load()}
           />
         </Suspense>
       ) : (

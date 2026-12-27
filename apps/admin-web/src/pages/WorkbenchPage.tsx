@@ -83,6 +83,9 @@ const SubSessionPeekSteerDrawer = lazy(
   () => import('../components/workbench/SubSessionPeekSteerDrawer'),
 );
 const GoalIslandPill = lazy(() => import('../components/workbench/GoalIslandPill'));
+const CrossSessionSearchModal = lazy(
+  () => import('../components/workbench/CrossSessionSearchModal'),
+);
 
 const EMPTY_HISTORY_SESSIONS: EmployeeDeskSessionItem[] = [];
 
@@ -434,6 +437,8 @@ function WorkbenchChatPage() {
   const [memoryEmployee, setMemoryEmployee] = useState<EmployeeDeskItem | null>(null);
   // 员工授权申请 v1：工作台根级「发现员工」抽屉开关（员工会话主路径不变）。
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [crossSearchOpen, setCrossSearchOpen] = useState(false);
+  const [pendingJumpStep, setPendingJumpStep] = useState<number | null>(null);
   const [customSecondarySessionId, setCustomSecondarySessionId] = useState<string | null>(null);
 
   // Lazy forward of session.reset: the form hook must run first (it computes
@@ -459,6 +464,9 @@ function WorkbenchChatPage() {
   const handleCloseMemory = useCallback(() => setMemoryEmployee(null), []);
   const handleOpenDiscover = useCallback(() => setDirectoryOpen(true), []);
   const handleCloseDirectory = useCallback(() => setDirectoryOpen(false), []);
+  const handleOpenCrossSearch = useCallback(() => setCrossSearchOpen(true), []);
+  const handleCloseCrossSearch = useCallback(() => setCrossSearchOpen(false), []);
+  const handleJumpStepConsumed = useCallback(() => setPendingJumpStep(null), []);
   const desk = useWorkbenchEmployee({
     restoreSession: sessionCtl.restore,
     reloadSessions: sessionCtl.reloadSessions,
@@ -823,6 +831,38 @@ function WorkbenchChatPage() {
     ? workbenchNoModelErrorDescription(t, aggregatedError)
     : undefined;
 
+  const sessionTitlesById = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const item of sessionCtl.sessions) {
+      if (item.title?.trim()) {
+        map[item.sessionId] = item.title.trim();
+      }
+    }
+    if (detail?.sessionId && detail.title?.trim()) {
+      map[detail.sessionId] = detail.title.trim();
+    }
+    return map;
+  }, [sessionCtl.sessions, detail?.sessionId, detail?.title]);
+
+  const handleJumpToSessionStep = useCallback(
+    (targetSessionId: string, stepSeq: number) => {
+      setCrossSearchOpen(false);
+      setPendingJumpStep(stepSeq);
+      if (targetSessionId !== sessionId) {
+        handleRestore(targetSessionId);
+      }
+    },
+    [handleRestore, sessionId],
+  );
+
+  const handleUserMessageForked = useCallback(
+    (forkedSessionId: string) => {
+      sessionCtl.reloadSessions();
+      handleRestore(forkedSessionId);
+    },
+    [handleRestore, sessionCtl],
+  );
+
   const { sessionsUnknown, sessionCount, activeCount } = workbenchSessionCounts(sessionCtl, t('workbench.session.countUnknown'));
   const rail = (
     <WorkbenchSessionRail
@@ -853,6 +893,7 @@ function WorkbenchChatPage() {
       onOpenMemory={setMemoryEmployee}
       onOpenDiscover={handleOpenDiscover}
       onToggleFavorite={handleRefreshDesk}
+      onOpenCrossSessionSearch={handleOpenCrossSearch}
     />
   );
 
@@ -909,6 +950,15 @@ function WorkbenchChatPage() {
       projectId={resolvedProjectId}
       folderId={activeFolderId}
       onOpenInspector={handleOpenInspector}
+      pendingJumpStepSeq={pendingJumpStep}
+      onJumpStepConsumed={handleJumpStepConsumed}
+      onUserMessageForked={handleUserMessageForked}
+      streamStatus={
+        sessionId && !terminal && !(sessionCtl.detailError && !detail)
+          ? streamStatus
+          : null
+      }
+      onReconnectStream={sessionCtl.retryDetail}
     />
   );
 
@@ -1007,6 +1057,17 @@ function WorkbenchChatPage() {
             open
             onClose={handleCloseDirectory}
             onChanged={handleRefreshDesk}
+          />
+        </Suspense>
+      ) : null}
+      {crossSearchOpen ? (
+        <Suspense fallback={null}>
+          <CrossSessionSearchModal
+            open={crossSearchOpen}
+            onClose={handleCloseCrossSearch}
+            activeSessionId={sessionId}
+            sessionTitlesById={sessionTitlesById}
+            onJumpToSessionStep={handleJumpToSessionStep}
           />
         </Suspense>
       ) : null}

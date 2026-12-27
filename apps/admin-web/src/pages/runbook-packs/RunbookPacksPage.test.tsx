@@ -690,4 +690,69 @@ describe('RunbookPacksPage', () => {
     );
     expect(enabledTriggerResult.ok).toBe(false);
   });
+
+  it('marks preflight stale and disables Install until Re-run Preflight completes after form changes', async () => {
+    const cleanNoRiskPreflight: RunbookPackPreflightResponse = {
+      ...PREFLIGHT_CLEAN_WITH_RISK,
+      requiresRiskAck: false,
+      riskLevel: 'low',
+    };
+    mockedApi.preflightPack.mockResolvedValue(cleanNoRiskPreflight);
+
+    renderPage('admin');
+    fireEvent.click(
+      await screen.findByTestId('preflight-pack-sre-incident-triage-kit'),
+    );
+    await screen.findByTestId('preflight-surface-grid');
+
+    const installBtn = screen.getByTestId(
+      'confirm-install-pack-btn',
+    ) as HTMLButtonElement;
+    expect(installBtn.disabled).toBe(false);
+    expect(screen.queryByTestId('preflight-stale-alert')).toBeNull();
+
+    // Mutate slugPrefix -> preflight becomes stale & Install is disabled
+    fireEvent.change(screen.getByTestId('install-slug-prefix-input'), {
+      target: { value: 'staging-' },
+    });
+    expect(installBtn.disabled).toBe(true);
+    const staleAlert = screen.getByTestId('preflight-stale-alert');
+    expect(staleAlert.textContent).toContain('Re-run preflight');
+    fireEvent.click(installBtn);
+    expect(mockedApi.installPack).not.toHaveBeenCalled();
+
+    // Re-run preflight -> clears stale state and re-enables Install
+    fireEvent.click(screen.getByTestId('rerun-preflight-btn'));
+    await waitFor(() => {
+      expect(mockedApi.preflightPack).toHaveBeenLastCalledWith(
+        'sre-incident-triage-kit',
+        expect.objectContaining({ slugPrefix: 'staging-' }),
+        expect.any(AbortSignal),
+      );
+      expect(installBtn.disabled).toBe(false);
+    });
+    expect(screen.queryByTestId('preflight-stale-alert')).toBeNull();
+
+    // Mutate template parameter -> preflight becomes stale again
+    fireEvent.change(screen.getByDisplayValue('checkout-api'), {
+      target: { value: 'payments-api' },
+    });
+    expect(installBtn.disabled).toBe(true);
+    expect(screen.getByTestId('preflight-stale-alert')).toBeTruthy();
+
+    // Re-run preflight again -> re-enables Install with updated params
+    fireEvent.click(screen.getByTestId('rerun-preflight-btn'));
+    await waitFor(() => {
+      expect(mockedApi.preflightPack).toHaveBeenLastCalledWith(
+        'sre-incident-triage-kit',
+        expect.objectContaining({
+          slugPrefix: 'staging-',
+          params: { serviceName: 'payments-api' },
+        }),
+        expect.any(AbortSignal),
+      );
+      expect(installBtn.disabled).toBe(false);
+    });
+    expect(screen.queryByTestId('preflight-stale-alert')).toBeNull();
+  });
 });

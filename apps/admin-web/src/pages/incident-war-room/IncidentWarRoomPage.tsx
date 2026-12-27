@@ -508,12 +508,17 @@ export function IncidentWarRoomPage() {
   // Optional fail-open enrichment for project/SOP/employee display names
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     void Promise.allSettled([
-      projectsApi.list(),
+      projectsApi.list(controller.signal),
       employeesApi.list({ page: 1, pageSize: 100 }),
-      sopsApi.list({ page: 1, pageSize: 100 }),
+      isAdmin
+        ? sopsApi.list({ page: 1, pageSize: 100 })
+        : Promise.resolve({
+            items: [] as Awaited<ReturnType<typeof sopsApi.list>>['items'],
+          }),
     ]).then(([projRes, empRes, sopRes]) => {
-      if (!active) return;
+      if (!active || controller.signal.aborted) return;
       if (projRes.status === 'fulfilled' && Array.isArray(projRes.value)) {
         setProjects(
           projRes.value.map((p) => ({
@@ -543,8 +548,9 @@ export function IncidentWarRoomPage() {
     });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, []);
+  }, [isAdmin]);
 
   const projectNameById = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
@@ -647,6 +653,18 @@ export function IncidentWarRoomPage() {
   );
 
   useEffect(() => {
+    setStatusNote('');
+    setNewActionTitle('');
+    setNewActionOwner('');
+    setEventTitle('');
+    setEventDetail('');
+    setEventSourceRef('');
+    pmGuard.next();
+    setPmDrawerOpen(false);
+    setPmLoading(false);
+    setPmError(null);
+    setPmExport(null);
+
     if (!selectedId) {
       detailAbortRef.current?.abort();
       setDetail(null);
@@ -654,7 +672,7 @@ export function IncidentWarRoomPage() {
       return;
     }
     void loadDetail(selectedId);
-  }, [selectedId, loadDetail]);
+  }, [selectedId, loadDetail, pmGuard]);
 
   const filteredRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -809,8 +827,11 @@ export function IncidentWarRoomPage() {
   // ── Engineering Action-Items handlers ─────────────────────────────────────
 
   const persistActionItems = useCallback(
-    async (nextItems: IncidentActionItemInput[], successMsg: string) => {
-      if (!detail || !canManageSelected) return;
+    async (
+      nextItems: IncidentActionItemInput[],
+      successMsg: string,
+    ): Promise<boolean> => {
+      if (!detail || !canManageSelected) return false;
       setActionMutating(true);
       try {
         const updated = await incidentWarRoomApi.update(detail.id, {
@@ -823,11 +844,13 @@ export function IncidentWarRoomPage() {
         setDetail(normalized);
         upsertRoomInList(normalized);
         message.success(successMsg);
+        return true;
       } catch (err: unknown) {
         showApiError(
           err,
           bi('更新工程行动项失败', 'Failed to update action items'),
         );
+        return false;
       } finally {
         setActionMutating(false);
       }
@@ -873,12 +896,14 @@ export function IncidentWarRoomPage() {
         ...(ownerNote ? { ownerNote } : {}),
       },
     ];
-    await persistActionItems(
+    const saved = await persistActionItems(
       nextItems,
       bi('已添加工程行动项', 'Action item added'),
     );
-    setNewActionTitle('');
-    setNewActionOwner('');
+    if (saved) {
+      setNewActionTitle('');
+      setNewActionOwner('');
+    }
   }, [
     bi,
     canManageSelected,

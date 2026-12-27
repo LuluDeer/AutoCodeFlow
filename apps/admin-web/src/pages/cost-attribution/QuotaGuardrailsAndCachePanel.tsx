@@ -472,6 +472,8 @@ export function QuotaGuardrailsAndCachePanel({
   const [evalResult, setEvalResult] = useState<EvaluateQuotaResponse | null>(
     null,
   );
+  const evalRace = useRaceGuard();
+  const evalAbortRef = useRef<AbortController | null>(null);
 
   // ── BE-6: Prompt-Cache Advisor State ───────────────────────────────────────
   const [cacheWindowDays, setCacheWindowDays] = useState<PromptCacheWindowDays>(
@@ -502,6 +504,8 @@ export function QuotaGuardrailsAndCachePanel({
   const [labError, setLabError] = useState<string | null>(null);
   const [labResult, setLabResult] =
     useState<AnalyzePromptPrefixResponse | null>(null);
+  const labRace = useRaceGuard();
+  const labAbortRef = useRef<AbortController | null>(null);
 
   // ── Data Loaders ───────────────────────────────────────────────────────────
 
@@ -566,11 +570,25 @@ export function QuotaGuardrailsAndCachePanel({
 
   useEffect(() => {
     if (activeTab !== 'prompt-cache') return;
+    if (!effectiveCanManage) {
+      cacheAbortRef.current?.abort();
+      setCacheReport(null);
+      setCacheError(null);
+      setCacheLoading(false);
+      return;
+    }
     void loadCacheReport();
     return () => {
       cacheAbortRef.current?.abort();
     };
-  }, [activeTab, loadCacheReport]);
+  }, [activeTab, effectiveCanManage, loadCacheReport]);
+
+  useEffect(() => {
+    return () => {
+      evalAbortRef.current?.abort();
+      labAbortRef.current?.abort();
+    };
+  }, []);
 
   // ── Budget CRUD Handlers (BE-5) ────────────────────────────────────────────
 
@@ -730,25 +748,47 @@ export function QuotaGuardrailsAndCachePanel({
   // ── Pre-Flight Evaluator Handler (BE-5) ────────────────────────────────────
 
   const handleEvaluateQuota = useCallback(async () => {
+    evalAbortRef.current?.abort();
+    const controller = new AbortController();
+    evalAbortRef.current = controller;
+    const seq = evalRace.next();
     setEvalLoading(true);
     setEvalError(null);
     try {
-      const res = await evaluateQuotaGuardrails({
-        ...(evalProjectId.trim() ? { projectId: evalProjectId.trim() } : {}),
-        ...(evalEmployeeId.trim() ? { employeeId: evalEmployeeId.trim() } : {}),
-        ...(evalUserId.trim() ? { userId: evalUserId.trim() } : {}),
-        estimatedRequestMicroUsd: usdToMicroUsd(evalEstUsd),
-        estimatedRequestTokens: Math.max(0, Math.round(evalEstTokens || 0)),
-      });
+      const res = await evaluateQuotaGuardrails(
+        {
+          ...(evalProjectId.trim() ? { projectId: evalProjectId.trim() } : {}),
+          ...(evalEmployeeId.trim() ? { employeeId: evalEmployeeId.trim() } : {}),
+          ...(evalUserId.trim() ? { userId: evalUserId.trim() } : {}),
+          estimatedRequestMicroUsd: usdToMicroUsd(evalEstUsd),
+          estimatedRequestTokens: Math.max(0, Math.round(evalEstTokens || 0)),
+        },
+        controller.signal,
+      );
+      if (!evalRace.isLatest(seq) || controller.signal.aborted) return;
       setEvalResult(res);
     } catch (err: unknown) {
+      if (!evalRace.isLatest(seq) || controller.signal.aborted) return;
       setEvalError(
         getErrMsg(err, bi('预检评估失败', 'Pre-flight evaluation failed')),
       );
     } finally {
-      setEvalLoading(false);
+      if (evalAbortRef.current === controller) {
+        evalAbortRef.current = null;
+      }
+      if (evalRace.isLatest(seq) && !controller.signal.aborted) {
+        setEvalLoading(false);
+      }
     }
-  }, [bi, evalEmployeeId, evalEstTokens, evalEstUsd, evalProjectId, evalUserId]);
+  }, [
+    bi,
+    evalEmployeeId,
+    evalEstTokens,
+    evalEstUsd,
+    evalProjectId,
+    evalRace,
+    evalUserId,
+  ]);
 
   // ── Prompt Prefix Lab Handler (BE-6) ───────────────────────────────────────
 
@@ -761,6 +801,10 @@ export function QuotaGuardrailsAndCachePanel({
 
   const handleAnalyzePrefix = useCallback(async () => {
     if (!labSystemPrompt.trim()) {
+      labAbortRef.current?.abort();
+      labAbortRef.current = null;
+      labRace.next();
+      setLabLoading(false);
       setLabError(
         bi(
           '请先粘贴待检测的 System Prompt。',
@@ -769,32 +813,47 @@ export function QuotaGuardrailsAndCachePanel({
       );
       return;
     }
+    labAbortRef.current?.abort();
+    const controller = new AbortController();
+    labAbortRef.current = controller;
+    const seq = labRace.next();
     setLabLoading(true);
     setLabError(null);
     try {
       const parsedTools = parseToolNamesInput(labToolsCsv);
-      const res = await analyzePromptPrefix({
-        systemPrompt: labSystemPrompt,
-        ...(parsedTools.length > 0 ? { toolNames: parsedTools } : {}),
-        requestIntervalSec: Math.max(0, Math.round(labTurnIntervalSec || 0)),
-        ...(labModel.trim() ? { model: labModel.trim() } : {}),
-        monthlyRequests: Math.max(
-          1,
-          Math.round(labMonthlyRequests || DEFAULT_MONTHLY_REQUESTS),
-        ),
-      });
+      const res = await analyzePromptPrefix(
+        {
+          systemPrompt: labSystemPrompt,
+          ...(parsedTools.length > 0 ? { toolNames: parsedTools } : {}),
+          requestIntervalSec: Math.max(0, Math.round(labTurnIntervalSec || 0)),
+          ...(labModel.trim() ? { model: labModel.trim() } : {}),
+          monthlyRequests: Math.max(
+            1,
+            Math.round(labMonthlyRequests || DEFAULT_MONTHLY_REQUESTS),
+          ),
+        },
+        controller.signal,
+      );
+      if (!labRace.isLatest(seq) || controller.signal.aborted) return;
       setLabResult(res);
     } catch (err: unknown) {
+      if (!labRace.isLatest(seq) || controller.signal.aborted) return;
       setLabError(
         getErrMsg(err, bi('前缀稳定性分析失败', 'Prompt prefix analysis failed')),
       );
     } finally {
-      setLabLoading(false);
+      if (labAbortRef.current === controller) {
+        labAbortRef.current = null;
+      }
+      if (labRace.isLatest(seq) && !controller.signal.aborted) {
+        setLabLoading(false);
+      }
     }
   }, [
     bi,
     labModel,
     labMonthlyRequests,
+    labRace,
     labSystemPrompt,
     labToolsCsv,
     labTurnIntervalSec,
@@ -1775,6 +1834,22 @@ export function QuotaGuardrailsAndCachePanel({
         style={{ width: '100%' }}
         data-testid="prompt-cache-advisor-section"
       >
+        {!effectiveCanManage ? (
+          <Alert
+            type="info"
+            showIcon
+            data-testid="cache-report-admin-notice"
+            title={bi(
+              '全租户缓存命中报表仅管理员可查看',
+              'Tenant-wide prompt-cache telemetry requires Administrator permissions',
+            )}
+            description={bi(
+              '当前账号为只读成员，已跳过管理员缓存报表查询；下方的 Prompt 前缀稳定性诊断实验室仍可直接使用。',
+              'Read-only users cannot query the admin prompt-cache report. You can still use the Prompt Prefix Analyzer Lab below.',
+            )}
+          />
+        ) : (
+          <>
         {/* Toolbar */}
         <div className="acf-qc-toolbar">
           <div className="acf-qc-toolbar-left">
@@ -2024,6 +2099,8 @@ export function QuotaGuardrailsAndCachePanel({
             />
           )}
         </Card>
+          </>
+        )}
 
         {/* Interactive Analyze Prompt Prefix Lab */}
         <Card

@@ -1,0 +1,688 @@
+/* Knowledge Base Multi-File Batch Upload, Nested Folder Tree & Index Health Bar
+ *
+ * Uses --acf-* design tokens exclusively for light/dark WCAG AA contrast.
+ * Restricts transitions to explicit paint/compositor properties and honors
+ * `prefers-reduced-motion`.
+ */
+
+.kb-batch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-4);
+  color: var(--acf-color-text);
+}
+
+.kb-batch__surface {
+  background: var(--acf-color-surface);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-lg);
+  box-shadow: var(--acf-shadow-1);
+  padding: var(--acf-space-4);
+}
+
+/* ── Collection Index Health Bar ────────────────────────────────────────── */
+
+.kb-batch__health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.kb-batch__health-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+}
+
+.kb-batch__health-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+  min-width: 0;
+}
+
+.kb-batch__health-title {
+  margin: 0;
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-semibold);
+  line-height: var(--acf-lh-tight);
+  color: var(--acf-color-text);
+}
+
+.kb-batch__scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  padding: 2px var(--acf-space-2);
+  border-radius: 999px;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  background: var(--acf-color-neutral-bg);
+  border: 1px solid var(--acf-color-neutral-border);
+  color: var(--acf-color-neutral-text);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-batch__health-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.kb-batch__meta-time {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-tertiary);
+}
+
+.kb-batch__health-bar-row {
+  display: grid;
+  grid-template-columns: minmax(140px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--acf-space-3);
+}
+
+.kb-batch__coverage-readout {
+  display: flex;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+}
+
+.kb-batch__coverage-pct {
+  font-size: var(--acf-font-xl);
+  font-weight: var(--acf-fw-bold);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-batch__coverage-pct--healthy {
+  color: var(--acf-color-success-text);
+}
+
+.kb-batch__coverage-pct--watch {
+  color: var(--acf-color-warning-text);
+}
+
+.kb-batch__coverage-pct--risk {
+  color: var(--acf-color-danger-text);
+}
+
+.kb-batch__coverage-band {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--acf-space-2);
+  border-radius: 999px;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  border: 1px solid transparent;
+}
+
+.kb-batch__coverage-band--healthy {
+  background: var(--acf-color-success-bg);
+  border-color: var(--acf-color-success-border);
+  color: var(--acf-color-success-text);
+}
+
+.kb-batch__coverage-band--watch {
+  background: var(--acf-color-warning-bg);
+  border-color: var(--acf-color-warning-border);
+  color: var(--acf-color-warning-text);
+}
+
+.kb-batch__coverage-band--risk {
+  background: var(--acf-color-danger-bg);
+  border-color: var(--acf-color-danger-border);
+  color: var(--acf-color-danger-text);
+}
+
+.kb-batch__bar-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+  overflow: hidden;
+  display: flex;
+}
+
+.kb-batch__bar-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  border-radius: 999px;
+  transition-property: transform, background-color;
+  transition-duration: var(--acf-dur-normal);
+  transition-timing-function: var(--acf-ease);
+}
+
+.kb-batch__bar-fill--healthy {
+  background: var(--acf-color-success);
+}
+
+.kb-batch__bar-fill--watch {
+  background: var(--acf-color-warning);
+}
+
+.kb-batch__bar-fill--risk {
+  background: var(--acf-color-danger);
+}
+
+.kb-batch__health-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.kb-batch__metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  padding: 2px var(--acf-space-2);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface-raised);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-batch__metric-chip--warn {
+  background: var(--acf-color-warning-bg);
+  border-color: var(--acf-color-warning-border);
+  color: var(--acf-color-warning-text);
+}
+
+.kb-batch__metric-chip--danger {
+  background: var(--acf-color-danger-bg);
+  border-color: var(--acf-color-danger-border);
+  color: var(--acf-color-danger-text);
+}
+
+.kb-batch__metric-chip--success {
+  background: var(--acf-color-success-bg);
+  border-color: var(--acf-color-success-border);
+  color: var(--acf-color-success-text);
+}
+
+.kb-batch__metric-value {
+  font-weight: var(--acf-fw-semibold);
+  color: inherit;
+}
+
+/* ── Main Split Workspace: Nested Folder Tree + Multi-File Batch Uploader ─ */
+
+.kb-batch__workspace {
+  display: grid;
+  grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+  gap: var(--acf-space-4);
+  align-items: start;
+}
+
+.kb-batch__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  margin-bottom: var(--acf-space-3);
+}
+
+.kb-batch__section-title {
+  margin: 0;
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.kb-batch__section-meta {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Nested Folder Tree ─────────────────────────────────────────────────── */
+
+.kb-batch__tree-hint {
+  margin: 0 0 var(--acf-space-2);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  line-height: var(--acf-lh-snug);
+}
+
+.kb-batch__tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.kb-batch__tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  min-height: 34px;
+  padding: var(--acf-space-1) var(--acf-space-2);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--acf-color-text);
+  cursor: pointer;
+  user-select: none;
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.kb-batch__tree-row:hover {
+  background: var(--acf-color-surface-raised);
+}
+
+.kb-batch__tree-row:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+.kb-batch__tree-row--selected {
+  background: var(--acf-color-accent-soft);
+  border-color: var(--acf-color-accent-line);
+  color: var(--acf-color-primary);
+  font-weight: var(--acf-fw-semibold);
+}
+
+.kb-batch__tree-row--drop-target {
+  background: var(--acf-color-info-bg);
+  border-color: var(--acf-color-primary);
+  border-style: dashed;
+  color: var(--acf-color-info-text);
+}
+
+.kb-batch__tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--acf-radius-sm);
+  background: transparent;
+  color: var(--acf-color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition-property: background-color, color;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.kb-batch__tree-toggle:hover {
+  background: var(--acf-color-border);
+  color: var(--acf-color-text);
+}
+
+.kb-batch__tree-toggle:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+.kb-batch__tree-toggle-spacer {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.kb-batch__tree-icon {
+  flex-shrink: 0;
+  font-size: var(--acf-font-md);
+  color: var(--acf-color-text-secondary);
+}
+
+.kb-batch__tree-row--selected .kb-batch__tree-icon,
+.kb-batch__tree-row--drop-target .kb-batch__tree-icon {
+  color: var(--acf-color-primary);
+}
+
+.kb-batch__tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
+}
+
+.kb-batch__tree-drop-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: var(--acf-fw-semibold);
+  padding: 1px var(--acf-space-1);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary);
+}
+
+.kb-batch__tree-count {
+  flex-shrink: 0;
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: var(--acf-color-neutral-bg);
+  color: var(--acf-color-neutral-text);
+}
+
+.kb-batch__tree-row--selected .kb-batch__tree-count {
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary);
+}
+
+/* ── Multi-File Batch Uploader ──────────────────────────────────────────── */
+
+.kb-batch__uploader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.kb-batch__controls-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: var(--acf-space-3);
+}
+
+.kb-batch__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+  min-width: 0;
+}
+
+.kb-batch__field-label {
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  color: var(--acf-color-text-secondary);
+}
+
+.kb-batch__dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-5) var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  border: 2px dashed var(--acf-color-border-strong);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text);
+  cursor: pointer;
+  transition-property: border-color, background-color, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.kb-batch__dropzone:hover {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-accent-soft);
+}
+
+.kb-batch__dropzone:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.kb-batch__dropzone--active {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-info-bg);
+  box-shadow: var(--acf-shadow-2);
+}
+
+.kb-batch__dropzone--disabled {
+  cursor: not-allowed;
+  opacity: var(--acf-opacity-disabled);
+}
+
+.kb-batch__dropzone-icon {
+  font-size: var(--acf-font-2xl);
+  color: var(--acf-color-primary);
+}
+
+.kb-batch__dropzone-title {
+  margin: 0;
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text);
+}
+
+.kb-batch__dropzone-desc {
+  margin: 0;
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  line-height: var(--acf-lh-snug);
+}
+
+.kb-batch__file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── Queued / Result File List ──────────────────────────────────────────── */
+
+.kb-batch__queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+}
+
+.kb-batch__file-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface);
+}
+
+.kb-batch__file-card--created {
+  border-color: var(--acf-color-success-border);
+  background: var(--acf-color-success-bg);
+}
+
+.kb-batch__file-card--failed,
+.kb-batch__file-card--rejected {
+  border-color: var(--acf-color-danger-border);
+  background: var(--acf-color-danger-bg);
+}
+
+.kb-batch__file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+}
+
+.kb-batch__file-main {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.kb-batch__file-name {
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-medium);
+  color: var(--acf-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-batch__file-meta {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kb-batch__file-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-1);
+}
+
+.kb-batch__file-error {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-danger-text);
+  line-height: var(--acf-lh-snug);
+  overflow-wrap: anywhere;
+}
+
+.kb-batch__file-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding: var(--acf-space-1) var(--acf-space-2);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-warning-bg);
+  border: 1px solid var(--acf-color-warning-border);
+  color: var(--acf-color-warning-text);
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-snug);
+}
+
+.kb-batch__file-warning-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--acf-space-1);
+  overflow-wrap: anywhere;
+}
+
+.kb-batch__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  padding-top: var(--acf-space-2);
+  border-top: 1px solid var(--acf-color-border);
+}
+
+.kb-batch__footer-summary {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Reindex Stale Modal ────────────────────────────────────────────────── */
+
+.kb-batch__reindex-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  margin-bottom: var(--acf-space-3);
+}
+
+.kb-batch__reindex-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+  margin-bottom: var(--acf-space-3);
+}
+
+.kb-batch__reindex-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: var(--acf-space-1);
+}
+
+.kb-batch__reindex-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface-raised);
+}
+
+.kb-batch__reindex-doc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.kb-batch__reindex-doc-title {
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-medium);
+  color: var(--acf-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-batch__reindex-doc-folder {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-tertiary);
+  font-family: var(--acf-font-family-mono);
+}
+
+/* ── Responsive & Reduced Motion ────────────────────────────────────────── */
+
+@media (max-width: 960px) {
+  .kb-batch__workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .kb-batch__controls-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kb-batch__health-bar-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-batch__bar-fill,
+  .kb-batch__tree-row,
+  .kb-batch__tree-toggle,
+  .kb-batch__dropzone {
+    transition-duration: 0.001ms !important;
+  }
+}

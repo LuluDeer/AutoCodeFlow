@@ -13,6 +13,8 @@
  *  - Bilingual zh/en copy resolved directly from `i18n.language` (zero unregistered `t()` keys).
  */
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -62,6 +64,8 @@ import { message } from '../../utils/toast';
 import { isImeComposingEvent } from './composer-triggers';
 import { isActiveElementEditable } from './useWorkbenchPowerKeys';
 import './plan-mode-bar.css';
+
+const PlanCrewChecklistDock = lazy(() => import('./PlanCrewChecklistDock'));
 
 type LocaleKey = 'zh' | 'en';
 type BusyAction = 'enter' | 'exit' | 'approve' | 'revise' | 'reject' | null;
@@ -1526,6 +1530,25 @@ export default function WorkbenchPlanModeBar({
                   </div>
                 ) : null}
               </>
+            ) : null}
+
+            {validSessionId && card?.id ? (
+              <Suspense fallback={null}>
+                <PlanCrewChecklistDock
+                  sessionId={validSessionId}
+                  cardId={card.id}
+                  baseAllowedTools={scopeTools}
+                  defaultObjective={sessionTitle || card.steps[0]?.title || null}
+                  disabled={!canMutate || isBusy}
+                  refreshKey={`${card.version}:${card.planDigest}:${refreshKey ?? ''}`}
+                  onChecklistApplied={() => {
+                    void fetchActivePlan(validSessionId, { notifyLoaded: true });
+                  }}
+                  onCrewDispatched={() => {
+                    void fetchActivePlan(validSessionId, { notifyLoaded: true });
+                  }}
+                />
+              </Suspense>
             ) : null}
           </div>
         ) : null}

@@ -60,6 +60,8 @@ export default {
   'palette.pageNav.incidentWarRoomDesc': 'Real-time incident war-room: unified timeline, responder roles, mitigations, and postmortem export',
   'nav.runbookPacks': 'Runbook Packs',
   'palette.pageNav.runbookPacksDesc': 'Curated runbook packs marketplace: preflight validation, one-click install, and custom manifests',
+  'nav.roundtables': 'Employee Roundtables',
+  'palette.pageNav.roundtablesDesc': 'Structured multi-employee roundtables: multi-round debates, @mention routing, stance synthesis, and SHA-256 decision minutes',
   'brand.edition': 'Enterprise',
   'brand.tagline': 'Enterprise task orchestration platform',
   'common.listSep.space': ' ',

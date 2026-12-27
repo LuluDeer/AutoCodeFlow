@@ -1,16 +1,16 @@
-import { Suspense, lazy, memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Space, Tooltip, Typography, theme } from 'antd';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Tooltip, Typography, theme } from 'antd';
 import { CheckOutlined, CopyOutlined, DownOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
   parseMarkdown,
   sanitizeUrl,
-  tableToCsv,
   tableToTsv,
   type InlineNode,
   type MarkdownBlock,
   type TableAlign,
 } from '../utils/markdown';
+import { stabilizeStreamingMarkdown } from '../utils/streaming-markdown-stabilizer';
 import { FONT_STACKS } from '../theme/tokens';
 import { copyText } from '../utils/clipboard';
 import { message } from '../utils/toast';
@@ -22,11 +22,8 @@ import CitationPill, {
   type MarkdownCitationItem,
 } from './markdown/CitationPill';
 import { useRichPreviewI18n } from './rich-preview/rich-preview-i18n';
+import InlineMarkdownTableExport from './workbench/InlineMarkdownTableExport';
 import '../i18n';
-
-const InlineMarkdownTableExport = lazy(
-  () => import('./workbench/InlineMarkdownTableExport'),
-);
 
 export type {
   CitationScoreTier,
@@ -217,7 +214,7 @@ function GfmTableCard({
 }) {
   const { t } = useTranslation();
   const { rt } = useRichPreviewI18n();
-  const [copiedMode, setCopiedMode] = useState<'tsv' | 'csv' | null>(null);
+  const [copiedTsv, setCopiedTsv] = useState(false);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -226,24 +223,105 @@ function GfmTableCard({
     };
   }, []);
 
-  const handleCopy = async (mode: 'tsv' | 'csv') => {
-    const payload =
-      mode === 'tsv'
-        ? tableToTsv(block.rawHeaders, block.rawRows)
-        : tableToCsv(block.rawHeaders, block.rawRows);
-    const ok = await copyText(payload);
+  const handleCopyTsv = async () => {
+    const ok = await copyText(tableToTsv(block.rawHeaders, block.rawRows));
     if (ok) {
-      setCopiedMode(mode);
-      message.success(mode === 'tsv' ? rt('richPreview.copiedTsv') : rt('richPreview.copiedCsv'));
+      setCopiedTsv(true);
+      message.success(rt('richPreview.copiedTsv'));
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopiedMode(null), 1800);
+      timerRef.current = window.setTimeout(() => setCopiedTsv(false), 1800);
     } else {
       message.error(t('common.copyFailed'));
     }
   };
 
+  const handleTableExport = (
+    action: 'copy-csv' | 'download-csv' | 'copy-markdown',
+    ok: boolean,
+  ) => {
+    if (action === 'copy-csv') {
+      if (ok) {
+        message.success(rt('richPreview.copiedCsv'));
+      } else {
+        message.error(t('common.copyFailed'));
+      }
+    }
+  };
+
   const toTextAlign = (align: TableAlign): React.CSSProperties['textAlign'] =>
     align ?? 'left';
+
+  const tableNode = (
+    <table
+      style={{
+        width: '100%',
+        borderCollapse: 'collapse',
+        fontSize: 12.5,
+        lineHeight: 1.5,
+      }}
+    >
+      <thead>
+        <tr
+          style={{
+            background: token.colorFillAlter,
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+          }}
+        >
+          {block.headers.map((headerNodes, colIdx) => (
+            <th
+              key={colIdx}
+              style={{
+                padding: '7px 12px',
+                fontWeight: 600,
+                textAlign: toTextAlign(block.aligns[colIdx] ?? null),
+                whiteSpace: 'nowrap',
+                color: token.colorText,
+                borderRight:
+                  colIdx < block.headers.length - 1
+                    ? `1px solid ${token.colorBorderSecondary}`
+                    : undefined,
+              }}
+            >
+              {renderInline(headerNodes, `${keyPrefix}-th-${colIdx}`, token, citationCtx)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {block.rows.map((row, rowIdx) => (
+          <tr
+            key={rowIdx}
+            style={{
+              background:
+                rowIdx % 2 === 1 ? token.colorFillQuaternary : token.colorBgContainer,
+              borderBottom:
+                rowIdx < block.rows.length - 1
+                  ? `1px solid ${token.colorBorderSecondary}`
+                  : undefined,
+            }}
+          >
+            {row.map((cellNodes, colIdx) => (
+              <td
+                key={colIdx}
+                style={{
+                  padding: '6px 12px',
+                  textAlign: toTextAlign(block.aligns[colIdx] ?? null),
+                  color: token.colorText,
+                  verticalAlign: 'top',
+                  borderRight:
+                    colIdx < row.length - 1
+                      ? `1px solid ${token.colorBorderSecondary}`
+                      : undefined,
+                }}
+              >
+                {renderInline(cellNodes, `${keyPrefix}-td-${rowIdx}-${colIdx}`, token, citationCtx)}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 
   return (
     <div
@@ -256,148 +334,44 @@ function GfmTableCard({
         background: token.colorBgContainer,
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 8,
-          padding: '4px 10px',
-          background: token.colorFillQuaternary,
-          borderBottom: `1px solid ${token.colorBorderSecondary}`,
-        }}
-      >
-        <Text type="secondary" style={{ fontSize: 11 }}>
-          {rt('richPreview.tableSummary', {
-            rows: block.rows.length,
-            cols: block.headers.length,
-          })}
-        </Text>
-        <Space size={4}>
+      <InlineMarkdownTableExport
+        embedded
+        headers={block.rawHeaders}
+        rows={block.rawRows}
+        alignments={block.aligns}
+        copyCsvTestId="markdown-table-copy-csv"
+        csvLineEnding={'\n'}
+        copyFn={(text) => copyText(text)}
+        onExport={handleTableExport}
+        headerLeading={
+          <Text type="secondary" style={{ fontSize: 11 }}>
+            {rt('richPreview.tableSummary', {
+              rows: block.rows.length,
+              cols: block.headers.length,
+            })}
+          </Text>
+        }
+        extraToolbarActions={
           <Tooltip title={rt('richPreview.copyTsvTip')}>
-            <Button
-              size="small"
-              type="text"
+            <button
+              type="button"
+              className="acf-w56-table-btn"
               data-testid="markdown-table-copy-tsv"
-              style={{ height: 22, paddingInline: 6, fontSize: 12 }}
-              icon={
-                copiedMode === 'tsv' ? (
-                  <CheckOutlined style={{ color: token.colorSuccess }} />
-                ) : (
-                  <CopyOutlined />
-                )
-              }
-              onClick={() => void handleCopy('tsv')}
+              data-status={copiedTsv ? 'ok' : undefined}
+              onClick={() => void handleCopyTsv()}
             >
-              {rt('richPreview.copyTsv')}
-            </Button>
-          </Tooltip>
-          <Button
-            size="small"
-            type="text"
-            data-testid="markdown-table-copy-csv"
-            style={{ height: 22, paddingInline: 6, fontSize: 12 }}
-            icon={
-              copiedMode === 'csv' ? (
-                <CheckOutlined style={{ color: token.colorSuccess }} />
+              {copiedTsv ? (
+                <CheckOutlined aria-hidden style={{ color: token.colorSuccess }} />
               ) : (
-                <CopyOutlined />
-              )
-            }
-            onClick={() => void handleCopy('csv')}
-          >
-            {rt('richPreview.copyCsv')}
-          </Button>
-        </Space>
-      </div>
-
-      <div style={{ overflowX: 'auto' }}>
-        {(() => {
-          const tableNode = (
-            <table
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                fontSize: 12.5,
-                lineHeight: 1.5,
-              }}
-            >
-              <thead>
-                <tr
-                  style={{
-                    background: token.colorFillAlter,
-                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                  }}
-                >
-                  {block.headers.map((headerNodes, colIdx) => (
-                    <th
-                      key={colIdx}
-                      style={{
-                        padding: '7px 12px',
-                        fontWeight: 600,
-                        textAlign: toTextAlign(block.aligns[colIdx] ?? null),
-                        whiteSpace: 'nowrap',
-                        color: token.colorText,
-                        borderRight:
-                          colIdx < block.headers.length - 1
-                            ? `1px solid ${token.colorBorderSecondary}`
-                            : undefined,
-                      }}
-                    >
-                      {renderInline(headerNodes, `${keyPrefix}-th-${colIdx}`, token, citationCtx)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {block.rows.map((row, rowIdx) => (
-                  <tr
-                    key={rowIdx}
-                    style={{
-                      background:
-                        rowIdx % 2 === 1 ? token.colorFillQuaternary : token.colorBgContainer,
-                      borderBottom:
-                        rowIdx < block.rows.length - 1
-                          ? `1px solid ${token.colorBorderSecondary}`
-                          : undefined,
-                    }}
-                  >
-                    {row.map((cellNodes, colIdx) => (
-                      <td
-                        key={colIdx}
-                        style={{
-                          padding: '6px 12px',
-                          textAlign: toTextAlign(block.aligns[colIdx] ?? null),
-                          color: token.colorText,
-                          verticalAlign: 'top',
-                          borderRight:
-                            colIdx < row.length - 1
-                              ? `1px solid ${token.colorBorderSecondary}`
-                              : undefined,
-                        }}
-                      >
-                        {renderInline(cellNodes, `${keyPrefix}-td-${rowIdx}-${colIdx}`, token, citationCtx)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          );
-          return (
-            <Suspense fallback={tableNode}>
-              <InlineMarkdownTableExport
-                headers={block.rawHeaders}
-                rows={block.rawRows}
-                alignments={block.aligns}
-              >
-                {tableNode}
-              </InlineMarkdownTableExport>
-            </Suspense>
-          );
-        })()}
-      </div>
+                <CopyOutlined aria-hidden />
+              )}
+              <span>{rt('richPreview.copyTsv')}</span>
+            </button>
+          </Tooltip>
+        }
+      >
+        {tableNode}
+      </InlineMarkdownTableExport>
     </div>
   );
 }
@@ -505,6 +479,8 @@ export interface MarkdownViewProps {
   citations?: MarkdownCitationItem[];
   /** 点击行内引用胶囊时的回调（例如在右侧检查面板停靠预览来源）。 */
   onSelectCitation?: (citation: MarkdownCitationItem) => void;
+  /** 流式增量渲染模式：自动闭合未完成的代码围栏、行内格式与表格，避免半成品语法闪烁。 */
+  streaming?: boolean;
 }
 
 /**
@@ -518,10 +494,15 @@ function MarkdownViewImpl({
   disableCollapse = false,
   citations,
   onSelectCitation,
+  streaming = false,
 }: MarkdownViewProps) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
-  const blocks = useMemo(() => parseMarkdown(source), [source]);
+  const effectiveSource = useMemo(
+    () => (streaming ? stabilizeStreamingMarkdown(source) : source),
+    [source, streaming],
+  );
+  const blocks = useMemo(() => parseMarkdown(effectiveSource), [effectiveSource]);
   const citationCtx = useMemo(
     () => buildCitationContext(citations, onSelectCitation),
     [citations, onSelectCitation],

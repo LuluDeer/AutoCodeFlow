@@ -60,6 +60,8 @@ export default {
   'palette.pageNav.incidentWarRoomDesc': '实时事故协作作战室：时间线汇总、角色指挥、处置动作与复盘草稿导出',
   'nav.runbookPacks': '运行手册包',
   'palette.pageNav.runbookPacksDesc': '精选运维运行手册与模板包市场：预检校验、一键安装与自定义清单注册',
+  'nav.roundtables': '多员工技术圆桌',
+  'palette.pageNav.roundtablesDesc': '多数字员工结构化协作圆桌：多轮讨论、@提及路由、立场聚合与 SHA-256 决议纪要',
   'brand.edition': '企业版',
   'brand.tagline': '企业级任务调度平台',
   'common.listSep.space': '　',

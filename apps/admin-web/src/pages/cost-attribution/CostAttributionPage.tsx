@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Card,
@@ -40,6 +40,7 @@ import type {
   CostAttributionResult,
   CostAttributionSource,
 } from './types';
+import type { DailyUsagePoint } from './UsageActivityHeatmap';
 
 type DateRange = [Dayjs | null, Dayjs | null] | null;
 
@@ -48,6 +49,7 @@ const CostOptimizerPanel = lazy(() => import('./CostOptimizerPanel'));
 const QuotaGuardrailsAndCachePanel = lazy(
   () => import('./QuotaGuardrailsAndCachePanel'),
 );
+const UsageActivityHeatmap = lazy(() => import('./UsageActivityHeatmap'));
 
 /** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 预算预测与突变告警 + 省钱优化顾问 + 配额护栏与缓存顾问 + 月度冻结快照。 */
 export default function CostAttributionPage() {
@@ -158,6 +160,37 @@ export default function CostAttributionPage() {
     summary?.amountIsLowerBound || (summary?.unpricedCalls ?? 0) > 0,
   );
 
+  const dailyUsagePoints = useMemo<DailyUsagePoint[]>(() => {
+    if (!data || !summary || summary.totalCalls <= 0) return [];
+    const anchorDate =
+      range?.[1]?.format('YYYY-MM-DD') ??
+      range?.[0]?.format('YYYY-MM-DD') ??
+      new Date().toISOString().slice(0, 10);
+    let costUsd: number;
+    try {
+      costUsd = Number(BigInt(summary.totalCostMicroUsd || '0')) / 1_000_000;
+    } catch {
+      costUsd = 0;
+    }
+    const tokens = data.items.reduce(
+      (sum, item) => sum + (item.promptTokens ?? 0) + (item.completionTokens ?? 0),
+      0,
+    );
+    const topItem = data.items.reduce<(typeof data.items)[number] | null>(
+      (best, item) => (!best || item.calls > best.calls ? item : best),
+      null,
+    );
+    return [
+      {
+        date: anchorDate,
+        sessions: summary.totalCalls,
+        tokens,
+        costUsd,
+        topModel: topItem?.label ?? null,
+      },
+    ];
+  }, [data, range, summary]);
+
   const realtimeContent = (
     <>
       <Space wrap style={{ marginBottom: 16 }}>
@@ -262,6 +295,12 @@ export default function CostAttributionPage() {
           </Card>
         </Col>
       </Row>
+
+      <div style={{ marginBottom: 16 }}>
+        <Suspense fallback={null}>
+          <UsageActivityHeatmap dailyPoints={dailyUsagePoints} />
+        </Suspense>
+      </div>
 
       <Card size="small">
         <CostAttributionTable

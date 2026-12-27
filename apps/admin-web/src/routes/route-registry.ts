@@ -862,6 +862,15 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: false,
     shellVisible: ['admin', 'user'],
   },
+  {
+    path: '/roundtables',
+    labelKey: 'nav.roundtables',
+    descriptionKey: 'palette.pageNav.roundtablesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin', 'user'],
+  },
 ];
 
 /** 路径 → 描述符，便于按路径查角色门槛。 */
@@ -937,6 +946,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/ops-briefing',
       '/briefing-schedules',
       '/incident-war-room',
+      '/roundtables',
       '/inbox',
       '/executions',
       '/tasks',

@@ -83,6 +83,7 @@ import ReferenceChipsBar, {
 import type { QuickSwitcherReferenceItem } from './CommandQuickSwitcherBar';
 
 const CommandQuickSwitcherBar = lazy(() => import('./CommandQuickSwitcherBar'));
+const EMPTY_QUICK_SWITCHER_REFS: readonly QuickSwitcherReferenceItem[] = [];
 import {
   appendWorkbenchReference,
   detectComposerTrigger,
@@ -826,29 +827,6 @@ function WorkbenchComposerImpl({
     updatePromptAndAutosave(next);
   };
 
-  const quickSwitcherRefs = useMemo<QuickSwitcherReferenceItem[]>(
-    () =>
-      references.map((ref) => ({
-        id: `${ref.kind}:${ref.id}`,
-        kind: ref.kind,
-        label: ref.label,
-        subtitle: ref.subtitle ?? null,
-        badge: ref.badge ?? null,
-        snippet: ref.insertToken ?? null,
-      })),
-    [references],
-  );
-
-  const handleRemoveQuickSwitcherRef = useCallback((compositeId: string) => {
-    const sep = compositeId.indexOf(':');
-    if (sep <= 0) return;
-    const kind = compositeId.slice(0, sep);
-    const id = compositeId.slice(sep + 1);
-    setReferences((prev) =>
-      prev.filter((item) => !(item.kind === kind && item.id === id)),
-    );
-  }, []);
-
   const handleInsertQuickTrigger = (prefix: string) => {
     if (disabled || sending || submittingRef.current) return;
     exitHistoryMode();
@@ -1428,9 +1406,7 @@ function WorkbenchComposerImpl({
 
       <Suspense fallback={null}>
         <CommandQuickSwitcherBar
-          references={quickSwitcherRefs}
-          onRemove={handleRemoveQuickSwitcherRef}
-          onClearAll={() => setReferences([])}
+          references={EMPTY_QUICK_SWITCHER_REFS}
           onInsertTrigger={handleInsertQuickTrigger}
           compact
           disabled={disabled || sending || resolvingRefs}

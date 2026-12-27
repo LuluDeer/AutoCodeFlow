@@ -28,6 +28,7 @@ import {
   shouldOfferFold,
 } from './code-block-helpers';
 import CodeTextPanel from './CodeTextPanel';
+import InlineChartCard, { isChartBlock } from './InlineChartCard';
 import InlineHtmlPreviewCard from './InlineHtmlPreviewCard';
 import { useMarkdownI18n } from './markdown-i18n';
 import MermaidDiagramCard from './MermaidDiagramCard';
@@ -71,6 +72,10 @@ export default function CodeBlockCard({ lang, text }: CodeBlockCardProps) {
 
   if (isMermaidBlock(lang)) {
     return <MermaidDiagramCard lang={lang} text={text} />;
+  }
+
+  if (isChartBlock(lang)) {
+    return <InlineChartCard lang={lang} text={text} />;
   }
 
   const inlinePreviewKind = detectInlinePreviewKind(lang, text);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -613,12 +614,15 @@ describe('QuotaGuardrailsAndCachePanel', () => {
     fireEvent.click(screen.getByTestId('eval-submit-btn'));
 
     await waitFor(() => {
-      expect(mockedApi.evaluateQuotaGuardrails).toHaveBeenCalledWith({
-        projectId: 'proj-checkout',
-        userId: '42',
-        estimatedRequestMicroUsd: 1_250_000,
-        estimatedRequestTokens: 12000,
-      });
+      expect(mockedApi.evaluateQuotaGuardrails).toHaveBeenCalledWith(
+        {
+          projectId: 'proj-checkout',
+          userId: '42',
+          estimatedRequestMicroUsd: 1_250_000,
+          estimatedRequestTokens: 12000,
+        },
+        expect.any(AbortSignal),
+      );
     });
 
     expect(await screen.findByTestId('eval-result-box')).toBeTruthy();
@@ -692,6 +696,7 @@ describe('QuotaGuardrailsAndCachePanel', () => {
           requestIntervalSec: 420,
           monthlyRequests: 10_000,
         }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -805,5 +810,167 @@ describe('QuotaGuardrailsAndCachePanel', () => {
     expect(
       (screen.getByTestId('lab-tools-input') as HTMLInputElement).value,
     ).toContain('run_sql_query');
+  });
+
+  it('guards Pre-Flight Quota Evaluator and Prompt Prefix Lab against out-of-order responses and aborts on unmount', async () => {
+    // 1. Out-of-order Pre-Flight Quota Evaluator race
+    let resolveEval1!: (val: EvaluateQuotaResponse) => void;
+    let resolveEval2!: (val: EvaluateQuotaResponse) => void;
+    const evalSignals: Array<AbortSignal | undefined> = [];
+
+    mockedApi.evaluateQuotaGuardrails
+      .mockImplementationOnce((_payload, signal) => {
+        evalSignals.push(signal);
+        return new Promise<EvaluateQuotaResponse>((resolve) => {
+          resolveEval1 = resolve;
+        });
+      })
+      .mockImplementationOnce((_payload, signal) => {
+        evalSignals.push(signal);
+        return new Promise<EvaluateQuotaResponse>((resolve) => {
+          resolveEval2 = resolve;
+        });
+      });
+
+    const { unmount } = renderPanel({ canManage: true });
+    await screen.findByTestId('preflight-evaluator-card');
+
+    const evalBtn = screen.getByTestId('eval-submit-btn');
+    act(() => {
+      evalBtn.click();
+      evalBtn.click();
+    });
+
+    await waitFor(() => {
+      expect(mockedApi.evaluateQuotaGuardrails).toHaveBeenCalledTimes(2);
+    });
+    expect(evalSignals[0]?.aborted).toBe(true);
+    expect(evalSignals[1]?.aborted).toBe(false);
+
+    // Newer request (#2: allow) resolves before stale request (#1: block)
+    await act(async () => {
+      resolveEval2({
+        decision: 'allow',
+        downgradeTargetModel: null,
+        evaluatedAt: '2026-12-27T04:01:00.000Z',
+        ledgerDegraded: false,
+        matchedBudgets: [],
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('eval-winning-decision').textContent,
+      ).toContain('allow');
+    });
+
+    await act(async () => {
+      resolveEval1({
+        decision: 'block',
+        downgradeTargetModel: null,
+        evaluatedAt: '2026-12-27T04:00:00.000Z',
+        ledgerDegraded: false,
+        matchedBudgets: [],
+      });
+    });
+
+    // Must keep newer #2 result, never overwritten by stale #1
+    expect(screen.getByTestId('eval-winning-decision').textContent).toContain(
+      'allow',
+    );
+
+    // 2. Out-of-order Prompt Prefix Lab race + unmount abort
+    let resolveLab1!: (val: AnalyzePromptPrefixResponse) => void;
+    let resolveLab2!: (val: AnalyzePromptPrefixResponse) => void;
+    const labSignals: Array<AbortSignal | undefined> = [];
+
+    mockedApi.analyzePromptPrefix
+      .mockImplementationOnce((_payload, signal) => {
+        labSignals.push(signal);
+        return new Promise<AnalyzePromptPrefixResponse>((resolve) => {
+          resolveLab1 = resolve;
+        });
+      })
+      .mockImplementationOnce((_payload, signal) => {
+        labSignals.push(signal);
+        return new Promise<AnalyzePromptPrefixResponse>((resolve) => {
+          resolveLab2 = resolve;
+        });
+      })
+      .mockImplementationOnce((_payload, signal) => {
+        labSignals.push(signal);
+        return new Promise<AnalyzePromptPrefixResponse>(() => {});
+      });
+
+    fireEvent.click(screen.getByText('Prompt 缓存前缀稳定性顾问'));
+    await screen.findByTestId('lab-system-prompt-input');
+    fireEvent.change(screen.getByTestId('lab-system-prompt-input'), {
+      target: { value: 'Static system instructions for FinOps.' },
+    });
+
+    const labBtn = screen.getByTestId('lab-analyze-btn');
+    act(() => {
+      labBtn.click();
+      labBtn.click();
+    });
+
+    await waitFor(() => {
+      expect(mockedApi.analyzePromptPrefix).toHaveBeenCalledTimes(2);
+    });
+    expect(labSignals[0]?.aborted).toBe(true);
+    expect(labSignals[1]?.aborted).toBe(false);
+
+    // Resolve newer #2 (score 91) before stale #1 (score 18)
+    await act(async () => {
+      resolveLab2({
+        ...SAMPLE_PREFIX_ANALYSIS,
+        stabilityScore: 91,
+        grade: 'excellent',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('lab-stability-score').textContent).toBe('91');
+    });
+
+    await act(async () => {
+      resolveLab1({
+        ...SAMPLE_PREFIX_ANALYSIS,
+        stabilityScore: 18,
+        grade: 'poor',
+      });
+    });
+
+    expect(screen.getByTestId('lab-stability-score').textContent).toBe('91');
+
+    // Start a 3rd in-flight request and verify unmount aborts its signal
+    fireEvent.click(screen.getByTestId('lab-analyze-btn'));
+    await waitFor(() => {
+      expect(mockedApi.analyzePromptPrefix).toHaveBeenCalledTimes(3);
+    });
+    expect(labSignals[2]?.aborted).toBe(false);
+
+    unmount();
+    expect(labSignals[2]?.aborted).toBe(true);
+  });
+
+  it('skips admin prompt-cache report API when canManage is false while keeping Prefix Analyzer Lab usable', async () => {
+    setLanguage('en');
+    renderPanel({ canManage: false, defaultSection: 'prompt-cache' });
+
+    const notice = await screen.findByTestId('cache-report-admin-notice');
+    expect(notice.textContent).toContain('Administrator');
+    expect(mockedApi.getPromptCacheReport).not.toHaveBeenCalled();
+
+    // Prompt Prefix Analyzer Lab remains fully usable for non-admin users
+    fireEvent.change(screen.getByTestId('lab-system-prompt-input'), {
+      target: { value: 'Static enterprise prompt prefix.' },
+    });
+    fireEvent.click(screen.getByTestId('lab-analyze-btn'));
+
+    await waitFor(() => {
+      expect(mockedApi.analyzePromptPrefix).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('lab-stability-score').textContent).toBe('42');
   });
 });

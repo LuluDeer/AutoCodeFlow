@@ -7,7 +7,7 @@
  *  3. Workspace Broadcast Banners Manager (`GET/POST/PATCH/DELETE /banners`)
  */
 import './runtime-ops/runtime-ops.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -82,9 +82,14 @@ import {
   type WorkspaceBannerView,
 } from '../../api/runtimeOps';
 import StateError from '../../components/StateError';
+import { isAdminUser, useAuthStore } from '../../store/auth';
 import { isFormValidationError, showApiError } from '../../utils/error';
 import { formatDateTime, formatDuration } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
+
+const TrafficLanesAndDiagnosticPanel = lazy(
+  () => import('./TrafficLanesAndDiagnosticPanel'),
+);
 
 const { Text } = Typography;
 
@@ -176,6 +181,7 @@ export default function RuntimeOpsPanel() {
     .toLowerCase()
     .startsWith('en');
   const bi = useCallback((zh: string, en: string) => (isEn ? en : zh), [isEn]);
+  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
 
   // ── 1. Event-Loop Watchdog State ─────────────────────────────────────────
   const [eventLoop, setEventLoop] = useState<EventLoopSnapshot | null>(null);
@@ -1316,6 +1322,10 @@ export default function RuntimeOpsPanel() {
           />
         )}
       </section>
+
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 5 }} />}>
+        <TrafficLanesAndDiagnosticPanel canManage={isAdmin} />
+      </Suspense>
 
       {/* ── Banner Create / Edit Modal ───────────────────────────────────── */}
       <Modal

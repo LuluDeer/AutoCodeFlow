@@ -72,6 +72,19 @@ export interface InlineMarkdownTableExportProps {
   fileName?: string;
   /** Pin the floating toolbar visible at all times instead of hover/focus reveal. */
   alwaysShowToolbar?: boolean;
+  /**
+   * Embedded inside an outer card (e.g. MarkdownView GfmTableCard): omits duplicate
+   * card border/margin and docks the toolbar statically above the table without overlapping `<th>`.
+   */
+  embedded?: boolean;
+  /** Optional leading content rendered on the left side of a docked toolbar (e.g. row/col summary). */
+  headerLeading?: ReactNode;
+  /** Optional extra action controls rendered before Copy CSV inside the toolbar. */
+  extraToolbarActions?: ReactNode;
+  /** Override `data-testid` for the Copy CSV button (defaults to `'inline-table-copy-csv'`). */
+  copyCsvTestId?: string;
+  /** Line ending for clipboard Copy CSV (`'\r\n'` by default, or `'\n'` for MarkdownView parity). */
+  csvLineEnding?: '\r\n' | '\n';
   /** Optional custom clipboard writer (defaults to `copyText` from `utils/clipboard`). */
   copyFn?: (text: string) => Promise<boolean>;
   /** Optional notification callback invoked after export attempts. */
@@ -508,6 +521,11 @@ function InlineMarkdownTableExportImpl({
   alignments: propAlignments,
   fileName = 'markdown-table',
   alwaysShowToolbar = false,
+  embedded = false,
+  headerLeading,
+  extraToolbarActions,
+  copyCsvTestId = 'inline-table-copy-csv',
+  csvLineEnding = '\r\n',
   copyFn = copyText,
   onExport,
   locale,
@@ -598,11 +616,14 @@ function InlineMarkdownTableExportImpl({
 
   const handleCopyCsv = useCallback(async () => {
     const data = resolveExportData();
-    const csv = serializeRowsToCsv(data.headers, data.rows, { includeBom: false });
+    const csv = serializeRowsToCsv(data.headers, data.rows, {
+      includeBom: false,
+      lineEnding: csvLineEnding,
+    });
     const ok = await copyFn(csv);
     flashFeedback('copy-csv', ok);
     onExport?.('copy-csv', ok);
-  }, [resolveExportData, copyFn, flashFeedback, onExport]);
+  }, [resolveExportData, csvLineEnding, copyFn, flashFeedback, onExport]);
 
   const handleDownloadCsv = useCallback(() => {
     const data = resolveExportData();
@@ -642,18 +663,16 @@ function InlineMarkdownTableExportImpl({
   }, [resolveExportData, copyFn, flashFeedback, onExport]);
 
   const handleToggleInteractive = useCallback(() => {
-    setInteractiveOpen((prev) => {
-      const next = !prev;
-      if (next && !hasExplicitData) {
-        setDomSnapshot(extractTableDataFromElement(sourceContainerRef.current));
-      }
-      if (!next) {
-        setSearchQuery('');
-        setSortState(null);
-      }
-      return next;
-    });
-  }, [hasExplicitData]);
+    const next = !interactiveOpen;
+    if (next && !hasExplicitData) {
+      setDomSnapshot(extractTableDataFromElement(sourceContainerRef.current));
+    }
+    if (!next) {
+      setSearchQuery('');
+      setSortState(null);
+    }
+    setInteractiveOpen(next);
+  }, [interactiveOpen, hasExplicitData]);
 
   const handleCycleSort = useCallback((columnIndex: number) => {
     setSortState((prev) => {
@@ -676,9 +695,16 @@ function InlineMarkdownTableExportImpl({
   return (
     <div
       data-testid="inline-markdown-table-export"
-      data-toolbar-pinned={alwaysShowToolbar ? 'true' : undefined}
+      data-embedded={embedded ? 'true' : undefined}
+      data-toolbar-pinned={alwaysShowToolbar || embedded ? 'true' : undefined}
       data-interactive={interactiveOpen ? 'true' : undefined}
-      className={['acf-w56-table-wrap', className ?? ''].filter(Boolean).join(' ')}
+      className={[
+        'acf-w56-table-wrap',
+        embedded ? 'acf-w56-table-wrap--embedded' : '',
+        className ?? '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       style={style}
     >
       <div
@@ -687,76 +713,82 @@ function InlineMarkdownTableExportImpl({
         data-testid="inline-table-toolbar"
         className="acf-w56-table-toolbar"
       >
-        <button
-          type="button"
-          className="acf-w56-table-btn"
-          data-testid="inline-table-copy-csv"
-          data-status={copyCsvStatus}
-          onClick={() => void handleCopyCsv()}
-        >
-          {copyCsvStatus === 'ok' ? (
-            <CheckOutlined aria-hidden />
-          ) : (
-            <CopyOutlined aria-hidden />
-          )}
-          <span>
-            {copyCsvStatus === 'ok'
-              ? copy.copiedCsv
-              : copyCsvStatus === 'error'
-                ? copy.copyFailed
-                : copy.copyCsv}
-          </span>
-        </button>
+        {headerLeading ? (
+          <div className="acf-w56-table-toolbar-lead">{headerLeading}</div>
+        ) : null}
+        <div className="acf-w56-table-toolbar-actions">
+          {extraToolbarActions}
+          <button
+            type="button"
+            className="acf-w56-table-btn"
+            data-testid={copyCsvTestId}
+            data-status={copyCsvStatus}
+            onClick={() => void handleCopyCsv()}
+          >
+            {copyCsvStatus === 'ok' ? (
+              <CheckOutlined aria-hidden />
+            ) : (
+              <CopyOutlined aria-hidden />
+            )}
+            <span>
+              {copyCsvStatus === 'ok'
+                ? copy.copiedCsv
+                : copyCsvStatus === 'error'
+                  ? copy.copyFailed
+                  : copy.copyCsv}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className="acf-w56-table-btn"
-          data-testid="inline-table-download-csv"
-          data-status={downloadCsvStatus}
-          onClick={handleDownloadCsv}
-        >
-          {downloadCsvStatus === 'ok' ? (
-            <CheckOutlined aria-hidden />
-          ) : (
-            <DownloadOutlined aria-hidden />
-          )}
-          <span>
-            {downloadCsvStatus === 'ok' ? copy.downloadedCsv : copy.downloadCsv}
-          </span>
-        </button>
+          <button
+            type="button"
+            className="acf-w56-table-btn"
+            data-testid="inline-table-download-csv"
+            data-status={downloadCsvStatus}
+            onClick={handleDownloadCsv}
+          >
+            {downloadCsvStatus === 'ok' ? (
+              <CheckOutlined aria-hidden />
+            ) : (
+              <DownloadOutlined aria-hidden />
+            )}
+            <span>
+              {downloadCsvStatus === 'ok' ? copy.downloadedCsv : copy.downloadCsv}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className="acf-w56-table-btn"
-          data-testid="inline-table-copy-md"
-          data-status={copyMdStatus}
-          onClick={() => void handleCopyMarkdown()}
-        >
-          {copyMdStatus === 'ok' ? (
-            <CheckOutlined aria-hidden />
-          ) : (
-            <FileMarkdownOutlined aria-hidden />
-          )}
-          <span>
-            {copyMdStatus === 'ok'
-              ? copy.copiedMarkdown
-              : copyMdStatus === 'error'
-                ? copy.copyFailed
-                : copy.copyMarkdown}
-          </span>
-        </button>
+          <button
+            type="button"
+            className="acf-w56-table-btn"
+            data-testid="inline-table-copy-md"
+            data-status={copyMdStatus}
+            onClick={() => void handleCopyMarkdown()}
+          >
+            {copyMdStatus === 'ok' ? (
+              <CheckOutlined aria-hidden />
+            ) : (
+              <FileMarkdownOutlined aria-hidden />
+            )}
+            <span>
+              {copyMdStatus === 'ok'
+                ? copy.copiedMarkdown
+                : copyMdStatus === 'error'
+                  ? copy.copyFailed
+                  : copy.copyMarkdown}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className="acf-w56-table-btn"
-          aria-pressed={interactiveOpen}
-          data-active={interactiveOpen ? 'true' : undefined}
-          data-testid="inline-table-toggle-interactive"
-          onClick={handleToggleInteractive}
-        >
-          <FilterOutlined aria-hidden />
-          <span>{interactiveOpen ? copy.closeSortFilter : copy.toggleSortFilter}</span>
-        </button>
+          <button
+            type="button"
+            className="acf-w56-table-btn"
+            aria-pressed={interactiveOpen}
+            data-active={interactiveOpen ? 'true' : undefined}
+            data-testid="inline-table-toggle-interactive"
+            onClick={handleToggleInteractive}
+          >
+            <FilterOutlined aria-hidden />
+            <span>{interactiveOpen ? copy.closeSortFilter : copy.toggleSortFilter}</span>
+          </button>
+        </div>
       </div>
 
       {interactiveOpen ? (

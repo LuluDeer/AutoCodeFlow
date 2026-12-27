@@ -50,6 +50,8 @@ import TransferDiffPreview from './capabilities-page/TransferDiffPreview';
 const CapabilitySurfaceConsentModal = lazy(
   () => import('../components/capabilities/CapabilitySurfaceConsentModal'),
 );
+
+const EMPTY_SURFACE_MANIFEST: Record<string, unknown> = Object.freeze({});
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -1050,7 +1052,7 @@ export default function CapabilitiesPage() {
             capabilityKey={activeSurfaceCap?.key}
             capabilityName={activeSurfaceCap?.label}
             currentVersion={activeSurfaceCap?.version}
-            previousManifest={hasSurfaceManifest ? {} : undefined}
+            previousManifest={hasSurfaceManifest ? EMPTY_SURFACE_MANIFEST : undefined}
             nextManifest={hasSurfaceManifest ? activeSurfaceCap?.manifest : undefined}
             allowAdminCriticalOverride={admin}
             onCancel={() => {

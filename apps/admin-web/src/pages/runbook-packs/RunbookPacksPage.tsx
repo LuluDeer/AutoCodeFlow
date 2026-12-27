@@ -149,6 +149,22 @@ function normalizeInstallParams(
   return out;
 }
 
+function serializePreflightInputs(opts: {
+  projectId: string | null;
+  slugPrefix: string;
+  params: Record<string, string | number | boolean>;
+}): string {
+  const sortedParams: Record<string, string | number | boolean> = {};
+  for (const key of Object.keys(opts.params).sort()) {
+    sortedParams[key] = opts.params[key];
+  }
+  return JSON.stringify({
+    projectId: opts.projectId ?? null,
+    slugPrefix: opts.slugPrefix,
+    params: sortedParams,
+  });
+}
+
 export function RunbookPacksPage() {
   const { i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
@@ -201,6 +217,9 @@ export function RunbookPacksPage() {
   );
   const [preflightData, setPreflightData] =
     useState<RunbookPackPreflightResponse | null>(null);
+  const [preflightFingerprint, setPreflightFingerprint] = useState<
+    string | null
+  >(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [preflightError, setPreflightError] = useState<unknown>(null);
 
@@ -461,6 +480,11 @@ export function RunbookPacksPage() {
       setPreflightLoading(true);
       setPreflightError(null);
       try {
+        const snapshotFingerprint = serializePreflightInputs({
+          projectId: opts.projectId,
+          slugPrefix: opts.slugPrefix,
+          params: opts.paramValues,
+        });
         const normalizedParams = normalizeInstallParams(pack, opts.paramValues);
         const res = await runbookPacksApi.preflightPack(
           pack.slug,
@@ -476,6 +500,7 @@ export function RunbookPacksPage() {
         );
         if (!preflightGuard.isLatest(seq)) return;
         setPreflightData(res);
+        setPreflightFingerprint(snapshotFingerprint);
       } catch (err) {
         if (controller.signal.aborted || !preflightGuard.isLatest(seq)) return;
         setPreflightError(err);
@@ -493,6 +518,7 @@ export function RunbookPacksPage() {
       const defaults = buildDefaultParams(pack);
       setInstallerPack(pack);
       setPreflightData(null);
+      setPreflightFingerprint(null);
       setPreflightError(null);
       setInstallProjectId(null);
       setInstallSlugPrefix('');
@@ -513,6 +539,7 @@ export function RunbookPacksPage() {
     preflightAbortRef.current?.abort();
     setInstallerPack(null);
     setPreflightData(null);
+    setPreflightFingerprint(null);
     setPreflightError(null);
     setInstallResult(null);
   }, []);
@@ -533,6 +560,26 @@ export function RunbookPacksPage() {
     installerPack,
   ]);
 
+  const currentPreflightFingerprint = useMemo(
+    () =>
+      serializePreflightInputs({
+        projectId: installProjectId,
+        slugPrefix: installSlugPrefix,
+        params: installParamValues,
+      }),
+    [installParamValues, installProjectId, installSlugPrefix],
+  );
+
+  const isPreflightStale = useMemo(
+    () =>
+      Boolean(
+        preflightData &&
+          preflightFingerprint !== null &&
+          currentPreflightFingerprint !== preflightFingerprint,
+      ),
+    [currentPreflightFingerprint, preflightData, preflightFingerprint],
+  );
+
   const installDisabledReason = useMemo(() => {
     if (!isAdmin) {
       return bi(
@@ -550,6 +597,12 @@ export function RunbookPacksPage() {
       return bi(
         '请等待预检完成',
         'Waiting for preflight check to complete',
+      );
+    }
+    if (isPreflightStale) {
+      return bi(
+        '安装参数已变更，请先点击「重新预检」后再执行安装',
+        'Install options changed since the last preflight. Re-run preflight before installing.',
       );
     }
     if (!preflightData.manifestVerified) {
@@ -585,6 +638,7 @@ export function RunbookPacksPage() {
     installCollisionStrategy,
     installResult,
     isAdmin,
+    isPreflightStale,
     preflightData,
     preflightLoading,
     riskAcknowledged,
@@ -1534,6 +1588,17 @@ export function RunbookPacksPage() {
               </div>
             ) : preflightData ? (
               <>
+                {isPreflightStale ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    data-testid="preflight-stale-alert"
+                    title={bi(
+                      '安装配置或参数已变更，当前预检结果已过期，请点击「重新预检」后再安装。',
+                      'Install options or parameters changed since the last preflight. Re-run preflight before installing.',
+                    )}
+                  />
+                ) : null}
                 <div className="acf-rp-preflight-meta">
                   <div className="acf-rp-kv">
                     <span className="acf-rp-kv-label">

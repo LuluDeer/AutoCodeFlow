@@ -9,7 +9,7 @@
  * - 私网 / 回环目标需显式开启 `allowPrivateNetwork`，云元数据地址恒拒；
  * - 本页面不展示、不 console 任何凭据明文。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
@@ -60,13 +60,17 @@ import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
 import LoadingState from '../../components/LoadingState';
 import PageHeader from '../../components/PageHeader';
+import PageSkeleton from '../../components/PageSkeleton';
 import { PageCanvas } from '../../components/ui/page-kit';
+import { isAdminUser, useAuthStore } from '../../store/auth';
 import type {
   McpCachedTool,
   McpClientStatus,
   McpClientView,
   McpInvokeResult,
 } from './types';
+
+const McpHubProfilesPanel = lazy(() => import('./McpHubProfilesPanel'));
 
 const { Text, Paragraph } = Typography;
 
@@ -731,7 +735,8 @@ function buildServerColumns(args: ServerColumnsArgs) {
 export function McpServersPage() {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
-  const [activeTab, setActiveTab] = useState<'servers' | 'health'>('servers');
+  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
+  const [activeTab, setActiveTab] = useState<'servers' | 'health' | 'hub'>('servers');
   const [list, setList] = useState<ListState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
   const [page, setPage] = useState(1);
@@ -858,7 +863,7 @@ export function McpServersPage() {
 
       <Tabs
         activeKey={activeTab}
-        onChange={(key) => setActiveTab(key as 'servers' | 'health')}
+        onChange={(key) => setActiveTab(key as 'servers' | 'health' | 'hub')}
         destroyOnHidden
         items={[
           {
@@ -914,6 +919,16 @@ export function McpServersPage() {
                   servers={list.status === 'ready' ? list.items : undefined}
                   onProbed={reload}
                 />
+              ) : null,
+          },
+          {
+            key: 'hub',
+            label: isEn ? 'Virtual Hub Profiles' : '虚拟 Hub 配置',
+            children:
+              activeTab === 'hub' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <McpHubProfilesPanel canManage={isAdmin} />
+                </Suspense>
               ) : null,
           },
         ]}

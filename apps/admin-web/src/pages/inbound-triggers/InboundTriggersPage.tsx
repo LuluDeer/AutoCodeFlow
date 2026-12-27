@@ -96,7 +96,12 @@ import { employeesApi, type Employee } from '../../api/employees';
 import { projectsApi, type ProjectViewRow } from '../../api/projects';
 import { tasksApi, type Task } from '../../api/tasks';
 import PageHeader from '../../components/PageHeader';
+import PageSkeleton from '../../components/PageSkeleton';
 import { PageCanvas } from '../../components/ui/page-kit';
+import { isAdminUser, useAuthStore } from '../../store/auth';
+const SourceInvestigationsAndEmailPanel = lazy(
+  () => import('./SourceInvestigationsAndEmailPanel'),
+);
 const InboundTriggerLiveInspectorDrawer = lazy(() =>
   import('./InboundTriggerLiveInspectorDrawer').then((m) => ({
     default: m.InboundTriggerLiveInspectorDrawer,
@@ -928,6 +933,8 @@ export function InboundTriggersPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // ── 新建 / 编辑弹窗状态 ──────────────────────────────────────────────────
+  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
+  const [activeSection, setActiveSection] = useState<'webhooks' | 'sources-email'>('webhooks');
   const [formOpen, setFormOpen] = useState(false);
   const [liveInspectorOpen, setLiveInspectorOpen] = useState(false);
   const [cronGovernanceOpen, setCronGovernanceOpen] = useState(false);
@@ -1960,6 +1967,16 @@ export function InboundTriggersPage() {
         }
       />
 
+      <Tabs
+        activeKey={activeSection}
+        onChange={(key) => setActiveSection(key as 'webhooks' | 'sources-email')}
+        data-testid="inbound-triggers-section-tabs"
+        items={[
+          {
+            key: 'webhooks',
+            label: isZh ? 'Webhook 入站触发器' : 'Webhook Triggers',
+            children: (
+              <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {/* 顶部轻量化指标概览 */}
       <Row gutter={[16, 16]}>
         <Col xs={12} md={6}>
@@ -2133,6 +2150,21 @@ export function InboundTriggersPage() {
           }}
         />
       </Card>
+              </Space>
+            ),
+          },
+          {
+            key: 'sources-email',
+            label: isZh ? '外部来源与邮件触发' : 'External Sources & Email',
+            children:
+              activeSection === 'sources-email' ? (
+                <Suspense fallback={<PageSkeleton />}>
+                  <SourceInvestigationsAndEmailPanel canManage={isAdmin} />
+                </Suspense>
+              ) : null,
+          },
+        ]}
+      />
 
       {/* 新建 / 编辑触发器弹窗 */}
       <Modal
