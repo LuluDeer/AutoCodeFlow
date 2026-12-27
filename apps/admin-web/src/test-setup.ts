@@ -105,13 +105,41 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
 //    构造 ResizeObserver 以跟踪容器尺寸；jsdom 不实现该 API，导致使用这些
 //    组件（ActivationStatsPage 等）的 20+ 个 vitest 用例在 render 阶段抛
 //    `ReferenceError: ResizeObserver is not defined`、断言找不到元素。
-//    与 matchMedia 同口径在 setup 单点建立最小桩：observe/unobserve/disconnect
-//    全部无副作用，不伪造尺寸回调（jsdom 本就没有布局，伪造反而会引入假信号）。
+//    注意**不能**是纯 no-op：WorkbenchShell.useContainerWidth 一旦检测到
+//    ResizeObserver 就改走 observer 分支、不再监听 window resize，而 R30
+//    布局单测是通过 `window.dispatchEvent(new Event('resize'))` 模拟容器变化
+//    的（pure no-op 会让 `resizeContainer()` 失效，2 条三栏算术用例红）。
+//    因此这个桩把 window resize 桥接给所有已 observe 的目标：一次性读
+//    getBoundingClientRect（测试自己 mock），不伪造额外尺寸信号。
 if (typeof globalThis !== 'undefined' && !globalThis.ResizeObserver) {
+  const roInstances = new Set<{ cb: ResizeObserverCallback; targets: Element[] }>();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', () => {
+      for (const inst of roInstances) {
+        if (!inst.targets.length) continue;
+        const entries = inst.targets.map(
+          (target) => ({ target, contentRect: target.getBoundingClientRect() }) as ResizeObserverEntry,
+        );
+        inst.cb(entries, inst as unknown as ResizeObserver);
+      }
+    });
+  }
   globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
+    private readonly inst: { cb: ResizeObserverCallback; targets: Element[] };
+    constructor(cb: ResizeObserverCallback) {
+      this.inst = { cb, targets: [] };
+      roInstances.add(this.inst);
+    }
+    observe(target: Element) {
+      if (!this.inst.targets.includes(target)) this.inst.targets.push(target);
+    }
+    unobserve(target: Element) {
+      this.inst.targets = this.inst.targets.filter((t) => t !== target);
+    }
+    disconnect() {
+      this.inst.targets = [];
+      roInstances.delete(this.inst);
+    }
   } as unknown as typeof globalThis.ResizeObserver;
 }
 
