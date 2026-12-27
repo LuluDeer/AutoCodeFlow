@@ -14,7 +14,8 @@ export default {
   'aiProviders.delete': 'Delete',
   'aiProviders.deleteConfirm': 'Deleting also removes its API key. Delete "{{id}}"?',
   'aiProviders.deleted': 'Deleted',
-  'aiProviders.description': 'Connect any OpenAI-compatible endpoint (baseUrl + key + model), declare its capabilities, then pick which model each purpose uses.',
+  'aiProviders.description':
+    'Connect any OpenAI-compatible endpoint (baseUrl + key + model), declare its capabilities, then pick which model each purpose uses.',
   'aiProviders.disabled': 'Disabled',
   'aiProviders.edit': 'Edit',
   'aiProviders.enabled': 'Enabled',
@@ -29,14 +30,17 @@ export default {
   'aiProviders.field.supportsVideo': 'This model supports video input',
   'aiProviders.field.timeoutMs': 'Timeout (ms)',
   'aiProviders.keyConfigured': 'Configured',
-  'aiProviders.keyKeepHint': 'Enter "***" to keep the stored key; clearing the field deletes the stored key',
+  'aiProviders.keyKeepHint':
+    'Enter "***" to keep the stored key; clearing the field deletes the stored key',
   'aiProviders.keyMissing': 'Missing',
   'aiProviders.legacy': 'Legacy',
-  'aiProviders.legacyHint': 'Derived from legacy config keys (not yet in the registry) — saving any entry switches to the registry',
+  'aiProviders.legacyHint':
+    'Derived from legacy config keys (not yet in the registry) — saving any entry switches to the registry',
   'aiProviders.loadFailed': 'Failed to load model providers',
   'aiProviders.routes.agent': 'Agent reasoning',
   'aiProviders.routes.analysis': 'Log analysis / health / schedule',
-  'aiProviders.routes.description': 'Empty = follow the global provider. Video lists only models marked as supporting video; Agent lists only OpenAI-compatible endpoints with tool calling.',
+  'aiProviders.routes.description':
+    'Empty = follow the global provider. Video lists only models marked as supporting video; Agent lists only OpenAI-compatible endpoints with tool calling.',
   'aiProviders.routes.followGlobal': 'Follow global',
   'aiProviders.routes.saved': 'Purpose assignment updated',
   'aiProviders.routes.title': 'Assign models by purpose',
@@ -48,7 +52,8 @@ export default {
   'aiProviders.videoNo': 'No',
   'aiProviders.videoYes': 'Yes',
   'apiKeys.alertDescPrefix': 'Send requests with the header ',
-  'apiKeys.alertDescSuffix': '. There are three scopes: read-only / read-only + task trigger / full (credential-management endpoints are always limited to authenticated user logins). Revocation takes effect immediately.',
+  'apiKeys.alertDescSuffix':
+    '. There are three scopes: read-only / read-only + task trigger / full (credential-management endpoints are always limited to authenticated user logins). Revocation takes effect immediately.',
   'apiKeys.alertMessage': 'For machine use cases like CI/CD calling the platform API',
   'apiKeys.col.actions': 'Actions',
   'apiKeys.col.expiresAt': 'Expires At',
@@ -61,14 +66,18 @@ export default {
   'apiKeys.create': 'New API Key',
   'apiKeys.createFail': 'Failed to create API Key',
   'apiKeys.delete': 'Delete',
-  'apiKeys.deleteConfirm': 'Deleting removes this key from the list permanently (the audit log is kept). Only revoked or expired keys can be deleted. Confirm deletion?',
+  'apiKeys.deleteConfirm':
+    'Deleting removes this key from the list permanently (the audit log is kept). Only revoked or expired keys can be deleted. Confirm deletion?',
   'apiKeys.deleteFail': 'Deletion failed, please try again later',
   'apiKeys.deletedMsg': 'API Key deleted',
   'apiKeys.field.allowTaskTrigger': 'Also allow task:trigger (single-task trigger endpoint)',
-  'apiKeys.field.allowTaskTriggerHint': 'Adds the task:trigger extra scope: the key may call POST /tasks/:id/trigger to trigger a single task (CI/CD dispatch). No other permissions are affected.',
+  'apiKeys.field.allowTaskTriggerHint':
+    'Adds the task:trigger extra scope: the key may call POST /tasks/:id/trigger to trigger a single task (CI/CD dispatch). No other permissions are affected.',
   'apiKeys.field.allowTaskLogs': 'Also allow task:logs (execution log read)',
-  'apiKeys.field.allowTaskLogsHint': 'Adds the task:logs extra scope: the key may read execution logs (REST pagination and the SSE stream). Without it, readonly / trigger keys get a 403 when reading logs.',
-  'apiKeys.field.manageLogsNote': 'A manage (full) key can read execution logs directly; task:logs is not required.',
+  'apiKeys.field.allowTaskLogsHint':
+    'Adds the task:logs extra scope: the key may read execution logs (REST pagination and the SSE stream). Without it, readonly / trigger keys get a 403 when reading logs.',
+  'apiKeys.field.manageLogsNote':
+    'A manage (full) key can read execution logs directly; task:logs is not required.',
   'apiKeys.field.expiresInDays': 'Validity (days, leave empty = never expires)',
   'apiKeys.field.expiresPlaceholder': 'Leave empty to never expire',
   'apiKeys.field.expiresTooltip': 'Once expired, requests using this key will return 401',
@@ -80,19 +89,16 @@ export default {
   'apiKeys.modal.ok': 'Create',
   'apiKeys.modal.title': 'New API Key',
   'apiKeys.neverExpires': 'Never expires',
-  'apiKeys.result.close': 'Close',
-  'apiKeys.result.copied': 'Copied',
-  'apiKeys.result.copyFail': 'Copy failed: the browser denied clipboard access (non-HTTPS or restricted permissions). Select the key text and copy it manually — it cannot be viewed again after you close this window.',
-  'apiKeys.result.copyKey': 'Copy key',
+  'apiKeys.result.copyFail':
+    'Copy failed: the browser denied clipboard access (non-HTTPS or restricted permissions). Select the key text and copy it manually — it cannot be viewed again after you close this window.',
   'apiKeys.result.name': 'Name: ',
   'apiKeys.result.prefix': 'Prefix: ',
-  'apiKeys.result.savedOk': 'I\'ve saved the key',
   'apiKeys.result.scope': 'Scope: ',
   'apiKeys.result.title': 'API Key created',
-  'apiKeys.result.warnDesc': 'For security, the server stores only the SHA-256 hash of the key; this plaintext cannot be viewed again after you close this window. Please copy and store it securely now.',
   'apiKeys.result.warnTitle': 'This is shown only once',
   'apiKeys.revoke': 'Revoke',
-  'apiKeys.revokeConfirm': 'After revoking, requests using this key will immediately receive 401 and cannot be restored. Confirm revocation?',
+  'apiKeys.revokeConfirm':
+    'After revoking, requests using this key will immediately receive 401 and cannot be restored. Confirm revocation?',
   'apiKeys.revokeFail': 'Revocation failed, please try again later',
   'apiKeys.revokedMsg': 'API Key revoked; requests using this key will now receive 401',
   'apiKeys.scope.manage': 'Full (except credential management)',
@@ -105,9 +111,12 @@ export default {
   'apiKeys.status.expired': 'Expired',
   'apiKeys.status.revoked': 'Revoked',
   'apiKeys.title': 'API Keys (Restricted Machine Credentials)',
-  'apiKeys.usageHint': 'These keys are the credentials for the CLI and MCP: put one in ACF_TOKEN for `acf`, or in AUTOCODEFLOW_API_TOKEN for the MCP server. The plaintext is shown once, in the creation dialog.',
-  'eventSub.alertDesc': 'The event envelope { event, occurredAt, data } carries three headers X-AutoCodeFlow-Event / X-AutoCodeFlow-Timestamp / X-Hub-Signature-256 (signature = HMAC_SHA256(secret, timestamp + "." + raw body)). Delivery times out after 10s and redirects are not followed; on failure it retries 3 times with 1s/2s/4s backoff before landing in the dead-letter queue. The secret reads back masked as ****** always.',
-  'eventSub.alertMessage': 'Platform events can be subscribed and pushed to external endpoints as signed webhooks (e.g. a CI workflow triggered on task failure).',
+  'apiKeys.usageHint':
+    'These keys are the credentials for the CLI and MCP: put one in ACF_TOKEN for `acf`, or in AUTOCODEFLOW_API_TOKEN for the MCP server. The plaintext is shown once, in the creation dialog.',
+  'eventSub.alertDesc':
+    'The event envelope { event, occurredAt, data } carries three headers X-AutoCodeFlow-Event / X-AutoCodeFlow-Timestamp / X-Hub-Signature-256 (signature = HMAC_SHA256(secret, timestamp + "." + raw body)). Delivery times out after 10s and redirects are not followed; on failure it retries 3 times with 1s/2s/4s backoff before landing in the dead-letter queue. The secret reads back masked as ****** always.',
+  'eventSub.alertMessage':
+    'Platform events can be subscribed and pushed to external endpoints as signed webhooks (e.g. a CI workflow triggered on task failure).',
   'eventSub.apiKey.copy': 'Copy Secret',
   'eventSub.cancel': 'Cancel',
   'eventSub.col.action': 'Action',
@@ -116,12 +125,15 @@ export default {
   'eventSub.col.eventTypes': 'Event Types',
   'eventSub.col.url': 'URL',
   'eventSub.create': 'New Subscription',
-  'eventSub.createAdminOnly': 'Only administrators can create event subscriptions (outbound channels are an admin surface); you can still view your own subscriptions and dead letters.',
+  'eventSub.createAdminOnly':
+    'Only administrators can create event subscriptions (outbound channels are an admin surface); you can still view your own subscriptions and dead letters.',
   'eventSub.createFail': 'Failed to create subscription. Check the URL and network.',
-  'eventSub.createResult.alertDesc': 'A custom secret was not provided, so the server generated one. This key is shown in this window only once and cannot be viewed again after closing (reads always show ******). Copy and store it securely now — subscribers must use it to verify the X-Hub-Signature-256 signature.',
+  'eventSub.createResult.alertDesc':
+    'A custom secret was not provided, so the server generated one. This key is shown in this window only once and cannot be viewed again after closing (reads always show ******). Copy and store it securely now — subscribers must use it to verify the X-Hub-Signature-256 signature.',
   'eventSub.createResult.alertTitle': 'Signing secret shown only once',
   'eventSub.createResult.copied': 'Copied',
-  'eventSub.createResult.copyFail': 'Copy failed: the browser denied clipboard access (non-HTTPS or restricted permissions). Select the secret text and copy it manually — it cannot be viewed again after you close this window.',
+  'eventSub.createResult.copyFail':
+    'Copy failed: the browser denied clipboard access (non-HTTPS or restricted permissions). Select the secret text and copy it manually — it cannot be viewed again after you close this window.',
   'eventSub.createResult.saved': 'I have saved the secret',
   'eventSub.createResult.title': 'Subscription created',
   'eventSub.createResult.urlLabel': 'URL:',
@@ -131,20 +143,24 @@ export default {
   'eventSub.deadLetter.col.event': 'Event',
   'eventSub.deadLetter.col.payload': 'Payload',
   'eventSub.deadLetter.col.time': 'Time',
-  'eventSub.deadLetter.empty': 'No dead-letters for this subscription (delivery healthy or all replayed)',
+  'eventSub.deadLetter.empty':
+    'No dead-letters for this subscription (delivery healthy or all replayed)',
   'eventSub.deadLetter.loadFail': 'Failed to load dead-letter list',
   'eventSub.deadLetter.replay': 'Replay',
   'eventSub.deadLetter.replayConfirm': 'Replay this dead-letter?',
-  'eventSub.deadLetter.replayConfirmDesc': 'Resigns and dispatches once with the subscription\'s current URL and secret (no auto-retry). On success the dead-letter is removed; on failure it is kept for another replay.',
+  'eventSub.deadLetter.replayConfirmDesc':
+    "Resigns and dispatches once with the subscription's current URL and secret (no auto-retry). On success the dead-letter is removed; on failure it is kept for another replay.",
   'eventSub.deadLetter.replayFail': 'Replay failed: {{error}} (dead-letter kept, can retry)',
   'eventSub.deadLetter.replayReqFail': 'Replay request failed, dead-letter kept for retry',
   'eventSub.deadLetter.replaySuccess': 'Replay succeeded, dead-letter removed',
-  'eventSub.deadLetter.sectionDesc': 'Events that fail all 3 deliveries are placed whole into the dead-letter queue (after in-process 1s/2s/4s backoff retries are exhausted), and can be manually replayed.',
+  'eventSub.deadLetter.sectionDesc':
+    'Events that fail all 3 deliveries are placed whole into the dead-letter queue (after in-process 1s/2s/4s backoff retries are exhausted), and can be manually replayed.',
   'eventSub.deadLetter.sectionTitle': 'Dead-Letter Queue',
   'eventSub.delete': 'Delete',
   'eventSub.deleteAria': 'Delete this event subscription',
   'eventSub.deleteConfirm': 'Delete this subscription?',
-  'eventSub.deleteConfirmDesc': 'Deleting stops deliveries and removes associated dead-letters. This cannot be undone.',
+  'eventSub.deleteConfirmDesc':
+    'Deleting stops deliveries and removes associated dead-letters. This cannot be undone.',
   'eventSub.deleteFail': 'Failed to delete subscription',
   'eventSub.deleted': 'Subscription deleted (associated dead-letters cascaded)',
   'eventSub.disabled': 'Subscription disabled',
@@ -157,14 +173,14 @@ export default {
   'eventSub.eventType.executorOffline': 'Executor offline (executor.offline)',
   'eventSub.eventType.executorOnline': 'Executor online (executor.online)',
   'eventSub.eventType.agentSessionFinished': 'Employee session finished (agent.session.finished)',
-  'eventSub.eventType.agentSessionEscalated': 'Employee session escalated (agent.session.escalated)',
+  'eventSub.eventType.agentSessionEscalated':
+    'Employee session escalated (agent.session.escalated)',
   'eventSub.eventType.orchestrationNodeRunCompleted':
     'Orchestration node completed (orchestration.node.run.completed)',
-  'eventSub.eventType.orchestrationRunFinished': 'Orchestration run finished (orchestration.run.finished)',
-  'eventSub.eventType.orchestrationGateDecided':
-    'Gate decision (orchestration.gate.decided)',
-  'eventSub.eventType.orchestrationMergeDecided':
-    'Merge decision (orchestration.merge.decided)',
+  'eventSub.eventType.orchestrationRunFinished':
+    'Orchestration run finished (orchestration.run.finished)',
+  'eventSub.eventType.orchestrationGateDecided': 'Gate decision (orchestration.gate.decided)',
+  'eventSub.eventType.orchestrationMergeDecided': 'Merge decision (orchestration.merge.decided)',
   'eventSub.eventType.orchestrationTaskCompleted':
     'Script/SOP task completed (orchestration.task.completed)',
   'eventSub.field.enabled': 'Enabled',
@@ -174,15 +190,18 @@ export default {
   'eventSub.field.secret': 'Signing Secret',
   'eventSub.field.secretCreatePlaceholder': 'Leave empty = server generates',
   'eventSub.field.secretEditPlaceholder': 'Leave empty to keep the current secret',
-  'eventSub.field.secretExtra': 'Subscribers verify the X-Hub-Signature-256 signature with this secret (HMAC_SHA256(secret, `${timestamp}.${rawBody}`)).',
+  'eventSub.field.secretExtra':
+    'Subscribers verify the X-Hub-Signature-256 signature with this secret (HMAC_SHA256(secret, `${timestamp}.${rawBody}`)).',
   'eventSub.field.secretMin': 'At least 16 characters',
   'eventSub.field.secretOptional': '(optional)',
-  'eventSub.field.secretTooltip': 'Leave empty = server generates a 64-char hex secret echoed once in the create response; fill in to use a custom secret (≥16 chars). Leave empty when editing to keep the current secret.',
+  'eventSub.field.secretTooltip':
+    'Leave empty = server generates a 64-char hex secret echoed once in the create response; fill in to use a custom secret (≥16 chars). Leave empty when editing to keep the current secret.',
   'eventSub.field.url': 'Push URL',
   'eventSub.field.urlMax': 'URL must be at most 2048 characters',
   'eventSub.field.urlPattern': 'Must be a public http(s) address',
   'eventSub.field.urlRequired': 'Please enter a push URL',
-  'eventSub.field.urlTooltip': 'The server performs deep SSRF validation (rejects internal/loopback/link-local/cloud-metadata addresses per resolved DNS), returning 400 for invalid addresses.',
+  'eventSub.field.urlTooltip':
+    'The server performs deep SSRF validation (rejects internal/loopback/link-local/cloud-metadata addresses per resolved DNS), returning 400 for invalid addresses.',
   'eventSub.loadFail': 'Failed to load event subscription list',
   'eventSub.modal.createOk': 'Create',
   'eventSub.modal.createTitle': 'New Subscription',
@@ -221,7 +240,8 @@ export default {
   'priceSettings.field.providerPlaceholder': 'e.g. openai',
   'priceSettings.field.providerRequired': 'Enter a provider',
   'priceSettings.field.tooLong': 'At most 128 characters',
-  'priceSettings.honestNote': 'Prices are used to convert token usage into cost. If there is no token sample, the cost dashboard still shows "not converted" — that is a data state, not a missing price.',
+  'priceSettings.honestNote':
+    'Prices are used to convert token usage into cost. If there is no token sample, the cost dashboard still shows "not converted" — that is a data state, not a missing price.',
   'priceSettings.loadFail': 'Failed to load price list',
   'priceSettings.modalTitle': 'Add / overwrite price',
   'priceSettings.ok': 'Save',
@@ -240,10 +260,12 @@ export default {
   'security.password.current': 'Current Password',
   'security.password.currentPlaceholder': 'Enter your current password',
   'security.password.currentRequired': 'Please enter your current password',
-  'security.password.intro': 'After changing your password, all signed-in sessions are revoked; sign in again with the new password.',
+  'security.password.intro':
+    'After changing your password, all signed-in sessions are revoked; sign in again with the new password.',
   'security.password.mismatch': 'The two passwords do not match',
   'security.password.new': 'New Password',
-  'security.password.newPlaceholder': 'At least 8 chars with an uppercase letter, a digit and a special character',
+  'security.password.newPlaceholder':
+    'At least 8 chars with an uppercase letter, a digit and a special character',
   'security.password.newRequired': 'Please enter a new password',
   'security.password.submit': 'Change Password',
   'security.password.title': 'Change Password',
@@ -254,7 +276,8 @@ export default {
   'security.session.empty': 'No active sessions',
   'security.session.loadFail': 'Failed to load sign-in sessions',
   'security.session.local': 'This Device',
-  'security.session.noteDesc': 'After revocation, the refresh token of that device is immediately invalidated (the next request will require signing in again).',
+  'security.session.noteDesc':
+    'After revocation, the refresh token of that device is immediately invalidated (the next request will require signing in again).',
   'security.session.noteLabel': 'Note',
   'security.session.otherTag': 'Other',
   'security.session.othersRevoked': 'Revoked all other sessions',
@@ -267,20 +290,24 @@ export default {
   'security.session.revokeOthersAll': 'Revoke all others ({{count}})',
   'security.session.revokeOthersAllUnknown': 'Revoke all others (—)',
   'security.session.revokeOthersConfirm': 'Revoke all other sessions?',
-  'security.session.revokeOthersConfirmDesc': 'All sign-ins except this device will be force-signed-out.',
+  'security.session.revokeOthersConfirmDesc':
+    'All sign-ins except this device will be force-signed-out.',
   'security.session.revokeOthersFail': 'Batch revoke failed. Please refresh and try again.',
   'security.session.revokeOthersOk': 'Revoke Others',
   'security.session.revoked': 'Session revoked',
   'security.session.title': 'Sign-in Devices & Sessions',
-  'security.title': 'Manage the password, two-step verification and sign-in sessions of your account (available to all users, affects only your own account)',
+  'security.title':
+    'Manage the password, two-step verification and sign-in sessions of your account (available to all users, affects only your own account)',
   'security.totp.alertEnabled': 'Enabled',
-  'security.totp.alertEnabledDesc': 'In addition to your password, you must enter the 6-digit authenticator code to sign in.',
+  'security.totp.alertEnabledDesc':
+    'In addition to your password, you must enter the 6-digit authenticator code to sign in.',
   'security.totp.cancel': 'Cancel',
   'security.totp.codeLabel': 'Authenticator code',
   'security.totp.codePlaceholder': 'Enter the 6-digit authenticator code',
   'security.totp.disable': 'Disable 2FA',
   'security.totp.disableConfirm': 'Disable two-factor authentication?',
-  'security.totp.disableConfirmDesc': 'After disabling, sign-in requires only a password, reducing security.',
+  'security.totp.disableConfirmDesc':
+    'After disabling, sign-in requires only a password, reducing security.',
   'security.totp.disableFail': 'Disable failed. Please confirm your password and try again.',
   'security.totp.disableOk': 'Disable',
   'security.totp.disablePlaceholder': 'Enter your password to confirm disabling',
@@ -288,21 +315,26 @@ export default {
   'security.totp.disabled': 'Two-factor authentication disabled',
   'security.totp.enableFail': 'Enable failed. Please check the code and try again.',
   'security.totp.enabled': 'Two-factor authentication enabled',
-  'security.totp.intro': 'Once enabled, login requires "password + authenticator code" two-factor verification. Use any TOTP authenticator such as Google Authenticator or Microsoft Authenticator.',
+  'security.totp.intro':
+    'Once enabled, login requires "password + authenticator code" two-factor verification. Use any TOTP authenticator such as Google Authenticator or Microsoft Authenticator.',
   'security.totp.passwordLabel': 'Confirm password',
   'security.totp.secretLabel': 'Secret: ',
   'security.totp.setupFail': 'Failed to obtain the binding secret. Please try again later.',
   'security.totp.startBind': 'Start Binding',
   'security.totp.step1': 'Step 1: Add the key in your authenticator',
-  'security.totp.step1Hint': 'Can\'t scan a QR code? Paste the otpauth link below into your authenticator, or enter the key manually:',
+  'security.totp.step1Hint':
+    "Can't scan a QR code? Paste the otpauth link below into your authenticator, or enter the key manually:",
   'security.totp.title': 'Two-Factor Authentication (TOTP)',
   'security.totp.verifyEnable': 'Verify & Enable',
-  'sysSettings.agentTrigger.cronHint': 'Runs at minute 5 of every hour; only the scheduling leader node takes effect',
+  'sysSettings.agentTrigger.cronHint':
+    'Runs at minute 5 of every hour; only the scheduling leader node takes effect',
   'sysSettings.agentTrigger.cronValue': 'Current schedule: {{cron}}',
-  'sysSettings.agentTrigger.intro': 'Controls whether the admin Agent automatically inspects the environment on a schedule. This switch only affects scheduled triggers; event triggers and manually started sessions remain available.',
+  'sysSettings.agentTrigger.intro':
+    'Controls whether the admin Agent automatically inspects the environment on a schedule. This switch only affects scheduled triggers; event triggers and manually started sessions remain available.',
   'sysSettings.agentTrigger.loadFail': 'Failed to load scheduled inspection configuration',
   'sysSettings.agentTrigger.loading': 'Loading…',
-  'sysSettings.agentTrigger.offHint': 'Turning it off only stops scheduled inspections; event-triggered and manually started Agent sessions remain available.',
+  'sysSettings.agentTrigger.offHint':
+    'Turning it off only stops scheduled inspections; event-triggered and manually started Agent sessions remain available.',
   'sysSettings.agentTrigger.retry': 'Reload',
   'sysSettings.agentTrigger.saveFail': 'Failed to save scheduled inspection settings',
   'sysSettings.agentTrigger.saved': 'Scheduled inspection settings saved',
@@ -312,20 +344,26 @@ export default {
   'sysSettings.agentTrigger.switch': 'Enable scheduled environment inspection',
   'sysSettings.agentTrigger.title': 'Scheduled environment inspection',
   'sysSettings.agentTrigger.unknown': 'Load failed — unavailable',
-  'sysSettings.ai.adminDetail': 'Reading and saving AI config is admin-only. Contact an admin to enable or adjust AI analysis for task failures.',
+  'sysSettings.ai.adminDetail':
+    'Reading and saving AI config is admin-only. Contact an admin to enable or adjust AI analysis for task failures.',
   'sysSettings.ai.adminOnly': 'Only admins can view and configure AI analysis',
-  'sysSettings.ai.analysisNote': 'When a task fails, AI automatically analyzes the error logs and provides fix suggestions, shown on the execution detail page.',
+  'sysSettings.ai.analysisNote':
+    'When a task fails, AI automatically analyzes the error logs and provides fix suggestions, shown on the execution detail page.',
   'sysSettings.ai.apiKeyConfiguredPlaceholder': 'Configured, leave blank to keep unchanged',
   'sysSettings.ai.apiKeyLabel': 'API Key',
   'sysSettings.ai.apiKeyPlaceholder': 'Enter API Key',
-  'sysSettings.ai.apiKeyTooltip': 'A new value overwrites the saved key; leave blank to keep it unchanged',
+  'sysSettings.ai.apiKeyTooltip':
+    'A new value overwrites the saved key; leave blank to keep it unchanged',
   'sysSettings.ai.baseUrlLabel': 'API Base URL',
-  'sysSettings.ai.baseUrlTooltip': 'Can be replaced with OpenAI-format compatible endpoints such as DeepSeek, Qwen',
+  'sysSettings.ai.baseUrlTooltip':
+    'Can be replaced with OpenAI-format compatible endpoints such as DeepSeek, Qwen',
   'sysSettings.ai.configured': 'Configured',
-  'sysSettings.ai.desc': 'Configure AI analysis for task failures, supporting OpenAI-compatible interfaces and local Ollama.',
+  'sysSettings.ai.desc':
+    'Configure AI analysis for task failures, supporting OpenAI-compatible interfaces and local Ollama.',
   'sysSettings.ai.loadFail': 'Failed to load AI config',
   'sysSettings.ai.modelLabel': 'Model name',
-  'sysSettings.ai.numberInvalid': '{{field}} must be an integer between {{min}} and {{max}} (leave empty to restore the default)',
+  'sysSettings.ai.numberInvalid':
+    '{{field}} must be an integer between {{min}} and {{max}} (leave empty to restore the default)',
   'sysSettings.ai.ollamaHostLabel': 'Ollama Host',
   'sysSettings.ai.ollamaSection': 'Ollama settings',
   'sysSettings.ai.openaiSection': 'OpenAI settings',
@@ -335,15 +373,20 @@ export default {
   'sysSettings.ai.provider.openaiOption': 'OpenAI / compatible interfaces (e.g. DeepSeek)',
   'sysSettings.ai.provider.qwenOption': 'Qwen (supports image and video understanding)',
   'sysSettings.ai.providerLabel': 'AI provider',
-  'sysSettings.ai.qwenBaseUrlTooltip': 'DashScope\'s OpenAI-compatible endpoint; outbound requests go through the same SSRF guard and DNS pinning as OpenAI',
+  'sysSettings.ai.qwenBaseUrlTooltip':
+    "DashScope's OpenAI-compatible endpoint; outbound requests go through the same SSRF guard and DNS pinning as OpenAI",
   'sysSettings.ai.qwenMaxTokensLabel': 'Max output tokens',
-  'sysSettings.ai.qwenMaxTokensTooltip': 'Independent of OpenAI\'s 500-token cap — multimodal reasoning needs a larger output budget',
-  'sysSettings.ai.qwenModelTooltip': 'Multimodal model name, e.g. qwen-vl-max (better) or qwen-vl-plus (cheaper)',
-  'sysSettings.ai.qwenMultimodalDetail': 'The center agent uses it to "watch" screen recordings and screenshots uploaded by executor agents, deciding whether the SOP is unclear, the page structure changed, or the environment is at fault. qwen-vl-max or qwen-vl-plus recommended.',
+  'sysSettings.ai.qwenMaxTokensTooltip':
+    "Independent of OpenAI's 500-token cap — multimodal reasoning needs a larger output budget",
+  'sysSettings.ai.qwenModelTooltip':
+    'Multimodal model name, e.g. qwen-vl-max (better) or qwen-vl-plus (cheaper)',
+  'sysSettings.ai.qwenMultimodalDetail':
+    'The center agent uses it to "watch" screen recordings and screenshots uploaded by executor agents, deciding whether the SOP is unclear, the page structure changed, or the environment is at fault. qwen-vl-max or qwen-vl-plus recommended.',
   'sysSettings.ai.qwenMultimodalHint': 'Qwen supports image and video understanding',
   'sysSettings.ai.qwenSection': 'Qwen settings (multimodal)',
   'sysSettings.ai.qwenTimeoutLabel': 'Request timeout (ms)',
-  'sysSettings.ai.qwenTimeoutTooltip': 'Video understanding is much slower than plain text (upload + inference can take tens of seconds); default 120s',
+  'sysSettings.ai.qwenTimeoutTooltip':
+    'Video understanding is much slower than plain text (upload + inference can take tens of seconds); default 120s',
   'sysSettings.ai.save': 'Save config',
   'sysSettings.ai.saveFail': 'Failed to save AI config',
   'sysSettings.ai.saved': 'AI config saved',
@@ -357,7 +400,6 @@ export default {
   'sysSettings.config.added': 'Config added',
   'sysSettings.config.col.desc': 'Description',
   'sysSettings.config.col.key': 'Key',
-  'sysSettings.config.col.tag': 'Tag',
   'sysSettings.config.col.type': 'Type',
   'sysSettings.config.col.value': 'Value',
   'sysSettings.config.empty': 'No configuration entries',
@@ -368,7 +410,8 @@ export default {
   'sysSettings.config.deleteConfirm': 'Delete this config?',
   'sysSettings.config.deleteFail': 'Failed to delete config',
   'sysSettings.config.deleted': 'Deleted',
-  'sysSettings.config.desc': 'Manage runtime config items, with hot-reload support. Sensitive values (e.g. keys) render as ••••••',
+  'sysSettings.config.desc':
+    'Manage runtime config items, with hot-reload support. Sensitive values (e.g. keys) render as ••••••',
   'sysSettings.config.edit': 'Edit',
   'sysSettings.config.editAdminOnly': 'Only admins can edit config',
   'sysSettings.config.editAria': 'Edit this system config',
@@ -376,15 +419,15 @@ export default {
   'sysSettings.config.field.key': 'Config key',
   'sysSettings.config.field.keyPlaceholder': 'e.g. feature.darkMode',
   'sysSettings.config.field.secret': 'Sensitive info',
-  'sysSettings.config.field.tag': 'Tag (optional)',
-  'sysSettings.config.field.tagPlaceholder': 'e.g. feature / security',
   'sysSettings.config.field.type': 'Type',
   'sysSettings.config.field.value': 'Value',
   'sysSettings.config.loadFail': 'Failed to load system config',
   'sysSettings.config.logRetentionAdd': 'Create it (30 days)',
-  'sysSettings.config.logRetentionDesc': 'Execution log retention in days (runtime config; takes precedence over LOG_RETENTION_DAYS)',
+  'sysSettings.config.logRetentionDesc':
+    'Execution log retention in days (runtime config; takes precedence over LOG_RETENTION_DAYS)',
   'sysSettings.config.logRetentionHint': 'Log retention is configurable from this page',
-  'sysSettings.config.logRetentionHintDesc': 'Create a config entry "logRetention.days" (type number, in days) to change how long execution logs are kept. It takes precedence over the LOG_RETENTION_DAYS env var and applies from the next cleanup run (daily 03:30) — no restart needed.',
+  'sysSettings.config.logRetentionHintDesc':
+    'Create a config entry "logRetention.days" (type number, in days) to change how long execution logs are kept. It takes precedence over the LOG_RETENTION_DAYS env var and applies from the next cleanup run (daily 03:30) — no restart needed.',
   'sysSettings.config.type.boolean': 'Boolean',
   'sysSettings.config.type.json': 'JSON',
   'sysSettings.config.type.number': 'Number',
@@ -410,13 +453,15 @@ export default {
   'sysSettings.history.noRollbackValue': 'Create entries have no historical value to roll back',
   'sysSettings.history.rollback': 'Rollback',
   'sysSettings.history.rollbackConfirm': 'Rollback to this version?',
-  'sysSettings.history.rollbackCreateDesc': 'This entry is a create action; rolling back will delete this config.',
+  'sysSettings.history.rollbackCreateDesc':
+    'This entry is a create action; rolling back will delete this config.',
   'sysSettings.history.rollbackFail': 'Rollback failed',
   'sysSettings.history.rolledBack': 'Rolled back',
   'sysSettings.history.system': 'System',
   'sysSettings.history.title': 'Change history: {{key}}',
   'sysSettings.history.tooltip': 'Change history',
-  'sysSettings.history.truncated': 'Showing the most recent {{shown}} of {{total}} change records (earlier records are not displayed).',
+  'sysSettings.history.truncated':
+    'Showing the most recent {{shown}} of {{total}} change records (earlier records are not displayed).',
   'sysSettings.modal.addTitle': 'Add config item',
   'sysSettings.modal.editTitle': 'Edit: {{key}}',
   'sysSettings.refresh': 'Refresh',
@@ -431,7 +476,8 @@ export default {
   'sysSettings.tab.security': 'Security Settings',
   'sysSettings.tab.telemetry': 'TTFV Consent',
   'sysSettings.tab.token': 'Executor Token',
-  'sysSettings.telemetry.adminOnly': 'Only admins can view or configure TTFV anonymous telemetry consent',
+  'sysSettings.telemetry.adminOnly':
+    'Only admins can view or configure TTFV anonymous telemetry consent',
   'sysSettings.telemetry.authorized': 'Opted in',
   'sysSettings.telemetry.cancel': 'Cancel',
   'sysSettings.telemetry.col.install': 'Anonymous install ID',
@@ -442,21 +488,27 @@ export default {
   'sysSettings.telemetry.confirmOn': 'Join anonymous telemetry?',
   'sysSettings.telemetry.count': 'Opted-in installs',
   'sysSettings.telemetry.coverage.label': 'Consent coverage',
-  'sysSettings.telemetry.coverage.noExecutors': 'The system gate is on but no executor is registered or authorized — Polaris will not collect data. Install an executor first, then click "Re-authorize all".',
-  'sysSettings.telemetry.coverage.partial': 'Some executors are not authorized ({{count}} of {{known}} authorized)',
+  'sysSettings.telemetry.coverage.noExecutors':
+    'The system gate is on but no executor is registered or authorized — Polaris will not collect data. Install an executor first, then click "Re-authorize all".',
+  'sysSettings.telemetry.coverage.partial':
+    'Some executors are not authorized ({{count}} of {{known}} authorized)',
   'sysSettings.telemetry.coverage.reauthorize': 'Re-authorize all',
-  'sysSettings.telemetry.descOff': 'The system gate will be closed and recorded installs will be revoked.',
-  'sysSettings.telemetry.descOn': 'All registered installs will be granted anonymous opt-in and the system gate will be opened.',
+  'sysSettings.telemetry.descOff':
+    'The system gate will be closed and recorded installs will be revoked.',
+  'sysSettings.telemetry.descOn':
+    'All registered installs will be granted anonymous opt-in and the system gate will be opened.',
   'sysSettings.telemetry.empty': 'No install consent records yet',
   'sysSettings.telemetry.gate': 'System gate',
-  'sysSettings.telemetry.intro': 'This is opt-in anonymous telemetry: only event names, anonymous ID hashes, and timestamps are collected. No account credentials, task bodies, or artifact contents are collected. Nothing is collected by default, and you can revoke at any time.',
+  'sysSettings.telemetry.intro':
+    'This is opt-in anonymous telemetry: only event names, anonymous ID hashes, and timestamps are collected. No account credentials, task bodies, or artifact contents are collected. Nothing is collected by default, and you can revoke at any time.',
   'sysSettings.telemetry.latest': 'Latest consent change',
   'sysSettings.telemetry.loadFail': 'Failed to load consent status',
   'sysSettings.telemetry.off': 'Disabled',
   'sysSettings.telemetry.ok': 'Confirm',
   'sysSettings.telemetry.on': 'Enabled',
   'sysSettings.telemetry.reauthorizeConfirm.cancel': 'Cancel',
-  'sysSettings.telemetry.reauthorizeConfirm.description': 'This will reauthorize telemetry collection for all {{count}} executors. This cannot be undone.',
+  'sysSettings.telemetry.reauthorizeConfirm.description':
+    'This will reauthorize telemetry collection for all {{count}} executors. This cannot be undone.',
   'sysSettings.telemetry.reauthorizeConfirm.ok': 'Reauthorize',
   'sysSettings.telemetry.reauthorizeConfirm.title': 'Reauthorize all executors?',
   'sysSettings.telemetry.refresh': 'Refresh',
@@ -473,9 +525,11 @@ export default {
   'sysSettings.token.contactAdmin': 'Contact an admin to manage the executor shared Token.',
   'sysSettings.token.copied': 'Copied',
   'sysSettings.token.copy': 'Copy',
-  'sysSettings.token.desc': 'Executors must carry this Token to connect to the scheduler. Generate it first before first use.',
+  'sysSettings.token.desc':
+    'Executors must carry this Token to connect to the scheduler. Generate it first before first use.',
   'sysSettings.token.genAdminOnly': 'Only admins can generate the shared Token',
-  'sysSettings.token.genContent': 'After generation, all executors must re-authenticate with the new Token. Continue?',
+  'sysSettings.token.genContent':
+    'After generation, all executors must re-authenticate with the new Token. Continue?',
   'sysSettings.token.genFail': 'Failed to generate Token',
   'sysSettings.token.genOk': 'Confirm',
   'sysSettings.token.genSuccess': 'New Token generated',
@@ -483,8 +537,10 @@ export default {
   'sysSettings.token.generate': 'Generate shared Token',
   'sysSettings.token.hide': 'Hide token',
   'sysSettings.token.loadFail': 'Failed to load executor shared Token',
-  'sysSettings.token.notGenerated': 'Executor Token has not been generated. Generate it first before installing executors',
+  'sysSettings.token.notGenerated':
+    'Executor Token has not been generated. Generate it first before installing executors',
   'sysSettings.token.regenerate': 'Regenerate Token',
-  'sysSettings.token.regenerateWarning': 'After regeneration, all executors must update their Token to keep working',
+  'sysSettings.token.regenerateWarning':
+    'After regeneration, all executors must update their Token to keep working',
   'sysSettings.token.show': 'Show token',
 } as const;

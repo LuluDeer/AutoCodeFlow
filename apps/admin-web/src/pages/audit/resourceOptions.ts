@@ -39,7 +39,22 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
   },
   {
     labelKey: 'audit.group.application',
-    resources: ['application', 'app_deployment', 'artifact'],
+    resources: [
+      'application',
+      'app_deployment',
+      'artifact',
+      'orchestration_graph',
+      'orchestration_blackboard',
+      'config_promotion_bundle',
+      'runtime_ops_banner',
+      'runtime_ops_storage',
+      'maintenance_window',
+      'model_preset',
+      'llm_gateway_routing_strategy',
+      'ai_fallback_policy',
+      'budget_alert',
+      'sandbox_policy',
+    ],
   },
   {
     labelKey: 'audit.group.employee',
@@ -49,6 +64,21 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'employee_grant_request',
       'employee_decision',
       'asset_transfer_report',
+      'employee_env_binding',
+      'employee_version',
+      'custom_runbook_pack',
+      'runbook_pack_install',
+      'prompt_snippet',
+      'mcp_client_server',
+      'memory_consolidation_revision',
+      'session_workspace_item',
+      'agent_ask_user_prompt',
+      'agent_session_bookmark',
+      'agent_session_feedback',
+      'agent_session_folder',
+      'agent_session_rewind',
+      'agent_session_share',
+      'inbound_trigger',
     ],
   },
   {
@@ -62,6 +92,8 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'kb_source',
       'kb_share_link',
       'kb-retrieval',
+      'kb_doc',
+      'kb-batch',
     ],
   },
   {
@@ -85,6 +117,10 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'privacy_request',
       'user',
       'user_credential',
+      'credential_grant',
+      'permission_rule',
+      'approval_auto_policy_rule',
+      'im_pairing',
     ],
   },
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
@@ -171,10 +207,7 @@ const KNOWN_AUDIT_RESOURCES = new Set<string>(
  * 审计列表资源类型展示名：对已收录的 25 项，按 `audit.resource.` 前缀拼接 token
  * 组成 key 交给 t() 翻译，输出中英文；未知 token 原样回退（保留可检索性，不抹成"未知资源"）。
  */
-export function formatAuditResource(
-  v: string | null | undefined,
-  t: Translate,
-): string {
+export function formatAuditResource(v: string | null | undefined, t: Translate): string {
   if (!v) return '—';
   if (!KNOWN_AUDIT_RESOURCES.has(v)) return v;
   const key = `audit.resource.${v}`;
@@ -183,10 +216,7 @@ export function formatAuditResource(
 }
 
 /** action 代码 → 本地化标签（动态键由本文件承载，i18n 基线已登记本文件）。 */
-export function auditActionLabel(
-  action: string,
-  t: Translate,
-): { label: string; known: boolean } {
+export function auditActionLabel(action: string, t: Translate): { label: string; known: boolean } {
   const key = ACTION_LABEL_KEYS[action];
   if (!key) return { label: action, known: false };
   return { label: t(key), known: true };

@@ -5,9 +5,11 @@
 export default {
   'console.wb.activeCount': '{{count}} active',
   'console.wb.artifactOpen': 'Open in artifacts',
-  'console.wb.desc': 'Describe a goal; the agent works step by step, and every step, approval and artifact stays in this session.',
+  'console.wb.desc':
+    'Describe a goal; the agent works step by step, and every step, approval and artifact stays in this session.',
   'console.wb.inspectorEmpty': 'Start a session to see its plan, approvals and artifacts here.',
-  'console.wb.inspectorEmptyDesc': 'Start with a one-line goal, or restore an earlier session from the left.',
+  'console.wb.inspectorEmptyDesc':
+    'Start with a one-line goal, or restore an earlier session from the left.',
   'console.wb.runningHint': 'The agent is running; you can stop it anytime',
   'console.wb.searchEmpty': 'No matching sessions',
   'console.wb.searchEmptyDesc': 'Try another keyword or clear the filters.',
@@ -18,9 +20,11 @@ export default {
   'console.wb.starter.sop.benefit': 'Turn everyday habits into a reviewable checklist.',
   'console.wb.starter.summarize.benefit': 'Get progress, risks and open items in one pass.',
   'console.wb.suggestTitle': 'Choose an example to edit before sending',
-  'diagwb.attach.backendUnsupported': 'Attachment bytes are staged locally, but the current message API does not accept attachment content; only file names were submitted.',
+  'diagwb.attach.backendUnsupported':
+    'Attachment bytes are staged locally, but the current message API does not accept attachment content; only file names were submitted.',
   'diagwb.attach.fileTooLarge': '{{name}} exceeds the 1 MB per-file limit and was skipped.',
-  'diagwb.attach.totalTooLarge': 'Attachments exceed the 4 MB total limit; this selection was skipped.',
+  'diagwb.attach.totalTooLarge':
+    'Attachments exceed the 4 MB total limit; this selection was skipped.',
   'diagwb.session.loadMore': 'Load more sessions',
   'diagwb.session.loadMoreFail': 'Failed to load more sessions. Please retry.',
   'diagwb.session.loadedCount': '{{loaded}} / {{total}} loaded',
@@ -39,7 +43,8 @@ export default {
   'workbench.approval.digestCopied': 'Argument digest copied',
   'workbench.approval.grant': 'Approve',
   'workbench.approval.grantOnce': 'Allow once',
-  'workbench.approval.grantSessionHint': 'Later calls with the same tool and arguments skip approval in this session (allowlisted tools only; expires after 7 days or when the policy changes)',
+  'workbench.approval.grantSessionHint':
+    'Later calls with the same tool and arguments skip approval in this session (allowlisted tools only; expires after 7 days or when the policy changes)',
   'workbench.approval.grantSessionSameArgs': 'Allow same args for this session',
   'workbench.approval.kbdHintDeny': 'Press N to deny',
   'workbench.approval.kbdHintGrant': 'Press Y to allow',
@@ -70,16 +75,20 @@ export default {
   'workbench.cadence.once': 'Once',
   'workbench.cadence.weekly': 'Weekly',
   'workbench.cancel.confirmCancel': 'Go back',
-  'workbench.cancel.confirmDescription': 'This will terminate the current run and cannot be undone. Continue?',
+  'workbench.cancel.confirmDescription':
+    'This will terminate the current run and cannot be undone. Continue?',
   'workbench.cancel.confirmOk': 'Terminate',
   'workbench.composer.disabledHint': 'Text ready, sending unavailable',
   'workbench.composer.enterHint': 'Enter to send · Shift+Enter for a new line',
   'workbench.composer.placeholder': 'Describe your goal…',
-  'workbench.composer.tooLong': 'Input is too long (max {{max}} characters). Shorten it before sending.',
-  'workbench.confirmFailed': 'Confirmation failed — the plan could not be saved as a draft; please try again later.',
+  'workbench.composer.tooLong':
+    'Input is too long (max {{max}} characters). Shorten it before sending.',
+  'workbench.confirmFailed':
+    'Confirmation failed — the plan could not be saved as a draft; please try again later.',
   'workbench.confirmFailedDetail': 'Confirmation failed: {{detail}}',
   'workbench.convert.failed': 'Failed to convert to a SOP draft',
-  'workbench.convert.missingInputs': 'Missing preview anchors from this round (re-preview the plan before converting)',
+  'workbench.convert.missingInputs':
+    'Missing preview anchors from this round (re-preview the plan before converting)',
   'workbench.currentUser': 'Current user',
   'workbench.desktop.agentDisabled': 'Agent disabled',
   'workbench.desktop.agentEnabled': 'Agent enabled',
@@ -101,10 +110,12 @@ export default {
   'workbench.desktop.platformMissing': 'Platform not configured',
   'workbench.desktop.title': 'Local Agent',
   'workbench.error.noModelConfigure': 'Configure model',
-  'workbench.error.noModelDesc': 'No model route is available. Configure a model in Settings → Model providers, then retry.',
+  'workbench.error.noModelDesc':
+    'No model route is available. Configure a model in Settings → Model providers, then retry.',
   'workbench.error.noModelTitle': 'Model not connected — this session did not run',
   'workbench.error.rawDetail': 'Details: {{message}}',
-  'workbench.empty.desc': 'Describe your goal and the agent will break it into steps and report progress.',
+  'workbench.empty.desc':
+    'Describe your goal and the agent will break it into steps and report progress.',
   'workbench.empty.title': 'Start with one prompt',
   'workbench.employees.capabilities': '{{count}} capabilities',
   'workbench.employees.chatWith': 'Chatting with {{name}} ({{title}})',
@@ -131,13 +142,15 @@ export default {
   'workbench.employeeDiscover.applyConfirm': 'Confirm request',
   'workbench.employeeDiscover.applyFail': 'Failed to submit request',
   'workbench.employeeDiscover.cancel': 'Cancel',
-  'workbench.employeeDiscover.cancelConfirm': 'Withdraw this request? You will need to apply again, and admins will no longer review this request.',
+  'workbench.employeeDiscover.cancelConfirm':
+    'Withdraw this request? You will need to apply again, and admins will no longer review this request.',
   'workbench.employeeDiscover.cancelFail': 'Failed to withdraw the request',
   'workbench.employeeDiscover.cancelReason': 'Reason for withdrawal (optional)',
   'workbench.employeeDiscover.cancelRequest': 'Withdraw request',
   'workbench.employeeDiscover.cancelled': 'Withdrawn',
   'workbench.employeeDiscover.decisionNote': 'Decision note: {{note}}',
-  'workbench.employeeDiscover.desc': 'Browse published digital employees. Request access and wait for admin approval.',
+  'workbench.employeeDiscover.desc':
+    'Browse published digital employees. Request access and wait for admin approval.',
   'workbench.employeeDiscover.empty': 'No published employees',
   'workbench.employeeDiscover.error': 'Failed to load the employee directory',
   'workbench.employeeDiscover.favorite': 'Favorite',
@@ -192,13 +205,16 @@ export default {
   'workbench.localFileAccess.answered': 'Answer received.',
   'workbench.localFileAccess.cancelled': 'File selection cancelled.',
   'workbench.localFileAccess.denied': 'This request was denied.',
-  'workbench.localFileAccess.detail': 'Approval sends the selected file’s text and your question to the model configured by the control plane. This view does not save the file text.',
+  'workbench.localFileAccess.detail':
+    'Approval sends the selected file’s text and your question to the model configured by the control plane. This view does not save the file text.',
   'workbench.localFileAccess.failed': 'Could not finish this file question. Try again.',
   'workbench.localFileAccess.question': 'Question about this file',
   'workbench.localFileAccess.request': 'Choose a file and continue',
   'workbench.localFileAccess.title': 'Ask about a local file',
-  'workbench.localFileAccess.unavailable': 'This request has expired or the desktop device is offline. Check that both are signed in to the same account, then try again.',
-  'workbench.localFileAccess.unsupported': 'Choose a regular UTF-8 text file up to 16 KiB on a desktop system that supports secure file reads.',
+  'workbench.localFileAccess.unavailable':
+    'This request has expired or the desktop device is offline. Check that both are signed in to the same account, then try again.',
+  'workbench.localFileAccess.unsupported':
+    'Choose a regular UTF-8 text file up to 16 KiB on a desktop system that supports secure file reads.',
   'workbench.memory.add': 'Remember',
   'workbench.memory.addFail': 'Failed to save memory',
   'workbench.memory.addTitle': 'Add a memory',
@@ -209,12 +225,14 @@ export default {
   'workbench.memory.contentPlaceholder': 'Write what you want this employee to remember…',
   'workbench.memory.delete': 'Delete',
   'workbench.memory.deleteCancel': 'Cancel',
-  'workbench.memory.deleteConfirmDesc': 'This cannot be undone, and the memory will no longer enter future session context.',
+  'workbench.memory.deleteConfirmDesc':
+    'This cannot be undone, and the memory will no longer enter future session context.',
   'workbench.memory.deleteConfirmTitle': 'Delete this memory?',
   'workbench.memory.deleteFail': 'Failed to delete memory',
   'workbench.memory.deleteOk': 'Delete',
   'workbench.memory.deleted': 'Deleted',
-  'workbench.memory.desc': 'Work information this digital employee remembers — visible only to you.',
+  'workbench.memory.desc':
+    'Work information this digital employee remembers — visible only to you.',
   'workbench.memory.empty': 'No memories yet',
   'workbench.memory.emptySearch': 'No matching memories',
   'workbench.memory.error': 'Failed to load memories',
@@ -225,10 +243,12 @@ export default {
   'workbench.memory.promote': 'Request promotion',
   'workbench.memory.promoteCancel': 'Cancel',
   'workbench.memory.promoteConfirm': 'Submit request',
-  'workbench.memory.promoteDesc': 'Once approved, members with access to this employee can see this memory.',
+  'workbench.memory.promoteDesc':
+    'Once approved, members with access to this employee can see this memory.',
   'workbench.memory.promoteFail': 'Failed to submit promotion request',
   'workbench.memory.promoteReason': 'Reason (optional)',
-  'workbench.memory.promoteReasonPlaceholder': 'Explain why this memory should be shared with the team (up to 500 characters)',
+  'workbench.memory.promoteReasonPlaceholder':
+    'Explain why this memory should be shared with the team (up to 500 characters)',
   'workbench.memory.promoteSuccess': 'Promotion request submitted for admin review',
   'workbench.memory.promoteTitle': 'Request promotion to team memory',
   'workbench.memory.search': 'Search',
@@ -237,14 +257,17 @@ export default {
   'workbench.memory.sensitivity.internal': 'Internal',
   'workbench.memory.sensitivity.sensitive': 'Sensitive',
   'workbench.memory.sensitivityLabel': 'Sensitivity',
-  'workbench.memory.teamDesc': 'Team memories are shared after admin approval and visible to members with access to this employee.',
+  'workbench.memory.teamDesc':
+    'Team memories are shared after admin approval and visible to members with access to this employee.',
   'workbench.memory.teamEmpty': 'No team memories yet',
-  'workbench.memory.teamEmptyDesc': 'Team memories are shared after admin approval with members who have access to this employee.',
+  'workbench.memory.teamEmptyDesc':
+    'Team memories are shared after admin approval with members who have access to this employee.',
   'workbench.memory.teamError': 'Failed to load team memories',
   'workbench.memory.teamLoadMore': 'Load more',
   'workbench.memory.teamLoading': 'Loading team memories…',
   'workbench.memory.teamNoGrant': 'No access to team memories',
-  'workbench.memory.teamNoGrantDesc': 'You need an active grant for this employee. Contact an administrator.',
+  'workbench.memory.teamNoGrantDesc':
+    'You need an active grant for this employee. Contact an administrator.',
   'workbench.memory.teamTab': 'Team memories',
   'workbench.memory.teamTotal': '{{count}} in total',
   'workbench.memory.title': 'Private memories',
@@ -265,17 +288,23 @@ export default {
   'workbench.role.tool': 'Tool',
   'workbench.role.user': 'You',
   'workbench.runDraft': 'Run my draft',
-  'workbench.runDraftHint': 'Start a scoped authoring session for your draft. This does not publish the SOP.',
-  'workbench.session.approvals': 'Approvals: {{pending}} pending / {{approved}} approved / {{denied}} denied',
+  'workbench.runDraftHint':
+    'Start a scoped authoring session for your draft. This does not publish the SOP.',
+  'workbench.session.approvals':
+    'Approvals: {{pending}} pending / {{approved}} approved / {{denied}} denied',
   'workbench.session.artifacts': 'Artifacts ({{count}})',
   'workbench.session.clearFilters': 'Clear filters',
   'workbench.session.countUnknown': '—',
-  'workbench.session.createFail.forbidden': 'This draft belongs to another user; you cannot start a session for it.',
+  'workbench.session.createFail.forbidden':
+    'This draft belongs to another user; you cannot start a session for it.',
   'workbench.session.createFail.notDraft': 'Only plans in draft status can start a session.',
-  'workbench.session.createFail.notFound': 'This draft could not be found; it may have been deleted.',
-  'workbench.session.createFail.unavailable': 'The session service is temporarily unavailable. Please try again.',
+  'workbench.session.createFail.notFound':
+    'This draft could not be found; it may have been deleted.',
+  'workbench.session.createFail.unavailable':
+    'The session service is temporarily unavailable. Please try again.',
   'workbench.session.createFailed': 'Could not start the draft session: {{reason}}',
-  'workbench.session.detailLoadFail': 'Failed to load session details (this does NOT mean the session does not exist)',
+  'workbench.session.detailLoadFail':
+    'Failed to load session details (this does NOT mean the session does not exist)',
   'workbench.session.detailRetrying': 'Retrying…',
   'workbench.session.detailUnavailable': 'Session details unavailable',
   'workbench.session.empty': 'No sessions yet — start with a prompt.',
@@ -284,7 +313,8 @@ export default {
   'workbench.session.groupActive': 'In progress',
   'workbench.session.id': 'Session ID: {{id}}',
   'workbench.session.initiator': 'Started by',
-  'workbench.session.listLoadFail': 'Failed to load workbench sessions (this does NOT mean there are none — please retry)',
+  'workbench.session.listLoadFail':
+    'Failed to load workbench sessions (this does NOT mean there are none — please retry)',
   'workbench.session.loading': 'Loading sessions…',
   'workbench.session.new': 'New session',
   'workbench.session.recent': 'Recent sessions',
@@ -301,19 +331,22 @@ export default {
   'workbench.starter.plan.label': 'Break down a step list',
   'workbench.starter.plan.prompt': 'Break my quarterly goals into an actionable step list',
   'workbench.starter.sop.label': 'List inspection essentials',
-  'workbench.starter.sop.prompt': 'Turn my routine inspection requirements into a concise checklist',
+  'workbench.starter.sop.prompt':
+    'Turn my routine inspection requirements into a concise checklist',
   'workbench.starter.summarize.label': 'Summarize progress',
   'workbench.starter.summarize.prompt': 'Summarize the current project progress and risks for me',
   'workbench.starter.title': 'Quick start',
   'workbench.taskBoard.cancel': 'Cancel',
   'workbench.taskBoard.conflict': 'Save conflict',
-  'workbench.taskBoard.conflictDesc': 'This fact was updated by someone else (currently {{version}}). The latest content has been loaded for you — review it before saving again.',
+  'workbench.taskBoard.conflictDesc':
+    'This fact was updated by someone else (currently {{version}}). The latest content has been loaded for you — review it before saving again.',
   'workbench.taskBoard.create': 'New',
   'workbench.taskBoard.createFail': 'Failed to create work fact',
   'workbench.taskBoard.createTitle': 'New work fact',
   'workbench.taskBoard.created': 'Work fact created',
   'workbench.taskBoard.currentVersion': 'Current version v{{version}}',
-  'workbench.taskBoard.desc': 'Structured facts maintained for this employee (customer, order, ticket snapshots), stored separately from private/team memories.',
+  'workbench.taskBoard.desc':
+    'Structured facts maintained for this employee (customer, order, ticket snapshots), stored separately from private/team memories.',
   'workbench.taskBoard.edit': 'Edit work fact',
   'workbench.taskBoard.empty': 'No work facts yet',
   'workbench.taskBoard.entityId': 'Entity ID',
@@ -325,7 +358,8 @@ export default {
   'workbench.taskBoard.loading': 'Loading work facts…',
   'workbench.taskBoard.loadMore': 'Load more',
   'workbench.taskBoard.noGrant': 'No access to work facts',
-  'workbench.taskBoard.noGrantDesc': 'You need an active grant for this employee. Contact an administrator.',
+  'workbench.taskBoard.noGrantDesc':
+    'You need an active grant for this employee. Contact an administrator.',
   'workbench.taskBoard.retry': 'Retry',
   'workbench.taskBoard.save': 'Save',
   'workbench.taskBoard.saveFail': 'Failed to save work fact',
@@ -340,7 +374,6 @@ export default {
   'workbench.timeline.backToBottom': 'Back to bottom',
   'workbench.timeline.backToBottomApproval': 'Back to bottom · {{count}} new · Approval',
   'workbench.timeline.backToBottomUnread': 'Back to bottom · {{count}} new',
-  'workbench.timeline.backToLatest': 'Back to latest',
   'workbench.timeline.collapse': 'Collapse process',
   'workbench.timeline.conclusion': 'Conclusion',
   'workbench.timeline.empty': 'No steps yet — send a prompt to get started.',
@@ -378,8 +411,10 @@ export default {
   'workbench.v2.sessionHead': 'Session overview',
   'workbench.v2.startTask': 'New session',
   'workbench.v2.starterReview': 'Review recent failure',
-  'workbench.v2.starterReviewPrompt': 'Review the latest failed execution and suggest causes and next steps',
-  'workbench.v2.topValue': 'Describe your goal in one line; the agent executes step by step and delivers.',
+  'workbench.v2.starterReviewPrompt':
+    'Review the latest failed execution and suggest causes and next steps',
+  'workbench.v2.topValue':
+    'Describe your goal in one line; the agent executes step by step and delivers.',
   'workbench.config.changed': 'Platform address changed, please reconfigure',
   'workbench.contextUsage.aria': 'Context usage bar',
   'workbench.contextUsage.cache': 'Cache',
@@ -394,20 +429,25 @@ export default {
   'workbench.cockpit.description': 'Bookmark this link to return to the same filters and page.',
   'workbench.cockpit.refresh': 'Refresh',
   'workbench.cockpit.refreshing': 'Refreshing…',
-  'workbench.cockpit.forbidden': 'You do not have access to the workbench cockpit. Use chat view or contact an administrator.',
+  'workbench.cockpit.forbidden':
+    'You do not have access to the workbench cockpit. Use chat view or contact an administrator.',
   'workbench.cockpit.panelError': 'This panel failed to load. Please retry.',
   'workbench.cockpit.staleNotice': 'Refresh failed. Showing the previous data.',
-  'workbench.cockpit.employeeLoadError': 'Failed to load employees; filters are temporarily unavailable.',
+  'workbench.cockpit.employeeLoadError':
+    'Failed to load employees; filters are temporarily unavailable.',
   'workbench.cockpit.nav.label': 'Cockpit panel navigation',
   'workbench.cockpit.nav.section': 'Section',
   'workbench.cockpit.section.clones': 'Clone ledger',
   'workbench.cockpit.section.decisions': 'Pending decisions',
   'workbench.cockpit.section.workItems': 'Work items',
   'workbench.cockpit.section.org': 'Org tree',
-  'workbench.cockpit.desc.clones': 'Review clone status, last activity and pending decisions by employee.',
-  'workbench.cockpit.desc.decisions': 'Review requests that need your attention, then open the decisions page to respond.',
+  'workbench.cockpit.desc.clones':
+    'Review clone status, last activity and pending decisions by employee.',
+  'workbench.cockpit.desc.decisions':
+    'Review requests that need your attention, then open the decisions page to respond.',
   'workbench.cockpit.desc.workItems': 'Track progress and blockers by employee, clone or status.',
-  'workbench.cockpit.desc.org': 'Explore reporting lines and select an employee to see their details.',
+  'workbench.cockpit.desc.org':
+    'Explore reporting lines and select an employee to see their details.',
   'workbench.cockpit.employee.short': 'Employee',
   'workbench.cockpit.filter.employee': 'Employee',
   'workbench.cockpit.filter.status': 'Status',
@@ -457,7 +497,8 @@ export default {
   'workbench.cockpit.decision.status.superseded': 'Superseded',
   'workbench.cockpit.decision.sla.left': '{{duration}} left',
   'workbench.cockpit.decision.sla.overdue': '{{duration}} overdue',
-  'workbench.cockpit.work.empty': 'No work items yet; they are created automatically by employee runs.',
+  'workbench.cockpit.work.empty':
+    'No work items yet; they are created automatically by employee runs.',
   'workbench.cockpit.work.employee': 'Employee',
   'workbench.cockpit.work.clone': 'Clone',
   'workbench.cockpit.work.slaExpired': 'Expired',
@@ -494,11 +535,13 @@ export default {
   'workbench.session.sort.title': 'Title A–Z',
   'workbench.session.sort.titleHint': 'Ascending by localized title',
   'workbench.session.sort.scope': 'Loaded page only',
-  'workbench.session.sort.scopeMore': 'Local sort covers the {{loaded}} loaded sessions only; load more to widen the scope',
+  'workbench.session.sort.scopeMore':
+    'Local sort covers the {{loaded}} loaded sessions only; load more to widen the scope',
   'workbench.session.density': 'Row density',
   'workbench.session.density.compact': 'Compact',
   'workbench.session.density.comfortable': 'Comfortable',
-  'workbench.approval.noteHint': 'Optional, up to 500 characters. Leave blank to omit it from the request and audit log. Leading and trailing whitespace is trimmed on submit.',
+  'workbench.approval.noteHint':
+    'Optional, up to 500 characters. Leave blank to omit it from the request and audit log. Leading and trailing whitespace is trimmed on submit.',
   'workbench.approval.noteLabel': 'Approval note (optional)',
   'workbench.approval.notePlaceholder': 'Add an optional note for this decision…',
   'workbench.inspector.tabs.subagents': 'Subagents',
@@ -533,7 +576,8 @@ export default {
   'workbench.queue.expand': 'Expand',
   'workbench.queue.full': 'Queue is full (max {{limit}} messages). Send or remove one first.',
   'workbench.queue.modeAria': 'In-flight message send mode',
-  'workbench.queue.modeComparison': 'Queue: waits for the current run to finish, then sends messages in order (followup). Steer: injects guidance into the running agent right away at the next step boundary.',
+  'workbench.queue.modeComparison':
+    'Queue: waits for the current run to finish, then sends messages in order (followup). Steer: injects guidance into the running agent right away at the next step boundary.',
   'workbench.queue.modeHelpAria': 'Compare Queue and Steer modes',
   'workbench.queue.modeQueue': 'Queue (Follow-up)',
   'workbench.queue.modeSteer': 'Steer now',
@@ -543,12 +587,14 @@ export default {
   'workbench.queue.moveUpAria': 'Move message #{{index}} up',
   'workbench.queue.pause': 'Pause',
   'workbench.queue.pauseTip': 'Pause automatic sending',
-  'workbench.queue.pausedHint': 'Auto-send paused. Messages stay queued until resumed or sent manually.',
+  'workbench.queue.pausedHint':
+    'Auto-send paused. Messages stay queued until resumed or sent manually.',
   'workbench.queue.pendingSteerBadge': 'Steer pending ({{count}})',
   'workbench.queue.pendingSteerTipTitle': 'Pending Steer guidance (injected at next step)',
   'workbench.queue.pinTop': 'Move to top',
   'workbench.queue.pinTopAria': 'Pin message #{{index}} to top',
-  'workbench.queue.queueHint': 'Holds messages in order and auto-sends the next item when this run completes.',
+  'workbench.queue.queueHint':
+    'Holds messages in order and auto-sends the next item when this run completes.',
   'workbench.queue.remove': 'Remove',
   'workbench.queue.removeAria': 'Remove queued message',
   'workbench.queue.resume': 'Resume',
@@ -576,7 +622,8 @@ export default {
   'workbench.slash.listAria': 'Slash commands',
   'workbench.slash.loading': 'Loading slash snippets…',
   'workbench.slash.needSession': 'Open a session first',
-  'workbench.slash.planSeed': 'Create an executable plan with key steps and acceptance criteria for:\n',
+  'workbench.slash.planSeed':
+    'Create an executable plan with key steps and acceptance criteria for:\n',
   'workbench.slash.scopePrivate': 'Personal',
   'workbench.slash.scopeTeam': 'Team',
   'workbench.slash.sectionBuiltin': 'Workbench Actions',
@@ -584,7 +631,8 @@ export default {
   'workbench.slash.title': '/ Commands & Snippets',
   'workbench.toolbar.aria': 'Session toolbar',
   'workbench.toolbar.crystallize': 'Crystallize',
-  'workbench.toolbar.crystallizeTip': 'Turn this session into a reusable SOP draft or personal automation',
+  'workbench.toolbar.crystallizeTip':
+    'Turn this session into a reusable SOP draft or personal automation',
   'workbench.toolbar.trace': 'LLM Trace',
   'workbench.toolbar.traceTip': 'Inspect LLM call trace and What-If replay diff',
 } as const;
