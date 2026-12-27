@@ -10,7 +10,7 @@ import {
 } from "./traffic-lane.types";
 
 /**
- * 控制面保留通道路由前缀（永不削峰，保障鉴权/健康探针/审批/急停/运维排障始终可达）。
+ * 控制面保留通道路由前缀（永不削峰，保障鉴权/健康探针/审批/急停/运维排障与执行器关键控制链路始终可达）。
  */
 export const CONTROL_LANE_PREFIXES: readonly string[] = [
   "/auth",
@@ -20,6 +20,16 @@ export const CONTROL_LANE_PREFIXES: readonly string[] = [
   "/kill-switch",
   "/agent/kill-switch",
   "/runtime-ops",
+  "/executors/pull",
+  "/executors/heartbeat",
+  "/executors/register",
+];
+
+/**
+ * 挂载在控制面前缀下但实际属于高开销批量导出的路由例外（需先于通用 `/health` 命中 `background_data`）。
+ */
+const BACKGROUND_DATA_OVERRIDE_PREFIXES: readonly string[] = [
+  "/health/diagnostic-bundle",
 ];
 
 /**
@@ -143,7 +153,10 @@ function buildClassificationCandidates(rawPath: string): string[] {
  * 纯函数路由优先级通道分类器：将任意 HTTP 请求精确归类至三级隔离通道。
  *
  * 优先级顺序：
- * 1. `control`：`/auth`, `/health`, `/approvals`, `/approval-center`, `/kill-switch`, `/runtime-ops`
+ * 0. 显式重型导出子路由例外：`/health/diagnostic-bundle` → `background_data`（先于通用 `/health`）
+ * 1. `control`：机器关键执行器链路（`POST /executions/callback`、`/executors/pull`、
+ *    `/executors/heartbeat`、`/executors/register`，先于通用 `/executions`）以及
+ *    `/auth`, `/health`, `/approvals`, `/approval-center`, `/kill-switch`, `/runtime-ops`
  *    （含嵌套 `/agent/kill-switch`，控制面始终优先，永不因后台流量过载而被削峰）
  * 2. `background_data`：`/audit`, `/executions`, `/cost-attribution`, `/evals`, `/activity-replay`,
  *    `/compliance-export`, `/diagnostic-bundle`, `/kb-watch`, `/export`
@@ -152,13 +165,26 @@ function buildClassificationCandidates(rawPath: string): string[] {
  *    `/roundtables`, `/v1/messages`, `/v1/chat` 及其他常规交互式工作台路由。
  */
 export function classifyTrafficLane(method: string, path: string): TrafficLane {
-  // 归一化 method 以保障签名契约安全，无副作用。
-  normalizeHttpMethod(method);
+  const normalizedMethod = normalizeHttpMethod(method);
   const candidates = buildClassificationCandidates(path);
 
-  // 1. Control lane takes strict precedence over all other lanes.
+  // 0. Heavy diagnostic export under /health MUST route to background_data before /health -> control.
   for (const candidate of candidates) {
     if (
+      BACKGROUND_DATA_OVERRIDE_PREFIXES.some((prefix) =>
+        matchesSegmentPrefix(candidate, prefix),
+      )
+    ) {
+      return "background_data";
+    }
+  }
+
+  // 1. Control lane takes strict precedence (including machine-critical executor endpoints
+  //    before generic /executions -> background_data).
+  for (const candidate of candidates) {
+    if (
+      (normalizedMethod === "POST" &&
+        matchesSegmentPrefix(candidate, "/executions/callback")) ||
       CONTROL_LANE_PREFIXES.some((prefix) =>
         matchesSegmentPrefix(candidate, prefix),
       ) ||

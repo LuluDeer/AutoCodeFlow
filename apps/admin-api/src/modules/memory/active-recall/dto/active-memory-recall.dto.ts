@@ -5,11 +5,11 @@ import {
   IsNumber,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
+import { IsUuidShape } from "../../../../common/decorators/is-uuid-shape.decorator";
 import {
   ACTIVE_RECALL_DEFAULT_MAX_CITATIONS,
   ACTIVE_RECALL_DEFAULT_OVERLAP_THRESHOLD,
@@ -63,7 +63,7 @@ export class ActiveMemoryRecallPreviewRequestDto {
     format: "uuid",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   employeeId?: string;
 
   @ApiPropertyOptional({

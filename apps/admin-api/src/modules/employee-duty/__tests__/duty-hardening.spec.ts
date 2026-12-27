@@ -302,10 +302,53 @@ describe("EmployeeDutyRunnerService Hardening", () => {
     });
 
     let wiSeq = 0;
-    const createWorkItem = jest.fn(async () => ({
-      row: { id: `wi-${++wiSeq}` },
-      deduped: false,
-    }));
+    const storedWorkItems: Array<{
+      id: string;
+      employeeId: string;
+      state: string;
+      acceptanceCriteria: Record<string, unknown>;
+      businessObjectName: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+    }> = [];
+    const createWorkItem = jest.fn(
+      async (dto: {
+        employeeId?: string;
+        acceptanceCriteria?: Record<string, unknown>;
+      }) => {
+        const id = `wi-${++wiSeq}`;
+        const now = at(0);
+        storedWorkItems.push({
+          id,
+          employeeId: dto?.employeeId ?? charter.employeeId,
+          state: "created",
+          acceptanceCriteria: dto?.acceptanceCriteria ?? {},
+          businessObjectName: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        return {
+          row: { id },
+          deduped: false,
+        };
+      },
+    );
+    const listWorkItems = jest.fn(
+      async (q: { employeeId?: string; page?: number; pageSize?: number }) => {
+        const page = q.page ?? 1;
+        const pageSize = q.pageSize ?? 100;
+        const filtered = storedWorkItems.filter(
+          (item) => !q.employeeId || item.employeeId === q.employeeId,
+        );
+        const start = (page - 1) * pageSize;
+        return {
+          data: filtered.slice(start, start + pageSize),
+          total: filtered.length,
+          page,
+          pageSize,
+        };
+      },
+    );
     const notify = jest.fn();
     const auditLog = jest.fn();
     const sessionCreate = jest.fn().mockResolvedValue({ id: "s1" });
@@ -324,7 +367,7 @@ describe("EmployeeDutyRunnerService Hardening", () => {
       charterRepo as never,
       runRepo as never,
       dataSource as never,
-      { create: createWorkItem } as never,
+      { create: createWorkItem, list: listWorkItems } as never,
       { create: notify } as never,
       { getCurrent: jest.fn().mockResolvedValue([]) } as never,
       { isLeader: true } as never,
@@ -340,6 +383,8 @@ describe("EmployeeDutyRunnerService Hardening", () => {
       scan,
       backlogCount,
       createWorkItem,
+      listWorkItems,
+      storedWorkItems,
       notify,
       auditLog,
       charterUpdate,
@@ -558,6 +603,75 @@ describe("EmployeeDutyRunnerService Hardening", () => {
     expect(runSpy).not.toHaveBeenCalled();
     await f.runner.scanDueCharters(at(65));
     expect(runSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("P1-6 语义去重（聚合模式）：首次巡检即使 template.title 等于 match.objectName 也创建工作项；第二次巡检按既有未关闭工作项 ID 去重", async () => {
+    jest.spyOn(Logger.prototype, "log").mockImplementation(() => {});
+    const incidentTitle = "Redis cluster latency > 500ms on prod-eu";
+    const f = setupHardenedRunner({
+      actionConfig: {
+        actionType: "create_work_item",
+        template: { title: incidentTitle },
+        params: { semanticDedup: true },
+      },
+    });
+    f.scan.mockResolvedValue([{ id: "match-1", objectName: incidentTitle }]);
+
+    // (a) 首次运行：库内尚无未关闭工作项，即使 template.title === match.objectName 也必须正常创建
+    jest.spyOn(Date, "now").mockReturnValue(at(0).getTime());
+    const first = await f.runner.runCharter("c1", "manual", null, at(0));
+    expect(first.run?.status).toBe("succeeded");
+    expect(f.createWorkItem).toHaveBeenCalledTimes(1);
+    expect(first.run?.summary).toContain("已创建工作项 wi-1");
+    expect(f.listWorkItems).toHaveBeenCalledWith({
+      employeeId: "e1",
+      page: 1,
+      pageSize: 100,
+    });
+
+    // (b) 第二次运行（跨周期 bucket，标题词序微调但语义等价）：命中既有未关闭工作项 wi-1，不再新建
+    f.charter.actionConfig = {
+      actionType: "create_work_item",
+      template: { title: "prod-eu Redis cluster latency > 500ms" },
+      params: { semanticDedup: true },
+    };
+    jest.spyOn(Date, "now").mockReturnValue(at(60).getTime());
+    const second = await f.runner.runCharter("c1", "manual", null, at(60));
+    expect(second.run?.status).toBe("succeeded");
+    expect(f.createWorkItem).toHaveBeenCalledTimes(1);
+    expect(second.run?.summary).toContain("语义去重命中既有工作项 wi-1");
+  });
+
+  it("P1-6 语义去重（explicit workItems 模式）：首轮同批新建项实时并入去重池，次轮按既有未关闭工作项 ID 去重", async () => {
+    jest.spyOn(Logger.prototype, "log").mockImplementation(() => {});
+    const titleA = "Database replica lag > 30s on billing-db";
+    const titleAVariant = "billing-db Database replica lag > 30s";
+    const f = setupHardenedRunner({
+      maxWorkItemsPerRound: 5,
+      actionConfig: {
+        actionType: "create_work_item",
+        params: {
+          workItems: [{ title: titleA }, { title: titleAVariant }],
+        },
+      },
+    });
+    f.scan.mockResolvedValue([{ id: "match-db", objectName: titleA }]);
+
+    // (a) 首轮：item 0 即使与 match.objectName 完全一致仍正常创建 wi-1；
+    //     随后 wi-1 并入本轮去重池，item 1（语义重复）直接命中 wi-1 而不重复建单
+    jest.spyOn(Date, "now").mockReturnValue(at(0).getTime());
+    const first = await f.runner.runCharter("c1", "manual", null, at(0));
+    expect(first.run?.status).toBe("succeeded");
+    expect(f.createWorkItem).toHaveBeenCalledTimes(1);
+    expect(first.run?.summary).toContain("已创建 1 条工作项 (wi-1)");
+    expect(first.run?.summary).toContain("幂等命中 1 条");
+
+    // (b) 次轮：this.workItems.list 返回既有 wi-1，两条均被语义去重命中 wi-1
+    jest.spyOn(Date, "now").mockReturnValue(at(60).getTime());
+    const second = await f.runner.runCharter("c1", "manual", null, at(60));
+    expect(second.run?.status).toBe("succeeded");
+    expect(f.createWorkItem).toHaveBeenCalledTimes(1);
+    expect(second.run?.summary).toContain("幂等命中 2 条");
   });
 });
 

@@ -8,12 +8,13 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   ValidateNested,
 } from "class-validator";
+
+import { IsUuidShape } from "../../../../common/decorators/is-uuid-shape.decorator";
 
 import {
   KB_DOC_SENSITIVITIES,
@@ -117,7 +118,7 @@ export class KbFolderTreeQueryDto {
     description: "按项目 ID 过滤",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 }
 
@@ -280,7 +281,7 @@ export class KbBatchUploadFileDto {
     description: "visibility=project 时必填的项目 ID",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 
   @ApiPropertyOptional({
@@ -351,7 +352,7 @@ export class KbBatchUploadRequestDto {
     description: "批次级默认项目 ID（defaultVisibility=project 时使用）",
   })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   defaultProjectId?: string;
 
   @ApiPropertyOptional({

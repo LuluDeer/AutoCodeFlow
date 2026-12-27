@@ -53,7 +53,11 @@ import { EmployeeDutyCharter } from "./entities/employee-duty-charter.entity";
 import { EmployeeDutyRun } from "./entities/employee-duty-run.entity";
 import { EmployeeDutyError } from "./employee-duty.errors";
 import { recordMissedDutyRuns } from "./employee-duty-missed.util";
-import { findSemanticDuplicateWorkItem } from "./duty-work-item-dedup.util";
+import {
+  DUTY_SEMANTIC_DEDUP_DEFAULT_LOOKBACK_HOURS,
+  findSemanticDuplicateWorkItem,
+  type OpenDutyWorkItem,
+} from "./duty-work-item-dedup.util";
 
 /** 错误原因落库长度上限（不回显密钥 / 超长堆栈）。 */
 const DUTY_ERROR_SUMMARY_MAX = 500;
@@ -69,6 +73,14 @@ const OPEN_WORK_ITEM_STATES = [
   "blocked",
   "escalated",
 ] as const;
+
+const OPEN_WORK_ITEM_STATE_SET: ReadonlySet<string> = new Set(
+  OPEN_WORK_ITEM_STATES,
+);
+
+/** 语义去重查询既有未关闭工作项的硬上限（单次最多拉取 2 页 × 100 = 200 条）。 */
+const DUTY_SEMANTIC_DEDUP_MAX_OPEN_ITEMS = 200;
+const DUTY_SEMANTIC_DEDUP_PAGE_SIZE = 100;
 
 /** HTTP 健康检查预检响应体最大字节数（防恶意大响应）。 */
 const PRECHECK_HTTP_MAX_BYTES = 64 * 1024;
@@ -1070,18 +1082,17 @@ export class EmployeeDutyRunnerService {
       const skippedCount = Math.max(0, targets.length - allowed.length);
       const createdIds: string[] = [];
       const dedupedIds: string[] = [];
-      const openDutyItems = explicitItems
-        ? matches.map((m) => ({
-            id: m.id,
-            title: m.objectName ?? "",
-          }))
+      const useSemanticDedup =
+        explicitItems !== null || params.semanticDedup === true;
+      const existingOpenItems: OpenDutyWorkItem[] = useSemanticDedup
+        ? await this.loadExistingOpenWorkItemsForDedup(charter.employeeId, _now)
         : [];
 
       for (const target of allowed) {
-        if (explicitItems && target.label) {
+        if (useSemanticDedup && target.label) {
           const semanticDedup = findSemanticDuplicateWorkItem(
             target.label,
-            openDutyItems,
+            existingOpenItems,
             { now: _now },
           );
           if (semanticDedup.isDuplicate && semanticDedup.matchedItemId) {
@@ -1124,6 +1135,15 @@ export class EmployeeDutyRunnerService {
           dedupedIds.push(result.row.id);
         } else {
           createdIds.push(result.row.id);
+        }
+        if (useSemanticDedup && target.label && result.row?.id) {
+          existingOpenItems.push({
+            id: result.row.id,
+            title: target.label,
+            state: "created",
+            createdAt: _now,
+            updatedAt: _now,
+          });
         }
       }
 
@@ -1171,9 +1191,13 @@ export class EmployeeDutyRunnerService {
       typeof config.template?.title === "string" &&
       config.template.title.trim()
     ) {
+      const existingOpenItems = await this.loadExistingOpenWorkItemsForDedup(
+        charter.employeeId,
+        _now,
+      );
       const semanticDedup = findSemanticDuplicateWorkItem(
         config.template.title,
-        matches.map((m) => ({ id: m.id, title: m.objectName ?? "" })),
+        existingOpenItems,
         { now: _now },
       );
       if (semanticDedup.isDuplicate && semanticDedup.matchedItemId) {
@@ -1240,6 +1264,154 @@ export class EmployeeDutyRunnerService {
       unitUsage: matchedCount,
       actionable: true,
     };
+  }
+
+  /**
+   * 从 `this.workItems` 拉取归属数字员工近期（受 lookback 与 LIMIT 200 约束）的既有未关闭工作项，
+   * 作为语义去重候选池；裁剪单测替身未实现 `list()` 或查询异常时优雅回退为空数组。
+   */
+  private async loadExistingOpenWorkItemsForDedup(
+    employeeId: string,
+    now: Date,
+    lookbackHours: number = DUTY_SEMANTIC_DEDUP_DEFAULT_LOOKBACK_HOURS,
+  ): Promise<OpenDutyWorkItem[]> {
+    const listFn = (
+      this.workItems as { list?: WorkItemService["list"] } | null | undefined
+    )?.list;
+    if (typeof listFn !== "function") {
+      return [];
+    }
+
+    const cutoffMs = now.getTime() - Math.max(0, lookbackHours) * 3_600_000;
+    const maxPages = Math.ceil(
+      DUTY_SEMANTIC_DEDUP_MAX_OPEN_ITEMS / DUTY_SEMANTIC_DEDUP_PAGE_SIZE,
+    );
+    const pool: OpenDutyWorkItem[] = [];
+
+    try {
+      for (let page = 1; page <= maxPages; page += 1) {
+        const res = await this.workItems!.list({
+          employeeId,
+          page,
+          pageSize: DUTY_SEMANTIC_DEDUP_PAGE_SIZE,
+        });
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        if (rows.length === 0) break;
+
+        let hitCutoff = false;
+        for (const row of rows) {
+          if (!row || typeof row.id !== "string" || !row.id.trim()) continue;
+
+          const ts = this.toWorkItemTimestampMs(row.updatedAt ?? row.createdAt);
+          if (ts !== null && ts < cutoffMs) {
+            hitCutoff = true;
+            continue;
+          }
+
+          if (
+            typeof row.state === "string" &&
+            !OPEN_WORK_ITEM_STATE_SET.has(row.state.trim().toLowerCase())
+          ) {
+            continue;
+          }
+
+          const title = this.extractOpenWorkItemTitle(row);
+          if (!title) continue;
+
+          pool.push({
+            id: row.id,
+            title,
+            state: row.state,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+          });
+          if (pool.length >= DUTY_SEMANTIC_DEDUP_MAX_OPEN_ITEMS) {
+            return pool;
+          }
+        }
+
+        if (rows.length < DUTY_SEMANTIC_DEDUP_PAGE_SIZE || hitCutoff) {
+          break;
+        }
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `duty semantic dedup open work-item lookup failed (fail-open to empty): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return [];
+    }
+
+    return pool;
+  }
+
+  private toWorkItemTimestampMs(
+    value: Date | string | number | null | undefined,
+  ): number | null {
+    if (value instanceof Date) {
+      return Number.isFinite(value.getTime()) ? value.getTime() : null;
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  private extractOpenWorkItemTitle(item: {
+    acceptanceCriteria?: Record<string, unknown> | null;
+    businessObjectName?: string | null;
+    title?: string | null;
+  }): string {
+    const ac =
+      item.acceptanceCriteria && typeof item.acceptanceCriteria === "object"
+        ? item.acceptanceCriteria
+        : null;
+
+    const matchLabel =
+      typeof ac?.matchLabel === "string" ? ac.matchLabel.trim() : "";
+    if (matchLabel) return matchLabel;
+
+    const acItem = ac?.item;
+    if (typeof acItem === "string" && acItem.trim()) {
+      return acItem.trim();
+    }
+    if (
+      acItem &&
+      typeof acItem === "object" &&
+      typeof (acItem as { title?: unknown }).title === "string" &&
+      String((acItem as { title?: unknown }).title).trim()
+    ) {
+      return String((acItem as { title?: unknown }).title).trim();
+    }
+
+    const template =
+      ac?.template && typeof ac.template === "object"
+        ? (ac.template as Record<string, unknown>)
+        : null;
+    const templateTitle =
+      typeof template?.title === "string" ? template.title.trim() : "";
+    if (templateTitle) return templateTitle;
+
+    const acTitle = typeof ac?.title === "string" ? ac.title.trim() : "";
+    if (acTitle) return acTitle;
+
+    if (typeof item.title === "string" && item.title.trim()) {
+      return item.title.trim();
+    }
+
+    if (
+      typeof item.businessObjectName === "string" &&
+      item.businessObjectName.trim()
+    ) {
+      return item.businessObjectName.trim();
+    }
+
+    return "";
   }
 
   /**

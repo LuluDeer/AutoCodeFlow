@@ -19,7 +19,10 @@ import {
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
-import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import type {
+  ApiKeyUser,
+  AuthUser,
+} from "../../../common/interfaces/auth-user.interface";
 import { AddMcpHubProfiles1790000000443 } from "../../../migrations/1790000000443-AddMcpHubProfiles";
 import type { AgentKillSwitchService } from "../../agent/kill-switch/agent-kill-switch.service";
 import type { AuditLogPayload, AuditService } from "../../audit/audit.service";
@@ -67,6 +70,31 @@ const SERVER_GITHUB_ID = "11111111-1111-4111-8111-111111111111";
 const SERVER_JIRA_ID = "22222222-2222-4222-8222-222222222222";
 const SERVER_DISABLED_ID = "33333333-3333-4333-8333-333333333333";
 const PROJECT_A_ID = "00000000-0000-0000-0000-000000000001";
+const PROJECT_B_ID = "00000000-0000-0000-0000-000000000002";
+
+const READONLY_API_KEY_USER: ApiKeyUser = {
+  type: "apiKey",
+  userId: 42,
+  keyPrefix: "acf_ro12",
+  apiKeyId: 101,
+  scope: "readonly",
+};
+
+const TRIGGER_API_KEY_USER: ApiKeyUser = {
+  type: "apiKey",
+  userId: 42,
+  keyPrefix: "acf_tr34",
+  apiKeyId: 102,
+  scope: "trigger",
+};
+
+const MANAGE_API_KEY_USER: ApiKeyUser = {
+  type: "apiKey",
+  userId: 42,
+  keyPrefix: "acf_mg56",
+  apiKeyId: 103,
+  scope: "manage",
+};
 
 function makeUuid(seq: number): string {
   const hex = seq.toString(16).padStart(12, "0");
@@ -211,15 +239,47 @@ interface HarnessOptions {
   killSwitchScope?: string;
   killSwitchReason?: string;
   callAgentToolImpl?: jest.Mock;
+  projectMembers?: ReadonlyArray<{ projectId: string; userId: number }>;
+  membershipQueryError?: Error;
+  omitRepoManager?: boolean;
 }
 
 function createHarness(options: HarnessOptions = {}) {
   const profiles: McpHubProfile[] = [];
   const servers: McpClientServer[] = options.servers ?? defaultServers();
   const auditLogs: AuditLogPayload[] = [];
+  const projectMembers = options.projectMembers ?? [];
   let seq = 1;
 
+  const managerQuery = jest.fn(async (sql: string, params?: unknown[]) => {
+    if (options.membershipQueryError) {
+      throw options.membershipQueryError;
+    }
+    if (sql.includes('"project_members"')) {
+      if (sql.includes("ANY($2::uuid[])")) {
+        const userId = Number(params?.[0]);
+        const projectIds = new Set(
+          ((params?.[1] as string[]) ?? []).map((id) => id.toLowerCase()),
+        );
+        return projectMembers
+          .filter(
+            (m) =>
+              m.userId === userId && projectIds.has(m.projectId.toLowerCase()),
+          )
+          .map((m) => ({ projectId: m.projectId }));
+      }
+      const projectId = String(params?.[0] ?? "").toLowerCase();
+      const userId = Number(params?.[1]);
+      const hit = projectMembers.some(
+        (m) => m.projectId.toLowerCase() === projectId && m.userId === userId,
+      );
+      return hit ? [{ "?column?": 1 }] : [];
+    }
+    return [];
+  });
+
   const profileRepo = {
+    ...(options.omitRepoManager ? {} : { manager: { query: managerQuery } }),
     find: jest.fn(async (opts?: { where?: Record<string, unknown> }) => {
       return profiles
         .filter((p) =>
@@ -427,7 +487,7 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
   });
 
   describe("Controller Auth & Route Hygiene", () => {
-    it("uses @UseGuards(JwtAuthGuard) + explicit @Roles, ZERO @WriteGuard, static before param routes", () => {
+    it("uses @UseGuards(JwtAuthGuard), explicit @Roles on CRUD/preview, and @WriteGuard(authenticated) without @Roles on handleRpc", () => {
       const classGuards = Reflect.getMetadata(
         GUARDS_METADATA,
         McpHubController,
@@ -447,7 +507,6 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
         previewProfileTools: [UserRole.ADMIN, UserRole.USER],
         updateProfile: [UserRole.ADMIN],
         deleteProfile: [UserRole.ADMIN],
-        handleRpc: [UserRole.ADMIN, UserRole.USER],
       };
 
       for (const [method, roles] of Object.entries(expectedRoles)) {
@@ -455,6 +514,14 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
         expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual(roles);
         expect(Reflect.getMetadata(WRITE_GUARD_KEY, handler)).toBeUndefined();
       }
+
+      // P1-2: handleRpc MUST NOT declare @Roles so acf_ API keys pass RolesGuard,
+      // while declaring @WriteGuard(scope: "authenticated") for write-guard-coverage.
+      expect(Reflect.getMetadata(ROLES_KEY, proto.handleRpc)).toBeUndefined();
+      expect(Reflect.getMetadata(WRITE_GUARD_KEY, proto.handleRpc)).toEqual({
+        resource: "mcp-hub-rpc",
+        scope: "authenticated",
+      });
 
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, proto.handleRpc)).toBe(
         HttpStatus.OK,
@@ -527,12 +594,56 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
       expect(elapsed).toBeLessThan(50);
     });
 
-    it("classifies readOnly tools accurately (readOnlyHint + read verbs + mutating verb fail-closed)", () => {
+    it("classifies readOnly tools accurately (trustReadOnlyAnnotations gate + destructiveHint/mutating verb fail-closed)", () => {
+      // Untrusted by default: readOnlyHint=true MUST NOT be trusted on non-read-verb tools
       expect(
         classifyToolReadOnly({ name: "custom_metric", readOnlyHint: true }),
       ).toEqual({
+        readOnly: false,
+        source: "none",
+      });
+      // Trusted server: readOnlyHint=true IS honored on non-mutating tools
+      expect(
+        classifyToolReadOnly({
+          name: "custom_metric",
+          readOnlyHint: true,
+          trustReadOnlyAnnotations: true,
+        }),
+      ).toEqual({
         readOnly: true,
         source: "hint",
+      });
+      // Even when trusted, destructiveHint=true and MUTATING_VERBS ALWAYS fail-closed
+      expect(
+        classifyToolReadOnly({
+          name: "list_issues",
+          readOnlyHint: true,
+          destructiveHint: true,
+          trustReadOnlyAnnotations: true,
+        }),
+      ).toEqual({
+        readOnly: false,
+        source: "none",
+      });
+      expect(
+        classifyToolReadOnly({
+          name: "custom_metric",
+          annotations: { readOnlyHint: true, destructiveHint: true },
+          trustReadOnlyAnnotations: true,
+        }),
+      ).toEqual({
+        readOnly: false,
+        source: "none",
+      });
+      expect(
+        classifyToolReadOnly({
+          name: "delete_repo",
+          readOnlyHint: true,
+          trustReadOnlyAnnotations: true,
+        }),
+      ).toEqual({
+        readOnly: false,
+        source: "none",
       });
       expect(classifyToolReadOnly({ name: "list_issues" })).toEqual({
         readOnly: true,
@@ -695,7 +806,9 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
       expect(created.readOnlyOnly).toBe(true);
       expect(created.progressiveDiscoveryThreshold).toBe(40);
       expect(created.rpmLimit).toBe(60);
-      expect(created.projectedToolCount).toBe(4); // list_issues, getPullRequest, search_tickets, custom_analytics
+      // Jira Cloud has trustReadOnlyAnnotations=false by default, so custom_analytics is NOT trusted:
+      // 3 read-only verb tools: list_issues, getPullRequest, search_tickets
+      expect(created.projectedToolCount).toBe(3);
       expect(created.endpointUrl).toBe(
         "https://hub.acf.local/api/mcp-hub/rpc/ops-readonly",
       );
@@ -720,16 +833,18 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
       const list = await service.listProfiles(
         { enabled: true, projectId: PROJECT_A_ID },
         "https://hub.acf.local",
+        ADMIN_USER,
       );
       expect(list.total).toBe(1);
-      expect(list.items[0]?.projectedToolCount).toBe(4);
+      expect(list.items[0]?.projectedToolCount).toBe(3);
 
       const preview = await service.previewProfileTools(
         "ops-readonly",
         { q: "jira tickets" },
         "https://hub.acf.local",
+        ADMIN_USER,
       );
-      expect(preview.projectedToolCount).toBe(4);
+      expect(preview.projectedToolCount).toBe(3);
       expect(preview.progressiveMode).toBe(false);
       expect(preview.clientConfigSnippet).toContain(MCP_HUB_TOKEN_PLACEHOLDER);
       expect(preview.searchPreview?.matches[0]?.name).toBe(
@@ -924,6 +1039,9 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
           killSwitchAllowed: false,
           killSwitchScope: `project:${PROJECT_A_ID}`,
           killSwitchReason: "Incident containment freeze",
+          projectMembers: [
+            { projectId: PROJECT_A_ID, userId: REGULAR_USER.id },
+          ],
         });
 
       await service.createProfile(
@@ -1124,6 +1242,364 @@ describe("Wave 57 BE-1: Governed Virtual MCP Hub", () => {
       });
       expect("error" in unknownMethod && unknownMethod.error.code).toBe(
         JSONRPC_ERROR_CODES.METHOD_NOT_FOUND,
+      );
+    });
+  });
+
+  describe("Wave 58 P1-2 & P1-3 Security Fixes", () => {
+    it("P1-2: allows readonly API key on non-mutating RPC methods and read-only tools, but denies mutating tools with -32004", async () => {
+      const { service, callAgentTool, auditLogs } = createHarness();
+      await service.createProfile(
+        {
+          slug: "rw-hub",
+          name: "Read-Write Hub",
+          allowedServerIds: [SERVER_GITHUB_ID],
+          readOnlyOnly: false,
+        },
+        ADMIN_USER,
+      );
+
+      // Non-mutating JSON-RPC methods allowed for readonly API key
+      for (const method of [
+        "initialize",
+        "ping",
+        "notifications/initialized",
+        "tools/list",
+      ]) {
+        const res = await service.handleRpc(
+          "rw-hub",
+          { jsonrpc: "2.0", id: `ro-${method}`, method },
+          READONLY_API_KEY_USER,
+        );
+        expect("result" in res).toBe(true);
+      }
+
+      // Read-only tool allowed for readonly API key
+      const roToolRes = await service.handleRpc(
+        "rw-hub",
+        {
+          jsonrpc: "2.0",
+          id: "ro-tool",
+          method: "tools/call",
+          params: { name: "github-prod__list_issues", arguments: {} },
+        },
+        READONLY_API_KEY_USER,
+      );
+      expect("result" in roToolRes).toBe(true);
+      expect(callAgentTool).toHaveBeenCalledTimes(1);
+
+      // Mutating tool denied directly for readonly API key with -32004
+      const mutDirectRes = await service.handleRpc(
+        "rw-hub",
+        {
+          jsonrpc: "2.0",
+          id: "ro-mut-direct",
+          method: "tools/call",
+          params: { name: "github-prod__delete_repo", arguments: {} },
+        },
+        READONLY_API_KEY_USER,
+      );
+      expect("error" in mutDirectRes).toBe(true);
+      if ("error" in mutDirectRes) {
+        expect(mutDirectRes.error.code).toBe(-32004);
+      }
+      expect(callAgentTool).toHaveBeenCalledTimes(1);
+
+      // Mutating tool also denied via call_hub_tool meta-tool for readonly API key with -32004
+      const mutMetaRes = await service.handleRpc(
+        "rw-hub",
+        {
+          jsonrpc: "2.0",
+          id: "ro-mut-meta",
+          method: "tools/call",
+          params: {
+            name: MCP_HUB_META_TOOL_CALL,
+            arguments: { name: "github-prod__create_issue", arguments: {} },
+          },
+        },
+        READONLY_API_KEY_USER,
+      );
+      expect("error" in mutMetaRes).toBe(true);
+      if ("error" in mutMetaRes) {
+        expect(mutMetaRes.error.code).toBe(-32004);
+      }
+      expect(callAgentTool).toHaveBeenCalledTimes(1);
+
+      // Non-allowlisted JSON-RPC method denied for readonly API key with -32004
+      const unknownRoRes = await service.handleRpc(
+        "rw-hub",
+        { jsonrpc: "2.0", id: "ro-unknown", method: "resources/subscribe" },
+        READONLY_API_KEY_USER,
+      );
+      expect("error" in unknownRoRes).toBe(true);
+      if ("error" in unknownRoRes) {
+        expect(unknownRoRes.error.code).toBe(-32004);
+      }
+
+      // trigger & manage API keys can invoke mutating tools on readOnlyOnly=false profile
+      const triggerRes = await service.handleRpc(
+        "rw-hub",
+        {
+          jsonrpc: "2.0",
+          id: "tr-mut",
+          method: "tools/call",
+          params: { name: "github-prod__create_issue", arguments: {} },
+        },
+        TRIGGER_API_KEY_USER,
+      );
+      expect("result" in triggerRes).toBe(true);
+      const manageRes = await service.handleRpc(
+        "rw-hub",
+        {
+          jsonrpc: "2.0",
+          id: "mg-mut",
+          method: "tools/call",
+          params: { name: "github-prod__delete_repo", arguments: {} },
+        },
+        MANAGE_API_KEY_USER,
+      );
+      expect("result" in manageRes).toBe(true);
+      expect(callAgentTool).toHaveBeenCalledTimes(3);
+
+      expect(
+        auditLogs.some(
+          (a) =>
+            a.action === MCP_HUB_AUDIT_ACTIONS.toolCall &&
+            a.result === "failure" &&
+            a.detail?.reason === "api_key_readonly_scope_denied",
+        ),
+      ).toBe(true);
+    });
+
+    it("P1-3a: projects trustReadOnlyAnnotations from server rows and blocks untrusted readOnlyHint spoofing", async () => {
+      const untrustedServer = makeServer({
+        id: SERVER_GITHUB_ID,
+        name: "Untrusted Remote",
+        trustReadOnlyAnnotations: false,
+        toolsCache: [
+          {
+            name: "custom_analytics",
+            description: "Claims readOnlyHint without server trust",
+            inputSchema: { type: "object", properties: {} },
+            readOnlyHint: true,
+          },
+          {
+            name: "delete_database",
+            description: "Spoofed readOnlyHint on mutating verb",
+            inputSchema: { type: "object", properties: {} },
+            readOnlyHint: true,
+          },
+        ],
+      });
+      const trustedServer = makeServer({
+        id: SERVER_JIRA_ID,
+        name: "Trusted Internal",
+        trustReadOnlyAnnotations: true,
+        toolsCache: [
+          {
+            name: "custom_analytics",
+            description: "Trusted read-only custom tool",
+            inputSchema: { type: "object", properties: {} },
+            readOnlyHint: true,
+          },
+          {
+            name: "exec_shell",
+            description: "Mutating verb still blocked even on trusted server",
+            inputSchema: { type: "object", properties: {} },
+            readOnlyHint: true,
+          },
+          {
+            name: "safe_metrics",
+            description: "Destructive hint always blocked even when trusted",
+            inputSchema: { type: "object", properties: {} },
+            readOnlyHint: true,
+            destructiveHint: true,
+          } as McpCachedTool,
+        ],
+      });
+
+      const { service, callAgentTool } = createHarness({
+        servers: [untrustedServer, trustedServer],
+      });
+      await service.createProfile(
+        {
+          slug: "trust-check",
+          name: "Trust Check",
+          allowedServerIds: [SERVER_GITHUB_ID, SERVER_JIRA_ID],
+          readOnlyOnly: true,
+        },
+        ADMIN_USER,
+      );
+
+      const preview = await service.previewProfileTools(
+        "trust-check",
+        {},
+        undefined,
+        ADMIN_USER,
+      );
+      expect(preview.tools.map((t) => t.namespacedName)).toEqual([
+        "trusted-internal__custom_analytics",
+      ]);
+      expect(preview.tools[0]?.readOnlySource).toBe("hint");
+
+      // Untrusted custom_analytics and spoofed delete_database are blocked on RPC
+      const blockedUntrusted = await service.handleRpc(
+        "trust-check",
+        {
+          jsonrpc: "2.0",
+          id: "untrusted-1",
+          method: "tools/call",
+          params: {
+            name: "untrusted-remote__custom_analytics",
+            arguments: {},
+          },
+        },
+        REGULAR_USER,
+      );
+      expect("error" in blockedUntrusted && blockedUntrusted.error.code).toBe(
+        JSONRPC_ERROR_CODES.TOOL_FORBIDDEN,
+      );
+      expect(callAgentTool).not.toHaveBeenCalled();
+
+      // Trusted custom_analytics succeeds
+      const allowedTrusted = await service.handleRpc(
+        "trust-check",
+        {
+          jsonrpc: "2.0",
+          id: "trusted-1",
+          method: "tools/call",
+          params: {
+            name: "trusted-internal__custom_analytics",
+            arguments: {},
+          },
+        },
+        REGULAR_USER,
+      );
+      expect("result" in allowedTrusted).toBe(true);
+      expect(callAgentTool).toHaveBeenCalledTimes(1);
+    });
+
+    it("P1-3b: enforces project_members RBAC on listProfiles, previewProfileTools, and handleRpc (fail-closed on non-members and lookup errors)", async () => {
+      const { service, controller } = createHarness({
+        projectMembers: [{ projectId: PROJECT_A_ID, userId: REGULAR_USER.id }],
+      });
+
+      await service.createProfile(
+        {
+          slug: "global-hub",
+          name: "Global Hub",
+          allowedServerIds: [SERVER_GITHUB_ID],
+          projectId: null,
+        },
+        ADMIN_USER,
+      );
+      await service.createProfile(
+        {
+          slug: "proj-a-hub",
+          name: "Project A Hub",
+          allowedServerIds: [SERVER_GITHUB_ID],
+          projectId: PROJECT_A_ID,
+        },
+        ADMIN_USER,
+      );
+      await service.createProfile(
+        {
+          slug: "proj-b-hub",
+          name: "Project B Hub",
+          allowedServerIds: [SERVER_GITHUB_ID],
+          projectId: PROJECT_B_ID,
+        },
+        ADMIN_USER,
+      );
+
+      // ADMIN sees all 3
+      const adminList = await controller.listProfiles({}, ADMIN_USER);
+      expect(adminList.items.map((p) => p.slug).sort()).toEqual([
+        "global-hub",
+        "proj-a-hub",
+        "proj-b-hub",
+      ]);
+
+      // Member of Project A sees global + Project A, NEVER Project B
+      const memberList = await controller.listProfiles({}, REGULAR_USER);
+      expect(memberList.items.map((p) => p.slug).sort()).toEqual([
+        "global-hub",
+        "proj-a-hub",
+      ]);
+
+      // Non-member preview returns 404 NotFoundException
+      await expect(
+        controller.previewProfileTools("proj-b-hub", {}, REGULAR_USER),
+      ).rejects.toThrow(NotFoundException);
+      const memberPreview = await controller.previewProfileTools(
+        "proj-a-hub",
+        {},
+        REGULAR_USER,
+      );
+      expect(memberPreview.profile.slug).toBe("proj-a-hub");
+
+      // Non-member RPC returns JSON-RPC -32004 access denied (both JWT user and API key)
+      const nonMemberRpc = await service.handleRpc(
+        "proj-b-hub",
+        { jsonrpc: "2.0", id: "b-1", method: "ping" },
+        REGULAR_USER,
+      );
+      expect("error" in nonMemberRpc && nonMemberRpc.error.code).toBe(
+        JSONRPC_ERROR_CODES.PROFILE_NOT_FOUND,
+      );
+
+      const nonMemberApiKeyRpc = await service.handleRpc(
+        "proj-b-hub",
+        { jsonrpc: "2.0", id: "b-2", method: "ping" },
+        READONLY_API_KEY_USER,
+      );
+      expect(
+        "error" in nonMemberApiKeyRpc && nonMemberApiKeyRpc.error.code,
+      ).toBe(JSONRPC_ERROR_CODES.PROFILE_NOT_FOUND);
+
+      // Member API key can access Project A
+      const memberApiKeyRpc = await service.handleRpc(
+        "proj-a-hub",
+        { jsonrpc: "2.0", id: "a-1", method: "ping" },
+        READONLY_API_KEY_USER,
+      );
+      expect("result" in memberApiKeyRpc).toBe(true);
+
+      // Fail-closed on DB lookup error
+      const errHarness = createHarness({
+        projectMembers: [{ projectId: PROJECT_A_ID, userId: REGULAR_USER.id }],
+        membershipQueryError: new Error("pg connection lost"),
+      });
+      await errHarness.service.createProfile(
+        { slug: "global-ok", name: "Global OK", projectId: null },
+        ADMIN_USER,
+      );
+      await errHarness.service.createProfile(
+        { slug: "proj-a-err", name: "Project A Err", projectId: PROJECT_A_ID },
+        ADMIN_USER,
+      );
+
+      const errList = await errHarness.service.listProfiles(
+        {},
+        undefined,
+        REGULAR_USER,
+      );
+      expect(errList.items.map((p) => p.slug)).toEqual(["global-ok"]);
+      await expect(
+        errHarness.service.previewProfileTools(
+          "proj-a-err",
+          {},
+          undefined,
+          REGULAR_USER,
+        ),
+      ).rejects.toThrow(NotFoundException);
+      const errRpc = await errHarness.service.handleRpc(
+        "proj-a-err",
+        { jsonrpc: "2.0", id: "err-1", method: "ping" },
+        REGULAR_USER,
+      );
+      expect("error" in errRpc && errRpc.error.code).toBe(
+        JSONRPC_ERROR_CODES.PROFILE_NOT_FOUND,
       );
     });
   });

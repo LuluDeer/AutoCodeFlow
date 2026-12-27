@@ -23,6 +23,7 @@ import {
   type McpCallSubject,
   McpClientService,
 } from "../mcp-client/mcp-client.service";
+import { UserRole } from "../users/entities/user.entity";
 import {
   type CreateMcpHubProfileDto,
   type DeleteMcpHubProfileResponseDto,
@@ -81,6 +82,49 @@ export const MCP_HUB_AUDIT_ACTIONS = {
 
 const RPM_WINDOW_MS = 60_000;
 const MAX_RPM_TRACKED_PROFILES = 5_000;
+
+/** `readonly` API Key 允许调用的 JSON-RPC 方法白名单（`tools/call` 进一步校验目标工具为只读）。 */
+const READONLY_API_KEY_ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
+  "initialize",
+  "ping",
+  "notifications/initialized",
+  "tools/list",
+  "tools/call",
+]);
+
+const SQL_CHECK_PROJECT_MEMBERSHIP = `
+SELECT 1
+FROM "project_members"
+WHERE "projectId" = $1
+  AND "userId" = $2
+LIMIT 1
+`.trim();
+
+const SQL_LIST_USER_MEMBER_PROJECTS = `
+SELECT "projectId"
+FROM "project_members"
+WHERE "userId" = $1
+  AND "projectId" = ANY($2::uuid[])
+`.trim();
+
+function resolveCaller(user?: RequestUser | null): {
+  isAdmin: boolean;
+  userId: number | null;
+} {
+  if (!user) return { isAdmin: false, userId: null };
+  if (isApiKeyUser(user)) {
+    const id = Number(user.userId);
+    return {
+      isAdmin: false,
+      userId: Number.isInteger(id) && id > 0 ? id : null,
+    };
+  }
+  const id = Number(user.id);
+  return {
+    isAdmin: user.role === UserRole.ADMIN,
+    userId: Number.isInteger(id) && id > 0 ? id : null,
+  };
+}
 
 export interface McpHubRpcOptions {
   ip?: string;
@@ -306,6 +350,7 @@ export class McpHubService {
   async listProfiles(
     query: ListMcpHubProfilesQueryDto = {},
     baseUrl?: string,
+    user?: RequestUser | null,
   ): Promise<McpHubProfileListResponseDto> {
     const where: FindOptionsWhere<McpHubProfile> = {};
     if (typeof query.enabled === "boolean") {
@@ -326,8 +371,13 @@ export class McpHubService {
       this.loadEnabledProjectionServers(),
     ]);
 
+    const visibleProfiles = await this.filterProfilesByProjectAccess(
+      profiles,
+      user,
+    );
+
     const resolvedBase = this.resolveBaseUrl(baseUrl);
-    const items = profiles.map((profile) => {
+    const items = visibleProfiles.map((profile) => {
       const projection = projectHubTools(servers, profile);
       return this.toProfileView(profile, projection, resolvedBase);
     });
@@ -595,12 +645,20 @@ export class McpHubService {
     slug: string,
     query: McpHubToolsPreviewQueryDto = {},
     baseUrl?: string,
+    user?: RequestUser | null,
   ): Promise<McpHubToolsPreviewResponseDto> {
     const normalizedSlug = normalizeAndValidateSlug(slug);
     const profile = await this.profileRepo.findOne({
       where: { slug: normalizedSlug },
     });
     if (!profile) {
+      throw new NotFoundException(
+        `MCP Hub profile "${normalizedSlug}" not found.`,
+      );
+    }
+
+    const allowed = await this.canAccessProject(profile.projectId, user);
+    if (!allowed) {
       throw new NotFoundException(
         `MCP Hub profile "${normalizedSlug}" not found.`,
       );
@@ -691,11 +749,35 @@ export class McpHubService {
         `MCP Hub profile "${normalizedSlug}" not found.`,
       );
     }
+
+    // 非 ADMIN 调用项目级 Profile 时先验 project_members（先于启用态与 RPM 计数，防存在性探测与跨租户刷限）
+    const projectAllowed = await this.canAccessProject(profile.projectId, user);
+    if (!projectAllowed) {
+      return buildJsonRpcError(
+        request.id,
+        JSONRPC_ERROR_CODES.PROFILE_NOT_FOUND,
+        `Access denied or MCP Hub profile "${normalizedSlug}" not found.`,
+      );
+    }
+
     if (!profile.enabled) {
       return buildJsonRpcError(
         request.id,
         JSONRPC_ERROR_CODES.PROFILE_DISABLED,
         `MCP Hub profile "${profile.slug}" is disabled.`,
+      );
+    }
+
+    // readonly API Key 仅允许执行非变更 JSON-RPC 方法或只读 tools/call
+    if (
+      isApiKeyUser(user) &&
+      user.scope === "readonly" &&
+      !READONLY_API_KEY_ALLOWED_RPC_METHODS.has(request.method)
+    ) {
+      return buildJsonRpcError(
+        request.id,
+        JSONRPC_ERROR_CODES.SCOPE_FORBIDDEN,
+        `API key with scope "readonly" is not permitted to invoke JSON-RPC method "${request.method}".`,
       );
     }
 
@@ -1025,6 +1107,27 @@ export class McpHubService {
       );
     }
 
+    if (isApiKeyUser(user) && user.scope === "readonly" && !target.readOnly) {
+      await this.writeAudit({
+        ...resolveAuditActor(user, ip),
+        action: MCP_HUB_AUDIT_ACTIONS.toolCall,
+        resource: MCP_HUB_AUDIT_RESOURCE,
+        resourceId: profile.id,
+        detail: {
+          profileSlug: profile.slug,
+          namespacedTool: target.namespacedName,
+          viaMetaTool,
+          reason: "api_key_readonly_scope_denied",
+        },
+        result: "failure",
+      });
+      return buildJsonRpcError(
+        requestId,
+        JSONRPC_ERROR_CODES.SCOPE_FORBIDDEN,
+        `API key with scope "readonly" cannot invoke mutating tool "${scrubHubText(target.namespacedName, 120)}".`,
+      );
+    }
+
     if (!this.mcpClientService) {
       return buildJsonRpcError(
         requestId,
@@ -1166,6 +1269,99 @@ export class McpHubService {
     return row;
   }
 
+  private async canAccessProject(
+    projectId: string | null | undefined,
+    user?: RequestUser | null,
+  ): Promise<boolean> {
+    if (!projectId) return true;
+    const caller = resolveCaller(user);
+    if (caller.isAdmin) return true;
+    if (caller.userId === null) return false;
+
+    const queryFn = this.profileRepo?.manager?.query;
+    if (typeof queryFn !== "function") {
+      this.logger.warn(
+        `[mcp-hub] project_members lookup unavailable (fail-closed) for project=${projectId}`,
+      );
+      return false;
+    }
+
+    try {
+      const rows = (await this.profileRepo.manager.query(
+        SQL_CHECK_PROJECT_MEMBERSHIP,
+        [projectId, caller.userId],
+      )) as unknown[];
+      return Array.isArray(rows) && rows.length > 0;
+    } catch (err) {
+      this.logger.warn(
+        `[mcp-hub] project_members membership check failed (fail-closed) for project=${projectId}: ${scrubHubText(
+          err instanceof Error ? err.message : String(err),
+          200,
+        )}`,
+      );
+      return false;
+    }
+  }
+
+  private async filterProfilesByProjectAccess(
+    profiles: McpHubProfile[],
+    user?: RequestUser | null,
+  ): Promise<McpHubProfile[]> {
+    const caller = resolveCaller(user);
+    if (caller.isAdmin) return profiles;
+
+    const scopedIds = Array.from(
+      new Set(
+        profiles
+          .map((p) => p.projectId?.trim().toLowerCase() ?? "")
+          .filter((id) => id.length > 0),
+      ),
+    );
+    if (scopedIds.length === 0) return profiles;
+    if (caller.userId === null) {
+      return profiles.filter((p) => !p.projectId);
+    }
+
+    const queryFn = this.profileRepo?.manager?.query;
+    if (typeof queryFn !== "function") {
+      this.logger.warn(
+        "[mcp-hub] project_members batch lookup unavailable (fail-closed)",
+      );
+      return profiles.filter((p) => !p.projectId);
+    }
+
+    try {
+      const rows = (await this.profileRepo.manager.query(
+        SQL_LIST_USER_MEMBER_PROJECTS,
+        [caller.userId, scopedIds],
+      )) as Array<{ projectId?: unknown; project_id?: unknown }>;
+      const allowedProjects = new Set<string>();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          const pid =
+            typeof row?.projectId === "string"
+              ? row.projectId
+              : typeof row?.project_id === "string"
+                ? row.project_id
+                : "";
+          if (pid) allowedProjects.add(pid.trim().toLowerCase());
+        }
+      }
+      return profiles.filter(
+        (p) =>
+          !p.projectId || allowedProjects.has(p.projectId.trim().toLowerCase()),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[mcp-hub] project_members batch lookup failed (fail-closed): ${scrubHubText(
+          err instanceof Error ? err.message : String(err),
+          200,
+        )}`,
+      );
+      return profiles.filter((p) => !p.projectId);
+    }
+  }
+
   private async loadEnabledProjectionServers(): Promise<
     HubServerProjectionInput[]
   > {
@@ -1179,6 +1375,7 @@ export class McpHubService {
       name: row.name,
       enabled: row.enabled,
       status: row.status,
+      trustReadOnlyAnnotations: row.trustReadOnlyAnnotations === true,
       toolsCache: row.toolsCache ?? [],
     }));
   }

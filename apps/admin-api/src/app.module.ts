@@ -318,6 +318,19 @@ import { AgentPtcModule } from "./modules/agent/ptc";
 import { ActiveMemoryRecallModule } from "./modules/memory/active-recall";
 import { KbBatchModule } from "./modules/knowledge-base/batch-upload";
 import { PlanCrewMindMapModule } from "./modules/agent/plan-crew-mindmap/plan-crew-mindmap.module";
+// Wave 58：IM 作战室防抖与审批卡片、GenAI OTel 追踪、数字员工 24x7 排班与交接简报、
+// LLM 凭据池与订阅配额路由、SOP 配方模板、事件驱动自动化规则引擎、
+// 出站防火墙与零信任 DLP、记忆结晶器与过期归档、会话执行火焰图剖析器（零循环依赖；
+// BE-9 GroundingVerifierModule 已挂入 KbRetrievalModule，BE-11 ConfigDrift 已挂入 HealthModule）。
+import { ImWarRoomModule } from "./modules/im-warroom";
+import { GenAiOtelModule } from "./modules/metrics/genai-otel/genai-otel.module";
+import { ShiftRosterModule } from "./modules/shift-handover/roster";
+import { CredentialPoolModule } from "./modules/llm-gateway/credential-pool";
+import { SopRecipesModule } from "./modules/sop/recipe-templates";
+import { AutomationRulesModule } from "./modules/automation-rules";
+import { EgressFirewallModule } from "./modules/guardrails/egress-firewall/egress-firewall.module";
+import { MemoryCrystallizerModule } from "./modules/memory-governance/crystallizer/memory-crystallizer.module";
+import { SessionProfilerModule } from "./modules/agent/session-profiler";
 
 @Module({
   imports: [
@@ -1303,6 +1316,16 @@ import { PlanCrewMindMapModule } from "./modules/agent/plan-crew-mindmap/plan-cr
     ActiveMemoryRecallModule,
     KbBatchModule,
     PlanCrewMindMapModule,
+    // Wave 58（BE-9 已挂入 KbRetrievalModule；BE-11 已挂入 HealthModule）
+    ImWarRoomModule,
+    GenAiOtelModule,
+    ShiftRosterModule,
+    CredentialPoolModule,
+    SopRecipesModule,
+    AutomationRulesModule,
+    EgressFirewallModule,
+    MemoryCrystallizerModule,
+    SessionProfilerModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

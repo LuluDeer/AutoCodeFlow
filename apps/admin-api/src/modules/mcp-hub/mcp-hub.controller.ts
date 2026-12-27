@@ -30,6 +30,7 @@ import type { Request, Response } from "express";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
+import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import type { RequestUser } from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
@@ -79,8 +80,9 @@ function extractRequestOrigin(req?: Request): string | undefined {
  * 受控虚拟 MCP Hub 网关控制器（`/api/mcp-hub`）。
  *
  * 鉴权与路由不变量：
- *  - 类级 `@UseGuards(JwtAuthGuard)` + 方法级显式 `@Roles(...)`；
- *  - 严禁与 `@WriteGuard` 共用；
+ *  - 类级 `@UseGuards(JwtAuthGuard)`；管理面接口使用显式 `@Roles(...)`；
+ *  - `POST /mcp-hub/rpc/:profileSlug` 不挂 `@Roles(...)`，改为 `@WriteGuard("mcp-hub-rpc", { scope: "authenticated" })`，
+ *    以便 `acf_` API Key 经 `JwtAuthGuard` 通过后可直达 `McpHubService.handleRpc`（服务内强制 `readonly` scope 门禁与 `project_members` 隔离）；
  *  - 静态路径（`profiles`）严格声明在参数路径（`profiles/:slug/tools-preview`、`profiles/:id`、`rpc/:profileSlug`）之前；
  *  - `POST /mcp-hub/rpc/:profileSlug` 使用 `@Res()` 直出标准 JSON-RPC 2.0 响应体（HTTP 200），
  *    规避 `ResponseInterceptor` 信封包装，确保标准 Streamable-HTTP MCP 客户端开箱兼容。
@@ -100,11 +102,13 @@ export class McpHubController {
   @ApiOkResponse({ type: McpHubProfileListResponseDto })
   listProfiles(
     @Query() query: ListMcpHubProfilesQueryDto,
+    @CurrentUser() user?: RequestUser,
     @Req() req?: Request,
   ): Promise<McpHubProfileListResponseDto> {
     return this.mcpHubService.listProfiles(
       query ?? {},
       extractRequestOrigin(req),
+      user,
     );
   }
 
@@ -143,12 +147,14 @@ export class McpHubController {
   previewProfileTools(
     @Param("slug") slug: string,
     @Query() query: McpHubToolsPreviewQueryDto,
+    @CurrentUser() user?: RequestUser,
     @Req() req?: Request,
   ): Promise<McpHubToolsPreviewResponseDto> {
     return this.mcpHubService.previewProfileTools(
       slug,
       query ?? {},
       extractRequestOrigin(req),
+      user,
     );
   }
 
@@ -198,7 +204,7 @@ export class McpHubController {
   }
 
   @Post("rpc/:profileSlug")
-  @Roles(UserRole.ADMIN, UserRole.USER)
+  @WriteGuard("mcp-hub-rpc", { scope: "authenticated" })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:

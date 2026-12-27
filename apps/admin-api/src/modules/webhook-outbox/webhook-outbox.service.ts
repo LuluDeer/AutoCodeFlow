@@ -361,15 +361,17 @@ export class WebhookOutboxService {
         .into(WebhookEndpointCircuit)
         .values(initial)
         .orIgnore()
+        .returning(["endpointKey"])
         .execute();
       const fetched = await this.circuitRepo.findOne({
         where: { endpointKey: initial.endpointKey },
       });
       if (fetched) {
+        // PostgreSQL + TypeORM ALWAYS populates `insertResult.identifiers` for
+        // manual `@PrimaryColumn` entities even on 0-row `ON CONFLICT DO NOTHING`
+        // conflicts; only `RETURNING` rows in `insertResult.raw` prove insertion.
         const inserted =
-          (Array.isArray(insertResult?.identifiers) &&
-            insertResult.identifiers.length > 0) ||
-          (Array.isArray(insertResult?.raw) && insertResult.raw.length > 0);
+          Array.isArray(insertResult?.raw) && insertResult.raw.length > 0;
         return { circuit: fetched, inserted };
       }
     }

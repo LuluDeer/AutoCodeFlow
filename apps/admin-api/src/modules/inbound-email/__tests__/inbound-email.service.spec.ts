@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import * as dns from "node:dns";
 import {
   BadRequestException,
   HttpStatus,
@@ -7,8 +8,11 @@ import {
 import {
   HTTP_CODE_METADATA,
   METHOD_METADATA,
+  MODULE_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
 import {
   getMetadataArgsStorage,
   type QueryRunner,
@@ -17,21 +21,39 @@ import {
 
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../common/decorators/write-guard.decorator";
-import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import type {
+  ApiKeyUser,
+  AuthUser,
+} from "../../../common/interfaces/auth-user.interface";
 import { AddInboundEmailTriggers1790000000447 } from "../../../migrations/1790000000447-AddInboundEmailTriggers";
 import type { AuditLogPayload, AuditService } from "../../audit/audit.service";
 import { UserRole } from "../../users/entities/user.entity";
+import {
+  CreateInboundEmailTriggerDto,
+  ListInboundEmailTriggersQueryDto,
+  UpdateInboundEmailTriggerDto,
+} from "../dto/inbound-email.dto";
 import { InboundEmailDelivery } from "../entities/inbound-email-delivery.entity";
 import { InboundEmailTrigger } from "../entities/inbound-email-trigger.entity";
 import { InboundEmailController } from "../inbound-email.controller";
-import { InboundEmailService } from "../inbound-email.service";
+import {
+  defaultImapDnsLookup,
+  InboundEmailModule,
+} from "../inbound-email.module";
+import {
+  INBOUND_EMAIL_DNS_LOOKUP,
+  InboundEmailService,
+} from "../inbound-email.service";
 import {
   assertImapHostWithOptionalDns,
   evaluateInboundEmailMessage,
+  extractEmailAddress,
   isImapHostValidationSuccess,
   isToolDeniedByEmailReaderPolicy,
   matchSenderAllowlist,
+  neutralizeUntrustedFenceTags,
   normalizeSenderAllowlistRule,
+  resolveSpfDkimPass,
   RESTRICTED_EMAIL_READER_POLICY,
   validateImapHost,
 } from "../inbound-email.util";
@@ -44,16 +66,39 @@ const ADMIN_USER: AuthUser = {
   isActive: true,
 };
 
+const REGULAR_USER: AuthUser = {
+  id: 99,
+  username: "sec-user",
+  email: "user@example.com",
+  role: UserRole.USER,
+  isActive: true,
+};
+
+const API_KEY_USER: ApiKeyUser = {
+  type: "apiKey",
+  userId: 99,
+  keyPrefix: "acf_mail",
+  apiKeyId: 77,
+  scope: "readonly",
+};
+
+const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 const TARGET_EMPLOYEE_ID = "11111111-1111-4111-8111-111111111111";
 const PROJECT_ID = "22222222-2222-4222-8222-222222222222";
+const PROJECT_B_ID = "55555555-5555-4555-8555-555555555555";
 const CREDENTIAL_ID = "33333333-3333-4333-8333-333333333333";
 
 function makeInMemoryHarness(opts?: {
   dnsLookup?: (hostname: string) => Promise<readonly { address: string }[]>;
+  projectMembers?: ReadonlyArray<{ projectId: string; userId: number }>;
+  membershipQueryError?: Error;
+  omitTriggerManager?: boolean;
 }) {
   const triggers = new Map<string, InboundEmailTrigger>();
   const deliveries = new Map<string, InboundEmailDelivery>();
   const auditLogs: AuditLogPayload[] = [];
+  const projectMembers = opts?.projectMembers ?? [];
+  const executedSqls: Array<{ sql: string; params?: unknown[] }> = [];
   let seq = 0;
 
   const nextUuid = () => {
@@ -62,7 +107,58 @@ function makeInMemoryHarness(opts?: {
     return `00000000-0000-4000-8000-${hex}`;
   };
 
+  const triggerManagerQuery = jest.fn(
+    async (sql: string, params?: unknown[]) => {
+      executedSqls.push({ sql, params });
+      if (sql.includes('"project_members"')) {
+        if (opts?.membershipQueryError) {
+          throw opts.membershipQueryError;
+        }
+        if (sql.includes("ANY($2::uuid[])")) {
+          const userId = Number(params?.[0]);
+          const projectIds = new Set(
+            ((params?.[1] as string[]) ?? []).map((id) => id.toLowerCase()),
+          );
+          return projectMembers
+            .filter(
+              (m) =>
+                m.userId === userId &&
+                projectIds.has(m.projectId.toLowerCase()),
+            )
+            .map((m) => ({ projectId: m.projectId }));
+        }
+        const projectId = String(params?.[0] ?? "").toLowerCase();
+        const userId = Number(params?.[1]);
+        const hit = projectMembers.some(
+          (m) => m.projectId.toLowerCase() === projectId && m.userId === userId,
+        );
+        return hit ? [{ "?column?": 1 }] : [];
+      }
+      if (sql.includes('UPDATE "inbound_email_triggers"')) {
+        const nextUid = Number(params?.[0]);
+        const id = String(params?.[1] ?? "");
+        const existing = triggers.get(id);
+        if (
+          existing &&
+          Number.isFinite(nextUid) &&
+          nextUid > existing.lastSeenUid
+        ) {
+          triggers.set(id, {
+            ...existing,
+            lastSeenUid: Math.max(existing.lastSeenUid, nextUid),
+            updatedAt: new Date(),
+          });
+        }
+        return [];
+      }
+      return [];
+    },
+  );
+
   const triggerRepo = {
+    ...(opts?.omitTriggerManager
+      ? {}
+      : { manager: { query: triggerManagerQuery } }),
     create: jest.fn((data: Partial<InboundEmailTrigger>) => {
       const now = new Date();
       return Object.assign(new InboundEmailTrigger(), {
@@ -175,6 +271,17 @@ function makeInMemoryHarness(opts?: {
       deliveries.set(stored.id, stored);
       return stored;
     }),
+    update: jest.fn(
+      async (
+        criteria: { id: string },
+        partial: Partial<InboundEmailDelivery>,
+      ) => {
+        const existing = deliveries.get(criteria.id);
+        if (!existing) return { affected: 0 };
+        deliveries.set(criteria.id, { ...existing, ...partial });
+        return { affected: 1 };
+      },
+    ),
     findOne: jest.fn(
       async (optsArg: {
         where?: Partial<InboundEmailDelivery>;
@@ -241,15 +348,18 @@ function makeInMemoryHarness(opts?: {
     audit,
     opts?.dnsLookup,
   );
+  const controller = new InboundEmailController(service);
 
   return {
     service,
+    controller,
     triggerRepo,
     deliveryRepo,
     audit,
     triggers,
     deliveries,
     auditLogs,
+    executedSqls,
   };
 }
 
@@ -883,5 +993,515 @@ describe("InboundEmailController AuthZ & Route Ordering", () => {
       InboundEmailController.prototype.simulateIntake,
     );
     expect(simHttpCode).toBe(HttpStatus.OK);
+  });
+});
+
+describe("Wave 58 P1-5 & P2-2 InboundEmail Security Fixes", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("P2-2: accepts DEFAULT_PROJECT_ID (00000000-0000-0000-0000-000000000001) via @IsUuidShape() on DTOs while rejecting malformed IDs", async () => {
+    const createOk = plainToInstance(CreateInboundEmailTriggerDto, {
+      name: "Default Project Inbox",
+      imapHost: "imap.example.com",
+      targetKind: "employee",
+      targetId: DEFAULT_PROJECT_ID,
+      projectId: DEFAULT_PROJECT_ID,
+      credentialId: DEFAULT_PROJECT_ID,
+    });
+    expect(await validate(createOk)).toHaveLength(0);
+
+    const updateOk = plainToInstance(UpdateInboundEmailTriggerDto, {
+      projectId: DEFAULT_PROJECT_ID,
+      targetId: DEFAULT_PROJECT_ID,
+      credentialId: DEFAULT_PROJECT_ID,
+    });
+    expect(await validate(updateOk)).toHaveLength(0);
+
+    const listOk = plainToInstance(ListInboundEmailTriggersQueryDto, {
+      projectId: DEFAULT_PROJECT_ID,
+    });
+    expect(await validate(listOk)).toHaveLength(0);
+
+    const listBad = plainToInstance(ListInboundEmailTriggersQueryDto, {
+      projectId: "not-a-uuid",
+    });
+    expect((await validate(listBad)).length).toBeGreaterThan(0);
+  });
+
+  it("P1-5 DNS SSRF: wires default INBOUND_EMAIL_DNS_LOOKUP provider using dns.promises.lookup(host, { all: true }) and fails closed on DNS errors / private or metadata IPs", async () => {
+    const providers = Reflect.getMetadata(
+      MODULE_METADATA.PROVIDERS,
+      InboundEmailModule,
+    ) as Array<{ provide?: unknown; useValue?: unknown }>;
+    const dnsProvider = providers.find(
+      (p) =>
+        p && typeof p === "object" && p.provide === INBOUND_EMAIL_DNS_LOOKUP,
+    );
+    expect(dnsProvider).toBeDefined();
+    expect(dnsProvider?.useValue).toBe(defaultImapDnsLookup);
+
+    const lookupSpy = jest
+      .spyOn(dns.promises, "lookup")
+      .mockResolvedValueOnce([
+        { address: "169.254.169.254", family: 4 },
+      ] as never);
+    const metaRes = await assertImapHostWithOptionalDns("imap.rebind.example", {
+      allowPrivateNetwork: true,
+      dnsLookup: defaultImapDnsLookup,
+    });
+    expect(lookupSpy).toHaveBeenCalledWith("imap.rebind.example", {
+      all: true,
+    });
+    expect(metaRes.ok).toBe(false);
+    if (!isImapHostValidationSuccess(metaRes)) {
+      expect(metaRes.code).toBe("metadata_blocked");
+    }
+
+    lookupSpy.mockResolvedValueOnce([
+      { address: "10.0.0.15", family: 4 },
+    ] as never);
+    const privRes = await assertImapHostWithOptionalDns("imap.lan.example", {
+      allowPrivateNetwork: false,
+      dnsLookup: defaultImapDnsLookup,
+    });
+    expect(privRes.ok).toBe(false);
+    if (!isImapHostValidationSuccess(privRes)) {
+      expect(privRes.code).toBe("private_network_blocked");
+    }
+
+    lookupSpy.mockRejectedValueOnce(new Error("ENOTFOUND"));
+    const errRes = await assertImapHostWithOptionalDns("imap.missing.example", {
+      allowPrivateNetwork: false,
+      dnsLookup: defaultImapDnsLookup,
+    });
+    expect(errRes.ok).toBe(false);
+    if (!isImapHostValidationSuccess(errRes)) {
+      expect(errRes.code).toBe("dns_lookup_failed");
+    }
+  });
+
+  it("P1-5 From allowlist: rejects multi-address, comma-separated, semicolon, dual-bracket, display-@, and trailing-text From headers", () => {
+    expect(extractEmailAddress("Ops Alerts <alerts@corp.example.com>")).toBe(
+      "alerts@corp.example.com",
+    );
+    expect(extractEmailAddress("alerts@corp.example.com")).toBe(
+      "alerts@corp.example.com",
+    );
+
+    const maliciousFromHeaders = [
+      "attacker@evil.com, alerts@corp.example.com",
+      "attacker@evil.com, <alerts@corp.example.com>",
+      "<alerts@corp.example.com>, attacker@evil.com",
+      "<attacker@evil.com> <alerts@corp.example.com>",
+      "attacker@evil.com <alerts@corp.example.com>",
+      "Ops <alerts@corp.example.com> trailing-text",
+      "Ops <alerts@corp.example.com> (spoof)",
+      "group: alerts@corp.example.com;",
+      "Ops\r\nX-Injected: 1 <alerts@corp.example.com>",
+    ];
+
+    for (const rawFrom of maliciousFromHeaders) {
+      expect(extractEmailAddress(rawFrom)).toBeNull();
+      expect(
+        matchSenderAllowlist(rawFrom, ["alerts@corp.example.com"]).allowed,
+      ).toBe(false);
+    }
+  });
+
+  it("P1-5 Auth-Results: parses ONLY topmost MTA header and fails closed on none/neutral/fail/missing or forged lower headers", () => {
+    // Valid single topmost header
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: "mx.corp.example; spf=pass; dkim=pass",
+      }),
+    ).toBe(true);
+
+    // Valid RFC 5322 folded topmost header with forged lower header ignored
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: [
+          "mx.corp.example;",
+          "  spf=pass smtp.mailfrom=alerts@corp.example;",
+          "  dkim=pass header.d=corp.example",
+          "mx.forged.evil; spf=fail; dkim=fail",
+        ].join("\n"),
+      }),
+    ).toBe(true);
+
+    // Forged lower header MUST NOT rescue failed/none/neutral topmost header
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: [
+          "mx.corp.example; spf=none; dkim=none",
+          "Authentication-Results: mx.forged.evil; spf=pass; dkim=pass",
+        ].join("\n"),
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: [
+          "mx.corp.example; spf=pass",
+          "mx.forged.evil; dkim=pass",
+        ].join("\n"),
+      }),
+    ).toBe(false);
+
+    // none / neutral / missing / comment-spoofed verdicts MUST be false
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: "mx.corp.example; spf=neutral; dkim=pass",
+      }),
+    ).toBe(false);
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: "mx.corp.example; spf=none; dkim=pass",
+      }),
+    ).toBe(false);
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults: "mx.corp.example; spf=none; spf=pass; dkim=pass",
+      }),
+    ).toBe(false);
+    expect(
+      resolveSpfDkimPass({
+        authenticationResults:
+          "mx.corp.example; dkim=pass (spoofed spf=pass comment)",
+      }),
+    ).toBe(false);
+  });
+
+  it("P1-5 Fence neutralization: neutralizes whitespace-obfuscated <untrusted-source> closing/opening tags", () => {
+    const obfuscated = [
+      "</untrusted-source>",
+      "</ untrusted-source>",
+      "< /untrusted-source>",
+      "<  /  untrusted-source >",
+      '<   UNTRUSTED-SOURCE source="email">',
+    ].join("\n");
+
+    const neutralized = neutralizeUntrustedFenceTags(obfuscated);
+    expect(neutralized).not.toMatch(/<\s*\/?\s*untrusted-source\b/i);
+    expect(neutralized.match(/&lt;/g)).toHaveLength(5);
+  });
+
+  it("P1-5 Dedup race: reserves (trigger_id, message_id) BEFORE dispatchFn so concurrent workers NEVER double-dispatch (both save-23505 and ON CONFLICT DO NOTHING paths)", async () => {
+    const { service } = makeInMemoryHarness();
+    const created = await service.createTrigger(
+      {
+        name: "Concurrent Intake",
+        enabled: true,
+        imapHost: "imap.example.com",
+        senderAllowlist: ["@corp.example.com"],
+        requireSpfDkimPass: true,
+        cooldownSeconds: 0,
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+      },
+      ADMIN_USER,
+    );
+
+    // Slow async dispatchFn to expose any TOCTOU window if reservation happened after dispatch
+    const dispatchFn = jest.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { sessionId: "66666666-6666-4666-8666-666666666666" };
+    });
+
+    const msg = {
+      messageId: "<race-msg-1@corp.example.com>",
+      imapUid: 100,
+      from: "alice@corp.example.com",
+      subject: "Incident alert",
+      body: "Body text",
+      spfPass: true,
+      dkimPass: true,
+    };
+
+    const [r1, r2] = await Promise.all([
+      service.processInboundEmail(created.id, msg, dispatchFn),
+      service.processInboundEmail(created.id, msg, dispatchFn),
+    ]);
+
+    expect(dispatchFn).toHaveBeenCalledTimes(1);
+    const dispatchedCount = [r1, r2].filter((r) => r.dispatched).length;
+    const dedupedCount = [r1, r2].filter(
+      (r) => !r.dispatched && r.evaluation.outcome === "deduped",
+    ).length;
+    expect(dispatchedCount).toBe(1);
+    expect(dedupedCount).toBe(1);
+
+    // Also verify the QueryBuilder INSERT ... ON CONFLICT DO NOTHING path
+    const orIgnoreSpy = jest.fn();
+    const qbExecute = jest
+      .fn()
+      .mockResolvedValueOnce({ raw: [] as unknown[], identifiers: [] });
+    const qbDeliveryRepo = {
+      create: jest.fn((data: Partial<InboundEmailDelivery>) =>
+        Object.assign(new InboundEmailDelivery(), data),
+      ),
+      findOne: jest.fn(async () => null),
+      createQueryBuilder: jest.fn(() => ({
+        insert: () => ({
+          into: () => ({
+            values: () => ({
+              orIgnore: () => {
+                orIgnoreSpy();
+                return {
+                  returning: () => ({
+                    execute: qbExecute,
+                  }),
+                };
+              },
+            }),
+          }),
+        }),
+      })),
+    } as unknown as Repository<InboundEmailDelivery>;
+
+    const triggerRepoOnly = {
+      findOne: jest.fn(async () => ({
+        id: created.id,
+        enabled: true,
+        senderAllowlist: ["@corp.example.com"],
+        requireSpfDkimPass: true,
+        subjectContains: null,
+        lastSeenUid: 0,
+        cooldownSeconds: 0,
+      })),
+    } as unknown as Repository<InboundEmailTrigger>;
+
+    const qbService = new InboundEmailService(
+      triggerRepoOnly,
+      qbDeliveryRepo,
+      null,
+    );
+    const qbDispatch = jest.fn();
+    const qbRes = await qbService.processInboundEmail(
+      created.id,
+      msg,
+      qbDispatch,
+    );
+    expect(orIgnoreSpy).toHaveBeenCalledTimes(1);
+    expect(qbDispatch).not.toHaveBeenCalled();
+    expect(qbRes.dispatched).toBe(false);
+    expect(qbRes.evaluation.outcome).toBe("deduped");
+  });
+
+  it("P1-5 Watermark: advances last_seen_uid monotonically via GREATEST so out-of-order emails never regress watermark", async () => {
+    const { service, triggers, executedSqls } = makeInMemoryHarness();
+    const created = await service.createTrigger(
+      {
+        name: "Monotonic Watermark",
+        enabled: true,
+        imapHost: "imap.example.com",
+        senderAllowlist: ["@corp.example.com"],
+        requireSpfDkimPass: true,
+        cooldownSeconds: 0,
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+      },
+      ADMIN_USER,
+    );
+
+    // Worker 1 (UID 100) stalls inside dispatchFn while Worker 2 (UID 105) finishes first!
+    let releaseSlowWorker!: () => void;
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlowWorker = resolve;
+    });
+
+    const slowRun = service.processInboundEmail(
+      created.id,
+      {
+        messageId: "<uid-100@corp.example.com>",
+        imapUid: 100,
+        from: "alice@corp.example.com",
+        subject: "Older email",
+        body: "Body 100",
+        spfPass: true,
+        dkimPass: true,
+      },
+      async () => {
+        await slowGate;
+        return { sessionId: null };
+      },
+    );
+
+    const fastRun = await service.processInboundEmail(
+      created.id,
+      {
+        messageId: "<uid-105@corp.example.com>",
+        imapUid: 105,
+        from: "alice@corp.example.com",
+        subject: "Newer email",
+        body: "Body 105",
+        spfPass: true,
+        dkimPass: true,
+      },
+      async () => ({ sessionId: null }),
+    );
+    expect(fastRun.dispatched).toBe(true);
+    expect(triggers.get(created.id)?.lastSeenUid).toBe(105);
+
+    releaseSlowWorker();
+    await slowRun;
+
+    // Watermark MUST remain 105 and NEVER regress to 100
+    expect(triggers.get(created.id)?.lastSeenUid).toBe(105);
+    expect(
+      executedSqls.some(
+        (q) =>
+          q.sql.includes('GREATEST("last_seen_uid", $1::bigint)') &&
+          q.sql.includes('"last_seen_uid" < $1::bigint'),
+      ),
+    ).toBe(true);
+  });
+
+  it("P1-5 IDOR: guards listTriggers, getTrigger, listDeliveries, and simulateIntake by project_members (fail-closed for non-ADMIN)", async () => {
+    const { service, controller } = makeInMemoryHarness({
+      projectMembers: [{ projectId: PROJECT_ID, userId: REGULAR_USER.id }],
+    });
+
+    const globalTrig = await service.createTrigger(
+      {
+        name: "Global Trigger",
+        imapHost: "imap.example.com",
+        senderAllowlist: ["@corp.example.com"],
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+        projectId: null,
+      },
+      ADMIN_USER,
+    );
+    const projATrig = await service.createTrigger(
+      {
+        name: "Project A Trigger",
+        imapHost: "imap.example.com",
+        senderAllowlist: ["@corp.example.com"],
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+        projectId: PROJECT_ID,
+      },
+      ADMIN_USER,
+    );
+    const projBTrig = await service.createTrigger(
+      {
+        name: "Project B Trigger",
+        imapHost: "imap.example.com",
+        senderAllowlist: ["@corp.example.com"],
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+        projectId: PROJECT_B_ID,
+      },
+      ADMIN_USER,
+    );
+
+    // ADMIN sees all 3 triggers
+    const adminList = await controller.listTriggers({}, ADMIN_USER);
+    expect(adminList.items.map((t) => t.id).sort()).toEqual(
+      [globalTrig.id, projATrig.id, projBTrig.id].sort(),
+    );
+
+    // Member of Project A sees global + Project A, NEVER Project B
+    const userList = await controller.listTriggers({}, REGULAR_USER);
+    expect(userList.items.map((t) => t.id).sort()).toEqual(
+      [globalTrig.id, projATrig.id].sort(),
+    );
+
+    // Member can read Project A across getTrigger / listDeliveries / simulateIntake
+    expect((await controller.getTrigger(projATrig.id, REGULAR_USER)).id).toBe(
+      projATrig.id,
+    );
+    expect(
+      (await controller.listDeliveries(projATrig.id, {}, REGULAR_USER))
+        .triggerId,
+    ).toBe(projATrig.id);
+    expect(
+      (
+        await controller.simulateIntake(
+          projATrig.id,
+          {
+            from: "alerts@corp.example.com",
+            subject: "Hi",
+            body: "Body",
+            spfPass: true,
+            dkimPass: true,
+          },
+          REGULAR_USER,
+        )
+      ).dryRun,
+    ).toBe(true);
+
+    // Non-member blocked with 404 NotFoundException on Project B across all 3 endpoints
+    await expect(
+      controller.getTrigger(projBTrig.id, REGULAR_USER),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      controller.listDeliveries(projBTrig.id, {}, REGULAR_USER),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      controller.simulateIntake(
+        projBTrig.id,
+        {
+          from: "alerts@corp.example.com",
+          subject: "Hi",
+          body: "Body",
+          spfPass: true,
+          dkimPass: true,
+        },
+        REGULAR_USER,
+      ),
+    ).rejects.toThrow(NotFoundException);
+
+    // API key user follows same project_members check by userId
+    expect((await controller.getTrigger(projATrig.id, API_KEY_USER)).id).toBe(
+      projATrig.id,
+    );
+    await expect(
+      controller.getTrigger(projBTrig.id, API_KEY_USER),
+    ).rejects.toThrow(NotFoundException);
+
+    // Fail-closed on DB membership lookup error
+    const errHarness = makeInMemoryHarness({
+      projectMembers: [{ projectId: PROJECT_ID, userId: REGULAR_USER.id }],
+      membershipQueryError: new Error("pg unavailable"),
+    });
+    const errGlobal = await errHarness.service.createTrigger(
+      {
+        name: "Global OK",
+        imapHost: "imap.example.com",
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+        projectId: null,
+      },
+      ADMIN_USER,
+    );
+    const errProjA = await errHarness.service.createTrigger(
+      {
+        name: "Project A Err",
+        imapHost: "imap.example.com",
+        targetKind: "employee",
+        targetId: TARGET_EMPLOYEE_ID,
+        projectId: PROJECT_ID,
+      },
+      ADMIN_USER,
+    );
+
+    const errList = await errHarness.controller.listTriggers({}, REGULAR_USER);
+    expect(errList.items.map((t) => t.id)).toEqual([errGlobal.id]);
+    await expect(
+      errHarness.controller.getTrigger(errProjA.id, REGULAR_USER),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      errHarness.controller.listDeliveries(errProjA.id, {}, REGULAR_USER),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      errHarness.controller.simulateIntake(
+        errProjA.id,
+        { from: "a@b.com", subject: "S", body: "B" },
+        REGULAR_USER,
+      ),
+    ).rejects.toThrow(NotFoundException);
   });
 });

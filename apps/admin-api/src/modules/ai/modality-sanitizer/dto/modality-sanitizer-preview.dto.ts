@@ -13,8 +13,11 @@ import {
   Max,
   MaxLength,
   Min,
-  ValidateIf,
+  Validate,
   ValidateNested,
+  ValidatorConstraint,
+  type ValidationArguments,
+  type ValidatorConstraintInterface,
 } from "class-validator";
 import {
   DEFAULT_KEEP_RECENT_IMAGES,
@@ -86,6 +89,25 @@ export class TargetModelCapabilitiesOverrideDto {
   effortLevels?: string[];
 }
 
+@ValidatorConstraint({ name: "isPreviewMessageContent", async: false })
+export class IsPreviewMessageContentConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return (
+      typeof value === "string" ||
+      (Array.isArray(value) &&
+        value.length <= PREVIEW_MAX_CONTENT_PARTS &&
+        value.every(
+          (item) =>
+            item !== null && typeof item === "object" && !Array.isArray(item),
+        ))
+    );
+  }
+
+  defaultMessage(args: ValidationArguments): string {
+    return `${args.property} must be a string or an array of at most ${PREVIEW_MAX_CONTENT_PARTS} object parts`;
+  }
+}
+
 export class PreviewMessageDto {
   @ApiProperty({
     description: "消息角色",
@@ -101,12 +123,7 @@ export class PreviewMessageDto {
       "消息内容：纯文本字符串或多模态片段数组（text / image_url / video_url）",
     oneOf: [{ type: "string" }, { type: "array", items: { type: "object" } }],
   })
-  @ValidateIf((_: unknown, value: unknown) => !Array.isArray(value))
-  @IsString()
-  @ValidateIf((_: unknown, value: unknown) => Array.isArray(value))
-  @IsArray()
-  @ArrayMaxSize(PREVIEW_MAX_CONTENT_PARTS)
-  @IsObject({ each: true })
+  @Validate(IsPreviewMessageContentConstraint)
   content!: string | Record<string, unknown>[];
 
   @ApiPropertyOptional({

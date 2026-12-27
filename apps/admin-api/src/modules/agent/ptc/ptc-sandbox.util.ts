@@ -1,8 +1,14 @@
-import { randomBytes } from "node:crypto";
-import * as vm from "node:vm";
+import { Worker } from "node:worker_threads";
 
 import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import { AGENT_TOOL_BY_NAME } from "../tools/tool-registry";
+import {
+  PTC_WORKER_EVAL_SCRIPT,
+  PTC_WORKER_RESOURCE_LIMITS,
+  type PtcHostToWorkerMessage,
+  type PtcWorkerInput,
+  type PtcWorkerToHostMessage,
+} from "./ptc-worker-script.util";
 import {
   PTC_DEFAULT_INNER_CALLS,
   PTC_DEFAULT_TIMEOUT_MS,
@@ -502,15 +508,11 @@ function classifyVmErrorCode(message: string, err?: unknown): PtcErrorCode {
   return "PTC_RUNTIME_ERROR";
 }
 
-interface VmBootstrapHandles {
-  start: unknown;
-  resume: unknown;
-}
-
 /**
- * Executes a caller-provided JavaScript batch script inside a hardened,
- * zero-host-object `node:vm` sandbox restricted strictly to allowlisted
- * read-only (`tier === "read"`) tool bindings.
+ * Executes a caller-provided JavaScript batch script inside an ephemeral
+ * `node:worker_threads` worker running a locked-down, zero-host-closure
+ * `node:vm` sandbox restricted strictly to allowlisted read-only
+ * (`tier === "read"`) tool bindings.
  */
 export async function runPtcSandboxScript(
   script: string,
@@ -677,29 +679,84 @@ export async function runPtcSandboxScript(
     }
   };
 
-  // 5. Create isolated null-prototype VM context with string/wasm codegen disabled.
-  const sandboxBase = Object.create(null) as Record<string, unknown>;
-  const context = vm.createContext(sandboxBase, {
-    codeGeneration: { strings: false, wasm: false },
-    microtaskMode: "afterEvaluate",
-  });
-
-  // Per-execution random slot prefix (deleted before user code executes).
-  const nonce = randomBytes(8).toString("hex");
-  const bootInvokeKey = `__ptc_bi_${nonce}`;
-  const bootLogKey = `__ptc_bl_${nonce}`;
-  const bootDoneKey = `__ptc_bd_${nonce}`;
-  const bootNamesKey = `__ptc_bn_${nonce}`;
-
+  // 5. Launch ephemeral worker thread with strict V8 resource limits and
+  //    structured-clone MessagePort IPC (zero host closures in guest VM).
   let settled = false;
   let resolveRun!: (result: PtcSandboxResult) => void;
   const runPromise = new Promise<PtcSandboxResult>((resolve) => {
     resolveRun = resolve;
   });
 
-  // Serialized queue so resume calls never run re-entrantly inside vm.runInContext.
-  let resumeChain: Promise<void> = Promise.resolve();
-  let bootHandles: VmBootstrapHandles | null = null;
+  const workerData: PtcWorkerInput = {
+    script,
+    allowedToolNames,
+    maxInnerCalls,
+    maxConsoleLines: PTC_MAX_CONSOLE_LINES,
+    maxConsoleBytes: PTC_MAX_CONSOLE_BYTES,
+    maxOutputBytes,
+    maxRawParseBytes: MAX_RAW_VM_JSON_PARSE_BYTES,
+    deadlineMs,
+  };
+
+  let worker: Worker;
+  try {
+    worker = new Worker(PTC_WORKER_EVAL_SCRIPT, {
+      eval: true,
+      execArgv: [],
+      workerData,
+      resourceLimits: PTC_WORKER_RESOURCE_LIMITS,
+    });
+  } catch (err: unknown) {
+    const msg = scrubErrorMessage(err);
+    return {
+      ok: false,
+      value: null,
+      consoleTail,
+      innerCalls,
+      totalDurationMs: Math.max(0, Date.now() - startedAt),
+      estimatedTokensSaved: 0,
+      truncated: consoleTruncated,
+      error: msg,
+      errorCode: classifyVmErrorCode(msg, err),
+    };
+  }
+
+  let terminatePromise: Promise<number> | null = null;
+  const terminateWorkerSafe = (): Promise<number> => {
+    if (!terminatePromise) {
+      worker.removeAllListeners();
+      worker.on("error", () => undefined);
+      terminatePromise = worker.terminate().catch(() => 0);
+    }
+    return terminatePromise;
+  };
+
+  const postToolResultToWorker = (
+    callId: number,
+    ok: boolean,
+    payload: string,
+  ): void => {
+    if (settled) return;
+    if (Date.now() >= deadlineMs) {
+      finish({
+        ok: false,
+        errorCode: "PTC_TIMEOUT",
+        error: `PTC_TIMEOUT: Batch script exceeded overall timeout of ${timeoutMs}ms.`,
+      });
+      return;
+    }
+    const message: PtcHostToWorkerMessage = {
+      type: "tool_result",
+      id: callId,
+      ok,
+      payload,
+    };
+    try {
+      worker.postMessage(message);
+    } catch {
+      // Worker already exited or terminated.
+    }
+  };
 
   const finish = (outcome: {
     ok: boolean;
@@ -711,7 +768,9 @@ export async function runPtcSandboxScript(
   }): void => {
     if (settled) return;
     settled = true;
+    clearTimeout(overallTimer);
     overallAbort.abort();
+    void terminateWorkerSafe();
 
     const now = Date.now();
     // Mark any still-in-flight tool calls accurately when the batch settles early.
@@ -775,52 +834,11 @@ export async function runPtcSandboxScript(
   }, timeoutMs);
   overallTimer.unref?.();
 
-  const scheduleVmResume = (
-    callId: number,
-    ok: boolean,
-    payload: string,
-  ): void => {
-    resumeChain = resumeChain.then(() => {
-      if (settled || !bootHandles) return;
-      if (Date.now() >= deadlineMs) {
-        finish({
-          ok: false,
-          errorCode: "PTC_TIMEOUT",
-          error: `PTC_TIMEOUT: Batch script exceeded overall timeout of ${timeoutMs}ms.`,
-        });
-        return;
-      }
-
-      const fnKey = `__ptc_rf_${nonce}`;
-      const argKey = `__ptc_ra_${nonce}`;
-      sandboxBase[fnKey] = bootHandles.resume;
-      sandboxBase[argKey] = payload;
-      try {
-        vm.runInContext(
-          `{ const _r = ${fnKey}, _a = ${argKey}; delete ${fnKey}; delete ${argKey}; _r(${callId}, ${ok ? "true" : "false"}, _a); }`,
-          context,
-          { timeout: remainingTimeoutMs() },
-        );
-      } catch (err: unknown) {
-        const msg = scrubErrorMessage(err);
-        finish({
-          ok: false,
-          errorCode: classifyVmErrorCode(msg, err),
-          error: msg,
-        });
-      } finally {
-        delete sandboxBase[fnKey];
-        delete sandboxBase[argKey];
-      }
-    });
-  };
-
   const dispatchInnerToolCall = async (
     callId: number,
     toolName: string,
     argsJson: string,
   ): Promise<void> => {
-    // Always yield one microtask so we never re-enter vm.runInContext synchronously.
     await Promise.resolve();
     if (settled) return;
 
@@ -839,7 +857,7 @@ export async function runPtcSandboxScript(
         status: "denied",
         summaryBytes: 0,
       });
-      scheduleVmResume(
+      postToolResultToWorker(
         callId,
         false,
         `PTC_WRITE_TOOL_BLOCKED: Tool "${toolName}" is not a read-only tool and is hard-blocked in PTC sandbox.`,
@@ -856,7 +874,7 @@ export async function runPtcSandboxScript(
         status: "denied",
         summaryBytes: 0,
       });
-      scheduleVmResume(
+      postToolResultToWorker(
         callId,
         false,
         `PTC_TOOL_NOT_ALLOWLISTED: Tool "${toolName}" is not in the read-only allowlist.`,
@@ -864,8 +882,8 @@ export async function runPtcSandboxScript(
       return;
     }
 
-    // Enforce maxInnerCalls budget atomically.
-    if (seq > maxInnerCalls) {
+    // Enforce both total maxInnerCalls budget and concurrent in-flight cap atomically.
+    if (seq > maxInnerCalls || inFlightRecords.size >= maxInnerCalls) {
       recordTrace({
         seq,
         tool: toolName,
@@ -873,7 +891,7 @@ export async function runPtcSandboxScript(
         status: "denied",
         summaryBytes: 0,
       });
-      scheduleVmResume(
+      postToolResultToWorker(
         callId,
         false,
         `PTC_MAX_INNER_CALLS_EXCEEDED: Inner tool call limit (${maxInnerCalls}) exceeded while invoking "${toolName}".`,
@@ -890,7 +908,7 @@ export async function runPtcSandboxScript(
         status: "error",
         summaryBytes: 0,
       });
-      scheduleVmResume(
+      postToolResultToWorker(
         callId,
         false,
         `Tool "${toolName}" arguments exceed ${PTC_MAX_INNER_ARGS_BYTES} bytes.`,
@@ -913,7 +931,7 @@ export async function runPtcSandboxScript(
         status: "error",
         summaryBytes: 0,
       });
-      scheduleVmResume(
+      postToolResultToWorker(
         callId,
         false,
         `Tool "${toolName}" arguments must be a JSON object.`,
@@ -972,7 +990,7 @@ export async function runPtcSandboxScript(
       const resultJson = JSON.stringify(cappedResult.value) ?? "null";
       trace.status = "ok";
       trace.summaryBytes = Buffer.byteLength(resultJson, "utf8");
-      scheduleVmResume(callId, true, resultJson);
+      postToolResultToWorker(callId, true, resultJson);
     } catch (err: unknown) {
       if (settled) return;
       inFlightRecords.delete(callId);
@@ -980,337 +998,125 @@ export async function runPtcSandboxScript(
       const safeErr = scrubErrorMessage(err);
       trace.status = safeErr.startsWith("PTC_TIMEOUT:") ? "timeout" : "error";
       trace.summaryBytes = 0;
-      scheduleVmResume(callId, false, safeErr);
+      postToolResultToWorker(callId, false, safeErr);
     } finally {
       if (perCallTimer) clearTimeout(perCallTimer);
       overallAbort.signal.removeEventListener("abort", onOverallAbort);
     }
   };
 
-  // Host callbacks passed ONLY to the VM-realm bootstrap IIFE, then deleted from context.
-  sandboxBase[bootInvokeKey] = (
-    callId: unknown,
-    toolName: unknown,
-    argsJson: unknown,
-  ): void => {
-    if (
-      settled ||
-      typeof callId !== "number" ||
-      typeof toolName !== "string" ||
-      typeof argsJson !== "string"
-    ) {
+  let receivedWorkerMessages = 0;
+  const maxWorkerMessages =
+    PTC_MAX_CONSOLE_LINES + PTC_MAX_INNER_TRACE_ENTRIES + 64;
+
+  worker.on("message", (rawMsg: unknown) => {
+    if (settled || !rawMsg || typeof rawMsg !== "object") return;
+    receivedWorkerMessages += 1;
+    if (receivedWorkerMessages > maxWorkerMessages) {
+      finish({
+        ok: false,
+        errorCode: "PTC_RUNTIME_ERROR",
+        error: "PTC sandbox worker exceeded maximum message budget.",
+      });
       return;
     }
-    void dispatchInnerToolCall(callId, toolName, argsJson);
-  };
 
-  sandboxBase[bootLogKey] = (line: unknown): void => {
-    if (settled || typeof line !== "string") return;
-    appendConsoleLine(line);
-  };
-
-  sandboxBase[bootDoneKey] = (ok: unknown, payload: unknown): void => {
-    if (settled) return;
-    if (ok === true && typeof payload === "string") {
-      const rawBytes = Buffer.byteLength(payload, "utf8");
-      if (rawBytes > MAX_RAW_VM_JSON_PARSE_BYTES) {
-        const preview = scrubStringSafe(
-          truncateUtf8(payload, maxOutputBytes),
-          maxOutputBytes,
-        );
-        const capped = capSerializedOutput(
-          {
-            _truncated: true,
-            originalBytes: rawBytes,
+    const msg = rawMsg as PtcWorkerToHostMessage;
+    if (msg.type === "log" && typeof msg.line === "string") {
+      appendConsoleLine(msg.line);
+      return;
+    }
+    if (msg.type === "console_truncated") {
+      consoleTruncated = true;
+      return;
+    }
+    if (
+      msg.type === "invoke" &&
+      typeof msg.id === "number" &&
+      typeof msg.toolName === "string" &&
+      typeof msg.argsJson === "string"
+    ) {
+      void dispatchInnerToolCall(msg.id, msg.toolName, msg.argsJson);
+      return;
+    }
+    if (msg.type === "done") {
+      if (msg.ok === true) {
+        const payload = typeof msg.payload === "string" ? msg.payload : "null";
+        const rawBytes =
+          typeof msg.rawBytes === "number" && msg.rawBytes > 0
+            ? msg.rawBytes
+            : Buffer.byteLength(payload, "utf8");
+        if (msg.oversized === true || rawBytes > MAX_RAW_VM_JSON_PARSE_BYTES) {
+          const preview = scrubStringSafe(
+            truncateUtf8(payload, maxOutputBytes),
             maxOutputBytes,
-            preview,
-          },
-          maxOutputBytes,
-        );
-        finish({
-          ok: true,
-          rawValue: capped.value,
-          forceTruncated: true,
-        });
+          );
+          const capped = capSerializedOutput(
+            {
+              _truncated: true,
+              originalBytes: rawBytes,
+              maxOutputBytes,
+              preview,
+            },
+            maxOutputBytes,
+          );
+          finish({
+            ok: true,
+            rawValue: capped.value,
+            forceTruncated: true,
+          });
+          return;
+        }
+        try {
+          const parsed: unknown = JSON.parse(payload);
+          finish({ ok: true, rawValue: parsed });
+        } catch (err: unknown) {
+          finish({
+            ok: false,
+            errorCode: "PTC_RUNTIME_ERROR",
+            error: `Failed to parse script return value: ${scrubErrorMessage(err)}`,
+          });
+        }
         return;
       }
-      try {
-        const parsed: unknown = JSON.parse(payload);
-        finish({ ok: true, rawValue: parsed });
-      } catch (err: unknown) {
-        finish({
-          ok: false,
-          errorCode: "PTC_RUNTIME_ERROR",
-          error: `Failed to parse script return value: ${scrubErrorMessage(err)}`,
-        });
-      }
-      return;
+
+      const errMsg =
+        typeof msg.error === "string" ? msg.error : "Script failed";
+      const errMeta = {
+        name: msg.errorName ?? "",
+        code: msg.errorCode ?? "",
+      };
+      finish({
+        ok: false,
+        errorCode: classifyVmErrorCode(errMsg, errMeta),
+        error: errMsg,
+      });
     }
+  });
 
-    const errMsg = typeof payload === "string" ? payload : "Script failed";
-    finish({
-      ok: false,
-      errorCode: classifyVmErrorCode(errMsg),
-      error: errMsg,
-    });
-  };
-
-  sandboxBase[bootNamesKey] = JSON.stringify(allowedToolNames);
-
-  // 6. Execute VM-realm bootstrap & lock down dangerous realm globals.
-  const bootstrapSource = `
-    (function() {
-      "use strict";
-      const hostInvoke = ${bootInvokeKey};
-      const hostLog = ${bootLogKey};
-      const hostDone = ${bootDoneKey};
-      const allowedNames = JSON.parse(${bootNamesKey});
-
-      const pending = Object.create(null);
-      let nextCallId = 0;
-
-      const NON_TOOL_PROPS = Object.create(null);
-      NON_TOOL_PROPS.then = true;
-      NON_TOOL_PROPS.toJSON = true;
-      NON_TOOL_PROPS.toString = true;
-      NON_TOOL_PROPS.valueOf = true;
-      NON_TOOL_PROPS.constructor = true;
-      NON_TOOL_PROPS.__proto__ = true;
-      NON_TOOL_PROPS.prototype = true;
-
-      function makeToolInvoker(toolName) {
-        return function ptcToolInvoker(args) {
-          return new Promise(function(resolve, reject) {
-            let argsJson = "{}";
-            if (args !== undefined) {
-              try {
-                const encoded = JSON.stringify(args);
-                argsJson = encoded === undefined ? "{}" : encoded;
-              } catch (err) {
-                reject(new Error("Invalid tool arguments: " + (err && err.message ? err.message : String(err))));
-                return;
-              }
-            }
-            const id = ++nextCallId;
-            pending[id] = { resolve, reject };
-            hostInvoke(id, toolName, argsJson);
-          });
-        };
-      }
-
-      const toolsTarget = Object.create(null);
-      for (let i = 0; i < allowedNames.length; i += 1) {
-        const name = allowedNames[i];
-        Object.defineProperty(toolsTarget, name, {
-          value: makeToolInvoker(name),
-          enumerable: true,
-          writable: false,
-          configurable: false,
-        });
-      }
-      Object.freeze(toolsTarget);
-
-      const tools = new Proxy(toolsTarget, {
-        get(target, prop) {
-          if (typeof prop !== "string") return undefined;
-          if (Object.prototype.hasOwnProperty.call(target, prop)) {
-            return target[prop];
-          }
-          if (NON_TOOL_PROPS[prop]) return undefined;
-          return makeToolInvoker(prop);
-        },
-        set() { return false; },
-        deleteProperty() { return false; },
-        defineProperty() { return false; },
-        setPrototypeOf() { return false; },
-      });
-
-      function formatLogArg(arg) {
-        if (typeof arg === "string") return arg;
-        if (arg === null) return "null";
-        if (arg === undefined) return "undefined";
-        if (typeof arg === "number" || typeof arg === "boolean") return String(arg);
-        if (arg instanceof Error) return arg.name + ": " + arg.message;
-        try {
-          const json = JSON.stringify(arg);
-          return json === undefined ? String(arg) : json;
-        } catch (_err) {
-          return "[Unserializable]";
-        }
-      }
-
-      function emitConsole() {
-        const parts = [];
-        for (let i = 0; i < arguments.length; i += 1) {
-          parts.push(formatLogArg(arguments[i]));
-        }
-        hostLog(parts.join(" "));
-      }
-
-      const safeConsole = Object.create(null);
-      Object.defineProperties(safeConsole, {
-        log: { value: emitConsole, enumerable: true, writable: false, configurable: false },
-        info: { value: emitConsole, enumerable: true, writable: false, configurable: false },
-        warn: { value: emitConsole, enumerable: true, writable: false, configurable: false },
-        error: { value: emitConsole, enumerable: true, writable: false, configurable: false },
-      });
-      Object.freeze(safeConsole);
-
-      const resume = function(id, ok, payload) {
-        const entry = pending[id];
-        if (!entry) return;
-        delete pending[id];
-        if (ok) {
-          try {
-            entry.resolve(JSON.parse(payload));
-          } catch (err) {
-            entry.reject(new Error("Invalid tool response payload: " + (err && err.message ? err.message : String(err))));
-          }
-        } else {
-          entry.reject(new Error(payload));
-        }
-      };
-
-      const start = function(userFn) {
-        Promise.resolve()
-          .then(function() {
-            return userFn.call(undefined, tools, safeConsole);
-          })
-          .then(
-            function(val) {
-              try {
-                const encoded = JSON.stringify(val === undefined ? null : val);
-                hostDone(true, encoded === undefined ? "null" : encoded);
-              } catch (err) {
-                hostDone(false, "Return value is not JSON-serializable: " + (err && err.message ? err.message : String(err)));
-              }
-            },
-            function(err) {
-              const msg = err && typeof err.message === "string"
-                ? (err.name === "EvalError" ? "PTC_ESCAPE_BLOCKED: " + err.message : err.message)
-                : String(err);
-              hostDone(false, msg);
-            }
-          );
-      };
-
-      // Expose ONLY tools & console; permanently seal dangerous globals.
-      const g = globalThis;
-      Object.defineProperty(g, "tools", { value: tools, enumerable: true, writable: false, configurable: false });
-      Object.defineProperty(g, "console", { value: safeConsole, enumerable: true, writable: false, configurable: false });
-      const sealedUndefined = [
-        "eval",
-        "Function",
-        "WebAssembly",
-        "global",
-        "process",
-        "require",
-        "Buffer",
-        "fs",
-        "net",
-        "fetch",
-        "module",
-        "exports",
-        "globalThis",
-      ];
-      for (let i = 0; i < sealedUndefined.length; i += 1) {
-        try {
-          Object.defineProperty(g, sealedUndefined[i], {
-            value: undefined,
-            enumerable: false,
-            writable: false,
-            configurable: false,
-          });
-        } catch (_err) {
-          // Ignore non-configurable builtins if any.
-        }
-      }
-
-      return { start, resume };
-    })();
-  `;
-
-  try {
-    bootHandles = vm.runInContext(bootstrapSource, context, {
-      timeout: remainingTimeoutMs(),
-      filename: "ptc-bootstrap.vm.js",
-    }) as VmBootstrapHandles;
-  } catch (err: unknown) {
-    clearTimeout(overallTimer);
-    const msg = scrubErrorMessage(err);
-    return {
-      ok: false,
-      value: null,
-      consoleTail,
-      innerCalls,
-      totalDurationMs: Math.max(0, Date.now() - startedAt),
-      estimatedTokensSaved: 0,
-      truncated: false,
-      error: msg,
-      errorCode: classifyVmErrorCode(msg, err),
-    };
-  } finally {
-    delete sandboxBase[bootInvokeKey];
-    delete sandboxBase[bootLogKey];
-    delete sandboxBase[bootDoneKey];
-    delete sandboxBase[bootNamesKey];
-  }
-
-  // 7. Compile and start user batch script inside locked-down VM context.
-  const wrappedUserSource = `(async function __ptc_user__(tools, console) {\n"use strict";\n${script}\n})`;
-
-  let userFn: unknown;
-  try {
-    const compiled = new vm.Script(wrappedUserSource, {
-      filename: "ptc-batch-script.vm.js",
-    });
-    userFn = compiled.runInContext(context, {
-      timeout: remainingTimeoutMs(),
-    });
-  } catch (err: unknown) {
-    clearTimeout(overallTimer);
-    const msg = scrubErrorMessage(err);
-    return {
-      ok: false,
-      value: null,
-      consoleTail,
-      innerCalls,
-      totalDurationMs: Math.max(0, Date.now() - startedAt),
-      estimatedTokensSaved: 0,
-      truncated: consoleTruncated,
-      error: msg,
-      errorCode: classifyVmErrorCode(msg, err),
-    };
-  }
-
-  const startFnKey = `__ptc_sf_${nonce}`;
-  const startUserKey = `__ptc_su_${nonce}`;
-  sandboxBase[startFnKey] = bootHandles.start;
-  sandboxBase[startUserKey] = userFn;
-  try {
-    vm.runInContext(
-      `{ const _s = ${startFnKey}, _u = ${startUserKey}; delete ${startFnKey}; delete ${startUserKey}; _s(_u); }`,
-      context,
-      {
-        timeout: remainingTimeoutMs(),
-        filename: "ptc-invoke.vm.js",
-      },
-    );
-  } catch (err: unknown) {
+  worker.on("error", (err: unknown) => {
     const msg = scrubErrorMessage(err);
     finish({
       ok: false,
       errorCode: classifyVmErrorCode(msg, err),
       error: msg,
     });
-  } finally {
-    delete sandboxBase[startFnKey];
-    delete sandboxBase[startUserKey];
-  }
+  });
+
+  worker.on("exit", (code: number) => {
+    if (!settled) {
+      finish({
+        ok: false,
+        errorCode: "PTC_RUNTIME_ERROR",
+        error: `PTC sandbox worker exited unexpectedly (code ${code}).`,
+      });
+    }
+  });
 
   try {
     return await runPromise;
   } finally {
     clearTimeout(overallTimer);
+    await terminateWorkerSafe();
   }
 }

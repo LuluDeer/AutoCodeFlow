@@ -10,6 +10,7 @@ import {
   DiagnosticBundleController,
   DiagnosticBundleService,
 } from "./diagnostic-bundle";
+import { ConfigDriftController, ConfigDriftService } from "./config-drift";
 import { Task } from "../task/entities/task.entity";
 import { Executor } from "../executor/entities/executor.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
@@ -20,13 +21,18 @@ import { TaskExecution } from "../task/entities/task-execution.entity";
     BullModule.registerQueue({ name: "task-queue" }),
     ConfigModule,
   ],
-  controllers: [HealthController, DiagnosticBundleController],
+  controllers: [
+    HealthController,
+    DiagnosticBundleController,
+    ConfigDriftController,
+  ],
   providers: [
     HealthService,
     ControlPlaneDoctorService,
     ControlPlaneDoctorFixService,
     DiagnosticBundleService,
+    ConfigDriftService,
   ],
-  exports: [DiagnosticBundleService],
+  exports: [DiagnosticBundleService, ConfigDriftService],
 })
 export class HealthModule {}

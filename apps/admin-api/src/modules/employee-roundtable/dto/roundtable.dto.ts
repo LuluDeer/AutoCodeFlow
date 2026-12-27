@@ -8,13 +8,14 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
   ValidateNested,
 } from "class-validator";
+
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 
 import {
   ROUNDTABLE_DISPATCH_STATUSES,
@@ -76,7 +77,7 @@ export class CreateRoundtableParticipantInputDto {
     format: "uuid",
     description: "Participating digital employee UUID",
   })
-  @IsUUID()
+  @IsUuidShape()
   employeeId: string;
 
   @ApiProperty({
@@ -136,11 +137,11 @@ export class CreateRoundtableRoomDto {
     format: "uuid",
     nullable: true,
     description:
-      "Optional project scope UUID (non-ADMIN must be a project member)",
+      "Optional project scope UUID (non-ADMIN must hold editor/admin role in the project)",
   })
   @IsOptional()
   @Transform(emptyStringToUndefined)
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string | null;
 
   @ApiPropertyOptional({
@@ -195,7 +196,7 @@ export class ListRoundtableRoomsQueryDto {
   })
   @IsOptional()
   @Transform(emptyStringToUndefined)
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 
   @ApiPropertyOptional({
@@ -241,7 +242,7 @@ export class PostRoundtableMessageDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(MAX_ROUNDTABLE_PARTICIPANTS)
-  @IsUUID("all", { each: true })
+  @IsUuidShape({ each: true })
   mentionedEmployeeIds?: string[];
 
   @ApiPropertyOptional({

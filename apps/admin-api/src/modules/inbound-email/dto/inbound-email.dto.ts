@@ -9,12 +9,13 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   ValidateIf,
 } from "class-validator";
+
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 
 import {
   INBOUND_EMAIL_DELIVERY_OUTCOMES,
@@ -81,7 +82,7 @@ export class ListInboundEmailTriggersQueryDto {
 
   @ApiPropertyOptional({ format: "uuid", description: "按项目 UUID 过滤" })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string;
 
   @ApiPropertyOptional({
@@ -179,7 +180,7 @@ export class CreateInboundEmailTriggerDto {
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsUuidShape()
   credentialId?: string | null;
 
   @ApiPropertyOptional({
@@ -225,7 +226,7 @@ export class CreateInboundEmailTriggerDto {
     format: "uuid",
     description: "触发目标 UUID（数字员工或 SOP 模板）",
   })
-  @IsUUID()
+  @IsUuidShape()
   targetId: string;
 
   @ApiPropertyOptional({
@@ -248,7 +249,7 @@ export class CreateInboundEmailTriggerDto {
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string | null;
 }
 
@@ -300,7 +301,7 @@ export class UpdateInboundEmailTriggerDto {
   @ApiPropertyOptional({ format: "uuid", nullable: true })
   @IsOptional()
   @ValidateIf((_, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsUuidShape()
   credentialId?: string | null;
 
   @ApiPropertyOptional({ type: [String] })
@@ -333,7 +334,7 @@ export class UpdateInboundEmailTriggerDto {
 
   @ApiPropertyOptional({ format: "uuid" })
   @IsOptional()
-  @IsUUID()
+  @IsUuidShape()
   targetId?: string;
 
   @ApiPropertyOptional({ minimum: 0, maximum: MAX_EMAIL_COOLDOWN_SECONDS })
@@ -347,7 +348,7 @@ export class UpdateInboundEmailTriggerDto {
   @ApiPropertyOptional({ format: "uuid", nullable: true })
   @IsOptional()
   @ValidateIf((_, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsUuidShape()
   projectId?: string | null;
 }
 

@@ -387,16 +387,17 @@ export class RoundtableService {
 
     const projectId = this.normalizeOptionalUuid(dto.projectId, "projectId");
     if (projectId !== null && !actor.isAdmin) {
-      const isMember = await this.isProjectMember(actor.userId, projectId);
-      if (!isMember) {
+      const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
+      if (!canWrite) {
         throw new ForbiddenException(
-          "You must be a member of the specified project to create a project-scoped roundtable",
+          "Only project editors/admins or administrators can create a project-scoped roundtable",
         );
       }
     }
 
     const participantDrafts = await this.normalizeParticipantDrafts(
       dto.participants,
+      actor,
     );
 
     const now = new Date();
@@ -499,6 +500,17 @@ export class RoundtableService {
     const id = this.requireUuid(roomId, "id");
     const room = await this.findVisibleRoomOrThrow(actor, id);
 
+    if (!actor.isAdmin && room.createdBy !== actor.userId) {
+      const canWrite =
+        room.projectId !== null &&
+        (await this.hasProjectWriteRole(actor.userId, room.projectId));
+      if (!canWrite) {
+        throw new ForbiddenException(
+          "Only project editors/admins, the roundtable creator, or administrators can post messages",
+        );
+      }
+    }
+
     if (room.status !== "active") {
       throw new ConflictException(
         `Roundtable room cannot accept messages while status is "${room.status}"`,
@@ -521,6 +533,15 @@ export class RoundtableService {
     const roomParticipants = await this.loadParticipants(room.id);
     if (roomParticipants.length === 0) {
       throw new ConflictException("Roundtable room has no seated participants");
+    }
+    if (
+      roomParticipants.some(
+        (p) => p.dispatchStatus === "queued" || p.dispatchStatus === "speaking",
+      )
+    ) {
+      throw new ConflictException(
+        "Roundtable dispatch is already in progress; wait for active speakers to finish before posting again",
+      );
     }
 
     const explicitMentions = this.normalizeOptionalMentionIds(
@@ -569,33 +590,60 @@ export class RoundtableService {
     room.currentRound = nextRound;
     room.updatedAt = roundBumpTime;
 
-    const priorTurns = await this.loadChronologicalTurns(room.id);
-    const humanSpeakerLabel =
-      scrubSingleLineText(
-        actor.username,
-        MAX_ROUNDTABLE_SPEAKER_LABEL_LENGTH,
-      ) || `user:${actor.userId}`;
-    const humanTurn = this.turns.create({
-      id: randomUUID(),
-      roomId: room.id,
-      roundNo: nextRound,
-      speakerType: "human",
-      speakerUserId: actor.userId,
-      employeeId: null,
-      speakerLabel: humanSpeakerLabel,
-      content: scrubbedContent,
-      mentionedEmployeeIds: mergedMentions,
-      stance: humanStance,
-      createdAt: new Date(),
-    });
-    await this.turns.insert(humanTurn);
-
-    // Working transcript strictly scoped to THIS room (zero private memories)
-    const sharedTranscript: RoundtableTurn[] = [...priorTurns, humanTurn];
-
-    // Queue all selected targets before speaking
+    // Queue all selected targets via CAS immediately after winning the round bump
+    // so concurrent dispatches cannot overlap on the same room.
+    const claimedTargets: Array<{
+      participant: RoundtableParticipant;
+      previousStatus: RoundtableDispatchStatus;
+    }> = [];
     for (const target of targets) {
-      await this.updateParticipantStatus(target, "queued");
+      const previousStatus = target.dispatchStatus;
+      const claimed = await this.updateParticipantStatus(target, "queued");
+      if (!claimed) {
+        for (const item of claimedTargets) {
+          await this.updateParticipantStatus(
+            item.participant,
+            item.previousStatus,
+          );
+        }
+        throw new ConflictException(
+          "Roundtable dispatch is already in progress; please refresh and retry",
+        );
+      }
+      claimedTargets.push({ participant: target, previousStatus });
+    }
+
+    let humanTurn: RoundtableTurn;
+    let sharedTranscript: RoundtableTurn[];
+    try {
+      const priorTurns = await this.loadChronologicalTurns(room.id);
+      const humanSpeakerLabel =
+        scrubSingleLineText(
+          actor.username,
+          MAX_ROUNDTABLE_SPEAKER_LABEL_LENGTH,
+        ) || `user:${actor.userId}`;
+      humanTurn = this.turns.create({
+        id: randomUUID(),
+        roomId: room.id,
+        roundNo: nextRound,
+        speakerType: "human",
+        speakerUserId: actor.userId,
+        employeeId: null,
+        speakerLabel: humanSpeakerLabel,
+        content: scrubbedContent,
+        mentionedEmployeeIds: mergedMentions,
+        stance: humanStance,
+        createdAt: new Date(),
+      });
+      await this.turns.insert(humanTurn);
+
+      // Working transcript strictly scoped to THIS room (zero private memories)
+      sharedTranscript = [...priorTurns, humanTurn];
+    } catch (err: unknown) {
+      for (const item of claimedTargets) {
+        await this.updateParticipantStatus(item.participant, "failed");
+      }
+      throw err;
     }
 
     const dispatchedTurns: RoundtableTurn[] = [];
@@ -641,17 +689,11 @@ export class RoundtableService {
         dispatchedTurns.push(empTurn);
 
         const nextTurnCount = (target.turnCount ?? 0) + 1;
-        await this.participants.update(
-          { id: target.id, dispatchStatus: "speaking" },
-          {
-            dispatchStatus: "replied",
-            lastLatencyMs: latencyMs,
-            turnCount: nextTurnCount,
-          },
+        await this.markParticipantRepliedAtomic(
+          target,
+          latencyMs,
+          nextTurnCount,
         );
-        target.dispatchStatus = "replied";
-        target.lastLatencyMs = latencyMs;
-        target.turnCount = nextTurnCount;
       } catch (err: unknown) {
         const latencyMs = Math.max(0, Date.now() - startedAt);
         const safeErr = sanitizeSecrets(
@@ -724,6 +766,8 @@ export class RoundtableService {
     ]);
     const allTurns = [...existingTurns];
 
+    const concludedAt = new Date();
+    let closingTurn: RoundtableTurn | null = null;
     if (dto?.closingNote !== undefined && dto.closingNote !== null) {
       const closingRaw = this.assertRawTextWithinLimit(
         dto.closingNote,
@@ -734,7 +778,7 @@ export class RoundtableService {
         MAX_ROUNDTABLE_CLOSING_NOTE_LENGTH,
       );
       if (closingScrubbed) {
-        const closingTurn = this.turns.create({
+        closingTurn = this.turns.create({
           id: randomUUID(),
           roomId: room.id,
           roundNo: room.currentRound,
@@ -745,14 +789,12 @@ export class RoundtableService {
           content: closingScrubbed,
           mentionedEmployeeIds: [],
           stance: "neutral",
-          createdAt: new Date(),
+          createdAt: concludedAt,
         });
-        await this.turns.insert(closingTurn);
         allTurns.push(closingTurn);
       }
     }
 
-    const concludedAt = new Date();
     const minutes = synthesizeRoundtableMinutes(
       room,
       roomParticipants,
@@ -774,6 +816,12 @@ export class RoundtableService {
       throw new ConflictException(
         "Roundtable room was already concluded or archived concurrently",
       );
+    }
+
+    // Insert the closing moderator turn ONLY after the active -> concluded CAS
+    // succeeds so a losing concurrent caller never leaves an orphan turn row.
+    if (closingTurn) {
+      await this.turns.insert(closingTurn);
     }
 
     room.status = "concluded";
@@ -986,13 +1034,55 @@ export class RoundtableService {
   private async updateParticipantStatus(
     participant: RoundtableParticipant,
     status: RoundtableDispatchStatus,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const previousStatus = participant.dispatchStatus;
-    await this.participants.update(
+    const res = await this.participants.update(
       { id: participant.id, dispatchStatus: previousStatus },
       { dispatchStatus: status },
     );
+    if (res && typeof res.affected === "number" && res.affected === 0) {
+      return false;
+    }
     participant.dispatchStatus = status;
+    return true;
+  }
+
+  private async markParticipantRepliedAtomic(
+    participant: RoundtableParticipant,
+    latencyMs: number,
+    nextTurnCount: number,
+  ): Promise<void> {
+    if (typeof this.participants.createQueryBuilder === "function") {
+      await this.participants
+        .createQueryBuilder()
+        .update(RoundtableParticipant)
+        .set({
+          dispatchStatus: "replied",
+          lastLatencyMs: latencyMs,
+          turnCount: () => '"turn_count" + 1',
+        })
+        .where('"id" = :id AND "dispatch_status" = :dispatchStatus', {
+          id: participant.id,
+          dispatchStatus: "speaking",
+        })
+        .execute();
+    } else {
+      await this.participants.update(
+        {
+          id: participant.id,
+          dispatchStatus: "speaking",
+          turnCount: participant.turnCount ?? 0,
+        },
+        {
+          dispatchStatus: "replied",
+          lastLatencyMs: latencyMs,
+          turnCount: nextTurnCount,
+        },
+      );
+    }
+    participant.dispatchStatus = "replied";
+    participant.lastLatencyMs = latencyMs;
+    participant.turnCount = nextTurnCount;
   }
 
   // ─── Visibility & Project Membership Helpers ───────────────────────────────
@@ -1078,6 +1168,69 @@ export class RoundtableService {
         `Project membership check failed (fail-closed) for user ${userId}: ${safeErr}`,
       );
       return false;
+    }
+  }
+
+  private async hasProjectWriteRole(
+    userId: number,
+    projectId: string,
+  ): Promise<boolean> {
+    try {
+      const row = await this.projectMembers.findOne({
+        where: { projectId, userId },
+      });
+      return !!row && (row.role === "editor" || row.role === "admin");
+    } catch (err: unknown) {
+      const safeErr = sanitizeSecrets(
+        err instanceof Error ? err.message : String(err),
+        { maxLength: 200 },
+      );
+      this.logger.warn(
+        `Project write-role check failed (fail-closed) for user ${userId}: ${safeErr}`,
+      );
+      return false;
+    }
+  }
+
+  private async listUserActiveGrantedEmployeeIds(
+    userId: number,
+    employeeIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (employeeIds.length === 0) return new Set();
+    const manager = this.employees?.manager ?? this.rooms?.manager;
+    if (!manager || typeof manager.query !== "function") {
+      return new Set();
+    }
+    try {
+      const rows = (await manager.query(
+        `SELECT DISTINCT "employee_id" AS "employeeId" ` +
+          `FROM "employee_grant" ` +
+          `WHERE "user_id" = $1 ` +
+          `  AND "principal_kind" = 'user' ` +
+          `  AND "status" = 'active' ` +
+          `  AND ("expiry_at" IS NULL OR "expiry_at" > NOW()) ` +
+          `  AND "employee_id" = ANY($2::uuid[])`,
+        [userId, employeeIds],
+      )) as Array<{ employeeId?: string | null; employee_id?: string | null }>;
+      const out = new Set<string>();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          const id = row?.employeeId ?? row?.employee_id;
+          if (typeof id === "string" && isUuidShape(id)) {
+            out.add(id);
+          }
+        }
+      }
+      return out;
+    } catch (err: unknown) {
+      const safeErr = sanitizeSecrets(
+        err instanceof Error ? err.message : String(err),
+        { maxLength: 200 },
+      );
+      this.logger.warn(
+        `Roundtable active employee_grant lookup failed (fail-closed) for user ${userId}: ${safeErr}`,
+      );
+      return new Set();
     }
   }
 
@@ -1229,6 +1382,7 @@ export class RoundtableService {
 
   private async normalizeParticipantDrafts(
     raw: readonly CreateRoundtableParticipantInputDto[] | undefined,
+    actor: ResolvedActor,
   ): Promise<NormalizedParticipantDraft[]> {
     if (!Array.isArray(raw)) {
       throw new BadRequestException("participants must be an array");
@@ -1298,7 +1452,9 @@ export class RoundtableService {
       parsed.push({ employeeId, roleLabel, displayName, sortOrder });
     }
 
-    // Optional read-only name enrichment from `employee` table (NEVER private memories)
+    // Optional read-only name enrichment from `employee` table (NEVER private memories),
+    // strictly filtered to employees visible to the caller (ADMIN, member project, or
+    // active user employee_grant) to prevent cross-tenant employee name enumeration.
     const missingNameIds = parsed
       .filter((p) => !p.displayName)
       .map((p) => p.employeeId);
@@ -1307,9 +1463,41 @@ export class RoundtableService {
       try {
         const rows = await this.employees.find({
           where: { id: In(missingNameIds) },
-          select: { id: true, name: true },
+          select: { id: true, name: true, projectId: true },
         });
+        let memberProjectIds = new Set<string>();
+        let grantedEmployeeIds = new Set<string>();
+        if (!actor.isAdmin && rows.length > 0) {
+          const hasProjectScopedEmployee = rows.some(
+            (emp) =>
+              typeof emp.projectId === "string" && emp.projectId.length > 0,
+          );
+          if (hasProjectScopedEmployee) {
+            memberProjectIds = await this.listUserProjectIds(actor.userId);
+          }
+          const needGrantCheckIds = rows
+            .filter(
+              (emp) =>
+                !(
+                  typeof emp.projectId === "string" &&
+                  memberProjectIds.has(emp.projectId)
+                ),
+            )
+            .map((emp) => emp.id);
+          if (needGrantCheckIds.length > 0) {
+            grantedEmployeeIds = await this.listUserActiveGrantedEmployeeIds(
+              actor.userId,
+              needGrantCheckIds,
+            );
+          }
+        }
         for (const emp of rows) {
+          const isVisible =
+            actor.isAdmin ||
+            (typeof emp.projectId === "string" &&
+              memberProjectIds.has(emp.projectId)) ||
+            grantedEmployeeIds.has(emp.id);
+          if (!isVisible) continue;
           const cleanName = scrubSingleLineText(
             emp.name ?? "",
             MAX_ROUNDTABLE_DISPLAY_NAME_LENGTH,

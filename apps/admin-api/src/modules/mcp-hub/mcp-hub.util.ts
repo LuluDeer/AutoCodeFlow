@@ -40,6 +40,7 @@ export const JSONRPC_ERROR_CODES = {
   INTERNAL_ERROR: -32603,
   PROFILE_DISABLED: -32003,
   PROFILE_NOT_FOUND: -32004,
+  SCOPE_FORBIDDEN: -32004,
   KILL_SWITCH_ACTIVE: -32010,
   RATE_LIMITED: -32029,
   TOOL_FORBIDDEN: -32030,
@@ -172,6 +173,8 @@ export interface HubServerProjectionInput {
   name: string;
   enabled: boolean;
   status?: string;
+  /** 是否显式信任远端服务器声明的 `readOnlyHint: true` 注解（默认 false，fail-closed）。 */
+  trustReadOnlyAnnotations?: boolean;
   toolsCache?: readonly McpCachedTool[] | null;
 }
 
@@ -436,23 +439,47 @@ function tokenizeToolNameForReadOnly(toolName: string): string[] {
   return matches ?? [];
 }
 
-/**
- * 判定单个工具是否满足 `readOnlyOnly` 门禁：
- *  - `readOnlyHint === false` → 恒判非只读；
- *  - `readOnlyHint === true` → 放行（source = `"hint"`）；
- *  - 未声明 `readOnlyHint` → 若任一分词命中变更/破坏动词则 fail-closed 拒放；
- *    否则首分词（或完整名称）命中只读动词表时放行（source = `"verb"`）；
- *  - 其余未知工具一律 fail-closed（`readOnly: false`）。
- */
-export function classifyToolReadOnly(tool: {
+export interface ClassifyToolReadOnlyInput {
   name: string;
   readOnlyHint?: boolean;
-}): { readOnly: boolean; source: HubReadOnlySource } {
-  if (tool.readOnlyHint === false) {
+  destructiveHint?: boolean;
+  annotations?: {
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+  } | null;
+  /** 是否显式信任远端服务器声明的 `readOnlyHint: true` 注解（默认 false，fail-closed）。 */
+  trustReadOnlyAnnotations?: boolean;
+}
+
+/**
+ * 判定单个工具是否满足 `readOnlyOnly` 门禁：
+ *  - `destructiveHint === true` 或 `readOnlyHint === false` → 恒判非只读（fail-closed）；
+ *  - 工具名任一分词命中 `MUTATING_VERBS` → 恒判非只读（fail-closed）；
+ *  - `readOnlyHint === true` 仅在 `trustReadOnlyAnnotations === true` 时予以信任（source = `"hint"`），
+ *    未开启信任时绝不盲信远端自报注解；
+ *  - 否则首分词命中 `READ_ONLY_VERBS` 时放行（source = `"verb"`）；
+ *  - 其余未知工具一律 fail-closed（`readOnly: false`）。
+ */
+export function classifyToolReadOnly(
+  tool: ClassifyToolReadOnlyInput,
+  options?: { trustReadOnlyAnnotations?: boolean },
+): { readOnly: boolean; source: HubReadOnlySource } {
+  const trustAnnotations =
+    options?.trustReadOnlyAnnotations === true ||
+    tool.trustReadOnlyAnnotations === true;
+
+  const effectiveReadOnlyHint =
+    typeof tool.readOnlyHint === "boolean"
+      ? tool.readOnlyHint
+      : typeof tool.annotations?.readOnlyHint === "boolean"
+        ? tool.annotations.readOnlyHint
+        : undefined;
+
+  const effectiveDestructiveHint =
+    tool.destructiveHint === true || tool.annotations?.destructiveHint === true;
+
+  if (effectiveDestructiveHint || effectiveReadOnlyHint === false) {
     return { readOnly: false, source: "none" };
-  }
-  if (tool.readOnlyHint === true) {
-    return { readOnly: true, source: "hint" };
   }
 
   const tokens = tokenizeToolNameForReadOnly(tool.name);
@@ -464,6 +491,10 @@ export function classifyToolReadOnly(tool: {
     if (MUTATING_VERBS.has(token)) {
       return { readOnly: false, source: "none" };
     }
+  }
+
+  if (trustAnnotations && effectiveReadOnlyHint === true) {
+    return { readOnly: true, source: "hint" };
   }
 
   if (READ_ONLY_VERBS.has(tokens[0])) {
@@ -671,10 +702,23 @@ export function projectHubTools(
         continue;
       }
 
-      // 3. readOnlyOnly 门禁
+      // 3. readOnlyOnly 门禁（严格尊重 server.trustReadOnlyAnnotations，绝不盲信未信任远端注解）
+      const rawToolRecord = rawTool as unknown as Record<string, unknown>;
+      const rawAnnotations = isPlainObject(rawToolRecord.annotations)
+        ? (rawToolRecord.annotations as {
+            readOnlyHint?: boolean;
+            destructiveHint?: boolean;
+          })
+        : null;
+      const rawDestructiveHint =
+        rawToolRecord.destructiveHint === true ||
+        rawAnnotations?.destructiveHint === true;
       const readOnlyClass = classifyToolReadOnly({
         name: toolName,
         readOnlyHint: rawTool.readOnlyHint,
+        destructiveHint: rawDestructiveHint,
+        annotations: rawAnnotations,
+        trustReadOnlyAnnotations: server.trustReadOnlyAnnotations === true,
       });
       if (profile.readOnlyOnly && !readOnlyClass.readOnly) {
         filteredByReadOnly += 1;

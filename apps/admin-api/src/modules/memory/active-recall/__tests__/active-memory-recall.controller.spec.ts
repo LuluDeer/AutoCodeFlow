@@ -1,4 +1,9 @@
-import { HttpStatus, RequestMethod } from "@nestjs/common";
+import {
+  BadRequestException,
+  HttpStatus,
+  RequestMethod,
+  ValidationPipe,
+} from "@nestjs/common";
 import {
   GUARDS_METADATA,
   HTTP_CODE_METADATA,
@@ -13,6 +18,7 @@ import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
+import { DEFAULT_PROJECT_ID } from "../../../project/project.entity";
 import { UserRole } from "../../../users/entities/user.entity";
 import { ActiveMemoryRecallController } from "../active-memory-recall.controller";
 import type { ActiveMemoryRecallService } from "../active-memory-recall.service";
@@ -108,5 +114,34 @@ describe("ActiveMemoryRecallController (BE-10)", () => {
         "employeeId",
       ]),
     );
+  });
+
+  it("accepts DEFAULT_PROJECT_ID (00000000-0000-0000-0000-000000000001) via ValidationPipe and rejects non-UUID employeeId", async () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    });
+
+    const accepted = (await pipe.transform(
+      {
+        userMessage: "上周我们之前决定的方案",
+        employeeId: DEFAULT_PROJECT_ID,
+      },
+      { type: "body", metatype: ActiveMemoryRecallPreviewRequestDto },
+    )) as ActiveMemoryRecallPreviewRequestDto;
+
+    expect(accepted).toBeInstanceOf(ActiveMemoryRecallPreviewRequestDto);
+    expect(accepted.employeeId).toBe("00000000-0000-0000-0000-000000000001");
+
+    await expect(
+      pipe.transform(
+        {
+          userMessage: "上周我们之前决定的方案",
+          employeeId: "not-a-uuid",
+        },
+        { type: "body", metatype: ActiveMemoryRecallPreviewRequestDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 });

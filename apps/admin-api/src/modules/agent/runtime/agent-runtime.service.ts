@@ -1556,21 +1556,47 @@ export class AgentRuntimeService {
         // tryAppendEvent 的返回值原样带出；事件写失败时是 null，因果留 NULL）。
         lastStepEventSeq = step.eventSeq ?? null;
 
-        // 把 assistant 消息放进上下文（下一轮要能看到自己说了什么）
-        messages = this.pushAssistant(messages, replyContent, res.toolCalls);
-
         const effectiveReply =
           pendingContinuedText !== null &&
           (!res.toolCalls || res.toolCalls.length === 0)
             ? stitchContinuedReply(pendingContinuedText, replyContent)
             : replyContent;
+        const rawMaxTokens = Number(
+          (fresh.budgetJson as { maxTokens?: unknown } | null)?.maxTokens ??
+            DEFAULT_BUDGET.maxTokens,
+        );
+        const usedTokensAfterTurn =
+          usage.tokensIn +
+          usage.tokensOut +
+          (res.usage?.tokensIn ?? 0) +
+          (res.usage?.tokensOut ?? 0);
+        const remainingTokenBudget =
+          Number.isFinite(rawMaxTokens) && rawMaxTokens > 0
+            ? Math.max(0, rawMaxTokens - usedTokensAfterTurn)
+            : null;
+        const remainingWallClockMs =
+          deadlineAt !== null ? Math.max(0, deadlineAt - Date.now()) : null;
         const lengthPlan = planLengthContinuation({
           finishReason: res.finishReason,
           replyContent: effectiveReply,
           tokensOut: res.usage?.tokensOut,
           rawToolCalls: res.toolCalls,
           continuationsUsed: lengthContinuationsUsed,
+          remainingTokenBudget,
+          remainingWallClockMs,
         });
+
+        // 把 assistant 消息放进上下文（下一轮要能看到自己说了什么）。
+        // 当 truncated_tool_call 触发并抑制工具执行时，必须省略截断且未执行的
+        // tool_calls，否则下一轮消息历史会出现缺少 role:"tool" 响应的孤儿 tool_calls。
+        messages = this.pushAssistant(
+          messages,
+          replyContent,
+          lengthPlan.shouldContinue && lengthPlan.suppressToolExecution
+            ? undefined
+            : res.toolCalls,
+        );
+
         if (lengthPlan.shouldContinue && lengthPlan.continuationPrompt) {
           lengthContinuationsUsed += 1;
           pendingContinuedText = lengthPlan.shouldStitchReply

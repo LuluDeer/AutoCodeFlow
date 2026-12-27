@@ -70,8 +70,9 @@ export class InboundEmailController {
   @ApiOkResponse({ type: InboundEmailTriggerListResponseDto })
   listTriggers(
     @Query() query: ListInboundEmailTriggersQueryDto,
+    @CurrentUser() user?: RequestUser,
   ): Promise<InboundEmailTriggerListResponseDto> {
-    return this.inboundEmailService.listTriggers(query);
+    return this.inboundEmailService.listTriggers(query, user);
   }
 
   @Post()
@@ -103,8 +104,9 @@ export class InboundEmailController {
   @ApiNotFoundResponse({ description: "触发器不存在" })
   getTrigger(
     @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: RequestUser,
   ): Promise<InboundEmailTriggerViewDto> {
-    return this.inboundEmailService.getTrigger(id);
+    return this.inboundEmailService.getTrigger(id, user);
   }
 
   @Patch(":id")
@@ -158,8 +160,9 @@ export class InboundEmailController {
   listDeliveries(
     @Param("id", ParseUuidShapePipe) id: string,
     @Query() query: ListInboundEmailDeliveriesQueryDto,
+    @CurrentUser() user?: RequestUser,
   ): Promise<InboundEmailDeliveryListResponseDto> {
-    return this.inboundEmailService.listDeliveries(id, query);
+    return this.inboundEmailService.listDeliveries(id, query, user);
   }
 
   @Post(":id/simulate-intake")
@@ -176,7 +179,8 @@ export class InboundEmailController {
   simulateIntake(
     @Param("id", ParseUuidShapePipe) id: string,
     @Body() dto: SimulateInboundEmailIntakeDto,
+    @CurrentUser() user?: RequestUser,
   ): Promise<SimulateInboundEmailIntakeResponseDto> {
-    return this.inboundEmailService.simulateIntake(id, dto);
+    return this.inboundEmailService.simulateIntake(id, dto, user);
   }
 }

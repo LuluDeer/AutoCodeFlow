@@ -209,6 +209,10 @@ export class PlanCrewMindMapService {
       throw new ConflictException({
         errorCode: "CREW_WRITE_SCOPE_COLLISION",
         message: `检测到 ${plan.collisions.length} 处并发步骤写作用域冲突，请调整依赖关系或写作用域后重试`,
+        params: {
+          collisions: plan.collisions,
+          waves: plan.waves,
+        },
         collisions: plan.collisions,
         waves: plan.waves,
       });

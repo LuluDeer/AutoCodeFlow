@@ -34,6 +34,8 @@ function makeRuntimeHarness(
   opts: {
     status?: string;
     kind?: string;
+    budgetJson?: Record<string, unknown> | null;
+    startedAt?: Date | null;
     contextJson?: Record<string, unknown> | null;
     scopeJson?: Record<string, unknown> | null;
     steps?: Any[];
@@ -62,11 +64,11 @@ function makeRuntimeHarness(
     kind: opts.kind ?? "chat",
     status: opts.status ?? "pending",
     totalSteps: steps.length,
-    budgetJson: null,
+    budgetJson: opts.budgetJson ?? null,
     contextJson: opts.contextJson ?? null,
     scopeJson: opts.scopeJson ?? null,
     waitingFor: null,
-    startedAt: new Date(),
+    startedAt: opts.startedAt !== undefined ? opts.startedAt : new Date(),
     contextFoldStreak: 0,
     createdBy: "user:alice",
     assignedToUserId: null,
@@ -354,7 +356,12 @@ describe("BUG-BE-05: ask_user 建单置为 waiting_input 并优雅暂停运行�
     });
     h.service.setToolExecutor({
       availableTools: jest.fn(async () => [
-        { name: "ask_user", description: "", parameters: {}, tier: "read" as const },
+        {
+          name: "ask_user",
+          description: "",
+          parameters: {},
+          tier: "read" as const,
+        },
       ]),
       execute: jest.fn(async () => {
         h.session.status = "waiting_input";
@@ -379,8 +386,18 @@ describe("BUG-BE-05: ask_user 建单置为 waiting_input 并优雅暂停运行�
   it("allReadOnly 多工具批包含成功的 ask_user 时立即停轮返回 waiting_input", async () => {
     const toolExecutor: AgentToolExecutor = {
       availableTools: jest.fn(async () => [
-        { name: "get_project", description: "", parameters: {}, tier: "read" as const },
-        { name: "ask_user", description: "", parameters: {}, tier: "read" as const },
+        {
+          name: "get_project",
+          description: "",
+          parameters: {},
+          tier: "read" as const,
+        },
+        {
+          name: "ask_user",
+          description: "",
+          parameters: {},
+          tier: "read" as const,
+        },
       ]),
       execute: jest.fn(async (_s, call) => ({
         content:
@@ -423,7 +440,12 @@ describe("BUG-BE-05: ask_user 建单置为 waiting_input 并优雅暂停运行�
     const h = makeRuntimeHarness({
       toolExecutor: {
         availableTools: jest.fn(async () => [
-          { name: "ask_user", description: "", parameters: {}, tier: "read" as const },
+          {
+            name: "ask_user",
+            description: "",
+            parameters: {},
+            tier: "read" as const,
+          },
           {
             name: "deploy_app",
             description: "",
@@ -471,7 +493,12 @@ describe("BUG-BE-05: ask_user 建单置为 waiting_input 并优雅暂停运行�
     const h = makeRuntimeHarness({
       toolExecutor: {
         availableTools: jest.fn(async () => [
-          { name: "ask_user", description: "", parameters: {}, tier: "read" as const },
+          {
+            name: "ask_user",
+            description: "",
+            parameters: {},
+            tier: "read" as const,
+          },
         ]),
         execute: jest.fn(async () => ({
           content: "【调用失败】ask_user: title 必须是 1..120 字符的非空字符串",
@@ -598,7 +625,12 @@ describe("BUG-BE-05: ask_user 建单置为 waiting_input 并优雅暂停运行�
 
     h.service.setToolExecutor({
       availableTools: jest.fn(async () => [
-        { name: "ask_user", description: "", parameters: {}, tier: "read" as const },
+        {
+          name: "ask_user",
+          description: "",
+          parameters: {},
+          tier: "read" as const,
+        },
       ]),
       execute: jest.fn(async () => {
         const created = await askUserService.createPromptFromTool({
@@ -810,7 +842,12 @@ describe("BUG-BE-11: SessionStart 单次触发（不被 compaction 重放）与 
     const h = makeRuntimeHarness({
       toolExecutor: {
         availableTools: jest.fn(async () => [
-          { name: "read_info", description: "", parameters: {}, tier: "read" as const },
+          {
+            name: "read_info",
+            description: "",
+            parameters: {},
+            tier: "read" as const,
+          },
         ]),
         execute: jest.fn(async () => ({ content: "ok", truncated: false })),
       },
@@ -1030,5 +1067,133 @@ describe("BUG-BE-14: EmployeeEnvBindings 运行时 Prompt 摘要端口预留", (
     );
     expect(noEmpRes.systemContent).toBe("BASE_PROMPT");
     expect(resolveSafeSummaryForPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("W58 P1-4: truncated_tool_call length recovery omits orphan tool_calls and honors budgets", () => {
+  it("omits unexecuted truncated tool_calls from turn-2 messages when finishReason=length triggers truncated_tool_call recovery", async () => {
+    const toolExecute = jest.fn(async () => ({
+      status: "ok" as const,
+      output: "should-not-run",
+    }));
+    const h = makeRuntimeHarness({
+      toolExecutor: {
+        execute: toolExecute,
+        availableTools: () => [],
+      } as unknown as AgentToolExecutor,
+      llm: [
+        {
+          content: "准备拉取失败任务列表...",
+          finishReason: "length",
+          toolCalls: [
+            {
+              id: "tc_truncated_1",
+              type: "function",
+              function: {
+                name: "list_tasks",
+                arguments: '{"status":"failed',
+              },
+            },
+          ],
+          usage: { tokensIn: 120, tokensOut: 380 },
+          model: "stub-model",
+        },
+        {
+          content: "已确认所有任务正常，无待处理异常。",
+          finishReason: "stop",
+          usage: { tokensIn: 160, tokensOut: 40 },
+          model: "stub-model",
+        },
+      ],
+    });
+
+    const outcome = await h.service.run(SESSION_ID);
+
+    expect(outcome.status).toBe("succeeded");
+    expect(h.chatMultimodal).toHaveBeenCalledTimes(2);
+    expect(toolExecute).not.toHaveBeenCalled();
+
+    const turn2Messages = (h.llmCall(1)?.messages ?? []) as Array<{
+      role: string;
+      content: unknown;
+      tool_calls?: unknown[];
+      tool_call_id?: string;
+    }>;
+    const assistantMessages = turn2Messages.filter(
+      (m) => m.role === "assistant",
+    );
+    expect(assistantMessages.length).toBeGreaterThanOrEqual(1);
+    for (const msg of assistantMessages) {
+      expect(msg.tool_calls).toBeUndefined();
+    }
+
+    const lastMessage = turn2Messages[turn2Messages.length - 1];
+    expect(lastMessage.role).toBe("user");
+    expect(String(lastMessage.content)).toContain("list_tasks");
+  });
+
+  it("stops length continuation when remainingTokenBudget falls below threshold", async () => {
+    const h = makeRuntimeHarness({
+      budgetJson: {
+        maxSteps: 10,
+        maxTokens: 500,
+        wallClockMs: 60_000,
+        maxToolCalls: 20,
+      },
+      llm: [
+        {
+          content: "预算仅剩不足 256 token 时的截断回复片段...",
+          finishReason: "length",
+          usage: { tokensIn: 150, tokensOut: 250 }, // 400 / 500 used -> 100 remaining (< 256)
+          model: "stub-model",
+        },
+        {
+          content: "不应触发第二轮",
+          finishReason: "stop",
+          usage: { tokensIn: 50, tokensOut: 20 },
+          model: "stub-model",
+        },
+      ],
+    });
+
+    const outcome = await h.service.run(SESSION_ID);
+
+    expect(outcome.status).toBe("succeeded");
+    expect(h.chatMultimodal).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops length continuation when remainingWallClockMs falls below threshold", async () => {
+    const baseNow = 1_800_000_000_000;
+    let fakeNow = baseNow;
+    const nowSpy = jest.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    try {
+      const h = makeRuntimeHarness({
+        budgetJson: {
+          maxSteps: 10,
+          maxTokens: 200_000,
+          wallClockMs: 30_000,
+          maxToolCalls: 20,
+        },
+        startedAt: new Date(baseNow), // 30s left before Turn 1 (> 15s reserve)
+        llm: [],
+      });
+      // Simulate Turn 1 taking 27.5s so remainingWallClockMs = 2.5s (< 5000ms)
+      h.chatMultimodal.mockImplementationOnce(async () => {
+        fakeNow = baseNow + 27_500;
+        return {
+          content: "墙钟即将耗尽时的截断回复片段...",
+          finishReason: "length",
+          usage: { tokensIn: 80, tokensOut: 120 },
+          model: "stub-model",
+        };
+      });
+
+      const outcome = await h.service.run(SESSION_ID);
+
+      expect(outcome.status).toBe("succeeded");
+      expect(h.chatMultimodal).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

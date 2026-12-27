@@ -9,10 +9,12 @@ import {
   HTTP_CODE_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { Reflector } from "@nestjs/core";
 import type { Request, Response } from "express";
 import { Subject, lastValueFrom, of, throwError } from "rxjs";
 import { IS_PUBLIC_KEY } from "../../../../common/decorators/public.decorator";
 import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
+import { SKIP_TIMEOUT_KEY } from "../../../../common/decorators/skip-timeout.decorator";
 import { WRITE_GUARD_KEY } from "../../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
@@ -53,6 +55,8 @@ function createMockHttpContext(opts: {
   reqHeaders?: Record<string, string>;
   user?: Partial<AuthUser> | { userId?: number };
   body?: unknown;
+  handler?: (...args: unknown[]) => unknown;
+  targetClass?: new (...args: unknown[]) => unknown;
 }): MockHttpContextBundle {
   const headers: Record<string, string> = {};
   const req = {
@@ -76,6 +80,8 @@ function createMockHttpContext(opts: {
 
   const context = {
     getType: () => "http",
+    getHandler: () => opts.handler,
+    getClass: () => opts.targetClass,
     switchToHttp: () => ({
       getRequest: () => req,
       getResponse: () => res,
@@ -98,6 +104,11 @@ describe("TrafficLane classifier & bulkhead service (BE-9)", () => {
       ["GET", "/api/agent/kill-switch"],
       ["GET", "/api/runtime-ops/traffic-lanes/status"],
       ["POST", "/api/runtime-ops/export"], // control always takes precedence over export
+      ["POST", "/api/executions/callback"],
+      ["POST", "/executions/callback"],
+      ["POST", "/api/executors/pull"],
+      ["POST", "/api/executors/heartbeat"],
+      ["POST", "/api/executors/register"],
     ])("classifies %s %s into control lane", (method, routePath) => {
       expect(classifyTrafficLane(method, routePath)).toBe("control");
     });
@@ -123,7 +134,6 @@ describe("TrafficLane classifier & bulkhead service (BE-9)", () => {
       ["GET", "/audit/logs"],
       ["GET", "/api/audit/logs?limit=1000&token=secret"],
       ["GET", "/executions"],
-      ["POST", "/api/executions/callback"],
       ["GET", "/cost-attribution/summary"],
       ["GET", "/api/evals/runs"],
       ["GET", "/activity-replay"],
@@ -131,6 +141,7 @@ describe("TrafficLane classifier & bulkhead service (BE-9)", () => {
       ["POST", "/compliance-export/generate"],
       ["POST", "/api/audit/compliance-export/generate"],
       ["POST", "/diagnostic-bundle/build"],
+      ["POST", "/api/health/diagnostic-bundle/export"],
       ["GET", "/api/kb-watch/radar"],
       ["GET", "/export/tasks.csv"],
       ["POST", "/api/tasks/export"],
@@ -314,6 +325,148 @@ describe("TrafficLane classifier & bulkhead service (BE-9)", () => {
         expect(ctl.admitted).toBe(true);
         expect(ctl.cap).toBeNull();
       }
+    });
+
+    it("bypasses permit acquisition for 20 open GET /api/executions/stream SSE requests (@SkipTimeout / Accept / isSsePath)", async () => {
+      const service = new TrafficLaneService(null, null, {
+        interactiveCap: 8,
+        backgroundDataCap: 4,
+      });
+      const reflector = new Reflector();
+      const interceptor = new TrafficLaneInterceptor(service, reflector);
+
+      const sseHandler = () => undefined;
+      Reflect.defineMetadata(SKIP_TIMEOUT_KEY, true, sseHandler);
+
+      const openStreams: Array<{
+        subject: Subject<string>;
+        sub: { unsubscribe: () => void };
+      }> = [];
+
+      // 10 open SSE streams decorated with @SkipTimeout() + 10 with Accept: text/event-stream
+      for (let i = 0; i < 20; i += 1) {
+        const subject = new Subject<string>();
+        const ctx = createMockHttpContext({
+          method: "GET",
+          url: "/api/executions/stream",
+          baseUrl: "/api/executions",
+          routePath: "/stream",
+          traceId: `sse-${i}`,
+          ...(i < 10
+            ? { handler: sseHandler }
+            : { reqHeaders: { accept: "text/event-stream" } }),
+        });
+        const sub = interceptor
+          .intercept(ctx.context, { handle: () => subject.asObservable() })
+          .subscribe();
+        openStreams.push({ subject, sub });
+      }
+
+      // Also verify /logs/stream fallback via isSsePath(req) without @SkipTimeout or Accept header
+      const logStreamSubject = new Subject<string>();
+      const logStreamCtx = createMockHttpContext({
+        method: "GET",
+        url: "/api/tasks/1/executions/2/logs/stream",
+        baseUrl: "/api/tasks",
+        routePath: "/:id/executions/:execId/logs/stream",
+        traceId: "sse-logs",
+      });
+      const logStreamSub = interceptor
+        .intercept(logStreamCtx.context, {
+          handle: () => logStreamSubject.asObservable(),
+        })
+        .subscribe();
+
+      // Zero background_data permits must be consumed while all 21 SSE connections stay open.
+      const bgStats = service
+        .getStatus()
+        .lanes.find((l) => l.lane === "background_data")!;
+      expect(bgStats.inFlight).toBe(0);
+      expect(bgStats.totalAdmitted).toBe(0);
+      expect(bgStats.totalShed).toBe(0);
+
+      // A regular background_data request MUST still be admitted without 429.
+      const regularCtx = createMockHttpContext({
+        method: "GET",
+        url: "/api/executions",
+        baseUrl: "/api/executions",
+        routePath: "/",
+        traceId: "bg-regular",
+      });
+      const regularRes = await lastValueFrom(
+        interceptor.intercept(regularCtx.context, {
+          handle: () => of({ items: [] }),
+        }),
+      );
+      expect(regularRes).toEqual({ items: [] });
+      expect(regularCtx.headers[TRAFFIC_LANE_HEADER]).toBe("background_data");
+
+      for (const s of openStreams) {
+        s.subject.complete();
+        s.sub.unsubscribe();
+      }
+      logStreamSubject.complete();
+      logStreamSub.unsubscribe();
+    });
+
+    it("keeps POST /api/executions/callback in control while shedding POST /api/health/diagnostic-bundle/export under background_data saturation", async () => {
+      const service = new TrafficLaneService(null, null, {
+        interactiveCap: 4,
+        backgroundDataCap: 1,
+        retryAfterSeconds: 3,
+      });
+      const interceptor = new TrafficLaneInterceptor(service, new Reflector());
+
+      // Saturate background_data with 1 in-flight request.
+      const bgHold$ = new Subject<string>();
+      const bgCtx = createMockHttpContext({
+        method: "GET",
+        url: "/api/audit/logs",
+        traceId: "bg-hold",
+      });
+      const bgSub = interceptor
+        .intercept(bgCtx.context, { handle: () => bgHold$.asObservable() })
+        .subscribe();
+
+      // POST /api/health/diagnostic-bundle/export MUST classify into background_data and be shed with 429.
+      const diagCtx = createMockHttpContext({
+        method: "POST",
+        url: "/api/health/diagnostic-bundle/export",
+        baseUrl: "/api/health/diagnostic-bundle",
+        routePath: "/export",
+        traceId: "diag-export",
+      });
+      let diagErr: unknown = null;
+      try {
+        interceptor.intercept(diagCtx.context, { handle: () => of("never") });
+      } catch (err) {
+        diagErr = err;
+      }
+      expect(diagErr).toBeInstanceOf(HttpException);
+      expect((diagErr as HttpException).getStatus()).toBe(
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+      expect(diagCtx.headers[TRAFFIC_LANE_HEADER]).toBe("background_data");
+
+      // POST /api/executions/callback MUST classify into control and NEVER receive 429.
+      const cbCtx = createMockHttpContext({
+        method: "POST",
+        url: "/api/executions/callback",
+        baseUrl: "/api/executions",
+        routePath: "/callback",
+        traceId: "exec-callback",
+      });
+      const cbRes = await lastValueFrom(
+        interceptor.intercept(cbCtx.context, {
+          handle: () => of([{ executionId: "e1", success: true }]),
+        }),
+      );
+      expect(cbRes).toEqual([{ executionId: "e1", success: true }]);
+      expect(cbCtx.headers[TRAFFIC_LANE_HEADER]).toBe("control");
+      expect(cbCtx.headers[RETRY_AFTER_HEADER]).toBeUndefined();
+
+      bgHold$.complete();
+      bgSub.unsubscribe();
     });
   });
 

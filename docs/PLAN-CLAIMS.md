@@ -1,6 +1,6 @@
 # 开发计划任务认领板
 
-> **受众**：多会话并行开发时认领任务的 agent / 维护者 · **状态**：内部 · **最后更新**：2026-12-24（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期）
+> **受众**：多会话并行开发时认领任务的 agent / 维护者 · **状态**：内部 · **最后更新**：2026-12-27（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期）
 > 配套文档：[DEVELOPMENT-PLAN-2026-10.md](archive/plans/development-plan-2026-10.md)（2026-10 历史开发计划，已归档——N-01~N-13 注册表 + 轮 27-30 建议）+ [DEVELOPMENT-PLAN-2026-09H2.md](archive/plans/development-plan-2026-09h2.md)（上期 H2 计划，任务池已于 2026-09-27 全部清偿）+ [DEVELOPMENT-PLAN-2026-09.md](archive/plans/development-plan-2026-09.md)（更早）
 > **历史认领表与任务池已归档（2026-12-24）**：2026-09 ~ 2026-10 的认领状态总表与各批次任务池见 [archive/plans/plan-claims-boards-2026-11.md](archive/plans/plan-claims-boards-2026-11.md)（原文逐字保留、只重写相对链接）。本文件现只保留常设的**迁移时间戳分配表**（`scripts/check-migrations.mjs` 解析）与目录 / 变更日志 / 分轮记录；下文「规则」是历史认领流程的原始约定。
 >
@@ -16,7 +16,7 @@
 ## 目录
 
 - [迁移时间戳分配表（ARCH-29 常设段）](#迁移时间戳分配表arch-29-常设段)
-- [OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）](#oss-对照调研批次2026-10-31-起--10-个开源项目对照)
+- [历史对照调研批次（已迁出）](archive/plans/plan-claims-oss-batch-2026-10.md)
 - [变更日志](#变更日志)
 - [分轮记录（已迁出）](#分轮记录已迁出)
 - 历史认领表与任务池（2026-09 ~ 2026-10）：[archive/plans/plan-claims-boards-2026-11.md](archive/plans/plan-claims-boards-2026-11.md)
@@ -422,41 +422,16 @@
 | 1790000000444 | AddEmployeeRoundtables | EmployeeRoundtableModule | Wave 57 多数字员工结构化圆桌会议室与协作决策纪要：新建 `roundtable_rooms`、`roundtable_participants`、`roundtable_turns` 三表（支持 mention/round_robin/debate 主持模式、有界轮次、按房隔离公共讨论记录与 SHA-256 决议纪要）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000445 | AddSourceInvestigations | SourceInvestigationsModule | Wave 57 外部问题/告警源自动排查、运行中漂移对账与受控回写：新建 `source_investigation_runs` 与 `source_writeback_logs` 两表（支持 github/gitlab/jira/sentry/generic_rest 来源快照对比、漂移暂停/恢复与脱敏回写审计流水）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000446 | AddGoalControllerFields | GoalControllerModule | Wave 57 自主目标执行控制器扩展字段：`agent_session_goals` 增 `auto_continue`、`wall_clock_deadline_at`、`pending_nudge`、`linked_employee_goal_id`、`last_verdict_json` 五列（受控多轮自主推进与运行中微调指令）；up/down 全 IF [NOT] EXISTS 逆序对称 |
-| 1790000000447 | AddInboundEmailTriggers | InboundEmailModule | Wave 57 入站认证邮件（IMAP）触发器与受限读取投递流水：新建 `inbound_email_triggers` 与 `inbound_email_deliveries` 两表（缺省关闭、SSRF 内网开关、单调 `last_seen_uid` 高水位、`sender_allowlist`/SPF-DKIM 强制与 `(trigger_id, message_id)` 幂等去重）；up/down 全 IF [NOT] EXISTS 逆序对称（下一可用时间戳：`1790000000448`） |
-
-## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
-
-> 出处：本仓对 `/home/yongsheng/project/open_sourse/` 下 10 个开源项目（codex / opencode /
-> openclaw / hermes-agent / paperclip / claude-mem / cc-switch / claude-code / claw-code /
-> awesome-llm-apps）做了五段流水线：**单项目调研 → 对抗式复核（逐条打开被引用代码）→
-> 横切切片 → 反方论证 → 优先级收敛**。全部产物（含每条候选的来源 `file:line`、我方现状、
-> 明确不做、可机械验证的验收）在 **`open_sourse/agent_talk/`**：
-> `01_projects/`（10 份调研 + 10 份复核）· `02_cross_analysis/`（基线、Agent 运行时地图、
-> 文档事实核查、6 个切片）· `03_recommendations/`（采纳判据、反方论证、实施顺序、优先级登记册）。
->
-> **本批的意义不在「学到了什么」，而在「推翻了什么」**：对抗式复核排掉了 6 条假缺口
-> （Node 无沙箱 / 缺执行期 claim / 无 token 预算 / 缺 `X-Accel-Buffering` / 无批内并发 /
-> 无能力收窄——这些我们**本来就有**），反方论证另否决 2 条（命令前缀 DSL 在我方**没有
-> argv 载体**；审计「入队 vs 落盘」我们本就无队列）。照单全收会造成 8 处重复造轮子。
-
-| 项 | 状态 | 落点 / 证据 |
-|---|---|---|
-| S1-C1 可执行代码源准入门（**最高危真实缺陷**：自动化会话零审批把 `glueSource` 送到执行器） | **done** `db125558` | 第⑦道闸 + `DenyReason.executable_source_in_automation` + `effectBound` 必填 |
-| S4-C1 沙箱内存上限次序守卫（**上工即抓出 4 处真实反转**：容器 1G vs 任务 2048MB） | **done** `db125558` | `scripts/check-sandbox-limit-order.mjs`（16 自检）+ compose 768/512 |
-| S6-6-1 SOP 正文供应链扫描（安装诱饵 / 远程脚本直入 shell / 凭据×外发） | **done** `db125558` | `modules/sop/sop-body-scan.ts` + `SOP_BODY_SCAN_MODE`（默认 warn） |
-| S2-A1 折叠摘要带 `toolCallId` + 「截断不切半截 id」硬化 | **done** `db125558` | `agent-context.ts`（回读通道从「存在但不可调用」变为可用） |
-| S4-C3 环境类失败不烧重试预算（**规格前提被实施证据修正**） | **done** `db125558` | `task.processor.ts`；修正已回写 S4 切片 |
-| S1-C4 provider apiKey 走 SEC-02 信封（收窄 ADR-028） | 进行中 | 见 `agent_talk/02_cross_analysis/S1-*.md §C4` |
-| S6-6-2 部署验证失败自动回滚（同一次运行的 MODE） | 进行中 | 见 `S6-*.md §6-2` |
-| S3-C2 `agent_tool_calls` 状态迁移时间戳 + `appendStep` 终态谓词 | 进行中 | 迁移 **1790000000083**（本表已登记） |
-| S3-C3 admin-web 手写类型「只减不增」棘轮 | 进行中 | 见 `S3-*.md §C3` + 判据 R11（**不迁存量**） |
-| S3-C5 运行级收尾协调 + `recoverStaleExecutions`「不得覆盖更新工作」护栏（**P0，数据丢失档**） | 待做（依赖 S3-C2 的终态语义） | 见 `S3-*.md §C.5` |
-| 依赖发布冷却 `min-release-age`（供应链） | 待做 | 生效面＝**锁文件写入时**（主会话已核 npm 源码） |
-| 渐进披露缩范围（只做按会话类型静态裁剪，不上检索桥） | 待做 | 裁定 R4；桥会打穿审批键/在途台账/配额/指标四套以工具名为键的机制 |
-| 记忆域 / 子 agent | **推迟**（写明前置条件） | 裁定 R12；记忆需先解决多租户分桶与跨会话注入的不可撤销性 |
+| 1790000000447 | AddInboundEmailTriggers | InboundEmailModule | Wave 57 入站认证邮件（IMAP）触发器与受限读取投递流水：新建 `inbound_email_triggers` 与 `inbound_email_deliveries` 两表（缺省关闭、SSRF 内网开关、单调 `last_seen_uid` 高水位、`sender_allowlist`/SPF-DKIM 强制与 `(trigger_id, message_id)` 幂等去重）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000448 | AddImWarRoomBindings | ImWarRoomModule | Wave 58 IM 作战室通道防抖缓冲、线程关联与交互式审批卡片：新建 `im_warroom_channel_bindings` 与 `im_warroom_card_actions` 两表（`(platform, channel_key)` 唯一绑定、防抖窗口配置、HMAC 签名一次消费 `action_nonce` 审批卡片账本）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000449 | AddEmployeeShiftRosters | ShiftRosterModule | Wave 58 数字员工 24x7 排班矩阵、值守缺口雷达与自动交接简报：新建 `employee_shift_rosters` 与 `employee_shift_handoff_briefs` 两表（项目/角色/时区/周日掩码排班与 SHA-256 摘要交接简报）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000450 | AddLlmCredentialPool | CredentialPoolModule | Wave 58 LLM Provider 凭据池与订阅配额路由：新建 `llm_provider_pool_keys` 表（AES-256-GCM 密文存储、指纹脱敏、权重/RPM-TPM/熔断冷却与优先级策略）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000451 | AddSopRecipeTemplates | SopRecipesModule | Wave 58 参数化 SOP 配方模板库：新建 `sop_recipe_templates` 表（唯一 `slug`、分类标签、参数 Schema 与 dry-run/实例草稿生成基础）；up/down 全 IF [NOT] EXISTS 逆序对称 |
+| 1790000000452 | AddAutomationRules | AutomationRulesModule | Wave 58 事件驱动自动化规则引擎：新建 `automation_event_rules` 与 `automation_rule_evaluations` 两表（来源/模式匹配条件、冷却去重窗口、沙箱动作与求值审计流水）；up/down 全 IF [NOT] EXISTS 逆序对称（下一可用时间戳：`1790000000453`） |
 
 ## 变更日志
 
+- 2026-12-27：2026-10 历史对照调研批次表迁出归档 → [archive/plans/plan-claims-oss-batch-2026-10.md](archive/plans/plan-claims-oss-batch-2026-10.md)（保持主文件 < 180KB 体积预算，保留全部迁移时间戳分配行）。
 - 2026-12-24：认领状态总表与 2026-09~10 各批次任务池迁出 → [archive/plans/plan-claims-boards-2026-11.md](archive/plans/plan-claims-boards-2026-11.md)（主文件 604KB → 见 git 提交）。
 
 > **2026-11-20 及更早的 322 条记录已归档**：

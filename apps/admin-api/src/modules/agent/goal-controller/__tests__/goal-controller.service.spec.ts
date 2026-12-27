@@ -575,6 +575,66 @@ describe("evaluateGoalTurnVerdict (pure reply verdict evaluator & nudge assemble
       "sk-live-secret123456789012345678901234567890",
     );
   });
+
+  it("finishes in < 50ms on pathological whitespace/newline replies (ReDoS regression guard)", () => {
+    const rawWhitespacePayload = "\n" + " \n".repeat(49990);
+    const nonEmptyReDosPayload = `[GOAL_ACHIEVED]${rawWhitespacePayload}end`;
+
+    const startRaw = performance.now();
+    const rawResult = evaluateGoalTurnVerdict({
+      objective: "Guard regex evaluation against quadratic backtracking",
+      assistantReply: rawWhitespacePayload,
+      toolCallCount: 0,
+      failedToolCount: 0,
+      roundsStarted: 1,
+      maxGoalRounds: 5,
+      nowMs: BASE_NOW,
+      wallClockDeadlineMs: BASE_NOW + 30 * 60_000,
+    });
+    const rawElapsedMs = performance.now() - startRaw;
+
+    expect(rawResult.verdict).toBe("continue");
+    expect(rawElapsedMs).toBeLessThan(50);
+
+    const startNonEmpty = performance.now();
+    const nonEmptyResult = evaluateGoalTurnVerdict({
+      objective: "Guard regex evaluation against quadratic backtracking",
+      assistantReply: nonEmptyReDosPayload,
+      toolCallCount: 0,
+      failedToolCount: 0,
+      roundsStarted: 1,
+      maxGoalRounds: 5,
+      nowMs: BASE_NOW,
+      wallClockDeadlineMs: BASE_NOW + 30 * 60_000,
+    });
+    const nonEmptyElapsedMs = performance.now() - startNonEmpty;
+
+    expect(nonEmptyResult.verdict).toBe("continue");
+    expect(nonEmptyResult.evidenceSignals).toContain(
+      "missing_evidence:deliverable_required",
+    );
+    expect(nonEmptyElapsedMs).toBeLessThan(50);
+
+    // Still recognizes legitimate bullet list and markdown table deliverables
+    const tableDeliverable = evaluateGoalTurnVerdict({
+      objective: "Summarize verification results",
+      assistantReply: [
+        "[GOAL_ACHIEVED]",
+        "  | Check | Status |",
+        "  | lint  | pass   |",
+      ].join("\n"),
+      toolCallCount: 0,
+      failedToolCount: 0,
+      roundsStarted: 1,
+      maxGoalRounds: 5,
+      nowMs: BASE_NOW,
+      wallClockDeadlineMs: BASE_NOW + 30 * 60_000,
+    });
+    expect(tableDeliverable.verdict).toBe("achieved");
+    expect(tableDeliverable.evidenceSignals).toContain(
+      "evidence:deliverable_content",
+    );
+  });
 });
 
 describe("GoalControllerService", () => {

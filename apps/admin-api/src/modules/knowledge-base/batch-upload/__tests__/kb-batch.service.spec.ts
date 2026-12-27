@@ -1,3 +1,4 @@
+import "reflect-metadata";
 import {
   BadRequestException,
   ForbiddenException,
@@ -8,6 +9,8 @@ import {
   HTTP_CODE_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
 import type { DataSource } from "typeorm";
 
 import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
@@ -23,6 +26,9 @@ import {
   KB_BATCH_MAX_DECODED_BYTES,
   KB_BATCH_MAX_FILES,
   KB_BATCH_MAX_REINDEX_LIMIT,
+  KbBatchUploadFileDto,
+  KbBatchUploadRequestDto,
+  KbFolderTreeQueryDto,
 } from "../dto/kb-batch.dto";
 import { KbBatchController } from "../kb-batch.controller";
 import { KbBatchService } from "../kb-batch.service";
@@ -167,6 +173,7 @@ const REGULAR_USER: AuthUser = {
   isActive: true,
 };
 
+const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 const PROJECT_UUID = "11111111-1111-4111-8111-111111111111";
 
 interface QueryCall {
@@ -747,6 +754,131 @@ describe("KbBatchService", () => {
       ]);
       expect(res.failedCount).toBe(1);
       expect(res.items[0].error).toMatch(/not a member/i);
+    });
+
+    it("rejects project viewer on project-scoped uploadBatch while allowing editor/admin and keeping viewer reads intact", async () => {
+      const insertedDocs: unknown[][] = [];
+      let currentRole: string | null = "viewer";
+
+      const { dataSource } = makeMockDataSource((sql, params) => {
+        if (sql.includes('SELECT "role" FROM "project_members"')) {
+          return currentRole ? [{ role: currentRole }] : [];
+        }
+        if (sql.includes('SELECT "projectId" FROM "project_members"')) {
+          return [{ projectId: DEFAULT_PROJECT_ID }];
+        }
+        if (sql.includes('AS "totalDocs"')) {
+          return [
+            {
+              totalDocs: 1,
+              unchunkedDocs: 0,
+              staleChunkDocs: 0,
+              totalChunks: 2,
+            },
+          ];
+        }
+        if (sql.includes('AS "docCount"')) {
+          return [{ folder: "ops", docCount: 1 }];
+        }
+        if (sql.includes('INSERT INTO "kb_docs"')) {
+          insertedDocs.push(params);
+          return [];
+        }
+        return [];
+      });
+
+      const service = new KbBatchService(dataSource, null);
+
+      // Viewer STILL succeeds on getFolderTree & getIndexHealth
+      const tree = await service.getFolderTree(REGULAR_USER, {
+        projectId: DEFAULT_PROJECT_ID,
+      });
+      expect(tree.degraded).toBe(false);
+      expect(tree.totalDocs).toBe(1);
+
+      const health = await service.getIndexHealth(REGULAR_USER, {});
+      expect(health.degraded).toBe(false);
+      expect(health.totalDocs).toBe(1);
+
+      // Viewer CANNOT upload visibility=project docs (file-level or batch default)
+      const viewerRes = await service.uploadBatch(
+        REGULAR_USER,
+        [
+          {
+            filename: "viewer-attempt.md",
+            contentText: "Viewer trying to write to project KB",
+          },
+        ],
+        {
+          defaultVisibility: "project",
+          defaultProjectId: DEFAULT_PROJECT_ID,
+        },
+      );
+      expect(viewerRes.succeededCount).toBe(0);
+      expect(viewerRes.failedCount).toBe(1);
+      expect(viewerRes.items[0].error).toMatch(/editor\/admin/i);
+      expect(insertedDocs).toHaveLength(0);
+
+      // Editor CAN upload visibility=project docs
+      currentRole = "editor";
+      const editorRes = await service.uploadBatch(REGULAR_USER, [
+        {
+          filename: "editor-doc.md",
+          visibility: "project",
+          projectId: DEFAULT_PROJECT_ID,
+          contentText: "Editor project KB note",
+        },
+      ]);
+      expect(editorRes.succeededCount).toBe(1);
+      expect(editorRes.failedCount).toBe(0);
+      expect(insertedDocs).toHaveLength(1);
+
+      // Project admin CAN upload visibility=project docs
+      currentRole = "admin";
+      const adminRes = await service.uploadBatch(REGULAR_USER, [
+        {
+          filename: "proj-admin-doc.md",
+          visibility: "project",
+          projectId: DEFAULT_PROJECT_ID,
+          contentText: "Project admin KB note",
+        },
+      ]);
+      expect(adminRes.succeededCount).toBe(1);
+      expect(adminRes.failedCount).toBe(0);
+      expect(insertedDocs).toHaveLength(2);
+    });
+
+    it("accepts DEFAULT_PROJECT_ID via @IsUuidShape across kb-batch DTOs and rejects malformed UUIDs", async () => {
+      const validTreeQuery = plainToInstance(KbFolderTreeQueryDto, {
+        projectId: DEFAULT_PROJECT_ID,
+      });
+      expect(await validate(validTreeQuery)).toEqual([]);
+
+      const validFileDto = plainToInstance(KbBatchUploadFileDto, {
+        filename: "runbook.md",
+        visibility: "project",
+        projectId: DEFAULT_PROJECT_ID,
+        contentText: "hello",
+      });
+      expect(await validate(validFileDto)).toEqual([]);
+
+      const validReqDto = plainToInstance(KbBatchUploadRequestDto, {
+        defaultVisibility: "project",
+        defaultProjectId: DEFAULT_PROJECT_ID,
+        files: [
+          {
+            filename: "runbook.md",
+            projectId: DEFAULT_PROJECT_ID,
+            contentText: "hello",
+          },
+        ],
+      });
+      expect(await validate(validReqDto)).toEqual([]);
+
+      const invalidReqDto = plainToInstance(KbBatchUploadRequestDto, {
+        defaultProjectId: "not-a-uuid",
+      });
+      expect((await validate(invalidReqDto)).length).toBeGreaterThanOrEqual(1);
     });
   });
 

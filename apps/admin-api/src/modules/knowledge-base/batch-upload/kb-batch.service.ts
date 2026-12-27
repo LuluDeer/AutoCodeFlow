@@ -356,7 +356,7 @@ export class KbBatchService {
 
     const actor = resolveActor(user);
     const defaultFolder = sanitizeKbFolderPath(defaults.defaultFolderPath);
-    const projectMembershipCache = new Map<string, boolean>();
+    const projectWriteRoleCache = new Map<string, boolean>();
 
     const items: KbBatchUploadItemResultDto[] = [];
     let succeededCount = 0;
@@ -367,7 +367,7 @@ export class KbBatchService {
         actor,
         file,
         defaults,
-        projectMembershipCache,
+        projectWriteRoleCache,
       );
       items.push(itemResult);
       if (itemResult.status === "created") {
@@ -409,7 +409,7 @@ export class KbBatchService {
     actor: ResolvedActor,
     file: KbBatchUploadItemInput,
     defaults: KbBatchUploadDefaults,
-    projectMembershipCache: Map<string, boolean>,
+    projectWriteRoleCache: Map<string, boolean>,
   ): Promise<KbBatchUploadItemResultDto> {
     const safeFilename =
       sanitizeBatchFilename(file?.filename) ||
@@ -468,12 +468,12 @@ export class KbBatchService {
           };
         }
         if (!actor.isAdmin) {
-          const isMember = await this.isProjectMember(
-            candidateProjectId,
+          const canWrite = await this.hasProjectWriteRole(
             actor.userId,
-            projectMembershipCache,
+            candidateProjectId,
+            projectWriteRoleCache,
           );
-          if (!isMember) {
+          if (!canWrite) {
             return {
               filename: safeFilename,
               folderPath,
@@ -481,7 +481,8 @@ export class KbBatchService {
               chunkCount: 0,
               charCount: 0,
               warnings: [],
-              error: "Current user is not a member of the target project.",
+              error:
+                "Current user is not a member with editor/admin write role in the target project.",
             };
           }
         }
@@ -782,20 +783,29 @@ export class KbBatchService {
     return out;
   }
 
-  private async isProjectMember(
-    projectId: string,
+  private async hasProjectWriteRole(
     userId: number,
-    cache: Map<string, boolean>,
+    projectId: string,
+    cache?: Map<string, boolean>,
   ): Promise<boolean> {
-    const cached = cache.get(projectId);
+    const cached = cache?.get(projectId);
     if (cached !== undefined) return cached;
-    const rows = (await this.dataSource.query(
-      `SELECT 1 FROM "project_members" WHERE "projectId" = $1 AND "userId" = $2 LIMIT 1`,
-      [projectId, userId],
-    )) as unknown[];
-    const isMember = Array.isArray(rows) && rows.length > 0;
-    cache.set(projectId, isMember);
-    return isMember;
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT "role" FROM "project_members" WHERE "projectId" = $1 AND "userId" = $2 LIMIT 1`,
+        [projectId, userId],
+      )) as Array<{ role?: string | null }>;
+      const role = Array.isArray(rows) ? rows[0]?.role : undefined;
+      const canWrite = role === "editor" || role === "admin";
+      cache?.set(projectId, canWrite);
+      return canWrite;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `kb-batch project write-role check failed (fail-closed) for user ${userId}: ${safeErrorMessage(err)}`,
+      );
+      cache?.set(projectId, false);
+      return false;
+    }
   }
 
   private appendVisibilityClause(

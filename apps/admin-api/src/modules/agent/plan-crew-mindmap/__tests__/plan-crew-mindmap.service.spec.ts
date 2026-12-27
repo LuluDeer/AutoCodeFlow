@@ -1,14 +1,17 @@
 import "reflect-metadata";
 import { randomUUID } from "node:crypto";
 import {
+  type ArgumentsHost,
   BadRequestException,
   ConflictException,
+  HttpStatus,
   NotFoundException,
 } from "@nestjs/common";
 import { PATH_METADATA } from "@nestjs/common/constants";
 
 import { ROLES_KEY } from "../../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../../common/decorators/write-guard.decorator";
+import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
 import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
 import { AgentPlanError } from "../../../agent-plan/agent-plan.errors";
 import type { AgentPlanCard } from "../../../agent-plan/entities/agent-plan-card.entity";
@@ -944,6 +947,81 @@ describe("PlanCrewMindMapService — dispatchCrew", () => {
     expect(preview.materializedCount).toBe(0);
     expect(h.createdTeamTasks).toHaveLength(0);
     expect(h.auditLogs).toHaveLength(0);
+  });
+
+  it("并发写作用域冲突 409 经全局 HttpExceptionFilter 序列化后保留 params.collisions 与 params.waves", async () => {
+    const h = createHarness();
+    const conflictingDto = {
+      confirmed: true,
+      assignments: [
+        { stepId: "step-1", writeScopes: ["apps/admin-api/src"] },
+        { stepId: "step-2", writeScopes: ["apps/admin-api/src/auth"] },
+      ],
+    };
+
+    let caught: unknown;
+    try {
+      await h.service.dispatchCrew(CARD_ID, conflictingDto, OWNER_USER);
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ConflictException);
+    const rawResponse = (caught as ConflictException).getResponse() as Record<
+      string,
+      unknown
+    >;
+    expect(Array.isArray(rawResponse["collisions"])).toBe(true);
+    expect(Array.isArray(rawResponse["waves"])).toBe(true);
+
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({ status }),
+        getRequest: () => ({
+          url: `/api/agent-plan/cards/${CARD_ID}/dispatch-crew`,
+        }),
+      }),
+    } as unknown as ArgumentsHost;
+
+    new HttpExceptionFilter().catch(caught, host);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.CONFLICT);
+    expect(json).toHaveBeenCalledTimes(1);
+    const serialized = json.mock.calls[0][0] as {
+      code: number;
+      errorCode: string | null;
+      message: string;
+      params: {
+        collisions?: Array<{
+          leftStepId: string;
+          rightStepId: string;
+          leftScope: string;
+          rightScope: string;
+          leftWaveIndex: number;
+          rightWaveIndex: number;
+        }>;
+        waves?: Array<{ waveIndex: number; stepIds: string[] }>;
+      } | null;
+    };
+
+    expect(serialized.code).toBe(HttpStatus.CONFLICT);
+    expect(serialized.errorCode).toBe("CREW_WRITE_SCOPE_COLLISION");
+    expect(serialized.message).toContain("1 处并发步骤写作用域冲突");
+    expect(serialized.params).not.toBeNull();
+    expect(serialized.params?.collisions).toEqual(rawResponse["collisions"]);
+    expect(serialized.params?.collisions).toHaveLength(1);
+    expect(serialized.params?.collisions?.[0]).toMatchObject({
+      leftStepId: "step-1",
+      rightStepId: "step-2",
+      leftScope: "apps/admin-api/src",
+      rightScope: "apps/admin-api/src/auth",
+      leftWaveIndex: 0,
+      rightWaveIndex: 0,
+    });
+    expect(serialized.params?.waves).toEqual(rawResponse["waves"]);
+    expect(serialized.params?.waves?.length).toBeGreaterThan(0);
   });
 
   it("校验写归属（他人与交接接收人 404）、confirmed=true（400）与缺失 TeamTaskService 优雅降级", async () => {

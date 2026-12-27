@@ -581,20 +581,49 @@ function isValidBareEmail(candidate: string): boolean {
 }
 
 /**
- * 线性扫描从 RFC 5322 发件人头（如 `Ops Alerts <alerts@corp.com>` 或 `alerts@corp.com`）
+ * 线性扫描从严格单地址 RFC 5322 发件人头（如 `Ops Alerts <alerts@corp.com>` 或 `alerts@corp.com`）
  * 提取规范化小写邮箱地址；零嵌套量词正则，杜绝 ReDoS。
+ *
+ * 安全不变量（防多地址/尾部注入绕过白名单）：
+ *  - 拒绝包含控制字符、逗号（多地址列表）或分号（RFC 5322 组语法）的头；
+ *  - 含尖括号时仅允许恰好一对 `<...>`，且 `>` 必须位于字符串末尾（禁止尾部追加文本或第二地址），
+ *    且尖括号前显示名中不得夹带 `@`；
+ *  - 无尖括号时整串必须是单个合法裸邮箱地址。
  */
 export function extractEmailAddress(rawFrom: string): string | null {
   if (typeof rawFrom !== "string") return null;
   const trimmed = rawFrom.trim();
   if (!trimmed || trimmed.length > 512) return null;
+  if (CONTROL_CHAR_RE.test(trimmed)) return null;
+  if (trimmed.includes(",") || trimmed.includes(";")) return null;
 
-  let candidate = trimmed;
-  const lt = trimmed.lastIndexOf("<");
-  if (lt !== -1) {
-    const gt = trimmed.indexOf(">", lt + 1);
-    if (gt === -1) return null;
-    candidate = trimmed.slice(lt + 1, gt).trim();
+  let ltCount = 0;
+  let gtCount = 0;
+  let ltIndex = -1;
+  let gtIndex = -1;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === "<") {
+      ltCount += 1;
+      ltIndex = i;
+    } else if (ch === ">") {
+      gtCount += 1;
+      gtIndex = i;
+    }
+  }
+
+  let candidate: string;
+  if (ltCount === 0 && gtCount === 0) {
+    candidate = trimmed;
+  } else {
+    if (ltCount !== 1 || gtCount !== 1) return null;
+    if (ltIndex >= gtIndex) return null;
+    // `>` 必须在末尾：禁止 `<trusted@corp.com> trailing` 或多地址拼接
+    if (gtIndex !== trimmed.length - 1) return null;
+    const displayName = trimmed.slice(0, ltIndex).trim();
+    // 显示名不得伪装为第二个邮箱地址（如 `attacker@evil.com <trusted@corp.com>`）
+    if (displayName.includes("@")) return null;
+    candidate = trimmed.slice(ltIndex + 1, gtIndex).trim();
   }
 
   const normalized = candidate.toLowerCase();
@@ -676,55 +705,104 @@ export function matchSenderAllowlist(
 
 // ─── SPF / DKIM Authentication Parsing ───────────────────────────────────────
 
+/**
+ * 提取并展开最顶部（最近一跳可信 MTA 写入）的单条 `Authentication-Results` 头：
+ *  - 跳过首部空行；
+ *  - 仅拼接 RFC 5322 合法折行续行（以空格或 Tab 开头，且不以 `authentication-results:` 另起新头）；
+ *  - 一旦遇到非空白起首的第二行（下游/发件方伪造的额外头），立即停止读取；
+ *  - 剥离 `(...)` 注释段（线性深度追踪，无回溯），防止注释内夹带伪造 `spf=pass`。
+ */
+function extractTopmostAuthResultsHeader(rawLower: string): string {
+  if (!rawLower) return "";
+  const normalized = rawLower.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const lines = normalized.split("\n");
+
+  let startIdx = 0;
+  while (startIdx < lines.length && lines[startIdx].trim() === "") {
+    startIdx += 1;
+  }
+  if (startIdx >= lines.length) return "";
+
+  const parts: string[] = [];
+  const firstLine = lines[startIdx].replace(/^authentication-results\s*:/, "");
+  parts.push(firstLine);
+
+  for (let i = startIdx + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.length === 0) break;
+    const isFoldedContinuation = line[0] === " " || line[0] === "\t";
+    if (!isFoldedContinuation) break;
+    if (line.trimStart().startsWith("authentication-results:")) break;
+    parts.push(line);
+  }
+
+  const unfolded = parts.join(" ");
+
+  // 线性剥离 RFC 5322 `(...)` 注释（避免注释里出现 `(spf=pass)` 绕过）
+  let stripped = "";
+  let depth = 0;
+  let escaped = false;
+  for (let i = 0; i < unfolded.length; i += 1) {
+    const ch = unfolded[i];
+    if (depth > 0) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "(") {
+        depth += 1;
+      } else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) stripped += " ";
+      }
+      continue;
+    }
+    if (ch === "(") {
+      depth = 1;
+      stripped += " ";
+    } else {
+      stripped += ch;
+    }
+  }
+
+  return stripped;
+}
+
 function parseAuthResultMechanism(
   headerLower: string,
   mechanism: "spf" | "dkim",
 ): boolean {
+  const topHeader = extractTopmostAuthResultsHeader(headerLower);
+  if (!topHeader) return false;
+
   const token = `${mechanism}=`;
   let cursor = 0;
   let sawPass = false;
 
-  while (cursor < headerLower.length) {
-    const idx = headerLower.indexOf(token, cursor);
+  while (cursor < topHeader.length) {
+    const idx = topHeader.indexOf(token, cursor);
     if (idx === -1) break;
 
-    const prev = idx > 0 ? headerLower[idx - 1] : " ";
-    const isBoundary =
-      prev === " " ||
-      prev === "\t" ||
-      prev === ";" ||
-      prev === "\n" ||
-      prev === "\r";
+    const prev = idx > 0 ? topHeader[idx - 1] : " ";
+    const isBoundary = prev === " " || prev === "\t" || prev === ";";
     cursor = idx + token.length;
     if (!isBoundary) continue;
 
     let end = cursor;
-    while (end < headerLower.length) {
-      const ch = headerLower[end];
-      if (
-        ch === " " ||
-        ch === "\t" ||
-        ch === ";" ||
-        ch === "\n" ||
-        ch === "\r" ||
-        ch === "("
-      ) {
+    while (end < topHeader.length) {
+      const ch = topHeader[end];
+      if (ch === " " || ch === "\t" || ch === ";" || ch === "(") {
         break;
       }
       end += 1;
     }
-    const verdict = headerLower.slice(cursor, end);
-    if (
-      verdict === "fail" ||
-      verdict === "softfail" ||
-      verdict === "permerror" ||
-      verdict === "temperror"
-    ) {
+    const verdict = topHeader.slice(cursor, end);
+    // 严格 fail-closed：仅接受精确 `pass`，任何其它取值（none / neutral / fail /
+    // softfail / permerror / temperror / policy / 空串）一律立即判 false。
+    if (verdict !== "pass") {
       return false;
     }
-    if (verdict === "pass") {
-      sawPass = true;
-    }
+    sawPass = true;
   }
 
   return sawPass;
@@ -932,14 +1010,15 @@ export function detectPromptInjection(
 }
 
 /**
- * 中和邮件正文/主题内嵌的 `<untrusted-source>` / `</untrusted-source>` 标签，
+ * 中和邮件正文/主题内嵌的 `<untrusted-source>` / `</untrusted-source>` 标签
+ * （含任意空白混淆变体如 `< /untrusted-source>`、`</ untrusted-source>`），
  * 防止攻击者提前闭合不可信源围栏。
  */
 export function neutralizeUntrustedFenceTags(input: string): string {
   if (!input) return "";
-  return input
-    .replace(/<\/untrusted-source/gi, "&lt;/untrusted-source")
-    .replace(/<untrusted-source/gi, "&lt;untrusted-source");
+  return input.replace(/<\s*(?:\/\s*)?untrusted-source\b/gi, (match) =>
+    match.replace("<", "&lt;"),
+  );
 }
 
 // ─── Full Pure Intake Evaluation Pipeline ────────────────────────────────────

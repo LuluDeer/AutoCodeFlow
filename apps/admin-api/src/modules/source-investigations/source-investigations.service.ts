@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -338,10 +339,10 @@ export class SourceInvestigationsService {
     const projectId = this.normalizeOptionalUuid(dto?.projectId, "projectId");
 
     if (projectId !== null && !actor.isAdmin) {
-      const memberProjects = await this.listUserProjectIds(actor.userId);
-      if (!memberProjects.has(projectId)) {
+      const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
+      if (!canWrite) {
         throw new ForbiddenException(
-          "Caller is not a member of the specified project.",
+          "Only project editors/admins or administrators can bind an investigation to this project.",
         );
       }
     }
@@ -416,6 +417,7 @@ export class SourceInvestigationsService {
     }
 
     const run = await this.findVisibleRunOrThrow(actor, id);
+    await this.assertCanMutateRun(actor, run, "reconcile this investigation");
     const normalizedCurrent = normalizeExternalSourceFacts(dto.currentFacts);
     const result = reconcileExternalSourceFacts(
       run.startFactsJson,
@@ -466,6 +468,7 @@ export class SourceInvestigationsService {
     const actor = this.resolveActor(user);
     const id = this.requireUuid(investigationId, "id");
     const run = await this.findVisibleRunOrThrow(actor, id);
+    await this.assertCanMutateRun(actor, run, "resume this investigation");
 
     if (run.status === "closed") {
       throw new BadRequestException("Closed investigations cannot be resumed.");
@@ -523,6 +526,13 @@ export class SourceInvestigationsService {
     const actor = this.resolveActor(user);
     const id = this.requireUuid(investigationId, "id");
     const run = await this.findVisibleRunOrThrow(actor, id);
+    if (dto?.saveDraft === true) {
+      await this.assertCanMutateRun(
+        actor,
+        run,
+        "save a writeback draft on this investigation",
+      );
+    }
 
     const rawComment = this.resolveWritebackCommentOrThrow(
       dto?.comment,
@@ -579,6 +589,11 @@ export class SourceInvestigationsService {
     const run = await this.runRepo.findOne({ where: { id } });
     if (!run) {
       throw new NotFoundException(`Source investigation '${id}' not found.`);
+    }
+    if (run.status === "closed") {
+      throw new ConflictException(
+        "Closed investigations cannot be written back or reopened.",
+      );
     }
 
     const rawComment = this.resolveWritebackCommentOrThrow(
@@ -993,6 +1008,59 @@ export class SourceInvestigationsService {
     }
   }
 
+  private async hasProjectWriteRole(
+    userId: number | null,
+    projectId: string,
+  ): Promise<boolean> {
+    if (userId === null || !this.projectMemberRepo) {
+      return false;
+    }
+    try {
+      const row =
+        typeof this.projectMemberRepo.findOne === "function"
+          ? await this.projectMemberRepo.findOne({
+              where: { projectId, userId },
+            })
+          : ((
+              await this.projectMemberRepo.find({
+                where: { projectId, userId },
+              })
+            )[0] ?? null);
+      return !!row && (row.role === "editor" || row.role === "admin");
+    } catch (err: unknown) {
+      const safeErr = sanitizeSecrets(
+        err instanceof Error ? err.message : String(err),
+        { maxLength: 200 },
+      );
+      this.logger.warn(
+        `Project write-role lookup failed (fail-closed) for user ${userId}: ${safeErr}`,
+      );
+      return false;
+    }
+  }
+
+  private async assertCanMutateRun(
+    actor: ResolvedActor,
+    run: SourceInvestigationRun,
+    actionDescription: string,
+  ): Promise<void> {
+    if (actor.isAdmin) {
+      return;
+    }
+    if (actor.userId !== null && run.createdBy === actor.userId) {
+      return;
+    }
+    if (
+      run.projectId !== null &&
+      (await this.hasProjectWriteRole(actor.userId, run.projectId))
+    ) {
+      return;
+    }
+    throw new ForbiddenException(
+      `Only project editors/admins, the investigation creator, or administrators can ${actionDescription}.`,
+    );
+  }
+
   private async findVisibleRunOrThrow(
     actor: ResolvedActor,
     id: string,
@@ -1204,7 +1272,9 @@ export class SourceInvestigationsService {
     const blockedReason = blockedByDrift
       ? (run.reconcileStopReason ??
         "Investigation is paused due to mid-run external drift.")
-      : null;
+      : run.status === "closed"
+        ? "Closed investigations cannot be written back or reopened."
+        : null;
 
     return {
       investigationId: run.id,

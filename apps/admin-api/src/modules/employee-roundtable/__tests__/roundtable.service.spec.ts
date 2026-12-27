@@ -103,6 +103,7 @@ const ALICE_API_KEY: ApiKeyUser = {
   scope: "trigger",
 };
 
+const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 const PROJECT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PROJECT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const EMP_SRE = "11111111-1111-4111-8111-111111111111";
@@ -200,9 +201,17 @@ function makeInMemoryRepo<T extends { id?: string }>(
 
 interface HarnessOptions {
   memberships?: Array<{ projectId: string; userId: number; role: ProjectRole }>;
-  employees?: Array<{ id: string; name: string }>;
+  employees?: Array<{ id: string; name: string; projectId?: string | null }>;
+  grants?: Array<{
+    employeeId: string;
+    userId: number;
+    principalKind?: "user" | "system";
+    status?: "active" | "revoked" | "expired";
+    expiryAt?: Date | null;
+  }>;
   auditThrows?: boolean;
   membershipThrows?: boolean;
+  grantLookupThrows?: boolean;
   aiChatImpl?: jest.Mock;
   onTurnInsert?: (row: RoundtableTurn) => void;
 }
@@ -231,14 +240,50 @@ function createHarness(opts: HarnessOptions = {}) {
     );
   }
 
-  const employeeRepo = makeInMemoryRepo<Employee>(
-    (opts.employees ?? []).map(
-      (e) =>
-        ({
-          id: e.id,
-          name: e.name,
-        }) as Employee,
+  const grantRows = (opts.grants ?? []).map((g) => ({
+    employeeId: g.employeeId,
+    userId: g.userId,
+    principalKind: g.principalKind ?? "user",
+    status: g.status ?? "active",
+    expiryAt: g.expiryAt ?? null,
+  }));
+
+  const employeeRepo = Object.assign(
+    makeInMemoryRepo<Employee>(
+      (opts.employees ?? []).map(
+        (e) =>
+          ({
+            id: e.id,
+            name: e.name,
+            projectId: e.projectId ?? null,
+          }) as Employee,
+      ),
     ),
+    {
+      manager: {
+        query: jest.fn(async (sql: string, params: unknown[] = []) => {
+          if (opts.grantLookupThrows) {
+            throw new Error("employee_grant query failed");
+          }
+          if (sql.includes('FROM "employee_grant"')) {
+            const [userId, ids] = params as [number, string[]];
+            const nowMs = Date.now();
+            return grantRows
+              .filter(
+                (g) =>
+                  g.userId === userId &&
+                  g.principalKind === "user" &&
+                  g.status === "active" &&
+                  (g.expiryAt === null || g.expiryAt.getTime() > nowMs) &&
+                  Array.isArray(ids) &&
+                  ids.includes(g.employeeId),
+              )
+              .map((g) => ({ employeeId: g.employeeId }));
+          }
+          return [];
+        }),
+      },
+    },
   );
 
   const auditLogs: AuditLogPayload[] = [];
@@ -599,8 +644,8 @@ describe("RoundtableService end-to-end behavior", () => {
     const h = createHarness({
       memberships: [{ projectId: PROJECT_A, userId: ALICE.id, role: "editor" }],
       employees: [
-        { id: EMP_SRE, name: "Sentinel SRE" },
-        { id: EMP_SEC, name: "Aegis Security" },
+        { id: EMP_SRE, name: "Sentinel SRE", projectId: PROJECT_A },
+        { id: EMP_SEC, name: "Aegis Security", projectId: PROJECT_A },
       ],
     });
 
@@ -1008,5 +1053,287 @@ describe("RoundtableService end-to-end behavior", () => {
       stance: "hostile",
     });
     expect((await validate(badMsg)).length).toBeGreaterThanOrEqual(2);
+
+    // @IsUuidShape accepts DEFAULT_PROJECT_ID (UUID version 0) across DTOs & arrays
+    const defaultProjCreate = plainToInstance(CreateRoundtableRoomDto, {
+      title: "Default Project Review",
+      topic: "Verify default project UUID shape validation",
+      projectId: DEFAULT_PROJECT_ID,
+      participants: [
+        { employeeId: DEFAULT_PROJECT_ID, roleLabel: "Lead" },
+        { employeeId: EMP_SEC, roleLabel: "Security" },
+      ],
+    });
+    expect(await validate(defaultProjCreate)).toEqual([]);
+
+    const defaultProjQuery = plainToInstance(ListRoundtableRoomsQueryDto, {
+      projectId: DEFAULT_PROJECT_ID,
+    });
+    expect(await validate(defaultProjQuery)).toEqual([]);
+
+    const defaultProjMsg = plainToInstance(PostRoundtableMessageDto, {
+      content: "Check default project UUID mention",
+      mentionedEmployeeIds: [DEFAULT_PROJECT_ID, EMP_SEC],
+    });
+    expect(await validate(defaultProjMsg)).toEqual([]);
+
+    const badMentionMsg = plainToInstance(PostRoundtableMessageDto, {
+      content: "Invalid mention",
+      mentionedEmployeeIds: ["not-a-uuid"],
+    });
+    expect((await validate(badMentionMsg)).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("blocks project viewer from creating rooms or posting messages (403) while retaining read access", async () => {
+    const h = createHarness({
+      memberships: [
+        { projectId: PROJECT_A, userId: ALICE.id, role: "editor" },
+        { projectId: PROJECT_A, userId: BOB.id, role: "viewer" },
+        { projectId: PROJECT_A, userId: CHARLIE.id, role: "admin" },
+      ],
+    });
+
+    // Viewer Bob CANNOT create a project-scoped room (403)
+    await expect(
+      h.service.createRoom(BOB, {
+        title: "Viewer Attempt",
+        topic: "Should be denied",
+        projectId: PROJECT_A,
+        participants: [
+          { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+          { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+        ],
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Editor Alice creates room in PROJECT_A
+    const room = await h.service.createRoom(ALICE, {
+      title: "Project A Architecture",
+      topic: "Shard strategy",
+      projectId: PROJECT_A,
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+
+    // Viewer Bob retains full read access (listRooms, getRoomDetail, getMinutes)
+    expect((await h.service.listRooms(BOB)).items.map((r) => r.id)).toEqual([
+      room.id,
+    ]);
+    expect((await h.service.getRoomDetail(BOB, room.id)).id).toBe(room.id);
+    expect((await h.service.getMinutes(BOB, room.id)).roomId).toBe(room.id);
+
+    // Viewer Bob gets 403 on postMessage
+    await expect(
+      h.service.postMessage(BOB, room.id, {
+        content: "Viewer attempting write",
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Project admin Charlie CAN post messages (and create project rooms)
+    const charlieMsg = await h.service.postMessage(CHARLIE, room.id, {
+      content: "Project admin input",
+    });
+    expect(charlieMsg.roundNo).toBe(1);
+
+    const charlieRoom = await h.service.createRoom(CHARLIE, {
+      title: "Project Admin Room",
+      topic: "Capacity review",
+      projectId: PROJECT_A,
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+    expect(charlieRoom.projectId).toBe(PROJECT_A);
+  });
+
+  it("guards postMessage against concurrent queued/speaking dispatch (409) and increments turn_count atomically", async () => {
+    let releaseFirstSpeaker!: () => void;
+    const firstSpeakerHold = new Promise<void>((resolve) => {
+      releaseFirstSpeaker = resolve;
+    });
+    let firstSpeakerStarted!: () => void;
+    const firstSpeakerEntered = new Promise<void>((resolve) => {
+      firstSpeakerStarted = resolve;
+    });
+
+    const aiChatImpl = jest.fn(async () => {
+      firstSpeakerStarted();
+      await firstSpeakerHold;
+      return {
+        content: JSON.stringify({
+          stance: "support",
+          content: "Verified metrics cleanly.",
+        }),
+      };
+    });
+
+    const h = createHarness({ aiChatImpl });
+
+    // Attach a query builder spy to verify atomic `"turn_count" + 1` SQL expression
+    const qbSets: Array<Record<string, unknown>> = [];
+    const qbMock = {
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn((values: Record<string, unknown>) => {
+        qbSets.push(values);
+        return qbMock;
+      }),
+      where: jest.fn().mockReturnThis(),
+      execute: jest.fn(async () => {
+        // Apply atomic increment to the speaking row in-memory
+        for (const row of h.participantRepo.rows) {
+          if (row.dispatchStatus === "speaking") {
+            row.dispatchStatus = "replied";
+            row.turnCount = (row.turnCount ?? 0) + 1;
+          }
+        }
+        return { affected: 1 };
+      }),
+    };
+    (
+      h.participantRepo as unknown as { createQueryBuilder?: jest.Mock }
+    ).createQueryBuilder = jest.fn(() => qbMock);
+
+    const room = await h.service.createRoom(ALICE, {
+      title: "Concurrency Guard Room",
+      topic: "Prevent overlapping specialist dispatch",
+      moderatorMode: "mention",
+      maxRounds: 4,
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+
+    const inFlight = h.service.postMessage(ALICE, room.id, {
+      content: "First round @SRE",
+    });
+    await firstSpeakerEntered;
+
+    const turnsBeforeConflict = h.turnRepo.rows.length;
+    // Second concurrent postMessage while SRE is speaking must fail with 409 Conflict
+    await expect(
+      h.service.postMessage(ALICE, room.id, {
+        content: "Overlapping second round @Sec",
+      }),
+    ).rejects.toThrow(ConflictException);
+    // No extra round bump or orphan human turn created by rejected call
+    expect(h.roomRepo.rows[0].currentRound).toBe(1);
+    expect(h.turnRepo.rows.length).toBe(turnsBeforeConflict);
+
+    releaseFirstSpeaker();
+    const res1 = await inFlight;
+    expect(res1.roundNo).toBe(1);
+    expect(
+      res1.participants.find((p) => p.employeeId === EMP_SRE)?.turnCount,
+    ).toBe(1);
+    expect(qbSets).toHaveLength(1);
+    expect(typeof qbSets[0].turnCount).toBe("function");
+    expect((qbSets[0].turnCount as () => string)()).toBe('"turn_count" + 1');
+
+    // Also reject when a participant is queued
+    h.participantRepo.rows[0].dispatchStatus = "queued";
+    await expect(
+      h.service.postMessage(ALICE, room.id, {
+        content: "Post while queued",
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it("does not insert an orphan closing moderator turn when concludeRoom CAS fails (409)", async () => {
+    const h = createHarness();
+    const room = await h.service.createRoom(ALICE, {
+      title: "CAS Race Conclude",
+      topic: "Ensure zero orphan turns on 409",
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+
+    const turnCountBefore = h.turnRepo.rows.length;
+    // Simulate concurrent conclusion winning the CAS before this call's update
+    h.roomRepo.update.mockResolvedValueOnce({ affected: 0 });
+
+    await expect(
+      h.service.concludeRoom(ALICE, room.id, {
+        closingNote: "This closing note must NOT become an orphan turn",
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    expect(h.turnRepo.rows).toHaveLength(turnCountBefore);
+  });
+
+  it("prevents employee name enumeration oracle in normalizeParticipantDrafts for invisible employees", async () => {
+    const pastDate = new Date(Date.now() - 60_000);
+    const futureDate = new Date(Date.now() + 3_600_000);
+    const h = createHarness({
+      memberships: [{ projectId: PROJECT_A, userId: ALICE.id, role: "editor" }],
+      employees: [
+        { id: EMP_SRE, name: "ProjectA-SRE-SecretName", projectId: PROJECT_A },
+        {
+          id: EMP_SEC,
+          name: "ProjectB-Hidden-SecretName",
+          projectId: PROJECT_B,
+        },
+        { id: EMP_DBA, name: "Granted-DBA-Name", projectId: null },
+        { id: EMP_QA, name: "ExpiredGrant-QA-SecretName", projectId: null },
+      ],
+      grants: [
+        {
+          employeeId: EMP_DBA,
+          userId: ALICE.id,
+          status: "active",
+          expiryAt: futureDate,
+        },
+        {
+          employeeId: EMP_QA,
+          userId: ALICE.id,
+          status: "active",
+          expiryAt: pastDate,
+        },
+      ],
+    });
+
+    // Non-ADMIN Alice creates a personal room omitting displayName for all 4 employees:
+    //  - EMP_SRE (member project PROJECT_A) -> enriched
+    //  - EMP_DBA (active non-expired employee_grant) -> enriched
+    //  - EMP_SEC (other project PROJECT_B, no grant) -> NOT leaked, falls back to roleLabel
+    //  - EMP_QA (expired grant, no member project) -> NOT leaked, falls back to roleLabel
+    const aliceRoom = await h.service.createRoom(ALICE, {
+      title: "Visibility Filter Check",
+      topic: "Check name enrichment scoping",
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE Seat" },
+        { employeeId: EMP_SEC, roleLabel: "Security Seat" },
+        { employeeId: EMP_DBA, roleLabel: "DBA Seat" },
+        { employeeId: EMP_QA, roleLabel: "QA Seat" },
+      ],
+    });
+
+    const byEmp = new Map(
+      aliceRoom.participants.map((p) => [p.employeeId, p.displayName]),
+    );
+    expect(byEmp.get(EMP_SRE)).toBe("ProjectA-SRE-SecretName");
+    expect(byEmp.get(EMP_DBA)).toBe("Granted-DBA-Name");
+    expect(byEmp.get(EMP_SEC)).toBe("Security Seat");
+    expect(byEmp.get(EMP_QA)).toBe("QA Seat");
+
+    // Global ADMIN still sees all employee names
+    const adminRoom = await h.service.createRoom(ADMIN_USER, {
+      title: "Admin Room",
+      topic: "Admin sees all employees",
+      participants: [
+        { employeeId: EMP_SEC, roleLabel: "Security Seat" },
+        { employeeId: EMP_QA, roleLabel: "QA Seat" },
+      ],
+    });
+    const adminByEmp = new Map(
+      adminRoom.participants.map((p) => [p.employeeId, p.displayName]),
+    );
+    expect(adminByEmp.get(EMP_SEC)).toBe("ProjectB-Hidden-SecretName");
+    expect(adminByEmp.get(EMP_QA)).toBe("ExpiredGrant-QA-SecretName");
   });
 });

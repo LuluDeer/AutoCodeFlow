@@ -295,6 +295,102 @@ describe("AgentPtcService & AgentPtcController (Sandboxed Code-Mode PTC)", () =>
         thisIsUndefined: true,
       });
     });
+
+    it("blocks stack-overflow RangeError escape across console.log (zero host closures in VM)", async () => {
+      const script = `
+        const k = "cons" + "tructor";
+        let overflowCaught = false;
+        function probe(depth) {
+          if (depth > 0) return probe(depth - 1);
+          console.log("stack-edge");
+        }
+        let maxDepth = 0;
+        function findMax() {
+          maxDepth += 1;
+          try {
+            findMax();
+          } catch (_e) {
+            return;
+          }
+        }
+        findMax();
+        for (let d = maxDepth; d >= Math.max(0, maxDepth - 64); d -= 1) {
+          try {
+            probe(d);
+          } catch (err) {
+            overflowCaught = true;
+            const Ctor = err[k][k];
+            return Ctor("return 1")();
+          }
+        }
+        return { overflowCaught };
+      `;
+      const res = await service.dryRun({ script });
+
+      expect(res.ok).toBe(false);
+      expect(res.errorCode).toBe("PTC_ESCAPE_BLOCKED");
+      expect(res.value).toBeNull();
+    });
+
+    it("blocks stack-overflow RangeError escape across tools.* (zero host closures in VM)", async () => {
+      const script = `
+        const k = "cons" + "tructor";
+        function probe(depth) {
+          if (depth > 0) return probe(depth - 1);
+          tools.list_tasks({});
+        }
+        let maxDepth = 0;
+        function findMax() {
+          maxDepth += 1;
+          try {
+            findMax();
+          } catch (_e) {
+            return;
+          }
+        }
+        findMax();
+        for (let d = maxDepth; d >= Math.max(0, maxDepth - 64); d -= 1) {
+          try {
+            probe(d);
+          } catch (err) {
+            const Ctor = err[k][k];
+            return Ctor("return 1")();
+          }
+        }
+        return { escaped: false };
+      `;
+      const res = await service.dryRun({ script });
+
+      expect(res.ok).toBe(false);
+      expect(res.errorCode).toBe("PTC_ESCAPE_BLOCKED");
+      expect(res.value).toBeNull();
+    });
+
+    it.each([
+      {
+        label: "wrapper breakout with return",
+        script: `}); return 1; (async()=>{`,
+      },
+      {
+        label: "wrapper breakout with statement injection",
+        script: `}); console.log("pwned"); (async()=>{`,
+      },
+      {
+        label: "wrapper breakout with brace mismatch",
+        script: `}; console.log("pwned"); {`,
+      },
+    ])(
+      "rejects wrapper-breakout syntax cleanly as PTC_SYNTAX_ERROR: $label",
+      async ({ script }) => {
+        const res = await service.dryRun({ script });
+
+        expect(res.ok).toBe(false);
+        expect(res.errorCode).toBe("PTC_SYNTAX_ERROR");
+        expect(res.consoleTail).toEqual([]);
+        expect(res.innerCalls).toEqual([]);
+        expect(res.value).toBeNull();
+      },
+    );
   });
 
   // ─── 3. Strict Write / Mutating / Shell Tool Hard-Block ────────────────────
@@ -447,15 +543,26 @@ describe("AgentPtcService & AgentPtcController (Sandboxed Code-Mode PTC)", () =>
   // ─── 5. Timeout Enforcement (Sync CPU, Post-Await CPU, Per-Call & Overall) ─
 
   describe("Timeout Enforcement", () => {
-    it("aborts synchronous infinite loops via node:vm execution timeout", async () => {
-      const res = await service.dryRun({
-        script: `while (true) {}`,
-        timeoutMs: 500,
-      });
+    it("aborts synchronous infinite loops via worker.terminate() without freezing the main event loop", async () => {
+      let mainThreadTicks = 0;
+      const ticker = setInterval(() => {
+        mainThreadTicks += 1;
+      }, 25);
+
+      let res: Awaited<ReturnType<AgentPtcService["dryRun"]>>;
+      try {
+        res = await service.dryRun({
+          script: `while (true) {}`,
+          timeoutMs: 500,
+        });
+      } finally {
+        clearInterval(ticker);
+      }
 
       expect(res.ok).toBe(false);
       expect(res.errorCode).toBe("PTC_TIMEOUT");
       expect(res.totalDurationMs).toBeLessThan(3000);
+      expect(mainThreadTicks).toBeGreaterThanOrEqual(5);
     });
 
     it("aborts post-await infinite loops inside VM microtask continuation", async () => {

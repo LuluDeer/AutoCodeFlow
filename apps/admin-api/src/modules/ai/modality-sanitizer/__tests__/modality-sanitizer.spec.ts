@@ -1,4 +1,9 @@
-import { HttpStatus, RequestMethod, ValidationPipe } from "@nestjs/common";
+import {
+  BadRequestException,
+  HttpStatus,
+  RequestMethod,
+  ValidationPipe,
+} from "@nestjs/common";
 import {
   GUARDS_METADATA,
   HTTP_CODE_METADATA,
@@ -669,6 +674,62 @@ describe("ModalitySanitizerController & ModalitySanitizerService", () => {
         { type: "body", metatype: ModalitySanitizerPreviewRequestDto },
       ),
     ).rejects.toThrow();
+  });
+
+  it("enforces PreviewMessageDto.content string or <= 100 plain-object array under ValidationPipe", async () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    });
+
+    const validString = (await pipe.transform(
+      {
+        messages: [{ role: "user", content: "hello world" }],
+      },
+      { type: "body", metatype: ModalitySanitizerPreviewRequestDto },
+    )) as ModalitySanitizerPreviewRequestDto;
+    expect(validString.messages?.[0].content).toBe("hello world");
+
+    const maxParts = Array.from({ length: 100 }, (_, idx) => ({
+      type: "text",
+      text: `part-${idx}`,
+    }));
+    const validParts = (await pipe.transform(
+      {
+        messages: [{ role: "user", content: maxParts }],
+      },
+      { type: "body", metatype: ModalitySanitizerPreviewRequestDto },
+    )) as ModalitySanitizerPreviewRequestDto;
+    expect(Array.isArray(validParts.messages?.[0].content)).toBe(true);
+    expect((validParts.messages?.[0].content as unknown[]).length).toBe(100);
+
+    const invalidContents: unknown[] = [
+      12345,
+      ["bad"],
+      Array(101).fill({ type: "text" }),
+      [null],
+      [[]],
+      null,
+    ];
+
+    for (const badContent of invalidContents) {
+      let caught: unknown;
+      try {
+        await pipe.transform(
+          {
+            messages: [{ role: "user", content: badContent }],
+          },
+          { type: "body", metatype: ModalitySanitizerPreviewRequestDto },
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(BadRequestException);
+      expect((caught as BadRequestException).getStatus()).toBe(
+        HttpStatus.BAD_REQUEST,
+      );
+    }
   });
 
   it("declares JwtAuthGuard + @Roles(ADMIN, USER) and NO @WriteGuard or @Public", () => {

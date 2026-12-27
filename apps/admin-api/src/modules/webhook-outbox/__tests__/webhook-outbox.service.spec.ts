@@ -1335,11 +1335,13 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
     const circuitSqlLog: Array<{
       op: string;
       orIgnore?: boolean;
+      returning?: unknown;
       wheres: string[];
     }> = [];
     circuitRepo.createQueryBuilder = jest.fn(() => {
       let op = "";
       let usedOrIgnore = false;
+      let returningCols: unknown = undefined;
       let insertVal: Partial<WebhookEndpointCircuit> | null = null;
       let setVal: Record<string, unknown> | null = null;
       const wheres: string[] = [];
@@ -1356,6 +1358,10 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
         },
         orIgnore: () => {
           usedOrIgnore = true;
+          return qb;
+        },
+        returning: (cols: unknown) => {
+          returningCols = cols;
           return qb;
         },
         update: () => {
@@ -1384,6 +1390,7 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
           circuitSqlLog.push({
             op,
             orIgnore: usedOrIgnore,
+            returning: returningCols,
             wheres: [...wheres],
           });
           if (op === "insert" && insertVal) {
@@ -1410,7 +1417,9 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
                 raw: [{ endpoint_key: key }],
               };
             }
-            return { identifiers: [], raw: [] };
+            // Real TypeORM + PostgreSQL behavior on manual @PrimaryColumn conflict:
+            // identifiers is still populated while RETURNING raw is empty.
+            return { identifiers: [{ endpointKey: key }], raw: [] };
           }
           if (op === "update" && setVal) {
             const key = String(params.endpointKey);
@@ -1510,7 +1519,11 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
       ADMIN_USER,
       t0,
     );
-    expect(circuitSqlLog[0]).toMatchObject({ op: "insert", orIgnore: true });
+    expect(circuitSqlLog[0]).toMatchObject({
+      op: "insert",
+      orIgnore: true,
+      returning: ["endpointKey"],
+    });
 
     await service.recordDeliveryAttemptOutcome(
       d.delivery.id,
@@ -1533,6 +1546,80 @@ describe("WebhookOutboxService — SSRF Rejection, Secret Hygiene, Circuit Break
         new Date(t0.getTime() + 3_000),
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("gates enqueueDelivery as circuit_open on PG orIgnore conflict even when TypeORM populates identifiers alongside raw=[]", async () => {
+    const { service, circuits, circuitRepo } = createHarness();
+    const t0 = new Date("2026-12-27T06:00:00.000Z");
+    const cooldownUntil = new Date(t0.getTime() + 60_000);
+    const endpointKey = "pg.open.circuit";
+
+    circuits.set(
+      endpointKey,
+      cloneCircuit({
+        endpointKey,
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        state: "open",
+        consecutiveFailures: 5,
+        failureThreshold: 5,
+        openedAt: new Date(t0.getTime() - 10_000),
+        cooldownUntil,
+        lastError: "HTTP 503 Service Unavailable",
+        hasSigningSecret: false,
+        signingSecretPrefix: null,
+        updatedAt: new Date(t0.getTime() - 10_000),
+      }),
+    );
+
+    const returningCalls: unknown[] = [];
+    circuitRepo.createQueryBuilder = jest.fn(() => {
+      let op = "";
+      let insertVal: Partial<WebhookEndpointCircuit> | null = null;
+      const qb = {
+        insert: () => {
+          op = "insert";
+          return qb;
+        },
+        into: () => qb,
+        values: (v: Partial<WebhookEndpointCircuit>) => {
+          insertVal = v;
+          return qb;
+        },
+        orIgnore: () => qb,
+        returning: (cols: unknown) => {
+          returningCalls.push(cols);
+          return qb;
+        },
+        execute: async () => {
+          if (op === "insert" && insertVal) {
+            // Simulate real PostgreSQL TypeORM ON CONFLICT DO NOTHING with manual @PrimaryColumn:
+            // identifiers is non-empty, but RETURNING raw is empty (0 rows inserted).
+            return {
+              identifiers: [{ endpointKey: insertVal.endpointKey }],
+              raw: [],
+            };
+          }
+          return { affected: 0, raw: [] };
+        },
+      };
+      return qb;
+    });
+
+    const result = await service.enqueueDelivery(
+      {
+        endpointKey,
+        targetUrl: PUBLIC_WEBHOOK_URL,
+        eventType: "task.failed",
+        payload: { taskId: "t-1" },
+      },
+      ADMIN_USER,
+      t0,
+    );
+
+    expect(returningCalls).toEqual([["endpointKey"]]);
+    expect(result.enqueuedAsCircuitOpen).toBe(true);
+    expect(result.delivery.status).toBe("circuit_open");
+    expect(result.circuitState).toBe("open");
   });
 });
 

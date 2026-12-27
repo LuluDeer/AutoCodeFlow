@@ -14,6 +14,7 @@ import {
   type RequestUser,
 } from "../../common/interfaces/auth-user.interface";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
+import { UserRole } from "../users/entities/user.entity";
 import {
   CreateInboundEmailTriggerDto,
   DEFAULT_DELIVERIES_LIMIT,
@@ -79,6 +80,48 @@ export const INBOUND_EMAIL_DNS_LOOKUP = Symbol("INBOUND_EMAIL_DNS_LOOKUP");
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 const UUID_SHAPE_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const SQL_CHECK_PROJECT_MEMBERSHIP = `
+SELECT 1
+FROM "project_members"
+WHERE "projectId" = $1
+  AND "userId" = $2
+LIMIT 1
+`.trim();
+
+const SQL_LIST_USER_MEMBER_PROJECTS = `
+SELECT "projectId"
+FROM "project_members"
+WHERE "userId" = $1
+  AND "projectId" = ANY($2::uuid[])
+`.trim();
+
+const SQL_ADVANCE_LAST_SEEN_UID = `
+UPDATE "inbound_email_triggers"
+SET "last_seen_uid" = GREATEST("last_seen_uid", $1::bigint),
+    "updated_at" = NOW()
+WHERE "id" = $2
+  AND "last_seen_uid" < $1::bigint
+`.trim();
+
+function resolveCaller(user?: RequestUser | null): {
+  isAdmin: boolean;
+  userId: number | null;
+} {
+  if (!user) return { isAdmin: false, userId: null };
+  if (isApiKeyUser(user)) {
+    const id = Number(user.userId);
+    return {
+      isAdmin: false,
+      userId: Number.isInteger(id) && id > 0 ? id : null,
+    };
+  }
+  const id = Number(user.id);
+  return {
+    isAdmin: user.role === UserRole.ADMIN,
+    userId: Number.isInteger(id) && id > 0 ? id : null,
+  };
+}
 
 export interface InboundEmailDispatchContext {
   trigger: InboundEmailTrigger;
@@ -295,6 +338,7 @@ export class InboundEmailService {
 
   async listTriggers(
     query: ListInboundEmailTriggersQueryDto = {},
+    user?: RequestUser | null,
   ): Promise<InboundEmailTriggerListResponseDto> {
     const where: FindOptionsWhere<InboundEmailTrigger> = {};
     if (typeof query.enabled === "boolean") {
@@ -312,15 +356,17 @@ export class InboundEmailService {
       order: { createdAt: "DESC" },
     });
 
+    const accessibleRows = await this.filterTriggersByProjectAccess(rows, user);
+
     const search = query.search?.trim().toLowerCase() ?? "";
     const filtered = search
-      ? rows.filter(
+      ? accessibleRows.filter(
           (row) =>
             row.name.toLowerCase().includes(search) ||
             row.imapHost.toLowerCase().includes(search) ||
             row.mailbox.toLowerCase().includes(search),
         )
-      : rows;
+      : accessibleRows;
 
     const statsByTriggerId = await this.loadDeliveryStatsMap(
       filtered.map((row) => row.id),
@@ -337,8 +383,12 @@ export class InboundEmailService {
     };
   }
 
-  async getTrigger(id: string): Promise<InboundEmailTriggerViewDto> {
+  async getTrigger(
+    id: string,
+    user?: RequestUser | null,
+  ): Promise<InboundEmailTriggerViewDto> {
     const entity = await this.requireTrigger(id);
+    await this.assertTriggerAccess(entity, user);
     const statsMap = await this.loadDeliveryStatsMap([entity.id]);
     return toInboundEmailTriggerView(entity, statsMap.get(entity.id));
   }
@@ -585,8 +635,10 @@ export class InboundEmailService {
   async listDeliveries(
     triggerId: string,
     query: ListInboundEmailDeliveriesQueryDto = {},
+    user?: RequestUser | null,
   ): Promise<InboundEmailDeliveryListResponseDto> {
     const trigger = await this.requireTrigger(triggerId);
+    await this.assertTriggerAccess(trigger, user);
 
     const rawLimit = query.limit ?? DEFAULT_DELIVERIES_LIMIT;
     const limit = Math.min(
@@ -635,8 +687,10 @@ export class InboundEmailService {
   async simulateIntake(
     triggerId: string,
     dto: SimulateInboundEmailIntakeDto,
+    user?: RequestUser | null,
   ): Promise<SimulateInboundEmailIntakeResponseDto> {
     const trigger = await this.requireTrigger(triggerId);
+    await this.assertTriggerAccess(trigger, user);
 
     const effectiveUid =
       dto.imapUid !== undefined && dto.imapUid !== null
@@ -764,19 +818,6 @@ export class InboundEmailService {
       }
     }
 
-    if (evaluation.wouldDispatch && finalOutcome === "dispatched") {
-      if (dispatchFn) {
-        const result = await dispatchFn({
-          trigger,
-          evaluation,
-          fencedPrompt: evaluation.fencedPrompt,
-          policy: RESTRICTED_EMAIL_READER_POLICY,
-        });
-        sessionId = result?.sessionId ?? null;
-      }
-      dispatched = true;
-    }
-
     const imapUidNum =
       typeof email.imapUid === "bigint"
         ? Number(email.imapUid)
@@ -792,41 +833,56 @@ export class InboundEmailService {
       subjectRedacted: evaluation.subjectRedacted,
       spfDkimOk: evaluation.checks.spfDkimOk,
       outcome: finalOutcome,
-      sessionId,
+      sessionId: null,
     });
 
-    let savedDelivery: InboundEmailDelivery;
-    try {
-      savedDelivery = await this.deliveryRepo.save(deliveryEntity);
-    } catch (err) {
-      if (isUniqueConstraintError(err)) {
-        const dup = await this.deliveryRepo.findOne({
-          where: { triggerId: trigger.id, messageId },
-        });
-        if (dup) {
-          return {
-            delivery: dup,
-            evaluation: {
-              ...evaluation,
-              wouldDispatch: false,
-              outcome: "deduped",
-              gateDecision: "deduped",
-              rejectionReason: "Concurrent duplicate (triggerId, messageId).",
-            },
-            dispatched: false,
-            sessionId: dup.sessionId ?? null,
-          };
-        }
-      }
-      throw err;
+    // 并发幂等核心不变量：先原子预占 `(trigger_id, message_id)`（ON CONFLICT DO NOTHING
+    // 或唯一键 23505 拦截），获胜者才可调用 `dispatchFn`，杜绝并发双派发。
+    const reservation = await this.reserveInboundDelivery(deliveryEntity);
+    if (!reservation.reserved || !reservation.delivery) {
+      const dup = reservation.existing ?? deliveryEntity;
+      return {
+        delivery: dup,
+        evaluation: {
+          ...evaluation,
+          wouldDispatch: false,
+          outcome: "deduped",
+          gateDecision: "deduped",
+          rejectionReason: "Concurrent duplicate (triggerId, messageId).",
+        },
+        dispatched: false,
+        sessionId: dup.sessionId ?? null,
+      };
     }
 
-    // 单调推进高水位游标，绝不倒退
+    const savedDelivery = reservation.delivery;
+
+    if (evaluation.wouldDispatch && finalOutcome === "dispatched") {
+      if (dispatchFn) {
+        const result = await dispatchFn({
+          trigger,
+          evaluation,
+          fencedPrompt: evaluation.fencedPrompt,
+          policy: RESTRICTED_EMAIL_READER_POLICY,
+        });
+        sessionId = result?.sessionId ?? null;
+      }
+      dispatched = true;
+
+      if (sessionId) {
+        savedDelivery.sessionId = sessionId;
+        if (typeof this.deliveryRepo.update === "function") {
+          await this.deliveryRepo.update(
+            { id: savedDelivery.id },
+            { sessionId },
+          );
+        }
+      }
+    }
+
+    // 单调推进高水位游标（数据库级 GREATEST + 条件 WHERE，乱序并发绝不倒退）
     if (imapUidNum !== null && imapUidNum > trigger.lastSeenUid) {
-      await this.triggerRepo.update(
-        { id: trigger.id },
-        { lastSeenUid: imapUidNum },
-      );
+      await this.advanceLastSeenUidMonotonically(trigger.id, imapUidNum);
     }
 
     return {
@@ -842,6 +898,205 @@ export class InboundEmailService {
   }
 
   // ─── Internal Helpers ──────────────────────────────────────────────────────
+
+  private async reserveInboundDelivery(
+    deliveryEntity: InboundEmailDelivery,
+  ): Promise<{
+    reserved: boolean;
+    delivery?: InboundEmailDelivery;
+    existing?: InboundEmailDelivery | null;
+  }> {
+    if (typeof this.deliveryRepo.createQueryBuilder === "function") {
+      const qb = this.deliveryRepo.createQueryBuilder();
+      if (qb && typeof qb.insert === "function") {
+        const insertResult = await qb
+          .insert()
+          .into(InboundEmailDelivery)
+          .values({
+            triggerId: deliveryEntity.triggerId,
+            messageId: deliveryEntity.messageId,
+            imapUid: deliveryEntity.imapUid,
+            senderRedacted: deliveryEntity.senderRedacted,
+            subjectRedacted: deliveryEntity.subjectRedacted,
+            spfDkimOk: deliveryEntity.spfDkimOk,
+            outcome: deliveryEntity.outcome,
+            sessionId: null,
+          })
+          .orIgnore()
+          .returning(["id", "created_at"])
+          .execute();
+
+        const rawRow = Array.isArray(insertResult?.raw)
+          ? (insertResult.raw[0] as
+              { id?: string; created_at?: Date | string } | undefined)
+          : undefined;
+        const insertedId =
+          rawRow?.id ??
+          (insertResult?.identifiers?.[0]?.id as string | undefined) ??
+          null;
+
+        if (!insertedId) {
+          const existing = await this.deliveryRepo.findOne({
+            where: {
+              triggerId: deliveryEntity.triggerId,
+              messageId: deliveryEntity.messageId,
+            },
+          });
+          return { reserved: false, existing };
+        }
+
+        const saved = Object.assign(deliveryEntity, {
+          id: insertedId,
+          createdAt: rawRow?.created_at
+            ? new Date(rawRow.created_at)
+            : (deliveryEntity.createdAt ?? new Date()),
+        });
+        return { reserved: true, delivery: saved };
+      }
+    }
+
+    try {
+      const saved = await this.deliveryRepo.save(deliveryEntity);
+      return { reserved: true, delivery: saved };
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        const existing = await this.deliveryRepo.findOne({
+          where: {
+            triggerId: deliveryEntity.triggerId,
+            messageId: deliveryEntity.messageId,
+          },
+        });
+        return { reserved: false, existing };
+      }
+      throw err;
+    }
+  }
+
+  private async advanceLastSeenUidMonotonically(
+    triggerId: string,
+    imapUid: number,
+  ): Promise<void> {
+    const queryFn = this.triggerRepo?.manager?.query;
+    if (typeof queryFn === "function") {
+      await this.triggerRepo.manager.query(SQL_ADVANCE_LAST_SEEN_UID, [
+        String(imapUid),
+        triggerId,
+      ]);
+      return;
+    }
+
+    // 精简单测替身无 manager.query 时回读最新值再更新，同样保证单调不倒退
+    const latest = await this.triggerRepo.findOne({ where: { id: triggerId } });
+    if (!latest || imapUid > latest.lastSeenUid) {
+      await this.triggerRepo.update(
+        { id: triggerId },
+        { lastSeenUid: imapUid },
+      );
+    }
+  }
+
+  private async canAccessProject(
+    projectId: string | null | undefined,
+    user?: RequestUser | null,
+  ): Promise<boolean> {
+    if (!projectId) return true;
+    const caller = resolveCaller(user);
+    if (caller.isAdmin) return true;
+    if (caller.userId === null) return false;
+
+    const queryFn = this.triggerRepo?.manager?.query;
+    if (typeof queryFn !== "function") {
+      this.logger.warn(
+        `[inbound-email] project_members lookup unavailable (fail-closed) for project=${projectId}`,
+      );
+      return false;
+    }
+
+    try {
+      const rows = (await this.triggerRepo.manager.query(
+        SQL_CHECK_PROJECT_MEMBERSHIP,
+        [projectId, caller.userId],
+      )) as unknown[];
+      return Array.isArray(rows) && rows.length > 0;
+    } catch (err) {
+      this.logger.warn(
+        `[inbound-email] project_members membership check failed (fail-closed) for project=${projectId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return false;
+    }
+  }
+
+  private async assertTriggerAccess(
+    trigger: InboundEmailTrigger,
+    user?: RequestUser | null,
+  ): Promise<void> {
+    const allowed = await this.canAccessProject(trigger.projectId, user);
+    if (!allowed) {
+      throw new NotFoundException(
+        `Inbound email trigger ${trigger.id} not found.`,
+      );
+    }
+  }
+
+  private async filterTriggersByProjectAccess(
+    triggers: InboundEmailTrigger[],
+    user?: RequestUser | null,
+  ): Promise<InboundEmailTrigger[]> {
+    const caller = resolveCaller(user);
+    if (caller.isAdmin) return triggers;
+
+    const scopedIds = Array.from(
+      new Set(
+        triggers
+          .map((t) => t.projectId?.trim().toLowerCase() ?? "")
+          .filter((id) => id.length > 0),
+      ),
+    );
+    if (scopedIds.length === 0) return triggers;
+    if (caller.userId === null) {
+      return triggers.filter((t) => !t.projectId);
+    }
+
+    const queryFn = this.triggerRepo?.manager?.query;
+    if (typeof queryFn !== "function") {
+      this.logger.warn(
+        "[inbound-email] project_members batch lookup unavailable (fail-closed)",
+      );
+      return triggers.filter((t) => !t.projectId);
+    }
+
+    try {
+      const rows = (await this.triggerRepo.manager.query(
+        SQL_LIST_USER_MEMBER_PROJECTS,
+        [caller.userId, scopedIds],
+      )) as Array<{ projectId?: unknown; project_id?: unknown }>;
+      const allowedProjects = new Set<string>();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          const pid =
+            typeof row?.projectId === "string"
+              ? row.projectId
+              : typeof row?.project_id === "string"
+                ? row.project_id
+                : "";
+          if (pid) allowedProjects.add(pid.trim().toLowerCase());
+        }
+      }
+      return triggers.filter(
+        (t) =>
+          !t.projectId || allowedProjects.has(t.projectId.trim().toLowerCase()),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[inbound-email] project_members batch lookup failed (fail-closed): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return triggers.filter((t) => !t.projectId);
+    }
+  }
 
   private async requireTrigger(id: string): Promise<InboundEmailTrigger> {
     const validId = validateUuid(id, "id");

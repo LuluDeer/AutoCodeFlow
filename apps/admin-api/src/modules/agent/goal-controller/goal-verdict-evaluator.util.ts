@@ -154,8 +154,8 @@ const COMPLETION_MARKER_PATTERNS: readonly RegExp[] = [
 const DELIVERABLE_EVIDENCE_PATTERNS: readonly RegExp[] = [
   /\b(?:deliverables?|artifacts?|summary\s+of\s+changes|files?\s+(?:created|modified|updated)|verification|evidence|test\s+results?|output|report)\s*[:：]/i,
   /```[\s\S]*?```/,
-  /(?:^|\n)\s*(?:[-*+]|\d+\.)\s+\S+/,
-  /(?:^|\n)\s*\|.+\|\s*(?:\n|$)/,
+  /^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S+/m,
+  /^[ \t]*\|.+\|[ \t]*$/m,
   /`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+`/,
   /(?:交付物|产出物|产出清单|改动文件|新建文件|验证结果|执行结果|测试结果|验收结论)\s*[:：]/,
 ];

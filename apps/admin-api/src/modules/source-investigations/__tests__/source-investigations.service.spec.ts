@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpStatus,
   NotFoundException,
@@ -229,6 +230,12 @@ function createHarness(options?: {
         throw new Error("DB connection lost");
       }
       return memberships.filter((row) => matchesWhere(row, opts?.where));
+    }),
+    findOne: jest.fn(async (opts?: { where?: Record<string, unknown> }) => {
+      if (options?.membershipLookupThrows) {
+        throw new Error("DB connection lost");
+      }
+      return memberships.find((row) => matchesWhere(row, opts?.where)) ?? null;
     }),
   } as unknown as Repository<ProjectMember>;
 
@@ -1026,5 +1033,167 @@ describe("SourceInvestigationsService", () => {
     await expect(
       h.service.executeWriteback(MISSING_ID, { comment: "hi" }, ADMIN_USER),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it("blocks project viewer from write operations (403) while allowing reads and dry previews", async () => {
+    const h = createHarness();
+    h.addMembership(ALICE_USER.id, PROJECT_ALPHA, "viewer");
+    h.addMembership(BOB_USER.id, PROJECT_ALPHA, "editor");
+
+    // Viewer Alice CANNOT create a project-scoped investigation (403)
+    await expect(
+      h.service.createInvestigation(
+        {
+          sourceKind: "github",
+          externalItemKey: "acme/api#999",
+          title: "Viewer create attempt",
+          projectId: PROJECT_ALPHA,
+        },
+        ALICE_USER,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Editor Bob creates the project investigation
+    const run = await h.service.createInvestigation(
+      {
+        sourceKind: "github",
+        externalItemKey: "acme/api#1000",
+        title: "Project Alpha Incident",
+        projectId: PROJECT_ALPHA,
+        startFacts: { state: "open", assignee: "autocodeflow[bot]" },
+        draftWritebackComment: "Initial draft",
+      },
+      BOB_USER,
+    );
+
+    // Viewer Alice CAN read list, detail, and run dry preview (saveDraft omitted/false)
+    expect((await h.service.listInvestigations(ALICE_USER)).total).toBe(1);
+    expect(
+      (await h.service.getInvestigationDetail(ALICE_USER, run.id)).id,
+    ).toBe(run.id);
+    const dryPreview = await h.service.previewWriteback(
+      run.id,
+      { comment: "Dry preview by viewer", saveDraft: false },
+      ALICE_USER,
+    );
+    expect(dryPreview.redactedComment).toContain("Dry preview by viewer");
+    // Draft was NOT mutated by dry preview
+    expect(h.runs.get(run.id)?.draftWritebackComment).toBe("Initial draft");
+
+    // Viewer Alice CANNOT reconcile, resume, or saveDraft=true on previewWriteback (all 403)
+    await expect(
+      h.service.reconcileInvestigation(
+        run.id,
+        { currentFacts: { state: "closed" } },
+        ALICE_USER,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      h.service.resumeInvestigation(run.id, {}, ALICE_USER),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      h.service.previewWriteback(
+        run.id,
+        { comment: "Viewer trying to save draft", saveDraft: true },
+        ALICE_USER,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    expect(h.runs.get(run.id)?.draftWritebackComment).toBe("Initial draft");
+
+    // Project admin (third user) CAN reconcile, resume, and saveDraft=true
+    const projectAdmin: AuthUser = {
+      id: 303,
+      username: "carol-proj-admin",
+      email: "carol@example.com",
+      role: UserRole.USER,
+      isActive: true,
+    };
+    h.addMembership(projectAdmin.id, PROJECT_ALPHA, "admin");
+
+    const reconciled = await h.service.reconcileInvestigation(
+      run.id,
+      { currentFacts: { state: "closed", assignee: "human-oncall" } },
+      projectAdmin,
+    );
+    expect(reconciled.investigation.status).toBe("paused_drift");
+
+    const resumed = await h.service.resumeInvestigation(
+      run.id,
+      { note: "Project admin approved resume" },
+      projectAdmin,
+    );
+    expect(resumed.status).toBe("active");
+
+    const savedDraft = await h.service.previewWriteback(
+      run.id,
+      { comment: "Updated by project admin", saveDraft: true },
+      projectAdmin,
+    );
+    expect(savedDraft.redactedComment).toContain("Updated by project admin");
+    expect(h.runs.get(run.id)?.draftWritebackComment).toContain(
+      "Updated by project admin",
+    );
+  });
+
+  it("rejects executeWriteback with ConflictException (409) when investigation is closed so it cannot be written back or reopened", async () => {
+    const h = createHarness();
+    const created = await h.service.createInvestigation(
+      {
+        sourceKind: "jira",
+        externalItemKey: "CLOSED-1",
+        title: "Already closed incident",
+        draftWritebackComment: "Postmortem draft",
+      },
+      ADMIN_USER,
+    );
+
+    // Transition stored run to closed status
+    const stored = h.runs.get(created.id)!;
+    stored.status = "closed";
+
+    // Live writeback with external targetUrl rejected with 409 (zero HTTP dispatch, status stays closed)
+    await expect(
+      h.service.executeWriteback(
+        created.id,
+        {
+          comment: "Attempting writeback on closed run",
+          targetUrl: PUBLIC_WEBHOOK_URL,
+          dryRun: false,
+        },
+        ADMIN_USER,
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    // Local governed writeback (no targetUrl) also rejected with 409 (cannot reopen as written_back)
+    await expect(
+      h.service.executeWriteback(
+        created.id,
+        { comment: "Attempting local writeback on closed run" },
+        ADMIN_USER,
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    // Dry-run executeWriteback also rejected with 409 on closed investigation
+    await expect(
+      h.service.executeWriteback(
+        created.id,
+        { comment: "Dry run on closed", dryRun: true },
+        ADMIN_USER,
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    expect(h.dispatchedRequests).toHaveLength(0);
+    expect(h.logs).toHaveLength(0);
+    expect(h.runs.get(created.id)?.status).toBe("closed");
+
+    // Read-only previewWriteback still surfaces blockedReason for closed runs
+    const preview = await h.service.previewWriteback(
+      created.id,
+      {},
+      ADMIN_USER,
+    );
+    expect(preview.blockedReason).toMatch(/closed/i);
   });
 });

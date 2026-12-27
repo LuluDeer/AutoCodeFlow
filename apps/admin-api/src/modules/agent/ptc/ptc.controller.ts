@@ -26,7 +26,8 @@ import { AgentPtcService } from "./ptc.service";
  *
  * Route prefix: `/agent/ptc` (under global `/api` prefix).
  * `POST /agent/ptc/dry-run` is strictly zero-side-effect (executes only against
- * built-in read-only mock catalog bindings inside an isolated `node:vm` sandbox),
+ * built-in read-only mock catalog bindings inside an ephemeral
+ * `node:worker_threads` worker running an isolated `node:vm` sandbox),
  * gated solely by `@UseGuards(JwtAuthGuard)` + `@Roles(UserRole.ADMIN, UserRole.USER)`
  * without `@WriteGuard`.
  */
@@ -43,7 +44,7 @@ export class AgentPtcController {
   @ApiOperation({
     summary: "只读代码模式批量工具编排干跑沙箱（零副作用、零写库）",
     description:
-      "在硬化隔离的 node:vm 沙箱中执行只读批量编排脚本，仅暴露只读模拟目录工具（list_tasks、get_execution_summary、search_kb、get_fleet_clashes）与有界脱敏 console.log，返回调用轨迹、脱敏输出及相对串行多轮调用的预估 Token 节省量。",
+      "在独立 worker_threads + 硬化隔离 node:vm 沙箱中执行只读批量编排脚本，仅暴露只读模拟目录工具（list_tasks、get_execution_summary、search_kb、get_fleet_clashes）与有界脱敏 console.log，返回调用轨迹、脱敏输出及相对串行多轮调用的预估 Token 节省量。",
   })
   @ApiBody({ type: PtcDryRunDto })
   @ApiOkResponse({
