@@ -399,7 +399,13 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf doctor --checks infra,key_pools,encryption',
     'acf doctor --fix --dry-run   # preview idempotent auto-remediation counts without writing',
     'acf doctor --fix --actions expire_stale_im_pairings,clear_stale_resume_markers --ttl-hours 168 --yes',
+    'acf doctor bundle --out ./diagnostic-bundle.json   # export consistent-alias redacted diagnostic archive',
     'acf doctor --json',
+  ],
+  'doctor bundle': [
+    'acf doctor bundle --out ./diagnostic-bundle.json   # export, verify bundleSha256 & write redacted archive',
+    'acf doctor bundle --checks infra,mcp --limit 50 --out ./diag.json',
+    'acf doctor bundle --json   # verify checksum and emit raw archive JSON to stdout',
   ],
   diff: [
     'acf diff -f release-bundle.json   # preview env-promotion diff, risk rating & missing dependencies (ADMIN)',
@@ -526,14 +532,34 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf pack list --search canary --json',
   ],
   'pack install': [
-    'acf pack install sre-incident-triage-kit --dry-run   # zero-write preflight check with surface warnings',
-    'acf pack install sre-incident-triage-kit --project <projectId>   # safe draft SOP + disabled trigger install',
-    'acf pack install release-canary-gate-kit --json',
+    'acf pack install sre-incident-triage-kit --dry-run --slug-prefix team-a --param env=prod   # zero-write preflight check with prefix & params',
+    'acf pack install sre-incident-triage-kit --project <projectId> --collision-strategy suffix   # safe draft SOP + disabled trigger install',
+    'acf pack install security-drift-audit-kit --acknowledge-risk --param cluster=prod --json   # acknowledge high-risk surface after preflight review',
   ],
   'chaos llm-failover': [
     'acf chaos llm-failover --disable-provider openai   # inspect resilience score, surviving workloads & 503 SPOFs',
     'acf chaos llm-failover --disable-provider openai --rate-limit-model "gpt-4o*" --fail-on-outage   # CI gate (exits 1 on outage)',
     'acf chaos llm-failover --disable-provider anthropic --fail-on-outage --json',
+  ],
+  'mcp-hub list': [
+    'acf mcp-hub list   # list Enterprise MCP Hub virtual profiles, tool projections & BM25 mode',
+    'acf mcp-hub list --enabled --project <projectId> --json',
+  ],
+  'mcp-hub inspect': [
+    'acf mcp-hub inspect prod-read-only   # inspect projected tools, progressive BM25 mode & Streamable-HTTP client config',
+    'acf mcp-hub inspect prod-read-only -q "postgres query" --json',
+  ],
+  'roundtable list': [
+    'acf roundtable list   # list multi-employee roundtable discussions',
+    'acf roundtable list --status active --mode debate --json',
+  ],
+  'roundtable show': [
+    'acf roundtable show <roundtableId>   # view participants, transcript turns & decision minutes summary',
+    'acf roundtable show <roundtableId> --json',
+  ],
+  'roundtable conclude': [
+    'acf roundtable conclude <roundtableId> --out ./decision-minutes.md   # verify contentSha256 & write scrubbed Markdown',
+    'acf roundtable conclude <roundtableId> --note "Approved for Q1 rollout" --json',
   ],
   'config show': ['acf config show', 'acf config show --json'],
   'config set-url': ['acf config set-url http://localhost:3105'],

@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 
 const { mockGet, mockPost, fd2 } = vi.hoisted(() => ({
   mockGet: vi.fn(),
@@ -97,9 +97,13 @@ import {
   verifyPostmortemChecksum,
 } from '../commands/incident.js';
 import {
+  collectPackParam,
   collectUniqueWarnings,
+  describeResourceEntry,
   packCommand,
   parsePackCategory,
+  parsePackCollisionStrategy,
+  parsePackSlugPrefix,
 } from '../commands/pack.js';
 import {
   chaosCommand,
@@ -107,7 +111,8 @@ import {
   resolveOutageCount,
   type FallbackSimulatorResponse,
 } from '../commands/chaos.js';
-import { isJsonInvocation, VALUE_TAKING_OPTIONS } from '../ui.js';
+import { EXIT_CODES, isJsonInvocation, VALUE_TAKING_OPTIONS } from '../ui.js';
+import { parseErrorExitCode } from '../index.js';
 
 function captureConsole() {
   const stdout: string[] = [];
@@ -509,14 +514,107 @@ describe('acf incident', () => {
 // 2. `acf pack`
 // ============================================================================
 describe('acf pack', () => {
-  it('validates pack categories and deduplicates warnings', () => {
+  it('validates pack categories, collision strategies, slug prefixes, params, and deduplicates warnings', () => {
     expect(parsePackCategory('SRE')).toBe('sre');
     expect(parsePackCategory('database')).toBe('database');
     expect(() => parsePackCategory('invalid-cat')).toThrow(/--category/);
 
+    expect(parsePackCollisionStrategy('FAIL')).toBe('fail');
+    expect(parsePackCollisionStrategy('suffix')).toBe('suffix');
+    expect(parsePackCollisionStrategy('skip')).toBe('skip');
+    expect(() => parsePackCollisionStrategy('overwrite')).toThrow(/--collision-strategy/);
+
+    expect(parsePackSlugPrefix('Team-A')).toBe('team-a');
+    expect(parsePackSlugPrefix('ops-1-')).toBe('ops-1');
+    expect(() => parsePackSlugPrefix('   ')).toThrow(/--slug-prefix/);
+    expect(() => parsePackSlugPrefix('bad_prefix')).toThrow(/--slug-prefix/);
+    expect(() => parsePackSlugPrefix('a'.repeat(41))).toThrow(/--slug-prefix/);
+
+    expect(
+      collectPackParam(
+        'webhook=https://hooks.example/a?k=1',
+        collectPackParam('env=prod', {}),
+      ),
+    ).toEqual({
+      env: 'prod',
+      webhook: 'https://hooks.example/a?k=1',
+    });
+    expect(collectPackParam('emptyVal=', {})).toEqual({ emptyVal: '' });
+    expect(() => collectPackParam('missingequals', {})).toThrow(/--param/);
+    expect(() => collectPackParam('=novalue', {})).toThrow(/--param/);
+    expect(() => collectPackParam('   =blankkey', {})).toThrow(/--param/);
+    expect(() => collectPackParam('__proto__=pollute', {})).toThrow(/forbidden/);
+    expect(() => collectPackParam('constructor=pollute', {})).toThrow(/forbidden/);
+
     expect(
       collectUniqueWarnings(['warn A', 'warn B'], ['warn B', 'warn C', '  ']),
     ).toEqual(['warn A', 'warn B', 'warn C']);
+  });
+
+  it('maps real backend planned & created DTO fields cleanly in describeResourceEntry', () => {
+    const plannedSop = describeResourceEntry(
+      {
+        templateSlug: 'triage-sev1',
+        targetSlug: 'team-a-triage-sev1',
+        title: 'SEV1 Triage',
+        initialStatus: 'draft',
+        collides: true,
+        unresolvedParams: [],
+      },
+      'draft',
+    );
+    expect(plannedSop.name).toContain('team-a-triage-sev1 (SEV1 Triage)');
+    expect(plannedSop.name).toContain('[collision]');
+    expect(plannedSop.status).toBe('draft');
+    expect(plannedSop.id).toBe('team-a-triage-sev1');
+
+    const plannedRole = describeResourceEntry(
+      {
+        roleKey: 'sre-oncall',
+        title: 'SRE On-Call',
+        status: 'draft',
+        approvalGateRequired: true,
+        defaultPermissionProfile: 'read_only',
+      },
+      'draft',
+    );
+    expect(plannedRole).toEqual({
+      name: 'sre-oncall (SRE On-Call)',
+      status: 'draft',
+      id: 'sre-oncall',
+    });
+
+    const plannedTrigger = describeResourceEntry(
+      {
+        key: 'alertmanager-webhook',
+        name: 'Alertmanager Webhook',
+        kind: 'webhook',
+        initialEnabled: false,
+        status: 'disabled',
+      },
+      'disabled',
+    );
+    expect(plannedTrigger).toEqual({
+      name: 'alertmanager-webhook (Alertmanager Webhook)',
+      status: 'disabled',
+      id: 'alertmanager-webhook',
+    });
+
+    const createdSop = describeResourceEntry(
+      {
+        id: 'sop-10',
+        slug: 'team-a-canary-gate',
+        title: 'Canary Gate',
+        status: 'draft',
+        action: 'created',
+      },
+      'draft',
+    );
+    expect(createdSop).toEqual({
+      name: 'team-a-canary-gate (Canary Gate)',
+      status: 'draft',
+      id: 'sop-10',
+    });
   });
 
   it('lists runbook packs via GET /runbook-packs with strictly whitelisted params', async () => {
@@ -559,28 +657,66 @@ describe('acf pack', () => {
     }
   });
 
-  it('runs zero-write preflight via POST /runbook-packs/:slug/preflight when --dry-run is set', async () => {
+  it('runs zero-write preflight via POST /runbook-packs/:slug/preflight with slugPrefix & params and renders real DTO fields + [collision]', async () => {
     mockPost.mockResolvedValueOnce({
       packSlug: 'sre-incident-triage-kit',
       packVersion: '1.0.0',
       packName: 'SRE Incident Triage Kit',
+      source: 'builtin',
+      schema: 'acf-runbook-pack/1',
       manifestSha256: 'a'.repeat(64),
       manifestVerified: true,
       dryRunOnly: true,
       zeroDbWrites: true,
       compatible: true,
       canInstall: true,
-      riskLevel: 'medium',
+      requiresRiskAck: true,
+      riskLevel: 'high',
+      declaredSurface: {
+        tools: ['shell'],
+        egressHosts: ['events.pagerduty.com'],
+        envKeys: ['PAGERDUTY_WEBHOOK_URL'],
+        dangerousFlags: ['shell_exec'],
+      },
+      requiredCapabilities: ['pagerduty.notify'],
+      availableCapabilities: ['pagerduty.notify'],
       missingCapabilities: [],
+      requiredEnvKeys: ['PAGERDUTY_WEBHOOK_URL'],
       missingEnvKeys: ['PAGERDUTY_WEBHOOK_URL'],
+      envCheckMode: 'advisory_only',
       missingRequiredParams: [],
-      sopSlugCollisions: [],
+      sopSlugCollisions: ['team-a-triage-sev1'],
       surfaceWarnings: ['Pack declares outbound egress host: events.pagerduty.com'],
       warnings: ['All SOPs will be created as drafts'],
       draftNotice: 'Zero DB writes performed during preflight.',
-      plannedSops: [{ slug: 'triage-sev1', title: 'SEV1 Triage', status: 'draft' }],
-      plannedRoleSpecs: [{ name: 'sre-oncall', status: 'planned' }],
-      plannedTriggerTemplates: [{ name: 'alertmanager-webhook', enabled: false }],
+      plannedSops: [
+        {
+          templateSlug: 'triage-sev1',
+          targetSlug: 'team-a-triage-sev1',
+          title: 'SEV1 Triage',
+          initialStatus: 'draft',
+          collides: true,
+          unresolvedParams: [],
+        },
+      ],
+      plannedRoleSpecs: [
+        {
+          roleKey: 'sre-oncall',
+          title: 'SRE On-Call',
+          status: 'draft',
+          approvalGateRequired: true,
+          defaultPermissionProfile: 'read_only',
+        },
+      ],
+      plannedTriggerTemplates: [
+        {
+          key: 'alertmanager-webhook',
+          name: 'Alertmanager Webhook',
+          kind: 'webhook',
+          initialEnabled: false,
+          status: 'disabled',
+        },
+      ],
     });
 
     const io = captureConsole();
@@ -596,17 +732,36 @@ describe('acf pack', () => {
           '--dry-run',
           '--project',
           'proj-uuid-1',
+          '--slug-prefix',
+          'Team-A',
+          '--param',
+          'env=prod',
+          '-P',
+          'service=checkout',
+          '--collision-strategy',
+          'suffix',
+          '--acknowledge-risk',
         ],
         { from: 'node' },
       );
 
+      // PreflightRunbookPackDto strictly whitelists projectId, slugPrefix, params
+      // (must NOT forward install-only collisionStrategy / acknowledgeRisk).
       expect(mockPost).toHaveBeenCalledWith(
         '/runbook-packs/sre-incident-triage-kit/preflight',
-        { projectId: 'proj-uuid-1' },
+        {
+          projectId: 'proj-uuid-1',
+          slugPrefix: 'team-a',
+          params: { env: 'prod', service: 'checkout' },
+        },
       );
       const out = io.logText();
       expect(out).toContain('READY');
-      expect(out).toContain('triage-sev1');
+      expect(out).toContain('--acknowledge-risk');
+      expect(out).toContain('team-a-triage-sev1');
+      expect(out).toContain('[collision]');
+      expect(out).toContain('sre-oncall');
+      expect(out).toContain('alertmanager-webhook');
       expect(out).toContain('events.pagerduty.com');
       expect(out).toContain('PAGERDUTY_WEBHOOK_URL');
       expect(process.exitCode).toBe(0);
@@ -621,6 +776,7 @@ describe('acf pack', () => {
       packVersion: '1.0.0',
       compatible: false,
       canInstall: false,
+      requiresRiskAck: true,
       riskLevel: 'high',
       missingCapabilities: ['k8s_audit_read'],
       surfaceWarnings: ['Requires high-privilege audit surface'],
@@ -642,7 +798,7 @@ describe('acf pack', () => {
     }
   });
 
-  it('installs pack in safe draft mode via POST /runbook-packs/:slug/install and renders created drafts & warnings', async () => {
+  it('installs pack with --acknowledge-risk, --collision-strategy, --slug-prefix, and repeatable --param via POST /runbook-packs/:slug/install', async () => {
     mockPost.mockResolvedValueOnce({
       installId: 'inst-42',
       packSlug: 'release/canary-kit',
@@ -655,9 +811,33 @@ describe('acf pack', () => {
       createdResources: {
         sopPersistenceMode: 'persisted',
         allDraftOrDisabled: true,
-        sops: [{ id: 'sop-10', slug: 'canary-gate', title: 'Canary Gate', status: 'draft' }],
-        roleSpecs: [{ id: 'role-1', name: 'release-captain', status: 'draft' }],
-        triggerTemplates: [{ id: 'trig-1', name: 'deploy-hook', enabled: false }],
+        sops: [
+          {
+            id: 'sop-10',
+            slug: 'team-a-canary-gate',
+            title: 'Canary Gate',
+            status: 'draft',
+            action: 'created',
+          },
+        ],
+        roleSpecs: [
+          {
+            roleKey: 'release-captain',
+            title: 'Release Captain',
+            status: 'draft',
+            approvalGateRequired: true,
+            defaultPermissionProfile: 'standard',
+          },
+        ],
+        triggerTemplates: [
+          {
+            key: 'deploy-hook',
+            name: 'Deploy Hook',
+            kind: 'webhook',
+            enabled: false,
+            status: 'disabled',
+          },
+        ],
         warnings: ['Trigger deploy-hook created in disabled state'],
       },
       warnings: ['Surface egress host api.github.com declared'],
@@ -669,23 +849,86 @@ describe('acf pack', () => {
     try {
       const root = makeRoot(packCommand());
       await root.parseAsync(
-        ['node', 'acf', 'pack', 'install', 'release/canary-kit', '--project', 'proj-uuid-2'],
+        [
+          'node',
+          'acf',
+          'pack',
+          'install',
+          'release/canary-kit',
+          '--project',
+          'proj-uuid-2',
+          '--acknowledge-risk',
+          '--collision-strategy',
+          'suffix',
+          '--slug-prefix',
+          'team-a',
+          '--param',
+          'env=prod',
+          '--param',
+          'callback=https://hooks.example/deploy?sig=abc',
+        ],
         { from: 'node' },
       );
 
-      // URL-encoded slug check
+      // URL-encoded slug + full InstallRunbookPackDto wire body check
       expect(mockPost).toHaveBeenCalledWith(
         '/runbook-packs/release%2Fcanary-kit/install',
-        { projectId: 'proj-uuid-2' },
+        {
+          projectId: 'proj-uuid-2',
+          slugPrefix: 'team-a',
+          params: {
+            env: 'prod',
+            callback: 'https://hooks.example/deploy?sig=abc',
+          },
+          collisionStrategy: 'suffix',
+          acknowledgeRisk: true,
+        },
       );
       const out = io.logText();
       expect(out).toContain('inst-42');
       expect(out).toContain('Created Draft Resources (3)');
-      expect(out).toContain('canary-gate');
+      expect(out).toContain('team-a-canary-gate');
+      expect(out).toContain('sop-10');
+      expect(out).toContain('release-captain');
       expect(out).toContain('deploy-hook');
       expect(out).toContain('disabled');
       expect(out).toContain('Surface egress host api.github.com declared');
       expect(out).toContain('Trigger deploy-hook created in disabled state');
+    } finally {
+      io.restore();
+    }
+  });
+
+  it('rejects malformed --param and invalid --collision-strategy with usage exit code 2 without issuing HTTP requests', async () => {
+    const io = captureConsole();
+    try {
+      const root1 = makeRoot(packCommand());
+      let err1: unknown;
+      try {
+        await root1.parseAsync(
+          ['node', 'acf', 'pack', 'install', 'sre-kit', '--param', 'not-a-pair'],
+          { from: 'node' },
+        );
+      } catch (e) {
+        err1 = e;
+      }
+      expect(err1).toBeInstanceOf(CommanderError);
+      expect(parseErrorExitCode(err1)).toBe(EXIT_CODES.USAGE);
+
+      const root2 = makeRoot(packCommand());
+      let err2: unknown;
+      try {
+        await root2.parseAsync(
+          ['node', 'acf', 'pack', 'install', 'sre-kit', '--collision-strategy', 'overwrite'],
+          { from: 'node' },
+        );
+      } catch (e) {
+        err2 = e;
+      }
+      expect(err2).toBeInstanceOf(CommanderError);
+      expect(parseErrorExitCode(err2)).toBe(EXIT_CODES.USAGE);
+
+      expect(mockPost).not.toHaveBeenCalled();
     } finally {
       io.restore();
     }
@@ -897,10 +1140,29 @@ describe('Wave 56 VALUE_TAKING_OPTIONS registration', () => {
     '--category',
     '--search',
     '--project',
+    '--collision-strategy',
+    '--slug-prefix',
+    '--param',
+    '-P',
     '--out',
   ])('registers %s in VALUE_TAKING_OPTIONS so "%s --json" is not misparsed as JSON mode', (flag) => {
     expect(VALUE_TAKING_OPTIONS.has(flag)).toBe(true);
     expect(isJsonInvocation(['node', 'acf', flag, '--json'])).toBe(false);
     expect(isJsonInvocation(['node', 'acf', flag, 'val', '--json'])).toBe(true);
+  });
+
+  it('keeps boolean --acknowledge-risk out of VALUE_TAKING_OPTIONS so "--acknowledge-risk --json" stays JSON mode', () => {
+    expect(VALUE_TAKING_OPTIONS.has('--acknowledge-risk')).toBe(false);
+    expect(
+      isJsonInvocation([
+        'node',
+        'acf',
+        'pack',
+        'install',
+        'security-drift-audit-kit',
+        '--acknowledge-risk',
+        '--json',
+      ]),
+    ).toBe(true);
   });
 });

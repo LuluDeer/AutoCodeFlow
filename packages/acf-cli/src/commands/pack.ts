@@ -25,6 +25,22 @@ export const RUNBOOK_PACK_CATEGORIES = [
 ] as const;
 export type RunbookPackCategory = (typeof RUNBOOK_PACK_CATEGORIES)[number];
 
+export const RUNBOOK_PACK_COLLISION_STRATEGIES = [
+  'fail',
+  'suffix',
+  'skip',
+] as const;
+export type RunbookPackCollisionStrategy =
+  (typeof RUNBOOK_PACK_COLLISION_STRATEGIES)[number];
+
+const PROTOTYPE_POLLUTION_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+const SLUG_PREFIX_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
 export interface RunbookPackDeclaredSurface {
   tools?: string[];
   egressHosts?: string[];
@@ -61,12 +77,22 @@ export interface RunbookPackListResponse {
 }
 
 export interface RunbookPackResourceSummary {
-  id?: string;
+  id?: string | null;
   slug?: string;
+  templateSlug?: string;
+  targetSlug?: string;
+  roleKey?: string;
+  key?: string;
   name?: string;
   title?: string;
   status?: string;
+  initialStatus?: string;
   enabled?: boolean;
+  initialEnabled?: boolean;
+  collides?: boolean;
+  unresolvedParams?: string[];
+  approvalGateRequired?: boolean;
+  defaultPermissionProfile?: string;
   kind?: string;
   action?: string;
   [key: string]: unknown;
@@ -74,6 +100,8 @@ export interface RunbookPackResourceSummary {
 
 export interface RunbookPackPreflightRequestBody {
   projectId?: string;
+  slugPrefix?: string;
+  params?: Record<string, string>;
 }
 
 export interface RunbookPackPreflightResponse {
@@ -109,6 +137,10 @@ export interface RunbookPackPreflightResponse {
 
 export interface RunbookPackInstallRequestBody {
   projectId?: string;
+  slugPrefix?: string;
+  params?: Record<string, string>;
+  collisionStrategy?: RunbookPackCollisionStrategy;
+  acknowledgeRisk?: boolean;
 }
 
 export interface RunbookPackCreatedResources {
@@ -150,6 +182,71 @@ export function parsePackCategory(raw: string): RunbookPackCategory {
 }
 
 /**
+ * Parse & validate `--collision-strategy` against the backend SOP slug collision policy enum.
+ */
+export function parsePackCollisionStrategy(
+  raw: string,
+): RunbookPackCollisionStrategy {
+  const normalized = String(raw ?? '').trim().toLowerCase();
+  if (
+    !(RUNBOOK_PACK_COLLISION_STRATEGIES as readonly string[]).includes(
+      normalized,
+    )
+  ) {
+    throw new InvalidArgumentError(
+      `--collision-strategy must be one of: ${RUNBOOK_PACK_COLLISION_STRATEGIES.join(' | ')} (got "${raw}")`,
+    );
+  }
+  return normalized as RunbookPackCollisionStrategy;
+}
+
+/**
+ * Parse & validate `--slug-prefix` (aligned with backend `normalizeSlugPrefix`:
+ * 1..40 lowercase alphanumeric/hyphen characters starting with a letter or digit).
+ */
+export function parsePackSlugPrefix(raw: string): string {
+  const normalized = String(raw ?? '').trim().toLowerCase();
+  if (!normalized) {
+    throw new InvalidArgumentError('--slug-prefix cannot be blank');
+  }
+  if (!SLUG_PREFIX_RE.test(normalized)) {
+    throw new InvalidArgumentError(
+      `--slug-prefix must be 1..40 lowercase alphanumeric/hyphen characters starting with a letter or digit (got "${raw}")`,
+    );
+  }
+  return normalized.replace(/-+$/, '');
+}
+
+/**
+ * Parse & accumulate repeatable `--param key=val` entries into a plain key-value map.
+ * Splits on the first `=` so values may contain `=` characters. Throws `InvalidArgumentError`
+ * (CLI exit code 2) on malformed format, blank keys, or prototype-pollution keys.
+ */
+export function collectPackParam(
+  raw: string,
+  previous: Record<string, string>,
+): Record<string, string> {
+  const text = String(raw ?? '');
+  const eqIdx = text.indexOf('=');
+  if (eqIdx <= 0) {
+    throw new InvalidArgumentError(
+      `--param must be in key=value format with a non-empty key (got "${raw}")`,
+    );
+  }
+  const key = text.slice(0, eqIdx).trim();
+  const value = text.slice(eqIdx + 1);
+  if (!key) {
+    throw new InvalidArgumentError(
+      `--param key cannot be blank (got "${raw}")`,
+    );
+  }
+  if (PROTOTYPE_POLLUTION_KEYS.has(key)) {
+    throw new InvalidArgumentError(`--param key "${key}" is forbidden`);
+  }
+  return { ...previous, [key]: value };
+}
+
+/**
  * Merge and deduplicate warning strings across top-level, surface, and resource sections.
  */
 export function collectUniqueWarnings(
@@ -182,39 +279,54 @@ function colorRiskLevel(risk: string | undefined): string {
   }
 }
 
-function describeResourceEntry(
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function describeResourceEntry(
   entry: RunbookPackResourceSummary | string,
   defaultStatus: string,
 ): { name: string; status: string; id: string } {
   if (typeof entry === 'string') {
     return { name: redactCredentialText(entry), status: defaultStatus, id: '-' };
   }
-  const slug = typeof entry.slug === 'string' ? entry.slug : '';
-  const title =
-    typeof entry.title === 'string'
-      ? entry.title
-      : typeof entry.name === 'string'
-        ? entry.name
-        : '';
-  const label =
-    slug && title && slug !== title
-      ? `${slug} (${title})`
-      : slug || title || String(entry.id ?? 'unnamed');
+  const identifier =
+    nonEmptyString(entry.targetSlug) ??
+    nonEmptyString(entry.slug) ??
+    nonEmptyString(entry.roleKey) ??
+    nonEmptyString(entry.key) ??
+    '';
+  const title = nonEmptyString(entry.title) ?? nonEmptyString(entry.name) ?? '';
+  const baseLabel =
+    identifier && title && identifier !== title
+      ? `${identifier} (${title})`
+      : identifier || title || nonEmptyString(entry.id) || 'unnamed';
+  const collisionMark =
+    entry.collides === true ? ` ${chalk.yellow('[collision]')}` : '';
   const status =
-    typeof entry.status === 'string'
-      ? entry.status
+    nonEmptyString(entry.initialStatus) ??
+    nonEmptyString(entry.status) ??
+    (typeof entry.initialEnabled === 'boolean'
+      ? entry.initialEnabled
+        ? 'enabled'
+        : 'disabled'
       : typeof entry.enabled === 'boolean'
         ? entry.enabled
           ? 'enabled'
           : 'disabled'
-        : typeof entry.action === 'string'
-          ? entry.action
-          : defaultStatus;
-  const id = typeof entry.id === 'string' && entry.id ? entry.id : '-';
+        : nonEmptyString(entry.action) ?? defaultStatus);
+  const id =
+    nonEmptyString(entry.id) ??
+    nonEmptyString(entry.targetSlug) ??
+    nonEmptyString(entry.roleKey) ??
+    nonEmptyString(entry.key) ??
+    '-';
   return {
-    name: redactCredentialText(label),
+    name: `${redactCredentialText(baseLabel)}${collisionMark}`,
     status,
-    id,
+    id: redactCredentialText(id),
   };
 }
 
@@ -343,7 +455,7 @@ export function packCommand(): Command {
       },
     );
 
-  // acf pack install <slug> [--dry-run] [--project <id>] [--json]
+  // acf pack install <slug> [--dry-run] [--project <id>] [--acknowledge-risk] [--collision-strategy <fail|suffix|skip>] [--slug-prefix <prefix>] [-P|--param <key=val>...] [--json]
   cmd
     .command('install <slug>')
     .description(
@@ -355,16 +467,49 @@ export function packCommand(): Command {
       false,
     )
     .option('--project <projectId>', 'Target project UUID to scope installed draft resources')
+    .option(
+      '--acknowledge-risk',
+      'Acknowledge high-risk capability surface (dangerousFlags / wildcard egress) required to install high-risk packs',
+      false,
+    )
+    .option(
+      '--collision-strategy <strategy>',
+      `SOP slug collision strategy (${RUNBOOK_PACK_COLLISION_STRATEGIES.join(' | ')})`,
+      parsePackCollisionStrategy,
+    )
+    .option(
+      '--slug-prefix <prefix>',
+      'Optional SOP slug prefix (1..40 lowercase alphanumeric/hyphen chars) to namespace installed SOPs',
+      parsePackSlugPrefix,
+    )
+    .option(
+      '-P, --param <key=val>',
+      'Template parameter in key=value format (repeatable)',
+      collectPackParam,
+      {} as Record<string, string>,
+    )
     .option('--json', 'Emit raw JSON (CI-consumable)')
     .action(
       async (
         slug: string,
-        opts: { dryRun?: boolean; project?: string; json?: boolean },
+        opts: {
+          dryRun?: boolean;
+          project?: string;
+          acknowledgeRisk?: boolean;
+          collisionStrategy?: RunbookPackCollisionStrategy;
+          slugPrefix?: string;
+          param?: Record<string, string>;
+          json?: boolean;
+        },
       ) => {
         const projectId = opts.project?.trim();
         if (opts.project !== undefined && !projectId) {
           emitUsageError('--project cannot be blank');
         }
+        const params =
+          opts.param && Object.keys(opts.param).length > 0
+            ? opts.param
+            : undefined;
 
         const spinner = opts.json
           ? undefined
@@ -380,6 +525,8 @@ export function packCommand(): Command {
           if (opts.dryRun) {
             const body: RunbookPackPreflightRequestBody = {};
             if (projectId) body.projectId = projectId;
+            if (opts.slugPrefix) body.slugPrefix = opts.slugPrefix;
+            if (params) body.params = params;
 
             const preflight = await post<RunbookPackPreflightResponse>(
               `/runbook-packs/${encodedSlug}/preflight`,
@@ -410,6 +557,11 @@ export function packCommand(): Command {
                 `Compatible: ${preflight.compatible ? chalk.green('yes') : chalk.red('no')}  ` +
                 `Manifest: ${preflight.manifestVerified === false ? chalk.red('unverified') : chalk.green('verified')}`,
             );
+            if (preflight.requiresRiskAck) {
+              console.log(
+                `  Risk Ack   : ${chalk.yellow('required — pass --acknowledge-risk when installing')}`,
+              );
+            }
             if (preflight.manifestSha256) {
               console.log(`  SHA-256    : ${preflight.manifestSha256}`);
             }
@@ -426,7 +578,7 @@ export function packCommand(): Command {
             renderResourceRows(
               'role-spec',
               preflight.plannedRoleSpecs,
-              'planned',
+              'draft',
               plannedRows,
             );
             renderResourceRows(
@@ -496,6 +648,14 @@ export function packCommand(): Command {
           // Default safe draft install via POST /runbook-packs/:slug/install
           const installBody: RunbookPackInstallRequestBody = {};
           if (projectId) installBody.projectId = projectId;
+          if (opts.slugPrefix) installBody.slugPrefix = opts.slugPrefix;
+          if (params) installBody.params = params;
+          if (opts.collisionStrategy) {
+            installBody.collisionStrategy = opts.collisionStrategy;
+          }
+          if (opts.acknowledgeRisk) {
+            installBody.acknowledgeRisk = true;
+          }
 
           const installed = await post<RunbookPackInstallResponse>(
             `/runbook-packs/${encodedSlug}/install`,

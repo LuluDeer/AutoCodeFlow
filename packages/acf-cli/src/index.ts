@@ -114,6 +114,8 @@ import { registerApprovalWatchSubcommand } from './commands/approval-watch.js';
 import { incidentCommand } from './commands/incident.js';
 import { packCommand } from './commands/pack.js';
 import { chaosCommand } from './commands/chaos.js';
+import { mcpHubCommand } from './commands/mcp-hub.js';
+import { roundtableCommand } from './commands/roundtable.js';
 import { resetClient } from './client.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { redactUrlUserInfo } from './redact.js';
@@ -300,6 +302,9 @@ program.addCommand(replayCommand());
 program.addCommand(incidentCommand());
 program.addCommand(packCommand());
 program.addCommand(chaosCommand());
+// Wave 57 CLI-1: Enterprise MCP Hub profiles, multi-employee roundtable, and `doctor bundle` (above).
+program.addCommand(mcpHubCommand());
+program.addCommand(roundtableCommand());
 
 // acf config show / set
 const configCmd = new Command('config').description('View or update CLI configuration');

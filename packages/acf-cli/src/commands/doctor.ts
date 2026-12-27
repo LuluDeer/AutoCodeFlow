@@ -1,26 +1,31 @@
 /**
  * `acf doctor` — zero-cost, read-only control-plane self-check across 7
- * diagnostic domains, plus idempotent auto-remediation via `--fix` (ADMIN).
+ * diagnostic domains, plus idempotent auto-remediation via `--fix` (ADMIN),
+ * and consistent-alias redacted diagnostic bundle export via `acf doctor bundle`.
  *
  * Routes:
  *   GET  /health/doctor[?checks=csv]
  *   POST /health/doctor/fix
+ *   POST /health/diagnostic-bundle/export
  *
  * Deterministic CI exit codes:
- *   0 — overallState is `ok` or `warn` (or `--fix` succeeded / dry-run completed)
- *   1 — overallState is `problem` (or non-network server error)
+ *   0 — overallState is `ok` or `warn` (or `--fix` / `bundle` succeeded)
+ *   1 — overallState is `problem` (or bundle checksum mismatch / non-network server error)
  *   2 — invalid CLI usage (or missing `--yes` in non-interactive `--fix`)
  *   3 — authentication failure (401)
  *   4 — connection / network failure (cannot reach control plane; EXIT_CODES.NETWORK)
  */
 import { Command, InvalidArgumentError } from 'commander';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { intOption } from '../args.js';
 import { classifyApiError, get, post } from '../client.js';
 import { redactCredentialText } from '../redact.js';
-import { confirmDestructive, emitError, emitUsageError } from '../ui.js';
+import { confirmDestructive, emitError, emitUsageError, UsageError } from '../ui.js';
 
 export const DOCTOR_CHECK_IDS = [
   'infra',
@@ -90,6 +95,199 @@ export interface DoctorReport {
   counts: DoctorCounts;
   checks: DoctorCheckItem[];
   summaryMarkdown?: string;
+}
+
+export interface DiagnosticAliasStats {
+  secretsAliased: number;
+  ipsAliased: number;
+  hostsAliased: number;
+  emailsAliased: number;
+}
+
+export interface DiagnosticBundleFile {
+  path: string;
+  sha256: string;
+  bytes: number;
+  content: Record<string, unknown>;
+}
+
+export interface DiagnosticBundleArchiveResponse {
+  format: 'acf-diagnostic-bundle/1' | string;
+  generatedAt: string;
+  aliasStats: DiagnosticAliasStats;
+  files: DiagnosticBundleFile[];
+  bundleSha256: string;
+}
+
+export interface DiagnosticBundleFileMismatch {
+  path: string;
+  expectedSha256: string;
+  actualSha256: string;
+}
+
+export interface DiagnosticBundleChecksumVerification {
+  valid: boolean;
+  expectedBundleSha256: string;
+  actualBundleSha256: string;
+  fileMismatches: DiagnosticBundleFileMismatch[];
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+export function computeDiagnosticSha256(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function sha256Equal(a: string, b: string): boolean {
+  if (!SHA256_HEX_RE.test(a) || !SHA256_HEX_RE.test(b)) return false;
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+/**
+ * Deterministic recursively-sorted-key JSON serialization for diagnostic bundle files.
+ */
+export function canonicalizeDiagnosticJson(
+  value: unknown,
+  ancestors: WeakSet<object> = new WeakSet(),
+): string {
+  if (value === null || typeof value !== 'object') {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? 'null' : serialized;
+  }
+  if (ancestors.has(value)) {
+    throw new Error('Circular structure in diagnostic bundle content');
+  }
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const items = value.map((item) =>
+        item === undefined || typeof item === 'function' || typeof item === 'symbol'
+          ? 'null'
+          : canonicalizeDiagnosticJson(item, ancestors),
+      );
+      return `[${items.join(',')}]`;
+    }
+    const rec = value as Record<string, unknown>;
+    const keys = Object.keys(rec).sort();
+    const parts: string[] = [];
+    for (const key of keys) {
+      const prop = rec[key];
+      if (prop === undefined || typeof prop === 'function' || typeof prop === 'symbol') {
+        continue;
+      }
+      parts.push(`${JSON.stringify(key)}:${canonicalizeDiagnosticJson(prop, ancestors)}`);
+    }
+    return `{${parts.join(',')}}`;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+/**
+ * Constant-time integrity check over every entry in `bundle.files` and the
+ * top-level `bundleSha256` (`sha256(files.map(f => `${f.path}:${f.sha256}`).join('\n'))`).
+ */
+export function verifyDiagnosticBundleChecksum(
+  bundle: DiagnosticBundleArchiveResponse,
+): DiagnosticBundleChecksumVerification {
+  const files = Array.isArray(bundle?.files) ? bundle.files : [];
+  const fileMismatches: DiagnosticBundleFileMismatch[] = [];
+
+  for (const file of files) {
+    const expectedFileSha = String(file?.sha256 ?? '').trim().toLowerCase();
+    const directSerialized = JSON.stringify(file?.content);
+    const directSha =
+      typeof directSerialized === 'string'
+        ? computeDiagnosticSha256(directSerialized)
+        : '';
+    let matches = Boolean(directSha) && sha256Equal(expectedFileSha, directSha);
+    if (!matches && file?.content !== undefined) {
+      const canonicalSha = computeDiagnosticSha256(
+        canonicalizeDiagnosticJson(file.content),
+      );
+      matches = sha256Equal(expectedFileSha, canonicalSha);
+    }
+    if (!matches) {
+      fileMismatches.push({
+        path: String(file?.path ?? '<unknown>'),
+        expectedSha256: expectedFileSha,
+        actualSha256: directSha,
+      });
+    }
+  }
+
+  const manifestIndex = files.map((f) => `${f.path}:${f.sha256}`).join('\n');
+  const actualBundleSha256 = computeDiagnosticSha256(manifestIndex);
+  const expectedBundleSha256 = String(bundle?.bundleSha256 ?? '').trim().toLowerCase();
+  const bundleShaValid =
+    files.length > 0 && sha256Equal(expectedBundleSha256, actualBundleSha256);
+
+  return {
+    valid: bundleShaValid && fileMismatches.length === 0,
+    expectedBundleSha256,
+    actualBundleSha256,
+    fileMismatches,
+  };
+}
+
+function renderDiagnosticBundleSummary(
+  bundle: DiagnosticBundleArchiveResponse,
+  outPath?: string,
+  writtenBytes?: number,
+): void {
+  const stats = bundle.aliasStats ?? {
+    secretsAliased: 0,
+    ipsAliased: 0,
+    hostsAliased: 0,
+    emailsAliased: 0,
+  };
+  if (outPath) {
+    console.log(
+      chalk.green(`✔ Wrote verified diagnostic bundle archive to ${outPath}`),
+    );
+  } else {
+    console.log(chalk.bold('Diagnostic Bundle Export (Consistent-Alias Redacted)'));
+  }
+  console.log(
+    chalk.gray(
+      `  Format       : ${bundle.format || 'acf-diagnostic-bundle/1'}\n` +
+        `  Generated At : ${formatTimestamp(bundle.generatedAt)}\n` +
+        `  Bundle SHA   : ${bundle.bundleSha256} (verified)` +
+        (writtenBytes !== undefined ? `\n  Archive Size : ${writtenBytes} bytes` : ''),
+    ),
+  );
+  console.log('');
+  console.log(chalk.bold('Consistent-Alias Redaction Stats'));
+  console.log(
+    `  secretsAliased=${chalk.cyan(String(stats.secretsAliased ?? 0))}  ` +
+      `ipsAliased=${chalk.cyan(String(stats.ipsAliased ?? 0))}  ` +
+      `hostsAliased=${chalk.cyan(String(stats.hostsAliased ?? 0))}  ` +
+      `emailsAliased=${chalk.cyan(String(stats.emailsAliased ?? 0))}`,
+  );
+
+  const files = Array.isArray(bundle.files) ? bundle.files : [];
+  if (files.length > 0) {
+    console.log('');
+    const table = new Table({
+      head: ['Archive File', 'Bytes', 'SHA-256'],
+      style: { head: ['cyan'] },
+    });
+    for (const file of files) {
+      table.push([
+        file.path,
+        String(file.bytes ?? 0),
+        file.sha256 ? `${file.sha256.slice(0, 16)}…` : '-',
+      ]);
+    }
+    console.log(table.toString());
+  }
+  if (!outPath) {
+    console.log(
+      chalk.gray(
+        '\nTip: pass --out ./diagnostic-bundle.json to write the archive file, or --json for raw stdout.',
+      ),
+    );
+  }
 }
 
 function parseChecksCsv(raw: string): string {
@@ -205,7 +403,8 @@ function renderDoctorFixReport(report: DoctorFixReport, heading: string): void {
 }
 
 export function doctorCommand(): Command {
-  return new Command('doctor')
+  const cmd = new Command('doctor')
+    .enablePositionalOptions()
     .description(
       'Zero-cost read-only control-plane self-check across 7 domains, or idempotent auto-remediation with --fix (exit 0 ok/warn, 1 problem, 4 network unreachable)',
     )
@@ -423,4 +622,169 @@ export function doctorCommand(): Command {
         }
       },
     );
+
+  // acf doctor bundle [--checks <csv>] [--limit <n>] [--out <file>] [--json]
+  cmd
+    .command('bundle')
+    .description(
+      'Export a consistent-alias redacted diagnostic bundle archive and verify its bundleSha256 digest',
+    )
+    .option(
+      '--checks <csv>',
+      `Comma-separated doctor checks to include (${DOCTOR_CHECK_IDS.join(',')})`,
+      parseChecksCsv,
+    )
+    .option(
+      '--limit <n>',
+      'Maximum items per diagnostic section (1..200, default 100)',
+      intOption('--limit', 1, 200),
+    )
+    .option(
+      '-o, --out <file>',
+      'Write verified diagnostic bundle JSON archive to a file',
+    )
+    .option('--json', 'Emit raw JSON diagnostic bundle (CI-consumable)')
+    .action(
+      async (
+        opts: {
+          checks?: string;
+          limit?: number;
+          out?: string;
+          json?: boolean;
+        },
+        subCmd: Command,
+      ) => {
+        const parentOpts = (subCmd.parent?.opts() ?? {}) as {
+          checks?: string;
+          fix?: boolean;
+          actions?: DoctorFixActionId[];
+          ttlHours?: number;
+          dryRun?: boolean;
+          json?: boolean;
+        };
+        if (
+          parentOpts.fix ||
+          parentOpts.actions !== undefined ||
+          parentOpts.ttlHours !== undefined ||
+          parentOpts.dryRun
+        ) {
+          emitUsageError(
+            '--fix, --actions, --ttl-hours, and --dry-run cannot be combined with `acf doctor bundle`',
+          );
+        }
+
+        const effectiveChecks = opts.checks ?? parentOpts.checks;
+        const effectiveJson = Boolean(opts.json || parentOpts.json);
+        const outPath = opts.out?.trim();
+        if (opts.out !== undefined && !outPath) {
+          emitUsageError('--out cannot be blank');
+        }
+
+        const body: {
+          checks?: string[];
+          maxItemsPerSection?: number;
+        } = {};
+        if (effectiveChecks) {
+          body.checks = effectiveChecks.split(',').filter(Boolean);
+        }
+        if (opts.limit !== undefined) {
+          body.maxItemsPerSection = opts.limit;
+        }
+
+        const spinner = effectiveJson
+          ? undefined
+          : ora('Exporting redacted diagnostic bundle…').start();
+        try {
+          const bundle = await post<DiagnosticBundleArchiveResponse>(
+            '/health/diagnostic-bundle/export',
+            body,
+          );
+          spinner?.stop();
+
+          if (
+            !bundle ||
+            typeof bundle !== 'object' ||
+            !Array.isArray(bundle.files) ||
+            typeof bundle.bundleSha256 !== 'string'
+          ) {
+            throw new Error(
+              'Control plane returned an invalid diagnostic bundle payload',
+            );
+          }
+
+          const verification = verifyDiagnosticBundleChecksum(bundle);
+          if (!verification.valid) {
+            const failure = {
+              ok: false,
+              format: bundle.format ?? null,
+              checksumValid: false,
+              expectedBundleSha256: verification.expectedBundleSha256 || null,
+              actualBundleSha256: verification.actualBundleSha256,
+              fileMismatches: verification.fileMismatches,
+              message: `Diagnostic bundle checksum verification failed (expected ${verification.expectedBundleSha256 || '<missing>'}, computed ${verification.actualBundleSha256}; file mismatches=${verification.fileMismatches.length})`,
+            };
+            if (effectiveJson) {
+              console.log(JSON.stringify(failure));
+            } else {
+              console.error(chalk.red(`✗ ${failure.message}`));
+            }
+            process.exitCode = 1;
+            return;
+          }
+
+          if (outPath) {
+            const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+            try {
+              const dir = path.dirname(outPath);
+              if (dir && dir !== '.') {
+                await fs.mkdir(dir, { recursive: true });
+              }
+              await fs.writeFile(outPath, serialized, 'utf-8');
+            } catch (err: unknown) {
+              throw new UsageError(
+                `Cannot write diagnostic bundle file "${outPath}": ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+            const bytes = Buffer.byteLength(serialized, 'utf-8');
+            if (effectiveJson) {
+              console.log(
+                JSON.stringify({
+                  ok: true,
+                  format: bundle.format,
+                  generatedAt: bundle.generatedAt,
+                  bundleSha256: bundle.bundleSha256,
+                  checksumValid: true,
+                  aliasStats: bundle.aliasStats,
+                  fileCount: bundle.files.length,
+                  out: outPath,
+                  bytes,
+                }),
+              );
+              process.exitCode = 0;
+              return;
+            }
+            renderDiagnosticBundleSummary(bundle, outPath, bytes);
+            process.exitCode = 0;
+            return;
+          }
+
+          if (effectiveJson) {
+            console.log(JSON.stringify(bundle));
+            process.exitCode = 0;
+            return;
+          }
+
+          renderDiagnosticBundleSummary(bundle);
+          process.exitCode = 0;
+        } catch (e: unknown) {
+          const scope =
+            classifyApiError(e) === 'network'
+              ? 'Failed to connect to control plane'
+              : 'Failed to export diagnostic bundle';
+          emitError(scope, e, { spinner, json: effectiveJson });
+        }
+      },
+    );
+
+  return cmd;
 }
