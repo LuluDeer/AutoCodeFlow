@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1550 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Executor-Node Pre-Deploy Egress Proxy & Sandbox Self-Test Routes (Wave 57):
  *   - `POST /api/probe-egress` — enterprise corporate egress & proxy pre-flight
@@ -1119,8 +1120,13 @@ function executeProxyHeadProbe(
 
 function isStrictlyUnderDir(candidate: string, parentDir: string): boolean {
   if (!parentDir || parentDir === '/') return false;
-  const prefix = parentDir.endsWith(path.sep) ? parentDir : `${parentDir}${path.sep}`;
-  return candidate.startsWith(prefix);
+  // bwrap 参数永远是 POSIX 路径；Windows 上 `path.resolve('/tmp/x')` 会带盘符
+  // （D:\tmp\x），比较前统一成正斜杠并剥掉盘符，保证顺序校验跨平台同结论。
+  const norm = (s: string) => s.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '');
+  const p = norm(parentDir);
+  const c = norm(candidate);
+  const prefix = p.endsWith('/') ? p : `${p}/`;
+  return c.startsWith(prefix);
 }
 
 function findFlagPairIndex(args: readonly string[], flag: string, value: string): number {

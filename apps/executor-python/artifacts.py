@@ -528,7 +528,7 @@ async def _upload_one(
         # 401 self-heal: refresh token and REOPEN with O_NOFOLLOW+fstat so the
         # retry streams full file bytes matching sha256 instead of an EOF handle.
         fresh = await _auth_module.force_token_refresh(failed_token=current_token)
-        if not fresh or fresh == current_token:
+        if not fresh or fresh == current_token:  # constant-time-exempt: 比较刷新前后自有令牌是否变化，非外部不可信输入校验
             return resp
         current_token = fresh
         retry_headers = dict(_executor_address_header())

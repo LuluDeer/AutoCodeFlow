@@ -12,6 +12,29 @@ jest.mock('../admin-client', () => ({
   request: jest.fn().mockRejectedValue(new Error('admin-api mocked unreachable')),
 }));
 
+// verifyToken 首步会 await refreshTokenIfNeeded()：未配静态令牌时会 POST
+// /api/executors/token。真实 sharedAxios 默认 20s 超时，在 Windows CI 上连
+// localhost:3000 会被挂起超过 jest 5s 超时（macOS 上是立即 ECONNREFUSED）。
+// 这里让 token 端点确定性 4xx 失败（不触发 500ms 重试退避），503 fail-closed
+// 判据只依赖鉴权路由本身，不依赖宿主端口可达性。
+jest.mock('../admin-http-agent', () => {
+  const actual = jest.requireActual('../admin-http-agent');
+  const rejectAuth = () =>
+    jest.fn().mockRejectedValue(
+      Object.assign(new Error('admin-api mocked unreachable'), {
+        response: { status: 401 },
+      }),
+    );
+  return {
+    ...actual,
+    sharedAxios: {
+      ...actual.sharedAxios,
+      post: rejectAuth(),
+      get: rejectAuth(),
+    },
+  };
+});
+
 import {
   resetDrainStateForTest,
   setExecutorDraining,

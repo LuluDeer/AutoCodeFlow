@@ -225,18 +225,26 @@ export interface TaskSandboxOptions {
   executorRoot?: string;
 }
 
+// bwrap 只在 POSIX 平台运行；即使测试在 Windows 上把 process.platform 假扮成
+// linux 来验证 argv 构造，路径运算也必须用 POSIX 语义（否则 '/data/x' 会被
+// win32 path.resolve 改写成 'D:\\data\\x'，argv 断言与真实 Linux 行为分叉）。
+const BPATH = path.posix;
+
 function isStrictlyUnderDir(candidate: string, parentDir: string): boolean {
   if (!parentDir || parentDir === '/') return false;
-  const prefix = parentDir.endsWith(path.sep) ? parentDir : `${parentDir}${path.sep}`;
-  return candidate.startsWith(prefix);
+  const norm = (s: string) => s.replace(/\\/g, '/');
+  const p = norm(parentDir);
+  const c = norm(candidate);
+  const prefix = p.endsWith('/') ? p : `${p}/`;
+  return c.startsWith(prefix);
 }
 
 function safeRealpath(targetPath: string): string {
   try {
     const resolved = fs.realpathSync(targetPath);
-    return typeof resolved === 'string' && resolved.length > 0 ? resolved : path.resolve(targetPath);
+    return typeof resolved === 'string' && resolved.length > 0 ? resolved : BPATH.resolve(targetPath);
   } catch {
-    return path.resolve(targetPath);
+    return BPATH.resolve(targetPath);
   }
 }
 
@@ -264,19 +272,19 @@ function resolveMaskedExecutableMountTarget(
   isUnderMaskedRoot: (p: string) => boolean,
 ): string {
   if (workDirRoot && workDirRoot !== '/') {
-    const venvsRoot = path.join(workDirRoot, '.venvs');
+    const venvsRoot = BPATH.join(workDirRoot, '.venvs');
     if (isStrictlyUnderDir(absPath, venvsRoot)) {
-      const rel = path.relative(venvsRoot, absPath);
-      const venvSegment = rel.split(path.sep)[0];
+      const rel = BPATH.relative(venvsRoot, absPath);
+      const venvSegment = rel.split('/')[0];
       if (venvSegment && venvSegment !== '.' && venvSegment !== '..') {
-        return path.join(venvsRoot, venvSegment);
+        return BPATH.join(venvsRoot, venvSegment);
       }
     }
   }
-  const parentDir = path.dirname(absPath);
-  if (path.basename(parentDir) === 'bin') {
-    const prefixDir = path.dirname(parentDir);
-    const venvsRoot = workDirRoot ? path.join(workDirRoot, '.venvs') : '';
+  const parentDir = BPATH.dirname(absPath);
+  if (BPATH.basename(parentDir) === 'bin') {
+    const prefixDir = BPATH.dirname(parentDir);
+    const venvsRoot = workDirRoot ? BPATH.join(workDirRoot, '.venvs') : '';
     if (
       isUnderMaskedRoot(prefixDir) &&
       prefixDir !== workDirRoot &&
@@ -315,8 +323,8 @@ export function buildTaskSandboxArgv(
     );
   }
 
-  const wd = path.resolve(cwd);
-  const workDirRoot = config.workDir ? path.resolve(config.workDir) : '';
+  const wd = BPATH.resolve(cwd);
+  const workDirRoot = config.workDir ? BPATH.resolve(config.workDir) : '';
   const isUnderMaskedRoot = (p: string): boolean =>
     isStrictlyUnderDir(p, workDirRoot) || isStrictlyUnderDir(p, '/tmp');
   const isInsideWd = (p: string): boolean => p === wd || isStrictlyUnderDir(p, wd);
@@ -361,7 +369,7 @@ export function buildTaskSandboxArgv(
   // sibling tasks or shared executor state.
   const roBindTargets = new Set<string>();
   const maybeAddRoBind = (target: string) => {
-    const resolved = path.resolve(target);
+    const resolved = BPATH.resolve(target);
     if (!isUnderMaskedRoot(resolved)) return;
     if (isInsideWd(resolved)) return;
     if (resolved === workDirRoot || resolved === '/tmp') return;
@@ -371,8 +379,8 @@ export function buildTaskSandboxArgv(
     roBindTargets.add(resolved);
   };
 
-  if (path.isAbsolute(cmd)) {
-    const resolvedCmd = path.resolve(cmd);
+  if (BPATH.isAbsolute(cmd)) {
+    const resolvedCmd = BPATH.resolve(cmd);
     if (isUnderMaskedRoot(resolvedCmd) && !isInsideWd(resolvedCmd)) {
       maybeAddRoBind(
         resolveMaskedExecutableMountTarget(resolvedCmd, workDirRoot, isUnderMaskedRoot),
@@ -388,7 +396,7 @@ export function buildTaskSandboxArgv(
 
   const nodePathEnv = options?.env?.NODE_PATH;
   if (typeof nodePathEnv === 'string' && nodePathEnv.length > 0) {
-    for (const segment of nodePathEnv.split(path.delimiter)) {
+    for (const segment of nodePathEnv.split(BPATH.delimiter)) {
       if (!segment) continue;
       maybeAddRoBind(segment);
     }
@@ -401,7 +409,7 @@ export function buildTaskSandboxArgv(
   // Mask `<executorRoot>/.env` when present on disk so a sandboxed task cannot
   // read host executor credentials via the `--ro-bind / /` root filesystem.
   const executorEnvCandidates = options?.executorRoot
-    ? [path.resolve(options.executorRoot, '.env')]
+    ? [BPATH.resolve(options.executorRoot, '.env')]
     : Array.from(
         new Set([
           path.resolve(__dirname, '..', '..', '.env'),

@@ -283,9 +283,9 @@ configRouter.post('/config/reload', async (req: Request, res: Response) => {
     }
 
     if (hasValidAdminApiUrl) {
-      config.adminApiUrl = nextAdminApiUrl;
+      config.adminApiUrl = body.adminApiUrl!;
       if (body.adminApiUrlInternal === undefined && body.adminApiUrls === undefined) {
-        config.adminApiUrlInternal = nextAdminApiUrlInternal;
+        config.adminApiUrlInternal = body.adminApiUrl!;
       }
       updatedFields.push('adminApiUrl');
       logger.info(`Hot-reloaded adminApiUrl=${body.adminApiUrl}`);
