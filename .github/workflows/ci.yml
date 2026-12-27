@@ -59,6 +59,7 @@ permissions:
 # exceeded`，因此改为**首次走 Docker Hub，重跑（run_attempt>1）切 ECR**；
 # 两个源都保留 failover。只切仓库前缀，镜像名和固定摘要始终相同；
 # docker-multiarch-build 通过 build-arg 把同一口径传给各 Dockerfile 的 FROM。
+# 新增镜像引用时同样走该镜像源并保持 `@sha256` 钉版本（check-image-pinned 仍判）。
 
 # ── 2026-12-14 CI 成本优化（两处，可独立回退）────────────────────────────
 # ① `check-migrations` 的 100+ 个静态守卫改为 collect-all：每个守卫 step 带
