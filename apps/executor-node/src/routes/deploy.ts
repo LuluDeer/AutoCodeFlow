@@ -29,6 +29,7 @@ import { isSafePathSegment } from '../safe-path';
 import { invalidateDeployedAppsCache } from '../deployed-apps';
 import { ZipSafetyError, safeExtractZip } from '../zip-safety';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import { isExecutorDraining } from '../drain-state';
 import {
   buildFailedExitMessage,
   pipeChildOutputToAppLog,
@@ -1804,6 +1805,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
   // detached 长耗时命令，停机中接受会在宽限到期后留孤儿子进程）。
   if (isExecutorShuttingDown()) {
     return res.status(503).json({ error: '执行器正在停机' });
+  }
+  if (isExecutorDraining()) {
+    return res.status(503).json({ error: '执行器正在排空，拒绝接收新部署' });
   }
   const payload = req.body as DeployPayload;
   const { deploymentId, appName, gitRepo, gitBranch, gitCommit, packageUrl, version, runtime, entrypoint, runMode, env: envVars = {}, upgrade = false, runtimeVersion = null } = payload;

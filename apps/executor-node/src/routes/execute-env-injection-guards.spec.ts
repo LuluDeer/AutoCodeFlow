@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { executeRouter } from './execute';
 import { taskWorkerManager } from '../task-worker';
+import { pushCallback } from '../callback';
 import { logger } from '../logger';
 import { appendLog } from '../file-logger';
 import { buildChildEnv } from '../env-whitelist';
@@ -235,5 +236,75 @@ describe('R19 · 平台 env 的边界分支', () => {
     expect(env.AUTOFLOW_ARTIFACTS_DIR).toBe(artifactsDir);
     // 失败不阻断：prepare 照常返回，env 仍指向该目录，且 warn 留痕
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('create artifacts dir failed'));
+  });
+
+  it('P2: creates per-task <workDir>/.tmp (0o700) and points TMPDIR/TEMP/TMP at it, falling back safely on error', async () => {
+    const expectedTmp = path.resolve('/tmp/test-workdir', 'exec-env-private-tmp', '.tmp');
+    const env = await prepareEnv({
+      executionId: 'exec-env-private-tmp',
+      task: { id: 'env-private-tmp', runtime: 'node', entrypoint: 'index.js' },
+    });
+    expect(env.TMPDIR).toBe(expectedTmp);
+    expect(env.TEMP).toBe(expectedTmp);
+    expect(env.TMP).toBe(expectedTmp);
+    expect(mockFs.chmodSync).toHaveBeenCalledWith(expectedTmp, 0o700);
+
+    // Fallback safely when .tmp creation fails
+    mockBuildChildEnv.mockReturnValue({ TMPDIR: '/host/tmp', TEMP: '/host/tmp', TMP: '/host/tmp' });
+    (mockFs.mkdirSync as jest.Mock).mockImplementation((p: fs.PathLike) => {
+      if (String(p).endsWith('.tmp')) throw new Error('EACCES');
+      return undefined;
+    });
+    const fallbackEnv = await prepareEnv({
+      executionId: 'exec-env-private-tmp-fail',
+      task: { id: 'env-private-tmp-fail', runtime: 'node', entrypoint: 'index.js' },
+    });
+    expect(fallbackEnv.TMPDIR).toBe('/host/tmp');
+    expect(fallbackEnv.TEMP).toBe('/host/tmp');
+    expect(fallbackEnv.TMP).toBe('/host/tmp');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('create task tmpdir failed'));
+  });
+
+  it('Upgrade: scrubs req.secrets values from prepare-phase errorMessage before callback emission', async () => {
+    const secretVal = 'prep_secret_token_987654';
+    (taskWorkerManager.execute as jest.Mock).mockImplementationOnce(
+      async (
+        _taskId: string,
+        _execId: string,
+        _task: unknown,
+        _params: unknown,
+        onComplete?: () => void,
+        runPrepared?: (assertNotCancelled: () => void) => Promise<unknown>,
+      ) => {
+        try {
+          await runPrepared!(() => undefined);
+        } catch {
+          // Expected prepare failure
+        } finally {
+          if (onComplete) onComplete();
+        }
+      },
+    );
+
+    const res = await request(app)
+      .post('/api/execute')
+      .send({
+        executionId: 'exec-env-scrub-prepare-err',
+        task: {
+          id: 'env-scrub-prepare-err',
+          runtime: `unsupported-${secretVal}`,
+          entrypoint: 'index.js',
+        },
+        secrets: { MY_TOKEN: secretVal },
+      });
+    expect(res.status).toBe(200);
+    await new Promise((r) => setImmediate(r));
+
+    const failedCb = (pushCallback as jest.Mock).mock.calls
+      .map((c) => c[0])
+      .find((p: { executionId?: string; status?: string }) => p.executionId === 'exec-env-scrub-prepare-err' && p.status === 'failed');
+    expect(failedCb).toBeDefined();
+    expect(failedCb.errorMessage).not.toContain(secretVal);
+    expect(failedCb.errorMessage).toContain('[REDACTED]');
   });
 });

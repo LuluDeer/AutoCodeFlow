@@ -790,6 +790,40 @@ describe('scheduler', () => {
       await jest.advanceTimersByTimeAsync(1_500);
       expect(post.mock.calls.length).toBe(before + 1);
       clearInterval(timer);
+
+      // P2 fix: sample nextHeartbeatDelayMs ONCE per completed heartbeat cycle
+      // rather than re-rolling every 1s tick (which skewed uniform jitter toward
+      // the lower bound).
+      const beforeOnce = post.mock.calls.length;
+      // Cycle 1 gets random=0 (12s); Cycle 2 gets random=1 (10.8s -> 11s tick).
+      const rolls = [0, 1, 0];
+      let rollIdx = 0;
+      const randomSpy = jest.fn(() => rolls[Math.min(rollIdx++, rolls.length - 1)]);
+      timer = startHeartbeat({ random: randomSpy });
+      // Sampled exactly once at startup for Cycle 1.
+      expect(randomSpy).toHaveBeenCalledTimes(1);
+
+      // Across 11 ticks of Cycle 1, random MUST NOT be re-rolled.
+      await jest.advanceTimersByTimeAsync(11_000);
+      expect(randomSpy).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls.length).toBe(beforeOnce);
+
+      // Tick 12 fires Cycle 1; after sendHeartbeat completes (~500ms CPU sample),
+      // random is sampled ONCE for Cycle 2 (now 10.8s -> fires at +11s).
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(post.mock.calls.length).toBe(beforeOnce + 1);
+      expect(randomSpy).toHaveBeenCalledTimes(2);
+
+      // Across 10 ticks of Cycle 2, random STILL stays at 2 calls.
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(randomSpy).toHaveBeenCalledTimes(2);
+      expect(post.mock.calls.length).toBe(beforeOnce + 1);
+
+      // Tick 11 of Cycle 2 fires (10.8s threshold from roll=1) and resamples for Cycle 3.
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(post.mock.calls.length).toBe(beforeOnce + 2);
+      expect(randomSpy).toHaveBeenCalledTimes(3);
+      clearInterval(timer);
     } finally {
       config.heartbeatIntervalSeconds = originalInterval;
       config.heartbeatJitterRatio = originalRatio;

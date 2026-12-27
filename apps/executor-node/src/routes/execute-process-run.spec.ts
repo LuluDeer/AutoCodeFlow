@@ -8,6 +8,9 @@
  */
 import { EventEmitter } from 'events';
 import * as childProcess from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 jest.mock('child_process');
 
@@ -52,8 +55,18 @@ jest.mock('../memory-watchdog', () => ({
   linuxProcTreeSampler: jest.fn(),
 }));
 
-import { runProcess } from './execute-process-run';
+import {
+  __resetBwrapPathCacheForTest,
+  buildTaskSandboxArgv,
+  runProcess,
+  truncateCallbackErrorMessage,
+} from './execute-process-run';
 import { runningTaskProcessCount } from './execution-abort';
+import {
+  REDACTED_PLACEHOLDER,
+  clearExecutionSecrets,
+  registerExecutionSecrets,
+} from '../secret-stream-redactor';
 
 interface FakeStdio extends EventEmitter {
   destroy?: jest.Mock;
@@ -219,5 +232,342 @@ describe('BUG-PLAT-12: runProcess 超时与内存看门狗强杀清理', () => {
     expect(err?.logs).toContain('partial-before-err');
     expect(err?.exitCode).toBe(-1);
     expect(runningTaskProcessCount()).toBe(0);
+  });
+});
+
+describe('P0: buildTaskSandboxArgv bwrap sandbox masking', () => {
+  const spawnSyncMock = childProcess.spawnSync as jest.Mock;
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const originalWorkDir = mockConfig.workDir;
+  const originalSandbox = mockConfig.taskSandbox;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    __resetBwrapPathCacheForTest();
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+    mockConfig.taskSandbox = 'bwrap';
+    mockConfig.workDir = '/data/autocodeflow/tasks';
+    spawnSyncMock.mockReturnValue({ status: 0, stdout: '/usr/bin/bwrap\n' });
+  });
+
+  afterEach(() => {
+    if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    mockConfig.workDir = originalWorkDir;
+    mockConfig.taskSandbox = originalSandbox;
+    __resetBwrapPathCacheForTest();
+  });
+
+  it('mounts --tmpfs <workDirRoot> immediately after --ro-bind / / and before --bind <wd> <wd> to mask sibling dirs and executor state', () => {
+    const wd = '/data/autocodeflow/tasks/exec-current';
+    const out = buildTaskSandboxArgv('node', ['index.js'], wd, {
+      executorRoot: '/nonexistent-executor-root',
+    });
+
+    expect(out.cmd).toBe('/usr/bin/bwrap');
+    const a = out.args;
+
+    // Immediately after `--ro-bind / /`, mount `--tmpfs <workDirRoot>` so sibling
+    // execution dirs, callbacks/, dead-letter/, logs/, .claim-ledger/,
+    // .device-identity, and .git_cache/ are masked.
+    const roRootIdx = a.indexOf('--ro-bind');
+    expect(roRootIdx).toBeGreaterThan(-1);
+    expect(a.slice(roRootIdx, roRootIdx + 3)).toEqual(['--ro-bind', '/', '/']);
+    expect(a.slice(roRootIdx + 3, roRootIdx + 5)).toEqual([
+      '--tmpfs',
+      '/data/autocodeflow/tasks',
+    ]);
+
+    // `--tmpfs /tmp` and `--tmpfs <workDirRoot>` both precede `--bind <wd> <wd>`.
+    const tmpIdx = a.indexOf('/tmp');
+    const bindIdx = a.indexOf('--bind');
+    expect(tmpIdx).toBeGreaterThan(roRootIdx);
+    expect(bindIdx).toBeGreaterThan(tmpIdx);
+    expect(a.slice(bindIdx, bindIdx + 3)).toEqual(['--bind', wd, wd]);
+
+    // None of the sensitive sibling subtrees under workDirRoot are re-bound.
+    for (const sensitive of [
+      'callbacks',
+      'dead-letter',
+      'logs',
+      '.claim-ledger',
+      '.device-identity',
+      '.git_cache',
+      'exec-sibling',
+    ]) {
+      expect(a).not.toContain(`/data/autocodeflow/tasks/${sensitive}`);
+    }
+  });
+
+  it('mounts --tmpfs /tmp before --tmpfs <workDirRoot> and preserves --bind <wd> <wd> when workDirRoot lives under /tmp', () => {
+    mockConfig.workDir = '/tmp/autocodeflow/tasks';
+    const wd = '/tmp/autocodeflow/tasks/exec-under-tmp';
+    const venvBin = '/tmp/autocodeflow/tasks/.venvs/task-99-3.12/bin/python';
+    const out = buildTaskSandboxArgv(venvBin, ['index.js'], wd, {
+      executorRoot: '/nonexistent-executor-root',
+    });
+
+    const a = out.args;
+    const roRootIdx = a.indexOf('--ro-bind');
+    expect(a.slice(roRootIdx, roRootIdx + 3)).toEqual(['--ro-bind', '/', '/']);
+    // Regression lock (Auditor 3 Bug #11b): `--tmpfs /tmp` MUST precede
+    // `--tmpfs /tmp/autocodeflow/tasks` so `/tmp` never overmounts/shadows the
+    // workDirRoot tmpfs mount, and both must precede `--bind <wd> <wd>` and any
+    // subsequent `--ro-bind` mounts.
+    expect(a.slice(roRootIdx + 3, roRootIdx + 7)).toEqual([
+      '--tmpfs',
+      '/tmp',
+      '--tmpfs',
+      '/tmp/autocodeflow/tasks',
+    ]);
+    const tmpfsTmpIdx = a.indexOf('/tmp');
+    const workDirTmpfsIdx = a.indexOf('/tmp/autocodeflow/tasks');
+    const bindIdx = a.indexOf('--bind');
+    const roVenvIdx = a.indexOf('/tmp/autocodeflow/tasks/.venvs/task-99-3.12');
+    expect(tmpfsTmpIdx).toBeGreaterThan(roRootIdx);
+    expect(workDirTmpfsIdx).toBeGreaterThan(tmpfsTmpIdx);
+    expect(bindIdx).toBeGreaterThan(workDirTmpfsIdx);
+    expect(roVenvIdx).toBeGreaterThan(bindIdx);
+    expect(a.slice(bindIdx, bindIdx + 3)).toEqual(['--bind', wd, wd]);
+    // `--tmpfs /tmp` must only be emitted once (never re-mounted after workDirRoot/binds).
+    expect(a.filter((arg) => arg === '/tmp')).toHaveLength(1);
+  });
+
+  it('explicitly --ro-bind mounts task venv and per-task NODE_PATH under workDirRoot without exposing sibling venvs', () => {
+    const wd = '/data/autocodeflow/tasks/exec-py';
+    const venvBin = '/data/autocodeflow/tasks/.venvs/task-42-3.12/bin/python';
+    const taskNodeMods = '/data/autocodeflow/tasks/.node_modules/task-42/node_modules';
+
+    const out = buildTaskSandboxArgv(venvBin, ['main.py'], wd, {
+      env: { NODE_PATH: `${taskNodeMods}${path.delimiter}/usr/lib/node_modules` },
+      executorRoot: '/nonexistent-executor-root',
+    });
+
+    const a = out.args;
+    const bindIdx = a.indexOf('--bind');
+    const roVenvIdx = a.indexOf('/data/autocodeflow/tasks/.venvs/task-42-3.12');
+    const roNodeIdx = a.indexOf(taskNodeMods);
+
+    expect(roVenvIdx).toBeGreaterThan(bindIdx);
+    expect(a.slice(roVenvIdx - 1, roVenvIdx + 2)).toEqual([
+      '--ro-bind',
+      '/data/autocodeflow/tasks/.venvs/task-42-3.12',
+      '/data/autocodeflow/tasks/.venvs/task-42-3.12',
+    ]);
+    expect(roNodeIdx).toBeGreaterThan(bindIdx);
+    expect(a.slice(roNodeIdx - 1, roNodeIdx + 2)).toEqual([
+      '--ro-bind',
+      taskNodeMods,
+      taskNodeMods,
+    ]);
+    // Must never ro-bind the entire .venvs or workDirRoot directory.
+    expect(a).not.toContain('/data/autocodeflow/tasks/.venvs');
+    // Host path outside masked roots is already covered by `--ro-bind / /`.
+    expect(a).not.toContain('/usr/lib/node_modules');
+  });
+
+  it('masks <executorRoot>/.env with --ro-bind /dev/null <envPath> when it exists', () => {
+    const tmpExecRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-bwrap-env-'));
+    const envPath = path.join(tmpExecRoot, '.env');
+    try {
+      const wd = '/data/autocodeflow/tasks/exec-env-mask';
+      // Before `.env` exists: no /dev/null mask emitted for it.
+      const withoutEnv = buildTaskSandboxArgv('node', ['a.js'], wd, {
+        executorRoot: tmpExecRoot,
+      });
+      expect(withoutEnv.args).not.toContain(envPath);
+
+      // Once `.env` exists: masked via `--ro-bind /dev/null <envPath>`.
+      fs.writeFileSync(envPath, 'EXECUTOR_SECRET=topsecret\n');
+      const withEnv = buildTaskSandboxArgv('node', ['a.js'], wd, {
+        executorRoot: tmpExecRoot,
+      });
+      const devNullIdx = withEnv.args.indexOf('/dev/null');
+      expect(devNullIdx).toBeGreaterThan(-1);
+      expect(withEnv.args.slice(devNullIdx - 1, devNullIdx + 2)).toEqual([
+        '--ro-bind',
+        '/dev/null',
+        envPath,
+      ]);
+    } finally {
+      fs.rmSync(tmpExecRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('P2: bounded logStreamPusher.finalFlush() in runProcess', () => {
+  const spawnMock = childProcess.spawn as jest.Mock;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockConfig.taskSandbox = 'off';
+    mockConfig.taskMemoryLimitMb = 0;
+    finalFlushMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('awaits an in-flight finalFlush() before resolving runProcess', async () => {
+    let resolveFlush!: () => void;
+    finalFlushMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveFlush = resolve; }),
+    );
+    const proc = makeFakeProc(9201);
+    spawnMock.mockReturnValueOnce(proc);
+
+    let resolved = false;
+    const promise = runProcess('node', ['ok.js'], '/tmp', {}, 30, 'exec-flush-wait').then((r) => {
+      resolved = true;
+      return r;
+    });
+
+    proc.stdout.emit('data', Buffer.from('final line\n'));
+    proc.emit('close', 0, null);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(finalFlushMock).toHaveBeenCalledTimes(1);
+    expect(resolved).toBe(false);
+
+    resolveFlush();
+    const res = await promise;
+    expect(resolved).toBe(true);
+    expect(res.success).toBe(true);
+    expect(res.logs).toContain('final line');
+  });
+
+  it('fails open after 3000ms if finalFlush() hangs', async () => {
+    finalFlushMock.mockImplementationOnce(() => new Promise<void>(() => undefined));
+    const proc = makeFakeProc(9202);
+    spawnMock.mockReturnValueOnce(proc);
+
+    let resolved = false;
+    const promise = runProcess('node', ['ok.js'], '/tmp', {}, 30, 'exec-flush-timeout').then((r) => {
+      resolved = true;
+      return r;
+    });
+
+    proc.emit('close', 0, null);
+    await jest.advanceTimersByTimeAsync(2_999);
+    expect(resolved).toBe(false);
+
+    await jest.advanceTimersByTimeAsync(1);
+    const res = await promise;
+    expect(resolved).toBe(true);
+    expect(res.success).toBe(true);
+  });
+
+  it('fails open if finalFlush() rejects', async () => {
+    finalFlushMock.mockRejectedValueOnce(new Error('network down'));
+    const proc = makeFakeProc(9203);
+    spawnMock.mockReturnValueOnce(proc);
+
+    const promise = runProcess('node', ['ok.js'], '/tmp', {}, 30, 'exec-flush-reject');
+    proc.emit('close', 0, null);
+
+    const res = await promise;
+    expect(res.success).toBe(true);
+    expect(finalFlushMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Upgrade: streaming secret-value redaction in runProcess & callback errorMessage', () => {
+  const spawnMock = childProcess.spawn as jest.Mock;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockConfig.taskSandbox = 'off';
+    mockConfig.taskMemoryLimitMb = 0;
+    finalFlushMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    clearExecutionSecrets('exec-redact-1');
+    clearExecutionSecrets('exec-redact-err');
+  });
+
+  it('scrubs req.secrets, AUTOFLOW_CALLBACK_TOKEN, and URL-encoded forms across chunk boundaries before feeding BoundedLogBuffer, appendLog, and LogStreamPusher', async () => {
+    const apiSecret = 's3cr3t/tok+en=XYZ987';
+    const cbToken = 'cb_live_token_1122334455';
+    const shortVal = '12345'; // < 6 chars: untouched
+    registerExecutionSecrets('exec-redact-1', { API_SECRET: apiSecret, SHORT: shortVal });
+
+    const proc = makeFakeProc(9301);
+    spawnMock.mockReturnValueOnce(proc);
+
+    const promise = runProcess(
+      'node',
+      ['task.js'],
+      '/tmp',
+      { AUTOFLOW_CALLBACK_TOKEN: cbToken },
+      30,
+      'exec-redact-1',
+    );
+
+    // Split raw secret, URL-encoded secret, and callback token across chunk boundaries
+    const encodedSecret = encodeURIComponent(apiSecret);
+    const fullStdout = `start raw=${apiSecret} enc=${encodedSecret} short=${shortVal}\n`;
+    const split1 = fullStdout.indexOf('tok+');
+    const split2 = fullStdout.indexOf('%2B');
+    proc.stdout.emit('data', Buffer.from(fullStdout.slice(0, split1)));
+    proc.stdout.emit('data', Buffer.from(fullStdout.slice(split1, split2)));
+    proc.stdout.emit('data', Buffer.from(fullStdout.slice(split2)));
+
+    const fullStderr = `stderr cb=${cbToken} end\n`;
+    proc.stderr.emit('data', Buffer.from(fullStderr.slice(0, 15)));
+    proc.stderr.emit('data', Buffer.from(fullStderr.slice(15)));
+
+    proc.emit('close', 0, null);
+    const res = await promise;
+
+    // 1. BoundedLogBuffer output
+    expect(res.logs).not.toContain(apiSecret);
+    expect(res.logs).not.toContain(encodedSecret);
+    expect(res.logs).not.toContain(cbToken);
+    expect(res.logs).toContain(`raw=${REDACTED_PLACEHOLDER}`);
+    expect(res.logs).toContain(`enc=${REDACTED_PLACEHOLDER}`);
+    expect(res.logs).toContain(`cb=${REDACTED_PLACEHOLDER}`);
+    expect(res.logs).toContain(`short=${shortVal}`);
+
+    // 2. File logger (appendLog) never received any unredacted chunk
+    const fileLogged = appendLog.mock.calls.map((c) => String(c[1])).join('');
+    expect(fileLogged).not.toContain(apiSecret);
+    expect(fileLogged).not.toContain(encodedSecret);
+    expect(fileLogged).not.toContain(cbToken);
+    expect(fileLogged).toContain(REDACTED_PLACEHOLDER);
+
+    // 3. LogStreamPusher never received any unredacted chunk
+    const pushed = addOutputMock.mock.calls.map((c) => String(c[0])).join('');
+    expect(pushed).not.toContain(apiSecret);
+    expect(pushed).not.toContain(encodedSecret);
+    expect(pushed).not.toContain(cbToken);
+    expect(pushed).toContain(REDACTED_PLACEHOLDER);
+  });
+
+  it('scrubs secrets out of runProcess errorMessage and truncateCallbackErrorMessage', async () => {
+    const dbPass = 'db_pass_super_secret_42';
+    registerExecutionSecrets('exec-redact-err', { DB_PASS: dbPass });
+
+    const proc = makeFakeProc(9302);
+    spawnMock.mockReturnValueOnce(proc);
+
+    const promise = runProcess('node', ['fail.js'], '/tmp', {}, 30, 'exec-redact-err');
+    const settledErr = promise.then(
+      () => null,
+      (err: Error) => err,
+    );
+
+    proc.emit('error', new Error(`spawn failed for postgres://u:${dbPass}@host`));
+    const err = await settledErr;
+    expect(err?.message).not.toContain(dbPass);
+    expect(err?.message).toContain(REDACTED_PLACEHOLDER);
+
+    const cbErr = truncateCallbackErrorMessage(
+      `callback error with ${encodeURIComponent(dbPass)} and ${dbPass}`,
+      'exec-redact-err',
+    );
+    expect(cbErr).toBe(`callback error with ${REDACTED_PLACEHOLDER} and ${REDACTED_PLACEHOLDER}`);
   });
 });

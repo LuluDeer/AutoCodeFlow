@@ -170,6 +170,9 @@ class Settings(BaseSettings):
     admin_api_url: str = 'http://admin-api:3105'
     admin_api_url_internal: str = ''
     admin_api_url_external: str = ''
+    # Multi-Admin active-standby failover list (comma-separated http(s) URLs).
+    # Empty (default) falls back to single-URL resolution (external > internal > default).
+    admin_api_urls: str = ''
     executor_shared_token: str = ''
     executor_secret: str = ''
     work_dir: str = '/tmp/autocodeflow/tasks'

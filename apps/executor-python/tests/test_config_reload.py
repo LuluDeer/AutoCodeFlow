@@ -488,3 +488,57 @@ class TestAdminApiUrlInternalDerivation:
         assert settings.admin_api_url_internal == 'http://old-internal:3105'
         assert get_admin_api_base_url() == 'http://old-internal:3105'
 
+
+# ---------------------------------------------------------------------------
+# P0-1 SSRF Guard: POST /api/config/reload must reject unsafe admin API URLs
+# BEFORE mutating any settings field.
+# ---------------------------------------------------------------------------
+class TestConfigReloadAdminUrlSsrfGuard:
+    @pytest.mark.parametrize('field', ['adminApiUrl', 'adminApiUrlInternal', 'adminApiUrlExternal'])
+    @pytest.mark.parametrize('unsafe_url', [
+        'http://169.254.169.254/latest/meta-data',
+        'http://2852039166/latest/meta-data',
+        'http://0xa9fea9fe/latest/meta-data',
+        'http://0251.0376.0251.0376/latest/meta-data',
+        'http://[fd00:ec2::254]/latest/meta-data',
+        'http://[64:ff9b::169.254.169.254]/latest/meta-data',
+        'http://[::ffff:169.254.169.254]/latest/meta-data',
+        'ftp://admin.internal:21',
+    ])
+    def test_rejects_unsafe_admin_url_atomically(self, auth_client, monkeypatch, field, unsafe_url):
+        monkeypatch.setattr(settings, 'admin_api_url', 'http://safe-admin:3105')
+        monkeypatch.setattr(settings, 'admin_api_url_internal', 'http://safe-internal:3105')
+        monkeypatch.setattr(settings, 'admin_api_url_external', '')
+        monkeypatch.setattr(settings, 'max_concurrent_tasks', 10)
+
+        resp = auth_client.post('/api/config/reload', json={
+            'maxConcurrentTasks': 4,
+            field: unsafe_url,
+        })
+
+        assert resp.status_code == 400
+        assert settings.max_concurrent_tasks == 10
+        assert settings.admin_api_url == 'http://safe-admin:3105'
+        assert settings.admin_api_url_internal == 'http://safe-internal:3105'
+        assert settings.admin_api_url_external == ''
+
+    def test_rejects_dns_resolved_metadata_admin_url(self, auth_client, monkeypatch):
+        import socket
+        import admin_api as admin_api_module
+
+        monkeypatch.setattr(settings, 'admin_api_url', 'http://safe-admin:3105')
+        monkeypatch.setattr(
+            admin_api_module.socket,
+            'getaddrinfo',
+            lambda host, port, *a, **kw: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('169.254.169.254', 0))
+            ],
+        )
+
+        resp = auth_client.post('/api/config/reload', json={
+            'adminApiUrl': 'http://evil-rebind.example:3105',
+        })
+
+        assert resp.status_code == 400
+        assert settings.admin_api_url == 'http://safe-admin:3105'
+

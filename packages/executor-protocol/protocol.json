@@ -527,6 +527,219 @@
             }
           }
         }
+      },
+      "GET /api/config/effective": {
+        "$comment": "Wave 56 Day-2 运维读面：返回显式白名单、100% 脱敏后的生效运行时配置及其来源归属（env | default | runtime_override）。实现事实源 = apps/executor-node/src/routes/maintenance-ops.ts 的 maintenanceOpsRouter.get('/config/effective')（经 main.ts app.use('/api', maintenanceOpsRouter) 挂载，路由内强制 verifyToken 鉴权）；executor-python 侧在 routers/maintenance_ops.py 提供对等路由。此处登记用于保持 R67-C8 executor-protocol-endpoints.spec.ts 的路由集合对拍一致。",
+        "request": null,
+        "response": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "executorVersion",
+            "protocolVersion",
+            "workDir",
+            "maxConcurrency",
+            "timeoutCapMs",
+            "taskSandbox",
+            "pullMode",
+            "metricsAuthMode",
+            "logLimits",
+            "hasExecutorToken",
+            "hasAdminApiToken",
+            "adminApiOrigin",
+            "sources",
+            "timestamp"
+          ],
+          "properties": {
+            "runtime": {
+              "type": "string",
+              "description": "执行器运行时标识（node / python）"
+            },
+            "executorVersion": {
+              "type": "string"
+            },
+            "protocolVersion": {
+              "type": "integer"
+            },
+            "workDir": {
+              "type": "string"
+            },
+            "maxConcurrency": {
+              "type": "integer"
+            },
+            "timeoutCapMs": {
+              "type": "integer"
+            },
+            "taskSandbox": {
+              "type": "string"
+            },
+            "pullMode": {
+              "type": "boolean"
+            },
+            "metricsAuthMode": {
+              "enum": [
+                "required",
+                "none"
+              ]
+            },
+            "logLimits": {
+              "type": "object",
+              "properties": {
+                "retentionDays": {
+                  "type": "integer"
+                },
+                "flushMaxRounds": {
+                  "type": "integer"
+                },
+                "flushTimeBudgetMs": {
+                  "type": "integer"
+                },
+                "flushShutdownTimeoutMs": {
+                  "type": "integer"
+                },
+                "maxPageLines": {
+                  "type": "integer"
+                },
+                "maxBufferedBytes": {
+                  "type": "integer"
+                }
+              }
+            },
+            "hasExecutorToken": {
+              "type": "boolean",
+              "description": "仅暴露布尔存在态，绝不回显令牌明文"
+            },
+            "hasAdminApiToken": {
+              "type": "boolean",
+              "description": "仅暴露布尔存在态，绝不回显回调/中台密钥明文"
+            },
+            "adminApiOrigin": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "仅 scheme://host[:port] 源站，绝不含 userinfo/path/query/fragment"
+            },
+            "sources": {
+              "type": "object",
+              "description": "各白名单字段的来源归属（env | default | runtime_override）"
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "返回脱敏后的生效配置快照（Cache-Control: no-store）",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
+      },
+      "POST /api/gc-workdir": {
+        "$comment": "Wave 56 Day-2 运维写面：安全回收过期已完成任务的工作目录（默认 dryRun=true；拒绝一切覆盖根目录的键、拒绝符号链接与路径逃逸、永不触碰活跃执行与受保护基础设施目录）。实现事实源 = apps/executor-node/src/routes/maintenance-ops.ts 的 maintenanceOpsRouter.post('/gc-workdir')（经 main.ts app.use('/api', maintenanceOpsRouter) 挂载，路由内强制 verifyToken 鉴权）；executor-python 侧在 routers/maintenance_ops.py 提供对等路由。此处登记用于保持 R67-C8 executor-protocol-endpoints.spec.ts 的路由集合对拍一致。",
+        "request": {
+          "type": "object",
+          "properties": {
+            "dryRun": {
+              "type": "boolean",
+              "description": "可选，默认 true（仅盘点可回收目录与字节数，不删除）"
+            },
+            "maxAgeHours": {
+              "type": "number",
+              "description": "可选，默认 24，允许区间 [1, 720] 小时"
+            },
+            "maxDeleteCount": {
+              "type": "integer",
+              "description": "可选，默认 100，允许区间 [1, 500] 条"
+            }
+          },
+          "$comment": "禁止传入任何根目录覆盖键（workDir / WORK_DIR / dir / path / subdir / target / targetDir / root），命中即 400。"
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "workDir",
+            "dryRun",
+            "maxAgeHours",
+            "maxDeleteCount",
+            "cutoffIso",
+            "candidates",
+            "reclaimableBytes",
+            "reclaimedBytes",
+            "deletedCount",
+            "skippedActiveCount",
+            "skippedSymlinkCount",
+            "skippedProtectedCount",
+            "skippedTooNewCount",
+            "skippedPathEscapeCount",
+            "skippedErrorCount",
+            "truncated",
+            "timestamp"
+          ],
+          "properties": {
+            "workDir": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "maxAgeHours": {
+              "type": "number"
+            },
+            "maxDeleteCount": {
+              "type": "integer"
+            },
+            "cutoffIso": {
+              "type": "string"
+            },
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "reclaimableBytes": {
+              "type": "integer"
+            },
+            "reclaimedBytes": {
+              "type": "integer"
+            },
+            "deletedCount": {
+              "type": "integer"
+            },
+            "skippedActiveCount": {
+              "type": "integer"
+            },
+            "skippedSymlinkCount": {
+              "type": "integer"
+            },
+            "skippedProtectedCount": {
+              "type": "integer"
+            },
+            "skippedTooNewCount": {
+              "type": "integer"
+            },
+            "skippedPathEscapeCount": {
+              "type": "integer"
+            },
+            "skippedErrorCount": {
+              "type": "integer"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "盘点或清理完成（Cache-Control: no-store）",
+          "400": "请求体非对象、含禁止的路径覆盖参数或数值越界",
+          "401": "缺少或无效的 Bearer 执行器令牌",
+          "409": "已有破坏性 workDir GC 正在进行中",
+          "503": "未配置任何执行器令牌（fail-closed）"
+        }
       }
     },
     "xConsumption": "guard-only",

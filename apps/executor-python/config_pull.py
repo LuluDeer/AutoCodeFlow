@@ -86,10 +86,11 @@ async def _fetch_and_apply(admin_config_version: str) -> None:
                            'keeping applied config version')
             return
         local_url = f'http://127.0.0.1:{settings.port}/api/config/reload'
+        local_headers = {'Authorization': f'Bearer {token}'} if token else {}
         local = await client.post(
             local_url,
             json=body,
-            headers={'Authorization': f'Bearer {token}'},
+            headers=local_headers,
             timeout=10,
         )
         if 200 <= local.status_code < 300:

@@ -45,7 +45,8 @@ def test_logs_rejects_sibling_directory_sharing_work_dir_prefix(
 
     response = auth_client.get(f'/api/logs/{execution_id}')
 
-    assert response.status_code == 400
+    # Symlinked execution directory is rejected via lstat (404) before opening.
+    assert response.status_code == 404
     assert 'TOP SECRET OUTSIDE' not in response.text
 
 

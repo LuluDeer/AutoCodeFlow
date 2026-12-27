@@ -6,6 +6,7 @@ import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
 import { config, EXECUTOR_VERSION, PROTOCOL_VERSION } from '../config';
+import { getCurrentAdminUrl } from '../admin-client';
 import { runningCount } from '../scheduler';
 import { taskWorkerManager } from '../task-worker';
 import { getExecutorAuthToken } from './logs';
@@ -17,6 +18,7 @@ import {
   setAdminApiReachable,
 } from '../heartbeat-state';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import { isExecutorDraining } from '../drain-state';
 // A3-C：就绪探针出参必经生成的协议 schema（契约不再只是被测试引用的产物）。
 import {
   AdminStatusSchema,
@@ -101,18 +103,68 @@ export function buildAdminHealthRequestOptions(adminUrl: URL) {
   };
 }
 
-export async function checkAdminApi(): Promise<boolean> {
+/**
+ * Resolve the primary admin-api URL to probe for health/readiness:
+ *  1. `getCurrentAdminUrl()` — active HA replica from `admin-client` (respects
+ *     `ADMIN_API_URLS` and live failover state);
+ *  2. `config.adminApiUrls[0]` — configured `ADMIN_API_URLS` before `initAdminClients`;
+ *  3. `config.adminApiUrlExternal` — explicit external callback/public URL;
+ *  4. `config.adminApiUrlInternal` -> `config.adminApiUrl` -> localhost fallback.
+ */
+export function resolveAdminHealthUrl(): URL {
+  const current = getCurrentAdminUrl();
+  const configuredHaUrl = Array.isArray(config.adminApiUrls)
+    ? config.adminApiUrls.find((u) => typeof u === 'string' && u.trim().length > 0)
+    : undefined;
+  const raw =
+    current ||
+    configuredHaUrl ||
+    config.adminApiUrlExternal ||
+    config.adminApiUrlInternal ||
+    config.adminApiUrl ||
+    'http://localhost:3000';
+  return new URL(raw);
+}
+
+function probeAdminHealthUrl(adminUrl: URL): Promise<boolean> {
   return new Promise((resolve) => {
-    const adminUrl = new URL(config.adminApiUrlInternal || config.adminApiUrl || 'http://localhost:3000');
     const reqOptions = buildAdminHealthRequestOptions(adminUrl);
     const requestImpl = adminUrl.protocol === 'https:' ? https.request : http.request;
     const req = requestImpl(reqOptions, (res) => {
+      res.resume();
       resolve(res.statusCode !== undefined && res.statusCode < 500);
     });
     req.on('error', () => resolve(false));
     req.on('timeout', () => { req.destroy(); resolve(false); });
     req.end();
   });
+}
+
+export async function checkAdminApi(): Promise<boolean> {
+  let primaryUrl: URL;
+  try {
+    primaryUrl = resolveAdminHealthUrl();
+  } catch {
+    return false;
+  }
+  if (await probeAdminHealthUrl(primaryUrl)) {
+    return true;
+  }
+  // If ADMIN_API_URL_EXTERNAL is explicitly configured and differs from the
+  // probed URL (e.g. startup initialized admin-client from internal default),
+  // probe it as a secondary check so external-only deployments report ready.
+  const externalRaw = config.adminApiUrlExternal?.trim();
+  if (externalRaw) {
+    try {
+      const externalUrl = new URL(externalRaw);
+      if (externalUrl.href !== primaryUrl.href) {
+        return await probeAdminHealthUrl(externalUrl);
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export const healthRouter = Router();
@@ -199,6 +251,7 @@ healthRouter.get('/health', async (_req: Request, res: Response) => {
     // 旧实现下该场景完全静默（静态 token 心跳照常 201），运维只能靠翻执行器
     // 日志的「fetchToken failed: 409」发现；现 health 面直接可见。
     registrationConflict: isRegistrationConflictActive(),
+    draining: isExecutorDraining(),
     lastHeartbeat: getHeartbeatState().lastHeartbeatTime,
     timestamp: new Date().toISOString(),
   };
@@ -259,6 +312,7 @@ healthRouter.get('/health/ready', readyHandler);
 // 判定逻辑，只登记第二个路径），保留一版；删除时与 python 侧同批，并同步删掉
 // protocol.json 的 readiness.probePaths.deprecatedAliases 条目。
 healthRouter.get('/health/readiness', readyHandler);
+healthRouter.get('/ready', readyHandler);
 
 /**
  * 就绪探针的唯一实现（`/health/ready` 与 `/health/readiness` 共用）。
@@ -276,6 +330,10 @@ async function readyHandler(_req: Request, res: Response): Promise<void> {
     sendReady(res, 503, { status: 'not_ready', reason: '执行器正在停机' });
     return;
   }
+  if (isExecutorDraining()) {
+    sendReady(res, 503, { status: 'not_ready', reason: '执行器正在排空' });
+    return;
+  }
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   const cpuUsage = sampleCpuPercent();
@@ -289,10 +347,15 @@ async function readyHandler(_req: Request, res: Response): Promise<void> {
   setAdminApiReachable(reachable);
 
   if (!reachable) {
-    const adminUrl = new URL(config.adminApiUrlInternal || config.adminApiUrl || 'http://localhost:3000');
+    let healthPath = '/api/health';
+    try {
+      healthPath = buildAdminHealthPath(resolveAdminHealthUrl());
+    } catch {
+      // Invalid URL — keep default path string for readiness reason.
+    }
     sendReady(res, 503, {
       status: 'not_ready',
-      reason: `admin-api 不可达（${buildAdminHealthPath(adminUrl)}）`,
+      reason: `admin-api 不可达（${healthPath}）`,
     });
   } else if (cpuUsage >= 90 || memUsage >= 90) {
     sendReady(res, 503, { status: 'not_ready', reason: '资源占用过高' });

@@ -978,7 +978,7 @@ describe('killRunningTaskProcesses', () => {
         expect(killSpy).toHaveBeenCalledWith(-4242, 'SIGKILL');
       } else {
         expect(mockCp.spawn).toHaveBeenCalledWith('taskkill', ['/T', '/F', '/PID', '4242'], expect.anything());
-        expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+        expect(proc.kill).not.toHaveBeenCalled();
       }
     } finally {
       killSpy.mockRestore();

@@ -33,6 +33,7 @@ from capabilities import python_executor_capabilities
 # 只在函数内延迟导入 get_http_client，故此处模块级导入不成环。
 from commands import run_control_commands
 from config_pull import maybe_pull_config
+from pull_ack import schedule_pull_claim_ack
 
 
 # 历史入口别名（旧调用方/测试从 scheduler 导入 `_maybe_pull_config`）。
@@ -171,6 +172,9 @@ def decrement_running() -> None:
     global running_count
     with _running_count_lock:
         running_count = max(0, running_count - 1)
+        remaining = running_count
+    from main import mark_drained_if_zero
+    mark_drained_if_zero(max(0, remaining - get_pull_reserved_slots()))
 
 
 def try_reserve_running_slot() -> bool:
@@ -439,11 +443,14 @@ def _heartbeat_payload(cpu: float, mem: float) -> dict:
     「保留已存值」，故缺席与送 null 在此处**不等价**：前者不动 DB，后者需要
     admin 额外把非字符串判为无效。两端都省略，语义单一。
     """
+    from main import is_draining
+
     payload = {
         'address': settings.executor_address_public or settings.executor_address,
         'cpuUsage': cpu,
         'memUsage': mem,
         'runningTaskCount': get_running_count(),
+        'draining': bool(is_draining()),
         # E-01: runningTaskCount 诚实包含 pull 循环「预留中」的槽位——
         # 预留即占位（try_reserve_running_slot 与 push 派发同一账本），
         # admin 容量核算在长轮询窗口内看到的就是满载，不会再把 push 派
@@ -722,13 +729,22 @@ async def _pull_loop_sleep(seconds: float) -> None:
 
 
 def _pull_error_backoff_seconds(consecutive_failures: int) -> float:
-    """连续失败 n 次的退避时长：0.5/1/2/4/8/16/30(cap)，再叠 0–20% 抖动。"""
+    """连续失败 n 次的退避时长：基线封顶于 ``max / (1 + ratio)``，再叠 0–20% 正抖动。
+
+    先用 ``max / (1 + ratio)`` 封顶基线再乘 ``(1 + ratio * rand)``，与 executor-node
+    ``pullErrorBackoffMs`` 同口径：触顶时落在 ``[max/(1+ratio), max]``（默认 25s–30s）
+    保持随机抖动，既不突破 30s 硬顶，又避免先夹 30s 再加正抖动导致抖动被钳死为 0ms。
+    """
     exponent = min(max(0, int(consecutive_failures) - 1), 16)
+    capped_base = _PULL_ERROR_BACKOFF_MAX_SECONDS / (
+        1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO
+    )
     base = min(
-        _PULL_ERROR_BACKOFF_MAX_SECONDS,
+        capped_base,
         _PULL_ERROR_BACKOFF_BASE_SECONDS * (2 ** exponent),
     )
-    jittered = base * (1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO * _pull_rand())
+    rand_val = min(1.0, max(0.0, float(_pull_rand())))
+    jittered = base * (1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO * rand_val)
     return min(_PULL_ERROR_BACKOFF_MAX_SECONDS, jittered)
 
 
@@ -795,6 +811,10 @@ async def _pull_once() -> str:
 
     预留槽位的所有权语义（E-01）逐字保留：``reserved`` 标记 + 唯一释放点
     ``finally``，本轮之内完成，跨轮次不带任何状态。"""
+    from main import is_draining, is_shutting_down
+    if is_shutting_down() or is_draining():
+        return _PULL_OUTCOME_IDLE
+
     # 函数内延迟导入：routers.execute 模块级 import sched，模块级反向引入
     # 会成环（import 顺序敏感）；ExecuteRequest 一并在延迟段导入。
     from routers.execute import (
@@ -968,6 +988,9 @@ async def _pull_once() -> str:
             # 比真值少 1）。
             _untrack_pull_reservation()
             claimed = True
+            # W39-4 parity: fire-and-forget pull claim ack right after accept_execution()
+            # succeeds; never blocks pull cadence or impacts execution.
+            schedule_pull_claim_ack(execution_id, _pulled_attempt_seq)
             # 已终结（领取成功）：登记，避免同一载荷的即时重投触发 accept 的
             # 重复领取守卫 → 400 → 给正在跑的执行补发 failed 回调。
             _remember_handled_pull_payload(execution_id, task.get('attemptSeq'))
@@ -1098,15 +1121,41 @@ async def _heartbeat_once() -> None:
         record_heartbeat(False)
 
 
+_HEARTBEAT_JITTER_RATIO = 0.1  # 单侧提前 0–10%（与 executor-node jitteredHeartbeatIntervalMs 对齐）
+
+
+def _heartbeat_rand() -> float:
+    """[0, 1) 均匀随机——单点可注入，测试可钉死心跳抖动。"""
+    return random.random()
+
+
+def _heartbeat_jittered_interval_seconds(
+    base_seconds: float,
+    jitter_ratio: float = _HEARTBEAT_JITTER_RATIO,
+    rand_fn=None,
+) -> float:
+    """心跳单侧提前抖动：落在 ``[base*(1-ratio), base]``，绝不晚于基准周期。
+
+    只提前不推迟（对齐 executor-node ``jitteredHeartbeatIntervalMs``）：防多台执行器
+    同步心跳形成惊群，同时不缩小中台 stale 判定的安全余量。
+    """
+    if base_seconds <= 0:
+        return 0.0
+    ratio = min(max(float(jitter_ratio), 0.0), 0.5)
+    raw = _heartbeat_rand() if rand_fn is None else rand_fn()
+    r = min(max(float(raw), 0.0), 1.0)
+    return max(0.0, base_seconds * (1.0 - r * ratio))
+
+
 async def _heartbeat_interval_sleep(seconds: float) -> None:
     """心跳**节拍**的唯一等待点（`settings.heartbeat_interval_seconds`）。
 
     TEST-CLOCK：与 `_heartbeat_retry_sleep` 分开命名——两者语义不同（节拍 vs
     重试退避），合成一个会让「把间隔压到 0」的测试连退避也一起变成空转。默认
-    实现逐字等价 `await asyncio.sleep(seconds)`，生产行为不变；测试把本模块属性
+    实现叠加单侧提前抖动后 `await asyncio.sleep(...)`；测试把本模块属性
     换掉即可在**不真等**的前提下断言节拍（`assert_awaited_once_with(7)` 这类）。
     """
-    await asyncio.sleep(seconds)
+    await asyncio.sleep(_heartbeat_jittered_interval_seconds(seconds))
 
 
 async def heartbeat_task() -> None:

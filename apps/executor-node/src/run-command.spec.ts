@@ -53,7 +53,9 @@ describe('runCommand abort semantics (NETOPT-E P3)', () => {
           ['/T', '/F', '/PID', '4242'],
           { stdio: 'ignore' },
         );
-        expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+        // P1 race fix: child.kill must NOT run synchronously before taskkill
+        // snapshots the live process tree.
+        expect(proc.kill).not.toHaveBeenCalled();
       }
     } finally {
       killSpy.mockRestore();
@@ -121,28 +123,87 @@ describe('runCommand abort semantics (NETOPT-E P3)', () => {
   });
 });
 
-// W-24b（本轮审计）：win32 的 taskkill 是异步 spawn；ENOENT/EACCES 只能经
-// 'error' 事件出来，旧实现的 try/catch 接不到 → 任意任务超时都可能以未捕获
-// 异常打死整个执行器。回归锁：错误必须被吞掉，且直接子进程的兜底 kill 仍执行。
-describe('killProcessTree win32 taskkill error (W-24b)', () => {
+// W-24b + P1 race fix: win32 的 taskkill 是异步 spawn；禁止在 spawn 后立刻
+// 同步调用 child.kill(signal)（否则根进程先死，taskkill 找不到进程树、孙进程成孤儿）。
+// direct kill 必须延迟到 taskkill error / 非零 exit / 短超时兜底触发。
+describe('killProcessTree win32 taskkill error & race fix (W-24b / P1)', () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
 
-  it('swallows taskkill spawn errors instead of crashing the executor', () => {
+  function withWin32(fn: () => void): void {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      fn();
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  }
+
+  it('swallows taskkill spawn errors and defers direct child.kill until error fires', () => {
     const proc = fakeProc();
     const killer = fakeProc();
     mockSpawn.mockReturnValue(killer);
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    try {
+    withWin32(() => {
       expect(() => killProcessTree(proc as any)).not.toThrow();
       expect(mockSpawn).toHaveBeenCalledWith(
         'taskkill',
         ['/T', '/F', '/PID', '4242'],
         { stdio: 'ignore' },
       );
+      // Must NOT kill root synchronously before taskkill runs.
+      expect(proc.kill).not.toHaveBeenCalled();
       expect(() => killer.emit('error', new Error('spawn taskkill ENOENT'))).not.toThrow();
+      expect(proc.kill).toHaveBeenCalledTimes(1);
       expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+    });
+  });
+
+  it('does not call direct child.kill when taskkill exits with code 0', () => {
+    jest.useFakeTimers();
+    const proc = fakeProc();
+    const killer = fakeProc();
+    mockSpawn.mockReturnValue(killer);
+    try {
+      withWin32(() => {
+        killProcessTree(proc as any, 'SIGTERM');
+        expect(proc.kill).not.toHaveBeenCalled();
+        killer.emit('exit', 0);
+        jest.advanceTimersByTime(5_000);
+        expect(proc.kill).not.toHaveBeenCalled();
+      });
     } finally {
-      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+      jest.useRealTimers();
+    }
+  });
+
+  it('falls back to direct child.kill when taskkill exits non-zero', () => {
+    const proc = fakeProc();
+    const killer = fakeProc();
+    mockSpawn.mockReturnValue(killer);
+    withWin32(() => {
+      killProcessTree(proc as any, 'SIGTERM');
+      expect(proc.kill).not.toHaveBeenCalled();
+      killer.emit('exit', 128);
+      expect(proc.kill).toHaveBeenCalledTimes(1);
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    });
+  });
+
+  it('falls back to direct child.kill after the short fallback timer if taskkill stalls', () => {
+    jest.useFakeTimers();
+    const proc = fakeProc();
+    const killer = fakeProc();
+    mockSpawn.mockReturnValue(killer);
+    try {
+      withWin32(() => {
+        killProcessTree(proc as any, 'SIGKILL');
+        jest.advanceTimersByTime(1_999);
+        expect(proc.kill).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(proc.kill).toHaveBeenCalledTimes(1);
+        expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+      });
+    } finally {
+      jest.useRealTimers();
     }
   });
 });

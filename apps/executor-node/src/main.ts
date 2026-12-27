@@ -59,6 +59,8 @@ import { startPullLoop, stopPullLoop } from './pull';
 import { killRunningTaskProcesses, abortAllLiveExecutions } from './routes/execute';
 import { abortDeployInFlight, runningApps } from './routes/deploy';
 import { healthRouter } from './routes/health';
+import { metricsRouter, diagnosticsRouter } from './routes/diagnostics-metrics';
+import { maintenanceOpsRouter } from './routes/maintenance-ops';
 import { executeRouter } from './routes/execute';
 import { configRouter } from './routes/config';
 import { logsRouter } from './routes/logs';
@@ -73,12 +75,15 @@ const app = express();
 app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
 app.use('/', healthRouter);
+app.use('/', metricsRouter);
 app.use('/api', verifyToken, executeRouter);
 app.use('/api', verifyToken, logsRouter);
 app.use('/api', verifyToken, oplogRouter);
 app.use('/api', verifyToken, deployRouter);
 app.use('/api', verifyToken, updatePackageRouter);
 app.use('/api', configRouter);
+app.use('/api', diagnosticsRouter);
+app.use('/api', maintenanceOpsRouter);
 
 /**
  * POST /api/shutdown —— 仅本机可达的优雅关停端点（executor-desktop 的
@@ -299,11 +304,93 @@ async function notifyOffline(): Promise<void> {
 
 // Graceful shutdown
 let heartbeatInterval: NodeJS.Timeout | null = null;
+let server: ReturnType<typeof app.listen> | null = null;
 
-async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
-  if (isExecutorShuttingDown()) return;
-  setExecutorShuttingDown(true);
+export const SHUTDOWN_GRACE_MS = 30_000;
+export const SHUTDOWN_HARD_EXIT_SLACK_MS = 15_000;
 
+export interface ShutdownCoordinatorDeps {
+  graceMs?: number;
+  hardExitSlackMs?: number;
+  isShuttingDown: () => boolean;
+  setShuttingDown: (shuttingDown: boolean) => void;
+  runDrain: (signal: string, graceMs: number) => Promise<void>;
+  exit: (code: number) => void;
+  onLogError?: (message: string) => void;
+}
+
+/**
+ * Shared shutdown coordinator used by SIGTERM/SIGINT/SIGBREAK, HTTP `/api/shutdown`,
+ * and `fatalShutdown` (unhandledRejection / uncaughtException).
+ *
+ * Re-entrancy invariant (P1 fix):
+ *  - A single `shutdownPromise` serializes drain execution across all triggers.
+ *  - `pendingExitCode` monotonically escalates via `Math.max(pendingExitCode, exitCode)`
+ *    so a fatal error arriving mid-SIGTERM drain escalates the final exit code to 1
+ *    while STILL awaiting the in-flight drain instead of calling `process.exit(1)`
+ *    prematurely.
+ *  - An outer hard-exit watchdog (`graceMs + 15_000`) guards EVERY shutdown path
+ *    (not only fatal errors) so a stalled drain can never hang the process forever.
+ */
+export function createShutdownCoordinator(deps: ShutdownCoordinatorDeps) {
+  const graceMs = deps.graceMs ?? SHUTDOWN_GRACE_MS;
+  const hardExitSlackMs = deps.hardExitSlackMs ?? SHUTDOWN_HARD_EXIT_SLACK_MS;
+  let shutdownPromise: Promise<void> | null = null;
+  let pendingExitCode = 0;
+
+  async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
+    pendingExitCode = Math.max(pendingExitCode, exitCode);
+    if (shutdownPromise) {
+      return shutdownPromise;
+    }
+    if (deps.isShuttingDown()) {
+      return;
+    }
+    deps.setShuttingDown(true);
+
+    let done = false;
+    const hardExitMs = graceMs + hardExitSlackMs;
+    const hardExit = setTimeout(() => {
+      if (!done) {
+        deps.onLogError?.(
+          `Graceful shutdown stalled after ${hardExitMs}ms (${signal}) — hard exiting with code ${pendingExitCode}`,
+        );
+        deps.exit(pendingExitCode);
+      }
+    }, hardExitMs);
+    hardExit.unref?.();
+
+    shutdownPromise = (async () => {
+      try {
+        await deps.runDrain(signal, graceMs);
+      } catch (err) {
+        pendingExitCode = Math.max(pendingExitCode, 1);
+        deps.onLogError?.(
+          `Error during graceful shutdown (${signal}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        done = true;
+        clearTimeout(hardExit);
+        deps.exit(pendingExitCode);
+      }
+    })();
+
+    return shutdownPromise;
+  }
+
+  function fatalShutdown(reason: string): Promise<void> {
+    deps.onLogError?.(`FATAL (unhandled): ${reason} — graceful shutdown with exit(1)`);
+    return gracefulShutdown(reason, 1).catch(() => undefined);
+  }
+
+  return {
+    gracefulShutdown,
+    fatalShutdown,
+    getPendingExitCode: () => pendingExitCode,
+  };
+}
+
+async function performGracefulDrain(signal: string, graceMs: number): Promise<void> {
   logger.info(`Received ${signal}, initiating graceful shutdown...`);
 
   // E-07: 优雅停机第一步停止 pull 取件循环——drain/关机阶段不再领取新任务
@@ -324,14 +411,14 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
   }
 
   // Stop accepting new requests before task shutdown can enqueue final callbacks
-  server.close();
+  server?.close();
   // NETOPT-9-1: server.close() only refuses NEW connections — keep-alive
   // connections established before the drain window keep serving requests
   // (push dispatch would still claim tasks during the 30s grace). closeIdle
   // Connections() tears down the idle half of those so an in-flight /execute
   // on a live connection hits the acceptExecution 503 guard instead of being
   // accepted and SIGKILLed at grace expiry.
-  server.closeIdleConnections?.();
+  server?.closeIdleConnections?.();
 
   // Stop log cleanup thread + buffered log writer
   stopLogCleanup();
@@ -340,11 +427,10 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
   // Stop all task workers
   taskWorkerManager.stopAll();
 
-  // Wait for running tasks (max 30 seconds)
-  const maxWait = 30_000;
+  // Wait for running tasks (max graceMs, default 30 seconds)
   const startTime = Date.now();
   while (getRunningCount() > 0) {
-    if (Date.now() - startTime > maxWait) {
+    if (Date.now() - startTime > graceMs) {
       // Grace expired: kill the detached task process groups, otherwise they
       // outlive the executor as unmanaged orphans (callbacks from tasks killed below may not be reported; queued callbacks are drained normally).
       // NETOPT-C P3: 先 abort 全部活跃执行——prepare 阶段的 runCommand 子进程
@@ -390,45 +476,41 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
     `Executor shutdown complete` +
       (runningApps.size > 0 ? ` (${runningApps.size} app daemon(s) left running)` : ''),
   );
-  process.exit(exitCode);
+}
+
+const shutdownCoordinator = createShutdownCoordinator({
+  graceMs: SHUTDOWN_GRACE_MS,
+  hardExitSlackMs: SHUTDOWN_HARD_EXIT_SLACK_MS,
+  isShuttingDown: isExecutorShuttingDown,
+  setShuttingDown: setExecutorShuttingDown,
+  runDrain: performGracefulDrain,
+  exit: (code) => process.exit(code),
+  onLogError: (msg) => logger.error(msg),
+});
+
+function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
+  return shutdownCoordinator.gracefulShutdown(signal, exitCode);
+}
+
+function fatalShutdown(reason: string): void {
+  void shutdownCoordinator.fatalShutdown(reason);
 }
 
 // Register signal handlers
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
 // R-08 (windows-findings 2.9): Node maps the Windows CTRL_BREAK_EVENT console
 // signal to SIGBREAK. Without this handler, Ctrl+Break (the only signal a
 // detached/background executor can receive, since taskkill cannot deliver
 // SIGTERM to console apps) killed the process immediately (exit 0xC000013A)
 // — running task processes were orphaned instead of being reaped by
 // gracefulShutdown's killRunningTaskProcesses. No-op on POSIX.
-process.on('SIGBREAK', () => gracefulShutdown('SIGBREAK'));
+process.on('SIGBREAK', () => { void gracefulShutdown('SIGBREAK'); });
 
 // W-25 (windows-findings): last-line-of-defence parity with admin-api's
-// OPS-06/ARCH-008. Before this, ANY unexpected async error killed the process
-// by default WITHOUT running gracefulShutdown — task process trees then
-// outlived the executor as unmanaged orphans (the exact failure mode W-24
-// just removed one instance of; this covers every future one). Route both
-// through the same drain + tree-kill chain, then exit(1) so a supervisor
-// restarts us. 45s cap = 30s task grace + slack; if it ever fires, the
-// hard exit still happens.
-function fatalShutdown(reason: string): void {
-  logger.error(`FATAL (unhandled): ${reason} — graceful shutdown with exit(1)`);
-  let done = false;
-  const hardExit = setTimeout(() => {
-    if (!done) {
-      logger.error('Graceful shutdown stalled after fatal error — hard exiting');
-      process.exit(1);
-    }
-  }, 45_000);
-  hardExit.unref();
-  gracefulShutdown(reason, 1)
-    .catch(() => undefined)
-    .finally(() => {
-      done = true;
-      process.exit(1);
-    });
-}
+// OPS-06/ARCH-008. Route both through the shared shutdown coordinator so
+// fatalShutdown awaits any in-flight drain and escalates exit code to 1
+// without hard-killing mid-drain.
 process.on('unhandledRejection', (reason) => {
   fatalShutdown(`unhandledRejection: ${reason instanceof Error ? reason.stack : String(reason)}`);
 });
@@ -447,7 +529,7 @@ process.on('uncaughtException', (err) => {
 // pushCallback 在回调线程尚未启动时走落盘路径（callbacks/），由随后的
 // startCallbackThread 重放，故此处即使 admin 不可达也不会丢回执。
 reconcileClaimsOnStartup();
-const server = app.listen(config.port, config.bindAddress, async () => {
+server = app.listen(config.port, config.bindAddress, async () => {
   try {
     logger.info(`Executor started: ${config.appName} @ ${config.executorAddress}`);
 

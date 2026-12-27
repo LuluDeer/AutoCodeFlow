@@ -19,6 +19,11 @@ import { collectDeployedAppsForHeartbeat } from './deployed-apps';
 import { collectInstalledPackages } from './installed-packages';
 import { getExecutorInstanceId } from './executor-instance-id';
 import { executorCapabilities } from './capabilities';
+import {
+  getReservedPullSlots,
+  isExecutorDraining,
+  markDrainedIfZero,
+} from './drain-state';
 
 // BUG-03: Use atomic operations to prevent race conditions in concurrent task counting
 // SharedArrayBuffer allows atomic operations across threads, but for single-process Node.js
@@ -45,7 +50,9 @@ export function incrementRunning(): void {
 }
 
 export function decrementRunning(): void {
-  Atomics.sub(runningCountArray, 0, 1);
+  const prev = Atomics.sub(runningCountArray, 0, 1);
+  const remaining = Math.max(0, prev - 1);
+  markDrainedIfZero(Math.max(0, remaining - getReservedPullSlots()));
 }
 
 /**
@@ -406,6 +413,7 @@ async function sendHeartbeat() {
       // Wave 41 Slice F (F-2): log retention policy & oldest retained log mtime (cached 60s).
       logRetentionDays: config.logRetentionDays,
       oldestLogAt: getOldestLogAtCached(path.resolve(path.join(config.workDir, 'logs'))),
+      draining: isExecutorDraining(),
     });
     // R9 (round-8 P1 W3): the heartbeat response echoes admin's current
     // stored tokenHash (same adoption as register/POST /token), so the
@@ -461,15 +469,28 @@ export function startHeartbeat(options: HeartbeatOptions = {}) {
   const random = options.random ?? Math.random;
   let lastHeartbeatAt = Date.now();
   let heartbeatInFlight = false;
+  let sampledIntervalMs = config.heartbeatIntervalSeconds * 1000;
+  let sampledJitterRatio = config.heartbeatJitterRatio ?? 0.1;
+  // P2 fix: sample nextHeartbeatDelayMs ONCE per completed heartbeat cycle
+  // instead of re-rolling every 1s tick (which skewed firing heavily toward the
+  // lower jitter bound). Resample immediately if hot-reload changes interval/ratio.
+  let nextHeartbeatDelayMs = jitteredHeartbeatIntervalMs(
+    sampledIntervalMs,
+    sampledJitterRatio,
+    random,
+  );
+  const resampleNextDelay = (intervalMs: number, jitterRatio: number) => {
+    sampledIntervalMs = intervalMs;
+    sampledJitterRatio = jitterRatio;
+    nextHeartbeatDelayMs = jitteredHeartbeatIntervalMs(intervalMs, jitterRatio, random);
+  };
   return setInterval(async () => {
     const intervalMs = config.heartbeatIntervalSeconds * 1000;
-    // 第十一轮②：每次判定都套单侧提前抖动；基准周期语义不变（见上方纯函数注释）。
-    const jitteredIntervalMs = jitteredHeartbeatIntervalMs(
-      intervalMs,
-      config.heartbeatJitterRatio ?? 0.1,
-      random,
-    );
-    if (heartbeatInFlight || Date.now() - lastHeartbeatAt < jitteredIntervalMs) {
+    const jitterRatio = config.heartbeatJitterRatio ?? 0.1;
+    if (intervalMs !== sampledIntervalMs || jitterRatio !== sampledJitterRatio) {
+      resampleNextDelay(intervalMs, jitterRatio);
+    }
+    if (heartbeatInFlight || Date.now() - lastHeartbeatAt < nextHeartbeatDelayMs) {
       return;
     }
 
@@ -479,6 +500,10 @@ export function startHeartbeat(options: HeartbeatOptions = {}) {
       await sendHeartbeat();
     } finally {
       heartbeatInFlight = false;
+      resampleNextDelay(
+        config.heartbeatIntervalSeconds * 1000,
+        config.heartbeatJitterRatio ?? 0.1,
+      );
     }
   }, 1000);
 }

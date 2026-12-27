@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AliasChoices, BaseModel, Field, ValidationError
+from admin_api import is_safe_single_admin_url
 from auth import verify_token
 from config import settings, MAX_RUNNING_EXECUTION_IDS
 # A3-C：协议闸门/响应契约（由 packages/executor-protocol/protocol.json 生成，勿手改产物）
@@ -162,6 +163,24 @@ async def reload_config(req: ConfigReloadRequest, request: Request) -> ConfigRel
                 status_code=400,
                 detail=f'无效的 config reload 请求：{where}：{first["msg"]}',
             ) from exc
+
+    # P0-1 SSRF guard: validate admin API URL targets BEFORE mutating any settings
+    # so cloud metadata, non-standard IPv4, IPv6 IMDS/NAT64, link-local,
+    # unspecified, multicast, or DNS-rebound metadata hosts are rejected atomically.
+    for field_name, raw_url in (
+        ('admin_api_url', req.admin_api_url),
+        ('admin_api_url_internal', req.admin_api_url_internal),
+        ('admin_api_url_external', req.admin_api_url_external),
+    ):
+        if raw_url is not None and raw_url.strip():
+            if not is_safe_single_admin_url(raw_url):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f'{field_name} 指向不允许的目标主机'
+                        '（元数据/链路本地/未指定/组播或非法地址）'
+                    ),
+                )
 
     try:
         if req.max_concurrent_tasks is not None:

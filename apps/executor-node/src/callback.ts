@@ -17,6 +17,7 @@ import {
 import { CallbackPayloadSchema } from './generated/protocol.schemas';
 import { getDispatchAttemptSeq } from './callback-attemptseq';
 import { isValidTraceparent } from './traceparent';
+import { recordJobOutcome } from './drain-state';
 
 /**
  * NETOPT-4：回调落盘原子化——先写 `<目标>.tmp` 再 renameSync 到位。
@@ -305,6 +306,14 @@ function warnIfCallbackPayloadDrifted(request: CallbackRequest): void {
 export function pushCallback(request: CallbackRequest): void {
   const callbackRequest = withExecutorAddress(withoutInvalidTraceparent(request));
   warnIfCallbackPayloadDrifted(callbackRequest);
+  const outcomeStatus =
+    callbackRequest.status === 'success'
+      ? 'succeeded'
+      : callbackRequest.failureReason === 'killed' ||
+          /已取消|取消执行|cancell?ed/i.test(callbackRequest.errorMessage ?? '')
+        ? 'cancelled'
+        : 'failed';
+  recordJobOutcome(outcomeStatus, callbackRequest.executionId);
   // 线程已退出（stopCallbackThread 已 resolve）后队列不再有消费者；main.ts
   // 紧接着 process.exit，只入队等于终态回调永久丢失（node 侧没有 python
   // `_persist_giving_up` 的等价物）。这里立即写进 callback 持久化目录，下一轮

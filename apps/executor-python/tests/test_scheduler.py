@@ -1420,11 +1420,16 @@ class TestPullDispatch(_FastPullLoopMixin):
                 if 'x-executor-address' in abs_path.read_text(encoding='utf-8'):
                     hits.append(abs_path.relative_to(root).as_posix())
 
-        # 2026-12-02：第三个构造点 = 产物上传（artifacts.py）。它同样只从
-        # settings.executor_address_public||executor_address 取值，绝不写进
-        # 被管应用的 env（上面 test_x_executor_address_absent_from_non_pull_outbound
-        # 已逐点钉住“只在机器面出现”）。
-        assert sorted(hits) == ['artifacts.py', 'routers/execute.py', 'scheduler.py']
+        # 2026-12-02：第三个构造点 = 产物上传（artifacts.py）。
+        # 第四个构造点 = 日志实时推送（log_stream_pusher.py，匹配 admin 机器面
+        # 限流桶 identity）。所有构造点只从 settings.executor_address_public ||
+        # executor_address 取值，绝不写进被管应用的 env。
+        assert sorted(hits) == [
+            'artifacts.py',
+            'log_stream_pusher.py',
+            'routers/execute.py',
+            'scheduler.py',
+        ]
 
 
 class TestPullControlCommands(_FastPullLoopMixin):

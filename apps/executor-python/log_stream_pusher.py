@@ -6,11 +6,24 @@ Non-blocking: failures are logged but do not interrupt task execution.
 import asyncio
 import logging
 from typing import List
+from urllib.parse import quote
 
 from admin_api import build_admin_api_url
 from auth import get_current_token, request_with_self_heal
 
 logger = logging.getLogger(__name__)
+
+
+def _executor_address_header() -> dict[str, str]:
+    """Return ``x-executor-address`` header using the canonical public-or-registered address."""
+    from config import settings
+
+    address = (
+        getattr(settings, 'executor_address_public', '')
+        or getattr(settings, 'executor_address', '')
+        or ''
+    ).strip()
+    return {'x-executor-address': address} if address else {}
 
 # R123（R94-A1 遗留）：**字节**级背压上限。
 #
@@ -199,70 +212,73 @@ class LogStreamPusher:
                 int(c.get('bytes', 0) or 0) for c in self.chunks
             )
 
+    def _add_line_locked(self, content: str) -> int:
+        """Append one complete line while caller already holds ``self._lock``."""
+        line_num = self.current_line
+        self.current_line += 1
+
+        # R18/task-74：**先**截断再算字节/切片。若先按未截断长度算
+        # line_bytes，字节预算会按 900k 而不是截断后的 ~512k 计算——切片
+        # 决策建立在虚假长度上，且「单行就超预算」的背压判断会提前触发。
+        content = _clip_log_line(content)
+        line_bytes = _utf8_len(content)
+
+        # Find the most recent chunk or create a new one.
+        # R123：除条数外**还按字节**切片 —— 100 行 × 1 MB = 100 MB 的单个 POST 体，
+        # 既超出 admin 合理载荷，也把「一次失败重试」的成本放大两个数量级。
+        need_new_chunk = (
+            not self.chunks
+            or len(self.chunks[-1]['lines']) >= self.max_lines_per_chunk
+            or self.chunks[-1].get('bytes', 0) + line_bytes > MAX_BYTES_PER_CHUNK
+        )
+        if need_new_chunk:
+            chunk = {'fromLine': line_num, 'lines': [], 'bytes': 0}
+            self.chunks.append(chunk)
+        else:
+            chunk = self.chunks[-1]
+
+        chunk['lines'].append(content)
+        chunk['bytes'] = chunk.get('bytes', 0) + line_bytes
+        self._buffered_bytes += line_bytes
+
+        # Backpressure: 条数 + 字节两个维度任一超限即丢最旧的切片（=**保留尾部**：
+        # 执行失败的原因几乎总在最后几行）。先记账再判，才能让「单行就超预算」
+        # 这种病态输入也被收住（否则它会绕过检查）。
+        while self.chunks and (
+            len(self.chunks) > self.max_chunks_in_memory
+            or self._buffered_bytes > MAX_BUFFERED_BYTES
+        ):
+            dropped = self.chunks.pop(0)
+            self._buffered_bytes -= dropped.get('bytes', 0)
+            # R125：记下丢弃窗口的起点（marker 行占用「第一条被丢行」的行号，
+            # 这样它落在缺口所在的位置，而不是堆到流末尾）。
+            if self._first_dropped_line is None:
+                self._first_dropped_line = dropped.get('fromLine', 0)
+            self._dropped_since_flush += len(dropped.get('lines', []))
+            if self._buffered_bytes < 0:  # 记账保守兜底，绝不为负
+                self._buffered_bytes = 0
+            # P3（A8 对齐 node）: 丢行从 debug 升级为 warn（每执行限
+            # 1 条）。被丢弃的行不会再出现在实时流里（执行结束的回调
+            # 日志不受影响，那走另一条持久化路径），属于「实时视图
+            # 缺口」级别的信号，运维需要从日志里看到它发生。
+            if not self._backpressure_warned:
+                self._backpressure_warned = True
+                logger.warning(
+                    f"[LogStreamPusher] Backpressure: dropping buffered log lines for execution "
+                    f"{self.execution_id} (admin API slower than producer; subsequent drops "
+                    f"will not be logged again)"
+                )
+            logger.debug(
+                f"[LogStreamPusher] Dropped {len(dropped['lines'])} lines due to backpressure "
+                f"for execution {self.execution_id}"
+            )
+        self._schedule_flush()
+        return line_num
+
     async def add_line(self, content: str) -> int:
         """Add a line to the buffer. Returns the line number assigned to this line."""
         async with self._lock:
-            line_num = self.current_line
-            self.current_line += 1
-
-            # R18/task-74：**先**截断再算字节/切片。若先按未截断长度算
-            # line_bytes，字节预算会按 900k 而不是截断后的 ~512k 计算——切片
-            # 决策建立在虚假长度上，且「单行就超预算」的背压判断会提前触发。
-            content = _clip_log_line(content)
-            line_bytes = _utf8_len(content)
-
-            # Find the most recent chunk or create a new one.
-            # R123：除条数外**还按字节**切片 —— 100 行 × 1 MB = 100 MB 的单个 POST 体，
-            # 既超出 admin 合理载荷，也把「一次失败重试」的成本放大两个数量级。
-            need_new_chunk = (
-                not self.chunks
-                or len(self.chunks[-1]['lines']) >= self.max_lines_per_chunk
-                or self.chunks[-1].get('bytes', 0) + line_bytes > MAX_BYTES_PER_CHUNK
-            )
-            if need_new_chunk:
-                chunk = {'fromLine': line_num, 'lines': [], 'bytes': 0}
-                self.chunks.append(chunk)
-            else:
-                chunk = self.chunks[-1]
-
-            chunk['lines'].append(content)
-            chunk['bytes'] = chunk.get('bytes', 0) + line_bytes
-            self._buffered_bytes += line_bytes
-
-            # Backpressure: 条数 + 字节两个维度任一超限即丢最旧的切片（=**保留尾部**：
-            # 执行失败的原因几乎总在最后几行）。先记账再判，才能让「单行就超预算」
-            # 这种病态输入也被收住（否则它会绕过检查）。
-            while self.chunks and (
-                len(self.chunks) > self.max_chunks_in_memory
-                or self._buffered_bytes > MAX_BUFFERED_BYTES
-            ):
-                dropped = self.chunks.pop(0)
-                self._buffered_bytes -= dropped.get('bytes', 0)
-                # R125：记下丢弃窗口的起点（marker 行占用「第一条被丢行」的行号，
-                # 这样它落在缺口所在的位置，而不是堆到流末尾）。
-                if self._first_dropped_line is None:
-                    self._first_dropped_line = dropped.get('fromLine', 0)
-                self._dropped_since_flush += len(dropped.get('lines', []))
-                if self._buffered_bytes < 0:  # 记账保守兜底，绝不为负
-                    self._buffered_bytes = 0
-                # P3（A8 对齐 node）: 丢行从 debug 升级为 warn（每执行限
-                # 1 条）。被丢弃的行不会再出现在实时流里（执行结束的回调
-                # 日志不受影响，那走另一条持久化路径），属于「实时视图
-                # 缺口」级别的信号，运维需要从日志里看到它发生。
-                if not self._backpressure_warned:
-                    self._backpressure_warned = True
-                    logger.warning(
-                        f"[LogStreamPusher] Backpressure: dropping buffered log lines for execution "
-                        f"{self.execution_id} (admin API slower than producer; subsequent drops "
-                        f"will not be logged again)"
-                    )
-                logger.debug(
-                    f"[LogStreamPusher] Dropped {len(dropped['lines'])} lines due to backpressure "
-                    f"for execution {self.execution_id}"
-                )
-            self._schedule_flush()
-
-        return line_num
+            return self._add_line_locked(content)
 
     async def add_output(self, output: str) -> None:
         """Feed a raw (possibly partial) stdout/stderr chunk.
@@ -272,19 +288,20 @@ class LogStreamPusher:
         """
         if not output:
             return
-        text = self._partial + output
-        segments = text.split('\n')
-        self._partial = segments.pop()
-        for segment in segments:
-            await self.add_line(segment[:-1] if segment.endswith('\r') else segment)
-        # 超长无换行单行：半行缓冲没有天然上限（子进程可以一直不输出 \n），
-        # 放任它增长就是每执行 OOM 的口子。到单行上限即按一行发出（add_line
-        # 会按 ADMIN_LOG_LINE_MAX_CHARS 截断并留 marker），缓冲归零；后续
-        # 内容作为新行，语义与 node log-stream-pusher.ts addOutput 一致。
-        if len(self._partial) > ADMIN_LOG_LINE_MAX_CHARS:
-            tail = self._partial
-            self._partial = ''
-            await self.add_line(tail[:-1] if tail.endswith('\r') else tail)
+        async with self._lock:
+            text = self._partial + output
+            segments = text.split('\n')
+            self._partial = segments.pop()
+            for segment in segments:
+                self._add_line_locked(segment[:-1] if segment.endswith('\r') else segment)
+            # 超长无换行单行：半行缓冲没有天然上限（子进程可以一直不输出 \n），
+            # 放任它增长就是每执行 OOM 的口子。到单行上限即按一行发出（add_line
+            # 会按 ADMIN_LOG_LINE_MAX_CHARS 截断并留 marker），缓冲归零；后续
+            # 内容作为新行，语义与 node log-stream-pusher.ts addOutput 一致。
+            if len(self._partial) > ADMIN_LOG_LINE_MAX_CHARS:
+                tail = self._partial
+                self._partial = ''
+                self._add_line_locked(tail[:-1] if tail.endswith('\r') else tail)
 
     def _schedule_flush(self) -> None:
         """Schedule a flush if not already scheduled."""
@@ -487,7 +504,8 @@ class LogStreamPusher:
 
     async def _push_chunk(self, chunk: dict) -> None:
         """Push a single chunk to the admin API."""
-        url = build_admin_api_url(f"/executions/{self.execution_id}/logs")
+        encoded_id = quote(self.execution_id, safe='')
+        url = build_admin_api_url(f"/executions/{encoded_id}/logs")
 
         # 走共享连接池 + 401 自愈：执行器对 admin 的出站请求只应有这一条路径
         # （O-24 连接池、R11 stale-credential self-heal）。此前这里每次 flush
@@ -502,11 +520,13 @@ class LogStreamPusher:
                 f"执行 {self.execution_id} 暂无可用令牌"
             )
 
+        headers = _executor_address_header()
         response = await request_with_self_heal(
             get_http_client(),
             'post',
             url,
             token=token,
+            headers=headers or None,
             json={
                 'fromLine': chunk['fromLine'],
                 'lines': chunk['lines'],
@@ -525,11 +545,12 @@ class LogStreamPusher:
 
     async def final_flush(self) -> None:
         """Final flush before destruction. Ensures all remaining lines are sent."""
-        # 收尾：把半行缓冲当作最后一行发出（子进程最后一行常无换行符）。
-        if self._partial:
-            tail = self._partial
-            self._partial = ''
-            await self.add_line(tail[:-1] if tail.endswith('\r') else tail)
+        # 收尾：在锁内把半行缓冲当作最后一行发出（子进程最后一行常无换行符）。
+        async with self._lock:
+            if self._partial:
+                tail = self._partial
+                self._partial = ''
+                self._add_line_locked(tail[:-1] if tail.endswith('\r') else tail)
         await self.flush(final=True)
 
     def get_current_line(self) -> int:

@@ -61,6 +61,12 @@ def _is_shutting_down() -> bool:
     return is_shutting_down()
 
 
+def _is_draining() -> bool:
+    """Read the process-wide draining state owned by ``main.py``."""
+    from main import is_draining
+    return is_draining()
+
+
 def _scrub_url_userinfo(url: str) -> str:
     """Strip embedded userinfo (user[:pass]@) before surfacing a URL in probe payloads."""
     if not url:
@@ -139,15 +145,22 @@ async def health():
     # Use cached reachability if available, otherwise probe on demand
     admin_ok = _admin_api_reachable if _admin_api_reachable is not None else await _check_admin_api()
     token = _get_health_token()
+    # 延迟导入避免与 scheduler 形成模块级环。
+    from scheduler import get_running_count
     # R67-C4（D-1/D-2 漂移收口）：canonical 键与枚举与 executor-node 对齐——
     #   · `cpuUsage`/`memUsage` 为准（旧键 `cpu`/`mem` 保留**一版**，见协议
     #     schemas.HealthStatus 的 DEPRECATED 描述）；
-    #   · `status` 由历史字面量 'ok' 改为 'healthy'（node 报 healthy|degraded；
-    #     python 只采资源、不做 degraded 判定，故恒报 healthy）。
-    cpu_usage = psutil.cpu_percent()
-    mem_usage = psutil.virtual_memory().percent
+    #   · `status` 在 CPU/内存达到临界水位（>= READY_RESOURCE_LIMIT_PERCENT）时报
+    #     'degraded'，否则报 'healthy'，并补齐 runningTasks / maxConcurrentTasks /
+    #     timestamp 对齐 executor-node。
+    cpu_usage = min(100.0, max(0.0, float(psutil.cpu_percent())))
+    mem_usage = min(100.0, max(0.0, float(psutil.virtual_memory().percent)))
+    degraded = (
+        cpu_usage >= READY_RESOURCE_LIMIT_PERCENT
+        or mem_usage >= READY_RESOURCE_LIMIT_PERCENT
+    )
     return _health_json({
-        'status': 'healthy',
+        'status': 'degraded' if degraded else 'healthy',
         'appName': settings.app_name,
         'address': settings.executor_address,
         'cpuUsage': cpu_usage,
@@ -155,6 +168,8 @@ async def health():
         # DEPRECATED（D-1，保留一版）：旧键与 canonical 键同值，下一版删除。
         'cpu': cpu_usage,
         'mem': mem_usage,
+        'runningTasks': max(0, int(get_running_count())),
+        'maxConcurrentTasks': max(0, int(settings.max_concurrent_tasks)),
         'adminApiReachable': admin_ok,
         # E-42（DEEP_REVIEW 0ef3bbe）：tokenValid 保持向后兼容（= 静态 token 已配置），
         # 另拆出 dynamicTokenActive 暴露动态 /token 链路是否当前持有凭证——旧探针只报
@@ -163,6 +178,7 @@ async def health():
         'tokenConfigured': bool(token),
         'dynamicTokenActive': has_dynamic_token(),
         'lastHeartbeat': _last_heartbeat_time,
+        'timestamp': _iso_utc_now(),
     })
 
 
@@ -267,6 +283,11 @@ async def _readiness() -> JSONResponse:
         return _ready_json(
             503,
             {'status': 'not_ready', 'reason': 'executor is shutting down'},
+        )
+    if _is_draining():
+        return _ready_json(
+            503,
+            {'status': 'not_ready', 'reason': 'executor is draining'},
         )
     admin_api_ok = await _check_admin_api()
     if not admin_api_ok:

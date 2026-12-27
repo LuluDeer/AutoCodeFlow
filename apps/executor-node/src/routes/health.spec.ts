@@ -3,14 +3,30 @@ import express from 'express';
 import * as http from 'http';
 import * as os from 'os';
 
-const mockConfig = {
+const mockConfig: {
+  adminApiUrl: string;
+  adminApiUrlInternal: string;
+  adminApiUrlExternal?: string;
+  adminApiUrls?: string[];
+  appName: string;
+  executorAddress: string;
+  maxConcurrentTasks: number;
+  token: string;
+} = {
   adminApiUrl: 'http://admin-public:3105',
   adminApiUrlInternal: 'http://admin-internal:3105',
+  adminApiUrlExternal: '',
+  adminApiUrls: undefined,
   appName: 'test-executor',
   executorAddress: 'localhost:3002',
   maxConcurrentTasks: 10,
   token: 'test-token',
 };
+
+const mockGetCurrentAdminUrl = jest.fn<string | undefined, []>(() => undefined);
+jest.mock('../admin-client', () => ({
+  getCurrentAdminUrl: () => mockGetCurrentAdminUrl(),
+}));
 
 // R67-C4：/health/admin-status 现在走生成的 AdminStatus 出站自校验，而
 // `executorVersion` / `protocolVersion` 是**必填**键——mock 里必须给出真实值，
@@ -26,7 +42,21 @@ jest.mock('../config', () => ({
 // 内存水位随机翻转。固定为「已用 10%」，远低于就绪阈值 90%。
 jest.mock('os', () => {
   const actual = jest.requireActual('os');
-  return { ...actual, freemem: () => actual.totalmem() * 0.9 };
+  let cpuTick = 0;
+  return {
+    ...actual,
+    freemem: () => actual.totalmem() * 0.9,
+    cpus: () => {
+      cpuTick += 1;
+      return [
+        {
+          model: 'mock-cpu',
+          speed: 2400,
+          times: { user: cpuTick * 10, nice: 0, sys: cpuTick * 5, idle: cpuTick * 85, irq: 0 },
+        },
+      ];
+    },
+  };
 });
 jest.mock('../scheduler', () => ({ runningCount: jest.fn(() => 0) }));
 jest.mock('../task-worker', () => ({
@@ -76,7 +106,11 @@ describe('health route admin API probing', () => {
     requestedPaths = [];
     mockConfig.adminApiUrl = 'http://admin-public:3105';
     mockConfig.adminApiUrlInternal = 'http://admin-internal:3105';
+    mockConfig.adminApiUrlExternal = '';
+    mockConfig.adminApiUrls = undefined;
     mockConfig.token = 'test-token';
+    mockGetCurrentAdminUrl.mockReset();
+    mockGetCurrentAdminUrl.mockReturnValue(undefined);
     delete process.env.EXECUTOR_SHARED_TOKEN;
     delete process.env.EXECUTOR_SECRET;
   });
@@ -84,6 +118,11 @@ describe('health route admin API probing', () => {
   afterEach(async () => {
     delete process.env.EXECUTOR_SHARED_TOKEN;
     delete process.env.EXECUTOR_SECRET;
+    mockConfig.adminApiUrlExternal = '';
+    mockConfig.adminApiUrls = undefined;
+    mockGetCurrentAdminUrl.mockReset();
+    mockGetCurrentAdminUrl.mockReturnValue(undefined);
+    resetCpuSampleForTest();
     if (server) {
       await close(server);
       server = undefined;
@@ -120,6 +159,51 @@ describe('health route admin API probing', () => {
 
     await expect(checkAdminApi()).resolves.toBe(true);
 
+    expect(requestedPaths).toEqual(['/api/health']);
+  });
+
+  it('P2: probes getCurrentAdminUrl() first (HA ADMIN_API_URLS / live failover)', async () => {
+    server = http.createServer((req, res) => {
+      requestedPaths.push(req.url || '');
+      res.statusCode = 200;
+      res.end('ok');
+    });
+    const port = await listen(server);
+    mockConfig.adminApiUrl = 'http://admin-public.invalid:3105';
+    mockConfig.adminApiUrlInternal = 'http://admin-internal.invalid:3105';
+    mockGetCurrentAdminUrl.mockReturnValue(`http://127.0.0.1:${port}`);
+
+    await expect(checkAdminApi()).resolves.toBe(true);
+    expect(requestedPaths).toEqual(['/api/health']);
+  });
+
+  it('P2: respects config.adminApiUrls and config.adminApiUrlExternal when admin-client is uninitialized or primary fails', async () => {
+    server = http.createServer((req, res) => {
+      requestedPaths.push(req.url || '');
+      res.statusCode = 200;
+      res.end('ok');
+    });
+    const port = await listen(server);
+    mockConfig.adminApiUrl = 'http://admin-public.invalid:3105';
+    mockConfig.adminApiUrlInternal = 'http://admin-internal.invalid:3105';
+
+    // 1. ADMIN_API_URLS respected when getCurrentAdminUrl() is undefined
+    mockConfig.adminApiUrls = [`http://127.0.0.1:${port}`];
+    await expect(checkAdminApi()).resolves.toBe(true);
+    expect(requestedPaths).toEqual(['/api/health']);
+
+    // 2. ADMIN_API_URL_EXTERNAL respected when ADMIN_API_URLS is unset
+    requestedPaths = [];
+    mockConfig.adminApiUrls = undefined;
+    mockConfig.adminApiUrlExternal = `http://127.0.0.1:${port}`;
+    await expect(checkAdminApi()).resolves.toBe(true);
+    expect(requestedPaths).toEqual(['/api/health']);
+
+    // 3. Secondary fallback to ADMIN_API_URL_EXTERNAL if getCurrentAdminUrl() fails
+    requestedPaths = [];
+    mockGetCurrentAdminUrl.mockReturnValue('http://127.0.0.1:1');
+    mockConfig.adminApiUrlExternal = `http://127.0.0.1:${port}`;
+    await expect(checkAdminApi()).resolves.toBe(true);
     expect(requestedPaths).toEqual(['/api/health']);
   });
 

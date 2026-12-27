@@ -9,7 +9,19 @@ from typing import Any, Callable, Optional
 
 from fastapi import Header, HTTPException, status
 import httpx
-from admin_api import build_admin_api_url, get_admin_api_base_url
+from admin_api import (
+    build_admin_api_url,
+    build_admin_api_url_for_base,
+    get_admin_api_base_url,
+    get_admin_api_candidate_urls,
+    get_configured_admin_api_urls,
+    match_configured_admin_base,
+    record_admin_api_failure,
+    record_admin_api_success,
+    should_failover_exception,
+    should_failover_status,
+    swap_admin_api_base,
+)
 from config import settings
 from startup_identity import executor_startup_id
 from executor_instance_id import get_executor_instance_id
@@ -237,73 +249,109 @@ def _get_admin_api_url() -> str:
 
 
 async def _fetch_token() -> Optional[str]:
-    """Fetch a fresh token from admin-api.
+    """Fetch a fresh token from admin-api with active-standby failover.
 
     409（EXECUTOR_ADDRESS_TAKEN）单独识别：置位 ``registrationConflict`` 并按
     指数退避（30s→10min）安排下一次重试；任何非 409 结果（成功 / 网络错 /
     其它 4xx）清除冲突态。心跳把该状态随 ``registrationConflict`` 上报，
     中台据此打开接管自愈窗（协议 v8 方案 b，与 executor-node 同语义）。
-    """
-    try:
-        # 网络性能审计（2026-09-18）：改用 O-24 共享连接池（延迟导入避免
-        # auth↔scheduler 模块级环）。token 刷新路径（启动、30min 轮换、
-        # 401 self-heal）此前每次新建 AsyncClient，连接池随上下文退出即销毁。
-        from scheduler import get_http_client
-        client = get_http_client()
-        # Issue1 fix: only add Authorization header when token is non-empty
-        headers = {}
-        static_token = _get_static_token()
-        if static_token:
-            headers['Authorization'] = f'Bearer {static_token}'
 
-        # ADR-017 阶段 3（复查补口）：指纹是 /executors/token 的**行定位键**。
-        # 采集失败 → 不发该键，服务端 legacy 路径，行为与引入前一致。
-        from device_identity import get_device_fingerprint
-        _fp = get_device_fingerprint()
-        response = await client.post(
-            build_admin_api_url('/executors/token'),
-            json={
-                'address': settings.executor_address_public or settings.executor_address,
-                'appName': settings.app_name,
-                # R9 (round-9, W2 parity with executor-node): the
-                # process-life identity lets admin-api make this endpoint
-                # idempotent — a same-startupId re-fetch returns the
-                # CURRENT token instead of rotating (N4 register
-                # semantics). Without it the admin falls back to the
-                # legacy 60s rotation window.
-                'startupId': executor_startup_id,
-                # 工单 11 / ADR-017 §3：本地持久化的行 id，供中台在同址多行
-                # 且指纹不可用时按行定位（仅线索；授权仍以 per-executor 令牌
-                # 为前提）。无记录时键缺席，legacy 行为不变。
-                **({'executorId': _eid} if (_eid := get_executor_instance_id()) else {}),
-                # ADR-017 阶段 3（复查补口）：指纹是**行定位键**。缺省即服务端
-                # 按 address 回落——pull 同址多行（ADR-017 §5）时任取一行，
-                # 会去轮换**别的执行器**的 token（那台随即 401，执行卡 RUNNING）。
-                **({'deviceFingerprint': _fp} if _fp else {}),
-            },
-            headers=headers,
-        )
+    P2-3: Iterates ``get_admin_api_candidate_urls()`` so network/5xx errors on
+    the primary Admin API fail over to standbys (recording failures/successes),
+    while deterministic 4xx verdicts never trigger failover.
+    """
+    # 网络性能审计（2026-09-18）：改用 O-24 共享连接池（延迟导入避免
+    # auth↔scheduler 模块级环）。token 刷新路径（启动、30min 轮换、
+    # 401 self-heal）此前每次新建 AsyncClient，连接池随上下文退出即销毁。
+    from scheduler import get_http_client
+    client = get_http_client()
+    # Issue1 fix: only add Authorization header when token is non-empty
+    headers = {}
+    static_token = _get_static_token()
+    if static_token:
+        headers['Authorization'] = f'Bearer {static_token}'
+
+    # ADR-017 阶段 3（复查补口）：指纹是 /executors/token 的**行定位键**。
+    # 采集失败 → 不发该键，服务端 legacy 路径，行为与引入前一致。
+    from device_identity import get_device_fingerprint
+    _fp = get_device_fingerprint()
+    request_payload = {
+        'address': settings.executor_address_public or settings.executor_address,
+        'appName': settings.app_name,
+        # R9 (round-9, W2 parity with executor-node): the
+        # process-life identity lets admin-api make this endpoint
+        # idempotent — a same-startupId re-fetch returns the
+        # CURRENT token instead of rotating (N4 register
+        # semantics). Without it the admin falls back to the
+        # legacy 60s rotation window.
+        'startupId': executor_startup_id,
+        # 工单 11 / ADR-017 §3：本地持久化的行 id，供中台在同址多行
+        # 且指纹不可用时按行定位（仅线索；授权仍以 per-executor 令牌
+        # 为前提）。无记录时键缺席，legacy 行为不变。
+        **({'executorId': _eid} if (_eid := get_executor_instance_id()) else {}),
+        # ADR-017 阶段 3（复查补口）：指纹是**行定位键**。缺省即服务端
+        # 按 address 回落——pull 同址多行（ADR-017 §5）时任取一行，
+        # 会去轮换**别的执行器**的 token（那台随即 401，执行卡 RUNNING）。
+        **({'deviceFingerprint': _fp} if _fp else {}),
+    }
+
+    candidates = get_admin_api_candidate_urls()
+    if not candidates:
+        return None
+
+    for base_url in candidates:
+        token_url = build_admin_api_url_for_base(base_url, '/executors/token')
+        try:
+            response = await client.post(
+                token_url,
+                json=request_payload,
+                headers=headers,
+            )
+        except Exception as e:
+            # 网络错不是 409 裁决：复位冲突标志，但保留普通失败退避计时。
+            if _registration_conflict:
+                _clear_token_conflict()
+            logger.warning("Dynamic token fetch failed (will use static): %s", e)
+            if should_failover_exception(e):
+                record_admin_api_failure(base_url, exc=e)
+                continue
+            return None
+
         # R9: the token endpoint is a Nest POST — it answers 201, not 200.
         # The old `== 200` check silently dropped every success.
         if 200 <= response.status_code < 300:
+            record_admin_api_success(base_url)
             _clear_token_conflict()
+            try:
+                raw_json = response.json()
+            except Exception as e:
+                logger.warning("Dynamic token fetch returned invalid JSON: %s", e)
+                return None
             # R9 (root fix): admin-api's global ResponseInterceptor wraps
             # the payload in {code,message,data}; reading `token` off the
             # raw body yielded None forever, so the dynamic token never
             # worked and every caller fell back to the static token.
-            payload = _unwrap_envelope(response.json())
+            payload = _unwrap_envelope(raw_json)
             token = payload.get('token') if isinstance(payload, dict) else None
             if not (isinstance(token, str) and token):
                 logger.warning('_fetch_token: admin response carried no token')
                 return None
             # R9 (W3): adopt the tokenHash that matches this token so the
             # callback-token HMAC key stays in sync with admin-api.
-            adopt_executor_token_hash(response.json())
+            adopt_executor_token_hash(raw_json)
             # SEC-NEW-3 (N41 parity): a successful token fetch may have
             # healed the token chain after a failed startup register —
             # give main.py's re-register hook a fire-and-forget poke.
             notify_token_acquired()
             return token
+
+        if should_failover_status(response.status_code):
+            if _registration_conflict:
+                _clear_token_conflict()
+            record_admin_api_failure(base_url, status_code=response.status_code)
+            continue
+
+        # 4xx deterministic verdict — NEVER fail over to standby.
         if response.status_code == 409:
             # 协议 v8 方案 b：地址被另一份安装占用——置位冲突态 + 指数退避，
             # 心跳据此上报 registrationConflict，打开中台接管自愈窗。
@@ -311,12 +359,8 @@ async def _fetch_token() -> Optional[str]:
         elif _registration_conflict:
             # 任何非 409 结果都清除冲突态（避免 401/5xx 让冲突标志永久粘住）。
             _clear_token_conflict()
-    except Exception as e:
-        # Fall back to static token if dynamic token fetch fails
-        # 网络错不是 409 裁决：复位冲突标志，但保留普通失败退避计时。
-        if _registration_conflict:
-            _clear_token_conflict()
-        logger.warning("Dynamic token fetch failed (will use static): %s", e)
+        return None
+
     return None
 
 
@@ -514,7 +558,49 @@ async def request_with_self_heal(
         base_headers['Authorization'] = f'Bearer {token}'
 
     request = getattr(client, method.lower())
-    response = await request(url, headers=base_headers, **kwargs)
+    current_url = url
+    configured_urls = get_configured_admin_api_urls()
+    max_hops = max(1, len(configured_urls))
+    tried_bases: set[str] = set()
+    response: Optional[httpx.Response] = None
+
+    for _ in range(max_hops):
+        matched_base = (
+            match_configured_admin_base(current_url)
+            if len(configured_urls) > 1
+            else None
+        )
+        if matched_base is not None:
+            tried_bases.add(matched_base)
+        try:
+            response = await request(current_url, headers=base_headers, **kwargs)
+        except Exception as exc:
+            if matched_base is not None and should_failover_exception(exc):
+                rotated, next_base = record_admin_api_failure(matched_base, exc=exc)
+                if rotated and next_base not in tried_bases:
+                    swapped = swap_admin_api_base(current_url, matched_base, next_base)
+                    if swapped:
+                        current_url = swapped
+                        continue
+            raise
+
+        status_code = response.status_code
+        if matched_base is not None and should_failover_status(status_code):
+            rotated, next_base = record_admin_api_failure(
+                matched_base, status_code=status_code
+            )
+            if rotated and next_base not in tried_bases:
+                swapped = swap_admin_api_base(current_url, matched_base, next_base)
+                if swapped:
+                    current_url = swapped
+                    continue
+            break
+
+        if matched_base is not None and status_code < 400:
+            record_admin_api_success(matched_base)
+        break
+
+    assert response is not None
     if response.status_code != 401:
         return response
 
@@ -526,4 +612,4 @@ async def request_with_self_heal(
 
     retry_headers = dict(base_headers)
     retry_headers['Authorization'] = f'Bearer {fresh}'
-    return await request(url, headers=retry_headers, **kwargs)
+    return await request(current_url, headers=retry_headers, **kwargs)

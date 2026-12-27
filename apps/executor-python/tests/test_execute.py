@@ -1032,6 +1032,9 @@ def test_git_checkout_to_uses_salted_cache_dir(tmp_path, monkeypatch):
     from routers.execute import git_checkout_to, _repo_dir_name
 
     monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    # Production hardens git with `-c protocol.file.allow=never`; this unit test
+    # clones a local tmp_path repo to exercise cache dir salting without network.
+    monkeypatch.setattr(execute_module, '_GIT_HARDEN_ARGS', ('-c', 'core.hooksPath=/dev/null'))
 
     src = tmp_path / 'src'
     src.mkdir()
@@ -1100,6 +1103,9 @@ def test_git_checkout_to_heals_corrupt_cache_from_killed_clone(tmp_path, monkeyp
     from routers.execute import git_checkout_to, _repo_dir_name
 
     monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    # Production hardens git with `-c protocol.file.allow=never`; this unit test
+    # clones a local tmp_path repo to exercise corrupt-cache healing without network.
+    monkeypatch.setattr(execute_module, '_GIT_HARDEN_ARGS', ('-c', 'core.hooksPath=/dev/null'))
 
     src = tmp_path / 'src'
     src.mkdir()

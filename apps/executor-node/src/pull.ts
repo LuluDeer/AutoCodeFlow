@@ -28,6 +28,12 @@ import { checkGitRepoCredentials } from './git-repo-credentials';
 // R72：accept 期 packageUrl 的 DNS 预闸（与 gitRepo 预闸同形，2 s 超时按 deny）。
 import { assertSafeDnsResolutionWithTimeout } from './lib/ssrf-guard';
 import { rewritePackageUrlToAdminBase } from './admin-api-url';
+import {
+  isExecutorDraining,
+  registerOnDrainStart,
+  registerPullReservedSlotsReader,
+} from './drain-state';
+import { isExecutorShuttingDown } from './shutdown-state';
 import { isZipChannelEnabled } from './task-channel';
 import { getDeviceFingerprint } from './device-identity';
 import { getExecutorInstanceId } from './executor-instance-id';
@@ -86,6 +92,18 @@ let pullInFlight = false;
  */
 let pullReservedSlots = 0;
 
+/**
+ * E-07（残差收口）：在飞长轮询的中止句柄。
+ *
+ * 旧实现只 clearInterval——已发出的那一轮长轮询（服务端阻塞至多 25s）仍在
+ * 飞。停机 drain 阶段若它在窗口末端带回一个任务，acceptExecution 照样会领取
+ * 并执行，与「停机第一步停止取件」的意图相悖；进程也因该 socket 未关而多挂
+ * 至多 25s。现改为：每轮发起前建 AbortController，停机时 abort 之——服务端
+ * 连接立即断开，窗口内的任务不再被领取（admin 侧无人认领的 RUNNING 行由既有
+ * stale sweep 收敛，与 pull 请求失败路径同一语义）。
+ */
+let pullAbortController: AbortController | null = null;
+
 /** E-01-RPT: 与 `slotReserved = true` 同点调用（预留成立）。 */
 function trackReservation(): void {
   pullReservedSlots += 1;
@@ -98,9 +116,30 @@ function untrackReservation(): void {
   pullReservedSlots = Math.max(0, pullReservedSlots - 1);
 }
 
+/** P1-6: Read current pull-mode reserved slots so metrics/drain exclude idle long-poll reservations. */
+export function getPullReservedSlots(): number {
+  return pullReservedSlots;
+}
+
+/**
+ * P1-6: Abort an in-flight pull long-poll immediately upon entering drain mode
+ * so idle 25s polls exit promptly without claiming new jobs.
+ */
+export function abortInFlightPullForDrain(): boolean {
+  if (!pullAbortController) return false;
+  const ctrl = pullAbortController;
+  pullAbortController = null;
+  ctrl.abort();
+  return true;
+}
+
 // 模块加载即接线（main.ts 顶层 import 本模块，故 push 模式下同样注册成功，
 // 此时恒上报 0 = 「已上报且无预留」，语义正确）。
 registerPullReservedSlotsProvider(() => pullReservedSlots);
+registerPullReservedSlotsReader(getPullReservedSlots);
+registerOnDrainStart(() => {
+  abortInFlightPullForDrain();
+});
 
 /**
  * E-01-STARVE（审计 P1-5）：pull 长轮询上报给服务端的 `freeSlots`。
@@ -131,18 +170,6 @@ export function pullFreeSlotsFor(
   const available = capacity - runningCount + (slotReserved ? 1 : 0);
   return Math.max(0, Math.min(capacity, available));
 }
-
-/**
- * E-07（残差收口）：在飞长轮询的中止句柄。
- *
- * 旧实现只 clearInterval——已发出的那一轮长轮询（服务端阻塞至多 25s）仍在
- * 飞。停机 drain 阶段若它在窗口末端带回一个任务，acceptExecution 照样会领取
- * 并执行，与「停机第一步停止取件」的意图相悖；进程也因该 socket 未关而多挂
- * 至多 25s。现改为：每轮发起前建 AbortController，停机时 abort 之——服务端
- * 连接立即断开，窗口内的任务不再被领取（admin 侧无人认领的 RUNNING 行由既有
- * stale sweep 收敛，与 pull 请求失败路径同一语义）。
- */
-let pullAbortController: AbortController | null = null;
 
 /**
  * 1-3（audit-r4）：预留槽位停滞看门狗硬期限（毫秒）。postLong 自带 40s 请求
@@ -498,7 +525,9 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
     // 旧实现满载时直接 return，连长轮询都不发——若沿用，**执行器满载时控制
     // 命令永远送不到**（部署/停止/热更新全部静默失效）。现在满载时仍然长轮询，
     // 只是不预留槽位、不让服务端出队任务（freeSlots=0 告知服务端）。
-    const freeSlots = config.maxConcurrentTasks - getRunningCount();
+    const freeSlots = isExecutorDraining()
+      ? 0
+      : config.maxConcurrentTasks - getRunningCount();
 
     if (freeSlots > 0) {
       // 原子预留：add 返回旧值，旧值已 ≥ 上限说明无空闲槽位——回退并跳过
@@ -559,11 +588,13 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
         //
         // 现在显式把「本轮是否持有预留」传进去（账本数字本身区分不了
         // 「满载」与「max-1 个任务 + 1 个预留」），见 pullFreeSlotsFor 头注。
-        freeSlots: pullFreeSlotsFor(
-          config.maxConcurrentTasks,
-          getRunningCount(),
-          slotReserved,
-        ),
+        freeSlots: isExecutorDraining()
+          ? 0
+          : pullFreeSlotsFor(
+              config.maxConcurrentTasks,
+              getRunningCount(),
+              slotReserved,
+            ),
       },
       40_000,
       controller.signal,
@@ -708,7 +739,11 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
     // E-07: 停机 abort 是预期中止，不是故障——记 info 而非 warn，避免把正常
     // 关机路径污染成告警噪声（运维侧 warn 应保持可行动信号）。
     if (controller?.signal.aborted) {
-      logger.info('Pull long-poll aborted during shutdown');
+      logger.info(
+        isExecutorShuttingDown() || !isExecutorDraining()
+          ? 'Pull long-poll aborted during shutdown'
+          : 'Pull long-poll aborted during drain',
+      );
     } else {
       logger.warn(
         `Pull failed: ${err instanceof Error ? err.message : String(err)}`,
