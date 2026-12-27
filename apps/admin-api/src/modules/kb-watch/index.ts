@@ -1,0 +1,50 @@
+export { KbWatchModule } from "./kb-watch.module";
+export { KbWatchController } from "./kb-watch.controller";
+export { KbWatchService } from "./kb-watch.service";
+export {
+  KB_WATCH_AUDIT_ACTIONS,
+  KB_WATCH_AUDIT_RESOURCE,
+  KB_WATCH_REINDEX_REQUESTED_EVENT,
+  KbFreshnessPolicy,
+} from "./entities/kb-freshness-policy.entity";
+export {
+  AGING_RATIO_THRESHOLD,
+  CONFIDENTIAL_MASKED_PREVIEW,
+  CRITICAL_STALE_RATIO_THRESHOLD,
+  DEFAULT_DUPLICATE_PAIR_LIMIT,
+  DEFAULT_DUPLICATE_THRESHOLD,
+  DEFAULT_MAX_AGE_DAYS,
+  FRESHNESS_STATUS_SEVERITY_RANK,
+  KB_FRESHNESS_STATUSES,
+  MAX_CHUNKS_FOR_DUPLICATE_SCAN,
+  MAX_DUPLICATE_PAIR_LIMIT,
+  MAX_DUPLICATE_THRESHOLD,
+  MAX_MAX_AGE_DAYS,
+  MAX_PREVIEW_CHARS,
+  MIN_DUPLICATE_THRESHOLD,
+  MIN_MAX_AGE_DAYS,
+  STALE_RATIO_THRESHOLD,
+  buildSafePreview,
+  clampDuplicateThreshold,
+  clampMaxAgeDays,
+  classifyDocFreshness,
+  computeKbHealthScore,
+  detectNearDuplicateChunks,
+  extractNormalizedShingles,
+  isConfidentialSensitivity,
+  type DetectDuplicateChunksOptions,
+  type DocFreshnessClassification,
+  type DuplicateChunkPair,
+  type DuplicateScanChunkInput,
+  type KbFreshnessStatus,
+  type KbHealthSummaryInput,
+} from "./kb-freshness.util";
+export {
+  GetKbWatchRadarQueryDto,
+  KbFreshnessPolicyViewDto,
+  KbWatchDocFreshnessItemDto,
+  KbWatchDuplicatePairDto,
+  KbWatchRadarResponseDto,
+  KbWatchReindexResponseDto,
+  UpsertKbFreshnessPolicyDto,
+} from "./dto/kb-watch.dto";

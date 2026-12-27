@@ -1083,6 +1083,14 @@ export function maskMessages<T extends MaskableMessage>(
   };
 }
 
+export interface UnmaskInboundOptions {
+  /**
+   * 为 `true` 时将还原出的明文片段按 JSON 字符串字面量转义（`JSON.stringify(restored).slice(1, -1)`），
+   * 仅作用于占位符替换结果，确保流式工具调用参数增量中的多行 PEM 私钥、`"` 与 `\` 保持合法 JSON。
+   */
+  jsonStringEscape?: boolean;
+}
+
 /**
  * 单遍确定性还原入站文本中由本会话签发的占位符。
  * - 非本会话签发的 `[ACF_...]` 保持原样；
@@ -1091,13 +1099,18 @@ export function maskMessages<T extends MaskableMessage>(
 export function unmaskInboundText(
   text: string,
   ctx: MaskingSessionContext,
+  options?: UnmaskInboundOptions,
 ): string {
   if (!text || !ctx.hasTokens() || !text.includes(MASKING_PLACEHOLDER_OPEN)) {
     return text ?? "";
   }
+  const escapeForJsonString = options?.jsonStringEscape === true;
   return text.replace(MASKING_PLACEHOLDER_RE, (token) => {
     const restored = ctx.resolveToken(token);
-    return restored !== undefined ? restored : token;
+    if (restored === undefined) return token;
+    return escapeForJsonString
+      ? JSON.stringify(restored).slice(1, -1)
+      : restored;
   });
 }
 
@@ -1167,10 +1180,23 @@ export function unmaskToolCalls<T extends MaskableToolCall>(
  * - 扣留发生在还原**之前**，确保已还原明文永不回流缓冲区触发二次展开；
  * - 流结束时务必调用 `flush()` 吐出最后残留内容。
  */
+export interface StreamingUnmaskerOptions {
+  /** 启用后将还原值按 JSON 字符串内容转义，适用于流式 tool_calls `arguments` 增量。 */
+  jsonStringEscape?: boolean;
+}
+
 export class StreamingUnmasker {
   private pending = "";
+  private readonly unmaskOptions?: UnmaskInboundOptions;
 
-  constructor(private readonly ctx: MaskingSessionContext) {}
+  constructor(
+    private readonly ctx: MaskingSessionContext,
+    options?: StreamingUnmaskerOptions,
+  ) {
+    if (options?.jsonStringEscape) {
+      this.unmaskOptions = { jsonStringEscape: true };
+    }
+  }
 
   /** 当前扣留在滑动窗口中的字符数（仅用于诊断/测试，不含明文）。 */
   get pendingLength(): number {
@@ -1208,12 +1234,14 @@ export class StreamingUnmasker {
 
     if (holdIndex === -1) {
       this.pending = "";
-      return unmaskInboundText(combined, this.ctx);
+      return unmaskInboundText(combined, this.ctx, this.unmaskOptions);
     }
 
     const safeRaw = combined.slice(0, holdIndex);
     this.pending = combined.slice(holdIndex);
-    return safeRaw.length > 0 ? unmaskInboundText(safeRaw, this.ctx) : "";
+    return safeRaw.length > 0
+      ? unmaskInboundText(safeRaw, this.ctx, this.unmaskOptions)
+      : "";
   }
 
   /** 流结束时冲刷剩余缓冲区并清空状态。 */
@@ -1221,7 +1249,7 @@ export class StreamingUnmasker {
     if (this.pending.length === 0) return "";
     const remaining = this.pending;
     this.pending = "";
-    return unmaskInboundText(remaining, this.ctx);
+    return unmaskInboundText(remaining, this.ctx, this.unmaskOptions);
   }
 
   /** 重置内部缓冲区。 */

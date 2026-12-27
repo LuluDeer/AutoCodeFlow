@@ -648,6 +648,72 @@ describe("CognitiveProfilesService", () => {
       });
       expect(res.config.slots.compaction.model).toBe("qwen-turbo");
     });
+
+    it("bypasses 5s cache on saveConfig, serializes under withAdvisoryLock when available, and invalidates cache after commit", async () => {
+      const { service, store, systemConfig } = createHarness();
+
+      // 1. Prime 5s cache with initial default config
+      const initial = await service.getConfig();
+      expect(initial.config.slots.planner.strategy).toBe("primary");
+      expect(systemConfig.findOne).toHaveBeenCalledTimes(1);
+
+      // 2. Simulate another instance updating `verifier` directly in DB during the 5s cache window
+      const externalConfig = structuredClone(DEFAULT_COGNITIVE_PROFILES_CONFIG);
+      externalConfig.slots.verifier = {
+        strategy: "alias",
+        aliasKey: "reasoning",
+        reasoningEffort: "high",
+      };
+      store[CognitiveProfilesService.CONFIG_KEY] =
+        JSON.stringify(externalConfig);
+
+      // Attach advisory lock support on systemConfig mock
+      let lockCalls = 0;
+      (
+        systemConfig as unknown as {
+          withAdvisoryLock: (
+            key: string,
+            run: (
+              read: (
+                k: string,
+              ) => Promise<{ key: string; value: string } | null>,
+            ) => Promise<unknown>,
+          ) => Promise<unknown>;
+        }
+      ).withAdvisoryLock = jest.fn(async (_key, run) => {
+        lockCalls += 1;
+        return run(async (k) =>
+          k in store ? { key: k, value: store[k] } : null,
+        );
+      });
+
+      // 3. Save a different slot (`planner`) within the 5s TTL — must read fresh DB state and preserve `verifier`
+      const saved = await service.saveConfig({
+        slots: {
+          planner: {
+            strategy: "alias",
+            aliasKey: "fast",
+            reasoningEffort: "medium",
+          },
+        },
+      });
+
+      expect(lockCalls).toBe(1);
+      expect(saved.config.slots.planner.strategy).toBe("alias");
+      expect(saved.config.slots.planner.aliasKey).toBe("fast");
+      // External write to `verifier` MUST NOT be clobbered by stale cached v1
+      expect(saved.config.slots.verifier).toEqual({
+        strategy: "alias",
+        aliasKey: "reasoning",
+        reasoningEffort: "high",
+      });
+
+      // 4. Cache must have been invalidated after commit so next getConfig() hits store
+      const callsBeforeRead = systemConfig.findOne.mock.calls.length;
+      const fresh = await service.getConfig();
+      expect(systemConfig.findOne.mock.calls.length).toBe(callsBeforeRead + 1);
+      expect(fresh.config.slots.verifier.aliasKey).toBe("reasoning");
+    });
   });
 
   describe("controller auth metadata & DTO validation", () => {

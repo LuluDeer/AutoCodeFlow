@@ -138,4 +138,25 @@ describe("AiProviderHealthService", () => {
     health.onModuleDestroy();
     expect(redis.quit).toHaveBeenCalledTimes(1);
   });
+
+  it("显式 ttlSecondsOverride（如手动熔断 1800s）写入 Redis 精确 EX 且常规失败不会缩短既有长冷却", async () => {
+    const health = service("60");
+    await health.recordFailure("p1", "manual_circuit_trip", 1800);
+
+    expect(redis.set).toHaveBeenCalledWith(key, expect.any(String), "EX", 1800);
+    expect(await health.isInCooldown("p1", start + 600_000)).toBe(true);
+    expect(await health.isInCooldown("p1", start + 1_799_999)).toBe(true);
+    expect(await health.isInCooldown("p1", start + 1_800_000)).toBe(false);
+
+    // 10s 后发生普通失败（无 override，默认 60s），不得将 1800s 窗口缩回 70s
+    jest.mocked(Date.now).mockReturnValue(start + 10_000);
+    await health.recordFailure("p1", "timeout");
+    expect(redis.set).toHaveBeenLastCalledWith(
+      key,
+      expect.any(String),
+      "EX",
+      1790,
+    );
+    expect(await health.isInCooldown("p1", start + 600_000)).toBe(true);
+  });
 });

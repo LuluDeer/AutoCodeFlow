@@ -3,6 +3,14 @@ import { LlmGatewayError } from "../llm-gateway.errors";
 import { AiEmbeddingsError } from "../../ai/ai-embeddings.collaborator";
 import type { AiService, MultimodalRequest } from "../../ai/ai.service";
 import type { LlmGatewayKeyPolicy } from "../entities/llm-gateway-key-policy.entity";
+import { MaskingSessionContext } from "../masking/masking.types";
+import {
+  maskMessages,
+  StreamingUnmasker,
+  unmaskInboundText,
+  unmaskToolCalls,
+} from "../masking/reversible-masker.util";
+import type { LlmMaskingService } from "../masking/llm-masking.service";
 
 jest.mock("axios");
 
@@ -55,6 +63,7 @@ function makeController(
       model: string;
       aliasKey?: string | null;
     };
+    masking?: LlmMaskingService;
   } = {},
 ) {
   const ai = {
@@ -108,6 +117,7 @@ function makeController(
     routingVariants as never,
     budget as never,
     embeddings as never,
+    opts.masking,
   );
   return {
     controller,
@@ -534,5 +544,145 @@ describe("LlmGatewayController.createEmbeddings (POST /v1/embeddings)", () => {
     );
 
     expect(policies.getPolicy).not.toHaveBeenCalled();
+  });
+
+  it("流式 tool_calls 还原：启用 jsonStringEscape，多行 PEM 私钥与引号/反斜杠分片还原后仍构成合法 JSON", async () => {
+    const pemKey = [
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "MIIEowIBAAKCAQEAlineOne",
+      "MIIEowIBAAKCAQEAlineTwo",
+      "-----END RSA PRIVATE KEY-----",
+    ].join("\n");
+
+    const ctx = new MaskingSessionContext("test-fp");
+    const policy = {
+      enabled: true,
+      mode: "mask" as const,
+      categories: {
+        secret: "mask" as const,
+        email: "off" as const,
+        phone: "off" as const,
+        cnId: "off" as const,
+        bankCard: "off" as const,
+        privateIp: "off" as const,
+      },
+      customGlossary: [],
+      allowlistPatterns: [],
+      maxReplacementsPerRequest: 200,
+    };
+    const masking = {
+      createRequestSession: jest.fn(async () => ({
+        policy,
+        policyFingerprint: "test-fp",
+        ctx,
+        enabled: true,
+        maskMessages: (msgs: readonly Record<string, unknown>[]) =>
+          maskMessages(msgs as never, policy, ctx),
+        maskText: (t: string) => ({
+          masked: t,
+          stats: {
+            totalHits: 0,
+            maskedCount: 0,
+            warnedCount: 0,
+            blockedCount: 0,
+            byCategory: {},
+          },
+          blocked: false,
+        }),
+        unmaskText: (t: string) => unmaskInboundText(t, ctx),
+        unmaskToolCalls: (
+          tcs: readonly Record<string, unknown>[] | undefined,
+        ) => unmaskToolCalls(tcs as never, ctx),
+        createStreamingUnmasker: () => new StreamingUnmasker(ctx),
+        destroy: () => ctx.destroy(),
+      })),
+    } as unknown as LlmMaskingService;
+
+    const { controller, ai } = makeController({ masking });
+
+    ai.chatMultimodalStream.mockImplementation(
+      async (
+        req: MultimodalRequest,
+        cbs: {
+          onToolCallDelta?: (d: {
+            index: number;
+            id?: string;
+            name?: string;
+            argumentsDelta?: string;
+          }) => void;
+        },
+      ) => {
+        // Outbound message must carry placeholder instead of raw PEM
+        const userText = String(req.messages[0]?.content ?? "");
+        expect(userText).not.toContain("BEGIN RSA PRIVATE KEY");
+        const tokenMatch = userText.match(/\[ACF_SECRET_\d+\]/);
+        expect(tokenMatch).not.toBeNull();
+        const placeholder = tokenMatch![0];
+
+        // Stream tool_call arguments across split chunks around the placeholder
+        const rawArgs = JSON.stringify({ key: placeholder, safe: true });
+        const splitAt = Math.floor(rawArgs.indexOf(placeholder) + 6);
+        cbs.onToolCallDelta?.({
+          index: 0,
+          id: "call_pem_1",
+          name: "deploy_cert",
+          argumentsDelta: rawArgs.slice(0, splitAt),
+        });
+        cbs.onToolCallDelta?.({
+          index: 0,
+          argumentsDelta: rawArgs.slice(splitAt),
+        });
+
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "call_pem_1",
+              type: "function",
+              function: { name: "deploy_cert", arguments: rawArgs },
+            },
+          ],
+          usage: { tokensIn: 10, tokensOut: 12 },
+          model: "gpt-4o-mini",
+        };
+      },
+    );
+
+    const res = makeRes();
+    await controller.chatCompletions(
+      { headers: {}, gatewayPrincipal: PRINCIPAL },
+      res as never,
+      {
+        model: "fast",
+        stream: true,
+        tools: [TOOL_DEF],
+        messages: [{ role: "user", content: `Deploy this key:\n${pemKey}` }],
+      } as never,
+    );
+
+    const argFragments: string[] = [];
+    for (const chunk of res.chunks) {
+      if (!chunk.startsWith("data: ") || chunk.includes("[DONE]")) continue;
+      const frame = JSON.parse(chunk.slice(6)) as {
+        choices?: Array<{
+          delta?: {
+            tool_calls?: Array<{ function?: { arguments?: string } }>;
+          };
+        }>;
+      };
+      const deltaArg =
+        frame.choices?.[0]?.delta?.tool_calls?.[0]?.function?.arguments;
+      if (deltaArg) {
+        argFragments.push(deltaArg);
+      }
+    }
+
+    const reassembledArgs = argFragments.join("");
+    const parsedArgs = JSON.parse(reassembledArgs) as {
+      key: string;
+      safe: boolean;
+    };
+    expect(parsedArgs.key).toBe(pemKey);
+    expect(parsedArgs.safe).toBe(true);
   });
 });

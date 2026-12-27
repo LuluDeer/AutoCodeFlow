@@ -170,6 +170,80 @@ function normalizeCandidatePackageResult(
 const PLATFORM_MEDIA_PATH_RE =
   /^\/api\/(artifacts|executions|executor-package|sop\/media|agent-collab\/media)\//;
 
+/** SOP 运行参数占位符匹配（与 run-presets/param-schema.util.ts 同源）。 */
+const SOP_RUN_PARAM_PLACEHOLDER_RE =
+  /\{\{\s*([a-zA-Z_][a-zA-Z0-9_-]{0,63})\s*\}\}/g;
+const FORBIDDEN_RUN_PARAM_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+const RUN_PARAM_STRING_MAX_LENGTH = 4_000;
+
+function sanitizeSopRunParams(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key || FORBIDDEN_RUN_PARAM_KEYS.has(key) || val === undefined) {
+      continue;
+    }
+    if (typeof val === "string") {
+      out[key] = sanitizeSecrets(val, {
+        maxLength: RUN_PARAM_STRING_MAX_LENGTH,
+      });
+    } else if (
+      typeof val === "boolean" ||
+      val === null ||
+      (typeof val === "number" && Number.isFinite(val))
+    ) {
+      out[key] = val;
+    } else {
+      try {
+        const scrubbed = sanitizeSecrets(JSON.stringify(val), {
+          maxLength: RUN_PARAM_STRING_MAX_LENGTH,
+        });
+        out[key] = JSON.parse(scrubbed);
+      } catch {
+        out[key] = sanitizeSecrets(String(val), {
+          maxLength: RUN_PARAM_STRING_MAX_LENGTH,
+        });
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function extractAssignmentRunParams(
+  a: SopAssignment,
+): Record<string, unknown> | null {
+  const progress = a.progressJson;
+  if (!progress || typeof progress !== "object" || Array.isArray(progress)) {
+    return null;
+  }
+  const raw = (progress as Record<string, unknown>).runParams;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return Object.keys(raw as Record<string, unknown>).length > 0
+    ? (raw as Record<string, unknown>)
+    : null;
+}
+
+function renderSopBodyWithParams(
+  bodyMarkdown: string,
+  params: Record<string, unknown>,
+): string {
+  if (typeof bodyMarkdown !== "string") return bodyMarkdown;
+  return bodyMarkdown.replace(
+    SOP_RUN_PARAM_PLACEHOLDER_RE,
+    (whole, name: string) => {
+      if (!Object.prototype.hasOwnProperty.call(params, name)) return whole;
+      const v = params[name];
+      if (v === null || v === undefined) return whole;
+      if (typeof v === "object") return JSON.stringify(v);
+      return String(v);
+    },
+  );
+}
+
 /**
  * R41-A1：审计上下文（**谁、从哪来**）。
  *
@@ -684,9 +758,15 @@ export class SopService {
     executorId: string;
     parentSessionId?: string | null;
     assignedBy: string;
+    /** 运行时参数（由 run-presets / CLI `--param` 透传，脱敏后落入 progressJson.runParams 并在领取载荷中渲染与透传）。 */
+    params?: Record<string, unknown>;
     /** R41-A1：审计上下文。 */
     audit?: SopAuditContext;
   }): Promise<SopAssignment> {
+    const cleanParams = sanitizeSopRunParams(input.params);
+    if (cleanParams) {
+      this.checkJsonSize(cleanParams, QUESTION_CONTEXT_MAX_BYTES, "params");
+    }
     const { savedAssignment, sop, version } = await createAssignmentWithSopLock(
       {
         sops: this.sops,
@@ -697,6 +777,17 @@ export class SopService {
       (capabilities, fm) => this.requireSopCapabilities(capabilities, fm),
       input,
     );
+    if (cleanParams) {
+      const nextProgressJson: Record<string, unknown> = {
+        ...(savedAssignment.progressJson ?? {}),
+        runParams: cleanParams,
+      };
+      await this.assignments.update(
+        { id: savedAssignment.id },
+        { progressJson: nextProgressJson },
+      );
+      savedAssignment.progressJson = nextProgressJson;
+    }
     // R41-A1：指派 / 重派（重派 = 再建一张指派行）留痕——「把哪张单指派给
     // 了谁」是 SOP 流程的核心追责点。resource 用 sop_assignment：resourceId
     // 可直接在审计页反查这张工单（sop 行只有资源 id，答不出目标机器）。
@@ -713,6 +804,7 @@ export class SopService {
         version,
         executorId: input.executorId,
         actor: input.assignedBy,
+        ...(cleanParams ? { paramKeys: Object.keys(cleanParams) } : {}),
       },
     });
     return savedAssignment;
@@ -988,6 +1080,10 @@ export class SopService {
     ) {
       return null;
     }
+    const runParams = extractAssignmentRunParams(a);
+    const bodyMarkdown = runParams
+      ? renderSopBodyWithParams(v.bodyMarkdown, runParams)
+      : v.bodyMarkdown;
     return {
       kind: "assignment",
       assignmentId: a.id,
@@ -997,8 +1093,9 @@ export class SopService {
         version: v.version,
         contentHash: v.contentHash,
         frontMatter: v.frontMatterJson,
-        bodyMarkdown: v.bodyMarkdown,
+        bodyMarkdown,
       },
+      ...(runParams ? { params: runParams } : {}),
       maxRounds: a.maxRounds,
       clarificationRound: a.clarificationRound,
     };
@@ -1469,6 +1566,11 @@ export class SopService {
     // 与这次落库之间执行器可能已回报完成/失败。update({id}) 无条件写会把终态
     // 改回 in_progress（进而被失联扫描判 stalled：一次交付被改写成两次错误
     // 状态）。前置状态集合 = 读取时允许的全部活跃态，等价于「非终态」。
+    const existingRunParams = extractAssignmentRunParams(a);
+    const nextProgressJson =
+      input.progressJson && existingRunParams
+        ? { runParams: existingRunParams, ...input.progressJson }
+        : (input.progressJson ?? a.progressJson);
     await this.assignments.update(
       {
         id: a.id,
@@ -1476,7 +1578,7 @@ export class SopService {
       },
       {
         lastProgressAt: new Date(),
-        progressJson: input.progressJson ?? a.progressJson,
+        progressJson: nextProgressJson,
         // B-6：stalled → in_progress——心跳即存活证据。停滞单不再因为扫描
         // 置态就永久卡死：执行器复活后第一次心跳就把状态拉回执行态，
         // 之后的失联扫描（只扫 assigned/in_progress）恢复对它的覆盖。

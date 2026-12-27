@@ -50,7 +50,7 @@ import {
   LlmMaskingService,
   type MaskingRequestSession,
 } from "./masking/llm-masking.service";
-import type { StreamingUnmasker } from "./masking/reversible-masker.util";
+import { StreamingUnmasker } from "./masking/reversible-masker.util";
 import {
   ChatCompletionRequestDto,
   ChatCompletionResponseDto,
@@ -741,7 +741,11 @@ export class LlmGatewayController {
           }
           let argUnmasker = toolCallUnmaskers.get(toolCallDelta.index);
           if (!argUnmasker) {
-            argUnmasker = maskingSession.createStreamingUnmasker();
+            argUnmasker = maskingSession.ctx
+              ? new StreamingUnmasker(maskingSession.ctx, {
+                  jsonStringEscape: true,
+                })
+              : maskingSession.createStreamingUnmasker();
             toolCallUnmaskers.set(toolCallDelta.index, argUnmasker);
           }
           const outArgs = argUnmasker.push(toolCallDelta.argumentsDelta);

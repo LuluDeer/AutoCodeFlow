@@ -3,6 +3,8 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { KbRetrievalController } from "./kb-retrieval.controller";
 import { KbRetrievalService } from "./kb-retrieval.service";
+import { ChunkInspectorController } from "./chunk-inspector.controller";
+import { ChunkInspectorService } from "./chunk-inspector.service";
 import { KbDocChunk } from "./entities/kb-doc-chunk.entity";
 
 /**
@@ -17,8 +19,8 @@ import { KbDocChunk } from "./entities/kb-doc-chunk.entity";
  */
 @Module({
   imports: [TypeOrmModule.forFeature([KbDocChunk])],
-  controllers: [KbRetrievalController],
-  providers: [KbRetrievalService],
-  exports: [KbRetrievalService],
+  controllers: [KbRetrievalController, ChunkInspectorController],
+  providers: [KbRetrievalService, ChunkInspectorService],
+  exports: [KbRetrievalService, ChunkInspectorService],
 })
 export class KbRetrievalModule {}

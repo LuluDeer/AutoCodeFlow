@@ -424,10 +424,12 @@ export class RunPresetsService {
           detail: "缺少指派目标执行器",
         });
       }
+      const hasParams = Object.keys(values).length > 0;
       const assignment = await this.sopService.assign({
         sopId: sop.id,
         executorId,
         assignedBy: `user:${user.id}`,
+        ...(hasParams ? { params: values } : {}),
         audit: {
           userId: user.id,
           username: user.username,

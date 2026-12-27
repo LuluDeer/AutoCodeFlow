@@ -4,11 +4,9 @@ import {
   Injectable,
   Optional,
 } from "@nestjs/common";
-import {
-  API_KEY_PREFIX,
-  extractBearerCredential,
-} from "../../common/guards/jwt-auth.guard";
+import { API_KEY_PREFIX } from "../../common/guards/jwt-auth.guard";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { extractGatewayCredential } from "./anthropic/anthropic-translator.util";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayError } from "./llm-gateway.errors";
 
@@ -27,7 +25,8 @@ export interface LlmGatewayPrincipal {
  * 闸），不另造凭据校验；凭据形态必须是 `acf_` 前缀。策略停用位在此一并判定，
  * 模型白名单与速率闸在控制器 / 策略服务内按解析结果落。
  *
- * 全局 JwtAuthGuard 已由控制器上的 `@Public()` 跳过；本闸只认 Bearer API Key。
+ * 全局 JwtAuthGuard 已由控制器上的 `@Public()` 跳过；本闸接受
+ * `Authorization: Bearer acf_...` 与 Anthropic SDK `x-api-key: acf_...`。
  */
 @Injectable()
 export class LlmGatewayKeyGuard implements CanActivate {
@@ -39,7 +38,7 @@ export class LlmGatewayKeyGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<Record<string, unknown>>();
-    const credential = extractBearerCredential(req);
+    const credential = extractGatewayCredential(req);
     if (!credential || !credential.startsWith(API_KEY_PREFIX)) {
       throw new LlmGatewayError("LLM_GATEWAY_KEY_INVALID");
     }

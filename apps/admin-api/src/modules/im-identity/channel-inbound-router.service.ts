@@ -38,6 +38,16 @@ import {
   type ChannelRouteMode,
   type ChannelRoutePlatform,
 } from "./entities/channel-route-rule.entity";
+import {
+  evaluateChannelTrustLockdown,
+  fenceChannelPayload,
+  mergeChannelInboundPipelinePolicy,
+  parseChannelInboundPipelinePolicyFromConfig,
+  resolveChannelTrustTier,
+  type ChannelTrustLockdownEnvelope,
+  type ChannelTrustLockdownPolicy,
+  type ChannelTrustTier,
+} from "./channel-inbound-pipeline.util";
 import { ChannelSessionBinding } from "./entities/channel-session-binding.entity";
 
 /**
@@ -58,6 +68,14 @@ export interface EmployeeChatDispatchInput {
   /** 若同一 IM 线程已有绑定会话，则透传既有 `sessionId` 以便复用上下文续聊。 */
   existingSessionId?: string | null;
   routeRuleId?: string;
+  /** 经 `<untrusted-source source="im">...</untrusted-source>` 围栏隔离后的安全载荷。 */
+  fencedMessage?: string;
+  /** 通道级信任分级（私聊已验签 / 群聊已验签 / 未验签外部）。 */
+  trustTier?: ChannelTrustTier;
+  /** 通道级信任分级锁定包络（供执行面施加工具与审批护栏）。 */
+  trustLockdown?: ChannelTrustLockdownEnvelope;
+  /** 平台原始消息 ID（用于回执溯源与幂等排障）。 */
+  externalMessageId?: string;
 }
 
 /** 员工对话派发端口的返回契约。 */
@@ -109,6 +127,16 @@ export interface RouteInboundMessageInput {
   externalThreadId: string;
   userId: number;
   message: string;
+  /** 可选：已由入站管道封装的 `<untrusted-source source="im">` 载荷（未传时本层自动补齐围栏）。 */
+  fencedMessage?: string;
+  /** 可选：通道是否为群聊（用于推导 `group_verified` vs `dm_verified` 信任分级）。 */
+  isGroupChat?: boolean;
+  /** 可选：上游已计算的信任分级。 */
+  trustTier?: ChannelTrustTier;
+  /** 可选：单次调用的通道信任锁定策略覆写（未传时读 ConfigService 环境变量策略）。 */
+  trustLockdownPolicy?: ChannelTrustLockdownPolicy;
+  /** 可选：平台原始消息 ID。 */
+  externalMessageId?: string;
 }
 
 /** 高层入站路由与派发编排结果。 */
@@ -119,6 +147,11 @@ export interface RouteInboundMessageResult {
   sessionId?: string;
   reusedSession?: boolean;
   dispatchStatus?: string;
+  trustTier?: ChannelTrustTier;
+  trustLockdown?: ChannelTrustLockdownEnvelope;
+  /** 命中 `employee_chat` 规则但被通道信任分级锁定降级为只读 `preview_only` 时置 true。 */
+  lockdownDowngraded?: boolean;
+  lockdownReason?: string;
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
@@ -614,19 +647,52 @@ export class ChannelInboundRouterService {
     }
   }
 
+  private resolveTrustLockdownPolicy(
+    override?: ChannelTrustLockdownPolicy,
+  ): ChannelTrustLockdownPolicy | undefined {
+    const base = this.config
+      ? parseChannelInboundPipelinePolicyFromConfig((key) =>
+          this.config?.get<string>(key),
+        ).trustLockdown
+      : undefined;
+    return mergeChannelInboundPipelinePolicy(
+      base ? { trustLockdown: base } : undefined,
+      override ? { trustLockdown: override } : undefined,
+    ).trustLockdown;
+  }
+
   /**
    * 入站消息完整路由编排：
    *  - 命中 `preview_only` 或无规则 → 返回 `preview_only`（由调用方继续走只读预览）；
-   *  - 命中 `employee_chat` 且已挂载 `EmployeeChatDispatchPort` → 查已有线程绑定并派发，
-   *    首次派发成功后将 `(platform, chatId, threadId) ↔ sessionId` 持久化；
+   *  - 命中 `employee_chat` 前先过通道级信任分级锁定（如群聊锁定降级 `preview_only` 或平台/群黑名单），
+   *    被降级/锁定时绝不派发员工会话；
+   *  - 命中 `employee_chat` 且已挂载 `EmployeeChatDispatchPort` → 附带 `<untrusted-source source="im">`
+   *    围栏载荷与信任分级包络派发，首次派发成功后将 `(platform, chatId, threadId) ↔ sessionId` 持久化；
    *  - 命中 `employee_chat` 但未挂载派发端口 → 返回 `dispatch_port_unwired` 并告警（不静默吞错）。
    */
   async routeInboundMessage(
     input: RouteInboundMessageInput,
   ): Promise<RouteInboundMessageResult> {
     const route = await this.resolveRoute(input.platform, input.externalChatId);
+    const trustTier =
+      input.trustTier ??
+      resolveChannelTrustTier({
+        isGroupChat: input.isGroupChat,
+        identityVerified: true,
+      });
+    const trustPolicy = this.resolveTrustLockdownPolicy(
+      input.trustLockdownPolicy,
+    );
+
     if (!route.matched || !route.rule || route.rule.mode === "preview_only") {
-      return { action: "preview_only", route };
+      const trustLockdown = evaluateChannelTrustLockdown({
+        platform: input.platform,
+        chatId: input.externalChatId,
+        trustTier,
+        requestedMode: "preview_only",
+        policy: trustPolicy,
+      });
+      return { action: "preview_only", route, trustTier, trustLockdown };
     }
 
     const platform = assertValidPlatform(input.platform);
@@ -640,6 +706,29 @@ export class ChannelInboundRouterService {
       "externalThreadId",
       160,
     );
+
+    const trustLockdown = evaluateChannelTrustLockdown({
+      platform,
+      chatId: externalChatId,
+      trustTier,
+      requestedMode: route.rule.mode,
+      policy: trustPolicy,
+    });
+    if (trustLockdown.effectiveRouteMode !== "employee_chat") {
+      this.logger.warn(
+        `[ChannelInboundRouter] trust-tier lockdown downgraded route ${route.rule.id} ` +
+          `(${platform}:${externalChatId}, tier=${trustTier}, reason=${trustLockdown.downgradeReason ?? "locked"}) to preview_only`,
+      );
+      return {
+        action: "preview_only",
+        route,
+        trustTier,
+        trustLockdown,
+        lockdownDowngraded: true,
+        lockdownReason:
+          trustLockdown.downgradeReason ?? "channel_trust_lockdown",
+      };
+    }
 
     const existing = await this.bindingRepo.findOne({
       where: { platform, externalChatId, externalThreadId },
@@ -655,8 +744,13 @@ export class ChannelInboundRouterService {
         binding: existing ?? undefined,
         sessionId: existing?.sessionId,
         reusedSession: Boolean(existing),
+        trustTier,
+        trustLockdown,
       };
     }
+
+    const fencedMessage =
+      input.fencedMessage ?? fenceChannelPayload(input.message);
 
     const dispatched = await this.dispatchPort.dispatchInboundMessage({
       platform,
@@ -667,6 +761,12 @@ export class ChannelInboundRouterService {
       message: input.message,
       existingSessionId: existing?.sessionId ?? null,
       routeRuleId: route.rule.id,
+      fencedMessage,
+      trustTier,
+      trustLockdown,
+      ...(input.externalMessageId
+        ? { externalMessageId: input.externalMessageId }
+        : {}),
     });
 
     // 若旧绑定会话已终态、派发端口回退新建了新会话，则同步轮换线程绑定并重置回执状态，
@@ -691,6 +791,8 @@ export class ChannelInboundRouterService {
         sessionId: rotated.sessionId,
         reusedSession: false,
         dispatchStatus: dispatched.status,
+        trustTier,
+        trustLockdown,
       };
     }
 
@@ -710,6 +812,8 @@ export class ChannelInboundRouterService {
       sessionId: bound.binding.sessionId,
       reusedSession: dispatched.reusedSession || bound.reused,
       dispatchStatus: dispatched.status,
+      trustTier,
+      trustLockdown,
     };
   }
 

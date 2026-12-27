@@ -25,6 +25,8 @@ import Redis from "ioredis";
 export const MIN_COOLDOWN_SECONDS = 10;
 /** 冷却秒数上限。 */
 export const MAX_COOLDOWN_SECONDS = 600;
+/** 单次显式覆写冷却秒数上限（24 小时，对齐手动熔断板最大 TTL）。 */
+export const MAX_FAILURE_TTL_OVERRIDE_SECONDS = 86_400;
 /** 默认冷却 60s。 */
 export const DEFAULT_COOLDOWN_SECONDS = 60;
 
@@ -240,17 +242,43 @@ export class AiProviderHealthService implements OnModuleDestroy {
   }
 
   /**
-   * 记一次失败：进入冷却 `cooldownSeconds`，连续失败计数 +1。
+   * 记一次失败：进入冷却（默认 `cooldownSeconds`，支持显式 `ttlSecondsOverride` 覆写），连续失败计数 +1。
+   * 当显式传入 `ttlSecondsOverride`（如手动熔断 `trip`）时，以该 TTL 为准写入 Redis 与本地镜像，跨副本生效；
+   * 缺省时保留已存在的更长冷却窗口，避免常规失败缩短运维手动拉闸的 TTL。
    * 失败记账本身失败（Redis 写不进）不抛——调用链继续走备选。
    */
-  async recordFailure(providerId: string, errorKind: string): Promise<void> {
+  async recordFailure(
+    providerId: string,
+    errorKind: string,
+    ttlSecondsOverride?: number,
+  ): Promise<void> {
     const now = Date.now();
+    const hasExplicitOverride =
+      typeof ttlSecondsOverride === "number" &&
+      Number.isFinite(ttlSecondsOverride) &&
+      ttlSecondsOverride > 0;
+    const baseTtlSeconds = hasExplicitOverride
+      ? Math.min(
+          MAX_FAILURE_TTL_OVERRIDE_SECONDS,
+          Math.max(1, Math.floor(ttlSecondsOverride)),
+        )
+      : this.cooldownSeconds;
     const prev = await this.readRecord(providerId).catch(
       (): ProviderHealthRecord | null => null,
     );
+    const candidateUntilMs = now + baseTtlSeconds * 1_000;
+    const cooldownUntilMs =
+      !hasExplicitOverride &&
+      prev?.cooldownUntilMs &&
+      prev.cooldownUntilMs > candidateUntilMs
+        ? prev.cooldownUntilMs
+        : candidateUntilMs;
+    const redisTtlSeconds = hasExplicitOverride
+      ? baseTtlSeconds
+      : Math.max(1, Math.ceil((cooldownUntilMs - now) / 1_000));
     const record: ProviderHealthRecord = {
       consecutiveFailures: (prev?.consecutiveFailures ?? 0) + 1,
-      cooldownUntilMs: now + this.cooldownSeconds * 1_000,
+      cooldownUntilMs,
       lastErrorKind: errorKind,
       updatedAt: new Date(now).toISOString(),
     };
@@ -263,7 +291,7 @@ export class AiProviderHealthService implements OnModuleDestroy {
         this.redisKey(providerId),
         JSON.stringify(record),
         "EX",
-        this.cooldownSeconds,
+        redisTtlSeconds,
       );
     } catch {
       // 保留本地镜像；Redis 写失败不影响调用

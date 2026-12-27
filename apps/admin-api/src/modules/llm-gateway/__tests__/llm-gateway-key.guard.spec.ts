@@ -108,4 +108,34 @@ describe("LlmGatewayKeyGuard", () => {
       ctx2.switchToHttp().getRequest<Record<string, unknown>>().gatewayPolicy,
     ).toBeNull();
   });
+
+  it("Wave 55：Anthropic SDK x-api-key: acf_... 可通过鉴权，非 acf_ 前缀仍拒", async () => {
+    const apiKeys = makeApiKeys({ apiKey: KEY });
+    const guard = new LlmGatewayKeyGuard(
+      apiKeys as never,
+      makePolicy(null) as never,
+    );
+    const req: Record<string, unknown> = {
+      headers: { "x-api-key": "acf_anthropic_key_123" },
+    };
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => req }),
+    } as ExecutionContext;
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    expect(apiKeys.authenticate).toHaveBeenCalledWith("acf_anthropic_key_123");
+    expect(req.gatewayPrincipal).toMatchObject({
+      apiKeyId: 7,
+      userId: 3,
+      keyPrefix: "acf_abcd",
+    });
+
+    const badCtx = {
+      switchToHttp: () => ({
+        getRequest: () => ({ headers: { "x-api-key": "sk-ant-not-acf" } }),
+      }),
+    } as ExecutionContext;
+    await expect(guard.canActivate(badCtx)).rejects.toMatchObject({
+      errorCode: "LLM_GATEWAY_KEY_INVALID",
+    });
+  });
 });

@@ -305,6 +305,57 @@ describe("reversible-masker.util", () => {
 
     ctx.destroy();
   });
+
+  it("StreamingUnmasker jsonStringEscape keeps streamed tool-call JSON valid for multi-line PEM keys, quotes, and backslashes", () => {
+    const policy = enabledPolicy();
+    const ctx = new MaskingSessionContext(computePolicyFingerprint(policy));
+
+    const pemKey = [
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "MIIEowIBAAKCAQEAtestLineOne",
+      "MIIEowIBAAKCAQEAtestLineTwo",
+      "-----END RSA PRIVATE KEY-----",
+    ].join("\n");
+    const quotedSecret = `pass"with\\slash\nline2`;
+
+    const pemToken = ctx.getOrCreateToken(
+      "SECRET",
+      pemKey,
+      "secret",
+      200,
+    ).token!;
+    const quoteToken = ctx.getOrCreateToken(
+      "SECRET",
+      quotedSecret,
+      "secret",
+      200,
+    ).token!;
+
+    const streamedRawArgs = JSON.stringify({
+      privateKey: pemToken,
+      password: quoteToken,
+      nested: { ok: true },
+    });
+
+    // Stream 1 char at a time to test chunk boundary slicing inside placeholders
+    const unmasker = new StreamingUnmasker(ctx, { jsonStringEscape: true });
+    let rebuilt = "";
+    for (const ch of streamedRawArgs) {
+      rebuilt += unmasker.push(ch);
+    }
+    rebuilt += unmasker.flush();
+
+    const parsed = JSON.parse(rebuilt) as {
+      privateKey: string;
+      password: string;
+      nested: { ok: boolean };
+    };
+    expect(parsed.privateKey).toBe(pemKey);
+    expect(parsed.password).toBe(quotedSecret);
+    expect(parsed.nested).toEqual({ ok: true });
+
+    ctx.destroy();
+  });
 });
 
 describe("LlmMaskingService", () => {

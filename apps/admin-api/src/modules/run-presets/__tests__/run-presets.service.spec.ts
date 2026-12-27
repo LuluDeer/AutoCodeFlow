@@ -228,6 +228,25 @@ describe("RunPresetsService", () => {
     expect(result).toEqual({ kind: "sop_assignment", id: "job" });
   });
 
+  it("SOP 派发（POST /run-presets/run 与预设运行）透传规范化后的参数 values 至 sopService.assign (P0-2)", async () => {
+    const { service, sop } = fixture();
+    const adhocRes = await service.runAdhoc(peer, {
+      targetKind: "sop",
+      targetId: "s",
+      paramsSchema: [{ name: "env", label: "环境", type: "text" }],
+      values: { env: "prod" },
+      executorId: "worker-1",
+    });
+    expect(adhocRes).toEqual({ kind: "sop_assignment", id: "job" });
+    expect(sop.assign).toHaveBeenCalledWith({
+      sopId: "s",
+      executorId: "worker-1",
+      assignedBy: "user:8",
+      params: { env: "prod" },
+      audit: { userId: 8, username: "bob", ip: null },
+    });
+  });
+
   it.each([undefined, "missing"])(
     "缺失执行器不指派或写成功审计：%s",
     async (executorAddress) => {

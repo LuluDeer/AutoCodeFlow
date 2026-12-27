@@ -979,4 +979,99 @@ describe("R70-A1 · 澄清/交付审计行的 detail 带 sopId（审计页深链
       ].sort(),
     );
   });
+
+  it("assign 透传并脱敏运行时 params，在 pollPending 中渲染正文与下发 params，且审计仅记 paramKeys (P0-2)", async () => {
+    const h = harness({
+      sop: {
+        status: "published",
+        currentVersion: "1.0.0",
+        bodyMarkdown: "Deploy {{service}} to {{env}} with {{untouched}}",
+      },
+      version: {
+        ...VERSION_ROW,
+        bodyMarkdown: "Deploy {{service}} to {{env}} with {{untouched}}",
+      },
+      assignment: {
+        id: "as-new",
+        status: "assigned",
+        pulledAt: null,
+        progressJson: null,
+      },
+    });
+    // 让 clarifications.createQueryBuilder 返回空列表以便 pollPending 完整跑完
+    (h.clarifications as Any).createQueryBuilder = jest.fn(() => ({
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn(async () => []),
+    }));
+
+    const assigned = await h.service.assign({
+      sopId: "sop-1",
+      executorId: "exec-1",
+      assignedBy: "user:7",
+      params: {
+        env: "prod",
+        service: "billing-api",
+        tokenHint: "sk-live-secret1234567890abcdef",
+      },
+      audit: AUDIT,
+    });
+
+    expect(assigned.progressJson).toEqual({
+      runParams: {
+        env: "prod",
+        service: "billing-api",
+        tokenHint: "[REDACTED]",
+      },
+    });
+
+    // 审计仅记 paramKeys，不记录参数原值
+    const auditPayload = h.auditService.log.mock.calls[0][0];
+    expect(auditPayload.action).toBe("sop.assign");
+    expect(auditPayload.detail.paramKeys).toEqual([
+      "env",
+      "service",
+      "tokenHint",
+    ]);
+    expect(JSON.stringify(auditPayload.detail)).not.toContain("billing-api");
+    expect(JSON.stringify(auditPayload.detail)).not.toContain(
+      "sk-live-secret1234567890abcdef",
+    );
+
+    // pollPending 领取时渲染 {{env}} / {{service}} 并透传 params，未提供占位符保留原样
+    const items = (await h.service.pollPending({
+      executorId: "exec-1",
+    })) as Any[];
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe("assignment");
+    expect(items[0].sop.bodyMarkdown).toBe(
+      "Deploy billing-api to prod with {{untouched}}",
+    );
+    expect(items[0].params).toEqual({
+      env: "prod",
+      service: "billing-api",
+      tokenHint: "[REDACTED]",
+    });
+
+    // 后续进度心跳保留 runParams，不丢失运行参数
+    await h.service.recordProgress({
+      assignmentId: "as-new",
+      executorId: "exec-1",
+      progressJson: { phase: "running", iterations: 1 },
+    });
+    const lastUpdatePatch =
+      h.assignments.update.mock.calls[
+        h.assignments.update.mock.calls.length - 1
+      ][1];
+    expect(lastUpdatePatch.progressJson).toEqual({
+      runParams: {
+        env: "prod",
+        service: "billing-api",
+        tokenHint: "[REDACTED]",
+      },
+      phase: "running",
+      iterations: 1,
+    });
+  });
 });

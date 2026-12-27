@@ -5,6 +5,12 @@ import {
 } from "./ai-sse";
 import { normalizeToolCalls } from "./llm-response";
 import {
+  createStreamDegenerateLoopDetector,
+  isLlmStreamDegenerateLoopError,
+  LlmStreamDegenerateLoopError,
+  type StreamDegenerateLoopOptions,
+} from "./stream-degenerate-loop.util";
+import {
   createStreamStallWatchdog,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   isStreamStallError,
@@ -12,7 +18,14 @@ import {
 } from "./stream-stall-watchdog.util";
 import type { ToolCall } from "./ai.service";
 
-export { DEFAULT_STREAM_IDLE_TIMEOUT_MS, isStreamStallError, StreamStallError };
+export {
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  isLlmStreamDegenerateLoopError,
+  isStreamStallError,
+  LlmStreamDegenerateLoopError,
+  StreamStallError,
+  type StreamDegenerateLoopOptions,
+};
 
 export interface MultimodalStreamHandlers {
   onDelta?: (text: string) => void;
@@ -25,6 +38,12 @@ export interface MultimodalStreamHandlers {
    * 快速失败并销毁流（支持首块前切换备选）。传 `<= 0` 可显式关闭空闲看门狗。
    */
   streamIdleTimeoutMs?: number;
+  /**
+   * 上游退化复读循环守卫（默认开启）。
+   * 检测到周期复读、空白失控或连续重复行时以 `LlmStreamDegenerateLoopError`
+   * 立即中止并销毁流；传 `false` 可显式关闭，或传选项对象覆写阈值。
+   */
+  degenerateLoopGuard?: boolean | StreamDegenerateLoopOptions;
 }
 
 export interface StreamedCompletionResult {
@@ -141,6 +160,16 @@ export async function consumeOpenAiSseStream(
       ? DEFAULT_STREAM_IDLE_TIMEOUT_MS
       : handlers.streamIdleTimeoutMs;
 
+  const loopDetector =
+    handlers.degenerateLoopGuard === false
+      ? null
+      : createStreamDegenerateLoopDetector(
+          typeof handlers.degenerateLoopGuard === "object" &&
+            handlers.degenerateLoopGuard !== null
+            ? handlers.degenerateLoopGuard
+            : undefined,
+        );
+
   let content = "";
   let reasoning = "";
   let finishReason: string | undefined;
@@ -159,6 +188,7 @@ export async function consumeOpenAiSseStream(
       if (delta.usage) usage = delta.usage;
       if (delta.finishReason) finishReason = delta.finishReason;
       if (delta.reasoning) {
+        loopDetector?.pushReasoning(delta.reasoning);
         reasoning += delta.reasoning;
         try {
           handlers.onReasoningDelta?.(delta.reasoning);
@@ -168,6 +198,12 @@ export async function consumeOpenAiSseStream(
       }
       if (delta.toolCallDeltas && delta.toolCallDeltas.length > 0) {
         for (const tcDelta of delta.toolCallDeltas) {
+          if (tcDelta.argumentsDelta) {
+            loopDetector?.pushToolCallArgs(
+              tcDelta.argumentsDelta,
+              tcDelta.index,
+            );
+          }
           accumulateToolCallDelta(toolCallAcc, tcDelta);
           try {
             handlers.onToolCallDelta?.(tcDelta);
@@ -177,6 +213,7 @@ export async function consumeOpenAiSseStream(
         }
       }
       if (delta.text) {
+        loopDetector?.pushText(delta.text);
         content += delta.text;
         try {
           handlers.onDelta?.(delta.text);
@@ -238,14 +275,15 @@ export async function consumeOpenAiSseStream(
 
     const onEnd = () => {
       if (settled) return;
-      if (buffer.trim().length > 0) {
-        try {
+      try {
+        if (buffer.trim().length > 0) {
           const trailing = parseSseFrames(`${buffer}\n\n`);
           applyFrames(trailing.frames);
-        } catch (err) {
-          fail(err, false);
-          return;
         }
+        loopDetector?.flush();
+      } catch (err) {
+        fail(err, false);
+        return;
       }
       settled = true;
       cleanup();

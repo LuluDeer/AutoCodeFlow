@@ -9,7 +9,10 @@ import {
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import { AuditService, type AuditLogPayload } from "../../audit/audit.service";
-import { SystemConfigService } from "../../config/config.service";
+import {
+  SystemConfigService,
+  type LockedConfigReader,
+} from "../../config/config.service";
 import {
   LLM_GATEWAY_ALIAS_KEYS,
   resolveAliasChain,
@@ -188,39 +191,64 @@ export class CognitiveProfilesService implements OnModuleInit, OnModuleDestroy {
     input: UpdateCognitiveProfilesInput,
     actor?: CognitiveProfilesActor,
   ): Promise<CognitiveProfilesView> {
-    const previous = await this.getConfig();
-    const base = input?.resetToDefaults
-      ? cloneCognitiveProfilesConfig(DEFAULT_COGNITIVE_PROFILES_CONFIG)
-      : previous.config;
+    const executeSave = async (read?: LockedConfigReader) => {
+      // 写路径始终绕过 5 秒内存缓存直读最新库值；在支持 PG 咨询锁的实例上串行化读改写，
+      // 防止并发保存或跨实例更新发生丢失更新（lost update）。
+      const previousLoaded = await this.loadConfigFromStore(read);
+      const previousConfig = previousLoaded.config;
+      const previousFingerprint =
+        computeCognitiveProfilesFingerprint(previousConfig);
+      const base = input?.resetToDefaults
+        ? cloneCognitiveProfilesConfig(DEFAULT_COGNITIVE_PROFILES_CONFIG)
+        : previousConfig;
 
-    const normalized = validateAndNormalizeCognitiveProfilesConfig(input, base);
-    await this.assertExplicitTargetsNotDenied(normalized);
+      const normalized = validateAndNormalizeCognitiveProfilesConfig(
+        input,
+        base,
+      );
+      await this.assertExplicitTargetsNotDenied(normalized);
 
-    const configFingerprint = computeCognitiveProfilesFingerprint(normalized);
+      const configFingerprint = computeCognitiveProfilesFingerprint(normalized);
 
-    await this.systemConfig.upsert(
-      {
-        key: CognitiveProfilesService.CONFIG_KEY,
-        value: JSON.stringify(normalized),
-        description: "AI 认知角色多模型画像与辅助任务路由策略",
-        valueType: "json",
-      },
-      {
-        userId: actor?.userId,
-        username: actor?.username,
-        ipAddress: actor?.ip,
-      },
-    );
+      await this.systemConfig.upsert(
+        {
+          key: CognitiveProfilesService.CONFIG_KEY,
+          value: JSON.stringify(normalized),
+          description: "AI 认知角色多模型画像与辅助任务路由策略",
+          valueType: "json",
+        },
+        {
+          userId: actor?.userId,
+          username: actor?.username,
+          ipAddress: actor?.ip,
+        },
+      );
 
-    const customizedSlots = new Set<CognitiveModelSlot>(COGNITIVE_MODEL_SLOTS);
-    this.cache = {
-      config: cloneCognitiveProfilesConfig(normalized),
-      configFingerprint,
-      customizedSlots,
-      expiresAt: Date.now() + CognitiveProfilesService.CACHE_TTL_MS,
+      return {
+        previousConfig,
+        previousFingerprint,
+        normalized,
+        configFingerprint,
+      };
     };
 
-    const changedSlots = diffChangedTargets(previous.config, normalized);
+    const {
+      previousConfig,
+      previousFingerprint,
+      normalized,
+      configFingerprint,
+    } =
+      typeof this.systemConfig?.withAdvisoryLock === "function"
+        ? await this.systemConfig.withAdvisoryLock(
+            CognitiveProfilesService.CONFIG_KEY,
+            (lockedRead) => executeSave(lockedRead),
+          )
+        : await executeSave();
+
+    // 提交后失效内存缓存，确保后续读路径重新从持久层/锁后最新态装载。
+    this.invalidateCache();
+
+    const changedSlots = diffChangedTargets(previousConfig, normalized);
     await this.writeAudit({
       action: CognitiveProfilesService.AUDIT_ACTION_UPDATE,
       resource: CognitiveProfilesService.AUDIT_RESOURCE,
@@ -238,7 +266,7 @@ export class CognitiveProfilesService implements OnModuleInit, OnModuleDestroy {
           normalized.slots.auto_review.allowDowngrade,
         ),
         configFingerprint,
-        previousFingerprint: previous.configFingerprint,
+        previousFingerprint,
       },
     });
 
@@ -682,14 +710,14 @@ export class CognitiveProfilesService implements OnModuleInit, OnModuleDestroy {
     return null;
   }
 
-  private async loadConfigFromStore(): Promise<{
+  private async loadConfigFromStore(read?: LockedConfigReader): Promise<{
     config: CognitiveProfilesConfig;
     customizedSlots: Set<CognitiveModelSlot>;
   }> {
     try {
-      const row = await this.systemConfig.findOne(
-        CognitiveProfilesService.CONFIG_KEY,
-      );
+      const row = read
+        ? await read(CognitiveProfilesService.CONFIG_KEY)
+        : await this.systemConfig.findOne(CognitiveProfilesService.CONFIG_KEY);
       if (!row?.value) {
         return {
           config: cloneCognitiveProfilesConfig(

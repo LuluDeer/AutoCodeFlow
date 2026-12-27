@@ -228,4 +228,149 @@ describe("extractImMessage — 平台隔离与 fail-closed", () => {
     body.event.message.content = "{not-json";
     expect(extractImMessage("feishu", body)?.text).toBe("{not-json");
   });
+
+  it("钉钉 payload 提取 senderStaffId / conversationId / msgId / text.content / isInAtList / conversationType", () => {
+    const dingtalkBody = {
+      senderStaffId: "staff-001",
+      senderId: "$:LWCP_v1:$fallback",
+      senderNick: "李四",
+      conversationId: "cid_ops_01",
+      msgId: "msg_dt_99",
+      conversationType: "2",
+      isInAtList: true,
+      text: { content: " 帮我排查线上 500 告警 " },
+    };
+    expect(extractImMessage("dingtalk", dingtalkBody)).toEqual({
+      platform: "dingtalk",
+      senderId: "staff-001",
+      text: "帮我排查线上 500 告警",
+      chatId: "cid_ops_01",
+      messageId: "msg_dt_99",
+      senderDisplay: "李四",
+      isGroupChat: true,
+      mentionedBot: true,
+    });
+  });
+
+  it("钉钉缺 senderStaffId 时回退 senderId，私聊 conversationType=1 标记 isGroupChat=false，机器人自回环置 isBotSelf", () => {
+    expect(
+      extractImMessage("dingtalk", {
+        senderId: "$:LWCP_v1:$bot_self",
+        chatbotUserId: "$:LWCP_v1:$bot_self",
+        conversationId: "cid_dm_1",
+        conversationType: "1",
+        isInAtList: false,
+        text: { content: "回执文本" },
+      }),
+    ).toEqual({
+      platform: "dingtalk",
+      senderId: "$:LWCP_v1:$bot_self",
+      text: "回执文本",
+      chatId: "cid_dm_1",
+      isGroupChat: false,
+      mentionedBot: false,
+      isBotSelf: true,
+    });
+  });
+
+  it("Slack Events API 提取 event.user / event.channel / event.thread_ts / event.ts / event.text", () => {
+    const slackBody = {
+      type: "event_callback",
+      event: {
+        type: "app_mention",
+        user: "U012345",
+        channel: "C098765",
+        channel_type: "channel",
+        thread_ts: "1700000000.000100",
+        ts: "1700000010.000200",
+        text: "<@U_BOT> 每月5号导出销售报表",
+      },
+    };
+    expect(extractImMessage("slack", slackBody)).toEqual({
+      platform: "slack",
+      senderId: "U012345",
+      text: "<@U_BOT> 每月5号导出销售报表",
+      chatId: "C098765",
+      threadId: "1700000000.000100",
+      messageId: "1700000010.000200",
+      isGroupChat: true,
+      mentionedBot: true,
+    });
+  });
+
+  it("Slack 无 thread_ts 时 threadId 回退 event.ts，且 bot_id / bot_message 置 isBotSelf=true", () => {
+    expect(
+      extractImMessage("slack", {
+        type: "event_callback",
+        event: {
+          type: "message",
+          subtype: "bot_message",
+          bot_id: "B99999",
+          channel: "D012345",
+          ts: "1700000020.000300",
+          text: "自动通知回执",
+        },
+      }),
+    ).toEqual({
+      platform: "slack",
+      senderId: "B99999",
+      text: "自动通知回执",
+      chatId: "D012345",
+      threadId: "1700000020.000300",
+      messageId: "1700000020.000300",
+      isGroupChat: false,
+      isBotSelf: true,
+    });
+  });
+
+  it("[反证] 钉钉与 Slack 跨平台隔离 + Slack url_verification 不得落入消息提取", () => {
+    expect(extractImMessage("dingtalk", wecomBody())).toBeNull();
+    expect(extractImMessage("dingtalk", feishuBody())).toBeNull();
+    expect(extractImMessage("slack", feishuBody())).toBeNull();
+    expect(extractImMessage("slack", wecomBody())).toBeNull();
+    expect(
+      extractImMessage("slack", {
+        type: "url_verification",
+        challenge: "slack-challenge-token",
+      }),
+    ).toBeNull();
+  });
+
+  it("Slack / 飞书 v2 body url_verification challenge 识别与安全回显（空串/超长/控制符/冲突均 fail-closed）", () => {
+    const validBody = {
+      type: "url_verification",
+      challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P",
+    };
+    expect(isChallengeRequest({}, validBody)).toBe(true);
+    expect(buildChallengeResponse({}, validBody)).toBe(validBody.challenge);
+
+    // 空 challenge 识别为 challenge 请求但回显 fail-closed
+    expect(
+      isChallengeRequest({}, { type: "url_verification", challenge: "" }),
+    ).toBe(true);
+    expect(
+      buildChallengeResponse({}, { type: "url_verification", challenge: "" }),
+    ).toBeNull();
+
+    // 含 CR/LF 控制符或超长 fail-closed
+    expect(
+      buildChallengeResponse(
+        {},
+        { type: "url_verification", challenge: "bad\r\nheader: x" },
+      ),
+    ).toBeNull();
+    expect(
+      buildChallengeResponse(
+        {},
+        {
+          type: "url_verification",
+          challenge: "a".repeat(IM_CHALLENGE_MAX + 1),
+        },
+      ),
+    ).toBeNull();
+
+    // query 与 body 同时带 challenge 冲突 fail-closed
+    expect(isChallengeRequest({ echostr: "wecom" }, validBody)).toBe(false);
+    expect(buildChallengeResponse({ echostr: "wecom" }, validBody)).toBeNull();
+  });
 });
