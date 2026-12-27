@@ -24,7 +24,7 @@ import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import {
-  AccessibleEmployeeListDto,
+  GoalAccessibleEmployeeListDto,
   AddMilestoneDto,
   CreateGoalDto,
   GoalDetailDto,
@@ -60,10 +60,10 @@ export class EmployeeGoalController {
 
   @Get("accessible-employees")
   @ApiOperation({ summary: "当前用户可访问的员工（目标选择器用）" })
-  @ApiOkResponse({ type: AccessibleEmployeeListDto })
+  @ApiOkResponse({ type: GoalAccessibleEmployeeListDto })
   async accessibleEmployees(
     @CurrentUser() user: AuthUser,
-  ): Promise<AccessibleEmployeeListDto> {
+  ): Promise<GoalAccessibleEmployeeListDto> {
     const data = await this.svc.listAccessibleEmployees(user);
     return { data };
   }

@@ -8,7 +8,7 @@ import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import type { AuditService } from "../../audit/audit.service";
 import { UserRole } from "../../users/entities/user.entity";
-import { GapRadarQueryDto, PromoteMemoryDto } from "../dto/gap-radar.dto";
+import { GapRadarQueryDto, PromoteGapMemoryDto } from "../dto/gap-radar.dto";
 import { CapabilityGapRadarController } from "../gap-radar.controller";
 import {
   CapabilityGapRadarService,
@@ -821,7 +821,7 @@ describe("CapabilityGapRadarController authz & DTO contracts", () => {
     });
     expect((await validate(invalidQuery)).length).toBeGreaterThan(0);
 
-    const validPromote = plainToInstance(PromoteMemoryDto, {
+    const validPromote = plainToInstance(PromoteGapMemoryDto, {
       memoryId: MEM_1,
       targetKind: "sop_draft",
       title: "Safe Title",
@@ -829,7 +829,7 @@ describe("CapabilityGapRadarController authz & DTO contracts", () => {
     });
     expect(await validate(validPromote)).toHaveLength(0);
 
-    const invalidPromote = plainToInstance(PromoteMemoryDto, {
+    const invalidPromote = plainToInstance(PromoteGapMemoryDto, {
       memoryId: "not-a-uuid",
       targetKind: "invalid_kind",
       title: "x".repeat(161),

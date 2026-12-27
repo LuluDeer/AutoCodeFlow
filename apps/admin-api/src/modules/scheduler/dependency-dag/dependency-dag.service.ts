@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1521 > 900、assembleGraph@L1091 函数体 623 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import {
   BadRequestException,
   Injectable,
@@ -1069,7 +1070,7 @@ export class DependencyDagService {
 
     return this.safeQuery<RawCredentialGrantRow>("credential_grants", sql, [
       credentialIds,
-      now.toISOString(),
+      now,
       MAX_SOURCE_ROWS,
     ]);
   }

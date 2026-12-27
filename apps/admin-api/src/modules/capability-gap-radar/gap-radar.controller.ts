@@ -29,7 +29,7 @@ import { UserRole } from "../users/entities/user.entity";
 import {
   CapabilityGapRadarReportDto,
   GapRadarQueryDto,
-  PromoteMemoryDto,
+  PromoteGapMemoryDto,
   PromoteMemoryResultDto,
 } from "./dto/gap-radar.dto";
 import { CapabilityGapRadarService } from "./gap-radar.service";
@@ -93,7 +93,7 @@ export class CapabilityGapRadarController {
   })
   promoteMemory(
     @Param("employeeId", ParseUuidShapePipe) employeeId: string,
-    @Body() dto: PromoteMemoryDto,
+    @Body() dto: PromoteGapMemoryDto,
     @CurrentUser() user?: RequestUser,
   ): Promise<PromoteMemoryResultDto> {
     return this.service.promoteMemoryToSopDraft(employeeId, dto, user);

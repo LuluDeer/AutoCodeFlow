@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1138 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import {
   BadRequestException,
   Inject,
@@ -807,7 +808,7 @@ export class BudgetForecastService {
         WHERE "createdAt" >= $1
         GROUP BY ("createdAt" AT TIME ZONE 'UTC')::date
         ORDER BY "day" ASC`,
-      [since.toISOString()],
+      [since],
     );
     const map = new Map<string, bigint>();
     for (const row of rows) {
@@ -878,7 +879,7 @@ export class BudgetForecastService {
           WHERE "createdAt" >= $1
           GROUP BY "apiKeyId", ("createdAt" AT TIME ZONE 'UTC')::date
           ORDER BY "day" ASC`,
-        [sevenDaysAgo.toISOString()],
+        [sevenDaysAgo],
       ),
       this.tryQuery<KeyHourlySpikeDbRow>(
         `SELECT "apiKeyId",
@@ -887,7 +888,7 @@ export class BudgetForecastService {
            FROM "llm_gateway_call_logs"
           WHERE "createdAt" >= $2
           GROUP BY "apiKeyId"`,
-        [oneHourAgo.toISOString(), sevenDaysAgo.toISOString()],
+        [oneHourAgo, sevenDaysAgo],
       ),
       this.tryQuery<{ id: number; name: string | null }>(
         `SELECT "id", "name" FROM "api_keys"`,
@@ -961,7 +962,7 @@ export class BudgetForecastService {
                  FROM "llm_gateway_call_logs"
                 WHERE "createdAt" >= $1
                 GROUP BY "apiKeyId"`,
-              [win.periodStart.toISOString()],
+              [win.periodStart],
             )
           : await this.tryQuery<KeySpendDbRow>(
               `SELECT "apiKeyId",

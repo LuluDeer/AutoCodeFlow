@@ -29,6 +29,7 @@ import { CreateOrchestrationGraph1790000000243 } from "../../../migrations/17900
 import { CreateOrchestrationRun1790000000244 } from "../../../migrations/1790000000244-CreateOrchestrationRun";
 import { CreateAgentCheckpoint1790000000245 } from "../../../migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../../../migrations/1790000000246-CreateOrchestrationTraceSpan";
+import { AddOrchestrationEdgeMapping1790000000400 } from "../../../migrations/1790000000400-AddOrchestrationEdgeMapping";
 
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
@@ -448,6 +449,7 @@ beforeAll(async () => {
     new CreateOrchestrationRun1790000000244(),
     new CreateAgentCheckpoint1790000000245(),
     new CreateOrchestrationTraceSpan1790000000246(),
+    new AddOrchestrationEdgeMapping1790000000400(),
   ];
   for (const migration of migrations) await migration.up(qr);
 
@@ -534,6 +536,7 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
       new CreateOrchestrationRun1790000000244(),
       new CreateAgentCheckpoint1790000000245(),
       new CreateOrchestrationTraceSpan1790000000246(),
+      new AddOrchestrationEdgeMapping1790000000400(),
     ];
     for (const migration of migrations) {
       await migration.up(qr);

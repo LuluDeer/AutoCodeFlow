@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1512 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { createHash } from "node:crypto";
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
@@ -796,7 +797,7 @@ export class CompliancePostureService {
            COUNT(*) FILTER (WHERE "action" = 'block')::int AS "blockedHits30d"
          FROM "guardrail_hits"
         WHERE "createdAt" >= $1`,
-        [thirtyDaysAgo.toISOString()],
+        [thirtyDaysAgo],
       ),
     ]);
 
@@ -897,10 +898,8 @@ export class CompliancePostureService {
     expiringWithinDays: number,
   ): Promise<ComplianceControlResultDto> {
     const meta = CONTROL_METAS.credential_hygiene;
-    const nowIso = now.toISOString();
-    const cutoffIso = new Date(
-      now.getTime() + expiringWithinDays * DAY_MS,
-    ).toISOString();
+    const nowDate = now;
+    const cutoffDate = new Date(now.getTime() + expiringWithinDays * DAY_MS);
 
     const [credRes, keyRes] = await Promise.allSettled([
       this.dataSource.query(
@@ -910,7 +909,7 @@ export class CompliancePostureService {
            COUNT(*) FILTER (WHERE "revokedAt" IS NULL AND "expiresAt" IS NOT NULL AND "expiresAt" > $1 AND "expiresAt" <= $2)::int AS "expiringCredentials",
            COUNT(*) FILTER (WHERE "revokedAt" IS NULL AND "refreshState" = 'failed')::int AS "refreshFailedCredentials"
          FROM "user_credentials"`,
-        [nowIso, cutoffIso],
+        [nowDate, cutoffDate],
       ),
       this.dataSource.query(
         `SELECT
@@ -918,7 +917,7 @@ export class CompliancePostureService {
            COUNT(*) FILTER (WHERE "revokedAt" IS NULL AND "expiresAt" IS NOT NULL AND "expiresAt" <= $1)::int AS "expiredApiKeys",
            COUNT(*) FILTER (WHERE "revokedAt" IS NULL AND "expiresAt" IS NOT NULL AND "expiresAt" > $1 AND "expiresAt" <= $2)::int AS "expiringApiKeys"
          FROM "api_keys"`,
-        [nowIso, cutoffIso],
+        [nowDate, cutoffDate],
       ),
     ]);
 
@@ -1191,7 +1190,7 @@ export class CompliancePostureService {
     if (activeApiKeys > 0) {
       capsPoints =
         Math.round((cappedApiKeys / activeApiKeys) * 40) +
-        (activeAllocations > 0 ? 10 : cappedApiKeys === activeApiKeys ? 10 : 0);
+        (activeAllocations > 0 ? 10 : cappedApiKeys === activeApiKeys ? 10 : 0); // constant-time-exempt: API Key 数量计数比较，非凭据值
     } else {
       capsPoints = activeAllocations > 0 ? 50 : 35;
     }
@@ -1691,12 +1690,8 @@ export class CompliancePostureService {
     now: Date,
   ): Promise<ComplianceControlResultDto> {
     const meta = CONTROL_METAS.audit_chain_and_evidence_readiness;
-    const thirtyDaysAgoIso = new Date(
-      now.getTime() - 30 * DAY_MS,
-    ).toISOString();
-    const ninetyDaysAgoIso = new Date(
-      now.getTime() - 90 * DAY_MS,
-    ).toISOString();
+    const thirtyDaysAgoDate = new Date(now.getTime() - 30 * DAY_MS);
+    const ninetyDaysAgoDate = new Date(now.getTime() - 90 * DAY_MS);
 
     const [auditRes, packRes] = await Promise.allSettled([
       this.dataSource.query(
@@ -1705,7 +1700,7 @@ export class CompliancePostureService {
            COUNT(*) FILTER (WHERE "rowHash" IS NOT NULL)::int AS "hashedAuditLogs30d"
          FROM "audit_logs"
         WHERE "createdAt" >= $1`,
-        [thirtyDaysAgoIso],
+        [thirtyDaysAgoDate],
       ),
       this.dataSource.query(
         `SELECT
@@ -1713,7 +1708,7 @@ export class CompliancePostureService {
            COUNT(*) FILTER (WHERE "status" = 'sealed')::int AS "sealedPacks",
            COUNT(*) FILTER (WHERE "created_at" >= $1)::int AS "recentPacks90d"
          FROM "evidence_packs"`,
-        [ninetyDaysAgoIso],
+        [ninetyDaysAgoDate],
       ),
     ]);
 

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2872 > 900、evaluateHardBoundary@L1265 函数体 394 行 > 300、@Injectable PolicyExplainService 构造器 9 个位置参数 > 8）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { randomUUID } from "crypto";
 import { isIP } from "node:net";
 import { Injectable, Logger, Optional } from "@nestjs/common";
@@ -459,7 +460,7 @@ function findSandboxDeniedCommandMatch(
       const denied = rawDenied.trim().toLowerCase();
       if (!denied) continue;
       if (
-        denied === primaryToken ||
+        denied === primaryToken || // constant-time-exempt: 比对命令首词（命令白名单解析），非凭据
         denied === basename ||
         cleaned === denied ||
         cleaned.startsWith(`${denied} `) ||

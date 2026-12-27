@@ -429,10 +429,15 @@ describe("ToolExecutorService 安全与溢写回归（BUG-BE-02 / 03 / 10 / 12�
       };
 
       const runWithSession = async (session: AgentSession) => {
-        const tryConsumeMatch = jest.fn(async (_ctx: { projectId?: string | null; employeeId?: string | null }) => ({
-          matched: false as const,
-          approval: null,
-        }));
+        const tryConsumeMatch = jest.fn(
+          async (_ctx: {
+            projectId?: string | null;
+            employeeId?: string | null;
+          }) => ({
+            matched: false as const,
+            approval: null,
+          }),
+        );
         const ports = createEmptyToolExecutorExtensionPorts();
         ports.durableApprovals = { tryConsumeMatch } as never;
         await tryConsumeDurableApprovalIfNeeded(ports, {
@@ -496,7 +501,9 @@ describe("ToolExecutorService 安全与溢写回归（BUG-BE-02 / 03 / 10 / 12�
           data: { code: 403 },
         },
       });
-      const runHooks = jest.fn(async (_event: string, _payload: unknown) => makeHookSummary("allow"));
+      const runHooks = jest.fn(async (_event: string, _payload: unknown) =>
+        makeHookSummary("allow"),
+      );
       svc.setLifecycleHooks({ runHooks } as never);
 
       await svc.execute(
@@ -522,7 +529,9 @@ describe("ToolExecutorService 安全与溢写回归（BUG-BE-02 / 03 / 10 / 12�
       const { svc } = createHarness({
         apiResult: { isError: true, data: null },
       });
-      const runHooks = jest.fn(async (_event: string, _payload: unknown) => makeHookSummary("allow"));
+      const runHooks = jest.fn(async (_event: string, _payload: unknown) =>
+        makeHookSummary("allow"),
+      );
       svc.setLifecycleHooks({ runHooks } as never);
 
       await svc.execute(
@@ -548,7 +557,9 @@ describe("ToolExecutorService 安全与溢写回归（BUG-BE-02 / 03 / 10 / 12�
       const { svc } = createHarness({
         apiResult: { isError: false, data: { items: [] } },
       });
-      const runHooks = jest.fn(async (_event: string, _payload: unknown) => makeHookSummary("allow"));
+      const runHooks = jest.fn(async (_event: string, _payload: unknown) =>
+        makeHookSummary("allow"),
+      );
       svc.setLifecycleHooks({ runHooks } as never);
 
       await svc.execute(

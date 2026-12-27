@@ -386,12 +386,12 @@ export function shouldKeepExistingApiKey(
   if (trimmed === "") return true;
   if (
     trimmed === "***" ||
-    trimmed === API_KEY_SHORT_MASK ||
-    trimmed === SECRET_MASK_LITERAL
+    trimmed === API_KEY_SHORT_MASK || // constant-time-exempt: 与掩码占位符常量比较，非原始凭据
+    trimmed === SECRET_MASK_LITERAL // constant-time-exempt: 与掩码占位符常量比较，非原始凭据
   ) {
     return true;
   }
-  if (existingPlain && trimmed === maskApiKey(existingPlain)) {
+  if (existingPlain && trimmed === maskApiKey(existingPlain)) { // constant-time-exempt: 与掩码化后的键值比较，非原始凭据
     return true;
   }
   return false;

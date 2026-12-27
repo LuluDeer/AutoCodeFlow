@@ -487,7 +487,7 @@ export class CredentialImpactService {
       ORDER BY g."expiresAt" ASC NULLS LAST, g."createdAt" DESC
       LIMIT $3
       `,
-      [credentialId, now.toISOString(), IMPACT_QUERY_LIMIT],
+      [credentialId, now, IMPACT_QUERY_LIMIT],
     )) as RawActiveGrantRow[];
 
     if (!Array.isArray(rows)) return [];

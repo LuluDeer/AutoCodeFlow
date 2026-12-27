@@ -55,7 +55,7 @@ export class GapRadarQueryDto {
 /**
  * POST /capability-gap-radar/employees/:employeeId/promote-memory request body.
  */
-export class PromoteMemoryDto {
+export class PromoteGapMemoryDto {
   @ApiProperty({
     format: "uuid",
     description: "待升格的员工记忆 UUID（必须归属目标员工）",

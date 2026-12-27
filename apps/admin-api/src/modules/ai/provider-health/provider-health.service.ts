@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1062 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import {
   BadRequestException,
   Inject,
@@ -1010,7 +1011,7 @@ export class ProviderHealthBoardService {
          FROM "ai_usage_ledger"
          WHERE "createdAt" >= $2
          GROUP BY "providerId"`,
-        [fiveMinAgo.toISOString(), oneHourAgo.toISOString()],
+        [fiveMinAgo, oneHourAgo],
       )) as BoardTelemetrySqlRow[];
 
       if (!Array.isArray(rows)) return out;
@@ -1065,7 +1066,7 @@ export class ProviderHealthBoardService {
          WHERE "createdAt" >= $1
            AND "status" = 'succeeded'
          GROUP BY "providerId", "model"`,
-        [windowStart.toISOString(), recentStart.toISOString()],
+        [windowStart, recentStart],
       )) as BurnLedgerSqlRow[];
       return Array.isArray(rows) ? rows : [];
     } catch (err) {

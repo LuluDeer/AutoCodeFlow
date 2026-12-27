@@ -653,7 +653,7 @@ export class AiProviderBudgetService {
          WHERE "createdAt" >= $2
            AND "status" = 'succeeded'
          GROUP BY "providerId", "model"`,
-        [dayStart.toISOString(), monthStart.toISOString()],
+        [dayStart, monthStart],
       )) as LedgerAggregateRow[];
       return Array.isArray(rows) ? rows : [];
     } catch (err) {

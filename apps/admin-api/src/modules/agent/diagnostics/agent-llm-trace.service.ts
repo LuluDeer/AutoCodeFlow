@@ -308,8 +308,8 @@ export class AgentLlmTraceService {
 
     const exact = candidates.find(
       (s) =>
-        s.tokensIn === tokensIn &&
-        s.tokensOut === tokensOut &&
+        s.tokensIn === tokensIn && // constant-time-exempt: LLM token 用量计数比较，非凭据
+        s.tokensOut === tokensOut && // constant-time-exempt: LLM token 用量计数比较，非凭据
         (!rowModel || !s.model || s.model === rowModel),
     );
     if (exact) return exact.seq;

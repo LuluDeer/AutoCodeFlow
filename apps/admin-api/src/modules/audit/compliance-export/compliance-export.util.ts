@@ -853,9 +853,9 @@ export function matchesDomainFilter(
     const token = rawFilter.trim().toLowerCase();
     if (!token) continue;
     if (
-      token === record.pillar ||
-      token === actionDomain ||
-      token === record.source ||
+      token === record.pillar || // constant-time-exempt: 过滤词 token 是 pillar 域标识，非凭据
+      token === actionDomain || // constant-time-exempt: 过滤词 token 是 action 域标识，非凭据
+      token === record.source || // constant-time-exempt: 过滤词 token 是 source 标识，非凭据
       record.action.toLowerCase().startsWith(`${token}.`)
     ) {
       return true;

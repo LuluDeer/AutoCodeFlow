@@ -152,11 +152,21 @@ export class ToolPolicyGateCollaborator implements ToolPolicyGatePort {
   }
 
   async apply(input: ToolPolicyGateApplyInput): Promise<BoundaryVerdict> {
-    const outcome = await this.evaluate(input);
+    const outcome = await this.evaluateInternal(input);
     return outcome.verdict;
   }
 
   async evaluate(
+    input: ToolPolicyGateApplyInput,
+  ): Promise<ToolPolicyGateOutcome> {
+    return this.evaluateInternal(input);
+  }
+
+  /**
+   * 裁决本体（私有实现）：Facade 的 `apply`/`evaluate` 都委托到这里，
+   * 避免协作者内部直调自身的 public 方法（Facade spy 拦不到 self-call）。
+   */
+  private async evaluateInternal(
     input: ToolPolicyGateApplyInput,
   ): Promise<ToolPolicyGateOutcome> {
     const { session, toolName, args, boundaryVerdict, approvedApprovalKey } =

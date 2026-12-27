@@ -461,7 +461,7 @@ describe("AgentRuntimeService.run —— A1 空响应不得收敛为假成功", 
 });
 
 describe("AgentRuntimeService.run —— 闸门在循环开头", () => {
-  it("预算触顶时**不发起任何推理与工具调用**（闸门必须先于副作用）", async () => {
+  it("预算触顶时**不发起任何工具调用与常规推理**（仅允许一次无工具收口摘要）", async () => {
     const toolExecute = jest.fn();
     const h = harness({
       verdict: { ok: false, kind: "steps", message: "步骤超限" },
@@ -484,12 +484,27 @@ describe("AgentRuntimeService.run —— 闸门在循环开头", () => {
       status: "budget_exceeded",
       reason: "步骤超限",
     });
-    expect(h.chatMultimodal).not.toHaveBeenCalled();
+    // W45-3：闸门先于推理/工具副作用；唯一允许的模型调用是单次无工具收口摘要
+    // （tools: [] + toolChoice: "none"），不得携带工具定义或触发工具执行。
+    expect(h.chatMultimodal).toHaveBeenCalledTimes(1);
+    expect(h.llmCall(0)).toMatchObject({
+      tools: [],
+      toolChoice: "none",
+    });
     expect(toolExecute).not.toHaveBeenCalled();
     expect(h.finished[0]).toMatchObject({
       status: "budget_exceeded",
-      patch: { errorMessage: "步骤超限", summary: "预算触顶（steps）" },
+      patch: { errorMessage: "步骤超限", summary: "结论" },
     });
+    expect(h.appended).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "assistant",
+          content: "结论",
+          summary: "预算触顶收口（steps/llm）",
+        }),
+      ]),
+    );
   });
 
   it("每轮都重新判预算（不是只在进入时判一次）", async () => {
@@ -1120,8 +1135,9 @@ describe("AgentRuntimeService —— LLM 分类重试（推理质量轮）", () 
       response: { status: 502 },
     });
     const h = harness({
-      // 会话已跑了 30 分钟的 29:59 → 只剩 1 秒，而首次退避要 1 秒 + 抖动
-      startedAt: new Date(Date.now() - (30 * 60 * 1000 - 200)),
+      // 会话已跑了 30 分钟的 29:35 → 只剩 25 秒：已越过 15s 收口预留缓冲所以
+      // 循环头闸门仍放行，但首次退避配成 60s 会越过 deadlineAt ⇒ 放弃重试。
+      startedAt: new Date(Date.now() - (30 * 60 * 1000 - 25_000)),
       budget: {
         maxSteps: 20,
         maxTokens: 1e9,
@@ -1130,6 +1146,11 @@ describe("AgentRuntimeService —— LLM 分类重试（推理质量轮）", () 
       },
       llm: [badGateway, { content: "不该被消费", toolCalls: [], usage: {} }],
     });
+    h.service.llmRetryOptions = {
+      sleep: async () => undefined,
+      random: () => 0.5,
+      policy: { initialDelayMs: 60_000, maxDelayMs: 60_000, jitterRatio: 0 },
+    };
 
     const out = await h.service.run("sess-1");
 
@@ -1461,66 +1482,72 @@ describe("AgentRuntimeService —— 工具结果重放按 tool_call id 对齐",
 });
 
 describe("AgentRuntimeService —— 批次内墙钟闸（推理质量轮）", () => {
-  it("墙钟已到期 → 一个工具都不执行，全部如实回「未执行（墙钟）」", async () => {
+  it("墙钟在批次内到期 → 一个工具都不执行，全部如实回「未执行（墙钟）」", async () => {
     const execute = jest.fn(async () => ({ content: "ok", truncated: false }));
-    const h = harness({
-      // 会话墙钟已过：预算闸门在循环开头判，但一批调用每个最多 60s——
-      // 十个调用就能跑过上限，期间还在产生副作用。故批次内要重判。
-      startedAt: new Date(Date.now() - 31 * 60 * 1000),
-      budget: {
-        maxSteps: 20,
-        maxTokens: 1e9,
-        wallClockMs: 30 * 60 * 1000,
-        maxToolCalls: 50,
-      },
-      llm: [
-        {
+    const baseNow = Date.now();
+    let offsetMs = 0;
+    const nowSpy = jest
+      .spyOn(Date, "now")
+      .mockImplementation(() => baseNow + offsetMs);
+    try {
+      const h = harness({
+        // 进入循环时剩 20s（> 15s 收口预留缓冲，闸门放行），但一批调用每个最多
+        // 60s——十个调用就能跑过上限，期间还在产生副作用。故批次内要重判：
+        // 本次 LLM 往返把时钟推进 25s，deadlineAt 已过期 ⇒ 整批 skipped。
+        startedAt: new Date(baseNow - (30 * 60 * 1000 - 20_000)),
+        budget: {
+          maxSteps: 20,
+          maxTokens: 1e9,
+          wallClockMs: 30 * 60 * 1000,
+          maxToolCalls: 50,
+        },
+      });
+      h.chatMultimodal.mockImplementationOnce(async () => {
+        offsetMs = 25_000;
+        return {
           content: "",
           toolCalls: [
             { id: "c1", function: { name: "get_task", arguments: "{}" } },
             { id: "c2", function: { name: "trigger_task", arguments: "{}" } },
           ],
           usage: { tokensIn: 1, tokensOut: 1 },
-        },
-        {
-          content: "结论",
-          toolCalls: [],
-          usage: { tokensIn: 1, tokensOut: 1 },
-        },
-      ],
-    });
-    h.service.setToolExecutor({
-      availableTools: jest.fn(async () => [
-        {
-          name: "get_task",
-          description: "d",
-          parameters: {},
-          tier: "read" as const,
-        },
-        {
-          name: "trigger_task",
-          description: "d",
-          parameters: {},
-          tier: "write" as const,
-        },
-      ]),
-      execute,
-    });
+        };
+      });
+      h.service.setToolExecutor({
+        availableTools: jest.fn(async () => [
+          {
+            name: "get_task",
+            description: "d",
+            parameters: {},
+            tier: "read" as const,
+          },
+          {
+            name: "trigger_task",
+            description: "d",
+            parameters: {},
+            tier: "write" as const,
+          },
+        ]),
+        execute,
+      });
 
-    await h.service.run("sess-1");
+      const out = await h.service.run("sess-1");
 
-    expect(execute).not.toHaveBeenCalled();
-    expect(h.recordedToolCalls.map((r) => r.errorMessage)).toEqual([
-      "skipped: wall_clock",
-      "skipped: wall_clock",
-    ]);
-    // 两条说明性应答都在（缺一条就是上游 400），且模型被告知原因
-    const secondCall = h.llmCall(1).messages;
-    expect(
-      secondCall.filter(
-        (m: Any) => m.role === "tool" && String(m.content).includes("墙钟预算"),
-      ),
-    ).toHaveLength(2);
+      expect(execute).not.toHaveBeenCalled();
+      expect(h.recordedToolCalls.map((r) => r.errorMessage)).toEqual([
+        "skipped: wall_clock",
+        "skipped: wall_clock",
+      ]);
+      // 两条说明性应答都在（缺一条就是上游 400）并进入收口摘要轨迹；
+      // 墙钟已到期 ⇒ 循环头闸门不再发起常规推理，只做一次无工具收口。
+      expect(out.status).toBe("budget_exceeded");
+      expect(h.chatMultimodal).toHaveBeenCalledTimes(2);
+      expect(h.llmCall(1)).toMatchObject({ tools: [], toolChoice: "none" });
+      const finalizerUser = String(h.llmCall(1).messages[1]?.content ?? "");
+      expect(finalizerUser.match(/墙钟预算/g) ?? []).toHaveLength(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("墙钟未到期时照常执行（闸门不能误杀正常批次）", async () => {

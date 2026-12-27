@@ -418,7 +418,9 @@ describe("ArtifactHubService list() & stats()", () => {
   });
 
   it("short-circuits incompatible sources for taskId / employeeId / missing viewer", async () => {
-    const query = jest.fn(async (_sql: string, _params?: unknown[]) => [{ cnt: 0 }]);
+    const query = jest.fn(async (_sql: string, _params?: unknown[]) => [
+      { cnt: 0 },
+    ]);
     const svc = new ArtifactHubService({ query } as unknown as DataSource);
 
     // Missing viewer -> fail-closed zero queries

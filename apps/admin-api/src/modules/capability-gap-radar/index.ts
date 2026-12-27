@@ -21,7 +21,7 @@ export {
   GapRadarQueryDto,
   GapRecommendationDto,
   MemoryPromotionCandidateDto,
-  PromoteMemoryDto,
+  PromoteGapMemoryDto,
   PromoteMemoryFrontMatterDto,
   PromoteMemoryResultDto,
 } from "./dto/gap-radar.dto";

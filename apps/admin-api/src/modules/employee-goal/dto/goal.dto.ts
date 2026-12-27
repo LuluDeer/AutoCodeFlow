@@ -393,7 +393,7 @@ export class GoalPageDto {
 }
 
 /** 当前用户可访问的员工（选择器用）。 */
-export class AccessibleEmployeeDto {
+export class GoalAccessibleEmployeeDto {
   @ApiProperty({ format: "uuid", description: "员工 ID" })
   id: string;
 
@@ -402,7 +402,7 @@ export class AccessibleEmployeeDto {
 }
 
 /** 可访问员工列表。 */
-export class AccessibleEmployeeListDto {
-  @ApiProperty({ type: [AccessibleEmployeeDto] })
-  data: AccessibleEmployeeDto[];
+export class GoalAccessibleEmployeeListDto {
+  @ApiProperty({ type: [GoalAccessibleEmployeeDto] })
+  data: GoalAccessibleEmployeeDto[];
 }

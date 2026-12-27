@@ -40,17 +40,14 @@ import { PRESENT_TOOL_SPEC } from "../deliverables/deliverables.tool-specs";
 /**
  * 工具定义（喂给 LLM 的 function-calling schema + 本地执行信息）。
  */
-import {
-  DESCRIBE_MCP_TOOL_SPEC,
-  MCP_META_TOOL_SPECS,
-} from "./mcp-meta-tools";
+import { DESCRIBE_MCP_TOOL_SPEC, MCP_META_TOOL_SPECS } from "./mcp-meta-tools";
 import { AUTONOMY_TOOL_SPECS } from "../autonomy/autonomy-tool-specs";
 import { KB_SEARCH_TOOL_SPEC } from "./kb-search-tool";
 import { REMEMBER_TOOL_SPEC } from "./remember-tool";
 import { READ_ATTACHMENT_TOOL_SPECS } from "../attachments/read-attachment.tool-specs";
 import { WEB_SEARCH_TOOL_SPEC } from "../web-search/web-search-tool.handler";
 import { READ_SPILL_TOOL_SPECS } from "../spill/spill.tool-specs";
-import { ASK_USER_TOOL_SPEC } from "../ask-user/ask-user.tool-handler";
+import { ASK_USER_TOOL_SPEC } from "../ask-user/ask-user.tool-specs";
 export interface AgentToolSpec {
   name: string;
   description: string;

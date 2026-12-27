@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（buildGapRadarReport@L529 函数体 310 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { createHash } from "crypto";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource } from "typeorm";
@@ -10,7 +11,7 @@ import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import { resolveToolCapability } from "../employee/evaluation/tool-capability-map";
 import { UserRole } from "../users/entities/user.entity";
-import type { PromoteMemoryDto } from "./dto/gap-radar.dto";
+import type { PromoteGapMemoryDto } from "./dto/gap-radar.dto";
 import {
   CapabilityGapRadarErrors,
   GAP_RADAR_AUDIT_ACTION_PROMOTE,
@@ -925,7 +926,7 @@ export class CapabilityGapRadarService {
    */
   async promoteMemoryToSopDraft(
     employeeId: string,
-    dto: PromoteMemoryDto,
+    dto: PromoteGapMemoryDto,
     actor?: RequestUser | null,
   ): Promise<PromoteMemoryResult> {
     const employee = await this.requireEmployee(employeeId);
