@@ -1,5 +1,5 @@
-# MCP 工具地图（92 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **92** 个 server.tool，25 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
+# MCP 工具地图（96 个）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **96** 个 server.tool，26 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
 >
 > 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
 
@@ -43,7 +43,7 @@
 
 3. 创建弹窗里的明文 `acf_…` **只显示这一次**（服务端只存 SHA-256），复制后填进 `AUTOCODEFLOW_API_TOKEN`。
 
-API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 92 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`）及 JWT-only 工具（如 `list_expiring_credentials`、`list_orchestration_blueprints` 与 Wave 56 四个 `@Roles(ADMIN, USER)` 工具）需要走路线 B。
+API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 96 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`、`simulate_llm_failover_chaos`）及 JWT-only 工具（如 `list_expiring_credentials`、`list_orchestration_blueprints`、Wave 56 四个与 Wave 57 三个 `@Roles(ADMIN, USER)` 工具）需要走路线 B。
 
 ### 路线 B：用户 JWT（只有它能用 ADMIN-only 工具）
 
@@ -69,7 +69,7 @@ acf config show                                    # 打印配置文件路径
 
 请求侧：30s 超时预算（`REQUEST_TIMEOUT_MS`）；工具调用即对应 REST 端点，因此同样受 scope / RBAC / 限流约束——建议给 Agent 建**独立低权用户或 readonly API Key**，而非共用 ADMIN。
 
-## 工具地图（按注册域分组，共 88 个）
+## 工具地图（按注册域分组，共 96 个）
 
 ### Task 域 — registerTaskTools（0 个）
 
@@ -296,6 +296,15 @@ acf config show                                    # 打印配置文件路径
 | `inspect_cron_fleet_clashes` | windowHours? | 扫描当前用户可见启用态 Cron 整点/半点惊群峰值与确定性 SHA-256 错峰削峰建议（GET /scheduler/cron-governance/fleet-clashes，JWT-only (USER/ADMIN)，只读） |
 | `inspect_capability_surface` | key | 读取已安装能力的规范 7 维声明权限面与确定性 SHA-256 指纹（GET /capabilities/surface/:key/inspect，JWT-only (USER/ADMIN)，只读） |
 | `search_mcp_tools_bm25` | query, serverId?, limit?, tools? | 零依赖 Okapi BM25 延迟 MCP 工具检索（POST /agent/context-tools/search-bm25，JWT-only (USER/ADMIN)，支持 camelCase/snake_case/CJK 与拼写建议，只读） |
+
+### 企业依赖拓扑、能力矩阵、沙箱预检与故障演练域 — registerWave57EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `get_dependency_dag_graph` | projectId? | 跨自动化依赖与触发拓扑 DAG 诊断（GET /scheduler/dependency-dag/graph，JWT-only (USER/ADMIN)，检测 Tarjan SCC 环路、孤立触发器与高扇出 SPOF，64 KiB 脱敏有界返回） |
+| `get_employee_skill_matrix` | environment?, status?, capability?, projectId?, spofOnly?, overlapThresholdPct? | 数字员工能力×环境覆盖矩阵、bus-factor-1 SPOF、Jaccard 角色重叠与零覆盖缺口诊断（GET /employees/skill-matrix，JWT-only (USER/ADMIN)，只读） |
+| `preflight_tool_call_sandbox` | toolName, args?, command?, riskTier?, projectId?, employeeId?, environment? | 单条工具调用四层干跑沙箱预检（POST /agent/tool-sandbox/preflight，JWT-only (USER/ADMIN)，零执行、零写库，返回风险分级与脱敏审计预览） |
+| `simulate_llm_failover_chaos` | disabledProviders?, rateLimitedModels?, latencyPenaltyByProviderMs?, budgetMode?, includeLiveWorkloads?, workloads? | 多 Provider LLM 故障演练与容灾韧性干跑模拟（POST /admin/llm-gateway/fallback-simulator/run，ADMIN only，零配置写与外部 LLM 调用，64 KiB 脱敏有界返回） |
 
 ## 与 REST 的对应关系要点
 

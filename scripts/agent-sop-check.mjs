@@ -1262,6 +1262,12 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "inspect_cron_fleet_clashes",
     "inspect_capability_surface",
     "search_mcp_tools_bm25",
+    // Wave 57 企业依赖拓扑、能力矩阵、沙箱预检与故障演练只读工具组（wave57-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的跨自动化依赖 DAG 拓扑、数字员工能力矩阵、工具调用干跑沙箱预检与多 Provider 故障演练模拟，非内置 Agent 工具面。
+    "get_dependency_dag_graph",
+    "get_employee_skill_matrix",
+    "preflight_tool_call_sandbox",
+    "simulate_llm_failover_chaos",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。

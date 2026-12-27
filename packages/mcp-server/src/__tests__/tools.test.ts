@@ -39,6 +39,7 @@ import {
   registerGovernanceTools,
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -63,6 +64,7 @@ const registerFns = [
   registerGovernanceTools,
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
 ];
 
 function setup(): {
@@ -222,6 +224,11 @@ describe("tool registry surface", () => {
       "inspect_cron_fleet_clashes",
       "inspect_capability_surface",
       "search_mcp_tools_bm25",
+      // Wave 57 enterprise dependency DAG, skill matrix, tool-call sandbox & LLM failover chaos read-only tools (4):
+      "get_dependency_dag_graph",
+      "get_employee_skill_matrix",
+      "preflight_tool_call_sandbox",
+      "simulate_llm_failover_chaos",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });

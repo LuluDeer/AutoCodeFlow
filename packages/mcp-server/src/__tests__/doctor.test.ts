@@ -22,6 +22,7 @@ import {
   registerGovernanceTools,
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
   registerMutexTools,
   registerObservabilityTools,
   registerProjectTools,
@@ -120,10 +121,10 @@ describe("runDoctor", () => {
       executorsOnline: 3,
     });
     expect(textRun.report.policy.tools).toEqual({
-      total: 92,
-      enabled: 73,
+      total: 96,
+      enabled: 77,
       blocked: 19,
-      readonly: { total: 58, enabled: 58, blocked: 0 },
+      readonly: { total: 62, enabled: 62, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 0, blocked: 19 },
     });
@@ -132,7 +133,7 @@ describe("runDoctor", () => {
     expect(textRun.report.policy.prompts).toBe(7);
     expect(textRun.report.warnings).toHaveLength(1);
     expect(textRun.report.warnings[0]).toContain(
-      `${JWT_OR_ADMIN_TOOL_NAMES.length} of 92`,
+      `${JWT_OR_ADMIN_TOOL_NAMES.length} of 96`,
     );
     expect(textRun.report.warnings[0]).toContain("user JWT");
     expect(textRun.output).toContain("[PASS] Connectivity");
@@ -151,7 +152,7 @@ describe("runDoctor", () => {
     expect(jsonRun.output).not.toContain(secretKey);
     const parsed = JSON.parse(jsonRun.output);
     expect(parsed.ok).toBe(true);
-    expect(parsed.policy.tools.total).toBe(92);
+    expect(parsed.policy.tools.total).toBe(96);
     expect(parsed.warnings).toHaveLength(1);
     expect(parsed.warnings[0]).toContain("401/403");
   });
@@ -348,10 +349,10 @@ describe("runDoctor", () => {
     );
     expect(readonlyPolicy.readonlyMode).toBe(true);
     expect(readonlyPolicy.tools).toEqual({
-      total: 92,
-      enabled: 58,
+      total: 96,
+      enabled: 62,
       blocked: 34,
-      readonly: { total: 58, enabled: 58, blocked: 0 },
+      readonly: { total: 62, enabled: 62, blocked: 0 },
       mutating: { total: 15, enabled: 0, blocked: 15 },
       destructive: { total: 19, enabled: 0, blocked: 19 },
     });
@@ -367,10 +368,10 @@ describe("runDoctor", () => {
       "update_task",
     ]);
     expect(allowlistPolicy.tools).toEqual({
-      total: 92,
-      enabled: 75,
+      total: 96,
+      enabled: 79,
       blocked: 17,
-      readonly: { total: 58, enabled: 58, blocked: 0 },
+      readonly: { total: 62, enabled: 62, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 2, blocked: 17 },
     });
@@ -380,10 +381,10 @@ describe("runDoctor", () => {
     );
     expect(wildcardPolicy.allowDestructiveMode).toBe("all");
     expect(wildcardPolicy.tools).toEqual({
-      total: 92,
-      enabled: 92,
+      total: 96,
+      enabled: 96,
       blocked: 0,
-      readonly: { total: 58, enabled: 58, blocked: 0 },
+      readonly: { total: 62, enabled: 62, blocked: 0 },
       mutating: { total: 15, enabled: 15, blocked: 0 },
       destructive: { total: 19, enabled: 19, blocked: 0 },
     });
@@ -496,6 +497,7 @@ describe("runDoctor", () => {
       registerGovernanceTools,
       registerWave55EnterpriseTools,
       registerWave56EnterpriseTools,
+      registerWave57EnterpriseTools,
     ]) {
       fn(wrapped as never, call as never);
     }
@@ -516,6 +518,10 @@ describe("runDoctor", () => {
       "inspect_cron_fleet_clashes",
       "inspect_capability_surface",
       "search_mcp_tools_bm25",
+      "get_dependency_dag_graph",
+      "get_employee_skill_matrix",
+      "preflight_tool_call_sandbox",
+      "simulate_llm_failover_chaos",
     ]) {
       expect(JWT_OR_ADMIN_TOOL_NAMES).toContain(rolesGated);
     }

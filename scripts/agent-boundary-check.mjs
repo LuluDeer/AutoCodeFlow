@@ -686,6 +686,13 @@ console.log("── 1. 工具注册表 ──");
     "inspect_cron_fleet_clashes",
     "inspect_capability_surface",
     "search_mcp_tools_bm25",
+    // Wave 57 企业依赖拓扑、能力矩阵、沙箱预检与故障演练只读工具组（wave57-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/桌面助手/值班巡检）的跨自动化依赖 DAG 拓扑、数字员工能力矩阵、
+    // 工具调用四层干跑沙箱预检与多 Provider LLM 故障演练模拟，非内置 Agent 推理循环默认工具面，刻意排除。
+    "get_dependency_dag_graph",
+    "get_employee_skill_matrix",
+    "preflight_tool_call_sandbox",
+    "simulate_llm_failover_chaos",
   ];
 
   const ungated = mcpNames.filter(

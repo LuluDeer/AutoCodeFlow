@@ -24,6 +24,7 @@ import {
   registerGovernanceTools,
   registerWave55EnterpriseTools,
   registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
   registerTurnaroundTools,
   searchTools as reExported,
   withStructuredToolErrors,
@@ -367,7 +368,7 @@ describe("tool_search — MCP 注册", () => {
  *  - tags:["write"] / tags:["read"] 分别就是 34 / 42 个工具；
  *  - domain 标签 = TOOL_TIERS 的 tier（mutating / destructive / readonly）。
  */
-describe("tool_search — 生产 92 工具面的 access/domain 标签（R35-Q2）", () => {
+describe("tool_search — 生产 96 工具面的 access/domain 标签（R35-Q2）", () => {
   type Handler = (
     args: Record<string, unknown>,
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
@@ -416,6 +417,7 @@ describe("tool_search — 生产 92 工具面的 access/domain 标签（R35-Q2�
       registerGovernanceTools,
       registerWave55EnterpriseTools,
       registerWave56EnterpriseTools,
+      registerWave57EnterpriseTools,
     ]) {
       (fn as (s: never, c: never) => void)(wrapped as never, call);
     }
@@ -464,7 +466,7 @@ describe("tool_search — 生产 92 工具面的 access/domain 标签（R35-Q2�
         .map(([name]) => name),
     );
 
-  it("34 个写工具全部 access=write 且不再带 read；58 个只读工具仍 read（含默认策略过滤与 limit=50 上限验证）", async () => {
+  it("34 个写工具全部 access=write 且不再带 read；62 个只读工具仍 read（含默认策略过滤与 limit=50 上限验证）", async () => {
     const handler = setupFullSurface().get("tool_search")!;
 
     // 默认策略下（includeBlocked=false）：write 仅含 15 个 mutating，19 个 destructive 被过滤
@@ -474,7 +476,7 @@ describe("tool_search — 生产 92 工具面的 access/domain 标签（R35-Q2�
     );
     expect(allowedWriteRows.every((r) => r.allowed)).toBe(true);
 
-    // includeBlocked=true：可检索全部 34 个写工具 + 只读工具按 MAX_LIMIT=50 字典序截断（总只读 58 个）
+    // includeBlocked=true：可检索全部 34 个写工具 + 只读工具按 MAX_LIMIT=50 字典序截断（总只读 62 个）
     const writeRows = await rowsOf(handler, {
       tags: ["write"],
       limit: 50,
@@ -490,14 +492,14 @@ describe("tool_search — 生产 92 工具面的 access/domain 标签（R35-Q2�
       ]),
     );
     expect(writeRows).toHaveLength(34);
-    expect(allReadonlyNames).toHaveLength(58);
+    expect(allReadonlyNames).toHaveLength(62);
     expect(readRows).toHaveLength(50);
     expect(readRows.map((r) => r.name)).toEqual(allReadonlyNames.slice(0, 50));
     expect(writeRows.length + allReadonlyNames.length).toBe(
       Object.keys(TOOL_TIERS).length,
     );
 
-    // 验证超出 limit=50 的尾部只读工具（含 Wave 55 & Wave 56 新增工具）均可通过关键词命中且带 read/readonly 标签
+    // 验证超出 limit=50 的尾部只读工具（含 Wave 55 / Wave 56 / Wave 57 新增工具）均可通过关键词命中且带 read/readonly 标签
     for (const [toolName, keyword] of [
       ["run_control_plane_doctor", "doctor"],
       ["preview_doctor_fix", "doctor fix"],
@@ -507,6 +509,10 @@ describe("tool_search — 生产 92 工具面的 access/domain 标签（R35-Q2�
       ["inspect_cron_fleet_clashes", "cron clashes"],
       ["inspect_capability_surface", "capability surface"],
       ["search_mcp_tools_bm25", "bm25"],
+      ["get_dependency_dag_graph", "dependency dag"],
+      ["get_employee_skill_matrix", "skill matrix"],
+      ["preflight_tool_call_sandbox", "sandbox preflight"],
+      ["simulate_llm_failover_chaos", "failover chaos"],
     ] as const) {
       const hits = await rowsOf(handler, { keyword, tags: ["read"], limit: 20 });
       const hit = hits.find((r) => r.name === toolName);

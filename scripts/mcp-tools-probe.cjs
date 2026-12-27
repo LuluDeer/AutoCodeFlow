@@ -216,8 +216,10 @@ child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
       // 84 → 88（Wave 55 企业巡检与晋升工具组 wave55-enterprise.ts 4 个只读工具：
       // run_control_plane_doctor/preview_doctor_fix/preview_env_promotion/list_orchestration_blueprints）；
       // 88 → 92（Wave 56 企业安全、错峰治理、能力权限面与 BM25 工具组 wave56-enterprise.ts 4 个只读工具：
-      // classify_shell_readonly/inspect_cron_fleet_clashes/inspect_capability_surface/search_mcp_tools_bm25）。
-      const EXPECTED_TOOLS = 92;
+      // classify_shell_readonly/inspect_cron_fleet_clashes/inspect_capability_surface/search_mcp_tools_bm25）；
+      // 92 → 96（Wave 57 企业依赖拓扑、能力矩阵、沙箱预检与故障演练工具组 wave57-enterprise.ts 4 个只读工具：
+      // get_dependency_dag_graph/get_employee_skill_matrix/preflight_tool_call_sandbox/simulate_llm_failover_chaos）。
+      const EXPECTED_TOOLS = 96;
       if (tools.length !== EXPECTED_TOOLS) {
         failures.push(
           `tool count is ${tools.length}, expected ${EXPECTED_TOOLS} — if you added/removed a tool, ` +

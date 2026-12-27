@@ -78,6 +78,10 @@ export const JWT_OR_ADMIN_TOOL_NAMES: readonly string[] = [
   "inspect_cron_fleet_clashes",
   "inspect_capability_surface",
   "search_mcp_tools_bm25",
+  "get_dependency_dag_graph",
+  "get_employee_skill_matrix",
+  "preflight_tool_call_sandbox",
+  "simulate_llm_failover_chaos",
 ] as const;
 
 export type CredentialSource =
