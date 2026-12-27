@@ -101,6 +101,20 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+// ── ResizeObserver 统一桩（2026-12-28）：工作台/命令面板等组件在挂载时
+//    构造 ResizeObserver 以跟踪容器尺寸；jsdom 不实现该 API，导致使用这些
+//    组件（ActivationStatsPage 等）的 20+ 个 vitest 用例在 render 阶段抛
+//    `ReferenceError: ResizeObserver is not defined`、断言找不到元素。
+//    与 matchMedia 同口径在 setup 单点建立最小桩：observe/unobserve/disconnect
+//    全部无副作用，不伪造尺寸回调（jsdom 本就没有布局，伪造反而会引入假信号）。
+if (typeof globalThis !== 'undefined' && !globalThis.ResizeObserver) {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof globalThis.ResizeObserver;
+}
+
 // ── F-21（UIAUDIT P3）：setImmediate 队列排空 ────────────────────────────
 // react-dom 的 scheduler 还有一条 Immediate（setImmediate → performWorkUntilDeadline）
 // 派发路径（并发渲染的分片续排走它）。它不受下面的 setTimeout/act flush 约束，
