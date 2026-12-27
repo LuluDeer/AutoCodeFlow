@@ -81,7 +81,7 @@ const REDACTION_RULES: readonly RedactionRule[] = [
   {
     name: "kv_secret_assignment",
     pattern:
-      /((?:["']?[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|auth[_-]?token|db[_-]?pass(?:word)?|password|passwd)["']?)\s*[:=]\s*)(["']?)([^\s"',;}{]{8,})(\2)/gi,
+      /((?:["']?(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,64}(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|auth[_-]?token|db[_-]?pass(?:word)?|password|passwd)["']?)\s*[:=]\s*)(["']?)([^\s"',;}{]{8,})(\2)/gi,
     replace: (
       full: string,
       prefix: string,

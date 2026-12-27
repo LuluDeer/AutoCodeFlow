@@ -7,12 +7,14 @@ import type { AgentSession } from "../../entities/agent-session.entity";
 import type { AgentSessionService } from "../../runtime/agent-session.service";
 import { AgentAttachmentsService } from "../agent-attachments.service";
 import {
+  PDF_MAX_CMAP_ENTRIES,
   ZipSecurityError,
   extractAttachmentDocument,
   extractPdfDocument,
   extractStructuredCsv,
   extractXlsxDocument,
   filterAttachmentTextByQuery,
+  parsePdfToUnicodeCMap,
   parseSafeZip,
 } from "../attachment-extractor.util";
 import type { AgentSessionAttachment } from "../entities/agent-session-attachment.entity";
@@ -639,6 +641,44 @@ describe("Attachment Multi-Format Extractor (Zero-Dep, Zip-Bomb-Safe)", () => {
       const bombRes = extractPdfDocument(bombPdf);
       expect(bombRes.meta?.status).toBe("rejected_security");
       expect(bombRes.meta?.securityReason).toBe("pdf_bomb");
+    });
+
+    it("caps ToUnicode CMap entries at PDF_MAX_CMAP_ENTRIES across bfchar and bfrange", () => {
+      const ranges: string[] = [];
+      // 140 blocks x 513 entries = 71,820 > 65,536
+      for (let block = 0; block < 140; block += 1) {
+        const start = block * 513;
+        const end = start + 512;
+        ranges.push(
+          `<${start.toString(16).padStart(6, "0")}> <${end.toString(16).padStart(6, "0")}> <0041>`,
+        );
+      }
+      const cmap = [
+        "2 beginbfchar",
+        "<000001> <0041>",
+        "<000002> <0042>",
+        "endbfchar",
+        "140 beginbfrange",
+        ...ranges,
+        "endbfrange",
+      ].join("\n");
+
+      const targetMap = new Map<string, string>();
+      parsePdfToUnicodeCMap(cmap, targetMap);
+      expect(targetMap.size).toBe(PDF_MAX_CMAP_ENTRIES);
+      const overflowRangeKey = (139 * 513)
+        .toString(16)
+        .toUpperCase()
+        .padStart(6, "0");
+      expect(targetMap.has(overflowRangeKey)).toBe(false);
+
+      // Subsequent bfchar / bfrange calls must also stop immediately once capped
+      parsePdfToUnicodeCMap(
+        "1 beginbfchar\n<FFFFFF> <005A>\nendbfchar",
+        targetMap,
+      );
+      expect(targetMap.size).toBe(PDF_MAX_CMAP_ENTRIES);
+      expect(targetMap.has("FFFFFF")).toBe(false);
     });
 
     it("parses RFC-4180 CSV with quoted commas and escaped quotes", () => {

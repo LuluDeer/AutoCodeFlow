@@ -677,6 +677,8 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "ApprovalImController.callback",
         // Wave 4 W4-1：OpenAI 兼容 /v1/chat/completions 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key。
         "LlmGatewayController.chatCompletions",
+        // Wave 55：Anthropic 兼容 /v1/messages 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key（与 chatCompletions 同源鉴权）。
+        "AnthropicMessagesController.createMessage",
         // Wave 42 GW-1：/v1/embeddings 向量透传与 chat 面同源鉴权（@Public + LlmGatewayKeyGuard）。
         "LlmGatewayController.createEmbeddings",
         // Wave 42 AUTO-1：个人自动化入站 webhook（@Public + @WriteGuard scope=public），
@@ -724,6 +726,9 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "AgentFollowupsController.resetWakeRelay",
         "AgentFollowupsController.scheduleWake",
         "AgentFollowupsController.updateTodoStatus",
+        // Wave 53 会话检查点回溯：创建检查点与执行回溯均校验会话属主或 ADMIN 并落 'agent-rewind:write' 证据。
+        "AgentRewindController.createCheckpoint",
+        "AgentRewindController.executeRewind",
         // 会话书签与批量打标签：按当前登录用户专属书签属主校验落证。
         "AgentSessionBookmarksController.batchTag",
         "AgentSessionBookmarksController.upsert",
@@ -738,6 +743,9 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "AgentSessionSharesController.revoke",
         // 会话结构化追问作答：校验会话发起人/参与者属主或 ADMIN 后落写面证据。
         "AskUserController.answer",
+        // Wave 53 上下文压缩预览：更新消息置顶与应用压缩均校验会话属主或 ADMIN 并落 'compaction-preview:write' 证据。
+        "CompactionPreviewController.applyCompaction",
+        "CompactionPreviewController.updatePins",
         // P1 员工本地文件一次性访问：四条写面都先按 `申请行.userId === 当前用户`
         // 锁行（lockRequest 要求 created/bound 态 + 活跃会话 + 节点凭据），
         // create/advance 落 `employee-local-file-access:write` 证据。
@@ -803,6 +811,9 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "SessionWorkspaceController.reorder",
         "SessionWorkspaceController.restore",
         "SessionWorkspaceController.update",
+        // Wave 55 计划卡逐步骤勾选审批与进度追踪：均校验会话写归属或 ADMIN 并落 'agent-session:write' 证据。
+        "StepDecisionsController.applyStepDecisions",
+        "StepDecisionsController.updateStepProgress",
         // 成功后由 ShiftHandoffService 落 'shift-handoff:write' 证据。
         // Wave 4 W4-4：资产移交 5 端点先校验发起人/接收人/属主/ADMIN，成功后落 'asset-transfer:write' 证据。
         "AssetTransferController.preview",

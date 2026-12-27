@@ -35,6 +35,7 @@ export const ZIP_BUNDLE_MAX_CHARS_PER_FILE = 10_000;
 
 export const PDF_MAX_STREAMS = 200;
 export const PDF_MAX_PAGES = 200;
+export const PDF_MAX_CMAP_ENTRIES = 65_536;
 export const PDF_MAX_STREAM_DECOMPRESSED_BYTES = 4 * 1024 * 1024;
 export const PDF_MAX_TOTAL_DECOMPRESSED_BYTES = 10 * 1024 * 1024;
 export const PDF_MAX_COMPRESSION_RATIO = 100;
@@ -1682,17 +1683,27 @@ function estimatePdfPageCount(rawLatin1: string): number {
   return 1;
 }
 
-function parsePdfToUnicodeCMap(
+export function parsePdfToUnicodeCMap(
   cmapText: string,
   targetMap: Map<string, string>,
 ): void {
+  if (targetMap.size >= PDF_MAX_CMAP_ENTRIES) {
+    return;
+  }
+
   // beginbfchar ... endbfchar: <srcHex> <dstHex>
   const bfCharRe = /beginbfchar([\s\S]*?)endbfchar/g;
   let m: RegExpExecArray | null;
   while ((m = bfCharRe.exec(cmapText)) !== null) {
+    if (targetMap.size >= PDF_MAX_CMAP_ENTRIES) {
+      return;
+    }
     const pairRe = /<([0-9a-fA-F]{2,8})>\s*<([0-9a-fA-F]{2,16})>/g;
     let p: RegExpExecArray | null;
     while ((p = pairRe.exec(m[1])) !== null) {
+      if (targetMap.size >= PDF_MAX_CMAP_ENTRIES) {
+        return;
+      }
       targetMap.set(p[1].toUpperCase(), decodeHexUtf16Be(p[2]));
     }
   }
@@ -1700,16 +1711,28 @@ function parsePdfToUnicodeCMap(
   // beginbfrange ... endbfrange: <start> <end> <dstStart>
   const bfRangeRe = /beginbfrange([\s\S]*?)endbfrange/g;
   while ((m = bfRangeRe.exec(cmapText)) !== null) {
+    if (targetMap.size >= PDF_MAX_CMAP_ENTRIES) {
+      return;
+    }
     const rangeRe =
       /<([0-9a-fA-F]{2,8})>\s*<([0-9a-fA-F]{2,8})>\s*<([0-9a-fA-F]{2,16})>/g;
     let r: RegExpExecArray | null;
     while ((r = rangeRe.exec(m[1])) !== null) {
+      if (targetMap.size >= PDF_MAX_CMAP_ENTRIES) {
+        return;
+      }
       const start = parseInt(r[1], 16);
       const end = parseInt(r[2], 16);
+      if (end < start) {
+        continue;
+      }
       const dstStart = parseInt(r[3], 16);
       const srcWidth = r[1].length;
       const span = Math.min(end - start, 512);
       for (let i = 0; i <= span; i++) {
+        if (targetMap.size >= PDF_MAX_CMAP_ENTRIES) {
+          return;
+        }
         const srcHex = (start + i)
           .toString(16)
           .toUpperCase()

@@ -4,16 +4,20 @@ import { DataSource, EntityManager, Repository } from "typeorm";
 
 import {
   isApiKeyUser,
-  type AuthUser,
   type RequestUser,
 } from "../../common/interfaces/auth-user.interface";
 import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
+import { unwrapPgReturningRows } from "../../common/utils/pg-returning.util";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import { EmployeeVersion } from "../employee/entities/employee-version.entity";
 import { EmployeeVersionService } from "../employee/employee-version.service";
+import {
+  parseFrontMatterYaml,
+  validateFrontMatter,
+} from "../sop/sop-frontmatter";
 import { SopService } from "../sop/sop.service";
 import {
   ApproveEvolutionProposalResponseDto,
@@ -90,11 +94,6 @@ function resolveAuditActor(user?: RequestUser | null): {
     userId: user.id,
     username: user.username,
   };
-}
-
-function toAuthUserOrNull(user?: RequestUser | null): AuthUser | null {
-  if (!user || isApiKeyUser(user)) return null;
-  return user;
 }
 
 function isUndefinedTableError(err: unknown): boolean {
@@ -190,7 +189,7 @@ export class EmployeeEvolutionService {
     private readonly stateRepo: Repository<EmployeeReflectionState>,
     private readonly dataSource: DataSource,
     @Optional()
-    private readonly employeeVersionService: EmployeeVersionService | null = null,
+    _employeeVersionService: EmployeeVersionService | null = null,
     @Optional()
     private readonly sopService: SopService | null = null,
     @Optional()
@@ -727,7 +726,7 @@ export class EmployeeEvolutionService {
           nextPatchJson = sopStageResult.updatedPatchJson;
         }
 
-        const updatedRows = (await em.query(
+        const rawUpdated: unknown = await em.query(
           `
           UPDATE "employee_evolution_proposals"
              SET "status" = 'approved',
@@ -751,7 +750,10 @@ export class EmployeeEvolutionService {
             proposalId,
             employeeId,
           ],
-        )) as Record<string, unknown>[];
+        );
+
+        const updatedRows =
+          unwrapPgReturningRows<Record<string, unknown>>(rawUpdated);
 
         if (updatedRows.length === 0) {
           throw EmployeeEvolutionErrors.proposalNotDraft("changed");
@@ -823,7 +825,7 @@ export class EmployeeEvolutionService {
         throw EmployeeEvolutionErrors.proposalNotDraft(proposal.status);
       }
 
-      const updatedRows = (await em.query(
+      const rawUpdated: unknown = await em.query(
         `
         UPDATE "employee_evolution_proposals"
            SET "status" = 'rejected',
@@ -837,7 +839,10 @@ export class EmployeeEvolutionService {
         RETURNING *
         `,
         [resolvedByUserId, now, resolutionNote, proposalId, employeeId],
-      )) as Record<string, unknown>[];
+      );
+
+      const updatedRows =
+        unwrapPgReturningRows<Record<string, unknown>>(rawUpdated);
 
       if (updatedRows.length === 0) {
         throw EmployeeEvolutionErrors.proposalNotDraft("changed");
@@ -943,17 +948,8 @@ export class EmployeeEvolutionService {
     draftDto: ReturnType<typeof buildStagedEmployeeVersionDto>,
     user?: RequestUser | null,
   ): Promise<{ id: string; version: number }> {
-    if (this.employeeVersionService) {
-      const created = await this.employeeVersionService.createDraft(
-        employeeId,
-        draftDto,
-        toAuthUserOrNull(user),
-      );
-      return { id: created.id, version: created.version };
-    }
-
-    // 兜底分支：当独立单元测试未装配 EmployeeVersionService 时，直接按 employee_version
-    // 完整物理列结构插入草稿版本（永不触碰已发布版本与 current_version_id）。
+    // 始终在同一事务 EntityManager `em` 内插入草稿版本，确保后续提案状态 UPDATE 失败时
+    // 整个事务原子回滚、零孤儿草稿；同时永不触碰已发布版本与 current_version_id。
     const maxRows = (await em.query(
       `SELECT COALESCE(MAX("version"), 0)::int AS "maxVersion"
          FROM "employee_version"
@@ -961,9 +957,10 @@ export class EmployeeEvolutionService {
       [employeeId],
     )) as Array<{ maxVersion: number }>;
     const nextVersion = Number(maxRows[0]?.maxVersion ?? 0) + 1;
-    const createdBy = resolveAuditActor(user).username ?? null;
+    const rawCreatedBy = resolveAuditActor(user).username ?? null;
+    const createdBy = rawCreatedBy ? rawCreatedBy.slice(0, 64) : null;
 
-    const inserted = (await em.query(
+    const rawInserted: unknown = await em.query(
       `
       INSERT INTO "employee_version" (
         "employee_id",
@@ -991,7 +988,16 @@ export class EmployeeEvolutionService {
         draftDto.changelog ?? null,
         createdBy,
       ],
-    )) as Array<{ id: string; version: number }>;
+    );
+
+    const inserted = unwrapPgReturningRows<{ id: string; version: number }>(
+      rawInserted,
+    );
+    if (inserted.length === 0) {
+      throw EmployeeEvolutionErrors.invalidPatch(
+        "failed to stage draft employee_version",
+      );
+    }
 
     return {
       id: inserted[0].id,
@@ -1025,7 +1031,6 @@ export class EmployeeEvolutionService {
         : [
             "capabilities:",
             "  - http",
-            "acceptance: []",
             "constraints:",
             "  maxDurationSec: 600",
           ].join("\n");
@@ -1051,18 +1056,77 @@ export class EmployeeEvolutionService {
 
     if (this.sopService) {
       try {
-        const draftSop = await this.sopService.draft({
-          slug: uniqueSlug,
-          title,
-          frontMatterYaml,
-          bodyMarkdown,
-          createdBy,
-          convertKey: `evolution:${proposal.id}`,
-          audit: {
-            userId: actor.userId ?? null,
-            username: actor.username ?? null,
-          },
+        if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(uniqueSlug)) {
+          throw new Error(`Invalid SOP slug: ${uniqueSlug}`);
+        }
+        const parsedFrontMatter = parseFrontMatterYaml(frontMatterYaml);
+        const frontMatterForDraft: Record<string, unknown> = {
+          ...parsedFrontMatter,
+        };
+        if (
+          Array.isArray(frontMatterForDraft.acceptance) &&
+          frontMatterForDraft.acceptance.length === 0
+        ) {
+          delete frontMatterForDraft.acceptance;
+        }
+        if (
+          frontMatterForDraft.sop &&
+          typeof frontMatterForDraft.sop === "object" &&
+          !Array.isArray(frontMatterForDraft.sop)
+        ) {
+          const sopObj = {
+            ...(frontMatterForDraft.sop as Record<string, unknown>),
+          };
+          if (
+            Array.isArray(sopObj.acceptance) &&
+            sopObj.acceptance.length === 0
+          ) {
+            delete sopObj.acceptance;
+          }
+          frontMatterForDraft.sop = sopObj;
+        }
+        const validatedFrontMatter = validateFrontMatter(frontMatterForDraft, {
+          strict: false,
         });
+        const convertKey = `evolution:${proposal.id}`;
+
+        // 始终在同一事务 EntityManager `em` 内写入 sops 草稿行，确保提案 UPDATE 失败时
+        // SOP 草稿随事务一并回滚、绝不遗留孤儿草稿。
+        const rawInserted: unknown = await em.query(
+          `
+          INSERT INTO "sops" (
+            "slug",
+            "title",
+            "status",
+            "applicationId",
+            "frontMatterJson",
+            "bodyMarkdown",
+            "createdBy",
+            "convertKey"
+          )
+          VALUES ($1, $2, 'draft', NULL, $3::jsonb, $4, $5, $6)
+          RETURNING "id", "slug", "title", "status"
+          `,
+          [
+            uniqueSlug,
+            title,
+            JSON.stringify(validatedFrontMatter),
+            bodyMarkdown,
+            createdBy,
+            convertKey,
+          ],
+        );
+
+        const inserted = unwrapPgReturningRows<{
+          id: string;
+          slug: string;
+          title: string;
+          status: string;
+        }>(rawInserted);
+        if (inserted.length === 0) {
+          throw new Error("failed to insert draft SOP row");
+        }
+        const draftSop = inserted[0];
 
         return {
           stagedAsset: {

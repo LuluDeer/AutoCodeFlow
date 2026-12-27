@@ -5,6 +5,7 @@ import {
   type MultimodalMessage,
   type ToolCall,
 } from "../../ai/ai.service";
+import { applyManualCompactionToSteps } from "../compaction-preview/compaction-preview.planner";
 import { AgentSessionService, redactForStorage } from "./agent-session.service";
 // Wave 33 · C10：入站内容护栏（纯函数 + 端口；未装配即放行，行为不变）。
 import { screenInboundText } from "../../guardrails/inbound-screen";
@@ -2139,12 +2140,13 @@ export class AgentRuntimeService {
     // 棘轮文件增长；缺省 kind/无上下文时逐字回落既有口径。
     // prettier-ignore
     const baseSystemContent = await withPrivateMemoryContext(session, resolveSystemContent(session));
-    const { steps, systemContent } = await applyRebuildExtensions(
+    const { steps: extSteps, systemContent } = await applyRebuildExtensions(
       this.extPorts,
       session,
       rawSteps,
       baseSystemContent,
     );
+    const steps = applyManualCompactionToSteps(session, extSteps);
     const messages: MultimodalMessage[] = [
       { role: "system", content: systemContent },
     ];

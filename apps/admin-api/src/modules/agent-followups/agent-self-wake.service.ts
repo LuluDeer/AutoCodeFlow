@@ -6,6 +6,7 @@ import { recordOwnershipAssertion } from "../../common/guards/ownership-assertio
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../common/utils/cron-guard.util";
+import { unwrapPgReturningRows } from "../../common/utils/pg-returning.util";
 import { AgentSession } from "../agent/entities/agent-session.entity";
 import {
   canAccessAgentSession,
@@ -473,7 +474,7 @@ export class AgentSelfWakeService {
           ],
         );
 
-        const claimed = (await em.query(
+        const rawClaimed: unknown = await em.query(
           `WITH due AS (
              SELECT "id"
              FROM "agent_session_wakes"
@@ -492,11 +493,10 @@ export class AgentSelfWakeService {
            WHERE w."id" = due."id"
            RETURNING w.*`,
           [now, MAX_WAKE_RELAYS, limit],
-        )) as RawWakeSqlRow[];
+        );
 
-        return Array.isArray(claimed)
-          ? claimed.map((row) => this.rawRowToView(row))
-          : [];
+        const claimed = unwrapPgReturningRows<RawWakeSqlRow>(rawClaimed);
+        return claimed.map((row) => this.rawRowToView(row));
       });
     }
 

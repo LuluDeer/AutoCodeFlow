@@ -548,6 +548,58 @@ describe("AgentSelfWakeService", () => {
     );
     expect(skipped).toEqual([]);
   });
+
+  it("unwraps PostgreSQL [rows, count] and [[], 0] tuples in collectDueWakes SQL path", async () => {
+    const rawRow = {
+      id: "aaaa1111-1111-4111-8111-111111111111",
+      session_id: SESSION_A,
+      owner_user_id: USER_A.id,
+      employee_id: null,
+      wake_at: baseNow.toISOString(),
+      note: "PG tuple unwrap regression",
+      relay_count: 2,
+      status: "fired" as const,
+      fired_at: baseNow.toISOString(),
+      error_message: null,
+      created_at: baseNow.toISOString(),
+      updated_at: baseNow.toISOString(),
+    };
+
+    let nextReturning: unknown = [[rawRow], 1];
+    const emQuery = jest.fn(async (sql: string) => {
+      if (sql.includes("RETURNING w.*")) {
+        return nextReturning;
+      }
+      return [[], 0];
+    });
+    const sqlWakesRepo = {
+      manager: {
+        query: emQuery,
+        transaction: jest.fn(
+          async <T>(cb: (em: { query: typeof emQuery }) => Promise<T>) =>
+            cb({ query: emQuery }),
+        ),
+      },
+    };
+    const svc = new AgentSelfWakeService(sqlWakesRepo as never);
+
+    // PG UPDATE ... RETURNING returns [rows, count]
+    const claimed = await svc.collectDueWakes(baseNow, { limit: 10 });
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]).toMatchObject({
+      id: rawRow.id,
+      sessionId: SESSION_A,
+      ownerUserId: USER_A.id,
+      note: "PG tuple unwrap regression",
+      relayCount: 2,
+      status: "fired",
+    });
+
+    // PG UPDATE ... RETURNING with 0 rows returns [[], 0] — must NOT return bogus elements
+    nextReturning = [[], 0];
+    const empty = await svc.collectDueWakes(baseNow, { limit: 10 });
+    expect(empty).toEqual([]);
+  });
 });
 
 describe("AddAgentFollowupsAndWakes1790000000423 migration", () => {

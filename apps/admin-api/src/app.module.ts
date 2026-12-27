@@ -260,6 +260,52 @@ import { ModelPresetsModule } from "./modules/model-presets/model-presets.module
 import { ChangeImpactModule } from "./modules/change-impact/change-impact.module";
 import { RuntimeOpsModule } from "./modules/runtime-ops/runtime-ops.module";
 import { SideQuestionModule } from "./modules/agent/side-question/side-question.module";
+// Wave 53–54：审批升级、上下文压缩预览、权限规则、主动简报、会话回溯、编排黑板/蓝图/泳道、临时会话、事件总线、影子演练、回放夹具、能力清单与缺口雷达（零循环依赖）。
+import { ApprovalEscalationModule } from "./modules/approval-escalation/approval-escalation.module";
+import { CompactionPreviewModule } from "./modules/agent/compaction-preview/compaction-preview.module";
+import { PermissionRulesModule } from "./modules/permission-rules/permission-rules.module";
+import { BriefingSchedulesModule } from "./modules/briefing-schedules/briefing-schedules.module";
+import { AgentRewindModule } from "./modules/agent/rewind/agent-rewind.module";
+import { OrchestrationBlackboardModule } from "./modules/orchestration/blackboard/orchestration-blackboard.module";
+import { OrchestrationBlueprintsModule } from "./modules/orchestration/blueprints";
+import { EphemeralSessionModule } from "./modules/agent/ephemeral/ephemeral-session.module";
+import { AgentTopicBusModule } from "./modules/agent-topic-bus/agent-topic-bus.module";
+import { EmployeeShadowModule } from "./modules/employee-shadow/employee-shadow.module";
+import { ReplayFixtureModule } from "./modules/agent/replay-fixtures/replay-fixture.module";
+import { SessionManifestModule } from "./modules/agent/manifest";
+import { CapabilityGapRadarModule } from "./modules/capability-gap-radar/gap-radar.module";
+import { OrchestrationSwimlaneModule } from "./modules/orchestration/swimlane";
+// Wave 55：多协议 Anthropic 网关、模型目录自动同步、LLM 灰度影子镜像、计划卡逐步骤决策、
+// 条件审批自动放行、SOP 步骤调试、数字员工全链路活动回放、保存视图与步骤标签、能力权限面差值扫描、
+// Cron 执行治理、延迟 MCP 工具检索与微压缩、零 I/O 安全分类器、项目/文件夹/会话级联 AI 默认配置（零循环依赖）。
+import { AnthropicMessagesModule } from "./modules/llm-gateway/anthropic";
+import { CatalogSyncModule } from "./modules/llm-gateway/catalog-sync";
+import { LlmShadowModule } from "./modules/llm-gateway/shadow";
+import { StepDecisionsModule } from "./modules/agent-plan/step-decisions";
+import { ApprovalAutoPolicyModule } from "./modules/approval-auto-policy";
+import { SopStepDebugModule } from "./modules/sop/step-debug";
+import { EmployeeActivityReplayModule } from "./modules/employee/activity-replay";
+import { SavedViewsModule } from "./modules/saved-views";
+import { CapabilitySurfaceModule } from "./modules/capability/surface-diff";
+import { CronGovernanceModule } from "./modules/scheduler/cron-governance";
+import { ToolSearchMicrocompactModule } from "./modules/agent/tool-search-microcompact";
+import { SafetyClassifiersModule } from "./modules/agent/safety-classifiers";
+import { AiDefaultsCascadeModule } from "./modules/ai-defaults-cascade";
+// Wave 56：事件作战室与复盘、自动化 Runbook 套件、出站 Webhook Outbox 与熔断 SLO、
+// 知识库新鲜度雷达、多作用域 AI 预算护栏、Prompt Cache 前缀分析、上下文预算置顶、
+// 跨任务依赖 DAG 影响半径、数字员工技能矩阵与单点风险、工具调用沙箱演练、
+// 多 Provider 故障演练与帕累托前沿（零循环依赖）。
+import { IncidentWarRoomModule } from "./modules/incident-war-room";
+import { RunbookPacksModule } from "./modules/runbook-packs";
+import { WebhookOutboxModule } from "./modules/webhook-outbox";
+import { KbWatchModule } from "./modules/kb-watch";
+import { QuotaGuardrailsModule } from "./modules/quota-guardrails";
+import { PromptCacheAdvisorModule } from "./modules/llm-gateway/prompt-cache-advisor";
+import { ContextPinsModule } from "./modules/agent/context-pins";
+import { DependencyDagModule } from "./modules/scheduler/dependency-dag";
+import { EmployeeSkillMatrixModule } from "./modules/employee/skill-matrix";
+import { ToolReplaySandboxModule } from "./modules/agent/tool-replay-sandbox";
+import { FallbackSimulatorModule } from "./modules/llm-gateway/fallback-simulator";
 
 @Module({
   imports: [
@@ -1074,6 +1120,8 @@ import { SideQuestionModule } from "./modules/agent/side-question/side-question.
     ProjectsModule,
     RuntimeModule,
     WorkbenchModule,
+    // 路由优先级：静态路由 /capabilities/surface/* 必须在 CapabilityModule（含 /capabilities/:id）之前注册。
+    CapabilitySurfaceModule,
     CapabilityModule,
     A2aModule,
     AppClientsModule,
@@ -1083,9 +1131,10 @@ import { SideQuestionModule } from "./modules/agent/side-question/side-question.
     CapabilityInstallationModule,
     ImIdentityModule,
     CapabilityActivationModule,
-    // 路由优先级：POST /employees/:employeeId/preflight 与 GET /employees/analytics/roi-scorecard 先于 EmployeeModule 注册。
+    // 路由优先级：POST /employees/:employeeId/preflight、GET /employees/analytics/roi-scorecard 与 GET /employees/skill-matrix 先于 EmployeeModule 注册。
     EmployeePreflightModule,
     EmployeeRoiModule,
+    EmployeeSkillMatrixModule,
     EmployeeModule,
     EmployeeLeaseModule,
     EmployeeBudgetModule,
@@ -1192,6 +1241,46 @@ import { SideQuestionModule } from "./modules/agent/side-question/side-question.
     ChangeImpactModule,
     RuntimeOpsModule,
     SideQuestionModule,
+    // Wave 53
+    ApprovalEscalationModule,
+    CompactionPreviewModule,
+    PermissionRulesModule,
+    BriefingSchedulesModule,
+    AgentRewindModule,
+    OrchestrationBlackboardModule,
+    // Wave 54
+    OrchestrationBlueprintsModule,
+    EphemeralSessionModule,
+    AgentTopicBusModule,
+    EmployeeShadowModule,
+    ReplayFixtureModule,
+    SessionManifestModule,
+    CapabilityGapRadarModule,
+    OrchestrationSwimlaneModule,
+    // Wave 55（CapabilitySurfaceModule 已在 CapabilityModule 前注册以保障 /capabilities/surface/* 路由优先级）
+    AnthropicMessagesModule,
+    CatalogSyncModule,
+    LlmShadowModule,
+    StepDecisionsModule,
+    ApprovalAutoPolicyModule,
+    SopStepDebugModule,
+    EmployeeActivityReplayModule,
+    SavedViewsModule,
+    CronGovernanceModule,
+    ToolSearchMicrocompactModule,
+    SafetyClassifiersModule,
+    AiDefaultsCascadeModule,
+    // Wave 56（EmployeeSkillMatrixModule 已在 EmployeeModule 前注册以保障 /employees/skill-matrix 路由优先级）
+    IncidentWarRoomModule,
+    RunbookPacksModule,
+    WebhookOutboxModule,
+    KbWatchModule,
+    QuotaGuardrailsModule,
+    PromptCacheAdvisorModule,
+    ContextPinsModule,
+    DependencyDagModule,
+    ToolReplaySandboxModule,
+    FallbackSimulatorModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

@@ -526,7 +526,8 @@ export class SessionWorkspaceService {
         : now
       : null;
 
-    const nextVersion = existing.version + 1;
+    const prevVersion = existing.version;
+    const nextVersion = prevVersion + 1;
     const nextMetadata = extractWorkspaceArtifactMetadata(
       nextType,
       nextContent,
@@ -553,22 +554,29 @@ export class SessionWorkspaceService {
       -SESSION_WORKSPACE_MAX_REVISIONS,
     );
 
-    existing.title = nextTitle;
-    existing.artifactType = nextType;
-    existing.language = nextLanguage;
-    existing.content = nextContent;
-    existing.summary = nextSummary;
-    existing.tags = nextTags;
-    existing.sourceStepSeq = nextSourceStepSeq;
-    existing.pinned = nextPinned;
-    existing.pinOrder = nextPinOrder;
-    existing.pinnedAt = nextPinnedAt;
-    existing.version = nextVersion;
-    existing.revisionsJson = nextRevisions;
-    existing.metadataJson = nextMetadata;
-    existing.updatedByUserId = actorId;
-
-    const saved = await this.items.save(existing);
+    const saved = await this.atomicUpdateVersionedItem(
+      existing,
+      sessionId,
+      prevVersion,
+      {
+        title: nextTitle,
+        artifactType: nextType,
+        language: nextLanguage,
+        content: nextContent,
+        summary: nextSummary,
+        tags: nextTags,
+        sourceStepSeq: nextSourceStepSeq,
+        pinned: nextPinned,
+        pinOrder: nextPinOrder,
+        pinnedAt: nextPinnedAt,
+        version: nextVersion,
+        revisionsJson: nextRevisions,
+        metadataJson: nextMetadata,
+        updatedByUserId: actorId,
+        updatedAt: now,
+      },
+      dto.expectedVersion ?? prevVersion,
+    );
 
     await this.writeAudit(user, "session_workspace_item.update", saved.id, {
       sessionId,
@@ -729,7 +737,8 @@ export class SessionWorkspaceService {
     }
 
     const now = new Date();
-    const nextVersion = existing.version + 1;
+    const prevVersion = existing.version;
+    const nextVersion = prevVersion + 1;
     const nextMetadata = extractWorkspaceArtifactMetadata(
       targetRev.artifactType,
       targetRev.content,
@@ -757,17 +766,24 @@ export class SessionWorkspaceService {
       -SESSION_WORKSPACE_MAX_REVISIONS,
     );
 
-    existing.title = targetRev.title;
-    existing.artifactType = targetRev.artifactType;
-    existing.language = targetRev.language;
-    existing.content = targetRev.content;
-    existing.summary = targetRev.summary;
-    existing.version = nextVersion;
-    existing.revisionsJson = nextRevisions;
-    existing.metadataJson = nextMetadata;
-    existing.updatedByUserId = actorId;
-
-    const saved = await this.items.save(existing);
+    const saved = await this.atomicUpdateVersionedItem(
+      existing,
+      sessionId,
+      prevVersion,
+      {
+        title: targetRev.title,
+        artifactType: targetRev.artifactType,
+        language: targetRev.language,
+        content: targetRev.content,
+        summary: targetRev.summary,
+        version: nextVersion,
+        revisionsJson: nextRevisions,
+        metadataJson: nextMetadata,
+        updatedByUserId: actorId,
+        updatedAt: now,
+      },
+      prevVersion,
+    );
 
     await this.writeAudit(user, "session_workspace_item.restore", saved.id, {
       sessionId,
@@ -1266,6 +1282,63 @@ export class SessionWorkspaceService {
     }
 
     return view;
+  }
+
+  /**
+   * 原子条件更新（乐观并发控制）：仅当 `(id, session_id, version)` 精确匹配 `prevVersion` 时落盘，
+   * `affected === 0` 抛出 `SESSION_WORKSPACE_VERSION_CONFLICT`，消除并发覆盖与快照丢失。
+   */
+  private async atomicUpdateVersionedItem(
+    existing: SessionWorkspaceItem,
+    sessionId: string,
+    prevVersion: number,
+    patch: Partial<SessionWorkspaceItem>,
+    expectedVersionForError: number,
+  ): Promise<SessionWorkspaceItem> {
+    if (typeof this.items.createQueryBuilder === "function") {
+      const res = await this.items
+        .createQueryBuilder()
+        .update(SessionWorkspaceItem)
+        .set(patch as never)
+        .where(
+          "id = :id AND session_id = :sessionId AND version = :prevVersion",
+          {
+            id: existing.id,
+            sessionId,
+            prevVersion,
+          },
+        )
+        .execute();
+      if (!res.affected || res.affected === 0) {
+        throw workspaceError("SESSION_WORKSPACE_VERSION_CONFLICT", {
+          expectedVersion: expectedVersionForError,
+        });
+      }
+      const reloaded = await this.items.findOne({
+        where: { id: existing.id, sessionId },
+      });
+      return reloaded ?? ({ ...existing, ...patch } as SessionWorkspaceItem);
+    }
+
+    if (typeof this.items.update === "function") {
+      const res = await this.items.update(
+        { id: existing.id, sessionId, version: prevVersion },
+        patch as never,
+      );
+      if (!res.affected || res.affected === 0) {
+        throw workspaceError("SESSION_WORKSPACE_VERSION_CONFLICT", {
+          expectedVersion: expectedVersionForError,
+        });
+      }
+      const reloaded = await this.items.findOne({
+        where: { id: existing.id, sessionId },
+      });
+      return reloaded ?? ({ ...existing, ...patch } as SessionWorkspaceItem);
+    }
+
+    // 兜底：若极简内存替身仅实现 save()，保持向后兼容
+    Object.assign(existing, patch);
+    return this.items.save(existing);
   }
 
   private toDetailView(

@@ -326,10 +326,16 @@ describe("EmployeeEvolutionService", () => {
     proposalRow?: Record<string, unknown> | null;
     reflectionState?: EmployeeReflectionState | null;
     existingSopSlugs?: string[];
+    pgTupleReturning?: boolean;
+    failProposalUpdate?: boolean;
   }) {
     const auditLogs: unknown[] = [];
     const createdDrafts: unknown[] = [];
     const sopDraftCalls: unknown[] = [];
+    const committedVersionDrafts: Array<Record<string, unknown>> = [];
+    const committedSopDrafts: Array<Record<string, unknown>> = [];
+    let txVersionDrafts: Array<Record<string, unknown>> = [];
+    let txSopDrafts: Array<Record<string, unknown>> = [];
     let currentSalience = {
       employee_id: EMP_ID,
       salience_score: 0,
@@ -366,6 +372,61 @@ describe("EmployeeEvolutionService", () => {
         if (sql.includes("FOR UPDATE")) {
           return storedProposal ? [{ ...storedProposal }] : [];
         }
+        if (
+          sql.includes('MAX("version")') &&
+          sql.includes('FROM "employee_version"')
+        ) {
+          return [{ maxVersion: 2 }];
+        }
+        if (sql.includes('INSERT INTO "employee_version"')) {
+          const row = {
+            id: DRAFT_VERSION_ID,
+            employee_id: params[0],
+            version: params[1],
+            persona_prompt: params[2],
+            capability_set: JSON.parse(String(params[3])),
+            changelog: params[7],
+            status: "draft",
+            created_by: params[8],
+          };
+          txVersionDrafts.push(row);
+          return opts?.pgTupleReturning
+            ? [[{ id: DRAFT_VERSION_ID, version: Number(params[1]) }], 1]
+            : [{ id: DRAFT_VERSION_ID, version: Number(params[1]) }];
+        }
+        if (sql.includes('INSERT INTO "sops"')) {
+          const row = {
+            id: SOP_DRAFT_ID,
+            slug: String(params[0]),
+            title: String(params[1]),
+            frontMatterJson: JSON.parse(String(params[2])),
+            bodyMarkdown: String(params[3]),
+            createdBy: String(params[4]),
+            convertKey: String(params[5]),
+            status: "draft",
+          };
+          txSopDrafts.push(row);
+          return opts?.pgTupleReturning
+            ? [
+                [
+                  {
+                    id: row.id,
+                    slug: row.slug,
+                    title: row.title,
+                    status: row.status,
+                  },
+                ],
+                1,
+              ]
+            : [
+                {
+                  id: row.id,
+                  slug: row.slug,
+                  title: row.title,
+                  status: row.status,
+                },
+              ];
+        }
         if (sql.includes('FROM "employee_version"')) {
           return [
             {
@@ -392,7 +453,13 @@ describe("EmployeeEvolutionService", () => {
           sql.includes('UPDATE "employee_evolution_proposals"') &&
           sql.includes("'approved'")
         ) {
-          if (!storedProposal || storedProposal.status !== "draft") return [];
+          if (
+            opts?.failProposalUpdate ||
+            !storedProposal ||
+            storedProposal.status !== "draft"
+          ) {
+            return opts?.pgTupleReturning ? [[], 0] : [];
+          }
           storedProposal = {
             ...storedProposal,
             status: "approved",
@@ -403,13 +470,21 @@ describe("EmployeeEvolutionService", () => {
             patch_json: JSON.parse(String(params[4])),
             updated_at: (params[2] as Date).toISOString(),
           };
-          return [{ ...storedProposal }];
+          return opts?.pgTupleReturning
+            ? [[{ ...storedProposal }], 1]
+            : [{ ...storedProposal }];
         }
         if (
           sql.includes('UPDATE "employee_evolution_proposals"') &&
           sql.includes("'rejected'")
         ) {
-          if (!storedProposal || storedProposal.status !== "draft") return [];
+          if (
+            opts?.failProposalUpdate ||
+            !storedProposal ||
+            storedProposal.status !== "draft"
+          ) {
+            return opts?.pgTupleReturning ? [[], 0] : [];
+          }
           storedProposal = {
             ...storedProposal,
             status: "rejected",
@@ -418,7 +493,9 @@ describe("EmployeeEvolutionService", () => {
             resolution_note: params[2],
             updated_at: (params[1] as Date).toISOString(),
           };
-          return [{ ...storedProposal }];
+          return opts?.pgTupleReturning
+            ? [[{ ...storedProposal }], 1]
+            : [{ ...storedProposal }];
         }
         if (sql.includes('INSERT INTO "employee_reflection_states"')) {
           currentSalience = {
@@ -466,9 +543,23 @@ describe("EmployeeEvolutionService", () => {
         }
         return [];
       }),
-      transaction: jest.fn(async <T>(cb: (m: EntityManager) => Promise<T>) =>
-        cb(em),
-      ),
+      transaction: jest.fn(async <T>(cb: (m: EntityManager) => Promise<T>) => {
+        const snapshotProposal = storedProposal ? { ...storedProposal } : null;
+        txVersionDrafts = [];
+        txSopDrafts = [];
+        try {
+          const res = await cb(em);
+          committedVersionDrafts.push(...txVersionDrafts);
+          committedSopDrafts.push(...txSopDrafts);
+          return res;
+        } catch (err) {
+          // Simulate PostgreSQL transaction rollback of staged rows
+          storedProposal = snapshotProposal;
+          txVersionDrafts = [];
+          txSopDrafts = [];
+          throw err;
+        }
+      }),
     } as unknown as DataSource;
 
     const employeeVersionService = {
@@ -517,6 +608,8 @@ describe("EmployeeEvolutionService", () => {
       auditLogs,
       createdDrafts,
       sopDraftCalls,
+      committedVersionDrafts,
+      committedSopDrafts,
       getStoredProposal: () => storedProposal,
     };
   }
@@ -582,7 +675,8 @@ describe("EmployeeEvolutionService", () => {
   });
 
   it("approves append_lesson atomically by staging a draft EmployeeVersion (never mutating published) and prevents double-approve", async () => {
-    const { service, createdDrafts, auditLogs } = createHarness();
+    const { service, createdDrafts, committedVersionDrafts, auditLogs } =
+      createHarness();
 
     const approved = await service.approveProposal(
       EMP_ID,
@@ -591,7 +685,9 @@ describe("EmployeeEvolutionService", () => {
       ADMIN_USER,
     );
 
-    expect(createdDrafts).toHaveLength(1);
+    // Draft is written inside the em transaction rather than out-of-tx employeeVersionService
+    expect(createdDrafts).toHaveLength(0);
+    expect(committedVersionDrafts).toHaveLength(1);
     expect(approved.proposal.status).toBe("approved");
     expect(approved.proposal.stagedAssetId).toBe(DRAFT_VERSION_ID);
     expect(approved.proposal.resolvedByUserId).toBe("42");
@@ -612,7 +708,7 @@ describe("EmployeeEvolutionService", () => {
   });
 
   it("approves graduate_to_sop by staging a collision-free draft SOP with evolution convertKey", async () => {
-    const { service, sopDraftCalls } = createHarness({
+    const { service, sopDraftCalls, committedSopDrafts } = createHarness({
       existingSopSlugs: ["emp-reconcile-playbook"],
       proposalRow: makeProposalRow({
         proposal_type: "graduate_to_sop",
@@ -633,15 +729,100 @@ describe("EmployeeEvolutionService", () => {
       ADMIN_USER,
     );
 
-    expect(sopDraftCalls).toHaveLength(1);
-    const call = sopDraftCalls[0] as { slug: string; convertKey: string };
-    expect(call.slug).not.toBe("emp-reconcile-playbook");
-    expect(call.slug).toContain("22222222");
-    expect(call.convertKey).toBe(`evolution:${PROPOSAL_ID}`);
+    // SOP draft is written inside the em transaction rather than out-of-tx sopService.draft
+    expect(sopDraftCalls).toHaveLength(0);
+    expect(committedSopDrafts).toHaveLength(1);
+    const inserted = committedSopDrafts[0] as {
+      slug: string;
+      convertKey: string;
+    };
+    expect(inserted.slug).not.toBe("emp-reconcile-playbook");
+    expect(inserted.slug).toContain("22222222");
+    expect(inserted.convertKey).toBe(`evolution:${PROPOSAL_ID}`);
     expect(approved.stagedAsset).toMatchObject({
       kind: "sop_draft",
       id: SOP_DRAFT_ID,
       status: "draft",
+    });
+  });
+
+  it("unwraps PG [rows, 1] and [[], 0] tuples in approveProposal and rejectProposal and rolls back staged drafts on conflict", async () => {
+    // 1. approveProposal unwraps PG [rows, 1]
+    const approvePg = createHarness({ pgTupleReturning: true });
+    const approved = await approvePg.service.approveProposal(
+      EMP_ID,
+      PROPOSAL_ID,
+      { resolutionNote: "PG tuple approve" },
+      ADMIN_USER,
+    );
+    expect(approved.proposal.status).toBe("approved");
+    expect(approved.proposal.resolutionNote).toBe("PG tuple approve");
+    expect(approvePg.committedVersionDrafts).toHaveLength(1);
+
+    // 2. approveProposal rejects PG [[], 0] and rolls back staged employee_version draft (zero orphans)
+    const approveConflict = createHarness({
+      pgTupleReturning: true,
+      failProposalUpdate: true,
+    });
+    await expect(
+      approveConflict.service.approveProposal(
+        EMP_ID,
+        PROPOSAL_ID,
+        {},
+        ADMIN_USER,
+      ),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_EVOLUTION_PROPOSAL_NOT_DRAFT",
+    });
+    expect(approveConflict.committedVersionDrafts).toHaveLength(0);
+    expect(approveConflict.createdDrafts).toHaveLength(0);
+
+    // 3. approveProposal for graduate_to_sop rolls back staged SOP draft on PG [[], 0] (zero orphans)
+    const sopConflict = createHarness({
+      pgTupleReturning: true,
+      failProposalUpdate: true,
+      proposalRow: makeProposalRow({
+        proposal_type: "graduate_to_sop",
+        title: "回滚测试 SOP",
+        patch_json: {
+          slug: "rollback-test-sop",
+          title: "回滚测试 SOP",
+          bodyMarkdown: "# Test",
+        },
+      }),
+    });
+    await expect(
+      sopConflict.service.approveProposal(EMP_ID, PROPOSAL_ID, {}, ADMIN_USER),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_EVOLUTION_PROPOSAL_NOT_DRAFT",
+    });
+    expect(sopConflict.committedSopDrafts).toHaveLength(0);
+    expect(sopConflict.sopDraftCalls).toHaveLength(0);
+
+    // 4. rejectProposal unwraps PG [rows, 1] and rejects PG [[], 0]
+    const rejectPg = createHarness({ pgTupleReturning: true });
+    const rejected = await rejectPg.service.rejectProposal(
+      EMP_ID,
+      PROPOSAL_ID,
+      { resolutionNote: "PG tuple reject" },
+      ADMIN_USER,
+    );
+    expect(rejected.status).toBe("rejected");
+    expect(rejected.resolutionNote).toBe("PG tuple reject");
+
+    const rejectConflict = createHarness({
+      pgTupleReturning: true,
+      failProposalUpdate: true,
+    });
+    await expect(
+      rejectConflict.service.rejectProposal(
+        EMP_ID,
+        PROPOSAL_ID,
+        {},
+        ADMIN_USER,
+      ),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_EVOLUTION_PROPOSAL_NOT_DRAFT",
     });
   });
 

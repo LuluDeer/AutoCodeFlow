@@ -210,6 +210,24 @@ describe("AgentAttachments (W44-6)", () => {
       expect(res.text).toBe(csv);
       expect(res.matchedRules).toEqual([]);
     });
+
+    it("completes in < 100ms on pathological ReDoS input while still redacting kv_secret_assignment", () => {
+      const pathological = "a".repeat(500_000) + "!";
+      const t0 = performance.now();
+      const res = redactAttachmentText(pathological);
+      const elapsedMs = performance.now() - t0;
+
+      expect(res.redacted).toBe(false);
+      expect(elapsedMs).toBeLessThan(100);
+
+      const kv = redactAttachmentText(
+        '{"my_service_api_key":"super_secret_123456","db_password":"top_secret_987654"}',
+      );
+      expect(kv.redacted).toBe(true);
+      expect(kv.matchedRules).toContain("kv_secret_assignment");
+      expect(kv.text).not.toContain("super_secret_123456");
+      expect(kv.text).not.toContain("top_secret_987654");
+    });
   });
 
   describe("AgentAttachmentsService", () => {

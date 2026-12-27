@@ -180,6 +180,49 @@ function makeHarness(options?: { withKbService?: boolean }) {
       }
       return { affected: 1 };
     }),
+    createQueryBuilder: jest.fn(() => {
+      let patch: Partial<SessionWorkspaceItem> = {};
+      let params: {
+        id?: string;
+        sessionId?: string;
+        prevVersion?: number;
+      } = {};
+      const qb = {
+        update: jest.fn(() => qb),
+        set: jest.fn((p: Partial<SessionWorkspaceItem>) => {
+          patch = p;
+          return qb;
+        }),
+        where: jest.fn(
+          (
+            _clause: string,
+            p: { id?: string; sessionId?: string; prevVersion?: number },
+          ) => {
+            params = p;
+            return qb;
+          },
+        ),
+        execute: jest.fn(async () => {
+          const existing = params.id ? itemRows.get(params.id) : undefined;
+          if (
+            !existing ||
+            (params.sessionId && existing.sessionId !== params.sessionId) ||
+            (params.prevVersion !== undefined &&
+              existing.version !== params.prevVersion)
+          ) {
+            return { affected: 0 };
+          }
+          const updated: SessionWorkspaceItem = {
+            ...clone(existing),
+            ...clone(patch),
+            updatedAt: patch.updatedAt ?? nextDate(),
+          };
+          itemRows.set(existing.id, clone(updated));
+          return { affected: 1 };
+        }),
+      };
+      return qb;
+    }),
   } as unknown as Repository<SessionWorkspaceItem>;
 
   const sessionsRepo = {
@@ -631,6 +674,76 @@ describe("SessionWorkspaceService", () => {
     expect(refreshedRca.promotedAssets[0].target).toBe("kb_doc");
     expect(refreshedRca.promotedAssets[0].assetId).toBe(kbCreated.assetId);
     expect(refreshedRca.promotedAssets[1].target).toBe("sop_draft");
+  });
+
+  it("throws SESSION_WORKSPACE_VERSION_CONFLICT on concurrent update() and restore() races via atomic conditional UPDATE", async () => {
+    const { service, itemRows } = makeHarness();
+
+    const created = await service.create(
+      SESSION_A_ID,
+      {
+        title: "Incident Plan",
+        artifactType: "markdown",
+        content: "v1 body",
+      },
+      OWNER_USER,
+    );
+
+    const v2 = await service.update(
+      SESSION_A_ID,
+      created.id,
+      { content: "v2 body" },
+      OWNER_USER,
+    );
+    expect(v2.version).toBe(2);
+
+    // Simulate concurrent writer bumping version between findOne and conditional UPDATE during update()
+    const origFindOne = service["items"].findOne as jest.Mock;
+    origFindOne.mockImplementationOnce(async () => {
+      const stale = structuredClone(itemRows.get(created.id)!);
+      // Concurrent writer commits v3 right after stale read
+      const current = itemRows.get(created.id)!;
+      itemRows.set(created.id, {
+        ...current,
+        version: 3,
+        content: "v3 concurrent winner",
+      });
+      return stale;
+    });
+
+    await expect(
+      service.update(
+        SESSION_A_ID,
+        created.id,
+        { content: "stale v2->v3 overwrite attempt" },
+        OWNER_USER,
+      ),
+    ).rejects.toMatchObject({
+      errorCode: "SESSION_WORKSPACE_VERSION_CONFLICT",
+    });
+    // Concurrent winner must remain intact
+    expect(itemRows.get(created.id)?.version).toBe(3);
+    expect(itemRows.get(created.id)?.content).toBe("v3 concurrent winner");
+
+    // Simulate concurrent writer bumping version between findOne and conditional UPDATE during restore()
+    origFindOne.mockImplementationOnce(async () => {
+      const stale = structuredClone(itemRows.get(created.id)!);
+      const current = itemRows.get(created.id)!;
+      itemRows.set(created.id, {
+        ...current,
+        version: 4,
+        content: "v4 concurrent winner",
+      });
+      return stale;
+    });
+
+    await expect(
+      service.restore(SESSION_A_ID, created.id, 1, {}, OWNER_USER),
+    ).rejects.toMatchObject({
+      errorCode: "SESSION_WORKSPACE_VERSION_CONFLICT",
+    });
+    expect(itemRows.get(created.id)?.version).toBe(4);
+    expect(itemRows.get(created.id)?.content).toBe("v4 concurrent winner");
   });
 
   it("migration AddSessionPinnedArtifacts1790000000416 has symmetrical idempotent up/down DDL", async () => {
