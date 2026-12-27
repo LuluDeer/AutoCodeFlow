@@ -31,6 +31,7 @@ import {
   QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS,
   QUICK_ASK_LOCAL_MESSAGE_MAX_CHARS,
   QUICK_ASK_MAX_DROPPED_FILES,
+  QUICK_ASK_PROMPT_MAX_CHARS,
   composeQuickAskMessage,
   copyQuickAskText,
   describeQuickAskStatus,
@@ -51,6 +52,8 @@ import {
   toggleQuickAskPin,
   type QuickAskClipboardImageAttachment,
   type QuickAskDroppedFileAttachment,
+  type QuickAskExpandPayload,
+  type QuickAskExpandTab,
   type QuickAskStatusTone,
   type QuickAskTargetSelection,
   type QuickAskTurnContext,
@@ -63,10 +66,9 @@ import type { EmployeeStreamClientSubscription } from '../employee/employee-stre
 import type { EmployeeStreamState } from '../employee/employee-stream-merge';
 import SmartErrorDetectorBanner from '../components/SmartErrorDetectorBanner';
 import { NlIntentShortcutStrip } from '../components/shell/NlIntentShortcutStrip';
-import { executeDesktopIntent } from '../components/shell/desktop-workstation-events';
 import { getRendererLocale } from '../i18n';
 import type { DetectedErrorSnippet } from '../utils/smart-error-detector';
-import type { IntentMatch } from '../utils/nl-intent-router';
+import { isFallbackToDigitalEmployee, type IntentMatch } from '../utils/nl-intent-router';
 
 interface QuickAskCopy {
   title: string;
@@ -731,6 +733,56 @@ function useEmployeeDirectory(
   return { employees, employeesLoading, employeesError };
 }
 
+function firstIntentStringParam(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (Array.isArray(value)) {
+    const first = value.find(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    );
+    return first?.trim();
+  }
+  return undefined;
+}
+
+function buildQuickAskIntentExpandPayload(
+  match: IntentMatch,
+  rawPrompt: string,
+): QuickAskExpandPayload {
+  const trimmedPrompt = rawPrompt.trim().slice(0, QUICK_ASK_PROMPT_MAX_CHARS).trim();
+  if (isFallbackToDigitalEmployee(match)) {
+    const fallbackPrompt = (
+      firstIntentStringParam(match.extractedParams.query) ?? trimmedPrompt
+    )
+      .slice(0, QUICK_ASK_PROMPT_MAX_CHARS)
+      .trim();
+    return {
+      target: 'employee',
+      tab: 'employee',
+      ...(fallbackPrompt ? { prompt: fallbackPrompt } : {}),
+    };
+  }
+
+  const tab: QuickAskExpandTab = match.targetTab;
+  const target: 'employee' | 'local' = tab === 'employee' ? 'employee' : 'local';
+  let playbookId: string | undefined;
+  if (match.intentId === 'run_workstation_playbook') {
+    playbookId = firstIntentStringParam(match.extractedParams.playbookId) ?? 'morning-oncall';
+  } else if (match.intentId === 'generate_shift_handover') {
+    playbookId = 'eod-handover';
+  } else if (match.intentId === 'emergency_kill_switch') {
+    playbookId = 'incident-warroom';
+  }
+
+  const attachPrompt =
+    !playbookId && (tab === 'employee' || tab === 'workbench') && trimmedPrompt.length > 0;
+  return {
+    target,
+    tab,
+    ...(playbookId ? { playbookId } : {}),
+    ...(attachPrompt ? { prompt: trimmedPrompt } : {}),
+  };
+}
+
 export default function QuickAskOverlay(): React.ReactElement {
   const quickAskLocale = getRendererLocale();
   const copy = useMemo(resolveCopy, []);
@@ -1179,8 +1231,13 @@ export default function QuickAskOverlay(): React.ReactElement {
     if (expanding) return;
     setExpanding(true);
     setNotice(null);
-    const promptText = lastPromptRef.current.trim();
-    const payload = target.kind === 'employee' && target.employeeId
+    const isEmployeeTarget = target.kind === 'employee' && Boolean(target.employeeId);
+    const activeSessionId = isEmployeeTarget ? employeeSessionId : localSessionId;
+    const unsentPrompt = prompt.trim();
+    // Only attach prompt when the user has an unsent draft OR no session exists yet;
+    // never re-attach the already-executed lastPromptRef alongside an active sessionId.
+    const promptText = unsentPrompt || (activeSessionId ? '' : lastPromptRef.current.trim());
+    const payload = isEmployeeTarget && target.employeeId
       ? {
           target: 'employee' as const,
           employeeId: target.employeeId,
@@ -1196,7 +1253,7 @@ export default function QuickAskOverlay(): React.ReactElement {
     if (!mountedRef.current) return;
     setExpanding(false);
     if (!result.ok) setNotice(result.error ?? copy.expandError);
-  }, [copy.expandError, employeeSessionId, expanding, localSessionId, target]);
+  }, [copy.expandError, employeeSessionId, expanding, localSessionId, prompt, target]);
 
   const handleTargetChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>): void => {
@@ -1310,17 +1367,13 @@ export default function QuickAskOverlay(): React.ReactElement {
 
   const handleQuickAskIntentExecute = useCallback(
     (match: IntentMatch): void => {
-      const targetTab = match.targetTab;
-      void expandQuickAskInDesk({
-        target: targetTab === 'employee' ? 'employee' : 'local',
-        ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
-      }).finally(() => {
-        executeDesktopIntent(match, {
-          rawQuery: prompt,
-        });
+      const payload = buildQuickAskIntentExpandPayload(match, prompt);
+      void expandQuickAskInDesk(payload).then((result) => {
+        if (!mountedRef.current) return;
+        if (!result.ok) setNotice(result.error ?? copy.expandError);
       });
     },
-    [prompt],
+    [copy.expandError, prompt],
   );
 
   const statusView = describeQuickAskStatus(status, running, copy);

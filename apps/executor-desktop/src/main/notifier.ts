@@ -52,6 +52,54 @@ export const META_POLL_INTERVAL_MS = 4_000;
  *  'employee' = 数字员工待审批通知回到主窗数字员工 Tab（C1）。 */
 type NotifyTarget = 'status' | 'history' | 'workbench' | 'employee';
 
+/** P1 #8：主进程专注/勿扰模式（与渲染层 FocusFilterMode 同值域）。 */
+export type NotifierFocusMode = 'all' | 'critical_only' | 'silent_digest';
+
+export interface NotifierFocusModeState {
+  mode: NotifierFocusMode;
+  untilMs: number | null;
+}
+
+/** 通知紧急度分级：normal 在 critical_only/silent_digest 抑制；critical 在 silent_digest 抑制；emergency 始终穿透。 */
+export type NotifyUrgency = 'normal' | 'critical' | 'emergency';
+
+/** P1 #8：专注/勿扰模式入参白名单归一（非法输入 fail-closed 为 null；已过期自动回落 all）。 */
+export function normalizeNotifierFocusMode(
+  raw: unknown,
+  nowMs: number = Date.now(),
+): NotifierFocusModeState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const mode = record.mode;
+  if (mode !== 'all' && mode !== 'critical_only' && mode !== 'silent_digest') return null;
+  if (mode === 'all') return { mode: 'all', untilMs: null };
+  const rawUntil = record.untilMs;
+  if (rawUntil === null || rawUntil === undefined) {
+    return { mode, untilMs: null };
+  }
+  if (typeof rawUntil !== 'number' || !Number.isFinite(rawUntil)) return null;
+  const untilMs = Math.trunc(rawUntil);
+  if (untilMs <= nowMs) return { mode: 'all', untilMs: null };
+  return { mode, untilMs };
+}
+
+/** P1 #8：专注/勿扰模式抑制判定（纯函数，含到点自动过期）。 */
+export function shouldSuppressForFocusMode(
+  mode: NotifierFocusMode,
+  untilMs: number | null,
+  urgency: NotifyUrgency,
+  nowMs: number = Date.now(),
+): { suppressed: boolean; expired: boolean } {
+  if (mode === 'all') return { suppressed: false, expired: false };
+  if (untilMs !== null && nowMs >= untilMs) {
+    return { suppressed: false, expired: true };
+  }
+  if (mode === 'critical_only') {
+    return { suppressed: urgency === 'normal', expired: false };
+  }
+  return { suppressed: urgency !== 'emergency', expired: false };
+}
+
 /** T1：点击任务通知时带给窗口管理器的深链载荷（已经主进程白名单归一）。 */
 type HistoryOpenPayload = ReturnType<typeof normalizeHistoryNotificationLink>;
 
@@ -223,6 +271,11 @@ export class Notifier {
   private quietHoursEnabled = false;
   private quietStart = '22:00';
   private quietEnd = '08:00';
+  /** P1 #8：主进程专注/勿扰模式（支持自动过期定时回收，强制拦截非关键通知）。 */
+  private focusMode: NotifierFocusMode = 'all';
+  private focusUntilMs: number | null = null;
+  private focusExpireTimer: ReturnType<typeof setTimeout> | null = null;
+  onFocusModeChanged: ((state: NotifierFocusModeState) => void) | null = null;
   /**
    * 同类通知合并桶：coalesceKey → 仍在 5s 窗口内的原生通知。窗口内同类终态
    * 复用同一条通知更新标题/正文，不连弹；超窗条目在下次 notify 时懒清。
@@ -310,12 +363,66 @@ export class Notifier {
     this.quietEnd = cfg.end;
   }
 
+  private clearFocusExpireTimer(): void {
+    if (this.focusExpireTimer !== null) {
+      clearTimeout(this.focusExpireTimer);
+      this.focusExpireTimer = null;
+    }
+  }
+
+  private expireFocusModeIfNeeded(nowMs: number = Date.now()): void {
+    if (this.focusMode !== 'all' && this.focusUntilMs !== null && nowMs >= this.focusUntilMs) {
+      this.clearFocusExpireTimer();
+      this.focusMode = 'all';
+      this.focusUntilMs = null;
+      this.onFocusModeChanged?.({ mode: 'all', untilMs: null });
+    }
+  }
+
+  /** P1 #8：设置主进程专注/勿扰模式（含到点自动到期重置为 all）。 */
+  setFocusMode(
+    input: NotifierFocusModeState,
+    nowMs: number = Date.now(),
+  ): NotifierFocusModeState {
+    const normalized = normalizeNotifierFocusMode(input, nowMs) ?? { mode: 'all', untilMs: null };
+    const changed =
+      this.focusMode !== normalized.mode || this.focusUntilMs !== normalized.untilMs;
+    this.clearFocusExpireTimer();
+    this.focusMode = normalized.mode;
+    this.focusUntilMs = normalized.untilMs;
+    if (this.focusMode !== 'all' && this.focusUntilMs !== null) {
+      const remaining = Math.max(1, Math.min(this.focusUntilMs - nowMs, 2_147_483_647));
+      this.focusExpireTimer = setTimeout(() => {
+        this.focusExpireTimer = null;
+        this.expireFocusModeIfNeeded(Date.now());
+      }, remaining);
+      this.focusExpireTimer.unref?.();
+    }
+    const current: NotifierFocusModeState = {
+      mode: this.focusMode,
+      untilMs: this.focusUntilMs,
+    };
+    if (changed) {
+      this.onFocusModeChanged?.(current);
+    }
+    return current;
+  }
+
+  /** P1 #8：读取当前生效的专注/勿扰模式（自动清理已过期的窗口）。 */
+  getFocusMode(nowMs: number = Date.now()): NotifierFocusModeState {
+    this.expireFocusModeIfNeeded(nowMs);
+    return { mode: this.focusMode, untilMs: this.focusUntilMs };
+  }
+
   /**
-   * C1：通知此刻是否被开关 / 静默时段抑制。员工 attention 轮询据此决定
+   * C1：通知此刻是否被开关 / 静默时段 / 勿扰模式抑制。员工 attention 轮询据此决定
    * 「要不要消费去重 key」——被抑制时不消费，静默结束后仍会补一条，
    * 而不是静默吞掉待办。纯判定复用 notifier-rules.inQuietHours。
    */
   isSuppressed(now: Date = new Date()): boolean {
+    const nowMs = now.getTime();
+    this.expireFocusModeIfNeeded(nowMs);
+    if (this.focusMode === 'silent_digest') return true;
     return !employeeAttentionNotificationsAllowed({
       enabled: this.enabled,
       quietHoursEnabled: this.quietHoursEnabled,
@@ -365,6 +472,12 @@ export class Notifier {
       this.notify(
         uiText(locale, 'notify.executorOffline.title'),
         uiText(locale, 'notify.executorOffline.body'),
+        'status',
+        undefined,
+        null,
+        null,
+        null,
+        'emergency',
       );
     }
     this.lastExecutorStatus = status;
@@ -386,7 +499,16 @@ export class Notifier {
     const body = previouslyDownloaded
       ? uiText(locale, 'notify.updateAvailable.bodyCached', { version })
       : uiText(locale, 'notify.updateAvailable.body', { version });
-    this.notify(uiText(locale, 'notify.updateAvailable.title'), body, 'status');
+    this.notify(
+      uiText(locale, 'notify.updateAvailable.title'),
+      body,
+      'status',
+      undefined,
+      null,
+      null,
+      null,
+      'normal',
+    );
   }
 
   /**
@@ -413,6 +535,8 @@ export class Notifier {
         `local-approval:${payload.sessionId}`,
         null,
         sessionId,
+        null,
+        'critical',
       );
       return;
     }
@@ -427,6 +551,8 @@ export class Notifier {
         `local-done:${payload.sessionId}`,
         null,
         sessionId,
+        null,
+        'normal',
       );
       return;
     }
@@ -446,6 +572,8 @@ export class Notifier {
       `local-failed:${payload.sessionId}`,
       null,
       sessionId,
+      null,
+      'critical',
     );
   }
 
@@ -463,7 +591,17 @@ export class Notifier {
     const sessionId = typeof notice.sessionId === 'string' && notice.sessionId.trim() !== ''
       ? notice.sessionId
       : null;
-    this.notify(copy.title, copy.body, 'employee', employeeAttentionCoalesceKey(notice), null, null, sessionId);
+    const urgency: NotifyUrgency = notice.kind === 'approval' ? 'critical' : 'normal';
+    this.notify(
+      copy.title,
+      copy.body,
+      'employee',
+      employeeAttentionCoalesceKey(notice),
+      null,
+      null,
+      sessionId,
+      urgency,
+    );
   }
 
   /** 单轮扫描 meta 目录：读终态 → 规则判断 → 通知。所有异常静默（通知
@@ -555,7 +693,8 @@ export class Notifier {
         taskName: c.event.taskName,
         status: c.event.status,
       });
-      this.notify(title, body, 'history', coalesceKey, deepLink);
+      const urgency: NotifyUrgency = c.event.status === 'success' ? 'normal' : 'critical';
+      this.notify(title, body, 'history', coalesceKey, deepLink, null, null, urgency);
     }
     } finally {
       this.scanning = false;
@@ -580,14 +719,28 @@ export class Notifier {
     deepLink: HistoryOpenPayload = null,
     workbenchSessionId: string | null = null,
     employeeSessionId: string | null = null,
+    urgency: NotifyUrgency = 'normal',
   ): void {
     if (!this.enabled) return;
+    const nowMs = Date.now();
     // 静默时段：任务终态 / 离线 / 更新提示一并抑制（坏时刻 fail-open，见规则层）。
-    if (this.quietHoursEnabled && inQuietHours(new Date(), this.quietStart, this.quietEnd)) {
+    if (this.quietHoursEnabled && inQuietHours(new Date(nowMs), this.quietStart, this.quietEnd)) {
       log.debug('notify suppressed by quiet hours');
       return;
     }
-    const nowMs = Date.now();
+    // P1 #8：主进程专注/勿扰模式（含到点自动到期重置为 all）。
+    const focusVerdict = shouldSuppressForFocusMode(
+      this.focusMode,
+      this.focusUntilMs,
+      urgency,
+      nowMs,
+    );
+    if (focusVerdict.expired) {
+      this.expireFocusModeIfNeeded(nowMs);
+    } else if (focusVerdict.suppressed) {
+      log.debug(`notify suppressed by focus mode (${this.focusMode})`);
+      return;
+    }
     this.pruneCoalesced(nowMs);
     try {
       if (!Notification.isSupported()) {

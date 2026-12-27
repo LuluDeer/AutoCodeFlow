@@ -18,6 +18,13 @@ import type { Tab } from './nav';
 
 export const DESKTOP_OPEN_PLAYBOOKS_EVENT = 'acf:open-workstation-playbooks';
 export const DESKTOP_OPEN_RUNBOOKS_EVENT = 'acf:open-offline-runbooks';
+export const DESKTOP_OPEN_WORKSPACE_RULES_EVENT = 'acf:open-workspace-rules';
+export const DESKTOP_WORKSPACE_RULES_CHANGED_EVENT = 'acf:workspace-rules-changed';
+export const DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT = 'acf:active-workspace-changed';
+export const DESKTOP_OPEN_FILE_TRIGGERS_EVENT = 'acf:open-file-triggers';
+export const DESKTOP_OPEN_MRU_SWITCHER_EVENT = 'acf:open-mru-switcher';
+export const DESKTOP_OPEN_VAULT_DOCTOR_EVENT = 'acf:open-vault-doctor';
+export const DESKTOP_MRU_VISIT_EVENT = 'acf:mru-visit';
 export const DESKTOP_SCAN_ERROR_EVENT = 'acf:scan-error-snippet';
 export const DESKTOP_REPORT_ERROR_EVENT = 'acf:report-error-snippet';
 export const DESKTOP_CYCLE_FOCUS_EVENT = 'acf:cycle-focus-filter';
@@ -27,6 +34,11 @@ export const DESKTOP_NL_INTENT_EVENT = 'acf:execute-nl-intent';
 
 export interface OpenPlaybooksDetail {
   playbookId?: string;
+  initialInput?: string;
+}
+
+export interface OpenVaultDoctorDetail {
+  tab?: 'doctor' | 'vault';
 }
 
 export interface OpenRunbooksDetail {
@@ -34,9 +46,43 @@ export interface OpenRunbooksDetail {
   onlyStale?: boolean;
 }
 
+export interface OpenWorkspaceRulesDetail {
+  workspacePath?: string | null;
+}
+
+export interface WorkspaceRulesChangedDetail {
+  workspacePath: string;
+  ruleCount: number;
+}
+
+export interface ActiveWorkspaceChangedDetail {
+  workspacePath: string | null;
+  sessionId?: string | null;
+  sessionTitle?: string | null;
+  status?: 'running' | 'waiting-approval' | 'idle' | 'error';
+}
+
+export interface OpenMruSwitcherDetail {
+  mode?: 'search' | 'quick-switch';
+}
+
+export interface MruVisitDetail {
+  id: string;
+  title: string;
+  kind: 'session' | 'workspace' | 'execution' | 'playbook';
+  status?: 'running' | 'waiting-approval' | 'idle' | 'error';
+  workspacePath?: string;
+  employeeName?: string;
+  subtitle?: string;
+  activeStreaming?: boolean;
+  pendingCount?: number;
+  meta?: Record<string, string | number | boolean | undefined>;
+}
+
 export interface PrefillPromptDetail {
   prompt: string;
   source?: string;
+  employeeId?: string;
 }
 
 export interface ReportErrorSnippetDetail {
@@ -46,6 +92,7 @@ export interface ReportErrorSnippetDetail {
 
 let pendingEmployeePrefill: PrefillPromptDetail | null = null;
 let pendingWorkbenchPrefill: PrefillPromptDetail | null = null;
+let latestActiveWorkspacePath: string | null = null;
 
 function dispatchWindowEvent<T>(name: string, detail?: T): void {
   if (typeof window === 'undefined') return;
@@ -62,6 +109,47 @@ export function requestOpenWorkstationPlaybooks(detail?: OpenPlaybooksDetail): v
 
 export function requestOpenOfflineRunbooks(detail?: OpenRunbooksDetail): void {
   dispatchWindowEvent(DESKTOP_OPEN_RUNBOOKS_EVENT, detail);
+}
+
+export function requestOpenWorkspaceRules(detail?: OpenWorkspaceRulesDetail): void {
+  dispatchWindowEvent(DESKTOP_OPEN_WORKSPACE_RULES_EVENT, detail);
+}
+
+export function notifyWorkspaceRulesChanged(detail: WorkspaceRulesChangedDetail): void {
+  dispatchWindowEvent(DESKTOP_WORKSPACE_RULES_CHANGED_EVENT, detail);
+}
+
+export function notifyActiveWorkspaceChanged(detail: ActiveWorkspaceChangedDetail): void {
+  const normalized =
+    typeof detail.workspacePath === 'string' && detail.workspacePath.trim().length > 0
+      ? detail.workspacePath.trim()
+      : null;
+  latestActiveWorkspacePath = normalized;
+  dispatchWindowEvent(DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT, {
+    ...detail,
+    workspacePath: normalized,
+  });
+}
+
+export function getLatestActiveWorkspacePath(): string | null {
+  return latestActiveWorkspacePath;
+}
+
+export function requestOpenFileTriggers(): void {
+  dispatchWindowEvent(DESKTOP_OPEN_FILE_TRIGGERS_EVENT);
+}
+
+export function requestOpenMruSwitcher(detail?: OpenMruSwitcherDetail): void {
+  dispatchWindowEvent(DESKTOP_OPEN_MRU_SWITCHER_EVENT, detail);
+}
+
+export function requestOpenVaultAndDoctor(detail?: OpenVaultDoctorDetail): void {
+  dispatchWindowEvent(DESKTOP_OPEN_VAULT_DOCTOR_EVENT, detail);
+}
+
+export function notifyMruVisit(detail: MruVisitDetail): void {
+  if (!detail?.id || !detail.id.trim()) return;
+  dispatchWindowEvent(DESKTOP_MRU_VISIT_EVENT, detail);
 }
 
 export function requestDesktopErrorScan(): void {
@@ -84,7 +172,14 @@ export function dispatchDesktopNlIntent(match: IntentMatch): void {
 export function requestEmployeePrefill(detail: PrefillPromptDetail): void {
   const prompt = detail.prompt.trim();
   if (!prompt) return;
-  pendingEmployeePrefill = { prompt, source: detail.source };
+  const employeeId = typeof detail.employeeId === 'string' && detail.employeeId.trim()
+    ? detail.employeeId.trim()
+    : undefined;
+  pendingEmployeePrefill = {
+    prompt,
+    source: detail.source,
+    ...(employeeId ? { employeeId } : {}),
+  };
   dispatchWindowEvent(DESKTOP_EMPLOYEE_PREFILL_EVENT, pendingEmployeePrefill);
 }
 

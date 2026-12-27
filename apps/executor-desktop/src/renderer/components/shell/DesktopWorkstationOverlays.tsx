@@ -12,11 +12,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  BookMarked,
   BookOpen,
   Inbox,
   Play,
+  Radio,
   ScanSearch,
   ShieldAlert,
+  ShieldCheck,
+  Stethoscope,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -31,10 +36,45 @@ import {
   StatusDot,
   cn,
 } from '../../ui';
+import DesktopVaultAndDoctorDrawer, {
+  type VaultAndDoctorTab,
+} from '../DesktopVaultAndDoctorDrawer';
+import FileWatchTriggersDrawer, {
+  loadStoredFileWatchTriggers,
+  runLocalDryRunPreview,
+  saveStoredFileWatchTriggers,
+  type FileWatchDryRunPreview,
+  type FileWatchRuleRuntimeStatusSummary,
+  type FileWatchTargetOption,
+} from '../FileWatchTriggersDrawer';
 import FocusFilterPill from '../FocusFilterPill';
+import LocalWorkspaceRulesDrawer from '../LocalWorkspaceRulesDrawer';
+import MruSessionSwitcherOverlay, {
+  extractWorkspaceBasename,
+  loadMruStack,
+  pushMruEntry,
+  saveMruStack,
+  toggleMruPin,
+  type MruEntry,
+  type MruOpenMode,
+} from '../MruSessionSwitcherOverlay';
 import OfflineRunbookDrawer from '../OfflineRunbookDrawer';
 import SmartErrorDetectorBanner from '../SmartErrorDetectorBanner';
 import WorkstationPlaybookLauncher from '../WorkstationPlaybookLauncher';
+import type {
+  FileWatchEventType,
+  FileWatchTriggerHistoryEntry,
+  FileWatchTriggerRule,
+} from '../../../main/local-triggers/file-watch-triggers-pure';
+import {
+  drainPendingEmployeePopoutOpen,
+  queueEmployeePopoutOpen,
+} from '../../employee/employee-popout';
+import {
+  drainPendingWorkbenchFocus,
+  requestWorkbenchFocus,
+} from '../../local-agent/workbench-focus-pending';
+import { openHistoryDeepLink } from '../command-center/history-deep-link';
 import {
   appendSilentDigestItem,
   applyFocusMode,
@@ -53,20 +93,39 @@ import {
   type OfflineRunbookEntry,
 } from '../../utils/offline-runbook-vault';
 import { detectErrorSnippet, type DetectedErrorSnippet } from '../../utils/smart-error-detector';
-import type { PlaybookRunState, WorkstationPlaybook } from '../../utils/workstation-playbooks';
+import {
+  BUILTIN_WORKSTATION_PLAYBOOKS,
+  type PlaybookRunState,
+  type WorkstationPlaybook,
+} from '../../utils/workstation-playbooks';
 import type { IntentMatch } from '../../utils/nl-intent-router';
 import { readQuickAskClipboard } from '../../quick-ask-api';
 import {
+  DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT,
   DESKTOP_CYCLE_FOCUS_EVENT,
+  DESKTOP_MRU_VISIT_EVENT,
   DESKTOP_NL_INTENT_EVENT,
+  DESKTOP_OPEN_FILE_TRIGGERS_EVENT,
+  DESKTOP_OPEN_MRU_SWITCHER_EVENT,
   DESKTOP_OPEN_PLAYBOOKS_EVENT,
   DESKTOP_OPEN_RUNBOOKS_EVENT,
+  DESKTOP_OPEN_VAULT_DOCTOR_EVENT,
+  DESKTOP_OPEN_WORKSPACE_RULES_EVENT,
   DESKTOP_REPORT_ERROR_EVENT,
   DESKTOP_SCAN_ERROR_EVENT,
   executeDesktopIntent,
+  getLatestActiveWorkspacePath,
+  notifyActiveWorkspaceChanged,
+  notifyWorkspaceRulesChanged,
   requestEmployeePrefill,
+  requestOpenWorkstationPlaybooks,
   requestWorkbenchPrefill,
+  type ActiveWorkspaceChangedDetail,
+  type MruVisitDetail,
+  type OpenMruSwitcherDetail,
   type OpenPlaybooksDetail,
+  type OpenVaultDoctorDetail,
+  type OpenWorkspaceRulesDetail,
   type ReportErrorSnippetDetail,
 } from './desktop-workstation-events';
 import {
@@ -90,6 +149,31 @@ const COPY = {
     playbooksTip: '一键启动工作站情景自动化剧本（值班巡检 / 发布门禁 / 故障止血 / 交班存证）',
     runbooksBtn: '离线 SOP',
     runbooksTip: '打开离线应急 SOP 手册保险箱（本地脱敏镜像 + SHA-256 校验）',
+    workspaceRulesBtn: '工作区规则',
+    workspaceRulesTip: '管理当前工作区自动附带的本地 Agent 规则与可写边界',
+    fileTriggersBtn: '文件触发器',
+    fileTriggersTip: '配置本地目录文件监听触发规则（防抖/冷却/小时限流与干跑测试）',
+    fileTriggerFiredToast: (ruleName: string, relPath: string) =>
+      `文件触发器「${ruleName}」已触发：${relPath}`,
+    fileTriggerDispatchedPlaybookToast: (ruleName: string, target: string) =>
+      `文件触发器「${ruleName}」已打开情景剧本：${target}`,
+    fileTriggerDispatchedEmployeeToast: (ruleName: string, target: string) =>
+      `文件触发器「${ruleName}」已派发至数字员工：${target}`,
+    fileTriggerDispatchedSopToast: (ruleName: string, target: string) =>
+      `文件触发器「${ruleName}」已装填 SOP 任务至工作台：${target}`,
+    fileTriggerSopActionOnline: '打开中台 SOP',
+    fileTriggerSopActionOffline: '查看离线 SOP',
+    playbookTriggerContextLabel: '来自文件触发器的上下文载荷',
+    doctorBtn: '工作站体检',
+    doctorTip: '运行 7 项本地工作站环境诊断（Node / Python-uv / Git / 磁盘 / 沙箱 / 中台 / 执行器）',
+    vaultBtn: '备份保险箱',
+    vaultTip: '导出、头校验或恢复 scrypt + AES-256-GCM 加密备份文件（.acfvault）',
+    vaultImportedToast: (fileName: string, applied: boolean) =>
+      applied
+        ? `已从「${fileName}」恢复备份并应用配置`
+        : `已解密并读取备份「${fileName}」`,
+    mruSwitcherBtn: '快速切换',
+    mruSwitcherTip: '快速切换最近会话、工作区、执行记录与情景剧本（Ctrl+Tab / Cmd+Shift+P）',
     scanErrorBtn: '扫描报错',
     scanErrorTip: '纯本地扫描剪贴板与最近执行器报错日志（零上传、自动脱敏）',
     scanNoError: '本地未检测到异常堆栈（剪贴板与最近日志均正常）',
@@ -115,6 +199,31 @@ const COPY = {
     playbooksTip: 'Launch one-click workstation scenario playbooks (On-Call / Release / Incident / Handover)',
     runbooksBtn: 'Offline SOP',
     runbooksTip: 'Open Offline Emergency Runbook Vault (local redacted mirror + SHA-256 integrity)',
+    workspaceRulesBtn: 'Workspace Rules',
+    workspaceRulesTip: 'Manage per-workspace auto-attached agent rules and write-boundary globs',
+    fileTriggersBtn: 'File Triggers',
+    fileTriggersTip: 'Configure local directory file-watch automation triggers with dry-run & rate caps',
+    fileTriggerFiredToast: (ruleName: string, relPath: string) =>
+      `File trigger "${ruleName}" fired: ${relPath}`,
+    fileTriggerDispatchedPlaybookToast: (ruleName: string, target: string) =>
+      `File trigger "${ruleName}" launched playbook: ${target}`,
+    fileTriggerDispatchedEmployeeToast: (ruleName: string, target: string) =>
+      `File trigger "${ruleName}" dispatched to AI Employee: ${target}`,
+    fileTriggerDispatchedSopToast: (ruleName: string, target: string) =>
+      `File trigger "${ruleName}" prefilled SOP in Workbench: ${target}`,
+    fileTriggerSopActionOnline: 'Open Console SOP',
+    fileTriggerSopActionOffline: 'Open Offline SOP',
+    playbookTriggerContextLabel: 'Triggered Payload Context',
+    doctorBtn: 'Doctor',
+    doctorTip: 'Run 7-point Local Workstation Doctor (Node / Python-uv / Git / Disk / Sandbox / Control Plane / Executor)',
+    vaultBtn: 'Backup Vault',
+    vaultTip: 'Export, inspect & restore scrypt + AES-256-GCM encrypted backup vaults (.acfvault)',
+    vaultImportedToast: (fileName: string, applied: boolean) =>
+      applied
+        ? `Restored backup "${fileName}" and applied configuration`
+        : `Decrypted backup "${fileName}" successfully`,
+    mruSwitcherBtn: 'Quick Switch',
+    mruSwitcherTip: 'Quick switch recent sessions, workspaces, executions & playbooks (Ctrl+Tab / Cmd+Shift+P)',
     scanErrorBtn: 'Scan Error',
     scanErrorTip: 'Scan clipboard & recent executor logs locally with zero upload and auto-redaction',
     scanNoError: 'No error stack detected locally in clipboard or recent logs',
@@ -187,8 +296,22 @@ function approvalToFocusEvent(raw: Record<string, unknown>, index: number): Focu
   };
 }
 
+function syncFocusModeToMain(nextConfig: FocusFilterConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    void Promise.resolve(
+      window.electronAPI?.setFocusMode?.({
+        mode: nextConfig.mode,
+        untilMs: nextConfig.expiresAtMs ?? null,
+      }),
+    ).catch(() => undefined);
+  } catch {
+    /* ignore bridge failures when syncing main-process OS focus/DND state */
+  }
+}
+
 export function DesktopWorkstationOverlays({
-  tab,
+  tab: _tab,
   daemonOnline,
   onSelectTab,
   onCycleTheme,
@@ -199,6 +322,14 @@ export function DesktopWorkstationOverlays({
   // ── 1. Playbooks modal state ───────────────────────────────────────────────
   const [playbooksOpen, setPlaybooksOpen] = useState(false);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<string | undefined>(undefined);
+  const [playbookInitialInput, setPlaybookInitialInput] = useState<string | null>(null);
+  const [pendingSopTrigger, setPendingSopTrigger] = useState<{
+    ruleName: string;
+    targetId: string;
+    relativePath: string;
+  } | null>(null);
+  const [vaultDoctorOpen, setVaultDoctorOpen] = useState(false);
+  const [vaultDoctorTab, setVaultDoctorTab] = useState<VaultAndDoctorTab>('doctor');
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -402,33 +533,572 @@ export function DesktopWorkstationOverlays({
     flashNotice(copy.scanNoError);
   }, [copy.scanNoError, flashNotice, inspectCandidateText]);
 
+  // ── 2.5. Local Workspace Rules Drawer state ────────────────────────────────
+  const [workspaceRulesOpen, setWorkspaceRulesOpen] = useState(false);
+  const [workspaceRulesPath, setWorkspaceRulesPath] = useState<string | null>(() =>
+    getLatestActiveWorkspacePath(),
+  );
+
+  // ── 2.6. Wave 55 DESKTOP-3: File-Watch Triggers Drawer state ───────────────
+  const [fileTriggersOpen, setFileTriggersOpen] = useState(false);
+  const [fileTriggerRules, setFileTriggerRules] = useState<FileWatchTriggerRule[]>(() =>
+    loadStoredFileWatchTriggers(getLatestActiveWorkspacePath()),
+  );
+  const [fileTriggerStatuses, setFileTriggerStatuses] = useState<
+    FileWatchRuleRuntimeStatusSummary[]
+  >([]);
+  const [fileTriggerHistory, setFileTriggerHistory] = useState<FileWatchTriggerHistoryEntry[]>([]);
+
+  const fileTriggerTargetOptions = useMemo<FileWatchTargetOption[]>(
+    () =>
+      BUILTIN_WORKSTATION_PLAYBOOKS.map((pb) => ({
+        kind: 'local_playbook' as const,
+        id: pb.id,
+        label: pb.title,
+      })),
+    [],
+  );
+
+  const refreshFileTriggersFromMain = useCallback(async (): Promise<void> => {
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.fileTriggers;
+    if (!bridge || typeof bridge.list !== 'function') return;
+    try {
+      const res = await bridge.list();
+      if (!res?.ok) return;
+      if (Array.isArray(res.rules)) {
+        setFileTriggerRules(res.rules as FileWatchTriggerRule[]);
+      }
+      if (Array.isArray(res.statuses)) {
+        setFileTriggerStatuses(res.statuses as FileWatchRuleRuntimeStatusSummary[]);
+      }
+      if (Array.isArray(res.history)) {
+        setFileTriggerHistory(res.history as FileWatchTriggerHistoryEntry[]);
+      }
+    } catch {
+      /* retain local fallback state */
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshFileTriggersFromMain();
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.fileTriggers;
+    const offFired = bridge?.onFired?.((raw) => {
+      const rec = asRecord(raw);
+      const ruleName =
+        typeof rec?.ruleName === 'string' && rec.ruleName.trim() ? rec.ruleName.trim() : 'Trigger';
+      const relPath = typeof rec?.relativePath === 'string' ? rec.relativePath : '';
+      const targetKind = typeof rec?.targetKind === 'string' ? rec.targetKind : '';
+      const targetId = typeof rec?.targetId === 'string' ? rec.targetId.trim() : '';
+      const renderedPayload =
+        typeof rec?.renderedPayload === 'string' && rec.renderedPayload.trim()
+          ? rec.renderedPayload.trim()
+          : `[${ruleName}] ${relPath}`.trim();
+
+      if (targetKind === 'local_playbook') {
+        requestOpenWorkstationPlaybooks({
+          ...(targetId ? { playbookId: targetId } : {}),
+          initialInput: renderedPayload,
+        });
+        flashNotice(copy.fileTriggerDispatchedPlaybookToast(ruleName, targetId || relPath));
+      } else if (targetKind === 'employee') {
+        requestEmployeePrefill({
+          ...(targetId ? { employeeId: targetId } : {}),
+          prompt: renderedPayload,
+          source: 'file-watch-trigger',
+        });
+        onSelectTab('employee');
+        flashNotice(copy.fileTriggerDispatchedEmployeeToast(ruleName, targetId || relPath));
+      } else if (targetKind === 'sop') {
+        const sopPrompt = targetId ? `SOP: ${targetId}\n${renderedPayload}` : renderedPayload;
+        requestWorkbenchPrefill({
+          prompt: sopPrompt,
+          source: 'file-watch-trigger-sop',
+        });
+        onSelectTab('workbench');
+        setPendingSopTrigger({ ruleName, targetId, relativePath: relPath });
+        flashNotice(copy.fileTriggerDispatchedSopToast(ruleName, targetId || relPath));
+      } else {
+        flashNotice(copy.fileTriggerFiredToast(ruleName, relPath));
+      }
+      void refreshFileTriggersFromMain();
+    });
+    const offHistory = bridge?.onHistoryUpdated?.((raw) => {
+      const entry = asRecord(raw) as FileWatchTriggerHistoryEntry | null;
+      if (!entry || typeof entry.id !== 'string') return;
+      setFileTriggerHistory((prev) => [entry, ...prev.filter((item) => item.id !== entry.id)].slice(0, 100));
+    });
+    return () => {
+      offFired?.();
+      offHistory?.();
+    };
+  }, [copy, flashNotice, onSelectTab, refreshFileTriggersFromMain]);
+
+  useEffect(() => {
+    if (fileTriggersOpen) {
+      void refreshFileTriggersFromMain();
+    }
+  }, [fileTriggersOpen, refreshFileTriggersFromMain]);
+
+  const handleFileTriggersChange = useCallback(
+    async (nextRules: FileWatchTriggerRule[]): Promise<void> => {
+      const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.fileTriggers;
+      if (bridge && typeof bridge.sync === 'function') {
+        const res = await bridge.sync(nextRules);
+        if (res?.ok) {
+          if (Array.isArray(res.rules)) setFileTriggerRules(res.rules as FileWatchTriggerRule[]);
+          else setFileTriggerRules(nextRules);
+          if (Array.isArray(res.statuses)) {
+            setFileTriggerStatuses(res.statuses as FileWatchRuleRuntimeStatusSummary[]);
+          }
+          if (Array.isArray(res.history)) {
+            setFileTriggerHistory(res.history as FileWatchTriggerHistoryEntry[]);
+          }
+          return;
+        }
+      }
+      const saved = saveStoredFileWatchTriggers(nextRules, workspaceRulesPath);
+      setFileTriggerRules(saved);
+    },
+    [workspaceRulesPath],
+  );
+
+  const handleSimulateFileTrigger = useCallback(
+    async (input: {
+      ruleId: string;
+      relativePath: string;
+      eventType: FileWatchEventType;
+    }): Promise<FileWatchDryRunPreview> => {
+      const matchingRule = fileTriggerRules.find((r) => r.id === input.ruleId);
+      const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.fileTriggers;
+      if (bridge && typeof bridge.simulate === 'function') {
+        try {
+          const res = await bridge.simulate({
+            ruleId: input.ruleId,
+            relativePath: input.relativePath,
+            eventType: input.eventType,
+            ...(matchingRule ? { overrideRule: matchingRule } : {}),
+          });
+          if (res && typeof res.wouldTrigger === 'boolean') {
+            return {
+              ok: res.ok === true,
+              ruleId: res.ruleId ?? input.ruleId,
+              wouldTrigger: res.wouldTrigger,
+              reason: res.reason ?? 'matched',
+              normalizedPath: res.normalizedPath ?? input.relativePath,
+              matchedPattern: res.matchedPattern ?? null,
+              ignoredByPattern: res.ignoredByPattern ?? null,
+              cooldownRemainingMs: res.cooldownRemainingMs,
+              remainingHourlyQuota: res.remainingHourlyQuota,
+              renderedPayload: res.renderedPayload ?? null,
+            };
+          }
+        } catch {
+          /* fall back to pure local matcher */
+        }
+      }
+      if (matchingRule) {
+        return runLocalDryRunPreview(matchingRule, input.relativePath, input.eventType);
+      }
+      return {
+        ok: false,
+        ruleId: input.ruleId,
+        wouldTrigger: false,
+        reason: 'rule_not_found',
+        normalizedPath: input.relativePath,
+        matchedPattern: null,
+        ignoredByPattern: null,
+        renderedPayload: null,
+      };
+    },
+    [fileTriggerRules],
+  );
+
+  const handleClearFileTriggerHistory = useCallback(async (): Promise<void> => {
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.fileTriggers;
+    if (bridge && typeof bridge.clearHistory === 'function') {
+      try {
+        await bridge.clearHistory();
+      } catch {
+        /* ignore */
+      }
+    }
+    setFileTriggerHistory([]);
+  }, []);
+
+  const handlePickFileTriggerDirectory = useCallback(async (): Promise<string | null> => {
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.fileTriggers;
+    if (bridge && typeof bridge.pickDirectory === 'function') {
+      try {
+        const res = await bridge.pickDirectory();
+        if (res?.ok && !res.canceled && typeof res.path === 'string' && res.path.trim()) {
+          return res.path.trim();
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return null;
+  }, []);
+
+  // ── 2.7. Wave 55 DESKTOP-4: MRU Session & Workspace Switcher state ─────────
+  const [mruOpen, setMruOpen] = useState(false);
+  const [mruOpenMode, setMruOpenMode] = useState<MruOpenMode>('search');
+  const [mruEntries, setMruEntries] = useState<MruEntry[]>(() => loadMruStack());
+  const mruEntriesRef = useRef<MruEntry[]>(mruEntries);
+  mruEntriesRef.current = mruEntries;
+  const [activeMruEntryId, setActiveMruEntryId] = useState<string | undefined>(undefined);
+
+  const recordMruEntry = useCallback((entry: MruEntry, markActive = false): void => {
+    const next = pushMruEntry(mruEntriesRef.current, entry);
+    mruEntriesRef.current = next;
+    setMruEntries(next);
+    saveMruStack(next);
+    if (markActive) setActiveMruEntryId(entry.id);
+  }, []);
+
+  const mergeSeededMruEntries = useCallback((candidates: readonly MruEntry[]): void => {
+    if (candidates.length === 0) return;
+    let next = mruEntriesRef.current;
+    let changed = false;
+    const existingById = new Map(next.map((item) => [item.id, item]));
+    for (const candidate of candidates) {
+      const existing = existingById.get(candidate.id);
+      if (existing) {
+        const updatedStatus = candidate.status ?? existing.status;
+        const updatedStreaming = candidate.activeStreaming ?? existing.activeStreaming;
+        if (
+          updatedStatus !== existing.status
+          || updatedStreaming !== existing.activeStreaming
+          || (candidate.title && candidate.title !== existing.title)
+        ) {
+          next = next.map((item) =>
+            item.id === candidate.id
+              ? {
+                  ...item,
+                  title: candidate.title || item.title,
+                  status: updatedStatus,
+                  activeStreaming: updatedStreaming,
+                }
+              : item,
+          );
+          changed = true;
+        }
+      } else if (next.length < 30) {
+        next = [...next, candidate];
+        existingById.set(candidate.id, candidate);
+        changed = true;
+      }
+    }
+    if (changed) {
+      mruEntriesRef.current = next;
+      setMruEntries(next);
+      saveMruStack(next);
+    }
+  }, []);
+
+  const hydrateMruFromDesktop = useCallback(async (): Promise<void> => {
+    const seeds: MruEntry[] = [];
+    const seenWorkspaces = new Set<string>();
+    const electronApi = typeof window === 'undefined' ? undefined : window.electronAPI;
+
+    if (typeof electronApi?.listSessions === 'function') {
+      try {
+        const res = await electronApi.listSessions();
+        const sessions = res?.ok && Array.isArray(res.data) ? res.data : [];
+        for (const item of sessions.slice(0, 10)) {
+          const rec = asRecord(item);
+          const id = typeof rec?.id === 'string' ? rec.id : '';
+          if (!id) continue;
+          const ws = typeof rec?.workspaceRoot === 'string' ? rec.workspaceRoot : undefined;
+          const title = typeof rec?.title === 'string' && rec.title.trim()
+            ? rec.title.trim()
+            : (ws ? extractWorkspaceBasename(ws) : id);
+          const rawStatus = typeof rec?.status === 'string' ? rec.status : 'idle';
+          const status =
+            rawStatus === 'running' || rawStatus === 'queued'
+              ? 'running'
+              : rawStatus === 'waiting_approval'
+                ? 'waiting-approval'
+                : rawStatus === 'failed'
+                  ? 'error'
+                  : 'idle';
+          const updatedAt = typeof rec?.updatedAt === 'string' ? Date.parse(rec.updatedAt) : undefined;
+          seeds.push({
+            id: `session:${id}`,
+            title,
+            kind: 'session',
+            status,
+            workspacePath: ws,
+            activeStreaming: rawStatus === 'running',
+            lastUsedAt: Number.isFinite(updatedAt) ? updatedAt : undefined,
+            meta: { sessionId: id, target: 'workbench' },
+          });
+          if (ws && !seenWorkspaces.has(ws)) {
+            seenWorkspaces.add(ws);
+            seeds.push({
+              id: `workspace:${ws}`,
+              title: extractWorkspaceBasename(ws) || ws,
+              kind: 'workspace',
+              status: 'idle',
+              workspacePath: ws,
+              lastUsedAt: Number.isFinite(updatedAt) ? updatedAt : undefined,
+              meta: { workspacePath: ws, sessionId: id },
+            });
+          }
+        }
+      } catch {
+        /* ignore offline/unavailable bridge */
+      }
+    }
+
+    if (typeof electronApi?.getHistory === 'function') {
+      try {
+        const rawHistory = await electronApi.getHistory();
+        const items = extractItems(rawHistory);
+        for (const item of items.slice(0, 5)) {
+          const execId = typeof item.executionId === 'string' ? item.executionId : '';
+          if (!execId) continue;
+          const taskName =
+            typeof item.taskName === 'string' && item.taskName.trim()
+              ? item.taskName.trim()
+              : execId;
+          const rawStatus = typeof item.status === 'string' ? item.status : '';
+          const status =
+            rawStatus === 'running'
+              ? 'running'
+              : rawStatus === 'failed'
+                ? 'error'
+                : 'idle';
+          const ts = typeof item.startTime === 'number' ? item.startTime : undefined;
+          seeds.push({
+            id: `execution:${execId}`,
+            title: taskName,
+            kind: 'execution',
+            status,
+            subtitle: execId,
+            lastUsedAt: ts,
+            meta: { executionId: execId },
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    for (const pb of BUILTIN_WORKSTATION_PLAYBOOKS) {
+      seeds.push({
+        id: `playbook:${pb.id}`,
+        title: pb.title,
+        kind: 'playbook',
+        status: 'idle',
+        subtitle: pb.subtitle,
+        meta: { playbookId: pb.id },
+      });
+    }
+
+    mergeSeededMruEntries(seeds);
+  }, [mergeSeededMruEntries]);
+
+  useEffect(() => {
+    if (mruOpen) {
+      void hydrateMruFromDesktop();
+    }
+  }, [mruOpen, hydrateMruFromDesktop]);
+
+  // Global renderer shortcuts for DESKTOP-4 MRU Switcher:
+  //   - Ctrl+Tab / Ctrl+Shift+Tab -> quick-switch hold-and-release mode
+  //   - Cmd+Shift+P (mac) / Ctrl+Shift+P -> fuzzy search mode
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Tab') {
+        if (!mruOpen) {
+          event.preventDefault();
+          setMruOpenMode('quick-switch');
+          setMruOpen(true);
+        }
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey)
+        && event.shiftKey
+        && !event.altKey
+        && event.key.toLowerCase() === 'p'
+      ) {
+        event.preventDefault();
+        setMruOpenMode('search');
+        setMruOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mruOpen]);
+
+  const handleToggleMruPin = useCallback((entry: MruEntry): void => {
+    const next = toggleMruPin(mruEntriesRef.current, entry.id);
+    mruEntriesRef.current = next;
+    setMruEntries(next);
+    saveMruStack(next);
+  }, []);
+
+  const handleSelectMruEntry = useCallback(
+    (entry: MruEntry): void => {
+      recordMruEntry({ ...entry, lastUsedAt: Date.now() }, true);
+      if (entry.kind === 'session') {
+        const sessionId =
+          typeof entry.meta?.sessionId === 'string'
+            ? entry.meta.sessionId
+            : entry.id.replace(/^session:/, '');
+        if (entry.meta?.target === 'employee') {
+          onSelectTab('employee');
+          if (sessionId) {
+            queueEmployeePopoutOpen({
+              sessionId,
+              ...(typeof entry.meta?.employeeId === 'string'
+                ? { employeeId: entry.meta.employeeId }
+                : {}),
+            });
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => drainPendingEmployeePopoutOpen());
+            });
+          }
+          return;
+        }
+        onSelectTab('workbench');
+        if (sessionId) {
+          requestWorkbenchFocus(sessionId);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
+          });
+        }
+        return;
+      }
+      if (entry.kind === 'workspace') {
+        const ws =
+          entry.workspacePath
+          ?? (typeof entry.meta?.workspacePath === 'string' ? entry.meta.workspacePath : '');
+        if (ws) {
+          setWorkspaceRulesPath(ws);
+          notifyActiveWorkspaceChanged({ workspacePath: ws });
+        }
+        onSelectTab('workbench');
+        if (typeof entry.meta?.sessionId === 'string' && entry.meta.sessionId) {
+          requestWorkbenchFocus(entry.meta.sessionId);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
+          });
+        }
+        return;
+      }
+      if (entry.kind === 'execution') {
+        const execId =
+          typeof entry.meta?.executionId === 'string'
+            ? entry.meta.executionId
+            : entry.id.replace(/^execution:/, '');
+        if (execId) {
+          openHistoryDeepLink(execId);
+        } else {
+          onSelectTab('history');
+        }
+        return;
+      }
+      if (entry.kind === 'playbook') {
+        const playbookId =
+          typeof entry.meta?.playbookId === 'string'
+            ? entry.meta.playbookId
+            : entry.id.replace(/^playbook:/, '');
+        setSelectedPlaybookId(playbookId || undefined);
+        setPlaybooksOpen(true);
+      }
+    },
+    [onSelectTab, recordMruEntry],
+  );
+
   const handleDiagnoseDetectedError = useCallback(
     (prompt: string, _detection: DetectedErrorSnippet): void => {
       setDetectedSourceText(null);
-      if (tab === 'workbench') {
-        requestWorkbenchPrefill({ prompt, source: 'smart-error-detector' });
-        requestEmployeePrefill({ prompt, source: 'smart-error-detector' });
-        onSelectTab('employee');
-        return;
-      }
       requestEmployeePrefill({ prompt, source: 'smart-error-detector' });
       onSelectTab('employee');
     },
-    [onSelectTab, tab],
+    [onSelectTab],
   );
 
   // ── 4. FocusFilterPill + Silent Digest state ───────────────────────────────
   const [focusConfig, setFocusConfig] = useState<FocusFilterConfig>(() =>
     loadFocusFilterConfig(),
   );
+  const focusConfigRef = useRef<FocusFilterConfig>(focusConfig);
+  focusConfigRef.current = focusConfig;
+  const userEditedFocusRef = useRef(false);
   const [digestState, setDigestState] = useState<SilentDigestState>(() =>
     createEmptySilentDigestState(),
   );
   const [digestOpen, setDigestOpen] = useState(false);
 
+  // Hydrate Focus/DND state from main-process Notifier first (preserving tray-enabled DND),
+  // and subscribe to live focus-mode pushes from tray toggles / auto-expiry.
+  useEffect(() => {
+    let alive = true;
+    const electronApi = typeof window === 'undefined' ? undefined : window.electronAPI;
+    const getFocusMode = electronApi?.getFocusMode;
+    if (typeof getFocusMode === 'function') {
+      void Promise.resolve(getFocusMode())
+        .then((res) => {
+          if (!alive || userEditedFocusRef.current) return;
+          if (res?.ok && res.mode && res.mode !== 'all') {
+            const hydrated: FocusFilterConfig = {
+              ...focusConfigRef.current,
+              mode: res.mode,
+              expiresAtMs: typeof res.untilMs === 'number' ? res.untilMs : null,
+              updatedAtMs: Date.now(),
+            };
+            focusConfigRef.current = hydrated;
+            setFocusConfig(hydrated);
+            saveFocusFilterConfig(hydrated);
+            return;
+          }
+          if (focusConfigRef.current.mode !== 'all') {
+            syncFocusModeToMain(focusConfigRef.current);
+          }
+        })
+        .catch(() => {
+          if (alive && !userEditedFocusRef.current && focusConfigRef.current.mode !== 'all') {
+            syncFocusModeToMain(focusConfigRef.current);
+          }
+        });
+    } else if (focusConfigRef.current.mode !== 'all') {
+      syncFocusModeToMain(focusConfigRef.current);
+    }
+
+    const offFocusChanged = electronApi?.onFocusModeChanged?.((state) => {
+      if (!alive || !state?.mode) return;
+      const next: FocusFilterConfig = {
+        ...focusConfigRef.current,
+        mode: state.mode,
+        expiresAtMs: typeof state.untilMs === 'number' ? state.untilMs : null,
+        updatedAtMs: Date.now(),
+      };
+      focusConfigRef.current = next;
+      setFocusConfig(next);
+      saveFocusFilterConfig(next);
+      if (state.mode === 'all') {
+        setDigestState(createEmptySilentDigestState());
+      }
+    });
+
+    return () => {
+      alive = false;
+      offFocusChanged?.();
+    };
+  }, []);
+
   const handleFocusConfigChange = useCallback((nextConfig: FocusFilterConfig): void => {
+    userEditedFocusRef.current = true;
+    focusConfigRef.current = nextConfig;
     setFocusConfig(nextConfig);
     saveFocusFilterConfig(nextConfig);
+    syncFocusModeToMain(nextConfig);
     if (nextConfig.mode === 'all') {
       setDigestState(createEmptySilentDigestState());
     }
@@ -482,11 +1152,83 @@ export function DesktopWorkstationOverlays({
     const onOpenPlaybooks = (event: Event): void => {
       const detail = (event as CustomEvent<OpenPlaybooksDetail | undefined>).detail;
       setSelectedPlaybookId(detail?.playbookId);
+      setPlaybookInitialInput(
+        typeof detail?.initialInput === 'string' && detail.initialInput.trim()
+          ? detail.initialInput.trim()
+          : null,
+      );
       setPlaybooksOpen(true);
+    };
+    const onOpenVaultDoctor = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenVaultDoctorDetail | undefined>).detail;
+      setVaultDoctorTab(detail?.tab === 'vault' ? 'vault' : 'doctor');
+      setVaultDoctorOpen(true);
     };
     const onOpenRunbooks = (): void => {
       setRunbookEntries(ensureDefaultOfflineRunbooks());
       setRunbooksOpen(true);
+    };
+    const onOpenWorkspaceRules = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenWorkspaceRulesDetail | undefined>).detail;
+      if (detail && typeof detail.workspacePath === 'string' && detail.workspacePath.trim()) {
+        setWorkspaceRulesPath(detail.workspacePath.trim());
+      }
+      setWorkspaceRulesOpen(true);
+    };
+    const onActiveWorkspaceChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<ActiveWorkspaceChangedDetail | undefined>).detail;
+      if (!detail) return;
+      if (typeof detail.workspacePath === 'string' && detail.workspacePath.trim()) {
+        const ws = detail.workspacePath.trim();
+        setWorkspaceRulesPath(ws);
+        recordMruEntry({
+          id: `workspace:${ws}`,
+          title: extractWorkspaceBasename(ws) || ws,
+          kind: 'workspace',
+          status: detail.status ?? 'idle',
+          workspacePath: ws,
+          lastUsedAt: Date.now(),
+          meta: {
+            workspacePath: ws,
+            ...(detail.sessionId ? { sessionId: detail.sessionId } : {}),
+          },
+        });
+      }
+      if (typeof detail.sessionId === 'string' && detail.sessionId.trim()) {
+        const sid = detail.sessionId.trim();
+        const ws = typeof detail.workspacePath === 'string' && detail.workspacePath.trim()
+          ? detail.workspacePath.trim()
+          : undefined;
+        recordMruEntry(
+          {
+            id: `session:${sid}`,
+            title:
+              typeof detail.sessionTitle === 'string' && detail.sessionTitle.trim()
+                ? detail.sessionTitle.trim()
+                : (ws ? extractWorkspaceBasename(ws) : sid),
+            kind: 'session',
+            status: detail.status ?? 'idle',
+            workspacePath: ws,
+            activeStreaming: detail.status === 'running',
+            lastUsedAt: Date.now(),
+            meta: { sessionId: sid, target: 'workbench' },
+          },
+          true,
+        );
+      }
+    };
+    const onOpenFileTriggers = (): void => {
+      setFileTriggersOpen(true);
+    };
+    const onOpenMruSwitcher = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenMruSwitcherDetail | undefined>).detail;
+      setMruOpenMode(detail?.mode === 'quick-switch' ? 'quick-switch' : 'search');
+      setMruOpen(true);
+    };
+    const onMruVisit = (event: Event): void => {
+      const detail = (event as CustomEvent<MruVisitDetail | undefined>).detail;
+      if (!detail?.id) return;
+      recordMruEntry({ ...detail, lastUsedAt: Date.now() }, true);
     };
     const onScanError = (): void => {
       void handleManualErrorScan();
@@ -496,11 +1238,8 @@ export function DesktopWorkstationOverlays({
       if (detail?.text) inspectCandidateText(detail.text);
     };
     const onCycleFocus = (): void => {
-      setFocusConfig((prev) => {
-        const next = cycleFocusMode(prev, Date.now());
-        saveFocusFilterConfig(next);
-        return next;
-      });
+      const next = cycleFocusMode(focusConfigRef.current, Date.now());
+      handleFocusConfigChange(next);
     };
     const onNlIntent = (event: Event): void => {
       const match = (event as CustomEvent<IntentMatch | undefined>).detail;
@@ -518,6 +1257,12 @@ export function DesktopWorkstationOverlays({
 
     window.addEventListener(DESKTOP_OPEN_PLAYBOOKS_EVENT, onOpenPlaybooks);
     window.addEventListener(DESKTOP_OPEN_RUNBOOKS_EVENT, onOpenRunbooks);
+    window.addEventListener(DESKTOP_OPEN_VAULT_DOCTOR_EVENT, onOpenVaultDoctor);
+    window.addEventListener(DESKTOP_OPEN_WORKSPACE_RULES_EVENT, onOpenWorkspaceRules);
+    window.addEventListener(DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT, onActiveWorkspaceChanged);
+    window.addEventListener(DESKTOP_OPEN_FILE_TRIGGERS_EVENT, onOpenFileTriggers);
+    window.addEventListener(DESKTOP_OPEN_MRU_SWITCHER_EVENT, onOpenMruSwitcher);
+    window.addEventListener(DESKTOP_MRU_VISIT_EVENT, onMruVisit);
     window.addEventListener(DESKTOP_SCAN_ERROR_EVENT, onScanError);
     window.addEventListener(DESKTOP_REPORT_ERROR_EVENT, onReportError);
     window.addEventListener(DESKTOP_CYCLE_FOCUS_EVENT, onCycleFocus);
@@ -525,12 +1270,25 @@ export function DesktopWorkstationOverlays({
     return () => {
       window.removeEventListener(DESKTOP_OPEN_PLAYBOOKS_EVENT, onOpenPlaybooks);
       window.removeEventListener(DESKTOP_OPEN_RUNBOOKS_EVENT, onOpenRunbooks);
+      window.removeEventListener(DESKTOP_OPEN_VAULT_DOCTOR_EVENT, onOpenVaultDoctor);
+      window.removeEventListener(DESKTOP_OPEN_WORKSPACE_RULES_EVENT, onOpenWorkspaceRules);
+      window.removeEventListener(DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT, onActiveWorkspaceChanged);
+      window.removeEventListener(DESKTOP_OPEN_FILE_TRIGGERS_EVENT, onOpenFileTriggers);
+      window.removeEventListener(DESKTOP_OPEN_MRU_SWITCHER_EVENT, onOpenMruSwitcher);
+      window.removeEventListener(DESKTOP_MRU_VISIT_EVENT, onMruVisit);
       window.removeEventListener(DESKTOP_SCAN_ERROR_EVENT, onScanError);
       window.removeEventListener(DESKTOP_REPORT_ERROR_EVENT, onReportError);
       window.removeEventListener(DESKTOP_CYCLE_FOCUS_EVENT, onCycleFocus);
       window.removeEventListener(DESKTOP_NL_INTENT_EVENT, onNlIntent);
     };
-  }, [handleManualErrorScan, inspectCandidateText, onCycleTheme, onSelectTab]);
+  }, [
+    handleFocusConfigChange,
+    handleManualErrorScan,
+    inspectCandidateText,
+    onCycleTheme,
+    onSelectTab,
+    recordMruEntry,
+  ]);
 
   return (
     <>
@@ -548,6 +1306,7 @@ export function DesktopWorkstationOverlays({
             title={copy.playbooksTip}
             onClick={() => {
               setSelectedPlaybookId(undefined);
+              setPlaybookInitialInput(null);
               setPlaybooksOpen(true);
             }}
             className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
@@ -584,6 +1343,47 @@ export function DesktopWorkstationOverlays({
 
           <button
             type="button"
+            data-testid="desktop-workspace-rules-trigger"
+            title={copy.workspaceRulesTip}
+            onClick={() => setWorkspaceRulesOpen(true)}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <BookMarked className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span>{copy.workspaceRulesBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="desktop-file-triggers-trigger"
+            title={copy.fileTriggersTip}
+            onClick={() => setFileTriggersOpen(true)}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <Radio className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span>{copy.fileTriggersBtn}</span>
+            {fileTriggerRules.filter((r) => r.enabled).length > 0 ? (
+              <span className="font-mono text-[10px] tabular-nums opacity-75">
+                {fileTriggerRules.filter((r) => r.enabled).length}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            data-testid="desktop-mru-switcher-trigger"
+            title={copy.mruSwitcherTip}
+            onClick={() => {
+              setMruOpenMode('search');
+              setMruOpen(true);
+            }}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <ArrowLeftRight className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span>{copy.mruSwitcherBtn}</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="desktop-scan-error-trigger"
             title={copy.scanErrorTip}
             onClick={() => void handleManualErrorScan()}
@@ -591,6 +1391,34 @@ export function DesktopWorkstationOverlays({
           >
             <ScanSearch className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
             <span>{copy.scanErrorBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="desktop-doctor-trigger"
+            title={copy.doctorTip}
+            onClick={() => {
+              setVaultDoctorTab('doctor');
+              setVaultDoctorOpen(true);
+            }}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <Stethoscope className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span>{copy.doctorBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="desktop-vault-trigger"
+            title={copy.vaultTip}
+            onClick={() => {
+              setVaultDoctorTab('vault');
+              setVaultDoctorOpen(true);
+            }}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <ShieldCheck className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span>{copy.vaultBtn}</span>
           </button>
 
           {statusNotice ? (
@@ -601,6 +1429,36 @@ export function DesktopWorkstationOverlays({
               className="truncate text-ui-xs text-fg-muted"
             >
               {statusNotice}
+            </span>
+          ) : null}
+
+          {pendingSopTrigger ? (
+            <span className="inline-flex items-center gap-1" data-testid="desktop-file-trigger-sop-cta">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingSopTrigger(null);
+                  if (isOffline) {
+                    setRunbookEntries(ensureDefaultOfflineRunbooks());
+                    setRunbooksOpen(true);
+                  } else {
+                    onSelectTab('console');
+                  }
+                }}
+                className="inline-flex h-5 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 text-ui-xs font-medium text-accent transition-colors duration-fast hover:bg-accent-soft/80 motion-reduce:transition-none cursor-pointer"
+              >
+                <span>
+                  {isOffline ? copy.fileTriggerSopActionOffline : copy.fileTriggerSopActionOnline}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={copy.digestClose}
+                onClick={() => setPendingSopTrigger(null)}
+                className="inline-flex size-5 items-center justify-center rounded-full text-fg-muted transition-colors duration-fast hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
             </span>
           ) : null}
         </div>
@@ -684,14 +1542,105 @@ export function DesktopWorkstationOverlays({
         refreshingId={refreshingRunbookId}
       />
 
+      {/* Local Workspace Rules Drawer */}
+      <LocalWorkspaceRulesDrawer
+        open={workspaceRulesOpen}
+        onOpenChange={setWorkspaceRulesOpen}
+        workspacePath={workspaceRulesPath}
+        locale={locale}
+        onConfigChange={(config, addendum) => {
+          notifyWorkspaceRulesChanged({
+            workspacePath: config.workspacePath,
+            ruleCount: addendum.ruleCount,
+          });
+        }}
+      />
+
+      {/* Wave 55 DESKTOP-3: Local File-Watch Automation Triggers Drawer */}
+      <FileWatchTriggersDrawer
+        open={fileTriggersOpen}
+        onOpenChange={setFileTriggersOpen}
+        workspacePath={workspaceRulesPath}
+        rules={fileTriggerRules}
+        statuses={fileTriggerStatuses}
+        history={fileTriggerHistory}
+        targetOptions={fileTriggerTargetOptions}
+        locale={locale}
+        onRulesChange={handleFileTriggersChange}
+        onSimulateEvent={handleSimulateFileTrigger}
+        onClearHistory={handleClearFileTriggerHistory}
+        onPickDirectory={handlePickFileTriggerDirectory}
+      />
+
+      {/* Wave 55 DESKTOP-4: MRU Session & Workspace Switcher Overlay */}
+      <MruSessionSwitcherOverlay
+        open={mruOpen}
+        onOpenChange={setMruOpen}
+        entries={mruEntries}
+        activeEntryId={activeMruEntryId}
+        openMode={mruOpenMode}
+        holdModifier="Control"
+        locale={locale}
+        onSelect={handleSelectMruEntry}
+        onTogglePin={handleToggleMruPin}
+      />
+
+      {/* Wave 56 DESKTOP-1: Local Workstation Doctor & Encrypted Backup Vault Drawer */}
+      <DesktopVaultAndDoctorDrawer
+        open={vaultDoctorOpen}
+        onOpenChange={setVaultDoctorOpen}
+        defaultTab={vaultDoctorTab}
+        locale={locale}
+        onCopyReport={(markdown) => {
+          const writeClip =
+            typeof window === 'undefined' ? undefined : window.electronAPI?.writeClipboardText;
+          if (typeof writeClip === 'function') {
+            return writeClip(markdown)
+              .then(() => true)
+              .catch(() => false);
+          }
+          return undefined;
+        }}
+        onVaultImported={(res) => {
+          flashNotice(copy.vaultImportedToast(res.fileName, res.configApplied));
+        }}
+      />
+
       {/* Workstation Scenario Playbook Launcher Dialog */}
-      <Dialog open={playbooksOpen} onOpenChange={setPlaybooksOpen}>
+      <Dialog
+        open={playbooksOpen}
+        onOpenChange={(nextOpen) => {
+          setPlaybooksOpen(nextOpen);
+          if (!nextOpen) setPlaybookInitialInput(null);
+        }}
+      >
         <DialogContent
           className="max-h-[86vh] max-w-4xl overflow-y-auto rounded-2xl border border-border-default bg-panel p-5 shadow-xl"
           data-testid="desktop-playbooks-dialog"
         >
           <DialogTitle className="sr-only">{copy.playbooksDialogTitle}</DialogTitle>
           <DialogDescription className="sr-only">{copy.playbooksDialogDesc}</DialogDescription>
+          {playbookInitialInput ? (
+            <div
+              data-testid="desktop-playbooks-trigger-context"
+              className="mb-3 flex items-start justify-between gap-2 rounded-lg border border-info/30 bg-info-soft/60 px-3 py-2 text-ui-xs text-fg-primary"
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-medium text-info">{copy.playbookTriggerContextLabel}</div>
+                <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words font-mono text-ui-xs text-fg-secondary">
+                  {playbookInitialInput}
+                </pre>
+              </div>
+              <button
+                type="button"
+                aria-label={copy.digestClose}
+                onClick={() => setPlaybookInitialInput(null)}
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded text-fg-muted transition-colors duration-fast hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
           <WorkstationPlaybookLauncher
             key={selectedPlaybookId ?? 'default'}
             defaultSelectedPlaybookId={selectedPlaybookId}

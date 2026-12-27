@@ -3,75 +3,427 @@
  *
  * Preserves the single `<ConversationPaneImpl {...props} />` mount (no second composer/footer)
  * while seamlessly mounting:
- *   1. LocalChangeFilmstrip — live risk-classified workspace diff filmstrip with 1-click
+ *   1. Workspace Rules chip & live addendum injection (`buildWorkspaceRulesAddendum`);
+ *   2. EmbeddedArtifactPreviewPane — live side-by-side preview for HTML/SVG/Markdown/JSON/Diff
+ *      outputs produced by local turns;
+ *   3. LocalChangeFilmstrip — live risk-classified workspace diff filmstrip with 1-click
  *      file inspection (Inspector preview), per-file revert (callRevertFile), and full-turn undo
  *      (callRewindToCheckpoint / sequential file revert);
- *   2. SmartErrorDetectorBanner — local zero-upload diagnostics when a session/tool step fails;
- *   3. NlIntentShortcutStrip — zero-token natural language intent shortcut chips as the user types;
- *   4. Pending prompt prefill listener for cross-panel diagnostic handoff.
+ *   4. SmartErrorDetectorBanner — local zero-upload diagnostics when a session/tool step fails;
+ *   5. NlIntentShortcutStrip — zero-token natural language intent shortcut chips as the user types;
+ *   6. Pending prompt prefill listener for cross-panel diagnostic handoff.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { BookMarked, Eye } from 'lucide-react';
 import { getRendererLocale } from '../../i18n';
 import { requestTabSwitch } from '../../tab-switch';
+import { cn } from '../../ui';
+import EmbeddedArtifactPreviewPane, {
+  type ArtifactPreviewKind,
+  type PreviewArtifact,
+} from '../../components/EmbeddedArtifactPreviewPane';
 import LocalChangeFilmstrip, { type LocalFileChangeEntry } from '../../components/LocalChangeFilmstrip';
+import {
+  buildWorkspaceRulesAddendum,
+  WORKSPACE_RULES_STORAGE_PREFIX,
+} from '../../components/LocalWorkspaceRulesDrawer';
 import SmartErrorDetectorBanner from '../../components/SmartErrorDetectorBanner';
 import { NlIntentShortcutStrip } from '../../components/shell/NlIntentShortcutStrip';
 import {
   DESKTOP_WORKBENCH_PREFILL_EVENT,
+  DESKTOP_WORKSPACE_RULES_CHANGED_EVENT,
   dispatchDesktopNlIntent,
   drainPendingWorkbenchPrefill,
+  notifyActiveWorkspaceChanged,
   requestEmployeePrefill,
+  requestOpenWorkspaceRules,
   type PrefillPromptDetail,
 } from '../../components/shell/desktop-workstation-events';
 import { buildLocalChangesFromSteps } from '../../components/shell/desktop-workstation-runners';
+import { appendQuoteToDraft } from '../conversation/selection-quote';
+import { getComposerDraftStore } from './useLocalWorkbenchController';
+import * as localAgentApi from '../api';
+import type { LocalStep } from '../types';
 import { callRevertFile, hasRevertBridge, revertErrorText } from '../texts-revert';
 import { callRewindToCheckpoint, hasRewindBridge } from '../rewind-bridge';
 import { detectErrorSnippet, type DetectedErrorSnippet } from '../../utils/smart-error-detector';
 import ConversationPaneImpl, { type ConversationPaneProps } from './ConversationPane';
+import LocalSnippetsPopover from './LocalSnippetsPopover';
 
-export type WorkbenchConversationProps = ConversationPaneProps;
+export type WorkbenchConversationProps = Omit<ConversationPaneProps, 'onSend'> & {
+  /** Supports optional extra injected messages (e.g. active workspace rules addendum) when wired by controller. */
+  onSend: (extraInjectedMessages?: readonly string[]) => void;
+};
+
+interface ExtractedPreviewArtifact extends PreviewArtifact {
+  id: string;
+  workspaceRelPath?: string;
+}
+
+const PREVIEWABLE_FILE_EXT_RE = /\.(html?|svg|md|markdown|json)$/i;
+const FENCED_ARTIFACT_RE = /```(html|htm|svg|json|diff|patch|markdown|md)\s*\n([\s\S]*?)```/gi;
+const MAX_PREVIEW_ARTIFACTS = 12;
+
+function kindFromFilename(filePath: string): ArtifactPreviewKind | null {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
+  if (lower.endsWith('.svg')) return 'svg';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown';
+  if (lower.endsWith('.json')) return 'json';
+  return null;
+}
+
+function kindFromFenceLang(lang: string): ArtifactPreviewKind | null {
+  const normalized = lang.toLowerCase();
+  if (normalized === 'html' || normalized === 'htm') return 'html';
+  if (normalized === 'svg') return 'svg';
+  if (normalized === 'json') return 'json';
+  if (normalized === 'diff' || normalized === 'patch') return 'diff';
+  if (normalized === 'markdown' || normalized === 'md') return 'markdown';
+  return null;
+}
+
+function basenameOf(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+function buildUnifiedDiffFromChange(change: { path: string; before: string; after: string }): string {
+  const oldLines = change.before ? change.before.replace(/\r\n/g, '\n').split('\n') : [];
+  const newLines = change.after ? change.after.replace(/\r\n/g, '\n').split('\n') : [];
+  const header = [
+    `--- a/${change.path}`,
+    `+++ b/${change.path}`,
+    `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+  ];
+  const body = [
+    ...oldLines.map((line) => `-${line}`),
+    ...newLines.map((line) => `+${line}`),
+  ];
+  return [...header, ...body].join('\n');
+}
+
+function extractPreviewArtifacts(
+  steps: readonly LocalStep[],
+  changes: readonly LocalFileChangeEntry[],
+  isEn: boolean,
+): ExtractedPreviewArtifact[] {
+  const list: ExtractedPreviewArtifact[] = [];
+  const seenIds = new Set<string>();
+  const push = (item: ExtractedPreviewArtifact): void => {
+    if (seenIds.has(item.id) || list.length >= MAX_PREVIEW_ARTIFACTS) return;
+    seenIds.add(item.id);
+    list.push(item);
+  };
+
+  // 1. Live previewable workspace files & diffs from recent steps (newest first).
+  for (let i = steps.length - 1; i >= 0 && list.length < MAX_PREVIEW_ARTIFACTS; i -= 1) {
+    const step = steps[i];
+    if (!step) continue;
+
+    const change = step.toolPart?.change;
+    if (change && typeof change.path === 'string' && change.path.trim()) {
+      const fileKind = kindFromFilename(change.path);
+      if (fileKind && typeof change.after === 'string' && change.after.trim()) {
+        push({
+          id: `file:${change.path}`,
+          title: basenameOf(change.path),
+          filename: change.path,
+          kind: fileKind,
+          content: change.after,
+          workspaceRelPath: change.path,
+          updatedAt: step.timestamp,
+        });
+      }
+      if (change.before || change.after) {
+        push({
+          id: `diff:${step.seq}:${change.path}`,
+          title: `${basenameOf(change.path)} (${isEn ? 'Diff' : '变更'})`,
+          filename: `${change.path}.diff`,
+          kind: 'diff',
+          content: buildUnifiedDiffFromChange(change),
+          updatedAt: step.timestamp,
+        });
+      }
+    }
+
+    if (Array.isArray(step.writtenFiles)) {
+      for (const relPath of step.writtenFiles) {
+        if (typeof relPath !== 'string' || !PREVIEWABLE_FILE_EXT_RE.test(relPath)) continue;
+        const fileKind = kindFromFilename(relPath);
+        if (!fileKind) continue;
+        push({
+          id: `file:${relPath}`,
+          title: basenameOf(relPath),
+          filename: relPath,
+          kind: fileKind,
+          content: '',
+          workspaceRelPath: relPath,
+          updatedAt: step.timestamp,
+        });
+      }
+    }
+
+    // 2. Fenced previewable outputs in assistant / tool step detail or summary.
+    const textSources = [step.detail, step.toolPart?.output, step.summary].filter(
+      (value): value is string => typeof value === 'string' && value.includes('```'),
+    );
+    for (const source of textSources) {
+      FENCED_ARTIFACT_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      let blockIdx = 0;
+      while ((match = FENCED_ARTIFACT_RE.exec(source)) !== null && list.length < MAX_PREVIEW_ARTIFACTS) {
+        const lang = match[1] ?? '';
+        const body = (match[2] ?? '').trim();
+        const kind = kindFromFenceLang(lang);
+        blockIdx += 1;
+        if (!kind || body.length < 16) continue;
+        push({
+          id: `fence:${step.seq}:${blockIdx}:${kind}`,
+          title: `${kind.toUpperCase()} · #${step.seq}`,
+          filename: `step-${step.seq}-${blockIdx}.${kind === 'markdown' ? 'md' : kind}`,
+          kind,
+          content: body,
+          updatedAt: step.timestamp,
+        });
+      }
+    }
+  }
+
+  // 3. Fallback for any previewable changed file not already captured above.
+  for (const entry of changes) {
+    if (list.length >= MAX_PREVIEW_ARTIFACTS) break;
+    if (!PREVIEWABLE_FILE_EXT_RE.test(entry.path)) continue;
+    const fileKind = kindFromFilename(entry.path);
+    if (!fileKind) continue;
+    push({
+      id: `file:${entry.path}`,
+      title: basenameOf(entry.path),
+      filename: entry.path,
+      kind: fileKind,
+      content: '',
+      workspaceRelPath: entry.path,
+    });
+  }
+
+  return list;
+}
 
 export default function ConversationPane(props: WorkbenchConversationProps): React.JSX.Element {
   const locale = getRendererLocale();
   const isEn = locale === 'en';
   const sessionId = props.activeSession?.id ?? '';
+  const workspaceRoot = props.activeSession?.workspaceRoot ?? '';
 
   const [activePath, setActivePath] = useState<string | null>(null);
   const [revertedPaths, setRevertedPaths] = useState<Set<string>>(() => new Set());
   const [revertingTurn, setRevertingTurn] = useState(false);
   const [revertingPaths, setRevertingPaths] = useState<string[]>([]);
   const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(null);
+  const [rulesVersion, setRulesVersion] = useState(0);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [loadedFileContents, setLoadedFileContents] = useState<Record<string, string>>({});
 
-  // Reset per-session filmstrip state whenever switching sessions.
+  // Reset per-session filmstrip & preview state whenever switching sessions.
   useEffect(() => {
     setActivePath(null);
     setRevertedPaths(new Set());
     setRevertingTurn(false);
     setRevertingPaths([]);
     setDismissedErrorKey(null);
+    setPreviewOpen(false);
+    setSelectedArtifactId(null);
+    setLoadedFileContents({});
   }, [sessionId]);
 
-  // Drain/subscribe to diagnostic prompt prefills targeted at the local workbench.
+  // Broadcast active session & workspace root so global overlays (Workspace Rules, File Triggers, MRU)
+  // always target the active workspace instead of falling back to __default__.
+  const activeSessionTitle = props.activeSession?.title ?? null;
+  const activeSessionStatus = props.activeSession?.status;
+  useEffect(() => {
+    const mruStatus =
+      activeSessionStatus === 'running' || activeSessionStatus === 'queued'
+        ? 'running'
+        : activeSessionStatus === 'waiting_approval'
+          ? 'waiting-approval'
+          : activeSessionStatus === 'failed'
+            ? 'error'
+            : 'idle';
+    notifyActiveWorkspaceChanged({
+      workspacePath: workspaceRoot || null,
+      sessionId: sessionId || null,
+      sessionTitle: activeSessionTitle,
+      status: mruStatus,
+    });
+  }, [workspaceRoot, sessionId, activeSessionTitle, activeSessionStatus]);
+
+  // Keep active workspace rule count & addendum synced with LocalWorkspaceRulesDrawer saves.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onRulesChanged = (): void => setRulesVersion((v) => v + 1);
+    const onStorage = (event: StorageEvent): void => {
+      if (!event.key || event.key.startsWith(WORKSPACE_RULES_STORAGE_PREFIX)) {
+        setRulesVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener(DESKTOP_WORKSPACE_RULES_CHANGED_EVENT, onRulesChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(DESKTOP_WORKSPACE_RULES_CHANGED_EVENT, onRulesChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const workspaceRulesAddendum = useMemo(
+    () => buildWorkspaceRulesAddendum(workspaceRoot),
+    [workspaceRoot, rulesVersion],
+  );
+
+  // Drain/subscribe to diagnostic prompt prefills & quoted snippets targeted at the local workbench.
   useEffect(() => {
     const applyPrefill = (detail: PrefillPromptDetail | null): void => {
       if (!detail?.prompt) return;
+      const shouldAppend =
+        detail.source === 'git-hunk'
+        || detail.source === 'terminal-error'
+        || detail.source === 'terminal-tail'
+        || detail.source === 'terminal-selection';
+      if (shouldAppend) {
+        const currentDraft =
+          typeof getComposerDraftStore === 'function'
+            ? getComposerDraftStore().get()
+            : (typeof props.message === 'string' ? props.message : '');
+        props.onMessageChange(appendQuoteToDraft(currentDraft, detail.prompt));
+        return;
+      }
       props.onMessageChange(detail.prompt);
     };
     applyPrefill(drainPendingWorkbenchPrefill());
     if (typeof window === 'undefined') return undefined;
     const onPrefill = (event: Event): void => {
       const detail = (event as CustomEvent<PrefillPromptDetail | undefined>).detail ?? null;
+      // Consume the pending queue immediately so switching sessions never replays stale text.
+      drainPendingWorkbenchPrefill();
       applyPrefill(detail);
     };
     window.addEventListener(DESKTOP_WORKBENCH_PREFILL_EVENT, onPrefill);
     return () => window.removeEventListener(DESKTOP_WORKBENCH_PREFILL_EVENT, onPrefill);
-  }, [props.onMessageChange]);
+  }, [props.onMessageChange, props.message]);
 
   // 1. Project real LocalStep[] changes into LocalChangeFilmstrip entries.
   const changes = useMemo<LocalFileChangeEntry[]>(
     () => buildLocalChangesFromSteps(props.steps, revertedPaths),
     [props.steps, revertedPaths],
   );
+
+  // 1.5. Extract live previewable artifacts (HTML/SVG/Markdown/JSON/Diff) for EmbeddedArtifactPreviewPane.
+  const previewableArtifacts = useMemo<ExtractedPreviewArtifact[]>(
+    () => extractPreviewArtifacts(Array.isArray(props.steps) ? props.steps : [], changes, isEn),
+    [changes, isEn, props.steps],
+  );
+
+  const selectedRawArtifact = useMemo<ExtractedPreviewArtifact | null>(() => {
+    if (previewableArtifacts.length === 0) return null;
+    if (selectedArtifactId) {
+      const matched = previewableArtifacts.find((item) => item.id === selectedArtifactId);
+      if (matched) return matched;
+    }
+    return previewableArtifacts[0] ?? null;
+  }, [previewableArtifacts, selectedArtifactId]);
+
+  // Hydrate full live workspace file content when previewing a workspace file artifact.
+  const [loadingArtifactPath, setLoadingArtifactPath] = useState<string | null>(null);
+  useEffect(() => {
+    if (!previewOpen || !selectedRawArtifact?.workspaceRelPath || !sessionId) {
+      setLoadingArtifactPath(null);
+      return undefined;
+    }
+    const relPath = selectedRawArtifact.workspaceRelPath;
+    if (!localAgentApi.hasWorkspaceFileReadBridge()) {
+      setLoadingArtifactPath(null);
+      return undefined;
+    }
+    let alive = true;
+    setLoadingArtifactPath(relPath);
+    void localAgentApi
+      .readWorkspaceFile({
+        sessionId,
+        path: relPath,
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+      })
+      .then((res) => {
+        if (!alive || typeof res.content !== 'string') return;
+        setLoadedFileContents((prev) => (
+          prev[relPath] === res.content ? prev : { ...prev, [relPath]: res.content }
+        ));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLoadingArtifactPath((curr) => (curr === relPath ? null : curr));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [previewOpen, selectedRawArtifact?.workspaceRelPath, sessionId, workspaceRoot]);
+
+  const activePreviewArtifact = useMemo<PreviewArtifact | null>(() => {
+    if (!selectedRawArtifact) return null;
+    const relPath = selectedRawArtifact.workspaceRelPath;
+    const hydrated = relPath ? loadedFileContents[relPath] : undefined;
+    const content = typeof hydrated === 'string' && hydrated.length > 0
+      ? hydrated
+      : selectedRawArtifact.content;
+    if (!content) return null;
+    return {
+      id: selectedRawArtifact.id,
+      title: selectedRawArtifact.title,
+      filename: selectedRawArtifact.filename,
+      kind: selectedRawArtifact.kind,
+      content,
+      sourceLabel: selectedRawArtifact.sourceLabel,
+      updatedAt: selectedRawArtifact.updatedAt,
+    };
+  }, [loadedFileContents, selectedRawArtifact]);
+
+  const handleSendWithRules = useCallback((): void => {
+    const addendum = workspaceRulesAddendum.addendum.trim();
+    if (addendum) {
+      props.onSend([addendum]);
+      return;
+    }
+    props.onSend();
+  }, [props.onSend, workspaceRulesAddendum.addendum]);
+
+  const handleOpenWorkspaceRules = useCallback((): void => {
+    requestOpenWorkspaceRules({ workspacePath: workspaceRoot || null });
+  }, [workspaceRoot]);
+
+  const handleInsertLocalSnippet = useCallback(
+    (renderedText: string): void => {
+      const text = renderedText.trim();
+      if (!text) return;
+      const storeDraft =
+        typeof getComposerDraftStore === 'function'
+          ? getComposerDraftStore().get()
+          : '';
+      const currentDraft = storeDraft || (typeof props.message === 'string' ? props.message : '');
+      props.onMessageChange(appendQuoteToDraft(currentDraft, text));
+    },
+    [props.message, props.onMessageChange],
+  );
+
+  const handleToggleArtifactPreview = useCallback((): void => {
+    if (previewableArtifacts.length === 0) return;
+    setPreviewOpen((prev) => {
+      const next = !prev;
+      if (next && !selectedArtifactId && previewableArtifacts[0]) {
+        setSelectedArtifactId(previewableArtifacts[0].id);
+      }
+      return next;
+    });
+  }, [previewableArtifacts, selectedArtifactId]);
 
   // 2. Detect live local error snippet from failed tool outputs or session failure state.
   const latestLocalErrorText = useMemo<string | null>(() => {
@@ -224,8 +576,63 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
     [latestLocalErrorText],
   );
 
+  const rulesTooltip = isEn
+    ? `Workspace Rules · ${workspaceRulesAddendum.ruleCount} active (~${workspaceRulesAddendum.estimatedTokens} tokens)`
+    : `工作区规则 · 已启用 ${workspaceRulesAddendum.ruleCount} 条（约 ${workspaceRulesAddendum.estimatedTokens} tokens）`;
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* Compact Local Context Strip: Workspace Rules, Local Snippets & Embedded Live Artifact Preview */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle/60 bg-panel/85 px-3 py-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="wb-workspace-rules-trigger"
+            title={rulesTooltip}
+            onClick={handleOpenWorkspaceRules}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+          >
+            <BookMarked className="size-3 shrink-0 text-accent" aria-hidden="true" />
+            <span>{isEn ? 'Workspace Rules' : '工作区规则'}</span>
+            <span
+              data-testid="wb-workspace-rules-count"
+              className="rounded-full bg-surface px-1.5 font-mono text-[11px] tabular-nums text-fg-primary"
+            >
+              {workspaceRulesAddendum.ruleCount}
+            </span>
+          </button>
+
+          <LocalSnippetsPopover
+            onInsert={handleInsertLocalSnippet}
+            currentDraft={props.message}
+            locale={locale}
+            triggerVariant="pill"
+            align="start"
+          />
+        </div>
+
+        {previewableArtifacts.length > 0 ? (
+          <button
+            type="button"
+            data-testid="wb-artifact-preview-trigger"
+            aria-pressed={previewOpen}
+            onClick={handleToggleArtifactPreview}
+            className={cn(
+              'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
+              previewOpen
+                ? 'border-info/40 bg-info-soft text-info'
+                : 'border-border-subtle bg-subtle/60 text-fg-secondary hover:border-border-default hover:bg-subtle hover:text-fg-primary',
+            )}
+          >
+            <Eye className="size-3 shrink-0" aria-hidden="true" />
+            <span>{isEn ? 'Artifact Preview' : '产物实时预览'}</span>
+            <span className="font-mono text-[11px] tabular-nums opacity-80">
+              {previewableArtifacts.length}
+            </span>
+          </button>
+        ) : null}
+      </div>
+
       {changes.length > 0 ? (
         <div className="shrink-0 border-b border-border-subtle/70 bg-panel px-3 py-2">
           <LocalChangeFilmstrip
@@ -254,8 +661,62 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
         </div>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <ConversationPaneImpl {...props} />
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <ConversationPaneImpl {...props} onSend={handleSendWithRules} />
+        </div>
+
+        {previewOpen && selectedRawArtifact ? (
+          <div className="flex min-h-0 w-[44%] min-w-[320px] max-w-[560px] shrink-0 flex-col overflow-hidden">
+            {previewableArtifacts.length > 1 ? (
+              <div
+                role="tablist"
+                aria-label={isEn ? 'Previewable artifacts' : '可预览产物列表'}
+                className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-l border-border-default bg-subtle/50 px-2.5 py-1.5"
+              >
+                {previewableArtifacts.map((item) => {
+                  const selected = selectedRawArtifact?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setSelectedArtifactId(item.id)}
+                      title={item.filename || item.title}
+                      className={cn(
+                        'inline-flex max-w-[160px] shrink-0 items-center rounded-sm border px-2 py-0.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
+                        selected
+                          ? 'border-border-default bg-elevated text-fg-primary shadow-2xs'
+                          : 'border-transparent text-fg-muted hover:bg-subtle hover:text-fg-primary',
+                      )}
+                    >
+                      <span className="truncate">{item.title || item.filename}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {activePreviewArtifact ? (
+              <EmbeddedArtifactPreviewPane
+                open={previewOpen}
+                artifact={activePreviewArtifact}
+                onClose={() => setPreviewOpen(false)}
+                locale={locale}
+                className="min-h-0 max-w-none flex-1"
+              />
+            ) : (
+              <div
+                role="status"
+                className="flex min-h-0 flex-1 items-center justify-center border-l border-border-default bg-panel px-4 text-ui-xs text-fg-muted"
+              >
+                {loadingArtifactPath
+                  ? (isEn ? 'Loading workspace artifact…' : '正在读取工作区产物…')
+                  : (isEn ? 'Artifact content unavailable' : '暂无法读取该产物内容')}
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {props.message.trim().length >= 2 ? (

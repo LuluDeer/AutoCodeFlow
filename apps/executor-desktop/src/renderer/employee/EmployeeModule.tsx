@@ -56,9 +56,25 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
   // C10：快捷键事件监听只注册一次，读取最新 desk 状态/方法，避免闭包过期。
   const deskRef = useRef(desk);
   deskRef.current = desk;
+  // Track explicit session opens (Quick-Ask expand / popout / deep link) so delayed prefill
+  // hydration after cold-load auth does not blindly call newSession() and clobber the session.
+  const explicitSessionOpenRef = useRef<{ sessionId: string; at: number; pending: boolean } | null>(null);
+
+  useEffect(() => {
+    const tracked = explicitSessionOpenRef.current;
+    if (!tracked) return;
+    if (desk.openSessionId === tracked.sessionId) {
+      tracked.pending = false;
+      return;
+    }
+    if (!tracked.pending && desk.openSessionId !== tracked.sessionId) {
+      explicitSessionOpenRef.current = null;
+    }
+  }, [desk.openSessionId]);
 
   // Wave 50: receive diagnostic / NL-fallback prompt prefills from SmartErrorDetectorBanner & nl-intent-router.
   useEffect(() => {
+    const EXPLICIT_OPEN_GUARD_MS = 5_000;
     const applyPrefill = (detail: PrefillPromptDetail | null): void => {
       if (!detail?.prompt) return;
       const current = deskRef.current;
@@ -67,7 +83,22 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
         return;
       }
       setUnauthedDiagnosticPrompt(null);
-      if (!current.selectedId && current.mine.data && current.mine.data.length > 0) {
+      const tracked = explicitSessionOpenRef.current;
+      const hasExplicitSessionOpen = Boolean(
+        tracked
+        && (
+          tracked.pending
+          || Date.now() - tracked.at < EXPLICIT_OPEN_GUARD_MS
+          || (detail.source === 'quick-ask' && current.openSessionId === tracked.sessionId)
+        ),
+      );
+      if (hasExplicitSessionOpen || (detail.source === 'quick-ask' && Boolean(current.openSessionId))) {
+        current.setDraft(detail.prompt);
+        return;
+      }
+      if (detail.employeeId && current.selectedId !== detail.employeeId) {
+        current.selectEmployee(detail.employeeId);
+      } else if (!current.selectedId && current.mine.data && current.mine.data.length > 0) {
         current.selectEmployee(current.mine.data[0].employeeId);
       }
       current.newSession();
@@ -119,6 +150,11 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
       const detail = (event as CustomEvent<{ sessionId?: unknown; employeeId?: unknown }>).detail;
       const target = normalizeEmployeePopoutTarget(detail);
       if (!target) return;
+      explicitSessionOpenRef.current = {
+        sessionId: target.sessionId,
+        at: Date.now(),
+        pending: true,
+      };
       resolveSeq += 1;
       const seq = resolveSeq;
       const current = deskRef.current;

@@ -48,6 +48,20 @@ export const QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS = EMPLOYEE_ATTACHMENT_DRAFT_MA
 export const QUICK_ASK_LOCAL_MESSAGE_MAX_CHARS = 12_000;
 export const QUICK_ASK_PROMPT_MAX_CHARS = 2000;
 const QUICK_ASK_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const QUICK_ASK_PLAYBOOK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export const QUICK_ASK_EXPAND_TABS = [
+  'status',
+  'logs',
+  'history',
+  'apps',
+  'console',
+  'employee',
+  'workbench',
+  'config',
+] as const;
+export type QuickAskExpandTab = (typeof QUICK_ASK_EXPAND_TABS)[number];
+const QUICK_ASK_EXPAND_TAB_SET: ReadonlySet<string> = new Set(QUICK_ASK_EXPAND_TABS);
 
 export interface QuickAskClipboardResult {
   ok: boolean;
@@ -92,6 +106,8 @@ export interface QuickAskExpandPayload {
   sessionId?: string;
   employeeId?: string;
   prompt?: string;
+  tab?: QuickAskExpandTab;
+  playbookId?: string;
 }
 
 export interface QuickAskExpandResult {
@@ -213,8 +229,28 @@ function unwrapEnvelope(raw: unknown): EnvelopeLike {
 /** 白名单归一 expand 载荷；非法形状返回 null（与主进程同口径）。 */
 export function normalizeQuickAskExpandPayload(raw: unknown): QuickAskExpandPayload | null {
   if (!isRecord(raw)) return null;
-  const target = raw.target;
-  if (target !== 'employee' && target !== 'local') return null;
+  let tab: QuickAskExpandTab | undefined;
+  if (raw.tab !== undefined) {
+    if (typeof raw.tab !== 'string') return null;
+    const trimmed = raw.tab.trim();
+    if (!QUICK_ASK_EXPAND_TAB_SET.has(trimmed)) return null;
+    tab = trimmed as QuickAskExpandTab;
+  }
+  let playbookId: string | undefined;
+  if (raw.playbookId !== undefined) {
+    if (typeof raw.playbookId !== 'string') return null;
+    const trimmed = raw.playbookId.trim();
+    if (!QUICK_ASK_PLAYBOOK_ID_RE.test(trimmed)) return null;
+    playbookId = trimmed;
+  }
+  let target: 'employee' | 'local';
+  if (raw.target === 'employee' || raw.target === 'local') {
+    target = raw.target;
+  } else if (raw.target === undefined && (tab !== undefined || playbookId !== undefined)) {
+    target = tab === 'employee' ? 'employee' : 'local';
+  } else {
+    return null;
+  }
   const readId = (value: unknown): string | undefined | null => {
     if (value === undefined) return undefined;
     if (typeof value !== 'string') return null;
@@ -238,6 +274,8 @@ export function normalizeQuickAskExpandPayload(raw: unknown): QuickAskExpandPayl
     ...(sessionId ? { sessionId } : {}),
     ...(employeeId ? { employeeId } : {}),
     ...(prompt ? { prompt } : {}),
+    ...(tab ? { tab } : {}),
+    ...(playbookId ? { playbookId } : {}),
   };
 }
 

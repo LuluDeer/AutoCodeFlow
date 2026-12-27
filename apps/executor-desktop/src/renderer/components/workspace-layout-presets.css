@@ -1,0 +1,306 @@
+/*
+ * AutoCodeFlow Desktop — Multi-Workspace Layout Presets Bar (R14 #5 / R9)
+ *
+ * Design System & Performance Invariants:
+ *  - 100% bound to globals.css single-source semantic tokens (zero hardcoded hex/rgb colors).
+ *  - Verified AA contrast (>= 4.5:1) across light (:root) and dark ([data-theme="dark"]) themes.
+ *  - Zero transition-all; only GPU-composited & paint-safe properties are animated.
+ *  - Mandatory `@media (prefers-reduced-motion: reduce)` fallback disables all keyframes & transitions.
+ */
+
+@keyframes acf-layout-preset-pop {
+  from {
+    opacity: 0.72;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes acf-layout-pin-pulse {
+  from {
+    opacity: 0.65;
+    transform: scale(0.75);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ============================================================================
+ * 1. Outer Segmented Pill Track
+ * ========================================================================== */
+
+.acf-layout-preset-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-subtle);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-app-region: no-drag;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.acf-layout-preset-bar:hover {
+  border-color: var(--border-default);
+}
+
+[data-theme="dark"] .acf-layout-preset-bar {
+  border-color: var(--border-default);
+}
+
+[data-theme="dark"] .acf-layout-preset-bar:hover {
+  border-color: var(--border-strong);
+}
+
+.acf-layout-preset-bar.is-md {
+  height: 32px;
+  padding: 3px;
+}
+
+/* ============================================================================
+ * 2. Radio Group & Individual Preset Pill
+ * ========================================================================== */
+
+.acf-layout-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.acf-layout-preset-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--fg-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-layout-preset-bar.is-md .acf-layout-preset-pill {
+  height: 24px;
+  padding: 0 9px;
+}
+
+.acf-layout-preset-bar.is-compact .acf-layout-preset-pill {
+  padding: 0 6px;
+  gap: 3px;
+}
+
+.acf-layout-preset-pill:hover {
+  background-color: var(--surface-menu-hover);
+  color: var(--fg-primary);
+}
+
+.acf-layout-preset-pill:active {
+  transform: scale(0.972);
+}
+
+.acf-layout-preset-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  z-index: 1;
+}
+
+.acf-layout-preset-pill[data-active="true"] {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-default);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme="dark"] .acf-layout-preset-pill[data-active="true"] {
+  border-color: var(--border-strong);
+}
+
+/* ============================================================================
+ * 3. Preset Icon, Label, Shortcut Chip & Pinned Dot
+ * ========================================================================== */
+
+.acf-layout-preset-icon {
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  color: var(--fg-muted);
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-layout-preset-pill:hover .acf-layout-preset-icon {
+  color: var(--fg-primary);
+}
+
+.acf-layout-preset-pill[data-active="true"] .acf-layout-preset-icon {
+  color: var(--focus-ring);
+  animation: acf-layout-preset-pop var(--motion-fast) var(--ease-out) both;
+}
+
+.acf-layout-preset-label {
+  line-height: 1;
+}
+
+.acf-layout-preset-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-card);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.acf-layout-preset-pill[data-active="true"] .acf-layout-preset-kbd {
+  border-color: var(--border-default);
+  background-color: var(--bg-subtle);
+  color: var(--fg-secondary);
+}
+
+.acf-layout-preset-pin-dot {
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--warning);
+  animation: acf-layout-pin-pulse var(--motion-fast) var(--ease-out) both;
+}
+
+/* ============================================================================
+ * 4. Per-Workspace Pin Divider & Toggle Button
+ * ========================================================================== */
+
+.acf-layout-preset-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  flex-shrink: 0;
+  background-color: var(--border-default);
+}
+
+.acf-layout-preset-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-layout-preset-bar.is-md .acf-layout-preset-pin-btn {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+}
+
+.acf-layout-preset-pin-btn:hover {
+  background-color: var(--surface-menu-hover);
+  color: var(--fg-primary);
+}
+
+.acf-layout-preset-pin-btn:active {
+  transform: scale(0.94);
+}
+
+.acf-layout-preset-pin-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  z-index: 1;
+}
+
+.acf-layout-preset-pin-btn[data-pinned="true"] {
+  background-color: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 32%, transparent);
+  color: var(--warning);
+}
+
+.acf-layout-preset-pin-btn[data-pinned="true"]:hover {
+  background-color: color-mix(in srgb, var(--warning-soft) 80%, var(--surface-menu-hover));
+  border-color: color-mix(in srgb, var(--warning) 48%, transparent);
+}
+
+.acf-layout-preset-pin-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.acf-layout-preset-ws-name {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* ============================================================================
+ * 5. Reduced Motion Guard (Mandatory)
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-layout-preset-pill[data-active="true"] .acf-layout-preset-icon,
+  .acf-layout-preset-pin-dot {
+    animation: none !important;
+  }
+
+  .acf-layout-preset-bar,
+  .acf-layout-preset-pill,
+  .acf-layout-preset-icon,
+  .acf-layout-preset-kbd,
+  .acf-layout-preset-pin-btn {
+    transition-duration: 0.01ms !important;
+  }
+}

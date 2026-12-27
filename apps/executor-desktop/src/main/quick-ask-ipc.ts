@@ -67,6 +67,20 @@ const QUICK_ASK_CLIPBOARD_PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 const QUICK_ASK_FILE_PATH_MAX_CHARS = 4_096;
 const QUICK_ASK_DROPPED_FILE_READ_TIMEOUT_MS = 5_000;
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const SAFE_PLAYBOOK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export const QUICK_ASK_EXPAND_TABS = [
+  'status',
+  'logs',
+  'history',
+  'apps',
+  'console',
+  'employee',
+  'workbench',
+  'config',
+] as const;
+export type QuickAskExpandTab = (typeof QUICK_ASK_EXPAND_TABS)[number];
+const QUICK_ASK_EXPAND_TAB_SET: ReadonlySet<string> = new Set(QUICK_ASK_EXPAND_TABS);
 
 /** 拖放摘录允许的文本/源码扩展名白名单（排除二进制、媒体、可执行与密钥/环境/凭据文件）。 */
 const QUICK_ASK_ALLOWED_TEXT_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -174,6 +188,8 @@ export interface QuickAskExpandPayload {
   sessionId?: string;
   employeeId?: string;
   prompt?: string;
+  tab?: QuickAskExpandTab;
+  playbookId?: string;
 }
 
 interface QuickAskIpcSuccess<T> {
@@ -550,12 +566,40 @@ function readSafeId(value: unknown): string | undefined | null {
   return trimmed;
 }
 
+function readSafePlaybookId(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!SAFE_PLAYBOOK_ID_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function readExpandTab(value: unknown): QuickAskExpandTab | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!QUICK_ASK_EXPAND_TAB_SET.has(trimmed)) return null;
+  return trimmed as QuickAskExpandTab;
+}
+
 /** 字面量白名单归一：非法形状一律 null（fail-closed，不产生副作用）。 */
 export function normalizeQuickAskExpandInput(raw: unknown): QuickAskExpandPayload | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  const target = record.target;
-  if (target !== 'employee' && target !== 'local') return null;
+
+  const tab = readExpandTab(record.tab);
+  if (tab === null) return null;
+  const playbookId = readSafePlaybookId(record.playbookId);
+  if (playbookId === null) return null;
+
+  let target: 'employee' | 'local';
+  if (record.target === 'employee' || record.target === 'local') {
+    target = record.target;
+  } else if (record.target === undefined && (tab !== undefined || playbookId !== undefined)) {
+    target = tab === 'employee' ? 'employee' : 'local';
+  } else {
+    return null;
+  }
 
   const sessionId = readSafeId(record.sessionId);
   if (sessionId === null) return null;
@@ -576,6 +620,8 @@ export function normalizeQuickAskExpandInput(raw: unknown): QuickAskExpandPayloa
     ...(sessionId ? { sessionId } : {}),
     ...(employeeId ? { employeeId } : {}),
     ...(prompt ? { prompt } : {}),
+    ...(tab ? { tab } : {}),
+    ...(playbookId ? { playbookId } : {}),
   };
 }
 
@@ -591,20 +637,32 @@ function hashOfUrl(rawUrl: string): string {
   return index >= 0 ? rawUrl.slice(index) : '';
 }
 
-function isTrustedMainRendererUrl(url: string): boolean {
+function hashRouteKey(rawUrl: string): string {
+  const hash = hashOfUrl(rawUrl);
+  const queryIndex = hash.indexOf('?');
+  return queryIndex >= 0 ? hash.slice(0, queryIndex) : hash;
+}
+
+export function isTrustedMainRendererUrl(
+  url: string,
+  options: { isStatusWindow?: boolean } = {},
+): boolean {
   if (url === '') return false;
   if (!isTrustedSenderUrl(url, trustedSenderPolicy())) return false;
-  const hash = hashOfUrl(url);
-  return hash !== '#quick-ask' && hash !== '#employee' && hash !== '#wizard';
+  const routeHash = hashRouteKey(url);
+  if (routeHash === '#quick-ask' || routeHash === '#wizard') return false;
+  // P1 #4：仅对非主状态窗的独立员工 popout 窗排除 `#employee`；主状态窗本身停在 `#employee` 时仍可接收展开事件。
+  if (routeHash === '#employee' && options.isStatusWindow !== true) return false;
+  return true;
 }
 
 /**
- * 主窗口渲染层候选：可信来源 + 主 frame 所在页，排除向导/员工独立窗/quick-ask 自身。
- * 员工独立窗口与主窗口都渲染同一个 entry，靠入口 hash 区分（#employee / #wizard / #quick-ask）。
+ * 主窗口渲染层候选：可信来源 + 主 frame 所在页，排除向导/非主状态窗的员工独立窗/quick-ask 自身。
+ * 员工独立窗口与主窗口都渲染同一个 entry，靠入口 hash 与 statusWin 身份区分。
  * 冷启动场景下 `focusOrOpenStatus()` 刚创建主状态窗时 `wc.getURL()` 仍为空串，此时允许命中
  * 主状态窗并在 `did-finish-load` 后再二次校验 URL 后投递。
  */
-function isMainRendererWindow(win: BrowserWindow, statusWin: BrowserWindow | null): boolean {
+export function isMainRendererWindow(win: BrowserWindow, statusWin: BrowserWindow | null): boolean {
   if (win.isDestroyed()) return false;
   const wc = win.webContents;
   if (wc.isDestroyed()) return false;
@@ -614,16 +672,22 @@ function isMainRendererWindow(win: BrowserWindow, statusWin: BrowserWindow | nul
   } catch {
     return false;
   }
+  const isStatusWindow = statusWin !== null && win === statusWin;
   if (url === '') {
-    return statusWin !== null ? win === statusWin : wc.isLoading();
+    return statusWin !== null ? isStatusWindow : wc.isLoading();
   }
-  return isTrustedMainRendererUrl(url);
+  return isTrustedMainRendererUrl(url, { isStatusWindow });
 }
 
-function sendExpandToWindow(win: BrowserWindow, payload: QuickAskExpandPayload): boolean {
+export function sendExpandToWindow(
+  win: BrowserWindow,
+  payload: QuickAskExpandPayload,
+  statusWin: BrowserWindow | null = null,
+): boolean {
   if (win.isDestroyed()) return false;
   const wc = win.webContents;
   if (wc.isDestroyed()) return false;
+  const isStatusWindow = statusWin !== null && win === statusWin;
   const send = (): void => {
     if (win.isDestroyed() || wc.isDestroyed()) return;
     let loadedUrl = '';
@@ -632,7 +696,7 @@ function sendExpandToWindow(win: BrowserWindow, payload: QuickAskExpandPayload):
     } catch {
       return;
     }
-    if (!isTrustedMainRendererUrl(loadedUrl)) return;
+    if (!isTrustedMainRendererUrl(loadedUrl, { isStatusWindow })) return;
     wc.send(QUICK_ASK_EXPAND_EVENT, payload);
   };
   try {
@@ -666,7 +730,7 @@ function defaultNotifyRenderer(payload: QuickAskExpandPayload): boolean {
   for (const win of candidates) {
     if (win === quickAskWin) continue;
     if (!isMainRendererWindow(win, statusWin)) continue;
-    if (sendExpandToWindow(win, payload)) delivered = true;
+    if (sendExpandToWindow(win, payload, statusWin)) delivered = true;
   }
   return delivered;
 }

@@ -484,7 +484,7 @@
   flex-shrink: 0;
   min-width: 28px;
   text-align: right;
-  color: var(--fg-subtle);
+  color: var(--log-dim);
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
@@ -534,12 +534,15 @@
   width: 20px;
   height: 20px;
   border-radius: var(--radius-sm);
-  color: var(--fg-muted);
+  color: var(--log-dim);
   cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 .log-line-tool:hover {
-  background: var(--bg-subtle);
-  color: var(--fg-primary);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--log-fg);
 }
 .log-line-tool.is-ok {
   color: var(--log-info);

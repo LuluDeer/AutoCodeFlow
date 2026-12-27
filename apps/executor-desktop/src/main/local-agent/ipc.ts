@@ -96,6 +96,55 @@ export type LocalSessionAttentionEvent = {
   error?: string;
 };
 
+/** P1 #7：可选对话框父窗解析器（由 index.ts 注入，排除隐藏 frameless quickAskWindow）。 */
+let dialogParentResolver: (() => BrowserWindow | null) | null = null;
+
+export function setLocalAgentDialogParentResolver(
+  resolver: (() => BrowserWindow | null) | null,
+): void {
+  dialogParentResolver = resolver;
+}
+
+export interface DialogParentWindowCandidate {
+  isDestroyed(): boolean;
+  isVisible(): boolean;
+  webContents?: { getURL?: () => string } | null;
+}
+
+export function isQuickAskDialogCandidate(win: DialogParentWindowCandidate): boolean {
+  try {
+    const url = win.webContents?.getURL?.() ?? '';
+    const hashIdx = url.indexOf('#');
+    if (hashIdx < 0) return false;
+    const hash = url.slice(hashIdx);
+    return hash === '#quick-ask' || hash.startsWith('#quick-ask?') || hash.startsWith('#quick-ask/');
+  } catch {
+    return false;
+  }
+}
+
+/** P1 #7：选择安全可见对话框父窗——优先已聚焦可见非 quickAsk 窗，其次首个可见非 quickAsk 窗，否则 null。 */
+export function selectSafeDialogParentWindow<W extends DialogParentWindowCandidate>(input: {
+  focused: W | null | undefined;
+  all: readonly W[];
+  quickAskWindow?: W | null;
+}): W | null {
+  const quickAsk = input.quickAskWindow ?? null;
+  const usable = (win: W | null | undefined): win is W =>
+    Boolean(
+      win
+      && !win.isDestroyed()
+      && win.isVisible()
+      && win !== quickAsk
+      && !isQuickAskDialogCandidate(win),
+    );
+  if (usable(input.focused)) return input.focused;
+  for (const win of input.all) {
+    if (usable(win)) return win;
+  }
+  return null;
+}
+
 let attentionHandler: ((e: LocalSessionAttentionEvent) => void) | null = null;
 
 /**
@@ -961,7 +1010,12 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain, deps?: Partial<Ip
 
   ipcMain.handle('localAgent:pickWorkspace', () =>
     localAgentCall('pickWorkspace', async () => {
-      const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+      const parent = dialogParentResolver
+        ? dialogParentResolver()
+        : selectSafeDialogParentWindow({
+            focused: BrowserWindow.getFocusedWindow(),
+            all: BrowserWindow.getAllWindows(),
+          });
       const options = { title: '选择本地工作目录', properties: ['openDirectory' as const] };
       const result = parent
         ? await dialog.showOpenDialog(parent, options)

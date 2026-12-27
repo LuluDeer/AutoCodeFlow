@@ -177,6 +177,21 @@ const shellDeps = (react, extra = {}) => {
     '../local-agent/useWorkbenchAttention': { WORKBENCH_FOCUS_SESSION_EVENT: 'wb-focus-session' },
     '../local-agent/texts': { lt: (key) => key },
     '../local-agent/error-copy': { railLoadErrorKeyOf: () => null },
+    '../components/WorkspaceLayoutPresetBar': {
+      __esModule: true,
+      default: () => null,
+      WorkspaceLayoutPresetBar: () => null,
+      WORKSPACE_LAYOUT_PRESET_EVENT: 'acf:apply-workspace-layout-preset',
+      buildWorkspaceLayoutSnapshot: (id) => ({
+        presetId: id, sidebarCollapsed: false, railWidth: 256, inspectorOpen: true,
+        drawer: 'inspector', inspectorTab: 'overview', inspectorWidth: 360,
+        inspectorSubView: null, terminalOpen: false, terminalHeight: 220,
+      }),
+      inferWorkspaceLayoutPreset: () => null,
+      loadWorkspaceLayoutPreset: () => null,
+      saveWorkspaceLayoutPreset: () => true,
+      clearWorkspaceLayoutPreset: () => true,
+    },
     ...extra,
   };
 };

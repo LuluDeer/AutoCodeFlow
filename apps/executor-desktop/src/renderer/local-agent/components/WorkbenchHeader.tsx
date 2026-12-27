@@ -94,6 +94,8 @@ export interface WorkbenchHeaderProps {
   showWindowControls?: boolean;
   sidebarCollapsed?: boolean;
   onToggleSidebarCollapse?: () => void;
+  /** Wave 56 DESKTOP-2: optional multi-workspace layout preset switcher slot. */
+  layoutPresetSlot?: React.ReactNode;
 }
 
 function mapConnectionDotTone(tone: WorkbenchHeaderProps['connectionTone']): StatusTone {
@@ -331,6 +333,7 @@ export default function WorkbenchHeader({
   showWindowControls = false,
   sidebarCollapsed = false,
   onToggleSidebarCollapse,
+  layoutPresetSlot,
 }: WorkbenchHeaderProps): React.JSX.Element {
   const chrome = useShellChrome();
   const pendingAria = lt('localWb4.header.pendingApprovals.aria', pendingApprovals);
@@ -558,6 +561,15 @@ export default function WorkbenchHeader({
             <Command className="size-3.5" />
             <span className="hidden font-mono text-ui-xs @min-[40rem]/head:inline">K</span>
           </button>
+        ) : null}
+
+        {layoutPresetSlot ? (
+          <div
+            className="hidden shrink-0 items-center @min-[44rem]/head:flex"
+            data-testid="wb-header-layout-presets"
+          >
+            {layoutPresetSlot}
+          </div>
         ) : null}
 
         {onToggleTerminal ? (

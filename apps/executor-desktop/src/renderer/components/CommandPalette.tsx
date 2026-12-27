@@ -6,7 +6,7 @@
  *   and Approval Focus Filter without adding dependencies to CommandCenter.tsx.
  */
 import React, { useCallback, useMemo } from 'react';
-import { BellOff, BookOpen, Play, ScanSearch, ShieldAlert, Zap } from 'lucide-react';
+import { ArrowLeftRight, BellOff, BookOpen, Play, Radio, ScanSearch, ShieldAlert, ShieldCheck, Stethoscope, Zap } from 'lucide-react';
 import { getRendererLocale } from '../i18n';
 import {
   isFallbackToDigitalEmployee,
@@ -19,7 +19,10 @@ import {
   executeDesktopIntent,
   requestCycleFocusMode,
   requestDesktopErrorScan,
+  requestOpenFileTriggers,
+  requestOpenMruSwitcher,
   requestOpenOfflineRunbooks,
+  requestOpenVaultAndDoctor,
   requestOpenWorkstationPlaybooks,
 } from './shell/desktop-workstation-events';
 
@@ -61,6 +64,46 @@ export default function CommandPalette(props: CommandPaletteProps): React.JSX.El
         keywords: 'error stack trace diagnose scan clipboard 报错 异常 堆栈 诊断 扫描 剪贴板',
         icon: ScanSearch,
         onSelect: () => requestDesktopErrorScan(),
+      },
+      {
+        id: 'action-file-watch-triggers',
+        group: 'configure',
+        scope: 'actions',
+        label: isEn ? 'Configure File-Watch Triggers' : '配置文件监听自动化触发器',
+        detail: isEn ? 'Local fs.watch glob triggers with dry-run & rate limit' : '本地目录监听 · Glob 干跑模拟 · 防抖冷却限流',
+        keywords: 'file watch trigger automation glob fs.watch 文件 监听 触发器 自动化',
+        icon: Radio,
+        onSelect: () => requestOpenFileTriggers(),
+      },
+      {
+        id: 'action-mru-switcher',
+        group: 'suggested',
+        scope: 'actions',
+        label: isEn ? 'Quick Switch Recent Sessions & Workspaces' : '快速切换最近会话与工作区（MRU）',
+        detail: isEn ? 'Ctrl+Tab / Cmd+Shift+P · sessions, workspaces, executions & playbooks' : 'Ctrl+Tab / Cmd+Shift+P · 会话、工作区、执行记录与剧本',
+        keywords: 'mru switch recent session workspace quick switcher 切换 最近 会话 工作区',
+        icon: ArrowLeftRight,
+        onSelect: () => requestOpenMruSwitcher({ mode: 'search' }),
+      },
+      {
+        id: 'action-workstation-doctor',
+        group: 'action',
+        scope: 'actions',
+        label: isEn ? 'Run Local Workstation Doctor (7 Checks)' : '运行本地工作站体检（7 项环境诊断）',
+        detail: isEn ? 'Node · Python/uv · Git · Disk · Sandbox · Control Plane · Executor' : 'Node · Python/uv · Git · 磁盘 · 沙箱 · 中台配置 · 执行器状态',
+        keywords: 'doctor diagnostics health check env workstation 体检 诊断 环境 检查 健康',
+        icon: Stethoscope,
+        onSelect: () => requestOpenVaultAndDoctor({ tab: 'doctor' }),
+      },
+      {
+        id: 'action-backup-vault',
+        group: 'configure',
+        scope: 'actions',
+        label: isEn ? 'Open Encrypted Backup Vault (.acfvault)' : '打开加密备份保险箱（.acfvault）',
+        detail: isEn ? 'Export, inspect & restore scrypt + AES-256-GCM encrypted desktop backups' : 'scrypt + AES-256-GCM 便携加密备份导出、头校验与恢复',
+        keywords: 'backup vault export restore encrypt acfvault 备份 保险箱 导出 恢复 加密 迁移',
+        icon: ShieldCheck,
+        onSelect: () => requestOpenVaultAndDoctor({ tab: 'vault' }),
       },
       {
         id: 'action-cycle-focus-filter',

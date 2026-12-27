@@ -39,7 +39,7 @@ import {
   type RewindInput,
   type RewindReply,
 } from './revert';
-import { buildGitWriteAuditStep, type GitWriteAudit } from './git-write';
+import { buildGitWriteAuditStep, GIT_WRITE_ACTIONS, type GitWriteAudit } from './git-write';
 import { buildGitWorktreeAuditStep, type GitWorktreeAudit } from './git-worktree';
 import { createTurnCheckpoint } from './git-checkpoint';
 import type { LlmClient } from '../agent/runtime';
@@ -137,6 +137,7 @@ export class LocalWorkbenchService {
   private readonly approvalRequired: boolean;
   private readonly now: () => string;
   private readonly subscribers = new Set<(event: LocalAgentEvent) => void>();
+  private readonly activeWorkListeners = new Set<() => void>();
   private readonly controllers = new Map<string, AbortController>();
   private readonly handles = new Map<string, LocalRunHandle>();
   private readonly runs = new Map<string, Promise<LocalSession>>();
@@ -165,6 +166,26 @@ export class LocalWorkbenchService {
   subscribe(cb: (event: LocalAgentEvent) => void): () => void {
     this.subscribers.add(cb);
     return () => { this.subscribers.delete(cb); };
+  }
+
+  /** 监听活跃运行槽/排队计数变动（供主进程 quit-guard 在 wait_and_quit 排水完成时立即退出）。 */
+  onActiveWorkChanged(cb: () => void): () => void {
+    this.activeWorkListeners.add(cb);
+    return () => { this.activeWorkListeners.delete(cb); };
+  }
+
+  private notifyActiveWorkChanged(): void {
+    for (const cb of [...this.activeWorkListeners]) {
+      try { cb(); } catch { /* 监听方异常不影响本地任务状态机 */ }
+    }
+  }
+
+  /** 只读当前活跃运行与排队计数（供主进程 quit-guard 判定是否有在途本地任务）。 */
+  getActiveWorkCounts(): { activeRuns: number; queuedRuns: number } {
+    return {
+      activeRuns: this.activeRunSlots.size,
+      queuedRuns: this.resumeQueue.length,
+    };
   }
 
   private emit(type: LocalAgentEventType, session: LocalSession): void {
@@ -306,6 +327,7 @@ export class LocalWorkbenchService {
       void this.refreshResumeQueueMetadata().catch(() => undefined);
       this.pumpResumeQueue();
     }
+    this.notifyActiveWorkChanged();
     return { deleted };
   }
 
@@ -589,6 +611,7 @@ export class LocalWorkbenchService {
         this.runs.delete(id);
         this.activeRunSlots.delete(id);
         this.pumpResumeQueue();
+        this.notifyActiveWorkChanged();
         // 等待审批期间追发的消息不注入当前 run（它可能获批后直接收尾），
         // 必须在本轮真正结束后由续跑入口开新一轮消费，否则静默丢失。
         void this.continueDeferredFollowUp(id);
@@ -847,7 +870,7 @@ export class LocalWorkbenchService {
   }
 
   async recordGitWriteAudit(sessionId: string, audit: GitWriteAudit): Promise<{ stepId: string; seq: number }> {
-    if (!audit || !['stage', 'unstage', 'commit', 'push', 'switchBranch'].includes(audit.action)) throw new Error('无效的 Git 审计记录');
+    if (!audit || !(GIT_WRITE_ACTIONS as readonly string[]).includes(audit.action)) throw new Error('无效的 Git 审计记录');
     return this.recordGitAuditStep(sessionId, () => buildGitWriteAuditStep(audit));
   }
 
@@ -946,6 +969,7 @@ export class LocalWorkbenchService {
       void this.refreshResumeQueueMetadata().catch(() => undefined);
       this.pumpResumeQueue();
     }
+    this.notifyActiveWorkChanged();
     return saved;
   }
 
@@ -1019,6 +1043,7 @@ export class LocalWorkbenchService {
       void this.refreshResumeQueueMetadata().catch(() => undefined);
       this.pumpResumeQueue();
     }
+    this.notifyActiveWorkChanged();
     return { deleted };
   }
 
@@ -1065,9 +1090,15 @@ export function startStaleReconcile(service: LocalWorkbenchService): Promise<voi
 }
 
 let defaultService: LocalWorkbenchService | null = null;
+const activeWorkSingletonListeners = new Set<() => void>();
 function instance(): LocalWorkbenchService {
   if (!defaultService) {
     defaultService = new LocalWorkbenchService();
+    defaultService.onActiveWorkChanged(() => {
+      for (const cb of [...activeWorkSingletonListeners]) {
+        try { cb(); } catch { /* 监听方异常不影响本地任务状态机 */ }
+      }
+    });
     // 不 await、不阻塞 import：收敛在后台跑，读路径靠 pending 门闩保证顺序。
     void startStaleReconcile(defaultService);
   }
@@ -1121,5 +1152,10 @@ export const localAgentService = {
   /** relay 按需构造：配置保存后可显式失效；llmFor 也会按指纹自动失效。 */
   refreshRelay: () => instance().refreshRelay(),
   getRelayReady: () => instance().relayReady(),
+  getActiveWorkCounts: () => (defaultService ? defaultService.getActiveWorkCounts() : { activeRuns: 0, queuedRuns: 0 }),
+  onActiveWorkChanged: (cb: () => void): (() => void) => {
+    activeWorkSingletonListeners.add(cb);
+    return () => { activeWorkSingletonListeners.delete(cb); };
+  },
   subscribe: (cb: (event: LocalAgentEvent) => void) => instance().subscribe(cb),
 };

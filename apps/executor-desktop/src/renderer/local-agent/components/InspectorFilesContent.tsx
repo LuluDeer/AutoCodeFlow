@@ -472,6 +472,7 @@ function FilesGitPanel({
             path={gitReviewPath}
             staged={gitReviewStaged}
             onStagedChange={onGitReviewStagedChange}
+            onMutated={onRefreshGit}
             onClose={() => {
               onGitReviewPathChange(null);
               onGitReviewStagedChange(false);
@@ -697,6 +698,8 @@ export function FilesContent({
             <DiffPreviewPane
               entries={diffEntries}
               emptyText={tResult('result.files.changedEmpty')}
+              sessionId={activeSession.id}
+              allowHunkMutations={false}
             />
           </div>
         ) : (

@@ -15,7 +15,7 @@
  * 本模块只做「订阅 → 解析 → 回调」：不碰 IPC/窗口、不落盘、不把 token 写进
  * 错误串。所有副作用（fetch / timer / now / random）可注入，单测零真网。
  */
-import { getActiveContext, refreshAccessToken } from './auth';
+import { getActiveContext, onSessionInvalidated, refreshAccessToken } from './auth';
 import { acfFetch, buildAcfUrl, sanitizeText } from './client';
 import type { AcfResult } from './types';
 
@@ -356,6 +356,20 @@ export function employeeStreamPath(sessionId: string, ticket: string, fromSeq: n
   return `/api/agent/sessions/${encodeURIComponent(sessionId)}/stream?${params.toString()}`;
 }
 
+class TerminalStreamError extends Error {
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
+    super(message);
+    this.name = 'TerminalStreamError';
+    this.status = status;
+  }
+}
+
+function isTerminalStreamStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 404;
+}
+
 async function requestSseTicket(
   baseUrl: string,
   token: string,
@@ -368,7 +382,14 @@ async function requestSseTicket(
     fetchImpl,
     onUnauthorized,
   });
-  if (!res.ok) throw new Error(res.error || 'SSE 票据请求失败');
+  if (!res.ok) {
+    const message = res.error || 'SSE 票据请求失败';
+    // P1 #9：不可恢复的鉴权/权限/资源缺失（401/403/404）直接终态，不再无限重连。
+    if (res.unauthorized || isTerminalStreamStatus(res.status)) {
+      throw new TerminalStreamError(message, res.status || 401);
+    }
+    throw new Error(message);
+  }
   const data = res.data && typeof res.data === 'object' && !Array.isArray(res.data)
     ? (res.data as { ticket?: unknown })
     : null;
@@ -483,7 +504,7 @@ export function subscribeEmployeeSession(
     let resync = false;
     try {
       const token = opts.getAccessToken();
-      if (!token) throw new Error('未登录或会话已失效');
+      if (!token) throw new TerminalStreamError('未登录或会话已失效', 401);
       const ticket = await requestSseTicket(opts.baseUrl, token, fetchImpl, opts.onUnauthorized);
       if (stopped) return;
       if (!ticket) throw new Error('SSE 建连票据缺失');
@@ -499,7 +520,14 @@ export function subscribeEmployeeSession(
         ac.abort();
         return;
       }
-      if (!res.ok || !res.body) throw new Error(`SSE 建连失败（HTTP ${res.status}）`);
+      if (!res.ok || !res.body) {
+        const status = typeof res.status === 'number' ? res.status : 0;
+        const message = `SSE 建连失败（HTTP ${status}）`;
+        if (isTerminalStreamStatus(status)) {
+          throw new TerminalStreamError(message, status);
+        }
+        throw new Error(message);
+      }
       emit({ kind: 'connection', state: 'open', attempt: failures + 1 });
       armHeartbeat();
       const parser = new SseFrameParser();
@@ -563,6 +591,17 @@ export function subscribeEmployeeSession(
       clearHeartbeat();
       controller = null;
       if (stopped) return;
+      if (err instanceof TerminalStreamError) {
+        // P1 #9：终态鉴权/权限/404 故障——标记 stopped=true，只推一条 error 帧，不再排重连定时器。
+        clearRetry();
+        stopped = true;
+        try {
+          onFrame({ kind: 'error', sessionId: sid, message: employeeStreamReason(err) });
+        } catch {
+          // 回调异常不得掀翻订阅循环。
+        }
+        return;
+      }
       scheduleReconnect(abortReason || employeeStreamReason(err), false);
     }
   };
@@ -591,8 +630,19 @@ export function subscribeEmployeeSession(
 const activeStreams = new Map<string, EmployeeStreamSubscription>();
 const stopAllListeners = new Set<() => void>();
 
+function notifyAllStreamsStopped(): void {
+  for (const listener of [...stopAllListeners]) {
+    try {
+      listener();
+    } catch {
+      /* 清理回调异常不影响停机/登出 */
+    }
+  }
+}
+
 /**
- * 订阅「全部流被总闸清空（退出登录/停机）」通知，供 IPC 引用计数层同步清表。
+ * 订阅「全部流被清空（退出登录/停机/最后一条活跃流结束或停止）」通知，
+ * 供 IPC 引用计数层同步清表以及主进程 quit-guard 在 wait_and_quit 排水完成时退出。
  */
 export function onAllEmployeeStreamsStopped(listener: () => void): () => void {
   stopAllListeners.add(listener);
@@ -608,7 +658,11 @@ export function hasActiveEmployeeStreamSubscription(sessionId: string): boolean 
   const handle = activeStreams.get(sid);
   if (!handle) return false;
   if (handle.isActive && !handle.isActive()) {
+    const prevSize = activeStreams.size;
     activeStreams.delete(sid);
+    if (prevSize > 0 && activeStreams.size === 0) {
+      notifyAllStreamsStopped();
+    }
     return false;
   }
   return true;
@@ -628,7 +682,11 @@ export function startEmployeeStreamSubscription(
   if (!sid) return { ok: false, error: 'sessionId 参数非法' };
   const ctx = getActiveContext();
   if (!ctx) return { ok: false, error: '未登录或会话已失效' };
-  stopEmployeeStreamSubscription(sid);
+  const prevHandle = activeStreams.get(sid);
+  if (prevHandle) {
+    activeStreams.delete(sid);
+    prevHandle.stop();
+  }
   let handleRef: EmployeeStreamSubscription | null = null;
   const handle = subscribeEmployeeSession(
     sid,
@@ -641,15 +699,27 @@ export function startEmployeeStreamSubscription(
         : {}),
     },
     (frame) => {
-      if (frameIsTerminal(frame) && handleRef && activeStreams.get(sid) === handleRef) {
+      let drainedToZero = false;
+      if (
+        (frameIsTerminal(frame) || handleRef?.isActive?.() === false) &&
+        handleRef &&
+        activeStreams.get(sid) === handleRef
+      ) {
+        const prevSize = activeStreams.size;
         activeStreams.delete(sid);
+        drainedToZero = prevSize > 0 && activeStreams.size === 0;
       }
       onFrame(frame);
+      if (drainedToZero) {
+        notifyAllStreamsStopped();
+      }
     },
   );
   handleRef = handle;
   if (handle.isActive?.() !== false) {
     activeStreams.set(sid, handle);
+  } else if (prevHandle && activeStreams.size === 0) {
+    notifyAllStreamsStopped();
   }
   return { ok: true, data: null };
 }
@@ -660,24 +730,27 @@ export function stopEmployeeStreamSubscription(sessionId: string): void {
   if (!sid) return;
   const handle = activeStreams.get(sid);
   if (!handle) return;
+  const prevSize = activeStreams.size;
   activeStreams.delete(sid);
   handle.stop();
+  if (prevSize > 0 && activeStreams.size === 0) {
+    notifyAllStreamsStopped();
+  }
 }
 
 /** 退出登录 / 窗口关闭时的总闸：停掉全部在途订阅。 */
 export function stopAllEmployeeStreamSubscriptions(): void {
   for (const handle of activeStreams.values()) handle.stop();
   activeStreams.clear();
-  for (const listener of [...stopAllListeners]) {
-    try {
-      listener();
-    } catch {
-      /* 清理回调异常不影响停机/登出 */
-    }
-  }
+  notifyAllStreamsStopped();
 }
 
 /** 诊断/自检用：当前活跃订阅数。 */
 export function activeEmployeeStreamCount(): number {
   return activeStreams.size;
 }
+
+// P1 #9：auth.invalidateSession()（含 logout / 401 刷新失败）触发时主动停掉全部在途 SSE 订阅。
+onSessionInvalidated(() => {
+  stopAllEmployeeStreamSubscriptions();
+});

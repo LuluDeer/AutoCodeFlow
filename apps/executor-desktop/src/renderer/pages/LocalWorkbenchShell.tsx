@@ -26,6 +26,16 @@ import {
 } from '../local-agent/useWorkbenchAttention';
 import { lt } from '../local-agent/texts';
 import { railLoadErrorKeyOf } from '../local-agent/error-copy';
+import {
+  buildWorkspaceLayoutSnapshot,
+  clearWorkspaceLayoutPreset,
+  inferWorkspaceLayoutPreset,
+  loadWorkspaceLayoutPreset,
+  saveWorkspaceLayoutPreset,
+  WORKSPACE_LAYOUT_PRESET_EVENT,
+  type WorkspaceLayoutPresetId,
+  type WorkspaceLayoutSnapshot,
+} from '../components/WorkspaceLayoutPresetBar';
 import type {
   InspectorDockTarget, RailPanelState, WorkbenchDockLayout, WorkbenchDockLayoutInput,
 } from './LocalWorkbench';
@@ -174,11 +184,13 @@ export function useWorkbenchPaneWidths(
   inspectorWidth: number;
   terminalHeight: number;
   onResizeRail: (deltaPx: number) => void;
+  setRailWidth: (value: number) => void;
   onResetRail: () => void;
   onResizeInspector: (deltaPx: number) => void;
-  setInspectorWidth: (value: number) => void;
+  setInspectorWidth: (value: number, targetTab?: DockPaneKind) => void;
   onResetInspector: () => void;
   onResizeTerminal: (deltaPx: number) => void;
+  setTerminalHeight: (value: number) => void;
   onResetTerminal: () => void;
 } {
   const [railWidth, setRailWidth] = useState<number>(() => (
@@ -268,6 +280,12 @@ export function useWorkbenchPaneWidths(
     }
   }, []);
 
+  const setRailWidthDirect = useCallback((value: number): void => {
+    const next = clampPaneWidth(value, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+    railWidthRef.current = next;
+    setRailWidth(next);
+  }, []);
+
   const onResetRail = useCallback((): void => {
     railWidthRef.current = RAIL_WIDTH_DEFAULT;
     setRailWidth(RAIL_WIDTH_DEFAULT);
@@ -306,8 +324,8 @@ export function useWorkbenchPaneWidths(
     }
   }, []);
 
-  const setInspectorWidth = useCallback((value: number): void => {
-    const kind = activeTabRef.current;
+  const setInspectorWidth = useCallback((value: number, targetTab?: DockPaneKind): void => {
+    const kind = targetTab ?? activeTabRef.current;
     const clamped = clampDockWidth(kind, value);
     const next = { ...inspectorWidthsRef.current, [kind]: clamped };
     inspectorWidthsRef.current = next;
@@ -340,6 +358,12 @@ export function useWorkbenchPaneWidths(
     }
   }, []);
 
+  const setTerminalHeightDirect = useCallback((value: number): void => {
+    const next = clampPaneWidth(value, TERMINAL_HEIGHT_MIN, TERMINAL_HEIGHT_MAX);
+    terminalHeightRef.current = next;
+    setTerminalHeight(next);
+  }, []);
+
   const onResetTerminal = useCallback((): void => {
     terminalHeightRef.current = TERMINAL_HEIGHT_DEFAULT;
     setTerminalHeight(TERMINAL_HEIGHT_DEFAULT);
@@ -354,11 +378,13 @@ export function useWorkbenchPaneWidths(
     inspectorWidth,
     terminalHeight,
     onResizeRail,
+    setRailWidth: setRailWidthDirect,
     onResetRail,
     onResizeInspector,
     setInspectorWidth,
     onResetInspector,
     onResizeTerminal,
+    setTerminalHeight: setTerminalHeightDirect,
     onResetTerminal,
   };
 }
@@ -577,16 +603,36 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (!args.active || typeof window === 'undefined') return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '`' || event.code === 'Backquote')) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT'
+          || tag === 'TEXTAREA'
+          || tag === 'SELECT'
+          || target.isContentEditable
+          || Boolean(target.closest('[contenteditable="true"]'))
+        ) {
+          return;
+        }
+      }
+      if (
+        event.ctrlKey
+        && !event.metaKey
+        && !event.altKey
+        && !event.shiftKey
+        && (event.key === '`' || event.code === 'Backquote')
+      ) {
         event.preventDefault();
         setTerminalOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [args.active]);
 
   const closeInspectorByDrag = useCallback((): void => { c.setDrawer('none'); }, [c.setDrawer]);
   const panes = useWorkbenchPaneWidths(lastTab, closeInspectorByDrag);
@@ -722,6 +768,138 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
     return () => window.removeEventListener('acf:wb-open-workspace-file', onOpenFile);
   }, [c.previewFile, openInspectorManually]);
 
+  // Sync active workspace path (session workspaceRoot or selected workspace) to global workstation overlays.
+  const rawWorkspaceRoot =
+    typeof c.activeSession?.workspaceRoot === 'string' && c.activeSession.workspaceRoot.trim()
+      ? c.activeSession.workspaceRoot
+      : typeof c.workspace === 'string'
+        ? c.workspace
+        : '';
+  const activeWorkspaceRoot = rawWorkspaceRoot.trim() || null;
+  const activeSessionId = c.activeSession?.id ?? null;
+  const activeSessionTitle = c.activeSession?.title ?? null;
+  const activeSessionStatus = c.activeSession?.status;
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    const mruStatus =
+      activeSessionStatus === 'running' || activeSessionStatus === 'queued'
+        ? 'running'
+        : activeSessionStatus === 'waiting_approval'
+          ? 'waiting-approval'
+          : activeSessionStatus === 'failed'
+            ? 'error'
+            : 'idle';
+    try {
+      window.dispatchEvent(
+        new CustomEvent('acf:active-workspace-changed', {
+          detail: {
+            workspacePath: activeWorkspaceRoot,
+            sessionId: activeSessionId,
+            sessionTitle: activeSessionTitle,
+            status: mruStatus,
+          },
+        }),
+      );
+    } catch {
+      /* ignore in minimal test stubs */
+    }
+  }, [activeWorkspaceRoot, activeSessionId, activeSessionTitle, activeSessionStatus]);
+
+  // Wave 56 DESKTOP-2: Multi-Workspace Layout Presets state, pin persistence & workspace auto-restore.
+  const activeLayoutPreset = useMemo<WorkspaceLayoutPresetId | null>(
+    () =>
+      inferWorkspaceLayoutPreset({
+        sidebarCollapsed,
+        inspectorOpen: inspectorDrawer,
+        inspectorTab: lastTab,
+        terminalOpen,
+      }),
+    [sidebarCollapsed, inspectorDrawer, lastTab, terminalOpen],
+  );
+  const [pinnedLayoutPreset, setPinnedLayoutPreset] = useState<WorkspaceLayoutPresetId | null>(() =>
+    loadWorkspaceLayoutPreset(activeWorkspaceRoot),
+  );
+
+  const applyLayoutSnapshot = useCallback(
+    (snapshot: WorkspaceLayoutSnapshot): void => {
+      if (fullView.active) {
+        fullView.exit();
+      }
+      if (!snapshot.sidebarCollapsed || snapshot.inspectorOpen) {
+        restoreInspectorLatch();
+      }
+      setSidebarCollapsed(snapshot.sidebarCollapsed);
+      panes.setRailWidth(snapshot.railWidth);
+      panes.setTerminalHeight(snapshot.terminalHeight);
+      setTerminalOpen(snapshot.terminalOpen);
+      if (snapshot.inspectorOpen) {
+        const targetTab = (snapshot.inspectorTab ?? 'overview') as InspectorTab;
+        panes.setInspectorWidth(snapshot.inspectorWidth, targetTab);
+        openInspector(targetTab);
+      } else {
+        c.setDrawer('none');
+      }
+    },
+    [c.setDrawer, fullView, openInspector, panes, restoreInspectorLatch, setSidebarCollapsed],
+  );
+
+  const applyLayoutPreset = useCallback(
+    (presetId: WorkspaceLayoutPresetId, incomingSnapshot?: WorkspaceLayoutSnapshot): void => {
+      const snapshot = incomingSnapshot ?? buildWorkspaceLayoutSnapshot(presetId);
+      applyLayoutSnapshot(snapshot);
+      if (pinnedLayoutPreset !== null) {
+        saveWorkspaceLayoutPreset(activeWorkspaceRoot, snapshot.presetId);
+        setPinnedLayoutPreset(snapshot.presetId);
+      }
+    },
+    [activeWorkspaceRoot, applyLayoutSnapshot, pinnedLayoutPreset],
+  );
+
+  const toggleLayoutPresetPin = useCallback(
+    (presetId: WorkspaceLayoutPresetId, nextPinned: boolean, workspacePath?: string | null): void => {
+      const targetWorkspace = workspacePath !== undefined ? workspacePath : activeWorkspaceRoot;
+      if (nextPinned) {
+        saveWorkspaceLayoutPreset(targetWorkspace, presetId);
+        setPinnedLayoutPreset(presetId);
+      } else {
+        clearWorkspaceLayoutPreset(targetWorkspace);
+        setPinnedLayoutPreset(null);
+      }
+    },
+    [activeWorkspaceRoot],
+  );
+
+  const lastRestoredWorkspaceRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (lastRestoredWorkspaceRef.current === activeWorkspaceRoot) return;
+    lastRestoredWorkspaceRef.current = activeWorkspaceRoot;
+    const saved = loadWorkspaceLayoutPreset(activeWorkspaceRoot);
+    setPinnedLayoutPreset(saved);
+    if (saved) {
+      applyLayoutSnapshot(buildWorkspaceLayoutSnapshot(saved));
+    }
+  }, [activeWorkspaceRoot, applyLayoutSnapshot]);
+
+  useEffect(() => {
+    if (!args.active || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+      return undefined;
+    }
+    const onPresetEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<{ presetId?: unknown } | undefined>).detail;
+      const presetId = detail?.presetId;
+      if (
+        presetId === 'focus_chat'
+        || presetId === 'code_diff'
+        || presetId === 'terminal_ops'
+        || presetId === 'full_monitor'
+      ) {
+        applyLayoutPreset(presetId);
+      }
+    };
+    window.addEventListener(WORKSPACE_LAYOUT_PRESET_EVENT, onPresetEvent);
+    return () => window.removeEventListener(WORKSPACE_LAYOUT_PRESET_EVENT, onPresetEvent);
+  }, [args.active, applyLayoutPreset]);
+
   const connectionText = c.relayReady
     ? lt('localWb4.connection.online')
     : c.bridgeOk ? lt('localWb4.connection.offline') : lt('localWb4.connection.degraded');
@@ -739,6 +917,7 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
     effectiveDrawer, railDrawer, inspectorTarget, dock, inspectorDrawer, drawerOpen, railPanel,
     showNewSession, railInline, inspectorInline, gridStyle, closeDrawer, focusApprovals,
     startNewSession, connectionReturnFocusRef, toggleConnection, closeConnection, connectionFocus,
+    activeWorkspaceRoot, activeLayoutPreset, pinnedLayoutPreset, applyLayoutPreset, toggleLayoutPresetPin,
     connectionText, connectionTone, usageTotal,
   };
 }

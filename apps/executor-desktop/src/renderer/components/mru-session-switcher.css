@@ -1,0 +1,740 @@
+/*
+ * AutoCodeFlow Desktop — MRU Session & Workspace Switcher Overlay (R14 #7)
+ *
+ * Design System & Performance Invariants:
+ *  - 100% bound to globals.css single-source semantic tokens (zero hardcoded hex/rgb colors).
+ *  - Verified AA contrast (>= 4.5:1) across light (:root) and dark ([data-theme="dark"]) themes.
+ *  - Zero broad all-property transitions; only GPU-composited & semantic properties are animated.
+ *  - Mandatory `@media (prefers-reduced-motion: reduce)` fallback disables all keyframes & transitions.
+ */
+
+@keyframes acf-mru-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes acf-mru-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-mru-live-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+/* ============================================================================
+ * 1. Modal Backdrop & Dialog Container
+ * ========================================================================== */
+
+.acf-mru-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(13vh, 112px) 16px 24px;
+  background-color: color-mix(in srgb, var(--log-bg) 46%, transparent);
+  backdrop-filter: blur(3px);
+  animation: acf-mru-backdrop-in var(--motion-fast) var(--ease-out) both;
+}
+
+[data-theme="dark"] .acf-mru-backdrop {
+  background-color: color-mix(in srgb, var(--log-bg) 68%, transparent);
+}
+
+.acf-mru-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 640px;
+  max-height: min(74vh, 560px);
+  overflow: hidden;
+  border-radius: calc(var(--radius-card) + 2px);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-elevated);
+  color: var(--fg-primary);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-sans);
+  animation: acf-mru-panel-in var(--motion-base) var(--ease-out) both;
+}
+
+[data-theme="dark"] .acf-mru-panel {
+  border-color: var(--border-strong);
+}
+
+/* ============================================================================
+ * 2. Header Search Input & Quick-Switch Mode Pill
+ * ========================================================================== */
+
+.acf-mru-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.acf-mru-search-icon {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+}
+
+.acf-mru-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+.acf-mru-input::placeholder {
+  color: var(--fg-muted);
+}
+
+.acf-mru-input:focus {
+  outline: none;
+}
+
+.acf-mru-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.acf-mru-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.acf-mru-clear-btn:hover {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--fg-primary);
+}
+
+.acf-mru-hold-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--info) 30%, transparent);
+  background-color: var(--info-soft);
+  color: var(--info);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+ * 3. Kind Filter Strip
+ * ========================================================================== */
+
+.acf-mru-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--surface-card);
+  overflow-x: auto;
+}
+
+.acf-mru-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--fg-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-mru-filter-chip:hover {
+  background-color: var(--surface-menu-hover);
+  color: var(--fg-primary);
+}
+
+.acf-mru-filter-chip:active {
+  transform: scale(0.98);
+}
+
+.acf-mru-filter-chip[data-active="true"] {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-default);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-2xs);
+}
+
+.acf-mru-filter-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * 4. Listbox & Section Headers
+ * ========================================================================== */
+
+.acf-mru-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px;
+}
+
+.acf-mru-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.acf-mru-section-label:first-child {
+  padding-top: 4px;
+}
+
+/* ============================================================================
+ * 5. MRU Entry Row
+ * ========================================================================== */
+
+.acf-mru-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px 9px 13px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--fg-primary);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-mru-row::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background-color: var(--focus-ring);
+  opacity: 0;
+  transform: scaleY(0.45);
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-mru-row:hover {
+  background-color: var(--surface-menu-hover);
+}
+
+.acf-mru-row[data-selected="true"] {
+  background-color: var(--surface-card-selected);
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-2xs);
+}
+
+.acf-mru-row[data-selected="true"]::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.acf-mru-row:active {
+  transform: scale(0.996);
+}
+
+/* Status indicator dot */
+.acf-mru-status-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.acf-mru-status-dot {
+  position: relative;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--fg-muted);
+}
+
+.acf-mru-status-dot[data-status="running"] {
+  background-color: var(--success);
+}
+
+.acf-mru-status-dot[data-status="waiting-approval"] {
+  background-color: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.acf-mru-status-dot[data-status="error"] {
+  background-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.acf-mru-status-dot[data-status="idle"] {
+  background-color: var(--fg-muted);
+  opacity: 0.65;
+}
+
+.acf-mru-status-pulse {
+  position: absolute;
+  inset: 3px;
+  border-radius: var(--radius-pill);
+  background-color: var(--success);
+  animation: acf-mru-live-pulse 1.8s var(--ease-out) infinite;
+  pointer-events: none;
+}
+
+/* Kind icon shell */
+.acf-mru-icon-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--fg-secondary);
+}
+
+.acf-mru-icon-box[data-kind="session"] {
+  color: var(--info);
+  background-color: var(--info-soft);
+  border-color: color-mix(in srgb, var(--info) 22%, transparent);
+}
+
+.acf-mru-icon-box[data-kind="workspace"] {
+  color: var(--success);
+  background-color: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 22%, transparent);
+}
+
+.acf-mru-icon-box[data-kind="execution"] {
+  color: var(--warning);
+  background-color: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 24%, transparent);
+}
+
+.acf-mru-icon-box[data-kind="playbook"] {
+  color: var(--fg-primary);
+  background-color: var(--accent-soft);
+  border-color: var(--border-default);
+}
+
+/* Main content block */
+.acf-mru-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.acf-mru-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.acf-mru-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg-primary);
+}
+
+.acf-mru-match {
+  padding: 0 1px;
+  border-radius: 3px;
+  background-color: var(--warning-soft);
+  color: var(--warning);
+  font-weight: 700;
+}
+
+.acf-mru-current-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.acf-mru-streaming-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--success) 26%, transparent);
+  background-color: var(--success-soft);
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.acf-mru-approval-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  background-color: var(--warning-soft);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Metadata strip */
+.acf-mru-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.acf-mru-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-subtle);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.acf-mru-kind-badge[data-kind="session"] {
+  background-color: var(--info-soft);
+  border-color: color-mix(in srgb, var(--info) 24%, transparent);
+  color: var(--info);
+}
+
+.acf-mru-kind-badge[data-kind="workspace"] {
+  background-color: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 24%, transparent);
+  color: var(--success);
+}
+
+.acf-mru-kind-badge[data-kind="execution"] {
+  background-color: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 26%, transparent);
+  color: var(--warning);
+}
+
+.acf-mru-kind-badge[data-kind="playbook"] {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-default);
+  color: var(--fg-secondary);
+}
+
+.acf-mru-ws-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 170px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.acf-mru-ws-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-mru-employee-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 130px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-subtle);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.acf-mru-employee-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-mru-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+/* Right trail: timestamp + pin toggle */
+.acf-mru-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.acf-mru-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acf-mru-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--fg-muted);
+  opacity: 0.72;
+  cursor: pointer;
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.acf-mru-row:hover .acf-mru-pin-btn,
+.acf-mru-row[data-selected="true"] .acf-mru-pin-btn,
+.acf-mru-pin-btn:focus-visible {
+  opacity: 1;
+}
+
+.acf-mru-pin-btn:hover {
+  background-color: var(--bg-surface);
+  border-color: var(--border-default);
+  color: var(--fg-primary);
+}
+
+.acf-mru-pin-btn:active {
+  transform: scale(0.92);
+}
+
+.acf-mru-pin-btn[data-pinned="true"] {
+  opacity: 1;
+  background-color: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+  color: var(--warning);
+}
+
+/* ============================================================================
+ * 6. Empty State & Footer Bar
+ * ========================================================================== */
+
+.acf-mru-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  text-align: center;
+}
+
+.acf-mru-empty-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.acf-mru-empty-hint {
+  max-width: 360px;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+
+.acf-mru-empty-reset {
+  margin-top: 4px;
+  padding: 5px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--fg-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.acf-mru-empty-reset:hover {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.acf-mru-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--surface-card);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.acf-mru-footer-hints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.acf-mru-footer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.acf-mru-footer-count {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * 7. Reduced Motion Guard (Mandatory)
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-mru-backdrop,
+  .acf-mru-panel,
+  .acf-mru-status-pulse {
+    animation: none !important;
+  }
+
+  .acf-mru-clear-btn,
+  .acf-mru-filter-chip,
+  .acf-mru-row,
+  .acf-mru-row::before,
+  .acf-mru-pin-btn,
+  .acf-mru-empty-reset {
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -35,6 +35,10 @@ import {
   TerminalSessionOutputLines, TerminalSessionSearchBar, TerminalSessionSearchToggle,
   useTerminalSessionSearch,
 } from './TerminalSessionSearchBar';
+import {
+  TerminalSendToAgentBar,
+  type TerminalAgentPayload,
+} from './TerminalSendToAgentBar';
 
 interface TerminalDataPayload { sessionId: string; data: string }
 interface TerminalBridge {
@@ -54,6 +58,7 @@ export interface TerminalSessionPaneProps {
   active: boolean;
   onClose(): void;
   height?: number;
+  onSendToAgent?: (payload: TerminalAgentPayload) => void;
 }
 interface PropsInternal extends TerminalSessionPaneProps {
   /** 仅 selftest 注入；生产走默认单例。 */
@@ -511,7 +516,7 @@ function TerminalSessionHeader({
 }
 
 export function TerminalSessionPane({
-  sessionId, workspaceRoot, active, onClose, height = 260, registry = defaultRegistry,
+  sessionId, workspaceRoot, active, onClose, height = 260, onSendToAgent, registry = defaultRegistry,
 }: PropsInternal): React.JSX.Element {
   const t = useCallback((k: TerminalTextKey, ...args: (string | number | boolean)[]) => terminalT(k, ...args), []);
   const makeLabel = useCallback((index: number) => t('terminal.tab.label', index), [t]);
@@ -792,6 +797,13 @@ export function TerminalSessionPane({
           />
         )}
       </pre>
+      <TerminalSendToAgentBar
+        lines={lines}
+        outputRef={outputRef}
+        tabLabel={activeTab.label}
+        onSendToAgent={onSendToAgent}
+        disabled={bridgeMissing || !active}
+      />
       <textarea ref={textareaRef} data-testid="wb-terminal-input" aria-label={t('terminal.placeholder')} placeholder={t('terminal.placeholder')}
         value={activeTab.draft} disabled={bridgeMissing || !active} spellCheck={false} rows={2}
         style={{ fontSize: `${terminalFontSize}px` }}

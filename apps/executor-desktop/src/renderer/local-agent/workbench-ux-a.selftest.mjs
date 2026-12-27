@@ -157,6 +157,21 @@ const newSessionChain = {};
     '../local-agent/conversation/width-auto-collapse': loadTsModule(resolve(here, 'conversation', 'width-auto-collapse.ts')),
     '../local-agent/texts': { lt: (key) => key },
     '../local-agent/error-copy': loadTsModule(resolve(here, 'error-copy.ts')),
+    '../components/WorkspaceLayoutPresetBar': {
+      __esModule: true,
+      default: () => null,
+      WorkspaceLayoutPresetBar: () => null,
+      WORKSPACE_LAYOUT_PRESET_EVENT: 'acf:apply-workspace-layout-preset',
+      buildWorkspaceLayoutSnapshot: (id) => ({
+        presetId: id, sidebarCollapsed: false, railWidth: 256, inspectorOpen: true,
+        drawer: 'inspector', inspectorTab: 'overview', inspectorWidth: 360,
+        inspectorSubView: null, terminalOpen: false, terminalHeight: 220,
+      }),
+      inferWorkspaceLayoutPreset: () => null,
+      loadWorkspaceLayoutPreset: () => null,
+      saveWorkspaceLayoutPreset: () => true,
+      clearWorkspaceLayoutPreset: () => true,
+    },
   };
   const shellModule = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbenchShell.tsx'), shellDeps);
   const renderModule = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbenchRender.tsx'), {
@@ -167,7 +182,9 @@ const newSessionChain = {};
     '../local-agent/components/SessionInspector': { __esModule: true, default: SessionInspector },
     '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: () => null },
     '../local-agent/components/TerminalSessionPane': { __esModule: true, default: () => null },
+    '../components/WorkspaceLayoutPresetBar': shellDeps['../components/WorkspaceLayoutPresetBar'],
     '../local-agent/view-model': shellDeps['../local-agent/view-model'],
+    '../local-agent/conversation/selection-quote': { appendQuoteToDraft: (d, q) => (d ? `${d}\n\n${q}` : String(q ?? '')) },
     '../local-agent/conversation/background-works': { projectBackgroundWorks: () => ({ items: [], count: 0 }) },
     '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
     '../local-agent/workbench-empty': loadTsModule(resolve(here, 'workbench-empty.ts')),
@@ -175,6 +192,7 @@ const newSessionChain = {};
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
     '../local-agent/components/shared': shellDeps['../local-agent/components/shared'],
+    '../local-agent/components/useLocalWorkbenchController': { getComposerDraftStore: () => ({ get: () => '' }) },
     '../local-agent/texts': { lt: (key) => key },
     './LocalWorkbenchShell': shellModule,
   });
@@ -184,6 +202,7 @@ const newSessionChain = {};
     '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle: function ResizableHandle() { return null; } },
     '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: () => null },
     '../local-agent/components/TerminalSessionPane': { __esModule: true, default: () => null },
+    '../components/WorkspaceLayoutPresetBar': shellDeps['../components/WorkspaceLayoutPresetBar'],
     'react-dom': { createPortal: (node) => node },
     '../local-agent/api': {
       sendMessage: async () => ({}),

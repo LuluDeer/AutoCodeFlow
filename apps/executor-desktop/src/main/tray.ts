@@ -14,7 +14,31 @@ import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
 import { TrayAutoLaunchState } from './tray-autolaunch';
 import { getWorkbenchWindow } from './workbench-window';
 import { WORKBENCH_SETUP_TEXTS } from './close-tip-texts';
+import type { NotifierFocusMode, NotifierFocusModeState } from './notifier';
 import log from './logger';
+
+function isQuickAskWindowUrl(win: BrowserWindow): boolean {
+  try {
+    const url = win.webContents?.getURL?.() ?? '';
+    const idx = url.indexOf('#');
+    if (idx < 0) return false;
+    const hash = url.slice(idx);
+    return hash === '#quick-ask' || hash.startsWith('#quick-ask?') || hash.startsWith('#quick-ask/');
+  } catch {
+    return false;
+  }
+}
+
+function fallbackSafeDialogParent(): BrowserWindow | null {
+  const usable = (win: BrowserWindow | null | undefined): win is BrowserWindow =>
+    Boolean(win && !win.isDestroyed() && win.isVisible() && !isQuickAskWindowUrl(win));
+  const focused = BrowserWindow.getFocusedWindow();
+  if (usable(focused)) return focused;
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (usable(win)) return win;
+  }
+  return null;
+}
 
 /**
  * T3：下载进度折成整百分点（null = 展示不了百分比）。
@@ -75,6 +99,9 @@ export class TrayManager {
    * 业务语义（求交 / 降级 / 通知）全在 employee-attention.ts，托盘不改它。
    */
   private employeeAttention: EmployeeTrayView | null = null;
+  /** R9 #4：主进程专注/勿扰模式快照（签名未变不重建，保零闪烁）。 */
+  private focusMode: NotifierFocusMode = 'all';
+  private focusUntilMs: number | null = null;
 
   // 这些回调由 index.ts 注入，避免循环引用
   onStart: (() => Promise<void>) | null = null;
@@ -92,6 +119,12 @@ export class TrayManager {
    * `windowManager.openEmployeeTab()`（**只调用，不改 window-manager**）。
    */
   onOpenEmployeeTab: (() => void) | null = null;
+  /** R9 #4：托盘「快捷提问...」——由 index.ts 注入 toggleQuickAskWindow()。 */
+  onOpenQuickAsk: (() => void) | null = null;
+  /** R9 #4：托盘「勿扰模式（30 分钟）/ 关闭」切换回调（由 index.ts 注入 Notifier 同步）。 */
+  onToggleFocusMode: ((enableDnd30m: boolean) => Promise<void> | void) | null = null;
+  /** P1 #7：安全可见对话框父窗解析（排除隐藏 frameless quickAskWindow），由 index.ts 注入。 */
+  getDialogParent: (() => BrowserWindow | null) | null = null;
   // V4 审计 P2：托盘菜单拓展——「检查更新」（updater 用户主动检查链路）与
   // 「打开日志文件夹」（ipc-handlers openTaskLogFolder，与 history:open-log-folder
   // 同一实现）；逻辑在各自模块，这里只注入回调。
@@ -204,7 +237,7 @@ export class TrayManager {
     this.workbenchFallbackInFlight = true;
     try {
       const t = WORKBENCH_SETUP_TEXTS[this.locale()];
-      const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+      const focused = this.getDialogParent ? this.getDialogParent() : fallbackSafeDialogParent();
       const options = {
         type: 'warning' as const,
         buttons: [t.cancel, t.configure],
@@ -338,6 +371,26 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * R9 #4：同步专注/勿扰模式到托盘。按展示签名（mode 三态）做差分，
+   * 展示未变化时不重建原生菜单与 tooltip，保持零闪烁。
+   */
+  setFocusMode(state: NotifierFocusModeState): void {
+    const nextMode: NotifierFocusMode = state.mode;
+    const nextUntil = nextMode === 'all' ? null : state.untilMs;
+    const prevSignature = this.focusMode;
+    this.focusMode = nextMode;
+    this.focusUntilMs = nextUntil;
+    if (prevSignature === nextMode) return;
+    if (!this.tray || this.tray.isDestroyed()) return;
+    this.updateTooltip();
+    this.rebuildMenu();
+  }
+
+  getFocusMode(): NotifierFocusModeState {
+    return { mode: this.focusMode, untilMs: this.focusUntilMs };
+  }
+
   /** T3：运行时状态的菜单段（未触发过下载时为空，不占菜单位置）。 */
   private runtimeMenuItems(t: TrayTexts): Electron.MenuItemConstructorOptions[] {
     const snapshot = this.runtimeStatus;
@@ -369,8 +422,9 @@ export class TrayManager {
     const activity = this.runningCount > 0 ? t.activitySuffix(this.runningCount) : '';
     // W31-C1：冲突态只在 tooltip 里追加一句（状态段照旧——冲突期间心跳是成功的）。
     const conflict = this.registrationConflict === true ? t.conflictSuffix : '';
+    const focus = this.focusMode !== 'all' ? t.focusModeSuffix : '';
     this.tray?.setToolTip(
-      `${t.tooltip[this.currentStatus]}${activity}${conflict}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
+      `${t.tooltip[this.currentStatus]}${activity}${conflict}${focus}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
     );
   }
 
@@ -428,6 +482,9 @@ export class TrayManager {
         click: () => this.runStartStop('stop'),
       },
       { type: 'separator' },
+      ...(this.onOpenQuickAsk
+        ? [{ label: t.quickAsk, click: () => this.onOpenQuickAsk?.() }]
+        : []),
       {
         label: t.viewStatus,
         click: () => this.onOpenStatus?.(),
@@ -461,6 +518,22 @@ export class TrayManager {
         click: () => this.onOpenLogFolder?.(),
       },
       { type: 'separator' },
+      {
+        label:
+          this.focusMode === 'all'
+            ? t.focusModeDnd30m
+            : this.focusMode === 'critical_only'
+              ? t.focusModeCriticalActive
+              : t.focusModeActive,
+        type: 'checkbox',
+        checked: this.focusMode !== 'all',
+        click: () => {
+          const enableDnd30m = this.focusMode === 'all';
+          void Promise.resolve(this.onToggleFocusMode?.(enableDnd30m)).catch((err: unknown) => {
+            log.warn(`tray toggle focus mode failed: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        },
+      },
       {
         label: t.autoLaunch,
         type: 'checkbox',

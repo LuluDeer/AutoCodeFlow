@@ -20,6 +20,15 @@ import {
   FailureList, HealthMatrix, KpiRow, LogTail, StatusBelt,
   type AgentState, type FailureRowView, type HealthRowView, type HealthState, type OverviewState,
 } from './overview-parts';
+
+let updateBannerComponent: React.ComponentType | null = null;
+const updateBannerListeners = new Set<() => void>();
+// Dynamic import preserves strict require shims in overview.selftest.mjs while resolving immediately in Vite.
+void import('../../components/UpdateBanner').then((mod) => {
+  updateBannerComponent = mod.default;
+  for (const listener of updateBannerListeners) listener();
+}).catch(() => undefined);
+
 const POLL_MS = 10_000;
 const LOG_LINES = 500;
 const GB = 1024 ** 3;
@@ -213,6 +222,13 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
   const [logsError, setLogsError] = useState<string | null>(null);
   const [acting, setActing] = useState<'start' | 'stop' | null>(null); const [actionError, setActionError] = useState<string | null>(null);
   const [bridgeMissing, setBridgeMissing] = useState(false); const locale = getRendererLocale();
+  const [, setUpdateBannerReady] = useState(0);
+  useEffect(() => {
+    const onReady = (): void => setUpdateBannerReady((tick) => tick + 1);
+    updateBannerListeners.add(onReady);
+    if (updateBannerComponent) onReady();
+    return () => { updateBannerListeners.delete(onReady); };
+  }, []);
   /**
    * W31-C2/C3：执行器 `/health` 的整份白名单投影（**一条只读 IPC，两个消费者**：
    * 并发表的权威分子分母 + 资源面四行）。null = 未取到（尚未探测/执行器没起/
@@ -413,6 +429,7 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
           </IconButton>
         </div>
       </header>
+      {updateBannerComponent ? React.createElement(updateBannerComponent) : null}
       {actionError ? (
         <div role="alert" className="min-w-0 truncate text-ui-caption text-danger" title={actionError}>{actionError}</div>
       ) : null}

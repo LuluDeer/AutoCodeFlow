@@ -8,6 +8,7 @@ import QuickAskOverlay from './pages/QuickAskOverlay';
 import { isQuickAskRouteHash, subscribeQuickAskExpand } from './quick-ask-api';
 import {
   requestEmployeePrefill,
+  requestOpenWorkstationPlaybooks,
   requestWorkbenchPrefill,
 } from './components/shell/desktop-workstation-events';
 import {
@@ -454,13 +455,18 @@ function MainWindow() {
   useAppWindowGlobalShortcuts(globalShortcutStateRef, shortcutBindingsRef, setPaletteOpen, setManualOverride);
   useAppWindowDaemonStatus(setDaemonOnline);
   useAppTabSwitchListener(setTab);
-  // W42 DESK-1：快捷提问窗「在主工作台打开」的展开通知（切页签 + 定位会话 + 预填提示词）。
+  // W42 DESK-1 & P1 #3：快捷提问窗「在主工作台打开」/ 通用页签与剧本展开通知（切页签 + 剧本弹窗 + 定位会话 + 预填提示词）。
   useEffect(
     () =>
       subscribeQuickAskExpand((detail) => {
         const prompt = typeof detail.prompt === 'string' ? detail.prompt.trim() : '';
-        if (detail.target === 'employee') {
-          setTab('employee');
+        const nextTab: Tab =
+          detail.tab ?? (detail.target === 'employee' ? 'employee' : 'workbench');
+        setTab(nextTab);
+        if (detail.playbookId) {
+          requestOpenWorkstationPlaybooks({ playbookId: detail.playbookId });
+        }
+        if (nextTab === 'employee') {
           if (detail.sessionId) {
             queueEmployeePopoutOpen({
               sessionId: detail.sessionId,
@@ -470,20 +476,21 @@ function MainWindow() {
               window.requestAnimationFrame(() => drainPendingEmployeePopoutOpen());
             });
           }
-          if (prompt) {
+          if (prompt && !detail.playbookId) {
             requestEmployeePrefill({ prompt, source: 'quick-ask' });
           }
           return;
         }
-        setTab('workbench');
-        if (detail.sessionId) {
-          requestWorkbenchFocus(detail.sessionId);
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
-          });
-        }
-        if (prompt) {
-          requestWorkbenchPrefill({ prompt, source: 'quick-ask' });
+        if (nextTab === 'workbench') {
+          if (detail.sessionId) {
+            requestWorkbenchFocus(detail.sessionId);
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
+            });
+          }
+          if (prompt && !detail.playbookId) {
+            requestWorkbenchPrefill({ prompt, source: 'quick-ask' });
+          }
         }
       }),
     [setTab],

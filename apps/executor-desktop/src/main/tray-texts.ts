@@ -112,6 +112,13 @@ export interface TrayTexts {
   employeeLine: (pendingApproval: string, pendingEffect: string) => string;
   /** C11：托盘「打开数字员工」（聚焦主窗的数字员工页签）。 */
   employeeOpen: string;
+  /** R9 #4：托盘快捷动作——打开 Quick-Ask 浮窗。 */
+  quickAsk: string;
+  /** R9 #4：托盘快捷动作——勿扰模式（30 分钟）/ 关闭。 */
+  focusModeDnd30m: string;
+  focusModeActive: string;
+  focusModeCriticalActive: string;
+  focusModeSuffix: string;
   autoLaunch: string;
   quit: string;
 }
@@ -178,6 +185,11 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     employeeLine: (pendingApproval, pendingEffect) =>
       `数字员工：待审批 ${pendingApproval} · 待生效 ${pendingEffect}`,
     employeeOpen: '打开数字员工',
+    quickAsk: '快捷提问...',
+    focusModeDnd30m: '勿扰模式（30 分钟）',
+    focusModeActive: '勿扰模式：已开启（点击关闭）',
+    focusModeCriticalActive: '专注模式：仅关键通知（点击关闭）',
+    focusModeSuffix: '；勿扰中',
     autoLaunch: '开机自启',
     quit: '退出',
   },
@@ -242,6 +254,11 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     employeeLine: (pendingApproval, pendingEffect) =>
       `Employees: ${pendingApproval} awaiting approval · ${pendingEffect} awaiting effect`,
     employeeOpen: 'Open Employees',
+    quickAsk: 'Quick-Ask...',
+    focusModeDnd30m: 'Focus Mode (DND 30m)',
+    focusModeActive: 'Focus Mode: On (Click to Disable)',
+    focusModeCriticalActive: 'Focus Mode: Critical Only (Click to Disable)',
+    focusModeSuffix: '; DND',
     autoLaunch: 'Launch at Login',
     quit: 'Quit',
   },

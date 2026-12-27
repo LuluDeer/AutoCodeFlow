@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDiff, FolderTree, Info, RefreshCw, X } from 'lucide-react';
 import { cn } from '../../ui';
 import { isGitDiffPayload, parseGitDiff } from '../git-diff';
+import { parseGitDiffHunks } from '../git-hunk-parser';
+import { GitHunkActionBar } from './GitHunkActionBar';
 import { tGitDiff } from './git-change-review-texts';
 
 export interface GitChangeReviewPaneProps {
@@ -14,6 +16,8 @@ export interface GitChangeReviewPaneProps {
   staged?: boolean;
   /** 传入即受控：来源切换只回调，由父级更新 staged prop 后再重新取 diff。 */
   onStagedChange?: (staged: boolean) => void;
+  /** Hunk 暂存 / 取消暂存 / 回退成功后触发父级刷新 git 状态。 */
+  onMutated?: () => void;
   onClose?: () => void;
   onOpenFile?: (path: string) => void;
 }
@@ -43,6 +47,7 @@ export default function GitChangeReviewPane({
   path,
   staged = false,
   onStagedChange,
+  onMutated,
   onClose,
   onOpenFile,
 }: GitChangeReviewPaneProps): React.JSX.Element {
@@ -109,6 +114,13 @@ export default function GitChangeReviewPane({
     if (!envelope?.ok) return null;
     return parseGitDiff(isGitDiffPayload(envelope.data));
   }, [envelope]);
+
+  const parsedHunks = useMemo(() => {
+    if (!envelope?.ok || !path || !envelope.data?.diff) return null;
+    return parseGitDiffHunks(path, envelope.data.diff, {
+      truncated: envelope.data.truncated === true,
+    });
+  }, [envelope, path]);
 
   const locateAvailable = typeof onOpenFile === 'function' && Boolean(path);
   const openAvailable = typeof onOpenFile === 'function' && Boolean(path);
@@ -263,21 +275,46 @@ export default function GitChangeReviewPane({
         <>
           <div className="min-h-0 flex-1 overflow-auto bg-panel" data-testid="git-change-review-body">
             <div className="min-w-full w-max py-1 font-mono text-ui-xs leading-relaxed">
-              {parsed?.lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    'px-3 py-0 whitespace-pre',
-                    line.kind === 'hunk' && 'bg-info-soft text-info font-medium',
-                    line.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
-                    line.kind === 'add' && 'bg-success-soft text-fg-primary',
-                    line.kind === 'del' && 'bg-danger-soft text-fg-primary',
-                    line.kind === 'context' && 'text-fg-secondary',
-                  )}
-                >
-                  {line.text === '' ? '\u00A0' : line.text}
-                </div>
-              ))}
+              {parsed?.lines.map((line, idx) => {
+                const hunk = line.kind === 'hunk'
+                  ? parsedHunks?.hunkByHeaderLine.get(idx) ?? null
+                  : null;
+                if (hunk) {
+                  return (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-info-soft px-3 py-0.5 font-medium text-info"
+                      data-testid="git-change-review-hunk-header"
+                    >
+                      <span className="whitespace-pre">{line.text}</span>
+                      <GitHunkActionBar
+                        sessionId={sessionId}
+                        hunk={hunk}
+                        source={activeStaged ? 'staged' : 'unstaged'}
+                        onMutated={() => {
+                          setNonce((n) => n + 1);
+                          onMutated?.();
+                        }}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={idx}
+                    className={cn(
+                      'px-3 py-0 whitespace-pre',
+                      line.kind === 'hunk' && 'bg-info-soft text-info font-medium',
+                      line.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
+                      line.kind === 'add' && 'bg-success-soft text-fg-primary',
+                      line.kind === 'del' && 'bg-danger-soft text-fg-primary',
+                      line.kind === 'context' && 'text-fg-secondary',
+                    )}
+                  >
+                    {line.text === '' ? '\u00A0' : line.text}
+                  </div>
+                );
+              })}
             </div>
           </div>
           {parsed?.truncated ? (

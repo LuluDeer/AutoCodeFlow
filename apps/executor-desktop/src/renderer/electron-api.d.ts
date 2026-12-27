@@ -3,6 +3,7 @@
 import type { TabSwitchDetail } from './tab-switch';
 import type { ThemeMode } from './theme/theme-mode';
 import type { QuickAskExpandPayload } from './quick-ask-api';
+import type { LocalDoctorReport } from '../main/local-doctor';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // renderer 侧的 `window.electronAPI` **全局类型契约**（R196）
@@ -673,8 +674,158 @@ export interface WorkspaceGitStatusView {
   entries: WorkspaceGitFileEntryView[];
 }
 
-/** R9/R10/R12 Git 写操作（stage / unstage / commit / push / switchBranch）。 */
-export type GitWriteAction = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+/** P1 #8：主进程 Notifier 专注/勿扰模式契约。 */
+export type NotifierFocusMode = 'all' | 'critical_only' | 'silent_digest';
+export interface NotifierFocusModeInput {
+  mode: NotifierFocusMode;
+  untilMs: number | null;
+}
+export interface NotifierFocusModeResult {
+  ok: boolean;
+  mode?: NotifierFocusMode;
+  untilMs?: number | null;
+  error?: string;
+}
+
+/** Wave 55 DESKTOP-2：加密便携备份保险箱（scrypt + AES-256-GCM）契约。 */
+export type BackupVaultErrorCode =
+  | 'INVALID_FORMAT'
+  | 'WRONG_PASSPHRASE_OR_TAMPERED'
+  | 'CHECKSUM_MISMATCH'
+  | 'WEAK_PASSPHRASE'
+  | 'FILE_TOO_LARGE'
+  | 'CONFIG_REJECTED'
+  | 'INTERNAL_ERROR';
+
+export interface BackupVaultEntryManifestView {
+  name: string;
+  sha256: string;
+  bytes: number;
+}
+
+export interface BackupVaultHeaderView {
+  format: 'acf-vault-backup/1';
+  createdAt: string;
+  appVersion: string;
+  kdf: {
+    algorithm: 'scrypt';
+    N: number;
+    r: number;
+    p: number;
+    keyLen: number;
+  };
+  cipher: {
+    algorithm: 'aes-256-gcm';
+    authTagLength: number;
+  };
+  entries: BackupVaultEntryManifestView[];
+  entryCount: number;
+  totalPlaintextBytes: number;
+}
+
+export type BackupVaultExportResult =
+  | {
+      ok: true;
+      fileName: string;
+      entryCount: number;
+      createdAt: string;
+      appVersion: string;
+    }
+  | { ok: false; canceled: true }
+  | { ok: false; code: BackupVaultErrorCode; error: string };
+
+export type BackupVaultInspectResult =
+  | {
+      ok: true;
+      selectionId: string;
+      fileName: string;
+      header: BackupVaultHeaderView;
+    }
+  | { ok: false; canceled: true }
+  | { ok: false; code: BackupVaultErrorCode; error: string };
+
+export type BackupVaultImportResult =
+  | {
+      ok: true;
+      fileName: string;
+      configApplied: boolean;
+      reloadError?: string;
+      restartDeferred?: boolean;
+      localState?: Record<string, unknown>;
+      entries?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+    }
+  | { ok: false; canceled: true }
+  | { ok: false; code: BackupVaultErrorCode; error: string };
+
+/** Wave 55 DESKTOP-3：本地文件监听触发器 IPC 契约。 */
+export interface FileTriggersBridge {
+  list: () => Promise<{
+    ok: boolean;
+    rules?: unknown[];
+    statuses?: unknown[];
+    history?: unknown[];
+    error?: string;
+  }>;
+  sync: (rules: unknown[]) => Promise<{
+    ok: boolean;
+    summary?: {
+      activeCount: number;
+      pausedCount: number;
+      totalCount: number;
+      rejected: Array<{ id: string; code: string; error: string }>;
+    };
+    rules?: unknown[];
+    statuses?: unknown[];
+    history?: unknown[];
+    error?: string;
+  }>;
+  simulate: (input: {
+    ruleId: string;
+    relativePath: string;
+    eventType: 'create' | 'change' | 'delete';
+    overrideRule?: unknown;
+  }) => Promise<{
+    ok: boolean;
+    ruleId?: string;
+    wouldTrigger?: boolean;
+    reason?: string;
+    normalizedPath?: string;
+    matchedPattern?: string | null;
+    ignoredByPattern?: string | null;
+    cooldownRemainingMs?: number;
+    remainingHourlyQuota?: number;
+    renderedPayload?: string | null;
+    error?: string;
+  }>;
+  clearHistory: () => Promise<{ ok: boolean; history?: unknown[]; error?: string }>;
+  pickDirectory: () => Promise<{ ok: boolean; canceled?: boolean; path?: string | null; error?: string }>;
+  onFired?: (cb: (payload: unknown) => void) => () => void;
+  onHistoryUpdated?: (cb: (entry: unknown) => void) => () => void;
+}
+
+/** P0 #2：按路径读取历史日志文件的返回形状（复用主进程 readLogIncremental）。 */
+export interface LogFileReadResult {
+  lines: string[];
+  totalLines: number;
+  totalLinesEstimated?: boolean;
+  truncated?: boolean;
+  truncatedFrom?: number;
+  missing?: boolean;
+  reason?: 'missing' | 'permission';
+  error?: string;
+}
+
+/** R9/R10/R12/R14 Git 写操作（含单文件 hunk 暂存/取消暂存/撤销）。 */
+export type GitWriteAction =
+  | 'stage'
+  | 'unstage'
+  | 'commit'
+  | 'push'
+  | 'switchBranch'
+  | 'stageHunk'
+  | 'unstageHunk'
+  | 'revertHunk';
 export interface GitWriteInput {
   sessionId: string;
   action: GitWriteAction;
@@ -684,6 +835,10 @@ export interface GitWriteInput {
   branch?: string;
   /** push 显式目标专用：remote 名；必须与 branch 同时提供。 */
   remote?: string;
+  /** stageHunk / unstageHunk / revertHunk 专用：工作区相对 POSIX 路径。 */
+  path?: string;
+  /** stageHunk / unstageHunk / revertHunk 专用：单文件 unified diff 补丁（≤64 KB）。 */
+  patch?: string;
 }
 export interface GitWriteResult {
   action: GitWriteAction;
@@ -801,10 +956,31 @@ export interface ElectronApiBridge {
   getPythonEnvStatus: () => Promise<any>;
   exportConfig: () => Promise<any>;
   importConfig: () => Promise<any>;
+  /** Wave 55 DESKTOP-2 (R9 #6)：导出 / 校验 / 导入加密便携备份保险箱。 */
+  exportVault?: (input: {
+    passphrase: string;
+    localState?: Record<string, unknown>;
+    entries?: Record<string, unknown>;
+    note?: string;
+  }) => Promise<BackupVaultExportResult>;
+  inspectVault?: () => Promise<BackupVaultInspectResult>;
+  importVault?: (input: {
+    passphrase: string;
+    selectionId?: string;
+    applyConfig?: boolean;
+  }) => Promise<BackupVaultImportResult>;
+  /** Wave 55 DESKTOP-3：本地文件监听触发器管理桥。 */
+  fileTriggers?: FileTriggersBridge;
 
   // ── 诊断 ──
   exportDiagnosticReport: () => Promise<any>;
   getHealthPanel: () => Promise<any>;
+  /** Wave 56 DESKTOP-1：7 项本地工作站环境体检（脱敏报告，不含凭据）。 */
+  runLocalDoctor?: () => Promise<
+    | LocalDoctorReport
+    | { ok: true; report: LocalDoctorReport }
+    | { ok: false; error?: string }
+  >;
   /** W31：本机执行器 /health 只读投影（资源/冲突态/权威运行计数）。 */
   getExecutorHealth?: () => Promise<unknown>;
   // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
@@ -814,6 +990,10 @@ export interface ElectronApiBridge {
   >;
   /** TR-08：最近一次系统通知不可用的失败（null=无失败）；旧版 preload 可能缺失。 */
   getNotifierFailure?: () => Promise<{ reason: string; time: number } | null>;
+  /** P1 #8：读取 / 订阅 / 同步主进程 Notifier 专注/勿扰模式。 */
+  getFocusMode?: () => Promise<NotifierFocusModeResult>;
+  onFocusModeChanged?: (cb: (state: NotifierFocusModeInput) => void) => () => void;
+  setFocusMode: (input: NotifierFocusModeInput) => Promise<NotifierFocusModeResult>;
 
   // ── 执行器 / agent ──
   getAgentStatus: () => Promise<any>;
@@ -860,6 +1040,7 @@ export interface ElectronApiBridge {
   // ── 日志 ──
   getTodayLogs: () => Promise<{ lines: string[]; date: string }>;
   listLogFiles: () => Promise<Array<{ label: string; path: string; date: string }>>;
+  readLogFile: (filePath: string, fromLine?: number) => Promise<LogFileReadResult>;
   openLogFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
 
   // ── 应用 ──

@@ -1188,7 +1188,28 @@ function projectWorkspaceGitStatus(raw: unknown): WorkspaceGitStatusView {
   return out;
 }
 
-type GitWriteActionView = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+type GitWriteActionView =
+  | 'stage'
+  | 'unstage'
+  | 'commit'
+  | 'push'
+  | 'switchBranch'
+  | 'stageHunk'
+  | 'unstageHunk'
+  | 'revertHunk';
+
+const GIT_HUNK_PATCH_MAX_BRIDGE_BYTES = 64 * 1024;
+const QUICK_ASK_EXPAND_TABS_BRIDGE: ReadonlySet<string> = new Set([
+  'status',
+  'logs',
+  'history',
+  'apps',
+  'console',
+  'employee',
+  'workbench',
+  'config',
+]);
+const QUICK_ASK_PLAYBOOK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 interface GitWriteResultView {
   action: GitWriteActionView;
@@ -1201,7 +1222,14 @@ interface GitWriteResultView {
 }
 
 function isGitWriteActionView(value: unknown): value is GitWriteActionView {
-  return value === 'stage' || value === 'unstage' || value === 'commit' || value === 'push' || value === 'switchBranch';
+  return value === 'stage'
+    || value === 'unstage'
+    || value === 'commit'
+    || value === 'push'
+    || value === 'switchBranch'
+    || value === 'stageHunk'
+    || value === 'unstageHunk'
+    || value === 'revertHunk';
 }
 
 /** R9/R10/R12 Git 写回执字段白名单：只回 action/paths/commit/target/summary/auditStepId/auditOk。 */
@@ -1488,6 +1516,85 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // （token 不落明文）；导入走 config:save 同一条消毒+保存链路。
   exportConfig: () => ipcRenderer.invoke('config:export'),
   importConfig: () => ipcRenderer.invoke('config:import'),
+  // Wave 55 DESKTOP-2 (R9 #6): 加密便携备份保险箱（scrypt + AES-256-GCM + SHA-256 清单）。
+  exportVault: (input: {
+    passphrase: string;
+    localState?: Record<string, unknown>;
+    entries?: Record<string, unknown>;
+    note?: string;
+  }) => {
+    const raw = localAgentInput(input);
+    const passphrase = typeof raw.passphrase === 'string' ? raw.passphrase : '';
+    const localState = isLocalRecord(raw.localState) ? raw.localState : undefined;
+    const entries = isLocalRecord(raw.entries) ? raw.entries : undefined;
+    const note = typeof raw.note === 'string' ? raw.note.slice(0, 500) : undefined;
+    return ipcRenderer.invoke('vault:export', {
+      passphrase,
+      ...(localState ? { localState } : {}),
+      ...(entries ? { entries } : {}),
+      ...(note ? { note } : {}),
+    });
+  },
+  inspectVault: () => ipcRenderer.invoke('vault:inspect'),
+  importVault: (input: {
+    passphrase: string;
+    selectionId?: string;
+    applyConfig?: boolean;
+  }) => {
+    const raw = localAgentInput(input);
+    const passphrase = typeof raw.passphrase === 'string' ? raw.passphrase : '';
+    const selectionId = typeof raw.selectionId === 'string' ? raw.selectionId.trim().slice(0, 64) : undefined;
+    const applyConfig = raw.applyConfig === false ? false : true;
+    return ipcRenderer.invoke('vault:import', {
+      passphrase,
+      ...(selectionId ? { selectionId } : {}),
+      applyConfig,
+    });
+  },
+  // Wave 55 DESKTOP-3: 本地文件监听自动化触发器（list / sync / simulate / clearHistory / pickDirectory + 事件推送）。
+  fileTriggers: {
+    list: () => ipcRenderer.invoke('fileTriggers:list'),
+    sync: (rules: unknown[]) =>
+      ipcRenderer.invoke('fileTriggers:sync', Array.isArray(rules) ? rules.slice(0, 64) : []),
+    simulate: (input: {
+      ruleId: string;
+      relativePath: string;
+      eventType: 'create' | 'change' | 'delete';
+      overrideRule?: unknown;
+    }) => {
+      const raw = localAgentInput(input);
+      const ruleId = typeof raw.ruleId === 'string' ? raw.ruleId.trim().slice(0, 128) : '';
+      const relativePath = typeof raw.relativePath === 'string' ? raw.relativePath.slice(0, 2048) : '';
+      const eventType =
+        raw.eventType === 'create' || raw.eventType === 'change' || raw.eventType === 'delete'
+          ? raw.eventType
+          : 'change';
+      return ipcRenderer.invoke('fileTriggers:simulate', {
+        ruleId,
+        relativePath,
+        eventType,
+        ...(isLocalRecord(raw.overrideRule) ? { overrideRule: raw.overrideRule } : {}),
+      });
+    },
+    clearHistory: () => ipcRenderer.invoke('fileTriggers:clearHistory'),
+    pickDirectory: () => ipcRenderer.invoke('fileTriggers:pickDirectory'),
+    onFired: (cb: (payload: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
+      const listener = (_event: unknown, payload: unknown): void => cb(payload);
+      ipcRenderer.on('fileTriggers:fired', listener);
+      return () => {
+        ipcRenderer.removeListener('fileTriggers:fired', listener);
+      };
+    },
+    onHistoryUpdated: (cb: (entry: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
+      const listener = (_event: unknown, entry: unknown): void => cb(entry);
+      ipcRenderer.on('fileTriggers:history-updated', listener);
+      return () => {
+        ipcRenderer.removeListener('fileTriggers:history-updated', listener);
+      };
+    },
+  },
   // PLAN-EXECUTOR-DESKTOP-UX 5.2：诊断报告导出——把环境/配置(脱敏)/健康/
   // 工作目录/最近日志拼成**单一 JSON 包**经 saveDialog 落盘。载荷由主进程的
   // 纯函数 buildDiagnosticReport() 组装（凭据恒掩码，见 export-flows.ts），
@@ -1498,6 +1605,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // runtime / health / workDir 三段（不带 config 与 recentLogs）；渲染层
   // 因此不必自己探 /health 或 statfs（那会形成第二套真值源）。
   getHealthPanel: () => ipcRenderer.invoke('diagnostics:health-panel'),
+  /** Wave 56 DESKTOP-1：7 项本地工作站环境体检（脱敏报告，不含凭据）。 */
+  runLocalDoctor: () => ipcRenderer.invoke('diagnostics:local-doctor'),
   /**
    * W31-C2/C3（Wave 31）：本机执行器 /health 的只读白名单投影
    * （CPU/内存/磁盘/worker 池 / 409 冲突态 / 权威 runningCount）。
@@ -1509,6 +1618,49 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // TR-08：最近一次系统通知不可用的原因（isSupported=false / show() 抛错）。
   // 只读布尔级状态；设置页据此在「系统通知」下方显示应用内降级提示。
   getNotifierFailure: () => ipcRenderer.invoke('notifier:get-last-failure'),
+  // P1 #8：主进程专注/勿扰模式读取与同步（all / critical_only / silent_digest + 可选过期毫秒时间戳）。
+  getFocusMode: () => ipcRenderer.invoke('notifier:get-focus-mode'),
+  onFocusModeChanged: (
+    cb: (state: { mode: 'all' | 'critical_only' | 'silent_digest'; untilMs: number | null }) => void,
+  ) => {
+    if (typeof cb !== 'function') return () => {};
+    const listener = (_event: unknown, raw: unknown): void => {
+      if (!isLocalRecord(raw)) return;
+      const mode =
+        raw.mode === 'all' || raw.mode === 'critical_only' || raw.mode === 'silent_digest'
+          ? raw.mode
+          : null;
+      if (!mode) return;
+      const untilMs =
+        typeof raw.untilMs === 'number' && Number.isFinite(raw.untilMs)
+          ? Math.trunc(raw.untilMs)
+          : null;
+      cb({ mode, untilMs });
+    };
+    ipcRenderer.on('notifier:focus-mode-changed', listener);
+    return () => {
+      ipcRenderer.removeListener('notifier:focus-mode-changed', listener);
+    };
+  },
+  setFocusMode: (input: {
+    mode: 'all' | 'critical_only' | 'silent_digest';
+    untilMs: number | null;
+  }) => {
+    const raw = localAgentInput(input);
+    const mode =
+      raw.mode === 'all' || raw.mode === 'critical_only' || raw.mode === 'silent_digest'
+        ? raw.mode
+        : null;
+    if (!mode) return Promise.resolve({ ok: false, error: 'invalid_focus_mode' });
+    const untilMs =
+      raw.untilMs === null || raw.untilMs === undefined
+        ? null
+        : typeof raw.untilMs === 'number' && Number.isFinite(raw.untilMs)
+          ? Math.trunc(raw.untilMs)
+          : undefined;
+    if (untilMs === undefined) return Promise.resolve({ ok: false, error: 'invalid_focus_until' });
+    return ipcRenderer.invoke('notifier:set-focus-mode', { mode, untilMs });
+  },
 
   // Agent 托管状态（P7b，只读）——设置页 Agent 组的状态行；旧版 preload
   // 未暴露时渲染层容错降级为不显示（同 getAutoLaunch 先例）。
@@ -1593,8 +1745,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 导致主窗口 useEffect 同步抛异常 → React 卸载整棵树 → 窗口只有背景色黑屏。
   getTodayLogs: () => ipcRenderer.invoke('logs:getToday'),
 
-  // 日志文件列表 & 打开
+  // 日志文件列表、只读加载 & 打开
   listLogFiles: () => ipcRenderer.invoke('log:list-files'),
+  // P0 #2：按路径只读加载历史日志文件（主进程与 log:open-file 同源域校验 + .log 扩展名闸）。
+  readLogFile: (filePath: string, fromLine?: number) =>
+    ipcRenderer.invoke('log:read-file', asString(filePath), asLineNumber(fromLine)),
   // R102-A1：路径是渲染层可控入参——过桥前归一成字符串（空串/超长一律拒绝，
   // 主进程的 path-domain 再做真正的路径域校验，这里只是不让"任意形状"过桥）。
   openLogFile: (filePath: string) =>
@@ -1704,9 +1859,35 @@ contextBridge.exposeInMainWorld('electronAPI', {
         () => ipcRenderer.invoke('acfConsole:quickAskHide'),
         () => null,
       ),
-    expand: (input: { target?: unknown; sessionId?: unknown; employeeId?: unknown; prompt?: unknown }) => {
+    expand: (input: {
+      target?: unknown;
+      sessionId?: unknown;
+      employeeId?: unknown;
+      prompt?: unknown;
+      tab?: unknown;
+      playbookId?: unknown;
+    }) => {
       const raw = isLocalRecord(input) ? input : {};
-      const target = raw.target === 'employee' || raw.target === 'local' ? raw.target : null;
+      let tab: string | undefined;
+      if (raw.tab !== undefined) {
+        if (typeof raw.tab !== 'string' || !QUICK_ASK_EXPAND_TABS_BRIDGE.has(raw.tab.trim())) {
+          return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
+        }
+        tab = raw.tab.trim();
+      }
+      let playbookId: string | undefined;
+      if (raw.playbookId !== undefined) {
+        if (typeof raw.playbookId !== 'string' || !QUICK_ASK_PLAYBOOK_ID_RE.test(raw.playbookId.trim())) {
+          return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
+        }
+        playbookId = raw.playbookId.trim();
+      }
+      let target: 'employee' | 'local' | null = null;
+      if (raw.target === 'employee' || raw.target === 'local') {
+        target = raw.target;
+      } else if (raw.target === undefined && (tab !== undefined || playbookId !== undefined)) {
+        target = tab === 'employee' ? 'employee' : 'local';
+      }
       if (!target) return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
       const payload: Record<string, unknown> = { target };
       if (typeof raw.sessionId === 'string' && raw.sessionId.trim()) {
@@ -1718,6 +1899,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       if (typeof raw.prompt === 'string' && raw.prompt.trim()) {
         payload.prompt = raw.prompt.trim().slice(0, 2000);
       }
+      if (tab) payload.tab = tab;
+      if (playbookId) payload.playbookId = playbookId;
       return invokeAcfConsole(
         () => ipcRenderer.invoke('acfConsole:quickAskExpand', payload),
         (data) => data,
@@ -2440,14 +2623,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return { ok: false as const, error: 'local_agent_failed' };
     }
   },
-  /** R9/R10/R12 Git 写操作：push/switchBranch 只透传最小字段；不接受自报 root。 */
+  /** R9/R10/R12/R14 Git 写操作：push/switchBranch/hunk 只透传最小字段；不接受自报 root。 */
   gitWrite: (input: {
     sessionId: string;
-    action: 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+    action: GitWriteActionView;
     paths?: string[];
     message?: string;
     branch?: string;
     remote?: string;
+    path?: string;
+    patch?: string;
   }) => {
     const value = localAgentInput(input);
     if (!isGitWriteActionView(value.action)) {
@@ -2477,6 +2662,35 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const branch = projectGitWriteBranchTarget(value.branch);
       if (!branch) return Promise.resolve({ ok: false as const, error: 'invalid_branch' });
       payload.branch = branch;
+    } else if (
+      value.action === 'stageHunk'
+      || value.action === 'unstageHunk'
+      || value.action === 'revertHunk'
+    ) {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'path' && key !== 'patch'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      if (
+        typeof value.path !== 'string'
+        || value.path.length === 0
+        || value.path.length > WORKSPACE_PATH_MAX
+        || value.path.startsWith('/')
+        || value.path.includes('\\')
+        || value.path.includes('\u0000')
+      ) {
+        return Promise.resolve({ ok: false as const, error: 'invalid_path' });
+      }
+      if (
+        typeof value.patch !== 'string'
+        || value.patch.length === 0
+        || value.patch.includes('\u0000')
+        || new TextEncoder().encode(value.patch).byteLength > GIT_HUNK_PATCH_MAX_BRIDGE_BYTES
+      ) {
+        return Promise.resolve({ ok: false as const, error: 'invalid_patch' });
+      }
+      payload.path = value.path;
+      payload.patch = value.patch;
     } else if (value.action === 'commit') {
       if (typeof value.message !== 'string') {
         return Promise.resolve({ ok: false as const, error: 'invalid_message' });

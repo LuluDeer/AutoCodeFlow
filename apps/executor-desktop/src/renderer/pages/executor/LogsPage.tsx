@@ -26,7 +26,8 @@ import { createLogsTexts } from './logs-texts';
 export { filterLogLines } from './logs-data';
 
 export default function LogsPage({ active }: { active: boolean }): React.JSX.Element {
-  const t = useMemo(() => createLogsTexts(resolveRendererLocale(() => navigator.language)), []);
+  const locale = useMemo(() => resolveRendererLocale(() => navigator.language), []);
+  const t = useMemo(() => createLogsTexts(locale), [locale]);
   const [files, setFiles] = useState<readonly LogFile[]>([]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [fileQuery, setFileQuery] = useState('');
@@ -89,7 +90,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
 
   const historyKey = selected ? selected.path : '';
 
-  // 选中文件时优先 readLog（若桥支持）；老桥无该端点则明确降级，不伪造文件内容。
+  // 选中文件时优先 readLogFile（主进程按路径尾窗读），单测替身缺失时回退 readLog；老桥均无端点则明确降级，不伪造文件内容。
   useEffect(() => {
     if (!active) return undefined;
     const api = bridge();
@@ -99,22 +100,53 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
     setHistoryFor(historyKey);
     setViewError(null);
     if (selected) {
+      const readApi = api as typeof api & {
+        readLogFile?: (filePath: string, fromLine?: number) => Promise<unknown>;
+      };
+      const readLogFile = readApi.readLogFile;
       const readLog = api.readLog;
-      if (typeof readLog !== 'function') {
+      const reader = typeof readLogFile === 'function'
+        ? () => readLogFile.call(readApi, selected.path, 0)
+        : typeof readLog === 'function'
+          ? () => readLog.call(api, selected.path)
+          : null;
+      if (!reader) {
         setViewError(t('logs.files.unavailable'));
         setLoading(false);
         return undefined;
       }
       setLoading(true);
       void Promise.resolve()
-        .then(() => readLog(selected.path))
+        .then(() => reader())
         .then((result) => {
           if (cancelled) return;
+          const rec = asRecord(result);
+          const errMsg = typeof rec?.error === 'string' && rec.error.trim().length > 0
+            ? rec.error.trim()
+            : null;
+          if (errMsg) {
+            setHistoryLines([]);
+            setHistoryFor(historyKey);
+            setViewError(errMsg);
+            return;
+          }
+          if (rec?.missing === true) {
+            setHistoryLines([]);
+            setHistoryFor(historyKey);
+            setViewError(
+              rec.reason === 'permission'
+                ? (locale === 'en' ? 'Permission denied while reading this log file.' : '没有权限读取该日志文件')
+                : (locale === 'en' ? 'Log file is missing or no longer available.' : '日志文件不存在或已被移除'),
+            );
+            return;
+          }
           const raw = linesOf(result);
           setHistoryLines(raw.map(normalizeLogLine));
           setHistoryFor(historyKey);
           setViewError(null);
-          if (raw.length === HISTORY_LIMIT) showNotice('info', t('logs.files.tooMany'));
+          if (raw.length === HISTORY_LIMIT || rec?.truncated === true) {
+            showNotice('info', t('logs.files.tooMany'));
+          }
         })
         .catch(() => { if (!cancelled) setViewError(t('logs.files.failed')); })
         .finally(() => { if (!cancelled) setLoading(false); });
@@ -140,7 +172,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
       .catch(() => { if (!cancelled) setViewError(t('logs.notice.liveOnly')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [active, selected, historyKey, showNotice, t, reloadKey]);
+  }, [active, selected, historyKey, showNotice, t, locale, reloadKey]);
 
   useEffect(() => {
     if (!active) return undefined;
