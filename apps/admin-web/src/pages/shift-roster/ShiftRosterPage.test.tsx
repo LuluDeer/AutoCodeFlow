@@ -727,8 +727,10 @@ describe('ShiftRosterPage', () => {
     mockedApi.listHandoffBriefs.mockResolvedValueOnce({ items: [], total: 0 });
 
     renderPage();
-    expect(await screen.findByTestId('kpi-coverage-pct')).toBeTruthy();
-    expect(screen.getByTestId('kpi-coverage-pct').textContent).toContain('0.0%');
+    // 初始渲染会先显示加载态，须等真实覆盖率数值回填后再断言。
+    await waitFor(() => {
+      expect(screen.getByTestId('kpi-coverage-pct').textContent).toContain('0.0%');
+    });
     expect(document.body.textContent).not.toContain('undefined');
   });
 
