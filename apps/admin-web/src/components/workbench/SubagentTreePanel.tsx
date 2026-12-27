@@ -28,6 +28,7 @@ import {
   CloseCircleOutlined,
   ClusterOutlined,
   DownOutlined,
+  EyeOutlined,
   HourglassOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
@@ -57,6 +58,8 @@ export interface SubagentTreePanelProps {
   activeSessionId?: string | null;
   /** 点击「进入会话」回调；缺省在 Router 内自动跳转 `/workbench?session=<id>`。 */
   onSelectSession?: (targetSessionId: string) => void;
+  /** 点击「速览」回调：在抽屉内实时查看与引导子会话，不离开当前主会话。 */
+  onPeekSession?: (node: SubagentTreeNode) => void;
   /** 当树中仍有运行中或合流等待节点时的自动轮询毫秒数；传 `0` 禁用轮询，默认 `5000`。 */
   autoRefreshMs?: number;
   /** 紧凑模式（适配工作台右侧 Inspector 面板）。 */
@@ -383,6 +386,7 @@ interface TreeNodeItemProps {
   collapsedIds: Set<string>;
   onToggleCollapse: (sessionId: string) => void;
   onSelectSession?: (targetSessionId: string) => void;
+  onPeekSession?: (node: SubagentTreeNode) => void;
   compact: boolean;
   copy: CopyBundle;
 }
@@ -395,6 +399,7 @@ function TreeNodeItem({
   collapsedIds,
   onToggleCollapse,
   onSelectSession,
+  onPeekSession,
   compact,
   copy,
 }: TreeNodeItemProps) {
@@ -488,11 +493,24 @@ function TreeNodeItem({
           </div>
 
           {!isActive ? (
-            <SessionJumpButton
-              targetSessionId={node.sessionId}
-              label={jumpLabel}
-              onSelectSession={onSelectSession}
-            />
+            <Space size={4}>
+              {onPeekSession ? (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<EyeOutlined aria-hidden />}
+                  data-testid={`subagent-peek-btn-${node.sessionId}`}
+                  onClick={() => onPeekSession(node)}
+                >
+                  {copy.openChildSession === '查看子会话' ? '速览' : 'Peek'}
+                </Button>
+              ) : null}
+              <SessionJumpButton
+                targetSessionId={node.sessionId}
+                label={jumpLabel}
+                onSelectSession={onSelectSession}
+              />
+            </Space>
           ) : null}
         </div>
 
@@ -617,6 +635,7 @@ function TreeNodeItem({
               collapsedIds={collapsedIds}
               onToggleCollapse={onToggleCollapse}
               onSelectSession={onSelectSession}
+              onPeekSession={onPeekSession}
               compact={compact}
               copy={copy}
             />
@@ -631,6 +650,7 @@ export function SubagentTreePanel({
   sessionId,
   activeSessionId,
   onSelectSession,
+  onPeekSession,
   autoRefreshMs = 5000,
   compact = false,
   bordered = true,
@@ -843,6 +863,7 @@ export function SubagentTreePanel({
               collapsedIds={collapsedIds}
               onToggleCollapse={toggleCollapse}
               onSelectSession={onSelectSession}
+              onPeekSession={onPeekSession}
               compact={compact}
               copy={copy}
             />

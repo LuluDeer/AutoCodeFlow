@@ -26,6 +26,7 @@ import {
   type HandoverAgentFollowupTodoResponse,
 } from '../../api/agentFollowups';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { employeeWorkbenchHash } from '../../routes/workbench-employee-link';
 import { copyText } from '../../utils/clipboard';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -50,6 +51,11 @@ const CARD: CSSProperties = { borderRadius: 'var(--acf-radius-md)', border: '1px
 const PANEL: CSSProperties = { borderRadius: 'var(--acf-radius-md)', border: '1px solid var(--acf-color-border)', background: 'var(--acf-color-surface-raised)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 };
 const MONO: CSSProperties = { fontFamily: 'var(--acf-font-family-mono)' };
 const TAG_TIGHT: CSSProperties = { marginInlineEnd: 0 };
+const INFO_COUNT_BADGE_STYLE: CSSProperties = {
+  backgroundColor: 'var(--acf-color-info-bg)',
+  color: 'var(--acf-color-info-text)',
+  boxShadow: '0 0 0 1px var(--acf-color-info-border) inset',
+};
 
 export interface FollowUpTodosDrawerProps {
   open: boolean;
@@ -89,8 +95,12 @@ function wakeCountdown(wakeAt: string, bi: BiFn): string {
 
 function handoverUrl(res: HandoverAgentFollowupTodoResponse): string {
   const p = new URLSearchParams({ starter: res.prefillPrompt });
-  if (res.employeeId) p.set('employeeId', res.employeeId);
-  if (res.sessionId) p.set('session', res.sessionId);
+  const employeeId = res.employeeId?.trim();
+  if (employeeId) {
+    return `/workbench?${p.toString()}${employeeWorkbenchHash(employeeId)}`;
+  }
+  const sessionId = res.sessionId?.trim();
+  if (sessionId) p.set('session', sessionId);
   return `/workbench?${p.toString()}`;
 }
 
@@ -301,7 +311,7 @@ function TodosTabPane({
         <div key={group.groupTitle} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 2px 0' }}>
             <Text strong style={{ fontSize: 12, color: 'var(--acf-color-text-secondary)' }}>{group.groupTitle}</Text>
-            <Badge count={group.count} color="var(--acf-color-primary)" />
+            <Badge count={group.count} style={INFO_COUNT_BADGE_STYLE} />
           </div>
           {group.items.map((item) => (
             <TodoItemCard key={item.id} item={item} bi={bi} busyId={busyId} dismissedUntil={dismissUntilById[item.id] ?? null} onToggleDone={(t) => void handleToggleDone(t)} onHandover={(t) => void handleHandover(t)} onDismiss={(t) => void handleDismiss(t)} />
@@ -539,12 +549,12 @@ function FollowUpTodosDrawerInner({
         items={[
           {
             key: 'todos',
-            label: <Space size={6}><CheckSquareOutlined /><span>{bi('待办跟进', 'Follow-Up Todos')}</span>{openTodoCount > 0 && <Badge count={openTodoCount} size="small" color="var(--acf-color-primary)" />}</Space>,
+            label: <Space size={6}><CheckSquareOutlined /><span>{bi('待办跟进', 'Follow-Up Todos')}</span>{openTodoCount > 0 && <Badge count={openTodoCount} size="small" style={INFO_COUNT_BADGE_STYLE} />}</Space>,
             children: <TodosTabPane bi={bi} data={todosData} loading={todosLoading} statusFilter={todoStatusFilter} assigneeFilter={assigneeFilter} onStatusFilterChange={setTodoStatusFilter} onAssigneeFilterChange={setAssigneeFilter} sessionId={sessionId} employeeId={employeeId} onReload={handleReload} onHandoverNavigate={handleHandoverNavigate} />,
           },
           {
             key: 'wakes',
-            label: <Space size={6}><BellOutlined /><span>{bi('定时自唤醒', 'Self-Wakes')}</span>{scheduledWakeCount > 0 && <Badge count={scheduledWakeCount} size="small" color="var(--acf-color-info)" />}</Space>,
+            label: <Space size={6}><BellOutlined /><span>{bi('定时自唤醒', 'Self-Wakes')}</span>{scheduledWakeCount > 0 && <Badge count={scheduledWakeCount} size="small" style={INFO_COUNT_BADGE_STYLE} />}</Space>,
             children: <WakesTabPane bi={bi} data={wakesData} loading={wakesLoading} sessionId={sessionId} employeeId={employeeId} statusFilter={wakeStatusFilter} onlyCurrentSession={onlyCurrentSession} onStatusFilterChange={setWakeStatusFilter} onOnlyCurrentSessionChange={setOnlyCurrentSession} onReload={handleReload} />,
           },
         ]}

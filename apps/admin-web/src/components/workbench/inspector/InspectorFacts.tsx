@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react';
 import { Button, Typography } from 'antd';
-import { DownloadOutlined, EyeOutlined, InboxOutlined } from '@ant-design/icons';
+import { CodeOutlined, DownloadOutlined, EyeOutlined, InboxOutlined } from '@ant-design/icons';
 import { WorkbenchEmptyState, WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +27,7 @@ export interface InspectorFactsProps {
   onFocusTimeline: () => void;
   onFocusApproval: (approvalKey: string) => void;
   onPreview: (artifact: WorkbenchArtifact) => void;
+  onOpenCanvas?: (artifact: WorkbenchArtifact) => void;
 }
 
 const VISIBLE_ITEMS = 3;
@@ -71,11 +72,14 @@ function ApprovalRows({ items, onFocusApproval, collapsible = false }: {
   return collapsible ? <FactRows>{rows}</FactRows> : rows;
 }
 
-function ArtifactRow({ artifact, onPreview }: {
+function ArtifactRow({ artifact, onPreview, onOpenCanvas }: {
   artifact: WorkbenchArtifact;
   onPreview: InspectorFactsProps['onPreview'];
+  onOpenCanvas?: InspectorFactsProps['onOpenCanvas'];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const canvasLabel = isEn ? 'Live Canvas' : '实时画布';
   const parsed = parseArtifactUrl(artifact);
   return (
     <div data-testid="workbench-artifact" className="cxwb-artifact">
@@ -96,6 +100,17 @@ function ArtifactRow({ artifact, onPreview }: {
             data-testid="workbench-artifact-preview"
             onClick={() => onPreview(artifact)}
           />
+          {onOpenCanvas ? (
+            <Button
+              size="small"
+              type="text"
+              icon={<CodeOutlined aria-hidden />}
+              aria-label={canvasLabel}
+              title={canvasLabel}
+              data-testid="workbench-artifact-live-canvas"
+              onClick={() => onOpenCanvas(artifact)}
+            />
+          ) : null}
           <Button
             size="small"
             type="text"
@@ -116,6 +131,7 @@ export default function InspectorFacts({
   onFocusTimeline,
   onFocusApproval,
   onPreview,
+  onOpenCanvas,
 }: InspectorFactsProps) {
   const { t } = useTranslation();
   const artifactLabel = t('workbench.inspector.artifacts');
@@ -190,7 +206,7 @@ export default function InspectorFacts({
           <div className="cxwb-artifact-list">
             <FactRows>
               {artifacts.map((artifact) => (
-                <ArtifactRow key={artifact.id} artifact={artifact} onPreview={onPreview} />
+                <ArtifactRow key={artifact.id} artifact={artifact} onPreview={onPreview} onOpenCanvas={onOpenCanvas} />
               ))}
             </FactRows>
             <Link className="cxwb-inspector-link" to="/artifacts">

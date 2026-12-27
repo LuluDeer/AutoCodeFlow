@@ -103,6 +103,7 @@ export interface ContextWindowMeterProps {
   onCompacted?: (result: ContextCompactionResult) => void;
   onForkSession?: () => void | Promise<void>;
   onOpenTrace?: () => void;
+  onOpenCompactionPreview?: () => void;
   showStandby?: boolean;
   compact?: boolean;
   placement?: TooltipPlacement;
@@ -144,6 +145,7 @@ const ZH_COPY = {
   compactSkippedGeneric: '服务端判定当前暂无需压缩。',
   compactFailed: '上下文压缩未能完成，请稍后重试或选择开启新分支。',
   openTrace: '查看 LLM Trace',
+  openCompactionPreview: '压缩预览',
   refreshTip: '刷新上下文读数',
   standbyLabel: '上下文待机',
   standbyTip: '尚无本会话的 Token 消耗记录',
@@ -188,6 +190,7 @@ const EN_COPY: MeterCopy = {
   compactSkippedGeneric: 'Server skipped compaction for the current context state.',
   compactFailed: 'Could not compact context right now. Try again or fork a new branch.',
   openTrace: 'Open LLM Trace',
+  openCompactionPreview: 'Preview Compaction',
   refreshTip: 'Refresh context metrics',
   standbyLabel: 'Context ready',
   standbyTip: 'No token usage recorded for this session yet',
@@ -581,6 +584,7 @@ interface PopoverBodyProps {
   onCompactClick: () => void;
   onForkClick?: () => void;
   onOpenTrace?: () => void;
+  onOpenCompactionPreview?: () => void;
 }
 
 function MeterPopoverBody(p: PopoverBodyProps) {
@@ -695,13 +699,20 @@ function MeterPopoverBody(p: PopoverBodyProps) {
         </div>
       ) : null}
 
-      {p.onOpenTrace ? (
+      {p.onOpenTrace || p.onOpenCompactionPreview ? (
         <>
           <Divider style={{ margin: '2px 0' }} />
           <div className="acf-cwm-footer">
-            <Button type="link" size="small" icon={<RadarChartOutlined aria-hidden />} data-testid="context-window-open-trace-btn" onClick={p.onOpenTrace} style={{ paddingInline: 4, height: 22, fontSize: 12 }}>
-              {copy.openTrace}
-            </Button>
+            {p.onOpenCompactionPreview ? (
+              <Button type="link" size="small" icon={<CompressOutlined aria-hidden />} data-testid="context-window-open-compaction-preview-btn" onClick={p.onOpenCompactionPreview} style={{ paddingInline: 4, height: 22, fontSize: 12 }}>
+                {copy.openCompactionPreview}
+              </Button>
+            ) : null}
+            {p.onOpenTrace ? (
+              <Button type="link" size="small" icon={<RadarChartOutlined aria-hidden />} data-testid="context-window-open-trace-btn" onClick={p.onOpenTrace} style={{ paddingInline: 4, height: 22, fontSize: 12 }}>
+                {copy.openTrace}
+              </Button>
+            ) : null}
           </div>
         </>
       ) : null}
@@ -728,6 +739,7 @@ export function ContextWindowMeter({
   onCompacted,
   onForkSession,
   onOpenTrace,
+  onOpenCompactionPreview,
   showStandby = false,
   compact = false,
   placement = 'bottomRight',
@@ -942,6 +954,7 @@ export function ContextWindowMeter({
           onCompactClick={() => void handleCompactClick()}
           onForkClick={onForkSession ? () => void handleForkClick() : undefined}
           onOpenTrace={onOpenTrace ? () => { setPopoverOpen(false); onOpenTrace(); } : undefined}
+          onOpenCompactionPreview={onOpenCompactionPreview ? () => { setPopoverOpen(false); onOpenCompactionPreview(); } : undefined}
         />
       }
       trigger={['hover', 'click']}

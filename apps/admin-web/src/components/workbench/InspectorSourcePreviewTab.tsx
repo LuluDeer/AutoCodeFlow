@@ -11,6 +11,7 @@ import {
   BookOutlined,
   CheckOutlined,
   CloseOutlined,
+  CodeOutlined,
   CopyOutlined,
   DownloadOutlined,
   ExpandOutlined,
@@ -49,6 +50,7 @@ export interface InspectorSourcePreviewTabProps {
   imageLoadFailed?: boolean;
   onImageLoadFailed?: () => void;
   onDownloadArtifact?: (artifact: WorkbenchArtifact) => void;
+  onOpenLiveCanvas?: (artifact: WorkbenchArtifact) => void;
   downloadingArtifact?: boolean;
   onClearCitation?: () => void;
   onClearArtifact?: () => void;
@@ -511,6 +513,7 @@ function ArtifactPreviewPanel({
   imageLoadFailed,
   onImageLoadFailed,
   onDownload,
+  onOpenLiveCanvas,
   downloading,
   onClear,
 }: {
@@ -519,10 +522,13 @@ function ArtifactPreviewPanel({
   imageLoadFailed: boolean;
   onImageLoadFailed?: () => void;
   onDownload?: (artifact: WorkbenchArtifact) => void;
+  onOpenLiveCanvas?: (artifact: WorkbenchArtifact) => void;
   downloading?: boolean;
   onClear?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const canvasLabel = isEn ? 'Live Canvas' : '实时画布';
   const pt = usePreviewI18n();
   const [modalOpen, setModalOpen] = useState(false);
   const canDownload = Boolean(onDownload && parseArtifactUrl(artifact));
@@ -545,6 +551,18 @@ function ArtifactPreviewPanel({
           {canDownload ? (
             <Tooltip title={t('workbench.artifact.download')}>
               <Button size="small" type="text" loading={downloading} aria-label={t('workbench.artifact.download')} icon={<DownloadOutlined />} onClick={() => onDownload?.(artifact)} />
+            </Tooltip>
+          ) : null}
+          {onOpenLiveCanvas && preview.data?.kind === 'text' ? (
+            <Tooltip title={canvasLabel}>
+              <Button
+                size="small"
+                type="text"
+                data-testid="inspector-artifact-live-canvas-btn"
+                aria-label={canvasLabel}
+                icon={<CodeOutlined />}
+                onClick={() => onOpenLiveCanvas(artifact)}
+              />
             </Tooltip>
           ) : null}
           <Tooltip title={pt('workbench.inspector.preview.expandDialog')}>
@@ -575,6 +593,7 @@ function InspectorSourcePreviewTabImpl({
   imageLoadFailed = false,
   onImageLoadFailed,
   onDownloadArtifact,
+  onOpenLiveCanvas,
   downloadingArtifact = false,
   onClearCitation,
   onClearArtifact,
@@ -615,6 +634,7 @@ function InspectorSourcePreviewTabImpl({
           imageLoadFailed={imageLoadFailed}
           onImageLoadFailed={onImageLoadFailed}
           onDownload={onDownloadArtifact}
+          onOpenLiveCanvas={onOpenLiveCanvas}
           downloading={downloadingArtifact}
           onClear={onClearArtifact}
         />

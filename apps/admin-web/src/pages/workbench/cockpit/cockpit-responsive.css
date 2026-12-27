@@ -44,8 +44,8 @@
 
 .cockpit-nav .ant-btn[aria-current='page'] {
   background: var(--acf-color-accent-soft);
-  box-shadow: inset 3px 0 var(--acf-color-primary);
-  color: var(--acf-color-primary);
+  box-shadow: inset 3px 0 var(--acf-color-link);
+  color: var(--acf-color-link);
   font-weight: var(--acf-fw-semibold);
 }
 
@@ -76,7 +76,7 @@
     background: var(--acf-color-bg);
   }
   .cockpit-nav .ant-segmented-item-selected-text {
-    color: var(--acf-color-primary);
+    color: var(--acf-color-link);
     font-weight: var(--acf-fw-semibold);
   }
   .cockpit-nav :is(.ant-segmented-item, .ant-select):has(input:focus-visible) {

@@ -1066,6 +1066,7 @@ export function SessionWorkspaceCanvasPanel({
   const [selectedId, setSelectedId] = useState<string | null>(initialItemId);
   const [selectedDetail, setSelectedDetail] = useState<SessionWorkspaceItemDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTabKey>('preview');
   const [copiedRaw, setCopiedRaw] = useState(false);
   const [pinBusyId, setPinBusyId] = useState<string | null>(null);
@@ -1200,6 +1201,7 @@ export function SessionWorkspaceCanvasPanel({
       if (!activeSessionId) return;
       const seq = ++detailSeqRef.current;
       setDetailLoading(true);
+      setDetailError(null);
       try {
         const detail = await getSessionWorkspaceItem(activeSessionId, itemId, {
           signal,
@@ -1207,6 +1209,7 @@ export function SessionWorkspaceCanvasPanel({
         });
         if (signal?.aborted || seq !== detailSeqRef.current) return;
         setSelectedDetail(detail);
+        setDetailError(null);
         setDraft(createDraftFromItem(detail));
         setVersionConflict(null);
         setLastPromoteResult(null);
@@ -1224,6 +1227,7 @@ export function SessionWorkspaceCanvasPanel({
         }
       } catch (err) {
         if (signal?.aborted || seq !== detailSeqRef.current) return;
+        setDetailError(getErrMsg(err, copy.loadListError));
         showApiError(err, copy.loadListError);
       } finally {
         if (!signal?.aborted && seq === detailSeqRef.current) {
@@ -1235,12 +1239,15 @@ export function SessionWorkspaceCanvasPanel({
   );
 
   useEffect(() => {
+    setSelectedDetail(null);
+    setDetailError(null);
+    setDraft(null);
+    setVersionConflict(null);
+    setDiffResult(null);
+    setDiffError(null);
+    setLastPromoteResult(null);
     if (!selectedId || !activeSessionId) {
-      setSelectedDetail(null);
-      setDraft(null);
-      setVersionConflict(null);
-      setDiffResult(null);
-      setLastPromoteResult(null);
+      setDetailLoading(false);
       return;
     }
     const controller = new AbortController();
@@ -1274,9 +1281,14 @@ export function SessionWorkspaceCanvasPanel({
     [activeSessionId],
   );
 
-  const selectedDetailId = selectedDetail?.id ?? null;
-  const selectedDetailVersion = selectedDetail?.version ?? null;
-  const selectedDetailAvailableCount = selectedDetail?.availableVersions?.length ?? 0;
+  const activeDetail = useMemo(
+    () => (selectedDetail && selectedDetail.id === selectedId ? selectedDetail : null),
+    [selectedDetail, selectedId],
+  );
+
+  const selectedDetailId = activeDetail?.id ?? null;
+  const selectedDetailVersion = activeDetail?.version ?? null;
+  const selectedDetailAvailableCount = activeDetail?.availableVersions?.length ?? 0;
 
   useEffect(() => {
     if (
@@ -1320,9 +1332,9 @@ export function SessionWorkspaceCanvasPanel({
 
   const pinnedCount = useMemo(() => items.filter((item) => item.pinned).length, [items]);
   const selectedItem: SessionWorkspaceItemView | null = useMemo(() => {
-    if (selectedDetail && selectedDetail.id === selectedId) return selectedDetail;
+    if (activeDetail) return activeDetail;
     return items.find((entry) => entry.id === selectedId) ?? null;
-  }, [items, selectedDetail, selectedId]);
+  }, [activeDetail, items, selectedId]);
 
   const draftDirty = useMemo(() => {
     if (!draft || !selectedItem) return false;
@@ -2948,16 +2960,31 @@ export function SessionWorkspaceCanvasPanel({
                       </Space>
                     ),
                     children:
-                      detailLoading && !selectedDetail ? (
+                      detailError ? (
+                        <Alert
+                          type="error"
+                          showIcon
+                          title={detailError}
+                          action={
+                            <Button
+                              size="small"
+                              onClick={() => {
+                                if (selectedId) void loadDetail(selectedId);
+                              }}
+                              data-testid="swc-detail-retry-btn"
+                            >
+                              {copy.retry}
+                            </Button>
+                          }
+                        />
+                      ) : activeDetail ? (
+                        renderRevisionsTab(activeDetail)
+                      ) : detailLoading ? (
                         <div style={{ padding: 32, textAlign: 'center' }}>
                           <Spin />
                         </div>
-                      ) : selectedDetail ? (
-                        renderRevisionsTab(selectedDetail)
                       ) : (
-                        <div style={{ padding: 32, textAlign: 'center' }}>
-                          <Spin />
-                        </div>
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
                       ),
                   },
                   {
@@ -2968,7 +2995,7 @@ export function SessionWorkspaceCanvasPanel({
                         <span>{copy.tabs.promote}</span>
                       </Space>
                     ),
-                    children: renderPromoteTab(selectedDetail ?? selectedItem),
+                    children: renderPromoteTab(activeDetail ?? selectedItem),
                   },
                 ]}
               />

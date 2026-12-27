@@ -340,7 +340,7 @@ function SelectiveQuickPickBar({
     borderRadius: 'var(--acf-radius-sm)',
     border: `1px solid ${active ? 'var(--acf-color-accent-line)' : 'var(--acf-color-border)'}`,
     background: active ? 'var(--acf-color-accent-soft)' : 'var(--acf-color-surface)',
-    color: active ? 'var(--acf-color-primary)' : 'var(--acf-color-text)',
+    color: active ? 'var(--acf-color-link)' : 'var(--acf-color-text)',
     fontSize: 'var(--acf-font-xs)', fontWeight: active ? 600 : 500,
     padding: '4px 10px', cursor: 'pointer', lineHeight: 1.4, transition: rowTransition,
   });
@@ -374,7 +374,7 @@ function SelectiveQuickPickBar({
           style={{
             fontSize: 'var(--acf-font-xs)', fontWeight: 600, padding: '2px 8px',
             borderRadius: 'var(--acf-radius-sm)', background: 'var(--acf-color-accent-soft)',
-            border: '1px solid var(--acf-color-accent-line)', color: 'var(--acf-color-primary)',
+            border: '1px solid var(--acf-color-accent-line)', color: 'var(--acf-color-link)',
           }}
         >
           {copy.selectedCount(selectedCount, totalCount)}

@@ -13,12 +13,64 @@ export type WorkbenchMessageMode = 'followup' | 'steer';
 export type WorkbenchApprovalDecision = 'grant' | 'deny' | 'withdraw';
 export type ComposerCadence = 'once' | 'daily' | 'weekly' | 'monthly' | 'hourly';
 
+export interface WorkbenchStepBranchSibling {
+  id: string;
+  label?: string | null;
+  status?: string | null;
+  preview?: string | null;
+  branchKind?: 'root' | 'fork' | 'rewind' | string | null;
+  stepCount?: number | null;
+  updatedAt?: string | number | Date | null;
+}
+
+export interface WorkbenchStepGuardrailBlock {
+  policyId: string;
+  policyName?: string | null;
+  reason: string;
+  title?: string | null;
+  blockedToolName?: string | null;
+  blockedAt?: string | number | Date | null;
+  alternatives?: readonly {
+    id: string;
+    label: string;
+    prompt: string;
+    description?: string | null;
+  }[];
+}
+
+export interface WorkbenchStepContextBoundary {
+  variant?: 'compacted' | 'shadowed';
+  cutBeforeStepSeq?: number | null;
+  foldedStepCount?: number | null;
+  preservedConstraintCount: number;
+  preservedConstraints?: readonly string[];
+  savedTokens?: number | null;
+  summaryText?: string | null;
+  compactedAt?: string | number | Date | null;
+}
+
 export interface WorkbenchStep {
   seq: number;
   role: string;
   content?: string | null;
   contentPreview?: string | null;
   createdAt?: string | null;
+  /** Optional turn timing telemetry & stop reason (Wave 55 FE-8). */
+  ttftMs?: number | null;
+  tokensPerSecond?: number | null;
+  totalDurationMs?: number | null;
+  tokenCount?: number | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  modelName?: string | null;
+  stopReason?: string | null;
+  /** Optional diverging turn branch siblings (Wave 54). */
+  branchSiblings?: readonly WorkbenchStepBranchSibling[];
+  activeBranchId?: string | null;
+  /** Optional inline guardrail pause/block notice (Wave 54). */
+  guardrailBlock?: WorkbenchStepGuardrailBlock | null;
+  /** Optional context compaction/shadow boundary before this step (Wave 54). */
+  contextBoundary?: WorkbenchStepContextBoundary | null;
 }
 
 export interface WorkbenchToolCall {

@@ -61,6 +61,7 @@ import {
 } from '../../api/sessionAttachments';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
+import AttachmentWeightChip from './AttachmentWeightChip';
 import { message } from '../../utils/toast';
 
 const { Text } = Typography;
@@ -947,6 +948,14 @@ export function SessionAttachmentsBar({
                 >
                   {formatAttachmentBytes(item.sizeBytes)}
                 </span>
+                <AttachmentWeightChip
+                  name={item.filename}
+                  bytesOrText={item.sizeBytes}
+                  mimeType={item.mimeType}
+                  compact
+                  disabled={disabled}
+                  dataTestId={`session-attachment-weight-${item.id}`}
+                />
                 {item.redacted ? (
                   <Tooltip title={copy.redactedTooltip}>
                     <Tag

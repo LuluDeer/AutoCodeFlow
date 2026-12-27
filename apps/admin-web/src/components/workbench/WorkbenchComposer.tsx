@@ -16,6 +16,8 @@
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -65,6 +67,8 @@ import type { WorkbenchMentionItem } from '../../api/workbenchMentions';
 import { message } from '../../utils/toast';
 import PromptLibraryPopover from './prompt-library/PromptLibraryPopover';
 import { recordPromptHistory } from './prompt-library/prompt-library';
+import { VoiceInputButton } from './VoiceInputButton';
+import AttachmentWeightChip from './AttachmentWeightChip';
 import EntityMentionPopover, { type EntityMentionPopoverHandle } from './EntityMentionPopover';
 import SlashCommandPopover, {
   type BuiltinSlashCommandId,
@@ -76,6 +80,9 @@ import ReferenceChipsBar, {
   resolveReferencesIntoPrompt,
   type WorkbenchReferenceChip,
 } from './ReferenceChipsBar';
+import type { QuickSwitcherReferenceItem } from './CommandQuickSwitcherBar';
+
+const CommandQuickSwitcherBar = lazy(() => import('./CommandQuickSwitcherBar'));
 import {
   appendWorkbenchReference,
   detectComposerTrigger,
@@ -819,6 +826,47 @@ function WorkbenchComposerImpl({
     updatePromptAndAutosave(next);
   };
 
+  const quickSwitcherRefs = useMemo<QuickSwitcherReferenceItem[]>(
+    () =>
+      references.map((ref) => ({
+        id: `${ref.kind}:${ref.id}`,
+        kind: ref.kind,
+        label: ref.label,
+        subtitle: ref.subtitle ?? null,
+        badge: ref.badge ?? null,
+        snippet: ref.insertToken ?? null,
+      })),
+    [references],
+  );
+
+  const handleRemoveQuickSwitcherRef = useCallback((compositeId: string) => {
+    const sep = compositeId.indexOf(':');
+    if (sep <= 0) return;
+    const kind = compositeId.slice(0, sep);
+    const id = compositeId.slice(sep + 1);
+    setReferences((prev) =>
+      prev.filter((item) => !(item.kind === kind && item.id === id)),
+    );
+  }, []);
+
+  const handleInsertQuickTrigger = (prefix: string) => {
+    if (disabled || sending || submittingRef.current) return;
+    exitHistoryMode();
+    replaceableExample.current = false;
+    const node = inputRef.current?.resizableTextArea?.textArea;
+    const start = node?.selectionStart ?? prompt.length;
+    const end = node?.selectionEnd ?? prompt.length;
+    const needsLeadingSpace =
+      start > 0 && !/\s/.test(prompt[start - 1] ?? '');
+    const inserted = `${needsLeadingSpace ? ' ' : ''}${prefix}`;
+    const next = prompt.slice(0, start) + inserted + prompt.slice(end);
+    const caret = start + inserted.length;
+    pendingCaret.current = caret;
+    updatePromptAndAutosave(next);
+    syncTrigger(next, caret);
+    focusDraft(caret);
+  };
+
   const canAcceptDrop = !disabled && !running && !textOnly;
 
   useEffect(() => {
@@ -1378,6 +1426,18 @@ function WorkbenchComposerImpl({
         style={references.length > 0 ? { padding: '6px 12px 0' } : undefined}
       />
 
+      <Suspense fallback={null}>
+        <CommandQuickSwitcherBar
+          references={quickSwitcherRefs}
+          onRemove={handleRemoveQuickSwitcherRef}
+          onClearAll={() => setReferences([])}
+          onInsertTrigger={handleInsertQuickTrigger}
+          compact
+          disabled={disabled || sending || resolvingRefs}
+          style={{ padding: '4px 12px 0' }}
+        />
+      </Suspense>
+
       {showDraftBanner || showSecretBanner ? (
         <div className="cxwb-ergo-banners">
           {showDraftBanner ? (
@@ -1564,7 +1624,14 @@ function WorkbenchComposerImpl({
                     </button>
                   </span>
                 ) : (
-                  item.name
+                  <AttachmentWeightChip
+                    name={item.name}
+                    bytesOrText={item.content || item.size}
+                    mimeType={item.mimeType}
+                    compact
+                    disabled={disabled || sending}
+                    dataTestId={`workbench-composer-attachment-weight-${index}`}
+                  />
                 )}
               </Tag>
             );
@@ -1681,6 +1748,12 @@ function WorkbenchComposerImpl({
           {!textOnly ? (
             <PromptLibraryPopover onInsert={insertTextAtCursor} />
           ) : null}
+          <VoiceInputButton
+            onTranscript={insertTextAtCursor}
+            disabled={disabled || sending}
+            size="compact"
+            dataTestId="workbench-composer-voice"
+          />
           <Popover
             content={prefsPopoverContent}
             title={ergoCopy.prefsPopoverTitle}

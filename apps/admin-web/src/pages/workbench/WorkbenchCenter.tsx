@@ -5,15 +5,18 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Spin } from 'antd';
 import {
   BulbOutlined,
+  EyeInvisibleOutlined,
   EyeOutlined,
   FileSearchOutlined,
   FileTextOutlined,
   LoadingOutlined,
   MessageOutlined,
+  ThunderboltOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
@@ -28,13 +31,43 @@ import {
 import WorkbenchSelectionQuoteBar from '../../components/workbench/WorkbenchSelectionQuoteBar';
 import WorkbenchStructuredLaunchForm from '../../components/workbench/WorkbenchStructuredLaunchForm';
 import type { BuiltinSlashCommandId } from '../../components/workbench/SlashCommandPopover';
+import MarkdownView from '../../components/MarkdownView';
 import StateError from '../../components/StateError';
 import PageSkeleton from '../../components/PageSkeleton';
 import type { WorkbenchSessionDetail } from './types-public';
-import { clip } from './format';
+import { clip, formatTime } from './format';
 import { isTerminalStatus } from './session-status';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
+import { DEFAULT_PROJECT_ID } from '../../constants/project';
+import { sendEphemeralMessage } from '../../api/ephemeralAndPrefs';
+import { getErrMsg } from '../../utils/error';
+import { message } from '../../utils/toast';
+import type {
+  ActiveEphemeralSessionState,
+  EphemeralTurnView,
+  WorkbenchPersonaEffectiveChange,
+} from '../../components/workbench/ephemeralAndPrefsTypes';
+
+const WorkbenchPersonaAndKnobsBar = lazy(
+  () => import('../../components/workbench/WorkbenchPersonaAndKnobsBar'),
+);
+const EphemeralSessionBanner = lazy(
+  () => import('../../components/workbench/EphemeralSessionBanner'),
+);
+const WorkbenchStarterGallery = lazy(
+  () => import('../../components/workbench/WorkbenchStarterGallery'),
+);
+
+class CenterOptionalWidgetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 /**
  * R31 · 会话发起人（`createdBy`）：后端存 `user:<username>` / `system:<...>` / null。
@@ -96,6 +129,10 @@ export interface WorkbenchCenterProps {
   onAskUserAnswered?: () => void;
   /** 运行中发送排队与 Steer 插队面板属性（无会话或终态传 null）。 */
   messageQueueProps?: WorkbenchMessageQueueProps | null;
+  /** 可选项目作用域 UUID（用于 AI 参数策略级联与锁定态展示）。 */
+  projectId?: string | null;
+  /** 可选目录作用域 UUID（用于目录级默认参数继承）。 */
+  folderId?: string | null;
 }
 
 function EmployeeLinkNotice({
@@ -128,26 +165,104 @@ export default function WorkbenchCenter({
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
   employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
   onSelectSession, onSessionsChanged, onAskUserAnswered, messageQueueProps = null,
+  projectId = DEFAULT_PROJECT_ID, folderId = null,
 }: WorkbenchCenterProps) {
   const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
 
   const insertExample = useRef<(example: string) => void>(null);
   const insertQuote = useRef<(text: string, options?: { replace?: boolean }) => void>(null);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const [crystallizeOpen, setCrystallizeOpen] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
+  const [ephemeralSession, setEphemeralSession] =
+    useState<ActiveEphemeralSessionState | null>(null);
+  const [ephemeralTurns, setEphemeralTurns] = useState<EphemeralTurnView[]>([]);
+  const [ephemeralSending, setEphemeralSending] = useState(false);
+  const ephemeralTokenRef = useRef<string | null>(null);
+  ephemeralTokenRef.current = ephemeralSession?.token ?? null;
+  const [effectivePersona, setEffectivePersona] =
+    useState<WorkbenchPersonaEffectiveChange | null>(null);
+  const [ephemeralByDefault, setEphemeralByDefault] = useState(false);
   const suggestLabelId = useId();
+
+  const resolvedProjectId =
+    projectId === 'default' ? DEFAULT_PROJECT_ID : (projectId ?? DEFAULT_PROJECT_ID);
+
+  const clearEphemeralState = useCallback(() => {
+    ephemeralTokenRef.current = null;
+    setEphemeralSession(null);
+    setEphemeralTurns([]);
+    setEphemeralSending(false);
+  }, []);
 
   useEffect(() => {
     setCrystallizeOpen(false);
     setTraceOpen(false);
-  }, [sessionId]);
+    clearEphemeralState();
+  }, [sessionId, clearEphemeralState]);
+
+  const handleEffectivePersonaChange = useCallback(
+    (change: WorkbenchPersonaEffectiveChange) => {
+      setEffectivePersona(change);
+    },
+    [],
+  );
+
+  const handleComposerSend = useCallback(
+    async (draft: ComposerDraft): Promise<boolean> => {
+      if (!ephemeralSession) {
+        const res = await onSend(draft);
+        return res !== false;
+      }
+      const content = draft.prompt.trim();
+      if (!content || ephemeralSending) return false;
+      const activeToken = ephemeralSession.token;
+      setEphemeralSending(true);
+      try {
+        const resp = await sendEphemeralMessage(activeToken, { content });
+        if (ephemeralTokenRef.current !== activeToken) {
+          return false;
+        }
+        setEphemeralTurns((prev) => [...prev, resp.userTurn, resp.assistantTurn]);
+        setEphemeralSession((prev) =>
+          prev && prev.token === activeToken
+            ? {
+                ...prev,
+                expiresAt: resp.expiresAt || prev.expiresAt,
+                turnCount: (prev.turnCount ?? 0) + 1,
+              }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        message.error(
+          getErrMsg(
+            err,
+            isEn ? 'Failed to send incognito message' : '发送无痕消息失败',
+          ),
+        );
+        return false;
+      } finally {
+        setEphemeralSending(false);
+      }
+    },
+    [ephemeralSession, ephemeralSending, isEn, onSend],
+  );
 
   const handleTimelineQuote = useCallback((text: string) => {
     insertQuote.current?.(text);
   }, []);
 
-  const handleSlashCommand = (commandId: BuiltinSlashCommandId) => {
+  const handleSelectionQuote = useCallback((quotedText: string) => {
+    insertQuote.current?.(`${quotedText}\n\n`);
+  }, []);
+
+  const handleStructuredLaunchFill = useCallback((generatedPrompt: string) => {
+    insertQuote.current?.(generatedPrompt, { replace: true });
+  }, []);
+
+  const handleSlashCommand = useCallback((commandId: BuiltinSlashCommandId) => {
     if (commandId === 'crystallize') {
       setCrystallizeOpen(true);
     } else if (commandId === 'trace') {
@@ -157,7 +272,7 @@ export default function WorkbenchCenter({
     } else if (commandId === 'export') {
       document.querySelector<HTMLButtonElement>('[data-testid="session-report-export-button"]')?.click();
     }
-  };
+  }, []);
   const quickStarts = [
     {
       key: 'summarize',
@@ -192,16 +307,17 @@ export default function WorkbenchCenter({
 
   const activeSessionKey = detail?.sessionId ?? sessionId ?? '';
   const sessionTerminal = Boolean(detail && isTerminalStatus(detail.status));
+  const isEphemeralActive = ephemeralSession !== null;
 
   const composer = (testId: string, hero: boolean) => (
     <div
       className={`cxwb-composer-dock wb-ux-composer-dock${hero ? ' cxwb-composer-dock--empty wb-ux-composer-dock--empty' : ''}`}
       data-testid={testId}
     >
-      {!hero && messageQueueProps ? (
+      {!hero && !isEphemeralActive && messageQueueProps ? (
         <WorkbenchMessageQueue {...messageQueueProps} />
       ) : null}
-      {!hero && activeSessionKey ? (
+      {!hero && !isEphemeralActive && activeSessionKey ? (
         <div style={{ marginBottom: 6 }}>
           <SessionAttachmentsBar
             sessionId={activeSessionKey}
@@ -211,7 +327,7 @@ export default function WorkbenchCenter({
           />
         </div>
       ) : null}
-      {!hero && activeSessionKey ? (
+      {!hero && !isEphemeralActive && activeSessionKey ? (
         <div style={{ marginBottom: 6 }}>
           <WorkbenchPlanModeBar
             sessionId={activeSessionKey}
@@ -223,14 +339,14 @@ export default function WorkbenchCenter({
         </div>
       ) : null}
       <WorkbenchComposer
-        sessionId={activeSessionKey || null}
-        onSend={onSend}
+        sessionId={isEphemeralActive ? null : (activeSessionKey || null)}
+        onSend={handleComposerSend}
         onDraftChange={onDraftChange}
-        textOnly={Boolean(employeeDraft || employeeLinkStatus)}
+        textOnly={Boolean(employeeDraft || employeeLinkStatus || isEphemeralActive)}
         onCancel={onCancel}
         cancelConfirmation={cancelConfirmation}
-        running={running}
-        sending={sending}
+        running={isEphemeralActive ? false : running}
+        sending={isEphemeralActive ? ephemeralSending : sending}
         disabled={employeeLinkStatus !== undefined || employeeAccessBusy}
         initialPrompt={starterPrompt}
         initialCadence={starterCadence}
@@ -239,16 +355,44 @@ export default function WorkbenchCenter({
         insertExampleRef={hero ? insertExample : undefined}
         insertQuoteRef={insertQuote}
         employeeId={employeeDraft?.employeeId ?? null}
-        hasSession={Boolean(activeSessionKey)}
+        hasSession={!isEphemeralActive && Boolean(activeSessionKey)}
         onSlashCommand={handleSlashCommand}
       />
     </div>
   );
 
+  const ephemeralBanner = (
+    <EphemeralSessionBanner
+      session={ephemeralSession}
+      employeeId={employeeDraft?.employeeId ?? null}
+      modelRef={effectivePersona?.effective.modelRef ?? null}
+      busy={isEphemeralActive ? ephemeralSending : (running || sending)}
+      onStarted={(created) => {
+        setEphemeralTurns([]);
+        setEphemeralSession({
+          token: created.token,
+          title: created.title,
+          expiresAt: created.expiresAt,
+          ttlMinutes: created.ttlMinutes,
+          turnCount: created.turnCount ?? 0,
+          zeroPersistence: true,
+          memoryExtractionDisabled: true,
+        });
+      }}
+      onWiped={() => clearEphemeralState()}
+      onExpired={() => clearEphemeralState()}
+      onPromoted={(newSessionId) => {
+        clearEphemeralState();
+        onSessionsChanged?.();
+        onSelectSession?.(newSessionId);
+      }}
+    />
+  );
+
   const starterTestId = (index: number, key: string) =>
     index === 0 ? 'workbench-empty-start' : `workbench-empty-quick-${key}`;
 
-  if (!detail && !sessionId) {
+  if (!detail && !sessionId && !isEphemeralActive) {
     return (
       <div className="cxwb-center-body cxwb-center-empty wb-ux-center-empty">
         <div className="cxwb-hero">
@@ -282,13 +426,24 @@ export default function WorkbenchCenter({
               employeeId={employeeDraft.employeeId}
               versionId={employeeDraft.currentVersion?.id ?? null}
               disabled={sending || running || employeeAccessBusy}
-              onFillPrompt={(generatedPrompt) => {
-                insertQuote.current?.(generatedPrompt, { replace: true });
-              }}
+              onFillPrompt={handleStructuredLaunchFill}
             />
           ) : null}
 
           {composer('workbench-empty-composer', true)}
+
+          {!employeeLinkStatus ? (
+            <CenterOptionalWidgetBoundary>
+              <Suspense fallback={null}>
+                <div
+                  data-testid="workbench-empty-ephemeral-strip"
+                  style={{ marginTop: 10 }}
+                >
+                  {ephemeralBanner}
+                </div>
+              </Suspense>
+            </CenterOptionalWidgetBoundary>
+          ) : null}
 
           {!employeeDraft && !employeeLinkStatus ? (
           <div className="cxwb-suggest-block">
@@ -318,6 +473,17 @@ export default function WorkbenchCenter({
                 </button>
               ))}
             </div>
+            <CenterOptionalWidgetBoundary>
+              <Suspense fallback={null}>
+                <div style={{ marginTop: 12 }}>
+                  <WorkbenchStarterGallery
+                    compact
+                    disabled={sending || running || employeeAccessBusy}
+                    onSelectStarter={(promptText) => insertExample.current?.(promptText)}
+                  />
+                </div>
+              </Suspense>
+            </CenterOptionalWidgetBoundary>
           </div>
           ) : null}
         </div>
@@ -328,17 +494,19 @@ export default function WorkbenchCenter({
   const sessionKey = detail?.sessionId ?? sessionId ?? '';
   // 请求失败不能伪装成「还没开始」：有错误且没有详情时用明确的不可用标题。
   const detailUnavailable = !detail && detailError != null;
-  const title = detail?.title?.trim()
-    || (detailUnavailable
-      ? t('workbench.session.detailUnavailable')
-      : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`);
+  const title = isEphemeralActive
+    ? (ephemeralSession.title?.trim() || (isEn ? 'Incognito Session' : '无痕隐私会话'))
+    : (detail?.title?.trim()
+      || (detailUnavailable
+        ? t('workbench.session.detailUnavailable')
+        : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`));
   const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
   const initiator = initiatorOf(detail?.createdBy);
-  const initiatorSep = (i18n.language || 'zh').startsWith('en') ? ': ' : '：';
+  const initiatorSep = isEn ? ': ' : '：';
 
   return (
     <div className="cxwb-center-body wb-ux-center-session">
-      <div className="cxwb-center-head" title={title}>
+      <div className="cxwb-center-head" title={title} style={{ position: 'relative' }}>
         <div className="cxwb-center-head-main">
           <h2 className="cxwb-center-title">{title}</h2>
           <div className="cxwb-center-meta">
@@ -391,20 +559,66 @@ export default function WorkbenchCenter({
             </Button>
           ) : null}
         </div>
+        {running && live ? (
+          <span
+            className="acf-shimmer-bar acf-shimmer-bar--sm acf-shimmer-bar--info"
+            data-testid="workbench-live-shimmer"
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              borderRadius: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        ) : null}
       </div>
 
-      <WorkbenchSessionToolbar
-        sessionId={sessionKey || null}
-        detail={detail}
-        running={running}
-        employeeId={employeeDraft?.employeeId ?? null}
-        onSelectSession={onSelectSession}
-        onSessionsChanged={onSessionsChanged}
-        crystallizeOpen={crystallizeOpen}
-        onCrystallizeOpenChange={setCrystallizeOpen}
-        traceOpen={traceOpen}
-        onTraceOpenChange={setTraceOpen}
-      />
+      {!isEphemeralActive ? (
+        <WorkbenchSessionToolbar
+          sessionId={sessionKey || null}
+          detail={detail}
+          running={running}
+          employeeId={employeeDraft?.employeeId ?? null}
+          onSelectSession={onSelectSession}
+          onSessionsChanged={onSessionsChanged}
+          crystallizeOpen={crystallizeOpen}
+          onCrystallizeOpenChange={setCrystallizeOpen}
+          traceOpen={traceOpen}
+          onTraceOpenChange={setTraceOpen}
+        />
+      ) : null}
+
+      <CenterOptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <div
+            data-testid="workbench-persona-ephemeral-strip"
+            data-active-preset={effectivePersona?.activePreset?.id ?? undefined}
+            data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 6,
+              padding: '4px 16px',
+              flexShrink: 0,
+            }}
+          >
+            <WorkbenchPersonaAndKnobsBar
+              projectId={resolvedProjectId}
+              folderId={folderId}
+              sessionId={sessionKey || null}
+              disabled={running || ephemeralSending}
+              onEffectiveChange={handleEffectivePersonaChange}
+              onEphemeralByDefaultChange={setEphemeralByDefault}
+            />
+            {ephemeralBanner}
+          </div>
+        </Suspense>
+      </CenterOptionalWidgetBoundary>
 
       <div
         id="wb-ux-center-timeline"
@@ -413,63 +627,141 @@ export default function WorkbenchCenter({
         data-testid="workbench-center-timeline"
         tabIndex={-1}
       >
-        {detail ? <EmployeeLocalFileAccess sessionId={sessionKey} kind={detail.kind} status={detail.status} /> : null}
-        {detail ? (
-          <WorkbenchTimeline
-            detail={detail}
-            live={live}
-            running={running}
-            actingKey={actingKey}
-            sessionAutoGrant={sessionAutoGrant}
-            onDisableAutoGrant={onDisableAutoGrant}
-            hideError={hideError}
-            onDecide={onDecide}
-            onRetry={onRetry}
-            onQuote={handleTimelineQuote}
-            onAskUserAnswered={onAskUserAnswered}
-          />
-        ) : detailError != null ? (
+        {isEphemeralActive ? (
           <div
-            className="cxwb-center-error"
-            data-testid="workbench-detail-error"
-            aria-busy={detailRetrying || undefined}
-            style={{ paddingTop: 8 }}
+            className="cxwb-timeline wb-ux-timeline"
+            data-testid="workbench-ephemeral-timeline"
+            style={{ padding: '16px 20px' }}
           >
-            <StateError
-              error={detailError}
-              title={t('workbench.session.detailLoadFail')}
-              onRetry={onRetryDetail}
-            />
-            {detailRetrying ? (
+            {ephemeralTurns.length === 0 ? (
               <div
-                className="cxwb-center-loading cxwb-center-retrying"
-                role="status"
-                aria-live="polite"
-                data-testid="workbench-detail-retrying"
+                data-testid="workbench-ephemeral-empty"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  padding: '40px 16px',
+                  color: 'var(--acf-color-text-secondary)',
+                  textAlign: 'center',
+                }}
               >
-                <Spin size="small" />
-                <span>{t('workbench.session.detailRetrying')}</span>
+                <EyeInvisibleOutlined style={{ fontSize: 22 }} aria-hidden="true" />
+                <div style={{ fontWeight: 600, color: 'var(--acf-color-text-primary)' }}>
+                  {isEn ? 'Zero-Persistence Incognito Mode' : '零持久化无痕会话'}
+                </div>
+                <div style={{ maxWidth: 440, fontSize: 13 }}>
+                  {isEn
+                    ? 'Messages stay strictly in ephemeral memory and are never written to PostgreSQL or knowledge memory. Promote or wipe at any time.'
+                    : '对话正文仅驻留服务端内存，绝不写入数据库或知识记忆；可随时转正为正式会话或立即零化擦除。'}
+                </div>
               </div>
-            ) : null}
+            ) : (
+              <div className="cxwb-timeline-flow">
+                {ephemeralTurns.map((turn) => {
+                  const isUser = turn.role === 'user';
+                  return (
+                    <div
+                      key={`ephemeral-${turn.seq}-${turn.role}`}
+                      data-testid="workbench-ephemeral-turn"
+                      data-role={turn.role}
+                      className={`cxwb-msg ${isUser ? 'cxwb-msg--user' : 'cxwb-msg--assistant'}`}
+                    >
+                      <span className="cxwb-msg-avatar" aria-hidden="true">
+                        {isUser ? <UserOutlined /> : <ThunderboltOutlined />}
+                      </span>
+                      <div className="cxwb-msg-main">
+                        <div className="cxwb-msg-head">
+                          <span className="cxwb-msg-role">
+                            {isUser ? t('workbench.role.user') : t('workbench.role.assistant')}
+                          </span>
+                          <span className="cxwb-msg-time">{formatTime(turn.createdAt)}</span>
+                        </div>
+                        <div className="cxwb-msg-body">
+                          <MarkdownView source={turn.content} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {ephemeralSending ? (
+                  <div className="cxwb-msg cxwb-msg--assistant" role="status" aria-live="polite">
+                    <span className="cxwb-msg-avatar" aria-hidden="true">
+                      <LoadingOutlined />
+                    </span>
+                    <div className="cxwb-msg-main">
+                      <span className="cxwb-msg-time">
+                        {isEn ? 'Generating incognito reply…' : '正在生成无痕回复…'}
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
           </div>
         ) : (
-          <div
-            className="cxwb-center-loading cxwb-center-loading--skeleton"
-            role="status"
-            aria-live="polite"
-            data-testid="workbench-detail-loading"
-          >
-            <PageSkeleton variant="timeline" />
-          </div>
+          <>
+            {detail ? <EmployeeLocalFileAccess sessionId={sessionKey} kind={detail.kind} status={detail.status} /> : null}
+            {detail ? (
+              <WorkbenchTimeline
+                detail={detail}
+                live={live}
+                running={running}
+                actingKey={actingKey}
+                sessionAutoGrant={sessionAutoGrant}
+                onDisableAutoGrant={onDisableAutoGrant}
+                hideError={hideError}
+                onDecide={onDecide}
+                onRetry={onRetry}
+                onQuote={handleTimelineQuote}
+                onAskUserAnswered={onAskUserAnswered}
+                onSelectSession={
+                  onSelectSession ? (sid) => onSelectSession(sid) : undefined
+                }
+              />
+            ) : detailError != null ? (
+              <div
+                className="cxwb-center-error"
+                data-testid="workbench-detail-error"
+                aria-busy={detailRetrying || undefined}
+                style={{ paddingTop: 8 }}
+              >
+                <StateError
+                  error={detailError}
+                  title={t('workbench.session.detailLoadFail')}
+                  onRetry={onRetryDetail}
+                />
+                {detailRetrying ? (
+                  <div
+                    className="cxwb-center-loading cxwb-center-retrying"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="workbench-detail-retrying"
+                  >
+                    <Spin size="small" />
+                    <span>{t('workbench.session.detailRetrying')}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div
+                className="cxwb-center-loading cxwb-center-loading--skeleton"
+                role="status"
+                aria-live="polite"
+                data-testid="workbench-detail-loading"
+              >
+                <PageSkeleton variant="timeline" />
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <WorkbenchSelectionQuoteBar
         containerRef={timelineContainerRef}
-        disabled={!detail}
-        onQuote={(quotedText) => {
-          insertQuote.current?.(`${quotedText}\n\n`);
-        }}
+        disabled={isEphemeralActive || !detail}
+        onQuote={handleSelectionQuote}
       />
 
       {composer('workbench-composer-dock', false)}

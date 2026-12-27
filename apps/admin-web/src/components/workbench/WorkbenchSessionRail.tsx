@@ -73,6 +73,7 @@ import { showApiError } from '../../utils/error';
 // statusLabel.status.unknown 本地化兜底，属**有意行为修正**，见 PR 说明）。
 import { sessionStatusLabel } from './statusLabel';
 import { showUndoToast } from '../feedback/undoToast';
+import SessionHoverPreviewCard from './SessionHoverPreviewCard';
 import './workbench-session-rail.css';
 
 interface Starter {
@@ -186,31 +187,43 @@ function SessionRailRow({
         });
       }}
     >
-      <button
-        type="button"
-        data-testid="workbench-rail-session"
-        aria-current={active ? 'true' : undefined}
-        onClick={() => onRestore(item.sessionId)}
-        className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
-        title={displayTitle}
-        style={density === 'compact' ? COMPACT_ROW_STYLE : undefined}
+      <SessionHoverPreviewCard
+        className="cxwb-session-preview-wrap"
+        session={{
+          sessionId: item.sessionId,
+          title: displayTitle,
+          status: item.status,
+          statusLabel: sessionStatusLabel(t, item.status),
+          updatedAt: rowTime,
+          unread: awaiting,
+        }}
       >
-        <span className="cxwb-session-main">
-          <span className="cxwb-session-title" title={displayTitle}>
-            {displayTitle}
-          </span>
-          <span className="cxwb-session-sub">
-            <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
-              <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
-              {kindLabel(t, sessionKindOf(item))}
+        <button
+          type="button"
+          data-testid="workbench-rail-session"
+          aria-current={active ? 'true' : undefined}
+          onClick={() => onRestore(item.sessionId)}
+          className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
+          title={displayTitle}
+          style={density === 'compact' ? COMPACT_ROW_STYLE : undefined}
+        >
+          <span className="cxwb-session-main">
+            <span className="cxwb-session-title" title={displayTitle}>
+              {displayTitle}
             </span>
-            <span className={awaiting ? 'cxwb-badge' : 'cxwb-session-status'}>{sessionStatusLabel(t, item.status)}</span>
-            <span className="cxwb-session-time" title={formatDateTime(rowTime)}>
-              {formatRelativeTime(rowTime, t)}
+            <span className="cxwb-session-sub">
+              <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
+                <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
+                {kindLabel(t, sessionKindOf(item))}
+              </span>
+              <span className={awaiting ? 'cxwb-badge' : 'cxwb-session-status'}>{sessionStatusLabel(t, item.status)}</span>
+              <span className="cxwb-session-time" title={formatDateTime(rowTime)}>
+                {formatRelativeTime(rowTime, t)}
+              </span>
             </span>
           </span>
-        </span>
-      </button>
+        </button>
+      </SessionHoverPreviewCard>
       <SessionRowMoreMenu
         sessionId={item.sessionId}
         displayTitle={displayTitle}

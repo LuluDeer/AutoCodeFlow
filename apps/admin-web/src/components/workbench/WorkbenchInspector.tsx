@@ -18,7 +18,11 @@ import {
   useState,
 } from 'react';
 import { Button, Spin, Tabs, Tooltip } from 'antd';
-import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
+import {
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { fetchWorkbenchArtifactPreview } from '../../api/workbench';
 import { artifactsApi } from '../../api/artifacts';
@@ -37,8 +41,17 @@ import InspectorFacts from './inspector/InspectorFacts';
 import InspectorNotes from './inspector/InspectorNotes';
 import InspectorSourcePreviewTab from './InspectorSourcePreviewTab';
 
+import type { SubagentTreeNode } from '../../api/memoryAssetBridge';
+import type { ArtifactLiveCanvasItem } from './ArtifactLiveCanvasDrawer';
+
 // PERF-02 Slice 2A：子 Agent 协作树仅在切到 subagents Tab 时按需加载与挂载。
 const SubagentTreePanel = lazy(() => import('./SubagentTreePanel'));
+const SessionCapabilityManifestDrawer = lazy(
+  () => import('./SessionCapabilityManifestDrawer'),
+);
+const ArtifactLiveCanvasDrawer = lazy(
+  () => import('./ArtifactLiveCanvasDrawer'),
+);
 
 export type WorkbenchInspectorTabKey = 'facts' | 'notes' | 'subagents' | 'preview';
 
@@ -56,6 +69,8 @@ export interface WorkbenchInspectorProps {
   verification?: { cardHash?: string; policyGeneration?: string } | null;
   /** 子 Agent 协作树点击跳转会话回调。 */
   onSelectSession?: (sessionId: string) => void;
+  /** 子 Agent 协作树速览抽屉触发回调（不离开当前主会话）。 */
+  onPeekSubSession?: (node: SubagentTreeNode) => void;
   /** 可选当前选中引用，在检查面板内停靠预览（带句子重叠高亮，不阻断输入区）。 */
   activeCitation?: MarkdownCitationItem | null;
   /** 可选引用句重叠高亮查询串。 */
@@ -390,6 +405,7 @@ function WorkbenchInspectorImpl({
   detail,
   verification,
   onSelectSession,
+  onPeekSubSession,
   activeCitation = null,
   highlightQuery = null,
   onClearActiveCitation,
@@ -397,10 +413,16 @@ function WorkbenchInspectorImpl({
   userCollapsed: controlledCollapsed,
   onUserCollapsedChange,
 }: WorkbenchInspectorProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
   const it = useInspectorI18n();
   const navigate = useContext(InspectorNavigation);
   const sessionKey = detail?.sessionId ?? 'default';
+
+  const [manifestOpen, setManifestOpen] = useState(false);
+  const [liveCanvasOpen, setLiveCanvasOpen] = useState(false);
 
   const [previewTarget, setPreviewTarget] = useState<WorkbenchArtifact | null>(null);
   const [previewMode, setPreviewMode] = useState<'citation' | 'artifact'>(
@@ -424,7 +446,7 @@ function WorkbenchInspectorImpl({
 
   useEffect(() => { ensureInspectorFocusStyles(); }, []);
   useEffect(() => { setImageLoadFailed(false); }, [preview.imageUrl]);
-  useEffect(() => { setPreviewTarget(null); }, [sessionKey]);
+  useEffect(() => { setPreviewTarget(null); setManifestOpen(false); setLiveCanvasOpen(false); }, [sessionKey]);
 
   const prevCitationRef = useRef<MarkdownCitationItem | null>(activeCitation);
   const mountedRef = useRef(false);
@@ -456,6 +478,21 @@ function WorkbenchInspectorImpl({
     if (isCollapsed) setUserCollapsed(false);
     selectTab('preview');
   };
+
+  const handleOpenLiveCanvas = (artifact: WorkbenchArtifact) => {
+    setPreviewTarget(artifact);
+    setPreviewMode('artifact');
+    setLiveCanvasOpen(true);
+  };
+
+  const liveCanvasItem: ArtifactLiveCanvasItem | null = previewTarget
+    ? {
+        id: previewTarget.id,
+        title: previewTarget.name,
+        content: preview.data?.content ?? '',
+        updatedAt: previewTarget.createdAt ?? undefined,
+      }
+    : null;
 
   const handleClearArtifactPreview = () => {
     setPreviewTarget(null);
@@ -512,6 +549,7 @@ function WorkbenchInspectorImpl({
           onFocusTimeline={() => navigate(focusTimelineDom)}
           onFocusApproval={(key) => navigate(() => focusApprovalDom(key))}
           onPreview={handleOpenArtifactPreview}
+          onOpenCanvas={handleOpenLiveCanvas}
         />
       ),
     },
@@ -540,6 +578,7 @@ function WorkbenchInspectorImpl({
               sessionId={detail?.sessionId ?? null}
               activeSessionId={detail?.sessionId ?? null}
               onSelectSession={onSelectSession ? (sid) => navigate(() => onSelectSession(sid)) : undefined}
+              onPeekSession={onPeekSubSession}
               compact
               bordered={false}
             />
@@ -559,6 +598,7 @@ function WorkbenchInspectorImpl({
           imageLoadFailed={imageLoadFailed}
           onImageLoadFailed={() => setImageLoadFailed(true)}
           onDownloadArtifact={(art) => void handleDownloadPreview(art)}
+          onOpenLiveCanvas={handleOpenLiveCanvas}
           downloadingArtifact={downloadingPreview}
           onClearCitation={onClearActiveCitation ? handleClearCitation : undefined}
           onClearArtifact={previewTarget ? handleClearArtifactPreview : undefined}
@@ -568,6 +608,20 @@ function WorkbenchInspectorImpl({
       ),
     }] : []),
   ];
+
+  const manifestButton = detail?.sessionId ? (
+    <Tooltip title={isEn ? 'Session Capability Manifest' : '会话能力清单'}>
+      <Button
+        size="small"
+        type="text"
+        className="acf-inspector-collapse-btn"
+        data-testid="workbench-inspector-manifest-btn"
+        aria-label={isEn ? 'Session Capability Manifest' : '会话能力清单'}
+        icon={<SafetyCertificateOutlined aria-hidden="true" />}
+        onClick={() => setManifestOpen(true)}
+      />
+    </Tooltip>
+  ) : null;
 
   const collapseButton = (
     <Tooltip title={it('workbench.inspector.collapse')}>
@@ -623,15 +677,93 @@ function WorkbenchInspectorImpl({
           className="cxwb-inspector-tabs"
           activeKey={activeTab}
           onChange={(key) => selectTab(key as WorkbenchInspectorTabKey)}
-          tabBarExtraContent={{ right: collapseButton }}
+          tabBarExtraContent={{
+            right: (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                {manifestButton}
+                {collapseButton}
+              </span>
+            ),
+          }}
           items={tabItems}
         />
       )}
+      {manifestOpen && detail?.sessionId ? (
+        <Suspense fallback={null}>
+          <SessionCapabilityManifestDrawer
+            key={detail.sessionId}
+            open={manifestOpen}
+            sessionId={detail.sessionId}
+            sessionTitle={detail.title ?? null}
+            onClose={() => setManifestOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {liveCanvasOpen && liveCanvasItem ? (
+        <Suspense fallback={null}>
+          <ArtifactLiveCanvasDrawer
+            key={liveCanvasItem.id}
+            open
+            artifact={liveCanvasItem}
+            loading={preview.loading}
+            imageUrl={preview.imageUrl}
+            onClose={() => setLiveCanvasOpen(false)}
+            onDownload={previewTarget ? () => void handleDownloadPreview(previewTarget) : undefined}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
 
-const WorkbenchInspector = memo(WorkbenchInspectorImpl);
+function areInspectorDetailsEqual(
+  prev: WorkbenchSessionDetail | null,
+  next: WorkbenchSessionDetail | null,
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
+  return (
+    prev.sessionId === next.sessionId &&
+    prev.status === next.status &&
+    prev.phase === next.phase &&
+    prev.waitingFor === next.waitingFor &&
+    prev.steps === next.steps &&
+    prev.toolCalls === next.toolCalls &&
+    prev.approvalItems === next.approvalItems &&
+    prev.artifacts === next.artifacts &&
+    prev.conclusion === next.conclusion &&
+    prev.errorMessage === next.errorMessage &&
+    prev.usage === next.usage
+  );
+}
+
+/**
+ * 忽略流式 token 增量字段（`liveStreamText` / `liveReasoningText`）变化：
+ * 右栏检查面板只消费结构化会话快照与回调，避免每个 SSE token 都触发重渲染。
+ */
+function areInspectorPropsEqual(
+  prev: WorkbenchInspectorProps,
+  next: WorkbenchInspectorProps,
+): boolean {
+  return (
+    areInspectorDetailsEqual(prev.detail, next.detail) &&
+    prev.actingKey === next.actingKey &&
+    prev.onDecide === next.onDecide &&
+    (prev.verification === next.verification ||
+      (prev.verification?.cardHash === next.verification?.cardHash &&
+        prev.verification?.policyGeneration === next.verification?.policyGeneration)) &&
+    prev.onSelectSession === next.onSelectSession &&
+    prev.onPeekSubSession === next.onPeekSubSession &&
+    prev.activeCitation === next.activeCitation &&
+    prev.highlightQuery === next.highlightQuery &&
+    prev.onClearActiveCitation === next.onClearActiveCitation &&
+    prev.autoOpenEvent === next.autoOpenEvent &&
+    prev.userCollapsed === next.userCollapsed &&
+    prev.onUserCollapsedChange === next.onUserCollapsedChange
+  );
+}
+
+const WorkbenchInspector = memo(WorkbenchInspectorImpl, areInspectorPropsEqual);
 WorkbenchInspector.displayName = 'WorkbenchInspector';
 
 export default WorkbenchInspector;

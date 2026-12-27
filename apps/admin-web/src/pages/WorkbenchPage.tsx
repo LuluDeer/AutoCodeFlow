@@ -26,7 +26,7 @@ import {
 } from 'react';
 import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
 import PageFallback from '../components/PageFallback';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
@@ -41,8 +41,14 @@ import {
 } from '../components/workbench/useWorkbenchPowerKeys';
 import { useWorkbenchMessageQueue } from '../components/workbench/WorkbenchMessageQueue';
 import type { EmployeeDeskItem, EmployeeDeskSessionItem } from '../api/employee-desk';
-import { employeeWorkbenchHash } from '../routes/workbench-employee-link';
+import {
+  employeeWorkbenchHash,
+  parseEmployeeIdFromHash,
+} from '../routes/workbench-employee-link';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useProjectFilter } from '../hooks/useProjectFilter';
+import { DEFAULT_PROJECT_ID } from '../constants/project';
+import { useDynamicFaviconBadge } from '../hooks/useDynamicFaviconBadge';
 import { useWorkbenchForm } from '../hooks/workbench-form';
 import {
   readWorkbenchAnchor,
@@ -67,11 +73,16 @@ import { selectResolvedTheme, useThemeStore } from '../theme/store';
 import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
 import { workbenchNoModelErrorDescription } from './workbench-page-parts';
+import { useActiveSustainedGoal, useSubSessionPeek } from './workbench/useWorkbenchPeekAndGoal';
 
 // PERF-02 Slice 2A：重型按需抽屉与次级驾驶舱视图改为动态懒加载，避免拉入工作台首屏主 chunk。
 const CockpitPage = lazy(() => import('./workbench/cockpit/CockpitPage'));
 const EmployeeMemoryDrawer = lazy(() => import('../components/workbench/EmployeeMemoryDrawer'));
 const EmployeeDirectoryDrawer = lazy(() => import('../components/workbench/EmployeeDirectoryDrawer'));
+const SubSessionPeekSteerDrawer = lazy(
+  () => import('../components/workbench/SubSessionPeekSteerDrawer'),
+);
+const GoalIslandPill = lazy(() => import('../components/workbench/GoalIslandPill'));
 
 const EMPTY_HISTORY_SESSIONS: EmployeeDeskSessionItem[] = [];
 
@@ -172,7 +183,7 @@ function useInspectorPreference(sessionId: string | null) {
   return [inspectorOpen, setInspectorOpen] as const;
 }
 
-/** 深链同步：支持 ?session= / ?sessionId= 恢复，及无显式会话时的 ?starter= / ?prompt= 预填（绝不盲目自动提交）。 */
+/** 深链同步：支持 ?session= / ?sessionId= 恢复，及 ?starter= / ?prompt= 预填（绝不盲目自动提交）。 */
 function useWorkbenchDeepLinks(params: {
   sessionIdRef: MutableRefObject<string | null>;
   deskRef: MutableRefObject<ReturnType<typeof useWorkbenchEmployee>>;
@@ -193,11 +204,14 @@ function useWorkbenchDeepLinks(params: {
     setStarter,
     closeRail,
   } = params;
+  const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSessionId = readUrlSessionParam(searchParams);
+  const hasEmployeeHash = parseEmployeeIdFromHash(location.hash) !== undefined;
   const launchLink = useMemo(
-    () => (urlSessionId ? null : readLaunchDeepLink(searchParams)),
-    [urlSessionId, searchParams],
+    () => readLaunchDeepLink(searchParams),
+    [searchParams],
   );
   const initialSessionSyncedRef = useRef(false);
   const lastUrlSessionRef = useRef<string | null>(urlSessionId);
@@ -219,13 +233,21 @@ function useWorkbenchDeepLinks(params: {
     lastUrlSessionRef.current = null;
   }, [urlSessionId, handleRestore, sessionIdRef, deskRef]);
 
-  // 消费 ?starter= / ?prompt=（可选 ?sop= 与 ?cadence=）：切到干净草稿、仅预填输入框，并 replace 清除已消费参数。
+  // 消费 ?starter= / ?prompt=（可选 ?sop= 与 ?cadence=）：支持通用草稿、员工草稿（#workbench?employeeId=...）
+  // 与既有会话（?session=...）入口；仅预填输入框绝不自动提交，并 replace 清除已消费参数。
   useEffect(() => {
     if (!launchLink) return;
-    if (sessionIdRef.current || deskRef.current.active) {
-      sessionCtlRef.current.reset();
-      setRestoredAnchor(null);
-      deskRef.current.clearEmployeeLink();
+    if (!urlSessionId) {
+      if (hasEmployeeHash) {
+        if (sessionCtlRef.current.sessionId) {
+          sessionCtlRef.current.reset();
+          setRestoredAnchor(null);
+        }
+      } else if (sessionIdRef.current || deskRef.current.active) {
+        sessionCtlRef.current.reset();
+        setRestoredAnchor(null);
+        deskRef.current.clearEmployeeLink();
+      }
     }
     setTerminalNotice(null);
     setStarter((prev) => ({
@@ -240,9 +262,26 @@ function useWorkbenchDeepLinks(params: {
     nextParams.delete('prompt');
     nextParams.delete('sop');
     nextParams.delete('cadence');
-    setSearchParams(nextParams, { replace: true });
+    if (location.hash) {
+      const nextSearch = nextParams.toString();
+      void navigate(
+        {
+          pathname: location.pathname,
+          search: nextSearch ? `?${nextSearch}` : '',
+          hash: location.hash,
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    } else {
+      setSearchParams(nextParams, { replace: true });
+    }
   }, [
     launchLink,
+    urlSessionId,
+    hasEmployeeHash,
+    location.pathname,
+    location.hash,
+    navigate,
     searchParams,
     setSearchParams,
     sessionIdRef,
@@ -375,6 +414,13 @@ function workbenchSessionCounts(
 function WorkbenchChatPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [workbenchSearchParams] = useSearchParams();
+  const { backendProjectId } = useProjectFilter();
+  const resolvedProjectId =
+    backendProjectId === 'default'
+      ? DEFAULT_PROJECT_ID
+      : (backendProjectId ?? DEFAULT_PROJECT_ID);
+  const activeFolderId = workbenchSearchParams.get('folderId')?.trim() || null;
   const isMobile = useIsMobile();
   const resolvedTheme = useThemeStore(selectResolvedTheme);
   const [railOpen, setRailOpen] = useState(false);
@@ -441,6 +487,30 @@ function WorkbenchChatPage() {
 
   const pendingApprovalsCount =
     detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0;
+
+  const faviconBadgeCounts = useMemo(() => {
+    let waitingApprovalSessions = 0;
+    let runningSessions = 0;
+    let unreadSessions = 0;
+    for (const s of sessionCtl.sessions) {
+      if (s.status === 'waiting_approval') waitingApprovalSessions += 1;
+      else if (s.status === 'running') runningSessions += 1;
+      else if (s.status === 'waiting_input') unreadSessions += 1;
+    }
+    const activeWaitingApproval = Math.max(
+      pendingApprovalsCount,
+      detail?.status === 'waiting_approval' ? 1 : 0,
+    );
+    const activeRunning = running && detail?.status !== 'waiting_approval' ? 1 : 0;
+    const activeUnread = detail?.status === 'waiting_input' ? 1 : 0;
+    return {
+      waitingApproval: Math.max(waitingApprovalSessions, activeWaitingApproval),
+      running: Math.max(runningSessions, activeRunning),
+      unread: Math.max(unreadSessions, activeUnread),
+    };
+  }, [sessionCtl.sessions, pendingApprovalsCount, detail?.status, running]);
+
+  useDynamicFaviconBadge({ counts: faviconBadgeCounts });
 
   const messageQueue = useWorkbenchMessageQueue(sessionId, {
     status: detail?.status ?? null,
@@ -786,11 +856,20 @@ function WorkbenchChatPage() {
     />
   );
 
+  const subPeek = useSubSessionPeek();
+  const closeSubPeekRef = useRef(subPeek.closePeek);
+  closeSubPeekRef.current = subPeek.closePeek;
+  useEffect(() => {
+    closeSubPeekRef.current();
+  }, [sessionId]);
+  const activeGoal = useActiveSustainedGoal(desk.draft?.employeeId ?? null);
+
   const inspector = (
     <WorkbenchInspector
       detail={detail}
       verification={inspectorVerification}
       onSelectSession={handleRestore}
+      onPeekSubSession={subPeek.openPeek}
     />
   );
 
@@ -827,6 +906,8 @@ function WorkbenchChatPage() {
       onSessionsChanged={sessionCtl.reloadSessions}
       onAskUserAnswered={sessionCtl.retryDetail}
       messageQueueProps={sessionId && !terminal ? messageQueue.panelProps : null}
+      projectId={resolvedProjectId}
+      folderId={activeFolderId}
       onOpenInspector={handleOpenInspector}
     />
   );
@@ -928,6 +1009,40 @@ function WorkbenchChatPage() {
             onChanged={handleRefreshDesk}
           />
         </Suspense>
+      ) : null}
+      {subPeek.open ? (
+        <Suspense fallback={null}>
+          <SubSessionPeekSteerDrawer
+            open
+            onClose={subPeek.closePeek}
+            subSession={subPeek.subSession}
+            loading={subPeek.loading}
+            error={subPeek.error}
+            onRefresh={subPeek.refreshPeek}
+            onSteer={subPeek.steerPeek}
+            onCancel={subPeek.cancelPeek}
+            onOpenFullSession={(sid) => {
+              subPeek.closePeek();
+              handleRestore(sid);
+            }}
+          />
+        </Suspense>
+      ) : null}
+      {activeGoal.goal ? (
+        <OptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <GoalIslandPill
+              goal={activeGoal.goal}
+              placement="bottom-right"
+              onPause={activeGoal.pauseGoal}
+              onResume={activeGoal.resumeGoal}
+              onStop={activeGoal.stopGoal}
+              onOpenDetail={() => {
+                void navigate('/employee-goals');
+              }}
+            />
+          </Suspense>
+        </OptionalWidgetBoundary>
       ) : null}
     </div>
   );

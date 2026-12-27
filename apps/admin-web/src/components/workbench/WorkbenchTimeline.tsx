@@ -8,7 +8,7 @@
  * 行为逐字保留：审批命令按 callId 关联 argsRaw（同名工具不串单）、
  * 新审批自动跟到底、滚动离心判定、终态结论卡、重试入口。
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -50,7 +50,20 @@ import TimelineScrollPill from './TimelineScrollPill';
 import ApprovalCardFeedback, { ApprovalKeycap, useApprovalCardFeedback } from './ApprovalCardFeedback';
 import { formatSelectionQuote } from './selection-quote';
 import SessionStepMinimap, { MIN_STEPS_TO_SHOW, scrollToWorkbenchStep } from './SessionStepMinimap';
+import { ReadAloudButton } from './VoiceInputButton';
+import { useViewportAutoScroll } from './useViewportAutoScroll';
+import type { TurnRegeneratePayload } from './TurnRegenerateMenu';
+import type { TurnBranchSibling } from './TurnBranchPicker';
+import type { TurnStopReason } from './TurnTimingAndStoppedFooter';
 import '../../styles/ux-workbench-timeline.css';
+
+const StepTagPopover = lazy(() => import('./StepTagPopover'));
+const ToolCallRichCard = lazy(() => import('./ToolCallRichCard'));
+const TurnTimingAndStoppedFooter = lazy(() => import('./TurnTimingAndStoppedFooter'));
+const TurnBranchPicker = lazy(() => import('./TurnBranchPicker'));
+const TurnRegenerateMenu = lazy(() => import('./TurnRegenerateMenu'));
+const InlineGuardrailNoticeCard = lazy(() => import('./InlineGuardrailNoticeCard'));
+const ContextBoundaryDivider = lazy(() => import('./ContextBoundaryDivider'));
 
 import type {
   WorkbenchApprovalDecision,
@@ -262,7 +275,21 @@ function toolActivityDurationMs(calls: readonly WorkbenchToolCall[]): number | n
 
 const STEP_COPY_FEEDBACK_MS = 1800;
 const STEP_JUMP_HIGHLIGHT_MS = 1400;
-const SMOOTH_JUMP_FALLBACK_MS = 650;
+
+const ACTIONABLE_STOP_REASONS = new Set(['user_cancelled', 'max_tokens', 'timeout']);
+
+function hasTurnTimingOrStop(step: WorkbenchStep): boolean {
+  if (
+    typeof step.ttftMs === 'number' ||
+    typeof step.tokensPerSecond === 'number' ||
+    typeof step.totalDurationMs === 'number' ||
+    typeof step.tokenCount === 'number' ||
+    typeof step.outputTokens === 'number'
+  ) {
+    return true;
+  }
+  return Boolean(step.stopReason && ACTIONABLE_STOP_REASONS.has(step.stopReason));
+}
 
 /**
  * 三种密度：
@@ -275,8 +302,14 @@ const StepCard = memo(function StepCard({
   sessionId,
   showFeedback = false,
   canRerun = false,
+  precedingUserText = '',
   onQuote,
   onRetry,
+  onRegenerate,
+  onSelectBranch,
+  onJumpToStep,
+  onSelectSession,
+  onForkBeforeCut,
   findMatch,
   jumpHighlighted = false,
 }: {
@@ -284,12 +317,21 @@ const StepCard = memo(function StepCard({
   sessionId?: string;
   showFeedback?: boolean;
   canRerun?: boolean;
+  precedingUserText?: string;
   onQuote?: (text: string) => void;
   onRetry?: (text: string) => void;
+  onRegenerate?: (payload: TurnRegeneratePayload) => void | Promise<void>;
+  onSelectBranch?: (siblingId: string, sibling: TurnBranchSibling) => void;
+  onJumpToStep?: (seq: number) => void;
+  onSelectSession?: (targetSessionId: string) => void;
+  onForkBeforeCut?: (cutBeforeStepSeq: number | null) => void;
   findMatch?: 'match' | 'active';
   jumpHighlighted?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -351,7 +393,39 @@ const StepCard = memo(function StepCard({
     onRetry(body);
   };
 
+  const handleRetryAssistantTurn = () => {
+    if (!onRetry || !precedingUserText.trim()) return;
+    onRetry(precedingUserText);
+  };
+
+  const showTimingFooter = isAssistant && hasTurnTimingOrStop(step);
+  const branchSiblings = step.branchSiblings;
+  const showBranchPicker = Boolean(
+    branchSiblings && branchSiblings.length > 1 && onSelectBranch,
+  );
+  const showRegenerateMenu = Boolean(isAssistant && canRerun && onRegenerate);
+  const showSimpleAssistantRetry = Boolean(
+    isAssistant && canRerun && !onRegenerate && onRetry && precedingUserText.trim(),
+  );
+
   return (
+    <>
+      {step.contextBoundary ? (
+        <Suspense fallback={null}>
+          <ContextBoundaryDivider
+            variant={step.contextBoundary.variant}
+            cutBeforeStepSeq={step.contextBoundary.cutBeforeStepSeq ?? step.seq}
+            foldedStepCount={step.contextBoundary.foldedStepCount}
+            preservedConstraintCount={step.contextBoundary.preservedConstraintCount}
+            preservedConstraints={step.contextBoundary.preservedConstraints}
+            savedTokens={step.contextBoundary.savedTokens}
+            summaryText={step.contextBoundary.summaryText}
+            compactedAt={step.contextBoundary.compactedAt}
+            onForkBeforeCut={onForkBeforeCut}
+            forkDisabled={!canRerun}
+          />
+        </Suspense>
+      ) : null}
     <div
       data-testid="workbench-step"
       data-role={step.role}
@@ -397,6 +471,58 @@ const StepCard = memo(function StepCard({
                   <MessageOutlined aria-hidden="true" />
                 </button>
               ) : null}
+              {isAssistant ? (
+                <ReadAloudButton
+                  messageId={`${sessionId ?? 'step'}-${step.seq}`}
+                  text={body}
+                  size="compact"
+                  dataTestId="workbench-step-read-aloud"
+                />
+              ) : null}
+              {sessionId && step.seq >= 1 ? (
+                <Suspense fallback={null}>
+                  <StepTagPopover
+                    sessionId={sessionId}
+                    stepId={step.seq}
+                    stepSeq={step.seq}
+                    size="compact"
+                    onSelectStep={
+                      onJumpToStep || onSelectSession
+                        ? (hit) => {
+                            if (hit.sessionId === sessionId) {
+                              onJumpToStep?.(hit.stepSeq);
+                            } else if (hit.sessionId) {
+                              onSelectSession?.(hit.sessionId);
+                            }
+                          }
+                        : undefined
+                    }
+                  />
+                </Suspense>
+              ) : null}
+              {showRegenerateMenu && onRegenerate ? (
+                <Suspense fallback={null}>
+                  <TurnRegenerateMenu
+                    stepSeq={step.seq}
+                    currentModelLabel={step.modelName ?? null}
+                    onRegenerate={onRegenerate}
+                    disabled={!canRerun}
+                    compact
+                  />
+                </Suspense>
+              ) : null}
+              {showSimpleAssistantRetry ? (
+                <button
+                  type="button"
+                  className="wb-ux-msg-action-btn"
+                  data-testid="workbench-step-retry"
+                  aria-label={t('workbench.action.retry')}
+                  title={t('workbench.action.retry')}
+                  onClick={handleRetryAssistantTurn}
+                >
+                  <RedoOutlined aria-hidden="true" />
+                </button>
+              ) : null}
               {isUser && canRerun && onRetry ? (
                 <button
                   type="button"
@@ -419,6 +545,66 @@ const StepCard = memo(function StepCard({
               : (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
             : <Text type="secondary">{t('workbench.timeline.emptyStep')}</Text>}
         </div>
+        {showBranchPicker && branchSiblings && onSelectBranch ? (
+          <div style={{ marginTop: 6 }}>
+            <Suspense fallback={null}>
+              <TurnBranchPicker
+                siblings={branchSiblings}
+                activeId={step.activeBranchId ?? branchSiblings[0].id}
+                stepSeq={step.seq}
+                disabled={!canRerun}
+                onSelect={onSelectBranch}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+        {showTimingFooter ? (
+          <div style={{ marginTop: 6 }}>
+            <Suspense fallback={null}>
+              <TurnTimingAndStoppedFooter
+                ttftMs={step.ttftMs}
+                tokensPerSecond={step.tokensPerSecond}
+                totalDurationMs={step.totalDurationMs}
+                tokenCount={step.tokenCount}
+                inputTokens={step.inputTokens}
+                outputTokens={step.outputTokens}
+                modelName={step.modelName}
+                stopReason={step.stopReason as TurnStopReason | undefined}
+                onContinue={
+                  onRetry
+                    ? () =>
+                        onRetry(
+                          isEn
+                            ? 'Continue from where you stopped.'
+                            : '请从中断处继续生成。',
+                        )
+                    : undefined
+                }
+                disabled={!canRerun}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+        {step.guardrailBlock ? (
+          <div style={{ marginTop: 8 }}>
+            <Suspense fallback={null}>
+              <InlineGuardrailNoticeCard
+                policyId={step.guardrailBlock.policyId}
+                policyName={step.guardrailBlock.policyName}
+                reason={step.guardrailBlock.reason}
+                title={step.guardrailBlock.title}
+                blockedToolName={step.guardrailBlock.blockedToolName}
+                blockedAt={step.guardrailBlock.blockedAt}
+                alternatives={step.guardrailBlock.alternatives}
+                onSelectAlternative={
+                  onQuote ? (promptText) => onQuote(promptText) : undefined
+                }
+                disabled={!canRerun}
+                compact
+              />
+            </Suspense>
+          </div>
+        ) : null}
         {isAssistant && showFeedback && body && sessionId ? (
           <div style={{ marginTop: 6 }}>
             <SessionFeedbackButton sessionId={sessionId} turnSeq={step.seq} size="small" />
@@ -426,6 +612,7 @@ const StepCard = memo(function StepCard({
         ) : null}
       </div>
     </div>
+    </>
   );
 });
 StepCard.displayName = 'StepCard';
@@ -477,9 +664,29 @@ const ToolCard = memo(function ToolCard({
                   </div>
                   <div>
                     <Text type="secondary" className="cxwb-msg-time">{t('workbench.tool.output')}</Text>
-                    <pre className="cxwb-code">
-                      {call.outputPreview || t('workbench.timeline.none')}
-                    </pre>
+                    {call.outputPreview ? (
+                      <Suspense fallback={<pre className="cxwb-code">{call.outputPreview}</pre>}>
+                        <ToolCallRichCard
+                          toolName={call.toolName}
+                          argsPreview={call.argsPreview}
+                          output={call.outputPreview}
+                          durationMs={
+                            call.createdAt && call.stateChangedAt
+                              ? Math.max(
+                                  0,
+                                  new Date(call.stateChangedAt).getTime() -
+                                    new Date(call.createdAt).getTime(),
+                                )
+                              : null
+                          }
+                          onToggleExpand={(expanded) => {
+                            if (expanded) onExpand?.();
+                          }}
+                        />
+                      </Suspense>
+                    ) : (
+                      <pre className="cxwb-code">{t('workbench.timeline.none')}</pre>
+                    )}
                   </div>
                 </div>
               ),
@@ -844,15 +1051,23 @@ export interface WorkbenchTimelineProps {
   onQuote?: (text: string) => void;
   /** `ask_user` 互动追问卡提交回答后的刷新回调。 */
   onAskUserAnswered?: () => void;
+  /** 可选分支切换回调（渲染 `TurnBranchPicker` 时触发）。 */
+  onSelectBranch?: (siblingId: string, sibling: TurnBranchSibling) => void;
+  /** 可选带模型/推理强度覆盖的重生成回调（渲染 `TurnRegenerateMenu` 时触发）。 */
+  onRegenerate?: (payload: TurnRegeneratePayload) => void | Promise<void>;
+  /** 可选上下文压缩边界分叉回调（渲染 `ContextBoundaryDivider` 时触发）。 */
+  onForkBeforeCut?: (cutBeforeStepSeq: number | null) => void;
+  /** 跨会话步骤标签搜索命中时跳转到目标会话。 */
+  onSelectSession?: (targetSessionId: string) => void;
 }
 
 export default function WorkbenchTimeline({
   detail, live, running, actingKey, sessionAutoGrant = false, onDisableAutoGrant,
   hideError = false, onDecide, onRetry, onQuote, onAskUserAnswered,
+  onSelectBranch, onRegenerate, onForkBeforeCut, onSelectSession,
 }: WorkbenchTimelineProps) {
   const { t } = useTranslation();
   const [processOpen, setProcessOpen] = useState(false);
-  const [follow, setFollow] = useState(true);
   const [askUserObservedFor, setAskUserObservedFor] = useState<string | null>(null);
   const [activeStepSeq, setActiveStepSeq] = useState<number | null>(null);
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
@@ -863,13 +1078,9 @@ export default function WorkbenchTimeline({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
-  const skipNextPinRef = useRef(false);
-  const jumpingDownRef = useRef(false);
-  const jumpTimerRef = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const pendingJumpSeqRef = useRef<number | null>(null);
-  const prevScrollTopRef = useRef(0);
   const prevFindQueryRef = useRef('');
 
   const isTerminal = isTerminalStatus(detail.status);
@@ -920,6 +1131,22 @@ export default function WorkbenchTimeline({
     };
   }, [detail.steps, detail.errorMessage]);
 
+  const precedingUserTextBySeq = useMemo(() => {
+    const map = new Map<number, string>();
+    let currentUserText = '';
+    for (const step of conversationSteps) {
+      if (step.role === 'user') {
+        currentUserText = stripActorPrefix(
+          'user',
+          step.content || step.contentPreview || '',
+        );
+      } else if (step.role === 'assistant') {
+        map.set(step.seq, currentUserText);
+      }
+    }
+    return map;
+  }, [conversationSteps]);
+
   const showMinimap = conversationSteps.length >= MIN_STEPS_TO_SHOW;
   const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
   const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
@@ -940,12 +1167,20 @@ export default function WorkbenchTimeline({
     liveDraft?.reasoning.length ?? 0,
   ].join(':');
 
-  const clearJumpTimer = useCallback(() => {
-    if (jumpTimerRef.current !== null) {
-      window.clearTimeout(jumpTimerRef.current);
-      jumpTimerRef.current = null;
-    }
-  }, []);
+  const viewportAutoScroll = useViewportAutoScroll({
+    contentKey,
+    resetKey: detail.sessionId,
+    bottomThresholdPx: 48,
+  });
+  const follow = viewportAutoScroll.isPinned;
+
+  const mergedScrollRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      viewportAutoScroll.containerProps.ref(node);
+    },
+    [viewportAutoScroll.containerProps],
+  );
 
   const clearHighlightTimer = useCallback(() => {
     if (highlightTimerRef.current !== null) {
@@ -955,19 +1190,14 @@ export default function WorkbenchTimeline({
   }, []);
 
   useEffect(() => () => {
-    clearJumpTimer();
     clearHighlightTimer();
     if (scrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(scrollRafRef.current);
       scrollRafRef.current = null;
     }
-  }, [clearJumpTimer, clearHighlightTimer]);
+  }, [clearHighlightTimer]);
 
   useEffect(() => {
-    setFollow(true);
-    skipNextPinRef.current = false;
-    jumpingDownRef.current = false;
-    clearJumpTimer();
     clearHighlightTimer();
     pendingJumpSeqRef.current = null;
     prevFindQueryRef.current = '';
@@ -976,68 +1206,16 @@ export default function WorkbenchTimeline({
     setFindOpen(false);
     setFindQuery('');
     setActiveMatchIdx(0);
-  }, [detail.sessionId, clearJumpTimer, clearHighlightTimer]);
-
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node || !follow) return;
-    if (skipNextPinRef.current) {
-      skipNextPinRef.current = false;
-      return;
-    }
-    // 平滑跳到底部进行中，跳过强行归底，避免流式 token 中断平滑动画。
-    if (jumpingDownRef.current) return;
-    node.scrollTop = node.scrollHeight;
-  }, [contentKey, follow]);
-
-  /**
-   * 首帧贴底不够：流式正文换行、Markdown 块落定或审批卡展开都会拉高内容区，
-   * 监听内部流容器 `contentRef`（而非固定视口高的 `scrollRef`）才能真实捕捉内容高度变化。
-   * PERF-03：ResizeObserver 拆入仅依赖 [follow] 的独立 effect，避免每个流式 token 反复重建。
-   */
-  useEffect(() => {
-    const node = scrollRef.current;
-    const content = contentRef.current;
-    if (!node || !follow) return undefined;
-    let raf = 0;
-    const pin = () => {
-      if (!jumpingDownRef.current) node.scrollTop = node.scrollHeight;
-    };
-    raf = requestAnimationFrame(() => { pin(); raf = requestAnimationFrame(pin); });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => { pin(); });
-      if (content) observer.observe(content);
-      observer.observe(node);
-    }
-    return () => {
-      cancelAnimationFrame(raf);
-      observer?.disconnect();
-    };
-  }, [follow]);
+  }, [detail.sessionId, clearHighlightTimer]);
 
   const handleJumpToBottom = useCallback(() => {
     const smooth = !prefersReducedMotion();
-    skipNextPinRef.current = smooth;
-    jumpingDownRef.current = smooth;
-    clearJumpTimer();
-    if (smooth) {
-      jumpTimerRef.current = window.setTimeout(() => {
-        jumpTimerRef.current = null;
-        if (!jumpingDownRef.current) return;
-        jumpingDownRef.current = false;
-        const node = scrollRef.current;
-        if (node) node.scrollTop = node.scrollHeight;
-      }, SMOOTH_JUMP_FALLBACK_MS);
-    }
-    setFollow(true);
-  }, [clearJumpTimer]);
+    viewportAutoScroll.scrollToBottom({ behavior: smooth ? 'smooth' : 'auto' });
+  }, [viewportAutoScroll]);
 
   const pauseAutoFollow = useCallback(() => {
-    clearJumpTimer();
-    jumpingDownRef.current = false;
-    setFollow(false);
-  }, [clearJumpTimer]);
+    viewportAutoScroll.unpin();
+  }, [viewportAutoScroll]);
 
   const handleDisclosureExpand = useCallback(() => {
     if (follow) {
@@ -1151,22 +1329,9 @@ export default function WorkbenchTimeline({
 
   const onScroll = () => {
     const node = scrollRef.current;
-    if (!node) return;
-    const currentTop = node.scrollTop;
-    const nearBottom = node.scrollHeight - currentTop - node.clientHeight < 48;
-    if (nearBottom) {
-      clearJumpTimer();
-      jumpingDownRef.current = false;
-      setFollow(true);
-    } else if (jumpingDownRef.current && currentTop > prevScrollTopRef.current) {
-      // 平滑回到底部动画中向下滚动时，不误判为离心。
-    } else {
-      clearJumpTimer();
-      jumpingDownRef.current = false;
-      setFollow(false);
-    }
-    prevScrollTopRef.current = currentTop;
-    if (showMinimap && !nearBottom && typeof requestAnimationFrame === 'function') {
+    if (!node || !showMinimap) return;
+    const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+    if (!nearBottom && typeof requestAnimationFrame === 'function') {
       if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
       scrollRafRef.current = requestAnimationFrame(() => {
         scrollRafRef.current = null;
@@ -1384,8 +1549,15 @@ export default function WorkbenchTimeline({
 
           <div
             className={`cxwb-timeline-scroll wb-ux-timeline-scroll${showMinimap ? ' wb-ux-timeline-scroll--with-minimap' : ''}`}
-            ref={scrollRef}
-            onScroll={onScroll}
+            ref={mergedScrollRef}
+            onWheel={viewportAutoScroll.containerProps.onWheel}
+            onTouchStart={viewportAutoScroll.containerProps.onTouchStart}
+            onTouchMove={viewportAutoScroll.containerProps.onTouchMove}
+            onTouchEnd={viewportAutoScroll.containerProps.onTouchEnd}
+            onScroll={(event) => {
+              viewportAutoScroll.containerProps.onScroll(event);
+              onScroll();
+            }}
           >
             <div
               ref={contentRef}
@@ -1421,8 +1593,14 @@ export default function WorkbenchTimeline({
                     && (!live || isTerminal || idx < conversationSteps.length - 1)
                   }
                   canRerun={!isRunning}
+                  precedingUserText={precedingUserTextBySeq.get(step.seq) ?? ''}
                   onQuote={onQuote}
                   onRetry={onRetry}
+                  onRegenerate={onRegenerate}
+                  onSelectBranch={onSelectBranch}
+                  onJumpToStep={handleJumpToStep}
+                  onSelectSession={onSelectSession}
+                  onForkBeforeCut={onForkBeforeCut}
                   findMatch={
                     activeMatchSeq === step.seq
                       ? 'active'

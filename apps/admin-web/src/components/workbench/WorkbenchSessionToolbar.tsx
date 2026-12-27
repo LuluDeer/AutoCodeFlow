@@ -8,7 +8,9 @@ import { Button, Divider, Tooltip, theme } from 'antd';
 import {
   AppstoreOutlined,
   ExperimentOutlined,
+  PushpinOutlined,
   RadarChartOutlined,
+  SafetyCertificateOutlined,
   ScheduleOutlined,
   ShareAltOutlined,
   SwapOutlined,
@@ -31,6 +33,9 @@ const SessionShareModal = lazy(() => import('./SessionShareModal'));
 const MultiModelArenaModal = lazy(() => import('./MultiModelArenaModal'));
 const SessionWorkspaceCanvasDrawer = lazy(() => import('./SessionWorkspaceCanvasDrawer'));
 const FollowUpTodosDrawer = lazy(() => import('./FollowUpTodosDrawer'));
+const CompactionPreviewModal = lazy(() => import('./CompactionPreviewModal'));
+const ContextBudgetAndPinsDrawer = lazy(() => import('./ContextBudgetAndPinsDrawer'));
+const ToolPreflightSandboxModal = lazy(() => import('./ToolPreflightSandboxModal'));
 
 export interface WorkbenchSessionToolbarProps {
   sessionId: string | null | undefined;
@@ -73,6 +78,9 @@ export default function WorkbenchSessionToolbar({
   const [arenaOpen, setArenaOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [followupsOpen, setFollowupsOpen] = useState(false);
+  const [compactionPreviewOpen, setCompactionPreviewOpen] = useState(false);
+  const [contextPinsOpen, setContextPinsOpen] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
 
   const crystallizeOpen = controlledCrystallizeOpen ?? innerCrystallizeOpen;
   const setCrystallizeOpen = (next: boolean) => {
@@ -102,6 +110,11 @@ export default function WorkbenchSessionToolbar({
   }, [detail?.stepCount, detail?.steps]);
 
   const activeSessionId = sessionId?.trim() || null;
+
+  useEffect(() => {
+    setContextPinsOpen(false);
+    setPreflightOpen(false);
+  }, [activeSessionId]);
 
   useEffect(() => {
     if (!activeSessionId || sessionBookmarkStore.getSnapshot().loaded) return;
@@ -159,7 +172,9 @@ export default function WorkbenchSessionToolbar({
         <ContextWindowMeter
           sessionId={activeSessionId}
           detail={detail}
+          running={running}
           onOpenTrace={() => setTraceOpen(true)}
+          onOpenCompactionPreview={() => setCompactionPreviewOpen(true)}
         />
       </div>
 
@@ -256,6 +271,28 @@ export default function WorkbenchSessionToolbar({
             {isEn ? 'Follow-ups' : '跟进'}
           </Button>
         </Tooltip>
+        <Tooltip title={isEn ? 'Context Budget & Pinned Items' : '上下文预算分布与置顶锚点'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<PushpinOutlined aria-hidden />}
+            data-testid="session-context-pins-button"
+            onClick={() => setContextPinsOpen(true)}
+          >
+            {isEn ? 'Context Pins' : '上下文锚点'}
+          </Button>
+        </Tooltip>
+        <Tooltip title={isEn ? 'Dry-run Tool Call Preflight & Sandbox Check' : '工具调用前置校验与沙箱预检'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<SafetyCertificateOutlined aria-hidden />}
+            data-testid="session-tool-preflight-button"
+            onClick={() => setPreflightOpen(true)}
+          >
+            {isEn ? 'Preflight' : '工具预检'}
+          </Button>
+        </Tooltip>
         <SideQuestionBtwPopover
           sessionId={activeSessionId}
           running={running}
@@ -324,6 +361,39 @@ export default function WorkbenchSessionToolbar({
             sessionId={activeSessionId}
             employeeId={employeeId}
             onClose={() => setFollowupsOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {compactionPreviewOpen ? (
+        <Suspense fallback={null}>
+          <CompactionPreviewModal
+            key={activeSessionId}
+            open
+            sessionId={activeSessionId}
+            sessionTitle={sessionTitle}
+            running={running}
+            onClose={() => setCompactionPreviewOpen(false)}
+            onCompacted={() => onSessionsChanged?.()}
+          />
+        </Suspense>
+      ) : null}
+      {contextPinsOpen ? (
+        <Suspense fallback={null}>
+          <ContextBudgetAndPinsDrawer
+            key={activeSessionId}
+            open
+            sessionId={activeSessionId}
+            sessionTitle={sessionTitle}
+            onClose={() => setContextPinsOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {preflightOpen ? (
+        <Suspense fallback={null}>
+          <ToolPreflightSandboxModal
+            open
+            defaultEmployeeId={employeeId}
+            onClose={() => setPreflightOpen(false)}
           />
         </Suspense>
       ) : null}

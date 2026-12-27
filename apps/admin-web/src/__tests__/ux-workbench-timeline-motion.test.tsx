@@ -588,8 +588,9 @@ describe('5. ux-workbench-timeline.css 静态守卫（零 transition: all / 双�
     expect(cssNoComments).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
-  it('包含显式 grid-template-rows + opacity 过渡、亮暗双主题 token 与完整 reduced-motion 降级', () => {
-    expect(cssNoComments).toContain('grid-template-rows, opacity');
+  it('包含显式 GPU 合成（opacity, transform）过渡、零 grid-template-rows 布局过渡、亮暗双主题 token 与完整 reduced-motion 降级', () => {
+    expect(cssNoComments).toContain('opacity, transform');
+    expect(cssNoComments).not.toMatch(/transition(?:-property)?\s*:[^;]*\bgrid-template-rows\b/i);
     expect(cssNoComments).toMatch(/:root\s*\{/);
     expect(cssNoComments).toMatch(/html\[data-theme='dark'\]/);
     expect(cssNoComments).toContain('@media (prefers-reduced-motion: reduce)');

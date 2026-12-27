@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Space, Tooltip, Typography, theme } from 'antd';
 import { CheckOutlined, CopyOutlined, DownOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +23,10 @@ import CitationPill, {
 } from './markdown/CitationPill';
 import { useRichPreviewI18n } from './rich-preview/rich-preview-i18n';
 import '../i18n';
+
+const InlineMarkdownTableExport = lazy(
+  () => import('./workbench/InlineMarkdownTableExport'),
+);
 
 export type {
   CitationScoreTier,
@@ -309,75 +313,90 @@ function GfmTableCard({
       </div>
 
       <div style={{ overflowX: 'auto' }}>
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            fontSize: 12.5,
-            lineHeight: 1.5,
-          }}
-        >
-          <thead>
-            <tr
+        {(() => {
+          const tableNode = (
+            <table
               style={{
-                background: token.colorFillAlter,
-                borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                width: '100%',
+                borderCollapse: 'collapse',
+                fontSize: 12.5,
+                lineHeight: 1.5,
               }}
             >
-              {block.headers.map((headerNodes, colIdx) => (
-                <th
-                  key={colIdx}
+              <thead>
+                <tr
                   style={{
-                    padding: '7px 12px',
-                    fontWeight: 600,
-                    textAlign: toTextAlign(block.aligns[colIdx] ?? null),
-                    whiteSpace: 'nowrap',
-                    color: token.colorText,
-                    borderRight:
-                      colIdx < block.headers.length - 1
-                        ? `1px solid ${token.colorBorderSecondary}`
-                        : undefined,
+                    background: token.colorFillAlter,
+                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
                   }}
                 >
-                  {renderInline(headerNodes, `${keyPrefix}-th-${colIdx}`, token, citationCtx)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {block.rows.map((row, rowIdx) => (
-              <tr
-                key={rowIdx}
-                style={{
-                  background:
-                    rowIdx % 2 === 1 ? token.colorFillQuaternary : token.colorBgContainer,
-                  borderBottom:
-                    rowIdx < block.rows.length - 1
-                      ? `1px solid ${token.colorBorderSecondary}`
-                      : undefined,
-                }}
-              >
-                {row.map((cellNodes, colIdx) => (
-                  <td
-                    key={colIdx}
+                  {block.headers.map((headerNodes, colIdx) => (
+                    <th
+                      key={colIdx}
+                      style={{
+                        padding: '7px 12px',
+                        fontWeight: 600,
+                        textAlign: toTextAlign(block.aligns[colIdx] ?? null),
+                        whiteSpace: 'nowrap',
+                        color: token.colorText,
+                        borderRight:
+                          colIdx < block.headers.length - 1
+                            ? `1px solid ${token.colorBorderSecondary}`
+                            : undefined,
+                      }}
+                    >
+                      {renderInline(headerNodes, `${keyPrefix}-th-${colIdx}`, token, citationCtx)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {block.rows.map((row, rowIdx) => (
+                  <tr
+                    key={rowIdx}
                     style={{
-                      padding: '6px 12px',
-                      textAlign: toTextAlign(block.aligns[colIdx] ?? null),
-                      color: token.colorText,
-                      verticalAlign: 'top',
-                      borderRight:
-                        colIdx < row.length - 1
+                      background:
+                        rowIdx % 2 === 1 ? token.colorFillQuaternary : token.colorBgContainer,
+                      borderBottom:
+                        rowIdx < block.rows.length - 1
                           ? `1px solid ${token.colorBorderSecondary}`
                           : undefined,
                     }}
                   >
-                    {renderInline(cellNodes, `${keyPrefix}-td-${rowIdx}-${colIdx}`, token, citationCtx)}
-                  </td>
+                    {row.map((cellNodes, colIdx) => (
+                      <td
+                        key={colIdx}
+                        style={{
+                          padding: '6px 12px',
+                          textAlign: toTextAlign(block.aligns[colIdx] ?? null),
+                          color: token.colorText,
+                          verticalAlign: 'top',
+                          borderRight:
+                            colIdx < row.length - 1
+                              ? `1px solid ${token.colorBorderSecondary}`
+                              : undefined,
+                        }}
+                      >
+                        {renderInline(cellNodes, `${keyPrefix}-td-${rowIdx}-${colIdx}`, token, citationCtx)}
+                      </td>
+                    ))}
+                  </tr>
                 ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+              </tbody>
+            </table>
+          );
+          return (
+            <Suspense fallback={tableNode}>
+              <InlineMarkdownTableExport
+                headers={block.rawHeaders}
+                rows={block.rawRows}
+                alignments={block.aligns}
+              >
+                {tableNode}
+              </InlineMarkdownTableExport>
+            </Suspense>
+          );
+        })()}
       </div>
     </div>
   );

@@ -744,8 +744,8 @@ html[data-theme='dark'],
 
 .acf-wb-split-jump-pill:hover {
   transform: translate(-50%, -1px);
-  border-color: var(--acf-color-primary);
-  color: var(--acf-color-primary);
+  border-color: var(--acf-color-link);
+  color: var(--acf-color-link);
 }
 
 .acf-wb-split-jump-pill:focus-visible {
@@ -787,6 +787,13 @@ html[data-theme='dark'],
  * ============================================================================ */
 
 @media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-wb-split-dur-snappy: 0.01ms;
+    --acf-wb-split-dur-base: 0.01ms;
+  }
+
   .acf-wb-split-pane,
   .acf-wb-split-shimmer__bar,
   .acf-wb-split-step--animated,
@@ -801,5 +808,13 @@ html[data-theme='dark'],
   .acf-wb-split-reasoning-chevron,
   .acf-wb-split-jump-pill {
     transition-duration: 0.01ms !important;
+  }
+
+  .acf-wb-split-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+
+  .acf-wb-split-jump-pill:hover {
+    transform: translateX(-50%) !important;
   }
 }
