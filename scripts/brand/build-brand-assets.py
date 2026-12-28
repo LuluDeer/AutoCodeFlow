@@ -319,7 +319,7 @@ COPY = {
         "name_b": "Flow",
         "tagline": "Self-hosted automation & digital-employee platform",
         "sub": "Scheduled scripts, desktop executors, SOPs & governed AI orchestration",
-        "chips": ["Scheduled scripts", "Desktop executors", "SOP + MCP", "Governed AI employees"],
+        "chips": ["Scheduled scripts", "Desktop workstation", "SOP + MCP", "Governed AI employees"],
         "foot": "AGPL-3.0  ·  TypeScript + Python  ·  executors never open an inbound port",
         "term": [
             ("$", "acf task trigger order-sync --wait", "cmd"),
@@ -333,7 +333,7 @@ COPY = {
         "name_b": "Flow",
         "tagline": "自托管自动化与数字员工平台",
         "sub": "定时脚本 · 桌面执行器 · SOP 与受控 AI 编排，同一套可审计底座",
-        "chips": ["定时脚本", "桌面执行器", "SOP + MCP", "受控数字员工"],
+        "chips": ["定时脚本", "桌面工作站", "SOP + MCP", "受控数字员工"],
         "foot": "AGPL-3.0  ·  TypeScript + Python  ·  执行器只拉取，不暴露入站端口",
         "term": [
             ("$", "acf task trigger order-sync --wait", "cmd"),
@@ -483,8 +483,8 @@ ARCH = {
                 "tint": C["blue"],
                 "cards": [
                     ("browser", "admin-web", "console", "browser · React SPA"),
-                    ("cli", "acf CLI", "command line", "acf task · logs · trigger"),
-                    ("spark", "MCP Server", "AI agents", "Claude · Cursor · Codex"),
+                    ("cli", "acf CLI", "command line", "161 actions · task · logs · trigger"),
+                    ("spark", "MCP Server", "AI agents", "100 tools · Claude · Cursor · Codex"),
                     ("cube", "SDK", "in-task", "@autocodeflow/sdk · autoflow-sdk"),
                 ],
             },
@@ -503,11 +503,11 @@ ARCH = {
                 "cards": [
                     ("nodes", "executor-node", "JS / Shell", ":8002 · Docker or host"),
                     ("run", "executor-python", "Python", ":8001 · uv multi-version"),
-                    ("monitor", "executor-desktop", "Desktop / local automation", "Windows & Linux · tray app"),
+                    ("monitor", "executor-desktop", "Desktop workstation / executor", "Windows · macOS · Linux · Electron"),
                 ],
             },
         ],
-        "api": ("hex", "admin-api", "scheduling · digital employees · orchestration · SOP · RBAC · audit"),
+        "api": ("hex", "admin-api", "scheduling · digital employees · approvals · KB · SOP · RBAC · audit"),
         "api_chips": ["Cron / rate / webhook / DAG", "Leases & concurrency gates", "Retries · timeouts · alerts"],
         "stores": [
             ("PostgreSQL 16", "state, audit log, migrations"),
@@ -530,8 +530,8 @@ ARCH = {
                 "tint": C["blue"],
                 "cards": [
                     ("browser", "admin-web", "控制台", "浏览器 · React SPA"),
-                    ("cli", "acf CLI", "命令行", "acf task · 日志 · 触发"),
-                    ("spark", "MCP Server", "AI Agent", "Claude · Cursor · Codex"),
+                    ("cli", "acf CLI", "命令行", "161 动作 · task · 日志 · 触发"),
+                    ("spark", "MCP Server", "AI Agent", "100 工具 · Claude · Cursor · Codex"),
                     ("cube", "SDK", "任务内", "@autocodeflow/sdk · autoflow-sdk"),
                 ],
             },
@@ -550,11 +550,11 @@ ARCH = {
                 "cards": [
                     ("nodes", "executor-node", "JS / Shell", ":8002 · Docker 或宿主机"),
                     ("run", "executor-python", "Python", ":8001 · uv 多版本"),
-                    ("monitor", "executor-desktop", "桌面 / 本地自动化", "Windows 与 Linux · 托盘应用"),
+                    ("monitor", "executor-desktop", "桌面工作站 / 执行器", "Windows · macOS · Linux · Electron"),
                 ],
             },
         ],
-        "api": ("hex", "admin-api", "调度 · 数字员工 · 显式编排 · SOP · RBAC · 审计"),
+        "api": ("hex", "admin-api", "调度 · 数字员工 · 审批中心 · 知识库 · 编排 · SOP · 审计"),
         "api_chips": ["Cron / 固定频率 / Webhook / DAG", "租约与并发闸", "重试 · 超时 · 告警"],
         "stores": [
             ("PostgreSQL 16", "状态、审计日志、迁移"),
@@ -698,7 +698,7 @@ def arch(lang: str, m: Metrics) -> str:
     o.append(text(mid + 40, BAND1_Y + BAND1_H + 38, a["edge_down"], size=13.5, mono=True, fill=C["ink2"]))
 
     o.append(
-        f'<path d="M{mid} {BAND2_Y + BAND2_H} V{BAND3_Y - 4}" stroke="{C["amber"]}" stroke-width="2.4" '
+        f'<path d="M{mid} {BAND3_Y} V{BAND2_Y + BAND2_H + 4}" stroke="{C["amber"]}" stroke-width="2.4" '
         f'stroke-dasharray="7 6" fill="none" marker-end="url(#arrow-amber)"/>'
     )
     lw = m(a["edge_up"], 13.5, 500, mono=True) + 32

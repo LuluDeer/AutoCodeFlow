@@ -53,7 +53,7 @@
 <text x="260" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">定时脚本</text>
 <rect x="338" y="316" width="110" height="36" rx="18" fill="#15253A" stroke="#22334D" stroke-width="1"/>
 <circle cx="355" cy="334" r="3.1" fill="#22C55E"/>
-<text x="366" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">桌面执行器</text>
+<text x="366" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">桌面工作站</text>
 <rect x="458" y="316" width="118.75" height="36" rx="18" fill="#15253A" stroke="#22334D" stroke-width="1"/>
 <circle cx="475" cy="334" r="3.1" fill="#22C55E"/>
 <text x="486" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">SOP + MCP</text>
