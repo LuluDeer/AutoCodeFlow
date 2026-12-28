@@ -543,18 +543,24 @@ describe('CompliancePostureCard (INNOV-22)', () => {
 
     const { unmount } = renderCard();
 
+    // 按钮在 posture 加载完成前是 disabled，必须等可用再点，否则 CI 分片慢时点击被吞
     await waitFor(() => {
-      expect(screen.getByTestId('compliance-posture-copy-md-btn')).toBeTruthy();
+      expect(
+        (screen.getByTestId('compliance-posture-copy-md-btn') as HTMLButtonElement).disabled,
+      ).toBe(false);
     });
 
     // 复制服务端 markdownReport
     fireEvent.click(screen.getByTestId('compliance-posture-copy-md-btn'));
-    await waitFor(() => {
-      expect(copySpy).toHaveBeenCalledWith(SAMPLE_SERVER_MARKDOWN);
-      expect(screen.getByTestId('compliance-posture-copy-md-btn').textContent).toContain(
-        '已复制报告',
-      );
-    });
+    await waitFor(
+      () => {
+        expect(copySpy).toHaveBeenCalledWith(SAMPLE_SERVER_MARKDOWN);
+        expect(screen.getByTestId('compliance-posture-copy-md-btn').textContent).toContain(
+          '已复制报告',
+        );
+      },
+      { timeout: 5000 },
+    );
 
     // 打开预览弹窗展示完整报告
     fireEvent.click(screen.getByTestId('compliance-posture-preview-md-btn'));

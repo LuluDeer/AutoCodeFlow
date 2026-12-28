@@ -454,8 +454,11 @@ describe('EmployeeShadowRunPanel', () => {
       true,
     );
 
+    // campaign 未加载完时按钮是 disabled，必须等可用再点，否则 CI 分片慢时点击被吞
     await waitFor(() => {
-      expect(screen.getByTestId('shadow-promote-check-btn')).toBeTruthy();
+      expect(
+        (screen.getByTestId('shadow-promote-check-btn') as HTMLButtonElement).disabled,
+      ).toBe(false);
     });
 
     fireEvent.click(screen.getByTestId('shadow-promote-check-btn'));
