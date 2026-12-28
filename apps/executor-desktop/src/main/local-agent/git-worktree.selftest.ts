@@ -710,8 +710,7 @@ async function testRealGit(base: string): Promise<void> {
   assert.equal(git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']), mainBranch, '主工作区分支不得被切换');
   assert.equal(state.audits.length, 1);
   assert.deepEqual(state.audits[0], {
-    sessionId: 'sess-1',
-    audit: { action: 'create', name: 'feat-x', path: '.worktrees/feat-x', branch: 'feature/x' },
+    sessionId: 'sess-1', audit: { action: 'create', name: 'feat-x', path: '.worktrees/feat-x', branch: 'feature/x' },
   });
   const auditDetail = buildGitWorktreeAuditStep(state.audits[0]!.audit);
   assert.equal(auditDetail.detail.includes(repo), false, '审计 detail 不得含绝对 root');
@@ -721,9 +720,7 @@ async function testRealGit(base: string): Promise<void> {
   assert.ok(afterCreate.action === 'list');
   assert.equal(afterCreate.worktrees.length, 2);
   const linked = afterCreate.worktrees.find((entry) => entry.path === '.worktrees/feat-x');
-  assert.deepEqual(linked, {
-    path: '.worktrees/feat-x', branch: 'feature/x', head, bare: false, detached: false,
-  });
+  assert.deepEqual(linked, { path: '.worktrees/feat-x', branch: 'feature/x', head, bare: false, detached: false });
   assert.equal(afterCreate.worktrees.some((entry) => entry.path === workspaceLabel), true);
   assert.equal(JSON.stringify(afterCreate).includes(repo), false, '真实 git list 不得泄漏绝对 root');
 
@@ -756,9 +753,7 @@ async function testRealGit(base: string): Promise<void> {
   const withDetached = await gitWorktreeFromIpc({ sessionId: 'sess-1', action: 'list' }, deps);
   assert.ok(withDetached.action === 'list');
   assert.equal(withDetached.worktrees.length, 3);
-  assert.deepEqual(withDetached.worktrees.find((entry) => entry.path === '.worktrees/det-x'), {
-    path: '.worktrees/det-x', branch: '', head, bare: false, detached: true,
-  });
+  assert.deepEqual(withDetached.worktrees.find((entry) => entry.path === '.worktrees/det-x'), { path: '.worktrees/det-x', branch: '', head, bare: false, detached: true });
 
   // 真实 bare 仓库：workspaceRoot 就是 bare 仓库时 list 解析出 bare=true
   const bareRepo = path.join(base, 'bare.git');
