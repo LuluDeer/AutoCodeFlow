@@ -150,7 +150,14 @@ function testWorktreeDirFor(base: string): void {
   const leafRepo = path.join(base, 'dir-leaf-repo');
   fs.mkdirSync(path.join(leafRepo, '.worktrees'), { recursive: true });
   fs.symlinkSync(outside, path.join(leafRepo, '.worktrees', 'x'), 'dir');
-  expectThrow('叶子符号链接逃逸', () => worktreeDirFor(leafRepo, 'x'), /worktree 目录不可用/);
+  // Windows 上无开发者模式时 symlinkSync(...,'dir') 可能落成 junction，
+  // lstat 不报 symbolicLink 而由 realpathSync.native 的 containment 检查拦下，
+  // 故 Windows 接受两种拒绝文案；POSIX 仍严格期望「worktree 目录不可用」。
+  expectThrow(
+    '叶子符号链接逃逸',
+    () => worktreeDirFor(leafRepo, 'x'),
+    process.platform === 'win32' ? /worktree 目录不可用|worktree 目录越界/ : /worktree 目录不可用/,
+  );
 
   // 正常已存在的 .worktrees + 叶子目录 → 返回同一路径
   const okRepo = path.join(base, 'dir-ok-repo');
