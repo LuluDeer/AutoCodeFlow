@@ -274,7 +274,7 @@ function buildSampleEventKeyFromPattern(pattern: string): string {
 export function AutomationRecipesAndRulesPage({
   defaultTab = 'recipes',
 }: AutomationRecipesAndRulesPageProps = {}) {
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
     .toLowerCase()
     .startsWith('zh');
@@ -1585,7 +1585,7 @@ export function AutomationRecipesAndRulesPage({
           <span
             className={`acf-ar-mono-chip ${res.sourceMatched ? 'acf-ar-mono-chip--ok' : 'acf-ar-mono-chip--danger'}`}
           >
-            {res.sourceMatched ? '✓' : '✗'} {bi('事件源', 'source')}
+            {res.sourceMatched ? '✓' : '✗'} {t('automationRules.eventSource')}
           </span>
           <span
             className={`acf-ar-mono-chip ${res.patternMatched ? 'acf-ar-mono-chip--ok' : 'acf-ar-mono-chip--danger'}`}
@@ -1650,10 +1650,56 @@ export function AutomationRecipesAndRulesPage({
 
   const recipesTabContent = (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <div className="acf-ar-toolbar">
+      <div className="acf-ar-toolbar acf-ar-toolbar--stacked">
+        <div className="acf-ar-toolbar-row">
+          <div className="acf-ar-toolbar-controls">
+            <Select<RecipeSourceFilter>
+              aria-label={t('automationRules.recipeSource')}
+              value={recipeSourceFilter}
+              onChange={(val) => setRecipeSourceFilter(val)}
+              style={{ width: 140 }}
+              options={[
+                { value: 'all', label: bi('全部来源', 'All Sources') },
+                { value: 'builtin', label: bi('内置配方', 'Built-in') },
+                { value: 'custom', label: bi('自定义配方', 'Custom') },
+              ]}
+              data-testid="recipe-source-select"
+            />
+            <div className="acf-ar-search-wrap">
+              <Input
+                allowClear
+                prefix={<SearchOutlined />}
+                aria-label={t('automationRules.recipeSearch')}
+                enterKeyHint="search"
+                placeholder={bi(
+                  '搜索配方名称、slug 或描述',
+                  'Name, slug, or description',
+                )}
+                value={recipeSearchInput}
+                onChange={(e) => {
+                  setRecipeSearchInput(e.target.value);
+                  if (!e.target.value) setRecipeSearchQuery('');
+                }}
+                onPressEnter={() => setRecipeSearchQuery(recipeSearchInput.trim())}
+                data-testid="recipe-search-input"
+              />
+            </div>
+          </div>
+          <div className="acf-ar-toolbar-cta">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={openCreateRecipeModal}
+              data-testid="create-custom-recipe-btn"
+            >
+              {t('automationRules.newRecipe')}
+            </Button>
+          </div>
+        </div>
+
         <div
-          className="acf-ar-pill-group"
-          role="tablist"
+          className="acf-ar-pill-group acf-ar-pill-group--divided"
+          role="group"
           aria-label={bi('配方类别筛选', 'Recipe category filter')}
         >
           {RECIPE_CATEGORY_PILL_KEYS.map((catKey) => {
@@ -1674,45 +1720,6 @@ export function AutomationRecipesAndRulesPage({
               </button>
             );
           })}
-        </div>
-
-        <div className="acf-ar-toolbar-controls">
-          <Select<RecipeSourceFilter>
-            value={recipeSourceFilter}
-            onChange={(val) => setRecipeSourceFilter(val)}
-            style={{ width: 136 }}
-            options={[
-              { value: 'all', label: bi('全部来源', 'All Sources') },
-              { value: 'builtin', label: bi('内置配方', 'Built-in') },
-              { value: 'custom', label: bi('自定义配方', 'Custom') },
-            ]}
-            data-testid="recipe-source-select"
-          />
-          <div className="acf-ar-search-wrap">
-            <Input
-              allowClear
-              prefix={<SearchOutlined />}
-              placeholder={bi(
-                '搜索配方名称、slug 或描述',
-                'Search recipe name, slug, or description',
-              )}
-              value={recipeSearchInput}
-              onChange={(e) => {
-                setRecipeSearchInput(e.target.value);
-                if (!e.target.value) setRecipeSearchQuery('');
-              }}
-              onPressEnter={() => setRecipeSearchQuery(recipeSearchInput.trim())}
-              data-testid="recipe-search-input"
-            />
-          </div>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreateRecipeModal}
-            data-testid="create-custom-recipe-btn"
-          >
-            {bi('新建自定义配方', 'Create Custom Recipe')}
-          </Button>
         </div>
       </div>
 
@@ -1900,7 +1907,7 @@ export function AutomationRecipesAndRulesPage({
           onClick={openCreateRuleModal}
           data-testid="create-automation-rule-btn"
         >
-          {bi('新建事件规则', 'Create Event Rule')}
+          {t('automationRules.newRule')}
         </Button>
       </span>
     </Tooltip>
@@ -1925,64 +1932,68 @@ export function AutomationRecipesAndRulesPage({
         />
       ) : null}
 
-      <div className="acf-ar-toolbar">
-        <div className="acf-ar-toolbar-controls">
-          <Select<AutomationEventSource>
-            allowClear
-            style={{ width: 170 }}
-            placeholder={bi('事件源', 'Event Source')}
-            value={ruleSourceFilter}
-            onChange={(val) => setRuleSourceFilter(val)}
-            options={AUTOMATION_EVENT_SOURCES.map((src) => ({
-              value: src,
-              label: eventSourceLabel(src, bi),
-            }))}
-            data-testid="rule-source-filter"
-          />
-          <Select<AutomationActionKind>
-            allowClear
-            style={{ width: 170 }}
-            placeholder={bi('触发动作', 'Action Kind')}
-            value={ruleActionFilter}
-            onChange={(val) => setRuleActionFilter(val)}
-            options={AUTOMATION_ACTION_KINDS.map((kind) => ({
-              value: kind,
-              label: actionKindLabel(kind, bi),
-            }))}
-            data-testid="rule-action-filter"
-          />
-          <Select<RuleEnabledFilter>
-            style={{ width: 140 }}
-            value={ruleEnabledFilter}
-            onChange={(val) => setRuleEnabledFilter(val)}
-            options={[
-              { value: 'all', label: bi('全部状态', 'All Statuses') },
-              { value: 'enabled', label: bi('仅已启用', 'Enabled Only') },
-              { value: 'disabled', label: bi('仅停用草稿', 'Disabled Drafts') },
-            ]}
-            data-testid="rule-enabled-filter"
-          />
-        </div>
-
-        <div className="acf-ar-toolbar-controls">
-          <div className="acf-ar-search-wrap">
-            <Input
+      <div className="acf-ar-toolbar acf-ar-toolbar--stacked">
+        <div className="acf-ar-toolbar-row">
+          <div className="acf-ar-toolbar-controls">
+            <Select<AutomationEventSource>
               allowClear
-              prefix={<SearchOutlined />}
-              placeholder={bi(
-                '按规则名或 Glob 模式搜索',
-                'Search rule name or glob pattern',
-              )}
-              value={ruleSearchInput}
-              onChange={(e) => {
-                setRuleSearchInput(e.target.value);
-                if (!e.target.value) setRuleSearchQuery('');
-              }}
-              onPressEnter={() => setRuleSearchQuery(ruleSearchInput.trim())}
-              data-testid="rule-search-input"
+              style={{ width: 164 }}
+              aria-label={bi('事件源', 'Event source')}
+              placeholder={bi('事件源', 'Event Source')}
+              value={ruleSourceFilter}
+              onChange={(val) => setRuleSourceFilter(val)}
+              options={AUTOMATION_EVENT_SOURCES.map((src) => ({
+                value: src,
+                label: eventSourceLabel(src, bi),
+              }))}
+              data-testid="rule-source-filter"
             />
+            <Select<AutomationActionKind>
+              allowClear
+              style={{ width: 164 }}
+              aria-label={t('automationRules.actionKind')}
+              placeholder={bi('触发动作', 'Action Kind')}
+              value={ruleActionFilter}
+              onChange={(val) => setRuleActionFilter(val)}
+              options={AUTOMATION_ACTION_KINDS.map((kind) => ({
+                value: kind,
+                label: actionKindLabel(kind, bi),
+              }))}
+              data-testid="rule-action-filter"
+            />
+            <Select<RuleEnabledFilter>
+              aria-label={t('automationRules.status')}
+              style={{ width: 136 }}
+              value={ruleEnabledFilter}
+              onChange={(val) => setRuleEnabledFilter(val)}
+              options={[
+                { value: 'all', label: bi('全部状态', 'All Statuses') },
+                { value: 'enabled', label: bi('仅已启用', 'Enabled Only') },
+                { value: 'disabled', label: bi('仅停用草稿', 'Disabled Drafts') },
+              ]}
+              data-testid="rule-enabled-filter"
+            />
+            <div className="acf-ar-search-wrap">
+              <Input
+                allowClear
+                prefix={<SearchOutlined />}
+                aria-label={t('automationRules.ruleSearch')}
+                enterKeyHint="search"
+                placeholder={bi(
+                  '按规则名或 Glob 模式搜索',
+                  'Search rule name or glob pattern',
+                )}
+                value={ruleSearchInput}
+                onChange={(e) => {
+                  setRuleSearchInput(e.target.value);
+                  if (!e.target.value) setRuleSearchQuery('');
+                }}
+                onPressEnter={() => setRuleSearchQuery(ruleSearchInput.trim())}
+                data-testid="rule-search-input"
+              />
+            </div>
           </div>
-          {createRuleBtn}
+          <div className="acf-ar-toolbar-cta">{createRuleBtn}</div>
         </div>
       </div>
 
@@ -2240,6 +2251,7 @@ export function AutomationRecipesAndRulesPage({
       {/* Live Zero-Write Event & Alert-Storm Simulator */}
       <div ref={simSectionRef}>
         <SectionBlock
+          plain
           testId="event-simulator-section"
           title={
             <Space size={8}>
@@ -2515,14 +2527,8 @@ export function AutomationRecipesAndRulesPage({
     <PageCanvas testId="automation-rules-page">
       <div className="acf-ar-page">
         <PageHeader
-          title={bi(
-            '运维流水线配方与声明式事件规则',
-            'Operational Pipeline Recipes & Declarative Event Rules',
-          )}
-          description={bi(
-            '管理可参数化试运行的多步运维 SOP 配方，并编排带冷却、小时上限与去重保护的事件驱动自动化规则。',
-            'Browse parameterized multi-step SOP pipeline recipes with dry-run validation and manage event-driven automation rules with cooldown, rate-cap, and deduplication safeguards.',
-          )}
+          title={t('automationRules.title')}
+          description={t('automationRules.description')}
           extra={
             <Button
               icon={<ReloadOutlined />}
@@ -2539,59 +2545,55 @@ export function AutomationRecipesAndRulesPage({
         />
 
         {/* KPI summary row */}
-        <Row gutter={[16, 16]}>
-          <Col xs={24} sm={12} lg={6}>
+        <Row className="acf-ar-summary" gutter={[8, 8]}>
+          <Col span={12} md={6}>
             <MetricTile
               testId="kpi-total-recipes"
-              label={bi('运维流水线配方', 'Pipeline Recipes')}
+              label={t('automationRules.recipes')}
               value={kpiStats.totalRecipes}
               icon={<AppstoreOutlined />}
               hint={bi(
                 `内置 ${kpiStats.builtinRecipes} · 自定义 ${kpiStats.customRecipes}`,
-                `Built-in ${kpiStats.builtinRecipes} · Custom ${kpiStats.customRecipes}`,
+                `${kpiStats.builtinRecipes} built-in · ${kpiStats.customRecipes} custom`,
               )}
             />
           </Col>
-          <Col xs={24} sm={12} lg={6}>
+          <Col span={12} md={6}>
             <MetricTile
               testId="kpi-approval-gated"
-              label={bi('含审批 / 高风险配方', 'Approval / High-Risk')}
+              label={t('automationRules.gated')}
               value={kpiStats.approvalGated}
               icon={<SafetyCertificateOutlined />}
-              hint={bi(
-                '试运行实时校验审批闸门覆盖',
-                'Verified live during dry-run',
-              )}
+              hint={t('automationRules.dryRun')}
             />
           </Col>
-          <Col xs={24} sm={12} lg={6}>
+          <Col span={12} md={6}>
             <MetricTile
               testId="kpi-event-rules"
-              label={bi('声明式事件规则', 'Event Rules')}
+              label={t('automationRules.rules')}
               value={kpiStats.totalRules}
               icon={<ThunderboltOutlined />}
-              hint={bi(
-                `已启用 ${kpiStats.enabledRules} · 停用草稿 ${Math.max(0, kpiStats.totalRules - kpiStats.enabledRules)}`,
-                `Enabled ${kpiStats.enabledRules} · Disabled ${Math.max(0, kpiStats.totalRules - kpiStats.enabledRules)}`,
-              )}
+              hint={t('automationRules.ruleCounts', {
+                enabled: kpiStats.enabledRules,
+                disabled: rules.length - kpiStats.enabledRules,
+              }) + (rules.length < kpiStats.totalRules ? t('automationRules.loadedOnly') : '')}
             />
           </Col>
-          <Col xs={24} sm={12} lg={6}>
+          <Col span={12} md={6}>
             <MetricTile
               testId="kpi-storm-suppressions"
-              label={bi('风暴抑制次数', 'Storm Suppressions')}
+              label={bi('风暴抑制次数', 'Suppressed')}
               value={kpiStats.suppressedTotal}
               icon={<AlertOutlined />}
-              hint={bi(
-                `近 1 小时已触发 ${kpiStats.firesLastHourTotal} 次`,
-                `${kpiStats.firesLastHourTotal} fires in last hour`,
-              )}
+              hint={t('automationRules.recentFires', { fires: kpiStats.firesLastHourTotal })}
             />
           </Col>
         </Row>
 
         <Tabs
+          className="acf-ar-tabs"
           activeKey={activeTab}
+          tabBarGutter={20}
           onChange={(k) => setActiveTab(k as AutomationRulesTabKey)}
           data-testid="automation-main-tabs"
           items={[
@@ -2600,8 +2602,7 @@ export function AutomationRecipesAndRulesPage({
               label: (
                 <Space size={6}>
                   <FileTextOutlined />
-                  <span>{bi('运维流水线配方库', 'Operational Pipeline Recipes')}</span>
-                  <Tag>{kpiStats.totalRecipes}</Tag>
+                  <span>{t('automationRules.recipeTab')}</span>
                 </Space>
               ),
               children: recipesTabContent,
@@ -2611,13 +2612,7 @@ export function AutomationRecipesAndRulesPage({
               label: (
                 <Space size={6}>
                   <ThunderboltOutlined />
-                  <span>
-                    {bi(
-                      '声明式事件规则与风暴模拟',
-                      'Event Rules & Alert-Storm Simulator',
-                    )}
-                  </span>
-                  <Tag>{kpiStats.totalRules}</Tag>
+                  <span>{t('automationRules.ruleTab')}</span>
                 </Space>
               ),
               children: rulesTabContent,

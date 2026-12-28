@@ -53,14 +53,8 @@
   overflow-wrap: anywhere;
 }
 
-/* 共享表格把测宽行也加了 12px 上下留白，需保留测宽但不占可见行高。 */
-.exec-history .lpx-panel .ant-table-tbody > tr.ant-table-measure-row > td {
-  padding: 0 !important;
-  border: 0;
-}
-
 .exec-history .lpx-panel .ant-table-thead > tr > th,
-.exec-history .lpx-panel .ant-table-tbody > tr > td {
+.exec-history .lpx-panel .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td {
   padding: 10px 12px !important;
   font-variant-numeric: tabular-nums;
 }

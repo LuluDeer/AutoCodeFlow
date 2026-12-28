@@ -1,11 +1,6 @@
-import {
-  BadRequestException,
-  Injectable,
-  InternalServerErrorException,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import { SecretsCryptoService } from "../../../common/secrets/secrets-crypto.service";
 import { assertSafeHttpUrl } from "../../../common/utils/safe-http.util";
@@ -227,9 +222,9 @@ export class WebSearchService {
     actor?: WebSearchConfigActor,
   ): Promise<WebSearchConfigResponseDto> {
     if (!this.systemConfig) {
-      throw new InternalServerErrorException(
-        "SystemConfigService is not wired for WebSearchService",
-      );
+      throw new AppError("STATUS_INTERNAL_ERROR", {
+        detail: "SystemConfigService is not wired for WebSearchService",
+      });
     }
 
     const existingStored = await this.loadStoredConfigSafe();
@@ -266,9 +261,9 @@ export class WebSearchService {
     if (dto.allowedDomains !== undefined) {
       const parsed = parseStrictDomainList(dto.allowedDomains);
       if (parsed.invalid.length > 0) {
-        throw new BadRequestException(
-          `allowedDomains contains invalid domain(s): ${parsed.invalid.slice(0, 5).join(", ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `allowedDomains contains invalid domain(s): ${parsed.invalid.slice(0, 5).join(", ")}`,
+        });
       }
       allowedDomains = parsed.domains;
     }
@@ -277,9 +272,9 @@ export class WebSearchService {
     if (dto.blockedDomains !== undefined) {
       const parsed = parseStrictDomainList(dto.blockedDomains);
       if (parsed.invalid.length > 0) {
-        throw new BadRequestException(
-          `blockedDomains contains invalid domain(s): ${parsed.invalid.slice(0, 5).join(", ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `blockedDomains contains invalid domain(s): ${parsed.invalid.slice(0, 5).join(", ")}`,
+        });
       }
       blockedDomains = parsed.domains;
     }
@@ -310,9 +305,9 @@ export class WebSearchService {
         allowPrivateNetwork: this.allowPrivateNetwork(),
       });
     } else if (enabled && adapter.requiresEndpointUrl) {
-      throw new BadRequestException(
-        `Provider '${provider}' requires a valid endpointUrl when web search is enabled`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Provider '${provider}' requires a valid endpointUrl when web search is enabled`,
+      });
     }
 
     if (
@@ -321,9 +316,9 @@ export class WebSearchService {
       !endpointUrl &&
       !hasEffectiveKey
     ) {
-      throw new BadRequestException(
-        `Provider '${provider}' requires an apiKey when enabled with the default endpoint`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Provider '${provider}' requires an apiKey when enabled with the default endpoint`,
+      });
     }
 
     const nextStored: WebSearchStoredConfig = {
@@ -339,9 +334,9 @@ export class WebSearchService {
 
     const serialized = JSON.stringify(nextStored);
     if (serialized.length > WEB_SEARCH_MAX_CONFIG_JSON_BYTES) {
-      throw new BadRequestException(
-        `Web search configuration exceeds maximum serialized size (${WEB_SEARCH_MAX_CONFIG_JSON_BYTES} chars); reduce domain list entries`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Web search configuration exceeds maximum serialized size (${WEB_SEARCH_MAX_CONFIG_JSON_BYTES} chars); reduce domain list entries`,
+      });
     }
 
     await this.systemConfig.upsert(

@@ -939,7 +939,7 @@ test('执行器模式改版：中台操作台 PageHeader 去卡片化 + 1120 页
   const ready = readFileSync(resolve(here, 'components', 'ConsoleReadyPanel.tsx'), 'utf8');
   check(ready.includes('max-w-[1120px] px-6 py-5'), '中台操作台内容容器必须是 1120 页框');
   const approvals = readFileSync(resolve(here, 'components', 'ApprovalsPanel.tsx'), 'utf8');
-  check(approvals.includes('text-ui-lg font-semibold'), '审批摘要标题必须是主标题字阶');
+  check(approvals.includes('text-ui-base font-semibold'), '审批摘要标题必须与同页 section 标题同级（text-ui-base）');
   check(approvals.includes('formatLocaleDateTime'), '审批时间必须走本地化格式化');
   check(approvals.includes('aria-expanded={denyOpen}'), '拒绝理由必须点「拒绝」后才展开');
   const node = readFileSync(resolve(here, 'components', 'PersonalNodeCard.tsx'), 'utf8');

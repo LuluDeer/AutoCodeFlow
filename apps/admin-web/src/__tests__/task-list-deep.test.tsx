@@ -150,6 +150,23 @@ afterEach(() => {
 });
 
 describe('TaskListPage 筛选组合（QA-03 第二阶段）', () => {
+  it('筛选视图按需展开；临时收起并重新打开时保留未提交的名称', async () => {
+    renderPage();
+    const trigger = await screen.findByRole('button', { name: '筛选视图' });
+    const panel = document.getElementById(trigger.getAttribute('aria-controls')!);
+    expect(panel?.hidden).toBe(true);
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /保存视图/ }));
+    const input = screen.getByPlaceholderText('视图名称') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '发布前巡检' } });
+    fireEvent.click(trigger);
+    expect(panel?.hidden).toBe(true);
+    fireEvent.click(trigger);
+    expect(panel?.hidden).toBe(false);
+    expect(screen.getByDisplayValue('发布前巡检')).toBe(input);
+  });
+
   it('状态 + 触发方式组合筛选 → list 收到 {status, triggerType} 组合参数', async () => {
     renderPage();
     await screen.findAllByText(/备份\s*任务|巡检任务/);

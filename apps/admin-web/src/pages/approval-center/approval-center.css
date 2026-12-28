@@ -1,0 +1,241 @@
+/* Approval Center layout, source-tag containment & mobile responsive rhythm.
+ * Consumes `--acf-*` / `--cx-*` tokens exclusively (light & dark AA safe).
+ */
+
+.acf-ac-page {
+  min-width: 0;
+}
+
+.acf-ac-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3, 12px);
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-ac-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2, 8px);
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-ac-filter-source {
+  flex: 0 1 180px;
+  min-width: 150px;
+}
+
+.acf-ac-filter-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 280px;
+}
+
+.acf-ac-filter-age {
+  flex: 0 1 240px;
+  min-width: 210px;
+}
+
+.acf-ac-filter-age .ant-input-number-suffix {
+  color: var(--cx-ink-2);
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+}
+
+.acf-ac-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-3, 12px);
+  width: 100%;
+  min-width: 0;
+}
+
+/* Source tag inside table cell: strictly contained, never overflows into Title column */
+.acf-ac-source-tag.ant-tag {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  margin-inline-end: 0;
+}
+
+.acf-ac-title-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acf-ac-table .ant-table-tbody .acf-ac-title-cell .acf-ac-title-btn.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 0;
+  padding: 0;
+  height: auto;
+  min-height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.acf-ac-title-btn.ant-btn .acf-ac-title-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-ac-title-cell .ant-tag {
+  white-space: normal;
+  margin-inline-end: 0;
+}
+
+.acf-ac-table .ant-table-tbody > tr.ant-table-measure-row > td {
+  padding: 0 !important;
+  border: 0;
+}
+
+.acf-ac-meta,
+.acf-ac-summary {
+  width: 100%;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--cx-ink-2);
+}
+
+.acf-ac-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.acf-ac-summary {
+  font-size: var(--fs-sm);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+/* <= 768px: wrap approval-center tabs cleanly to eliminate AntD overflow-more overlap */
+@media (max-width: 768px) {
+  .acf-ac-page .acf-page-header .acf-page-header-row {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .acf-ac-page .acf-page-heading { display: contents; }
+  .acf-ac-page .acf-page-actions { grid-area: 1 / 2; }
+  .acf-ac-page .acf-page-desc { grid-column: 1 / -1; }
+
+  .acf-ac-table .ant-table-tbody > tr.ant-table-row > td:is(.ant-table-row-expand-icon-cell, .ant-table-selection-column),
+  .acf-ac-table .ant-table-thead > tr > th.ant-table-selection-column {
+    padding-inline: 0 !important;
+  }
+
+  /* 全局 button 触控最小高度会拉长展开图标。方形热区内保留居中的加减号。 */
+  .acf-ac-table button.ant-table-row-expand-icon {
+    min-height: 0;
+    margin: auto;
+    width: 40px;
+    height: 40px;
+    transform: none;
+  }
+
+  .acf-ac-table button.ant-table-row-expand-icon::before {
+    inset: calc(50% - .5px) 12px auto;
+  }
+
+  .acf-ac-table button.ant-table-row-expand-icon::after {
+    inset: 12px auto 12px calc(50% - .5px);
+  }
+
+  .acf-ac-table .ant-checkbox-wrapper {
+    min-height: 40px;
+    min-width: 40px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .acf-ac-table .ant-table-tbody .acf-ac-title-cell .acf-ac-title-btn.ant-btn {
+    margin: 0;
+    padding: 0;
+    height: auto;
+    min-height: 32px;
+    max-width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    font-size: var(--fs-base);
+  }
+
+  .acf-ac-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .acf-ac-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    transform: none !important;
+  }
+
+  .acf-ac-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations,
+  .acf-ac-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
+    display: none;
+  }
+
+  .acf-ac-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+    margin-inline-start: 0 !important;
+    margin-inline-end: 14px;
+    padding-block: 8px;
+  }
+
+  .acf-ac-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active {
+    box-shadow: inset 0 -2px 0 var(--acf-color-primary);
+  }
+}
+
+/* <= 640px: full-width responsive filter controls with zero overlap or clipping */
+@media (max-width: 640px) {
+  .acf-ac-filter-bar .acf-ac-filter-source,
+  .acf-ac-filter-bar .acf-ac-filter-search {
+    flex: 1 1 100%;
+    width: 100% !important;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .acf-ac-filter-bar .acf-ac-filter-age {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .acf-ac-filter-bar .ant-btn {
+    flex: 0 0 auto;
+  }
+
+  .acf-ac-batch-bar .ant-btn {
+    padding-inline: 8px;
+  }
+}

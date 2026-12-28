@@ -1,5 +1,5 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1253 > 900、buildSwimlaneModel@L786 函数体 311 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { ForbiddenException, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import type { DataSource } from "typeorm";
 
@@ -353,12 +353,16 @@ function normalizeActor(
   actor: RequestUser | null | undefined,
 ): NormalizedActor {
   if (!actor || typeof actor !== "object") {
-    throw new ForbiddenException("Authenticated caller context is required.");
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: "Authenticated caller context is required.",
+    });
   }
   if (isApiKeyUser(actor)) {
     const userId = parsePositiveInt(actor.userId);
     if (userId === null) {
-      throw new ForbiddenException("Invalid API key principal identity.");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Invalid API key principal identity.",
+      });
     }
     return {
       userId,
@@ -368,7 +372,9 @@ function normalizeActor(
   }
   const userId = parsePositiveInt(actor.id);
   if (userId === null) {
-    throw new ForbiddenException("Invalid user principal identity.");
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: "Invalid user principal identity.",
+    });
   }
   return {
     userId,
@@ -1515,9 +1521,9 @@ export class OrchestrationSwimlaneService {
       return run;
     }
 
-    throw new ForbiddenException(
-      `Caller does not have access to orchestration run ${runId}.`,
-    );
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: `Caller does not have access to orchestration run ${runId}.`,
+    });
   }
 
   private async hasNodeOwnership(

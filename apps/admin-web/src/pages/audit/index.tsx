@@ -1,19 +1,21 @@
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, Table, Select, Input, Button, Space, Tooltip, Modal, DatePicker } from 'antd';
 import type { TablePaginationConfig } from 'antd';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, LeftOutlined, RightOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { SearchOutlined, DownloadOutlined, LeftOutlined, RightOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 // resource 过滤器的完整选项集（外提：本页双顶格 + 守卫可单独 AST 扫描）
-import { buildResourceOptions } from './resourceOptions';
+import { auditActionLabel, buildResourceOptions, formatAuditResource } from './resourceOptions';
+import AuditFilterPanel, { type AuditFilters } from './AuditFilterPanel';
+import { formatDateTime } from '../../utils/timeFormat';
 import { buildAuditColumns } from './auditColumns';
-import { ACTION_LABEL_KEYS, RESULT_LABELS } from './auditMeta';
+import { ACTION_LABEL_KEYS, RESULT_LABELS, operatorText } from './auditMeta';
 import AuditMobileList from './AuditMobileList';
 import { auditEmptyNode, auditPagerState } from './auditEmptyState';
 // A-12: 审计 CSV 导出（GET /audit/export，携带当前筛选，axios blob 下载）
 // AUDIT-KEYSET: 列表请求也挪进 api 层——游标三态（undefined / '' / 非空）由
 // buildAuditListQuery 一处把关，页面不再手拼 URLSearchParams。
-import { listAuditActions, listAuditLogs } from '../../api/audit';
+import { listAuditActions, listAuditLogs, type AuditLog } from '../../api/audit';
 import AuditChainVerifyButton from './AuditChainVerifyButton';
 import { exportAuditCsvWithMeta, type AuditCsvExportMeta } from './auditChainApi';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
@@ -52,7 +54,6 @@ const ComplianceEvidenceExportModal = lazy(
   () => import('../../components/audit/ComplianceEvidenceExportModal'),
 );
 import './audit-page.css';
-import { StablePagingSwitch } from '../../components/StablePagingSwitch';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useListTableCompact } from '../task-list/useListTableCompact';
@@ -127,9 +128,14 @@ export default function AuditLogPage() {
   const [searchParams] = useSearchParams();
   const initialResource = searchParams.get('resource') ?? '';
   // AUTH-05: 新增 resourceId 精确筛选（与 resource 组成组合筛选）
-  const [filters, setFilters] = useState({ action: '', resource: initialResource, resourceId: '', username: '', result: '' as '' | 'success' | 'failure', startTime: undefined as string | undefined, endTime: undefined as string | undefined });
-  const [pending, setPending] = useState({ action: '', resource: initialResource, resourceId: '', username: '', result: '' as '' | 'success' | 'failure', startTime: undefined as string | undefined, endTime: undefined as string | undefined });
-  const [detailModal, setDetailModal] = useState<{ open: boolean; data?: Record<string, unknown>; action?: string }>({ open: false });
+  const [filters, setFilters] = useState<AuditFilters>({ action: '', username: '', result: '', resource: initialResource, resourceId: '' });
+  const [pending, setPending] = useState(filters);
+  const [detail, setDetail] = useState<AuditLog>();
+  const detailTrigger = useRef<HTMLElement | null>(null);
+  const viewDetail = useCallback((row: AuditLog, trigger: HTMLElement) => {
+    detailTrigger.current = trigger;
+    setDetail(row);
+  }, []);
   /**
    * §2.1「稳定翻页」开关——默认**关闭**（照 ExecutionsPage 范式）。
    *
@@ -301,19 +307,12 @@ export default function AuditLogPage() {
   };
 
   // 审计页的筛选是「草稿（pending）+ 点搜索才应用（filters）」两段式，故重置点
-  // 落在**应用**的瞬间：handleSearch / handleReset（见下）。四处输入框的
+  // 落在**应用**的瞬间：搜索、移除和重置共用入口。四处输入框的
   // onChange 只改草稿，不触发结果集变化，在那里重置游标是空操作、且会让
   // "翻了页但没点搜索"时意外丢栈。
-  const handleSearch = () => {
+  const applyFilters = (next: AuditFilters) => {
     setPage(1);
-    setFilters(pending);
-    resetCursorStack(stablePaging);
-  };
-  const handleReset = () => {
-    const e = { action: '', resource: '', resourceId: '', username: '', result: '' as '' | 'success' | 'failure', startTime: undefined as string | undefined, endTime: undefined as string | undefined };
-    setPending(e); setFilters(e); setPage(1);
-    // §2.1：清除筛选 = 全新的结果集，游标必须一起归零（否则会带着旧筛选的
-    // 游标去翻新结果集，得到错乱内容）。按当前模式重置到对应首页。
+    setFilters(next);
     resetCursorStack(stablePaging);
   };
 
@@ -354,16 +353,6 @@ export default function AuditLogPage() {
     { label: t('audit.range.30d'), value: [dayjs().subtract(30, 'day'), dayjs()] as [Dayjs, Dayjs] },
   ];
 
-  // AUDIT-HASFILTERS（审计 P2，2026-10-17）：判据必须读**已应用**的 filters，
-  // 不能读 pending（表单里还没点「查询」的草稿值）。
-  //
-  // 缺陷现场：hasFilters 读 pending，而列表查询与 CSV 导出都用 filters。于是
-  // 用户在输入框里敲了个用户名但没点查询时，「重置」按钮就出现了（列表其实
-  // 没筛选），点重置只是清空草稿；更糟的是此时点导出，导出的仍是**无筛选**
-  // 的全量数据，而按钮存在本身在暗示「当前有筛选」。反过来，应用筛选后若
-  // 再改草稿回空，按钮消失但列表仍是筛选态。
-  const hasFilters = !!(filters.action || filters.resource || filters.resourceId || filters.username || filters.result || filters.startTime || filters.endTime);
-
   /**
    * 表格分页配置：keyset 模式 = `false`（页码器整体消失，改由下方自绘
    * 「上一页 / 下一页」承担），OFFSET 模式 = 原有配置（逐字节不变）。
@@ -391,10 +380,8 @@ export default function AuditLogPage() {
       };
 
   const columns = useMemo(
-    () => buildAuditColumns(t, isCompactTable, {
-      onViewDetail: (data, action) => setDetailModal({ open: true, data, action }),
-    }),
-    [t, isCompactTable],
+    () => buildAuditColumns(t, isCompactTable, { onViewDetail: viewDetail }),
+    [t, isCompactTable, viewDetail],
   );
 
 
@@ -406,7 +393,7 @@ export default function AuditLogPage() {
         title={t('audit.title')}
         description={t('audit.description')}
         extra={
-          <Space size={8}>
+          <Space size={8} wrap>
             <AuditChainVerifyButton />
             <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
               {t('audit.action.export')}
@@ -454,10 +441,10 @@ export default function AuditLogPage() {
       )}
 
       <section className="cx-card">
-        {/* 筛选：与表格同卡，按 8px 折行（此前是一条裸控件带，控件间距与页面
-            栅格无关，窄屏直接挤出视口）。 */}
-        <div className="cx-toolbar">
-          <div className="cx-toolbar-row">
+        <AuditFilterPanel filters={filters} pending={pending} mobile={isMobile} stablePaging={stablePaging}
+          onTogglePaging={toggleStablePaging} onApply={applyFilters} onDraft={setPending}>
+          {(handleSearch) => <>
+          <div className="cx-toolbar-row audit-filter-row--primary" role="group" aria-label={t('audit.filter.target')}>
         {/* R67-A1：action 过滤器 = **可发现**下拉（首屏拉一次 /audit/actions）。
             此前是纯自由文本输入框：动作已有 61 个（19 个域），用户必须先把动作名
             背下来才筛得到——"能筛、筛不到"。
@@ -491,7 +478,7 @@ export default function AuditLogPage() {
           }}
           placeholder={t('audit.filter.keyword')}
           aria-label={t('audit.filter.keyword')}
-          style={{ width: 260 }}
+          className="audit-filter-action"
           allowClear
           notFoundContent={null}
           // 选项可能为空（后端失败 / 空库 / 无历史动作）：不渲染"无数据"浮层。
@@ -513,8 +500,8 @@ export default function AuditLogPage() {
           aria-label={t('audit.filter.operator')}
           value={pending.username}
           onChange={(e) => setPending((p) => ({ ...p, username: e.target.value }))}
-          onPressEnter={handleSearch}
-          style={{ width: 140 }}
+          onPressEnter={(event) => { event.preventDefault(); handleSearch(); }}
+          className="audit-filter-operator"
           allowClear
         />
         {/* 与 action 同构：mode="tags" 同时给「从完整清单点选」+「直接输入任意 token」
@@ -529,7 +516,7 @@ export default function AuditLogPage() {
           virtual={false}
           placeholder={t('audit.filter.resourceType')}
           aria-label={t('audit.filter.resourceType')}
-          style={{ width: 160 }}
+          className="audit-filter-resource"
           allowClear
           notFoundContent={null}
         />
@@ -539,10 +526,12 @@ export default function AuditLogPage() {
           aria-label={t('audit.filter.resourceId')}
           value={pending.resourceId}
           onChange={(e) => setPending((p) => ({ ...p, resourceId: e.target.value }))}
-          onPressEnter={handleSearch}
-          style={{ width: 160 }}
+          onPressEnter={(event) => { event.preventDefault(); handleSearch(); }}
+          className="audit-filter-resource-id"
           allowClear
         />
+          </div>
+          <div className="cx-toolbar-row audit-filter-row--secondary" role="group" aria-label={t('audit.filter.scope')}>
         {/* result 筛选（成功/失败），列表与 CSV 导出同滤 */}
         <Select
           placeholder={t('audit.filter.result')}
@@ -550,7 +539,7 @@ export default function AuditLogPage() {
           value={pending.result || undefined}
           onChange={(v) => setPending((p) => ({ ...p, result: v ?? '' }))}
           allowClear
-          style={{ width: 120 }}
+          className="audit-filter-result"
         >
           <Option value="success">{resultLabels.success}</Option>
           <Option value="failure">{resultLabels.failure}</Option>
@@ -569,6 +558,8 @@ export default function AuditLogPage() {
         <Tooltip title={t('audit.range.timeHint')}>
           <DatePicker.RangePicker
             presets={rangePresets}
+            classNames={{ popup: { root: 'audit-range-popup' } }}
+            value={pending.startTime && pending.endTime ? [dayjs(pending.startTime), dayjs(pending.endTime)] : null}
             allowClear
             onChange={(dates) => {
               // range 两端齐全才算时间筛选生效；clear 后 dates=null → 两个
@@ -586,17 +577,15 @@ export default function AuditLogPage() {
           />
         </Tooltip>
         <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>{t('audit.action.search')}</Button>
-        {hasFilters && <Button icon={<ReloadOutlined />} onClick={handleReset}>{t('audit.action.reset')}</Button>}
-        <div className="cx-toolbar-spacer" />
-        <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('audit.stablePaging')} hint={t('audit.stablePaging.hint')} ariaLabel={t('audit.stablePaging.aria')} />
           </div>
-        </div>
+          </>}
+        </AuditFilterPanel>
         <div className="cx-card-body cx-card-body--table">
       {isMobile ? (
         <AuditMobileList
           rows={rows}
           emptyNode={auditEmptyNode(error, isLoading, t('audit.empty'))}
-          onViewDetail={(data, action) => setDetailModal({ open: true, data, action })}
+          onViewDetail={viewDetail}
           t={t}
         />
       ) : (
@@ -663,16 +652,24 @@ export default function AuditLogPage() {
       <Modal
         className="audit-detail-modal"
         title={t('audit.modal.detail')}
-        open={detailModal.open}
-        onCancel={() => setDetailModal({ open: false })}
+        open={!!detail}
+        onCancel={() => setDetail(undefined)}
+        focusable={{ focusTriggerAfterClose: false }}
+        afterClose={() => detailTrigger.current?.focus({ preventScroll: true })}
         footer={null}
+        centered
         width={600}
         destroyOnHidden
       >
+        {detail && <div className="audit-detail-context">
+          <strong>{auditActionLabel(detail.action, t).label}</strong>
+          <span>{formatAuditResource(detail.resource, t)} · {detail.resourceId || '—'}</span>
+          <span>{operatorText(detail) || t('audit.operator.system')} · {formatDateTime(detail.createdAt)}</span>
+        </div>}
         <AuditDetailFooter
-          action={detailModal.action}
-          detail={detailModal.data}
-          onRetryDone={() => { void refetch(); setDetailModal({ open: false }); }}
+          action={detail?.action}
+          detail={detail?.detail}
+          onRetryDone={() => { void refetch(); setDetail(undefined); }}
         />
       </Modal>
       {complianceExportOpen ? (

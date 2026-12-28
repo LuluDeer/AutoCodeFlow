@@ -61,6 +61,7 @@ export function TableDensityToggle({
       data-testid={testId}
       data-density-value={value}
       className={className ? `acf-density-toggle ${className}` : 'acf-density-toggle'}
+      style={{ boxSizing: 'border-box' }}
     >
       <span className="acf-density-toggle__icon" aria-hidden="true">
         <ColumnHeightOutlined />

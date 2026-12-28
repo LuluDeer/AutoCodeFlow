@@ -85,7 +85,9 @@ test.describe('R16 真浏览器缺陷验收', () => {
     await page.goto('/tasks');
     await expect(page.locator('.ant-table')).toBeVisible({ timeout: 15_000 });
     // 等数据行渲染：行未落地前表格只有表头，宽度不代表真实布局。
-    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible({ timeout: 15_000 });
+    // AntD 5 在 tbody 首行插入隐藏的 ant-table-measure-row（aria-hidden），
+    // 故必须选 .ant-table-row 而非任意 tr，否则会一直命中隐藏的测量行。
+    await expect(page.locator('.ant-table-tbody .ant-table-row').first()).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(300);
 
     const m = await page.evaluate(() => {
@@ -165,7 +167,7 @@ test.describe('R16 真浏览器缺陷验收', () => {
     await page.setViewportSize({ width: 1024, height: 800 });
     await prepare(page);
     await page.goto('/users');
-    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ant-table-tbody .ant-table-row').first()).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(300);
     const m = await page.evaluate(() => {
       const content = document.querySelector('.ant-table-content') as HTMLElement;
@@ -210,7 +212,7 @@ test.describe('R16 布局数字固化（R17 task-68：1280/375）', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await prepare(page);
     await page.goto('/tasks');
-    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ant-table-tbody .ant-table-row').first()).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(300);
     const m = await page.evaluate(() => {
       const content = document.querySelector('.ant-table-content') as HTMLElement;

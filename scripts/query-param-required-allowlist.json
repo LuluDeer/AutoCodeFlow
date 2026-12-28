@@ -67,6 +67,38 @@
     "GET /kb-docs/export :: format": {
       "class": "undecidable",
       "reason": "DTO @Query() 绑定（ExportKbDocsQueryDto），@IsIn(KB_DOC_EXPORT_FORMATS) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /capability-installations/{id}/revisions/diff :: from": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffCapabilityRevisionsQueryDto），from 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；handler 传给 history.diffRevisions，契约 required 与运行期一致"
+    },
+    "GET /capability-installations/{id}/revisions/diff :: to": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffCapabilityRevisionsQueryDto），to 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /orchestration-graphs/{id}/revisions/diff :: from": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffOrchestrationRevisionsQueryDto），from 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /orchestration-graphs/{id}/revisions/diff :: to": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffOrchestrationRevisionsQueryDto），to 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /tasks/executions/compare :: baseId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（CompareExecutionsQueryDto），baseId 非可选 string，@IsUuidShape() 必填，缺参恒 400；对比基线执行 ID 不可省略，契约 required 与运行期一致"
+    },
+    "GET /tasks/executions/compare :: targetId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（CompareExecutionsQueryDto），targetId 非可选 string，@IsUuidShape() 必填，缺参恒 400；对比目标执行 ID 不可省略，契约 required 与运行期一致"
+    },
+    "GET /artifacts/hub/preview :: source": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ArtifactHubPreviewQueryDto），source 非可选 ArtifactHubSource，@IsIn(ARTIFACT_HUB_SOURCES) 必填，缺参 400；按来源校验访问权限前必须知道来源，契约 required 与运行期一致"
+    },
+    "GET /artifacts/hub/preview :: id": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ArtifactHubPreviewQueryDto），id 非可选 string，@IsString+@IsUuidShape() 必填，缺参 400；定位单条交付物必须给出主键 UUID，契约 required 与运行期一致"
     }
   }
 }

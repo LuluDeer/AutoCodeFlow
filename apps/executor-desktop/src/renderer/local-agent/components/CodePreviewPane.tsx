@@ -155,7 +155,7 @@ function CodePreviewSaveAsButton({ saving, onSaveAs }: {
   return (
     <button
       type="button"
-      className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+      className="inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
       title={label}
       aria-label={label}
       aria-busy={saving}
@@ -266,7 +266,7 @@ function CodePreviewOpenExternalButton({ opening, disabledReason, onOpen }: {
   return (
     <button
       type="button"
-      className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+      className="inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
       title={disabledReason ?? (opening ? tOpenExternal('openExternal.opening') : label)}
       aria-label={label}
       aria-busy={opening}
@@ -377,7 +377,7 @@ export function CodePreviewPane({
     <button
       type="button"
       className={cn(
-        'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
+        'inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
         softWrap
           ? 'bg-card-selected text-fg-primary font-medium'
           : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
@@ -396,7 +396,7 @@ export function CodePreviewPane({
     <button
       type="button"
       className={cn(
-        'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
+        'inline-flex h-6 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
         copied
           ? 'bg-success-soft text-success font-medium'
           : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
@@ -431,7 +431,7 @@ export function CodePreviewPane({
   const revealButton = onReveal ? (
     <button
       type="button"
-      className="inline-flex h-6 items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+      className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
       disabled={!revealReady}
       title={revealLabel}
       aria-label={revealLabel}
@@ -446,7 +446,7 @@ export function CodePreviewPane({
     <button
       ref={fullscreenTriggerRef}
       type="button"
-      className="inline-flex h-6 items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+      className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
       title={fullscreenEnterLabel}
       aria-label={fullscreenEnterLabel}
       aria-haspopup="dialog"
@@ -461,7 +461,7 @@ export function CodePreviewPane({
   const fullscreenExitButton = (
     <button
       type="button"
-      className="inline-flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-card px-2 text-ui-xs font-medium text-fg-primary transition-colors hover:bg-menu-hover cursor-pointer"
+      className="inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1 rounded-md border border-border-subtle bg-card px-2 text-ui-xs font-medium text-fg-primary transition-colors hover:bg-menu-hover cursor-pointer"
       title={fullscreenExitLabel}
       aria-label={fullscreenExitLabel}
       data-testid="code-preview-fullscreen-exit"
@@ -475,7 +475,7 @@ export function CodePreviewPane({
   const closeButton = onClose ? (
     <button
       type="button"
-      className="inline-flex h-6 items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+      className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
       title={closeLabel}
       aria-label={closeLabel}
       data-testid="code-preview-close"
@@ -566,9 +566,9 @@ export function CodePreviewPane({
           data-path={path}
           data-binary={binary ? 'true' : undefined}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-card px-2.5 py-1.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border-subtle bg-card px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-2">{pathMeta}</div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               {wrapButton}
               {copyButton}
               {saveAsButton}

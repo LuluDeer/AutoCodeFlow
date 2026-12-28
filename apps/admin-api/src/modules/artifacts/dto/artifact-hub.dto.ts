@@ -13,6 +13,7 @@ import {
 
 import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { redactAttachmentText } from "../../agent/attachments/agent-attachments.redactor";
+import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 
 /** 统一交付物中心的三大聚合数据源。 */
 export const ARTIFACT_HUB_SOURCES = [
@@ -650,8 +651,9 @@ export function truncateUtf8Bytes(
   return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
 }
 
-const HUB_PEM_KEY_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+/** 候选 PEM 护甲块；是否私钥由共享实现 `sanitizeSecrets` 裁决，不复制规则字面量。 */
+const HUB_PEM_BLOCK_CANDIDATE_RE =
+  /-----BEGIN [^-]*-----[\s\S]*?-----END [^-]*-----/g;
 const HUB_REDACT_CHUNK_CHARS = 1_024;
 
 /** 分块凭据脱敏 + 256KB UTF-8 截断（防超长单行触发正则二次回溯）。 */
@@ -664,7 +666,11 @@ export function redactAndBoundArtifactText(
   let redacted = false;
   let working = pre.text;
   if (working.includes("PRIVATE KEY-----")) {
-    const next = working.replace(HUB_PEM_KEY_RE, "[REDACTED_PRIVATE_KEY]");
+    const next = working.replace(HUB_PEM_BLOCK_CANDIDATE_RE, (block) =>
+      sanitizeSecrets(block) === "[REDACTED_PEM]"
+        ? "[REDACTED_PRIVATE_KEY]"
+        : block,
+    );
     if (next !== working) redacted = true;
     working = next;
   }

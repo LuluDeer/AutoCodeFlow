@@ -8,6 +8,71 @@
  *  - Verified AA contrast (>= 4.5:1) in both light (:root) and dark ([data-theme="dark"]) themes.
  */
 
+/* Match the existing 26px shell window controls. */
+.wb-head-actions button:not([role="menuitem"]),
+.wb-head [data-testid="wb-sidebar-toggle"] {
+  min-width: 26px;
+  min-height: 26px;
+}
+
+.wb-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  padding: 4px 10px;
+  max-height: 45vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-panel);
+}
+
+.wb-context-bar button,
+.wb-artifact-body .acf-eap-pane button,
+.wb-artifact-body [role="tab"] {
+  min-height: 26px;
+  min-width: 26px;
+}
+
+.wb-context-bar [data-testid="local-change-filmstrip"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wb-context-bar [data-testid="local-change-filmstrip"][data-collapsed="false"] {
+  flex-basis: 100%;
+}
+
+.wb-context-tools {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.wb-context-tools > button { white-space: nowrap; }
+
+.wb-artifact-body { container-type: inline-size; }
+
+/* Keep the conversation mounted and at its natural width so a draft and the
+   scroll position survive a narrow preview and subsequent resize. */
+@container (max-width: 789px) {
+  .wb-artifact-body:has(> .wb-artifact-side) > .wb-artifact-chat { visibility: hidden; }
+  .wb-artifact-body > .wb-artifact-side {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    background-color: var(--surface-panel);
+  }
+}
+
 /* ============================================================================
  * 1. Local Workspace Rules Drawer (.acf-lwr-*)
  * ========================================================================== */
@@ -65,7 +130,7 @@
   padding: 3px 8px;
   border-radius: var(--radius-pill);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   line-height: 1.35;
   border: 1px solid var(--border-subtle);
   transition:
@@ -139,7 +204,7 @@
   background-color: var(--log-bg);
   color: var(--log-fg);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -191,7 +256,7 @@
   height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   font-weight: 500;
   color: var(--fg-secondary);
   background-color: transparent;
@@ -250,7 +315,7 @@
 /* Markdown formatted renderer */
 .acf-eap-markdown {
   color: var(--fg-primary);
-  font-size: var(--text-sm);
+  font-size: var(--ui-text-caption);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -273,17 +338,17 @@
 }
 
 .acf-eap-markdown h1 {
-  font-size: var(--text-xl);
+  font-size: var(--ui-text-xl);
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .acf-eap-markdown h2 {
-  font-size: var(--text-lg);
+  font-size: var(--ui-text-lg);
 }
 
 .acf-eap-markdown h3 {
-  font-size: var(--text-base);
+  font-size: var(--ui-text-base);
 }
 
 .acf-eap-markdown p {
@@ -342,7 +407,7 @@
   padding: 4px 10px;
   border-bottom: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--ui-text-xs);
   color: var(--log-dim);
 }
 
@@ -350,7 +415,7 @@
   margin: 0;
   padding: 10px 12px;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   line-height: 1.55;
   overflow-x: auto;
   color: var(--log-fg);
@@ -366,7 +431,7 @@
 .acf-eap-md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
 }
 
 .acf-eap-md-table th,
@@ -385,7 +450,7 @@
 /* JSON Pretty Tree & Code */
 .acf-eap-json-tree {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   line-height: 1.6;
   padding: 10px 12px;
   border-radius: var(--radius-code);
@@ -445,7 +510,7 @@
   background-color: var(--bg-surface);
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   line-height: 1.55;
 }
 
@@ -526,7 +591,7 @@
   background-color: var(--log-bg);
   color: var(--log-fg);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--ui-text-sm);
   line-height: 1.55;
   overflow: auto;
 }

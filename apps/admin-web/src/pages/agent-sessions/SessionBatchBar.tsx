@@ -5,7 +5,9 @@
  * sessionBatch.ts。桌面表格与移动卡片共用这一条（页面放在两形态之前）。
  */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Space, Typography } from 'antd';
+import { Alert, Button, Typography } from 'antd';
+import type { AgentBudget } from '../../api/agent';
+import { budgetValues } from './sessionLabels';
 import type { TFunction } from 'i18next';
 import type { SessionBatchController } from './useSessionBatch';
 import type { BatchAction } from './sessionBatch';
@@ -33,7 +35,7 @@ export function SessionBatchConfirmBody({
   t,
 }: SessionBatchConfirmBodyProps) {
   return (
-    <div data-testid="session-batch-confirm">
+    <div data-testid="session-batch-confirm" style={{ overflowWrap: 'anywhere' }}>
       <p style={{ marginBottom: 8 }}>{t('agents.batch.confirmProcess', { count: eligibleCount })}</p>
       <p style={{ marginBottom: 8 }}>
         {action === 'cancel'
@@ -111,7 +113,7 @@ function SessionBatchResultAlert({ batch }: { batch: SessionBatchController }) {
 }
 
 /** 批量操作条：已选 N 项 / 全选本页 / 反选 / 清除选择 / 可取消 X · 可恢复 Y / 批量取消 / 批量恢复。 */
-export default function SessionBatchBar({ batch }: { batch: SessionBatchController }) {
+export default function SessionBatchBar({ batch, budget }: { batch: SessionBatchController; budget?: AgentBudget | null }) {
   const { t } = batch;
   const hasSelection = batch.selectedCount > 0;
   const prevCountRef = useRef(batch.selectedCount);
@@ -139,31 +141,35 @@ export default function SessionBatchBar({ batch }: { batch: SessionBatchControll
       data-has-selection={hasSelection ? 'true' : 'false'}
       aria-label={t('agents.batch.barLabel')}
       className={hasSelection ? 'acf-session-batch-bar acf-session-batch-bar--active' : 'acf-session-batch-bar'}
-      style={{ marginBottom: 8 }}
     >
-      <Space size={8} wrap>
+      <div className="as-batch-row">
+        {!hasSelection && budget && <details className="as-budget">
+          <summary>{t('agents.budgetHeading')}</summary>
+          <div>{t('agents.budgetLabel', budgetValues(budget))}</div>
+        </details>}
         <Text
           strong
+          aria-live="polite"
           data-testid="session-batch-count"
           data-count-pulse={pulseSeq}
           className={countBumpClass}
         >
           {t('agents.batch.selected', { count: batch.selectedCount })}
         </Text>
-        <Button size="small" data-testid="session-batch-select-all" disabled={batch.busy} onClick={batch.selectAll}>
+        <Button size="small" type={hasSelection ? 'default' : 'link'} data-testid="session-batch-select-all" disabled={batch.busy} onClick={batch.selectAll}>
           {t('agents.batch.selectAll')}
         </Button>
-        <Button size="small" data-testid="session-batch-invert" disabled={batch.busy} onClick={batch.invert}>
+        {hasSelection && <Button size="small" data-testid="session-batch-invert" disabled={batch.busy} onClick={batch.invert}>
           {t('agents.batch.invert')}
-        </Button>
-        <Button
+        </Button>}
+        {hasSelection && <Button
           size="small"
           data-testid="session-batch-clear"
           disabled={batch.busy || batch.selectedCount === 0}
           onClick={batch.clearSelection}
         >
           {t('agents.batch.clear')}
-        </Button>
+        </Button>}
         {/* 未选择任何行时只给选择入口：动作按钮与口径文案待有选择后再出现（避免无意义可点） */}
         {hasSelection && (
           <span className="acf-session-batch-actions" data-testid="session-batch-actions">
@@ -191,7 +197,7 @@ export default function SessionBatchBar({ batch }: { batch: SessionBatchControll
             </Button>
           </span>
         )}
-      </Space>
+      </div>
       <SessionBatchResultAlert batch={batch} />
     </section>
   );

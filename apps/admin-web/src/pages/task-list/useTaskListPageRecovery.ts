@@ -49,9 +49,27 @@ export function useTaskListPageRecovery({
 
   const navKey = `${page}:${pageSize}:${cursorIndex}`;
   const prevNavKeyRef = useRef(navKey);
+  /** 换页后待复位的滚动标记：等新一页数据落地再滚，避免被数据刷新时的滚动回弹抢回。 */
+  const pendingScrollRef = useRef(false);
   useEffect(() => {
     if (prevNavKeyRef.current === navKey) return;
     prevNavKeyRef.current = navKey;
-    document.querySelector<HTMLElement>('[data-testid="tasklist-panel"]')?.scrollIntoView?.({ block: 'start' });
+    pendingScrollRef.current = true;
   }, [navKey]);
+
+  // 页码器在列表底部，点击时浏览器会先把页码按钮滚进视口；若在 navKey 变化
+  // 当拍就 scrollIntoView，随后新页数据落地（skeleton → 数据行）时 scrollY
+  // 会被拉回底部（实测 592），首行再次被顶出视口。等 loading 结束并在下一帧
+  // 复位，让滚动复位成为最后一次滚动；instant 绕开全局平滑滚动动画。
+  useEffect(() => {
+    if (!pendingScrollRef.current || loading || error) return;
+    pendingScrollRef.current = false;
+    const frame = requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('[data-testid="tasklist-panel"]')?.scrollIntoView?.({
+        block: 'start',
+        behavior: 'instant',
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [navKey, loading, error]);
 }

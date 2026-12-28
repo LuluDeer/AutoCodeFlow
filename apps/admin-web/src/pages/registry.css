@@ -1,0 +1,86 @@
+.registry-page .cx-res-cmd {
+  margin-block-end: 16px;
+}
+
+.registry-page .cx-res-cmd-head {
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.registry-page .cx-res-cmd-note {
+  font-size: 12px;
+}
+
+.registry-page .cx-res-cmd-code,
+.registry-page .ant-typography code,
+.registry-page .cx-res-cmd-title,
+.registry-publish code {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.registry-page .registry-install {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.registry-page .registry-install code {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  color: var(--cx-ink-2);
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border);
+}
+
+.registry-page .registry-copy-action {
+  flex-shrink: 0;
+}
+
+:is(.registry-page, .registry-publish) button.ant-typography-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  margin: 0;
+  font-size: 14px;
+  border-radius: var(--acf-radius-sm);
+}
+
+.registry-page .registry-copy-action button.ant-typography-copy {
+  padding-inline: 10px;
+  border: 1px solid var(--cx-border);
+  font-size: 13px;
+}
+
+:is(.registry-page, .registry-publish) button.ant-typography-copy:is(:hover, :focus-visible) {
+  background: var(--cx-surface-2);
+}
+
+:is(.registry-page, .registry-publish) button.ant-typography-copy:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  :is(.registry-page, .registry-publish) button.ant-typography-copy {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .registry-page .ant-card .registry-install {
+    margin-block-start: 4px;
+  }
+
+  .registry-page .ant-card .registry-install button {
+    border: 1px solid var(--cx-border);
+  }
+}

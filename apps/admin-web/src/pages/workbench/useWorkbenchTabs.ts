@@ -16,6 +16,7 @@ export const ALT_KEYCAP_HOLD_DELAY_MS = 180;
 
 export type WorkbenchTabStatus =
   | 'running'
+  | 'waiting_approval'
   | 'waiting_input'
   | 'succeeded'
   | 'failed'
@@ -92,7 +93,7 @@ export function normalizeWorkbenchTabStatus(raw?: string | null): WorkbenchTabSt
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (!s) return 'idle';
   if (s === 'running' || s === 'started' || s === 'queued') return 'running';
-  if (s === 'waiting_input') return 'waiting_input';
+  if (s === 'waiting_input' || s === 'waiting_approval') return s;
   if (s === 'succeeded' || s === 'completed') return 'succeeded';
   if (s === 'failed' || s === 'error' || s === 'aborted' || s === 'budget_exceeded') return 'failed';
   if (s === 'pending') return 'pending';
@@ -105,7 +106,7 @@ function makeDraftTabId(): string {
 }
 
 function isPriorityStatus(status: WorkbenchTabStatus): boolean {
-  return status === 'running' || status === 'waiting_input';
+  return status === 'running' || status === 'waiting_input' || status === 'waiting_approval';
 }
 
 /** 超出 8 个标签时按 LRU 淘汰一个非激活标签（优先保留 running / waiting_input）。 */

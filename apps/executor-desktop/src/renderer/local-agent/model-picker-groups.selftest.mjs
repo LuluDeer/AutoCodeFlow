@@ -178,6 +178,7 @@ const provider = (over = {}) => ({
   const lucide = createLucideStub(createElement);
   const landingModule = loadTs(resolve(here, 'components', 'WorkbenchLanding.tsx'), {
     react,
+    '../../i18n': { getRendererLocale: () => 'zh' },
     '../../ui': ui,
     'lucide-react': lucide,
     '../texts': { lt: T },
@@ -275,7 +276,14 @@ try {
     ok(opts.every((o) => o.props['data-testid'] === 'wb-model-option'), '既有 wb-model-option testid 兼容');
     ok(nodesOf(opts[5]).some((n) => n.props?.['data-testid'] === 'wb-model-option-reason'), '不可用 option（禁用供应商）渲染 reason 文案');
     ok(!nodesOf(opts[2]).some((n) => n.props?.['data-testid'] === 'wb-model-option-reason'), '可用次模型不渲染 reason 文案');
-    ok(nodesOf(tree).some((n) => n.props?.['data-testid'] === 'wb-model-search'), '模型选择器提供搜索框');
+    const input = nodesOf(tree).find((n) => n.props?.['data-testid'] === 'wb-model-search');
+    eq(input.props.autoFocus, true, '模型选择器打开后立即输入，无需额外 Tab');
+    eq(input.props.role, 'combobox', '搜索框标注为组合框');
+    eq(input.props['aria-controls'], listboxOf(tree).props.id, '搜索框关联模型列表');
+    eq(input.props['aria-activedescendant'], opts[1].props.id, '搜索框读出当前模型');
+    const ime = keydown('Enter');
+    input.props.onKeyDown({ ...ime, nativeEvent: { isComposing: true } });
+    eq(modelLog, [], '输入法确认时不提前选择或关闭模型');
     ok(nodesOf(tree).some((n) => n.props?.['data-testid'] === 'wb-model-refresh-probe'), '模型选择器提供 Refresh Probe 按钮');
 
     let triggerFocused = 0;

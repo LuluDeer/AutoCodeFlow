@@ -14,10 +14,9 @@
  *   5. NlIntentShortcutStrip — zero-token natural language intent shortcut chips as the user types;
  *   6. Pending prompt prefill listener for cross-panel diagnostic handoff.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookMarked, Eye, GitFork } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookMarked, ChevronDown, Eye, GitFork, SlidersHorizontal } from 'lucide-react';
 import { getRendererLocale } from '../../i18n';
-import { requestTabSwitch } from '../../tab-switch';
 import { cn } from '../../ui';
 import EmbeddedArtifactPreviewPane, {
   type ArtifactPreviewKind,
@@ -28,7 +27,6 @@ import {
   buildWorkspaceRulesAddendum,
   WORKSPACE_RULES_STORAGE_PREFIX,
 } from '../../components/LocalWorkspaceRulesDrawer';
-import SmartErrorDetectorBanner from '../../components/SmartErrorDetectorBanner';
 import { NlIntentShortcutStrip } from '../../components/shell/NlIntentShortcutStrip';
 import {
   DESKTOP_WORKBENCH_PREFILL_EVENT,
@@ -36,7 +34,6 @@ import {
   dispatchDesktopNlIntent,
   drainPendingWorkbenchPrefill,
   notifyActiveWorkspaceChanged,
-  requestEmployeePrefill,
   requestOpenWorkspaceRules,
   type PrefillPromptDetail,
 } from '../../components/shell/desktop-workstation-events';
@@ -47,7 +44,6 @@ import * as localAgentApi from '../api';
 import type { LocalStep } from '../types';
 import { callRevertFile, hasRevertBridge, revertErrorText } from '../texts-revert';
 import { callRewindToCheckpoint, hasRewindBridge } from '../rewind-bridge';
-import { detectErrorSnippet, type DetectedErrorSnippet } from '../../utils/smart-error-detector';
 import ConversationPaneImpl, { type ConversationPaneProps } from './ConversationPane';
 import LocalSnippetsPopover from './LocalSnippetsPopover';
 import {
@@ -59,6 +55,7 @@ import {
 import {
   LocalHooksAndMcpDrawer,
   LocalHooksAndMcpPill,
+  summarizeHooksAndMcpCounts,
   type DryRunHookInput,
   type DryRunHookResult,
   type LoadedLocalHooksConfig,
@@ -239,9 +236,12 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
   const [revertedPaths, setRevertedPaths] = useState<Set<string>>(() => new Set());
   const [revertingTurn, setRevertingTurn] = useState(false);
   const [revertingPaths, setRevertingPaths] = useState<string[]>([]);
-  const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(null);
   const [rulesVersion, setRulesVersion] = useState(0);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsToggle = useRef<HTMLButtonElement>(null);
+  const previewToggle = useRef<HTMLButtonElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [loadedFileContents, setLoadedFileContents] = useState<Record<string, string>>({});
   const [backgroundJobs, setBackgroundJobs] = useState<LocalJobSnapshot[]>([]);
@@ -443,8 +443,8 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
     setRevertedPaths(new Set());
     setRevertingTurn(false);
     setRevertingPaths([]);
-    setDismissedErrorKey(null);
     setPreviewOpen(false);
+    setToolsOpen(false);
     setSelectedArtifactId(null);
     setLoadedFileContents({});
     setHooksConfig(null);
@@ -632,43 +632,22 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
     [props.message, props.onMessageChange],
   );
 
+  const closePreview = useCallback((): void => {
+    setPreviewOpen(false);
+    previewToggle.current?.focus();
+  }, []);
+
   const handleToggleArtifactPreview = useCallback((): void => {
+    if (previewOpen) return closePreview();
     if (previewableArtifacts.length === 0) return;
-    setPreviewOpen((prev) => {
-      const next = !prev;
-      if (next && !selectedArtifactId && previewableArtifacts[0]) {
-        setSelectedArtifactId(previewableArtifacts[0].id);
-      }
-      return next;
-    });
-  }, [previewableArtifacts, selectedArtifactId]);
+    if (!selectedArtifactId) setSelectedArtifactId(previewableArtifacts[0].id);
+    setToolsOpen(false);
+    setPreviewOpen(true);
+  }, [closePreview, previewOpen, previewableArtifacts, selectedArtifactId]);
 
-  // 2. Detect live local error snippet from failed tool outputs or session failure state.
-  const latestLocalErrorText = useMemo<string | null>(() => {
-    const candidates: string[] = [];
-    const steps = Array.isArray(props.steps) ? props.steps : [];
-    for (let i = steps.length - 1; i >= 0; i -= 1) {
-      const step = steps[i];
-      if (!step) continue;
-      if (step.toolPart?.status === 'error' && typeof step.toolPart.output === 'string' && step.toolPart.output.trim()) {
-        candidates.push(step.toolPart.output);
-        break;
-      }
-    }
-    if (typeof props.activeSession?.error === 'string' && props.activeSession.error.trim()) {
-      candidates.push(props.activeSession.error);
-    }
-    if (typeof props.activeSession?.lastFailure?.hint === 'string' && props.activeSession.lastFailure.hint.trim()) {
-      candidates.push(props.activeSession.lastFailure.hint);
-    }
-    for (const candidate of candidates) {
-      if (detectErrorSnippet(candidate)) return candidate;
-    }
-    return null;
-  }, [props.activeSession?.error, props.activeSession?.lastFailure?.hint, props.steps]);
-
-  const showErrorBanner =
-    Boolean(latestLocalErrorText) && latestLocalErrorText !== dismissedErrorKey;
+  useEffect(() => {
+    if (previewOpen) previewRef.current?.focus({ preventScroll: true });
+  }, [previewOpen]);
 
   const canRevert = hasRevertBridge() || hasRewindBridge();
   const revertDisabled = props.busy || !sessionId || !canRevert;
@@ -785,124 +764,27 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
     }
   }, [changes, isEn, locale, props.onRewindComplete, props.steps, sessionId]);
 
-  const handleDiagnoseLocalError = useCallback(
-    (prompt: string, _detection: DetectedErrorSnippet): void => {
-      setDismissedErrorKey(latestLocalErrorText);
-      requestEmployeePrefill({ prompt, source: 'local-workbench-error' });
-      requestTabSwitch('employee');
-    },
-    [latestLocalErrorText],
-  );
-
   const rulesTooltip = isEn
     ? `Workspace Rules · ${workspaceRulesAddendum.ruleCount} active (~${workspaceRulesAddendum.estimatedTokens} tokens)`
     : `工作区规则 · 已启用 ${workspaceRulesAddendum.ruleCount} 条（约 ${workspaceRulesAddendum.estimatedTokens} tokens）`;
+  const contextPillCls =
+    'inline-flex shrink-0 items-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 text-ui-sm font-medium text-fg-secondary transition-colors duration-fast hover:bg-subtle/80 hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none cursor-pointer';
+  const { issueCount } = summarizeHooksAndMcpCounts(hooksConfig, mcpInspection);
+  const toolsLabel = isEn ? 'Workspace tools' : '工作区工具';
+  const previewLabel = isEn ? 'Artifact preview' : '产物预览';
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Compact Local Context Strip: Workspace Rules, Local Snippets & Embedded Live Artifact Preview */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle/60 bg-panel/85 px-3 py-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="wb-workspace-rules-trigger"
-            title={rulesTooltip}
-            onClick={handleOpenWorkspaceRules}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <BookMarked className="size-3 shrink-0 text-accent" aria-hidden="true" />
-            <span>{isEn ? 'Workspace Rules' : '工作区规则'}</span>
-            <span
-              data-testid="wb-workspace-rules-count"
-              className="rounded-full bg-surface px-1.5 font-mono text-[11px] tabular-nums text-fg-primary"
-            >
-              {workspaceRulesAddendum.ruleCount}
-            </span>
-          </button>
-
-          <LocalSnippetsPopover
-            onInsert={handleInsertLocalSnippet}
-            currentDraft={props.message}
-            locale={locale}
-            triggerVariant="pill"
-            align="start"
-          />
-
-          <LocalBackgroundJobsPill
-            runningCount={runningBackgroundJobsCount}
-            totalCount={backgroundJobs.length}
-            open={jobsDrawerOpen}
-            drawerId="wb-local-background-jobs-drawer"
-            locale={locale}
-            onClick={() => setJobsDrawerOpen((prev) => !prev)}
-          />
-
-          <LocalHooksAndMcpPill
-            hooksConfig={hooksConfig}
-            mcpInspection={mcpInspection}
-            open={hooksDrawerOpen}
-            drawerId="wb-local-hooks-mcp-drawer"
-            locale={locale}
-            onClick={() => {
-              setHooksDrawerOpen((prev) => {
-                const next = !prev;
-                if (next) void refreshHooksAndMcp();
-                return next;
-              });
-            }}
-          />
-
-          <button
-            type="button"
-            data-testid="wb-git-worktree-trigger"
-            aria-expanded={worktreeDrawerOpen}
-            disabled={!sessionId}
-            title={
-              isEn
-                ? 'Switch or create isolated parallel Git worktrees'
-                : '切换或创建并行隔离 Git 工作树'
-            }
-            onClick={() => setWorktreeDrawerOpen((prev) => !prev)}
-            className={cn(
-              'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-              worktreeDrawerOpen
-                ? 'border-border-strong bg-accent-soft text-fg-primary'
-                : 'border-border-subtle bg-subtle/60 text-fg-secondary hover:border-border-default hover:bg-subtle hover:text-fg-primary',
-            )}
-          >
-            <GitFork className="size-3 shrink-0 text-accent" aria-hidden="true" />
-            <span>{isEn ? 'Worktrees' : '工作树'}</span>
-          </button>
-        </div>
-
-        {previewableArtifacts.length > 0 ? (
-          <button
-            type="button"
-            data-testid="wb-artifact-preview-trigger"
-            aria-pressed={previewOpen}
-            onClick={handleToggleArtifactPreview}
-            className={cn(
-              'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
-              previewOpen
-                ? 'border-info/40 bg-info-soft text-info'
-                : 'border-border-subtle bg-subtle/60 text-fg-secondary hover:border-border-default hover:bg-subtle hover:text-fg-primary',
-            )}
-          >
-            <Eye className="size-3 shrink-0" aria-hidden="true" />
-            <span>{isEn ? 'Artifact Preview' : '产物实时预览'}</span>
-            <span className="font-mono text-[11px] tabular-nums opacity-80">
-              {previewableArtifacts.length}
-            </span>
-          </button>
-        ) : null}
-      </div>
-
-      {changes.length > 0 ? (
-        <div className="shrink-0 border-b border-border-subtle/70 bg-panel px-3 py-2">
+      <div className="wb-context-bar shrink-0" data-testid="wb-context-bar">
+        {changes.length > 0 ? (
           <LocalChangeFilmstrip
+            key={sessionId}
+            locale={locale}
             changes={changes}
             activePath={activePath}
-            turnLabel={isEn ? 'Workspace Changes' : '本轮本地变更'}
+            turnLabel={isEn ? 'Changes' : '本轮变更'}
+            defaultCollapsed
+            className="rounded-none border-0 bg-transparent px-0 py-0 shadow-none"
             onInspectFile={handleInspectFile}
             onRevertFile={handleRevertFile}
             onRevertTurn={handleRevertTurn}
@@ -911,31 +793,149 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
             revertDisabled={revertDisabled}
             revertDisabledReason={revertDisabledReason}
           />
-        </div>
-      ) : null}
+        ) : null}
+        {previewableArtifacts.length > 0 ? (
+          <button
+            type="button"
+            ref={previewToggle}
+            data-testid="wb-artifact-preview-trigger"
+            aria-pressed={previewOpen}
+            title={previewLabel}
+            onClick={handleToggleArtifactPreview}
+            className={cn(contextPillCls, previewOpen && 'border-info/30 bg-info-soft text-info hover:bg-info-soft')}
+          >
+            <Eye className="size-4" aria-hidden="true" />
+            <span>{isEn ? 'Preview' : '预览'}</span>
+            <span className="tabular-nums text-fg-muted">{previewableArtifacts.length}</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          ref={toolsToggle}
+          data-testid="wb-context-toggle"
+          aria-expanded={toolsOpen}
+          title={toolsLabel}
+          className={cn(contextPillCls, toolsOpen && 'bg-card-selected text-fg-primary')}
+          onClick={() => setToolsOpen((value) => !value)}
+        >
+          <SlidersHorizontal className="size-4" aria-hidden="true" />
+          {isEn ? 'Tools' : '工具'}
+          {runningBackgroundJobsCount > 0 ? <span className="text-info">{isEn ? 'Running' : '运行中'} {runningBackgroundJobsCount}</span> : null}
+          {issueCount > 0 ? <span className="text-danger">{isEn ? 'Issues' : '异常'} {issueCount}</span> : null}
+          <ChevronDown className={cn('size-3.5', toolsOpen && 'rotate-180')} aria-hidden="true" />
+        </button>
+        {toolsOpen ? (
+          <div className="wb-context-tools" role="group" aria-label={toolsLabel} onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
+            if (event.currentTarget.querySelector('[aria-expanded="true"]')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setToolsOpen(false);
+            toolsToggle.current?.focus();
+          }}>
+            <button
+              type="button"
+              data-testid="wb-workspace-rules-trigger"
+              title={rulesTooltip}
+              onClick={handleOpenWorkspaceRules}
+              className={contextPillCls}
+            >
+              <BookMarked className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+              <span className="whitespace-nowrap">{isEn ? 'Workspace Rules' : '工作区规则'}</span>
+              <span
+                data-testid="wb-workspace-rules-count"
+                className={cn(
+                  'font-mono text-ui-xs tabular-nums',
+                  workspaceRulesAddendum.ruleCount > 0
+                    ? 'rounded-pill bg-subtle px-1.5 text-fg-primary'
+                    : 'text-fg-muted',
+                )}
+              >
+                {workspaceRulesAddendum.ruleCount}
+              </span>
+            </button>
 
-      {showErrorBanner && latestLocalErrorText ? (
-        <div className="shrink-0 border-b border-border-subtle/70 bg-panel px-3 py-2">
-          <SmartErrorDetectorBanner
-            clipboardText={latestLocalErrorText}
-            onDiagnose={handleDiagnoseLocalError}
-            onDismiss={() => setDismissedErrorKey(latestLocalErrorText)}
-            locale={locale}
-          />
-        </div>
-      ) : null}
+            <LocalSnippetsPopover
+              onInsert={handleInsertLocalSnippet}
+              currentDraft={props.message}
+              locale={locale}
+              triggerVariant="pill"
+              align="start"
+              className="h-6 rounded-md border-transparent bg-transparent px-2 shadow-none hover:border-transparent hover:bg-subtle/80"
+            />
 
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <LocalBackgroundJobsPill
+              runningCount={runningBackgroundJobsCount}
+              totalCount={backgroundJobs.length}
+              open={jobsDrawerOpen}
+              drawerId="wb-local-background-jobs-drawer"
+              locale={locale}
+              className="h-6 rounded-md border-transparent bg-transparent px-2 py-0 shadow-none hover:border-transparent hover:bg-subtle/80"
+              onClick={() => setJobsDrawerOpen((prev) => !prev)}
+            />
+
+            <LocalHooksAndMcpPill
+              hooksConfig={hooksConfig}
+              mcpInspection={mcpInspection}
+              open={hooksDrawerOpen}
+              drawerId="wb-local-hooks-mcp-drawer"
+              locale={locale}
+              className="h-6 rounded-md border-transparent bg-transparent px-2 py-0 text-ui-xs shadow-none hover:border-transparent hover:bg-subtle/80"
+              onClick={() => {
+                setHooksDrawerOpen((prev) => {
+                  const next = !prev;
+                  if (next) void refreshHooksAndMcp();
+                  return next;
+                });
+              }}
+            />
+
+            <button
+              type="button"
+              data-testid="wb-git-worktree-trigger"
+              aria-expanded={worktreeDrawerOpen}
+              disabled={!sessionId}
+              title={
+                isEn
+                  ? 'Switch or create isolated parallel Git worktrees'
+                  : '切换或创建并行隔离 Git 工作树'
+              }
+              onClick={() => setWorktreeDrawerOpen((prev) => !prev)}
+              className={cn(
+                contextPillCls,
+                'disabled:pointer-events-none disabled:opacity-45',
+                worktreeDrawerOpen && 'bg-accent-soft text-fg-primary',
+              )}
+            >
+              <GitFork className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+              <span className="whitespace-nowrap">{isEn ? 'Worktrees' : '工作树'}</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="wb-artifact-body relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="wb-artifact-chat flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <ConversationPaneImpl {...props} onSend={handleSendWithRules} />
         </div>
 
         {previewOpen && selectedRawArtifact ? (
-          <div className="flex min-h-0 w-[44%] min-w-[320px] max-w-[560px] shrink-0 flex-col overflow-hidden">
+          <div ref={previewRef} tabIndex={-1} role="region" aria-label={previewLabel} className="wb-artifact-side flex min-h-0 w-[42%] min-w-[320px] max-w-[560px] shrink-0 flex-col overflow-hidden outline-none">
             {previewableArtifacts.length > 1 ? (
               <div
                 role="tablist"
                 aria-label={isEn ? 'Previewable artifacts' : '可预览产物列表'}
+                onKeyDown={(event) => {
+                  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const tabs = Array.from(event.currentTarget.querySelectorAll('button'));
+                  const index = tabs.indexOf(event.target as HTMLButtonElement);
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+                    : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+                  tabs[next]?.focus();
+                  setSelectedArtifactId(previewableArtifacts[next].id);
+                }}
                 className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-l border-border-default bg-subtle/50 px-2.5 py-1.5"
               >
                 {previewableArtifacts.map((item) => {
@@ -945,6 +945,7 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
                       key={item.id}
                       type="button"
                       role="tab"
+                      tabIndex={selected ? 0 : -1}
                       aria-selected={selected}
                       onClick={() => setSelectedArtifactId(item.id)}
                       title={item.filename || item.title}
@@ -965,7 +966,7 @@ export default function ConversationPane(props: WorkbenchConversationProps): Rea
               <EmbeddedArtifactPreviewPane
                 open={previewOpen}
                 artifact={activePreviewArtifact}
-                onClose={() => setPreviewOpen(false)}
+                onClose={closePreview}
                 locale={locale}
                 className="min-h-0 max-w-none flex-1"
               />

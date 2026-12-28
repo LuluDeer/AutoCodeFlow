@@ -7,7 +7,7 @@
  *    （`extractedMemoryId` 非空），立即弹出绿色提示告知已送入记忆审阅队列；
  *  - 若命中「按源遗忘」排除闸门（`excludedByForgetGate`），清晰提示已记录反馈但跳过经验提炼。
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { Alert, Button, Input, Space, Tag, Tooltip, Typography, theme } from 'antd';
 import {
@@ -170,6 +170,17 @@ export function SessionFeedbackButton({
   const [correctionText, setCorrectionText] = useState('');
   const [submittingRating, setSubmittingRating] = useState<SessionFeedbackRating | null>(null);
   const [lastResult, setLastResult] = useState<SessionFeedbackReflectResult | null>(null);
+  const correctionTrigger = useRef<HTMLButtonElement>(null);
+  const restoreTriggerFocus = useRef(false);
+  const closeCorrection = useCallback(() => {
+    restoreTriggerFocus.current = true;
+    setComposerOpen(false);
+  }, []);
+  useLayoutEffect(() => {
+    if (composerOpen || !restoreTriggerFocus.current) return;
+    restoreTriggerFocus.current = false;
+    correctionTrigger.current?.focus();
+  }, [composerOpen]);
 
   const busy = submittingRating !== null;
 
@@ -246,15 +257,18 @@ export function SessionFeedbackButton({
 
   const handleTextareaKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.repeat) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
+        e.stopPropagation();
         void handleSubmitCorrection();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        setComposerOpen(false);
+        e.stopPropagation();
+        closeCorrection();
       }
     },
-    [handleSubmitCorrection],
+    [closeCorrection, handleSubmitCorrection],
   );
 
   const handleCopyMemoryId = useCallback(
@@ -269,11 +283,13 @@ export function SessionFeedbackButton({
   const hasCorrection = correctionText.trim().length > 0;
   const isUpActive = selectedRating === 'up';
   const isDownActive = selectedRating === 'down' || composerOpen;
+  const upLabel = isUpActive ? copy.upDoneLabel : copy.upLabel;
+  const downLabel = selectedRating === 'down' && !composerOpen ? copy.downDoneLabel : copy.downLabel;
 
   return (
     <div
       className={className}
-      style={{ display: 'flex', flexDirection: 'column', gap: 8, ...style }}
+      style={style}
       data-testid="session-feedback-control"
     >
       <div
@@ -283,6 +299,9 @@ export function SessionFeedbackButton({
       >
         <Button
           size={size}
+          aria-label={upLabel}
+          title={upLabel}
+          aria-pressed={isUpActive}
           type={isUpActive ? 'primary' : 'text'}
           ghost={isUpActive}
           icon={isUpActive ? <LikeFilled /> : <LikeOutlined />}
@@ -295,10 +314,14 @@ export function SessionFeedbackButton({
             borderColor: isUpActive ? token.colorSuccessBorder : undefined,
           }}
         >
-          {isUpActive ? copy.upDoneLabel : copy.upLabel}
+          <span className="wb-ux-feedback-label">{upLabel}</span>
         </Button>
 
         <Button
+          ref={correctionTrigger}
+          aria-label={downLabel}
+          title={downLabel}
+          aria-pressed={selectedRating === 'down'}
           size={size}
           type={isDownActive ? 'default' : 'text'}
           icon={selectedRating === 'down' ? <DislikeFilled /> : <DislikeOutlined />}
@@ -312,7 +335,7 @@ export function SessionFeedbackButton({
             background: isDownActive ? token.colorWarningBg : undefined,
           }}
         >
-          {selectedRating === 'down' && !composerOpen ? copy.downDoneLabel : copy.downLabel}
+          <span className="wb-ux-feedback-label">{downLabel}</span>
         </Button>
       </div>
 
@@ -328,7 +351,7 @@ export function SessionFeedbackButton({
           }}
         >
           <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
               <Text strong style={{ fontSize: 12 }}>
                 {copy.correctionTitle}
               </Text>
@@ -338,6 +361,8 @@ export function SessionFeedbackButton({
             </div>
 
             <Input.TextArea
+              autoFocus
+              aria-label={copy.correctionTitle}
               value={correctionText}
               onChange={(e) => setCorrectionText(e.target.value)}
               onKeyDown={handleTextareaKeyDown}
@@ -362,11 +387,11 @@ export function SessionFeedbackButton({
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {copy.correctionHint}
               </Text>
-              <Space size={6}>
+              <Space size={6} wrap>
                 <Button
                   size="small"
                   disabled={busy}
-                  onClick={() => setComposerOpen(false)}
+                  onClick={closeCorrection}
                   data-testid="session-feedback-cancel"
                 >
                   {copy.cancel}

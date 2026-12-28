@@ -224,7 +224,7 @@ export function SettingsContextSummary({
       aria-label={title}
     >
       <div className="min-w-0">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">
+        <h2 className="text-ui-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">
           {title}
         </h2>
         {description && (
@@ -240,7 +240,7 @@ export function SettingsContextSummary({
       >
         {rows.map((row) => (
           <div key={row.key} className="min-w-0">
-            <dt className="text-[11px] text-fg-muted">{row.label}</dt>
+            <dt className="text-ui-xs text-fg-muted">{row.label}</dt>
             <dd className="mt-0.5 break-words text-ui-sm font-medium leading-snug text-fg-primary">
               {row.value}
             </dd>

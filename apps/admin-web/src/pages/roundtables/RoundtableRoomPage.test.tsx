@@ -838,4 +838,23 @@ describe('RoundtableRoomPage', () => {
       expect(screen.queryByTestId('minutes-summary-section')).toBeNull();
     });
   });
+
+  it('defensively renders rooms when participants or turns arrays are omitted', async () => {
+    const sparseDetail = {
+      ...ROOM_1_DETAIL,
+      id: 'rt-sparse-1',
+      participants: undefined,
+      participantCount: undefined,
+      turnCount: undefined,
+      currentRound: undefined,
+      maxRounds: undefined,
+      turns: undefined,
+    } as unknown as RoundtableRoomDetailDto;
+    mockedApi.list.mockResolvedValueOnce({ items: [sparseDetail], total: 1 });
+    mockedApi.get.mockResolvedValueOnce(sparseDetail);
+
+    renderPage();
+    expect(await screen.findByTestId('roundtable-room-item-rt-sparse-1')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('undefined');
+  });
 });

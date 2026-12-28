@@ -601,7 +601,7 @@ function TagEditorPopoverContent({
                     padding: 0,
                     cursor: 'pointer',
                     color: token.colorPrimary,
-                    fontSize: 10,
+                    fontSize: 11,
                   }}
                 >
                   <CloseOutlined aria-hidden />
@@ -682,14 +682,14 @@ function TagEditorPopoverContent({
                       transition: reducedMotion ? 'none' : undefined,
                     }}
                   >
-                    {selected ? <CheckOutlined style={{ fontSize: 10 }} aria-hidden /> : null}
+                    {selected ? <CheckOutlined style={{ fontSize: 11 }} aria-hidden /> : null}
                     <span>#{entry.tag}</span>
                     {entry.count > 0 ? (
                       <span
                         style={{
-                          fontSize: 10,
+                          fontSize: 11.5,
                           fontVariantNumeric: 'tabular-nums',
-                          color: selected ? token.colorPrimary : token.colorTextTertiary,
+                          color: selected ? token.colorPrimary : token.colorTextSecondary,
                         }}
                       >
                         {entry.count}
@@ -1102,7 +1102,7 @@ export function SessionBookmarkQuickActions({
             <span
               key={tag}
               style={{
-                fontSize: 10,
+                fontSize: 11.5,
                 lineHeight: 1.35,
                 padding: '1px 5px',
                 borderRadius: token.borderRadiusSM,
@@ -1120,7 +1120,7 @@ export function SessionBookmarkQuickActions({
             </span>
           ))}
           {view.tags.length > 2 ? (
-            <span style={{ fontSize: 10, color: token.colorTextTertiary }}>
+            <span style={{ fontSize: 11.5, color: token.colorTextSecondary }}>
               +{view.tags.length - 2}
             </span>
           ) : null}
@@ -1221,7 +1221,7 @@ export function SessionBookmarkQuickActions({
             {view.tags.length > 0 ? (
               <span
                 style={{
-                  fontSize: 10,
+                  fontSize: 11.5,
                   fontWeight: 600,
                   fontVariantNumeric: 'tabular-nums',
                 }}
@@ -1386,9 +1386,9 @@ export function SessionBookmarkFilterBar({
           <span
             data-testid="session-bookmark-filter-pinned-count"
             style={{
-              fontSize: 10,
+              fontSize: 11.5,
               fontVariantNumeric: 'tabular-nums',
-              color: value.pinnedOnly ? token.colorPrimary : token.colorTextTertiary,
+              color: value.pinnedOnly ? token.colorPrimary : token.colorTextSecondary,
             }}
           >
             {pinnedCount}
@@ -1418,9 +1418,9 @@ export function SessionBookmarkFilterBar({
           <span
             data-testid="session-bookmark-filter-starred-count"
             style={{
-              fontSize: 10,
+              fontSize: 11.5,
               fontVariantNumeric: 'tabular-nums',
-              color: value.starredOnly ? token.colorWarning : token.colorTextTertiary,
+              color: value.starredOnly ? token.colorWarning : token.colorTextSecondary,
             }}
           >
             {starredCount}
@@ -1541,9 +1541,9 @@ export function SessionBookmarkFilterBar({
                 <span
                   data-testid={`session-bookmark-filter-tag-count-${entry.tag}`}
                   style={{
-                    fontSize: 10,
+                    fontSize: 11.5,
                     fontVariantNumeric: 'tabular-nums',
-                    color: active ? token.colorPrimary : token.colorTextTertiary,
+                    color: active ? token.colorPrimary : token.colorTextSecondary,
                   }}
                 >
                   {entry.count}
@@ -1886,10 +1886,10 @@ export function SessionBatchTagPopover({
                     transition: reducedMotion ? 'none' : undefined,
                   }}
                 >
-                  {selected ? <CheckOutlined style={{ fontSize: 10 }} aria-hidden /> : null}
+                  {selected ? <CheckOutlined style={{ fontSize: 11 }} aria-hidden /> : null}
                   <span>#{entry.tag}</span>
                   {entry.count > 0 ? (
-                    <span style={{ fontSize: 10, fontVariantNumeric: 'tabular-nums' }}>
+                    <span style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}>
                       {entry.count}
                     </span>
                   ) : null}

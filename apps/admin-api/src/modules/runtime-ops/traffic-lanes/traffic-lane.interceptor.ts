@@ -1,8 +1,6 @@
 import {
   CallHandler,
   ExecutionContext,
-  HttpException,
-  HttpStatus,
   Injectable,
   NestInterceptor,
   Optional,
@@ -12,6 +10,7 @@ import type { Request, Response } from "express";
 import { Observable, throwError } from "rxjs";
 import { catchError, finalize } from "rxjs/operators";
 import { SKIP_TIMEOUT_KEY } from "../../../common/decorators/skip-timeout.decorator";
+import { AppError } from "../../../common/errors/app-error";
 import type { RequestUser } from "../../../common/interfaces/auth-user.interface";
 import {
   isSsePath,
@@ -201,18 +200,13 @@ export class TrafficLaneInterceptor implements NestInterceptor {
         ? admission.retryAfterSeconds
         : 2;
       safeSetHeader(res, RETRY_AFTER_HEADER, String(retryAfterSeconds));
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.TOO_MANY_REQUESTS,
-          errorCode: "TRAFFIC_LANE_SATURATED",
-          message: `Traffic lane "${lane}" is saturated (${admission.activeInFlight}/${admission.cap}). Please retry after ${retryAfterSeconds}s.`,
-          lane,
-          activeInFlight: admission.activeInFlight,
-          cap: admission.cap,
-          retryAfterSeconds,
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      throw new AppError("RATE_LIMITED", {
+        detail: `Traffic lane "${lane}" is saturated (${admission.activeInFlight}/${admission.cap}). Please retry after ${retryAfterSeconds}s.`,
+        lane,
+        activeInFlight: admission.activeInFlight,
+        cap: admission.cap,
+        retryAfterSeconds,
+      });
     }
 
     let stream$: Observable<unknown>;

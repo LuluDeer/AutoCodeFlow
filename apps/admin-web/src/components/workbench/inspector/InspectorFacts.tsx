@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react';
 import { Button, Typography } from 'antd';
-import { CodeOutlined, DownloadOutlined, EyeOutlined, InboxOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CodeOutlined, DownloadOutlined, EyeOutlined, InboxOutlined } from '@ant-design/icons';
 import { WorkbenchEmptyState, WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -16,7 +16,8 @@ import type {
   WorkbenchSessionDetail,
 } from '../../../pages/workbench/types-public';
 import { clip, formatBytes, formatTime, parseArtifactUrl } from '../../../pages/workbench/format';
-import { approvalDisplay } from '../statusLabel';
+import { approvalDisplay, sessionStatusLabel } from '../statusLabel';
+import { showApiError } from '../../../utils/error';
 import { ContextUsageCard } from './ContextUsage';
 import './InspectorFacts.css';
 
@@ -26,7 +27,7 @@ export interface InspectorFactsProps {
   detail: WorkbenchSessionDetail | null;
   onFocusTimeline: () => void;
   onFocusApproval: (approvalKey: string) => void;
-  onPreview: (artifact: WorkbenchArtifact) => void;
+  onPreview: (artifact: WorkbenchArtifact, trigger: HTMLElement) => void;
   onOpenCanvas?: (artifact: WorkbenchArtifact) => void;
 }
 
@@ -58,7 +59,7 @@ function ApprovalRows({ items, onFocusApproval, collapsible = false }: {
       type="button"
       className="cxwb-inspector-row"
       data-testid="workbench-inspector-approval"
-      title={t('workbench.inspector.jumpTimeline')}
+      title={`${t('workbench.inspector.jumpTimeline')} · ${item.toolName}${item.reason ? ` — ${item.reason}` : ''}`}
       onClick={() => onFocusApproval(item.approvalKey)}
     >
       <WorkbenchStatusDot tone={item.status === 'pending' ? 'warning' : 'neutral'} size="sm" />
@@ -66,7 +67,11 @@ function ApprovalRows({ items, onFocusApproval, collapsible = false }: {
         <span className="cxwb-fact-name">{item.toolName}</span>
         {item.reason ? <span className="cxwb-inspector-row-sub">{clip(item.reason, 90)}</span> : null}
       </span>
-      <span className="cxwb-inspector-row-tail">{approvalDisplay(t, item).status}</span>
+      <span className="cxwb-inspector-row-tail">
+        {item.status === 'pending'
+          ? <ArrowLeftOutlined aria-label={t('workbench.inspector.jumpTimeline')} />
+          : approvalDisplay(t, item).status}
+      </span>
     </button>
   ));
   return collapsible ? <FactRows>{rows}</FactRows> : rows;
@@ -90,7 +95,7 @@ function ArtifactRow({ artifact, onPreview, onOpenCanvas }: {
         </div>
       </div>
       {parsed ? (
-        <>
+        <div className="cxwb-fact-actions" role="group" aria-label={artifact.name}>
           <Button
             size="small"
             type="text"
@@ -98,7 +103,7 @@ function ArtifactRow({ artifact, onPreview, onOpenCanvas }: {
             aria-label={t('workbench.artifact.preview')}
             title={t('workbench.artifact.preview')}
             data-testid="workbench-artifact-preview"
-            onClick={() => onPreview(artifact)}
+            onClick={(event) => onPreview(artifact, event.currentTarget)}
           />
           {onOpenCanvas ? (
             <Button
@@ -118,9 +123,13 @@ function ArtifactRow({ artifact, onPreview, onOpenCanvas }: {
             aria-label={t('workbench.artifact.download')}
             title={t('workbench.artifact.download')}
             data-testid="workbench-artifact-download"
-            onClick={() => { void artifactsApi.downloadArtifact(parsed.execId, parsed.name); }}
+            onClick={() => {
+              void artifactsApi.downloadArtifact(parsed.execId, parsed.name).catch((error: unknown) => {
+                showApiError(error, t('workbench.action.failed'));
+              });
+            }}
           />
-        </>
+        </div>
       ) : null}
     </div>
   );
@@ -170,7 +179,11 @@ export default function InspectorFacts({
   const pending = approvalItems.filter((item) => item.status === 'pending');
   const decided = approvalItems.filter((item) => item.status !== 'pending');
   const hasConclusion = conclusion != null && conclusion !== '';
-  const hasPlan = phase || waitingFor || hasConclusion;
+  // 后端等待标记包含审批号。匹配时在待审批区展示，不再开一个仅含标记的「计划」区。
+  const approvalId = waitingFor?.match(/^approval:(.+)$/)?.[1];
+  const waitingOnPending = approvalId && pending.some((item) => item.approvalKey === approvalId);
+  const planPhase = phase !== detail.status ? phase : undefined;
+  const hasPlan = planPhase || (waitingFor && !waitingOnPending) || hasConclusion;
   const empty = !hasPlan && !approvalItems.length && !artifacts.length;
   const timelineJump = (
     <Button
@@ -188,12 +201,20 @@ export default function InspectorFacts({
     <div className="cxwb-inspector-scroll cxwb-facts" data-testid="workbench-inspector-facts">
       {pending.length > 0 ? (
         <section className="cxwb-section cxwb-facts-pending">
-          <h3 className="cxwb-section-head">
-            <span className="cxwb-section-title">{t('workbench.v2.pendingApprovals')}</span>
-            <span className="cxwb-section-count">{pending.length}</span>
-          </h3>
+          <div className="cxwb-fact-heading">
+            <h3 className="cxwb-section-head">
+              <span className="cxwb-section-title">{t('workbench.v2.pendingApprovals')}</span>
+              <span className="cxwb-section-count">{pending.length}</span>
+            </h3>
+            {timelineJump}
+          </div>
           <ApprovalRows items={pending} onFocusApproval={onFocusApproval} />
-          {timelineJump}
+          {waitingOnPending ? (
+            <div className="cxwb-fact cxwb-fact-id">
+              <span>{t('workbench.inspector.approvalId')}</span>
+              <span className="cxwb-fact-value">{approvalId}</span>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -221,16 +242,16 @@ export default function InspectorFacts({
         <section className="cxwb-section">
           <h3 className="cxwb-section-head cxwb-section-title">{t('workbench.inspector.plan')}</h3>
           <div className="cxwb-fact-list">
-            {phase ? (
+            {planPhase ? (
               <div className="cxwb-fact">
                 <span>{t('workbench.inspector.phase')}</span>
-                <span className="cxwb-fact-value">{phase}</span>
+                <span className="cxwb-fact-value">{planPhase}</span>
               </div>
             ) : null}
-            {waitingFor ? (
+            {waitingFor && !waitingOnPending ? (
               <div className="cxwb-fact">
-                <span>{t('workbench.inspector.waiting')}</span>
-                <span className="cxwb-fact-value">{waitingFor}</span>
+                <span>{approvalId ? t('workbench.inspector.awaitingApproval') : t('workbench.inspector.waiting')}</span>
+                <span className="cxwb-fact-value">{approvalId ?? waitingFor}</span>
               </div>
             ) : null}
             {hasConclusion ? (
@@ -257,6 +278,12 @@ export default function InspectorFacts({
       ) : null}
 
       <section className="cxwb-section cxwb-facts-meta">
+        {phase && !planPhase ? (
+          <div className="cxwb-facts-session">
+            <span>{t('workbench.inspector.phase')}</span>
+            <span className="cxwb-fact-value">{sessionStatusLabel(t, phase)}</span>
+          </div>
+        ) : null}
         <div className="cxwb-facts-session">
           <h3 className="cxwb-section-title">{t('workbench.inspector.session')}</h3>
           <Text className="cxwb-fact-value" copyable={{ text: sessionId }} title={sessionId}>

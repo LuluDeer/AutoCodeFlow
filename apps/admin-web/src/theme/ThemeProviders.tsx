@@ -20,6 +20,7 @@ import {
   FONT_STACKS,
   CARD_RADIUS,
   PRIMARY_BUTTON,
+  DANGER_BUTTON,
   SEMANTIC_TEXT,
 } from './tokens';
 import {
@@ -82,8 +83,8 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       colorErrorText: SEMANTIC_TEXT.danger[resolved],
       colorBgLayout: face.background,
       colorBgContainer: face.container,
-      colorBgElevated: isDark ? DESIGN_TOKENS.muted : '#FFFFFF',
-      colorBorder: face.border,
+      colorBgElevated: isDark ? DARK_TOKENS.elevated : '#FFFFFF',
+      colorBorder: isDark ? DESIGN_TOKENS.borderDark : '#CBD5E1',
       colorBorderSecondary: face.border,
       colorText: face.text,
       colorTextSecondary: face.textSecondary,
@@ -91,15 +92,18 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       // A4（对比度收口）：亮面占位符 #64748b on #f5f5f5 = 4.36:1（差 0.14）。
       // 提到 #5b6879 同底色 5.20:1；暗面 #94a3b8 在 #0f172a 上已 >7:1，不动。
       colorTextPlaceholder: isDark ? '#94a3b8' : '#5b6879',
-      borderRadius: 6,
+      controlHeight: 32,
+      controlHeightSM: 26,
+      borderRadius: 8,
+      borderRadiusLG: CARD_RADIUS,
       fontFamily: FONT_STACKS.body,
       // MASTER §Typography：代码/日志/等宽场景（Typography.Text code 等）跟随
       fontFamilyCode: FONT_STACKS.mono,
     },
     components: {
-      // 卡片圆角统一走组件令牌（容器档 14px），与全局控制档 6px 区分：卡片视觉上
-      // 比按钮/输入框更圆。样式层 `.ant-card` 同样落到 --acf-radius-lg。
-      Card: { borderRadius: CARD_RADIUS },
+      // 卡片圆角统一走组件令牌（容器档 12px），与常规控件 8px 区分：antd v6 Card
+      // 读取 borderRadiusLG，同时保留 borderRadius 兼容引用处。
+      Card: { borderRadiusLG: CARD_RADIUS, borderRadius: CARD_RADIUS },
       Menu: {
         itemSelectedColor: linkColor,
         subMenuItemSelectedColor: linkColor,
@@ -122,7 +126,7 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
         trackBg: face.muted,
         itemColor: face.textSecondary,
         itemHoverColor: face.text,
-        itemSelectedBg: isDark ? DARK_TOKENS.border : LIGHT_TOKENS.container,
+        itemSelectedBg: isDark ? DESIGN_TOKENS.borderDark : LIGHT_TOKENS.container,
         itemSelectedColor: face.text,
       },
       Tag: {
@@ -138,7 +142,13 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       // 开关、复选框的白色滑块/勾选标记需要实心底，不能继承暗主题文字蓝。
       Switch: solidControl,
       Checkbox: solidControl,
-      Badge: { colorSuccess: SEMANTIC_TEXT.success[resolved] },
+      Badge: {
+        colorSuccess: SEMANTIC_TEXT.success[resolved],
+        // 计数徽标默认取 colorError：#EF4444 上白字仅 3.76:1（低于 AA 4.5:1），
+        // 统一改用与 DANGER_BUTTON 同源的 #dc2626（白字 4.83:1）/ hover #b91c1c（6.47:1）。
+        colorError: DANGER_BUTTON.bg,
+        colorErrorHover: DANGER_BUTTON.hoverBg,
+      },
       Pagination: {
         itemActiveColor: linkColor,
         itemActiveColorHover: linkHover,

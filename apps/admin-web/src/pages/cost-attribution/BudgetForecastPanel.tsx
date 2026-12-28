@@ -71,6 +71,7 @@ import {
   type TriggeredBudgetAlert,
 } from '../../api/budgetForecast';
 import { selectResolvedTheme, useThemeStore } from '../../theme/store';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   CHART_COLORS,
   DARK_TOKENS,
@@ -173,13 +174,13 @@ function riskLabel(risk: BurnRateRiskLevel, L: Translator): string {
 function riskStrokeColor(risk: BurnRateRiskLevel): string {
   switch (risk) {
     case 'over_pace':
-      return SEMANTIC_COLORS.error;
+      return 'var(--acf-color-danger)';
     case 'at_risk':
-      return SEMANTIC_COLORS.warning;
+      return 'var(--acf-color-warning)';
     case 'watch':
-      return '#D97706';
+      return 'var(--acf-color-warning-text)';
     case 'ok':
-      return SEMANTIC_COLORS.success;
+      return 'var(--acf-color-success)';
   }
 }
 
@@ -349,7 +350,7 @@ function ForecastChartTooltip({ active, payload, isDark, L }: ForecastTooltipPro
         border: `1px solid ${mutedBorder}`,
         borderRadius: 8,
         padding: '10px 12px',
-        boxShadow: '0 6px 18px rgba(0, 0, 0, 0.14)',
+        boxShadow: 'var(--acf-shadow-2)',
         minWidth: 196,
       }}
     >
@@ -442,6 +443,7 @@ export default function BudgetForecastPanel() {
 
   const isDark = useThemeStore(selectResolvedTheme) === 'dark';
   const themeKey = isDark ? 'dark' : 'light';
+  const isMobile = useIsMobile();
 
   // ── 燃尽预测总览状态 ──────────────────────────────────────────────────────
   const [scopeFilter, setScopeFilter] = useState<BudgetAlertScope>('global');
@@ -802,7 +804,7 @@ export default function BudgetForecastPanel() {
         title: L('预算池 / 作用域', 'Budget Pool / Scope'),
         key: 'pool',
         width: 250,
-        fixed: 'left',
+        fixed: isMobile ? undefined : 'left',
         render: (_, row) => (
           <Space orientation="vertical" size={2} style={{ width: '100%' }}>
             <Space size={6} wrap>
@@ -1097,7 +1099,7 @@ export default function BudgetForecastPanel() {
         title: L('操作', 'Action'),
         key: 'action',
         width: 96,
-        fixed: 'right',
+        fixed: isMobile ? undefined : 'right',
         render: (_, row) => (
           <Button
             type="link"
@@ -1110,7 +1112,7 @@ export default function BudgetForecastPanel() {
         ),
       },
     ],
-    [isDark, L, openCreateRuleModal, themeKey],
+    [isDark, isMobile, L, openCreateRuleModal, themeKey],
   );
 
   // ── 表格列定义：预警规则列表 ──────────────────────────────────────────────

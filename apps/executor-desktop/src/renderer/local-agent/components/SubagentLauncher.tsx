@@ -105,8 +105,8 @@ export default function SubagentLauncher({
     return (
       <button
         ref={launchRef}
-          type="button"
-        className="shrink-0 whitespace-nowrap rounded-control px-1 text-ui-xs text-fg-secondary outline-none hover:text-fg-primary focus-visible:ring-1 focus-visible:ring-focus-ring cursor-pointer"
+        type="button"
+        className="inline-flex min-h-[24px] shrink-0 items-center whitespace-nowrap rounded-control px-2 text-ui-xs text-fg-secondary outline-none hover:bg-menu-hover hover:text-fg-primary focus-visible:ring-1 focus-visible:ring-focus-ring cursor-pointer"
         data-testid="wb-subagent-launch"
         aria-label={subagentsT('subagent.launchAria')}
         onClick={() => { setError(null); setOpen(true); }}

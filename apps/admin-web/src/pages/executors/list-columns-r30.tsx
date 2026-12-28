@@ -78,7 +78,7 @@ export function buildExecutorListColumns({
               此前前端**零渲染**它，导致「告警里的指纹短 ID」在界面上无对应物。 */}
           <Typography.Text
             type="secondary"
-            style={{ fontSize: 11, display: 'block', opacity: 0.75 }}
+            style={{ fontSize: 11, display: 'block' }}
             ellipsis={{ tooltip: `${t('execList.fingerprintLabel')}: ${r.deviceFingerprint ?? t('execList.fingerprintMissing')}` }}
           >
             {r.deviceFingerprint
@@ -176,7 +176,7 @@ export function buildExecutorListColumns({
       title: t('execList.col.heartbeat'),
       dataIndex: 'lastHeartbeat',
       key: 'lastHeartbeat',
-      // 136：离线回退的完整日期时间串（约 114px）+ 图标/间距后不折成两行。
+      // 过期心跳回退完整时间，允许较长的本地化格式在日期与时间间换行。
       width: 136,
       // B-14：心跳列本地排序（无心跳按 0 = 最旧；新/旧快照 null 安全）
       sorter: (a: Executor, b: Executor) =>
@@ -188,7 +188,7 @@ export function buildExecutorListColumns({
           <Tooltip title={formatDateTime(v)}>
             <Space size={4}>
               <ClockCircleOutlined style={{ color: hb.color }} />
-              <Typography.Text style={{ color: hb.color, fontSize: 12, whiteSpace: 'nowrap' }}>{hb.text}</Typography.Text>
+              <Typography.Text style={{ color: hb.color, fontSize: 12, whiteSpace: 'normal' }}>{hb.text}</Typography.Text>
             </Space>
           </Tooltip>
         );

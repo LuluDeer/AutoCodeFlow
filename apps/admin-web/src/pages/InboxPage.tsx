@@ -253,7 +253,7 @@ function InboxRowActions({
   switch (item.section) {
     case 'deployments':
       return (
-        <Space size={4} wrap>
+        <div className="qp-row-decisions">
           <Tooltip title={self ? t('inbox.selfApprovalHint') : undefined}>
             <Button
               size="small"
@@ -281,14 +281,14 @@ function InboxRowActions({
               {t('inbox.action.viewDetail')}
             </Link>
           )}
-        </Space>
+        </div>
       );
     case 'agentApprovals': {
       // R396：卡点行（已批准但未生效）不能再「拒绝」——它已经是 granted。
       // 给的是事件时间线深链：让用户看「批了却没执行」的上下文，而不是再操作一次。
       const stalled = !!item.consumeFailureReason;
       return (
-        <Space size={4} wrap>
+        <div className="qp-row-decisions">
           {canFollowDetailUrl(item.detailUrl, canWrite) && (
             <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">
               {t(stalled ? 'diaginbox.action.viewEvents' : 'inbox.action.reviewApproval')}
@@ -305,14 +305,14 @@ function InboxRowActions({
               {t('inbox.action.deny')}
             </Button>
           )}
-        </Space>
+        </div>
       );
     }
     case 'agentWaiting':
     case 'stalled':
     case 'backlogged':
       return (
-        <Space size={4} wrap>
+        <div className="qp-row-decisions">
           {item.canResume && (
             <Button
               size="small"
@@ -325,7 +325,7 @@ function InboxRowActions({
             </Button>
           )}
           {canFollowDetailUrl(item.detailUrl, canWrite) && <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">{t('inbox.action.viewSession')}</Link>}
-        </Space>
+        </div>
       );
     default:
       return null;
@@ -660,7 +660,7 @@ export default function InboxPage() {
               aria-description={t('inbox.searchPlaceholder')}
               placeholder={t('inbox.searchPlaceholder')}
               prefix={<SearchOutlined aria-hidden />}
-              suffix={<kbd className="acf-kbd" aria-hidden="true" style={{ pointerEvents: 'none', opacity: query ? 0.5 : 0.85 }}>/</kbd>}
+              suffix={query ? undefined : <kbd className="acf-kbd" aria-hidden="true" style={{ pointerEvents: 'none' }}>/</kbd>}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />

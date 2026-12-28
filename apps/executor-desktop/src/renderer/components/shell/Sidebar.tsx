@@ -12,6 +12,7 @@ import ModeSwitch from './ModeSwitch';
 import { useEmployeeAttentionBadge } from './employee-attention';
 import ExecutorMetrics from '../../local-agent/components/ExecutorMetrics';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
+import { shortcutLabel } from '../../shortcuts/platform';
 import type { ThemeMode } from '../../theme/theme-mode';
 import type { WorkbenchAttentionBadge } from '../../local-agent/useWorkbenchAttention';
 import { NAV_ITEMS, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, type NavItem, type Tab } from './nav';
@@ -38,7 +39,8 @@ function NavButton({
   const IconComp = meta.icon;
   const idx = NAV_ITEMS.findIndex((n) => n.key === meta.key);
   const label = meta.key === 'config' ? shellT('cfg.page.title') : meta.label;
-  const tooltipText = shellT('shell.tabTooltip', label, idx + 1);
+  const shortcut = shortcutLabel(String(idx + 1));
+  const tooltipText = `${label} · ${shortcut}`;
 
   const buttonEl = (
     <button
@@ -55,16 +57,16 @@ function NavButton({
       onClick={() => onSelect(meta.key)}
       className={cn(
         'app-no-drag group relative flex items-center rounded-lg text-sm leading-snug transition-colors duration-120 cursor-pointer select-none',
-        collapsed ? 'size-8 mx-auto justify-center px-0' : 'h-9 w-full gap-2.5 px-2.5',
+        collapsed ? 'size-10 mx-auto justify-center px-0' : 'h-10 w-full gap-3 px-3',
         active
-          ? 'bg-card-selected text-fg-primary font-semibold before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-accent'
+          ? 'bg-focus-ring/10 text-fg-primary font-semibold before:absolute before:left-0 before:h-5 before:w-[3px] before:rounded-full before:bg-focus-ring'
           : 'text-fg-secondary font-normal hover:bg-menu-hover hover:text-fg-primary',
       )}
     >
       <IconComp
         className={cn(
-          'size-4 shrink-0 transition-colors',
-          active ? 'text-fg-primary' : 'text-fg-muted group-hover:text-fg-primary',
+          'size-[16px] shrink-0 transition-colors',
+          active ? 'text-focus-ring' : 'text-fg-muted group-hover:text-fg-primary',
         )}
       />
       {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
@@ -77,10 +79,10 @@ function NavButton({
           data-shortcut-hint={meta.shortcutHint}
           className={cn(
             'shrink-0 font-mono text-ui-xs tabular-nums transition-opacity',
-            'text-fg-subtle opacity-0 group-hover:opacity-75 group-focus-visible:opacity-75',
+            'text-fg-primary opacity-0 group-hover:opacity-75 group-focus-visible:opacity-75',
           )}
         >
-          {meta.shortcutHint}
+          {shortcut}
         </span>
       )}
     </button>
@@ -150,9 +152,8 @@ export function ShellSidebar({
   return (
     <aside
       id="executor-sidebar"
-      className={cn(
-        'flex h-full shrink-0 flex-col bg-transparent transition-[width] duration-200 ease-out',
-      )}
+      // 宽度必须与外层 grid 同帧变化，避免收起时导航覆盖主区、拖拽时反向留白。
+      className="flex h-full shrink-0 flex-col bg-transparent"
       style={{ width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth }}
     >
       {/* Brand Header (Draggable, aligned with floating panel TitleBar) */}
@@ -169,11 +170,11 @@ export function ShellSidebar({
             alt=""
             aria-hidden="true"
             draggable={false}
-            className="size-5 shrink-0 rounded-md object-contain"
+            className="size-7 shrink-0 rounded-md object-contain"
           />
           {!collapsed && (
             <div className="flex min-w-0 items-baseline gap-1.5">
-              <span className="shrink-0 text-ui-sm font-semibold tracking-tight text-fg-primary">
+              <span className="shrink-0 text-sm font-semibold tracking-tight text-fg-primary">
                 AutoCodeFlow
               </span>
               <span className="truncate text-ui-xs font-medium text-fg-subtle">
@@ -205,14 +206,14 @@ export function ShellSidebar({
         aria-label={shellT('shell.tablistAria')}
         onKeyDown={onNavKeyDown}
         className={cn(
-          'flex flex-1 flex-col gap-3.5 overflow-y-auto py-2.5',
+          'flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto py-2.5 [@media(max-height:540px)]:gap-1.5',
           collapsed ? 'px-1.5' : 'px-2',
         )}
       >
         {groups.map((group, gIdx) => (
-          <div key={group.key} className="flex flex-col gap-0.5">
+          <div key={group.key} className="flex flex-col gap-1">
             {!collapsed ? (
-              <div className="px-2.5 pb-1 text-ui-xs font-medium text-fg-muted">
+              <div className="px-3 pb-1 text-ui-xs font-medium text-fg-muted">
                 {shellT(`shell.group.${group.key}`)}
               </div>
             ) : (
@@ -231,7 +232,7 @@ export function ShellSidebar({
             ))}
           </div>
         ))}
-        <div className="mt-auto flex flex-col gap-0.5">
+        <div className="mt-auto flex flex-col gap-1">
           {systemNavItems.map((meta) => (
             <NavButton
               key={meta.key}
@@ -271,10 +272,10 @@ export function ShellSidebar({
                 title={themeAria}
                 className={cn(
                   'app-no-drag flex items-center gap-1.5 rounded-md text-ui-xs text-fg-muted hover:bg-menu-hover hover:text-fg-primary transition-colors cursor-pointer',
-                  collapsed ? 'size-7 justify-center' : 'h-7 flex-1 px-2',
+                  collapsed ? 'size-9 justify-center' : 'h-9 flex-1 px-2',
                 )}
               >
-                <ThemeIcon className="size-3.5 shrink-0" />
+                <ThemeIcon className="size-[15px] shrink-0" />
                 {!collapsed && <span className="truncate">{themeLabel}</span>}
               </button>
             </TooltipTrigger>
@@ -287,11 +288,13 @@ export function ShellSidebar({
                   type="button"
                   data-testid="sidebar-toggle"
                   onClick={onToggleSidebar}
+                  aria-expanded={!collapsed}
+                  aria-controls="executor-sidebar"
                   aria-label={collapsed ? shellT('shell.expandSidebar') : shellT('shell.collapseSidebar')}
                   title={collapsed ? shellT('shell.expandSidebar') : shellT('shell.collapseSidebar')}
-                  className="app-no-drag flex size-7 items-center justify-center rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary transition-colors cursor-pointer"
+                  className="app-no-drag flex size-9 items-center justify-center rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary transition-colors cursor-pointer"
                 >
-                  {collapsed ? <PanelLeftOpen className="size-3.5" /> : <PanelLeftClose className="size-3.5" />}
+                  {collapsed ? <PanelLeftOpen className="size-[15px]" /> : <PanelLeftClose className="size-[15px]" />}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">

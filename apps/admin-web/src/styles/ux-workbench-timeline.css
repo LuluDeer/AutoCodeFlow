@@ -96,8 +96,30 @@ html[data-theme='dark'],
   min-width: 0;
 }
 
-.wb-ux-timeline-scroll--with-minimap {
+.cxwb-timeline .wb-ux-timeline-scroll--with-minimap {
   padding-inline-end: 36px;
+}
+
+.cxwb-timeline .cxwb-timeline-flow > .cxwb-msg:not(.cxwb-msg--compact) {
+  padding-block: 3px;
+  border-top: 0;
+}
+
+.cxwb-timeline .cxwb-process-fold {
+  margin-top: 0;
+  border-color: var(--cx-border);
+  background: var(--cx-surface);
+}
+
+.cxwb-process-fold .wb-ux-process-label .wb-ux-process-live {
+  color: var(--cx-info);
+  font-size: 12px;
+}
+
+.cxwb-process-fold .wb-ux-process-label [data-testid='workbench-timeline-activity-summary'].ant-typography-danger {
+  display: inline;
+  flex-shrink: 0;
+  color: var(--cx-danger);
 }
 
 .wb-ux-timeline-head-end {
@@ -238,7 +260,7 @@ html[data-theme='dark'],
   flex: 0 0 auto;
   margin-inline-start: auto;
   color: var(--wb-ux-reasoning-muted);
-  font-size: 10px;
+  font-size: 11px;
   transform: rotate(0deg);
   transition-property: transform, color !important;
   transition-duration: 180ms !important;
@@ -344,11 +366,11 @@ html[data-theme='dark'],
 @keyframes wb-ux-pill-enter {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateY(0);
   }
 }
 
@@ -381,6 +403,17 @@ html[data-theme='dark'],
 }
 
 .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn {
+  /* 仅在离开底部时占用一行，避免浮层遮住审批、纠偏、失败详情等真实操作。 */
+  position: relative;
+  inset: auto;
+  transform: none;
+  flex: none;
+  align-self: center;
+  max-width: calc(100% - 40px);
+  margin-block: 3px 5px;
+  min-height: 32px;
+  height: auto;
+  white-space: normal;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -438,7 +471,65 @@ html[data-theme='dark'],
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cxwb-timeline .wb-ux-approval-card .cxwb-approval-head { gap: 4px 10px; }
+.cxwb-timeline .wb-ux-approval-card .cxwb-approval-actions { margin-top: 2px; }
+.cxwb-approval .cxwb-approval-decisions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cxwb-timeline .cxwb-approval-decisions .ant-btn {
+  min-height: 32px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.cxwb-approval .wb-ux-approval-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding-block: 6px;
+}
+
+.wb-ux-approval-preview .cxwb-approval-preview-head {
+  display: flex;
+  gap: 2px 8px;
+  flex-wrap: wrap;
+}
+
+.wb-ux-approval-preview .cxwb-approval-copy.ant-btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.cxwb-approval .cxwb-approval-meta summary { width: fit-content; }
+
+@container (max-width: 540px) {
+  .cxwb-timeline .cxwb-approval .cxwb-approval-note--inline { flex-basis: 140px; }
+  .cxwb-approval-decisions:has([data-testid='workbench-approval-decision-grant-session']) {
+    flex: 1 1 100%;
+    align-items: stretch;
+  }
+  .cxwb-approval-decisions > .wb-ux-decision-slot { flex: 0 0 auto; }
+  .cxwb-approval .cxwb-approval-actions .ant-btn { min-height: 38px; }
+  .cxwb-approval .cxwb-approval-note-input { min-height: 38px; }
+  .cxwb-timeline .cxwb-approval .cxwb-approval-note-input { min-width: 0; }
+}
+
+@container (max-width: 380px) {
+  .cxwb-approval .cxwb-approval-actions .cxwb-approval-decisions:has([data-testid='workbench-approval-decision-grant-session']) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cxwb-approval-decisions .wb-ux-decision-slot > .ant-btn { width: 100%; }
+  .cxwb-process-fold .wb-ux-process-label:has(.ant-typography-danger) .wb-ux-process-live { display: none; }
+  .cxwb-process-fold .wb-ux-process-label > :first-child { flex-shrink: 0; }
 }
 
 .wb-ux-approval-wait {
@@ -484,13 +575,13 @@ html[data-theme='dark'],
 .wb-ux-kbd-cap {
   position: absolute;
   top: -8px;
-  inset-inline-end: -5px;
+  inset-inline-end: 0;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
   border: 1px solid var(--wb-ux-kbd-border);
   border-radius: 4px;
@@ -498,7 +589,7 @@ html[data-theme='dark'],
   color: var(--wb-ux-kbd-ink);
   box-shadow: var(--wb-ux-kbd-shadow);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
   pointer-events: none;
@@ -520,8 +611,7 @@ html[data-theme='dark'],
 }
 
 .wb-ux-kbd-cap--visible,
-.cxwb-approval.is-pending[data-can-kbd='true']:focus .wb-ux-kbd-cap,
-.cxwb-approval.is-pending[data-can-kbd='true']:focus-within .wb-ux-kbd-cap {
+.cxwb-approval.is-pending[data-can-kbd='true']:focus .wb-ux-kbd-cap {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
@@ -544,6 +634,61 @@ html[data-theme='dark'],
 
 .cxwb-timeline .cxwb-msg--assistant .cxwb-msg-head {
   width: 100%;
+}
+
+/* 反馈与该条回复的操作同一行，纠正编辑器和回执仍在正文下方，不遮盖相邻消息。 */
+.cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.cxwb-msg-main > .wb-ux-turn-feedback { display: contents; }
+.wb-ux-turn-feedback > [role='group'] {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.cxwb-msg-main:has(.wb-ux-turn-feedback) > :not(.cxwb-msg-head),
+.wb-ux-turn-feedback > :not([role='group']) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.wb-ux-turn-feedback .wb-ux-feedback-label { display: none; }
+.wb-ux-turn-feedback .ant-input-textarea-show-count { margin-bottom: 12px; }
+.wb-ux-turn-feedback .ant-space-item { min-width: 0; }
+.wb-ux-turn-feedback [data-testid='session-feedback-submit'] { white-space: normal; height: auto; }
+.wb-ux-turn-feedback > [role='group'] .ant-btn {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  gap: 0;
+  padding: 0;
+}
+
+@container (max-width: 540px) {
+  .cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) .cxwb-msg-head { display: contents; }
+  .cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) .wb-ux-msg-actions {
+    grid-column: 1 / 3;
+    grid-row: 3;
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+    border: none;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+  .wb-ux-turn-feedback > [role='group'] {
+    grid-column: 3;
+    grid-row: 3;
+  }
+  .wb-ux-turn-feedback > [role='group'] .ant-btn { width: 34px; min-height: 34px; }
 }
 
 .wb-ux-msg-actions {
@@ -573,12 +718,16 @@ html[data-theme='dark'],
   pointer-events: auto;
 }
 
+/* 消息操作是纯图标按钮：实测 22×22px，低于 24px 触控下限。
+   只把按钮盒抬到 24px，图标 font-size 保持 12px，视觉尺寸不变。 */
 .wb-ux-msg-action-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -615,6 +764,49 @@ html[data-theme='dark'],
     opacity: 1;
     transform: none;
     pointer-events: auto;
+  }
+}
+
+/* 在手机和窄分栏中把消息动作放到正文下面，时间戳不再被一排图标挤成两行。 */
+@container (max-width: 450px) {
+  .cxwb-msg-head:has(.wb-ux-msg-actions) { display: contents; }
+
+  .cxwb-msg-main:has(.wb-ux-msg-actions) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 8px;
+    align-items: center;
+  }
+
+  .cxwb-msg--user .cxwb-msg-main:has(.wb-ux-msg-actions) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: end;
+  }
+
+  .cxwb-msg--user .cxwb-msg-head:has(.wb-ux-msg-actions) .cxwb-msg-time {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .cxwb-msg-main:has(.wb-ux-msg-actions) > :not(.cxwb-msg-head),
+  .cxwb-msg-head .wb-ux-msg-actions { grid-column: 1 / -1; }
+
+  .cxwb-msg-head .wb-ux-msg-actions {
+    grid-row: 3;
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
+    border: 0;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .cxwb-msg .wb-ux-msg-actions button {
+    min-width: 34px;
+    min-height: 34px;
+    font-size: 14px;
   }
 }
 

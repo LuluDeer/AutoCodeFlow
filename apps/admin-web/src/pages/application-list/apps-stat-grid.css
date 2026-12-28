@@ -5,12 +5,20 @@
  * 页面修饰类 `cx-stat-grid--apps`，不改动共享词与全局皮肤。颜色/间距消费令牌，零 hex。
  */
 
-/*
- * 窄屏三计数卡两列排布时，第三张孤卡停在半宽、右侧留空。
- * 让孤卡跨满整行，与上一行两张卡的节奏对齐（桌面三列等宽不受影响）。
- */
+/* 计数同排便于比较；标签可换行，数值落在同一基线。 */
 @media (max-width: 819px) {
-  .cx-stat-grid--apps .cx-stat:last-child:nth-child(3) {
-    grid-column: 1 / -1;
+  .cx-stat-grid.cx-stat-grid--apps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cx-res-page .cx-stat-grid--apps .cx-stat {
+    padding: 10px 8px;
+    min-height: 0;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .cx-stat-grid--apps .cx-stat-foot {
+    display: none;
   }
 }

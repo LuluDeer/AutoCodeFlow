@@ -784,11 +784,11 @@ export const router = createBrowserRouter(
         },
         {
           path: 'shift-roster',
-          element: gatedPage([], () => import('./pages/shift-roster/ShiftRosterPage')),
+          element: gatedPage(['shiftRoster'], () => import('./pages/shift-roster/ShiftRosterPage')),
         },
         {
           path: 'automation-rules',
-          element: gatedPage([], () => import('./pages/automation-rules/AutomationRecipesAndRulesPage')),
+          element: gatedPage(['automationRules'], () => import('./pages/automation-rules/AutomationRecipesAndRulesPage')),
         },
       ],
     },

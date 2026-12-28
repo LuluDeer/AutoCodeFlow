@@ -5,7 +5,7 @@
  * highlighting and confidential masking/reveal controls) or session artifacts side-by-side
  * with the conversation without blocking the composer behind a modal backdrop.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Image, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
 import {
   BookOutlined,
@@ -67,11 +67,11 @@ const PREVIEW_STYLE_ID = 'acf-wb-inspector-source-preview-styles';
 
 const PREVIEW_CSS = `
 .acf-isp-root { display: flex; flex-direction: column; gap: 10px; }
-.acf-isp-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--cx-border, var(--acf-color-border)); }
-.acf-isp-header-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; }
+.acf-isp-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding-bottom: 8px; border-bottom: 1px solid var(--cx-border, var(--acf-color-border)); }
+.acf-isp-header-main { min-width: 0; flex: 1 1 110px; display: flex; flex-direction: column; gap: 4px; }
 .acf-isp-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--cx-ink, var(--acf-color-text)); word-break: break-word; }
 .acf-isp-meta { font-size: 11.5px; color: var(--cx-ink-3, var(--acf-color-text-tertiary)); line-height: 1.35; }
-.acf-isp-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.acf-isp-actions { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto; }
 .acf-isp-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .acf-isp-pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--acf-color-border); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
 .acf-isp-pill--kb { background: var(--acf-color-info-bg); border-color: var(--acf-color-info-border); color: var(--acf-color-info-text); }
@@ -102,57 +102,6 @@ function ensurePreviewStyles(): void {
   style.id = PREVIEW_STYLE_ID;
   style.textContent = PREVIEW_CSS;
   document.head.appendChild(style);
-}
-
-const PREVIEW_UI_FALLBACKS = {
-  'workbench.inspector.preview.sourceMode': 'Source',
-  'workbench.inspector.preview.artifactMode': 'Artifact',
-  'workbench.inspector.preview.empty': 'Select a citation marker or artifact to inspect it side-by-side without leaving the conversation.',
-  'workbench.inspector.preview.kb': 'KB',
-  'workbench.inspector.preview.web': 'Web',
-  'workbench.inspector.preview.artifact': 'Artifact',
-  'workbench.inspector.preview.scoreHigh': 'High · {{pct}}%',
-  'workbench.inspector.preview.scoreMedium': 'Medium · {{pct}}%',
-  'workbench.inspector.preview.scoreLow': 'Low · {{pct}}%',
-  'workbench.inspector.preview.sensitivity.confidential': 'Confidential',
-  'workbench.inspector.preview.sensitivity.restricted': 'Restricted',
-  'workbench.inspector.preview.sensitivity.internal': 'Internal',
-  'workbench.inspector.preview.confidentialNotice': 'Confidential source — excerpt masked by default.',
-  'workbench.inspector.preview.revealExcerpt': 'Reveal excerpt',
-  'workbench.inspector.preview.hideExcerpt': 'Mask excerpt',
-  'workbench.inspector.preview.matchedPassages': '{{count}} highlighted',
-  'workbench.inspector.preview.copyExcerpt': 'Copy excerpt',
-  'workbench.inspector.preview.copied': 'Excerpt copied',
-  'workbench.inspector.preview.openSource': 'Open original source',
-  'workbench.inspector.preview.expandDialog': 'Open in larger dialog',
-  'workbench.inspector.preview.closePreview': 'Close preview',
-  'workbench.inspector.preview.partLabel': 'Passage #{{part}}',
-} as const;
-
-type PreviewUiKey = keyof typeof PREVIEW_UI_FALLBACKS;
-
-function formatFallback(template: string, vars?: Record<string, string | number>): string {
-  if (!vars) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (_, k: string) =>
-    vars[k] !== undefined ? String(vars[k]) : `{{${k}}}`,
-  );
-}
-
-function usePreviewI18n() {
-  const { i18n } = useTranslation();
-  return useCallback(
-    (key: PreviewUiKey, vars?: Record<string, string | number>): string => {
-      if (i18n.exists(key)) {
-        const resolver = i18n.getFixedT(i18n.language) as unknown as (
-          k: string,
-          o?: Record<string, string | number>,
-        ) => string;
-        return String(vars ? resolver(key, vars) : resolver(key));
-      }
-      return formatFallback(PREVIEW_UI_FALLBACKS[key], vars);
-    },
-    [i18n],
-  );
 }
 
 const ENGLISH_STOPWORDS = new Set(
@@ -316,7 +265,6 @@ function CitationPreviewPanel({
   onClear?: () => void;
 }) {
   const { t } = useTranslation();
-  const pt = usePreviewI18n();
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -342,7 +290,7 @@ function CitationPreviewPanel({
     const ok = await copyText(rawText);
     if (ok) {
       setCopied(true);
-      message.success(pt('workbench.inspector.preview.copied'));
+      message.success(t('workbench.inspector.preview.copied'));
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => setCopied(false), 1800);
     } else {
@@ -353,7 +301,7 @@ function CitationPreviewPanel({
   const partNum = citation.part ?? citation.ordinal;
   const metaParts: string[] = [partNum !== undefined ? `[${citation.index}#${partNum}]` : `[${citation.index}]`];
   if (citation.section) metaParts.push(citation.section);
-  if (partNum !== undefined) metaParts.push(pt('workbench.inspector.preview.partLabel', { part: partNum }));
+  if (partNum !== undefined) metaParts.push(t('workbench.inspector.preview.partLabel', { part: partNum }));
   if (citation.updatedAt) metaParts.push(citation.updatedAt);
 
   return (
@@ -370,13 +318,13 @@ function CitationPreviewPanel({
         </div>
         <div className="acf-isp-actions">
           {rawText && (!isConfidential || revealed) ? (
-            <Tooltip title={pt('workbench.inspector.preview.copyExcerpt')}>
-              <Button size="small" type="text" data-testid="inspector-source-copy" aria-label={pt('workbench.inspector.preview.copyExcerpt')} icon={copied ? <CheckOutlined /> : <CopyOutlined />} onClick={() => void handleCopy()} />
+            <Tooltip title={t('workbench.inspector.preview.copyExcerpt')}>
+              <Button size="small" type="text" data-testid="inspector-source-copy" aria-label={t('workbench.inspector.preview.copyExcerpt')} icon={copied ? <CheckOutlined /> : <CopyOutlined />} onClick={() => void handleCopy()} />
             </Tooltip>
           ) : null}
           {onClear ? (
-            <Tooltip title={pt('workbench.inspector.preview.closePreview')}>
-              <Button size="small" type="text" data-testid="inspector-source-close" aria-label={pt('workbench.inspector.preview.closePreview')} icon={<CloseOutlined />} onClick={onClear} />
+            <Tooltip title={t('workbench.inspector.preview.closePreview')}>
+              <Button size="small" type="text" data-testid="inspector-source-close" aria-label={t('workbench.inspector.preview.closePreview')} icon={<CloseOutlined />} onClick={onClear} />
             </Tooltip>
           ) : null}
         </div>
@@ -385,22 +333,26 @@ function CitationPreviewPanel({
       <div className="acf-isp-badges">
         <span className={`acf-isp-pill acf-isp-pill--${sourceKind}`}>
           {sourceKind === 'web' ? <GlobalOutlined aria-hidden="true" /> : sourceKind === 'artifact' ? <FileTextOutlined aria-hidden="true" /> : <BookOutlined aria-hidden="true" />}
-          <span>{sourceKind === 'web' ? pt('workbench.inspector.preview.web') : sourceKind === 'artifact' ? pt('workbench.inspector.preview.artifact') : pt('workbench.inspector.preview.kb')}</span>
+          <span>{sourceKind === 'web' ? t('workbench.inspector.preview.web') : sourceKind === 'artifact' ? t('workbench.inspector.preview.artifact') : t('workbench.inspector.preview.kb')}</span>
         </span>
         {scoreBadge ? (
           <span className={`acf-isp-pill acf-isp-pill--score-${scoreBadge.tier}`}>
-            {pt(scoreBadge.tier === 'high' ? 'workbench.inspector.preview.scoreHigh' : scoreBadge.tier === 'medium' ? 'workbench.inspector.preview.scoreMedium' : 'workbench.inspector.preview.scoreLow', { pct: scoreBadge.pct })}
+            {scoreBadge.tier === 'high'
+              ? t('workbench.inspector.preview.scoreHigh', { pct: scoreBadge.pct })
+              : scoreBadge.tier === 'medium'
+                ? t('workbench.inspector.preview.scoreMedium', { pct: scoreBadge.pct })
+                : t('workbench.inspector.preview.scoreLow', { pct: scoreBadge.pct })}
           </span>
         ) : null}
         {showSensitivity ? (
           <span className={`acf-isp-pill acf-isp-pill--${sensitivity}`}>
             {isConfidential ? <LockOutlined aria-hidden="true" /> : <SafetyCertificateOutlined aria-hidden="true" />}
-            <span>{sensitivity === 'confidential' ? pt('workbench.inspector.preview.sensitivity.confidential') : sensitivity === 'restricted' ? pt('workbench.inspector.preview.sensitivity.restricted') : pt('workbench.inspector.preview.sensitivity.internal')}</span>
+            <span>{sensitivity === 'confidential' ? t('workbench.inspector.preview.sensitivity.confidential') : sensitivity === 'restricted' ? t('workbench.inspector.preview.sensitivity.restricted') : t('workbench.inspector.preview.sensitivity.internal')}</span>
           </span>
         ) : null}
         {highlightedCount > 0 && (!isConfidential || revealed) ? (
           <span className="acf-isp-pill acf-isp-pill--match" data-testid="inspector-source-highlight-count">
-            {pt('workbench.inspector.preview.matchedPassages', { count: highlightedCount })}
+            {t('workbench.inspector.preview.matchedPassages', { count: highlightedCount })}
           </span>
         ) : null}
       </div>
@@ -409,17 +361,17 @@ function CitationPreviewPanel({
         <div className="acf-isp-banner" data-testid="inspector-source-sensitivity-banner">
           <span className="acf-isp-banner-text">
             <LockOutlined aria-hidden="true" />
-            <span>{pt('workbench.inspector.preview.confidentialNotice')}</span>
+            <span>{t('workbench.inspector.preview.confidentialNotice')}</span>
           </span>
           <Button size="small" type="default" data-testid="inspector-source-reveal-btn" icon={revealed ? <EyeInvisibleOutlined /> : <EyeOutlined />} onClick={() => setRevealed((v) => !v)}>
-            {revealed ? pt('workbench.inspector.preview.hideExcerpt') : pt('workbench.inspector.preview.revealExcerpt')}
+            {revealed ? t('workbench.inspector.preview.hideExcerpt') : t('workbench.inspector.preview.revealExcerpt')}
           </Button>
         </div>
       ) : null}
 
       {isConfidential && !revealed ? (
         <div className="acf-isp-masked-box" data-testid="inspector-source-confidential-mask">
-          <span>{pt('workbench.inspector.preview.confidentialNotice')}</span>
+          <span>{t('workbench.inspector.preview.confidentialNotice')}</span>
         </div>
       ) : segments.length > 0 ? (
         <div className="acf-isp-passage" data-testid="inspector-source-passage">
@@ -435,7 +387,7 @@ function CitationPreviewPanel({
 
       {safeUrl ? (
         <a className="acf-isp-link" href={safeUrl} target="_blank" rel="noopener noreferrer" data-testid="inspector-source-external-link">
-          <span>{pt('workbench.inspector.preview.openSource')}</span>
+          <span>{t('workbench.inspector.preview.openSource')}</span>
           <ExportOutlined aria-hidden="true" />
         </a>
       ) : null}
@@ -529,7 +481,6 @@ function ArtifactPreviewPanel({
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const canvasLabel = isEn ? 'Live Canvas' : '实时画布';
-  const pt = usePreviewI18n();
   const [modalOpen, setModalOpen] = useState(false);
   const canDownload = Boolean(onDownload && parseArtifactUrl(artifact));
 
@@ -539,8 +490,8 @@ function ArtifactPreviewPanel({
     <div className="acf-isp-root" data-testid="workbench-inspector-artifact-preview">
       <div className="acf-isp-header">
         <div className="acf-isp-header-main">
-          <h4 className="acf-isp-title" data-testid="inspector-preview-artifact-name">{artifact.name}</h4>
-          {preview.data ? (
+          <h4 className="acf-isp-title" title={artifact.name} data-testid="inspector-preview-artifact-name">{artifact.name}</h4>
+          {preview.data && preview.data.kind !== 'text' ? (
             <div className="acf-isp-meta">
               {preview.data.mimeType} · {formatBytes(preview.data.size)}
               {preview.data.truncated ? ` · ${t('workbench.artifact.truncated')}` : ''}
@@ -548,7 +499,7 @@ function ArtifactPreviewPanel({
           ) : null}
         </div>
         <div className="acf-isp-actions">
-          {canDownload ? (
+          {canDownload && preview.data?.kind !== 'text' ? (
             <Tooltip title={t('workbench.artifact.download')}>
               <Button size="small" type="text" loading={downloading} aria-label={t('workbench.artifact.download')} icon={<DownloadOutlined />} onClick={() => onDownload?.(artifact)} />
             </Tooltip>
@@ -565,12 +516,12 @@ function ArtifactPreviewPanel({
               />
             </Tooltip>
           ) : null}
-          <Tooltip title={pt('workbench.inspector.preview.expandDialog')}>
-            <Button size="small" type="text" data-testid="workbench-inspector-preview-popout" aria-label={pt('workbench.inspector.preview.expandDialog')} icon={<ExpandOutlined />} onClick={() => setModalOpen(true)} />
+          <Tooltip title={t('workbench.inspector.preview.expandDialog')}>
+            <Button size="small" type="text" data-testid="workbench-inspector-preview-popout" aria-label={t('workbench.inspector.preview.expandDialog')} icon={<ExpandOutlined />} onClick={() => setModalOpen(true)} />
           </Tooltip>
           {onClear ? (
-            <Tooltip title={pt('workbench.inspector.preview.closePreview')}>
-              <Button size="small" type="text" data-testid="inspector-artifact-preview-close" aria-label={pt('workbench.inspector.preview.closePreview')} icon={<CloseOutlined />} onClick={onClear} />
+            <Tooltip title={t('workbench.inspector.preview.closePreview')}>
+              <Button size="small" type="text" data-testid="inspector-artifact-preview-close" aria-label={t('workbench.inspector.preview.closePreview')} icon={<CloseOutlined />} onClick={onClear} />
             </Tooltip>
           ) : null}
         </div>
@@ -600,7 +551,7 @@ function InspectorSourcePreviewTabImpl({
   mode,
   onModeChange,
 }: InspectorSourcePreviewTabProps) {
-  const pt = usePreviewI18n();
+  const { t } = useTranslation();
   useEffect(() => { ensurePreviewStyles(); }, []);
 
   const hasCitation = Boolean(activeCitation);
@@ -618,8 +569,8 @@ function InspectorSourcePreviewTabImpl({
             value={resolvedMode}
             onChange={(value) => onModeChange?.(value as 'citation' | 'artifact')}
             options={[
-              { label: pt('workbench.inspector.preview.sourceMode'), value: 'citation' },
-              { label: pt('workbench.inspector.preview.artifactMode'), value: 'artifact' },
+              { label: t('workbench.inspector.preview.sourceMode'), value: 'citation' },
+              { label: t('workbench.inspector.preview.artifactMode'), value: 'artifact' },
             ]}
           />
         </div>
@@ -640,7 +591,7 @@ function InspectorSourcePreviewTabImpl({
         />
       ) : (
         <div className="acf-isp-empty" data-testid="workbench-inspector-preview-empty">
-          {pt('workbench.inspector.preview.empty')}
+          {t('workbench.inspector.preview.empty')}
         </div>
       )}
     </div>

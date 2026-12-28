@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Alert, Button, Card, Drawer, Empty, Form, Input, Modal,
+  Alert, Button, Drawer, Empty, Form, Input, Modal,
   Pagination, Segmented, Space, Table, Tabs, Tag, Typography, theme,
 } from 'antd';
 // TOAST-01：与全站一致走 utils/toast 出口（App 实例优先，暗色主题下样式正确；
@@ -246,7 +246,6 @@ function SopsFilterToolbar({
     <div className="cx-toolbar" data-testid="sops-toolbar">
       <div className="cx-toolbar-row">
         <Segmented<SopStatusFilter>
-          size="small"
           data-testid="sops-status-filter"
           value={statusFilter}
           onChange={onStatusChange}
@@ -259,7 +258,6 @@ function SopsFilterToolbar({
         />
         <Input
           className="cx-toolbar-search"
-          size="small"
           allowClear
           data-testid="sops-search-input"
           prefix={<SearchOutlined aria-hidden />}
@@ -269,7 +267,7 @@ function SopsFilterToolbar({
           onChange={(e) => onSearchChange(e.target.value)}
         />
         {(statusFilter !== 'all' || searchQuery.trim().length > 0) && (
-          <Button size="small" onClick={onReset}>{t('common.clearFilters')}</Button>
+          <Button onClick={onReset}>{t('common.clearFilters')}</Button>
         )}
       </div>
     </div>
@@ -976,52 +974,45 @@ export default function SopsPage() {
           </Space>
         }
       />
-      {/* UX-05：首次/手动加载失败 → 页内错误块（重试=重新拉取），不再只靠
-          一条瞬时 toast + 空表误导。后台静默轮询失败不打扰（保留旧数据）。 */}
       {loadError !== null && (
-        <StateError error={loadError} title={t('sops.loadFailed')} onRetry={() => void load()} style={{ marginBottom: 16 }} />
+        <StateError error={loadError} title={t('sops.loadFailed')} onRetry={() => void load()} />
       )}
-      {/* 静默轮询失败：旧数据仍在，但必须标明「可能不是最新」并给手动刷新。 */}
       {loadStale !== null && loadError === null && (
-        <Alert type="warning" showIcon style={{ marginBottom: 16 }} title={t('sops.listStale')} action={<Button size="small" onClick={() => void load()}>{t('sops.refresh')}</Button>} data-testid="sop-list-stale" />
+        <Alert type="warning" showIcon title={t('sops.listStale')} action={<Button size="small" onClick={() => void load()}>{t('sops.refresh')}</Button>} data-testid="sop-list-stale" />
       )}
-      {/* 深链 /sops?sop=<id> 单取失败：页内错误 + 重试，不再静默停在列表。 */}
       {deepLinkError !== null && (
-        <StateError error={deepLinkError} title={t('sops.deepLinkLoadFailed')} style={{ marginBottom: 16 }} onRetry={() => {
+        <StateError error={deepLinkError} title={t('sops.deepLinkLoadFailed')} onRetry={() => {
           const target = failedDeepLink.current;
           if (!target) return;
           setDeepLinkError(null);
           void loadDeepLinkTarget(target);
         }} />
       )}
-      {/* UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——
-          SOP 卡按首查信息组织：slug+状态 → 标题 → 版本/更新时间 → 操作；
-          桌面保留 6 列表格。加载失败时空态不渲染（StateError 已如实呈现，
-          与桌面 locale 口径一致），避免把失败读成空列表。 */}
       {isMobile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="qp-mobile-stack">
           {!isZeroData && (
-            <SopsFilterToolbar statusFilter={statusFilter} searchQuery={searchQuery} isEn={isEn} t={t}
-              onStatusChange={handleStatusFilterChange} onSearchChange={setSearchQuery} onReset={handleResetFilters} />
+            <section className="cx-card qp-panel">
+              <SopsFilterToolbar statusFilter={statusFilter} searchQuery={searchQuery} isEn={isEn} t={t}
+                onStatusChange={handleStatusFilterChange} onSearchChange={setSearchQuery} onReset={handleResetFilters} />
+            </section>
           )}
-          {/* UI-08：移动端首屏同样不能用「暂无 SOP」冒充「还没读到」。 */}
           {shouldShowSkeleton(loading, loadError, items.length) && <PageSkeleton variant="cards" />}
           {isZeroData && renderSopsZeroEmpty(t, zeroEmptyActions)}
           {!loading && !loadError && visibleItems.length === 0 && !isZeroData && (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('sops.empty')} />
           )}
           {visibleItems.map((sop) => (
-            <Card key={sop.id} size="small">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+            <article key={sop.id} className="cx-card qp-mobile-card">
+              <div className="qp-mobile-card-head">
                 <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>{sop.slug}</Text>
                 <span className="cx-status-strip">{statusTag(sop.status, t)}</span>
               </div>
-              {sop.title && <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>{sop.title}</div>}
-              <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
+              {sop.title && <div className="qp-mobile-card-meta">{sop.title}</div>}
+              <div className="qp-mobile-card-meta">
                 {t('sops.col.version_colon')}{sop.currentVersion ?? '—'} · {t('sops.col.updatedAt_colon')}{formatDateTime(sop.updatedAt)}
               </div>
-              <div style={{ marginTop: 8 }}>{renderSopActions(sop, false)}</div>
-            </Card>
+              <div className="qp-mobile-card-actions">{renderSopActions(sop, false)}</div>
+            </article>
           ))}
           {items.length > 0 && (
             <div className="cx-panel-foot">
@@ -1040,7 +1031,7 @@ export default function SopsPage() {
           )}
           <div className="cx-card-body cx-card-body--table">
             {isZeroData ? (
-              <div style={{ padding: 24 }}>{renderSopsZeroEmpty(t, zeroEmptyActions)}</div>
+              <div className="qp-empty-pad">{renderSopsZeroEmpty(t, zeroEmptyActions)}</div>
             ) : (
               <Table<Sop>
                 rowKey="id"

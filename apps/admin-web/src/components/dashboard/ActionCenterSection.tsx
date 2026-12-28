@@ -99,7 +99,7 @@ export default function ActionCenterSection({
         to={failedHref}
         aria-label={t('dashboard.attention.failed', { count: failedKnown ? failed : UNKNOWN })}
       >
-        <span className="cx-action-icon cx-action-icon--danger">
+        <span className={`cx-action-icon${failedKnown && failed ? ' cx-action-icon--danger' : ''}`}>
           <CloseCircleOutlined />
         </span>
         <span className="cx-action-main">
@@ -108,7 +108,7 @@ export default function ActionCenterSection({
             {t('dashboard.window.last30d')}
           </span>
         </span>
-        <span className="cx-count cx-count--danger">{countText(failedKnown ? failed : null)}</span>
+        <span className={`cx-count${failedKnown && failed ? ' cx-count--danger' : ''}`}>{countText(failedKnown ? failed : null)}</span>
         <span className="cx-chevron">
           <RightOutlined />
         </span>
@@ -118,9 +118,9 @@ export default function ActionCenterSection({
         className="cx-action-row"
         data-testid="dashboard-attention-stuck"
         to="/inbox?sections=stalled,backlogged,queueStall"
-        aria-label={t('console.dash.stuckWindow')}
+        aria-label={`${t('console.dash.stuckWindow')} · ${stuckBreakdown}`}
       >
-        <span className="cx-action-icon cx-action-icon--warn">
+        <span className={`cx-action-icon${stuckCount ? ' cx-action-icon--warn' : ''}`}>
           <PauseCircleOutlined />
         </span>
         <span className="cx-action-main">
@@ -133,7 +133,7 @@ export default function ActionCenterSection({
             {stuckBreakdown}
           </span>
         </span>
-        <span className="cx-count cx-count--warn">{countText(stuckKnown ? stuckCount : null)}</span>
+        <span className={`cx-count${stuckCount ? ' cx-count--warn' : ''}`}>{countText(stuckKnown ? stuckCount : null)}</span>
         <span className="cx-chevron">
           <RightOutlined />
         </span>

@@ -1,16 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 938 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import {
@@ -264,50 +258,48 @@ export class AgentDurableApprovalsService {
         dto.scopeType,
       )
     ) {
-      throw new BadRequestException(
-        "scopeType 必须为 session、employee 或 project",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "scopeType 必须为 session、employee 或 project",
+      });
     }
     if (!isUuidShape(dto.scopeId)) {
-      throw new BadRequestException("scopeId 必须为合法 UUID 格式");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "scopeId 必须为合法 UUID 格式",
+      });
     }
     const scopeId = dto.scopeId.trim();
 
     // 1. 确定性模式归一化 + 防 shell/包装逃逸体检
     const pattern = buildDurableApprovalPattern(dto.toolName, dto.args ?? {});
     if (isDurableApprovalPatternError(pattern)) {
-      throw new BadRequestException({
-        code: pattern.code,
-        message: pattern.reason,
-        field: pattern.field,
-      });
+      throw new AppError("STATUS_BAD_REQUEST", { detail: pattern.reason });
     }
 
     // 2. 工具分级与风险边界校验
     const spec = AGENT_TOOL_BY_NAME.get(pattern.toolName);
     if (spec?.hardDisabled) {
-      throw new BadRequestException(
-        `工具 ${pattern.toolName} 已被永久禁用，禁止签发持久化审批票据`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `工具 ${pattern.toolName} 已被永久禁用，禁止签发持久化审批票据`,
+      });
     }
     const ineligibleReason = this.getIneligibleToolReason(
       pattern.toolName,
       spec,
     );
     if (ineligibleReason) {
-      throw new BadRequestException(ineligibleReason);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: ineligibleReason });
     }
     // 未知/外部/MCP 工具一律按 session-only 对待，绝不信任调用方传入的 dto.toolTier 降级放宽
     if (!spec && dto.scopeType !== "session") {
-      throw new BadRequestException(
-        `未知或外部/MCP 工具（${pattern.toolName}）仅允许签发 session 作用域持久化审批票据，禁止跨会话（${dto.scopeType}）签发`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `未知或外部/MCP 工具（${pattern.toolName}）仅允许签发 session 作用域持久化审批票据，禁止跨会话（${dto.scopeType}）签发`,
+      });
     }
     const isDangerous = spec?.tier === "dangerous";
     if (isDangerous && dto.scopeType !== "session") {
-      throw new BadRequestException(
-        `禁止对 dangerous 级别工具（${pattern.toolName}）签发跨会话（${dto.scopeType}）持久化审批票据`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `禁止对 dangerous 级别工具（${pattern.toolName}）签发跨会话（${dto.scopeType}）持久化审批票据`,
+      });
     }
 
     // 3. 有界次数与最长 24 小时 TTL 校验
@@ -567,7 +559,9 @@ export class AgentDurableApprovalsService {
       query?.grantedBy !== undefined &&
       query.grantedBy !== actorId
     ) {
-      throw new ForbiddenException("仅管理员可按其他签发人筛选持久化审批票据");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "仅管理员可按其他签发人筛选持久化审批票据",
+      });
     }
 
     const qb = this.repo.createQueryBuilder("a");
@@ -577,7 +571,9 @@ export class AgentDurableApprovalsService {
     }
     if (query?.scopeId) {
       if (!isUuidShape(query.scopeId)) {
-        throw new BadRequestException("scopeId 必须为合法 UUID 格式");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "scopeId 必须为合法 UUID 格式",
+        });
       }
       qb.andWhere("a.scopeId = :scopeId", { scopeId: query.scopeId.trim() });
     }
@@ -633,13 +629,17 @@ export class AgentDurableApprovalsService {
   ): Promise<RevokeDurableApprovalResponseDto> {
     const actorId = this.requireActorId(actor);
     if (!isUuidShape(id)) {
-      throw new BadRequestException("票据 id 必须为合法 UUID 格式");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "票据 id 必须为合法 UUID 格式",
+      });
     }
     const targetId = id.trim();
 
     const existing = await this.repo.findOne({ where: { id: targetId } });
     if (!existing) {
-      throw new NotFoundException("持久化审批票据不存在");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "持久化审批票据不存在",
+      });
     }
 
     const allowed =
@@ -647,7 +647,9 @@ export class AgentDurableApprovalsService {
       existing.grantedBy === actorId ||
       (await this.canManageScope(existing.scopeType, existing.scopeId, actor));
     if (!allowed) {
-      throw new ForbiddenException("无权撤销该持久化审批票据");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "无权撤销该持久化审批票据",
+      });
     }
     recordOwnershipAssertion(DURABLE_APPROVAL_OWNERSHIP_RESOURCE, "write");
 
@@ -675,7 +677,9 @@ export class AgentDurableApprovalsService {
     if (updatedRows.length === 0) {
       const latest = await this.repo.findOne({ where: { id: targetId } });
       if (!latest) {
-        throw new NotFoundException("持久化审批票据不存在");
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: "持久化审批票据不存在",
+        });
       }
       return {
         revoked: true,
@@ -785,9 +789,9 @@ export class AgentDurableApprovalsService {
       raw < 1 ||
       raw > DURABLE_APPROVAL_MAX_USES_LIMIT
     ) {
-      throw new BadRequestException(
-        `maxUses 必须为 1 到 ${DURABLE_APPROVAL_MAX_USES_LIMIT} 之间的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `maxUses 必须为 1 到 ${DURABLE_APPROVAL_MAX_USES_LIMIT} 之间的整数`,
+      });
     }
     return raw;
   }
@@ -797,7 +801,9 @@ export class AgentDurableApprovalsService {
     expiresAtRaw: string | undefined,
   ): Date {
     if (ttlSeconds !== undefined && expiresAtRaw !== undefined) {
-      throw new BadRequestException("ttlSeconds 与 expiresAt 不可同时指定");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "ttlSeconds 与 expiresAt 不可同时指定",
+      });
     }
 
     const nowMs = Date.now();
@@ -808,9 +814,9 @@ export class AgentDurableApprovalsService {
         ttlSeconds < 1 ||
         ttlSeconds > DURABLE_APPROVAL_MAX_TTL_SECONDS
       ) {
-        throw new BadRequestException(
-          `ttlSeconds 必须为 1 到 ${DURABLE_APPROVAL_MAX_TTL_SECONDS}（24 小时）之间的整数`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `ttlSeconds 必须为 1 到 ${DURABLE_APPROVAL_MAX_TTL_SECONDS}（24 小时）之间的整数`,
+        });
       }
       return new Date(nowMs + ttlSeconds * 1000);
     }
@@ -818,15 +824,19 @@ export class AgentDurableApprovalsService {
     if (expiresAtRaw !== undefined) {
       const parsedMs = Date.parse(expiresAtRaw);
       if (!Number.isFinite(parsedMs)) {
-        throw new BadRequestException("expiresAt 必须为合法 ISO-8601 时间");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "expiresAt 必须为合法 ISO-8601 时间",
+        });
       }
       if (parsedMs <= nowMs) {
-        throw new BadRequestException("expiresAt 必须晚于当前时间");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "expiresAt 必须晚于当前时间",
+        });
       }
       if (parsedMs - nowMs > DURABLE_APPROVAL_MAX_TTL_MS) {
-        throw new BadRequestException(
-          "持久化审批票据最长有效期不得超过 24 小时",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "持久化审批票据最长有效期不得超过 24 小时",
+        });
       }
       return new Date(parsedMs);
     }
@@ -840,9 +850,9 @@ export class AgentDurableApprovalsService {
     if (explicit !== undefined) {
       if (explicit === null) return null;
       if (!isSha256Hex(explicit)) {
-        throw new BadRequestException(
-          "policyFingerprint 必须为 64 位小写十六进制 SHA-256",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "policyFingerprint 必须为 64 位小写十六进制 SHA-256",
+        });
       }
       return explicit;
     }
@@ -872,7 +882,9 @@ export class AgentDurableApprovalsService {
   private requireActorId(actor: AuthUser | null | undefined): number {
     const id = resolveViewerUserId(actor);
     if (id === null) {
-      throw new ForbiddenException("缺少有效的登录主体身份");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "缺少有效的登录主体身份",
+      });
     }
     return id;
   }
@@ -963,31 +975,34 @@ export class AgentDurableApprovalsService {
           config: this.config,
         })
       ) {
-        throw new ForbiddenException(
-          "四眼原则生效期间，禁止会话发起人自行签发会话持久化审批票据",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail: "四眼原则生效期间，禁止会话发起人自行签发会话持久化审批票据",
+        });
       }
       if (
         blockSelfApproval &&
         actor.role !== UserRole.ADMIN &&
         !sessionCreatedBy
       ) {
-        throw new ForbiddenException(
-          "已启用四眼原则（blockSelfApproval），无法确认会话发起人身份时禁止非管理员签发会话持久化审批票据",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "已启用四眼原则（blockSelfApproval），无法确认会话发起人身份时禁止非管理员签发会话持久化审批票据",
+        });
       }
       if (await this.hasPendingCosignApproval(scopeId, toolName)) {
-        throw new ForbiddenException(
-          "该会话存在需多人会签（requiredApprovers >= 2）的待审批单，禁止签发单人持久化审批票据绕过会签",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "该会话存在需多人会签（requiredApprovers >= 2）的待审批单，禁止签发单人持久化审批票据绕过会签",
+        });
       }
       return;
     }
 
     if (blockSelfApproval && actor.role !== UserRole.ADMIN) {
-      throw new ForbiddenException(
-        "已启用四眼原则（blockSelfApproval），非管理员禁止自行签发跨会话持久化审批票据",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "已启用四眼原则（blockSelfApproval），非管理员禁止自行签发跨会话持久化审批票据",
+      });
     }
   }
 
@@ -999,9 +1014,9 @@ export class AgentDurableApprovalsService {
     if (actor.role === UserRole.ADMIN) return;
     const allowed = await this.canManageScope(scopeType, scopeId, actor);
     if (!allowed) {
-      throw new ForbiddenException(
-        `无权对作用域 ${scopeType}:${scopeId} 签发或管理持久化审批票据`,
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: `无权对作用域 ${scopeType}:${scopeId} 签发或管理持久化审批票据`,
+      });
     }
   }
 

@@ -80,6 +80,7 @@ export default function ExecutorExecutionsMobileList({
           <Card
             key={row.id}
             size="small"
+            className="cx-res-exec-hist-card"
             data-testid={`executor-executions-mobile-card-${row.id}`}
             style={onOpen ? { cursor: 'pointer' } : undefined}
             onClick={(event) => {

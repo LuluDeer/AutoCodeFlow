@@ -1,9 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import { SystemConfigService } from "../config/config.service";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
@@ -440,7 +435,7 @@ export class WorkspaceBannersService {
     await this.mutateStoredBanners(actor, (current) => {
       const idx = current.findIndex((b) => b.id === id);
       if (idx === -1) {
-        throw new NotFoundException("工作区公告不存在");
+        throw new AppError("STATUS_NOT_FOUND", { detail: "工作区公告不存在" });
       }
       const existing = current[idx];
 
@@ -540,7 +535,7 @@ export class WorkspaceBannersService {
     });
 
     if (!updatedBanner) {
-      throw new NotFoundException("工作区公告不存在");
+      throw new AppError("STATUS_NOT_FOUND", { detail: "工作区公告不存在" });
     }
 
     const finalBanner: WorkspaceBanner = updatedBanner;
@@ -578,7 +573,7 @@ export class WorkspaceBannersService {
     await this.mutateStoredBanners(actor, (current) => {
       const target = current.find((b) => b.id === id);
       if (!target) {
-        throw new NotFoundException("工作区公告不存在");
+        throw new AppError("STATUS_NOT_FOUND", { detail: "工作区公告不存在" });
       }
       removedBanner = target;
       return current.filter((b) => b.id !== id);

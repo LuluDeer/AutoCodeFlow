@@ -46,7 +46,6 @@ import { useMetricsStream, useMetricsStreamDegraded, type MetricsStreamStatus } 
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import '../i18n';
-import '../styles/dashboard-v2.css';
 import '../styles/console-v5.css';
 import '../styles/dashboard-panels-v5.css';
 import '../styles/dashboard-v5.css';
@@ -210,7 +209,7 @@ const DashboardTrendCard = memo(function DashboardTrendCard({
   trendDays: number;
   onChangeDays: (days: number) => void;
   trendData: ReturnType<typeof buildTrendSeries>;
-  latestRate: number | null;
+  latestRate: ReturnType<typeof buildTrendSeries>[number] | undefined;
   isInitialLoading: boolean;
   isSwitching: boolean;
   isDark: boolean;
@@ -226,7 +225,7 @@ const DashboardTrendCard = memo(function DashboardTrendCard({
         </div>
         <div className="cx-card-tools dash5-trend-tools">
           <Segmented
-            size="small"
+            aria-label={t('dashboard.trend')}
             value={trendDays}
             onChange={value => onChangeDays(Number(value))}
             options={[
@@ -257,15 +256,10 @@ const DashboardTrendCard = memo(function DashboardTrendCard({
             <TrendChart trendData={trendData} isDark={isDark} t={t} readFailed={readFailed} />
             <div className="dash5-trend-foot">
               <span className="dash5-rate-summary" data-testid="dashboard-trend-rate">
-                <span>{t('dashboard.trend.rate')}</span>
-                <b>{latestRate == null ? '—' : `${latestRate}%`}</b>
+                <span>{latestRate && `${latestRate.date} `}{t('dashboard.trend.rate')}</span>
+                <b>{latestRate == null ? '—' : `${latestRate.rate}%`}</b>
               </span>
-              <span className="dash5-foot-sep" aria-hidden>·</span>
-              <Tooltip title={t('dashboard.trend.rateHint')}>
-                <p className="dash5-foot" title={t('dashboard.trend.rateHint')}>
-                  {t('dashboard.trend.rateHint')}
-                </p>
-              </Tooltip>
+              <p className="dash5-foot">{t('dashboard.trend.rateHint')}</p>
             </div>
           </div>
         )}
@@ -299,8 +293,8 @@ function useStableTrendData(
     [effectiveTrend, effectiveDays],
   );
   const latestRate = useMemo(
-    () => [...trendData].reverse().find(point => point.rate != null)?.rate ?? null,
-    [trendData],
+    () => trendError ? undefined : [...trendData].reverse().find(point => point.rate != null),
+    [trendData, trendError],
   );
   const isSwitching = keepPrev || (trendFetching && trend !== undefined);
   return { effectiveTrend, trendData, latestRate, isSwitching };
@@ -406,6 +400,7 @@ export default function DashboardPage() {
     <KpiRow
       summary={s}
       summaryLoading={summaryLoading}
+      runningHref={executionsHref('running')}
       summaryError={summaryError}
       schedulerStats={schedulerStats}
       sparkTrend={sparkTrend}
@@ -507,7 +502,10 @@ export default function DashboardPage() {
           extra={
             <>
               <ScopeAnchors isScoped={isScoped} />
-              <SchedulerChip stats={schedulerStats} error={schedStatsError} />
+              <span className="dash5-health">
+                <SchedulerChip stats={schedulerStats} error={schedStatsError} />
+                <StreamChip status={streamStatus} />
+              </span>
               {streamDegraded && !dashboardError ? (
                 <Tooltip title={t('dashboard.stream.degradedTooltip')}>
                   <span className="cx-pill cx-pill--warning" data-testid="metrics-stream-degraded">
@@ -515,20 +513,20 @@ export default function DashboardPage() {
                   </span>
                 </Tooltip>
               ) : null}
-              <Button icon={<ReloadOutlined />} size="small" loading={isRefreshing} onClick={refetchAll}>
-                {t('dashboard.refresh')}
-              </Button>
-              {isAdmin ? (
-                <Button
-                  icon={<FileDoneOutlined />}
-                  size="small"
-                  data-testid="dashboard-shift-handover-btn"
-                  onClick={() => setHandoverOpen(true)}
-                >
-                  {isEn ? 'Handover' : '值班交接'}
+              <span className="dash5-actions">
+                <Button icon={<ReloadOutlined />} loading={isRefreshing} onClick={refetchAll}>
+                  {t('dashboard.refresh')}
                 </Button>
-              ) : null}
-              <StreamChip status={streamStatus} />
+                {isAdmin ? (
+                  <Button
+                    icon={<FileDoneOutlined />}
+                    data-testid="dashboard-shift-handover-btn"
+                    onClick={() => setHandoverOpen(true)}
+                  >
+                    {isEn ? 'Handover' : '值班交接'}
+                  </Button>
+                ) : null}
+              </span>
             </>
           }
         />

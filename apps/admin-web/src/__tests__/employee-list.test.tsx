@@ -6,7 +6,7 @@
  *  · 空态、加载态、错误态齐全；列表请求失败不得伪装成「真的 0 个员工」。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import EmployeeListPage from '../pages/EmployeeListPage';
 import { employeesApi } from '../api/employees';
@@ -138,6 +138,42 @@ describe('EmployeeListPage 列表渲染', () => {
     expect(await screen.findByText('暂无数字员工，点击右上角「新建员工」开始')).toBeTruthy();
     expect(screen.getByText('创建第一个员工')).toBeTruthy();
     expect(screen.queryByTestId('state-error')).toBeNull();
+  });
+
+  it.each([false, true])('搜索忽略首尾空格，无匹配时可一键恢复列表（移动端：%s）', async (mobile) => {
+    stubMatchMedia(mobile);
+    vi.mocked(employeesApi.list).mockResolvedValue({ items: [EMPLOYEE_FIXTURE], total: 1 } as never);
+    render(<MemoryRouter><EmployeeListPage /></MemoryRouter>);
+    await screen.findByText('日报员工');
+    const search = screen.getByPlaceholderText('搜索名称、岗位') as HTMLInputElement;
+    fireEvent.change(search, { target: { value: '  报表  ' } });
+    expect(screen.getByText('日报员工')).toBeTruthy();
+    fireEvent.change(search, { target: { value: '无关岗位' } });
+    expect(screen.getByText('无匹配员工')).toBeTruthy();
+    expect(screen.queryByText('创建第一个员工')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(search.value).toBe('');
+    expect(screen.getByText('日报员工')).toBeTruthy();
+    expect(employeesApi.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('创建弹窗拦截纯空白名称，修改后通过关联表单提交', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue({ items: [], total: 0 } as never);
+    vi.mocked(employeesApi.create).mockReset().mockResolvedValue(EMPLOYEE_FIXTURE);
+    render(<MemoryRouter><EmployeeListPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('创建第一个员工'));
+    const dialog = within(await screen.findByRole('dialog'));
+    const name = dialog.getByPlaceholderText('名称') as HTMLInputElement;
+    const submit = dialog.getByRole('button', { name: /创\s*建/ }) as HTMLButtonElement;
+    expect(submit.form).toBe(name.form);
+    expect(submit.type).toBe('submit');
+    fireEvent.change(name, { target: { value: '   ' } });
+    fireEvent.submit(name.form!);
+    expect(await dialog.findByText('请输入员工名称')).toBeTruthy();
+    expect(employeesApi.create).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: '日报员工' } });
+    fireEvent.submit(name.form!);
+    await waitFor(() => expect(employeesApi.create).toHaveBeenCalledWith({ name: '日报员工' }));
   });
 
   it('列表请求失败渲染 StateError，空态文案不出现，重试重新发起请求', async () => {

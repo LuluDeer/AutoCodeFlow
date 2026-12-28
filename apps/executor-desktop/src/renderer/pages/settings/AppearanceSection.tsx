@@ -24,27 +24,27 @@ const THEME_CARDS: ReadonlyArray<{
 function ThemeThumbnail({ mode }: { mode: ThemeMode }) {
   if (mode === 'system') {
     return (
-      <div className="relative flex h-20 w-full flex-col overflow-hidden rounded-lg border border-border-subtle">
+      <div className="relative flex h-20 w-full flex-col overflow-hidden rounded-lg border border-border-default/70">
         <div className="flex">
-          <div className="flex w-1/2 items-center gap-1 bg-[#e5e7eb]/80 px-2 py-1.5">
-            <span className="size-1.5 rounded-full bg-[#ff5f57]/80" />
-            <span className="size-1.5 rounded-full bg-[#febc2e]/80" />
-            <span className="size-1.5 rounded-full bg-[#28c840]/80" />
+          <div className="flex w-1/2 items-center gap-1 bg-[#e5e8ee] px-2 py-1.5">
+            <span className="size-1.5 rounded-full bg-[#e05d53]" />
+            <span className="size-1.5 rounded-full bg-[#e3a835]" />
+            <span className="size-1.5 rounded-full bg-[#3eb054]" />
           </div>
           <div className="w-1/2 bg-[#1a1d24] px-2 py-1.5" />
         </div>
         <div className="flex flex-1">
-          <div className="flex w-1/2 bg-[#f3f4f6] p-1.5">
-            <div className="w-4 rounded bg-[#e5e7eb]" />
-            <div className="ml-1.5 flex flex-1 flex-col gap-1 rounded bg-white p-1.5">
-              <div className="h-1.5 w-8 rounded-full bg-[#d1d5db]" />
-              <div className="h-1.5 w-11 rounded-full bg-[#e5e7eb]" />
+          <div className="flex w-1/2 bg-[#eceef2] p-1.5">
+            <div className="w-4 rounded bg-[#dde1e9]" />
+            <div className="ml-1.5 flex flex-1 flex-col gap-1 rounded border border-black/5 bg-[#f8f9fb] p-1.5">
+              <div className="h-1.5 w-8 rounded-full bg-[#c5cbd6]" />
+              <div className="h-1.5 w-11 rounded-full bg-[#dde1e9]" />
             </div>
           </div>
-          <div className="flex w-1/2 bg-[#16181d] p-1.5">
-            <div className="flex flex-1 flex-col gap-1 rounded bg-[#1f2229] p-1.5">
-              <div className="h-1.5 w-9 rounded-full bg-[#3f4451]" />
-              <div className="h-1.5 w-6 rounded-full bg-[#2e323d]" />
+          <div className="flex w-1/2 bg-[#14161c] p-1.5">
+            <div className="flex flex-1 flex-col gap-1 rounded border border-white/6 bg-[#1c1f27] p-1.5">
+              <div className="h-1.5 w-9 rounded-full bg-[#4b5162]" />
+              <div className="h-1.5 w-6 rounded-full bg-[#2f3441]" />
             </div>
           </div>
         </div>
@@ -56,28 +56,33 @@ function ThemeThumbnail({ mode }: { mode: ThemeMode }) {
   return (
     <div
       className={cn(
-        'flex h-20 w-full flex-col overflow-hidden rounded-lg border border-border-subtle',
-        dark ? 'bg-[#14161b]' : 'bg-[#eceef2]',
+        'flex h-20 w-full flex-col overflow-hidden rounded-lg border border-border-default/70',
+        dark ? 'bg-[#12141a]' : 'bg-[#e8ebf0]',
       )}
     >
-      <div className={cn('flex items-center gap-1 px-2 py-1.5', dark ? 'bg-[#1a1d24]' : 'bg-[#e5e7eb]/80')}>
-        <span className="size-1.5 rounded-full bg-[#ff5f57]/80" />
-        <span className="size-1.5 rounded-full bg-[#febc2e]/80" />
-        <span className="size-1.5 rounded-full bg-[#28c840]/80" />
+      <div className={cn('flex items-center gap-1 px-2 py-1.5', dark ? 'bg-[#1a1d24]' : 'bg-[#dfe3eb]')}>
+        <span className="size-1.5 rounded-full bg-[#e05d53]" />
+        <span className="size-1.5 rounded-full bg-[#e3a835]" />
+        <span className="size-1.5 rounded-full bg-[#3eb054]" />
       </div>
       <div className="flex flex-1 p-1.5">
-        <div className={cn('w-7 rounded-md p-1 space-y-1', dark ? 'bg-[#1c1f26]' : 'bg-[#e3e6ee]')}>
-          <div className={cn('h-1.5 w-4 rounded-full', dark ? 'bg-[#4b5563]' : 'bg-[#9ca3af]')} />
-          <div className={cn('h-1 w-3 rounded-full', dark ? 'bg-[#374151]' : 'bg-[#cbd5e1]')} />
-          <div className={cn('h-1 w-3.5 rounded-full', dark ? 'bg-[#374151]' : 'bg-[#cbd5e1]')} />
+        <div className={cn('w-7 rounded-md p-1 space-y-1', dark ? 'bg-[#181b22]' : 'bg-[#dde1e9]')}>
+          <div className={cn('h-1.5 w-4 rounded-full', dark ? 'bg-[#52596b]' : 'bg-[#8d96a6]')} />
+          <div className={cn('h-1 w-3 rounded-full', dark ? 'bg-[#363b47]' : 'bg-[#bcc4d2]')} />
+          <div className={cn('h-1 w-3.5 rounded-full', dark ? 'bg-[#363b47]' : 'bg-[#bcc4d2]')} />
         </div>
-        <div className={cn('ml-1.5 flex flex-1 flex-col justify-between rounded-md p-2', dark ? 'bg-[#1f2229]' : 'bg-white')}>
+        <div
+          className={cn(
+            'ml-1.5 flex flex-1 flex-col justify-between rounded-md border p-2',
+            dark ? 'border-white/6 bg-[#1c1f27]' : 'border-black/5 bg-[#f8f9fb]',
+          )}
+        >
           <div className="space-y-1">
-            <div className={cn('h-1.5 w-12 rounded-full', dark ? 'bg-[#6b7280]' : 'bg-[#94a3b8]')} />
-            <div className={cn('h-1.5 w-20 rounded-full', dark ? 'bg-[#374151]' : 'bg-[#e2e8f0]')} />
+            <div className={cn('h-1.5 w-12 rounded-full', dark ? 'bg-[#6b7280]' : 'bg-[#8d96a6]')} />
+            <div className={cn('h-1.5 w-20 rounded-full', dark ? 'bg-[#363b47]' : 'bg-[#d5dbe6]')} />
           </div>
           <div className="flex justify-end">
-            <div className={cn('h-2 w-6 rounded-sm', dark ? 'bg-[#e5e7eb]' : 'bg-[#18181b]')} />
+            <div className={cn('h-2 w-6 rounded-sm', dark ? 'bg-[#d4d8e2]' : 'bg-[#27272a]')} />
           </div>
         </div>
       </div>
@@ -197,13 +202,13 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
             <Button
               type="button"
               variant="secondary"
-              size="xs"
+              size="icon"
               aria-label={t('settings.appearance.fontSizeDecrease')}
               title={t('settings.appearance.fontSizeDecrease')}
               disabled={uiFontSize <= 12}
               onClick={() => applyUiFontSize(uiFontSize - 1)}
             >
-              <Minus className="size-3" aria-hidden="true" />
+              <Minus className="size-3.5" aria-hidden="true" />
             </Button>
             <span className="min-w-[44px] text-center font-mono text-ui-xs font-medium tabular-nums text-fg-primary">
               {uiFontSize}px
@@ -211,24 +216,24 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
             <Button
               type="button"
               variant="secondary"
-              size="xs"
+              size="icon"
               aria-label={t('settings.appearance.fontSizeIncrease')}
               title={t('settings.appearance.fontSizeIncrease')}
               disabled={uiFontSize >= 18}
               onClick={() => applyUiFontSize(uiFontSize + 1)}
             >
-              <Plus className="size-3" aria-hidden="true" />
+              <Plus className="size-3.5" aria-hidden="true" />
             </Button>
             {uiFontSize !== 14 && (
               <Button
                 type="button"
                 variant="ghost"
-                size="xs"
+                size="icon"
                 onClick={() => applyUiFontSize(14)}
                 aria-label={t('settings.appearance.fontSizeReset')}
                 title={t('settings.appearance.fontSizeReset')}
               >
-                <RotateCcw className="size-3" aria-hidden="true" />
+                <RotateCcw className="size-3.5" aria-hidden="true" />
               </Button>
             )}
           </div>
@@ -244,14 +249,14 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
             <Button
               type="button"
               variant="secondary"
-              size="xs"
+              size="icon"
               aria-label={t('settings.appearance.terminalFontDecrease')}
               title={t('settings.appearance.terminalFontDecrease')}
               data-testid="cfg-terminal-font-size-decrease"
               disabled={terminalFontSize <= 12}
               onClick={() => applyTerminalFontSize(terminalFontSize - 1)}
             >
-              <Minus className="size-3" aria-hidden="true" />
+              <Minus className="size-3.5" aria-hidden="true" />
             </Button>
             <input
               type="range"
@@ -271,20 +276,20 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
             <Button
               type="button"
               variant="secondary"
-              size="xs"
+              size="icon"
               aria-label={t('settings.appearance.terminalFontIncrease')}
               title={t('settings.appearance.terminalFontIncrease')}
               data-testid="cfg-terminal-font-size-increase"
               disabled={terminalFontSize >= 18}
               onClick={() => applyTerminalFontSize(terminalFontSize + 1)}
             >
-              <Plus className="size-3" aria-hidden="true" />
+              <Plus className="size-3.5" aria-hidden="true" />
             </Button>
           </div>
         </SettingsRow>
 
         <div className="bg-subtle/35 px-4 py-3.5">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
+          <div className="mb-1.5 text-ui-xs font-medium uppercase tracking-wider text-fg-subtle">
             {t('settings.appearance.previewLabel')}
           </div>
           <div className="rounded-lg border border-border-subtle bg-surface px-3.5 py-2.5">

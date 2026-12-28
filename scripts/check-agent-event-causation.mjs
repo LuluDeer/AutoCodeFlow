@@ -165,6 +165,12 @@ export const EXEMPTIONS = [
     reason:
       "`appendEvents(sessionId, [event])` 是 tryAppendEvent 的**透传**（kind 来自入参）：判据在每一个真正的调用点，不在这里重复判。",
   },
+  {
+    file: `${AGENT_SRC_REL}/dto/agent-approval-grant.dto.ts`,
+    mode: "unattributed",
+    reason:
+      "withDenyFeedbackSessionPort 的 `tryAppendEvent: (...args) => sessions.tryAppendEvent(...args)` 是端口透传包装（kind 由入参决定，本处只修饰 listToolCalls）：判据在真正的调用点 `appendToolCallStatusChangedEvent`（tool_call_status_changed + causedBySeq 由审批服务端口补齐）。",
+  },
 ];
 
 /* ── 词法工具 ───────────────────────────────────────────────────── */

@@ -13,6 +13,10 @@
  *      - 相对 import 解析后必须仍在 `src/renderer/ui/` 内
  *      - 非相对 import 只允许白名单包：`react`、`radix-ui`、`class-variance-authority`、`clsx`、`tailwind-merge`、`lucide-react`
  *   ⑤ 状态色对比度：globals.css 的明暗语义 token 经 contrast-check 计算全部 ≥ AA 4.5:1
+ *   ⑥ 控件高度：可交互元素（button/input/select/textarea/summary 或 role=button/tab）
+ *      出现裸 h-6 / h-7 / min-h-6 / min-h-7 等 rem 高度工具类时，必须同时带
+ *      `min-h-[...]` 或 `--control-h-*` 的绝对 px 下限；否则判红。
+ *      豁免只在元素上一行或同一行写 `// ui-guard: height-ok`（默认不放宽）。
  *
  * 用法（包根由脚本自身位置推出，不依赖 cwd）：
  *   node apps/executor-desktop/scripts/ui-design-system-guard.mjs
@@ -27,6 +31,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { isMainEntry } from '../../../scripts/lib/script-entry.mjs';
 import { checkContrast } from './contrast-check.mjs';
 
@@ -79,6 +84,11 @@ export const REQUIRED_SEMANTIC_TOKENS = [
 
 export const REQUIRED_ROOT_TOKENS = [
   '--ui-font-size',
+  '--control-h-xs',
+  '--control-h-sm',
+  '--control-h-md',
+  '--control-h-lg',
+  '--control-h-icon',
 ];
 
 export const REQUIRED_THEME_INLINE_MAPPINGS = [
@@ -115,7 +125,23 @@ export const REQUIRED_THEME_INLINE_MAPPINGS = [
   '--color-on-success',
   '--color-on-warning',
   '--color-on-danger',
+  '--control-size-xs',
+  '--control-size-sm',
+  '--control-size-md',
+  '--control-size-lg',
+  '--control-size-icon',
 ];
+
+/**
+ * 原生可交互元素 + 原生展开控件 summary。
+ * 组件（<Button>/<Input>）不在此列：它们的高度由 ui/primitives.tsx 的 token 统一兜底。
+ */
+export const INTERACTIVE_CONTROL_TAGS = new Set(['button', 'input', 'select', 'textarea', 'summary']);
+
+/** 需要下限兜底的 rem 高度工具类：h-6=24 意图、h-7=28 意图（含 min-h-6/7）。 */
+export const BARE_CONTROL_HEIGHT_RE = /\b(?:min-h|h)-(?:6|7)\b/g;
+export const CONTROL_HEIGHT_FALLBACK_RE = /min-h-\[|--control-h-/;
+export const CONTROL_HEIGHT_EXEMPT_RE = /ui-guard:\s*height-ok/;
 
 export const FORBIDDEN_LEGACY_CSS_FILES = [
   'src/renderer/styles/tokens.css',
@@ -257,6 +283,97 @@ export function isForbiddenAntdSpec(spec) {
   return FORBIDDEN_ANTD_PACKAGES.has(name);
 }
 
+/** 收集 JSX 元素 className / class 属性里的字符串字面量（含 cn(...) 内的字符串）。 */
+function collectJsxClassStringNodes(node, sourceFile) {
+  const strings = [];
+  const visit = (child) => {
+    if (ts.isStringLiteral(child) || ts.isNoSubstitutionTemplateLiteral(child)) {
+      strings.push(child);
+      return;
+    }
+    ts.forEachChild(child, visit);
+  };
+  for (const prop of node.attributes.properties) {
+    if (!ts.isJsxAttribute(prop)) continue;
+    const propName = prop.name.getText(sourceFile);
+    if (propName !== 'className' && propName !== 'class') continue;
+    if (prop.initializer) visit(prop.initializer);
+  }
+  return strings;
+}
+
+/** role="button" / role="tab" 的原生 DOM 元素也算可交互控件。 */
+function jsxHasInteractiveRole(node, sourceFile) {
+  for (const prop of node.attributes.properties) {
+    if (!ts.isJsxAttribute(prop) || prop.name.getText(sourceFile) !== 'role' || !prop.initializer) continue;
+    const init = prop.initializer;
+    if (ts.isStringLiteral(init) && (init.text === 'button' || init.text === 'tab')) return true;
+    if (
+      ts.isJsxExpression(init) &&
+      init.expression &&
+      ts.isStringLiteral(init.expression) &&
+      (init.expression.text === 'button' || init.expression.text === 'tab')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * ⑥ 控件高度下限：原生可交互元素不得只写 h-6/h-7/min-h-6/min-h-7 这类 rem 高度。
+ * 这些工具类会跟着 html 的 13px 根字号缩水（h-6=19.5px、h-7=22.75px），
+ * 必须叠加 min-h-[var(--control-h-*)] 或任意 min-h-[...] 绝对下限。
+ *
+ * 豁免：元素起始行或上一行写 `// ui-guard: height-ok`（默认不放宽）。
+ */
+export function checkBareControlHeights(root, files) {
+  const violations = [];
+  const rootAbs = resolve(root);
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    const sourceFile = ts.createSourceFile(
+      file,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    const lines = source.split('\n');
+    const visit = (node) => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tagName = node.tagName.getText(sourceFile);
+        const isNativeTag = /^[a-z]/.test(tagName);
+        if (isNativeTag && (INTERACTIVE_CONTROL_TAGS.has(tagName) || jsxHasInteractiveRole(node, sourceFile))) {
+          const tagText = node.getText(sourceFile);
+          const heightTokens = [
+            ...new Set(
+              collectJsxClassStringNodes(node, sourceFile).flatMap((str) =>
+                [...str.text.matchAll(BARE_CONTROL_HEIGHT_RE)].map((m) => m[0]),
+              ),
+            ),
+          ];
+          if (heightTokens.length > 0 && !CONTROL_HEIGHT_FALLBACK_RE.test(tagText)) {
+            const lineIndex = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line;
+            const exempt =
+              CONTROL_HEIGHT_EXEMPT_RE.test(lines[lineIndex] ?? '') ||
+              CONTROL_HEIGHT_EXEMPT_RE.test(lines[lineIndex - 1] ?? '');
+            if (!exempt) {
+              const rel = toPosix(relative(rootAbs, file));
+              violations.push(
+                `${rel}:${lineIndex + 1} <${tagName}> 裸高度 ${heightTokens.join('/')} 无 min-h-[...] 或 --control-h-* 下限`,
+              );
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+  return { ok: violations.length === 0, violations, scanned: files.length };
+}
+
 /**
  * 判据本体。返回 { ok, root, structureErrors, checks }。
  */
@@ -346,6 +463,9 @@ export function check(root = PACKAGE_ROOT) {
   // ③ 零旧层 CSS 文件
   const legacyCssPresent = FORBIDDEN_LEGACY_CSS_FILES.filter((rel) => existsSync(join(rootAbs, rel)));
 
+  // ⑥ 控件高度下限（放在 ④ 前，保证违规报告顺序稳定）
+  const bareControlHeights = checkBareControlHeights(rootAbs, rendererCodeFiles);
+
   // ④ src/renderer/ui/ 分层边界
   const uiBoundaryViolations = [];
   for (const file of uiCodeFiles) {
@@ -368,6 +488,7 @@ export function check(root = PACKAGE_ROOT) {
     globalsTokens: { ok: globalsIssues.length === 0, issues: globalsIssues },
     zeroAntdImports: { ok: antdImports.length === 0, violations: antdImports },
     zeroLegacyCss: { ok: legacyCssPresent.length === 0, files: legacyCssPresent },
+    zeroBareControlHeights: bareControlHeights,
     uiLayerBoundary: { ok: uiBoundaryViolations.length === 0, violations: uiBoundaryViolations },
     contrastTokens: {
       ok: contrastResult.ok,
@@ -583,7 +704,54 @@ export function runSelftest() {
     }
   }
 
-  console.log('ui-design-system-guard selftest: all 7 assertions passed');
+  // 8. 原生可交互元素裸 h-6/h-7/min-h-7 必须判红
+  {
+    const dir = makeFixtureRoot();
+    try {
+      writeFileSync(
+        join(dir, RENDERER_DIR_REL, 'pages', 'Page0.tsx'),
+        [
+          "import React from 'react';",
+          'export const A = () => <button className="h-6 px-2">A</button>;',
+          'export const B = () => <input className="h-7" />;',
+          'export const C = () => <summary className="min-h-7">C</summary>;',
+        ].join('\n'),
+      );
+      const res = check(dir);
+      assert.equal(res.ok, false);
+      assert.equal(res.checks.zeroBareControlHeights.ok, false);
+      assert.equal(res.checks.zeroBareControlHeights.violations.length, 3);
+      assert.ok(res.checks.zeroBareControlHeights.violations.some((v) => v.includes('h-6')));
+      assert.ok(res.checks.zeroBareControlHeights.violations.some((v) => v.includes('min-h-7')));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 9. 有 min-h-[...] / --control-h-* 下限或显式豁免时必须全绿
+  {
+    const dir = makeFixtureRoot();
+    try {
+      writeFileSync(
+        join(dir, RENDERER_DIR_REL, 'pages', 'Page0.tsx'),
+        [
+          "import React from 'react';",
+          'export const A = () => <button className="h-6 min-h-[24px]">A</button>;',
+          'export const B = () => <input className="h-7 min-h-[var(--control-h-sm)]" />;',
+          'export const C = () => <div role="tab" className="h-7 min-h-[var(--control-h-sm)]">C</div>;',
+          '// ui-guard: height-ok',
+          'export const D = () => <button className="h-6">D</button>;',
+        ].join('\n'),
+      );
+      const res = check(dir);
+      assert.equal(res.ok, true);
+      assert.equal(res.checks.zeroBareControlHeights.ok, true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  console.log('ui-design-system-guard selftest: all 9 assertions passed');
 }
 
 function formatReport(res) {
@@ -592,7 +760,7 @@ function formatReport(res) {
       `✔ UI 设计系统守卫通过（Tailwind v4 + Radix UI + lucide-react）：` +
       `扫描 ui=${res.scanned.uiCodeFiles} 个、renderer=${res.scanned.rendererCodeFiles} 个源文件；` +
       `globals.css 令牌齐全、状态色对比度 ${res.checks.contrastTokens.pairsChecked} 组全部 ≥ AA、` +
-      `零 antd 残留、零旧层 CSS、ui/ 分层边界干净。`
+      `零 antd 残留、零旧层 CSS、零裸控件高度、ui/ 分层边界干净。`
     );
   }
   const lines = ['✘ UI 设计系统守卫未通过：'];
@@ -600,6 +768,7 @@ function formatReport(res) {
   for (const issue of res.checks.globalsTokens.issues) lines.push(`  [globals.css] ${issue}`);
   for (const v of res.checks.zeroAntdImports.violations) lines.push(`  [antd 残留] ${v}`);
   for (const f of res.checks.zeroLegacyCss.files) lines.push(`  [旧层 CSS] 禁止保留 ${f}`);
+  for (const v of res.checks.zeroBareControlHeights.violations) lines.push(`  [控件高度] ${v}`);
   for (const v of res.checks.uiLayerBoundary.violations) lines.push(`  [ui 分层] ${v}`);
   for (const issue of res.checks.contrastTokens.issues) lines.push(`  [对比度] ${issue}`);
   return lines.join('\n');

@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R29 真 Electron e2e：会话归档管理（R26）+ 顶栏帮助/快捷键（R28）。
  *

@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R29 真 Electron e2e：命令中心正文检索（R25/R26）→ 命中高亮 → 点击带入对话查找（R28）。
  *

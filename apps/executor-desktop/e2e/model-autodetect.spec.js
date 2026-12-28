@@ -13,6 +13,7 @@
 // config-probe-candidate-<id> / config-probe-use-<id>），定位走锚点；R29–R33 后
 // 设置是独立工作区，经命令中心 cc-entry-nav-config 进入 #config-panel，再按
 // SettingsNav 的固定 VIEWS 顺序选 models 分区。
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

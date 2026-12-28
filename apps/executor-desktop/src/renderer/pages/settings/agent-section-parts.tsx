@@ -209,7 +209,7 @@ export function AgentCapabilitySummary({ state }: { state: ConfigState }) {
       >
         {capabilityCells.map((cell) => (
           <div key={cell.label} className="px-3.5 py-2.5">
-            <div className="text-[11px] text-fg-muted">{cell.label}</div>
+            <div className="text-ui-xs text-fg-muted">{cell.label}</div>
             <div className="mt-1 flex items-center gap-1.5 text-ui-xs font-medium text-fg-primary">
               <StatusDot tone={cell.active ? 'success' : 'neutral'} className="size-1.5" />
               <span className="truncate">{cell.value}</span>
@@ -244,6 +244,7 @@ export function AgentFineGrainedOverrides({ state }: { state: ConfigState }) {
       title={t('settings.agent.fineGrainedTitle')}
       hint={t('settings.agent.fineGrainedDesc')}
       defaultOpen={hasOverrides}
+      reveal={['agentCodeExecution', 'agentHostAccess', 'agentTaskExecution'].includes(state.pendingField ?? '')}
       testId="settings-agent-overrides"
     >
       <SettingsRow

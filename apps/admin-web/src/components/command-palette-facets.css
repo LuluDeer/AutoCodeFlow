@@ -118,6 +118,10 @@ html[data-theme='dark'],
 .acf-palette-facet-bar {
   display: flex;
   flex-direction: column;
+  flex: none;
+  max-height: 30dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   gap: 6px;
   padding: 7px 2px 8px;
   border-bottom: 1px solid var(--acf-color-border, #e2e8f0);
@@ -126,22 +130,27 @@ html[data-theme='dark'],
 
 .acf-palette-facet-row {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
   gap: 5px;
+  overflow-x: auto;
+  padding: 3px;
+  scroll-padding-inline: 3px;
+  scrollbar-width: thin;
 }
 
 .acf-palette-facet-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  height: 30px;
+  flex: none;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: 7px;
   border: 1px solid var(--acf-facet-chip-border);
   background: var(--acf-facet-chip-bg);
   color: var(--acf-facet-chip-ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -181,12 +190,6 @@ html[data-theme='dark'],
   font-size: 11px;
 }
 
-.acf-palette-facet-token {
-  font-family: var(--acf-font-family-mono, monospace);
-  font-size: 10px;
-  opacity: 0.78;
-}
-
 .acf-palette-facet-count {
   display: inline-flex;
   align-items: center;
@@ -213,6 +216,7 @@ html[data-theme='dark'],
 
 .acf-palette-facet-tools {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   margin-left: auto;
@@ -222,7 +226,7 @@ html[data-theme='dark'],
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
+  height: 30px;
   padding: 0 7px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -247,6 +251,7 @@ html[data-theme='dark'],
 
 .acf-palette-facet-help {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: 5px;
   padding: 6px 8px;

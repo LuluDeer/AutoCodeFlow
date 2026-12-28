@@ -515,23 +515,23 @@ function TerminalSessionHeader({
   const isEn = t('terminal.title') === 'Terminal';
   const blocksLabel = isEn ? 'Command blocks' : '命令块时间线';
   return (
-    <header className="shrink-0 border-b border-border-subtle px-2 py-1 text-ui-xs text-fg-muted select-none">
+    <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border-subtle px-2 text-ui-xs text-fg-muted select-none">
       <TerminalSessionTabs
         tabs={tabs} activeTabId={activeTabId} lineCount={lineCount} t={t} panelId={panelId}
         onSelect={onSelectTab} onCloseTab={onCloseTab} onNew={onNewTab}
       />
-      <div className="mt-0.5 flex h-7 items-center gap-2">
-        <span className="font-semibold text-fg-primary">{t('terminal.title')}</span>
-        <span data-testid="wb-terminal-cwd" className="min-w-0 truncate font-mono" title={session.cwd ?? workspaceRoot}>
-          {t('terminal.cwd')}: {session.cwd ?? workspaceRoot}
-        </span>
-        <span data-testid="wb-terminal-pid" className="shrink-0 font-mono tabular-nums">
-          {t('terminal.pid')}: {session.pid ?? t('terminal.pid.unknown')}
-        </span>
-        <label className="ml-auto inline-flex shrink-0 items-center gap-1 cursor-pointer">
+      <span className="h-3.5 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
+      <span data-testid="wb-terminal-cwd" className="hidden min-w-0 max-w-[180px] truncate font-mono sm:inline" title={session.cwd ?? workspaceRoot}>
+        {t('terminal.cwd')}: {session.cwd ?? workspaceRoot}
+      </span>
+      <span data-testid="wb-terminal-pid" className="hidden shrink-0 font-mono tabular-nums lg:inline">
+        {t('terminal.pid')}: {session.pid ?? t('terminal.pid.unknown')}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        <label className="inline-flex shrink-0 items-center gap-1 cursor-pointer">
           <input type="checkbox" data-testid="wb-terminal-line-numbers" checked={lineNumbers}
             onChange={(event) => onLineNumbersChange(event.target.checked)} className="size-3" />
-          {t('terminal.lineNumbers')}
+          <span className="hidden md:inline">{t('terminal.lineNumbers')}</span>
         </label>
         {hasBlocksBridge && onToggleBlocks ? (
           <Button
@@ -620,7 +620,6 @@ export function TerminalSessionPane({
   const [commandBlocks, setCommandBlocks] = useState<TerminalCommandBlockSnapshot[]>([]);
   const [hasBlocksBridge, setHasBlocksBridge] = useState(false);
   const [blocksOpen, setBlocksOpen] = useState(false);
-  const [blocksDismissed, setBlocksDismissed] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => subscribeTerminalFontSize(setTerminalFontSize), []);
@@ -843,19 +842,15 @@ export function TerminalSessionPane({
   const handleClose = useCallback(() => { handleCloseTab(activeTabIdRef.current); }, [handleCloseTab]);
   const terminalPanelId = `wb-terminal-session-${sessionId}-panel`;
   const failedBlockCount = commandBlocks.filter((block) => block.status === 'failed').length;
-  const showBlocksRail = hasBlocksBridge && (blocksOpen || (!blocksDismissed && commandBlocks.length > 0));
+  // Default closed so command blocks rail never auto-steals 288px width; toggleable via header button.
+  const showBlocksRail = hasBlocksBridge && blocksOpen;
   const handleToggleBlocks = useCallback(() => {
     setBlocksOpen((prev) => {
-      const currentlyOpen = prev || (!blocksDismissed && commandBlocks.length > 0);
-      if (currentlyOpen) {
-        setBlocksDismissed(true);
-        return false;
-      }
-      setBlocksDismissed(false);
-      void refreshCommandBlocks();
-      return true;
+      const next = !prev;
+      if (next) void refreshCommandBlocks();
+      return next;
     });
-  }, [blocksDismissed, commandBlocks.length, refreshCommandBlocks]);
+  }, [refreshCommandBlocks]);
 
   return (
     <section data-testid="wb-terminal-session" data-session-id={sessionId} data-active-tab-id={activeTab.id}
@@ -911,7 +906,6 @@ export function TerminalSessionPane({
             onRefreshBlocks={() => { void refreshCommandBlocks(); }}
             onClose={() => {
               setBlocksOpen(false);
-              setBlocksDismissed(true);
             }}
             disabled={bridgeMissing || !active}
             className="w-72 shrink-0 border-l border-border-subtle"
@@ -926,7 +920,7 @@ export function TerminalSessionPane({
         disabled={bridgeMissing || !active}
       />
       <textarea ref={textareaRef} data-testid="wb-terminal-input" aria-label={t('terminal.placeholder')} placeholder={t('terminal.placeholder')}
-        value={activeTab.draft} disabled={bridgeMissing || !active} spellCheck={false} rows={2}
+        value={activeTab.draft} disabled={bridgeMissing || !active} spellCheck={false} rows={1}
         style={{ fontSize: `${terminalFontSize}px` }}
         onChange={(event) => {
           const value = event.target.value;
@@ -937,7 +931,7 @@ export function TerminalSessionPane({
         // 粘贴走 textarea 原生 onPaste：不 preventDefault、不新增读剪贴板 IPC，value 仍由 onChange 接管。
         onPaste={() => { setCopyNotice(null); }}
         onKeyDown={handleKeyDown}
-        className="shrink-0 resize-none border-t border-border-subtle bg-surface px-3 py-2 font-mono text-fg-primary outline-none placeholder:text-fg-subtle focus:border-border-default" />
+        className="shrink-0 resize-none border-t border-border-subtle bg-surface px-3 py-1.5 font-mono text-fg-primary outline-none placeholder:text-fg-subtle focus:border-border-default" />
     </section>
   );
 }

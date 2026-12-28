@@ -116,7 +116,7 @@ const PERSISTENT_DETAIL = {
   toolCalls: [],
   approvalItems: [
     {
-      id: 'apr-1',
+      approvalKey: 'apr-1',
       status: 'pending',
       toolName: 'kubectl_apply',
     },
@@ -353,6 +353,19 @@ describe('WorkbenchCenter — Wave 57 FIX-WEB-2 regressions', () => {
     expect(toastMessage.error).not.toHaveBeenCalled();
   });
 
+  it('takes the pending count to its collapsed approval without granting the request', () => {
+    const props = baseProps();
+    render(<WorkbenchCenter {...props} sessionId={PERSISTENT_DETAIL.sessionId} detail={PERSISTENT_DETAIL} running />);
+    const card = screen.getByTestId('workbench-approval-card');
+    card.scrollIntoView = vi.fn();
+    const group = card.closest('details')!;
+    group.open = false;
+    fireEvent.click(screen.getByTestId('workbench-pending-jump'));
+    expect(group.open).toBe(true);
+    expect(document.activeElement).toBe(card);
+    expect(props.onDecide).not.toHaveBeenCalled();
+  });
+
   it('omits persistent detail header chips, running badge, and shimmer when ephemeral session is active, and uses valid --acf-color-text token', async () => {
     const { container } = render(
       <WorkbenchCenter
@@ -364,13 +377,17 @@ describe('WorkbenchCenter — Wave 57 FIX-WEB-2 regressions', () => {
       />,
     );
 
-    // Persistent session header shows regular chips before switching to ephemeral
-    expect(screen.getByTestId('workbench-center-initiator')).toBeTruthy();
+    // V2 Zen 48px session bar shows ONLY working indicator, live shimmer, and pending count
+    // (raw session ID, phase, and initiator live cleanly inside Session Config Popover).
     expect(screen.getByTestId('workbench-working-indicator')).toBeTruthy();
     expect(screen.getByTestId('workbench-live-shimmer')).toBeTruthy();
-    expect(container.querySelector('.cxwb-meta-chip--id')).toBeTruthy();
-    expect(container.querySelector('.cxwb-meta-chip--phase')).toBeTruthy();
+    expect(container.querySelector('.cxwb-meta-chip--id')).toBeNull();
+    expect(container.querySelector('.cxwb-meta-chip--phase')).toBeNull();
     expect(container.querySelector('.cxwb-meta-chip--warn')).toBeTruthy();
+
+    // Open Session Config Popover to access initiator & incognito trigger
+    fireEvent.click(screen.getByTestId('workbench-config-popover-btn'));
+    expect(await screen.findByTestId('workbench-center-initiator')).toBeTruthy();
 
     await waitFor(() => {
       expect(screen.getByTestId('mock-ephemeral-start-1')).toBeTruthy();
@@ -386,11 +403,8 @@ describe('WorkbenchCenter — Wave 57 FIX-WEB-2 regressions', () => {
     expect(screen.getByTestId('workbench-center-ephemeral-chip').textContent).toContain(
       'Incognito',
     );
-    expect(screen.queryByTestId('workbench-center-initiator')).toBeNull();
     expect(screen.queryByTestId('workbench-working-indicator')).toBeNull();
     expect(screen.queryByTestId('workbench-live-shimmer')).toBeNull();
-    expect(container.querySelector('.cxwb-meta-chip--id')).toBeNull();
-    expect(container.querySelector('.cxwb-meta-chip--phase')).toBeNull();
     expect(container.querySelector('.cxwb-meta-chip--warn')).toBeNull();
 
     // Verify valid CSS token (--acf-color-text, never invalid --acf-color-text-primary)

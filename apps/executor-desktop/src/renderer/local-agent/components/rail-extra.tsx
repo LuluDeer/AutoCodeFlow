@@ -114,15 +114,15 @@ export function SortMenu({ mode, onChange, canReorder }: {
     { key: 'manual', label: rt('rail.sort.manual'), disabled: !canReorder },
   ];
   return (
-    <details className="relative shrink-0" data-testid="wb-rail-sort">
+    <details className="group relative shrink-0" data-testid="wb-rail-sort">
       <summary
-        className="flex h-6 cursor-pointer list-none items-center gap-0.5 rounded-md px-1 text-ui-xs text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-secondary [&::-webkit-details-marker]:hidden"
+        className="flex h-6 min-h-[var(--control-h-xs)] cursor-pointer list-none items-center gap-1 rounded-md px-1 text-ui-xs text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-secondary [&::-webkit-details-marker]:hidden"
         aria-label={`${rt('rail.sort.label')}：${label}`}
       >
         <span className="max-w-16 truncate">{label}</span>
         <ChevronDown className="size-3" />
       </summary>
-      <div className="absolute right-0 top-full z-40 mt-1 w-32 rounded-xl border border-border-default bg-elevated p-1 shadow-md">
+      <div className="hidden group-open:block absolute right-0 top-full z-40 mt-1 w-32 rounded-xl border border-border-default bg-popover p-1 shadow-lg">
         {options.map((option) => (
           <button
             key={option.key}
@@ -216,7 +216,7 @@ export function GroupManager({ groups, activeGroupId, canGroup, onSelect, onCrea
           maxLength={40}
           placeholder={rt('rail.group.namePlaceholder')}
           aria-label={rt('rail.group.namePlaceholder')}
-          className="h-6 min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
+          className="h-6 min-h-[var(--control-h-xs)] min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -350,7 +350,7 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
           aria-label={rt('rail.archive.searchPlaceholder')}
           title={rt('rail.archive.searchPlaceholder')}
           data-testid="wb-rail-archive-search"
-          className="h-6 min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
+          className="h-6 min-h-[var(--control-h-xs)] min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
@@ -375,7 +375,7 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
           aria-label={rt('rail.sort.label')}
           title={rt('rail.sort.label')}
           data-testid="wb-rail-archive-sort"
-          className="h-6 max-w-32 rounded-md border border-border-subtle bg-input px-1 text-ui-xs text-fg-secondary"
+          className="h-6 min-h-[var(--control-h-xs)] max-w-32 rounded-md border border-border-subtle bg-input px-1 text-ui-xs text-fg-secondary"
           onChange={(event) => setSort(event.target.value as RailArchiveSortMode)}
         >
           <option value="updated-desc">{rt('rail.archive.sort.updatedDesc')}</option>

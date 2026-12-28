@@ -338,7 +338,7 @@ function renderTreeRow(
         tabIndex={-1}
         draggable={false}
         aria-disabled="true"
-        className="flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
+        className="flex h-7 min-h-[var(--control-h-sm)] w-full items-center gap-1.5 rounded-md pr-2 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
         style={{ paddingLeft }}
         title={`${node.path} · ${ftDnd('fileTree.dnd.dirDisabled')}`}
         data-testid="file-tree-dir"
@@ -506,7 +506,7 @@ function renderFileTreeHeader({
             onChange={(event) => onFilterQueryChange(event.target.value)}
             aria-label={ft('fileTree.filter.aria')}
             placeholder={ft('fileTree.filter.placeholder')}
-            className="h-7 w-full rounded-md border border-border-subtle bg-input pl-7 pr-6 text-ui-sm text-fg-primary placeholder:text-fg-subtle focus:border-border-strong focus:bg-input-focused focus:outline-none"
+            className="h-7 min-h-[var(--control-h-sm)] w-full rounded-md border border-border-subtle bg-input pl-7 pr-6 text-ui-sm text-fg-primary placeholder:text-fg-subtle focus:border-border-strong focus:bg-input-focused focus:outline-none"
             data-testid="file-tree-filter-input"
           />
           {filterQuery ? (

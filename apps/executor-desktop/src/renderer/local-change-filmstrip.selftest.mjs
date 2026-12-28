@@ -543,6 +543,13 @@ ok(textOf(confirmBar).includes('含 3 个敏感文件'), '整轮回退确认条�
 await collectNodes(confirmBar, (n) => n.props?.['data-testid'] === 'filmstrip-confirm-accept')[0].props.onClick();
 eq(revertedTurnCalls, 1, '确认后触发一次 onRevertTurn');
 
+// 折叠摘要不混入危险操作，点敏感筛选会先显示变更。
+tree = renderFilmstrip();
+collectNodes(tree, (n) => n.props?.['data-testid'] === 'filmstrip-collapse-toggle')[0].props.onClick();
+tree = renderFilmstrip();
+eq(collectNodes(tree, (n) => n.props?.['data-testid'] === 'filmstrip-revert-turn-trigger').length, 0, '折叠后无整轮回退入口');
+eq(collectNodes(tree, (n) => n.props?.['data-testid'] === 'filmstrip-track').length, 0, '折叠后不展示变更列表');
+
 // 敏感文件筛选切换
 tree = renderFilmstrip();
 const filterBtn = collectNodes(tree, (n) => n.props?.['data-testid'] === 'filmstrip-risk-filter')[0];

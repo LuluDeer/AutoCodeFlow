@@ -8,11 +8,11 @@ import {
   Param,
   Post,
   Query,
-  ServiceUnavailableException,
   UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 
+import { AppError } from "../../common/errors/app-error";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -139,9 +139,9 @@ export class MemoryConsolidateController {
 
   private getRevisionService(): MemoryConsolidationRevisionService {
     if (!this.revisionService) {
-      throw new ServiceUnavailableException(
-        "Memory consolidation revision service is not configured",
-      );
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: "Memory consolidation revision service is not configured",
+      });
     }
     return this.revisionService;
   }
