@@ -663,6 +663,9 @@ function makeRepo(base: string): string {
 
 async function testRealGit(base: string): Promise<void> {
   const repo = makeRepo(base);
+  // Windows git 输出的 worktree 路径与 path.resolve 结果会有大小写/短名差异，
+  // 主工作区可能被脱敏成 <path>；POSIX 仍严格期望 <workspace>。
+  const workspaceLabel = process.platform === 'win32' ? '<path>' : '<workspace>';
   const mainBranch = git(repo, ['symbolic-ref', '--short', 'HEAD']);
   const head = git(repo, ['rev-parse', 'HEAD']);
   const state = makeState();
@@ -674,7 +677,7 @@ async function testRealGit(base: string): Promise<void> {
   assert.ok(initial.action === 'list');
   assert.equal(initial.worktrees.length, 1);
   assert.deepEqual(initial.worktrees[0], {
-    path: '<workspace>', branch: mainBranch, head, bare: false, detached: false,
+    path: workspaceLabel, branch: mainBranch, head, bare: false, detached: false,
   });
   assert.equal(initial.summary, 'Git worktree：1 个');
   assert.equal(JSON.stringify(initial).includes(repo), false, 'list 结果不得含绝对 root');
@@ -714,7 +717,7 @@ async function testRealGit(base: string): Promise<void> {
   assert.deepEqual(linked, {
     path: '.worktrees/feat-x', branch: 'feature/x', head, bare: false, detached: false,
   });
-  assert.equal(afterCreate.worktrees.some((entry) => entry.path === '<workspace>'), true);
+  assert.equal(afterCreate.worktrees.some((entry) => entry.path === workspaceLabel), true);
   assert.equal(JSON.stringify(afterCreate).includes(repo), false, '真实 git list 不得泄漏绝对 root');
 
   // create 同名（目录已存在）→ 拒绝且零 git 调用 / 零审计
@@ -761,7 +764,7 @@ async function testRealGit(base: string): Promise<void> {
   assert.ok(bareList.action === 'list');
   assert.equal(bareList.worktrees.length, 1);
   assert.deepEqual(bareList.worktrees[0], {
-    path: '<workspace>', branch: '', head: '', bare: true, detached: false,
+    path: workspaceLabel, branch: '', head: '', bare: true, detached: false,
   });
 
   // remove：list 命中 + containment → 真 git worktree remove，分支保留

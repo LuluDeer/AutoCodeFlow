@@ -388,9 +388,18 @@ await check('⑨ 真解压器往返：解出的文件与 contents 完全对上�
     assert.ok(actual.equals(readFileSync(sources[content.path])), `解出的字节与源文件一致：${content.path}`);
     assert.equal(sha256(actual), content.sha256);
   }
-  // playwright 要 spawn `chrome-headless-shell`：权限位不落地会 EACCES。
-  const binaryMode = lstatSync(join(target, 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell')).mode;
-  assert.ok((binaryMode & 0o111) !== 0, `可执行位必须保留（实际 mode 0o${(binaryMode & 0o777).toString(8)}）`);
+  // playwright 要 spawn `chrome-headless-shell`：POSIX 下权限位不落地会 EACCES。
+  // Windows NTFS 无 POSIX 可执行位，zip 外部属性里的 mode 在 Windows 解压时不还原
+  // （Node 的 chmod 在 Windows 只能切只读位，实测 mode 恒为 0o666），
+  // 因此 Windows 只验证「解压无错误 + 逐文件字节/sha256 与 contents 一致」
+  // （上方已逐条断言，这里再核对总字节数），不检查 POSIX exec bit。
+  if (process.platform !== 'win32') {
+    const binaryMode = lstatSync(join(target, 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell')).mode;
+    assert.ok((binaryMode & 0o111) !== 0, `可执行位必须保留（实际 mode 0o${(binaryMode & 0o777).toString(8)}）`);
+  } else {
+    const expectedBytes = ENTRY.contents.reduce((sum, content) => sum + content.sizeBytes, 0);
+    assert.equal(extraction.totalBytes, expectedBytes, 'Windows 下解压产物字节总量与 contents 一致');
+  }
 });
 
 await check('⑩ --zip 布局核对：同源 zip 一致；顶层多包一层 / 内容被改 / 缺成员 全部硬失败', () => {
