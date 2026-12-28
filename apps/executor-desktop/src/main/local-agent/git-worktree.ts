@@ -155,7 +155,11 @@ function isEexist(error: unknown): boolean {
 }
 
 function isContained(realRoot: string, candidate: string): boolean {
-  return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
+  // Windows 路径大小写不敏感，native realpath 与 Node path.resolve 的盘符/短名
+  // 展开也可能不同，统一归一后再比较前缀（POSIX 保持逐字比较）。
+  const root = process.platform === 'win32' ? path.resolve(realRoot).toLowerCase() : path.resolve(realRoot);
+  const child = process.platform === 'win32' ? path.resolve(candidate).toLowerCase() : path.resolve(candidate);
+  return child === root || child.startsWith(root + path.sep);
 }
 
 function truncateChars(text: string, max: number): string {
@@ -270,7 +274,7 @@ export function worktreeDirFor(workspaceRoot: string, name: string): string {
   try {
     const stat = fs.statSync(base);
     if (!stat.isDirectory()) throw new GitWriteError('工作区不可用');
-    realBase = fs.realpathSync(base);
+    realBase = tryRealpath(base) ?? fs.realpathSync(base);
   } catch (error) {
     if (error instanceof GitWriteError) throw error;
     throw new GitWriteError('工作区不可用');
