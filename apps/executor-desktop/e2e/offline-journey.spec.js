@@ -8,6 +8,7 @@
 //
 // stub 按 system prompt 区分两类调用：预检（含 READONLY_WORKSPACE_PREFLIGHT）
 // 回 {"tool":"done"} 让预检即时结束；规划回带 files/entry 的合法 plan JSON。
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

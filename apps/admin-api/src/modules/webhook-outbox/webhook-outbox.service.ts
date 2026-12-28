@@ -1,16 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1225 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { FindOptionsWhere, In, MoreThanOrEqual, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { assertSafeHttpUrl } from "../../common/utils/safe-http.util";
 import { AuditService } from "../audit/audit.service";
@@ -140,17 +134,19 @@ function requireCleanIdentifier(
 ): string {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) {
-    throw new BadRequestException(`${fieldLabel} must not be empty.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not be empty.`,
+    });
   }
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   if (CONTROL_CHARS_RE.test(trimmed)) {
-    throw new BadRequestException(
-      `${fieldLabel} must not contain control characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not contain control characters.`,
+    });
   }
   return trimmed;
 }
@@ -164,14 +160,14 @@ function normalizeOptionalFilter(
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   if (CONTROL_CHARS_RE.test(trimmed)) {
-    throw new BadRequestException(
-      `${fieldLabel} must not contain control characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not contain control characters.`,
+    });
   }
   return trimmed;
 }
@@ -183,7 +179,9 @@ function validatePlainObjectPayload(raw: unknown): Record<string, unknown> {
     Array.isArray(raw) ||
     raw instanceof Date
   ) {
-    throw new BadRequestException("payload must be a plain JSON object.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "payload must be a plain JSON object.",
+    });
   }
   return raw as Record<string, unknown>;
 }
@@ -202,9 +200,9 @@ function validateBoundedInt(
     value < min ||
     value > max
   ) {
-    throw new BadRequestException(
-      `${fieldLabel} must be an integer between ${min} and ${max}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be an integer between ${min} and ${max}.`,
+    });
   }
   return value;
 }
@@ -257,12 +255,14 @@ export class WebhookOutboxService {
     try {
       parsed = new URL(trimmed);
     } catch {
-      throw new BadRequestException("targetUrl must be a valid http(s) URL.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "targetUrl must be a valid http(s) URL.",
+      });
     }
     if (parsed.username || parsed.password) {
-      throw new BadRequestException(
-        "targetUrl must not embed URL credentials.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "targetUrl must not embed URL credentials.",
+      });
     }
     const validator = this.urlValidator ?? assertSafeHttpUrl;
     await validator(trimmed, this.ssrfOpts());
@@ -654,9 +654,9 @@ export class WebhookOutboxService {
           normalizedStatus,
         )
       ) {
-        throw new BadRequestException(
-          `status must be one of: ${WEBHOOK_DELIVERY_STATUSES.join(", ")}.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `status must be one of: ${WEBHOOK_DELIVERY_STATUSES.join(", ")}.`,
+        });
       }
       where.status = normalizedStatus;
     }
@@ -735,9 +735,9 @@ export class WebhookOutboxService {
     const { canonicalJson, sha256: payloadSha256 } =
       computePayloadSha256(payload);
     if (Buffer.byteLength(canonicalJson, "utf8") > MAX_PAYLOAD_BYTES) {
-      throw new BadRequestException(
-        `payload serialized size must not exceed ${MAX_PAYLOAD_BYTES} bytes.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `payload serialized size must not exceed ${MAX_PAYLOAD_BYTES} bytes.`,
+      });
     }
 
     const secretMeta = maskSigningSecret(dto?.signingSecret);
@@ -899,16 +899,18 @@ export class WebhookOutboxService {
   ): Promise<ReplayWebhookDeliveryResponseDto> {
     const existing = await this.deliveryRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`Webhook outbox delivery ${id} not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Webhook outbox delivery ${id} not found.`,
+      });
     }
 
     if (
       existing.status !== "dead_letter" &&
       existing.status !== "circuit_open"
     ) {
-      throw new BadRequestException(
-        `Only dead_letter or circuit_open deliveries can be replayed (current status: ${existing.status}).`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Only dead_letter or circuit_open deliveries can be replayed (current status: ${existing.status}).`,
+      });
     }
 
     const previousStatus: WebhookReplayableStatus = existing.status;
@@ -936,13 +938,13 @@ export class WebhookOutboxService {
       if (!updateResult.affected || updateResult.affected === 0) {
         const current = await this.deliveryRepo.findOne({ where: { id } });
         if (!current) {
-          throw new NotFoundException(
-            `Webhook outbox delivery ${id} not found.`,
-          );
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Webhook outbox delivery ${id} not found.`,
+          });
         }
-        throw new BadRequestException(
-          `Only dead_letter or circuit_open deliveries can be replayed (current status: ${current.status}).`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Only dead_letter or circuit_open deliveries can be replayed (current status: ${current.status}).`,
+        });
       }
 
       saved =
@@ -957,13 +959,13 @@ export class WebhookOutboxService {
       if (!updateResult.affected || updateResult.affected === 0) {
         const current = await this.deliveryRepo.findOne({ where: { id } });
         if (!current) {
-          throw new NotFoundException(
-            `Webhook outbox delivery ${id} not found.`,
-          );
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Webhook outbox delivery ${id} not found.`,
+          });
         }
-        throw new BadRequestException(
-          `Only dead_letter or circuit_open deliveries can be replayed (current status: ${current.status}).`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Only dead_letter or circuit_open deliveries can be replayed (current status: ${current.status}).`,
+        });
       }
 
       saved =
@@ -1132,9 +1134,9 @@ export class WebhookOutboxService {
 
     const circuit = await this.circuitRepo.findOne({ where: { endpointKey } });
     if (!circuit) {
-      throw new NotFoundException(
-        `Webhook endpoint circuit '${endpointKey}' not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Webhook endpoint circuit '${endpointKey}' not found.`,
+      });
     }
 
     const previousState: WebhookCircuitState = circuit.state;
@@ -1194,9 +1196,9 @@ export class WebhookOutboxService {
       where: { id: deliveryId },
     });
     if (!delivery) {
-      throw new NotFoundException(
-        `Webhook outbox delivery ${deliveryId} not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Webhook outbox delivery ${deliveryId} not found.`,
+      });
     }
 
     const { circuit } = await this.ensureCircuitRow({
@@ -1364,9 +1366,9 @@ export class WebhookOutboxService {
       where: { endpointKey: cleanKey },
     });
     if (!circuit) {
-      throw new NotFoundException(
-        `Webhook endpoint circuit '${cleanKey}' not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Webhook endpoint circuit '${cleanKey}' not found.`,
+      });
     }
     const resolved = resolveEffectiveCircuitState(circuit, now);
     if (circuit.state === "open" && resolved.effectiveState === "half_open") {

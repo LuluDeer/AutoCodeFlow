@@ -16,6 +16,7 @@ import { ExecutorTokenField } from './wizard/executor-token-field';
 import { InlineNotice, Toggle } from './wizard/wizard-bits';
 import StepWelcome from './wizard/step-welcome';
 import StepFinish from './wizard/step-finish';
+import './wizard/wizard.css';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -79,18 +80,26 @@ export default function Wizard() {
   const testConnectionReady =
     typeof (window as unknown as { electronAPI?: { testConnection?: unknown } }).electronAPI?.testConnection === 'function';
   const wizardRef = useRef<HTMLElement>(null);
-  const prevStepRef = useRef(step);
   const configLoadRef = useRef<Promise<Record<string, unknown>> | null>(null);
 
   useEffect(() => {
-    if (prevStepRef.current === step) return;
-    prevStepRef.current = step;
+    setFinishError(null);
     const root = wizardRef.current;
     if (!root) return;
     const firstInput = root.querySelector<HTMLElement>('.wizard-body input.input:not([disabled])');
     const heading = root.querySelector<HTMLElement>('h1.wizard-title');
-    (firstInput ?? heading)?.focus();
+    const start = root.querySelector<HTMLElement>('.wizard-welcome-footer .wizard-actions button:last-child');
+    (firstInput ?? start ?? heading)?.focus({ preventScroll: true });
+    root.querySelector('.wizard-scroll')?.scrollTo(0, 0);
+    firstInput?.scrollIntoView({ block: 'nearest' });
   }, [step]);
+
+  useEffect(() => {
+    if (saving || !finishError) return;
+    const notice = wizardRef.current?.querySelector<HTMLElement>('.wizard-error');
+    notice?.focus({ preventScroll: true });
+    notice?.scrollIntoView({ block: 'start' });
+  }, [finishError, saving]);
 
   function set(key: keyof WizardForm, value: unknown) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -160,7 +169,7 @@ export default function Wizard() {
       if (r && r.ok === false) {
         setFinishError(friendlySaveError(r.error || t('wizard.saveFail')));
       } else if (r && r.error) {
-        setFinishError(r.error);
+        setFinishError(friendlySaveError(r.error));
       }
     } catch (err) {
       setFinishError(friendlySaveError(ipcErrorMessage(err)));
@@ -206,7 +215,7 @@ export default function Wizard() {
       <header className="app-drag flex h-11 shrink-0 items-center justify-between border-b border-border-subtle bg-surface/80 px-4 backdrop-blur-sm">
         <div className="flex items-center gap-2.5">
           <img className="size-5 rounded-md object-contain [filter:grayscale(1)_opacity(0.65)]" src={foxImg} alt="" aria-hidden="true" draggable={false} />
-          <span className="text-xs font-semibold tracking-tight text-fg-primary">AutoCodeFlow Executor</span>
+          <span className="text-ui-sm font-semibold tracking-tight text-fg-primary">AutoCodeFlow Executor</span>
         </div>
         <Button
           className="app-no-drag"
@@ -221,70 +230,65 @@ export default function Wizard() {
       </header>
 
       {/* Centered onboarding canvas */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-8">
-        <div className="flex min-h-full items-center justify-center">
-          <main
-            ref={wizardRef}
-            className="wizard flex w-full max-w-[580px] flex-col gap-6 rounded-2xl border border-border-subtle bg-elevated p-7 shadow-md"
-          >
-            {/* Minimal segmented step indicator */}
-            <div className="flex flex-col gap-2.5 pb-4 border-b border-border-subtle">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-fg-primary">
-                  {STEP_LABELS[step - 1]}
-                </span>
-                <span className="shrink-0 text-xs font-medium tabular-nums text-fg-muted" aria-live="polite">
-                  {t('shell.stepOf', step, TOTAL_STEPS)}
-                </span>
-              </div>
-              <div
-                className="wizard-progress flex items-center gap-1.5"
-                role="progressbar"
-                aria-label={lt('localWb3.wizardFix.progressAria')}
-                aria-valuemin={1}
-                aria-valuemax={TOTAL_STEPS}
-                aria-valuenow={step}
-                aria-valuetext={`${STEP_LABELS[step - 1]} · ${t('shell.stepOf', step, TOTAL_STEPS)}`}
-              >
-                {STEP_LABELS.map((label, i) => {
-                  const idx = i + 1;
-                  const done = idx < step;
-                  const active = idx === step;
-                  const chipCls = active
-                    ? 'border-accent bg-accent text-accent-fg'
-                    : done
-                      ? 'border-accent/40 bg-accent/10 text-accent'
-                      : 'border-border-strong bg-surface text-fg-muted/70';
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      aria-current={i + 1 === step ? 'step' : undefined}
-                      title={label}
-                      disabled={!done && !active}
-                      onClick={() => { if (done) setStep(idx); }}
-                      className={cn(
-                        'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors',
-                        active
-                          ? 'cursor-pointer bg-accent/10 font-semibold text-fg-primary ring-1 ring-accent/40 hover:bg-accent/15'
-                          : done
-                            ? 'cursor-pointer text-fg-muted hover:text-fg-primary'
-                            : 'cursor-not-allowed text-fg-muted/60 opacity-60',
-                      )}
-                    >
-                      <span className={cn('flex size-4 items-center justify-center rounded-full border transition-colors', chipCls)}>
-                        {done ? <Check className="size-3" aria-hidden="true" /> : <span className="tabular-nums">{idx}</span>}
-                      </span>
-                      <span className="hidden sm:inline">{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+      <div className="wizard-canvas flex min-h-0 flex-1 items-center justify-center">
+        <main
+          ref={wizardRef}
+          className="wizard flex w-full max-w-[580px] max-h-full flex-col overflow-hidden rounded-2xl border border-border-subtle bg-elevated shadow-md"
+        >
+          <div className="wizard-steps flex shrink-0 items-center gap-3 border-b border-border-subtle">
+            <span
+              className="shrink-0 text-ui-sm font-medium tabular-nums text-fg-muted"
+              role="progressbar"
+              aria-live="polite"
+              aria-label={lt('localWb3.wizardFix.progressAria')}
+              aria-valuemin={1}
+              aria-valuemax={TOTAL_STEPS}
+              aria-valuenow={step}
+              aria-valuetext={`${STEP_LABELS[step - 1]} · ${t('shell.stepOf', step, TOTAL_STEPS)}`}
+            >
+              {t('shell.stepOf', step, TOTAL_STEPS)}
+            </span>
+            <nav className="wizard-progress flex flex-1 items-center gap-1" aria-label={lt('localWb3.wizardFix.progressAria')}>
+              {STEP_LABELS.map((label, i) => {
+                const idx = i + 1;
+                const done = idx < step;
+                const active = idx === step;
+                const chipCls = active
+                  ? 'border-accent bg-accent text-accent-fg'
+                  : done
+                    ? 'border-accent/40 bg-accent/10 text-accent'
+                    : 'border-border-strong bg-surface text-fg-muted';
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-label={label}
+                    aria-current={i + 1 === step ? 'step' : undefined}
+                    title={label}
+                    disabled={!done || saving}
+                    onClick={() => { if (done) setStep(idx); }}
+                    className={cn(
+                      'flex min-h-8 flex-1 items-center justify-center gap-1.5 rounded-pill text-ui-sm font-medium transition-colors',
+                      active
+                        ? 'bg-accent/10 font-semibold text-fg-primary ring-1 ring-accent/40'
+                        : done
+                          ? 'cursor-pointer text-fg-muted hover:text-fg-primary'
+                          : 'text-fg-muted',
+                    )}
+                  >
+                    <span className={cn('flex size-4 items-center justify-center rounded-full border transition-colors', chipCls)}>
+                      {done ? <Check className="size-3" aria-hidden="true" /> : <span className="tabular-nums">{idx}</span>}
+                    </span>
+                    <span className="wizard-step-label">{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
           {step === 1 && (
             <StepWelcome
-              onNext={() => { setFinishError(null); setStep(2); }}
+              onNext={() => setStep(2)}
               onSkip={() => void skipLocalOnly()}
               skipping={saving}
               error={finishError}
@@ -330,9 +334,8 @@ export default function Wizard() {
               saving={saving}
               error={finishError}
             />
-            )}
-          </main>
-        </div>
+          )}
+        </main>
       </div>
     </div>
   );
@@ -398,103 +401,92 @@ function StepConnect({
   const isInvalid = Boolean(urlProblem || (testResult && !testResult.ok && !needsSaveNotice));
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="wizard-title text-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
-          {t('wizard.connect.title')}
-        </h1>
-        <p className="wizard-subtitle mt-1.5 text-sm text-fg-muted leading-relaxed">
-          {t('wizard.connect.subtitle')}
-        </p>
-      </div>
-
-      <div className="wizard-body flex flex-col gap-3.5">
-        <Field label={t('wizard.connect.urlLabel')} htmlFor="wizard-admin-url">
-          <div className="flex items-center gap-2">
-            <Input
-              ref={urlRef}
-              id="wizard-admin-url"
-              aria-label={t('wizard.connect.urlLabel')}
-              invalid={isInvalid}
-              aria-invalid={urlProblem ? 'true' : undefined}
-              aria-describedby={describedBy || undefined}
-              className="input flex-1"
-              placeholder="http://192.168.1.10:3001"
-              value={url}
-              onChange={(e) => {
-                onUrlChange(e.target.value);
-                setUrlProblem(null);
-              }}
-              onBlur={() => { if (url.trim() !== '') validateUrl(false); }}
-              onKeyDown={(e) => e.key === 'Enter' && url && handleTest()}
-            />
-            <Button
-              variant="secondary"
-              onClick={handleTest}
-              disabled={!url || testing || !testReady}
-              loading={testing}
-              title={!testReady ? t('cfg.gen.unsupported') : undefined}
-            >
-              {testing ? t('wizard.connect.testing') : t('wizard.connect.test')}
-            </Button>
-          </div>
-          <p className="text-xs text-fg-muted" id={urlHintId}>
-            {t('wizard.connect.hint')}
+    <>
+      <div className="wizard-scroll">
+        <div>
+          <h1 className="wizard-title text-ui-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
+            {t('wizard.connect.title')}
+          </h1>
+          <p className="wizard-subtitle mt-1.5 text-ui-caption text-fg-muted leading-relaxed">
+            {t('wizard.connect.subtitle')}
           </p>
-        </Field>
+        </div>
 
-        {urlProblem && (
-          <InlineNotice tone="danger" id={urlErrorId} role="alert">
-            {urlProblemText(urlProblem)}
-          </InlineNotice>
-        )}
-
-        {testResult && needsSaveNotice && (
-          <InlineNotice
-            tone="info"
-            id={urlResultId}
-            role="status"
-            ariaLive="polite"
-            testId="wizard-private-addr-notice"
-          >
-            {t('wizard.connect.privateNeedsSave')}{' '}
-            <span className="text-fg-muted">{lt('localWb3.wizardFix.privateNextHint')}</span>
-          </InlineNotice>
-        )}
-
-        {testResult && !needsSaveNotice && (
-          <InlineNotice
-            tone={testResult.ok ? 'success' : 'danger'}
-            id={urlResultId}
-            role="status"
-            ariaLive="polite"
-          >
-            {testResult.message}
-          </InlineNotice>
-        )}
-
-        {!testedOk && !needsSaveNotice && url.trim() !== '' && (
-          <InlineNotice
-            tone="warning"
-            role="alert"
-            action={
+        <div className="wizard-body flex flex-col gap-3.5">
+          <Field label={t('wizard.connect.urlLabel')} htmlFor="wizard-admin-url" required>
+            <div className="flex items-center gap-2">
+              <Input
+                ref={urlRef}
+                id="wizard-admin-url"
+                aria-label={t('wizard.connect.urlLabel')}
+                invalid={isInvalid}
+                aria-required="true"
+                aria-describedby={describedBy || undefined}
+                className="input flex-1"
+                placeholder="http://192.168.1.10:3001"
+                value={url}
+                onChange={(e) => {
+                  onUrlChange(e.target.value);
+                  setUrlProblem(null);
+                }}
+                onBlur={(e) => {
+                  // A new error row on pointer-down would move the button before click.
+                  if (url.trim() && !(e.relatedTarget instanceof HTMLButtonElement)) validateUrl(false);
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleTest()}
+              />
               <Button
-                type="button"
                 variant="secondary"
-                size="xs"
-                onClick={onTest}
+                onClick={handleTest}
                 disabled={!url || testing || !testReady}
+                loading={testing}
+                title={!testReady ? t('cfg.gen.unsupported') : undefined}
               >
-                {t('wizard.connect.retryTest')}
+                {testing ? t('wizard.connect.testing') : testResult && isInvalid ? t('wizard.connect.retryTest') : t('wizard.connect.test')}
               </Button>
-            }
-          >
-            {t('wizard.connect.skipWarning')} {lt('localWb3.wizardFix.skipWarningHint')}
-          </InlineNotice>
-        )}
-      </div>
+            </div>
+            {urlProblem && (
+              <InlineNotice tone="danger" id={urlErrorId} role="alert">
+                {urlProblemText(urlProblem)}
+              </InlineNotice>
+            )}
+            <p className="text-ui-sm text-fg-muted" id={urlHintId}>
+              {t('wizard.connect.hint')}
+            </p>
+          </Field>
 
-      <div className="wizard-actions flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
+          {testResult && needsSaveNotice && (
+            <InlineNotice
+              tone="info"
+              id={urlResultId}
+              role="status"
+              ariaLive="polite"
+              testId="wizard-private-addr-notice"
+            >
+              {t('wizard.connect.privateNeedsSave')}{' '}
+              <span className="text-fg-muted">{lt('localWb3.wizardFix.privateNextHint')}</span>
+            </InlineNotice>
+          )}
+
+          {testResult && !needsSaveNotice && (
+            <InlineNotice
+              tone={testResult.ok ? 'success' : 'danger'}
+              id={urlResultId}
+              role="status"
+              ariaLive="polite"
+            >
+              {testResult.message}
+            </InlineNotice>
+          )}
+
+          {!testedOk && !needsSaveNotice && !testing && checkAdminApiUrl(url).ok && (
+            <InlineNotice tone="warning" role="status">
+              {t('wizard.connect.skipWarning')} {lt('localWb3.wizardFix.skipWarningHint')}
+            </InlineNotice>
+          )}
+        </div>
+      </div>
+      <div className="wizard-actions flex items-center justify-between gap-2 border-t border-border-subtle">
         <Button variant="secondary" onClick={onBack}>
           <ChevronLeft className="size-4" aria-hidden="true" />
           {t('wizard.back')}
@@ -504,7 +496,7 @@ function StepConnect({
           <ChevronRight className="size-4" aria-hidden="true" />
         </Button>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -618,176 +610,179 @@ function StepExecutor({
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="wizard-title text-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
-          {t('wizard.machine.title')}
-        </h1>
-        <p className="wizard-subtitle mt-1.5 text-sm text-fg-muted leading-relaxed">
-          {t('wizard.machine.subtitle')}
-        </p>
-      </div>
-
-      <div className="wizard-body flex flex-col gap-4">
-        <Field label={t('wizard.machine.nameLabel')} htmlFor="wizard-executor-name" required>
-          <Input
-            ref={nameRef}
-            id="wizard-executor-name"
-            aria-label={t('wizard.machine.nameLabel')}
-            aria-required="true"
-            invalid={showNameError}
-            aria-describedby={showNameError ? 'wizard-executor-name-error wizard-executor-name-hint' : 'wizard-executor-name-hint'}
-            className="input"
-            placeholder="my-workstation"
-            value={form.executorName}
-            onChange={(e) => onChange('executorName', e.target.value)}
-            onBlur={() => setNameTouched(true)}
-          />
-          {showNameError && (
-            <InlineNotice tone="danger" id="wizard-executor-name-error" role="alert">
-              {lt('localWb3.wizardFix.nameRequired')}
-            </InlineNotice>
-          )}
-          <p className="text-xs text-fg-muted" id="wizard-executor-name-hint">
-            {t('wizard.machine.nameHint')}
+    <>
+      <div className="wizard-scroll">
+        <div>
+          <h1 className="wizard-title text-ui-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
+            {t('wizard.machine.title')}
+          </h1>
+          <p className="wizard-subtitle mt-1.5 text-ui-caption text-fg-muted leading-relaxed">
+            {t('wizard.machine.subtitle')}
           </p>
-        </Field>
-
-        <Field label={t('wizard.machine.portLabel')} htmlFor="wizard-executor-port">
-          <div className="flex items-center gap-2">
-            <Input
-              ref={portRef}
-              id="wizard-executor-port"
-              aria-label={t('wizard.machine.portLabel')}
-              invalid={portInvalid}
-              aria-describedby={[
-                portResult ? 'wizard-executor-port-result' : null,
-                portText.trim() === '' ? 'wizard-executor-port-required' : null,
-                Number.isInteger(form.executorPort) && (form.executorPort < 1 || form.executorPort > 65535)
-                  ? 'wizard-executor-port-range'
-                  : null,
-              ].filter(Boolean).join(' ') || undefined}
-              className="input flex-1"
-              type="number"
-              min={1}
-              max={65535}
-              placeholder="8002"
-              value={portText}
-              onChange={(e) => handlePortChange(e.target.value)}
-            />
-            <Button
-              variant="secondary"
-              onClick={checkPort}
-              disabled={!portValid || checkingPort}
-              loading={checkingPort}
-            >
-              {checkingPort ? t('wizard.machine.checking') : t('wizard.machine.checkPort')}
-            </Button>
-          </div>
-          {portResult && (
-            <InlineNotice
-              tone={portResult.available ? 'success' : 'danger'}
-              id="wizard-executor-port-result"
-              role={portResult.available ? 'status' : 'alert'}
-              ariaLive={portResult.available ? 'polite' : 'assertive'}
-            >
-              {portResult.message}
-            </InlineNotice>
-          )}
-          {portText.trim() === '' && (
-            <InlineNotice tone="danger" id="wizard-executor-port-required" role="alert">
-              {t('wizard.machine.portRequired')}
-            </InlineNotice>
-          )}
-          {Number.isInteger(form.executorPort) && (form.executorPort < 1 || form.executorPort > 65535) && (
-            <InlineNotice tone="danger" id="wizard-executor-port-range" role="alert">
-              {t('wizard.machine.portRange')}
-            </InlineNotice>
-          )}
-        </Field>
-
-        <Field
-          label={form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
-          htmlFor="wizard-executor-public"
-        >
-          {localIPs.length > 0 && (
-            <div className="mb-1.5 flex flex-col gap-1.5">
-              <span className="text-xs text-fg-muted">{t('wizard.machine.ipPickerLabel')}</span>
-              <div className="flex flex-wrap gap-1.5">
-                {localIPs.map((ip) => {
-                  const full = portValid ? `${ip}:${form.executorPort}` : ip;
-                  const sel = portValid && form.executorAddressPublic === full;
-                  const rec = ip === recommendedIp;
-                  return (
-                    <Button
-                      type="button"
-                      key={ip}
-                      variant={sel ? 'primary' : 'secondary'}
-                      size="xs"
-                      onClick={() => { if (portValid) selectIP(ip); }}
-                      disabled={!portValid}
-                      aria-pressed={sel}
-                    >
-                      <span className="font-mono">{full}</span>
-                      {rec && (
-                        <Badge tone="success" size="sm" className="ml-0.5">
-                          {t('wizard.machine.recommended')}
-                        </Badge>
-                      )}
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          <Input
-            id="wizard-executor-public"
-            aria-label={form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
-            aria-describedby="wizard-executor-public-hint"
-            className="input"
-            placeholder={
-              form.pullMode
-                ? lt('localWb3.wizardFix.publicPlaceholderPull')
-                : `192.168.x.x:${portValid ? form.executorPort : 8002}`
-            }
-            value={form.executorAddressPublic}
-            onChange={(e) => onChange('executorAddressPublic', e.target.value)}
-          />
-          <p className="text-xs text-fg-muted" id="wizard-executor-public-hint">
-            {form.pullMode ? t('wizard.machine.publicHintPull') : t('wizard.machine.publicHint')}
-          </p>
-        </Field>
-
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface px-4 py-3.5">
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium text-fg-primary">{t('wizard.machine.pullTitle')}</div>
-            <div className="mt-0.5 text-xs text-fg-muted leading-relaxed">{t('wizard.machine.pullDesc')}</div>
-          </div>
-          <Toggle
-            id="pullMode"
-            label={t('wizard.machine.pullToggleLabel')}
-            checked={form.pullMode}
-            onChange={handlePullMode}
-          />
         </div>
 
-        <ExecutorTokenField
-          value={form.executorToken}
-          onChange={(v) => onChange('executorToken', v)}
-        />
-      </div>
+        <div className="wizard-body flex flex-col gap-4">
+          <Field label={t('wizard.machine.nameLabel')} htmlFor="wizard-executor-name" required>
+            <Input
+              ref={nameRef}
+              id="wizard-executor-name"
+              aria-label={t('wizard.machine.nameLabel')}
+              aria-required="true"
+              invalid={showNameError}
+              aria-describedby={showNameError ? 'wizard-executor-name-error wizard-executor-name-hint' : 'wizard-executor-name-hint'}
+              className="input"
+              placeholder="my-workstation"
+              value={form.executorName}
+              onChange={(e) => onChange('executorName', e.target.value)}
+              onBlur={(e) => {
+                if (!(e.relatedTarget instanceof HTMLButtonElement)) setNameTouched(true);
+              }}
+            />
+            {showNameError && (
+              <InlineNotice tone="danger" id="wizard-executor-name-error" role="alert">
+                {lt('localWb3.wizardFix.nameRequired')}
+              </InlineNotice>
+            )}
+            <p className="text-ui-sm text-fg-muted" id="wizard-executor-name-hint">
+              {t('wizard.machine.nameHint')}
+            </p>
+          </Field>
 
-      <div className="wizard-actions flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
+          <Field label={t('wizard.machine.portLabel')} htmlFor="wizard-executor-port">
+            <div className="flex items-center gap-2">
+              <Input
+                ref={portRef}
+                id="wizard-executor-port"
+                aria-label={t('wizard.machine.portLabel')}
+                invalid={portInvalid}
+                aria-describedby={[
+                  portResult ? 'wizard-executor-port-result' : null,
+                  portText.trim() === '' ? 'wizard-executor-port-required' : null,
+                  Number.isInteger(form.executorPort) && (form.executorPort < 1 || form.executorPort > 65535)
+                    ? 'wizard-executor-port-range'
+                    : null,
+                ].filter(Boolean).join(' ') || undefined}
+                className="input flex-1"
+                type="number"
+                min={1}
+                max={65535}
+                placeholder="8002"
+                value={portText}
+                onChange={(e) => handlePortChange(e.target.value)}
+              />
+              <Button
+                variant="secondary"
+                onClick={checkPort}
+                disabled={!portValid || checkingPort}
+                loading={checkingPort}
+              >
+                {checkingPort ? t('wizard.machine.checking') : t('wizard.machine.checkPort')}
+              </Button>
+            </div>
+            {portResult && (
+              <InlineNotice
+                tone={portResult.available ? 'success' : 'danger'}
+                id="wizard-executor-port-result"
+                role={portResult.available ? 'status' : 'alert'}
+                ariaLive={portResult.available ? 'polite' : 'assertive'}
+              >
+                {portResult.message}
+              </InlineNotice>
+            )}
+            {portText.trim() === '' && (
+              <InlineNotice tone="danger" id="wizard-executor-port-required" role="alert">
+                {t('wizard.machine.portRequired')}
+              </InlineNotice>
+            )}
+            {Number.isInteger(form.executorPort) && (form.executorPort < 1 || form.executorPort > 65535) && (
+              <InlineNotice tone="danger" id="wizard-executor-port-range" role="alert">
+                {t('wizard.machine.portRange')}
+              </InlineNotice>
+            )}
+          </Field>
+
+          <Field
+            label={form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
+            htmlFor="wizard-executor-public"
+          >
+            {localIPs.length > 0 && (
+              <div className="mb-1.5 flex flex-col gap-1.5">
+                <span className="text-ui-sm text-fg-muted">{t('wizard.machine.ipPickerLabel')}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {localIPs.map((ip) => {
+                    const full = portValid ? `${ip}:${form.executorPort}` : ip;
+                    const sel = portValid && form.executorAddressPublic === full;
+                    const rec = ip === recommendedIp;
+                    return (
+                      <Button
+                        type="button"
+                        key={ip}
+                        variant={sel ? 'primary' : 'secondary'}
+                        size="xs"
+                        onClick={() => { if (portValid) selectIP(ip); }}
+                        disabled={!portValid}
+                        aria-pressed={sel}
+                      >
+                        <span className="font-mono">{full}</span>
+                        {rec && (
+                          <Badge tone="success" size="sm" className="ml-0.5">
+                            {t('wizard.machine.recommended')}
+                          </Badge>
+                        )}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <Input
+              id="wizard-executor-public"
+              aria-label={form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
+              aria-describedby="wizard-executor-public-hint"
+              className="input"
+              placeholder={
+                form.pullMode
+                  ? lt('localWb3.wizardFix.publicPlaceholderPull')
+                  : `192.168.x.x:${portValid ? form.executorPort : 8002}`
+              }
+              value={form.executorAddressPublic}
+              onChange={(e) => onChange('executorAddressPublic', e.target.value)}
+            />
+            <p className="text-ui-sm text-fg-muted" id="wizard-executor-public-hint">
+              {form.pullMode ? t('wizard.machine.publicHintPull') : t('wizard.machine.publicHint')}
+            </p>
+          </Field>
+
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface px-4 py-3.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-ui-base font-medium text-fg-primary">{t('wizard.machine.pullTitle')}</div>
+              <div className="mt-0.5 text-ui-sm text-fg-muted leading-relaxed">{t('wizard.machine.pullDesc')}</div>
+            </div>
+            <Toggle
+              id="pullMode"
+              label={t('wizard.machine.pullToggleLabel')}
+              checked={form.pullMode}
+              onChange={handlePullMode}
+            />
+          </div>
+
+          <ExecutorTokenField
+            value={form.executorToken}
+            onChange={(v) => onChange('executorToken', v)}
+          />
+        </div>
+      </div>
+      <div className="wizard-actions flex items-center justify-between gap-2 border-t border-border-subtle">
         <Button variant="secondary" onClick={onBack}>
           <ChevronLeft className="size-4" aria-hidden="true" />
           {t('wizard.back')}
         </Button>
-        <Button variant="primary" onClick={handleNext}>
+        <Button variant="primary" onClick={handleNext} disabled={checkingPort}>
           {t('wizard.next')}
           <ChevronRight className="size-4" aria-hidden="true" />
         </Button>
       </div>
-    </div>
+    </>
   );
 }
 

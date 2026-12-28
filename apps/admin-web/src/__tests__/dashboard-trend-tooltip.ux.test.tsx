@@ -110,6 +110,15 @@ describe('T3 P2：趋势图 Tooltip 双主题 + 单位', () => {
     expect(screen.getByTestId('trend-tip-rate').textContent).toContain('75%');
   });
 
+  it('整窗补零时显示无样本，但只有失败的真实日期仍正常绘制', () => {
+    const emptyDay = { ...point, success: 0, failed: 0, rate: null };
+    const { rerender } = render(<TrendChart trendData={[emptyDay]} isDark t={key => key} />);
+    expect(screen.getByText('console.dash.trendEmpty')).toBeTruthy();
+    expect(screen.queryByTestId('trend-area')).toBeNull();
+    rerender(<TrendChart trendData={[{ ...point, success: 0, rate: 0 }]} isDark t={key => key} />);
+    expect(screen.getAllByTestId('trend-area')).toHaveLength(2);
+  });
+
   it('readFailed：显示「数据暂不可用」占位，不画 area/line（不伪造零平线）', () => {
     render(<TrendChart trendData={[point]} isDark t={(key: string) => key} readFailed />);
 

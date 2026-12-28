@@ -7,7 +7,17 @@
 .acf-ar-page {
   display: flex;
   flex-direction: column;
-  gap: var(--acf-space-5);
+  gap: var(--acf-space-3);
+}
+
+.acf-ar-page > .acf-page-header {
+  margin-bottom: 0;
+}
+
+.acf-ar-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
 }
 
 /* ── Shared toolbar & category pill filter bar ───────────────────────────── */
@@ -19,9 +29,32 @@
   justify-content: space-between;
   gap: var(--acf-space-3);
   padding: var(--acf-space-3) var(--acf-space-4);
-  background: var(--acf-color-surface-raised);
+  background: var(--acf-color-surface);
   border: 1px solid var(--acf-color-border);
-  border-radius: var(--acf-radius-md);
+  border-radius: var(--acf-radius-lg);
+}
+
+.acf-ar-toolbar--stacked {
+  flex-flow: column nowrap;
+  align-items: stretch;
+  gap: var(--acf-space-3);
+}
+
+.acf-ar-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2) var(--acf-space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-ar-toolbar-cta {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .acf-ar-pill-group {
@@ -29,6 +62,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--acf-space-2);
+}
+
+.acf-ar-pill-group--divided {
+  padding-top: var(--acf-space-3);
+  border-top: 1px solid var(--acf-color-border);
 }
 
 .acf-ar-pill {
@@ -92,11 +130,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--acf-space-2);
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .acf-ar-search-wrap {
-  min-width: 220px;
-  flex: 0 1 300px;
+  min-width: 200px;
+  flex: 1 1 240px;
+  max-width: 340px;
 }
 
 /* ── Recipe gallery cards ────────────────────────────────────────────────── */
@@ -109,13 +150,15 @@
 
 .acf-ar-card {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: var(--acf-space-3);
   padding: var(--acf-space-4);
   background: var(--acf-color-surface);
   border: 1px solid var(--acf-color-border);
   border-radius: var(--acf-radius-lg);
-  box-shadow: var(--acf-shadow-1);
+  box-shadow: none;
   transition-property: border-color, box-shadow;
   transition-duration: var(--acf-dur-fast);
   transition-timing-function: var(--acf-ease);
@@ -123,7 +166,7 @@
 
 .acf-ar-card:hover {
   border-color: var(--acf-color-border-strong);
-  box-shadow: var(--acf-shadow-2);
+  box-shadow: var(--acf-shadow-1);
 }
 
 .acf-ar-card-head {
@@ -456,7 +499,7 @@
   border-radius: var(--acf-radius-lg);
   border: 1px solid var(--acf-color-border);
   background: var(--acf-color-surface);
-  box-shadow: var(--acf-shadow-1);
+  box-shadow: none;
   transition-property: border-color, box-shadow;
   transition-duration: var(--acf-dur-fast);
   transition-timing-function: var(--acf-ease);
@@ -464,7 +507,7 @@
 
 .acf-ar-rule-card:hover {
   border-color: var(--acf-color-border-strong);
-  box-shadow: var(--acf-shadow-2);
+  box-shadow: var(--acf-shadow-1);
 }
 
 .acf-ar-rule-card--disabled {
@@ -481,6 +524,7 @@
 
 .acf-ar-rule-identity {
   display: flex;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: var(--acf-space-1);
   min-width: 0;
@@ -676,6 +720,81 @@
 }
 
 @media (max-width: 768px) {
+  .acf-ar-page {
+    gap: var(--acf-space-2);
+  }
+
+  .acf-ar-summary .acf-metric-tile {
+    /* MetricTile 提供的是行内桌面尺寸，窄屏保持统一的两列摘要。 */
+    padding: 9px 10px !important;
+    gap: 2px !important;
+    justify-content: flex-start !important;
+  }
+
+  .acf-ar-summary .acf-metric-tile__icon {
+    display: none;
+  }
+
+  .acf-ar-tabs.ant-tabs > .ant-tabs-nav {
+    margin-bottom: var(--acf-space-2);
+  }
+
+  .acf-ar-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+    padding-block: 0;
+  }
+
+  .acf-ar-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
+    min-height: 44px;
+  }
+
+  .acf-ar-toolbar {
+    padding: var(--acf-space-2);
+    gap: var(--acf-space-2);
+  }
+
+  .acf-ar-toolbar-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--acf-space-2);
+  }
+
+  .acf-ar-toolbar-controls {
+    display: contents;
+  }
+
+  .acf-ar-toolbar-controls .ant-select,
+  .acf-ar-toolbar-cta,
+  .acf-ar-toolbar-cta .ant-btn {
+    width: 100% !important;
+    min-width: 0;
+  }
+
+  .acf-ar-toolbar-cta > span {
+    width: 100%;
+  }
+
+  .acf-ar-search-wrap {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .acf-ar-pill-group--divided {
+    flex-wrap: nowrap;
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 4px;
+    scrollbar-width: thin;
+  }
+
+  .acf-ar-pill {
+    flex-shrink: 0;
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+
   .acf-ar-recipe-grid {
     grid-template-columns: minmax(0, 1fr);
   }

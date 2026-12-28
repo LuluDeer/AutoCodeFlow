@@ -246,6 +246,10 @@ export interface SessionAttachmentsBarProps {
     items: SessionAttachmentMeta[],
     summary: SessionAttachmentListResponse,
   ) => void;
+  /** 0 附件且无拖拽/错误时折叠为紧凑行内上传按钮，不独占整行框体。 */
+  collapseWhenEmpty?: boolean;
+  /** 0 附件且无拖拽/上传/错误时完全隐藏（由 Composer 底栏附件触发器承担入口）。 */
+  hideWhenEmpty?: boolean;
   /** 自定义外层类名。 */
   className?: string;
 }
@@ -328,6 +332,8 @@ export function SessionAttachmentsBar({
   disabled = false,
   compact = true,
   hideWhenNoSession = true,
+  collapseWhenEmpty = false,
+  hideWhenEmpty = false,
   refreshToken = 0,
   onChange,
   className,
@@ -731,6 +737,24 @@ export function SessionAttachmentsBar({
         : token.colorTextTertiary;
 
   const isUploading = uploadingCount > 0;
+  if (
+    hideWhenEmpty &&
+    items.length === 0 &&
+    !dragActive &&
+    !isUploading &&
+    !loadError &&
+    !localError
+  ) {
+    return null;
+  }
+  const isEmptyInline =
+    collapseWhenEmpty &&
+    items.length === 0 &&
+    !dragActive &&
+    !isUploading &&
+    !loading &&
+    !loadError &&
+    !localError;
   const textLineCount =
     previewDetail?.textContent != null
       ? previewDetail.textContent.split(/\r\n|\r|\n/).length
@@ -742,24 +766,38 @@ export function SessionAttachmentsBar({
       role="region"
       aria-label={copy.barLabel}
       data-testid="session-attachments-bar"
+      data-empty-inline={isEmptyInline ? 'true' : 'false'}
       data-dnd-active={dragActive ? 'true' : undefined}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: compact ? 4 : 6,
-        padding: compact ? '6px 10px' : '8px 12px',
-        borderRadius: token.borderRadius,
-        border: dragActive
-          ? `1px dashed ${token.colorPrimary}`
-          : `1px solid ${token.colorBorderSecondary}`,
-        background: dragActive ? token.colorPrimaryBg : token.colorBgContainer,
-        transitionProperty: 'background-color, border-color',
-        transitionDuration: '150ms',
-      }}
+      style={
+        isEmptyInline
+          ? {
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: 0,
+              border: 'none',
+              background: 'transparent',
+              minWidth: 0,
+            }
+          : {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: compact ? 4 : 6,
+              padding: compact ? '5px 8px' : '8px 12px',
+              borderRadius: token.borderRadius,
+              border: dragActive
+                ? `1px dashed ${token.colorPrimary}`
+                : `1px solid ${token.colorBorderSecondary}`,
+              background: dragActive ? token.colorPrimaryBg : token.colorBgContainer,
+              transitionProperty: 'background-color, border-color',
+              transitionDuration: '150ms',
+              width: '100%',
+            }
+      }
     >
       <input
         ref={fileInputRef}
@@ -871,13 +909,15 @@ export function SessionAttachmentsBar({
             </Button>
           </span>
         ) : items.length === 0 ? (
-          <Text
-            type="secondary"
-            style={{ fontSize: 12, lineHeight: '20px' }}
-            data-testid="session-attachments-empty"
-          >
-            {copy.emptyHint}
-          </Text>
+          isEmptyInline ? null : (
+            <Text
+              type="secondary"
+              style={{ fontSize: 12, lineHeight: '20px' }}
+              data-testid="session-attachments-empty"
+            >
+              {copy.emptyHint}
+            </Text>
+          )
         ) : (
           items.map((item) => {
             const isDeleting = deletingId === item.id;
@@ -964,10 +1004,10 @@ export function SessionAttachmentsBar({
                       icon={<SafetyCertificateOutlined aria-hidden />}
                       style={{
                         marginInlineEnd: 0,
-                        paddingInline: 4,
-                        fontSize: 10,
-                        lineHeight: '16px',
-                        height: 18,
+                        paddingInline: 5,
+                        fontSize: 11,
+                        lineHeight: '18px',
+                        height: 20,
                         display: 'inline-flex',
                         alignItems: 'center',
                         flexShrink: 0,

@@ -99,6 +99,9 @@ function makeHookRunner() {
       slots[at] = { value, deps };
       return value;
     },
+    useCallback(fn, deps) {
+      return ReactStub.useMemo(() => fn, deps);
+    },
   };
   ReactStub.default = ReactStub;
   return {

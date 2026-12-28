@@ -125,8 +125,8 @@ export default function TrendChart({ trendData, isDark, t, readFailed = false }:
       </div>
     );
   }
-  // 空序列（非读失败）：同样不给零平线，居中说明所选窗口没有样本。
-  if (trendData.length === 0) {
+  // 主图日期轴已补零；整窗无样本时显示空态，全失败的日子仍需如实绘制。
+  if (!trendData.some(point => point.success > 0 || point.failed > 0)) {
     return (
       <div className="cx-empty dash5-chart-empty">
         <p className="cx-empty-title">{t('console.dash.trendEmpty')}</p>
@@ -141,10 +141,6 @@ export default function TrendChart({ trendData, isDark, t, readFailed = false }:
             <linearGradient id="gradSuccess" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={CHART_COLORS.success} stopOpacity={0.18} />
               <stop offset="100%" stopColor={CHART_COLORS.success} stopOpacity={0} />
-            </linearGradient>
-            <linearGradient id="gradFailed" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={CHART_COLORS.failed} stopOpacity={0.18} />
-              <stop offset="100%" stopColor={CHART_COLORS.failed} stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_COLORS.grid(isDark)} />
@@ -197,9 +193,9 @@ export default function TrendChart({ trendData, isDark, t, readFailed = false }:
             dataKey="failed"
             stackId="runs"
             name={t('dashboard.trend.failed')}
-            stroke={CHART_COLORS.failed}
-            fill="url(#gradFailed)"
-            strokeWidth={2}
+            stroke="none"
+            fill={CHART_COLORS.failed}
+            fillOpacity={0.68}
             isAnimationActive={false}
           />
         </AreaChart>

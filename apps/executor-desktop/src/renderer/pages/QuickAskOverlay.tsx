@@ -11,7 +11,7 @@
  *  · 流式回答预览：数字员工复用 employee-stream-client，本地 Agent 复用事件+轮询；
  *  · 回答区「复制」与「在桌面打开」（Expand in Desk → 主窗聚焦 + 打开会话）。
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Clipboard,
@@ -19,6 +19,8 @@ import {
   ExternalLink,
   FileText,
   Image as ImageIcon,
+  MessageSquareText,
+  Paperclip,
   Pin,
   PinOff,
   Sparkles,
@@ -26,7 +28,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { Button, Kbd, NativeSelect, Spinner, StatusDot, cn } from '../ui';
+import { Button, Kbd, NativeSelect, StatusDot, cn } from '../ui';
 import {
   QUICK_ASK_CLIPBOARD_IMAGE_MAX_BYTES,
   QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS,
@@ -70,6 +72,7 @@ import { NlIntentShortcutStrip } from '../components/shell/NlIntentShortcutStrip
 import { getRendererLocale } from '../i18n';
 import type { DetectedErrorSnippet } from '../utils/smart-error-detector';
 import { isFallbackToDigitalEmployee, type IntentMatch } from '../utils/nl-intent-router';
+import './quick-ask.css';
 
 interface QuickAskCopy {
   title: string;
@@ -100,7 +103,13 @@ interface QuickAskCopy {
   waitingApproval: string;
   done: string;
   failed: string;
-  submitHint: string;
+  answerLabel: string;
+  waiting: string;
+  history: string;
+  send: string;
+  newline: string;
+  clear: string;
+  hide: string;
   bridgeUnavailable: string;
   screenshotLabel: string;
   screenshotAlt: string;
@@ -118,6 +127,7 @@ interface QuickAskCopy {
   imageDropError: string;
   clipboardTypeLabel: string;
   contextHint: string;
+  attachments: string;
 }
 
 const COPY: Record<'zh' | 'en', QuickAskCopy> = {
@@ -126,11 +136,11 @@ const COPY: Record<'zh' | 'en', QuickAskCopy> = {
     loadingEmployees: '加载数字员工…', employeesError: '数字员工不可用，仍可使用本地 Agent',
     attachClipboard: '附加剪贴板', clipboardAttached: '已附加剪贴板', clipboardTruncated: '已截断至 8 KB',
     removeClipboard: '移除剪贴板', clipboardEmpty: '剪贴板为空', clipboardError: '读取剪贴板失败',
-    placeholder: '输入问题，Enter / ⌘↵ 发送，⇧↵ 换行，↑ 回填上条…', ask: '提问', stop: '停止', stopped: '已停止生成', pin: '置顶', pinned: '已置顶', pinError: '置顶切换失败',
+    placeholder: '输入你的问题…', ask: '提问', stop: '停止', stopped: '已停止生成', pin: '置顶', pinned: '已置顶', pinError: '置顶切换失败',
     copy: '复制', copied: '已复制', copyError: '复制失败', expand: '在桌面打开', expandError: '打开桌面失败',
-    previewEmpty: '回答会在这里流式显示。Enter / ⌘↵ 发送 · ⇧↵ 换行 · ↑ 回填 · Esc 清空/隐藏。',
+    previewEmpty: '回答将在这里显示', waiting: '正在等待回复…',
     running: '生成中…', waitingApproval: '等待在桌面审批', done: '已完成', failed: '失败',
-    submitHint: 'Enter / ⌘↵ 发送 · ⇧↵ 换行 · ↑ 回填 · Esc 清空/隐藏', bridgeUnavailable: 'Quick-Ask IPC 桥不可用',
+    answerLabel: '回答预览', history: '历史', send: '发送', newline: '换行', clear: '清空', hide: '隐藏', bridgeUnavailable: 'Quick-Ask IPC 桥不可用',
     screenshotLabel: '剪贴板截图', screenshotAlt: '已粘贴的剪贴板截图预览',
     removeScreenshot: '移除截图', screenshotEmpty: '剪贴板中没有图片', screenshotError: '读取剪贴板截图失败',
     dropHint: `松开添加附件摘录 / 图片，最多 ${QUICK_ASK_MAX_DROPPED_FILES} 个`,
@@ -143,18 +153,19 @@ const COPY: Record<'zh' | 'en', QuickAskCopy> = {
     imageDropTooLarge: '图片超过 2 MB 上限',
     imageDropError: '读取图片失败',
     clipboardTypeLabel: 'TEXT',
-    contextHint: '⌘/Ctrl+V 贴截图 · 拖入文件/图片',
+    contextHint: '可粘贴截图，或拖入文件和图片',
+    attachments: '附件',
   },
   en: {
     title: 'Quick Ask', targetLabel: 'Ask target', localAgent: 'Local Agent',
     loadingEmployees: 'Loading digital employees…', employeesError: 'Digital employees unavailable — Local Agent still works',
     attachClipboard: 'Attach Clipboard', clipboardAttached: 'Clipboard attached', clipboardTruncated: 'truncated to 8 KB',
     removeClipboard: 'Remove clipboard', clipboardEmpty: 'Clipboard is empty', clipboardError: 'Failed to read clipboard',
-    placeholder: 'Ask anything — Enter / ⌘↵ send, Shift+Enter newline, ↑ recall…', ask: 'Ask', stop: 'Stop', stopped: 'Stopped', pin: 'Pin', pinned: 'Pinned', pinError: 'Failed to toggle pin',
+    placeholder: 'Ask a question…', ask: 'Ask', stop: 'Stop', stopped: 'Stopped', pin: 'Pin', pinned: 'Pinned', pinError: 'Failed to toggle pin',
     copy: 'Copy', copied: 'Copied', copyError: 'Copy failed', expand: 'Expand in Desk', expandError: 'Failed to expand in Desk',
-    previewEmpty: 'Answers stream here. Enter / ⌘↵ send · Shift+Enter newline · ↑ recall · Esc clear/hide.',
+    previewEmpty: 'Answers will appear here', waiting: 'Waiting for a response…',
     running: 'Working…', waitingApproval: 'Waiting for approval in Desk', done: 'Done', failed: 'Failed',
-    submitHint: 'Enter / ⌘↵ send · Shift+Enter newline · ↑ recall · Esc clear/hide', bridgeUnavailable: 'Quick-Ask IPC bridge unavailable',
+    answerLabel: 'Answer preview', history: 'History', send: 'Send', newline: 'New line', clear: 'Clear', hide: 'Hide', bridgeUnavailable: 'Quick-Ask IPC bridge unavailable',
     screenshotLabel: 'Screenshot', screenshotAlt: 'Attached image preview',
     removeScreenshot: 'Remove screenshot', screenshotEmpty: 'No image in clipboard', screenshotError: 'Failed to read clipboard image',
     dropHint: `Drop to attach file excerpts / image (up to ${QUICK_ASK_MAX_DROPPED_FILES} files)`,
@@ -167,7 +178,8 @@ const COPY: Record<'zh' | 'en', QuickAskCopy> = {
     imageDropTooLarge: 'Image exceeds 2 MB limit',
     imageDropError: 'Failed to read dropped image',
     clipboardTypeLabel: 'TEXT',
-    contextHint: 'Cmd/Ctrl+V screenshot · Drop files/images',
+    contextHint: 'Paste a screenshot or drop files and images',
+    attachments: 'Attachments',
   },
 };
 
@@ -270,15 +282,6 @@ function readDroppedImageFile(
   });
 }
 
-function resolveCopy(): QuickAskCopy {
-  try {
-    const lang = typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : 'zh';
-    return lang.startsWith('zh') ? COPY.zh : COPY.en;
-  } catch {
-    return COPY.zh;
-  }
-}
-
 function QuickAskHeader({
   pinned,
   copy,
@@ -294,7 +297,7 @@ function QuickAskHeader({
     <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 [-webkit-app-region:drag]">
       <div className="flex min-w-0 items-center gap-2">
         <Sparkles className="size-4 text-accent" aria-hidden="true" />
-        <span className="text-sm font-semibold tracking-tight">{copy.title}</span>
+        <span className="text-ui-base font-semibold tracking-tight">{copy.title}</span>
         <Kbd className="shrink-0">{shortcutLabel}</Kbd>
       </div>
       <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
@@ -344,8 +347,8 @@ function QuickAskControls({
   const clipboardBytes = clipboard ? utf8ByteLength(clipboard.text) : 0;
   return (
     <>
-      <div className="flex items-center gap-2">
-        <label htmlFor="quick-ask-target" className="shrink-0 text-xs font-medium text-fg-muted">
+      <div className="qa-controls flex items-center gap-2">
+        <label htmlFor="quick-ask-target" className="shrink-0 text-ui-sm font-medium text-fg-muted">
           {copy.targetLabel}
         </label>
         <NativeSelect
@@ -355,6 +358,7 @@ function QuickAskControls({
           data-testid="quick-ask-target"
           className="min-w-0 flex-1"
           value={selectedValue}
+          title={target.kind === 'employee' ? employees.find(item => item.employeeId === target.employeeId)?.name : copy.localAgent}
           onChange={onTargetChange}
         >
           <option value="local">{copy.localAgent}</option>
@@ -368,7 +372,7 @@ function QuickAskControls({
           <span
             title={`${copy.clipboardAttached} · ${copy.clipboardTypeLabel} · ${formatQuickAskBytes(clipboardBytes)} (${copy.fileExcerptChars(clipboard.text.length)})${clipboard.truncated ? ` · ${copy.clipboardTruncated}` : ''}`}
             className={cn(
-              'qa-chip group flex min-w-0 max-w-[54%] items-center gap-1 rounded-full border border-border-subtle bg-subtle px-2 py-0.5 text-xs text-fg-secondary',
+              'qa-chip group flex min-w-0 max-w-[54%] items-center gap-1 rounded-pill border border-border-subtle bg-subtle px-2 py-0.5 text-ui-sm text-fg-secondary',
               clipboardExiting ? 'qa-chip-exit' : 'qa-chip-enter',
             )}
           >
@@ -376,7 +380,7 @@ function QuickAskControls({
             <span className="truncate font-medium text-fg-primary">
               {copy.clipboardAttached}
             </span>
-            <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-[10px] text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
+            <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-ui-xs text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
               {copy.clipboardTypeLabel} · {formatQuickAskBytes(clipboardBytes)}
             </span>
             <button
@@ -393,7 +397,7 @@ function QuickAskControls({
           <Button
             type="button"
             variant="subtle"
-            size="xs"
+            size="sm"
             data-testid="quick-ask-attach-clipboard"
             loading={clipboardBusy}
             onClick={onAttachClipboard}
@@ -404,7 +408,7 @@ function QuickAskControls({
         )}
       </div>
       {(employeesError || employeesLoading) && (
-        <p className="text-xs text-fg-subtle" data-testid="quick-ask-employees-hint">
+        <p className="text-ui-sm text-fg-muted" data-testid="quick-ask-employees-hint">
           {employeesLoading ? copy.loadingEmployees : copy.employeesError}
         </p>
       )}
@@ -438,17 +442,15 @@ function QuickAskAttachmentChips({
     ? `${clipboardImage.width}×${clipboardImage.height}`
     : '';
   const imageSize = clipboardImage ? formatQuickAskBytes(clipboardImage.bytes) : '';
-  return (
-    <div
-      data-testid="quick-ask-attachments"
-      className="flex flex-wrap items-center gap-1.5"
-    >
+  const count = droppedFiles.length + Number(Boolean(clipboardImage));
+  const chips = (
+    <div className="qa-attachments flex min-w-0 flex-wrap items-center gap-1.5">
       {clipboardImage && (
         <span
           data-testid="quick-ask-image-chip"
           title={[imageLabel, imageType, imageDims, imageSize].filter(Boolean).join(' · ')}
           className={cn(
-            'qa-chip group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-subtle px-1.5 py-1 text-xs text-fg-secondary',
+            'qa-chip group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-subtle px-1.5 py-1 text-ui-sm text-fg-secondary',
             exitingChips.image ? 'qa-chip-exit' : 'qa-chip-enter',
           )}
         >
@@ -461,7 +463,7 @@ function QuickAskAttachmentChips({
           <span className="max-w-[140px] truncate font-medium text-fg-primary">
             {imageLabel}
           </span>
-          <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-[10px] text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
+          <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-ui-xs text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
             {imageType}
             {imageDims ? ` · ${imageDims}` : ''}
             {` · ${imageSize}`}
@@ -492,13 +494,13 @@ function QuickAskAttachmentChips({
             data-testid="quick-ask-file-chip"
             title={`${tooltipHeader}\n${previewText}`}
             className={cn(
-              'qa-chip group inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border-subtle bg-subtle px-2 py-0.5 text-xs text-fg-secondary',
+              'qa-chip group inline-flex min-w-0 max-w-full items-center gap-1 rounded-pill border border-border-subtle bg-subtle px-2 py-0.5 text-ui-sm text-fg-secondary',
               exitingChips[exitKey] ? 'qa-chip-exit' : 'qa-chip-enter',
             )}
           >
             <FileText className="size-3 shrink-0 text-accent" aria-hidden="true" />
             <span className="max-w-[150px] truncate font-medium text-fg-primary">{file.name}</span>
-            <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-[10px] text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
+            <span className="qa-chip-meta shrink-0 rounded bg-elevated/80 px-1 py-px font-mono text-ui-xs text-fg-muted tabular-nums group-hover:bg-subtle group-hover:text-fg-primary">
               {typeLabel} · {sizeLabel}
               {file.truncated ? ` · ${copy.fileExcerptTruncated}` : ''}
             </span>
@@ -514,6 +516,20 @@ function QuickAskAttachmentChips({
           </span>
         );
       })}
+    </div>
+  );
+  return (
+    <div className="flex items-start gap-1.5" data-testid="quick-ask-attachments">
+      {count > 1 && (
+        <span
+          className="inline-flex shrink-0 items-center gap-1 text-ui-sm font-medium text-fg-secondary"
+          title={[...(clipboardImage ? [imageLabel] : []), ...droppedFiles.map(file => file.name)].join('\n')}
+        >
+          <Paperclip className="size-3" aria-hidden="true" />
+          <span className="sr-only">{copy.attachments}</span>{count}
+        </span>
+      )}
+      {chips}
     </div>
   );
 }
@@ -540,16 +556,18 @@ function QuickAskPromptRow({
   onSubmit: () => void;
 }): React.ReactElement {
   return (
-    <div className="flex items-end gap-2">
+    <div className="qa-prompt flex items-end gap-2">
       <textarea
         ref={inputRef}
         id="quick-ask-input"
+        aria-label={copy.placeholder}
+        aria-describedby="quick-ask-keys"
         data-testid="quick-ask-input"
         rows={1}
         className={cn(
-          'w-full min-w-0 flex-1 rounded-control border border-border-default bg-surface px-3 py-1.5 text-sm leading-snug text-fg-primary',
-          'placeholder:text-fg-subtle transition-[border-color,box-shadow,background-color] duration-fast ease-standard',
-          'hover:border-border-strong focus:outline-none focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/20',
+          'w-full min-w-0 flex-1 rounded-control border border-border-default bg-input px-3 py-1.5 text-ui-base leading-snug text-fg-primary',
+          'placeholder:text-fg-muted transition-[border-color,box-shadow,background-color] duration-fast ease-standard',
+          'hover:border-border-strong focus:outline-none focus:border-focus-ring focus:bg-input-focused focus:ring-2 focus:ring-focus-ring/20',
           'min-h-[36px] max-h-[120px] resize-none overflow-y-auto',
           recalled && 'qa-input-recalled',
         )}
@@ -568,7 +586,11 @@ function QuickAskPromptRow({
         aria-busy={running || undefined}
         loading={running}
         disabled={!canSubmit}
-        className={cn('qa-submit-btn shrink-0', running && 'qa-submit-btn-running')}
+        className={cn(
+          'qa-submit-btn h-9 shrink-0 px-3.5',
+          'disabled:opacity-100 disabled:border disabled:border-border-subtle disabled:bg-subtle disabled:text-fg-muted disabled:shadow-none',
+          running && 'qa-submit-btn-running',
+        )}
         onClick={onSubmit}
       >
         <span>{running ? copy.running : copy.ask}</span>
@@ -627,21 +649,20 @@ function QuickAskPreview({
 
   return (
     <section
-      aria-label="Answer preview"
+      aria-label={copy.answerLabel}
       data-testid="quick-ask-preview"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-elevated"
+      className="qa-preview flex flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-elevated"
     >
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+      <div className="qa-preview-bar flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-subtle/50 px-2.5">
+        <span role="status" title={statusLabel} className="flex min-w-0 items-center gap-1.5 text-ui-sm text-fg-secondary">
           {statusLabel ? (
             <>
               <StatusDot tone={statusTone} pulse={statusPulse} />
               <span className="truncate">{statusLabel}</span>
             </>
           ) : (
-            <span className="truncate">Quick Ask</span>
+            <span className="truncate font-medium">{copy.answerLabel}</span>
           )}
-          {running && <Spinner size="xs" label={copy.running} />}
         </span>
         <span className="flex shrink-0 items-center gap-1">
           {running && (
@@ -662,6 +683,8 @@ function QuickAskPreview({
             variant="ghost"
             size="xs"
             data-testid="quick-ask-copy"
+            aria-label={copied ? copy.copied : copy.copy}
+            title={copied ? copy.copied : copy.copy}
             disabled={!answer.trim()}
             onClick={onCopy}
           >
@@ -673,6 +696,8 @@ function QuickAskPreview({
             variant="ghost"
             size="xs"
             data-testid="quick-ask-expand"
+            aria-label={copy.expand}
+            title={copy.expand}
             loading={expanding}
             onClick={onExpand}
           >
@@ -684,13 +709,17 @@ function QuickAskPreview({
       <div
         ref={scrollContainerRef}
         onScroll={handleAnswerScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        className="qa-answer min-h-0 flex-1 overflow-y-auto px-3 py-2"
         data-testid="quick-ask-answer"
       >
         {answer ? (
-          <MarkdownProse text={answer} className="text-sm leading-relaxed" />
+          <MarkdownProse text={answer} className="text-ui-base leading-relaxed" />
         ) : (
-          <p className="text-xs leading-relaxed text-fg-subtle">{copy.previewEmpty}</p>
+          <div className="qa-empty flex min-h-full flex-col items-center justify-center gap-1 text-center text-ui-sm text-fg-muted">
+            <MessageSquareText className="mb-1 size-6" aria-hidden="true" />
+            <p className="font-medium text-fg-secondary">{running ? copy.waiting : copy.previewEmpty}</p>
+            {!running && <p>{copy.contextHint}</p>}
+          </div>
         )}
       </div>
     </section>
@@ -786,7 +815,7 @@ function buildQuickAskIntentExpandPayload(
 
 export default function QuickAskOverlay(): React.ReactElement {
   const quickAskLocale = getRendererLocale();
-  const copy = useMemo(resolveCopy, []);
+  const copy = COPY[quickAskLocale];
   const [prompt, setPrompt] = useState('');
   const [target, setTarget] = useState<QuickAskTargetSelection>({ kind: 'local' });
   const [clipboard, setClipboard] = useState<ClipboardAttachment | null>(null);
@@ -824,7 +853,8 @@ export default function QuickAskOverlay(): React.ReactElement {
   const localPollRef = useRef<number | null>(null);
   const lastPromptRef = useRef('');
   const promptHistoryRef = useRef<string[]>([]);
-  const historyIndexRef = useRef(-1);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const composingRef = useRef(false);
   const promptRef = useRef('');
   const droppedFilesRef = useRef<QuickAskDroppedFileAttachment[]>([]);
   const draggingFileRef = useRef(false);
@@ -852,13 +882,19 @@ export default function QuickAskOverlay(): React.ReactElement {
     [setRunningSynced],
   );
 
-  // 自动增高多行输入框（36px ~ 120px，超出后内部滚动）
-  useEffect(() => {
+  // 让 Chromium 按实际可用宽度重排；旧版回退按内容量测，避免把边框算进可滚动区。
+  useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
-  }, [prompt]);
+    if (!CSS.supports('field-sizing', 'content')) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    }
+    if (historyIndex >= 0) {
+      el.setSelectionRange(prompt.length, prompt.length);
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [prompt, historyIndex]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -892,13 +928,17 @@ export default function QuickAskOverlay(): React.ReactElement {
         setDraggingFile(false);
       }
     };
+    const onBlur = (): void => {
+      composingRef.current = false;
+      clearDragState();
+    };
     focusInput();
     window.addEventListener('focus', focusInput);
-    window.addEventListener('blur', clearDragState);
+    window.addEventListener('blur', onBlur);
     window.addEventListener('dragend', clearDragState);
     return () => {
       window.removeEventListener('focus', focusInput);
-      window.removeEventListener('blur', clearDragState);
+      window.removeEventListener('blur', onBlur);
       window.removeEventListener('dragend', clearDragState);
     };
   }, []);
@@ -906,16 +946,17 @@ export default function QuickAskOverlay(): React.ReactElement {
   // 全局极速键盘流：Esc 优先关闭拖拽蒙层 → 清空输入 → 隐藏浮层；Cmd/Ctrl+Enter 随时发送。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || composingRef.current || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (event.repeat) return;
         if (draggingFileRef.current || dragCounterRef.current > 0) {
           dragCounterRef.current = 0;
           setDraggingFile(false);
           return;
         }
         if (promptRef.current.length > 0) {
-          historyIndexRef.current = -1;
+          setHistoryIndex(-1);
           setPrompt('');
           inputRef.current?.focus();
           return;
@@ -925,7 +966,7 @@ export default function QuickAskOverlay(): React.ReactElement {
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === 'Enter') {
         event.preventDefault();
-        void submitRef.current();
+        if (!event.repeat) void submitRef.current();
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -1014,7 +1055,7 @@ export default function QuickAskOverlay(): React.ReactElement {
         if (hist.length > MAX_PROMPT_HISTORY) hist.shift();
       }
     }
-    historyIndexRef.current = -1;
+    setHistoryIndex(-1);
     setNotice(null);
     setCopied(false);
     setRunningSynced(true);
@@ -1267,7 +1308,7 @@ export default function QuickAskOverlay(): React.ReactElement {
       setTarget(next);
       storeQuickAskTarget(next);
       resetConversation();
-      inputRef.current?.focus();
+      // 保留原生选择器焦点，让键盘用户可以连续切换选项。
     },
     [resetConversation],
   );
@@ -1285,71 +1326,42 @@ export default function QuickAskOverlay(): React.ReactElement {
   }, []);
 
   const handlePromptChange = useCallback((value: string): void => {
-    historyIndexRef.current = -1;
+    setHistoryIndex(-1);
     setPrompt(value);
   }, []);
 
   const handleInputKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
 
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
-        void handleSubmit();
+        if (!event.repeat) void handleSubmit();
         return;
       }
 
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
       const el = event.currentTarget;
-      const selStart = el.selectionStart ?? 0;
-      const selEnd = el.selectionEnd ?? 0;
+      const history = promptHistoryRef.current;
+      const up = event.key === 'ArrowUp';
+      if (!history.length || el.selectionStart !== el.selectionEnd) return;
+      if (historyIndex < 0 && (!up || prompt)) return;
 
-      if (event.key === 'ArrowUp') {
-        const history = promptHistoryRef.current;
-        if (history.length === 0) return;
-        const browsingHistory = historyIndexRef.current !== -1;
-        const atTopBoundary = selStart === selEnd && !prompt.slice(0, selStart).includes('\n');
-        if (prompt !== '' && !(browsingHistory && atTopBoundary)) return;
-        event.preventDefault();
-        const nextIndex = browsingHistory
-          ? Math.max(0, historyIndexRef.current - 1)
-          : history.length - 1;
-        historyIndexRef.current = nextIndex;
-        const recalledText = history[nextIndex] ?? '';
-        setPrompt(recalledText);
-        triggerRecallFlash();
-        window.requestAnimationFrame(() => {
-          const input = inputRef.current;
-          if (!input) return;
-          const end = recalledText.length;
-          input.setSelectionRange(end, end);
-        });
-        return;
-      }
-
-      if (event.key === 'ArrowDown' && historyIndexRef.current !== -1) {
-        const atBottomBoundary = selStart === selEnd && !prompt.slice(selEnd).includes('\n');
-        if (!atBottomBoundary) return;
-        const history = promptHistoryRef.current;
-        event.preventDefault();
-        if (historyIndexRef.current >= history.length - 1) {
-          historyIndexRef.current = -1;
-          setPrompt('');
-          return;
-        }
-        const nextIndex = historyIndexRef.current + 1;
-        historyIndexRef.current = nextIndex;
-        const nextText = history[nextIndex] ?? '';
-        setPrompt(nextText);
-        window.requestAnimationFrame(() => {
-          const input = inputRef.current;
-          if (!input) return;
-          const end = nextText.length;
-          input.setSelectionRange(end, end);
-        });
-      }
+      // 单行可直接连续回填；多行（含软换行）仅在全文首尾切换，保留原生光标移动。
+      const style = getComputedStyle(el);
+      const textHeight = el.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const multiline = prompt.includes('\n') || textHeight >= 1.5 * parseFloat(style.lineHeight);
+      if (multiline && el.selectionStart !== (up ? 0 : prompt.length)) return;
+      event.preventDefault();
+      const current = historyIndex < 0 ? history.length : historyIndex;
+      const next = Math.max(0, current + (up ? -1 : 1));
+      setHistoryIndex(next < history.length ? next : -1);
+      setPrompt(history[next] ?? '');
+      if (next < history.length) triggerRecallFlash();
     },
-    [handleSubmit, prompt, triggerRecallFlash],
+    [handleSubmit, historyIndex, prompt, triggerRecallFlash],
   );
 
   const handleDiagnoseClipboardError = useCallback(
@@ -1359,6 +1371,7 @@ export default function QuickAskOverlay(): React.ReactElement {
         setTarget(next);
         storeQuickAskTarget(next);
       }
+      setHistoryIndex(-1);
       setPrompt(diagnosticPrompt);
       setClipboard(null);
       inputRef.current?.focus();
@@ -1389,6 +1402,9 @@ export default function QuickAskOverlay(): React.ReactElement {
   return (
     <div
       data-testid="quick-ask-overlay"
+      onCompositionStart={() => { composingRef.current = true; }}
+      onCompositionEnd={() => { composingRef.current = false; }}
+      onBlur={() => { composingRef.current = false; }}
       onPaste={(event) => void handlePaste(event)}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
@@ -1406,10 +1422,10 @@ export default function QuickAskOverlay(): React.ReactElement {
             <div className="qa-drop-icon-badge flex size-11 items-center justify-center rounded-xl shadow-xs">
               <Upload className="size-5" aria-hidden="true" />
             </div>
-            <p className="text-sm font-semibold tracking-tight text-fg-primary">
+            <p className="text-ui-base font-semibold tracking-tight text-fg-primary">
               {copy.dropHint}
             </p>
-            <p className="max-w-sm text-xs leading-relaxed text-fg-secondary">
+            <p className="max-w-sm text-ui-sm leading-relaxed text-fg-secondary">
               {copy.dropSubHint}
             </p>
           </div>
@@ -1421,7 +1437,7 @@ export default function QuickAskOverlay(): React.ReactElement {
         shortcutLabel={shortcutLabel}
         onTogglePin={() => void handleTogglePin()}
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+      <div className="qa-body flex min-h-0 flex-1 flex-col gap-2 p-3">
         <QuickAskControls
           target={target}
           employees={employees}
@@ -1465,7 +1481,11 @@ export default function QuickAskOverlay(): React.ReactElement {
           }}
         />
         {!bridgeAvailable && (
-          <p className="text-xs text-warning" data-testid="quick-ask-bridge-hint">
+          <p
+            role="status"
+            className="rounded-control border border-warning/30 bg-warning-soft px-2.5 py-1.5 text-ui-sm leading-snug text-warning"
+            data-testid="quick-ask-bridge-hint"
+          >
             {copy.bridgeUnavailable}
           </p>
         )}
@@ -1496,7 +1516,7 @@ export default function QuickAskOverlay(): React.ReactElement {
           onExecute={handleQuickAskIntentExecute}
         />
         {notice && (
-          <p role="status" className="acf-fade-up truncate text-xs text-fg-secondary" data-testid="quick-ask-notice">
+          <p role="status" className="acf-fade-up truncate text-ui-sm text-fg-secondary" data-testid="quick-ask-notice">
             {notice}
           </p>
         )}
@@ -1513,9 +1533,14 @@ export default function QuickAskOverlay(): React.ReactElement {
           onCopy={() => void handleCopy()}
           onExpand={() => void handleExpand()}
         />
-        <div className="flex shrink-0 items-center justify-between gap-2 text-[11px] text-fg-subtle">
-          <span className="truncate">{copy.submitHint} · {copy.contextHint}</span>
-          {running && <span className="shrink-0 font-medium text-fg-secondary">{copy.running}</span>}
+        <div id="quick-ask-keys" className="qa-keys flex shrink-0 items-center text-ui-xs text-fg-muted">
+          <span><Kbd>Enter</Kbd>{copy.send}</span>
+          <span><Kbd>⇧↵</Kbd>{copy.newline}</span>
+          <span role="status" className={historyIndex >= 0 ? 'text-fg-primary' : undefined}>
+            <Kbd>{historyIndex >= 0 ? '↑↓' : '↑'}</Kbd>{copy.history}
+            {historyIndex >= 0 && ` ${historyIndex + 1}/${promptHistoryRef.current.length}`}
+          </span>
+          <span><Kbd>Esc</Kbd>{prompt ? copy.clear : copy.hide}</span>
         </div>
       </div>
     </div>

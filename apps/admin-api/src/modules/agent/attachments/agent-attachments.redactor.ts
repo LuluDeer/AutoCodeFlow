@@ -7,6 +7,8 @@
  * 避免破坏 CSV/JSON/日志的可读性。
  */
 
+import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
+
 export interface AttachmentRedactionResult {
   /** 脱敏后的文本内容。 */
   text: string;
@@ -24,13 +26,31 @@ interface RedactionRule {
 
 const ALREADY_REDACTED_RE = /^\[REDACTED(?:_[A-Z0-9_]+)?\]$/i;
 
+/**
+ * 候选 PEM 护甲块与候选 AWS 密钥词元（**不是规则本身**）：是否真为私钥 /
+ * 已知前缀密钥一律由共享实现 `sanitizeSecrets` 裁决，本文件不保留第二份规则字面量。
+ */
+const PEM_BLOCK_CANDIDATE_RE =
+  /-----BEGIN [^-]*-----[\s\S]*?-----END [^-]*-----/g;
+const AWS_KEY_CANDIDATE_RE = /\b[A-Z0-9]{18}\b/g;
+
+function applyCanonicalSecretRules(
+  input: string,
+  matched: Set<string>,
+): string {
+  const pemRedacted = input.replace(PEM_BLOCK_CANDIDATE_RE, (block) => {
+    if (sanitizeSecrets(block) !== "[REDACTED_PEM]") return block;
+    matched.add("pem_private_key");
+    return "[REDACTED_PRIVATE_KEY]";
+  });
+  return pemRedacted.replace(AWS_KEY_CANDIDATE_RE, (token) => {
+    if (sanitizeSecrets(token) !== "[REDACTED]") return token;
+    matched.add("aws_access_key");
+    return "[REDACTED_AWS_KEY]";
+  });
+}
+
 const REDACTION_RULES: readonly RedactionRule[] = [
-  {
-    name: "pem_private_key",
-    pattern:
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replace: "[REDACTED_PRIVATE_KEY]",
-  },
   {
     name: "authorization_header",
     pattern:
@@ -56,11 +76,6 @@ const REDACTION_RULES: readonly RedactionRule[] = [
     name: "github_token",
     pattern: /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g,
     replace: "[REDACTED_TOKEN]",
-  },
-  {
-    name: "aws_access_key",
-    pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-    replace: "[REDACTED_AWS_KEY]",
   },
   {
     name: "slack_token",
@@ -106,6 +121,7 @@ export function redactAttachmentText(input: string): AttachmentRedactionResult {
 
   let current = input;
   const matched = new Set<string>();
+  current = applyCanonicalSecretRules(current, matched);
 
   for (const rule of REDACTION_RULES) {
     const next =

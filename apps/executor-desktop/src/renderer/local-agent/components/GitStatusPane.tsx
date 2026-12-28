@@ -257,7 +257,7 @@ function GitEntryGroup({
         <span className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
           {title}
         </span>
-        <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-semibold leading-none text-fg-secondary tabular-nums">
+        <span className="rounded-full bg-subtle px-1.5 py-0.5 text-ui-xs font-semibold leading-none text-fg-secondary tabular-nums">
           {entries.length}
         </span>
       </div>
@@ -274,8 +274,8 @@ function GitEntryGroup({
               type="button"
               className={cn(
                 writeEnabled
-                  ? 'group flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left transition-colors cursor-pointer'
-                  : 'group flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors cursor-pointer',
+                  ? 'group flex min-h-[var(--control-h-xs)] min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left transition-colors cursor-pointer'
+                  : 'group flex min-h-[var(--control-h-xs)] w-full items-center gap-2 px-2 py-1.5 text-left transition-colors cursor-pointer',
                 isActive
                   ? 'bg-accent/10 text-fg-primary'
                   : 'hover:bg-sidebar/80 text-fg-secondary',
@@ -290,7 +290,7 @@ function GitEntryGroup({
             >
               <span
                 className={cn(
-                  'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-semibold leading-none',
+                  'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-ui-xs font-semibold leading-none',
                   meta.className,
                 )}
                 aria-label={meta.label}
@@ -374,7 +374,7 @@ function RefreshButton({
   return (
     <button
       type="button"
-      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg-primary cursor-pointer"
+      className="inline-flex h-6 min-h-[var(--control-h-xs)] w-6 min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg-primary cursor-pointer"
       onClick={onRefresh}
       aria-label={tGitStatus('refreshAria')}
       title={tGitStatus('refreshAria')}
@@ -422,7 +422,7 @@ function BranchSwitchControl({
   if (!writeEnabled) {
     return (
       <span
-        className="inline-flex max-w-[160px] items-center gap-1 rounded-full border border-border-subtle bg-card px-2 py-0.5 font-mono text-ui-xs font-medium text-fg-primary"
+        className="inline-flex min-h-[var(--control-h-xs)] max-w-[160px] items-center gap-1 rounded-full border border-border-subtle bg-card px-2 py-0.5 font-mono text-ui-xs font-medium text-fg-primary"
         title={label}
         data-testid="git-status-branch"
       >
@@ -437,7 +437,7 @@ function BranchSwitchControl({
   return (
     <button
       type="button"
-      className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-border-subtle bg-card px-2 py-0.5 font-mono text-ui-xs font-medium text-fg-primary transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-70 cursor-pointer"
+      className="inline-flex min-h-[var(--control-h-xs)] max-w-[180px] min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-border-subtle bg-card px-2 py-0.5 font-mono text-ui-xs font-medium text-fg-primary transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-70 cursor-pointer"
       data-testid="git-branch-switch"
       disabled={Boolean(blockedReason) || !available || busy}
       aria-haspopup="listbox"
@@ -503,7 +503,7 @@ function GitWriteControls({
     ? tGitWrite('commitAria', stagedCount)
     : tGitWrite('commitDisabledTitle'));
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="ml-auto flex shrink-0 items-center gap-1">
       <Button
         type="button"
         variant="secondary"
@@ -522,7 +522,7 @@ function GitWriteControls({
       </Button>
       {upstream ? (
         <span
-          className="max-w-[120px] truncate rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-fg-secondary"
+          className="max-w-[120px] truncate rounded bg-subtle px-1 py-0.5 font-mono text-ui-xs text-fg-secondary"
           title={upstream}
           data-testid="git-write-push-target"
         >
@@ -600,7 +600,7 @@ function BranchPicker({
           >
             <span className="min-w-0 truncate">{branch}</span>
             {current ? (
-              <span className="shrink-0 rounded bg-accent/10 px-1 py-0.5 text-[10px] text-accent">
+              <span className="shrink-0 rounded bg-accent/10 px-1 py-0.5 text-ui-xs text-accent">
                 {tGitWrite('branchOptionCurrent')}
               </span>
             ) : null}
@@ -791,8 +791,8 @@ export function GitStatusPane({
 
   return (
     <div className="flex flex-col bg-card" data-testid="git-status-pane">
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-sidebar/70 px-2.5 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border-subtle bg-sidebar/70 px-2.5 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <BranchSwitchControl
             currentBranch={status.branch || 'HEAD'}
             writeEnabled={writeCapable}
@@ -807,7 +807,7 @@ export function GitStatusPane({
           />
           {typeof status.ahead === 'number' && status.ahead > 0 ? (
             <span
-              className="inline-flex items-center gap-0.5 rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-fg-secondary tabular-nums"
+              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-subtle px-1 py-0.5 font-mono text-ui-xs text-fg-secondary tabular-nums"
               title={tGitStatus('aheadTitle', status.ahead)}
             >
               <ArrowUp className="size-2.5" aria-hidden="true" />
@@ -816,7 +816,7 @@ export function GitStatusPane({
           ) : null}
           {typeof status.behind === 'number' && status.behind > 0 ? (
             <span
-              className="inline-flex items-center gap-0.5 rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-fg-secondary tabular-nums"
+              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-subtle px-1 py-0.5 font-mono text-ui-xs text-fg-secondary tabular-nums"
               title={tGitStatus('behindTitle', status.behind)}
             >
               <ArrowDown className="size-2.5" aria-hidden="true" />
@@ -825,7 +825,7 @@ export function GitStatusPane({
           ) : null}
           <span
             className={cn(
-              'rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums',
+              'shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-ui-xs font-semibold leading-none tabular-nums',
               status.dirtyCount > 0
                 ? 'bg-warning-soft text-warning'
                 : 'bg-success-soft text-success',

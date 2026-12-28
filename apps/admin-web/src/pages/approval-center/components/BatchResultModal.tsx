@@ -1,7 +1,11 @@
 import { Modal, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
-import type { BatchDecisionResult, BatchDecisionResultItem } from '../types';
+import {
+  resolveApprovalSourceLabel,
+  type BatchDecisionResult,
+  type BatchDecisionResultItem,
+} from '../types';
 
 /**
  * 批量处置结果弹窗：成功 / 失败计数 + 失败明细表（标题由调用方传入条目行兜底）。
@@ -27,7 +31,8 @@ export function BatchResultModal({
       title: t('approvalCenter.column.source'),
       dataIndex: 'source',
       width: 160,
-      render: (source: string) => t(`approvalCenter.source.${source}`),
+      ellipsis: true,
+      render: (source: string) => resolveApprovalSourceLabel(source, t),
     },
     {
       title: t('approvalCenter.column.title'),

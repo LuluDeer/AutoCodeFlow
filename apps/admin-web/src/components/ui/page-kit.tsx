@@ -7,10 +7,27 @@
  *   工作台/执行总览 V3 重构下线。
  * - 组件只接收已翻译好的文案，不内置任何字面量，i18n 静态扫描保持可判定。
  */
-import type { ReactNode } from 'react';
-import { Card, Space, Statistic, Typography, theme } from 'antd';
+import type { CSSProperties, ReactNode } from 'react';
+import { Card, Space, Typography, theme } from 'antd';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text } = Typography;
+
+const INTRO_TITLE_STYLE: CSSProperties = {
+  margin: 0,
+  fontSize: 22,
+  fontWeight: 600,
+  lineHeight: 1.3,
+  letterSpacing: '-0.02em',
+  color: 'var(--acf-color-text)',
+};
+
+const INTRO_DESC_STYLE: CSSProperties = {
+  margin: 0,
+  maxWidth: 780,
+  fontSize: 13,
+  lineHeight: 1.5,
+  color: 'var(--acf-color-text-secondary)',
+};
 
 export interface PageCanvasProps {
   children: ReactNode;
@@ -48,25 +65,56 @@ export interface PageIntroProps {
   testId?: string;
 }
 
-/** 页面导语：单一 h1 + 描述 + 操作区，替代 wb2-top / dash-v2 自绘页头。 */
+/** 页面导语：与 PageHeader 统一的 22px h1 + 13px 描述 + 紧凑操作簇。 */
 export function PageIntro({ title, description, extra, testId }: PageIntroProps) {
-  const { token } = theme.useToken();
   return (
     <div
+      className="acf-page-intro"
       data-testid={testId}
-      style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: token.paddingLG, flexWrap: 'wrap' }}
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: '10px 16px',
+        flexWrap: 'wrap',
+      }}
     >
-      <Space orientation="vertical" size={token.sizeXS} style={{ minWidth: 0 }}>
-        <Title level={1} style={{ margin: 0, fontSize: token.fontSizeHeading3, lineHeight: 1.3 }}>
+      <div
+        className="acf-page-heading"
+        style={{
+          display: 'flex',
+          flex: '1 1 240px',
+          flexDirection: 'column',
+          gap: 4,
+          minWidth: 0,
+          overflowWrap: 'anywhere',
+        }}
+      >
+        <h1 className="acf-page-title" style={INTRO_TITLE_STYLE}>
           {title}
-        </Title>
+        </h1>
         {description ? (
-          <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+          <p className="acf-page-desc" style={INTRO_DESC_STYLE}>
             {description}
-          </Text>
+          </p>
         ) : null}
-      </Space>
-      {extra ? <Space wrap size={token.sizeSM}>{extra}</Space> : null}
+      </div>
+      {extra ? (
+        <div
+          className="acf-page-actions"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: 8,
+            maxWidth: '100%',
+            minWidth: 0,
+          }}
+        >
+          {extra}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -79,32 +127,72 @@ export interface SectionBlockProps {
   testId?: string;
   /** 让同排卡片等高时由调用方传 '100%'；默认自然高度。 */
   height?: string | number;
+  /** 无外框模式：包裹内部卡片网格或 MetricTile 时消除双边框与嵌套投影。 */
+  plain?: boolean;
 }
 
-/** 分区卡片：统一标题层级、说明节奏、边框与留白。 */
+/** 分区容器：默认平铺细边框零投影；plain 模式省去外层卡片框消除 borderitis。 */
 export function SectionBlock({
-  title, description, extra, children, testId, height,
+  title, description, extra, children, testId, height, plain = false,
 }: SectionBlockProps) {
-  const { token } = theme.useToken();
+  if (plain) {
+    return (
+      <section
+        className="acf-section-block acf-section-block--plain"
+        data-testid={testId}
+        style={{ height, minWidth: 0 }}
+      >
+        {(title || description || extra) && (
+          <div className="acf-section-block__header">
+            <div className="acf-section-block__heading">
+              {title ? <h2 className="acf-section-block__title">{title}</h2> : null}
+              {description ? <p className="acf-section-block__desc">{description}</p> : null}
+            </div>
+            {extra ? <div className="acf-page-actions">{extra}</div> : null}
+          </div>
+        )}
+        {children}
+      </section>
+    );
+  }
+
   const heading = title ? (
-    <Space orientation="vertical" size={0} style={{ minWidth: 0 }}>
-      <Text strong style={{ fontSize: token.fontSizeLG }}>{title}</Text>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+      <span
+        style={{
+          fontSize: 15,
+          fontWeight: 600,
+          lineHeight: 1.35,
+          letterSpacing: '-0.01em',
+          color: 'var(--acf-color-text)',
+        }}
+      >
+        {title}
+      </span>
       {description ? (
-        <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+        <span
+          style={{
+            fontSize: 13,
+            fontWeight: 400,
+            lineHeight: 1.45,
+            color: 'var(--acf-color-text-secondary)',
+          }}
+        >
           {description}
-        </Text>
+        </span>
       ) : null}
-    </Space>
+    </div>
   ) : undefined;
 
   return (
     <Card
+      className="acf-section-block"
       data-testid={testId}
       size="small"
       title={heading}
       extra={extra}
-      style={{ height, minWidth: 0 }}
-      styles={{ body: { paddingTop: title ? token.paddingSM : token.padding } }}
+      style={{ height, minWidth: 0, boxShadow: 'none' }}
+      styles={{ body: { padding: title ? '14px 16px 16px' : '16px' } }}
     >
       {children}
     </Card>
@@ -120,26 +208,54 @@ export interface MetricTileProps {
   valueColor?: string;
 }
 
-/** 指标卡：统一数值字号、标签色与辅佐行，替代 KpiFootnote / ui09-kpi-stat 自绘。 */
+/** 指标卡：等宽数字 24px 数值、统一 14px 16px 留白与等高拉伸，无嵌套双框。 */
 export function MetricTile({
   label, value, hint, icon, testId, valueColor,
 }: MetricTileProps) {
-  const { token } = theme.useToken();
   return (
-    <SectionBlock testId={testId} height="100%">
-      <Statistic
-        title={<Text style={{ fontSize: token.fontSizeSM }}>{label}</Text>}
-        value={typeof value === 'string' || typeof value === 'number' ? value : ''}
-        formatter={() => value}
-        prefix={icon}
-        styles={{ content: { color: valueColor ?? token.colorText, fontSize: token.fontSizeHeading3 } }}
-      />
+    <div
+      className="acf-metric-tile"
+      data-testid={testId}
+      style={{
+        height: '100%',
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        gap: 6,
+        padding: '14px 16px',
+        borderRadius: 'var(--acf-radius-lg, 12px)',
+        border: '1px solid var(--acf-color-border)',
+        background: 'var(--acf-color-surface)',
+      }}
+    >
+      <div className="acf-metric-tile__head">
+        <span className="acf-metric-tile__label">{label}</span>
+        {icon ? (
+          <span className="acf-metric-tile__icon" aria-hidden="true">
+            {icon}
+          </span>
+        ) : null}
+      </div>
+      <div
+        className="acf-metric-tile__value"
+        style={{
+          fontSize: 24,
+          fontWeight: 600,
+          lineHeight: 1.25,
+          letterSpacing: '-0.02em',
+          fontVariantNumeric: 'tabular-nums',
+          color: valueColor ?? 'var(--acf-color-text)',
+        }}
+      >
+        {value}
+      </div>
       {hint ? (
-        <Paragraph type="secondary" style={{ fontSize: token.fontSizeSM, margin: `${token.sizeXS}px 0 0` }}>
+        <p className="acf-metric-tile__hint">
           {hint}
-        </Paragraph>
+        </p>
       ) : null}
-    </SectionBlock>
+    </div>
   );
 }
 

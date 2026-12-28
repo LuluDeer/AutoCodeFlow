@@ -158,16 +158,16 @@ function createInitialFormState(): WarRoomFormState {
 
 function formStateFromRoom(room: IncidentWarRoomDto): WarRoomFormState {
   return {
-    title: room.title,
-    severity: room.severity,
-    projectId: room.projectId ?? undefined,
-    summary: room.summary ?? '',
+    title: typeof room?.title === 'string' ? room.title : '',
+    severity: room?.severity ?? 'SEV2',
+    projectId: room?.projectId ?? undefined,
+    summary: typeof room?.summary === 'string' ? room.summary : '',
     initialEventDetail: '',
-    executionIdsText: (room.linkedExecutionIds ?? []).join(', '),
-    sessionIdsText: (room.linkedSessionIds ?? []).join(', '),
-    orchestrationRunIdsText: (room.linkedOrchestrationRunIds ?? []).join(', '),
-    linkedSopIds: [...(room.linkedSopIds ?? [])],
-    participatingEmployeeIds: [...(room.participatingEmployeeIds ?? [])],
+    executionIdsText: (Array.isArray(room?.linkedExecutionIds) ? room.linkedExecutionIds : []).join(', '),
+    sessionIdsText: (Array.isArray(room?.linkedSessionIds) ? room.linkedSessionIds : []).join(', '),
+    orchestrationRunIdsText: (Array.isArray(room?.linkedOrchestrationRunIds) ? room.linkedOrchestrationRunIds : []).join(', '),
+    linkedSopIds: Array.isArray(room?.linkedSopIds) ? [...room.linkedSopIds] : [],
+    participatingEmployeeIds: Array.isArray(room?.participatingEmployeeIds) ? [...room.participatingEmployeeIds] : [],
   };
 }
 
@@ -218,13 +218,14 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   return nodes;
 }
 
-function parseTableRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+function parseTableRow(line: string | null | undefined): string[] {
+  const safe = typeof line === 'string' ? line : '';
+  const trimmed = safe.trim().replace(/^\|/, '').replace(/\|$/, '');
   return trimmed.split('|').map((cell) => cell.trim());
 }
 
-function isTableSeparatorLine(line: string): boolean {
-  const trimmed = line.trim();
+function isTableSeparatorLine(line: string | null | undefined): boolean {
+  const trimmed = typeof line === 'string' ? line.trim() : '';
   if (!trimmed.includes('-')) return false;
   return /^\|?[\s:|-]+\|?$/.test(trimmed);
 }
@@ -233,9 +234,10 @@ function isTableSeparatorLine(line: string): boolean {
  * Deterministic, XSS-safe Markdown preview for scrubbed auto-postmortem reports.
  * Avoids raw HTML injection (`dangerouslySetInnerHTML`) by constructing React elements.
  */
-function SafeMarkdownPreview({ markdown }: { markdown: string }) {
+function SafeMarkdownPreview({ markdown }: { markdown: string | null | undefined }) {
   const blocks = useMemo(() => {
-    const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+    const safeMarkdown = typeof markdown === 'string' ? markdown : '';
+    const lines = safeMarkdown.replace(/\r\n/g, '\n').split('\n');
     const elements: ReactNode[] = [];
     let i = 0;
     let keyIdx = 0;
@@ -676,14 +678,14 @@ export function IncidentWarRoomPage() {
   }, [selectedId, loadDetail, pmGuard]);
 
   const filteredRooms = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = (searchQuery ?? '').trim().toLowerCase();
     if (!q) return rooms;
     return rooms.filter(
       (room) =>
-        room.title.toLowerCase().includes(q) ||
-        (room.summary ?? '').toLowerCase().includes(q) ||
-        room.id.toLowerCase().includes(q) ||
-        room.severity.toLowerCase().includes(q),
+        (typeof room?.title === 'string' ? room.title : '').toLowerCase().includes(q) ||
+        (typeof room?.summary === 'string' ? room.summary : '').toLowerCase().includes(q) ||
+        (typeof room?.id === 'string' ? room.id : '').toLowerCase().includes(q) ||
+        (typeof room?.severity === 'string' ? room.severity : '').toLowerCase().includes(q),
     );
   }, [rooms, searchQuery]);
 
@@ -709,7 +711,7 @@ export function IncidentWarRoomPage() {
   }, []);
 
   const handleSaveModal = useCallback(async () => {
-    const title = formState.title.trim();
+    const title = (formState.title ?? '').trim();
     if (!title) {
       message.warning(
         bi('请输入事故作战室标题', 'Incident war-room title is required'),
@@ -729,7 +731,7 @@ export function IncidentWarRoomPage() {
         const patch: UpdateIncidentWarRoomPayload = {
           title,
           severity: formState.severity,
-          summary: formState.summary.trim(),
+          summary: (formState.summary ?? '').trim(),
           linkedExecutionIds,
           linkedSessionIds,
           linkedOrchestrationRunIds,
@@ -745,19 +747,18 @@ export function IncidentWarRoomPage() {
         upsertRoomInList(normalized);
         message.success(bi('作战室信息已更新', 'War-room updated'));
       } else {
+        const initDetail = (formState.initialEventDetail ?? '').trim();
         const payload: CreateIncidentWarRoomPayload = {
           title,
           severity: formState.severity,
           projectId: formState.projectId ?? null,
-          summary: formState.summary.trim(),
+          summary: (formState.summary ?? '').trim(),
           linkedExecutionIds,
           linkedSessionIds,
           linkedOrchestrationRunIds,
           linkedSopIds: formState.linkedSopIds,
           participatingEmployeeIds: formState.participatingEmployeeIds,
-          ...(formState.initialEventDetail.trim()
-            ? { initialEventDetail: formState.initialEventDetail.trim() }
-            : {}),
+          ...(initDetail ? { initialEventDetail: initDetail } : {}),
         };
         const created = await incidentWarRoomApi.create(payload);
         const normalized: IncidentWarRoomDetailDto = {
@@ -1200,14 +1201,24 @@ export function IncidentWarRoomPage() {
         {/* Split Command Workspace: Board (Left) + Workbench (Right) */}
         <div className="acf-war-room-workspace">
           {/* Active SEV War-Room Board */}
-          <SectionBlock
-            testId="war-room-board-section"
-            title={bi('活跃 SEV 作战室面板', 'Active SEV War-Room Board')}
-            description={bi(
-              '按状态与严重级别筛选，点击切换指挥上下文',
-              'Filter by lifecycle status and severity; select to inspect timeline',
-            )}
+          <section
+            className="acf-section-block acf-section-block--plain"
+            data-testid="war-room-board-section"
+            style={{ minWidth: 0 }}
           >
+            <div className="acf-section-block__header">
+              <div className="acf-section-block__heading">
+                <h3 className="acf-section-block__title">
+                  {bi('活跃 SEV 作战室面板', 'Active SEV War-Room Board')}
+                </h3>
+                <p className="acf-section-block__desc">
+                  {bi(
+                    '按状态与严重级别筛选，点击切换指挥上下文',
+                    'Filter by lifecycle status and severity; select to inspect timeline',
+                  )}
+                </p>
+              </div>
+            </div>
             <div className="acf-war-board-filters">
               <Input
                 allowClear
@@ -1350,7 +1361,7 @@ export function IncidentWarRoomPage() {
                 })}
               </div>
             )}
-          </SectionBlock>
+          </section>
 
           {/* War-Room Detail & Timeline Workbench */}
           <div

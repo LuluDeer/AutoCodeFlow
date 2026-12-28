@@ -347,7 +347,7 @@ export default function StorageUsageSection({ locale }: { locale: RendererLocale
               <div className="min-w-0">
                 <div className="text-ui-xs text-fg-muted">{t('settings.storage.totalLabel')}</div>
                 <div
-                  className="mt-0.5 font-mono text-[20px] font-semibold leading-tight tabular-nums text-fg-primary"
+                  className="mt-0.5 font-mono text-ui-xl font-semibold leading-tight tabular-nums text-fg-primary"
                   data-testid="storage-total"
                 >
                   {formatStorageBytes(usage.totalBytes)}
@@ -383,7 +383,7 @@ export default function StorageUsageSection({ locale }: { locale: RendererLocale
                     <div className="text-ui-xs font-medium text-fg-primary">
                       {t(storageCategoryLabelKey(item.category))}
                     </div>
-                    <div className="mt-0.5 text-[11px] tabular-nums text-fg-muted">
+                    <div className="mt-0.5 text-ui-xs tabular-nums text-fg-muted">
                       {t('settings.storage.categoryFiles', item.files)}
                       {item.truncated ? ` · ${t('settings.storage.categoryTruncated')}` : ''}
                     </div>

@@ -1,10 +1,8 @@
 import {
-  BadRequestException,
   forwardRef,
   Inject,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -12,6 +10,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { randomBytes } from "crypto";
 import { Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { SecretsCryptoService } from "../../common/secrets/secrets-crypto.service";
 import {
   clampPage,
@@ -181,20 +180,22 @@ export class InboundTriggersService {
       const rule = rules[i];
       const pathErr = validateSafePath(rule.path);
       if (pathErr) {
-        throw new BadRequestException(`matchRules[${i}].path 非法：${pathErr}`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `matchRules[${i}].path 非法：${pathErr}`,
+        });
       }
       if (rule.op === "regex") {
         const regexErr = validateRegexPattern(rule.value);
         if (regexErr) {
-          throw new BadRequestException(
-            `matchRules[${i}].value 非法：${regexErr}`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `matchRules[${i}].value 非法：${regexErr}`,
+          });
         }
       } else if (rule.op === "eq" || rule.op === "contains") {
         if (typeof rule.value !== "string") {
-          throw new BadRequestException(
-            `matchRules[${i}].value 在 op=${rule.op} 时必须为字符串`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `matchRules[${i}].value 在 op=${rule.op} 时必须为字符串`,
+          });
         }
       }
       normalized.push({
@@ -214,7 +215,9 @@ export class InboundTriggersService {
     if (!trimmed) return null;
     const err = validateSafePath(trimmed);
     if (err) {
-      throw new BadRequestException(`dedupKeyPath 非法：${err}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `dedupKeyPath 非法：${err}`,
+      });
     }
     return trimmed;
   }
@@ -310,7 +313,9 @@ export class InboundTriggersService {
   async findOne(id: string): Promise<InboundTriggerViewDto> {
     const entity = await this.triggerRepo.findOne({ where: { id } });
     if (!entity) {
-      throw new NotFoundException(`Inbound trigger ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${id} not found`,
+      });
     }
     return this.toView(entity);
   }
@@ -352,7 +357,9 @@ export class InboundTriggersService {
   ): Promise<InboundTriggerViewDto> {
     const entity = await this.triggerRepo.findOne({ where: { id } });
     if (!entity) {
-      throw new NotFoundException(`Inbound trigger ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${id} not found`,
+      });
     }
 
     const patch: Partial<InboundTrigger> = {};
@@ -402,14 +409,18 @@ export class InboundTriggersService {
   async remove(id: string): Promise<void> {
     const result = await this.triggerRepo.delete({ id });
     if (!result.affected) {
-      throw new NotFoundException(`Inbound trigger ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${id} not found`,
+      });
     }
   }
 
   async rotateSecret(id: string): Promise<InboundTriggerWithSecretDto> {
     const entity = await this.triggerRepo.findOne({ where: { id } });
     if (!entity) {
-      throw new NotFoundException(`Inbound trigger ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${id} not found`,
+      });
     }
     const plaintextSecret = this.generateSigningSecret();
     await this.triggerRepo.update(
@@ -430,7 +441,9 @@ export class InboundTriggersService {
   ): Promise<InboundTriggerDeliveryListDto> {
     const exists = await this.triggerRepo.exists({ where: { id: triggerId } });
     if (!exists) {
-      throw new NotFoundException(`Inbound trigger ${triggerId} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${triggerId} not found`,
+      });
     }
 
     const page = clampPage(query.page, 1);
@@ -464,7 +477,9 @@ export class InboundTriggersService {
   ): Promise<InboundTriggerTestResultDto> {
     const entity = await this.triggerRepo.findOne({ where: { id: triggerId } });
     if (!entity) {
-      throw new NotFoundException(`Inbound trigger ${triggerId} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${triggerId} not found`,
+      });
     }
 
     const evalResult = evaluateMatchRules(dto.payload, entity.matchRules ?? []);

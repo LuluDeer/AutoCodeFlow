@@ -1,10 +1,5 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1239 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { InjectRepository } from "@nestjs/typeorm";
 import {
@@ -20,6 +15,7 @@ import {
 } from "class-validator";
 import { Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { SecretsCryptoService } from "../../common/secrets/secrets-crypto.service";
 import { RuntimeSecretScrubber } from "../../common/utils/runtime-secret-scrubber.util";
 import { isEncryptedSecret } from "../../common/utils/secret-crypto.util";
@@ -857,7 +853,9 @@ export class InboundTriggerSimulatorService {
       !skipSignatureCheck,
     );
     if (!trigger) {
-      throw new NotFoundException(`Inbound trigger ${triggerId} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger ${triggerId} not found`,
+      });
     }
 
     const scrubber = new RuntimeSecretScrubber();

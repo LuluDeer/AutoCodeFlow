@@ -91,6 +91,7 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
   });
   assert.ok(health.includes('data-testid="overview-health-executor"'));
   assert.ok(health.includes('data-testid="overview-health-registration"'));
+  assert.ok(health.indexOf('overview-health-registration') < health.indexOf('overview-health-executor'), '异常优先展示');
   assert.ok(health.includes('bg-danger-soft'), '异常项用语义 soft 面突出');
   assert.ok(!health.includes('bg-danger"'), '异常项不得整块高饱和红');
 }
@@ -251,6 +252,9 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
     assert.ok(matrixIds.includes(id), `C2: 状态页健康矩阵必须包含 ${id} 行`);
   }
   const cpuRow = byType(tree, partsStub.HealthMatrix).props.rows.find((row) => row.id === 'cpu');
+  const heartbeatRow = byType(tree, partsStub.HealthMatrix).props.rows.find((row) => row.id === 'heartbeat');
+  assert.equal(heartbeatRow.state, 'ok', '在线心跳不应标黄');
+  assert.equal(heartbeatRow.state, byType(tree, partsStub.StatusBelt).props.center, '心跳与中台连接的状态一致');
   assert.equal(cpuRow.state, 'ok', 'C2: 12% CPU 行状态应为 ok');
   assert.ok(cpuRow.value.includes('12%'), 'C2: CPU 行必须显示真实百分比');
   assert.equal(calls.health, 2, '重试真的再读一次');

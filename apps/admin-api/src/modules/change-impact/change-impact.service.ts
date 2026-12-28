@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import {
   collectAiProviderImpact,
   collectEmployeeImpact,
@@ -62,7 +63,9 @@ export class ChangeImpactService {
     const targetId =
       typeof dto.targetId === "string" ? dto.targetId.trim() : "";
     if (!targetId) {
-      throw new BadRequestException("目标资产标识 targetId 不能为空");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "目标资产标识 targetId 不能为空",
+      });
     }
 
     const collected = await this.collectByTargetKind(dto.targetKind, targetId);
@@ -119,9 +122,9 @@ export class ChangeImpactService {
         return collectSopImpact(this.dataSource, targetId, this.logger);
       default: {
         const exhaustive: never = targetKind;
-        throw new BadRequestException(
-          `不支持的目标资产类型：${String(exhaustive)}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `不支持的目标资产类型：${String(exhaustive)}`,
+        });
       }
     }
   }

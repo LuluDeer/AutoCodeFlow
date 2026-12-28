@@ -101,6 +101,48 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+// ── ResizeObserver 统一桩（2026-12-28）：工作台/命令面板等组件在挂载时
+//    构造 ResizeObserver 以跟踪容器尺寸；jsdom 不实现该 API，导致使用这些
+//    组件（ActivationStatsPage 等）的 20+ 个 vitest 用例在 render 阶段抛
+//    `ReferenceError: ResizeObserver is not defined`、断言找不到元素。
+//    注意**不能**是纯 no-op：WorkbenchShell.useContainerWidth 一旦检测到
+//    ResizeObserver 就改走 observer 分支、不再监听 window resize，而 R30
+//    布局单测是通过 `window.dispatchEvent(new Event('resize'))` 模拟容器变化
+//    的（pure no-op 会让 `resizeContainer()` 失效，2 条三栏算术用例红）。
+//    因此这个桩把 window resize 桥接给所有已 observe 的目标：一次性读
+//    getBoundingClientRect（测试自己 mock），不伪造额外尺寸信号。
+if (typeof globalThis !== 'undefined' && !globalThis.ResizeObserver) {
+  const roInstances = new Set<{ cb: ResizeObserverCallback; targets: Element[] }>();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', () => {
+      for (const inst of roInstances) {
+        if (!inst.targets.length) continue;
+        const entries = inst.targets.map(
+          (target) => ({ target, contentRect: target.getBoundingClientRect() }) as ResizeObserverEntry,
+        );
+        inst.cb(entries, inst as unknown as ResizeObserver);
+      }
+    });
+  }
+  globalThis.ResizeObserver = class {
+    private readonly inst: { cb: ResizeObserverCallback; targets: Element[] };
+    constructor(cb: ResizeObserverCallback) {
+      this.inst = { cb, targets: [] };
+      roInstances.add(this.inst);
+    }
+    observe(target: Element) {
+      if (!this.inst.targets.includes(target)) this.inst.targets.push(target);
+    }
+    unobserve(target: Element) {
+      this.inst.targets = this.inst.targets.filter((t) => t !== target);
+    }
+    disconnect() {
+      this.inst.targets = [];
+      roInstances.delete(this.inst);
+    }
+  } as unknown as typeof globalThis.ResizeObserver;
+}
+
 // ── F-21（UIAUDIT P3）：setImmediate 队列排空 ────────────────────────────
 // react-dom 的 scheduler 还有一条 Immediate（setImmediate → performWorkUntilDeadline）
 // 派发路径（并发渲染的分片续排走它）。它不受下面的 setTimeout/act flush 约束，

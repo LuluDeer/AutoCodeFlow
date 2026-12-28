@@ -251,6 +251,13 @@ const REMOVED_KEYS = new Set<string>([
     'workbench.inspector.noArtifacts',
     'workbench.inspector.noPlan',
   ],
+  // 2026-12-27：通知设置页头导语收简（改用 notif.alarmNotice.title + 任务页链接）移除 notif.description；
+  // 执行器安装向导改为页内错误态展示（packagesError / tokenReadFailed），移除重复 toast 文案 install.getTokenFail / install.loadPackagesFail。
+  ...[
+    'notif.description',
+    'install.getTokenFail',
+    'install.loadPackagesFail',
+  ],
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

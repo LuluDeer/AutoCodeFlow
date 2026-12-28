@@ -5,7 +5,7 @@
  * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
  */
 import React, { useEffect, useState } from 'react';
-import { Archive, Brain, RefreshCw, Search, Star, Users } from 'lucide-react';
+import { Archive, Brain, ChevronDown, PanelRight, RefreshCw, Search, Star, Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
 import { Button, Input, NativeSelect, Spinner, Textarea, cn } from '../ui';
 import type { EmployeeSessionItemView, EmployeeView } from './model';
@@ -102,6 +102,9 @@ export interface EmployeeCenterProps {
   renamingSessionId?: string | null;
   /** C3：正在重新生成标题的会话。 */
   regeneratingSessionId?: string | null;
+  /** 窄屏右侧抽屉展开状态与切换回调。 */
+  drawerOpen?: boolean;
+  onToggleDrawer?: (trigger: HTMLButtonElement) => void;
 }
 
 export default function EmployeeCenter({
@@ -133,8 +136,11 @@ export default function EmployeeCenter({
   onRegenerateSessionTitle,
   renamingSessionId,
   regeneratingSessionId,
+  drawerOpen = false,
+  onToggleDrawer,
 }: EmployeeCenterProps): React.JSX.Element {
   const [memoriesOpen, setMemoriesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   /** C2：哪一条会话正在等二次确认（点「归档」→「确认归档 / 取消」）。 */
   const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
   // C9：过滤只作用于已加载项（标题关键词 + 状态），切换员工即清空，避免串号。
@@ -165,6 +171,7 @@ export default function EmployeeCenter({
     setConfirmClearPins(false);
   }, [employeeId]);
   useEffect(() => {
+    setHistoryOpen(false);
     setTitleEditing(false);
     setTitleDraft('');
     setTitleError(null);
@@ -226,7 +233,7 @@ export default function EmployeeCenter({
     setPinsNotice(persisted ? 'none' : 'degraded');
   };
   return (
-    <section className="flex min-h-0 min-w-0 flex-col">
+    <section className="@container/employee flex min-h-0 min-w-0 flex-col">
       {!selected ? (
         <div className="flex flex-1 items-center justify-center px-6">
           <WorkbenchEmptyState
@@ -237,10 +244,10 @@ export default function EmployeeCenter({
         </div>
       ) : (
         <>
-          <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2">
-            <EmployeeAvatar name={selected.name} avatar={selected.avatar} size="lg" />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-ui-sm font-semibold text-fg-primary">
+          <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-3 py-2.5 @min-[520px]/employee:px-4">
+            <EmployeeAvatar name={selected.name} avatar={selected.avatar} size="md" />
+            <div className="min-w-0 flex-1" title={[selected.name, selected.title, activityLine(selected)].filter(Boolean).join(' · ')}>
+              <div data-testid="employee-selected-name" className="truncate text-ui-sm font-semibold text-fg-primary">
                 {selected.name}
               </div>
               <div className="truncate text-ui-xs text-fg-muted">
@@ -248,37 +255,67 @@ export default function EmployeeCenter({
                 {activityLine(selected)}
               </div>
             </div>
-            <Button type="button" variant="ghost" size="xs" onClick={onRefresh}>
-              <RefreshCw className="size-3" aria-hidden="true" />
-              {tEmployee('employee.action.refresh')}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => setMemoriesOpen(true)}
-            >
-              <Brain className="size-3" aria-hidden="true" />
-              {tEmployee('employee.memories.open')}
-            </Button>
-            {onOpenSearch ? (
-              <Button type="button" variant="ghost" size="xs" onClick={onOpenSearch}>
-                <Search className="size-3" aria-hidden="true" />
-                {tSessionSearch('search.entry')}
+            <div className="flex shrink-0 items-center gap-1 [&>button]:min-h-8 [&>button]:min-w-8">
+              <Button type="button" variant="ghost" size="xs" onClick={onRefresh} title={tEmployee('employee.action.refresh')}>
+                <RefreshCw className="size-4" aria-hidden="true" />
+                <span className="sr-only @min-[630px]/employee:not-sr-only">{tEmployee('employee.action.refresh')}</span>
               </Button>
-            ) : null}
-            {onOpenArchives ? (
-              <Button type="button" variant="ghost" size="xs" onClick={onOpenArchives}>
-                <Archive className="size-3" aria-hidden="true" />
-                {tSessionArchive('archive.entry')}
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                title={tEmployee('employee.memories.open')}
+                onClick={() => setMemoriesOpen(true)}
+              >
+                <Brain className="size-4" aria-hidden="true" />
+                <span className="sr-only @min-[630px]/employee:not-sr-only">{tEmployee('employee.memories.open')}</span>
               </Button>
-            ) : null}
-            <Button type="button" variant="secondary" size="xs" onClick={onNewSession}>
-              {tEmployee('employee.center.newSession')}
-            </Button>
+              {onOpenSearch ? (
+                <Button type="button" variant="ghost" size="xs" onClick={onOpenSearch} title={tSessionSearch('search.entry')}>
+                  <Search className="size-4" aria-hidden="true" />
+                  <span className="sr-only @min-[630px]/employee:not-sr-only">{tSessionSearch('search.entry')}</span>
+                </Button>
+              ) : null}
+              {onOpenArchives ? (
+                <Button type="button" variant="ghost" size="xs" onClick={onOpenArchives} title={tSessionArchive('archive.entry')}>
+                  <Archive className="size-4" aria-hidden="true" />
+                  <span className="sr-only @min-[630px]/employee:not-sr-only">{tSessionArchive('archive.entry')}</span>
+                </Button>
+              ) : null}
+              {openSessionId ? (
+                <Button type="button" variant="secondary" size="xs" onClick={(event) => {
+                  const center = event.currentTarget.closest('section');
+                  onNewSession();
+                  requestAnimationFrame(() => center?.querySelector<HTMLTextAreaElement>('[data-testid="employee-new-draft"]')?.focus());
+                }}>
+                  {tEmployee('employee.center.newSession')}
+                </Button>
+              ) : null}
+              {onToggleDrawer ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-testid="employee-drawer-toggle"
+                  aria-expanded={drawerOpen}
+                  aria-haspopup="dialog"
+                  aria-label={tEmployee('employee.detail.about', selected.name)}
+                  title={tEmployee('employee.detail.about', selected.name)}
+                  onClick={(event) => onToggleDrawer(event.currentTarget)}
+                  className={cn(drawerOpen && 'bg-card-selected text-fg-primary')}
+                >
+                  <PanelRight className="size-3.5" aria-hidden="true" />
+                </Button>
+              ) : null}
+            </div>
           </div>
 
-          <div className="flex shrink-0 gap-1.5 overflow-x-auto px-4 py-2">
+          <div
+            id="employee-session-history"
+            hidden={!!openSessionId && !historyOpen}
+            className="max-h-[32vh] shrink-0 overflow-y-auto border-b border-border-subtle/60"
+          >
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-4 py-2">
             <span className="shrink-0 py-1 text-ui-xs text-fg-subtle">
               {tEmployee('employee.center.history')}
             </span>
@@ -314,7 +351,7 @@ export default function EmployeeCenter({
                   session.title ?? tEmployee('employee.center.untitled'),
                 );
                 return (
-                  <div key={session.sessionId} className="flex shrink-0 items-center gap-1">
+                  <div key={session.sessionId} className="flex shrink-0 items-center gap-1 rounded-lg border border-border-subtle bg-subtle/40 p-0.5">
                     <Button
                       type="button"
                       variant="ghost"
@@ -324,7 +361,7 @@ export default function EmployeeCenter({
                       aria-pressed={pinned}
                       aria-label={pinLabel}
                       title={tSessionPins(pinned ? 'pin.remove' : 'pin.add')}
-                      className={cn('px-1', pinned ? 'text-warning' : 'text-fg-subtle')}
+                      className={cn('min-h-7 min-w-7 px-1', pinned ? 'text-warning' : 'text-fg-muted')}
                       onClick={() => toggleSessionPin(session.sessionId)}
                     >
                       <Star
@@ -336,19 +373,25 @@ export default function EmployeeCenter({
                     <button
                       type="button"
                       data-testid="employee-session-row"
-                      onClick={() => onOpenSession(session.sessionId)}
+                      title={session.title ?? tEmployee('employee.center.untitled')}
+                      onClick={(event) => {
+                        const center = event.currentTarget.closest('section');
+                        setHistoryOpen(false);
+                        onOpenSession(session.sessionId);
+                        requestAnimationFrame(() => center?.querySelector<HTMLButtonElement>('[data-testid="employee-history-toggle"]')?.focus());
+                      }}
                       aria-current={openSessionId === session.sessionId}
                       className={cn(
-                        'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-ui-xs transition-colors',
+                        'flex min-h-[var(--control-h-sm)] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-ui-xs transition-colors',
                         openSessionId === session.sessionId
-                          ? 'border-accent/40 bg-accent-soft text-accent'
-                          : 'border-border-subtle text-fg-secondary hover:bg-subtle',
+                          ? 'bg-accent-soft text-accent'
+                          : 'text-fg-primary hover:bg-menu-hover',
                       )}
                     >
                       <span className="max-w-36 truncate">
                         {session.title ?? tEmployee('employee.center.untitled')}
                       </span>
-                      <span className="text-fg-subtle">{sessionStatusText(session.status)}</span>
+                      <span className="text-fg-muted">{sessionStatusText(session.status)}</span>
                       {isManuallyNamedTitle(session.titleSource) ? (
                         <span
                           data-testid="employee-session-title-row-manual"
@@ -465,14 +508,14 @@ export default function EmployeeCenter({
                 onChange={(e) => setSessionQuery(e.target.value)}
                 placeholder={tSessionPaging('employee.paging.filterPlaceholder')}
                 aria-label={tSessionPaging('employee.paging.filterPlaceholder')}
-                className="w-40"
+                className="min-w-28 flex-1 basis-40"
               />
               <NativeSelect
                 selectSize="sm"
                 value={sessionStatus}
                 onChange={(e) => setSessionStatus(e.target.value)}
                 aria-label={tSessionPaging('employee.paging.statusLabel')}
-                className="w-28"
+                className="w-36"
               >
                 <option value="">{tSessionPaging('employee.paging.statusAll')}</option>
                 {loadedStatuses.map((status) => (
@@ -481,7 +524,7 @@ export default function EmployeeCenter({
                   </option>
                 ))}
               </NativeSelect>
-              <span className="text-ui-xs text-fg-subtle">
+              <span className="text-ui-xs text-fg-muted">
                 {tSessionPaging('employee.paging.filterOnlyLoaded')}
               </span>
               <div className="ml-auto flex items-center gap-1.5">
@@ -505,15 +548,30 @@ export default function EmployeeCenter({
               </div>
             </div>
           ) : null}
-          {openSessionId && openSessionRow ? (
+          </div>
+          {openSessionId ? (
             <div
               data-testid="employee-session-title-bar"
-              className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-2"
+              className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle/70 bg-subtle/25 px-4 py-1.5"
             >
-              {titleEditing ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid="employee-history-toggle"
+                aria-controls="employee-session-history"
+                aria-expanded={historyOpen}
+                onClick={() => setHistoryOpen((open) => !open)}
+                className="min-h-7"
+              >
+                {tEmployee('employee.center.history')}
+                <ChevronDown className={cn('size-3', historyOpen && 'rotate-180')} aria-hidden="true" />
+              </Button>
+              {!openSessionRow ? null : titleEditing ? (
                 <>
                   <Input
                     inputSize="sm"
+                    autoFocus
                     data-testid="employee-session-title-input"
                     aria-label={tSessionTitle('title.inputLabel')}
                     placeholder={tSessionTitle('title.placeholder')}
@@ -534,7 +592,7 @@ export default function EmployeeCenter({
                         cancelTitleEdit();
                       }
                     }}
-                    className="w-64"
+                    className="min-w-28 flex-1 basis-44"
                   />
                   <span className="text-ui-xs tabular-nums text-fg-subtle">
                     {sessionTitleCountText(titleDraftState.length)}
@@ -570,12 +628,11 @@ export default function EmployeeCenter({
                 <>
                   <span
                     data-testid="employee-session-title-current"
-                    className="min-w-0 max-w-80 truncate text-ui-xs text-fg-secondary"
+                    title={openSessionRow.title ?? tSessionTitle('title.untitled')}
+                    aria-label={tSessionTitle('title.current', openSessionRow.title ?? tSessionTitle('title.untitled'))}
+                    className="min-w-20 flex-1 truncate text-ui-xs text-fg-primary"
                   >
-                    {tSessionTitle(
-                      'title.current',
-                      openSessionRow.title ?? tSessionTitle('title.untitled'),
-                    )}
+                    {openSessionRow.title ?? tSessionTitle('title.untitled')}
                   </span>
                   {manuallyNamed ? (
                     <span
@@ -638,7 +695,7 @@ export default function EmployeeCenter({
             <InlineError message={sessionsLoadMoreError} onRetry={onLoadMoreSessions} />
           </div>
           {!openSessionId ? (
-            <div className="px-4 pb-2">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 [overflow-wrap:anywhere]">
               <EmployeeTaskBoardProgress
                 active={active}
                 employeeId={selected.employeeId}
@@ -652,6 +709,15 @@ export default function EmployeeCenter({
                   )
                 }
               />
+              <div className="mx-auto w-full max-w-md py-6 text-center text-balance [@media(max-height:540px)]:hidden">
+                <div className="flex justify-center">
+                  <EmployeeAvatar name={selected.name} avatar={selected.avatar} size="lg" />
+                </div>
+                <h3 className="mt-3 text-ui-lg font-semibold text-fg-primary">
+                  {tEmployee('employee.center.greet', selected.name)}
+                </h3>
+                <p className="mt-1 text-ui-sm text-fg-muted">{tEmployee('employee.center.greetHint')}</p>
+              </div>
             </div>
           ) : null}
 
@@ -665,37 +731,29 @@ export default function EmployeeCenter({
               employeeAvatar={selected.avatar}
               onStatusChange={onSessionStatus}
               focusSeq={focusSeq ?? null}
+              hideTitle
             />
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col justify-end px-4 pb-4">
-              <div className="mx-auto mb-auto mt-10 w-full max-w-3xl text-center">
-                <div className="flex justify-center">
-                  <EmployeeAvatar name={selected.name} avatar={selected.avatar} size="lg" />
-                </div>
-                <h3 className="mt-3 text-ui-lg font-semibold text-fg-primary">
-                  {tEmployee('employee.center.greet', selected.name)}
-                </h3>
-                <p className="mx-auto mt-1 max-w-md text-ui-sm text-fg-muted">
-                  {tEmployee('employee.center.greetHint')}
-                </p>
-              </div>
-              <div className="mx-auto w-full max-w-3xl space-y-2">
+            <div className="shrink-0 px-4 pb-4 pt-2">
+              <div className="mx-auto w-full max-w-3xl rounded-xl border border-border-default bg-panel p-2 shadow-xs focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
                 <Textarea
+                  data-testid="employee-new-draft"
+                  aria-label={tEmployee('employee.center.draftFor', selected.name)}
                   value={draft}
                   onChange={(e) => onDraftChange(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                       e.preventDefault();
-                      onStartDraft();
+                      if (busy === null && draft.trim()) onStartDraft();
                     }
                   }}
                   placeholder={tEmployee('employee.center.draftFor', selected.name)}
                   rows={3}
                   maxLength={4000}
-                  className="text-ui-sm"
+                  className="max-h-[24vh] resize-none border-0 bg-transparent text-ui-sm shadow-none focus-visible:ring-0"
                 />
                 <div className="flex items-center justify-between">
-                  <span className="text-ui-xs tabular-nums text-fg-subtle">
+                  <span className="px-2 text-ui-xs tabular-nums text-fg-muted">
                     {draft.length}/4000
                   </span>
                   <Button
@@ -703,6 +761,7 @@ export default function EmployeeCenter({
                     variant="primary"
                     size="sm"
                     disabled={busy !== null || !draft.trim()}
+                    className="min-h-8 px-3"
                     loading={busy === 'start'}
                     onClick={onStartDraft}
                   >

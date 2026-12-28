@@ -51,9 +51,32 @@ export interface EmployeeModuleProps {
   active?: boolean;
 }
 
+// 侧栏可以折叠、拖宽；按员工模块实际可用空间判断，而不是按窗口宽度猜测。
+function useEmployeeLayout(active: boolean, selected: boolean) {
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const [wide, setWide] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    const element = root.current;
+    if (!active || !element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      // 列表 260 + 会话至少 520 + 详情 288。
+      setWide(entry.contentRect.width >= 1068);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [active]);
+  useEffect(() => {
+    if (!active || !selected || wide) setDrawerOpen(false);
+  }, [active, selected, wide]);
+  return { root, trigger, inline: wide && selected, drawerOpen, setDrawerOpen };
+}
+
 export default function EmployeeModule({ active = false }: EmployeeModuleProps): React.JSX.Element {
   const desk = useEmployeeDesk(active);
   const [unauthedDiagnosticPrompt, setUnauthedDiagnosticPrompt] = useState<string | null>(null);
+  const { root, trigger, inline, drawerOpen, setDrawerOpen } = useEmployeeLayout(active, !!desk.selected);
   // C10：快捷键事件监听只注册一次，读取最新 desk 状态/方法，避免闭包过期。
   const deskRef = useRef(desk);
   deskRef.current = desk;
@@ -200,26 +223,20 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
 
   return (
     <div
+      ref={root}
       data-testid="employee-module"
       data-active={active ? 'true' : 'false'}
-      className="flex h-full w-full min-h-0 min-w-0 flex-col"
+      aria-label={tEmployee('employee.colleagues.title')}
+      className="relative flex h-full w-full min-h-0 min-w-0 flex-col"
     >
-      <header className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-4">
-        <div>
-          <h2 className="text-ui-lg font-semibold tracking-tight text-fg-primary">
-            {tEmployee('employee.colleagues.title')}
-          </h2>
-          <p className="mt-0.5 text-ui-xs text-fg-muted">{tEmployee('employee.colleagues.subtitle')}</p>
-        </div>
-        {notice ? (
-          <span
-            role="status"
-            className="rounded-full bg-success-soft px-3 py-1 text-ui-xs text-success"
-          >
-            {notice}
-          </span>
-        ) : null}
-      </header>
+      {notice ? (
+        <span
+          role="status"
+          className="fixed bottom-4 right-4 z-40 rounded-pill border border-success/30 bg-success-soft px-3 py-1 text-ui-xs font-medium text-success shadow-md"
+        >
+          {notice}
+        </span>
+      ) : null}
 
       {auth === 'unknown' ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-ui-sm text-fg-muted">
@@ -258,7 +275,9 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
         </div>
       ) : (
         <>
-        <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
+        <div className={inline
+          ? 'grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)_288px]'
+          : 'grid min-h-0 flex-1 grid-cols-[clamp(212px,28%,260px)_minmax(0,1fr)]'}>
           <EmployeeList
             active={active}
             leftTab={desk.leftTab}
@@ -308,9 +327,32 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             archivingThreadId={desk.archivingThreadId}
             archivedThreadIds={desk.archivedThreadIds}
             archivedSessionIds={desk.archivedSessionIds}
+            onRenameSession={desk.renameSession}
+            onRegenerateSessionTitle={desk.regenerateSessionTitle}
+            renamingSessionId={desk.renamingSessionId}
+            regeneratingSessionId={desk.regeneratingSessionId}
             focusSeq={desk.focusSeq}
+            drawerOpen={drawerOpen}
+            onToggleDrawer={inline ? undefined : (button) => {
+              trigger.current = button;
+              setDrawerOpen(true);
+            }}
           />
-          <EmployeeDrawer active={active} selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} onOpenSession={desk.openSession} />
+          {inline || (drawerOpen && active && selected) ? (
+            <EmployeeDrawer
+              active={active}
+              selected={selected}
+              taskBoard={desk.taskBoard}
+              onRetry={refreshSelected}
+              onOpenSession={(id) => {
+                setDrawerOpen(false);
+                desk.openSession(id);
+              }}
+              mobileOpen={!inline}
+              onClose={() => setDrawerOpen(false)}
+              onRestoreFocus={() => trigger.current?.focus()}
+            />
+          ) : null}
         </div>
         <EmployeeSearchDrawer
           open={desk.searchOpen}

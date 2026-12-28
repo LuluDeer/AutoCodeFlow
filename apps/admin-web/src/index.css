@@ -16,59 +16,18 @@
 @import '@fontsource/fira-code/600.css';
 @import '@fontsource/fira-code/700.css';
 
+/* 仅保留源守卫单测直接断言的遗留分面/动效令牌；完整语义令牌、间距、阴影、字体与
+   场景变量统一由紧随其后的 styles/acf-tokens.css 单源提供。 */
 :root {
-  /* ---- 主题分面变量（UI-01 §色板）---- */
-  --color-primary: #0f172a;
-  --color-on-primary: #ffffff;
   --color-secondary: #1e293b;
   --color-background: #f8fafc;
-  --color-foreground: #0f172a;
-  --color-muted: #f1f5f9;
-  --color-border: #e2e8f0;
-  --color-destructive: #ef4444;
-  /* UX-03（本轮体验审查）：warning 语义色。此前三处「中间档」色阶写成
-     var(--color-ring)，而 --color-ring 双主题都是 #22C55E（品牌绿）——于是
-     「失败 2 次 / P99 300ms / CPU 70%」全部渲染成健康绿，告警语义丢失。
-     与 theme/tokens.ts 的 SEMANTIC_COLORS.warning 同源；亮面取深一档以保证
-     浅底对比度（#F59E0B on #F1F5F9 仅 2.2:1）。 */
   --color-warning: #d97706;
+  --chart-axis-text: #475569;
 
-  /* ---- 间距令牌（MASTER §Spacing Variables）---- */
-  --space-xs: 4px;
-  --space-sm: 8px;
-  --space-md: 16px;
-  --space-lg: 24px;
-  --space-xl: 32px;
-  --space-2xl: 48px;
-  --space-3xl: 64px;
-
-  /* ---- 阴影令牌（MASTER §Shadow Depths）---- */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
-  --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
-  --shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.15);
-
-  /* ---- 动效令牌（Motion）----
-     既有散落的 0.2s / 200ms / 0.25s / 0.3s 与裸 ease 统一收敛到本处；
-     时长分 fast（紧凑微交互）/ normal（常规状态过渡）/ slow（面板、侧栏位移），
-     缓动沿用既有 ease，不另行改曲线。reduced-motion 全局兜底见文末 D-P2-13 块。 */
   --motion-fast: 150ms;
   --motion-normal: 200ms;
   --motion-slow: 300ms;
   --motion-easing: ease;
-
-  /* ---- 字体令牌（MASTER §Typography）----
-     Fira Sans=正文（中文字形自动回退系统字体）；
-     Fira Code=代码/日志/等宽场景。 */
-  --font-body: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans', sans-serif;
-  --font-mono: 'Fira Code', 'Consolas', 'Monaco', 'Courier New', monospace;
-
-  /* ---- 场景面变量（双主题适配消费点）---- */
-  --log-bg: #ffffff; /* SSE 日志区背景（亮面白底） */
-  --log-text: #0f172a;
-  --chart-grid: #e2e8f0; /* recharts 网格线 */
-  --chart-axis-text: #475569;
 
   font-family: var(--font-body);
   line-height: 1.5;
@@ -79,22 +38,12 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* ---- 暗色面：MASTER.md 暗色 OLED 色板 ---- */
+/* ---- 暗色面：保留源守卫锚定变量，完整暗色阶梯由 styles/acf-tokens.css 统一承接 ---- */
 html[data-theme='dark'] {
-  --color-primary: #f8fafc;
-  --color-on-primary: #020617;
   --color-secondary: #1e293b;
   --color-background: #020617;
-  --color-foreground: #f8fafc;
   --color-muted: #1a1e2f;
-  --color-border: #334155;
-  /* UX-03：暗面用亮一档的 #F59E0B（与 tokens.ts 的 warning 同源）——
-      深底上 #D97706 对比度不足。 */
   --color-warning: #f59e0b;
-
-  --log-bg: #020617;
-  --log-text: #f8fafc;
-  --chart-grid: #334155;
   --chart-axis-text: #94a3b8;
 }
 
@@ -125,12 +74,7 @@ body {
   min-width: 120px;
 }
 
-/* 顶栏时钟与用户信息防折行（避免 56px 顶栏在英文/紧凑宽度下把日期压成四行裁切） */
-.header-time {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
+/* 顶栏用户信息防折行（避免 56px 顶栏在英文/紧凑宽度下裁切） */
 .header-user-meta {
   white-space: nowrap;
 }
@@ -392,18 +336,11 @@ html[data-theme='dark'] mark.log-search-hit {
 /* ==========================================================================
    阶段一设计遗留（设计建议#4）：768–1024px 中宽屏头部排布。
    MainLayout Header 是 display:flex + justify-content:space-between：左侧长
-   面包屑、右侧 5+ 控件（时钟/主题/语言/搜索/通知/用户）。在 769–1024px 窄中宽屏
-   二者会挤压甚至顶出右侧控件。该区间：
-   · 隐藏次要信息时钟 .header-time（与 ≤768px 同法）；
-   · 面包屑允许收缩（min-width:0 + flex:1）并省略号，不再把右侧控件挤出；
-   · 右侧控件不换行（Header 高 56px sticky，换行破坏顶栏）。
-   >1024px 与 ≤768px 既有规则不受影响。
+   面包屑、右侧多枚控件。在 769–1024px 窄中宽屏二者会挤压甚至顶出右侧控件。
+   该区间收紧项目切换器并允许面包屑收缩省略号；>1024px 与 ≤768px 不受影响。
    守卫：__tests__/midwidth-header.ux.test.ts。
    ========================================================================== */
 @media (min-width: 769px) and (max-width: 1024px) {
-  .header-time {
-    display: none !important;
-  }
   .header-project {
     width: 136px;
   }

@@ -8,7 +8,6 @@ import {
   HttpStatus,
   Param,
   Patch,
-  PayloadTooLargeException,
   Post,
   Query,
   Req,
@@ -31,6 +30,7 @@ import {
 import { Throttle } from "@nestjs/throttler";
 import type { Request } from "express";
 
+import { AppError } from "../../common/errors/app-error";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Public } from "../../common/decorators/public.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -252,22 +252,22 @@ export class InboundTriggersController {
       Number.isFinite(declaredLength) &&
       declaredLength > INBOUND_TRIGGER_MAX_PAYLOAD_BYTES
     ) {
-      throw new PayloadTooLargeException(
-        `Inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
-      );
+      throw new AppError("STATUS_PAYLOAD_TOO_LARGE", {
+        detail: `Inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
+      });
     }
     if (
       req?.rawBody &&
       req.rawBody.length > INBOUND_TRIGGER_MAX_PAYLOAD_BYTES
     ) {
-      throw new PayloadTooLargeException(
-        `Inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
-      );
+      throw new AppError("STATUS_PAYLOAD_TOO_LARGE", {
+        detail: `Inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
+      });
     }
     if (isPayloadOversized(body)) {
-      throw new PayloadTooLargeException(
-        `Inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
-      );
+      throw new AppError("STATUS_PAYLOAD_TOO_LARGE", {
+        detail: `Inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
+      });
     }
 
     const headers = (req?.headers ?? {}) as Record<

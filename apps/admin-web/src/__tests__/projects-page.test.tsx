@@ -464,11 +464,12 @@ describe('ProjectsPage 服务端分页（R3）', () => {
   });
 
   // P1-2：关键字搜索（q 进 URL 可分享；防抖后随 q 发请求）。
-  it('输入关键字 → 防抖后 listPaged 带 q，URL 回写 ?q=', async () => {
+  it('防抖后 listPaged 带 q，URL 回写且重取列表不丢搜索焦点', async () => {
     const router = renderWithRouter();
     expect(await screen.findByText('Default')).toBeTruthy();
 
     const input = screen.getByPlaceholderText('搜索项目名称或描述') as HTMLInputElement;
+    input.focus();
     fireEvent.change(input, { target: { value: 'Alpha' } });
 
     await waitFor(() =>
@@ -477,6 +478,8 @@ describe('ProjectsPage 服务端分页（R3）', () => {
       ),
     );
     await waitFor(() => expect(router.state.location.search).toBe('?q=Alpha'));
+    await screen.findByText('Default');
+    expect(document.activeElement).toBe(input);
   });
 
   it('深链 ?q=Alpha：首请求即带 q（搜索条件可分享）', async () => {

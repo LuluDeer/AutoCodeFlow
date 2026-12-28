@@ -61,8 +61,9 @@ export function DigestListPanel({
     {
       title: t('employeeDigests.column.label'),
       dataIndex: 'periodLabel',
+      width: 184,
       render: (label: string, row: Digest) => (
-        <Space size={8}>
+        <Space size={8} wrap>
           <Tag>{label}</Tag>
           <Tag color={row.periodType === 'daily' ? 'blue' : 'purple'}>
             {periodTypeLabel(t, row.periodType)}
@@ -73,17 +74,20 @@ export function DigestListPanel({
     {
       title: t('employeeDigests.column.employee'),
       dataIndex: 'employeeId',
+      width: 150,
       render: (id: string) => employeeName(id),
     },
     {
       title: t('employeeDigests.column.source'),
       dataIndex: 'triggerSource',
+      width: 88,
       render: (source: 'cron' | 'manual') => (
         <Tag>{sourceLabel(t, source)}</Tag>
       ),
     },
     {
       title: t('employeeDigests.column.metrics'),
+      width: 230,
       render: (_: unknown, row: Digest) => {
         const m = row.metrics;
         if (!m) return <Text type="secondary">—</Text>;
@@ -107,6 +111,7 @@ export function DigestListPanel({
     },
     {
       title: t('employeeDigests.column.reports'),
+      width: 100,
       render: (_: unknown, row: Digest) => {
         const m = row.metrics;
         return m
@@ -117,11 +122,13 @@ export function DigestListPanel({
     {
       title: t('employeeDigests.column.deliveredAt'),
       dataIndex: 'deliveredAt',
+      width: 160,
       render: (value: string | null) =>
         value ? formatDateTime(value) : <Text type="secondary">—</Text>,
     },
     {
       title: t('employeeDigests.column.actions'),
+      width: 80,
       render: (_: unknown, row: Digest) => (
         <Button type="link" size="small" onClick={() => onOpenDetail(row.id)}>
           {t('employeeDigests.action.view')}
@@ -170,6 +177,7 @@ export function DigestListPanel({
           rowKey="id"
           columns={digestColumns}
           dataSource={list.items}
+          scroll={{ x: 992 }}
           pagination={{
             current: page,
             pageSize,

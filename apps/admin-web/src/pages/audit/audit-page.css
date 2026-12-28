@@ -8,28 +8,180 @@
 
 /* ── 筛选工具条 ─────────────────────────────────────────────────────────── */
 
+.audit-page .audit-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .audit-page .cx-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
-/* 日期范围选择器：桌面给足宽度，不被挤成单日期宽度；窄屏随栅格拉伸。 */
-.audit-page .cx-toolbar-row .ant-picker-range {
-  min-width: 220px;
+.audit-page .audit-filter-head {
+  justify-content: space-between;
 }
 
-.audit-page .cx-toolbar-row .ant-btn {
-  flex: 0 0 auto;
+.audit-page .audit-filter-fields:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
 
-/* 工具条次级提示文案与控件同基线。 */
-.audit-page .cx-toolbar-note {
-  align-self: center;
+.audit-page .audit-filter-row--primary,
+.audit-page .audit-filter-row--secondary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
 }
 
-@media (max-width: 639px) {
-  .audit-page .cx-toolbar-row .ant-picker-range {
-    min-width: 0;
-    width: 100%;
+.audit-page .audit-filter-row--secondary {
+  grid-template-columns: minmax(120px, 1fr) minmax(240px, 2fr) auto;
+}
+
+.audit-page .audit-filter-fields .cx-toolbar-row > * {
+  min-width: 0;
+  width: 100%;
+}
+
+.audit-page .audit-filter-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--cx-ink-2);
+  font-size: 12px;
+}
+
+.audit-page .audit-filter-summary .ant-btn {
+  padding-inline: 8px;
+  font-size: inherit;
+  max-width: 100%;
+}
+
+.audit-page .audit-filter-chip > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.audit-page .audit-filter-chip.ant-btn {
+  height: auto;
+  min-height: 32px;
+}
+
+.audit-page .audit-mobile-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* 移动审计卡片的资源 ID 链接是独立导航目标（非句内正文；实测 51.3×14），
+   抬到 24px 触控高度，并与同行的「执行器 · 」等文案基线对齐。 */
+.audit-page .audit-mobile-list .ant-card-body a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  vertical-align: middle;
+}
+
+@media (min-width: 769px) {
+  .audit-page .audit-toolbar--open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .audit-page .audit-filter-fields:not([hidden]) {
+    display: contents;
+  }
+
+  .audit-page .audit-toolbar--open .audit-filter-head {
+    grid-area: 2 / 2;
+    gap: 14px;
+  }
+
+  .audit-page .audit-filter-row--primary,
+  .audit-page .audit-filter-summary {
+    grid-column: 1 / -1;
+  }
+
+  .audit-page .audit-filter-row--secondary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  }
+}
+
+/* 小平板上把开关移到第一行末端，给两个日期输入保留完整的年月日。 */
+@media (min-width: 769px) and (max-width: 1023px) {
+  .audit-page .audit-toolbar--open .audit-filter-head {
+    display: contents;
+  }
+
+  .audit-page .audit-toolbar--open .audit-filter-head > .ant-btn {
+    grid-area: 2 / 2;
+  }
+
+  .audit-page .audit-toolbar--open .audit-filter-head > span {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+
+  .audit-page .audit-filter-row--primary {
+    grid-column: 1;
+    grid-template-columns: 1.25fr 0.9fr 1.1fr 1fr;
+  }
+}
+
+/* 日历与预设合计约 740px；左对齐输入框会把第二个月推出小平板视口。
+   更小的手机继续沿用全局的单列双月布局。 */
+@media (min-width: 681px) and (max-width: 1280px) {
+  .ant-picker-dropdown.audit-range-popup {
+    position: fixed !important;
+    inset-inline: 0 !important;
+    margin-inline: auto;
+    width: max-content;
+  }
+
+  .audit-range-popup .ant-picker-range-arrow {
+    display: none;
+  }
+
+  .audit-range-popup .ant-picker-panel-container {
+    max-width: calc(100vw - 24px);
+    overflow: auto;
+  }
+}
+
+@media (max-width: 768px) {
+  .audit-page .audit-filter-row--primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 539px) {
+  .audit-page .audit-filter-row--secondary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .audit-page .audit-filter-row--secondary .ant-picker-range {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .audit-page .audit-filter-head .ant-btn {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+}
+
+@media (max-width: 359px) {
+  .audit-page .audit-filter-row--primary {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -46,7 +198,19 @@
 /* ── 详情弹窗：JSON 代码块与恢复操作节奏 ────────────────────────────────── */
 
 .audit-detail-modal .ant-modal-body {
-  padding: 16px 18px;
+  max-height: 72dvh;
+  overflow: auto;
+}
+
+.audit-detail-modal .audit-detail-context {
+  display: grid;
+  gap: 3px;
+  color: var(--cx-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.audit-detail-modal .audit-detail-context strong {
+  color: var(--cx-ink);
 }
 
 .audit-detail-modal pre {
@@ -61,11 +225,4 @@
 
 .audit-detail-modal .ant-modal-body > * + * {
   margin-top: 12px;
-}
-
-/* 窄屏弹窗贴边，不留两侧大留白。 */
-@media (max-width: 639px) {
-  .audit-detail-modal .ant-modal-body {
-    padding: 14px;
-  }
 }

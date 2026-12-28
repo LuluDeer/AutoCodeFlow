@@ -23,7 +23,6 @@ import {
   CopyOutlined,
   DownOutlined,
   EditOutlined,
-  LoadingOutlined,
   MessageOutlined,
   RedoOutlined,
   RobotOutlined,
@@ -40,7 +39,7 @@ import { copyText } from '../../utils/clipboard';
 import { message } from '../../utils/toast';
 import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
 import { isRecoverableStatus, isTerminalStatus } from '../../pages/workbench/session-status';
-import { approvalDisplay, approvalTone, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+import { approvalDisplay, approvalTone, toolStatusLabel } from './statusLabel';
 import ApprovalNoteField from './ApprovalNoteField';
 import { isApprovalNoteTooLong, normalizeApprovalNote } from './approvalNote';
 import WorkbenchAskUserCard from './WorkbenchAskUserCard';
@@ -51,7 +50,8 @@ import ToolElapsedBadge, { useToolTerminalFlash } from './ToolElapsedBadge';
 import TimelineScrollPill from './TimelineScrollPill';
 import ApprovalCardFeedback, { ApprovalKeycap, useApprovalCardFeedback } from './ApprovalCardFeedback';
 import { formatSelectionQuote } from './selection-quote';
-import SessionStepMinimap, { MIN_STEPS_TO_SHOW, scrollToWorkbenchStep } from './SessionStepMinimap';
+import { dispatchWorkbenchToolbarAction } from './WorkbenchSessionToolbar';
+import SessionStepMinimap, { scrollToWorkbenchStep } from './SessionStepMinimap';
 import { ReadAloudButton } from './VoiceInputButton';
 import { useViewportAutoScroll } from './useViewportAutoScroll';
 import type { TurnRegeneratePayload } from './TurnRegenerateMenu';
@@ -349,6 +349,7 @@ const StepCard = memo(function StepCard({
     .toLowerCase()
     .startsWith('en');
   const [copied, setCopied] = useState(false);
+  const copyLabel = copied ? t('errorFallback.copied') : t('workbench.timeline.copyMarkdown');
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
@@ -467,8 +468,8 @@ const StepCard = memo(function StepCard({
                 className={`wb-ux-msg-action-btn${copied ? ' is-copied' : ''}`}
                 data-testid="workbench-step-copy"
                 data-copied={copied ? 'true' : 'false'}
-                aria-label={copied ? t('errorFallback.copied') : 'Copy Markdown'}
-                title={copied ? t('errorFallback.copied') : 'Copy Markdown'}
+                aria-label={copyLabel}
+                title={copyLabel}
                 onClick={handleCopyMarkdown}
               >
                 {copied
@@ -556,8 +557,8 @@ const StepCard = memo(function StepCard({
                   type="button"
                   className="wb-ux-msg-action-btn"
                   data-testid="workbench-step-rerun"
-                  aria-label="Re-run"
-                  title="Re-run"
+                  aria-label={t('workbench.timeline.rerun')}
+                  title={t('workbench.timeline.rerun')}
                   onClick={handleRerunStep}
                 >
                   <RedoOutlined aria-hidden="true" />
@@ -649,9 +650,7 @@ const StepCard = memo(function StepCard({
           </div>
         ) : null}
         {isAssistant && showFeedback && body && sessionId ? (
-          <div style={{ marginTop: 6 }}>
-            <SessionFeedbackButton sessionId={sessionId} turnSeq={step.seq} size="small" />
-          </div>
+          <SessionFeedbackButton key={sessionId} sessionId={sessionId} turnSeq={step.seq} size="small" className="wb-ux-turn-feedback" />
         ) : null}
       </div>
     </div>
@@ -856,7 +855,7 @@ const ApprovalCard = memo(function ApprovalCard({
   // R34：每张卡自己的受控附言草稿。仅 pending 且可裁决/可撤回时显示输入。
   // 显式动作成功（onDecide 返回 true）才清空；失败或旧替身（false/undefined）保留可重试。
   const [note, setNote] = useState('');
-  const canShowKeycaps = pending && !acting && item.canDecide !== false;
+  const canShowKeycaps = pending && !acting && item.canDecide === true;
   const feedback = useApprovalCardFeedback(pending, canShowKeycaps);
   const showNote = pending && (item.canDecide || item.canWithdraw);
   const decide = (decision: WorkbenchApprovalAction): void => {
@@ -887,16 +886,10 @@ const ApprovalCard = memo(function ApprovalCard({
    * 不绑定 Esc——抽屉关闭沿用既有契约。
    */
   const onCardKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!pending || acting || item.canDecide === false) return;
-    const native = event.nativeEvent;
-    if (native.isComposing) return;
-    const target = event.target as HTMLElement | null;
-    // 输入类控件与按钮/链接等交互元素交给原生行为（Enter 激活按钮走 click），
-    // 不冒泡到卡片快捷键——否则聚焦「拒绝」按 Enter 会被这里吞成 grant。
-    if (target && (target.isContentEditable
-      || target.closest('button, a, [role="button"], input, textarea, select, [contenteditable="true"]') !== null)) {
-      return;
-    }
+    // 只有审批卡本身接收快捷键。子控件（包括原生 summary）必须保留自己的 Enter 行为。
+    if (!canShowKeycaps || event.target !== event.currentTarget || event.defaultPrevented
+      || event.repeat || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+      || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     const decision: 'grant' | 'deny' | null =
       event.key === 'Enter' || event.key === 'y' || event.key === 'Y' ? 'grant'
       : event.key === 'n' || event.key === 'N' ? 'deny'
@@ -948,8 +941,8 @@ const ApprovalCard = memo(function ApprovalCard({
       </div>
       {item.reason ? <div className="cxwb-approval-reason">{item.reason}</div> : null}
       {preview ? (
-        <div className="cxwb-approval-data" style={{ display: 'block' }}>
-          <div className="cxwb-approval-preview-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="cxwb-approval-data wb-ux-approval-preview">
+          <div className="cxwb-approval-preview-head">
             <span className="cxwb-approval-meta">{t('workbench.approval.preview')}</span>
             {preview.truncated ? (
               <span className="cxwb-approval-meta" data-testid="workbench-approval-preview-truncated">
@@ -969,9 +962,7 @@ const ApprovalCard = memo(function ApprovalCard({
           >
             {preview.text}
           </pre>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <ApprovalCopy kind="preview" value={preview.copyText} />
-          </div>
+          <ApprovalCopy kind="preview" value={preview.copyText} />
         </div>
       ) : command ? (
         <div className="cxwb-approval-data">
@@ -1014,9 +1005,9 @@ const ApprovalCard = memo(function ApprovalCard({
           <code className="cxwb-approval-digest">{digest}</code>
         </details>
       ) : null}
-      {showNote ? <ApprovalNoteField value={note} onChange={setNote} disabled={acting} /> : null}
       {pending ? (
         <div className="cxwb-approval-actions" role="group" aria-label={status}>
+          {showNote ? <ApprovalNoteField value={note} onChange={setNote} disabled={acting} /> : null}
           {item.reviewUrl || item.canWithdraw || !item.canDecide ? (
             <div className="cxwb-approval-secondary">
               {item.reviewUrl ? (
@@ -1204,10 +1195,13 @@ export default function WorkbenchTimeline({
     return map;
   }, [conversationSteps]);
 
-  const showMinimap = conversationSteps.length >= MIN_STEPS_TO_SHOW;
+  const showMinimap = conversationSteps.length >= 12;
   const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
   const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
   const failedToolCalls = detail.toolCalls.filter((call) => FAILED_TOOL_STATUSES.has(call.status)).length;
+  const activeToolCalls = isRunning ? detail.toolCalls.filter((call) =>
+    ['running', 'pending', 'in_flight'].includes(call.status),
+  ).length : 0;
   const activityDurationMs = toolActivityDurationMs(detail.toolCalls);
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
@@ -1457,8 +1451,13 @@ export default function WorkbenchTimeline({
         closeFindBar();
       }
     };
+    const onOpenFind = () => openFindBar();
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('acf:wb-open-find', onOpenFind);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('acf:wb-open-find', onOpenFind);
+    };
   }, [findOpen, openFindBar, closeFindBar]);
 
   useEffect(() => {
@@ -1545,15 +1544,19 @@ export default function WorkbenchTimeline({
         return;
       }
       if (chip.id === 'open_live_canvas') {
-        document
-          .querySelector<HTMLButtonElement>('[data-testid="session-workspace-canvas-button"]')
-          ?.click();
+        if (!dispatchWorkbenchToolbarAction('canvas')) {
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="session-workspace-canvas-button"]')
+            ?.click();
+        }
         return;
       }
       if (chip.id === 'crystallize_sop') {
-        document
-          .querySelector<HTMLButtonElement>('[data-testid="crystallize-asset-button"]')
-          ?.click();
+        if (!dispatchWorkbenchToolbarAction('crystallize')) {
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="crystallize-asset-button"]')
+            ?.click();
+        }
         return;
       }
       if (chip.id === 'preview_compaction') {
@@ -1577,18 +1580,15 @@ export default function WorkbenchTimeline({
 
   return (
     <div className="wb-ux-timeline-host">
-      <div className="cxwb-timeline wb-ux-timeline" data-testid="workbench-timeline">
-        <div className="cxwb-timeline-head">
-          <div className="cxwb-timeline-headrow wb-ux-timeline-headrow">
-            <span className={pillClass(statusTone(detail.status))}>{sessionStatusLabel(t, detail.status)}</span>
-            {detail.phase ? <span className="cx-pill">{detail.phase}</span> : null}
-            {live ? (
-              <span className="cx-pill cx-pill--info">
-                <LoadingOutlined aria-hidden />
-                {t('workbench.timeline.live')}
-              </span>
-            ) : null}
-            {sessionAutoGrant ? (
+      <div
+        className="cxwb-timeline wb-ux-timeline"
+        data-testid="workbench-timeline"
+        role="group"
+        aria-label={t('workbench.timeline.steps', { count: detail.stepCount ?? detail.steps.length })}
+      >
+        <div className="cxwb-timeline-inner">
+          {sessionAutoGrant ? (
+            <div className="cxwb-timeline-autogrant-strip">
               <span className="cx-pill cx-pill--warning" data-testid="workbench-auto-grant-tag">
                 {t('workbench.approval.sessionPolicyOn')}
                 {onDisableAutoGrant ? (
@@ -1597,27 +1597,8 @@ export default function WorkbenchTimeline({
                   </Button>
                 ) : null}
               </span>
-            ) : null}
-          </div>
-          <div className="wb-ux-timeline-head-end">
-            <button
-              type="button"
-              className={`wb-ux-find-trigger${findOpen ? ' is-active' : ''}`}
-              data-testid="workbench-timeline-find-trigger"
-              aria-label={t('workbench.memory.search')}
-              aria-pressed={findOpen}
-              title={`${t('workbench.memory.search')} (Ctrl/Cmd+Shift+F)`}
-              onClick={() => (findOpen ? closeFindBar() : openFindBar())}
-            >
-              <SearchOutlined aria-hidden="true" />
-            </button>
-            <span className="cxwb-timeline-count">
-              {t('workbench.timeline.steps', { count: detail.stepCount ?? detail.steps.length })}
-            </span>
-          </div>
-        </div>
-
-        <div className="cxwb-timeline-inner">
+            </div>
+          ) : null}
           {findOpen ? (
             <div
               className={`wb-ux-find-bar${showMinimap ? ' wb-ux-find-bar--with-minimap' : ''}`}
@@ -1843,18 +1824,6 @@ export default function WorkbenchTimeline({
                 />
               ) : null}
 
-              {renderedToolCalls.length > 0 ? (
-                <Suspense fallback={null}>
-                  <TurnToolGroupCard
-                    calls={renderedToolCalls}
-                    active={isRunning}
-                    onExpandedChange={(expanded) => {
-                      if (expanded) handleDisclosureExpand();
-                    }}
-                  />
-                </Suspense>
-              ) : null}
-
               {processSteps.length > 0 || detail.toolCalls.length > 0 ? (
                 <div className="cxwb-msg-fold cxwb-process-fold">
                   <Collapse
@@ -1870,19 +1839,19 @@ export default function WorkbenchTimeline({
                     items={[{
                       key: 'process',
                       label: (
-                        <span className="cxwb-fold-label">
+                        <span className="cxwb-fold-label wb-ux-process-label" title={processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}>
                           <Text strong>{t('workbench.v2.executionDetails')}</Text>
-                          <Text type="secondary" className="cxwb-msg-time">
-                            {processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}
-                          </Text>
                           <Text type="secondary" className="cxwb-msg-time">
                             {t('workbench.timeline.tools', { count: detail.toolCallCount ?? detail.toolCalls.length })}
                             {hiddenToolCalls > 0 ? (
                               <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
                             ) : null}
                           </Text>
+                          {activeToolCalls > 0 ? (
+                            <span className="wb-ux-process-live">{t('console.wb.activeCount', { count: activeToolCalls })}</span>
+                          ) : null}
                           {detail.toolCalls.length > 0 ? (
-                            <Text type="secondary" className="cxwb-msg-time" data-testid="workbench-timeline-activity-summary">
+                            <Text type={failedToolCalls ? 'danger' : 'secondary'} className="cxwb-msg-time" data-testid="workbench-timeline-activity-summary">
                               {t('workbench.timeline.failed', { count: failedToolCalls })}
                               {activityDurationMs !== null
                                 ? ` · ${t('workbench.timeline.duration', {
@@ -1895,6 +1864,17 @@ export default function WorkbenchTimeline({
                       ),
                       children: (
                         <div className="cxwb-fold-body">
+                          {renderedToolCalls.length > 0 ? (
+                            <Suspense fallback={null}>
+                              <TurnToolGroupCard
+                                calls={renderedToolCalls}
+                                active={isRunning}
+                                onExpandedChange={(expanded) => {
+                                  if (expanded) handleDisclosureExpand();
+                                }}
+                              />
+                            </Suspense>
+                          ) : null}
                           {processSteps.map((step) => (
                             <StepCard
                               key={step.seq}

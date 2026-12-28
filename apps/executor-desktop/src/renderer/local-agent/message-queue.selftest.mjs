@@ -388,11 +388,7 @@ function makeRuntime({
   assert.ok(h.view.stateChange > changesBefore, '重排经 onStateChange 触发持久化写盘');
   const storage = memoryStorage();
   assert.equal(q.saveMessageQueue(h.view.state, storage), true);
-  assert.deepEqual(
-    q.queueForSession(q.loadMessageQueue(storage), 's1').map((i) => i.id),
-    [a, c, b],
-    '重排可持久化往返',
-  );
+  assert.deepEqual(q.queueForSession(q.loadMessageQueue(storage), 's1').map((i) => i.id), [a, c, b], '重排可持久化往返');
   assert.equal(h.runtime.move('s1', a, -1), false, '队首上移 no-op');
   assert.equal(h.runtime.move('s1', b, 1), false, '队尾下移 no-op');
   assert.equal(h.runtime.move('s1', 'missing', 1), false);
@@ -415,17 +411,9 @@ function makeRuntime({
   resolveSend({ id: 's1', status: 'running', steps: [], approvals: [] });
   await tick();
   h2.setBusy(true);
-  assert.equal(
-    h2.runtime.move('s1', q.queueForSession(h2.runtime.getState(), 's1')[0].id, 1),
-    false,
-    'busy 时不可重排',
-  );
+  assert.equal(h2.runtime.move('s1', q.queueForSession(h2.runtime.getState(), 's1')[0].id, 1), false, 'busy 时不可重排');
   h2.setBusy(false);
-  assert.equal(
-    h2.runtime.move('s1', q.queueForSession(h2.runtime.getState(), 's1')[0].id, 1),
-    true,
-    'busy 释放后可重排',
-  );
+  assert.equal(h2.runtime.move('s1', q.queueForSession(h2.runtime.getState(), 's1')[0].id, 1), true, 'busy 释放后可重排');
 }
 
 // ④-8 暂停标志持久化：坏值回落 / 逐项消毒 / 往返
@@ -669,6 +657,9 @@ function makeRuntime({
   byId(tree, 'wb-queue-send')[0].props.onClick();
   byId(tree, 'wb-queue-remove')[1].props.onClick();
   byId(tree, 'wb-queue-clear')[0].props.onClick();
+  assert.deepEqual(calls, [['send', 'a'], ['remove', 'b']], '清空需要确认');
+  tree = rerender();
+  byId(tree, 'wb-queue-clear-confirm')[0].props.onClick();
   assert.deepEqual(calls, [['send', 'a'], ['remove', 'b'], ['clear']], '编辑/删除/清空为纯本地回调');
 
   calls.length = 0;
@@ -685,33 +676,26 @@ function makeRuntime({
   assert.deepEqual(calls, [['edit', 'a', '新文本']], '保存 trim 后文本');
   assert.equal(byId(rerender(), 'wb-queue-edit-input').length, 0, '保存后退出编辑');
 
+  const keyEvt = (key, extra = {}) => ({ key, preventDefault() {}, stopPropagation() {}, ...extra });
   calls.length = 0;
   tree = render(props);
   byId(tree, 'wb-queue-edit')[0].props.onClick();
   tree = rerender();
-  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-    key: 'Enter', ctrlKey: false, metaKey: false, preventDefault() {}, stopPropagation() {},
-  });
+  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: false, metaKey: false }));
   assert.equal(calls.length, 0, '普通 Enter 不保存');
-  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-    key: 'Escape', preventDefault() {}, stopPropagation() {},
-  });
+  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Escape'));
   assert.equal(byId(rerender(), 'wb-queue-edit-input').length, 0, 'Esc 取消且不提交');
   assert.equal(calls.length, 0);
   tree = render(props);
   byId(tree, 'wb-queue-edit')[0].props.onClick();
   tree = rerender();
-  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-    key: 'Enter', ctrlKey: true, metaKey: false, preventDefault() {}, stopPropagation() {},
-  });
+  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: true, metaKey: false }));
   assert.deepEqual(calls, [['edit', 'a', '第一条']], 'Ctrl+Enter 保存');
   calls.length = 0;
   tree = render(props);
   byId(tree, 'wb-queue-edit')[0].props.onClick();
   tree = rerender();
-  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-    key: 'Enter', ctrlKey: false, metaKey: true, preventDefault() {}, stopPropagation() {},
-  });
+  byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: false, metaKey: true }));
   assert.deepEqual(calls, [['edit', 'a', '第一条']], 'Cmd+Enter 保存');
   tree = render(props);
   byId(tree, 'wb-queue-edit')[0].props.onClick();
@@ -743,16 +727,8 @@ function makeRuntime({
   assert.equal(downs[1].props.disabled, true, '末条下移禁用');
   assert.equal(ups[1].props.disabled, false);
   assert.equal(downs[0].props.disabled, false);
-  assert.ok(
-    String(ups[1].props['aria-label']).includes('2')
-      && String(ups[1].props['aria-label']).includes('第二条'),
-    '上移 aria 带序号和文本',
-  );
-  assert.ok(
-    String(downs[0].props['aria-label']).includes('1')
-      && String(downs[0].props['aria-label']).includes('第一条'),
-    '下移 aria 带序号和文本',
-  );
+  assert.ok(String(ups[1].props['aria-label']).includes('2') && String(ups[1].props['aria-label']).includes('第二条'), '上移 aria 带序号和文本');
+  assert.ok(String(downs[0].props['aria-label']).includes('1') && String(downs[0].props['aria-label']).includes('第一条'), '下移 aria 带序号和文本');
   ups[1].props.onClick();
   downs[0].props.onClick();
   assert.deepEqual(panelCalls, [['move', 'b', -1], ['move', 'a', 1]], '上/下移回调 delta 正确');
@@ -767,21 +743,33 @@ function makeRuntime({
 
   tree = render({ ...props2, paused: true });
   assert.equal(byId(tree, 'wb-queue-pause-toggle')[0].props['aria-pressed'], true, '暂停态 aria-pressed=true');
-  assert.notEqual(
-    byId(tree, 'wb-queue-pause-toggle')[0].props.children,
-    pauseBtn[0].props.children,
-    '暂停/恢复文案切换',
-  );
-  assert.equal(
-    byId(tree, 'wb-queue-mode-hint')[0].props.children,
-    texts.messageQueueT('messageQueue.pausedModeHint'),
-    'mode hint 反映暂停态',
-  );
+  assert.notEqual(byId(tree, 'wb-queue-pause-toggle')[0].props.children, pauseBtn[0].props.children, '暂停/恢复文案切换');
+  assert.equal(byId(tree, 'wb-queue-mode-hint')[0].props.children, texts.messageQueueT('messageQueue.pausedModeHint'), 'mode hint 反映暂停态');
   assert.notEqual(byId(tree, 'wb-queue-mode-hint')[0].props.children, activeHint);
   assert.equal(byId(tree, 'wb-queue-paused-hint').length, 1, '暂停态有可见提示');
   assert.equal(byId(tree, 'wb-queue-paused-hint')[0].props.role, 'status');
 
+  panelCalls.length = 0;
+  tree = render(props2);
+  byId(tree, 'wb-queue-edit')[0].props.onClick();
+  assert.deepEqual(panelCalls, [['toggle']], '开始编辑先同步暂停自动发送，防止误发旧文本');
+  tree = rerender({ ...props2, paused: true });
+  assert.equal(byId(tree, 'wb-queue-pause-toggle')[0].props.disabled, true);
+  assert.equal(byId(tree, 'wb-queue-clear')[0].props.disabled, true);
+  assert.equal(byId(tree, 'wb-queue-edit')[0].props.disabled, true, '不丢弃当前编辑草稿切换其他项');
+  const editor = byId(tree, 'wb-queue-edit-input')[0];
+  editor.props.onKeyDown({ key: 'Enter', ctrlKey: true, nativeEvent: { isComposing: true } });
+  editor.props.onKeyDown({ key: 'Escape', nativeEvent: { keyCode: 229 } });
+  assert.equal(byId(rerender(props2), 'wb-queue-edit-input').length, 1, '输入法选词不保存或退出');
+  editor.props.onKeyDown(keyEvt('Escape'));
+  tree = render({ ...props2, paused: true });
+  byId(tree, 'wb-queue-edit')[1].props.onClick();
+  byId(rerender(props2), 'wb-queue-edit-cancel')[0].props.onClick();
+  assert.deepEqual(panelCalls, [['toggle']], '已暂停不再切换，离开编辑不自动恢复');
+
   tree = render({ ...props2, sendingId: 'a' });
+  assert.ok(['wb-queue-clear', 'wb-queue-remove', 'wb-queue-edit'].every((id) =>
+    byId(tree, id).every(n => n.props.disabled)), '发送时不允许覆写、移除或清空');
   assert.ok(byId(tree, 'wb-queue-up').every((n) => n.props.disabled), '发送中禁用上移');
   assert.ok(byId(tree, 'wb-queue-down').every((n) => n.props.disabled), '发送中禁用下移');
   assert.equal(byId(tree, 'wb-queue-pause-toggle')[0].props.disabled, true, '发送中禁用暂停切换');
@@ -806,9 +794,7 @@ function makeRuntime({
       byId(tree, 'wb-queue-edit')[1].props.onClick();
       tree = rerender();
       assert.equal(byId(tree, 'wb-queue-edit-input').length, 1, '第二项进入编辑态');
-      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-        key: 'Escape', preventDefault() {}, stopPropagation() {},
-      });
+      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Escape'));
       tree = rerender();
       assert.equal(byId(tree, 'wb-queue-edit-input').length, 0, 'Esc 退出编辑');
       attachEditRefs(tree, focused);
@@ -821,9 +807,7 @@ function makeRuntime({
       tree = render(props);
       byId(tree, 'wb-queue-edit')[0].props.onClick();
       tree = rerender();
-      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-        key: 'Enter', ctrlKey: true, metaKey: false, preventDefault() {}, stopPropagation() {},
-      });
+      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: true, metaKey: false }));
       tree = rerender();
       assert.equal(byId(tree, 'wb-queue-edit-input').length, 0, 'Ctrl+Enter 保存后退出编辑');
       attachEditRefs(tree, focused);
@@ -838,9 +822,7 @@ function makeRuntime({
       tree = rerender(failFalse);
       byId(tree, 'wb-queue-edit-input')[0].props.onChange({ target: { value: '改后文本' } });
       tree = rerender(failFalse);
-      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-        key: 'Enter', ctrlKey: true, metaKey: false, preventDefault() {}, stopPropagation() {},
-      });
+      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: true, metaKey: false }));
       tree = rerender(failFalse);
       assert.equal(byId(tree, 'wb-queue-edit-input').length, 1, 'onEdit 返回 false 保留编辑态');
       assert.equal(frames.length, 0, '保存失败不调度回焦');
@@ -850,9 +832,7 @@ function makeRuntime({
       tree = render(failThrow);
       byId(tree, 'wb-queue-edit')[0].props.onClick();
       tree = rerender(failThrow);
-      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-        key: 'Enter', ctrlKey: false, metaKey: true, preventDefault() {}, stopPropagation() {},
-      });
+      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: false, metaKey: true }));
       tree = rerender(failThrow);
       assert.equal(byId(tree, 'wb-queue-edit-input').length, 1, 'onEdit 抛错保留编辑态');
       assert.equal(frames.length, 0, '抛错失败不调度回焦');
@@ -863,9 +843,7 @@ function makeRuntime({
       tree = rerender();
       byId(tree, 'wb-queue-edit-input')[0].props.onChange({ target: { value: '   ' } });
       tree = rerender();
-      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown({
-        key: 'Enter', ctrlKey: true, metaKey: false, preventDefault() {}, stopPropagation() {},
-      });
+      byId(tree, 'wb-queue-edit-input')[0].props.onKeyDown(keyEvt('Enter', { ctrlKey: true, metaKey: false }));
       tree = rerender();
       assert.equal(byId(tree, 'wb-queue-edit-input').length, 1, '空文本保存失败保留编辑态');
       assert.equal(frames.length, 0, '空文本保存失败不调度回焦');

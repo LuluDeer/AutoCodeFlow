@@ -15,8 +15,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   FileDiff,
   RotateCcw,
   ShieldAlert,
@@ -97,6 +99,7 @@ export interface LocalChangeSummary {
 }
 
 export interface LocalChangeFilmstripProps {
+  locale?: 'zh' | 'en';
   /** 本轮本地 Agent 变更文件清单 */
   changes: readonly LocalFileChangeEntry[];
   /** 当前正在预览/选中的文件路径（受控高亮） */
@@ -117,6 +120,8 @@ export interface LocalChangeFilmstripProps {
   revertDisabled?: boolean;
   /** 禁用回退时的悬浮提示文案 */
   revertDisabledReason?: string;
+  /** 默认折叠成单行 32px 摘要条，避免挤压对话与审批视口（默认 false 保持组件独立调用兼容）。 */
+  defaultCollapsed?: boolean;
   className?: string;
 }
 
@@ -558,6 +563,7 @@ function formatErrorMessage(err: unknown): string {
 
 export function LocalChangeFilmstrip({
   changes,
+  locale = 'zh',
   activePath = null,
   turnLabel = '本轮变更',
   onInspectFile,
@@ -567,14 +573,20 @@ export function LocalChangeFilmstrip({
   revertingPaths = [],
   revertDisabled = false,
   revertDisabledReason,
+  defaultCollapsed = false,
   className,
 }: LocalChangeFilmstripProps): React.JSX.Element | null {
+  const [collapsed, setCollapsed] = useState(Boolean(defaultCollapsed));
   const [riskOnly, setRiskOnly] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmState>(null);
   const [busyFilePath, setBusyFilePath] = useState<string | null>(null);
   const [busyTurn, setBusyTurn] = useState(false);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const collapseRef = useRef<HTMLButtonElement | null>(null);
+  const en = locale === 'en';
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -618,17 +630,16 @@ export function LocalChangeFilmstrip({
     return fresh ? { kind: 'file', entry: fresh } : null;
   }, [pendingConfirm, summary.activeFiles, decorated]);
 
-  // Esc 快速关闭内联二次确认条
+  const cancelConfirm = useCallback(() => {
+    setPendingConfirm(null);
+    const opener = openerRef.current;
+    (opener?.isConnected && !opener.disabled ? opener : collapseRef.current)?.focus();
+  }, []);
+
+  // Focus the safe choice. Ignore stale window Escape events from unrelated overlays.
   useEffect(() => {
-    if (!activeConfirm || typeof document === 'undefined') return undefined;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (busyTurn || busyFilePath !== null) return;
-      setPendingConfirm(null);
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [activeConfirm, busyTurn, busyFilePath]);
+    if (pendingConfirm) cancelRef.current?.focus();
+  }, [pendingConfirm]);
 
   const scrollFilmstripBy = useCallback((delta: number) => {
     const el = stripRef.current;
@@ -638,7 +649,7 @@ export function LocalChangeFilmstrip({
   }, []);
 
   const handleConfirmAction = useCallback(async () => {
-    if (!activeConfirm) return;
+    if (!activeConfirm || revertDisabled || revertingTurn || busyTurn || busyFilePath !== null || externalRevertingSet.size) return;
     setFeedback(null);
 
     if (activeConfirm.kind === 'file') {
@@ -652,7 +663,8 @@ export function LocalChangeFilmstrip({
         await onRevertFile(target.path, target);
         if (mountedRef.current) {
           setPendingConfirm(null);
-          setFeedback({ tone: 'success', text: `已回退 ${target.fileName}` });
+          setFeedback({ tone: 'success', text: en ? `Reverted ${target.fileName}` : `已回退 ${target.fileName}` });
+          collapseRef.current?.focus();
         }
       } catch (err: unknown) {
         if (mountedRef.current) {
@@ -673,7 +685,8 @@ export function LocalChangeFilmstrip({
       await onRevertTurn();
       if (mountedRef.current) {
         setPendingConfirm(null);
-        setFeedback({ tone: 'success', text: `已回退本轮 ${summary.activeFiles} 个文件` });
+        setFeedback({ tone: 'success', text: en ? `Files reverted: ${summary.activeFiles}` : `已回退本轮 ${summary.activeFiles} 个文件` });
+        collapseRef.current?.focus();
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
@@ -682,7 +695,7 @@ export function LocalChangeFilmstrip({
     } finally {
       if (mountedRef.current) setBusyTurn(false);
     }
-  }, [activeConfirm, onRevertFile, onRevertTurn, summary.activeFiles]);
+  }, [activeConfirm, onRevertFile, onRevertTurn, summary.activeFiles, revertDisabled, revertingTurn, busyTurn, busyFilePath, externalRevertingSet, en]);
 
   if (summary.totalFiles === 0) return null;
 
@@ -702,19 +715,21 @@ export function LocalChangeFilmstrip({
   return (
     <section
       role="region"
-      aria-label="本地 Agent 本轮变更回放带"
+      aria-label={en ? 'Files changed this turn' : '本地 Agent 本轮变更回放带'}
       data-testid="local-change-filmstrip"
       data-risk-level={overallRiskLevel}
+      data-collapsed={collapsed ? 'true' : 'false'}
       className={cn(
         'acf-fade-up motion-reduce:animate-none motion-reduce:transition-none',
-        'flex flex-col gap-2 rounded-card border bg-panel px-3 py-2.5 text-fg-primary shadow-xs',
+        'flex shrink-0 flex-col rounded-card border bg-panel text-fg-primary',
+        collapsed ? 'gap-1.5 px-2.5 py-1' : 'gap-2 px-3 py-2 shadow-2xs',
         'transition-colors duration-fast ease-standard',
         containerBorderClass,
         className,
       )}
     >
       {/* 顶部紧凑总览与整轮回退栏 */}
-      <header className="flex flex-wrap items-center justify-between gap-2">
+      <header className="flex min-h-7 flex-wrap items-center gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-fg-primary">
             <FileDiff className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
@@ -725,16 +740,16 @@ export function LocalChangeFilmstrip({
             data-testid="filmstrip-file-count"
             className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-subtle px-2 py-0.5 text-ui-xs font-medium text-fg-secondary tabular-nums"
           >
-            <span>{summary.activeFiles} 个文件</span>
+            <span>{en ? `${summary.activeFiles} ${summary.activeFiles === 1 ? 'file' : 'files'}` : `${summary.activeFiles} 个文件`}</span>
             {summary.revertedFiles > 0 ? (
-              <span className="text-fg-muted">· 已回退 {summary.revertedFiles}</span>
+              <span className="text-fg-muted">· {en ? 'Reverted' : '已回退'} {summary.revertedFiles}</span>
             ) : null}
           </span>
 
           <span
             data-testid="filmstrip-line-totals"
             className="inline-flex items-center gap-1.5 font-mono text-ui-xs font-medium tabular-nums"
-            aria-label={`新增 ${summary.totalAddedLines} 行，删除 ${summary.totalRemovedLines} 行`}
+            aria-label={en ? `${summary.totalAddedLines} lines added, ${summary.totalRemovedLines} removed` : `新增 ${summary.totalAddedLines} 行，删除 ${summary.totalRemovedLines} 行`}
           >
             <span className="text-success">+{summary.totalAddedLines}</span>
             <span className="text-danger">-{summary.totalRemovedLines}</span>
@@ -745,8 +760,8 @@ export function LocalChangeFilmstrip({
               type="button"
               data-testid="filmstrip-risk-filter"
               aria-pressed={effectiveRiskOnly}
-              title={effectiveRiskOnly ? '点击显示全部变更文件' : '点击仅筛选高危/敏感文件'}
-              onClick={() => setRiskOnly((prev) => !prev)}
+              title={en ? (effectiveRiskOnly ? 'Show all files' : 'Show sensitive files') : (effectiveRiskOnly ? '点击显示全部变更文件' : '点击仅筛选高危/敏感文件')}
+              onClick={() => { setCollapsed(false); setRiskOnly((prev) => !prev); }}
               className={cn(
                 'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-ui-xs font-medium cursor-pointer',
                 'transition-colors duration-fast ease-standard motion-reduce:transition-none',
@@ -762,21 +777,21 @@ export function LocalChangeFilmstrip({
             >
               <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />
               <span className="tabular-nums">
-                {summary.highRiskCount > 0
+                {en ? `Sensitive ${summary.riskyCount}` : summary.highRiskCount > 0
                   ? `高危敏感 ${summary.highRiskCount}${summary.mediumRiskCount > 0 ? ` · 警戒 ${summary.mediumRiskCount}` : ''}`
                   : `敏感配置 ${summary.mediumRiskCount}`}
               </span>
-              {effectiveRiskOnly ? <span>(已筛选)</span> : null}
+              {effectiveRiskOnly ? <span>{en ? '(filtered)' : '(已筛选)'}</span> : null}
             </button>
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {visibleEntries.length > 3 ? (
-            <div className="inline-flex items-center gap-0.5" role="group" aria-label="横向滚动变更胶片">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {!collapsed && visibleEntries.length > 3 ? (
+            <div className="inline-flex items-center gap-0.5" role="group" aria-label={en ? 'Scroll changed files' : '横向滚动变更胶片'}>
               <button
                 type="button"
-                aria-label="向左滚动变更胶片"
+                aria-label={en ? 'Scroll files left' : '向左滚动变更胶片'}
                 onClick={() => scrollFilmstripBy(-240)}
                 className={cn(
                   'inline-flex size-6 items-center justify-center rounded-sm border border-border-subtle bg-elevated text-fg-secondary',
@@ -787,7 +802,7 @@ export function LocalChangeFilmstrip({
               </button>
               <button
                 type="button"
-                aria-label="向右滚动变更胶片"
+                aria-label={en ? 'Scroll files right' : '向右滚动变更胶片'}
                 onClick={() => scrollFilmstripBy(240)}
                 className={cn(
                   'inline-flex size-6 items-center justify-center rounded-sm border border-border-subtle bg-elevated text-fg-secondary',
@@ -799,22 +814,45 @@ export function LocalChangeFilmstrip({
             </div>
           ) : null}
 
-          {onRevertTurn ? (
+          <button
+            type="button"
+            ref={collapseRef}
+            data-testid="filmstrip-collapse-toggle"
+            aria-expanded={!collapsed}
+            aria-label={en ? (collapsed ? 'Show changed files' : 'Hide changed files') : (collapsed ? '展开本轮文件变更列表' : '收起本轮文件变更列表')}
+            onClick={() => { setPendingConfirm(null); setCollapsed((prev) => !prev); }}
+            className={cn(
+              'inline-flex h-8 items-center gap-1 rounded-md px-2 text-ui-sm font-medium text-fg-secondary',
+              'hover:border-border-default hover:bg-subtle hover:text-fg-primary transition-colors duration-fast ease-standard motion-reduce:transition-none cursor-pointer',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            )}
+          >
+            <span>{en ? (collapsed ? 'Show' : 'Hide') : (collapsed ? '展开' : '收起')}</span>
+            {collapsed ? (
+              <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="size-3 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+
+          {!collapsed && onRevertTurn ? (
             <Button
               type="button"
               variant={summary.highRiskCount > 0 ? 'danger-subtle' : 'secondary'}
               size="xs"
               data-testid="filmstrip-revert-turn-trigger"
+              className="ml-2"
               disabled={turnRevertBlocked}
               loading={revertingTurn || busyTurn}
-              title={revertDisabled && revertDisabledReason ? revertDisabledReason : '回退本轮全部文件变更'}
-              onClick={() => {
+              title={revertDisabled && revertDisabledReason ? revertDisabledReason : (en ? 'Revert all files changed this turn' : '回退本轮全部文件变更')}
+              onClick={(event) => {
+                openerRef.current = event?.currentTarget;
                 setFeedback(null);
                 setPendingConfirm({ kind: 'turn' });
               }}
             >
               <RotateCcw className="size-3" aria-hidden="true" />
-              <span>整轮回退</span>
+              <span>{en ? 'Revert turn' : '整轮回退'}</span>
             </Button>
           ) : null}
         </div>
@@ -827,6 +865,12 @@ export function LocalChangeFilmstrip({
           aria-labelledby="filmstrip-confirm-title"
           data-testid="filmstrip-confirm-bar"
           data-confirm-kind={activeConfirm.kind}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+            event.stopPropagation();
+            event.preventDefault();
+            if (!isAnyBusy) cancelConfirm();
+          }}
           className={cn(
             'acf-fade-up motion-reduce:animate-none motion-reduce:transition-none',
             'flex flex-wrap items-center justify-between gap-2.5 rounded-control border px-3 py-2 text-xs',
@@ -835,7 +879,7 @@ export function LocalChangeFilmstrip({
               : 'border-warning/35 bg-warning-soft text-fg-primary',
           )}
         >
-          <div className="flex min-w-0 flex-1 items-start gap-2">
+          <div className="flex min-w-0 flex-[1_1_220px] items-start gap-2 [overflow-wrap:anywhere]">
             <AlertCircle
               className={cn(
                 'mt-0.5 size-4 shrink-0',
@@ -847,20 +891,20 @@ export function LocalChangeFilmstrip({
             />
             <div className="min-w-0 flex-1">
               <strong id="filmstrip-confirm-title" className="block font-semibold text-fg-primary">
-                {activeConfirm.kind === 'turn'
+                {en ? (activeConfirm.kind === 'turn' ? `Revert all files from this turn (${summary.activeFiles})?` : `Revert ${activeConfirm.entry.fileName}?`) : activeConfirm.kind === 'turn'
                   ? `确认回退本轮全部 ${summary.activeFiles} 个文件？`
                   : `确认回退单文件「${activeConfirm.entry.fileName}」？`}
               </strong>
               <p className="mt-0.5 text-ui-xs text-fg-secondary">
                 {activeConfirm.kind === 'turn' ? (
-                  summary.riskyCount > 0
+                  en ? `Undo +${summary.totalAddedLines} / -${summary.totalRemovedLines} lines. Sensitive files: ${summary.riskyCount}.` : summary.riskyCount > 0
                     ? `将撤销 +${summary.totalAddedLines} / -${summary.totalRemovedLines} 行改动（含 ${summary.riskyCount} 个敏感文件），工作区恢复至本轮前状态。`
                     : `将撤销 +${summary.totalAddedLines} / -${summary.totalRemovedLines} 行改动，工作区恢复至本轮前状态。`
                 ) : (
                   <span className="font-mono break-all">
                     {activeConfirm.entry.normalizedPath}
                     {activeConfirm.entry.risk.isRisky
-                      ? ` · ${activeConfirm.entry.risk.label}（${activeConfirm.entry.risk.reason}）`
+                      ? (en ? ` · ${activeConfirm.entry.risk.labelEn}` : ` · ${activeConfirm.entry.risk.label}（${activeConfirm.entry.risk.reason}）`)
                       : ''}
                   </span>
                 )}
@@ -868,26 +912,28 @@ export function LocalChangeFilmstrip({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-3">
             <Button
-              type="button"
-              variant="danger"
-              size="xs"
-              data-testid="filmstrip-confirm-accept"
-              loading={busyTurn || busyFilePath !== null}
-              onClick={() => void handleConfirmAction()}
-            >
-              <span>{activeConfirm.kind === 'turn' ? '确认整轮回退' : '确认回退'}</span>
-            </Button>
-            <Button
+              ref={cancelRef}
               type="button"
               variant="secondary"
               size="xs"
               data-testid="filmstrip-confirm-cancel"
               disabled={busyTurn || busyFilePath !== null}
-              onClick={() => setPendingConfirm(null)}
+              onClick={cancelConfirm}
             >
-              <span>取消</span>
+              <span>{en ? 'Cancel' : '取消'}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="xs"
+              data-testid="filmstrip-confirm-accept"
+              disabled={revertDisabled || isAnyBusy}
+              loading={busyTurn || busyFilePath !== null}
+              onClick={() => void handleConfirmAction()}
+            >
+              <span>{en ? (activeConfirm.kind === 'turn' ? 'Revert turn' : 'Revert file') : (activeConfirm.kind === 'turn' ? '确认整轮回退' : '确认回退')}</span>
             </Button>
           </div>
         </div>
@@ -908,7 +954,7 @@ export function LocalChangeFilmstrip({
           <span className="truncate">{feedback.text}</span>
           <button
             type="button"
-            aria-label="关闭提示"
+            aria-label={en ? 'Dismiss' : '关闭提示'}
             onClick={() => setFeedback(null)}
             className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-subtle/60 cursor-pointer"
           >
@@ -917,13 +963,14 @@ export function LocalChangeFilmstrip({
         </div>
       ) : null}
 
-      {/* 横向紧凑变更胶片轨 */}
+      {/* 横向紧凑变更胶片轨（折叠态隐藏以保留对话主视口呼吸感） */}
+      {!collapsed ? (
       <div
         ref={stripRef}
         role="list"
-        aria-label="本轮变更文件胶片列表"
+        aria-label={en ? 'Files changed this turn' : '本轮变更文件胶片列表'}
         data-testid="filmstrip-track"
-        className="flex items-stretch gap-2 overflow-x-auto pb-1"
+        className="flex items-stretch gap-2 overflow-x-auto overflow-y-hidden pb-1"
       >
         {visibleEntries.map((entry) => {
           const isSelected = normalizedActivePath !== null && normalizedActivePath === entry.normalizedPath;
@@ -968,21 +1015,17 @@ export function LocalChangeFilmstrip({
                 <button
                   type="button"
                   data-testid="filmstrip-inspect-btn"
-                  title={
-                    entry.summary
-                      ? `预览变更：${entry.normalizedPath} — ${entry.summary}`
-                      : `预览变更：${entry.normalizedPath}`
-                  }
+                  title={`${en ? 'Preview: ' : '预览变更：'}${entry.normalizedPath}${entry.summary ? ` — ${entry.summary}` : ''}`}
                   onClick={() => onInspectFile?.(entry.path, entry)}
                   className={cn(
                     'flex min-w-0 flex-1 flex-col gap-0.5 rounded-sm text-left cursor-pointer',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card',
                   )}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex w-full min-w-0 items-center gap-1.5">
                     <span
                       data-testid="filmstrip-status-badge"
-                      title={statusMeta.title}
+                      title={en ? ({ A: 'Added', M: 'Modified', D: 'Deleted' })[entry.status] : statusMeta.title}
                       className={cn(
                         'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border font-mono text-ui-xs font-semibold leading-none',
                         statusMeta.badgeClass,
@@ -1008,14 +1051,15 @@ export function LocalChangeFilmstrip({
                   <button
                     type="button"
                     data-testid="filmstrip-revert-file-trigger"
-                    aria-label={`回退 ${entry.normalizedPath}`}
+                    aria-label={`${en ? 'Revert' : '回退'} ${entry.normalizedPath}`}
                     title={
                       revertDisabled && revertDisabledReason
                         ? revertDisabledReason
-                        : `单文件回退：${entry.normalizedPath}`
+                        : `${en ? 'Revert file: ' : '单文件回退：'}${entry.normalizedPath}`
                     }
                     disabled={!canRevertThis}
-                    onClick={() => {
+                    onClick={(event) => {
+                      openerRef.current = event?.currentTarget;
                       setFeedback(null);
                       setPendingConfirm({ kind: 'file', entry });
                     }}
@@ -1032,7 +1076,7 @@ export function LocalChangeFilmstrip({
                     )}
                   >
                     <Undo2 className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{isRevertingThis ? '回退中' : '回退'}</span>
+                    <span>{en ? (isRevertingThis ? 'Reverting' : 'Revert') : (isRevertingThis ? '回退中' : '回退')}</span>
                   </button>
                 ) : null}
               </div>
@@ -1049,14 +1093,14 @@ export function LocalChangeFilmstrip({
 
                 {entry.reverted ? (
                   <Badge tone="neutral" size="sm" data-testid="filmstrip-reverted-badge">
-                    已回退
+                    {en ? 'Reverted' : '已回退'}
                   </Badge>
                 ) : entry.risk.isRisky ? (
                   <Badge
                     tone={entry.risk.tone}
                     size="sm"
                     data-testid="filmstrip-risk-badge"
-                    title={entry.risk.reason}
+                    title={en ? entry.risk.labelEn : entry.risk.reason}
                     className={cn(
                       'border',
                       entry.risk.level === 'high'
@@ -1069,7 +1113,7 @@ export function LocalChangeFilmstrip({
                     ) : (
                       <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                     )}
-                    <span>{entry.risk.label}</span>
+                    <span>{en ? entry.risk.labelEn : entry.risk.label}</span>
                   </Badge>
                 ) : entry.stepSeq !== undefined ? (
                   <span className="font-mono text-ui-xs text-fg-subtle tabular-nums">
@@ -1081,6 +1125,7 @@ export function LocalChangeFilmstrip({
           );
         })}
       </div>
+      ) : null}
     </section>
   );
 }

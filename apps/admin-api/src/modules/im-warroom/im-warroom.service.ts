@@ -1,19 +1,11 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1435 > 900、verifyCardDecision@L850 函数体 438 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ConflictException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { type FindOptionsWhere, In, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
   isApiKeyUser,
@@ -292,9 +284,9 @@ export class ImWarRoomService {
       where: { platform, channelId },
     });
     if (existing) {
-      throw new ConflictException(
-        `IM war-room channel binding already exists for (${platform}, ${channelId})`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `IM war-room channel binding already exists for (${platform}, ${channelId})`,
+      });
     }
 
     const entity = this.bindings.create({
@@ -318,9 +310,9 @@ export class ImWarRoomService {
       saved = await this.bindings.save(entity);
     } catch (err: unknown) {
       if (isUniqueConstraintError(err)) {
-        throw new ConflictException(
-          `IM war-room channel binding already exists for (${platform}, ${channelId})`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `IM war-room channel binding already exists for (${platform}, ${channelId})`,
+        });
       }
       throw err;
     }
@@ -359,9 +351,9 @@ export class ImWarRoomService {
     const bindingId = this.requireUuid(id, "id");
     const existing = await this.bindings.findOne({ where: { id: bindingId } });
     if (!existing) {
-      throw new NotFoundException(
-        `IM war-room channel binding ${bindingId} not found`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `IM war-room channel binding ${bindingId} not found`,
+      });
     }
 
     const nextPlatform =
@@ -435,9 +427,9 @@ export class ImWarRoomService {
         where: { platform: nextPlatform, channelId: nextChannelId },
       });
       if (conflict && conflict.id !== existing.id) {
-        throw new ConflictException(
-          `IM war-room channel binding already exists for (${nextPlatform}, ${nextChannelId})`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `IM war-room channel binding already exists for (${nextPlatform}, ${nextChannelId})`,
+        });
       }
     }
 
@@ -460,9 +452,9 @@ export class ImWarRoomService {
       await this.bindings.update({ id: existing.id }, patch);
     } catch (err: unknown) {
       if (isUniqueConstraintError(err)) {
-        throw new ConflictException(
-          `IM war-room channel binding already exists for (${nextPlatform}, ${nextChannelId})`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `IM war-room channel binding already exists for (${nextPlatform}, ${nextChannelId})`,
+        });
       }
       throw err;
     }
@@ -502,9 +494,9 @@ export class ImWarRoomService {
     const bindingId = this.requireUuid(id, "id");
     const existing = await this.bindings.findOne({ where: { id: bindingId } });
     if (!existing) {
-      throw new NotFoundException(
-        `IM war-room channel binding ${bindingId} not found`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `IM war-room channel binding ${bindingId} not found`,
+      });
     }
 
     await this.bindings.delete({ id: existing.id });
@@ -545,9 +537,9 @@ export class ImWarRoomService {
       dto.messages.length === 0 ||
       dto.messages.length > MAX_SIMULATE_MESSAGES
     ) {
-      throw new BadRequestException(
-        `messages must contain between 1 and ${MAX_SIMULATE_MESSAGES} items`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `messages must contain between 1 and ${MAX_SIMULATE_MESSAGES} items`,
+      });
     }
 
     const debounceWindowMs = this.normalizeIntRange(
@@ -575,9 +567,9 @@ export class ImWarRoomService {
         !Number.isFinite(m.timestampMs) ||
         m.timestampMs < 0
       ) {
-        throw new BadRequestException(
-          `messages[${idx}].timestampMs must be a non-negative finite number`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `messages[${idx}].timestampMs must be a non-negative finite number`,
+        });
       }
       return {
         id: m.id,
@@ -635,9 +627,9 @@ export class ImWarRoomService {
         ? this.assertValidPlatform(dto.platform)
         : binding?.platform;
     if (!platform) {
-      throw new BadRequestException(
-        "platform is required when bindingId is not provided",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "platform is required when bindingId is not provided",
+      });
     }
 
     const channelId =
@@ -856,7 +848,9 @@ export class ImWarRoomService {
       typeof dto.hmacSignature !== "string" ||
       dto.hmacSignature.trim().length === 0
     ) {
-      throw new BadRequestException("hmacSignature must be a non-empty string");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "hmacSignature must be a non-empty string",
+      });
     }
     const actorImUserId =
       dto.actorImUserId !== undefined && dto.actorImUserId !== null
@@ -1153,7 +1147,9 @@ export class ImWarRoomService {
 
     const expiresMs = Date.parse(dto.expiresAt);
     if (!Number.isFinite(expiresMs)) {
-      throw new BadRequestException("expiresAt must be a valid ISO-8601 date");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "expiresAt must be a valid ISO-8601 date",
+      });
     }
     const expiresAt = new Date(expiresMs);
 
@@ -1291,7 +1287,9 @@ export class ImWarRoomService {
 
   private resolveActor(user: RequestUser | null | undefined): ResolvedActor {
     if (!user) {
-      throw new UnauthorizedException("Authentication required");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authentication required",
+      });
     }
     if (isApiKeyUser(user)) {
       if (
@@ -1299,7 +1297,9 @@ export class ImWarRoomService {
         !Number.isInteger(user.userId) ||
         user.userId <= 0
       ) {
-        throw new UnauthorizedException("Invalid API key principal");
+        throw new AppError("STATUS_UNAUTHORIZED", {
+          detail: "Invalid API key principal",
+        });
       }
       return {
         userId: user.userId,
@@ -1312,7 +1312,9 @@ export class ImWarRoomService {
       !Number.isInteger(user.id) ||
       user.id <= 0
     ) {
-      throw new UnauthorizedException("Invalid authenticated user");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Invalid authenticated user",
+      });
     }
     return {
       userId: user.id,
@@ -1364,9 +1366,9 @@ export class ImWarRoomService {
   ): Promise<ImWarRoomChannelBinding> {
     const binding = await this.bindings.findOne({ where: { id: bindingId } });
     if (!binding) {
-      throw new NotFoundException(
-        `IM war-room channel binding ${bindingId} not found`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `IM war-room channel binding ${bindingId} not found`,
+      });
     }
     if (actor.isAdmin) return binding;
     if (binding.createdBy !== null && binding.createdBy === actor.userId) {
@@ -1378,9 +1380,9 @@ export class ImWarRoomService {
         return binding;
       }
     }
-    throw new NotFoundException(
-      `IM war-room channel binding ${bindingId} not found`,
-    );
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `IM war-room channel binding ${bindingId} not found`,
+    });
   }
 
   private resolveSigningSecret(): string {
@@ -1411,9 +1413,9 @@ export class ImWarRoomService {
       typeof raw !== "string" ||
       !(IM_WARROOM_PLATFORMS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `platform must be one of: ${IM_WARROOM_PLATFORMS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `platform must be one of: ${IM_WARROOM_PLATFORMS.join(", ")}`,
+      });
     }
     return raw as ImWarRoomPlatform;
   }
@@ -1423,9 +1425,9 @@ export class ImWarRoomService {
       typeof raw !== "string" ||
       !(IM_WARROOM_CARD_DECISIONS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `decision must be one of: ${IM_WARROOM_CARD_DECISIONS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `decision must be one of: ${IM_WARROOM_CARD_DECISIONS.join(", ")}`,
+      });
     }
     return raw as ImWarRoomCardDecision;
   }
@@ -1437,9 +1439,9 @@ export class ImWarRoomService {
       typeof raw !== "string" ||
       !(IM_WARROOM_SUBMITTABLE_DECISIONS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `decision must be one of: ${IM_WARROOM_SUBMITTABLE_DECISIONS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `decision must be one of: ${IM_WARROOM_SUBMITTABLE_DECISIONS.join(", ")}`,
+      });
     }
     return raw as ImWarRoomSubmittableDecision;
   }
@@ -1450,25 +1452,27 @@ export class ImWarRoomService {
       typeof raw !== "string" ||
       !(IM_WARROOM_RISK_LEVELS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `riskLevel must be one of: ${IM_WARROOM_RISK_LEVELS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `riskLevel must be one of: ${IM_WARROOM_RISK_LEVELS.join(", ")}`,
+      });
     }
     return raw as ImWarRoomRiskLevel;
   }
 
   private requireValidNonce(raw: unknown): string {
     if (typeof raw !== "string" || !NONCE_FORMAT_RE.test(raw.trim())) {
-      throw new BadRequestException(
-        "nonce must be 8..96 alphanumeric/._:- characters",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "nonce must be 8..96 alphanumeric/._:- characters",
+      });
     }
     return raw.trim();
   }
 
   private requireUuid(raw: unknown, field: string): string {
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${field} must be a valid UUID`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid UUID`,
+      });
     }
     return raw.trim();
   }
@@ -1484,18 +1488,24 @@ export class ImWarRoomService {
     maxLength: number,
   ): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     const cleaned = scrubSingleLineValue(raw, maxLength);
     if (!cleaned) {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     return cleaned;
   }
 
   private requireText(raw: unknown, field: string, maxLength: number): string {
     if (typeof raw !== "string" || raw.trim().length === 0) {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     return raw.trim().slice(0, maxLength);
   }
@@ -1510,9 +1520,9 @@ export class ImWarRoomService {
     if (raw === undefined || raw === null) return fallback;
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isInteger(n) || n < min || n > max) {
-      throw new BadRequestException(
-        `${field} must be an integer between ${min} and ${max}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be an integer between ${min} and ${max}`,
+      });
     }
     return n;
   }
@@ -1523,9 +1533,9 @@ export class ImWarRoomService {
     }
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isInteger(n) || n < 1) {
-      throw new BadRequestException(
-        `limit must be an integer between 1 and ${MAX_LIST_LIMIT}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `limit must be an integer between 1 and ${MAX_LIST_LIMIT}`,
+      });
     }
     return Math.min(n, MAX_LIST_LIMIT);
   }

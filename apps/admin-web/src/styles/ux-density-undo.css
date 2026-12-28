@@ -84,8 +84,8 @@
   font-size: var(--acf-font-xs);
 }
 
-.acf-table-density--compact .ant-table-tbody > tr > td,
-.lpx-panel .acf-table-density--compact .ant-table-tbody > tr > td {
+.acf-table-density--compact .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td,
+.lpx-panel .acf-table-density--compact .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td {
   padding: 6px 12px !important;
   font-size: 12.5px;
   line-height: 1.4;
@@ -101,8 +101,8 @@
   font-size: 12.5px;
 }
 
-.acf-table-density--comfortable .ant-table-tbody > tr > td,
-.lpx-panel .acf-table-density--comfortable .ant-table-tbody > tr > td {
+.acf-table-density--comfortable .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td,
+.lpx-panel .acf-table-density--comfortable .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td {
   padding: 16px 18px !important;
   line-height: 1.55;
 }

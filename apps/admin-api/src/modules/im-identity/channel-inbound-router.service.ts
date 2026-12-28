@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, FindOptionsWhere, In, Repository } from "typeorm";
@@ -436,7 +430,9 @@ export class ChannelInboundRouterService {
   ): Promise<ChannelRouteRuleViewDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`IM 路由规则 ${id} 不存在`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `IM 路由规则 ${id} 不存在`,
+      });
     }
 
     const nextPlatform =
@@ -498,7 +494,9 @@ export class ChannelInboundRouterService {
   async deleteRule(id: string): Promise<DeleteChannelRouteRuleResultDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`IM 路由规则 ${id} 不存在`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `IM 路由规则 ${id} 不存在`,
+      });
     }
     await this.ruleRepo.remove(existing);
     return { deleted: true, id };

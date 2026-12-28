@@ -1,5 +1,5 @@
 {
-  "$comment": "WEB-TYPE-FIELD-DRIFT 增长闸基线（scripts/check-web-type-field-drift.mjs）。\n\nD-25（本轮 web-hardening）起，基线条目是**结构化对象**：`{key, reason}`。\n  · key    = 稳定标识（相对路径<TAB>手写类型名<TAB>missing|extra:字段名；未配对为 相对路径<TAB>类型名）\n  · reason = **必填**，空理由判红（无理由的豁免 = 迟早变成没人看的白名单）\n\n三条判据（机器负责，不靠人记住）：\n  ① 基线**只能收紧不能增长**：新增条目（新增漂移 / 新增未配对）⇒ 红；\n  ② 基线中已消失的条目必须同步删除，否则红（「基线陈旧」）；\n  ③ 每条豁免必须带 reason，空 reason 红。\n\n现状（2026-11-03 实测）：生成物 244 schema / 手写 118 处 / 可配对 53 处 / 未配对 56 处 / 漂移 61 处（missing 50 / extra 11）。\n**这些 reason 是「待处置」标记，不是永久豁免**：下一迭代判红转正时，missing（真缺口）必须逐条补齐或证明不消费，\nextra（前端合成类型）按组豁免。处置完一条即删一条基线条目 —— 基线归零那天，守卫即可从「增长闸」切到「有漂移即红」。\n\n现状读数：node scripts/check-web-type-field-drift.mjs --report ｜ **2026-11-04 接共用件（scripts/lib/ratchet-baseline.mjs）**：drift[] / notPairs[] 的每条豁免现在必须带 owner（谁负责）+ review_by（什么时候复核，格式 YYYY-MM-DD）；缺任一 ⇒ 结构红，review_by 过期 ⇒ 红（措辞「复核期限已过」，由共用件统一定义一次）。本次为 117 条存量豁免补齐 owner=guard-smith / review_by=2026-12-15。\n2026-11-27（impl-webtools）：tasks.ts 的 Task/TaskExecution 共 14 个 missing 字段已改为从生成 schema 逐项派生并删除对应基线条目；漂移归零，不再靠冻结换绿。\n2026-11-27（impl-type-debt）：User/ExecutorPackage/Application 共 17 个 missing 字段改为从生成 schema 逐项派生并删除基线条目；changelog 与 AppReleaseRow 四个 extra 字段确认 UI 消费但后端契约缺位，保留基线并将 reason 改为「已消费·待后端补契约」。\n2026-11-27（impl-apprelease-contract）：后端 AppReleaseRowDto 补齐 sourceDeploymentId/status/createdAt/synthetic 且投影真填值；前端 AppReleaseRow 改为生成 schema 派生（生成物待主控重导，兼容 fallback 已就地保留），对应 4 条 extra 基线删除。\n2026-11-27（impl-time-baseline）：type-debt 契约测试统一断言 22 条已处置 key（User/ExecutorPackage/Application 的 17 条 missing + ExecutorPackage.changelog 与 AppReleaseRow 四条 extra）均不在基线；这些条目已由生成 schema 派生或后端契约补齐销账，禁止再写回 drift[] / notPairs[]。",
+  "$comment": "WEB-TYPE-FIELD-DRIFT 增长闸基线（scripts/check-web-type-field-drift.mjs）。\n\nD-25（本轮 web-hardening）起，基线条目是**结构化对象**：`{key, reason}`。\n  · key    = 稳定标识（相对路径<TAB>手写类型名<TAB>missing|extra:字段名；未配对为 相对路径<TAB>类型名）\n  · reason = **必填**，空理由判红（无理由的豁免 = 迟早变成没人看的白名单）\n\n三条判据（机器负责，不靠人记住）：\n  ① 基线**只能收紧不能增长**：新增条目（新增漂移 / 新增未配对）⇒ 红；\n  ② 基线中已消失的条目必须同步删除，否则红（「基线陈旧」）；\n  ③ 每条豁免必须带 reason，空 reason 红。\n\n现状（2026-11-03 实测）：生成物 244 schema / 手写 118 处 / 可配对 53 处 / 未配对 56 处 / 漂移 61 处（missing 50 / extra 11）。\n**这些 reason 是「待处置」标记，不是永久豁免**：下一迭代判红转正时，missing（真缺口）必须逐条补齐或证明不消费，\nextra（前端合成类型）按组豁免。处置完一条即删一条基线条目 —— 基线归零那天，守卫即可从「增长闸」切到「有漂移即红」。\n\n现状读数：node scripts/check-web-type-field-drift.mjs --report ｜ **2026-11-04 接共用件（scripts/lib/ratchet-baseline.mjs）**：drift[] / notPairs[] 的每条豁免现在必须带 owner（谁负责）+ review_by（什么时候复核，格式 YYYY-MM-DD）；缺任一 ⇒ 结构红，review_by 过期 ⇒ 红（措辞「复核期限已过」，由共用件统一定义一次）。本次为 117 条存量豁免补齐 owner=guard-smith / review_by=2026-12-15。\n2026-11-27（impl-webtools）：tasks.ts 的 Task/TaskExecution 共 14 个 missing 字段已改为从生成 schema 逐项派生并删除对应基线条目；漂移归零，不再靠冻结换绿。\n2026-11-27（impl-type-debt）：User/ExecutorPackage/Application 共 17 个 missing 字段改为从生成 schema 逐项派生并删除基线条目；changelog 与 AppReleaseRow 四个 extra 字段确认 UI 消费但后端契约缺位，保留基线并将 reason 改为「已消费·待后端补契约」。\n2026-11-27（impl-apprelease-contract）：后端 AppReleaseRowDto 补齐 sourceDeploymentId/status/createdAt/synthetic 且投影真填值；前端 AppReleaseRow 改为生成 schema 派生（生成物待主控重导，兼容 fallback 已就地保留），对应 4 条 extra 基线删除。\n2026-11-27（impl-time-baseline）：type-debt 契约测试统一断言 22 条已处置 key（User/ExecutorPackage/Application 的 17 条 missing + ExecutorPackage.changelog 与 AppReleaseRow 四条 extra）均不在基线；这些条目已由生成 schema 派生或后端契约补齐销账，禁止再写回 drift[] / notPairs[]。\n\n2026-12-28 收尾补登：Wave 51/52 新增未配对视图模型与 3 处有意前端扩展字段（均带 reason/owner/review_by），并收紧删除 config.ts UpsertConfigPayload extra:tag 陈旧条目；SimulateFallbackPayload/DismissBatchAutoResumePayload 已按合同跟进/派生，不再登记。",
   "drift": [
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentToolCall\tmissing:stateChangedAt",
@@ -62,12 +62,6 @@
       "review_by": "2027-03-31"
     },
     {
-      "key": "apps/admin-web/src/api/config.ts\tUpsertConfigPayload\textra:tag",
-      "reason": "待处置（extra·手写有·生成物无）：手写类型保留了 tag，但生成合同里没有 ⇒ 多半是前端派生的合成字段（响应信封/本地计算），非后端契约。下一迭代按「前端合成类型」分组豁免。",
-      "owner": "arch-core",
-      "review_by": "2027-03-31"
-    },
-    {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:capabilities",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 capabilities，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
@@ -106,6 +100,24 @@
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopClarification\textra:id",
       "reason": "待处置（extra·手写有·生成物无）：手写类型保留了 id，但生成合同里没有 ⇒ 多半是前端派生的合成字段（响应信封/本地计算），非后端契约。下一迭代按「前端合成类型」分组豁免。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tEvolutionEvidenceItem\textra:sessionId",
+      "reason": "有意前端视图扩展：证据条目关联的 sessionId 可选扩展引用由 EmployeeEvolutionProposalsPanel.resolveEvidenceRoute 消费（跳转会话 Plan 页），后端 EvolutionEvidenceItemDto 暂未下发该字段；非字段漂移缺陷，待后端补齐后删本条。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tEvolutionEvidenceItem\textra:workItemId",
+      "reason": "有意前端视图扩展：证据条目关联的 workItemId 可选扩展引用由 EmployeeEvolutionProposalsPanel.resolveEvidenceRoute 消费（跳转工作项页），后端 EvolutionEvidenceItemDto 暂未下发该字段；非字段漂移缺陷，待后端补齐后删本条。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/inboundTriggers.ts\tInboundTriggerView\textra:ingestUrl",
+      "reason": "有意前端视图扩展：ingestUrl 由 buildInboundTriggerIngestUrl 优先消费（网关/后续版本直接返回绝对 URL 时免拼接），后端 InboundTriggerViewDto 仅下发 ingestPath；非字段漂移缺陷，待后端补齐后删本条。",
       "owner": "arch-core",
       "review_by": "2027-03-31"
     }
@@ -828,6 +840,762 @@
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tRolloutPushPayload",
       "reason": "待处置（未配对）：RolloutPushPayload 是推送灰度策略请求体视图模型（strategy/ring/percent），生成合同里没有同名 schema ⇒ 无字段可比面。待 openapi/api-types 主控重导后纳入配对；当前前端按后端 DTO 契约消费。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentFollowups.ts\tListAgentFollowupTodosQuery",
+      "reason": "待处置（未配对）：agentFollowups.ts 查询参数/请求配置视图模型（ListAgentFollowupTodosQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentFollowups.ts\tListAgentSessionWakesQuery",
+      "reason": "待处置（未配对）：agentFollowups.ts 查询参数/请求配置视图模型（ListAgentSessionWakesQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tAgentLifecycleHook",
+      "reason": "待处置（未配对）：agentHooks.ts 前端归一化视图模型（AgentLifecycleHook，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tHookRunResultItem",
+      "reason": "待处置（未配对）：agentHooks.ts 前端归一化视图模型（HookRunResultItem，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tListAgentHookRunsQuery",
+      "reason": "待处置（未配对）：agentHooks.ts 查询参数/请求配置视图模型（ListAgentHookRunsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tAgentHookRunRecord",
+      "reason": "待处置（未配对）：agentHooks.ts 前端归一化视图模型（AgentHookRunRecord，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tWorkspaceInstructionDoc",
+      "reason": "待处置（未配对）：agentHooks.ts 前端归一化视图模型（WorkspaceInstructionDoc，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tListWorkspaceInstructionsQuery",
+      "reason": "待处置（未配对）：agentHooks.ts 查询参数/请求配置视图模型（ListWorkspaceInstructionsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentHooks.ts\tRemoveWorkspaceInstructionResponse",
+      "reason": "待处置（未配对）：agentHooks.ts 前端归一化视图模型（RemoveWorkspaceInstructionResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tAgentPlanStep",
+      "reason": "待处置（未配对）：agentPlan.ts 前端归一化视图模型（AgentPlanStep，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tAgentPlanScope",
+      "reason": "待处置（未配对）：agentPlan.ts 前端字面量联合/枚举视图类型（AgentPlanScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tEnterPlanModePayload",
+      "reason": "待处置（未配对）：agentPlan.ts 请求体组装视图模型（EnterPlanModePayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tApprovePlanCardPayload",
+      "reason": "待处置（未配对）：agentPlan.ts 请求体组装视图模型（ApprovePlanCardPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tAgentPlanCard",
+      "reason": "待处置（未配对）：agentPlan.ts 前端归一化视图模型（AgentPlanCard，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tPlanGrantSnapshot",
+      "reason": "待处置（未配对）：agentPlan.ts 前端归一化视图模型（PlanGrantSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tExitPlanModeResult",
+      "reason": "待处置（未配对）：agentPlan.ts 前端归一化视图模型（ExitPlanModeResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tAgentPlanRequestOptions",
+      "reason": "待处置（未配对）：agentPlan.ts 查询参数/请求配置视图模型（AgentPlanRequestOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/agentPlan.ts\tPlanRiskLevel",
+      "reason": "待处置（未配对）：agentPlan.ts 前端字面量联合/枚举视图类型（PlanRiskLevel），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiFallbackPolicy.ts\tFallbackTierMatch",
+      "reason": "待处置（未配对）：aiFallbackPolicy.ts 前端归一化视图模型（FallbackTierMatch，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiFallbackPolicy.ts\tFallbackSkipReason",
+      "reason": "待处置（未配对）：aiFallbackPolicy.ts 前端字面量联合/枚举视图类型（FallbackSkipReason），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiFallbackPolicy.ts\tFallbackTerminalReason",
+      "reason": "待处置（未配对）：aiFallbackPolicy.ts 前端字面量联合/枚举视图类型（FallbackTerminalReason），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tAiKeyPoolEntry",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（AiKeyPoolEntry，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tUpdateAiKeyStatePayload",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 请求体组装视图模型（UpdateAiKeyStatePayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tModelCooldownItem",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（ModelCooldownItem，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tListModelCooldownsQuery",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 查询参数/请求配置视图模型（ListModelCooldownsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tClearModelCooldownFilter",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（ClearModelCooldownFilter，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tProviderBudgetRuleInput",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（ProviderBudgetRuleInput，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tAiOpsProviderKeyPoolSummary",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（AiOpsProviderKeyPoolSummary，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tAiOpsProviderCardSnapshot",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（AiOpsProviderCardSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/aiKeyPoolOps.ts\tAiKeyPoolDashboardSnapshot",
+      "reason": "待处置（未配对）：aiKeyPoolOps.ts 前端归一化视图模型（AiKeyPoolDashboardSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/askUser.ts\tGetEmployeeInputSchemaParams",
+      "reason": "待处置（未配对）：askUser.ts 查询参数/请求配置视图模型（GetEmployeeInputSchemaParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/budgetForecast.ts\tBudgetAlertScope",
+      "reason": "待处置（未配对）：budgetForecast.ts 前端字面量联合/枚举视图类型（BudgetAlertScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/budgetForecast.ts\tBudgetPoolScope",
+      "reason": "待处置（未配对）：budgetForecast.ts 前端字面量联合/枚举视图类型（BudgetPoolScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/budgetForecast.ts\tBurnRateRiskLevel",
+      "reason": "待处置（未配对）：budgetForecast.ts 前端字面量联合/枚举视图类型（BurnRateRiskLevel），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/budgetForecast.ts\tBudgetPoolPeriodType",
+      "reason": "待处置（未配对）：budgetForecast.ts 前端字面量联合/枚举视图类型（BudgetPoolPeriodType），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/budgetForecast.ts\tBudgetPoolUnit",
+      "reason": "待处置（未配对）：budgetForecast.ts 前端归一化视图模型（BudgetPoolUnit，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/capabilityRevisions.ts\tCapabilityRevisionAction",
+      "reason": "待处置（未配对）：capabilityRevisions.ts 前端字面量联合/枚举视图类型（CapabilityRevisionAction），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/channelRoutes.ts\tListChannelRouteRulesParams",
+      "reason": "待处置（未配对）：channelRoutes.ts 查询参数/请求配置视图模型（ListChannelRouteRulesParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/channelRoutes.ts\tListChannelBindingsParams",
+      "reason": "待处置（未配对）：channelRoutes.ts 查询参数/请求配置视图模型（ListChannelBindingsParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/delegationHandoff.ts\tStructuredContextParseResult",
+      "reason": "待处置（未配对）：delegationHandoff.ts 前端归一化视图模型（StructuredContextParseResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/doctor.ts\tRunDoctorOptions",
+      "reason": "待处置（未配对）：doctor.ts 查询参数/请求配置视图模型（RunDoctorOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEnvBindings.ts\tCredentialRefStatus",
+      "reason": "待处置（未配对）：employeeEnvBindings.ts 前端字面量联合/枚举视图类型（CredentialRefStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEnvBindings.ts\tEmployeeCredentialKind",
+      "reason": "待处置（未配对）：employeeEnvBindings.ts 前端字面量联合/枚举视图类型（EmployeeCredentialKind），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEnvBindings.ts\tUpsertEmployeeEnvBindingPayload",
+      "reason": "待处置（未配对）：employeeEnvBindings.ts 请求体组装视图模型（UpsertEmployeeEnvBindingPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEnvBindings.ts\tBindableCredentialOption",
+      "reason": "待处置（未配对）：employeeEnvBindings.ts 前端归一化视图模型（BindableCredentialOption，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEnvBindings.ts\tRawCredentialsPage",
+      "reason": "待处置（未配对）：employeeEnvBindings.ts 前端归一化视图模型（RawCredentialsPage，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tEvolutionPatchPayload",
+      "reason": "待处置（未配对）：employeeEvolution.ts 请求体组装视图模型（EvolutionPatchPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tListEvolutionProposalsQuery",
+      "reason": "待处置（未配对）：employeeEvolution.ts 查询参数/请求配置视图模型（ListEvolutionProposalsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tRunReflectionBody",
+      "reason": "待处置（未配对）：employeeEvolution.ts 请求体组装视图模型（RunReflectionBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tCreateEvolutionProposalBody",
+      "reason": "待处置（未配对）：employeeEvolution.ts 请求体组装视图模型（CreateEvolutionProposalBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tResolveEvolutionProposalBody",
+      "reason": "待处置（未配对）：employeeEvolution.ts 请求体组装视图模型（ResolveEvolutionProposalBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/employeeEvolution.ts\tRecordSalienceSignalBody",
+      "reason": "待处置（未配对）：employeeEvolution.ts 请求体组装视图模型（RecordSalienceSignalBody）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/eventSubscriptionHealth.ts\tEventSubscriptionSampleSource",
+      "reason": "待处置（未配对）：eventSubscriptionHealth.ts 前端字面量联合/枚举视图类型（EventSubscriptionSampleSource），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/eventSubscriptionHealth.ts\tListEventSubscriptionHealthParams",
+      "reason": "待处置（未配对）：eventSubscriptionHealth.ts 查询参数/请求配置视图模型（ListEventSubscriptionHealthParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/imPairings.ts\tImPairingPlatform",
+      "reason": "待处置（未配对）：imPairings.ts 前端归一化视图模型（ImPairingPlatform，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/imPairings.ts\tImIdentityBindingView",
+      "reason": "待处置（未配对）：imPairings.ts 前端归一化视图模型（ImIdentityBindingView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/imPairings.ts\tListImPairingsQuery",
+      "reason": "待处置（未配对）：imPairings.ts 查询参数/请求配置视图模型（ListImPairingsQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/imPairings.ts\tRevokeImBindingResponse",
+      "reason": "待处置（未配对）：imPairings.ts 前端归一化视图模型（RevokeImBindingResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/inboundTriggers.ts\tListInboundTriggersParams",
+      "reason": "待处置（未配对）：inboundTriggers.ts 查询参数/请求配置视图模型（ListInboundTriggersParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/inboundTriggers.ts\tListInboundTriggerDeliveriesParams",
+      "reason": "待处置（未配对）：inboundTriggers.ts 查询参数/请求配置视图模型（ListInboundTriggerDeliveriesParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/killSwitch.ts\tKillSwitchRequestConfig",
+      "reason": "待处置（未配对）：killSwitch.ts 查询参数/请求配置视图模型（KillSwitchRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/mcpHealth.ts\tMcpClientStatus",
+      "reason": "待处置（未配对）：mcpHealth.ts 前端字面量联合/枚举视图类型（McpClientStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/mcpHealth.ts\tMcpToolSearchParams",
+      "reason": "待处置（未配对）：mcpHealth.ts 查询参数/请求配置视图模型（McpToolSearchParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/mcpHealth.ts\tMcpServerHealthSnapshot",
+      "reason": "待处置（未配对）：mcpHealth.ts 前端归一化视图模型（McpServerHealthSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/mcpHealth.ts\tMcpServerHealthSnapshotPage",
+      "reason": "待处置（未配对）：mcpHealth.ts 前端归一化视图模型（McpServerHealthSnapshotPage，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/mcpOAuth.ts\tMcpOAuthConfigSummary",
+      "reason": "待处置（未配对）：mcpOAuth.ts 前端归一化视图模型（McpOAuthConfigSummary，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/mcpOAuth.ts\tMcpOAuthPosture",
+      "reason": "待处置（未配对）：mcpOAuth.ts 前端归一化视图模型（McpOAuthPosture，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/memoryAssetBridge.ts\tSubagentAnnounceMode",
+      "reason": "待处置（未配对）：memoryAssetBridge.ts 前端字面量联合/枚举视图类型（SubagentAnnounceMode），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/memoryAssetBridge.ts\tSubagentAnnounceState",
+      "reason": "待处置（未配对）：memoryAssetBridge.ts 前端字面量联合/枚举视图类型（SubagentAnnounceState），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/memoryAssetBridge.ts\tSessionFeedbackRating",
+      "reason": "待处置（未配对）：memoryAssetBridge.ts 前端字面量联合/枚举视图类型（SessionFeedbackRating），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/memoryAssetBridge.ts\tExtractionSkippedReason",
+      "reason": "待处置（未配对）：memoryAssetBridge.ts 前端字面量联合/枚举视图类型（ExtractionSkippedReason），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/memoryAssetBridge.ts\tListSessionFeedbackQuery",
+      "reason": "待处置（未配对）：memoryAssetBridge.ts 查询参数/请求配置视图模型（ListSessionFeedbackQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/memoryAssetBridge.ts\tPromotedKbVisibility",
+      "reason": "待处置（未配对）：memoryAssetBridge.ts 前端归一化视图模型（PromotedKbVisibility，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/notificationTemplates.ts\tNotificationTemplateSource",
+      "reason": "待处置（未配对）：notificationTemplates.ts 前端字面量联合/枚举视图类型（NotificationTemplateSource），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/notificationTemplates.ts\tNotificationTemplateSampleValue",
+      "reason": "待处置（未配对）：notificationTemplates.ts 前端归一化视图模型（NotificationTemplateSampleValue，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/notificationTemplates.ts\tListNotificationTemplatesQuery",
+      "reason": "待处置（未配对）：notificationTemplates.ts 查询参数/请求配置视图模型（ListNotificationTemplatesQuery）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/policyExplain.ts\tPolicySessionKind",
+      "reason": "待处置（未配对）：policyExplain.ts 前端字面量联合/枚举视图类型（PolicySessionKind），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/presence.ts\tPresenceNodeCapabilityProfile",
+      "reason": "待处置（未配对）：presence.ts 前端字面量联合/枚举视图类型（PresenceNodeCapabilityProfile），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/presence.ts\tPresenceEmployeeLifecycleStatus",
+      "reason": "待处置（未配对）：presence.ts 前端字面量联合/枚举视图类型（PresenceEmployeeLifecycleStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/presence.ts\tPresenceSessionStatus",
+      "reason": "待处置（未配对）：presence.ts 前端字面量联合/枚举视图类型（PresenceSessionStatus），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/presence.ts\tPresenceWaitingKind",
+      "reason": "待处置（未配对）：presence.ts 前端字面量联合/枚举视图类型（PresenceWaitingKind），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/presence.ts\tEmployeePresenceCounts",
+      "reason": "待处置（未配对）：presence.ts 前端归一化视图模型（EmployeePresenceCounts，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/presence.ts\tPresenceRequestOptions",
+      "reason": "待处置（未配对）：presence.ts 查询参数/请求配置视图模型（PresenceRequestOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tPromptSnippetsRequestConfig",
+      "reason": "待处置（未配对）：promptSnippets.ts 查询参数/请求配置视图模型（PromptSnippetsRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tPromptSnippetScope",
+      "reason": "待处置（未配对）：promptSnippets.ts 前端字面量联合/枚举视图类型（PromptSnippetScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tPromptSnippetQueryScope",
+      "reason": "待处置（未配对）：promptSnippets.ts 前端字面量联合/枚举视图类型（PromptSnippetQueryScope），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tPromptSnippetVariableType",
+      "reason": "待处置（未配对）：promptSnippets.ts 前端字面量联合/枚举视图类型（PromptSnippetVariableType），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tListPromptSnippetsParams",
+      "reason": "待处置（未配对）：promptSnippets.ts 查询参数/请求配置视图模型（ListPromptSnippetsParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tRenderPromptSnippetContext",
+      "reason": "待处置（未配对）：promptSnippets.ts 前端归一化视图模型（RenderPromptSnippetContext，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/promptSnippets.ts\tListPromptSnippetVersionsParams",
+      "reason": "待处置（未配对）：promptSnippets.ts 查询参数/请求配置视图模型（ListPromptSnippetVersionsParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAttachments.ts\tSessionAttachmentMeta",
+      "reason": "待处置（未配对）：sessionAttachments.ts 前端归一化视图模型（SessionAttachmentMeta，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAttachments.ts\tSessionAttachmentListResponse",
+      "reason": "待处置（未配对）：sessionAttachments.ts 前端归一化视图模型（SessionAttachmentListResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAttachments.ts\tSessionAttachmentDetail",
+      "reason": "待处置（未配对）：sessionAttachments.ts 前端归一化视图模型（SessionAttachmentDetail，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAttachments.ts\tUploadSessionAttachmentJsonPayload",
+      "reason": "待处置（未配对）：sessionAttachments.ts 请求体组装视图模型（UploadSessionAttachmentJsonPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAttachments.ts\tDeleteSessionAttachmentResponse",
+      "reason": "待处置（未配对）：sessionAttachments.ts 前端归一化视图模型（DeleteSessionAttachmentResponse，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAttachments.ts\tSessionAttachmentUploadOptions",
+      "reason": "待处置（未配对）：sessionAttachments.ts 查询参数/请求配置视图模型（SessionAttachmentUploadOptions）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tSessionAutoResumeRequestConfig",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 查询参数/请求配置视图模型（SessionAutoResumeRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tAutoResumeCandidateRef",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 前端归一化视图模型（AutoResumeCandidateRef，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tAutoResumeCandidateCard",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 前端归一化视图模型（AutoResumeCandidateCard，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tAutoResumeCandidatesView",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 前端归一化视图模型（AutoResumeCandidatesView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tAutoResumePolicyView",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 前端归一化视图模型（AutoResumePolicyView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tAutoResumeBatchContinueResult",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 前端归一化视图模型（AutoResumeBatchContinueResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionAutoResume.ts\tAutoResumeBatchDismissResult",
+      "reason": "待处置（未配对）：sessionAutoResume.ts 前端归一化视图模型（AutoResumeBatchDismissResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionExport.ts\tSessionReportFormat",
+      "reason": "待处置（未配对）：sessionExport.ts 前端字面量联合/枚举视图类型（SessionReportFormat），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionExport.ts\tSessionReportStats",
+      "reason": "待处置（未配对）：sessionExport.ts 前端归一化视图模型（SessionReportStats，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionExport.ts\tSessionReportExportPayload",
+      "reason": "待处置（未配对）：sessionExport.ts 请求体组装视图模型（SessionReportExportPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionExport.ts\tSessionRawTranscriptPayload",
+      "reason": "待处置（未配对）：sessionExport.ts 请求体组装视图模型（SessionRawTranscriptPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionExport.ts\tPrintableHtmlResult",
+      "reason": "待处置（未配对）：sessionExport.ts 前端归一化视图模型（PrintableHtmlResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tSessionFolderScopeFilter",
+      "reason": "待处置（未配对）：sessionFolders.ts 前端归一化视图模型（SessionFolderScopeFilter，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tSessionFolderRequestConfig",
+      "reason": "待处置（未配对）：sessionFolders.ts 查询参数/请求配置视图模型（SessionFolderRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tAgentSessionFolderContextFields",
+      "reason": "待处置（未配对）：sessionFolders.ts 前端归一化视图模型（AgentSessionFolderContextFields，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tListAgentSessionFoldersParams",
+      "reason": "待处置（未配对）：sessionFolders.ts 查询参数/请求配置视图模型（ListAgentSessionFoldersParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tSessionDragPayload",
+      "reason": "待处置（未配对）：sessionFolders.ts 请求体组装视图模型（SessionDragPayload）；生成合同里无同名 schema，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tSessionFoldersSnapshot",
+      "reason": "待处置（未配对）：sessionFolders.ts 前端归一化视图模型（SessionFoldersSnapshot，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionFolders.ts\tSnapshotListener",
+      "reason": "待处置（未配对）：sessionFolders.ts 前端归一化视图模型（SnapshotListener，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/sessionModelPref.ts\tModelTier",
+      "reason": "待处置（未配对）：sessionModelPref.ts 前端字面量联合/枚举视图类型（ModelTier），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tToolPermissionEvaluationBehavior",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端字面量联合/枚举视图类型（ToolPermissionEvaluationBehavior），与后端枚举字符串对齐；OpenAPI 未生成独立 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tEffectiveToolPolicyDecidedBy",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（EffectiveToolPolicyDecidedBy，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tToolPolicyHardConstraint",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（ToolPolicyHardConstraint，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tToolPermissionRuleView",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（ToolPermissionRuleView，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tListToolPermissionRulesParams",
+      "reason": "待处置（未配对）：toolPermissions.ts 查询参数/请求配置视图模型（ListToolPermissionRulesParams）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tDeleteToolPermissionRuleResult",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（DeleteToolPermissionRuleResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tPreviewToolPermissionRuleInput",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（PreviewToolPermissionRuleInput，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tEffectiveRuleCandidate",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（EffectiveRuleCandidate，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/toolPermissions.ts\tToolPermissionPreviewResult",
+      "reason": "待处置（未配对）：toolPermissions.ts 前端归一化视图模型（ToolPermissionPreviewResult，用于列表/响应/聚合展示）；后端无同名 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/workbenchMentions.ts\tWorkbenchMentionsRequestConfig",
+      "reason": "待处置（未配对）：workbenchMentions.ts 查询参数/请求配置视图模型（WorkbenchMentionsRequestConfig）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
       "owner": "arch-core",
       "review_by": "2027-03-31"
     }

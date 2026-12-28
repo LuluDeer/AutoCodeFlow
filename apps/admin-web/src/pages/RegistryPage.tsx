@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip, Card, Pagination, Alert } from 'antd';
 import { message } from '../utils/toast';
 import {
-  UploadOutlined, ReloadOutlined, CodeOutlined, InboxOutlined,
+  UploadOutlined, ReloadOutlined, CodeOutlined, InboxOutlined, CopyOutlined, CheckOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { registryApi } from '../api/registry';
@@ -25,18 +25,33 @@ import StateError from '../components/StateError';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
 import '../styles/resource-pages-v5.css';
+import './registry.css';
 
 const { Text, Paragraph } = Typography;
 
-/**
- * 复制按钮：antd Typography.copyable 的图标是 icon-only，裸放在卡片右上角时
- * 既没有视觉落点、也没有稳定的可访问名。这里复用它内建的复制行为，但把入口
- * 外提成一个真的按钮（文本可见 = 可访问名）。
- */
+// 图标与文案都放进 AntD 自带的 button，触屏点文字、键盘按 Enter 均可复制。
 function TriggerCopy({ text, label }: { text: string; label: string }) {
+  const { t } = useTranslation();
+  const copied = t('registry.copied');
   return (
-    <Text copyable={{ text, tooltips: [label, label] }} style={{ fontSize: 12 }}>
-      <span className="cx-res-hint">{label}</span>
+    <Text className="registry-copy-action" copyable={{
+      text, tooltips: [label, copied],
+      icon: [<span key="copy"><CopyOutlined aria-hidden /> {label}</span>,
+        <span key="copied"><CheckOutlined aria-hidden /> {copied}</span>],
+    }} />
+  );
+}
+
+function InstallCommand({ name, manager, source = '' }: {
+  name: string; manager: 'pip' | 'npm'; source?: string;
+}) {
+  const { t } = useTranslation();
+  const command = `${manager} install ${name}`;
+  return (
+    <Text className="registry-install" copyable={{
+      text: command + source, tooltips: [t('registry.copyCommand'), t('registry.copied')],
+    }}>
+      <code>{command}</code>
     </Text>
   );
 }
@@ -152,13 +167,7 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
     {
       title: t('registry.col.install'), key: 'install', width: 300,
       render: (_: unknown, record: { name: string }) => (
-        // UI-09 图标按钮 a11y：Typography copyable 的复制按钮是 icon-only——
-        // 显式 tooltips 兼作可访问名（antd 以 tooltip 文本注入 aria-label，
-        // 缺省回落 antd 内建 locale 不随页面语言保证一致）。
-        <Text copyable={{ text: `pip install ${record.name} --index-url ${registryBase}/pypi/simple/`, tooltips: [t('registry.copyCommand'), t('registry.copied')] }}>
-          {/* UI 打磨：安装命令不可收缩的 code 文本——窄列内断行防溢出 */}
-          <code style={{ wordBreak: 'break-all' }}>pip install {record.name}</code>
-        </Text>
+        <InstallCommand manager="pip" name={record.name} source={` --index-url ${registryBase}/pypi/simple/`} />
       ),
     },
   ];
@@ -209,16 +218,7 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
             {mobilePageItems.map((name) => (
               <Card key={name} size="small">
                 <Text code>{name}</Text>
-                <div style={{ marginTop: 6 }}>
-                  <Text
-                    copyable={{
-                      text: `pip install ${name} --index-url ${registryBase}/pypi/simple/`,
-                      tooltips: [t('registry.copyCommand'), t('registry.copied')],
-                    }}
-                  >
-                    <code style={{ wordBreak: 'break-all' }}>pip install {name}</code>
-                  </Text>
-                </div>
+                <InstallCommand manager="pip" name={name} source={` --index-url ${registryBase}/pypi/simple/`} />
               </Card>
             ))}
             {packages.length > REGISTRY_PAGE_SIZE ? (
@@ -322,11 +322,7 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
     {
       title: t('registry.col.install'), key: 'install', width: 300,
       render: (_: unknown, row: { name: string }) => (
-        // UI-09 图标按钮 a11y：显式 tooltips 兼作复制按钮可访问名（同 PyPI 列）
-        <Text copyable={{ text: `npm install ${row.name}`, tooltips: [t('registry.copyCommand'), t('registry.copied')] }}>
-          {/* UI 打磨：安装命令不可收缩的 code 文本——窄列内断行防溢出 */}
-          <code style={{ wordBreak: 'break-all' }}>npm install {row.name}</code>
-        </Text>
+        <InstallCommand manager="npm" name={row.name} />
       ),
     },
   ];
@@ -390,16 +386,7 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
                     {pkg.description}
                   </div>
                 )}
-                <div style={{ marginTop: 6 }}>
-                  <Text
-                    copyable={{
-                      text: `npm install ${pkg.name}`,
-                      tooltips: [t('registry.copyCommand'), t('registry.copied')],
-                    }}
-                  >
-                    <code style={{ wordBreak: 'break-all' }}>npm install {pkg.name}</code>
-                  </Text>
-                </div>
+                <InstallCommand manager="npm" name={pkg.name} />
               </Card>
             ))}
             {packages.length > REGISTRY_PAGE_SIZE ? (
@@ -420,6 +407,7 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
 
       <Modal
         title={t('registry.npmPublishTitle')}
+        className="registry-publish"
         open={publishOpen}
         onCancel={() => setPublishOpen(false)}
         footer={<Button type="primary" onClick={() => setPublishOpen(false)}>{t('registry.npmGotIt')}</Button>}
@@ -457,7 +445,7 @@ export default function RegistryPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   return (
-    <div className="cx-page cx-list-page cx-res-page">
+    <div className="cx-page cx-list-page cx-res-page registry-page">
       {/* UI-03/UI-08：页头标准化，操作按钮与主 CTA 统一收进 PageHeader.extra 右侧 */}
       <PageHeader
         title={t('registry.title')}

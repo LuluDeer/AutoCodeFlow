@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
@@ -133,7 +128,9 @@ export class ContextPinsService {
     assertAgentSessionOperate(viewer, session);
 
     if (!dto || !Array.isArray(dto.items)) {
-      throw new BadRequestException("items 必须是置顶上下文对象数组");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "items 必须是置顶上下文对象数组",
+      });
     }
 
     const reservedOutputTokens = this.normalizeReservedOutputTokens(
@@ -181,7 +178,9 @@ export class ContextPinsService {
     viewer: AuthUser | null = null,
   ): Promise<PackPreviewResponseDto> {
     if (!dto || typeof dto !== "object") {
-      throw new BadRequestException("请求体必须是合法 JSON 对象");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "请求体必须是合法 JSON 对象",
+      });
     }
 
     const hasSession =
@@ -189,15 +188,15 @@ export class ContextPinsService {
     const hasInlineItems = Array.isArray(dto.items);
 
     if (!hasSession && !hasInlineItems) {
-      throw new BadRequestException(
-        "必须提供 sessionId 或 items 中的至少一项以执行装箱模拟",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "必须提供 sessionId 或 items 中的至少一项以执行装箱模拟",
+      });
     }
 
     if (!hasSession && dto.pinsOverride !== undefined) {
-      throw new BadRequestException(
-        "pinsOverride 仅允许在传入 sessionId 时用于干跑覆盖模拟",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "pinsOverride 仅允许在传入 sessionId 时用于干跑覆盖模拟",
+      });
     }
 
     const reservedOutputTokens = this.normalizeReservedOutputTokens(
@@ -211,7 +210,9 @@ export class ContextPinsService {
     if (hasSession) {
       const trimmedSessionId = dto.sessionId!.trim();
       if (!isUuidShape(trimmedSessionId)) {
-        throw new BadRequestException("sessionId 必须是合法 UUID 格式");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "sessionId 必须是合法 UUID 格式",
+        });
       }
       const session = await this.requireSession(trimmedSessionId);
       assertAgentSessionAccess(viewer, session, { mode: "read" });
@@ -314,9 +315,9 @@ export class ContextPinsService {
       raw < MIN_RESERVED_OUTPUT_TOKENS ||
       raw > MAX_RESERVED_OUTPUT_TOKENS
     ) {
-      throw new BadRequestException(
-        `reservedOutputTokens 必须是 ${MIN_RESERVED_OUTPUT_TOKENS}–${MAX_RESERVED_OUTPUT_TOKENS} 之间的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `reservedOutputTokens 必须是 ${MIN_RESERVED_OUTPUT_TOKENS}–${MAX_RESERVED_OUTPUT_TOKENS} 之间的整数`,
+      });
     }
     return raw;
   }
@@ -328,9 +329,9 @@ export class ContextPinsService {
       raw.length === 0 ||
       raw.length > MAX_TARGET_WINDOWS_COUNT
     ) {
-      throw new BadRequestException(
-        `targetWindows 必须是 1–${MAX_TARGET_WINDOWS_COUNT} 个正整数构成的数组`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `targetWindows 必须是 1–${MAX_TARGET_WINDOWS_COUNT} 个正整数构成的数组`,
+      });
     }
     const out: number[] = [];
     for (const val of raw) {
@@ -340,9 +341,9 @@ export class ContextPinsService {
         val < MIN_TARGET_WINDOW_TOKENS ||
         val > MAX_TARGET_WINDOW_TOKENS
       ) {
-        throw new BadRequestException(
-          `targetWindows 每项必须是 ${MIN_TARGET_WINDOW_TOKENS}–${MAX_TARGET_WINDOW_TOKENS} 之间的整数`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `targetWindows 每项必须是 ${MIN_TARGET_WINDOW_TOKENS}–${MAX_TARGET_WINDOW_TOKENS} 之间的整数`,
+        });
       }
       out.push(val);
     }
@@ -354,12 +355,14 @@ export class ContextPinsService {
     updatedAt?: string,
   ): PinnedContextItem[] {
     if (!Array.isArray(rawItems)) {
-      throw new BadRequestException("置顶列表必须是数组");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "置顶列表必须是数组",
+      });
     }
     if (rawItems.length > MAX_PINNED_CONTEXT_ITEMS) {
-      throw new BadRequestException(
-        `单会话最多允许置顶 ${MAX_PINNED_CONTEXT_ITEMS} 项上下文`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `单会话最多允许置顶 ${MAX_PINNED_CONTEXT_ITEMS} 项上下文`,
+      });
     }
 
     const seenIds = new Set<string>();
@@ -368,56 +371,64 @@ export class ContextPinsService {
     for (let idx = 0; idx < rawItems.length; idx += 1) {
       const item = rawItems[idx];
       if (!item || typeof item !== "object" || Array.isArray(item)) {
-        throw new BadRequestException(`第 ${idx + 1} 条置顶项格式非法`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项格式非法`,
+        });
       }
 
       const id = typeof item.id === "string" ? item.id.trim() : "";
       if (!id || id.length > MAX_PINNED_ID_CHARS) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条置顶项的 id 必须为 1–${MAX_PINNED_ID_CHARS} 字符的非空字符串`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项的 id 必须为 1–${MAX_PINNED_ID_CHARS} 字符的非空字符串`,
+        });
       }
       if (seenIds.has(id)) {
-        throw new BadRequestException(`置顶项 id 重复：${id}`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `置顶项 id 重复：${id}`,
+        });
       }
 
       const kind = typeof item.kind === "string" ? item.kind.trim() : "";
       if (!PINNED_KIND_SET.has(kind)) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条置顶项的 kind 非法，允许值：${PINNED_CONTEXT_KINDS.join(", ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项的 kind 非法，允许值：${PINNED_CONTEXT_KINDS.join(", ")}`,
+        });
       }
 
       const priority =
         typeof item.priority === "string" ? item.priority.trim() : "";
       if (!PINNED_PRIORITY_SET.has(priority)) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条置顶项的 priority 非法，允许值：${PINNED_CONTEXT_PRIORITIES.join(", ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项的 priority 非法，允许值：${PINNED_CONTEXT_PRIORITIES.join(", ")}`,
+        });
       }
 
       if (typeof item.label !== "string") {
-        throw new BadRequestException(`第 ${idx + 1} 条置顶项缺少合法 label`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项缺少合法 label`,
+        });
       }
       const rawLabelTrimmed = item.label.trim();
       if (!rawLabelTrimmed || rawLabelTrimmed.length > MAX_PINNED_LABEL_CHARS) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条置顶项的 label 必须为 1–${MAX_PINNED_LABEL_CHARS} 字符`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项的 label 必须为 1–${MAX_PINNED_LABEL_CHARS} 字符`,
+        });
       }
 
       if (typeof item.content !== "string") {
-        throw new BadRequestException(`第 ${idx + 1} 条置顶项缺少合法 content`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项缺少合法 content`,
+        });
       }
       if (!item.content.trim()) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条置顶项的 content 不可为空`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项的 content 不可为空`,
+        });
       }
       if (item.content.length > MAX_PINNED_CONTENT_CHARS) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条置顶项的 content 长度不得超过 ${MAX_PINNED_CONTENT_CHARS} 字符`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条置顶项的 content 长度不得超过 ${MAX_PINNED_CONTENT_CHARS} 字符`,
+        });
       }
 
       // 先脱敏再按上限截断，避免截断破坏凭据模式
@@ -452,48 +463,50 @@ export class ContextPinsService {
     rawItems: PackPreviewItemInputDto[],
   ): ContextPackItemInput[] {
     if (!Array.isArray(rawItems)) {
-      throw new BadRequestException("items 必须是数组");
+      throw new AppError("STATUS_BAD_REQUEST", { detail: "items 必须是数组" });
     }
     if (rawItems.length > MAX_INLINE_PACK_ITEMS) {
-      throw new BadRequestException(
-        `items 最多支持 ${MAX_INLINE_PACK_ITEMS} 条内联上下文`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `items 最多支持 ${MAX_INLINE_PACK_ITEMS} 条内联上下文`,
+      });
     }
 
     const out: ContextPackItemInput[] = [];
     for (let idx = 0; idx < rawItems.length; idx += 1) {
       const item = rawItems[idx];
       if (!item || typeof item !== "object" || Array.isArray(item)) {
-        throw new BadRequestException(`第 ${idx + 1} 条内联项格式非法`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项格式非法`,
+        });
       }
 
       const id = typeof item.id === "string" ? item.id.trim() : "";
       if (!id || id.length > MAX_PINNED_ID_CHARS) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条内联项 id 必须为 1–${MAX_PINNED_ID_CHARS} 字符`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 id 必须为 1–${MAX_PINNED_ID_CHARS} 字符`,
+        });
       }
 
       const rawLabel = typeof item.label === "string" ? item.label.trim() : "";
       if (!rawLabel || rawLabel.length > MAX_PINNED_LABEL_CHARS) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条内联项 label 必须为 1–${MAX_PINNED_LABEL_CHARS} 字符`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 label 必须为 1–${MAX_PINNED_LABEL_CHARS} 字符`,
+        });
       }
 
       if (
         typeof item.layer !== "string" ||
         !CONTENT_LAYER_SET.has(item.layer)
       ) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条内联项 layer 非法，允许值：${CONTEXT_CONTENT_LAYER_KEYS.join(", ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 layer 非法，允许值：${CONTEXT_CONTENT_LAYER_KEYS.join(", ")}`,
+        });
       }
 
       if (typeof item.tier !== "string" || !PACK_TIER_SET.has(item.tier)) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条内联项 tier 非法，允许值：${CONTEXT_PACK_TIERS.join(", ")}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 tier 非法，允许值：${CONTEXT_PACK_TIERS.join(", ")}`,
+        });
       }
 
       if (
@@ -502,9 +515,9 @@ export class ContextPinsService {
         item.estimatedTokens < 0 ||
         item.estimatedTokens > MAX_TARGET_WINDOW_TOKENS
       ) {
-        throw new BadRequestException(
-          `第 ${idx + 1} 条内联项 estimatedTokens 必须是 0–${MAX_TARGET_WINDOW_TOKENS} 之间的整数`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 estimatedTokens 必须是 0–${MAX_TARGET_WINDOW_TOKENS} 之间的整数`,
+        });
       }
 
       if (
@@ -512,7 +525,9 @@ export class ContextPinsService {
         (typeof item.priority !== "string" ||
           !PINNED_PRIORITY_SET.has(item.priority))
       ) {
-        throw new BadRequestException(`第 ${idx + 1} 条内联项 priority 非法`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 priority 非法`,
+        });
       }
 
       if (
@@ -520,7 +535,9 @@ export class ContextPinsService {
         (typeof item.pinnedKind !== "string" ||
           !PINNED_KIND_SET.has(item.pinnedKind))
       ) {
-        throw new BadRequestException(`第 ${idx + 1} 条内联项 pinnedKind 非法`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `第 ${idx + 1} 条内联项 pinnedKind 非法`,
+        });
       }
 
       out.push({

@@ -75,7 +75,7 @@ export function SystemPythonSection({ state }: { state: ConfigState }) {
         {pyEnv ? (
           <div className="grid divide-y divide-border-subtle sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="space-y-1.5 px-4 py-3.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
+              <div className="flex items-center gap-1.5 text-ui-xs font-medium uppercase tracking-wider text-fg-subtle">
                 <StatusDot tone={pyEnv.uvPath || pyEnv.uvFromSystemEnv ? 'success' : pyEnv.uvStaticallyConfirmed === false ? 'neutral' : 'danger'} />
                 <span>uv</span>
               </div>
@@ -95,7 +95,7 @@ export function SystemPythonSection({ state }: { state: ConfigState }) {
             </div>
 
             <div className="space-y-1.5 px-4 py-3.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
+              <div className="flex items-center gap-1.5 text-ui-xs font-medium uppercase tracking-wider text-fg-subtle">
                 <StatusDot tone={!pyEnv.poolReadable ? 'danger' : pyEnv.poolEntries.length > 0 ? 'success' : 'neutral'} />
                 <span>{t('cfg.py.poolKey')}</span>
               </div>
@@ -111,7 +111,7 @@ export function SystemPythonSection({ state }: { state: ConfigState }) {
             </div>
 
             <div className="space-y-1.5 px-4 py-3.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
+              <div className="flex items-center gap-1.5 text-ui-xs font-medium uppercase tracking-wider text-fg-subtle">
                 <StatusDot tone={pyEnv.mirrorConfigured || pyEnv.pypiConfigured ? 'success' : 'neutral'} />
                 <span>{t('cfg.py.mirrorKey')}</span>
               </div>
@@ -136,6 +136,7 @@ export function SystemPythonSection({ state }: { state: ConfigState }) {
         title={t('settings.system.pythonAdvanced')}
         hint={t('settings.system.pythonAdvancedHint')}
         open={pythonAdvancedOpen}
+        reveal={Boolean(state.pendingField)}
         onOpenChange={setPythonAdvancedOpen}
         testId="settings-python-advanced"
       >

@@ -224,7 +224,10 @@ test.describe('B2 效率升级取证', () => {
     await page.locator('.ant-select-item-option', { hasText: '已暂停' }).click();
     await page.waitForTimeout(500);
 
-    // 保存为命名视图。
+    // 现行工具条把保存视图区按需收在「筛选视图」折叠触发器下
+    // （TaskListPage.tsx:865 / task-list/TaskListToolbar.tsx:21-34：click 切 expanded，
+    //  .task-list-views 的 hidden={!expanded}）；先展开再保存为命名视图。
+    await page.getByRole('button', { name: '筛选视图' }).click();
     await page.getByRole('button', { name: '保存视图' }).click();
     const nameInput = page.getByPlaceholder('视图名称');
     await expect(nameInput).toBeVisible();
@@ -240,7 +243,10 @@ test.describe('B2 效率升级取证', () => {
     const bareUrls = b2.taskRequests.map((u) => new URL(u).search);
     expect(bareUrls.join('&')).not.toContain('status=paused');
 
-    // 切换已保存视图（视图工具条 Select 有专属 testid，避开头部项目切换器与筛选 Select）。
+    // 切换已保存视图：TaskListToolbar 的 expanded 仅组件内 state，重新进入页面后
+    // 默认收起，须再次展开「筛选视图」；视图 Select 有专属 testid
+    // （components/views/SavedViewsBar.tsx:134），避开头部项目切换器与筛选 Select。
+    await page.getByRole('button', { name: '筛选视图' }).click();
     await page.getByTestId('saved-views-select').click();
     await page.locator('.ant-select-item-option', { hasText: '暂停备份' }).click();
     await page.waitForTimeout(600);

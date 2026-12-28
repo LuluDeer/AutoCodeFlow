@@ -1,13 +1,8 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
 import {
@@ -63,10 +58,14 @@ function normalizeRequiredString(
 ): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
-    throw new BadRequestException(`${field} must not be blank`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} must not be blank`,
+    });
   }
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(`${field} exceeds max length ${maxLen}`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} exceeds max length ${maxLen}`,
+    });
   }
   return trimmed;
 }
@@ -80,7 +79,9 @@ function normalizeOptionalString(
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(`${field} exceeds max length ${maxLen}`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} exceeds max length ${maxLen}`,
+    });
   }
   return trimmed;
 }
@@ -90,16 +91,22 @@ function normalizeOptionalPathPrefix(
 ): string | null {
   if (raw === null || raw === undefined) return null;
   if (raw.includes("\0")) {
-    throw new BadRequestException("pathPrefix must not contain NUL bytes");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "pathPrefix must not contain NUL bytes",
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   const normalized = normalizePosixPath(trimmed);
   if (!normalized) {
-    throw new BadRequestException("pathPrefix is invalid");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "pathPrefix is invalid",
+    });
   }
   if (normalized.length > 512) {
-    throw new BadRequestException("pathPrefix exceeds max length 512");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "pathPrefix exceeds max length 512",
+    });
   }
   return normalized;
 }
@@ -109,16 +116,22 @@ function normalizeOptionalHostPattern(
 ): string | null {
   if (raw === null || raw === undefined) return null;
   if (raw.includes("\0")) {
-    throw new BadRequestException("hostPattern must not contain NUL bytes");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "hostPattern must not contain NUL bytes",
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   const normalized = normalizeHostPattern(trimmed);
   if (!normalized) {
-    throw new BadRequestException("hostPattern is invalid");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "hostPattern is invalid",
+    });
   }
   if (normalized.length > 256) {
-    throw new BadRequestException("hostPattern exceeds max length 256");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "hostPattern exceeds max length 256",
+    });
   }
   return normalized;
 }
@@ -128,9 +141,9 @@ function validateScopeBinding(
   scopeId: string | null,
 ): string | null {
   if (scope === "global" && scopeId !== null) {
-    throw new BadRequestException(
-      "scopeId must be null or omitted when scope is 'global'",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "scopeId must be null or omitted when scope is 'global'",
+    });
   }
   return scopeId;
 }
@@ -251,7 +264,9 @@ export class PermissionRulesService {
   ): Promise<PermissionRuleDto> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`Permission rule ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Permission rule ${id} not found`,
+      });
     }
 
     const changedFields: string[] = [];
@@ -354,7 +369,9 @@ export class PermissionRulesService {
   ): Promise<DeletePermissionRuleResponseDto> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`Permission rule ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Permission rule ${id} not found`,
+      });
     }
 
     await this.repo.delete({ id });
@@ -377,14 +394,16 @@ export class PermissionRulesService {
   ): Promise<ReorderPermissionRulesResponseDto> {
     const ids = dto.orderedIds;
     if (!Array.isArray(ids) || ids.length === 0) {
-      throw new BadRequestException("orderedIds must be a non-empty array");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "orderedIds must be a non-empty array",
+      });
     }
 
     const uniqueIds = new Set(ids);
     if (uniqueIds.size !== ids.length) {
-      throw new BadRequestException(
-        "orderedIds must not contain duplicate rule IDs",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "orderedIds must not contain duplicate rule IDs",
+      });
     }
 
     const found = await this.repo.find({
@@ -393,9 +412,9 @@ export class PermissionRulesService {
     const foundIds = new Set(found.map((r) => r.id));
     const missingIds = ids.filter((id) => !foundIds.has(id));
     if (missingIds.length > 0) {
-      throw new NotFoundException(
-        `Permission rules not found: ${missingIds.join(", ")}`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Permission rules not found: ${missingIds.join(", ")}`,
+      });
     }
 
     const applyUpdates = async (

@@ -9,10 +9,14 @@
 import { EventEmitter } from 'events';
 import * as childProcess from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 
 jest.mock('child_process');
+
+// 仅替换 existsSync 为可编排桩，其余 fs 能力保持真实（供其他用例建临时文件）。
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs') as typeof import('fs');
+  return { ...actual, existsSync: jest.fn(actual.existsSync) };
+});
 
 const mockConfig = {
   workDir: '/tmp/test-workdir',
@@ -338,7 +342,8 @@ describe('P0: buildTaskSandboxArgv bwrap sandbox masking', () => {
     const taskNodeMods = '/data/autocodeflow/tasks/.node_modules/task-42/node_modules';
 
     const out = buildTaskSandboxArgv(venvBin, ['main.py'], wd, {
-      env: { NODE_PATH: `${taskNodeMods}${path.delimiter}/usr/lib/node_modules` },
+      // bwrap 只在 POSIX 平台运行，NODE_PATH 语义固定为冒号分隔（不随宿主平台变化）。
+      env: { NODE_PATH: `${taskNodeMods}:/usr/lib/node_modules` },
       executorRoot: '/nonexistent-executor-root',
     });
 
@@ -366,20 +371,25 @@ describe('P0: buildTaskSandboxArgv bwrap sandbox masking', () => {
   });
 
   it('masks <executorRoot>/.env with --ro-bind /dev/null <envPath> when it exists', () => {
-    const tmpExecRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-bwrap-env-'));
-    const envPath = path.join(tmpExecRoot, '.env');
+    // 探测走宿主 fs.existsSync；用 POSIX 路径模拟 bwrap 的真实运行环境，跨宿主一致。
+    const executorRoot = '/fake-executor-root';
+    const envPath = `${executorRoot}/.env`;
+    const wd = '/data/autocodeflow/tasks/exec-env-mask';
+    let envExists = false;
+    const existsMock = fs.existsSync as jest.Mock;
+    const actualExists = (jest.requireActual('fs') as typeof import('fs')).existsSync;
+    existsMock.mockImplementation((candidate: fs.PathLike) => envExists && String(candidate) === envPath);
     try {
-      const wd = '/data/autocodeflow/tasks/exec-env-mask';
       // Before `.env` exists: no /dev/null mask emitted for it.
       const withoutEnv = buildTaskSandboxArgv('node', ['a.js'], wd, {
-        executorRoot: tmpExecRoot,
+        executorRoot,
       });
       expect(withoutEnv.args).not.toContain(envPath);
 
       // Once `.env` exists: masked via `--ro-bind /dev/null <envPath>`.
-      fs.writeFileSync(envPath, 'EXECUTOR_SECRET=topsecret\n');
+      envExists = true;
       const withEnv = buildTaskSandboxArgv('node', ['a.js'], wd, {
-        executorRoot: tmpExecRoot,
+        executorRoot,
       });
       const devNullIdx = withEnv.args.indexOf('/dev/null');
       expect(devNullIdx).toBeGreaterThan(-1);
@@ -389,7 +399,7 @@ describe('P0: buildTaskSandboxArgv bwrap sandbox masking', () => {
         envPath,
       ]);
     } finally {
-      fs.rmSync(tmpExecRoot, { recursive: true, force: true });
+      existsMock.mockImplementation(actualExists);
     }
   });
 });

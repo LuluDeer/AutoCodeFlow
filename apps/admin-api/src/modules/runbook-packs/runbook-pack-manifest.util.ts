@@ -1,6 +1,6 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 953 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { BadRequestException } from "@nestjs/common";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { AppError } from "../../common/errors/app-error";
 
 export const ACF_RUNBOOK_PACK_SCHEMA = "acf-runbook-pack/1" as const;
 
@@ -226,9 +226,9 @@ export function assertNoPrototypeKeys(
   depth = 0,
 ): void {
   if (depth > MAX_MANIFEST_WALK_DEPTH) {
-    throw new BadRequestException(
-      `${path} exceeds maximum nesting depth (${MAX_MANIFEST_WALK_DEPTH}).`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${path} exceeds maximum nesting depth (${MAX_MANIFEST_WALK_DEPTH}).`,
+    });
   }
   if (value === null || typeof value !== "object") {
     return;
@@ -242,9 +242,9 @@ export function assertNoPrototypeKeys(
   const ownKeys = Object.getOwnPropertyNames(value);
   for (const key of ownKeys) {
     if (PROTOTYPE_POLLUTION_KEYS.has(key)) {
-      throw new BadRequestException(
-        `${path} contains forbidden prototype key "${key}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${path} contains forbidden prototype key "${key}".`,
+      });
     }
     const child = (value as Record<string, unknown>)[key];
     assertNoPrototypeKeys(child, `${path}.${key}`, depth + 1);
@@ -301,13 +301,15 @@ function requireNonEmptyString(
   maxLength: number,
 ): string {
   if (typeof value !== "string") {
-    throw new BadRequestException(`${field} must be a non-empty string.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} must be a non-empty string.`,
+    });
   }
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > maxLength) {
-    throw new BadRequestException(
-      `${field} must be 1..${maxLength} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} must be 1..${maxLength} characters.`,
+    });
   }
   return trimmed;
 }
@@ -324,12 +326,14 @@ function normalizeStringArray(
 ): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
-    throw new BadRequestException(`${field} must be an array of strings.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} must be an array of strings.`,
+    });
   }
   if (value.length > options.maxItems) {
-    throw new BadRequestException(
-      `${field} cannot exceed ${options.maxItems} items.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} cannot exceed ${options.maxItems} items.`,
+    });
   }
   const deduped = new Set<string>();
   for (let i = 0; i < value.length; i += 1) {
@@ -352,15 +356,17 @@ function cloneSafeRecord(
   field: string,
 ): Record<string, unknown> {
   if (!isPlainObject(value)) {
-    throw new BadRequestException(`${field} must be a plain object.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${field} must be a plain object.`,
+    });
   }
   assertNoPrototypeKeys(value, field);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(k)) {
-      throw new BadRequestException(
-        `${field} contains forbidden prototype key "${k}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} contains forbidden prototype key "${k}".`,
+      });
     }
     if (v !== undefined) {
       out[k] = v;
@@ -374,9 +380,9 @@ function normalizeDeclaredSurface(raw: unknown): RunbookPackDeclaredSurface {
     return { tools: [], egressHosts: [], envKeys: [], dangerousFlags: [] };
   }
   if (!isPlainObject(raw)) {
-    throw new BadRequestException(
-      "manifest.declaredSurface must be an object.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "manifest.declaredSurface must be an object.",
+    });
   }
   const allowedKeys = new Set([
     "tools",
@@ -386,9 +392,9 @@ function normalizeDeclaredSurface(raw: unknown): RunbookPackDeclaredSurface {
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowedKeys.has(key)) {
-      throw new BadRequestException(
-        `manifest.declaredSurface contains unknown key "${key}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.declaredSurface contains unknown key "${key}".`,
+      });
     }
   }
   return {
@@ -418,19 +424,21 @@ function normalizeDeclaredSurface(raw: unknown): RunbookPackDeclaredSurface {
 function normalizeParameters(raw: unknown): RunbookPackParameterSpec[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException("manifest.parameters must be an array.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "manifest.parameters must be an array.",
+    });
   }
   if (raw.length > MAX_PARAMETERS_PER_PACK) {
-    throw new BadRequestException(
-      `manifest.parameters cannot exceed ${MAX_PARAMETERS_PER_PACK} items.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.parameters cannot exceed ${MAX_PARAMETERS_PER_PACK} items.`,
+    });
   }
   const seen = new Set<string>();
   return raw.map((item, idx) => {
     if (!isPlainObject(item)) {
-      throw new BadRequestException(
-        `manifest.parameters[${idx}] must be an object.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.parameters[${idx}] must be an object.`,
+      });
     }
     const key = requireNonEmptyString(
       item.key,
@@ -438,14 +446,14 @@ function normalizeParameters(raw: unknown): RunbookPackParameterSpec[] {
       64,
     );
     if (!PARAM_KEY_RE.test(key)) {
-      throw new BadRequestException(
-        `manifest.parameters[${idx}].key "${key}" must match ${PARAM_KEY_RE.source}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.parameters[${idx}].key "${key}" must match ${PARAM_KEY_RE.source}.`,
+      });
     }
     if (seen.has(key)) {
-      throw new BadRequestException(
-        `manifest.parameters contains duplicate key "${key}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.parameters contains duplicate key "${key}".`,
+      });
     }
     seen.add(key);
 
@@ -460,15 +468,15 @@ function normalizeParameters(raw: unknown): RunbookPackParameterSpec[] {
         : typeof item.description === "string"
           ? item.description.trim().slice(0, 500)
           : (() => {
-              throw new BadRequestException(
-                `manifest.parameters[${idx}].description must be a string.`,
-              );
+              throw new AppError("STATUS_BAD_REQUEST", {
+                detail: `manifest.parameters[${idx}].description must be a string.`,
+              });
             })();
     const type = item.type as RunbookPackParamType;
     if (!RUNBOOK_PACK_PARAM_TYPES.includes(type)) {
-      throw new BadRequestException(
-        `manifest.parameters[${idx}].type must be one of ${RUNBOOK_PACK_PARAM_TYPES.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.parameters[${idx}].type must be one of ${RUNBOOK_PACK_PARAM_TYPES.join(", ")}.`,
+      });
     }
     const required = Boolean(item.required ?? false);
     const spec: RunbookPackParameterSpec = {
@@ -480,23 +488,23 @@ function normalizeParameters(raw: unknown): RunbookPackParameterSpec[] {
     };
     if (item.defaultValue !== undefined) {
       if (type === "string" && typeof item.defaultValue !== "string") {
-        throw new BadRequestException(
-          `manifest.parameters[${idx}].defaultValue must be a string.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `manifest.parameters[${idx}].defaultValue must be a string.`,
+        });
       }
       if (
         type === "number" &&
         (typeof item.defaultValue !== "number" ||
           !Number.isFinite(item.defaultValue))
       ) {
-        throw new BadRequestException(
-          `manifest.parameters[${idx}].defaultValue must be a finite number.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `manifest.parameters[${idx}].defaultValue must be a finite number.`,
+        });
       }
       if (type === "boolean" && typeof item.defaultValue !== "boolean") {
-        throw new BadRequestException(
-          `manifest.parameters[${idx}].defaultValue must be a boolean.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `manifest.parameters[${idx}].defaultValue must be a boolean.`,
+        });
       }
       spec.defaultValue = item.defaultValue as string | number | boolean;
     }
@@ -514,19 +522,21 @@ function normalizeParameters(raw: unknown): RunbookPackParameterSpec[] {
 function normalizeRoleSpecs(raw: unknown): RunbookPackRoleSpec[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException("manifest.roleSpecs must be an array.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "manifest.roleSpecs must be an array.",
+    });
   }
   if (raw.length > MAX_ROLE_SPECS_PER_PACK) {
-    throw new BadRequestException(
-      `manifest.roleSpecs cannot exceed ${MAX_ROLE_SPECS_PER_PACK} items.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.roleSpecs cannot exceed ${MAX_ROLE_SPECS_PER_PACK} items.`,
+    });
   }
   const seen = new Set<string>();
   return raw.map((item, idx) => {
     if (!isPlainObject(item)) {
-      throw new BadRequestException(
-        `manifest.roleSpecs[${idx}] must be an object.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.roleSpecs[${idx}] must be an object.`,
+      });
     }
     const roleKey = requireNonEmptyString(
       item.roleKey,
@@ -534,14 +544,14 @@ function normalizeRoleSpecs(raw: unknown): RunbookPackRoleSpec[] {
       64,
     ).toLowerCase();
     if (!ROLE_OR_TRIGGER_KEY_RE.test(roleKey)) {
-      throw new BadRequestException(
-        `manifest.roleSpecs[${idx}].roleKey "${roleKey}" is invalid.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.roleSpecs[${idx}].roleKey "${roleKey}" is invalid.`,
+      });
     }
     if (seen.has(roleKey)) {
-      throw new BadRequestException(
-        `manifest.roleSpecs contains duplicate roleKey "${roleKey}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.roleSpecs contains duplicate roleKey "${roleKey}".`,
+      });
     }
     seen.add(roleKey);
 
@@ -560,9 +570,9 @@ function normalizeRoleSpecs(raw: unknown): RunbookPackRoleSpec[] {
           );
     const grade = (item.grade ?? "L2") as "L1" | "L2" | "L3";
     if (!["L1", "L2", "L3"].includes(grade)) {
-      throw new BadRequestException(
-        `manifest.roleSpecs[${idx}].grade must be L1, L2, or L3.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.roleSpecs[${idx}].grade must be L1, L2, or L3.`,
+      });
     }
     const summary = requireNonEmptyString(
       item.summary,
@@ -577,9 +587,9 @@ function normalizeRoleSpecs(raw: unknown): RunbookPackRoleSpec[] {
     const defaultPermissionProfile = (item.defaultPermissionProfile ??
       "read_only") as RunbookPackPermissionProfile;
     if (!RUNBOOK_PACK_PERMISSION_PROFILES.includes(defaultPermissionProfile)) {
-      throw new BadRequestException(
-        `manifest.roleSpecs[${idx}].defaultPermissionProfile must be one of ${RUNBOOK_PACK_PERMISSION_PROFILES.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.roleSpecs[${idx}].defaultPermissionProfile must be one of ${RUNBOOK_PACK_PERMISSION_PROFILES.join(", ")}.`,
+      });
     }
     return {
       roleKey,
@@ -605,21 +615,21 @@ function normalizeRoleSpecs(raw: unknown): RunbookPackRoleSpec[] {
 function normalizeTriggerTemplates(raw: unknown): RunbookPackTriggerTemplate[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException(
-      "manifest.triggerTemplates must be an array.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "manifest.triggerTemplates must be an array.",
+    });
   }
   if (raw.length > MAX_TRIGGER_TEMPLATES_PER_PACK) {
-    throw new BadRequestException(
-      `manifest.triggerTemplates cannot exceed ${MAX_TRIGGER_TEMPLATES_PER_PACK} items.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.triggerTemplates cannot exceed ${MAX_TRIGGER_TEMPLATES_PER_PACK} items.`,
+    });
   }
   const seen = new Set<string>();
   return raw.map((item, idx) => {
     if (!isPlainObject(item)) {
-      throw new BadRequestException(
-        `manifest.triggerTemplates[${idx}] must be an object.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.triggerTemplates[${idx}] must be an object.`,
+      });
     }
     const key = requireNonEmptyString(
       item.key,
@@ -627,21 +637,21 @@ function normalizeTriggerTemplates(raw: unknown): RunbookPackTriggerTemplate[] {
       64,
     ).toLowerCase();
     if (!ROLE_OR_TRIGGER_KEY_RE.test(key)) {
-      throw new BadRequestException(
-        `manifest.triggerTemplates[${idx}].key "${key}" is invalid.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.triggerTemplates[${idx}].key "${key}" is invalid.`,
+      });
     }
     if (seen.has(key)) {
-      throw new BadRequestException(
-        `manifest.triggerTemplates contains duplicate key "${key}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.triggerTemplates contains duplicate key "${key}".`,
+      });
     }
     seen.add(key);
 
     if (item.initialEnabled !== undefined && item.initialEnabled !== false) {
-      throw new BadRequestException(
-        `manifest.triggerTemplates[${idx}].initialEnabled must be false (triggers cannot auto-enable on install).`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.triggerTemplates[${idx}].initialEnabled must be false (triggers cannot auto-enable on install).`,
+      });
     }
 
     const name = requireNonEmptyString(
@@ -651,9 +661,9 @@ function normalizeTriggerTemplates(raw: unknown): RunbookPackTriggerTemplate[] {
     );
     const kind = item.kind as RunbookPackTriggerKind;
     if (!RUNBOOK_PACK_TRIGGER_KINDS.includes(kind)) {
-      throw new BadRequestException(
-        `manifest.triggerTemplates[${idx}].kind must be one of ${RUNBOOK_PACK_TRIGGER_KINDS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.triggerTemplates[${idx}].kind must be one of ${RUNBOOK_PACK_TRIGGER_KINDS.join(", ")}.`,
+      });
     }
     const filterSummary = requireNonEmptyString(
       item.filterSummary,
@@ -703,21 +713,21 @@ function normalizeTriggerTemplates(raw: unknown): RunbookPackTriggerTemplate[] {
 
 function normalizeSopTemplates(raw: unknown): RunbookPackSopTemplate[] {
   if (!Array.isArray(raw) || raw.length === 0) {
-    throw new BadRequestException(
-      "manifest.sopTemplates must be a non-empty array.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "manifest.sopTemplates must be a non-empty array.",
+    });
   }
   if (raw.length > MAX_SOP_TEMPLATES_PER_PACK) {
-    throw new BadRequestException(
-      `manifest.sopTemplates cannot exceed ${MAX_SOP_TEMPLATES_PER_PACK} items.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.sopTemplates cannot exceed ${MAX_SOP_TEMPLATES_PER_PACK} items.`,
+    });
   }
   const seen = new Set<string>();
   return raw.map((item, idx) => {
     if (!isPlainObject(item)) {
-      throw new BadRequestException(
-        `manifest.sopTemplates[${idx}] must be an object.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.sopTemplates[${idx}] must be an object.`,
+      });
     }
     const slug = requireNonEmptyString(
       item.slug,
@@ -725,21 +735,21 @@ function normalizeSopTemplates(raw: unknown): RunbookPackSopTemplate[] {
       128,
     ).toLowerCase();
     if (!SOP_SLUG_RE.test(slug)) {
-      throw new BadRequestException(
-        `manifest.sopTemplates[${idx}].slug "${slug}" must match ${SOP_SLUG_RE.source}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.sopTemplates[${idx}].slug "${slug}" must match ${SOP_SLUG_RE.source}.`,
+      });
     }
     if (seen.has(slug)) {
-      throw new BadRequestException(
-        `manifest.sopTemplates contains duplicate slug "${slug}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.sopTemplates contains duplicate slug "${slug}".`,
+      });
     }
     seen.add(slug);
 
     if (item.initialStatus !== undefined && item.initialStatus !== "draft") {
-      throw new BadRequestException(
-        `manifest.sopTemplates[${idx}].initialStatus must be "draft" (SOPs cannot auto-publish on install).`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.sopTemplates[${idx}].initialStatus must be "draft" (SOPs cannot auto-publish on install).`,
+      });
     }
 
     const title = requireNonEmptyString(
@@ -786,21 +796,23 @@ export function normalizeAndValidatePackManifest(
   raw: unknown,
 ): NormalizedPackManifestResult {
   if (!isPlainObject(raw)) {
-    throw new BadRequestException("manifest must be a plain JSON object.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "manifest must be a plain JSON object.",
+    });
   }
   assertNoPrototypeKeys(raw, "manifest");
 
   const rawBytes = Buffer.byteLength(JSON.stringify(raw), "utf8");
   if (rawBytes > MAX_MANIFEST_BYTES) {
-    throw new BadRequestException(
-      `manifest size (${rawBytes} bytes) exceeds limit (${MAX_MANIFEST_BYTES} bytes).`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest size (${rawBytes} bytes) exceeds limit (${MAX_MANIFEST_BYTES} bytes).`,
+    });
   }
 
   if (raw.schema !== ACF_RUNBOOK_PACK_SCHEMA) {
-    throw new BadRequestException(
-      `manifest.schema must be "${ACF_RUNBOOK_PACK_SCHEMA}".`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.schema must be "${ACF_RUNBOOK_PACK_SCHEMA}".`,
+    });
   }
 
   const slug = requireNonEmptyString(
@@ -809,16 +821,16 @@ export function normalizeAndValidatePackManifest(
     120,
   ).toLowerCase();
   if (!PACK_SLUG_RE.test(slug)) {
-    throw new BadRequestException(
-      `manifest.slug "${slug}" must be 3..120 lowercase alphanumeric/hyphen characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.slug "${slug}" must be 3..120 lowercase alphanumeric/hyphen characters.`,
+    });
   }
 
   const version = requireNonEmptyString(raw.version, "manifest.version", 40);
   if (!SEMVER_RE.test(version)) {
-    throw new BadRequestException(
-      `manifest.version "${version}" must follow semver (e.g. 1.0.0).`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.version "${version}" must follow semver (e.g. 1.0.0).`,
+    });
   }
 
   const name = requireNonEmptyString(raw.name, "manifest.name", 180);
@@ -829,9 +841,9 @@ export function normalizeAndValidatePackManifest(
     40,
   ).toLowerCase() as RunbookPackCategory;
   if (!RUNBOOK_PACK_CATEGORIES.includes(category)) {
-    throw new BadRequestException(
-      `manifest.category must be one of: ${RUNBOOK_PACK_CATEGORIES.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `manifest.category must be one of: ${RUNBOOK_PACK_CATEGORIES.join(", ")}.`,
+    });
   }
 
   const description =
@@ -840,9 +852,9 @@ export function normalizeAndValidatePackManifest(
       : typeof raw.description === "string"
         ? raw.description.trim().slice(0, 2000)
         : (() => {
-            throw new BadRequestException(
-              "manifest.description must be a string.",
-            );
+            throw new AppError("STATUS_BAD_REQUEST", {
+              detail: "manifest.description must be a string.",
+            });
           })();
 
   const manifest: RunbookPackManifest = {
@@ -953,9 +965,10 @@ export function normalizeSlugPrefix(raw?: string | null): string | null {
   const trimmed = raw.trim().toLowerCase();
   if (trimmed.length === 0) return null;
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(trimmed)) {
-    throw new BadRequestException(
-      "slugPrefix must be 1..40 lowercase alphanumeric/hyphen characters starting with a letter or digit.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "slugPrefix must be 1..40 lowercase alphanumeric/hyphen characters starting with a letter or digit.",
+    });
   }
   return trimmed.replace(/-+$/, "");
 }
@@ -985,7 +998,9 @@ export function resolvePackParameters(
 } {
   if (provided !== undefined && provided !== null) {
     if (!isPlainObject(provided)) {
-      throw new BadRequestException("params must be a plain key-value object.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "params must be a plain key-value object.",
+      });
     }
     assertNoPrototypeKeys(provided, "params");
   }
@@ -1006,24 +1021,28 @@ export function resolvePackParameters(
       const val = provided[spec.key];
       if (spec.type === "string") {
         if (typeof val !== "string") {
-          throw new BadRequestException(`params.${spec.key} must be a string.`);
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `params.${spec.key} must be a string.`,
+          });
         }
         if (val.length > MAX_PARAM_STRING_LENGTH) {
-          throw new BadRequestException(
-            `params.${spec.key} must be at most ${MAX_PARAM_STRING_LENGTH} characters.`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `params.${spec.key} must be at most ${MAX_PARAM_STRING_LENGTH} characters.`,
+          });
         }
       }
       if (
         spec.type === "number" &&
         (typeof val !== "number" || !Number.isFinite(val))
       ) {
-        throw new BadRequestException(
-          `params.${spec.key} must be a finite number.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `params.${spec.key} must be a finite number.`,
+        });
       }
       if (spec.type === "boolean" && typeof val !== "boolean") {
-        throw new BadRequestException(`params.${spec.key} must be a boolean.`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `params.${spec.key} must be a boolean.`,
+        });
       }
       resolved[spec.key] = val;
     } else if (spec.defaultValue !== undefined) {

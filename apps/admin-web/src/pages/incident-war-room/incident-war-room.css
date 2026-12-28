@@ -49,19 +49,18 @@
   border: 1px solid var(--acf-color-border);
   background: var(--acf-color-surface);
   color: var(--acf-color-text);
+  box-shadow: none;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: var(--acf-space-2);
   transition: border-color var(--acf-dur-fast) var(--acf-ease),
-    background-color var(--acf-dur-fast) var(--acf-ease),
-    box-shadow var(--acf-dur-fast) var(--acf-ease);
+    background-color var(--acf-dur-fast) var(--acf-ease);
 }
 
 .acf-war-room-card:hover {
   border-color: var(--acf-color-link);
   background: var(--acf-color-table-row-hover);
-  box-shadow: var(--acf-shadow-1);
 }
 
 .acf-war-room-card:focus-visible {
@@ -72,7 +71,6 @@
 .acf-war-room-card--selected {
   border-color: var(--acf-color-link);
   background: var(--acf-color-accent-soft);
-  box-shadow: var(--acf-shadow-1);
 }
 
 .acf-war-room-card-top {
@@ -370,6 +368,13 @@
   background: var(--acf-color-surface);
   transition: border-color var(--acf-dur-fast) var(--acf-ease),
     background-color var(--acf-dur-fast) var(--acf-ease);
+}
+
+/* 右侧图标按钮不能参与 flex 收缩：AntD 给 .ant-btn-sm.ant-btn-icon-only 的宽度是
+   --ant-control-height-sm（26px），但默认 flex-shrink:1 会在窄卡片里被左侧长文本
+   压到 19.5px（低于 24px 触控下限）。锁定不收缩，保留 AntD 原始 26px 宽度。 */
+.acf-war-action-row > .ant-btn {
+  flex-shrink: 0;
 }
 
 .acf-war-action-row--done {

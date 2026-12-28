@@ -236,5 +236,26 @@ const record = (id, status = 'success') => ({ executionId: id, status, taskName:
   eq(byTestId(tree, 'history-v2-retry'), null, '补刷成功后错误条消失');
 }
 
+// 搜索、状态筛选和详情始终指向同一次执行；切换结果不能复用旧日志。
+{
+  const { api, state } = makeApi();
+  globalThis.window = { electronAPI: api };
+  const mounted = mount();
+  state.pending[0].resolve([record('ok'), { ...record('err', 'failed'), errorMessage: 'connection reset' }]);
+  await settle();
+  const rail = () => byType(mounted.render(), HistoryRail).props;
+  const detail = () => byType(mounted.render(), HistoryDetail).props;
+  detail().onToggleLog();
+  eq(detail().logOpen, true, '选中记录可以展开日志');
+  rail().onStatus('failed');
+  eq(rail().selectedId, 'err', '筛选首条为选中项');
+  eq(detail().record.errorMessage, 'connection reset', '失败详情提供诊断信息');
+  eq(detail().logOpen, false, '不能在另一条记录下显示旧日志');
+  rail().onQuery('no-match');
+  eq(detail().record, null, '无匹配不展示其他记录');
+  rail().onClearFilters();
+  eq(detail().record.executionId, 'ok', '清除筛选回到原选中记录');
+}
+
 delete globalThis.window;
 console.log(`HISTORY V2 LOAD SELFTEST: ${checks} checks passed`);

@@ -1,13 +1,8 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
@@ -85,12 +80,14 @@ function requireNonEmptyText(
 ): string {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) {
-    throw new BadRequestException(`${fieldLabel} must not be empty.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not be empty.`,
+    });
   }
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   return trimmed;
 }
@@ -104,9 +101,9 @@ function normalizeOptionalText(
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   return trimmed;
 }
@@ -119,7 +116,9 @@ function normalizeOptionalUuid(
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (!isUuidShape(trimmed)) {
-    throw new BadRequestException(`${fieldLabel} must be a valid UUID shape.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a valid UUID shape.`,
+    });
   }
   return trimmed.toLowerCase();
 }
@@ -132,9 +131,9 @@ function validatePriority(raw: number | undefined): number {
     value < ESCALATION_RULE_MIN_PRIORITY ||
     value > ESCALATION_RULE_MAX_PRIORITY
   ) {
-    throw new BadRequestException(
-      `priority must be an integer between ${ESCALATION_RULE_MIN_PRIORITY} and ${ESCALATION_RULE_MAX_PRIORITY}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `priority must be an integer between ${ESCALATION_RULE_MIN_PRIORITY} and ${ESCALATION_RULE_MAX_PRIORITY}.`,
+    });
   }
   return value;
 }
@@ -260,9 +259,9 @@ export class ApprovalEscalationEngineService {
   ): Promise<ApprovalEscalationRuleDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(
-        `Approval escalation rule "${id}" not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Approval escalation rule "${id}" not found.`,
+      });
     }
 
     const changedFields: string[] = [];
@@ -337,9 +336,9 @@ export class ApprovalEscalationEngineService {
   ): Promise<DeleteApprovalEscalationRuleResponseDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(
-        `Approval escalation rule "${id}" not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Approval escalation rule "${id}" not found.`,
+      });
     }
 
     await this.ruleRepo.delete(existing.id);
@@ -370,18 +369,18 @@ export class ApprovalEscalationEngineService {
         normalizedRisk,
       )
     ) {
-      throw new BadRequestException(
-        `Invalid riskLevel "${dto.riskLevel}". Allowed values: ${APPROVAL_ESCALATION_RISK_LEVELS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid riskLevel "${dto.riskLevel}". Allowed values: ${APPROVAL_ESCALATION_RISK_LEVELS.join(", ")}.`,
+      });
     }
 
     let simulatedDate = now;
     if (dto.simulatedAt !== undefined) {
       const parsed = new Date(dto.simulatedAt);
       if (!Number.isFinite(parsed.getTime())) {
-        throw new BadRequestException(
-          "simulatedAt must be a valid ISO8601 timestamp.",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "simulatedAt must be a valid ISO8601 timestamp.",
+        });
       }
       simulatedDate = parsed;
     }

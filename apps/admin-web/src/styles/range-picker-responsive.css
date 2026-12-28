@@ -1,0 +1,99 @@
+/* 范围弹层上下都放不下时，触发器仍会对齐输入框，将部分日期推出视口。
+   窄屏和横屏短窗改用视口内的独立面板，保留双月、预设及时间栏。 */
+@media (max-width: 680px), (max-height: 540px) {
+  .ant-picker-dropdown:has(.ant-picker-range-wrapper) {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: auto;
+    width: max-content;
+    min-width: 0 !important;
+    height: max-content;
+    padding: 0;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-range-arrow {
+    display: none !important;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-panel-container {
+    max-height: calc(100dvh - 48px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* 横屏时先滚动日期内容，不让确定按钮落在面板裁切线下。 */
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    background-color: var(--ant-color-bg-elevated, var(--cx-surface)) !important;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-ok {
+    min-width: 48px;
+    min-height: 40px;
+  }
+}
+
+@media (min-width: 681px) and (max-height: 440px) {
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-date-panel .ant-picker-cell {
+    padding-block: 2px;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-time-panel-column {
+    max-height: 228px;
+  }
+}
+
+@media (max-width: 680px) {
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-panel-container {
+    width: min(440px, 100vw - 24px);
+    max-height: min(680px, 100dvh - 48px);
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper :is(.ant-picker-panel-layout, .ant-picker-panels) {
+    flex-direction: column;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-presets {
+    flex: none;
+    max-width: none;
+    border-inline-end: 0;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-presets ul {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-presets ul > li {
+    flex: auto;
+    margin-block: 0 !important;
+    text-align: center;
+    line-height: 40px;
+    padding-inline: 4px !important;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper :is(.ant-picker-panel, .ant-picker-date-panel) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-date-panel .ant-picker-body {
+    padding-inline: 4px;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-date-panel .ant-picker-content {
+    width: 100%;
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-time-panel-column {
+    width: clamp(34px, 10vw, 48px);
+  }
+
+  .ant-picker-dropdown .ant-picker-range-wrapper .ant-picker-time-panel-cell-inner {
+    text-align: center;
+    padding-inline: 0;
+  }
+}

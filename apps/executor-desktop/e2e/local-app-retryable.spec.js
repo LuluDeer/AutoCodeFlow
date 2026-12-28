@@ -23,6 +23,7 @@
 //  · connection-api.ts:367 controlNoticeKey
 //  · main/local-app-control.ts:29 RETRYABLE_STOPPING_STATUS = 503 / retryableOf
 //  · main/executor-process.ts:219 端口被健康实例占用 ⇒ attach 不 spawn
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

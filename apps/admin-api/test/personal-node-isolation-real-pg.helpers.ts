@@ -38,6 +38,7 @@ import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/179000
 import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
 import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
 import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
+import { AddNodePairingAndCommandSurface1790000000426 } from "../src/migrations/1790000000426-AddNodePairingAndCommandSurface";
 
 function readRootEnv(): Record<string, string> {
   const file = path.resolve(__dirname, "../../../.env");
@@ -108,6 +109,7 @@ export async function initSchema(qr: QueryRunner): Promise<void> {
     new AddBacklogReenqueueCount1790000000099(),
     new AddSubagentTimeoutAt1790000000337(),
     new AddAgentSessionTitleMeta1790000000347(),
+    new AddNodePairingAndCommandSurface1790000000426(),
   ];
   for (const migration of migrations) await migration.up(qr);
 }

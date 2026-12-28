@@ -25,6 +25,7 @@ import { agentToolStatusLabel, agentToolTierLabel } from '../../utils/agent-labe
 import { AGENT_TOOL_STATUS_COLOR } from '../../utils/status-color';
 import { argsEntries } from '../../utils/toolArgs';
 import ToolArgsView from '../../components/ToolArgsView';
+import { detailName } from './DetailColumns';
 
 const { Text, Paragraph } = Typography;
 
@@ -82,11 +83,11 @@ export function buildToolColumns(t: import('i18next').TFunction): ColumnsType<Ag
       dataIndex: 'toolName',
       width: 180,
       render: (v: string, c) => (
-        <Space size={4}>
+        <Space size={4} wrap>
           <Tag color={AGENT_TOOL_STATUS_COLOR[c.status] ?? 'default'}>
             {agentToolStatusLabel(c.status, t)}
           </Tag>
-          <Text style={{ fontSize: 12 }}>{v}</Text>
+          <Text style={{ fontSize: 12 }}>{detailName(v, t)}</Text>
         </Space>
       ),
     },

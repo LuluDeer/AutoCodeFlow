@@ -244,7 +244,9 @@ describe('InlineChartCard — SVG rendering, tooltips, legend & Copy CSV', () =>
         ['Week,Prompt,Completion', 'W1,1200,450', 'W2,2400,890', 'W3,1900,720'].join('\n'),
       );
     });
-    expect(screen.getByTestId('inline-chart-copy-csv').getAttribute('data-copied')).toBe('true');
+    await waitFor(() => {
+      expect(screen.getByTestId('inline-chart-copy-csv').getAttribute('data-copied')).toBe('true');
+    });
   });
 
   it('renders graceful error fallback for invalid JSON and allows viewing raw source', () => {

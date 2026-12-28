@@ -379,18 +379,18 @@ export function StepActionMenu({
   return (
     <details
       ref={handleStepMenuRef}
-      className="relative inline-block shrink-0"
+      className="group relative inline-block shrink-0"
       data-testid="step-action-menu-root"
       onToggle={handleStepMenuToggle}
     >
       <summary
-        className="inline-flex h-6 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-muted hover:bg-subtle hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden"
+        className="inline-flex h-6 min-h-[var(--control-h-xs)] cursor-pointer list-none items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-muted hover:bg-subtle hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden"
         data-testid="step-action-menu"
       >
         <MoreHorizontal className="size-3.5" />
         <span className="sr-only">{tRevert('ia.action.menu')}</span>
       </summary>
-      <div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-xl border border-border-default bg-elevated p-1.5 shadow-md space-y-1">
+      <div className="hidden group-open:block absolute right-0 top-full z-40 mt-1 w-64 rounded-xl border border-border-default bg-popover p-1.5 shadow-lg space-y-1">
         {forkable ? (
           <button
             type="button"
@@ -968,7 +968,7 @@ export function ShadowCheckpointList({
                     <span className="break-all font-medium text-fg-primary">
                       {cp.label || `Checkpoint ${cp.ref.slice(0, 8)}`}
                     </span>
-                    <code className="rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-fg-muted">
+                    <code className="rounded bg-subtle px-1 py-0.5 font-mono text-ui-xs text-fg-muted">
                       {cp.ref.slice(0, 8)}
                     </code>
                   </div>
@@ -1034,7 +1034,7 @@ export function ShadowCheckpointList({
                         {diffState.files.map((file) => (
                           <li key={file.path} className="space-y-1" data-testid="shadow-checkpoint-diff-file" data-path={file.path}>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', shadowStatusClass(file.status))}>
+                              <span className={cn('rounded px-1.5 py-0.5 text-ui-xs font-medium', shadowStatusClass(file.status))}>
                                 {shadowStatusLabel(file.status)}
                               </span>
                               <code className="break-all font-mono text-xs text-fg-primary">{file.path}</code>

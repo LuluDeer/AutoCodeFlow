@@ -152,6 +152,7 @@ describe('UX-06 AgentSessionsPage：会话/工具/步骤枚举收敛到 utils/ag
   // 因此拼接两文件，断言本身一字不改。
   const AGENT = stripComments(
     read('pages/AgentSessionsPage.tsx') + '\n'
+      + read('pages/agent-sessions/SessionDetailDrawer.tsx') + '\n'
       + read('pages/agent-sessions/ToolColumns.tsx') + '\n'
       + read('pages/agent-sessions/SessionColumns.tsx') + '\n'
       + read('pages/agent-sessions/DetailColumns.tsx'),

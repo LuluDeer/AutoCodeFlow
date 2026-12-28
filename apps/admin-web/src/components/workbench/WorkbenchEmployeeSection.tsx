@@ -46,6 +46,8 @@ export interface WorkbenchEmployeeSectionProps {
    * 星标态即时反映。**纯通知**，不改变选择 / 会话 / 历史状态。
    */
   onToggleFavorite?: (employeeId: string, favorite: boolean) => void;
+  /** Hide section completely when the user has 0 employees (Discover entry lives in rail filter popover). */
+  hideWhenEmpty?: boolean;
 }
 
 function EmployeeListFooter({
@@ -81,6 +83,7 @@ export default function WorkbenchEmployeeSection({
   onOpenMemory,
   onOpenDiscover,
   onToggleFavorite,
+  hideWhenEmpty = false,
 }: WorkbenchEmployeeSectionProps) {
   const { t } = useTranslation();
   // 本地覆盖：页面尚未接线刷新时也让星标即时可见；父级重拉后以服务端数据为准。
@@ -115,7 +118,7 @@ export default function WorkbenchEmployeeSection({
 
   // 没有已授权员工但有「发现员工」入口时仍渲染分组：业务用户正是靠这个入口
   // 申请第一个员工，不能因为「我的员工」为空把路径藏掉。
-  if (employees.length === 0 && !onOpenDiscover) return null;
+  if (employees.length === 0 && (hideWhenEmpty || !onOpenDiscover)) return null;
 
   const activeEmployee = employees.find((item) => item.employeeId === activeEmployeeId) ?? null;
   const historyTitle = t('workbench.employees.history.title', { name: activeEmployee?.name ?? '' });

@@ -108,7 +108,7 @@ export default function ApprovalsPanel({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-ui-lg font-semibold leading-snug text-fg-primary">
+                      <h3 className="text-ui-base font-semibold leading-snug text-fg-primary">
                         {item.reason || (item.toolName ? `${t('acfConsole.label.tool')} ${item.toolName}` : t('acfConsole.approval.title'))}
                       </h3>
                       <StatusBadge
@@ -168,7 +168,7 @@ export default function ApprovalsPanel({
                     <Input
                       ref={(el) => { denyInputRefs.current[item.identity] = el; }}
                       inputSize="sm"
-                      className="h-7 flex-1 min-w-[200px] rounded-lg text-ui-xs"
+                      className="h-7 min-h-[var(--control-h-sm)] flex-1 min-w-[200px] rounded-lg text-ui-xs"
                       value={denyReasons[item.identity] ?? ''}
                       placeholder={t('acfConsole.approval.reasonPlaceholder')}
                       aria-label={t('acfConsole.approval.reasonPlaceholder')}

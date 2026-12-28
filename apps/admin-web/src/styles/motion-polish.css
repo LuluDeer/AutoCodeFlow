@@ -617,6 +617,13 @@ html[data-theme='dark'],
     transform: none !important;
   }
 
+  /* AntD uses translate to position the active item. Disable motion, not positioning. */
+  .ant-segmented .ant-segmented-thumb,
+  .ant-tabs-ink-bar {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
   .acf-motion-card-lift,
   .acf-motion-card-lift:hover,
   .acf-motion-card-lift:active,
@@ -645,9 +652,7 @@ html[data-theme='dark'],
   .ant-btn:not(:disabled):not(.ant-btn-disabled),
   .ant-btn:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-link):active,
   .ant-btn-icon-only:not(:disabled):not(.ant-btn-disabled):active,
-  .ant-segmented .ant-segmented-thumb,
   .ant-tag,
-  .ant-tabs-ink-bar,
   .ant-tabs-tab:not(.ant-tabs-tab-disabled),
   .ant-tabs-tab:not(.ant-tabs-tab-disabled):active,
   .acf-shell-menu .ant-menu-item,

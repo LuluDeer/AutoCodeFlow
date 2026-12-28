@@ -33,14 +33,15 @@ export const LIGHT_TOKENS = {
   muted: '#F1F5F9',
 } as const;
 
-/** 暗色面（MASTER.md 色板） */
+/** 暗色面（统一四级抬升阶梯：画布 #020617 → 主面 #0F172A → 浮层/次级面 #1A1E2F → 细边框 #283548） */
 export const DARK_TOKENS = {
-  background: DESIGN_TOKENS.backgroundDark, // #020617 OLED 画布
-  container: DESIGN_TOKENS.muted, // #1A1E2F 卡片容器
-  border: DESIGN_TOKENS.borderDark, // #334155
+  background: DESIGN_TOKENS.backgroundDark, // #020617 OLED 画布（Tier 0）
+  container: DESIGN_TOKENS.primaryDark, // #0F172A 主卡片容器（Tier 1，与 --acf-color-surface / --cx-surface 同源）
+  elevated: DESIGN_TOKENS.muted, // #1A1E2F 浮层/抬升容器（Tier 2，与 --acf-color-surface-raised / --cx-surface-3 同源）
+  border: '#283548', // Tier 3 柔和结构边框（与 --acf-color-border / --cx-border 同源）
   text: DESIGN_TOKENS.foregroundOnDark, // #F8FAFC
   textSecondary: '#94A3B8',
-  muted: '#0F172A',
+  muted: DESIGN_TOKENS.muted, // #1A1E2F 次级/嵌套容器（Tier 2，消除旧版 container/muted 倒置）
 } as const;
 
 /** MASTER.md §Typography——Fira Code=代码/日志/等宽，Fira Sans=正文 */
@@ -83,11 +84,11 @@ export const LAYOUT_TOKENS = {
 /**
  * 卡片圆角（px）。
  *
- * 卡片圆角统一走容器档 `--acf-radius-lg`(14px)：acf-components.css 的
- * `.ant-card` 以 `!important` 落到 14，本常量镜像同一值，避免组件令牌与
- * 样式层各写一套。按钮/输入框/选择器等控件走控制档 `--acf-radius-sm`(6px)。
+ * 卡片圆角统一走容器档 `--acf-radius-lg`(12px)，与桌面端 `--radius-card` 及
+ * `--cx-radius` 同源，避免组件令牌与样式层各写一套。按钮/输入框/选择器等常规
+ * 控件走 `--acf-radius-md`(8px)，紧凑控件与标签走 `--acf-radius-sm`(6px)。
  */
-export const CARD_RADIUS = 14;
+export const CARD_RADIUS = 12;
 
 /** MASTER.md §Shadow Depths */
 export const SHADOW_TOKENS = {  sm: '0 1px 2px rgba(0, 0, 0, 0.05)',

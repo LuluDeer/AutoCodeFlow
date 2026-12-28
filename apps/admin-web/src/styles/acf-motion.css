@@ -118,14 +118,15 @@
     scroll-behavior: auto !important;
   }
 
+  /* Keep the final frame and end events. rc-motion waits for them to remove
+     scale(0)/opacity:0 and to unmount portals; `animation: none` strands menus,
+     dialogs and pickers in the invisible enter state. */
   *,
   *::before,
   *::after {
-    animation-name: none !important;
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
-    transition-property: none !important;
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
@@ -164,7 +165,15 @@
   .ant-upload-list-item,
   [class*='motion-'],
   [class*='-motion'],
-  [class*='Motion'],
+  [class*='Motion'] {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  /* Purely decorative effects have no lifecycle to complete. */
   .acf-fade-in,
   .acf-rise-in,
   .acf-enter,
