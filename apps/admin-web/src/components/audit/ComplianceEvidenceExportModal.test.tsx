@@ -805,10 +805,10 @@ describe('FallbackChaosSimulatorPanel', () => {
       );
     });
 
-    expect(screen.getByTestId('pareto-scatter-svg')).toBeTruthy();
-    expect(screen.getByTestId('pareto-frontier-polyline')).toBeTruthy();
+    expect(await screen.findByTestId('pareto-scatter-svg')).toBeTruthy();
+    expect(await screen.findByTestId('pareto-frontier-polyline')).toBeTruthy();
     expect(
-      screen.getByTestId('pareto-point-optimal-deepseek-chat'),
+      await screen.findByTestId('pareto-point-optimal-deepseek-chat'),
     ).toBeTruthy();
 
     const dominatedDot = screen.getByTestId(

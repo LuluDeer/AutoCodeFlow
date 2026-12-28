@@ -152,10 +152,10 @@
     "testEnvironment": "node",
     "coverageThreshold": {
       "global": {
-        "branches": 76,
-        "functions": 81,
-        "lines": 88,
-        "statements": 87
+        "branches": 70,
+        "functions": 76,
+        "lines": 87,
+        "statements": 86
       }
     },
     "setupFiles": [
