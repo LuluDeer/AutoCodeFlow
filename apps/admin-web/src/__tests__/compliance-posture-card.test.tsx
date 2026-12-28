@@ -665,9 +665,11 @@ describe('CompliancePostureCard (INNOV-22)', () => {
       expect(screen.getByText('Enterprise Compliance Posture')).toBeTruthy();
     });
 
-    expect(screen.getByTestId('compliance-posture-grade-badge').textContent).toContain(
-      'Strong Posture',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('compliance-posture-grade-badge').textContent).toContain(
+        'Strong Posture',
+      );
+    });
     expect(screen.getByTestId('compliance-posture-copy-md-btn').textContent).toContain(
       'Copy Report (MD)',
     );
