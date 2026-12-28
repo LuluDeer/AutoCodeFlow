@@ -933,6 +933,6 @@ describe('GenAiTracesAndDriftPanel', () => {
         screen.getByText('OpenTelemetry gen_ai.* 链路追踪与瀑布图'),
       ).toBeTruthy();
     });
-    expect(screen.getByText('严格仅元数据')).toBeTruthy();
+    expect(await screen.findByText('严格仅元数据')).toBeTruthy();
   });
 });

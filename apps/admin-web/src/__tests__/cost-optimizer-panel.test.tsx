@@ -463,7 +463,7 @@ describe('CostOptimizerPanel (INNOV-8)', () => {
       expect(screen.getByText('AI Cost Optimization Advisor')).toBeTruthy();
     });
 
-    expect(screen.getByText('Period Total Spend (USD)')).toBeTruthy();
+    expect(await screen.findByText('Period Total Spend (USD)')).toBeTruthy();
     expect(screen.getByText('Est. Monthly Savings (USD)')).toBeTruthy();
     expect(screen.getByText('Analyzed Calls')).toBeTruthy();
     expect(screen.getByTestId('optimizer-filter-model_right_sizing').textContent).toContain(

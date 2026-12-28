@@ -529,7 +529,12 @@ describe("InboundTriggerLiveService & InboundTriggerInspectorController", () => 
       const beats: Array<{ ts: string; activeSubscribers: number }> = [];
       const hb = service.startHeartbeat((payload) => beats.push(payload), 50);
 
-      await new Promise((r) => setTimeout(r, 130));
+      // CI 高负载下 50ms 定时器的实际触发会漂移，轮询等待至少 2 拍（上限 1s），
+      // 而不是固定睡 130ms 后断言——保住「周期触发 + stop 后停止」的契约。
+      const deadline = Date.now() + 1000;
+      while (beats.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
       hb.stop();
       const countAfterStop = beats.length;
       expect(countAfterStop).toBeGreaterThanOrEqual(2);
