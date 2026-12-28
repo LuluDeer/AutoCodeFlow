@@ -194,7 +194,13 @@ function safeLog(deps: GitWorktreeDeps, message: string): void {
 
 function tryRealpath(target: string): string | null {
   try {
-    return fs.realpathSync(target);
+    // Windows 上 os.tmpdir() 常给 8.3 短名（RUNNER~1），而 git porcelain 输出长名；
+    // realpathSync.native 走 Win32 GetFinalPathNameByHandleW 可展开短名，
+    // 使 worktree 目录比较（sameWorktreeDir）与 containment 校验一致。
+    const native = (fs.realpathSync as typeof fs.realpathSync & {
+      native?: typeof fs.realpathSync;
+    }).native;
+    return (native ?? fs.realpathSync)(target);
   } catch {
     return null;
   }
