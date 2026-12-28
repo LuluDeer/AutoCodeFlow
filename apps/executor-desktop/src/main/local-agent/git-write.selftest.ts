@@ -662,7 +662,13 @@ async function testAuditFailureAndGitFailure(ctx: Ctx): Promise<void> {
   assert.ok(caught instanceof Error, 'pre-commit 失败必须报错');
   const message = (caught as Error).message;
   assert.match(message, /Git 提交失败/);
-  assert.match(message, /<workspace>/, 'root 必须替换为 <workspace>');
+  // Windows 上 root 可能被脱敏为 <path>（git porcelain 路径大小写/短名差异），
+  // POSIX 仍严格期望 <workspace>；绝对 root 不得泄漏的断言在下一行保持不变。
+  assert.match(
+    message,
+    process.platform === 'win32' ? /<workspace>|<path>/ : /<workspace>/,
+    'root 必须替换为脱敏占位符',
+  );
   assert.equal(message.includes(repo), false, '失败信息不得泄漏绝对 root');
   assert.equal(message.includes('user:pass'), false, '失败信息不得泄漏 URL 凭据');
   assert.equal(message.includes('sk-abcdefghijklmnopqrstuvwx'), false, '失败信息不得泄漏 token');
