@@ -3,10 +3,7 @@ import {
   Button,
   Input,
   InputNumber,
-  Modal,
-  Popconfirm,
   Select,
-  Space,
   Table,
   Tag,
   Typography,
@@ -17,17 +14,25 @@ import { useTranslation } from 'react-i18next';
 import { batchDecide, fetchApprovalItems } from '../api';
 import ApprovalRiskHighlightCard from '../../../components/approvals/ApprovalRiskHighlightCard';
 import StateError from '../../../components/StateError';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { useListTableCompact } from '../../task-list/useListTableCompact';
 import { showApiError } from '../../../utils/error';
 import { message } from '../../../utils/toast';
 import { formatDateTime } from '../../../utils/timeFormat';
-import type {
-  ApprovalItem,
-  ApprovalCenterSource,
-  BatchDecisionResult,
+import {
+  resolveApprovalSourceLabel,
+  type ApprovalItem,
+  type ApprovalCenterSource,
+  type BatchDecisionResult,
 } from '../types';
+import '../approval-center.css';
 import { buildApprovalRiskInput } from './approval-risk';
 import { ApprovalDetailDrawer } from './ApprovalDetailDrawer';
 import { BatchResultModal } from './BatchResultModal';
+import {
+  PendingBatchBar,
+  PendingDenyModal,
+} from './PendingApprovalControls';
 
 const SOURCE_OPTIONS: Array<{
   value: ApprovalCenterSource | 'all';
@@ -45,6 +50,26 @@ const SOURCE_OPTIONS: Array<{
   },
 ];
 
+function resolveApprovalTitle(
+  src: string,
+  id: string,
+  selected: Record<string, ApprovalItem>,
+  items: ApprovalItem[],
+  drawerItem: ApprovalItem | null,
+  denyTargetItem: ApprovalItem | null,
+): string | undefined {
+  return (
+    Object.values(selected).find((i) => i.source === src && i.id === id)?.title
+    ?? items.find((i) => i.source === src && i.id === id)?.title
+    ?? (drawerItem && drawerItem.source === src && drawerItem.id === id
+      ? drawerItem.title
+      : undefined)
+    ?? (denyTargetItem && denyTargetItem.source === src && denyTargetItem.id === id
+      ? denyTargetItem.title
+      : undefined)
+  );
+}
+
 /** W41 A-2：委托代办徽标（`decisionBasis === delegation` 或携带委托人信息时显示）。 */
 function DelegationBadge({ item }: { item: ApprovalItem }) {
   const { t } = useTranslation();
@@ -61,81 +86,136 @@ function DelegationBadge({ item }: { item: ApprovalItem }) {
 }
 
 function waitedLabel(
-  ageSeconds: number,
+  ageSeconds: unknown,
+  createdAt: unknown,
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
-  if (ageSeconds >= 3600)
+  let seconds: number | null =
+    typeof ageSeconds === 'number' && Number.isFinite(ageSeconds) && ageSeconds >= 0
+      ? ageSeconds
+      : null;
+  if (seconds === null && typeof createdAt === 'string' && createdAt.trim()) {
+    const parsedMs = Date.parse(createdAt);
+    if (Number.isFinite(parsedMs)) {
+      seconds = Math.max(0, Math.floor((Date.now() - parsedMs) / 1000));
+    }
+  }
+  if (seconds === null) return '—';
+  if (seconds >= 3600)
     return t('approvalCenter.waited.hours', {
-      count: Math.floor(ageSeconds / 3600),
+      count: Math.floor(seconds / 3600),
     });
   return t('approvalCenter.waited.minutes', {
-    count: Math.floor(ageSeconds / 60),
+    count: Math.floor(seconds / 60),
   });
 }
 
 function buildPendingApprovalColumns(
   t: ReturnType<typeof useTranslation>['t'],
   onInspect: (row: ApprovalItem) => void,
+  compact: boolean,
+  mobile: boolean,
 ): ColumnsType<ApprovalItem> {
+  // 窄屏保留同一张表的选择、展开、分页与键盘交互。次要列合到标题下，
+  // 避免固定列宽相加超过可用宽度后，唯一的弹性列（审批标题）被压至 0。
   return [
     {
       title: t('approvalCenter.column.source'),
       dataIndex: 'source',
-      width: 150,
-      render: (src: ApprovalCenterSource) => (
-        <Tag>{t(`approvalCenter.source.${src}`)}</Tag>
-      ),
+      hidden: compact,
+      width: 132,
+      ellipsis: true,
+      render: (src: ApprovalCenterSource | undefined) => {
+        const label = resolveApprovalSourceLabel(src, t);
+        if (label === '—') {
+          return <Typography.Text type="secondary">—</Typography.Text>;
+        }
+        return (
+          <Tag className="acf-ac-source-tag" title={label}>
+            {label}
+          </Tag>
+        );
+      },
     },
     {
       title: t('approvalCenter.column.title'),
       dataIndex: 'title',
-      ellipsis: true,
-      render: (title: string, row) => (
-        <Space size={6} wrap>
-          <Button
-            type="link"
-            style={{ padding: 0, height: 'auto' }}
-            onClick={() => onInspect(row)}
-          >
-            {title}
-          </Button>
-          <DelegationBadge item={row} />
-        </Space>
-      ),
+      render: (title: string, row) => {
+        const displayTitle = title || '—';
+        return (
+          <div className="acf-ac-title-cell">
+            <Button
+              type="link"
+              className="acf-ac-title-btn"
+              title={displayTitle}
+              onClick={() => onInspect(row)}
+            >
+              <span className="acf-ac-title-text">{displayTitle}</span>
+            </Button>
+            <DelegationBadge item={row} />
+            {compact && (
+              <>
+                <div className="acf-ac-meta">
+                  <span>{resolveApprovalSourceLabel(row.source, t)}</span>
+                  {mobile && (
+                    <>
+                      <span>{t('approvalCenter.column.waited')} {waitedLabel(row.ageSeconds, row.createdAt, t)}</span>
+                      {row.requesterId && <span>{t('approvalCenter.column.requester')} {row.requesterId}</span>}
+                      {typeof row.escalationCount === 'number' && row.escalationCount > 0 && (
+                        <Tag color="orange">{t('approvalCenter.escalation.badge', { count: row.escalationCount })}</Tag>
+                      )}
+                    </>
+                  )}
+                </div>
+                {row.summary && <div className="acf-ac-summary">{row.summary}</div>}
+              </>
+            )}
+          </div>
+        );
+      },
     },
     {
       title: t('approvalCenter.column.summary'),
       dataIndex: 'summary',
+      hidden: compact,
+      width: 180,
       ellipsis: true,
       render: (summary: string | null) => summary ?? '—',
     },
     {
       title: t('approvalCenter.column.requester'),
       dataIndex: 'requesterId',
-      width: 140,
+      hidden: mobile,
+      width: 88,
+      ellipsis: true,
       render: (v: string | null) => v ?? '—',
     },
     {
       title: t('approvalCenter.column.waited'),
       dataIndex: 'ageSeconds',
-      width: 100,
-      render: (v: number) => waitedLabel(v, t),
+      hidden: mobile,
+      width: 84,
+      render: (v: number | undefined, row) => waitedLabel(v, row.createdAt, t),
     },
     {
       title: t('approvalCenter.column.escalation'),
       dataIndex: 'escalationCount',
-      width: 90,
-      render: (v: number) => (v > 0 ? <Tag color="orange">{v}</Tag> : '—'),
+      hidden: mobile,
+      width: 76,
+      render: (v: number | undefined) =>
+        typeof v === 'number' && v > 0 ? <Tag color="orange">{v}</Tag> : '—',
     },
     {
       title: t('approvalCenter.column.createdAt'),
       dataIndex: 'createdAt',
-      width: 170,
-      render: (v: string) => formatDateTime(v),
+      hidden: compact,
+      width: 148,
+      render: (v: string | undefined) => (v ? formatDateTime(v) : '—'),
     },
     {
       title: t('approvalCenter.column.actions'),
-      width: 90,
+      hidden: mobile,
+      width: 72,
       render: (_, row) => (
         <Button type="link" size="small" onClick={() => onInspect(row)}>
           {t('approvalCenter.column.actions')}
@@ -160,11 +240,11 @@ function PendingFilterToolbar({
 }) {
   const { t } = useTranslation();
   return (
-    <Space wrap>
+    <div className="acf-ac-filter-bar">
       <Select
+        className="acf-ac-filter-source"
         aria-label={t('approvalCenter.column.source')}
         value={source}
-        style={{ width: 180 }}
         onChange={onSourceChange}
         options={SOURCE_OPTIONS.map((o) => ({
           value: o.value,
@@ -173,60 +253,23 @@ function PendingFilterToolbar({
       />
       <Input.Search
         allowClear
+        className="acf-ac-filter-search"
         aria-label={t('approvalCenter.filter.keywordPlaceholder')}
         placeholder={t('approvalCenter.filter.keywordPlaceholder')}
-        style={{ width: 220 }}
         onSearch={onKeywordSearch}
       />
       <InputNumber
         min={1}
+        className="acf-ac-filter-age"
         aria-label={t('approvalCenter.filter.minAgeMinutes')}
         placeholder={t('approvalCenter.filter.minAgePlaceholder')}
-        addonAfter={t('approvalCenter.filter.minAgeMinutes')}
-        style={{ width: 200 }}
+        suffix={t('approvalCenter.filter.minAgeMinutes')}
         onChange={(v) => onMinAgeChange(typeof v === 'number' ? v : undefined)}
       />
       <Button icon={<ReloadOutlined />} onClick={onReload}>
         {t('approvalCenter.common.reload')}
       </Button>
-    </Space>
-  );
-}
-
-function PendingDenyModal({
-  open,
-  reason,
-  submitting,
-  onChangeReason,
-  onCancel,
-  onConfirm,
-}: {
-  open: boolean;
-  reason: string;
-  submitting: boolean;
-  onChangeReason: (value: string) => void;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Modal
-      title={t('approvalCenter.batch.denyTitle')}
-      open={open}
-      onCancel={onCancel}
-      onOk={onConfirm}
-      okText={t('approvalCenter.batch.deny')}
-      confirmLoading={submitting}
-    >
-      <Input.TextArea
-        rows={3}
-        aria-label={t('approvalCenter.batch.denyReasonPlaceholder')}
-        value={reason}
-        onChange={(e) => onChangeReason(e.target.value)}
-        placeholder={t('approvalCenter.batch.denyReasonPlaceholder')}
-        maxLength={500}
-      />
-    </Modal>
+    </div>
   );
 }
 
@@ -276,8 +319,9 @@ export function PendingApprovalTable({
         page,
         pageSize,
       });
-      setItems(res.items);
-      setTotal(res.total);
+      const nextItems = Array.isArray(res?.items) ? res.items : [];
+      setItems(nextItems);
+      setTotal(typeof res?.total === 'number' ? res.total : nextItems.length);
     } catch (err) {
       setError(err);
     } finally {
@@ -292,14 +336,7 @@ export function PendingApprovalTable({
   const selectedKeys = useMemo(() => Object.keys(selected), [selected]);
   const titleResolver = useCallback(
     (src: string, id: string) =>
-      Object.values(selected).find((i) => i.source === src && i.id === id)?.title
-      ?? items.find((i) => i.source === src && i.id === id)?.title
-      ?? (drawerItem && drawerItem.source === src && drawerItem.id === id
-        ? drawerItem.title
-        : undefined)
-      ?? (denyTargetItem && denyTargetItem.source === src && denyTargetItem.id === id
-        ? denyTargetItem.title
-        : undefined),
+      resolveApprovalTitle(src, id, selected, items, drawerItem, denyTargetItem),
     [selected, items, drawerItem, denyTargetItem],
   );
 
@@ -394,13 +431,15 @@ export function PendingApprovalTable({
     setSelected(next);
   };
 
+  const mobile = useIsMobile();
+  const compact = useListTableCompact() || mobile;
   const columns = useMemo(
-    () => buildPendingApprovalColumns(t, setDrawerItem),
-    [t],
+    () => buildPendingApprovalColumns(t, setDrawerItem, compact, mobile),
+    [t, compact, mobile],
   );
 
   return (
-    <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+    <div className="acf-ac-stack">
       <PendingFilterToolbar
         source={source}
         onSourceChange={(v) => {
@@ -418,48 +457,30 @@ export function PendingApprovalTable({
         onReload={() => void load()}
       />
 
-      <Space wrap>
-        <Typography.Text type="secondary">
-          {t('approvalCenter.batch.selected', { count: selectedKeys.length })}
-        </Typography.Text>
-        <Popconfirm
-          disabled={selectedKeys.length === 0 || submitting}
-          title={t('approvalCenter.batch.approveConfirm', {
-            count: selectedKeys.length,
-          })}
-          onConfirm={() => void runBatch('approve')}
-        >
-          <Button
-            type="primary"
-            disabled={selectedKeys.length === 0}
-            loading={submitting}
-          >
-            {t('approvalCenter.batch.approve')}
-          </Button>
-        </Popconfirm>
-        <Button
-          danger
-          disabled={selectedKeys.length === 0}
-          loading={submitting}
-          onClick={() => {
-            setDenyTargetItem(null);
-            setDenyOpen(true);
-          }}
-        >
-          {t('approvalCenter.batch.deny')}
-        </Button>
-      </Space>
+      <PendingBatchBar
+        selectedCount={selectedKeys.length}
+        submitting={submitting}
+        onApprove={() => void runBatch('approve')}
+        onOpenDeny={() => {
+          setDenyTargetItem(null);
+          setDenyOpen(true);
+        }}
+      />
 
       {error ? (
         <StateError error={error} onRetry={() => void load()} />
       ) : (
         <Table<ApprovalItem>
           size="small"
-          rowKey={(r) => `${r.source}::${r.id}`}
+          className="acf-ac-table"
+          tableLayout="fixed"
+          scroll={mobile ? undefined : { x: compact ? 620 : 1140 }}
+          rowKey={(r) => `${r.source ?? 'unknown'}::${r.id}`}
           loading={loading}
           columns={columns}
           dataSource={items}
           expandable={{
+            columnWidth: 44,
             expandedRowRender: (row) => (
               <ApprovalRiskHighlightCard
                 {...buildApprovalRiskInput(row)}
@@ -473,6 +494,8 @@ export function PendingApprovalTable({
             rowExpandable: () => true,
           }}
           rowSelection={{
+            columnWidth: 44,
+            getCheckboxProps: row => ({ 'aria-label': row.title || row.id }),
             selectedRowKeys: selectedKeys,
             onChange: onSelectionChange,
             preserveSelectedRowKeys: true,
@@ -527,6 +550,6 @@ export function PendingApprovalTable({
         onClose={() => setResultOpen(false)}
         titleResolver={titleResolver}
       />
-    </Space>
+    </div>
   );
 }

@@ -240,7 +240,7 @@ export default function ExecutionDetailPage() {
 
   if (loading && !data) {
     // UI-08：首屏骨架屏替代裸 Spin（仅此加载区块；Tab 结构与业务 JSX 不动）
-    return <PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />;
+    return <div className="cdp-exec-page cdp-loading-state"><PageSkeleton variant="table" rows={6} /></div>;
   }
 
   // U7: 请求失败 ≠ 记录不存在——错误态给重试入口，数据确空才显示 Empty
@@ -249,12 +249,14 @@ export default function ExecutionDetailPage() {
     // 的分流口径（isNotFoundError），给专用空态 + 返回列表，不给「重试」。
     if (isNotFoundError(error)) {
       return (
-        <Empty description={t('execDetail.notFoundTitle')} style={{ padding: 80 }}>
-          <div style={{ color: antdToken.colorTextSecondary, marginBottom: 16 }}>
-            {t('execDetail.notFoundDesc')}
-          </div>
-          <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
-        </Empty>
+        <div className="cdp-exec-page cdp-empty-state">
+          <Empty description={t('execDetail.notFoundTitle')}>
+            <div style={{ color: antdToken.colorTextSecondary, marginBottom: 16 }}>
+              {t('execDetail.notFoundDesc')}
+            </div>
+            <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
+          </Empty>
+        </div>
       );
     }
     // AD-11：403 是权限问题，重试不会改变授权——给专用文案与出口。
@@ -443,7 +445,6 @@ export default function ExecutionDetailPage() {
           type="warning"
           showIcon
           title={t('execDetail.streamDisconnected')}
-          style={{ marginBottom: 16 }}
           action={
             <Button
               size="small"
@@ -463,7 +464,6 @@ export default function ExecutionDetailPage() {
           type="warning"
           showIcon
           title={t('execDetail.waitingNotice')}
-          style={{ marginBottom: 16 }}
         />
       )}
 
@@ -501,7 +501,6 @@ export default function ExecutionDetailPage() {
               setDiffDrawerOpen(true);
             }}
             onRetrigger={openRetrigger}
-            style={{ marginBottom: 16 }}
           />
         </Suspense>
       )}

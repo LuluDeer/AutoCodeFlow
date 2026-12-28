@@ -1,0 +1,87 @@
+/* 让末级面包屑保持单行；完整名称仍在紧接的标题中可见。 */
+.cx-emp-detail-page .acf-page-crumb ol {
+  flex-wrap: nowrap;
+}
+
+.cx-emp-detail-page .acf-page-crumb li:not(:last-child) {
+  flex-shrink: 0;
+}
+
+.cx-emp-detail-page .acf-page-crumb li:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.emp-detail-tabs > .ant-tabs-nav .ant-tabs-tab {
+  min-height: var(--acf-touch-target);
+}
+
+/* 触屏上 Tabs 不提供「更多」按钮。保留滑动，再提供全部栏目直达菜单。 */
+.employee-section-menu.ant-dropdown-menu {
+  max-height: min(60dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.employee-section-menu.ant-dropdown-menu .ant-dropdown-menu-item {
+  min-height: var(--acf-touch-target);
+}
+
+.cx-emp-detail-page .emp-detail-id-row {
+  margin-bottom: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+.employee-info-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr);
+  gap: var(--space-md);
+  align-items: start;
+}
+
+/* 保存仅与末项对齐，名称校验文案出现时不把其它输入框顶下去。 */
+.employee-info-submit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-md);
+  align-items: end;
+}
+
+.employee-info-fields .ant-form-item {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+/* 必填星号会改变 inline-flex 的行基线，使用独立的块级标签行。 */
+.employee-info-fields .ant-form-item-label > label {
+  display: flex;
+  width: fit-content;
+  min-height: 22px;
+}
+
+@media (max-width: 768px) {
+  .emp-detail-tabs > .ant-tabs-nav .ant-tabs-nav-more {
+    display: none;
+  }
+
+  .emp-detail-tabs > .ant-tabs-nav .ant-tabs-extra-content .ant-btn {
+    width: var(--acf-touch-target);
+    margin-inline-start: var(--space-sm);
+  }
+
+  .employee-info-fields,
+  .employee-info-submit {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-sm);
+  }
+
+  .employee-info-submit > .ant-btn {
+    margin-top: var(--space-xs);
+  }
+
+  .cx-emp-detail-page .acf-page-actions > .ant-btn-icon-only {
+    min-width: var(--acf-touch-target);
+  }
+}

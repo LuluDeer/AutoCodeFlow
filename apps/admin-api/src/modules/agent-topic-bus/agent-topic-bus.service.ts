@@ -1,14 +1,8 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import type { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import type { DomainEventName } from "../../common/events/domain-events";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { DomainEventBus } from "../../common/services/domain-event-bus.service";
@@ -105,14 +99,16 @@ function normalizeOptionalText(
 ): string | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldName} must be a string or null`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be a string or null`,
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.length > maxLength) {
-    throw new BadRequestException(
-      `${fieldName} exceeds maximum length (${maxLength})`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} exceeds maximum length (${maxLength})`,
+    });
   }
   return trimmed;
 }
@@ -124,18 +120,22 @@ function assertPlainObjectPayload(payload: unknown): Record<string, unknown> {
     typeof payload !== "object" ||
     Array.isArray(payload)
   ) {
-    throw new BadRequestException("payload must be a JSON object");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "payload must be a JSON object",
+    });
   }
   let serialized: string;
   try {
     serialized = JSON.stringify(payload);
   } catch {
-    throw new BadRequestException("payload must be JSON-serializable");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "payload must be JSON-serializable",
+    });
   }
   if (Buffer.byteLength(serialized, "utf8") > TOPIC_MAX_PAYLOAD_BYTES) {
-    throw new BadRequestException(
-      `payload exceeds maximum size (${TOPIC_MAX_PAYLOAD_BYTES} bytes)`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `payload exceeds maximum size (${TOPIC_MAX_PAYLOAD_BYTES} bytes)`,
+    });
   }
   return payload as Record<string, unknown>;
 }
@@ -143,9 +143,9 @@ function assertPlainObjectPayload(payload: unknown): Record<string, unknown> {
 function normalizeCascadeDepthInput(raw: unknown): number {
   if (raw === undefined || raw === null) return 0;
   if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) {
-    throw new BadRequestException(
-      "cascadeDepth must be a non-negative integer",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "cascadeDepth must be a non-negative integer",
+    });
   }
   return raw;
 }
@@ -176,9 +176,9 @@ export class AgentTopicBusService {
     actor?: AuthUser,
   ): Promise<AgentTopicSubscriptionListResponseDto> {
     if (!actor) {
-      throw new ForbiddenException(
-        "Authentication is required to list agent topic subscriptions",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authentication is required to list agent topic subscriptions",
+      });
     }
 
     const limit = Math.min(
@@ -203,9 +203,10 @@ export class AgentTopicBusService {
       const memberProjectIds = await this.getMemberProjectIds(actor.id);
       if (requestedProjectId) {
         if (!memberProjectIds.includes(requestedProjectId)) {
-          throw new ForbiddenException(
-            "Caller does not have membership access to the requested project's topic subscriptions",
-          );
+          throw new AppError("STATUS_FORBIDDEN", {
+            detail:
+              "Caller does not have membership access to the requested project's topic subscriptions",
+          });
         }
         qb.andWhere("sub.project_id = :projectId", {
           projectId: requestedProjectId,
@@ -323,7 +324,9 @@ export class AgentTopicBusService {
   ): Promise<AgentTopicSubscriptionViewDto> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("AGENT_TOPIC_SUBSCRIPTION_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "AGENT_TOPIC_SUBSCRIPTION_NOT_FOUND",
+      });
     }
 
     const changedFields: string[] = [];
@@ -415,7 +418,9 @@ export class AgentTopicBusService {
   ): Promise<DeleteAgentTopicSubscriptionResponseDto> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("AGENT_TOPIC_SUBSCRIPTION_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "AGENT_TOPIC_SUBSCRIPTION_NOT_FOUND",
+      });
     }
 
     await this.repo.remove(existing);
@@ -440,15 +445,16 @@ export class AgentTopicBusService {
   ): Promise<PublishTopicEventResponseDto> {
     const dryRun = dto.dryRun === true;
     if (!actor) {
-      throw new ForbiddenException(
-        "Authentication is required to publish to the agent topic bus",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authentication is required to publish to the agent topic bus",
+      });
     }
     const isAdmin = actor.role === UserRole.ADMIN;
     if (!dryRun && !isAdmin) {
-      throw new ForbiddenException(
-        "Only administrators may perform live topic bus publishes; non-admin callers must use dryRun=true",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Only administrators may perform live topic bus publishes; non-admin callers must use dryRun=true",
+      });
     }
 
     const normalizedProjectId =
@@ -464,17 +470,19 @@ export class AgentTopicBusService {
         normalizedProjectId &&
         !accessibleProjectSet.has(normalizedProjectId)
       ) {
-        throw new ForbiddenException(
-          "Caller does not have membership access to the requested project",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Caller does not have membership access to the requested project",
+        });
       }
     }
 
     const topic = typeof dto.topic === "string" ? dto.topic.trim() : "";
     if (!isValidTopicName(topic)) {
-      throw new BadRequestException(
-        "topic must be a valid concrete dot-delimited topic name without wildcards",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "topic must be a valid concrete dot-delimited topic name without wildcards",
+      });
     }
     const payload = assertPlainObjectPayload(dto.payload);
     const cascadeDepth = normalizeCascadeDepthInput(dto.cascadeDepth);
@@ -611,28 +619,32 @@ export class AgentTopicBusService {
     nowMs: number = Date.now(),
   ): Promise<SimulateTopicSubscriptionResponseDto> {
     if (!actor) {
-      throw new ForbiddenException(
-        "Authentication is required to simulate topic subscriptions",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authentication is required to simulate topic subscriptions",
+      });
     }
     const sub = await this.repo.findOne({ where: { id } });
     if (!sub) {
-      throw new NotFoundException("AGENT_TOPIC_SUBSCRIPTION_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "AGENT_TOPIC_SUBSCRIPTION_NOT_FOUND",
+      });
     }
     if (actor.role !== UserRole.ADMIN && sub.projectId !== null) {
       const memberProjectIds = await this.getMemberProjectIds(actor.id);
       if (!memberProjectIds.includes(sub.projectId)) {
-        throw new ForbiddenException(
-          "Caller does not have membership access to this project-scoped topic subscription",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Caller does not have membership access to this project-scoped topic subscription",
+        });
       }
     }
 
     const topic = typeof dto.topic === "string" ? dto.topic.trim() : "";
     if (!isValidTopicName(topic)) {
-      throw new BadRequestException(
-        "topic must be a valid concrete dot-delimited topic name without wildcards",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "topic must be a valid concrete dot-delimited topic name without wildcards",
+      });
     }
     const payload = assertPlainObjectPayload(dto.payload);
     const cascadeDepth = normalizeCascadeDepthInput(dto.cascadeDepth);
@@ -823,9 +835,9 @@ export class AgentTopicBusService {
   private requireNonEmptyName(raw: string): string {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!trimmed || trimmed.length > 120) {
-      throw new BadRequestException(
-        "name must be a non-empty string up to 120 characters",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "name must be a non-empty string up to 120 characters",
+      });
     }
     return trimmed;
   }
@@ -833,9 +845,10 @@ export class AgentTopicBusService {
   private requireValidTopicPattern(raw: string): string {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!isValidTopicPattern(trimmed)) {
-      throw new BadRequestException(
-        "topicPattern must be a valid dot-delimited wildcard pattern (e.g. ops.incident.*, execution.failed, deployment.**)",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "topicPattern must be a valid dot-delimited wildcard pattern (e.g. ops.incident.*, execution.failed, deployment.**)",
+      });
     }
     return trimmed;
   }
@@ -845,7 +858,7 @@ export class AgentTopicBusService {
   ): TopicFilterRule[] {
     const error = validateTopicFilterRules(rules);
     if (error) {
-      throw new BadRequestException(error);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: error });
     }
     return rules.map((rule) => {
       const normalized: TopicFilterRule = {
@@ -863,9 +876,9 @@ export class AgentTopicBusService {
 
   private requireValidTargetKind(raw: string): TopicTargetKind {
     if (!TOPIC_TARGET_KINDS.includes(raw as TopicTargetKind)) {
-      throw new BadRequestException(
-        `targetKind must be one of: ${TOPIC_TARGET_KINDS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `targetKind must be one of: ${TOPIC_TARGET_KINDS.join(", ")}`,
+      });
     }
     return raw as TopicTargetKind;
   }
@@ -877,16 +890,18 @@ export class AgentTopicBusService {
         trimmed,
       )
     ) {
-      throw new BadRequestException(`${fieldName} must be a valid UUID`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a valid UUID`,
+      });
     }
     return trimmed;
   }
 
   private normalizeSessionStrategy(raw: string): TopicSessionStrategy {
     if (!TOPIC_SESSION_STRATEGIES.includes(raw as TopicSessionStrategy)) {
-      throw new BadRequestException(
-        `sessionStrategy must be one of: ${TOPIC_SESSION_STRATEGIES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `sessionStrategy must be one of: ${TOPIC_SESSION_STRATEGIES.join(", ")}`,
+      });
     }
     return raw as TopicSessionStrategy;
   }
@@ -898,9 +913,9 @@ export class AgentTopicBusService {
       raw < TOPIC_MIN_CASCADE_DEPTH ||
       raw > TOPIC_MAX_CASCADE_DEPTH
     ) {
-      throw new BadRequestException(
-        `maxCascadeDepth must be an integer between ${TOPIC_MIN_CASCADE_DEPTH} and ${TOPIC_MAX_CASCADE_DEPTH}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `maxCascadeDepth must be an integer between ${TOPIC_MIN_CASCADE_DEPTH} and ${TOPIC_MAX_CASCADE_DEPTH}`,
+      });
     }
     return clampMaxCascadeDepth(raw);
   }
@@ -912,9 +927,9 @@ export class AgentTopicBusService {
       raw < 0 ||
       raw > TOPIC_MAX_COOLDOWN_SEC
     ) {
-      throw new BadRequestException(
-        `cooldownSec must be an integer between 0 and ${TOPIC_MAX_COOLDOWN_SEC}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `cooldownSec must be an integer between 0 and ${TOPIC_MAX_COOLDOWN_SEC}`,
+      });
     }
     return raw;
   }

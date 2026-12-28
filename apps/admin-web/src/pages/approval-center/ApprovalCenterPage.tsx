@@ -15,6 +15,7 @@ import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
 import PolicySnapshotDrawer from './PolicySnapshotDrawer';
 import ApprovalCosignPanel from './ApprovalCosignPanel';
 import type { ApprovalItem } from './types';
+import './approval-center.css';
 
 const ApprovalEscalationPanel = lazy(() => import('./ApprovalEscalationPanel'));
 const ApprovalAutoPolicyPanel = lazy(() => import('./ApprovalAutoPolicyPanel'));
@@ -42,7 +43,7 @@ export function ApprovalCenterPage() {
   );
 
   return (
-    <div>
+    <div className="acf-ac-page">
       <PageHeader
         title={t('approvalCenter.title')}
         description={t('approvalCenter.subtitle')}
@@ -53,6 +54,7 @@ export function ApprovalCenterPage() {
         }
       />
       <Tabs
+        className="acf-ac-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
         items={[

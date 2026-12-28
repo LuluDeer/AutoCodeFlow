@@ -147,7 +147,7 @@ export function PermissionMenu({ mode, disabled = false, onChange }: PermissionM
         disabled={disabled}
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-ui-xs transition-colors duration-fast select-none cursor-pointer',
+          'inline-flex h-7 min-h-[28px] items-center gap-1.5 rounded-md border px-2 text-ui-xs transition-colors duration-fast select-none cursor-pointer',
           'disabled:pointer-events-none disabled:opacity-45',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40',
           current.pillClass,

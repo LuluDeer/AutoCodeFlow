@@ -103,6 +103,7 @@ function runMigrations(): void {
     ],
     {
       cwd: path.resolve(__dirname, ".."),
+      maxBuffer: 64 * 1024 * 1024,
       env: {
         ...process.env,
         DB_HOST: PG.host,

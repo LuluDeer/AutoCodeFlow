@@ -51,11 +51,11 @@ const makeLog = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-function renderPage() {
+function renderPage(path = '/audit') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/audit']}>
+      <MemoryRouter initialEntries={[path]}>
         <AuditLogPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -84,6 +84,49 @@ afterEach(() => {
 });
 
 describe('审计日志移动端', () => {
+  it('默认折叠，保留未应用的草稿；回车应用后收起并恢复焦点，重置只看已应用条件', async () => {
+    mockedClient.get.mockResolvedValue({ data: [makeLog({})], total: 1 });
+    renderPage();
+    await screen.findByText('创建任务');
+    const toggle = findBtn('筛选');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('textbox', { name: '操作人' })).toBeNull();
+    fireEvent.click(toggle);
+    const input = screen.getByRole('textbox', { name: '操作人' });
+    fireEvent.change(input, { target: { value: 'alice' } });
+    fireEvent.click(toggle);
+    expect(screen.getByText('有未应用的更改')).toBeTruthy();
+    expect(findBtn('重置')).toBeUndefined();
+    fireEvent.click(toggle);
+    input.focus();
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+    expect(screen.getByRole('button', { name: '移除筛选：操作人: alice' })).toBeTruthy();
+    fireEvent.click(findBtn('重置'));
+    expect(screen.queryByText('有未应用的更改')).toBeNull();
+    expect((input as HTMLInputElement).value).toBe('');
+  });
+
+  it('深链条件折叠时可见；移除只提交已应用条件，不意外应用其它草稿', async () => {
+    mockedClient.get.mockResolvedValue({ data: [makeLog({})], total: 1 });
+    renderPage('/audit?resource=task');
+    await screen.findByText('创建任务');
+    const chip = screen.getByRole('button', { name: '移除筛选：资源类型: task' });
+    fireEvent.click(findBtn('筛选'));
+    const input = screen.getByRole('textbox', { name: '操作人' }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'draft' } });
+    fireEvent.click(chip);
+    const urls = () => mockedClient.get.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith('/audit?'));
+    await waitFor(() => expect(urls()).toHaveLength(2));
+    expect(urls()[0]).toContain('resource=task');
+    expect(urls()[1]).not.toMatch(/resource=|username=/);
+    expect(input.value).toBe('draft');
+    fireEvent.click(findBtn('撤销更改'));
+    expect(input.value).toBe('');
+    expect(urls()).toHaveLength(2);
+  });
+
   it('375px 默认 OFFSET 模式显示下一页，点击后 page=2 且卡片内容变化', async () => {
     mockedClient.get.mockImplementation((async (url: unknown) => {
       const u = new URL(String(url), 'http://localhost');

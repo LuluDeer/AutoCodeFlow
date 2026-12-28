@@ -73,7 +73,7 @@ export default function GroupFilterBar({ executors, value, onChange }: GroupFilt
   return (
     <Space size={4} wrap style={{ marginBottom: 12 }} data-testid="executor-group-bar">
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('groupFilter.label')}</Typography.Text>
-      <Tag.CheckableTag checked={!value} onChange={() => onChange(undefined)}>{t('groupFilter.all')}</Tag.CheckableTag>
+      <Tag.CheckableTag checked={value === undefined} onChange={() => onChange(undefined)}>{t('groupFilter.all')}</Tag.CheckableTag>
       {buckets.map((b) => (
         <Tag.CheckableTag
           key={b.key || '__ungrouped__'}

@@ -639,10 +639,15 @@ export function WorkspaceAppearancePopover({
           aria-controls={isOpen ? panelId : undefined}
           data-testid={testId}
           data-customized={customizedCount > 0 ? 'true' : 'false'}
-          className={['acf-appearance-trigger', className].filter(Boolean).join(' ')}
+          className={['acf-appearance-trigger', 'acf-header-icon-btn', className].filter(Boolean).join(' ')}
           style={{
+            width: 32,
+            height: 32,
+            minWidth: 32,
+            padding: 0,
+            borderRadius: 8,
             fontSize: 16,
-            color: isOpen ? token.colorPrimary : token.colorTextSecondary,
+            color: isOpen ? token.colorPrimary : 'var(--acf-color-text-secondary)',
             ...style,
           }}
         />

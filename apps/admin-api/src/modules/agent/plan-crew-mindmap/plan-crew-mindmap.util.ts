@@ -10,8 +10,8 @@
  *  - `clipForkedSessionTitle` / `clipTeamTaskSubject` / `buildCrewTaskDescription`：
  *    统一脱敏（`sanitizeSecrets`）与长度裁剪，避免超长标题或敏感串落库。
  */
-import { BadRequestException } from "@nestjs/common";
 
+import { AppError } from "../../../common/errors/app-error";
 import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import {
   computeTightenedAllowedTools,
@@ -160,8 +160,7 @@ export function normalizeCrewWriteScopes(
     if (!cleaned) continue;
     const segments = cleaned.split("/");
     if (segments.some((segment) => segment === "..")) {
-      throw new BadRequestException({
-        errorCode: "CREW_INVALID_WRITE_SCOPE",
+      throw new AppError("CREW_INVALID_WRITE_SCOPE", {
         message: `写作用域路径不允许包含上级目录跳转（..）：${cleaned}`,
       });
     }
@@ -292,28 +291,38 @@ export function buildCrewDispatchPlan(
   for (const item of assignments ?? []) {
     const stepId = typeof item?.stepId === "string" ? item.stepId.trim() : "";
     if (!stepId) {
-      throw new BadRequestException("assignments 中存在空的 stepId");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "assignments 中存在空的 stepId",
+      });
     }
     if (assignmentByStepId.has(stepId)) {
-      throw new BadRequestException(`assignments 存在重复的 stepId：${stepId}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `assignments 存在重复的 stepId：${stepId}`,
+      });
     }
     const target = allStepsById.get(stepId);
     if (!target) {
-      throw new BadRequestException(`计划卡中不存在步骤：${stepId}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `计划卡中不存在步骤：${stepId}`,
+      });
     }
     if (target.status === "skipped") {
-      throw new BadRequestException(`已跳过的步骤不允许派发执行：${stepId}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `已跳过的步骤不允许派发执行：${stepId}`,
+      });
     }
     if (!dispatchableSet.has(stepId)) {
-      throw new BadRequestException(
-        `未批准的步骤不允许派发执行：${stepId}（当前状态：${target.status}）`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `未批准的步骤不允许派发执行：${stepId}（当前状态：${target.status}）`,
+      });
     }
     assignmentByStepId.set(stepId, item);
   }
 
   if (dispatchableSteps.length === 0) {
-    throw new BadRequestException("计划卡中没有已批准的可执行步骤");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "计划卡中没有已批准的可执行步骤",
+    });
   }
 
   const dependsOnMap = new Map<string, string[]>();
@@ -324,18 +333,20 @@ export function buildCrewDispatchPlan(
     const deps = normalizeUniqueStrings(assignment?.dependsOnStepIds);
     for (const depId of deps) {
       if (depId === step.id) {
-        throw new BadRequestException(`步骤 ${step.id} 不能依赖自身`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `步骤 ${step.id} 不能依赖自身`,
+        });
       }
       const depStep = allStepsById.get(depId);
       if (!depStep) {
-        throw new BadRequestException(
-          `步骤 ${step.id} 依赖的前置步骤不存在：${depId}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `步骤 ${step.id} 依赖的前置步骤不存在：${depId}`,
+        });
       }
       if (!dispatchableSet.has(depId)) {
-        throw new BadRequestException(
-          `步骤 ${step.id} 依赖的前置步骤未批准或已跳过：${depId}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `步骤 ${step.id} 依赖的前置步骤未批准或已跳过：${depId}`,
+        });
       }
     }
     dependsOnMap.set(step.id, deps);
@@ -348,8 +359,7 @@ export function buildCrewDispatchPlan(
   const dispatchableIds = dispatchableSteps.map((step) => step.id);
   const cycle = findDependencyCycle(dispatchableIds, dependsOnMap);
   if (cycle) {
-    throw new BadRequestException({
-      errorCode: "CREW_DEPENDENCY_CYCLE",
+    throw new AppError("CREW_DEPENDENCY_CYCLE", {
       message: `步骤依赖存在环路：${cycle.join(" -> ")}`,
       cycle,
     });

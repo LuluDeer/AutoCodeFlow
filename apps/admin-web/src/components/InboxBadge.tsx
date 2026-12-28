@@ -101,9 +101,20 @@ export default function InboxBadge() {
         <Button
           type="text"
           danger
-          size="small"
+          className="acf-header-icon-btn"
           aria-label={t('inbox.badge.tooltip')}
           data-testid="inbox-badge-load-fail"
+          style={{
+            width: 32,
+            height: 32,
+            minWidth: 32,
+            padding: 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 8,
+            fontSize: 16,
+          }}
           onClick={() => void reload()}
         >
           <MailOutlined />
@@ -171,17 +182,31 @@ export default function InboxBadge() {
         data-testid="inbox-badge"
         data-degraded={known ? undefined : 'true'}
       >
-        <Badge count={badgeContent} dot={total === 0} size="small">
-          <Button
-            type="text"
-            size="small"
-            aria-label={`${t('inbox.badge.tooltip')} · ${unitText}`}
-            data-testid="inbox-badge-button"
-            onClick={() => navigate('/inbox')}
-          >
-            <MailOutlined />
-          </Button>
-        </Badge>
+        <Button
+          type="text"
+          className="acf-header-icon-btn"
+          aria-label={`${t('inbox.badge.tooltip')} · ${unitText}`}
+          data-testid="inbox-badge-button"
+          style={{
+            width: 32,
+            height: 32,
+            minWidth: 32,
+            padding: 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 8,
+            fontSize: 16,
+            color: 'var(--acf-color-text-secondary)',
+          }}
+          onClick={() => navigate('/inbox')}
+        >
+          <span style={{ display: 'inline-flex' }}>
+            <Badge count={badgeContent} dot={total === 0} size="small">
+              <MailOutlined style={{ fontSize: 16 }} />
+            </Badge>
+          </span>
+        </Button>
         {/* 顶栏默认仅渲染紧凑图标+总角标，明细以 Tooltip 浮层呈现，避免 1280/1440 英文顶栏横向溢出；
             保留 .inbox-badge-units DOM（CSS 隐藏）以兼容既有单测契约。 */}
         <span className="inbox-badge-units" data-testid="inbox-badge-units" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>

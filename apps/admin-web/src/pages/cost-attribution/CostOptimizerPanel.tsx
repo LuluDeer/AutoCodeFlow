@@ -35,8 +35,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { getCostOptimizerRecommendations } from '../../api/costOptimizer';
 import { AnimatedNumber } from '../../components/ux/AnimatedNumber';
-import { selectResolvedTheme, useThemeStore } from '../../theme/store';
-import { FONT_STACKS, SEMANTIC_COLORS, SEMANTIC_TEXT } from '../../theme/tokens';
+import { FONT_STACKS, SEMANTIC_COLORS } from '../../theme/tokens';
 import { getErrMsg } from '../../utils/error';
 import { groupDigits } from '../../utils/number-format';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -457,8 +456,6 @@ export function CostOptimizerPanel({
   const { i18n } = useTranslation();
   const navigate = useNavigate();
   const { token } = theme.useToken();
-  const resolvedTheme = useThemeStore(selectResolvedTheme);
-  const isDark = resolvedTheme === 'dark';
 
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
     .toLowerCase()
@@ -595,15 +592,9 @@ export function CostOptimizerPanel({
       ? Math.round(analyzedCalls / effectiveWindowDays)
       : 0;
 
-  const successTextColor = isDark
-    ? SEMANTIC_TEXT.success.dark
-    : SEMANTIC_TEXT.success.light;
-  const successSoftBg = isDark
-    ? 'rgba(74, 222, 128, 0.12)'
-    : 'rgba(21, 128, 61, 0.07)';
-  const successSoftBorder = isDark
-    ? 'rgba(74, 222, 128, 0.32)'
-    : 'rgba(21, 128, 61, 0.24)';
+  const successTextColor = 'var(--acf-color-success-text)';
+  const successSoftBg = 'var(--acf-color-success-bg)';
+  const successSoftBorder = 'var(--acf-color-success-border)';
 
   const filterPillOptions: Array<{
     key: CostOptimizerFilterCategory;

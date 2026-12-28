@@ -5,7 +5,6 @@ import {
   Alert,
   Badge,
   Button,
-  Card,
   Empty,
   Pagination,
   Select,
@@ -363,7 +362,7 @@ export default function NodeManagementPage({
   const renderMobileCards = () => {
     if (loading) {
       return (
-        <div style={{ textAlign: 'center', padding: 24 }}>
+        <div className="cx-res-loading-state">
           <Spin />
         </div>
       );
@@ -372,103 +371,104 @@ export default function NodeManagementPage({
       return <Empty description={t('nodes.empty')} />;
     }
     return (
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <div className="cx-res-mobile-stack">
         {pagedNodes.map((node) => (
-          <Card
-            key={node.id}
-            size="small"
-            data-testid="nodes-mobile-card"
-            title={
-              <Space wrap>
-                {renderStatusTag(t, node.status)}
-                {optionalText(node.deviceFingerprint, true)}
-              </Space>
-            }
-          >
-            <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-              <div>
-                <Text type="secondary">{`${t('nodes.col.capabilityProfile')}: `}</Text>
-                <Tag>{t(`nodes.profile.${node.capabilityProfile}`)}</Tag>
-              </div>
-              <div>
-                <Text type="secondary">{`${t('nodes.col.ownerUserId')}: `}</Text>
-                {optionalText(node.ownerUserId)}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('nodes.col.lastHeartbeatAt')}: `}</Text>
-                {node.lastHeartbeatAt ? formatDateTime(node.lastHeartbeatAt) : <Text type="secondary">—</Text>}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('nodes.col.clientVersion')}: `}</Text>
-                {optionalText(node.clientVersion)}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('nodes.col.executorId')}: `}</Text>
-                {optionalText(node.executorId, true)}
-              </div>
-              {actionButtons(node, true)}
-            </Space>
-          </Card>
+          <article key={node.id} className="cx-card cx-res-mobile-card" data-testid="nodes-mobile-card">
+            <div className="cx-res-mobile-card-head">
+              {renderStatusTag(t, node.status)}
+              {optionalText(node.deviceFingerprint, true)}
+            </div>
+            <div className="cx-res-mobile-card-meta">
+              <Text type="secondary">{`${t('nodes.col.capabilityProfile')}: `}</Text>
+              <Tag>{t(`nodes.profile.${node.capabilityProfile}`)}</Tag>
+            </div>
+            <div className="cx-res-mobile-card-meta">
+              <Text type="secondary">{`${t('nodes.col.ownerUserId')}: `}</Text>
+              {optionalText(node.ownerUserId)}
+            </div>
+            <div className="cx-res-mobile-card-meta">
+              <Text type="secondary">{`${t('nodes.col.lastHeartbeatAt')}: `}</Text>
+              {node.lastHeartbeatAt ? formatDateTime(node.lastHeartbeatAt) : <Text type="secondary">—</Text>}
+            </div>
+            <div className="cx-res-mobile-card-meta">
+              <Text type="secondary">{`${t('nodes.col.clientVersion')}: `}</Text>
+              {optionalText(node.clientVersion)}
+            </div>
+            <div className="cx-res-mobile-card-meta">
+              <Text type="secondary">{`${t('nodes.col.executorId')}: `}</Text>
+              {optionalText(node.executorId, true)}
+            </div>
+            {actionButtons(node, true)}
+          </article>
         ))}
-      </Space>
+      </div>
     );
   };
 
   const nodeInventoryContent = (
-    <Card variant="borderless">
-      <Space style={{ marginBottom: 12 }} wrap>
-        <Select<NodeStatus>
-          allowClear
-          aria-label={t('nodes.filter.status')}
-          placeholder={t('nodes.filter.status')}
-          style={{ width: 180 }}
-          value={statusFilter}
-          onChange={(value) => setStatusFilter(value)}
-          options={STATUS_OPTIONS.map((status) => ({
-            value: status,
-            label: t(`nodes.status.${status}`),
-          }))}
-        />
-        <Text type="secondary">{t('nodes.total', { total: filteredNodes.length })}</Text>
-      </Space>
+    <section className="cx-card cx-res-panel">
+      <div className="cx-toolbar">
+        <div className="cx-toolbar-row">
+          <Select<NodeStatus>
+            allowClear
+            aria-label={t('nodes.filter.status')}
+            placeholder={t('nodes.filter.status')}
+            style={{ width: 180 }}
+            value={statusFilter}
+            onChange={(value) => setStatusFilter(value)}
+            options={STATUS_OPTIONS.map((status) => ({
+              value: status,
+              label: t(`nodes.status.${status}`),
+            }))}
+          />
+          <span className="cx-res-count">{t('nodes.total', { total: filteredNodes.length })}</span>
+        </div>
+      </div>
 
       {loadError !== null && (
-        <StateError
-          error={loadError}
-          title={t('nodes.loadFail')}
-          onRetry={() => void load()}
-          style={{ marginBottom: 16 }}
-        />
+        <div className="cx-res-loading-state">
+          <StateError
+            error={loadError}
+            title={t('nodes.loadFail')}
+            onRetry={() => void load()}
+          />
+        </div>
       )}
 
-      {loadError === null &&
-        (isMobile ? (
-          renderMobileCards()
-        ) : (
-          <Table<NodeItem>
-            rowKey="id"
-            data-testid="nodes-table"
-            size="middle"
-            dataSource={pagedNodes}
-            columns={columns}
-            loading={loading}
-            pagination={false}
-            scroll={{ x: 1150 }}
-            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('nodes.empty')} /> }}
-          />
-        ))}
+      {loadError === null && (
+        <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            renderMobileCards()
+          ) : (
+            <Table<NodeItem>
+              rootClassName="cx-table-scroll"
+              rowKey="id"
+              data-testid="nodes-table"
+              size="middle"
+              dataSource={pagedNodes}
+              columns={columns}
+              loading={loading}
+              pagination={false}
+              scroll={{ x: 1150 }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('nodes.empty')} /> }}
+            />
+          )}
+        </div>
+      )}
 
       {loadError === null && filteredNodes.length > 0 && (
-        <Pagination
-          style={{ marginTop: 16, textAlign: 'right' }}
-          current={page}
-          pageSize={NODES_PAGE_SIZE}
-          total={filteredNodes.length}
-          showSizeChanger={false}
-          onChange={(nextPage) => setPage(nextPage)}
-        />
+        <div className="cx-panel-foot">
+          <span className="cx-panel-foot-info">{t('nodes.total', { total: filteredNodes.length })}</span>
+          <Pagination
+            current={page}
+            pageSize={NODES_PAGE_SIZE}
+            total={filteredNodes.length}
+            showSizeChanger={false}
+            onChange={(nextPage) => setPage(nextPage)}
+          />
+        </div>
       )}
-    </Card>
+    </section>
   );
 
   return (

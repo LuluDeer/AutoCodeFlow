@@ -88,6 +88,26 @@
   margin-top: 16px;
 }
 
+/* 详情页内嵌次级卡片去双阴影（防 borderitis）。 */
+.cdp-page .ant-card .ant-card,
+.cdp-exec-page .ant-card .ant-card {
+  box-shadow: none;
+}
+
+/* 语义化加载 / 空态 / 懒加载占位容器（取代内联 padding: 24 / 40 / 48 / 80）。 */
+.cdp-loading-state {
+  padding: var(--acf-space-6, 24px);
+}
+
+.cdp-empty-state {
+  padding: var(--acf-space-12, 48px) var(--acf-space-6, 24px);
+}
+
+.cdp-inline-fallback {
+  text-align: center;
+  padding: var(--acf-space-10, 40px) var(--acf-space-4, 16px);
+}
+
 /* ── 员工详情（S4）：4 个 Tab 的纵向节奏 ─────────────────────────────── */
 
 /**

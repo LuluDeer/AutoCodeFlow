@@ -1,10 +1,4 @@
-import {
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import {
   DataSource,
@@ -19,6 +13,7 @@ import {
   paginate,
   type PaginatedEnvelope,
 } from "../../common/dto/pagination.dto";
+import { AppError } from "../../common/errors/app-error";
 import {
   clampPage,
   clampPageSize,
@@ -251,9 +246,9 @@ export class MemoryConsolidationRevisionService {
   async getRevisionDiff(id: string): Promise<MemoryConsolidationRevisionDiff> {
     const row = await this.revisionRepo.findOne({ where: { id } });
     if (!row) {
-      throw new NotFoundException(
-        `Memory consolidation revision ${id} not found`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Memory consolidation revision ${id} not found`,
+      });
     }
 
     const operations = Array.isArray(row.operationsJson)
@@ -307,15 +302,15 @@ export class MemoryConsolidationRevisionService {
       });
 
       if (!revision) {
-        throw new NotFoundException(
-          `Memory consolidation revision ${id} not found`,
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `Memory consolidation revision ${id} not found`,
+        });
       }
 
       if (revision.rolledBackAt) {
-        throw new ConflictException(
-          `Memory consolidation revision #${revision.revisionSeq} (${revision.id}) was already rolled back at ${toIsoString(revision.rolledBackAt)}`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Memory consolidation revision #${revision.revisionSeq} (${revision.id}) was already rolled back at ${toIsoString(revision.rolledBackAt)}`,
+        });
       }
 
       const targets = buildRollbackRestoreTargets(revision.operationsJson);
@@ -349,9 +344,9 @@ export class MemoryConsolidationRevisionService {
         },
       );
       if ((markRes.affected ?? 0) !== 1) {
-        throw new ConflictException(
-          `Memory consolidation revision #${revision.revisionSeq} (${revision.id}) was already rolled back`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Memory consolidation revision #${revision.revisionSeq} (${revision.id}) was already rolled back`,
+        });
       }
 
       return {

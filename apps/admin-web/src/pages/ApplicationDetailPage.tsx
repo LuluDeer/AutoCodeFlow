@@ -477,6 +477,7 @@ const { Text } = Typography;
 
 const STATUS_LABELS = (t: (k: string) => string): Record<string, string> => ({
   active: t('appDetail.status.active'), deploying: t('appDetail.status.deploying'), failed: t('appDetail.status.failed'),
+  running: t('appDeploy.status.running'), stopped: t('appDeploy.status.stopped'),
 });
 
 const RUNTIME_OPTIONS = [
@@ -519,7 +520,7 @@ function OverviewTab({ app }: { app: Application }) {
                     target="_blank"
                     rel="noopener noreferrer"
                     title={app.gitRepo}
-                    style={{ display: 'inline-block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}
+                    style={{ display: 'inline-block', maxWidth: '100%', minHeight: 24, lineHeight: '24px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}
                   >
                     {app.gitRepo}
                   </a>
@@ -1600,7 +1601,7 @@ export default function ApplicationDetailPage() {
       {/* 资源域 V5：摘要头 —— 此前进页后是「页头 + 五个 Tab + 14 张平铺 Card」，
           用户要知道这个应用现在什么版本、跑在什么运行时、有没有失败实例，
           必须先点到对应 Tab 里翻。这里把五个判据收成一行，Tab 只承载细节。 */}
-      <div className="cx-res-summary" data-testid="app-detail-summary-head">
+      <div className="cx-res-summary cx-res-summary--app" data-testid="app-detail-summary-head">
         <div className="cx-res-summary-cell">
           <span className="cx-res-summary-label">{t('resPg.appDetail.summary.version')}</span>
           <span className="cx-res-summary-value cx-res-summary-value--text">{app.version || '—'}</span>

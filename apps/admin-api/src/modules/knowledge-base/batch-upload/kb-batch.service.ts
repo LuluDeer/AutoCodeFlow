@@ -1,16 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -344,14 +339,14 @@ export class KbBatchService {
     defaults: KbBatchUploadDefaults = {},
   ): Promise<KbBatchUploadResponseDto> {
     if (!Array.isArray(files) || files.length === 0) {
-      throw new BadRequestException(
-        "At least 1 file is required for batch upload.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "At least 1 file is required for batch upload.",
+      });
     }
     if (files.length > KB_BATCH_MAX_FILES) {
-      throw new BadRequestException(
-        `Batch upload accepts at most ${KB_BATCH_MAX_FILES} files per request.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Batch upload accepts at most ${KB_BATCH_MAX_FILES} files per request.`,
+      });
     }
 
     const actor = resolveActor(user);
@@ -593,9 +588,9 @@ export class KbBatchService {
   ): Promise<KbBatchReindexStaleResponseDto> {
     const actor = resolveActor(user);
     if (!actor.isAdmin) {
-      throw new ForbiddenException(
-        "Only administrators may run batch stale re-chunking.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Only administrators may run batch stale re-chunking.",
+      });
     }
 
     const generatedAt = new Date().toISOString();

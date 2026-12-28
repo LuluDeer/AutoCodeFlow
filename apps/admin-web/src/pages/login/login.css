@@ -1,0 +1,156 @@
+/* 可滚动的页面而非固定高度的模态框：键盘、错误、SSO 都能扩展表单。 */
+.acf-login {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 24px;
+  color: var(--acf-color-text);
+  overflow-wrap: anywhere;
+}
+
+.acf-login-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  width: min(100%, 844px);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-xl);
+  background: var(--acf-color-surface);
+  box-shadow: var(--acf-shadow-3);
+}
+
+.acf-login-brand {
+  display: grid;
+  align-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 32px 0 56px;
+  border-radius: var(--acf-radius-xl) 0 0 var(--acf-radius-xl);
+  border-right: 1px solid var(--acf-color-border);
+  background: radial-gradient(ellipse at 50% 42%, var(--acf-color-surface), transparent 80%), var(--acf-color-accent-soft);
+}
+
+.acf-login-mark { display: grid; place-items: center; }
+.acf-login-mark > * { grid-area: 1 / 1; }
+.acf-login-mark svg { width: 100%; color: var(--acf-color-accent-line); }
+.acf-login-mark circle { fill: var(--acf-color-surface); stroke-width: 3; }
+.acf-login-mark img {
+  border-radius: 50%;
+  background: var(--acf-color-surface);
+  box-shadow: 0 0 0 12px var(--acf-color-surface), 0 0 0 13px var(--acf-color-accent-line);
+}
+.acf-login h1, .acf-login h2 {
+  margin: 0;
+  color: inherit;
+  font-weight: var(--acf-fw-semibold);
+  line-height: var(--acf-lh-tight);
+  letter-spacing: var(--acf-tracking-tight);
+}
+.acf-login h1 { font-size: var(--acf-font-3xl); }
+.acf-login h1 span {
+  display: inline-block;
+  width: 0.22em;
+  height: 0.22em;
+  margin-left: 0.08em;
+  border-radius: 50%;
+}
+.acf-login p {
+  margin: 0;
+  color: var(--acf-color-text-secondary);
+  line-height: var(--acf-lh-base);
+  text-wrap: pretty;
+}
+.acf-login-brand p { margin-top: 6px; padding: 0 20px; font-size: var(--acf-font-md); }
+.acf-login footer {
+  margin-top: 20px;
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+  text-align: center;
+}
+
+.acf-login-content {
+  align-self: center;
+  min-width: 0;
+  padding: 44px clamp(24px, 5vw, 56px);
+}
+.acf-login h2 { margin-bottom: 24px; font-size: var(--acf-font-2xl); }
+.acf-login .acf-login-code-hint { margin: -12px 0 20px; }
+.acf-login-error:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--acf-radius-md);
+}
+
+/* 登录字段与操作独立于内部管理表格的 13px 紧凑控件。 */
+.acf-login .ant-form-vertical .ant-form-item .ant-form-item-label { padding-bottom: 6px; }
+.acf-login .ant-form-vertical .ant-form-item .ant-form-item-label > label {
+  height: auto;
+  font-size: var(--acf-font-md) !important;
+  font-weight: var(--acf-fw-medium);
+}
+.acf-login .ant-input-affix-wrapper { min-height: var(--acf-touch-target); }
+/* 错误/聚焦样式由包裹层承载，避免带前后缀的输入框内部再出现一圈红框。 */
+.acf-login .ant-input-affix-wrapper > input.ant-input {
+  outline: none;
+  box-shadow: none !important;
+}
+@media (forced-colors: active) {
+  .acf-login .ant-input-affix-wrapper:focus-within { outline: 2px solid Highlight; }
+}
+.acf-login .ant-alert { text-wrap: balance; }
+.acf-login .ant-input-prefix { margin-inline-end: 8px; }
+.acf-login .ant-input { font-size: var(--acf-font-lg) !important; }
+.acf-login .ant-input-password-icon { padding: 8px; margin: -8px -6px -8px 0; }
+.acf-login .ant-form-item-explain-error { color: var(--acf-color-danger-text); }
+.acf-login .ant-btn {
+  min-height: var(--acf-touch-target);
+  height: auto;
+  font-size: var(--acf-font-md) !important;
+  white-space: normal;
+}
+.acf-login .ant-btn-primary { font-weight: var(--acf-fw-semibold); }
+.acf-login-secondary { margin-top: 12px; text-align: center; }
+.acf-login .acf-login-help {
+  margin-top: 16px;
+  font-size: var(--acf-font-sm);
+  text-align: center;
+  text-wrap: balance;
+}
+
+@media (max-width: 739px) {
+  .acf-login { padding: 16px; }
+  .acf-login-panel { grid-template-columns: minmax(0, 1fr); max-width: 440px; }
+  .acf-login-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 20px 12px;
+    border-radius: var(--acf-radius-xl) var(--acf-radius-xl) 0 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--acf-color-border);
+    text-align: left;
+  }
+  .acf-login-mark svg { display: none; }
+  .acf-login-mark img { max-width: 56px; max-height: 56px; background: none; box-shadow: none; }
+  .acf-login h1 { font-size: var(--acf-font-page-title); }
+  .acf-login-brand p { margin-top: 2px; padding: 0; font-size: var(--acf-font-sm); text-wrap: balance; }
+  .acf-login-content { padding: 24px clamp(16px, 6vw, 32px); }
+  .acf-login h2 { margin-bottom: 18px; font-size: var(--acf-font-xl); }
+}
+
+@media (max-height: 680px) {
+  .acf-login { padding-block: 12px; }
+  .acf-login-brand { padding-block: 12px; }
+  .acf-login-content { padding-block: 18px; }
+  .acf-login h2 { margin-bottom: 16px; }
+  .acf-login footer, .acf-login .acf-login-help { margin-top: 10px; }
+}
+
+@media (min-width: 740px) and (max-height: 420px) {
+  .acf-login { padding-block: 6px; }
+  .acf-login h2 { margin-bottom: 12px; font-size: var(--acf-font-xl); }
+  .acf-login .acf-login-code-hint { margin-top: -6px; }
+}

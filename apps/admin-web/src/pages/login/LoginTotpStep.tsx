@@ -36,7 +36,9 @@ export default function LoginTotpStep({
     <Form
       form={totpForm}
       layout="vertical"
+      requiredMark={false}
       onFinish={(values) => void handleFinish(values)}
+      onFinishFailed={() => totpForm.focusField('code')}
       size="large"
       aria-labelledby="login-form-title-totp"
     >
@@ -60,30 +62,23 @@ export default function LoginTotpStep({
           inputMode="numeric"
           autoComplete="one-time-code"
           aria-label={t('login.totpCode.aria')}
+          aria-describedby="login-code-hint"
         />
       </Form.Item>
-      <Form.Item style={{ marginBottom: 0, marginTop: 8 }}>
-        <Button
-          type="primary"
-          htmlType="submit"
-          block
-          loading={loading}
-          // 在途期间原生禁用，与登录段一致，防止回车/重复点击二次 verify。
-          disabled={loading}
-          aria-busy={loading}
-          style={{
-            height: 44,
-            borderRadius: 10,
-            fontSize: 15,
-          }}
-        >
-          {t('login.verifySubmit')}
-        </Button>
-      </Form.Item>
-      <div style={{ marginTop: 8, textAlign: 'center' }}>
+      <Button
+        type="primary"
+        htmlType="submit"
+        block
+        loading={loading}
+        // 在途期间原生禁用，与登录段一致，防止回车/重复点击二次 verify。
+        disabled={loading}
+        aria-busy={loading}
+      >
+        {t('login.verifySubmit')}
+      </Button>
+      <div className="acf-login-secondary">
         <Button
           type="link"
-          size="small"
           disabled={loading}
           onClick={onBackToLogin}
         >

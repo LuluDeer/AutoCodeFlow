@@ -12,7 +12,6 @@ import { Table,
   Tooltip,
   Badge,
   Empty,
-  Card,
   Pagination,
   InputNumber,
   Alert } from 'antd';
@@ -736,16 +735,15 @@ export default function ApplicationListPage() {
       // 「操作列没固定住，要拖横向滚动条才能看到」。把列宽给足（> 内容宽）后
       // 溢消失，sticky 立刻恢复正常（已用真实 Chromium 在 scrollLeft 两端验证）。
       //
-      // 300 的取值依据：zh 实测内容 272px（en 的 Details/Deploy/Edit/Delete 更宽，
-      // 约 290px）+ 单元格左右内边距余量。改动此处必须同步下面的 scroll.x。
+      // 300px 可容纳中文。更长的翻译允许换行，避免固定列右边缘裁掉删除操作。
       width: 300,
       fixed: 'right' as const,
       render: (_: unknown, record: AppWithStats) => (
-        <Space>
+        <Space wrap size={[4, 2]} className="cx-res-app-actions">
           <Button
             type="link"
             size="small"
-            icon={<EyeOutlined />}
+            icon={!isCompactTable && <EyeOutlined />}
             onClick={() => nav(`/applications/${record.id}`)}
           >
             {t('appList.action.detail')}
@@ -754,7 +752,7 @@ export default function ApplicationListPage() {
             <Button
               type="link"
               size="small"
-              icon={<RocketOutlined />}
+              icon={!isCompactTable && <RocketOutlined />}
               onClick={() => openQuickDeploy(record.id)}
               disabled={!isAdmin}
             >
@@ -816,7 +814,7 @@ export default function ApplicationListPage() {
 
       {/* UI-08：首屏错误态（重试+复制错误信息） */}
       {loadError !== null && !loading && (
-        <StateError error={loadError} onRetry={() => fetchApps(backendProjectId)} style={{ marginBottom: 16 }} />
+        <StateError error={loadError} onRetry={() => fetchApps(backendProjectId)} />
       )}
 
       {/* R1-2：列表截断提示——只在后端回了 X-Result-Truncated: 1 时出现。
@@ -825,7 +823,6 @@ export default function ApplicationListPage() {
         <Alert
           type="warning"
           showIcon
-          style={{ marginBottom: 16 }}
           title={t('appList.truncated.hint', { limit: listTruncation.limit })}
         />
       )}
@@ -837,7 +834,6 @@ export default function ApplicationListPage() {
         <Alert
           type="warning"
           showIcon
-          style={{ marginBottom: 16 }}
           title={t('appList.statsUnavailable.title')}
           description={
             <div>
@@ -915,9 +911,10 @@ export default function ApplicationListPage() {
         </div>
 
         <div className="cx-toolbar">
-          <div className="cx-toolbar-row">
+          <div className="cx-toolbar-row cx-res-filters">
         <Input
           placeholder={t('appList.searchPlaceholder')}
+          aria-label={t('appList.searchPlaceholder')}
           prefix={<SearchOutlined />}
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
@@ -926,6 +923,7 @@ export default function ApplicationListPage() {
         />
         <Select
           placeholder={t('appList.statusFilter')}
+          aria-label={t('appList.statusFilter')}
           allowClear
           style={{ width: 160 }}
           value={statusFilter}
@@ -933,12 +931,15 @@ export default function ApplicationListPage() {
           suffix={<FilterOutlined />}
           options={[
             { value: 'active', label: t('appList.status.active') },
+            { value: 'running', label: t('apps.status.running') },
+            { value: 'stopped', label: t('apps.status.stopped') },
             { value: 'deploying', label: t('appList.status.deploying') },
             { value: 'failed', label: t('appList.status.failed') },
           ]}
         />
         <Select
           placeholder={t('appList.runtimeFilter')}
+          aria-label={t('appList.runtimeFilter')}
           allowClear
           style={{ width: 150 }}
           value={runtimeFilter}
@@ -966,7 +967,7 @@ export default function ApplicationListPage() {
         /* MOBILE-CARD-01：≤768px 卡片列表——此前 7 列表格在 375px 需横向滚动且
            操作列被截断。卡片按首查信息组织：名称+状态 / 版本·运行时 / 运行实例
            （P1-13 语义） / 最后部署 / 操作（详情·部署·编辑·删除）。 */
-        <div data-testid="application-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div data-testid="application-mobile-list" className="cx-res-mobile-stack">
           {filtered.length === 0 ? (
             /* 空态区分（与桌面同口径）：筛选无匹配 vs 真空态给创建引导。
                P2-2：主列表失败时统一错误块已在页面上方呈现，这里必须门控掉空态——
@@ -982,20 +983,20 @@ export default function ApplicationListPage() {
             )
           ) : (
             filtered.slice((mobilePage - 1) * MOBILE_PAGE_SIZE, mobilePage * MOBILE_PAGE_SIZE).map((record) => (
-              <Card key={record.id} size="small">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <Link to={`/applications/${record.id}`} style={{ fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <article key={record.id} className="cx-card cx-res-mobile-card">
+                <div className="cx-res-mobile-card-head">
+                  <Link to={`/applications/${record.id}`} className="cx-res-app-link">
                     {record.name}
                   </Link>
                   <Tag color={statusColors[record.status] || 'default'} style={{ marginInlineEnd: 0 }}>
                     {statusLabels(t)[record.status] || record.status}
                   </Tag>
                 </div>
-                <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                  {record.version && <Tag style={{ marginInlineEnd: 0 }}>{record.version}</Tag>}
-                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>{runtimeLabel(record.runtime, t)}</Tag>
+                <div className="cx-res-tag-list">
+                  {record.version && <span className="cx-res-tag">{record.version}</span>}
+                  <span className="cx-res-group-chip">{runtimeLabel(record.runtime, t)}</span>
                 </div>
-                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
+                <div className="cx-res-mobile-card-meta">
                   {!record.statsAvailable
                     ? t('appList.statsUnavailable.column')
                     : record.totalDeployments === 0
@@ -1013,7 +1014,7 @@ export default function ApplicationListPage() {
                       ? formatRelativeTime(record.lastDeployedAt, t)
                       : t('appList.notDeployed')}
                 </div>
-                <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                <div className="cx-res-mobile-card-actions">
                   <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => nav(`/applications/${record.id}`)}>
                     {t('appList.action.detail')}
                   </Button>
@@ -1031,7 +1032,7 @@ export default function ApplicationListPage() {
                     </Button>
                   </Tooltip>
                 </div>
-              </Card>
+              </article>
             ))
           )}
           {filtered.length > MOBILE_PAGE_SIZE && (

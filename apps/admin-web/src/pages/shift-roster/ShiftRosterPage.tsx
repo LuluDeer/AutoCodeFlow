@@ -25,12 +25,14 @@ import {
 import {
   Alert,
   Button,
+  Col,
   Drawer,
   Empty,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
+  Row,
   Segmented,
   Select,
   Skeleton,
@@ -88,7 +90,8 @@ import {
 } from '../../api/shiftRoster';
 import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
-import { PageCanvas, SectionBlock } from '../../components/ui/page-kit';
+import { MetricTile, PageCanvas, SectionBlock } from '../../components/ui/page-kit';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
 import { isCanceledRequest, showApiError } from '../../utils/error';
@@ -241,7 +244,7 @@ function triggerMarkdownDownload(filename: string, content: string): void {
 }
 
 export function ShiftRosterPage() {
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
     .toLowerCase()
     .startsWith('zh');
@@ -252,6 +255,7 @@ export function ShiftRosterPage() {
 
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminUser(user);
+  const isMobile = useIsMobile();
 
   // Employee catalog (fail-open from GET /employees)
   const [employeeCatalog, setEmployeeCatalog] = useState<EmployeeOption[]>([]);
@@ -436,11 +440,12 @@ export function ShiftRosterPage() {
         setCoverage(res);
         setSelectedCellCoord((prev) => {
           if (prev) return prev;
-          const firstGap = res.cells.find((c) => c.status === 'uncovered');
+          const cells = Array.isArray(res?.cells) ? res.cells : [];
+          const firstGap = cells.find((c) => c?.status === 'uncovered');
           if (firstGap) {
             return { dayOfWeek: firstGap.dayOfWeek, hour: firstGap.hour };
           }
-          const firstOverlap = res.cells.find((c) => c.status === 'overlap');
+          const firstOverlap = cells.find((c) => c?.status === 'overlap');
           if (firstOverlap) {
             return {
               dayOfWeek: firstOverlap.dayOfWeek,
@@ -601,18 +606,14 @@ export function ShiftRosterPage() {
           return;
       }
       e.preventDefault();
-      const targetDay = GRID_DAY_ORDER[nextRowIdx];
-      setSelectedCellCoord({ dayOfWeek: targetDay, hour: nextHour });
-      setHoveredCellCoord(null);
-      const refKey = `${targetDay}-${nextHour}`;
-      cellButtonRefs.current[refKey]?.focus();
+      cellButtonRefs.current[`${GRID_DAY_ORDER[nextRowIdx]}-${nextHour}`]?.focus();
     },
     [],
   );
 
   // Filtered shift table rows
   const filteredShifts = useMemo(() => {
-    const q = tableSearch.trim().toLowerCase();
+    const q = (tableSearch ?? '').trim().toLowerCase();
     return shifts.filter((item) => {
       if (tableRoleFilter && item.roleSlot !== tableRoleFilter) return false;
       if (tableEnabledFilter === 'enabled' && !item.enabled) return false;
@@ -621,10 +622,10 @@ export function ShiftRosterPage() {
       const empName =
         item.employeeName || employeeNameMap.get(item.employeeId) || '';
       return (
-        item.name.toLowerCase().includes(q) ||
+        (typeof item.name === 'string' ? item.name : '').toLowerCase().includes(q) ||
         empName.toLowerCase().includes(q) ||
-        item.employeeId.toLowerCase().includes(q) ||
-        item.timezone.toLowerCase().includes(q) ||
+        (typeof item.employeeId === 'string' ? item.employeeId : '').toLowerCase().includes(q) ||
+        (typeof item.timezone === 'string' ? item.timezone : '').toLowerCase().includes(q) ||
         (item.handoffChannel ?? '').toLowerCase().includes(q)
       );
     });
@@ -655,6 +656,22 @@ export function ShiftRosterPage() {
     [isAdmin, coverageTimezone, coverageRoleFilter, employeeSelectOptions],
   );
 
+  // Backfill default employeeId if the create modal opens before employees/shifts finish loading.
+  useEffect(() => {
+    if (
+      shiftModalOpen &&
+      !editingShift &&
+      !shiftForm.employeeId &&
+      employeeSelectOptions.length > 0
+    ) {
+      setShiftForm((prev) =>
+        prev.employeeId
+          ? prev
+          : { ...prev, employeeId: employeeSelectOptions[0].value },
+      );
+    }
+  }, [shiftModalOpen, editingShift, shiftForm.employeeId, employeeSelectOptions]);
+
   const openEditShiftModal = useCallback(
     (shift: ShiftRosterDto) => {
       if (!isAdmin) return;
@@ -664,7 +681,7 @@ export function ShiftRosterPage() {
         employeeId: shift.employeeId,
         roleSlot: shift.roleSlot,
         timezone: shift.timezone,
-        daysOfWeek: [...shift.daysOfWeek],
+        daysOfWeek: Array.isArray(shift.daysOfWeek) ? [...shift.daysOfWeek] : [],
         startTime: formatMinuteOfDay(shift.startMinute),
         endTime: formatMinuteOfDay(shift.endMinute),
         handoffChannel: shift.handoffChannel ?? '',
@@ -877,6 +894,32 @@ export function ShiftRosterPage() {
     },
     [employeeSelectOptions, loadHandoffHistory],
   );
+
+  // Backfill default incoming employee if the handoff drawer opens before employees/shifts finish loading.
+  useEffect(() => {
+    if (
+      handoffOpen &&
+      !handoffForm.incomingEmployeeId &&
+      employeeSelectOptions.length > 0
+    ) {
+      const fallbackIncoming =
+        employeeSelectOptions.find(
+          (opt) => opt.value !== handoffForm.outgoingEmployeeId,
+        )?.value ?? employeeSelectOptions[0]?.value;
+      if (fallbackIncoming) {
+        setHandoffForm((prev) =>
+          prev.incomingEmployeeId
+            ? prev
+            : { ...prev, incomingEmployeeId: fallbackIncoming },
+        );
+      }
+    }
+  }, [
+    handoffOpen,
+    handoffForm.incomingEmployeeId,
+    handoffForm.outgoingEmployeeId,
+    employeeSelectOptions,
+  ]);
 
   const handleGenerateHandoffBrief = useCallback(async () => {
     if (generatingBrief) return;
@@ -1093,7 +1136,7 @@ export function ShiftRosterPage() {
       {
         title: bi('操作', 'Actions'),
         key: 'actions',
-        fixed: 'right',
+        fixed: isMobile ? undefined : 'right',
         render: (_: unknown, record) => (
           <Space size={6} wrap>
             <Tooltip
@@ -1177,6 +1220,7 @@ export function ShiftRosterPage() {
       bi,
       employeeNameMap,
       isAdmin,
+      isMobile,
       togglingShiftId,
       deletingShiftId,
       openHandoffDrawer,
@@ -1186,29 +1230,39 @@ export function ShiftRosterPage() {
     ],
   );
 
-  // Derived KPI classes
+  // Derived KPI classes & guarded coverage arrays
   const coveragePct = coverage?.coveragePct ?? 0;
+  const coveredHours = coverage?.coveredHours ?? 0;
+  const totalHours = coverage?.totalHours ?? 168;
+  const targetTimezone = coverage?.targetTimezone || coverageTimezone || 'UTC';
   const uncoveredHours = coverage?.uncoveredHours ?? 0;
   const overlapHours = coverage?.overlapHours ?? 0;
   const activeShiftCount = coverage?.activeShiftCount ?? 0;
-  const employeeLoads = coverage?.employeeLoads ?? [];
-  const overloadedCount = coverage?.overloadedEmployeeIds?.length ?? 0;
+  const coverageCells = Array.isArray(coverage?.cells) ? coverage.cells : [];
+  const gapRanges = Array.isArray(coverage?.gapRanges) ? coverage.gapRanges : [];
+  const overlapRanges = Array.isArray(coverage?.overlapRanges)
+    ? coverage.overlapRanges
+    : [];
+  const employeeLoads = Array.isArray(coverage?.employeeLoads)
+    ? coverage.employeeLoads
+    : [];
+  const overloadedCount = Array.isArray(coverage?.overloadedEmployeeIds)
+    ? coverage.overloadedEmployeeIds.length
+    : 0;
 
-  const coverageTone =
-    coveragePct >= 95 ? 'success' : coveragePct >= 70 ? 'warning' : 'danger';
+  const coverageValueColor =
+    coveragePct >= 95
+      ? 'var(--acf-color-success-text)'
+      : coveragePct >= 70
+        ? 'var(--acf-color-warning-text)'
+        : 'var(--acf-color-danger-text)';
 
   return (
     <PageCanvas testId="shift-roster-page">
       <div className="acf-sr-page">
         <PageHeader
-          title={bi(
-            '数字员工 7×24 值守排班与交接',
-            '24x7 Digital Employee Shift Roster & Handoff',
-          )}
-          description={bi(
-            '面向运维/SRE 场景的 7×24 覆盖率雷达、盲区与重叠巡检、班次调度及 SHA-256 自动化交接简报。',
-            'Ops/SRE 7x24 digital employee shift coverage radar, gap and double-booking inspection, schedule management, and SHA-256 automated handoff briefings.',
-          )}
+          title={t('shiftRoster.title')}
+          description={t('shiftRoster.description')}
           extra={
             <Space wrap>
               <Button
@@ -1224,7 +1278,7 @@ export function ShiftRosterPage() {
                 onClick={() => openHandoffDrawer()}
                 data-testid="open-handoff-drawer-btn"
               >
-                {bi('一键交接简报', 'Handoff Briefing')}
+                {t('shiftRoster.handoff')}
               </Button>
               {isAdmin && (
                 <Button
@@ -1233,138 +1287,101 @@ export function ShiftRosterPage() {
                   onClick={() => openCreateShiftModal()}
                   data-testid="create-shift-btn"
                 >
-                  {bi('新建值守班次', 'New Shift Roster')}
+                  {t('shiftRoster.newShift')}
                 </Button>
               )}
             </Space>
           }
         />
 
-        {/* ── KPI Strip ── */}
-        <div className="acf-sr-kpi-grid" data-testid="shift-roster-kpi-strip">
-          <div
-            className={`acf-sr-kpi-card acf-sr-kpi-card--${coverageTone}`}
-            data-testid="kpi-coverage-pct"
-          >
-            <div className="acf-sr-kpi-label">
-              <span>{bi('7×24 覆盖率', '7x24 Coverage')}</span>
-              <ScheduleOutlined />
-            </div>
-            <div
-              className={`acf-sr-kpi-value acf-sr-kpi-value--${coverageTone}`}
-            >
-              {coverage ? `${coveragePct.toFixed(1)}%` : '—'}
-            </div>
-            <div className="acf-sr-kpi-hint">
-              {coverage
-                ? bi(
-                    `已覆盖 ${coverage.coveredHours} / ${coverage.totalHours} 小时`,
-                    `${coverage.coveredHours} / ${coverage.totalHours} hours covered`,
-                  )
-                : bi('等待加载覆盖数据', 'Loading coverage metrics')}
-            </div>
-          </div>
+        {/* ── KPI Strip (Unified MetricTile rhythm) ── */}
+        <Row className="acf-sr-summary" gutter={[8, 8]} data-testid="shift-roster-kpi-strip">
+          <Col span={12} md={6}>
+            <MetricTile
+              testId="kpi-coverage-pct"
+              label={bi('7×24 覆盖率', '7x24 Coverage')}
+              icon={<ScheduleOutlined />}
+              value={coverage ? `${coveragePct.toFixed(1)}%` : '—'}
+              valueColor={coverage ? coverageValueColor : undefined}
+              hint={
+                coverage
+                  ? t('shiftRoster.coverage', { hours: coveredHours, total: totalHours })
+                  : coverageError ? t('shiftRoster.unavailable') : t('shiftRoster.loading')
+              }
+            />
+          </Col>
 
-          <div
-            className={`acf-sr-kpi-card ${
-              uncoveredHours > 0
-                ? 'acf-sr-kpi-card--danger'
-                : 'acf-sr-kpi-card--success'
-            }`}
-            data-testid="kpi-uncovered-hours"
-          >
-            <div className="acf-sr-kpi-label">
-              <span>{bi('覆盖盲区时长', 'Uncovered Gap Hours')}</span>
-              <AlertOutlined />
-            </div>
-            <div
-              className={`acf-sr-kpi-value ${
-                uncoveredHours > 0
-                  ? 'acf-sr-kpi-value--danger'
-                  : 'acf-sr-kpi-value--success'
-              }`}
-            >
-              {coverage ? `${uncoveredHours}h` : '—'}
-            </div>
-            <div className="acf-sr-kpi-hint">
-              {coverage
-                ? bi(
-                    `共 ${coverage.gapRanges.length} 段无人值守盲区`,
-                    `${coverage.gapRanges.length} uncovered gap window(s)`,
-                  )
-                : '—'}
-            </div>
-          </div>
+          <Col span={12} md={6}>
+            <MetricTile
+              testId="kpi-uncovered-hours"
+              label={t('shiftRoster.uncovered')}
+              icon={<AlertOutlined />}
+              value={coverage ? `${uncoveredHours}h` : '—'}
+              valueColor={
+                coverage
+                  ? uncoveredHours > 0
+                    ? 'var(--acf-color-danger-text)'
+                    : 'var(--acf-color-success-text)'
+                  : undefined
+              }
+              hint={
+                coverage
+                  ? t('shiftRoster.gaps', { gaps: gapRanges.length })
+                  : '—'
+              }
+            />
+          </Col>
 
-          <div
-            className={`acf-sr-kpi-card ${
-              overlapHours > 0 ? 'acf-sr-kpi-card--warning' : ''
-            }`}
-            data-testid="kpi-overlap-hours"
-          >
-            <div className="acf-sr-kpi-label">
-              <span>{bi('重叠双排时长', 'Double-Booked Overlap')}</span>
-              <WarningOutlined />
-            </div>
-            <div
-              className={`acf-sr-kpi-value ${
-                overlapHours > 0 ? 'acf-sr-kpi-value--warning' : ''
-              }`}
-            >
-              {coverage ? `${overlapHours}h` : '—'}
-            </div>
-            <div className="acf-sr-kpi-hint">
-              {coverage
-                ? bi(
-                    `共 ${coverage.overlapRanges.length} 段多重值守重叠`,
-                    `${coverage.overlapRanges.length} double-booked window(s)`,
-                  )
-                : '—'}
-            </div>
-          </div>
+          <Col span={12} md={6}>
+            <MetricTile
+              testId="kpi-overlap-hours"
+              label={t('shiftRoster.overlapping')}
+              icon={<WarningOutlined />}
+              value={coverage ? `${overlapHours}h` : '—'}
+              valueColor={
+                coverage && overlapHours > 0
+                  ? 'var(--acf-color-warning-text)'
+                  : undefined
+              }
+              hint={
+                coverage
+                  ? t('shiftRoster.overlaps', { overlaps: overlapRanges.length })
+                  : '—'
+              }
+            />
+          </Col>
 
-          <div
-            className={`acf-sr-kpi-card ${
-              overloadedCount > 0 ? 'acf-sr-kpi-card--warning' : ''
-            }`}
-            data-testid="kpi-weekly-load"
-          >
-            <div className="acf-sr-kpi-label">
-              <span>{bi('在岗数字员工与负载', 'Active Shifts & Load')}</span>
-              <RobotOutlined />
-            </div>
-            <div className="acf-sr-kpi-value">
-              {coverage
-                ? `${activeShiftCount} / ${employeeLoads.length}`
-                : '—'}
-            </div>
-            <div className="acf-sr-kpi-hint">
-              {overloadedCount > 0
-                ? bi(
-                    `${overloadedCount} 位员工超负荷 (>${SHIFT_OVERLOAD_WEEKLY_HOURS}h/周)`,
-                    `${overloadedCount} overloaded employee(s) (>${SHIFT_OVERLOAD_WEEKLY_HOURS}h/wk)`,
-                  )
-                : bi(
-                    '所有值守员工周负载处于健康阈值内',
-                    'All active employees within healthy weekly load',
-                  )}
-            </div>
-          </div>
-        </div>
+          <Col span={12} md={6}>
+            <MetricTile
+              testId="kpi-weekly-load"
+              label={t('shiftRoster.load')}
+              icon={<RobotOutlined />}
+              value={
+                coverage
+                  ? `${activeShiftCount} / ${employeeLoads.length}`
+                  : '—'
+              }
+              valueColor={
+                overloadedCount > 0 ? 'var(--acf-color-warning-text)' : undefined
+              }
+              hint={
+                employeeLoads.length === 0
+                  ? t('shiftRoster.emptyLoad')
+                  : t('shiftRoster.overloaded', { staff: overloadedCount, hours: SHIFT_OVERLOAD_WEEKLY_HOURS })
+              }
+            />
+          </Col>
+        </Row>
 
         {/* ── 7x24 Interactive Coverage Grid ── */}
         <SectionBlock
-          title={bi('7×24 小时覆盖率雷达矩阵', '7x24 Hourly Coverage Radar')}
-          description={bi(
-            '按目标时区与岗位槽位投影 168 小时覆盖状态；支持悬停、点击及方向键巡检单格详情。',
-            'Projects 168 weekly hourly slots in the selected timezone and role slot. Hover, click, or use arrow keys to inspect each slot.',
-          )}
+          title={t('shiftRoster.weekly')}
+          description={t('shiftRoster.inspect')}
           testId="coverage-radar-section"
           extra={
             coverage ? (
               <span className="acf-sr-mono-pill">
-                {bi('参考周起始 ', 'Week start ')}
-                {formatShortTime(coverage.referenceWeekStartIso)}
+                {t('shiftRoster.weekStart', { time: formatShortTime(coverage.referenceWeekStartIso) })}
               </span>
             ) : null
           }
@@ -1376,13 +1393,13 @@ export function ShiftRosterPage() {
                 value={coverageTimezone}
                 onChange={(val) => setCoverageTimezone(val)}
                 options={timezoneSelectOptions}
-                style={{ width: 200 }}
+                className="acf-sr-zone-filter"
                 aria-label={bi('覆盖率目标时区', 'Coverage target timezone')}
                 data-testid="coverage-timezone-select"
               />
               <Select
                 allowClear
-                placeholder={bi('全部岗位槽位', 'All Role Slots')}
+                placeholder={t('shiftRoster.allRoles')}
                 value={coverageRoleFilter}
                 onChange={(val) =>
                   setCoverageRoleFilter(val as ShiftRoleSlot | undefined)
@@ -1391,7 +1408,7 @@ export function ShiftRosterPage() {
                   value: slot,
                   label: roleSlotLabel(slot, bi),
                 }))}
-                style={{ width: 190 }}
+                className="acf-sr-role-filter"
                 aria-label={bi('按岗位槽位筛选', 'Filter coverage by role slot')}
                 data-testid="coverage-role-filter"
               />
@@ -1400,15 +1417,15 @@ export function ShiftRosterPage() {
             <div className="acf-sr-legend" aria-label={bi('覆盖图例', 'Coverage legend')}>
               <span className="acf-sr-legend-item">
                 <span className="acf-sr-legend-swatch acf-sr-legend-swatch--covered" />
-                {bi('已覆盖 (1 班)', 'Covered (1 shift)')}
+                {t('shiftRoster.legend.covered')}
               </span>
               <span className="acf-sr-legend-item">
                 <span className="acf-sr-legend-swatch acf-sr-legend-swatch--overlap" />
-                {bi('重叠双排 (≥2 班)', 'Double-Booked Overlap (2+)')}
+                {t('shiftRoster.legend.overlap')}
               </span>
               <span className="acf-sr-legend-item">
                 <span className="acf-sr-legend-swatch acf-sr-legend-swatch--uncovered" />
-                {bi('覆盖盲区 (0 班)', 'Uncovered Gap (0)')}
+                {t('shiftRoster.legend.gap')}
               </span>
             </div>
           </div>
@@ -1430,8 +1447,8 @@ export function ShiftRosterPage() {
                     className="acf-sr-grid"
                     role="grid"
                     aria-label={bi(
-                      `7×24 覆盖率网格 (${coverage.targetTimezone})`,
-                      `7x24 coverage grid (${coverage.targetTimezone})`,
+                      `7×24 覆盖率网格 (${targetTimezone})`,
+                      `7x24 coverage grid (${targetTimezone})`,
                     )}
                     data-testid="coverage-grid"
                   >
@@ -1455,7 +1472,7 @@ export function ShiftRosterPage() {
                         </div>
                         {HOURS_OF_DAY.map((hour) => {
                           const cell = getCoverageCellByDayHour(
-                            coverage.cells,
+                            coverageCells,
                             dayOfWeek,
                             hour,
                           );
@@ -1472,7 +1489,7 @@ export function ShiftRosterPage() {
                                 s.employeeId,
                             )
                             .join(', ');
-                          const ariaText = `${dayOfWeekFullLabel(dayOfWeek, bi)} ${formatHourLabel(hour)} ${coverage.targetTimezone}: ${coverageStatusLabel(status, bi)} (${shiftCount})${empNames ? ` - ${empNames}` : ''}`;
+                          const ariaText = `${dayOfWeekFullLabel(dayOfWeek, bi)} ${formatHourLabel(hour)} ${targetTimezone}: ${coverageStatusLabel(status, bi)} (${shiftCount})${empNames ? ` - ${empNames}` : ''}`;
 
                           return (
                             <button
@@ -1487,14 +1504,17 @@ export function ShiftRosterPage() {
                               data-testid={`coverage-cell-${dayOfWeek}-${hour}`}
                               data-status={status}
                               aria-label={ariaText}
-                              aria-pressed={isSelected}
-                              onMouseEnter={() =>
+                              aria-selected={isSelected}
+                              tabIndex={isSelected ? 0 : -1}
+                              onMouseMove={() =>
+                                (hoveredCellCoord?.dayOfWeek !== dayOfWeek || hoveredCellCoord.hour !== hour) &&
                                 setHoveredCellCoord({ dayOfWeek, hour })
                               }
                               onMouseLeave={() => setHoveredCellCoord(null)}
-                              onFocus={() =>
-                                setSelectedCellCoord({ dayOfWeek, hour })
-                              }
+                              onFocus={() => {
+                                setHoveredCellCoord(null);
+                                setSelectedCellCoord({ dayOfWeek, hour });
+                              }}
                               onClick={() => {
                                 setSelectedCellCoord({ dayOfWeek, hour });
                                 setHoveredCellCoord(null);
@@ -1526,7 +1546,7 @@ export function ShiftRosterPage() {
                             {`${dayOfWeekFullLabel(inspectedCell.dayOfWeek, bi)} ${formatHourLabel(inspectedCell.hour)} - ${formatHourLabel((inspectedCell.hour + 1) % 24)}`}
                           </div>
                           <div className="acf-sr-inspector-sub">
-                            {`${coverage.targetTimezone} · #${inspectedCell.slotIndex}`}
+                            {`${targetTimezone} · #${inspectedCell.slotIndex}`}
                           </div>
                         </div>
                         <Tag
@@ -1543,7 +1563,7 @@ export function ShiftRosterPage() {
                         </Tag>
                       </div>
 
-                      {inspectedCell.shifts.length > 0 ? (
+                      {Array.isArray(inspectedCell.shifts) && inspectedCell.shifts.length > 0 ? (
                         <div className="acf-sr-inspector-shifts">
                           {inspectedCell.shifts.map((s) => (
                             <div
@@ -1607,7 +1627,7 @@ export function ShiftRosterPage() {
                                   daysOfWeek: [inspectedCell.dayOfWeek],
                                   startTime: formatMinuteOfDay(startMin),
                                   endTime: formatMinuteOfDay(endMin),
-                                  timezone: coverage.targetTimezone,
+                                  timezone: targetTimezone,
                                   roleSlot:
                                     coverageRoleFilter ?? 'primary_oncall',
                                 });
@@ -1631,15 +1651,14 @@ export function ShiftRosterPage() {
                 </aside>
               </div>
 
-              {(coverage.gapRanges.length > 0 ||
-                coverage.overlapRanges.length > 0) && (
+              {(gapRanges.length > 0 || overlapRanges.length > 0) && (
                 <div className="acf-sr-ranges-strip">
-                  {coverage.gapRanges.length > 0 && (
+                  {gapRanges.length > 0 && (
                     <div className="acf-sr-range-row">
                       <span className="acf-sr-range-label">
                         {bi('覆盖盲区窗口', 'Gap Windows')}
                       </span>
-                      {coverage.gapRanges.slice(0, 6).map((range) => (
+                      {gapRanges.slice(0, 6).map((range) => (
                         <Tag
                           key={`gap-${range.startSlot}-${range.endSlot}`}
                           color="error"
@@ -1656,12 +1675,12 @@ export function ShiftRosterPage() {
                       ))}
                     </div>
                   )}
-                  {coverage.overlapRanges.length > 0 && (
+                  {overlapRanges.length > 0 && (
                     <div className="acf-sr-range-row">
                       <span className="acf-sr-range-label">
                         {bi('重叠双排窗口', 'Overlap Windows')}
                       </span>
-                      {coverage.overlapRanges.slice(0, 6).map((range) => (
+                      {overlapRanges.slice(0, 6).map((range) => (
                         <Tag
                           key={`overlap-${range.startSlot}-${range.endSlot}`}
                           color="warning"
@@ -1691,6 +1710,7 @@ export function ShiftRosterPage() {
 
         {/* ── Employee Weekly Load Strip ── */}
         <SectionBlock
+          plain
           title={bi(
             `数字员工周值守负载 (${employeeLoads.length})`,
             `Digital Employee Weekly Load (${employeeLoads.length})`,

@@ -504,8 +504,12 @@ describe('OrchestrationRevisionDiffDrawer', () => {
       expect(screen.getByText('Failed to load revision history')).toBeTruthy();
     });
 
-    // Click refresh to recover and inspect EN diff + filter
-    fireEvent.click(screen.getByTestId('orch-rev-refresh-btn'));
+    // The error panel may render before the Ant button has left its loading state.
+    const refresh = screen.getByTestId('orch-rev-refresh-btn');
+    await waitFor(() => {
+      expect(refresh.matches(':disabled, .ant-btn-loading')).toBe(false);
+    });
+    fireEvent.click(refresh);
 
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledWith(

@@ -664,11 +664,11 @@ export function FolderContextModal({ folder, editable, bi, onClose, onSaved }: F
     >
       {fetchError ? (
         <Alert
-          type="warning" showIcon style={{ marginBottom: 12 }} message={fetchError}
+          type="warning" showIcon style={{ marginBottom: 12 }} title={fetchError}
           action={folder ? <Button size="small" type="link" icon={<ReloadOutlined />} onClick={() => void loadEffectiveContext(folder.id)}>{bi('重试', 'Retry')}</Button> : null}
         />
       ) : null}
-      {saveError ? <Alert type="error" showIcon closable onClose={() => setSaveError(null)} style={{ marginBottom: 12 }} message={saveError} /> : null}
+      {saveError ? <Alert type="error" showIcon closable onClose={() => setSaveError(null)} style={{ marginBottom: 12 }} title={saveError} /> : null}
 
       <Tabs
         activeKey={activeTab} onChange={(key) => setActiveTab(key as 'instructions' | 'defaults')} size="small"

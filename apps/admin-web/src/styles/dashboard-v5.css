@@ -5,7 +5,7 @@
  *
  * 布局责任：
  *   · console-v5.css 提供 12 列 .cx-grid 与响应式收缩；
- *   · 本文件补：页面留白、主/分析/尾行等高、820–1279 主行单列、行动行变体、
+ *   · 本文件补：页面留白、主/分析/尾行等高、按内容区宽度切换分栏、行动行变体、
  *     状态胶囊、表内截断、北极星内容卡去嵌套边框。
  */
 
@@ -26,6 +26,17 @@
   display: block;
 }
 
+/* ── 读屏隐藏辅助类（原 dashboard-v2.css 仅剩的活跃类，已迁入本文件以便彻底退场旧样式） ── */
+.dash-v2-sr-only {
+  position: absolute !important;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ── 页头 chips ─────────────────────────────────────────────────────── */
 
 /* 项目范围只在顶栏项目选择器出现一次；页头只保留调度/流状态 chip。 */
@@ -35,34 +46,118 @@
   white-space: nowrap;
 }
 
+/* 状态和动作按组换行，避免刷新与交接分居两行。 */
+.dash5-health,
+.dash5-actions,
+.dash5-page .acf-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.dash5-page .acf-page-heading { flex-basis: 340px; }
+
+.dash5-page .cx-card-title {
+  font-size: 15px;
+  text-wrap: balance;
+}
+
 /* ── 容器：五个纵向区块 ─────────────────────────────────────────────── */
 
 .dash5-cockpit {
+  container: cockpit / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
   min-width: 0;
 }
 
-/* KPI 行：四卡等宽（≥1280 由 cx-col-3 保证；820–1279 由 console-v5 落 2×2）。 */
-.dash5-page .cx-grid > .cx-card,
-.dash5-page .cx-grid > .cx-kpi {
-  height: 100%;
+/* KPI 作为一个整体，每行四项或两项；框架侧栏收展时也能自动调整。 */
+.dash5-kpis.cx-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .dash5-page .cx-kpi {
+  grid-column: auto;
   gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dash5-kpis .cx-kpi-label {
+  font-size: 13px;
+}
+
+.dash5-kpis .cx-kpi-value {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  container-type: inline-size;
+}
+
+/* 大数 KPI（如 1,000,000,000）：不允许换行（换行会让 Range 行盒高度
+   40px 超过 line-height 34.5px 触发 line-collision）。长数值按 KPI 值区
+   宽度用 cqw 缩放字号，极端超长时由 value 自身省略号收口；普通位数
+   字号完全不变。 */
+.dash5-kpis .acf-metric-number,
+.dash5-kpis .acf-metric-number__main {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dash5-kpis .acf-metric-number__value {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.dash5-kpis .acf-metric-number--long .acf-metric-number__value {
+  font-size: clamp(12px, 13cqw, 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash5-window {
+  margin-inline-start: auto;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .dash5-page .cx-kpi-foot {
-  min-height: 18px;
+  margin-top: auto;
+  min-height: 20px;
+  color: var(--cx-ink-2);
 }
 
 .dash5-page .cx-kpi-spark {
+  width: 40%;
+  max-width: 112px;
+  min-width: 64px;
   margin-top: 0;
+  font: 400 12px/1.4 var(--font-body);
+  letter-spacing: normal;
 }
 
-.dash5-foot-sep { color: var(--cx-ink-3); }
+.dash5-kpis a.cx-kpi {
+  text-decoration: none;
+}
+
+.dash5-kpis a.cx-kpi:is(:hover, :focus-visible) {
+  border-color: var(--cx-accent-ink);
+}
+
+.dash5-kpis .cx-kpi-foot .anticon {
+  margin-inline-start: auto;
+  color: var(--cx-accent-ink);
+}
+
+.dash5-kpis div.cx-kpi:hover {
+  border-color: var(--cx-border);
+  box-shadow: var(--cx-shadow-card);
+}
 
 .dash5-failure-tools {
   align-items: baseline;
@@ -93,10 +188,30 @@
 
 .dash5-link-accent svg { font-size: 10px; }
 
+/* 卡片头工具链接是独立操作入口（实测 48×18.8 / 62×18.8 / 72×18.8px），
+   不属于句内嵌文链接豁免；行盒抬到 24px 触控高度，字号/颜色/图标不变。 */
+.dash5-page .cx-card-tools > .cx-link {
+  min-height: 24px;
+}
+
 /* ── 主行：趋势 + 行动中心 ─────────────────────────────────────────── */
 
-.dash5-main > .cx-card {
-  height: 100%;
+.dash5-main.cx-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(324px, 32%);
+}
+
+.dash5-main > .cx-card,
+.dash5-tail > .cx-card,
+.dash5-analysis > .cx-card {
+  grid-column: auto;
+}
+
+/* 趋势卡与「现在需要处理」卡头基线齐平。 */
+.dash5-main > .cx-card > .cx-card-head {
+  min-height: 56px;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
 }
 
 /* 行动行铺满等高卡：四行等比分享趋势卡留下的高度，底部不再留一块空白。 */
@@ -105,12 +220,28 @@
 }
 
 .dash5-main .cx-action-row {
-  flex: 1 1 0;
-  min-height: 72px;
+  flex: 1 0 auto;
+  min-height: 64px;
+  gap: 10px;
+}
+
+.dash5-main .cx-action-sub {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.dash5-main .cx-action-title {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dash5-main .ant-btn-sm {
+  min-height: 32px;
 }
 
 .dash5-trend-body {
-  gap: var(--space-xs);
+  gap: var(--space-sm);
 }
 
 .dash5-trend .cx-card-head {
@@ -122,17 +253,20 @@
   justify-content: flex-end;
 }
 
-/* 图例下方脚注：成功率摘要（文字，不占第二条线）+ 口径说明同一行。 */
+/* 成功率明确标出样本日期，口径说明可在触屏上直接阅读。 */
 .dash5-trend-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-xs);
+  gap: var(--space-xs) var(--space-md);
+  border-top: 1px solid var(--cx-border);
+  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
   min-width: 0;
 }
 
 .dash5-trend-foot .dash5-foot {
-  flex: 1 1 auto;
+  flex: 1 1 280px;
   min-width: 0;
 }
 
@@ -141,7 +275,7 @@
   flex: 0 0 auto;
   align-items: baseline;
   gap: var(--space-xs);
-  color: var(--cx-ink-3);
+  color: var(--cx-ink-2);
   font-size: var(--fs-xs, 12px);
   white-space: nowrap;
 }
@@ -154,20 +288,28 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 口径脚注：单行省略，完整句子交给 Tooltip / title。 */
 .dash5-foot {
   margin: 0;
-  overflow: hidden;
   color: var(--cx-ink-3);
   font-size: var(--fs-xs, 12px);
   line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: pretty;
 }
 
 /* ── 行动行变体 ─────────────────────────────────────────────────────── */
 
-.dash5-approval-row { cursor: pointer; }
+.dash5-approval-row .cx-action-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  align-items: center;
+}
+
+.dash5-approval-row .cx-count {
+  height: auto;
+  padding-block: 2px;
+  font-family: var(--font-body);
+}
 
 .dash5-action-tail {
   display: flex;
@@ -181,7 +323,6 @@
   color: var(--cx-warn);
   font-size: var(--fs-xs, 12px);
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .dash5-ok {
@@ -246,9 +387,17 @@
 
 /* ── 分析行 / 尾行 ─────────────────────────────────────────────────── */
 
-.dash5-analysis,
-.dash5-tail {
-  align-items: stretch;
+.dash5-analysis.cx-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.dash5-tail.cx-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(208px, 24%);
+}
+
+.dash5-failure .cx-card-head {
+  flex-wrap: wrap;
+  gap: var(--space-sm);
 }
 
 .dash5-analysis .cx-card-body {
@@ -307,41 +456,44 @@
 
 /* ── 最近执行表 ─────────────────────────────────────────────────────── */
 
-.dash5-recent-wrap { width: 100%; }
+.dash5-recent-wrap {
+  width: 100%;
+  container: recent / inline-size;
+}
 
 .dash5-recent-table {
   width: 100%;
-  min-width: 680px;
   table-layout: fixed;
 }
 
-.dash5-recent-table th,
-.dash5-recent-table td {
+.dash5-recent-table thead th,
+.dash5-recent-table tbody td {
   padding-right: var(--space-sm);
   padding-left: var(--space-sm);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.dash5-recent-table th:first-child,
-.dash5-recent-table td:first-child { padding-left: 18px; }
+.dash5-recent-table thead th {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+  white-space: normal;
+}
 
-.dash5-recent-table th:last-child,
-.dash5-recent-table td:last-child { padding-right: 18px; }
-
-.dash5-col-status { width: 58px; }
-.dash5-col-time { width: 104px; }
-.dash5-col-duration { width: 60px; }
-.dash5-col-result { width: 140px; }
-.dash5-col-detail { width: 64px; }
+.dash5-recent-table thead th.dash5-col-duration { text-align: right; }
+.dash5-col-status { width: 108px; }
+.dash5-col-time { width: 128px; }
+.dash5-col-duration { width: 84px; }
+.dash5-col-result { width: 24%; }
+.dash5-col-detail { width: 84px; }
 
 .dash5-recent-row {
-  height: 40px;
+  height: 44px;
   cursor: pointer;
 }
 
 .dash5-recent-table tbody td {
-  padding-top: 0;
-  padding-bottom: 0;
+  padding-block: var(--space-xs);
 }
 
 .dash5-recent-row:focus-visible {
@@ -349,15 +501,18 @@
   outline-offset: -2px;
 }
 
-.dash5-recent-task,
+.dash5-recent-task > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .dash5-recent-result {
-  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.dash5-recent-result { max-width: 140px; }
 
 .dash5-recent-detail {
   display: inline-flex;
@@ -365,14 +520,8 @@
   gap: 2px;
   color: var(--cx-ink-3);
   font-size: 12px;
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--motion-easing);
+  min-height: 32px;
   white-space: nowrap;
-}
-
-.dash5-recent-row:hover .dash5-recent-detail,
-.dash5-recent-row:focus-within .dash5-recent-detail {
-  opacity: 1;
 }
 
 .dash5-recent-detail svg {
@@ -381,13 +530,14 @@
 
 .dash5-status {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   padding: 1px var(--space-sm);
   border-radius: 999px;
   font-size: var(--fs-xs, 12px);
   font-weight: 600;
   line-height: 1.6;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .dash5-status--success { background: var(--cx-success-soft); color: var(--cx-success); }
@@ -412,20 +562,63 @@
 
 /* ── 响应式 ─────────────────────────────────────────────────────────── */
 
-/* 820–1279：KPI 2×2，主行（趋势/行动）单列；分析/尾行按 cx 默认 2 列收缩。 */
-@media (max-width: 1279px) and (min-width: 820px) {
-  .dash5-page .dash5-main > .cx-col-8,
-  .dash5-page .dash5-main > .cx-col-4 {
-    grid-column: span 12;
+@container cockpit (width < 960px) {
+  .dash5-page .cx-kpi {
+    padding: 12px;
+    gap: 5px;
+  }
+
+  .dash5-kpis .cx-kpi-value { font-size: 24px; }
+  .dash5-kpis .cx-kpi-label { font-size: 12px; }
+  .dash5-kpis .dash5-window { font-size: 11px; }
+  .dash5-page .cx-kpi-spark { min-width: 52px; }
+
+  .dash5-analysis.cx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash5-analysis > .dash5-failure { grid-column: 1 / -1; }
+  .dash5-tail.cx-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash5-quick-list { flex-flow: row wrap; }
+  .dash5-quick-list .dash5-quick-row {
+    flex: 1 1 154px;
+    border-top: none;
+    padding-inline: var(--space-sm);
   }
 }
 
-@media (max-width: 1100px) {
-  .dash5-failure .cx-card-head { flex-wrap: wrap; }
-  .dash5-failure-tools {
-    width: 100%;
-    justify-content: flex-start;
+@container cockpit (width < 740px) {
+  .dash5-kpis.cx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash5-main.cx-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container cockpit (width < 560px) {
+  .dash5-analysis.cx-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash5-kpis .cx-kpi-value { font-size: 22px; }
+  .dash5-trend-tools .ant-segmented-item-label { min-height: 36px; line-height: 36px; }
+  .dash5-quick-list { flex-direction: column; }
+  .dash5-quick-list .dash5-quick-row { flex-basis: auto; }
+}
+
+/* 表格按自己的可用宽度裁减次要列，col 与单元格同步，不依赖视口断点。 */
+@container recent (width < 680px) {
+  .dash5-col-result { display: none; }
+}
+
+@container recent (width < 560px) {
+  .dash5-col-time, .dash5-detail-label { display: none; }
+  .dash5-col-status { width: 98px; }
+  .dash5-col-detail { width: 48px; }
+  .dash5-recent-table tbody td:last-child { padding-inline: 0 8px; }
+  .dash5-recent-table .dash5-recent-detail {
+    width: 40px;
+    height: 40px;
+    justify-content: center;
   }
+  .dash5-recent-detail svg { font-size: 13px; }
+}
+
+@container recent (width < 400px) {
+  .dash5-col-duration { width: 68px; }
+  .dash5-recent-table thead th, .dash5-recent-table tbody td { padding-inline: 4px; }
+  .dash5-recent-table thead th:first-child, .dash5-recent-table tbody td:first-child { padding-left: 10px; }
 }
 
 @media (max-width: 819px) {
@@ -450,46 +643,6 @@
 
   .dash5-action-tail {
     flex-wrap: wrap;
-  }
-
-  .dash5-foot {
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-  }
-
-  /* 移动端：表格不再横向溢出，开始时间/结果让位给任务名与耗时。
-     colgroup 的固定列宽必须一起让位，否则隐藏单元格后列表错位。 */
-  .dash5-recent-table {
-    min-width: 0;
-    table-layout: fixed;
-  }
-
-  .dash5-recent-table col {
-    width: auto !important;
-  }
-
-  .dash5-recent-table th,
-  .dash5-recent-table td {
-    padding-right: 6px;
-    padding-left: 6px;
-  }
-
-  .dash5-recent-table th:first-child,
-  .dash5-recent-table td:first-child { padding-left: 12px; }
-
-  .dash5-recent-table th:last-child,
-  .dash5-recent-table td:last-child { padding-right: 12px; }
-
-  /* 触屏没有 hover：详情出口必须常显，否则整列看起来是空的。 */
-  .dash5-recent-detail { opacity: 1; }
-
-  .dash5-recent-table th:nth-child(1) { width: 52px; }
-  .dash5-recent-table th:nth-child(3) { width: 56px; }
-  .dash5-recent-table th:nth-child(4) { width: 40px; }
-
-  .dash5-recent-task {
-    max-width: none;
   }
 }
 

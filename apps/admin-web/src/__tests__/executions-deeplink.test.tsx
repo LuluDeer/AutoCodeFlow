@@ -67,10 +67,14 @@ const pageFixture = (items: TaskExecution[]) => ({
  */
 function ExternalNav() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   return (
-    <button type="button" onClick={() => navigate('/executions?status=failed')}>
-      goto-failed-deeplink
-    </button>
+    <>
+      <button type="button" onClick={() => navigate('/executions?status=failed')}>
+        goto-failed-deeplink
+      </button>
+      <output data-testid="exec-query">{params.toString()}</output>
+    </>
   );
 }
 
@@ -165,6 +169,28 @@ describe('ExecutionsPage 外部深链（URL-SYNC-02）', () => {
       expect(lastCall()?.startTime).toBe(from);
       expect(lastCall()?.endTime).toBe(to);
     });
+  });
+
+  it('清除 Dashboard 时间范围后，刷新链接不会再带回旧日期；非筛选参数原样保留', async () => {
+    renderPage('/executions?from=2026-11-01&to=2026-11-30&source=dashboard');
+    const query = () => new URLSearchParams(screen.getByTestId('exec-query').textContent ?? '');
+    await waitFor(() => expect(query().get('startTime')).toBeTruthy());
+    expect(query().get('endTime')).toBeTruthy();
+    expect(query().has('from')).toBe(false);
+    expect(query().has('to')).toBe(false);
+    fireEvent.click(screen.getAllByText('清除筛选')[0]);
+    await waitFor(() => expect(query().toString()).toBe('source=dashboard'));
+    await waitFor(() => expect(lastCall()?.startTime).toBeUndefined());
+    expect(lastCall()?.endTime).toBeUndefined();
+  });
+
+  it('已挂载的带日期列表导航至仅按状态筛选的深链，不继承原时间范围', async () => {
+    renderPage('/executions?startTime=2026-11-01&endTime=2026-11-30');
+    await waitFor(() => expect(lastCall()?.startTime).toBeTruthy());
+    fireEvent.click(screen.getByText('goto-failed-deeplink'));
+    await waitFor(() => expect(lastCall()?.status).toBe('failed'));
+    expect(lastCall()?.startTime).toBeUndefined();
+    expect(lastCall()?.endTime).toBeUndefined();
   });
 
   it('?page=99999 → 首帧请求 page=10000，全程不发 >10000 的请求', async () => {

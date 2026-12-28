@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 
+import { AppError } from "../../../common/errors/app-error";
 import {
   EgressFirewallPresetsResponseDto,
   InspectEgressPayloadDto,
@@ -91,9 +92,9 @@ export class EgressFirewallService {
       dto.urls.length === 0 ||
       dto.urls.length > EGRESS_FIREWALL_LIMITS.maxBatchUrls
     ) {
-      throw new BadRequestException(
-        `urls must contain between 1 and ${EGRESS_FIREWALL_LIMITS.maxBatchUrls} candidate URLs`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `urls must contain between 1 and ${EGRESS_FIREWALL_LIMITS.maxBatchUrls} candidate URLs`,
+      });
     }
 
     const presetId: EgressPolicyPresetId | null = dto.policyPreset ?? null;
@@ -177,14 +178,16 @@ export class EgressFirewallService {
       headers === null ||
       Array.isArray(headers)
     ) {
-      throw new BadRequestException("headers must be a key-value string map");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "headers must be a key-value string map",
+      });
     }
 
     const entries = Object.entries(headers);
     if (entries.length > EGRESS_FIREWALL_LIMITS.maxHeadersCount) {
-      throw new BadRequestException(
-        `headers cannot exceed ${EGRESS_FIREWALL_LIMITS.maxHeadersCount} entries`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `headers cannot exceed ${EGRESS_FIREWALL_LIMITS.maxHeadersCount} entries`,
+      });
     }
 
     const clean: Record<string, string> = Object.create(null) as Record<
@@ -199,15 +202,19 @@ export class EgressFirewallService {
         key === "constructor" ||
         key === "prototype"
       ) {
-        throw new BadRequestException("Invalid HTTP header name");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "Invalid HTTP header name",
+        });
       }
       if (typeof value !== "string") {
-        throw new BadRequestException(`Header '${key}' value must be a string`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Header '${key}' value must be a string`,
+        });
       }
       if (value.length > EGRESS_FIREWALL_LIMITS.maxHeaderValueLength) {
-        throw new BadRequestException(
-          `Header '${key}' exceeds maximum length (${EGRESS_FIREWALL_LIMITS.maxHeaderValueLength})`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Header '${key}' exceeds maximum length (${EGRESS_FIREWALL_LIMITS.maxHeaderValueLength})`,
+        });
       }
       clean[key] = value;
     }

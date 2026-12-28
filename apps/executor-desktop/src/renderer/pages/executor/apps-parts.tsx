@@ -46,7 +46,7 @@ export interface AppsBridge {
 const STATUS_KEY: Record<RunStatus, AppsTextKey> = { running: 'apps2.list.running', stopped: 'apps2.list.stopped', scheduled: 'apps2.list.scheduled', unknown: 'apps2.list.unknown' };
 const STATUS_TONE: Record<RunStatus, StatusTone> = { running: 'success', stopped: 'neutral', scheduled: 'warning', unknown: 'neutral' };
 const LEVEL_KEY: Record<LogLevel, AppsTextKey> = { error: 'apps2.log.level.error', warn: 'apps2.log.level.warn', info: 'apps2.log.level.info', debug: 'apps2.log.level.debug', plain: 'apps2.log.line' };
-const LEVEL_CLASS: Record<LogLevel, string> = { error: 'text-danger', warn: 'text-warning', info: 'text-info', debug: 'text-fg-muted', plain: 'text-fg-secondary' };
+const LEVEL_CLASS: Record<LogLevel, string> = { error: 'text-danger', warn: 'text-warning', info: 'text-fg-primary', debug: 'text-fg-muted', plain: 'text-fg-secondary' };
 const REASON_KEY = { log_missing_after_start: 'apps2.log.missingAfterStart', log_permission: 'apps2.log.permission' } as const satisfies Record<string, AppsTextKey>;
 const rec = (v: unknown): Record<string, unknown> | null => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const str = (v: unknown, max: number): string => typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -127,15 +127,20 @@ export function levelOf(line: string): LogLevel {
   if (/\[info\]|\binfo\b/.test(lower)) return 'info';
   return /\[debug\]|\bdebug\b/.test(lower) ? 'debug' : 'plain';
 }
-export function readLogView(raw: unknown, previous: number, t: Lt, key: string): LogView {
+export function readLogView(raw: unknown, previous: number, t: Lt, key: string, current?: LogView): LogView {
   const empty: LogView = { key, lines: [], total: previous, loading: false, error: null, unavailable: false, truncated: false };
   const verdict = classifyLogRead(rec(raw) as LogReadResultLike | null, previous);
   if (verdict.kind === 'error') return { ...empty, error: 'reason' in verdict ? t(REASON_KEY[verdict.reason]) : verdict.message };
   if (verdict.kind === 'missing') return empty;
   const all = verdict.lines.filter((line) => typeof line === 'string' && line.trim()).slice(-600);
   const first = Math.max(0, verdict.totalLines - verdict.lines.length) + verdict.lines.length - all.length;
-  return { ...empty, lines: all.map((text, i) => ({ id: first + i, text, level: levelOf(text) })),
-    total: verdict.totalLines, truncated: verdict.truncated || all.length < verdict.lines.length };
+  const incoming = all.map((text, i) => ({ id: first + i, text, level: levelOf(text) }));
+  // 增量轮询可能只返回空数组；保留同一发布的已读行。轮转、换发布和首读都重建窗口。
+  const append = previous > 0 && verdict.kind === 'append' && current?.key === key;
+  const lines = append ? [...current.lines.filter((line) => line.id < first), ...incoming,
+    ...current.lines.filter((line) => line.id >= verdict.totalLines)] : incoming;
+  return { ...empty, lines: lines.slice(-600), total: append ? Math.max(current.total, verdict.totalLines) : verdict.totalLines,
+    truncated: verdict.truncated || lines.length > 600 || all.length < verdict.lines.length || (append && current.truncated) }; // mutation-residue-ok: 600 行滑窗截断判定（严格 >600 与 <原批长），非边界翻转
 }
 function formatTime(ms: number | null, dash: string): string {
   if (ms === null) return dash;
@@ -143,7 +148,7 @@ function formatTime(ms: number | null, dash: string): string {
 }
 
 /* ── 纯视图子组件 ────────────────────────────────────────────────────────── */
-const RELEASE_GRID = 'grid min-w-0 grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_60px] items-center gap-2';
+const RELEASE_GRID = 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.8fr)_60px] items-center gap-2';
 
 export function AppListPane(props: {
   rows: readonly AppRow[]; selectedId: string | null; query: string; loading: boolean;
@@ -153,18 +158,17 @@ export function AppListPane(props: {
   const { t, rows } = props;
   return (
     <Card data-testid="apps2-list" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="border-b border-border-subtle px-4 py-3">
-        <div className="flex items-center justify-end gap-2"><Badge tone="neutral" size="sm" className="tabular-nums">{t('apps2.list.count', rows.length)}</Badge></div>
-        <div className="relative mt-2"><Search aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-fg-subtle" /><Input data-testid="apps2-search" value={props.query} onChange={(e) => props.onQuery(e.target.value)} placeholder={t('apps2.list.search')} aria-label={t('apps2.list.search')} className="h-8 w-full pl-7 text-ui-caption" /></div>
+      <div className="shrink-0 border-b border-border-subtle p-3">
+        <div className="relative"><Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted" /><Input type="search" data-testid="apps2-search" value={props.query} onChange={(e) => props.onQuery(e.target.value)} placeholder={t('apps2.list.search')} aria-label={t('apps2.list.search')} className="h-8 w-full pl-8 text-ui-caption" /></div>
       </div>
       {props.error ? <div role="alert" data-testid="apps2-list-error" className="flex items-center justify-between gap-2 border-b border-danger/25 bg-danger-soft px-3 py-2 text-ui-xs text-danger"><span className="min-w-0 truncate" title={props.error}>{props.error}</span><Button size="xs" variant="ghost" onClick={props.onRetry} data-testid="apps2-list-retry">{t('apps2.retry')}</Button></div> : null}
       {props.bridgeMissing ? <div role="status" className="border-b border-border-subtle bg-subtle px-3 py-2 text-ui-xs text-fg-muted">{t('apps2.bridgeMissing')}</div> : null}
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
         {props.error ? null : props.loading && rows.length === 0 ? <div role="status" className="py-6 text-center text-ui-caption text-fg-muted">{t('apps2.loading')}</div> : rows.length === 0 ? <EmptyState icon="box" title={t('apps2.list.empty')} className="mx-1 my-1" /> : rows.map((row) => (
           <button key={row.appId} type="button" data-testid={`apps2-app-${row.appId}`} aria-pressed={props.selectedId === row.appId} onClick={() => props.onSelect(row.appId)} title={row.displayName}
-            className={cn('mb-1 flex w-full min-w-0 items-center gap-2 rounded-control border px-2 py-2 text-left cursor-pointer', props.selectedId === row.appId ? 'border-border-default bg-card-selected' : 'border-transparent hover:border-border-subtle hover:bg-menu-hover')}>
-            <span className="min-w-0 flex-1"><span className="block truncate text-ui-caption font-medium text-fg-primary">{row.displayName}</span><span className="mt-0.5 block truncate font-mono text-ui-xs text-fg-muted">{shortId(row.appId)}</span></span>
-            <span className="flex shrink-0 flex-col items-end gap-1"><Badge tone={STATUS_TONE[row.status]} size="sm"><StatusDot tone={STATUS_TONE[row.status]} className="size-1.5" />{t(STATUS_KEY[row.status])}</Badge><span className="tabular-nums text-ui-xs text-fg-subtle">{t('apps2.list.releases', row.releaseCount)}</span></span>
+            className={cn('flex w-full min-w-0 shrink-0 items-center gap-2 rounded-control border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', props.selectedId === row.appId ? 'border-accent/40 bg-card-selected' : 'border-transparent hover:border-border-subtle hover:bg-menu-hover')}>
+            <span className="min-w-0 flex-1"><span className="block truncate text-ui-base font-medium text-fg-primary">{row.displayName}</span><span className="mt-0.5 block truncate font-mono text-ui-xs text-fg-muted" title={row.appId}>{row.appId}</span></span>
+            <span className="flex shrink-0 flex-col items-end gap-1"><Badge tone={STATUS_TONE[row.status]} size="sm"><StatusDot tone={STATUS_TONE[row.status]} className="size-1.5" />{t(STATUS_KEY[row.status])}</Badge><span className="tabular-nums text-ui-xs text-fg-muted">{t('apps2.list.releases', row.releaseCount)}</span></span>
           </button>
         ))}
       </div>
@@ -189,11 +193,11 @@ export function AppOverview(props: {
     }).catch(() => undefined);
   };
   return (
-    <Card data-testid="apps2-overview" className="min-w-0 p-4">
+    <Card data-testid="apps2-overview" className="min-w-0 shrink-0 p-4 [overflow-wrap:anywhere]">
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_220px]">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 className="min-w-0 text-ui-xl font-semibold leading-tight text-fg-primary" title={app.name ?? app.appId}>{app.displayName}</h2>
+            <h2 className="min-w-0 text-ui-lg font-semibold leading-tight text-fg-primary" title={app.name ?? app.appId}>{app.displayName}</h2>
             <Badge tone={STATUS_TONE[app.status]} size="sm" className="shrink-0"><StatusDot tone={STATUS_TONE[app.status]} className="size-1.5" />{t(STATUS_KEY[app.status])}</Badge>
             <span className="text-ui-caption text-fg-muted">{t('apps2.detail.current')} <span className="font-mono font-medium text-fg-primary">{currentVersion}</span></span>
           </div>
@@ -236,14 +240,14 @@ export function ReleasePane(props: {
 }): React.JSX.Element {
   const { t, app } = props;
   return (
-    <Card data-testid="apps2-releases" className="min-w-0 p-4">
-      <div className="flex items-center justify-between gap-2"><h2 className="truncate text-ui-sm font-semibold text-fg-primary">{t('apps2.release.title')}</h2><Badge tone="neutral" size="sm" className="tabular-nums">{t('apps2.list.releases', app.releaseCount)}</Badge></div>
-      <div className={cn(RELEASE_GRID, 'mt-2 border-b border-border-subtle pb-2 text-ui-xs text-fg-subtle')}><span>{t('apps2.release.column.version')}</span><span className="hidden sm:block">{t('apps2.release.column.time')}</span><span>{t('apps2.release.column.status')}</span><span className="text-right">{t('apps2.release.column.actions')}</span></div>
+    <Card data-testid="apps2-releases" className="min-w-0 shrink-0 p-4">
+      <div className="flex items-center justify-between gap-2"><h3 className="truncate text-ui-sm font-semibold text-fg-primary">{t('apps2.release.title')}</h3><Badge tone="neutral" size="sm" className="tabular-nums">{t('apps2.list.releases', app.releaseCount)}</Badge></div>
+      <div className={cn(RELEASE_GRID, 'mt-2 border-b border-border-subtle pb-2 text-ui-xs font-medium text-fg-muted')}><span>{t('apps2.release.column.version')}</span><span className="hidden sm:block">{t('apps2.release.column.time')}</span><span>{t('apps2.release.column.status')}</span><span className="text-right">{t('apps2.release.column.actions')}</span></div>
       {app.entries.length === 0 ? <EmptyState icon="box" title={t('apps2.release.empty')} className="mt-2" /> : app.entries.map((entry) => {
         const blocked = deleteBlockKey(entry, app, props.running, props.runningUnknown), isRunning = props.running[entry.deploymentId]?.running === true;
         return (
-          <div key={entry.releaseKey} data-testid={`apps2-release-${entry.releaseKey}`} className={cn(RELEASE_GRID, 'border-b border-border-subtle py-2 last:border-0', props.selectedKey === entry.releaseKey && 'bg-card-selected')}>
-            <button type="button" onClick={() => props.onSelect(entry.releaseKey)} aria-pressed={props.selectedKey === entry.releaseKey} title={entry.releaseKey} className="col-span-3 grid min-w-0 grid-cols-subgrid items-center rounded-sm text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+          <div key={entry.releaseKey} data-testid={`apps2-release-${entry.releaseKey}`} className={cn(RELEASE_GRID, '-mx-2 border-b border-border-subtle px-2 py-1 last:border-0', props.selectedKey === entry.releaseKey && 'rounded-sm bg-card-selected')}>
+            <button type="button" onClick={() => props.onSelect(entry.releaseKey)} aria-pressed={props.selectedKey === entry.releaseKey} title={entry.releaseKey} className="col-span-3 grid min-h-[28px] min-w-0 grid-cols-subgrid items-center rounded-sm py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
               <span className="truncate font-mono text-ui-caption text-fg-primary">{entry.version ? `v${entry.version.replace(/^v/i, '')}` : t('apps2.release.versionUnknown')}</span>
               <span className="hidden truncate text-ui-xs text-fg-muted sm:block">{formatTime(entry.deployedAt, t('apps2.dash'))}</span>
               <span className="flex min-w-0 flex-wrap items-center gap-1 text-ui-xs">{entry.isCurrent ? <Badge tone="accent" size="sm">{t('apps2.release.current')}</Badge> : null}{isRunning ? <Badge tone="success" size="sm">{t('apps2.release.running')}</Badge> : null}{!entry.isCurrent && !isRunning ? <Badge tone="neutral" size="sm">{t('apps2.release.stopped')}</Badge> : null}</span>
@@ -271,17 +275,19 @@ export function AppLogPane(props: {
   const { t, log } = props;
   const empty = log.error || log.loading || (!log.unavailable && log.lines.length > 0) ? null : log.unavailable ? t('apps2.log.unavailable') : t('apps2.log.empty');
   return (
-    <Card data-testid="apps2-log" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-w-0 items-center justify-between gap-2 px-4 py-3"><h2 className="truncate text-ui-sm font-semibold text-fg-primary">{t('apps2.log.title')}</h2><Button size="xs" variant="ghost" onClick={props.onToggle} data-testid="apps2-log-toggle" aria-label={props.expanded ? t('apps2.log.collapse') : t('apps2.log.expand')}><ScrollText aria-hidden="true" />{props.expanded ? t('apps2.log.collapse') : t('apps2.log.expand')}</Button></div>
+    <Card data-testid="apps2-log" className={cn('flex min-w-0 flex-col', props.expanded ? 'min-h-44 flex-1' : 'shrink-0')}>
+      <div className="flex min-w-0 items-center justify-between gap-2 px-4 py-3"><h3 className="truncate text-ui-sm font-semibold text-fg-primary">{t('apps2.log.title')}</h3><Button size="xs" variant="ghost" onClick={props.onToggle} data-testid="apps2-log-toggle" aria-label={props.expanded ? t('apps2.log.collapse') : t('apps2.log.expand')}><ScrollText aria-hidden="true" />{props.expanded ? t('apps2.log.collapse') : t('apps2.log.expand')}</Button></div>
       {props.expanded ? (
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto border-t border-border-subtle px-4 py-3">
           {log.loading ? <div role="status" className="py-4 text-center text-ui-xs text-fg-muted">{t('apps2.log.loading')}</div> : null}
           {log.error ? <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-danger/25 bg-danger-soft px-2 py-2 text-ui-xs text-danger"><span className="min-w-0 truncate" title={log.error}>{log.error}</span><Button size="xs" variant="ghost" onClick={props.onRetry}>{t('apps2.retry')}</Button></div> : null}
           {empty ? <div className="py-4 text-center text-ui-caption text-fg-muted">{empty}</div> : null}
           {log.lines.length > 0 ? <div className="min-w-0 font-mono text-ui-caption leading-relaxed">{log.lines.map((line) => (
-            <div key={line.id} role="row" aria-label={`${t(LEVEL_KEY[line.level])} ${t('apps2.log.line', line.id + 1)}`} className="flex min-w-0 gap-2 rounded-sm px-1 py-0.5 even:bg-subtle/40"><span className="shrink-0 select-none tabular-nums text-fg-subtle">{line.id + 1}</span><span className={cn('min-w-0 whitespace-pre-wrap break-words', LEVEL_CLASS[line.level])}>{line.text}</span></div>
+            <div key={line.id} role="row" aria-label={`${t(LEVEL_KEY[line.level])} ${t('apps2.log.line', line.id + 1)}`} className="flex min-w-0 gap-2 rounded-sm px-1 py-0.5 even:bg-subtle/40"><span className="shrink-0 select-none tabular-nums text-fg-muted">{line.id + 1}</span><span className={cn('min-w-0 whitespace-pre-wrap break-words', LEVEL_CLASS[line.level])}>{line.text}</span></div>
           ))}</div> : null}
-          {log.truncated ? <p className="mt-2 text-ui-xs text-fg-subtle">{t('apps2.log.truncated', log.lines.length)}</p> : null}
+          {log.truncated ? (
+            <p className="mt-2 text-ui-xs text-fg-muted">{t('apps2.log.truncated', log.lines.length)}</p>
+          ) : null}
         </div>
       ) : null}
     </Card>

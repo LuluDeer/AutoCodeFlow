@@ -1,15 +1,11 @@
 import * as os from "node:os";
 import { InjectQueue } from "@nestjs/bullmq";
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectDataSource } from "@nestjs/typeorm";
 import type { Queue } from "bullmq";
 import type { DataSource } from "typeorm";
+import { AppError } from "../../../common/errors/app-error";
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 import { HealthService } from "../health.service";
 import {
@@ -94,9 +90,9 @@ export class ConfigDriftService {
   ): Promise<ConfigDriftCompareResponseDto> {
     const parsedBaseline = parseDriftSnapshotInput(dto?.baseline);
     if (!parsedBaseline.ok || !parsedBaseline.snapshot) {
-      throw new BadRequestException(
-        `Invalid baseline snapshot: ${parsedBaseline.error ?? "malformed payload"}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid baseline snapshot: ${parsedBaseline.error ?? "malformed payload"}`,
+      });
     }
 
     const comparedAt = now.toISOString();
@@ -104,9 +100,9 @@ export class ConfigDriftService {
     if (dto?.current !== undefined && dto.current !== null) {
       const parsedCurrent = parseDriftSnapshotInput(dto.current);
       if (!parsedCurrent.ok || !parsedCurrent.snapshot) {
-        throw new BadRequestException(
-          `Invalid current snapshot: ${parsedCurrent.error ?? "malformed payload"}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Invalid current snapshot: ${parsedCurrent.error ?? "malformed payload"}`,
+        });
       }
 
       return compareConfigSnapshots(

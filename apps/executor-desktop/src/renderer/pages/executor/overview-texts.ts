@@ -115,7 +115,7 @@ const ZH = {
   'overview.failure.column.time': '时间',
   'overview.failure.column.reason': '原因',
   'overview.failure.openDetail': '查看该次执行详情',
-  'overview.logs.title': '日志尾翼',
+  'overview.logs.title': '最近日志',
   'overview.logs.open': '打开日志中心',
   'overview.logs.empty': '暂无日志输出',
   'overview.logs.waiting': '启动执行器后将实时显示日志',

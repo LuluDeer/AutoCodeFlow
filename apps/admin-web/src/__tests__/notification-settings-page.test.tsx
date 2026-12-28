@@ -120,16 +120,20 @@ describe('渠道 Tab 渲染与启停（QA-03）', () => {
     });
   });
 
-  it('渲染渠道 Tab 与启用状态 Tag，禁用渠道面板显示 Alert 提示', async () => {
-renderPage();
+  it('统计启用数时排除静默规则，切换后开关对应目标渠道', async () => {
+    renderPage();
     // 邮件 Tab 默认激活（activeTab 初始 'email'）
     expect(await screen.findByText('启用此通知渠道：')).toBeTruthy();
-    // Slack Tab 标签带「已禁用」Tag
-    expect(screen.getByText('已禁用')).toBeTruthy();
+    expect(screen.getByText('已启用 1 / 2')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /邮件.*已启用/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('switch', { name: '启用邮件通知' }).getAttribute('aria-checked')).toBe('true');
 
     // 切到 Slack（禁用渠道）→ 面板为 Alert 提示而非表单
-    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Slack.*已禁用/ }));
     expect(await screen.findByText('此通知渠道已禁用，启用后可配置推送参数')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: '启用Slack通知' }).getAttribute('aria-checked')).toBe('false');
+    expect(mockedClient.patch).not.toHaveBeenCalled();
+    expect(mockedSilences.list).not.toHaveBeenCalled();
   });
 
   it('关闭邮件渠道开关 → PATCH /notification/channels/email {enabled:false} + 禁用 toast', async () => {
@@ -206,8 +210,9 @@ renderPage();
     await screen.findByText('启用此通知渠道：');
 
     fireEvent.click(findBtn(document.body, '发送测试通知')!);
-    // channels rule 自带 message；title/content 无 message → antd 默认「'标题' is required」中文 warning 提示
     await screen.findByText('请选择至少一个渠道');
+    expect(screen.getByText('请输入测试标题')).toBeTruthy();
+    expect(screen.getByText('请输入测试内容')).toBeTruthy();
     expect(mockedClient.post).not.toHaveBeenCalled();
   });
 
@@ -300,9 +305,8 @@ renderPage();
       return Promise.resolve([]);
     });
 renderPage();
-    // fixture 只含钉钉渠道，而页面 activeTab 默认 'email' —— 必须先点击
-    // 钉钉 Tab 让面板挂载，否则找不到任何模板输入
-    fireEvent.click(await screen.findByRole('tab', { name: /钉钉/ }));
+    // 无邮件渠道时直接选中第一项，开关不能误操作不存在的邮件渠道。
+    expect((await screen.findByRole('tab', { name: /钉钉/ })).getAttribute('aria-selected')).toBe('true');
 
     // 已配置 → 默认展开（无「展开」按钮），TextArea 预填已保存模板
     expect(screen.queryByRole('button', { name: '展开' })).toBeNull();
@@ -310,6 +314,9 @@ renderPage();
       '例如：[{{level}}] 任务 {{taskName}} 执行失败',
     )) as HTMLTextAreaElement;
     expect(titleArea.value).toBe('[{{level}}] {{task}}');
+    fireEvent.click(screen.getByRole('button', { name: '收起' }));
+    expect(await screen.findByText('已配置自定义模板。')).toBeTruthy();
+    expect(screen.queryByText('未配置模板 — 使用系统默认内容格式。')).toBeNull();
   });
 });
 

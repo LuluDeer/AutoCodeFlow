@@ -1,0 +1,105 @@
+/* 默认壳是文档滚动。无高度约束的 main 不能再成为 sticky 的滚动祖先；
+   同时避免浏览器平滑滚动叠加锚点组件的逐帧定位。 */
+#main-content:has(> .task-form-page) { overflow: visible !important; }
+html:has(.task-form-page) {
+  scroll-behavior: auto;
+  scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom));
+}
+
+.task-form-page .cdp-form-layout { gap: 16px; }
+.task-form-page .cdp-form-main {
+  container: task-form / inline-size;
+  flex-basis: 0;
+}
+.task-form-page .cdp-form-rail {
+  flex-basis: clamp(156px, 16vw, 196px);
+  padding: 12px 10px;
+}
+.task-form-page .ant-anchor-link-title {
+  white-space: normal;
+  line-height: 1.5;
+  padding-block: 4px;
+}
+.task-form-page .ant-anchor-link-active > .ant-anchor-link-title {
+  color: var(--cx-accent-ink);
+}
+.task-form-quick-nav {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 16px;
+}
+.task-form-quick-nav > .cdp-rail-head {
+  flex: 1;
+  padding: 0;
+  margin: 0 !important;
+}
+.task-form-quick-nav > .ant-select { width: min(59%, 180px); }
+
+.task-form-page .cdp-form-main .ant-form-item {
+  min-width: 0;
+}
+.task-form-page .ant-card-body > .ant-form-item:not(.ant-form-item-with-help) {
+  margin-bottom: 16px;
+}
+.task-form-page .ant-card-body > .ant-form-item:last-child { margin-bottom: 0; }
+.task-form-page .ant-form-item-label > label { font-weight: 500; }
+.task-form-page .ant-form-vertical .ant-form-item-label { padding-bottom: 6px; }
+.task-form-page .cdp-form-main .ant-form-item-control { min-width: 0; }
+.task-form-page .cdp-form-main :is(input, textarea, button, .ant-select) { scroll-margin-block: 88px 16px; }
+.task-form-page .cdp-submit-bar {
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.task-form-page .cdp-submit-bar .ant-space { flex-wrap: wrap; justify-content: flex-end; }
+
+.task-form-sources.ant-radio-group { width: 100%; }
+.task-form-sources .ant-radio-wrapper {
+  width: 100%;
+  margin-inline: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+}
+.task-form-sources .ant-radio-wrapper-checked {
+  border-color: var(--cx-accent-ink);
+  background: var(--cx-accent-soft);
+}
+.task-form-sources .ant-radio-wrapper:not(.ant-radio-wrapper-disabled):hover {
+  border-color: var(--cx-accent-ink);
+}
+
+/* 按实际表单宽度配对，不让设置侧栏、浏览器缩放把输入框压窄。 */
+@container task-form (min-width: 560px) {
+  .task-form-basic > .ant-card-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+  .task-form-basic > .ant-card-body::before,
+  .task-form-basic > .ant-card-body::after { display: none; }
+  /* 入口文件标记为 paired 时才有紧随它的自持 Python 版本选择器。 */
+  .task-form-basic > .ant-card-body > :not(.task-form-paired, .task-form-entry-with-version + .ant-form-item) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 991px) {
+  .task-form-page .cdp-form-main { flex-basis: 100%; }
+  .task-form-page .acf-page-heading { flex-basis: 10rem; }
+}
+
+@media (max-width: 819px) {
+  /* 390×844 / 320×568 实测：sticky 提交栏常驻视口底部时会盖住滚动中的表单控件
+     （例如「Python 版本」Select 的 combobox 位于 y=777，被 y=778–844 的提交栏覆盖）。
+     窄屏改为随表单流排在末尾，提交按钮仍可达，但不再覆盖任何输入控件。 */
+  .task-form-page .cdp-submit-bar {
+    position: static !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .task-form-page .cdp-submit-bar { padding-inline: 8px; }
+  .task-form-page .cdp-submit-bar .ant-btn { padding-inline: 8px; }
+}

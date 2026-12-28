@@ -514,7 +514,7 @@ export function buildTerminalSelectionQuote(
 }
 
 const STRIP_BTN_BASE = [
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-ui-xs font-medium leading-none',
+  'inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-2 text-ui-xs font-medium leading-none',
   'transition-colors duration-fast ease-standard motion-reduce:transition-none select-none cursor-pointer',
   'disabled:pointer-events-none disabled:opacity-45',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-panel',
@@ -631,7 +631,7 @@ export function TerminalSendToAgentBar({
       data-mode={detection ? 'error' : errorOrTailPreview ? 'tail' : 'empty'}
       data-has-selection={String(hasSelection)}
       className={cn(
-        'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-sidebar/70 px-2.5 py-1 text-ui-xs text-fg-secondary',
+        'flex h-7 shrink-0 flex-nowrap items-center justify-between gap-2 border-t border-border-subtle bg-sidebar/60 px-2.5 text-ui-xs text-fg-secondary',
         className,
       )}
     >
@@ -681,7 +681,7 @@ export function TerminalSendToAgentBar({
         ) : null}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
         {sentChip ? (
           <span
             role="status"
@@ -705,7 +705,7 @@ export function TerminalSendToAgentBar({
           className={cn(
             STRIP_BTN_BASE,
             detection
-              ? 'bg-accent text-accent-fg shadow-2xs hover:bg-accent-hover'
+              ? 'border border-warning/40 bg-warning-soft text-warning hover:bg-warning-soft/80'
               : 'border border-border-default bg-elevated text-fg-primary hover:bg-subtle',
           )}
         >

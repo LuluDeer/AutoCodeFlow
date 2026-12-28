@@ -148,7 +148,7 @@ export function ApprovalCommandStrip({
       <button
         type="button"
         className={cn(
-          'inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring',
+          'inline-flex size-7 min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring',
           cmdCopied ? 'text-success' : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
         )}
         onClick={onCopy}
@@ -192,7 +192,7 @@ export function ApprovalScopeOptionList({
               if (!acting) onGrant(opt.value);
             }}
             className={cn(
-              'inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-ui-sm transition-colors cursor-pointer select-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus-ring',
+              'inline-flex min-h-[28px] items-center gap-1.5 rounded-md border px-2 text-ui-sm transition-colors cursor-pointer select-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus-ring',
               isSelected
                 ? 'border-border-strong bg-card-selected text-fg-primary font-medium'
                 : 'border-transparent text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
@@ -444,7 +444,7 @@ export function ConversationReceiptCard({
         <button
           type="button"
           className={cn(
-            'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            'inline-flex min-h-[var(--control-h-sm)] shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
             copied ? 'text-success' : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
           )}
           onClick={handleCopySummary}
@@ -523,7 +523,7 @@ export function ConversationReceiptCard({
               {showDetailsAction && onDetails ? (
                 <button
                   type="button"
-                  className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-fg-secondary transition-colors hover:bg-subtle hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                  className="inline-flex min-h-[var(--control-h-sm)] cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-fg-secondary transition-colors hover:bg-subtle hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                   data-testid="wb-receipt-details"
                   onClick={onDetails}
                 >
@@ -534,7 +534,7 @@ export function ConversationReceiptCard({
           ) : null}
           {hasDetail ? (
             <details className="group pt-0.5">
-              <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 rounded-md text-ui-sm font-medium text-fg-secondary hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring select-none [&::-webkit-details-marker]:hidden">
+              <summary className="inline-flex min-h-[var(--control-h-sm)] cursor-pointer list-none items-center gap-1 rounded-md text-ui-sm font-medium text-fg-secondary hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring select-none [&::-webkit-details-marker]:hidden">
                 <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
                 <span>{lt('localWb2.conclusion.details')}</span>
               </summary>

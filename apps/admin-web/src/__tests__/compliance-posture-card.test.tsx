@@ -346,7 +346,7 @@ describe('CompliancePostureCard (INNOV-22)', () => {
     });
 
     expect(screen.getByTestId('compliance-posture-score-value').textContent).toBe('82');
-    const gradeBadge = screen.getByTestId('compliance-posture-grade-badge');
+    const gradeBadge = await screen.findByTestId('compliance-posture-grade-badge');
     expect(gradeBadge.getAttribute('data-grade')).toBe('B');
     expect(gradeBadge.textContent).toContain('良好可控');
 

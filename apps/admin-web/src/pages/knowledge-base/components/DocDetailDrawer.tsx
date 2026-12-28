@@ -35,9 +35,10 @@ export default function DocDetailDrawer({
 }: DocDetailDrawerProps) {
   const { t } = useTranslation();
 
-  const visibilityLabel = doc
-    ? t(`knowledgeBase.visibility.${doc.visibility}`)
-    : '';
+  const visibilityLabel =
+    doc && typeof doc.visibility === 'string' && doc.visibility.trim()
+      ? t(`knowledgeBase.visibility.${doc.visibility}`)
+      : '';
 
   return (
     <Drawer
@@ -50,10 +51,10 @@ export default function DocDetailDrawer({
       {doc && (
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <Space wrap size={[8, 8]}>
-            <Tag>{visibilityLabel}</Tag>
+            {visibilityLabel ? <Tag>{visibilityLabel}</Tag> : null}
             <SensitivityTag value={doc.sensitivity} showUnmarked />
             {doc.folder ? <Tag>{doc.folder}</Tag> : null}
-            {doc.tags.map((tag) => (
+            {(Array.isArray(doc.tags) ? doc.tags : []).map((tag) => (
               <Tag key={tag}>{tag}</Tag>
             ))}
           </Space>

@@ -1,16 +1,9 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -67,11 +60,15 @@ function resolveOptionalUserId(user?: RequestUser | null): number | null {
 
 function resolveRequiredUserId(user?: RequestUser | null): number {
   if (!user) {
-    throw new UnauthorizedException("Authenticated user is required.");
+    throw new AppError("STATUS_UNAUTHORIZED", {
+      detail: "Authenticated user is required.",
+    });
   }
   const candidate = resolveOptionalUserId(user);
   if (candidate === null) {
-    throw new UnauthorizedException("Authenticated user id is invalid.");
+    throw new AppError("STATUS_UNAUTHORIZED", {
+      detail: "Authenticated user id is invalid.",
+    });
   }
   return candidate;
 }
@@ -427,7 +424,9 @@ export class AiDefaultsCascadeService {
       }
 
       if (!visible || !folder) {
-        throw new NotFoundException("AGENT_SESSION_FOLDER_NOT_FOUND");
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: "AGENT_SESSION_FOLDER_NOT_FOUND",
+        });
       }
 
       if (!effectiveProjectId && folder.projectId) {
@@ -501,26 +500,32 @@ export class AiDefaultsCascadeService {
   ): Promise<void> {
     const allowed = await this.canAccessProject(projectId, actor);
     if (!allowed) {
-      throw new ForbiddenException(
-        "You do not have access to this project's AI defaults.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "You do not have access to this project's AI defaults.",
+      });
     }
   }
 
   private requireUuid(raw: string, fieldName: string): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a valid UUID.`,
+      });
     }
     const trimmed = raw.trim();
     if (!isUuidShape(trimmed)) {
-      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a valid UUID.`,
+      });
     }
     return trimmed;
   }
 
   private requireBoolean(raw: unknown, fieldName: string): boolean {
     if (typeof raw !== "boolean") {
-      throw new BadRequestException(`${fieldName} must be a boolean.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a boolean.`,
+      });
     }
     return raw;
   }

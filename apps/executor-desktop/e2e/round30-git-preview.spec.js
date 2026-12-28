@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R30 真 Electron e2e：Git 状态失败 → 重试 → 成功；Git 行右键菜单反馈；
  * 文件预览「另存为」成功 / 取消 / 超限。

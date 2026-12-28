@@ -254,7 +254,7 @@ async function invokeWithGuard(
 }
 
 describe("GCO §5 · 读端点放行 / 写面归属校验", () => {
-  it("类级 ADMIN 保留；两个只读端点与 phrase 方法级放行给 USER，export 不放", () => {
+  it("类级 ADMIN 保留；两个只读端点、phrase 与本人会话 export 方法级放行给 USER", () => {
     expect(Reflect.getMetadata(ROLES_KEY, AgentController)).toEqual([
       UserRole.ADMIN,
     ]);
@@ -273,12 +273,14 @@ describe("GCO §5 · 读端点放行 / 写面归属校验", () => {
         AgentController.prototype.decideApprovalByPhrase,
       ),
     ).toEqual([UserRole.ADMIN, UserRole.USER]);
+    // dccd902d5c：exportSession 已带 assertAgentSessionAccess 归属校验，
+    // 方法级放行 ADMIN+USER，非本人会话仍由服务层同形 404 挡住。
     expect(
       Reflect.getMetadata(ROLES_KEY, AgentController.prototype.exportSession),
-    ).toBeUndefined();
+    ).toEqual([UserRole.ADMIN, UserRole.USER]);
   });
 
-  it("RolesGuard：USER 过两个读端点与 phrase；export 仍 403", () => {
+  it("RolesGuard：USER 过两个读端点、phrase 与本人会话 export", () => {
     expect(
       guard.canActivate(
         context(AgentController.prototype.listPendingApprovals, U1),
@@ -294,7 +296,7 @@ describe("GCO §5 · 读端点放行 / 写面归属校验", () => {
     ).toBe(true);
     expect(
       guard.canActivate(context(AgentController.prototype.exportSession, U1)),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("U1 直调无归属会话 phrase 得同形 404，且 agent_approvals 行未变、decideByPhrase 未被调用", async () => {

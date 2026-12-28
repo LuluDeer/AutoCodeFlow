@@ -5,6 +5,7 @@
  * 运行：cd apps/executor-desktop && npm run build:main && npm run build:renderer &&
  *   npx playwright test --config=e2e/playwright.config.js e2e/workbench-ux.spec.js --workers=1
  */
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');
@@ -281,13 +282,24 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toHaveCount(1);
       await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-grant-btn')).toHaveCount(1);
       await expect(panel.locator('[data-testid="wb-inspector"]')).toHaveCount(0);
-      // WB-07：状态符号有可访问名称，「待确认」徽标走 11px 字号阶梯。
+      // WB-07：状态符号有可访问名称；952c9a020 移除独立 .wb-pending-badge 后，
+      // 「待确认」徽标（!）并入 StatusSymbol，原硬编码 text-[11px] 改为设计令牌
+      // text-ui-xs（max(11px, --ui-font-size - 2.5px)），故按令牌下限与实际计算值校验。
       const statusSymbol = panel.locator('[data-session-id="qa-ia-session"] .wb-status-symbol');
       await expect(statusSymbol).toHaveAttribute('role', 'img');
       await expect(statusSymbol).toHaveAttribute('aria-label', /等待审批|Awaiting approval/);
-      const pendingBadge = panel.locator('.wb-pending-badge').first();
-      await expect(pendingBadge).toBeVisible();
-      expect(await pendingBadge.evaluate((el) => getComputedStyle(el).fontSize)).toBe('11px');
+      await expect(statusSymbol).toBeVisible();
+      await expect(statusSymbol).toHaveText('!');
+      const symbolFontSize = await statusSymbol.evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.fontSize = 'var(--ui-text-xs)';
+        el.appendChild(probe);
+        const token = parseFloat(getComputedStyle(probe).fontSize);
+        probe.remove();
+        return { actual: parseFloat(getComputedStyle(el).fontSize), token };
+      });
+      expect(symbolFontSize.actual).toBeGreaterThanOrEqual(11);
+      expect(symbolFontSize.actual).toBe(symbolFontSize.token);
 
       const details = panel.locator('[data-testid="wb-execution-details"]');
       await expect(details).not.toHaveAttribute('open', '');

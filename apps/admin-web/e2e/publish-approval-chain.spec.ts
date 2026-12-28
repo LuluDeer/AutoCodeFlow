@@ -47,7 +47,6 @@ import {
   selectWorkbenchCadence,
   sendWorkbenchGoal,
   waitForWorkbench,
-  waitForWorkbenchInspector,
   waitForWorkbenchSession,
 } from './workbench-legacy.helper';
 
@@ -61,6 +60,19 @@ const APPROVAL_KEY = 'apr-ses-e2e-0072-0123456789abcdef';
 const SESSION_ID = 'ses-e2e-0072';
 const AT = '2026-11-30T01:00:00.000Z';
 const ARGS_DIGEST = CARD_HASH.repeat(4).slice(0, 64);
+
+/**
+ * 现行工作台检查面板入口：WorkbenchPage.tsx:986 传 compactHeader，WorkbenchShell.tsx:403
+ * 不再渲染含旧 `workbench-inspector-toggle` 的顶栏；改由中栏会话头的「检查面板」按钮
+ * （WorkbenchCenter.tsx:956 `workbench-center-inspector-toggle`）按需展开
+ * （WorkbenchPage.tsx:488 handleToggleInspectorFromCenter：宽屏停靠第三栏，窄屏走抽屉）。
+ */
+async function openWorkbenchInspector(page: Page, timeout = 30_000): Promise<void> {
+  const inspector = page.getByTestId('workbench-inspector');
+  if (await inspector.isVisible().catch(() => false)) return;
+  await page.getByTestId('workbench-center-inspector-toggle').click({ timeout });
+  await expect(inspector, 'workbench inspector must be visible').toBeVisible({ timeout });
+}
 
 /**
  * `GET /workbench/sessions/:id` 的会话详情 fixture（对齐 `WorkbenchSessionDetail`）。
@@ -432,7 +444,7 @@ test('业务人员侧发布审批单在时间线与检查面板逐字可见（�
   await expect(card).toContainText('四眼');
 
   // 检查面板的审批摘要行：同一 approvalKey 的被批对象也在右栏可见（宽屏常驻）。
-  await waitForWorkbenchInspector(page);
+  await openWorkbenchInspector(page);
   await expect(
     page.locator('[data-testid="workbench-inspector-approval"]').filter({ hasText: 'sop_publish' }),
   ).toHaveCount(1);

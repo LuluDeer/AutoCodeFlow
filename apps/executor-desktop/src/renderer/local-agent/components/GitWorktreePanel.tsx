@@ -176,7 +176,7 @@ function WorktreeHeader({ count, loading, onRefresh }: WorktreeHeaderProps): Rea
         <h3 className="text-ui-xs font-medium text-fg-secondary">{tGitWorktree('worktreeTitle')}</h3>
         {count !== null ? (
           <span
-            className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-semibold leading-none text-fg-secondary tabular-nums"
+            className="rounded-full bg-subtle px-1.5 py-0.5 text-ui-xs font-semibold leading-none text-fg-secondary tabular-nums"
             data-testid="wb-worktree-count"
           >
             {tGitWorktree('worktreeCount', count)}
@@ -187,6 +187,7 @@ function WorktreeHeader({ count, loading, onRefresh }: WorktreeHeaderProps): Rea
         type="button"
         variant="ghost"
         size="xs"
+        className="min-w-[var(--control-h-xs)]"
         data-testid="wb-worktree-refresh"
         aria-label={tGitWorktree('worktreeRefreshAria')}
         title={tGitWorktree('worktreeRefreshAria')}
@@ -319,7 +320,7 @@ function WorktreeRow({
           {entry.detached ? (
             <span
               data-testid="wb-worktree-badge-detached"
-              className="rounded bg-warning-soft px-1 py-0.5 text-[10px] text-warning"
+              className="rounded bg-warning-soft px-1 py-0.5 text-ui-xs text-warning"
             >
               {tGitWorktree('worktreeDetached')}
             </span>
@@ -327,14 +328,14 @@ function WorktreeRow({
           {entry.bare ? (
             <span
               data-testid="wb-worktree-badge-bare"
-              className="rounded bg-subtle px-1 py-0.5 text-[10px] text-fg-secondary"
+              className="rounded bg-subtle px-1 py-0.5 text-ui-xs text-fg-secondary"
             >
               {tGitWorktree('worktreeBare')}
             </span>
           ) : null}
         </div>
         <p
-          className="break-all font-mono text-[10px] text-fg-subtle"
+          className="break-all font-mono text-ui-xs text-fg-subtle"
           data-testid="wb-worktree-row-head"
         >
           {entry.head || '—'}

@@ -13,10 +13,10 @@
  * 但卡点总数未提供」时出现，避免把未知噪声塞进空态。
  */
 import type { ReactNode } from 'react';
-import { Button, Skeleton } from 'antd';
+import { Skeleton } from 'antd';
 import { AuditOutlined, RightOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useInboxCounts, usePendingApprovals } from '../../api/queries';
 import '../../i18n';
 
@@ -24,10 +24,8 @@ const SUMMARY_LIMIT = 5;
 
 export default function ApprovalQueueCard() {
   const { t } = useTranslation();
-  const nav = useNavigate();
   const counts = useInboxCounts();
   const pending = usePendingApprovals(SUMMARY_LIMIT);
-  const goInbox = () => nav('/inbox');
 
   const items = pending.data?.items ?? [];
   const hasCounts = counts.data !== undefined;
@@ -44,15 +42,16 @@ export default function ApprovalQueueCard() {
   const loading = !unknown && (counts.isPending || !hasCounts);
 
   let sub: ReactNode = null;
+  let count: ReactNode = null;
   let tail: ReactNode;
 
   if (unknown) {
-    sub = <span>{t('dashboard.cockpit.approval.unknownTooltip')}</span>;
-    tail = (
-      <span className="dash5-unknown" data-testid="boss-approval-unknown">
+    sub = (
+      <span className="dash5-unknown" data-testid="boss-approval-unknown" title={t('dashboard.cockpit.approval.unknownTooltip')}>
         {t('dashboard.cockpit.approval.unknown')}
       </span>
     );
+    tail = null;
   } else if (loading) {
     tail = (
       <span className="dash5-loading" data-testid="boss-approval-loading">
@@ -77,50 +76,33 @@ export default function ApprovalQueueCard() {
         ) : null}
       </>
     );
+    count = (
+      <span className="cx-count cx-count--warn" data-testid="boss-approval-count">
+        {t('dashboard.cockpit.approval.count', { count: counts.data.pendingApprovals })}
+      </span>
+    );
     tail = (
-      <>
-        <span className="cx-count cx-count--warn" data-testid="boss-approval-count">
-          {t('dashboard.cockpit.approval.count', { count: counts.data.pendingApprovals })}
-        </span>
-        <Button
-          type="primary"
-          size="small"
-          data-testid="boss-approval-link"
-          onClick={event => {
-            event.stopPropagation();
-            goInbox();
-          }}
-        >
-          {t('dashboard.cockpit.approval.openInbox')}
-        </Button>
-      </>
+      <span className="dash5-link-accent" data-testid="boss-approval-link">
+        {t('dashboard.cockpit.approval.openInbox')}
+      </span>
     );
   }
 
   return (
-    <div
+    <Link
       className="cx-action-row dash5-approval-row"
       data-testid="boss-approval-card"
-      role="link"
-      tabIndex={0}
-      aria-label={t('dashboard.cockpit.approval.title')}
-      onClick={goInbox}
-      onKeyDown={event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          goInbox();
-        }
-      }}
+      to="/inbox"
     >
       <span className="cx-action-icon cx-action-icon--warn">
         <AuditOutlined />
       </span>
       <span className="cx-action-main">
-        <span className="cx-action-title">{t('dashboard.cockpit.approval.title')}</span>
+        <span className="cx-action-title">{t('dashboard.cockpit.approval.title')}{count}</span>
         {sub ? <span className="cx-action-sub">{sub}</span> : null}
       </span>
       <span className="dash5-action-tail">{tail}</span>
       <span className="cx-chevron" aria-hidden="true"><RightOutlined /></span>
-    </div>
+    </Link>
   );
 }

@@ -344,7 +344,9 @@ describe('boss-cockpit — 执行与审批概览（第 2 级组件级）', () =>
     const count = await screen.findByTestId('boss-approval-count');
     expect(count.textContent).toContain('3');
     const link = screen.getByTestId('boss-approval-link');
-    // 实现走 useNavigate 编程式跳转（Button onClick），非 <a href>；断言真实落点。
+    // 行内只保留一个原生链接，避免按钮嵌套和键盘重复停靠。
+    expect(link.closest('a')?.getAttribute('href')).toBe('/inbox');
+    expect(screen.getByTestId('boss-approval-card').querySelector('button')).toBeNull();
     fireEvent.click(link);
     expect(await screen.findByTestId('inbox-probe')).toBeTruthy();
     expect(screen.queryByTestId('boss-approval-unknown')).toBeNull();

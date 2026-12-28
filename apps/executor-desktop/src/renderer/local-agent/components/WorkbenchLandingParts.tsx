@@ -119,7 +119,7 @@ export function ReadinessStrip({
   if (setupDone) {
     return (
       <section
-        className="flex min-h-7 items-center justify-center"
+        className="flex min-h-[28px] items-center justify-center"
         data-testid="wb-readiness"
         data-ready="true"
         aria-label={lt('localWb4.setup.checklistAria')}
@@ -158,7 +158,7 @@ export function ReadinessStrip({
 
   return (
     <section
-      className="flex min-h-7 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-ui-sm"
+      className="flex min-h-[28px] flex-wrap items-center justify-center gap-x-2 gap-y-1 text-ui-sm"
       data-testid="wb-readiness"
       data-ready="false"
       aria-label={lt('localWb4.setup.checklistAria')}
@@ -169,7 +169,7 @@ export function ReadinessStrip({
           <button
             key={item.key}
             type="button"
-            className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-medium text-fg-secondary underline decoration-border-strong underline-offset-4 transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-medium text-fg-secondary underline decoration-border-strong underline-offset-4 transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-60"
             data-testid={`wb-check-${item.key}`}
             data-done="false"
             disabled={busy}

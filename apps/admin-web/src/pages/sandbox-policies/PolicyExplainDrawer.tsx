@@ -325,7 +325,7 @@ function PolicyExplainDrawerInner({
     <Drawer
       open={open}
       onClose={onClose}
-      width={isMobile ? '100%' : 760}
+      size={isMobile ? '100%' : 760}
       destroyOnHidden={false}
       title={<Space size={8}><SearchOutlined style={{ color: 'var(--acf-color-primary)' }} /><span>{bi('为何被拦截？· 全链路策略溯源诊断', 'Why Was This Blocked? · Policy Explain')}</span></Space>}
       extra={

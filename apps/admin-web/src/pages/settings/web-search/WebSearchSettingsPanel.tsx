@@ -166,8 +166,6 @@ const COPY = {
     testCardTitle: '在线连通性试跑',
     testCardDesc:
       '使用当前已保存配置实时调用上游检索源并返回耗时、标准化来源引用或降级排障信息。',
-    testUnsavedWarning:
-      '左侧存在未保存修改：试跑将使用「服务端已保存」的配置，请先保存后再测新参数。',
     testQueryLabel: '测试查询词',
     testQueryPlaceholder: '输入关键词（例如 NestJS security best practices）',
     testMaxResultsLabel: '返回条数',
@@ -264,8 +262,6 @@ const COPY = {
     testCardTitle: 'Live Connectivity Test',
     testCardDesc:
       'Runs a live query against your saved configuration to verify reachability, latency, real search citations, or degraded diagnostics.',
-    testUnsavedWarning:
-      'You have unsaved edits on the left: the live test uses the saved server configuration. Save first to test updated parameters.',
     testQueryLabel: 'Test Query',
     testQueryPlaceholder: 'Enter a query (e.g. NestJS security best practices)',
     testMaxResultsLabel: 'Limit',
@@ -398,6 +394,7 @@ function DomainTagEditor({
       <Space.Compact style={{ width: '100%' }}>
         <Input
           value={inputValue}
+          aria-label={placeholder}
           placeholder={placeholder}
           onChange={(e) => setInputValue(e.target.value)}
           onPressEnter={(e) => {
@@ -446,7 +443,7 @@ function DomainTagEditor({
  * 自包含组件，不依赖父级注入数据；可直接挂载至系统设置 Tab 或 AI 配置页。
  */
 export default function WebSearchSettingsPanel() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? '')
     .toLowerCase()
     .startsWith('zh');
@@ -723,9 +720,9 @@ export default function WebSearchSettingsPanel() {
           <Skeleton active paragraph={{ rows: 7 }} />
         </Card>
       ) : (
-        <Row gutter={[16, 16]} align="top">
+        <div className="sys-search-columns">
           {/* ── 左侧：配置表单与域名治理 ────────────────────────────────── */}
-          <Col xs={24} lg={13}>
+          <div>
             <Card size="small" title={copy.configCardTitle}>
               <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                 <Space
@@ -741,6 +738,7 @@ export default function WebSearchSettingsPanel() {
                     </div>
                   </div>
                   <Switch
+                    aria-label={copy.enabledLabel}
                     checked={draft.enabled}
                     onChange={(checked) =>
                       setDraft((d) => ({ ...d, enabled: checked }))
@@ -753,6 +751,7 @@ export default function WebSearchSettingsPanel() {
                     {copy.providerLabel}
                   </Typography.Text>
                   <Select<WebSearchProvider>
+                    aria-label={copy.providerLabel}
                     style={{ width: '100%' }}
                     value={draft.provider}
                     onChange={(v) => setDraft((d) => ({ ...d, provider: v }))}
@@ -780,6 +779,7 @@ export default function WebSearchSettingsPanel() {
                   </Space>
                   <Input
                     allowClear
+                    aria-label={copy.endpointLabel}
                     value={draft.endpointUrl}
                     placeholder={providerMeta.defaultEndpointPlaceholder}
                     maxLength={2048}
@@ -841,6 +841,7 @@ export default function WebSearchSettingsPanel() {
                   </Space>
 
                   <Input.Password
+                    aria-label={copy.apiKeyLabel}
                     autoComplete="new-password"
                     maxLength={1024}
                     value={draft.newApiKey}
@@ -860,12 +861,13 @@ export default function WebSearchSettingsPanel() {
                   />
                 </div>
 
-                <Row gutter={12}>
+                <Row gutter={[12, 12]}>
                   <Col xs={24} sm={12}>
                     <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
                       {copy.maxResultsLabel}
                     </Typography.Text>
                     <InputNumber
+                      aria-label={copy.maxResultsLabel}
                       style={{ width: '100%' }}
                       min={1}
                       max={WEB_SEARCH_MAX_RESULTS_CAP}
@@ -895,6 +897,7 @@ export default function WebSearchSettingsPanel() {
                       {copy.timeoutLabel}
                     </Typography.Text>
                     <InputNumber
+                      aria-label={copy.timeoutLabel}
                       style={{ width: '100%' }}
                       min={WEB_SEARCH_MIN_TIMEOUT_MS}
                       max={WEB_SEARCH_MAX_TIMEOUT_MS}
@@ -994,10 +997,10 @@ export default function WebSearchSettingsPanel() {
                 </Space>
               </Space>
             </Card>
-          </Col>
+          </div>
 
           {/* ── 右侧：在线连通性试跑 ────────────────────────────────────── */}
-          <Col xs={24} lg={11}>
+          <div>
             <Card
               size="small"
               title={
@@ -1016,7 +1019,7 @@ export default function WebSearchSettingsPanel() {
                   <Alert
                     type="warning"
                     showIcon
-                    title={copy.testUnsavedWarning}
+                    title={t('sysSettings.webSearch.testUnsavedWarning')}
                   />
                 )}
 
@@ -1024,9 +1027,10 @@ export default function WebSearchSettingsPanel() {
                   <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
                     {copy.testQueryLabel}
                   </Typography.Text>
-                  <Space.Compact style={{ width: '100%' }}>
+                  <div className="sys-search-test">
                     <Input
                       allowClear
+                      aria-label={copy.testQueryLabel}
                       maxLength={WEB_SEARCH_MAX_QUERY_CHARS}
                       value={testQuery}
                       placeholder={copy.testQueryPlaceholder}
@@ -1034,7 +1038,7 @@ export default function WebSearchSettingsPanel() {
                       onPressEnter={() => void handleRunTest()}
                     />
                     <InputNumber
-                      style={{ width: 92 }}
+                      style={{ width: '100%' }}
                       min={1}
                       max={WEB_SEARCH_MAX_RESULTS_CAP}
                       precision={0}
@@ -1056,7 +1060,7 @@ export default function WebSearchSettingsPanel() {
                     >
                       {copy.testRunBtn}
                     </Button>
-                  </Space.Compact>
+                  </div>
                 </div>
 
                 {testError ? (
@@ -1131,8 +1135,8 @@ export default function WebSearchSettingsPanel() {
                 )}
               </Space>
             </Card>
-          </Col>
-        </Row>
+          </div>
+        </div>
       )}
     </Space>
   );

@@ -45,6 +45,7 @@ const EmployeeSkillMatrixDrawer = lazy(
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/viewport-pages-r13.css';
+import './employee-list/employee-list.css';
 
 const STATUS_COLORS: Record<EmployeeStatus, string> = {
   draft: 'default',
@@ -56,6 +57,7 @@ function buildEmployeeColumns(
   t: ReturnType<typeof useTranslation>['t'],
   nav: ReturnType<typeof useNavigate>,
   onArchive: (employee: Employee) => void,
+  compact: boolean,
 ) {
   return [
     {
@@ -64,7 +66,10 @@ function buildEmployeeColumns(
       key: 'name',
       width: 260,
       render: (name: string, record: Employee) => (
-        <Link to={`/employees/${record.id}`}>{name}</Link>
+        <div className="employee-identity">
+          <Link to={`/employees/${record.id}`} title={name}>{name}</Link>
+          {compact && record.title && <span title={record.title}>{record.title}</span>}
+        </div>
       ),
     },
     {
@@ -72,7 +77,9 @@ function buildEmployeeColumns(
       dataIndex: 'title',
       key: 'title',
       width: 160,
-      render: (title?: string | null) => title || <span>—</span>,
+      render: (title?: string | null) => (
+        <span className="employee-role" title={title || undefined}>{title || '—'}</span>
+      ),
     },
     {
       title: t('empList.col.status'),
@@ -190,13 +197,19 @@ export default function EmployeeListPage() {
     void fetchList();
   }, [fetchList]);
 
+  const query = searchText.trim().toLowerCase();
+  const hasFilters = Boolean(query || statusFilter);
+  const clearFilters = () => {
+    setSearchText('');
+    setStatusFilter(undefined);
+  };
   const filtered = useMemo(() => rows.filter((e) => {
-    const matchSearch = !searchText
-      || e.name.toLowerCase().includes(searchText.toLowerCase())
-      || (e.title?.toLowerCase().includes(searchText.toLowerCase()) ?? false);
+    const matchSearch = !query
+      || e.name.toLowerCase().includes(query)
+      || (e.title?.toLowerCase().includes(query) ?? false);
     const matchStatus = !statusFilter || e.status === statusFilter;
     return matchSearch && matchStatus;
-  }), [rows, searchText, statusFilter]);
+  }), [rows, query, statusFilter]);
 
   const statusLabel = useCallback((status: EmployeeStatus): string =>
     t(`empList.status.${status}`), [t]);
@@ -241,8 +254,8 @@ export default function EmployeeListPage() {
   }, [t, refreshAfterMutation]);
 
   const columns = useMemo(
-    () => buildEmployeeColumns(t, nav, handleArchive),
-    [t, nav, handleArchive],
+    () => buildEmployeeColumns(t, nav, handleArchive, isCompactTable),
+    [t, nav, handleArchive, isCompactTable],
   );
 
   // S3（R8）：紧凑模式过滤岗位/当前版本两个低优先列（700px < 762 内容宽）。
@@ -256,6 +269,22 @@ export default function EmployeeListPage() {
   }, [columns, isCompactTable, isNarrowTable]);
 
   const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
+  const matrixLabel = isEn ? 'Skill Matrix & Handover' : '技能矩阵与交接';
+  const listFailed = viewMode === 'list' && loadError !== null && !loading;
+  const emptyState = (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={hasFilters ? t('empList.empty.noMatch') : t('empList.empty.none')}
+    >
+      {hasFilters ? (
+        <Button onClick={clearFilters}>{t('common.clearFilters')}</Button>
+      ) : (
+        <Button type="primary" onClick={() => setModalOpen(true)}>
+          {t('empList.empty.createFirst')}
+        </Button>
+      )}
+    </Empty>
+  );
 
   return (
     <div className="cx-page cx-list-page cx-res-page employee-list-page">
@@ -264,122 +293,107 @@ export default function EmployeeListPage() {
         description={t('empList.description')}
         extra={
           <>
-            <Segmented<'list' | 'roi'>
-              size="small"
-              value={viewMode}
-              onChange={(val) => setViewMode(val)}
-              data-testid="employee-list-view-switch"
-              options={[
-                { value: 'list', label: isEn ? 'Employees' : '员工清单' },
-                { value: 'roi', label: isEn ? 'ROI Scorecard' : 'ROI 效能记分卡' },
-              ]}
-            />
             <EmployeeGrantRequestsEntry />
             <Button
-              icon={<TeamOutlined />}
+              icon={<TeamOutlined aria-hidden />}
+              title={matrixLabel}
+              aria-label={matrixLabel}
               data-testid="employee-list-skill-matrix-btn"
               onClick={() => setSkillMatrixOpen(true)}
             >
-              {isEn ? 'Skill Matrix & Handover' : '技能矩阵与交接'}
+              {!isMobile && matrixLabel}
             </Button>
-            <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
-              {t('empList.refresh')}
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+            {viewMode === 'list' && (
+              <Button
+                icon={<ReloadOutlined aria-hidden />}
+                title={t('empList.refresh')}
+                aria-label={t('empList.refresh')}
+                onClick={refreshAfterMutation}
+                loading={loading}
+              />
+            )}
+            <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => setModalOpen(true)}>
               {t('empList.create')}
             </Button>
           </>
         }
       />
 
-      {viewMode === 'roi' ? (
-        <section className="cx-card cx-res-panel" style={{ padding: 16 }}>
-          <Suspense fallback={<PageSkeleton variant="cards" rows={4} />}>
-            <EmployeeRoiScorecardPanel />
-          </Suspense>
-        </section>
-      ) : null}
-
-      {viewMode === 'list' && loadError !== null && !loading && (
-        <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
-      )}
-
-      {/* 读失败时只保留上方 StateError（重试 + 复制）：搜索/状态筛选工具条与空表壳
-          再出现在错误块下方，会形成「错误 + 空数据」双重噪声。重试成功后面板自然恢复。 */}
-      {viewMode === 'list' && !(loadError !== null && !loading) && (
       <section className="cx-card cx-res-panel">
-        {/* 本页卡头没有标题块，只承载搜索 + 状态筛选；--toolbar 变体避免
-            `.cx-card-head > div:first-child` 把工具条误当标题块竖排（AW-05）。 */}
+        {/* 视图切换始终可用；读失败时不再渲染无效的筛选和空表。 */}
         <div className="cx-card-head cx-card-head--toolbar">
-          <div className="cx-card-tools">
-            <Input
-              aria-label={t('empList.searchPlaceholder')}
-              placeholder={t('empList.searchPlaceholder')}
-              prefix={<SearchOutlined />}
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              allowClear
-              style={{ width: 220 }}
+          <div className="cx-card-tools employee-tools">
+            <Segmented<'list' | 'roi'>
+              value={viewMode}
+              onChange={setViewMode}
+              data-testid="employee-list-view-switch"
+              options={[
+                { value: 'list', label: isEn ? 'Employees' : '员工清单' },
+                { value: 'roi', label: isEn ? 'ROI Scorecard' : 'ROI 效能记分卡' },
+              ]}
             />
-            <Select
-              aria-label={t('empList.statusFilter')}
-              placeholder={t('empList.statusFilter')}
-              allowClear
-              style={{ width: 160 }}
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={([
-                { value: 'draft', label: t('empList.status.draft') },
-                { value: 'published', label: t('empList.status.published') },
-                { value: 'archived', label: t('empList.status.archived') },
-              ] as const)}
-            />
+            {viewMode === 'list' && !listFailed && (
+              <div className="employee-filters">
+                <Input
+                  aria-label={t('empList.searchPlaceholder')}
+                  placeholder={t('empList.searchPlaceholder')}
+                  prefix={<SearchOutlined />}
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  allowClear
+                />
+                <Select
+                  aria-label={t('empList.statusFilter')}
+                  placeholder={t('empList.statusFilter')}
+                  allowClear
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={([
+                    { value: 'draft', label: t('empList.status.draft') },
+                    { value: 'published', label: t('empList.status.published') },
+                    { value: 'archived', label: t('empList.status.archived') },
+                  ] as const)}
+                />
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="cx-card-body cx-card-body--table">
-          {isMobile ? (
-            <EmployeeMobileList
-              rows={filtered}
-              loading={loading}
-              error={loadError}
-              filtered={Boolean(searchText || statusFilter)}
-              statusLabel={statusLabel}
-              onCreate={() => setModalOpen(true)}
-              onOpen={(id) => nav(`/employees/${id}`)}
-              onArchive={handleArchive}
-            />
-          ) : (
-          <Table
-            rootClassName="cx-table-scroll"
-            columns={tableColumns}
-            dataSource={filtered}
-            rowKey="id"
-            loading={loading}
-            // S3（R8）：紧凑四列（260+110+130+200=700）在 1024 内容宽内，无内部横滚；
-            // ≥1440 仍为修复前的 980（六列全宽）。
-            scroll={{ x: isNarrowTable ? 570 : isCompactTable ? 700 : 980 }}
-            pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
-            locale={{
-              emptyText: showSkeleton
-                ? <PageSkeleton variant="table" />
-                : (loadError
-                  ? null
-                  : (searchText || statusFilter
-                    ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('empList.empty.noMatch')} />
-                    : (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('empList.empty.none')}>
-                        <Button type="primary" onClick={() => setModalOpen(true)}>
-                          {t('empList.empty.createFirst')}
-                        </Button>
-                      </Empty>
-                    ))),
-            }}
-          />
-          )}
-        </div>
+        {viewMode === 'roi' ? (
+          <div className="cx-card-body">
+            <Suspense fallback={<PageSkeleton variant="cards" rows={4} />}>
+              <EmployeeRoiScorecardPanel />
+            </Suspense>
+          </div>
+        ) : listFailed ? (
+          <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
+        ) : (
+          <div className="cx-card-body cx-card-body--table">
+            {isMobile ? (
+              <EmployeeMobileList
+                rows={filtered}
+                loading={loading}
+                error={loadError}
+                emptyState={emptyState}
+                statusLabel={statusLabel}
+                onOpen={(id) => nav(`/employees/${id}`)}
+                onArchive={handleArchive}
+              />
+            ) : (
+              <Table
+                rootClassName="cx-table-scroll"
+                columns={tableColumns}
+                dataSource={filtered}
+                rowKey="id"
+                loading={loading}
+                scroll={{ x: isNarrowTable ? 570 : isCompactTable ? 700 : 980 }}
+                pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
+                locale={{ emptyText: showSkeleton ? <PageSkeleton variant="table" /> : emptyState }}
+              />
+            )}
+          </div>
+        )}
       </section>
-      )}
 
       <CreateEmployeeModal
         open={modalOpen}

@@ -338,10 +338,22 @@ describeWithPg("W17-10 真 PG：data-retention 数据保留 / 法律保留", () 
       enabled: true,
     });
     const executionId = `w17-exec-${RUN}`;
+    // 分区窗口由迁移执行时刻的「昨天 ~ +7 天」预建；跨 UTC 午夜跑分片时，
+    // 固定 `now() - 25 hours` 可能落在最早分区之前（no partition found）。
+    // 直接从 PG 读最早分区下界 +1 分钟：既保证命中分区，又必然早于 1 天保留阈值。
+    const parts = await ds.query<{ bound: string }[]>(
+      `SELECT pg_get_expr(c.relpartbound, c.oid) AS bound
+       FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+       WHERE i.inhparent = 'execution_log_lines'::regclass
+       ORDER BY c.relname ASC LIMIT 1`,
+    );
+    const lower = /FROM \('([^']+)'\)/.exec(parts[0]?.bound ?? "")?.[1];
+    // execution_log_lines 应存在预建日分区（否则上方 SELECT 已报错）
+    expect(lower).toBeTruthy();
     const inserted = await ds.query(
       `INSERT INTO "execution_log_lines" ("executionId","lineNumber","content","createdAt")
-       VALUES ($1, 1, 'w17 line', now() - interval '25 hours') RETURNING "id"`,
-      [executionId],
+       VALUES ($1, 1, 'w17 line', ($2::timestamp + interval '1 minute')) RETURNING "id"`,
+      [executionId, lower],
     );
     const lineId = inserted[0].id;
     try {

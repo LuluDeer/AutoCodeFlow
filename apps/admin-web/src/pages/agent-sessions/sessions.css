@@ -1,0 +1,145 @@
+/* The attention block reports queue-wide signals; the list below has its own scope. */
+.as-page .as-attention:has(.qp-attention:empty) { display: none; }
+.as-page h2 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--cx-ink);
+}
+.as-attention .qp-attention { margin-top: 6px; }
+@media (min-width: 769px) {
+  .as-page .as-attention .qp-attention { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .as-page .qp-panel .ant-table-cell :is(.ant-space, .ant-space-item, .ant-tag, .cx-pill) {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .as-page .qp-panel .ant-table-cell .ant-tag { margin-inline-end: 0; text-align: center; }
+}
+.as-attention .qp-attention .qp-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row;
+  gap: 6px;
+  min-height: 46px;
+  height: auto;
+  padding: 8px 12px;
+  white-space: normal;
+  text-align: start;
+}
+.as-attention .qp-stat .cx-stat-value { margin: 0; font-size: 18px; }
+.as-attention .qp-attention > .ant-tag { justify-self: start; align-self: center; }
+.as-section-heading, .as-filters, .as-filter-pair, .as-batch-row,
+.as-card-meta, .as-card-foot, .as-overview-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.as-section-heading { margin-inline-end: auto; }
+.as-filter-pair { flex-wrap: nowrap; }
+.as-filter-pair .ant-select { min-width: 0; }
+.as-page .acf-session-batch-bar { min-width: 0; overflow-wrap: anywhere; }
+.as-page .acf-session-batch-bar[data-has-selection='false'] { padding: 0; border: 0; }
+.as-page .acf-session-batch-bar[data-has-selection='false'] .acf-batch-count { display: none; }
+.as-page .acf-session-batch-bar[data-has-selection='false'] .ant-btn-link { margin-inline-start: auto; }
+.as-page .acf-session-batch-actions { margin-inline-start: auto; }
+.as-budget, .as-card-meta, .as-card-usage, .as-card-foot, .as-overview-usage, .as-steer-hint {
+  font-size: 12px;
+  color: var(--cx-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.as-budget summary { line-height: 32px; cursor: pointer; }
+.as-budget[open] { flex: 1; }
+.as-budget[open] > div { padding-bottom: 4px; }
+.as-page .as-card { overflow-wrap: anywhere; }
+.as-page .as-card[data-selected='true'] {
+  border-color: var(--cx-accent-line);
+  background: var(--cx-accent-soft);
+}
+.as-card-head { display: flex; align-items: center; gap: 8px; }
+.as-card-head .ant-checkbox-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 8px;
+  margin: -5px -6px -5px -8px;
+}
+.as-card-head .ant-tag, .as-overview-meta .ant-tag {
+  margin-inline-end: 0;
+  white-space: normal;
+  max-width: 45%;
+}
+.as-card .as-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.as-card-meta { margin: 6px 0 4px; gap: 4px 8px; }
+.as-trigger { border-inline-start: 1px solid var(--cx-border-strong); padding-inline-start: 8px; }
+.as-card-foot { justify-content: space-between; margin-top: 6px; }
+.as-card-foot > span { flex: 1; }
+.as-card-foot .ant-btn { min-width: 64px; }
+.as-drawer .ant-drawer-title, .as-drawer .ant-drawer-body { min-width: 0; overflow-wrap: anywhere; }
+.as-drawer .ant-drawer-body pre, .as-step-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-drawer .ant-space-item, .as-drawer .ant-space { min-width: 0; max-width: 100%; }
+.as-overview, .as-overview-usage { margin-bottom: 12px; }
+.as-overview-meta > span { min-width: 0; }
+.as-overview-usage {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--cx-surface-2);
+  border-radius: var(--cx-radius-sm);
+  line-height: 1.75;
+}
+.as-overview-usage strong { color: var(--cx-ink); }
+.as-steer-hint { display: block; margin-top: 4px; }
+.as-drawer .as-records .ant-table-thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.as-drawer .as-records :is(table, tbody) { display: block; }
+.as-drawer .as-records .ant-table-row {
+  display: block;
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+}
+.as-drawer .as-records .ant-table-tbody > tr > td.as-field {
+  display: grid;
+  grid-template-columns: minmax(60px, 27%) minmax(0, 1fr);
+  gap: 8px;
+  border: 0;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.as-drawer .as-records td.as-field::before {
+  content: attr(data-field);
+  color: var(--cx-ink-2);
+  font-size: 12px;
+}
+.as-drawer .as-records .ant-table-tbody > tr > td.as-field:has(.ant-btn, .ant-typography-ellipsis, pre) { grid-template-columns: minmax(0, 1fr); }
+.as-drawer .as-records .as-step-content, .as-drawer .as-detail-name { margin: 0; }
+@media (max-width: 768px) {
+  .as-page.cx-list-page { gap: 8px; }
+  .as-page .as-filter-pair { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .as-page .as-filters { gap: 4px; }
+  .as-page .as-attention .qp-stat { padding-inline: 10px; }
+  .as-page .as-batch-row, .as-page .acf-session-batch-actions { gap: 6px; }
+  .as-page .acf-session-batch-actions { width: 100%; }
+  .as-page .acf-session-batch-actions .ant-typography { flex-basis: 100%; }
+  .as-page .acf-session-batch-actions .ant-btn { flex: 1; }
+  .as-page .as-batch-row .ant-btn, .as-card-foot .ant-btn, .as-drawer .ant-btn-sm { min-height: 36px; }
+  .as-page .as-budget summary { line-height: 36px; }
+  .as-drawer .ant-drawer-body, .as-drawer .ant-drawer-header { padding: 12px 14px; }
+}
