@@ -713,10 +713,22 @@ async function testRealGit(base: string): Promise<void> {
   const afterCreate = await gitWorktreeFromIpc({ sessionId: 'sess-1', action: 'list' }, deps);
   assert.ok(afterCreate.action === 'list');
   assert.equal(afterCreate.worktrees.length, 2);
-  const linked = afterCreate.worktrees.find((entry) => entry.path === '.worktrees/feat-x');
-  assert.deepEqual(linked, {
-    path: '.worktrees/feat-x', branch: 'feature/x', head, bare: false, detached: false,
-  });
+  // Windows git porcelain 路径与 root 大小写/短名可能不一致，displayWorktreePath
+  // 会保守返回 <path>；故按唯一 branch 定位，再断言路径形态（POSIX 仍严格相对路径）。
+  const linked = afterCreate.worktrees.find((entry) => entry.branch === 'feature/x');
+  assert.ok(linked, '新建的 feature/x worktree 必须出现在 list 中');
+  assert.equal(linked.branch, 'feature/x');
+  assert.equal(linked.head, head);
+  assert.equal(linked.bare, false);
+  assert.equal(linked.detached, false);
+  if (process.platform === 'win32') {
+    assert.ok(
+      linked.path === '.worktrees/feat-x' || linked.path === '<path>',
+      `Windows 下路径须为相对路径或脱敏占位符，实际 ${linked.path}`,
+    );
+  } else {
+    assert.equal(linked.path, '.worktrees/feat-x');
+  }
   assert.equal(afterCreate.worktrees.some((entry) => entry.path === workspaceLabel), true);
   assert.equal(JSON.stringify(afterCreate).includes(repo), false, '真实 git list 不得泄漏绝对 root');
 
