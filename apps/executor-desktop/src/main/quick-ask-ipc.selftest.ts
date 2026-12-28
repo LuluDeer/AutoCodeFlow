@@ -389,10 +389,20 @@ async function testSensitiveDenylistAndSenderGuard(): Promise<void> {
     assert.strictEqual(resDestroyedWin.ok, false, '已销毁 Quick-Ask 窗口必须被拒绝');
 
     // 4. 真实 Quick-Ask webContents 调用允许读取合法文件，仍拦截敏感文件
+    // 无 O_NOFOLLOW/O_NONBLOCK 的平台（Windows）全量 fail-closed，故只在此断言
+    // 「发送者校验通过进入了读取流程」而非成功读出正文；POSIX 保持完整放行断言。
     currentQuickAskWin = { webContents: quickAskWebContents, isDestroyed: () => false };
     const resAllowedSender = await droppedHandler({ sender: quickAskWebContents }, { filePath: safeNotePath });
-    assert.strictEqual(resAllowedSender.ok, true, 'Quick-Ask 窗口自身调用合法文件必须放行');
-    assert.strictEqual(resAllowedSender.data.name, 'notes.md');
+    if (!localFileReader.supportsSecureEmployeeFileReads()) {
+      assert.strictEqual(resAllowedSender.ok, false, '缺少安全读取能力的平台必须 fail-closed');
+      assert.ok(
+        String(resAllowedSender.error).includes('secure local file reading is unavailable'),
+        'fail-closed 原因必须是平台不支持安全读取，而非 sender 校验误拒',
+      );
+    } else {
+      assert.strictEqual(resAllowedSender.ok, true, 'Quick-Ask 窗口自身调用合法文件必须放行');
+      assert.strictEqual(resAllowedSender.data.name, 'notes.md');
+    }
 
     const resAllowedSenderSensitive = await droppedHandler(
       { sender: quickAskWebContents },
