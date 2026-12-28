@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, FileCode2, FileSearch, History as HistoryIcon, ListTodo, Search } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, Kbd, cn } from '../../ui';
 import { staticEntries } from './actions';
@@ -327,6 +327,7 @@ export default function CommandCenter({
   const [composing, setComposing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const workspaceRoot = useMemo(
     () => (sessions.find((session) => session?.workspaceRoot)?.workspaceRoot ?? ''),
@@ -369,9 +370,6 @@ export default function CommandCenter({
     setSelectedIdx(0);
     setComposing(false);
     setHistory(readHistory(key));
-    const focus = (): void => { inputRef.current?.focus(); };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
-    else focus();
     return undefined;
   }, [open, key]);
 
@@ -491,6 +489,7 @@ export default function CommandCenter({
     { group: 'file', title: tCC(isHome ? 'cc.group.recentFiles' : 'cc.group.files') },
     { group: 'execution', title: tCC('cc.group.executions') },
     { group: 'suggested', title: tCC('cc.group.suggested') },
+    { group: 'action', title: tCC('palette.quickActions') },
     { group: 'nav', title: tCC('palette.navigation') },
     { group: 'panels', title: tCC('cc.group.panels') },
     { group: 'configure', title: tCC('cc.group.configure') },
@@ -512,6 +511,18 @@ export default function CommandCenter({
       activeOption.scrollIntoView({ block: 'nearest' });
     }
   }, [open, selectedId]);
+
+  // Newly expanded suggestions or a shorter window can shrink the list without changing selection.
+  const listObserver = useRef<ResizeObserver | null>(null);
+  const attachResults = useCallback((list: HTMLDivElement | null) => {
+    listObserver.current?.disconnect();
+    resultsRef.current = list;
+    if (!list || typeof ResizeObserver === 'undefined') return;
+    listObserver.current = new ResizeObserver(() => {
+      list.querySelector('[data-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    });
+    listObserver.current.observe(list);
+  }, []);
 
   const chooseScope = (next: Scope): void => {
     if (/^[>#@]/.test(rawQuery.trim())) setRawQuery(query);
@@ -565,25 +576,41 @@ export default function CommandCenter({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showClose={false}
-        className="acf-card-in top-[18%] translate-y-0 max-w-[560px] p-0 overflow-hidden rounded-2xl border border-border-default bg-elevated shadow-lg"
+        onOpenAutoFocus={(event) => {
+          // The keyboard shortcut has no Radix Trigger. Remember the actual focused control.
+          const opener = document.activeElement;
+          openerRef.current = opener instanceof HTMLElement ? opener : null;
+          event.preventDefault();
+          inputRef.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const opener = openerRef.current;
+          openerRef.current = null;
+          // A command may already have moved focus to a different page or dialog.
+          if (document.activeElement === document.body && opener?.isConnected) {
+            opener.focus({ preventScroll: true });
+          }
+        }}
+        className="acf-card-in top-[clamp(12px,50dvh_-_255px,18dvh)] translate-y-0 flex max-h-[min(510px,100dvh_-_24px)] w-[calc(100%_-_24px)] max-w-[560px] flex-col p-0 overflow-hidden rounded-2xl border border-border-default bg-elevated shadow-lg"
       >
         <DialogTitle className="sr-only">{tCC('palette.title')}</DialogTitle>
         <div
           role="tablist"
           aria-label={tCC('cc.tabs.aria')}
-          className="flex items-center gap-1 border-b border-border-subtle px-2 py-1.5"
+          className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5"
         >
           {SCOPES.map((item) => (
             <button
               key={item}
               type="button"
               role="tab"
-              aria-selected={activeScope === item}
+              aria-selected={scope === item}
               data-testid={`cc-tab-${item}`}
               onClick={() => chooseScope(item)}
               className={cn(
-                'rounded-md px-2 py-1 text-ui-xs transition-colors cursor-pointer',
-                activeScope === item
+                'min-h-[28px] rounded-md px-3 py-1 text-ui-sm transition-colors cursor-pointer',
+                scope === item
                   ? 'bg-accent-soft font-medium text-accent'
                   : 'text-fg-muted hover:bg-subtle/60 hover:text-fg-primary',
               )}
@@ -592,7 +619,7 @@ export default function CommandCenter({
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2.5 border-b border-border-subtle px-4 py-3">
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-border-subtle px-4 py-2.5">
           <Search className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -609,15 +636,17 @@ export default function CommandCenter({
             onCompositionEnd={() => setComposing(false)}
             placeholder={tCC('palette.placeholder')}
             aria-label={tCC('palette.title')}
-            className="min-w-0 flex-1 bg-transparent text-ui-base text-fg-primary placeholder:text-fg-subtle focus:outline-none"
+            className="min-h-[26px] min-w-0 flex-1 rounded-sm bg-transparent px-1 text-ui-base text-fg-primary placeholder:text-fg-muted focus-visible:outline-none"
           />
-          <Kbd className="text-ui-xs">Esc</Kbd>
+          <button type="button" className="min-h-[28px] cursor-pointer rounded-sm px-1 hover:bg-subtle" onClick={() => onOpenChange(false)}>
+            <Kbd className="text-ui-xs">Esc</Kbd>
+          </button>
         </div>
         {typeof renderBelowInput === 'function'
           ? renderBelowInput({ query, closePalette: () => onOpenChange(false) })
           : null}
         {history.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto overscroll-contain whitespace-nowrap border-b border-border-subtle px-4 py-1.5 [&>*]:shrink-0">
             <span className="text-ui-xs text-fg-subtle">{tCC('cc.history.label')}</span>
             {history.map((item) => (
               <span key={item.id} className="inline-flex items-center rounded-md border border-border-subtle bg-subtle/60">
@@ -649,11 +678,11 @@ export default function CommandCenter({
           </div>
         ) : null}
         <div
-          ref={resultsRef}
+          ref={attachResults}
           id={RESULTS_LISTBOX_ID}
           role="listbox"
           aria-label={tCC('palette.title')}
-          className="max-h-[340px] overflow-y-auto px-2 py-1.5"
+          className="min-h-0 max-h-[360px] overflow-y-auto overscroll-contain px-2 py-1.5"
         >
           {renderCommandResults({
             transcriptActive: Boolean(q) && (scope === 'all' || scope === 'tasks'),
@@ -669,7 +698,7 @@ export default function CommandCenter({
             onHover: (id) => setSelectedIdx(Math.max(0, orderedEntries.findIndex((entry) => entry.id === id))),
           })}
         </div>
-        <div className="flex items-center justify-between border-t border-border-subtle bg-app/50 px-4 py-2 text-ui-xs text-fg-subtle">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-app/50 px-4 py-2 text-ui-xs text-fg-muted">
           <span className="inline-flex items-center gap-1.5">
             <CornerDownLeft className="size-3" aria-hidden="true" />
             {tCC('palette.footerHint')}

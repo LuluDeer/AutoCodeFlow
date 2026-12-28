@@ -1,10 +1,7 @@
 import {
-  BadRequestException,
-  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
 } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
@@ -15,6 +12,7 @@ import {
   Repository,
 } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -100,7 +98,9 @@ function parseOptionalExpiresAt(raw: string | null | undefined): Date | null {
   if (raw === null || raw === undefined) return null;
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) {
-    throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "expiresAt must be a valid ISO-8601 date.",
+    });
   }
   return parsed;
 }
@@ -113,9 +113,9 @@ function normalizeSampleRate(raw: number | undefined): number {
     value < 0 ||
     value > 1
   ) {
-    throw new BadRequestException(
-      "sampleRate must be a finite number between 0 and 1.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "sampleRate must be a finite number between 0 and 1.",
+    });
   }
   return Math.round(value * 1000) / 1000;
 }
@@ -131,16 +131,16 @@ function normalizeSources(raw: string[] | undefined): string[] {
       MAX_SOURCE_NAME_LENGTH,
     );
     if (!cleaned) {
-      throw new BadRequestException(
-        "sources entries must be non-empty strings.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sources entries must be non-empty strings.",
+      });
     }
     deduped.add(cleaned);
   }
   if (deduped.size === 0) {
-    throw new BadRequestException(
-      "sources must contain at least one traffic source.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "sources must contain at least one traffic source.",
+    });
   }
   return [...deduped];
 }
@@ -148,9 +148,9 @@ function normalizeSources(raw: string[] | undefined): string[] {
 function normalizeMaxShadowRuns(raw: number | undefined): number {
   const value = raw ?? DEFAULT_SHADOW_MAX_RUNS;
   if (!Number.isInteger(value) || value < 1 || value > 10_000) {
-    throw new BadRequestException(
-      "maxShadowRuns must be an integer between 1 and 10000.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "maxShadowRuns must be an integer between 1 and 10000.",
+    });
   }
   return value;
 }
@@ -214,14 +214,16 @@ export class EmployeeShadowService {
     await this.assertEmployeeExists(employeeId);
 
     if (dto.prodVersionId === dto.candidateVersionId) {
-      throw new BadRequestException(
-        "prodVersionId and candidateVersionId must be distinct.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "prodVersionId and candidateVersionId must be distinct.",
+      });
     }
 
     const name = sanitizeShadowText(dto.name ?? "", MAX_CAMPAIGN_NAME_LENGTH);
     if (!name) {
-      throw new BadRequestException("Campaign name must not be empty.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Campaign name must not be empty.",
+      });
     }
 
     await this.assertEmployeeVersionBelongs(
@@ -288,9 +290,9 @@ export class EmployeeShadowService {
     const campaign = await this.requireCampaign(employeeId, campaignId);
 
     if (campaign.status === "promoted" || campaign.status === "aborted") {
-      throw new ConflictException(
-        `Cannot update shadow campaign in terminal status '${campaign.status}'.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Cannot update shadow campaign in terminal status '${campaign.status}'.`,
+      });
     }
 
     const patch: Partial<EmployeeShadowCampaign> = {};
@@ -302,9 +304,9 @@ export class EmployeeShadowService {
           dto.status,
         )
       ) {
-        throw new BadRequestException(
-          `Invalid updatable status '${String(dto.status)}'.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Invalid updatable status '${String(dto.status)}'.`,
+        });
       }
       patch.status = dto.status as ShadowCampaignUpdatableStatus;
       hasMutation = true;
@@ -331,9 +333,10 @@ export class EmployeeShadowService {
     }
 
     if (!hasMutation) {
-      throw new BadRequestException(
-        "At least one updatable field (status, sampleRate, maxShadowRuns, interceptMutatingTools, expiresAt) must be provided.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "At least one updatable field (status, sampleRate, maxShadowRuns, interceptMutatingTools, expiresAt) must be provided.",
+      });
     }
 
     const previousStatus = campaign.status;
@@ -343,9 +346,9 @@ export class EmployeeShadowService {
     );
 
     if (updateRes.affected === 0) {
-      throw new ConflictException(
-        "Shadow campaign state changed concurrently; please retry.",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Shadow campaign state changed concurrently; please retry.",
+      });
     }
 
     const updated = await this.requireCampaign(employeeId, campaignId);
@@ -403,7 +406,9 @@ export class EmployeeShadowService {
       MAX_SOURCE_EVENT_REF_LENGTH,
     );
     if (!sourceEventRef) {
-      throw new BadRequestException("sourceEventRef must not be empty.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sourceEventRef must not be empty.",
+      });
     }
 
     const prodToolCalls = sanitizeShadowToolCalls(dto.prodToolCalls);
@@ -416,24 +421,25 @@ export class EmployeeShadowService {
       txComparisonRepo: Repository<EmployeeShadowComparison>,
     ): Promise<EmployeeShadowComparison> => {
       if (campaign.status !== "active") {
-        throw new ConflictException(
-          `Cannot record comparison sample while campaign status is '${campaign.status}'.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Cannot record comparison sample while campaign status is '${campaign.status}'.`,
+        });
       }
 
       if (campaign.expiresAt && campaign.expiresAt.getTime() <= Date.now()) {
-        throw new ConflictException(
-          "Shadow campaign has expired and can no longer record comparisons.",
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail:
+            "Shadow campaign has expired and can no longer record comparisons.",
+        });
       }
 
       const existingCount = await txComparisonRepo.count({
         where: { campaignId: campaign.id },
       });
       if (existingCount >= campaign.maxShadowRuns) {
-        throw new ConflictException(
-          `Shadow campaign has reached maxShadowRuns cap (${campaign.maxShadowRuns}).`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Shadow campaign has reached maxShadowRuns cap (${campaign.maxShadowRuns}).`,
+        });
       }
 
       const { divergenceScore, divergenceSummary } = computeShadowDivergence(
@@ -491,9 +497,9 @@ export class EmployeeShadowService {
     if (
       !(SHADOW_REVIEWABLE_VERDICTS as readonly string[]).includes(dto.verdict)
     ) {
-      throw new BadRequestException(
-        `Invalid verdict '${String(dto.verdict)}'. Must be one of: ${SHADOW_REVIEWABLE_VERDICTS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid verdict '${String(dto.verdict)}'. Must be one of: ${SHADOW_REVIEWABLE_VERDICTS.join(", ")}.`,
+      });
     }
 
     const reviewedBy = resolveActorUserId(user);
@@ -507,18 +513,18 @@ export class EmployeeShadowService {
       campaignId: string;
     }> => {
       if (campaign.status === "promoted" || campaign.status === "aborted") {
-        throw new ConflictException(
-          `Cannot set comparison verdict while campaign status is '${campaign.status}'.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Cannot set comparison verdict while campaign status is '${campaign.status}'.`,
+        });
       }
 
       const comparison = await txComparisonRepo.findOne({
         where: { id: comparisonId, campaignId: campaign.id },
       });
       if (!comparison) {
-        throw new NotFoundException(
-          `Shadow comparison '${comparisonId}' not found in campaign '${campaignId}'.`,
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `Shadow comparison '${comparisonId}' not found in campaign '${campaignId}'.`,
+        });
       }
 
       let reviewerNote: string | null = comparison.reviewerNote ?? null;
@@ -550,18 +556,18 @@ export class EmployeeShadowService {
       );
 
       if (updateRes.affected === 0) {
-        throw new ConflictException(
-          "Comparison verdict changed concurrently; please retry.",
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: "Comparison verdict changed concurrently; please retry.",
+        });
       }
 
       const updated = await txComparisonRepo.findOne({
         where: { id: comparison.id, campaignId: campaign.id },
       });
       if (!updated) {
-        throw new NotFoundException(
-          `Shadow comparison '${comparisonId}' not found after update.`,
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `Shadow comparison '${comparisonId}' not found after update.`,
+        });
       }
 
       return { updated, previousVerdict, campaignId: campaign.id };
@@ -665,18 +671,19 @@ export class EmployeeShadowService {
         { status: "promoted" },
       );
       if (updateRes.affected === 0) {
-        throw new ConflictException(
-          "Shadow campaign state changed concurrently during promote; please retry.",
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail:
+            "Shadow campaign state changed concurrently during promote; please retry.",
+        });
       }
 
       const promotedCampaign = await txCampaignRepo.findOne({
         where: { id: campaignId, employeeId },
       });
       if (!promotedCampaign) {
-        throw new NotFoundException(
-          `Shadow campaign '${campaignId}' not found for employee '${employeeId}'.`,
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `Shadow campaign '${campaignId}' not found for employee '${employeeId}'.`,
+        });
       }
 
       return {
@@ -753,9 +760,9 @@ export class EmployeeShadowService {
     user?: RequestUser | null,
   ): Promise<void> {
     if (!user) {
-      throw new ForbiddenException(
-        `Authentication is required to access shadow campaigns for employee '${employeeId}'.`,
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: `Authentication is required to access shadow campaigns for employee '${employeeId}'.`,
+      });
     }
     if (!isApiKeyUser(user) && user.role === UserRole.ADMIN) {
       return;
@@ -763,9 +770,9 @@ export class EmployeeShadowService {
 
     const userId = isApiKeyUser(user) ? user.userId : user.id;
     if (!Number.isInteger(userId) || userId <= 0) {
-      throw new ForbiddenException(
-        `Caller does not have an active grant for employee '${employeeId}'.`,
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: `Caller does not have an active grant for employee '${employeeId}'.`,
+      });
     }
 
     const manager = (
@@ -784,9 +791,9 @@ export class EmployeeShadowService {
           : null;
 
     if (!queryFn) {
-      throw new ForbiddenException(
-        `Caller does not have an active grant for employee '${employeeId}'.`,
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: `Caller does not have an active grant for employee '${employeeId}'.`,
+      });
     }
 
     try {
@@ -805,9 +812,9 @@ export class EmployeeShadowService {
       )) as Array<{ id?: unknown }>;
 
       if (!Array.isArray(grants) || grants.length === 0) {
-        throw new ForbiddenException(
-          `Caller does not have an active grant for employee '${employeeId}'.`,
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail: `Caller does not have an active grant for employee '${employeeId}'.`,
+        });
       }
     } catch (err: unknown) {
       if (err instanceof ForbiddenException) {
@@ -817,9 +824,9 @@ export class EmployeeShadowService {
         { code?: unknown; driverError?: { code?: unknown } } | null | undefined;
       const code = pgErr?.code ?? pgErr?.driverError?.code;
       if (code === "42P01" || code === "42703") {
-        throw new ForbiddenException(
-          `Caller does not have an active grant for employee '${employeeId}'.`,
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail: `Caller does not have an active grant for employee '${employeeId}'.`,
+        });
       }
       throw err;
     }
@@ -862,9 +869,9 @@ export class EmployeeShadowService {
       )
       .getOne();
     if (!row) {
-      throw new NotFoundException(
-        `Shadow campaign '${campaignId}' not found for employee '${employeeId}'.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Shadow campaign '${campaignId}' not found for employee '${employeeId}'.`,
+      });
     }
     return row;
   }
@@ -875,7 +882,9 @@ export class EmployeeShadowService {
       where: { id: employeeId },
     });
     if (!found) {
-      throw new NotFoundException(`Employee '${employeeId}' not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Employee '${employeeId}' not found.`,
+      });
     }
   }
 
@@ -889,9 +898,9 @@ export class EmployeeShadowService {
       where: { id: versionId, employeeId },
     });
     if (!found) {
-      throw new NotFoundException(
-        `${fieldName} '${versionId}' does not exist for employee '${employeeId}'.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `${fieldName} '${versionId}' does not exist for employee '${employeeId}'.`,
+      });
     }
   }
 
@@ -903,9 +912,9 @@ export class EmployeeShadowService {
       where: { id: campaignId, employeeId },
     });
     if (!row) {
-      throw new NotFoundException(
-        `Shadow campaign '${campaignId}' not found for employee '${employeeId}'.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Shadow campaign '${campaignId}' not found for employee '${employeeId}'.`,
+      });
     }
     return row;
   }

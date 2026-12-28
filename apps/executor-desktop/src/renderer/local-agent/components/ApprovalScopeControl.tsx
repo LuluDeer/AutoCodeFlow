@@ -53,7 +53,7 @@ export default function ApprovalScopeControl({ value, disabled, busy, onChange }
             disabled={disabled}
             data-scope={option.value}
             className={cn(
-              'h-6 cursor-pointer rounded-md px-2.5 text-xs font-medium leading-none transition-colors',
+              'h-6 min-h-[var(--control-h-xs)] cursor-pointer rounded-md px-2.5 text-xs font-medium leading-none transition-colors',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-60',
               checked
                 ? 'bg-elevated text-fg-primary shadow-sm'

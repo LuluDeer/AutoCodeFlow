@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  ForbiddenException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
@@ -525,9 +520,10 @@ export class SessionCrystallizeService {
 
   private assertAdminForSopDraftPersist(user: AuthUser): void {
     if (user.role !== UserRole.ADMIN) {
-      throw new ForbiddenException(
-        "仅管理员可将对话蒸馏保存为全局 SOP 草稿（普通用户可使用 dryRun=true 预览，或保存为个人自动化规则） / Only administrators can persist a distilled global SOP draft (regular users may preview with dryRun=true or save as a personal automation)",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "仅管理员可将对话蒸馏保存为全局 SOP 草稿（普通用户可使用 dryRun=true 预览，或保存为个人自动化规则） / Only administrators can persist a distilled global SOP draft (regular users may preview with dryRun=true or save as a personal automation)",
+      });
     }
   }
 

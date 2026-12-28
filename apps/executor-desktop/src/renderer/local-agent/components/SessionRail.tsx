@@ -194,7 +194,7 @@ interface RailDerived {
   railSessions: RailSession[]; base: RailSession[]; statusCounts: Record<SessionStatusFilter, number>;
   unreadCount: number; visible: RailSession[]; ordered: RailSession[]; pinned: RailSession[];
   rest: RailSession[]; queuedPositions: Map<string, number>;
-  rovingSessions: RailSession[]; rovingId: string | null;
+  rovingId: string | null;
   emptyRailReason: ReturnType<typeof emptyRailReasonOf>; linkSelection: boolean;
 }
 
@@ -241,8 +241,7 @@ function useRailDerived(input: RailControllerInput, state: RailState, hiddenWork
     for (const item of visible) if (item.status === 'queued') map.set(item.id, ++count);
     return map;
   }, [visible]);
-  const rovingSessions = useMemo(() => [...pinned, ...rest], [pinned, rest]);
-  const rovingId = resolveRovingSessionId(rovingSessions, input.selectedId);
+  const rovingId = resolveRovingSessionId(ordered, input.selectedId);
   const emptyRailReason = emptyRailReasonOf({
     firstRun: Boolean(input.emptyRail),
     query: input.query,
@@ -265,7 +264,7 @@ function useRailDerived(input: RailControllerInput, state: RailState, hiddenWork
 
   return {
     railSessions, base, statusCounts, unreadCount, visible, ordered, pinned, rest,
-    queuedPositions, rovingSessions, rovingId, emptyRailReason, linkSelection,
+    queuedPositions, rovingId, emptyRailReason, linkSelection,
   };
 }
 
@@ -335,17 +334,21 @@ function useRailCoreActions(
   }
   function cancelRename(): void { state.setRenamingId(null); }
 
-  function moveSessionFocus(event: React.KeyboardEvent<HTMLButtonElement>, id: string): void {
-    const current = derived.rovingSessions.findIndex((item) => item.id === id);
-    const next = nextSessionIndex(current, derived.rovingSessions.length, event.key);
+  function moveSessionFocus(event: React.KeyboardEvent<HTMLButtonElement>): void {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    // 分组可折叠、分页和重排；按实际呈现顺序移动，不选中不可见的历史项。
+    const rows = Array.from(event.currentTarget.closest('aside')?.querySelectorAll<HTMLButtonElement>('.wb-session-main') ?? []);
+    const current = rows.indexOf(event.currentTarget);
+    const next = nextSessionIndex(current, rows.length, event.key);
     if (next === null) return;
     event.preventDefault();
+    event.stopPropagation();
     if (next === current) return;
-    const target = derived.rovingSessions[next];
-    input.onSelect(target.id);
-    document
-      .querySelector<HTMLButtonElement>(`[data-testid="wb-rail"] [data-session-id="${CSS.escape(target.id)}"] .wb-session-main`)
-      ?.focus();
+    const target = rows[next];
+    target.focus();
+    // 抽屉内方向键只预览；Enter 才提交选择并关抽屉。
+    const id = target.closest('li')?.dataset.sessionId;
+    if (id && !input.drawerOpen) handleSelect(id);
   }
 
   function handlePin(id: string, value: boolean): void {
@@ -748,7 +751,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
   // R33：railSessions 本身已 memo；索引随之只重建一次，renderRow 不再逐行线性查找。
   const sessionIndex = useMemo(() => railSessionIndex(c.railSessions), [c.railSessions]);
 
-  function renderRow(item: LocalSessionView): React.JSX.Element {
+  function renderRow(item: LocalSessionView, tabStop = c.rovingId): React.JSX.Element {
     const session = sessionIndex.get(item.id) ?? (item as RailSession);
     return (
       <SessionRow
@@ -756,7 +759,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         item={session}
         query={query}
         selected={selectedId === item.id}
-        tabIndex={item.id === c.rovingId ? 0 : -1}
+        tabIndex={item.id === tabStop ? 0 : -1}
         queuedPosition={c.queuedPositions.get(item.id)}
         renaming={c.state.renamingId === item.id}
         renameDraft={c.state.renameDraft}
@@ -927,6 +930,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
 
       <RailListBody
         pinned={c.pinned}
+        rovingId={c.rovingId}
         rest={c.rest}
         filtering={Boolean(query.trim()) || statusFilter !== 'all' || c.state.unreadOnly}
         workspaceRoots={workspaceRoots}

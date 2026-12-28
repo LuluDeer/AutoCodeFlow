@@ -1,6 +1,8 @@
 // BOOTSTRAP-EARLY：必须保持为第一个 import——ESM 先求值它再求值 react/antd 等，
 // 保证全局错误兜底在「模块求值期」白屏之前就装好（详见 ./bootstrap-errors）。
 import './bootstrap-errors';
+// DatePicker 由 ConfigProvider 选择语言，Day.js 需先注册对应的月份和星期名称。
+import 'dayjs/locale/zh-cn';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
@@ -23,6 +25,7 @@ import './styles/a11y-focus.css';
 import './styles/acf-components.css';
 import './styles/acf-motion.css';
 import './styles/acf-responsive.css';
+import './styles/range-picker-responsive.css';
 import './styles/acf-page-overrides.css';
 // CONSOLE-V5 全局词汇：cx-* 类名只在消费它的元素上生效（无元素选择器、无
 // .ant-* 覆盖），因此全站引入是安全的，且让 30+ 实体页可以按同一套骨架施工。

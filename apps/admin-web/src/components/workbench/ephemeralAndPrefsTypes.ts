@@ -302,6 +302,8 @@ export interface EphemeralSessionBannerProps {
   onExpired?: (token: string) => void;
   /** Optional clock provider for deterministic countdown testing. */
   nowMs?: () => number;
+  /** Compact inline mode when inactive (hides verbose sentence into Tooltip so it fits on a single slim strip). */
+  compact?: boolean;
   /** Optional class name for host workbench layout customization. */
   className?: string;
 }

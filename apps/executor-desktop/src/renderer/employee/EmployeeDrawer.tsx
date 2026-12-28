@@ -1,10 +1,11 @@
 /**
- * 数字员工右栏抽屉（ADR-054，xl 宽屏显示）：关于这位同事、
+ * 数字员工详情（ADR-054，宽屏内联、窄屏模态）：关于这位同事、
  * 今日额度、能做的事、通知中心、主动汇报与正在跟进的任务板。纯展示 + 重试回调，
  * 数据与动作在 useEmployeeDesk；通知中心（C6）/ 主动汇报（C3）小节自持读面。
  */
 import React from 'react';
-import { Spinner } from '../ui';
+import { X } from 'lucide-react';
+import { Dialog, DialogTitle, SheetContent, Spinner, cn } from '../ui';
 import type { EmployeeView, TaskBoardItemView } from './model';
 import EmployeeAvatar from './Avatar';
 import EmployeeAuditSection from './EmployeeAuditSection';
@@ -25,6 +26,11 @@ export interface EmployeeDrawerProps {
    * 由 EmployeeModule 的 desk.openSession 注入；不传时通知中心只展示不跳转。
    */
   onOpenSession?: (sessionId: string) => void;
+  /** 窄屏抽屉展开态；宽屏下内联展示。 */
+  mobileOpen?: boolean;
+  /** 窄屏抽屉关闭回调。 */
+  onClose?: () => void;
+  onRestoreFocus?: () => void;
 }
 
 export default function EmployeeDrawer({
@@ -33,9 +39,20 @@ export default function EmployeeDrawer({
   onRetry,
   active = true,
   onOpenSession,
+  mobileOpen = false,
+  onClose,
+  onRestoreFocus,
 }: EmployeeDrawerProps): React.JSX.Element {
-  return (
-    <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-l border-border-subtle px-4 py-3 xl:flex">
+  const title = selected ? tEmployee('employee.detail.about', selected.name) : tEmployee('employee.module.title');
+  const content = (
+    <aside
+      data-testid="employee-drawer"
+      aria-label={title}
+      className={cn(
+        'min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3 [overflow-wrap:anywhere] [&>section]:border-t [&>section]:border-border-subtle [&>section]:pt-3',
+        !mobileOpen && 'border-l border-border-subtle bg-sidebar/30',
+      )}
+    >
       {!selected ? (
         <p className="text-ui-xs text-fg-muted">{tEmployee('employee.detail.selectHint')}</p>
       ) : (
@@ -43,21 +60,22 @@ export default function EmployeeDrawer({
           <div className="flex items-center gap-2.5">
             <EmployeeAvatar name={selected.name} avatar={selected.avatar} />
             <div className="min-w-0">
-              <h3 className="truncate text-ui-sm font-semibold text-fg-primary">
-                {tEmployee('employee.detail.about', selected.name)}
+              <h3 className="text-ui-sm font-semibold text-fg-primary">
+                {mobileOpen ? selected.name : title}
               </h3>
               <p className="truncate text-ui-xs text-fg-muted">
                 {selected.title ?? activityLine(selected)}
               </p>
             </div>
           </div>
-          <p className="text-ui-xs text-fg-muted">
-            {tEmployee('employee.detail.quota')}：
-            {selected.remainingDailyRuns === null
-              ? tEmployee('employee.mine.unlimited')
-              : tEmployee('employee.mine.remaining', selected.remainingDailyRuns)}
-          </p>
-          <WorkScheduleLine employeeId={selected.employeeId} active={active} />
+          <div className="space-y-1.5 text-ui-xs text-fg-secondary">
+            <p className="font-medium tabular-nums">
+              {selected.remainingDailyRuns === null
+                ? tEmployee('employee.mine.unlimited')
+                : tEmployee('employee.mine.remaining', selected.remainingDailyRuns)}
+            </p>
+            <WorkScheduleLine employeeId={selected.employeeId} active={active} />
+          </div>
           <section>
             <h3 className="mb-2 text-ui-xs font-semibold text-fg-secondary">
               {tEmployee('employee.detail.canDo')}
@@ -103,18 +121,18 @@ export default function EmployeeDrawer({
                     className="rounded-lg border border-border-subtle bg-card/60 px-2.5 py-2"
                   >
                     <div className="flex items-center gap-2 text-ui-xs">
-                      <span className="font-medium text-fg-primary">{item.entityType}</span>
-                      <code className="font-mono text-fg-secondary">{item.entityId}</code>
-                      <span className="ml-auto text-fg-subtle">
+                      <span className="min-w-0 font-medium text-fg-primary">{item.entityType}</span>
+                      <span className="ml-auto shrink-0 text-fg-muted">
                         {tEmployee('employee.detail.taskBoardVersion', item.version)}
                       </span>
                     </div>
-                    <dl className="mt-1 space-y-0.5">
+                    <code className="mt-1 block select-text font-mono text-ui-xs text-fg-secondary">{item.entityId}</code>
+                    <dl className="mt-2 space-y-0.5">
                       {Object.entries(item.state)
                         .slice(0, 6)
                         .map(([key, value]) => (
                           <div key={key} className="flex gap-2 text-ui-xs">
-                            <dt className="shrink-0 text-fg-subtle">{key}</dt>
+                            <dt className="max-w-[45%] shrink-0 text-fg-muted">{key}</dt>
                             <dd className="min-w-0 truncate text-fg-secondary">
                               {typeof value === 'string' || typeof value === 'number'
                                 ? String(value)
@@ -132,5 +150,33 @@ export default function EmployeeDrawer({
         </>
       )}
     </aside>
+  );
+  if (!mobileOpen) return content;
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose?.(); }}>
+      <SheetContent
+        className="w-[min(360px,90vw)]"
+        aria-describedby={undefined}
+        onCloseAutoFocus={(event) => {
+          if (!onRestoreFocus) return;
+          event.preventDefault();
+          onRestoreFocus();
+        }}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 py-3">
+          <DialogTitle className="min-w-0 truncate text-ui-sm">{title}</DialogTitle>
+          <button
+            type="button"
+            data-testid="employee-drawer-close"
+            aria-label={tEmployee('employee.action.closeDetails')}
+            onClick={onClose}
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        {content}
+      </SheetContent>
+    </Dialog>
   );
 }

@@ -1,16 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1138 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { unwrapPgReturningRows } from "../../common/utils/pg-returning.util";
 import { AuditService } from "../audit/audit.service";
@@ -582,7 +576,9 @@ export class BudgetForecastService {
 
     if (scope !== undefined && scope !== null && scope !== "") {
       if (!isBudgetAlertScope(scope)) {
-        throw new BadRequestException(`非法预警规则范围：${scope}`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `非法预警规则范围：${scope}`,
+        });
       }
       params.push(scope);
       clauses.push(`"scope" = $${params.length}`);
@@ -615,26 +611,26 @@ export class BudgetForecastService {
     actorUserId?: number | null,
   ): Promise<BudgetAlertRuleDto> {
     if (!isBudgetAlertScope(dto?.scope)) {
-      throw new BadRequestException(
-        `非法预警规则范围：${String(dto?.scope ?? "")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `非法预警规则范围：${String(dto?.scope ?? "")}`,
+      });
     }
     const rawTarget =
       typeof dto.targetId === "string" ? dto.targetId.trim() : "";
     const targetId = rawTarget.length > 0 ? rawTarget : null;
     if (dto.scope === "global" && targetId !== null) {
-      throw new BadRequestException(
-        "global 范围的预算预警规则不允许指定 targetId",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "global 范围的预算预警规则不允许指定 targetId",
+      });
     }
 
     let thresholdsPct: number[];
     try {
       thresholdsPct = normalizeThresholdsPct(dto.thresholdsPct);
     } catch (err: unknown) {
-      throw new BadRequestException(
-        err instanceof Error ? err.message : "thresholdsPct 参数非法",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: err instanceof Error ? err.message : "thresholdsPct 参数非法",
+      });
     }
 
     const spikeMultiplier =
@@ -646,7 +642,9 @@ export class BudgetForecastService {
       spikeMultiplier <= 0 ||
       spikeMultiplier > 1000
     ) {
-      throw new BadRequestException("spikeMultiplier 必须在 (0, 1000] 范围内");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "spikeMultiplier 必须在 (0, 1000] 范围内",
+      });
     }
 
     const minSpikeMicroUsd =
@@ -654,7 +652,9 @@ export class BudgetForecastService {
         ? Number(dto.minSpikeMicroUsd)
         : DEFAULT_MIN_SPIKE_MICRO_USD;
     if (!Number.isSafeInteger(minSpikeMicroUsd) || minSpikeMicroUsd < 0) {
-      throw new BadRequestException("minSpikeMicroUsd 必须为非负整数");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "minSpikeMicroUsd 必须为非负整数",
+      });
     }
 
     const enabled = dto.enabled !== undefined ? Boolean(dto.enabled) : true;
@@ -666,7 +666,9 @@ export class BudgetForecastService {
     if (dto.id) {
       const cleanId = dto.id.trim();
       if (!UUID_SHAPE_RE.test(cleanId)) {
-        throw new BadRequestException(`非法规则 ID：${dto.id}`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `非法规则 ID：${dto.id}`,
+        });
       }
       const rawUpdated: unknown = await this.dataSource.query(
         `UPDATE "budget_alert_rules"
@@ -695,7 +697,9 @@ export class BudgetForecastService {
       const updated = unwrapPgReturningRows<AlertRuleDbRow>(rawUpdated);
 
       if (updated.length === 0) {
-        throw new NotFoundException(`预算预警规则不存在：${cleanId}`);
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `预算预警规则不存在：${cleanId}`,
+        });
       }
       return mapRuleRow(updated[0]);
     }
@@ -734,7 +738,9 @@ export class BudgetForecastService {
   async deleteRule(id: string): Promise<DeleteBudgetAlertRuleResponseDto> {
     const cleanId = (id ?? "").trim();
     if (!UUID_SHAPE_RE.test(cleanId)) {
-      throw new BadRequestException(`非法规则 ID：${String(id ?? "")}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `非法规则 ID：${String(id ?? "")}`,
+      });
     }
     const rawRows: unknown = await this.dataSource.query(
       `DELETE FROM "budget_alert_rules" WHERE "id" = $1::uuid RETURNING "id"`,
@@ -743,7 +749,9 @@ export class BudgetForecastService {
     const rows = unwrapPgReturningRows<{ id: string }>(rawRows);
 
     if (rows.length === 0) {
-      throw new NotFoundException(`预算预警规则不存在：${cleanId}`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `预算预警规则不存在：${cleanId}`,
+      });
     }
     return { deleted: true, id: String(rows[0].id) };
   }
@@ -752,7 +760,9 @@ export class BudgetForecastService {
     if (!raw || !raw.trim()) return "global";
     const trimmed = raw.trim();
     if (!isBudgetAlertScope(trimmed)) {
-      throw new BadRequestException(`非法预算预测范围：${raw}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `非法预算预测范围：${raw}`,
+      });
     }
     return trimmed;
   }

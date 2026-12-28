@@ -79,13 +79,13 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
   return (
     <div className="cfg-section space-y-6">
       {/* 次级入口共用一条状态行，不与下方表单争夺主位。 */}
-      <div className="grid grid-cols-3 divide-x divide-border-subtle rounded-lg bg-subtle py-1">
+      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border-subtle bg-subtle/60 p-1.5">
         {summaryItems.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => setActive(item.id)}
-            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 text-left text-ui-xs text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary"
+            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg bg-surface/85 px-3 py-2 text-left text-ui-xs text-fg-secondary shadow-2xs ring-1 ring-border-subtle/70 transition-colors hover:bg-surface hover:text-fg-primary hover:ring-border-default"
           >
             <StatusDot tone={item.tone} className="size-1.5 shrink-0" />
             <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
@@ -164,7 +164,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
               <Input
                 id="notifyQuietStart"
                 type="time"
-                inputSize="sm"
                 aria-label={t('cfg.gen.quietStart')}
                 className="w-28"
                 value={String(form.notifyQuietStart ?? '22:00')}
@@ -175,7 +174,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
                 id="notifyQuietEnd"
                 data-cfgx-field="notifyQuietEnd"
                 type="time"
-                inputSize="sm"
                 aria-label={t('cfg.gen.quietEnd')}
                 className="w-28"
                 value={String(form.notifyQuietEnd ?? '08:00')}

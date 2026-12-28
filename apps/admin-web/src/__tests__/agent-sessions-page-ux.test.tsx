@@ -125,6 +125,19 @@ afterEach(() => {
 });
 
 describe('AgentSessionsPage URL 同步（URL-SYNC-01）', () => {
+  it('展示历史会话类型，筛选仅提供服务端接受的类型，保留未知值', async () => {
+    vi.mocked(agentApi.list).mockResolvedValue({
+      items: ['sop_assignment', 'ops_agent', 'future_kind'].map(kind => ({ ...sessionOf(kind, 'running'), kind })), total: 3,
+    });
+    renderPage();
+    expect(await screen.findByText('SOP 执行')).toBeTruthy();
+    expect(screen.getByText('运维助手')).toBeTruthy();
+    expect(screen.getByText('future_kind')).toBeTruthy();
+    fireEvent.mouseDown(screen.getByText('按类型筛选', { selector: '.ant-select-placeholder' }));
+    fireEvent.click(await screen.findByText('员工对话', { selector: '.ant-select-item-option-content' }));
+    await waitFor(() => expect(lastSearch).toContain('kind=employee_chat'));
+  });
+
   it('深链 ?kind=incident&page=2 → list 以 URL 参数发起', async () => {
     renderPage('/agent-sessions?kind=incident&page=2');
     await waitFor(() => {

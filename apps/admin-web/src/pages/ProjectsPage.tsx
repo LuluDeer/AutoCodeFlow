@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button, Card, Empty, Form, Input, Modal, Pagination, Popconfirm,
-  Space, Table, Tag, Tooltip, Typography,
+  Table, Tag, Tooltip, Typography,
 } from 'antd';
 import {
-  DeleteOutlined, EditOutlined, PlusOutlined, ProfileOutlined, TeamOutlined,
+  DeleteOutlined, EditOutlined, PlusOutlined, ProfileOutlined, SearchOutlined, TeamOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -38,12 +38,14 @@ import StateError from '../components/StateError';
 // UI-09 第三轮：≤768px 表格 → 卡片列表的结构级降级（对齐 TaskListPage/
 // ApplicationListPage 的 MOBILE-CARD-01 先例；断点与 index.css ui09 媒体查询同值）
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
 // R32：成员抽屉外提（成员移除确认/行内改角色/自身提示），角色展示共用件
 import MembersDrawer from './project-members/MembersDrawer';
 import { RoleTag } from './project-members/roles';
 import '../i18n';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
+import './projects/project-overview.css';
 
 const { Text } = Typography;
 
@@ -334,6 +336,8 @@ export default function ProjectsPage() {
   const { t } = useTranslation();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片）
   const isMobile = useIsMobile();
+  const compact = useListTableCompact();
+  const narrow = useListTableNarrow();
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminUser(user);
   const queryClient = useQueryClient();
@@ -524,25 +528,18 @@ export default function ProjectsPage() {
 
   const columns = useMemo(
     () => [
-      // UI 打磨：name 弹性列不设宽；描述单行 ellipsis（tooltip 看全文）；
-      // 时间/角色固定宽防折行；操作列 fixed right + scroll.x 窄屏横向滚动
+      // 中等宽度将描述与时间合并进名称列，避免固定操作列遮住角色与日期。
       {
         title: t('projects.col.name'),
         dataIndex: 'name',
         key: 'name',
-        // COLWIDTH-01：弹性列必须给 width——antd 的 useWidthColumns 只在
-        // 「所有列都有 width」时才不把剩余宽度全塞给唯一的弹性列。此前这里
-        // 不设 width，宽屏下名称列被撑到 900px+（1920 实测），表格观感失衡。
-        width: 280,
-        ellipsis: { showTitle: false },
+        width: compact ? undefined : 260,
         render: (v: string, row: ProjectViewRow) => (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-            <Text strong style={{ flex: 1, minWidth: 0 }} ellipsis={{ tooltip: v }}>
-              {v}
-            </Text>
-            {isDefaultProject(row.id) && (
-              <Tag color="default">{t('projects.defaultBadge')}</Tag>
-            )}
+          <div className="project-summary-name">
+            <strong>{v}</strong>
+            {isDefaultProject(row.id) && <Tag>{t('projects.defaultBadge')}</Tag>}
+            {compact && row.description && <Text ellipsis={{ tooltip: row.description }}>{row.description}</Text>}
+            {narrow && <span>{t('projects.col.createdAt_colon')}{formatDateTime(row.createdAt)}</span>}
           </div>
         ),
       },
@@ -550,6 +547,7 @@ export default function ProjectsPage() {
         title: t('projects.col.description'),
         dataIndex: 'description',
         key: 'description',
+        hidden: compact,
         ellipsis: { showTitle: false },
         render: (v: string | null) =>
           v ? (
@@ -564,24 +562,21 @@ export default function ProjectsPage() {
         title: t('projects.col.myRole'),
         dataIndex: 'myRole',
         key: 'myRole',
-        width: 100,
+        width: 134,
         render: (v: ProjectRole | null) => <RoleTag role={v} t={t} />,
       },
       {
         title: t('projects.col.createdAt'),
         dataIndex: 'createdAt',
         key: 'createdAt',
+        hidden: narrow,
         width: 170,
         render: (v: string) => formatDateTime(v),
       },
       {
         title: t('projects.col.actions'),
         key: 'actions',
-        // PROJECT-CRUD-01：「成员 / 编辑 / 删除」三个带文字按钮合计约 200px。
-        // 宽度不足会让内容溢出单元格——而**溢出正是 fixed 列失效的直接原因**
-        // （sticky 元素的内容比自身宽时，右侧溢出部分会被滚动容器裁掉，看起来
-        // 就是「操作列没固定住」）。故这里给足 220 并保持 fixed right。
-        width: 310,
+        width: compact ? 224 : 346,
         fixed: 'right' as const,
         render: (_: unknown, row: ProjectViewRow) => {
           const immutable = isDefaultProject(row.id);
@@ -598,7 +593,7 @@ export default function ProjectsPage() {
               ? t('projects.defaultImmutable')
               : undefined;
           return (
-            <Space size={0}>
+            <div className="project-row-actions" role="group" aria-label={`${row.name} · ${t('projects.col.actions')}`}>
               {/* P1-2：进入项目详情（统计 + 最近失败/活动）。 */}
               <Button
                 type="link"
@@ -637,12 +632,12 @@ export default function ProjectsPage() {
                 onConfirmDelete={performDelete}
                 variant="table"
               />
-            </Space>
+            </div>
           );
         },
       },
     ],
-    [isAdmin, navigate, openEdit, performDelete, t],
+    [compact, narrow, isAdmin, navigate, openEdit, performDelete, t],
   );
 
   const modal = (
@@ -674,33 +669,8 @@ export default function ProjectsPage() {
     </>
   );
 
-  if (projectsQuery.isLoading) {
-    return (
-      <div>
-        <PageHeader
-          title={t('projects.title')}
-          description={t('projects.description')}
-          extra={headerExtra}
-        />
-        <PageSkeleton variant="table" />
-      </div>
-    );
-  }
-  if (projectsQuery.error) {
-    return (
-      <div>
-        <PageHeader
-          title={t('projects.title')}
-          description={t('projects.description')}
-          extra={headerExtra}
-        />
-        <StateError error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} />
-      </div>
-    );
-  }
-
   return (
-    <div className="cx-page cx-list-page sys-page">
+    <div className="cx-page cx-list-page sys-page projects-page">
       <PageHeader
         title={t('projects.title')}
         description={t('projects.description')}
@@ -712,7 +682,8 @@ export default function ProjectsPage() {
         <div className="cx-toolbar">
           <div className="cx-toolbar-row">
             {/* P1-2：关键字搜索（名称/描述，后端字面量匹配；防抖后随 q 进 URL）。 */}
-            <Input.Search
+            <Input
+              prefix={<SearchOutlined aria-hidden />}
               className="cx-toolbar-search"
               allowClear
               placeholder={t('projects.search.placeholder')}
@@ -727,8 +698,11 @@ export default function ProjectsPage() {
           项目卡按首查信息组织：名称+我的角色 → 描述 → 创建时间 → 成员/编辑/删除；
           桌面保留 5 列表格（fixed 操作列 + scroll.x）。服务端分页两侧共用
           同一 state（URL-SYNC-01 回写不变）。 */}
-      {isMobile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
+      {/* 查询切换只替换内容，搜索框不因防抖后重挂而失焦。 */}
+      {projectsQuery.isLoading ? <PageSkeleton variant="table" /> : projectsQuery.error ? (
+        <StateError error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} />
+      ) : isMobile ? (
+        <div className="cx-mobile-cards">
           {rows.length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -756,9 +730,9 @@ export default function ProjectsPage() {
                   : undefined;
               return (
                 <Card key={row.id} size="small">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
-                      <Text strong ellipsis={{ tooltip: row.name }} style={{ flex: 1, minWidth: 0 }}>{row.name}</Text>
+                  <div className="project-card-head">
+                    <div className="project-summary-name">
+                      <strong>{row.name}</strong>
                       {immutable && <Tag color="default">{t('projects.defaultBadge')}</Tag>}
                     </div>
                     <RoleTag role={row.myRole} t={t} />
@@ -775,7 +749,7 @@ export default function ProjectsPage() {
                   <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
                     {t('projects.col.createdAt_colon')}{formatDateTime(row.createdAt)}
                   </div>
-                  <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  <div className="project-row-actions" role="group" aria-label={`${row.name} · ${t('projects.col.actions')}`}>
                     <Button
                       size="small"
                       icon={<ProfileOutlined aria-hidden />}
@@ -833,12 +807,8 @@ export default function ProjectsPage() {
           size="middle"
           columns={columns}
           dataSource={rows}
-          // COLWIDTH-01：scroll.x 必须 ≥ 各列 width 之和（280 + 弹性描述 + 100 +
-          // 170 + 220）。此前 880 < 固定列之和，rc-table 的 useWidthColumns 会把
-          // 差额从弹性列里扣，名称列被压到 262px 且描述列几乎不可读；同时
-          // scroll.x < 容器宽时表格整体不产生横向滚动，fixed 列反而在容器内
-          // 「跟着滚」——这正是「操作列没固定住」的观感来源。
-          scroll={{ x: 1270 }}
+          // 全列给描述预留 200px；紧凑两档保证名称至少 180px。
+          scroll={{ x: narrow ? 538 : compact ? 708 : 1110 }}
           // UI 打磨：loading 直传 isFetching——翻页/重取期间表格有反馈，
           // 首屏（无数据）仍走上方整页骨架
           loading={projectsQuery.isFetching}

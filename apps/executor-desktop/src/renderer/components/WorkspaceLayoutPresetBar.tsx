@@ -13,6 +13,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   FileDiff,
   LayoutDashboard,
   MessageSquare,
@@ -180,6 +181,8 @@ export interface WorkspaceLayoutPresetBarProps {
   shortcutStyle?: WorkspaceLayoutShortcutStyle;
   /** Icon-focused compact density hiding pill text labels while retaining tooltips & ARIA labels. */
   compact?: boolean;
+  /** Rendering mode: `'bar'` (inline segmented bar, default) or `'menu'` (single compact dropdown button for calm titlebars). */
+  variant?: 'bar' | 'menu';
   /** Bar vertical size: `'sm'` (28px, WorkbenchHeader-native) or `'md'` (32px, toolbar). Default `'sm'`. */
   size?: 'sm' | 'md';
   /** Explicit locale override (defaults to `getRendererLocale()`). */
@@ -718,6 +721,96 @@ function renderPresetIcon(iconName: WorkspaceLayoutPresetIconName): React.JSX.El
   }
 }
 
+function WorkspaceLayoutPresetMenuWrapper({
+  activePreset,
+  isPinned,
+  groupLabel,
+  activeLabel,
+  testId,
+  className,
+  open,
+  onToggle,
+  onClose,
+  children,
+}: {
+  activePreset: WorkspaceLayoutPresetId | null;
+  isPinned: boolean;
+  groupLabel: string;
+  activeLabel: string;
+  testId: string;
+  className?: string;
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const activeMeta = activePreset
+    ? WORKSPACE_LAYOUT_PRESETS.find((item) => item.id === activePreset) ?? null
+    : null;
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Node && containerRef.current?.contains(event.target)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose, open]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn('app-no-drag relative inline-flex items-center', className)}
+      data-testid={testId}
+      data-active-preset={activePreset ?? 'custom'}
+      data-workspace-pinned={isPinned ? 'true' : 'false'}
+    >
+      <button
+        type="button"
+        data-testid="workspace-layout-preset-menu-trigger"
+        aria-label={`${groupLabel}: ${activeLabel}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={`${groupLabel} · ${activeLabel}`}
+        onClick={onToggle}
+        className={cn(
+          'relative inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1 rounded-md px-2 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer select-none',
+          open
+            ? 'bg-card-selected text-fg-primary'
+            : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
+        )}
+      >
+        {renderPresetIcon(activeMeta?.iconName ?? 'LayoutDashboard')}
+        <ChevronDown className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+        {isPinned ? (
+          <span className="absolute right-1 top-1 size-1.5 rounded-full bg-accent" aria-hidden="true" />
+        ) : null}
+      </button>
+      {open ? (
+        <div
+          role="dialog"
+          aria-label={groupLabel}
+          data-testid="workspace-layout-preset-menu"
+          className="app-no-drag absolute right-0 top-full z-40 mt-1 rounded-xl border border-border-default bg-popover p-1.5 shadow-lg"
+        >
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function WorkspaceLayoutPresetBar({
   activePreset,
   onSelectPreset,
@@ -732,6 +825,7 @@ export function WorkspaceLayoutPresetBar({
   showShortcuts = true,
   shortcutStyle = 'alt',
   compact = false,
+  variant = 'bar',
   size = 'sm',
   locale,
   isMac,
@@ -762,6 +856,8 @@ export function WorkspaceLayoutPresetBar({
   }, [workspacePath, storage]);
 
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback((): void => setMenuOpen(false), []);
 
   const handleSelect = useCallback(
     (presetId: WorkspaceLayoutPresetId): void => {
@@ -772,8 +868,9 @@ export function WorkspaceLayoutPresetBar({
         }
       }
       onSelectPreset(presetId, snapshot);
+      if (variant === 'menu') setMenuOpen(false);
     },
-    [autoPersist, onSelectPreset, storage, workspacePath],
+    [autoPersist, onSelectPreset, storage, variant, workspacePath],
   );
 
   useWorkspaceLayoutPresetShortcuts({
@@ -825,16 +922,17 @@ export function WorkspaceLayoutPresetBar({
   const pinTooltip = isPinned
     ? texts.unpinFromWorkspace(resolvedWorkspaceName)
     : texts.pinToWorkspace(resolvedWorkspaceName);
+  const effectiveCompact = variant === 'menu' ? false : compact;
 
-  return (
+  const barNode = (
     <div
       className={cn(
         'acf-layout-preset-bar',
         size === 'md' && 'is-md',
-        compact && 'is-compact',
-        className,
+        effectiveCompact && 'is-compact',
+        variant === 'bar' && className,
       )}
-      data-testid={testId}
+      data-testid={variant === 'bar' ? testId : `${testId}-inner`}
       data-active-preset={activePreset ?? 'custom'}
       data-workspace-pinned={isPinned ? 'true' : 'false'}
     >
@@ -887,7 +985,7 @@ export function WorkspaceLayoutPresetBar({
               onKeyDown={(event) => handleRadioKeyDown(index, event)}
             >
               {renderPresetIcon(preset.iconName)}
-              {!compact ? (
+              {!effectiveCompact ? (
                 <span className="acf-layout-preset-label">{visibleLabel}</span>
               ) : null}
               {isPresetPinned ? (
@@ -897,7 +995,7 @@ export function WorkspaceLayoutPresetBar({
                   aria-hidden="true"
                 />
               ) : null}
-              {showShortcuts && !compact ? (
+              {showShortcuts && !effectiveCompact ? (
                 <kbd
                   className="acf-layout-preset-kbd"
                   data-testid={`workspace-layout-shortcut-${preset.shortcutIndex}`}
@@ -937,6 +1035,26 @@ export function WorkspaceLayoutPresetBar({
       ) : null}
     </div>
   );
+
+  if (variant === 'menu') {
+    return (
+      <WorkspaceLayoutPresetMenuWrapper
+        activePreset={activePreset}
+        isPinned={isPinned}
+        groupLabel={texts.groupLabel}
+        activeLabel={activePreset ? texts.presets[activePreset].shortLabel : texts.groupLabel}
+        testId={testId}
+        className={className}
+        open={menuOpen}
+        onToggle={() => setMenuOpen((prev) => !prev)}
+        onClose={closeMenu}
+      >
+        {barNode}
+      </WorkspaceLayoutPresetMenuWrapper>
+    );
+  }
+
+  return barNode;
 }
 
 export default WorkspaceLayoutPresetBar;

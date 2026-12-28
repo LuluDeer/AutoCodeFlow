@@ -352,8 +352,14 @@ html[data-theme='dark'],
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   flex: 1 1 auto;
+}
+
+.acf-w58-metrics-pills::-webkit-scrollbar {
+  display: none;
 }
 
 .acf-w58-metrics-live-dot {
@@ -434,7 +440,7 @@ html[data-theme='dark'],
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
+  min-height: 24px;
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--acf-w58-profiler-border);

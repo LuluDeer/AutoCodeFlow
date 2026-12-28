@@ -1,16 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1002 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
@@ -154,20 +147,23 @@ export class EnvPromotionService {
 
     const title = (dto.title ?? "").trim();
     if (!title || title.length > 160) {
-      throw new BadRequestException("title must be 1..160 characters");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "title must be 1..160 characters",
+      });
     }
     this.validateEnvironments(dto.sourceEnv, dto.targetEnv);
 
     const selections = this.collectAssetSelections(dto);
     if (selections.length === 0) {
-      throw new BadRequestException(
-        "At least one asset must be selected (via assets, taskIds, sopIds, employeeVersionIds, or orchestrationGraphIds)",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "At least one asset must be selected (via assets, taskIds, sopIds, employeeVersionIds, or orchestrationGraphIds)",
+      });
     }
     if (selections.length > MAX_ASSETS_PER_BUNDLE) {
-      throw new BadRequestException(
-        `A promotion bundle cannot exceed ${MAX_ASSETS_PER_BUNDLE} assets`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `A promotion bundle cannot exceed ${MAX_ASSETS_PER_BUNDLE} assets`,
+      });
     }
 
     const items = await snapshotAssetsFromDatabase(this.dataSource, selections);
@@ -347,9 +343,9 @@ export class EnvPromotionService {
     this.assertAdmin(actor);
     const bundle = await this.findByIdOrThrow(id);
     if (bundle.status !== "draft") {
-      throw new ConflictException(
-        `Only draft bundles can be submitted for approval (current status: ${bundle.status})`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Only draft bundles can be submitted for approval (current status: ${bundle.status})`,
+      });
     }
     this.assertBundleIntegrity(bundle);
 
@@ -364,7 +360,9 @@ export class EnvPromotionService {
       .execute();
 
     if (!result.affected) {
-      throw new ConflictException("Bundle status changed concurrently");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Bundle status changed concurrently",
+      });
     }
 
     const updated = await this.findByIdOrThrow(bundle.id);
@@ -453,9 +451,10 @@ export class EnvPromotionService {
     const { contentHash: computedHash, sizeBytes } =
       computeManifestHash(manifest);
     if (!sha256TimingSafeEqual(dto.contentHash, computedHash)) {
-      throw new BadRequestException(
-        "Imported bundle SHA-256 contentHash mismatch — manifest may have been tampered with",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Imported bundle SHA-256 contentHash mismatch — manifest may have been tampered with",
+      });
     }
 
     const targetEnv = dto.targetEnv ?? manifest.targetEnv;
@@ -537,9 +536,9 @@ export class EnvPromotionService {
     const bundle = await this.findByIdOrThrow(id);
 
     if (bundle.status !== "draft" && bundle.status !== "pending_approval") {
-      throw new ConflictException(
-        `Bundle cannot be approved from status '${bundle.status}'`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Bundle cannot be approved from status '${bundle.status}'`,
+      });
     }
 
     this.assertBundleIntegrity(bundle);
@@ -549,9 +548,10 @@ export class EnvPromotionService {
       selfApproval &&
       (bundle.requireDualControl || dto.enforceSeparationOfDuties === true)
     ) {
-      throw new ForbiddenException(
-        "Separation of duties violation: promotion bundle creator cannot self-approve",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Separation of duties violation: promotion bundle creator cannot self-approve",
+      });
     }
 
     const now = new Date();
@@ -578,7 +578,9 @@ export class EnvPromotionService {
       .execute();
 
     if (!result.affected) {
-      throw new ConflictException("Bundle status changed concurrently");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Bundle status changed concurrently",
+      });
     }
 
     const updated = await this.findByIdOrThrow(bundle.id);
@@ -605,7 +607,9 @@ export class EnvPromotionService {
     this.assertAdmin(actor);
     const reason = sanitizePromotionText((dto.reason ?? "").trim(), 1000);
     if (!reason) {
-      throw new BadRequestException("rejection reason is required");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "rejection reason is required",
+      });
     }
 
     const bundle = await this.findByIdOrThrow(id);
@@ -614,9 +618,9 @@ export class EnvPromotionService {
       bundle.status !== "pending_approval" &&
       bundle.status !== "approved"
     ) {
-      throw new ConflictException(
-        `Bundle cannot be rejected from status '${bundle.status}'`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Bundle cannot be rejected from status '${bundle.status}'`,
+      });
     }
 
     const now = new Date();
@@ -639,7 +643,9 @@ export class EnvPromotionService {
       .execute();
 
     if (!result.affected) {
-      throw new ConflictException("Bundle status changed concurrently");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Bundle status changed concurrently",
+      });
     }
 
     const updated = await this.findByIdOrThrow(bundle.id);
@@ -673,9 +679,9 @@ export class EnvPromotionService {
     const bundle = await this.findByIdOrThrow(id);
 
     if (bundle.status !== "approved") {
-      throw new ConflictException(
-        `Only approved bundles can be applied (current status: ${bundle.status})`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Only approved bundles can be applied (current status: ${bundle.status})`,
+      });
     }
 
     this.assertBundleIntegrity(bundle);
@@ -703,9 +709,9 @@ export class EnvPromotionService {
         .filter((d) => d.severity === "error")
         .map((d) => `${d.kind}:${d.ref}`)
         .join(", ");
-      throw new ConflictException(
-        `Preflight blocked apply due to missing critical dependency(ies): ${blocking}`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Preflight blocked apply due to missing critical dependency(ies): ${blocking}`,
+      });
     }
 
     if (
@@ -714,9 +720,10 @@ export class EnvPromotionService {
       dto.force !== true &&
       preflight.missingDependencies.length > 0
     ) {
-      throw new ConflictException(
-        "High-risk production promotion with warnings requires explicit acknowledgement",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "High-risk production promotion with warnings requires explicit acknowledgement",
+      });
     }
 
     const actorId = resolveActorId(actor);
@@ -735,14 +742,14 @@ export class EnvPromotionService {
         )) as Array<{ id: string; status: string }>;
 
         if (lockedRows.length === 0) {
-          throw new NotFoundException(
-            `Promotion bundle ${bundle.id} not found`,
-          );
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Promotion bundle ${bundle.id} not found`,
+          });
         }
         if (lockedRows[0].status !== "approved") {
-          throw new ConflictException(
-            `Bundle status changed concurrently (current status: ${lockedRows[0].status})`,
-          );
+          throw new AppError("STATUS_CONFLICT", {
+            detail: `Bundle status changed concurrently (current status: ${lockedRows[0].status})`,
+          });
         }
 
         const applied = await applyPromotionManifestInTx({
@@ -806,14 +813,15 @@ export class EnvPromotionService {
     const bundle = await this.findByIdOrThrow(id);
 
     if (bundle.status !== "applied") {
-      throw new ConflictException(
-        `Only applied bundles can be rolled back (current status: ${bundle.status})`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Only applied bundles can be rolled back (current status: ${bundle.status})`,
+      });
     }
     if (!bundle.rollbackSnapshotJson) {
-      throw new ConflictException(
-        "Cannot rollback bundle: pre-apply rollback snapshot is missing",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Cannot rollback bundle: pre-apply rollback snapshot is missing",
+      });
     }
 
     const actorId = resolveActorId(actor);
@@ -832,14 +840,14 @@ export class EnvPromotionService {
         )) as Array<{ id: string; status: string }>;
 
         if (lockedRows.length === 0) {
-          throw new NotFoundException(
-            `Promotion bundle ${bundle.id} not found`,
-          );
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Promotion bundle ${bundle.id} not found`,
+          });
         }
         if (lockedRows[0].status !== "applied") {
-          throw new ConflictException(
-            `Bundle status changed concurrently (current status: ${lockedRows[0].status})`,
-          );
+          throw new AppError("STATUS_CONFLICT", {
+            detail: `Bundle status changed concurrently (current status: ${lockedRows[0].status})`,
+          });
         }
 
         const result = await rollbackPromotionInTx(
@@ -888,7 +896,9 @@ export class EnvPromotionService {
 
   private assertAdmin(actor: AuthUser): void {
     if (!actor || actor.role !== UserRole.ADMIN) {
-      throw new ForbiddenException("Only administrators can manage promotions");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Only administrators can manage promotions",
+      });
     }
   }
 
@@ -897,15 +907,19 @@ export class EnvPromotionService {
     targetEnv: PromotionEnvironment,
   ): void {
     if (!PROMOTION_ENVIRONMENTS.includes(sourceEnv)) {
-      throw new BadRequestException(`Invalid sourceEnv: ${String(sourceEnv)}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid sourceEnv: ${String(sourceEnv)}`,
+      });
     }
     if (!PROMOTION_ENVIRONMENTS.includes(targetEnv)) {
-      throw new BadRequestException(`Invalid targetEnv: ${String(targetEnv)}`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid targetEnv: ${String(targetEnv)}`,
+      });
     }
     if (sourceEnv === targetEnv) {
-      throw new BadRequestException(
-        "sourceEnv and targetEnv must be different environments",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sourceEnv and targetEnv must be different environments",
+      });
     }
   }
 
@@ -918,9 +932,9 @@ export class EnvPromotionService {
     const push = (assetType: PromotionAssetType, assetId: string) => {
       const trimmed = (assetId ?? "").trim();
       if (!isUuidShape(trimmed)) {
-        throw new BadRequestException(
-          `Invalid asset UUID for ${assetType}: ${trimmed}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Invalid asset UUID for ${assetType}: ${trimmed}`,
+        });
       }
       const key = `${assetType}:${trimmed}`;
       if (seen.has(key)) return;
@@ -930,9 +944,9 @@ export class EnvPromotionService {
 
     for (const sel of dto.assets ?? []) {
       if (!PROMOTION_ASSET_TYPES.includes(sel.assetType)) {
-        throw new BadRequestException(
-          `Unsupported assetType: ${String(sel.assetType)}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Unsupported assetType: ${String(sel.assetType)}`,
+        });
       }
       push(sel.assetType, sel.assetId);
     }
@@ -947,42 +961,46 @@ export class EnvPromotionService {
 
   private validatePortableManifest(raw: unknown): PromotionManifest {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new BadRequestException("manifest must be a valid JSON object");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "manifest must be a valid JSON object",
+      });
     }
     const m = raw as Partial<PromotionManifest>;
     if (m.schemaVersion !== PROMOTION_MANIFEST_SCHEMA_VERSION) {
-      throw new BadRequestException(
-        `Unsupported manifest schemaVersion: ${String(m.schemaVersion)}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Unsupported manifest schemaVersion: ${String(m.schemaVersion)}`,
+      });
     }
     if (typeof m.title !== "string" || !m.title.trim()) {
-      throw new BadRequestException(
-        "manifest.title must be a non-empty string",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "manifest.title must be a non-empty string",
+      });
     }
     if (
       !m.sourceEnv ||
       !PROMOTION_ENVIRONMENTS.includes(m.sourceEnv as PromotionEnvironment)
     ) {
-      throw new BadRequestException(
-        `Invalid manifest.sourceEnv: ${String(m.sourceEnv)}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid manifest.sourceEnv: ${String(m.sourceEnv)}`,
+      });
     }
     if (
       !m.targetEnv ||
       !PROMOTION_ENVIRONMENTS.includes(m.targetEnv as PromotionEnvironment)
     ) {
-      throw new BadRequestException(
-        `Invalid manifest.targetEnv: ${String(m.targetEnv)}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid manifest.targetEnv: ${String(m.targetEnv)}`,
+      });
     }
     if (!Array.isArray(m.items) || m.items.length === 0) {
-      throw new BadRequestException("manifest.items must be a non-empty array");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "manifest.items must be a non-empty array",
+      });
     }
     if (m.items.length > MAX_ASSETS_PER_BUNDLE) {
-      throw new BadRequestException(
-        `manifest.items cannot exceed ${MAX_ASSETS_PER_BUNDLE} items`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `manifest.items cannot exceed ${MAX_ASSETS_PER_BUNDLE} items`,
+      });
     }
     for (const item of m.items) {
       if (
@@ -996,9 +1014,10 @@ export class EnvPromotionService {
         typeof item.definition !== "object" ||
         Array.isArray(item.definition)
       ) {
-        throw new BadRequestException(
-          "Each manifest item must specify valid assetType, naturalKey, and plain object definition",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "Each manifest item must specify valid assetType, naturalKey, and plain object definition",
+        });
       }
 
       if (item.dependencyRefs === undefined) {
@@ -1015,9 +1034,10 @@ export class EnvPromotionService {
             typeof dep.requiredBy === "string",
         )
       ) {
-        throw new BadRequestException(
-          "Each manifest item.dependencyRefs must be an array of { kind, ref, requiredBy }",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "Each manifest item.dependencyRefs must be an array of { kind, ref, requiredBy }",
+        });
       }
 
       if (item.credentialRefs === undefined) {
@@ -1026,9 +1046,10 @@ export class EnvPromotionService {
         !Array.isArray(item.credentialRefs) ||
         !item.credentialRefs.every((ref) => typeof ref === "string")
       ) {
-        throw new BadRequestException(
-          "Each manifest item.credentialRefs must be an array of strings",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "Each manifest item.credentialRefs must be an array of strings",
+        });
       }
 
       if (item.strippedSecretFields === undefined) {
@@ -1037,9 +1058,10 @@ export class EnvPromotionService {
         !Array.isArray(item.strippedSecretFields) ||
         !item.strippedSecretFields.every((field) => typeof field === "string")
       ) {
-        throw new BadRequestException(
-          "Each manifest item.strippedSecretFields must be an array of strings",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "Each manifest item.strippedSecretFields must be an array of strings",
+        });
       }
     }
 
@@ -1056,16 +1078,18 @@ export class EnvPromotionService {
 
   private assertBundleIntegrity(bundle: ConfigPromotionBundle): void {
     if (!this.verifyManifestHash(bundle.bundleJson, bundle.contentHash)) {
-      throw new ConflictException(
-        `Promotion bundle ${bundle.id} failed SHA-256 contentHash integrity verification`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Promotion bundle ${bundle.id} failed SHA-256 contentHash integrity verification`,
+      });
     }
   }
 
   private async findByIdOrThrow(id: string): Promise<ConfigPromotionBundle> {
     const found = await this.bundleRepo.findOne({ where: { id } });
     if (!found) {
-      throw new NotFoundException(`Promotion bundle ${id} not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Promotion bundle ${id} not found`,
+      });
     }
     return found;
   }

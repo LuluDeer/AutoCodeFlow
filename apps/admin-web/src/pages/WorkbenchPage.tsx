@@ -34,18 +34,14 @@ import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
 import DesktopAgentStrip from '../components/workbench/DesktopAgentStrip';
 import AutoResumeRecoveryBanner from '../components/workbench/AutoResumeRecoveryBanner';
-import LivePresenceStrip from '../components/workbench/LivePresenceStrip';
-import KeyboardHintsFloatingBar from '../components/workbench/KeyboardHintsFloatingBar';
+import { dispatchWorkbenchToolbarAction } from '../components/workbench/WorkbenchSessionToolbar';
 import {
   useWorkbenchPowerKeys,
   type WorkbenchPowerKeyId,
 } from '../components/workbench/useWorkbenchPowerKeys';
 import { useWorkbenchMessageQueue } from '../components/workbench/WorkbenchMessageQueue';
 import type { EmployeeDeskItem, EmployeeDeskSessionItem } from '../api/employee-desk';
-import {
-  employeeWorkbenchHash,
-  parseEmployeeIdFromHash,
-} from '../routes/workbench-employee-link';
+import { parseEmployeeIdFromHash } from '../routes/workbench-employee-link';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { DEFAULT_PROJECT_ID } from '../constants/project';
@@ -69,7 +65,6 @@ import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
 import { classifyWorkbenchError } from './workbench/error-guidance';
-import { LAYOUT_TOKENS } from '../theme/tokens';
 import { selectResolvedTheme, useThemeStore } from '../theme/store';
 import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
@@ -165,9 +160,9 @@ function focusWorkbenchSearchInput(): boolean {
   return true;
 }
 
-/** 按会话记忆检查面板显隐；宽屏常驻三栏，中窄屏仅记偏好不自动弹抽屉。 */
+/** 按会话记忆检查面板显隐；默认收起让对话区拥有最大阅读空间，按需一键展开。 */
 function useInspectorPreference(sessionId: string | null) {
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const storageKey = sessionId ? `workbench.inspector.${sessionId}` : 'workbench.inspector.default';
   useEffect(() => {
     try {
@@ -333,6 +328,7 @@ function useWorkbenchPowerKeyBindings(params: {
   }, [isMobile, openRail]);
 
   const handleOpenTrace = useCallback(() => {
+    if (dispatchWorkbenchToolbarAction('trace')) return;
     const traceBtn =
       typeof document !== 'undefined'
         ? document.querySelector<HTMLButtonElement>('[data-testid="session-llm-trace-button"]')
@@ -345,6 +341,7 @@ function useWorkbenchPowerKeyBindings(params: {
   }, [handleOpenInspector]);
 
   const handleOpenArena = useCallback(() => {
+    if (dispatchWorkbenchToolbarAction('arena')) return;
     if (typeof document === 'undefined') return;
     document.querySelector<HTMLButtonElement>('[data-testid="session-arena-button"]')?.click();
   }, []);
@@ -487,6 +484,13 @@ function WorkbenchChatPage() {
   const handleOpenInspector = useCallback(() => {
     setInspectorOpen(true);
     setInspectorRequest((n) => n + 1);
+  }, [setInspectorOpen]);
+  const handleToggleInspectorFromCenter = useCallback(() => {
+    setInspectorOpen((prev) => {
+      const next = !prev;
+      if (next) setInspectorRequest((n) => n + 1);
+      return next;
+    });
   }, [setInspectorOpen]);
   // 页级终态提示属于触发它的那个会话：切换/恢复到另一个会话时必须清掉，
   // 否则新会话会挂着上一个会话的「会话已结束」错误横幅（restore 不清 page state）。
@@ -699,7 +703,7 @@ function WorkbenchChatPage() {
     setCustomSecondarySessionId(null);
     tabsCtlRef.current.closeSplitCompare();
   }, []);
-  const handlePowerKeyAction = useWorkbenchPowerKeyBindings({
+  useWorkbenchPowerKeyBindings({
     enabled: !directoryOpen && memoryEmployee === null,
     isMobile,
     tabsCtlRef,
@@ -792,27 +796,6 @@ function WorkbenchChatPage() {
     });
   }, [closeRail]);
 
-  const handleOpenPresenceEmployee = useCallback((employee: { employeeId: string }) => {
-    const currentDesk = deskRef.current;
-    const matched = currentDesk.employees.find((item) => item.employeeId === employee.employeeId);
-    if (matched) {
-      currentDesk.selectEmployee(matched);
-      return;
-    }
-    currentDesk.changeConversation(() => {
-      void navigate({
-        pathname: '/workbench',
-        search: '',
-        hash: employeeWorkbenchHash(employee.employeeId),
-      });
-      closeRail();
-    }, true);
-  }, [navigate, closeRail]);
-
-  const handleOpenPresenceSession = useCallback((session: { sessionId: string }) => {
-    handleRestore(session.sessionId);
-  }, [handleRestore]);
-
   const cancelConfirmation = useMemo(() => cancelConfirmationText(t), [t]);
   const inspectorVerification = useMemo(
     () => ({ cardHash: form.result?.cardHash, policyGeneration: form.result?.policyGeneration }),
@@ -901,6 +884,10 @@ function WorkbenchChatPage() {
       onOpenDiscover={handleOpenDiscover}
       onToggleFavorite={handleRefreshDesk}
       onOpenCrossSessionSearch={handleOpenCrossSearch}
+      pageTitle={!isMobile ? t('workbench.page.title') : undefined}
+      sessionCount={!isMobile ? sessionCount : undefined}
+      activeCount={!isMobile ? activeCount : undefined}
+      showHeaderNew={!isMobile && sessionCount !== 0}
     />
   );
 
@@ -957,6 +944,10 @@ function WorkbenchChatPage() {
       projectId={resolvedProjectId}
       folderId={activeFolderId}
       onOpenInspector={handleOpenInspector}
+      inspectorOpen={inspectorOpen}
+      onToggleInspector={handleToggleInspectorFromCenter}
+      splitCompareActive={Boolean(secondarySessionId)}
+      onToggleSplitCompare={!isMobile ? tabsCtl.toggleSplitCompare : undefined}
       pendingJumpStepSeq={
         pendingJumpStep && detail?.sessionId === pendingJumpStep.sessionId
           ? pendingJumpStep.stepSeq
@@ -973,33 +964,11 @@ function WorkbenchChatPage() {
     />
   );
 
-  const presenceStrip = (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-      <OptionalWidgetBoundary>
-        <LivePresenceStrip
-          compact
-          onOpenEmployeeChat={handleOpenPresenceEmployee}
-          onOpenSession={handleOpenPresenceSession}
-        />
-      </OptionalWidgetBoundary>
-      <OptionalWidgetBoundary>
-        <KeyboardHintsFloatingBar
-          mode="inline"
-          compact={isMobile}
-          placement="bottomRight"
-          onActionClick={handlePowerKeyAction}
-        />
-      </OptionalWidgetBoundary>
-    </div>
-  );
-
-  // 主内容区扣掉全局顶栏 + MainLayout 的上下 20px 内边距；时间线在 shell 内滚动，
-  // Composer 固定底部。宽度由 WB UX 样式表按断点铺满。
+  // 高度跟随布局分配的可用空间，包括顶栏、通知横幅和移动浏览器栏的变化。
   return (
     <div
-      className="wb-ux-page wb2-page v4-page"
+      className="wb-ux-page wb2-page v4-page cxwb-zen-page"
       data-theme={resolvedTheme}
-      style={{ height: `calc(100vh - ${LAYOUT_TOKENS.headerHeight + 40}px)`, minHeight: 520 }}
     >
       <PageCanvas testId="workbench-page">
         {!desk.active && sessionCtl.historyTruncated ? historyTruncatedNotice(t) : null}
@@ -1014,10 +983,12 @@ function WorkbenchChatPage() {
           />
         </OptionalWidgetBoundary>
         <WorkbenchShell
+          compactHeader
           isMobile={isMobile}
           newConversation={!desk.active && !sessionId && !detail}
           railOpen={railOpen}
           inspectorOpen={inspectorOpen}
+          inspectorTarget={inspectorOpen && Boolean(sessionId || detail)}
           rail={rail}
           center={
             <WorkbenchSplitComparePane
@@ -1031,8 +1002,7 @@ function WorkbenchChatPage() {
             />
           }
           inspector={inspector}
-          headerExtra={presenceStrip}
-          tabStrip={<WorkbenchTabStrip controller={tabsCtl} allowSplitCompare={!isMobile} />}
+          tabStrip={<WorkbenchTabStrip controller={tabsCtl} allowSplitCompare={!isMobile} hideWhenSingle />}
           error={aggregatedError}
           errorTitle={errorTitle}
           errorDescription={errorDescription}
@@ -1111,7 +1081,7 @@ function WorkbenchChatPage() {
           <Suspense fallback={null}>
             <GoalIslandPill
               goal={activeGoal.goal}
-              placement="bottom-right"
+              placement="top-center"
               onPause={activeGoal.pauseGoal}
               onResume={activeGoal.resumeGoal}
               onStop={activeGoal.stopGoal}

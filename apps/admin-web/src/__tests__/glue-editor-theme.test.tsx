@@ -58,11 +58,15 @@ mockEditor.mockImplementation((props: { value?: string; language?: string; theme
 
 /** 最近一次 Editor 挂载收到的 theme 入参 */
 function lastEditorTheme(): string {
-  const last = mockEditor.mock.calls[mockEditor.mock.calls.length - 1][0] as { theme?: string };
+  const last = mockEditor.mock.calls[mockEditor.mock.calls.length - 1][0] as {
+    theme?: string;
+  };
   return last.theme ?? '';
 }
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
 function renderEditor() {
   return render(
     <QueryClientProvider client={queryClient}>
@@ -109,7 +113,7 @@ describe('GlueEditor 主题联动（第四轮审计）', () => {
       matches: true,
     } as unknown as MediaQueryList);
     try {
-      act(() => useThemeStore.setState({ mode: 'system' }));
+      act(() => useThemeStore.setState({ mode: 'system', systemDark: true }));
       renderEditor();
       expect(lastEditorTheme()).toBe('vs-dark');
     } finally {

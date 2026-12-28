@@ -750,6 +750,7 @@ export class AgentController {
    * 与「导出即包含凭据」无关：工具参数与结果在落库前已脱敏（见 tool-executor）。
    */
   @Get("sessions/:id/export")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "导出 Agent 会话完整转录（JSON）" })
   @ApiOkResponse({
     schema: {

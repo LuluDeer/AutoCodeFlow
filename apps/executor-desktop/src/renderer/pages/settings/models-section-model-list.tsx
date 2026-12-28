@@ -20,6 +20,7 @@ import {
   type ModelDraft,
 } from './models-section-draft';
 import type { ModelsSectionController } from './models-section-state';
+import { handleRadioGroupKeyDown } from './SettingsPrimitives';
 
 type Controller = ModelsSectionController;
 
@@ -54,7 +55,7 @@ export function ProviderModelsSection({
     <section className="space-y-3 border-t border-border-subtle pt-4" data-testid="provider-models-section">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">
+          <div className="text-ui-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">
             {t('settings.models.modelsListLabel')} ({draft.models.length})
           </div>
           <p className="mt-0.5 text-ui-xs text-fg-muted">{t('settings.models.modelsListHint')}</p>
@@ -149,24 +150,25 @@ function ModelRow({
           isExpanded ? 'bg-subtle/45' : 'hover:bg-subtle/25',
         )}
       >
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-[1_1_18rem] flex-wrap items-center gap-2">
           <button
             type="button"
             title={isPrimary ? t('settings.models.defaultTag') : t('settings.models.setDefault')}
+            aria-pressed={isPrimary}
             onClick={() => onSetPrimary('model', modelId)}
-            className="inline-flex shrink-0 items-center justify-center rounded p-0.5 cursor-pointer hover:bg-subtle"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded cursor-pointer hover:bg-subtle"
           >
             <Star
               className={cn('size-3.5', isPrimary ? 'fill-warning text-warning' : 'text-fg-subtle')}
               aria-hidden="true"
             />
           </button>
-          <span className="truncate font-mono text-ui-xs font-semibold text-fg-primary">{modelId}</span>
+          <span className="min-w-0 font-mono text-ui-xs font-semibold text-fg-primary">{modelId}</span>
           {isPrimary && (
             <Badge tone="info" size="sm">{t('settings.models.defaultTag')}</Badge>
           )}
 
-          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1 text-ui-xs">
             {Number.isFinite(cwNum) && cwNum > 0 && (
               <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-fg-secondary">
                 {formatTokenCount(cwNum)}
@@ -198,7 +200,7 @@ function ModelRow({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <Button
             type="button"
             variant={isExpanded ? 'secondary' : 'ghost'}
@@ -266,20 +268,21 @@ function ModelConfigEditor({
       data-testid={`provider-model-editor-${modelId}`}
       className="space-y-4 border-t border-border-subtle bg-subtle/20 px-4 py-4"
     >
-      <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2">
+      <div className="grid items-end gap-3.5 @min-[360px]/editor:grid-cols-2 @min-[720px]/editor:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
+        <div className="col-span-full flex flex-col gap-1.5 @min-[720px]/editor:col-span-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-ui-xs font-medium text-fg-secondary">{t('settings.models.contextWindowLabel')}</span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {CONTEXT_WINDOW_PRESETS.map((preset) => {
                 const selected = Number(cfg.contextWindow) === preset.value;
                 return (
                   <button
                     key={preset.label}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => onPatchModelConfig(modelId, 'contextWindow', String(preset.value))}
                     className={cn(
-                      'rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                      'min-h-[var(--control-h-xs)] rounded px-1.5 py-0.5 font-mono text-ui-xs transition-colors cursor-pointer',
                       selected
                         ? 'bg-accent text-accent-fg'
                         : 'bg-subtle text-fg-muted hover:text-fg-primary',
@@ -295,7 +298,7 @@ function ModelConfigEditor({
             type="number"
             min={1024}
             max={4000000}
-            step={1024}
+            step={1}
             value={cfg.contextWindow}
             aria-label={`${modelId} ${t('settings.models.contextWindowLabel')}`}
             placeholder="131072"
@@ -338,7 +341,7 @@ function ModelConfigEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-ui-xs font-medium text-fg-secondary">{t('settings.models.reasoningLabel')}</span>
           <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={`${modelId} ${t('settings.models.reasoningLabel')}`}>
-            {REASONING_EFFORT_OPTIONS.map((opt) => {
+            {REASONING_EFFORT_OPTIONS.map((opt, index) => {
               const active = cfg.reasoningEffort === opt.value;
               return (
                 <button
@@ -346,6 +349,11 @@ function ModelConfigEditor({
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active || ((!cfg.reasoningEffort || isCustomEffort) && index === 0) ? 0 : -1}
+                  onKeyDown={(event) => handleRadioGroupKeyDown(
+                    event, index, REASONING_EFFORT_OPTIONS.length,
+                    (next) => onPatchModelConfig(modelId, 'reasoningEffort', REASONING_EFFORT_OPTIONS[next].value),
+                  )}
                   onClick={() => onPatchModelConfig(modelId, 'reasoningEffort', opt.value)}
                   className={cn(
                     'rounded-md border px-2 py-1 text-ui-xs font-medium transition-colors cursor-pointer select-none',
@@ -361,9 +369,9 @@ function ModelConfigEditor({
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid items-end gap-3 @min-[460px]/editor:grid-cols-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] text-fg-muted">
+            <span className="text-ui-xs text-fg-muted">
               {isCustomEffort
                 ? t('settings.models.customEffortLabel', cfg.reasoningEffort)
                 : t('settings.models.reasoningCustomPlaceholder')}
@@ -377,12 +385,12 @@ function ModelConfigEditor({
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] text-fg-muted">{t('settings.models.thinkingBudgetLabel')}</span>
+            <span className="text-ui-xs text-fg-muted">{t('settings.models.thinkingBudgetLabel')}</span>
             <Input
               type="number"
               min={1}
               max={1000000}
-              step={1024}
+              step={1}
               value={cfg.thinkingBudget}
               aria-label={`${modelId} ${t('settings.models.thinkingBudgetLabel')}`}
               placeholder={t('settings.models.thinkingBudgetPlaceholder')}

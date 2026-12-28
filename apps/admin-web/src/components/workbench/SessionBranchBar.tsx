@@ -1,5 +1,5 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（SessionBranchBar@L262 函数体 656 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -251,7 +251,11 @@ function branchKindPill(
   return { text: copy.forkTag, color: 'cyan' };
 }
 
-export default function SessionBranchBar({
+export default function SessionBranchBar(props: SessionBranchBarProps) {
+  return <SessionBranchControls key={props.sessionId} {...props} />;
+}
+
+function SessionBranchControls({
   sessionId,
   maxStepSeq,
   stepOptions,
@@ -270,6 +274,10 @@ export default function SessionBranchBar({
     useState<SessionBranchesResponse | null>(null);
   const [checkpoints, setCheckpoints] = useState<AgentCheckpointDto[]>([]);
   const [loadError, setLoadError] = useState(false);
+  const [checkpointError, setCheckpointError] = useState(false);
+  const [branchReload, setBranchReload] = useState(0);
+  const [checkpointReload, setCheckpointReload] = useState(0);
+  const [loadingCheckpoints, setLoadingCheckpoints] = useState(true);
 
   // 检查点弹层状态
   const [cpPopoverOpen, setCpPopoverOpen] = useState(false);
@@ -291,39 +299,40 @@ export default function SessionBranchBar({
   // 双栏对比弹窗状态
   const [compareOpen, setCompareOpen] = useState(false);
 
-  const loadData = useCallback(
-    (sid: string, signal?: AbortSignal) => {
-      setLoadError(false);
-      void Promise.all([
-        listSessionBranches(sid, signal),
-        listCheckpoints(sid, signal).catch(() => [] as AgentCheckpointDto[]),
-      ])
-        .then(([branchRes, cpList]) => {
-          if (signal?.aborted) return;
-          setBranchesData(branchRes);
-          // 防御：/checkpoints 正常返回数组；旧/自定义夹具或异常代理可能回信封对象，
-          // 直接 set 会让下方 checkpoints.map 在渲染期炸掉整页（工作台主链不可用）。
-          setCheckpoints(Array.isArray(cpList) ? cpList : []);
-        })
-        .catch(() => {
-          if (signal?.aborted) return;
-          setLoadError(true);
-        });
-    },
-    [],
-  );
+  const reloadBranches = () => setBranchReload((value) => value + 1);
 
   useEffect(() => {
-    if (!sessionId) {
-      setBranchesData(null);
-      setCheckpoints([]);
-      setLoadError(false);
-      return;
-    }
+    if (!sessionId) return;
     const controller = new AbortController();
-    loadData(sessionId, controller.signal);
+    const { signal } = controller;
+    setLoadError(false);
+    void listSessionBranches(sessionId, signal, { skipGlobalToast: true }).then(
+      (data) => { if (!signal.aborted) setBranchesData(data); },
+      () => { if (!signal.aborted) setLoadError(true); },
+    );
     return () => controller.abort();
-  }, [sessionId, refreshKey, loadData]);
+  }, [sessionId, refreshKey, branchReload]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoadingCheckpoints(true);
+    void listCheckpoints(sessionId, signal, { skipGlobalToast: true }).then(
+      (items) => {
+        if (signal.aborted) return;
+        setCheckpoints(Array.isArray(items) ? items : []);
+        setCheckpointError(!Array.isArray(items));
+        setLoadingCheckpoints(false);
+      },
+      () => {
+        if (signal.aborted) return;
+        setCheckpointError(true);
+        setLoadingCheckpoints(false);
+      },
+    );
+    return () => controller.abort();
+  }, [sessionId, refreshKey, checkpointReload]);
 
   const branches = useMemo(
     () => branchesData?.branches ?? [],
@@ -405,7 +414,7 @@ export default function SessionBranchBar({
       const result = await rewindSession(sessionId, { checkpointId: cp.id });
       message.success(copy.rewindSuccessMsg(result.checkpointSeq));
       setCpPopoverOpen(false);
-      loadData(sessionId);
+      reloadBranches();
       onForked?.(result);
       onSelectSession?.(result.newSessionId);
     } catch (err: unknown) {
@@ -422,7 +431,7 @@ export default function SessionBranchBar({
       const result = await forkSession(sessionId, { checkpointId: cp.id });
       message.success(copy.forkSuccessMsg(result.checkpointSeq));
       setCpPopoverOpen(false);
-      loadData(sessionId);
+      reloadBranches();
       onForked?.(result);
       onSelectSession?.(result.newSessionId, {
         followUpPrompt: result.followUpPrompt ?? null,
@@ -461,7 +470,7 @@ export default function SessionBranchBar({
       });
       message.success(copy.forkSuccessMsg(result.checkpointSeq));
       setForkModalOpen(false);
-      loadData(sessionId);
+      reloadBranches();
       onForked?.(result);
       onSelectSession?.(result.newSessionId, {
         followUpPrompt: result.followUpPrompt ?? null,
@@ -505,7 +514,7 @@ export default function SessionBranchBar({
               <Text ellipsis style={{ maxWidth: 150, fontSize: 12 }}>
                 {title}
               </Text>
-              <Tag color={pill.color} style={{ marginInlineEnd: 0, fontSize: 10 }}>
+              <Tag color={pill.color} style={{ marginInlineEnd: 0, fontSize: 11 }}>
                 {pill.text}
               </Tag>
             </Space>
@@ -516,7 +525,7 @@ export default function SessionBranchBar({
           <Space size={6} wrap style={{ fontSize: 11 }}>
             <Tag
               color={AGENT_SESSION_STATUS_COLOR[branch.status] ?? 'default'}
-              style={{ marginInlineEnd: 0, fontSize: 10 }}
+              style={{ marginInlineEnd: 0, fontSize: 11 }}
             >
               {sessionStatusLabel(t, branch.status)}
             </Tag>
@@ -546,8 +555,27 @@ export default function SessionBranchBar({
     };
   });
 
+  const checkpointFailure = checkpointError ? (
+    <Alert
+      type="warning"
+      showIcon
+      data-testid="session-checkpoint-load-error"
+      title={t('workbench.branch.checkpointsFailed')}
+      action={
+        <Button
+          size="small"
+          loading={loadingCheckpoints}
+          onClick={() => setCheckpointReload((value) => value + 1)}
+          data-testid="session-checkpoint-retry"
+        >
+          {t('common.retry')}
+        </Button>
+      }
+    />
+  ) : null;
+
   const checkpointPopoverContent = (
-    <div style={{ width: 300 }} data-testid="session-checkpoint-popover">
+    <div style={{ width: 300, maxWidth: 'calc(100vw - 52px)' }} data-testid="session-checkpoint-popover">
       <Space.Compact style={{ width: '100%' }}>
         <Input
           size="small"
@@ -571,13 +599,16 @@ export default function SessionBranchBar({
 
       <Divider style={{ margin: '10px 0 8px' }} />
 
-      <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
-        {copy.savedCheckpointsTitle(checkpoints.length)}
-      </Text>
+      {checkpointFailure}
+      {(!checkpointError || checkpoints.length > 0) && !loadingCheckpoints ? (
+        <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
+          {copy.savedCheckpointsTitle(checkpoints.length)}
+        </Text>
+      ) : null}
 
       {checkpoints.length === 0 ? (
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          {copy.noCheckpointsYet}
+        checkpointError ? null : <Text type="secondary" style={{ fontSize: 12 }}>
+          {loadingCheckpoints ? t('workbench.branch.loading') : copy.noCheckpointsYet}
         </Text>
       ) : (
         <div
@@ -641,12 +672,14 @@ export default function SessionBranchBar({
 
   return (
     <div
+      className="cxwb-branch-bar"
       data-testid="session-branch-bar"
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: compact ? 6 : 8,
+        flexWrap: compact ? 'nowrap' : 'wrap',
+        gap: compact ? 4 : 8,
+        flexShrink: 0,
       }}
     >
       {hasSiblings ? (
@@ -701,6 +734,8 @@ export default function SessionBranchBar({
               <Button
                 size="small"
                 icon={<FlagOutlined />}
+                title={copy.createCheckpoint}
+                aria-label={copy.createCheckpoint}
                 data-testid="session-branch-create-checkpoint"
               >
                 {copy.createCheckpoint}
@@ -711,6 +746,8 @@ export default function SessionBranchBar({
           <Button
             size="small"
             icon={<ForkOutlined />}
+            title={copy.forkBranch}
+            aria-label={copy.forkBranch}
             onClick={openForkModal}
             data-testid="session-branch-fork-btn"
           >
@@ -742,6 +779,8 @@ export default function SessionBranchBar({
                 size="small"
                 type="text"
                 icon={<FlagOutlined />}
+                title={copy.quickCheckpoint}
+                aria-label={copy.quickCheckpoint}
                 data-testid="session-branch-create-checkpoint"
               >
                 {copy.quickCheckpoint}
@@ -753,26 +792,28 @@ export default function SessionBranchBar({
             size="small"
             type="text"
             icon={<ForkOutlined />}
+            title={copy.forkBranch}
+            aria-label={copy.forkBranch}
             onClick={openForkModal}
             data-testid="session-branch-fork-btn"
           >
             {copy.forkBranch}
           </Button>
 
-          {loadError ? (
-            <Tooltip title={copy.retryLoad}>
-              <Button
-                size="small"
-                type="text"
-                icon={<ReloadOutlined />}
-                onClick={() => loadData(sessionId)}
-                aria-label={copy.retryLoad}
-                data-testid="session-branch-retry"
-              />
-            </Tooltip>
-          ) : null}
         </>
       )}
+      {loadError ? (
+        <Tooltip title={t('workbench.branch.branchesFailed')}>
+          <Button
+            size="small"
+            type="text"
+            icon={<ReloadOutlined />}
+            onClick={reloadBranches}
+            aria-label={copy.retryLoad}
+            data-testid="session-branch-retry"
+          />
+        </Tooltip>
+      ) : null}
 
       {/* 复刻分支弹窗（支持任意步切片 upToStepSeq + 可选 followUpPrompt 或从检查点复刻） */}
       <Modal
@@ -795,7 +836,7 @@ export default function SessionBranchBar({
         data-testid="session-branch-fork-modal"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Alert type="info" showIcon message={copy.forkModalHint} />
+          <Alert type="info" showIcon title={copy.forkModalHint} />
 
           <div>
             <Text strong style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
@@ -805,13 +846,14 @@ export default function SessionBranchBar({
               value={forkMode}
               onChange={(e) => setForkMode(e.target.value as 'step' | 'checkpoint')}
             >
-              <Space direction="vertical" size={6}>
+              <Space orientation="vertical" size={6}>
                 <Radio value="step">{copy.forkModeStep}</Radio>
                 <Radio value="checkpoint" disabled={checkpoints.length === 0}>
-                  {copy.forkModeCheckpoint} ({checkpoints.length})
+                  {copy.forkModeCheckpoint} ({checkpointError || loadingCheckpoints ? '—' : checkpoints.length})
                 </Radio>
               </Space>
             </Radio.Group>
+            {checkpointFailure}
           </div>
 
           {forkMode === 'step' ? (

@@ -84,7 +84,8 @@ const SK_TOKEN_RE =
   /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{10,200}(?![A-Za-z0-9_-])/g;
 const GITHUB_TOKEN_RE =
   /(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{16,128}|github_pat_[A-Za-z0-9_]{20,160})(?![A-Za-z0-9_-])/g;
-const AWS_KEY_RE = /(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])/g;
+/** 候选 20 位大写词元；是否 AWS 访问密钥由共享实现 sanitizeSecrets 裁决。 */
+const AWS_KEY_CANDIDATE_RE = /\b[A-Z0-9]{20}\b/g;
 const SLACK_TOKEN_RE =
   /(?<![A-Za-z0-9_-])xox[baprs]-[0-9A-Za-z-]{10,160}(?![A-Za-z0-9_-])/g;
 const PROVIDER_TOKEN_RE =
@@ -1016,8 +1017,12 @@ function scanTextSegment(
     });
   }
 
-  // 4. AWS access keys (`AKIA*`, `ASIA*`)
-  const awsMatches = countRegexMatches(text, AWS_KEY_RE);
+  // 4. AWS access keys (`AKIA*`, `ASIA*`) — 规则单源复用 sanitizeSecrets
+  const awsMatches = countRegexMatches(
+    text,
+    AWS_KEY_CANDIDATE_RE,
+    (m) => sanitizeSecrets(m) === "[REDACTED]",
+  );
   if (awsMatches.length > 0) {
     const prefix = awsMatches[0].slice(0, 4);
     pushFinding({

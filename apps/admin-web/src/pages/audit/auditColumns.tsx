@@ -20,7 +20,7 @@ import { RESULT_COLOR, RESULT_LABELS, operatorText, resourceIdHref } from './aud
 
 export interface AuditColumnsDeps {
   /** 查看 detail JSON 弹窗（页面 state 仍留在 index.tsx）。 */
-  onViewDetail: (detail: Record<string, unknown>, action: string) => void;
+  onViewDetail: (row: AuditLog, trigger: HTMLElement) => void;
 }
 
 /**
@@ -109,7 +109,7 @@ export function buildAuditColumns(
           type="link"
           size="small"
           icon={<EyeOutlined />}
-          onClick={() => onViewDetail(v, r.action)}
+          onClick={(e) => onViewDetail(r, e.currentTarget)}
         >
           {t('audit.action.view')}
         </Button>

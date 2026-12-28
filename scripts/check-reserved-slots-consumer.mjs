@@ -68,6 +68,16 @@ export const KNOWN_READERS = {
   "apps/admin-api/src/modules/executor/entities/executor.entity.ts": "列定义 + 设计约束注释",
   "apps/admin-api/src/common/dto/misc-2xx-response.dto.ts":
     "OpenAPI 响应 schema 的属性声明（纯类型面，运行时不读取该值）",
+  "apps/admin-api/src/modules/executor/capacity/dto/executor-capacity.dto.ts":
+    "容量响应 DTO 的属性声明（纯类型面，仅透出 reservedSlots 供展示，不参与放行判定）",
+  "apps/admin-api/src/modules/executor/capacity/executor-capacity.service.ts":
+    "容量看板只读展示（actualRunningTasks = runningTaskCount − reservedSlots）；放行口径 occupiedSlots 只用 runningTaskCount + broadcastReservedCount，不参与容量判断",
+  "apps/admin-api/src/modules/presence/presence-assembly.helpers.ts":
+    "在线状态展示换算（computeEffectiveRunningTasks 扣除 pull 预留槽位），只用于 busy/runningTaskCount 展示字段，不参与派发放行",
+  "apps/admin-api/src/modules/presence/presence.helpers.ts":
+    "computeEffectiveRunningTasks 的展示换算纯函数，遵循 E-01-RPT 口径，不参与容量闸门判断",
+  "apps/admin-api/src/modules/presence/presence.queries.ts":
+    "SQL 查询投影，仅把 e.reservedSlots 读入 RawExecutorRow 供展示层换算，不含任何放行条件",
 };
 
 /** 写入侧自洽约束的锚点（必须存在）。 */

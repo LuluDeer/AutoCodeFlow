@@ -158,13 +158,16 @@ describe("切片 C · AgentController 本人会话放行", () => {
     expect(h2.steerInbox.park).not.toHaveBeenCalled();
   });
 
-  it("放行面元数据：detail/grant/deny/phrase/steer 为 ADMIN+USER，list/export 不放", () => {
+  it("放行面元数据：detail/grant/deny/phrase/steer/export 为 ADMIN+USER，list 不放", () => {
     for (const handler of [
       AgentController.prototype.detail,
       AgentController.prototype.grantApproval,
       AgentController.prototype.denyApproval,
       AgentController.prototype.decideApprovalByPhrase,
       AgentController.prototype.steer,
+      // dccd902d5c：exportSession 恢复归属校验（assertAgentSessionAccess）后
+      // 放行给本人会话的 USER 读面；类级 ADMIN 与 list 的 ADMIN-only 不变。
+      AgentController.prototype.exportSession,
     ]) {
       expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([
         UserRole.ADMIN,
@@ -173,9 +176,6 @@ describe("切片 C · AgentController 本人会话放行", () => {
     }
     expect(
       Reflect.getMetadata(ROLES_KEY, AgentController.prototype.list),
-    ).toBeUndefined();
-    expect(
-      Reflect.getMetadata(ROLES_KEY, AgentController.prototype.exportSession),
     ).toBeUndefined();
   });
 });

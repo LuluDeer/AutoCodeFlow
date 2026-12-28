@@ -23,6 +23,7 @@ import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
+import { buildShellMenu } from '../layouts/buildShellMenu';
 
 // vitest 转换后 import.meta.url 不是 file: scheme，故用 cwd 定位；兼容从仓库根或 admin-web 启动。
 const cwd = process.cwd();
@@ -173,11 +174,19 @@ describe('② 源码文本验证（硬指标）——5 个迁移文件无 CJK �
     });
   }
 
-  it('MainLayout 原 :206/:207/:221 三个菜单项已迁为 t(nav.*) 键', () => {
-    const { keyCalls } = scanSource(resolve(SRC, 'layouts/MainLayout.tsx'));
-    const navKeys = keyCalls.map((c) => c.key).filter((k) => k.startsWith('nav.'));
-    for (const k of ['nav.capabilities', 'nav.activationStats', 'nav.workbench']) {
-      expect(navKeys, `MainLayout 缺少迁移键 ${k}`).toContain(k);
+  it('MainLayout 原 :206/:207/:221 三个菜单项经路由注册表按路径逐项翻译', () => {
+    // 菜单生成已从布局抽出；带标记的翻译结果可区分真实调用和直接返回键名。
+    const menu = buildShellMenu((key) => `translated:${key}`, true);
+    const leaves = menu.flatMap((item) => 'children' in item ? item.children : [item]);
+    for (const [path, key] of Object.entries({
+      '/capabilities': 'nav.capabilities',
+      '/activation-stats': 'nav.activationStats',
+      '/workbench': 'nav.workbench',
+    })) {
+      expect(leaves.find((item) => item.key === path)?.label, path).toBe(`translated:${key}`);
+      expect(ZH[key]).toBeTruthy();
+      expect(EN[key]).toBeTruthy();
+      expect(EN[key]).not.toMatch(CJK_ANYWHERE_RE);
     }
   });
 

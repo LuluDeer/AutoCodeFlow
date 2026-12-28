@@ -32,7 +32,7 @@ import {
   HistoryOutlined,
   LinkOutlined,
   ReloadOutlined,
-  RightOutlined,
+  SearchOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -339,10 +339,11 @@ function ArtifactFilterBar({
   const rangeValue: [Dayjs, Dayjs] | null =
     from && to ? [dayjs(from), dayjs(to)] : null;
   return (
-    <>
-      <div className="cx-toolbar-row artifacts-filter-row">
-        <Input.Search
-          className="cx-toolbar-search"
+    <div className="cx-toolbar" data-testid="artifacts-toolbar">
+      <div className="artifacts-filter-row">
+        <Input
+          prefix={<SearchOutlined aria-hidden />}
+          aria-label={t('artifactLibrary.filter.keywordPlaceholder')}
           allowClear
           maxLength={ARTIFACT_KEYWORD_MAX_LENGTH}
           placeholder={t('artifactLibrary.filter.keywordPlaceholder')}
@@ -353,7 +354,7 @@ function ArtifactFilterBar({
           allowClear
           showSearch
           optionFilterProp="label"
-          style={{ minWidth: 160 }}
+          aria-label={t('artifactLibrary.filter.allApplication')}
           placeholder={t('artifactLibrary.filter.allApplication')}
           value={applicationId}
           options={appOptions}
@@ -363,14 +364,12 @@ function ArtifactFilterBar({
           allowClear
           showSearch
           optionFilterProp="label"
-          style={{ minWidth: 160 }}
+          aria-label={t('artifactLibrary.filter.allTask')}
           placeholder={t('artifactLibrary.filter.allTask')}
           value={taskId}
           options={taskOptions}
           onChange={(v) => onTaskChange(v || undefined)}
         />
-      </div>
-      <div className="cx-toolbar-row artifacts-filter-row">
         <DatePicker.RangePicker
           allowClear
           value={rangeValue}
@@ -389,19 +388,19 @@ function ArtifactFilterBar({
           allowClear
           showSearch
           optionFilterProp="label"
-          style={{ minWidth: 140 }}
+          aria-label={t('artifactLibrary.filter.allType')}
           placeholder={t('artifactLibrary.filter.allType')}
           value={ext}
           options={extOptions}
           onChange={(v) => onExtChange(v || undefined)}
         />
         {hasFilters && onClearFilters && (
-          <Button size="small" onClick={onClearFilters}>
+          <Button onClick={onClearFilters}>
             {t('common.clearFilters')}
           </Button>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -411,13 +410,12 @@ interface ArtifactColumnsDeps {
   onPreview: (row: ArtifactRow) => void;
   onDownload: (row: ArtifactRow) => void;
   onCopyLink: (row: ArtifactRow) => void;
-  onGoto: (row: ArtifactRow) => void;
 }
 
 /** 表格列定义抽离到模块级，避免主组件函数体越过 size-caps 函数体上限。 */
 function buildArtifactColumns(
   t: ReturnType<typeof useTranslation>['t'],
-  { taskMap, appMap, onPreview, onDownload, onCopyLink, onGoto }: ArtifactColumnsDeps,
+  { taskMap, appMap, onPreview, onDownload, onCopyLink }: ArtifactColumnsDeps,
   compact = false,
 ) {
   const columns = [
@@ -465,9 +463,11 @@ function buildArtifactColumns(
       key: 'executionId',
       width: compact ? 120 : 150,
       render: (execId: string, row: ArtifactRow) => (
-        <Link to={executionDeepLink(row)} title={execId}>
-          #{execId.slice(0, 8)}
-        </Link>
+        <Tooltip title={`${t('artifactLibrary.action.gotoExecution')} #${execId}`}>
+          <Link to={executionDeepLink(row)} aria-label={`${t('artifactLibrary.action.gotoExecution')} #${execId}`}>
+            #{execId.slice(0, 8)}
+          </Link>
+        </Tooltip>
       ),
     },
     {
@@ -503,7 +503,7 @@ function buildArtifactColumns(
     {
       title: t('artifactLibrary.col.action'),
       key: 'action',
-      width: compact ? 220 : 290,
+      width: 260,
       render: (_: unknown, row: ArtifactRow) => (
         <Space size={4} wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => onPreview(row)}>
@@ -520,14 +520,6 @@ function buildArtifactColumns(
               onClick={() => onCopyLink(row)}
             />
           </Tooltip>
-          <Button
-            size="small"
-            type="link"
-            onClick={() => onGoto(row)}
-            icon={<RightOutlined />}
-          >
-            {t('artifactLibrary.action.gotoExecution')}
-          </Button>
         </Space>
       ),
     },
@@ -587,7 +579,6 @@ function renderArtifactCard(
         </Button>
         <Tooltip title={t('artifactLibrary.action.copyLink')}>
           <Button
-            size="small"
             icon={<LinkOutlined aria-hidden />}
             aria-label={t('artifactLibrary.action.copyLink')}
             onClick={() => onCopyLink(row)}
@@ -676,8 +667,7 @@ function renderArtifactsEmpty(
 }
 
 export default function ArtifactsPage() {
-  const { t, i18n } = useTranslation();
-  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const { t } = useTranslation();
   const nav = useNavigate();
   const isMobile = useIsMobile();
   const [libraryView, setLibraryView] = useState<'executions' | 'hub'>('executions');
@@ -812,7 +802,6 @@ export default function ArtifactsPage() {
       onPreview: (row) => setPreviewRow(row),
       onDownload: handleDownload,
       onCopyLink: handleCopyLink,
-      onGoto: (row) => nav(executionDeepLink(row)),
     },
     isCompactTable,
   );
@@ -832,32 +821,29 @@ export default function ArtifactsPage() {
 
   const previewIdx = previewRow ? list.findIndex((r) => r.id === previewRow.id) : -1;
 
-  // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
-  // + 贴边表格 + 底栏分页）。五个筛选控件不再铺在页头下面当一排裸控件：它们收进
-  // 所属面板的 cx-toolbar，与所过滤的表格同卡。
   return (
-    <div className="cx-page cx-list-page" data-testid="artifacts-page">
+    <div className="cx-page cx-list-page artifacts-page" data-testid="artifacts-page">
       <PageHeader
         title={t('artifactLibrary.title')}
-        description={t('artifactLibrary.description')}
+        description={libraryView === 'executions' ? t('artifactLibrary.filter.note') : t('artifactLibrary.description')}
         extra={
-          <Space wrap>
+          <div className="artifacts-page-actions">
             <Segmented<'executions' | 'hub'>
-              size="small"
+              aria-label={t('artifactLibrary.title')}
               value={libraryView}
               onChange={(val) => setLibraryView(val)}
               data-testid="artifacts-view-switch"
               options={[
-                { value: 'executions', label: isEn ? 'Execution Artifacts' : '执行产物索引' },
-                { value: 'hub', label: isEn ? 'Unified Deliverable Hub' : '统一交付物中心' },
+                { value: 'executions', label: t('artifactLibrary.view.runs') },
+                { value: 'hub', label: t('artifactLibrary.view.hub') },
               ]}
             />
             {libraryView === 'executions' ? (
-              <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void refetch()} loading={isLoading}>
+              <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void refetch()} loading={isFetching}>
                 {t('sops.refresh')}
               </Button>
             ) : null}
-          </Space>
+          </div>
         }
       />
 
@@ -873,28 +859,23 @@ export default function ArtifactsPage() {
         <StateError error={error} onRetry={() => refetch()} title={t('artifactLibrary.error.title')} />
       ) : null}
 
-      <section className="cx-card lpx-panel" data-testid="artifacts-panel">
-        <div className="cx-card-head artifacts-panel-head">
-          <div>
-            <h2 className="cx-card-title">{t('nav.artifacts')}</h2>
-            <p className="cx-card-sub">{t('artifactLibrary.filter.note')}</p>
-          </div>
-          <div className="cx-card-tools">
-            <ArtifactsDisplayModeToggle value={displayMode} onChange={handleDisplayModeChange} />
-          </div>
-        </div>
+      <section className="cx-card lpx-panel artifacts-panel" data-testid="artifacts-panel" aria-label={t('artifactLibrary.title')}>
+        <ArtifactFilterBar
+          applicationId={applicationId} taskId={taskId} q={q} from={from} to={to} ext={ext}
+          hasFilters={hasFilters} appOptions={appOptions} taskOptions={taskOptions} extOptions={extOptions}
+          onApplicationChange={(v) => { setApplicationId(v); resetPage(); }}
+          onTaskChange={(v) => { setTaskId(v); resetPage(); }}
+          onQChange={(v) => { setQ(v); resetPage(); }}
+          onRangeChange={(range) => { setFrom(range?.[0]); setTo(range?.[1]); resetPage(); }}
+          onExtChange={(v) => { setExt(v); resetPage(); }}
+          onClearFilters={clearAllFilters}
+        />
 
-        <div className="cx-toolbar" data-testid="artifacts-toolbar">
-          <ArtifactFilterBar
-            applicationId={applicationId} taskId={taskId} q={q} from={from} to={to} ext={ext}
-            hasFilters={hasFilters} appOptions={appOptions} taskOptions={taskOptions} extOptions={extOptions}
-            onApplicationChange={(v) => { setApplicationId(v); resetPage(); }}
-            onTaskChange={(v) => { setTaskId(v); resetPage(); }}
-            onQChange={(v) => { setQ(v); resetPage(); }}
-            onRangeChange={(range) => { setFrom(range?.[0]); setTo(range?.[1]); resetPage(); }}
-            onExtChange={(v) => { setExt(v); resetPage(); }}
-            onClearFilters={clearAllFilters}
-          />
+        <div className="artifacts-panel-head">
+          <span data-testid="artifacts-total" role="status">
+            {isLoading || isError ? '' : t('artifactLibrary.total', { count: total })}
+          </span>
+          <ArtifactsDisplayModeToggle value={displayMode} onChange={handleDisplayModeChange} />
         </div>
 
         <div className="cx-card-body cx-card-body--table">
@@ -920,17 +901,14 @@ export default function ArtifactsPage() {
           />
         </div>
 
-        <div className="cx-panel-foot">
-          <span className="cx-panel-foot-info" data-testid="artifacts-total">
-            {isError ? '' : t('artifactLibrary.total', { count: total })}
-          </span>
-          {total > 0 && !isError ? (
+        {total > 0 && !isError ? (
+          <div className="cx-panel-foot">
             <Pagination
               current={page} pageSize={pageSize} total={total} showSizeChanger={false} showTotal={undefined}
               onChange={(nextPage, nextPageSize) => { setPage(nextPage); setPageSize(parsePageSize(nextPageSize)); }}
             />
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </section>
 
       <ArtifactPreviewModal

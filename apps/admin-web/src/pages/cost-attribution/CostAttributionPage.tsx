@@ -287,12 +287,16 @@ export default function CostAttributionPage() {
         </Card>
       ) : null}
 
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8}>
-          <Card size="small">
+      <Row gutter={[16, 16]} align="stretch" style={{ marginBottom: 16 }}>
+        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8} style={{ display: 'flex' }}>
+          <Card
+            size="small"
+            style={{ width: '100%', height: '100%' }}
+            styles={{ body: { height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' } }}
+          >
             <Statistic
               title={
-                <Space size={6}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, minHeight: 24 }}>
                   <span>{t('costAttribution.summary.totalCost')}</span>
                   {isLowerBound ? (
                     <Tooltip
@@ -300,22 +304,30 @@ export default function CostAttributionPage() {
                         count: summary?.unpricedCalls ?? 0,
                       })}
                     >
-                      <Tag color="orange" icon={<InfoCircleOutlined />}>
+                      <Tag color="orange" icon={<InfoCircleOutlined />} style={{ marginInlineEnd: 0 }}>
                         {t('costAttribution.tag.lowerBound')}
                       </Tag>
                     </Tooltip>
                   ) : null}
-                </Space>
+                </span>
               }
               value={formatMicroUsd(summary?.totalCostMicroUsd)}
             />
           </Card>
         </Col>
         {showReconciliation ? (
-          <Col xs={24} sm={12} lg={6}>
-            <Card size="small">
+          <Col xs={24} sm={12} lg={6} style={{ display: 'flex' }}>
+            <Card
+              size="small"
+              style={{ width: '100%', height: '100%' }}
+              styles={{ body: { height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' } }}
+            >
               <Statistic
-                title={t('costAttribution.summary.agentStepCost')}
+                title={
+                  <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24 }}>
+                    {t('costAttribution.summary.agentStepCost')}
+                  </span>
+                }
                 value={formatMicroUsd(
                   summary?.totalAgentStepCostMicroUsd ?? '0',
                 )}
@@ -332,18 +344,34 @@ export default function CostAttributionPage() {
             </Card>
           </Col>
         ) : null}
-        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8}>
-          <Card size="small">
+        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8} style={{ display: 'flex' }}>
+          <Card
+            size="small"
+            style={{ width: '100%', height: '100%' }}
+            styles={{ body: { height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' } }}
+          >
             <Statistic
-              title={t('costAttribution.summary.totalCalls')}
+              title={
+                <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24 }}>
+                  {t('costAttribution.summary.totalCalls')}
+                </span>
+              }
               value={summary?.totalCalls ?? 0}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8}>
-          <Card size="small">
+        <Col xs={24} sm={showReconciliation ? 12 : 8} lg={showReconciliation ? 6 : 8} style={{ display: 'flex' }}>
+          <Card
+            size="small"
+            style={{ width: '100%', height: '100%' }}
+            styles={{ body: { height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' } }}
+          >
             <Statistic
-              title={t('costAttribution.summary.unpricedCoverage')}
+              title={
+                <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24 }}>
+                  {t('costAttribution.summary.unpricedCoverage')}
+                </span>
+              }
               value={formatCoverage(summary?.unpricedCoverage ?? 0)}
               suffix={`(${summary?.unpricedCalls ?? 0})`}
             />

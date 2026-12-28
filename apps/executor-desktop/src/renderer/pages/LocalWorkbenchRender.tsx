@@ -329,6 +329,7 @@ export function renderWorkbenchHeader({
             )}
             onTogglePin={shell.toggleLayoutPresetPin}
             enableKeyboardShortcuts={shortcutsEnabled}
+            variant="menu"
             compact
             size="sm"
           />

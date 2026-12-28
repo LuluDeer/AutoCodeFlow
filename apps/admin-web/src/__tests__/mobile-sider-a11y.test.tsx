@@ -103,6 +103,20 @@ describe('A11Y-P1 移动侧栏焦点/可见性', () => {
     expect(document.querySelector('.a11y-skip-link')?.getAttribute('tabindex')).toBe('-1');
   });
 
+  it('抽屉内可筛选；第一次 Escape 清除筛选，再次 Escape 才收起抽屉', async () => {
+    renderLayout();
+    await openDrawer();
+    const filter = screen.getByRole('textbox', { name: '筛选菜单' }) as HTMLInputElement;
+    filter.focus();
+    fireEvent.change(filter, { target: { value: 'no-match' } });
+    expect(screen.getByText('未找到匹配结果')).toBeTruthy();
+    fireEvent.keyDown(filter, { key: 'Escape' });
+    expect(filter.value).toBe('');
+    expect(drawer().getAttribute('role')).toBe('dialog');
+    fireEvent.keyDown(filter, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(toggle()));
+  });
+
   it('Tab / Shift+Tab 在抽屉内循环，不落到背景控件', async () => {
     renderLayout();
     await openDrawer();

@@ -21,6 +21,7 @@
 //   npx playwright test --config=e2e/playwright.employee-session.config.js
 // 证据（evidence.json + 截图）默认写 /tmp/acf-desktop-r13，可用
 // ACF_W14_EVIDENCE_DIR 覆盖。
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const { switchToTab } = require('./ia-navigation');
 const http = require('http');

@@ -147,8 +147,14 @@ describe("personal-automation-webhook.util", () => {
     expect(verifyPersonalAutomationWebhookToken(token, hash.slice(0, 63))).toBe(
       false,
     );
+    // 首字符可能与随机哈希本身相同（1/16 概率），翻转成必然不同的字符，
+    // 避免把随机性引入「篡改哈希必须 false」的确定性断言。
+    const flippedFirst = hash[0] === "0" ? "1" : "0";
     expect(
-      verifyPersonalAutomationWebhookToken(token, `0${hash.slice(1)}`),
+      verifyPersonalAutomationWebhookToken(
+        token,
+        `${flippedFirst}${hash.slice(1)}`,
+      ),
     ).toBe(false);
   });
 

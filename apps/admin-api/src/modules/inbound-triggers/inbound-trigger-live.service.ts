@@ -1,19 +1,18 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1176 > 900、replayDelivery@L664 函数体 328 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import {
-  BadRequestException,
   Inject,
   Injectable,
   Logger,
-  NotFoundException,
   OnModuleDestroy,
   Optional,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "crypto";
 import { EventEmitter } from "events";
 import { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
+import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
 import { AuditService } from "../audit/audit.service";
 import type {
   InboundTriggerLiveEventDto,
@@ -72,15 +71,14 @@ const SENSITIVE_HEADER_RE =
 const SENSITIVE_PAYLOAD_KEY_RE =
   /(?:password|passwd|secret|token|api[_-]?key|apikey|authorization|credential|private[_-]?key|privatekey|cookie|bearer|signature|jwt|client[_-]?secret|access[_-]?key)/i;
 
+/** 候选 PEM 护甲块；是否私钥由共享实现 sanitizeSecrets 裁决，不复制规则字面量。 */
+const PEM_BLOCK_CANDIDATE_RE =
+  /-----BEGIN [^-]*-----[\s\S]*?(?:-----END [^-]*-----|$)/g;
+
 const INLINE_SECRET_PATTERNS: ReadonlyArray<{
   pattern: RegExp;
   replacement: string;
 }> = [
-  {
-    pattern:
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replacement: REDACTED_VALUE,
-  },
   {
     pattern: /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}\b/gi,
     replacement: `$1 ${REDACTED_VALUE}`,
@@ -108,7 +106,9 @@ const INLINE_SECRET_PATTERNS: ReadonlyArray<{
 ];
 
 export function redactInlineSecrets(input: string): string {
-  let out = input;
+  let out = input.replace(PEM_BLOCK_CANDIDATE_RE, (block) =>
+    sanitizeSecrets(block).includes("[REDACTED_PEM]") ? REDACTED_VALUE : block,
+  );
   for (const { pattern, replacement } of INLINE_SECRET_PATTERNS) {
     out = out.replace(pattern, replacement);
   }
@@ -504,9 +504,9 @@ export class InboundTriggerLiveService implements OnModuleDestroy {
     listener: (event: InboundTriggerLiveEventDto) => void,
   ): InboundTriggerLiveSubscription {
     if (this.subscribers.size >= this.maxListeners) {
-      throw new ServiceUnavailableException(
-        `Inbound trigger live stream subscriber limit (${this.maxListeners}) reached`,
-      );
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: `Inbound trigger live stream subscriber limit (${this.maxListeners}) reached`,
+      });
     }
 
     const subscriberId = randomUUID();
@@ -667,19 +667,22 @@ export class InboundTriggerLiveService implements OnModuleDestroy {
       where: { id: triggerId },
     });
     if (!trigger) {
-      throw new NotFoundException(`Inbound trigger not found: ${triggerId}`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger not found: ${triggerId}`,
+      });
     }
     if (!trigger.enabled) {
-      throw new BadRequestException(
-        "Inbound trigger is disabled; enable it before replaying deliveries",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Inbound trigger is disabled; enable it before replaying deliveries",
+      });
     }
 
     const source = await this.loadDeliveryRow(trigger.id, deliveryId);
     if (!source) {
-      throw new NotFoundException(
-        `Inbound trigger delivery not found: ${deliveryId}`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound trigger delivery not found: ${deliveryId}`,
+      });
     }
 
     // 优先使用 raw_payload_redacted，缺失时回退 payload_summary
@@ -692,9 +695,10 @@ export class InboundTriggerLiveService implements OnModuleDestroy {
       payloadSource = "payload_summary";
       replayPayload = redactPayload(source.payloadSummary);
     } else {
-      throw new BadRequestException(
-        "Source delivery has neither raw_payload_redacted nor payload_summary to replay",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Source delivery has neither raw_payload_redacted nor payload_summary to replay",
+      });
     }
 
     const headersRedacted = redactHeaders(source.headersRedacted);

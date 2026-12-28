@@ -15,6 +15,7 @@ import {
   type MaskingStatBucket,
   type MaskingStats,
 } from "./masking.types";
+import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 
 /**
  * 企业级 LLM 网关可逆脱敏核心引擎（纯函数 + 流式状态机，零 Nest / DB 依赖）。
@@ -119,7 +120,10 @@ const CONN_USERINFO_PASSWORD_RE =
 
 /** 1d. 已知云厂商与平台密钥前缀（含 OpenAI / Anthropic / GitHub / AWS / Slack / GitLab / Stripe / Google / npm / HF / AutoCodeFlow）。 */
 const KNOWN_SECRET_PREFIX_RE =
-  /\b(?:sk-proj-[A-Za-z0-9_-]{16,180}|sk-ant-[A-Za-z0-9_-]{16,180}|sk-[A-Za-z0-9_-]{12,160}|gh[pousr]_[A-Za-z0-9]{20,80}|github_pat_[A-Za-z0-9_]{20,120}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{10,120}|glpat-[A-Za-z0-9_-]{20,80}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,120}|whsec_[A-Za-z0-9]{20,120}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,80}|acf_[A-Za-z0-9_-]{20,120})\b/g;
+  /\b(?:sk-proj-[A-Za-z0-9_-]{16,180}|sk-ant-[A-Za-z0-9_-]{16,180}|sk-[A-Za-z0-9_-]{12,160}|gh[pousr]_[A-Za-z0-9]{20,80}|github_pat_[A-Za-z0-9_]{20,120}|xox[baprs]-[0-9A-Za-z-]{10,120}|glpat-[A-Za-z0-9_-]{20,80}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,120}|whsec_[A-Za-z0-9]{20,120}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,80}|acf_[A-Za-z0-9_-]{20,120})\b/g;
+
+/** 候选 20 位大写词元；AWS 访问密钥判定复用共享实现 sanitizeSecrets。 */
+const AWS_KEY_CANDIDATE_RE = /\b[A-Z0-9]{20}\b/g;
 
 /** 1e. 裸 JWT 三段式令牌（有界段长）。 */
 const JWT_RE =
@@ -658,6 +662,10 @@ function scanSecrets(
     });
   }
   pushRegexSpans(spans, text, KNOWN_SECRET_PREFIX_RE, base);
+  pushRegexSpans(spans, text, AWS_KEY_CANDIDATE_RE, {
+    ...base,
+    predicate: (val) => sanitizeSecrets(val) === "[REDACTED]",
+  });
   if (text.includes("ey")) {
     pushRegexSpans(spans, text, JWT_RE, base);
   }

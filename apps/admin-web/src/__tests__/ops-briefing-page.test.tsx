@@ -242,7 +242,9 @@ describe('OpsBriefingPage', () => {
       { windowHours: 24 },
       expect.any(AbortSignal),
     );
-    expect(screen.getByTestId('ops-briefing-health-level-tag').textContent).toContain('需关注');
+    await waitFor(() => {
+      expect(screen.getByTestId('ops-briefing-health-level-tag').textContent).toContain('需关注');
+    });
 
     // 降级分区温和提示
     const degradedAlert = screen.getByTestId('ops-briefing-degraded-alert');
@@ -437,9 +439,11 @@ describe('OpsBriefingPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Automation Ops Briefing')).toBeTruthy();
     });
-    expect(screen.getByTestId('ops-briefing-health-level-tag').textContent).toContain(
-      'Needs Attention',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('ops-briefing-health-level-tag').textContent).toContain(
+        'Needs Attention',
+      );
+    });
     expect(screen.getByText('Unhealthy MCP server with dead-letter backlog')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('ops-briefing-copy-md-btn'));

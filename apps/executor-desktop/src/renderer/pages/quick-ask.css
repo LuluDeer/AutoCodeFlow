@@ -1,0 +1,123 @@
+/* The frameless window can be smaller than 660 × 430 on constrained displays. */
+.qa-overlay-shell .qa-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.qa-body > :not(.qa-preview) {
+  flex-shrink: 0;
+}
+
+.qa-body .qa-attachments {
+  max-height: 62px;
+  overflow-y: auto;
+}
+
+.qa-prompt textarea {
+  field-sizing: content;
+  max-height: clamp(36px, 100vh - 232px, 120px);
+  overscroll-behavior: contain;
+}
+
+.qa-prompt .qa-submit-btn {
+  height: 36px;
+  min-width: 64px;
+}
+
+.qa-body .qa-preview {
+  min-height: 76px;
+}
+
+.qa-preview .qa-preview-bar {
+  min-height: 34px;
+}
+
+.qa-preview-bar button {
+  min-height: 26px;
+}
+
+.qa-preview .qa-answer {
+  container-type: size;
+  overflow-wrap: anywhere;
+}
+
+@container (height < 96px) {
+  .qa-empty svg {
+    display: none;
+  }
+}
+
+@container (height < 56px) {
+  .qa-empty p + p {
+    display: none;
+  }
+}
+
+.qa-keys {
+  gap: clamp(8px, 3vw, 22px);
+  flex-wrap: wrap;
+}
+
+.qa-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.qa-keys > :last-child {
+  margin-left: auto;
+}
+
+@media (max-width: 440px) {
+  .qa-controls label,
+  .qa-controls .qa-chip-meta,
+  .qa-preview-bar button:not([data-testid='quick-ask-stop']) span {
+    display: none;
+  }
+
+  .qa-preview-bar button {
+    min-width: 28px;
+  }
+
+  .qa-keys {
+    justify-content: space-between;
+    gap: 4px;
+  }
+}
+
+@media (max-height: 350px) {
+  .qa-overlay-shell .qa-body {
+    gap: 5px;
+    padding: 6px 8px;
+  }
+
+  .qa-body .qa-attachments {
+    max-height: 40px;
+  }
+
+  .qa-preview .qa-preview-bar {
+    min-height: 30px;
+  }
+}
+
+@media (max-width: 390px) {
+  .qa-keys > :first-child {
+    display: none;
+  }
+}
+
+@media (max-height: 265px) {
+  .qa-body .qa-attachments {
+    max-height: 21px;
+  }
+
+  .qa-attachments img {
+    height: 16px;
+    width: 22px;
+  }
+
+  .qa-attachments .qa-chip {
+    padding-block: 1px;
+  }
+}

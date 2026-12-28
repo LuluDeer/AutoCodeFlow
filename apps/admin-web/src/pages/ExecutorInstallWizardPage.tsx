@@ -16,7 +16,7 @@
  * —— 等价压缩换行数，**未**调 ceiling、**未**用 `ALLOW`（方法学 240）。
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Steps,
+import {
   Card,
   Select,
   Button,
@@ -31,19 +31,19 @@ import { Steps,
   Input,
   theme,
   Radio,
-  Grid } from 'antd';
+} from 'antd';
 import { message } from '../utils/toast';
 import PageHeader from '../components/PageHeader';
 // V5（2026-11 详情页打磨）：向导私有版式（左侧步骤轨 + 右侧当前步）。
 // 只消费 --cx-* / --acf-* 令牌，类名作用域 `cdp-`。
 import '../styles/detail-pages-v5.css';
+import './executor-install/install-wizard.css';
 import StateError from '../components/StateError';
 import {
   DownloadOutlined,
   CopyOutlined,
   CheckCircleOutlined,
   DesktopOutlined,
-  CodeOutlined,
   KeyOutlined,
   ArrowLeftOutlined,
   SyncOutlined,
@@ -53,7 +53,8 @@ import {
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 // 命令块/要求行外提（本页棘轮已顶格；两者只吃 props，与向导状态零耦合）
-import { CodeBlock, ReqRow } from './executor-install/InstallBlocks';
+import { CodeBlock, PackageSummary, ReqRow } from './executor-install/InstallBlocks';
+import { InstallProgress } from './executor-install/InstallProgress';
 import { executorPackagesApi, ExecutorPackage } from '../api/executor-packages';
 import { executorsApi, Executor, InstallCmdResult } from '../api/executors';
 import { showApiError } from '../utils/error';
@@ -162,8 +163,6 @@ export default function ExecutorInstallWizardPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充/提示/成功色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
-  // V5：步骤轨方向随断点（<lg 横向单行、≥lg 纵向两栏），见下方 cdp-wizard 注释。
-  const screens = Grid.useBreakpoint();
   const platformLabels = PLATFORM_LABELS(t);
   const typeLabels = TYPE_LABELS(t);
   const [currentStep, setCurrentStep] = useState(0);
@@ -203,6 +202,8 @@ export default function ExecutorInstallWizardPage() {
    * "任何在线执行器都算新"，在已有执行器的机队里会误报成功并印出别的机器。
    */
   const [baselineError, setBaselineError] = useState(false);
+  const [checkingBaseline, setCheckingBaseline] = useState(false);
+  const [commandError, setCommandError] = useState(false);
   /**
    * P0-9（UX-AUDIT-2026-09-21）：网络模式。
    *
@@ -237,12 +238,9 @@ export default function ExecutorInstallWizardPage() {
     return executorPackagesApi
       .listLatest()
       .then((data) => setPackages(data))
-      .catch((err: unknown) => {
-        setPackagesError(err);
-        message.error(t('install.loadPackagesFail'));
-      })
+      .catch((err: unknown) => setPackagesError(err))
       .finally(() => setLoadingPackages(false));
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void loadPackages();
@@ -278,9 +276,9 @@ export default function ExecutorInstallWizardPage() {
     import('../api/config')
       .then(({ configApi }) => configApi.getExecutorToken())
       .then((r) => { setSharedToken(r.token); setTokenReadFailed(false); })
-      .catch(() => { setSharedToken(null); setTokenReadFailed(true); message.warning(t('install.getTokenFail')); })
+      .catch(() => { setSharedToken(null); setTokenReadFailed(true); })
       .finally(() => setLoadingSharedToken(false));
-  }, [t]);
+  }, []);
 
   const handleStep1Next = () => {
     if (!matchedPackage) {
@@ -288,12 +286,15 @@ export default function ExecutorInstallWizardPage() {
       return;
     }
     setSelectedPackage(matchedPackage);
+    setSharedTokenVisible(false);
+    setCommandError(false);
     fetchSharedToken();
     setCurrentStep(2);
   };
 
   const handleGenerateInstallCmd = async () => {
     setGeneratingCmd(true);
+    setCommandError(false);
     try {
       // 采纳后端已实现的文档化流程：GET /executors/install-cmd（npx 一键启动命令）。
       // 原 /executor-packages/:id/install-script 路由后端不存在（404）；
@@ -302,6 +303,7 @@ export default function ExecutorInstallWizardPage() {
       setInstallCmd(result);
       setCurrentStep(3);
     } catch (err: unknown) {
+      setCommandError(true);
       showApiError(err, t('install.getCmdFail'));
     } finally {
       setGeneratingCmd(false);
@@ -408,6 +410,8 @@ export default function ExecutorInstallWizardPage() {
   useEffect(() => () => stopPolling(), [stopPolling]);
 
   const handleGoToStep4 = async () => {
+    if (checkingBaseline) return;
+    setCheckingBaseline(true);
     const now = Date.now();
     // P1-22（UX-AUDIT-2026-09-21）：基线快照**必须**取到，否则第 5 步的判据废掉。
     //
@@ -431,12 +435,20 @@ export default function ExecutorInstallWizardPage() {
     } catch (err: unknown) {
       setBaselineError(true);
       showApiError(err, t('install.baselineFail'));
+    } finally {
+      setCheckingBaseline(false);
     }
   };
 
+  const goBack = (index: number) => {
+    if (currentStep === 4) stopPolling();
+    setBaselineError(false);
+    setSharedTokenVisible(false);
+    setCurrentStep(index);
+  };
+
   const handleReset = () => {
-    stopPolling();
-    setCurrentStep(0);
+    goBack(0);
     setSelectedType(undefined);
     setSelectedPlatform(undefined);
     setSelectedPackage(null);
@@ -503,7 +515,7 @@ export default function ExecutorInstallWizardPage() {
   const envVarBlock = envKeysForMode.map((k) => `${k}=${envVarValues[k]}`).join('\n');
 
   return (
-    <div className="cdp-page">
+    <div className="cdp-page install-wizard">
       {/* UI-03/UI-08：页头标准化（返回按钮迁入 PageHeader extra，行为不变） */}
       <PageHeader
         title={t('install.title')}
@@ -521,44 +533,14 @@ export default function ExecutorInstallWizardPage() {
         }
       />
 
-      {/* UI-16：安装包列表加载失败 → 页内错误块（重试=重新拉取），不进入必然失败的下一步 */}
-      {packagesError ? (
-        <StateError
-          error={packagesError}
-          title={t('install.packagesLoadFail')}
-          onRetry={() => { void loadPackages(); }}
-          style={{ marginBottom: 24 }}
-        />
-      ) : null}
-
-      {/* UI 打磨（用户反馈）：去掉 maxWidth 900——宽屏右侧留大片空白，改随内容区全宽 */}
-      {/* V5：向导的**步骤感**。
-          此前结构是「一条横向 Steps + 下面线性堆叠的 10 张 antd Card」：Steps 只有
-          一个 current 高亮，滚过一屏后「我在第几步」完全丢失；每张卡片还各自带
-          投影，读起来像十块互不相干的表单。
-          现在：外层 `cdp-wizard` 是两列网格——左列纵向 Steps 常驻（sticky，带
-          每一步的一行说明），右列只放**当前步**的卡片。因为 5 个 step 分支是
-          同层兄弟（`{currentStep === n && <Card/>}`），它们会自动落到第二列，
-          不需要给分支包新容器（也就不动任何条件渲染语义）。
-          `<1200px` 退回单列、Steps 回到顶部横条。 */}
       <div className="cdp-wizard">
-        <div className="cdp-wizard-steps">
-          {/* antd 6 起 `direction` 已 deprecated（控制台 warn），纵向轨用
-              `orientation`。窄屏（<980px）退回横向 Steps：纵向 5 行在 390px 下
-              要占掉 260px 首屏高度，而横向条只占一行——步骤感保留，正文先露出。 */}
-          <Steps
-            orientation={screens.lg ? 'vertical' : 'horizontal'}
-            current={currentStep}
-            items={[
-              { title: t('install.step1'), icon: <DesktopOutlined /> },
-              { title: t('install.step2'), icon: <DownloadOutlined /> },
-              { title: t('install.step3'), icon: <KeyOutlined /> },
-              { title: t('install.step4'), icon: <CodeOutlined /> },
-              { title: t('install.step5'), icon: <CheckCircleOutlined /> },
-            ]}
-          />
-        </div>
+        <InstallProgress current={currentStep} finished={!!foundExecutor} onBack={goBack}
+          busy={checkingBaseline || generatingCmd || loadingSharedToken || downloadingPackage} />
         <div className="cdp-wizard-main">
+          {packagesError && currentStep <= 1 ? (
+            <StateError error={packagesError} title={t('install.packagesLoadFail')}
+              onRetry={() => { void loadPackages(); }} style={{ marginBottom: 12 }} />
+          ) : null}
 
       {/* Step 0: 系统要求 */}
       {currentStep === 0 && (
@@ -568,13 +550,13 @@ export default function ExecutorInstallWizardPage() {
             {t('install.reqIntro')}
           </Paragraph>
 
-          <div style={{ marginBottom: 20 }}>
+          <ul className="install-requirements">
             <ReqRow label={t('install.req1Label')} note={t('install.req1Note')} />
             <ReqRow label={t('install.req2Label')} note={t('install.req2Note')} />
             <ReqRow label={t('install.req3Label')} note={t('install.req3Note')} />
             <ReqRow label={t('install.req4Label')} note={t('install.req4Note', { url: adminApiUrl })} />
             <ReqRow label={t('install.req5Label')} note={t('install.req5Note')} />
-          </div>
+          </ul>
 
           <Alert
             type="info"
@@ -585,12 +567,12 @@ export default function ExecutorInstallWizardPage() {
           />
 
           <Divider />
-          <Space>
+          <div className="install-actions">
             <Button onClick={() => navigate('/executors')}>{t('install.cancel')}</Button>
-            <Button type="primary" onClick={() => setCurrentStep(1)}>
+            <Button type="primary" disabled={!!packagesError} onClick={() => setCurrentStep(1)}>
               {t('install.next')}
             </Button>
-          </Space>
+          </div>
         </Card>
       )}
 
@@ -602,11 +584,12 @@ export default function ExecutorInstallWizardPage() {
             {t('install.selectDesc')}
           </Paragraph>
 
-<Spin spinning={loadingPackages}>
+          <Spin spinning={loadingPackages}>
             <Row gutter={[16, 16]}>
               <Col xs={24} sm={12}>
                 <Text strong style={{ display: 'block', marginBottom: 6 }}>{t('install.type')}</Text>
                 <Select
+                  aria-label={t('install.type')}
                   placeholder={t('install.typePlaceholder')}
                   style={{ width: '100%' }}
                   value={selectedType}
@@ -625,6 +608,7 @@ export default function ExecutorInstallWizardPage() {
               <Col xs={24} sm={12}>
                 <Text strong style={{ display: 'block', marginBottom: 6 }}>{t('install.platform')}</Text>
                 <Select
+                  aria-label={t('install.platform')}
                   placeholder={t('install.platformPlaceholder')}
                   style={{ width: '100%' }}
                   value={selectedPlatform}
@@ -672,14 +656,14 @@ export default function ExecutorInstallWizardPage() {
                   {matchedPackage.changelog && (
                     <Col span={24}>
                       <Text type="secondary">{t('install.changelog')}</Text>
-                      <div><Text style={{ wordBreak: 'break-all' }}>{matchedPackage.changelog}</Text></div>
+                      <div><Text>{matchedPackage.changelog}</Text></div>
                     </Col>
                   )}
                 </Row>
               </Card>
             )}
 
-            {!loadingPackages && packages.length === 0 && (
+            {!packagesError && !loadingPackages && packages.length === 0 && (
               <Alert
                 type="warning"
                 title={t('install.noPackages')}
@@ -699,22 +683,12 @@ export default function ExecutorInstallWizardPage() {
           </Spin>
 
           <Divider />
-          {/* P1-22（UX 审计）：基线拉取失败时在此显式提示——不推进第 5 步
-              （拿不到基线就会把已有执行器误判成"本次新装"并打绿勾）。 */}
-          {baselineError && (
-            <Alert
-              type="error"
-              showIcon
-              style={{ marginBottom: 16 }}
-              title={t('install.baselineFail')}
-            />
-          )}
-          <Space>
-            <Button onClick={() => setCurrentStep(0)}>{t('install.prev')}</Button>
-            <Button type="primary" disabled={!matchedPackage} onClick={handleStep1Next}>
+          <div className="install-actions">
+            <Button onClick={() => goBack(0)}>{t('install.prev')}</Button>
+            <Button type="primary" disabled={!matchedPackage || !!packagesError} onClick={handleStep1Next}>
               {t('install.next')}
             </Button>
-          </Space>
+          </div>
         </Card>
       )}
 
@@ -727,20 +701,7 @@ export default function ExecutorInstallWizardPage() {
           </Paragraph>
 
           <Card size="small" style={{ background: token.colorFillQuaternary, marginBottom: 20 }}>
-            <Row gutter={16}>
-              <Col span={8}>
-                <Text type="secondary">{t('install.package')}</Text>
-                <div><Text strong>{selectedPackage.name}</Text></div>
-              </Col>
-              <Col span={8}>
-                <Text type="secondary">{t('install.version')}</Text>
-                <div><Text strong>{selectedPackage.version}</Text></div>
-              </Col>
-              <Col span={8}>
-                <Text type="secondary">{t('install.platformCol')}</Text>
-                <div><Text strong>{platformLabels[selectedPackage.platform] ?? selectedPackage.platform}</Text></div>
-              </Col>
-            </Row>
+            <PackageSummary pkg={selectedPackage} platform={platformLabels[selectedPackage.platform] ?? selectedPackage.platform} />
           </Card>
 
           <Alert
@@ -759,14 +720,15 @@ export default function ExecutorInstallWizardPage() {
             <Paragraph type="secondary" style={{ marginBottom: 12 }}>
               {t('install.tokenDesc')}
             </Paragraph>
-{loadingSharedToken ? (
+            {loadingSharedToken ? (
               <Spin size="small" />
             ) : sharedToken ? (
-              <Space wrap>
+              <div className="install-token">
                 <Input
                   readOnly
+                  aria-label={t('install.tokenShared')}
                   value={sharedTokenVisible ? sharedToken : '•'.repeat(Math.min(sharedToken.length, 64))}
-                  style={{ width: 420, maxWidth: '100%', fontFamily: 'monospace' }}
+                  style={{ minWidth: 0, fontFamily: 'monospace' }}
                 />
                 <Button size="small"
                   aria-label={sharedTokenVisible ? t('install.tokenHide') : t('install.tokenShow')}
@@ -786,7 +748,7 @@ export default function ExecutorInstallWizardPage() {
                     {t('install.copy')}
                   </Button>
                 )}
-              </Space>
+              </div>
             ) : (
               <Alert
                 type="warning"
@@ -805,8 +767,9 @@ export default function ExecutorInstallWizardPage() {
           </Card>
 
           <Divider />
-          <Space>
-            <Button onClick={() => setCurrentStep(1)}>{t('install.prev')}</Button>
+          {commandError && <Alert type="error" showIcon title={t('install.getCmdFail')} />}
+          <div className="install-actions">
+            <Button disabled={generatingCmd || loadingSharedToken} onClick={() => goBack(1)}>{t('install.prev')}</Button>
             <Button
               type="primary"
               icon={<KeyOutlined />}
@@ -818,7 +781,7 @@ export default function ExecutorInstallWizardPage() {
             >
               {t('install.getCmd')}
             </Button>
-          </Space>
+          </div>
         </Card>
       )}
 
@@ -827,26 +790,25 @@ export default function ExecutorInstallWizardPage() {
       {currentStep === 3 && installCmd && selectedPackage && (
         <Card>
           <Title level={5} style={{ marginTop: 0 }}>{t('install.step4Title')}</Title>
-          <Paragraph type="secondary">
-            {t('install.step4Desc')}
-          </Paragraph>
+          {!isManualPlatform && <Paragraph type="secondary">{t('install.step4Desc')}</Paragraph>}
+          {!isManualPlatform && (
+            <Alert
+              type="success"
+              showIcon
+              icon={<CheckCircleOutlined />}
+              title={t('install.cmdGenerated')}
+              description={t('install.cmdGeneratedDesc')}
+              style={{ marginBottom: 24 }}
+            />
+          )}
 
-          <Alert
-            type="success"
-            showIcon
-            icon={<CheckCircleOutlined />}
-            title={t('install.cmdGenerated')}
-            description={t('install.cmdGeneratedDesc')}
-            style={{ marginBottom: 24 }}
-          />
-
-          <Space orientation="vertical" style={{ width: '100%' }} size={20}>
+          <div className="install-instructions">
             {/* DEEP-AUDIT B·1.2：一键脚本（curl|bash install.sh）仅 Linux 可用——
                 windows/darwin 分支改为「桌面安装包 + 手动部署指引」，不再展示
                 一条在该平台必然 exit 1 的命令。 */}
             {!isManualPlatform && (
             <div>
-              <Space style={{ marginBottom: 8 }}>
+              <Space wrap style={{ marginBottom: 8 }}>
                 <Text strong>{t('install.oneClickCmd')}</Text>
                 <Tag color="green">{t('install.recommend')}</Tag>
               </Space>
@@ -870,30 +832,7 @@ export default function ExecutorInstallWizardPage() {
                 style={{ background: token.colorFillQuaternary, marginBottom: 16 }}
                 title={<Space><DesktopOutlined /><Text strong>{t('install.manualPlatform.pkgTitle')}</Text></Space>}
               >
-                <Row gutter={16}>
-                  <Col span={8}>
-                    <Text type="secondary">{t('install.package')}</Text>
-                    <div><Text strong>{selectedPackage.name}</Text></div>
-                  </Col>
-                  <Col span={8}>
-                    <Text type="secondary">{t('install.version')}</Text>
-                    <div><Text strong>{selectedPackage.version}</Text></div>
-                  </Col>
-                  <Col span={8}>
-                    <Text type="secondary">{t('install.platformCol')}</Text>
-                    <div><Text strong>{platformLabels[selectedPackage.platform] ?? selectedPackage.platform}</Text></div>
-                  </Col>
-                  {selectedPackage.checksum && (
-                    <Col span={24} style={{ marginTop: 8 }}>
-                      <Text type="secondary">{t('install.sha256')}</Text>
-                      <div>
-                        <Text code copyable style={{ fontSize: 12, wordBreak: 'break-all' }}>
-                          {selectedPackage.checksum}
-                        </Text>
-                      </div>
-                    </Col>
-                  )}
-                </Row>
+                <PackageSummary pkg={selectedPackage} checksum platform={platformLabels[selectedPackage.platform] ?? selectedPackage.platform} />
                 <Button
                   icon={<DownloadOutlined />}
                   loading={downloadingPackage}
@@ -924,6 +863,7 @@ export default function ExecutorInstallWizardPage() {
                   注册会成功、列表显示在线、第 5 步打绿勾，但任务永不执行。 */}
               <Text strong style={{ display: 'block', marginBottom: 6 }}>{t('install.networkMode')}</Text>
               <Radio.Group
+                aria-label={t('install.networkMode')}
                 value={networkMode}
                 onChange={(e) => setNetworkMode(e.target.value as 'push' | 'pull')}
                 style={{ marginBottom: 8 }}
@@ -952,29 +892,32 @@ export default function ExecutorInstallWizardPage() {
               <CodeBlock code={envVarBlock} label={t('install.envBlockLabel')} />
             </div>
 
-            <Alert
-              type="warning"
-              showIcon
-              title={t('install.noteTitle')}
-              description={t('install.noteDesc')}
-            />
-          </Space>
+            {!isManualPlatform && (
+              <Alert type="warning" showIcon title={t('install.noteTitle')} description={t('install.noteDesc')} />
+            )}
+          </div>
 
-<Divider />
-          <Space>
-            <Button icon={<DownloadOutlined />} onClick={handleReset}>{t('install.reinstall')}</Button>
-            <Button type="primary" onClick={handleGoToStep4}>{t('install.nextAwait')}</Button>
-          </Space>
+          <Divider />
+          {baselineError && <Alert type="error" showIcon title={t('install.baselineFail')} />}
+          <div className="install-actions">
+            <Button disabled={checkingBaseline} onClick={handleReset}>{t('install.reinstall')}</Button>
+            <Button type="primary" loading={checkingBaseline} onClick={handleGoToStep4}>
+              {baselineError ? t('install.redetect') : t('install.nextAwait')}
+            </Button>
+          </div>
         </Card>
       )}
 
       {/* Step 4: 验证执行器上线 */}
       {currentStep === 4 && (
         <Card>
-          <Title level={5} style={{ marginTop: 0 }}>{t('install.step5Title')}</Title>
-          <Paragraph type="secondary">
+          <Title level={5} style={{ marginTop: 0 }}>
+            {polling && !pollError ? t('install.step5Title') : t('install.step5')}
+          </Title>
+          {polling && !pollError && <Paragraph type="secondary">
             {t('install.step5Desc')}
-          </Paragraph>
+          </Paragraph>}
+          {baselineError && !foundExecutor && <Alert type="error" showIcon title={t('install.baselineFail')} />}
 
           {/* UIAUD-B1-P1-2：轮询请求失败 → 页内可见错误态 + 手动重试（重取基线
               并重启检测）。此时转圈停显——「等待执行器上线」与「检测请求失败」
@@ -996,7 +939,7 @@ export default function ExecutorInstallWizardPage() {
             <div style={{ textAlign: 'center', padding: '40px 0' }}>
               <Spin size="large" indicator={<SyncOutlined spin style={{ fontSize: 48, color: token.colorPrimary }} />} />
               <div style={{ marginTop: 20, color: token.colorTextSecondary, fontSize: 15 }}>{t('install.awaiting')}</div>
-              <div style={{ marginTop: 8, color: token.colorTextQuaternary, fontSize: 13 }}>
+              <div style={{ marginTop: 8, color: token.colorTextSecondary, fontSize: 13 }}>
                 {/* P2-2（UI 审计）：总窗口由词条 {{total}} 承载（300s），不再与
                     POLL_TIMEOUT_MS 各说各话——旧词条硬编码「/ 60 秒」与 300s
                     超时窗口矛盾，用户在第 61 秒会以为已经超时。 */}
@@ -1057,12 +1000,13 @@ export default function ExecutorInstallWizardPage() {
           )}
 
           <Divider />
-          <Space>
+          <div className="install-actions">
             {!foundExecutor && (
-              <Button onClick={() => { stopPolling(); setCurrentStep(3); }}>{t('install.prevStep')}</Button>
+              <Button disabled={checkingBaseline} onClick={() => goBack(3)}>{t('install.prevStep')}</Button>
             )}
             {pollTimedOut && (
               <Button
+                loading={checkingBaseline}
                 onClick={() => {
                   // 「重新检测」必须**重取基线**，否则用户在超时后又装好了执行器，
                   // 也会因为基线是旧的而被当成"已存在"、永远检测不到。
@@ -1078,7 +1022,7 @@ export default function ExecutorInstallWizardPage() {
             >
               {t('install.gotoList')}
             </Button>
-          </Space>
+          </div>
         </Card>
       )}
         </div>

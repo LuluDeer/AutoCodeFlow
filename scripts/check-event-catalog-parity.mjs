@@ -296,23 +296,37 @@ function mutateOpenapi(text, kind) {
  * 变成 0 处，**selftest 自己先红**——判据没坏，坏的是夹具。派生之后目录再扩容
  * 也只需后端改一处，夹具自动跟上。引号同样从生成物取（openapi-typescript 不同
  * 版本可能用单/双引号），不假定具体字符。
+ *
+ * 2026-12-28：`api-types.ts` 里除 `eventTypes: (...)[]` 外，还有 `eventType?: ...`
+ * 也完整列举了同一批事件名。夹具若只替换 `"execution.killed"` / 末项 token，
+ * 会命中 2 处而触发 `replaceOnce` 的「锚点 2 处」失败。现在两个变体都锚在
+ * **完整的 `eventTypes: (...)[]` 联合表达式**上（`uniqueMatch` 保证它恰好 1 处），
+ * 既不跳过断言，也不依赖事件名在文件里只出现一次。
  */
 const API_TYPES_UNION = (() => {
   const text = readText(REPO_DEFAULT, FILES.apiTypes);
   const m = text.match(/eventTypes:\s*\(([\s\S]*?)\)\[\]/);
-  const matches = m ? [...m[1].matchAll(/["']([^"']+)["']/g)] : [];
-  const names = matches.map((x) => x[1]);
+  const tokens = m ? [...m[1].matchAll(/["']([^"']+)["']/g)] : [];
+  const names = tokens.map((x) => x[1]);
   if (names.length === 0) {
     throw new Error("selftest 夹具：api-types 里找不到 eventTypes union");
   }
-  const quote = matches[0][0][0];
-  const last = names[names.length - 1];
-  const token = `${quote}${last}${quote}`;
+  const quote = tokens[0][0][0];
+  const killToken = `${quote}execution.killed${quote}`;
+  const bodyStart = m[0].indexOf(m[1]);
+  const header = m[0].slice(0, bodyStart);
+  const footer = m[0].slice(bodyStart + m[1].length);
+  const literals = tokens.map((x) => x[0]);
+  if (!literals.includes(killToken)) {
+    throw new Error("selftest 夹具：api-types eventTypes union 缺 execution.killed");
+  }
   return {
     quote,
-    last,
-    from: token,
-    to: `${token} | ${quote}extra.event${quote}`,
+    from: m[0],
+    removeTo:
+      header + literals.filter((s) => s !== killToken).join(" | ") + footer,
+    addTo:
+      header + [...literals, `${quote}extra.event${quote}`].join(" | ") + footer,
   };
 })();
 
@@ -348,8 +362,8 @@ const CASES = [
       {
         file: FILES.apiTypes,
         kind: "replace",
-        from: `${API_TYPES_UNION.quote}execution.killed${API_TYPES_UNION.quote}`,
-        to: "",
+        from: API_TYPES_UNION.from,
+        to: API_TYPES_UNION.removeTo,
       },
     ],
     expectStatus: 1,
@@ -362,7 +376,7 @@ const CASES = [
         file: FILES.apiTypes,
         kind: "replace",
         from: API_TYPES_UNION.from,
-        to: API_TYPES_UNION.to,
+        to: API_TYPES_UNION.addTo,
       },
     ],
     expectStatus: 1,

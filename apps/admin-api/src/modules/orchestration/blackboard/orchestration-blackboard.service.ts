@@ -1,14 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
@@ -116,12 +108,16 @@ function normalizeActor(
   actor: RequestUser | null | undefined,
 ): NormalizedActor {
   if (!actor || typeof actor !== "object") {
-    throw new ForbiddenException("Authenticated caller context is required.");
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: "Authenticated caller context is required.",
+    });
   }
   if (isApiKeyUser(actor)) {
     const userId = parsePositiveInt(actor.userId);
     if (userId === null) {
-      throw new ForbiddenException("Invalid API key principal identity.");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Invalid API key principal identity.",
+      });
     }
     return {
       userId,
@@ -131,7 +127,9 @@ function normalizeActor(
   }
   const userId = parsePositiveInt(actor.id);
   if (userId === null) {
-    throw new ForbiddenException("Invalid user principal identity.");
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: "Invalid user principal identity.",
+    });
   }
   return {
     userId,
@@ -177,9 +175,9 @@ function formatConfidenceForStorage(
 ): string | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 1) {
-    throw new BadRequestException(
-      "confidence must be a finite number between 0 and 1.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "confidence must be a finite number between 0 and 1.",
+    });
   }
   return raw.toFixed(3);
 }
@@ -189,9 +187,9 @@ function validateEntryKind(raw: unknown): BlackboardEntryKind {
     typeof raw !== "string" ||
     !(BLACKBOARD_ENTRY_KINDS as readonly string[]).includes(raw)
   ) {
-    throw new BadRequestException(
-      `Invalid entryKind: expected one of ${BLACKBOARD_ENTRY_KINDS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Invalid entryKind: expected one of ${BLACKBOARD_ENTRY_KINDS.join(", ")}.`,
+    });
   }
   return raw as BlackboardEntryKind;
 }
@@ -202,9 +200,9 @@ function validateReviewVerdict(raw: unknown): BlackboardReviewVerdict | null {
     typeof raw !== "string" ||
     !(BLACKBOARD_REVIEW_VERDICTS as readonly string[]).includes(raw)
   ) {
-    throw new BadRequestException(
-      `Invalid reviewVerdict: expected one of ${BLACKBOARD_REVIEW_VERDICTS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Invalid reviewVerdict: expected one of ${BLACKBOARD_REVIEW_VERDICTS.join(", ")}.`,
+    });
   }
   return raw as BlackboardReviewVerdict;
 }
@@ -212,9 +210,9 @@ function validateReviewVerdict(raw: unknown): BlackboardReviewVerdict | null {
 function validateExpectedVersion(raw: unknown): number | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) {
-    throw new BadRequestException(
-      "expectedVersion must be a non-negative integer.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "expectedVersion must be a non-negative integer.",
+    });
   }
   return raw;
 }
@@ -224,9 +222,9 @@ function validateProducerEmployeeId(
 ): string | null {
   if (raw === null || raw === undefined || raw === "") return null;
   if (!isUuidShape(raw)) {
-    throw new BadRequestException(
-      "producerEmployeeId must be a valid UUID string.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "producerEmployeeId must be a valid UUID string.",
+    });
   }
   return raw;
 }
@@ -302,9 +300,9 @@ export class OrchestrationBlackboardService {
     const entryKey = normalizeBlackboardKey(key);
     const row = await this.entryRepo.findOne({ where: { runId, entryKey } });
     if (!row) {
-      throw new NotFoundException(
-        `Blackboard entry "${entryKey}" was not found for run ${runId}.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Blackboard entry "${entryKey}" was not found for run ${runId}.`,
+      });
     }
     return this.toView(row);
   }
@@ -423,9 +421,9 @@ export class OrchestrationBlackboardService {
 
       if (!existing) {
         if (expectedVersion !== undefined && expectedVersion !== 0) {
-          throw new ConflictException(
-            `Optimistic version conflict for blackboard key "${entryKey}": expected version ${expectedVersion}, actual version 0 (entry does not exist).`,
-          );
+          throw new AppError("STATUS_CONFLICT", {
+            detail: `Optimistic version conflict for blackboard key "${entryKey}": expected version ${expectedVersion}, actual version 0 (entry does not exist).`,
+          });
         }
 
         const now = new Date();
@@ -460,16 +458,16 @@ export class OrchestrationBlackboardService {
               const latest = await this.entryRepo.findOne({
                 where: { runId, entryKey },
               });
-              throw new ConflictException(
-                `Optimistic version conflict for blackboard key "${entryKey}": expected version 0, actual version ${latest?.version ?? 1}.`,
-              );
+              throw new AppError("STATUS_CONFLICT", {
+                detail: `Optimistic version conflict for blackboard key "${entryKey}": expected version 0, actual version ${latest?.version ?? 1}.`,
+              });
             }
             if (attempt + 1 < maxAttempts) {
               continue;
             }
-            throw new ConflictException(
-              `Concurrent write conflict while creating blackboard key "${entryKey}".`,
-            );
+            throw new AppError("STATUS_CONFLICT", {
+              detail: `Concurrent write conflict while creating blackboard key "${entryKey}".`,
+            });
           }
           throw err;
         }
@@ -500,9 +498,9 @@ export class OrchestrationBlackboardService {
         expectedVersion !== undefined &&
         existing.version !== expectedVersion
       ) {
-        throw new ConflictException(
-          `Optimistic version conflict for blackboard key "${entryKey}": expected version ${expectedVersion}, actual version ${existing.version}.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Optimistic version conflict for blackboard key "${entryKey}": expected version ${expectedVersion}, actual version ${existing.version}.`,
+        });
       }
 
       const nextVersion = existing.version + 1;
@@ -546,16 +544,16 @@ export class OrchestrationBlackboardService {
           const latest = await this.entryRepo.findOne({
             where: { runId, entryKey },
           });
-          throw new ConflictException(
-            `Optimistic version conflict for blackboard key "${entryKey}": expected version ${expectedVersion}, actual version ${latest?.version ?? "unknown"}.`,
-          );
+          throw new AppError("STATUS_CONFLICT", {
+            detail: `Optimistic version conflict for blackboard key "${entryKey}": expected version ${expectedVersion}, actual version ${latest?.version ?? "unknown"}.`,
+          });
         }
         if (attempt + 1 < maxAttempts) {
           continue;
         }
-        throw new ConflictException(
-          `Concurrent write conflict while updating blackboard key "${entryKey}".`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `Concurrent write conflict while updating blackboard key "${entryKey}".`,
+        });
       }
 
       const updated: OrchestrationBlackboardEntry =
@@ -586,9 +584,9 @@ export class OrchestrationBlackboardService {
       return this.toView(updated);
     }
 
-    throw new ConflictException(
-      `Concurrent write conflict for blackboard key "${entryKey}".`,
-    );
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `Concurrent write conflict for blackboard key "${entryKey}".`,
+    });
   }
 
   async deleteEntry(
@@ -598,9 +596,10 @@ export class OrchestrationBlackboardService {
   ): Promise<BlackboardDeleteResponseDto> {
     const caller = await this.assertRunAccess(runId, actor, "write");
     if (!caller.isAdmin) {
-      throw new ForbiddenException(
-        "Only administrators may delete orchestration blackboard entries.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Only administrators may delete orchestration blackboard entries.",
+      });
     }
 
     const entryKey = normalizeBlackboardKey(key);
@@ -608,16 +607,16 @@ export class OrchestrationBlackboardService {
       where: { runId, entryKey },
     });
     if (!existing) {
-      throw new NotFoundException(
-        `Blackboard entry "${entryKey}" was not found for run ${runId}.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Blackboard entry "${entryKey}" was not found for run ${runId}.`,
+      });
     }
 
     const result = await this.entryRepo.delete({ id: existing.id });
     if ((result.affected ?? 0) === 0) {
-      throw new NotFoundException(
-        `Blackboard entry "${entryKey}" was not found for run ${runId}.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Blackboard entry "${entryKey}" was not found for run ${runId}.`,
+      });
     }
 
     await this.writeAudit({
@@ -692,11 +691,12 @@ export class OrchestrationBlackboardService {
       }
     }
 
-    throw new ForbiddenException(
-      mode === "write"
-        ? `Caller does not have write access to orchestration run ${runId}.`
-        : `Caller does not have access to orchestration run ${runId}.`,
-    );
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail:
+        mode === "write"
+          ? `Caller does not have write access to orchestration run ${runId}.`
+          : `Caller does not have access to orchestration run ${runId}.`,
+    });
   }
 
   private toView(row: OrchestrationBlackboardEntry): BlackboardEntryViewDto {

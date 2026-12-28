@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type EntityManager, In, type Repository } from "typeorm";
 
@@ -292,7 +286,9 @@ export class OrchestrationBlueprintsService {
     const blueprint = findBuiltinBlueprintBySlug(slug);
     if (!blueprint) {
       const display = typeof slug === "string" ? slug.trim() : "";
-      throw new NotFoundException(`编排蓝图不存在：${display || "<empty>"}`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `编排蓝图不存在：${display || "<empty>"}`,
+      });
     }
     return blueprint;
   }
@@ -600,9 +596,9 @@ export class OrchestrationBlueprintsService {
         ? existing.spec.blueprintSlug
         : null;
     if (existingSlug !== blueprint.slug) {
-      throw new ConflictException(
-        `dedupeKey "${existing.dedupeKey}" 已被其他编排图占用`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `dedupeKey "${existing.dedupeKey}" 已被其他编排图占用`,
+      });
     }
 
     const [nodeCount, edgeCount] = await Promise.all([

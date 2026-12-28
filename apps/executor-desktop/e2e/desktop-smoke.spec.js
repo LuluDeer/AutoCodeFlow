@@ -9,6 +9,7 @@
 // 运行方式（Linux 冒烟，CI windows job 同 spec 同入口）：
 //   cd apps/executor-desktop && npm run build && npx playwright test
 //     --config=e2e/playwright.config.js e2e/desktop-smoke.spec.js
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 // Round17：递归收集桥面（含 acfConsole.* 嵌套方法），防"加到嵌套对象里顶层键不变"的假绿。
@@ -298,9 +299,9 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       // 窄窗侧栏收成图标轨时标签只落在 accessible name 上，故按可访问名定位状态页。
       await expect(win.getByRole('tab', { name: '状态监控' })).toBeAttached();
       const bodyText = (await win.textContent('body')) || '';
-      // 新 IA 状态页（OverviewPage）把日志区命名为「日志尾翼」、入口为「日志中心」；
-      // 断言意图不变：主窗口必须真实渲染日志区，而非只有背景色。
-      expect(bodyText).toContain('日志尾翼');
+      // OverviewPage（952c9a020）把 overview.logs.title 从「日志尾翼」改为「最近日志」，
+      // 入口仍是「日志中心」。断言意图不变：主窗口必须真实渲染日志区，而非只有背景色。
+      expect(bodyText).toContain('最近日志');
       expect(bodyText).toContain('日志中心');
     } finally {
       await app.close();

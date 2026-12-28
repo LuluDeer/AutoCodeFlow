@@ -11,7 +11,7 @@ import type { TFunction } from 'i18next';
 import type { AgentSession } from '../../api/agent';
 import AgentIncidentCause from '../../components/AgentIncidentCause';
 import { incidentCause, incidentTitleWithTaskName } from '../../utils/incident';
-import { agentKindLabel } from '../../utils/agent-label';
+import { agentKindLabel, sessionTriggerLabel } from './sessionLabels';
 import { formatDateTime } from '../../utils/timeFormat';
 import { needsApprovalBadge, statusTag, usageOf } from './SessionColumns';
 import { batchRowDisabledTitle, batchRowSelectable, batchSessionLabel } from './sessionBatch';
@@ -45,8 +45,8 @@ export default function AgentSessionsMobileList({
   return (
     <>
       {rows.map((s) => (
-        <Card key={s.id} size="small">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+        <Card key={s.id} size="small" className="as-card" data-selected={selectedIds?.has(s.id)}>
+          <div className="as-card-head">
             {onToggleSelect && (
               <Checkbox
                 data-testid={`session-batch-mobile-check-${s.id}`}
@@ -58,21 +58,21 @@ export default function AgentSessionsMobileList({
               />
             )}
             <div style={{ flex: 1, minWidth: 0 }}>
-              <Text strong ellipsis style={{ display: 'block' }}>
+              <Text strong className="as-card-title">
                 {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
               </Text>
               {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
                 <AgentIncidentCause session={s} prefix />
               </Text>}
             </div>
-          </div>
-          <div className="cx-status-strip" style={{ marginTop: 6 }}>
             {statusTag(s.status, t)}
+          </div>
+          <div className="as-card-meta">
             {needsApprovalBadge(s, pendingApprovalIds) && (
               <span className="cx-pill cx-pill--warning">{t('agents.approvalBadge')}</span>
             )}
-            <Tag style={{ marginInlineEnd: 0 }}>{agentKindLabel(s.kind, t)}</Tag>
-            {s.triggerSource && <Tag style={{ marginInlineEnd: 0 }}>{s.triggerSource}</Tag>}
+            <span>{agentKindLabel(s.kind, t)}</span>
+            {s.triggerSource && <span className="as-trigger">{sessionTriggerLabel(s.triggerSource, t)}</span>}
             {readAssignedToUserId(s) !== null && (
               <Tag
                 color="cyan"
@@ -85,11 +85,9 @@ export default function AgentSessionsMobileList({
               </Tag>
             )}
           </div>
-          <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>{usageOf(s, t)}</div>
-          <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-            {t('agents.col.startedAt_colon')}{formatDateTime(s.startedAt)}
-          </div>
-          <div style={{ marginTop: 8 }}>
+          <div className="as-card-usage">{t('agents.col.usage')} · {usageOf(s, t)}</div>
+          <div className="as-card-foot">
+            <span>{t('agents.col.startedAt_colon')}{formatDateTime(s.startedAt)}</span>
             <Button size="small" onClick={() => onSelect(s.id)}>
               {t('sops.view')}
             </Button>

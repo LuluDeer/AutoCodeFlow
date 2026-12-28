@@ -1,12 +1,8 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import {
@@ -144,15 +140,18 @@ export class AgentReplayDryRunService {
       !Number.isSafeInteger(upToStepSeq) ||
       upToStepSeq < 1
     ) {
-      throw new BadRequestException("upToStepSeq 必须是 >= 1 的正整数");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "upToStepSeq 必须是 >= 1 的正整数",
+      });
     }
 
     const overrideProviderRef = (dto.overrideProviderRef ?? "").trim() || null;
     if (overrideProviderRef && /[/#]/.test(overrideProviderRef)) {
       if (!parseProviderModelVariant(overrideProviderRef)) {
-        throw new BadRequestException(
-          "overrideProviderRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "overrideProviderRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
+        });
       }
     }
 
@@ -165,9 +164,9 @@ export class AgentReplayDryRunService {
         overrideTemperature < 0 ||
         overrideTemperature > 2)
     ) {
-      throw new BadRequestException(
-        "overrideTemperature 必须位于 [0, 2] 区间内",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "overrideTemperature 必须位于 [0, 2] 区间内",
+      });
     }
 
     const overrideSystemPrompt = (dto.overrideSystemPrompt ?? "").trim();
@@ -179,18 +178,18 @@ export class AgentReplayDryRunService {
     ]);
 
     if (steps.length === 0) {
-      throw new BadRequestException(
-        "该会话尚无历史步骤，无法执行 What-If 回放",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "该会话尚无历史步骤，无法执行 What-If 回放",
+      });
     }
     const hasTarget = steps.some((s) => s.seq === upToStepSeq);
     if (!hasTarget) {
       const seqs = steps.map((s) => s.seq);
       const minSeq = seqs[0];
       const maxSeq = seqs[seqs.length - 1];
-      throw new BadRequestException(
-        `步骤序号 upToStepSeq=${upToStepSeq} 不存在（可用范围：${minSeq}..${maxSeq}）`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `步骤序号 upToStepSeq=${upToStepSeq} 不存在（可用范围：${minSeq}..${maxSeq}）`,
+      });
     }
 
     const reconstructed = reconstructDryRunMessages(

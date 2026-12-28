@@ -767,6 +767,40 @@ test('中栏渲染：加载更多/摘要/仅已加载声明/状态筛选/既有�
   assert.ok(idle.ui().includes('task-board-progress'), '既有任务板挂载不得删除');
 });
 
+test('会话详情默认收起历史，展开筛选后收起和重开仍保留查询', () => {
+  const center = mountCenter();
+  const toggle = () => walk(center.render()).find((n) => n.props?.['data-testid'] === 'employee-history-toggle');
+  const panelId = toggle().props['aria-controls'];
+  assert.ok(panelId);
+  const panel = () => walk(center.render()).find((n) => n.props?.id === panelId);
+  assert.equal(toggle().props['aria-expanded'], false);
+  assert.equal(panel().props.hidden, true);
+  toggle().props.onClick();
+  assert.equal(toggle().props['aria-expanded'], true);
+  assert.equal(panel().props.hidden, false);
+  findByTypeName(center.render(), 'Input')[0].props.onChange({ target: { value: 'weekly' } });
+  toggle().props.onClick();
+  toggle().props.onClick();
+  assert.equal(findByTypeName(center.render(), 'Input')[0].props.value, 'weekly');
+});
+
+test('首条消息：选词/换行/空草稿/忙碌时不误发，普通回车只发送一次', () => {
+  let sent = 0;
+  const press = (overrides, event) => {
+    const center = mountCenter({ openSessionId: null, draft: '派活', onStartDraft: () => { sent++; }, ...overrides });
+    const input = walk(center.render()).find((n) => n.props?.['data-testid'] === 'employee-new-draft');
+    input.props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {}, ...event });
+  };
+  press({}, { nativeEvent: { isComposing: true } });
+  press({}, { keyCode: 229 });
+  press({}, { shiftKey: true });
+  press({ busy: 'start' });
+  press({ draft: '  ' });
+  assert.equal(sent, 0);
+  press({});
+  assert.equal(sent, 1);
+});
+
 test('中栏过滤：无匹配与「真没有会话」区分，可一键清除', () => {
   const center = mountCenter();
   let markup = center.ui();

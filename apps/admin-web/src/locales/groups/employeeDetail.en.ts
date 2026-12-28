@@ -4,6 +4,7 @@ export default {
   'empDetail.back': 'Back to list',
   'empDetail.refresh': 'Refresh',
   'empDetail.title': 'Employee details',
+  'empDetail.allSections': 'All employee sections',
   'empDetail.notFound': 'Employee does not exist or has been archived',
   'empDetail.loadFail': 'Failed to load employee',
   'empDetail.archivedNotice': 'This employee is archived: scheduled triggers are disabled, and no new versions can be created or published. Existing versions remain readable.',

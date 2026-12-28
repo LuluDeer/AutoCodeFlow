@@ -13,7 +13,6 @@ import {
   Post,
   Query,
   Res,
-  ServiceUnavailableException,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -28,6 +27,7 @@ import {
 } from "@nestjs/swagger";
 import type { Response } from "express";
 
+import { AppError } from "../../common/errors/app-error";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
@@ -385,7 +385,9 @@ export class CostAttributionController {
 
   private requireForecast(): BudgetForecastService {
     if (!this.forecast) {
-      throw new ServiceUnavailableException("预算燃尽预测服务未装配");
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: "预算燃尽预测服务未装配",
+      });
     }
     return this.forecast;
   }

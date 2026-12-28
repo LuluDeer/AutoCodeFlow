@@ -130,7 +130,27 @@ html[data-theme='dark'],
   border: 1px solid var(--acf-color-border);
 }
 
+.acf-plan-bar--compact-inline {
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  border-radius: 0;
+  flex-shrink: 0;
+}
+
+.acf-plan-bar--compact-inline .acf-plan-bar__header {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.acf-plan-bar--compact-inline .acf-plan-toggle__btn {
+  min-height: 22px;
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+
 .acf-plan-bar--plan {
+  width: 100%;
   padding: 4px;
   border-radius: 12px;
   background-color: var(--acf-plan-frame-bg);
@@ -139,6 +159,7 @@ html[data-theme='dark'],
 }
 
 .acf-plan-bar--approved {
+  width: 100%;
   padding: 4px;
   border-radius: 12px;
   background-color: var(--acf-plan-approved-bg);

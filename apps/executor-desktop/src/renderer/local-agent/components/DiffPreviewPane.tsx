@@ -258,7 +258,7 @@ function DiffFileCard({
             <button
               type="button"
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
+                'inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
                 copied
                   ? 'bg-success-soft text-success font-medium'
                   : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
@@ -491,7 +491,7 @@ interface DiffViewToggleProps {
 
 function DiffViewToggle({ viewMode, onChange }: DiffViewToggleProps): React.JSX.Element {
   const buttonClass = (active: boolean): string => cn(
-    'inline-flex h-5 items-center gap-1 rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+    'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
     active ? 'bg-card text-fg-primary shadow-2xs' : 'text-fg-muted hover:text-fg-primary',
   );
   return (
@@ -578,7 +578,7 @@ function DiffFindBar({
       </span>
       <button
         type="button"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        className="inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
         data-testid="diff-find-prev"
         aria-label={diffFindT('diffFind.prev')}
         title={diffFindT('diffFind.prev')}
@@ -589,7 +589,7 @@ function DiffFindBar({
       </button>
       <button
         type="button"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        className="inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
         data-testid="diff-find-next"
         aria-label={diffFindT('diffFind.next')}
         title={diffFindT('diffFind.next')}
@@ -600,7 +600,7 @@ function DiffFindBar({
       </button>
       <button
         type="button"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+        className="inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
         data-testid="diff-find-close"
         aria-label={diffFindT('diffFind.close')}
         title={diffFindT('diffFind.close')}
@@ -925,7 +925,7 @@ export function DiffPreviewPane({
           {entries.length > 1 ? (
             <button
               type="button"
-              className="shrink-0 rounded-md px-2 py-0.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex min-h-[var(--control-h-xs)] shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               data-testid="diff-toggle-all"
               onClick={handleToggleAll}
             >

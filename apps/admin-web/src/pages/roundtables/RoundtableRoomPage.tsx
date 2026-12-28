@@ -85,7 +85,7 @@ import {
 } from '../../api/roundtables';
 import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
-import { PageCanvas, SectionBlock } from '../../components/ui/page-kit';
+import { PageCanvas } from '../../components/ui/page-kit';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
 import { isCanceledRequest, showApiError } from '../../utils/error';
@@ -452,23 +452,29 @@ export function RoundtableRoomPage() {
   }, [selectedId, loadDetail, detailGuard, minutesGuard]);
 
   const filteredRooms = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = (searchQuery ?? '').trim().toLowerCase();
     if (!q) return rooms;
-    return rooms.filter(
-      (room) =>
-        room.title.toLowerCase().includes(q) ||
-        room.topic.toLowerCase().includes(q) ||
-        room.participants.some(
+    return rooms.filter((room) => {
+      const participants = Array.isArray(room?.participants)
+        ? room.participants
+        : [];
+      return (
+        (typeof room?.title === 'string' ? room.title : '').toLowerCase().includes(q) ||
+        (typeof room?.topic === 'string' ? room.topic : '').toLowerCase().includes(q) ||
+        participants.some(
           (p) =>
-            p.displayName.toLowerCase().includes(q) ||
-            p.roleLabel.toLowerCase().includes(q),
-        ),
-    );
+            (typeof p?.displayName === 'string' ? p.displayName : '').toLowerCase().includes(q) ||
+            (typeof p?.roleLabel === 'string' ? p.roleLabel : '').toLowerCase().includes(q),
+        )
+      );
+    });
   }, [rooms, searchQuery]);
 
   const sortedParticipants = useMemo<RoundtableParticipantDto[]>(() => {
-    if (!detail) return [];
-    return [...detail.participants].sort((a, b) => a.sortOrder - b.sortOrder);
+    if (!detail || !Array.isArray(detail.participants)) return [];
+    return [...detail.participants].sort(
+      (a, b) => (a?.sortOrder ?? 0) - (b?.sortOrder ?? 0),
+    );
   }, [detail]);
 
   const participantByEmployeeId = useMemo(() => {
@@ -488,7 +494,7 @@ export function RoundtableRoomPage() {
   );
 
   const visibleTurns = useMemo<RoundtableTurnDto[]>(() => {
-    if (!detail) return [];
+    if (!detail || !Array.isArray(detail.turns)) return [];
     if (!focusedEmployeeId) return detail.turns;
     return detail.turns.filter((turn) => turn.employeeId === focusedEmployeeId);
   }, [detail, focusedEmployeeId]);
@@ -504,7 +510,10 @@ export function RoundtableRoomPage() {
   );
 
   const isMaxRoundsReached =
-    detail != null && detail.currentRound >= detail.maxRounds;
+    detail != null &&
+    typeof detail.maxRounds === 'number' &&
+    detail.maxRounds > 0 &&
+    (detail.currentRound ?? 0) >= detail.maxRounds;
   const canSendMessage =
     detail != null && detail.status === 'active' && !isMaxRoundsReached;
 
@@ -574,15 +583,21 @@ export function RoundtableRoomPage() {
 
       setDetail((prev) => {
         if (!prev || prev.id !== targetRoomId) return prev;
-        const existingIds = new Set(prev.turns.map((t) => t.id));
-        const appended = [res.humanTurn, ...res.dispatchedTurns].filter(
-          (t) => !existingIds.has(t.id),
+        const prevTurns = Array.isArray(prev.turns) ? prev.turns : [];
+        const existingIds = new Set(prevTurns.map((t) => t.id));
+        const dispatched = Array.isArray(res.dispatchedTurns) ? res.dispatchedTurns : [];
+        const appended = [res.humanTurn, ...dispatched].filter(
+          (t): t is RoundtableTurnDto => Boolean(t) && !existingIds.has(t.id),
         );
         return {
           ...prev,
           ...res.room,
-          participants: res.participants,
-          turns: [...prev.turns, ...appended],
+          participants: Array.isArray(res.participants)
+            ? res.participants
+            : Array.isArray(prev.participants)
+              ? prev.participants
+              : [],
+          turns: [...prevTurns, ...appended],
         };
       });
       setDraftContent('');
@@ -1001,14 +1016,24 @@ export function RoundtableRoomPage() {
 
         <div className="acf-rt-workspace">
           {/* ── Left Sidebar: Roundtable Room List ── */}
-          <SectionBlock
-            title={bi(`圆桌列表 (${total})`, `Roundtables (${total})`)}
-            description={bi(
-              '按状态筛选进行中或已结案的技术评审室。',
-              'Filter active or concluded technical roundtable rooms.',
-            )}
-            testId="roundtable-sidebar"
+          <section
+            className="acf-section-block acf-section-block--plain"
+            data-testid="roundtable-sidebar"
+            style={{ minWidth: 0 }}
           >
+            <div className="acf-section-block__header">
+              <div className="acf-section-block__heading">
+                <h3 className="acf-section-block__title">
+                  {bi(`圆桌列表 (${total})`, `Roundtables (${total})`)}
+                </h3>
+                <p className="acf-section-block__desc">
+                  {bi(
+                    '按状态筛选进行中或已结案的技术评审室。',
+                    'Filter active or concluded technical roundtable rooms.',
+                  )}
+                </p>
+              </div>
+            </div>
             <div className="acf-rt-sidebar-filters">
               <Segmented
                 block
@@ -1062,6 +1087,12 @@ export function RoundtableRoomPage() {
               >
                 {filteredRooms.map((room) => {
                   const isSelected = room.id === selectedId;
+                  const roomRound = room.currentRound ?? 0;
+                  const roomMaxRounds = room.maxRounds ?? 0;
+                  const roomParticipants =
+                    room.participantCount ??
+                    (Array.isArray(room.participants) ? room.participants.length : 0);
+                  const roomTurns = room.turnCount ?? 0;
                   return (
                     <button
                       key={room.id}
@@ -1082,7 +1113,7 @@ export function RoundtableRoomPage() {
                           <Tag>{moderatorModeLabel(room.moderatorMode, bi)}</Tag>
                         </Space>
                         <span className="acf-rt-mono-pill">
-                          {`R${room.currentRound}/${room.maxRounds}`}
+                          {`R${roomRound}/${roomMaxRounds}`}
                         </span>
                       </div>
                       <div className="acf-rt-room-card-title">{room.title}</div>
@@ -1090,8 +1121,8 @@ export function RoundtableRoomPage() {
                       <div className="acf-rt-room-card-meta">
                         <span>
                           {bi(
-                            `${room.participantCount} 位员工 · ${room.turnCount} 条发言`,
-                            `${room.participantCount} employees · ${room.turnCount} turns`,
+                            `${roomParticipants} 位员工 · ${roomTurns} 条发言`,
+                            `${roomParticipants} employees · ${roomTurns} turns`,
                           )}
                         </span>
                         <span>{formatShortTime(room.updatedAt)}</span>
@@ -1101,7 +1132,7 @@ export function RoundtableRoomPage() {
                 })}
               </div>
             )}
-          </SectionBlock>
+          </section>
 
           {/* ── Right Stage: Header + Sticky Dispatch Strip + Turn Thread + Composer ── */}
           <div className="acf-rt-stage" data-testid="roundtable-stage">
@@ -1148,8 +1179,8 @@ export function RoundtableRoomPage() {
                       </Tag>
                       <span className="acf-rt-mono-pill">
                         {bi(
-                          `轮次 ${detail.currentRound} / ${detail.maxRounds}`,
-                          `Round ${detail.currentRound} / ${detail.maxRounds}`,
+                          `轮次 ${detail.currentRound ?? 0} / ${detail.maxRounds ?? 0}`,
+                          `Round ${detail.currentRound ?? 0} / ${detail.maxRounds ?? 0}`,
                         )}
                       </span>
                     </div>
@@ -1495,8 +1526,8 @@ export function RoundtableRoomPage() {
                       type="warning"
                       showIcon
                       title={bi(
-                        `已达到最大讨论轮次 (${detail.maxRounds} 轮)，请结案并沉淀 SHA-256 决议纪要。`,
-                        `Maximum round limit (${detail.maxRounds}) reached. Conclude the roundtable to persist SHA-256 minutes.`,
+                        `已达到最大讨论轮次 (${detail.maxRounds ?? 0} 轮)，请结案并沉淀 SHA-256 决议纪要。`,
+                        `Maximum round limit (${detail.maxRounds ?? 0}) reached. Conclude the roundtable to persist SHA-256 minutes.`,
                       )}
                       action={
                         canManage ? (

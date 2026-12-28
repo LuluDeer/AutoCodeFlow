@@ -20,10 +20,12 @@ import { formatDateTime, formatDuration } from '../utils/timeFormat';
 import { EXECUTION_TAG_COLOR } from '../utils/status-color';
 import { failureReasonLabel } from '../utils/failure-reason-label';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useListTableCompact } from './task-list/useListTableCompact';
 import ProjectRecentMobileList from './project-detail/ProjectRecentMobileList';
 import '../i18n';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
+import './projects/project-overview.css';
 
 const { Text } = Typography;
 
@@ -58,6 +60,7 @@ export default function ProjectDetailPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const compact = useListTableCompact() && !isMobile;
 
   const entityQuery = useQuery({
     queryKey: queryKeys.projects.detail(id),
@@ -112,8 +115,11 @@ export default function ProjectDetailPage() {
       dataIndex: 'taskName',
       key: 'taskName',
       ellipsis: { showTitle: false },
-      render: (v: string) => (
-        <Text ellipsis={{ tooltip: v }} style={{ display: 'block' }}>{v}</Text>
+      render: (v: string, row: ProjectSummaryRecentFailure) => (
+        <div className="project-summary-name">
+          <strong>{v}</strong>
+          {compact && row.errorMessage && <span>{row.errorMessage}</span>}
+        </div>
       ),
     },
     {
@@ -127,7 +133,7 @@ export default function ProjectDetailPage() {
       title: t('projects.detail.recentFailures.col.reason'),
       dataIndex: 'failureReason',
       key: 'failureReason',
-      width: 150,
+      width: compact ? 144 : 150,
       render: (v: string | null | undefined) =>
         v ? <Tag>{failureReasonLabel(v, t)}</Tag> : <Text type="secondary">—</Text>,
     },
@@ -135,6 +141,7 @@ export default function ProjectDetailPage() {
       title: t('projects.detail.recentFailures.col.message'),
       dataIndex: 'errorMessage',
       key: 'errorMessage',
+      hidden: compact,
       ellipsis: { showTitle: false },
       render: (v: string | null | undefined) =>
         v ? (
@@ -156,7 +163,7 @@ export default function ProjectDetailPage() {
       title: t('projects.detail.recentFailures.col.duration'),
       dataIndex: 'duration',
       key: 'duration',
-      width: 110,
+      width: compact ? 94 : 110,
       render: (v: number | null | undefined) =>
         formatDuration(v, t),
     },
@@ -168,9 +175,7 @@ export default function ProjectDetailPage() {
       dataIndex: 'taskName',
       key: 'taskName',
       ellipsis: { showTitle: false },
-      render: (v: string) => (
-        <Text ellipsis={{ tooltip: v }} style={{ display: 'block' }}>{v}</Text>
-      ),
+      render: (v: string) => <strong className="project-summary-name">{v}</strong>,
     },
     {
       title: t('projects.detail.recentActivity.col.status'),
@@ -247,7 +252,7 @@ export default function ProjectDetailPage() {
   ];
 
   return (
-    <div className="cx-page cx-list-page sys-page">
+    <div className="cx-page cx-list-page sys-page project-overview">
       <PageHeader
         title={title}
         description={entity?.description ?? undefined}
@@ -308,7 +313,7 @@ export default function ProjectDetailPage() {
               size="small"
               columns={failureColumns}
               dataSource={failures}
-              scroll={{ x: 860 }}
+              scroll={{ x: compact ? 640 : 860 }}
               pagination={false}
               locale={{ emptyText: recentEmpty(t('projects.detail.recentFailures.empty')) }}
             />

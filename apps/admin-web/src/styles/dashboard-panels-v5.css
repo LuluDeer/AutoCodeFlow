@@ -118,8 +118,8 @@
 
 .dash5-row-time {
   flex: 0 0 auto;
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -197,7 +197,7 @@
 
 .dash5-meter-label {
   flex: 0 0 auto;
-  width: 34px;
+  min-width: 34px;
   color: var(--cx-ink-3);
   font-size: 11px;
   white-space: nowrap;
@@ -275,19 +275,19 @@
      卡片读起来仍是一条完整的「指标 + 口径」面板。 */
   margin-top: auto;
   padding-top: var(--space-sm);
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.dash5-latency-foot--muted { color: var(--cx-ink-3); }
+.dash5-latency-foot--muted { color: var(--cx-ink-2); }
 
 /* ── 北极星（管理员业务结果带） ───────────────────────────────────────── */
 
 .dash5-ns {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: 12px;
   min-width: 0;
 }
 
@@ -300,8 +300,8 @@
 }
 
 .dash5-ns-asof {
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -310,7 +310,7 @@
   align-items: center;
   gap: 6px;
   color: var(--cx-ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -321,15 +321,15 @@
 }
 
 .dash5-ns-hint {
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 12px;
   cursor: help;
 }
 
 .dash5-ns-note {
   margin-inline-start: auto;
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
@@ -381,8 +381,8 @@
 .dash5-ns-label {
   /* 1024 三列并排时 proxy 列只有 ~140px：允许折两行，不省略成「…」
      （验收口径：1024 宽无文字截断）；1440 下仍是单行。 */
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -420,15 +420,15 @@
 .dash5-ns-proxy .dash5-ns-value { color: var(--cx-ink-2); }
 
 .dash5-ns-extra {
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
 .dash5-ns-guard {
-  margin-top: 2px;
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  margin-top: 4px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
 }
 
 .dash5-ns-guard > summary {
@@ -437,8 +437,8 @@
   min-height: 24px;
   cursor: pointer;
   list-style: none;
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
   line-height: 1.5;
 }
 
@@ -455,18 +455,18 @@
 .dash5-ns-reasons {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   padding-top: var(--space-xs);
 }
 
 .dash5-ns-reason {
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.5;
 }
 
 .dash5-empty-note {
-  color: var(--cx-ink-3);
-  font-size: 11px;
+  color: var(--cx-ink-2);
+  font-size: 12px;
 }
 
 .dash5-ns-warnings {
@@ -479,16 +479,17 @@
 .dash5-ns-warning {
   margin: 0;
   color: var(--cx-warn);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.5;
 }
 
 .dash5-ns-footer {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  padding-top: var(--space-xs);
+  margin-top: 2px;
+  padding-top: 10px;
   border-top: 1px solid var(--cx-border);
 }
 

@@ -97,8 +97,14 @@ export function KnowledgeBasePage() {
         page,
         pageSize: PAGE_SIZE,
       });
-      setDocs(pageData.data);
-      setTotal(pageData.total);
+      const fallbackItems = (pageData as unknown as { items?: KbDoc[] })?.items;
+      const nextDocs = Array.isArray(pageData?.data)
+        ? pageData.data
+        : Array.isArray(fallbackItems)
+          ? fallbackItems
+          : [];
+      setDocs(nextDocs);
+      setTotal(typeof pageData?.total === 'number' ? pageData.total : nextDocs.length);
     } catch (err) {
       setLoadError(err);
       showApiError(err, t('knowledgeBase.loadFailed'));
@@ -116,8 +122,10 @@ export function KnowledgeBasePage() {
     projectsApi
       .list()
       .then((rows) => {
-        if (!cancelled)
-          setProjects(rows.map((p) => ({ id: p.id, name: p.name })));
+        if (!cancelled) {
+          const list = Array.isArray(rows) ? rows : [];
+          setProjects(list.map((p) => ({ id: p.id, name: p.name })));
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -126,14 +134,20 @@ export function KnowledgeBasePage() {
   }, []);
 
   const folders = useMemo(() => {
+    if (!Array.isArray(docs)) return [];
     const set = new Set<string>();
-    for (const d of docs) if (d.folder) set.add(d.folder);
+    for (const d of docs) if (d?.folder) set.add(d.folder);
     return [...set].sort();
   }, [docs]);
 
   const allTags = useMemo(() => {
+    if (!Array.isArray(docs)) return [];
     const set = new Set<string>();
-    for (const d of docs) d.tags.forEach((tg) => set.add(tg));
+    for (const d of docs) {
+      if (Array.isArray(d?.tags)) {
+        d.tags.forEach((tg) => set.add(tg));
+      }
+    }
     return [...set].sort();
   }, [docs]);
 
@@ -415,11 +429,13 @@ export function KnowledgeBasePage() {
                       title={
                         <Space wrap>
                           <span>{doc.title}</span>
-                          <Tag>
-                            {t(`knowledgeBase.visibility.${doc.visibility}`)}
-                          </Tag>
+                          {doc.visibility ? (
+                            <Tag>
+                              {t(`knowledgeBase.visibility.${doc.visibility}`)}
+                            </Tag>
+                          ) : null}
                           <SensitivityTag value={doc.sensitivity} />
-                          {doc.tags.map((tg) => (
+                          {(Array.isArray(doc.tags) ? doc.tags : []).map((tg) => (
                             <Tag key={tg}>{tg}</Tag>
                           ))}
                         </Space>

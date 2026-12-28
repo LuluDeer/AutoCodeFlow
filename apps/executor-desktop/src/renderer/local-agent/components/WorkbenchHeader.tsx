@@ -241,6 +241,11 @@ function useWorkbenchHeaderMoreMenu(
       label: lt('localWb4.header.more.copyWorkspace'),
       run: () => copyHeaderValue(workspaceName),
     }] : []),
+    ...(sessionWorkspaceRoot && sessionWorkspaceRoot !== workspaceName ? [{
+      id: 'copy-path',
+      label: lt('localWb4.header.more.copyPath'),
+      run: () => copyHeaderValue(sessionWorkspaceRoot),
+    }] : []),
     ...(sessionWorkspaceRoot ? [{
       id: 'reveal',
       label: lt('localWb4.header.more.reveal'),
@@ -264,6 +269,7 @@ function useWorkbenchHeaderMoreMenu(
           moreOpen && 'bg-card-selected text-fg-primary',
         )}
         data-testid="wb-header-more"
+        tooltipSide="left"
         aria-label={lt('localWb4.header.more.aria')}
         label={lt('localWb4.header.more.aria')}
         title={lt('localWb4.header.more.aria')}
@@ -280,12 +286,17 @@ function useWorkbenchHeaderMoreMenu(
       {moreOpen ? (
         <div
           ref={moreMenuRef}
-          className="app-no-drag absolute right-0 top-full z-40 mt-1 w-56 rounded-xl border border-border-default bg-popover p-1 shadow-lg"
+          className="app-no-drag absolute right-0 top-full z-40 mt-1 max-h-[min(75vh,32rem)] w-[min(300px,60cqw)] overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-1 shadow-lg"
           role="menu"
           data-testid="wb-header-more-menu"
           aria-label={lt('localWb4.header.more.aria')}
           onKeyDown={onMoreMenuKeyDown}
         >
+          <div role="presentation" className="mb-1 space-y-1 border-b border-border-subtle p-2 text-ui-sm [overflow-wrap:anywhere]">
+            <strong className="block font-semibold text-fg-primary">{session.title}</strong>
+            {sessionWorkspaceRoot ? <div className="font-mono text-ui-xs text-fg-muted">{sessionWorkspaceRoot}</div> : null}
+            {session.branch ? <div className="font-mono text-ui-xs text-fg-secondary">{session.branch}</div> : null}
+          </div>
           {moreItems.map((item, index) => (
             <button
               key={item.id}
@@ -293,9 +304,9 @@ function useWorkbenchHeaderMoreMenu(
               role="menuitem"
               tabIndex={index === moreActiveIndex ? 0 : -1}
               data-testid={`wb-header-more-${item.id}`}
-              className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
+              className="flex min-h-[30px] w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
               onFocus={() => setMoreActiveIndex(index)}
-              onClick={() => { item.run(); setMoreOpen(false); }}
+              onClick={() => { setMoreOpen(false); moreButtonRef.current?.focus(); item.run(); }}
             >
               {item.label}
             </button>
@@ -360,7 +371,7 @@ export default function WorkbenchHeader({
     <button
       type="button"
       className={cn(
-        'wb-conn-pill inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-ui-sm text-fg-muted transition-colors cursor-pointer select-none',
+        'wb-conn-pill inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1.5 rounded-md border px-2 text-ui-sm text-fg-muted transition-colors cursor-pointer select-none',
         connectionOpen
           ? 'border-border-default bg-card text-fg-primary shadow-2xs'
           : 'border-transparent bg-transparent hover:bg-menu-hover hover:text-fg-primary',
@@ -374,13 +385,13 @@ export default function WorkbenchHeader({
       onClick={onToggleConnection}
     >
       <StatusDot tone={dotTone} />
-      <span className="hidden max-w-[14rem] truncate @min-[48rem]/head:inline-block">{connectionText}</span>
+      <span className="hidden max-w-[14rem] truncate @min-[62rem]/head:inline-block">{connectionText}</span>
     </button>
   );
 
   return (
     <header
-      className="wb-head app-drag @container/head flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle/80 bg-panel px-3"
+      className="wb-head app-drag @container/head flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle/80 bg-panel px-3"
       onDoubleClick={chrome?.onTitlebarDoubleClick}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -422,14 +433,7 @@ export default function WorkbenchHeader({
             onClick={onToggleRail}
           >
             <PanelLeft className="size-4" />
-            <span className="hidden @min-[40rem]/head:inline">{lt('localWb4.action.sessions')}</span>
-            {pendingApprovals > 0 ? (
-              <span className="inline-flex items-center rounded-full bg-warning-soft px-1.5 text-ui-xs font-semibold text-warning tabular-nums">
-                {pendingApprovals > 99 ? '99+' : pendingApprovals}
-              </span>
-            ) : hasSession ? null : (
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-            )}
+            <span className="hidden @min-[46rem]/head:inline">{lt('localWb4.action.sessions')}</span>
           </Button>
         ) : null}
 
@@ -455,7 +459,7 @@ export default function WorkbenchHeader({
                 className="wb-header-workspace hidden min-w-0 max-w-[24%] shrink-0 items-center gap-1 text-ui-xs text-fg-subtle @min-[22rem]/session:inline-flex"
                 data-testid="wb-header-workspace"
                 aria-label={lt('localWb4.header.workspaceContext.aria')}
-                title={workspaceName}
+                title={session.workspaceRoot || workspaceName}
               >
                 <span aria-hidden="true">·</span>
                 <span className="min-w-0 max-w-[16rem] truncate">{workspaceName}</span>
@@ -485,7 +489,7 @@ export default function WorkbenchHeader({
           </div>
         ) : (
           <div className="wb-head-brand flex min-w-0 items-center gap-2">
-            <Sparkles className="hidden size-4 shrink-0 text-fg-subtle @min-[40rem]/head:block" aria-hidden="true" />
+            <Sparkles className="hidden size-4 shrink-0 text-fg-subtle @min-[46rem]/head:block" aria-hidden="true" />
             <strong className="truncate text-ui-base font-semibold tracking-[-0.01em] text-fg-primary">
               {lt('localWb.title')}
             </strong>
@@ -493,7 +497,7 @@ export default function WorkbenchHeader({
         )}
       </div>
 
-      <div className="wb-head-actions flex shrink-0 items-center gap-0.5 @min-[40rem]/head:gap-1">
+      <div className="wb-head-actions flex shrink-0 items-center gap-1">
         {pendingApprovals > 0 ? (
           <Button
             type="button"
@@ -543,7 +547,7 @@ export default function WorkbenchHeader({
             onClick={onNewSession}
           >
             <Plus className="size-3.5" />
-            <span className="hidden @min-[36rem]/head:inline">{lt('localWb4.action.newSession')}</span>
+            <span className="hidden @min-[46rem]/head:inline">{lt('localWb4.action.newSession')}</span>
           </Button>
         )}
 
@@ -553,7 +557,7 @@ export default function WorkbenchHeader({
         {chrome ? (
           <button
             type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
+            className="inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
             data-testid="wb-command-palette"
             aria-label="⌘K"
             title="⌘K"
