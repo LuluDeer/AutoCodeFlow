@@ -8,6 +8,7 @@
 //    修复后 role=dialog/aria-modal=true，首尾循环且 body 焦点可回收。
 //
 // 运行：cd apps/executor-desktop && npm run test:e2e
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');

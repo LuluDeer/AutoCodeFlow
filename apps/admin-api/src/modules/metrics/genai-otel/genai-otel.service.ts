@@ -1,11 +1,6 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { AppError } from "../../../common/errors/app-error";
 import { getEnvVar } from "../../../config/env";
 import { TracingService } from "../../../common/tracing/tracing.service";
 import {
@@ -431,16 +426,17 @@ export class GenAiOtelService {
   getTraceWaterfall(traceId: string): GenAiTraceWaterfallResponseDto {
     const normalized = normalizeW3cTraceId(traceId);
     if (!normalized) {
-      throw new BadRequestException(
-        "Invalid W3C traceId: expected 32 non-zero hexadecimal characters",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Invalid W3C traceId: expected 32 non-zero hexadecimal characters",
+      });
     }
 
     const spans = this.ring.filter((s) => s.traceId === normalized);
     if (spans.length === 0) {
-      throw new NotFoundException(
-        `GenAI trace "${normalized}" was not found in the active ring buffer`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `GenAI trace "${normalized}" was not found in the active ring buffer`,
+      });
     }
 
     return computeTraceWaterfall(spans);
@@ -457,15 +453,16 @@ export class GenAiOtelService {
     if (dto.traceId) {
       const normalized = normalizeW3cTraceId(dto.traceId);
       if (!normalized) {
-        throw new BadRequestException(
-          "Invalid W3C traceId: expected 32 non-zero hexadecimal characters",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "Invalid W3C traceId: expected 32 non-zero hexadecimal characters",
+        });
       }
       targetSpans = this.ring.filter((s) => s.traceId === normalized);
       if (targetSpans.length === 0) {
-        throw new NotFoundException(
-          `GenAI trace "${normalized}" was not found in the active ring buffer`,
-        );
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `GenAI trace "${normalized}" was not found in the active ring buffer`,
+        });
       }
     } else {
       const grouped = this.groupSpansByTrace();

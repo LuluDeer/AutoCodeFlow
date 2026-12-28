@@ -193,6 +193,7 @@ function extractJsFn(js, name) {
   let composerProps = null;
   const landingModule = loadTs('./components/WorkbenchLanding.tsx', {
     react,
+    '../../i18n': { getRendererLocale: () => 'zh' },
     '../../ui': ui,
     'lucide-react': lucide,
     '../texts': { lt: T },
@@ -431,6 +432,8 @@ function extractJsFn(js, name) {
       eq(wsSearch.props['aria-controls'], wsListbox.props.id, 'combobox aria-controls 指向 listbox');
       eq(wsSearch.props['aria-activedescendant'], wsOptions[0].props.id, 'combobox aria-activedescendant 同步');
       eq(wsSearch.props['aria-expanded'], true, '打开态 aria-expanded=true');
+      wsSearch.props.onKeyDown({ ...keydown('Enter'), nativeEvent: { isComposing: true } });
+      eq(wsLog, [], '工作区搜索时，输入法确认不应触发目录选择');
       const wsTrigger = byTestId(wsTree, 'wb-workspace-picker-trigger')[0];
       let wsTriggerFocused = 0;
       wsTrigger.props.ref.current = { focus() { wsTriggerFocused += 1; } };

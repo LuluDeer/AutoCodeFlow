@@ -375,6 +375,15 @@ describe("R296 approval granted lost-wakeup · real in-process race (e2e)", () =
 
       // ③ pending 单已落库，session 仍 running（被 gate 卡在 markWaiting 门口）。
       const pending = await pollPendingApproval(sessionId);
+      // 生产顺序是 approvals.request（落 pending 单）→ persistAwaiting（写在途台账）
+      // → sessions.markWaiting；只等 pending 单会在台账写慢时先于 markWaiting 返回，
+      // 使 grant 与后续 observedWaitingFor 断言跑在 spy 进门之前。先等 spy 抵门，
+      // 再断言 running 快照，确保竞态窗口真实且确定。
+      await poll(
+        "markWaiting reached gate (main)",
+        async () => observedWaitingFor || undefined,
+        () => true,
+      );
       const gated = await sessionRow(sessionId);
       expect(gated?.status).toBe("running");
 
@@ -493,12 +502,14 @@ describe("R296 approval granted lost-wakeup · real in-process race (e2e)", () =
     const originalMarkWaiting = sessions.markWaiting;
     const originalRun = runtime.run;
     const gate = new Gate(); // 卡 markWaiting（制造 grant 竞态）
+    let markWaitingEntered = false;
     const runGate = new Gate(); // 卡「带 expectWaitingFor 的补偿 job」的执行
     const manualRunGate = new Gate(); // 卡「手动 resume job」的执行（稳定 liveJobs 观察窗口）
 
     jest
       .spyOn(sessions, "markWaiting")
       .mockImplementation(async (id: string, waitingFor: string) => {
+        markWaitingEntered = true;
         await gate.promise;
         return originalMarkWaiting.call(sessions, id, waitingFor);
       });
@@ -540,6 +551,11 @@ describe("R296 approval granted lost-wakeup · real in-process race (e2e)", () =
       sessionIds.push(sessionId);
 
       const pending = await pollPendingApproval(sessionId);
+      await poll(
+        "markWaiting reached gate (coexist)",
+        async () => (markWaitingEntered ? true : undefined),
+        (v) => v,
+      );
       const grant = await post(
         `/agent/sessions/${sessionId}/approvals/${pending.approvalKey}/grant`,
         {},
@@ -704,12 +720,14 @@ describe("R296 approval granted lost-wakeup · real in-process race (e2e)", () =
     const sessions = app.get(AgentSessionService);
     const originalMarkWaiting = sessions.markWaiting;
     const gate = new Gate();
+    let markWaitingEntered = false;
     const probeAddGate = new Gate();
     let compensationAddDone = false;
 
     jest
       .spyOn(sessions, "markWaiting")
       .mockImplementation(async (id: string, waitingFor: string) => {
+        markWaitingEntered = true;
         await gate.promise;
         return originalMarkWaiting.call(sessions, id, waitingFor);
       });
@@ -733,6 +751,11 @@ describe("R296 approval granted lost-wakeup · real in-process race (e2e)", () =
       sessionIds.push(sessionId);
 
       const pending = await pollPendingApproval(sessionId);
+      await poll(
+        "markWaiting reached gate (late-compensation)",
+        async () => (markWaitingEntered ? true : undefined),
+        (v) => v,
+      );
       const grant = await post(
         `/agent/sessions/${sessionId}/approvals/${pending.approvalKey}/grant`,
         {},

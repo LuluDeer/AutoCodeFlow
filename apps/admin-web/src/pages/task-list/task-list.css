@@ -1,0 +1,122 @@
+/* 任务页由文档滚动；主区没有限高，overflow:auto 会让批量条粘在表格末尾。 */
+#main-content:has(> .task-list-page) {
+  overflow: visible !important;
+}
+
+.task-list-page .lpx-task-toolbar {
+  container: task-filters / inline-size;
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+  background: var(--cx-surface);
+}
+
+.task-list-page .lpx-task-toolbar .lpx-task-search.ant-input-affix-wrapper {
+  flex: 1 1 148px;
+  min-width: 0;
+  max-width: none;
+}
+
+.task-list-page .lpx-task-toolbar .lpx-task-filter.ant-select {
+  flex: 0 0 112px;
+  min-width: 0;
+  width: auto;
+}
+
+.task-list-reset.ant-btn { padding-inline: 6px; }
+
+.task-list-views-trigger.ant-btn {
+  max-width: 150px;
+  padding-inline: 10px;
+}
+
+.task-list-views-trigger[aria-expanded='true'] {
+  color: var(--cx-accent-ink);
+  border-color: var(--cx-accent-line);
+  background: var(--cx-accent-soft);
+}
+
+.task-list-views {
+  padding-top: 10px;
+  border-top: 1px solid var(--cx-border);
+}
+
+.task-list-page .cx-panel-foot .lpx-paging-wrap { margin-inline-end: auto; }
+.task-list-page .lpx-paging-wrap .ant-switch::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.task-list-page .lpx-bulkbar {
+  border-radius: var(--cx-radius-lg);
+  padding: 10px 12px;
+  background: var(--cx-surface);
+}
+
+.task-list-page .lpx-bulkbar .ant-btn { min-height: 32px; }
+
+/* 工具组整体换行，避免语言、侧栏折叠和「清除筛选」引起密度开关单独掉行。 */
+@container task-filters (max-width: 930px) {
+  .task-list-page .lpx-task-toolbar .lpx-task-filter.ant-select { flex: 1 1 120px; }
+  .task-list-page .lpx-task-tools-group { margin-inline-start: 0; }
+}
+
+@container task-filters (max-width: 638px) {
+  .task-list-page .lpx-task-toolbar .lpx-task-toolbar-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .task-list-page .lpx-task-toolbar .lpx-task-search.ant-input-affix-wrapper,
+  .task-list-page .lpx-task-tools-group {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .task-list-page .task-list-views-trigger { max-width: none; }
+  .task-list-page .lpx-task-toolbar .lpx-task-search:has(+ .task-list-reset) {
+    grid-column: span 3;
+  }
+  .task-list-page .task-list-reset { justify-self: end; }
+  .task-list-page :is(.task-list-views-trigger, .lpx-task-filter) { grid-column: span 2; }
+}
+
+@container task-filters (max-width: 380px) {
+  .task-list-page .lpx-task-toolbar .lpx-task-search:has(+ .task-list-reset) {
+    grid-column: span 2;
+  }
+  .task-list-page .task-list-reset { grid-column: span 2; }
+}
+
+@media (max-width: 768px) {
+  .task-list-page .lpx-task-toolbar .lpx-task-filter.ant-select { flex-basis: 108px; }
+  .task-list-page .lpx-card-status { flex: none; white-space: nowrap; }
+  .task-list-page .lpx-card-title > a {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    font-size: 14px;
+    /* 单行标题实测 112×21px：保留两行截断语义（不能改成 inline-flex），
+       只用 min-height 把链接盒抬到 24px，文字位置与字号不变。 */
+    min-height: 24px;
+  }
+  .task-list-page .lpx-card-title .lpx-sub { margin-top: 4px; font-weight: 400; }
+  .task-list-page .lpx-card-actions button.ant-btn-icon-only {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+  .task-list-page .lpx-card-actions .anticon { font-size: 16px; }
+  .task-list-page .cx-panel-foot .lpx-paging-wrap { margin-inline: auto 0; }
+}
+
+@media (min-width: 769px) and (max-width: 1060px) {
+  .task-list-page .lpx-bulkbar {
+    gap: 6px;
+    padding: 8px;
+    max-width: 100%;
+  }
+  .task-list-page .lpx-bulkbar .ant-btn { padding-inline: 6px; }
+  .task-list-page .lpx-bulkbar-spacer { display: none; }
+}

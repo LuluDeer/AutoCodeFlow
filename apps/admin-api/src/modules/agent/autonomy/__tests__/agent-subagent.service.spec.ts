@@ -432,7 +432,10 @@ describe("AgentSubagentService · wait（W18）", () => {
     const started = Date.now();
     const out = await svc.waitForResult(
       childId,
-      { timeoutMs: 30, pollIntervalMs: 5 },
+      // 30ms 在 CI 高负载下单次 setTimeout(5) 就可能越过 deadline，
+      // 导致 findById 只轮询 1 次（waitedMs 仍 ≥20，但 >1 断言假红）。
+      // 放宽到 120ms 保持「超时前多次轮询」的契约，不削弱 timedOut 断言。
+      { timeoutMs: 120, pollIntervalMs: 5 },
       undefined,
       parentId,
     );

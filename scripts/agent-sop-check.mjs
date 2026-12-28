@@ -760,6 +760,17 @@ console.log("\n── 2. SopService（发布/指派/澄清/完成）──");
     // 会话打桩：记录创建的会话与状态（澄清复核兜底的 sweep 要按 requireById
     // 读会话状态——测试改写状态来模拟「复核会话失败/成功」）
     const sessionStore = new Map();
+    const sessionRows = new Map();
+    const stepRows = [];
+    const toolCallRows = [];
+    const eventSeqBySession = new Map();
+    const autoResumeCounts = new Map();
+    const TERMINAL = new Set(["succeeded", "failed", "aborted", "budget_exceeded"]);
+    const rowOf = (id, status) => ({
+      ...(sessionRows.get(id) ?? {}),
+      id,
+      status,
+    });
     const svc = new SopService(
       sopRepo,
       verRepo,
@@ -769,6 +780,13 @@ console.log("\n── 2. SopService（发布/指派/澄清/完成）──");
         create: async (input) => {
           const id = `sess-${++opts.sessionSeq || 1}`;
           sessionStore.set(id, "running");
+          sessionRows.set(id, {
+            kind: input.kind,
+            triggerSource: input.triggerSource,
+            parentSessionId: input.parentSessionId ?? null,
+            scopeJson: input.scope,
+            contextJson: input.context,
+          });
           return {
             id,
             kind: input.kind,
@@ -791,6 +809,110 @@ console.log("\n── 2. SopService（发布/指派/澄清/完成）──");
           ids
             .filter((id) => sessionStore.has(id))
             .map((id) => ({ id, status: sessionStore.get(id) })),
+        // 以下方法按生产 AgentSessionService 契约补齐（ADR-027 替身保真守卫）：
+        // SopService 当前只调 create / requireById / findStatusByIds，但守卫按
+        // modules/agent 下生产调用面对齐替身，缺方法会在真机路径上 TypeError。
+        findById: async (id) => {
+          const status = sessionStore.get(id);
+          return status === undefined ? null : rowOf(id, status);
+        },
+        findChildren: async (parentSessionId) =>
+          [...sessionStore.entries()]
+            .filter(
+              ([id]) =>
+                (sessionRows.get(id)?.parentSessionId ?? null) === parentSessionId,
+            )
+            .map(([id, status]) => rowOf(id, status)),
+        list: async (options = {}) => {
+          const items = [...sessionStore.entries()]
+            .map(([id, status]) => rowOf(id, status))
+            .filter(
+              (row) =>
+                (!options.status || row.status === options.status) &&
+                (!options.kind || row.kind === options.kind),
+            );
+          return { items, total: items.length };
+        },
+        listSteps: async (sessionId) =>
+          stepRows.filter((row) => row.sessionId === sessionId),
+        listToolCalls: async (sessionId) =>
+          toolCallRows.filter((row) => row.sessionId === sessionId),
+        appendStep: async (sessionId, input) => {
+          const seq =
+            stepRows.filter((row) => row.sessionId === sessionId).length + 1;
+          const row = {
+            id: `step-${sessionId}-${seq}`,
+            sessionId,
+            seq,
+            role: input.role,
+            content: input.content ?? null,
+            summary: input.summary ?? null,
+            eventSeq: null,
+          };
+          stepRows.push(row);
+          return row;
+        },
+        recordToolCall: async (input) => {
+          const row = {
+            id: `tc-${toolCallRows.length + 1}`,
+            ...input,
+          };
+          toolCallRows.push(row);
+          return row;
+        },
+        updateToolCallByToolCallId: async (
+          sessionId,
+          toolCallId,
+          patch,
+        ) => {
+          const row = toolCallRows.find(
+            (r) => r.sessionId === sessionId && r.toolCallId === toolCallId,
+          );
+          if (!row) return false;
+          Object.assign(row, patch);
+          return true;
+        },
+        tryAppendEvent: async (sessionId) => {
+          const seq = (eventSeqBySession.get(sessionId) ?? 0) + 1;
+          eventSeqBySession.set(sessionId, seq);
+          return seq;
+        },
+        recordContextFold: async () => undefined,
+        getUsage: async () => ({
+          steps: stepRows.length,
+          tokensIn: 0,
+          tokensOut: 0,
+          toolCalls: toolCallRows.length,
+          startedAt: null,
+        }),
+        markRunning: async (id) => {
+          const status = sessionStore.get(id);
+          if (!status || status === "running" || TERMINAL.has(status)) {
+            return false;
+          }
+          sessionStore.set(id, "running");
+          return true;
+        },
+        markWaiting: async (id, waitingFor) => {
+          const status = sessionStore.get(id);
+          if (!status || TERMINAL.has(status)) return;
+          sessionStore.set(id, "waiting_input");
+          const row = sessionRows.get(id);
+          if (row) row.waitingFor = waitingFor;
+        },
+        claimAutoResume: async (id, max = 1) => {
+          const status = sessionStore.get(id);
+          if (!status || TERMINAL.has(status)) return false;
+          const used = autoResumeCounts.get(id) ?? 0;
+          if (used >= max) return false;
+          autoResumeCounts.set(id, used + 1);
+          return true;
+        },
+        finish: async (id, status) => {
+          const current = sessionStore.get(id);
+          if (!current || TERMINAL.has(current)) return;
+          sessionStore.set(id, status);
+        },
       },
       { notify: async (...a) => notifyCalls.push(a) },
       { getStats: () => ({ isLeader: true }) }, // SchedulerService 打桩

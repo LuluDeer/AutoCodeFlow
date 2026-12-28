@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { groupDigits } from '../../utils/number-format';
 import { formatDateTime } from '../../utils/timeFormat';
 import '../../components/markdown/ux-polish-wave57.css';
+import './usage-activity-heatmap.css';
 
 export type HeatmapTier = 0 | 1 | 2 | 3 | 4;
 export type HeatmapMetricMode = 'costUsd' | 'tokens' | 'sessions';
@@ -552,6 +553,61 @@ export interface UsageActivityHeatmapProps {
   className?: string;
 }
 
+interface HeatmapSummaryTilesProps {
+  summary: HeatmapWeeklySummary;
+  copy: HeatmapCopy;
+}
+
+function HeatmapSummaryTiles({ summary, copy }: HeatmapSummaryTilesProps) {
+  return (
+    <div className="acf-w57-heatmap-kpis" data-testid="usage-heatmap-summary">
+      <div className="acf-w57-kpi-tile">
+        <span className="acf-w57-kpi-label">{copy.kpiActiveDays}</span>
+        <span className="acf-w57-kpi-value" data-testid="usage-heatmap-active-days">
+          {summary.activeDays} / {summary.totalDays}
+        </span>
+        <span className="acf-w57-kpi-sub">
+          <FireOutlined style={{ marginInlineEnd: 3 }} aria-hidden="true" />
+          {copy.kpiActiveSub(
+            summary.currentStreakDays,
+            summary.longestStreakDays,
+          )}
+        </span>
+      </div>
+
+      <div className="acf-w57-kpi-tile">
+        <span className="acf-w57-kpi-label">{copy.kpiWeeklySessions}</span>
+        <span className="acf-w57-kpi-value">
+          {formatRate(summary.avgWeeklySessions)}
+        </span>
+        <span className="acf-w57-kpi-sub">
+          {copy.kpiTotalSessions(groupDigits(summary.totalSessions))}
+        </span>
+      </div>
+
+      <div className="acf-w57-kpi-tile">
+        <span className="acf-w57-kpi-label">{copy.kpiWeeklyTokens}</span>
+        <span className="acf-w57-kpi-value">
+          {formatCompactTokens(summary.avgWeeklyTokens)}
+        </span>
+        <span className="acf-w57-kpi-sub">
+          {copy.kpiTotalTokens(formatCompactTokens(summary.totalTokens))}
+        </span>
+      </div>
+
+      <div className="acf-w57-kpi-tile">
+        <span className="acf-w57-kpi-label">{copy.kpiWeeklyCost}</span>
+        <span className="acf-w57-kpi-value">
+          {formatUsd(summary.avgWeeklyCostUsd)}
+        </span>
+        <span className="acf-w57-kpi-sub">
+          {copy.kpiTotalCost(formatUsd(summary.totalCostUsd))}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function UsageActivityHeatmap({
   dailyPoints,
   weeks = 12,
@@ -623,7 +679,7 @@ export default function UsageActivityHeatmap({
 
   return (
     <section
-      className={`acf-w57-heatmap-card${className ? ` ${className}` : ''}`}
+      className={`acf-w57-heatmap-card acf-cost-heatmap-card${className ? ` ${className}` : ''}`}
       data-testid="usage-activity-heatmap"
       data-metric={grid.metric}
       aria-label={copy.gridAria(grid.weeks, grid.summary.totalDays)}
@@ -666,131 +722,95 @@ export default function UsageActivityHeatmap({
         </div>
       </div>
 
-      {/* Weekly KPI summary tiles */}
-      <div className="acf-w57-heatmap-kpis" data-testid="usage-heatmap-summary">
-        <div className="acf-w57-kpi-tile">
-          <span className="acf-w57-kpi-label">{copy.kpiActiveDays}</span>
-          <span className="acf-w57-kpi-value" data-testid="usage-heatmap-active-days">
-            {grid.summary.activeDays} / {grid.summary.totalDays}
-          </span>
-          <span className="acf-w57-kpi-sub">
-            <FireOutlined style={{ marginInlineEnd: 3 }} aria-hidden="true" />
-            {copy.kpiActiveSub(
-              grid.summary.currentStreakDays,
-              grid.summary.longestStreakDays,
-            )}
-          </span>
-        </div>
-
-        <div className="acf-w57-kpi-tile">
-          <span className="acf-w57-kpi-label">{copy.kpiWeeklySessions}</span>
-          <span className="acf-w57-kpi-value">
-            {formatRate(grid.summary.avgWeeklySessions)}
-          </span>
-          <span className="acf-w57-kpi-sub">
-            {copy.kpiTotalSessions(groupDigits(grid.summary.totalSessions))}
-          </span>
-        </div>
-
-        <div className="acf-w57-kpi-tile">
-          <span className="acf-w57-kpi-label">{copy.kpiWeeklyTokens}</span>
-          <span className="acf-w57-kpi-value">
-            {formatCompactTokens(grid.summary.avgWeeklyTokens)}
-          </span>
-          <span className="acf-w57-kpi-sub">
-            {copy.kpiTotalTokens(formatCompactTokens(grid.summary.totalTokens))}
-          </span>
-        </div>
-
-        <div className="acf-w57-kpi-tile">
-          <span className="acf-w57-kpi-label">{copy.kpiWeeklyCost}</span>
-          <span className="acf-w57-kpi-value">
-            {formatUsd(grid.summary.avgWeeklyCostUsd)}
-          </span>
-          <span className="acf-w57-kpi-sub">
-            {copy.kpiTotalCost(formatUsd(grid.summary.totalCostUsd))}
-          </span>
-        </div>
-      </div>
-
-      {/* 12-week × 7-day interactive grid */}
-      <div className="acf-w57-heatmap-scroll">
-        <div className="acf-w57-heatmap-matrix">
-          <div
-            className="acf-w57-heatmap-months"
-            style={{
-              gridTemplateColumns: `repeat(${grid.weeks}, 16px)`,
-            }}
-            aria-hidden="true"
-          >
-            {Array.from({ length: grid.weeks }, (_, w) => (
-              <span key={w} className="acf-w57-heatmap-month-label">
-                {monthByWeek.get(w) ?? ''}
-              </span>
-            ))}
-          </div>
-
-          <div className="acf-w57-heatmap-weekdays" aria-hidden="true">
-            {grid.rowWeekdays.map((dow, rowIdx) => (
-              <span key={rowIdx} className="acf-w57-heatmap-weekday">
-                {rowIdx % 2 === 1 ? copy.weekdays[dow] : ''}
-              </span>
-            ))}
-          </div>
-
-          <div
-            className="acf-w57-heatmap-grid"
-            role="grid"
-            aria-label={copy.gridAria(grid.weeks, grid.summary.totalDays)}
-            style={{
-              gridTemplateColumns: `repeat(${grid.weeks}, 16px)`,
-            }}
-            onMouseLeave={() => setHoveredIndex(null)}
-          >
-            {grid.columns.map((weekCells, weekIdx) => (
+      {/* Balanced 2-column body: 12-week interactive heatmap + 2x2 weekly KPI tiles */}
+      <div className="acf-cost-heatmap-body">
+        <div className="acf-cost-heatmap-grid-panel">
+          <div className="acf-w57-heatmap-scroll">
+            <div className="acf-w57-heatmap-matrix">
               <div
-                key={weekIdx}
-                className="acf-w57-heatmap-week"
-                role="row"
+                className="acf-w57-heatmap-months"
+                style={{
+                  gridTemplateColumns: `repeat(${grid.weeks}, 20px)`,
+                }}
+                aria-hidden="true"
               >
-                {weekCells.map((cell) => {
-                  const isPinned = pinnedIndex === cell.dayIndex;
-                  const isActive = activeIndex === cell.dayIndex;
-                  const ariaLabel = copy.cellAria(
-                    cell.date,
-                    copy.tierLabels[cell.tier],
-                    groupDigits(cell.sessions),
-                    formatCompactTokens(cell.tokens),
-                    formatUsd(cell.costUsd),
-                    cell.topModel,
-                  );
-
-                  return (
-                    <button
-                      key={cell.date}
-                      ref={(el) => {
-                        cellRefs.current[cell.dayIndex] = el;
-                      }}
-                      type="button"
-                      role="gridcell"
-                      className="acf-w57-heat-cell"
-                      data-testid={`usage-heatmap-cell-${cell.date}`}
-                      data-date={cell.date}
-                      data-tier={cell.tier}
-                      data-selected={isActive ? 'true' : 'false'}
-                      aria-label={ariaLabel}
-                      aria-pressed={isPinned}
-                      onMouseEnter={() => setHoveredIndex(cell.dayIndex)}
-                      onFocus={() => setHoveredIndex(cell.dayIndex)}
-                      onClick={() => handleCellClick(cell)}
-                      onKeyDown={(e) => handleCellKeyDown(cell.dayIndex, e)}
-                    />
-                  );
-                })}
+                {Array.from({ length: grid.weeks }, (_, w) => (
+                  <span key={w} className="acf-w57-heatmap-month-label">
+                    {monthByWeek.get(w) ?? ''}
+                  </span>
+                ))}
               </div>
-            ))}
+
+              <div className="acf-w57-heatmap-weekdays" aria-hidden="true">
+                {grid.rowWeekdays.map((dow, rowIdx) => (
+                  <span key={rowIdx} className="acf-w57-heatmap-weekday">
+                    {rowIdx % 2 === 1 ? copy.weekdays[dow] : ''}
+                  </span>
+                ))}
+              </div>
+
+              <div
+                className="acf-w57-heatmap-grid"
+                role="grid"
+                aria-label={copy.gridAria(grid.weeks, grid.summary.totalDays)}
+                style={{
+                  gridTemplateColumns: `repeat(${grid.weeks}, 20px)`,
+                }}
+                onMouseLeave={() => setHoveredIndex(null)}
+              >
+                {grid.columns.map((weekCells, weekIdx) => (
+                  <div
+                    key={weekIdx}
+                    className="acf-w57-heatmap-week"
+                    role="row"
+                  >
+                    {weekCells.map((cell) => {
+                      const isPinned = pinnedIndex === cell.dayIndex;
+                      const isActive = activeIndex === cell.dayIndex;
+                      const ariaLabel = copy.cellAria(
+                        cell.date,
+                        copy.tierLabels[cell.tier],
+                        groupDigits(cell.sessions),
+                        formatCompactTokens(cell.tokens),
+                        formatUsd(cell.costUsd),
+                        cell.topModel,
+                      );
+
+                      return (
+                        // 热力图格 20×20：不能放大（会破坏 25px 网格 pitch）。
+                        // 按 WCAG 2.5.8 Spacing 例外声明紧凑目标：格间 5px gap、
+                        // 相邻中心距 25px ≥ 24px，24px 直径的点击圆互不相交。
+                        <button
+                          key={cell.date}
+                          ref={(el) => {
+                            cellRefs.current[cell.dayIndex] = el;
+                          }}
+                          type="button"
+                          role="gridcell"
+                          className="acf-w57-heat-cell"
+                          data-audit-target="compact"
+                          data-testid={`usage-heatmap-cell-${cell.date}`}
+                          data-date={cell.date}
+                          data-tier={cell.tier}
+                          data-selected={isActive ? 'true' : 'false'}
+                          aria-label={ariaLabel}
+                          aria-pressed={isPinned}
+                          onMouseEnter={() => setHoveredIndex(cell.dayIndex)}
+                          onFocus={() => setHoveredIndex(cell.dayIndex)}
+                          onClick={() => handleCellClick(cell)}
+                          onKeyDown={(e) => handleCellKeyDown(cell.dayIndex, e)}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
+
+        {/* Weekly KPI summary tiles (2x2 balanced grid) */}
+        <HeatmapSummaryTiles summary={grid.summary} copy={copy} />
       </div>
 
       {/* Live tooltip inspector bar + 5-tier legend */}

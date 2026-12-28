@@ -39,6 +39,13 @@ export default function ConfigSearchBox<Id extends string>({
     setActiveIndex(0);
   }, [term]);
 
+  // 焦点留在输入框时浏览器不会替 aria-activedescendant 滚动结果列表。
+  useEffect(() => {
+    if (term && safeIndex >= 0) {
+      wrapRef.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [term, safeIndex]);
+
   useEffect(() => {
     if (term === '') return;
     const onPointerDown = (e: MouseEvent) => {
@@ -70,8 +77,8 @@ export default function ConfigSearchBox<Id extends string>({
           role="combobox"
           aria-expanded={term !== ''}
           aria-autocomplete="list"
-          aria-controls={listboxId}
-          aria-activedescendant={safeIndex >= 0 ? optionIdOf(safeIndex) : undefined}
+          aria-controls={term ? listboxId : undefined}
+          aria-activedescendant={term && safeIndex >= 0 ? optionIdOf(safeIndex) : undefined}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
@@ -94,9 +101,12 @@ export default function ConfigSearchBox<Id extends string>({
         {query !== '' && (
           <button
             type="button"
-            onClick={() => onQueryChange('')}
+            onClick={() => {
+              onQueryChange('');
+              wrapRef.current?.querySelector('input')?.focus();
+            }}
             aria-label={t('cfgx.search.clear')}
-            className="absolute right-2.5 rounded p-0.5 text-fg-muted hover:bg-subtle hover:text-fg-primary transition-colors cursor-pointer"
+            className="absolute right-1 flex size-6 items-center justify-center rounded text-fg-muted hover:bg-subtle hover:text-fg-primary transition-colors cursor-pointer"
           >
             <X className="size-3" aria-hidden="true" />
           </button>
@@ -108,7 +118,7 @@ export default function ConfigSearchBox<Id extends string>({
           id={listboxId}
           role="listbox"
           aria-label={t('cfgx.search.placeholder')}
-          className="absolute left-0 right-0 top-full z-30 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-border-default bg-elevated p-1 shadow-md"
+          className="absolute left-0 top-full z-30 mt-1.5 max-h-[min(24rem,60vh)] w-[max(100%,min(23rem,85vw))] overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-elevated p-1 shadow-md"
         >
           {results.length === 0 ? (
             <div className="px-3 py-5 text-center text-xs text-fg-muted">
@@ -127,9 +137,9 @@ export default function ConfigSearchBox<Id extends string>({
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => onPick(result)}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                  'flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui-xs transition-colors cursor-pointer',
                   index === safeIndex
-                    ? 'bg-subtle text-fg-primary font-medium'
+                    ? 'bg-card-selected text-fg-primary font-semibold inset-ring-1 inset-ring-border-default'
                     : 'text-fg-secondary hover:bg-subtle/60 hover:text-fg-primary',
                 )}
               >
@@ -139,10 +149,10 @@ export default function ConfigSearchBox<Id extends string>({
                   ) : (
                     <SlidersHorizontal className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
                   )}
-                  <span className="truncate">{result.label}</span>
+                  <span className="[overflow-wrap:anywhere]">{result.label}</span>
                 </span>
                 {result.kind === 'field' && (
-                  <span className="shrink-0 rounded bg-subtle px-1.5 py-0.5 text-xs text-fg-muted">
+                  <span className="max-w-[44%] shrink-0 rounded bg-subtle px-1.5 py-0.5 text-ui-xs text-fg-muted">
                     {sectionLabelOf(result.section)}
                   </span>
                 )}

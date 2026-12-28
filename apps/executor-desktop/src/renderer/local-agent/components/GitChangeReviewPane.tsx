@@ -130,8 +130,8 @@ export default function GitChangeReviewPane({
       className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border-subtle bg-panel text-fg-primary"
       data-testid="git-change-review-pane"
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-card px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border-subtle bg-card px-2.5 py-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <FileDiff className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
           <span className="shrink-0 text-ui-sm font-medium text-fg-primary">{tGitDiff('title')}</span>
           <div
@@ -143,7 +143,7 @@ export default function GitChangeReviewPane({
             <button
               type="button"
               className={cn(
-                'inline-flex h-5 items-center rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+                'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
                 !activeStaged
                   ? 'bg-card text-fg-primary shadow-2xs'
                   : 'text-fg-muted hover:text-fg-primary',
@@ -157,7 +157,7 @@ export default function GitChangeReviewPane({
             <button
               type="button"
               className={cn(
-                'inline-flex h-5 items-center rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+                'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
                 activeStaged
                   ? 'bg-card text-fg-primary shadow-2xs'
                   : 'text-fg-muted hover:text-fg-primary',
@@ -185,10 +185,10 @@ export default function GitChangeReviewPane({
             {path || tGitDiff('emptyPath')}
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer disabled:pointer-events-none disabled:opacity-45"
+            className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer disabled:pointer-events-none disabled:opacity-45"
             title={tGitDiff('refresh')}
             aria-label={tGitDiff('refresh')}
             data-testid="git-change-review-refresh"
@@ -200,7 +200,7 @@ export default function GitChangeReviewPane({
           {locateAvailable ? (
             <button
               type="button"
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               title={tGitDiff('locate')}
               data-testid="git-change-review-locate"
               onClick={() => onOpenFile?.(path as string)}
@@ -211,7 +211,7 @@ export default function GitChangeReviewPane({
           {openAvailable ? (
             <button
               type="button"
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               title={tGitDiff('open')}
               data-testid="git-change-review-open"
               onClick={() => onOpenFile?.(path as string)}
@@ -222,7 +222,7 @@ export default function GitChangeReviewPane({
           {onClose ? (
             <button
               type="button"
-              className="inline-flex h-6 items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               title={tGitDiff('close')}
               aria-label={tGitDiff('close')}
               data-testid="git-change-review-close"

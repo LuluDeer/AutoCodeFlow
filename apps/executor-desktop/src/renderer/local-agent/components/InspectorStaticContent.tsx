@@ -42,7 +42,7 @@ export function OverviewContent({ activeSession, selectedProvider, relayReady, o
   const total = usageSum(usageSteps, 'totalTokens');
 
   return (
-    <div className="space-y-2 text-ui-xs">
+    <div className="space-y-2 text-ui-xs [&_h3]:text-ui-sm [&_h3]:font-semibold [&_h3]:text-fg-primary">
       {activeSession.error === SESSION_READ_ERROR_MARKER ? (
         <p
           className="rounded-lg border border-danger/30 bg-danger-soft/40 px-2.5 py-1.5 text-ui-xs text-danger"
@@ -54,7 +54,7 @@ export function OverviewContent({ activeSession, selectedProvider, relayReady, o
       ) : null}
 
       <section className="rounded-lg border border-border-subtle/80 bg-card/60 px-2.5 py-2 space-y-1.5">
-        <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">{t('localWb.inspector.state')}</h3>
+        <h3>{t('localWb.inspector.state')}</h3>
         <dl className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-1">
           <dt className="text-ui-xs text-fg-muted">{t('localWb.inspector.status')}</dt>
           <dd className="flex justify-end"><StatusChip status={activeSession.status} text={t(`localWb.status.${activeSession.status}`)} /></dd>
@@ -68,7 +68,7 @@ export function OverviewContent({ activeSession, selectedProvider, relayReady, o
       </section>
 
       <section className="rounded-lg border border-border-subtle/80 bg-card/60 px-2.5 py-2 space-y-1.5">
-        <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">{tCtx('ctx.usage.title')}</h3>
+        <h3>{lt('localWb4.usage.session')}</h3>
         {steps.length === 0 ? (
           <p className="text-ui-xs text-fg-muted" data-testid="wb-usage-empty">{tCtx('ctx.usage.empty')}</p>
         ) : usageSteps.length === 0 ? (
@@ -78,38 +78,42 @@ export function OverviewContent({ activeSession, selectedProvider, relayReady, o
             <p className="text-ui-xs font-medium text-fg-primary tabular-nums" data-testid="wb-usage-summary">
               {tCtx('ctx.usage.summary', ctxNumber(prompt), ctxNumber(completion), ctxNumber(total))}
             </p>
-            <div className="h-1 w-full overflow-hidden rounded-full bg-subtle">
-              <div
-                className="h-full rounded-full bg-accent transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(6, total ? Math.round((total / 128000) * 100) : 6))}%` }}
-              />
-            </div>
-            <ul className="max-h-32 divide-y divide-border-subtle/50 overflow-y-auto">
-              {usageSteps.map((step) => (
-                <li
-                  key={step.seq}
-                  className="flex items-center justify-between gap-2 py-1 text-ui-xs text-fg-secondary tabular-nums"
-                  data-testid="wb-usage-row"
-                  data-step-seq={step.seq}
-                >
-                  <span className="truncate">
-                    {tCtx(
-                      'ctx.usage.tokens',
-                      ctxNumber(step.usage?.promptTokens),
-                      ctxNumber(step.usage?.completionTokens),
-                      ctxNumber(step.usage?.totalTokens),
-                    )}
-                  </span>
-                  <span className="shrink-0 text-ui-xs text-fg-muted tabular-nums">{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
-                </li>
-              ))}
-            </ul>
+            {/* 累计 token 不是当前上下文占用量，不能推算进度条。 */}
+            {usageSteps.length === 1 ? (
+              <p className="text-fg-muted tabular-nums">{tCtx('ctx.usage.cost', ctxCost(usageSteps[0].usage?.costUsd))}</p>
+            ) : null}
+            <details>
+              <summary className="cursor-pointer rounded-md py-1 text-fg-secondary hover:text-fg-primary">
+                {lt('localWb4.usage.details', usageSteps.length)}
+              </summary>
+              <ul className="max-h-40 divide-y divide-border-subtle overflow-y-auto">
+                {usageSteps.map((step) => (
+                  <li
+                    key={step.seq}
+                    className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5 text-ui-xs text-fg-secondary tabular-nums"
+                    data-testid="wb-usage-row"
+                    data-step-seq={step.seq}
+                  >
+                    <span className="font-medium">#{step.seq}</span>
+                    <span className="text-fg-muted">{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
+                    <span className="w-full">
+                      {tCtx(
+                        'ctx.usage.tokens',
+                        ctxNumber(step.usage?.promptTokens),
+                        ctxNumber(step.usage?.completionTokens),
+                        ctxNumber(step.usage?.totalTokens),
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           </div>
         )}
       </section>
 
       <section className="rounded-lg border border-border-subtle/80 bg-card/60 px-2.5 py-2 space-y-1">
-        <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">{t('localWb.inspector.workspace')}</h3>
+        <h3>{t('localWb.inspector.workspace')}</h3>
         <p className="flex items-center gap-1.5 truncate font-mono text-ui-xs font-medium text-fg-primary" title={activeSession.workspaceRoot}>
           <FolderOpen className="size-3.5 shrink-0 text-fg-muted" />
           <span className="truncate">{activeSession.workspaceRoot.split(/[\\/]/).pop() || activeSession.workspaceRoot}</span>
@@ -119,7 +123,7 @@ export function OverviewContent({ activeSession, selectedProvider, relayReady, o
 
       <section className="rounded-lg border border-border-subtle/80 bg-card/60 px-2.5 py-2 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">{t('localWb.inspector.provider')}</h3>
+          <h3>{t('localWb.inspector.provider')}</h3>
           <Button type="button" variant="ghost" size="xs" className="text-fg-muted hover:text-fg-primary" onClick={onOpenConfig}>
             <Settings className="size-3" />
             {lt('localWb4.action.settings')}

@@ -50,10 +50,11 @@ function checkpointsBasePath(sessionId: string): string {
 export function listCheckpoints(
   sessionId: string,
   signal?: AbortSignal,
+  options?: { skipGlobalToast?: boolean },
 ): Promise<AgentCheckpointDto[]> {
   return client.get<AgentCheckpointDto[]>(
     checkpointsBasePath(sessionId),
-    signal ? { signal } : undefined,
+    signal || options ? { signal, ...options } : undefined,
   );
 }
 
@@ -121,6 +122,7 @@ export function rewindSession(
 export function listSessionBranches(
   sessionId: string,
   signal?: AbortSignal,
+  options?: { skipGlobalToast?: boolean },
 ): Promise<{
   currentSessionId: string;
   rootSessionId: string;
@@ -145,6 +147,6 @@ export function listSessionBranches(
 }> {
   return client.get(
     `/agent/sessions/${encodeURIComponent(sessionId)}/branches`,
-    signal ? { signal } : undefined,
+    signal || options ? { signal, ...options } : undefined,
   );
 }

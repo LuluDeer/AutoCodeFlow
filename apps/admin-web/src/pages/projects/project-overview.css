@@ -1,0 +1,88 @@
+.projects-page .cx-toolbar-search { width: min(100%, 320px); }
+
+@media (max-width: 639px) {
+  .projects-page .cx-toolbar-search { width: 100%; }
+}
+
+.project-summary-name {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.project-summary-name > span:not(.ant-tag) {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--cx-ink-2);
+}
+
+.projects-page .ant-tag { margin-inline-end: 0; }
+.projects-page .project-summary-name .ant-tag { margin-inline-start: 6px; }
+
+.projects-page .project-row-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.projects-page .project-row-actions .ant-btn {
+  padding-inline: 4px;
+  min-height: 30px;
+  gap: 5px;
+}
+
+.projects-page .project-row-actions .ant-btn-link { justify-content: flex-start; }
+.projects-page .project-row-actions .ant-btn-dangerous { background: transparent; border-color: transparent; box-shadow: none; }
+
+.projects-page .project-row-actions .ant-btn-dangerous:enabled:hover {
+  background: var(--cx-danger-soft);
+}
+
+@media (min-width: 1440px) {
+  .projects-page .project-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+.projects-page .cx-mobile-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.projects-page .project-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.projects-page .cx-mobile-cards .project-row-actions {
+  margin-top: 10px;
+  gap: 8px;
+}
+
+@media (min-width: 450px) {
+  .projects-page .cx-mobile-cards .project-row-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.projects-page .cx-mobile-cards .project-row-actions .ant-btn { min-height: 40px; }
+
+.project-overview .cx-card-head { padding-block: 12px; }
+
+.project-overview .cx-stat-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+@media (max-width: 1200px) {
+  .project-overview .cx-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 540px) {
+  .project-overview .cx-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

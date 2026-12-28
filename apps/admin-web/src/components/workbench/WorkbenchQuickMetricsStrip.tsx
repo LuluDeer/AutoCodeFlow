@@ -100,6 +100,8 @@ export interface WorkbenchQuickMetricsStripProps extends WorkbenchQuickMetricsIn
   onOpenProfiler?: () => void;
   /** Hide the entire strip when all telemetry fields are empty and `onOpenProfiler` is absent. */
   hideWhenEmpty?: boolean;
+  /** Collapse the strip completely when no telemetry metrics exist yet and the session is idle (even if `onOpenProfiler` is provided). */
+  collapseWhenNoMetrics?: boolean;
   /** Optional explicit locale override (`'zh' | 'en'`). */
   locale?: 'zh' | 'en';
   className?: string;
@@ -353,6 +355,7 @@ export const WorkbenchQuickMetricsStrip = memo(function WorkbenchQuickMetricsStr
   running = false,
   onOpenProfiler,
   hideWhenEmpty = false,
+  collapseWhenNoMetrics = false,
   locale,
   className,
   style,
@@ -397,6 +400,10 @@ export const WorkbenchQuickMetricsStrip = memo(function WorkbenchQuickMetricsStr
   );
 
   if (hideWhenEmpty && !snapshot.hasAnyMetric && !onOpenProfiler) {
+    return null;
+  }
+
+  if (collapseWhenNoMetrics && !snapshot.hasAnyMetric && !running) {
     return null;
   }
 

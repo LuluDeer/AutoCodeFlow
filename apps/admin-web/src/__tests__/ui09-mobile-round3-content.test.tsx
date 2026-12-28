@@ -389,7 +389,7 @@ describe('UI-09 R3 SopsPage 375px 产物', () => {
     renderPage(<SopsPage />);
     expect(await screen.findByText('demo-sop')).toBeTruthy();
     expect(document.querySelector('.ant-table')).toBeNull();
-    const cards = document.querySelectorAll('.ant-card');
+    const cards = document.querySelectorAll('.cx-card.qp-mobile-card');
     expect(cards.length).toBe(1);
     const card = cards[0] as HTMLElement;
     // UX-06 第二扫：statusTag 收敛到 utils/sop-label（published → sops.status.published

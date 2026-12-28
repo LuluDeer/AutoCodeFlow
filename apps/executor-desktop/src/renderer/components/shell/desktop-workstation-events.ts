@@ -32,6 +32,15 @@ export const DESKTOP_CYCLE_FOCUS_EVENT = 'acf:cycle-focus-filter';
 export const DESKTOP_EMPLOYEE_PREFILL_EVENT = 'acf:employee-prefill-prompt';
 export const DESKTOP_WORKBENCH_PREFILL_EVENT = 'acf:workbench-prefill-prompt';
 export const DESKTOP_NL_INTENT_EVENT = 'acf:execute-nl-intent';
+export const DESKTOP_TOGGLE_WORKSTATION_TOOLKIT_EVENT = 'acf:toggle-workstation-toolkit';
+export const DESKTOP_WORKSTATION_TOOLKIT_STATE_EVENT = 'acf:workstation-toolkit-state';
+
+export interface WorkstationToolkitStateDetail {
+  open: boolean;
+  hasAlert: boolean;
+  alertCount?: number;
+  alertKind?: 'error' | 'offline' | 'focus' | null;
+}
 
 export interface OpenPlaybooksDetail {
   playbookId?: string;
@@ -154,6 +163,14 @@ export function requestOpenVaultAndDoctor(detail?: OpenVaultDoctorDetail): void 
 
 export function requestOpenLocalBrowserInspector(detail?: OpenLocalBrowserInspectorDetail): void {
   dispatchWindowEvent(DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT, detail);
+}
+
+export function requestToggleWorkstationToolkit(): void {
+  dispatchWindowEvent(DESKTOP_TOGGLE_WORKSTATION_TOOLKIT_EVENT);
+}
+
+export function notifyWorkstationToolkitState(detail: WorkstationToolkitStateDetail): void {
+  dispatchWindowEvent(DESKTOP_WORKSTATION_TOOLKIT_STATE_EVENT, detail);
 }
 
 export function notifyMruVisit(detail: MruVisitDetail): void {

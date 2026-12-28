@@ -1,4 +1,5 @@
 import { client } from './client';
+import type { components } from '../types/generated/api-types';
 
 /**
  * 工作台重启中断会话自动恢复（Session Auto-Resume）API 封装（对接 W45-3 `AgentAutoResumeController`）。
@@ -71,10 +72,9 @@ export interface AutoResumeBatchContinueResult {
   skipped: number;
 }
 
-/** `POST /api/agent/session-auto-resume/dismiss-batch` 请求体。 */
-export interface DismissBatchAutoResumePayload {
-  sessionIds?: string[];
-}
+/** 请求体直接派生自后端 `DismissBatchAutoResumeDto`（避免与同名响应 DTO 误配）。 */
+export type DismissBatchAutoResumePayload =
+  components['schemas']['DismissBatchAutoResumeDto'];
 
 /** `POST /api/agent/session-auto-resume/dismiss-batch` 归一化响应视图。 */
 export interface AutoResumeBatchDismissResult {

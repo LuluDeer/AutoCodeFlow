@@ -1,5 +1,6 @@
 import { renderTemplate, type ErrorCodeDef } from "./error-code-def";
 import { COMMON_CODES } from "./catalog/common";
+import { EPHEMERAL_CODES } from "./catalog/ephemeral-codes";
 import { EXECUTOR_CODES } from "./catalog/executor";
 import { TASK_CODES } from "./catalog/task";
 import { PROJECT_CODES } from "./catalog/project";
@@ -133,6 +134,7 @@ import { MEMORY_PROVENANCE_CODES } from "./catalog/memory-provenance-codes";
  */
 export const ERROR_CATALOG = {
   ...COMMON_CODES,
+  ...EPHEMERAL_CODES,
   ...EXECUTOR_CODES,
   ...TASK_CODES,
   ...PROJECT_CODES,

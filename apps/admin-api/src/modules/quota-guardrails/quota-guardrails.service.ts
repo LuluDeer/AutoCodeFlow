@@ -1,15 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1083 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, FindOptionsWhere, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -339,12 +333,14 @@ function resolveAuditActor(user?: RequestUser | null): {
 function normalizeRequiredName(raw: string | undefined): string {
   const cleaned = typeof raw === "string" ? raw.trim() : "";
   if (!cleaned) {
-    throw new BadRequestException("name must be a non-empty string.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "name must be a non-empty string.",
+    });
   }
   if (cleaned.length > MAX_QUOTA_BUDGET_NAME_LENGTH) {
-    throw new BadRequestException(
-      `name must be at most ${MAX_QUOTA_BUDGET_NAME_LENGTH} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `name must be at most ${MAX_QUOTA_BUDGET_NAME_LENGTH} characters.`,
+    });
   }
   return cleaned;
 }
@@ -354,9 +350,9 @@ function validateScopeType(raw: unknown): QuotaBudgetScopeType {
     typeof raw !== "string" ||
     !(QUOTA_BUDGET_SCOPE_TYPES as readonly string[]).includes(raw)
   ) {
-    throw new BadRequestException(
-      `scopeType must be one of: ${QUOTA_BUDGET_SCOPE_TYPES.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `scopeType must be one of: ${QUOTA_BUDGET_SCOPE_TYPES.join(", ")}.`,
+    });
   }
   return raw as QuotaBudgetScopeType;
 }
@@ -366,9 +362,9 @@ function validatePeriod(raw: unknown): QuotaBudgetPeriod {
     typeof raw !== "string" ||
     !(QUOTA_BUDGET_PERIODS as readonly string[]).includes(raw)
   ) {
-    throw new BadRequestException(
-      `period must be one of: ${QUOTA_BUDGET_PERIODS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `period must be one of: ${QUOTA_BUDGET_PERIODS.join(", ")}.`,
+    });
   }
   return raw as QuotaBudgetPeriod;
 }
@@ -378,9 +374,9 @@ function validateHardAction(raw: unknown): QuotaBudgetHardAction {
     typeof raw !== "string" ||
     !(QUOTA_BUDGET_HARD_ACTIONS as readonly string[]).includes(raw)
   ) {
-    throw new BadRequestException(
-      `hardAction must be one of: ${QUOTA_BUDGET_HARD_ACTIONS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `hardAction must be one of: ${QUOTA_BUDGET_HARD_ACTIONS.join(", ")}.`,
+    });
   }
   return raw as QuotaBudgetHardAction;
 }
@@ -395,22 +391,22 @@ function validateScopeId(
       rawScopeId !== null &&
       String(rawScopeId).trim().length > 0
     ) {
-      throw new BadRequestException(
-        "scopeId must be null or omitted when scopeType is 'org'.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "scopeId must be null or omitted when scopeType is 'org'.",
+      });
     }
     return null;
   }
   const normalized = normalizeScopeKey(scopeType, rawScopeId);
   if (!normalized) {
-    throw new BadRequestException(
-      `scopeId is required when scopeType is '${scopeType}'.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `scopeId is required when scopeType is '${scopeType}'.`,
+    });
   }
   if (normalized.length > MAX_QUOTA_SCOPE_ID_LENGTH) {
-    throw new BadRequestException(
-      `scopeId must be at most ${MAX_QUOTA_SCOPE_ID_LENGTH} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `scopeId must be at most ${MAX_QUOTA_SCOPE_ID_LENGTH} characters.`,
+    });
   }
   return normalized;
 }
@@ -427,9 +423,9 @@ function validatePositiveBigIntField(
     raw < 1 ||
     raw > max
   ) {
-    throw new BadRequestException(
-      `${fieldName} must be an integer between 1 and ${max}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be an integer between 1 and ${max}.`,
+    });
   }
   return raw;
 }
@@ -450,9 +446,9 @@ function validateSoftWarnPct(raw: number | undefined): number {
     value < MIN_QUOTA_SOFT_WARN_PCT ||
     value > MAX_QUOTA_SOFT_WARN_PCT
   ) {
-    throw new BadRequestException(
-      `softWarnPct must be an integer between ${MIN_QUOTA_SOFT_WARN_PCT} and ${MAX_QUOTA_SOFT_WARN_PCT}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `softWarnPct must be an integer between ${MIN_QUOTA_SOFT_WARN_PCT} and ${MAX_QUOTA_SOFT_WARN_PCT}.`,
+    });
   }
   return value;
 }
@@ -464,15 +460,16 @@ function validateDowngradeTargetModel(
   const cleaned =
     rawModel === undefined || rawModel === null ? "" : String(rawModel).trim();
   if (cleaned.length > MAX_QUOTA_MODEL_NAME_LENGTH) {
-    throw new BadRequestException(
-      `downgradeTargetModel must be at most ${MAX_QUOTA_MODEL_NAME_LENGTH} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `downgradeTargetModel must be at most ${MAX_QUOTA_MODEL_NAME_LENGTH} characters.`,
+    });
   }
   if (hardAction === "downgrade_model") {
     if (!cleaned) {
-      throw new BadRequestException(
-        "downgradeTargetModel is required when hardAction is 'downgrade_model'.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "downgradeTargetModel is required when hardAction is 'downgrade_model'.",
+      });
     }
     return cleaned;
   }
@@ -492,9 +489,9 @@ function validateOptionalEstimate(
     raw < 0 ||
     raw > max
   ) {
-    throw new BadRequestException(
-      `${fieldName} must be an integer between 0 and ${max}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be an integer between 0 and ${max}.`,
+    });
   }
   return raw;
 }
@@ -794,9 +791,9 @@ export class QuotaGuardrailsService {
           ? String(scopeAccess.actorUserId)
           : null;
       if (requestedUserId !== null && requestedUserId !== ownUserKey) {
-        throw new ForbiddenException(
-          "Cannot evaluate quota guardrails for another user.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail: "Cannot evaluate quota guardrails for another user.",
+        });
       }
       effectiveUserId = requestedUserId ?? ownUserKey;
 
@@ -804,17 +801,19 @@ export class QuotaGuardrailsService {
         requestedProjectId !== null &&
         !scopeAccess.projectIds.has(requestedProjectId)
       ) {
-        throw new ForbiddenException(
-          "Cannot evaluate quota guardrails for an inaccessible project.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Cannot evaluate quota guardrails for an inaccessible project.",
+        });
       }
       if (
         requestedEmployeeId !== null &&
         !scopeAccess.employeeIds.has(requestedEmployeeId)
       ) {
-        throw new ForbiddenException(
-          "Cannot evaluate quota guardrails for an inaccessible employee.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Cannot evaluate quota guardrails for an inaccessible employee.",
+        });
       }
     }
 
@@ -1294,7 +1293,9 @@ export class QuotaGuardrailsService {
   private async requireBudget(id: string): Promise<QuotaGuardrailBudget> {
     const budget = await this.budgetRepo.findOne({ where: { id } });
     if (!budget) {
-      throw new NotFoundException(`Quota guardrail budget '${id}' not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Quota guardrail budget '${id}' not found.`,
+      });
     }
     return budget;
   }

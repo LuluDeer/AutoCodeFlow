@@ -454,13 +454,13 @@ export function formatDocumentExcerptForAgentPrompt(options: {
 // ── Styling Constants & Helpers (Semantic Tokens, Targeted Transitions) ──────
 
 const ACTION_BTN_BASE =
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-ui-xs font-medium leading-none '
+  'inline-flex h-6 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 rounded-sm px-2 text-ui-xs font-medium leading-none '
   + 'transition-colors duration-fast ease-standard motion-reduce:transition-none select-none cursor-pointer '
   + 'disabled:pointer-events-none disabled:opacity-45 '
   + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-panel';
 
 const ICON_BTN_BASE =
-  'inline-flex h-6 items-center justify-center rounded-sm px-1.5 text-ui-xs text-fg-muted '
+  'inline-flex h-6 min-h-[var(--control-h-xs)] items-center justify-center rounded-sm px-1.5 text-ui-xs text-fg-muted '
   + 'transition-colors duration-fast ease-standard motion-reduce:transition-none cursor-pointer '
   + 'hover:bg-menu-hover hover:text-fg-primary disabled:pointer-events-none disabled:opacity-45 '
   + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-panel';
@@ -686,7 +686,7 @@ function BinaryDocumentView(props: {
                 <ChevronLeft className="size-3.5" aria-hidden="true" />
               </button>
               <select aria-label={copy.docPageSelectAria} value={activePage} data-testid="binary-preview-page-select" onChange={(e) => props.onPageChange(Number(e.target.value))}
-                className="h-6 rounded-sm border border-border-subtle bg-input px-1.5 font-mono text-ui-xs text-fg-primary tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+                className="h-6 min-h-[var(--control-h-xs)] rounded-sm border border-border-subtle bg-input px-1.5 font-mono text-ui-xs text-fg-primary tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
                 {normalizedPages.map((p) => <option key={p.pageNumber} value={p.pageNumber}>{copy.docPageLabel(p.pageNumber, normalizedPages.length)}</option>)}
               </select>
               <button type="button" className={ICON_BTN_BASE} disabled={activePage >= normalizedPages.length} aria-label={copy.docNextPage} title={copy.docNextPage} data-testid="binary-preview-page-next" onClick={() => props.onPageChange(activePage + 1)}>

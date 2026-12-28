@@ -1042,6 +1042,178 @@ const ALLOWLIST = [
       "PG 侧无枚举类型可比；键集合来自能力注册表的扁平能力 key（开放命名空间），加一条映射不重建任何 PG enum。" +
       "取值面由 tool-surface-projection.spec 与 tool-capability-map.spec 双向钉死（反向表由同一份映射派生）",
   },
+  // ── 2026-12-28 Wave 58/59 新增模块的 const-object / enum 覆盖登记 ──────────
+  // PG 侧 CREATE TYPE 实测共 16 个且已全部在 TS_TO_PG 映射；以下 40 个声明均非
+  // PG enum 列值域（错误码字典 / varchar 审计 action / varchar+CHECK / 内存常量），
+  // 逐条登记覆盖边界，不放宽任何比对判据。
+  // ① 域内错误码字典（{status,zh,en}，自注册进 ERROR_CATALOG / HttpException 响应）
+  {
+    name: "AGENT_FOLLOWUPS_ERROR_CODES",
+    reason: "跨会话跟进待办域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "EPHEMERAL_CODES",
+    reason: "无痕会话域错误码分片（{status,zh,en} 文案与 HTTP 状态映射，从裸 throw 迁到 AppError），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "AGENT_ATTACHMENTS_CODES",
+    reason: "会话附件域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "KILL_SWITCH_RUNTIME_CODES",
+    reason: "停机闸运行时兜底错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "AGENT_SESSION_FOLDER_CODES",
+    reason: "会话文件夹域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "CAPABILITY_GAP_RADAR_CODES",
+    reason: "能力缺口雷达域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "EMPLOYEE_EVOLUTION_CODES",
+    reason: "员工自进化提案域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "ACTIVITY_REPLAY_CODES",
+    reason: "员工活动审计回放域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "MAINTENANCE_WINDOW_CODES",
+    reason: "维护窗口域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "PROMPT_SNIPPETS_CODES",
+    reason: "指令片段域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "SANDBOX_POLICY_CODES",
+    reason: "沙箱姿态策略域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "SESSION_WORKSPACE_ERROR_CODES",
+    reason: "会话工作画布域错误码字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  // ② 审计动作字面量常量表（写入 audit_logs.action，VARCHAR NOT NULL）
+  {
+    name: "EPHEMERAL_AUDIT_ACTIONS",
+    reason: "临时无痕会话审计 action 字符串常量表（写入 audit_logs.action，迁移 1717473142678-InitialSchema.ts:141 为 VARCHAR NOT NULL）；开放命名空间、无 PG enum 可比（与 DUTY_AUDIT_ACTIONS 同口径）",
+  },
+  {
+    name: "AGENT_REWIND_AUDIT_ACTIONS",
+    reason: "会话回卷审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "APPROVAL_AUTO_POLICY_AUDIT_ACTIONS",
+    reason: "审批自动放行策略审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "APPROVAL_ESCALATION_AUDIT_ACTIONS",
+    reason: "审批升级规则审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "IM_WARROOM_AUDIT_ACTIONS",
+    reason: "IM 作战室审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "INBOUND_EMAIL_AUDIT_ACTIONS",
+    reason: "入站邮件触发器审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "KB_WATCH_AUDIT_ACTIONS",
+    reason: "知识库新鲜度策略审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "LLM_CREDENTIAL_POOL_AUDIT_ACTIONS",
+    reason: "模型凭据池审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "LLM_SHADOW_AUDIT_ACTIONS",
+    reason: "模型影子规则审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "MCP_HUB_AUDIT_ACTIONS",
+    reason: "MCP Hub 配置审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "QUOTA_GUARDRAIL_AUDIT_ACTIONS",
+    reason: "配额护栏预算审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "RUNBOOK_PACK_AUDIT_ACTIONS",
+    reason: "Runbook 包审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "SOURCE_INVESTIGATION_AUDIT_ACTIONS",
+    reason: "来源调查审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  {
+    name: "WEBHOOK_OUTBOX_AUDIT_ACTIONS",
+    reason: "Webhook outbox 投递审计 action 字符串常量表（写入 varchar 类型 audit_logs.action），开放命名空间、非 PG enum 列",
+  },
+  // ③ varchar + CHECK 约束（PG 侧无 CREATE TYPE enum）
+  {
+    name: "MaintenanceWindowMode",
+    reason: "maintenance_windows.mode 在迁移 1790000000414-AddMaintenanceWindows.ts 中是 varchar(32) + CHECK 约束 chk_maintenance_windows_mode，PG 侧无 CREATE TYPE enum 可比",
+  },
+  {
+    name: "MaintenanceWindowScheduleType",
+    reason: "maintenance_windows.schedule_type 在迁移 1790000000414-AddMaintenanceWindows.ts 中是 varchar(16) + CHECK 约束 chk_maintenance_windows_schedule_type，PG 侧无 CREATE TYPE enum 可比",
+  },
+  // ④ 内存配置 / 常量表 / 响应分组短码（非列值域）
+  {
+    name: "ZERO_SIDE_EFFECTS_GUARD",
+    reason: "dry-run 零副作用断言的 DTO 常量对象（databaseMutations/toolExecutions/toolsDisabled/ledgerSessionPolluted），仅作响应与断言值，不是 DB 列值域、无 PG enum 可比",
+  },
+  {
+    name: "DEFAULT_WEB_SEARCH_CONFIG",
+    reason: "Web 搜索配置的 Object.freeze 默认信封（enabled/provider/endpointUrl/maxResults 等），内存默认值对象而非列值域、无 PG enum 可比",
+  },
+  {
+    name: "SYSTEM_AI_DEFAULTS",
+    reason: "AI 默认值的 Object.freeze 解析结果信封（modelPresetId/temperature/reasoningEffort 等），内存默认值对象而非列值域、无 PG enum 可比",
+  },
+  {
+    name: "HUB_EXT_GROUPS",
+    reason: "工件 Hub 预览的扩展名分组查找表（image/csv/markdown/html/diff/json/code），进程内只读字典、不落列、无 PG enum 可比",
+  },
+  {
+    name: "HUB_MIME_GROUPS",
+    reason: "工件 Hub 预览的 MIME 分组查找表（csv/markdown/html/diff/json/code），进程内只读字典、不落列、无 PG enum 可比",
+  },
+  {
+    name: "ROI_SCORE_WEIGHTS",
+    reason: "员工效能五维评分权重数值常量（总和 1.0），纯计算参数、不落 DB 列、无 PG enum 可比",
+  },
+  {
+    name: "SKILL_MATRIX_SOURCES",
+    reason: "技能矩阵并行只读聚合的降级来源短码表（表名标签，写入响应 degradedSources 数组），非 DB 列值域、无 PG enum 可比",
+  },
+  {
+    name: "EXECUTOR_CAPACITY_SECTIONS",
+    reason: "执行器容量并行聚合分段短码（executors/tasks，写入响应 degradedSections），非 DB 列值域、无 PG enum 可比",
+  },
+  {
+    name: "EGRESS_FIREWALL_LIMITS",
+    reason: "出口防火墙的运行时与校验数值上限 Object.freeze 常量（maxInspectBytes/maxBatchUrls 等），纯校验阈值、不落列、无 PG enum 可比",
+  },
+  {
+    name: "RESTRICTED_EMAIL_READER_POLICY",
+    reason: "入站邮件只读受限读取策略信封（policyId/mode/untrustedSourceTag 与布尔闸门），内存安全策略对象、非 DB 列值域、无 PG enum 可比",
+  },
+  {
+    name: "EDGE_ADVANCER_ACTOR",
+    reason: "编排边推进器的系统审计主体对象 {username: \"system:edge-advancer\"}，审计上下文常量而非列值域、无 PG enum 可比",
+  },
+  {
+    name: "CREDENTIAL_IMPACT_SECTIONS",
+    reason: "凭据影响面并行聚合分段短码（employee_env_bindings/active_grants/mcp_servers，写入响应 degradedSections），非 DB 列值域、无 PG enum 可比",
+  },
+  {
+    name: "JSONRPC_ERROR_CODES",
+    reason: "JSON-RPC 2.0 标准错误码与 MCP Hub 受控错误码（-32700..-32050 数值常量），协议层数值码、非持久化列枚举、无 PG enum 可比",
+  },
 ];
 
 

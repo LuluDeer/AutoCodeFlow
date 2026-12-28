@@ -737,7 +737,7 @@ export function DelegationHandoffDeliverablesPanel({
             placeholder={tx('handoffDeliverablesPlaceholder')}
             onChange={handleDeliverablesChange}
             open={false}
-            suffixIcon={null}
+            suffix={null}
             data-testid="handoff-deliverable-ids-input"
           />
           <Text type="secondary" style={{ fontSize: 12 }}>

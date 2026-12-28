@@ -1,17 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1295 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type FindOptionsWhere, In, Repository } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -329,7 +322,9 @@ export class ShiftRosterService {
     const id = this.requireUuid(shiftId, "id");
     const existing = await this.rosters.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("Shift roster not found");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Shift roster not found",
+      });
     }
 
     const updatedFields: string[] = [];
@@ -421,7 +416,9 @@ export class ShiftRosterService {
     const id = this.requireUuid(shiftId, "id");
     const existing = await this.rosters.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("Shift roster not found");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Shift roster not found",
+      });
     }
 
     await this.rosters.delete({ id: existing.id });
@@ -560,9 +557,9 @@ export class ShiftRosterService {
     if (!actor.isAdmin) {
       memberProjectIds = await this.listUserProjectIds(actor.userId);
       if (projectId && !memberProjectIds.has(projectId)) {
-        throw new ForbiddenException(
-          "Caller is not a member of the specified project",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail: "Caller is not a member of the specified project",
+        });
       }
     }
 
@@ -1094,7 +1091,9 @@ export class ShiftRosterService {
 
   private resolveActor(user: RequestUser | undefined | null): ResolvedActor {
     if (!user) {
-      throw new UnauthorizedException("Authenticated user required");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user required",
+      });
     }
     if (isApiKeyUser(user)) {
       if (
@@ -1102,7 +1101,9 @@ export class ShiftRosterService {
         !Number.isInteger(user.userId) ||
         user.userId <= 0
       ) {
-        throw new UnauthorizedException("Invalid API key user identity");
+        throw new AppError("STATUS_UNAUTHORIZED", {
+          detail: "Invalid API key user identity",
+        });
       }
       return {
         userId: user.userId,
@@ -1118,7 +1119,9 @@ export class ShiftRosterService {
       !Number.isInteger(user.id) ||
       user.id <= 0
     ) {
-      throw new UnauthorizedException("Invalid user identity");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Invalid user identity",
+      });
     }
     return {
       userId: user.id,
@@ -1129,7 +1132,7 @@ export class ShiftRosterService {
 
   private requireAdmin(actor: ResolvedActor): void {
     if (!actor.isAdmin) {
-      throw new ForbiddenException("ADMIN role required");
+      throw new AppError("STATUS_FORBIDDEN", { detail: "ADMIN role required" });
     }
   }
 
@@ -1218,25 +1221,27 @@ export class ShiftRosterService {
       typeof raw !== "string" ||
       !(SHIFT_ROLE_SLOTS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `roleSlot must be one of: ${SHIFT_ROLE_SLOTS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `roleSlot must be one of: ${SHIFT_ROLE_SLOTS.join(", ")}`,
+      });
     }
     return raw as ShiftRoleSlot;
   }
 
   private assertValidTimezone(raw: unknown): string {
     if (!isValidIanaTimezone(raw)) {
-      throw new BadRequestException("timezone must be a valid IANA timezone");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "timezone must be a valid IANA timezone",
+      });
     }
     return raw.trim();
   }
 
   private normalizeDaysOfWeek(raw: unknown): number[] {
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > 7) {
-      throw new BadRequestException(
-        "daysOfWeek must be a non-empty array of integers 0..6",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "daysOfWeek must be a non-empty array of integers 0..6",
+      });
     }
     const set = new Set<number>();
     for (const value of raw) {
@@ -1246,9 +1251,10 @@ export class ShiftRosterService {
         value < 0 ||
         value > 6
       ) {
-        throw new BadRequestException(
-          "daysOfWeek entries must be integers between 0 (Sun) and 6 (Sat)",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "daysOfWeek entries must be integers between 0 (Sun) and 6 (Sat)",
+        });
       }
       set.add(value);
     }
@@ -1262,9 +1268,9 @@ export class ShiftRosterService {
       raw < 0 ||
       raw > 1439
     ) {
-      throw new BadRequestException(
-        "startMinute must be an integer between 0 and 1439",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "startMinute must be an integer between 0 and 1439",
+      });
     }
     return raw;
   }
@@ -1276,23 +1282,27 @@ export class ShiftRosterService {
       raw < 1 ||
       raw > 1440
     ) {
-      throw new BadRequestException(
-        "endMinute must be an integer between 1 and 1440",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "endMinute must be an integer between 1 and 1440",
+      });
     }
     return raw;
   }
 
   private assertBoolean(raw: unknown, field: string): boolean {
     if (typeof raw !== "boolean") {
-      throw new BadRequestException(`${field} must be a boolean`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a boolean`,
+      });
     }
     return raw;
   }
 
   private requireUuid(raw: unknown, field: string): string {
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${field} must be a valid UUID`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid UUID`,
+      });
     }
     return raw.trim();
   }
@@ -1314,9 +1324,9 @@ export class ShiftRosterService {
     }
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isInteger(n) || n < 1) {
-      throw new BadRequestException(
-        `limit must be an integer between 1 and ${maxLimit}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `limit must be an integer between 1 and ${maxLimit}`,
+      });
     }
     return Math.min(n, maxLimit);
   }
@@ -1331,32 +1341,38 @@ export class ShiftRosterService {
       n < MIN_HANDOFF_WINDOW_HOURS ||
       n > MAX_HANDOFF_WINDOW_HOURS
     ) {
-      throw new BadRequestException(
-        `windowHours must be an integer between ${MIN_HANDOFF_WINDOW_HOURS} and ${MAX_HANDOFF_WINDOW_HOURS}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `windowHours must be an integer between ${MIN_HANDOFF_WINDOW_HOURS} and ${MAX_HANDOFF_WINDOW_HOURS}`,
+      });
     }
     return n;
   }
 
   private parseIsoDate(raw: unknown, field: string): Date {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a valid ISO-8601 date`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid ISO-8601 date`,
+      });
     }
     const ms = Date.parse(raw);
     if (Number.isNaN(ms)) {
-      throw new BadRequestException(`${field} must be a valid ISO-8601 date`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid ISO-8601 date`,
+      });
     }
     return new Date(ms);
   }
 
   private assertRawTextWithinLimit(raw: unknown, field: string): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a string`,
+      });
     }
     if (Buffer.byteLength(raw, "utf8") > MAX_RAW_TEXT_BYTES) {
-      throw new BadRequestException(
-        `${field} exceeds maximum allowed payload size`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} exceeds maximum allowed payload size`,
+      });
     }
     return raw;
   }
@@ -1369,7 +1385,9 @@ export class ShiftRosterService {
     const str = this.assertRawTextWithinLimit(raw, field);
     const scrubbed = scrubSingleLine(str, maxLength);
     if (!scrubbed) {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     return scrubbed;
   }

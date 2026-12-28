@@ -181,15 +181,19 @@ async function recordShot(page: import('@playwright/test').Page, caseKey: string
 }
 
 test.describe('B3 可视化升级取证', () => {
-  test('① 趋势图：成功率曲线渲染，切 30 天窗实际改变 trend 请求 days 参数', async ({ page, b3 }) => {
+  test('① 趋势图：成功/失败曲线与成功率脚注渲染，切 30 天窗实际改变 trend 请求 days 参数', async ({ page, b3 }) => {
     await page.context().addInitScript(seedInitScript());
     await page.goto('/dashboard');
     await settle(page);
 
-    // 图例三类序列：成功 / 失败 / 成功率。
-    await expect(page.getByText('成功率', { exact: true }).first()).toBeVisible();
+    // 审计 S2 起主趋势图改单 Y 轴：只画成功/失败两类面积序列，
+    // 成功率不再画第二条线/右轴，改由卡片脚注（DashboardPage.tsx:258
+    //  data-testid="dashboard-trend-rate"）与 hover tooltip（TrendChart.tsx:88
+    //  data-testid="trend-tip-rate"）呈现；证据见 TrendChart.tsx:14-16,155-156。
     await expect(page.getByText('成功', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('失败', { exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId('dashboard-trend-rate')).toContainText('成功率');
+    await expect(page.getByTestId('dashboard-trend-rate')).toContainText('%');
 
     // 初始 7 天窗：trend 请求带 days=7。
     await expect(b3.trendRequests.some((u) => u.includes('days=7'))).toBeTruthy();

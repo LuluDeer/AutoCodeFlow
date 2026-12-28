@@ -1,14 +1,8 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { FindOptionsWhere, In, MoreThanOrEqual, Repository } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -156,12 +150,14 @@ function normalizeRequiredString(
 ): string {
   const cleaned = typeof raw === "string" ? raw.trim() : "";
   if (!cleaned) {
-    throw new BadRequestException(`${fieldName} must be a non-empty string.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be a non-empty string.`,
+    });
   }
   if (cleaned.length > maxLength) {
-    throw new BadRequestException(
-      `${fieldName} must be at most ${maxLength} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be at most ${maxLength} characters.`,
+    });
   }
   return cleaned;
 }
@@ -174,9 +170,9 @@ function normalizeSampleRatePct(raw: number | undefined): number {
     value < MIN_LLM_SHADOW_SAMPLE_RATE_PCT ||
     value > MAX_LLM_SHADOW_SAMPLE_RATE_PCT
   ) {
-    throw new BadRequestException(
-      `sampleRatePct must be an integer between ${MIN_LLM_SHADOW_SAMPLE_RATE_PCT} and ${MAX_LLM_SHADOW_SAMPLE_RATE_PCT}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `sampleRatePct must be an integer between ${MIN_LLM_SHADOW_SAMPLE_RATE_PCT} and ${MAX_LLM_SHADOW_SAMPLE_RATE_PCT}.`,
+    });
   }
   return value;
 }
@@ -193,9 +189,9 @@ function normalizeCostMicroUsd(
     value < 0 ||
     value > MAX_SHADOW_COST_MICRO_USD
   ) {
-    throw new BadRequestException(
-      `${fieldName} must be an integer between 0 and ${MAX_SHADOW_COST_MICRO_USD}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be an integer between 0 and ${MAX_SHADOW_COST_MICRO_USD}.`,
+    });
   }
   return value;
 }
@@ -207,9 +203,9 @@ function normalizeLatencyMs(raw: number, fieldName: string): number {
     raw < 0 ||
     raw > MAX_SHADOW_LATENCY_MS
   ) {
-    throw new BadRequestException(
-      `${fieldName} must be an integer between 0 and ${MAX_SHADOW_LATENCY_MS}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be an integer between 0 and ${MAX_SHADOW_LATENCY_MS}.`,
+    });
   }
   return raw;
 }
@@ -218,7 +214,9 @@ function parseOptionalExpiresAt(raw: string | null | undefined): Date | null {
   if (raw === null || raw === undefined) return null;
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) {
-    throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "expiresAt must be a valid ISO-8601 date.",
+    });
   }
   return parsed;
 }
@@ -231,9 +229,9 @@ function normalizeWindowHours(raw: number | undefined): number {
     value < MIN_REPORT_WINDOW_HOURS ||
     value > MAX_REPORT_WINDOW_HOURS
   ) {
-    throw new BadRequestException(
-      `windowHours must be an integer between ${MIN_REPORT_WINDOW_HOURS} and ${MAX_REPORT_WINDOW_HOURS}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `windowHours must be an integer between ${MIN_REPORT_WINDOW_HOURS} and ${MAX_REPORT_WINDOW_HOURS}.`,
+    });
   }
   return value;
 }
@@ -243,9 +241,9 @@ function normalizeSampleStatus(
 ): LlmShadowSampleStatus {
   const value = raw ?? "ok";
   if (!(LLM_SHADOW_SAMPLE_STATUSES as readonly string[]).includes(value)) {
-    throw new BadRequestException(
-      `status must be one of: ${LLM_SHADOW_SAMPLE_STATUSES.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `status must be one of: ${LLM_SHADOW_SAMPLE_STATUSES.join(", ")}.`,
+    });
   }
   return value;
 }
@@ -729,16 +727,18 @@ export class LlmShadowService {
     // In-memory mock fallback for unit tests that do not mock `ruleRepo.query`.
     const rule = await this.requireRule(ruleId);
     if (!rule.enabled) {
-      throw new ConflictException(`Shadow rule '${ruleId}' is disabled.`);
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Shadow rule '${ruleId}' is disabled.`,
+      });
     }
     if (isShadowRuleExpired(rule, now)) {
       await this.updateRuleBudgetColumns(rule.id, {
         enabled: false,
         updatedAt: now,
       });
-      throw new ConflictException(
-        `Shadow rule '${ruleId}' has expired and has been automatically paused.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Shadow rule '${ruleId}' has expired and has been automatically paused.`,
+      });
     }
     const effectiveSpent = resolveEffectiveSpentTodayMicroUsd(rule, now);
     const maxDaily = Number(rule.maxDailyCostMicroUsd);
@@ -753,9 +753,9 @@ export class LlmShadowService {
         spentDayKey: todayKey,
         updatedAt: now,
       });
-      throw new ConflictException(
-        `Shadow rule '${ruleId}' reached its daily cost budget cap and has been automatically paused.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Shadow rule '${ruleId}' reached its daily cost budget cap and has been automatically paused.`,
+      });
     }
 
     const nextSpent = effectiveSpent + shadowCostMicroUsd;
@@ -785,16 +785,18 @@ export class LlmShadowService {
   ): Promise<never> {
     const rule = await this.requireRule(ruleId);
     if (!rule.enabled) {
-      throw new ConflictException(`Shadow rule '${ruleId}' is disabled.`);
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Shadow rule '${ruleId}' is disabled.`,
+      });
     }
     if (isShadowRuleExpired(rule, now)) {
       await this.updateRuleBudgetColumns(rule.id, {
         enabled: false,
         updatedAt: now,
       });
-      throw new ConflictException(
-        `Shadow rule '${ruleId}' has expired and has been automatically paused.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Shadow rule '${ruleId}' has expired and has been automatically paused.`,
+      });
     }
     const effectiveSpent = resolveEffectiveSpentTodayMicroUsd(rule, now);
     await this.updateRuleBudgetColumns(rule.id, {
@@ -803,9 +805,9 @@ export class LlmShadowService {
       spentDayKey: todayKey,
       updatedAt: now,
     });
-    throw new ConflictException(
-      `Shadow rule '${ruleId}' reached its daily cost budget cap and has been automatically paused.`,
-    );
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `Shadow rule '${ruleId}' reached its daily cost budget cap and has been automatically paused.`,
+    });
   }
 
   private async updateRuleBudgetColumns(
@@ -859,7 +861,9 @@ export class LlmShadowService {
   private async requireRule(id: string): Promise<LlmShadowRule> {
     const rule = await this.ruleRepo.findOne({ where: { id } });
     if (!rule) {
-      throw new NotFoundException(`Shadow rule '${id}' not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Shadow rule '${id}' not found.`,
+      });
     }
     return rule;
   }

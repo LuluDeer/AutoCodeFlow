@@ -1,13 +1,6 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（@Injectable PlanCrewMindMapService 构造器 9 个位置参数 > 8）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { randomUUID } from "node:crypto";
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  Optional,
-  ServiceUnavailableException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, type EntityManager } from "typeorm";
 
@@ -185,14 +178,16 @@ export class PlanCrewMindMapService {
     assertAgentSessionOperate(viewer, session);
 
     if (card.status === "rejected" || card.status === "exited") {
-      throw new ConflictException(
-        `计划卡当前处于 ${card.status} 终态，不允许派发协作执行`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `计划卡当前处于 ${card.status} 终态，不允许派发协作执行`,
+      });
     }
 
     const dryRun = dto?.dryRun === true;
     if (!dryRun && dto?.confirmed !== true) {
-      throw new BadRequestException("派发协作执行需要显式确认 confirmed=true");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "派发协作执行需要显式确认 confirmed=true",
+      });
     }
 
     const defaultStatus: PlanChecklistStepStatus =
@@ -207,16 +202,18 @@ export class PlanCrewMindMapService {
     );
 
     if (plan.hasCollisions && !dryRun) {
-      throw new ConflictException({
-        errorCode: "CREW_WRITE_SCOPE_COLLISION",
-        message: `检测到 ${plan.collisions.length} 处并发步骤写作用域冲突，请调整依赖关系或写作用域后重试`,
-        params: {
+      {
+        const err = new AppError("CREW_WRITE_SCOPE_COLLISION", {
+          message: `检测到 ${plan.collisions.length} 处并发步骤写作用域冲突，请调整依赖关系或写作用域后重试`,
           collisions: plan.collisions,
           waves: plan.waves,
-        },
-        collisions: plan.collisions,
-        waves: plan.waves,
-      });
+        });
+        // 兼容既有契约：getResponse() 顶层仍带 collisions / waves（原内联对象形态字段）
+        const resp = err.getResponse() as Record<string, unknown>;
+        resp["collisions"] = plan.collisions;
+        resp["waves"] = plan.waves;
+        throw err;
+      }
     }
 
     if (dryRun) {
@@ -378,7 +375,9 @@ export class PlanCrewMindMapService {
     await this.requireSessionAccess(sessionId, viewer, "write");
 
     if (!Array.isArray(dto?.ops) || dto.ops.length === 0) {
-      throw new BadRequestException("ops 必须为非空操作数组");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "ops 必须为非空操作数组",
+      });
     }
 
     const preparedOps = dto.ops.map((raw) =>
@@ -392,7 +391,9 @@ export class PlanCrewMindMapService {
     } else if (this.mindMapNodesRepo && this.mindMapEdgesRepo) {
       graph = await this.applyOpsViaRepos(sessionId, preparedOps);
     } else {
-      throw new ServiceUnavailableException("探索图存储服务当前不可用");
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: "探索图存储服务当前不可用",
+      });
     }
 
     const response = this.buildMindMapFooterResponse(
@@ -442,13 +443,17 @@ export class PlanCrewMindMapService {
       !Number.isInteger(editStepSeq) ||
       editStepSeq < 1
     ) {
-      throw new BadRequestException("editStepSeq 必须为大于等于 1 的整数");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "editStepSeq 必须为大于等于 1 的整数",
+      });
     }
 
     const rawEdited =
       typeof dto?.editedContent === "string" ? dto.editedContent.trim() : "";
     if (!rawEdited) {
-      throw new BadRequestException("editedContent 不能为空");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "editedContent 不能为空",
+      });
     }
     const scrubbedContent = sanitizeSecrets(rawEdited, {
       maxLength: MAX_EDITED_USER_CONTENT_LENGTH,
@@ -457,12 +462,14 @@ export class PlanCrewMindMapService {
     const allSteps = await this.listParentSteps(parent.id);
     const targetStep = allSteps.find((step) => step.seq === editStepSeq);
     if (!targetStep) {
-      throw new BadRequestException(`会话中不存在序号为 ${editStepSeq} 的步骤`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `会话中不存在序号为 ${editStepSeq} 的步骤`,
+      });
     }
     if (targetStep.role !== "user") {
-      throw new BadRequestException(
-        `仅支持编辑用户消息步骤（role=user），步骤 #${editStepSeq} 的角色为 ${targetStep.role}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `仅支持编辑用户消息步骤（role=user），步骤 #${editStepSeq} 的角色为 ${targetStep.role}`,
+      });
     }
 
     const priorSteps = allSteps

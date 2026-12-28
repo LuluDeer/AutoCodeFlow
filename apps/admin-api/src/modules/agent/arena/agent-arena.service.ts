@@ -1,12 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1574 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
@@ -17,6 +14,7 @@ import {
   type Repository,
 } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { RuntimeSecretScrubber } from "../../../common/utils/runtime-secret-scrubber.util";
@@ -478,9 +476,9 @@ export class AgentArenaService {
     viewer: AuthUser | null | undefined,
   ): Promise<ArenaVoteResponseDto> {
     if (!this.runRepo || !this.voteRepo) {
-      throw new ServiceUnavailableException(
-        "当前运行环境未装配竞技场投票持久化仓储",
-      );
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: "当前运行环境未装配竞技场投票持久化仓储",
+      });
     }
 
     const userId = this.requireUserId(viewer);
@@ -492,13 +490,17 @@ export class AgentArenaService {
 
     const run = await this.runRepo.findOne({ where: { id: cleanRunId } });
     if (!run || run.userId !== userId) {
-      throw new NotFoundException("竞技场对比记录不存在或无权操作");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "竞技场对比记录不存在或无权操作",
+      });
     }
     recordOwnershipAssertion(ARENA_RUN_OWNERSHIP_RESOURCE, "write");
 
     const lanes = Array.isArray(run.lanesJson) ? run.lanesJson : [];
     if (lanes.length < MIN_MODEL_REFS) {
-      throw new BadRequestException("该次对比记录缺少有效通道数据，无法投票");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "该次对比记录缺少有效通道数据，无法投票",
+      });
     }
 
     let winnerModelRef: string | null = null;
@@ -507,9 +509,9 @@ export class AgentArenaService {
     if (LANE_KEY_SET.has(winnerLane)) {
       const winnerLaneRecord = lanes.find((l) => l.laneKey === winnerLane);
       if (!winnerLaneRecord) {
-        throw new BadRequestException(
-          `通道「${winnerLane}」不存在于本次对比中`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `通道「${winnerLane}」不存在于本次对比中`,
+        });
       }
       winnerModelRef = winnerLaneRecord.modelRef.slice(0, MODEL_REF_MAX_CHARS);
       loserModelRefs = dedupeNonEmptyStrings(
@@ -534,7 +536,9 @@ export class AgentArenaService {
         where: { arenaRunId: run.id, userId },
       });
       if (existing) {
-        throw new ConflictException("本次对比已完成投票，不能重复投票");
+        throw new AppError("STATUS_CONFLICT", {
+          detail: "本次对比已完成投票，不能重复投票",
+        });
       }
 
       const created = votesRepo.create({
@@ -571,7 +575,9 @@ export class AgentArenaService {
         throw err;
       }
       if (isPgUniqueViolation(err)) {
-        throw new ConflictException("本次对比已完成投票，不能重复投票");
+        throw new AppError("STATUS_CONFLICT", {
+          detail: "本次对比已完成投票，不能重复投票",
+        });
       }
       throw err;
     }
@@ -662,9 +668,9 @@ export class AgentArenaService {
     viewer: AuthUser | null | undefined,
   ): Promise<ArenaRevealResponseDto> {
     if (!this.runRepo) {
-      throw new ServiceUnavailableException(
-        "当前运行环境未装配竞技场运行持久化仓储",
-      );
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: "当前运行环境未装配竞技场运行持久化仓储",
+      });
     }
 
     const userId = this.requireUserId(viewer);
@@ -672,7 +678,9 @@ export class AgentArenaService {
 
     const run = await this.runRepo.findOne({ where: { id: cleanRunId } });
     if (!run || run.userId !== userId) {
-      throw new NotFoundException("竞技场对比记录不存在或无权操作");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "竞技场对比记录不存在或无权操作",
+      });
     }
     recordOwnershipAssertion(ARENA_RUN_OWNERSHIP_RESOURCE, "write");
 
@@ -724,9 +732,9 @@ export class AgentArenaService {
     query: ArenaLeaderboardQueryDto = {},
   ): Promise<ArenaLeaderboardResponseDto> {
     if (!this.voteRepo || !this.runRepo) {
-      throw new ServiceUnavailableException(
-        "当前运行环境未装配竞技场投票持久化仓储",
-      );
+      throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+        detail: "当前运行环境未装配竞技场投票持久化仓储",
+      });
     }
 
     const rangeDays = this.validateRangeDays(query?.rangeDays);
@@ -762,16 +770,20 @@ export class AgentArenaService {
 
   private validatePrompt(raw: unknown): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException("prompt 必填且必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "prompt 必填且必须为字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) {
-      throw new BadRequestException("prompt 不能为空白字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "prompt 不能为空白字符串",
+      });
     }
     if (raw.length > PROMPT_MAX_CHARS) {
-      throw new BadRequestException(
-        `prompt 长度不能超过 ${PROMPT_MAX_CHARS} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `prompt 长度不能超过 ${PROMPT_MAX_CHARS} 字符`,
+      });
     }
     return trimmed;
   }
@@ -779,12 +791,14 @@ export class AgentArenaService {
   private validateSystemPrompt(raw: unknown): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("systemPrompt 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "systemPrompt 必须为字符串",
+      });
     }
     if (raw.length > SYSTEM_PROMPT_MAX_CHARS) {
-      throw new BadRequestException(
-        `systemPrompt 长度不能超过 ${SYSTEM_PROMPT_MAX_CHARS} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `systemPrompt 长度不能超过 ${SYSTEM_PROMPT_MAX_CHARS} 字符`,
+      });
     }
     const trimmed = raw.trim();
     return trimmed.length > 0 ? trimmed : null;
@@ -792,28 +806,34 @@ export class AgentArenaService {
 
   private validateAndDedupeModelRefs(raw: unknown): string[] {
     if (!Array.isArray(raw)) {
-      throw new BadRequestException("modelRefs 必填且必须为字符串数组");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "modelRefs 必填且必须为字符串数组",
+      });
     }
     if (raw.length < MIN_MODEL_REFS) {
-      throw new BadRequestException(
-        `modelRefs 至少需要 ${MIN_MODEL_REFS} 个模型或别名引用`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `modelRefs 至少需要 ${MIN_MODEL_REFS} 个模型或别名引用`,
+      });
     }
 
     const deduped: string[] = [];
     const seen = new Set<string>();
     for (const item of raw) {
       if (typeof item !== "string") {
-        throw new BadRequestException("modelRefs 每一项均必须为非空字符串");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "modelRefs 每一项均必须为非空字符串",
+        });
       }
       const trimmed = item.trim();
       if (!trimmed) {
-        throw new BadRequestException("modelRefs 中不能包含空白模型引用");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "modelRefs 中不能包含空白模型引用",
+        });
       }
       if (trimmed.length > MODEL_REF_MAX_CHARS) {
-        throw new BadRequestException(
-          `modelRefs 单项长度不能超过 ${MODEL_REF_MAX_CHARS} 字符`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `modelRefs 单项长度不能超过 ${MODEL_REF_MAX_CHARS} 字符`,
+        });
       }
       const normalized = STANDARD_ALIAS_SET.has(trimmed.toLowerCase())
         ? trimmed.toLowerCase()
@@ -824,9 +844,9 @@ export class AgentArenaService {
     }
 
     if (deduped.length < MIN_MODEL_REFS || deduped.length > MAX_MODEL_REFS) {
-      throw new BadRequestException(
-        `modelRefs 去重后须保留 ${MIN_MODEL_REFS} 至 ${MAX_MODEL_REFS} 个不同的模型或别名引用（当前去重后为 ${deduped.length} 个）`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `modelRefs 去重后须保留 ${MIN_MODEL_REFS} 至 ${MAX_MODEL_REFS} 个不同的模型或别名引用（当前去重后为 ${deduped.length} 个）`,
+      });
     }
     return deduped;
   }
@@ -839,7 +859,9 @@ export class AgentArenaService {
       raw < 0 ||
       raw > 2
     ) {
-      throw new BadRequestException("temperature 必须位于 [0, 2] 区间内");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "temperature 必须位于 [0, 2] 区间内",
+      });
     }
     return raw;
   }
@@ -852,9 +874,9 @@ export class AgentArenaService {
       raw < 1 ||
       raw > MAX_TOKENS_LIMIT
     ) {
-      throw new BadRequestException(
-        `maxTokens 必须为 1..${MAX_TOKENS_LIMIT} 的正整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `maxTokens 必须为 1..${MAX_TOKENS_LIMIT} 的正整数`,
+      });
     }
     return raw;
   }
@@ -862,12 +884,16 @@ export class AgentArenaService {
   private validateSessionId(raw: unknown): string | null {
     if (raw === undefined || raw === null || raw === "") return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("sessionId 必须为合法 UUID 字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sessionId 必须为合法 UUID 字符串",
+      });
     }
     const trimmed = raw.trim();
     if (!trimmed) return null;
     if (!UUID_SHAPE_RE.test(trimmed)) {
-      throw new BadRequestException("sessionId 格式非法，必须为合法 UUID");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sessionId 格式非法，必须为合法 UUID",
+      });
     }
     return trimmed;
   }
@@ -875,27 +901,33 @@ export class AgentArenaService {
   private validateBlindMode(raw: unknown): boolean {
     if (raw === undefined || raw === null) return false;
     if (typeof raw !== "boolean") {
-      throw new BadRequestException("blindMode 必须为布尔值");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "blindMode 必须为布尔值",
+      });
     }
     return raw;
   }
 
   private validateRequiredRunId(raw: unknown): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException("runId 必须为合法 UUID 字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "runId 必须为合法 UUID 字符串",
+      });
     }
     const trimmed = raw.trim();
     if (!UUID_SHAPE_RE.test(trimmed)) {
-      throw new BadRequestException("runId 格式非法，必须为合法 UUID");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "runId 格式非法，必须为合法 UUID",
+      });
     }
     return trimmed;
   }
 
   private validateWinnerLane(raw: unknown): ArenaVoteWinnerLane {
     if (typeof raw !== "string" || !VOTE_OUTCOME_SET.has(raw)) {
-      throw new BadRequestException(
-        "winnerLane 必须为 A、B、C、D、tie 或 both_bad",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "winnerLane 必须为 A、B、C、D、tie 或 both_bad",
+      });
     }
     return raw as ArenaVoteWinnerLane;
   }
@@ -903,19 +935,22 @@ export class AgentArenaService {
   private validateTaskTag(raw: unknown): string | null {
     if (raw === undefined || raw === null || raw === "") return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("taskTag 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "taskTag 必须为字符串",
+      });
     }
     const normalized = raw.trim().toLowerCase();
     if (!normalized) return null;
     if (normalized.length > TASK_TAG_MAX_CHARS) {
-      throw new BadRequestException(
-        `taskTag 长度不能超过 ${TASK_TAG_MAX_CHARS} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `taskTag 长度不能超过 ${TASK_TAG_MAX_CHARS} 字符`,
+      });
     }
     if (!TASK_TAG_RE.test(normalized)) {
-      throw new BadRequestException(
-        "taskTag 仅支持小写字母、数字及 _ . : / -，且须以字母或数字开头",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "taskTag 仅支持小写字母、数字及 _ . : / -，且须以字母或数字开头",
+      });
     }
     return normalized;
   }
@@ -926,14 +961,14 @@ export class AgentArenaService {
   ): string | null {
     if (raw === undefined || raw === null || raw === "") return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("note 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", { detail: "note 必须为字符串" });
     }
     const trimmed = raw.trim();
     if (!trimmed) return null;
     if (trimmed.length > VOTE_NOTE_MAX_CHARS) {
-      throw new BadRequestException(
-        `note 长度不能超过 ${VOTE_NOTE_MAX_CHARS} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `note 长度不能超过 ${VOTE_NOTE_MAX_CHARS} 字符`,
+      });
     }
     const scrubbed = scrubber
       .scrub(trimmed, {
@@ -955,9 +990,9 @@ export class AgentArenaService {
       parsed < MIN_LEADERBOARD_RANGE_DAYS ||
       parsed > MAX_LEADERBOARD_RANGE_DAYS
     ) {
-      throw new BadRequestException(
-        `rangeDays 必须为 ${MIN_LEADERBOARD_RANGE_DAYS}..${MAX_LEADERBOARD_RANGE_DAYS} 的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `rangeDays 必须为 ${MIN_LEADERBOARD_RANGE_DAYS}..${MAX_LEADERBOARD_RANGE_DAYS} 的整数`,
+      });
     }
     return parsed;
   }
@@ -974,7 +1009,9 @@ export class AgentArenaService {
   private requireUserId(viewer: AuthUser | null | undefined): number {
     const id = this.extractValidUserId(viewer);
     if (id === null) {
-      throw new BadRequestException("无法识别当前登录用户身份");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "无法识别当前登录用户身份",
+      });
     }
     return id;
   }
@@ -1004,9 +1041,9 @@ export class AgentArenaService {
     const userId = this.extractValidUserId(input.viewer);
     if (userId === null) {
       if (input.blindMode) {
-        throw new BadRequestException(
-          "无法识别当前登录用户身份，无法持久化盲测对比记录",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "无法识别当前登录用户身份，无法持久化盲测对比记录",
+        });
       }
       return undefined;
     }
@@ -1097,9 +1134,9 @@ export class AgentArenaService {
     scrubber: RuntimeSecretScrubber,
   ): Promise<SessionContextLoadResult> {
     if (!this.sessions) {
-      throw new BadRequestException(
-        "当前运行环境未装配会话服务，无法带入 sessionId 历史上下文",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "当前运行环境未装配会话服务，无法带入 sessionId 历史上下文",
+      });
     }
     const session: AgentSession = await this.sessions.requireById(sessionId);
     // 严格校验属主（非属主与不存在同形 404），只读访问绝不修改原会话。

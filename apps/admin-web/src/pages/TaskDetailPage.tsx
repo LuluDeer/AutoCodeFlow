@@ -513,7 +513,7 @@ export default function TaskDetailPage() {
   const { nameOf } = useExecutorNames();
 
   // UI-08：首屏骨架屏替代裸 Spin
-  if (taskLoading && !task) return withGuard(<PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />);
+  if (taskLoading && !task) return withGuard(<div className="cdp-page cdp-loading-state"><PageSkeleton variant="table" rows={6} /></div>);
   // U7: 请求失败 ≠ 任务不存在——404/403/5xx 分流外提到 TaskLoadErrorView（控函数体量）。
   if (!task && taskError) {
     return withGuard(
@@ -523,11 +523,7 @@ export default function TaskDetailPage() {
   if (!task) {
     // 排查清单 #4：任务不存在（id 非法/已在别处删除且查询被禁用）时不能只给一句
     // Empty——补「回任务列表」出口，避免报错死胡同（上方 error 分支已有同款出口）。
-    return withGuard(
-      <Empty description={t('taskDetail.notFound')} style={{ padding: 80 }}>
-        <Button onClick={() => nav('/tasks')}>{t('taskDetail.backToList')}</Button>
-      </Empty>
-    );
+    return withGuard(<div className="cdp-page cdp-empty-state"><Empty description={t('taskDetail.notFound')}><Button onClick={() => nav('/tasks')}>{t('taskDetail.backToList')}</Button></Empty></div>);
   }
 
   const isActive = task.status === 'active';
@@ -693,7 +689,7 @@ export default function TaskDetailPage() {
       )}
       {/* P2：读失败 ≠ 没有统计。局部错误块 + 重试，不再整排静默消失。 */}
       {statsError && (
-        <StateError error={statsError} onRetry={() => void refetchStats()} style={{ marginBottom: 16 }} />
+        <StateError error={statsError} onRetry={() => void refetchStats()} />
       )}
 
       <Tabs
@@ -943,7 +939,7 @@ export default function TaskDetailPage() {
                     chunk 到位后编辑器整体挂载。 */}
                 <Suspense
                   fallback={
-                    <div style={{ textAlign: 'center', padding: 48 }} data-testid="glue-editor-fallback">
+                    <div className="cdp-inline-fallback" data-testid="glue-editor-fallback">
                       <Spin />
                     </div>
                   }
@@ -1068,7 +1064,7 @@ export default function TaskDetailPage() {
         width={560}
       >
         {aiLoading ? (
-          <div style={{ textAlign: 'center', padding: 40 }}><PageSkeleton variant="table" rows={2} /></div>
+          <div className="cdp-inline-fallback"><PageSkeleton variant="table" rows={2} /></div>
         ) : aiSuggestion ? (
           <div>
             <Descriptions size="small" column={1} bordered style={{ marginBottom: 16 }}>

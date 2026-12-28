@@ -1,7 +1,9 @@
 import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Space, Tabs, Typography } from 'antd';
+import { Button, Tabs } from 'antd';
+import PageHeader from '../../../components/PageHeader';
 import PageSkeleton from '../../../components/PageSkeleton';
+import { PageCanvas, PageIntro } from '../../../components/ui/page-kit';
 import AliasesCard from './AliasesCard';
 import PoliciesCard from './PoliciesCard';
 import LogsCard from './LogsCard';
@@ -30,33 +32,31 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
   const isEn = i18n.language?.toLowerCase().startsWith('en');
   const [quickConnectOpen, setQuickConnectOpen] = useState(false);
 
-  return (
-    <Space orientation="vertical" size="middle" style={{ width: '100%', marginTop: 16 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          gap: 16,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div>
-          <Typography.Title level={5} style={{ marginBottom: 4 }}>
-            {t('llmGateway.title')}
-          </Typography.Title>
-          <Typography.Paragraph type="secondary">
-            {t('llmGateway.description')}
-          </Typography.Paragraph>
-        </div>
-        <Button
-          type="primary"
-          onClick={() => setQuickConnectOpen(true)}
-          data-testid="llm-gateway-quick-connect"
-        >
-          {t('llmGateway.quickConnect.button')}
-        </Button>
-      </div>
+  const quickConnectBtn = (
+    <Button
+      type="primary"
+      onClick={() => setQuickConnectOpen(true)}
+      data-testid="llm-gateway-quick-connect"
+    >
+      {t('llmGateway.quickConnect.button')}
+    </Button>
+  );
+
+  const content = (
+    <>
+      {compact ? (
+        <PageIntro
+          title={t('llmGateway.title')}
+          description={t('llmGateway.description')}
+          extra={quickConnectBtn}
+        />
+      ) : (
+        <PageHeader
+          title={t('llmGateway.title')}
+          description={t('llmGateway.description')}
+          extra={quickConnectBtn}
+        />
+      )}
       <Tabs
         items={[
           {
@@ -130,6 +130,16 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
         open={quickConnectOpen}
         onClose={() => setQuickConnectOpen(false)}
       />
-    </Space>
+    </>
   );
+
+  if (compact) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {content}
+      </div>
+    );
+  }
+
+  return <PageCanvas testId="llm-gateway-page">{content}</PageCanvas>;
 }

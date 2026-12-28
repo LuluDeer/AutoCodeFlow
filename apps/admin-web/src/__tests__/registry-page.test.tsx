@@ -498,9 +498,12 @@ describe('RegistryPage 复制命令口径（R254 审计证据）', () => {
 
     fireEvent.click(screen.getByText(/npm \(Node\.js\)/));
     const npmCmd = await screen.findByTestId('registry-npm-cmd');
-    fireEvent.click(npmCmd.querySelector('button.ant-typography-copy') as HTMLButtonElement);
+    const copy = within(npmCmd).getByRole('button', { name: '复制命令' });
+    expect(copy.tabIndex).toBe(0);
+    fireEvent.click(within(copy).getByText('复制命令'));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(`npm config set registry ${base}/npm/`);
     });
+    expect(await within(npmCmd).findByRole('button', { name: '已复制' })).toBeTruthy();
   });
 });

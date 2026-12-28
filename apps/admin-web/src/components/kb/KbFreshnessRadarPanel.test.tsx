@@ -1,12 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../../i18n';
 import { client } from '../../api/client';
@@ -86,9 +79,7 @@ const DOC_CRITICAL_ID = '11111111-1111-4111-8111-111111111111';
 const DOC_CONFIDENTIAL_ID = '22222222-2222-4222-8222-222222222222';
 const DOC_FRESH_ID = '33333333-3333-4333-8333-333333333333';
 
-function makeRadarResponse(
-  overrides: Partial<KbWatchRadarResponse> = {},
-): KbWatchRadarResponse {
+function makeRadarResponse(overrides: Partial<KbWatchRadarResponse> = {}): KbWatchRadarResponse {
   return {
     generatedAt: '2026-12-27T03:55:00.000Z',
     healthScore: 74,
@@ -111,8 +102,7 @@ function makeRadarResponse(
         visibility: 'authenticated',
         sensitivity: 'internal',
         confidential: false,
-        preview:
-          'Step 1: Verify sentinel quorum before promoting replica to primary.',
+        preview: 'Step 1: Verify sentinel quorum before promoting replica to primary.',
         previewMasked: false,
         status: 'critical_stale',
         ageDays: 145,
@@ -192,8 +182,7 @@ function makeRadarResponse(
         chunkAOrdinal: 2,
         chunkBOrdinal: 0,
         similarity: 0.9143,
-        preview:
-          'Verify sentinel quorum and inspect replica replication offset before cutover.',
+        preview: 'Verify sentinel quorum and inspect replica replication offset before cutover.',
         previewMasked: false,
         confidential: false,
       },
@@ -216,10 +205,7 @@ function makeRadarResponse(
   };
 }
 
-function renderPanel(props?: {
-  canManage?: boolean;
-  onOpenDoc?: (docId: string) => void;
-}) {
+function renderPanel(props?: { canManage?: boolean; onOpenDoc?: (docId: string) => void }) {
   return render(
     <I18nextProvider i18n={i18n}>
       <KbFreshnessRadarPanel {...props} />
@@ -259,20 +245,17 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     expect(screen.getByTestId('kpi-fresh').textContent).toContain('1');
     expect(screen.getByTestId('kpi-aging').textContent).toContain('1');
     expect(screen.getByTestId('kpi-stale').textContent).toContain('2');
-    expect(screen.getByTestId('kpi-stale').textContent).toContain(
-      '1 critical stale',
-    );
+    expect(screen.getByTestId('kpi-stale').textContent).toContain('1 critical stale');
     expect(screen.getByTestId('kpi-empty').textContent).toContain('1');
     expect(screen.getByTestId('kpi-duplicates').textContent).toContain('2');
 
     // Confidential masked indicator & redacted preview
-    expect(
-      screen.getByTestId(`doc-masked-badge-${DOC_CONFIDENTIAL_ID}`).textContent,
-    ).toContain('Confidential Masked');
-    expect(
-      screen.getByTestId(`doc-masked-preview-${DOC_CONFIDENTIAL_ID}`)
-        .textContent,
-    ).toContain(KB_FRESHNESS_REDACTED_PLACEHOLDER);
+    expect(screen.getByTestId(`doc-masked-badge-${DOC_CONFIDENTIAL_ID}`).textContent).toContain(
+      'Confidential Masked',
+    );
+    expect(screen.getByTestId(`doc-masked-preview-${DOC_CONFIDENTIAL_ID}`).textContent).toContain(
+      KB_FRESHNESS_REDACTED_PLACEHOLDER,
+    );
 
     // Visual age progress bar vs maxAgeDays
     const criticalBar = screen.getByTestId(`doc-age-bar-${DOC_CRITICAL_ID}`);
@@ -325,9 +308,7 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     });
 
     // Search query
-    const searchInput = screen.getByPlaceholderText(
-      'Search title, folder, or source URI',
-    );
+    const searchInput = screen.getByPlaceholderText('Search title, folder, or source URI');
     fireEvent.change(searchInput, { target: { value: 'redis' } });
     fireEvent.keyDown(searchInput, { key: 'Enter', code: 'Enter' });
     await waitFor(() => {
@@ -380,48 +361,30 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
 
     await waitFor(() => {
       expect(
-        (
-          screen.getByTestId(
-            `action-verify-${DOC_CRITICAL_ID}`,
-          ) as HTMLButtonElement
-        ).disabled,
+        (screen.getByTestId(`action-verify-${DOC_CRITICAL_ID}`) as HTMLButtonElement).disabled,
       ).toBe(false);
     });
 
     // 1. Mark Verified Fresh
     fireEvent.click(screen.getByTestId(`action-verify-${DOC_CRITICAL_ID}`));
     await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        `/kb-watch/docs/${DOC_CRITICAL_ID}/verify-fresh`,
-      );
+      expect(mockPost).toHaveBeenCalledWith(`/kb-watch/docs/${DOC_CRITICAL_ID}/verify-fresh`);
       expect(
-        (
-          screen.getByTestId(
-            `action-reindex-${DOC_CRITICAL_ID}`,
-          ) as HTMLButtonElement
-        ).disabled,
+        (screen.getByTestId(`action-reindex-${DOC_CRITICAL_ID}`) as HTMLButtonElement).disabled,
       ).toBe(false);
     });
 
     // 2. Queue Re-Index
     fireEvent.click(screen.getByTestId(`action-reindex-${DOC_CRITICAL_ID}`));
     await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        `/kb-watch/docs/${DOC_CRITICAL_ID}/request-reindex`,
-      );
+      expect(mockPost).toHaveBeenCalledWith(`/kb-watch/docs/${DOC_CRITICAL_ID}/request-reindex`);
       expect(
-        (
-          screen.getByTestId(
-            `action-edit-policy-${DOC_CRITICAL_ID}`,
-          ) as HTMLButtonElement
-        ).disabled,
+        (screen.getByTestId(`action-edit-policy-${DOC_CRITICAL_ID}`) as HTMLButtonElement).disabled,
       ).toBe(false);
     });
 
     // 3. Edit Policy Modal
-    fireEvent.click(
-      screen.getByTestId(`action-edit-policy-${DOC_CRITICAL_ID}`),
-    );
+    fireEvent.click(screen.getByTestId(`action-edit-policy-${DOC_CRITICAL_ID}`));
 
     const dialog = await screen.findByRole('dialog');
     const maxAgeInput = within(dialog).getByTestId('policy-max-age-input');
@@ -435,9 +398,7 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
 
     await waitFor(() => {
       expect(
-        within(dialog).getByText(
-          /must not use javascript:, data:, or vbscript:/i,
-        ),
+        within(dialog).getByText(/must not use javascript:, data:, or vbscript:/i),
       ).toBeTruthy();
     });
     expect(mockPut).not.toHaveBeenCalled();
@@ -450,13 +411,10 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Policy' }));
 
     await waitFor(() => {
-      expect(mockPut).toHaveBeenCalledWith(
-        `/kb-watch/policies/${DOC_CRITICAL_ID}`,
-        {
-          maxAgeDays: 120,
-          sourceUri: 'https://wiki.internal/runbooks/redis-v2',
-        },
-      );
+      expect(mockPut).toHaveBeenCalledWith(`/kb-watch/policies/${DOC_CRITICAL_ID}`, {
+        maxAgeDays: 120,
+        sourceUri: 'https://wiki.internal/runbooks/redis-v2',
+      });
     });
   });
 
@@ -470,12 +428,8 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     });
     expect(screen.getByTestId('kb-radar-readonly-banner')).toBeTruthy();
 
-    const verifyBtn = screen.getByTestId(
-      `action-verify-${DOC_CRITICAL_ID}`,
-    ) as HTMLButtonElement;
-    const reindexBtn = screen.getByTestId(
-      `action-reindex-${DOC_CRITICAL_ID}`,
-    ) as HTMLButtonElement;
+    const verifyBtn = screen.getByTestId(`action-verify-${DOC_CRITICAL_ID}`) as HTMLButtonElement;
+    const reindexBtn = screen.getByTestId(`action-reindex-${DOC_CRITICAL_ID}`) as HTMLButtonElement;
     const editBtn = screen.getByTestId(
       `action-edit-policy-${DOC_CRITICAL_ID}`,
     ) as HTMLButtonElement;
@@ -500,26 +454,14 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
 
     await waitFor(() => {
       expect(
-        (
-          screen.getByTestId(
-            `action-verify-${DOC_CRITICAL_ID}`,
-          ) as HTMLButtonElement
-        ).disabled,
+        (screen.getByTestId(`action-verify-${DOC_CRITICAL_ID}`) as HTMLButtonElement).disabled,
       ).toBe(true);
     });
     expect(
-      (
-        screen.getByTestId(
-          `action-reindex-${DOC_CRITICAL_ID}`,
-        ) as HTMLButtonElement
-      ).disabled,
+      (screen.getByTestId(`action-reindex-${DOC_CRITICAL_ID}`) as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(
-      (
-        screen.getByTestId(
-          `action-edit-policy-${DOC_CRITICAL_ID}`,
-        ) as HTMLButtonElement
-      ).disabled,
+      (screen.getByTestId(`action-edit-policy-${DOC_CRITICAL_ID}`) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 
@@ -579,9 +521,7 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     renderPanel({ canManage: true });
 
     await waitFor(() => {
-      expect(
-        screen.getByText('Failed to load KB freshness radar'),
-      ).toBeTruthy();
+      expect(screen.getByText('Failed to load KB freshness radar')).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
@@ -599,11 +539,9 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
 
     await waitFor(() => {
       expect(screen.getByText('知识库新鲜度雷达')).toBeTruthy();
+      expect(screen.getByText('知识库健康分')).toBeTruthy();
     });
-    expect(screen.getByTestId('kb-radar-readonly-tag').textContent).toContain(
-      '只读视图',
-    );
-    expect(screen.getByText('知识库健康分')).toBeTruthy();
+    expect(screen.getByTestId('kb-radar-readonly-tag').textContent).toContain('只读视图');
   });
 
   it('sanitizes query params, URL-encodes docId, and validates pure helper edge cases', async () => {
@@ -634,18 +572,16 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
       maxAgeDays: 45.4,
       sourceUri: '   ',
     });
-    expect(mockPut).toHaveBeenCalledWith(
-      '/kb-watch/policies/doc%2Fwith%20space',
-      { maxAgeDays: 45, sourceUri: null },
-    );
+    expect(mockPut).toHaveBeenCalledWith('/kb-watch/policies/doc%2Fwith%20space', {
+      maxAgeDays: 45,
+      sourceUri: null,
+    });
 
     await verifyKbDocFresh('doc/1');
     expect(mockPost).toHaveBeenCalledWith('/kb-watch/docs/doc%2F1/verify-fresh');
 
     await requestKbDocReindex('doc/1');
-    expect(mockPost).toHaveBeenCalledWith(
-      '/kb-watch/docs/doc%2F1/request-reindex',
-    );
+    expect(mockPost).toHaveBeenCalledWith('/kb-watch/docs/doc%2F1/request-reindex');
 
     expect(resolveHealthBand(85)).toBe('healthy');
     expect(resolveHealthBand(65)).toBe('watch');

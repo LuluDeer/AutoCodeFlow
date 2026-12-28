@@ -1,6 +1,6 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1180 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { BadRequestException } from "@nestjs/common";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
   evaluateNonOverridableCommandDeny,
@@ -335,26 +335,26 @@ export function normalizeScope(
 ): { scopeType: ApprovalAutoPolicyScopeType; scopeId: string | null } {
   const scopeType = (rawScopeType ?? "global").trim().toLowerCase();
   if (!VALID_SCOPE_SET.has(scopeType)) {
-    throw new BadRequestException(
-      `Invalid scopeType "${rawScopeType}". Allowed values: ${APPROVAL_AUTO_POLICY_SCOPE_TYPES.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Invalid scopeType "${rawScopeType}". Allowed values: ${APPROVAL_AUTO_POLICY_SCOPE_TYPES.join(", ")}.`,
+    });
   }
   const typedScope = scopeType as ApprovalAutoPolicyScopeType;
   const trimmedId = typeof rawScopeId === "string" ? rawScopeId.trim() : "";
 
   if (typedScope === "global") {
     if (trimmedId.length > 0) {
-      throw new BadRequestException(
-        "scopeId must be null or omitted when scopeType is 'global'.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "scopeId must be null or omitted when scopeType is 'global'.",
+      });
     }
     return { scopeType: "global", scopeId: null };
   }
 
   if (!trimmedId || !isUuidShape(trimmedId)) {
-    throw new BadRequestException(
-      `scopeId must be a valid UUID shape when scopeType is '${typedScope}'.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `scopeId must be a valid UUID shape when scopeType is '${typedScope}'.`,
+    });
   }
   return { scopeType: typedScope, scopeId: trimmedId.toLowerCase() };
 }
@@ -364,9 +364,9 @@ export function normalizeAction(
 ): ApprovalAutoPolicyAction {
   const normalized = (rawAction ?? "auto_approve").trim().toLowerCase();
   if (!VALID_ACTION_SET.has(normalized)) {
-    throw new BadRequestException(
-      `Invalid action "${rawAction}". Allowed values: ${APPROVAL_AUTO_POLICY_ACTIONS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Invalid action "${rawAction}". Allowed values: ${APPROVAL_AUTO_POLICY_ACTIONS.join(", ")}.`,
+    });
   }
   return normalized as ApprovalAutoPolicyAction;
 }
@@ -380,43 +380,47 @@ export function normalizeAndValidateMatchConditions(
   action: ApprovalAutoPolicyAction,
 ): ApprovalAutoPolicyMatchConditions {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new BadRequestException("matchConditions must be a JSON object.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "matchConditions must be a JSON object.",
+    });
   }
 
   if (!Array.isArray(raw.toolPatterns) || raw.toolPatterns.length === 0) {
-    throw new BadRequestException(
-      "matchConditions.toolPatterns must be a non-empty array of tool glob patterns.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "matchConditions.toolPatterns must be a non-empty array of tool glob patterns.",
+    });
   }
   if (raw.toolPatterns.length > AUTO_POLICY_MAX_TOOL_PATTERNS) {
-    throw new BadRequestException(
-      `matchConditions.toolPatterns must contain at most ${AUTO_POLICY_MAX_TOOL_PATTERNS} patterns.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `matchConditions.toolPatterns must contain at most ${AUTO_POLICY_MAX_TOOL_PATTERNS} patterns.`,
+    });
   }
 
   const dedupedPatterns: string[] = [];
   const seenLower = new Set<string>();
   for (const item of raw.toolPatterns) {
     if (typeof item !== "string") {
-      throw new BadRequestException(
-        "Each entry in matchConditions.toolPatterns must be a string.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Each entry in matchConditions.toolPatterns must be a string.",
+      });
     }
     const trimmed = item.trim();
     if (!trimmed) {
-      throw new BadRequestException(
-        "matchConditions.toolPatterns must not contain empty strings.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "matchConditions.toolPatterns must not contain empty strings.",
+      });
     }
     if (trimmed.length > AUTO_POLICY_MAX_PATTERN_LENGTH) {
-      throw new BadRequestException(
-        `Tool pattern "${trimmed.slice(0, 32)}..." exceeds maximum length of ${AUTO_POLICY_MAX_PATTERN_LENGTH}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Tool pattern "${trimmed.slice(0, 32)}..." exceeds maximum length of ${AUTO_POLICY_MAX_PATTERN_LENGTH}.`,
+      });
     }
     if (/[\x00-\x1f\x7f]/.test(trimmed)) {
-      throw new BadRequestException(
-        "matchConditions.toolPatterns must not contain control characters.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "matchConditions.toolPatterns must not contain control characters.",
+      });
     }
     const collapsed = collapseConsecutiveStars(trimmed);
     const key = collapsed.toLowerCase();
@@ -432,9 +436,9 @@ export function normalizeAndValidateMatchConditions(
       : String(raw.maxRiskLevel).trim().toLowerCase();
 
   if (!VALID_RISK_SET.has(rawRisk)) {
-    throw new BadRequestException(
-      `Invalid matchConditions.maxRiskLevel "${raw.maxRiskLevel}". Allowed values: ${APPROVAL_AUTO_POLICY_RISK_LEVELS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `Invalid matchConditions.maxRiskLevel "${raw.maxRiskLevel}". Allowed values: ${APPROVAL_AUTO_POLICY_RISK_LEVELS.join(", ")}.`,
+    });
   }
   const maxRiskLevel = rawRisk as ApprovalAutoPolicyRiskLevel;
 
@@ -451,9 +455,10 @@ export function normalizeAndValidateMatchConditions(
     const trimmedWindowId = String(raw.requireActiveMaintenanceWindowId).trim();
     if (trimmedWindowId.length > 0) {
       if (!isUuidShape(trimmedWindowId)) {
-        throw new BadRequestException(
-          "matchConditions.requireActiveMaintenanceWindowId must be a valid UUID shape.",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "matchConditions.requireActiveMaintenanceWindowId must be a valid UUID shape.",
+        });
       }
       requireActiveMaintenanceWindowId = trimmedWindowId.toLowerCase();
     }
@@ -483,9 +488,9 @@ export function assertAutoApproveSafetyInvariant(
     action === "auto_approve" &&
     !ALLOWED_AUTO_APPROVE_RISK_SET.has(normalizedRisk)
   ) {
-    throw new BadRequestException(
-      `AUTO_APPROVE_HIGH_RISK_FORBIDDEN: action 'auto_approve' only allows maxRiskLevel in [${APPROVAL_AUTO_APPROVE_ALLOWED_MAX_RISK_LEVELS.join(", ")}] (received '${normalizedRisk}').`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `AUTO_APPROVE_HIGH_RISK_FORBIDDEN: action 'auto_approve' only allows maxRiskLevel in [${APPROVAL_AUTO_APPROVE_ALLOWED_MAX_RISK_LEVELS.join(", ")}] (received '${normalizedRisk}').`,
+    });
   }
 }
 
@@ -508,9 +513,9 @@ export function normalizeAndValidateGuardrails(
     maxPerHour < 1 ||
     maxPerHour > 1000
   ) {
-    throw new BadRequestException(
-      "guardrails.maxPerHour must be an integer between 1 and 1000.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "guardrails.maxPerHour must be an integer between 1 and 1000.",
+    });
   }
   if (
     typeof maxPerSession !== "number" ||
@@ -518,9 +523,9 @@ export function normalizeAndValidateGuardrails(
     maxPerSession < 1 ||
     maxPerSession > 200
   ) {
-    throw new BadRequestException(
-      "guardrails.maxPerSession must be an integer between 1 and 200.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "guardrails.maxPerSession must be an integer between 1 and 200.",
+    });
   }
   if (
     typeof tripOnConsecutiveErrors !== "number" ||
@@ -528,9 +533,10 @@ export function normalizeAndValidateGuardrails(
     tripOnConsecutiveErrors < 1 ||
     tripOnConsecutiveErrors > 50
   ) {
-    throw new BadRequestException(
-      "guardrails.tripOnConsecutiveErrors must be an integer between 1 and 50.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "guardrails.tripOnConsecutiveErrors must be an integer between 1 and 50.",
+    });
   }
 
   return { maxPerHour, maxPerSession, tripOnConsecutiveErrors };

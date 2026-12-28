@@ -103,7 +103,6 @@ export default function TaskMobileCard({
       {/* 行 3：启用开关 + 行内操作 */}
       <div className="lpx-card-actions lpx-card-actions--row">
         <Switch
-          size="small"
           checked={r.status === 'active'}
           loading={togglingId === r.id}
           onChange={checked => (checked ? onResume(r.id) : onPause(r.id))}

@@ -474,9 +474,10 @@ export function formatMinuteOfDay(minute: number): string {
 }
 
 export function parseTimeInputToMinute(
-  raw: string,
+  raw: string | null | undefined,
   allow2400 = false,
 ): number | null {
+  if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   const match = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
   if (!match) return null;
@@ -523,10 +524,11 @@ export function formatShiftWindow(
 }
 
 export function computeShiftWeeklyHours(
-  daysOfWeek: readonly number[],
+  daysOfWeek: readonly number[] | null | undefined,
   startMinute: number,
   endMinute: number,
 ): number {
+  if (!Array.isArray(daysOfWeek)) return 0;
   const uniqueDays = new Set(
     daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
   );
@@ -536,9 +538,10 @@ export function computeShiftWeeklyHours(
 }
 
 export function formatDaysSummary(
-  daysOfWeek: readonly number[],
+  daysOfWeek: readonly number[] | null | undefined,
   bi: BiFn,
 ): string {
+  if (!Array.isArray(daysOfWeek)) return '—';
   const unique = Array.from(
     new Set(daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)),
   ).sort((a, b) => a - b);
@@ -584,10 +587,11 @@ export function formatShortSha256(sha: string | null | undefined): string {
 }
 
 export function sanitizeDownloadFilename(
-  raw: string,
+  raw: string | null | undefined,
   fallback = 'shift-handoff-brief',
 ): string {
-  const slug = raw
+  const safe = typeof raw === 'string' ? raw : '';
+  const slug = safe
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-_]+/g, '-')
@@ -597,14 +601,15 @@ export function sanitizeDownloadFilename(
 }
 
 export function getCoverageCellByDayHour(
-  cells: readonly ShiftCoverageCellDto[],
+  cells: readonly ShiftCoverageCellDto[] | null | undefined,
   dayOfWeek: number,
   hour: number,
 ): ShiftCoverageCellDto | undefined {
+  if (!Array.isArray(cells) || cells.length === 0) return undefined;
   const slotIndex = dayOfWeek * 24 + hour;
   const direct = cells[slotIndex];
   if (direct && direct.dayOfWeek === dayOfWeek && direct.hour === hour) {
     return direct;
   }
-  return cells.find((c) => c.dayOfWeek === dayOfWeek && c.hour === hour);
+  return cells.find((c) => c && c.dayOfWeek === dayOfWeek && c.hour === hour);
 }

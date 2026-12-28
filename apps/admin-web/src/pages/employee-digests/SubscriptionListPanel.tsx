@@ -50,19 +50,22 @@ export function SubscriptionListPanel({
     {
       title: t('employeeDigests.column.employee'),
       dataIndex: 'employeeId',
+      width: 150,
       render: (id: string) => employeeName(id),
     },
     {
       title: t('employeeDigests.column.periodType'),
       dataIndex: 'periodType',
+      width: 96,
       render: (type: Subscription['periodType']) => (
         <Tag>{periodTypeLabel(t, type)}</Tag>
       ),
     },
     {
       title: t('employeeDigests.column.pushTime'),
+      width: 130,
       render: (_: unknown, row: Subscription) => (
-        <Space size={4}>
+        <Space size={4} wrap>
           <Text>
             {String(row.hour).padStart(2, '0')}:
             {String(row.minute).padStart(2, '0')}
@@ -76,6 +79,7 @@ export function SubscriptionListPanel({
     {
       title: t('employeeDigests.column.notify'),
       dataIndex: 'notifyEnabled',
+      width: 84,
       render: (value: boolean, row: Subscription) => (
         <Switch
           checked={value}
@@ -86,6 +90,7 @@ export function SubscriptionListPanel({
     {
       title: t('employeeDigests.column.enabled'),
       dataIndex: 'enabled',
+      width: 84,
       render: (value: boolean, row: Subscription) => (
         <Switch
           checked={value}
@@ -96,11 +101,13 @@ export function SubscriptionListPanel({
     {
       title: t('employeeDigests.column.lastLabel'),
       dataIndex: 'lastDeliveredPeriodLabel',
+      width: 130,
       render: (value: string | null) =>
         value ?? <Text type="secondary">—</Text>,
     },
     {
       title: t('employeeDigests.column.actions'),
+      width: 140,
       render: (_: unknown, row: Subscription) => (
         <Space size={4}>
           <Button type="link" size="small" onClick={() => onOpenModal(row)}>
@@ -131,6 +138,7 @@ export function SubscriptionListPanel({
       rowKey="id"
       columns={subColumns}
       dataSource={subs}
+      scroll={{ x: 814 }}
       pagination={false}
       locale={{
         emptyText: (

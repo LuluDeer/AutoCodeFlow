@@ -299,6 +299,12 @@ export function AnimatedMetricNumber({
     return numberFormatter.format(rounded);
   }, [displayValue, format, fractionDigits, numberFormatter]);
 
+  const renderedText =
+    typeof renderedValue === 'string' || typeof renderedValue === 'number'
+      ? String(renderedValue)
+      : '';
+  const isLongValue = renderedText.length > 10;
+
   const direction = directionOf(liveDelta);
   const deltaSentimentClass = useMemo(() => {
     if (direction === 'flat') return '';
@@ -319,6 +325,7 @@ export function AnimatedMetricNumber({
 
   const rootClassName = [
     'acf-metric-number',
+    isLongValue ? 'acf-metric-number--long' : '',
     flashTone === 'up' ? 'acf-metric-number--flash-up' : '',
     flashTone === 'down' ? 'acf-metric-number--flash-down' : '',
     className ?? '',
@@ -335,6 +342,7 @@ export function AnimatedMetricNumber({
       data-reduced-motion={reducedMotion ? 'true' : 'false'}
       aria-label={ariaLabel}
       aria-live={ariaLive === 'off' ? undefined : ariaLive}
+      title={isLongValue && renderedText ? renderedText : undefined}
       className={rootClassName}
       style={style}
     >

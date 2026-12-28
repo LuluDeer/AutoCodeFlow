@@ -1,5 +1,5 @@
-import { Popover, Button, Typography, Space, theme } from 'antd';
-import { SettingOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { Popover, Button, Typography, Space } from 'antd';
+import { SettingOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 const { Text } = Typography;
@@ -17,18 +17,14 @@ export default function PagingModePopover({
   onChange: (next: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
   return (
     <Popover
       trigger="click"
-      placement="bottomRight"
+      placement="top"
       content={
-        <Space orientation="vertical" size={8} style={{ maxWidth: 320 }}>
+        <Space orientation="vertical" size={8} style={{ maxWidth: 'min(320px, 100vw - 48px)' }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
             {t('execs.stablePaging.hint')}
-          </Text>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {t('execs.stablePaging.aria')}
           </Text>
           <Space size={8} wrap>
             <Button
@@ -48,15 +44,11 @@ export default function PagingModePopover({
               {t('columns.reset')}
             </Button>
           </Space>
-          <Text type="secondary" style={{ fontSize: 11 }}>
-            {t('execs.stablePaging.hint')}
-          </Text>
         </Space>
       }
     >
-      <Button type="text" size="small" icon={<InfoCircleOutlined />}>
+      <Button type={stablePaging ? 'primary' : 'text'} size="small" icon={<SettingOutlined aria-hidden />} aria-pressed={stablePaging} aria-label={t('execs.stablePaging.aria')}>
         {t('execs.stablePaging')}
-        <SettingOutlined style={{ fontSize: 12, color: token.colorTextSecondary, marginLeft: 4 }} />
       </Button>
     </Popover>
   );

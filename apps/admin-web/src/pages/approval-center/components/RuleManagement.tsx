@@ -8,7 +8,7 @@ import StateError from '../../../components/StateError';
 import { showApiError } from '../../../utils/error';
 import { Modal } from '../../../utils/modal';
 import { message } from '../../../utils/toast';
-import type { SlaRule } from '../types';
+import { resolveApprovalSourceLabel, type SlaRule } from '../types';
 import { RuleModal } from './RuleModal';
 
 /**
@@ -75,10 +75,8 @@ export function RuleManagement() {
       title: t('approvalCenter.rules.source'),
       dataIndex: 'source',
       width: 180,
-      render: (src: SlaRule['source']) =>
-        src === 'all'
-          ? t('approvalCenter.source.all')
-          : t(`approvalCenter.source.${src}`),
+      ellipsis: true,
+      render: (src: SlaRule['source']) => resolveApprovalSourceLabel(src, t, true),
     },
     {
       title: t('approvalCenter.rules.minAgeMinutes'),
@@ -149,6 +147,7 @@ export function RuleManagement() {
       ) : (
         <Table<SlaRule>
           size="small"
+          scroll={{ x: 'max-content' }}
           rowKey="id"
           loading={loading}
           columns={columns}

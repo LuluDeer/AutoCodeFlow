@@ -175,6 +175,41 @@ describe('审批卡键盘快捷键', () => {
     expect(onDecide).not.toHaveBeenCalled();
   });
 
+  it('只允许卡片根节点的独立按键裁决：摘要、附言、输入法、修饰键、长按均不误审批', async () => {
+    const onDecide = vi.fn();
+    renderTimeline({
+      ...BASE,
+      approvalItems: [approval({ preview: 'address: test', argsDigest: 'abc' })],
+    }, onDecide);
+    const card = screen.getByTestId('workbench-approval-card');
+    const summary = card.querySelector('summary')!;
+    card.focus();
+    summary.focus();
+    // jsdom 不实现 summary 的键盘默认动作。先验证按键未被拦截，再执行原生点击等价动作。
+    expect(fireEvent.keyDown(summary, { key: 'Enter' })).toBe(true);
+    fireEvent.click(summary);
+    expect(summary.closest('details')?.open).toBe(true);
+    expect(screen.getByTestId('workbench-approval-kbd-grant').dataset.visible).toBe('false');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    card.focus();
+    for (const patch of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }, { repeat: true }, { isComposing: true }, { keyCode: 229 }]) {
+      fireEvent.keyDown(card, { key: 'Enter', ...patch });
+    }
+    expect(onDecide).not.toHaveBeenCalled();
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith('ap-kbd-1', 'grant');
+  });
+
+  it('未提供 canDecide 的只读审批不响应键盘授权', () => {
+    const onDecide = vi.fn();
+    renderTimeline({ ...BASE, approvalItems: [approval({ canDecide: undefined })] }, onDecide);
+    const card = screen.getByTestId('workbench-approval-card');
+    card.focus();
+    expect(card.dataset.canKbd).toBe('false');
+    for (const key of ['Enter', 'y', 'n']) fireEvent.keyDown(card, { key });
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
   it('acting（提交中）时 Y / N / Enter 均不触发裁决', () => {
     const onDecide = vi.fn();
     renderTimeline(

@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  PayloadTooLargeException,
   Post,
   Query,
   UseGuards,
@@ -24,6 +23,7 @@ import {
 } from "@nestjs/swagger";
 
 import { Roles } from "../../common/decorators/roles.decorator";
+import { AppError } from "../../common/errors/app-error";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
@@ -117,14 +117,14 @@ export class InboundTriggerSimulatorController {
       Number.isFinite(declaredLength) &&
       declaredLength > MAX_SIMULATION_ENVELOPE_BYTES
     ) {
-      throw new PayloadTooLargeException(
-        `Simulated inbound trigger request exceeds ${MAX_SIMULATION_ENVELOPE_BYTES} bytes`,
-      );
+      throw new AppError("STATUS_PAYLOAD_TOO_LARGE", {
+        detail: `Simulated inbound trigger request exceeds ${MAX_SIMULATION_ENVELOPE_BYTES} bytes`,
+      });
     }
     if (isSimulatedPayloadOversized(dto)) {
-      throw new PayloadTooLargeException(
-        `Simulated inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
-      );
+      throw new AppError("STATUS_PAYLOAD_TOO_LARGE", {
+        detail: `Simulated inbound trigger payload exceeds ${INBOUND_TRIGGER_MAX_PAYLOAD_BYTES} bytes`,
+      });
     }
     return this.simulator.simulate(id, dto);
   }

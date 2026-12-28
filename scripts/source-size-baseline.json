@@ -1026,24 +1026,6 @@
         ]
       }
     },
-    "apps/admin-web/src/pages/LoginPage.tsx": {
-      "owner": "guard-smith",
-      "review_by": "2027-03-31",
-      "maxLines": 285,
-      "why": "2026-11-04 实测 functionLines=320 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+5 非注释行 / 函数体 +4）**：P1-9 登录页页脚版本段对齐构建期注入的真实版本机制（7ac2cb9c，版本号单一事实源 version.txt，副标题/tooltip 同口径，+7/−1）。ceiling.nonCommentLines 280→285、functionLines 320→324、密度 9.3→9.5（<20 阈值，比值记录口径）。 | 【2026-12-04 hydration 门真 bug 修复重签 functionLines 324→325（+1 行）】completeLogin 在 setAuth 后显式 setHasHydrated(true)：persist 回调在边缘态失败时 _hasHydrated 可能仍 false，PrivateRoute 会停在骨架屏而看不到已建立的会话；与 setAuth 同事务开门，不变 happy path 行为。回滚值 324。 【2026-12-16 S1-7 重签 functionLines 325→337；回滚值 325。】99cc518c3 加 SUBMIT-GUARD 同步 ref 锁（登录/TOTP 双入口在途拦截二次 POST，finally 复位）+ 提交按钮 disabled 与 loading 双保险；防重复提交与 loading 生命周期配对，拆出会留下「提交中」态泄漏，属独立重构。",
-      "ceiling": {
-        "nonCommentLines": 285,
-        "functionLines": 337,
-        "ctorParams": 0,
-        "exports": 1,
-        "branchDensity": 9.5
-      },
-      "firstRun": {
-        "bad": [
-          "functionLines"
-        ]
-      }
-    },
     "apps/admin-web/src/pages/ProjectsPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
@@ -1863,7 +1845,7 @@
     }
   ],
   "$ratchet": {
-    "maxEntries": 99,
-    "note": " ｜ R139：撤销 execution-read.collaborator.spec 新登记（绝对上界 99 不可破），改为压缩测试行数至 900 以下。"
+    "maxEntries": 98,
+    "note": " ｜ R139：撤销 execution-read.collaborator.spec 新登记（绝对上界 99 不可破），改为压缩测试行数至 900 以下。 ｜ 2026-12-27 收尾：LoginPage.tsx 降回阈值内（241 非注释行 / 最长函数 261 行），从基线删除并同步将 maxEntries 收紧 99→98。"
   }
 }

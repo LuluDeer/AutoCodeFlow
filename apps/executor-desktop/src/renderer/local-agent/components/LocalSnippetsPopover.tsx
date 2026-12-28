@@ -395,14 +395,14 @@ const CATEGORY_BADGE_TONE: Readonly<Record<LocalSnippetCategory, StatusTone>> = 
 };
 
 const ACTION_BTN_CLS = [
-  'inline-flex items-center justify-center gap-1 rounded-control px-2 py-1 text-ui-xs font-medium',
+  'inline-flex min-h-[var(--control-h-xs)] items-center justify-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-ui-xs font-medium',
   'transition-colors duration-fast motion-reduce:transition-none select-none cursor-pointer',
   'disabled:pointer-events-none disabled:opacity-45',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-popover',
 ].join(' ');
 
 const ICON_ACTION_CLS = [
-  'inline-flex size-6 items-center justify-center rounded-sm text-fg-muted',
+  'inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center rounded-sm text-fg-muted',
   'transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
   'hover:bg-subtle hover:text-fg-primary',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-popover',
@@ -780,7 +780,7 @@ export function LocalSnippetsPopover({
         aria-haspopup="dialog"
         data-testid="local-snippets-trigger"
         className={cn(
-          'inline-flex h-7 items-center gap-1 rounded-control border border-border-subtle bg-elevated px-2 text-ui-xs font-medium text-fg-secondary',
+          'inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1 rounded-control border border-border-subtle bg-elevated px-2 text-ui-xs font-medium text-fg-secondary',
           'transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
           'hover:border-border-default hover:bg-subtle hover:text-fg-primary',
           'disabled:pointer-events-none disabled:opacity-45',
@@ -802,7 +802,7 @@ export function LocalSnippetsPopover({
         aria-haspopup="dialog"
         data-testid="local-snippets-trigger"
         className={cn(
-          'inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary',
+          'inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary',
           'transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
           'hover:border-border-default hover:bg-subtle hover:text-fg-primary',
           'disabled:pointer-events-none disabled:opacity-45',
@@ -815,7 +815,7 @@ export function LocalSnippetsPopover({
         <span>{copy.triggerLabel}</span>
         <span
           data-testid="local-snippets-count"
-          className="rounded-full bg-surface px-1.5 font-mono text-[11px] tabular-nums text-fg-primary"
+          className="rounded-full bg-surface px-1.5 font-mono text-ui-xs tabular-nums text-fg-primary"
         >
           {snippets.length}
         </span>
@@ -863,7 +863,7 @@ export function LocalSnippetsPopover({
                     : copy.popoverTitle}
             </span>
             {viewMode === 'browse' ? (
-              <span className="rounded-pill bg-subtle px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-fg-muted">
+              <span className="rounded-pill bg-subtle px-1.5 py-0.5 font-mono text-ui-xs tabular-nums text-fg-muted">
                 {snippets.length}/{LOCAL_SNIPPETS_MAX_COUNT}
               </span>
             ) : null}
@@ -935,7 +935,7 @@ export function LocalSnippetsPopover({
               type="button"
               aria-label={copy.closeAria}
               onClick={() => setFeedback(null)}
-              className="shrink-0 rounded-sm p-0.5 opacity-80 transition-opacity duration-fast hover:opacity-100 motion-reduce:transition-none cursor-pointer"
+              className="inline-flex min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-sm opacity-80 transition-opacity duration-fast hover:opacity-100 motion-reduce:transition-none cursor-pointer"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -958,7 +958,7 @@ export function LocalSnippetsPopover({
                 placeholder={copy.searchPlaceholder}
                 aria-label={copy.searchAria}
                 data-testid="local-snippets-search"
-                className="h-7 pl-8 pr-7 text-ui-xs motion-reduce:transition-none"
+                className="h-7 pl-8 pr-9 text-ui-xs motion-reduce:transition-none"
                 onChange={(event) => setSearchQuery(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.nativeEvent?.isComposing) return;
@@ -974,7 +974,7 @@ export function LocalSnippetsPopover({
                   type="button"
                   aria-label={copy.clearSearchAria}
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-1.5 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-fg-subtle transition-colors duration-fast hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+                  className="absolute right-1.5 top-1/2 inline-flex min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] -translate-y-1/2 items-center justify-center rounded-sm text-fg-subtle transition-colors duration-fast hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
                 >
                   <X className="size-3" aria-hidden="true" />
                 </button>
@@ -998,7 +998,7 @@ export function LocalSnippetsPopover({
                     data-testid={`local-snippets-cat-${category}`}
                     onClick={() => setActiveCategory(category)}
                     className={cn(
-                      'inline-flex h-6 items-center gap-1 rounded-pill border px-2 text-[11px] font-medium',
+                      'inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1 rounded-pill border px-2 text-ui-xs font-medium',
                       'transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-popover',
                       selected
@@ -1008,7 +1008,7 @@ export function LocalSnippetsPopover({
                   >
                     <span>{copy.categories[category]}</span>
                     {category === 'pinned' && pinnedCount > 0 ? (
-                      <span className="font-mono text-[10px] tabular-nums opacity-80">
+                      <span className="font-mono text-ui-xs tabular-nums opacity-80">
                         {pinnedCount}
                       </span>
                     ) : null}
@@ -1066,7 +1066,7 @@ export function LocalSnippetsPopover({
                           type="button"
                           data-testid={`local-snippet-select-${snippet.id}`}
                           onClick={() => handleSelectSnippet(snippet)}
-                          className="min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-sm"
+                          className="min-w-0 flex-1 py-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-sm"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
                             {snippet.pinned ? (
@@ -1081,7 +1081,7 @@ export function LocalSnippetsPopover({
                             <Badge tone={CATEGORY_BADGE_TONE[snippet.category]} size="sm">
                               {copy.categories[snippet.category]}
                             </Badge>
-                            <span className="rounded-pill bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                            <span className="rounded-pill bg-subtle px-1.5 py-0.5 text-ui-xs font-medium text-fg-muted">
                               {snippet.builtin ? copy.builtinBadge : copy.customBadge}
                             </span>
                           </div>
@@ -1098,7 +1098,7 @@ export function LocalSnippetsPopover({
                             onClick={() => handleSelectSnippet(snippet)}
                             className={cn(
                               ACTION_BTN_CLS,
-                              'h-6 px-2',
+                              'h-6 min-h-[var(--control-h-xs)] px-2',
                               vars.length > 0
                                 ? 'bg-accent-soft text-accent hover:bg-subtle'
                                 : 'bg-accent text-accent-fg hover:bg-accent-hover',
@@ -1180,7 +1180,7 @@ export function LocalSnippetsPopover({
                           {vars.map((varName) => (
                             <span
                               key={varName}
-                              className="inline-flex items-center rounded-pill bg-info-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-info"
+                              className="inline-flex items-center rounded-pill bg-info-soft px-1.5 py-0.5 font-mono text-ui-xs font-medium text-info"
                             >
                               {`{{${varName}}}`}
                             </span>
@@ -1258,7 +1258,7 @@ export function LocalSnippetsPopover({
                     data-filled={String(isFilled)}
                     onClick={() => varInputRefs.current[varName]?.focus()}
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-pill px-2 py-0.5 font-mono text-[11px] font-medium',
+                      'inline-flex min-h-[var(--control-h-xs)] items-center gap-1 rounded-pill px-2 py-0.5 font-mono text-[11px] font-medium',
                       'transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
                       isFilled
                         ? 'bg-success-soft text-success'
@@ -1354,7 +1354,7 @@ export function LocalSnippetsPopover({
               </button>
 
               <div className="flex items-center gap-2">
-                <span className="hidden text-[10px] text-fg-subtle sm:inline">
+                <span className="hidden text-ui-xs text-fg-subtle sm:inline">
                   {copy.fillShortcutHint}
                 </span>
                 <button
@@ -1445,7 +1445,7 @@ export function LocalSnippetsPopover({
                       data-testid={`local-snippets-form-cat-${category}`}
                       onClick={() => setFormCategory(category)}
                       className={cn(
-                        'inline-flex h-6 items-center rounded-pill border px-2 text-[11px] font-medium',
+                        'inline-flex h-6 min-h-[var(--control-h-xs)] items-center rounded-pill border px-2 text-[11px] font-medium',
                         'transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
                         selected
                           ? 'border-accent bg-accent text-accent-fg'
@@ -1504,7 +1504,7 @@ export function LocalSnippetsPopover({
               className="rounded-control border border-border-subtle bg-card px-2.5 py-1.5"
               data-testid="local-snippets-form-detected-vars"
             >
-              <div className="text-[10px] font-medium text-fg-muted">
+              <div className="text-ui-xs font-medium text-fg-muted">
                 {copy.formDetectedVarsLabel}
               </div>
               {formDetectedVariables.length > 0 ? (
@@ -1512,7 +1512,7 @@ export function LocalSnippetsPopover({
                   {formDetectedVariables.map((varName) => (
                     <span
                       key={varName}
-                      className="rounded-pill bg-info-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-info"
+                      className="rounded-pill bg-info-soft px-1.5 py-0.5 font-mono text-ui-xs font-medium text-info"
                     >
                       {`{{${varName}}}`}
                     </span>
@@ -1590,7 +1590,7 @@ export function LocalSnippetsPopover({
                 <span className="text-ui-xs font-semibold text-fg-primary">
                   {copy.exportHeading}
                 </span>
-                <span className="font-mono text-[10px] text-fg-muted">
+                <span className="font-mono text-ui-xs text-fg-muted">
                   {LOCAL_SNIPPETS_SCHEMA}
                 </span>
               </div>
@@ -1663,7 +1663,7 @@ export function LocalSnippetsPopover({
                       data-testid={`local-snippets-import-mode-${mode}`}
                       onClick={() => setImportMode(mode)}
                       className={cn(
-                        'rounded-pill border px-2 py-0.5 text-[10px] font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
+                        'inline-flex min-h-[var(--control-h-xs)] items-center rounded-pill border px-2 py-0.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
                         importMode === mode
                           ? 'border-accent bg-accent text-accent-fg'
                           : 'border-border-subtle bg-elevated text-fg-secondary hover:bg-subtle hover:text-fg-primary',

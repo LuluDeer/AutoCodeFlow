@@ -112,7 +112,7 @@ export default function ConsoleHeader({
         {stage === 'ready' && session ? (
           <div className="flex shrink-0 flex-wrap items-center gap-2" aria-live="polite">
             <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 py-1 text-ui-xs text-fg-secondary"
+              className="inline-flex h-7 min-h-[28px] items-center gap-1.5 rounded-pill border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs text-fg-secondary"
               title={`${t('acfConsole.session.expires')}: ${formatLocaleDateTime(session.expiresAt)}`}
             >
               <StatusDot tone="success" />
@@ -139,8 +139,8 @@ export default function ConsoleHeader({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="size-7 rounded-lg p-0 hover:bg-menu-hover"
+                  size="icon-sm"
+                  className="size-7 min-h-[28px] min-w-[28px] rounded-lg p-0 hover:bg-menu-hover"
                   aria-label={t('acfConsole.more')}
                   title={t('acfConsole.more')}
                 >

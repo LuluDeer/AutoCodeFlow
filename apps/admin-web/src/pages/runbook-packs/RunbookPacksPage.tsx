@@ -1011,7 +1011,7 @@ export function RunbookPacksPage() {
                 </Space>
               ),
               children: (
-                <SectionBlock testId="runbook-pack-catalog-section">
+                <SectionBlock plain testId="runbook-pack-catalog-section">
                   {/* Category pills & Search */}
                   <div className="acf-rp-toolbar">
                     <div

@@ -1,18 +1,11 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1014 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
 import { type FindOptionsWhere, In, Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -261,9 +254,10 @@ export class IncidentWarRoomService {
     if (projectId !== null && !actor.isAdmin) {
       const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
       if (!canWrite) {
-        throw new ForbiddenException(
-          "You must have editor or admin role in the specified project to open a project-scoped war room",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "You must have editor or admin role in the specified project to open a project-scoped war room",
+        });
       }
     }
 
@@ -399,9 +393,10 @@ export class IncidentWarRoomService {
       existing.createdBy === actor.userId ||
       existing.leadUserId === actor.userId;
     if (!canMutate) {
-      throw new ForbiddenException(
-        "Only the incident creator, lead, or an administrator can update this war room",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Only the incident creator, lead, or an administrator can update this war room",
+      });
     }
 
     const patch: QueryDeepPartialEntity<IncidentWarRoom> = {};
@@ -587,9 +582,10 @@ export class IncidentWarRoomService {
         warRoom.projectId !== null &&
         (await this.hasProjectWriteRole(actor.userId, warRoom.projectId));
       if (!hasProjectWrite) {
-        throw new ForbiddenException(
-          "Only project editors/admins, the incident creator, lead, or an administrator can append timeline events",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Only project editors/admins, the incident creator, lead, or an administrator can append timeline events",
+        });
       }
     }
 
@@ -686,11 +682,15 @@ export class IncidentWarRoomService {
 
   private resolveActor(user: RequestUser | null | undefined): ResolvedActor {
     if (!user) {
-      throw new UnauthorizedException("Authenticated user is required.");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user is required.",
+      });
     }
     if (isApiKeyUser(user)) {
       if (!Number.isInteger(user.userId) || user.userId <= 0) {
-        throw new UnauthorizedException("Authenticated user ID is invalid.");
+        throw new AppError("STATUS_UNAUTHORIZED", {
+          detail: "Authenticated user ID is invalid.",
+        });
       }
       return {
         userId: user.userId,
@@ -699,7 +699,9 @@ export class IncidentWarRoomService {
       };
     }
     if (!Number.isInteger(user.id) || user.id <= 0) {
-      throw new UnauthorizedException("Authenticated user ID is invalid.");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user ID is invalid.",
+      });
     }
     return {
       userId: user.id,
@@ -714,11 +716,15 @@ export class IncidentWarRoomService {
   ): Promise<IncidentWarRoom> {
     const warRoom = await this.warRooms.findOne({ where: { id: warRoomId } });
     if (!warRoom) {
-      throw new NotFoundException("Incident war room not found");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Incident war room not found",
+      });
     }
     const visible = await this.canViewWarRoom(actor, warRoom);
     if (!visible) {
-      throw new NotFoundException("Incident war room not found");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Incident war room not found",
+      });
     }
     return warRoom;
   }
@@ -819,9 +825,9 @@ export class IncidentWarRoomService {
       typeof raw !== "string" ||
       !(INCIDENT_SEVERITIES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `severity must be one of: ${INCIDENT_SEVERITIES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `severity must be one of: ${INCIDENT_SEVERITIES.join(", ")}`,
+      });
     }
     return raw as IncidentSeverity;
   }
@@ -831,9 +837,9 @@ export class IncidentWarRoomService {
       typeof raw !== "string" ||
       !(INCIDENT_WAR_ROOM_STATUSES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `status must be one of: ${INCIDENT_WAR_ROOM_STATUSES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `status must be one of: ${INCIDENT_WAR_ROOM_STATUSES.join(", ")}`,
+      });
     }
     return raw as IncidentWarRoomStatus;
   }
@@ -843,9 +849,9 @@ export class IncidentWarRoomService {
       typeof raw !== "string" ||
       !(INCIDENT_WAR_ROOM_EVENT_KINDS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `eventKind must be one of: ${INCIDENT_WAR_ROOM_EVENT_KINDS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `eventKind must be one of: ${INCIDENT_WAR_ROOM_EVENT_KINDS.join(", ")}`,
+      });
     }
     return raw as IncidentWarRoomEventKind;
   }
@@ -855,9 +861,9 @@ export class IncidentWarRoomService {
       typeof raw !== "string" ||
       !(INCIDENT_ACTION_ITEM_KINDS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `actionItems[].kind must be one of: ${INCIDENT_ACTION_ITEM_KINDS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `actionItems[].kind must be one of: ${INCIDENT_ACTION_ITEM_KINDS.join(", ")}`,
+      });
     }
     return raw as IncidentActionItemKind;
   }
@@ -867,16 +873,18 @@ export class IncidentWarRoomService {
       typeof raw !== "string" ||
       !(INCIDENT_ACTION_ITEM_STATUSES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `actionItems[].status must be one of: ${INCIDENT_ACTION_ITEM_STATUSES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `actionItems[].status must be one of: ${INCIDENT_ACTION_ITEM_STATUSES.join(", ")}`,
+      });
     }
     return raw as IncidentActionItemStatus;
   }
 
   private requireUuid(raw: unknown, field: string): string {
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${field} must be a valid UUID`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid UUID`,
+      });
     }
     return raw.trim();
   }
@@ -893,7 +901,9 @@ export class IncidentWarRoomService {
       return null;
     }
     if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
-      throw new BadRequestException(`${field} must be a positive integer`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a positive integer`,
+      });
     }
     return raw;
   }
@@ -904,21 +914,23 @@ export class IncidentWarRoomService {
     }
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isInteger(n) || n < 1) {
-      throw new BadRequestException(
-        `limit must be an integer between 1 and ${MAX_WAR_ROOM_LIST_LIMIT}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `limit must be an integer between 1 and ${MAX_WAR_ROOM_LIST_LIMIT}`,
+      });
     }
     return Math.min(n, MAX_WAR_ROOM_LIST_LIMIT);
   }
 
   private assertRawTextWithinLimit(raw: unknown, field: string): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a string`,
+      });
     }
     if (Buffer.byteLength(raw, "utf8") > MAX_RAW_TEXT_BYTES) {
-      throw new BadRequestException(
-        `${field} exceeds maximum allowed payload size`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} exceeds maximum allowed payload size`,
+      });
     }
     return raw;
   }
@@ -931,7 +943,9 @@ export class IncidentWarRoomService {
     const str = this.assertRawTextWithinLimit(raw, field);
     const scrubbed = scrubSingleLineText(str, maxLength);
     if (!scrubbed) {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     return scrubbed;
   }
@@ -958,25 +972,29 @@ export class IncidentWarRoomService {
   private normalizeLinkedIdArray(raw: unknown, field: string): string[] {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) {
-      throw new BadRequestException(`${field} must be an array of strings`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be an array of strings`,
+      });
     }
     if (raw.length > MAX_LINKED_IDS_PER_GROUP) {
-      throw new BadRequestException(
-        `${field} supports at most ${MAX_LINKED_IDS_PER_GROUP} entries`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} supports at most ${MAX_LINKED_IDS_PER_GROUP} entries`,
+      });
     }
     const out: string[] = [];
     const seen = new Set<string>();
     for (const entry of raw) {
       if (typeof entry !== "string") {
-        throw new BadRequestException(`${field} entries must be strings`);
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${field} entries must be strings`,
+        });
       }
       const trimmed = entry.trim();
       if (!trimmed) continue;
       if (!isUuidShape(trimmed) && !SAFE_REF_ID_RE.test(trimmed)) {
-        throw new BadRequestException(
-          `${field} contains an invalid identifier format`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `${field} contains an invalid identifier format`,
+        });
       }
       if (!seen.has(trimmed)) {
         seen.add(trimmed);
@@ -991,30 +1009,36 @@ export class IncidentWarRoomService {
   ): IncidentActionItem[] {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) {
-      throw new BadRequestException("actionItems must be an array");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "actionItems must be an array",
+      });
     }
     if (raw.length > MAX_ACTION_ITEMS_PER_ROOM) {
-      throw new BadRequestException(
-        `actionItems supports at most ${MAX_ACTION_ITEMS_PER_ROOM} items`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `actionItems supports at most ${MAX_ACTION_ITEMS_PER_ROOM} items`,
+      });
     }
     const out: IncidentActionItem[] = [];
     const seenIds = new Set<string>();
     for (const item of raw) {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
-        throw new BadRequestException("actionItems entries must be objects");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "actionItems entries must be objects",
+        });
       }
       const candidateId =
         typeof item.id === "string" && item.id.trim().length > 0
           ? scrubSingleLineText(item.id, 64)
           : randomUUID();
       if (!candidateId || !SAFE_REF_ID_RE.test(candidateId)) {
-        throw new BadRequestException("actionItems[].id has an invalid format");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "actionItems[].id has an invalid format",
+        });
       }
       if (seenIds.has(candidateId)) {
-        throw new BadRequestException(
-          `Duplicate action item id: ${candidateId}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Duplicate action item id: ${candidateId}`,
+        });
       }
       seenIds.add(candidateId);
 
@@ -1058,11 +1082,15 @@ export class IncidentWarRoomService {
 
   private parseRequiredIsoDate(raw: unknown, field: string): Date {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a valid ISO-8601 date`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid ISO-8601 date`,
+      });
     }
     const ms = Date.parse(raw);
     if (Number.isNaN(ms)) {
-      throw new BadRequestException(`${field} must be a valid ISO-8601 date`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid ISO-8601 date`,
+      });
     }
     return new Date(ms);
   }

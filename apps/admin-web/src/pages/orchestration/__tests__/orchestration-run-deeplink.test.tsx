@@ -9,9 +9,16 @@ import { nodeRun, resetApiMock, run, span, T } from './helpers';
 
 vi.mock('../api', () => ({
   orchestrationApi: {
-    listGraphs: vi.fn(), createGraph: vi.fn(), getGraph: vi.fn(), listRuns: vi.fn(),
-    getRun: vi.fn(), getTrace: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(),
-    nodeAction: vi.fn(), disposeEscalation: vi.fn(),
+    listGraphs: vi.fn(),
+    createGraph: vi.fn(),
+    getGraph: vi.fn(),
+    listRuns: vi.fn(),
+    getRun: vi.fn(),
+    getTrace: vi.fn(),
+    pauseRun: vi.fn(),
+    resumeRun: vi.fn(),
+    nodeAction: vi.fn(),
+    disposeEscalation: vi.fn(),
   },
 }));
 
@@ -24,7 +31,11 @@ function renderRun() {
     [{ path: '/orchestration-runs/:id', element: <OrchestrationRunPage /> }],
     { initialEntries: [firstPath] },
   );
-  render(<StrictMode><RouterProvider router={router} /></StrictMode>);
+  render(
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>,
+  );
   return router;
 }
 
@@ -37,22 +48,25 @@ afterEach(() => {
 describe('运行深链选择与归属', () => {
   it('同 run 只有目标可以处置；处理另一行或后退切换目标、丢弃旧确认内容而不重复 GET', async () => {
     vi.mocked(orchestrationApi.getRun).mockResolvedValue({
-      ...run, nodeRuns: [nodeRun('blocked'), nodeRun('escalated', T.nr2)],
+      ...run,
+      nodeRuns: [nodeRun('blocked'), nodeRun('escalated', T.nr2)],
     });
     const router = renderRun();
     const [first, second] = await screen.findAllByTestId('orch-run-node');
-    expect(document.activeElement).toBe(first);
+    await waitFor(() => expect(document.activeElement).toBe(first));
     expect(screen.getAllByTestId('orch-intervention-actions')).toHaveLength(1);
     expect(within(second).queryByTestId('orch-intervention-actions')).toBeNull();
     fireEvent.click(within(second).getByTestId('orch-takeover-handle'));
     const takeover = await within(second).findByTestId('orch-act-takeover');
-    expect(document.activeElement).toBe(second);
+    await waitFor(() => expect(document.activeElement).toBe(second));
     expect(router.state.location.search).toBe(`?nodeRunId=${T.nr2}`);
     expect(within(first).queryByTestId('orch-intervention-actions')).toBeNull();
     fireEvent.click(takeover);
-    fireEvent.change(screen.getByTestId('orch-intervention-reason'), { target: { value: '未确认' } });
+    fireEvent.change(screen.getByTestId('orch-intervention-reason'), {
+      target: { value: '未确认' },
+    });
     await act(() => router.navigate(-1));
-    expect(document.activeElement).toBe(first);
+    await waitFor(() => expect(document.activeElement).toBe(first));
     expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull();
     fireEvent.click(within(first).getByTestId('orch-act-resume'));
     expect((screen.getByTestId('orch-intervention-reason') as HTMLTextAreaElement).value).toBe('');
@@ -68,10 +82,13 @@ describe('运行深链选择与归属', () => {
     ['归属别的 run', [{ ...nodeRun('escalated'), runId: secondId }]],
   ] as const)('%s 的目标只提示不可处置，不自动选择兄弟节点', async (_reason, invalid) => {
     vi.mocked(orchestrationApi.getRun).mockResolvedValue({
-      ...run, nodeRuns: [...invalid, nodeRun('blocked', T.nr2)],
+      ...run,
+      nodeRuns: [...invalid, nodeRun('blocked', T.nr2)],
     });
     renderRun();
-    expect((await screen.findByTestId('orch-takeover-unavailable')).getAttribute('role')).toBe('status');
+    expect((await screen.findByTestId('orch-takeover-unavailable')).getAttribute('role')).toBe(
+      'status',
+    );
     expect(screen.queryByTestId('orch-intervention-actions')).toBeNull();
     expect(screen.getAllByTestId('orch-takeover-handle')).toHaveLength(1);
     expect(screen.getByTestId('orch-takeover-handle').closest('li')?.dataset.nodeRunId).toBe(T.nr2);
@@ -84,7 +101,11 @@ describe('运行深链选择与归属', () => {
     fireEvent.click(await screen.findByTestId('orch-act-resume'));
     expect(screen.getByTestId('orch-intervention-dialog')).toBeTruthy();
     let resolveRun!: (value: typeof run) => void;
-    vi.mocked(orchestrationApi.getRun).mockReturnValueOnce(new Promise((resolve) => { resolveRun = resolve; }));
+    vi.mocked(orchestrationApi.getRun).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRun = resolve;
+      }),
+    );
     await act(() => router.navigate(secondPath));
     expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull();
     expect(screen.queryByTestId('orch-run-nodes')).toBeNull();
@@ -99,7 +120,11 @@ describe('运行深链选择与归属', () => {
     let rejectTrace!: (error: Error) => void;
     vi.mocked(orchestrationApi.getTrace)
       .mockResolvedValueOnce([span])
-      .mockReturnValueOnce(new Promise((_, reject) => { rejectTrace = reject; }));
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectTrace = reject;
+        }),
+      );
     const router = renderRun();
     await screen.findByTestId('orch-act-resume');
     await act(() => router.navigate(secondPath));

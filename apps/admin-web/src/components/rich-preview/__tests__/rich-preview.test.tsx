@@ -74,7 +74,10 @@ describe('markdown.ts — 安全外链、GFM 表格与向后兼容解析', () =>
     );
     const links = nodes.filter((n) => n.type === 'link');
     expect(links).toHaveLength(2);
-    expect(links[0]).toMatchObject({ type: 'link', href: 'https://example.com/doc' });
+    expect(links[0]).toMatchObject({
+      type: 'link',
+      href: 'https://example.com/doc',
+    });
     expect(links[1]).toMatchObject({ type: 'link', href: 'mailto:a@b.com' });
     // 不安全链接被降级为文本，且不泄露 javascript:
     expect(nodes.some((n) => n.type === 'text' && n.text.includes('Bad'))).toBe(true);
@@ -111,11 +114,7 @@ describe('markdown.ts — 安全外链、GFM 表格与向后兼容解析', () =>
 
 describe('MarkdownView — GFM 表格、代码块 Diff 高亮与安全外链渲染', () => {
   it('渲染 GFM 表格并支持一键复制 TSV 与 CSV 到剪贴板', async () => {
-    const md = [
-      '| Item | Qty |',
-      '| :--- | ---: |',
-      '| Widget | 42 |',
-    ].join('\n');
+    const md = ['| Item | Qty |', '| :--- | ---: |', '| Widget | 42 |'].join('\n');
 
     render(<MarkdownView source={md} disableCollapse />);
     const card = screen.getByTestId('markdown-table-card');
@@ -166,16 +165,18 @@ describe('MarkdownView — GFM 表格、代码块 Diff 高亮与安全外链渲�
       expect(clipboard.copyText).toHaveBeenCalledWith('SELECT id, total FROM invoices;');
     });
 
-    const diffBlock = screen.getByTestId('diff-code-preview');
+    // Markdown 代码块统一走 SideBySideDiffCard（CodeBlockCard 入口）。
+    const diffBlock = screen.getByTestId('side-by-side-diff-card');
     expect(diffBlock).toBeTruthy();
-    expect(screen.getByTestId('diff-stat-additions').textContent).toBe('+1');
-    expect(screen.getByTestId('diff-stat-deletions').textContent).toBe('-1');
+    expect(screen.getByTestId('diff-stats-additions').textContent).toBe('+1');
+    expect(screen.getByTestId('diff-stats-deletions').textContent).toBe('-1');
     expect(diffBlock.querySelector('[data-diff-line="add"]')).toBeTruthy();
-    expect(diffBlock.querySelector('[data-diff-line="del"]')).toBeTruthy();
+    expect(diffBlock.querySelector('[data-diff-line="remove"]')).toBeTruthy();
   });
 
   it('仅安全外链渲染带 rel="noopener noreferrer" target="_blank" 的 <a>，拦截 javascript: XSS', () => {
-    const md = 'Open [Portal](https://autoflow.example) and [Evil](javascript:alert(1)) <script>alert(2)</script>';
+    const md =
+      'Open [Portal](https://autoflow.example) and [Evil](javascript:alert(1)) <script>alert(2)</script>';
     const { container } = render(<MarkdownView source={md} disableCollapse />);
 
     const anchors = container.querySelectorAll('a');
@@ -194,19 +195,59 @@ describe('artifact-format.util — 10 类格式嗅探与 UTF-8 截断判断', ()
     expect(detectArtifactFormat({ name: 'ledger.tsv', content: 'a\tb\n1\t2' })).toBe('tsv');
     expect(detectArtifactFormat({ name: 'summary.json', content: '{"ok":true}' })).toBe('json');
     expect(detectArtifactFormat({ name: 'README.md', content: '# Title' })).toBe('markdown');
-    expect(detectArtifactFormat({ name: 'fix.patch', content: '@@ -1 +1 @@\n-a\n+b' })).toBe('diff');
-    expect(detectArtifactFormat({ name: 'report.html', content: '<html><body>Hi</body></html>' })).toBe('html');
+    expect(
+      detectArtifactFormat({
+        name: 'fix.patch',
+        content: '@@ -1 +1 @@\n-a\n+b',
+      }),
+    ).toBe('diff');
+    expect(
+      detectArtifactFormat({
+        name: 'report.html',
+        content: '<html><body>Hi</body></html>',
+      }),
+    ).toBe('html');
     expect(detectArtifactFormat({ name: 'chart.svg', content: '<svg></svg>' })).toBe('svg');
     expect(detectArtifactFormat({ name: 'shot.png', kind: 'image' })).toBe('image');
     expect(detectArtifactFormat({ name: 'archive.bin', kind: 'binary' })).toBe('binary');
-    expect(detectArtifactFormat({ name: 'notes.log', content: 'plain line 1\nplain line 2' })).toBe('text');
+    expect(
+      detectArtifactFormat({
+        name: 'notes.log',
+        content: 'plain line 1\nplain line 2',
+      }),
+    ).toBe('text');
 
     // 无扩展名时靠内容特征嗅探
-    expect(detectArtifactFormat({ name: 'output', content: 'diff --git a/x.ts b/x.ts\n@@ -1 +1 @@\n-a\n+b' })).toBe('diff');
-    expect(detectArtifactFormat({ name: 'output', content: '<!DOCTYPE html><html><body>OK</body></html>' })).toBe('html');
-    expect(detectArtifactFormat({ name: 'output', content: '[{"id":1,"name":"A"}]' })).toBe('json');
-    expect(detectArtifactFormat({ name: 'output', content: 'col1,col2\n10,20\n30,40' })).toBe('csv');
-    expect(detectArtifactFormat({ name: 'output', content: '# Report\n\n- Item 1\n- Item 2' })).toBe('markdown');
+    expect(
+      detectArtifactFormat({
+        name: 'output',
+        content: 'diff --git a/x.ts b/x.ts\n@@ -1 +1 @@\n-a\n+b',
+      }),
+    ).toBe('diff');
+    expect(
+      detectArtifactFormat({
+        name: 'output',
+        content: '<!DOCTYPE html><html><body>OK</body></html>',
+      }),
+    ).toBe('html');
+    expect(
+      detectArtifactFormat({
+        name: 'output',
+        content: '[{"id":1,"name":"A"}]',
+      }),
+    ).toBe('json');
+    expect(
+      detectArtifactFormat({
+        name: 'output',
+        content: 'col1,col2\n10,20\n30,40',
+      }),
+    ).toBe('csv');
+    expect(
+      detectArtifactFormat({
+        name: 'output',
+        content: '# Report\n\n- Item 1\n- Item 2',
+      }),
+    ).toBe('markdown');
   });
 
   it('isRichPreviewTruncated 按 UTF-8 字节数比较，中文/emoji 不误报截断', () => {
@@ -233,7 +274,10 @@ describe('CsvTablePreview — 引号转义、过滤、排序、单元格复制�
     ]);
 
     // 验证行数截断保护
-    const manyRows = ['id,val', ...Array.from({ length: 1205 }, (_, i) => `${i + 1},v${i + 1}`)].join('\n');
+    const manyRows = [
+      'id,val',
+      ...Array.from({ length: 1205 }, (_, i) => `${i + 1},v${i + 1}`),
+    ].join('\n');
     const capped = parseDelimitedTable(manyRows, ',', 1000);
     expect(capped.shownRows).toBe(1000);
     expect(capped.totalRows).toBe(1205);
@@ -253,7 +297,9 @@ describe('CsvTablePreview — 引号转义、过滤、排序、单元格复制�
     expect(screen.getByTestId('csv-row-count').textContent).toContain('3 / 3');
 
     // 关键词过滤
-    fireEvent.change(screen.getByTestId('csv-filter-input'), { target: { value: 'beta' } });
+    fireEvent.change(screen.getByTestId('csv-filter-input'), {
+      target: { value: 'beta' },
+    });
     expect(screen.getByTestId('csv-row-count').textContent).toContain('1 / 3');
 
     // 单击单元格复制
@@ -306,7 +352,8 @@ describe('DiffCodePreview — Unified / Split 双视图与增删统计', () => {
 
 describe('SandboxedHtmlPreview — 严格沙箱隔离与源码切换', () => {
   it('iframe 强制设置 sandbox="allow-scripts" 与 referrerPolicy="no-referrer"，严禁 allow-same-origin', () => {
-    const html = '<!doctype html><html><body><h1>Monthly Report</h1><script>console.log(1)</script></body></html>';
+    const html =
+      '<!doctype html><html><body><h1>Monthly Report</h1><script>console.log(1)</script></body></html>';
     render(<SandboxedHtmlPreview content={html} title="Monthly Report" />);
 
     const iframe = screen.getByTestId('sandboxed-html-iframe') as HTMLIFrameElement;
@@ -333,7 +380,9 @@ describe('ArtifactRichViewer — 统一入口自动分发与动态双语支持',
         size={24}
       />,
     );
-    expect(screen.getByTestId('artifact-rich-viewer').getAttribute('data-artifact-format')).toBe('csv');
+    expect(screen.getByTestId('artifact-rich-viewer').getAttribute('data-artifact-format')).toBe(
+      'csv',
+    );
     expect(screen.getByTestId('csv-table-preview')).toBeTruthy();
 
     // 切换原始纯文本源码
@@ -350,7 +399,9 @@ describe('ArtifactRichViewer — 统一入口自动分发与动态双语支持',
         size={48}
       />,
     );
-    expect(screen.getByTestId('artifact-rich-viewer').getAttribute('data-artifact-format')).toBe('json');
+    expect(screen.getByTestId('artifact-rich-viewer').getAttribute('data-artifact-format')).toBe(
+      'json',
+    );
     expect(screen.getByTestId('json-tree-body')).toBeTruthy();
     fireEvent.click(screen.getByText('Table'));
     expect(screen.getByTestId('csv-table-preview')).toBeTruthy();

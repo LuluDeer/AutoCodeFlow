@@ -316,6 +316,18 @@ export function scanLightOnlyOpaqueBackgrounds(fileName: string, css: string): s
 }
 
 describe('UX-MOTION-1：全站动效与工作台精修 CSS 守卫', () => {
+  it('减动效不应清除标签和分段控件选中标识的定位变换', () => {
+    const css = readFileSync(join(STYLES_DIR, 'motion-polish.css'), 'utf-8');
+    const offenders: string[] = [];
+    parse(css).walkRules((rule) => {
+      if (!/\.ant-(tabs-ink-bar|segmented-thumb)\b/.test(rule.selector)) return;
+      rule.walkDecls('transform', (decl) => {
+        if (decl.value === 'none' && decl.important) offenders.push(rule.selector);
+      });
+    });
+    expect(offenders).toEqual([]);
+  });
+
   it('结构与入口接线：两个 CSS 文件均存在、可解析且已由 main.tsx 引入', () => {
     for (const file of TARGET_FILES) {
       const fullPath = join(STYLES_DIR, file);

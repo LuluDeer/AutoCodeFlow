@@ -8,10 +8,13 @@ export default {
   'taskImport.conflict.acknowledge': 'I acknowledge the conflicts above and still want to continue',
   'taskImport.conflict.id': 'Task ID {{id}} already exists',
   'taskImport.conflict.name': 'A task with the same name "{{name}}" already exists',
-  'taskImport.conflict.noOverwrite': 'The backend never overwrites existing tasks: duplicate names are suffixed with " (imported)"; ID conflicts are rejected.',
-  'taskImport.conflict.project': 'The definition belongs to project ({{projectId}}), which differs from the current project',
+  'taskImport.conflict.noOverwrite':
+    'The backend never overwrites existing tasks: duplicate names are suffixed with " (imported)"; ID conflicts are rejected.',
+  'taskImport.conflict.project':
+    'The definition belongs to project ({{projectId}}), which differs from the current project',
   'taskImport.conflict.title': '{{count}} conflict(s) detected',
-  'taskImport.error.arrayNotSupported': 'Only a single task definition can be imported (array payloads are not supported)',
+  'taskImport.error.arrayNotSupported':
+    'Only a single task definition can be imported (array payloads are not supported)',
   'taskImport.error.idInvalid': 'ID "{{value}}" is not a valid UUID',
   'taskImport.error.nameBlank': 'task.name cannot be empty',
   'taskImport.error.nameMissing': 'task.name is required',
@@ -26,7 +29,8 @@ export default {
   'taskImport.error.taskMissing': 'Missing task definition object',
   'taskImport.error.taskNotObject': 'task must be an object',
   'taskImport.error.title': 'Validation failed',
-  'taskImport.error.triggerTypeInvalid': 'triggerType "{{value}}" is not allowed (cron / fixed_rate / api / manual)',
+  'taskImport.error.triggerTypeInvalid':
+    'triggerType "{{value}}" is not allowed (cron / fixed_rate / api / manual)',
   'taskImport.error.triggerTypeMissing': 'task.triggerType is required',
   'taskImport.file.hint': 'Click or drag to upload a JSON export file (.json)',
   'taskImport.parse': 'Parse and validate',
@@ -51,7 +55,8 @@ export default {
   'taskList.action.trigger': 'Run now',
   'taskList.batchAllFailed': 'All {{count}} items failed',
   'taskList.batchDelete': 'Delete selected',
-  'taskList.batchDelete.confirm': 'Delete {{count}} task(s)? Running executions will be forcefully terminated.',
+  'taskList.batchDelete.confirm':
+    'Delete {{count}} task(s)? Running executions will be forcefully terminated.',
   'taskList.batchDeleteFail': 'Batch delete failed',
   'taskList.batchDeleted': 'Deleted {{count}} tasks',
   'taskList.batchPartialFailed': '{{count}} more failed: {{reasons}}',
@@ -68,6 +73,7 @@ export default {
   'taskList.batchTriggerFail': 'Batch trigger failed',
   'taskList.cancelSelect': 'Clear selection',
   'taskList.clearFilters': 'Clear filters',
+  'taskList.filterViews': 'Filter views',
   'taskList.cloneFail': 'Clone failed',
   'taskList.cloned': 'Cloned as {{name}} (params & deps references copied as-is)',
   'taskList.col.actions': 'Actions',
@@ -94,22 +100,24 @@ export default {
   'taskList.error.title': 'Failed to load task list',
   'taskList.import': 'Import',
   'taskList.lastRun.never': 'Never run',
-  'taskList.lastRun.neverTooltip': 'This task has never been triggered since it was created. If it is an enabled scheduled task, scheduling is not taking effect — check its trigger configuration.',
+  'taskList.lastRun.neverTooltip':
+    'This task has never been triggered since it was created. If it is an enabled scheduled task, scheduling is not taking effect — check its trigger configuration.',
   'taskList.nextRun.cronTooltip': 'Next cron trigger time',
   'taskList.nextRun.manual': 'Manual trigger',
   'taskList.confirm': 'Confirm',
   'taskList.nextRun.none': '-',
   'taskList.nextRun.skippedByWindow': 'Skipped (maintenance window {{start}}–{{end}})',
-  'taskList.nextRun.skippedTooltip': 'The next scheduled trigger falls inside this task\'s maintenance window: the scheduler skips it without creating an execution record and without catching up. Normal firing resumes at the next schedule point after the window closes. Originally planned for {{time}}.',
+  'taskList.nextRun.skippedTooltip':
+    "The next scheduled trigger falls inside this task's maintenance window: the scheduler skips it without creating an execution record and without catching up. Normal firing resumes at the next schedule point after the window closes. Originally planned for {{time}}.",
   'taskList.nextRun.unknownWindow': 'In window? Timezone unknown',
   'taskList.nextRun.unpredictable': 'Cannot estimate',
-  'taskList.nextRun.unpredictableTooltip': 'This expression cannot be parsed locally (it falls outside the supported 5-field preview subset), or this trigger type has no predictable next time. The server-side schedule is authoritative.',
+  'taskList.nextRun.unpredictableTooltip':
+    'This expression cannot be parsed locally (it falls outside the supported 5-field preview subset), or this trigger type has no predictable next time. The server-side schedule is authoritative.',
   'taskList.ok': 'Delete',
   'taskList.pager.next': 'Next',
   'taskList.pager.prev': 'Previous',
   'taskList.params.label': 'Execution parameters',
   'taskList.pauseFail': 'Pause failed',
-  'taskList.paused': 'Paused',
   'taskList.pausedUndo': 'Task paused',
   'taskList.resumeFail': 'Resume failed',
   'taskList.resumed': 'Resumed',
@@ -119,10 +127,14 @@ export default {
   'taskList.searchPlaceholder': 'Search task name, description',
   'taskList.selected': '{{count}} selected',
   'taskList.stablePaging': 'Stable paging',
-  'taskList.stablePaging.aria': 'Stable paging (cursor pagination; deep pages unaffected by data changes)',
-  'taskList.stablePaging.hint': 'Switches to cursor pagination: deep pages stay stable, but only Previous/Next are available — there is no page jumping. While on, the "Last run" filter is unavailable. Turn it off to return to numbered pages.',
-  'taskList.stablePaging.lastStatusDisabled': 'Stable paging cannot filter by last run status (the backend cursor pagination does not support that combination). Turn off stable paging first.',
-  'taskList.stablePaging.lastStatusIgnored': 'The "Last run" filter is not applied while stable paging is on (results are not filtered by it).',
+  'taskList.stablePaging.aria':
+    'Stable paging (cursor pagination; deep pages unaffected by data changes)',
+  'taskList.stablePaging.hint':
+    'Switches to cursor pagination: deep pages stay stable, but only Previous/Next are available — there is no page jumping. While on, the "Last run" filter is unavailable. Turn it off to return to numbered pages.',
+  'taskList.stablePaging.lastStatusDisabled':
+    'Stable paging cannot filter by last run status (the backend cursor pagination does not support that combination). Turn off stable paging first.',
+  'taskList.stablePaging.lastStatusIgnored':
+    'The "Last run" filter is not applied while stable paging is on (results are not filtered by it).',
   'taskList.statusAll': 'All statuses',
   'taskList.templates': 'Task templates',
   'taskList.title': 'Task scheduling',
@@ -131,7 +143,8 @@ export default {
   'taskList.triggerAll': 'Trigger type',
   'taskList.triggerFail': 'Trigger failed',
   'taskList.triggerModal.title': 'Trigger now: {{name}}',
-  'taskList.triggerParams.desc': 'Parameters here override task defaults and are injected as AUTOFLOW_<KEY> env vars. Leave empty to use task defaults.',
+  'taskList.triggerParams.desc':
+    'Parameters here override task defaults and are injected as AUTOFLOW_<KEY> env vars. Leave empty to use task defaults.',
   'taskList.triggerParams.title': 'Runtime parameters (optional)',
   'taskList.triggered': 'Triggered: {{name}}',
 } as const;

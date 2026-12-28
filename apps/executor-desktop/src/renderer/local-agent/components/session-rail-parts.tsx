@@ -314,6 +314,31 @@ export function focusableIn(root: HTMLElement): HTMLElement[] {
 
 let focusBeforeRailDrawer: HTMLElement | null = null;
 
+/** 侧栏列表是独立滚动区。浮层优先向下、空间不足时向上，矮窗允许菜单内部滚动。 */
+export function fitRailMenu(menu: HTMLDivElement | null): void {
+  const panel = menu?.closest<HTMLElement>('[data-rail-scroll]');
+  if (!menu || !panel || !menu.parentElement) return;
+  const bounds = panel.getBoundingClientRect();
+  const anchor = menu.parentElement.getBoundingClientRect();
+  const below = bounds.bottom - anchor.bottom - 4;
+  const above = anchor.top - bounds.top - 4;
+  const flip = below < menu.scrollHeight + 2 && above > below;
+  menu.style.top = flip ? 'auto' : '100%';
+  menu.style.bottom = flip ? '100%' : 'auto';
+  menu.style.maxHeight = `${Math.max(64, flip ? above : below)}px`;
+}
+
+export function moveRailMenuFocus(event: React.KeyboardEvent<HTMLDivElement>): void {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+    : (index + items.length + (event.key === 'ArrowUp' ? -1 : 1)) % items.length;
+  items[target]?.focus();
+}
+
 /** 抽屉/常驻侧栏切换时的焦点保存与归还（从 SessionRail 迁出，行为不变）。 */
 export function handleRailPanelRef(node: HTMLElement | null, drawerOpen: boolean): void {
   if (!node) return;
@@ -416,7 +441,7 @@ export function RailHeader({
             <span className="truncate text-ui-xs font-medium text-fg-subtle">{lt('modeSwitch.workbench')}</span>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           {showPalette ? (
             <IconButton
               type="button" variant="ghost" size="sm"
@@ -448,7 +473,7 @@ export function RailHeader({
           ) : null}
         </div>
       </div>
-      <div className="app-no-drag shrink-0 px-2 pb-1">{modeSwitch}</div>
+      <div className="app-no-drag shrink-0 px-2 pb-1.5">{modeSwitch}</div>
       <div className="app-no-drag shrink-0 px-2 pb-1.5">
         <button
           type="button"
@@ -536,13 +561,23 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
   }, [filtersExpanded, onFiltersExpandedChange]);
   return (
     <div className="shrink-0 space-y-2 px-2.5 pb-2 pt-0.5">
-      <div className="relative flex h-8 items-center gap-0.5">
+      <div className="relative flex h-8 items-center gap-1">
         {searchOpen ? (
           <div
             className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg border border-border-strong bg-input-focused px-1.5 focus-within:ring-1 focus-within:ring-focus-ring"
             data-testid="wb-search-overlay"
             onKeyDown={(event) => {
-              if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                const rows = event.currentTarget.closest('aside')?.querySelectorAll<HTMLButtonElement>('.wb-session-main');
+                if (rows?.length) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  rows[event.key === 'ArrowUp' ? rows.length - 1 : 0].focus();
+                }
+                return;
+              }
+              if (event.key !== 'Escape') return;
               event.preventDefault();
               event.stopPropagation();
               closeSearch();
@@ -560,7 +595,7 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
             />
             <button
               type="button"
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex size-[24px] shrink-0 items-center justify-center rounded-sm text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               aria-label={props.dismissLabel} title={props.dismissLabel}
               onClick={closeSearch}
             >
@@ -575,7 +610,7 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
             <IconButton
               ref={searchTriggerRef}
               type="button" variant="ghost" size="sm"
-              className="size-7 rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
+              className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
               data-testid="wb-workspace-search" label={props.searchPlaceholder} aria-label={props.searchPlaceholder}
               title={props.searchPlaceholder} onClick={() => setSearchOpen(true)}
             >
@@ -596,7 +631,7 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
           <IconButton
             ref={filterTriggerRef}
             type="button" variant="ghost" size="sm"
-            className={cn('size-7 rounded-md hover:bg-menu-hover hover:text-fg-primary',
+            className={cn('size-[26px] rounded-md hover:bg-menu-hover hover:text-fg-primary',
               filtered ? 'bg-accent-soft text-accent' : 'text-fg-muted')}
             data-testid="wb-workspace-filter" label={lt('localWb4.rail.filter.label')}
             title={lt('localWb4.rail.filter.label')} aria-pressed={filtered}
@@ -618,7 +653,7 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
         {!searchOpen && props.onAddWorkspace ? (
           <IconButton
             type="button" variant="ghost" size="sm"
-            className="size-7 rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
+            className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
             data-testid="wb-workspace-add" label={props.addWorkspaceLabel} aria-label={props.addWorkspaceLabel}
             title={props.addWorkspaceLabel} onClick={props.onAddWorkspace}
           >
@@ -783,7 +818,7 @@ export function RailTimelineGroup({ group, renderRow }: {
       <h2 className="px-2 text-ui-xs font-medium tracking-wide text-fg-subtle">
         {group.labelArg === undefined ? railText(group.labelKey) : railText(group.labelKey, group.labelArg)}
       </h2>
-      <ul className="space-y-0.5">{group.sessions.map(renderRow)}</ul>
+      <ul className="space-y-0.5">{group.sessions.map(item => renderRow(item))}</ul>
     </section>
   );
 }
@@ -812,9 +847,13 @@ export interface RailFooterProps {
 }
 
 export function RailFooter(props: RailFooterProps): React.JSX.Element {
+  const [moreOpen, setMoreOpen] = useState(false);
   return (
     <>
-      <details className="group shrink-0 border-t border-border-subtle/70 bg-transparent px-2.5 py-1.5 text-ui-xs">
+      <details
+        className="group shrink-0 border-t border-border-subtle/70 bg-transparent px-2.5 py-1.5 text-ui-xs"
+        onToggle={(event) => setMoreOpen(event.currentTarget.open)}
+      >
         <summary
           className="flex cursor-pointer list-none items-center gap-1.5 text-ui-xs text-fg-subtle transition-colors hover:text-fg-secondary select-none [&::-webkit-details-marker]:hidden"
           aria-label={props.advancedLabel}
@@ -822,7 +861,12 @@ export function RailFooter(props: RailFooterProps): React.JSX.Element {
           <ChevronRight className="size-3 transition-transform duration-150 group-open:rotate-90" />
           <span>{props.moreLabel}</span>
         </summary>
-        <div className="mt-1.5 flex flex-col gap-0.5">
+        <div
+          className={cn(
+            'mt-1.5 flex-col gap-1',
+            moreOpen ? 'flex' : 'hidden group-open:flex',
+          )}
+        >
           <Button
             type="button" variant="ghost" size="xs"
             className="justify-start rounded-md text-ui-xs text-fg-secondary hover:bg-menu-hover hover:text-fg-primary"

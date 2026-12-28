@@ -7,12 +7,12 @@ import React, { useState } from 'react';
 import { cn } from '../ui';
 
 const GRADIENTS = [
-  'from-amber-200 to-orange-300 text-amber-900',
-  'from-sky-200 to-blue-300 text-sky-900',
-  'from-emerald-200 to-teal-300 text-emerald-900',
-  'from-violet-200 to-purple-300 text-violet-900',
-  'from-rose-200 to-pink-300 text-rose-900',
-  'from-lime-200 to-green-300 text-lime-900',
+  'from-amber-100 to-orange-200/90 text-amber-900 [[data-theme=dark]_&]:from-amber-950 [[data-theme=dark]_&]:to-orange-900/80 [[data-theme=dark]_&]:text-amber-200',
+  'from-sky-100 to-blue-200/90 text-sky-900 [[data-theme=dark]_&]:from-sky-950 [[data-theme=dark]_&]:to-blue-900/80 [[data-theme=dark]_&]:text-sky-200',
+  'from-emerald-100 to-teal-200/90 text-emerald-900 [[data-theme=dark]_&]:from-emerald-950 [[data-theme=dark]_&]:to-teal-900/80 [[data-theme=dark]_&]:text-emerald-200',
+  'from-violet-100 to-purple-200/90 text-violet-900 [[data-theme=dark]_&]:from-violet-950 [[data-theme=dark]_&]:to-purple-900/80 [[data-theme=dark]_&]:text-violet-200',
+  'from-rose-100 to-pink-200/90 text-rose-900 [[data-theme=dark]_&]:from-rose-950 [[data-theme=dark]_&]:to-pink-900/80 [[data-theme=dark]_&]:text-rose-200',
+  'from-teal-100 to-emerald-200/90 text-teal-900 [[data-theme=dark]_&]:from-teal-950 [[data-theme=dark]_&]:to-emerald-900/80 [[data-theme=dark]_&]:text-teal-200',
 ] as const;
 
 function gradientFor(name: string): string {
@@ -48,7 +48,7 @@ export default function EmployeeAvatar({
         <span
           className={cn(
             sizeClass,
-            'flex items-center justify-center rounded-full bg-gradient-to-br font-semibold ring-1 ring-black/5',
+            'flex items-center justify-center rounded-full bg-gradient-to-br font-semibold ring-1 ring-border-subtle',
             gradientFor(name),
           )}
         >

@@ -27,9 +27,14 @@
  *   `autoflow-auth`（admin role）与 `autoflow-lang=zh`，统一 `{code,data}` 信封。
  *
  * ## 关键 DOM 口径（生产路径，已用 CodeGraph 核实）
- *   - `workbench-timeline` 的 `.cxwb-timeline-headrow > span:first-child` =
- *     `sessionStatusLabel(detail.status)`；zh: succeeded=已完成 / running=运行中
- *     （shell.zh.ts:287-289）。
+ *   - 工作台改版（commit 525760973）移除了 `WorkbenchTimeline` 的
+ *     `.cxwb-timeline-headrow` 状态胶囊，运行态改由 `WorkbenchCenter.tsx:849-868`
+ *     的中栏头部 dot pill 表达：`workbench-stream-chip` 的 `aria-label` 在
+ *     `isRecoverableStatus(detail.status)` 时含 `t('workbench.session.status.running')`
+ *     （zh: 运行中），其内 `workbench-working-indicator` 仅运行态渲染；
+ *     终态两者与 `workbench-stop`、runningHint 一并消失。文案字典未变
+ *     （shell.zh.ts:506-507 仍为 running=运行中 / succeeded=已完成），
+ *     变化的是 DOM 结构与终态不再展示独立状态文字。
  *   - `workbench-stop` 只在 `isRecoverableStatus(detail.status)` 为真时渲染
  *     （WorkbenchComposer.tsx:556 ← WorkbenchPage.tsx:138），终态必须消失。
  *   - `console.wb.runningHint`「Agent 正在执行，可随时停止」同样只在 running 出现。
@@ -41,7 +46,6 @@ import { join } from 'node:path';
 
 const SESSION_ID = 'ses-r244-terminal-sync-0001';
 const AT = '2026-11-30T01:00:00.000Z';
-const SUCCEEDED = '已完成';
 const RUNNING = '运行中';
 const RUNNING_HINT = 'Agent 正在执行，可随时停止';
 
@@ -206,8 +210,17 @@ async function seedAuth(page: Page) {
   });
 }
 
-const statusPill = (page: Page) =>
-  page.getByTestId('workbench-timeline').locator('.cxwb-timeline-headrow > span').first();
+const statusPill = (page: Page) => page.getByTestId('workbench-stream-chip');
+const workingIndicator = (page: Page) => page.getByTestId('workbench-working-indicator');
+
+/** 终态可观测证据：运行中指示点/停止按钮/runningHint 全部退场（直接由 detail.status 驱动）。 */
+async function expectTerminal(page: Page, reason: string) {
+  await expect(workingIndicator(page), `${reason}（运行中指示点必须退场）`).toHaveCount(0);
+  await expect(page.getByTestId('workbench-stop'), `${reason}（停止按钮必须退场）`).toHaveCount(0);
+  await expect(page.getByTestId('workbench-page'), `${reason}（不得残留运行中提示）`)
+    .not.toContainText(RUNNING_HINT);
+  await expect(statusPill(page), `${reason}（连通 chip 应随终态退出）`).toHaveCount(0);
+}
 
 async function shot(page: Page, name: string) {
   const dir = process.env.R244_SHOT_DIR;
@@ -221,7 +234,9 @@ async function openRunningSession(page: Page, mode: RestMode) {
   await page.goto(`/workbench?session=${SESSION_ID}`);
   await expect(page.getByTestId('workbench-timeline')).toBeVisible({ timeout: 20_000 });
   // 前置事实：bootstrap 详情是 running，用户看到的是「运行中 + 可停止」。
-  await expect(statusPill(page), 'bootstrap 必须先把会话显示成运行中').toHaveText(RUNNING, { timeout: 10_000 });
+  await expect(statusPill(page), 'bootstrap 必须先把会话显示成运行中').toBeVisible({ timeout: 10_000 });
+  expect(await statusPill(page).getAttribute('aria-label'), 'bootstrap 会话状态文案').toContain(RUNNING);
+  await expect(workingIndicator(page), 'bootstrap 运行中指示点').toBeVisible();
   await expect(page.getByTestId('workbench-stop')).toBeVisible();
   // SSE 已建连且被 gate 挡住：此时 synced 尚未到达，REST 也尚未被 synced 触发。
   await expect.poll(() => harness.streamCalls(), { timeout: 10_000 }).toBeGreaterThan(0);
@@ -239,10 +254,7 @@ test('synced 终态先到 + 详情 REST 永久挂起：时间线立即已完成�
   try {
     // 受控放行 terminal synced；此后详情 REST 仍永久挂起。
     harness.releaseStream();
-    await expect(statusPill(page), 'synced 到达后必须立即显示终态，不等 REST').toHaveText(SUCCEEDED, { timeout: 4_000 });
-    await expect(page.getByTestId('workbench-stop'), '终态后停止按钮必须消失').toHaveCount(0);
-    const pageText = await page.getByTestId('workbench-page').innerText();
-    expect(pageText, '终态后不应再显示运行中提示').not.toContain(RUNNING_HINT);
+    await expectTerminal(page, 'synced 到达后必须立即显示终态，不等 REST');
     await shot(page, 'red-green-hang-terminal');
   } finally {
     harness.releaseHanging();
@@ -256,8 +268,7 @@ test('synced 终态先到 + 详情 REST 失败(503)：时间线立即已完成',
   });
   const harness = await openRunningSession(page, 'fail');
   harness.releaseStream();
-  await expect(statusPill(page), 'REST 失败时 synced 终态仍须立即上屏').toHaveText(SUCCEEDED, { timeout: 4_000 });
-  await expect(page.getByTestId('workbench-stop')).toHaveCount(0);
+  await expectTerminal(page, 'REST 失败时 synced 终态仍须立即上屏');
   await shot(page, 'red-green-fail-terminal');
 });
 
@@ -270,12 +281,10 @@ test('迟到 REST 成功仍报 running：终态不得回退为运行中', async 
   });
   const harness = await openRunningSession(page, 'late-running');
   harness.releaseStream();
-  await expect(statusPill(page), 'synced 到达即终态').toHaveText(SUCCEEDED, { timeout: 4_000 });
-  await expect(page.getByTestId('workbench-stop')).toHaveCount(0);
+  await expectTerminal(page, 'synced 到达即终态');
   await harness.lateRestSettled;
   // 迟到 REST 已成功应答（status=running）：终态与停止按钮必须保持不变。
-  await expect(statusPill(page), '迟到 running 快照不得把已完成打回运行中').toHaveText(SUCCEEDED, { timeout: 4_000 });
-  await expect(page.getByTestId('workbench-stop')).toHaveCount(0);
+  await expectTerminal(page, '迟到 running 快照不得把已完成打回运行中');
   expect(await harness.detailCalls(), 'synced 之后必须真的发出详情 REST').toBeGreaterThanOrEqual(2);
   await shot(page, 'red-green-late-rest-no-rollback');
 });

@@ -34,17 +34,24 @@ describe("C10 · 队列读端点的权限门", () => {
     ).toEqual(ADMIN_AND_USER);
   });
 
-  it("类级仍 ADMIN-only（本切片没有扩大列表/导出/管理面的读者）", () => {
+  it("类级仍 ADMIN-only；队列事实与本人会话导出放行 ADMIN+USER，列表保持 ADMIN-only", () => {
     expect(Reflect.getMetadata(ROLES_KEY, AgentController)).toEqual([
       UserRole.ADMIN,
     ]);
-    // 三个既有 ADMIN-only 面抽检：列表与导出**必须**保持不动。
+    // 列表仍是 ADMIN-only；导出与队列事实已由 dccd902d5c / 队列事实切片
+    // 在方法级放行 ADMIN+USER，且各自带归属校验（assertAgentSessionAccess）。
     expect(
       Reflect.getMetadata(ROLES_KEY, AgentController.prototype.list),
     ).toBeUndefined();
     expect(
       Reflect.getMetadata(ROLES_KEY, AgentController.prototype.exportSession),
-    ).toBeUndefined();
+    ).toEqual([UserRole.ADMIN, UserRole.USER]);
+    expect(
+      Reflect.getMetadata(
+        ROLES_KEY,
+        AgentController.prototype.sessionQueueFacts,
+      ),
+    ).toEqual([UserRole.ADMIN, UserRole.USER]);
   });
 
   it("/queue 的路径与 detail 同族，且路径参数过 UUID 形状校验", () => {

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
@@ -108,7 +108,7 @@ export class CapabilitySurfaceService {
   ): CapabilitySurfaceDiffResult {
     const result = this.diffManifests(input);
     if (result.requiresConsent && result.consent) {
-      throw new ConflictException(result.consent);
+      throw new AppError("STATUS_CONFLICT", { detail: result.consent.message });
     }
     return result;
   }

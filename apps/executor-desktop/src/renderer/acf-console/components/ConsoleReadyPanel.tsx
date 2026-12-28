@@ -2,8 +2,10 @@
  * 中台 ready 仪表盘展示切片（R2 体积瘦身）：头/通知/节点卡/五个 Tab/底部摘要。
  * 状态与处理器来自 useConsoleActions，testid 与接线不变。
  */
-import { CheckCircle2, ClipboardCheck, FileCode2, Laptop, LayoutGrid, MessageSquarePlus } from 'lucide-react';
+import { CheckCircle2, ChevronRight, ClipboardCheck, FileCode2, Laptop, LayoutGrid, MessageSquarePlus } from 'lucide-react';
 import { Badge, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
+import { createMyDevicesTexts } from '../my-devices-view';
+import { createNodeCapabilityTexts } from '../node-capability-view';
 import { createDeviceTexts } from '../view-model';
 import { getRendererLocale } from '../../i18n';
 import { t } from './shared';
@@ -18,7 +20,10 @@ import ReadOnlyPanel from './ReadOnlyPanel';
 import SopPanel from './SopPanel';
 import type { useConsoleActions } from '../use-console-actions';
 
-const dt = createDeviceTexts(getRendererLocale());
+const consoleLocale = getRendererLocale();
+const dt = createDeviceTexts(consoleLocale);
+const ncTx = createNodeCapabilityTexts(consoleLocale);
+const mdTx = createMyDevicesTexts(consoleLocale);
 
 type ConsoleActions = ReturnType<typeof useConsoleActions>;
 
@@ -98,8 +103,29 @@ export default function ConsoleReadyPanel({ actions }: { actions: ConsoleActions
           ) : null}
 
           <PersonalNodeCard active={active} authenticated />
-          <NodeCapabilitySection active={active} authenticated={session?.authenticated === true} />
-          <MyDevicesCard active={active} authenticated={session?.authenticated === true} />
+          <details
+            data-testid="acfc-node-diagnostics"
+            className="group rounded-card border border-border-subtle bg-card/60"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-card px-4 py-2.5 text-ui-caption text-fg-secondary transition-colors select-none hover:bg-menu-hover/60 hover:text-fg-primary group-open:rounded-b-none [&::-webkit-details-marker]:hidden">
+              <span className="flex min-w-0 items-center gap-2">
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-fg-muted transition-transform duration-150 group-open:rotate-90"
+                  aria-hidden="true"
+                />
+                <span className="truncate font-medium text-fg-primary">
+                  {ncTx('nodeCapability.title')} · {mdTx('myDevices.title')}
+                </span>
+              </span>
+              <Badge tone="neutral" size="sm" className="shrink-0">
+                {ncTx('nodeCapability.readOnly')}
+              </Badge>
+            </summary>
+            <div className="space-y-3 border-t border-border-subtle p-4">
+              <NodeCapabilitySection active={active} authenticated={session?.authenticated === true} />
+              <MyDevicesCard active={active} authenticated={session?.authenticated === true} />
+            </div>
+          </details>
         </div>
 
         <Tabs
@@ -110,7 +136,7 @@ export default function ConsoleReadyPanel({ actions }: { actions: ConsoleActions
           <TabsList className="w-full flex-wrap justify-start">
             <TabsTrigger
               value="approvals"
-              className="h-7 shrink-0 gap-1.5 text-ui-xs"
+              className="h-7 shrink-0 gap-1.5 text-ui-sm"
             >
               <ClipboardCheck className="size-3.5 shrink-0" />
               <span>{t('acfConsole.approval.title')}</span>
@@ -122,14 +148,14 @@ export default function ConsoleReadyPanel({ actions }: { actions: ConsoleActions
             </TabsTrigger>
             <TabsTrigger
               value="sessions"
-              className="h-7 shrink-0 gap-1.5 text-ui-xs"
+              className="h-7 shrink-0 gap-1.5 text-ui-sm"
             >
               <MessageSquarePlus className="size-3.5 shrink-0" />
               <span>{t('acfConsole.employeeSession.title')}</span>
             </TabsTrigger>
             <TabsTrigger
               value="sops"
-              className="h-7 shrink-0 gap-1.5 text-ui-xs"
+              className="h-7 shrink-0 gap-1.5 text-ui-sm"
             >
               <FileCode2 className="size-3.5 shrink-0" />
               <span>{t('acfConsole.sop.title')}</span>
@@ -141,14 +167,14 @@ export default function ConsoleReadyPanel({ actions }: { actions: ConsoleActions
             </TabsTrigger>
             <TabsTrigger
               value="devices"
-              className="h-7 shrink-0 gap-1.5 text-ui-xs"
+              className="h-7 shrink-0 gap-1.5 text-ui-sm"
             >
               <Laptop className="size-3.5 shrink-0" />
               <span>{dt('device.title')}</span>
             </TabsTrigger>
             <TabsTrigger
               value="overview"
-              className="h-7 shrink-0 gap-1.5 text-ui-xs"
+              className="h-7 shrink-0 gap-1.5 text-ui-sm"
             >
               <LayoutGrid className="size-3.5 shrink-0" />
               <span>{t('acfConsole.project.title')}</span>

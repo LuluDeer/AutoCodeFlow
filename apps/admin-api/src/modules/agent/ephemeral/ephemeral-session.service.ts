@@ -1,19 +1,9 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  ServiceUnavailableException,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
@@ -173,21 +163,22 @@ export class EphemeralSessionService {
     const { record } = this.requireOwnedSession(token, actor);
 
     if (record.promoting || record.inFlight) {
-      throw new ConflictException("当前无痕会话正在处理中，请稍后再试");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "当前无痕会话正在处理中，请稍后再试",
+      });
     }
     const maxTurns = this.store.getMaxTurnsPerSession();
     if (record.turns.length + 2 > maxTurns) {
-      throw new BadRequestException(
-        `无痕会话已达到最大消息条数上限（${maxTurns} 条），请擦除或转正为持久化会话`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `无痕会话已达到最大消息条数上限（${maxTurns} 条），请擦除或转正为持久化会话`,
+      });
     }
 
     const ai = this.resolveAiService();
     if (!ai || typeof ai.chatMultimodal !== "function") {
-      throw new ServiceUnavailableException({
-        errorCode: "EPHEMERAL_AI_UNAVAILABLE",
+      throw new AppError("EPHEMERAL_AI_UNAVAILABLE", {
         message: "当前未配置可用的 AI 模型服务，无法在无痕会话中生成回复",
-        params: { reason: "ai_service_unavailable" },
+        reason: "ai_service_unavailable",
       });
     }
 
@@ -206,10 +197,10 @@ export class EphemeralSessionService {
           this.logger.warn(
             `ephemeral(${fingerprintEphemeralToken(token)}) getActiveRoute precheck failed: ${safeErr}`,
           );
-          throw new ServiceUnavailableException({
-            errorCode: "EPHEMERAL_AI_UNAVAILABLE",
+          throw new AppError("EPHEMERAL_AI_UNAVAILABLE", {
             message: "AI 模型路由检测失败，请稍后重试",
-            params: { reason: "ai_route_check_failed", detail: safeErr },
+            reason: "ai_route_check_failed",
+            detail: safeErr,
           });
         }
         if (
@@ -217,17 +208,18 @@ export class EphemeralSessionService {
           activeRoute.provider === "disabled" ||
           !activeRoute.model
         ) {
-          throw new ServiceUnavailableException({
-            errorCode: "EPHEMERAL_AI_UNAVAILABLE",
+          throw new AppError("EPHEMERAL_AI_UNAVAILABLE", {
             message: "尚未配置可用的默认 AI 模型路由，无法在无痕会话中生成回复",
-            params: { reason: "ai_provider_not_configured" },
+            reason: "ai_provider_not_configured",
           });
         }
       }
 
       // 预检结束后再次确认存活，防止异步等待期间已过期或被擦除
       if (!this.store.isLiveRecord(record)) {
-        throw new NotFoundException("无痕会话不存在或已过期");
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: "无痕会话不存在或已过期",
+        });
       }
 
       const userTurn = this.store.appendTurn(record, {
@@ -264,26 +256,27 @@ export class EphemeralSessionService {
         this.logger.warn(
           `ephemeral(${fingerprintEphemeralToken(token)}) AI invocation failed: ${safeDetail}`,
         );
-        throw new ServiceUnavailableException({
-          errorCode: "EPHEMERAL_AI_INVOCATION_FAILED",
+        throw new AppError("EPHEMERAL_AI_INVOCATION_FAILED", {
           message: "AI 模型调用失败，请稍后重试",
-          params: { reason: "ai_invocation_failed", detail: safeDetail },
+          reason: "ai_invocation_failed",
+          detail: safeDetail,
         });
       }
 
       // 若调用期间会话被显式 wipe 或到期清扫，直接丢弃回复，绝不复活
       if (!this.store.isLiveRecord(record)) {
-        throw new NotFoundException("无痕会话不存在或已过期");
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: "无痕会话不存在或已过期",
+        });
       }
 
       const replyText =
         typeof response?.content === "string" ? response.content.trim() : "";
       if (!replyText) {
         this.store.rollbackLastTurn(record, userTurn.seq);
-        throw new ServiceUnavailableException({
-          errorCode: "EPHEMERAL_AI_EMPTY_RESPONSE",
+        throw new AppError("EPHEMERAL_AI_EMPTY_RESPONSE", {
           message: "AI 模型返回空回复，请检查模型配置或稍后重试",
-          params: { reason: "ai_empty_response" },
+          reason: "ai_empty_response",
         });
       }
 
@@ -320,7 +313,9 @@ export class EphemeralSessionService {
     const { record, actorId } = this.requireOwnedSession(token, actor);
     const wipedMeta = this.store.wipe(record.token);
     if (!wipedMeta) {
-      throw new NotFoundException("无痕会话不存在或已过期");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "无痕会话不存在或已过期",
+      });
     }
 
     await this.writeMetadataAudit(
@@ -354,13 +349,14 @@ export class EphemeralSessionService {
   ): Promise<PromoteEphemeralSessionResponseDto> {
     const { record, actorId } = this.requireOwnedSession(token, actor);
     if (record.inFlight || record.promoting) {
-      throw new ConflictException("当前无痕会话正在处理中，暂不可转正");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "当前无痕会话正在处理中，暂不可转正",
+      });
     }
     if (!this.dataSource || typeof this.dataSource.transaction !== "function") {
-      throw new ServiceUnavailableException({
-        errorCode: "EPHEMERAL_PROMOTE_UNAVAILABLE",
+      throw new AppError("EPHEMERAL_PROMOTE_UNAVAILABLE", {
         message: "持久化数据源不可用，暂时无法将无痕会话转正",
-        params: { reason: "datasource_unavailable" },
+        reason: "datasource_unavailable",
       });
     }
 
@@ -381,7 +377,9 @@ export class EphemeralSessionService {
     try {
       if (snapshot.employeeId) {
         if (!isUuidShape(snapshot.employeeId)) {
-          throw new BadRequestException("employeeId 必须为有效的 UUID 格式");
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: "employeeId 必须为有效的 UUID 格式",
+          });
         }
         await this.assertEmployeeAccess(snapshot.employeeId, actor, actorId);
       }
@@ -533,7 +531,9 @@ export class EphemeralSessionService {
   private requireActorId(actor: AuthUser | null | undefined): number {
     const actorId = resolveViewerUserId(actor);
     if (!actor || actorId === null) {
-      throw new UnauthorizedException("缺少有效的登录用户身份");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "缺少有效的登录用户身份",
+      });
     }
     return actorId;
   }
@@ -545,11 +545,15 @@ export class EphemeralSessionService {
     const actorId = this.requireActorId(actor);
     const record = this.store.getLive(token);
     if (!record) {
-      throw new NotFoundException("无痕会话不存在或已过期");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "无痕会话不存在或已过期",
+      });
     }
     const isAdmin = actor?.role === UserRole.ADMIN;
     if (!isAdmin && record.ownerUserId !== actorId) {
-      throw new NotFoundException("无痕会话不存在或已过期");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "无痕会话不存在或已过期",
+      });
     }
     return { record, actorId };
   }
@@ -559,16 +563,18 @@ export class EphemeralSessionService {
       return { value: EPHEMERAL_DEFAULT_TITLE, explicit: false };
     }
     if (typeof raw !== "string") {
-      throw new BadRequestException("title 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "title 必须为字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) {
       return { value: EPHEMERAL_DEFAULT_TITLE, explicit: false };
     }
     if (trimmed.length > EPHEMERAL_TITLE_MAX_LENGTH) {
-      throw new BadRequestException(
-        `title 长度不能超过 ${EPHEMERAL_TITLE_MAX_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `title 长度不能超过 ${EPHEMERAL_TITLE_MAX_LENGTH} 字符`,
+      });
     }
     return {
       value: sanitizeSecrets(trimmed, {
@@ -581,17 +587,21 @@ export class EphemeralSessionService {
   private validateEmployeeId(raw: unknown): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("employeeId 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "employeeId 必须为字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) return null;
     if (trimmed.length > EPHEMERAL_EMPLOYEE_ID_MAX_LENGTH) {
-      throw new BadRequestException(
-        `employeeId 长度不能超过 ${EPHEMERAL_EMPLOYEE_ID_MAX_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `employeeId 长度不能超过 ${EPHEMERAL_EMPLOYEE_ID_MAX_LENGTH} 字符`,
+      });
     }
     if (!isUuidShape(trimmed)) {
-      throw new BadRequestException("employeeId 必须为有效的 UUID 格式");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "employeeId 必须为有效的 UUID 格式",
+      });
     }
     return trimmed;
   }
@@ -605,7 +615,9 @@ export class EphemeralSessionService {
       return;
     }
     if (!this.dataSource || typeof this.dataSource.query !== "function") {
-      throw new ForbiddenException("当前用户无权使用该数字员工");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "当前用户无权使用该数字员工",
+      });
     }
     let rows: unknown;
     try {
@@ -628,37 +640,45 @@ export class EphemeralSessionService {
       this.logger.warn(
         `ephemeral employee_grant check failed (employeeId=${employeeId}): ${safeErr}`,
       );
-      throw new ForbiddenException("当前用户无权使用该数字员工");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "当前用户无权使用该数字员工",
+      });
     }
     if (!Array.isArray(rows) || rows.length === 0) {
-      throw new ForbiddenException("当前用户无权使用该数字员工");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "当前用户无权使用该数字员工",
+      });
     }
   }
 
   private validateModelRef(raw: unknown): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("modelRef 必须为字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "modelRef 必须为字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) return null;
     if (trimmed.length > EPHEMERAL_MODEL_REF_MAX_LENGTH) {
-      throw new BadRequestException(
-        `modelRef 长度不能超过 ${EPHEMERAL_MODEL_REF_MAX_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `modelRef 长度不能超过 ${EPHEMERAL_MODEL_REF_MAX_LENGTH} 字符`,
+      });
     }
     if (/[/#]/.test(trimmed)) {
       if (!parseProviderModelVariant(trimmed)) {
-        throw new BadRequestException(
-          "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
+        });
       }
       return trimmed;
     }
     if (!PLAIN_PROVIDER_ID_RE.test(trimmed)) {
-      throw new BadRequestException(
-        "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "modelRef 格式非法，应为 providerId、providerId/model 或 providerId/model#variant",
+      });
     }
     return trimmed;
   }
@@ -675,25 +695,27 @@ export class EphemeralSessionService {
       raw < min ||
       raw > max
     ) {
-      throw new BadRequestException(
-        `ttlMinutes 必须是 ${min}..${max} 之间的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `ttlMinutes 必须是 ${min}..${max} 之间的整数`,
+      });
     }
     return raw;
   }
 
   private validateMessageContent(raw: unknown): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException("content 必须为非空字符串");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "content 必须为非空字符串",
+      });
     }
     const trimmed = raw.trim();
     if (trimmed.length < EPHEMERAL_MESSAGE_MIN_LENGTH) {
-      throw new BadRequestException("content 不能为空");
+      throw new AppError("STATUS_BAD_REQUEST", { detail: "content 不能为空" });
     }
     if (trimmed.length > EPHEMERAL_MESSAGE_MAX_LENGTH) {
-      throw new BadRequestException(
-        `content 长度不能超过 ${EPHEMERAL_MESSAGE_MAX_LENGTH} 字符`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `content 长度不能超过 ${EPHEMERAL_MESSAGE_MAX_LENGTH} 字符`,
+      });
     }
     return trimmed;
   }

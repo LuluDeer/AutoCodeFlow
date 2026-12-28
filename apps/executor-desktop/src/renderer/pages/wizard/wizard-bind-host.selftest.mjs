@@ -164,7 +164,9 @@ const fresh = {
   assert.ok(!code.includes('t(\'wizard.connect.privateContinue\')'), 'WZ-03: 不得保留「继续下一步」双入口');
 
   // WZ-04：URL 字段 aria + 焦点。
-  assert.ok(code.includes('aria-invalid={urlProblem ? \'true\' : undefined}'), 'WZ-04: URL 输入必须 aria-invalid');
+  const urlInput = code.match(/<Input\s+ref=\{urlRef\}[\s\S]*?\/>/)?.[0] ?? '';
+  assert.ok(urlInput.includes('invalid={isInvalid}'), 'WZ-04: URL 输入必须把格式和连接失败传给 Input');
+  assert.doesNotMatch(urlInput, /aria-invalid=/, 'WZ-04: 不得用格式校验覆盖 Input 的失败语义');
   assert.ok(code.includes('aria-describedby={describedBy || undefined}'), 'WZ-04: URL 输入必须 aria-describedby');
   assert.ok(code.includes('setUrlProblem(verdict.problem)') && code.includes('urlRef.current?.focus()'), 'WZ-04: 非法 URL 必须聚焦字段');
 
@@ -221,15 +223,22 @@ const fresh = {
 }
 
 // ── WZ-11/12：大窗限宽居中 + 矮窗主体可滚动 ───────────────────────────
-// 旧锚点读取 styles/pages.css；该文件随 antd/CSS 锚点体系撤回已移除，
-// 现行版式由 Wizard.tsx 内联 Tailwind 类实现，故锚点改为源码断言。
 {
   const here = resolve(import.meta.dirname);
   const wizardSrc = readFileSync(resolve(here, '..', 'Wizard.tsx'), 'utf8');
+  const styles = readFileSync(resolve(here, 'wizard.css'), 'utf8');
   assert.match(wizardSrc, /className="wizard flex w-full max-w-\[580px\][^"]*"/, 'WZ-12: 大窗卡片限宽 580px');
-  assert.match(wizardSrc, /flex min-h-full items-center justify-center/, 'WZ-12: 卡片在可用区域居中');
-  assert.match(wizardSrc, /wizard-body/, 'WZ-11: 向导主体容器存在');
-  assert.match(wizardSrc, /flex-1 min-h-0 overflow-y-auto/, 'WZ-11: 矮窗主体可滚动');
+  assert.match(wizardSrc, /wizard-canvas [^"]*items-center justify-center/, 'WZ-12: 卡片在可用区域居中');
+  assert.match(styles, /\.wizard-scroll\s*\{[^}]*overflow-y: auto/, 'WZ-11: 矮窗主体可滚动');
+  assert.match(styles, /\.wizard-scroll\s*\{[^}]*overflow-wrap: anywhere/, 'WZ-11: 连续错误或摘要文本可折行');
+  assert.match(wizardSrc, /role="progressbar"[\s\S]*?<\/span>\s*<nav/, 'WZ-13: 回退按钮不可被进度条隐藏');
+  assert.match(wizardSrc, /disabled=\{!done \|\| saving\}/, 'WZ-13: 仅已完成步骤可回退，保存中不可跳转');
+  const steps = ['step-welcome', 'step-source', 'step-finish'].map(file => readFileSync(resolve(here, `${file}.tsx`), 'utf8'));
+  const allSteps = [wizardSrc, ...steps].join('\n');
+  eq(allSteps.match(/className="wizard-scroll"/g)?.length, 5, 'WZ-11: 五步正文均可独立滚动');
+  for (const step of [steps[0], steps[2]]) {
+    assert.match(step, /<InlineNotice[^>]*tabIndex=\{-1\}[^>]*wizard-error/, 'WZ-14: 保存失败应可聚焦');
+  }
 }
 
-console.log('wizard-fixes selftest ok (WZ-01/03/04/05/06/07/08/09/10/11)');
+console.log('wizard-fixes selftest ok (WZ-01/03/04/05/06/07/08/09/10/11/12/13/14)');

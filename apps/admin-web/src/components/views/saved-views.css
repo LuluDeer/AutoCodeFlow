@@ -407,8 +407,11 @@
 }
 
 .sv-step-tag-trigger--compact {
+  /* 紧凑变体实测 24×22px：纵向差 2px 触控高度。横向宽度由
+     `min-width` + 行内 padding 决定的 24px 已经达标，只补高度到 24px，
+     不改宽度/字号/图标尺寸。 */
   min-width: 22px;
-  height: 22px;
+  height: 24px;
   padding: 0 5px;
   border-color: transparent;
   background: transparent;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource, EntityManager, In } from "typeorm";
 
@@ -290,10 +290,14 @@ export class OrchestrationRevisionsService {
           ]);
 
     if (!fromRev) {
-      throw new NotFoundException(`编排图版本快照 v${from} 不存在`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `编排图版本快照 v${from} 不存在`,
+      });
     }
     if (!toRev) {
-      throw new NotFoundException(`编排图版本快照 v${to} 不存在`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `编排图版本快照 v${to} 不存在`,
+      });
     }
 
     const diff = diffGraphSnapshots(fromRev.snapshotJson, toRev.snapshotJson);
@@ -342,7 +346,9 @@ export class OrchestrationRevisionsService {
         where: { graphId, version: target },
       });
       if (!targetRev) {
-        throw new NotFoundException(`编排图版本快照 v${target} 不存在`);
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `编排图版本快照 v${target} 不存在`,
+        });
       }
 
       const parsed = parseGraphRevisionSnapshot(targetRev.snapshotJson);

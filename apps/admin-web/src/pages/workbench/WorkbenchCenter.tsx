@@ -6,16 +6,18 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { Component, Suspense, lazy, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, Spin } from 'antd';
+import { Component, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, Popover, Spin, Tooltip } from 'antd';
 import {
   BulbOutlined,
   EyeInvisibleOutlined,
-  EyeOutlined,
   FileSearchOutlined,
   FileTextOutlined,
+  LayoutOutlined,
   LoadingOutlined,
+  LockOutlined,
   MessageOutlined,
+  SettingOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -23,6 +25,11 @@ import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
 import WorkbenchSessionToolbar from '../../components/workbench/WorkbenchSessionToolbar';
+import { useSessionPopover } from '../../components/workbench/useSessionPopover';
+import { focusApprovalDom } from '../../components/workbench/inspector/focusApproval';
+import SessionModelSelector from '../../components/workbench/SessionModelSelector';
+import SessionBranchBar, { type SessionBranchStepOption } from '../../components/workbench/SessionBranchBar';
+import ContextWindowMeter from '../../components/workbench/ContextWindowMeter';
 import SessionAttachmentsBar from '../../components/workbench/SessionAttachmentsBar';
 import WorkbenchPlanModeBar from '../../components/workbench/WorkbenchPlanModeBar';
 import {
@@ -156,6 +163,13 @@ export interface WorkbenchCenterProps {
   streamStatus?: 'connecting' | 'live' | 'reconnecting' | 'polling' | null;
   /** 连接降级或重连态下点击「立即重连」的回调。 */
   onReconnectStream?: () => void;
+  /** Whether right Inspector pane is currently open (highlights toggle button). */
+  inspectorOpen?: boolean;
+  /** Toggle right Inspector docked column / drawer cleanly from the 48px session bar. */
+  onToggleInspector?: () => void;
+  /** Split-compare state & toggle surfaced inside Tools popover when single-tab hides tab strip. */
+  splitCompareActive?: boolean;
+  onToggleSplitCompare?: () => void;
 }
 
 function EmployeeLinkNotice({
@@ -191,6 +205,8 @@ export default function WorkbenchCenter({
   projectId = DEFAULT_PROJECT_ID, folderId = null,
   pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
   streamStatus = null, onReconnectStream,
+  inspectorOpen = false, onToggleInspector,
+  splitCompareActive = false, onToggleSplitCompare,
 }: WorkbenchCenterProps) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
@@ -202,6 +218,8 @@ export default function WorkbenchCenter({
   const [traceOpen, setTraceOpen] = useState(false);
   const [compactionPreviewOpen, setCompactionPreviewOpen] = useState(false);
   const [profilerOpen, setProfilerOpen] = useState(false);
+  const config = useSessionPopover(t('nav.settings'));
+  const { setOpen: setConfigPopoverOpen } = config;
   const [ephemeralSession, setEphemeralSession] =
     useState<ActiveEphemeralSessionState | null>(null);
   const [ephemeralTurns, setEphemeralTurns] = useState<EphemeralTurnView[]>([]);
@@ -213,6 +231,7 @@ export default function WorkbenchCenter({
   const [effectivePersona, setEffectivePersona] =
     useState<WorkbenchPersonaEffectiveChange | null>(null);
   const [ephemeralByDefault, setEphemeralByDefault] = useState(false);
+  const [starterTab, setStarterTab] = useState<'quick' | 'scenarios'>('quick');
   const suggestLabelId = useId();
 
   const resolvedProjectId =
@@ -232,8 +251,9 @@ export default function WorkbenchCenter({
     setTraceOpen(false);
     setCompactionPreviewOpen(false);
     setProfilerOpen(false);
+    setConfigPopoverOpen(false);
     clearEphemeralState();
-  }, [sessionId, clearEphemeralState]);
+  }, [sessionId, clearEphemeralState, setConfigPopoverOpen]);
 
   const handleOpenCompactionPreview = useCallback(() => {
     setCompactionPreviewOpen(true);
@@ -454,6 +474,20 @@ export default function WorkbenchCenter({
   const activeSessionKey = detail?.sessionId ?? sessionId ?? '';
   const sessionTerminal = Boolean(detail && isTerminalStatus(detail.status));
   const isEphemeralActive = ephemeralSession !== null;
+  const branchStepOptions = useMemo<SessionBranchStepOption[]>(
+    () =>
+      (detail?.steps ?? []).map((step) => ({
+        seq: step.seq,
+        role: step.role,
+        preview: step.contentPreview ?? step.content ?? null,
+      })),
+    [detail?.steps],
+  );
+  const maxStepSeq = useMemo(() => {
+    const steps = detail?.steps ?? [];
+    if (steps.length === 0) return detail?.stepCount;
+    return steps.reduce((max, step) => Math.max(max, step.seq), 0);
+  }, [detail?.stepCount, detail?.steps]);
 
   const composer = (testId: string, hero: boolean) => (
     <div
@@ -461,31 +495,32 @@ export default function WorkbenchCenter({
       data-testid={testId}
     >
       {!hero && !isEphemeralActive && messageQueueProps ? (
-        <WorkbenchMessageQueue {...messageQueueProps} />
+        <WorkbenchMessageQueue {...messageQueueProps} hideWhenEmpty modeInComposer={messageQueueProps.running && !employeeDraft && !employeeLinkStatus} />
       ) : null}
       {!hero && !isEphemeralActive && activeSessionKey ? (
-        <div style={{ marginBottom: 6 }}>
+        <>
           <SessionAttachmentsBar
             sessionId={activeSessionKey}
             disabled={sessionTerminal}
             compact
+            collapseWhenEmpty
+            hideWhenEmpty
             hideWhenNoSession
           />
-        </div>
-      ) : null}
-      {!hero && !isEphemeralActive && activeSessionKey ? (
-        <div style={{ marginBottom: 6 }}>
           <WorkbenchPlanModeBar
             sessionId={activeSessionKey}
             sessionKind={detail?.kind ?? null}
             sessionTitle={detail?.title ?? null}
             disabled={sessionTerminal}
+            compactExecute
+            hideWhenExecute
             refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
           />
-        </div>
+        </>
       ) : null}
       <WorkbenchComposer
         sessionId={isEphemeralActive ? null : (activeSessionKey || null)}
+        queueMode={!hero && !isEphemeralActive && !employeeDraft && !employeeLinkStatus && messageQueueProps?.running ? messageQueueProps : undefined}
         onSend={handleComposerSend}
         onDraftChange={onDraftChange}
         textOnly={Boolean(employeeDraft || employeeLinkStatus || isEphemeralActive)}
@@ -503,6 +538,28 @@ export default function WorkbenchCenter({
         employeeId={employeeDraft?.employeeId ?? null}
         hasSession={!isEphemeralActive && Boolean(activeSessionKey)}
         onSlashCommand={handleSlashCommand}
+        planModeSlot={
+          !hero && !isEphemeralActive && activeSessionKey ? (
+            <Tooltip title={t('workbench.kind.plan')}>
+              <Button
+                size="small"
+                type="text"
+                className="cxwb-plan-trigger-btn"
+                icon={<LockOutlined aria-hidden />}
+                aria-label={t('workbench.kind.plan')}
+                disabled={sessionTerminal || employeeAccessBusy}
+                data-testid="workbench-composer-plan-btn"
+                onClick={() => {
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new Event('acf:wb-enter-plan-mode'));
+                  }
+                }}
+              >
+                <span className="cxwb-plan-label">{t('workbench.kind.plan')}</span>
+              </Button>
+            </Tooltip>
+          ) : null
+        }
       />
     </div>
   );
@@ -513,6 +570,7 @@ export default function WorkbenchCenter({
       employeeId={employeeDraft?.employeeId ?? null}
       modelRef={effectivePersona?.effective.modelRef ?? null}
       busy={isEphemeralActive ? ephemeralSending : (running || sending || ephemeralSending)}
+      compact={!isEphemeralActive}
       onStarted={(created) => {
         ephemeralReqSeqRef.current += 1;
         ephemeralTokenRef.current = created.token;
@@ -582,60 +640,89 @@ export default function WorkbenchCenter({
 
           {composer('workbench-empty-composer', true)}
 
-          {!employeeLinkStatus ? (
-            <CenterOptionalWidgetBoundary>
-              <Suspense fallback={null}>
-                <div
-                  data-testid="workbench-empty-ephemeral-strip"
-                  data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
-                  style={{ marginTop: 10 }}
-                >
-                  {ephemeralBanner}
-                </div>
-              </Suspense>
-            </CenterOptionalWidgetBoundary>
-          ) : null}
-
           {!employeeDraft && !employeeLinkStatus ? (
           <div className="cxwb-suggest-block">
-            <div className="cxwb-suggest-label" id={suggestLabelId}>{t('console.wb.suggestTitle')}</div>
-            <div
-              className="cxwb-suggest acf-motion-stagger"
-              role="group"
-              aria-label={t('workbench.starter.title')}
-              data-testid="workbench-center-empty"
-            >
-              {quickStarts.map((item, index) => (
+            <div className="cxwb-suggest-header">
+              <div className="cxwb-suggest-label" id={suggestLabelId}>{t('console.wb.suggestTitle')}</div>
+              <div
+                className="cxwb-suggest-mode-tabs"
+                role="tablist"
+                aria-label={t('workbench.starter.title')}
+              >
                 <button
-                  key={item.key}
                   type="button"
-                  className="cxwb-suggest-item"
-                  data-testid={starterTestId(index, item.key)}
-                  aria-describedby={suggestLabelId}
-                  title={item.prompt}
-                  disabled={sending || running || employeeAccessBusy}
-                  onClick={() => insertExample.current?.(item.prompt)}
+                  role="tab"
+                  aria-selected={starterTab === 'quick'}
+                  className={`cxwb-suggest-mode-tab${starterTab === 'quick' ? ' is-active' : ''}`}
+                  data-testid="workbench-starter-tab-quick"
+                  onClick={() => setStarterTab('quick')}
                 >
-                  <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
-                  <span className="cxwb-suggest-body">
-                    <span className="cxwb-suggest-title">{item.label}</span>
-                    <span className="cxwb-suggest-desc">{item.benefit}</span>
-                  </span>
+                  {t('workbench.starter.title')}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={starterTab === 'scenarios'}
+                  className={`cxwb-suggest-mode-tab${starterTab === 'scenarios' ? ' is-active' : ''}`}
+                  data-testid="workbench-starter-tab-scenarios"
+                  onClick={() => setStarterTab('scenarios')}
+                >
+                  {t('nav.taskTemplates')}
+                </button>
+              </div>
             </div>
-            <CenterOptionalWidgetBoundary>
-              <Suspense fallback={null}>
-                <div style={{ marginTop: 12 }}>
+            {starterTab === 'quick' ? (
+              <div
+                className="cxwb-suggest acf-motion-stagger"
+                role="group"
+                aria-label={t('workbench.starter.title')}
+                data-testid="workbench-center-empty"
+              >
+                {quickStarts.map((item, index) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="cxwb-suggest-item"
+                    data-testid={starterTestId(index, item.key)}
+                    aria-describedby={suggestLabelId}
+                    title={item.prompt}
+                    disabled={sending || running || employeeAccessBusy}
+                    onClick={() => insertExample.current?.(item.prompt)}
+                  >
+                    <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
+                    <span className="cxwb-suggest-body">
+                      <span className="cxwb-suggest-title">{item.label}</span>
+                      <span className="cxwb-suggest-desc">{item.benefit}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <CenterOptionalWidgetBoundary>
+                <Suspense fallback={null}>
                   <WorkbenchStarterGallery
                     compact
                     disabled={sending || running || employeeAccessBusy}
                     onSelectStarter={(promptText) => insertExample.current?.(promptText)}
                   />
+                </Suspense>
+              </CenterOptionalWidgetBoundary>
+            )}
+          </div>
+          ) : null}
+
+          {!employeeLinkStatus ? (
+            <CenterOptionalWidgetBoundary>
+              <Suspense fallback={null}>
+                <div
+                  className="cxwb-empty-ephemeral-strip cxwb-empty-ephemeral-strip--footer"
+                  data-testid="workbench-empty-ephemeral-strip"
+                  data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+                >
+                  {ephemeralBanner}
                 </div>
               </Suspense>
             </CenterOptionalWidgetBoundary>
-          </div>
           ) : null}
         </div>
       </div>
@@ -651,75 +738,228 @@ export default function WorkbenchCenter({
       || (detailUnavailable
         ? t('workbench.session.detailUnavailable')
         : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`));
-  const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
+  const pending = detail?.approvalItems.filter((item) => item.status === 'pending') ?? [];
   const initiator = initiatorOf(detail?.createdBy);
   const initiatorSep = isEn ? ': ' : '：';
 
-  return (
-    <div className="cxwb-center-body wb-ux-center-session">
-      <div className="cxwb-center-head" title={title} style={{ position: 'relative' }}>
-        <div className="cxwb-center-head-main">
-          <h2 className="cxwb-center-title">{title}</h2>
-          <div className="cxwb-center-meta">
-            {isEphemeralActive ? (
-              <span
-                className="cx-chip cxwb-meta-chip cxwb-meta-chip--incognito"
-                data-testid="workbench-center-ephemeral-chip"
-              >
-                <EyeInvisibleOutlined aria-hidden="true" style={{ marginInlineEnd: 4 }} />
-                {isEn ? 'Incognito · Zero persistence' : '无痕模式 · 零持久化'}
-              </span>
-            ) : (
-              <>
-                <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--id">
-                  {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
-                </span>
-                {detail?.phase ? (
-                  <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
-                    <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
-                    <span className="cxwb-meta-chip-val">{detail.phase}</span>
-                  </span>
-                ) : null}
-                {initiator ? (
-                  /* 次要 chip：容器查询只隐藏 --id / --phase 两档；本切片无 CSS 写域，
-                     故复用 --phase 让它在窄栏一并让位（保留 --initiator 语义类）。 */
-                  <span
-                    className="cx-chip cxwb-meta-chip cxwb-meta-chip--initiator cxwb-meta-chip--phase"
-                    data-testid="workbench-center-initiator"
-                    title={`${t('workbench.session.initiator')}${initiatorSep}${initiator}`}
-                  >
-                    <span className="cxwb-meta-chip-key">{t('workbench.session.initiator')}{initiatorSep}</span>
-                    <span className="cxwb-meta-chip-val">{clip(initiator, 40)}</span>
-                  </span>
-                ) : null}
-                {pending > 0 ? (
-                  <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
-                    {t('workbench.approval.pendingCount', { count: pending })}
-                  </span>
-                ) : null}
-              </>
-            )}
-          </div>
+  const streamLabel = streamStatus === 'live'
+    ? t('workbench.v2.live')
+    : streamStatus === 'polling'
+      ? t('workbench.v2.polling')
+      : streamStatus === 'connecting' || streamStatus === 'reconnecting'
+        ? t('workbench.v2.connecting')
+        : null;
+  const streamDotClass = streamStatus === 'live'
+    ? 'cx-dot--live'
+    : streamStatus === 'polling'
+      ? 'cx-dot--warn'
+      : 'cx-dot--idle';
+  const handleInspectorClick = onToggleInspector ?? onOpenInspector;
+
+  const sessionConfigContent = (
+    <div
+      {...config.panelProps}
+      className="cxwb-config-popover"
+      data-testid="workbench-config-popover"
+      data-active-preset={effectivePersona?.activePreset?.id ?? undefined}
+      data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+    >
+      <CenterOptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <WorkbenchPersonaAndKnobsBar
+            projectId={resolvedProjectId}
+            folderId={folderId}
+            sessionId={sessionKey || null}
+            disabled={running || ephemeralSending}
+            onEffectiveChange={handleEffectivePersonaChange}
+            onEphemeralByDefaultChange={handleEphemeralByDefaultChange}
+          />
+        </Suspense>
+      </CenterOptionalWidgetBoundary>
+
+      {!isEphemeralActive && sessionKey ? (
+        <div className="cxwb-config-popover-row">
+          <SessionBranchBar
+            sessionId={sessionKey}
+            maxStepSeq={maxStepSeq}
+            stepOptions={branchStepOptions}
+            onSelectSession={onSelectSession}
+            onForked={() => onSessionsChanged?.()}
+            compact
+            refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+          />
+          <ContextWindowMeter
+            sessionId={sessionKey}
+            detail={detail}
+            running={running}
+            compact
+            onOpenTrace={() => {
+              setConfigPopoverOpen(false);
+              setTraceOpen(true);
+            }}
+            onOpenCompactionPreview={() => {
+              setConfigPopoverOpen(false);
+              setCompactionPreviewOpen(true);
+            }}
+          />
         </div>
-        <div className="cxwb-center-tools">
-          {!isEphemeralActive && running ? (
-            <span className="cxwb-working" data-testid="workbench-working-indicator" aria-live="polite">
-              <LoadingOutlined aria-hidden />
-              {t('workbench.session.status.running')}
+      ) : null}
+
+      {!isEphemeralActive && detail ? (
+        <CenterOptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <WorkbenchQuickMetricsStrip
+              detail={detail}
+              running={running}
+              onOpenProfiler={() => {
+                setConfigPopoverOpen(false);
+                setProfilerOpen(true);
+              }}
+            />
+          </Suspense>
+        </CenterOptionalWidgetBoundary>
+      ) : null}
+
+      {!isEphemeralActive ? (
+        <CenterOptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <div className="cxwb-config-popover-ephemeral">{ephemeralBanner}</div>
+          </Suspense>
+        </CenterOptionalWidgetBoundary>
+      ) : null}
+
+      {!isEphemeralActive && sessionKey ? (
+        <div className="cxwb-config-popover-meta">
+          <span>{t('workbench.session.id', { id: sessionKey.slice(0, 8) })}</span>
+          {initiator ? (
+            <span data-testid="workbench-center-initiator">
+              {t('workbench.session.initiator')}{initiatorSep}{clip(initiator, 40)}
             </span>
           ) : null}
-          {onOpenInspector ? (
-            <Button
-              size="small"
-              className="cxwb-toggle"
-              data-testid="workbench-center-inspector-toggle"
-              aria-label={t('workbench.layout.inspector')}
-              title={t('workbench.layout.inspector')}
-              icon={<EyeOutlined aria-hidden />}
-              onClick={onOpenInspector}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="cxwb-center-body wb-ux-center-session">
+      <div className="cxwb-center-head" style={{ position: 'relative' }}>
+        <div className="cxwb-center-head-main">
+          <h2 className="cxwb-center-title" title={title}>{title}</h2>
+          {!isEphemeralActive && (streamLabel || running) ? (
+            <Tooltip title={[
+              running ? t('workbench.session.status.running') : null,
+              streamLabel,
+              streamLabel ? t('workbench.stream.statusHint') : null,
+            ].filter(Boolean).join(' · ')}>
+              <span
+                className="cxwb-stream-dot-pill"
+                data-testid={streamLabel ? 'workbench-stream-chip' : undefined}
+                data-status={streamStatus ?? undefined}
+                role="status"
+                aria-live="polite"
+                aria-label={[running ? t('workbench.session.status.running') : null, streamLabel].filter(Boolean).join(' · ')}
+              >
+                <span
+                  className={`cx-dot ${streamLabel ? streamDotClass : 'cx-dot--live'}`}
+                  data-testid={running ? 'workbench-working-indicator' : undefined}
+                  aria-hidden="true"
+                />
+              </span>
+            </Tooltip>
+          ) : null}
+          {isEphemeralActive ? (
+            <span
+              className="cx-chip cxwb-meta-chip cxwb-meta-chip--incognito"
+              data-testid="workbench-center-ephemeral-chip"
             >
-              <span className="cxwb-toggle-label">{t('workbench.layout.inspector')}</span>
-            </Button>
+              <EyeInvisibleOutlined aria-hidden="true" style={{ marginInlineEnd: 4 }} />
+              {isEn ? 'Incognito · Zero persistence' : '无痕模式 · 零持久化'}
+            </span>
+          ) : pending.length > 0 ? (
+            <button
+              type="button"
+              className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn"
+              data-testid="workbench-pending-jump"
+              title={t('workbench.inspector.jumpTimeline')}
+              onClick={() => {
+                if (timelineContainerRef.current) focusApprovalDom(pending[0].approvalKey, timelineContainerRef.current);
+              }}
+            >
+              {t('workbench.approval.pendingCount', { count: pending.length })}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="cxwb-center-tools">
+          {!isEphemeralActive && sessionKey ? (
+            <SessionModelSelector
+              sessionId={sessionKey}
+              employeeId={employeeDraft?.employeeId ?? null}
+              disabled={running}
+              size="small"
+              placement="bottom"
+            />
+          ) : null}
+
+          <Popover
+            open={config.open}
+            onOpenChange={setConfigPopoverOpen}
+            afterOpenChange={config.afterOpenChange}
+            trigger="click"
+            placement="bottom"
+            content={sessionConfigContent}
+          >
+            <Button
+              {...config.triggerProps}
+              size="small"
+              type="text"
+              className="cxwb-header-icon-btn"
+              icon={<SettingOutlined aria-hidden />}
+              title={t('nav.settings')}
+              aria-label={t('nav.settings')}
+              aria-expanded={config.open}
+              aria-haspopup="dialog"
+              data-testid="workbench-config-popover-btn"
+            />
+          </Popover>
+
+          {!isEphemeralActive && sessionKey ? (
+            <WorkbenchSessionToolbar
+              inlineTrigger
+              sessionId={sessionKey}
+              detail={detail}
+              running={running}
+              employeeId={employeeDraft?.employeeId ?? null}
+              onSelectSession={onSelectSession}
+              onSessionsChanged={onSessionsChanged}
+              crystallizeOpen={crystallizeOpen}
+              onCrystallizeOpenChange={setCrystallizeOpen}
+              traceOpen={traceOpen}
+              onTraceOpenChange={setTraceOpen}
+              compactionPreviewOpen={compactionPreviewOpen}
+              onCompactionPreviewOpenChange={setCompactionPreviewOpen}
+              profilerOpen={profilerOpen}
+              onProfilerOpenChange={setProfilerOpen}
+              splitCompareActive={splitCompareActive}
+              onToggleSplitCompare={onToggleSplitCompare}
+            />
+          ) : null}
+
+          {handleInspectorClick ? (
+            <Tooltip title={t('workbench.layout.inspector')}>
+              <Button
+                size="small"
+                type="text"
+                className={`cxwb-header-icon-btn cxwb-toggle${inspectorOpen ? ' is-active' : ''}`}
+                id="wb-center-inspector-toggle"
+                data-testid="workbench-center-inspector-toggle"
+                aria-label={t('workbench.layout.inspector')}
+                aria-pressed={inspectorOpen}
+                icon={<LayoutOutlined aria-hidden />}
+                onClick={handleInspectorClick}
+              />
+            </Tooltip>
           ) : null}
         </div>
         {!isEphemeralActive && running && live ? (
@@ -739,65 +979,20 @@ export default function WorkbenchCenter({
         ) : null}
       </div>
 
-      {!isEphemeralActive ? (
-        <WorkbenchSessionToolbar
-          sessionId={sessionKey || null}
-          detail={detail}
-          running={running}
-          employeeId={employeeDraft?.employeeId ?? null}
-          onSelectSession={onSelectSession}
-          onSessionsChanged={onSessionsChanged}
-          crystallizeOpen={crystallizeOpen}
-          onCrystallizeOpenChange={setCrystallizeOpen}
-          traceOpen={traceOpen}
-          onTraceOpenChange={setTraceOpen}
-          compactionPreviewOpen={compactionPreviewOpen}
-          onCompactionPreviewOpenChange={setCompactionPreviewOpen}
-          profilerOpen={profilerOpen}
-          onProfilerOpenChange={setProfilerOpen}
-        />
-      ) : null}
-
-      {!isEphemeralActive && detail ? (
+      {isEphemeralActive ? (
         <CenterOptionalWidgetBoundary>
           <Suspense fallback={null}>
-            <WorkbenchQuickMetricsStrip
-              detail={detail}
-              running={running}
-              onOpenProfiler={() => setProfilerOpen(true)}
-            />
+            <div
+              className="cxwb-active-ephemeral-bar"
+              data-testid="workbench-persona-ephemeral-strip"
+              data-active-preset={effectivePersona?.activePreset?.id ?? undefined}
+              data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+            >
+              {ephemeralBanner}
+            </div>
           </Suspense>
         </CenterOptionalWidgetBoundary>
       ) : null}
-
-      <CenterOptionalWidgetBoundary>
-        <Suspense fallback={null}>
-          <div
-            data-testid="workbench-persona-ephemeral-strip"
-            data-active-preset={effectivePersona?.activePreset?.id ?? undefined}
-            data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 6,
-              padding: '4px 16px',
-              flexShrink: 0,
-            }}
-          >
-            <WorkbenchPersonaAndKnobsBar
-              projectId={resolvedProjectId}
-              folderId={folderId}
-              sessionId={sessionKey || null}
-              disabled={running || ephemeralSending}
-              onEffectiveChange={handleEffectivePersonaChange}
-              onEphemeralByDefaultChange={handleEphemeralByDefaultChange}
-            />
-            {ephemeralBanner}
-          </div>
-        </Suspense>
-      </CenterOptionalWidgetBoundary>
 
       <div
         id="wb-ux-center-timeline"
@@ -890,8 +1085,7 @@ export default function WorkbenchCenter({
                       state={
                         running &&
                         !sessionTerminal &&
-                        streamStatus &&
-                        streamStatus !== 'live'
+                        (streamStatus === 'polling' || streamStatus === 'reconnecting')
                           ? streamStatus
                           : 'live'
                       }

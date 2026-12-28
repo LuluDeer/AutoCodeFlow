@@ -1,5 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
-
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
   AI_DEFAULTS_LOCKABLE_FIELDS,
@@ -140,9 +139,9 @@ export function validateTemperature(
     value < AI_DEFAULTS_TEMPERATURE_MIN ||
     value > AI_DEFAULTS_TEMPERATURE_MAX
   ) {
-    throw new BadRequestException(
-      `${fieldLabel} must be a finite number between ${AI_DEFAULTS_TEMPERATURE_MIN} and ${AI_DEFAULTS_TEMPERATURE_MAX}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a finite number between ${AI_DEFAULTS_TEMPERATURE_MIN} and ${AI_DEFAULTS_TEMPERATURE_MAX}.`,
+    });
   }
   return value;
 }
@@ -154,9 +153,9 @@ export function validateTopP(value: unknown, fieldLabel = "topP"): number {
     value < AI_DEFAULTS_TOP_P_MIN ||
     value > AI_DEFAULTS_TOP_P_MAX
   ) {
-    throw new BadRequestException(
-      `${fieldLabel} must be a finite number between ${AI_DEFAULTS_TOP_P_MIN} and ${AI_DEFAULTS_TOP_P_MAX}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a finite number between ${AI_DEFAULTS_TOP_P_MIN} and ${AI_DEFAULTS_TOP_P_MAX}.`,
+    });
   }
   return value;
 }
@@ -171,9 +170,9 @@ export function validateMaxTokens(
     value < AI_DEFAULTS_MAX_TOKENS_MIN ||
     value > AI_DEFAULTS_MAX_TOKENS_MAX
   ) {
-    throw new BadRequestException(
-      `${fieldLabel} must be an integer between ${AI_DEFAULTS_MAX_TOKENS_MIN} and ${AI_DEFAULTS_MAX_TOKENS_MAX}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be an integer between ${AI_DEFAULTS_MAX_TOKENS_MIN} and ${AI_DEFAULTS_MAX_TOKENS_MAX}.`,
+    });
   }
   return value;
 }
@@ -183,9 +182,9 @@ export function validateReasoningEffort(
   fieldLabel = "reasoningEffort",
 ): AiDefaultsReasoningEffort {
   if (typeof value !== "string" || !REASONING_EFFORT_SET.has(value)) {
-    throw new BadRequestException(
-      `${fieldLabel} must be one of: ${AI_DEFAULTS_REASONING_EFFORTS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be one of: ${AI_DEFAULTS_REASONING_EFFORTS.join(", ")}.`,
+    });
   }
   return value as AiDefaultsReasoningEffort;
 }
@@ -198,14 +197,18 @@ export function normalizeOptionalUuidField(
     return null;
   }
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldLabel} must be a UUID string.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a UUID string.`,
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return null;
   }
   if (!isUuidShape(trimmed)) {
-    throw new BadRequestException(`${fieldLabel} must be a valid UUID.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a valid UUID.`,
+    });
   }
   return trimmed;
 }
@@ -218,16 +221,18 @@ export function normalizeOptionalModelRef(
     return null;
   }
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldLabel} must be a string or null.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a string or null.`,
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return null;
   }
   if (trimmed.length > AI_DEFAULTS_MODEL_REF_MAX_LENGTH) {
-    throw new BadRequestException(
-      `${fieldLabel} exceeds maximum length (${AI_DEFAULTS_MODEL_REF_MAX_LENGTH}).`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} exceeds maximum length (${AI_DEFAULTS_MODEL_REF_MAX_LENGTH}).`,
+    });
   }
   return trimmed;
 }
@@ -240,16 +245,18 @@ export function normalizeOptionalSystemPromptAddendum(
     return null;
   }
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldLabel} must be a string or null.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be a string or null.`,
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return null;
   }
   if (trimmed.length > AI_DEFAULTS_SYSTEM_PROMPT_MAX_LENGTH) {
-    throw new BadRequestException(
-      `${fieldLabel} exceeds maximum length (${AI_DEFAULTS_SYSTEM_PROMPT_MAX_LENGTH}).`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} exceeds maximum length (${AI_DEFAULTS_SYSTEM_PROMPT_MAX_LENGTH}).`,
+    });
   }
   return trimmed;
 }
@@ -262,7 +269,9 @@ export function normalizeSamplingParams(
     return {};
   }
   if (typeof raw !== "object" || Array.isArray(raw)) {
-    throw new BadRequestException(`${fieldPrefix} must be a JSON object.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldPrefix} must be a JSON object.`,
+    });
   }
 
   const out: AiSamplingParams = {};
@@ -300,7 +309,9 @@ export function normalizeLockedFields(
     return [];
   }
   if (!Array.isArray(raw)) {
-    throw new BadRequestException(`${fieldLabel} must be an array.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be an array.`,
+    });
   }
 
   const normalized: AiDefaultsLockableField[] = [];
@@ -308,9 +319,9 @@ export function normalizeLockedFields(
 
   for (const item of raw) {
     if (typeof item !== "string" || !isLockableField(item)) {
-      throw new BadRequestException(
-        `${fieldLabel} contains unsupported field "${String(item)}". Allowed: ${AI_DEFAULTS_LOCKABLE_FIELDS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldLabel} contains unsupported field "${String(item)}". Allowed: ${AI_DEFAULTS_LOCKABLE_FIELDS.join(", ")}.`,
+      });
     }
     if (!seen.has(item)) {
       seen.add(item);
@@ -329,12 +340,14 @@ export function normalizePinnedPresetIds(
     return [];
   }
   if (!Array.isArray(raw)) {
-    throw new BadRequestException(`${fieldLabel} must be an array.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must be an array.`,
+    });
   }
   if (raw.length > USER_WORKBENCH_MAX_PINNED_PRESETS) {
-    throw new BadRequestException(
-      `${fieldLabel} may contain at most ${USER_WORKBENCH_MAX_PINNED_PRESETS} preset UUIDs.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} may contain at most ${USER_WORKBENCH_MAX_PINNED_PRESETS} preset UUIDs.`,
+    });
   }
 
   const normalized: string[] = [];
@@ -342,15 +355,15 @@ export function normalizePinnedPresetIds(
 
   for (const item of raw) {
     if (typeof item !== "string") {
-      throw new BadRequestException(
-        `${fieldLabel} entries must be UUID strings.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldLabel} entries must be UUID strings.`,
+      });
     }
     const trimmed = item.trim();
     if (!isUuidShape(trimmed)) {
-      throw new BadRequestException(
-        `${fieldLabel} contains invalid UUID "${trimmed}".`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldLabel} contains invalid UUID "${trimmed}".`,
+      });
     }
     const key = trimmed.toLowerCase();
     if (!seen.has(key)) {
@@ -370,7 +383,9 @@ function normalizeLayerInput(
     return {};
   }
   if (typeof raw !== "object" || Array.isArray(raw)) {
-    throw new BadRequestException(`${layerName} must be a JSON object.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${layerName} must be a JSON object.`,
+    });
   }
 
   const out: NormalizedLayerValues = {};

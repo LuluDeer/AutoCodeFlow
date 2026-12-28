@@ -160,7 +160,7 @@ export function ConversationFlowLine({
             {status.pendingApprovals > 0 ? (
               <button
                 type="button"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-warning tabular-nums hover:opacity-80 cursor-pointer"
+                className="inline-flex min-h-[24px] shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 font-medium text-warning tabular-nums hover:bg-warning-soft/50 hover:opacity-90 cursor-pointer"
                 data-testid="wb-conversation-status-approvals"
                 title={approvalsTitle}
                 onClick={onLocateApprovals}
@@ -186,7 +186,7 @@ export function ConversationFlowLine({
         {canExpand ? (
           <button
             type="button"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-fg-secondary tabular-nums hover:text-fg-primary cursor-pointer"
+            className="inline-flex min-h-[24px] shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 text-fg-secondary tabular-nums hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
             data-testid="wb-conversation-flow-expand"
             aria-expanded={expanded}
             aria-controls="wb-conversation-flow-expandable"
