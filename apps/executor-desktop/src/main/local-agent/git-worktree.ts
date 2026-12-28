@@ -574,10 +574,17 @@ async function runGitChecked(
 }
 
 function sameWorktreeDir(a: string, b: string): boolean {
-  if (path.resolve(a) === path.resolve(b)) return true;
+  // Windows 文件系统大小写不敏感，且 git porcelain 可能输出短名/不同大小写的盘符路径，
+  // 与 Node path.resolve 的结果逐字不等 ⇒ worktree remove 误判「未被 git 登记」。
+  const norm = (value: string): string =>
+    process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+  if (norm(a) === norm(b)) return true;
   const ra = tryRealpath(a);
   const rb = tryRealpath(b);
-  return Boolean(ra && rb && ra === rb);
+  if (!ra || !rb) return false;
+  return process.platform === 'win32'
+    ? ra.toLowerCase() === rb.toLowerCase()
+    : ra === rb;
 }
 
 async function recordAuditSafely(
