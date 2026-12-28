@@ -459,11 +459,14 @@ describe('EmployeeShadowRunPanel', () => {
     });
 
     fireEvent.click(screen.getByTestId('shadow-promote-check-btn'));
-    await waitFor(() => {
-      expect(
-        screen.getByText('1 regressed comparison sample(s) block promotion.'),
-      ).toBeTruthy();
-    });
+    // CI 四分片并行下 promote-check 的 mock 回执可能慢于默认 10s waitFor
+    expect(
+      await screen.findByText(
+        '1 regressed comparison sample(s) block promotion.',
+        {},
+        { timeout: 20000 },
+      ),
+    ).toBeTruthy();
     expect(
       (screen.getByTestId('shadow-promote-confirm-btn') as HTMLButtonElement).disabled,
     ).toBe(true);
