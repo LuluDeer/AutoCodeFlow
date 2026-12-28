@@ -328,7 +328,7 @@ function ensureWorktreeParentDir(workspaceRoot: string): string {
   try {
     const stat = fs.statSync(base);
     if (!stat.isDirectory()) throw new GitWriteError('工作区不可用');
-    realBase = fs.realpathSync(base);
+    realBase = tryRealpath(base) ?? fs.realpathSync(base);
   } catch (error) {
     if (error instanceof GitWriteError) throw error;
     throw new GitWriteError('工作区不可用');
