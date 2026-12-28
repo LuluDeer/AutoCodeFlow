@@ -464,7 +464,14 @@ async function main() {
   const confirmed = queryDb(
     `SELECT count(*) FROM app_deployments WHERE "applicationId"='${appId}' AND coalesce("rolloutMeta"->>'heartbeatConfirmedAt','') <> '';`,
   );
-  const logA = readFileSync(path.join(workDir, `admin-${PORT_A}.log`), 'utf8');
+  // pino 写盘可能在批次终态落库后晚几拍；给日志 flush 最多 5s 的轮询窗口，
+  // 避免断言 ③ 因「批次已完成但日志尚未刷到文件」偶发假红（不放松断言本身）。
+  let logA = '';
+  for (let i = 0; i < 25; i += 1) {
+    logA = readFileSync(path.join(workDir, `admin-${PORT_A}.log`), 'utf8');
+    if (logA.includes('finished (promoted all)')) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   const logB = readFileSync(path.join(workDir, `admin-${PORT_B}.log`), 'utf8');
 
   console.log(`  终态 rolloutState：${states.replace(/\n/g, ',')}  心跳确认行=${confirmed}  耗时=${elapsed}s`);

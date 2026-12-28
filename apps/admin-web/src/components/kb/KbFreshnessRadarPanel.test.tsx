@@ -426,7 +426,7 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     await waitFor(() => {
       expect(screen.getByTestId('kb-radar-readonly-tag')).toBeTruthy();
     });
-    expect(screen.getByTestId('kb-radar-readonly-banner')).toBeTruthy();
+    expect(await screen.findByTestId('kb-radar-readonly-banner')).toBeTruthy();
 
     const verifyBtn = screen.getByTestId(`action-verify-${DOC_CRITICAL_ID}`) as HTMLButtonElement;
     const reindexBtn = screen.getByTestId(`action-reindex-${DOC_CRITICAL_ID}`) as HTMLButtonElement;
