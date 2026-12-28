@@ -530,22 +530,24 @@ describe('QuotaGuardrailsAndCachePanel', () => {
       expect(screen.getByTestId('quota-readonly-note')).toBeTruthy();
     });
 
-    const createBtn = screen.getByTestId('quota-create-btn') as HTMLButtonElement;
+    // 4 个控件来自异步加载的预算表，CI 四分片负载下须逐个等待渲染，
+    // 不能只等只读提示就假定预算行已就位。
+    const createBtn = (await screen.findByTestId('quota-create-btn')) as HTMLButtonElement;
     expect(createBtn.disabled).toBe(true);
 
-    const editBtn = screen.getByTestId(
+    const editBtn = (await screen.findByTestId(
       'budget-edit-budget-org-daily',
-    ) as HTMLButtonElement;
+    )) as HTMLButtonElement;
     expect(editBtn.disabled).toBe(true);
 
-    const deleteBtn = screen.getByTestId(
+    const deleteBtn = (await screen.findByTestId(
       'budget-delete-budget-org-daily',
-    ) as HTMLButtonElement;
+    )) as HTMLButtonElement;
     expect(deleteBtn.disabled).toBe(true);
 
-    const toggleSwitch = screen.getByTestId(
+    const toggleSwitch = (await screen.findByTestId(
       'budget-toggle-budget-org-daily',
-    ) as HTMLButtonElement;
+    )) as HTMLButtonElement;
     expect(toggleSwitch.disabled).toBe(true);
   });
 

@@ -49,6 +49,18 @@ export interface ExecFilterInputs {
   pageSize: number;
 }
 
+/** 面板和 Dashboard 用不同的参数名。整对读入，避免只清掉半边或退化为零宽区间。 */
+export function execRangeFromUrl(params: URLSearchParams, previous: ExecFilterInputs['timeRange'] = null): ExecFilterInputs['timeRange'] {
+  const start = params.get('startTime') ?? params.get('from');
+  const end = params.get('endTime') ?? params.get('to');
+  if (!start && !end) return null;
+  const sd = start ? dayjs(start) : previous?.[0];
+  const ed = end ? dayjs(end) : previous?.[1];
+  if (!sd?.isValid() || !ed?.isValid()) return previous;
+  if (previous && sd.isSame(previous[0]) && ed.isSame(previous[1])) return previous;
+  return [sd, ed];
+}
+
 export function snapshotExecFilters(inputs: ExecFilterInputs): ExecViewFilters {
   return {
     q: inputs.search,

@@ -1047,7 +1047,7 @@ export function SubSessionPeekSteerDrawer({
 
           {error ? (
             <div style={{ padding: '10px 16px 0' }}>
-              <Alert type="error" showIcon message={error} />
+              <Alert type="error" showIcon title={error} />
             </div>
           ) : null}
 

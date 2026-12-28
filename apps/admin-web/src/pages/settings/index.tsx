@@ -23,7 +23,7 @@ import { message } from '../../utils/toast';
 import { Modal as confirmModal } from '../../utils/modal';
 import {
   KeyOutlined, CopyOutlined, EyeOutlined, EyeInvisibleOutlined,
-  PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined,
+  PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined, SearchOutlined, SettingOutlined,
   ReloadOutlined, RobotOutlined, ThunderboltOutlined, SafetyCertificateOutlined,
   ApiOutlined, BellOutlined, BarChartOutlined, DollarOutlined,
   GlobalOutlined, ToolOutlined, NodeIndexOutlined, BranchesOutlined, DashboardOutlined,
@@ -207,14 +207,12 @@ function TokenSection() {
       </Text>
 
       {hasToken ? (
-        <Space orientation="vertical" style={{ width: '100%' }}>
-          {/* UI 打磨：原 Input 定宽 360 + 两按钮在窄屏（≤480）撑破卡片 →
-              flex 容器 + Input 弹性伸缩（minWidth 180）+ 换行兜底 */}
-          <div className="cost-token-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="sys-token-controls">
+          <div className="cost-token-row">
             <Input
               readOnly
+              aria-label={t('sysSettings.token.cardTitle')}
               value={tokenVisible ? (token || '') : '•'.repeat(40)}
-              style={{ flex: 1, minWidth: 180, width: 'auto', fontFamily: 'monospace', fontSize: 13 }}
             />
             {/* UI-09 图标按钮 a11y：显隐切换是 icon-only——antd Tooltip 不自动注入
                 aria-label，显式补可访问名（随状态区分显示/隐藏）；图标纯装饰。 */}
@@ -237,15 +235,18 @@ function TokenSection() {
               </Button>
             )}
           </div>
-          <Button danger loading={generating} onClick={handleGenerate} disabled={!isAdmin}>
-            {t('sysSettings.token.regenerate')}
-          </Button>
           <Alert
+            className="sys-token-warning"
             type="warning"
             title={t('sysSettings.token.regenerateWarning')}
             showIcon
+            action={
+              <Button danger loading={generating} onClick={handleGenerate} disabled={!isAdmin}>
+                {t('sysSettings.token.regenerate')}
+              </Button>
+            }
           />
-        </Space>
+        </div>
       ) : (
         <Space orientation="vertical">
           <Alert
@@ -524,6 +525,7 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
 // ─── System Config Tab ────────────────────────────────────────────────────────
 function SystemConfigTab() {
   const [editTarget, setEditTarget] = useState<SystemConfig | null | 'new'>();
+  const [filter, setFilter] = useState('');
   const isMobile = useIsMobile();
   // AR-02：<1200 走紧凑列宽、<900 再收起次要列（宽档列宽与改动前逐列一致，1440 不受影响）。
   const tableLayout = configTableLayout(useConfigTableTier());
@@ -532,6 +534,7 @@ function SystemConfigTab() {
   const qc = useQueryClient();
   const isAdmin = useIsAdmin();
   const { t } = useTranslation();
+  const filterLabel = t('sysSettings.config.filter');
 
   // SEC-CFG-01 收紧 GET /config 为 ADMIN-only 后，本查询**不做** enabled 门控：
   // 本页对非管理员是「只读视图 + 禁用写入口」的既有设计（下方所有写按钮都按
@@ -603,6 +606,14 @@ function SystemConfigTab() {
   ];
 
   const list: SystemConfig[] = Array.isArray(configs) ? configs : [];
+  // 只在键和说明中查找，不利用值做匹配，以免通过命中结果推测被遮盖的内容。
+  const query = filter.trim().toLowerCase();
+  const rows = query ? list.filter((row) => [row?.key, row?.description].some(
+    (field) => typeof field === 'string' && field.toLowerCase().includes(query),
+  )) : list;
+  const emptyText = query
+    ? t('sysSettings.config.noMatches')
+    : t('sysSettings.config.empty');
 
   // AR-02：ultra 档（<900px）桌面表整列不渲染「类型/标签」（移动端卡片列表仍用完整
   // cols，不受影响——那是另一条渲染路径）。整列不渲染才能让 antd 的 colgroup 与
@@ -613,10 +624,20 @@ function SystemConfigTab() {
 
   return (
     <div>
-      {/* UI-09 第三轮：操作行 flexWrap——375px 下说明文字与两按钮换行不溢出（桌面单行不受影响） */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-        <Text type="secondary">{t('sysSettings.config.desc')}</Text>
-        <Space>
+      <div className="sys-config-toolbar" style={{ flexWrap: 'wrap' }}>
+        <Text className="sys-config-desc" type="secondary">{t('sysSettings.config.desc')}</Text>
+        {(list.length > 0 || filter) && (
+          <Input
+            className="sys-config-filter"
+            prefix={<SearchOutlined aria-hidden />}
+            aria-label={filterLabel}
+            placeholder={filterLabel}
+            allowClear
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        )}
+        <Space wrap>
           <Button icon={<ReloadOutlined aria-hidden />} onClick={() => refetch()}>{t('sysSettings.refresh')}</Button>
           <Tooltip title={isAdmin ? undefined : t('sysSettings.config.addAdminOnly')}>
             <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => setEditTarget('new')} disabled={!isAdmin}>
@@ -628,16 +649,13 @@ function SystemConfigTab() {
       {/* 2026-10-23：日志保留期现在**运行期可配**（后端先读 system_configs 的
           `logRetention.days`，没有再回落 env）。这条提示给出键名，让人知道该建
           哪个键——否则「能改」等于「不知道改什么」。只在没配过该键时出现。 */}
-      {!isLoading && !configError && !list.some((c) => c?.key === 'logRetention.days') && (
-        <Alert
-          type="info"
-          showIcon
-          data-testid="log-retention-hint"
-          style={{ marginBottom: 12 }}
-          title={t('sysSettings.config.logRetentionHint')}
-          description={t('sysSettings.config.logRetentionHintDesc')}
-          action={
-            isAdmin ? (
+      {!query && !isLoading && !configError && !list.some((c) => c?.key === 'logRetention.days') && (
+        <div className="sys-retention-hint" data-testid="log-retention-hint">
+          <details>
+            <summary>{t('sysSettings.config.logRetentionHint')}</summary>
+            <p>{t('sysSettings.config.logRetentionHintDesc')}</p>
+          </details>
+          {isAdmin && (
               <Button
                 size="small"
                 onClick={() =>
@@ -651,9 +669,8 @@ function SystemConfigTab() {
               >
                 {t('sysSettings.config.logRetentionAdd')}
               </Button>
-            ) : undefined
-          }
-        />
+          )}
+        </div>
       )}
       {/* UI-16：配置列表请求失败 → 页内错误块（重试=refetch）；失败态不再落「暂无数据」空表 */}
       {configError ? (
@@ -665,15 +682,18 @@ function SystemConfigTab() {
       ) : (
         isMobile ? (
           <ConfigMobileList
-            rows={list}
+            key={query}
+            rows={rows}
             columns={cols}
             loading={isLoading}
-            emptyText={t('sysSettings.config.empty')}
+            emptyText={emptyText}
           />
         ) : (
           <Table
+            key={query}
             loading={isLoading}
-            dataSource={list}
+            dataSource={rows}
+            locale={{ emptyText }}
             rowKey="id"
             columns={tableCols}
             size="small"
@@ -1177,10 +1197,10 @@ export default function SettingsPage() {
    */
   const tabs = isAdmin
     ? [
-        { key: 'token', label: <Space><KeyOutlined aria-hidden />{t('sysSettings.tab.token')}</Space>, children: <TokenSection /> },
+        { key: 'token', label: t('sysSettings.tab.token'), icon: <KeyOutlined aria-hidden />, children: <TokenSection /> },
         {
           key: 'ai',
-          label: <Space><RobotOutlined aria-hidden />{t('sysSettings.tab.ai')}</Space>,
+          label: t('sysSettings.tab.ai'), icon: <RobotOutlined aria-hidden />,
           children: (
             <>
               {/* 单一 provider 面：新注册表是默认且唯一的编辑入口。 */}
@@ -1206,38 +1226,38 @@ export default function SettingsPage() {
         },
         {
           key: 'agent-trigger',
-          label: <Space><ThunderboltOutlined aria-hidden />{t('sysSettings.tab.agentTrigger')}</Space>,
+          label: t('sysSettings.tab.agentTrigger'), icon: <ThunderboltOutlined aria-hidden />,
           children: <AgentTriggerSection />,
         },
-        { key: 'config', label: t('sysSettings.tab.config'), children: <SystemConfigTab /> },
+        { key: 'config', label: t('sysSettings.tab.config'), icon: <SettingOutlined aria-hidden />, children: <SystemConfigTab /> },
         {
           key: 'security',
-          label: <Space><SafetyCertificateOutlined aria-hidden />{t('sysSettings.tab.security')}</Space>,
+          label: t('sysSettings.tab.security'), icon: <SafetyCertificateOutlined aria-hidden />,
           children: <SecuritySettings />,
         },
         {
           key: 'api-keys',
-          label: <Space><ApiOutlined aria-hidden />{t('sysSettings.tab.apikeys')}</Space>,
+          label: t('sysSettings.tab.apikeys'), icon: <ApiOutlined aria-hidden />,
           children: <ApiKeysSettings />,
         },
         {
           key: 'event-subscriptions',
-          label: <Space><BellOutlined aria-hidden />{t('sysSettings.tab.events')}</Space>,
+          label: t('sysSettings.tab.events'), icon: <BellOutlined aria-hidden />,
           children: <EventSubscriptionsSettings />,
         },
         {
           key: 'telemetry',
-          label: <Space><BarChartOutlined aria-hidden />{t('sysSettings.tab.telemetry')}</Space>,
+          label: t('sysSettings.tab.telemetry'), icon: <BarChartOutlined aria-hidden />,
           children: <TelemetrySettings />,
         },
         {
           key: 'price',
-          label: <Space><DollarOutlined aria-hidden />{t('sysSettings.tab.price')}</Space>,
+          label: t('sysSettings.tab.price'), icon: <DollarOutlined aria-hidden />,
           children: <PriceSettings />,
         },
         {
           key: 'web-search',
-          label: <Space><GlobalOutlined aria-hidden />{isEn ? 'Web Search' : '联网搜索'}</Space>,
+          label: isEn ? 'Web Search' : '联网搜索', icon: <GlobalOutlined aria-hidden />,
           children: (
             <Suspense fallback={<PageSkeleton />}>
               <WebSearchSettingsPanel />
@@ -1246,7 +1266,7 @@ export default function SettingsPage() {
         },
         {
           key: 'agent-hooks',
-          label: <Space><BranchesOutlined aria-hidden />{isEn ? 'Agent Hooks & Instructions' : 'Agent 钩子与指令'}</Space>,
+          label: isEn ? 'Agent Hooks & Instructions' : 'Agent 钩子与指令', icon: <BranchesOutlined aria-hidden />,
           children: (
             <Suspense fallback={<PageSkeleton />}>
               <AgentHooksAndInstructionsPanel />
@@ -1255,7 +1275,7 @@ export default function SettingsPage() {
         },
         {
           key: 'runtime-ops',
-          label: <Space><DashboardOutlined aria-hidden />{isEn ? 'Runtime Ops' : '运行时运维'}</Space>,
+          label: isEn ? 'Runtime Ops' : '运行时运维', icon: <DashboardOutlined aria-hidden />,
           children: (
             <Suspense fallback={<PageSkeleton />}>
               <RuntimeOpsPanel />
@@ -1264,7 +1284,7 @@ export default function SettingsPage() {
         },
         {
           key: 'channel-routes',
-          label: <Space><NodeIndexOutlined aria-hidden />{isEn ? 'IM Channel Routes' : 'IM 渠道路由'}</Space>,
+          label: isEn ? 'IM Channel Routes' : 'IM 渠道路由', icon: <NodeIndexOutlined aria-hidden />,
           children: (
             <Suspense fallback={<PageSkeleton />}>
               <ChannelRoutesPanel />
@@ -1273,7 +1293,7 @@ export default function SettingsPage() {
         },
         {
           key: 'tool-permissions',
-          label: <Space><ToolOutlined aria-hidden />{isEn ? 'Tool Permissions' : '工具权限策略'}</Space>,
+          label: isEn ? 'Tool Permissions' : '工具权限策略', icon: <ToolOutlined aria-hidden />,
           children: (
             <Suspense fallback={<PageSkeleton />}>
               <ToolPermissionPolicyPanel />
@@ -1284,7 +1304,7 @@ export default function SettingsPage() {
     : [
         {
           key: 'account',
-          label: <Space><SafetyCertificateOutlined aria-hidden />{t('sysSettings.tab.security')} / {t('sysSettings.tab.apikeys')}</Space>,
+          label: `${t('sysSettings.tab.security')} / ${t('sysSettings.tab.apikeys')}`, icon: <SafetyCertificateOutlined aria-hidden />,
           children: (
             <>
               <SecuritySettings />
@@ -1300,23 +1320,18 @@ export default function SettingsPage() {
   const rawTab = searchParams.get('tab');
   const activeKey = rawTab && tabKeys.includes(rawTab) ? rawTab : tabKeys[0];
 
-  /**
-   * R12 / IA-SETTINGS：9 个平铺 Tab 收为「3 个一级分组 × 组内 3 个二级 Tab」。
-   *
-   * - 分组不落 URL：`?tab=` 仍是唯一真源，`activeGroup` 由 activeKey 反推；
-   * - 点一级分组 = 跳到该组首个 Tab 并写 `?tab=`（replace，不产生多余历史）；
-   * - 二级只渲染当前组的 3 个 Tab，宽度天然放得下 375–1440，不再需要横向滚动，
-   *   因此 R8/R10 的 `sys-settings-tabs` 量测、wheel 拦截、mousedown 拦截与
-   *   activeKey 居中滚动四个补丁全部删除。
-   */
+  // 分组、搜索结果和面板共用同一份按角色裁剪后的 tabs，不为查找预加载其他面板。
   const activeGroup = SETTINGS_GROUP_OF[activeKey] ?? null;
-  const activeGroupDef = SETTINGS_GROUPS.find((group) => group.key === activeGroup);
-  // 按组定义顺序（而不是原 9 Tab 的数组顺序）排列二级 Tab：组首 key 即点组默认落点。
-  const groupTabs = activeGroupDef
-    ? activeGroupDef.tabKeys
+  const groups = SETTINGS_GROUPS.map((group) => ({
+    key: group.key,
+    label: group.key === 'platform' ? t('sysSettings.group.platform')
+      : group.key === 'billing' ? t('sysSettings.group.billing') : t('sysSettings.group.security'),
+    tabs: group.tabKeys
       .map((key) => tabs.find((tb) => tb.key === key))
-      .filter((tb): tb is (typeof tabs)[number] => Boolean(tb))
-    : tabs;
+      .filter((tb): tb is (typeof tabs)[number] => Boolean(tb)),
+  })).filter((group) => group.tabs.length > 0);
+  const groupTabs = groups.find((group) => group.key === activeGroup)?.tabs ?? tabs;
+  const jumpLabel = t('sysSettings.findPage');
 
   const selectTab = (key: string) => {
     setSearchParams((prev) => {
@@ -1327,8 +1342,7 @@ export default function SettingsPage() {
   };
 
   const handleGroupChange = (group: SettingsGroupKey) => {
-    const def = SETTINGS_GROUPS.find((item) => item.key === group);
-    const firstKey = def?.tabKeys.find((key) => tabKeys.includes(key));
+    const firstKey = groups.find((item) => item.key === group)?.tabs[0]?.key;
     if (firstKey) selectTab(firstKey);
   };
 
@@ -1343,20 +1357,34 @@ export default function SettingsPage() {
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 900——本页多数 Tab（系统配置/API Keys/
     // 安全/事件订阅）是宽表格，900 上限在宽屏右侧留大片空白，与其它整宽页不一致
-    <div className="cx-page cx-list-page sys-page">
+    <div className="cx-page cx-list-page sys-page sys-settings-page" lang={i18n.language}>
       {/* UI-03/UI-08：页头标准化（原 Title+描述迁入 PageHeader；非管理员提示保留页头下方） */}
       <PageHeader
         title={t('sysSettings.title')}
         description={t('sysSettings.description')}
+        extra={groups.length > 1 ? (
+          <Select<string>
+            className="sys-settings-jump"
+            aria-label={jumpLabel}
+            placeholder={jumpLabel}
+            prefix={<SearchOutlined aria-hidden />}
+            showSearch={{ optionFilterProp: ['label', 'value'] }}
+            value={null}
+            virtual={false}
+            onSelect={selectTab}
+            options={groups.map(({ label, tabs: items }) => ({
+              label,
+              options: items.map((tab) => ({ value: tab.key, label: tab.label })),
+            }))}
+          />
+        ) : null}
       />
-      <SettingsGroupNav
-        tabKeys={tabKeys}
-        activeGroup={activeGroup}
-        onChange={handleGroupChange}
-      />
-      {/* `sysset-tabs`：二级 Tab 条与页头/一级分组之间的间距统一在
-          system-pages-v5.css（内容卡片自带间距，不在这里另加 margin）。 */}
-      <div ref={tabsHostRef}>
+      <div ref={tabsHostRef} data-settings-count={groupTabs.length}>
+        <SettingsGroupNav
+          tabKeys={tabKeys}
+          activeGroup={activeGroup}
+          onChange={handleGroupChange}
+        />
         <Tabs
           className="sysset-tabs"
           activeKey={activeKey}

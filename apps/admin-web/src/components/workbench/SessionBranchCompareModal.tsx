@@ -540,7 +540,7 @@ function BranchCompareColumn({
           <Spin size="small" />
         </div>
       ) : state.error ? (
-        <Alert type="error" showIcon message={copy.loadDetailFail} description={state.error} />
+        <Alert type="error" showIcon title={copy.loadDetailFail} description={state.error} />
       ) : (
         <>
           {/* 结论摘要 */}
@@ -587,7 +587,7 @@ function BranchCompareColumn({
                 type="warning"
                 showIcon
                 style={{ marginTop: 8 }}
-                message={copy.errorMessageLabel}
+                title={copy.errorMessageLabel}
                 description={errorText}
               />
             ) : null}
@@ -1057,7 +1057,7 @@ export default function SessionBranchCompareModal({
           <Spin />
         </div>
       ) : branchesError ? (
-        <Alert type="error" showIcon message={copy.loadBranchesFail} description={branchesError} />
+        <Alert type="error" showIcon title={copy.loadBranchesFail} description={branchesError} />
       ) : branches.length < 2 ? (
         <Empty description={copy.needTwoBranches} style={{ padding: '24px 0' }} />
       ) : (
@@ -1122,7 +1122,7 @@ export default function SessionBranchCompareModal({
           </div>
 
           {leftId && rightId && leftId === rightId ? (
-            <Alert type="info" showIcon message={copy.sameBranchWarning} />
+            <Alert type="info" showIcon title={copy.sameBranchWarning} />
           ) : (
             <div
               style={{

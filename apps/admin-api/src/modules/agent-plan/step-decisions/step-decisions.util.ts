@@ -10,12 +10,8 @@
  *  - 生成确定性 SHA-256 `approvedStepsDigest` 与显式禁止跳过步骤的系统约束指令。
  */
 import { createHash } from "node:crypto";
-import {
-  BadRequestException,
-  ConflictException,
-  NotFoundException,
-} from "@nestjs/common";
 
+import { AppError } from "../../../common/errors/app-error";
 import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 
 export const PLAN_STEP_STATUSES = [
@@ -499,14 +495,14 @@ export function applyPlanStepDecisions(params: {
   const nowIso = params.nowIso ?? new Date().toISOString();
 
   if (!Array.isArray(stepDecisions) || stepDecisions.length === 0) {
-    throw new BadRequestException(
-      "stepDecisions 不能为空，至少提交 1 条步骤决定",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "stepDecisions 不能为空，至少提交 1 条步骤决定",
+    });
   }
   if (stepDecisions.length > MAX_STEP_DECISIONS) {
-    throw new BadRequestException(
-      `stepDecisions 数量超出上限（最多 ${MAX_STEP_DECISIONS} 条）`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `stepDecisions 数量超出上限（最多 ${MAX_STEP_DECISIONS} 条）`,
+    });
   }
 
   const indexById = new Map<string, number>();
@@ -519,18 +515,20 @@ export function applyPlanStepDecisions(params: {
 
   for (const item of stepDecisions) {
     if (!item || typeof item.stepId !== "string" || !item.stepId.trim()) {
-      throw new BadRequestException("stepDecisions 包含空的 stepId");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "stepDecisions 包含空的 stepId",
+      });
     }
     const stepId = item.stepId.trim();
     if (!PLAN_STEP_DECISION_SET.has(item.decision)) {
-      throw new BadRequestException(
-        `步骤 ${stepId} 的 decision 不合法，仅允许 approve 或 skip`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `步骤 ${stepId} 的 decision 不合法，仅允许 approve 或 skip`,
+      });
     }
     if (decisionByStepId.has(stepId)) {
-      throw new BadRequestException(
-        `stepDecisions 包含重复的 stepId：${stepId}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `stepDecisions 包含重复的 stepId：${stepId}`,
+      });
     }
     if (!indexById.has(stepId)) {
       unknownStepIds.push(stepId);
@@ -544,9 +542,9 @@ export function applyPlanStepDecisions(params: {
   }
 
   if (unknownStepIds.length > 0) {
-    throw new BadRequestException(
-      `存在不属于当前计划卡的步骤 ID：${unknownStepIds.join(", ")}`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `存在不属于当前计划卡的步骤 ID：${unknownStepIds.join(", ")}`,
+    });
   }
 
   let editedCount = 0;
@@ -560,9 +558,9 @@ export function applyPlanStepDecisions(params: {
       decision.decision === "skip" &&
       STARTED_PROGRESS_STATUSES.has(existing.status)
     ) {
-      throw new ConflictException(
-        `步骤 ${existing.id} 当前处于 ${existing.status} 状态，不能再改为跳过`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `步骤 ${existing.id} 当前处于 ${existing.status} 状态，不能再改为跳过`,
+      });
     }
 
     let nextStatus: PlanChecklistStepStatus;
@@ -583,9 +581,9 @@ export function applyPlanStepDecisions(params: {
 
     if (decision.editedDetail !== undefined) {
       if (typeof decision.editedDetail !== "string") {
-        throw new BadRequestException(
-          `步骤 ${existing.id} 的 editedDetail 必须是字符串`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `步骤 ${existing.id} 的 editedDetail 必须是字符串`,
+        });
       }
       updated.detail = scrubStepText(
         decision.editedDetail,
@@ -600,9 +598,9 @@ export function applyPlanStepDecisions(params: {
 
   const counts = computeStepChecklistCounts(nextSteps);
   if (counts.approvedCount < 1) {
-    throw new BadRequestException(
-      "至少需要保留 1 个已批准的步骤，不能批准 0 个步骤",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "至少需要保留 1 个已批准的步骤，不能批准 0 个步骤",
+    });
   }
 
   const { tightenedAllowedTools, removedTools } = computeTightenedAllowedTools(
@@ -649,34 +647,36 @@ export function applyPlanStepProgress(params: {
 }): UpdateStepProgressResult {
   const stepId = typeof params.stepId === "string" ? params.stepId.trim() : "";
   if (!stepId) {
-    throw new BadRequestException("stepId 不能为空");
+    throw new AppError("STATUS_BAD_REQUEST", { detail: "stepId 不能为空" });
   }
   if (!PLAN_STEP_PROGRESS_STATUS_SET.has(params.status)) {
-    throw new BadRequestException(
-      `步骤进度状态不合法，仅允许 ${PLAN_STEP_PROGRESS_STATUSES.join(" / ")}`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `步骤进度状态不合法，仅允许 ${PLAN_STEP_PROGRESS_STATUSES.join(" / ")}`,
+    });
   }
 
   const targetIndex = params.steps.findIndex((s) => s.id === stepId);
   if (targetIndex === -1) {
-    throw new NotFoundException(`计划步骤 ${stepId} 不存在`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `计划步骤 ${stepId} 不存在`,
+    });
   }
 
   const target = params.steps[targetIndex];
   if (target.status === "skipped") {
-    throw new ConflictException(
-      `步骤 ${stepId} 已被用户跳过，禁止流转至 ${params.status}`,
-    );
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `步骤 ${stepId} 已被用户跳过，禁止流转至 ${params.status}`,
+    });
   }
   if (target.status === "proposed") {
-    throw new ConflictException(
-      `步骤 ${stepId} 尚未获得批准，禁止流转至 ${params.status}`,
-    );
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `步骤 ${stepId} 尚未获得批准，禁止流转至 ${params.status}`,
+    });
   }
   if (target.status === "completed" && params.status !== "completed") {
-    throw new ConflictException(
-      `步骤 ${stepId} 已完成，禁止回退至 ${params.status}`,
-    );
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `步骤 ${stepId} 已完成，禁止回退至 ${params.status}`,
+    });
   }
 
   const nowIso = params.nowIso ?? new Date().toISOString();
@@ -688,7 +688,7 @@ export function applyPlanStepProgress(params: {
 
   if (params.note !== undefined) {
     if (typeof params.note !== "string") {
-      throw new BadRequestException("note 必须是字符串");
+      throw new AppError("STATUS_BAD_REQUEST", { detail: "note 必须是字符串" });
     }
     const scrubbedNote = scrubStepText(params.note, MAX_STEP_NOTE_LENGTH);
     if (scrubbedNote) {

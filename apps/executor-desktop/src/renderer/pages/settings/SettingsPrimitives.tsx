@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { cn } from '../../ui';
 
@@ -25,10 +25,10 @@ export function SettingsGroup({
   return (
     <section className={cn('space-y-2', className)} data-testid={testId}>
       {(title || actions) && (
-        <div className="flex items-end justify-between gap-3 px-1">
+        <div className="flex flex-wrap items-end justify-between gap-3 px-1">
           <div className="min-w-0">
             {title && (
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">
+              <h2 className="text-ui-sm font-semibold text-fg-secondary">
                 {title}
               </h2>
             )}
@@ -36,10 +36,10 @@ export function SettingsGroup({
               <p className="mt-0.5 text-ui-xs text-fg-muted">{description}</p>
             )}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-default/80 bg-surface shadow-2xs">
+      <div className="@container/group divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-default/80 bg-surface shadow-2xs">
         {children}
       </div>
     </section>
@@ -73,10 +73,10 @@ export function SettingsRow({
         'px-4 py-3.5 transition-colors duration-150',
         stacked
           ? 'flex flex-col gap-3'
-          : 'flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6',
+          : 'flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5',
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className={cn('min-w-0 [overflow-wrap:anywhere]', !stacked && 'flex-[1_1_15rem]')}>
         <div className="flex flex-wrap items-center gap-1.5 text-ui-sm font-medium text-fg-primary">
           {label}
           {required && <span className="text-danger" aria-hidden="true">*</span>}
@@ -100,10 +100,10 @@ export function SettingsRow({
           stacked
             ? 'w-full space-y-2'
             : controlWidth === 'auto'
-              ? 'flex shrink-0 items-center justify-end gap-2'
+              ? 'flex max-w-full flex-wrap items-center justify-end gap-2'
               : controlWidth === 'wide'
-                ? 'w-full shrink-0 space-y-1.5 sm:w-[280px]'
-                : 'w-full shrink-0 space-y-1.5 sm:w-[232px]',
+                ? 'w-full shrink-0 space-y-1.5 @min-[560px]/group:w-[280px]'
+                : 'w-full shrink-0 space-y-1.5 @min-[500px]/group:w-[232px]',
         )}
       >
         {children}
@@ -163,7 +163,7 @@ export function SegmentedControl<V extends string>({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        'inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-subtle/80 p-0.5',
+        'inline-flex min-h-8 flex-wrap items-center gap-1 rounded-control border border-border-subtle bg-subtle/80 p-1',
         className,
       )}
     >
@@ -184,8 +184,8 @@ export function SegmentedControl<V extends string>({
               (next) => onChange(options[next].value),
             )}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md font-medium transition-all duration-150 cursor-pointer select-none',
-              size === 'xs' ? 'px-2 py-1 text-ui-xs' : 'px-2.5 py-1 text-ui-xs',
+              'inline-flex h-6 min-h-[24px] items-center gap-1.5 rounded-sm font-medium transition-all duration-150 cursor-pointer select-none',
+              size === 'xs' ? 'px-2 text-ui-xs' : 'px-2.5 text-ui-xs',
               selected
                 ? 'bg-surface text-fg-primary shadow-xs ring-1 ring-border-default/60'
                 : 'text-fg-muted hover:text-fg-primary',
@@ -193,7 +193,7 @@ export function SegmentedControl<V extends string>({
           >
             <span>{option.label}</span>
             {option.badge !== undefined && (
-              <span className="rounded bg-subtle px-1 py-0.25 text-[11px] tabular-nums text-fg-muted">
+              <span className="rounded bg-subtle px-1 py-0.25 text-ui-xs tabular-nums text-fg-muted">
                 {option.badge}
               </span>
             )}
@@ -209,6 +209,7 @@ export function CollapsibleGroup({
   hint,
   summary,
   defaultOpen = false,
+  reveal = false,
   open: controlledOpen,
   onOpenChange,
   testId,
@@ -218,13 +219,20 @@ export function CollapsibleGroup({
   hint?: React.ReactNode;
   summary?: React.ReactNode;
   defaultOpen?: boolean;
+  /** 搜索命中子字段：当次渲染即展开以便定位，清除搜索状态后仍保持打开。 */
+  reveal?: boolean;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
   testId?: string;
   children: React.ReactNode;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-  const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
+  const open = reveal || (controlledOpen ?? uncontrolledOpen);
+  useEffect(() => {
+    if (!reveal) return;
+    if (controlledOpen === undefined) setUncontrolledOpen(true);
+    else if (!controlledOpen) onOpenChange?.(true);
+  }, [reveal, controlledOpen, onOpenChange]);
   const toggle = () => {
     const next = !open;
     if (controlledOpen === undefined) setUncontrolledOpen(next);
@@ -253,13 +261,13 @@ export function CollapsibleGroup({
           {hint && <div className="mt-0.5 text-ui-xs text-fg-muted">{hint}</div>}
         </div>
         {summary && !open && (
-          <span className="shrink-0 rounded-md border border-border-subtle bg-subtle/70 px-2 py-0.5 font-mono text-[11px] text-fg-muted">
+          <span className="max-w-[40%] shrink-0 rounded-md border border-border-subtle bg-subtle/70 px-2 py-0.5 font-mono text-ui-xs text-fg-muted [overflow-wrap:anywhere]">
             {summary}
           </span>
         )}
       </button>
       {open && (
-        <div className="divide-y divide-border-subtle border-t border-border-subtle">
+        <div className="@container/group divide-y divide-border-subtle border-t border-border-subtle">
           {children}
         </div>
       )}

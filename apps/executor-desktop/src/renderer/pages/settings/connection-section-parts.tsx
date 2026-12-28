@@ -90,6 +90,7 @@ export function ConnectionAdvancedNetwork({ state }: { state: ConfigState }) {
       hint={t('settings.conn.advancedNetworkHint')}
       summary={`${String(form.executorHost || '0.0.0.0')}:${port}`}
       defaultOpen={Boolean(fieldErrors.executorPort)}
+      reveal={['executorHost', 'executorPort', 'executorAddressPublic', 'pullMode'].includes(state.pendingField ?? '')}
       testId="settings-network-advanced"
     >
       <SettingsRow label={t('cfg.net.hostLabel')} field="executorHost" hint={t('cfg.net.hostHint')}>

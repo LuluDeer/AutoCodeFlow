@@ -44,9 +44,9 @@ export function ProviderNav({
   onRetry: () => void;
 }) {
   return (
-    <aside className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-border-subtle bg-subtle/35 p-2 md:p-3">
+    <aside className="flex min-h-0 min-w-0 flex-col border-b border-border-subtle bg-subtle/35 @min-[760px]/providers:overflow-y-auto @min-[760px]/providers:border-r @min-[760px]/providers:border-b-0 @min-[760px]/providers:p-3">
       {loadError && (
-        <div role="alert" className="mb-2 rounded-lg border border-danger/25 bg-danger-soft/60 p-2 text-ui-xs text-danger max-md:hidden">
+        <div role="alert" className="max-h-32 overflow-y-auto rounded-lg border border-danger/25 bg-danger-soft/60 p-2 text-ui-xs text-danger">
           <p>{loadError}</p>
           <Button type="button" variant="ghost" size="xs" className="mt-1" onClick={onRetry}>
             {t('ui.retry')}
@@ -55,14 +55,14 @@ export function ProviderNav({
       )}
 
       {navGroups.length === 0 && !loading ? (
-        <div className="px-2 py-4 text-ui-xs text-fg-subtle max-md:hidden">
+        <div className="hidden px-2 py-4 text-ui-xs text-fg-muted @min-[760px]/providers:block">
           {t('cfg.localModel.empty')}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="flex gap-1 overflow-x-auto p-2 @min-[760px]/providers:flex-col @min-[760px]/providers:gap-4 @min-[760px]/providers:overflow-visible @min-[760px]/providers:p-0">
           {navGroups.map((group) => (
-            <div key={group.id} className="space-y-1">
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle max-md:sr-only">
+            <div key={group.id} className="flex shrink-0 gap-1 @min-[760px]/providers:flex-col">
+              <div className="hidden px-2 pb-1 text-ui-xs font-semibold text-fg-muted @min-[760px]/providers:block">
                 {group.label}
               </div>
               {group.items.map((provider) => {
@@ -74,13 +74,14 @@ export function ProviderNav({
                   <button
                     key={provider.id}
                     type="button"
-                    title={provider.label}
+                    title={`${provider.label} · ${provider.model || provider.id}`}
                     aria-label={provider.label}
+                    aria-current={isSelected ? 'true' : undefined}
                     data-testid={`config-provider-${provider.id}`}
                     onClick={() => onSelect(provider)}
                     className={cn(
-                      'relative flex h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left transition-all cursor-pointer select-none',
-                      'max-md:mx-auto max-md:size-9 max-md:justify-center max-md:px-0',
+                      'relative flex h-9 max-w-56 shrink-0 items-center gap-2 rounded-lg px-3 text-left transition-colors cursor-pointer select-none',
+                      '@min-[760px]/providers:h-12 @min-[760px]/providers:w-full @min-[760px]/providers:max-w-none @min-[760px]/providers:px-2',
                       isSelected
                         ? 'bg-surface text-fg-primary shadow-xs ring-1 ring-border-default/80'
                         : 'text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
@@ -90,16 +91,16 @@ export function ProviderNav({
                       className={cn('size-4 shrink-0', isSelected ? 'text-fg-primary' : 'text-fg-muted')}
                       aria-hidden="true"
                     />
-                    <div className="min-w-0 flex-1 max-md:sr-only">
-                      <div className="truncate text-ui-xs font-medium text-fg-primary">{provider.label}</div>
-                      <div className="flex items-center gap-1 text-[11px] text-fg-muted">
+                    <div className="min-w-0 @min-[760px]/providers:flex-1">
+                      <div className="truncate text-ui-sm font-medium text-fg-primary">{provider.label}</div>
+                      <div className="hidden items-center gap-1 text-ui-xs text-fg-muted @min-[760px]/providers:flex">
                         <span className="truncate font-mono">{provider.model || provider.id}</span>
                         {modelCount > 1 && <span className="shrink-0">· {modelCount}</span>}
                       </div>
                     </div>
                     <StatusDot
                       tone={provider.enabled ? 'success' : 'neutral'}
-                      className="size-1.5 shrink-0 max-md:absolute max-md:right-1.5 max-md:top-1.5"
+                      className="size-1.5 shrink-0"
                     />
                   </button>
                 );
@@ -188,10 +189,10 @@ export function ProbePanel({
         <div className="flex flex-1 flex-col space-y-4">
           {chatCandidates.length > 0 && (
             <div className="space-y-2.5">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">
+              <div className="text-ui-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">
                 {t('settings.models.probeCandidates')} ({chatCandidates.length})
               </div>
-              <div className="grid gap-2.5 xl:grid-cols-2">
+              <div className="grid gap-2.5 @min-[640px]/editor:grid-cols-2">
                 {chatCandidates.map((candidate) => (
                   <div
                     key={`${candidate.id}:${candidate.model}`}
@@ -203,7 +204,7 @@ export function ProbePanel({
                         <span className="truncate font-mono text-ui-xs font-semibold text-fg-primary">{candidate.model}</span>
                         <Badge tone="neutral" size="sm">{probeText.source[candidate.source]}</Badge>
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-fg-muted">{candidate.baseUrl}</div>
+                      <div className="mt-0.5 truncate font-mono text-ui-xs text-fg-muted">{candidate.baseUrl}</div>
                     </div>
                     <Button
                       type="button"
@@ -327,7 +328,7 @@ export function ProviderFormHeader({
             {isAddingMode ? (draft.label || t('cfg.localModel.addTitle')) : (draft.label || draft.id)}
           </h3>
           {activeProvider && !isAddingMode && (
-            <p className="mt-0.5 font-mono text-[11px] text-fg-muted">{activeProvider.id}</p>
+            <p className="mt-0.5 font-mono text-ui-xs text-fg-muted">{activeProvider.id}</p>
           )}
         </div>
       </div>
@@ -391,7 +392,7 @@ export function TestResultBanner({
         )}
         <span>{testResult.message}</span>
         {testResult.latencyMs > 0 && (
-          <span className="font-mono text-[11px] text-fg-muted tabular-nums">· {testResult.latencyMs}ms</span>
+          <span className="font-mono text-ui-xs text-fg-muted tabular-nums">· {testResult.latencyMs}ms</span>
         )}
       </div>
       {testResult.ok && testResult.models && testResult.models.length > 0 && (
@@ -443,10 +444,10 @@ export function ConnectionSection({
 }) {
   return (
     <section className="space-y-3" data-testid="provider-connection-section">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">
+      <div className="text-ui-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">
         {t('settings.models.secConnection')}
       </div>
-      <div className="grid gap-3.5 sm:grid-cols-3">
+      <div className="grid gap-3.5 @min-[420px]/editor:grid-cols-2 @min-[640px]/editor:grid-cols-3">
         <label className="flex flex-col gap-1.5" data-cfgx-field="label">
           <span className="text-ui-xs font-medium text-fg-secondary">{t('cfg.localModel.fieldLabel')}</span>
           <Input
@@ -470,7 +471,7 @@ export function ConnectionSection({
           </NativeSelect>
         </label>
 
-        <label className="flex flex-col gap-1.5" data-cfgx-field="apiKey">
+        <label className="col-span-full flex flex-col gap-1.5 @min-[640px]/editor:col-span-1" data-cfgx-field="apiKey">
           <span className="text-ui-xs font-medium text-fg-secondary">{t('cfg.localModel.fieldApiKey')}</span>
           <div className="relative flex items-center">
             <Input
@@ -522,7 +523,7 @@ export function ConnectionSection({
           <ChevronRight className={cn('ml-auto size-3.5 text-fg-muted transition-transform', showConnAdvanced && 'rotate-90')} aria-hidden="true" />
         </button>
         {showConnAdvanced && (
-          <div className="grid gap-3 border-t border-border-subtle p-3 sm:grid-cols-[180px_minmax(0,1fr)]">
+          <div className="grid gap-3 border-t border-border-subtle p-3 @min-[480px]/editor:grid-cols-[160px_minmax(0,1fr)]">
             <label className="flex flex-col gap-1" data-cfgx-field="timeoutMs">
               <span className="text-ui-xs font-medium text-fg-secondary">{t('settings.models.timeoutLabel')}</span>
               <Input
@@ -573,7 +574,7 @@ export function FormFooter({
   onCancel: Controller['returnToSelectedProvider'];
 }) {
   return (
-    <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-subtle pt-4">
+    <div className="sticky bottom-0 z-10 mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border-default bg-surface py-3">
       <div>
         {activeProvider && !isAddingMode && (
           <Button

@@ -251,7 +251,8 @@ describe('续发 / steer', () => {
     const submit = screen.getByTestId('agent-session-steer-submit') as HTMLButtonElement;
     expect(input.disabled).toBe(true);
     expect(submit.disabled).toBe(true);
-    expect(screen.getAllByText('仅 waiting_input 状态可续发（当前：运行中）').length).toBeGreaterThan(0);
+    expect(screen.getByText('仅等待输入时可续发，当前为运行中。')).toBeTruthy();
+    expect(input.closest('[hidden]')).toBeTruthy();
     fireEvent.change(input, { target: { value: '尝试发送' } });
     expect(submit.disabled).toBe(true);
     expect(agentApi.steerSession).not.toHaveBeenCalled();

@@ -184,7 +184,10 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
         onClose={() => setAssignOpen(false)}
         onAssigned={onRefresh}
       />
-      <div style={{ marginTop: 8 }}>
+      {!waiting && <Text type="secondary" className="as-steer-hint">
+        {t('agents.control.steerDisabled', { status: agentStatusLabel(session.status, t) })}
+      </Text>}
+      <div style={{ marginTop: 8 }} hidden={!waiting}>
         <Text strong style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
           {t('agents.control.steerLabel')}
         </Text>
@@ -193,9 +196,7 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
           aria-label={t('agents.control.steerLabel')}
           value={steerText}
           onChange={(e) => setSteerText(e.target.value)}
-          placeholder={waiting
-            ? t('agents.control.steerPlaceholder')
-            : t('agents.control.steerDisabled', { status: agentStatusLabel(session.status, t) })}
+          placeholder={t('agents.control.steerPlaceholder')}
           disabled={!canSteer || steering}
           maxLength={4000}
           showCount
@@ -213,9 +214,7 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
             {t('agents.control.steerSubmit')}
           </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {waiting
-              ? t('agents.control.steerHint')
-              : t('agents.control.steerDisabled', { status: agentStatusLabel(session.status, t) })}
+            {t('agents.control.steerHint')}
           </Text>
         </Space>
       </div>

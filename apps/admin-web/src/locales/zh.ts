@@ -41,6 +41,8 @@ import memoryGov from './groups/memoryGov.zh';
 import changeLedger from './groups/changeLedger.zh';
 import bulkOps from './groups/bulkOps.zh';
 import employeeDuty from './groups/employeeDuty.zh';
+import automationRules from './groups/automationRules.zh';
+import shiftRoster from './groups/shiftRoster.zh';
 import skillRecommend from './groups/skillRecommend.zh';
 import approvalDelegations from './groups/approvalDelegations.zh';
 import agentQuality from './groups/agentQuality.zh';
@@ -178,6 +180,8 @@ export default {
   ...changeLedger,
   ...bulkOps,
   ...employeeDuty,
+  ...automationRules,
+  ...shiftRoster,
   ...skillRecommend,
   ...approvalDelegations,
   ...agentQuality,

@@ -9,6 +9,7 @@
 // - src/main/local-agent/runner.ts:264：每条 step 带 stepId=randomUUID()，
 //   因此 StepActionMenu 的 rewindable 判据成立。
 // 与 true-journey.spec.js 同款 stub，但把回退作为唯一验收目标。
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

@@ -80,7 +80,7 @@ describe('NotificationPrefsPanel', () => {
     render(<NotificationPrefsPanel />);
     await waitFor(() => expect(getMyPrefs).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByTestId('notification-prefs-dnd-switch'));
+    fireEvent.click(await screen.findByTestId('notification-prefs-dnd-switch'));
     fireEvent.click(screen.getByTestId('notification-prefs-save'));
 
     await waitFor(() => expect(patchMyPrefs).toHaveBeenCalledTimes(1));

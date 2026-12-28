@@ -298,6 +298,12 @@ describe('ExecutorListPage 离线告警（QA-03）', () => {
     mockedExecutors.getGroups.mockResolvedValue([]);
     renderPage();
     expect(await screen.findByText('有执行器离线超过5分钟，请检查')).toBeTruthy();
+    const policy = screen.getByText('自动清理规则');
+    const details = policy.closest('details');
+    expect(details?.open).toBe(false);
+    fireEvent.click(policy);
+    expect(details?.open).toBe(true);
+    expect(details?.textContent).toContain('executor.retentionDays');
   });
 
   it('最近心跳的离线执行器（未超 5 分钟）不触发告警条', async () => {
@@ -310,5 +316,47 @@ describe('ExecutorListPage 离线告警（QA-03）', () => {
     await waitFor(() => {
       expect(screen.queryByText('有执行器离线超过5分钟，请检查')).toBeNull();
     });
+  });
+});
+
+describe('ExecutorListPage 窄屏筛选', () => {
+  it('展开后可选分组，折叠保留筛选计数，清除恢复全部设备', async () => {
+    const media = window.matchMedia.bind(window);
+    const narrow = vi.spyOn(window, 'matchMedia').mockImplementation((q) => {
+      const query = media(q);
+      return q === '(max-width: 768px)' ? { ...query, matches: true } : query;
+    });
+    try {
+      mockedExecutors.list.mockResolvedValue([
+        makeExecutor({ groupName: '生产' }),
+        makeExecutor({ id: 'ex-2', appName: 'beta', groupName: null }),
+      ]);
+      mockedExecutors.getGroups.mockResolvedValue(['生产']);
+      renderPage();
+      await screen.findByTestId('executor-card-ex-2');
+      const toggle = screen.getByRole('button', { name: '更多筛选' });
+      const filters = document.getElementById(toggle.getAttribute('aria-controls')!);
+      expect(filters?.hidden).toBe(true);
+      fireEvent.click(toggle);
+      expect(filters?.hidden).toBe(false);
+      fireEvent.click(screen.getByText('生产（1）'));
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle.textContent).toContain('(1)');
+      expect(screen.queryByTestId('executor-card-ex-2')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+      expect(screen.getByTestId('executor-card-ex-2')).toBeTruthy();
+      expect(toggle.textContent).not.toContain('(1)');
+      fireEvent.click(toggle);
+      fireEvent.click(screen.getByText('未分组（1）'));
+      expect(screen.getByTestId('executor-group-bar').querySelectorAll('.ant-tag-checkable-checked')).toHaveLength(1);
+      expect(screen.queryByTestId('executor-card-ex-1')).toBeNull();
+      expect(screen.getByTestId('executor-card-ex-2')).toBeTruthy();
+      expect(toggle.textContent).toContain('(1)');
+      fireEvent.click(screen.getByText('全部'));
+      expect(screen.getByTestId('executor-card-ex-1')).toBeTruthy();
+    } finally {
+      narrow.mockRestore();
+    }
   });
 });

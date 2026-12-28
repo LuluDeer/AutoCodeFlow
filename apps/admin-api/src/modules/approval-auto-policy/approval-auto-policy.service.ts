@@ -1,14 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 965 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, FindOptionsWhere, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
@@ -119,12 +114,14 @@ function requireNonEmptyText(
 ): string {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) {
-    throw new BadRequestException(`${fieldLabel} must not be empty.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not be empty.`,
+    });
   }
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   return trimmed;
 }
@@ -138,9 +135,9 @@ function normalizeOptionalText(
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   return trimmed;
 }
@@ -153,9 +150,9 @@ function validatePriority(raw: number | undefined): number {
     value < AUTO_POLICY_MIN_PRIORITY ||
     value > AUTO_POLICY_MAX_PRIORITY
   ) {
-    throw new BadRequestException(
-      `priority must be an integer between ${AUTO_POLICY_MIN_PRIORITY} and ${AUTO_POLICY_MAX_PRIORITY}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `priority must be an integer between ${AUTO_POLICY_MIN_PRIORITY} and ${AUTO_POLICY_MAX_PRIORITY}.`,
+    });
   }
   return value;
 }
@@ -166,9 +163,9 @@ function parseOptionalExpiresAt(raw: string | null | undefined): Date | null {
   if (!trimmed) return null;
   const parsed = new Date(trimmed);
   if (!Number.isFinite(parsed.getTime())) {
-    throw new BadRequestException(
-      "expiresAt must be a valid ISO8601 timestamp.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "expiresAt must be a valid ISO8601 timestamp.",
+    });
   }
   return parsed;
 }
@@ -181,9 +178,9 @@ function validateWindowDays(raw: number | undefined): number {
     value < AUTO_POLICY_MIN_REPLAY_WINDOW_DAYS ||
     value > AUTO_POLICY_MAX_REPLAY_WINDOW_DAYS
   ) {
-    throw new BadRequestException(
-      `windowDays must be an integer between ${AUTO_POLICY_MIN_REPLAY_WINDOW_DAYS} and ${AUTO_POLICY_MAX_REPLAY_WINDOW_DAYS}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `windowDays must be an integer between ${AUTO_POLICY_MIN_REPLAY_WINDOW_DAYS} and ${AUTO_POLICY_MAX_REPLAY_WINDOW_DAYS}.`,
+    });
   }
   return value;
 }
@@ -320,7 +317,9 @@ export class ApprovalAutoPolicyService {
     if (query?.scopeId !== undefined) {
       const trimmedId = query.scopeId.trim();
       if (!isUuidShape(trimmedId)) {
-        throw new BadRequestException("scopeId must be a valid UUID shape.");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "scopeId must be a valid UUID shape.",
+        });
       }
       where.scopeId = trimmedId.toLowerCase();
     }
@@ -410,7 +409,9 @@ export class ApprovalAutoPolicyService {
   ): Promise<ApprovalAutoPolicyRuleViewDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("APPROVAL_AUTO_POLICY_RULE_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "APPROVAL_AUTO_POLICY_RULE_NOT_FOUND",
+      });
     }
 
     const changedFields: string[] = [];
@@ -513,7 +514,9 @@ export class ApprovalAutoPolicyService {
   ): Promise<DeleteApprovalAutoPolicyRuleResponseDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("APPROVAL_AUTO_POLICY_RULE_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "APPROVAL_AUTO_POLICY_RULE_NOT_FOUND",
+      });
     }
 
     await this.ruleRepo.delete(existing.id);
@@ -542,7 +545,9 @@ export class ApprovalAutoPolicyService {
   ): Promise<ApprovalAutoPolicyRuleViewDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException("APPROVAL_AUTO_POLICY_RULE_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "APPROVAL_AUTO_POLICY_RULE_NOT_FOUND",
+      });
     }
 
     const previousBreakerTripped = Boolean(existing.breakerTripped);
@@ -598,7 +603,9 @@ export class ApprovalAutoPolicyService {
   }> {
     const existing = await this.ruleRepo.findOne({ where: { id: ruleId } });
     if (!existing) {
-      throw new NotFoundException("APPROVAL_AUTO_POLICY_RULE_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "APPROVAL_AUTO_POLICY_RULE_NOT_FOUND",
+      });
     }
 
     if (outcome.success) {
@@ -731,7 +738,9 @@ export class ApprovalAutoPolicyService {
   ): Promise<SimulateApprovalAutoPolicyResponseDto> {
     const rule = await this.ruleRepo.findOne({ where: { id } });
     if (!rule) {
-      throw new NotFoundException("APPROVAL_AUTO_POLICY_RULE_NOT_FOUND");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "APPROVAL_AUTO_POLICY_RULE_NOT_FOUND",
+      });
     }
 
     const windowDays = validateWindowDays(dto?.windowDays);

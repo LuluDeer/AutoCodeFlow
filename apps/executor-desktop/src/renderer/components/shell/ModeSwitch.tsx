@@ -92,7 +92,7 @@ export default function ModeSwitch({
         aria-label={lt('modeSwitch.label')}
         data-testid="mode-switch"
         data-compact="true"
-        className="flex h-9 w-full items-center justify-center"
+        className="flex h-11 w-full items-center justify-center"
       >
         <Tooltip>
           <TooltipTrigger asChild>
@@ -102,15 +102,15 @@ export default function ModeSwitch({
               title={nextAria}
               data-testid={`mode-switch-${nextMode}`}
               onClick={() => onSelect(nextMode)}
-              className="app-no-drag relative inline-flex size-8 items-center justify-center rounded-lg text-fg-secondary transition-colors duration-200 hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
+              className="app-no-drag relative inline-flex size-10 items-center justify-center rounded-lg bg-card/60 text-fg-secondary transition-colors duration-base hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
             >
-              <NextIcon className="size-4 shrink-0" aria-hidden="true" />
+              <NextIcon className={cn('size-[16px] shrink-0', (showBadge || showEmployeeBadge) && 'translate-y-1')} aria-hidden="true" />
               {showBadge ? (
                 <span
                   data-testid="mode-switch-workbench-badge"
                   aria-hidden="true"
                   className={cn(
-                    'absolute -top-1 -right-1 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-ui-xs font-semibold leading-none tabular-nums',
+                    'absolute -top-1 -right-1 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full px-1 text-ui-xs font-semibold leading-none tabular-nums',
                     badgeTone,
                   )}
                 >
@@ -121,7 +121,7 @@ export default function ModeSwitch({
                 <span
                   data-testid="mode-switch-employee-badge"
                   aria-hidden="true"
-                  className="absolute -top-1 -right-1 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-warning px-1 text-ui-xs font-semibold leading-none tabular-nums text-on-warning"
+                  className="absolute -top-1 -right-1 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-warning px-1 text-ui-xs font-semibold leading-none tabular-nums text-on-warning"
                 >
                   {employeeBadgeText}
                 </span>
@@ -138,16 +138,18 @@ export default function ModeSwitch({
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const delta = event.key === 'ArrowRight' ? 1 : -1;
-    const next = MODES[(activeIndex + MODES.length + delta) % MODES.length];
+    // Tab 可以先进入未选中的按钮。方向键从当前焦点出发，而非上次选中的模式。
+    const focused = buttons.current.findIndex((button) => button === event.target);
+    const next = MODES[((focused < 0 ? activeIndex : focused) + MODES.length + delta) % MODES.length];
     onSelect(next);
     buttons.current[MODES.indexOf(next)]?.focus();
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
-        if (typeof document === 'undefined') return;
-        const nextBtn = document.querySelector<HTMLButtonElement>(
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+        const candidates = document.querySelectorAll<HTMLButtonElement>(
           `[data-testid="mode-switch-${next}"]`,
         );
-        if (typeof nextBtn?.focus === 'function') nextBtn.focus();
+        Array.from(candidates).find((button) => button.getClientRects().length > 0)?.focus();
       });
     }
   }
@@ -158,7 +160,7 @@ export default function ModeSwitch({
       aria-label={lt('modeSwitch.label')}
       data-testid="mode-switch"
       onKeyDown={handleKeyDown}
-      className="flex h-9 w-full max-w-full items-center gap-1 rounded-lg border border-border-subtle bg-card/60 p-1"
+      className="flex h-11 w-full max-w-full items-center gap-1 rounded-lg border border-border-subtle bg-card/60 p-1"
     >
       {MODES.map((entry, index) => {
         const selected = mode === entry;
@@ -183,18 +185,18 @@ export default function ModeSwitch({
             data-expanded={selected ? 'true' : 'false'}
             onClick={() => onSelect(entry)}
             className={cn(
-              'relative inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-ui-xs leading-none cursor-pointer select-none',
+              'relative inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-ui-caption leading-none cursor-pointer select-none',
               'transition-[flex-grow,background-color,color] duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
               selected
-                ? 'min-w-0 flex-1 border border-border-subtle bg-card-selected px-2.5 font-medium text-fg-primary shadow-sm'
-                : 'w-7 shrink-0 flex-none text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
+                ? 'min-w-0 flex-1 border border-border-subtle bg-panel px-1.5 font-semibold text-fg-primary shadow-sm'
+                : 'min-w-9 shrink-0 flex-none gap-0 px-1.5 text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
             )}
           >
-            <span className="relative inline-flex shrink-0">
+            <span className="inline-flex shrink-0 items-center gap-1">
               <Icon
                 className={cn(
-                  'size-3.5 transition-transform duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                  selected ? 'scale-110' : 'scale-100 opacity-80',
+                  'size-[14px] transition-transform duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                  selected ? 'scale-110 text-focus-ring' : 'scale-100',
                 )}
                 aria-hidden="true"
               />
@@ -203,7 +205,7 @@ export default function ModeSwitch({
                   data-testid="mode-switch-workbench-badge"
                   aria-hidden="true"
                   className={cn(
-                    'absolute -top-2 -right-2 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-ui-xs font-semibold leading-none tabular-nums',
+                    'inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 text-ui-xs font-semibold leading-none tabular-nums',
                     badgeTone,
                   )}
                 >
@@ -214,7 +216,7 @@ export default function ModeSwitch({
                 <span
                   data-testid="mode-switch-employee-badge"
                   aria-hidden="true"
-                  className="absolute -top-2 -right-2 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-warning px-1 text-ui-xs font-semibold leading-none tabular-nums text-on-warning"
+                  className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-warning px-1 text-ui-xs font-semibold leading-none tabular-nums text-on-warning"
                 >
                   {employeeBadgeText}
                 </span>

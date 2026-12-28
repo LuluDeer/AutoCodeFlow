@@ -65,7 +65,7 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
       <div className="flex shrink-0 flex-col gap-2 border-b border-border-subtle px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-48 flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted" aria-hidden="true" />
             <Input
               ref={searchRef}
               type="search"
@@ -75,7 +75,7 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
               placeholder={t('logs.viewer.search')}
               aria-label={t('logs.viewer.searchShort')}
               data-testid="logs-search"
-              className="w-full pl-7 text-ui-xs"
+              className="w-full pl-8 text-ui-xs"
             />
           </div>
           <Tabs value={level} onValueChange={(value) => onLevelChange(value as LogsLevelFilter)}>
@@ -94,21 +94,21 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
           </Tabs>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-ui-xs text-fg-muted tabular-nums">
-            {q ? t('logs.viewer.match', matchedCount) : t('logs.files.lines', lines.length)}
+          <span role="status" className="text-ui-caption text-fg-muted tabular-nums">
+            {hasFilter ? t('logs.viewer.match', matchedCount) : t('logs.files.lines', lines.length)}
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
               variant={following ? 'subtle' : 'ghost'}
-              size="xs"
+              size="sm"
               aria-pressed={following}
               onClick={onToggleFollow}
               title={t('logs.viewer.follow')}
               data-testid="logs-follow"
             >
-              <ArrowDown className="size-3" aria-hidden="true" />
-              {t('logs.viewer.follow')}
+              <ArrowDown aria-hidden="true" />
+              <span>{t('logs.viewer.follow')}</span>
             </Button>
             {hasSelectedFile ? (
               <IconButton
@@ -118,7 +118,7 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
                 onClick={onOpenFile}
                 data-testid="logs-open-file"
               >
-                <ExternalLink className="size-3.5" aria-hidden="true" />
+                <ExternalLink aria-hidden="true" />
               </IconButton>
             ) : null}
             <IconButton
@@ -128,20 +128,18 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
               onClick={onRefresh}
               data-testid="logs-refresh"
             >
-              <RotateCw className="size-3.5" aria-hidden="true" />
+              <RotateCw aria-hidden="true" />
             </IconButton>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
+                <IconButton
                   variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('logs.viewer.more')}
-                  title={t('logs.viewer.more')}
+                  size="sm"
+                  label={t('logs.viewer.more')}
                   data-testid="logs-more"
                 >
-                  <MoreHorizontal className="size-4" aria-hidden="true" />
-                </Button>
+                  <MoreHorizontal aria-hidden="true" />
+                </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem data-testid="logs-wrap" onSelect={onToggleWrap}>
@@ -176,7 +174,7 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
         className={cn(
           'log-viewer min-h-0 flex-1 overflow-auto bg-[var(--log-bg)] py-2 text-[var(--log-fg)]',
           LOG_LINE_LIST_CLASS,
-          wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre',
+          wrap ? 'whitespace-pre-wrap' : '[&_.log-line]:whitespace-pre! [&_.log-line]:min-w-max',
         )}
         onWheel={(event) => { if (event.deltaY < 0) onStopFollow(); }}
         onKeyDown={(event) => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) onStopFollow(); }}

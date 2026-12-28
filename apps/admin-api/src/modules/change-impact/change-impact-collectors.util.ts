@@ -1,8 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 2171 > 900、collectAiProviderImpact@L966 函数体 626 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { Logger, NotFoundException } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import type { DataSource } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../common/errors/app-error";
 import {
   AI_PURPOSES,
   LEGACY_DEFAULTS,
@@ -146,7 +147,9 @@ export async function collectExecutorImpact(
 
   const executor = targetRows[0];
   if (!executor) {
-    throw new NotFoundException(`未找到目标执行器：${targetId}`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标执行器：${targetId}`,
+    });
   }
 
   const groupName = asNullableStr(executor.groupName);
@@ -590,7 +593,9 @@ export async function collectMcpServerImpact(
 
   const server = serverRows[0];
   if (!server) {
-    throw new NotFoundException(`未找到目标 MCP 服务器：${targetId}`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标 MCP 服务器：${targetId}`,
+    });
   }
 
   const cachedTools = Array.isArray(server.toolsCache)
@@ -1547,9 +1552,9 @@ export async function collectAiProviderImpact(
     total7dCalls > 0 ? Math.max(1, Math.round(total7dCalls / 7)) : 0;
 
   if (!matchedEntry && items.length === 0 && total7dCalls === 0) {
-    throw new NotFoundException(
-      `未找到目标 AI Provider 或关联引用：${targetId}`,
-    );
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标 AI Provider 或关联引用：${targetId}`,
+    });
   }
 
   const fallbackCoveragePct =
@@ -1612,9 +1617,9 @@ export async function collectKbDocImpact(
   logger?: Logger,
 ): Promise<CollectedChangeImpact> {
   if (!isUuidShape(targetId)) {
-    throw new NotFoundException(
-      `未找到目标知识库文档（非法 UUID）：${targetId}`,
-    );
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标知识库文档（非法 UUID）：${targetId}`,
+    });
   }
 
   const degradedSources: ChangeImpactDegradedSource[] = [];
@@ -1633,7 +1638,9 @@ export async function collectKbDocImpact(
 
   const doc = docRows[0];
   if (!doc) {
-    throw new NotFoundException(`未找到目标知识库文档：${targetId}`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标知识库文档：${targetId}`,
+    });
   }
 
   const docFolder = asNullableStr(doc.folder);
@@ -1946,7 +1953,9 @@ export async function collectEmployeeImpact(
   logger?: Logger,
 ): Promise<CollectedChangeImpact> {
   if (!isUuidShape(targetId)) {
-    throw new NotFoundException(`未找到目标数字员工（非法 UUID）：${targetId}`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标数字员工（非法 UUID）：${targetId}`,
+    });
   }
 
   const degradedSources: ChangeImpactDegradedSource[] = [];
@@ -1965,7 +1974,9 @@ export async function collectEmployeeImpact(
 
   const emp = empRows[0];
   if (!emp) {
-    throw new NotFoundException(`未找到目标数字员工：${targetId}`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标数字员工：${targetId}`,
+    });
   }
 
   const target: ChangeImpactTargetInfo = {
@@ -2494,7 +2505,9 @@ export async function collectSopImpact(
 
   const sop = sopRows[0];
   if (!sop) {
-    throw new NotFoundException(`未找到目标 SOP：${targetId}`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `未找到目标 SOP：${targetId}`,
+    });
   }
 
   const target: ChangeImpactTargetInfo = {

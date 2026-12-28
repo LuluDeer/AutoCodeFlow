@@ -62,6 +62,7 @@ import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-
 import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
+import { AddNodePairingAndCommandSurface1790000000426 } from "../src/migrations/1790000000426-AddNodePairingAndCommandSurface";
 import { Node } from "../src/modules/node/entities/node.entity";
 import { NodeModule } from "../src/modules/node/node.module";
 import { NodeService } from "../src/modules/node/node.service";
@@ -224,6 +225,7 @@ beforeAll(async () => {
   await new AddEmployeeManagerGrade1790000000235().up(qr);
   await new AddDigitalEmployeePhase1Tables1790000000211().up(qr);
   await new CreateAuditAction1790000000212().up(qr);
+  await new AddNodePairingAndCommandSurface1790000000426().up(qr);
 
   await qr.query(
     `INSERT INTO "users" ("id", "username") VALUES

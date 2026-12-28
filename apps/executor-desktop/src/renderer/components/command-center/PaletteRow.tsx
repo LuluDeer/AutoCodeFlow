@@ -27,9 +27,9 @@ export function PaletteRow({ entry, selected, onHover }: PaletteRowProps): React
       onMouseEnter={onHover}
       onClick={entry.onSelect}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-ui-sm transition-colors cursor-pointer',
+        'flex min-h-[34px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-ui-sm transition-colors cursor-pointer',
         selected
-          ? 'bg-accent-soft text-fg-primary'
+          ? 'bg-accent-soft font-medium text-accent'
           : 'text-fg-secondary hover:bg-subtle/60 hover:text-fg-primary',
       )}
     >
@@ -37,7 +37,7 @@ export function PaletteRow({ entry, selected, onHover }: PaletteRowProps): React
         'size-4 shrink-0',
         selected ? 'text-accent' : 'text-fg-muted',
       )} />
-      <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+      <span className="min-w-0 flex-1 truncate" title={entry.label}>{entry.label}</span>
       {entry.detail && (
         <span className="min-w-0 max-w-[45%] truncate text-ui-xs text-fg-subtle" title={entry.detail}>
           {entry.detailQuery
@@ -91,7 +91,7 @@ export function PaletteGroup({ title, items, selectedId, onHover }: PaletteGroup
 
 export function EmptyState({ query, onClear }: { query: string; onClear: () => void }): React.JSX.Element {
   return (
-    <div className="flex flex-col items-center gap-2 py-10 text-center">
+    <div role="status" className="flex flex-col items-center gap-2 px-3 py-8 text-center [overflow-wrap:anywhere]">
       <span className="text-ui-sm font-medium text-fg-primary">{tCC('palette.emptyTitle')}</span>
       <span className="text-ui-xs text-fg-muted">{tCC('palette.emptyHint', query)}</span>
       {query ? (

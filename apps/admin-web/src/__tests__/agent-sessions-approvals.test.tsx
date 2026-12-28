@@ -704,7 +704,7 @@ describe('工具调用台账：结果 / 全文入参与异常', () => {
     });
     await openToolsTab();
 
-    expect(await screen.findByText('结果')).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: '结果' })).toBeTruthy();
     const row = screen.getByText('task_restart').closest('tr')!;
     // 结果按键值结构化展示（不是一坨 JSON 串），截断有显式 Tag
     expect(within(row).getByText('output')).toBeTruthy();

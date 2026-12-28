@@ -32,6 +32,8 @@ export type I18nUnit =
   | 'changeLedger'
   | 'bulkOps'
   | 'employeeDuty'
+  | 'automationRules'
+  | 'shiftRoster'
   | 'skillRecommend'
   | 'approvalDelegations'
   | 'agentQuality'
@@ -133,6 +135,8 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   changeLedger: () => import('../locales/groups/bundle/changeLedger'),
   bulkOps: () => import('../locales/groups/bundle/bulkOps'),
   employeeDuty: () => import('../locales/groups/bundle/employeeDuty'),
+  automationRules: () => import('../locales/groups/bundle/automationRules'),
+  shiftRoster: () => import('../locales/groups/bundle/shiftRoster'),
   skillRecommend: () => import('../locales/groups/bundle/skillRecommend'),
   approvalDelegations: () => import('../locales/groups/bundle/approvalDelegations'),
   agentQuality: () => import('../locales/groups/bundle/agentQuality'),

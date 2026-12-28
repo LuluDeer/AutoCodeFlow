@@ -30,13 +30,20 @@
  *   统一 `{code,data}` 信封。
  *
  * ## 关键 DOM 口径（生产路径，已用 CodeGraph 核实）
- *   - `workbench-timeline` 的 `.cxwb-timeline-headrow > span:first-child` =
- *     `sessionStatusLabel(detail.status)`；zh: succeeded=已完成 / running=运行中。
+ *   - 工作台改版（commit 525760973）移除了 `WorkbenchTimeline` 的
+ *     `.cxwb-timeline-headrow` 状态胶囊，运行态改由 `WorkbenchCenter.tsx:849-868`
+ *     的中栏头部 dot pill 表达：`workbench-stream-chip` 的 `aria-label` 在
+ *     `isRecoverableStatus(detail.status)` 时含 `t('workbench.session.status.running')`
+ *     （zh: 运行中），其内 `workbench-working-indicator` 仅运行态渲染；
+ *     终态两者与 `workbench-stop`、runningHint 一并消失。文案字典未变
+ *     （shell.zh.ts:506-507 仍为 running=运行中 / succeeded=已完成），
+ *     变化的是 DOM 结构与终态不再展示独立状态文字。
  *   - `workbench-step`（WorkbenchTimeline.tsx:139）按 seq 渲染步骤正文。
  *   - 终态结论卡片在 `workbench-timeline` 内：role=`结论`、body=conclusion 的 JSON 文本
  *     （WorkbenchTimeline.tsx:487-497，仅 isTerminal 且 conclusion 非空时渲染）。
  *   - `workbench-artifact`（InspectorFacts.tsx:183）按 artifacts 渲染产物名；
- *     两页签 forceRender，故检查面板事实页始终在 DOM 中。
+ *     工作台改版后检查面板默认收起/折叠，须先点中栏或壳层的「检查面板」入口
+ *     打开事实页（见 ensureInspectorFacts）。
  *   - `workbench-stop` 只在可恢复状态渲染，终态必须消失。
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
@@ -46,7 +53,6 @@ import { join } from 'node:path';
 
 const SESSION_ID = 'ses-r246-replay-terminal-0001';
 const AT = '2026-11-30T01:00:00.000Z';
-const SUCCEEDED = '已完成';
 const RUNNING = '运行中';
 const RUNNING_HINT = 'Agent 正在执行，可随时停止';
 
@@ -324,8 +330,32 @@ async function seedAuth(page: Page) {
   });
 }
 
-const statusPill = (page: Page) =>
-  page.getByTestId('workbench-timeline').locator('.cxwb-timeline-headrow > span').first();
+const statusPill = (page: Page) => page.getByTestId('workbench-stream-chip');
+const workingIndicator = (page: Page) => page.getByTestId('workbench-working-indicator');
+
+/** 终态可观测证据：运行中指示点/停止按钮/runningHint 全部退场（直接由 detail.status 驱动）。 */
+async function expectTerminal(page: Page, reason: string) {
+  await expect(workingIndicator(page), `${reason}（运行中指示点必须退场）`).toHaveCount(0);
+  await expect(page.getByTestId('workbench-stop'), `${reason}（停止按钮必须退场）`).toHaveCount(0);
+  await expect(page.getByTestId('workbench-page'), `${reason}（不得残留运行中提示）`)
+    .not.toContainText(RUNNING_HINT);
+  if (await statusPill(page).count() > 0) {
+    expect(await statusPill(page).getAttribute('aria-label') ?? '', `${reason}（状态标签不得再含运行中）`)
+      .not.toContain(RUNNING);
+  }
+}
+
+/** 检查面板在新壳层默认收起/可折叠；打开事实页以断言产物。 */
+async function ensureInspectorFacts(page: Page) {
+  if (await page.getByTestId('workbench-artifact').count() > 0) return;
+  const centerToggle = page.getByTestId('workbench-center-inspector-toggle');
+  const shellToggle = page.getByTestId('workbench-inspector-toggle');
+  if (await centerToggle.isVisible().catch(() => false)) await centerToggle.click();
+  else if (await shellToggle.isVisible().catch(() => false)) await shellToggle.click();
+  const expand = page.getByTestId('workbench-inspector-expand');
+  if (await expand.isVisible().catch(() => false)) await expand.click();
+  await expect(page.getByTestId('workbench-inspector-facts')).toBeVisible({ timeout: 10_000 });
+}
 
 const conclusionBody = (page: Page) =>
   page.getByTestId('workbench-timeline')
@@ -345,8 +375,11 @@ async function openRunningSession(page: Page, mode: RestMode, frames: string, ss
   await page.goto(`/workbench?session=${SESSION_ID}`);
   await expect(page.getByTestId('workbench-timeline')).toBeVisible({ timeout: 20_000 });
   // 前置事实：bootstrap 详情是 running + 旧值，用户看到「运行中 + 可停止」+ 旧产物。
-  await expect(statusPill(page), 'bootstrap 必须先把会话显示成运行中').toHaveText(RUNNING, { timeout: 10_000 });
+  await expect(statusPill(page), 'bootstrap 必须先把会话显示成运行中').toBeVisible({ timeout: 10_000 });
+  expect(await statusPill(page).getAttribute('aria-label'), 'bootstrap 会话状态文案').toContain(RUNNING);
+  await expect(workingIndicator(page), 'bootstrap 运行中指示点').toBeVisible();
   await expect(page.getByTestId('workbench-stop')).toBeVisible();
+  await ensureInspectorFacts(page);
   await expect(page.getByTestId('workbench-artifact').filter({ hasText: OLD_ARTIFACT })).toBeVisible();
   await expect(page.getByTestId('workbench-timeline'), 'bootstrap 不应有权威步骤').not.toContainText(FINAL_STEP);
   await expect.poll(() => harness.streamCalls(), { timeout: 10_000 }).toBeGreaterThan(0);
@@ -364,8 +397,7 @@ test('重放终态 → synced 权威帧 → REST 补齐：最终已完成且结�
   try {
     harness.releaseStream();
     // 终态由重放帧先收敛；此时 REST 补齐尚未落地。
-    await expect(statusPill(page), '重放终态帧必须先收敛 status').toHaveText(SUCCEEDED, { timeout: 4_000 });
-    await expect(page.getByTestId('workbench-stop')).toHaveCount(0);
+    await expectTerminal(page, '重放终态帧必须先收敛 status');
 
     // 权威数据只能来自 synced 之后的 REST：步骤、结论、产物三项都带独立哨兵值。
     const timeline = page.getByTestId('workbench-timeline');
@@ -402,7 +434,7 @@ test('仅重放终态、synced 未到：后续重放期终态帧仍被处理，�
     harness = await openRunningSession(page, 'bootstrap', '', chunked.url);
     // bootstrap 运行中已上屏；现在才让后端重放 durable 终态帧。
     chunked.releaseTerminal();
-    await expect(statusPill(page), '重放终态帧先收敛 status').toHaveText(SUCCEEDED, { timeout: 6_000 });
+    await expectTerminal(page, '重放终态帧先收敛 status');
     // 此刻流仍存活且 synced 未到：放行探针帧。旧实现已在终态帧上 close EventSource，
     // 这一帧永远收不到；修复后应落进真实 DOM。
     chunked.releaseProbe();

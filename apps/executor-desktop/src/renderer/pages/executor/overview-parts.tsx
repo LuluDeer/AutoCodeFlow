@@ -64,8 +64,9 @@ const HEALTH_CLASS: Record<HealthState, string> = {
   ok: 'bg-success-soft text-success',
   warn: 'bg-warning-soft text-warning',
   bad: 'bg-danger-soft text-danger',
-  unknown: 'bg-subtle text-fg-muted',
+  unknown: 'bg-subtle text-fg-secondary border border-border-subtle',
 };
+const HEALTH_ORDER: Record<HealthState, number> = { bad: 0, warn: 1, ok: 2, unknown: 2 };
 
 function successRate(total: number | null, success: number | null): number | null {
   if (total === null || total <= 0 || success === null) return null;
@@ -167,18 +168,20 @@ export function StatusBelt(props: {
     <section data-testid="overview-status-belt"
       className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
-        <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3">
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="flex min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
+        <div className="grid min-w-0 flex-[1_1_430px] grid-cols-2 gap-x-4 gap-y-3 @min-[520px]:grid-cols-[1fr_1.6fr_1fr] lg:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="flex h-5 min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
               <StatusDot tone={STATUS_TONE[props.state]} className="size-2.5" />
-              <span>{t('overview.status.label')}</span>
+              <span className="truncate">{t('overview.status.label')}</span>
             </span>
-            <span className="text-ui-xl font-semibold leading-tight text-fg-primary">{t(STATUS_LABEL[props.state])}</span>
+            <span className="text-ui-xl font-semibold leading-none text-fg-primary">{t(STATUS_LABEL[props.state])}</span>
           </div>
-          <div className="flex min-w-0 flex-col justify-center gap-1">
-            <span className="text-ui-caption text-fg-muted">{t('overview.hero.capacity')}</span>
-            <span className="flex min-w-0 items-baseline gap-0">
-              <span className="min-w-0 text-ui-base font-semibold tabular-nums text-fg-primary" title={capacityText}>{capacityText}</span>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="flex h-5 min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
+              <span className="truncate">{t('overview.hero.capacity')}</span>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-baseline">
+              <span className="min-w-0 text-ui-base font-semibold leading-snug tabular-nums text-fg-primary" title={capacityText}>{capacityText}</span>
               {approxText ? (
                 <span
                   data-testid="overview-concurrency-approx"
@@ -190,12 +193,15 @@ export function StatusBelt(props: {
               ) : null}
             </span>
           </div>
-          <div className="flex min-w-0 flex-col justify-center gap-1">
-            <span className="text-ui-caption text-fg-muted">{t('overview.hero.pendingLabel')}</span>
-            <span className="min-w-0 text-ui-base font-semibold tabular-nums text-fg-primary">{pendingText}</span>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="flex h-5 min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
+              <span className="truncate">{t('overview.hero.pendingLabel')}</span>
+            </span>
+            <span className={cn('min-w-0 text-ui-base font-semibold leading-snug tabular-nums',
+              failed !== null && failed > 0 ? 'text-danger' : 'text-fg-primary')}>{pendingText}</span>
           </div>
         </div>
-        <div className="app-no-drag flex shrink-0 items-center gap-1.5">
+        <div className="app-no-drag flex max-w-full flex-wrap items-center gap-2">
           {stopMode ? (
             confirmingStop ? (
               <>
@@ -267,22 +273,22 @@ export function KpiRow(props: {
     <section data-testid="overview-kpi"
       className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
       <div className="mb-3 flex min-w-0 flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-ui-caption font-semibold text-fg-primary">{t('overview.kpi.title')}</h2>
+        <h2 className="text-ui-base font-semibold text-fg-primary">{t('overview.kpi.title')}</h2>
         <span className="text-ui-caption tabular-nums text-fg-muted">
           {t('overview.kpi.successRate')}{' '}
           <span className="font-semibold text-fg-primary">{rate === null ? dash : `${rate}%`}</span>
         </span>
       </div>
-      <div className="grid min-w-0 grid-cols-2 gap-px overflow-hidden rounded-control border border-border-subtle bg-border-subtle sm:grid-cols-4">
+      <div className="grid min-w-0 grid-cols-2 gap-y-3 @min-[450px]:grid-cols-4 @min-[450px]:divide-x @min-[450px]:divide-border-subtle">
         {items.map((item) => (
           <div key={item.id} data-testid={`overview-kpi-${item.id}`}
-            className="flex min-w-0 flex-col gap-0.5 bg-panel px-4 py-3">
-            <span className="flex min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
+            className="flex min-w-0 flex-col gap-1 px-3 first:pl-0 @max-[450px]:odd:pl-0" title={item.hint}>
+            <span className="flex h-5 min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
               {item.tone ? <StatusDot tone={item.tone} className="size-1.5" /> : null}
               <span className="truncate">{item.label}</span>
             </span>
-            <span className="text-ui-lg font-semibold tabular-nums text-fg-primary">{item.value}</span>
-            <span className="truncate text-ui-caption text-fg-subtle">{item.hint}</span>
+            <span className={cn('text-ui-xl font-semibold leading-tight tabular-nums',
+              item.id === 'failed' && Number(item.value) > 0 ? 'text-danger' : 'text-fg-primary')}>{item.value}</span>
           </div>
         ))}
       </div>
@@ -304,7 +310,7 @@ export function HealthMatrix(props: {
     <section data-testid="overview-health" className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
       <SectionTitle title={t('overview.health.title')} t={t}
         action={<span className="text-ui-caption tabular-nums text-fg-muted">{updated ? t('overview.updated', updated) : t('overview.dash')}</span>} />
-      <div className="grid grid-cols-[minmax(5rem,0.8fr)_minmax(4rem,0.5fr)_minmax(0,2fr)] gap-x-2 border-b border-border-subtle pb-1 text-ui-caption text-fg-subtle">
+      <div className="grid grid-cols-[minmax(5.5rem,1fr)_minmax(8rem,1.5fr)_minmax(0,1.2fr)] gap-x-3 border-b border-border-subtle pb-2 text-ui-caption font-medium text-fg-muted">
         <span>{t('overview.health.column.item')}</span>
         <span>{t('overview.health.column.state')}</span>
         <span>{t('overview.health.column.detail')}</span>
@@ -320,15 +326,15 @@ export function HealthMatrix(props: {
         </div>
       ) : (
         <div className="divide-y divide-border-subtle">
-          {props.rows.map((row) => (
+          {[...props.rows].sort((a, b) => HEALTH_ORDER[a.state] - HEALTH_ORDER[b.state]).map((row) => (
             <div key={row.id} data-testid={`overview-health-${row.id}`}
-              className="grid grid-cols-[minmax(5rem,0.8fr)_minmax(4rem,0.5fr)_minmax(0,2fr)] items-center gap-x-2 py-2 text-ui-caption">
-              <span className="truncate text-fg-primary" title={row.label}>{row.label}</span>
-              <span className={cn('inline-flex w-fit items-center gap-1 rounded-sm px-1 py-0.5', HEALTH_CLASS[row.state])}>
-                <StatusDot tone={HEALTH_TONE[row.state]} className="size-1" />
-                <span title={t(HEALTH_LABEL[row.state])}>{row.value || t('overview.dash')}</span>
+              className="grid grid-cols-[minmax(5.5rem,1fr)_minmax(8rem,1.5fr)_minmax(0,1.2fr)] items-center gap-x-3 py-2 text-ui-caption">
+              <span className="font-medium text-fg-primary [overflow-wrap:anywhere]">{row.label}</span>
+              <span className={cn('inline-flex w-fit max-w-full items-center gap-1.5 rounded-pill px-2 py-0.5 font-medium', HEALTH_CLASS[row.state])}>
+                <StatusDot tone={HEALTH_TONE[row.state]} className="size-1.5" />
+                <span className="min-w-0 [overflow-wrap:anywhere]" title={t(HEALTH_LABEL[row.state])}>{row.value || t('overview.dash')}</span>
               </span>
-              <span className="min-w-0 truncate text-fg-secondary" title={row.detail || row.value}>
+              <span className="min-w-0 text-fg-secondary [overflow-wrap:anywhere]" title={row.detail || row.value}>
                 {row.detail || t('overview.dash')}
               </span>
             </div>
@@ -350,7 +356,7 @@ export function FailureList(props: {
 }): React.JSX.Element {
   const { t } = props;
   return (
-    <section data-testid="overview-failures" className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
+    <section data-testid="overview-failures" className="min-w-0 rounded-card border border-border-subtle bg-panel p-4 @max-[650px]:order-first">
       <SectionTitle title={t('overview.failure.title')} t={t}
         action={
           <Button size="xs" variant="ghost" onClick={() => props.onOpenHistory()}
@@ -366,19 +372,19 @@ export function FailureList(props: {
         </div>
       ) : (
         <div>
-          <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,0.55fr)_minmax(0,1.7fr)] gap-2 border-b border-border-subtle pb-1 text-ui-caption text-fg-subtle">
+          <div className="sr-only">
             <span>{t('overview.failure.column.name')}</span>
             <span>{t('overview.failure.column.time')}</span>
             <span>{t('overview.failure.column.reason')}</span>
           </div>
-          <div className="divide-y divide-border-subtle">
+          <div className="divide-y divide-border-subtle border-t border-border-subtle">
             {props.rows.map((row) => (
               <button key={row.id} type="button" onClick={() => props.onOpenHistory(row.id)}
                 data-testid={`overview-failure-${row.id}`} title={t('overview.failure.openDetail')}
-                className="grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1.1fr)_minmax(0,0.55fr)_minmax(0,1.7fr)] items-start gap-2 py-2 text-left hover:bg-menu-hover">
-                <span className="line-clamp-2 text-ui-caption font-medium text-fg-primary" title={row.name}>{row.name}</span>
+                className="-mx-2 grid w-[calc(100%+1rem)] min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 rounded-sm px-2 py-2.5 text-left transition-colors hover:bg-menu-hover">
+                <span className="truncate text-ui-base font-medium text-fg-primary" title={row.name}>{row.name}</span>
                 <span className="text-ui-caption tabular-nums text-fg-muted">{row.time}</span>
-                <span className="line-clamp-2 text-ui-caption text-fg-secondary" title={row.reason}>{row.reason}</span>
+                <span className="col-span-full line-clamp-2 text-ui-caption text-fg-secondary [overflow-wrap:anywhere]" title={row.reason}>{row.reason}</span>
               </button>
             ))}
           </div>

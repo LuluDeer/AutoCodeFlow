@@ -224,6 +224,18 @@ async function main() {
     assert.deepEqual(selected, ['employee', 'workbench', 'executor']);
   });
 
+  await check('ModeSwitch：Tab 到未选中按钮后，方向键从焦点而非当前模式出发', async () => {
+    const selected = [];
+    const { element } = await renderWithEffects(modeSwitch, {
+      mode: 'executor', onSelect: (next) => selected.push(next),
+    });
+    const focusedButton = { focus() {} };
+    byTestId(element, 'mode-switch-workbench')[0].props.ref(focusedButton);
+    const group = byTestId(element, 'mode-switch')[0];
+    group.props.onKeyDown({ key: 'ArrowRight', target: focusedButton, preventDefault() {} });
+    assert.deepEqual(selected, ['employee']);
+  });
+
   await check('ModeSwitch：折叠 compact 为单图标按钮，点击直接切到目标模式', async () => {
     const selected = [];
     const { element, runner } = await renderWithEffects(modeSwitch, {

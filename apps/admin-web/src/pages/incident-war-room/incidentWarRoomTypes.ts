@@ -277,6 +277,10 @@ export function severityLabel(severity: IncidentSeverity, bi: BiFn): string {
       return bi('SEV3 中等', 'SEV3 Medium');
     case 'SEV4':
       return bi('SEV4 轻微', 'SEV4 Low');
+    default: {
+      const fallback = String(severity ?? '').trim();
+      return fallback || '—';
+    }
   }
 }
 
@@ -290,6 +294,10 @@ export function statusLabel(status: IncidentWarRoomStatus, bi: BiFn): string {
       return bi('观察中 (Monitoring)', 'Monitoring');
     case 'resolved':
       return bi('已恢复 (Resolved)', 'Resolved');
+    default: {
+      const fallback = String(status ?? '').trim();
+      return fallback || '—';
+    }
   }
 }
 
@@ -357,6 +365,8 @@ export function severityToneClass(severity: IncidentSeverity): string {
       return 'acf-war-sev--sev3';
     case 'SEV4':
       return 'acf-war-sev--sev4';
+    default:
+      return 'acf-war-sev--sev4';
   }
 }
 
@@ -370,6 +380,8 @@ export function statusTagColor(status: IncidentWarRoomStatus): string {
       return 'processing';
     case 'resolved':
       return 'success';
+    default:
+      return 'default';
   }
 }
 
@@ -412,14 +424,16 @@ export function formatShortSha256(digest: string | null | undefined): string {
   return `${clean.slice(0, 12)}...${clean.slice(-8)}`;
 }
 
-export function formatShortId(value: string): string {
-  const clean = value.trim();
+export function formatShortId(value: string | null | undefined): string {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  if (!clean) return '—';
   if (clean.length <= 16) return clean;
   return `${clean.slice(0, 8)}...${clean.slice(-6)}`;
 }
 
 /** Parse comma/semicolon/newline-separated resource IDs into unique trimmed strings. */
-export function parseResourceIdList(raw: string): string[] {
+export function parseResourceIdList(raw: string | null | undefined): string[] {
+  if (typeof raw !== 'string') return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const part of raw.split(/[\n,;]+/)) {
@@ -433,24 +447,26 @@ export function parseResourceIdList(raw: string): string[] {
 
 export function sanitizeDownloadFilename(
   raw: string | null | undefined,
-  warRoomId: string,
+  warRoomId: string | null | undefined,
 ): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   const safe = trimmed.replace(/[^a-zA-Z0-9._-]/g, '-');
   if (safe.length > 0 && safe.endsWith('.md')) {
     return safe;
   }
-  const shortId = warRoomId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'room';
+  const safeId = typeof warRoomId === 'string' ? warRoomId : '';
+  const shortId = safeId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'room';
   return `incident-postmortem-${shortId}.md`;
 }
 
 export function sortEventsChronologically(
-  events: readonly IncidentWarRoomEventDto[],
+  events: readonly IncidentWarRoomEventDto[] | null | undefined,
 ): IncidentWarRoomEventDto[] {
+  if (!Array.isArray(events)) return [];
   return [...events].sort((a, b) => {
-    const occDiff = a.occurredAt.localeCompare(b.occurredAt);
+    const occDiff = (a?.occurredAt ?? '').localeCompare(b?.occurredAt ?? '');
     if (occDiff !== 0) return occDiff;
-    return a.createdAt.localeCompare(b.createdAt);
+    return (a?.createdAt ?? '').localeCompare(b?.createdAt ?? '');
   });
 }
 

@@ -663,7 +663,7 @@ export default function CommandPaletteFacetBar({
               <span className="acf-palette-facet-chip-icon" aria-hidden="true">
                 {getFacetKindIcon(kind)}
               </span>
-              <span className="acf-palette-facet-token">{`kind:${kind}`}</span>
+              <span>{humanLabel}</span>
               {showCount && (
                 <span
                   className={`acf-palette-facet-count${count === 0 ? ' acf-palette-facet-count--zero' : ''}`}

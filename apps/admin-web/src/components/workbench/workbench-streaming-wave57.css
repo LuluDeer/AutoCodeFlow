@@ -13,8 +13,9 @@
  *     `box-shadow` — NEVER `transition: all` or layout properties).
  *   - GPU-composited animations ONLY (`opacity` and `transform`; the 5x5 SVG
  *     dot-matrix animates `opacity` strictly).
- *   - Zero layout height on `.acf-w57-conn-slot--hidden` / `--resumed` when
- *     stream state is `live`.
+ *   - Zero layout height on `.acf-w57-conn-slot--hidden` when stream state is
+ *     `live`; `.acf-w57-conn-slot--resumed` uses normal flow above the timeline
+ *     so the transient pill never overlaps message text.
  *   - Complete `@media (prefers-reduced-motion: reduce)` fallback at bottom.
  * ========================================================================== */
 
@@ -173,11 +174,11 @@ html[data-theme='dark'],
 @keyframes acf-w57-resumed-enter {
   from {
     opacity: 0;
-    transform: translate(-50%, -6px) scale(0.97);
+    transform: translateY(-4px) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -549,6 +550,7 @@ html[data-theme='dark'],
 
 .acf-w57-conn-slot {
   position: relative;
+  flex-shrink: 0;
   width: 100%;
   font-family: var(--acf-font-family-body);
 }
@@ -564,14 +566,12 @@ html[data-theme='dark'],
   pointer-events: none;
 }
 
-/* Zero layout height when showing transient "Stream resumed" overlay pill */
+/* Normal-flow centered strip for the transient "Stream resumed" confirmation
+   so the pill sits cleanly above the timeline and never overlaps message text. */
 .acf-w57-conn-slot--resumed {
-  height: 0;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  overflow: visible;
+  display: flex;
+  justify-content: center;
+  padding: 0 0 8px;
 }
 
 .acf-w57-conn-banner {
@@ -684,11 +684,8 @@ html[data-theme='dark'],
 }
 
 .acf-w57-conn-resumed-pill {
-  position: absolute;
-  top: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 20;
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;

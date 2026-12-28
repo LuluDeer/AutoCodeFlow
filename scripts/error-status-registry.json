@@ -1219,6 +1219,18 @@
         {
           "code": "AGENT_PLAN_SESSION_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "CREW_DEPENDENCY_CYCLE",
+          "status": 400
+        },
+        {
+          "code": "CREW_INVALID_WRITE_SCOPE",
+          "status": 400
+        },
+        {
+          "code": "CREW_WRITE_SCOPE_COLLISION",
+          "status": 409
         }
       ]
     },
@@ -2837,6 +2849,42 @@
           "status": 404
         },
         {
+          "code": "STATUS_BAD_REQUEST",
+          "status": 400
+        },
+        {
+          "code": "STATUS_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "STATUS_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "STATUS_INTERNAL_ERROR",
+          "status": 500
+        },
+        {
+          "code": "STATUS_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "STATUS_PAYLOAD_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "STATUS_SERVICE_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "STATUS_UNAUTHORIZED",
+          "status": 401
+        },
+        {
+          "code": "STATUS_UNPROCESSABLE",
+          "status": 422
+        },
+        {
           "code": "VALIDATION_FAILED",
           "status": 400
         },
@@ -3367,6 +3415,26 @@
         {
           "code": "WORK_ITEM_STATE_INVALID",
           "status": 409
+        }
+      ]
+    },
+    "ephemeral-codes": {
+      "codes": [
+        {
+          "code": "EPHEMERAL_AI_EMPTY_RESPONSE",
+          "status": 503
+        },
+        {
+          "code": "EPHEMERAL_AI_INVOCATION_FAILED",
+          "status": 503
+        },
+        {
+          "code": "EPHEMERAL_AI_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EPHEMERAL_PROMOTE_UNAVAILABLE",
+          "status": 503
         }
       ]
     },

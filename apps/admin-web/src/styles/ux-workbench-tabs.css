@@ -117,11 +117,11 @@ html[data-theme='dark'],
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
+  min-height: 34px;
   min-width: 0;
-  padding: 4px 8px;
-  margin-bottom: 8px;
-  border-radius: var(--acf-radius-md, 10px);
+  padding: 3px 8px;
+  margin-bottom: 4px;
+  border-radius: var(--acf-radius-md, 8px);
   border: 1px solid var(--acf-wb-tabs-border);
   background: var(--acf-wb-tabs-surface);
 }
@@ -174,6 +174,7 @@ html[data-theme='dark'],
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
+  scroll-padding-inline: 14px;
   scrollbar-width: thin;
 }
 
@@ -272,7 +273,8 @@ html[data-theme='dark'],
   background: var(--acf-wb-tabs-dot-running);
 }
 
-.acf-wb-tab-dot--waiting_input {
+.acf-wb-tab-dot--waiting_input,
+.acf-wb-tab-dot--waiting_approval {
   background: var(--acf-wb-tabs-dot-waiting);
 }
 
@@ -320,7 +322,7 @@ html[data-theme='dark'],
   background: var(--acf-wb-tabs-keycap-bg);
   color: var(--acf-wb-tabs-keycap-text);
   font-family: var(--acf-font-family-mono, ui-monospace, SFMono-Regular, monospace);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: var(--acf-fw-semibold, 600);
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -374,7 +376,7 @@ html[data-theme='dark'],
 }
 
 .acf-wb-tab-employee-icon {
-  font-size: 10px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 
@@ -385,11 +387,11 @@ html[data-theme='dark'],
 }
 
 .acf-wb-tab-secondary-badge {
-  padding: 0 4px;
-  height: 16px;
-  line-height: 16px;
+  padding: 0 5px;
+  height: 18px;
+  line-height: 18px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: var(--acf-fw-semibold, 600);
   background: var(--acf-wb-tabs-secondary-badge-bg);
   color: var(--acf-wb-tabs-secondary-badge-text);
@@ -400,8 +402,8 @@ html[data-theme='dark'],
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -441,6 +443,55 @@ html[data-theme='dark'],
   height: 26px;
   font-size: var(--acf-font-xs, 12px);
   padding-inline: 8px;
+}
+
+.acf-wb-tab-actions .acf-wb-tab-overflow {
+  gap: 4px;
+  color: var(--acf-wb-tabs-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-wb-tab-overflow .anticon { font-size: 10px; }
+
+.ant-dropdown .acf-wb-tab-menu.ant-dropdown-menu {
+  /* 右对齐到展开按钮，需扣除其右侧的新建按钮和标签栏上方的固定页头。 */
+  width: min(340px, 100vw - 64px);
+  max-height: min(440px, 100dvh - 168px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.acf-wb-tab-menu-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  align-items: center;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .acf-wb-tab-strip {
+    min-height: 42px;
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  .acf-wb-tab-item {
+    max-width: min(216px, 100% - 16px);
+    height: 36px;
+    padding-right: 0;
+    gap: 4px;
+  }
+  .acf-wb-tab-item .acf-wb-tab-close,
+  .acf-wb-tab-actions .ant-btn {
+    min-height: 34px;
+    height: 34px;
+    min-width: 34px;
+    padding-inline: 4px;
+  }
+  .acf-wb-tab-menu-row { min-height: 34px; }
 }
 
 /* ── Reduced Motion Full Downgrade ──────────────────────────────────────── */

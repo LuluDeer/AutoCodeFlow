@@ -71,9 +71,16 @@ const MAX_SECRET_PREVIEW_LENGTH = 160;
 
 const JS_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-/** Matches known vendor API key prefixes for accurate finding classification (never echoed raw). */
-const KEY_PREFIX_CLASSIFY_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[A-Za-z0-9_-]{20,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,})\b/;
+/**
+ * 已知前缀密钥分类复用共享实现 `sanitizeSecrets`：逐词元（去掉引号/标点边界）
+ * 喂给共享规则，只有它产出裸 `[REDACTED]` 才判为 key_prefix —— 不保留第二份规则字面量。
+ */
+function hasKnownKeyPrefix(original: string): boolean {
+  return original.split(/\s+/).some((token) => {
+    const bare = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+    return bare.length > 0 && sanitizeSecrets(bare) === "[REDACTED]";
+  });
+}
 
 /** Field names commonly carrying plaintext credentials even when short/custom-formatted. */
 const SENSITIVE_ARG_KEY_RE =
@@ -320,7 +327,7 @@ function classifySecretLeak(
   if (/[a-z][a-z0-9+.-]*:\/\/[^:/@\s]*:\[REDACTED\]@/i.test(scrubbed)) {
     return { kind: "connection_uri", severity: "high" };
   }
-  if (KEY_PREFIX_CLASSIFY_RE.test(original)) {
+  if (hasKnownKeyPrefix(original)) {
     return { kind: "key_prefix", severity: "high" };
   }
   if (

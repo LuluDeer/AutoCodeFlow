@@ -70,16 +70,25 @@
     min-height: var(--acf-touch-target);
   }
 
-  /* 包装容器吃触控高度后，内部输入框/选择内容不再各自累加高度：包装内边距
-     收成纵向 0，内部输入框 100% 填满，避免输入框 44 + 内边距把整框撑到 54，
-     与相邻 Select/Picker 不齐。 */
+  /* 包装容器吃触控高度后，用 inline-flex + align-items: center 让前缀图标、
+     内部 input 与后缀清除按钮严格垂直居中（消除 390px 搜索框占位文字贴顶）。 */
   .ant-input-affix-wrapper {
+    display: inline-flex;
+    align-items: center;
     min-height: var(--acf-touch-target);
     padding-block: 0;
   }
+  .ant-input-affix-wrapper > input.ant-input,
   .ant-input-affix-wrapper .ant-input {
     min-height: 0;
-    height: 100%;
+    height: auto;
+    padding-block: 0;
+    line-height: 1.4;
+  }
+  .ant-input-affix-wrapper .ant-input-prefix,
+  .ant-input-affix-wrapper .ant-input-suffix {
+    display: inline-flex;
+    align-items: center;
   }
   .ant-select { align-items: center; }
   .ant-select .ant-select-content { min-height: 0; }
@@ -92,6 +101,37 @@
      Tooltip/label 可点），其它 `button` 的触控最小高度不受影响。 */
   .ant-switch { min-height: 22px; }
   .ant-switch.ant-switch-small { min-height: 16px; }
+  /* 表格展开按钮在移动端保持方形热区，避免被通用 button min-height 拉成竖长条。 */
+  .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td.ant-table-row-expand-icon-cell {
+    padding-inline: 4px !important;
+  }
+  .ant-table-wrapper button.ant-table-row-expand-icon {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    line-height: 30px;
+  }
+  .ant-table-wrapper button.ant-table-row-expand-icon::before {
+    inset-inline-start: 9px;
+    inset-inline-end: 9px;
+  }
+  .ant-table-wrapper button.ant-table-row-expand-icon::after {
+    top: 9px;
+    bottom: 9px;
+  }
+  .ant-alert .ant-alert-close-icon,
+  .ant-alert button.ant-alert-close-icon {
+    min-width: 32px;
+  }
+  /* AntD 移动端 Tabs 内层 role="tab"（.ant-tabs-tab-btn）在网格/折行布局下
+     不应收缩成单行文字高度（~17.5px），确保焦点环与触控热区 ≥32px。 */
+  .ant-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+  }
   .ant-table-tbody .ant-btn { margin: var(--acf-space-1); }
   .ant-card-body { padding: var(--acf-space-4) !important; }
   .ant-card-head { min-height: 48px !important; padding: 0 var(--acf-space-4) !important; }
@@ -99,15 +139,17 @@
   .ant-form-item { flex-direction: column; align-items: stretch; }
   .ant-form-item-label { flex: 0 0 auto !important; text-align: left !important; padding-bottom: var(--acf-space-1); }
 
-  .ant-modal {
+  .ant-modal-wrap .ant-modal {
+    --acf-modal-offset: var(--acf-space-3);
+    --acf-modal-gutter: var(--acf-space-4);
+    --acf-modal-close-size: var(--acf-touch-target);
     max-width: calc(100vw - 24px) !important;
-    margin: var(--acf-space-3) auto !important;
-    top: var(--acf-space-3) !important;
+    margin: 0 auto !important;
   }
-  .ant-modal-body {
-    max-height: calc(100vh - 180px);
-    overflow-y: auto;
+  .ant-modal:where(:not(.ant-modal-confirm)) .ant-modal-body {
+    padding-block: var(--acf-space-4);
   }
+  .ant-drawer .ant-drawer-body { padding: var(--acf-space-4); }
   .ant-drawer-content-wrapper { width: 100vw !important; max-width: 100vw !important; }
 
   .acf-table-mobile { display: none; }
@@ -263,20 +305,13 @@
 @media (max-width: 768px) and (orientation: landscape) {
   .acf-mobile-header { height: 48px; }
   .acf-mobile-bottom-nav { display: none; }
-  .ant-modal {
-    max-width: 100vw !important;
-    max-height: 100vh;
-    margin: 0 !important;
-    top: 0 !important;
-  }
-  .ant-modal-body { max-height: calc(100vh - 120px); }
 }
 
 @supports (padding: env(safe-area-inset-bottom)) {
   @media (max-width: 768px) {
     .acf-mobile-bottom-nav { padding-bottom: calc(var(--acf-space-2) + env(safe-area-inset-bottom)); }
-    .ant-modal-footer { padding-bottom: calc(var(--acf-space-4) + env(safe-area-inset-bottom)) !important; }
-    .ant-drawer-body { padding-bottom: calc(var(--acf-space-6) + env(safe-area-inset-bottom)) !important; }
+    .ant-modal-container > .ant-modal-footer { padding-bottom: calc(var(--acf-space-3) + env(safe-area-inset-bottom)); }
+    .ant-drawer .ant-drawer-body:last-child { padding-bottom: calc(var(--acf-space-4) + env(safe-area-inset-bottom)); }
   }
 }
 

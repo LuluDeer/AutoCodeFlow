@@ -1,20 +1,12 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1193 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import axios from "axios";
 import { FindOptionsWhere, Repository } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -342,9 +334,10 @@ export class SourceInvestigationsService {
     if (projectId !== null && !actor.isAdmin) {
       const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
       if (!canWrite) {
-        throw new ForbiddenException(
-          "Only project editors/admins or administrators can bind an investigation to this project.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Only project editors/admins or administrators can bind an investigation to this project.",
+        });
       }
     }
 
@@ -414,7 +407,9 @@ export class SourceInvestigationsService {
       typeof dto.currentFacts !== "object" ||
       Array.isArray(dto.currentFacts)
     ) {
-      throw new BadRequestException("currentFacts must be an object.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "currentFacts must be an object.",
+      });
     }
 
     const run = await this.findVisibleRunOrThrow(actor, id);
@@ -472,7 +467,9 @@ export class SourceInvestigationsService {
     await this.assertCanMutateRun(actor, run, "resume this investigation");
 
     if (run.status === "closed") {
-      throw new BadRequestException("Closed investigations cannot be resumed.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Closed investigations cannot be resumed.",
+      });
     }
 
     const previousStatus = run.status;
@@ -581,20 +578,22 @@ export class SourceInvestigationsService {
   ): Promise<ExecuteSourceWritebackResponseDto> {
     const actor = this.resolveActor(user);
     if (!actor.isAdmin) {
-      throw new ForbiddenException(
-        "Only administrators can execute writeback.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Only administrators can execute writeback.",
+      });
     }
 
     const id = this.requireUuid(investigationId, "id");
     const run = await this.runRepo.findOne({ where: { id } });
     if (!run) {
-      throw new NotFoundException(`Source investigation '${id}' not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Source investigation '${id}' not found.`,
+      });
     }
     if (run.status === "closed") {
-      throw new ConflictException(
-        "Closed investigations cannot be written back or reopened.",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Closed investigations cannot be written back or reopened.",
+      });
     }
 
     const rawComment = this.resolveWritebackCommentOrThrow(
@@ -869,17 +868,19 @@ export class SourceInvestigationsService {
     try {
       parsed = new URL(trimmed);
     } catch {
-      throw new BadRequestException("targetUrl must be a valid http(s) URL.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "targetUrl must be a valid http(s) URL.",
+      });
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new BadRequestException(
-        "targetUrl must use http or https protocol.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "targetUrl must use http or https protocol.",
+      });
     }
     if (parsed.username || parsed.password) {
-      throw new BadRequestException(
-        "targetUrl must not embed URL credentials.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "targetUrl must not embed URL credentials.",
+      });
     }
     const validator = this.urlValidator ?? assertSafeHttpUrl;
     await validator(trimmed, this.ssrfOpts());
@@ -963,7 +964,9 @@ export class SourceInvestigationsService {
 
   private resolveActor(user: RequestUser | null | undefined): ResolvedActor {
     if (!user) {
-      throw new ForbiddenException("Authenticated principal is required.");
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authenticated principal is required.",
+      });
     }
     if (isApiKeyUser(user)) {
       return {
@@ -1057,9 +1060,9 @@ export class SourceInvestigationsService {
     ) {
       return;
     }
-    throw new ForbiddenException(
-      `Only project editors/admins, the investigation creator, or administrators can ${actionDescription}.`,
-    );
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: `Only project editors/admins, the investigation creator, or administrators can ${actionDescription}.`,
+    });
   }
 
   private async findVisibleRunOrThrow(
@@ -1068,7 +1071,9 @@ export class SourceInvestigationsService {
   ): Promise<SourceInvestigationRun> {
     const run = await this.runRepo.findOne({ where: { id } });
     if (!run) {
-      throw new NotFoundException(`Source investigation '${id}' not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Source investigation '${id}' not found.`,
+      });
     }
     if (actor.isAdmin) {
       return run;
@@ -1082,7 +1087,9 @@ export class SourceInvestigationsService {
         return run;
       }
     }
-    throw new NotFoundException(`Source investigation '${id}' not found.`);
+    throw new AppError("STATUS_NOT_FOUND", {
+      detail: `Source investigation '${id}' not found.`,
+    });
   }
 
   private assertValidSourceKind(raw: unknown): SourceInvestigationKind {
@@ -1090,9 +1097,9 @@ export class SourceInvestigationsService {
       typeof raw !== "string" ||
       !(SOURCE_INVESTIGATION_KINDS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `sourceKind must be one of: ${SOURCE_INVESTIGATION_KINDS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `sourceKind must be one of: ${SOURCE_INVESTIGATION_KINDS.join(", ")}`,
+      });
     }
     return raw as SourceInvestigationKind;
   }
@@ -1102,9 +1109,9 @@ export class SourceInvestigationsService {
       typeof raw !== "string" ||
       !(SOURCE_INVESTIGATION_STATUSES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `status must be one of: ${SOURCE_INVESTIGATION_STATUSES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `status must be one of: ${SOURCE_INVESTIGATION_STATUSES.join(", ")}`,
+      });
     }
     return raw as SourceInvestigationStatus;
   }
@@ -1117,16 +1124,18 @@ export class SourceInvestigationsService {
       typeof raw !== "string" ||
       !(SOURCE_WRITEBACK_ORIGINS as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `origin must be one of: ${SOURCE_WRITEBACK_ORIGINS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `origin must be one of: ${SOURCE_WRITEBACK_ORIGINS.join(", ")}`,
+      });
     }
     return raw as SourceWritebackOrigin;
   }
 
   private requireUuid(raw: unknown, field: string): string {
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${field} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid UUID.`,
+      });
     }
     return raw.trim();
   }
@@ -1144,21 +1153,25 @@ export class SourceInvestigationsService {
     field: string,
   ): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a non-empty string.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string.`,
+      });
     }
     const trimmed = raw.trim();
     if (!trimmed) {
-      throw new BadRequestException(`${field} must not be empty.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must not be empty.`,
+      });
     }
     if (trimmed.length > maxLen) {
-      throw new BadRequestException(
-        `${field} must not exceed ${maxLen} characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must not exceed ${maxLen} characters.`,
+      });
     }
     if (SINGLE_LINE_CONTROL_CHARS_RE.test(trimmed)) {
-      throw new BadRequestException(
-        `${field} must not contain control characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must not contain control characters.`,
+      });
     }
     return trimmed;
   }
@@ -1176,17 +1189,19 @@ export class SourceInvestigationsService {
     try {
       parsed = new URL(trimmed);
     } catch {
-      throw new BadRequestException("externalUrl must be a valid http(s) URL.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "externalUrl must be a valid http(s) URL.",
+      });
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new BadRequestException(
-        "externalUrl must use http or https protocol.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "externalUrl must use http or https protocol.",
+      });
     }
     if (parsed.username || parsed.password) {
-      throw new BadRequestException(
-        "externalUrl must not embed URL credentials.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "externalUrl must not embed URL credentials.",
+      });
     }
     return trimmed;
   }
@@ -1194,14 +1209,16 @@ export class SourceInvestigationsService {
   private normalizeOptionalDraftComment(raw: unknown): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("draftWritebackComment must be a string.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "draftWritebackComment must be a string.",
+      });
     }
     const trimmed = raw.trim();
     if (!trimmed) return null;
     if (trimmed.length > MAX_WRITEBACK_COMMENT_LENGTH) {
-      throw new BadRequestException(
-        `draftWritebackComment must not exceed ${MAX_WRITEBACK_COMMENT_LENGTH} characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `draftWritebackComment must not exceed ${MAX_WRITEBACK_COMMENT_LENGTH} characters.`,
+      });
     }
     return sanitizeSecrets(trimmed, {
       maxLength: MAX_WRITEBACK_COMMENT_LENGTH,
@@ -1211,19 +1228,21 @@ export class SourceInvestigationsService {
   private normalizeOptionalTargetStatus(raw: unknown): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("draftTargetStatus must be a string.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "draftTargetStatus must be a string.",
+      });
     }
     const trimmed = raw.trim();
     if (!trimmed) return null;
     if (trimmed.length > MAX_TARGET_STATUS_LENGTH) {
-      throw new BadRequestException(
-        `draftTargetStatus must not exceed ${MAX_TARGET_STATUS_LENGTH} characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `draftTargetStatus must not exceed ${MAX_TARGET_STATUS_LENGTH} characters.`,
+      });
     }
     if (SINGLE_LINE_CONTROL_CHARS_RE.test(trimmed)) {
-      throw new BadRequestException(
-        "draftTargetStatus must not contain control characters.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "draftTargetStatus must not contain control characters.",
+      });
     }
     return sanitizeSecrets(trimmed, { maxLength: MAX_TARGET_STATUS_LENGTH });
   }
@@ -1236,14 +1255,15 @@ export class SourceInvestigationsService {
       submitted !== undefined ? String(submitted) : String(savedDraft ?? "");
     const trimmed = candidate.trim();
     if (!trimmed) {
-      throw new BadRequestException(
-        "Writeback comment must not be empty (provide comment or save a draft first).",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Writeback comment must not be empty (provide comment or save a draft first).",
+      });
     }
     if (trimmed.length > MAX_WRITEBACK_COMMENT_LENGTH) {
-      throw new BadRequestException(
-        `Writeback comment must not exceed ${MAX_WRITEBACK_COMMENT_LENGTH} characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Writeback comment must not exceed ${MAX_WRITEBACK_COMMENT_LENGTH} characters.`,
+      });
     }
     return trimmed;
   }
@@ -1258,9 +1278,9 @@ export class SourceInvestigationsService {
       num < 1 ||
       num > MAX_INVESTIGATION_LIST_LIMIT
     ) {
-      throw new BadRequestException(
-        `limit must be an integer between 1 and ${MAX_INVESTIGATION_LIST_LIMIT}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `limit must be an integer between 1 and ${MAX_INVESTIGATION_LIST_LIMIT}.`,
+      });
     }
     return num;
   }

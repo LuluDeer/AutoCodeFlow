@@ -384,6 +384,22 @@ for (const [root, id] of [['/w/a', 's-a1'], ['/w/b', 's-b1'], ['/w/c', 's-c1']])
 }
 assert.equal(walk(tree).filter((n) => n.props?.['data-testid'] === 'wb-workspace-drop-indicator').length, 0, '未拖拽时无 drop 指示');
 
+// 同名目录仅展示一个排重片段；不同盘符但父目录相同用不随排序变化的序号。
+resetHarness();
+const roots = ['/home/secret/alpha/repo', '/home/secret/beta/repo', 'C:\\dev\\db', 'D:\\dev\\db', '/local/other'];
+const hints = (order) => {
+  const grouped = render(makeProps({ workspaceRoots: roots, workspaceOrder: order, rest: [] }));
+  return roots.map(root => walk(dragNode(grouped, root)).find(node => node.props?.['data-testid'] === 'wb-workspace-hint')?.children[0]);
+};
+assert.deepEqual(hints(roots), ['alpha', 'beta', '#1', '#2', undefined]);
+assert.deepEqual(hints([...roots].reverse()), ['alpha', 'beta', '#1', '#2', undefined]);
+const visibleTabStops = [];
+render(makeProps({ rovingId: 's-a1', expanded: { 'collapsed:/w/a': true }, renderRow(item, tabStop) {
+  if (item.id === tabStop) visibleTabStops.push(item.id);
+  return createElement('li', { 'data-session-id': item.id }, item.title);
+} }));
+assert.deepEqual(visibleTabStops, ['s-b1'], '当前会话所在分组折叠时，首个可见会话接管 Tab 入口');
+
 // 坏 order 值：回落原顺序。
 resetHarness();
 tree = render(makeProps({ workspaceOrder: 'not-an-array' }));

@@ -1,5 +1,6 @@
 import { isSensitiveKey } from "../../guardrails/structured-redaction.util";
 import { SECRET_MASK_LITERAL } from "../../../common/utils/secret-crypto.util";
+import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import {
   WEB_SEARCH_MAX_DOMAINS,
   WEB_SEARCH_MAX_SNIPPET_CHARS,
@@ -39,11 +40,6 @@ const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
 /** 凭据形态正则集合（仅针对文本片段脱敏，避免上游网页把泄露密钥带入模型上下文）。 */
 const CREDENTIAL_PATTERNS: ReadonlyArray<{ re: RegExp; replacement: string }> =
   [
-    // PEM 私钥块（完整块或截断头部）
-    {
-      re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
-      replacement: "[REDACTED_PRIVATE_KEY]",
-    },
     // Authorization: Bearer / Basic ...
     {
       re: /\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s,;'"<>]+/gi,
@@ -59,9 +55,9 @@ const CREDENTIAL_PATTERNS: ReadonlyArray<{ re: RegExp; replacement: string }> =
       re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
       replacement: REDACTED_MARKER,
     },
-    // 常见云厂商与平台密钥前缀
+    // 共享规则集之外的平台专有前缀（仅补充，不复制共享规则字面量）
     {
-      re: /\b(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}|tvly-[A-Za-z0-9_-]{12,}|BSA[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|(?:acf|scim)_[A-Za-z0-9_-]{16,})\b/g,
+      re: /\b(?:tvly-[A-Za-z0-9_-]{12,}|BSA[A-Za-z0-9_-]{16,}|(?:acf|scim)_[A-Za-z0-9_-]{16,})\b/g,
       replacement: REDACTED_MARKER,
     },
     // 内嵌 userinfo 的 URL / DSN（scheme://user:pass@host）
@@ -75,6 +71,25 @@ const CREDENTIAL_PATTERNS: ReadonlyArray<{ re: RegExp; replacement: string }> =
       replacement: `$1${REDACTED_MARKER}$3`,
     },
   ];
+
+/**
+ * 候选 PEM 护甲块（是否私钥由共享实现 `sanitizeSecrets` 裁决）；
+ * 其余凭据前缀与高熵词元同样按词元委托共享实现，避免第二份规则字面量。
+ */
+const PEM_BLOCK_CANDIDATE_RE =
+  /-----BEGIN [^-]*-----[\s\S]*?(?:-----END [^-]*-----|$)/g;
+
+function applyCanonicalCredentialRules(text: string): string {
+  const pemDone = text.replace(PEM_BLOCK_CANDIDATE_RE, (block) =>
+    sanitizeSecrets(block) === "[REDACTED_PEM]"
+      ? "[REDACTED_PRIVATE_KEY]"
+      : block,
+  );
+  return pemDone
+    .split(/(\s+)/)
+    .map((part) => (/^\s+$/.test(part) ? part : sanitizeSecrets(part)))
+    .join("");
+}
 
 /**
  * 归一化单条域名规则：
@@ -316,7 +331,7 @@ export function redactSensitiveText(
   for (const { re, replacement } of CREDENTIAL_PATTERNS) {
     out = out.replace(re, replacement);
   }
-  return out;
+  return applyCanonicalCredentialRules(out);
 }
 
 /** 组合清洗：剥离 HTML → 脱敏凭据 → 限长裁剪。 */
@@ -391,7 +406,8 @@ export function shouldKeepExistingApiKey(
   ) {
     return true;
   }
-  if (existingPlain && trimmed === maskApiKey(existingPlain)) { // constant-time-exempt: 与掩码化后的键值比较，非原始凭据
+  // constant-time-exempt: 与掩码化后的键值比较，非原始凭据
+  if (existingPlain && trimmed === maskApiKey(existingPlain)) {
     return true;
   }
   return false;

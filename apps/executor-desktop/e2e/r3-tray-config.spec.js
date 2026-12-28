@@ -14,6 +14,7 @@
 //
 // 运行（需先 npm run build:main && npm run build:renderer，且进 /tmp/acf-ui-r1/build.lock）：
 //   npx playwright test e2e/r3-tray-*.spec.js --config=e2e/playwright.config.js
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');

@@ -780,6 +780,7 @@ function ActionItemRow({
         return {
           tagColor: 'error' as const,
           accentColor: token.colorError,
+          accentTextColor: token.colorError,
           bgColor: token.colorErrorBg,
           borderColor: token.colorErrorBorder,
           label: bi('紧急', 'Critical'),
@@ -788,6 +789,10 @@ function ActionItemRow({
         return {
           tagColor: 'warning' as const,
           accentColor: token.colorWarning,
+          // 亮面 #b45309 落在 colorWarningBg(#f5ebdc) 上仅 4.26:1；文字档改用
+          // 深一档的琥珀令牌（亮面 #92400e = 6.01:1，暗面 #fcd34d 自适应），
+          // 边条/描边仍用图形色，保持琥珀语义。
+          accentTextColor: 'var(--acf-color-warning-text)',
           bgColor: token.colorWarningBg,
           borderColor: token.colorWarningBorder,
           label: bi('高优', 'High'),
@@ -796,6 +801,7 @@ function ActionItemRow({
         return {
           tagColor: 'processing' as const,
           accentColor: token.colorInfo,
+          accentTextColor: token.colorInfo,
           bgColor: token.colorInfoBg,
           borderColor: token.colorInfoBorder,
           label: bi('中优', 'Medium'),
@@ -804,6 +810,7 @@ function ActionItemRow({
         return {
           tagColor: 'default' as const,
           accentColor: token.colorTextTertiary,
+          accentTextColor: token.colorTextTertiary,
           bgColor: token.colorFillAlter,
           borderColor: token.colorBorderSecondary,
           label: bi('提示', 'Info'),
@@ -873,7 +880,7 @@ function ActionItemRow({
               style={{
                 fontSize: token.fontSizeSM,
                 fontVariantNumeric: 'tabular-nums',
-                color: severityMeta.accentColor,
+                color: severityMeta.accentTextColor,
               }}
             >
               {bi(`涉及 ${item.count} 项`, `${item.count} items`)}
@@ -1711,7 +1718,7 @@ export default function OpsBriefingPage() {
                                   }
                                   style={{
                                     padding: 0,
-                                    height: 'auto',
+                                    minHeight: 24,
                                     fontWeight: 600,
                                     maxWidth: '100%',
                                     overflow: 'hidden',

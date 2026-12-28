@@ -1,0 +1,68 @@
+.wizard-canvas {
+  --wizard-gutter: clamp(12px, 4vw, 24px);
+  padding: clamp(8px, 3vh, 28px) clamp(8px, 3vw, 20px);
+}
+
+.wizard-steps,
+.wizard > .wizard-actions,
+.wizard-welcome-footer {
+  flex-shrink: 0;
+  padding: 12px var(--wizard-gutter);
+}
+
+.wizard-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px var(--wizard-gutter);
+  scroll-padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.wizard-scroll > * + * {
+  margin-top: 16px;
+}
+
+/* Match the rem-sized switch track even if the renderer scales its type. */
+.wizard [data-slot='switch'][data-state='checked'] > span {
+  translate: calc(1.25rem - 3px) 0;
+}
+
+.wizard-source-option .source-probe {
+  margin-top: 6px;
+  max-width: 100%;
+  white-space: normal;
+  border-radius: 6px;
+}
+
+.wizard-source-option:has(:focus-visible),
+.wizard-progress button:focus-visible,
+.wizard-error:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wizard-actions button {
+  min-height: 32px;
+  height: auto;
+  white-space: normal;
+}
+
+@media (max-height: 600px) {
+  .wizard-canvas { padding-block: 8px; }
+  .wizard-scroll { padding-block: 12px; }
+  .wizard-scroll > * + * { margin-top: 12px; }
+  .wizard-steps, .wizard > .wizard-actions, .wizard-welcome-footer { padding-block: 8px; }
+}
+
+@media (max-height: 520px) {
+  .wizard-welcome-brand { display: none; }
+}
+
+@media (max-width: 600px) {
+  .wizard-progress button:not([aria-current]) .wizard-step-label { display: none; }
+  .wizard-progress button[aria-current] { flex: none; padding-inline: 8px; }
+}
+
+@media (max-width: 350px) {
+  .wizard-step-label { display: none; }
+}

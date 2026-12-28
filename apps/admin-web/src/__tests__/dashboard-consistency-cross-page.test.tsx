@@ -209,6 +209,17 @@ describe('Dashboard 跨页口径一致性（用户可验收路径）', () => {
     expect(screen.getByTestId('executions-probe').textContent).toBe(`/executions?project=${PROJECT_UUID}`);
   });
 
+  it('运行中从项目内下钻，执行器保留全局入口，实时卡不伪造历史走势', async () => {
+    mockAll();
+    renderPage(`/dashboard?project=${PROJECT_UUID}`);
+    const running = await screen.findByTestId('kpi-running');
+    const fleet = screen.getByTestId('kpi-fleet');
+    expect(fleet.getAttribute('href')).toBe('/executors');
+    for (const card of [fleet, running]) expect(card.querySelector('.cx-kpi-spark')).toBeNull();
+    fireEvent.click(running);
+    expect(screen.getByTestId('executions-probe').textContent).toBe(`/executions?status=running&project=${PROJECT_UUID}`);
+  });
+
   it('#3 审批卡区分「待审批 N」与「另有卡点单 M」', async () => {
     mockAll(countsFixture({ stalledTotal: 7 }));
     renderPage();

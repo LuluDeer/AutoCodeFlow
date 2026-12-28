@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Optional } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
@@ -109,9 +109,10 @@ export class SopStepDebugService {
     user?: RequestUser,
   ): Promise<DebugSopStepResponseDto> {
     if (dto.dryRunTools === false) {
-      throw new BadRequestException(
-        "单步调试仅允许干跑模式（dryRunTools 必须为 true），禁止触发真实工具执行与生产变更",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "单步调试仅允许干跑模式（dryRunTools 必须为 true），禁止触发真实工具执行与生产变更",
+      });
     }
 
     const trimmedSopId = sopId.trim();
@@ -124,9 +125,9 @@ export class SopStepDebugService {
 
     if (isInlineDraftOnly) {
       if (!hasInlineMarkdown) {
-        throw new BadRequestException(
-          "sopId 为 draft 时必须提供内联 markdown 草稿内容",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "sopId 为 draft 时必须提供内联 markdown 草稿内容",
+        });
       }
       effectiveMarkdown = dto.markdown as string;
       resolvedSopId = "draft";
@@ -147,11 +148,12 @@ export class SopStepDebugService {
 
     if (!step) {
       const available = parsed.steps.map((s) => s.stepKey);
-      throw new BadRequestException(
-        available.length > 0
-          ? `未找到步骤 "${targetStepKey}"（可用步骤：${available.join(", ")}）`
-          : `未找到步骤 "${targetStepKey}"（当前 SOP 正文未解析出任何步骤）`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          available.length > 0
+            ? `未找到步骤 "${targetStepKey}"（可用步骤：${available.join(", ")}）`
+            : `未找到步骤 "${targetStepKey}"（当前 SOP 正文未解析出任何步骤）`,
+      });
     }
 
     const rendered = renderDebugStepPrompt({

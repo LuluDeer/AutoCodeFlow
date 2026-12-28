@@ -185,9 +185,9 @@ function FilesHeader({
   onRefresh,
 }: FilesHeaderProps): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
       <h3 className="text-ui-xs font-semibold uppercase tracking-wider text-fg-muted">{lt('localWb2.files.title')}</h3>
-      <div className="flex items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <div
           className="inline-flex items-center gap-0.5 rounded-md border border-border-subtle bg-sidebar p-0.5"
           role="group"
@@ -197,7 +197,7 @@ function FilesHeader({
           <button
             type="button"
             className={cn(
-              'inline-flex h-5 items-center gap-1 rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+              'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
               subView === 'tree'
                 ? 'bg-card text-fg-primary shadow-2xs'
                 : 'text-fg-muted hover:text-fg-primary',
@@ -207,12 +207,12 @@ function FilesHeader({
             onClick={() => onSubViewChange('tree')}
           >
             <FolderTree className="size-3" aria-hidden="true" />
-            <span>文件树</span>
+            <span className="whitespace-nowrap">文件树</span>
           </button>
           <button
             type="button"
             className={cn(
-              'inline-flex h-5 items-center gap-1 rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+              'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
               subView === 'diff'
                 ? 'bg-card text-fg-primary shadow-2xs'
                 : 'text-fg-muted hover:text-fg-primary',
@@ -222,9 +222,9 @@ function FilesHeader({
             onClick={() => onSubViewChange('diff')}
           >
             <FileDiff className="size-3" aria-hidden="true" />
-            <span>Diff</span>
+            <span className="whitespace-nowrap">Diff</span>
             {diffCount > 0 ? (
-              <span className="rounded-full bg-subtle px-1 text-[10px] font-semibold leading-tight text-fg-secondary tabular-nums">
+              <span className="rounded-full bg-subtle px-1 text-ui-xs font-semibold leading-tight text-fg-secondary tabular-nums">
                 {diffCount}
               </span>
             ) : null}
@@ -232,7 +232,7 @@ function FilesHeader({
           <button
             type="button"
             className={cn(
-              'inline-flex h-5 items-center gap-1 rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+              'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
               subView === 'git'
                 ? 'bg-card text-fg-primary shadow-2xs'
                 : 'text-fg-muted hover:text-fg-primary',
@@ -242,9 +242,9 @@ function FilesHeader({
             onClick={() => onSubViewChange('git')}
           >
             <GitBranch className="size-3" aria-hidden="true" />
-            <span>Git</span>
+            <span className="min-w-[18px] whitespace-nowrap">Git</span>
             {isGitRepo && gitDirtyCount > 0 ? (
-              <span className="rounded-full bg-subtle px-1 text-[10px] font-semibold leading-tight text-fg-secondary tabular-nums">
+              <span className="rounded-full bg-subtle px-1 text-ui-xs font-semibold leading-tight text-fg-secondary tabular-nums">
                 {gitDirtyCount}
               </span>
             ) : null}

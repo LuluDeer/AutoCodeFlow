@@ -705,14 +705,6 @@ export default function ConversationPane({
     { token: rewindResult?.ok ? rewindResult : null, clear: () => setRewindResult(null) },
   ]);
 
-  // Auto-grow composer textarea
-  usePaneEffect(() => {
-    const el = composerInputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 192)}px`;
-  }, [message]);
-
   usePaneEffect(() => {
     setExecutionOpen(false);
     setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
@@ -1474,7 +1466,7 @@ export default function ConversationPane({
       ) : null}
       {decidedItems.length > 0 ? (
         <details className="group text-ui-sm" data-testid="wb-decided-approvals">
-          <summary className="flex min-h-7 cursor-pointer list-none flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md text-fg-muted hover:text-fg-primary select-none focus-visible:ring-2 focus-visible:ring-focus-ring [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-[28px] cursor-pointer list-none flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md text-fg-muted hover:text-fg-primary select-none focus-visible:ring-2 focus-visible:ring-focus-ring [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
             <Shield className="size-3.5" aria-hidden="true" />
             {confirmedApproval && receipt ? (
@@ -1941,7 +1933,7 @@ export default function ConversationPane({
                       {unit.pendingApprovalCount > 0 ? (
                         <button
                           type="button"
-                          className="mt-0.5 inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-warning-soft px-2 text-ui-sm font-medium text-warning hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                          className="mt-0.5 inline-flex min-h-[28px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-warning-soft px-2 text-ui-sm font-medium text-warning hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                           data-testid="wb-turn-activity-pending"
                           title={lt('localWb4.composer.jumpApproval')}
                           onClick={jumpToApprovals}
@@ -2143,20 +2135,6 @@ export default function ConversationPane({
         />
       ) : null}
 
-      {/* D13 消息队列：对话滚动区之后、composer 之前；空队列整块不渲染。 */}
-      {messageQueue && messageQueue.items.length > 0 ? (
-        <div className="wb-message-queue-dock shrink-0 bg-panel px-5 pt-2" data-testid="wb-message-queue-dock">
-          <div className="mx-auto w-full max-w-[740px]">
-            <MessageQueuePanel
-              key={activeSession.id}
-              {...messageQueue}
-              active={active}
-              busy={busy}
-            />
-          </div>
-        </div>
-      ) : null}
-
       {/* Modern Floating/Docked Composer */}
       {(() => {
         const queueCopy = active && messageQueue ? queueComposerCopy({
@@ -2178,9 +2156,21 @@ export default function ConversationPane({
             data-testid={composerMode === 'floating' ? 'wb-composer-floating' : undefined}
             aria-busy={busy}
           >
+            {/* 队列与输入框共享浮动高度测量，避免全屏对话时底部排队项被覆盖。 */}
+            {messageQueue && messageQueue.items.length > 0 ? (
+              <div className="wb-message-queue-dock mx-auto mb-2 w-full max-w-[740px]" data-testid="wb-message-queue-dock">
+                <MessageQueuePanel
+                  key={activeSession.id}
+                  {...messageQueue}
+                  active={active}
+                  busy={busy}
+                  onEmpty={() => composerInputRef.current?.focus()}
+                />
+              </div>
+            ) : null}
             <div
               className={cn(
-                'relative mx-auto w-full max-w-[740px] rounded-2xl border border-border-default bg-elevated px-3 py-2.5 shadow-xs transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-sm',
+                'relative mx-auto w-full max-w-[740px] rounded-2xl border border-border-default bg-elevated px-3 py-2.5 shadow-xs transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-focus-ring has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-focus-ring/15',
                 composerDropActive && 'border-accent ring-2 ring-accent/20',
               )}
               data-testid="wb-composer-drop"
@@ -2272,7 +2262,8 @@ export default function ConversationPane({
 
               <textarea
                 ref={composerInputRef}
-                className="wb-composer-input block max-h-[max(44px,24vh)] w-full resize-none bg-transparent px-1.5 py-1 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
+                className="wb-composer-input block field-sizing-content min-h-[44px] max-h-[clamp(44px,24vh,192px)] w-full resize-none overflow-y-auto bg-transparent px-1.5 py-1 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none focus-visible:shadow-none disabled:opacity-50"
+                style={messageQueue?.items.length ? { maxHeight: 'clamp(48px, 36vh - 104px, 192px)' } : undefined}
                 rows={2}
                 value={message}
                 disabled={!activeSession || busy}

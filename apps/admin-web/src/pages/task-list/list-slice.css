@@ -17,7 +17,7 @@
   font-weight: 600;
 }
 
-.lpx-panel .ant-table-tbody > tr > td {
+.lpx-panel .ant-table-tbody > tr:where(:not(.ant-table-measure-row)) > td {
   padding: 12px 16px !important;
 }
 

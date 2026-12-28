@@ -138,7 +138,7 @@ export const HISTORY_V2_EN = {
   'historyV2.detail.more': 'More actions',
   'historyV2.unknown': 'Unknown',
   'historyV2.missing': '—',
-  'historyV2.count': (n) => `${n} records`,
+  'historyV2.count': (n) => Number(n) === 1 ? '1 record' : `${n} records`,
 } as const satisfies Record<keyof typeof HISTORY_V2_ZH, HistoryV2TextEntry>;
 
 export type HistoryV2TextKey = keyof typeof HISTORY_V2_ZH;

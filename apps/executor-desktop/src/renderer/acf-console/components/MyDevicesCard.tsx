@@ -565,9 +565,9 @@ export function MyDevicesCardBody({
     >
       <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
         <div className="min-w-0">
-          <h3 className="text-ui-base font-semibold tracking-tight text-fg-primary">
+          <h2 className="text-ui-base font-semibold tracking-tight text-fg-primary">
             {tx('myDevices.title')}
-          </h3>
+          </h2>
           <p className="mt-0.5 text-ui-caption leading-relaxed text-fg-muted">
             {tx('myDevices.desc')}
           </p>

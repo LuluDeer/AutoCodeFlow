@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import ApprovalRiskHighlightCard from '../../../components/approvals/ApprovalRiskHighlightCard';
 import { formatDateTime } from '../../../utils/timeFormat';
-import type { ApprovalItem } from '../types';
+import { resolveApprovalSourceLabel, type ApprovalItem } from '../types';
 import { buildApprovalRiskInput } from './approval-risk';
 import { SelfApprovalNotice } from './SelfApprovalNotice';
 
@@ -32,7 +32,7 @@ export function ApprovalDetailDrawer({
   if (!item) return null;
 
   const originPath = item.originPath;
-  const sourceLabel = t(`approvalCenter.source.${item.source}`);
+  const sourceLabel = resolveApprovalSourceLabel(item.source, t);
   const riskInput = buildApprovalRiskInput(item);
 
   return (
@@ -81,13 +81,13 @@ export function ApprovalDetailDrawer({
             {item.employeeId ?? '—'}
           </Descriptions.Item>
           <Descriptions.Item label={t('approvalCenter.drawer.createdAt')}>
-            {formatDateTime(item.createdAt)}
+            {item.createdAt ? formatDateTime(item.createdAt) : '—'}
           </Descriptions.Item>
           <Descriptions.Item label={t('approvalCenter.drawer.expiresAt')}>
             {item.expiresAt ? formatDateTime(item.expiresAt) : '—'}
           </Descriptions.Item>
           <Descriptions.Item label={t('approvalCenter.column.escalation')}>
-            {item.escalationCount > 0 ? (
+            {typeof item.escalationCount === 'number' && item.escalationCount > 0 ? (
               <Tag color="orange">
                 {t('approvalCenter.escalation.badge', {
                   count: item.escalationCount,

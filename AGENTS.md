@@ -64,6 +64,25 @@ make check NO_SYNC=1                         # 跳过 codegraph sync
 - **不要用 `codegraph affected` 决定测试范围**：它按传递依赖扩散，单文件改动也会返回 200+ 个测试（实测 admin-api 527 个），等于全量。
 - 汇报时按 4.4 条标级别：`make check` 只到「单测」这一级，不证明真实进程集成和浏览器路径。
 
+## 2.6 前端视觉与布局验收：先跑 `make ui-audit`，禁止纯肉眼看原图下结论
+
+纯看截图无法稳定检出像素级错位、遮挡、文字截断、角标偏移和首屏以下溢出。凡涉及 `admin-web` 或 `executor-desktop` 的布局、样式、响应式或新页面验收，先构建并跑统一确定性几何探针（25 维检测 + 红/黄/青辅助线叠层图）：
+
+```bash
+make ui-audit-selftest                                  # 校验 25 类正样本 + 负样本 0 误报
+make ui-audit                                           # 双端全量 186 例（离线读 dist，产 artifacts/verification/ui-audit/）
+make ui-audit TARGET=web PAGES=workbench,shift-roster   # 定向页面快速复核
+make ui-audit FAIL_ON=err                               # 门禁模式（存在 err 返回非零）
+make ui-audit EXTENDED=1 INTERACTIONS=1                 # 扩面：+17 个 web 路由 + 桌面二级分区，并打开 Modal/Drawer/Tab/Dropdown 子状态
+make ui-audit LOCALE=en DATA=stress NARROW=1            # 英文长文案 / 极端数据 / 320px 窄屏压力
+make ui-audit SCROLL_SWEEP=1                            # 额外滚动到 50%/100% 检测吸顶碰撞（半透明 sticky 顶栏压字）
+make ui-audit-diff BASE=artifacts/verification/ui-audit-baseline/audit-report.json   # 与基线按 target/page/kind 做差集（err 上升即非零）
+```
+
+- 拿到 `artifacts/verification/ui-audit/audit-summary.md` 与 `shots/*.png` 叠层标注图后，再逐项人工/视觉复核确认真缺陷与误报；不要跳过探针直接看裸截图宣称“布局正常”。
+- **探针口径约定**：`tiny-target` 按 WCAG 2.5.8 的 24×24 CSS px 判；AntD 组合控件（`.ant-select/.ant-picker/.ant-input-affix-wrapper/...`）按**最外层可点控件**量测，内层隐藏/极窄 input 不计；密集可视化网格若满足间距例外，由产品侧在元素上标 `data-audit-target="compact"` 显式退出（必须写明依据，不能拿它糊普通按钮）。`near-misalign` 豁免「负 gutter 整宽条」与「左右间隙差 ≤1px 的对称内缩」。
+- **不要为了让告警变绿而删规则或降阈值**：新检测器必须同时补正样本（坏布局必须命中）与负样本（正确布局 0 命中），并在 `probe.selftest.mjs` 里自检。
+
 ## 3. 子 agent 派发要求
 
 - 主 agent 派发涉及代码的子任务时，必须在任务指令中显式写明「先用 CodeGraph MCP 探查；MCP 不可用则用 `codegraph explore` CLI」。默认不传 `projectPath`（用会话默认项目）；仅查第二个代码库时才给出，且用 `pwd` 现场取绝对路径。不得假设子 agent 会自动发现本文件。

@@ -42,7 +42,7 @@ export function RailChromeFooter({ chrome, collapsed, onToggleCollapse, settings
     <div className="flex w-full items-center gap-1">
         <button
           type="button" onClick={chrome.onCycleTheme} aria-label={themeLabel} title={themeLabel}
-          className="app-no-drag flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+          className="app-no-drag flex h-7 min-h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
         >
           <ThemeIcon className="size-3.5" />
           <span className="truncate">{themeLabel}</span>
@@ -53,7 +53,7 @@ export function RailChromeFooter({ chrome, collapsed, onToggleCollapse, settings
             aria-controls="config-panel" aria-label={settingsLabel} title={settingsLabel}
             onClick={() => chrome.onSelectTab('config')}
             className={cn(
-              'flex size-7 items-center justify-center rounded-md transition-colors cursor-pointer',
+              'flex size-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-md transition-colors cursor-pointer',
               chrome.tab === 'config'
                 ? 'bg-card-selected text-fg-primary'
                 : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
@@ -66,7 +66,7 @@ export function RailChromeFooter({ chrome, collapsed, onToggleCollapse, settings
               type="button" data-testid="sidebar-toggle" onClick={onToggleCollapse}
               aria-label={collapsed ? lt('localWb4.rail.expandSidebar') : lt('localWb4.rail.collapseSidebar')}
               title={collapsed ? lt('localWb4.rail.expandSidebar') : lt('localWb4.rail.collapseSidebar')}
-              className="flex size-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="flex size-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
             >
               {collapsed ? <PanelLeftOpen className="size-3.5" /> : <PanelLeftClose className="size-3.5" />}
             </button>

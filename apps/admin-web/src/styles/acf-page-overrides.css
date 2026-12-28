@@ -123,7 +123,14 @@
   border-bottom: 1px solid var(--acf-color-border);
 }
 .dashboard-title-group { flex: 1; }
-.dashboard-title { margin: 0; color: var(--acf-color-text); font-size: var(--acf-font-2xl); font-weight: var(--acf-fw-bold); }
+.dashboard-title {
+  margin: 0;
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-page-title, 22px);
+  font-weight: var(--acf-fw-semibold);
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
 .dashboard-subtitle { margin-top: var(--acf-space-2); color: var(--acf-color-text-secondary); font-size: var(--acf-font-sm); }
 .dashboard-actions { display: flex; align-items: center; gap: var(--acf-space-3); }
 .dashboard-kpi-grid,

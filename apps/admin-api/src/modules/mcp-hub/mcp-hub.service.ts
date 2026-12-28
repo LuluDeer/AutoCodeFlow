@@ -1,16 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1310 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { type FindOptionsWhere, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
   isApiKeyUser,
@@ -183,9 +177,10 @@ function normalizeAndValidateSlug(raw: unknown): string {
     cleaned.length > MCP_HUB_MAX_SLUG_LENGTH ||
     !MCP_HUB_SLUG_RE.test(cleaned)
   ) {
-    throw new BadRequestException(
-      "slug must be lowercase alphanumeric with optional inner hyphens (1..80 chars).",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "slug must be lowercase alphanumeric with optional inner hyphens (1..80 chars).",
+    });
   }
   return cleaned;
 }
@@ -193,9 +188,9 @@ function normalizeAndValidateSlug(raw: unknown): string {
 function normalizeAndValidateName(raw: unknown): string {
   const cleaned = typeof raw === "string" ? raw.trim() : "";
   if (!cleaned || cleaned.length > MCP_HUB_MAX_NAME_LENGTH) {
-    throw new BadRequestException(
-      `name must be a non-empty string (max ${MCP_HUB_MAX_NAME_LENGTH} chars).`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `name must be a non-empty string (max ${MCP_HUB_MAX_NAME_LENGTH} chars).`,
+    });
   }
   return cleaned;
 }
@@ -205,14 +200,16 @@ function normalizeOptionalDescription(
 ): string | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") {
-    throw new BadRequestException("description must be a string or null.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "description must be a string or null.",
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.length > MCP_HUB_MAX_DESCRIPTION_LENGTH) {
-    throw new BadRequestException(
-      `description must be at most ${MCP_HUB_MAX_DESCRIPTION_LENGTH} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `description must be at most ${MCP_HUB_MAX_DESCRIPTION_LENGTH} characters.`,
+    });
   }
   return trimmed;
 }
@@ -220,22 +217,22 @@ function normalizeOptionalDescription(
 function normalizeServerIdList(raw: unknown): string[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException(
-      "allowedServerIds must be an array of UUIDs.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "allowedServerIds must be an array of UUIDs.",
+    });
   }
   if (raw.length > MCP_HUB_MAX_ALLOWED_SERVERS) {
-    throw new BadRequestException(
-      `allowedServerIds may contain at most ${MCP_HUB_MAX_ALLOWED_SERVERS} entries.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `allowedServerIds may contain at most ${MCP_HUB_MAX_ALLOWED_SERVERS} entries.`,
+    });
   }
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string" || !isUuidShape(item.trim())) {
-      throw new BadRequestException(
-        "Each allowedServerIds entry must be a valid UUID.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Each allowedServerIds entry must be a valid UUID.",
+      });
     }
     const normalized = item.trim();
     const key = normalized.toLowerCase();
@@ -254,26 +251,28 @@ function normalizeGlobList(
 ): string[] {
   if (raw === undefined) return [...defaultValue];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException(`${fieldName} must be an array of strings.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be an array of strings.`,
+    });
   }
   if (raw.length > MCP_HUB_MAX_GLOBS) {
-    throw new BadRequestException(
-      `${fieldName} may contain at most ${MCP_HUB_MAX_GLOBS} entries.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} may contain at most ${MCP_HUB_MAX_GLOBS} entries.`,
+    });
   }
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string") {
-      throw new BadRequestException(
-        `Each ${fieldName} entry must be a non-empty string.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Each ${fieldName} entry must be a non-empty string.`,
+      });
     }
     const trimmed = item.trim();
     if (!trimmed || trimmed.length > MCP_HUB_MAX_GLOB_LENGTH) {
-      throw new BadRequestException(
-        `Each ${fieldName} entry must be 1..${MCP_HUB_MAX_GLOB_LENGTH} characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Each ${fieldName} entry must be 1..${MCP_HUB_MAX_GLOB_LENGTH} characters.`,
+      });
     }
     const key = trimmed.toLowerCase();
     if (!seen.has(key)) {
@@ -298,9 +297,9 @@ function validateBoundedInt(
     raw < min ||
     raw > max
   ) {
-    throw new BadRequestException(
-      `${fieldName} must be an integer between ${min} and ${max}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be an integer between ${min} and ${max}.`,
+    });
   }
   return raw;
 }
@@ -310,7 +309,9 @@ function normalizeOptionalProjectId(
 ): string | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-    throw new BadRequestException("projectId must be a valid UUID or null.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "projectId must be a valid UUID or null.",
+    });
   }
   return raw.trim();
 }
@@ -359,7 +360,9 @@ export class McpHubService {
     }
     if (typeof query.projectId === "string" && query.projectId.trim()) {
       if (!isUuidShape(query.projectId.trim())) {
-        throw new BadRequestException("projectId must be a valid UUID.");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "projectId must be a valid UUID.",
+        });
       }
       where.projectId = query.projectId.trim();
     }
@@ -430,9 +433,9 @@ export class McpHubService {
 
     const existing = await this.profileRepo.findOne({ where: { slug } });
     if (existing) {
-      throw new ConflictException(
-        `MCP Hub profile with slug "${slug}" already exists.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `MCP Hub profile with slug "${slug}" already exists.`,
+      });
     }
 
     const entity = this.profileRepo.create({
@@ -456,9 +459,9 @@ export class McpHubService {
       saved = await this.profileRepo.save(entity);
     } catch (err) {
       if (isPgUniqueViolation(err)) {
-        throw new ConflictException(
-          `MCP Hub profile with slug "${slug}" already exists.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `MCP Hub profile with slug "${slug}" already exists.`,
+        });
       }
       throw err;
     }
@@ -506,9 +509,9 @@ export class McpHubService {
         where: { slug: nextSlug },
       });
       if (conflict && conflict.id !== existing.id) {
-        throw new ConflictException(
-          `MCP Hub profile with slug "${nextSlug}" already exists.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `MCP Hub profile with slug "${nextSlug}" already exists.`,
+        });
       }
     }
 
@@ -580,9 +583,9 @@ export class McpHubService {
       saved = await this.profileRepo.save(existing);
     } catch (err) {
       if (isPgUniqueViolation(err)) {
-        throw new ConflictException(
-          `MCP Hub profile with slug "${nextSlug}" already exists.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `MCP Hub profile with slug "${nextSlug}" already exists.`,
+        });
       }
       throw err;
     }
@@ -653,16 +656,16 @@ export class McpHubService {
       where: { slug: normalizedSlug },
     });
     if (!profile) {
-      throw new NotFoundException(
-        `MCP Hub profile "${normalizedSlug}" not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `MCP Hub profile "${normalizedSlug}" not found.`,
+      });
     }
 
     const allowed = await this.canAccessProject(profile.projectId, user);
     if (!allowed) {
-      throw new NotFoundException(
-        `MCP Hub profile "${normalizedSlug}" not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `MCP Hub profile "${normalizedSlug}" not found.`,
+      });
     }
 
     const servers = await this.loadEnabledProjectionServers();
@@ -1261,11 +1264,15 @@ export class McpHubService {
 
   private async requireProfileById(id: string): Promise<McpHubProfile> {
     if (!isUuidShape(id)) {
-      throw new BadRequestException("Profile id must be a valid UUID.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Profile id must be a valid UUID.",
+      });
     }
     const row = await this.profileRepo.findOne({ where: { id } });
     if (!row) {
-      throw new NotFoundException(`MCP Hub profile "${id}" not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `MCP Hub profile "${id}" not found.`,
+      });
     }
     return row;
   }

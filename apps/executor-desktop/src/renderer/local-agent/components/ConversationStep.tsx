@@ -386,7 +386,7 @@ export function ConversationMessage({
         <button
           type="button"
           className={cn(
-            'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            'inline-flex min-h-[var(--control-h-sm)] shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
             copied ? 'text-success' : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
           )}
           onClick={handleCopyMessage}
@@ -654,7 +654,7 @@ export function ConversationApprovalCard({
               {hasTechnical ? (
                 <button
                   type="button"
-                  className="inline-flex min-h-7 items-center gap-0.5 rounded text-ui-sm text-fg-secondary transition-colors hover:text-fg-primary cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring"
+                  className="inline-flex min-h-[28px] items-center gap-0.5 rounded text-ui-sm text-fg-secondary transition-colors hover:text-fg-primary cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring"
                   aria-expanded={techOpen}
                   onClick={() => setTechOpen((v) => !v)}
                 >
@@ -670,7 +670,7 @@ export function ConversationApprovalCard({
             <label
               data-wb-approval-row="reason"
               className={cn(
-                'flex min-h-8 min-w-0 flex-[1_1_13rem] cursor-text items-center gap-2 rounded-md border px-2.5 transition-colors focus-within:ring-2 focus-within:ring-focus-ring',
+                'flex min-h-[28px] min-w-0 flex-[1_1_13rem] cursor-text items-center gap-2 rounded-md border px-2.5 transition-colors focus-within:ring-2 focus-within:ring-focus-ring',
                 selectedIndex === 3 ? 'border-danger/50 bg-danger-soft' : 'border-border-default bg-surface',
               )}
             >
@@ -700,7 +700,7 @@ export function ConversationApprovalCard({
                     cancelDeny();
                   }
                 }}
-                className="min-w-0 flex-1 bg-transparent text-ui-sm text-fg-primary placeholder:text-fg-muted focus:outline-none disabled:opacity-50"
+                className="h-7 min-h-[28px] min-w-0 flex-1 bg-transparent text-ui-sm text-fg-primary placeholder:text-fg-muted focus:outline-none disabled:opacity-50"
               />
             </label>
             <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -714,7 +714,7 @@ export function ConversationApprovalCard({
                 type="button"
                 variant={decision === 'deny' ? 'danger' : 'secondary'}
                 size="sm"
-                className="wb-approval-deny-btn min-h-8 rounded-md px-3"
+                className="wb-approval-deny-btn min-h-[28px] rounded-md px-3"
                 disabled={acting}
                 aria-busy={acting}
                 title={decision === 'deny' ? t('localWb.approval.denyConfirm') : messageRenderT('messageRender.shortcutDeny')}
@@ -731,7 +731,7 @@ export function ConversationApprovalCard({
                   type="button"
                   variant="primary"
                   size="sm"
-                  className="wb-approval-grant-btn min-h-8 rounded-md px-3"
+                  className="wb-approval-grant-btn min-h-[28px] rounded-md px-3"
                   disabled={acting}
                   aria-busy={acting}
                   title={messageRenderT('messageRender.shortcutGrant')}

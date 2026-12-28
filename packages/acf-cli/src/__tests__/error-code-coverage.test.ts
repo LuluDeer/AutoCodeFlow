@@ -266,6 +266,21 @@ const UNCLASSIFIED_BASELINE = new Set<string>([
   'WORK_SCHEDULE_WRITE_FAILED',
   'WORKBENCH_PIN_DUPLICATE',
   'WORKBENCH_PIN_LIMIT_EXCEEDED',
+  // —— 2026-12-28（全量错误码化迁移新增的状态级兜底码与 two 域码）──────
+  // STATUS_* 是「状态级透传码」：message 由原内置异常的文案逐字透传
+  // （{{detail}}），每处调用语义不同，6 类规则若按码名硬归类会给出与具体
+  // 错误无关的误导性动作；同理 CREW_WRITE_SCOPE_COLLISION 是并发写作用域
+  // 冲突（需调依赖关系/写作用域，不是简单「重读一次」），EPHEMERAL_* 是
+  // 无痕会话 AI 模型/路由/持久化装配缺失（配置面动作，非调用方改参可解）。
+  // ⇒ 沿用既有「未知码好过错建议」口径显式登记，待后续按域细化码时再逐条收敛。
+  'CREW_WRITE_SCOPE_COLLISION',
+  'EPHEMERAL_AI_INVOCATION_FAILED',
+  'EPHEMERAL_AI_UNAVAILABLE',
+  'EPHEMERAL_PROMOTE_UNAVAILABLE',
+  'STATUS_BAD_REQUEST',
+  'STATUS_INTERNAL_ERROR',
+  'STATUS_SERVICE_UNAVAILABLE',
+  'STATUS_UNPROCESSABLE',
 ]);
 
 function loadCatalogCodes(): string[] {

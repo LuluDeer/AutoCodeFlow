@@ -852,7 +852,7 @@ describe('MemoryCrystallizerPanel integration behavior', () => {
     });
     expect(screen.getByText('Decay Half-Life')).toBeTruthy();
     expect(
-      screen.getByTestId('crystallizer-preview-archive-btn').textContent,
+      (await screen.findByTestId('crystallizer-preview-archive-btn')).textContent,
     ).toContain('Preview Stale Archive (Dry-Run)');
   });
 });

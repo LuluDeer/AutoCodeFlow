@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 985 个操作，覆盖 810 个路径。
+共 1520 个操作，覆盖 1253 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1682,6 +1682,26 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/access-reviews/{id}/complete` | 完成复核：active→completed（仅 ADMIN） |
 | POST | `/access-reviews/{id}/items/{itemId}/decision` | 单项裁决 keep / revoke（仅 ADMIN） |
 | POST | `/access-reviews/{id}/start` | 启动复核：draft→active 并快照全部生效授权（仅 ADMIN） |
+| GET | `/admin/llm-gateway/catalog/bundled` | 读取离线内置模型能力目录、分时费率模板与当前生效时段 |
+| GET | `/admin/llm-gateway/catalog/my-limits` | 自助查询当前登录用户本人 API Key 的网关速率、并发与预算限额 |
+| POST | `/admin/llm-gateway/catalog/sync` | 比对已配置模型与内置能力目录并执行预览或落库同步（严格保护 lockedByAdmin 条目） |
+| POST | `/admin/llm-gateway/catalog/tariff-preview` | 计算指定模型与用量在基准与分时错峰窗口下的精确微美元费用预览 |
+| GET | `/admin/llm-gateway/credential-pool/keys` | 列出所有 LLM 凭据池条目（仅掩码/指纹）、实时 RPM/TPM 利用率、熔断状态与 Provider 汇总 |
+| POST | `/admin/llm-gateway/credential-pool/keys` | 新增 LLM Provider 池化凭据（AES-256-GCM 加密落库，仅返回掩码与指纹） |
+| DELETE | `/admin/llm-gateway/credential-pool/keys/{id}` | 删除池化凭据并清理其内存配额滑窗（写审计日志） |
+| PATCH | `/admin/llm-gateway/credential-pool/keys/{id}` | 更新池化凭据配额/权重/优先级/启停状态或在线轮换 API Key（写审计日志） |
+| POST | `/admin/llm-gateway/credential-pool/keys/{id}/reset-circuit` | 人工闭合熔断器、清除冷却时间与连续失败计数（写审计日志） |
+| POST | `/admin/llm-gateway/credential-pool/simulate-route` | 干跑路由模拟器：预览选定 Key、KV-Cache 亲和命中、备选切换链及跳过原因（不产生副作用） |
+| GET | `/admin/llm-gateway/fallback-simulator/pareto` | 计算活跃配置与内置目录模型的 2D/3D 成本-延迟-能力帕累托最优前沿 |
+| POST | `/admin/llm-gateway/fallback-simulator/run` | 执行只读多 Provider 故障演练（不修改配置、不影响流量、不触发外部 LLM 调用） |
+| POST | `/admin/llm-gateway/prompt-cache-advisor/analyze-prefix` | 检测系统提示词、工具声明与轮次间隔中的 6 类 KV-Cache 破坏反模式并输出重排方案与月度省费估算 |
+| GET | `/admin/llm-gateway/prompt-cache-advisor/report` | 聚合 ai_usage_ledger 的 KV-Cache 命中率、实际节省与错失节省（按 Provider 与模型拆分，fail-open） |
+| GET | `/admin/llm-gateway/shadow/reports` | 查询 LLM 网关影子流量并排对照报告（P50/P95 延迟、节省率、一致性与错误率） |
+| GET | `/admin/llm-gateway/shadow/rules` | 列出 LLM 网关影子镜像规则（支持按别名与启停状态筛选） |
+| POST | `/admin/llm-gateway/shadow/rules` | 创建 LLM 网关影子镜像规则（仅 ADMIN，写审计日志） |
+| DELETE | `/admin/llm-gateway/shadow/rules/{id}` | 删除 LLM 网关影子镜像规则及关联样本（仅 ADMIN，写审计日志） |
+| PATCH | `/admin/llm-gateway/shadow/rules/{id}` | 更新或启停 LLM 网关影子镜像规则（仅 ADMIN，写审计日志） |
+| POST | `/admin/llm-gateway/shadow/rules/{id}/record-sample` | 写入单次主/影子并排对照样本（强制脱敏差异预览、校验每日预算上限与过期并按需自动暂停，仅 ADMIN） |
 | POST | `/agent-collab/assignments/{id}/candidate-package` | - |
 | POST | `/agent-collab/assignments/{id}/clarifications/ack` | - |
 | POST | `/agent-collab/assignments/{id}/complete` | - |
@@ -1704,6 +1724,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/agent-evals/cases/{id}` | 更新评测用例（所属评测集创建者或管理员） |
 | GET | `/agent-evals/datasets` | 分页列出可见评测集（team 全员可见 + private 仅创建者/管理员） |
 | POST | `/agent-evals/datasets` | 新建评测集（登录用户；名称全局唯一） |
+| POST | `/agent-evals/datasets/{datasetId}/import-from-session` | 从脱敏生产会话收获回归评测用例（支持 dryRun 预览） |
 | DELETE | `/agent-evals/datasets/{id}` | 删除评测集（创建者或管理员；事务级联删用例/运行/结果） |
 | GET | `/agent-evals/datasets/{id}` | 读取评测集详情（含用例数与最近运行摘要） |
 | PATCH | `/agent-evals/datasets/{id}` | 更新评测集（创建者或管理员） |
@@ -1715,24 +1736,53 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent-evals/runs` | 分页列出运行（按评测集可见性过滤；可按 datasetId / status 收窄） |
 | GET | `/agent-evals/runs/{id}` | 读取运行详情（含逐条结果快照与提交状态） |
 | POST | `/agent-evals/runs/{id}/cancel` | 取消运行（运行创建者或管理员；running → cancelled） |
+| GET | `/agent-evals/runs/{runId}/failure-taxonomy` | 获取单次评测运行的失败根因 Pareto 分析报告（纯确定性、零 LLM 成本） |
 | PATCH | `/agent-evals/runs/{runId}/results/{resultId}` | 提交单条评测结果（运行创建者或管理员） |
 | GET | `/agent-evals/schedules` | 列出可见评测集的评测定时计划 |
 | POST | `/agent-evals/schedules` | 新建评测定时计划（评测集创建者或管理员） |
 | DELETE | `/agent-evals/schedules/{id}` | 删除评测定时计划（评测集创建者或管理员） |
 | PATCH | `/agent-evals/schedules/{id}` | 更新评测定时计划（评测集创建者或管理员） |
+| GET | `/agent-evals/taxonomy/categories` | 获取评测失败根因分类目录与对应修复模式（8 类标准桶 + other） |
 | POST | `/agent-feedback` | 提交 / 更新自己对某条 AI 回答的反馈 |
 | DELETE | `/agent-feedback/{id}` | 删除自己的反馈 |
 | GET | `/agent-feedback/mine` | 查询自己的反馈（可按会话过滤，按时间倒序） |
 | GET | `/agent-feedback/recent` | 管理面：最近反馈（含评论，已脱敏并按 500 字截断） |
 | GET | `/agent-feedback/stats` | 管理面：AI 回答质量统计（总量 / 好评率 / 按天 / 按员工 / 按模型 / 差评原因） |
+| GET | `/agent-followups/todos` | 列出当前用户的跨会话跟进待办（支持扁平或按组折叠，按状态/员工/负责方过滤） |
+| POST | `/agent-followups/todos` | 创建跟进待办（携带 dedupeKey 时自动执行打开态去重与 14d 交接 / 30d 忽略抑制） |
+| DELETE | `/agent-followups/todos/{id}` | 软忽略跟进待办（置为 dismissed 并写入 30 天去重抑制窗口） |
+| POST | `/agent-followups/todos/{id}/handover` | 一键交接给数字员工（写 14 天去重窗口并返回工作台预填载荷，绝不自动发送） |
+| PATCH | `/agent-followups/todos/{id}/status` | 更新跟进待办状态（open / done / handed_over / dismissed），并按需写入抑制窗口 |
+| GET | `/agent-followups/wakes` | 列出会话自唤醒计划（支持按 sessionId / status 过滤） |
+| POST | `/agent-followups/wakes` | 调度有界会话自唤醒（强制 1 分钟..30 天、单会话最多 5 条、连续接力上限 24 次） |
+| DELETE | `/agent-followups/wakes/{id}` | 取消尚处于 scheduled 状态的会话自唤醒计划 |
+| POST | `/agent-followups/wakes/reset-relay/{sessionId}` | 在人工发送消息后复位指定会话的连续自唤醒接力计数 |
+| GET | `/agent-plan/cards/{cardId}/checklist` | 查看计划卡逐步骤检查清单与收紧后的允许工具列表 |
+| POST | `/agent-plan/cards/{cardId}/step-decisions` | 提交计划卡逐步骤勾选审批、跳过与说明修订决定 |
+| PATCH | `/agent-plan/cards/{cardId}/steps/{stepId}/progress` | 更新单个已批准计划步骤的实时执行进度 |
 | GET | `/agent-plan/cards/{id}` | 查看计划卡详情 |
 | POST | `/agent-plan/cards/{id}/approve` | 批准计划卡并绑定授权范围 |
 | POST | `/agent-plan/cards/{id}/reject` | 驳回计划卡（proposed → rejected） |
 | GET | `/agent-plan/sessions/{sessionId}/active` | 查询会话当前活跃计划卡与授权快照摘要 |
 | POST | `/agent-plan/sessions/{sessionId}/enter` | 进入计划模式并创建计划卡 |
 | POST | `/agent-plan/sessions/{sessionId}/exit` | 退出计划模式并恢复原会话模式 |
+| POST | `/agent-topic-bus/publish` | 向内部 Agent 主题总线发布事件（支持 dryRun 试运行） |
+| GET | `/agent-topic-bus/subscriptions` | 列出声明式内部 Agent 主题订阅列表 |
+| POST | `/agent-topic-bus/subscriptions` | 创建声明式内部 Agent 主题订阅并记录审计日志（仅 ADMIN） |
+| DELETE | `/agent-topic-bus/subscriptions/{id}` | 删除声明式内部 Agent 主题订阅并记录审计日志（仅 ADMIN） |
+| PATCH | `/agent-topic-bus/subscriptions/{id}` | 更新声明式内部 Agent 主题订阅并记录审计日志（仅 ADMIN） |
+| POST | `/agent-topic-bus/subscriptions/{id}/simulate` | 无副作用干跑模拟单条主题订阅的命中判定与提示词渲染 |
 | GET | `/agent/approvals/pending` | 列出待我审批单（含总数、截断与降级标记） |
+| POST | `/agent/arena/compare` | 多模型并行对比竞技场（支持盲测洗牌与 2..4 路零副作用并排推理） |
+| GET | `/agent/arena/leaderboard` | 获取企业多模型确定性 Elo 排行榜与紧凑两两交锋胜负矩阵 |
+| POST | `/agent/arena/runs/{runId}/reveal` | 不投票直接揭晓盲测对比的真实模型身份 |
+| POST | `/agent/arena/runs/{runId}/vote` | 为单次竞技场对比提交成对投票，自动揭晓模型身份并返回即时 Elo 变化 |
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
+| POST | `/agent/context-pins/pack-preview` | 多窗口上下文智能装箱模拟（32k / 64k / 128k / 200k） |
+| GET | `/agent/context-pins/sessions/{sessionId}/breakdown` | 查看会话 8 层上下文 token 拆解、置顶项与多窗口存活汇总 |
+| PUT | `/agent/context-pins/sessions/{sessionId}/pins` | 原子更新会话置顶上下文列表（零迁移，上限 20 项，自动脱敏） |
+| POST | `/agent/context-tools/search-bm25` | 零依赖 Okapi BM25 延迟 MCP 工具检索（含嵌套 Schema 索引与拼写建议） |
+| POST | `/agent/context-tools/sessions/{sessionId}/microcompact-preview` | Stage-1 无损微压缩干跑预览（零 LLM、只读、严格保留错误与置顶步骤） |
 | GET | `/agent/deliveries` | 列出本人名下的定时投递任务 |
 | DELETE | `/agent/deliveries/{id}` | 删除定时投递任务 |
 | GET | `/agent/deliveries/{id}` | 读取定时投递任务详情 |
@@ -1740,7 +1790,20 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/deliveries/{id}/pause` | 暂停定时投递任务 |
 | POST | `/agent/deliveries/{id}/resume` | 恢复定时投递任务 |
 | POST | `/agent/deliveries/{id}/run-now` | 手动立即触发一次定时投递 |
+| GET | `/agent/durable-approvals` | 分页查询持久化审批票据（ADMIN 全量，普通用户仅限本人签发或有管理权的作用域） |
+| POST | `/agent/durable-approvals` | 签发有界持久化审批票据（最长 24 小时、最多 100 次；禁止 dangerous 跨会话与危险 shell 参数） |
+| POST | `/agent/durable-approvals/{id}/revoke` | 撤销指定持久化审批票据（签发人、作用域属主或 ADMIN 可操作，幂等） |
+| POST | `/agent/ephemeral/sessions` | 创建临时无痕（Incognito / Ephemeral）零落库会话 |
+| DELETE | `/agent/ephemeral/sessions/{token}` | 立即零化并擦除无痕会话 |
+| GET | `/agent/ephemeral/sessions/{token}` | 读取无痕会话内存快照（属主或 ADMIN 可见） |
+| POST | `/agent/ephemeral/sessions/{token}/messages` | 向无痕会话发送消息（零落库、禁用工具与记忆提取） |
+| POST | `/agent/ephemeral/sessions/{token}/promote` | 将无痕会话显式转正为持久化 AgentSession + AgentStep |
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
+| POST | `/agent/goal-controller/{sessionId}/evaluate-turn` | 评估最新一轮回复并决定是否入队下一自主轮次 |
+| POST | `/agent/goal-controller/{sessionId}/nudge` | 写入运行中人工微调指令（不污染原始对话历史） |
+| POST | `/agent/goal-controller/{sessionId}/start` | 显式确认并启动自主目标多轮执行 |
+| GET | `/agent/goal-controller/{sessionId}/status` | 读取会话自主目标执行状态、轮次/墙钟余量与最近判定 |
+| POST | `/agent/goal-controller/{sessionId}/stop` | 安全停用自主目标续航（auto_continue = false） |
 | GET | `/agent/grants` | 列出活跃的会话级审批授权（全局，只读） |
 | GET | `/agent/grants/export` | 导出活跃的会话级审批授权为 CSV（全局，只读） |
 | GET | `/agent/hooks` | 列出 Agent 生命周期钩子 配置 |
@@ -1752,18 +1815,41 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
 | GET | `/agent/kill-switch` | 读取 Agent 全局紧急停机闸状态（任何登录用户） |
 | POST | `/agent/kill-switch` | 设置 Agent 全局紧急停机闸（仅 ADMIN） |
+| GET | `/agent/kill-switch/active` | 读取当前生效的停机闸摘要（管理台顶部红条实时展示） |
 | POST | `/agent/kill-switch/resume` | 恢复 Agent 全局紧急停机闸（仅 ADMIN） |
+| GET | `/agent/models/available` | 查询当前可用的 AI 模型与标准档位（fast / balanced / reasoning）清单，用于工作台受控模型选择器 |
 | GET | `/agent/north-star/metrics` | 北极星双口径周报（严格 business_confirmed + 代理值，绝不混用） |
+| POST | `/agent/plan-crew/cards/{cardId}/dispatch-crew` | 受控将已批准计划卡步骤按依赖波次派发为协作任务板条目 |
+| POST | `/agent/plan-crew/sessions/{sessionId}/edit-fork` | 行内编辑历史用户消息并创建分支会话（原会话零修改） |
+| GET | `/agent/plan-crew/sessions/{sessionId}/mind-map-footer` | 读取会话探索图与有界实时调查注脚（默认 ≤300 tokens） |
+| POST | `/agent/plan-crew/sessions/{sessionId}/mind-map/ops` | 工作台操作员直接变更会话探索图（新增假设分支或更新节点状态） |
 | GET | `/agent/policy/snapshot` | 读取当前审批策略快照（布尔开关 + 同源策略指纹） |
+| POST | `/agent/ptc/dry-run` | 只读代码模式批量工具编排干跑沙箱（零副作用、零写库） |
+| GET | `/agent/replay-fixtures/export/{sessionId}` | 导出确定性脱敏会话回放夹具（acf-replay-fixture/v1） |
+| POST | `/agent/replay-fixtures/verify` | 无密钥 CI 离线回放夹具回归校验（零 LLM 调用、零副作用） |
+| POST | `/agent/safety/classify-shell` | 深度 Argv/Flag 零 I/O 只读 Shell 命令分类（含不可覆盖黑名单预检） |
+| POST | `/agent/safety/validate-output` | 严格 JSON Schema（Draft 2020-12 子集）结构化输出校验与修复提示构造 |
 | GET | `/agent/session-auto-resume/candidates` | 按当前 policy 列出可恢复的会话候选（只读） |
 | POST | `/agent/session-auto-resume/continue-all` | 继续全部：对给定（缺省当前全部）候选执行自动续跑 |
+| POST | `/agent/session-auto-resume/continue-batch` | 批量继续：按会话 ID 或候选列表一键批量续跑（供恢复提示条调用） |
 | POST | `/agent/session-auto-resume/dismiss` | 不再继续：把该会话的未结算恢复标记置为已结算 |
-| GET | `/agent/session-auto-resume/policy` | 读取会话自动恢复策略（policy/settleMs/concurrency） |
+| POST | `/agent/session-auto-resume/dismiss-batch` | 批量放弃：按会话 ID 列表（省略则放弃全部候选）一键批量结算恢复标记 |
+| GET | `/agent/session-auto-resume/policy` | 读取会话自动恢复策略（policy/unsettledPolicy/settleMs/settleWindowMs/concurrency） |
 | POST | `/agent/session-auto-resume/scan` | 手动触发一轮会话自动恢复扫描 |
+| GET | `/agent/session-bookmarks` | 列出当前用户的会话置顶 / 星标 / 自定义标签记录及聚合标签计数 |
+| POST | `/agent/session-bookmarks/batch-tag` | 批量为最多 50 个会话追加或移除自定义标签 |
 | GET | `/agent/session-deliverables/{sessionId}` | 列出本会话全部轮次的交付物摘要（按轮聚合，不回文件清单） |
 | GET | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}` | 读取某轮交付物与工作区变更摘要 |
 | POST | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}/changes` | 记录本轮工作区变更摘要 |
 | POST | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}/declared` | 记录 present 工具声明的本轮交付文件 |
+| GET | `/agent/session-folders` | 列出当前用户可见的全部会话文件夹（附 sessionCount 与 sessionIds 映射） |
+| POST | `/agent/session-folders` | 创建会话文件夹（私有或团队共享，支持工作区上下文配置） |
+| DELETE | `/agent/session-folders/{id}` | 删除会话文件夹（仅解除关联，绝不删除会话本身） |
+| PATCH | `/agent/session-folders/{id}` | 更新会话文件夹（重命名 / 改色 / 换图标 / 改排序 / 改绑定项目 / 上下文配置） |
+| PATCH | `/agent/session-folders/{id}/context` | 更新会话文件夹的可继承工作区上下文配置 |
+| GET | `/agent/session-folders/{id}/effective-context` | 获取文件夹解析后的可继承上下文快照 |
+| POST | `/agent/session-folders/{id}/sessions` | 批量放入会话到文件夹（可选 moveFromFolderId 支持拖拽移动） |
+| DELETE | `/agent/session-folders/{id}/sessions/{sessionId}` | 从文件夹移出单条会话（仅解除关联，绝不删除会话本身） |
 | DELETE | `/agent/session-goal/{sessionId}` | 清除会话级目标（revision CAS 删除） |
 | GET | `/agent/session-goal/{sessionId}` | 读取会话级目标（无目标返回 null） |
 | PATCH | `/agent/session-goal/{sessionId}` | 更新会话级目标的 objective / maxGoalRounds（CAS） |
@@ -1776,6 +1862,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/session-goal/{sessionId}/resume` | 恢复会话级目标：paused \| blocked → active |
 | GET | `/agent/session-mind-map/{sessionId}` | 读取会话的探索图（目标、节点与连线） |
 | POST | `/agent/session-mind-map/{sessionId}/ops` | 按顺序应用一批探索图操作并返回最新图 |
+| GET | `/agent/session-profiler/{sessionId}` | 获取会话执行火焰图、工具瓶颈榜、Token/缓存曲线与优化建议（只读、零迁移） |
+| GET | `/agent/session-profiler/{sessionId}/export` | 导出会话执行火焰图与工具瓶颈剖析报告（脱敏 Markdown + JSON 摘要 + SHA-256） |
 | GET | `/agent/session-query/search` | 跨会话消息全文检索 |
 | POST | `/agent/session-query/sessions/{id}/sync` | 重建单个会话的检索文档 |
 | GET | `/agent/session-references` | 列出目标会话的跨会话引用（createdAt 倒序） |
@@ -1804,18 +1892,22 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/grant` | 批准 Agent 审批单并恢复会话 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
 | POST | `/agent/sessions/{id}/assign` | 交接 Agent 会话只读归属（或清空交接人） |
+| GET | `/agent/sessions/{id}/branches` | 列出会话及其父会话 / 所有可见同源兄弟分支摘要 |
 | POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
 | GET | `/agent/sessions/{id}/checkpoints` | 列出会话的检查点（createdAt 倒序） |
 | POST | `/agent/sessions/{id}/checkpoints` | 为会话创建一个步级检查点（快照当前 steps） |
 | GET | `/agent/sessions/{id}/checkpoints/{checkpointId}` | 查看单个检查点（含 snapshotJson） |
-| POST | `/agent/sessions/{id}/checkpoints/fork` | 从当前状态或某个检查点 fork 前缀到新会话（原会话零改动） |
+| POST | `/agent/sessions/{id}/checkpoints/fork` | 从当前状态、任意步切片（upToStepSeq）或某个检查点 fork 前缀到新会话（原会话零改动） |
 | POST | `/agent/sessions/{id}/checkpoints/rewind` | 从检查点 rewind：新会话承载该时点的快照前缀，原会话零改动 |
 | GET | `/agent/sessions/{id}/compactions` | 列出某会话的上下文压缩账本 |
 | POST | `/agent/sessions/{id}/compactions/run` | 触发一次上下文压缩判定（达到阈值才写账本） |
 | GET | `/agent/sessions/{id}/context-folds` | 读取某会话的运行中上下文折叠账本（只读，最近 N 条） |
 | GET | `/agent/sessions/{id}/context-pressure` | 获取 Agent 会话的上下文压力投影 |
+| POST | `/agent/sessions/{id}/crystallize` | 将任意数字员工 / Agent 对话一键蒸馏为参数化 SOP 草稿或默认禁用态的个人自动化规则 |
 | POST | `/agent/sessions/{id}/deliveries` | 为会话创建定时投递任务 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
+| GET | `/agent/sessions/{id}/export/html` | 导出 Agent 会话可读报告（自包含可打印 HTML） |
+| GET | `/agent/sessions/{id}/export/markdown` | 导出 Agent 会话可读报告（Markdown） |
 | GET | `/agent/sessions/{id}/grant-revocations` | 列出会话内撤销会话级免审授权的审计历史（只读） |
 | GET | `/agent/sessions/{id}/grants` | 列出会话内生效的免审授权（只读） |
 | POST | `/agent/sessions/{id}/grants/{approvalKey}/revoke` | 撤销会话内生效的免审授权（收回同参免审通行证） |
@@ -1827,11 +1919,50 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/sessions/{id}/stream` | Agent 会话事件 SSE 流 |
 | GET | `/agent/sessions/{id}/subagents` | 列出指定会话的直接子代理 |
 | POST | `/agent/sessions/{id}/subagents` | 在指定会话下派生子代理 |
+| GET | `/agent/sessions/{id}/subagents/tree` | 查询指定会话的子代理父子拓扑树（状态、回报态与耗时） |
 | POST | `/agent/sessions/{id}/subagents/wait` | 等待指定会话的全部直接子代理（聚合） |
 | GET | `/agent/sessions/{id}/tool-calls/{rowId}/timeline` | 工具调用的状态迁移时间线 |
+| GET | `/agent/sessions/{sessionId}/ask-user` | 列举指定会话的结构化提问卡片（待回答与已回答，含计数） |
+| POST | `/agent/sessions/{sessionId}/ask-user/{promptId}/answer` | 提交结构化提问卡片的回答（原子冻结防双答，并自动唤醒等待中会话） |
+| GET | `/agent/sessions/{sessionId}/attachments` | 列出当前会话附件（仅元信息与预览标记，不含大正文） |
+| POST | `/agent/sessions/{sessionId}/attachments` | 上传/保存会话附件（支持 JSON content/base64/dataUrl 或 multipart file） |
+| DELETE | `/agent/sessions/{sessionId}/attachments/{attachmentId}` | 删除指定会话附件 |
+| GET | `/agent/sessions/{sessionId}/attachments/{attachmentId}` | 获取单附件详情与预览内容（脱敏文本或图片 dataUrl） |
+| GET | `/agent/sessions/{sessionId}/attachments/{attachmentId}/download` | 下载单附件原始字节流（文本类附件返回脱敏后的内容） |
+| PUT | `/agent/sessions/{sessionId}/bookmark` | 幂等更新当前用户对指定会话的置顶 / 星标 / 标签 / 色标 / 短备注 |
+| POST | `/agent/sessions/{sessionId}/compaction/apply` | 应用会话上下文压缩（默认 dryRun=true；dryRun=false 时落检查点并记审计） |
+| PUT | `/agent/sessions/{sessionId}/compaction/pins` | 更新会话上下文压缩的置顶保留步骤列表（零迁移，上限 50 个） |
+| GET | `/agent/sessions/{sessionId}/compaction/preview` | 上下文压缩干跑预览（逐步骤处置计划与 token 节省估算） |
+| GET | `/agent/sessions/{sessionId}/llm-trace` | 查看会话级底层 LLM 调用 Trace（TTFT / 输出 TPS / 缓存命中 / 重试跳数 / 估算费用） |
+| GET | `/agent/sessions/{sessionId}/manifest` | 查询会话有效能力、沙箱隔离诚实度与 Hook 聚合清单（严格只读、零密钥） |
+| GET | `/agent/sessions/{sessionId}/manifest/hook-traces` | 查询会话生命周期 Hook 执行追踪明细（非 ADMIN 自动脱敏剥离处理器） |
+| DELETE | `/agent/sessions/{sessionId}/model-preference` | 清除会话级模型偏好，恢复系统默认模型配置（幂等） |
+| GET | `/agent/sessions/{sessionId}/model-preference` | 读取指定会话当前的模型 / Provider 偏好（无设置时返回默认态） |
+| PUT | `/agent/sessions/{sessionId}/model-preference` | 设置或更新会话级模型 / Provider 偏好（支持标准档位 alias 或显式 provider + model） |
+| POST | `/agent/sessions/{sessionId}/replay-dry-run` | 无副作用 What-If 对比回放（切换模型/温度/提示词，禁用全部工具执行） |
+| GET | `/agent/sessions/{sessionId}/rewind/checkpoints` | 列出会话的回溯检查点（含摘要、受影响产物与元数据） |
+| POST | `/agent/sessions/{sessionId}/rewind/checkpoints` | 在指定 stepSeq 创建具名回溯检查点（捕获截至该步的摘要与产物） |
+| POST | `/agent/sessions/{sessionId}/rewind/execute` | 执行会话回溯（默认 fork_clean 非破坏性克隆新会话；mark_rewind 追加标记步并更新游标） |
+| POST | `/agent/sessions/{sessionId}/rewind/preview` | 非破坏性计算回溯至目标 stepSeq 的影响预览（副作用工具与后续产物） |
+| GET | `/agent/sessions/{sessionId}/shares` | 列出指定会话的全部快照分享链接元数据 |
+| POST | `/agent/sessions/{sessionId}/shares` | 创建会话只读脱敏快照分享链接（明文 shareToken 仅此一次返回） |
+| POST | `/agent/sessions/{sessionId}/side-question` | 对指定会话发起临时旁路只读追问（/btw） |
+| GET | `/agent/sessions/{sessionId}/trace-waterfall` | 获取端到端会话执行瀑布图与瓶颈剖析（LLM TTFT/生成、工具/MCP、审批等待、子代理委派） |
+| GET | `/agent/sessions/{sessionId}/workspace-items` | 列出会话画布产物列表（置顶优先，支持按类型/置顶/标签/关键词过滤） |
+| POST | `/agent/sessions/{sessionId}/workspace-items` | 在会话画布中创建新产物（初始 v1，并落首条不可变版本快照） |
+| DELETE | `/agent/sessions/{sessionId}/workspace-items/{itemId}` | 删除单个会话画布产物 |
+| GET | `/agent/sessions/{sessionId}/workspace-items/{itemId}` | 获取单个会话画布产物详情（包含不可变修订历史与沉淀血缘） |
+| PATCH | `/agent/sessions/{sessionId}/workspace-items/{itemId}` | 更新会话画布产物（版本号递增并追加不可变快照，历史窗口上限 20 版） |
+| GET | `/agent/sessions/{sessionId}/workspace-items/{itemId}/diff` | 计算画布产物任意两个历史修订版本之间的行级 Unified Diff 统计与 Hunk |
+| PATCH | `/agent/sessions/{sessionId}/workspace-items/{itemId}/pin` | 置顶 / 取消置顶或调整单个画布产物的排序权重（不递增正文版本） |
+| POST | `/agent/sessions/{sessionId}/workspace-items/{itemId}/promote` | 将画布产物一键沉淀为企业资产（直接落库知识库文档，或生成含血缘的 SOP / 任务草稿预填载荷） |
+| POST | `/agent/sessions/{sessionId}/workspace-items/{itemId}/restore/{version}` | 恢复画布产物至指定历史版本（生成新版本快照，不覆写既有历史） |
+| PATCH | `/agent/sessions/{sessionId}/workspace-items/reorder` | 按拖拽后的 UUID 列表批量重排会话画布产物顺序（不递增正文版本） |
 | GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job）；普通用户按归属收窄 |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
+| DELETE | `/agent/sessions/shares/{shareId}` | 立即吊销会话快照分享链接 |
+| GET | `/agent/shared-sessions/{token}` | 按分享访问码读取只读脱敏会话快照（需登录态） |
 | POST | `/agent/spill` | 保存一段大工具结果（未超阈值返回 spilled=false） |
 | DELETE | `/agent/spill/{id}` | 删除一条溢写记录及其文件 |
 | GET | `/agent/spill/{id}` | 按溢写记录编号分页读取全文（支持 grep 子串筛行） |
@@ -1855,33 +1986,62 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | DELETE | `/agent/tool-permissions/{id}` | 删除工具权限规则（管理员） |
 | PATCH | `/agent/tool-permissions/{id}` | 更新工具权限规则（管理员） |
 | POST | `/agent/tool-permissions/evaluate` | 预览工具权限裁决（只做内存计算，不落库） |
+| POST | `/agent/tool-permissions/evaluate-effective` | 综合预览工具权限最终裁决（工具权限规则表 + 员工版本 approvalPolicy + 边界硬约束） |
+| POST | `/agent/tool-sandbox/preflight` | 单条工具调用四层干跑沙箱预检（零执行、零写库） |
+| POST | `/agent/tool-sandbox/preflight-batch` | 批量工具调用四层干跑沙箱预检（最多 20 条，适合 SOP/计划预审） |
 | GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |
 | PUT | `/agent/trigger-config` | 设置定时环境巡检开关（写入中台系统配置） |
+| GET | `/agent/web-search/config` | 读取企业受控 Web 检索配置（API Key 掩码脱敏） |
+| PUT | `/agent/web-search/config` | 更新企业受控 Web 检索配置（支持内网 SearXNG / Tavily / Brave / Bing / Custom JSON 与域名白黑名单） |
+| POST | `/agent/web-search/test` | 实时试跑企业受控 Web 检索并返回结果与耗时（验证检索源连通性） |
 | GET | `/agent/workspace-instructions` | 查询工作区指令列表 |
 | PUT | `/agent/workspace-instructions` | 新增或更新一条工作区指令 |
 | DELETE | `/agent/workspace-instructions/{id}` | 删除一条工作区指令 |
+| GET | `/ai-defaults/me/workbench-prefs` | 获取当前用户工作台 AI 偏好（置顶预设最多 8 个、默认无痕与采样参数） |
+| PUT | `/ai-defaults/me/workbench-prefs` | 更新当前用户工作台 AI 偏好（严格限定当前登录用户） |
+| GET | `/ai-defaults/projects/{projectId}` | 查询指定项目的 AI 默认配置与锁定字段（未配置时返回干净默认对象） |
+| PUT | `/ai-defaults/projects/{projectId}` | 创建或更新指定项目的 AI 默认配置与锁定字段并写入审计日志（仅 ADMIN） |
+| POST | `/ai-defaults/resolve` | 实时执行项目 -> 文件夹 -> 会话 AI 默认参数级联解析 |
+| GET | `/ai/cognitive-profiles` | 读取认知角色与辅助任务模型配置、槽位说明及安全默认基线 |
+| PUT | `/ai/cognitive-profiles` | 校验并保存认知角色与辅助任务模型配置（落 system_configs 并写审计日志） |
+| POST | `/ai/cognitive-profiles/resolve` | Dry-run 演练解析指定槽位的生效路由目标（支持员工覆盖与安全底线验证，不落库） |
 | GET | `/ai/config` | 获取当前 AI 配置 |
 | POST | `/ai/config` | 将 AI 配置保存到系统配置存储 |
 | GET | `/ai/fallbacks` | 获取各用途备选链 + 各 provider 当前冷却状态 |
-| PUT | `/ai/fallbacks` | 保存某用途的有序备选 provider 链（空数组 = 清空） |
+| PUT | `/ai/fallbacks` | 保存某用途的有序备选 provider 链（支持档位/成本/能力元数据；空数组 = 清空） |
+| GET | `/ai/fallbacks/policy` | 读取用途级模型降级编排策略（按 purpose 或全用途） |
+| PUT | `/ai/fallbacks/policy` | 保存某用途的模型降级编排策略（档位 / 成本 / 能力与预算终态） |
+| POST | `/ai/fallbacks/simulate` | Dry-run 模拟某用途的模型降级编排顺序、被剔除原因与预算终态预测（不落库、不调用上游） |
 | GET | `/ai/llm-gateway/aliases` | 读取稳定模型别名映射 |
 | PUT | `/ai/llm-gateway/aliases` | 整体保存稳定模型别名映射（含环检测与目标校验） |
 | GET | `/ai/llm-gateway/capabilities` | 读取模型能力元数据（上下文窗口 / 视觉支持） |
 | PUT | `/ai/llm-gateway/capabilities` | 整体保存模型能力元数据表 |
+| POST | `/ai/llm-gateway/dry-run` | 零消耗 Dry-Run 模拟路由策略、能力筛选、白名单与预算预检（不发上游、不落库、不扣限流） |
 | GET | `/ai/llm-gateway/logs` | 分页查询网关调用台账（可按状态过滤） |
+| GET | `/ai/llm-gateway/masking-policy` | 读取 LLM 网关可逆 PII / 密钥脱敏策略 |
+| PUT | `/ai/llm-gateway/masking-policy` | 校验并更新 LLM 网关可逆脱敏策略（写入 system_configs 与审计日志） |
+| POST | `/ai/llm-gateway/masking-policy/preview` | 实时 Try Masking 演练沙箱（不发上游、不落库、不记录样本文本明文） |
 | GET | `/ai/llm-gateway/policies` | 列出各 API Key 的网关策略 |
 | DELETE | `/ai/llm-gateway/policies/{apiKeyId}` | 删除指定 API Key 的网关策略（回落默认放行） |
 | PUT | `/ai/llm-gateway/policies/{apiKeyId}` | 保存指定 API Key 的模型白名单 / 速率策略 |
 | GET | `/ai/llm-gateway/prices` | 列出模型单价表（微美元 / 1k token） |
 | POST | `/ai/llm-gateway/prices` | 新增或更新指定提供方的模型单价并留审计 |
 | GET | `/ai/llm-gateway/routing-stats` | 按变体聚合路由调用数与错误率 |
+| GET | `/ai/llm-gateway/routing-strategies` | 读取各别名的智能选路策略（weighted / cheapest / fastest / context_fit） |
+| PUT | `/ai/llm-gateway/routing-strategies` | 保存各别名的智能选路策略（weighted / cheapest / fastest / context_fit） |
 | GET | `/ai/llm-gateway/routing-variants/{alias}` | 读取指定别名的路由变体组（权重 / 启用位） |
 | PUT | `/ai/llm-gateway/routing-variants/{alias}` | 整组替换指定别名的路由变体（权重和 ≤ 100，非法 400） |
 | GET | `/ai/llm-gateway/spend` | 按 API Key 汇总窗口花费与调用次数 |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |
 | GET | `/ai/media/{mediaId}/{fileName}` | 按签名直链取视频字节（模型侧；无需 JWT） |
+| POST | `/ai/modality-sanitizer/preview` | 跨模型模态降级消毒 + Stage-1 历史图片卸载 + length 截断自动续写干跑预览（零副作用） |
 | GET | `/ai/ops/health-dashboard` | Provider 健康 + Key 池 + 近窗口用量聚合看板 |
 | POST | `/ai/ops/health-probe` | 对启用的 provider 做有界并发连通性探测并回写健康状态 |
+| PATCH | `/ai/ops/keys/{providerId}/{fingerprint}` | 更新单把 Key 权重、备注、启用状态或手动重置耗尽/冷却态 |
+| DELETE | `/ai/ops/model-cooldowns` | 一键解除指定（或全部）模型级隔离冷却 |
+| GET | `/ai/ops/model-cooldowns` | 查看当前生效的模型级隔离冷却列表 |
+| GET | `/ai/ops/provider-budgets` | 查看 Provider 级日/月预算上限与当前消耗状态 |
+| PUT | `/ai/ops/provider-budgets` | 更新 Provider 级日/月预算上限配置 |
 | GET | `/ai/ops/providers/{id}/keys` | 查看 provider Key 池（指纹 / 掩码 / 冷却状态，不含明文） |
 | PUT | `/ai/ops/providers/{id}/keys` | 整体替换 provider 多 Key 池（加密落库） |
 | DELETE | `/ai/ops/providers/{id}/keys/{fingerprint}` | 删除指定指纹的 Key |
@@ -1891,6 +2051,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/ai/ops/quota-rules` | 新建配额规则 |
 | DELETE | `/ai/ops/quota-rules/{id}` | 删除配额规则 |
 | PUT | `/ai/ops/quota-rules/{id}` | 更新配额规则 |
+| POST | `/ai/provider-health/{providerId}/circuit` | Manually trip, reset, or half-open a provider circuit breaker with bounded TTL and audit trail |
+| GET | `/ai/provider-health/board` | Real-time operational health board across all configured AI providers and key pools |
+| GET | `/ai/provider-health/quota-burn` | Rolling hourly burn rate (micro-USD/hr & tokens/hr), budget exhaustion ETA, and burn-spike alerts per provider |
 | GET | `/ai/providers` | 模型接入注册表 + 各用途当前指向 |
 | PUT | `/ai/providers` | 新增/更新一个模型接入（密钥 `***` = 不改） |
 | DELETE | `/ai/providers/{id}` | 删除一个模型接入（连同其密钥） |
@@ -1947,6 +2110,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/applications/{id}/versions` | 获取应用版本历史 |
 | POST | `/applications/upload` | 上传应用包（zip） |
 | POST | `/applications/webhook` | 版本发布 Webhook |
+| GET | `/approval-auto-policy/presets` | 获取 3 个规范化原子权限预设（read-only / workspace-standard / elevated-change） |
+| GET | `/approval-auto-policy/rules` | 查询条件式审批自动策略规则列表（按 priority ASC 排序） |
+| POST | `/approval-auto-policy/rules` | 创建条件式审批自动策略规则并写审计日志（仅 ADMIN，安全缺省 enabled=false） |
+| DELETE | `/approval-auto-policy/rules/{id}` | 删除条件式审批自动策略规则并写审计日志（仅 ADMIN） |
+| PATCH | `/approval-auto-policy/rules/{id}` | 更新条件式审批自动策略规则并写审计日志（仅 ADMIN） |
+| POST | `/approval-auto-policy/rules/{id}/reset-breaker` | 手动重置已熔断的自动审批策略规则并写审计日志（仅 ADMIN） |
+| POST | `/approval-auto-policy/rules/{id}/simulate` | 历史审批回放模拟（无副作用预览规则影响半径，仅 ADMIN） |
 | POST | `/approval-center/batch-decision` | 批量批准 / 拒绝（逐条服务层鉴权 + 底层 service 处置，可部分成功） |
 | GET | `/approval-center/cosign/{approvalKey}` | 查询会签决策轨迹与进度（ADMIN 或审批相关人） |
 | POST | `/approval-center/cosign/{approvalKey}/require` | 设置会签所需审批人数（2..5，ADMIN；仅 pending 且未裁决） |
@@ -1961,6 +2131,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/approval-delegations/{id}/notify` | 手动把委托摘要发给受托人（仅委托人本人或 ADMIN） |
 | GET | `/approval-delegations/effective` | 查询某受托人在指定时刻命中的有效委托（仅本人或 ADMIN） |
 | GET | `/approval-delegations/mine` | 当前用户给出与收到的委托（分两组，各按开始时间倒序） |
+| GET | `/approval-escalation/pending-sla` | 查询当前待审批单的实时 SLA 态势（ok / warning / breached） |
+| GET | `/approval-escalation/rules` | 查询审批 SLA 分级升级规则列表（按 priority ASC 排序） |
+| POST | `/approval-escalation/rules` | 创建审批 SLA 分级升级规则并写审计日志（仅 ADMIN） |
+| DELETE | `/approval-escalation/rules/{id}` | 删除审批 SLA 分级升级规则并写审计日志（仅 ADMIN） |
+| PATCH | `/approval-escalation/rules/{id}` | 更新审批 SLA 分级升级规则并写审计日志（仅 ADMIN） |
+| POST | `/approval-escalation/simulate` | 干跑模拟审批升级路由与静默时段延后时间线 |
 | POST | `/approval-im/callback` | IM 卡片按钮回调（HMAC 验签 + 防重放 + 身份绑定校验） |
 | GET | `/approval-im/cards` | 列出 IM 审批卡片投递记录 |
 | POST | `/approval-im/cards` | 为指定审批单推送 IM 交互卡片 |
@@ -1968,6 +2144,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/approval-policy-snapshots/{approvalKey}/record` | 记录审批策略指纹（幂等；指纹变化追加漂移证据） |
 | GET | `/approval-policy-snapshots/verify` | 校验审批单当前落库策略指纹与 expectedFingerprint 是否一致（ADMIN） |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
+| GET | `/artifacts/hub` | 分页查询统一交付物中心（跨任务执行/数字员工交付物/会话附件） |
+| GET | `/artifacts/hub/preview` | 按来源安全预览单条交付物（直通 ArtifactRichViewer 信封） |
+| GET | `/artifacts/hub/stats` | 获取统一交付物中心实时汇总统计（按来源与格式） |
 | GET | `/asset-transfers` | 移交记录分页（非管理员仅看与自己相关的报告） |
 | POST | `/asset-transfers` | 发起资产移交（待接收人确认，确认前资产归属不变） |
 | GET | `/asset-transfers/{id}` | 移交报告详情（越权枚举拦截） |
@@ -1978,6 +2157,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
 | GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
+| POST | `/audit/compliance-export/generate` | 生成防篡改合规证据包与 SHA-256 哈希链（SOC2 / ISO-27001 / 通用治理，仅管理员） |
+| POST | `/audit/compliance-export/verify` | 校验已导出合规证据包的 SHA-256 哈希链完整性（仅管理员） |
 | GET | `/audit/export` | 导出审计日志为 CSV（最多 10 000 行，仅管理员） |
 | GET | `/audit/resource/{resource}/{resourceId}` | 按单资源句柄查询审计轨迹（逐资源归属校验） |
 | GET | `/audit/verify-chain` | 校验审计日志哈希链完整性（仅管理员） |
@@ -1996,6 +2177,18 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/auth/totp/enable` | 启用 TOTP（可选启用 2FA，第 2 步） |
 | POST | `/auth/totp/setup` | 预登记 TOTP 密钥（可选启用 2FA，第 1 步） |
 | POST | `/auth/totp/verify` | 完成 TOTP 登录（第二因子） |
+| GET | `/automation-rules` | 列出声明式自动化事件规则列表 |
+| POST | `/automation-rules` | 创建声明式自动化事件规则（ADMIN） |
+| DELETE | `/automation-rules/{id}` | 删除自动化事件规则并级联清理评估历史（ADMIN） |
+| GET | `/automation-rules/{id}` | 获取单条自动化规则详情及近期评估流水 |
+| PATCH | `/automation-rules/{id}` | 更新或启停自动化事件规则（ADMIN） |
+| POST | `/automation-rules/simulate` | 零写入模拟测试事件规则与告警风暴抑制轨迹 |
+| GET | `/briefing-schedules` | 列出定时主动运维简报订阅计划 |
+| POST | `/briefing-schedules` | 创建定时主动运维简报订阅计划（ADMIN） |
+| DELETE | `/briefing-schedules/{id}` | 删除定时主动运维简报订阅计划（ADMIN） |
+| PATCH | `/briefing-schedules/{id}` | 更新定时主动运维简报订阅计划（ADMIN） |
+| POST | `/briefing-schedules/{id}/preview` | 试渲染简报预览（零副作用） |
+| POST | `/briefing-schedules/{id}/run-now` | 一键立即执行并投递简报（ADMIN） |
 | POST | `/bulk-ops/delegations` | 委派批量取消 |
 | POST | `/bulk-ops/notifications` | 通知批量标已读 |
 | POST | `/bulk-ops/work-items` | 工作项批量操作（改派 / 改状态 / 改优先级 / 关闭） |
@@ -2023,6 +2216,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/capabilities/{key}/reviews` | 提交评价（同一用户同一能力唯一，重复提交覆盖） |
 | DELETE | `/capabilities/{key}/reviews/{id}` | 删除评价（本人或 ADMIN；他人行按不存在处理） |
 | POST | `/capabilities/resolve` | 解析 capability 的最终生效配置（JWT 只读） |
+| GET | `/capabilities/surface/{key}/inspect` | 读取已注册能力的规范声明权限面及其确定性 SHA-256 指纹 |
+| POST | `/capabilities/surface/diff` | 计算能力升级前后的声明权限面扩权差异，并返回 409 契约就绪的同意闸载荷 |
+| POST | `/capabilities/surface/scan` | 对能力源码文件执行线性时间静态代码安全扫描（ADMIN；上限 50 文件 / 512 KiB） |
 | GET | `/capability-activation` | 过滤 + 分页查询能力激活日志（ADMIN） |
 | POST | `/capability-activation` | 记录一次能力激活（JWT；供 capability/workbench 调用方写入） |
 | GET | `/capability-activation/price` | 列出 managed 价目表（ADMIN） |
@@ -2032,6 +2228,11 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/capability-activation/quota-status` | 按调用次数计算配额状态（ok/warn/exceeded）并触发软阈值告警（ADMIN） |
 | GET | `/capability-activation/stats` | 按 capabilityKey / 项目聚合激活次数（ADMIN） |
 | GET | `/capability-activation/token-sample` | 按 sessionId 采样真实 token（ADMIN；无关联/零样本诚实标缺） |
+| GET | `/capability-gap-radar/employees/{employeeId}` | 获取数字员工能力缺口雷达报告（4 信号确定性聚合） |
+| POST | `/capability-gap-radar/employees/{employeeId}/promote-memory` | 将已验证的员工高复用经验记忆升格为声明式 SOP 草稿 |
+| GET | `/capability-installations/{id}/revisions` | 列出指定安装实例的版本修订历史（按 revisionNo 倒序，敏感配置已脱敏） |
+| GET | `/capability-installations/{id}/revisions/diff` | 对比同一安装实例两个修订的版本与配置字段差异（敏感值脱敏） |
+| POST | `/capability-installations/{id}/rollback` | 将安装实例一键回滚到指定历史修订（恢复版本与配置快照并记录审计） |
 | GET | `/change-ledger` | 变更账本分页列表（按资产类型 / 资产标识 / 动作过滤） |
 | GET | `/change-ledger/{id}` | 变更账本条目详情（非管理员不可见系统配置类条目） |
 | POST | `/change-ledger/{id}/rollback` | 回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚） |
@@ -2064,9 +2265,19 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
 | GET | `/cost-attribution` | 按项目 / 团队（部门） / 员工分摊 LLM 调用成本（ADMIN） |
+| GET | `/cost-attribution/alert-rules` | 列出预算预警规则（ADMIN） |
+| POST | `/cost-attribution/alert-rules` | 新增或更新预算预警规则（ADMIN） |
+| DELETE | `/cost-attribution/alert-rules/{id}` | 删除指定预算预警规则（ADMIN） |
+| POST | `/cost-attribution/alert-rules/evaluate` | 手工一键巡检预算软阈值与突增异常预警（ADMIN） |
 | GET | `/cost-attribution/export` | 导出成本分摊 CSV（UTF-8 BOM、字段转义，与列表同筛选） |
+| GET | `/cost-attribution/forecast` | 获取活跃预算池燃尽率预测、风险汇总与日消费预测序列（ADMIN） |
+| GET | `/cost-attribution/optimizer/recommendations` | 获取 AI 成本智能优化与省钱建议（ADMIN） |
 | GET | `/cost-attribution/snapshots` | 列出已冻结的月度成本分摊快照（ADMIN） |
 | POST | `/cost-attribution/snapshots/generate` | 手工生成或刷新指定月份的成本分摊冻结快照（ADMIN） |
+| GET | `/delivery-diagnostics/endpoints` | Get per-destination outbound delivery health scorecards |
+| GET | `/delivery-diagnostics/failures` | List recent failed outbound deliveries with sanitized payload previews |
+| POST | `/delivery-diagnostics/replay` | Controlled batch replay of selected failed event-subscription deliveries |
+| GET | `/delivery-diagnostics/summary` | Aggregate outbound delivery health summary across subsystems |
 | GET | `/employee-budget-allocations` | 预算分配列表（scope / scopeId / active / 分页） |
 | POST | `/employee-budget-allocations` | 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） |
 | GET | `/employee-budget-allocations/{id}` | 预算分配详情 |
@@ -2090,7 +2301,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-delegations/{id}/cancel` | 撤回委派（仅 pending；发起人或 ADMIN） |
 | POST | `/employee-delegations/{id}/complete` | 标记委派完成（accepted → completed；不回写工作项状态） |
 | POST | `/employee-delegations/{id}/dispatch` | 显式派发 / 重试派发（accepted 委派单 → 编排 run + 根 node_run；幂等，失败可重试） |
+| PATCH | `/employee-delegations/{id}/handoff` | 挂载/更新委派单的交付物引用、结构化 JSON 交接上下文与源会话 id |
 | POST | `/employee-delegations/{id}/reject` | 拒绝委派（pending → rejected，必填原因） |
+| GET | `/employee-delegations/{rootId}/graph-preview` | 预览委派链映射为多员工编排图的结构（只读，不落库） |
+| POST | `/employee-delegations/{rootId}/save-as-graph` | 将委派链一键固化为可复用的多员工编排图模板（事务落库，重复调用幂等返回既有图） |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
 | DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
@@ -2125,6 +2339,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-duty/{id}/run` | 手动触发一次巡检 |
 | GET | `/employee-duty/{id}/runs` | 分页查看巡检执行账本 |
 | POST | `/employee-duty/{id}/toggle` | 切换值守职责启停 |
+| POST | `/employee-duty/check-overlap` | 检测值守职责重叠预警 |
+| GET | `/employee-duty/effectiveness` | 获取值守职责巡检效能与重复风险汇总 |
 | GET | `/employee-goals` | 目标分页列表（按员工 / 状态过滤，SQL 分页） |
 | POST | `/employee-goals` | 为指定员工创建目标 |
 | GET | `/employee-goals/{id}` | 目标详情（含里程碑 + 收口建议提示） |
@@ -2164,8 +2380,30 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-work-items/{id}/transition` | 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
+| GET | `/employees/{employeeId}/activity-replay` | 获取数字员工跨实体活动审计回放时间线（6 泳道脱敏胶片流） |
+| POST | `/employees/{employeeId}/activity-replay/export` | 导出脱敏取证回放切片档案（SHA-256 校验 + 仅元数据审计留痕） |
 | GET | `/employees/{employeeId}/clones` | 某员工的分身列表（owner / 状态 / 最近活跃） |
 | POST | `/employees/{employeeId}/clones` | 为业务人员创建分身（幂等，已存在返回现有行） |
+| GET | `/employees/{employeeId}/env-bindings` | 列出数字员工的受控环境变量与凭据引用绑定（安全读面，绝不返回明文凭据） |
+| DELETE | `/employees/{employeeId}/env-bindings/{envKey}` | 删除数字员工的受控环境变量 / 凭据引用绑定 |
+| PUT | `/employees/{employeeId}/env-bindings/{envKey}` | 新增或更新数字员工的受控环境变量 / 凭据引用绑定 |
+| GET | `/employees/{employeeId}/evolution-proposals` | 列出数字员工的自进化提案与当前反思显著性状态 |
+| POST | `/employees/{employeeId}/evolution-proposals` | 人工创建一条数字员工自进化提案草稿 |
+| GET | `/employees/{employeeId}/evolution-proposals/{proposalId}` | 获取单条数字员工自进化提案详情 |
+| POST | `/employees/{employeeId}/evolution-proposals/{proposalId}/approve` | 批准提案并一键暂存草稿 EmployeeVersion 或草稿 SOP（永不静默发布） |
+| POST | `/employees/{employeeId}/evolution-proposals/{proposalId}/reject` | 拒绝自进化提案草稿并留存审计理由 |
+| POST | `/employees/{employeeId}/evolution-proposals/reflect` | 触发基于真实证据的确定性反思聚类并生成进化提案草稿 |
+| POST | `/employees/{employeeId}/evolution-proposals/salience` | 记录一次异常显著性信号并判断是否跨越反思阈值 |
+| GET | `/employees/{employeeId}/input-schema` | 读取数字员工最新/指定版本的结构化启动参数 Schema（前端工作台据此渲染启动表单） |
+| PUT | `/employees/{employeeId}/input-schema` | 保存或清空数字员工最新/指定版本的结构化启动参数 Schema（仅管理员） |
+| POST | `/employees/{employeeId}/preflight` | 执行数字员工发布前体检与策略预演（严格只读、零副作用） |
+| GET | `/employees/{employeeId}/shadow-campaigns` | 列出指定数字员工的灰度影子演练活动 |
+| POST | `/employees/{employeeId}/shadow-campaigns` | 创建灰度影子演练活动（仅 ADMIN） |
+| PATCH | `/employees/{employeeId}/shadow-campaigns/{campaignId}` | 更新灰度影子演练活动状态或采样配置（仅 ADMIN） |
+| GET | `/employees/{employeeId}/shadow-campaigns/{campaignId}/comparisons` | 查询影子演练活动的比对样本明细与差异汇总 |
+| POST | `/employees/{employeeId}/shadow-campaigns/{campaignId}/comparisons` | 写入一条影子演练对照样本并自动计算差异分值（仅 ADMIN） |
+| POST | `/employees/{employeeId}/shadow-campaigns/{campaignId}/comparisons/{comparisonId}/verdict` | 为单条影子比对样本写入人工复核裁决（仅 ADMIN） |
+| POST | `/employees/{employeeId}/shadow-campaigns/{campaignId}/promote-check` | 校验影子演练晋升就绪门禁，并在确认后标记活动为 promoted（仅 ADMIN） |
 | GET | `/employees/{employeeId}/triggers/{triggerId}/runs` | 触发器值守运行记录列表（分页 + 状态筛选，按开始时间倒序） |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
 | PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
@@ -2207,13 +2445,39 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employees/{id}/versions/{vid}/publish` | 发布版本 |
 | GET | `/employees/{id}/work-schedule` | 读取员工工作时段窗（未配置 = 默认全时允许） |
 | PUT | `/employees/{id}/work-schedule` | 保存员工工作时段窗（仅 ADMIN） |
+| GET | `/employees/analytics/roi-scorecard` | 获取企业数字员工效能与 ROI 记分卡（ADMIN） |
 | GET | `/employees/org-tree` | 获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC） |
+| GET | `/employees/skill-matrix` | 获取数字员工能力矩阵、单点故障（SPOF）、角色重叠与能力缺口分析 |
+| POST | `/employees/skill-matrix/{employeeId}/handover-plan` | 生成数字员工安全停用/归档交接干跑清单与接替候选评分（ADMIN，零副作用） |
+| GET | `/env-promotion/bundles` | 分页查询跨环境配置晋升包列表（仅 ADMIN） |
+| POST | `/env-promotion/bundles` | 创建跨环境配置晋升包（仅 ADMIN） |
+| GET | `/env-promotion/bundles/{id}` | 获取单份晋升包完整详情（含实时 SHA-256 完整性状态，仅 ADMIN） |
+| POST | `/env-promotion/bundles/{id}/apply` | 原子应用已审批晋升包并保存回滚快照（仅 ADMIN） |
+| POST | `/env-promotion/bundles/{id}/approve` | 审批通过晋升包（含职责分离自批防护，仅 ADMIN） |
+| GET | `/env-promotion/bundles/{id}/export` | 导出可移植可验签 JSON 晋升清单（仅 ADMIN） |
+| POST | `/env-promotion/bundles/{id}/preflight` | 干跑预检与结构化 Diff（仅 ADMIN） |
+| POST | `/env-promotion/bundles/{id}/reject` | 拒绝晋升包（仅 ADMIN） |
+| POST | `/env-promotion/bundles/{id}/rollback` | 回滚已应用的晋升包（仅 ADMIN） |
+| POST | `/env-promotion/bundles/{id}/submit` | 提交晋升包进入待审批状态：draft → pending_approval（仅 ADMIN） |
+| POST | `/env-promotion/import` | 导入已验签的可移植晋升清单到目标环境（仅 ADMIN） |
+| POST | `/env-promotion/import/preview` | 外部晋升清单导入干跑预检（不落库，仅 ADMIN） |
 | GET | `/event-subscriptions` | 列出出站事件订阅 |
 | POST | `/event-subscriptions` | 创建出站事件订阅（仅 ADMIN） |
 | DELETE | `/event-subscriptions/{id}` | 删除订阅（死信级联删除） |
 | PATCH | `/event-subscriptions/{id}` | 更新订阅（启用/停用、url、eventTypes、secret 轮换） |
 | GET | `/event-subscriptions/{id}/dead-letters` | 列出死信（所有重试均失败的投递） |
 | POST | `/event-subscriptions/{id}/dead-letters/{dlId}/replay` | 用订阅当前的 url/secret 重放一次死信 |
+| POST | `/event-subscriptions/{id}/dead-letters/replay-all` | 一键批量重放该订阅最近最多 50 条死信 |
+| GET | `/event-subscriptions/{id}/health` | 获取单条事件订阅投递健康详情与最近 10 条投递/死信样本 |
+| GET | `/event-subscriptions/health` | 获取事件订阅投递健康总览（含全局汇总与逐订阅快照） |
+| GET | `/evidence-packs` | 分页查询合规证据包列表（仅 ADMIN） |
+| POST | `/evidence-packs` | 按员工 / 项目 / 用户与时间周期生成脱敏证据包（仅 ADMIN） |
+| GET | `/evidence-packs/{id}` | 获取单份证据包完整详情（仅 ADMIN） |
+| GET | `/evidence-packs/{id}/download` | 下载证据包附件（JSON 或 Markdown，仅 ADMIN） |
+| POST | `/evidence-packs/{id}/seal` | 封存证据包：ready → sealed（仅 ADMIN） |
+| GET | `/evidence-packs/{id}/verify` | 校验单份证据包 SHA-256 完整性指纹（仅 ADMIN） |
+| GET | `/evidence-packs/compliance-posture` | 企业治理合规态势一键体检与审计就绪评估（仅 ADMIN） |
+| GET | `/evidence-packs/compliance-posture/export` | 一键下载企业治理合规就绪报告 Markdown 附件（仅 ADMIN） |
 | PUT | `/executions/{execId}/artifacts/{name}` | 上传单个执行产物（执行器 → 中台，尽力而为） |
 | POST | `/executions/{id}/logs` | 实时执行日志流式上报 |
 | POST | `/executions/callback` | 执行结果回调 |
@@ -2249,6 +2513,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/executors/{id}/set-offline` | 将执行器标记为离线 |
 | GET | `/executors/artifact/executor-node.tar.gz` | 下载 executor-node 安装产物（tar.gz） |
 | POST | `/executors/binding-requests/{key}/decide` | 处置设备关联申请 |
+| GET | `/executors/capacity/health` | 诊断执行器集群容量水位、心跳老化与 SPOF 高危任务并推荐再均衡节点 |
 | POST | `/executors/command-result` | 上报 pull 控制命令的执行结果 |
 | GET | `/executors/config` | 获取面向执行器的配置（pull 模式热更新） |
 | GET | `/executors/groups` | 获取全部执行器分组 |
@@ -2265,7 +2530,15 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/executors/runtime-config` | 获取生效的执行器运行配置 |
 | GET | `/executors/tags` | 获取全部执行器标签 |
 | POST | `/executors/token` | 获取动态令牌 |
+| POST | `/governance/change-impact/simulate` | 执行资产变更爆炸半径模拟评估（仅 ADMIN，严格只读） |
+| GET | `/governance/change-impact/targets` | 获取变更爆炸半径模拟器支持的目标类型与变更动作目录（仅 ADMIN） |
+| POST | `/governance/policy-explain` | 统一多层策略溯源诊断（只读零副作用，管理员） |
+| GET | `/governance/policy-explain/layers` | 查询多层治理策略优先级目录与当前服务装配状态（管理员） |
+| POST | `/guardrails/egress-firewall/inspect` | 零副作用检查出站请求目标域与载荷外泄风险（SSRF + DLP） |
+| GET | `/guardrails/egress-firewall/presets` | 获取内置企业出站白名单与 DLP 外泄防火墙策略基线及规则说明 |
+| POST | `/guardrails/egress-firewall/test-policy` | 批量模拟评估最多 25 条候选出站 URL 对自定义/预设策略的命中结果 |
 | POST | `/guardrails/evaluate` | 测试预览：评估文本是否触发护栏策略 |
+| POST | `/guardrails/evaluate-outbound` | 测试预览：评估模型终稿或外发通知在出站护栏下的拦截/脱敏效果 |
 | POST | `/guardrails/evaluate-structured` | 测试预览：结构化容器 fail-closed 脱敏 |
 | GET | `/guardrails/hits` | 分页列出护栏命中记录（管理员） |
 | GET | `/guardrails/policies` | 列出内容安全护栏策略（priority DESC, createdAt ASC） |
@@ -2273,17 +2546,66 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | DELETE | `/guardrails/policies/{id}` | 删除护栏策略（管理员） |
 | GET | `/guardrails/policies/{id}` | 读取护栏策略详情 |
 | PATCH | `/guardrails/policies/{id}` | 更新护栏策略（管理员） |
+| GET | `/guardrails/redteam/probes` | 列出内置 12 组企业红队安全探针（管理员） |
+| POST | `/guardrails/redteam/run` | 运行提示词注入红队自测与防线评估（零副作用，管理员） |
 | GET | `/health` | 基础健康检查 |
+| POST | `/health/config-drift/compare` | 对比两份配置漂移快照（或将基线快照与线上实时状态对比，仅管理员） |
+| GET | `/health/config-drift/report` | 获取控制面配置漂移与多副本/执行器偏移实时审计报告（仅管理员） |
 | GET | `/health/detailed` | 详细健康检查（需认证） |
+| POST | `/health/diagnostic-bundle/export` | 导出跨文件一致别名脱敏诊断归档（仅管理员） |
+| POST | `/health/diagnostic-bundle/validate-proxy` | 部署前企业出站代理、自定义 CA PEM 与放行/拦截规则干跑校验（仅管理员） |
+| GET | `/health/doctor` | 控制面零消耗自检 Doctor（仅管理员） |
+| POST | `/health/doctor/fix` | 执行控制面自愈自动修复（仅管理员，默认干跑） |
+| GET | `/health/doctor/fix-catalog` | 列出控制面自愈自动修复动作目录（仅管理员） |
 | GET | `/health/live` | 存活检查 |
 | GET | `/health/metrics` | 系统指标（需认证） |
 | GET | `/health/ready` | 就绪检查 |
 | GET | `/health/services` | 服务状态（需认证） |
 | GET | `/im-identity` | 列出 IM 身份绑定（ADMIN） |
-| POST | `/im-identity/intake` | IM 消息入站编排：注入扫描→身份校验→ProjectRole→方案卡预览（ADMIN，只预览不落库） |
+| DELETE | `/im-identity/bindings/{id}` | 即时撤销已绑定的 IM 身份映射（ADMIN） |
+| POST | `/im-identity/intake` | IM 消息入站编排：入站管道→注入扫描→身份校验→ProjectRole→方案卡预览（ADMIN，只预览不落库） |
+| GET | `/im-identity/pairings` | 列出 IM 身份配对请求（ADMIN，自动标记已过期记录） |
+| POST | `/im-identity/pairings/{code}/approve` | 审批通过 IM 配对码并原子绑定平台用户（ADMIN） |
+| POST | `/im-identity/pairings/{code}/deny` | 拒绝 IM 配对码请求（ADMIN） |
+| POST | `/im-identity/pairings/issue` | 签发或幂等复用 10 分钟 IM 身份配对码（已认证） |
+| POST | `/im-identity/pipeline/dry-run` | IM 入站管道全阶段只读预演（ADMIN，零副作用：不消耗限流桶、不签发配对码、不派发会话） |
+| GET | `/im-identity/routes` | 列出 IM 入站员工路由规则（ADMIN） |
+| POST | `/im-identity/routes` | 创建 IM 入站员工路由规则（ADMIN） |
+| DELETE | `/im-identity/routes/{id}` | 删除 IM 入站员工路由规则（ADMIN） |
+| PATCH | `/im-identity/routes/{id}` | 更新 IM 入站员工路由规则（ADMIN） |
+| GET | `/im-identity/routes/bindings` | 查看近期 IM 线程 ↔ 员工会话绑定及终态回执投递状态（ADMIN） |
+| POST | `/im-identity/routes/test-match` | 模拟入站 platform + externalChatId 预演命中的路由规则（ADMIN） |
 | POST | `/im-identity/scan` | 群聊 @bot 消息 prompt-injection 自检（ADMIN，纯校验） |
 | POST | `/im-identity/verify-bind` | 校验网关发送方签名并绑定平台用户（ADMIN） |
-| POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
+| POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→管道与方案卡编排（机器入站，验签即身份） |
+| GET | `/im-warroom/bindings` | 列出 IM War-Room 通道缓冲绑定（非管理员按创建人/项目成员隔离） |
+| POST | `/im-warroom/bindings` | 创建 IM War-Room 通道缓冲绑定（仅 ADMIN，缺省安全关闭并写审计） |
+| DELETE | `/im-warroom/bindings/{id}` | 删除 IM War-Room 通道缓冲绑定（保留审批卡片历史账本，写审计） |
+| PATCH | `/im-warroom/bindings/{id}` | 更新或启停 IM War-Room 通道缓冲绑定（仅 ADMIN，写审计） |
+| POST | `/im-warroom/bindings/{id}/simulate-buffer` | 零写入模拟突发消息防抖汇聚、线程关联、密钥脱敏与 <untrusted-source> 围栏预览 |
+| GET | `/im-warroom/card-actions` | 查看近期交互式审批卡片动作审计与防重放账本（仅 ADMIN） |
+| POST | `/im-warroom/card-actions/{nonce}/verify-decision` | 常数时间 HMAC-SHA256 验签 + TTL 过期 + 单次防重放校验交互式审批卡片裁决（写审计） |
+| POST | `/im-warroom/cards/preview` | 零写入生成多平台交互式审批卡片 JSON、HMAC-SHA256 签名与确定性 payloadSha256 |
+| GET | `/inbound-email-triggers` | 列出入站邮件触发器及近期投递统计（绝不回传凭据明文） |
+| POST | `/inbound-email-triggers` | 创建入站认证邮件（IMAP）触发器（强制 SSRF 主机校验，默认 enabled=false，写审计日志） |
+| DELETE | `/inbound-email-triggers/{id}` | 删除入站邮件触发器（级联清理投递流水，写审计日志） |
+| GET | `/inbound-email-triggers/{id}` | 查看单个入站邮件触发器详情与近期投递统计 |
+| PATCH | `/inbound-email-triggers/{id}` | 更新或启停入站邮件触发器（自动重检 IMAP 主机 SSRF 规则，写审计日志） |
+| GET | `/inbound-email-triggers/{id}/deliveries` | 查看触发器近期幂等去重投递流水（仅脱敏摘要，仅 ADMIN） |
+| POST | `/inbound-email-triggers/{id}/simulate-intake` | 零写入干跑模拟入站邮件评估（校验白名单/SPF/DKIM/主题/提示词注入，返回 <untrusted-source> 围栏提示词与受限读取策略） |
+| GET | `/inbound-triggers` | 分页查询入站事件路由触发器列表（ADMIN） |
+| POST | `/inbound-triggers` | 创建入站事件路由触发器（ADMIN） |
+| DELETE | `/inbound-triggers/{id}` | 删除入站事件触发器及其投递流水（ADMIN） |
+| GET | `/inbound-triggers/{id}` | 获取单个入站事件触发器详情（ADMIN） |
+| PATCH | `/inbound-triggers/{id}` | 更新入站事件触发器配置（ADMIN） |
+| GET | `/inbound-triggers/{id}/deliveries` | 分页查询入站触发器投递 / 去重 / 合并 / 过滤流水（ADMIN） |
+| POST | `/inbound-triggers/{id}/deliveries/{deliveryId}/replay` | 重放历史入站触发器投递（ADMIN） |
+| POST | `/inbound-triggers/{id}/ingest` | 公开入站事件接收端点（恒时验签 → 幂等去重 → 规则过滤 → 风暴合并 → 202 派发） |
+| POST | `/inbound-triggers/{id}/rotate-secret` | 轮换入站触发器签名密钥（ADMIN） |
+| POST | `/inbound-triggers/{id}/simulate` | 入站 Webhook 触发器五阶段离线签名模拟演练（ADMIN，只读零落库） |
+| POST | `/inbound-triggers/{id}/test` | 模拟载荷试跑匹配规则与提示词模板渲染（ADMIN，不落库也不实际触发） |
+| GET | `/inbound-triggers/live-stream` | 订阅入站触发器脱敏实时投递与重放事件流（SSE，ADMIN） |
+| GET | `/inbound-triggers/sample-payloads` | 获取入站 Webhook 触发器标准模拟样例（ADMIN） |
 | GET | `/incident-postmortems` | 分页列出事故复盘（非 ADMIN 仅看 published） |
 | POST | `/incident-postmortems` | 新建事故复盘（ADMIN 或当前值班人员） |
 | GET | `/incident-postmortems/{id}` | 事故复盘详情（非 ADMIN 仅看 published） |
@@ -2292,8 +2614,18 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/incident-postmortems/{id}/action-items/{itemId}` | 条件更新行动项状态（open\|in_progress\|done\|cancelled） |
 | POST | `/incident-postmortems/{id}/publish` | 发布事故复盘（draft\|review → published） |
 | GET | `/incident-postmortems/templates` | 获取内置事故复盘模板（机制/安全网为何失效/新增护栏/时间线/行动项字段名） |
+| GET | `/incident-war-room` | List visible incident war rooms |
+| POST | `/incident-war-room` | Open a new incident war room |
+| GET | `/incident-war-room/{id}` | Get incident war-room detail and chronological timeline events |
+| PATCH | `/incident-war-room/{id}` | Update an incident war room (ADMIN, creator, or lead) |
+| POST | `/incident-war-room/{id}/events` | Append a chronological timeline event to an incident war room |
+| POST | `/incident-war-room/{id}/postmortem` | Generate deterministic Auto-Postmortem Markdown & JSON export |
 | GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
 | DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
+| GET | `/kb-batch/folders/tree` | 获取当前主体可见的知识库嵌套目录树与各层级文档计数 |
+| GET | `/kb-batch/index-health` | 获取知识库分块索引健康度与过期统计 |
+| POST | `/kb-batch/reindex-stale` | 批量重建未分块或过期分块文档（ADMIN，单次上限 50 篇，支持 dryRun） |
+| POST | `/kb-batch/upload` | 多文件批量导入知识库文档并自动分块（1..10 个文件，单文件 fail-open） |
 | GET | `/kb-doc-reviews` | 分页查询复审记录（状态 / 本人 / 逾期过滤） |
 | PATCH | `/kb-doc-reviews/{id}` | 调整复审到期时间 / 负责人 / 备注（负责人或管理员） |
 | POST | `/kb-doc-reviews/{id}/review` | 标记已复审（负责人或管理员） |
@@ -2321,6 +2653,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/kb-ingest-schedules/{id}/runs` | 分页列出某计划的运行记录（时间倒序） |
 | POST | `/kb-retrieval/answer` | 生成带引用溯源的知识问答（无命中不编造） |
 | POST | `/kb-retrieval/docs/{docId}/chunks` | 重建知识文档段落分块（文档 owner 或 ADMIN） |
+| POST | `/kb-retrieval/grounding/verify` | 核验 RAG 回复引文忠实度、数值一致性与机密外泄风险 |
+| POST | `/kb-retrieval/inspect` | 交互式检视知识库分块检索与重排得分明细 |
 | POST | `/kb-retrieval/query` | 检索知识库并返回带编号引用卡片 |
 | GET | `/kb-shares` | 分页列出分享链接（仅本人或管理员） |
 | POST | `/kb-shares` | 创建知识库分享链接（文档属主或管理员） |
@@ -2329,16 +2663,45 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/kb-shares/{id}/revoke` | 撤销分享链接（文档属主或管理员） |
 | PATCH | `/kb-shares/{id}/ttl` | 调整分享有效期（文档属主或管理员） |
 | GET | `/kb-shares/public/{token}` | 按分享 token 读取快照（免 JWT） |
+| POST | `/kb-watch/docs/{docId}/request-reindex` | 标记文档请求重建分块索引并发布事件（仅 ADMIN） |
+| POST | `/kb-watch/docs/{docId}/verify-fresh` | 人工核验文档仍保持新鲜（戳记 lastVerifiedAt 与 lastVerifiedBy，仅 ADMIN） |
+| PUT | `/kb-watch/policies/{docId}` | 创建或更新文档新鲜度策略（maxAgeDays / sourceUri / ownerUserId，仅 ADMIN） |
+| GET | `/kb-watch/radar` | 获取知识库新鲜度雷达总览与近似重复分块对 |
 | GET | `/loop-guard/config` | 读取回环防护配置（ADMIN） |
 | PUT | `/loop-guard/config` | 更新回环防护配置（ADMIN） |
 | GET | `/loop-guard/violations` | 列出回环防护命中记录（ADMIN） |
+| GET | `/maintenance-windows` | 分页列出企业维护窗口与发布冻结规则 |
+| POST | `/maintenance-windows` | 创建维护窗口（仅 ADMIN） |
+| DELETE | `/maintenance-windows/{id}` | 删除维护窗口（仅 ADMIN） |
+| GET | `/maintenance-windows/{id}` | 获取单条维护窗口详情 |
+| PATCH | `/maintenance-windows/{id}` | 更新维护窗口（仅 ADMIN） |
+| POST | `/maintenance-windows/{id}/impact` | 干跑预估指定维护窗口在未来 7 / 30 天内受影响的定时任务运行次数 |
+| GET | `/maintenance-windows/active` | 评估当前（或指定时刻）激活的维护窗口与生效策略 |
+| GET | `/maintenance-windows/calendar` | 获取维护窗口日历时间轴与定时任务碰撞总览（最长 31 天） |
+| POST | `/maintenance-windows/conflict-preview` | 预演维护窗口与定时任务排程冲突（只读，不落库） |
+| POST | `/mcp-clients/{id}/oauth/exchange` | 提交 OAuth 授权码与 state 完成 PKCE 令牌兑换并加密落库 |
+| POST | `/mcp-clients/{id}/oauth/refresh` | 经进程内+Redis 互斥租约刷新 MCP OAuth 令牌（校验 serverFingerprint） |
+| POST | `/mcp-clients/{id}/oauth/revoke` | 撤销 MCP OAuth 授权（尽力调用远端撤销端点，清理本地加密令牌并置 authRequired=true） |
+| POST | `/mcp-clients/{id}/oauth/start` | 发起 MCP 服务器 OAuth 2.1 + PKCE (S256) 授权流程 |
+| GET | `/mcp-clients/{id}/oauth/status` | 查看 MCP 服务器非密 OAuth 2.1 授权姿态（不含任何令牌明文） |
+| GET | `/mcp-clients/oauth/callback` | OAuth 2.1 授权码回调（单次 state 原子消费并完成 PKCE 令牌兑换） |
+| GET | `/mcp-hub/profiles` | 列出虚拟 MCP Hub Profiles 及其实时投影工具数与渐进发现状态 |
+| POST | `/mcp-hub/profiles` | 创建受控虚拟 MCP Hub Profile（仅 ADMIN，写审计日志） |
+| DELETE | `/mcp-hub/profiles/{id}` | 删除虚拟 MCP Hub Profile（仅 ADMIN，写审计日志） |
+| PATCH | `/mcp-hub/profiles/{id}` | 更新或启停虚拟 MCP Hub Profile（仅 ADMIN，写审计日志） |
+| GET | `/mcp-hub/profiles/{slug}/tools-preview` | 干跑预览指定 Profile 的命名空间投影工具、过滤漏斗、渐进模式与客户端配置片段 |
+| POST | `/mcp-hub/rpc/{profileSlug}` | Streamable-HTTP JSON-RPC 2.0 代理端点（initialize / ping / tools/list / tools/call，严格隔离下游凭据） |
 | GET | `/mcp-servers` | 列出 MCP 服务器（分页，按状态/名称过滤） |
 | POST | `/mcp-servers` | 登记 MCP 服务器 |
 | DELETE | `/mcp-servers/{id}` | 删除 MCP 服务器并清理对应 secret |
 | GET | `/mcp-servers/{id}` | MCP 服务器详情（脱敏读面） |
 | PATCH | `/mcp-servers/{id}` | 更新 MCP 服务器（URL / 名称 / 开关 / Token / 静态头） |
 | POST | `/mcp-servers/{id}/connect` | 测试连接并刷新工具清单缓存 |
+| GET | `/mcp-servers/{id}/drift` | 查看 MCP 服务器最近一次探活的工具漂移报告 |
 | POST | `/mcp-servers/{id}/invoke` | 管理员手动试调工具 |
+| POST | `/mcp-servers/{id}/probe` | 一键探活并检测工具清单漂移 |
+| POST | `/mcp-servers/probe-all` | 全局健康巡检（批量探活全部已启用 MCP 服务器并检测工具漂移） |
+| GET | `/mcp-servers/tools/search` | 渐进式检索已缓存的 MCP 工具（紧凑单行摘要，不含完整 schema） |
 | GET | `/me/authorizations` | 我在授权谁：应用名 + 范围 + 同意/最近使用/撤销时刻（分页） |
 | DELETE | `/me/authorizations/{id}` | 撤销我对某个应用的授权（终态；只能撤自己的，别人的与不存在的都 404） |
 | GET | `/me/credentials` | 列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用） |
@@ -2358,46 +2721,82 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/memories/{id}` | 修改本人私人记忆（非本人 / 非 private 统一 404） |
 | POST | `/memory-governance/{id}/approve-review` | 审阅通过记忆 |
 | POST | `/memory-governance/{id}/archive` | 归档一条记忆 |
+| POST | `/memory-governance/{id}/promote-to-kb` | 将已审核经验记忆升格为正式知识库文档 |
+| POST | `/memory-governance/{id}/propose-sop-amendment` | 基于已审核经验生成 SOP 修订建议预览 |
 | POST | `/memory-governance/{id}/reject-review` | 审阅驳回记忆 |
 | POST | `/memory-governance/{id}/restore` | 恢复一条归档记忆 |
 | POST | `/memory-governance/{id}/submit-review` | 提交记忆审阅 |
 | POST | `/memory-governance/auto-score` | 一键智能打分 |
 | GET | `/memory-governance/conflicts` | 潜在重复 / 冲突记忆对 |
+| GET | `/memory-governance/consolidate/revisions` | 分页查询记忆整合修订历史 |
+| GET | `/memory-governance/consolidate/revisions/{id}/diff` | 查看单次整合修订的变更前/后 Diff |
+| POST | `/memory-governance/consolidate/revisions/{id}/rollback` | 事务内原子回滚单次整合修订 |
 | POST | `/memory-governance/consolidate/run` | 运行记忆衰减、自动整合与归档 |
 | GET | `/memory-governance/consolidate/status` | 记忆整合配置与上次结果 |
+| POST | `/memory-governance/crystallizer/archive-stale` | 批量归档陈旧候选记忆（仅管理员，默认 dryRun=true，单次上限 50 条） |
+| POST | `/memory-governance/crystallizer/preview-sop` | 情景记忆结晶 SOP 草案干跑预览（零写库、自动脱敏） |
+| GET | `/memory-governance/crystallizer/radar` | 记忆衰减雷达、矛盾自动分诊与情景结晶候选总览 |
 | GET | `/memory-governance/memories` | 治理视角记忆列表 |
 | POST | `/memory-governance/merge` | 合并两条记忆 |
 | GET | `/memory-governance/pending` | 待审记忆列表 |
+| GET | `/memory-governance/session-feedback` | 查询会话纠偏反馈列表 |
+| POST | `/memory-governance/session-feedback` | 提交会话纠偏反馈并自动提炼待审经验候选 |
 | GET | `/memory-governance/stats` | 记忆治理概览统计 |
 | GET | `/memory-provenance/{memoryId}/origins` | 一条记忆的来源血缘（全部 origin 行） |
 | GET | `/memory-provenance/exclusions` | 已被记忆摄入排除的会话清单 |
 | POST | `/memory-provenance/forget` | 按来源会话预览（dryRun）或执行遗忘 |
+| POST | `/memory/active-recall/preview` | 条件深度记忆召回干跑预览（零副作用；仅交互回合低重叠度触发，严格 RBAC 与机密脱敏） |
 | GET | `/memory/experiences` | 经验条目分页检索（ADMIN 或 active grant；q/outcome/tags 可选收窄） |
 | POST | `/memory/experiences` | 手动沉淀一条经验条目（ADMIN 或 active grant） |
 | GET | `/metrics` | Prometheus 指标端点 |
 | GET | `/metrics/executors` | - |
 | GET | `/metrics/failures` | - |
+| GET | `/metrics/genai-traces` | 查询 GenAI OpenTelemetry 追踪摘要列表（按开始时间倒序） |
+| GET | `/metrics/genai-traces/{traceId}` | 查询单条 GenAI 追踪的完整瀑布流树与 span 明细 |
+| GET | `/metrics/genai-traces/config` | 查询 OpenTelemetry GenAI 追踪配置、环形缓冲利用率与脱敏策略 |
+| POST | `/metrics/genai-traces/export-otlp` | 导出脱敏后的 OTLP/JSON 追踪负载与确定性 SHA-256 摘要 |
+| POST | `/metrics/genai-traces/record-sample` | 写入一条合成诊断 GenAI 追踪（chat -> execute_tool -> chat） |
 | GET | `/metrics/scheduler` | - |
 | GET | `/metrics/stream` | 仪表盘汇总 SSE 流（UI-14 第一阶段） |
 | GET | `/metrics/summary` | - |
 | GET | `/metrics/trend` | - |
+| GET | `/model-presets` | 管理端分页查询全部虚拟模型预设（仅 ADMIN） |
+| POST | `/model-presets` | 创建虚拟模型预设并生成 v1 不可变版本快照（仅 ADMIN） |
+| DELETE | `/model-presets/{id}` | 删除虚拟模型预设及其版本历史（仅 ADMIN） |
+| GET | `/model-presets/{id}` | 查询虚拟模型预设详情（仅 ADMIN） |
+| PATCH | `/model-presets/{id}` | 更新虚拟模型预设、递增版本号并落库不可变快照（仅 ADMIN） |
+| POST | `/model-presets/{id}/check-access` | 干跑评估指定用户/角色/项目/SCIM 组对该预设的访问权限（仅 ADMIN） |
+| GET | `/model-presets/{id}/versions` | 查询虚拟模型预设的不可变版本历史（仅 ADMIN） |
+| POST | `/model-presets/{id}/versions/{version}/restore` | 将历史版本快照恢复为新版本（仅 ADMIN） |
+| GET | `/model-presets/available` | 查询当前用户有权使用的已启用虚拟模型预设清单 |
 | GET | `/mutex-groups` | 列出互斥组（供应用表单下拉与后台管理使用） |
 | POST | `/mutex-groups` | 创建互斥组 |
 | DELETE | `/mutex-groups/{id}` | 删除互斥组（已关联的应用会变为未分组） |
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
 | GET | `/nodes` | 全部节点列表（ADMIN） |
+| POST | `/nodes/{id}/approve-surface` | 审批/拒绝待决命令子集或回收已批命令，并返回严格三方交集 effectiveCommands（属主本人或 ADMIN） |
+| POST | `/nodes/{id}/declare-surface` | 上报桌面升级后的完整命令面（仅新增命令进入 pending，已批命令不中断） |
 | DELETE | `/nodes/{id}/executor` | 解绑 personal 节点的执行器（ADMIN；幂等） |
 | POST | `/nodes/{id}/executor` | 把 personal 节点绑定到执行器（ADMIN；同一执行器只允许一个节点） |
 | POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
 | POST | `/nodes/{id}/offline` | 节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间） |
 | POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |
 | POST | `/nodes/{id}/revoke` | 吊销节点（ADMIN；revoked 不可恢复） |
+| GET | `/nodes/{id}/surface` | 查看节点命令面与三方交集生效命令（属主本人或 ADMIN） |
 | GET | `/nodes/mine` | 当前用户的节点列表（含历史状态） |
+| GET | `/nodes/pairing-requests` | 查询节点设备配对请求（普通用户仅本人，ADMIN 查看全部） |
+| POST | `/nodes/pairing-requests` | 提交或滑动续期设备配对请求（5 分钟滑动 TTL；公钥摘要变化自动取代前序 pending） |
+| POST | `/nodes/pairing-requests/{id}/approve` | 审批通过设备配对申请并固化初始放行命令子集（属主本人或 ADMIN） |
+| POST | `/nodes/pairing-requests/{id}/reject` | 拒绝设备配对申请（属主本人或 ADMIN） |
 | POST | `/nodes/register` | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌） |
 | GET | `/notification-prefs/me` | 我的通知偏好（无记录返回默认值） |
 | PATCH | `/notification-prefs/me` | 局部更新我的通知偏好 |
 | PUT | `/notification-prefs/me` | 新建 / 全量更新我的通知偏好 |
 | POST | `/notification-prefs/me/clear-manual-dnd` | 清除手动临时免打扰（dndUntil 置 NULL，窗口规则不变） |
+| GET | `/notification-templates` | 获取通知模板列表与事件变量目录（合并已定制与内置默认模板） |
+| DELETE | `/notification-templates/{eventType}/{channel}` | 删除定制模板并恢复为默认模板（幂等） |
+| PUT | `/notification-templates/{eventType}/{channel}` | 保存或更新指定事件与渠道的通知模板（幂等 Upsert） |
+| POST | `/notification-templates/preview` | 实时预览通知模板渲染结果（不落库） |
 | GET | `/notification/channels` | 获取所有通知渠道配置 |
 | PATCH | `/notification/channels/{key}` | 更新通知渠道配置 |
 | POST | `/notification/channels/{key}/test` | 测试通知渠道 |
@@ -2429,12 +2828,23 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/operation-quality/snapshots/{id}` | 读取质量快照详情（权限同列表） |
 | POST | `/operation-quality/snapshots/generate` | 生成周期质量快照（管理员） |
 | GET | `/operation-quality/summary` | 最近 30 天客观运行质量汇总（空数据返回 0 / 空结构） |
+| GET | `/ops-briefing/markdown` | 导出企业自动化运维运行简报 Markdown 文本 |
+| GET | `/ops-briefing/summary` | 获取企业自动化运维运行简报结构化汇总 |
+| GET | `/orchestration-blueprints` | 列出内置多员工编排蓝图目录（支持按 category 分类过滤） |
+| GET | `/orchestration-blueprints/{slug}` | 获取单个多员工编排蓝图详情（含角色槽位、节点与边拓扑模板） |
+| POST | `/orchestration-blueprints/{slug}/instantiate` | 绑定角色员工并原子实例化为可运行的 OrchestrationGraph（含全部节点与边） |
 | GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
 | GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |
 | POST | `/orchestration-graphs/{id}/edges` | 向编排图追加一条边（同事务 advisory lock + 环检测） |
+| GET | `/orchestration-graphs/{id}/export` | 导出声明式编排图 JSON（供 GitOps 备份 / 版本管理） |
 | POST | `/orchestration-graphs/{id}/nodes` | 向编排图追加一个节点 |
+| GET | `/orchestration-graphs/{id}/revisions` | 按 version DESC 返回编排图修订历史列表 |
+| POST | `/orchestration-graphs/{id}/revisions/{version}/rollback` | 事务内将图单调升级至新版本（version + 1）并按目标快照安全恢复节点与边 |
+| GET | `/orchestration-graphs/{id}/revisions/diff` | 对比两个修订版本的节点/边/SLA/inputMapping 语义差异与安全风险提示 |
+| POST | `/orchestration-graphs/{id}/revisions/snapshot` | 为当前编排图落盘不可变版本快照（自动读取当前节点与边） |
 | POST | `/orchestration-graphs/{id}/runs` | 按图启动一次 run（幂等键命中原样返回） |
+| POST | `/orchestration-graphs/validate` | 干跑校验编排图草稿（只读：节点类型、引用完整性、无环检测与映射表达式合法性） |
 | POST | `/orchestration-node-gates/{nodeRunId}/approval` | 人工处置 human_approval 节点（allow ⇒ succeeded / deny ⇒ failed；重复同向处置幂等） |
 | POST | `/orchestration-node-gates/{nodeRunId}/event` | 上报 wait_event 事件（命中登记键 ⇒ succeeded 并落载荷；重复同键事件幂等） |
 | POST | `/orchestration-node-gates/machine/{nodeRunId}/event` | 机器面上报 wait_event 事件（API Key）：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，跨租户 403，已终态 409 |
@@ -2464,6 +2874,19 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration/runs/{runId}/cancel` | 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 |
 | POST | `/orchestration/runs/{runId}/pause` | 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 |
 | POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued |
+| GET | `/orchestrations/runs/{runId}/blackboard` | 列出编排运行的共享黑板条目（支持按类型、评审裁决与产出节点过滤） |
+| DELETE | `/orchestrations/runs/{runId}/blackboard/{key}` | 删除黑板条目（仅 ADMIN） |
+| PUT | `/orchestrations/runs/{runId}/blackboard/{key}` | 写入或更新黑板条目（支持 expectedVersion 乐观并发校验、32 KiB 上限与自动脱敏） |
+| GET | `/orchestrations/runs/{runId}/blackboard/summary` | 聚合黑板条目分布、评审裁决计数、阻塞项与共识合入就绪度 |
+| GET | `/orchestrations/runs/{runId}/replay` | 导出脱敏的 Markdown 回放复盘档案（包含运行 KPI、关键路径、按泳道执行时序及错误/干预记录） |
+| GET | `/orchestrations/runs/{runId}/swimlane` | 获取多智能体编排运行的泳道时序图读模型（含关键路径高亮、交接箭头与里程碑） |
+| POST | `/orchestrations/runs/{runId}/validate-handoff` | 干跑校验多智能体交接载荷（多阶段安全 JSON 提取、防原型污染并按安全 JSON Schema 子集校验） |
+| GET | `/permission-rules` | 列出声明式 Agent 权限规则及同作用域冲突/遮蔽诊断 |
+| POST | `/permission-rules` | 新建声明式 Agent 权限规则（仅 ADMIN） |
+| DELETE | `/permission-rules/{id}` | 删除声明式 Agent 权限规则（仅 ADMIN） |
+| PATCH | `/permission-rules/{id}` | 局部更新声明式 Agent 权限规则（仅 ADMIN） |
+| POST | `/permission-rules/reorder` | 批量重排权限规则优先级（仅 ADMIN） |
+| POST | `/permission-rules/test` | 只读模拟工具调用权限裁决与逐条规则命中追踪（仅 ADMIN） |
 | GET | `/personal-automation-schedules` | 列出当前用户的个人自动化 cron 调度计划（分页，创建时间倒序） |
 | POST | `/personal-automation-schedules/{id}/run` | 立即运行一次个人自动化调度计划（仅本人） |
 | GET | `/personal-automations` | 列出当前用户的个人自动化规则（创建时间倒序） |
@@ -2478,6 +2901,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/personal-automations/recipes` | 内置精选个人自动化模板（6 条） |
 | GET | `/personal-automations/runs` | 当前用户全部规则的运行记录（分页，时间倒序） |
 | POST | `/personal-automations/webhooks/{automationId}` | 入站 Webhook 触发个人自动化规则 |
+| GET | `/presence/employees/{id}` | 获取单个数字员工实时在场与繁忙度详情 |
+| GET | `/presence/overview` | 获取统一工作台在场与运行状态概览 |
 | GET | `/privacy-requests` | 查询隐私请求（本人看与自己相关的；ADMIN 看全部） |
 | POST | `/privacy-requests` | 发起隐私请求（export 本人可申请；erasure 仅 ADMIN） |
 | GET | `/privacy-requests/{id}` | 隐私请求详情（含导出快照 / 删除摘要） |
@@ -2497,6 +2922,22 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/projects/{id}/removal-impact` | 预览删除该项目的后果 |
 | GET | `/projects/{id}/summary` | 项目详情统计（任务/应用/近 7 天执行/失败率/成员） |
 | GET | `/projects/me/roles` | 调用者在各项目中的角色 |
+| GET | `/prompt-snippets` | 列出当前用户可见的指令片段（本人私有 + 团队共享） |
+| POST | `/prompt-snippets` | 创建指令片段（自动提取 {{var}} / 类型简写占位符并写入 v1 版本快照） |
+| DELETE | `/prompt-snippets/{id}` | 删除指令片段（仅属主或管理员） |
+| GET | `/prompt-snippets/{id}` | 读取单条指令片段详情 |
+| PATCH | `/prompt-snippets/{id}` | 更新指令片段（仅属主或管理员，并写入新的不可变版本快照） |
+| POST | `/prompt-snippets/{id}/render` | 按变量值与动态上下文宏渲染最终提示词（校验必填与类型约束并在就绪时自增使用次数） |
+| GET | `/prompt-snippets/{id}/versions` | 列出指令片段的不可变历史版本（按版本号倒序） |
+| GET | `/prompt-snippets/{id}/versions/{version}/diff` | 计算指定历史版本与上一版本 / 当前内容 / 目标版本的行级 Diff |
+| POST | `/prompt-snippets/{id}/versions/{version}/restore` | 将指令片段回滚到指定历史版本（仅属主或管理员，并写入新版本快照与审计日志） |
+| POST | `/prompt-snippets/import-local` | 批量导入旧浏览器 localStorage 私有常用语（按标题幂等去重） |
+| GET | `/prompt-snippets/macros` | 获取支持的内置动态上下文宏目录与类型化变量简写语法示例 |
+| GET | `/quota-guardrails/budgets` | 列出预算护栏配置并附加实时 ai_usage_ledger 消耗、使用率与周期末燃烧率预测 |
+| POST | `/quota-guardrails/budgets` | 创建多作用域 AI 预算护栏规则（仅 ADMIN，写审计日志） |
+| DELETE | `/quota-guardrails/budgets/{id}` | 删除 AI 预算护栏规则（仅 ADMIN，写审计日志） |
+| PATCH | `/quota-guardrails/budgets/{id}` | 更新或启停 AI 预算护栏规则（仅 ADMIN，写审计日志） |
+| POST | `/quota-guardrails/evaluate` | 对拟发起请求执行跨作用域实时预算护栏预检，按最严优先序返回放行/告警/降级/审批/阻断决策 |
 | GET | `/registry/npm/packages` | - |
 | GET | `/registry/pypi/packages` | - |
 | POST | `/registry/pypi/upload` | - |
@@ -2506,6 +2947,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/retention/policies` | 列出全部数据保留策略（仅 ADMIN） |
 | PUT | `/retention/policies/{dataClass}` | 新建或更新指定数据类的保留策略（仅 ADMIN） |
 | POST | `/retention/sweep` | 立即按保留策略分批扫描并清理过期数据（仅 ADMIN） |
+| GET | `/roundtables` | List visible technical roundtable decision rooms |
+| POST | `/roundtables` | Create a new multi-digital-employee roundtable room |
+| GET | `/roundtables/{id}` | Get roundtable detail with participants, dispatch telemetry, turns, and minutes |
+| POST | `/roundtables/{id}/archive` | Archive a roundtable room (ADMIN or creator) |
+| POST | `/roundtables/{id}/conclude` | Conclude roundtable and persist deterministic Decision Minutes |
+| POST | `/roundtables/{id}/messages` | Post a human prompt and dispatch targeted digital employee turns |
+| GET | `/roundtables/{id}/minutes` | Read persisted Decision Minutes or synthesize a live scrubbed preview |
 | GET | `/run-presets` | 列出当前用户可见的运行预设（团队共享 + 本人私有） |
 | POST | `/run-presets` | 保存运行预设（私有或团队共享） |
 | DELETE | `/run-presets/{id}` | 删除预设（仅属主或管理员） |
@@ -2519,7 +2967,45 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/run-presets/schedules/{id}` | 更新定时计划的 cron 或启停状态（仅属主或管理员） |
 | POST | `/run-presets/schedules/{id}/toggle` | 翻转定时计划启停状态（仅属主或管理员） |
 | GET | `/run-presets/schema-template` | 按目标扫描占位符生成初始参数模式（一键带出表单） |
+| GET | `/runbook-packs` | 查询内置企业级与组织自定义 Runbook Pack 列表（含安装统计） |
+| POST | `/runbook-packs/{slug}/install` | 安全一键安装指定 Runbook Pack（所有 SOP 强制 draft、触发器保持 disabled、持久化安装记录并写审计，仅 ADMIN） |
+| POST | `/runbook-packs/{slug}/preflight` | 对指定 Runbook Pack 执行零写库预检（兼容性、能力与权限面风险、环境变量清单与 SOP slug 冲突预览） |
+| POST | `/runbook-packs/custom` | 注册组织自定义签名 Runbook Pack（acf-runbook-pack/1，校验 SHA-256 与原型污染防护，仅 ADMIN） |
+| GET | `/runbook-packs/installs` | 查询 Runbook Pack 安装历史与已创建资源快照 |
 | GET | `/runs/{runId}/overview` | 聚合一次 agent_run 的会话 / 工具调用计数 / 工作项 / 产物 / 成本，各分段独立降级 |
+| GET | `/runtime-ops/banners` | 列出全部工作区广播公告（仅管理员） |
+| POST | `/runtime-ops/banners` | 创建工作区定时广播公告（仅管理员） |
+| DELETE | `/runtime-ops/banners/{id}` | 删除工作区广播公告（仅管理员） |
+| PATCH | `/runtime-ops/banners/{id}` | 更新工作区广播公告（仅管理员） |
+| GET | `/runtime-ops/banners/active` | 获取当前角色生效的工作区广播公告 |
+| GET | `/runtime-ops/event-loop` | 获取实时事件循环卡顿监控与运行时遥测（仅管理员） |
+| POST | `/runtime-ops/event-loop/reset` | 重置事件循环延迟直方图与卡顿计数窗口（仅管理员） |
+| POST | `/runtime-ops/storage-cleanup` | 对受控临时与缓存目录执行选择性清理（仅管理员） |
+| GET | `/runtime-ops/storage-footprint` | 扫描受控临时与缓存目录存储占用（仅管理员） |
+| GET | `/runtime-ops/traffic-lanes/inflight` | 获取当前在途请求清单（最慢/最早优先，仅管理员） |
+| POST | `/runtime-ops/traffic-lanes/snapshot` | 立即抓取一份脱敏在途挂起诊断快照并写入环形缓冲区（仅管理员） |
+| GET | `/runtime-ops/traffic-lanes/snapshots` | 查看环形缓冲区中已抓取的挂起诊断快照列表（仅管理员） |
+| GET | `/runtime-ops/traffic-lanes/status` | 获取流量隔离通道实时并发、利用率与削峰统计（仅管理员） |
+| GET | `/sandbox-policies` | 分页查询沙箱姿态策略列表（ADMIN） |
+| POST | `/sandbox-policies` | 创建沙箱姿态策略（ADMIN） |
+| DELETE | `/sandbox-policies/{id}` | 删除沙箱姿态策略（ADMIN） |
+| GET | `/sandbox-policies/{id}` | 读取单条沙箱姿态策略详情（ADMIN） |
+| PATCH | `/sandbox-policies/{id}` | 更新沙箱姿态策略（ADMIN） |
+| GET | `/sandbox-policies/audit-events` | 分页查询沙箱拦截与生效审计流水（含汇总计数，ADMIN） |
+| POST | `/sandbox-policies/audit-events` | 上报执行器沙箱拦截/越界/生效审计事件（执行器令牌或管理员 JWT） |
+| POST | `/sandbox-policies/resolve` | 预览项目 + 员工 + 能力组合下的最终合成沙箱策略（ADMIN） |
+| GET | `/saved-views` | List caller's private saved views and visible team saved views |
+| POST | `/saved-views` | Create a private or team saved filter view |
+| DELETE | `/saved-views/{id}` | Delete a saved filter view (owner or ADMIN only) |
+| PATCH | `/saved-views/{id}` | Update a saved filter view (owner or ADMIN only) |
+| GET | `/saved-views/step-tags/search` | Search caller's tagged evidence steps across readable sessions |
+| GET | `/saved-views/step-tags/sessions/{sessionId}` | List caller's evidence tags for a specific Agent session |
+| PUT | `/saved-views/step-tags/sessions/{sessionId}/steps/{stepSeq}` | Upsert a step-level evidence tag on an Agent session step |
+| DELETE | `/saved-views/step-tags/sessions/{sessionId}/steps/{stepSeq}/{tag}` | Delete caller's evidence tag from an Agent session step |
+| GET | `/scheduler/cron-governance/fleet-clashes` | 扫描全集群启用态 Cron 的整点/半点惊群峰值与错峰削峰建议 |
+| POST | `/scheduler/cron-governance/simulate` | 推演 Cron 确定性错峰与 activeHours 活跃窗口下的未来触发时刻 |
+| POST | `/scheduler/dependency-dag/blast-radius` | 模拟指定节点变更或失效后的级联爆炸半径与有序缓解清单 |
+| GET | `/scheduler/dependency-dag/graph` | 构建全自动化依赖与触发拓扑图，并检测环路（Tarjan SCC）、孤立/死触发器与单点故障（SPOF） |
 | GET | `/scim/admin/tokens` | 列出 SCIM 令牌（仅 ADMIN，不返回摘要与明文） |
 | POST | `/scim/admin/tokens` | 生成新 SCIM 令牌（明文仅创建响应返回一次） |
 | POST | `/scim/admin/tokens/{id}/revoke` | 吊销 SCIM 令牌（软禁用 enabled=false） |
@@ -2535,12 +3021,32 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/scim/v2/Users/{id}` | 按内部 ID 获取 SCIM 用户 |
 | PATCH | `/scim/v2/Users/{id}` | PATCH 更新 SCIM 用户（支持 replace active / displayName / externalId） |
 | GET | `/search` | 全局搜索（任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目） |
+| GET | `/search/faceted` | 企业级统一分面搜索（会话 / 知识库 / SOP / 任务 / 数字员工 / 产物） |
+| GET | `/search/facets` | 获取分面搜索语法目录（自动补全提示） |
 | GET | `/search/suggest` | 轻量标题建议（只查任务 / SOP / 员工 / 知识库） |
+| POST | `/shift-handover/generate` | 一键生成企业自动化运维值班交接单 |
+| GET | `/shift-roster/coverage` | Evaluate 7x24 shift coverage matrix, gap radar & duty load |
+| GET | `/shift-roster/handoff-briefs` | List recent shift handoff briefings |
+| POST | `/shift-roster/handoff-briefs/generate` | Generate a digital employee shift handoff briefing |
+| GET | `/shift-roster/shifts` | List digital employee 24x7 shift schedules |
+| POST | `/shift-roster/shifts` | Create a digital employee shift schedule (ADMIN) |
+| DELETE | `/shift-roster/shifts/{id}` | Delete a digital employee shift schedule (ADMIN) |
+| PATCH | `/shift-roster/shifts/{id}` | Update a digital employee shift schedule (ADMIN) |
 | GET | `/skill-recommend/recommendations` | 团队技能推荐（同项目成员的高评分 / 高收藏 / 在装技能） |
 | GET | `/skill-recommend/upgrades` | 我已安装但有新版本的技能列表 |
 | POST | `/skill-recommend/upgrades/check` | 立即检查并向有新版本的订阅者投递升级提醒（去重） |
 | GET | `/sop` | SOP 列表（可按 status 过滤） |
 | POST | `/sop` | 起草 SOP（draft 态；slug 重复则覆盖草稿） |
+| GET | `/sop-recipes` | List built-in and visible custom operational pipeline recipes |
+| POST | `/sop-recipes` | Create a custom operational pipeline recipe template |
+| DELETE | `/sop-recipes/{id}` | Delete a custom recipe template |
+| PATCH | `/sop-recipes/{id}` | Update a custom recipe template (increments version) |
+| GET | `/sop-recipes/{idOrSlug}` | Get a single operational pipeline recipe by UUID or slug |
+| POST | `/sop-recipes/{idOrSlug}/dry-run` | Zero-write parameter validation, rendered step graph & risk gate preview |
+| POST | `/sop-recipes/{idOrSlug}/instantiate-draft` | Materialize a ready-to-save SOP draft payload from a recipe |
+| POST | `/sop-step-debug/{sopId}/debug-step` | 隔离单步干跑调试（强制 dryRunTools=true，零生产变更） |
+| GET | `/sop-step-debug/{sopId}/schema` | 提取已保存 SOP 的类型化启动表单参数 Schema、步骤与审批闸门 |
+| POST | `/sop-step-debug/validate-markdown` | SOP 参数化发布前静态校验与 Schema 自动提取（零写库） |
 | GET | `/sop/{id}` | SOP 详情 |
 | PATCH | `/sop/{id}` | 编辑工作副本（published 态也可编辑——真身在不可变版本快照） |
 | POST | `/sop/{id}/assign` | 指派给执行器（executorId 或 executorAddress 二选一） |
@@ -2560,6 +3066,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/sop/by-slug/{slug}` | SOP 详情（按 slug） |
 | GET | `/sop/clarifications/pending` | 列出跨 SOP、待人工答复的升级澄清（含总数、截断与降级标记） |
 | GET | `/sop/media/{mediaId}` | 下载执行器回传的媒体（截图/录屏） |
+| POST | `/sop/validate` | 声明式 SOP 干跑静态校验（零写库） |
+| GET | `/sops/{sopId}/diff` | 对比指定 SOP 的任意两个版本并输出安全变更审计报告 |
+| POST | `/sops/diff-preview` | SOP 草稿实时结构化对比与安全变更审计（零落库） |
+| GET | `/source-investigations` | List external issue/alert investigation runs (project/creator scoped for non-ADMIN) |
+| POST | `/source-investigations` | Create and bind an external issue/alert investigation run with initial startFacts |
+| GET | `/source-investigations/{id}` | Get investigation run detail including append-only governed writeback logs |
+| POST | `/source-investigations/{id}/reconcile` | Reconcile current external ticket/alert facts against startFacts and pause on mid-run drift |
+| POST | `/source-investigations/{id}/resume` | Resume a drift-paused investigation by refreshing startFacts from latestFacts |
+| POST | `/source-investigations/{id}/writeback/execute` | SSRF-validate targetUrl, execute governed writeback, append writeback log, and transition status (ADMIN only) |
+| POST | `/source-investigations/{id}/writeback/preview` | Generate a zero-external-call secret-redacted writeback preview with SHA-256 digest and secret warnings |
 | GET | `/task-templates` | 列出任务模板（官方 + 自定义） |
 | POST | `/task-templates` | 创建自定义任务模板 |
 | DELETE | `/task-templates/{id}` | 删除自定义任务模板 |
@@ -2599,6 +3115,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/tasks/{id}/webhook/disable` | 停用任务 Webhook |
 | POST | `/tasks/{id}/webhook/enable` | 启用任务 Webhook |
 | POST | `/tasks/{id}/webhook/rotate` | 轮换任务 Webhook 密钥 |
+| GET | `/tasks/{taskId}/executions/{execId}/triage` | 获取执行异常智能归因与修复建议 |
+| POST | `/tasks/{taskId}/executions/{execId}/triage/launch-employee` | 一键联动数字员工发起排障会话 |
+| GET | `/tasks/{taskId}/executions/{executionId}/compare-last-success` | 一键对比同任务最近一次成功执行基线 |
 | POST | `/tasks/batch/delete` | 批量删除任务 |
 | POST | `/tasks/batch/pause` | 批量暂停任务 |
 | POST | `/tasks/batch/resume` | 批量恢复任务 |
@@ -2610,9 +3129,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/tasks/executions/{execId}/artifacts/{name}/preview` | 有界预览单个执行产物（文本 UTF-8 / 图片与二进制仅元数据） |
 | GET | `/tasks/executions/{execId}/logs` | 执行日志（按执行 ID） |
 | GET | `/tasks/executions/all` | 全局执行记录 |
+| GET | `/tasks/executions/compare` | 对比两次任务执行（参数、元信息、归一化日志 Diff 与根因线索） |
 | GET | `/tasks/executions/export` | 导出执行记录为 CSV（流式，仅管理员） |
 | POST | `/tasks/import` | 导入任务定义（JSON 导出载荷） |
+| GET | `/tasks/reliability/flakiness` | 获取定时任务抖动/脆弱度评分与执行器偏斜诊断报告 |
+| GET | `/tasks/schedule-advisor/heatmap` | 获取定时任务未来并发热力图与智能错峰建议 |
 | GET | `/tasks/scheduler/stats` | 调度器状态 |
+| GET | `/user-credentials/{id}/impact` | 凭据轮换/撤销影响面预检（数字员工环境变量绑定、生效授权、外部 MCP 服务器） |
+| GET | `/user-credentials/expiring` | 临期凭据与授权预警清单（支持 withinDays，默认 14 天） |
+| POST | `/user-credentials/grants/{grantId}/revoke-by-id` | 按 grantId 快捷撤销凭据授权（校验凭据属主或 ADMIN，写审计，幂等） |
+| GET | `/user-credentials/ledger` | 凭据授权台账（按员工/状态/临期/关键字筛选 + 全局摘要指标） |
 | GET | `/user-notifications` | 我的站内通知收件箱（createdAt 倒序分页） |
 | POST | `/user-notifications/{id}/read` | 单条标记已读（仅本人，幂等） |
 | POST | `/user-notifications/read-all` | 我的通知全部标记已读（仅本人，幂等） |
@@ -2628,7 +3154,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/users/import` | 批量导入用户 |
 | POST | `/v1/chat/completions` | OpenAI 兼容聊天补全（非流式 / SSE 流式） |
 | POST | `/v1/embeddings` | OpenAI 兼容文本向量（/v1/embeddings 透传） |
+| POST | `/v1/messages` | Anthropic /v1/messages compatible multi-protocol gateway endpoint |
 | GET | `/v1/models` | 列出网关允许的模型与稳定别名（按 Key 白名单过滤） |
+| POST | `/webhook-outbox/circuits/{endpointKey}/reset` | Manually close a tripped webhook endpoint circuit breaker (ADMIN only) |
+| GET | `/webhook-outbox/deliveries` | List outbound webhook outbox deliveries / DLQ with sanitized previews (ADMIN only) |
+| POST | `/webhook-outbox/deliveries/{id}/replay` | Re-arm a dead_letter or circuit_open webhook delivery back to pending (ADMIN only) |
+| POST | `/webhook-outbox/deliveries/bulk-replay` | Bulk-replay up to 50 dead_letter deliveries matching optional endpointKey / eventType (ADMIN only) |
+| POST | `/webhook-outbox/enqueue` | SSRF-validate and enqueue an outbound webhook delivery into the reliability outbox (ADMIN only) |
+| GET | `/webhook-outbox/slo` | Query outbound webhook delivery SLO KPIs (24h/7d) and per-endpoint circuit breaker health (ADMIN only) |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
 | GET | `/workbench-pins` | 查询当前用户的置顶快捷入口（按排序序号升序） |
 | POST | `/workbench-pins` | 新增置顶快捷入口（任务 / 任务模板 / 站内页面） |
@@ -2636,6 +3169,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PUT | `/workbench-pins/order` | 批量重排置顶快捷入口 |
 | POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |
 | POST | `/workbench/commit` | 确认方案卡并落成 SOP 草稿（N7 留痕 hash 校验；只 draft，不自动发布） |
+| POST | `/workbench/mentions/resolve` | 将最多 5 条业务实体引用解析为脱敏、有界的 `<referenced_context>` 摘要块 |
+| GET | `/workbench/mentions/search` | 检索工作台可 `@` 引用的业务实体（任务/执行/知识库/预设/数字员工） |
 | POST | `/workbench/part/project` | N10：按服务端 Part 与会话归属投影可见面（大字段仅在可见时从 blob 读回） |
 | POST | `/workbench/preview` | 最小方案卡预览 + 确定性校验（N7 反幻觉闸门；不调用 LLM、不落 SOP） |
 | POST | `/workbench/release-approvals/{approvalKey}/retry` | ADR-045：主管批准后发布失败的一键重试（仅 consume 前失败） |

@@ -259,6 +259,16 @@ class BoundedTtlLruMap<V> {
     return entry.value;
   }
 
+  has(key: string): boolean {
+    const entry = this.entries.get(key);
+    if (!entry) return false;
+    if (Date.now() >= entry.expiresAt) {
+      this.entries.delete(key);
+      return false;
+    }
+    return true;
+  }
+
   set(key: string, value: V): void {
     const now = Date.now();
     this.entries.delete(key);

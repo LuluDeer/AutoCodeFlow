@@ -1,18 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1509 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
 import { type FindOptionsWhere, In, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import {
   isApiKeyUser,
@@ -390,9 +382,10 @@ export class RoundtableService {
     if (projectId !== null && !actor.isAdmin) {
       const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
       if (!canWrite) {
-        throw new ForbiddenException(
-          "Only project editors/admins or administrators can create a project-scoped roundtable",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Only project editors/admins or administrators can create a project-scoped roundtable",
+        });
       }
     }
 
@@ -506,21 +499,22 @@ export class RoundtableService {
         room.projectId !== null &&
         (await this.hasProjectWriteRole(actor.userId, room.projectId));
       if (!canWrite) {
-        throw new ForbiddenException(
-          "Only project editors/admins, the roundtable creator, or administrators can post messages",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Only project editors/admins, the roundtable creator, or administrators can post messages",
+        });
       }
     }
 
     if (room.status !== "active") {
-      throw new ConflictException(
-        `Roundtable room cannot accept messages while status is "${room.status}"`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Roundtable room cannot accept messages while status is "${room.status}"`,
+      });
     }
     if (room.currentRound >= room.maxRounds) {
-      throw new ConflictException(
-        `Roundtable has reached its maximum round cap (${room.maxRounds}); conclude the room to synthesize minutes`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Roundtable has reached its maximum round cap (${room.maxRounds}); conclude the room to synthesize minutes`,
+      });
     }
 
     const scrubbedContent = this.requireScrubbedMultiLine(
@@ -533,16 +527,19 @@ export class RoundtableService {
 
     const roomParticipants = await this.loadParticipants(room.id);
     if (roomParticipants.length === 0) {
-      throw new ConflictException("Roundtable room has no seated participants");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Roundtable room has no seated participants",
+      });
     }
     if (
       roomParticipants.some(
         (p) => p.dispatchStatus === "queued" || p.dispatchStatus === "speaking",
       )
     ) {
-      throw new ConflictException(
-        "Roundtable dispatch is already in progress; wait for active speakers to finish before posting again",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Roundtable dispatch is already in progress; wait for active speakers to finish before posting again",
+      });
     }
 
     const explicitMentions = this.normalizeOptionalMentionIds(
@@ -572,9 +569,9 @@ export class RoundtableService {
       room.maxRounds,
     );
     if (targets.length === 0) {
-      throw new ConflictException(
-        `Roundtable has reached its maximum round cap (${room.maxRounds})`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Roundtable has reached its maximum round cap (${room.maxRounds})`,
+      });
     }
 
     const nextRound = room.currentRound + 1;
@@ -584,9 +581,10 @@ export class RoundtableService {
       { currentRound: nextRound, updatedAt: roundBumpTime },
     );
     if (!bumpRes.affected) {
-      throw new ConflictException(
-        "Roundtable state changed concurrently; please refresh and retry",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Roundtable state changed concurrently; please refresh and retry",
+      });
     }
     room.currentRound = nextRound;
     room.updatedAt = roundBumpTime;
@@ -607,9 +605,10 @@ export class RoundtableService {
             item.previousStatus,
           );
         }
-        throw new ConflictException(
-          "Roundtable dispatch is already in progress; please refresh and retry",
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail:
+            "Roundtable dispatch is already in progress; please refresh and retry",
+        });
       }
       claimedTargets.push({ participant: target, previousStatus });
     }
@@ -756,9 +755,9 @@ export class RoundtableService {
     this.assertCanManageRoom(actor, room, "conclude");
 
     if (room.status !== "active") {
-      throw new ConflictException(
-        `Roundtable room is already "${room.status}" and cannot be concluded again`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Roundtable room is already "${room.status}" and cannot be concluded again`,
+      });
     }
 
     const [roomParticipants, existingTurns] = await Promise.all([
@@ -814,9 +813,10 @@ export class RoundtableService {
       },
     );
     if (!updateRes.affected) {
-      throw new ConflictException(
-        "Roundtable room was already concluded or archived concurrently",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Roundtable room was already concluded or archived concurrently",
+      });
     }
 
     // Insert the closing moderator turn ONLY after the active -> concluded CAS
@@ -872,7 +872,9 @@ export class RoundtableService {
     this.assertCanManageRoom(actor, room, "archive");
 
     if (room.status === "archived") {
-      throw new ConflictException("Roundtable room is already archived");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Roundtable room is already archived",
+      });
     }
 
     const previousStatus = room.status;
@@ -882,9 +884,9 @@ export class RoundtableService {
       { status: "archived", updatedAt: now },
     );
     if (!res.affected) {
-      throw new ConflictException(
-        "Roundtable room state changed concurrently; please refresh",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Roundtable room state changed concurrently; please refresh",
+      });
     }
 
     room.status = "archived";
@@ -1090,11 +1092,15 @@ export class RoundtableService {
 
   private resolveActor(user: RequestUser | null | undefined): ResolvedActor {
     if (!user) {
-      throw new UnauthorizedException("Authenticated user is required.");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user is required.",
+      });
     }
     if (isApiKeyUser(user)) {
       if (!Number.isInteger(user.userId) || user.userId <= 0) {
-        throw new UnauthorizedException("Authenticated user ID is invalid.");
+        throw new AppError("STATUS_UNAUTHORIZED", {
+          detail: "Authenticated user ID is invalid.",
+        });
       }
       return {
         userId: user.userId,
@@ -1103,7 +1109,9 @@ export class RoundtableService {
       };
     }
     if (!Number.isInteger(user.id) || user.id <= 0) {
-      throw new UnauthorizedException("Authenticated user ID is invalid.");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user ID is invalid.",
+      });
     }
     return {
       userId: user.id,
@@ -1118,11 +1126,15 @@ export class RoundtableService {
   ): Promise<RoundtableRoom> {
     const room = await this.rooms.findOne({ where: { id: roomId } });
     if (!room) {
-      throw new NotFoundException("Roundtable room not found");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Roundtable room not found",
+      });
     }
     const visible = await this.canViewRoom(actor, room);
     if (!visible) {
-      throw new NotFoundException("Roundtable room not found");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Roundtable room not found",
+      });
     }
     return room;
   }
@@ -1146,9 +1158,9 @@ export class RoundtableService {
   ): void {
     if (actor.isAdmin) return;
     if (room.createdBy === actor.userId) return;
-    throw new ForbiddenException(
-      `Only ADMIN or the roundtable creator can ${action} this room`,
-    );
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail: `Only ADMIN or the roundtable creator can ${action} this room`,
+    });
   }
 
   private async isProjectMember(
@@ -1282,9 +1294,9 @@ export class RoundtableService {
       typeof raw !== "string" ||
       !(ROUNDTABLE_MODERATOR_MODES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `moderatorMode must be one of: ${ROUNDTABLE_MODERATOR_MODES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `moderatorMode must be one of: ${ROUNDTABLE_MODERATOR_MODES.join(", ")}`,
+      });
     }
     return raw as RoundtableModeratorMode;
   }
@@ -1294,9 +1306,9 @@ export class RoundtableService {
       typeof raw !== "string" ||
       !(ROUNDTABLE_ROOM_STATUSES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `status must be one of: ${ROUNDTABLE_ROOM_STATUSES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `status must be one of: ${ROUNDTABLE_ROOM_STATUSES.join(", ")}`,
+      });
     }
     return raw as RoundtableRoomStatus;
   }
@@ -1306,16 +1318,18 @@ export class RoundtableService {
       typeof raw !== "string" ||
       !(ROUNDTABLE_TURN_STANCES as readonly string[]).includes(raw)
     ) {
-      throw new BadRequestException(
-        `stance must be one of: ${ROUNDTABLE_TURN_STANCES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `stance must be one of: ${ROUNDTABLE_TURN_STANCES.join(", ")}`,
+      });
     }
     return raw as RoundtableTurnStance;
   }
 
   private requireUuid(raw: unknown, field: string): string {
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${field} must be a valid UUID`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a valid UUID`,
+      });
     }
     return raw.trim();
   }
@@ -1337,9 +1351,9 @@ export class RoundtableService {
       n < MIN_ROUNDTABLE_MAX_ROUNDS ||
       n > MAX_ROUNDTABLE_MAX_ROUNDS
     ) {
-      throw new BadRequestException(
-        `maxRounds must be an integer between ${MIN_ROUNDTABLE_MAX_ROUNDS} and ${MAX_ROUNDTABLE_MAX_ROUNDS}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `maxRounds must be an integer between ${MIN_ROUNDTABLE_MAX_ROUNDS} and ${MAX_ROUNDTABLE_MAX_ROUNDS}`,
+      });
     }
     return n;
   }
@@ -1350,9 +1364,9 @@ export class RoundtableService {
     }
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isInteger(n) || n < 1) {
-      throw new BadRequestException(
-        `limit must be an integer between 1 and ${MAX_ROUNDTABLE_LIST_LIMIT}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `limit must be an integer between 1 and ${MAX_ROUNDTABLE_LIST_LIMIT}`,
+      });
     }
     return Math.min(n, MAX_ROUNDTABLE_LIST_LIMIT);
   }
@@ -1360,14 +1374,14 @@ export class RoundtableService {
   private normalizeOptionalMentionIds(raw: unknown): string[] {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) {
-      throw new BadRequestException(
-        "mentionedEmployeeIds must be an array of UUIDs",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "mentionedEmployeeIds must be an array of UUIDs",
+      });
     }
     if (raw.length > MAX_ROUNDTABLE_PARTICIPANTS) {
-      throw new BadRequestException(
-        `mentionedEmployeeIds supports at most ${MAX_ROUNDTABLE_PARTICIPANTS} entries`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `mentionedEmployeeIds supports at most ${MAX_ROUNDTABLE_PARTICIPANTS} entries`,
+      });
     }
     const out: string[] = [];
     const seen = new Set<string>();
@@ -1386,15 +1400,17 @@ export class RoundtableService {
     actor: ResolvedActor,
   ): Promise<NormalizedParticipantDraft[]> {
     if (!Array.isArray(raw)) {
-      throw new BadRequestException("participants must be an array");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "participants must be an array",
+      });
     }
     if (
       raw.length < MIN_ROUNDTABLE_PARTICIPANTS ||
       raw.length > MAX_ROUNDTABLE_PARTICIPANTS
     ) {
-      throw new BadRequestException(
-        `participants must contain between ${MIN_ROUNDTABLE_PARTICIPANTS} and ${MAX_ROUNDTABLE_PARTICIPANTS} digital employees`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `participants must contain between ${MIN_ROUNDTABLE_PARTICIPANTS} and ${MAX_ROUNDTABLE_PARTICIPANTS} digital employees`,
+      });
     }
 
     const parsed: Array<{
@@ -1408,16 +1424,18 @@ export class RoundtableService {
     for (let idx = 0; idx < raw.length; idx += 1) {
       const entry = raw[idx];
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-        throw new BadRequestException("participants entries must be objects");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "participants entries must be objects",
+        });
       }
       const employeeId = this.requireUuid(
         entry.employeeId,
         "participants[].employeeId",
       );
       if (seenEmployeeIds.has(employeeId)) {
-        throw new BadRequestException(
-          `Duplicate participant employeeId: ${employeeId}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `Duplicate participant employeeId: ${employeeId}`,
+        });
       }
       seenEmployeeIds.add(employeeId);
 
@@ -1445,9 +1463,9 @@ export class RoundtableService {
           ? Number(entry.sortOrder)
           : idx;
       if (!Number.isInteger(sortOrder) || sortOrder < 0) {
-        throw new BadRequestException(
-          "participants[].sortOrder must be a non-negative integer",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "participants[].sortOrder must be a non-negative integer",
+        });
       }
 
       parsed.push({ employeeId, roleLabel, displayName, sortOrder });
@@ -1531,12 +1549,14 @@ export class RoundtableService {
 
   private assertRawTextWithinLimit(raw: unknown, field: string): string {
     if (typeof raw !== "string") {
-      throw new BadRequestException(`${field} must be a string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a string`,
+      });
     }
     if (Buffer.byteLength(raw, "utf8") > MAX_RAW_TEXT_BYTES) {
-      throw new BadRequestException(
-        `${field} exceeds maximum allowed payload size`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} exceeds maximum allowed payload size`,
+      });
     }
     return raw;
   }
@@ -1549,7 +1569,9 @@ export class RoundtableService {
     const str = this.assertRawTextWithinLimit(raw, field);
     const scrubbed = scrubSingleLineText(str, maxLength);
     if (!scrubbed) {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     return scrubbed;
   }
@@ -1562,7 +1584,9 @@ export class RoundtableService {
     const str = this.assertRawTextWithinLimit(raw, field);
     const scrubbed = scrubMultiLineText(str, maxLength);
     if (!scrubbed) {
-      throw new BadRequestException(`${field} must be a non-empty string`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} must be a non-empty string`,
+      });
     }
     return scrubbed;
   }

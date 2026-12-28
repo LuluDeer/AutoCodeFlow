@@ -75,14 +75,15 @@ function MineList({
           <div
             key={employee.employeeId}
             className={cn(
-              'group flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors',
-              selectedId === employee.employeeId ? 'bg-accent-soft/70' : 'hover:bg-subtle',
+              'flex w-full items-center gap-1 rounded-lg px-2 py-2 text-left transition-colors',
+              selectedId === employee.employeeId ? 'bg-accent-soft ring-1 ring-inset ring-accent/25' : 'hover:bg-subtle',
             )}
           >
             <button
               type="button"
               onClick={() => onSelect(employee.employeeId)}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              title={[employee.name, employee.title, activityLine(employee)].filter(Boolean).join(' · ')}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md text-left"
               aria-current={selectedId === employee.employeeId}
             >
               <EmployeeAvatar name={employee.name} avatar={employee.avatar} />
@@ -104,12 +105,14 @@ function MineList({
                   : tEmployee('employee.mine.favorite')
               }
               disabled={busy !== null}
+              aria-pressed={employee.favorite}
+              title={tEmployee(employee.favorite ? 'employee.mine.unfavorite' : 'employee.mine.favorite')}
               onClick={() => onToggleFavorite(employee)}
               className={cn(
-                'shrink-0 rounded p-1 transition-colors',
+                'inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-menu-hover',
                 employee.favorite
                   ? 'text-warning'
-                  : 'text-fg-subtle opacity-0 hover:text-warning group-hover:opacity-100',
+                  : 'text-fg-muted hover:text-warning',
               )}
             >
               <Star
@@ -128,21 +131,39 @@ function MineList({
 export default function EmployeeList(props: EmployeeListProps): React.JSX.Element {
   const { active, leftTab, onLeftTabChange, search, onSearchChange, onSearchSubmit } = props;
   return (
-    <aside className="flex min-h-0 flex-col border-r border-border-subtle">
-      <div className="shrink-0 space-y-2 px-3 pb-2">
-        <div className="flex gap-1" role="tablist" aria-label={tEmployee('employee.module.title')}>
+    <aside className="flex min-h-0 min-w-0 flex-col border-r border-border-subtle bg-sidebar/40">
+      <div className="shrink-0 space-y-2 px-3 pb-2 pt-2.5">
+        <div
+          className="flex items-center gap-1 rounded-lg border border-border-subtle bg-card/60 p-0.5"
+          role="tablist"
+          aria-label={tEmployee('employee.module.title')}
+        >
           {(['mine', 'discover', 'requests'] as LeftTab[]).map((tab) => (
             <button
               key={tab}
               type="button"
               role="tab"
               aria-selected={leftTab === tab}
+              tabIndex={leftTab === tab ? 0 : -1}
               onClick={() => onLeftTabChange(tab)}
+              onKeyDown={(event) => {
+                const list = event.currentTarget.parentElement;
+                if (!list) return;
+                const tabs = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+                const index = tabs.indexOf(event.currentTarget);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+                  : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
+                  : event.key === 'ArrowRight' ? (index + 1) % tabs.length : null;
+                if (next === null) return;
+                event.preventDefault();
+                tabs[next]?.focus();
+                tabs[next]?.click();
+              }}
               className={cn(
-                'rounded-full px-2.5 py-1 text-ui-xs font-medium transition-colors',
+                'min-h-8 min-w-0 flex-1 cursor-pointer rounded-md px-1 py-1 text-center text-ui-xs font-medium transition-colors [overflow-wrap:anywhere]',
                 leftTab === tab
-                  ? 'bg-accent-soft text-accent'
-                  : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
+                  ? 'bg-card-selected text-fg-primary shadow-2xs'
+                  : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
               )}
             >
               {tEmployee(`employee.left.${tab}` as EmployeeTextKey)}
@@ -155,7 +176,7 @@ export default function EmployeeList(props: EmployeeListProps): React.JSX.Elemen
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') onSearchSubmit();
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) onSearchSubmit();
               }}
               placeholder={tEmployee('employee.discover.searchPlaceholder')}
               className="h-7 flex-1 text-ui-xs"
@@ -202,7 +223,7 @@ export default function EmployeeList(props: EmployeeListProps): React.JSX.Elemen
           />
         ) : null}
       </div>
-      <div className="shrink-0 border-t border-border-subtle px-3 py-2">
+      <div className="mt-auto max-h-[38%] shrink-0 overflow-y-auto border-t border-border-subtle bg-panel/70 px-3 py-2 [&_span:has(>code)>span]:shrink-0">
         <PersonalNodeCard active={active} authenticated />
       </div>
     </aside>
