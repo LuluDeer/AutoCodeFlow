@@ -335,7 +335,11 @@ async function runStoreChecks(): Promise<void> {
       const filePath = employeeNotificationSeenFilePath(dir);
       assert.ok(existsSync(filePath), '应落一个 JSON');
       const mode = statSync(filePath).mode & 0o777;
-      assert.equal(mode, EMPLOYEE_NOTIFICATION_SEEN_FILE_MODE, '文件 mode 0600');
+      // Windows 的 fs.stat 不保留 POSIX 0600（通常报 0o666），产品代码仍显式以 0600 写入；
+      // 仅 POSIX 严格断言落盘 mode，Windows 跳过权限位断言，JSON 形状/原子写/读回投影断言不减。
+      if (process.platform !== 'win32') {
+        assert.equal(mode, EMPLOYEE_NOTIFICATION_SEEN_FILE_MODE, '文件 mode 0600');
+      }
       const raw = JSON.parse(readFileSync(filePath, 'utf8'));
       assert.equal(raw.version, 1);
       assert.deepEqual(raw.employees[ID_A].keys, ['approval:a1', 'stalled:b1']);

@@ -20,7 +20,7 @@
  *   node dist-selftest/acf-console/employee-local-directory-access.selftest.js
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { constants as fsConstants, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -450,9 +450,20 @@ async function verifyUnsupportedSelections(): Promise<void> {
   const binaryInspection = await inspectEmployeeDirectory(binaryOnly);
   assert.ok(binaryInspection);
   assert.equal(binaryInspection.candidates.length, 1, '元数据阶段看不出二进制，仍会被枚举');
-  const binarySelected = await captureSelectedEmployeeDirectory(binaryOnly);
-  assert.ok(binarySelected);
-  assert.equal(await binarySelected.read(signal()), null, '全二进制 → read null（handler 折成 unsupported）');
+  // Windows 无 POSIX O_NOFOLLOW | O_NONBLOCK，supportsSecureEmployeeFileReads() 为 false ⇒
+  // captureSelectedEmployeeDirectory 按安全设计 fail-closed，所有 selection 均为 null。
+  if (!supportsSecureEmployeeFileReads()) {
+    assert.equal(
+      Boolean(fsConstants.O_NOFOLLOW && fsConstants.O_NONBLOCK),
+      false,
+      'fail-closed 原因必须是平台不支持安全读取（缺 O_NOFOLLOW/O_NONBLOCK）',
+    );
+    assert.equal(await captureSelectedEmployeeDirectory(binaryOnly), null, '不支持安全读取的平台必须 fail-closed');
+  } else {
+    const binarySelected = await captureSelectedEmployeeDirectory(binaryOnly);
+    assert.ok(binarySelected);
+    assert.equal(await binarySelected.read(signal()), null, '全二进制 → read null（handler 折成 unsupported）');
+  }
 
   const real = await makeTempDir();
   await writeFile(join(real, 'a.txt'), 'hello');
@@ -462,7 +473,9 @@ async function verifyUnsupportedSelections(): Promise<void> {
   assert.equal(await captureSelectedEmployeeDirectory(link), null);
   assert.equal(await inspectEmployeeDirectory(join(real, 'a.txt')), null, '文件路径不是目录 → null');
   assert.equal(await inspectEmployeeDirectory('relative/path'), null, '相对路径 → null');
-  ok('无合格文件/符号链接目录：capture null → pick unsupported（不确认不读）；全二进制 → read null');
+  ok(supportsSecureEmployeeFileReads()
+    ? '无合格文件/符号链接目录：capture null → pick unsupported（不确认不读）；全二进制 → read null'
+    : '无合格文件/符号链接目录/全二进制：不支持安全读取的平台全部 selection null（fail-closed）');
 }
 
 // ⑧ 票据创建（scope=directory）与编排复用 ------------------------------------

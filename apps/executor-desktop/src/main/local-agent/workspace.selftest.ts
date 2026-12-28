@@ -683,7 +683,10 @@ async function main(): Promise<void> {
     await assert.rejects(
       resolveIpcWorkspaceRoot({ sessionId: 'bad-root' }, {
         ...ipcDeps,
-        getSession: async () => ({ workspaceRoot: '/etc' }),
+        // Windows 上 path.resolve('/etc') 落到 C:\etc（非系统根），须用真实系统根。
+        getSession: async () => ({
+          workspaceRoot: process.platform === 'win32' ? 'C:/Windows' : '/etc',
+        }),
       }),
       /system directory/,
     );

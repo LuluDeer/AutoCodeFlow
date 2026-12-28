@@ -234,9 +234,10 @@ async function pureChecks(): Promise<void> {
 
   await check('siblingTempPath 与目标同目录，名字是 .<base>.<nonce>.part', () => {
     const tmp = siblingTempPath('/Users/me/report.pdf', 'ab12');
-    assert.equal(path.dirname(tmp), '/Users/me');
+    // Windows 的 path.dirname/resolve 产出反斜杠，按平台归一化后比较，保持「同目录且不越界」的断言强度。
+    assert.equal(path.dirname(tmp), path.normalize('/Users/me'));
     assert.equal(path.basename(tmp), '.report.pdf.ab12.part');
-    assert.notEqual(tmp, '/Users/me/report.pdf');
+    assert.notEqual(tmp, path.normalize('/Users/me/report.pdf'));
   });
 }
 

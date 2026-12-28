@@ -534,7 +534,9 @@ async function testRejections(ctx: Ctx): Promise<void> {
     ['路径穿越', ['../outside/secret.txt'], /段|越界|非法/],
     ['嵌套路径穿越', ['nested/../../outside/secret.txt'], /段|越界|非法/],
     ['绝对路径', ['/etc/passwd'], /绝对路径/],
-    ['绝对路径(临时根)', [path.join(outside, 'secret.txt')], /绝对路径/],
+    // Windows 临时根含反斜杠，校验器先命中 POSIX 分隔符检查；POSIX 仍严格匹配 /绝对路径/。
+    ['绝对路径(临时根)', [path.join(outside, 'secret.txt')],
+      process.platform === 'win32' ? /绝对路径|POSIX 分隔符/ : /绝对路径/],
     ['反斜杠', ['nested\\new.txt'], /POSIX/],
     ['NUL', ['alpha.txt\u0000'], /非法/],
     ['https URL', ['https://example.com/alpha.txt'], /URL|协议/],
