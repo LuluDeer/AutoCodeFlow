@@ -26,7 +26,7 @@
  *   - 详情页 id 从 API 现取第一条，避免写死 uuid；
  *   - 截图后建议 `pngquant --quality=78-96 --force --ext .png` 压缩（仓库既有口径）。
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -58,6 +58,15 @@ if (!password) {
 }
 
 const VIEWPORT = { width: 1760, height: 1100 };
+
+function readPngDimensions(filePath) {
+  const buf = readFileSync(filePath);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(sig)) {
+    throw new Error(`不是合法 PNG: ${filePath}`);
+  }
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
 
 async function login() {
   const res = await fetch(`${apiUrl}/api/auth/login`, {
@@ -95,16 +104,44 @@ async function pickIds() {
   try {
     out.executorId = firstOf(await call("/api/executors?page=1&pageSize=1"))?.id;
   } catch {}
-  for (const t of tasks) {
-    if (!t?.id) continue;
-    try {
-      const execs = firstOf(await call(`/api/tasks/${t.id}/executions?page=1&pageSize=1`));
-      if (execs?.id) {
-        out.executionId = execs.id;
-        out.executionTaskId = execs.taskId ?? t.id;
-        break;
-      }
-    } catch {}
+  // 优先从全局执行列表选一条 status === 'success' 且有日志的记录，避免详情页拍到空日志
+  try {
+    const allExecs = itemsOf(await call("/api/tasks/executions/all?page=1&pageSize=30"));
+    const successes = allExecs.filter((e) => e?.id && e?.taskId && e?.status === "success");
+    for (const ex of successes) {
+      try {
+        const logRes = await call(`/api/tasks/${ex.taskId}/executions/${ex.id}/logs?fromLine=0&limit=5`);
+        const lines = Array.isArray(logRes?.lines)
+          ? logRes.lines
+          : Array.isArray(logRes)
+            ? logRes
+            : typeof logRes?.logs === "string" && logRes.logs.trim()
+              ? [logRes.logs]
+              : [];
+        if (lines.length > 0) {
+          out.executionId = ex.id;
+          out.executionTaskId = ex.taskId;
+          break;
+        }
+      } catch {}
+    }
+    if (!out.executionId && successes[0]) {
+      out.executionId = successes[0].id;
+      out.executionTaskId = successes[0].taskId;
+    }
+  } catch {}
+  if (!out.executionId) {
+    for (const t of tasks) {
+      if (!t?.id) continue;
+      try {
+        const execs = firstOf(await call(`/api/tasks/${t.id}/executions?page=1&pageSize=1`));
+        if (execs?.id) {
+          out.executionId = execs.id;
+          out.executionTaskId = execs.taskId ?? t.id;
+          break;
+        }
+      } catch {}
+    }
   }
   return out;
 }
@@ -154,6 +191,14 @@ function shots(ids) {
     },
     { file: "employees", path: "/employees", wait: "table, [role=table], .ant-empty" },
     { file: "orchestration-graphs", path: "/orchestration-graphs", wait: '[data-testid="orch-list-content"]' },
+    { file: "ops-briefing", path: "/ops-briefing", wait: "main" },
+    { file: "automation-rules", path: "/automation-rules", wait: "main" },
+    { file: "runbook-packs", path: "/runbook-packs", wait: "main" },
+    { file: "guardrails", path: "/guardrails", wait: '[data-testid="guardrails-page"], main' },
+    { file: "approval-center", path: "/approval-center", wait: "main" },
+    { file: "shift-roster", path: "/shift-roster", wait: "main" },
+    { file: "knowledge-base", path: "/knowledge-base", wait: "main" },
+    { file: "incident-war-room", path: "/incident-war-room", wait: "main" },
   ];
 }
 
@@ -195,11 +240,14 @@ async function main() {
   let ok = 0;
   let fail = 0;
 
+  const summary = [];
+
   for (const lang of langs) {
     mkdirSync(path.join(outDir, lang), { recursive: true });
     const ctx = await browser.newContext({
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
+      colorScheme: "light",
       locale: lang === "zh" ? "zh-CN" : "en-US",
     });
     await ctx.addInitScript(
@@ -212,6 +260,10 @@ async function main() {
           }),
         );
         localStorage.setItem("autoflow-lang", l);
+        localStorage.setItem(
+          "autoflow-theme",
+          JSON.stringify({ state: { mode: "light" }, version: 0 }),
+        );
         localStorage.removeItem("i18nextLng");
       },
       [token, refreshToken, lang],
@@ -245,8 +297,15 @@ async function main() {
         });
         await page.waitForTimeout(1000);
         await page.screenshot({ path: target, fullPage: false });
+        const { width, height } = readPngDimensions(target);
+        if (width !== VIEWPORT.width || height !== VIEWPORT.height) {
+          throw new Error(`尺寸不符: 实测 ${width}x${height}，期望 ${VIEWPORT.width}x${VIEWPORT.height}`);
+        }
+        const bytes = statSync(target).size;
+        const kb = (bytes / 1024).toFixed(1);
+        summary.push({ lang, file: s.file, width, height, bytes });
         ok += 1;
-        console.log(`[shots] ✓ ${lang}/${s.file}.png  ${s.path}`);
+        console.log(`[shots] ✓ ${lang}/${s.file}.png  ${width}x${height}  ${kb}KB  ${s.path}`);
       } catch (e) {
         fail += 1;
         console.warn(`[shots] ✗ ${lang}/${s.file}.png  ${s.path}: ${e.message}`);
@@ -256,6 +315,13 @@ async function main() {
   }
 
   await browser.close();
+  if (summary.length) {
+    const maxItem = summary.reduce((a, b) => (b.bytes > a.bytes ? b : a), summary[0]);
+    const totalKb = (summary.reduce((acc, s) => acc + s.bytes, 0) / 1024).toFixed(1);
+    console.log(
+      `[shots] summary: ${summary.length} files, total ${totalKb}KB, max=${maxItem.lang}/${maxItem.file}.png (${(maxItem.bytes / 1024).toFixed(1)}KB)`,
+    );
+  }
   console.log(`[shots] done: ${ok} ok / ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
