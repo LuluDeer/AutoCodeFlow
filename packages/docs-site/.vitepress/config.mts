@@ -45,11 +45,11 @@ export default defineConfig({
             link: 'https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/deployment.md',
           },
           {
-            text: 'CLI 命令地图（74 命令）',
+            text: 'CLI 命令地图（145 子命令 / 161 动作）',
             link: 'https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/atlas/05-interfaces/cli.md',
           },
           {
-            text: 'MCP 工具地图（63 工具）',
+            text: 'MCP 工具地图（100 工具）',
             link: 'https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/atlas/05-interfaces/mcp-tools.md',
           },
         ],

@@ -34,7 +34,7 @@ ctx = TaskContext.from_env()
 ```
 
 | 成员 | 说明 |
-|------|------|
+| --- | --- |
 | `TaskContext.from_env()` | 读取 `EXECUTION_ID` / `TASK_ID` / `TASK_NAME`（缺失回落 `"unknown"`），优先解析 `AUTOFLOW_PARAMS_JSON`（旧执行器回落 `AUTOFLOW_*` 逐键通道）归一化进 `ctx.params`（小写键，凭据与身份变量除外） |
 | `ctx.task_id` / `ctx.execution_id` / `ctx.task_name` | 任务标识 |
 | `ctx.params` | 触发参数字典（小写键；协议 v5 起经 `AUTOFLOW_PARAMS_JSON` 保留真实类型） |
@@ -42,18 +42,18 @@ ctx = TaskContext.from_env()
 | `ctx.get_env(key, default="")` | 读环境变量（任务 env 优先，再 OS env） |
 | `ctx.log` | 日志器（懒加载） |
 | `ctx.callback` | 回调客户端（懒加载单例） |
-| `ctx.admin_api_url` / `ctx.callback_token` / `ctx.executor_address` / `ctx.device_fingerprint` | 回调凭据与执行器身份专用字段，**绝不混入 params**；`repr` / `to_dict` 均脱敏（N40/N27） |
+| `ctx.admin_api_url` / `ctx.callback_token` / `ctx.executor_address` / `ctx.device_fingerprint` | 回调凭据与执行器身份专用字段，**绝不混入 params**；`repr` / `to_dict` 均脱敏 |
 
-> `ctx.get_param(key, default=None)` 按**大小写不敏感**匹配（SDK-DX-09，与 node `ctx.getParam()` 对齐）：精确命中优先，否则取第一个大写相等的键。
+> `ctx.get_param(key, default=None)` 按**大小写不敏感**匹配（与 Node SDK `ctx.getParam()` 语义对齐）：精确命中优先，否则取第一个大写相等的键。
 
 ## CallbackClient（回调专用）
 
 | API | 说明 |
-|-----|------|
+| --- | --- |
 | `ctx.callback.enabled` | 凭证齐备为 `True`；旧版执行器下任何上报调用抛 `CallbackDisabledError`（fail-closed，原因含缺失变量名） |
-| `ctx.callback.report(items)` | 批量 POST `CallbackItemDto[]`；`executionId` / `executorAddress` 自动补齐（显式书写不覆盖）；返回**已解包** envelope `data`（`{results: [...]}`） |
-| `ctx.report_success(summary=None, duration_ms=None)` | 成功上报便捷方法；`summary` 进回调项 `logs`（截断 512 KB） |
-| `ctx.report_failure(error, summary=None, duration_ms=None, failure_reason="script_error")` | 失败上报；`error` 字符串化截断 4 KB；`failure_reason` **客户端白名单校验**（非法抛 `ValueError`；白名单 = 执行器可上报子集 **12 项**，admin 枚举全集 15 项减 admin 内部专用的 `stale_recovered` / `application_missing` / `never_dispatched`，见 `packages/executor-protocol/protocol.json`） |
+| `ctx.callback.report(items)` | 批量 POST `CallbackItemDto[]`；每批接受 **1–100** 条（空批次或超过 100 条在发起任何 HTTP 请求前本地抛 `ValueError`，对应服务端 `EXECUTION_CALLBACK_BATCH_EMPTY` / `EXECUTION_CALLBACK_BATCH_TOO_LARGE`）；`executionId` / `executorAddress` / `deviceFingerprint` 自动补齐（显式书写不覆盖）；返回**已解包** envelope `data`（`{results: [...]}`） |
+| `ctx.report_success(summary=None, duration_ms=None)` | 成功上报便捷方法；`summary` 进回调项 `logs`（截断 512 KB，即按 `LOGS_MAX_LENGTH = 512_000` 个 UTF-16 code unit 截断，对齐 JavaScript `String.length` 口径且绝不拆断代理对，包含增补平面字符时可能略短于上限） |
+| `ctx.report_failure(error, summary=None, duration_ms=None, failure_reason="script_error")` | 失败上报；`error` 字符串化截断 4 KB，`summary` 按 UTF-16 代理对安全截断至 512 KB；`failure_reason` **客户端白名单校验**（非法抛 `ValueError`；白名单 = 执行器可上报子集 **12 项**，admin 枚举全集 15 项减 admin 内部专用的 `stale_recovered` / `application_missing` / `never_dispatched`，见 `packages/executor-protocol/protocol.json`） |
 | `ERROR_MESSAGE_MAX_LENGTH` / `LOGS_MAX_LENGTH` | 模块常量 `4096` / `512_000` |
 | 默认超时 | 10 s |
 | 重试 | **回调通道有界重试**：`ctx.callback.report()` / `report_success` / `report_failure` 对 5xx、429 与 `httpx.TransportError` 退避重试，`CALLBACK_MAX_ATTEMPTS=3`（**总 3 次尝试**、即重试 2 次），退避 0.5 s 起封顶 2 s（带抖动），尊重 `Retry-After` 但单次等待封顶 5 s；**4xx 单发即抛**（含 408——契约错误重试无收益） |
@@ -98,20 +98,25 @@ ctx.callback.report([
 ```python
 from autoflow_sdk import HttpClient, AsyncHttpClient
 
-http = HttpClient(base_url="http://admin-api:3105", timeout=30.0,
-                  headers={"Authorization": f"Bearer {token}"})
-resp = http.get("/api/tasks")            # 返回原始 httpx.Response（含 envelope）
+with HttpClient(
+    base_url="http://admin-api:3105",
+    timeout=30.0,
+    headers={"Authorization": f"Bearer {token}"},
+) as http:
+    resp = http.get("/api/tasks")            # 返回原始 httpx.Response（含 envelope）
 
 async with AsyncHttpClient(base_url=...) as ahttp:
     resp = await ahttp.post("/api/x", json={"a": 1})
 ```
 
 | API | 说明 |
-|-----|------|
+| --- | --- |
 | `get/post/put/delete(path, **kwargs)` | 同步/异步双版本；返回**原始** `httpx.Response`（`raise_for_status` 已做，不替你拆信封） |
-| `HttpClientError` | `httpx.HTTPStatusError` 子类（ECO-01 起）——`isinstance` 可判「SDK 管辖的传输错误」；既有 `except httpx.HTTPStatusError` 零破坏 |
+| 连接池复用与关闭 | `HttpClient` 每个实例**懒初始化一个** `httpx.Client` 并跨请求复用 keep-alive 连接池；用完请通过 `with HttpClient(...) as http:` 或显式 `http.close()` 释放。`close()` 幂等，关闭后再次发起请求会按需重建连接池；仅依赖 `__del__` 会把连接池释放推迟到 GC |
+| `HttpClientError` | `httpx.HTTPStatusError` 子类——`isinstance` 可判「SDK 管辖的传输错误」；既有 `except httpx.HTTPStatusError` 零破坏 |
+| `ResponseTooLargeError` / `DEFAULT_MAX_RESPONSE_BYTES` | 响应体默认有界保护（`50 MiB`，流式逐块累计，超限立即中止连接并抛 `ResponseTooLargeError`）；可在构造 `HttpClient` / `AsyncHttpClient` 时通过 `max_response_bytes` 调整或传 `None` 关闭 |
 | 默认超时 | 30 s（通用客户端；回调客户端 10 s） |
-| 重试 | **无自动重试**——通用 `HttpClient`/`AsyncHttpClient` 的失败原样抛给任务代码（`http.py:154`，BUG-15 复审已把错 docstring 改准）。注意与上面的回调通道**不同**：`ctx.callback.report()` 自带 3 次有界重试 |
+| 重试 | **无自动重试**——通用 `HttpClient`/`AsyncHttpClient` 的失败原样抛给任务代码。注意与上面的回调通道**不同**：`ctx.callback.report()` 自带 3 次有界重试 |
 
 ## 日志
 
@@ -161,7 +166,8 @@ config = TaskConfig(
 ## 公开导出清单
 
 `TaskContext`、`get_logger`、`HttpClient`、`AsyncHttpClient`、`HttpClientError`、
-`TaskResult`、`ExecuteRequest`、`ExecuteResult`、`TaskConfig`、`CallbackClient`、
+`ResponseTooLargeError`、`DEFAULT_MAX_RESPONSE_BYTES`、`TaskResult`、
+`ExecuteRequest`、`ExecuteResult`、`TaskConfig`、`CallbackClient`、
 `CallbackDisabledError`（`autoflow_sdk.__version__` 当前 `2.8.0`）。<!-- x-release-please-version -->
 
 ## 下一步

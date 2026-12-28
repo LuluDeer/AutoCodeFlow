@@ -83,7 +83,7 @@ python -m pip index versions autoflow-sdk
 - **部署**：`.github/workflows/docs-site-deploy.yml`——仅 main push /
   workflow_dispatch 触发（develop push 不部署），官方三件套
   configure-pages / upload-pages-artifact / deploy-pages，前置跑
-  DOC-09 sync-check（源头文档漂移时拦截部署）。
+  文档站同步校验（`sync-check`，源头文档漂移时拦截部署）。
 - **CI 验证**：ci.yml `docs-site-build` 在 push/PR 时跑
   sync-check + build（死链会 fail build）。
 

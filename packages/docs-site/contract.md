@@ -3,14 +3,11 @@
 > 重组自 [packages/contract-fixtures/README.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/packages/contract-fixtures/README.md)。
 
 `contract-fixtures` 是 AutoCodeFlow 四个客户端包（`acf-cli`、
-`mcp-server`、`autocodeflow-node-sdk`、`autoflow-sdk`）的**共享契约测试
-向量**——单一事实源。
+`mcp-server`、`autocodeflow-node-sdk`、`autoflow-sdk`）及双执行器/控制面之间的**共享契约测试向量**——语言无关的唯一事实源（当前 `$schemaVersion: 2`）。
 
 ## 背景
 
-第八轮「信封拆包」缺陷曾在四端各修各的，测试向量各自漂移。QA-07 把契约
-固化为语言无关的 `contract.json`，四端测试套件加载**同一份文件**断言，
-防止再次漂移。
+跨语言客户端与执行器如果各自维护响应拆包、通知渠道清单、参数注入与失败分类规则，极易发生静默漂移。通过将共享契约固化在 `contract.json` 中，各端测试套件加载**同一份文件**断言，可在构建阶段及时拦截契约分歧。
 
 ## 契约面
 
@@ -37,48 +34,50 @@ import json, pathlib
 vectors = json.loads((pathlib.Path(__file__).parents[2] / "contract-fixtures" / "contract.json").read_text(encoding="utf-8"))
 ```
 
-| 包 | 测试文件 |
-|---|---|
-| acf-cli | `packages/acf-cli/src/__tests__/client.test.ts`（contract-fixtures describe 块） |
-| mcp-server | `packages/mcp-server/src/__tests__/api.test.ts`（同上） |
-| autocodeflow-node-sdk | `packages/autocodeflow-node-sdk/src/__tests__/contract.test.ts` |
-| autoflow-sdk | `packages/autoflow-sdk/tests/test_contract.py` |
+| 包 / 守卫 | 测试文件 |
+| --- | --- |
+| `acf-cli` | `packages/acf-cli/src/__tests__/client.test.ts`（contract-fixtures describe 块） |
+| `mcp-server` | `packages/mcp-server/src/__tests__/api.test.ts`（同上） |
+| `autocodeflow-node-sdk` | `packages/autocodeflow-node-sdk/src/__tests__/contract.test.ts` |
+| `autoflow-sdk` | `packages/autoflow-sdk/tests/test_contract.py` |
+| 通知渠道与分类器守卫 | `apps/admin-api/src/modules/notification/__tests__/channel-list-contract.spec.ts`、`apps/admin-web/src/__tests__/alarm-config-channels.test.tsx`、`scripts/check-failure-classifiers.mjs` |
 
 ## 已知分歧（knownDivergence）
 
-**该分歧已于 2026-09-14（PK-06 统一批次）关闭。** 统一后四端（acf-cli /
-mcp-server / autocodeflow-node-sdk / autoflow-sdk）的信封拆包判据一致：
+**信封拆包分歧已统一关闭。** 四端（`acf-cli` / `mcp-server` / `autocodeflow-node-sdk` / `autoflow-sdk`）的信封拆包判据完全一致：
 **载荷是对象、含 `data` 键、且 `code` 为数值**（对齐 admin-api
-ResponseInterceptor 的 `code = statusCode ?? 200` 恒数值语义），
+`ResponseInterceptor` 的 `code = statusCode ?? 200` 恒数值语义），
 `message` 是否存在不再参与判定。
 
 - 字符串 `code`（如 `{code:"200",message:"x",data:{...}}`）不是信封，
   四端一致原样透传——由 `passthrough.stringCodeEnvelope` 向量钉住。
 - `knownDivergence` 条目保留为历史档案：其 `cli_mcp_unwrapped` 键记录的
-  是 2026-09-13 之前 cli/mcp 宽松启发式（`data+(code|message)` 即拆）的
-  旧行为，已无任何在发客户端如此表现；`data+message` 无 `code` 的载荷
-  现在四端一致保留。
+  是早期 cli/mcp 宽松启发式（`data+(code|message)` 即拆）的旧行为，已无任何在发客户端如此表现；`data+message` 无 `code` 的载荷现在四端一致保留。
+
+## 通知渠道清单与跨端失败分类器
+
+除响应信封与参数注入外，`contract.json` 还维护以下跨端共享契约段：
+
+- **`channelList`**：规范通知渠道 ID 全集（`email`、`slack`、`dingtalk`、`wecom`、`webhook`、`feishu`，共 6 项），将后端 `AlertChannel` 枚举、各渠道实现类与前端告警选择器钉在同一份清单上，避免新增渠道时某一侧漏配。
+- **`executorLogLineSplitting`**：`GET /logs/{executionId}` 的跨端行切分向量，保证 `executor-node` 与 `executor-python` 对同一原始日志字节产出完全一致的行数组（按 `\n` 切分并剥行尾 `\r\n`、保留空行、末行无换行照常成行、空文件零行）。
+- **`failureClassification`**：跨端 `failureReason` 文本分类器共享向量，断言执行器阶段与中台阶段对重叠域文本给出一致的分类码。跨语言分类器代码由 `npm run gen:protocol:classifiers` 生成至 `packages/contract-fixtures/generated/failure-classifier.{mjs,py}`，并由离线守卫 `npm run check:failure-classifiers` 在真实 Node 与 Python 进程中逐条验证跨语言等价。
+- **`divergenceRegistry`**：跨端能力级差异棘轮登记表（文本分类器差异收敛清零后仅保留 `kind=capability` 条目，每条附源码验证，差异消除即提示回收）。
 
 ## 参数注入契约（params → env）
 
-`executorEnvSerialization` 段是 **A-11（2026-10-02）旧语义的冻结档案**：字符串也会
-被 JSON 序列化（带首尾双引号）。那正是生产回归的形态——中台 `ParamsEditor` 的
-契约是 `Record<string,string>`，于是经控制台配置的每个参数都多了一对引号，按本文
-「注入的环境变量」表裸读的脚本直接报错（生产实证：`tk-ship-notify` 静默停摆
-12 天）。该段按 append-only 纪律保留，不再对实现断言。
+`executorEnvSerialization` 段是早期旧语义的冻结档案（将字符串也额外 JSON 序列化包裹双引号，导致直接按环境变量裸读的脚本解析失败）。该段按只追加纪律保留，不再对当前实现断言。
 
-在用语义在 **`executorEnvSerializationV2`** 段（A-11R，2026-10-14；协议 v5）：
+现行语义定义在 **`executorEnvSerializationV2`** 段（协议 v5 起）：
 
-| | 逐键通道 `AUTOFLOW_<KEY>` | 类型化通道 `AUTOFLOW_PARAMS_JSON` |
-|---|---|---|
-| 字符串 | **裸值**（`欧盟`，不加引号） | 一份 JSON 里按真实类型 |
+| 参数类型 | 逐键通道 `AUTOFLOW_<KEY>` | 类型化通道 `AUTOFLOW_PARAMS_JSON` |
+| --- | --- | --- |
+| 字符串 | **裸值**（如 `欧盟`，不加引号） | 一份 JSON 里按真实类型 |
 | 布尔/数字/null/容器 | JSON 字面量（`true`/`3`/`null`/`[1,"a"]`） | 同上 |
 | 空 / 缺省 params | 无 | **不注入** |
 
 `AUTOFLOW_PARAMS_JSON` 存在的唯一理由：逐键通道的值恒为**字符串**，原理上无法
 区分字符串 `"true"` 与布尔 `true`。它在逐键循环之后注入（用户参数不得覆盖平台
-变量）。字节一致现在是事实：python 改由 `js_json.py` 实现 `JSON.stringify` 自身
-规则（浮点指数排版与 JS 整数键序），不再用 `json.dumps`（`1e-7` 曾渲染成 `1e-07`）。
+变量）。两端逐字节一致：python 经 `apps/executor-python/js_json.py` 对齐 JavaScript `JSON.stringify` 的浮点指数排版与整数键序规则。
 
 ## 修改纪律
 
@@ -108,5 +107,4 @@ ResponseInterceptor 的 `code = statusCode ?? 200` 恒数值语义），
 | `result` | 结构化执行留痕（可选，JSON 对象，序列化后 ≤4 KB、嵌套 ≤6 层，原样落库 `task_executions.result`）。`python_task_multiversion` 起承载解释器快照 `{interpreter: {requested, resolved, reason, detail, pool}}`——解释器不可用时运维据此判断"请求了哪个版本 / 池里有什么"，无需重跑任务。**只在非空对象时写入**：缺省不会把已有值覆盖成 null（旧执行器不发送该字段） |
 
 per-execution token（`AUTOFLOW_CALLBACK_TOKEN`）仅授权本 `executionId`
-的回调，越权或过期一律 401（fail-closed）；执行器共享 token 绝不进入
-任务子进程（SEC-01）。
+的回调，越权或过期一律 401（fail-closed）；执行器共享 token 绝不进入任务子进程。

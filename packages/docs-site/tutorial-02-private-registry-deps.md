@@ -1,6 +1,6 @@
 # 教程 02 · 私服依赖
 
-> 重组自 [docs/tutorials/02-private-registry-deps.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/tutorials/02-private-registry-deps.md)（DOC-06）。
+> 重组自 [docs/tutorials/02-private-registry-deps.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/tutorials/02-private-registry-deps.md)。
 > 目标：任务脚本 `import` 一个只存在于**私有包仓库**的依赖，由执行器在
 > 任务执行前自动安装，全程不改执行器镜像。
 
@@ -105,7 +105,7 @@ npm publish --registry http://localhost:4873/
 
 | 现象 | 原因与解法 |
 |------|-----------|
-| 安装 401 | registry-pypi 索引与上传都要求 Basic Auth（S9）；npm 侧匿名安装必 401，需 `NPM_REGISTRY_TOKEN` 或 `NPM_REGISTRY_USER/PASS`（compose 缺省回落 `REGISTRY_USER/PASS`） |
+| 安装 401 | registry-pypi 索引与上传都要求 Basic Auth；npm 侧匿名安装必 401，需 `NPM_REGISTRY_TOKEN` 或 `NPM_REGISTRY_USER/PASS`（compose 缺省回落 `REGISTRY_USER/PASS`） |
 | requirements 填 `--index-url` 被拒 | 设计如此（防索引劫持）；索引由执行器侧 env 统一指定 |
 | glue 任务没走安装 | requirements 仅对 entrypoint 任务生效 |
 | 自有 npm scope 装不到 | `.npmrc` scope 行只覆盖 `@autoflow`/`@autocodeflow`；自有 scope 依赖私服回源兜底 |

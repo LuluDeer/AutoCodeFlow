@@ -1,13 +1,13 @@
 # 教程 05 · SOP 生态演示：从种子到 Agent 执行
 
-> 重组自 [docs/tutorials/05-sop-agent-demo.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/tutorials/05-sop-agent-demo.md)（DOC-06）。
+> 重组自 [docs/tutorials/05-sop-agent-demo.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/tutorials/05-sop-agent-demo.md) · **最后核对**：2026-12-28。
 > 目标：跑通「SOP 起草 → 发布 → 版本 → 指派 → 执行 → 平台复核」的完整链路，
 > 并在 Linux X11 会话里演示 GUI 能力域。内容面全程 ≤ 15 分钟、零配置；
 > 执行面（§3 起）需要 Agent 执行器在线，前置单独列出。
 > 前提：已按 [快速上手指南](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/quickstart.md) 启动全栈，并跑过一次种子：
 >
 > ```bash
-> npm run demo:seed -- --base-url http://localhost:3105 --username admin --password '<你的管理员密码>'
+> npm run demo:seed -- --base-url http://localhost:3105 --username admin --password '<你的 INITIAL_ADMIN_PASSWORD>'
 > ```
 >
 > 种子会预置 3 条已发布的演示 SOP（`demo-sop-` 前缀，v1.0.0）+ 3 个演示任务
@@ -24,7 +24,7 @@ GUI 操作，以验收通过为准。
 front-matter 是 SOP 的机器契约（严格校验、未知键拒绝）：
 
 | 字段 | 含义 | 演示 SOP 里的形态 |
-|------|------|------------------|
+| --- | --- | --- |
 | `target` | 目标应用/运行时 | `application: Chrome` / `xterm` |
 | `capabilities` | 允许的能力域（封闭枚举） | `browser` / `filesystem` / `gui` |
 | `acceptance` | **验收锚点**（发布必填，1..10 项） | `kind: platform` 引用演示任务 |
@@ -34,7 +34,7 @@ front-matter 是 SOP 的机器契约（严格校验、未知键拒绝）：
 三条演示 SOP 一览：
 
 | slug | 能力域 | 演示点 |
-|------|--------|--------|
+| --- | --- | --- |
 | `demo-sop-portal-morning-check` | browser | 域名白名单 + 澄清回问给中台 Agent |
 | `demo-sop-incident-log-archiver` | filesystem | 与 `demo-fragile` 失败样本联动的叙事 |
 | `demo-sop-gui-x11-hello` | gui | Linux X11/Xvfb 会话的 GUI 动作（§4） |
@@ -73,8 +73,8 @@ SOP 发布产生**不可变版本快照**（v1.0.0，contentHash 锚定），执
 ## 3. 指派与执行链路（前置：Agent 执行器在线）
 
 > **前置**（缺任一则本节只能看不能跑）：
-> - 一台 desktop 执行器（AutoCodeFlow 桌面端）在线，且「Agent（实验性）」已启用；
-> - Agent 需要真实 LLM——桌面端配置里填好兼容 OpenAI 协议的模型与 API Key。
+> - 一台桌面执行器（AutoCodeFlow 桌面执行器）在线，且「Agent（实验性）」已启用；
+> - 已配置可用的真实 LLM 供应商与 API Key（在桌面端设置中填写兼容 OpenAI 协议的模型与 Key，或在中台「设置 → 模型接入与分配」登记模型渠道并启用中台 relay）。
 
 指派是管理面动作（ADMIN-only——发布权 = 间接的指令注入权）：
 
@@ -102,7 +102,7 @@ curl -s -X POST http://localhost:3105/api/sop/<sopId>/assign \
 窗口截图。GUI 是四个能力域里闸门最重的一个，前置逐条对齐：
 
 | 前置 | 说明 |
-|------|------|
+| --- | --- |
 | Linux 执行器 + X11/XWayland 会话 | 物理会话或 Xvfb 无头均可（`xvfb-run` 包一层即可） |
 | `xdotool` + `ffmpeg` | X11 注入与截图后端，`probe` 缺包如实降级 |
 | 本地档 `hostAccess=app-scoped` + 白名单含 `xterm` | 桌面端配置里设 |
