@@ -404,8 +404,12 @@ async function trustRootMatrixSelftest(
     /traversal/,
     '路径穿越写法的 root 必须拒绝',
   );
+  // Windows 上 path.resolve('/etc') 会落到当前盘根 C:\etc（不在系统目录黑名单），
+  // 故取各平台真实受保护系统根做「脏登记」断言，保持安全契约跨平台一致。
+  const dirtySystemRoot = process.platform === 'win32' ? 'C:/Windows' : '/etc';
   await assert.rejects(
-    Promise.resolve().then(() => resolveCreateSessionWorkspaceRoot('/etc', [root, '/etc'])),
+    Promise.resolve().then(() =>
+      resolveCreateSessionWorkspaceRoot(dirtySystemRoot, [root, dirtySystemRoot])),
     /system directory/,
     '即使脏登记把系统根列入，也必须拒绝',
   );
@@ -417,7 +421,7 @@ async function trustRootMatrixSelftest(
   // 存量会话分支：同一信任闸；伪造的 session.workspaceRoot 不得无条件信任。
   assert.equal(resolveTrustedSessionWorkspaceRoot(sessionRoot, [sessionRoot]), path.resolve(sessionRoot));
   assert.throws(() => resolveTrustedSessionWorkspaceRoot(outside, [sessionRoot]), /trusted/);
-  assert.throws(() => resolveTrustedSessionWorkspaceRoot('/etc', ['/etc']), /system directory/);
+  assert.throws(() => resolveTrustedSessionWorkspaceRoot(dirtySystemRoot, [dirtySystemRoot]), /system directory/);
 
   // E2E 测试专用注入：双环境变量 + 临时目录才放行 createSession，且不放宽读通道。
   const prevUserData = process.env.ELECTRON_USER_DATA_DIR;
