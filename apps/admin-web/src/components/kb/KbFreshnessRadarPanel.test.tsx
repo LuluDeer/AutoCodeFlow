@@ -282,7 +282,7 @@ describe('KbFreshnessRadarPanel & kbFreshness API', () => {
     });
 
     // Click Critical Stale filter option
-    fireEvent.click(screen.getByText('Critical Stale (1)'));
+    fireEvent.click(await screen.findByText('Critical Stale (1)'));
     await waitFor(() => {
       expect(mockGet).toHaveBeenLastCalledWith(
         '/kb-watch/radar',
