@@ -86,7 +86,7 @@ finally:
 | `AUTOFLOW_DB_SESSION_TIMEZONE` | 未设置（自动） | `DatabaseConfig.from_env()` 读取：未设置=自动；空/纯空白=opt-out；非空=显式 IANA 时区（去掉首尾空白，非法形态构造时 `ValueError`） |
 | `echo` | `False` | 是否输出 SQLAlchemy SQL 调试日志 |
 
-### PostgreSQL 会话时区（F6）
+### PostgreSQL 会话时区
 
 PostgreSQL 的 `timestamp without time zone` 同时受 `DEFAULT now()`（**会话**时区墙钟）与驱动参数绑定（**进程**时区墙钟）影响；会话时区与进程时区不一致时，同一瞬间写出的墙钟会相差一个时区偏移。本包默认与 admin-api 的 `pg-session-timezone.util.ts` 同口径：把进程当前生效的 IANA 时区经 libpq `options` 的 `-c TimeZone=<tz>` 钉到会话，而**不是**硬编码 UTC。
 

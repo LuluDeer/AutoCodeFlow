@@ -1,7 +1,7 @@
 # contract-fixtures
 
 > **包名**：`contract-fixtures`（仓内契约夹具包，不对外发版） · **契约版本**：`$schemaVersion: 2` · **许可**：`MIT`
-> AutoCodeFlow 各端共享的 HTTP 响应信封拆包、错误体解析与任务参数注入测试向量（`contract.json`），作为语言无关的唯一契约源防止多端漂移。
+> AutoCodeFlow 各端共享的 HTTP 响应信封拆包、错误体解析、通知渠道清单、任务参数注入、日志行切分与失败分类器测试向量（`contract.json`），作为语言无关的唯一契约源防止多端漂移。
 
 ## 响应信封与错误体契约面
 
@@ -25,6 +25,15 @@
 
 `executor-python` 通过 `apps/executor-python/js_json.py` 对齐 JavaScript `JSON.stringify` 的浮点指数格式与整数键序规则，确保与 `executor-node` 逐字节一致。
 
+## 通知渠道清单、日志切分与跨端失败分类器
+
+除响应信封与参数注入外，`contract.json` 还固化了另外四组跨端契约向量与登记表：
+
+- **`channelList`**：规范通知渠道 ID 全集（`email`、`slack`、`dingtalk`、`wecom`、`webhook`、`feishu`，共 6 项），将 `admin-api` 的 `AlertChannel` 枚举、各渠道实现类与 `admin-web` 告警选择器钉在同一份清单上。
+- **`executorLogLineSplitting`**：双执行器 `GET /logs/{executionId}` 的行切分语义向量——同一段日志原始字节在 `executor-node` 与 `executor-python` 上必须产出逐行相同的 `lines[]`（按 `\n` 切行并剥行尾 `\r\n`、保留空行、末行无换行照常成行、空文件零行）。
+- **`failureClassification`**：跨端 `failureReason` 文本分类器共享测试向量，确保执行器阶段与中台阶段对重叠域文本给出一致分类码。由 `scripts/generate-failure-classifiers.mjs` 生成的跨语言分类器落盘在 `generated/failure-classifier.mjs` 与 `generated/failure-classifier.py`（可用 `npm run gen:protocol:classifiers` 重生）；离线守卫 `npm run check:failure-classifiers` 会在真实 Node 与 Python 进程中逐条执行两份生成物并校验跨语言等价与无漂移。
+- **`divergenceRegistry`**：跨端已知能力级差异的棘轮登记表（文本分类器差异收敛后仅保留 `kind=capability` 条目）。每条登记都附带源码证据断言，当对应差异被消除而未及时清理登记时，守卫自动报红。
+
 ## 消费者清单
 
 | 消费包 / 应用 | 测试落点 | 覆盖契约面 |
@@ -36,6 +45,8 @@
 | `apps/executor-desktop` | `apps/executor-desktop/src/main/acf-console/acf-console.selftest.ts` | 信封拆包与错误体三段提取 |
 | `apps/executor-node` | `apps/executor-node/src/__tests__/executor-protocol-contract.spec.ts` | 参数环境变量序列化与日志行切分 |
 | `apps/executor-python` | `apps/executor-python/tests/test_audit_fixes.py` · `apps/executor-python/tests/test_logs.py` | 参数环境变量序列化与日志行切分 |
+| `apps/admin-api` · `apps/admin-web` | `apps/admin-api/src/modules/notification/__tests__/channel-list-contract.spec.ts` · `apps/admin-web/src/__tests__/alarm-config-channels.test.tsx` | `channelList` 通知渠道三方一致 |
+| 跨语言分类器守卫 | `scripts/check-failure-classifiers.mjs`（`npm run check:failure-classifiers`） | `failureClassification`、`divergenceRegistry` 与 `generated/failure-classifier.{mjs,py}` 跨语言等价 |
 
 ## 消费方式
 

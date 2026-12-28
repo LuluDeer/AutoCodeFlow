@@ -32,6 +32,7 @@ Requires **Python ≥ 3.10**; runtime dependencies: `httpx`, `pyyaml`, and `pyda
 | `CallbackDisabledError` | Exception | Fail-closed exception raised when calling report methods without callback credentials |
 | `HttpClient` / `AsyncHttpClient` | Classes | Synchronous / asynchronous general-purpose HTTP clients built on `httpx` (no implicit retries) |
 | `HttpClientError` / `ResponseTooLargeError` | Exceptions | HTTP status/network error and response-size overflow error (bounded by `DEFAULT_MAX_RESPONSE_BYTES`) |
+| `DEFAULT_MAX_RESPONSE_BYTES` | Constant | Default response body size cap (`50 MiB`) for `HttpClient` / `AsyncHttpClient` (override via `max_response_bytes` or set `None` to disable) |
 | `TaskResult` | Model | Helper structure for task execution results |
 | `ExecuteRequest` / `ExecuteResult` / `TaskConfig` | Pydantic models | Data models for execution requests, results, and task configuration |
 
@@ -173,6 +174,7 @@ pip install --index-url http://<registry-pypi-host>:8003/simple/ autoflow-sdk
 | `CallbackDisabledError` | 异常 | 回调凭证缺失时调用上报方法抛出的异常（fail-closed） |
 | `HttpClient` / `AsyncHttpClient` | 类 | 基于 `httpx` 的同步 / 异步通用 HTTP 客户端（不做隐式重试） |
 | `HttpClientError` / `ResponseTooLargeError` | 异常 | HTTP 状态/网络错误与响应体超限错误（默认上限 `DEFAULT_MAX_RESPONSE_BYTES`） |
+| `DEFAULT_MAX_RESPONSE_BYTES` | 常量 | `HttpClient` / `AsyncHttpClient` 默认响应体大小上限（`50 MiB`，可通过 `max_response_bytes` 调整或传 `None` 关闭） |
 | `TaskResult` | 模型 | 任务执行结果辅助结构 |
 | `ExecuteRequest` / `ExecuteResult` / `TaskConfig` | Pydantic 模型 | 执行请求、结果与任务配置数据结构 |
 

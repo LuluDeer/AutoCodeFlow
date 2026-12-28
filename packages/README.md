@@ -1,7 +1,7 @@
 # packages — 共享 SDK、CLI、MCP 与契约包
 
 > **受众**：在任务脚本、终端、AI 客户端或平台协作开发中引入共享包的工程师。
-> **状态**：稳定 · **最后更新**：2026-12-26
+> **状态**：稳定 · **最后更新**：2026-12-28
 > 按使用场景选择包，区分安装名、导入名和可执行命令。开发整个平台请先看[开发指南](../docs/development.md)。
 
 ## 包清单与命名对照
@@ -14,8 +14,8 @@
 | --- | --- | --- | --- |
 | [写 Node.js 任务](autocodeflow-node-sdk/README.md) | `npm install @autocodeflow/sdk` | `@autocodeflow/sdk` | [Node.js 20](autocodeflow-node-sdk/package.json) |
 | [写 Python 任务](autoflow-sdk/README.md) | `python -m pip install autoflow-sdk` | `autoflow_sdk` | [Python 3.10](autoflow-sdk/pyproject.toml) |
-| [在终端或 CI 管理任务](acf-cli/README.md) | `npm install -g @autocodeflow/cli` | `acf` | [Node.js 22.12.0](acf-cli/package.json) |
-| [连接 MCP 客户端](mcp-server/README.md) | `npx -y autocodeflow-mcp-server` | `autocodeflow-mcp`（stdio） | [Node.js 20.19](mcp-server/package.json) |
+| [在终端或 CI 管理任务与运维控制面](acf-cli/README.md)（56 顶层命令/组 · 161 叶子命令） | `npm install -g @autocodeflow/cli` | `acf` | [Node.js 22.12.0](acf-cli/package.json) |
+| [连接 MCP 客户端](mcp-server/README.md)（100 工具 · 5 Resources · 7 Prompts） | `npx -y autocodeflow-mcp-server` | `autocodeflow-mcp`（stdio） | [Node.js 20.19](mcp-server/package.json) |
 
 ### Python 任务辅助库（MIT）
 
@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | [`executor-protocol/`](executor-protocol/README.md) | 执行器协议与设备身份测试向量（MIT） | [protocol.json](executor-protocol/protocol.json) |
 | [`contract-fixtures/`](contract-fixtures/README.md) | 客户端响应信封与参数注入共享测试向量（MIT） | [contract.json](contract-fixtures/contract.json) |
-| `workbench-ui/` | Web 与桌面工作台共享的设计令牌和 React 组件（私有包） | [package.json](workbench-ui/package.json) |
+| [`workbench-ui/`](workbench-ui/README.md) | Web 与桌面工作台共享的设计令牌和 7 个 React 基础原语（私有包；详见 [DESIGN.md](workbench-ui/DESIGN.md)） | [package.json](workbench-ui/package.json) |
 | [`docs-site/`](docs-site/README.md) | VitePress 文档站构建与源文档同步校验（私有包，AGPL-3.0-only） | [package.json](docs-site/package.json) |
 
 ## 常见命名注意事项

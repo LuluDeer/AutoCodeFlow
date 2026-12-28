@@ -10,7 +10,7 @@
 | `protocol.json` | 执行器协议定义、版本兼容矩阵、运行时语义向量、JSON Schema（2020-12 受控子集）与合法/非法校验样本 |
 | `device-identity.vectors.json` | 跨端设备指纹（`deviceFingerprint`）派生与规范化的共享测试向量 |
 
-## `protocol.json` 字段域总览
+## `protocol.json` 字段域总览（共 15 个顶层数据域）
 
 | 字段域 | 内容说明 | 三端消费落点 |
 | --- | --- | --- |
@@ -23,7 +23,35 @@
 | `envForward` | 子进程环境变量转发白名单（`common` 公共集、`runtimeOnly` 运行时差异集与 `neverForward` 禁止转发集） | 双执行器环境变量过滤守卫 |
 | `schemas` | 跨端线缆载荷 JSON Schema：`ExecuteRequest`、`TaskConfig`、`ConfigReloadRequest`、`ConfigReloadResponse`、`HealthReadyResponse`、`HealthStatus`（`GET /health`）、`AdminStatus`（`GET /health/admin-status`）、`KillResponse`、`LogsResponse`、`ControlCommand`、`CommandResult`、`CallbackArtifact`、`CallbackPayload`、`RegisterPayload`、`HeartbeatPayload` | 代码生成器唯一输入源，生成 Zod 与 Pydantic 模型；`HealthStatus` / `AdminStatus` 在两端做**出站自校验**（形状漂移即 500，而不是静默发出去） |
 | `schemaVectors` | 上述每个 Schema 的 valid / invalid 样本（含精确 `expectErrorPath`） | 三端契约测试套件 |
-| `executorNodeOnly` | `executor-node` 独有端点的文档型契约：`POST /api/deploy`、`POST /api/update-package`、`GET /api/update-package/status`，以及桌面**回环控制面**的 5 条（`GET /api/app-status`、`POST /api/app-start`、`POST /api/app-stop`、`POST /api/app-uninstall`、`POST /api/shutdown`——逐条登记状态码分支与 `retryable` 只允许 `true`/缺席） | 不参与双端代码生成；由 `apps/executor-node/src/__tests__/executor-protocol-endpoints.spec.ts` 把「desktop 回环字面量 / node 路由表」与登记集合做**集合对拍**（删一条登记或多打一条都红） |
+| `networkPolicy` | 执行器出站地址（`gitRepo` / `packageUrl` / entrypoint 下载）SSRF 拒绝清单（覆盖 RFC1918、回环、IPv6 回环、云元数据 `169.254.169.254`、CGNAT 等）、DNS 解析 fail-closed 规则、私网豁免开关与 accept 期同步 400 拒绝向量 | 双执行器出站校验与 `npm run check:protocol-three-way` 跨端四向对账 |
+| `errorStatusCodes` | 执行器 4xx/5xx 拒绝状态码语义契约（畸形协议载荷统一 400、策略拒收 400、容量满 429、停机拒收 503）及 pull 路径等价语义 | 双执行器 `/api/execute` 错误映射与契约守卫单测 |
+| `taskFieldAliases` | 任务字段正名与别名映射表（`gitRepo`/`git_repo`、`timeoutSeconds`/`timeout_seconds`/`timeout`、`codeSource`/`code_source`、`glueSource`/`glue_source`、`runtimeVersion`/`runtime_version`） | 双执行器任务载荷解析与跨端对账 |
+| `timeoutPrecedence` | 多个超时别名同时出现时的优先级规则（正名优先：`timeoutSeconds` > `timeout_seconds` > `timeout`；旁键忽略且不校验；选中值遵守 `0` 不限时或 `1..86400` 边界） | 双执行器超时解析函数与契约测试向量 |
+| `callbackLogRetention` | 执行器内存日志保留策略（`head-tail` 模式，头尾各 500 KB）、截断标记正则（触发控制面从落盘日志回填）及回调上报长度上限（默认 10,000 字符、DTO 硬上限 512,000） | 双执行器日志缓冲与回调组装、`admin-api` 截断回填检测 |
+| `executorNodeOnly` | 执行器控制面与运维路由清单（共登记 16 条端点，见下表）：包含 `executor-node` 独有部署/更新/桌面回环/运行日志端点（9 条），以及已实现 Node/Python 双端对等的 Day-2 运维端点（7 条） | 不参与双端代码生成；由 `apps/executor-node/src/__tests__/executor-protocol-endpoints.spec.ts` 与路由表做**集合对拍**（删一条登记或多打一条都红） |
+
+## `executorNodeOnly` 登记端点清单（16 条）
+
+| 端点 | 双端状态 | 说明 |
+| --- | --- | --- |
+| `POST /api/deploy` | 仅 `executor-node` | 应用部署（`once` / `daemon` / `scheduled`） |
+| `POST /api/update-package` | 仅 `executor-node` | 整包更新推送（`download-only` 落盘并校验 SHA-256） |
+| `GET /api/update-package/status` | 仅 `executor-node` | 查询整包更新任务是否进行中 |
+| `GET /api/app-status` | 仅 `executor-node` | 桌面端回环读面：返回 `deploymentId → { pid?, running }` 映射 |
+| `POST /api/app-start` | 仅 `executor-node` | 桌面端回环写面：启动已部署应用（停机窗口返回 503 + `retryable: true`） |
+| `POST /api/app-stop` | 仅 `executor-node` | 桌面端回环写面：幂等停止已部署应用进程树 |
+| `POST /api/app-uninstall` | 仅 `executor-node` | 桌面端回环写面：停止应用名下全部 daemon 并清理目录 |
+| `POST /api/shutdown` | 仅 `executor-node` | 桌面端回环写面：本地常时凭据校验并触发优雅停机（202） |
+| `GET /api/oplog` | 仅 `executor-node` | 执行器本机运行/运维日志尾部读面（环形缓冲，经脱敏清洗，支持 `tail` 行数） |
+| `GET /api/config/effective` | Node / Python 双端对等 | 返回白名单脱敏后的生效运行时配置及其来源归属（`env` \| `default` \| `runtime_override`） |
+| `POST /api/gc-workdir` | Node / Python 双端对等 | 安全回收过期已完成任务工作目录（默认 `dryRun: true`，拒绝路径覆盖与逃逸，保护活跃任务） |
+| `GET /api/diagnostics` | Node / Python 双端对等 | 执行器预检与运行诊断读面（脱敏白名单，不暴露凭据或原始环境变量） |
+| `POST /api/drain` | Node / Python 双端对等 | 优雅排空控制写面（停止新接单、可选同步等待在途任务归零；支持 `cancel`/`cancelDrain`/`cancel_drain` 取消排空） |
+| `POST /api/probe-egress` | Node / Python 双端对等 | 出网策略与代理连通性安全探测（默认 `dryRunPolicyOnly: true`，主动探测启用 DNS pinning 并阻断私网/元数据） |
+| `POST /api/sandbox/self-test` | Node / Python 双端对等 | 非破坏性沙箱预检自测（验证 `bwrap` 可用性、工作目录可写性、干跑约束与金丝雀凭据擦洗） |
+| `GET /api/telemetry/runtime` | Node / Python 双端对等 | 运行时资源遥测与产物磁盘预算观测（进程内存、事件循环延迟分位、并发利用率、排空状态与磁盘余量） |
+
+> 注：后 7 条 Day-2 运维端点已在 `executor-node` 与 `executor-python` 双端对等实现；目前保留在 `executorNodeOnly` 段中，用于维持 `executor-protocol-endpoints.spec.ts` 路由集合对拍一致。
 
 ## 协议版本演进概要（v1 – v9）
 

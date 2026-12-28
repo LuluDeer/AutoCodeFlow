@@ -1,6 +1,6 @@
 # AutoCodeFlow Workbench UI — 设计系统规范（单一事实源）
 
-`@autocodeflow/workbench-ui` 是 AutoCodeFlow 通用 Agent 工作台的共享视觉与交互底座，同时服务桌面端（Electron / 原生无边框窗口）与 Web 端工作台，零外部运行时硬依赖（遵守 ARCH-20）。
+`@autocodeflow/workbench-ui` 是 AutoCodeFlow 通用 Agent 工作台的共享视觉与交互底座，同时服务桌面端（Electron / 原生无边框窗口）与 Web 端工作台，零外部运行时硬依赖。
 
 所有接入工作台底座的页面、面板与控件必须遵守本文件定义，**不得在业务组件中绕过语义令牌私自硬编码颜色、字号或无序圆角**。
 
@@ -163,7 +163,11 @@
 ## 8. 底座导出契约
 
 - 令牌样式：`@autocodeflow/workbench-ui/styles/tokens.css`（别名 `@autocodeflow/workbench-ui/tokens.css`）
-- 核心原语：`@autocodeflow/workbench-ui`
+- 核心原语（[`src/index.ts`](src/index.ts)，共 7 个导出组件）：`@autocodeflow/workbench-ui`
   - `ResizableHandle`：水平/垂直可拖拽分割线，含双击重置、1px→2px 高亮轨道、键盘微调与完整 ARIA 语义。
   - `WindowControls`：跨平台无边框窗口控制按钮组（`darwin` / `win32` / `linux` / `web`）。
   - `WorkspaceBadge`：高密度语义状态徽章与计数胶囊（`neutral` / `info` / `success` / `warning` / `danger`，内置 `tabular-nums`）。
+  - `WorkbenchStatusDot`：高密度语义状态指示点（`neutral` / `info` / `success` / `warning` / `danger`，支持 `sm` / `md` / `lg` 尺寸与可选脉冲动效 `pulse`）。
+  - `WorkbenchSessionMeta`：会话状态元信息行容器（承载 `dot`、`statusText`、`time`、`trailing` 四个插槽，不含内置业务文案）。
+  - `WorkbenchKbd`：紧凑快捷键帽（`<kbd>` 原语，供命令面板与快捷键帮助弹窗复用）。
+  - `WorkbenchEmptyState`：高密度工作台空态容器（承载 `icon`、`title`、`description`、`action` 四个插槽，由宿主提供业务文案）。

@@ -1,7 +1,7 @@
 # AutoCodeFlow 私有 PyPI Registry
 
 > **受众**：开发、调试或运维私有 PyPI 仓库的工程师。
-> **状态**：稳定 · **最后核对**：2026-12-17
+> **状态**：稳定 · **最后核对**：2026-12-28
 > 自研轻量 PEP 503 兼容私有 PyPI 服务（`AutoFlow PyPI Registry 1.0.0`，基于 FastAPI + Python 3.12，非 `pypiserver`，`AGPL-3.0-only`），供执行器安装私有 Python 依赖包。
 
 ## 核心能力与架构
@@ -64,6 +64,15 @@ pip install --index-url http://autoflow:<your-strong-secret>@localhost:8003/simp
 - **sidecar 异常或旧代残留**：索引访问时会自动检测非法或滞后的 `.sha256` sidecar 并在校验 `(dev, ino)` 快照一致后自愈重写；制品被就地篡改不会触发自愈，由 `pip` 的哈希校验暴露。
 - **残余临时上传文件**：服务启动及上传路径会自动清理超过 24 小时的 `.upload` 残留临时文件。
 - **磁盘写满恢复**：清理存储卷空间后重新上传即可，原子落盘与 `409` 防覆盖语义保证不会产生半成品包。
+- **多副本 NFS 共享卷锁预检**：多副本共用 `PACKAGES_DIR` 上线前，务必在仓库根目录运行 `npm run preflight:registry-lock-nfs`（脚本 `scripts/registry-lock-nfs-preflight.mjs`），依次核验同卷锚 inode、NFS 版本 / locking / `actimeo` 挂载项、跨副本 `flock` 活性、原子文件操作可见性与代际开关状态（任一失败或跳过均返回非零 NO-GO）：
+
+```bash
+# 仓库根目录执行：自检判据本身（离线）
+npm run preflight:registry-lock-nfs -- --selftest
+
+# Staging / 多副本环境预检（指向共享 NFS 挂载目录与对端副本）
+PACKAGES_DIR=/data/packages npm run preflight:registry-lock-nfs -- --check --peer-host <peer-host>
+```
 
 ## 测试与校验
 
