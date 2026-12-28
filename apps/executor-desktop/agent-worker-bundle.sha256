@@ -107,3 +107,8 @@ source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
 # 2026-12-26：按 CI 51955339121 和本机 Node 24 干净安装重打，二者字节一致。
 source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
 fd61421b734bd4d6c5b615c4d2b37e99f79db5c5978e96c0b5e09c57114a0d45  index.js
+
+# 2026-12-28（吸收 dependabot PR #268：executor-desktop minor/patch 组升级）：
+#   依赖树变更使 agent-worker 内嵌产物字节变化，按 PR #268 CI
+#   desktop-bundle-drift 实测 actual 回填（cf11f93a…）。
+cf11f93a1a89216f2ba0c5c9f91983d184f944708a2736da085547e76072316d  index.js

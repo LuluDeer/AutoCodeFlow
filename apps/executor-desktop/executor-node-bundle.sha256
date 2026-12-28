@@ -846,3 +846,8 @@ source-digest: c22230e4f6455a316ed72c530a2ce37d5c7a9895bcb4510594cb26cfb6a24c87
 #   干净重打实测 88b7ae3b…（与 macOS 重打逐字节一致）。
 # 2026-12-27 回填（CI run 52082009435 desktop-bundle-drift 实测）：本机 macOS 与本地 Linux 容器重打得到 88b7ae3b…，但 CI Ubuntu runner 实测 actual=9c3f9b98…；按本清单既有口径以 CI Ubuntu 产物为权威，回填末行字节哈希。source-digest c22230e4… 两边一致。
 9c3f9b98124d3c0d9ee680ffda750484b7c4ffc309eae5ca070f4e04640ca6f6  index.js
+
+# 2026-12-28（吸收 dependabot PR #266：executor-node minor/patch 组升级）：
+#   ncc 把依赖树内联进产物，executor-node/src 零改动（source-digest 不变），
+#   字节哈希按 PR #266 CI desktop-bundle-drift 实测 actual 回填（6d5c379c…）。
+6d5c379c9c3a24f1c68f8c2efe945c645b7cec5058ff8433553dcebc9d3f659e  index.js
