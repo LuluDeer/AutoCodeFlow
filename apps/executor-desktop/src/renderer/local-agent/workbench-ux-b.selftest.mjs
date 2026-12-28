@@ -36,6 +36,13 @@ function loadTsModule(file, deps = {}) {
 const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts'), {
   '../i18n': { getRendererLocale: () => 'zh' },
 });
+// W3：步骤行人话文案 + 派生纯函数（真执行，不替身）。
+const textsStepRow = loadTsModule(resolve(here, 'texts-step-row.ts'), {
+  '../i18n': { getRendererLocale: () => 'zh' },
+});
+const stepRowHuman = loadTsModule(resolve(here, 'components', 'step-row-human.ts'), {
+  '../texts-step-row': textsStepRow,
+});
 // ── ④ R13 对话区滚动锚点：CV-01/03/04/05/08 纯函数真执行 ───────────────────
 {
   const S = loadTsModule(resolve(here, 'conversation', 'scroll-anchors.ts'));
@@ -717,7 +724,7 @@ const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts')
     // R386 WB-07：二进制 diff 走提示分支，不渲染控制字符。
     const stepRowParts = loadTsModule(resolve(here, 'components', 'step-row-parts.tsx'), {
       react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement), '../texts': { lt: T },
-      '../message-render-texts': messageRenderTexts,
+      '../message-render-texts': messageRenderTexts, '../texts-step-row': textsStepRow,
     });
     const sharedStepRow = loadTsModule(resolve(here, 'components', 'shared-step-row.tsx'), { react, '../../ui': createUiStub(createElement), '../view-model': vm,
       '../api': { copyConclusionText: async () => ({ ok: true }), hasClipboardBridge: () => false },
@@ -745,7 +752,8 @@ const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts')
       './DiffPreviewPane': { DiffPreviewPane: () => null },
       './GitStatusPane': { GitStatusPane: () => null },
       './WorkspaceFileTreeView': { WorkspaceFileTreeView: () => null }, '../texts-result': { tResult: T },
-      '../texts-context': { tCtx: T, ctxNumber: ctxNumberStub, ctxCost: String }, './step-row-parts': stepRowParts });
+      '../texts-context': { tCtx: T, ctxNumber: ctxNumberStub, ctxCost: String }, './step-row-parts': stepRowParts,
+      '../texts-step-row': textsStepRow, './step-row-human': stepRowHuman });
     const sharedRewind = loadTsModule(resolve(here, 'components', 'shared-rewind.tsx'), { react, '../../ui': createUiStub(createElement), '../view-model': vm,
       '../texts-revert': { callRevertFile: async () => ({ ok: true }), hasRevertBridge: () => false, revertErrorText: String, rewindFailureText: String, tRevert: T } });
     const sharedMod = loadTsModule(resolve(here, 'components/shared.tsx'), { react, '../../ui': createUiStub(createElement),
@@ -799,6 +807,66 @@ const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts')
     const stepRowSrc = readFileSync(resolve(here, 'components', 'shared-step-row.tsx'), 'utf8');
     assert.ok(!stepRowSrc.includes('思考过程'), 'R29：shared-step-row 不再硬编码中文「思考过程」');
     assert.ok(stepRowSrc.includes("lt('localWb2.tool.thinking')"), 'R29：shared-step-row plan 标题走 localWb2.tool.thinking');
+
+    // W3 步骤行人话化：折叠行只说做了什么/成没成，路径/命令/token/耗时进展开详情。
+    slots = []; cursor = 0;
+    const humanRow = sharedStepRow.StepRow({ step: { seq: 11, kind: 'tool', summary: 'edit_file src/deep/report.ts', timestamp: '2026-12-13T00:00:00.000Z', toolName: 'edit_file', durationMs: 8200, usage: { totalTokens: 12345 }, toolPart: { tool: 'edit_file', status: 'ok', input: 'src/deep/report.ts', output: 'ok', change: { path: 'src/deep/report.ts', before: 'a', after: 'a\nb' } } }, texts: T, sessionId: 's-exec' });
+    const humanTree = typeof humanRow.component === 'function' ? humanRow.component(humanRow.props) : humanRow;
+    const summaryNode = walk(humanTree).find((node) => node.type === 'summary');
+    assert.equal(textOf(byTestId(humanTree, 'step-row-title')[0]), '修改 report.ts', 'W3：工具名+路径收成人话标题（只留文件名）');
+    assert.equal(textOf(byTestId(humanTree, 'step-row-status')[0]), '已完成', 'W3：成功状态用人话');
+    assert.ok(!textOf(summaryNode).includes('src/deep') && !textOf(summaryNode).includes('edit_file')
+      && !textOf(summaryNode).includes('tok') && !textOf(summaryNode).includes('8.2s'),
+    'W3：折叠行不暴露完整路径/工具名/token/耗时');
+    const metaText = textOf(byTestId(humanTree, 'step-row-meta')[0]);
+    assert.ok(metaText.includes('技术详情') && metaText.includes('edit_file') && metaText.includes('src/deep/report.ts')
+      && metaText.includes('8.2s') && metaText.includes('12,345 tok') && metaText.includes('+1'),
+    'W3：开发者字段降到展开详情的技术详情层');
+    assert.equal(stepRowHuman.humanStepTitle({ seq: 1, kind: 'tool', summary: 'run_command npm test -- --watch', timestamp: '', toolName: 'run_command', toolPart: { tool: 'run_command', status: 'running' } }), '运行命令', 'W3：命令不进折叠行标题');
+    assert.equal(stepRowHuman.stepHumanStatus({ seq: 2, kind: 'tool', summary: '已取消', timestamp: '', toolPart: { tool: 'x', status: 'error', output: 'cancelled by user' } }), 'cancelled', 'W3：取消与失败区分');
+    assert.equal(stepRowHuman.stepGroupSummary([
+      { seq: 1, kind: 'tool', summary: 'a', timestamp: '2026-12-13T00:00:00.000Z', durationMs: 3000, toolPart: { tool: 'a', status: 'ok' } },
+      { seq: 2, kind: 'tool', summary: 'b', timestamp: '2026-12-13T00:00:03.000Z', durationMs: 5000, toolPart: { tool: 'b', status: 'ok' } },
+      { seq: 3, kind: 'tool', summary: 'c', timestamp: '2026-12-13T00:00:08.000Z', toolPart: { tool: 'c', status: 'ok' } },
+    ]).text, '已完成 3 步 · 用时约 8 秒', 'W3：一组收成一条人话摘要');
+    assert.equal(stepRowHuman.stepGroupSummary([
+      { seq: 1, kind: 'tool', summary: 'a', timestamp: '', toolPart: { tool: 'a', status: 'error', output: 'boom' } },
+      { seq: 2, kind: 'tool', summary: 'b', timestamp: '', toolPart: { tool: 'b', status: 'ok' } },
+    ]).text, '有 1 步没成功 · 共 2 步', 'W3：失败组摘要用人话');
+    const groupRow = sharedStepRow.StepGroupRow({ steps: [
+      { seq: 1, kind: 'tool', summary: '读取 src/a.ts', timestamp: '', toolPart: { tool: 'read', status: 'ok' } },
+      { seq: 2, kind: 'tool', summary: '读取 src/b.ts', timestamp: '', toolPart: { tool: 'read', status: 'running' } },
+    ], texts: T, sessionId: 's-exec' });
+    const groupTree = typeof groupRow.component === 'function' ? groupRow.component(groupRow.props) : groupRow;
+    assert.equal(textOf(byTestId(groupTree, 'step-group-summary')[0]), '正在进行 · 已完成 1/2 步', 'W3：运行中组摘要克制一行');
+
+    // W4：shared 门面转出同一 StepGroupRow；受控 open 折叠不挂载列表、展开保留定位，
+    // 点击只回调 onToggle（开合由调用方缓存翻转）；非受控点击内部翻转。
+    assert.equal(sharedMod.StepGroupRow, sharedStepRow.StepGroupRow, 'W4：shared 转出 StepGroupRow 同源');
+    const groupSteps = [
+      { seq: 1, kind: 'tool', summary: '读取 src/a.ts', stepId: 'ga', timestamp: '', toolPart: { tool: 'read', status: 'ok' } },
+      { seq: 2, kind: 'tool', summary: '读取 src/b.ts', stepId: 'gb', timestamp: '', toolPart: { tool: 'read', status: 'ok' } },
+    ];
+    let groupToggles = 0;
+    slots = []; cursor = 0;
+    const closedGroup = sharedStepRow.StepGroupRow({ steps: groupSteps, texts: T, sessionId: 's-exec',
+      open: false, onToggle: () => { groupToggles += 1; },
+      headerTestId: 'wb-turn-activity-toggle', listId: 'act-1-list', listTestId: 'wb-turn-activity-list',
+      stepWrapperClassName: 'wb-turn-activity-step', elapsedMs: 8000, failedCount: 0, cancelledCount: 0 });
+    assert.equal(textOf(byTestId(closedGroup, 'step-group-summary')[0]), '已完成 2 步 · 用时约 8 秒', 'W4：组耗时用调用方口径（unit.latencyMs）');
+    assert.equal(byTestId(closedGroup, 'wb-turn-activity-list').length, 0, 'W4：受控折叠不挂载列表');
+    byTestId(closedGroup, 'wb-turn-activity-toggle')[0].props.onClick({ preventDefault() {}, stopPropagation() {} });
+    assert.equal(groupToggles, 1, 'W4：受控点击只回调 onToggle');
+    slots = []; cursor = 0;
+    const openGroup = sharedStepRow.StepGroupRow({ steps: groupSteps, texts: T, sessionId: 's-exec',
+      open: true, headerTestId: 'wb-turn-activity-toggle', listId: 'act-1-list', listTestId: 'wb-turn-activity-list',
+      stepWrapperClassName: 'wb-turn-activity-step',
+      actionsForStep: (step) => createElement('span', { 'data-testid': `act-${step.stepId}` }) });
+    assert.equal(byTestId(openGroup, 'wb-turn-activity-list')[0].props.id, 'act-1-list', 'W4：展开列表 id 保留');
+    assert.deepEqual(walk(openGroup).filter((node) => String(node.props?.className || '').includes('wb-turn-activity-step'))
+      .map((node) => node.props['data-step-id']), ['ga', 'gb'], 'W4：展开步骤 data-step-id 定位保留');
+    assert.deepEqual(walk(openGroup).filter((node) => node.type === 'StepRow')
+      .map((node) => node.props.actions?.props?.['data-testid']), ['act-ga', 'act-gb'], 'W4：actionsForStep 逐歩挂载（回滚菜单入口）');
 
     // R386 WB-11：去确认交棒标记存在；无审批时 LocalWorkbench 退回「会话详情」。
     const inspectorSrc = readFileSync(resolve(here, 'components/SessionInspector.tsx'), 'utf8');

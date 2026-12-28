@@ -114,14 +114,69 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+interface ExecutionProgressExtra {
+  _meta?: { progressToken?: string | number };
+  sendNotification?: (notification: {
+    method: "notifications/progress";
+    params: {
+      progressToken: string | number;
+      progress: number;
+      total?: number;
+      message?: string;
+    };
+  }) => Promise<void>;
+}
+
+/**
+ * Emit an MCP `notifications/progress` update for a `get_execution` poll tick
+ * when the client supplied `_meta.progressToken`. Fail-safe wrapped so clients
+ * or transports without progress support are never disrupted.
+ */
+async function emitExecutionPollProgress(
+  extra: ExecutionProgressExtra | undefined,
+  progress: number,
+  total: number,
+  execution: Record<string, unknown> | null,
+): Promise<void> {
+  const progressToken = extra?._meta?.progressToken;
+  if (
+    progressToken === undefined ||
+    typeof extra?.sendNotification !== "function"
+  ) {
+    return;
+  }
+  const status =
+    typeof execution?.status === "string" ? execution.status : "unknown";
+  const phase = executionPhase(status);
+  const elapsedMs = execution
+    ? executionElapsedMs(execution, status, Date.now())
+    : 0;
+  try {
+    await extra.sendNotification({
+      method: "notifications/progress",
+      params: {
+        progressToken,
+        progress,
+        total,
+        message: `status=${status} phase=${phase} elapsedMs=${elapsedMs}`,
+      },
+    });
+  } catch {
+    // Clients without progress notification support must remain unaffected.
+  }
+}
+
 /**
  * 拉取执行详情，`waitSeconds>0` 时每 1s 轮询直到终态或超时。
+ * 若调用方在 MCP 请求里携带 `_meta.progressToken`，每个轮询 tick 安全发出
+ * `notifications/progress`。
  * 返回 `timedOut:true` 时 execution 是最后一次观测到的状态（可能仍非终态）。
  */
 async function fetchExecutionWithWait(
   call: ApiCall,
   executionId: string,
   waitSeconds: number,
+  extra?: ExecutionProgressExtra,
 ): Promise<{ execution: Record<string, unknown> | null; timedOut: boolean }> {
   let execution = await call<Record<string, unknown> | null>(
     "GET",
@@ -131,6 +186,7 @@ async function fetchExecutionWithWait(
     return { execution, timedOut: false };
   }
   const deadline = Date.now() + waitSeconds * 1000;
+  let pollTick = 0;
   while (true) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -141,8 +197,12 @@ async function fetchExecutionWithWait(
       "GET",
       `/tasks/executions/${executionId}`,
     );
+    pollTick += 1;
     if (execution === null || execution === undefined) {
       return { execution: null, timedOut: false };
+    }
+    if (extra?._meta?.progressToken !== undefined) {
+      await emitExecutionPollProgress(extra, pollTick, waitSeconds, execution);
     }
     if (isTerminalExecutionStatus(execution.status)) {
       return { execution, timedOut: false };
@@ -320,11 +380,15 @@ export function registerTaskExecutionTools(server: McpServer, call: ApiCall): vo
           "Include progress { status, phase, elapsedMs, logLineCount, nextFromLine } and an inline log page (default false)",
         ),
     }, { readOnlyHint: true },
-    async ({ executionId, waitSeconds = 0, fromLine = 0, includeProgress = false }) => {
+    async (
+      { executionId, waitSeconds = 0, fromLine = 0, includeProgress = false },
+      extra,
+    ) => {
       const { execution, timedOut } = await fetchExecutionWithWait(
         call,
         executionId,
         waitSeconds,
+        extra,
       );
       // R112：**空载荷不是成功**。此前 `JSON_CONTENT(null)` 会让 agent 拿到一个「成功但内容为 null」
       // 的响应，它没有任何办法区分「执行不存在」与「执行存在但字段全空」——于是继续在假数据上动作。

@@ -135,7 +135,7 @@ describe('R278 会话无标题：不退化成 uuid', () => {
     const pending = vi.spyOn(agentApi, 'listPendingApprovals').mockResolvedValue({
       items: [{
         approvalKey: 'k1', sessionId: 'sess-abc', sessionTitle: null, toolName: 'shell',
-        reason: null, createdAt: '2026-01-01T00:00:00Z', preview: null, argsDigest: null,
+        reason: null, createdAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-08T00:00:00Z', preview: null, argsDigest: null,
       }],
       total: 1, sessionTotal: 1, returned: 1, truncated: false, degraded: false,
     });
@@ -161,7 +161,7 @@ describe('R278 会话无标题：不退化成 uuid', () => {
     vi.spyOn(agentApi, 'listPendingApprovals').mockResolvedValue({
       items: [{
         approvalKey: 'k1', sessionId: 'sess-abc', sessionTitle: '构建发布', toolName: 'shell',
-        reason: null, createdAt: '2026-01-01T00:00:00Z', preview: null, argsDigest: null,
+        reason: null, createdAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-08T00:00:00Z', preview: null, argsDigest: null,
       }],
       total: 1, sessionTotal: 1, returned: 1, truncated: false, degraded: false,
     });
@@ -178,8 +178,8 @@ describe('R278/U1 计数只发 1 个请求（防 N+1 / 429 回归）', () => {
   it('④ loadAgentWaiting 只发 1 个 approvals 请求，且不再逐会话 listApprovals', async () => {
     const pendingApprovals = vi.spyOn(agentApi, 'listPendingApprovals').mockResolvedValue({
       items: [
-        { approvalKey: 'k1', sessionId: 's1', sessionTitle: 'T1', toolName: 'shell', reason: 'r', createdAt: '2026-01-01T00:00:00Z', preview: null, argsDigest: null },
-        { approvalKey: 'k2', sessionId: 's1', sessionTitle: 'T1', toolName: 'write', reason: null, createdAt: '2026-01-01T00:00:01Z', preview: null, argsDigest: null },
+        { approvalKey: 'k1', sessionId: 's1', sessionTitle: 'T1', toolName: 'shell', reason: 'r', createdAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-08T00:00:00Z', preview: null, argsDigest: null },
+        { approvalKey: 'k2', sessionId: 's1', sessionTitle: 'T1', toolName: 'write', reason: null, createdAt: '2026-01-01T00:00:01Z', expiresAt: '2026-01-08T00:00:01Z', preview: null, argsDigest: null },
       ],
       total: 2,
       sessionTotal: 1,

@@ -514,6 +514,29 @@ export class TaskExecutionResponseDto {
   @ApiProperty({ nullable: true, format: "uuid" })
   executorId: string | null;
 
+  /**
+   * W38-3（迁移 1790000000367）：pull 领取回执时刻——执行器 acceptExecution 成功
+   * 后调 `POST /api/executors/pull/ack` 写入；null = 从未收到回执（不设默认值）。
+   * 与 claimedAttemptSeq 同批写入，二者要么都有值要么都为 null。
+   */
+  @ApiProperty({
+    nullable: true,
+    description:
+      "pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入",
+  })
+  claimedAt: Date | null;
+
+  /**
+   * W38-3：回执对应的尝试世代——与 attemptSeq 相等才表示「本次尝试已 ack」；
+   * claim 自增 attemptSeq 后旧回执自动失效，无需改 claim 写路径。
+   */
+  @ApiProperty({
+    nullable: true,
+    description:
+      "回执对应的尝试世代（与 attemptSeq 相等才表示本次尝试已 ack，重投后旧回执自动失效）；null 表示从未收到回执",
+  })
+  claimedAttemptSeq: number | null;
+
   @ApiProperty({
     nullable: true,
     description: "累积的日志文本（仅单次执行读取返回——列表读取排除该列）",

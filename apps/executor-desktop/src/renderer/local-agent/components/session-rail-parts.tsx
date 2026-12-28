@@ -163,7 +163,7 @@ export function StatusSymbol({ item, position }: { item: LocalSessionView; posit
   }
 }
 function moveFilterFocus(event: React.KeyboardEvent<HTMLButtonElement>, index: number): void {
-  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+  const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
   if (!keys.includes(event.key)) return;
   const buttons = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button') ?? []);
   if (buttons.length === 0) return;
@@ -173,7 +173,7 @@ function moveFilterFocus(event: React.KeyboardEvent<HTMLButtonElement>, index: n
     ? 0
     : event.key === 'End'
       ? last
-      : event.key === 'ArrowLeft'
+      : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
         ? (index + last) % buttons.length
         : (index + 1) % buttons.length;
   buttons[next]?.focus();
@@ -237,9 +237,10 @@ export function emptyRailReasonOf({
   return firstRun ? 'first-run' : 'deleted-last';
 }
 export function RailEmptyState({
-  reason, onNewSession,
+  reason, onNewSession, query, statusFilter, onQueryChange, onClearFilter, drawerSearchRef,
 }: {
   reason: EmptyRailReason;
+  drawerSearchRef?: React.RefObject<HTMLInputElement | null>;
   query: string;
   statusFilter: SessionStatusFilter;
   onQueryChange: (value: string) => void;
@@ -271,10 +272,27 @@ export function RailEmptyState({
       </div>
     );
   }
-  // R4「每个场景只选一个共享反馈面」/ R8「一页只回答一个问题」：
-  // 搜索或状态筛选零命中的唯一反馈面在主区（LocalWorkbench 的 wb-main-filtered-out，
-  // 含唯一清空 CTA）。左栏不再重复同一块「没有匹配」——既不渲染第二份可见文案，
-  // 也不靠 display:none 留一份可访问替身；入参保留是为了不改变 SessionRail 调用契约。
+  // 模态抽屉打开时主区被遮罩且不可聚焦，清空后仍留在抽屉内继续查找。
+  if (drawerSearchRef && query.trim()) {
+    return (
+      <div className="flex flex-col items-center gap-2 px-4 py-6 text-center" data-testid="wb-rail-drawer-empty">
+        <Search className="size-5 text-fg-muted" aria-hidden="true" />
+        <strong role="status" className="text-ui-sm font-semibold text-fg-primary">{lt('localWb4.rail.noMatchTitle')}</strong>
+        <p className="text-ui-xs leading-relaxed text-fg-muted">{lt('localWb4.rail.noMatchBody')}</p>
+        <Button
+          type="button" variant="secondary" size="sm" data-testid="wb-rail-drawer-clear"
+          onClick={() => {
+            onQueryChange('');
+            if (statusFilter !== 'all') onClearFilter();
+            drawerSearchRef.current?.focus();
+          }}
+        >
+          {lt('localWb4.rail.clearSearch')}
+        </Button>
+      </div>
+    );
+  }
+  // 常驻栏或抽屉关闭时，搜索或状态筛选零命中的唯一反馈面在主区。
   return null;
 }
 function isInClosedDetails(el: HTMLElement): boolean {
@@ -292,6 +310,50 @@ export function focusableIn(root: HTMLElement): HTMLElement[] {
       && el.getAttribute('aria-hidden') !== 'true'
       && el.getClientRects().length > 0
       && !isInClosedDetails(el));
+}
+
+let focusBeforeRailDrawer: HTMLElement | null = null;
+
+/** 侧栏列表是独立滚动区。浮层优先向下、空间不足时向上，矮窗允许菜单内部滚动。 */
+export function fitRailMenu(menu: HTMLDivElement | null): void {
+  const panel = menu?.closest<HTMLElement>('[data-rail-scroll]');
+  if (!menu || !panel || !menu.parentElement) return;
+  const bounds = panel.getBoundingClientRect();
+  const anchor = menu.parentElement.getBoundingClientRect();
+  const below = bounds.bottom - anchor.bottom - 4;
+  const above = anchor.top - bounds.top - 4;
+  const flip = below < menu.scrollHeight + 2 && above > below;
+  menu.style.top = flip ? 'auto' : '100%';
+  menu.style.bottom = flip ? '100%' : 'auto';
+  menu.style.maxHeight = `${Math.max(64, flip ? above : below)}px`;
+}
+
+export function moveRailMenuFocus(event: React.KeyboardEvent<HTMLDivElement>): void {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+    : (index + items.length + (event.key === 'ArrowUp' ? -1 : 1)) % items.length;
+  items[target]?.focus();
+}
+
+/** 抽屉/常驻侧栏切换时的焦点保存与归还（从 SessionRail 迁出，行为不变）。 */
+export function handleRailPanelRef(node: HTMLElement | null, drawerOpen: boolean): void {
+  if (!node) return;
+  if (drawerOpen) {
+    if (!node.contains(document.activeElement)) {
+      const active = document.activeElement;
+      focusBeforeRailDrawer = active instanceof HTMLElement ? active : null;
+      node.focus();
+    }
+    return;
+  }
+  if (focusBeforeRailDrawer?.isConnected) {
+    focusBeforeRailDrawer.focus();
+    focusBeforeRailDrawer = null;
+  }
 }
 
 // ── S1 懒加载包装：模块未到位时返回 null，不影响既有 selftest ──────────────
@@ -379,7 +441,7 @@ export function RailHeader({
             <span className="truncate text-ui-xs font-medium text-fg-subtle">{lt('modeSwitch.workbench')}</span>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           {showPalette ? (
             <IconButton
               type="button" variant="ghost" size="sm"
@@ -411,7 +473,7 @@ export function RailHeader({
           ) : null}
         </div>
       </div>
-      <div className="app-no-drag shrink-0 px-2 pb-1">{modeSwitch}</div>
+      <div className="app-no-drag shrink-0 px-2 pb-1.5">{modeSwitch}</div>
       <div className="app-no-drag shrink-0 px-2 pb-1.5">
         <button
           type="button"
@@ -429,6 +491,7 @@ export function RailHeader({
 }
 
 export interface RailToolbarProps {
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
   query: string;
   onQueryChange: (value: string) => void;
   searchPlaceholder: string;
@@ -449,8 +512,10 @@ export interface RailToolbarProps {
   workspaceLabel: string;
   addWorkspaceLabel: string;
   onAddWorkspace?: () => void;
-  onFocusSearch: () => void;
-  onToggleFilters: () => void;
+  resultCount: number;
+  groupName?: string;
+  onResetScope?: () => void;
+  onFiltersExpandedChange: (expanded: boolean) => void;
   filtersExpanded: boolean;
   view: RailViewMode;
   onViewChange: (next: RailViewMode) => void;
@@ -463,59 +528,76 @@ export interface RailToolbarProps {
 }
 
 export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [searchOpen, setSearchOpen] = useState(Boolean(props.query));
+  const { searchInputRef } = props;
+  const searchTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const filterTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const filterAreaRef = React.useRef<HTMLDivElement | null>(null);
-  const openSearch = (): void => {
-    setSearchOpen(true);
-    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+  const closeSearch = (): void => {
+    setSearchOpen(false);
+    props.onQueryChange('');
+    window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
   };
+  const filtered = props.statusFilter !== 'all' || props.unreadOnly || props.view !== 'all' || props.showDeleted;
+  const scope = [
+    props.view !== 'all' && (props.groupName || railText(`rail.view.${props.view}`)),
+    props.statusFilter !== 'all' && lt(`localWb4.rail.filter.${props.statusFilter}`),
+    props.unreadOnly && railText('rail.unread'),
+    props.showDeleted && lt('localWb4.rail.showDeleted'),
+  ].filter(Boolean).join(' · ') || (props.query.trim() ? props.searchPlaceholder : railText(`rail.view.${props.listMode}`));
+  const { filtersExpanded, onFiltersExpandedChange } = props;
   useEffect(() => {
-    if (!props.filtersExpanded || typeof document === 'undefined') return undefined;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !filterAreaRef.current?.contains(event.target)) {
-        props.onToggleFilters();
-      }
+    if (!filtersExpanded || typeof document === 'undefined') return undefined;
+    filterAreaRef.current?.querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-pressed="true"]')?.focus();
+    const closeOutside = (event: PointerEvent | FocusEvent): void => {
+      if (event.target instanceof Node && !filterAreaRef.current?.contains(event.target)) onFiltersExpandedChange(false);
     };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') props.onToggleFilters();
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
     };
-  }, [props.filtersExpanded, props.onToggleFilters]);
+  }, [filtersExpanded, onFiltersExpandedChange]);
   return (
     <div className="shrink-0 space-y-2 px-2.5 pb-2 pt-0.5">
-      <div className="relative" ref={filterAreaRef}>
-      <div className="flex h-8 items-center gap-1">
+      <div className="relative flex h-8 items-center gap-1">
         {searchOpen ? (
           <div
-            className="absolute inset-0 z-10 flex items-center gap-1 rounded-lg border border-border-strong bg-input-focused px-1.5 transition-all duration-200"
+            className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg border border-border-strong bg-input-focused px-1.5 focus-within:ring-1 focus-within:ring-focus-ring"
             data-testid="wb-search-overlay"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                const rows = event.currentTarget.closest('aside')?.querySelectorAll<HTMLButtonElement>('.wb-session-main');
+                if (rows?.length) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  rows[event.key === 'ArrowUp' ? rows.length - 1 : 0].focus();
+                }
+                return;
+              }
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeSearch();
+            }}
           >
             <Search className="wb-search-overlay-icon size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
             <Input
               ref={searchInputRef}
+              autoFocus
               inputSize="sm"
               className="h-full min-w-0 flex-1 border-0 bg-transparent px-1 text-ui-sm text-fg-primary shadow-none placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
               type="search" data-testid="wb-search" value={props.query}
-              placeholder={props.searchPlaceholder} aria-label={props.searchPlaceholder}
+              placeholder={props.searchPlaceholder} aria-label={props.searchPlaceholder} title={props.searchPlaceholder}
               onChange={(event) => props.onQueryChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  setSearchOpen(false);
-                  props.onQueryChange('');
-                }
-              }}
             />
             <button
               type="button"
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex size-[24px] shrink-0 items-center justify-center rounded-sm text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               aria-label={props.dismissLabel} title={props.dismissLabel}
-              onClick={() => { setSearchOpen(false); props.onQueryChange(''); }}
+              onClick={closeSearch}
             >
               <X className="size-3" />
             </button>
@@ -525,48 +607,92 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
             <h2 className="min-w-0 flex-1 truncate px-1 text-ui-xs font-semibold uppercase tracking-wider text-fg-subtle">
               {props.workspaceLabel}
             </h2>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <IconButton
-                type="button" variant="ghost" size="sm"
-                className="size-7 rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
-                data-testid="wb-workspace-search" label={props.searchPlaceholder} aria-label={props.searchPlaceholder}
-                title={props.searchPlaceholder} onClick={openSearch}
-              >
-                <Search className="size-3.5" />
-              </IconButton>
-              <IconButton
-                type="button" variant="ghost" size="sm"
-                className="size-7 rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
-                data-testid="wb-workspace-filter" label={lt('localWb4.rail.filter.label')} aria-label={lt('localWb4.rail.filter.label')}
-                title={lt('localWb4.rail.filter.label')} aria-pressed={props.filtersExpanded}
-                aria-expanded={props.filtersExpanded}
-                onClick={props.onToggleFilters}
-              >
-                <Filter className="size-3.5" />
-              </IconButton>
-              {props.onAddWorkspace ? (
-                <IconButton
-                  type="button" variant="ghost" size="sm"
-                  className="size-7 rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
-                  data-testid="wb-workspace-add" label={props.addWorkspaceLabel} aria-label={props.addWorkspaceLabel}
-                  title={props.addWorkspaceLabel} onClick={props.onAddWorkspace}
-                >
-                  <FolderPlus className="size-3.5" />
-                </IconButton>
-              ) : null}
-            </div>
+            <IconButton
+              ref={searchTriggerRef}
+              type="button" variant="ghost" size="sm"
+              className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
+              data-testid="wb-workspace-search" label={props.searchPlaceholder} aria-label={props.searchPlaceholder}
+              title={props.searchPlaceholder} onClick={() => setSearchOpen(true)}
+            >
+              <Search className="size-3.5" />
+            </IconButton>
           </>
         )}
+        <div
+          ref={filterAreaRef}
+          onKeyDown={(event) => {
+            if (!filtersExpanded || event.key !== 'Escape' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            event.stopPropagation();
+            filterTriggerRef.current?.focus();
+            onFiltersExpandedChange(false);
+          }}
+        >
+          <IconButton
+            ref={filterTriggerRef}
+            type="button" variant="ghost" size="sm"
+            className={cn('size-[26px] rounded-md hover:bg-menu-hover hover:text-fg-primary',
+              filtered ? 'bg-accent-soft text-accent' : 'text-fg-muted')}
+            data-testid="wb-workspace-filter" label={lt('localWb4.rail.filter.label')}
+            title={lt('localWb4.rail.filter.label')} aria-pressed={filtered}
+            aria-expanded={filtersExpanded} aria-haspopup="dialog"
+            onClick={() => onFiltersExpandedChange(!filtersExpanded)}
+          >
+            <Filter className="size-3.5" />
+          </IconButton>
+          <RailFilterPanel
+            {...props}
+            onToggleShowDeleted={() => {
+              // “已删除”入口切换后会卸载，先把焦点带回稳定的筛选按钮。
+              filterTriggerRef.current?.focus();
+              onFiltersExpandedChange(false);
+              props.onToggleShowDeleted();
+            }}
+          />
+        </div>
+        {!searchOpen && props.onAddWorkspace ? (
+          <IconButton
+            type="button" variant="ghost" size="sm"
+            className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
+            data-testid="wb-workspace-add" label={props.addWorkspaceLabel} aria-label={props.addWorkspaceLabel}
+            title={props.addWorkspaceLabel} onClick={props.onAddWorkspace}
+          >
+            <FolderPlus className="size-3.5" />
+          </IconButton>
+        ) : null}
       </div>
+      {(searchOpen || filtered) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-ui-xs text-fg-muted">
+          <span role="status" aria-atomic="true" data-testid="wb-rail-scope" className="flex min-w-0 flex-[1_1_8rem] items-center justify-between gap-1">
+            <span className="truncate" title={scope}>{scope}</span>
+            {props.view !== 'archived' && <span className="shrink-0 tabular-nums">{railText('rail.group.memberCount', props.resultCount)}</span>}
+          </span>
+          {props.onResetScope && (
+            <button
+              type="button" data-testid="wb-rail-reset-scope"
+              className="cursor-pointer rounded-sm font-medium text-fg-primary underline underline-offset-2"
+              onClick={() => {
+                props.onResetScope?.();
+                (searchInputRef.current ?? filterTriggerRef.current)?.focus();
+              }}
+            >
+              {lt('localWb4.rail.clearFilter')}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RailFilterPanel(props: RailToolbarProps): React.JSX.Element {
+  return (
       <div
         hidden={!props.filtersExpanded}
         data-testid="wb-filter-panel"
         role="dialog"
         aria-label={lt('localWb4.rail.filter.label')}
-        className="absolute right-0 top-full z-30 mt-1 max-h-[70vh] w-60 overflow-y-auto rounded-xl border border-border-default bg-popover p-2 shadow-lg"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') props.onToggleFilters();
-        }}
+        className="absolute right-0 top-full z-30 mt-1 max-h-[min(70vh,calc(100vh-10rem))] w-60 max-w-full overflow-y-auto rounded-xl border border-border-default bg-popover p-2 shadow-lg"
       >
         <section className="space-y-0.5">
           <h3 className="px-1.5 pb-0.5 text-ui-xs font-semibold uppercase tracking-wider text-fg-subtle">
@@ -679,8 +805,6 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
           </div>
         </section>
       </div>
-      </div>
-    </div>
   );
 }
 
@@ -694,7 +818,7 @@ export function RailTimelineGroup({ group, renderRow }: {
       <h2 className="px-2 text-ui-xs font-medium tracking-wide text-fg-subtle">
         {group.labelArg === undefined ? railText(group.labelKey) : railText(group.labelKey, group.labelArg)}
       </h2>
-      <ul className="space-y-0.5">{group.sessions.map(renderRow)}</ul>
+      <ul className="space-y-0.5">{group.sessions.map(item => renderRow(item))}</ul>
     </section>
   );
 }
@@ -723,9 +847,13 @@ export interface RailFooterProps {
 }
 
 export function RailFooter(props: RailFooterProps): React.JSX.Element {
+  const [moreOpen, setMoreOpen] = useState(false);
   return (
     <>
-      <details className="group shrink-0 border-t border-border-subtle/70 bg-transparent px-2.5 py-1.5 text-ui-xs">
+      <details
+        className="group shrink-0 border-t border-border-subtle/70 bg-transparent px-2.5 py-1.5 text-ui-xs"
+        onToggle={(event) => setMoreOpen(event.currentTarget.open)}
+      >
         <summary
           className="flex cursor-pointer list-none items-center gap-1.5 text-ui-xs text-fg-subtle transition-colors hover:text-fg-secondary select-none [&::-webkit-details-marker]:hidden"
           aria-label={props.advancedLabel}
@@ -733,7 +861,12 @@ export function RailFooter(props: RailFooterProps): React.JSX.Element {
           <ChevronRight className="size-3 transition-transform duration-150 group-open:rotate-90" />
           <span>{props.moreLabel}</span>
         </summary>
-        <div className="mt-1.5 flex flex-col gap-0.5">
+        <div
+          className={cn(
+            'mt-1.5 flex-col gap-1',
+            moreOpen ? 'flex' : 'hidden group-open:flex',
+          )}
+        >
           <Button
             type="button" variant="ghost" size="xs"
             className="justify-start rounded-md text-ui-xs text-fg-secondary hover:bg-menu-hover hover:text-fg-primary"

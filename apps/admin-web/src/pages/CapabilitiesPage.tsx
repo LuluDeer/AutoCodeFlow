@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 977 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormInstance } from 'antd';
 import {
   Alert,
@@ -9,10 +10,11 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   capabilitiesApi,
@@ -42,7 +44,15 @@ import {
 } from './capabilities-page/governance-r31';
 import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
 import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
+import CapabilitiesMarketTab from './capabilities-page/CapabilitiesMarketTab';
+import CapabilitiesVersionsTab from './capabilities-page/CapabilitiesVersionsTab';
 import TransferDiffPreview from './capabilities-page/TransferDiffPreview';
+
+const CapabilitySurfaceConsentModal = lazy(
+  () => import('../components/capabilities/CapabilitySurfaceConsentModal'),
+);
+
+const EMPTY_SURFACE_MANIFEST: Record<string, unknown> = Object.freeze({});
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -75,6 +85,7 @@ interface CapabilityTableCardProps {
   onToggle: (cap: Capability) => void | Promise<void>;
   onRemove: (cap: Capability) => void;
   onTransfer: (cap: Capability) => void;
+  onSelect?: (cap: Capability) => void;
 }
 
 /** 列表卡片：刷新 / 新建 / 错误提示 / 桌面表格或 ≤768 移动卡片列表（含 ADMIN 操作）。 */
@@ -92,6 +103,7 @@ function CapabilityTableCard({
   onToggle,
   onRemove,
   onTransfer,
+  onSelect,
 }: CapabilityTableCardProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -174,6 +186,7 @@ function CapabilityTableCard({
             // ApplicationListPage 的 `shouldShowSkeleton(loading, loadError, ...)` 同口径：
             // 错误态由上方 Alert 唯一承担，表体不再补一句假事实。
             locale={{ emptyText: error ? null : t('capabilities.empty') }}
+            onRow={onSelect ? (record) => ({ onClick: () => onSelect(record) }) : undefined}
             columns={columns}
           />
           )}
@@ -620,7 +633,18 @@ function CapabilityDumpCard({
   );
 }
 
-export default function CapabilitiesPage() {
+/**
+ * R38 / P0-1：「治理（ADMIN）」页签本体——即拆分前的整页逻辑（表格 + 建改删移交启停
+ * + resolve 试算 + dump 审计），逐字搬入页签容器，行为不变。
+ *
+ * 之所以只把**状态与渲染**留在组件里：页签容器需要按角色决定是否挂载治理面，
+ * 而非在治理面内部再用布尔藏按钮——藏按钮不是不收窄（事件仍可触发）。
+ */
+function CapabilitiesGovernanceBody({
+  onSelectCapability,
+}: {
+  onSelectCapability?: (cap: Capability) => void;
+}) {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
@@ -636,6 +660,13 @@ export default function CapabilitiesPage() {
     queryKey: ['capabilities'],
     queryFn: ({ signal }) => capabilitiesApi.list(signal),
   });
+
+  const firstCap = capabilities[0] ?? null;
+  useEffect(() => {
+    if (firstCap && onSelectCapability) {
+      onSelectCapability(firstCap);
+    }
+  }, [firstCap, onSelectCapability]);
 
   const [editing, setEditing] = useState<Capability | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
@@ -653,6 +684,7 @@ export default function CapabilitiesPage() {
   const [transferBacker, setTransferBacker] = useState('');
 
   function openTransfer(cap: Capability) {
+    onSelectCapability?.(cap);
     setTransferOwner('');
     setTransferBacker('');
     setTransferTarget(cap);
@@ -707,6 +739,7 @@ export default function CapabilitiesPage() {
   }
 
   function openEdit(cap: Capability) {
+    onSelectCapability?.(cap);
     form.setFieldsValue({
       key: cap.key,
       kind: (cap.kind as CapabilityKind) ?? 'skill',
@@ -826,20 +859,7 @@ export default function CapabilitiesPage() {
   }
 
   return (
-    <div
-      // `capabilities.page.title`（「中台管控 · 能力注册表」）是**定位串**而非标题：
-      // 中间点在这里表达「域 · 页」的层级，适合做区域的可访问名，不适合做 h1。
-      // 把它留在 aria-label 上，h1 交还给真正的页名（能力治理），一个字都不丢。
-      role="region"
-      aria-label={t('capabilities.page.title')}
-      className="cx-page cx-list-page sys-page"
-      data-testid="capabilities-page"
-    >
-      <PageHeader
-        title={t('nav.capabilities')}
-        description={t('capabilities.page.desc')}
-      />
-
+    <>
       <CapabilityTableCard
         capabilities={capabilities}
         isLoading={isLoading}
@@ -854,6 +874,7 @@ export default function CapabilitiesPage() {
         onToggle={toggleEnabled}
         onRemove={(cap) => void removeCap(cap)}
         onTransfer={openTransfer}
+        onSelect={onSelectCapability}
       />
 
       <CapabilityFormModal
@@ -906,6 +927,146 @@ export default function CapabilitiesPage() {
 
       <CapabilityResolveCard capabilities={capabilities} listUnavailable={!!error} />
       <CapabilityDumpCard capabilities={capabilities} listUnavailable={!!error} />
+    </>
+  );
+}
+
+/**
+ * R38 / P0-1：能力页 = **市场（浏览）** + **版本** + **治理（ADMIN）** 页签。
+ *
+ * - 市场（浏览）：所有登录主体都能进；服务端按可见性收窄 + 过滤 + 分页，**没有**
+ *   ADMIN 操作列（见 capabilities-page/CapabilitiesMarketTab.tsx）。
+ * - 版本（R39）：读历史版本（版本号 / 内容指纹 / 发布人 / 状态），写动作只有 ADMIN
+ *   看得见——发布、撤下、回滚（见 capabilities-page/CapabilitiesVersionsTab.tsx）。
+ * - 治理（ADMIN）：仅 ADMIN 存在的页签，内容是拆分前的整页（表格 + 治理四列 +
+ *   建/改/删/移交/启停 + resolve 试算 + dump 审计）。
+ *
+ * 缺省页签按角色推导而不写死：ADMIN 落在治理（其本职工作，也是拆分前的默认视图），
+ * 非 ADMIN 落在市场。用「未点击时按角色推导」而不是 useState 初值，是因为
+ * 角色要等登录态就绪后才确定，初值会把当时的 undefined 固化下来。
+ */
+export default function CapabilitiesPage() {
+  const { t } = useTranslation();
+  const user = useAuthStore((s) => s.user);
+  const admin = isAdminUser(user);
+  const [pickedTab, setPickedTab] = useState<string | null>(null);
+  const [selectedCapability, setSelectedCapability] = useState<Capability | null>(null);
+  const [surfaceTarget, setSurfaceTarget] = useState<Capability | null>(null);
+  const [surfaceConsentOpen, setSurfaceConsentOpen] = useState(false);
+
+  const handleSelectCapability = useCallback((cap: Capability) => {
+    setSelectedCapability((prev) => (prev?.id === cap.id ? prev : cap));
+  }, []);
+
+  const handleInspectSurface = useCallback((cap?: Capability | null) => {
+    if (cap) {
+      setSelectedCapability(cap);
+      setSurfaceTarget(cap);
+    } else {
+      setSurfaceTarget(null);
+    }
+    setSurfaceConsentOpen(true);
+  }, []);
+
+  // R39：版本页签对**所有登录主体**开放（读历史版本不是管理动作）；写按钮在页签内部
+  // 按角色隐藏，所以这里不再按 admin 增删整个页签。
+  const tabKeys = admin ? ['market', 'versions', 'governance'] : ['market', 'versions'];
+  const activeTab =
+    pickedTab !== null && tabKeys.includes(pickedTab)
+      ? pickedTab
+      : admin
+        ? 'governance'
+        : 'market';
+
+  const tabItems = [
+    {
+      key: 'market',
+      label: t('capabilities.tab.market'),
+      children: (
+        <CapabilitiesMarketTab
+          onSelectCapability={handleSelectCapability}
+          onInspectSurface={handleInspectSurface}
+        />
+      ),
+    },
+    {
+      key: 'versions',
+      label: t('capabilities.tab.versions'),
+      children: (
+        <CapabilitiesVersionsTab
+          onSelectCapability={handleSelectCapability}
+          onInspectSurface={handleInspectSurface}
+        />
+      ),
+    },
+    ...(admin
+      ? [
+          {
+            key: 'governance',
+            label: t('capabilities.tab.governance'),
+            children: (
+              <CapabilitiesGovernanceBody onSelectCapability={handleSelectCapability} />
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  const activeSurfaceCap = surfaceTarget ?? selectedCapability;
+  const hasSurfaceManifest = Boolean(
+    activeSurfaceCap?.manifest && Object.keys(activeSurfaceCap.manifest).length > 0,
+  );
+
+  return (
+    <div
+      // `capabilities.page.title`（「中台管控 · 能力注册表」）是**定位串**而非标题：
+      // 中间点在这里表达「域 · 页」的层级，适合做区域的可访问名，不适合做 h1。
+      // 把它留在 aria-label 上，h1 交还给真正的页名（能力治理），一个字都不丢。
+      role="region"
+      aria-label={t('capabilities.page.title')}
+      className="cx-page cx-list-page sys-page"
+      data-testid="capabilities-page"
+    >
+      <PageHeader
+        title={t('nav.capabilities')}
+        description={t('capabilities.page.desc')}
+        extra={
+          <Button
+            icon={<SafetyCertificateOutlined aria-hidden />}
+            data-testid="capabilities-surface-consent-btn"
+            onClick={() => handleInspectSurface()}
+          >
+            {t('capabilities.surfaceConsent.btn')}
+          </Button>
+        }
+      />
+      <Tabs
+        className="cx-res-tabs"
+        activeKey={activeTab}
+        onChange={setPickedTab}
+        items={tabItems}
+      />
+      {surfaceConsentOpen ? (
+        <Suspense fallback={null}>
+          <CapabilitySurfaceConsentModal
+            open
+            capabilityKey={activeSurfaceCap?.key}
+            capabilityName={activeSurfaceCap?.label}
+            currentVersion={activeSurfaceCap?.version}
+            previousManifest={hasSurfaceManifest ? EMPTY_SURFACE_MANIFEST : undefined}
+            nextManifest={hasSurfaceManifest ? activeSurfaceCap?.manifest : undefined}
+            allowAdminCriticalOverride={admin}
+            onCancel={() => {
+              setSurfaceConsentOpen(false);
+              setSurfaceTarget(null);
+            }}
+            onConfirm={() => {
+              setSurfaceConsentOpen(false);
+              setSurfaceTarget(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -68,6 +68,10 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     // 导出 / 导入对话框标题
     'dialog.exportConfig.title': '导出配置（执行器密钥以掩码导出）',
     'dialog.importConfig.title': '导入配置',
+    'dialog.exportVault.title': '导出加密备份保险箱（.acfvault）',
+    'dialog.inspectVault.title': '选择备份保险箱文件进行校验',
+    'dialog.importVault.title': '从加密备份保险箱导入配置',
+    'dialog.pickFileTriggerDir.title': '选择文件监听触发器目录',
     'dialog.exportDiagnostics.title': '导出诊断报告（执行器密钥已脱敏）',
     'dialog.exportExecLog.title': '导出执行日志',
     // TR-05：托盘「检查更新」的原生对话框（四态；不依赖系统通知可用性）
@@ -126,6 +130,10 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
       'Restarting the executor interrupts running tasks. Restart now?\n(Choose "Restart later" and the new configuration takes effect the next time the executor starts.)',
     'dialog.exportConfig.title': 'Export configuration (executor secret exported masked)',
     'dialog.importConfig.title': 'Import configuration',
+    'dialog.exportVault.title': 'Export encrypted backup vault (.acfvault)',
+    'dialog.inspectVault.title': 'Select backup vault file to inspect',
+    'dialog.importVault.title': 'Import configuration from encrypted backup vault',
+    'dialog.pickFileTriggerDir.title': 'Select directory for file-watch trigger',
     'dialog.exportDiagnostics.title': 'Export diagnostic report (executor secrets redacted)',
     'dialog.exportExecLog.title': 'Export execution log',
     // TR-05: native dialog for the tray "Check for updates" entry (four states).

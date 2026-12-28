@@ -1,0 +1,56 @@
+export { AgentDurableApprovalsModule } from "./agent-durable-approvals.module";
+export { AgentDurableApprovalsController } from "./agent-durable-approvals.controller";
+export {
+  AgentDurableApprovalsService,
+  DURABLE_APPROVAL_AUDIT_RESOURCE,
+  DURABLE_APPROVAL_CONSUME_AUDIT_ACTION,
+  DURABLE_APPROVAL_DEFAULT_MAX_USES,
+  DURABLE_APPROVAL_DEFAULT_TTL_SECONDS,
+  DURABLE_APPROVAL_GRANT_AUDIT_ACTION,
+  DURABLE_APPROVAL_MAX_TTL_MS,
+  DURABLE_APPROVAL_MAX_TTL_SECONDS,
+  DURABLE_APPROVAL_MAX_USES_LIMIT,
+  DURABLE_APPROVAL_OWNERSHIP_RESOURCE,
+  DURABLE_APPROVAL_REVOKE_AUDIT_ACTION,
+  type DurableApprovalConsumeDenialReason,
+  type DurableApprovalConsumeResult,
+  type TryConsumeDurableApprovalContext,
+} from "./agent-durable-approvals.service";
+export {
+  AgentDurableApproval,
+  DURABLE_APPROVAL_SCOPE_TYPES,
+  DURABLE_APPROVAL_STATUSES,
+  type DurableApprovalScopeType,
+  type DurableApprovalStatus,
+} from "./entities/agent-durable-approval.entity";
+export {
+  buildDurableApprovalPattern,
+  DURABLE_APPROVAL_EXECUTABLE_SOURCE_KEYS,
+  intersectPolicyCeilings,
+  isDurableApprovalPatternError,
+  isSha256Hex,
+  isUuidShape,
+  MAX_PATTERN_DEPTH,
+  MAX_PATTERN_KEYS,
+  MAX_PATTERN_PREVIEW_LEN,
+  MAX_PATTERN_STRING_LEN,
+  MAX_TOOL_NAME_LEN,
+  POLICY_EFFECTS,
+  resolvePolicyCeilingEffect,
+  strictestPolicyEffect,
+  type DurableApprovalPatternError,
+  type DurableApprovalPatternErrorCode,
+  type DurableApprovalPatternOk,
+  type DurableApprovalPatternResult,
+  type IntersectedPolicyCeiling,
+  type PolicyCeilingInput,
+  type PolicyEffect,
+} from "./durable-approval-pattern.util";
+export {
+  DurableApprovalListResponseDto,
+  DurableApprovalViewDto,
+  GrantDurableApprovalDto,
+  ListDurableApprovalsQueryDto,
+  RevokeDurableApprovalDto,
+  RevokeDurableApprovalResponseDto,
+} from "./dto/durable-approval.dto";

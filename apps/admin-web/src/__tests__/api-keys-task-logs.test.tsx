@@ -24,8 +24,16 @@ vi.mock('../api/api-keys', () => ({
 }));
 
 vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
-  return { ...actual, Link: (p: { to: string; children: React.ReactNode }) => <a href={p.to}>{p.children}</a> };
+  const actual =
+    await vi.importActual<typeof import('react-router-dom')>(
+      'react-router-dom',
+    );
+  return {
+    ...actual,
+    Link: (p: { to: string; children: React.ReactNode }) => (
+      <a href={p.to}>{p.children}</a>
+    ),
+  };
 });
 
 const mocked = vi.mocked(apiKeysApi);
@@ -40,9 +48,13 @@ if (!g.ResizeObserver) {
 }
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -57,6 +69,8 @@ const keyRow = (over: Partial<ApiKeyView> = {}): ApiKeyView => ({
   lastUsedAt: null,
   createdAt: '2026-09-08T00:00:00Z',
   ...over,
+  principalKind: over.principalKind ?? 'user',
+  agentRef: over.agentRef ?? null,
 });
 
 function renderPage() {
@@ -73,7 +87,9 @@ function renderPage() {
 async function openModal() {
   renderPage();
   fireEvent.click(await screen.findByTestId('apikey-create'));
-  fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'ci-key' } });
+  fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+    target: { value: 'ci-key' },
+  });
 }
 
 async function selectScope(label: string) {
@@ -123,7 +139,9 @@ describe('E-01 task:logs 扩展域勾选', () => {
   it('trigger：两个勾选都展示；同时勾选 → 空格 join "task:trigger task:logs"', async () => {
     await openModal();
     await selectScope('只读 + 任务触发（CI/CD 推荐）');
-    await waitFor(() => expect(screen.getByTestId('apikey-task-trigger')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('apikey-task-trigger')).toBeTruthy(),
+    );
     expect(screen.getByTestId('apikey-task-logs')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('apikey-task-trigger'));
@@ -139,17 +157,25 @@ describe('E-01 task:logs 扩展域勾选', () => {
   it('trigger 只勾 task:logs → payload 仅 "task:logs"', async () => {
     await openModal();
     await selectScope('只读 + 任务触发（CI/CD 推荐）');
-    await waitFor(() => expect(screen.getByTestId('apikey-task-logs')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('apikey-task-logs')).toBeTruthy(),
+    );
 
     fireEvent.click(screen.getByTestId('apikey-task-logs'));
     const payload = await submit();
-    expect(payload).toMatchObject({ name: 'ci-key', scope: 'trigger', scopes: 'task:logs' });
+    expect(payload).toMatchObject({
+      name: 'ci-key',
+      scope: 'trigger',
+      scopes: 'task:logs',
+    });
   });
 
   it('manage：不展示两个勾选，显示「可直接读取」说明；payload 不含 scopes', async () => {
     await openModal();
     await selectScope('完全（凭证管理除外）');
-    await waitFor(() => expect(screen.getByTestId('apikey-manage-logs-note')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('apikey-manage-logs-note')).toBeTruthy(),
+    );
 
     expect(screen.queryByTestId('apikey-task-trigger')).toBeNull();
     expect(screen.queryByTestId('apikey-task-logs')).toBeNull();

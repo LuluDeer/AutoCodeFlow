@@ -29,6 +29,14 @@ export class OrchestrationEdge {
   @Column({ type: "jsonb", default: () => "'{}'::jsonb" })
   condition: Record<string, unknown>;
 
+  @Column({
+    name: "input_mapping",
+    type: "jsonb",
+    nullable: true,
+    default: () => "'{}'::jsonb",
+  })
+  inputMapping: Record<string, unknown> | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 }

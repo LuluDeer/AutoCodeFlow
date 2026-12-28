@@ -49,6 +49,18 @@ export interface ExecFilterInputs {
   pageSize: number;
 }
 
+/** 面板和 Dashboard 用不同的参数名。整对读入，避免只清掉半边或退化为零宽区间。 */
+export function execRangeFromUrl(params: URLSearchParams, previous: ExecFilterInputs['timeRange'] = null): ExecFilterInputs['timeRange'] {
+  const start = params.get('startTime') ?? params.get('from');
+  const end = params.get('endTime') ?? params.get('to');
+  if (!start && !end) return null;
+  const sd = start ? dayjs(start) : previous?.[0];
+  const ed = end ? dayjs(end) : previous?.[1];
+  if (!sd?.isValid() || !ed?.isValid()) return previous;
+  if (previous && sd.isSame(previous[0]) && ed.isSame(previous[1])) return previous;
+  return [sd, ed];
+}
+
 export function snapshotExecFilters(inputs: ExecFilterInputs): ExecViewFilters {
   return {
     q: inputs.search,
@@ -92,4 +104,30 @@ export function restoreExecFilters(setters: ExecFilterSetters, f: ExecViewFilter
   setters.setTimeRange(sd && ed && sd.isValid() && ed.isValid() ? [sd, ed] : null);
   setters.setPage(f.page);
   setters.setPageSize(f.pageSize);
+}
+
+type ExecFilterFlagInputs = Pick<
+  ExecFilterInputs,
+  'search' | 'statusFilter' | 'executorFilter' | 'runtimeFilter' | 'triggerTypeFilter' | 'timeRange'
+>;
+
+/** 「清除筛选」按钮与空态文案共用的生效口径：任一筛选非空即真。 */
+export function hasExecViewFilters(inputs: ExecFilterFlagInputs): boolean {
+  return Boolean(
+    inputs.search
+    || inputs.statusFilter?.length
+    || inputs.executorFilter
+    || inputs.runtimeFilter
+    || inputs.triggerTypeFilter
+    || inputs.timeRange,
+  );
+}
+
+/** 次级筛选（运行时 / 触发方式 / 执行器）有值时默认展开，深链与保存视图回填不被藏起来。 */
+export function hasAdvancedExecFilters(
+  executorFilter: string,
+  runtimeFilter: string | undefined,
+  triggerTypeFilter: string | undefined,
+): boolean {
+  return Boolean(executorFilter || runtimeFilter || triggerTypeFilter);
 }

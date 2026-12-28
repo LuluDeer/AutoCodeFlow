@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { ProjectRole } from "../../project/entities/project-member.entity";
-import type { ImPlatform } from "../entities/im-identity.entity";
+import type { ImIdentityPlatform } from "../entities/im-identity.entity";
 
 /**
  * N6：ImIdentity 实体的读模型（响应 DTO）。
@@ -17,8 +17,11 @@ export class ImIdentityViewDto {
   @ApiProperty({ description: "绑定关系 UUID" })
   id: string;
 
-  @ApiProperty({ description: "IM 平台：wecom | feishu", example: "wecom" })
-  platform: ImPlatform;
+  @ApiProperty({
+    description: "IM 平台：feishu | wecom | dingtalk | slack",
+    example: "wecom",
+  })
+  platform: ImIdentityPlatform;
 
   @ApiProperty({
     description: "IM 平台内的 sender id",

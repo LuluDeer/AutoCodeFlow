@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -11,8 +12,11 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiOkResponse,
+  ApiParam,
   ApiTags,
 } from "@nestjs/swagger";
 
@@ -28,15 +32,21 @@ import {
 } from "../../common/utils/pagination-bounds.util";
 import { UserRole } from "../users/entities/user.entity";
 import {
+  CreateExperienceDto,
   CreateRoleMemoryDto,
   CreateTaskMemoryDto,
   CreateMemoryDto,
+  ExperiencePageDto,
+  ExperienceResponseDto,
+  ListExperiencesQueryDto,
   ListMemoriesQueryDto,
   ListRoleMemoriesQueryDto,
   ListTaskMemoriesQueryDto,
   MemoryPageDto,
   MemoryResponseDto,
+  UpdatePrivateMemoryDto,
 } from "./dto/memory.dto";
+import { MemoryEpisodeService, type ExperienceRow } from "./episode.service";
 import { MemoryReadRow, MemoryService } from "./memory.service";
 
 function toMemoryDto(row: MemoryReadRow): MemoryResponseDto {
@@ -48,6 +58,18 @@ function toMemoryDto(row: MemoryReadRow): MemoryResponseDto {
     sensitivity: row.sensitivity,
     createdAt: row.createdAt,
     ttlAt: row.ttlAt ?? null,
+  };
+}
+
+function toExperienceDto(row: ExperienceRow): ExperienceResponseDto {
+  return {
+    id: row.id,
+    employeeId: row.employeeId,
+    content: row.content,
+    outcome: row.outcome,
+    tags: row.tags,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
 }
 
@@ -70,7 +92,10 @@ function toMemoryDto(row: MemoryReadRow): MemoryResponseDto {
 @UseGuards(JwtAuthGuard)
 @Controller()
 export class MemoryController {
-  constructor(private readonly memoryService: MemoryService) {}
+  constructor(
+    private readonly memoryService: MemoryService,
+    private readonly episodeService: MemoryEpisodeService,
+  ) {}
 
   @Get("employees/:id/memories")
   @ApiOperation({
@@ -281,5 +306,81 @@ export class MemoryController {
   ): Promise<{ id: string; deleted: boolean }> {
     await this.memoryService.deletePrivate(id, user.id, user);
     return { id, deleted: true };
+  }
+
+  /* ───────────────────── R40-S3：私人记忆编辑 / 经验条目 ───────────────────── */
+
+  @Patch("memories/:id")
+  @WriteGuard("memory", { scope: "ownership" })
+  @ApiOperation({ summary: "修改本人私人记忆（非本人 / 非 private 统一 404）" })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiOkResponse({ type: MemoryResponseDto })
+  @ApiNotFoundResponse({ description: "记忆不存在或无权修改" })
+  async updatePrivate(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: UpdatePrivateMemoryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<MemoryResponseDto> {
+    const row = await this.memoryService.updatePrivate(id, user.id, dto, user);
+    return {
+      id: row.id,
+      employeeId: row.employeeId,
+      scope: row.scope,
+      content: row.content,
+      sensitivity: row.sensitivity,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      kind: row.kind,
+      outcome: row.outcome,
+      tags: row.tags,
+      ttlAt: null,
+    };
+  }
+
+  @Get("memory/experiences")
+  @ApiOperation({
+    summary:
+      "经验条目分页检索（ADMIN 或 active grant；q/outcome/tags 可选收窄）",
+  })
+  @ApiOkResponse({ type: ExperiencePageDto })
+  async listExperiences(
+    @Query() query: ListExperiencesQueryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<ExperiencePageDto> {
+    const page = await this.episodeService.listExperiences(
+      query.employeeId,
+      user.id,
+      user.role === UserRole.ADMIN,
+      { q: query.q, outcome: query.outcome, tags: query.tags },
+      query.page,
+      query.pageSize,
+    );
+    return {
+      data: page.data.map(toExperienceDto),
+      total: page.total,
+      page: page.page,
+      pageSize: page.pageSize,
+    };
+  }
+
+  @Post("memory/experiences")
+  @WriteGuard("memory", { scope: "authenticated" })
+  @ApiOperation({ summary: "手动沉淀一条经验条目（ADMIN 或 active grant）" })
+  @ApiCreatedResponse({ type: ExperienceResponseDto })
+  @ApiForbiddenResponse({ description: "无该员工写权限" })
+  async createExperience(
+    @Body() dto: CreateExperienceDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<ExperienceResponseDto> {
+    const row = await this.episodeService.createExperience(
+      {
+        employeeId: dto.employeeId,
+        content: dto.content,
+        tags: dto.tags,
+        outcome: dto.outcome,
+      },
+      user,
+    );
+    return toExperienceDto(row);
   }
 }

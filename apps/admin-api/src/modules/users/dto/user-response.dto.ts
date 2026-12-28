@@ -23,6 +23,13 @@ export class UserResponseDto {
   @ApiProperty({ description: "软禁用开关（为 false 时拒绝登录）" })
   isActive: boolean;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: "所属部门（可选，成本分摊团队维度事实源）",
+  })
+  department: string | null;
+
   @ApiProperty({ description: "连续登录失败次数（锁定判定的输入）" })
   loginFailCount: number;
 

@@ -8,8 +8,8 @@
  *
  * 断言的是**持久化副作用**而不是返回值：直连 PG 读 `budget_allocation` 的
  * `reserved/settled`、`orchestration_node_run` 的 `state`、
- * `agent_checkpoint.budget_reserved_ru`。结算路径**不写** `employee_cost_event`
- * （成本事件由 work-item 预算自动化写入，不在本路径），故该表不建、也不断言。
+ * `agent_checkpoint.budget_reserved_ru`，以及 W38-4 之后同一事务追加的
+ * `employee_cost_event`（W39-6：scope=node_run、scope_id=nodeRunId、amount_ru=本次结算额）。
  *
  * ## 隔离
  * 独立 schema `node_budget_<run8>`（同一 `*_test` 库），beforeAll 建、afterAll
@@ -36,9 +36,20 @@ import { CreateOrchestrationGraph1790000000243 } from "../src/migrations/1790000
 import { CreateOrchestrationRun1790000000244 } from "../src/migrations/1790000000244-CreateOrchestrationRun";
 import { CreateAgentCheckpoint1790000000245 } from "../src/migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
+import { CreateEmployeeCostEvent1790000000242 } from "../src/migrations/1790000000242-CreateEmployeeCostEvent";
+import { AddEmployeeCostEventDedupeKey1790000000370 } from "../src/migrations/1790000000370-AddEmployeeCostEventDedupeKey";
+import { ExtendEmployeeCostEventScope1790000000371 } from "../src/migrations/1790000000371-ExtendEmployeeCostEventScope";
 
 import { ORCH_EMPLOYEE_PROVIDERS } from "../src/modules/orchestration/__tests__/employee-port.providers";
 import { AgentNodeCompletionService } from "../src/modules/orchestration/transport/agent-node-completion.service";
+import { AddTaskExecutionsClaimAck1790000000367 } from "../src/migrations/1790000000367-AddTaskExecutionsClaimAck";
+import { AddExecutionDispatchOverride1790000000374 } from "../src/migrations/1790000000374-AddExecutionDispatchOverride";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
 
 function readRootEnv(): Record<string, string> {
   const file = path.resolve(__dirname, "../../../.env");
@@ -261,6 +272,33 @@ async function readNodeRunState(nodeRunId: string): Promise<string> {
   return rows[0].state;
 }
 
+/** 同查节点与所属 run，防止一笔结算在两个层级重复记账。 */
+async function readCostEvents(fx: Fixture): Promise<
+  Array<{
+    scope: string;
+    scopeId: string;
+    workItemId: string | null;
+    amountRu: string;
+    dedupeKey: string | null;
+  }>
+> {
+  return (await ds.query(
+    `SELECT "scope", "scope_id"::text AS "scopeId",
+            "work_item_id"::text AS "workItemId",
+            "amount_ru"::text AS "amountRu", "dedupe_key" AS "dedupeKey"
+       FROM "employee_cost_event"
+      WHERE "scope_id" IN ($1::uuid, $2::uuid)
+      ORDER BY "created_at" ASC, "id" ASC`,
+    [fx.nodeRunId, fx.runId],
+  )) as Array<{
+    scope: string;
+    scopeId: string;
+    workItemId: string | null;
+    amountRu: string;
+    dedupeKey: string | null;
+  }>;
+}
+
 beforeAll(async () => {
   if (!HAS_DB) return;
   if (!/_test$/.test(DB.database)) {
@@ -367,6 +405,19 @@ beforeAll(async () => {
       new CreateOrchestrationRun1790000000244(),
       new CreateAgentCheckpoint1790000000245(),
       new CreateOrchestrationTraceSpan1790000000246(),
+      // W38-4：settle 自开事务会在同一事务插 employee_cost_event。
+      new CreateEmployeeCostEvent1790000000242(),
+      new AddEmployeeCostEventDedupeKey1790000000370(),
+      // W39-6：节点结算写 node_run，旧 CHECK 只接受 work_item / run。
+      new ExtendEmployeeCostEventScope1790000000371(),
+      new AddTaskExecutionsClaimAck1790000000367(),
+      new AddExecutionDispatchOverride1790000000374(),
+      new AddAgentSessionAutoResumeCount1790000000074(),
+      new AddAgentContextFoldLedger1790000000086(),
+      new AddBacklogReenqueueCount1790000000099(),
+      new AddSubagentTimeoutAt1790000000337(),
+      new AddAgentSessionTitleMeta1790000000347(),
+      new AddAgentSessionAssignedToUser1790000000376(),
     ]) {
       await migration.up(qr);
     }
@@ -440,6 +491,15 @@ describeWithPg("节点预算 settle 真实口径（真 PG + 真 Nest）", () => 
     expect(Number(ledger.settled)).toBeLessThan(5);
     expect(Number(ledger.reserved)).toBe(0);
     expect(await readNodeRunState(fx.nodeRunId)).toBe("succeeded");
+    // W38-4：真实 tokens→RU 的 settle 现在同事务追加一条逐笔成本事件。
+    const events = await readCostEvents(fx);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      scope: "node_run",
+      scopeId: fx.nodeRunId,
+    });
+    expect(Number(events[0].amountRu)).toBeCloseTo(0.13, 4);
+    expect(String(events[0].dedupeKey)).toContain(fx.allocationId);
 
     // 检查点仍记「节点可结算上限」（改造前后同一列口径）。
     const checkpoints: { kind: string; budget: string }[] = await ds.query(
@@ -548,6 +608,7 @@ describeWithPg("节点预算 settle 真实口径（真 PG + 真 Nest）", () => 
     expect(first).toMatchObject({ action: "succeeded", won: true });
     const afterFirst = await readLedger(fx.allocationId);
     expect(Number(afterFirst.settled)).toBeCloseTo(0.15, 4);
+    expect(await readCostEvents(fx)).toHaveLength(1);
 
     // 赢家已释放租约 ⇒ 迟到的第二次调用被 fencing 拒（零写入）。
     await expect(
@@ -558,6 +619,7 @@ describeWithPg("节点预算 settle 真实口径（真 PG + 真 Nest）", () => 
       }),
     ).rejects.toMatchObject({ errorCode: "ORCH_CHECKPOINT_FENCED" });
     expect(await readLedger(fx.allocationId)).toEqual(afterFirst);
+    expect(await readCostEvents(fx)).toHaveLength(1);
 
     // 模拟「另一个仍认为自己持有租约的调用者」（并发未释放的那一个）：
     // 节点已是终态 ⇒ 让位，绝不二次结算。
@@ -578,6 +640,7 @@ describeWithPg("节点预算 settle 真实口径（真 PG + 真 Nest）", () => 
       budgetOp: null,
     });
     expect(await readLedger(fx.allocationId)).toEqual(afterFirst);
+    expect(await readCostEvents(fx)).toHaveLength(1);
 
     const checkpoints: { count: string }[] = await ds.query(
       `SELECT COUNT(*)::text AS "count" FROM "agent_checkpoint" WHERE "node_run_id" = $1::uuid`,

@@ -123,29 +123,33 @@ eq(texts.conversationStatusT('conversationStatus.approvals', 1), '1 pending appr
 eq(texts.conversationStatusT('conversationStatus.stage.waitingApproval'), 'Waiting for your approval', '英文等待审批阶段');
 locale = 'zh';
 
-// ⑧ 源码接线：ConversationPane import、挂载、样式、只读、隐藏条件、testid、无新 props。
+// ⑧ 源码接线（W2）：状态投影进对话流内一行，不再是滚动区上方横幅；无新 props。
 const paneSrc = readFileSync(resolve(here, 'components', 'ConversationPane.tsx'), 'utf8');
+const chromeSrc = readFileSync(resolve(here, 'components', 'ConversationFlowChrome.tsx'), 'utf8');
 ok(paneSrc.includes("from '../conversation/status-strip'"), 'import 纯 helper');
 ok(paneSrc.includes("from '../conversation-status-texts'"), 'import 本地文案');
 ok(paneSrc.includes('conversationStatusOf({'), '调用纯投影');
 ok(paneSrc.includes('changedFiles: completionCounts.changedFiles'), '改动数来自既有 completionCountsOf');
 ok(paneSrc.includes('stage: deriveRunStage('), '阶段来自既有 deriveRunStage');
-ok(paneSrc.includes('data-testid="wb-conversation-status-strip"'), '挂载 strip testid');
-ok(paneSrc.includes('wb-conversation-status-strip flex shrink-0'), 'strip 为 flex 单行不占滚动区');
-for (const cls of ['border-b border-border-subtle', 'bg-subtle/35', 'px-5 py-1.5', 'text-ui-xs', 'tabular-nums']) {
-  ok(paneSrc.includes(cls), `strip 样式含 ${cls}`);
+ok(!paneSrc.includes('wb-conversation-status-strip'), '顶部状态条横幅已移除');
+ok(paneSrc.indexOf('<ConversationFlowLine') > paneSrc.indexOf('className="wb-conversation-scroll'),
+  '状态行挂在对话流内（滚动区之后）');
+ok(paneSrc.includes('status={statusStrip}'), '投影整体传给流内行');
+ok(chromeSrc.includes('data-testid="wb-conversation-flow-line"'), '流内行 testid');
+for (const id of ['wb-conversation-status-stage', 'wb-conversation-status-goal',
+  'wb-conversation-status-changes', 'wb-conversation-status-approvals']) {
+  ok(chromeSrc.includes(`data-testid="${id}"`), `流内行保留 ${id}`);
 }
-ok(paneSrc.includes('{statusStrip.visible ? ('), '隐藏条件由投影 visible 控制');
-ok(paneSrc.includes('statusStrip.pendingApprovals > 0 ? ('), '待审批 0 不渲染');
-ok(paneSrc.includes('<StatusDot tone={statusStrip.stageTone} />'), '状态点 + 文案，不只靠颜色');
-ok(paneSrc.includes('aria-label={conversationStatusT(\'conversationStatus.aria\')}'), 'strip 有可读 aria-label');
-const stripBlock = paneSrc.slice(paneSrc.indexOf('{statusStrip.visible ? ('), paneSrc.indexOf('wb-conversation-scroll'));
-ok(!stripBlock.includes('<button'), 'strip 只读，不含按钮');
-ok(!stripBlock.includes('<Badge'), 'strip 不搬大卡片/徽章字段');
-ok(!stripBlock.includes('data-testid="wb-turn"'), '不重复消息/审批卡');
+ok(chromeSrc.includes('statusView?.visible ? statusView : null'), '隐藏条件由投影 visible 控制');
+ok(chromeSrc.includes('status.pendingApprovals > 0 ? ('), '待审批 0 不渲染定位入口');
+ok(chromeSrc.includes('<StatusDot tone={status.stageTone} />'), '状态点 + 文案，不只靠颜色');
+ok(chromeSrc.includes("conversationStatusT('conversationStatus.aria')"), '流内行有可读 aria-label');
+ok(chromeSrc.includes('onClick={onLocateApprovals}'), '待审批可点定位（入口不丢）');
+ok(!chromeSrc.includes('<Badge'), '流内行不搬大卡片/徽章字段');
+ok(!chromeSrc.includes('data-testid="wb-turn"'), '不重复消息/审批卡');
 const contract = paneSrc.slice(paneSrc.indexOf('export interface ConversationPaneProps'), paneSrc.indexOf('export default function ConversationPane'));
 ok(!/statusStrip|conversationStatus/i.test(contract), 'ConversationPaneProps 不新增任何 prop');
-ok(!/electronAPI|ipcRenderer/.test(stripBlock), '状态条不新增 IPC');
+ok(!/electronAPI|ipcRenderer/.test(chromeSrc), '流内行不新增 IPC');
 const helperSrc = readFileSync(resolve(here, 'conversation', 'status-strip.ts'), 'utf8');
 ok(!/\b(iteration|budget|phase)\s*[:=]/.test(helperSrc), '投影不伪造 iteration/budget/phase 字段');
 

@@ -1,11 +1,7 @@
-<h1 align="center">
-  <img src="docs/assets/acf-fox-96.png" width="48" height="48" alt="" align="absmiddle">
-  AutoCodeFlow
-</h1>
-
 <p align="center">
-  <b>Self-hosted automation &amp; digital-employee platform</b><br/>
-  <sub>Scheduled scripts, cross-platform desktop executors, declarative SOPs, and governed AI employees on one auditable runtime</sub>
+  <a href="#chinese"><b>中文</b></a> · <a href="#english"><b>English</b></a> ·
+  <a href="docs/quickstart.md">快速上手</a> · <a href="docs/quickstart.en.md">Quick Start</a> ·
+  <a href="docs/README.md">文档中心 / Docs</a>
 </p>
 
 <p align="center">
@@ -18,17 +14,6 @@
   <a href="https://luludeer.github.io/AutoCodeFlow/"><img alt="Docs" src="https://img.shields.io/badge/docs-GitHub%20Pages-2ea44f.svg"></a>
 </p>
 
-<p align="center">
-  <a href="#chinese"><b>中文</b></a> ·
-  <a href="#english"><b>English</b></a> ·
-  <a href="docs/README.md">Docs Hub</a> ·
-  <a href="docs/quickstart.en.md">Quick Start</a> ·
-  <a href="docs/deployment.md">Deployment</a> ·
-  <a href="docs/ROADMAP.md#english">Roadmap</a>
-</p>
-
----
-
 <a name="english"></a>
 
 # <img src="docs/assets/acf-fox-96.png" width="48" height="48" alt="" align="absmiddle"> AutoCodeFlow
@@ -37,25 +22,28 @@
   <img src="docs/assets/banner-en.png" alt="AutoCodeFlow — self-hosted automation and digital-employee platform" width="100%">
 </p>
 
-**AutoCodeFlow is a self-hosted automation and digital-employee platform.** Scheduled script orchestration, cross-platform desktop executors, declarative SOPs, and governed AI digital employees share one auditable runtime—deployed entirely inside your private network so data, credentials, and execution never leave your perimeter.
+**AutoCodeFlow is a self-hosted platform for running scripts and managing AI digital employees.** Schedule a report on a server, run a browser task on a desktop, or pause a workflow for approval. The console shows which executor ran each task, what it logged, and why it failed.
 
-> **Current baseline**: Platform `v2.6.0` (Pre-release, lockstep with `@autocodeflow/sdk`, `autoflow-sdk`, `@autocodeflow/cli`, `autocodeflow-mcp-server`) · Desktop Executor `desktop-v1.12.4` (Latest Release) · Python helper libs `0.3.5` · **Last checked**: 2026-12-17
+[Quick Start](docs/quickstart.en.md) · [Deployment](docs/deployment.md) · [Development](docs/development.md) · [SDK examples](examples/README.md) · [Docs Hub](docs/README.md)
 
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
-```
+## Quick Start
 
-One command launches an isolated local stack (leaving your `.env` untouched), seeds demo tasks and SOPs, runs a first job, and prints the UI URL (`http://localhost:8088`), API docs (`http://127.0.0.1:3105/api/docs`), and admin password. Stop with `./scripts/demo.sh --down` or wipe with `--reset`. See [Quick Start](docs/quickstart.en.md) and [Positioning](docs/POSITIONING.md#english).
+For the isolated local demo, install Git, Bash, curl, Node.js 18+ and Docker with a Compose version that supports `!override`. Start Docker first. No `npm install` or AI provider is needed.
+
+1. **[Clone the repo, initialize and start the demo](docs/quickstart.en.md#initialize-the-demo)**. The setup commands add the required `SEC_SECRETS_KEY` to `.env.demo` before starting the API. Check that `./scripts/demo.sh` exits successfully, not just that it prints `ready`.
+2. Open [the console](http://localhost:8088) and sign in as `admin` with the password printed in the terminal. In **Executions**, `demo-hello-fixed` and `demo-from-template` should have succeeded. `demo-fragile` fails **on purpose**: open its logs and look for `demo intentional failure`.
+3. [Schedule your first task](docs/tutorials/01-first-scheduled-task.md) or stop the demo with `./scripts/demo.sh --down` to keep its data. **`./scripts/demo.sh --reset` deletes the demo volumes and `.env.demo`**. The script leaves `.env` untouched.
+
+> **Last updated**: 2026-12-26 · [Platform source version](version.txt) · [Releases and desktop installers](https://github.com/LuluDeer/AutoCodeFlow/releases) · [Roadmap](docs/ROADMAP.md#english)
 
 ## Core Capabilities
 
-AutoCodeFlow builds three layers on one execution and audit core, surfaced through a unified **workbench & admin console** (`admin-web`, including business conversation streams, executive cockpit `?view=cockpit`, and operations console):
-
-| Layer | Maturity | What It Delivers |
+| Goal | What you can do | Start here |
 |---|---|---|
-| **Automation Scheduling Core** | Stable | Cron, fixed-rate, Webhook, API, and DAG dependency-chain scheduling; JS/TS, Python (`uv` multi-version isolation), and Shell; mutex groups and blocking policies; task templates, version snapshots & rollback; SSE live logs and artifact archiving; project-scoped default-deny RBAC, JWT + TOTP 2FA + OIDC SSO + scoped API keys + encrypted credential isolation; 6-channel alerting (WeCom, DingTalk, Feishu, Slack, Email, Webhook); built-in private npm (Verdaccio `:4873`) & FastAPI PyPI (`:8003`); full audit logs and Prometheus metrics. |
-| **SOP & Agent Collaboration** | Stable | Declarative SOPs (goals, acceptance criteria, capability boundaries, versioned publishing); multimodal AI executor collaboration with screenshot diagnosis; human approval gates and session-scoped pre-approval grant governance; center ops-watch agent (`ops_watch`); workbench conversation-to-SOP draft flow; 63-tool MCP server and 74-command `acf` CLI. |
-| **Digital Employees & Explicit Orchestration** | Core loop delivered | Employee entities & immutable versions; user authorization grants (batch grant/revoke, expiry, request approval, one-action offboarding); clones & isolation; master-brain adjudication (red-line / low-confidence human escalation); business objects, work items & resource leases (Fencing Token concurrency control); 3-tier quotas (user / employee / node); 4-domain memory (private / role / task / admin-promoted team memory); org hierarchy, L1/L2 manager approval chains, hierarchical budget allocation & cost reports; explicit orchestration graphs (`Orchestration`: Graph, Fork-Join, Checkpoints, human/machine gates, node-level pause/retry/takeover, reconciler & SLA escalation); desktop personal-node binding & audited read-only local file authorization. |
+| Run scheduled jobs | Trigger JS/TS, Python or Shell by schedule, webhook, API or dependency. Inspect live logs, retries and artifacts. | [Task lifecycle](docs/atlas/04-flows/task-lifecycle.md) |
+| Automate a desktop | Connect a personal node and run scripts or browser tasks where the applications are installed. | [Desktop executor](apps/executor-desktop/README.md) |
+| Standardize a procedure | Define a standard operating procedure (SOP) with goals, allowed actions, acceptance criteria and human approvals. | [SOP tutorial](docs/tutorials/05-sop-agent-demo.md) |
+| Govern AI work | Grant access to versioned digital employees, set quotas and budgets, and pause or retry individual workflow steps. | [Product capabilities](docs/POSITIONING.md#english) |
 
 ### How It Compares
 
@@ -69,12 +57,9 @@ AutoCodeFlow builds three layers on one execution and audit core, surfaced throu
 
 ## Scope & Known Boundaries
 
-We keep platform boundaries explicit:
-
-- **Distributed tracing**: W3C `traceparent` propagates end-to-end (control plane → executor → callback) with structured `[trace]` logs; OTLP/Jaeger export is not wired yet.
-- **Desktop GUI driver**: Windows (PowerShell/Win32, Beta) and Linux X11/Xvfb are supported; Wayland and macOS do not advertise the `gui` capability yet (macOS still supports scripts, filesystem, HTTP, and optional browser automation).
-- **Client-side local capabilities**: Personal-node device binding/isolation and OS-picker read-only local file authorization (with native secondary confirmation and audit logging) are shipped; general-purpose arbitrary local desktop capabilities for digital employees are still expanding.
-- **Desktop installer size**: On-demand runtime archive extraction is not yet closed-loop, so desktop release packages still bundle Playwright Chromium (macOS `.dmg` cap: 240 MiB).
+- **Network boundaries**: You choose where to run the control plane and executors. AI sessions require a model provider. Check where model requests, webhooks and task traffic go before using sensitive data.
+- **Desktop automation**: Native GUI actions require a working driver and an allowlisted application on Windows (Beta) or Linux X11/Xvfb. Native Wayland and macOS windows are not supported. Browser automation is a separate capability.
+- **Tracing**: When enabled, the control plane propagates W3C `traceparent` and can export API traces over OTLP/HTTP to a collector you provide. This does not guarantee a trace for every step. See [Observability](docs/observability/README.md).
 
 ## Architecture
 
@@ -82,33 +67,20 @@ We keep platform boundaries explicit:
   <img src="docs/assets/architecture-en.png" alt="AutoCodeFlow architecture" width="100%">
 </p>
 
-- **Control Plane**: `admin-api` (NestJS 12, TypeORM, PostgreSQL 16, Redis 7 / BullMQ, `:3105`, 39 modules) owns scheduling, explicit orchestration, digital-employee governance, approvals, and audit records; `admin-web` (React 19, Vite 8, Ant Design 6) serves both the business workbench and operations console.
-- **Execution Plane (Pull mode)**: `executor-node` (`:8002`, Node `>=24`), `executor-python` (`:8001`, Python 3.12 + `uv` + optional `bwrap` sandbox), and `executor-desktop` (Electron tray app with embedded executor, Agent Worker, setup wizard, and standalone workbench window). Executors register, heartbeat, and pull tasks—no inbound ports are exposed on internal networks.
+- **Control plane**: `admin-web` hosts the workbench and console. `admin-api` schedules tasks, checks permissions, records approvals and stores execution history.
+- **Execution plane**: Node.js, Python and desktop executors run tasks and report results. In Pull mode, executors request work from the API, so the control plane does not need to open a connection to each executor.
 
 <details>
 <summary>Expand plain-text topology &amp; tech stack</summary>
 
 ```text
-Browser (Workbench / Cockpit / Console) · acf CLI (74 cmds) · MCP (63 tools) · SDKs
-                                  │  REST + SSE
-                                  ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ admin-api (NestJS 12 · :3105 · 39 modules)                           │
-│  · Scheduler: Cron / Fixed-rate / Webhook / API / DAG / Mutex        │
-│  · SOP & Agent Collab · Explicit Orchestration (Graph / Fork-Join)   │
-│  · Digital Employees: Versions · Grants · Clones · Quotas · Memory   │
-│  · Org / Budget · RBAC (default-deny) · 6-Channel Alerts · Audit     │
-└──────────────┬──────────────────────────────────┬────────────────────┘
-          PostgreSQL 16                    Redis 7 + BullMQ
-               ▲
-               │ register / heartbeat / claim / callback (Pull)
-┌──────────────┴──────────┬───────────────────────┬────────────────────┐
-│ executor-node (:8002)   │ executor-python (:8001)│ executor-desktop  │
-│ JS/TS · Shell (Node 24) │ Python 3.12 · uv · bwrap│ Electron · Agent  │
-└─────────────────────────┴───────────────────────┴────────────────────┘
-               │ pull private packages on demand
-               ▼
-   Private npm (Verdaccio :4873) · Private PyPI (FastAPI :8003)
+Browser → admin-web · acf CLI · MCP · SDKs
+                      ↓
+              admin-api (:3105) → PostgreSQL · Redis / BullMQ
+                      ↑ register / heartbeat / claim / callback (Pull)
+executor-node (:8002) · executor-python (:8001) · executor-desktop
+                      ↓ install dependencies
+              Private npm · Private PyPI
 ```
 
 | Layer | Stack |
@@ -164,66 +136,25 @@ Browser (Workbench / Cockpit / Console) · acf CLI (74 cmds) · MCP (63 tools) �
 
 </details>
 
-## Quick Start
+## Beyond the demo
 
-### 1. Isolated One-Command Demo
-
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-./scripts/demo.sh          # UI: http://localhost:8088 · API docs: http://127.0.0.1:3105/api/docs
-# ./scripts/demo.sh --down   (stop)  |  ./scripts/demo.sh --reset   (clean volumes)
-```
-
-Additional demos in `scripts/`:
-- Employee workbench seed: `scripts/demo-employee-desk-seed.mjs`
-- Linux X11 desktop agent & screenshot diagnosis: `scripts/demo-desktop-agent.sh`, `scripts/demo-desktop-agent-diagnose.sh`
-- Center ops-watch agent: `scripts/demo-ops-agent.mjs`
-
-### 2. Full Docker Compose or Production Deployment
-
-```bash
-cp .env.example .env
-# Set strong INITIAL_ADMIN_PASSWORD (>= 8 chars), POSTGRES_PASSWORD, JWT_SECRET,
-# JWT_REFRESH_SECRET, EXECUTOR_SECRET. For local trials also set ALLOW_LOOPBACK_CORS=true.
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
-```
-
-For production source or Docker rollouts with pre-flight checks, automatic backups, and migrations, use `./deploy.sh` (`./deploy.sh doctor` to diagnose). See [Deployment Guide](docs/deployment.md).
-
-### 3. Local Source Development
-
-Prerequisites: Node.js `>=24`, Python 3.12 + `uv`, Docker (PostgreSQL 16 + Redis 7).
-
-```bash
-make install
-make dev
-```
-
-### Default Endpoints
-
-| Service | Default Endpoint | Notes |
-|---|---|---|
-| Admin Console / Workbench | `http://localhost` (demo: `:8088`) | Includes business workbench & `?view=cockpit` |
-| Admin API & Swagger Docs | `http://127.0.0.1:3105/api/docs` | Health: `/api/health/live`, `/api/health/ready` |
-| Prometheus Metrics | `http://127.0.0.1:3105/api/metrics` | JWT or `METRICS_SCRAPER_TOKEN` required; optional `--profile monitoring` stack |
-| Private npm / PyPI | `:4873` (Verdaccio) · `:8003` (FastAPI) | Served under `/npm/` and `/pypi/` behind nginx |
-| Executors | `:8001` (Python) · `:8002` (Node) | Loopback-bound by default; Pull mode to control plane |
+- **Check the API**: Open the [readiness endpoint](http://127.0.0.1:3105/api/health/ready) on the default demo port. The demo uses production mode, so Swagger at `/api/docs` is disabled even if the script prints its URL. See the [API Reference](docs/api-reference.md).
+- **Deploy for a team**: Use the [Deployment Guide](docs/deployment.md) to configure a separate environment, secrets, allowed origins and executor addresses. Do not reuse `.env.demo` in production.
+- **Work on the platform**: Follow [Development](docs/development.md) for Node.js 24+, database setup, migrations and tests. Stop the demo first if ports overlap.
 
 ## CLI, SDKs & MCP
 
-### `acf` CLI (74 Commands)
+### `acf` CLI
+
+Use Node.js 22.12+ in an interactive terminal. Enter the password when prompted.
 
 ```bash
 npm install -g @autocodeflow/cli
-acf login --url http://localhost:3105 --user admin
+acf login --url http://127.0.0.1:3105 --user admin
 acf task list
-acf task trigger <taskId> --wait
-# CI / non-interactive with scoped API key:
-ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_... acf task list
 ```
 
-See the full [CLI Reference](docs/atlas/05-interfaces/cli.md).
+To run a task, replace `TASK_ID` in `acf task trigger TASK_ID --wait` with an ID from the list. For CI, inject `ACF_API_URL` and a scoped `ACF_API_KEY` through your secret store. See the [CLI Reference](docs/atlas/05-interfaces/cli.md).
 
 ### Node.js & Python SDKs
 
@@ -238,26 +169,21 @@ pip install autoflow-sdk          # Python
 import { TaskContext } from '@autocodeflow/sdk';
 
 const ctx = TaskContext.fromEnv();
-async function main() {
-  const res = await ctx.http.get('/api/tasks?pageSize=5');
-  ctx.logger.info('tasks fetched', { count: res.list.length });
-  return ctx.success('done', { count: res.list.length });
-}
-main().catch((err) => { ctx.logger.error(err.message); process.exitCode = 1; });
+ctx.logger.info('Hello from Node.js', { executionId: ctx.executionId });
 ```
 
 ```python
 from autoflow_sdk import TaskContext
 
 ctx = TaskContext.from_env()
-rows = load_rows()
-ctx.log.info("rows=%d", len(rows))
-ctx.report_success(summary="etl done", duration_ms=412)
+ctx.log.info("Hello from Python, execution=%s", ctx.execution_id)
 ```
 
-Read the [SDK Guide](docs/sdk-guide.md), browse [8 runnable examples](examples/README.md), or visit the [SDK Documentation Site](https://luludeer.github.io/AutoCodeFlow/).
+Both snippets write the execution ID to the task log. For complete tasks, see the [SDK Guide](docs/sdk-guide.md), [runnable examples](examples/README.md) or [SDK Documentation Site](https://luludeer.github.io/AutoCodeFlow/).
 
-### MCP Server (63 Tools)
+### MCP Server
+
+Use Node.js 20.19+ and a scoped API key. Replace the placeholder in your MCP client's local configuration and keep it out of version control.
 
 ```json
 {
@@ -266,7 +192,7 @@ Read the [SDK Guide](docs/sdk-guide.md), browse [8 runnable examples](examples/R
       "command": "npx",
       "args": ["-y", "autocodeflow-mcp-server"],
       "env": {
-        "AUTOCODEFLOW_API_URL": "http://localhost:3105",
+        "AUTOCODEFLOW_API_URL": "http://127.0.0.1:3105",
         "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
       }
     }
@@ -282,11 +208,11 @@ Use `AUTOCODEFLOW_API_KEY` for scoped API keys (`readonly` / `trigger` / `manage
 AutoCodeFlow/
 ├── apps/       admin-api · admin-web · executor-{node,python,desktop} · registry-{npm,pypi}
 ├── packages/   acf-cli · mcp-server · autocodeflow-node-sdk · autoflow-sdk ·
-│               autocodeflow-{ai,db,http,notify} (0.3.5) · contract-fixtures ·
+│               autocodeflow-{ai,db,http,notify} · contract-fixtures ·
 │               executor-protocol · docs-site
 ├── deploy/     frp / gost / local overlays & runbooks
 ├── docs/       documentation hub (docs/README.md) · atlas · tutorials · ADRs
-├── examples/   8 runnable official examples
+├── examples/   Runnable example tasks
 ├── infra/      nginx, monitoring & infrastructure compose configs
 ├── scripts/    demo, build, verification & CI guard scripts
 └── deploy.sh   one-command source / Docker deployment
@@ -295,7 +221,7 @@ AutoCodeFlow/
 | Documentation | Purpose |
 |---|---|
 | [**Docs Hub**](docs/README.md) | Role-based index for all project documentation |
-| [Quick Start](docs/quickstart.en.md) · [Tutorials](docs/tutorials/index.md) | Five-minute trial and end-to-end production walkthroughs |
+| [Quick Start](docs/quickstart.en.md) · [Tutorials](docs/tutorials/index.md) | Local demo and production walkthroughs |
 | [Deployment](docs/deployment.md) · [Operations](docs/operations.md) · [Upgrading](docs/UPGRADING.md) | Installation, env vars, day-2 ops, backups, and upgrades |
 | [Development](docs/development.md) · [Atlas](docs/atlas/README.md) · [ADRs](docs/adr/README.md) | Local dev setup, module architecture, and design decisions |
 | [SDK Guide](docs/sdk-guide.md) · [API Reference](docs/api-reference.md) · [Observability](docs/observability/README.md) | Dual-SDK parity, REST contracts, Prometheus & alerting |
@@ -325,25 +251,28 @@ AutoCodeFlow/
   <img src="docs/assets/banner-zh.png" alt="AutoCodeFlow — 自托管自动化与数字员工平台" width="100%">
 </p>
 
-**AutoCodeFlow 是自托管的自动化与数字员工平台。** 定时脚本调度、跨平台桌面执行器、声明式 SOP 与受控 AI 数字员工共用同一套可审计运行时——全部部署在你自己的私网内，数据、凭据与任务执行均不出内网。
+**AutoCodeFlow 是自托管的自动化与数字员工平台。** 你可以让服务器定时生成报表，让桌面执行器操作浏览器，或让工作流在关键步骤等待人工审批。在控制台里，可以查看任务由哪台机器执行、输出了什么日志、为何失败。
 
-> **当前发布基线**：平台 `v2.6.0`（GitHub Pre-release，与 `@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server` 同步 lockstep）· 桌面执行器 `desktop-v1.12.4`（独立发版线 Latest Release）· Python 任务辅助库 `0.3.5` · **最后核对**：2026-12-17
+[快速上手](docs/quickstart.md) · [生产部署](docs/deployment.md) · [本地开发](docs/development.md) · [SDK 示例](examples/README.md) · [文档中心](docs/README.md)
 
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
-```
+## 快速开始
 
-一条命令启动隔离本地栈（不修改已有 `.env`），自动注入演示任务与 SOP、执行首跑并打印管理界面（`http://localhost:8088`）、API 文档（`http://127.0.0.1:3105/api/docs`）与管理员口令。停止使用 `./scripts/demo.sh --down`，清理数据卷使用 `--reset`。详见[快速上手](docs/quickstart.md)与[产品定位](docs/POSITIONING.md#中文)。
+本地演示需要 Git、Bash、curl、Node.js 18+，以及支持 `!override` 的 Docker Compose。请先启动 Docker，无需运行 `npm install` 或配置 AI 模型。
+
+1. **[克隆仓库、初始化并启动演示](docs/quickstart.md#初始化演示配置)**。按指南中的命令在 `.env.demo` 中补齐 `SEC_SECRETS_KEY`，再启动 API。确认 `./scripts/demo.sh` 正常退出，不能只看 `ready` 提示。
+2. 用 `admin` 和终端打印的密码登录[控制台](http://localhost:8088)。在「执行记录」里，`demo-hello-fixed` 和 `demo-from-template` 应当成功；`demo-fragile` 是**故意失败**的样本，打开日志可以找到 `demo intentional failure`。
+3. 接着[创建第一个定时任务](docs/tutorials/01-first-scheduled-task.md)，或用 `./scripts/demo.sh --down` 停止演示并保留数据。**`./scripts/demo.sh --reset` 会删除演示数据卷和 `.env.demo`**。演示脚本不修改 `.env`。
+
+> **最后更新**：2026-12-26 · [平台源码版本](version.txt) · [发布记录与桌面安装包](https://github.com/LuluDeer/AutoCodeFlow/releases) · [路线图](docs/ROADMAP.md#中文)
 
 ## 核心能力
 
-AutoCodeFlow 在同一套执行与审计底座上提供三层能力，并由**工作台与管理中台一体化壳层**（`admin-web`，融合业务工作台对话流、驾驶舱 `?view=cockpit` 与运维管理台）统一承载：
-
-| 能力层 | 状态 | 核心能力 |
+| 使用场景 | 可以做什么 | 从这里开始 |
 |---|---|---|
-| **自动化调度核心** | 稳定 | Cron、固定间隔、Webhook、API 与 DAG 依赖链调度；支持 JS/TS、Python（`uv` 多版本隔离）与 Shell；互斥组与阻塞策略；任务模板、版本快照与一键回滚；SSE 实时日志流与产物归档；RBAC 与项目级缺省拒绝、JWT + TOTP 2FA + OIDC SSO + 限权 API Key + 凭据加密隔离；6 渠道告警通知（企微 / 钉钉 / 飞书 / Slack / Email / Webhook）；内置私有 npm（Verdaccio `:4873`）与自研 FastAPI 私有 PyPI（`:8003`）；全量审计日志与 Prometheus 指标。 |
-| **SOP 与 Agent 协作** | 稳定 | 声明式 SOP（目标、验收标准、能力边界与版本发布）；AI 执行器多模态协作（含截图诊断闭环）；人工审批流与会话级免审授权治理；运营值守 Agent（`ops_watch`）；业务工作台对话转 SOP 草稿；63 工具 MCP Server 与 74 命令 `acf` CLI。 |
-| **数字员工与显式编排层** | 已交付核心闭环 | 员工实体与不可变版本、用户授权 Grant（批量授权/撤销、到期控制、申请审批、离职一键回收）、分身（Clone）与隔离、主脑裁决（红线与低置信度自动转人工）；业务对象、工作项与资源租约（Fencing Token 防并发冲突）、三层配额（用户 / 员工 / 节点）、四域记忆（私人 / 岗位 / 任务 / 经审批升格的团队记忆）、组织架构与主管审批链（L1/L2）、层级预算分配与成本报表；显式编排图（`Orchestration`：Graph / Fork-Join / Checkpoint / 人工与机器闸门 / 节点级暂停·重试·接管 / Reconciler 与 SLA 升级通知）；客户端个人节点设备指纹绑定、个人节点隔离派发闸、独立工作台窗口，以及经系统文件选择器与原生二次确认的只读本地文件授权与审计留痕。 |
+| 调度脚本 | 按时间、Webhook、API 或上下游依赖触发 JS/TS、Python 和 Shell 任务，查看实时日志、重试记录与产物。 | [任务生命周期](docs/atlas/04-flows/task-lifecycle.md) |
+| 自动化桌面操作 | 绑定个人节点，在安装了业务应用的机器上运行脚本或浏览器任务。 | [桌面执行器](apps/executor-desktop/README.md) |
+| 规范操作流程 | 用标准作业程序（SOP）写明目标、允许的操作、验收条件与人工审批步骤。 | [SOP 教程](docs/tutorials/05-sop-agent-demo.md) |
+| 管理数字员工 | 按版本授权，设置配额与预算，对工作流中的单个步骤暂停或重试。 | [产品能力与边界](docs/POSITIONING.md#中文) |
 
 ### 与同类方案对比
 
@@ -357,12 +286,9 @@ AutoCodeFlow 在同一套执行与审计底座上提供三层能力，并由**�
 
 ## 边界与已知限制
 
-以下边界按当前源码现状如实说明：
-
-- **分布式追踪**：已全链路透传 W3C `traceparent` 并输出结构化 `[trace]` 日志，OTLP / Jaeger 外部上报尚未接入。
-- **桌面 GUI 驱动**：Windows（PowerShell/Win32，Beta）与 Linux X11/Xvfb 可用；Wayland 与 macOS 暂不上报 `gui` 能力（macOS 仍完整支持脚本执行、文件系统、HTTP 与可选浏览器自动化）。
-- **客户端本地能力**：已落地个人节点绑定/隔离与只读本地文件授权；面向数字员工的通用任意本地桌面能力仍在持续扩展中。
-- **桌面安装包体积**：按需运行时下载的压缩包解压尚未闭环，当前发布包仍内置 Playwright Chromium（macOS `.dmg` 体积上限 240 MiB）。
+- **网络边界**：控制面和执行器由你部署。AI 会话需要配置模型服务；处理敏感数据前，请确认模型请求、Webhook 和任务脚本实际访问的网络地址。
+- **桌面自动化**：原生 GUI 操作支持 Windows（Beta）和 Linux X11/Xvfb，需通过驱动探测并配置应用白名单。不支持原生 Wayland 和 macOS 窗口；浏览器自动化是独立能力。
+- **分布式追踪**：启用追踪后，控制面透传 W3C `traceparent`，可通过 OTLP/HTTP 将 API 链路数据发给自行配置的采集器，不保证覆盖每个执行步骤。详见[可观测性](docs/observability/README.md)。
 
 ## 系统架构
 
@@ -370,33 +296,20 @@ AutoCodeFlow 在同一套执行与审计底座上提供三层能力，并由**�
   <img src="docs/assets/architecture-zh.png" alt="AutoCodeFlow 系统架构图" width="100%">
 </p>
 
-- **控制面（Control Plane）**：`admin-api`（NestJS 12 + TypeORM + PostgreSQL 16 + Redis 7 / BullMQ，默认 `:3105`，39 个模块）负责调度决策、显式编排、数字员工治理、审批与全量审计；`admin-web`（React 19 + Vite 8 + Ant Design 6）提供一体化的业务工作台、驾驶舱与管理控制台。
-- **执行面（Execution Plane，Pull 模式）**：`executor-node`（`:8002`，Node `>=24`）、`executor-python`（`:8001`，Python 3.12 + `uv` + 可选 `bwrap` 沙箱）与 `executor-desktop`（Electron 桌面端，内嵌执行器与 Agent Worker，含系统托盘、安装向导与独立工作台窗口）。执行器主动注册、心跳并拉取任务，无需在内网开放入站端口。
+- **控制面**：`admin-web` 提供工作台和管理控制台，`admin-api` 调度任务、检查权限、记录审批并保存执行历史。
+- **执行面**：Node.js、Python 和桌面执行器负责执行任务并上报结果。使用 Pull 模式时，执行器主动向 API 领取任务，控制面无需向各执行器发起连接。
 
 <details>
 <summary>展开纯文本拓扑与技术栈</summary>
 
 ```text
-浏览器（业务工作台 / 驾驶舱 / 管理台）· acf CLI（74 命令）· MCP（63 工具）· 双 SDK
-                                  │  REST + SSE
-                                  ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ admin-api (NestJS 12 · :3105 · 39 个模块)                             │
-│  · 调度核心：Cron / 固定间隔 / Webhook / API / DAG / 互斥组            │
-│  · SOP 与 Agent 协作 · 显式编排图（Graph / Fork-Join / Checkpoint）    │
-│  · 数字员工：版本 · 授权 · 分身 · 租约 · 三层配额 · 四域记忆            │
-│  · 组织与预算 · RBAC 缺省拒绝 · 6 渠道告警 · 全量审计                  │
-└──────────────┬──────────────────────────────────┬────────────────────┘
-          PostgreSQL 16                    Redis 7 + BullMQ
-               ▲
-               │ 注册 / 心跳 / 领任务 / 回调（Pull 模式）
-┌──────────────┴──────────┬───────────────────────┬────────────────────┐
-│ executor-node (:8002)   │ executor-python (:8001)│ executor-desktop  │
-│ JS/TS · Shell (Node 24) │ Python 3.12 · uv · bwrap│ Electron · Agent  │
-└─────────────────────────┴───────────────────────┴────────────────────┘
-               │ 按需拉取内网依赖
-               ▼
-   私有 npm（Verdaccio :4873）· 私有 PyPI（FastAPI :8003）
+浏览器 → admin-web · acf CLI · MCP · SDK
+                      ↓
+              admin-api (:3105) → PostgreSQL · Redis / BullMQ
+                      ↑ 注册 / 心跳 / 领任务 / 回调（Pull 模式）
+executor-node (:8002) · executor-python (:8001) · executor-desktop
+                      ↓ 按需安装依赖
+              私有 npm · 私有 PyPI
 ```
 
 | 层级 | 技术栈 |
@@ -452,66 +365,25 @@ AutoCodeFlow 在同一套执行与审计底座上提供三层能力，并由**�
 
 </details>
 
-## 快速开始
+## 演示之后
 
-### 1. 一键隔离体验
-
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-./scripts/demo.sh          # 界面：http://localhost:8088 · API 文档：http://127.0.0.1:3105/api/docs
-# ./scripts/demo.sh --down  （停止）  |  ./scripts/demo.sh --reset  （清理数据卷）
-```
-
-`scripts/` 下另提供专项演示脚本：
-- 数字员工工作台演示数据：`scripts/demo-employee-desk-seed.mjs`
-- Linux X11 桌面 Agent 与截图诊断闭环：`scripts/demo-desktop-agent.sh`、`scripts/demo-desktop-agent-diagnose.sh`
-- 中台运营值守 Agent：`scripts/demo-ops-agent.mjs`
-
-### 2. Docker Compose 或生产部署
-
-```bash
-cp .env.example .env
-# 必填强口令与密钥：INITIAL_ADMIN_PASSWORD（>= 8 位）、POSTGRES_PASSWORD、
-# JWT_SECRET、JWT_REFRESH_SECRET、EXECUTOR_SECRET；本地试跑还需设置 ALLOW_LOOPBACK_CORS=true
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
-```
-
-生产环境推荐使用 `./deploy.sh`（支持源码模式与 Docker 模式，自动执行预检、备份与数据库迁移；可执行 `./deploy.sh doctor` 提前体检）。详见[部署指南](docs/deployment.md)。
-
-### 3. 本地源码开发
-
-前置依赖：Node.js `>=24`、Python 3.12 + `uv`、Docker（提供 PostgreSQL 16 与 Redis 7）。
-
-```bash
-make install
-make dev
-```
-
-### 默认服务端点
-
-| 服务 | 默认地址 | 说明 |
-|---|---|---|
-| 管理后台与业务工作台 | `http://localhost`（演示模式 `:8088`） | 含工作台对话流与驾驶舱 `?view=cockpit` |
-| Admin API 与 Swagger 文档 | `http://127.0.0.1:3105/api/docs` | 健康检查：`/api/health/live`、`/api/health/ready` |
-| Prometheus 指标 | `http://127.0.0.1:3105/api/metrics` | 需 JWT 或 `METRICS_SCRAPER_TOKEN` 鉴权；可选 `--profile monitoring` 监控栈 |
-| 私有 npm / PyPI 仓库 | `:4873`（Verdaccio）· `:8003`（FastAPI） | 经 nginx 反代暴露为 `/npm/` 与 `/pypi/` |
-| 执行器 | `:8001`（Python）· `:8002`（Node） | 默认绑定回环地址，通过 Pull 模式连接控制面 |
+- **检查 API**：使用默认端口时，打开[就绪检查地址](http://127.0.0.1:3105/api/health/ready)。演示以生产模式运行，即使脚本打印了 `/api/docs`，Swagger 也不会开放。接口说明见 [API 参考](docs/api-reference.md)。
+- **部署给团队**：按[部署指南](docs/deployment.md)单独配置环境、密钥、允许访问的来源与执行器地址，不要将 `.env.demo` 用于生产。
+- **开发平台**：按[开发指南](docs/development.md)准备 Node.js 24+、数据库和迁移，再运行测试。如果端口冲突，请先停止演示。
 
 ## CLI、SDK 与 MCP
 
-### `acf` CLI（74 个命令）
+### `acf` CLI
+
+在交互式终端中使用 Node.js 22.12+，登录时按提示输入密码。
 
 ```bash
 npm install -g @autocodeflow/cli
-acf login --url http://localhost:3105 --user admin
+acf login --url http://127.0.0.1:3105 --user admin
 acf task list
-acf task trigger <taskId> --wait
-# CI 或自动化脚本通过环境变量注入限权 API Key：
-ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_... acf task list
 ```
 
-完整子命令与选项见 [CLI 命令地图](docs/atlas/05-interfaces/cli.md)。
+要运行任务，请将 `acf task trigger TASK_ID --wait` 中的 `TASK_ID` 替换为列表里的任务 ID。CI 中可通过密钥管理工具注入 `ACF_API_URL` 和限权的 `ACF_API_KEY`，详见 [CLI 命令地图](docs/atlas/05-interfaces/cli.md)。
 
 ### Node.js 与 Python SDK
 
@@ -526,26 +398,21 @@ pip install autoflow-sdk          # Python
 import { TaskContext } from '@autocodeflow/sdk';
 
 const ctx = TaskContext.fromEnv();
-async function main() {
-  const res = await ctx.http.get('/api/tasks?pageSize=5');
-  ctx.logger.info('tasks fetched', { count: res.list.length });
-  return ctx.success('done', { count: res.list.length });
-}
-main().catch((err) => { ctx.logger.error(err.message); process.exitCode = 1; });
+ctx.logger.info('Hello from Node.js', { executionId: ctx.executionId });
 ```
 
 ```python
 from autoflow_sdk import TaskContext
 
 ctx = TaskContext.from_env()
-rows = load_rows()
-ctx.log.info("rows=%d", len(rows))
-ctx.report_success(summary="etl done", duration_ms=412)
+ctx.log.info("Hello from Python, execution=%s", ctx.execution_id)
 ```
 
-详见 [SDK 使用指南](docs/sdk-guide.md)、[8 组官方可运行示例](examples/README.md) 以及 [SDK 在线文档站](https://luludeer.github.io/AutoCodeFlow/)。
+两段示例都会把本次执行 ID 写入任务日志。完整任务见 [SDK 使用指南](docs/sdk-guide.md)、[官方可运行示例](examples/README.md)和 [SDK 在线文档站](https://luludeer.github.io/AutoCodeFlow/)。
 
-### MCP Server（63 个工具）
+### MCP Server
+
+准备 Node.js 20.19+ 和限权 API Key。在 MCP 客户端的本地配置中替换占位符，不要把含密钥的配置提交到仓库。
 
 ```json
 {
@@ -554,7 +421,7 @@ ctx.report_success(summary="etl done", duration_ms=412)
       "command": "npx",
       "args": ["-y", "autocodeflow-mcp-server"],
       "env": {
-        "AUTOCODEFLOW_API_URL": "http://localhost:3105",
+        "AUTOCODEFLOW_API_URL": "http://127.0.0.1:3105",
         "AUTOCODEFLOW_API_KEY": "acf_<你的 API Key>"
       }
     }
@@ -570,11 +437,11 @@ ctx.report_success(summary="etl done", duration_ms=412)
 AutoCodeFlow/
 ├── apps/       admin-api · admin-web · executor-{node,python,desktop} · registry-{npm,pypi}
 ├── packages/   acf-cli · mcp-server · autocodeflow-node-sdk · autoflow-sdk ·
-│               autocodeflow-{ai,db,http,notify} (0.3.5) · contract-fixtures ·
+│               autocodeflow-{ai,db,http,notify} · contract-fixtures ·
 │               executor-protocol · docs-site
 ├── deploy/     frp / gost / 本地部署配置与手册
 ├── docs/       文档中心（docs/README.md）· 架构图谱 · 教程 · ADR
-├── examples/   8 组官方可运行示例
+├── examples/   可运行的任务示例
 ├── infra/      nginx、监控与基础设施 compose 配置
 ├── scripts/    演示、构建、校验与 CI 守卫脚本
 └── deploy.sh   一键源码 / Docker 部署脚本
@@ -583,7 +450,7 @@ AutoCodeFlow/
 | 文档 | 说明 |
 |---|---|
 | [**文档中心**](docs/README.md) | 按角色索引全仓文档的主入口 |
-| [快速上手](docs/quickstart.md) · [生产实战教程](docs/tutorials/index.md) | 5 分钟试跑与按上线顺序编排的 5 篇教程 |
+| [快速上手](docs/quickstart.md) · [生产实战教程](docs/tutorials/index.md) | 本地演示与生产实践 |
 | [部署指南](docs/deployment.md) · [运维手册](docs/operations.md) · [升级指南](docs/UPGRADING.md) | 环境要求、变量配置、日常运维、备份与版本升级 |
 | [开发指南](docs/development.md) · [架构图谱](docs/atlas/README.md) · [架构决策（ADR）](docs/adr/README.md) | 本地开发、模块拆解与架构决策记录 |
 | [SDK 指南](docs/sdk-guide.md) · [API 参考](docs/api-reference.md) · [可观测性](docs/observability/README.md) | 双语言 SDK 对照、REST 接口契约与监控告警 |

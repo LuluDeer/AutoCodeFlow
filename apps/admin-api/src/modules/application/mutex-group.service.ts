@@ -60,6 +60,7 @@ export class MutexGroupService {
       description: dto.description?.trim() || null,
     });
     try {
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       const saved = await this.repo.save(group);
       this.logger.log(
         `MUTEX-01: created mutex group "${saved.name}" (maxConcurrentPerDevice=${saved.maxConcurrentPerDevice})`,

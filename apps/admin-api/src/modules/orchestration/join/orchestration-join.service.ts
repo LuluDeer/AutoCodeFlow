@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
@@ -13,6 +13,20 @@ import {
   JOIN_POLICIES,
   type JoinPolicy,
 } from "../entities/orchestration-node.entity";
+import {
+  FORK_BUDGET_GATE_PAYLOAD_KEY,
+  isBudgetExhaustedError,
+  judgeNodeReservation,
+  nodeReservationDeniedError,
+  summarizeNodeReservationChecks,
+  type NodeReservationCheck,
+} from "../budget/run-budget-reservation.util";
+import {
+  invalidLimitConfigWarning,
+  resolveRunLimit,
+  runLimitConfigReader,
+} from "../budget/run-budget-limit.util";
+import { SystemConfigService } from "../../config/config.service";
 import { CANCEL_AGENT_RUN_SQL } from "../intervention/intervention-reclaim.util";
 import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import {
@@ -263,7 +277,15 @@ export class OrchestrationJoinService {
     @Optional()
     @Inject(ORCH_BRAIN_DECISION_PORT)
     private readonly brain: OrchestrationBrainDecisionPort | null = null,
+    // P0 · run 级上限的可选配置键读面（`orchestration.run.budget_ru`）。
+    // @Optional 与 `OrchestrationRunPromoterService` 同一姿态：既有单测按位置构造、
+    // 不提供该 provider 时为 null ⇒ 上限只剩「run-scope 分配行」这一个来源，
+    // 不装配也不改变今天的断言。
+    @Optional()
+    private readonly systemConfig: SystemConfigService | null = null,
   ) {}
+
+  private readonly logger = new Logger(OrchestrationJoinService.name);
 
   /** fork：四层快照校验 + 逐子预留 + 整批回滚 + fork span。 */
   async fork(
@@ -299,19 +321,49 @@ export class OrchestrationJoinService {
     );
     const traceId = trace?.trace_id ?? idOf();
     const checked = this.checkChildren(parent, node, binding, children);
+    const allocationId = parent.budget_allocation_id;
+    // checkChildren 已校验过（缺 id 在更早的 verify 抛 422）；这里显式收窄，
+    // 让下方「预留前判定」拿到非空 allocation id。
+    if (!isUuid(allocationId)) throw this.snapshotError(parentId, "budget");
+    // P0 · run 级上限一次解析（一轮 fork 共用，不按子放大）：① run-scope 分配行
+    // （scope='run' AND scope_id=<runId> AND period @> now()）、② 可选配置键
+    // orchestration.run.budget_ru、③ 都没有 ⇒ fail-open，但「查过哪些来源」会随
+    // budgetGate 落 fork span。
+    // 刻意在事务**之外**：上面四层快照读同款（都是事务前只读），且配置读走的是
+    // 另一条连接——放进事务里会在持锁期间再借一条连接，没必要冒这个风险；判定
+    // 本身是旁路，权威仍是账本的条件 UPDATE。
+    const runLimit = await resolveRunLimit(
+      {
+        query: (sql, params) => this.dataSource.query(sql, params),
+        readConfig: runLimitConfigReader(this.systemConfig),
+      },
+      { runId: run },
+    );
+    const limitWarning = invalidLimitConfigWarning(runLimit, run);
+    if (limitWarning !== null) this.logger.warn(limitWarning);
 
     try {
       return await this.dataSource.transaction(async (manager) => {
         await lockRunForNodeCreation(manager, run);
         const forked: ForkHandle["children"] = [];
+        const reservationChecks: NodeReservationCheck[] = [];
         for (const child of checked) {
+          // P0 · 预留前判定：requested 就是这次真正要扣的金额（不是估算、不是 0）。
+          // deny ⇒ 在写之前抛出 ⇒ 事务回滚：既不预留，也不留任何节点事实行。
+          const check = await judgeNodeReservation(
+            { query: (sql, params) => manager.query(sql, params) },
+            { allocationId, requestedRu: child.budgetRu, runId: run, runLimit },
+          );
+          if (check.verdict === "deny") {
+            throw nodeReservationDeniedError(check);
+          }
+          reservationChecks.push(check);
           try {
-            await this.budget.reserve(
-              parent.budget_allocation_id,
-              child.budgetRu,
-              manager,
-            );
-          } catch {
+            await this.budget.reserve(allocationId, child.budgetRu, manager);
+          } catch (err) {
+            // 账本自己给出的预算耗尽码原样上抛：改写成「快照非法」会让「额度
+            // 不够」看起来像「系统出错」，而祖先层不足只有账本看得见。
+            if (isBudgetExhaustedError(err)) throw err;
             throw this.snapshotError(parentId, "budget", {
               childNodeId: child.input.nodeId,
             });
@@ -370,6 +422,11 @@ export class OrchestrationJoinService {
             childCount: forked.length,
             childKeys: keyNames(forked),
             layers: ["context", "grant", "policy", "budget"],
+            // degrade 不拦（允许收尾类动作），但必须可观测：落既有 fork span。
+            [FORK_BUDGET_GATE_PAYLOAD_KEY]: summarizeNodeReservationChecks(
+              allocationId,
+              reservationChecks,
+            ),
           },
           employeeId: binding?.employee_id ?? null,
           cloneId: binding?.clone_id ?? null,
@@ -387,15 +444,19 @@ export class OrchestrationJoinService {
       });
     } catch (err) {
       // AppError 会把原型改成对应 Nest 异常，不能用 instanceof 判自己的码。
-      if (
-        (err as { errorCode?: string } | null)?.errorCode ===
-        ErrorCode.ORCH_FORK_SNAPSHOT_INVALID
-      ) {
+      const code = (err as { errorCode?: string } | null)?.errorCode;
+      const budgetDenied = isBudgetExhaustedError(err);
+      if (code === ErrorCode.ORCH_FORK_SNAPSHOT_INVALID || budgetDenied) {
         await this.writeFailureSpan(
           traceId,
           run,
           parentId,
-          (err as { params?: Record<string, unknown> } | null)?.params?.layer,
+          // 预算拒绝在 fork span 的层名里仍记 budget（params.layer 记的是账本
+          // scope，如 run），两处语义各自成立、互不覆盖。
+          budgetDenied
+            ? "budget"
+            : (err as { params?: Record<string, unknown> } | null)?.params
+                ?.layer,
           binding,
         );
       }

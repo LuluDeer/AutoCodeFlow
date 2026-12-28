@@ -70,6 +70,8 @@ import { WORKBENCH_CONVERT_TO_SOP } from "./workbench-convert.port";
 import { ConvertToSopService } from "./convert-to-sop.service";
 import { WorkbenchAiPlannerService } from "./workbench-ai-planner.service";
 import { AiModule } from "../ai/ai.module";
+import { WorkbenchMentionsController } from "./mentions/workbench-mentions.controller";
+import { WorkbenchMentionsService } from "./mentions/workbench-mentions.service";
 
 type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
   title?: string | null;
@@ -254,12 +256,14 @@ function artifactDownloadUrl(
     AiModule,
   ],
   controllers: [
+    WorkbenchMentionsController,
     WorkbenchController,
     ReleaseRetryController,
     WorkbenchSessionController,
   ],
   providers: [
     WorkbenchAiPlannerService,
+    WorkbenchMentionsService,
     // 切片 E1：workbench 会话 → SOP 草稿转写。token + useClass：控制器只依赖
     // workbench-convert.port.ts 的结构面（不 value-import 服务实现，保住
     // workbench-session 内存替身单测的装载面）；真实实现在这里接线。

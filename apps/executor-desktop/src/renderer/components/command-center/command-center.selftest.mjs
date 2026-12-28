@@ -212,11 +212,15 @@ const ccLocalApi = {
     onSelectTab: (tab) => actionTabs.push(tab),
     onNewWorkbenchSession: () => {}, onCycleTheme: () => {}, onToggleSidebar: () => {},
   });
-  eq(staticList.length, 13, '静态命令 13 条（含 terminal/inspector/openSettings）');
+  eq(staticList.length, 14, '静态命令 14 条（含 terminal/inspector/openSettings/数字员工）');
   eq(staticList.filter((entry) => entry.group === 'suggested').map((entry) => entry.id), ['action-new-session'], 'suggested 组');
   eq(staticList.filter((entry) => entry.group === 'panels').map((entry) => entry.id), ['action-sidebar', 'action-terminal', 'action-inspector'], 'panels 组');
   eq(staticList.filter((entry) => entry.group === 'configure').map((entry) => entry.id), ['action-theme', 'action-open-settings'], 'configure 组');
-  eq(staticList.filter((entry) => entry.group === 'nav').length, 7, 'nav 组仍 7 条');
+  eq(staticList.filter((entry) => entry.group === 'nav').length, 8, 'nav 组 8 条（含数字员工）');
+  const employeeEntry = staticList.find((entry) => entry.id === 'nav-employee');
+  ok(employeeEntry && employeeEntry.keywords.includes('数字员工'), '数字员工导航命令存在');
+  employeeEntry.onSelect();
+  eq(actionTabs.at(-1), 'employee', '数字员工导航 → onSelectTab(employee)');
   const terminalEntry = staticList.find((entry) => entry.id === 'action-terminal');
   const inspectorEntry = staticList.find((entry) => entry.id === 'action-inspector');
   const settingsEntry = staticList.find((entry) => entry.id === 'action-open-settings');
@@ -361,25 +365,15 @@ const ccLocalApi = {
   });
 
   const sessions = Array.from({ length: 5 }, (_, i) => ({
-    id: `s${i + 1}`,
-    title: `Alpha ${i + 1}`,
-    workspaceRoot: '/w',
-    status: 'idle',
+    id: `s${i + 1}`, title: `Alpha ${i + 1}`, workspaceRoot: '/w', status: 'idle',
     transcript: i === 0 ? ['the needle lives here'] : [],
     changedFiles: i === 0 ? ['src/recent.ts', 'src/a.ts', 'src/third.ts'] : [],
   }));
-  const onOpenSessionCalls = [];
-  const onOpenFileCalls = [];
-  const closed = [];
+  const onOpenSessionCalls = [], onOpenFileCalls = [], closed = [];
   const props = {
-    open: true,
-    onOpenChange: (value) => closed.push(value),
-    activeTab: 'workbench',
-    themeMode: 'system',
-    onSelectTab: () => {},
-    onNewWorkbenchSession: () => {},
-    onCycleTheme: () => {},
-    onToggleSidebar: () => {},
+    open: true, onOpenChange: (value) => closed.push(value),
+    activeTab: 'workbench', themeMode: 'system',
+    onSelectTab: () => {}, onNewWorkbenchSession: () => {}, onCycleTheme: () => {}, onToggleSidebar: () => {},
     sessions,
     onOpenSession: (id) => onOpenSessionCalls.push(id),
     onOpenFile: (path) => onOpenFileCalls.push(path),
@@ -395,6 +389,12 @@ const ccLocalApi = {
   eq(groupsOf(tree).find((group) => group.props.title === '最近变更文件').props.items.length, 3, '首页最多 3 个文件');
   eq(groupsOf(tree).find((group) => group.props.title === '最近任务').props.items[0].detailQuery, undefined, '非 transcript 组不携带高亮词');
   eq(homeGroups, ['当前任务最近变更', '最近任务', '最近变更文件', '建议', '页面导航', '面板', '配置'], '首页分组顺序');
+  const withAction = runner.render(cc.default, {
+    ...props,
+    extraActions: [{ id: 'scan', label: '检查日志', keywords: 'logs', group: 'action', scope: 'actions' }],
+  });
+  eq(groupsOf(withAction).find((group) => group.props.title === '快捷操作')?.props.items[0].id,
+    'scan', '注入的快捷操作不被分组排序丢弃');
   const recentChangesGroup = groupsOf(tree).find((group) => group.props.title === '当前任务最近变更');
   eq(recentChangesGroup.props.items.length, 3, '首页当前任务最近变更最多 3 条');
   eq(recentChangesGroup.props.items.map((entry) => entry.id), ['change:src/recent.ts', 'change:src/a.ts', 'change:src/third.ts'], '最近变更 entry id');
@@ -422,6 +422,7 @@ const ccLocalApi = {
   tree = runner.render(cc.default, props);
   eq(findAll(tree, (node) => node.props?.['data-testid']?.startsWith('cc-tab-')).length, 4, 'tab 与前缀共存');
   eq(groupsOf(tree).map((group) => group.props.title), ['任务'], '# 仅出 Tasks');
+  eq(findAll(tree, (node) => node.props?.['data-testid'] === 'cc-tab-tasks')[0].props['aria-selected'], true, '# 前缀同步高亮任务范围');
   inputOf(tree).props.onKeyDown(keyEvent('Enter'));
   eq(onOpenSessionCalls.at(-1), 's1', '任务回车触发 onOpenSession');
   ok(closed.includes(false), '选中后面板关闭');
@@ -581,6 +582,15 @@ const ccLocalApi = {
       { id: 'local-1', title: '另一会话', transcript: ['remote-needle fail-needle missing-needle 正文'] },
     ];
     const remoteProps = { ...props, sessions: remoteSessions };
+    const searchAfterDebounce = async (value, targetProps = remoteProps) => {
+      // 测试替身的 open effect 每次 flush 都重置 query：取数完成后恢复查询再断言。
+      inputOf(tree).props.onChange({ target: { value } });
+      tree = runner.render(cc.default, targetProps);
+      runner.flush();
+      await sleep(SEARCH_DEBOUNCE_WAIT_MS);
+      inputOf(tree).props.onChange({ target: { value } });
+      tree = runner.render(cc.default, targetProps);
+    };
     globalThis.window.electronAPI = {
       searchSessions: async (query) => {
         remoteCalls.push(query);
@@ -590,13 +600,7 @@ const ccLocalApi = {
         ];
       },
     };
-    inputOf(tree).props.onChange({ target: { value: 'remote-needle' } });
-    tree = runner.render(cc.default, remoteProps);
-    runner.flush();
-    await sleep(SEARCH_DEBOUNCE_WAIT_MS);
-    // 测试替身的 open effect 每次 flush 都重置 query：取数完成后恢复查询再断言。
-    inputOf(tree).props.onChange({ target: { value: 'remote-needle' } });
-    tree = runner.render(cc.default, remoteProps);
+    await searchAfterDebounce('remote-needle');
     const remoteGroup = groupsOf(tree).find((item) => item.props.title === '正文匹配');
     eq(remoteGroup.props.items.map((item) => item.id), ['transcript:remote-1', 'transcript:local-1'], '真搜索结果按 sessionId 去重');
     eq(remoteGroup.props.items[0].label, '远端标题', '真结果优先于本地同 id');
@@ -611,30 +615,18 @@ const ccLocalApi = {
     eq(emitted.at(-1).detail.snippet, '远端片段 remote-needle', '真搜索命中 detail 仍携带 snippet');
 
     globalThis.window.electronAPI = { searchSessions: async () => { throw new Error('ipc down'); } };
-    inputOf(tree).props.onChange({ target: { value: 'fail-needle' } });
-    tree = runner.render(cc.default, remoteProps);
-    runner.flush();
-    await sleep(SEARCH_DEBOUNCE_WAIT_MS);
-    inputOf(tree).props.onChange({ target: { value: 'fail-needle' } });
-    tree = runner.render(cc.default, remoteProps);
+    await searchAfterDebounce('fail-needle');
     const failedGroup = groupsOf(tree).find((item) => item.props.title === '正文匹配');
     eq(failedGroup.props.items.map((item) => item.id), ['transcript:remote-1', 'transcript:local-1'], '真搜索失败回退本地检索');
     eq(failedGroup.props.items[0].label, '本地会话', '回退项用本地标题');
     eq(failedGroup.props.items[0].detailQuery, 'fail-needle', '本地回退结果携带高亮词');
     eq(marksOf(renderRow(failedGroup.props.items[0])).length, 1, '本地回退结果详情渲染 mark');
-    const failedNotice = findFirst(tree, (node) => (
-      node.type?.stub === 'transcript-notice' && node.props.status === 'error'
-    ));
+    const failedNotice = findFirst(tree, (node) => node.type?.stub === 'transcript-notice' && node.props.status === 'error');
     ok(Boolean(failedNotice), '真搜索失败显示错误态');
     eq(typeof failedNotice.props.onRetry, 'function', '失败态提供重试回调');
 
     globalThis.window.electronAPI = {};
-    inputOf(tree).props.onChange({ target: { value: 'missing-needle' } });
-    tree = runner.render(cc.default, remoteProps);
-    runner.flush();
-    await sleep(SEARCH_DEBOUNCE_WAIT_MS);
-    inputOf(tree).props.onChange({ target: { value: 'missing-needle' } });
-    tree = runner.render(cc.default, remoteProps);
+    await searchAfterDebounce('missing-needle');
     const missingGroup = groupsOf(tree).find((item) => item.props.title === '正文匹配');
     eq(missingGroup.props.items.length, 2, '缺桥时仍由本地检索兜底');
 
@@ -846,25 +838,14 @@ const ccLocalApi = {
   ok(redactedChange.after.includes('[path]') && !redactedChange.after.includes('/abs/path'), 'change.after 路径脱敏');
   eq('change' in stepPart({ change: { path: 'src/app.ts', before: 'x'.repeat(2049), after: 'ok' } }), false,
     '超长片段整条丢弃，不把旧文误报成新建');
-  eq('change' in stepPart({ change: { path: 42, before: 'a', after: 'b' } }), false, '坏 path 丢弃整条 change');
-  eq(
-    stepPart({ change: { path: 'src/file/guide.ts', before: 'a', after: 'b' } }).change.path,
-    'src/file/guide.ts',
-    '合法相对路径不被 path/file 字段名脱敏误伤',
-  );
-  eq('change' in stepPart({ change: { path: '/abs/app.ts', before: 'a', after: 'b' } }), false, '绝对路径 change 丢弃');
-  eq('change' in stepPart({ change: { path: 'src/../app.ts', before: 'a', after: 'b' } }), false, '.. 路径 change 丢弃');
-  eq(
-    stepPart({ change: { path: 'src/sk-abcdefghijklmnop/app.ts', before: 'a', after: 'b' } }).change.path.includes('sk-'),
-    false,
-    'change.path 令牌仍脱敏',
-  );
-  eq(
-    stepPart({ change: { path: 'src/secret/guide.ts', before: 'a', after: 'b' } }).change.path,
-    'src/secret/guide.ts',
-    '合法目录名 secret 不被误当字段',
-  );
-  const assignPath = stepPart({ change: { path: 'src/token=abc123/app.ts', before: 'a', after: 'b' } }).change.path;
+  const changePath = (path) => stepPart({ change: { path, before: 'a', after: 'b' } });
+  eq('change' in changePath(42), false, '坏 path 丢弃整条 change');
+  eq(changePath('src/file/guide.ts').change.path, 'src/file/guide.ts', '合法相对路径不被 path/file 字段名脱敏误伤');
+  eq('change' in changePath('/abs/app.ts'), false, '绝对路径 change 丢弃');
+  eq('change' in changePath('src/../app.ts'), false, '.. 路径 change 丢弃');
+  eq(changePath('src/sk-abcdefghijklmnop/app.ts').change.path.includes('sk-'), false, 'change.path 令牌仍脱敏');
+  eq(changePath('src/secret/guide.ts').change.path, 'src/secret/guide.ts', '合法目录名 secret 不被误当字段');
+  const assignPath = changePath('src/token=abc123/app.ts').change.path;
   ok(assignPath.includes('[redacted]') && !assignPath.includes('abc123'), 'change.path 的 key=value 仍脱敏');
   eq(
     preload.projectLocalStep({

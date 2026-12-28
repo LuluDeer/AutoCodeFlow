@@ -257,5 +257,44 @@ if (
         `CREATE UNIQUE INDEX IF NOT EXISTS "uq_executors_address" ON "executors" ("address") WHERE "dispatchMode" = 'push'`,
       );
     });
+
+    // C6（Wave 29）：发送幂等键——agent_steps 的 clientMessageId 列 + 部分唯一索引。
+    it("C6: 发送幂等键迁移存在、可解析且幂等（部分唯一索引 + 可回滚）", () => {
+      const m = migrationFiles().find((f) =>
+        /-AddAgentStepClientMessageId\.ts$/.test(f.file),
+      );
+      expect(m).toBeDefined();
+      // 排序基线：晚于此前的最新迁移（1790000000361 employee_local_file_access.scope），
+      // 保证执行顺序确定、不与他轮抢同一个 timestamp。
+      expect(Number(m!.stamp)).toBeGreaterThan(1790000000361);
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require(path.join(MIGRATIONS_DIR, m!.file));
+      const proto = Object.values(mod)[0] as any;
+      const instance = new proto();
+      expect(instance.name).toBe(proto.name);
+      expect(proto.name).toBe(`AddAgentStepClientMessageId${m!.stamp}`);
+      expect(typeof instance.up).toBe("function");
+      expect(typeof instance.down).toBe("function");
+      const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, m!.file), "utf8");
+      // 幂等语义：up 用 IF NOT EXISTS，down 用 DROP IF EXISTS
+      expect(sql).toContain(
+        'ADD COLUMN IF NOT EXISTS "clientMessageId" varchar(64)',
+      );
+      // 部分唯一索引：只覆盖「客户端声明了幂等键」的行（NULL 行不参与唯一域）
+      expect(sql).toContain(
+        'CREATE UNIQUE INDEX IF NOT EXISTS "uq_agent_steps_client_message" ON "agent_steps" ("sessionId", "clientMessageId") WHERE "clientMessageId" IS NOT NULL',
+      );
+      expect(sql).toContain(
+        'DROP INDEX IF EXISTS "uq_agent_steps_client_message"',
+      );
+      expect(sql).toContain('DROP COLUMN IF EXISTS "clientMessageId"');
+      // 迁移事务内不允许并发建索引（同批执行会直接失败）；判据只看代码，
+      // 注释里出现该词不算（本迁移的注释就在解释「为什么不用」）。
+      const code = sql
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "");
+      expect(code).not.toContain("CONCURRENTLY");
+      expect(code).toContain("CREATE UNIQUE INDEX IF NOT EXISTS");
+    });
   });
 }

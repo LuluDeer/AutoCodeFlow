@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { UI_LANGUAGE_DEFAULT } from '../main/ui-language';
 import { resolveRendererLocale, setRendererLanguageSetting } from './i18n';
 import {
+  THEME_STORAGE_KEY,
   applyThemeAttribute,
   parseThemeMode,
   readStoredModeOrFallback,
@@ -11,6 +12,7 @@ import {
 import { applyStoredUiFontSize } from './theme/ui-font-size';
 import { ipcErrorMessage } from './ipc-error';
 import './styles/globals.css';
+import './styles/desktop-motion-polish.css';
 
 // 启动即恢复界面字号：在 React 挂载与任何异步 IPC 之前同步写入根元素，
 // 避免重启后先以 14px 默认值渲染、进设置页才生效的闪动。
@@ -51,6 +53,10 @@ async function bootstrap(): Promise<void> {
   };
   applyTheme();
   themeMedia.addEventListener('change', applyTheme);
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key !== null && event.key !== THEME_STORAGE_KEY) return;
+    applyTheme();
+  });
 
   const [{ default: App }, { default: ErrorBoundary }] = await Promise.all([
     import('./App'),

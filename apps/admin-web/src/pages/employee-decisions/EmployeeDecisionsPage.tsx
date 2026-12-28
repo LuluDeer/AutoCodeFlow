@@ -23,6 +23,7 @@ import {
 } from '../../api/employee-decisions';
 import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
+import { useVisibleNow } from '../../hooks/useVisibleNow';
 import { showApiError } from '../../utils/error';
 import DecisionDetailDrawer from './DecisionDetailDrawer';
 import { useDecisionDeepLink } from './useDecisionDeepLink';
@@ -53,7 +54,6 @@ export default function EmployeeDecisionsPage() {
   const [total, setTotal] = useState(0);
   const [state, setState] = useState<LoadState>('loading');
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selected, setSelected] = useState<EmployeeDecision | null>(null);
@@ -62,10 +62,8 @@ export default function EmployeeDecisionsPage() {
   // 详情请求序号：快速连点不同事项时，旧响应不得覆盖新事项抽屉。
   const detailReqRef = useRef(0);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const hasActiveSla = useMemo(() => rows.some((row) => Boolean(row.slaAt)), [rows]);
+  const nowMs = useVisibleNow(hasActiveSla);
 
   const updateParams = useCallback((patch: Record<string, string | null>) => {
     setSearchParams((prev) => {

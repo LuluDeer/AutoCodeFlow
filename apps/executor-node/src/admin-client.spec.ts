@@ -85,8 +85,14 @@ describe('admin-client', () => {
     expect(getCurrentAdminUrl()).toBe('http://admin-a:3105');
   });
 
-  it('throws when no usable admin URLs are configured', () => {
+  it('throws when no usable admin URLs are configured without clobbering existing URLs', () => {
+    initAdminClients(['http://admin-a:3105', 'http://admin-b:3105']);
+    failover();
+    expect(getCurrentAdminUrl()).toBe('http://admin-b:3105');
+
     expect(() => initAdminClients(['', '   '])).toThrow('未配置任何中台（admin）地址');
+    expect(getAllAdminUrls()).toEqual(['http://admin-a:3105', 'http://admin-b:3105']);
+    expect(getCurrentAdminUrl()).toBe('http://admin-b:3105');
   });
 
   it('normalizes configured /api admin URLs to service roots', () => {

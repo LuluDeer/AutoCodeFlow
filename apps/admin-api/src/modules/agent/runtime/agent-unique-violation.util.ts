@@ -23,6 +23,7 @@
  * |---|---|---|---|
  * | ① `appendStep` | `agent_steps` | `idx_agent_steps_sessionId_seq`（`sessionId`, `seq`） | migration `1790000000040` |
  * | ② `appendEvents` | `agent_events` | `uq_agent_events_sessionId_seq`（`sessionId`, `seq`） | migration `1790000000089` |
+ * | ⑤ 发送幂等（`sendMessageAndResume`） | `agent_steps` | `uq_agent_steps_client_message`（`sessionId`, `clientMessageId`，部分唯一） | migration `1790000000362` |
  * | ③④ 审批 | `agent_approvals` | `UQ_agent_approvals_approvalKey`（`approvalKey`） | migration `1790000000067` |
  *
  * ⚠️ 三者都是 **`CREATE UNIQUE INDEX`**（不是表级 `UNIQUE CONSTRAINT`）。PG 对
@@ -62,6 +63,16 @@ export const AGENT_UNIQUE_CONSTRAINTS = {
   stepSeq: "idx_agent_steps_sessionId_seq",
   /** `appendEvents`：`agent_events(sessionId, seq)`。 */
   eventSeq: "uq_agent_events_sessionId_seq",
+  /**
+   * C6 发送幂等：`agent_steps(sessionId, clientMessageId)` 的**部分**唯一索引
+   * （`WHERE "clientMessageId" IS NOT NULL`，migration `1790000000362`）。
+   *
+   * 用途与其他几条相反：撞上它**不是**重试，而是**回读首次落库的行**并按幂等成功
+   * 返回（见 `sendMessageAndResume`）。归因错的后果是可控的：把别的唯一冲突当成幂等
+   * 命中 ⇒ 回读查不到 ⇒ 原样外抛（不会静默吞错，只多一次读）。`unknown`（读不到约束
+   * 名）在本路径同样按自己的冲突处理——与既有调用点的口径一致。
+   */
+  stepClientMessageId: "uq_agent_steps_client_message",
   /**
    * 审批单 `agent_approvals.approvalKey`。
    *

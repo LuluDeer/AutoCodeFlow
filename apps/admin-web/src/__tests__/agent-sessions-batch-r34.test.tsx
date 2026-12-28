@@ -483,6 +483,8 @@ describe('R34-C2 可选性与选择', () => {
     await screen.findByText('session-s-run');
     await waitFor(() => expect(rowCheckbox('s-fail').disabled).toBe(false));
 
+    expect(screen.queryByTestId('session-batch-invert')).toBeNull();
+    expect(screen.queryByTestId('session-batch-clear')).toBeNull();
     fireEvent.click(screen.getByTestId('session-batch-select-all'));
     await waitFor(() => expect(screen.getByTestId('session-batch-count').textContent).toContain('已选 3 项'));
     expect(rowCheckbox('s-run').checked).toBe(true);

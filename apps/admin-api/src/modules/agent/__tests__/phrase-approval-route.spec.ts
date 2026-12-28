@@ -16,7 +16,7 @@ import {
  *   ① decidedBy 取登录用户（请求体自报一律忽略，防冒批）；
  *   ② policyFingerprint 取服务端当前策略快照（请求体自报一律忽略，防旧指纹
  *      绕过策略变更失效）；
- *   ③ ADMIN-only + 归属校验 + 会话/审批单不存在时按既有错误码映射。
+ *   ③ ADMIN/USER（USER 仅本人会话）+ 归属校验 + 会话/审批单不存在时按既有错误码映射。
  * 审批语义（短语白名单、reset 拒绝、once 条件写）在 runtime spec 里钉，这里
  * 只断言「转发给 service 的四个实参」与「错误没被吞」。
  */
@@ -109,8 +109,8 @@ function bodyWithSpoof(phrase: string): ApprovalPhraseDto {
   } as unknown as ApprovalPhraseDto;
 }
 
-describe("N17 · decideApprovalByPhrase 路由装配（ADMIN-only）", () => {
-  it("路由是 POST sessions/:id/approvals/:approvalKey/phrase，且带 ADMIN 角色元数据", () => {
+describe("N17 · decideApprovalByPhrase 路由装配（ADMIN/USER 本人会话）", () => {
+  it("路由是 POST sessions/:id/approvals/:approvalKey/phrase，且带 ADMIN/USER 角色元数据", () => {
     expect(
       Reflect.getMetadata(
         PATH_METADATA,
@@ -122,7 +122,7 @@ describe("N17 · decideApprovalByPhrase 路由装配（ADMIN-only）", () => {
         ROLES_KEY,
         AgentController.prototype.decideApprovalByPhrase,
       ),
-    ).toEqual([UserRole.ADMIN]);
+    ).toEqual([UserRole.ADMIN, UserRole.USER]);
   });
 
   it("正常处置：四个实参 = (审批键, 短语, 登录用户名, 服务端默认指纹)", async () => {

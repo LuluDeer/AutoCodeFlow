@@ -5,11 +5,40 @@ import { ExecutorStatus } from './executor-process';
 import type { RuntimeProvisionSnapshot } from './runtime-provisioner';
 import { agentActivityLabel, agentOutcomeLabel, agentStatusSignature, type AgentStatusSnapshot } from './agent-status-view';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick, type TrayLocale, type TrayTexts } from './tray-texts';
+import {
+  employeeTrayMenuItems,
+  shouldRebuildEmployeeTray,
+  type EmployeeTrayView,
+} from './tray-employee';
 import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
 import { TrayAutoLaunchState } from './tray-autolaunch';
 import { getWorkbenchWindow } from './workbench-window';
 import { WORKBENCH_SETUP_TEXTS } from './close-tip-texts';
+import type { NotifierFocusMode, NotifierFocusModeState } from './notifier';
 import log from './logger';
+
+function isQuickAskWindowUrl(win: BrowserWindow): boolean {
+  try {
+    const url = win.webContents?.getURL?.() ?? '';
+    const idx = url.indexOf('#');
+    if (idx < 0) return false;
+    const hash = url.slice(idx);
+    return hash === '#quick-ask' || hash.startsWith('#quick-ask?') || hash.startsWith('#quick-ask/');
+  } catch {
+    return false;
+  }
+}
+
+function fallbackSafeDialogParent(): BrowserWindow | null {
+  const usable = (win: BrowserWindow | null | undefined): win is BrowserWindow =>
+    Boolean(win && !win.isDestroyed() && win.isVisible() && !isQuickAskWindowUrl(win));
+  const focused = BrowserWindow.getFocusedWindow();
+  if (usable(focused)) return focused;
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (usable(win)) return win;
+  }
+  return null;
+}
 
 /**
  * T3：下载进度折成整百分点（null = 展示不了百分比）。
@@ -39,6 +68,11 @@ export class TrayManager {
   private currentStatus: ExecutorStatus = 'stopped';
   /** 运行中任务数（来自 meta 目录扫描，0 = 不展示活动行）。 */
   private runningCount = 0;
+  /**
+   * W31-C1：执行器 /token 409 冲突三态（true / false / null=未上报）。
+   * 只进 tooltip 的追加句，**不改**在线/离线状态段（冲突期间心跳是成功的）。
+   */
+  private registrationConflict: boolean | null = null;
   private agentStatus: AgentStatusSnapshot = {
     enabled: false,
     polling: false,
@@ -58,6 +92,17 @@ export class TrayManager {
    */
   private runtimeStatus: RuntimeProvisionSnapshot | null = null;
 
+  /**
+   * C11（Wave 29）：数字员工待办视图（`acf-console` 的 attention 轮询推送）。
+   *
+   * null = 视图还没到（托盘菜单显示占位 `—`，**不显示 0**）。本层只存值 + 渲染，
+   * 业务语义（求交 / 降级 / 通知）全在 employee-attention.ts，托盘不改它。
+   */
+  private employeeAttention: EmployeeTrayView | null = null;
+  /** R9 #4：主进程专注/勿扰模式快照（签名未变不重建，保零闪烁）。 */
+  private focusMode: NotifierFocusMode = 'all';
+  private focusUntilMs: number | null = null;
+
   // 这些回调由 index.ts 注入，避免循环引用
   onStart: (() => Promise<void>) | null = null;
   onStop: (() => Promise<void>) | null = null;
@@ -69,6 +114,17 @@ export class TrayManager {
   onOpenConfig: (() => void) | null = null;
   onOpenHistory: (() => void) | null = null;
   onOpenApps: (() => void) | null = null;
+  /**
+   * C11（Wave 29）：托盘「打开数字员工」——由 index.ts 注入
+   * `windowManager.openEmployeeTab()`（**只调用，不改 window-manager**）。
+   */
+  onOpenEmployeeTab: (() => void) | null = null;
+  /** R9 #4：托盘「快捷提问...」——由 index.ts 注入 toggleQuickAskWindow()。 */
+  onOpenQuickAsk: (() => void) | null = null;
+  /** R9 #4：托盘「勿扰模式（30 分钟）/ 关闭」切换回调（由 index.ts 注入 Notifier 同步）。 */
+  onToggleFocusMode: ((enableDnd30m: boolean) => Promise<void> | void) | null = null;
+  /** P1 #7：安全可见对话框父窗解析（排除隐藏 frameless quickAskWindow），由 index.ts 注入。 */
+  getDialogParent: (() => BrowserWindow | null) | null = null;
   // V4 审计 P2：托盘菜单拓展——「检查更新」（updater 用户主动检查链路）与
   // 「打开日志文件夹」（ipc-handlers openTaskLogFolder，与 history:open-log-folder
   // 同一实现）；逻辑在各自模块，这里只注入回调。
@@ -181,7 +237,7 @@ export class TrayManager {
     this.workbenchFallbackInFlight = true;
     try {
       const t = WORKBENCH_SETUP_TEXTS[this.locale()];
-      const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+      const focused = this.getDialogParent ? this.getDialogParent() : fallbackSafeDialogParent();
       const options = {
         type: 'warning' as const,
         buttons: [t.cancel, t.configure],
@@ -254,6 +310,19 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * W31-C1：注入冲突三态（由 executorProcess 的冲突回调驱动）。
+   *
+   * 值与已知不同才碰原生 tooltip —— setToolTip 是原生调用，重复调用会闪。
+   * 传 null（未上报/端点不可用）按「无冲突」渲染：旧 bundle 恒缺席该键，
+   * 不能因此给所有用户加一句假的冲突提示。
+   */
+  setRegistrationConflict(conflict: boolean | null): void {
+    if (this.registrationConflict === conflict) return;
+    this.registrationConflict = conflict;
+    this.updateTooltip();
+  }
+
   /** Agent 只改菜单和提示；托盘图标仍专指执行器连接状态。 */
   setAgentStatus(status: AgentStatusSnapshot): void {
     // R5-T2：早退比较改成全字段签名——lastAssignmentId / lastEffectiveProfile
@@ -286,6 +355,42 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * C11（Wave 29）：注入数字员工待办视图（由 index.ts 挂在 attention 的
+   * `subscribe` 上）。
+   *
+   * 重建纪律沿用托盘既有口径：**只有展示内容变化才重建**——attention 每 30s 推
+   * 一次，数值不变也 rebuild 会让原生菜单无谓闪烁。托盘未就绪（`init()` 之前）
+   * 或已销毁时空转：值照存，`init()` 里的第一次 rebuildMenu 天然带上它。
+   */
+  setEmployeeAttention(view: EmployeeTrayView | null): void {
+    const previous = this.employeeAttention;
+    this.employeeAttention = view;
+    if (!shouldRebuildEmployeeTray(previous, view)) return;
+    if (!this.tray || this.tray.isDestroyed()) return;
+    this.rebuildMenu();
+  }
+
+  /**
+   * R9 #4：同步专注/勿扰模式到托盘。按展示签名（mode 三态）做差分，
+   * 展示未变化时不重建原生菜单与 tooltip，保持零闪烁。
+   */
+  setFocusMode(state: NotifierFocusModeState): void {
+    const nextMode: NotifierFocusMode = state.mode;
+    const nextUntil = nextMode === 'all' ? null : state.untilMs;
+    const prevSignature = this.focusMode;
+    this.focusMode = nextMode;
+    this.focusUntilMs = nextUntil;
+    if (prevSignature === nextMode) return; // constant-time-exempt: 托盘图标签名状态比较，非凭据
+    if (!this.tray || this.tray.isDestroyed()) return;
+    this.updateTooltip();
+    this.rebuildMenu();
+  }
+
+  getFocusMode(): NotifierFocusModeState {
+    return { mode: this.focusMode, untilMs: this.focusUntilMs };
+  }
+
   /** T3：运行时状态的菜单段（未触发过下载时为空，不占菜单位置）。 */
   private runtimeMenuItems(t: TrayTexts): Electron.MenuItemConstructorOptions[] {
     const snapshot = this.runtimeStatus;
@@ -315,8 +420,11 @@ export class TrayManager {
     const locale = this.locale();
     const t = this.texts(locale);
     const activity = this.runningCount > 0 ? t.activitySuffix(this.runningCount) : '';
+    // W31-C1：冲突态只在 tooltip 里追加一句（状态段照旧——冲突期间心跳是成功的）。
+    const conflict = this.registrationConflict === true ? t.conflictSuffix : '';
+    const focus = this.focusMode !== 'all' ? t.focusModeSuffix : '';
     this.tray?.setToolTip(
-      `${t.tooltip[this.currentStatus]}${activity}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
+      `${t.tooltip[this.currentStatus]}${activity}${conflict}${focus}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
     );
   }
 
@@ -350,6 +458,16 @@ export class TrayManager {
         ),
         enabled: false,
       },
+      // C11（Wave 29）：数字员工常驻入口 + 待办计数（未知段显示「—」）。
+      // 段内两项（信息行 + 打开）成对出现，因此整段自带前置分隔线；后面既有的
+      // `{ type: 'separator' }` 继续承接启停段，不出现连续分隔线。
+      { type: 'separator' },
+      ...employeeTrayMenuItems({
+        view: this.employeeAttention,
+        locale,
+        openEnabled: this.onOpenEmployeeTab !== null,
+        onOpen: () => this.onOpenEmployeeTab?.(),
+      }),
       // T3：按需下载的运行时状态（未触发过下载时整段不出现）。
       ...(this.runtimeStatus ? [separator, ...this.runtimeMenuItems(t)] : []),
       { type: 'separator' },
@@ -364,6 +482,9 @@ export class TrayManager {
         click: () => this.runStartStop('stop'),
       },
       { type: 'separator' },
+      ...(this.onOpenQuickAsk
+        ? [{ label: t.quickAsk, click: () => this.onOpenQuickAsk?.() }]
+        : []),
       {
         label: t.viewStatus,
         click: () => this.onOpenStatus?.(),
@@ -397,6 +518,22 @@ export class TrayManager {
         click: () => this.onOpenLogFolder?.(),
       },
       { type: 'separator' },
+      {
+        label:
+          this.focusMode === 'all'
+            ? t.focusModeDnd30m
+            : this.focusMode === 'critical_only'
+              ? t.focusModeCriticalActive
+              : t.focusModeActive,
+        type: 'checkbox',
+        checked: this.focusMode !== 'all',
+        click: () => {
+          const enableDnd30m = this.focusMode === 'all';
+          void Promise.resolve(this.onToggleFocusMode?.(enableDnd30m)).catch((err: unknown) => {
+            log.warn(`tray toggle focus mode failed: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        },
+      },
       {
         label: t.autoLaunch,
         type: 'checkbox',

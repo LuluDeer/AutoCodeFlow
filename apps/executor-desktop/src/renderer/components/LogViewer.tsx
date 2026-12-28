@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（LogViewer@L329 函数体 307 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -338,6 +339,8 @@ export default function LogViewer({
   const inputRef = useRef<HTMLInputElement>(null);
   const [showFiles, setShowFiles] = useState(initialShowFiles === true);
   const followRef = useRef(true);
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   const q = query.trim().toLowerCase();
   const deferredQ = useDeferredValue(q);
@@ -454,8 +457,17 @@ export default function LogViewer({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key !== 'Escape') return;
+      if (e.defaultPrevented) return;
       if (!isTopOfViewerStack(viewerIdRef.current!)) return;
+      if (queryRef.current.length > 0) {
+        e.preventDefault();
+        setQuery('');
+        setMatchIdx(0);
+        inputRef.current?.focus();
+        return;
+      }
       onClose();
     };
     document.addEventListener('keydown', handler);
@@ -464,10 +476,12 @@ export default function LogViewer({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+      if (e.isComposing || e.keyCode === 229) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
         if (!isTopOfViewerStack(viewerIdRef.current!)) return;
         e.preventDefault();
         inputRef.current?.focus();
+        inputRef.current?.select();
       }
     };
     document.addEventListener('keydown', handler);
@@ -497,9 +511,9 @@ export default function LogViewer({
         deferredQ={deferredQ}
         totalMatches={totalMatches}
         safeMatchIdx={safeMatchIdx}
-        onQueryChange={setQuery}
-        onPrevMatch={() => setMatchIdx((p) => Math.max(0, p - 1))}
-        onNextMatch={() => setMatchIdx((p) => Math.min(totalMatches - 1, p + 1))}
+        onQueryChange={(next) => { setQuery(next); setMatchIdx(0); }}
+        onPrevMatch={() => setMatchIdx((p) => (totalMatches > 0 ? (p - 1 + totalMatches) % totalMatches : 0))}
+        onNextMatch={() => setMatchIdx((p) => (totalMatches > 0 ? (p + 1) % totalMatches : 0))}
         hasFilesPanel={Boolean(filesPanel)}
         showFilesButton={showFilesButton}
         showFiles={showFiles}

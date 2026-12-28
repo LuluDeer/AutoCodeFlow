@@ -3,6 +3,65 @@
 // 改词条请改 `src/locales/groups/<unit>.{zh,en}.ts` 后重跑 `npm run i18n:units`；不要直接改本文件。
 
 export type I18nUnit =
+  | 'employeeGoals'
+  | 'triggerRuns'
+  | 'memoryHub'
+  | 'delegations'
+  | 'knowledgeBase'
+  | 'myCredentials'
+  | 'skillHub'
+  | 'workbenchPrefs'
+  | 'offboarding'
+  | 'aiFallback'
+  | 'mcpServers'
+  | 'a2aCallbacks'
+  | 'employeeDigests'
+  | 'approvalCenter'
+  | 'agentAutonomy'
+  | 'oncall'
+  | 'approvalIm'
+  | 'aiOps'
+  | 'notificationPrefs'
+  | 'agentPlan'
+  | 'assetTransfers'
+  | 'runPresets'
+  | 'myTodo'
+  | 'workbenchPins'
+  | 'llmGateway'
+  | 'memoryGov'
+  | 'changeLedger'
+  | 'bulkOps'
+  | 'employeeDuty'
+  | 'automationRules'
+  | 'shiftRoster'
+  | 'skillRecommend'
+  | 'approvalDelegations'
+  | 'agentQuality'
+  | 'accessReviews'
+  | 'approvalCosign'
+  | 'executorNetworkPolicies'
+  | 'kbRetrieval'
+  | 'scim'
+  | 'loopGuard'
+  | 'modelRouting'
+  | 'llmGatewaySpend'
+  | 'kbShares'
+  | 'incidentPostmortems'
+  | 'eventFilter'
+  | 'evalCandidatePool'
+  | 'dataRetention'
+  | 'costAttribution'
+  | 'globalSearch'
+  | 'docReview'
+  | 'privacy'
+  | 'kbIngest'
+  | 'kbIngestSchedules'
+  | 'guardrails'
+  | 'agentEvals'
+  | 'complianceChecks'
+  | 'personalAutomations'
+  | 'personalAutomationSchedules'
+  | 'operationQuality'
   | 'shell'
   | 'shared'
   | 'rest'
@@ -40,12 +99,72 @@ export type I18nUnit =
   | 'agentSessions'
   | 'inbox'
   | 'orchestration'
-  | 'costReport';
+  | 'costReport'
+  | 'appAuthz';
 
 export type I18nUnitBundle = { zh: Record<string, string>; en: Record<string, string> };
 
 /** 懒加载单元 → 双语 bundle 加载器（Vite 据此为每个单元产出一个独立 chunk）。 */
 export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18nUnitBundle>> = {
+  employeeGoals: () => import('../locales/groups/bundle/employeeGoals'),
+  triggerRuns: () => import('../locales/groups/bundle/triggerRuns'),
+  memoryHub: () => import('../locales/groups/bundle/memoryHub'),
+  delegations: () => import('../locales/groups/bundle/delegations'),
+  knowledgeBase: () => import('../locales/groups/bundle/knowledgeBase'),
+  myCredentials: () => import('../locales/groups/bundle/myCredentials'),
+  skillHub: () => import('../locales/groups/bundle/skillHub'),
+  workbenchPrefs: () => import('../locales/groups/bundle/workbenchPrefs'),
+  offboarding: () => import('../locales/groups/bundle/offboarding'),
+  aiFallback: () => import('../locales/groups/bundle/aiFallback'),
+  mcpServers: () => import('../locales/groups/bundle/mcpServers'),
+  a2aCallbacks: () => import('../locales/groups/bundle/a2aCallbacks'),
+  employeeDigests: () => import('../locales/groups/bundle/employeeDigests'),
+  approvalCenter: () => import('../locales/groups/bundle/approvalCenter'),
+  agentAutonomy: () => import('../locales/groups/bundle/agentAutonomy'),
+  oncall: () => import('../locales/groups/bundle/oncall'),
+  approvalIm: () => import('../locales/groups/bundle/approvalIm'),
+  aiOps: () => import('../locales/groups/bundle/aiOps'),
+  notificationPrefs: () => import('../locales/groups/bundle/notificationPrefs'),
+  agentPlan: () => import('../locales/groups/bundle/agentPlan'),
+  assetTransfers: () => import('../locales/groups/bundle/assetTransfers'),
+  runPresets: () => import('../locales/groups/bundle/runPresets'),
+  myTodo: () => import('../locales/groups/bundle/myTodo'),
+  workbenchPins: () => import('../locales/groups/bundle/workbenchPins'),
+  llmGateway: () => import('../locales/groups/bundle/llmGateway'),
+  memoryGov: () => import('../locales/groups/bundle/memoryGov'),
+  changeLedger: () => import('../locales/groups/bundle/changeLedger'),
+  bulkOps: () => import('../locales/groups/bundle/bulkOps'),
+  employeeDuty: () => import('../locales/groups/bundle/employeeDuty'),
+  automationRules: () => import('../locales/groups/bundle/automationRules'),
+  shiftRoster: () => import('../locales/groups/bundle/shiftRoster'),
+  skillRecommend: () => import('../locales/groups/bundle/skillRecommend'),
+  approvalDelegations: () => import('../locales/groups/bundle/approvalDelegations'),
+  agentQuality: () => import('../locales/groups/bundle/agentQuality'),
+  accessReviews: () => import('../locales/groups/bundle/accessReviews'),
+  approvalCosign: () => import('../locales/groups/bundle/approvalCosign'),
+  executorNetworkPolicies: () => import('../locales/groups/bundle/executorNetworkPolicies'),
+  kbRetrieval: () => import('../locales/groups/bundle/kbRetrieval'),
+  scim: () => import('../locales/groups/bundle/scim'),
+  loopGuard: () => import('../locales/groups/bundle/loopGuard'),
+  modelRouting: () => import('../locales/groups/bundle/modelRouting'),
+  llmGatewaySpend: () => import('../locales/groups/bundle/llmGatewaySpend'),
+  kbShares: () => import('../locales/groups/bundle/kbShares'),
+  incidentPostmortems: () => import('../locales/groups/bundle/incidentPostmortems'),
+  eventFilter: () => import('../locales/groups/bundle/eventFilter'),
+  evalCandidatePool: () => import('../locales/groups/bundle/evalCandidatePool'),
+  dataRetention: () => import('../locales/groups/bundle/dataRetention'),
+  costAttribution: () => import('../locales/groups/bundle/costAttribution'),
+  globalSearch: () => import('../locales/groups/bundle/globalSearch'),
+  docReview: () => import('../locales/groups/bundle/docReview'),
+  privacy: () => import('../locales/groups/bundle/privacy'),
+  kbIngest: () => import('../locales/groups/bundle/kbIngest'),
+  kbIngestSchedules: () => import('../locales/groups/bundle/kbIngestSchedules'),
+  guardrails: () => import('../locales/groups/bundle/guardrails'),
+  agentEvals: () => import('../locales/groups/bundle/agentEvals'),
+  complianceChecks: () => import('../locales/groups/bundle/complianceChecks'),
+  personalAutomations: () => import('../locales/groups/bundle/personalAutomations'),
+  personalAutomationSchedules: () => import('../locales/groups/bundle/personalAutomationSchedules'),
+  operationQuality: () => import('../locales/groups/bundle/operationQuality'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),
   sso: () => import('../locales/groups/bundle/sso'),
@@ -83,6 +202,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   inbox: () => import('../locales/groups/bundle/inbox'),
   orchestration: () => import('../locales/groups/bundle/orchestration'),
   costReport: () => import('../locales/groups/bundle/costReport'),
+  appAuthz: () => import('../locales/groups/bundle/appAuthz'),
 };
 
 /** 已登录壳层（MainLayout）挂载前必须就绪的单元：跨路由共享 + 静态不可达的存量键。 */

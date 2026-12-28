@@ -447,6 +447,40 @@ async function main(): Promise<void> {
     // 10b/10c. index 缺失时按磁盘重建不抹其它会话；并发 CAS 整段入队不丢步。
     await checkCompareAndMutateRecovery(store, indexPath);
 
+    // 11. Wave 58 P1-2：activePlanGrant.sideEffectsUsed 持久化白名单与非法值清洗
+    {
+      const grantId = randomUUID();
+      const digest = 'a'.repeat(64);
+      const withGrant = makeSession(grantId, {
+        permissionMode: 'full_access',
+        activePlanGrant: {
+          version: 1,
+          planDigest: digest,
+          approvedStepIds: ['plan-1-abc'],
+          skippedStepIds: [],
+          targetMode: 'full_access',
+          allowedScope: {
+            tools: ['local.edit', 'local.trialRun'],
+            pathPrefixes: ['.'],
+            maxSideEffects: 3,
+          },
+          sideEffectsUsed: 2,
+          sessionId: grantId,
+          approvedAt: new Date().toISOString(),
+        },
+      });
+      await store.save(withGrant);
+      const loaded = await store.get(grantId);
+      assert.equal(loaded?.activePlanGrant?.sideEffectsUsed, 2);
+      assert.deepEqual(loaded?.activePlanGrant?.allowedScope.pathPrefixes, ['.']);
+
+      await store.update(grantId, (s) => {
+        if (s.activePlanGrant) s.activePlanGrant.sideEffectsUsed = -5;
+      });
+      const sanitized = await store.get(grantId);
+      assert.equal(sanitized?.activePlanGrant?.sideEffectsUsed, undefined, '负数 sideEffectsUsed 不得落盘');
+    }
+
     console.log('local-agent/session-store selftest ok');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });

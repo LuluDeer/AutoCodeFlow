@@ -40,6 +40,7 @@ export interface User {
   lockedUntil?: components['schemas']['UserResponseDto']['lockedUntil'];
   loginFailCount?: components['schemas']['UserResponseDto']['loginFailCount'];
   sessionVersion?: components['schemas']['UserResponseDto']['sessionVersion'];
+  department?: components['schemas']['UserResponseDto']['department'];
 }
 
 

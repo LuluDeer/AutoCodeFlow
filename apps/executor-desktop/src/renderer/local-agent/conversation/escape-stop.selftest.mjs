@@ -205,6 +205,7 @@ const sharedStub = {
   t: T,
   StatusChip: () => createElement('span', null),
   StepRow: () => null,
+  StepGroupRow: () => null,
   StepActionMenu: () => null,
   RewindScopePicker: () => null,
   RewindFeedback: () => null,
@@ -228,6 +229,18 @@ const ConversationStepStub = {
   EmptySessionCard: () => null,
   conversationTurns: () => [],
 };
+
+// W2：流内行组件真模块注入（分级/transient 逻辑不走替身）。
+function loadFlowChrome(react) {
+  const i18n = { getRendererLocale: () => 'zh' };
+  return loadTsModule(resolve(root, 'components', 'ConversationFlowChrome.tsx'), {
+    react,
+    '../../ui': createUiStub(createElement),
+    '../conversation-status-texts': loadTsModule(resolve(root, 'conversation-status-texts.ts'), { '../i18n': i18n }),
+    '../conversation/background-works-texts': loadTsModule(resolve(here, 'background-works-texts.ts'), { '../../i18n': i18n }),
+    '../conversation/subagents-texts': loadTsModule(resolve(here, 'subagents-texts.ts'), { '../../i18n': i18n }),
+  });
+}
 
 function makeDeps(react) {
   return {
@@ -289,6 +302,8 @@ function makeDeps(react) {
     './ConversationTurnNavigator': { __esModule: true, default: () => null, turnNavItemsOf: () => [] },
     './WorkbenchDock': { focusApprovalDock: () => false },
     './QuotaBanner': { __esModule: true, default: () => null },
+    './ConversationFlowChrome': loadFlowChrome(react),
+    '../conversation/subagents': loadTsModule(resolve(here, 'subagents.ts')),
     './SelectionQuoteToolbar': { __esModule: true, default: () => null },
     '../conversation/selection-quote': {
       normalizeSelectionQuote: () => ({ text: '', truncated: false }),  // mutation-residue-ok: 夹具或默认初值字面量，truncated=false 为合法默认形状
@@ -414,6 +429,38 @@ for (const [label, opts] of [
   opened = env.render(Pane, props);
   eq(byTestId(opened, 'wb-conversation-find').length, 0, '查找条内 Esc 关闭查找条');
   eq(cancels, 0, '查找条内 Esc 不停止运行');
+}
+
+// 审批回执：同一请求在异步返回前后重渲染，不能把提交意图或其它记录当成结果。
+{
+  const request = { key: 'receipt-key', title: '审批请求', detail: '', createdAt: '2026-01-01T00:00:00Z', status: 'pending' };
+  const { props, tree } = scenario({ status: 'waiting_approval', approvals: [request] });
+  const card = walk(tree).find((node) => node.props.item?.key === request.key && node.props.onDecide);
+  ok(card, '待审批卡应接入决策回调');
+  card.props.onDecide(request.key, 'grant', { scope: 'workspace' });
+
+  function renderResult(record, { id = props.activeSession.id, error = null } = {}) {
+    const approvals = [record];
+    return env.render(Pane, { ...props, activeSession: { ...props.activeSession, id, approvals }, approvals, error });
+  }
+  const receiptOf = (result) => byTestId(result, 'wb-approval-receipt')[0];
+  const content = (node) => typeof node === 'string' ? node : (node.children ?? []).map(content).join('');
+  const denied = { ...request, title: '已确认的操作', status: 'denied', scope: 'workspace' };
+  ok(!receiptOf(renderResult(request)), '仍在等待时不展示回执');
+  ok(!receiptOf(renderResult(request, { error: '提交失败' })), '提交失败后不展示成功回执');
+  ok(!receiptOf(renderResult({ ...denied, key: 'another' })), '其他已处理记录不能冒充本次回执');
+  ok(!receiptOf(renderResult(denied, { id: 'other-session' })), '不同会话即便审批键相同也不显示回执');
+
+  const denial = renderResult(denied);
+  eq(receiptOf(denial).props.role, 'status', '回执保留读屏状态');
+  ok(content(receiptOf(denial)).includes('localWb.approval.denied'), '请求允许但实际被拒时以已决状态为准');
+  ok(content(receiptOf(denial)).includes(denied.title), '回执使用已决标题');
+  const history = byTestId(denial, 'wb-decided-approvals')[0];
+  ok(!/仅这次|本会话|本工作区/.test(content(history)), '拒绝回执和历史不能显示任何授权范围');
+  for (const [scope, label] of [[undefined, '仅这次'], ['session', '本会话'], ['workspace', '本工作区']]) {
+    const grant = renderResult({ ...denied, status: 'granted', scope });
+    ok(content(receiptOf(grant)).includes(`localWb.approval.granted · ${label}`), `允许回执使用实际范围：${label}`);
+  }
 }
 
 } finally {

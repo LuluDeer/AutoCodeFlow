@@ -28,11 +28,16 @@ export const HISTORY_WATCH_DEBOUNCE_MS = 800;
 /** 目录不可用时的重试间隔（workDir 迟建/被清扫重建的收敛速度）。 */
 export const HISTORY_WATCH_RETRY_MS = 5_000;
 
+export interface WatchHandleLike {
+  close: () => void;
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+}
+
 export interface HistoryWatcherOptions {
   /** 变更（debounce 后）回调。回调内不得假设目录仍存在。 */
   onChange: () => void;
   /** 测试注入：默认 fs.watch。 */
-  watchImpl?: (dir: string, listener: () => void) => { close: () => void };
+  watchImpl?: (dir: string, listener: () => void) => WatchHandleLike;
   /** 测试注入：默认 setTimeout/set clearTimeout（走 unref）。 */
   schedule?: (fn: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
@@ -45,17 +50,14 @@ export class HistoryWatcher {
   private readonly cancel: NonNullable<HistoryWatcherOptions['cancel']>;
 
   private dir: string | null = null;
-  private watcher: { close: () => void } | null = null;
+  private watcher: WatchHandleLike | null = null;
   private debounceHandle: unknown = null;
   private retryHandle: unknown = null;
   private stopped = true;
 
   constructor(options: HistoryWatcherOptions) {
     this.onChange = options.onChange;
-    this.watchImpl = options.watchImpl ?? ((dir, listener) => {
-      const w = fs.watch(dir, listener);
-      return w as unknown as { close: () => void };
-    });
+    this.watchImpl = options.watchImpl ?? ((dir, listener) => fs.watch(dir, listener));
     this.schedule = options.schedule ?? ((fn, ms) => {
       const t = setTimeout(fn, ms);
       // 旁路信号源不阻止退出（对齐 notifier/updater 定时器先例）
@@ -111,7 +113,27 @@ export class HistoryWatcher {
     try {
       // 目录不存在时 fs.watch 会抛——统一走重试路径
       if (!fs.existsSync(target)) throw new Error('meta dir missing');
-      this.watcher = this.watchImpl(target, () => this.onEvent());
+      const w = this.watchImpl(target, () => this.onEvent());
+      this.watcher = w;
+      // FSWatcher 遇到 EPERM/ENOENT/EMFILE 或网络盘断连会异步 emit 'error'；
+      // 未监听时 Node 会直接抛 unhandled 'error' 导致整个 Electron 主进程崩溃。
+      if (typeof w.on === 'function') {
+        w.on('error', () => {
+          if (this.watcher === w) {
+            this.watcher = null;
+          }
+          try { w.close(); } catch { /* 已关闭 */ }
+          if (this.stopped) return;
+          if (this.retryHandle !== null) {
+            this.cancel(this.retryHandle);
+            this.retryHandle = null;
+          }
+          this.retryHandle = this.schedule(() => {
+            this.retryHandle = null;
+            if (!this.stopped) this.tryWatch();
+          }, HISTORY_WATCH_RETRY_MS);
+        });
+      }
       // 目录被删/不可用时 Node 会发 error 或句柄失效——这里主动探测兜底：
       // 自续的低频活性检查保证「句柄悄悄死亡」也能恢复（fs.watch 对网络盘/
       // 目录重建的失效不总发事件）。

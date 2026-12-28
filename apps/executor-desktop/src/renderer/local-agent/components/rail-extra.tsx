@@ -4,12 +4,12 @@
  * 旧 selftest 用固定依赖表加载 SessionRail / session-row / session-rail-parts，
  * 新增静态依赖会红；这些新面板只在真实渲染运行时按 chunk 载入，缺失时回退为空。
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive, Check, ChevronDown, FolderPlus, GripVertical, Palette, RotateCcw,
   Trash2, Upload,
 } from 'lucide-react';
-import { Button, cn } from '../../ui';
+import { Button, Input, cn } from '../../ui';
 import { rt } from '../rail-status-texts';
 import {
   projectArchivedSessions,
@@ -42,7 +42,6 @@ export function UnreadChip({ active, count, onToggle }: {
       data-testid="wb-status-filter-unread"
       aria-label={`${rt('rail.filter.unread')} ${count}`}
       aria-pressed={active}
-      tabIndex={active ? 0 : -1}
       onClick={onToggle}
     >
       <span
@@ -115,15 +114,15 @@ export function SortMenu({ mode, onChange, canReorder }: {
     { key: 'manual', label: rt('rail.sort.manual'), disabled: !canReorder },
   ];
   return (
-    <details className="relative shrink-0" data-testid="wb-rail-sort">
+    <details className="group relative shrink-0" data-testid="wb-rail-sort">
       <summary
-        className="flex h-6 cursor-pointer list-none items-center gap-0.5 rounded-md px-1 text-ui-xs text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-secondary [&::-webkit-details-marker]:hidden"
+        className="flex h-6 min-h-[var(--control-h-xs)] cursor-pointer list-none items-center gap-1 rounded-md px-1 text-ui-xs text-fg-subtle transition-colors hover:bg-menu-hover hover:text-fg-secondary [&::-webkit-details-marker]:hidden"
         aria-label={`${rt('rail.sort.label')}：${label}`}
       >
         <span className="max-w-16 truncate">{label}</span>
         <ChevronDown className="size-3" />
       </summary>
-      <div className="absolute right-0 top-full z-40 mt-1 w-32 rounded-xl border border-border-default bg-elevated p-1 shadow-md">
+      <div className="hidden group-open:block absolute right-0 top-full z-40 mt-1 w-32 rounded-xl border border-border-default bg-popover p-1 shadow-lg">
         {options.map((option) => (
           <button
             key={option.key}
@@ -183,6 +182,31 @@ export function GroupManager({ groups, activeGroupId, canGroup, onSelect, onCrea
   onDelete: (id: string) => void;
 }): React.JSX.Element | null {
   const [name, setName] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!editingId) return;
+    editInputRef.current?.focus();
+    editInputRef.current?.select?.();
+  }, [editingId]);
+
+  const beginRename = (group: RailGroup): void => {
+    setEditingId(group.id);
+    setEditingName(group.name);
+  };
+  const cancelRename = (): void => {
+    setEditingId(null);
+    setEditingName('');
+  };
+  const commitRename = (id: string): void => {
+    const trimmed = editingName.trim().slice(0, 40);
+    setEditingId(null);
+    setEditingName('');
+    if (trimmed) onRename(id, trimmed);
+  };
+
   if (!canGroup) return null;
   return (
     <div className="space-y-1.5 rounded-lg border border-border-subtle bg-subtle/40 p-1.5" data-testid="wb-rail-groups">
@@ -192,9 +216,10 @@ export function GroupManager({ groups, activeGroupId, canGroup, onSelect, onCrea
           maxLength={40}
           placeholder={rt('rail.group.namePlaceholder')}
           aria-label={rt('rail.group.namePlaceholder')}
-          className="h-6 min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
+          className="h-6 min-h-[var(--control-h-xs)] min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key !== 'Enter' || name.trim() === '') return;
             onCreate(name.trim(), 'accent');
             setName('');
@@ -228,22 +253,46 @@ export function GroupManager({ groups, activeGroupId, canGroup, onSelect, onCrea
       ) : groups.map((group) => (
         <div key={group.id} className="flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-menu-hover/60">
           <span className={cn('size-2 shrink-0 rounded-full', COLOR_CLASS[group.color as GroupColor] ?? COLOR_CLASS.accent)} aria-hidden="true" />
-          <button
-            type="button"
-            aria-pressed={activeGroupId === group.id}
-            onClick={() => onSelect(group.id)}
-            onDoubleClick={() => {
-              const next = window.prompt(rt('rail.group.rename'), group.name);
-              if (next && next.trim()) onRename(group.id, next.trim().slice(0, 40));
-            }}
-            className={cn(
-              'min-w-0 flex-1 truncate text-left text-ui-xs cursor-pointer',
-              activeGroupId === group.id ? 'font-semibold text-fg-primary' : 'text-fg-secondary',
-            )}
-            title={`${group.name} · ${rt('rail.group.rename')}`}
-          >
-            {group.name || rt('rail.group.untitled')}
-          </button>
+          {editingId === group.id ? (
+            <Input
+              ref={editInputRef}
+              inputSize="sm"
+              maxLength={40}
+              value={editingName}
+              aria-label={rt('rail.group.rename')}
+              data-testid="wb-rail-group-rename-input"
+              className="h-6 min-w-0 flex-1 rounded-md px-1.5 text-ui-xs"
+              onChange={(event) => setEditingName(event.target.value)}
+              onBlur={cancelRename}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commitRename(group.id);
+                  return;
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelRename();
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              aria-pressed={activeGroupId === group.id}
+              onClick={() => onSelect(group.id)}
+              onDoubleClick={() => beginRename(group)}
+              className={cn(
+                'min-w-0 flex-1 truncate text-left text-ui-xs cursor-pointer',
+                activeGroupId === group.id ? 'font-semibold text-fg-primary' : 'text-fg-secondary',
+              )}
+              title={`${group.name} · ${rt('rail.group.rename')}`}
+            >
+              {group.name || rt('rail.group.untitled')}
+            </button>
+          )}
           <button
             type="button"
             aria-label={rt('rail.group.color')}
@@ -301,7 +350,7 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
           aria-label={rt('rail.archive.searchPlaceholder')}
           title={rt('rail.archive.searchPlaceholder')}
           data-testid="wb-rail-archive-search"
-          className="h-6 min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
+          className="h-6 min-h-[var(--control-h-xs)] min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
@@ -326,7 +375,7 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
           aria-label={rt('rail.sort.label')}
           title={rt('rail.sort.label')}
           data-testid="wb-rail-archive-sort"
-          className="h-6 max-w-32 rounded-md border border-border-subtle bg-input px-1 text-ui-xs text-fg-secondary"
+          className="h-6 min-h-[var(--control-h-xs)] max-w-32 rounded-md border border-border-subtle bg-input px-1 text-ui-xs text-fg-secondary"
           onChange={(event) => setSort(event.target.value as RailArchiveSortMode)}
         >
           <option value="updated-desc">{rt('rail.archive.sort.updatedDesc')}</option>
@@ -336,7 +385,7 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
       </div>
       <div className="flex items-center gap-1.5 rounded-md border border-border-subtle bg-subtle/40 px-2 py-1">
         <span className="min-w-0 flex-1 text-ui-xs text-fg-muted">
-          {visibleSelected.length === 0 ? rt('rail.archive.empty') : rt('rail.archive.selected', visibleSelected.length)}
+          {rt('rail.archive.selected', visibleSelected.length)}
         </span>
         <Button
           type="button"

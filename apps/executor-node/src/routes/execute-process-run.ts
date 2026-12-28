@@ -59,7 +59,9 @@
  *     `taskMemoryWatchdogIntervalMs`，从不写 config。
  */
 import { spawn, spawnSync } from 'child_process';
+import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { config } from '../config';
 import { logger } from '../logger';
@@ -67,6 +69,11 @@ import { appendLog } from '../file-logger';
 import { LogStreamPusher, type LogStream } from '../log-stream-pusher';
 import { killProcessTree } from '../run-command';
 import { applyTaskRlimits } from '../process-rlimits';
+import {
+  SecretStreamRedactor,
+  collectExecutionSecretNeedles,
+  scrubExecutionText,
+} from '../secret-stream-redactor';
 import {
   startMemoryWatchdog,
   winTasklistSampler,
@@ -105,11 +112,15 @@ export function truncateCallbackLogs(logs?: string): string | undefined {
   return `${logs.slice(0, CALLBACK_LOG_HEAD_LENGTH)}${marker}${tailLength > 0 ? logs.slice(-tailLength) : ''}`;
 }
 
-export function truncateCallbackErrorMessage(message?: string): string | undefined {
-  if (typeof message !== 'string' || message.length <= CALLBACK_ERROR_MESSAGE_MAX_LENGTH) {
-    return message;
+export function truncateCallbackErrorMessage(
+  message?: string,
+  executionId?: string,
+): string | undefined {
+  const scrubbed = scrubExecutionText(executionId, message);
+  if (typeof scrubbed !== 'string' || scrubbed.length <= CALLBACK_ERROR_MESSAGE_MAX_LENGTH) {
+    return scrubbed;
   }
-  return `${message.slice(0, CALLBACK_ERROR_MESSAGE_MAX_LENGTH)}... [error message truncated]`;
+  return `${scrubbed.slice(0, CALLBACK_ERROR_MESSAGE_MAX_LENGTH)}... [error message truncated]`;
 }
 
 const LOG_HEAD_LIMIT = 500_000;
@@ -207,6 +218,85 @@ export function resolveBwrapPath(): string {
   return '';
 }
 
+export interface TaskSandboxOptions {
+  /** Child process env (used to locate per-task NODE_PATH directories under workDirRoot). */
+  env?: NodeJS.ProcessEnv;
+  /** Override executor root directory when checking for a host `.env` file to mask. */
+  executorRoot?: string;
+}
+
+// bwrap 只在 POSIX 平台运行；即使测试在 Windows 上把 process.platform 假扮成
+// linux 来验证 argv 构造，路径运算也必须用 POSIX 语义（否则 '/data/x' 会被
+// win32 path.resolve 改写成 'D:\\data\\x'，argv 断言与真实 Linux 行为分叉）。
+const BPATH = path.posix;
+
+function isStrictlyUnderDir(candidate: string, parentDir: string): boolean {
+  if (!parentDir || parentDir === '/') return false;
+  const norm = (s: string) => s.replace(/\\/g, '/');
+  const p = norm(parentDir);
+  const c = norm(candidate);
+  const prefix = p.endsWith('/') ? p : `${p}/`;
+  return c.startsWith(prefix);
+}
+
+function safeRealpath(targetPath: string): string {
+  try {
+    const resolved = fs.realpathSync(targetPath);
+    return typeof resolved === 'string' && resolved.length > 0 ? resolved : BPATH.resolve(targetPath);
+  } catch {
+    return BPATH.resolve(targetPath);
+  }
+}
+
+function fileExistsSafe(targetPath: string): boolean {
+  try {
+    return fs.existsSync(targetPath) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Determine the narrowest read-only mount target for an executable (`cmd` or its
+ * realpath) that lives under a masked root (`workDirRoot` or `/tmp`).
+ *
+ * - `.venvs/<venvName>/bin/python` → mounts `.venvs/<venvName>` so `pyvenv.cfg`
+ *   and `site-packages` remain accessible while sibling venvs stay masked.
+ * - `<prefix>/bin/<exe>` → mounts `<prefix>` (when strictly inside the masked
+ *   root and not `.venvs` or `workDirRoot` itself).
+ * - Otherwise mounts the executable path itself.
+ */
+function resolveMaskedExecutableMountTarget(
+  absPath: string,
+  workDirRoot: string,
+  isUnderMaskedRoot: (p: string) => boolean,
+): string {
+  if (workDirRoot && workDirRoot !== '/') {
+    const venvsRoot = BPATH.join(workDirRoot, '.venvs');
+    if (isStrictlyUnderDir(absPath, venvsRoot)) {
+      const rel = BPATH.relative(venvsRoot, absPath);
+      const venvSegment = rel.split('/')[0];
+      if (venvSegment && venvSegment !== '.' && venvSegment !== '..') {
+        return BPATH.join(venvsRoot, venvSegment);
+      }
+    }
+  }
+  const parentDir = BPATH.dirname(absPath);
+  if (BPATH.basename(parentDir) === 'bin') {
+    const prefixDir = BPATH.dirname(parentDir);
+    const venvsRoot = workDirRoot ? BPATH.join(workDirRoot, '.venvs') : '';
+    if (
+      isUnderMaskedRoot(prefixDir) &&
+      prefixDir !== workDirRoot &&
+      prefixDir !== '/tmp' &&
+      prefixDir !== venvsRoot
+    ) {
+      return prefixDir;
+    }
+  }
+  return absPath;
+}
+
 // NETOPT-G P2-2: 测试出口——buildTaskSandboxArgv 的 win32 守卫 / fail-closed
 // 拒绝 / argv 构造分支此前零测试（5 个状态机用例只测 resolveBwrapPath 缓存，
 // 从不经过本函数，"配置了 bwrap 而二进制缺失/平台不符时绝不静默降级直跑"的
@@ -215,6 +305,7 @@ export function buildTaskSandboxArgv(
   cmd: string,
   args: string[],
   cwd: string,
+  options?: TaskSandboxOptions,
 ): { cmd: string; args: string[] } {
   if (config.taskSandbox !== 'bwrap') {
     return { cmd, args };
@@ -231,22 +322,118 @@ export function buildTaskSandboxArgv(
         + '请安装 bubblewrap 或取消 TASK_SANDBOX（fail-closed，不降级沙箱）',
     );
   }
+
+  const wd = BPATH.resolve(cwd);
+  const workDirRoot = config.workDir ? BPATH.resolve(config.workDir) : '';
+  const isUnderMaskedRoot = (p: string): boolean =>
+    isStrictlyUnderDir(p, workDirRoot) || isStrictlyUnderDir(p, '/tmp');
+  const isInsideWd = (p: string): boolean => p === wd || isStrictlyUnderDir(p, wd);
+
+  const bwrapArgs: string[] = [
+    '--die-with-parent',
+    '--unshare-all',
+    '--share-net',
+    '--ro-bind', '/', '/',
+  ];
+
+  // P0 sandbox hardening: immediately after `--ro-bind / /`, mask the entire
+  // executor workDirRoot with a fresh tmpfs so sibling execution directories,
+  // callbacks/, dead-letter/, logs/, .claim-ledger/, .device-identity, and
+  // .git_cache/ are invisible to the task. When workDirRoot lives under `/tmp`
+  // (e.g. default `/tmp/autocodeflow/tasks`), emit `--tmpfs /tmp` BEFORE
+  // `--tmpfs <workDirRoot>` so `--tmpfs /tmp` never overmounts/shadows the
+  // workDirRoot tmpfs mount, and keep both ahead of `--bind <wd> <wd>` and
+  // any `--ro-bind` mounts (matching executor-python/sandbox.py).
+  let tmpMounted = false;
+  if (workDirRoot && workDirRoot !== '/') {
+    if (workDirRoot === '/tmp') {
+      bwrapArgs.push('--tmpfs', '/tmp');
+      tmpMounted = true;
+    } else {
+      if (isStrictlyUnderDir(workDirRoot, '/tmp')) {
+        bwrapArgs.push('--tmpfs', '/tmp');
+        tmpMounted = true;
+      }
+      bwrapArgs.push('--tmpfs', workDirRoot);
+    }
+  }
+  if (!tmpMounted) {
+    bwrapArgs.push('--tmpfs', '/tmp');
+  }
+
+  // Expose ONLY this task's execution workspace read-write.
+  bwrapArgs.push('--bind', wd, wd);
+
+  // Explicitly --ro-bind any task venv / interpreter / per-task NODE_PATH that
+  // resides under a masked root (workDirRoot or /tmp), without re-exposing
+  // sibling tasks or shared executor state.
+  const roBindTargets = new Set<string>();
+  const maybeAddRoBind = (target: string) => {
+    const resolved = BPATH.resolve(target);
+    if (!isUnderMaskedRoot(resolved)) return;
+    if (isInsideWd(resolved)) return;
+    if (resolved === workDirRoot || resolved === '/tmp') return;
+    for (const existing of roBindTargets) {
+      if (resolved === existing || isStrictlyUnderDir(resolved, existing)) return;
+    }
+    roBindTargets.add(resolved);
+  };
+
+  if (BPATH.isAbsolute(cmd)) {
+    const resolvedCmd = BPATH.resolve(cmd);
+    if (isUnderMaskedRoot(resolvedCmd) && !isInsideWd(resolvedCmd)) {
+      maybeAddRoBind(
+        resolveMaskedExecutableMountTarget(resolvedCmd, workDirRoot, isUnderMaskedRoot),
+      );
+    }
+    const realCmd = safeRealpath(resolvedCmd);
+    if (realCmd !== resolvedCmd && isUnderMaskedRoot(realCmd) && !isInsideWd(realCmd)) {
+      maybeAddRoBind(
+        resolveMaskedExecutableMountTarget(realCmd, workDirRoot, isUnderMaskedRoot),
+      );
+    }
+  }
+
+  const nodePathEnv = options?.env?.NODE_PATH;
+  if (typeof nodePathEnv === 'string' && nodePathEnv.length > 0) {
+    for (const segment of nodePathEnv.split(BPATH.delimiter)) {
+      if (!segment) continue;
+      maybeAddRoBind(segment);
+    }
+  }
+
+  for (const roTarget of roBindTargets) {
+    bwrapArgs.push('--ro-bind', roTarget, roTarget);
+  }
+
+  // Mask `<executorRoot>/.env` when present on disk so a sandboxed task cannot
+  // read host executor credentials via the `--ro-bind / /` root filesystem.
+  const executorEnvCandidates = options?.executorRoot
+    ? [BPATH.resolve(options.executorRoot, '.env')]
+    : Array.from(
+        new Set([
+          path.resolve(__dirname, '..', '..', '.env'),
+          path.resolve(__dirname, '.env'),
+        ]),
+      );
+  for (const envPath of executorEnvCandidates) {
+    if (!isInsideWd(envPath) && fileExistsSafe(envPath)) {
+      bwrapArgs.push('--ro-bind', '/dev/null', envPath);
+    }
+  }
+
+  bwrapArgs.push(
+    '--proc', '/proc',
+    '--dev', '/dev',
+    '--chdir', wd,
+    '--',
+    cmd,
+    ...args,
+  );
+
   return {
     cmd: bwrapPath,
-    args: [
-      '--die-with-parent',
-      '--unshare-all',
-      '--share-net',
-      '--ro-bind', '/', '/',
-      '--bind', cwd, cwd,
-      '--tmpfs', '/tmp',
-      '--proc', '/proc',
-      '--dev', '/dev',
-      '--chdir', cwd,
-      '--',
-      cmd,
-      ...args,
-    ],
+    args: bwrapArgs,
   };
 }
 
@@ -293,6 +480,35 @@ export function describeProcessExit(
   };
 }
 
+const FINAL_FLUSH_TIMEOUT_MS = 3_000;
+
+async function flushLogStreamBounded(
+  pusher: LogStreamPusher | null,
+  executionId: string | undefined,
+  phase: string,
+): Promise<void> {
+  if (!pusher) return;
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timeoutHandle = setTimeout(resolve, FINAL_FLUSH_TIMEOUT_MS);
+    timeoutHandle.unref?.();
+  });
+  try {
+    await Promise.race([
+      pusher.finalFlush().catch((err) => {
+        logger.debug(
+          `[runProcess] ${phase} log stream flush failed for execution ${executionId}: ${err}`,
+        );
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+    }
+  }
+}
+
 export function runProcess(
   cmd: string,
   args: string[],
@@ -301,8 +517,14 @@ export function runProcess(
   timeoutSec: number,
   executionId?: string,
   lookupAbortTarget?: AbortTargetLookup,
+  secretValues?: Iterable<string | null | undefined>,
 ): Promise<{ success: boolean; logs: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
+    const redactorNeedles = collectExecutionSecretNeedles(executionId, env, secretValues);
+    const stdoutRedactor = new SecretStreamRedactor(redactorNeedles);
+    const stderrRedactor = new SecretStreamRedactor(redactorNeedles);
+    const errorRedactor = new SecretStreamRedactor(redactorNeedles);
+
     // R6（task-27）：spawn 前最后一次 abort 闸。kill 端点 / 停机 grace-expiry
     // 都可能落在「prepare 的最后一个检查点之后、本进程登记进 runningTaskProcesses
     // 之前」的 async 段里（如 probeToolchain 的 await）——此刻运行表里没有目标，
@@ -322,9 +544,10 @@ export function runProcess(
     // ——bwrap 缺失/平台不支持时拒绝任务，不进入 spawn。
     let argvSpec: { cmd: string; args: string[] };
     try {
-      argvSpec = buildTaskSandboxArgv(cmd, args, cwd);
+      argvSpec = buildTaskSandboxArgv(cmd, args, cwd, { env });
     } catch (sandboxErr) {
-      reject(sandboxErr instanceof Error ? sandboxErr : new Error(String(sandboxErr)));
+      const rawMsg = sandboxErr instanceof Error ? sandboxErr.message : String(sandboxErr);
+      reject(new Error(errorRedactor.scrub(rawMsg)));
       return;
     }
     // W-14 (windows-findings R-08/2.9): on win32 the child must NOT share the
@@ -376,7 +599,7 @@ export function runProcess(
     const stdoutDecoder = new StringDecoder('utf8');
     const stderrDecoder = new StringDecoder('utf8');
 
-    // RT-LOG: Helper to process output into lines and stream them
+    // RT-LOG: Helper to process redacted output into lines and stream them.
     // R164-A1: `stream` 参与 pusher 的残行缓冲归属。stdout/stderr 是两条独立
     // 管道，各自按任意字节边界到达——把两路的半行放进同一个缓冲，stdout 的
     // 残行就会被拼到 stderr 的下一行前面（一行内容张冠李戴）。行号空间仍只有
@@ -393,17 +616,52 @@ export function runProcess(
       }
     };
 
-    proc.stdout.on('data', (d: Buffer) => {
-      const output = stdoutDecoder.write(d);
-      processOutput(output, 'stdout');
-    });
-    proc.stderr.on('data', (d: Buffer) => {
-      const output = stderrDecoder.write(d);
-      processOutput(output, 'stderr');
-    });
+    const onStdoutData = (d: Buffer) => {
+      const decoded = stdoutDecoder.write(d);
+      if (!decoded) return;
+      processOutput(stdoutRedactor.write(decoded), 'stdout');
+    };
+    const onStderrData = (d: Buffer) => {
+      const decoded = stderrDecoder.write(d);
+      if (!decoded) return;
+      processOutput(stderrRedactor.write(decoded), 'stderr');
+    };
+    proc.stdout?.on('data', onStdoutData);
+    proc.stderr?.on('data', onStderrData);
+
+    const flushStreams = () => {
+      // NETOPT-9-8 + R176 + secret redaction: flush trailing partial UTF-8 bytes
+      // through the per-stream redactors, then drain any overlap carry buffer so
+      // all three sinks (logBuffer, appendLog, logStreamPusher) stay aligned.
+      const stdoutTail = stdoutDecoder.end();
+      if (stdoutTail) {
+        processOutput(stdoutRedactor.write(stdoutTail), 'stdout');
+      }
+      processOutput(stdoutRedactor.flush(), 'stdout');
+
+      const stderrTail = stderrDecoder.end();
+      if (stderrTail) {
+        processOutput(stderrRedactor.write(stderrTail), 'stderr');
+      }
+      processOutput(stderrRedactor.flush(), 'stderr');
+    };
 
     const unregister = () => {
       unregisterRunningTaskProcess(executionId ?? `pid-${proc.pid}`);
+    };
+
+    // BUG-PLAT-12: 超时/内存看门狗强杀时摘除 stdout/stderr 的 data 监听并销毁管道，
+    // 防止仍存活的孙进程继续持有 fd 导致句柄泄漏或在终态结算后写入晚到日志。
+    // 保留 error 守卫（见上方 W-24）以免 destroy() 触发未捕获异常。
+    const detachStdio = () => {
+      proc.stdout?.off('data', onStdoutData);
+      proc.stderr?.off('data', onStderrData);
+      if (typeof proc.stdout?.destroy === 'function') {
+        proc.stdout.destroy();
+      }
+      if (typeof proc.stderr?.destroy === 'function') {
+        proc.stderr.destroy();
+      }
     };
 
     // 改动4：timeoutSec=0/Infinity → 不限时，不挂 kill 定时器（setTimeout
@@ -416,20 +674,21 @@ export function runProcess(
             stopMemoryWatchdog();
             stopMemoryWatchdog = null;
           }
-          // RT-LOG: Fire-and-forget final flush of log stream pusher before timeout
-          if (logStreamPusher) {
-            logStreamPusher.finalFlush().catch(err => {
-              logger.debug(`[runProcess] Timeout log stream flush failed for execution ${executionId}: ${err}`);
-            });
-          }
+          detachStdio();
+          flushStreams();
           // B-06: kill the entire process group so child processes spawned by the task are also terminated
           killProcessTree(proc, 'SIGKILL');
+          unregister();
           // Attach collected logs like the close path does — otherwise the
           // failure callback carries no logs and the admin-side full-log
           // backfill (LOG-01) never triggers.
-          const timeoutErr = new Error(`任务执行超时（${timeoutSec}s）`) as Error & { logs: string };
+          const timeoutErr = new Error(
+            errorRedactor.scrub(`任务执行超时（${timeoutSec}s）`),
+          ) as Error & { logs: string };
           timeoutErr.logs = logBuffer.toString();
-          reject(timeoutErr);
+          void flushLogStreamBounded(logStreamPusher, executionId, 'timeout').then(() => {
+            reject(timeoutErr);
+          });
         }, timeoutSec * 1000)
       : null;
 
@@ -454,19 +713,17 @@ export function runProcess(
             stopMemoryWatchdog();
             stopMemoryWatchdog = null;
           }
-          // RT-LOG: Fire-and-forget final flush of log stream pusher before memory limit kill
-          if (logStreamPusher) {
-            logStreamPusher.finalFlush().catch(err => {
-              logger.debug(`[runProcess] Memory watchdog log stream flush failed for execution ${executionId}: ${err}`);
-            });
-          }
+          detachStdio();
+          flushStreams();
           killProcessTree(proc, 'SIGKILL');
           unregister();
           const memErr = new Error(
-            `任务超出了 ${config.taskMemoryLimitMb}MB 的内存上限`,
+            errorRedactor.scrub(`任务超出了 ${config.taskMemoryLimitMb}MB 的内存上限`),
           ) as Error & { logs: string };
           memErr.logs = logBuffer.toString();
-          reject(memErr);
+          void flushLogStreamBounded(logStreamPusher, executionId, 'memory-watchdog').then(() => {
+            reject(memErr);
+          });
         },
       });
     }
@@ -478,55 +735,31 @@ export function runProcess(
         stopMemoryWatchdog = null;
       }
       unregister();
-      // NETOPT-9-8: flush any trailing partial multi-byte sequence buffered
-      // in the decoders so the terminal callback/logs carry the complete
-      // output (end() is a no-op when nothing is buffered).
-      const stdoutTail = stdoutDecoder.end();
-      if (stdoutTail) {
-        logBuffer.append(stdoutTail);
-        if (executionId) appendLog(executionId, stdoutTail);
-        // R176：**第三路 sink 也必须收到这段尾巴**。
-        //
-        // 此前这里只喂 logBuffer / appendLog（回调日志与落盘），漏了实时流的 pusher ⇒
-        // 若进程在多字节字符中间被切断，末行末尾 1-3 字节只出现在终态回调里，
-        // **实时视图那一行是残缺的**（且没有任何标记说明它残缺）。
-        // 三个 sink 必须吃同一份字节，否则「实时流」与「最终日志」在尾部对不上。
-        logStreamPusher?.addOutput(stdoutTail, 'stdout');
-      }
-      const stderrTail = stderrDecoder.end();
-      if (stderrTail) {
-        logBuffer.append(stderrTail);
-        if (executionId) appendLog(executionId, stderrTail);
-        logStreamPusher?.addOutput(stderrTail, 'stderr');
-      }
-      // RT-LOG: Fire-and-forget final flush of log stream pusher before resolving
-      if (logStreamPusher) {
-        logStreamPusher.finalFlush().catch(err => {
-          logger.debug(`[runProcess] Final log stream flush failed for execution ${executionId}: ${err}`);
-        });
-      }
       if (settled) return;
       settled = true;
+      flushStreams();
       // EN-04：signal 形参此前被整个丢弃，SIGKILL(OOM)/SIGSEGV/SIGTERM 与
       // 「用户代码 return 1」逐字同形。可归因的退出原因见 describeProcessExit。
       const outcome = describeProcessExit(code, signal ?? null);
       const exitCode = outcome.exitCode;
-      if (exitCode !== 0) {
-        // Attach logs and exitCode as properties so callers can surface them independently
-        const err = new Error(outcome.message) as Error & {
-          logs: string;
-          exitCode: number | null;
-          signal?: string | null;
-        };
-        (err as any).logs = logBuffer.toString();
-        // 映射不到信号编号时保留 null 语义（runTask 侧 typeof==='number' 判定会
-        // 省略回调里的 exitCode），绝不用 1 冒充。
-        (err as any).exitCode = exitCode;
-        if (signal) (err as any).signal = signal;
-        reject(err);
-      } else {
-        resolve({ success: true, logs: logBuffer.toString(), exitCode });
-      }
+      void flushLogStreamBounded(logStreamPusher, executionId, 'close').then(() => {
+        if (exitCode !== 0) {
+          // Attach logs and exitCode as properties so callers can surface them independently
+          const err = new Error(errorRedactor.scrub(outcome.message)) as Error & {
+            logs: string;
+            exitCode: number | null;
+            signal?: string | null;
+          };
+          (err as any).logs = logBuffer.toString();
+          // 映射不到信号编号时保留 null 语义（runTask 侧 typeof==='number' 判定会
+          // 省略回调里的 exitCode），绝不用 1 冒充。
+          (err as any).exitCode = exitCode;
+          if (signal) (err as any).signal = signal;
+          reject(err);
+        } else {
+          resolve({ success: true, logs: logBuffer.toString(), exitCode });
+        }
+      });
     });
 
     proc.on('error', (err: Error) => {
@@ -536,14 +769,9 @@ export function runProcess(
         stopMemoryWatchdog = null;
       }
       unregister();
-      // RT-LOG: Fire-and-forget final flush of log stream pusher on error
-      if (logStreamPusher) {
-        logStreamPusher.finalFlush().catch(e => {
-          logger.debug(`[runProcess] Error handler log stream flush failed for execution ${executionId}: ${e}`);
-        });
-      }
       if (settled) return;
       settled = true;
+      flushStreams();
       // W-24: surface spawn failures (ENOENT on Windows from an unreachable
       // cwd, incl. >260-char WORK_DIR without LongPathsEnabled) with a hint
       // pointing at the most likely cause + the OS toggle, instead of a bare
@@ -553,9 +781,15 @@ export function runProcess(
           ? '（cwd 路径超过 Windows MAX_PATH（260）——请启用 LongPathsEnabled '
             + '或缩短 WORK_DIR）'
           : '';
-      (err as Error & { logs?: string; exitCode?: number }).logs = logBuffer.toString();
-      (err as Error & { exitCode?: number }).exitCode = -1;
-      reject(new Error(`${err.message}${hint}`));
+      const wrapped = new Error(errorRedactor.scrub(`${err.message}${hint}`)) as Error & {
+        logs?: string;
+        exitCode?: number;
+      };
+      wrapped.logs = logBuffer.toString();
+      wrapped.exitCode = -1;
+      void flushLogStreamBounded(logStreamPusher, executionId, 'error').then(() => {
+        reject(wrapped);
+      });
     });
   });
 }

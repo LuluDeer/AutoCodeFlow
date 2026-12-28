@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Table, Typography, Tag, Button, Input, Select, Space,
-  Empty, Modal, notification, Tooltip, Alert, theme,
+  Empty, Modal, notification, Tooltip, Alert, theme, Checkbox,
 } from 'antd';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
@@ -9,7 +9,7 @@ import { SearchOutlined, FilterOutlined, PlusCircleOutlined } from '@ant-design/
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { type Executor } from '../api/executors';
-import { useExecutorsList, useExecutorGroups, useExecutorRuntimeConfig } from '../api/queries';
+import { useExecutorsList, useExecutorGroups, useExecutorRuntimeConfig, useExecutorsMineList } from '../api/queries';
 // MOBILE-CARD-01：≤768px 强制卡片视图（表格在 375px 不可用，见组件注释）
 import { useIsMobile } from '../hooks/useIsMobile';
 // R30：<1440 收掉分组/资源两列（1024 首屏保住心跳与操作），<1024 再压名称列下限。
@@ -36,6 +36,12 @@ import {
   HEARTBEAT_TIMEOUT_FALLBACK_MS,
   LONG_OFFLINE_BANNER_MS,
 } from '../utils/executorLiveness';
+import { LiveStatusPulse } from '../components/ux';
+import {
+  ExecutorSummaryStrip,
+  enhanceExecutorStatusColumns,
+  isExecutorDegraded,
+} from '../components/executor/ExecutorSummaryStrip';
 // P1-ERRCODE：client 拦截器 reject 的是 err.response?.data || err（errorCode 在
 // 顶层，.response 已剥掉）。复用 sops 的顶层码读取，避免再次读不存在的嵌套路径。
 import { extractApiErrorCode } from './sops/sop-deeplink';
@@ -141,10 +147,15 @@ export function OfflineReasonDiagnosis({
     ? String(consecutiveHeartbeatMisses)
     : t('diagoffline.detail.unknown');
 
+  const isOnlineUnknown = status !== 'offline' && reasonKey === 'unknown';
   return (
     <Space orientation="vertical" size={0} data-testid="diagoffline">
       <Tooltip title={reasonKey === 'unknown' ? t('diagoffline.badge.unknown.tip') : undefined}>
-        <Tag color={info.tone} style={{ marginInlineEnd: 0 }}>{t(info.badgeKey)}</Tag>
+        {isOnlineUnknown ? (
+          <span className="cx-res-status-sub">{t(info.badgeKey)}</span>
+        ) : (
+          <Tag color={info.tone} style={{ marginInlineEnd: 0 }}>{t(info.badgeKey)}</Tag>
+        )}
       </Tooltip>
       {status === 'offline' && (
         <>
@@ -174,11 +185,18 @@ export default function ExecutorListPage() {
   // FEAT-17: TanStack Query 改造——useRequest(30s 轮询) 换 useExecutorsList
   // （refetchInterval 承担轮询节奏；状态翻转通知改由 useEffect 监听数据变化，
   // 语义与原 onSuccess 回调一致：首轮建基线不通知，之后翻转才弹）。
+  // W43-F：「我的设备」开关——仅取当前用户绑定/关联的执行器（后端 lastHeartbeat DESC 稳定排序）。
+  const [mineOnly, setMineOnly] = useState(false);
   const { data, isLoading: loading, error, refetch } = useExecutorsList();
+  const { data: mineData, isLoading: mineLoading, error: mineError, refetch: refetchMine } = useExecutorsMineList({ enabled: mineOnly });
+  const source = mineOnly ? mineData : data;
+  const sourceLoading = mineOnly ? mineLoading : loading;
+  const sourceError = mineOnly ? mineError : error;
+  const sourceRefetch = mineOnly ? refetchMine : refetch;
 
   useEffect(() => {
-    if (!data) return;
-    const executors = data;
+    if (!source) return;
+    const executors = source;
     if (isFirstLoad.current) {
       executors.forEach((ex) => { prevStatusMap.current[ex.id] = ex.status; });
       isFirstLoad.current = false;
@@ -208,7 +226,7 @@ export default function ExecutorListPage() {
     // 语言切换都重建 effect 并重放首轮基线（isFirstLoad 已翻 false 后的
     // 重复通知风险）。刻意不列，勿补。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, notifApi]);
+  }, [source, notifApi]);
 
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
@@ -224,6 +242,8 @@ export default function ExecutorListPage() {
   // DIAG-OFFLINE：按离线原因筛选；unknown 命中 null/undefined（旧执行器未上报），
   // no_heartbeat_409 只在后端真下发该值时动态出现，避免死选项。
   const [offlineReasonFilter, setOfflineReasonFilter] = useState<OfflineReasonFilterValue>();
+  const [showFilters, setShowFilters] = useState(false);
+  const advancedCount = [offlineReasonFilter, modeFilter, mineOnly, groupFilter !== undefined].filter(Boolean).length;
   const [installCmdModal, setInstallCmdModal] = useState(false);
   // UI-07 ①：卡片/表格双视图（localStorage 记忆，读失败回退表格）
   const [viewMode, setViewMode] = useState<ExecutorViewMode>(() => readViewMode(typeof localStorage !== 'undefined' ? localStorage : undefined));
@@ -243,6 +263,8 @@ export default function ExecutorListPage() {
   // ——旧实现只解构 data，错误时整个 Select 被移除且无任何提示。错误态原位
   // 给出重试入口。
   const { data: groups, error: groupsError, refetch: refetchGroups, isFetching: groupsFetching } = useExecutorGroups();
+  // 分组加载失败时直接露出重试，不能把失败提示收进折叠的筛选面板。
+  const allowFilterCollapse = isMobile && !groupsError;
   const [installCmd, setInstallCmd] = useState<{ cmd: string } | null>(null);
   const [cmdLoading, setCmdLoading] = useState(false);
 
@@ -266,8 +288,8 @@ export default function ExecutorListPage() {
     }
   };
 
-  // 稳定引用：data 未变时 executors 身份不变，避免下游 useMemo 每渲染失效
-  const polledExecutors: Executor[] = useMemo(() => data ?? [], [data]);
+  // 稳定引用：source 未变时 executors 身份不变，避免下游 useMemo 每渲染失效
+  const polledExecutors: Executor[] = useMemo(() => source ?? [], [source]);
 
   // UI-07 ④：/metrics/stream executors 段覆盖（状态/CPU/内存/任务数 3s 实时；
   // 断线时覆盖层回退轮询快照——list 接口仍是数据源，SSE 只做覆盖加速）
@@ -316,15 +338,36 @@ export default function ExecutorListPage() {
       (ex.deviceFingerprint?.toLowerCase().includes(needle) ?? false);
     return matchSearch &&
       (!statusFilter || ex.status === statusFilter) &&
-      (!groupFilter || ex.groupName === groupFilter) &&
+      (groupFilter === undefined || (ex.groupName?.trim() ?? '') === groupFilter) &&
       (!modeFilter || dispatchModeOf(ex) === modeFilter) &&
       (!offlineReasonFilter || matchesOfflineReasonFilter(ex.offlineReason, offlineReasonFilter));
   }), [executors, searchText, statusFilter, groupFilter, modeFilter, offlineReasonFilter]);
 
-  const hasFilters = !!(searchText || statusFilter || groupFilter || modeFilter || offlineReasonFilter);
-  const onlineCount = executors.filter(e => e.status === 'online').length;
+  const hasFilters = !!(searchText || statusFilter || advancedCount);
+  const clearFilters = () => {
+    setSearchText('');
+    setStatusFilter(undefined);
+    setGroupFilter(undefined);
+    setModeFilter(undefined);
+    setOfflineReasonFilter(undefined);
+    setMineOnly(false);
+  };
+  const fleetStats = useMemo(() => {
+    let online = 0;
+    let degraded = 0;
+    let runningTasks = 0;
+    for (const ex of executors) {
+      if (ex.status === 'online') {
+        online += 1;
+        if (isExecutorDegraded(ex, heartbeatTimeoutMs)) degraded += 1;
+      }
+      runningTasks += Math.max(0, ex.runningTaskCount ?? 0);
+    }
+    return { online, offline: executors.length - online, degraded, runningTasks };
+  }, [executors, heartbeatTimeoutMs]);
+  const onlineCount = fleetStats.online;
   // P2-3：列表请求失败时数组为空，不能把「加载失败」表达成 0/0 台在线。
-  const statsUnknown = !!error;
+  const statsUnknown = !!sourceError;
 
   // UI-07 ③：选中执行器实体（批量操作条需要 status/appName/address）。
   // P3-3（UI 审计）：选中集合与筛选**解耦修正**——旧实现 selectedExecutors 取自
@@ -355,7 +398,7 @@ export default function ExecutorListPage() {
     writeViewMode(typeof localStorage !== 'undefined' ? localStorage : undefined, mode);
   };
 
-  const { columns: tableColumns, scrollX } = buildExecutorListColumns({
+  const { columns: baseTableColumns, scrollX } = buildExecutorListColumns({
     t,
     token,
     heartbeatTimeoutMs,
@@ -364,9 +407,13 @@ export default function ExecutorListPage() {
     isNarrowTable,
     Diagnosis: OfflineReasonDiagnosis,
   });
+  const tableColumns = useMemo(
+    () => enhanceExecutorStatusColumns(baseTableColumns, t, heartbeatTimeoutMs, OfflineReasonDiagnosis),
+    [baseTableColumns, t, heartbeatTimeoutMs],
+  );
 
   return (
-    <div className="cx-page cx-list-page cx-res-page">
+    <div className="cx-page cx-list-page cx-res-page cx-res-executors">
       {notifContextHolder}
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，安装向导/快速添加进 extra）。
           资源域 V5：页头只留「标题 + 一句话口径 + 主操作」，连接态与视图切换
@@ -394,14 +441,31 @@ export default function ExecutorListPage() {
           </Space>
         }
       />
+      {!statsUnknown && executors.length > 0 && (
+        <ExecutorSummaryStrip
+          t={t}
+          total={executors.length}
+          onlineCount={fleetStats.online}
+          offlineCount={fleetStats.offline}
+          degradedCount={fleetStats.degraded}
+          runningTasks={fleetStats.runningTasks}
+          statusFilter={statusFilter}
+          onToggleStatus={(next) => setStatusFilter((prev) => (prev === next ? undefined : next))}
+        />
+      )}
       {hasLongOffline && (
         <Alert
           type="warning"
           showIcon
-          title={t('execList.online.alert')}
-          // 2026-10-23：告知**自动清理**策略，否则运维不知道这些离线行
-          // 会不会自己消失、还是需要手动清（保留天数可在系统配置里改）。
-          description={t('execList.online.alertDesc')}
+          title={
+            <div className="cx-res-offline-notice">
+              <strong>{t('execList.online.alert')}</strong>
+              <details>
+                <summary>{t('execList.retentionPolicy')}</summary>
+                {t('execList.online.alertDesc')}
+              </details>
+            </div>
+          }
           closable
         />
       )}
@@ -425,19 +489,24 @@ export default function ExecutorListPage() {
         <div className="cx-card-head">
           <div>
             <h2 className="cx-card-title">{t('resPg.execList.panelTitle')}</h2>
-            <p className="cx-card-sub">{t('resPg.execList.panelSub')}</p>
+            {!isMobile && <p className="cx-card-sub">{t('resPg.execList.panelSub')}</p>}
           </div>
           <div className="cx-card-tools">
-            <span className="cx-res-count">
-              {statsUnknown ? t('execList.statsUnknown') : t('resPg.execList.onlineOf', { online: onlineCount, total: executors.length })}
-            </span>
-            {/* UI-07 ④：SSE 连接状态点（live=实时，connecting/reconnecting=30s 轮询兜底） */}
-            <Tooltip title={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}>
-              <span className="cx-chip">
-                <span className={`cx-dot${isLive ? ' cx-dot--live' : ' cx-dot--warn'}`} aria-hidden />
-                {isLive ? t('execList.live') : t('execList.poll')}
+            {hasFilters && !statsUnknown && (
+              <span className="cx-res-count">
+                {t('execList.count', { filtered: filtered.length, total: executors.length })}
               </span>
-            </Tooltip>
+            )}
+            {/* UI-07 ④：SSE 连接状态点（live=实时，connecting/reconnecting=30s 轮询兜底） */}
+            <LiveStatusPulse
+              status={isLive ? 'online' : 'warning'}
+              variant="pill"
+              size="sm"
+              live
+              label={isLive ? t('execList.live') : t('execList.poll')}
+              tooltip={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}
+              testId="executor-live-status-pulse"
+            />
             {/* MOBILE-CARD-01：移动端恒卡片，视图切换无意义故隐藏 */}
             {!isMobile && (
               <span className="cx-res-hint" title={t('resPg.execList.cardHint')}>
@@ -448,9 +517,10 @@ export default function ExecutorListPage() {
         </div>
 
         <div className="cx-toolbar">
-          <div className="cx-toolbar-row">
+          <div className="cx-toolbar-row cx-res-filters">
         <Input
           placeholder={t('execList.searchPlaceholder')}
+          aria-label={t('execList.searchPlaceholder')}
           prefix={<SearchOutlined />}
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
@@ -458,6 +528,7 @@ export default function ExecutorListPage() {
         />
         <Select
           placeholder={t('execList.statusAll')}
+          aria-label={t('execList.statusAll')}
           allowClear style={{ width: 148, maxWidth: '100%' }}
           value={statusFilter}
           onChange={(v) => setStatusFilter(v)}
@@ -472,8 +543,20 @@ export default function ExecutorListPage() {
             // 空列表，用户会以为"没有执行器在忙"而不是"这个筛选没有意义"。
           ]}
         />
+        {allowFilterCollapse && (
+          <Button
+            aria-controls="executor-advanced-filters"
+            aria-expanded={showFilters}
+            icon={<FilterOutlined aria-hidden="true" />}
+            onClick={() => setShowFilters((open) => !open)}
+          >
+            {t('execList.moreFilters')}{advancedCount > 0 && ` (${advancedCount})`}
+          </Button>
+        )}
+        <div id="executor-advanced-filters" className="cx-res-extra-filters" hidden={allowFilterCollapse && !showFilters}>
         <Select
           placeholder={t('diagoffline.filter.all')}
+          aria-label={t('diagoffline.filter.all')}
           allowClear style={{ width: 170, maxWidth: '100%' }}
           value={offlineReasonFilter}
           onChange={(v) => setOfflineReasonFilter(v)}
@@ -482,6 +565,8 @@ export default function ExecutorListPage() {
         />
         <Select
           placeholder={t('execList.dispatchAll')}
+          aria-label={t('execList.dispatchAll')}
+          popupMatchSelectWidth={220}
           allowClear style={{ width: 170, maxWidth: '100%' }}
           value={modeFilter}
           onChange={(v) => setModeFilter(v)}
@@ -491,6 +576,9 @@ export default function ExecutorListPage() {
             { value: 'pull', label: t('execList.dispatchPull') },
           ]}
         />
+        <Checkbox checked={mineOnly} onChange={e => setMineOnly(e.target.checked)}>
+          {t('execList.mineOnly')}
+        </Checkbox>
         {/* P3-11（executor lifecycle audit）：分组拉取失败时筛选器不再静默
             消失——原位给出可重试的错误入口，避免用户误以为执行器都没有分组。 */}
         {groupsError ? (
@@ -510,21 +598,27 @@ export default function ExecutorListPage() {
             // 分组随执行器接入持续增长，键入过滤；label 即组名（大小写不敏感）
             optionFilterProp="label"
             placeholder={t('execList.groupAll')}
+            aria-label={t('execList.groupAll')}
             allowClear style={{ width: 130, maxWidth: '100%' }}
             value={groupFilter}
             onChange={(v) => setGroupFilter(v)}
             suffix={<FilterOutlined />}
-            options={(groups ?? []).map(g => ({ value: g, label: g }))}
+            options={[
+              ...(groups ?? []).map(g => ({ value: g, label: g })),
+              ...(executors.some((ex) => !ex.groupName?.trim())
+                ? [{ value: '', label: t('groupFilter.ungrouped') }] : []),
+            ]}
           />
         )}
+        </div>
             {hasFilters && (
-              <Button size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>{t('execList.clearFilters')}</Button>
+              <Button onClick={clearFilters}>{t('execList.clearFilters')}</Button>
             )}
           </div>
 
-          {/* UI-07 ②：分组聚合条（点击等价 groupFilter；全部执行器均无分组时整条隐藏）。
-              资源域 V5：它是**筛选器的一部分**，留在工具条第二行，不再自成一条横带。 */}
-          <GroupFilterBar executors={executors} value={groupFilter} onChange={setGroupFilter} />
+          <div className="cx-res-group-bar-wrap" hidden={allowFilterCollapse && !showFilters}>
+            <GroupFilterBar executors={executors} value={groupFilter} onChange={setGroupFilter} />
+          </div>
 
           {/* UI-07 ③：批量操作条（ADMIN-only；两视图共享选中集合） */}
           <BatchActionBar
@@ -537,25 +631,15 @@ export default function ExecutorListPage() {
           />
         </div>
 
-        {hasFilters && (
-          <div className="cx-toolbar cx-toolbar--plain">
-            <div className="cx-toolbar-row">
-              <span className="cx-res-count">
-                {t('execList.count', { filtered: filtered.length, total: executors.length })}
-              </span>
-            </div>
-          </div>
-        )}
-
         {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
             （安装命令等写操作失败仍走 Modal.error，语义不变）。错误块与两种视图
             并列，不塞进三元分支（三元每支只能有一个根元素）。 */}
-        {error ? (
+        {sourceError ? (
           <div className="cx-card-body">
             <StateError
-              error={error}
+              error={sourceError}
               title={t('execList.error.title')}
-              onRetry={() => void refetch()}
+              onRetry={() => void sourceRefetch()}
             />
           </div>
         ) : null}
@@ -565,12 +649,12 @@ export default function ExecutorListPage() {
             「没有数据」；表格分支只有 antd 内建 spinner，与全站列表页形态不一致。
             数据到达后（含轮询拍）不再进此分支，筛选/空态语义不变。 */}
         <div className={effectiveViewMode === 'card' ? 'cx-card-body' : 'cx-card-body cx-card-body--table'}>
-      {loading && !error && executors.length === 0 ? (
+      {sourceLoading && !sourceError && executors.length === 0 ? (
         <PageSkeleton variant="table" rows={6} />
       ) : effectiveViewMode === 'card' ? (
         <ExecutorCardGrid
           executors={filtered}
-          loadError={error}
+          loadError={sourceError}
           emptyDescription={hasFilters ? t('execList.empty.noMatch') : t('execList.empty.none')}
           selectedIds={selectedRowKeys}
           onToggleSelect={toggleSelect}
@@ -585,7 +669,7 @@ export default function ExecutorListPage() {
           // 机群确空给 ADMIN 安装入口
           emptyExtra={
             hasFilters ? (
-              <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>
+              <Button type="link" size="small" onClick={clearFilters}>
                 {t('execList.clearFilters')}
               </Button>
             ) : isAdmin ? (
@@ -599,7 +683,7 @@ export default function ExecutorListPage() {
           rowKey="id"
           columns={tableColumns}
           dataSource={filtered}
-          loading={loading}
+          loading={sourceLoading}
           // UI 打磨：补齐 scroll.x（固定列合计 956 含弹性列最小宽；心跳列 120→136）。
           // R30：紧凑 700 / 窄屏 600，均在 1024/820 内容宽内，不再把心跳/操作推到屏外。
           scroll={{ x: scrollX }}
@@ -608,10 +692,10 @@ export default function ExecutorListPage() {
           rowSelection={{ selectedRowKeys, onChange: (keys) => setSelectedRowKeys(keys as string[]) }}
           pagination={{ pageSize: 20, showTotal: (t2) => t('execList.table.count', { count: t2 }) }}
           locale={{
-            emptyText: error ? null : hasFilters ? (
+            emptyText: sourceError ? null : hasFilters ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('execList.empty.noMatch')}>
                 {/* B-7：与卡片空态同一复位口径（含分组筛选） */}
-                <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>
+                <Button type="link" size="small" onClick={clearFilters}>
                   {t('execList.clearFilters')}
                 </Button>
               </Empty>

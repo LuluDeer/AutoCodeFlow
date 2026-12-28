@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 946 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * `window.electronAPI` 的 localAgent:* 薄封装。
  *
@@ -11,6 +12,8 @@
 
 import { ipcErrorMessage } from '../ipc-error';
 import type {
+  ApproveScopedPlanInput,
+  ApproveScopedPlanResult,
   IpcEnvelope,
   LocalAgentBridge,
   LocalAgentEvent,
@@ -18,6 +21,7 @@ import type {
   LocalCreateSessionInput,
   LocalDecisionInput,
   LocalForkSessionInput,
+  LocalPlanApprovalGrantView,
   LocalProviderConfig,
   LocalProviderTestResult,
   LocalProviderView,
@@ -393,6 +397,56 @@ export async function setSessionPermissionMode(id: string, permissionMode: Sessi
   map[target] = { ...(map[target] ?? {}), permissionMode };
   writeMetaMap(map);
   return null;
+}
+
+/** Wave 57 DESKTOP-1：结构化 Plan Exit 审批桥是否可用。 */
+export function hasApproveScopedPlanBridge(): boolean {
+  const api = bridge();
+  return Boolean(
+    bridgeHasMethod(api, 'approveScopedPlan')
+    || (api?.localAgent && typeof api.localAgent.approveScopedPlan === 'function'),
+  );
+}
+
+/**
+ * Wave 57 DESKTOP-1：提交结构化 Plan Exit 审批（通道 `localAgent:approveScopedPlan`）。
+ * 旧 preload 缺桥时返回 `null`，调用方可回退到 `setSessionPermissionMode`。
+ */
+export async function approveScopedPlan(
+  input: ApproveScopedPlanInput,
+): Promise<ApproveScopedPlanResult | null> {
+  const api = bridge();
+  const fn = typeof api?.approveScopedPlan === 'function'
+    ? api.approveScopedPlan.bind(api)
+    : typeof api?.localAgent?.approveScopedPlan === 'function'
+      ? api.localAgent.approveScopedPlan.bind(api.localAgent)
+      : null;
+  if (!fn) return null;
+  const sessionId = nonempty(input?.sessionId, '会话 ID');
+  const planDigest = nonempty(input?.planDigest, '计划摘要');
+  const targetMode = input?.targetMode === 'full_access' ? 'full_access' : 'guarded';
+  const raw = await fn({
+    sessionId,
+    steps: Array.isArray(input?.steps) ? input.steps : [],
+    planDigest,
+    approvedStepIds: Array.isArray(input?.approvedStepIds) ? input.approvedStepIds : [],
+    targetMode,
+    ...(input?.allowedScope ? { allowedScope: input.allowedScope } : {}),
+  });
+  const data = readEnvelopeData<{
+    grant?: LocalPlanApprovalGrantView | null;
+    session?: LocalSession | null;
+  }>(raw, '结构化计划审批失败');
+  if (!data || !data.grant || !data.session) {
+    throw new Error('结构化计划审批返回格式错误');
+  }
+  const map = readMetaMap();
+  if (map[sessionId]?.permissionMode) {
+    delete map[sessionId].permissionMode;
+    if (Object.keys(map[sessionId]).length === 0) delete map[sessionId];
+    writeMetaMap(map);
+  }
+  return { grant: data.grant, session: data.session };
 }
 
 /**

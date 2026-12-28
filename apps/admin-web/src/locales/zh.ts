@@ -12,6 +12,65 @@
 // 不要再写回本文件（本文件只做合并）。历史片段文件（diagfail.* / diagoffline.* /
 // diaginbox.* / diagwb.* / resourcepages.*）的词条已并入各单元；若在片段文件里新增键，
 // __tests__/first-paint-no-unused-vendor.test.ts 的「片段键 ⊆ 单元键」守卫会点名。
+import employeeGoals from './groups/employeeGoals.zh';
+import triggerRuns from './groups/triggerRuns.zh';
+import memoryHub from './groups/memoryHub.zh';
+import delegations from './groups/delegations.zh';
+import knowledgeBase from './groups/knowledgeBase.zh';
+import myCredentials from './groups/myCredentials.zh';
+import skillHub from './groups/skillHub.zh';
+import workbenchPrefs from './groups/workbenchPrefs.zh';
+import offboarding from './groups/offboarding.zh';
+import aiFallback from './groups/aiFallback.zh';
+import mcpServers from './groups/mcpServers.zh';
+import a2aCallbacks from './groups/a2aCallbacks.zh';
+import employeeDigests from './groups/employeeDigests.zh';
+import approvalCenter from './groups/approvalCenter.zh';
+import agentAutonomy from './groups/agentAutonomy.zh';
+import oncall from './groups/oncall.zh';
+import approvalIm from './groups/approvalIm.zh';
+import aiOps from './groups/aiOps.zh';
+import notificationPrefs from './groups/notificationPrefs.zh';
+import agentPlan from './groups/agentPlan.zh';
+import assetTransfers from './groups/assetTransfers.zh';
+import runPresets from './groups/runPresets.zh';
+import myTodo from './groups/myTodo.zh';
+import workbenchPins from './groups/workbenchPins.zh';
+import llmGateway from './groups/llmGateway.zh';
+import memoryGov from './groups/memoryGov.zh';
+import changeLedger from './groups/changeLedger.zh';
+import bulkOps from './groups/bulkOps.zh';
+import employeeDuty from './groups/employeeDuty.zh';
+import automationRules from './groups/automationRules.zh';
+import shiftRoster from './groups/shiftRoster.zh';
+import skillRecommend from './groups/skillRecommend.zh';
+import approvalDelegations from './groups/approvalDelegations.zh';
+import agentQuality from './groups/agentQuality.zh';
+import accessReviews from './groups/accessReviews.zh';
+import approvalCosign from './groups/approvalCosign.zh';
+import executorNetworkPolicies from './groups/executorNetworkPolicies.zh';
+import kbRetrieval from './groups/kbRetrieval.zh';
+import scim from './groups/scim.zh';
+import loopGuard from './groups/loopGuard.zh';
+import modelRouting from './groups/modelRouting.zh';
+import llmGatewaySpend from './groups/llmGatewaySpend.zh';
+import kbShares from './groups/kbShares.zh';
+import incidentPostmortems from './groups/incidentPostmortems.zh';
+import eventFilter from './groups/eventFilter.zh';
+import evalCandidatePool from './groups/evalCandidatePool.zh';
+import dataRetention from './groups/dataRetention.zh';
+import costAttribution from './groups/costAttribution.zh';
+import globalSearch from './groups/globalSearch.zh';
+import docReview from './groups/docReview.zh';
+import privacy from './groups/privacy.zh';
+import kbIngest from './groups/kbIngest.zh';
+import kbIngestSchedules from './groups/kbIngestSchedules.zh';
+import guardrails from './groups/guardrails.zh';
+import agentEvals from './groups/agentEvals.zh';
+import complianceChecks from './groups/complianceChecks.zh';
+import personalAutomations from './groups/personalAutomations.zh';
+import personalAutomationSchedules from './groups/personalAutomationSchedules.zh';
+import operationQuality from './groups/operationQuality.zh';
 import shell from './groups/shell.zh';
 import shared from './groups/shared.zh';
 import rest from './groups/rest.zh';
@@ -50,6 +109,7 @@ import agentSessions from './groups/agentSessions.zh';
 import inbox from './groups/inbox.zh';
 import orchestration from './groups/orchestration.zh';
 import costReport from './groups/costReport.zh';
+import appAuthz from './groups/appAuthz.zh';
 
 export default {
   ...shell,
@@ -90,4 +150,64 @@ export default {
   ...inbox,
   ...orchestration,
   ...costReport,
+  ...appAuthz,
+  ...employeeGoals,
+  ...triggerRuns,
+  ...memoryHub,
+  ...delegations,
+  ...knowledgeBase,
+  ...myCredentials,
+  ...skillHub,
+  ...workbenchPrefs,
+  ...offboarding,
+  ...aiFallback,
+  ...mcpServers,
+  ...a2aCallbacks,
+  ...employeeDigests,
+  ...approvalCenter,
+  ...agentAutonomy,
+  ...oncall,
+  ...approvalIm,
+  ...aiOps,
+  ...notificationPrefs,
+  ...agentPlan,
+  ...assetTransfers,
+  ...runPresets,
+  ...myTodo,
+  ...workbenchPins,
+  ...llmGateway,
+  ...memoryGov,
+  ...changeLedger,
+  ...bulkOps,
+  ...employeeDuty,
+  ...automationRules,
+  ...shiftRoster,
+  ...skillRecommend,
+  ...approvalDelegations,
+  ...agentQuality,
+  ...accessReviews,
+  ...llmGatewaySpend,
+  ...modelRouting,
+  ...loopGuard,
+  ...scim,
+  ...kbRetrieval,
+  ...executorNetworkPolicies,
+  ...approvalCosign,
+  ...kbShares,
+  ...incidentPostmortems,
+  ...eventFilter,
+  ...evalCandidatePool,
+  ...dataRetention,
+  ...costAttribution,
+  ...globalSearch,
+  ...docReview,
+  ...privacy,
+  ...kbIngest,
+  ...kbIngestSchedules,
+  ...guardrails,
+  ...agentEvals,
+  ...complianceChecks,
+  ...personalAutomations,
+  ...personalAutomationSchedules,
+  ...operationQuality,
 } as const;

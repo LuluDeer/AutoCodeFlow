@@ -628,7 +628,7 @@ describeWithPg("P4 dispatch worker（真实 PG · queued 消费 + 手动触发�
     expect(transport.dispatchAgentNode).not.toHaveBeenCalled();
   });
 
-  it("缺预算：skipped budget_required，node_run 仍 queued，零 agent_run / span", async () => {
+  it("缺预算（reserved=0）：终态 blocked + sla_at + 一条 decision span，零 agent_run", async () => {
     const s = await seedNodeRun({
       reserved: "0.0000",
       snapshot: { workItemId: randomUUID() },
@@ -638,15 +638,18 @@ describeWithPg("P4 dispatch worker（真实 PG · queued 消费 + 手动触发�
     expect(result.started).toEqual([]);
     expect(result.failed).toEqual([]);
     expect(result.skipped).toEqual([
-      { nodeRunId: s.nodeRunId, reason: "budget_required" },
+      { nodeRunId: s.nodeRunId, reason: "budget_exhausted" },
     ]);
     const rows = (await exec(
-      `SELECT "state","started_at" AS "startedAt" FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
+      `SELECT "state","started_at" AS "startedAt","sla_at" AS "slaAt" FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
       [s.nodeRunId],
-    )) as Array<{ state: string; startedAt: Date | null }>;
-    expect(rows[0]).toMatchObject({ state: "queued", startedAt: null });
+    )) as Array<{ state: string; startedAt: Date | null; slaAt: Date | null }>;
+    // P0-2：预算耗尽不再是「静默滞留 queued」——收敛到 blocked（必带 sla_at），并留一条 trace。
+    expect(rows[0].state).toBe("blocked");
+    expect(rows[0].startedAt).toBeNull();
+    expect(rows[0].slaAt).not.toBeNull();
     expect(await countForNode("agent_run", s.nodeRunId)).toBe(0);
-    expect(await countForNode("orchestration_trace_span", s.nodeRunId)).toBe(0);
+    expect(await countForNode("orchestration_trace_span", s.nodeRunId)).toBe(1);
     expect(transport.dispatchAgentNode).not.toHaveBeenCalled();
   });
 

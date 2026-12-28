@@ -24,7 +24,15 @@ interface FakeState {
   /** R289：capabilities 注册表假行；缺省空数组 = 查不到能力行。 */
   capabilities?: any[];
   capabilityQueryFails?: boolean;
+  /** W40-2：employee_quota_layer 假行（scope / scopeId / rules）。 */
+  quotaRows?: any[];
+  /** W40-2：配额行取数失败（验证 fail-open 与 details 归因）。 */
+  quotaQueryFails?: boolean;
+  /** W40-2：按层用量桶（缺省全零）。 */
+  quotaUsage?: { user?: any; employee?: any; node?: any };
 }
+
+const ZERO_USAGE = { today: 0, last30Days: 0, active: 0 };
 
 function matchWhere(row: any, where: any): boolean {
   for (const [key, value] of Object.entries(where ?? {})) {
@@ -68,6 +76,28 @@ function makeService(state: FakeState) {
     findBySessionId: jest.fn(async (sessionId: string) => {
       return state.threads.find((row) => row.sessionId === sessionId) ?? null;
     }),
+    // W40-2：三层用量聚合（只有该层命中配额规则时才会被调用）。
+    aggregateUserQuotaUsage: jest.fn(
+      async () => state.quotaUsage?.user ?? ZERO_USAGE,
+    ),
+    aggregateEmployeeQuotaUsage: jest.fn(
+      async () => state.quotaUsage?.employee ?? ZERO_USAGE,
+    ),
+    aggregateNodeQuotaUsage: jest.fn(
+      async () => state.quotaUsage?.node ?? ZERO_USAGE,
+    ),
+  };
+  // W40-2：employee_quota_layer 只读仓储（服务用 DataSource.getRepository 现取）。
+  const quotaRepo: any = {
+    find: jest.fn(async ({ where }: any) => {
+      if (state.quotaQueryFails) {
+        throw new Error("employee_quota_layer unavailable");
+      }
+      const targets = Array.isArray(where) ? where : [where];
+      return (state.quotaRows ?? []).filter((row) =>
+        targets.some((target: any) => matchWhere(row, target)),
+      );
+    }),
   };
   const dataSource: any = {
     query: jest.fn(async (sql: string, params: unknown[]) => {
@@ -83,6 +113,7 @@ function makeService(state: FakeState) {
       }
       return [];
     }),
+    getRepository: jest.fn(() => quotaRepo),
   };
   const service = new EmployeeEvaluationService(
     employeeRepo,
@@ -92,7 +123,7 @@ function makeService(state: FakeState) {
     threadService,
     dataSource,
   );
-  return { service, auditActionRepo, dataSource, threadService };
+  return { service, auditActionRepo, dataSource, threadService, quotaRepo };
 }
 
 function baseState(): FakeState {
@@ -803,5 +834,96 @@ describe("parseSubjectPrincipal", () => {
     expect(parseSubjectPrincipal("user:abc")).toEqual({ kind: "invalid" });
     expect(parseSubjectPrincipal("")).toEqual({ kind: "invalid" });
     expect(parseSubjectPrincipal(null)).toEqual({ kind: "invalid" });
+  });
+});
+
+/**
+ * W40-2（X-16）：Q 配额层的输入装配。
+ *
+ * 断言的是「装配」而不是判定矩阵（判定矩阵在 employee-scope-evaluator.spec.ts）：
+ * ① 三层键只查一次库；② 无行 / 规则全空时零用量查询、决策与 details 逐字不变；
+ * ③ 命中配置时把「层 + 用量」交给纯函数，deny 能带出 scopeId；
+ * ④ 取数失败 fail-open，只留 details.quotaLookupFailed。
+ */
+describe("EmployeeEvaluationService：Q 配额层输入装配（W40-2）", () => {
+  it("一次查询取三层键；无配额行 ⇒ 不聚合用量、details 无配额键", async () => {
+    const state = baseState();
+    const { service, quotaRepo, threadService } = makeService(state);
+
+    const result = await service.evaluate(params());
+
+    expect(result.decision).toBe("allow");
+    expect(quotaRepo.find).toHaveBeenCalledTimes(1);
+    expect(quotaRepo.find.mock.calls[0][0].where).toEqual([
+      { scope: "user", scopeId: "12" },
+      { scope: "employee", scopeId: "emp-1" },
+      { scope: "node", scopeId: "node-1" },
+    ]);
+    expect(threadService.aggregateUserQuotaUsage).not.toHaveBeenCalled();
+    expect(threadService.aggregateEmployeeQuotaUsage).not.toHaveBeenCalled();
+    expect(threadService.aggregateNodeQuotaUsage).not.toHaveBeenCalled();
+    expect(result.details.quotaScope).toBeUndefined();
+    expect("quotaLookupFailed" in result.details).toBe(false);
+  });
+
+  it("node 层超限 ⇒ deny QUOTA_LAYER_EXCEEDED 且 details 带 scopeId（只聚合命中层）", async () => {
+    const state = baseState();
+    state.quotaRows = [
+      { scope: "node", scopeId: "node-1", rules: { dailyRuns: 1 } },
+    ];
+    state.quotaUsage = { node: { today: 1, last30Days: 1, active: 0 } };
+    const { service, threadService } = makeService(state);
+
+    const result = await service.evaluate(params());
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+    expect(result.details.quotaScope).toBe("node");
+    expect(result.details.quotaScopeId).toBe("node-1");
+    expect(result.details.quotaRule).toBe("dailyRuns");
+    expect(result.details.quotaUsed).toBe(1);
+    expect(threadService.aggregateNodeQuotaUsage).toHaveBeenCalledWith(
+      "node-1",
+    );
+    // 只有配置了规则的层才聚合用量：user / employee 无行不查。
+    expect(threadService.aggregateUserQuotaUsage).not.toHaveBeenCalled();
+    expect(threadService.aggregateEmployeeQuotaUsage).not.toHaveBeenCalled();
+  });
+
+  it("行存在但规则全空（rules={}）⇒ 与无行等价：零用量查询、不拦", async () => {
+    const state = baseState();
+    state.quotaRows = [{ scope: "employee", scopeId: "emp-1", rules: {} }];
+    const { service, threadService } = makeService(state);
+
+    const result = await service.evaluate(params());
+
+    expect(result.decision).toBe("allow");
+    expect(threadService.aggregateEmployeeQuotaUsage).not.toHaveBeenCalled();
+  });
+
+  it("取数失败 ⇒ fail-open：决策不变、details.quotaLookupFailed=true（不伪装成超限）", async () => {
+    const state = baseState();
+    state.quotaQueryFails = true;
+    const { service } = makeService(state);
+
+    const result = await service.evaluate(params());
+
+    expect(result.decision).toBe("allow");
+    expect(result.reasonCode).toBeNull();
+    expect(result.details.quotaLookupFailed).toBe(true);
+  });
+
+  it("系统主体路径不接配额：不查配额行（user 主体才读三层键）", async () => {
+    const state = baseState();
+    const { service, quotaRepo } = makeService(state);
+
+    await service.evaluateSystemEmployeeRun({
+      employeeId: "emp-1",
+      projectId: "42",
+      capabilityKey: "notify.send",
+      audit: false,
+    } as any);
+
+    expect(quotaRepo.find).not.toHaveBeenCalled();
   });
 });

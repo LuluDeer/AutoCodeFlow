@@ -1,31 +1,23 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { Table,
+import {
+  Table,
   Button,
-  Space,
-  Modal,
   Form,
   Input,
-  Select,
   Tag,
   Popconfirm,
   Card,
   Empty,
-  Typography,
   Switch,
   Tooltip,
   Pagination,
-  theme } from 'antd';
+  theme,
+} from 'antd';
 import { message } from '../utils/toast';
 // MODAL-01：命令式确认弹窗走主题化出口（暗色主题/locale 语境，与 toast 同源动机）
 import { Modal as confirmModal } from '../utils/modal';
-import {
-  PlusOutlined,
-  SearchOutlined,
-  LockOutlined,
-  DeleteOutlined,
-  EditOutlined,
-} from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, LockOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi, type User, type CreateUserDto, type UpdateUserDto } from '../api/users';
 import { isFormValidationError, showApiError } from '../utils/error';
@@ -39,25 +31,35 @@ import { useTranslation } from 'react-i18next';
 // 刷新、后退、分享链接不再丢状态。
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
-import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
-import {
-  PASSWORD_MIN_LENGTH,
-  PASSWORD_POLICY_PATTERN,
-} from '../utils/passwordPolicy';
 import StateError from '../components/StateError';
 import PageSkeleton from '../components/PageSkeleton';
 // 重置密码弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
 import ResetPasswordModal from './user-management/ResetPasswordModal';
 // R346：离职入口+弹窗整体外提（本页只逐行接线，见组件头注的 250px 列宽约束）
-import UserOffboardingModal, {
-  UserOffboardingTrigger,
-} from '../components/users/UserOffboardingModal';
+import UserOffboardingModal, { UserOffboardingTrigger } from '../components/users/UserOffboardingModal';
+// R40-S11：交接报告抽屉（独立 offboarding i18n 单元，挂载点用 UnitBoundary 包裹）
+import OffboardingReportDrawer from './user-management/offboarding/OffboardingReportDrawer';
+// 棘轮收敛：新建/编辑弹窗外提到 offboarding 目录（纯展示组件，页面只接线）
+import UserCreateEditModal from './user-management/offboarding/UserCreateEditModal';
+import {
+  buildCreateUserPayload,
+  buildUpdateUserPayload,
+  buildUserDepartmentColumn,
+  readUserDepartment,
+} from './user-management/userDepartment';
+import UnitBoundary from '../i18n/UnitBoundary';
 // R348：批量导入入口+三步向导自包含（页面只接一个组件与成功后失效）
 import UserImportModal from '../components/users/UserImportModal';
+// W43-H：本地文件访问授权只读入口（按钮 + 抽屉，状态自持，页面只接线一行）
+import LocalFileAccessEntry from './user-management/local-file-access/LocalFileAccessEntry';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
-import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
+import {
+  LIST_TABLE_NARROW_HIDDEN_KEYS,
+  useListTableCompact,
+  useListTableNarrow,
+} from './task-list/useListTableCompact';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
@@ -68,11 +70,9 @@ import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
 import './user-management/user-management.css';
 
-const { Option } = Select;
-
 const ROLE_COLORS: Record<string, string> = {
-  admin: 'red',
-  user: 'blue',
+  admin: 'blue',
+  user: 'default',
 };
 
 const ROLE_LABELS = (t: (k: string) => string): Record<string, string> => ({
@@ -110,15 +110,11 @@ function UserActiveSwitch(props: {
   const { user, busy, isSelf, onToggle } = props;
   const sw = (
     <Switch
-      size="small"
+      size="default"
       checked={user.isActive !== false}
       loading={busy}
       disabled={isSelf}
-      aria-label={
-        user.isActive === false
-          ? t('users.action.enable')
-          : t('users.action.disable')
-      }
+      aria-label={user.isActive === false ? t('users.action.enable') : t('users.action.disable')}
       onChange={(checked) => onToggle(user, checked)}
     />
   );
@@ -131,7 +127,7 @@ function UserActiveSwitch(props: {
   );
 }
 
-const USER_COMPACT_HIDDEN_KEYS = new Set(['email', 'role']);
+const USER_COMPACT_HIDDEN_KEYS = new Set(['email', 'role', 'department']);
 
 /** AR-381-06：<1024 再收「创建时间」；列过滤与页面 state 解耦，避免主函数体变长。 */
 function visibleUserColumns<T extends { key?: unknown }>(columns: T[], narrow: boolean): T[] {
@@ -166,15 +162,13 @@ export default function UserManagementPage() {
   const [resetPwdForm] = Form.useForm();
   // R346：弹窗状态放页面根部（行内组件在 fixed-right 单元格重挂载时不丢）
   const [offboardingUser, setOffboardingUser] = useState<User | null>(null);
+  // R40-S11：交接报告抽屉状态（离职成功后自动打开，亦可按用户回看历史报告）。
+  const [reportUser, setReportUser] = useState<User | null>(null);
 
   // SECURITY §3.1：两张表单各自的强度计实时读密码字段（字段级订阅，
   // 不让整页跟着每次击键重渲染）。
-  const formWatchedPassword = Form.useWatch('password', createForm) as
-    | string
-    | undefined;
-  const resetPwdWatchedPassword = Form.useWatch('newPassword', resetPwdForm) as
-    | string
-    | undefined;
+  const formWatchedPassword = Form.useWatch('password', createForm) as string | undefined;
+  const resetPwdWatchedPassword = Form.useWatch('newPassword', resetPwdForm) as string | undefined;
 
   const roleLabels = ROLE_LABELS(t);
 
@@ -201,8 +195,7 @@ export default function UserManagementPage() {
   const outOfRange = page > 1 && total > 0 && users.length === 0;
   // 分页器 current 不直接吐越界 page：antd 只做视觉夹取、不触发 onChange，
   // 数据到达后由下方 effect 真正钳到末页（出口兜底仍是 totalPages 不可用时保持原值）。
-  const displayPage =
-    totalPages !== undefined && totalPages >= 1 && page > totalPages ? totalPages : page;
+  const displayPage = totalPages !== undefined && totalPages >= 1 && page > totalPages ? totalPages : page;
 
   // URL-SYNC-02（审计 P2）：双向同步——外部深链/前进后退现在会真正生效。
   // 此前只有「初始值读 URL + 单向回写」，组件已挂载时改 URL 会被回写抹掉。
@@ -211,11 +204,18 @@ export default function UserManagementPage() {
   useUrlStateSync(
     { page, pageSize, q: debouncedSearch },
     { page: 1, pageSize: DEFAULT_PAGE_SIZE, q: '' },
-    { page: (v) => setPage(parsePage(v)), pageSize: (v) => setPageSize(parsePageSize(v)), q: setSearchText },
+    {
+      page: (v) => setPage(parsePage(v)),
+      pageSize: (v) => setPageSize(parsePageSize(v)),
+      q: setSearchText,
+    },
   );
 
   // Reset to page 1 when search text changes（后端按新 search 重新分页）
-  const handleSearch = (val: string) => { setSearchText(val); setPage(1); };
+  const handleSearch = (val: string) => {
+    setSearchText(val);
+    setPage(1);
+  };
 
   const createMutation = useMutation({
     mutationFn: (dto: CreateUserDto) => usersApi.create(dto),
@@ -231,8 +231,7 @@ export default function UserManagementPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, dto }: { id: number; dto: UpdateUserDto }) =>
-      usersApi.update(id, dto),
+    mutationFn: ({ id, dto }: { id: number; dto: UpdateUserDto }) => usersApi.update(id, dto),
     onSuccess: () => {
       message.success(t('users.updated'));
       queryClient.invalidateQueries({ queryKey: ['users'] });
@@ -249,8 +248,7 @@ export default function UserManagementPage() {
   // 属主闸（owner_inactive）拒绝。两个即时失效面都写进了禁用确认文案。
   // 成功后失效 ['users']：状态列 Tag 与开关即时回正（口径同 create/update）。
   const setActiveMutation = useMutation({
-    mutationFn: ({ id, isActive }: { id: number; isActive: boolean }) =>
-      usersApi.update(id, { isActive }),
+    mutationFn: ({ id, isActive }: { id: number; isActive: boolean }) => usersApi.update(id, { isActive }),
     // i18n-key-check：t() 只收静态字面量键（动态键须登记 baseline）——
     // 按方向拆成静态调用而不是三元串键。
     onSuccess: (_data, vars) => {
@@ -286,7 +284,10 @@ export default function UserManagementPage() {
         cancelText: t('users.cancel'),
         onOk: async () => {
           try {
-            await setActiveMutation.mutateAsync({ id: user.id, isActive: false });
+            await setActiveMutation.mutateAsync({
+              id: user.id,
+              isActive: false,
+            });
           } catch {
             /* toast 已由 onError 呈现 */
           }
@@ -324,8 +325,7 @@ export default function UserManagementPage() {
    * `queryClient.invalidateQueries({ queryKey: ['users'] })`，否则该列会静默滞后。
    */
   const resetPwdMutation = useMutation({
-    mutationFn: ({ id, password }: { id: number; password: string }) =>
-      usersApi.update(id, { password }),
+    mutationFn: ({ id, password }: { id: number; password: string }) => usersApi.update(id, { password }),
     onSuccess: () => {
       message.success(t('users.pwdReset'));
       setResetPwdModalOpen(false);
@@ -349,6 +349,7 @@ export default function UserManagementPage() {
         username: user.username,
         email: user.email,
         role: user.role,
+        department: readUserDepartment(user) ?? undefined,
       });
       setCreateModalOpen(true);
     },
@@ -366,14 +367,9 @@ export default function UserManagementPage() {
         .validateFields()
         .then((values) => {
           if (editing) {
-            const dto: UpdateUserDto = {
-              username: values.username,
-              email: values.email,
-              role: values.role,
-            };
-            updateMutation.mutate({ id: editing.id, dto });
+            updateMutation.mutate({ id: editing.id, dto: buildUpdateUserPayload(values, editing) });
           } else {
-            createMutation.mutate(values as CreateUserDto);
+            createMutation.mutate(buildCreateUserPayload(values));
           }
         })
         .catch((err: unknown) => {
@@ -401,13 +397,19 @@ export default function UserManagementPage() {
     resetPwdSubmitLockRef.current = true;
     try {
       // UI-15：校验 rejection 有消费方，非校验异常兜底 toast（同 handleCreateSubmit）。
-      await resetPwdForm.validateFields().then((values) => {
-        if (!resetPwdUser) return;
-        resetPwdMutation.mutate({ id: resetPwdUser.id, password: values.newPassword });
-      }).catch((err: unknown) => {
-        if (isFormValidationError(err)) return;
-        showApiError(err, t('users.submitFail'));
-      });
+      await resetPwdForm
+        .validateFields()
+        .then((values) => {
+          if (!resetPwdUser) return;
+          resetPwdMutation.mutate({
+            id: resetPwdUser.id,
+            password: values.newPassword,
+          });
+        })
+        .catch((err: unknown) => {
+          if (isFormValidationError(err)) return;
+          showApiError(err, t('users.submitFail'));
+        });
     } finally {
       resetPwdSubmitLockRef.current = false;
     }
@@ -415,10 +417,9 @@ export default function UserManagementPage() {
 
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
-  // S3（R8）：1024 内容宽 762，六列 1070 会内部横滚 308px。
-  // <1440 只保留用户名/状态/创建时间/操作；邮箱/角色收进紧凑模式，≥1440 全部恢复。
+  // 紧凑表将邮箱和角色并入用户名单元，避免隐藏主要识别信息。
   const isCompactTable = useListTableCompact();
-  // AR-381-06：<1024 第二档——820 内容宽 698，再收「创建时间」（720→540）。
+  // <1024 时再收起创建时间列。
   const isNarrowTable = useListTableNarrow();
 
   // 桌面端：越界 page 数据到达后钳到末页（antd 分页器只视觉夹取、不触发 onChange，
@@ -429,62 +430,99 @@ export default function UserManagementPage() {
     }
   }, [isMobile, page, totalPages]);
 
+  const renderStatus = (record: User) => (
+    <div className="user-status" role="group" aria-label={`${record.username} · ${t('users.col.status')}`}>
+      <UserActiveSwitch
+        user={record}
+        busy={setActiveMutation.isPending && setActiveMutation.variables?.id === record.id}
+        isSelf={record.id === currentUserId}
+        onToggle={toggleActive}
+      />
+      <span>{record.isActive === false ? t('users.status.disabled') : t('users.status.active')}</span>
+    </div>
+  );
+
+  // 所有入口在桌面和手机上使用同一顺序；危险操作独立成组，确认与在途状态不分叉。
+  const renderActions = (record: User) => (
+    <div className="user-row-actions" role="group" aria-label={`${record.username} · ${t('users.col.actions')}`}>
+      <Button type="link" size="small" icon={<EditOutlined aria-hidden />} onClick={() => openEdit(record)}>
+        {t('users.action.edit')}
+      </Button>
+      <Button type="link" size="small" icon={<LockOutlined aria-hidden />} onClick={() => handleResetPwd(record)}>
+        {t('users.action.resetPwd')}
+      </Button>
+      <LocalFileAccessEntry user={record} />
+      <div className="user-destructive-actions">
+        <Popconfirm
+          title={t('users.deleteConfirm')}
+          description={t('users.deleteConfirmDesc', { name: record.username })}
+          onConfirm={() => deleteMutation.mutate(record.id)}
+          okText={t('users.action.delete')}
+          cancelText={t('users.cancel')}
+          okButtonProps={{ danger: true }}
+        >
+          <Button
+            type="text"
+            size="small"
+            danger
+            icon={<DeleteOutlined aria-hidden />}
+            loading={deleteMutation.isPending && deleteMutation.variables === record.id}
+          >
+            {t('users.action.delete')}
+          </Button>
+        </Popconfirm>
+        <UserOffboardingTrigger
+          user={record}
+          isSelf={record.id === currentUserId}
+          onClick={() => setOffboardingUser(record)}
+        />
+      </div>
+    </div>
+  );
+
   const columns = [
     {
       title: t('users.col.username'),
       dataIndex: 'username',
       key: 'username',
-      width: 160,
+      width: isCompactTable ? 160 : 148,
+      render: (text: string, record: User) => (
+        <div className="user-identity">
+          <strong>{text}</strong>
+          {isCompactTable && <span>{roleLabels[record.role] ?? record.role}</span>}
+          {isCompactTable && record.email && <span>{record.email}</span>}
+        </div>
+      ),
+    },
+    {
+      title: t('users.col.email'),
+      dataIndex: 'email',
+      key: 'email',
+      width: 188,
       ellipsis: true,
-      render: (text: string) => <strong>{text}</strong>,
+      render: (text: string) => renderEmailCell(text, token.colorTextQuaternary),
     },
-{
-        title: t('users.col.email'),
-        dataIndex: 'email',
-        key: 'email',
-        width: 250,
-        ellipsis: true,
-        render: (text: string) => renderEmailCell(text, token.colorTextQuaternary),
-    },
+    buildUserDepartmentColumn(t, token.colorTextQuaternary),
     {
       title: t('users.col.role'),
       dataIndex: 'role',
       key: 'role',
-      width: 100,
+      width: 128,
       render: (role: string) => renderRoleTag(role, roleLabels),
     },
     {
-      // P1-1：状态列补行内启用/禁用开关（对齐 TaskListPage 行内启停形态）。
-      // 开关与 Tag 并排：Tag 是状态展示（口径不变），Switch 是操作入口——
-      // 两者读同一字段，状态天然一致；成功后统一失效 ['users'] 回正。
+      // 文字和开关共用同一份服务端状态，不只靠颜色区分。
       title: t('users.col.status'),
       dataIndex: 'isActive',
       key: 'isActive',
       width: 130,
-      render: (isActive: boolean | undefined, record: User) => (
-        <Space size={6}>
-          <UserActiveSwitch
-            user={record}
-            busy={
-              setActiveMutation.isPending &&
-              setActiveMutation.variables?.id === record.id
-            }
-            isSelf={record.id === currentUserId}
-            onToggle={toggleActive}
-          />
-          {isActive === false ? (
-            <Tag color="orange">{t('users.status.disabled')}</Tag>
-          ) : (
-            <Tag color="green">{t('users.status.active')}</Tag>
-          )}
-        </Space>
-      ),
+      render: (_: unknown, record: User) => renderStatus(record),
     },
     {
       title: t('users.col.createdAt'),
       dataIndex: 'createdAt',
       key: 'createdAt',
-      width: 180,
+      width: isCompactTable ? 160 : 170,
       // 空/非法值由 formatDateTime 统一兜底为 '—'（原 hour12:false 收敛进共享
       // 设施后，en 界面回到 en-US 惯用的 12 小时 AM/PM 排版，与其它已统一页面一致）
       render: (v: string) => formatDateTime(v),
@@ -492,42 +530,9 @@ export default function UserManagementPage() {
     {
       title: t('users.col.actions'),
       key: 'actions',
-      // UI 打磨：编辑/重置密码/删除三个带文字按钮合计 ~230px，原无宽度与
-      // email 列抢空间导致按钮组换行；fixed right + scroll.x 成对。
-      // R17 task-68：真机实测三个按钮的 Space 实际 245px，240px 的列宽让
-      // 行内内容溢出 5px，表格 scrollWidth=1065 > width=1060——滚到最右时
-      // fixed-end 与容器右缘正好差这 5px。列宽改 250（留 5px 余量），
-      // scroll.x 同步 1060→1070（六列固定宽合计 1070）。
-      width: 250,
+      width: isCompactTable ? 250 : 262,
       fixed: 'right' as const,
-      render: (_: unknown, record: User) => (
-        // R346：四个入口挤在固定 250px 操作列——统一收紧 Space/内边距，
-        // 离职入口走图标「更多」菜单（文字项在弹层，不占列宽）。
-        <Space size={4}>
-          <Button type="link" size="small" icon={<EditOutlined />} style={{ paddingInline: 0 }} onClick={() => openEdit(record)}>
-            {t('users.action.edit')}
-          </Button>
-          <Button type="link" size="small" icon={<LockOutlined />} style={{ paddingInline: 0 }} onClick={() => handleResetPwd(record)}>
-            {t('users.action.resetPwd')}
-          </Button>
-          <Popconfirm
-            title={t('users.deleteConfirm')}
-            description={t('users.deleteConfirmDesc', { name: record.username })}
-            onConfirm={() => deleteMutation.mutate(record.id)}
-            okText={t('users.action.delete')}
-            cancelText={t('users.cancel')}
-            okButtonProps={{ danger: true }}
-          >
-            {/* 防重复提交+在途反馈：删除请求飞行中该行按钮置 loading（antd loading
-                同时禁用点击），避免连点触发第二次 remove（第二次必然 404 报错噪音）。
-                口径对齐 ProjectsPage 成员移除按钮（mutation.variables 精确到行）。 */}
-            <Button type="link" size="small" danger icon={<DeleteOutlined />} style={{ paddingInline: 0 }} loading={deleteMutation.isPending && deleteMutation.variables === record.id}>
-              {t('users.action.delete')}
-            </Button>
-          </Popconfirm>
-          <UserOffboardingTrigger user={record} isSelf={record.id === currentUserId} onClick={() => setOffboardingUser(record)} />
-        </Space>
-      ),
+      render: (_: unknown, record: User) => renderActions(record),
     },
   ];
 
@@ -543,23 +548,19 @@ export default function UserManagementPage() {
       <PageHeader
         title={t('users.title')}
         description={t('users.description')}
-        extra={<><Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('users.create')}</Button><UserImportModal onImported={() => queryClient.invalidateQueries({ queryKey: ['users'] })} /></>}
+        extra={
+          <>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              {t('users.create')}
+            </Button>
+            <UserImportModal onImported={() => queryClient.invalidateQueries({ queryKey: ['users'] })} />
+          </>
+        }
       />
 
-      {error ? (
-        <StateError
-          error={error}
-          title={t('users.error.title')}
-          onRetry={() => void refetch()}
-        />
-      ) : null}
+      {error ? <StateError error={error} title={t('users.error.title')} onRetry={() => void refetch()} /> : null}
 
-      <section className="cx-card">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('users.title')}</h2>
-          </div>
-        </div>
+      <section className="cx-card" aria-label={t('users.title')}>
         {/* 搜索与表格同卡：此前搜索框单独占一条（页头下方一块裸控件），
             与「一页一个面板 + 工具条」的骨架不一致。 */}
         <div className="cx-toolbar">
@@ -567,6 +568,7 @@ export default function UserManagementPage() {
             <Input
               className="cx-toolbar-search"
               placeholder={t('users.searchPlaceholder')}
+              aria-label={t('users.searchPlaceholder')}
               prefix={<SearchOutlined />}
               allowClear
               value={searchText}
@@ -576,220 +578,120 @@ export default function UserManagementPage() {
         </div>
         <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
-            /* MOBILE-CARD-01：≤768px 卡片列表——6 列定宽表格在 375px 需横向滚动。
-               卡片按首查信息组织：用户名+角色·状态 / 邮箱 / 创建时间 / 操作。 */
-            <div className="cx-mobile-cards" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
+            <div className="cx-mobile-cards">
               {users.length === 0 ? (
-                error ? null : isLoading
-                  ? <PageSkeleton variant="table" rows={4} />
-                  : <Empty
-                      image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description={debouncedSearch ? t('users.empty.noMatch') : outOfRange ? t('users.empty.outOfRange', { count: total }) : t('users.empty.none')}
-                    >
-                      {outOfRange ? <Button type="primary" onClick={() => setPage(1)}>{t('users.backToFirstPage')}</Button> : null}
-                    </Empty>
+                error ? null : isLoading ? (
+                  <PageSkeleton variant="table" rows={4} />
+                ) : (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      debouncedSearch
+                        ? t('users.empty.noMatch')
+                        : outOfRange
+                          ? t('users.empty.outOfRange', { count: total })
+                          : t('users.empty.none')
+                    }
+                  >
+                    {outOfRange ? (
+                      <Button type="primary" onClick={() => setPage(1)}>
+                        {t('users.backToFirstPage')}
+                      </Button>
+                    ) : null}
+                  </Empty>
+                )
               ) : (
                 users.map((record: User) => (
                   <Card key={record.id} size="small">
-                    <div className="user-card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <Typography.Text strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{record.username}</Typography.Text>
-                      <Space size={4} className="user-card-tags">
-                        <Tag color={ROLE_COLORS[record.role] ?? 'default'} style={{ marginInlineEnd: 0 }}>{roleLabels[record.role] ?? record.role}</Tag>
-                        {record.isActive === false
-                          ? <Tag color="orange" style={{ marginInlineEnd: 0 }}>{t('users.status.disabled')}</Tag>
-                          : <Tag color="green" style={{ marginInlineEnd: 0 }}>{t('users.status.active')}</Tag>}
-                      </Space>
+                    <div className="user-card-head">
+                      <strong>{record.username}</strong>
+                      {renderStatus(record)}
                     </div>
-                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                      {record.email || '—'}
+                    <div className="user-card-email">{record.email || '—'}</div>
+                    <div className="user-card-meta">
+                      {renderRoleTag(record.role, roleLabels)}
+                      <span>{t('users.col.createdAt_colon')}{formatDateTime(record.createdAt)}</span>
                     </div>
-                    <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                      {t('users.col.createdAt_colon')}{formatDateTime(record.createdAt)}
-                    </div>
-                    <div className="user-card-actions" style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
-                      {/* P1-1：卡片同款启用/禁用开关——MOBILE-CARD-01 功能对等口径，
-                          与桌面共用 UserActiveSwitch（确认弹窗/自禁置灰逻辑单源） */}
-                      <UserActiveSwitch
-                        user={record}
-                        busy={
-                          setActiveMutation.isPending &&
-                          setActiveMutation.variables?.id === record.id
-                        }
-                        isSelf={record.id === currentUserId}
-                        onToggle={toggleActive}
-                      />
-                      <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>
-                        {t('users.action.edit')}
-                      </Button>
-                      <Button type="link" size="small" icon={<LockOutlined />} onClick={() => handleResetPwd(record)}>
-                        {t('users.action.resetPwd')}
-                      </Button>
-                      <Popconfirm
-                        title={t('users.deleteConfirm')}
-                        description={t('users.deleteConfirmDesc', { name: record.username })}
-                        onConfirm={() => deleteMutation.mutate(record.id)}
-                        okText={t('users.action.delete')}
-                        cancelText={t('users.cancel')}
-                        okButtonProps={{ danger: true }}
-                      >
-                        {/* 同桌面口径：删除在途该行按钮 loading（防重复提交） */}
-                        <Button type="link" size="small" danger icon={<DeleteOutlined />}
-                          loading={deleteMutation.isPending && deleteMutation.variables === record.id}>
-                          {t('users.action.delete')}
-                        </Button>
-                      </Popconfirm>
-                      <UserOffboardingTrigger user={record} isSelf={record.id === currentUserId} onClick={() => setOffboardingUser(record)} />
-                    </div>
+                    {renderActions(record)}
                   </Card>
                 ))
               )}
               {/* 移动端分页入口：此前卡片列表无任何翻页入口（深链越界后无法离开）。
                   与 ProjectsPage 同款「至少一个入口」口径；与桌面共用 page 状态。 */}
               {users.length > 0 && (
-                <Pagination size="small" current={displayPage} pageSize={pageSize} total={total} showSizeChanger={false}
-                  onChange={(p, ps) => { setPage(p); setPageSize(parsePageSize(ps)); }}
-                  style={{ alignSelf: 'flex-end' }} />
+                <Pagination
+                  size="small"
+                  current={displayPage}
+                  pageSize={pageSize}
+                  total={total}
+                  showSizeChanger={false}
+                  onChange={(p, ps) => {
+                    setPage(p);
+                    setPageSize(parsePageSize(ps));
+                  }}
+                  style={{ alignSelf: 'flex-end' }}
+                />
               )}
             </div>
           ) : (
-          <Table
-            rootClassName="cx-table-scroll"
-            rowKey="id"
-            columns={tableColumns}
-            dataSource={users}
-            // UI 打磨：loading 直传——此前恒 false，refetch 期间无任何反馈；
-            // emptyText 首屏骨架保留（UI-08 语义不变）
-            loading={isLoading}
-            // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
-            // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
-            // S3（R8）：紧凑四列（160+130+180+250=720）在 1024 内容宽内，无内部横滚。
-            scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 720 : 1070 }}
-            pagination={error ? false : {
-              current: displayPage,
-              pageSize,
-              total,
-              showSizeChanger: true,
-              showTotal: (totalCount) =>
-                t('users.count', { count: totalCount }),
-              onChange: (p, ps) => {
-                setPage(p);
-                // pageSize 与初始 state/URL 同步同一口径：antd 的 size changer
-                // 只给合法值，但这里仍走 clamp，杜绝任何入口绕过 1..100。
-                setPageSize(parsePageSize(ps));
-              },
-            }}
-            locale={{
-              // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin；读失败时
-              // 由上方 StateError 说明，不再同时渲染「暂无用户」制造假空态。
-              // 越界（有数据但当前页无行）单独文案：不能与「共 N 条」同屏矛盾。
-              emptyText: error ? null : isLoading
-                ? <PageSkeleton variant="table" rows={4} />
-                : (debouncedSearch
-                  ? t('users.empty.noMatch')
-                  : outOfRange
-                    ? t('users.empty.outOfRange', { count: total })
-                    : t('users.empty.none')),
-            }}
-          />
+            <Table
+              rootClassName="cx-table-scroll"
+              rowKey="id"
+              columns={tableColumns}
+              dataSource={users}
+              // UI 打磨：loading 直传——此前恒 false，refetch 期间无任何反馈；
+              // emptyText 首屏骨架保留（UI-08 语义不变）
+              loading={isLoading}
+              // 与各档固定列总宽配对；1440px 展开侧栏的可用宽度约 1170。
+              scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 700 : 1166 }}
+              pagination={
+                error
+                  ? false
+                  : {
+                      current: displayPage,
+                      pageSize,
+                      total,
+                      showSizeChanger: true,
+                      showTotal: (totalCount) => t('users.count', { count: totalCount }),
+                      onChange: (p, ps) => {
+                        setPage(p);
+                        // pageSize 与初始 state/URL 同步同一口径：antd 的 size changer
+                        // 只给合法值，但这里仍走 clamp，杜绝任何入口绕过 1..100。
+                        setPageSize(parsePageSize(ps));
+                      },
+                    }
+              }
+              locale={{
+                // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin；读失败时
+                // 由上方 StateError 说明，不再同时渲染「暂无用户」制造假空态。
+                // 越界（有数据但当前页无行）单独文案：不能与「共 N 条」同屏矛盾。
+                emptyText: error ? null : isLoading ? (
+                  <PageSkeleton variant="table" rows={4} />
+                ) : debouncedSearch ? (
+                  t('users.empty.noMatch')
+                ) : outOfRange ? (
+                  t('users.empty.outOfRange', { count: total })
+                ) : (
+                  t('users.empty.none')
+                ),
+              }}
+            />
           )}
         </div>
       </section>
 
-      <Modal
-        title={editing ? t('users.modal.edit') : t('users.modal.create')}
+      <UserCreateEditModal
         open={createModalOpen}
-        onOk={handleCreateSubmit}
+        editing={!!editing}
+        form={createForm}
+        password={formWatchedPassword}
+        submitting={createMutation.isPending || updateMutation.isPending}
+        onSubmit={handleCreateSubmit}
         onCancel={() => {
           setCreateModalOpen(false);
           createForm.resetFields();
         }}
-        confirmLoading={createMutation.isPending || updateMutation.isPending}
-        okText={editing ? t('users.ok.save') : t('users.ok.create')}
-        cancelText={t('users.cancel')}
-        destroyOnHidden
-      >
-        <Form
-          form={createForm}
-          layout="vertical"
-          style={{ marginTop: 16 }}
-          autoComplete="off"
-        >
-          <Form.Item
-            name="username"
-            label={t('users.field.username')}
-            rules={[
-              { required: true, message: t('users.field.usernameRequired') },
-              { min: 2, message: t('users.field.usernameMin') },
-              // F-18（UIAUDIT P3-11）：镜像后端 CreateUserDto @MaxLength(128)
-              // （entity DB-006 varchar(128)），超限不再提交后才吃裸 400。
-              { max: 128, message: t('users.field.usernameMax') },
-            ]}
-          >
-            <Input placeholder={t('users.field.usernamePlaceholder')} />
-          </Form.Item>
-          {!editing && (
-            <>
-              <Form.Item
-                name="password"
-                label={t('users.field.password')}
-                // SECURITY §3.1：此前这里内联 `/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)
-                // (?=.*[^a-zA-Z\d])/`——**比后端更严**（多要求小写字母），会拒绝
-                // 后端本可接受的密码（如 ADMIN2026!）。现统一走 utils/passwordPolicy
-                // 的单条合取正则（后端策略的语义镜像，由守卫逐字符核验）。
-                rules={[
-                  { required: true, message: t('users.field.passwordRequired') },
-                  { min: PASSWORD_MIN_LENGTH, message: t('users.field.passwordMin') },
-                  {
-                    pattern: PASSWORD_POLICY_PATTERN,
-                    message: t('users.field.passwordPattern'),
-                  },
-                ]}
-              >
-                <Input.Password
-                  placeholder={t('users.field.passwordPlaceholder')}
-                  autoComplete="new-password"
-                />
-              </Form.Item>
-              {/* 实时强度 + 逐条规则清单（不合规时明确告知"提交会被后端拒绝"） */}
-              <div style={{ marginTop: -16, marginBottom: 12 }}>
-                <PasswordStrengthMeter
-                  password={(formWatchedPassword as string | undefined) ?? ''}
-                  idPrefix="pwd-create"
-                />
-              </div>
-            </>
-          )}
-          <Form.Item
-            name="email"
-            label={t('users.field.email')}
-            // P1-4（生产审查）：与后端契约对齐（admin-api users DTO）——
-            // create-user.dto.ts 的 email 为 @IsEmail() 必填（此前新建态零校验，
-            // 必填拦截只弹原始 400 toast）；update-user.dto.ts 是
-            // PartialType(CreateUserDto)：选填，但填了必须格式合法。
-            rules={
-              editing
-                ? [{ type: 'email', message: t('users.field.emailInvalid') }]
-                : [
-                    { required: true, message: t('users.field.emailRequired') },
-                    { type: 'email', message: t('users.field.emailInvalid') },
-                  ]
-            }
-          >
-            {/* 新建态后端必填，「选填」占位符只在编辑态成立 */}
-            <Input placeholder={editing ? t('users.field.emailPlaceholder') : undefined} type="email" />
-          </Form.Item>
-          <Form.Item
-            name="role"
-            label={t('users.field.role')}
-            initialValue="user"
-          >
-            <Select>
-              <Option value="user">{t('users.role.user')}</Option>
-              <Option value="admin">{t('users.role.admin')}</Option>
-            </Select>
-          </Form.Item>
-        </Form>
-      </Modal>
+      />
 
       <ResetPasswordModal
         open={resetPwdModalOpen}
@@ -807,7 +709,12 @@ export default function UserManagementPage() {
       <UserOffboardingModal
         user={offboardingUser}
         onClose={() => setOffboardingUser(null)}
+        onOffboarded={(u) => setReportUser(u)}
       />
+
+      <UnitBoundary unit="offboarding">
+        <OffboardingReportDrawer user={reportUser} onClose={() => setReportUser(null)} />
+      </UnitBoundary>
     </div>
   );
 }

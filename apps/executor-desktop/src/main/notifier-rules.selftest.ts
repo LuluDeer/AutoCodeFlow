@@ -1,4 +1,5 @@
 /**
+ * ALLOW: 通知合并桶/点击定位/隐私投影同属一条规则面，C2 的 sessionId 透传断言必须与既有 T1 合并桶断言同批跑；拆分属独立测试重构任务。
  * DSK-04 self-check for notifier-rules.ts（node:assert，无测试框架，
  * 对齐 path-domain/updater selftest 形态）。
  * notifier-rules.ts 是纯 Node 模块（仅依赖 path-domain.ts），可在裸 Node
@@ -11,6 +12,7 @@ import ts from 'typescript';
 import * as notifierRulesModule from './notifier-rules';
 import * as uiLanguageModule from './ui-language';
 import * as uiTextsModule from './ui-texts';
+import * as employeeAttentionModule from './acf-console/employee-attention';
 import {
   TASK_NAME_MAX_LEN,
   META_KNOWN_LIMIT,
@@ -99,7 +101,10 @@ function loadNotifierModule(): {
     getUiLanguage: ((() => string | undefined) | null);
     onOpenStatusCallback: (() => void) | null;
     onOpenWorkbenchCallback: ((payload?: { sessionId: string }) => void) | null;
+    onOpenEmployeeCallback: ((payload?: { sessionId: string }) => void) | null;
     notifyLocalSessionAttention: (payload: unknown) => void;
+    notifyEmployeeAttention: (notice: unknown) => void;
+    isSuppressed: (now?: Date) => boolean;
     getLastFailure: () => { reason: string; time: number } | null;
     setEnabled: (enabled: boolean) => void;
     setQuietHours: (cfg: { enabled: boolean; start: string; end: string }) => void;
@@ -133,6 +138,7 @@ function loadNotifierModule(): {
     if (spec === './notifier-rules') return notifierRulesModule;
     if (spec === './ui-language') return uiLanguageModule;
     if (spec === './ui-texts') return uiTextsModule;
+    if (spec === './acf-console/employee-attention') return employeeAttentionModule;
     throw new Error(`notifier selftest: unmocked dependency ${spec}`);
   });
   return mod.exports as ReturnType<typeof loadNotifierModule>;
@@ -796,6 +802,126 @@ function r30NotificationTitlePrivacySelftest(): void {
   assert.ok(!allLogs().includes('异常标题') && !allLogs().includes('sk-abcdefgh12345678'), 'R30 发送异常日志不得含标题/凭据');
 }
 
+/**
+ * C1：数字员工待办通知分支 —— 真 Notifier.notifyEmployeeAttention 的文案 /
+ * target / 合并键 / 点击路由 / 开关+静默抑制。
+ */
+function employeeAttentionNotificationSelftest(): void {
+  const notifierModule = loadNotifierModule(); FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let employeeClicks = 0;
+  let statusClicks = 0;
+  notifier.onOpenEmployeeCallback = () => { employeeClicks += 1; };
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+
+  const notice = {
+    kind: 'approval' as const,
+    key: 'approval:apr-emp-1',
+    approvalKey: 'apr-emp-1',
+    sessionId: 's-emp-1',
+    employeeName: '小王',
+  };
+  notifier.notifyEmployeeAttention(notice);
+  assert.equal(FakeNotification.instances.length, 1, '员工待审批弹一条通知');
+  const n = FakeNotification.instances[0];
+  assert.ok(n.title.includes('待审批'), '标题是通用待审批文案');
+  assert.ok(n.body.includes('小王'), '正文带员工名');
+  assert.ok(!n.body.includes('apr-emp-1') && !n.body.includes('s-emp-1'), '正文不带 approvalKey / sessionId');
+  n.click();
+  assert.equal(employeeClicks, 1, '点击走 onOpenEmployeeCallback');
+  assert.equal(statusClicks, 0, '不回落状态窗');
+
+  notifier.notifyEmployeeAttention(notice);
+  assert.equal(FakeNotification.instances.length, 1, '同会话同 kind 在合并窗口内复用同一条');
+  assert.equal(FakeNotification.instances[0].shown, 2, '合并后再次 show');
+  notifier.notifyEmployeeAttention({ ...notice, sessionId: 's-emp-2' });
+  assert.equal(FakeNotification.instances.length, 2, '不同会话不合并');
+  notifier.notifyEmployeeAttention({ ...notice, kind: 'stalled' });
+  assert.equal(FakeNotification.instances.length, 3, '同会话不同 kind 不合并');
+
+  // 敏感员工名 ⇒ 通用文案（不把路径/凭据带进锁屏可见面）
+  const sensitive = new notifierModule.Notifier();
+  sensitive.getUiLanguage = () => 'zh';
+  sensitive.notifyEmployeeAttention({ ...notice, sessionId: 's-emp-3', employeeName: '/Users/me/secret' });
+  assert.equal(FakeNotification.instances.length, 4);
+  assert.ok(!FakeNotification.instances[3].body.includes('/Users/me/secret'), '敏感员工名被丢弃');
+
+  // 静默时段：不弹
+  FakeNotification.reset(); const quiet = new notifierModule.Notifier();
+  quiet.getUiLanguage = () => 'zh';
+  const now = new Date(); const hh = (h: number) => `${String(h % 24).padStart(2, '0')}:00`;
+  quiet.setQuietHours({ enabled: true, start: hh(now.getHours()), end: hh(now.getHours() + 2) });
+  assert.equal(quiet.isSuppressed(), true, '静默时段内 isSuppressed=true');
+  quiet.notifyEmployeeAttention(notice);
+  assert.equal(FakeNotification.instances.length, 0, '静默时段抑制员工通知');
+
+  // 开关关闭：不弹
+  quiet.setQuietHours({ enabled: false, start: '22:00', end: '08:00' });
+  assert.equal(quiet.isSuppressed(), false, '关闭静默后 isSuppressed=false');
+  quiet.setEnabled(false); assert.equal(quiet.isSuppressed(), true, '开关关闭 isSuppressed=true');
+  quiet.notifyEmployeeAttention(notice); assert.equal(FakeNotification.instances.length, 0, '开关关闭抑制员工通知');
+}
+
+/**
+ * C2（Wave 30）：员工待办通知点击必须落到**具体会话**。
+ *
+ * 覆盖四条口径：① 无参老回调仍被正常调用（实参被忽略）；② 带 sessionId 时逐字到达；
+ * ③ 合并窗口内重复通知仍从桶里取到该会话、换会话不串（coalesceKey 含 sessionId）；
+ * ④ 空/坏形状按零实参调用（不猜、不拼占位 id）。
+ */
+function employeeAttentionFocusSelftest(): void {
+  const notifierModule = loadNotifierModule(); FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  const received: Array<{ sessionId: string } | undefined> = [];
+  notifier.onOpenEmployeeCallback = (payload) => { received.push(payload); };
+
+  const base = {
+    kind: 'approval' as const,
+    key: 'approval:apr-focus-1',
+    approvalKey: 'apr-focus-1',
+    employeeName: '小李',
+  };
+  const first = '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+  const second = 'aa11bb22-cc33-4d44-8e55-ff6677889900';
+
+  // ② 逐字到达
+  notifier.notifyEmployeeAttention({ ...base, sessionId: first });
+  assert.equal(FakeNotification.instances.length, 1, 'C2: 先弹一条员工通知');
+  FakeNotification.instances[0].click();
+  assert.deepEqual(received[0], { sessionId: first }, 'C2: 点击把 sessionId 逐字交给注入方');
+
+  // ③ 同会话重复通知（合并窗口内）：复用同一条，点击仍从桶里取到该会话 id
+  notifier.notifyEmployeeAttention({ ...base, sessionId: first });
+  assert.equal(FakeNotification.instances.length, 1, 'C2: 同会话同 kind 在合并窗口内复用同一条');
+  assert.equal(FakeNotification.instances[0].shown, 2, 'C2: 合并路径会再 show 一次');
+  FakeNotification.instances[0].click();
+  assert.deepEqual(received[1], { sessionId: first }, 'C2: 合并后点击仍带该会话 id（桶里现取）');
+
+  // ③' 换会话 = 换合并键：不合并，各自的点击带各自的 id（绝不串会话）
+  notifier.notifyEmployeeAttention({ ...base, sessionId: second });
+  assert.equal(FakeNotification.instances.length, 2, 'C2: coalesceKey 含 sessionId，换会话不合并');
+  FakeNotification.instances[1].click();
+  assert.deepEqual(received[2], { sessionId: second }, 'C2: 第二条通知只定位到它自己的会话');
+
+  // ④ 空串 / 坏形状：零实参调用，不发送定位
+  const newest = () => FakeNotification.instances[FakeNotification.instances.length - 1];
+  notifier.notifyEmployeeAttention({ ...base, sessionId: '' });
+  newest().click();
+  assert.equal(received[3], undefined, 'C2: 空 sessionId 不得传定位参数');
+  notifier.notifyEmployeeAttention({ ...base, sessionId: 123 as unknown as string });
+  newest().click();
+  assert.equal(received[4], undefined, 'C2: 非字符串 sessionId 不得传定位参数');
+
+  // ① 无参老回调：带 payload 时仍被调用一次（实参被忽略），行为不变
+  let legacyCalls = 0;
+  notifier.onOpenEmployeeCallback = () => { legacyCalls += 1; };
+  notifier.notifyEmployeeAttention({ ...base, sessionId: first });
+  FakeNotification.instances[0].click();
+  assert.equal(legacyCalls, 1, 'C2: 无参老回调仍然可用');
+}
+
 function main(): void {
   localSessionAttentionSelftest();
   localSessionFailedSelftest();
@@ -803,6 +929,8 @@ function main(): void {
   r24WorkbenchDeepLinkSelftest();
   r30NotificationTitlePrivacySelftest();
   notifierFailureSelftest();
+  employeeAttentionNotificationSelftest();
+  employeeAttentionFocusSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

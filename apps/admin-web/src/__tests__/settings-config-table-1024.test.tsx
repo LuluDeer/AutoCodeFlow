@@ -110,7 +110,6 @@ const configFixture = [
     description: '运行时模式',
     valueType: 'string' as const,
     isSecret: false,
-    tag: 'runtime',
     createdAt: '2026-08-31T00:00:00.000Z',
     updatedAt: '2026-09-01T00:00:00.000Z',
   },
@@ -121,7 +120,6 @@ const configFixture = [
     description: '调度器领导锁 TTL(秒)',
     valueType: 'number' as const,
     isSecret: false,
-    tag: 'scheduler',
     createdAt: '2026-08-31T00:00:00.000Z',
     updatedAt: '2026-09-01T00:00:00.000Z',
   },
@@ -170,34 +168,34 @@ afterEach(() => {
 });
 
 describe('AR-02 档位纯函数', () => {
-  it('宽档（≥1200）：列宽与改动前逐列一致，scroll.x=820', () => {
+  it('宽档（≥1200）：5 列布局（移除死列 tag 后重分配宽度），scroll.x=820', () => {
     const layout = configTableLayout('wide');
     expect(layout.widths).toEqual(CONFIG_TABLE_WIDTHS_WIDE);
-    expect(layout.widths).toEqual({ key: 220, value: 180, type: 80, tag: 100, actions: 120 });
+    expect(layout.widths).toEqual({ key: 260, value: 220, type: 100, actions: 120 });
     expect(layout.hideSecondary).toBe(false);
     expect(layout.scrollX).toBe(820);
   });
 
-  it('紧凑档（900–1199）：6 列全留，scroll.x=704 且放得进 1024 内容区（764）', () => {
+  it('紧凑档（900–1199）：5 列全留，scroll.x=620 且放得进 1024 内容区（764）', () => {
     const layout = configTableLayout('compact');
     expect(layout.widths).toEqual(CONFIG_TABLE_WIDTHS_COMPACT);
     expect(layout.hideSecondary).toBe(false);
-    expect(layout.scrollX).toBe(704);
+    expect(layout.scrollX).toBe(620);
     // 1024×768 真 Chromium 实测内容区 764（R9 矩阵）
     expect(layout.scrollX).toBeLessThanOrEqual(764);
     // 定宽合计 + 说明列下限 = scroll.x（说明列是唯一无 width 的弹性列）
     const fixed = layout.widths.key + layout.widths.value + layout.widths.type
-      + layout.widths.tag + layout.widths.actions;
+      + layout.widths.actions;
     expect(fixed + CONFIG_TABLE_DESC_MIN).toBe(layout.scrollX);
   });
 
-  it('超紧凑档（<900）：收起 类型/标签，scroll.x=544 且放得进 769 内容区（649）', () => {
+  it('超紧凑档（<900）：收起 类型，scroll.x=544 且放得进 769 内容区（649）', () => {
     const layout = configTableLayout('ultra');
     expect(layout.hideSecondary).toBe(true);
     expect(layout.scrollX).toBe(544);
     // 769×900 真 Chromium 实测内容区 649（R10 sweep）
     expect(layout.scrollX).toBeLessThanOrEqual(649);
-    // 只算参与布局的三列（类型/标签 不渲染）
+    // 只算参与布局的三定宽列（类型不渲染）
     expect(layout.widths.key + layout.widths.value + layout.widths.actions + CONFIG_TABLE_DESC_MIN)
       .toBe(layout.scrollX);
     expect(layout.widths).toEqual(CONFIG_TABLE_WIDTHS_ULTRA);
@@ -219,14 +217,14 @@ describe('AR-02 档位纯函数', () => {
 });
 
 describe('AR-02 渲染产物', () => {
-  it('紧凑档（1024）：scroll.x 落成 704px、6 列、操作列 104、3 个按钮全在', async () => {
+  it('紧凑档（1024）：scroll.x 落成 620px、5 列、操作列 104、3 个按钮全在', async () => {
     stubTier(true, false);
     renderConfigTab();
     await screen.findByText('runtime.mode');
 
-    expect(tableEl().style.width).toBe('704px');
-    expect(colWidths()).toEqual([180, 140, 76, 84, NaN, 104]); // 说明列无 width（弹性）
-    expect(headerTexts()).toHaveLength(6);
+    expect(tableEl().style.width).toBe('620px');
+    expect(colWidths()).toEqual([180, 140, 76, NaN, 104]); // 说明列无 width（弹性）
+    expect(headerTexts()).toHaveLength(5);
 
     const actionCell = tableEl().querySelector('tbody tr.ant-table-row td:last-child') as HTMLElement;
     const buttons = Array.from(actionCell.querySelectorAll('button'));
@@ -239,14 +237,14 @@ describe('AR-02 渲染产物', () => {
     ]);
   });
 
-  it('超紧凑档（800）：类型/标签整列不渲染（4 列），scroll.x 落成 544px，3 个按钮全在', async () => {
+  it('超紧凑档（800）：类型整列不渲染（4 列），scroll.x 落成 544px，3 个按钮全在', async () => {
     stubTier(true, true);
     renderConfigTab();
     await screen.findByText('runtime.mode');
 
     expect(tableEl().style.width).toBe('544px');
     expect(headerTexts()).toHaveLength(4);
-    // 收起的是「类型 / 标签」两个定宽 Tag 列；说明列保留（弹性列，收它会留死白）
+    // 收起的是「类型」定宽 Tag 列；说明列保留（弹性列，收它会留死白）
     expect(headerTexts().some((t) => t.includes('类型'))).toBe(false);
     expect(headerTexts().some((t) => t.includes('标签'))).toBe(false);
     expect(headerTexts().some((t) => t.includes('描述'))).toBe(true);
@@ -263,7 +261,7 @@ describe('AR-02 渲染产物', () => {
     expect(document.querySelector('.cx-table-scroll .ant-table')).toBeTruthy();
   });
 
-  it('移动端（≤768）仍走卡片列表：不进 ultra 过滤，类型/标签字段照常渲染', async () => {
+  it('移动端（≤768）仍走卡片列表：不进 ultra 过滤，类型字段照常渲染且不含已移除的标签列', async () => {
     // useIsMobile 的 768 查询命中的桩（本文件只桩两档断点，这里单独给 768=true）
     window.matchMedia = ((q: string) => ({
       matches: q.includes('max-width: 768px'),
@@ -281,8 +279,8 @@ describe('AR-02 渲染产物', () => {
     await screen.findByText('runtime.mode');
     expect(list).toBeTruthy();
     expect(document.querySelector('.ant-table')).toBeNull();
-    // 卡片逐列复用完整 cols（6 列字段都在）
+    // 卡片逐列复用完整 cols（5 列字段都在，已移除死列标签）
     expect(list.textContent).toContain('类型');
-    expect(list.textContent).toContain('标签');
+    expect(list.textContent).not.toContain('标签');
   });
 });

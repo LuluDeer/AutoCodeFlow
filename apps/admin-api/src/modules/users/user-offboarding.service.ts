@@ -7,20 +7,30 @@ import { AuditService } from "../audit/audit.service";
 import { AgentThread } from "../employee/entities/agent-thread.entity";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
 import { Node } from "../node/entities/node.entity";
+import { UserCredential } from "../user-credentials/entities/user-credential.entity";
+import { AppAuthorization } from "../app-authorizations/entities/app-authorization.entity";
+import { ApiKey } from "../api-keys/entities/api-key.entity";
+import { ImIdentity } from "../im-identity/entities/im-identity.entity";
 import {
   OffboardUserDto,
   UserOffboardResponseDto,
 } from "./dto/offboard-user.dto";
 import { User, UserRole } from "./entities/user.entity";
 import { assertNotLastActiveProjectAdmin } from "./project-admin-invariant";
+import { UserOffboardingReport } from "./offboarding/entities/user-offboarding-report.entity";
+import type { OffboardingReportSummary } from "./offboarding/entities/user-offboarding-report.entity";
 
 /**
- * 员工离职治理 v1（R346）· 软离职事务。
+ * 员工离职治理 v1（R346）· 软离职事务；R40-S11 补齐凭据/授权/Key/IM 回收面。
  *
- * 一次离职由四类写入组成：账号停用（isActive=false + sessionVersion+1）、
+ * 一次离职由八类写入组成：账号停用（isActive=false + sessionVersion+1）、
  * 全部 active 员工授权撤销、personal 在线/离线节点转 orphaned、active/idle
- * 员工线程关闭。四类写入必须在**同一事务**内完成，任何一步失败都不得留下
- * 半离职状态。
+ * 员工线程关闭，外加 R40-S11 补齐的用户级凭据撤销、第三方应用同意行撤销、
+ * API Key 撤销、IM 绑定解除（硬删）。所有写入必须在**同一事务**内完成，
+ * 任何一步失败都不得留下半离职状态。
+ *
+ * 交接报告 `user_offboarding_reports` 在事务内落库：回收动作全部提交后报告才
+ * 存在；任何一步失败整事务回滚，不会留下半截离职 + completed 报告的漂移。
  *
  * 审计 `user.offboard` 刻意放在**事务提交之后** best-effort 写：审计行本身
  * 不是业务副作用，写失败只 warn，不回滚已经完成的离职（与仓内既有
@@ -150,12 +160,100 @@ export class UserOffboardingService {
           .returning("id")
           .execute();
 
+        // 5. 用户级凭据（R39 user_credentials）：只撤销未撤行；version +1 使
+        // 派生票据/缓存据 version 失效，与凭据 service 撤销语义同口径。
+        const creds = manager.getRepository(UserCredential);
+        const credUpdate = await creds
+          .createQueryBuilder()
+          .update()
+          .set({
+            revokedAt: () => "now()",
+            revokeReason: "user offboarded",
+            version: () => '"version" + 1',
+            updatedAt: () => "now()",
+          })
+          .where('"userId" = :userId', { userId })
+          .andWhere('"revokedAt" IS NULL')
+          .returning("id")
+          .execute();
+
+        // 6. 第三方应用同意行（app_authorizations）：撤同意即阻断后续 refresh；
+        // 同时清空在途令牌影子（select:false 列，更新面照写）。S10 的 refresh
+        // token 行不在本切片处理——同意行撤销后 refresh 无有效同意可换。
+        const authz = manager.getRepository(AppAuthorization);
+        const authzUpdate = await authz
+          .createQueryBuilder()
+          .update()
+          .set({
+            revokedAt: () => "now()",
+            accessTokenHash: null,
+            accessTokenExpiresAt: null,
+            updatedAt: () => "now()",
+          })
+          .where('"userId" = :userId', { userId })
+          .andWhere('"revokedAt" IS NULL')
+          .returning("id")
+          .execute();
+
+        // 7. API Key（api_keys）：只撤该用户名下仍有效行。system/agent 主体
+        // 按各自归属主体存储，`userId` 精确匹配天然不命中，不会误撤 executor
+        // 或全局共享 key。
+        const keys = manager.getRepository(ApiKey);
+        const keyUpdate = await keys
+          .createQueryBuilder()
+          .update()
+          .set({ revokedAt: () => "now()" })
+          .where('"userId" = :userId', { userId })
+          .andWhere('"revokedAt" IS NULL')
+          .returning("id")
+          .execute();
+
+        // 8. IM 绑定（im_identities）：该表无软撤销列，消费方按
+        // (platform, imSenderId) 查行；硬删绑定映射可确保后续 IM 入口立即
+        // 查不到、无法冒充已离职用户发起任务。无其他表外键引用本表（已核 DDL）。
+        const ims = manager.getRepository(ImIdentity);
+        const imDelete = await ims
+          .createQueryBuilder()
+          .delete()
+          .where('"platformUserId" = :userId', { userId })
+          .execute();
+
+        const summary: OffboardingReportSummary = {
+          disabledUser: deactivated,
+          revokedEmployeeGrants: this.affectedRows(grantUpdate),
+          orphanedPersonalNodes: this.affectedRows(nodeUpdate),
+          closedThreads: this.affectedRows(threadUpdate),
+          revokedCredentials: this.affectedRows(credUpdate),
+          revokedAppAuthorizations: this.affectedRows(authzUpdate),
+          revokedApiKeys: this.affectedRows(keyUpdate),
+          removedImIdentities: imDelete.affected ?? 0,
+          warnings: this.buildWarnings(
+            deactivated,
+            this.affectedRows(nodeUpdate),
+          ),
+        };
+
+        // 报告与回收动作同事务提交；报告落库失败视为离职失败，整事务回滚。
+        // 直接在事务 manager 上取报告仓储落库，不额外注入报告 service（保持
+        // 既有装配面向后兼容）。
+        const reportRepo = manager.getRepository(UserOffboardingReport);
+        const savedReport = await reportRepo.save(
+          reportRepo.create({
+            targetUserId: userId,
+            operatorUserId: actor.id,
+            status: "completed",
+            summary,
+          }),
+        );
+
         return {
           userId,
           deactivated,
-          grantsRevoked: this.affectedRows(grantUpdate),
-          nodesOrphaned: this.affectedRows(nodeUpdate),
-          threadsClosed: this.affectedRows(threadUpdate),
+          grantsRevoked: summary.revokedEmployeeGrants,
+          nodesOrphaned: summary.orphanedPersonalNodes,
+          threadsClosed: summary.closedThreads,
+          reportId: savedReport.id,
+          summary,
         } satisfies UserOffboardResponseDto;
       },
     );
@@ -168,6 +266,21 @@ export class UserOffboardingService {
   private affectedRows(result: UpdateResult): number {
     if (Array.isArray(result.raw)) return result.raw.length;
     return result.affected ?? 0;
+  }
+
+  /**
+   * 人工跟进项（稳定 token，前端按 locale 翻译渲染）。只列需要人工处理或
+   * 非终态的事项；已自动撤销/解除的凭据、授权、Key、IM 绑定不进 warnings。
+   */
+  private buildWarnings(deactivated: boolean, orphanedNodes: number): string[] {
+    const warnings: string[] = [];
+    if (!deactivated) {
+      warnings.push("offboarding.warning.accountAlreadyInactive");
+    }
+    if (orphanedNodes > 0) {
+      warnings.push("offboarding.warning.nodesOrphaned");
+    }
+    return warnings;
   }
 
   /**
@@ -192,6 +305,12 @@ export class UserOffboardingService {
           grantsRevoked: result.grantsRevoked,
           nodesOrphaned: result.nodesOrphaned,
           threadsClosed: result.threadsClosed,
+          revokedCredentials: result.summary?.revokedCredentials ?? 0,
+          revokedAppAuthorizations:
+            result.summary?.revokedAppAuthorizations ?? 0,
+          revokedApiKeys: result.summary?.revokedApiKeys ?? 0,
+          removedImIdentities: result.summary?.removedImIdentities ?? 0,
+          reportId: result.reportId ?? null,
           reason: dto?.reason ?? null,
         },
       });

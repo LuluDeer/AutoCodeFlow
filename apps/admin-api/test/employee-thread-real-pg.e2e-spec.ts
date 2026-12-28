@@ -54,6 +54,18 @@ import { AuditAction } from "../src/modules/employee/entities/audit-action.entit
 import { AgentThread } from "../src/modules/employee/entities/agent-thread.entity";
 import { EmployeeThreadService } from "../src/modules/employee/employee-thread.service";
 import { EmployeeEvaluationService } from "../src/modules/employee/evaluation/employee-evaluation.service";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -261,6 +273,18 @@ beforeAll(async () => {
   await new AddThreadSystemPrincipal1790000000217().up(qr);
   await new AddEmployeeClone1790000000231().up(qr);
 
+  await new AddUserDepartmentAndCostSnapshots1790000000378().up(qr);
+  await new AddEmployeeAppointmentsAndLifecycle1790000000382().up(qr);
+  await new AddMemoryEpisodeKind1790000000260().up(qr);
+  await new AddMemoryImportanceAndStatus1790000000288().up(qr);
+  await new AddMemoryPendingReviewStatus1790000000291().up(qr);
+  await new AddMemoryVitality1790000000341().up(qr);
+  await new AddAgentSessionAssignedToUser1790000000376().up(qr);
+  await new AddAgentSessionAutoResumeCount1790000000074().up(qr);
+  await new AddAgentContextFoldLedger1790000000086().up(qr);
+  await new AddBacklogReenqueueCount1790000000099().up(qr);
+  await new AddSubagentTimeoutAt1790000000337().up(qr);
+  await new AddAgentSessionTitleMeta1790000000347().up(qr);
   moduleRef = await Test.createTestingModule({
     imports: [
       TypeOrmModule.forRoot({

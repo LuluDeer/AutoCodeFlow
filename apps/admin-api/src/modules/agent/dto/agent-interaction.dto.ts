@@ -5,11 +5,16 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
 import { Type } from "class-transformer";
+import {
+  CLIENT_MESSAGE_ID_MAX_LENGTH,
+  CLIENT_MESSAGE_ID_PATTERN,
+} from "../client-message-id";
 import { ApprovalPhraseResponseDto } from "./approval-phrase.dto";
 
 /**
@@ -64,6 +69,32 @@ export class AgentMessageDto {
   @IsOptional()
   @IsIn(["followup", "steer"])
   mode?: "followup" | "steer";
+
+  /**
+   * C6：客户端幂等键。
+   *
+   * 语义：同一 `(会话, clientMessageId)` 只落**一条**用户消息、只触发**一次**续跑；
+   * 重复请求返回首次落库的那条（`deduplicated: true`），不改写首次正文。
+   *
+   * 为什么可变长字符串而不是 UUID：客户端的 outbox 条目 id 是本地生成的
+   * （`o<base36>[-n]`），重试时原样复用即可；要求 UUID 会逼客户端再造一份映射。
+   * 字符集/长度口径只有一份，见 `../client-message-id.ts`。
+   *
+   * `mode` 与它正交：steer 也接受同一个键（语义一致——同一意图不重复注入）。
+   * 缺省 = 不做幂等，存量调用方行为逐字不变。
+   */
+  @ApiPropertyOptional({
+    description:
+      "客户端幂等键（1..64，字符集 [A-Za-z0-9_-]）。同一会话内相同键重复提交只落一条用户消息、不重复续跑，响应带 deduplicated: true；content 不同也以首次落库为准。缺省=不做幂等。",
+    minLength: 1,
+    maxLength: CLIENT_MESSAGE_ID_MAX_LENGTH,
+    pattern: "^[A-Za-z0-9_-]{1,64}$",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(CLIENT_MESSAGE_ID_MAX_LENGTH)
+  @Matches(CLIENT_MESSAGE_ID_PATTERN)
+  clientMessageId?: string;
 }
 
 /** POST /agent/sessions/:id/messages 的响应。 */
@@ -77,6 +108,14 @@ export class AgentMessageResponseDto {
   })
   status: string;
 
+  /**
+   * 用户步序号：本次写入时为**新**序号；幂等重放（`deduplicated: true`）时为首次落库
+   * 那条的序号；终态拒绝时恒为 0。
+   *
+   * 说明留在 JSDoc 而不是 `@ApiProperty.description`：改 OpenAPI 文案会让
+   * `scripts/api-i18n/data/openapi-en-map.json` 的既有条目失效（多一条待译 + 一条废弃），
+   * 而这句只是给读代码的人看的细化，不是契约变化。
+   */
   @ApiProperty({ description: "新写入的用户步序号" })
   stepSeq: number;
 
@@ -92,6 +131,19 @@ export class AgentMessageResponseDto {
       "仅 action=rejected_terminal 时出现：终态拒绝续跑的原因（可直接展示）",
   })
   reason?: string;
+
+  /**
+   * C6：本次请求是否被幂等去重。**可选字段**（旧消费方按缺省 undefined 处理即可）。
+   *
+   * `true` = 该 `(会话, clientMessageId)` 之前已落库，本次**零写入、零续跑**，
+   * `stepSeq` 是首次那条的序号；此时 `action` 是依据**当前**会话状态重算的旁路
+   * 判定（首次动作未持久化，不能当作「本次触发了什么」），客户端应只按成功处理。
+   */
+  @ApiPropertyOptional({
+    description:
+      "幂等重放标记：true 表示同 (会话, clientMessageId) 已在库，本次零写入零续跑（stepSeq 为首次那条）；缺省=本次确实新写入",
+  })
+  deduplicated?: boolean;
 }
 
 /**

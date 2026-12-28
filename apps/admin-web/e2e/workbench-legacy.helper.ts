@@ -45,6 +45,23 @@ export async function waitForWorkbench(page: Page, timeout = 30_000): Promise<vo
  */
 export const openLegacyFlow = waitForWorkbench;
 
+/** 宽屏空态直接显示频率，其余布局在更多选项里；只允许一个入口。 */
+export async function selectWorkbenchCadence(page: Page, label: string): Promise<void> {
+  const cadence = page.getByRole('combobox', { name: '执行频率' });
+  if (!(await cadence.isVisible())) await page.getByTestId('workbench-composer-more').click();
+  await expect(cadence).toHaveCount(1);
+  const trigger = page.getByTestId('workbench-cadence');
+  await trigger.click();
+  const option = page.getByRole('option', { name: label, exact: true });
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(trigger).toHaveText(label);
+  await trigger.click();
+  await expect(option).toHaveAttribute('aria-selected', 'true');
+  await cadence.press('Escape');
+  await expect(cadence).toHaveAttribute('aria-expanded', 'false');
+}
+
 /** 等检查面板可见：宽屏是常驻第三栏，中窄屏只在抽屉里，故缺席时先点顶栏开关。 */
 export async function waitForWorkbenchInspector(page: Page, timeout = 30_000): Promise<void> {
   const inspector = page.getByTestId('workbench-inspector');

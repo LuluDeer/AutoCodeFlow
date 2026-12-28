@@ -272,6 +272,12 @@ async function main(): Promise<void> {
   assert.equal(zh.agentProcessedLine(3, '成功'), 'Agent 已处理 3 个指派；最近结果：成功');
   assert.equal(en.agentProcessedLine(3, 'ok'), 'Agent processed 3 assignments; last outcome: ok');
 
+  // ── W31-C1：409 冲突追加句（只在冲突态出现，拼在"运行中任务"之后、Agent 之前）──
+  assert.ok(zh.conflictSuffix.includes('冲突') && zh.conflictSuffix.includes('409'), 'zh 冲突句必须点明冲突与 409');
+  assert.ok(/conflict/i.test(en.conflictSuffix) && en.conflictSuffix.includes('409'), 'en 冲突句必须点明 conflict 与 409');
+  assert.ok(zh.conflictSuffix.startsWith('；'), 'zh 冲突句必须以分隔符开头（直接拼在状态段后）');
+  assert.ok(en.conflictSuffix.startsWith('; '), 'en 冲突句必须以分隔符开头（直接拼在状态段后）');
+
   // ── NETOPT-DEBT 双语收尾：Agent 活动/结果标签入表（消费方 agent-status-view）──
   // 键位对齐已由上方通用循环覆盖（agentActivity / agentOutcomes 是 Record 型字段），
   // 这里钉住具体值，防止改值时把收尾前的中文残留回去。

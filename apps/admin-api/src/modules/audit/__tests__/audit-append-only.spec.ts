@@ -93,6 +93,13 @@ describe("AuditService — SEC-10 append-only 旁路封堵", () => {
       "listDistinctActions",
       // R302：会话内撤销历史只读面（QueryBuilder + getMany，无写删入口）。
       "listAgentSessionGrantRevocations",
+      // W11-4（参考库候选 #7）：单资源归属校验 + 按 (resource, resourceId) 精确过滤
+      // 的受控只读面。前者只查归属表（Task/TaskExecution/ProjectMember/
+      // EmployeeGrant），后者只 createQueryBuilder().getMany()/getCount() 读
+      // audit_logs；二者均无 create/save/update/delete/softRemove/restore，
+      // 不碰 bypass 事务，故按本用例判据（"有无其他写删入口"）合法。
+      "assertCanReadResourceAudit",
+      "findByResource",
     ];
     const unexpected = publicMethods.filter((m) => !allowed.includes(m));
     expect(unexpected).toEqual([]);
@@ -119,6 +126,9 @@ describe("AuditService — SEC-10 append-only 旁路封堵", () => {
       "async listDistinctActions",
       // R302: 撤销历史读面同样必须是纯读（不得借审计服务写删审计行）。
       "async listAgentSessionGrantRevocations",
+      // W11-4: 单资源读面同样不得混入写删调用或 bypass 事务。
+      "async assertCanReadResourceAudit",
+      "async findByResource",
     ]) {
       const body = sliceFrom(marker);
       expect(body).not.toMatch(

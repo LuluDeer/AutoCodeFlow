@@ -25,7 +25,19 @@ import Redis from "ioredis";
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
 import type { AgentSessionStatus } from "../entities/agent-session.entity";
-import { AgentSessionService, redactForStorage } from "./agent-session.service";
+import type { AgentStep } from "../entities/agent-step.entity";
+import { normalizeClientMessageId } from "../client-message-id";
+import {
+  AGENT_UNIQUE_CONSTRAINTS,
+  isOwnUniqueViolation,
+} from "./agent-unique-violation.util";
+import {
+  AgentSessionService,
+  redactForStorage,
+  type AppendedStep,
+} from "./agent-session.service";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { assertAgentSessionAccess } from "./agent-session-ownership";
 import type {
   AgentStreamReplayMeta,
   AgentStreamReplayResult,
@@ -64,6 +76,8 @@ export interface StreamSessionOptions {
   fromSeq?: number;
   res: Response;
   signal?: AbortSignal;
+  /** 切片 C：HTTP 面传入的登录用户；非 ADMIN 仅可订阅本人会话。缺席=内部可信调用。 */
+  viewer?: AuthUser | null;
 }
 
 export interface AgentAbortResult {
@@ -76,6 +90,15 @@ export interface SendMessageOptions {
   content: string;
   mode?: "followup" | "steer";
   actor: string;
+  /** 切片 C：HTTP 面传入的登录用户；非 ADMIN 仅可向本人会话追加。缺席=内部可信调用。 */
+  viewer?: AuthUser | null;
+  /**
+   * C6：客户端幂等键（缺省 = 不做幂等，行为逐字不变）。
+   *
+   * 同 `(sessionId, clientMessageId)` 的第二次请求**不写第二条 user 步、不重复
+   * steer/入队**，而是返回首次落库那条（`deduplicated: true`）。
+   */
+  clientMessageId?: string;
 }
 
 export interface SendMessageResult {
@@ -86,6 +109,14 @@ export interface SendMessageResult {
   action: "steered" | "enqueued" | "rejected_terminal";
   /** 仅 rejected_terminal 携带：拒绝原因（简短、可直接展示）。 */
   reason?: string;
+  /**
+   * C6：本次是否被幂等去重（**可选**，缺省 undefined = 本次确实新写入）。
+   *
+   * `true` 时 `stepSeq` 是首次落库那条的序号，`action` 是依据**当前**会话状态
+   * 重算的旁路判定（首次动作未持久化）——调用方应只按「已送达」处理，绝不能再
+   * 触发一次续跑。
+   */
+  deduplicated?: boolean;
 }
 
 type RelayEnvelope =
@@ -284,7 +315,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
   private readonly instanceId = randomBytes(12).toString("hex");
   private readonly emitter = new EventEmitter();
   private readonly subscribers = new Set<Subscriber>();
-  private readonly steers = new Map<string, string[]>();
+  private readonly steers: BoundedSessionMap<string[]>;
   /**
    * 本进程已见到的终态事件 seq（sessionId → terminal seq）。
    *
@@ -356,6 +387,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
       this.hasLocalSubscriber(sessionId),
     );
     this.terminalKinds = new BoundedSessionMap<number>(limit);
+    this.steers = new BoundedSessionMap<string[]>(limit);
   }
 
   /** 会话级进程内缓存上限（正整数，非法/缺省回落到默认常量）。 */
@@ -599,10 +631,12 @@ export class AgentEventStreamService implements OnModuleDestroy {
 
   async streamSession(
     sessionId: string,
-    { fromSeq, res, signal }: StreamSessionOptions,
+    { fromSeq, res, signal, viewer }: StreamSessionOptions,
   ): Promise<void> {
-    this.ensureSubscriber();
     const session = await this.sessions.requireById(sessionId);
+    // 归属校验必须在写任何响应头/帧之前：非本人与不存在同形 404。
+    assertAgentSessionAccess(viewer, session);
+    this.ensureSubscriber();
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -772,6 +806,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
     if (!terminal) return;
     this.accumulator.clear(sessionId);
     this.terminalKinds.delete(sessionId);
+    this.steers.delete(sessionId);
   }
 
   /**
@@ -825,8 +860,11 @@ export class AgentEventStreamService implements OnModuleDestroy {
   async requestAbort(
     sessionId: string,
     actor = "admin",
+    viewer?: AuthUser | null,
   ): Promise<AgentAbortResult> {
     const session = await this.sessions.requireById(sessionId);
+    // Wave 41（r77 B-1）：中止是写操作，交接接收人只读不可中止。
+    assertAgentSessionAccess(viewer, session, { mode: "write" });
     const attempted = !TERMINAL_STATUSES.includes(session.status);
     if (attempted) {
       // finish() 是 void 的幂等条件写：并发终态只有一个赢家，输家 affected=0。
@@ -847,6 +885,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
     }
     this.emitter.emit(abortChannel(sessionId));
     this.relay({ sessionId, abort: true });
+    this.steers.delete(sessionId);
     const fresh = await this.sessions.findById(sessionId);
     // R33 P1：中止收口的幂等重放。finish(aborted) 命中时已经收口过；这里再跑
     // 一次是为了覆盖「原本已 aborted」或「上次收口失败」留下的 pending 幽灵单
@@ -880,11 +919,32 @@ export class AgentEventStreamService implements OnModuleDestroy {
 
   async sendMessageAndResume(
     sessionId: string,
-    { content, mode = "followup", actor }: SendMessageOptions,
+    {
+      content,
+      mode = "followup",
+      actor,
+      viewer,
+      clientMessageId,
+    }: SendMessageOptions,
   ): Promise<SendMessageResult> {
     const actorText = redactForStorage(actor);
     const clean = redactForStorage(content);
     const session = await this.sessions.requireById(sessionId);
+    // 归属校验在任何写入之前：非本人零副作用（零 step/事件/steer/队列）。
+    // Wave 41（r77 B-1）：追加消息/续跑是写操作，交接接收人只读不可操控。
+    assertAgentSessionAccess(viewer, session, { mode: "write" });
+    // C6：幂等键在任何读判定之前归一化一次（非法/空 = 未提供，绝不静默改写内容）。
+    const idempotencyKey = normalizeClientMessageId(clientMessageId);
+    // C6 幂等早退：同 (sessionId, clientMessageId) 已落库 ⇒ 返回首次那条，零写入零续跑。
+    //
+    // 为什么放在**终态判定之前**：首次请求可能已经把会话跑到终态（甚至就是它触发的
+    // 那一轮），此时若按 rejected_terminal 回「消息未写入」，客户端会认为没送达、把
+    // 条目留在待发送队列里永久重试——而事实是它早已落库。终态拒绝只对「这条消息确实
+    // 没写进去」成立，幂等命中时前提不成立。
+    if (idempotencyKey) {
+      const existing = await this.findReplayStep(sessionId, idempotencyKey);
+      if (existing) return this.replayedMessageResult(session, existing);
+    }
     // 终态拒绝必须前移到 appendStep 之前：生产 appendStep 虽自带终态守卫，
     // 内存替身/旁路装配仍会先写 step。先判后写才能保证「拒绝即零副作用」
     // （零 step、零 step_appended 事件、零 steer/队列）。stepSeq=0 表示未写入。
@@ -898,10 +958,32 @@ export class AgentEventStreamService implements OnModuleDestroy {
       };
     }
     // 先持久化 user step（workbench 侧不重复写），再决定 steer 还是入队。
-    const step = await this.sessions.appendStep(sessionId, {
-      role: "user",
-      content: `[${actorText}] ${clean}`,
-    });
+    //
+    // C6：并发重放会撞上 `uq_agent_steps_client_message`（23505）——那是**唯一索引在
+    // 替我们做去重**，不是错误。此时回读首次落库行按幂等成功返回；回读不到说明冲突
+    // 来自别的索引 ⇒ 原样外抛（绝不把别人的冲突吞成一次「成功」）。
+    let step: AppendedStep;
+    try {
+      step = await this.sessions.appendStep(sessionId, {
+        role: "user",
+        content: `[${actorText}] ${clean}`,
+        clientMessageId: idempotencyKey ?? undefined,
+      });
+    } catch (err: unknown) {
+      if (
+        idempotencyKey &&
+        isOwnUniqueViolation(err, AGENT_UNIQUE_CONSTRAINTS.stepClientMessageId)
+      ) {
+        const existing = await this.findReplayStep(sessionId, idempotencyKey);
+        if (existing) {
+          this.logger.log(
+            `agent message deduplicated after unique conflict: session=${sessionId} seq=${existing.seq}`,
+          );
+          return this.replayedMessageResult(session, existing);
+        }
+      }
+      throw err;
+    }
     const stepSeq = Number(step.seq ?? 0);
     // appendStep 自身已写 step_appended 事件（并在 eventSeq 带回 seq），这里只做
     // 实时转发——绝不写第二条事件：事件流里同一事实出现两次会让按 seq 去重的
@@ -920,14 +1002,16 @@ export class AgentEventStreamService implements OnModuleDestroy {
       (await this.hasPendingApprovals(sessionId).catch(() => true));
     if (session.status === "running" || pending) {
       const steer = `[用户补充（${actorText}）] ${clean}`;
-      this.steers.set(sessionId, [
-        ...(this.steers.get(sessionId) ?? []),
-        steer,
-      ]);
       try {
         const key = agentSteerKey(sessionId);
         await this.getPublisher().rpush(key, steer);
         await this.getPublisher().expire(key, STEER_TTL_SECONDS);
+        return {
+          sessionId,
+          status: session.status,
+          stepSeq,
+          action: "steered",
+        };
       } catch (err: unknown) {
         this.logger.warn(
           `agent steer Redis 写入失败（内存兜底仍生效）: ${
@@ -935,6 +1019,10 @@ export class AgentEventStreamService implements OnModuleDestroy {
           }`,
         );
       }
+      this.steers.set(sessionId, [
+        ...(this.steers.get(sessionId) ?? []),
+        steer,
+      ]);
       return { sessionId, status: session.status, stepSeq, action: "steered" };
     }
 
@@ -948,6 +1036,47 @@ export class AgentEventStreamService implements OnModuleDestroy {
       await this.enqueueResume(sessionId, stepSeq, mode);
     }
     return { sessionId, status: "pending", stepSeq, action: "enqueued" };
+  }
+
+  /**
+   * C6：读首次落库的 user 步（幂等重放面）。
+   *
+   * 为什么用可选调用（`?.`）：`sessions` 在生产里是 `AgentSessionService`，但本仓有大量
+   * 直接 `new AgentEventStreamService(config, sessions 替身, ...)` 的单元装配——替身没有
+   * 这个新方法。缺席按「没有可命中的键」处理（等价于未启用幂等），主链行为逐字节不变；
+   * 先例同 `settleApprovalsForAbortedSession?.()`。
+   */
+  private async findReplayStep(
+    sessionId: string,
+    clientMessageId: string,
+  ): Promise<AgentStep | null> {
+    const find = this.sessions.findStepByClientMessageId?.bind(this.sessions);
+    if (!find) return null;
+    return (await find(sessionId, clientMessageId)) ?? null;
+  }
+
+  /**
+   * C6：幂等重放的响应（与 `AgentMessageResponseDto` 同形）。
+   *
+   * `action` 的诚实边界：**首次动作没有持久化**（step 行里只有 seq 与正文），所以重放
+   * 时它是按**当前**会话状态重算的旁路判定，不是「本次触发了什么」的事实：
+   *   · running ⇒ steered（消息只可能以 steer 形式进运行中的会话）；
+   *   · 其余（含 waiting_input）⇒ enqueued。waiting_input 且有未处置审批单的首次请求
+   *     其实也走了 steer，但重放**故意不重跑审批探针**——一次纯读的重放不该因为审批
+   *     读面抖动而失败，也不该多一次 DB 往返。
+   * 可依赖的事实是 `deduplicated: true` 与 `stepSeq`（首次落库那条的序号）。
+   */
+  private replayedMessageResult(
+    session: { id: string; status: AgentSessionStatus },
+    step: Pick<AgentStep, "seq">,
+  ): SendMessageResult {
+    return {
+      sessionId: session.id,
+      status: session.status,
+      stepSeq: Number(step.seq ?? 0),
+      action: session.status === "running" ? "steered" : "enqueued",
+      deduplicated: true,
+    };
   }
 
   /** runtime 步边界调用：优先 Redis 持久 steer，失败回落本进程内存。 */

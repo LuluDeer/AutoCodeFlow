@@ -1,4 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+// A2A P0-2：目录扩到 10 条后，写死的枚举清单必然再次漂移 —— 描述直接由目录派生，
+// 与 @IsIn / OpenAPI enum 同源（一次扩展、一处真相）。
+import {
+  SUBSCRIBABLE_EVENTS,
+  type EventSubscriptionFilter,
+} from "../event-subscription.util";
 
 /**
  * B-3（契约空壳修复）：事件订阅域（tag "Event Subscriptions"）**响应体 DTO**。
@@ -37,8 +43,7 @@ export class EventSubscriptionResponseDto {
     type: "array",
     items: { type: "string" },
     example: ["execution.failed"],
-    description:
-      "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed",
+    description: `订阅的事件名（稳定目录，只增不改）：${SUBSCRIBABLE_EVENTS.join(" / ")}`,
   })
   eventTypes: string[];
 
@@ -58,6 +63,13 @@ export class EventSubscriptionResponseDto {
 
   @ApiProperty({ description: "是否启用投递" })
   enabled: boolean;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "事件订阅过滤条件；null 表示不附加过滤，仅按 eventTypes 匹配。",
+  })
+  filter: EventSubscriptionFilter | null;
 
   @ApiProperty({ description: "连续投递失败次数（任一次成功即重置为 0）" })
   consecutiveFailures: number;
@@ -173,4 +185,28 @@ export class ReplayDeadLetterResponseDto {
     description: "ok=false 时的失败摘要（该行会保留以便再次尝试）",
   })
   error?: string;
+}
+
+/**
+ * `POST /event-subscriptions/{id}/dead-letters/replay-all` 的响应：
+ * 批量重放该订阅最近最多 50 条死信的统计结果。
+ */
+export class ReplayAllDeadLettersResponseDto {
+  @ApiProperty({
+    description: "本次尝试批量重放的死信条数（最多 50 条，最新在前）",
+    example: 12,
+  })
+  attempted: number;
+
+  @ApiProperty({
+    description: "重放成功并已删除的死信条数",
+    example: 10,
+  })
+  succeeded: number;
+
+  @ApiProperty({
+    description: "重放失败并保留的死信条数",
+    example: 2,
+  })
+  failed: number;
 }

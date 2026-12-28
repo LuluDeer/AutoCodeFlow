@@ -74,6 +74,8 @@ export type QueueStallSnapshot = InboxSections['queueStall']['snapshot'] & {};
 const MOBILE_SECTION_PAGE_SIZE = 10;
 
 export interface InboxSectionProps {
+  hidden: boolean;
+  standalone: boolean;
   sectionKey: InboxSectionKey;
   section: InboxSectionState;
   /** 已按搜索词过滤 + 按等待时长排序、且绑好动作回调的行节点。 */
@@ -125,6 +127,8 @@ export function emptySectionText(
  *   `inbox-backlog-bounded` 仍只对积压小节渲染（`N+` 下界语义）。
  */
 export default function InboxSection({
+  hidden,
+  standalone,
   sectionKey,
   section,
   rows,
@@ -140,13 +144,14 @@ export default function InboxSection({
   const visibleRows = mobile ? rows.slice(0, visibleCount) : rows;
   const remaining = rows.length - visibleRows.length;
 
+  const Heading = standalone ? 'h2' : 'h3';
   const titleNode = (
     <div className="cx-section-head">
-      <h3 className="cx-section-title">
-        <span className={`cx-pill cx-pill--${SECTION_PILL[sectionKey]}`}>
+      <Heading className={standalone ? 'cx-card-title' : 'cx-section-title'}>
+        <span className={standalone ? undefined : `cx-pill cx-pill--${SECTION_PILL[sectionKey]}`}>
           {t(`inbox.section.${sectionKey}`)}
         </span>
-      </h3>
+      </Heading>
       <span className="qp-count">
         {/* R396：积压是**下界**时必须是 `N+`，不能把探到的 N 冒充总数。
             `section.truncated` 与 `counts.backlogTruncated` 同源（后端 findBacklogged()）。 */}
@@ -174,6 +179,7 @@ export default function InboxSection({
 
   return (
     <section
+      hidden={hidden}
       className={`qp-section${isEmpty ? ' qp-section--empty' : ''}`}
       data-testid={`inbox-section-${sectionKey}`}
     >
@@ -189,7 +195,9 @@ export default function InboxSection({
           title={noticeTitle(notice, section, t)}
         />
       ))}
-      {section.status === 'error' ? (
+      {section.status === 'loading' ? (
+        <Text role="status" type="secondary">{t('feedback.loading.page')}</Text>
+      ) : section.status === 'error' ? (
         <>
           <StateError
             error={section.error}
@@ -232,7 +240,7 @@ export default function InboxSection({
             }
           />
         ) : (
-          <p className="qp-section-hint">{t('inbox.empty.section')}</p>
+          <p className="qp-section-hint">{t('inbox.empty.unknownSection')}</p>
         )
       ) : section.items.length === 0 ? (
         <p className="qp-section-hint">

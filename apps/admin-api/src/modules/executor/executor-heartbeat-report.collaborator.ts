@@ -123,8 +123,12 @@ export class ExecutorHeartbeatReport {
   applyReportedMetrics(args: {
     executor: Executor;
     address: string;
-    /** 仅用 `deviceFingerprint` 的「是否上报」判定。 */
-    metrics: { deviceFingerprint?: string | null };
+    /** 仅用 `deviceFingerprint` / `logRetentionDays` / `oldestLogAt` 的「是否上报」判定。 */
+    metrics: {
+      deviceFingerprint?: string | null;
+      logRetentionDays?: number | null;
+      oldestLogAt?: string | Date | null;
+    };
     metricValues: HeartbeatMetricValues;
     adopted: Set<HeartbeatOwnedColumn>;
     incomingStartedAt: Date | null;
@@ -433,6 +437,57 @@ export class ExecutorHeartbeatReport {
           `Executor ${address} reported invalid taskSandbox=${JSON.stringify(
             taskSandbox,
           )} (expected '' or 'bwrap'); treating as not reported (keeping stored value)`,
+        );
+      }
+    }
+    // Wave 41 Slice F (F-2): log retention policy visibility (logRetentionDays + oldestLogAt).
+    // Three-state semantics: undefined = legacy executor (keep DB value); valid = adopt;
+    // invalid = warn + keep DB value. Explicit oldestLogAt=null means "scanned, no log files".
+    if (metrics.logRetentionDays !== undefined) {
+      const days = metrics.logRetentionDays;
+      if (
+        typeof days === "number" &&
+        Number.isInteger(days) &&
+        days >= 1 &&
+        days <= 3650
+      ) {
+        e.logRetentionDays = days;
+        adopted.add("logRetentionDays");
+      } else if (days !== null) {
+        this.logger.warn(
+          `Executor ${address} reported invalid logRetentionDays=${JSON.stringify(
+            days,
+          )} (expected integer in 1..3650); keeping stored value`,
+        );
+      }
+    }
+    if (metrics.oldestLogAt !== undefined) {
+      const rawOldest = metrics.oldestLogAt;
+      if (rawOldest === null) {
+        e.oldestLogAt = null;
+        adopted.add("oldestLogAt");
+      } else if (rawOldest instanceof Date) {
+        if (!Number.isNaN(rawOldest.getTime())) {
+          e.oldestLogAt = rawOldest;
+          adopted.add("oldestLogAt");
+        }
+      } else if (typeof rawOldest === "string" && rawOldest.trim().length > 0) {
+        const parsedMs = Date.parse(rawOldest);
+        if (Number.isFinite(parsedMs)) {
+          e.oldestLogAt = new Date(parsedMs);
+          adopted.add("oldestLogAt");
+        } else {
+          this.logger.warn(
+            `Executor ${address} reported invalid oldestLogAt=${JSON.stringify(
+              rawOldest,
+            )}; keeping stored value`,
+          );
+        }
+      } else {
+        this.logger.warn(
+          `Executor ${address} reported invalid oldestLogAt=${JSON.stringify(
+            rawOldest,
+          )}; keeping stored value`,
         );
       }
     }

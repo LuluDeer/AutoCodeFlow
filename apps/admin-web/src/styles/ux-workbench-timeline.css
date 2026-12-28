@@ -1,0 +1,1008 @@
+/**
+ * UX-OPT-1 —— 工作台时间线微交互与流式动效样式表。
+ *
+ * 契约：
+ * - 只由 WorkbenchTimeline.tsx 按需引入，不修改共享样式入口；
+ * - 全部颜色消费 --cx-* / --acf-* 语义令牌，亮/暗双主题完整适配；
+ * - 严禁裸 transition-duration / transition: all，每条过渡显式声明 transition-property；
+ * - 完整 @media (prefers-reduced-motion: reduce) 降级；
+ * - 不破坏 .cxwb-msg-fold 窄屏单行契约。
+ */
+
+:root {
+  --wb-ux-reasoning-bg: var(--cx-surface-2);
+  --wb-ux-reasoning-border: var(--cx-border);
+  --wb-ux-reasoning-active-border: var(--cx-info-line);
+  --wb-ux-reasoning-breathe-a: color-mix(in srgb, var(--cx-info-soft) 72%, var(--cx-surface));
+  --wb-ux-reasoning-breathe-b: color-mix(in srgb, var(--cx-accent-soft) 92%, var(--cx-surface));
+  --wb-ux-reasoning-ink: var(--cx-ink-2);
+  --wb-ux-reasoning-muted: var(--cx-ink-3);
+  --wb-ux-cursor-color: var(--cx-accent);
+  --wb-ux-kbd-bg: var(--cx-surface);
+  --wb-ux-kbd-border: var(--cx-border-strong);
+  --wb-ux-kbd-ink: var(--cx-ink);
+  --wb-ux-kbd-shadow: 0 1px 0 var(--cx-border-strong), 0 2px 6px rgba(15, 23, 42, 0.12);
+  --wb-ux-pill-warn-bg: var(--cx-warn-soft);
+  --wb-ux-pill-warn-border: var(--cx-warn);
+  --wb-ux-pill-warn-ink: var(--cx-warn);
+  --wb-ux-pill-warn-ring: color-mix(in srgb, var(--cx-warn) 24%, transparent);
+  --wb-ux-pill-live-dot: var(--cx-info);
+  --wb-ux-pill-live-border: var(--cx-info-line);
+  --wb-ux-pill-live-ring: color-mix(in srgb, var(--cx-info) 22%, transparent);
+  --wb-ux-action-bg: color-mix(in srgb, var(--cx-surface) 92%, transparent);
+  --wb-ux-action-border: var(--cx-border);
+  --wb-ux-action-hover-bg: var(--cx-surface-2);
+  --wb-ux-action-ink: var(--cx-ink-3);
+  --wb-ux-action-hover-ink: var(--cx-ink);
+  --wb-ux-find-bg: var(--acf-wb-quote-glass-bg, var(--cx-surface));
+  --wb-ux-find-border: var(--cx-border-strong);
+  --wb-ux-find-shadow: var(--acf-wb-quote-shadow, var(--cx-shadow-hover));
+  --wb-ux-match-bg: color-mix(in srgb, var(--cx-warn-soft) 64%, transparent);
+  --wb-ux-match-active-bg: color-mix(in srgb, var(--cx-accent-soft) 68%, transparent);
+  --wb-ux-match-active-ring: color-mix(in srgb, var(--cx-accent) 32%, transparent);
+  --wb-ux-jump-ring: color-mix(in srgb, var(--cx-info) 30%, transparent);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --wb-ux-reasoning-bg: var(--cx-surface-2);
+  --wb-ux-reasoning-border: var(--cx-border);
+  --wb-ux-reasoning-active-border: var(--cx-info-line);
+  --wb-ux-reasoning-breathe-a: color-mix(in srgb, var(--cx-info-soft) 78%, var(--cx-surface-2));
+  --wb-ux-reasoning-breathe-b: color-mix(in srgb, var(--cx-accent-soft) 90%, var(--cx-surface-2));
+  --wb-ux-reasoning-ink: var(--cx-ink-2);
+  --wb-ux-reasoning-muted: var(--cx-ink-3);
+  --wb-ux-cursor-color: var(--cx-info);
+  --wb-ux-kbd-bg: var(--cx-surface-3);
+  --wb-ux-kbd-border: var(--cx-border-strong);
+  --wb-ux-kbd-ink: var(--cx-ink);
+  --wb-ux-kbd-shadow: 0 1px 0 var(--cx-border-strong), 0 2px 8px rgba(0, 0, 0, 0.45);
+  --wb-ux-pill-warn-bg: var(--cx-warn-soft);
+  --wb-ux-pill-warn-border: var(--cx-warn);
+  --wb-ux-pill-warn-ink: var(--cx-warn);
+  --wb-ux-pill-warn-ring: color-mix(in srgb, var(--cx-warn) 32%, transparent);
+  --wb-ux-pill-live-dot: var(--cx-info);
+  --wb-ux-pill-live-border: var(--cx-info-line);
+  --wb-ux-pill-live-ring: color-mix(in srgb, var(--cx-info) 30%, transparent);
+  --wb-ux-action-bg: color-mix(in srgb, var(--cx-surface-2) 92%, transparent);
+  --wb-ux-action-border: var(--cx-border);
+  --wb-ux-action-hover-bg: var(--cx-surface-3);
+  --wb-ux-action-ink: var(--cx-ink-3);
+  --wb-ux-action-hover-ink: var(--cx-ink);
+  --wb-ux-find-bg: var(--acf-wb-quote-glass-bg, var(--cx-surface-2));
+  --wb-ux-find-border: var(--cx-border-strong);
+  --wb-ux-find-shadow: var(--acf-wb-quote-shadow, 0 12px 28px rgba(0, 0, 0, 0.55));
+  --wb-ux-match-bg: color-mix(in srgb, var(--cx-warn-soft) 72%, transparent);
+  --wb-ux-match-active-bg: color-mix(in srgb, var(--cx-accent-soft) 78%, transparent);
+  --wb-ux-match-active-ring: color-mix(in srgb, var(--cx-info) 38%, transparent);
+  --wb-ux-jump-ring: color-mix(in srgb, var(--cx-info) 38%, transparent);
+}
+
+/* ── 0. 时间线宿主壳、内部内容流容器与 Live Draft 头像列对齐 ───────────── */
+
+.wb-ux-timeline-host {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.cxwb-timeline-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cxwb-timeline .wb-ux-timeline-scroll--with-minimap {
+  padding-inline-end: 36px;
+}
+
+.cxwb-timeline .cxwb-timeline-flow > .cxwb-msg:not(.cxwb-msg--compact) {
+  padding-block: 3px;
+  border-top: 0;
+}
+
+.cxwb-timeline .cxwb-process-fold {
+  margin-top: 0;
+  border-color: var(--cx-border);
+  background: var(--cx-surface);
+}
+
+.cxwb-process-fold .wb-ux-process-label .wb-ux-process-live {
+  color: var(--cx-info);
+  font-size: 12px;
+}
+
+.cxwb-process-fold .wb-ux-process-label [data-testid='workbench-timeline-activity-summary'].ant-typography-danger {
+  display: inline;
+  flex-shrink: 0;
+  color: var(--cx-danger);
+}
+
+.wb-ux-timeline-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.cxwb-timeline .cxwb-live-draft .cxwb-msg-avatar {
+  box-shadow: 0 0 0 2px var(--wb-ux-pill-live-ring);
+}
+
+/* ── 1. StreamingReasoningPanel & 流式脉动光标 ────────────────────────── */
+
+@keyframes wb-ux-reasoning-breathe {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes wb-ux-cursor-pulse {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.22;
+  }
+}
+
+.cxwb-timeline .wb-ux-reasoning {
+  margin-bottom: 6px;
+  padding: 0;
+  border: 1px solid var(--wb-ux-reasoning-border);
+  border-radius: var(--cx-radius-sm, 8px);
+  background-color: var(--wb-ux-reasoning-bg);
+  background-image: none;
+  overflow: hidden;
+  transition-property: border-color, background-color, box-shadow !important;
+  transition-duration: var(--acf-dur-normal, 220ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .wb-ux-reasoning[data-streaming='false'] {
+  animation: none !important;
+  background-image: none;
+}
+
+.cxwb-timeline .wb-ux-reasoning.wb-ux-reasoning--streaming {
+  border-color: var(--wb-ux-reasoning-active-border);
+  background-image: linear-gradient(
+    115deg,
+    var(--wb-ux-reasoning-bg) 0%,
+    var(--wb-ux-reasoning-breathe-a) 38%,
+    var(--wb-ux-reasoning-breathe-b) 54%,
+    var(--wb-ux-reasoning-bg) 100%
+  );
+  background-size: 240% 100%;
+  animation: wb-ux-reasoning-breathe 2.6s var(--acf-ease) infinite !important;
+}
+
+.wb-ux-reasoning-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--wb-ux-reasoning-ink);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  transition-property: background-color, color !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-reasoning-head:hover {
+  background: color-mix(in srgb, var(--cx-surface-3) 65%, transparent);
+}
+
+.wb-ux-reasoning-head:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: -2px;
+}
+
+.wb-ux-reasoning-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--cx-info);
+  font-size: 12px;
+}
+
+.wb-ux-reasoning-status {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--cx-ink);
+  white-space: nowrap;
+}
+
+.wb-ux-reasoning-elapsed {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--wb-ux-reasoning-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-ux-reasoning-sep {
+  flex: 0 0 auto;
+  color: var(--wb-ux-reasoning-muted);
+  user-select: none;
+}
+
+.wb-ux-reasoning-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-ux-reasoning-muted);
+  font-size: 11.5px;
+}
+
+.wb-ux-reasoning-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  color: var(--wb-ux-reasoning-muted);
+  font-size: 11px;
+  transform: rotate(0deg);
+  transition-property: transform, color !important;
+  transition-duration: 180ms !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-reasoning-chevron[data-expanded='true'] {
+  transform: rotate(90deg);
+}
+
+.wb-ux-reasoning-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition-property: opacity !important;
+  transition-duration: 180ms !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-reasoning-collapse[data-expanded='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.wb-ux-reasoning-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-ux-reasoning-body {
+  padding: 6px 10px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--wb-ux-reasoning-border) 75%, transparent);
+  color: var(--wb-ux-reasoning-ink);
+  font-size: 12.5px;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition-property: opacity, transform !important;
+  transition-duration: 180ms !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-reasoning-collapse[data-expanded='true'] .wb-ux-reasoning-body {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.wb-ux-stream-content {
+  position: relative;
+}
+
+.wb-ux-stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-inline-start: 2px;
+  border-radius: 1px;
+  background: var(--wb-ux-cursor-color);
+  vertical-align: text-bottom;
+  opacity: 0.92;
+  animation: wb-ux-cursor-pulse 1.05s var(--acf-ease) infinite;
+}
+
+/* ── 2. ToolElapsedBadge & 运行态转终态 450ms 状态边框轻高亮 ──────────── */
+
+.wb-ux-tool-elapsed {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-ux-tool-elapsed--live {
+  color: var(--cx-info);
+  font-weight: 500;
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold {
+  border-radius: var(--cx-radius-sm, 8px);
+  transition-property: border-color, box-shadow, background-color !important;
+  transition-duration: 450ms !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold--flash-success {
+  border-color: var(--cx-success-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-success-soft);
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold--flash-error {
+  border-color: var(--cx-danger-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-danger-soft);
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold--flash-default {
+  border-color: var(--cx-accent-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-accent-soft);
+}
+
+/* ── 3. TimelineScrollPill 未读计数胶囊 + 流式脉动 + 新审批 warning 轻弹 ── */
+
+@keyframes wb-ux-pill-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wb-ux-pill-live-pulse {
+  0%,
+  100% {
+    opacity: 0.96;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.36;
+    transform: scale(0.76);
+  }
+}
+
+@keyframes wb-ux-pill-nudge {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  30% {
+    translate: 0 -5px;
+  }
+  60% {
+    translate: 0 1px;
+  }
+  80% {
+    translate: 0 -2px;
+  }
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn {
+  /* 仅在离开底部时占用一行，避免浮层遮住审批、纠偏、失败详情等真实操作。 */
+  position: relative;
+  inset: auto;
+  transform: none;
+  flex: none;
+  align-self: center;
+  max-width: calc(100% - 40px);
+  margin-block: 3px 5px;
+  min-height: 32px;
+  height: auto;
+  white-space: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  animation: wb-ux-pill-enter 180ms var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--live.ant-btn {
+  border-color: var(--wb-ux-pill-live-border);
+  box-shadow: 0 0 0 2px var(--wb-ux-pill-live-ring), var(--cx-shadow-hover);
+}
+
+.wb-ux-scroll-pill-live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--wb-ux-pill-live-dot);
+  animation: wb-ux-pill-live-pulse 1.5s var(--acf-ease) infinite;
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--warning.ant-btn {
+  border-color: var(--wb-ux-pill-warn-border) !important;
+  background: var(--wb-ux-pill-warn-bg) !important;
+  color: var(--wb-ux-pill-warn-ink) !important;
+  box-shadow: 0 0 0 2px var(--wb-ux-pill-warn-ring), var(--cx-shadow-hover);
+  font-weight: 600;
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--nudge.ant-btn {
+  animation: wb-ux-pill-nudge 520ms var(--acf-ease) 1 !important;
+}
+
+/* ── 4. ApprovalCardFeedback 键帽提示 / 等待时长感知 / 260ms 缩放确认 ─── */
+
+@keyframes wb-ux-approval-confirm {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.982);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.wb-ux-approval-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cxwb-timeline .wb-ux-approval-card .cxwb-approval-head { gap: 4px 10px; }
+.cxwb-timeline .wb-ux-approval-card .cxwb-approval-actions { margin-top: 2px; }
+.cxwb-approval .cxwb-approval-decisions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cxwb-timeline .cxwb-approval-decisions .ant-btn {
+  min-height: 32px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.cxwb-approval .wb-ux-approval-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding-block: 6px;
+}
+
+.wb-ux-approval-preview .cxwb-approval-preview-head {
+  display: flex;
+  gap: 2px 8px;
+  flex-wrap: wrap;
+}
+
+.wb-ux-approval-preview .cxwb-approval-copy.ant-btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.cxwb-approval .cxwb-approval-meta summary { width: fit-content; }
+
+@container (max-width: 540px) {
+  .cxwb-timeline .cxwb-approval .cxwb-approval-note--inline { flex-basis: 140px; }
+  .cxwb-approval-decisions:has([data-testid='workbench-approval-decision-grant-session']) {
+    flex: 1 1 100%;
+    align-items: stretch;
+  }
+  .cxwb-approval-decisions > .wb-ux-decision-slot { flex: 0 0 auto; }
+  .cxwb-approval .cxwb-approval-actions .ant-btn { min-height: 38px; }
+  .cxwb-approval .cxwb-approval-note-input { min-height: 38px; }
+  .cxwb-timeline .cxwb-approval .cxwb-approval-note-input { min-width: 0; }
+}
+
+@container (max-width: 380px) {
+  .cxwb-approval .cxwb-approval-actions .cxwb-approval-decisions:has([data-testid='workbench-approval-decision-grant-session']) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cxwb-approval-decisions .wb-ux-decision-slot > .ant-btn { width: 100%; }
+  .cxwb-process-fold .wb-ux-process-label:has(.ant-typography-danger) .wb-ux-process-live { display: none; }
+  .cxwb-process-fold .wb-ux-process-label > :first-child { flex-shrink: 0; }
+}
+
+.wb-ux-approval-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--cx-border);
+  border-radius: 999px;
+  background: var(--cx-surface-2);
+  color: var(--cx-ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition-property: background-color, border-color, color !important;
+  transition-duration: var(--acf-dur-normal, 220ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-approval-wait--warning {
+  border-color: var(--cx-warn-line);
+  background: var(--cx-warn-soft);
+  color: var(--cx-warn);
+  font-weight: 600;
+}
+
+.wb-ux-approval-wait--danger {
+  border-color: var(--cx-danger-line);
+  background: var(--cx-danger-soft);
+  color: var(--cx-danger);
+  font-weight: 600;
+}
+
+.wb-ux-decision-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.wb-ux-kbd-cap {
+  position: absolute;
+  top: -8px;
+  inset-inline-end: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--wb-ux-kbd-border);
+  border-radius: 4px;
+  background: var(--wb-ux-kbd-bg);
+  color: var(--wb-ux-kbd-ink);
+  box-shadow: var(--wb-ux-kbd-shadow);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px) scale(0.9);
+  transition-property: opacity, transform !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-kbd-cap--grant {
+  border-color: var(--cx-accent-line);
+  color: var(--cx-accent-ink);
+}
+
+.wb-ux-kbd-cap--deny {
+  border-color: var(--cx-danger-line);
+  color: var(--cx-danger);
+}
+
+.wb-ux-kbd-cap--visible,
+.cxwb-approval.is-pending[data-can-kbd='true']:focus .wb-ux-kbd-cap {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm {
+  animation: wb-ux-approval-confirm 260ms var(--acf-ease) 1 !important;
+}
+
+.cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm-grant {
+  border-color: var(--cx-success-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-success-soft);
+}
+
+.cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm-deny {
+  border-color: var(--cx-danger-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-danger-soft);
+}
+
+/* ── 5. 单条消息悬停/聚焦操作条（复制 Markdown / 引用 / 重跑） ────────── */
+
+.cxwb-timeline .cxwb-msg--assistant .cxwb-msg-head {
+  width: 100%;
+}
+
+/* 反馈与该条回复的操作同一行，纠正编辑器和回执仍在正文下方，不遮盖相邻消息。 */
+.cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.cxwb-msg-main > .wb-ux-turn-feedback { display: contents; }
+.wb-ux-turn-feedback > [role='group'] {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.cxwb-msg-main:has(.wb-ux-turn-feedback) > :not(.cxwb-msg-head),
+.wb-ux-turn-feedback > :not([role='group']) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.wb-ux-turn-feedback .wb-ux-feedback-label { display: none; }
+.wb-ux-turn-feedback .ant-input-textarea-show-count { margin-bottom: 12px; }
+.wb-ux-turn-feedback .ant-space-item { min-width: 0; }
+.wb-ux-turn-feedback [data-testid='session-feedback-submit'] { white-space: normal; height: auto; }
+.wb-ux-turn-feedback > [role='group'] .ant-btn {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  gap: 0;
+  padding: 0;
+}
+
+@container (max-width: 540px) {
+  .cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) .cxwb-msg-head { display: contents; }
+  .cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .cxwb-msg--assistant .cxwb-msg-main:has(.wb-ux-turn-feedback) .wb-ux-msg-actions {
+    grid-column: 1 / 3;
+    grid-row: 3;
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+    border: none;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+  .wb-ux-turn-feedback > [role='group'] {
+    grid-column: 3;
+    grid-row: 3;
+  }
+  .wb-ux-turn-feedback > [role='group'] .ant-btn { width: 34px; min-height: 34px; }
+}
+
+.wb-ux-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border: 1px solid var(--wb-ux-action-border);
+  border-radius: 999px;
+  background: var(--wb-ux-action-bg);
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  transition-property: opacity, transform, background-color, border-color !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-msg--assistant .wb-ux-msg-actions {
+  margin-inline-start: auto;
+}
+
+.cxwb-msg:hover .wb-ux-msg-actions,
+.cxwb-msg:focus-within .wb-ux-msg-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+/* 消息操作是纯图标按钮：实测 22×22px，低于 24px 触控下限。
+   只把按钮盒抬到 24px，图标 font-size 保持 12px，视觉尺寸不变。 */
+.wb-ux-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wb-ux-action-ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition-property: background-color, color, transform !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-msg-action-btn:hover {
+  background: var(--wb-ux-action-hover-bg);
+  color: var(--wb-ux-action-hover-ink);
+}
+
+.wb-ux-msg-action-btn:active {
+  transform: scale(0.92);
+}
+
+.wb-ux-msg-action-btn:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.wb-ux-msg-action-btn.is-copied {
+  color: var(--cx-success);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .wb-ux-msg-actions {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+/* 在手机和窄分栏中把消息动作放到正文下面，时间戳不再被一排图标挤成两行。 */
+@container (max-width: 450px) {
+  .cxwb-msg-head:has(.wb-ux-msg-actions) { display: contents; }
+
+  .cxwb-msg-main:has(.wb-ux-msg-actions) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 8px;
+    align-items: center;
+  }
+
+  .cxwb-msg--user .cxwb-msg-main:has(.wb-ux-msg-actions) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: end;
+  }
+
+  .cxwb-msg--user .cxwb-msg-head:has(.wb-ux-msg-actions) .cxwb-msg-time {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .cxwb-msg-main:has(.wb-ux-msg-actions) > :not(.cxwb-msg-head),
+  .cxwb-msg-head .wb-ux-msg-actions { grid-column: 1 / -1; }
+
+  .cxwb-msg-head .wb-ux-msg-actions {
+    grid-row: 3;
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
+    border: 0;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .cxwb-msg .wb-ux-msg-actions button {
+    min-width: 34px;
+    min-height: 34px;
+    font-size: 14px;
+  }
+}
+
+/* ── 6. 会话内浮动查找条（Ctrl/Cmd+Shift+F）与步骤命中/跳转高亮 ────────── */
+
+@keyframes wb-ux-find-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.wb-ux-find-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--cx-radius-sm, 6px);
+  background: transparent;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  cursor: pointer;
+  transition-property: background-color, border-color, color !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-find-trigger:hover,
+.wb-ux-find-trigger.is-active {
+  border-color: var(--cx-border);
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+}
+
+.wb-ux-find-trigger:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.wb-ux-find-bar {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 10px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--wb-ux-find-border);
+  border-radius: 999px;
+  background: var(--wb-ux-find-bg);
+  box-shadow: var(--wb-ux-find-shadow);
+  backdrop-filter: saturate(165%) blur(12px);
+  -webkit-backdrop-filter: saturate(165%) blur(12px);
+  animation: wb-ux-find-enter 160ms var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.wb-ux-find-bar--with-minimap {
+  inset-inline-end: 40px;
+  max-width: calc(100% - 50px);
+}
+
+.wb-ux-find-icon {
+  flex: 0 0 auto;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+}
+
+.wb-ux-find-input {
+  width: 172px;
+  min-width: 96px;
+  max-width: 44vw;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--cx-ink);
+  font-size: 12px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.wb-ux-find-input::placeholder {
+  color: var(--cx-ink-3);
+}
+
+.wb-ux-find-count {
+  flex: 0 0 auto;
+  padding-inline: 4px;
+  color: var(--cx-ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-ux-find-count.is-empty {
+  color: var(--cx-danger);
+}
+
+.wb-ux-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cx-ink-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition-property: background-color, color, opacity !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-find-btn:hover:not(:disabled) {
+  background: var(--wb-ux-action-hover-bg);
+  color: var(--cx-ink);
+}
+
+.wb-ux-find-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.wb-ux-find-btn:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-match,
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-active,
+.cxwb-timeline .cxwb-msg.wb-ux-step--jump-highlight {
+  border-radius: var(--cx-radius-sm, 8px);
+  transition-property: background-color, box-shadow !important;
+  transition-duration: var(--acf-dur-normal, 220ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-match {
+  background: var(--wb-ux-match-bg);
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--find-active {
+  background: var(--wb-ux-match-active-bg);
+  box-shadow: inset 0 0 0 1.5px var(--wb-ux-match-active-ring);
+}
+
+.cxwb-timeline .cxwb-msg.wb-ux-step--jump-highlight {
+  box-shadow: inset 0 0 0 1.5px var(--wb-ux-jump-ring);
+}
+
+/* ── 完整 prefers-reduced-motion 降级 ─────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .cxwb-timeline .wb-ux-reasoning,
+  .cxwb-timeline .wb-ux-reasoning.wb-ux-reasoning--streaming,
+  .wb-ux-reasoning-head,
+  .wb-ux-reasoning-chevron,
+  .wb-ux-reasoning-collapse,
+  .wb-ux-reasoning-body,
+  .cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold,
+  .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn,
+  .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--nudge.ant-btn,
+  .wb-ux-scroll-pill-live-dot,
+  .wb-ux-approval-wait,
+  .wb-ux-kbd-cap,
+  .cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm,
+  .wb-ux-msg-actions,
+  .wb-ux-msg-action-btn,
+  .wb-ux-find-trigger,
+  .wb-ux-find-bar,
+  .wb-ux-find-btn,
+  .cxwb-timeline .cxwb-msg.wb-ux-step--find-match,
+  .cxwb-timeline .cxwb-msg.wb-ux-step--find-active,
+  .cxwb-timeline .cxwb-msg.wb-ux-step--jump-highlight {
+    animation: none !important;
+    transition-duration: 0.001ms !important;
+  }
+
+  .wb-ux-reasoning-body {
+    transform: none !important;
+  }
+
+  .wb-ux-stream-cursor {
+    animation: none !important;
+    opacity: 0.85;
+  }
+}

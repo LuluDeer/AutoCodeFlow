@@ -15,6 +15,7 @@ import { AiService } from "../ai.service";
 import { SystemConfigService } from "../../config/config.service";
 import {
   consumeOpenAiSseStream,
+  LlmStreamDegenerateLoopError,
   type StreamedCompletionResult,
 } from "../ai-stream.util";
 
@@ -144,6 +145,70 @@ describe("consumeOpenAiSseStream —— 流式工具调用聚合", () => {
       consumeOpenAiSseStream(stream, { signal: controller.signal }),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(stream.destroyed).toBe(true);
+  });
+
+  it("Wave 55：正文/思考/工具参数出现退化复读时立即以 LlmStreamDegenerateLoopError 销毁流，传 false 可显式关闭", async () => {
+    const loopUnit = "Let me check again. ";
+    const repeatingStream = new PassThrough();
+    const pending = consumeOpenAiSseStream(repeatingStream);
+    for (let i = 0; i < 12; i += 1) {
+      repeatingStream.write(
+        frame({ choices: [{ delta: { content: loopUnit } }] }),
+      );
+    }
+    repeatingStream.end();
+
+    await expect(pending).rejects.toBeInstanceOf(LlmStreamDegenerateLoopError);
+    expect(repeatingStream.destroyed).toBe(true);
+
+    // 末尾无换行的第 N 行重复通过 onEnd flush 捕获
+    const eofLines = Array.from(
+      { length: 8 },
+      () => "exact duplicate status",
+    ).join("\n");
+    const eofStream = Readable.from([
+      frame({ choices: [{ delta: { reasoning_content: eofLines } }] }),
+    ]);
+    await expect(consumeOpenAiSseStream(eofStream)).rejects.toMatchObject({
+      code: "LLM_STREAM_DEGENERATE_LOOP",
+      channel: "reasoning",
+    });
+
+    // 工具参数通道同样受守卫保护
+    const toolLoopStream = Readable.from([
+      frame({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_loop",
+                  function: {
+                    name: "search",
+                    arguments: '"loop":1,'.repeat(24),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ]);
+    await expect(consumeOpenAiSseStream(toolLoopStream)).rejects.toMatchObject({
+      code: "LLM_STREAM_DEGENERATE_LOOP",
+      channel: "tool_args",
+    });
+
+    // 显式关闭后允许透传重复输出
+    const disabledStream = Readable.from([
+      frame({ choices: [{ delta: { content: loopUnit.repeat(12) } }] }),
+      frame({ choices: [{ delta: {}, finish_reason: "stop" }] }),
+    ]);
+    const res = await consumeOpenAiSseStream(disabledStream, {
+      degenerateLoopGuard: false,
+    });
+    expect(res.content).toBe(loopUnit.repeat(12));
   });
 });
 

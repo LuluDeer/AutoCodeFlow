@@ -273,7 +273,62 @@ try {
         },
       },
       './settings-resources': { createSettingsResourcesService: () => ({}), decodeWorkspaceTarget: () => null, isSettingsResourceKind: () => false },
-      './terminal-pty': { activeTerminalCount: () => 0, createTerminalSession: () => ({}), killTerminal: () => {}, onTerminalData: () => {}, resizeTerminal: () => {}, writeTerminal: () => {} },
+      './terminal-pty': {
+        activeTerminalCount: () => 0,
+        createTerminalSession: () => ({}),
+        disposeAllTerminals: () => {},
+        getTerminalBlocks: () => [],
+        getLastFailedTerminalBlock: () => null,
+        killTerminal: () => {},
+        onTerminalData: () => {},
+        resizeTerminal: () => {},
+        writeTerminal: () => {},
+      },
+      './job-registry': {
+        LocalJobRegistryError: class LocalJobRegistryError extends Error {
+          constructor(code, message) { super(message); this.code = code; }
+        },
+        getDefaultLocalJobRegistry: () => ({
+          onJobChanged: () => () => {},
+          disposeAll: () => ({ stoppedCount: 0 }),
+          listJobs: () => [],
+          getJobStatus: () => null,
+          startJob: () => ({}),
+          readJobOutput: () => ({}),
+          stopJob: () => ({}),
+        }),
+      },
+      './local-browser-bridge': {
+        createLocalBrowserBridge: () => ({
+          validateUrl: () => ({ ok: false, errorCode: 'invalid_url', reason: 'stub' }),
+          getAllowlist: () => [],
+          setAllowlist: () => [],
+          captureSnapshot: async () => ({ ok: false, errorCode: 'fetch_failed', error: 'stub' }),
+          getLatestSnapshot: () => null,
+        }),
+        formatBrowserErrorsForAgentPrompt: () => '',
+      },
+      './local-hooks-engine': {
+        LOCAL_HOOK_EVENTS: ['PreToolUse', 'PostToolUse', 'OnSessionStop'],
+        inspectWorkspaceHooksAndMcp: () => ({
+          hooks: { workspaceRoot: '', configPath: '.acf/hooks.json', status: 'missing', version: 1, sizeBytes: 0, rules: [], issues: [], loadedAt: '' },
+          mcp: { workspaceRoot: '', sourcePath: null, status: 'missing', sizeBytes: 0, servers: [], issues: [], inspectedAt: '' },
+        }),
+        dryRunWorkspaceHooks: () => ({
+          event: 'PreToolUse',
+          toolName: '',
+          decision: 'allow',
+          matchedRules: [],
+          notices: [],
+          redactionCount: 0,
+          appliedRedactionRuleIds: [],
+        }),
+      },
+      './local-plan-exit': {
+        LocalPlanScopeError: class LocalPlanScopeError extends Error {
+          constructor(code, message) { super(message); this.code = code; }
+        },
+      },
       './terminal-session-id': { parseTerminalSessionId: () => null },
       './workspace-file-watcher': { WORKSPACE_FILE_CHANGE_CHANNEL: 'workspace-file-change', WorkspaceFileWatcher: class { close() {} } },
       './types': { SESSION_PERMISSION_MODES: [] },
@@ -282,6 +337,10 @@ try {
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
       // R31：ipc.ts 新增的 r31-ipc 注册面；本用例只驱动 revealWorkspacePath，按 no-op 桩注入。
       './r31-ipc': { registerR31IpcHandlers: () => {} },
+      // Wave 42 DESK-2 / DESK-4：lead 收口在 ipc.ts 接入的 Git checkpoint 与混合模型 IPC 注册面。
+      // 本用例只驱动 revealWorkspacePath，按 no-op 桩注入即可。
+      './git-checkpoint-ipc': { registerGitCheckpointIpc: () => {} },
+      './hybrid-models-ipc': { registerHybridModelsIpc: () => {} },
       // R5：ipc.ts 的待审批通知判定（纯函数，反向依赖 notifier 单例由 index.ts 注入）。
       // 本用例只驱动 revealWorkspacePath，不经过通知路径，按纯函数桩注入即可。
       '../notifier': { shouldEmitLocalSessionAttention: () => false },

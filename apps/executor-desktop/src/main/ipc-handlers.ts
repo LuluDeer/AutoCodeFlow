@@ -34,7 +34,13 @@ import {
 // 轮 #7（桌面轴）：uv PATH 探测与「工作目录可写性」判定的真实现抽到
 // diag-probes.ts——零 electron 依赖，selftest 才能直接驱动真行为；本文件只做接线。
 import { createUvPathProbe, probeWorkDirWritable } from './diag-probes';
-import { configStore, executorProcess, getAgentHostStatus, heartbeat, notifier, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
+import { configStore, executorProcess, fileWatchTriggerManager, getAgentHostStatus, getSafeDialogParentWindow, heartbeat, notifier, quitGuard, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
+import { normalizeNotifierFocusMode } from './notifier';
+import { registerBackupVaultIpcHandlers } from './backup-vault-ipc';
+import { registerFileWatchTriggerIpcHandlers } from './local-triggers/file-watch-triggers-ipc';
+import { runLocalWorkstationDoctor } from './local-doctor';
+import { localAgentService } from './local-agent/service';
+import { activeEmployeeStreamCount } from './acf-console/employee-stream';
 import type { AppConfig } from './config-store';
 import { registerLocalAgentIpcHandlers } from './local-agent/ipc';
 // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
@@ -82,6 +88,8 @@ import { sanitizeConfigInput } from './config-sanitize';
 import { evaluateConfigWritePolicy } from './config-write-policy';
 import { testAdminApiConnection } from './connection-probe';
 import { parseThemeMode, registerThemeHandlers } from './theme-bridge';
+import { setQuickAskResolvedTheme } from './quick-ask-window';
+import { setWorkbenchResolvedTheme } from './workbench-window';
 // P3-5：config:save 的 workDir 落盘前校验（纯决策层，注入 fs 可自检）。
 import { validateWorkDirForSave } from './config-recovery';
 // 拓展包「配置导入/导出 + 执行日志导出」：纯函数层（文件名/导入解析/掩码
@@ -115,6 +123,10 @@ import { sweepAppReleases } from './release-retention';
 import log, { applyLogLevel } from './logger';
 // SEC-IPC-SENDER（R86-A1 轴 1）：渲染层 → 主进程 IPC 的 sender 白名单闸。
 import { createGuardedIpcMain } from './ipc-sender-guard';
+import {
+  createExecutorHealthRuntimeDeps,
+  registerExecutorHealthIpcHandlers,
+} from './executor-health-ipc';
 // R89：连接探测实现已外提 connection-probe.ts（含目标白名单与不回显
 // err.message 的防 oracle 逻辑，size-caps 只减不增）。
 // R105：破坏性通道的主进程二次确认（渲染层的 ConfirmBar 拦不住注入脚本）。
@@ -174,7 +186,7 @@ async function confirmViaNativeDialog(
   const locale = currentUiLocale();
   const action = locale === 'en' ? policy.labelEn : policy.label;
   const detail = locale === 'en' ? policy.detailEn : policy.detail;
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+  const win = getSafeDialogParentWindow();
   const options = {
     type: 'warning' as const,
     buttons: [uiText(locale, 'dialog.confirm.cancel'), uiText(locale, 'dialog.confirm.continue')],
@@ -805,8 +817,18 @@ async function handleFileExportText(input: unknown) {
 }
 
 export function registerIpcHandlers(): void {
-  // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge。
-  registerThemeHandlers(ipcMain, { setResolvedTheme: (t) => windowManager.setResolvedTheme(t), saveThemeConfig: (t) => configStore.save({ theme: t }) });
+  // W31-C1/C2/C3：本机执行器 /health 的只读投影（诊断通道；渲染层不自己发 HTTP）。
+  registerExecutorHealthIpcHandlers(ipcMain, createExecutorHealthRuntimeDeps());
+  // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge；
+  // 扇出到主窗/向导（windowManager）、独立工作台（workbench-window）与 Quick-Ask 浮窗。
+  registerThemeHandlers(ipcMain, {
+    setResolvedTheme: (t) => {
+      windowManager.setResolvedTheme(t);
+      setWorkbenchResolvedTheme(t);
+      setQuickAskResolvedTheme(t);
+    },
+    saveThemeConfig: (t) => configStore.save({ theme: t }),
+  });
 
   // P3 首帧防闪：preload 在页面脚本执行前**同步**取一次 config.theme 快照。
   // 只读三态、零参数、经 parseThemeMode 归一——不把整份 config（含 token 掩码等）
@@ -840,6 +862,47 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('agent:get-status', () => getAgentHostStatus());
   // TR-08：系统通知不可用降级提示的只读取数（reason/time，无原始错误串）。
   ipcMain.handle('notifier:get-last-failure', () => notifier.getLastFailure());
+  // P1 #8：主进程专注/勿扰模式（读/写同步 Notifier 抑制策略与托盘菜单勾选态）。
+  ipcMain.handle('notifier:get-focus-mode', () => {
+    const state = notifier.getFocusMode();
+    return { ok: true, mode: state.mode, untilMs: state.untilMs };
+  });
+  ipcMain.handle('notifier:set-focus-mode', (_event, input: unknown) => {
+    const normalized = normalizeNotifierFocusMode(input);
+    if (!normalized) {
+      return { ok: false, error: 'invalid focus mode payload' };
+    }
+    const state = notifier.setFocusMode(normalized);
+    trayManager.setFocusMode(state);
+    return { ok: true, mode: state.mode, untilMs: state.untilMs };
+  });
+  registerBackupVaultIpcHandlers(ipcMain, {
+    getSafeDialogParentWindow,
+    currentUiLocale,
+    getMaskedConfig: () => buildConfigExportPayload(configStore.getAllMasked()).config,
+    applyImportedConfig: async (rawConfig) => {
+      const parsed = parseImportedConfig(rawConfig);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      const configBefore = configStore.getAll();
+      const policy = applyConfigWritePolicy(sanitizeConfigInput(parsed.payload), configBefore);
+      if (!policy.ok) return { ok: false, error: policy.error };
+      configStore.save(policy.patch);
+      const outcome = await finalizeConfigSave(configBefore);
+      return {
+        ok: true,
+        ...(outcome.reloadError ? { reloadError: outcome.reloadError } : {}),
+        ...(outcome.restartDeferred ? { restartDeferred: outcome.restartDeferred } : {}),
+      };
+    },
+    log,
+  });
+  registerFileWatchTriggerIpcHandlers(ipcMain, {
+    manager: fileWatchTriggerManager,
+    getStorageFilePath: () => path.join(app.getPath('userData'), 'file-watch-triggers.json'),
+    getSafeDialogParentWindow,
+    currentUiLocale,
+    log,
+  });
 
   // BUG-12: the save face only accepts plain-object string|number|boolean
   // values. An array (or nested object carrying getters) would otherwise
@@ -1109,6 +1172,44 @@ export function registerIpcHandlers(): void {
     }
   });
 
+  // Wave 56 DESKTOP-1: 7 项本地工作站环境体检（Node / Python-uv / Git / WorkDir /
+  // Sandbox / Control Plane / Executor Health）。只读探测 + 脱敏输出，绝不泄漏凭据。
+  ipcMain.handle('diagnostics:local-doctor', async () => {
+    try {
+      const cfg = configStore.getAll();
+      const port = normalizeHeartbeatPort(cfg.executorPort);
+      const localWork = localAgentService.getActiveWorkCounts();
+      const activeWorkCount =
+        localWork.activeRuns +
+        localWork.queuedRuns +
+        activeEmployeeStreamCount() +
+        fileWatchTriggerManager.getTotalPendingDebounceCount();
+      const hasExecutorToken =
+        typeof cfg.executorToken === 'string' && cfg.executorToken.trim().length > 0;
+      const report = await runLocalWorkstationDoctor({
+        appVersion: app.getVersion(),
+        configuredUvPath: cfg.uvPath || null,
+        bundledUvPath: resolveBundledUvPath(),
+        workDir: cfg.workDir || null,
+        controlPlane: {
+          adminApiUrl: cfg.adminApiUrl || null,
+          hasExecutorToken,
+        },
+        executor: {
+          status: executorProcess.getStatus(),
+          running: executorProcess.isRunning(),
+          activeWorkCount,
+          executorPort: Number.isFinite(port) ? port : null,
+        },
+        knownSecrets: collectDiagnosticKnownSecrets(cfg, decryptToken),
+      });
+      return { ok: true, report };
+    } catch (err: unknown) {
+      log.warn(`local workstation doctor failed: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
   // ── 解释器下载源连通性探测（首启向导「下载源」步）────────────────────
   // 把「官方源 vs 国内镜像」的选择交给用户前，先给实测数据：GitHub 直连在
   // 部分国内网络会超时/重置（desktop v1.8.1 真机实证，uv 下载 CPython 直接
@@ -1331,7 +1432,11 @@ export function registerIpcHandlers(): void {
     // F-37（UIUX 审计）：无可安装更新时旧实现仍返回 ok:true（quitAndInstall
     // 对该情形是 no-op）——语义不实。现在如实回传，error 为稳定哨兵字符串，
     // 渲染层映射双语提示。
-    return quitAndInstall();
+    const installResult = quitAndInstall();
+    if (installResult.ok) {
+      quitGuard.markConfirmed();
+    }
+    return installResult;
   });
 
   // ── 历史记录 & 日志 ────────────────────────────────────
@@ -1537,6 +1642,35 @@ export function registerIpcHandlers(): void {
       log.warn(`log:list-files truncated to ${LOG_LIST_MAX_ENTRIES} entries`);
     }
     return result;
+  });
+
+  // P0 #2：按路径只读历史日志文件（复用 log:open-file 同源域校验 + 仅允许 .log 扩展名），
+  // 走 readLogIncremental 尾窗/增量读，供 LogsPage 直接加载历史日志文件。
+  ipcMain.handle('log:read-file', (_event, filePath: string, fromLine: number = 0) => {
+    const check = checkPathWithinDomains(filePath, getAllowedLogDomains());
+    if (!check.ok) {
+      log.warn(`log:read-file rejected: ${sanitizeLogPath(filePath)} (${check.error})`);
+      return { lines: [], totalLines: 0, missing: true, error: check.error };
+    }
+    const target = check.resolvedPath!;
+    if (!hasAllowedLogExtension(target) || path.extname(target).toLowerCase() !== '.log') {
+      log.warn(`log:read-file rejected non-log file: ${sanitizeLogPath(filePath)}`);
+      return { lines: [], totalLines: 0, missing: true, error: '仅允许读取 .log 文件' };
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(target);
+    } catch {
+      return { lines: [], totalLines: 0, missing: true };
+    }
+    if (!stat.isFile()) {
+      return { lines: [], totalLines: 0, missing: true, error: '目标不是普通日志文件' };
+    }
+    const safeFromLine =
+      typeof fromLine === 'number' && Number.isFinite(fromLine) && fromLine >= 0
+        ? Math.floor(fromLine)
+        : 0;
+    return readLogIncremental(target, safeFromLine);
   });
 
   // 用系统默认程序打开指定日志文件

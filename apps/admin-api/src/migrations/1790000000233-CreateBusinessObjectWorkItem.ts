@@ -12,7 +12,8 @@ import { MigrationInterface, QueryRunner } from "typeorm";
  * 实体不挂 `@Index`（与 employee-clone.entity.ts 同款取舍，避免 index-drift
  * 守卫把「属性路径 vs 物理列名」误判成漂移）。
  *
- * up/down 均可重复执行；down 逆序先删索引再删表。
+ * up/down 均可重复执行；down 逆序先删索引再删表，且只拆 current_schema 内的对象
+ * （search_path 里排着 public 时，表删光后的第二次 down 不得顺着 search_path 打 public）。
  */
 export class CreateBusinessObjectWorkItem1790000000233 implements MigrationInterface {
   name = "CreateBusinessObjectWorkItem1790000000233";
@@ -80,15 +81,34 @@ export class CreateBusinessObjectWorkItem1790000000233 implements MigrationInter
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_work_item_clone"`);
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_work_item_object"`);
-    await queryRunner.query(
-      `DROP INDEX IF EXISTS "uq_work_item_employee_dedupe"`,
-    );
-    await queryRunner.query(`DROP TABLE IF EXISTS "work_item"`);
-    await queryRunner.query(
-      `DROP INDEX IF EXISTS "uq_business_object_type_ref"`,
-    );
-    await queryRunner.query(`DROP TABLE IF EXISTS "business_object"`);
+    // 只在 current_schema 内拆对象。真实 PG 用例用 `search_path=<临时 schema>,public` 隔离：
+    // 第一次 down 已把隔离 schema 的 work_item 删掉，此时再执行 unqualified 的
+    // `DROP TABLE "work_item"` 会沿 search_path 解析到 public 的同名表 —— 而 public 侧
+    // 自 0249 起有 a2a_task.workItemId 外键，于是报 "other objects depend on it"；
+    // 即便没有依赖，那也等于静默打掉 public 的索引/表，不是幂等 down。
+    //
+    // 判存在 + 字面量 DROP（而不是 EXECUTE format 动态 SQL）：`check-migration-symmetry`
+    // 按源码文本比对 up/down 的 CREATE/DROP 对象，动态 SQL 对它不可见，会判「6 条缺失 drop」。
+    const existsInCurrent = async (name: string): Promise<boolean> => {
+      const rows: Array<{ ok: boolean }> = await queryRunner.query(
+        `SELECT to_regclass(format('%I.%I', current_schema(), $1::text)) IS NOT NULL AS ok`,
+        [name],
+      );
+      return rows[0]?.ok === true;
+    };
+    if (await existsInCurrent("work_item")) {
+      await queryRunner.query(`DROP INDEX IF EXISTS "idx_work_item_clone"`);
+      await queryRunner.query(`DROP INDEX IF EXISTS "idx_work_item_object"`);
+      await queryRunner.query(
+        `DROP INDEX IF EXISTS "uq_work_item_employee_dedupe"`,
+      );
+      await queryRunner.query(`DROP TABLE IF EXISTS "work_item"`);
+    }
+    if (await existsInCurrent("business_object")) {
+      await queryRunner.query(
+        `DROP INDEX IF EXISTS "uq_business_object_type_ref"`,
+      );
+      await queryRunner.query(`DROP TABLE IF EXISTS "business_object"`);
+    }
   }
 }

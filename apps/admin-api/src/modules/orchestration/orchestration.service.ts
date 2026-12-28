@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager, type Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
+import { employeeBudgetRejectionParams } from "../../common/errors/budget-rejection";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PageQueryDto } from "../../common/dto/pagination.dto";
 import { isUniqueViolation } from "../../common/utils/pg-unique-violation.util";
@@ -45,15 +46,42 @@ import {
   writeGraphEndIfComplete,
   writeTraceSpan,
 } from "./trace-writer.util";
+import {
+  judgeRunBudget,
+  RUN_BUDGET_GATE_SNAPSHOT_KEY,
+  RUN_BUDGET_REASONS,
+} from "./budget/run-budget-gate.util";
+import {
+  invalidLimitConfigWarning,
+  limitUnavailableReason,
+  resolveRunLimit,
+  runLimitConfigReader,
+} from "./budget/run-budget-limit.util";
+import { SystemConfigService } from "../config/config.service";
 
 /** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
 const GRAPH_LOCK_PREFIX = "orchgraph:";
 const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
 
+function isArchivedOrchestrationNode(
+  node: Pick<OrchestrationNode, "config"> | null | undefined,
+): boolean {
+  const cfg = node?.config;
+  return (
+    typeof cfg === "object" &&
+    cfg !== null &&
+    !Array.isArray(cfg) &&
+    (cfg as Record<string, unknown>).__archived === true
+  );
+}
+
 /**
  * P4-A 编排图定义与运行实例的服务面。
  *
- * 只注入 DataSource（仓储按调用时 `getRepository` 取），构造参数恒为 1。
+ * 只注入 DataSource（仓储按调用时 `getRepository` 取）；构造参数 1 个必选 + 1 个
+ * `@Optional` 尾参（`SystemConfigService`，仅用于读 run 级上限的可选配置键
+ * `orchestration.run.budget_ru`；缺席时上限只剩「run-scope 分配行」一个来源，行为
+ * 与今天一字不差）。
  * 严格边界：本服务写 graph / node / edge / run / node_run 五张表，并在同事务
  * 内补写 graph.start / graph.end 两个编排层 span；绝不写 employee_node /
  * agent_run / checkpoint，不入队，不调用 agent / employee / lease / budget 的
@@ -61,7 +89,13 @@ const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
  */
 @Injectable()
 export class OrchestrationService {
-  constructor(private readonly dataSource: DataSource) {}
+  private readonly logger = new Logger(OrchestrationService.name);
+
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional()
+    private readonly systemConfig: SystemConfigService | null = null,
+  ) {}
 
   private graphs(): Repository<OrchestrationGraph> {
     return this.dataSource.getRepository(OrchestrationGraph);
@@ -118,6 +152,9 @@ export class OrchestrationService {
       ownerEmployeeId: dto.ownerEmployeeId,
       dedupeKey: dto.dedupeKey,
       spec: dto.spec ?? {},
+      ...(dto.inputSchema !== undefined
+        ? { inputSchema: dto.inputSchema }
+        : {}),
       status: "active",
       ...(dto.createdBy !== undefined ? { createdBy: dto.createdBy } : {}),
     });
@@ -129,7 +166,7 @@ export class OrchestrationService {
     if (!graph) {
       throw new AppError(ErrorCode.ORCH_GRAPH_NOT_FOUND, { graphId: id });
     }
-    const [nodes, edges] = await Promise.all([
+    const [rawNodes, rawEdges] = await Promise.all([
       this.nodes().find({
         where: { graphId: id },
         order: { createdAt: "ASC", id: "ASC" },
@@ -139,12 +176,25 @@ export class OrchestrationService {
         order: { createdAt: "ASC", id: "ASC" },
       }),
     ]);
+    const nodes = rawNodes.filter((node) => !isArchivedOrchestrationNode(node));
+    const archivedNodeIds = new Set(
+      rawNodes.filter(isArchivedOrchestrationNode).map((node) => node.id),
+    );
+    const edges =
+      archivedNodeIds.size === 0
+        ? rawEdges
+        : rawEdges.filter(
+            (edge) =>
+              !archivedNodeIds.has(edge.fromNodeId) &&
+              !archivedNodeIds.has(edge.toNodeId),
+          );
     return {
       id: graph.id,
       name: graph.name,
       version: graph.version,
       ownerEmployeeId: graph.ownerEmployeeId,
       spec: graph.spec,
+      inputSchema: graph.inputSchema ?? null,
       status: graph.status,
       dedupeKey: graph.dedupeKey,
       createdAt: graph.createdAt,
@@ -282,7 +332,12 @@ export class OrchestrationService {
         nodes.findOne({ where: { id: dto.fromNodeId, graphId } }),
         nodes.findOne({ where: { id: dto.toNodeId, graphId } }),
       ]);
-      if (!from || !to) {
+      if (
+        !from ||
+        !to ||
+        isArchivedOrchestrationNode(from) ||
+        isArchivedOrchestrationNode(to)
+      ) {
         throw new AppError(ErrorCode.ORCH_NODE_NOT_FOUND, {
           graphId,
           fromNodeId: dto.fromNodeId,
@@ -317,6 +372,9 @@ export class OrchestrationService {
         toNodeId: dto.toNodeId,
         branchKey: dto.branchKey ?? null,
         condition: dto.condition ?? {},
+        ...(dto.inputMapping !== undefined
+          ? { inputMapping: dto.inputMapping }
+          : {}),
       };
       await manager.insert(OrchestrationEdge, { id, ...payload });
       const saved =
@@ -358,7 +416,14 @@ export class OrchestrationService {
 
   /**
    * 幂等键命中 ⇒ 原样返回既有 run（零新增 node_run）；版本不符 ⇒ 409；
-   * 否则建 run + **恰好一个** state=created、attempt=1 的根 node_run。
+   *
+   * 上限来源按序解析（`budget/run-budget-limit.util.ts` 的 `resolveRunLimit`）：
+   * ① `scope='run'` + `scope_id=runId` + `period @> now()` 的分配行；② 否则读可选
+   * 配置键 `orchestration.run.budget_ru`；③ 都没有 ⇒ fail-open，但来源清单落快照。
+   * 任何读取失败（旧 schema 无 `budget_allocation` / 缺键）都视同「没有这个来源」，
+   * 绝不因读预算而阻断 startRun。
+   * 否则先过 run 级预算闸（deny 不建 run），再建 run + **恰好一个**
+   * state=created、attempt=1 的根 node_run。
    */
   async startRun(
     graphId: string,
@@ -382,16 +447,28 @@ export class OrchestrationService {
       });
     }
 
-    const [nodes, edges] = await Promise.all([
+    const [rawNodes, rawEdges] = await Promise.all([
       this.nodes().find({
         where: { graphId },
         order: { createdAt: "ASC", nodeKey: "ASC" },
       }),
       this.edges().find({ where: { graphId } }),
     ]);
+    const nodes = rawNodes.filter((node) => !isArchivedOrchestrationNode(node));
     if (nodes.length === 0) {
       throw new AppError(ErrorCode.ORCH_GRAPH_NO_ROOT, { graphId });
     }
+    const archivedNodeIds = new Set(
+      rawNodes.filter(isArchivedOrchestrationNode).map((node) => node.id),
+    );
+    const edges =
+      archivedNodeIds.size === 0
+        ? rawEdges
+        : rawEdges.filter(
+            (edge) =>
+              !archivedNodeIds.has(edge.fromNodeId) &&
+              !archivedNodeIds.has(edge.toNodeId),
+          );
 
     // 决定性：created_at ASC, node_key ASC；多根时恒取第一个。
     const ordered = [...nodes].sort((a, b) => {
@@ -412,6 +489,69 @@ export class OrchestrationService {
       ordered.find((node) => indegree.get(node.id) === 0) ?? ordered[0];
 
     const runId = randomUUID();
+    // P1-3 · run 级预算闸：事务之前只读上限来源并判定；deny ⇒ 不建 run（不开始事务）。
+    // 上限来源按序解析：① run-scope 分配行 ② 可选键 orchestration.run.budget_ru
+    // ③ 都没有 ⇒ fail-open（见 budget/run-budget-limit.util.ts）。
+    // ⚠️ 本入口仍**不具备否决力**，只作并发 / 重放兜底与可观测：`runId` 就在本方法里
+    // 才生成，此刻不可能存在 `scope_id=runId` 的分配行，`requested` 也只能传 0，而
+    // `reserved + 0 > amount` 被 `chk_budget_not_over` 排除 ⇒ 即便配上键也永不 deny；
+    // 配上键的收益是快照里能看出「上限是多少、来自哪一层」。真正会拦住「额度不够」
+    // 的是 fork 预留前的 `judgeNodeReservation`（budget/run-budget-reservation.util.ts）。
+    // requested 传 0：startRun 阶段还没有节点，图和节点定义也没有「节点预算金额」
+    // 字段（node.config 无此约定），不臆造估算；本入口只判既有账本事实，不做任何
+    // 预留（不 UPDATE reserved）。
+    const runLimit = await resolveRunLimit(
+      {
+        query: (sql, params) => this.dataSource.query(sql, params),
+        readConfig: runLimitConfigReader(this.systemConfig),
+      },
+      { runId },
+    );
+    // 配置写错不拦 run（fail-open），但必须点名键与值，否则「闸没生效」无从查起。
+    const limitWarning = invalidLimitConfigWarning(runLimit, runId);
+    if (limitWarning !== null) this.logger.warn(limitWarning);
+    const budgetGate = judgeRunBudget({
+      runReserved: runLimit.usedRu,
+      runSettled: runLimit.settledRu,
+      runLimit: runLimit.limitRu,
+      requested: 0,
+    });
+    // 上限没生效时把「配错了」与「没配」分开记（与 fork 侧同一个 helper，不各写一份）。
+    const gateReason =
+      budgetGate.reason === RUN_BUDGET_REASONS.limitMissing
+        ? limitUnavailableReason(runLimit)
+        : budgetGate.reason;
+    if (budgetGate.verdict === "deny") {
+      // 复用既有预算耗尽码（409）：不新增错误码表条目。
+      throw new AppError(
+        ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+        employeeBudgetRejectionParams({
+          scope: "run",
+          scopeId: runId,
+          availableRu: 0,
+          requestedRu: 0,
+          reason: gateReason,
+        }),
+      );
+    }
+    // degrade 在本入口没有对应的「派生」动作可拒：只把 verdict 记进 run 的
+    // 可观测字段（contextSnapshot.runBudgetGate），不造新表 / 新列。
+    // limitMissing / limitSource / checkedSources 是「这道闸今天为什么没上限」的
+    // 唯一答案（既有故障排查要翻三处代码才能回答的问题）。
+    const contextSnapshot: Record<string, unknown> = {
+      ...(dto.contextSnapshot ?? {}),
+      [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
+        verdict: budgetGate.verdict,
+        reason: gateReason,
+        limitSource: runLimit.source,
+        limitRu: runLimit.limitRu,
+        limitMissing: runLimit.limitMissing,
+        checkedSources: runLimit.checkedSources,
+        ...(runLimit.configInvalid !== null
+          ? { limitInvalid: runLimit.configInvalid }
+          : {}),
+      },
+    };
     const traceId = dto.traceId || randomUUID();
     // 根 node_run 的 id 必须与 graph.start span 的 node_run_id 同源：span 表这一列
     // 记的是**节点实例**（与 node.start / node.end 同口径）。历史上这里直接写了
@@ -427,7 +567,7 @@ export class OrchestrationService {
         traceId,
         state: "created",
         idempotencyKey: dto.idempotencyKey,
-        contextSnapshot: dto.contextSnapshot ?? {},
+        contextSnapshot,
       });
       await manager.insert(OrchestrationNodeRun, {
         id: rootNodeRunId,

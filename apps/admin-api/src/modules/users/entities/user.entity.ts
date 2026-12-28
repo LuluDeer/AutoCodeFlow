@@ -41,6 +41,10 @@ export class User {
   @Column({ default: true })
   isActive: boolean;
 
+  /** W41 D-1：所属部门（可选，用于成本分摊按部门/团队维度归因；迁移 1790000000378）。 */
+  @Column({ type: "varchar", length: 128, nullable: true })
+  department: string | null;
+
   // SEC-05: track consecutive login failures for account lockout
   @Column({ default: 0 })
   loginFailCount: number;

@@ -249,6 +249,8 @@ async function main() {
     '../terminal-preferences': preferencesMod,
     '../terminal-clipboard': clipboardMod,
     './TerminalSessionSearchBar': searchBarMod,
+    './TerminalSendToAgentBar': { TerminalSendToAgentBar: () => null },
+    './TerminalBlockTimelineRail': { TerminalBlockTimelineRail: () => null },
   }).default;
 
   const { bridge, calls, emitTo } = makeBridge();

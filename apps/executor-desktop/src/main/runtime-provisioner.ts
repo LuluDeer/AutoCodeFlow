@@ -31,29 +31,58 @@
  * **清单缺失 / 不合法 = 配置错误**（fail-closed，不可重试）：这与 downloader 对
  * 「缺 sha256」的立场一致——没有清单就没有完整性依据，宁可不下载。
  *
- * ## 诚实边界（T3 未覆盖的部分，不要误读为已实现）
+ * ## 条目类型（R57 C7：archive 解压闭环）
  *
- * 本模块把清单条目当**普通文件**落盘：`<userData>/runtime/<runtime>/<revision>/<name>`。
- * Chromium 的 registry 产物是 **zip 归档**，解压不属于本模块，也不属于 downloader。
- * 因此 playwright 要端到端跑通，还需要一个 archive 条目类型 + 解压器（纯 JS，
- * 复用 executor-node 的 stored/deflate 口径）；在那之前，playwright 的清单只能
- * 描述「已解压的普通文件」，而 CDN 并不提供这种粒度——这是本批次**未完成**的一环，
- * 已在交付汇报里明说，不用替身冒充。
+ * 清单 `files[]` 的条目有（且只有）两种类型，缺省 `type` 即 `'file'`：
+ *
+ *   · `'file'`：当普通文件落盘 `<userData>/runtime/<runtime>/<revision>/<name>`
+ *     （T3 的既有语义，一字未改：先校验既有文件 → 复用；否则下载 + sha256 → 原子 rename）。
+ *   · `'archive'`：zip 归档。下载（同一套 sha256/字节数/原子落盘）到 **staging 目录**
+ *     → `runtime-archive.ts` 安全解压（stored/deflate、路径逃逸/重复/加密/ZIP64/炸弹
+ *     闸门）→ 若清单给了 `contents` 则逐文件 sha256（+ sizeBytes）比对 → 全部通过后
+ *     一次原子换入 revision 目录（`target` 缺省 = revision 目录本身）。失败只清理 staging，
+ *     revision 目录里既有的可用产物不被半成品污染。
+ *
+ * 为什么 archive 也走 staging：Chromium 的 registry 产物是 zip 归档（CDN 不提供
+ * 「已解压的普通文件」这种粒度）。直接把 zip 解到 revision 目录意味着「解压中途失败 =
+ * 目录里一半是新的一半是旧的」；staging + 单次换入把半成品挡在 readyDir 之外。
+ *
+ * 诚实边界（本轮**未**做的部分，不要误读为已实现）：
+ *
+ *   · 清单生成侧（`scripts/bundle-agent-worker.cjs` 产出 `runtime-manifest.json`）与
+ *     CDN 的 archive 粒度都**不在本切片**：没有 `contents` 的 archive 条目每次进程启动
+ *     都会整包重下（脏检测无从做起），清单必须带上逐文件 sha256 才具备重启后复用。
+ *   · 下载成功后的能力刷新（`PLAYWRIGHT_BROWSERS_PATH` 进 spawn env）仍由 index.ts 的
+ *     `queueAgentBrowserEnvApply` 负责；worker env 只在 spawn 时取一次（见
+ *     agent-worker-process.ts 的 `spawnEnv` 函数形态），provisioner 不做重启。
  *
  * 纯 Node 模块（**不 import electron**），故可在 `npm run test:main` 的裸 Node 进程里
  * 自检（同 runtime-downloader.ts / uv-paths.ts 的组织理由）。
  */
 
-import { readFile as readFileAsync } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { readFile as readFileAsync, rm } from 'node:fs/promises';
+import * as path from 'node:path';
 import {
   downloadRuntimeFile,
   parseRuntimeManifest,
   runtimeTargetDir,
+  verifyRuntimeFile,
   type RuntimeDownloadFailure,
   type RuntimeDownloadRequest,
   type RuntimeDownloadResult,
   type RuntimeManifest,
+  type RuntimeManifestFile,
 } from './runtime-downloader';
+import {
+  RuntimeArchiveError,
+  extractZipArchive,
+  normalizeArchiveRelativePath,
+  swapExtractedArchive,
+  verifyExtractedArchive,
+  type RuntimeArchiveExtraction,
+  type RuntimeArchiveLimits,
+} from './runtime-archive';
 
 /** 进度节流默认值：托盘菜单重建是原生调用，不能按块触发。 */
 export const RUNTIME_PROVISION_PROGRESS_INTERVAL_MS = 250;
@@ -107,6 +136,24 @@ export type ProvisionOutcome =
   | { ok: true; dir: string; files: number; reused: boolean }
   | { ok: false; reason: RuntimeDownloadFailure; message: string; retryable: boolean };
 
+/** 单个 archive 条目落定的结果（`files` = 解出的文件数，`bytes` = 本次下载字节）。 */
+type ArchiveProvisionOutcome =
+  | { ok: true; files: number; bytes: number; reused: boolean }
+  | { ok: false; reason: RuntimeDownloadFailure; message: string };
+
+/** provisionArchive 的入参（拆出来只为让 run() 保持可读，不是公开 API）。 */
+interface ArchiveProvisionContext {
+  readonly runtime: string;
+  readonly manifest: RuntimeManifest;
+  readonly entry: RuntimeManifestFile;
+  readonly dir: string;
+  readonly controller: AbortController;
+  readonly attempts: number;
+  /** 本运行时已完成条目的字节（进度基数）。 */
+  readonly settledBytes: number;
+  readonly manifestTotal: number | null;
+}
+
 export type ProvisionLogLevel = 'info' | 'warn' | 'error';
 
 export interface RuntimeProvisionerOptions {
@@ -132,6 +179,8 @@ export interface RuntimeProvisionerOptions {
   readFile?: (filePath: string) => Promise<string>;
   /** 单文件下载（注入以便自检；生产用 downloadRuntimeFile）。 */
   download?: typeof downloadRuntimeFile;
+  /** archive 条目的解压限额（缺省用 runtime-archive 的默认值；自检可收紧）。 */
+  archiveLimits?: RuntimeArchiveLimits;
 }
 
 /** ensure 的来源：auto 受冷却约束，manual（用户动作）不受。 */
@@ -139,6 +188,24 @@ export type ProvisionTrigger = 'auto' | 'manual';
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * 归档类失败 → 下载失败分类的映射（决定 UI 的「重试」按钮与冷却）。
+ *
+ * `config` / `cancelled` 原样透传；`disk` 是可重试的本地故障；其余归档违规
+ * （方法不支持 / 路径逃逸 / 重复条目 / 加密 / ZIP64 / 炸弹 / CRC 或 sha256 不符）
+ * 一律 `integrity`：**同一个 URL 再下一次只会再失败一次**，而「重试」会掩盖
+ * 「清单或 CDN 产物本身就是错的」这个真因。
+ */
+function archiveFailureOf(err: unknown): { reason: RuntimeDownloadFailure; message: string } {
+  if (err instanceof RuntimeArchiveError) {
+    if (err.code === 'cancelled') return { reason: 'cancelled', message: '下载已被取消' };
+    if (err.code === 'disk') return { reason: 'disk', message: '归档解压写盘失败：' + err.message };
+    if (err.code === 'config') return { reason: 'config', message: '归档解压配置错误：' + err.message };
+    return { reason: 'integrity', message: '运行时归档不可接受（' + err.code + '）：' + err.message };
+  }
+  return { reason: 'disk', message: '归档处理失败：' + errText(err) };
 }
 
 function idleSnapshot(runtime: string): RuntimeProvisionSnapshot {
@@ -167,6 +234,7 @@ export class RuntimeProvisioner {
   private readonly now: () => number;
   private readonly readFile: (filePath: string) => Promise<string>;
   private readonly download: typeof downloadRuntimeFile;
+  private readonly archiveLimits: RuntimeArchiveLimits | undefined;
 
   private readonly snapshots = new Map<string, RuntimeProvisionSnapshot>();
   /** 在飞的下载（**并发去重的唯一事实源**）。 */
@@ -200,6 +268,7 @@ export class RuntimeProvisioner {
     this.now = options.now ?? (() => Date.now());
     this.readFile = options.readFile ?? ((filePath) => readFileAsync(filePath, 'utf8'));
     this.download = options.download ?? downloadRuntimeFile;
+    this.archiveLimits = options.archiveLimits;
   }
 
   /** 当前状态快照（未触发过时为 idle）。 */
@@ -411,10 +480,12 @@ export class RuntimeProvisioner {
       ? manifest.files.reduce((sum, f) => sum + (f.sizeBytes ?? 0), 0)
       : null;
 
-    // 已完成文件的字节数（聚合进度的基数）。
+    // 已完成条目的字节数（聚合进度的基数）。
     let settledBytes = 0;
-    let reusedFiles = 0;
-    let finalBytes = 0;
+    let reusedEntries = 0;
+    let plainFiles = 0;
+    let extractedFiles = 0;
+    let archiveEntries = 0;
 
     for (const file of manifest.files) {
       if (controller.signal.aborted) {
@@ -424,6 +495,31 @@ export class RuntimeProvisioner {
           cancelled: true,
         });
       }
+      if (file.type === 'archive') {
+        archiveEntries += 1;
+        const outcome = await this.provisionArchive({
+          runtime,
+          manifest,
+          entry: file,
+          dir,
+          controller,
+          attempts,
+          settledBytes,
+          manifestTotal,
+        });
+        if (!outcome.ok) {
+          return this.fail(runtime, outcome.reason, outcome.message, attempts, {
+            received: settledBytes,
+            total: manifestTotal,
+            cancelled: outcome.reason === 'cancelled',
+          });
+        }
+        if (outcome.reused) reusedEntries += 1;
+        extractedFiles += outcome.files;
+        settledBytes += outcome.bytes;
+        continue;
+      }
+      plainFiles += 1;
       const request: RuntimeDownloadRequest = {
         userDataDir: this.userDataDir,
         manifest,
@@ -454,15 +550,14 @@ export class RuntimeProvisioner {
           cancelled: result.reason === 'cancelled',
         });
       }
-      if (result.reused) reusedFiles += 1;
+      if (result.reused) reusedEntries += 1;
       settledBytes += result.bytes;
-      finalBytes = settledBytes;
     }
 
     this.publish({
       runtime,
       status: 'ready',
-      received: finalBytes,
+      received: settledBytes,
       total: manifestTotal,
       dir,
       reason: null,
@@ -472,8 +567,153 @@ export class RuntimeProvisioner {
     });
     this.log(
       'info',
-      `[runtime] ${runtime} 就绪：${dir}（清单 ${String(manifest.files.length)} 个文件，复用 ${String(reusedFiles)} 个）`,
+      `[runtime] ${runtime} 就绪：${dir}（清单 ${String(manifest.files.length)} 个条目：普通文件 ${String(plainFiles)} / archive ${String(archiveEntries)}，解压出 ${String(extractedFiles)} 个文件，复用 ${String(reusedEntries)} 个）`,
     );
-    return { ok: true, dir, files: manifest.files.length, reused: reusedFiles === manifest.files.length };
+    return { ok: true, dir, files: plainFiles + extractedFiles, reused: reusedEntries === manifest.files.length };
+  }
+
+  /**
+   * 处理一个 archive 条目：复用判定 → 下载到 staging → 安全解压 → 逐文件校验 → 换入。
+   *
+   * 返回 `reused: true` 表示清单声明了 `contents` 且盘上逐文件 sha256 全对——
+   * 此时**不发一个字节的请求**（与普通文件条目的幂等复用同一口径）。
+   */
+  private async provisionArchive(ctx: ArchiveProvisionContext): Promise<ArchiveProvisionOutcome> {
+    const { runtime, manifest, entry, dir, controller, attempts, settledBytes, manifestTotal } = ctx;
+    const canonicalTarget = normalizeArchiveRelativePath(entry.target ?? '');
+    if (canonicalTarget === null) {
+      return {
+        ok: false,
+        reason: 'config',
+        message: `清单 archive 条目 ${entry.name} 的 target 非法（禁止 .. / 绝对路径 / 盘符）`,
+      };
+    }
+    const finalDir = canonicalTarget === '' ? dir : path.join(dir, ...canonicalTarget.split('/'));
+    const contents = entry.contents ?? [];
+
+    // ① 复用：清单给了逐文件 sha256 才有「脏检测」依据；全对就不下载。
+    if (contents.length > 0) {
+      let allVerified = true;
+      for (const content of contents) {
+        const targetFile = path.join(finalDir, ...content.path.split('/'));
+        const verified = await verifyRuntimeFile(targetFile, content.sha256);
+        if (!verified.ok) {
+          allVerified = false;
+          break;
+        }
+        if (typeof content.sizeBytes === 'number' && verified.bytes !== content.sizeBytes) {
+          allVerified = false;
+          break;
+        }
+      }
+      if (allVerified) {
+        this.log('info', `[runtime] ${runtime} 归档 ${entry.name} 已在盘上且逐文件校验通过（复用，不下载）`);
+        return {
+          ok: true,
+          files: contents.length,
+          bytes: typeof entry.sizeBytes === 'number' ? entry.sizeBytes : 0,
+          reused: true,
+        };
+      }
+    }
+
+    const stageSegment = '.staging-' + String(process.pid) + '-' + randomBytes(6).toString('hex');
+    let stageDir: string;
+    try {
+      stageDir = runtimeTargetDir(this.userDataDir, manifest.runtime, stageSegment);
+    } catch (err) {
+      return { ok: false, reason: 'config', message: errText(err) };
+    }
+    const unpackedDir = path.join(stageDir, 'unpacked');
+
+    try {
+      // ② 下载 zip 到 staging：sha256 / sizeBytes / 原子落盘 / 取消全在 downloader 里。
+      const stagedManifest: RuntimeManifest = { ...manifest, revision: stageSegment };
+      const request: RuntimeDownloadRequest = {
+        userDataDir: this.userDataDir,
+        manifest: stagedManifest,
+        fileName: entry.name,
+        signal: controller.signal,
+        onProgress: (received) => {
+          this.publish({
+            runtime,
+            status: 'downloading',
+            received: settledBytes + received,
+            total: manifestTotal,
+            dir: null,
+            reason: null,
+            message: null,
+            attempts,
+            retryable: false,
+          });
+        },
+      };
+      if (this.fetchImpl !== undefined) request.fetchImpl = this.fetchImpl;
+      if (this.timeoutMs !== undefined) request.timeoutMs = this.timeoutMs;
+      const downloaded: RuntimeDownloadResult = await this.download(request);
+      if (!downloaded.ok) {
+        return { ok: false, reason: downloaded.reason, message: downloaded.message };
+      }
+
+      // ③ 安全解压到 staging/unpacked（任何违规都在写出前或写出中止步）。
+      let archiveBytes: Buffer;
+      try {
+        archiveBytes = await readFileAsync(downloaded.path);
+      } catch (err) {
+        return { ok: false, reason: 'disk', message: '读取已下载的归档失败：' + errText(err) };
+      }
+      let extraction: RuntimeArchiveExtraction;
+      try {
+        extraction = await extractZipArchive(archiveBytes, {
+          targetDir: unpackedDir,
+          ...(this.archiveLimits ?? {}),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        const mapped = archiveFailureOf(err);
+        return { ok: false, reason: mapped.reason, message: `归档 ${entry.name} 解压失败：${mapped.message}` };
+      }
+
+      // ④ 逐文件比对清单声明（声明了才查；解不出声明文件 = 归档与清单不是同一份产物）。
+      const verdict = verifyExtractedArchive(extraction.files, contents);
+      if (!verdict.ok) {
+        return {
+          ok: false,
+          reason: 'integrity',
+          message: `归档 ${entry.name} 与清单逐文件校验不符：${verdict.message}`,
+        };
+      }
+      if (verdict.extraPaths.length > 0) {
+        this.log(
+          'info',
+          `[runtime] ${runtime} 归档 ${entry.name} 解出 ${String(extraction.files.length)} 个文件，其中 ${String(verdict.extraPaths.length)} 个未在清单声明里（清单允许只钉关键文件）`,
+        );
+      }
+
+      // ⑤ 换入：staging 全部校验通过后才动 revision 目录。
+      const swapped = await swapExtractedArchive({
+        stagingRoot: unpackedDir,
+        finalDir,
+        target: canonicalTarget,
+      });
+      if (swapped.removedPaths.length > 0) {
+        this.log(
+          'warn',
+          `[runtime] ${runtime} 归档 ${entry.name} 换入时接管了 revision 目录里的同名顶层项：${swapped.removedPaths.join(', ')}（archive 与 file 条目同名属清单冲突）`,
+        );
+      }
+      this.log(
+        'info',
+        `[runtime] ${runtime} 归档 ${entry.name} 就绪：${String(extraction.files.length)} 个文件 / ${String(extraction.totalBytes)} 字节 → ${finalDir}`,
+      );
+      return { ok: true, files: extraction.files.length, bytes: downloaded.bytes, reused: false };
+    } finally {
+      // staging 必须清掉（zip + 解压残留）：留着等于把 96 MB 的归档钉在用户数据目录里。
+      try {
+        await rm(stageDir, { recursive: true, force: true });
+      } catch (err) {
+        this.log('warn', `[runtime] 清理 staging 目录失败：${stageDir}（${errText(err)}）`);
+      }
+    }
   }
 }

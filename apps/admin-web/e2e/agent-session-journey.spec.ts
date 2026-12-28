@@ -159,6 +159,7 @@ type Traffic = {
 // 是 403。本用例只验 UI 路径不验后端权限：记 403、不计入 agentRequests、不阻断，
 // 也绝不给成功空数据假装有权。
 const USER_AGENT_READS: ReadonlySet<string> = new Set([
+  '/api/agent/kill-switch/active',
   '/api/agent/inbox/counts',
   '/api/agent/approvals/pending',
   '/api/agent/sessions',
@@ -435,6 +436,11 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
       switch (path) {
         case '/api/auth/profile': return reply(route, { id: 7, username: '值班员', role: accountRole });
         case '/api/projects': case '/api/metrics/failures': return reply(route, []);
+        // 收件箱主动汇报面板的员工下拉：ADMIN / USER 均可读，USER 仅见 id/name/status。
+        // 只登记下拉请求的第一页；空名册不触发默认选中员工后的汇报、静音查询。
+        case '/api/employees':
+          if (q.size !== 2 || q.get('page') !== '1' || q.get('pageSize') !== '100') return block('意外的员工列表查询');
+          return reply(route, { data: [], total: 0, page: 1, pageSize: 100 });
         case '/api/app-deployments/approvals/pending': return reply(route, { data: [], total: 0 });
         // R278：顶栏徽标唯一计数源（AgentInboxCountsResponseDto，扁平、非 {counts} 包裹）。
         // 全 0 是安全空值；failedWindowHours 必须正数（0 会退化成默认窗口的运动量）。
@@ -466,6 +472,13 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
         // R359：顶栏通知铃挂载即拉未读计数、展开才拉列表。离线桩给安全空值：
         // 不登记这两条会让「未登记请求」判红（run 48632468920：10 例全挂在
         // afterEach 的 unexpected 断言上，而非业务断言）。
+        // 全站壳层挂件：停火开关摘要与运行公告。两者对所有登录角色只读；
+        // 离线桩给安全空值，避免布局挂载时的未登记请求把用例判红。
+        case '/api/agent/kill-switch/active': return reply(route, {
+          anyActive: false, globalPaused: false, global: null,
+          activeProjects: [], activeProjectCount: 0, checkedAt: new Date().toISOString(),
+        });
+        case '/api/runtime-ops/banners/active': return reply(route, []);
         case '/api/user-notifications/unread-count': return reply(route, { count: 0 });
         case '/api/user-notifications': return reply(route, { data: [], total: 0, page: 1, pageSize: 10 });
         case `${LIST}/backlogged`: return reply(route, { sessionIds: [], count: 0, probed: 0, truncated: false });
@@ -674,8 +687,13 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
       async ({ page, api }) => {
         // 先落在会话列表页，再从侧栏点「免审授权」进入（不直接 goto，验路由与侧栏接线）。
         await page.goto('/agent-sessions');
+        // 新 IA 把免审授权归入「质量与安全」子菜单；桌面侧栏默认展开分组，
+        // 兼容折叠态：点击分组标题展开后再找菜单项。
         const grantsItem = page.locator('.ant-menu-item').filter({ hasText: /免\s*审\s*授权/ });
-        await expect(grantsItem).toBeVisible();
+        if (!(await grantsItem.first().isVisible().catch(() => false))) {
+          await page.locator('.ant-menu-submenu-title').filter({ hasText: /质量与安全/ }).first().click();
+        }
+        await expect(grantsItem.first()).toBeVisible();
         await grantsItem.first().click();
         await expect(page).toHaveURL(/\/agent-grants/);
 
@@ -988,9 +1006,9 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     test('卡住的运行中会话仅可查看，收件箱及详情均无恢复动作', async ({ page, api }) => {
       await page.goto('/inbox');
       // 390 下收件箱按三大组折叠，默认只展开「第一个有行的组」（本夹具是审批组）。
-      // stalled 落在「最近失败」信号组，默认收起；先展开组再断言，避免把
-      // 「已加载但折叠」误判成「行缺失」。
-      await page.getByText('最近失败', { exact: true }).click();
+      // stalled 落在 signals（「异常与队列」）组，默认收起；点分组开关展开后再断言，
+      // 避免把「已加载但折叠」误判成「行缺失」。
+      await page.getByTestId('inbox-group-toggle-signals').click();
       const row = page.getByTestId('inbox-row-stalled').filter({ hasText: stalled.title! });
       await expect(row).toBeVisible();
       const writeAction = /接管|恢\s*复|批\s*准|授\s*予|拒\s*绝/;

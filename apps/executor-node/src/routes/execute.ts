@@ -8,6 +8,9 @@ import {
   deriveExecutionTaskId,
 } from '../path-safety';
 import { findExecutionKeyCollision } from './execution-key-collision';
+// W37-3（r73 P0-1）：领取账本——「同一 executionId 不被跑两次」的跨重启判据。
+// 见 claim-ledger.ts 模块头（持久化载体、崩溃语义、attemptSeq 世代规则）。
+import { claimExecution, finishClaim } from '../claim-ledger';
 import { logger, runWithTrace } from '../logger';
 import {
   getRunningCountArray,
@@ -26,6 +29,11 @@ import { resolveAdminApiBaseUrl, rewritePackageUrlToAdminBase } from '../admin-a
 import { getDeviceFingerprint } from '../device-identity';
 import { appendLog, getDeadLetterCount, registerActiveWorkdirProvider, diskUsagePercent, DISK_CRITICAL_PERCENT, pinLogFilePath, unpinLogFilePath } from '../file-logger';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import {
+  getReservedPullSlots,
+  isExecutorDraining,
+  markDrainedIfZero,
+} from '../drain-state';
 import { taskWorkerManager, ExecutionCancelledError } from '../task-worker';
 // R7 · task-30：终止语义（拒绝启动 / 树杀 / 归因）的唯一出口。执行侧只负责
 // 传递 reason 与读取结论，不再各自判断；behavior table 见模块头注。
@@ -53,6 +61,7 @@ import {
 } from '../param-env';
 // SEC-02 续：secrets 按原名注入（含保留名闸门），见 secret-env.ts 的模块头注释。
 import { injectSecretEnv } from '../secret-env';
+import { registerExecutionSecrets, clearExecutionSecrets, scrubExecutionMessage, scrubExecutionText } from '../secret-stream-redactor';
 // L-3：任务子进程 POSIX ulimit（NOFILE/CPU）——node 无 preexec_fn，生产路径
 // 包一层 sh+ulimit；win32 原样返回。
 // 4-2（audit-r4）：任务进程内存看门狗（RSS 采样，node 侧无 RLIMIT 等价物）。
@@ -351,10 +360,19 @@ function createExecutionEntry(executionId: string, taskId: string, gitRepo?: str
     release: () => {
       if (entry.capacityReleased) return; // 幂等：kill 与自然完成竞争时只减一次
       entry.capacityReleased = true;
-      Atomics.sub(getRunningCountArray(), 0, 1);
+      const prev = Atomics.sub(getRunningCountArray(), 0, 1);
       liveExecutions.delete(entry.executionId);
       unpinLogFilePath(entry.executionId);
       forgetDispatchAttemptSeq(entry.executionId);
+      clearExecutionSecrets(entry.executionId);
+      // P2-2: Notify drain state immediately upon real execution completion so
+      // async drain stamps `drainedAt` without waiting for a later diagnostics poll.
+      markDrainedIfZero(
+        Math.max(0, Math.max(0, prev - 1) - getReservedPullSlots()),
+      );
+      // W37-3：领取账本转终态（幂等；别的世代的记录不碰，见 finishClaim）。
+      // 放在最后：前面任一释放动作抛错也不影响「这次执行已经结束」的记账。
+      finishClaim(entry.executionId);
     },
   };
   return entry;
@@ -544,6 +562,9 @@ export function acceptExecution(
   // admin left with a zombie RUNNING row).
   if (isExecutorShuttingDown()) {
     return { status: 503, payload: { error: '执行器正在停机' } };
+  }
+  if (isExecutorDraining()) {
+    return { status: 503, payload: { error: '执行器正在排空，拒绝接收新任务' } };
   }
   if (slotPreReserved) {
     // E-01 预留模式（见 AcceptExecutionOptions）：不再 add——调用方已占位。
@@ -852,6 +873,19 @@ export function acceptExecution(
 
     // 登记 + 立即 accepted。prepare（clone/checkout、依赖安装）与 spawn
     // 在后台执行（经 worker 按 taskId 串行，见 dispatch）。
+    // W37-3：先过领取账本，再建 entry、再登记进 liveExecutions 表。
+    //
+    // 顺序是判据的一部分，不是风格问题：拒绝路径**必须不碰账本**。若先建 entry
+    // 再拒绝，reject() 会走 entry.release() → finishClaim()，把「正在跑的那一条」
+    // 记录（同名 executionId、同世代）写成 finished —— 崩溃后它不再被恢复，等于把
+    // 「静默丢弃」从后门放回来。此刻 entry 为 null，reject() 只归还容量槽（预占模式
+    // 下槽位所有权在调用方，pull 循环的 finally 统一释放）。
+    //
+    // 409 = 冲突（不是请求畸形）：调用方（push 的 HTTP 适配层 / pull 循环）按既有
+    // 「非 200 ⇒ 补发 failed 回调」路径处置，与改前 findExecutionKeyCollision 返回
+    // 400 时的处置逐字相同——不新增协议面。
+    const claim = claimExecution({ executionId, taskId: String(body.task.id || executionId), attemptSeq: body.attemptSeq });
+    if (!claim.claimed) return reject(409, claim.message);
     entry = createExecutionEntry(executionId, String(body.task.id || executionId), gitRepo);
     liveExecutions.set(executionId, entry);
     // 派发世代：顶层 attemptSeq 是可选整数（协议闸门已验形状）；登记成功后
@@ -954,19 +988,17 @@ async function startExecutionInBackground(
   params: Record<string, unknown> | undefined,
   entry: ExecutionEntry,
 ): Promise<void> {
-  const failStart = (message: string, logs?: string) => {
+  registerExecutionSecrets(executionId, body.secrets);
+  const failStart = (rawMessage: string, rawLogs?: string) => {
+    const message = scrubExecutionMessage(executionId, rawMessage);
+    const logs = scrubExecutionText(executionId, rawLogs);
     const failureReason = prepareFailureReason(message);
     appendLog(executionId, `[prepare] ${message}`);
-    writeExecMeta(executionId, {
-      executionId,
-      status: 'failed',
-      endTime: Date.now(),
-      errorMessage: message,
-    });
+    writeExecMeta(executionId, { executionId, status: 'failed', endTime: Date.now(), errorMessage: message });
     pushCallback({
       executionId,
       status: 'failed',
-      errorMessage: truncateCallbackErrorMessage(message),
+      errorMessage: truncateCallbackErrorMessage(message, executionId),
       ...(failureReason ? { failureReason } : {}),
       logs: truncateCallbackLogs(logs),
       ...(entry.traceparent ? { traceparent: entry.traceparent } : {}),
@@ -1192,7 +1224,7 @@ export async function dispatchExecutionToWorker(
       // prepare 真实失败（git clone / 依赖安装 / 参数非法）：这里完成回调上报
       // （原实现经 HTTP 500 反馈，现已 accepted），容量仍由 worker 的
       // onComplete 释放——不留悬挂状态。
-      const message = err instanceof Error ? err.message : '任务准备阶段失败';
+      const message = scrubExecutionMessage(executionId, err instanceof Error ? err.message : '任务准备阶段失败');
       const failureReason = prepareFailureReason(message, readExplicitFailureReason(err));
       appendLog(executionId, `[prepare] ${message}`);
       writeExecMeta(executionId, {
@@ -1203,7 +1235,7 @@ export async function dispatchExecutionToWorker(
       pushCallback({
         executionId,
         status: 'failed',
-        errorMessage: truncateCallbackErrorMessage(message),
+        errorMessage: truncateCallbackErrorMessage(message, executionId),
         ...(failureReason ? { failureReason } : {}),
         // FR-12/AC-12a：解释器类失败附带结构化快照（与 python 侧对等）。
         // admin 把它原样落进 task_executions.result，运维据此判断"池里缺还是
@@ -1225,13 +1257,13 @@ export async function dispatchExecutionToWorker(
     entry.enqueued = true;
   } catch (err) {
     // 移交失败：worker 不会调用 onComplete，这里负责失败回调 + 释放。
-    const message = err instanceof Error ? err.message : '任务入队失败';
+    const message = scrubExecutionMessage(executionId, err instanceof Error ? err.message : '任务入队失败');
     const failureReason = prepareFailureReason(message);
     appendLog(executionId, `[prepare] ${message}`);
     pushCallback({
       executionId,
       status: 'failed',
-      errorMessage: truncateCallbackErrorMessage(message),
+      errorMessage: truncateCallbackErrorMessage(message, executionId),
       ...(failureReason ? { failureReason } : {}),
       ...(entry.traceparent ? { traceparent: entry.traceparent } : {}),
     });
@@ -1447,17 +1479,15 @@ function buildExecutionEnv(ctx: {
   // 连同工作目录一起回收（.tmp 是 workDir 的普通子项，无需新保护名——
   // 恰与 python 侧「可被 TTL 清扫回收」同一句承诺）。失败 best-effort：
   // 建不出来沿用继承值（与 python 的 non-critical 同款降级）。
-  {
-    try {
-      // P2-C：.tmp 可能被预置为指向 workDir 外的软链（git 检出即可携带）；
-      // 旧的 mkdirSync(recursive)+chmodSync 会跟随并改掉外部目录权限。
-      const taskTmpDir = ensurePrivateDirInsideWorkDir(workDir, path.join(workDir, '.tmp'), 0o700);
-      env['TMPDIR'] = taskTmpDir;
-      env['TEMP'] = taskTmpDir;
-      env['TMP'] = taskTmpDir;
-    } catch (e) {
-      logger.warn(`create task tmpdir failed (non-critical): ${String(e)}`);
-    }
+  try {
+    // P2-C：.tmp 可能被预置为指向 workDir 外的软链（git 检出即可携带）；
+    // 旧的 mkdirSync(recursive)+chmodSync 会跟随并改掉外部目录权限。
+    const taskTmpDir = ensurePrivateDirInsideWorkDir(workDir, path.join(workDir, '.tmp'), 0o700);
+    env['TMPDIR'] = taskTmpDir;
+    env['TEMP'] = taskTmpDir;
+    env['TMP'] = taskTmpDir;
+  } catch (e) {
+    logger.warn(`create task tmpdir failed (non-critical): ${String(e)}`);
   }
   // Requirements were installed to .node_modules/<taskId>/node_modules via npm
   // --prefix; Node's resolution chain never reaches a dot-prefixed sibling
@@ -1572,6 +1602,7 @@ function buildExecutionEnv(ctx: {
   if (callbackToken) {
     env['AUTOFLOW_CALLBACK_TOKEN'] = callbackToken;
   }
+  registerExecutionSecrets(executionId, secrets, callbackToken);
   // AUTOFLOW-API-URL-01（本轮审计）：优先级必须与 executor-python 一致
   // （external > internal > default，见 `admin-api-url.resolveAdminApiBaseUrl`
   // 的注释）。

@@ -27,7 +27,6 @@
        时把整个 program 重新检查，直接红在 `Cannot find name 'describe'`。
        这不是"测试不影响构建"的边界：CI 的 admin-web-build 就跑 tsc -b。 */
     "types": ["vitest/globals", "node"],
-    "baseUrl": ".",
     "paths": {
       "@autocodeflow/workbench-ui": ["../../packages/workbench-ui/src/index.ts"],
       "@autocodeflow/workbench-ui/*": ["../../packages/workbench-ui/src/*"],

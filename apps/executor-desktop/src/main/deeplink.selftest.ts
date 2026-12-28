@@ -20,6 +20,84 @@ function expectDetail(url: string | undefined | null, expected: TabSwitchDetailL
   assert.deepStrictEqual(parseDeepLink(url), expected, msg);
 }
 
+function testEmployeeSessionDeepLinks(): void {
+  // ⑪ UX-F8 & BUG-PLAT-10：autocodeflow://employee-session/<sessionId> 云端员工会话接力深链
+  // 与 employee-popout.ts / employee-window.ts 同口径 UUID 形状契约。
+  const uuid = '11111111-2222-4333-8444-555555555555';
+  const upperUuid = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE';
+  const empUuid = '99999999-8888-4777-8666-555555555555';
+  expectDetail(
+    `autocodeflow://employee-session/${uuid}`,
+    { tab: 'employee', employeeSessionId: uuid },
+    'UX-F8: autocodeflow://employee-session/<uuid> 必须解析到 employee tab 并携带 employeeSessionId',
+  );
+  expectDetail(
+    `autocodeflow://employee-session/${upperUuid}`,
+    { tab: 'employee', employeeSessionId: upperUuid },
+    'BUG-PLAT-10: 大写 UUID 与 employee-popout.ts 同口径放行',
+  );
+  expectDetail(
+    `autocodeflow:///employee-session/${uuid}/`,
+    { tab: 'employee', employeeSessionId: uuid },
+    'UX-F8: 单前导/尾斜杠容忍',
+  );
+  expectDetail(
+    `autocodeflow://employee-session/${uuid}?employee=${empUuid}&token=secret&session=evil`,
+    { tab: 'employee', employeeSessionId: uuid, employeeId: empUuid },
+    'UX-F8: 可选合法 employeeId 透传；未知键剥离；query.session 不得覆盖路径 sessionId',
+  );
+  for (const badEmp of ['not-a-uuid', 'emp_01', '..%2Fevil', '', '%ZZ', `${empUuid}0`]) {
+    expectDetail(
+      `autocodeflow://employee-session/${uuid}?employee=${badEmp}`,
+      { tab: 'employee', employeeSessionId: uuid },
+      `BUG-PLAT-10: 非法 ?employee=${badEmp} 必须仅丢弃该可选查询字段并保留合法 sessionId`,
+    );
+  }
+  expectDetail(
+    `acf://employee?session=${uuid}&employee=${empUuid}`,
+    { tab: 'employee', employeeSessionId: uuid, employeeId: empUuid },
+    'BUG-PLAT-10: acf://employee 合法 UUID session 与 employee 均保留',
+  );
+  expectDetail(
+    `acf://employee?session=${uuid}&employee=emp_01`,
+    { tab: 'employee', employeeSessionId: uuid },
+    'BUG-PLAT-10: acf://employee 非法 employee 仅丢弃该字段并保留合法 sessionId',
+  );
+  expectDetail(
+    'acf://employee?session=sess_01-A',
+    { tab: 'employee' },
+    'BUG-PLAT-10: acf://employee 非 UUID session 丢弃该字段（避免被 employee-popout 静默吞掉）',
+  );
+  for (const bad of [
+    'autocodeflow://employee-session',
+    'autocodeflow://employee-session/',
+    'autocodeflow://employee-session//abc',
+    'autocodeflow://employee-session/sess_01-A',
+    `autocodeflow://employee-session/${uuid}0`,
+    'autocodeflow://employee-session/../workbench',
+    'autocodeflow://employee-session/a/b',
+    'autocodeflow://employee-session/.hidden',
+    'autocodeflow://employee-session/-leading-dash',
+    'autocodeflow://employee-session/sess%2F..%2Fevil',
+    'autocodeflow://employee-session/sess.dot',
+    'autocodeflow://employee-session/' + 'a'.repeat(129),
+    'autocodeflow://workbench/abc',
+    'AUTOCODEFLOW://employee-session/' + uuid,
+  ]) {
+    expectDetail(bad, null, `UX-F8: 非法 autocodeflow:// 路径或参数必须 fail-closed null: ${bad}`);
+  }
+  assert.strictEqual(
+    deepLinkFromArgv(['electron', '.', `autocodeflow://employee-session/${uuid}`]),
+    `autocodeflow://employee-session/${uuid}`,
+    'UX-F8: argv 必须提取 autocodeflow:// 协议参数',
+  );
+  assert.deepStrictEqual(
+    parseDeepLink(deepLinkFromArgv(['electron', `autocodeflow://employee-session/${uuid}`])),
+    { tab: 'employee', employeeSessionId: uuid },
+    'UX-F8: autocodeflow:// argv 提取 + 解析闭环可用',
+  );
+}
+
 function main(): void {
   // ① 每个受支持 tab 的 host 写法 / path 写法 / 尾斜杠写法 → 只含 { tab }。
   for (const tab of DEEP_LINK_TABS) {
@@ -268,7 +346,9 @@ function main(): void {
   assert.strictEqual(parseDeepLink('acf://not a tab'), null, 'R31: 非法内容由 parseDeepLink 返回 null');
   assert.strictEqual(deepLinkFromArgv(null as unknown as string[]), null, 'R31: 非数组 argv → null');
 
-  console.log('deeplink selftest: tab whitelist / field mapping / fail-closed / limits / argv passed');
+  testEmployeeSessionDeepLinks();
+
+  console.log('deeplink selftest: tab whitelist / field mapping / fail-closed / limits / argv / employee-session passed');
 }
 
 main();

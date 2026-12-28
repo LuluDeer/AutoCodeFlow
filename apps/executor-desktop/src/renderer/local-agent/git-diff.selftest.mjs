@@ -149,6 +149,8 @@ const Pane = loadTsModule(resolve(here, 'components', 'GitChangeReviewPane.tsx')
   'lucide-react': createLucideStub(createElement),
   '../../ui': createUiStub(createElement),
   '../git-diff': diff,
+  '../git-hunk-parser': { parseGitDiffHunks: () => ({ hunkByHeaderLine: new Map(), hunks: [] }) },
+  './GitHunkActionBar': { GitHunkActionBar: () => null },
   './git-change-review-texts': texts,
 }).default;
 

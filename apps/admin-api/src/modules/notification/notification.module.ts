@@ -30,6 +30,7 @@ import { ExecutionEventsListener } from "./execution-events.listener";
 // DEEP-AUDIT B·1.6: 失败通知聚合窗（Redis hash + TTL，跨实例唯一 flusher）。
 // AuditModule 供 flush/record 失败的 NOTIFICATION_FAILED 审计兜底（上面已引入）。
 import { NotificationDigestService } from "./notification-digest.service";
+import { NotificationTemplatesModule } from "./templates/notification-templates.module";
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { NotificationDigestService } from "./notification-digest.service";
       Task,
     ]),
     AuditModule,
+    NotificationTemplatesModule,
   ],
   controllers: [NotificationConfigController, AlertsController],
   providers: [
@@ -62,6 +64,7 @@ import { NotificationDigestService } from "./notification-digest.service";
     NotificationConfigService,
     ChannelConfigStore,
     NotificationSilenceService,
+    NotificationTemplatesModule,
   ],
 })
 export class NotificationModule {}

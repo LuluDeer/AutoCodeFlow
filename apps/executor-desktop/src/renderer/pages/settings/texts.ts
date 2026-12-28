@@ -138,6 +138,8 @@ const TABLE: Record<RendererLocale, Record<string, string>> = {
     'settings.agent.capAppsBlocked': '已禁止（空白名单）',
     'settings.agent.capWebAllowed': '{0} 个域名',
     'settings.agent.capWebBlocked': '已禁止（空白名单）',
+    'settings.agent.capAppsUnsupportedMac': '不可用（macOS）',
+    'settings.agent.guiUnsupportedNote': 'macOS 暂不支持本机 GUI 自动化，因此本机不会向中台声明 gui 能力。替代能力：网页浏览（browser）、文件读写（filesystem）、本地文件问答。',
 
     'settings.ext.filterPlaceholder': '按名称筛选…',
     'settings.ext.enabledCount': '{0} 已启用',
@@ -380,6 +382,8 @@ const TABLE: Record<RendererLocale, Record<string, string>> = {
     'settings.agent.capAppsBlocked': 'Blocked (empty list)',
     'settings.agent.capWebAllowed': '{0} domains',
     'settings.agent.capWebBlocked': 'Blocked (empty list)',
+    'settings.agent.capAppsUnsupportedMac': 'Unavailable (macOS)',
+    'settings.agent.guiUnsupportedNote': 'Local GUI automation is not supported on macOS yet, so this device never advertises the gui capability. Alternatives: browser, filesystem, and local file Q&A.',
 
     'settings.ext.filterPlaceholder': 'Filter by name…',
     'settings.ext.enabledCount': '{0} enabled',

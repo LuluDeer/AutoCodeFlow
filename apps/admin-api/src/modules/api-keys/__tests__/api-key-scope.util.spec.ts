@@ -2,6 +2,7 @@ import { ApiKeyScope } from "../entities/api-key.entity";
 import {
   TRIGGER_PATHS,
   isExecutionLogReadPath,
+  isMcpHubRpcPath,
   isTaskTriggerPath,
   scopeAllows,
 } from "../api-key-scope.util";
@@ -164,5 +165,67 @@ describe("AUTH-03 api-key-scope.util", () => {
       scopeAllows("trigger", { method: "post", path: "/tasks/1/trigger/" })
         .allowed,
     ).toBe(true);
+  });
+
+  describe("isMcpHubRpcPath & MCP Hub RPC POST allowance (P1-2)", () => {
+    it.each([
+      "mcp-hub/rpc/ops-readonly",
+      "/mcp-hub/rpc/ops-readonly/",
+      "MCP-HUB/RPC/Default-Hub",
+      "mcp-hub/rpc/ops-readonly?foo=bar",
+    ])("matches %s", (path) => {
+      expect(isMcpHubRpcPath(path)).toBe(true);
+    });
+
+    it.each([
+      "mcp-hub/rpc",
+      "mcp-hub/rpc/",
+      "mcp-hub/rpc/ops/extra",
+      "mcp-hub/profiles",
+      "mcp-hub/profiles/ops/tools-preview",
+      "tasks/mcp-hub/rpc/ops",
+    ])("rejects %s", (path) => {
+      expect(isMcpHubRpcPath(path)).toBe(false);
+    });
+
+    it.each<ApiKeyScope>(["readonly", "trigger", "manage"])(
+      "allows POST mcp-hub/rpc/<slug> for %s scope",
+      (scope) => {
+        expect(
+          scopeAllows(scope, {
+            method: "POST",
+            path: "mcp-hub/rpc/ops-readonly",
+          }).allowed,
+        ).toBe(true);
+        expect(
+          scopeAllows(scope, {
+            method: "post",
+            path: "/mcp-hub/rpc/ops-readonly/",
+          }).allowed,
+        ).toBe(true);
+      },
+    );
+
+    it.each<ApiKeyScope>(["readonly", "trigger"])(
+      "still blocks non-RPC MCP Hub writes and non-POST RPC methods for %s scope",
+      (scope) => {
+        expect(
+          scopeAllows(scope, { method: "POST", path: "mcp-hub/profiles" })
+            .allowed,
+        ).toBe(false);
+        expect(
+          scopeAllows(scope, {
+            method: "DELETE",
+            path: "mcp-hub/rpc/ops-readonly",
+          }).allowed,
+        ).toBe(false);
+        expect(
+          scopeAllows(scope, {
+            method: "PATCH",
+            path: "mcp-hub/rpc/ops-readonly",
+          }).allowed,
+        ).toBe(false);
+      },
+    );
   });
 });

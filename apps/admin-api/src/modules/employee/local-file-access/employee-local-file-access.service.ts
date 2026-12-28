@@ -15,6 +15,7 @@ import { User } from "../../users/entities/user.entity";
 import { AuditAction } from "../entities/audit-action.entity";
 import {
   EmployeeLocalFileAccess,
+  type EmployeeLocalFileAccessScope,
   type EmployeeLocalFileAccessState,
 } from "./employee-local-file-access.entity";
 import type {
@@ -61,7 +62,11 @@ export class EmployeeLocalFileAccessService {
   async create(
     sessionId: string,
     user: AuthUser,
+    scope: EmployeeLocalFileAccessScope = "file",
   ): Promise<EmployeeLocalFileRequestResponseDto> {
+    if (scope !== "file" && scope !== "directory") {
+      throw new AppError("VALIDATION_FAILED_NO_DETAIL");
+    }
     return this.runTransaction(async (manager) => {
       const webSid = this.requireSid(user);
       const sessionVersion = await this.lockActiveAccount(manager, user);
@@ -91,6 +96,7 @@ export class EmployeeLocalFileAccessService {
           sessionVersion,
           webSid,
           state: "created",
+          scope,
           expiresAt,
           consoleSid: null,
           nodeId: null,

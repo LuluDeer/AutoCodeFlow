@@ -21,6 +21,11 @@ import { normalizeHistoryNotificationLink } from './notifier-rules';
 // R31：acf:// 系统深链的白名单 detail（与 renderer TabSwitchDetail 同形）。
 import type { TabSwitchDetailLike } from './deeplink';
 import { resolveUiLanguage } from './ui-language';
+// C5：渲染进程崩溃恢复的**次数闸门**（纯决策层，selftest 直接驱动）。
+import {
+  createRendererCrashRecovery,
+  type RendererCrashRecovery,
+} from './renderer-crash-recovery';
 import {
   CLOSE_TIP_MARKER_FILE,
   CLOSE_TIP_STORAGE_KEY,
@@ -29,6 +34,16 @@ import {
   serializeCloseTipMarker,
   shouldInterceptClose,
 } from './close-tip-texts';
+// C12（Wave 29）：员工会话独立窗口的单例/白名单/生命周期（零 electron 依赖的端口层）。
+import {
+  openEmployeeSessionWindow as openEmployeeWindow,
+  type EmployeeSessionDeepLink,
+  type EmployeeSessionTarget,
+  type EmployeeSessionWindowHandle,
+  type EmployeeSessionWindowResult,
+} from './employee-window';
+// C2（Wave 30）：员工待办通知点击的会话定位载荷（纯模块，行为面可裸 Node 驱动）。
+import { employeeFocusTabPayload } from './employee-focus-target';
 
 const PRELOAD_PATH = path.join(__dirname, '../preload/index.js');
 
@@ -204,21 +219,68 @@ function sendTabWhenReady(win: BrowserWindow, payload: unknown): void {
 }
 
 /**
- * UIAUD-B1-P1-1：渲染进程崩溃自动恢复。
+ * UIAUD-B1-P1-1 / C5：渲染进程崩溃恢复（**带次数闸门**）。
  *
  * 四页窗口只有一份本地入口页（dev = VITE_DEV_SERVER_URL+hash，prod =
  * loadFile index.html）——崩溃后直接按**创建时的同一入口**重新加载即可，
- * Tab 由渲染层 localStorage 记忆自行恢复。这里没有 data: fallback 页，
- * 因此「reload 当前 URL」与「重载入口页」语义一致且安全；独立工作台窗口
- * （workbench-window.ts）有 data: fallback，恢复策略不同，勿合并。
- * 重复崩溃则交回用户（窗口保留、可手动重启应用），主进程不做无限重载循环。
+ * Tab 由渲染层 localStorage 记忆自行恢复；重试目标（`rendererPageUrl`）与
+ * 首次加载是**同一份基址**，因此用户点 fallback 页的「重新载入」过的也是
+ * 既有 `will-navigate` 白名单（入口页本身）。
+ *
+ * 头注此前写着「重复崩溃则交回用户、不做无限重载循环」，代码却是无条件
+ * `loadPage` —— 确定性的渲染崩溃于是变成「崩 → reload → 崩」无限循环。现在
+ * 决策下沉到 `renderer-crash-recovery.ts`（纯模块，selftest 逐值驱动）：
+ * 30s 内最多自动重载 2 次；超限改为**本地静态 `data:` fallback 页**（崩溃
+ * 原因 + 手动「重新载入」按钮，用户点击才导航回入口页）+ 一条明确「已停止
+ * 自动恢复」的 warn；`did-finish-load` 后稳定 30s 才清空计数；窗口 `closed`
+ * 时 `dispose()` 清定时器。独立工作台窗口（workbench-window.ts）加载的是远端
+ * 工作台地址、已有自己的 `data:` fallback，恢复策略不同，**勿合并**。
  */
+function rendererPageUrl(page: string): string {
+  const base = rendererBaseUrl();
+  // 与 loadPage 的两个分支逐字对齐：dev = `${base}#${page}`，prod = 入口页 `loadFile` + hash。
+  return base ? `${base}#${page}` : `${pathToFileURL(resolveRendererIndex()).toString()}#${page}`;
+}
+
+/** 静态 fallback 页（`data:text/html`，无远程资源；HTML 由纯模块转义后给出）。 */
+function loadRendererFallbackPage(win: BrowserWindow, html: string): void {
+  void win
+    .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    .catch((error: unknown) => {
+      log.warn(
+        `Renderer fallback page failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+}
+
 function installRendererCrashRecovery(win: BrowserWindow, label: string, page: string): void {
+  const recovery: RendererCrashRecovery = createRendererCrashRecovery({
+    label,
+    retryUrl: rendererPageUrl(page),
+    // 两个原语都再判一次销毁：事件可能排在一个已 closed 的窗后面。
+    loadPage: () => {
+      if (!win.isDestroyed()) loadPage(win, page);
+    },
+    loadFallback: (html) => {
+      if (!win.isDestroyed()) loadRendererFallbackPage(win, html);
+    },
+    log: { warn: (message: string) => log.warn(message) },
+  });
+
   win.webContents.on('render-process-gone', (_event, details) => {
+    // 每次都留一行（销毁后的崩溃同样值得排障，与旧行为一致），但**动作前先判销毁**：
+    // 已 closed 的窗口不再 loadPage / loadFallback。
     log.warn(`Renderer process gone (${label}): reason=${details.reason} exitCode=${details.exitCode}`);
     if (win.isDestroyed()) return;
-    loadPage(win, page);
+    recovery.onCrash(details.reason, details.exitCode);
   });
+  // 稳定加载：did-finish-load 之后 30s 没再崩才清计数；传当前 URL 让控制器区分
+  // 「回到入口页」与「停在 fallback 页」（后者不该把闸门重新打开）。
+  win.webContents.on('did-finish-load', () => {
+    if (win.isDestroyed()) return;
+    recovery.onStableLoad(win.webContents.getURL());
+  });
+  win.once('closed', () => recovery.dispose());
 }
 
 /**
@@ -389,8 +451,6 @@ export class WindowManager {
   private closeTipPending = false;
   /** TR-07：before-quit 后所有 close 一律放行，绝不把退出流程拦死。 */
   private appQuitting = false;
-  /** TR-07：向导窗正在构造（browser-window-created 同步触发时用于跳过教育）。 */
-  private creatingWizardWindow = false;
 
   constructor() {
     // index.ts 的 before-quit 会 preventDefault 并异步停机；只要事件一到就
@@ -398,14 +458,11 @@ export class WindowManager {
     app.on('before-quit', () => {
       this.appQuitting = true;
     });
-    // TR-07：状态窗（StatusWindow 所在 BrowserWindow）与工作台主窗都从同一
-    // 入口挂关闭教育；向导窗按口径不参与。browser-window-created 在
-    // `new BrowserWindow` 内同步触发，用 creatingWizardWindow 标志区分
-    // （此时 this.wizardWindow 尚未赋值）。
-    app.on('browser-window-created', (_event, win) => {
-      if (this.creatingWizardWindow) return;
-      this.installCloseEducation(win);
-    });
+  }
+
+  /** 只读获取当前主状态窗（供 quick-ask 冷启动展开定位，未创建/已销毁返回 null）。 */
+  getStatusWindow(): BrowserWindow | null {
+    return this.statusWindow && !this.statusWindow.isDestroyed() ? this.statusWindow : null;
   }
 
   /**
@@ -433,13 +490,14 @@ export class WindowManager {
     return this.closeTipShown;
   }
 
-  /** 记录「已教育」到主进程文件 + 镜像渲染层 localStorage（两处同一事实）。 */
+  /** 记录「已教育」到主进程文件 + 镜像主状态窗渲染层 localStorage（两处同一事实）。 */
   private markCloseTipShown(): void {
     this.closeTipShown = true;
     this.closeTipMarkerLoaded = true;
     writeCloseTipMarkerFile();
-    for (const target of BrowserWindow.getAllWindows()) {
-      void this.writeRendererCloseTipShown(target);
+    // 仅向主状态窗镜像，绝不向 quickAskWindow 或远端 workbenchWindow 注入 executeJavaScript。
+    if (this.statusWindow && !this.statusWindow.isDestroyed()) {
+      void this.writeRendererCloseTipShown(this.statusWindow);
     }
   }
 
@@ -559,7 +617,6 @@ export class WindowManager {
     const winW = Math.min(660, workArea.width);
     const winH = Math.min(780, workArea.height);
 
-    this.creatingWizardWindow = true;
     this.wizardWindow = new BrowserWindow({
       width: winW,
       height: winH,
@@ -575,7 +632,6 @@ export class WindowManager {
       backgroundColor: windowBackground(this.resolvedTheme),
       webPreferences: sharedWebPreferences(),
     });
-    this.creatingWizardWindow = false;
 
     showWhenReady(this.wizardWindow);
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
@@ -669,6 +725,121 @@ export class WindowManager {
   }
 
   /**
+   * C1（Wave 22）：员工待办通知点击落点——主窗「数字员工」Tab。
+   * 与 openWorkbenchTab 同形态：新窗走 pendingInitialTab（入口 hash 的
+   * TAB_ORDER 已含 employee），已有窗立即发 switch-tab；preload 的
+   * SWITCH_TAB_VALUES 已与渲染层 TAB_WHITELIST 对齐（含 employee）。
+   *
+   * C2（Wave 30）：带上通知对应的会话 id 时，切页签之后**再落一次会话定位**——
+   * 载荷 `{tab:'employee', employeeSessionId}`，与 Workbench 的 `workbenchSessionId`
+   * 同形同通道（不新增 IPC、不新开 preload 面）。id 缺失或坏形状时载荷逐字节退回
+   * 字符串 `'employee'`，行为与 Wave22 完全一致（绝不猜会话）。
+   */
+  openEmployeeTab(sessionId?: string): void {
+    const payload = employeeFocusTabPayload(sessionId);
+    const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'employee';
+      // 新窗：定位对象进不了 hash（hash 只承载页签），等 did-finish-load 后随
+      // switch-tab 补发；无 sessionId 时保持旧行为（pendingDeepLink 仍为 null）。
+      this.pendingDeepLink = typeof payload === 'string' ? null : payload;
+    }
+    this.focusOrOpenStatus();
+    const win = this.statusWindow;
+    if (!win) return;
+    if (!isNew) sendTabWhenReady(win, payload);
+  }
+
+  /**
+   * C12（Wave 29）：把员工会话开到**独立窗口**（单例）。
+   *
+   * 与 openEmployeeTab 是两条路：这条**不动主窗**（不切页签、不抢焦点），只把会话
+   * 交给独立窗口；已有独立窗口时聚焦并再发一次深链（换会话不必关窗重开）。
+   * 入参白名单、单例语义与 closed 清理在 employee-window.ts；本方法只做转调。
+   */
+  openEmployeeSessionWindow(input: unknown): EmployeeSessionWindowResult {
+    return openEmployeeWindow(
+      {
+        create: (target) => this.createEmployeeSessionWindow(target),
+        log: { info: (message) => log.info(message), warn: (message) => log.warn(message) },
+      },
+      input,
+    );
+  }
+
+  /**
+   * C12 真机适配器：本 slice 唯一碰 electron 的地方。
+   *
+   * 与 openStatus 同一套纪律：sharedWebPreferences（同一 preload / sandbox）→
+   * hardenWindow（导航/弹窗/webview 三道守卫）→ 同一入口页 + `#employee`。
+   * 差别只在尺寸/位置：不读也不写 status-window.json（session 级窗口，重启不回放），
+   * 以工作区 62% × 80% 居中后向右下错开 32px，避免与主窗完全重叠。
+   * 会话定位**不进 URL**：深链在 did-finish-load 后由 employee-window 投递。
+   */
+  private createEmployeeSessionWindow(_target: EmployeeSessionTarget): EmployeeSessionWindowHandle | null {
+    installSessionPermissionPolicy();
+    const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const minWidth = Math.min(760, workArea.width);
+    const minHeight = Math.min(560, workArea.height);
+    const width = Math.min(Math.max(Math.round(workArea.width * 0.62), minWidth), workArea.width);
+    const height = Math.min(Math.max(Math.round(workArea.height * 0.8), minHeight), workArea.height);
+    const centered = centerInArea(workArea, width, height);
+    const offset = 32;
+    const x = Math.min(Math.max(centered.x + offset, workArea.x), workArea.x + workArea.width - width);
+    const y = Math.min(Math.max(centered.y + offset, workArea.y), workArea.y + workArea.height - height);
+
+    let win: BrowserWindow;
+    try {
+      win = new BrowserWindow({
+        width,
+        height,
+        x,
+        y,
+        minWidth,
+        minHeight,
+        show: false,
+        frame: false,
+        resizable: true,
+        // 与主窗同一底色来源（⑤ 暗色分面）。独立窗口不参与后续 setResolvedTheme
+        // 的镜像：那是主窗/向导的分面，独立窗口的渲染层切主题由 CSS 承担。
+        backgroundColor: windowBackground(this.resolvedTheme),
+        webPreferences: sharedWebPreferences(),
+      });
+    } catch (error) {
+      log.warn('Employee session window failed to create:', error);
+      return null;
+    }
+
+    // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
+    hardenWindow(win);
+    showWhenReady(win);
+    // 同一入口页 + `#employee`：会话 id 绝不进 URL query（走下面的深链）。
+    loadPage(win, 'employee');
+    // UIAUD-B1-P1-1：崩溃恢复（同一本地入口页，恢复语义与四页一致）
+    installRendererCrashRecovery(win, 'employee', 'employee');
+    // 渲染层标题栏的最大化图标靠这条事件跟随（缺了只是图标不同步，无功能影响）。
+    win.on('maximize', () => { if (!win.isDestroyed()) win.webContents.send('window:maximize-change', true); });
+    win.on('unmaximize', () => { if (!win.isDestroyed()) win.webContents.send('window:maximize-change', false); });
+
+    return {
+      isDestroyed: () => win.isDestroyed(),
+      show: () => { if (!win.isDestroyed()) win.show(); },
+      focus: () => { if (!win.isDestroyed()) win.focus(); },
+      onLoaded: (callback) => { win.webContents.once('did-finish-load', () => callback()); },
+      onClosed: (callback) => { win.once('closed', () => callback()); },
+      sendDeepLink: (payload: EmployeeSessionDeepLink) => {
+        // 句柄内部吞掉销毁期异常：调用方与投递之间仍有竞态，深链失败不得打断窗口操作。
+        if (win.isDestroyed()) return;
+        try {
+          win.webContents.send('switch-tab', payload);
+        } catch (error) {
+          log.warn('Employee session deep link failed:', error);
+        }
+      },
+    };
+  }
+
+  /**
    * R31：系统深链（acf://）路由到对应页签。与 openHistory/openWorkbenchTab
    * 同形态：已有窗立即发 switch-tab；新窗把目标页签写入入口 hash，并把
    * 白名单 detail 暂存 pendingDeepLink，did-finish-load 后由 openStatus 补发。
@@ -735,8 +906,9 @@ export class WindowManager {
     win.on('maximize', () => win.webContents.send('window:maximize-change', true));
     win.on('unmaximize', () => win.webContents.send('window:maximize-change', false));
     win.on('close', () => { if (!win.isDestroyed()) persistWindowState(win); });
-    // TR-07：本窗（状态页/主窗）的 close 教育由构造函数里的
-    // browser-window-created 统一挂载（此处不得重复 install，否则 close 会双跑）。
+    // TR-07：仅对主状态窗安装一次性关闭教育，避免拦截 quickAskWindow、远端
+    // workbenchWindow、向导窗或员工独立窗，也不向非主窗注入 executeJavaScript。
+    this.installCloseEducation(win);
     // 拖动 / 缩放防抖落盘（400ms）；关闭时再补一次全量持久化。
     const schedulePersist = () => {
       if (this.persistTimer) clearTimeout(this.persistTimer);
@@ -750,14 +922,15 @@ export class WindowManager {
     win.on('resize', schedulePersist);
     // ④ 多显示器稳健性：拔屏 / 改缩放分辨率后，若窗口整体落到黑屏区域，
     // 重新钳回主屏工作区可见范围（纯可见性判定在 window-bounds）。
-    screen.on('display-metrics-changed', () => {
+    const onDisplayMetricsChanged = () => {
       if (win.isDestroyed()) return;
       const rect = win.getNormalBounds();
       if (!intersectsAnyDisplay(rect, currentDisplays())) {
         const primary = screen.getPrimaryDisplay().workArea;
         win.setBounds(centerInArea(primary, Math.min(rect.width, primary.width), Math.min(rect.height, primary.height)));
       }
-    });
+    };
+    screen.on('display-metrics-changed', onDisplayMetricsChanged);
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
     hardenWindow(this.statusWindow);
     const initialTab = this.pendingInitialTab ?? 'main';
@@ -784,7 +957,14 @@ export class WindowManager {
     // UIAUD-B1-P1-1：崩溃恢复——status/config/history/apps 四页共享本窗口，
     // 重载入口页后由渲染层 localStorage 恢复上次停留的 Tab。
     installRendererCrashRecovery(this.statusWindow, 'status', initialTab);
-    this.statusWindow.on('closed', () => { this.statusWindow = null; });
+    win.on('closed', () => {
+      screen.removeListener('display-metrics-changed', onDisplayMetricsChanged);
+      if (this.persistTimer) {
+        clearTimeout(this.persistTimer);
+        this.persistTimer = null;
+      }
+      if (this.statusWindow === win) this.statusWindow = null;
+    });
     log.info('Status window opened');
   }
 

@@ -2,6 +2,8 @@
 
 import type { TabSwitchDetail } from './tab-switch';
 import type { ThemeMode } from './theme/theme-mode';
+import type { QuickAskExpandPayload } from './quick-ask-api';
+import type { LocalDoctorReport } from '../main/local-doctor';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // renderer 侧的 `window.electronAPI` **全局类型契约**（R196）
@@ -59,7 +61,13 @@ import type { ThemeMode } from './theme/theme-mode';
 export type SwitchTabPayload = string | (
   Pick<
     TabSwitchDetail,
-    'historyExecutionId' | 'historyTaskQuery' | 'historyStatusFilter' | 'executorId' | 'workbenchSessionId'
+    | 'historyExecutionId'
+    | 'historyTaskQuery'
+    | 'historyStatusFilter'
+    | 'executorId'
+    | 'workbenchSessionId'
+    | 'employeeSessionId'
+    | 'employeeId'
   > & { tab: string }
 );
 
@@ -313,7 +321,16 @@ type _WorkspaceFileChangePayloadIsClosed = Assert<
 
 // ── A-BRIDGE：连接中台高级操作（用户 JWT 管理面）────────────────────────────
 /** 与 preload/main 同形的统一包络；error 恒不含 token/password 原文。 */
-export type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
+
+export type GlobalShortcutFailureReason = 'unsupported' | 'conflict' | 'invalid';
+export interface GlobalShortcutStatusView {
+  enabled: boolean;
+  registered: boolean;
+  accelerator: string;
+  reason: GlobalShortcutFailureReason | null;
+  detail: string | null;
+}
 /** 脱敏会话：恒无 token / refreshToken / user.id 等字段。 */
 export interface AcfSessionView {
   username: string;
@@ -337,6 +354,8 @@ export interface PersonalNodeStatusView {
 export interface PersonalNodeBridge {
   getStatus: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
   reconnect: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
+  abortExecution?: (executionId: string) => Promise<AcfConsoleResult<{ aborted: boolean }>>;
+  cancelAssignment?: (assignmentId?: string) => Promise<AcfConsoleResult<{ cancelled: boolean }>>;
   onChanged: (cb: (status: PersonalNodeStatusView) => void) => () => void;
 }
 
@@ -389,6 +408,227 @@ export interface AcfConsoleBridge {
   }) => Promise<AcfConsoleResult<unknown>>;
   listMyExecutors: () => Promise<AcfConsoleResult<unknown>>;
   requestBinding: (input: { executorId: string }) => Promise<AcfConsoleResult<unknown>>;
+  /** ADR-054 一期数字员工模块数据面（employee-desk + agent 会话面薄封装）。 */
+  employeeList: (input?: {
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeDirectory: (input?: {
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSetFavorite: (input: {
+    employeeId: string;
+    favorite: boolean;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeListAccessRequests: (input?: {
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeCreateAccessRequest: (input: {
+    employeeId: string;
+    reason?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeCancelAccessRequest: (input: {
+    requestId: string;
+    reason?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeListSessions: (input: {
+    employeeId: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeTaskBoard: (input: {
+    employeeId: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArtifacts: (input: {
+    sessionId: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeMemories: (input: {
+    employeeId: string;
+    scope?: 'private' | 'team' | 'role' | 'task';
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionDetail: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSendMessage: (input: {
+    sessionId: string;
+    content: string;
+    mode?: 'followup' | 'steer';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeCancelSession: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSteerSession: (input: {
+    sessionId: string;
+    content: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeDecideApproval: (input: {
+    sessionId: string;
+    key: string;
+    decision: AcfApprovalDecision;
+    scope?: 'once' | 'session';
+    reason?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeApprovalPhrase: (input: {
+    sessionId: string;
+    key: string;
+    phrase: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeArtifactPreview: (input: {
+    sessionId?: string;
+    executionId: string;
+    name: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeArtifactSave: (input: {
+    sessionId?: string;
+    executionId: string;
+    name: string;
+    sizeBytes?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeStreamStart: (input: {
+    sessionId: string;
+    fromSeq?: number;
+  }) => Promise<AcfConsoleResult<null>>;
+  employeeStreamStop: (input: { sessionId: string }) => Promise<AcfConsoleResult<null>>;
+  onEmployeeStreamFrame: (cb: (payload: { sessionId: string; frame: unknown }) => void) => () => void;
+  employeeAttention?: {
+    get?: () => Promise<AcfConsoleResult<unknown>>;
+    remember?: (input: {
+      employeeName?: string;
+      sessionIds?: string[];
+    }) => Promise<AcfConsoleResult<unknown>>;
+    onChanged?: (cb: (view: unknown) => void) => () => void;
+  };
+  employeeProactiveReports: (input: {
+    employeeId: string;
+    page?: number;
+    pageSize?: number;
+    status?: 'sent' | 'suppressed_rate_limited' | 'suppressed_muted';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeProactiveMuteGet: (input: { employeeId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeProactiveMuteSet: (input: {
+    employeeId: string;
+    muted: boolean;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  listMyNodes: () => Promise<AcfConsoleResult<unknown>>;
+  employeeArtifactReveal: (input: {
+    sessionId?: string;
+    executionId: string;
+    name: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeTaskBoardUpsert: (input: {
+    employeeId: string;
+    entityType: string;
+    entityId: string;
+    patch: { state: Record<string, unknown>; expectedVersion: number };
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeNotificationFeed?: (input: {
+    employeeId?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  globalShortcutStatus: () => Promise<AcfConsoleResult<GlobalShortcutStatusView>>;
+  globalShortcutSet: (input: { enabled: boolean }) => Promise<
+    | { ok: true; data: GlobalShortcutStatusView }
+    | {
+        ok: false;
+        error: string;
+        reason?: GlobalShortcutFailureReason;
+        data?: GlobalShortcutStatusView;
+      }
+  >;
+  /** W42 DESK-1：快捷提问窗的全局快捷键槽位（默认关闭，设置页 opt-in）。 */
+  quickAskShortcutStatus: () => Promise<AcfConsoleResult<GlobalShortcutStatusView>>;
+  quickAskShortcutSet: (input: { enabled: boolean }) => Promise<
+    | { ok: true; data: GlobalShortcutStatusView }
+    | {
+        ok: false;
+        error: string;
+        reason?: GlobalShortcutFailureReason;
+        data?: GlobalShortcutStatusView;
+      }
+  >;
+  employeeSessionSearch: (input: {
+    q: string;
+    role?: string;
+    tool?: string;
+    from?: string;
+    to?: string;
+    cursor?: string;
+    limit?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveCreate: (input: {
+    threadId: string;
+    summary?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveList: (input?: {
+    employeeId?: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveGet: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveDelete: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionApprovals: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionTitleSet: (input: { sessionId: string; title: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionTitleRegenerate: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionPopout: (input: { sessionId: string; employeeId?: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionQueue: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionContextFolds: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionDeliverables: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeNotificationSeenGet: (input: { employeeId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeNotificationSeenSet: (input: {
+    employeeId: string;
+    keys?: string[];
+    seenBefore?: string;
+    clear?: boolean;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  onEmployeeNotificationSeenChanged?: (handler: (payload: unknown) => void) => () => void;
+  /** W42 DESK-3：本机文件夹 → 知识库同步（5 条 channel + 状态广播）。 */
+  kbSyncList: () => Promise<AcfConsoleResult<unknown>>;
+  kbSyncPickAndAdd: (input: {
+    kbFolder?: string;
+    visibility?: 'private' | 'team' | 'authenticated';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  kbSyncRemove: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  kbSyncTogglePause: (input: { id: string; paused?: boolean }) => Promise<AcfConsoleResult<unknown>>;
+  kbSyncNow: (input?: { id?: string }) => Promise<AcfConsoleResult<unknown>>;
+  onKbSyncStatusChanged?: (handler: (payload: unknown) => void) => () => void;
+  employeeAuditResource: (input: {
+    resource: 'employee' | 'employee_grant' | 'employee_grant_request';
+    resourceId: string;
+    page?: number;
+    pageSize?: number;
+    action?: string;
+    result?: 'success' | 'failure';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeWorkScheduleGet: (input: {
+    employeeId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalFileAsk: (input: {
+    sessionId: string;
+    question: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalFileExcerpt: (input: {
+    sessionId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalDirectoryAsk: (input: {
+    sessionId: string;
+    question: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalExecutionLookup: (input: {
+    executionId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionCacheGet: (input: {
+    sessionId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionCachePut: (input: {
+    detail: unknown;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionCacheClear: (input?: {
+    sessionId?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
 }
 
 /** C-CORE 文件上下文的投影形状（相对路径 + 有界内容 + 主进程 size）。 */
@@ -434,8 +674,158 @@ export interface WorkspaceGitStatusView {
   entries: WorkspaceGitFileEntryView[];
 }
 
-/** R9/R10/R12 Git 写操作（stage / unstage / commit / push / switchBranch）。 */
-export type GitWriteAction = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+/** P1 #8：主进程 Notifier 专注/勿扰模式契约。 */
+export type NotifierFocusMode = 'all' | 'critical_only' | 'silent_digest';
+export interface NotifierFocusModeInput {
+  mode: NotifierFocusMode;
+  untilMs: number | null;
+}
+export interface NotifierFocusModeResult {
+  ok: boolean;
+  mode?: NotifierFocusMode;
+  untilMs?: number | null;
+  error?: string;
+}
+
+/** Wave 55 DESKTOP-2：加密便携备份保险箱（scrypt + AES-256-GCM）契约。 */
+export type BackupVaultErrorCode =
+  | 'INVALID_FORMAT'
+  | 'WRONG_PASSPHRASE_OR_TAMPERED'
+  | 'CHECKSUM_MISMATCH'
+  | 'WEAK_PASSPHRASE'
+  | 'FILE_TOO_LARGE'
+  | 'CONFIG_REJECTED'
+  | 'INTERNAL_ERROR';
+
+export interface BackupVaultEntryManifestView {
+  name: string;
+  sha256: string;
+  bytes: number;
+}
+
+export interface BackupVaultHeaderView {
+  format: 'acf-vault-backup/1';
+  createdAt: string;
+  appVersion: string;
+  kdf: {
+    algorithm: 'scrypt';
+    N: number;
+    r: number;
+    p: number;
+    keyLen: number;
+  };
+  cipher: {
+    algorithm: 'aes-256-gcm';
+    authTagLength: number;
+  };
+  entries: BackupVaultEntryManifestView[];
+  entryCount: number;
+  totalPlaintextBytes: number;
+}
+
+export type BackupVaultExportResult =
+  | {
+      ok: true;
+      fileName: string;
+      entryCount: number;
+      createdAt: string;
+      appVersion: string;
+    }
+  | { ok: false; canceled: true }
+  | { ok: false; code: BackupVaultErrorCode; error: string };
+
+export type BackupVaultInspectResult =
+  | {
+      ok: true;
+      selectionId: string;
+      fileName: string;
+      header: BackupVaultHeaderView;
+    }
+  | { ok: false; canceled: true }
+  | { ok: false; code: BackupVaultErrorCode; error: string };
+
+export type BackupVaultImportResult =
+  | {
+      ok: true;
+      fileName: string;
+      configApplied: boolean;
+      reloadError?: string;
+      restartDeferred?: boolean;
+      localState?: Record<string, unknown>;
+      entries?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+    }
+  | { ok: false; canceled: true }
+  | { ok: false; code: BackupVaultErrorCode; error: string };
+
+/** Wave 55 DESKTOP-3：本地文件监听触发器 IPC 契约。 */
+export interface FileTriggersBridge {
+  list: () => Promise<{
+    ok: boolean;
+    rules?: unknown[];
+    statuses?: unknown[];
+    history?: unknown[];
+    error?: string;
+  }>;
+  sync: (rules: unknown[]) => Promise<{
+    ok: boolean;
+    summary?: {
+      activeCount: number;
+      pausedCount: number;
+      totalCount: number;
+      rejected: Array<{ id: string; code: string; error: string }>;
+    };
+    rules?: unknown[];
+    statuses?: unknown[];
+    history?: unknown[];
+    error?: string;
+  }>;
+  simulate: (input: {
+    ruleId: string;
+    relativePath: string;
+    eventType: 'create' | 'change' | 'delete';
+    overrideRule?: unknown;
+  }) => Promise<{
+    ok: boolean;
+    ruleId?: string;
+    wouldTrigger?: boolean;
+    reason?: string;
+    normalizedPath?: string;
+    matchedPattern?: string | null;
+    ignoredByPattern?: string | null;
+    cooldownRemainingMs?: number;
+    remainingHourlyQuota?: number;
+    renderedPayload?: string | null;
+    error?: string;
+  }>;
+  clearHistory: () => Promise<{ ok: boolean; history?: unknown[]; error?: string }>;
+  pickDirectory: () => Promise<{ ok: boolean; canceled?: boolean; path?: string | null; error?: string }>;
+  onFired?: (cb: (payload: unknown) => void) => () => void;
+  onHistoryUpdated?: (cb: (entry: unknown) => void) => () => void;
+}
+
+/** P0 #2：按路径读取历史日志文件的返回形状（复用主进程 readLogIncremental）。 */
+export interface LogFileReadResult {
+  lines: string[];
+  totalLines: number;
+  totalLinesEstimated?: boolean;
+  truncated?: boolean;
+  truncatedFrom?: number;
+  missing?: boolean;
+  reason?: 'missing' | 'permission';
+  error?: string;
+}
+
+/** R9/R10/R12/R14 Git 写操作（含单文件 hunk 暂存/取消暂存/撤销）。 */
+export type GitWriteAction =
+  | 'stage'
+  | 'unstage'
+  | 'commit'
+  | 'push'
+  | 'switchBranch'
+  | 'stageHunk'
+  | 'unstageHunk'
+  | 'revertHunk';
 export interface GitWriteInput {
   sessionId: string;
   action: GitWriteAction;
@@ -445,6 +835,10 @@ export interface GitWriteInput {
   branch?: string;
   /** push 显式目标专用：remote 名；必须与 branch 同时提供。 */
   remote?: string;
+  /** stageHunk / unstageHunk / revertHunk 专用：工作区相对 POSIX 路径。 */
+  path?: string;
+  /** stageHunk / unstageHunk / revertHunk 专用：单文件 unified diff 补丁（≤64 KB）。 */
+  patch?: string;
 }
 export interface GitWriteResult {
   action: GitWriteAction;
@@ -562,12 +956,44 @@ export interface ElectronApiBridge {
   getPythonEnvStatus: () => Promise<any>;
   exportConfig: () => Promise<any>;
   importConfig: () => Promise<any>;
+  /** Wave 55 DESKTOP-2 (R9 #6)：导出 / 校验 / 导入加密便携备份保险箱。 */
+  exportVault?: (input: {
+    passphrase: string;
+    localState?: Record<string, unknown>;
+    entries?: Record<string, unknown>;
+    note?: string;
+  }) => Promise<BackupVaultExportResult>;
+  inspectVault?: () => Promise<BackupVaultInspectResult>;
+  importVault?: (input: {
+    passphrase: string;
+    selectionId?: string;
+    applyConfig?: boolean;
+  }) => Promise<BackupVaultImportResult>;
+  /** Wave 55 DESKTOP-3：本地文件监听触发器管理桥。 */
+  fileTriggers?: FileTriggersBridge;
 
   // ── 诊断 ──
   exportDiagnosticReport: () => Promise<any>;
   getHealthPanel: () => Promise<any>;
+  /** Wave 56 DESKTOP-1：7 项本地工作站环境体检（脱敏报告，不含凭据）。 */
+  runLocalDoctor?: () => Promise<
+    | LocalDoctorReport
+    | { ok: true; report: LocalDoctorReport }
+    | { ok: false; error?: string }
+  >;
+  /** W31：本机执行器 /health 只读投影（资源/冲突态/权威运行计数）。 */
+  getExecutorHealth?: () => Promise<unknown>;
+  // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
+  exportDiagnosticsBundle?: () => Promise<
+    | { ok: true; data: { saved: boolean; fileName?: string; bytes?: number } }
+    | { ok: false; error: string }
+  >;
   /** TR-08：最近一次系统通知不可用的失败（null=无失败）；旧版 preload 可能缺失。 */
   getNotifierFailure?: () => Promise<{ reason: string; time: number } | null>;
+  /** P1 #8：读取 / 订阅 / 同步主进程 Notifier 专注/勿扰模式。 */
+  getFocusMode?: () => Promise<NotifierFocusModeResult>;
+  onFocusModeChanged?: (cb: (state: NotifierFocusModeInput) => void) => () => void;
+  setFocusMode: (input: NotifierFocusModeInput) => Promise<NotifierFocusModeResult>;
 
   // ── 执行器 / agent ──
   getAgentStatus: () => Promise<any>;
@@ -614,6 +1040,7 @@ export interface ElectronApiBridge {
   // ── 日志 ──
   getTodayLogs: () => Promise<{ lines: string[]; date: string }>;
   listLogFiles: () => Promise<Array<{ label: string; path: string; date: string }>>;
+  readLogFile: (filePath: string, fromLine?: number) => Promise<LogFileReadResult>;
   openLogFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
 
   // ── 应用 ──
@@ -630,6 +1057,20 @@ export interface ElectronApiBridge {
 
   // ── 剪贴板 / 事件订阅 ──
   writeClipboardText: (text: string) => Promise<any>;
+  /** W42 DESK-1 & UX-F8：Spotlight 式快捷提问窗窄桥（剪贴板文本/截图 / 拖放摘录 / Pin / 隐藏 / 展开回主窗）。 */
+  quickAsk: {
+    clipboardRead: () => Promise<AcfConsoleResult<{ text: string; truncated: boolean }>>;
+    readClipboardImage: () => Promise<
+      AcfConsoleResult<{ dataUrl: string; bytes: number; width: number; height: number } | null>
+    >;
+    readDroppedFileExcerpt: (
+      input: File | { file?: File; filePath?: string } | string,
+    ) => Promise<AcfConsoleResult<{ name: string; text: string; truncated: boolean } | null>>;
+    togglePin: () => Promise<AcfConsoleResult<{ pinned: boolean }>>;
+    hide: () => Promise<AcfConsoleResult<null>>;
+    expand: (input: QuickAskExpandPayload) => Promise<AcfConsoleResult<{ delivered: boolean }>>;
+    onExpand: (cb: (payload: QuickAskExpandPayload) => void) => () => void;
+  };
   onLogLine: (cb: (line: string) => void) => () => void;
   onStatusChange: (cb: (status: string) => void) => () => void;
   // 托盘/深链切 tab：旧实现只送 string，T1/T3 深链送带 historyExecutionId 的对象。
@@ -694,6 +1135,10 @@ export interface ElectronApiBridge {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => Promise<LocalAgentResult<LocalSession>>;
+  /** Wave 57 DESKTOP-1：结构化 Plan Exit 审批（摘要绑定 + 收窄权限范围 + 切换模式）。 */
+  approveScopedPlan?: (input: ApproveScopedPlanBridgeInput) => Promise<
+    LocalAgentResult<ApproveScopedPlanBridgeResult>
+  >;
   /** R27：会话级思考档位；level 空串/缺省表示清除覆盖。 */
   setSessionThoughtLevel: (id: string, thoughtLevel?: string) => Promise<LocalAgentResult<LocalSession>>;
   markSessionRead: (id: string, onlyAt?: string | null) => Promise<LocalAgentResult<LocalSession>>;
@@ -710,6 +1155,25 @@ export interface ElectronApiBridge {
   killTerminal: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   /** 可选能力：缺桥时返回 void，UI 用 typeof 守卫即可。 */
   onTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => (() => void) | void;
+  /** Wave 57 DESKTOP-3：读取终端 OSC 133 命令块列表（已本地脱敏）。 */
+  terminalBlocks?: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView[]>>;
+  /** Wave 57 DESKTOP-3：读取终端最近一条失败的 OSC 133 命令块。 */
+  terminalLastFailedBlock?: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView | null>>;
+  /** Wave 57 DESKTOP-2：本地后台作业管理（启动/状态/列表/增量输出/停止/事件订阅）。 */
+  startJob?: (input: StartLocalJobBridgeInput) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  getJobStatus?: (jobId: string) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  listJobs?: (sessionId?: string | { sessionId?: string }) => Promise<LocalAgentResult<LocalJobSnapshotView[]>>;
+  readJobOutput?: (input: {
+    jobId: string;
+    cursor?: number;
+    maxBytes?: number;
+  }) => Promise<LocalAgentResult<LocalJobReadOutputView | null>>;
+  stopJob?: (
+    input: string | { jobId: string; force?: boolean; graceMs?: number },
+  ) => Promise<LocalAgentResult<LocalJobStopResultView | null>>;
+  onJobChanged?: (cb: (snapshot: LocalJobSnapshotView) => void) => () => void;
+  /** Wave 57：结构化 localAgent 子命名空间（Plan Exit / 后台作业 / OSC 133 命令块）。 */
+  localAgent?: LocalAgentSubBridge;
   softDeleteSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
   restoreSession: (id: string) => Promise<LocalAgentResult<{ restored: boolean }>>;
   purgeSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
@@ -740,6 +1204,21 @@ export interface ElectronApiBridge {
     failed?: Array<{ seq?: number; stepId?: string; path?: string; reason?: string }>;
     error?: string;
   }>>;
+  /** W42 DESK-2：影子 git 工作区检查点（list / diff / restore）。 */
+  listGitCheckpoints: (input: { sessionId: string }) => Promise<LocalAgentResult<Array<{
+    ref: string; stepId: string; label: string; createdAt: string; fileCount: number;
+  }>>>;
+  diffGitCheckpoint: (input: { sessionId: string; ref: string }) => Promise<LocalAgentResult<{
+    files: Array<{
+      path: string; status: string; additions: number; deletions: number; unifiedDiff: string;
+      binary?: boolean; truncated?: boolean;
+    }>;
+    truncated?: boolean;
+  }>>;
+  restoreGitCheckpoint: (input: { sessionId: string; ref: string; force?: boolean }) => Promise<LocalAgentResult<
+    | { ok: true; ref: string; restoredFiles: number; deletedFiles: number; safetyRef: string }
+    | { ok: false; conflicts: string[]; error?: string }
+  >>;
   /** 本机模型端点探测：候选只含 baseUrl/model/source，无 apiKey。 */
   /** 最近工作区（绝对路径，最多 10），用于新建时复用；只有此通道与 pickWorkspace 回传绝对路径。 */
   readRecentWorkspaces: () => Promise<LocalAgentResult<string[]>>;
@@ -748,6 +1227,46 @@ export interface ElectronApiBridge {
   probeLocalProviders: () => Promise<LocalAgentResult<{
     candidates: Array<{ id: string; baseUrl: string; model: string; source: string }>;
     failures: Array<{ baseUrl: string; reason: string; detail?: string }>;
+  }>>;
+  /** W42 DESK-4：混合模型快照（已配置本机 / 本机探测 / 企业中继只读模型表）。 */
+  listHybridModels: () => Promise<LocalAgentResult<{
+    localConfigured: Array<{
+      id: string;
+      providerId: string;
+      providerLabel: string;
+      model: string;
+      label: string;
+      primary: boolean;
+      enabled: boolean;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+      baseUrlMasked?: string;
+      latencyMs?: number;
+    }>;
+    localDiscovered: Array<{
+      id: string;
+      providerId: string;
+      providerLabel: string;
+      model: string;
+      label: string;
+      baseUrl: string;
+      source: 'ollama' | 'lm-studio' | 'llama-cpp' | 'vllm' | 'configured';
+      capability: 'chat' | 'embedding';
+      latencyMs?: number;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+    }>;
+    enterpriseRelayModels: Array<{
+      id: string;
+      label: string;
+      provider: string;
+      supportsVision: boolean;
+      supportsTools: boolean;
+      contextWindow?: number;
+    }>;
+    probedAt: string;
   }>>;
   /** 中台连接态：只读状态 / 显式探活 / 本机程序只读列表。 */
   getConnectionStatus: () => Promise<LocalAgentResult<ConnectionStatusView>>;
@@ -866,6 +1385,359 @@ export interface ElectronApiBridge {
   getStorageUsage: () => Promise<SettingsBridgeEnvelope<LocalStorageUsage>>;
   /** R31：清理明确缓存目录（仅 caches）。 */
   clearStorageCache: () => Promise<SettingsBridgeEnvelope<LocalStorageCleanResult>>;
+}
+
+export interface LocalPlanApprovalGrantView {
+  version: 1;
+  planDigest: string;
+  approvedStepIds: string[];
+  skippedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  sessionId?: string;
+  approvedAt: string;
+}
+
+export interface ApproveScopedPlanBridgeInput {
+  sessionId: string;
+  steps: ReadonlyArray<{
+    id: string;
+    text: string;
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    estimatedSideEffects?: number;
+  }>;
+  planDigest: string;
+  approvedStepIds: readonly string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope?: {
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    maxSideEffects?: number;
+  };
+}
+
+export interface ApproveScopedPlanBridgeResult {
+  grant: LocalPlanApprovalGrantView | null;
+  session: LocalSession | null;
+}
+
+export type LocalJobStatusView = 'running' | 'completed' | 'failed' | 'stopped';
+
+export interface LocalJobSnapshotView {
+  jobId: string;
+  sessionId: string;
+  label: string;
+  command: string;
+  args: string[];
+  cwdRelative: string;
+  status: LocalJobStatusView;
+  pid: number | null;
+  startedAt: number;
+  startedAtIso: string;
+  endedAt: number | null;
+  endedAtIso: string | null;
+  elapsedMs: number;
+  exitCode: number | null;
+  signal: string | null;
+  errorMessage: string | null;
+  outputTotalBytes: number;
+  outputStartCursor: number;
+  outputTruncated: boolean;
+}
+
+export interface LocalJobReadOutputView {
+  jobId: string;
+  sessionId: string;
+  status: LocalJobStatusView;
+  chunk: string;
+  fromCursor: number;
+  nextCursor: number;
+  earliestCursor: number;
+  totalBytes: number;
+  droppedBeforeCursor: boolean;
+  hasMore: boolean;
+  eof: boolean;
+}
+
+export interface LocalJobStopResultView {
+  jobId: string;
+  stopped: boolean;
+  alreadyTerminal: boolean;
+  signalSent: 'SIGTERM' | 'SIGKILL' | null;
+  status: LocalJobStatusView;
+}
+
+export interface StartLocalJobBridgeInput {
+  sessionId: string;
+  command: string;
+  args?: readonly string[];
+  cwd?: string;
+  label?: string;
+  env?: Readonly<Record<string, string>>;
+}
+
+export interface TerminalCommandBlockView {
+  id: string;
+  seq: number;
+  command: string;
+  outputPreview: string;
+  exitCode: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  status: 'running' | 'ok' | 'failed';
+  redactionCount: number;
+  outputTruncated: boolean;
+}
+
+/** Wave 58 DESKTOP-1：本地协同浏览只读快照与 URL 校验投影类型。 */
+export interface LocalBrowserSnapshotBridgeView {
+  id: string;
+  url: string;
+  finalUrl: string;
+  origin: string;
+  matchSource: 'default_localhost' | 'explicit_allowlist';
+  capturedAt: string;
+  durationMs: number;
+  httpStatus: number;
+  httpStatusText: string;
+  contentType: string;
+  bodyBytes: number;
+  bodyTruncated: boolean;
+  redirectsFollowed: number;
+  responseHeaders: Record<string, string>;
+  title: string;
+  metaDescription: string;
+  headings: Array<{ level: 1 | 2 | 3 | 4 | 5 | 6; text: string; id?: string }>;
+  interactiveControls: Array<{
+    tag: 'a' | 'button' | 'input' | 'select' | 'textarea' | 'form';
+    type?: string;
+    role?: string;
+    label: string;
+    name?: string;
+    id?: string;
+    href?: string;
+    disabled: boolean;
+  }>;
+  domTextSummary: string;
+  domTextTruncated: boolean;
+  htmlMeta: {
+    lang?: string;
+    charset?: string;
+    scriptCount: number;
+    stylesheetCount: number;
+    formCount: number;
+    linkCount: number;
+  };
+  consoleEntries: Array<{
+    level: 'error' | 'warn' | 'info';
+    message: string;
+    source?: string;
+    line?: number;
+    column?: number;
+    stack?: string;
+    timestamp: string;
+  }>;
+  networkErrors: Array<{
+    url: string;
+    method: string;
+    status: number | null;
+    statusText?: string;
+    errorText?: string;
+    durationMs?: number;
+    timestamp: string;
+  }>;
+  redactionCount: number;
+}
+
+export type LocalBrowserCaptureBridgeResponse =
+  | { ok: true; data: LocalBrowserSnapshotBridgeView }
+  | { ok: false; error: string; errorCode?: string };
+
+export type LocalBrowserUrlValidationBridgeView =
+  | {
+    ok: true;
+    normalizedUrl: string;
+    origin: string;
+    protocol: 'http:' | 'https:';
+    hostname: string;
+    port: string;
+    matchSource: 'default_localhost' | 'explicit_allowlist';
+  }
+  | {
+    ok: false;
+    errorCode: string;
+    reason: string;
+  };
+
+/** Wave 58 DESKTOP-2：工作区声明式 Hooks 与本地脱敏 MCP 只读检查 / 干跑投影类型。 */
+export type LocalHookEventBridge = 'PreToolUse' | 'PostToolUse' | 'OnSessionStop';
+export type LocalHookActionBridge = 'deny_tool' | 'require_approval' | 'redact_output' | 'notify_banner';
+export type LocalHookSeverityBridge = 'info' | 'warning' | 'danger';
+export type LocalHookConfigStatusBridge =
+  | 'loaded'
+  | 'missing'
+  | 'unsafe_path'
+  | 'too_large'
+  | 'parse_error'
+  | 'invalid_schema';
+export type LocalSessionStopStatusBridge = 'succeeded' | 'failed' | 'aborted' | 'stopped';
+
+export interface LocalHookValidationIssueBridgeView {
+  code: string;
+  message: string;
+  ruleIndex?: number;
+  ruleId?: string;
+  field?: string;
+}
+
+export interface LocalHookRuleBridgeView {
+  id: string;
+  name?: string;
+  description?: string;
+  event: LocalHookEventBridge;
+  enabled: boolean;
+  action: LocalHookActionBridge;
+  matcher: {
+    tool?: string;
+    pathPrefix?: string;
+    pathGlob?: string;
+    argRegex?: string;
+  };
+  reason?: string;
+  message?: string;
+  severity: LocalHookSeverityBridge;
+  pattern?: string;
+  literal?: boolean;
+  flags?: string;
+  replacement?: string;
+  sessionStatuses?: LocalSessionStopStatusBridge[];
+}
+
+export interface LoadedLocalHooksConfigBridgeView {
+  workspaceRoot: string;
+  configPath: string;
+  status: LocalHookConfigStatusBridge;
+  version: number;
+  sizeBytes: number;
+  rules: LocalHookRuleBridgeView[];
+  issues: LocalHookValidationIssueBridgeView[];
+  loadedAt: string;
+}
+
+export interface LocalMcpServerBridgeView {
+  name: string;
+  transport: 'stdio' | 'http' | 'sse' | 'unknown';
+  enabled: boolean;
+  command?: string;
+  args: string[];
+  url?: string;
+  envKeys: string[];
+  maskedEnv: Array<{ key: string; masked: '••••••••'; sensitive: boolean }>;
+  hasEnvSecrets: boolean;
+  headerKeys: string[];
+  hasHeaderSecrets: boolean;
+}
+
+export interface WorkspaceLocalMcpInspectionBridgeView {
+  workspaceRoot: string;
+  sourcePath: '.acf/mcp.json' | '.mcp.json' | null;
+  status: LocalHookConfigStatusBridge;
+  sizeBytes: number;
+  servers: LocalMcpServerBridgeView[];
+  issues: LocalHookValidationIssueBridgeView[];
+  inspectedAt: string;
+}
+
+export interface WorkspaceHooksAndMcpSnapshotBridgeView {
+  hooks: LoadedLocalHooksConfigBridgeView;
+  mcp: WorkspaceLocalMcpInspectionBridgeView;
+}
+
+export interface DryRunHookResultBridgeView {
+  event: LocalHookEventBridge;
+  toolName: string;
+  path?: string;
+  decision: 'allow' | 'require_approval' | 'deny';
+  reason?: string;
+  matchedRules: Array<{
+    ruleId: string;
+    ruleName?: string;
+    event: LocalHookEventBridge;
+    action: LocalHookActionBridge;
+    severity: LocalHookSeverityBridge;
+    reason?: string;
+    message?: string;
+  }>;
+  notices: Array<{
+    ruleId: string;
+    ruleName?: string;
+    event: LocalHookEventBridge;
+    severity: LocalHookSeverityBridge;
+    message: string;
+  }>;
+  redactedOutput?: string;
+  redactionCount: number;
+  appliedRedactionRuleIds: string[];
+}
+
+export interface LocalAgentSubBridge {
+  approveScopedPlan: (input: ApproveScopedPlanBridgeInput) => Promise<
+    LocalAgentResult<ApproveScopedPlanBridgeResult>
+  >;
+  startJob: (input: StartLocalJobBridgeInput) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  getJobStatus: (jobId: string) => Promise<LocalAgentResult<LocalJobSnapshotView | null>>;
+  listJobs: (sessionId?: string | { sessionId?: string }) => Promise<LocalAgentResult<LocalJobSnapshotView[]>>;
+  readJobOutput: (input: {
+    jobId: string;
+    cursor?: number;
+    maxBytes?: number;
+  }) => Promise<LocalAgentResult<LocalJobReadOutputView | null>>;
+  stopJob: (
+    input: string | { jobId: string; force?: boolean; graceMs?: number },
+  ) => Promise<LocalAgentResult<LocalJobStopResultView | null>>;
+  onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => () => void;
+  terminalBlocks: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView[]>>;
+  terminalLastFailedBlock: (sessionId: string) => Promise<LocalAgentResult<TerminalCommandBlockView | null>>;
+  /** Wave 58 DESKTOP-1：本地协同浏览只读快照、URL 校验与显式白名单管理。 */
+  captureBrowserSnapshot?: (input: {
+    url: string;
+    allowlist?: readonly string[];
+    timeoutMs?: number;
+  }) => Promise<LocalBrowserCaptureBridgeResponse>;
+  validateBrowserUrl?: (
+    input: string | { url: string; allowlist?: readonly string[] },
+  ) => Promise<LocalAgentResult<LocalBrowserUrlValidationBridgeView>>;
+  getBrowserAllowlist?: () => Promise<LocalAgentResult<string[]>>;
+  setBrowserAllowlist?: (entries: readonly string[]) => Promise<LocalAgentResult<string[]>>;
+  formatBrowserErrorsPrompt?: (input: {
+    snapshot?: LocalBrowserSnapshotBridgeView;
+    locale?: 'zh' | 'en';
+    maxBytes?: number;
+    includeDomSummary?: boolean;
+  }) => Promise<LocalAgentResult<string>>;
+  /** Wave 58 DESKTOP-2：工作区声明式 Hooks 与本地脱敏 MCP 只读检查 / 演练测试。 */
+  inspectWorkspaceHooksAndMcp?: (input: {
+    sessionId?: string;
+    workspaceRoot?: string;
+    root?: string;
+  }) => Promise<LocalAgentResult<WorkspaceHooksAndMcpSnapshotBridgeView | null>>;
+  dryRunWorkspaceHooks?: (input: {
+    sessionId?: string;
+    workspaceRoot?: string;
+    root?: string;
+    event?: LocalHookEventBridge;
+    toolName: string;
+    path?: string;
+    argsText?: string;
+    sampleOutput?: string;
+    sessionStatus?: LocalSessionStopStatusBridge;
+  }) => Promise<LocalAgentResult<DryRunHookResultBridgeView | null>>;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────

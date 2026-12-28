@@ -10,13 +10,15 @@ import type WorkbenchConversation from '../local-agent/components/WorkbenchConve
 import SessionInspector, { type InspectorTab } from '../local-agent/components/SessionInspector';
 import BottomTerminalPane from '../local-agent/components/BottomTerminalPane';
 import TerminalSessionPane from '../local-agent/components/TerminalSessionPane';
+import WorkspaceLayoutPresetBar from '../components/WorkspaceLayoutPresetBar';
 import { canRelaunch, failureCardOf } from '../local-agent/view-model';
+import { appendQuoteToDraft } from '../local-agent/conversation/selection-quote';
 import { projectBackgroundWorks } from '../local-agent/conversation/background-works';
 import { projectSubagentSessions } from '../local-agent/conversation/subagents';
 import { relativeSessionTime } from '../local-agent/workbench-empty';
 import { conversationTurns, employeeStateText } from '../local-agent/components/ConversationStep';
 import { t } from '../local-agent/components/shared';
-import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
+import { getComposerDraftStore, useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
 import { lt } from '../local-agent/texts';
 import type { SessionStatusFilter } from '../local-agent/api';
 import type { LocalSessionStatus } from '../local-agent/types';
@@ -256,6 +258,7 @@ export function renderRailSection({
 }
 
 export interface HeaderSectionArgs {
+  active?: boolean;
   c: Controller;
   shell: Shell;
   connectionText: string;
@@ -270,9 +273,10 @@ export interface HeaderSectionArgs {
 }
 
 export function renderWorkbenchHeader({
-  c, shell, connectionText, connectionTone, connectionOpen, headerSession, sidebarCollapsed, restoreAutoCollapseLatch,
+  active, c, shell, connectionText, connectionTone, connectionOpen, headerSession, sidebarCollapsed, restoreAutoCollapseLatch,
   toggleConnection, toggleTerminal, startNewSession,
 }: HeaderSectionArgs): React.JSX.Element {
+  const shortcutsEnabled = Boolean(active ?? shell.active);
   // 每次渲染按当前 workspaceRoot + sessions 重算；切换工作区或新事件自然刷新，无轮询。
   const lastActiveAt = headerSession
     ? deriveWorkspaceLastActive(c.sessions, headerSession.workspaceRoot)
@@ -313,6 +317,24 @@ export function renderWorkbenchHeader({
       showWindowControls={!shell.inspectorInline}
       sidebarCollapsed={sidebarCollapsed}
       onToggleSidebarCollapse={shell.toggleSidebarCollapse}
+      layoutPresetSlot={
+        typeof shell.applyLayoutPreset === 'function' ? (
+          <WorkspaceLayoutPresetBar
+            activePreset={shell.activeLayoutPreset ?? null}
+            onSelectPreset={shell.applyLayoutPreset}
+            workspacePath={shell.activeWorkspaceRoot ?? null}
+            pinned={Boolean(
+              shell.activeLayoutPreset
+              && shell.pinnedLayoutPreset === shell.activeLayoutPreset,
+            )}
+            onTogglePin={shell.toggleLayoutPresetPin}
+            enableKeyboardShortcuts={shortcutsEnabled}
+            variant="menu"
+            compact
+            size="sm"
+          />
+        ) : undefined
+      }
       {...shell.pendingApprovalEntry}
     />
   );
@@ -354,11 +376,14 @@ export function buildConversationProps(
     permissionMode: c.activeSession!.permissionMode ?? 'guarded',
     onPermissionModeChange: (mode) => { void c.setPermissionMode(mode); },
     onApprovePlan: () => { void c.approvePlan(); },
+    ...(typeof c.approveScopedPlan === 'function'
+      ? { onApproveScopedPlan: (payload) => { void c.approveScopedPlan(payload); } }
+      : {}),
     usageTotal: shell.usageTotal,
     onDecide,
     onMessageChange: c.setMessage,
     onRemoveFile: c.removeFile,
-    onSend: () => void c.send(),
+    onSend: (extraInjected) => void c.send(undefined, extraInjected),
     onCancel: () => void c.cancel(),
     onOpenConfig: c.openConfig,
     onRelaunch,
@@ -417,6 +442,12 @@ export function renderTerminalDock({ c, shell, closeTerminal }: TerminalDockArgs
           active={shell.terminalOpen}
           height={shell.panes.terminalHeight}
           onClose={closeTerminal}
+          onSendToAgent={(payload) => {
+            const currentDraft = typeof getComposerDraftStore === 'function'
+              ? getComposerDraftStore().get()
+              : (typeof c.message === 'string' ? c.message : '');
+            c.setMessage(appendQuoteToDraft(currentDraft, payload.promptText));
+          }}
         />
       ) : (
         <BottomTerminalPane

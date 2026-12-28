@@ -1,6 +1,7 @@
 import { Global, Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
+import { NotificationPrefsModule } from "../notification-prefs/notification-prefs.module";
 import { UserNotificationController } from "./user-notification.controller";
 import { UserNotification } from "./entities/user-notification.entity";
 import { UserNotificationService } from "./user-notification.service";
@@ -17,7 +18,10 @@ import { UserNotificationService } from "./user-notification.service";
  */
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([UserNotification])],
+  imports: [
+    TypeOrmModule.forFeature([UserNotification]),
+    NotificationPrefsModule,
+  ],
   controllers: [UserNotificationController],
   providers: [UserNotificationService],
   exports: [UserNotificationService],

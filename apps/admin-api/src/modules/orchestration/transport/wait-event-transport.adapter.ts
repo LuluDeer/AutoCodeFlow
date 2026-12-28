@@ -1,6 +1,7 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
+import type { DomainEventBus } from "../../../common/services/domain-event-bus.service";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -109,6 +110,9 @@ export class WaitEventTransportAdapter {
     @Inject(ORCH_LEASE_PORT)
     private readonly leases: OrchLeasePort,
     private readonly completion: AgentNodeCompletionService,
+    /** A2A P0-2（W3-7）：领域事件总线（缺席即不发布，fail-safe）。 */
+    @Optional()
+    private readonly eventBus?: DomainEventBus,
   ) {}
 
   /** 端口分流进来的入口：登记事件键 + 期限，**保持节点 running**。 */
@@ -405,6 +409,7 @@ export class WaitEventTransportAdapter {
       budget: this.budget,
       leases: this.leases,
       warn: (message: string) => this.logger.warn(message),
+      eventBus: this.eventBus ?? null,
     };
   }
 

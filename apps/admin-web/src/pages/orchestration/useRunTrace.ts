@@ -1,11 +1,12 @@
 import { useEffect, useReducer, useState } from 'react';
-import type { RunDto, TraceSpan } from './api';
+// RunDetail 现等价于生成 OrchestrationRunDto（waitingOn / waitingNodes 已进合同）。
+import type { RunDetail, TraceSpan } from './api';
 import { getOrchestrationApi } from './view';
 
 interface RunTrace {
   runId: string;
   graphId?: string;
-  run: RunDto | null;
+  run: RunDetail | null;
   spans: TraceSpan[];
   error: unknown;
   loading: boolean;

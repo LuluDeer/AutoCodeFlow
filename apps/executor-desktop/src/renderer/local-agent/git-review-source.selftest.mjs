@@ -200,6 +200,8 @@ const GitChangeReviewPane = loadTsModule(resolve(here, 'components', 'GitChangeR
   'lucide-react': createLucideStub(createElement),
   '../../ui': createUiStub(createElement),
   '../git-diff': diff,
+  '../git-hunk-parser': { parseGitDiffHunks: () => ({ hunkByHeaderLine: new Map(), hunks: [] }) },
+  './GitHunkActionBar': { GitHunkActionBar: () => null },
   './git-change-review-texts': reviewTexts,
 }).default;
 
@@ -526,6 +528,7 @@ const statusFixture = {
       tryBeginRefresh: () => true,
     },
     './GitChangeReviewPane': { __esModule: true, default: GitChangeReviewPaneProbe },
+    './BinaryPreviewPane': { BinaryPreviewPane: () => null, isBinaryPreviewablePath: () => false },
     './CodePreviewPane': { CodePreviewPane: () => null },
     './DiffPreviewPane': { DiffPreviewPane: () => null },
     './GitStatusPane': { GitStatusPane: GitStatusPaneProbe },

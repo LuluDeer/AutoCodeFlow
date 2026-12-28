@@ -1,13 +1,16 @@
 # docker-compose 逐服务拆解
-> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: docker-compose.yml（根，733 行）、infra/docker-compose.yml（51 行）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: [根 Compose](../../../docker-compose.yml)、[开发环境 Compose](../../../infra/docker-compose.yml)
 
 ## 怎么用
 
+首次部署按[部署指南](../../deployment.md#必填环境变量)准备根目录 `.env`。已有实例先看[升级步骤](../../operations.md#升级-runbook)，不要用模板覆盖已有配置。
+
 ```bash
-cp .env.example .env && vi .env          # 必填机密见 env-vars.md
-./deploy.sh -e production -b             # 或 docker-compose up -d
-docker compose --profile rustfs up -d    # 追加可选服务（replica/rustfs/jaeger 同理）
+docker compose config --quiet   # 仅验证根 Compose 配置能否解析，不启动服务
+./deploy.sh --mode docker --env production --build --dry-run
 ```
+
+预览不等于实际部署。确认项目名、覆盖层和备份后，再按[部署脚本说明](../../deployment.md#一键部署推荐p0)执行。`rustfs`、`replica`、`backup` 和 `monitoring` 按需启用。
 
 根 compose 网络：`autoflow-internal`（`internal: true`，服务间通信）+ `autoflow-public`（对外）。日志统一 `json-file`，`max-size 10m / max-file 5`。
 
@@ -27,6 +30,7 @@ docker compose --profile rustfs up -d    # 追加可选服务（replica/rustfs/j
 - build `./apps/admin-api`；端口 `127.0.0.1:3105:3105`（E-03：loopback-only，禁止 `0.0.0.0` 直暴）；`mem_limit 768m`。
 - env：DB 指向 `postgres`、Redis 指向 `redis`、`JWT_SECRET/JWT_REFRESH_SECRET/EXECUTOR_SECRET`、`CORS_ORIGINS/ADMIN_WEB_ORIGIN`、`AI_PROVIDER`、`LOG_STORAGE_*`（driver db|s3）、`INITIAL_ADMIN_EMAIL/PASSWORD` 等（全表见 [env-vars.md](env-vars.md)）。
 - **depends_on：postgres + redis 均 `service_healthy`**；healthcheck `wget http://localhost:3105/api/health/live`（start_period 60s）。
+- **追踪**：默认关闭。在根 `.env` 中设 `OTEL_ENABLED=true` 只记录本地 span 日志；如需导出，还要将 `OTEL_EXPORTER_OTLP_ENDPOINT` 指向容器可访问的外部 OTLP/HTTP 收集器。容器中的 `localhost` 指向容器自身。根 Compose 不包含 Jaeger 服务，详见[可观测性指南 §6.2](../../observability/README.md)。
 
 ### admin-web（入口）
 - build `./apps/admin-web`；端口 `80:80`；**depends_on：admin-api `service_healthy`**。
@@ -55,10 +59,6 @@ docker compose --profile rustfs up -d    # 追加可选服务（replica/rustfs/j
 - `RUSTFS_SECRET_KEY` **无默认值**（缺失即启动失败）。admin-api 的 S3 客户端**不变**（仍是 npm `minio` 包）；启用后把 `LOG_STORAGE_DRIVER=s3`。日志对象回收由 admin 侧 WIKI-LOG-S3GC 每日 03:35 承担（随 `LOG_RETENTION_DAYS` 同源到期、单轮上限余量次轮续收），bucket 生命周期降级为可选兜底（NETOPT-8⑤，与 docs/operations.md「S3/RustFS 日志对象生命周期」同口径）。
 - ⚠ **数据不可原地迁移**：MinIO 磁盘格式兼容是 RustFS 的 preview 构建，旧 `minio_data` 卷不能复用；历史日志走 `mc mirror`（S3 侧复制）或按 30/90 天保留期自然过期——见 docs/operations.md「MinIO → RustFS 迁移」。
 
-### jaeger（profile: `jaeger`，OBS-01）
-- 镜像 `jaegertracing/all-in-one:1.57`；`COLLECTOR_OTLP_ENABLED=true`；端口 `127.0.0.1:4317/4318/16686`；卷 `jaeger_data:/badger`。
-- 现状：平台范围上只用 `@opentelemetry/api`（**该包当前零 import**——它是刻意的 SDK 挂载锚点，且 `prom-client` 已把它作为硬运行时依赖引入），span 未出站——此服务为未来接 Jaeger/Tempo 预置，未启用时零资源。
-
 ### pg-backup（profile: `backup`，M-1）
 - 镜像 `postgres:16-alpine`（复用 pg_dump）；卷 `backup_data:/backup`；挂载 `scripts/pg-backup.sh`（只读）为入口脚本，`scripts/pg-backup-entrypoint.sh` 把 `BACKUP_SCHEDULE`（busybox crond，缺省每日 02:00）写进 crontab 后前台跑 crond。
 - 备份保留 `BACKUP_RETENTION_DAYS`（缺省 30）天；depends_on postgres `service_healthy`。脚本带 `-o pipefail` + 最小尺寸校验（NETOPT-4），pg_dump 失败不会伪装成空备份成功。
@@ -71,7 +71,7 @@ docker compose --profile rustfs up -d    # 追加可选服务（replica/rustfs/j
 
 ## 卷清单（14 个命名卷）
 
-`postgres_data` `redis_data` `rustfs_data` `rustfs_logs` `pypi_data` `npm_data` `executor_python_data` `executor_node_data` `jaeger_data`（基础栈）· `backup_data`（pg-backup）· `prometheus_data` `grafana_data` `loki_data`（monitoring）· `interpreter_cache`（python_task_multiversion：解释器缓存池，executor-python 与 executor-node 共享，豁免 TTL 清扫，见 docker-compose.yml 内注释）
+`postgres_data` `redis_data` `pypi_data` `npm_data` `executor_python_data` `executor_node_data` `admin_uploads`（基础栈）· `rustfs_data` `rustfs_logs`（rustfs）· `backup_data`（pg-backup）· `prometheus_data` `grafana_data` `loki_data`（monitoring）· `interpreter_cache`（python_task_multiversion：解释器缓存池，executor-python 与 executor-node 共享，豁免 TTL 清扫，见 docker-compose.yml 内注释）
 
 ## 依赖链（depends_on 汇总）
 
@@ -80,7 +80,7 @@ postgres(healthy) ─┐
                    ├─► admin-api(healthy) ─┬─► admin-web
 redis(healthy) ────┘                       ├─► executor-python
                                            └─► executor-node
-registry-pypi / registry-npm / jaeger：无 depends_on 约束（执行器经内网访问）；rustfs 例外——`depends_on: volume-permission-helper: condition: service_completed_successfully`（非 root 10001:10001 运行，卷必须先 chown）
+registry-pypi / registry-npm：无 depends_on 约束（执行器经内网访问）；rustfs 例外——`depends_on: volume-permission-helper: condition: service_completed_successfully`（非 root 10001:10001 运行，卷必须先 chown）
 ```
 
 ## infra/docker-compose.yml（本地开发）

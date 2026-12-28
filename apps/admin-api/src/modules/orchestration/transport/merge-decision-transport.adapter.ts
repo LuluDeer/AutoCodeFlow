@@ -2,6 +2,11 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, type EntityManager } from "typeorm";
 
+import type { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  DOMAIN_EVENTS,
+  type OrchestrationMergeDecidedEventPayload,
+} from "../../../common/events/domain-events";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -40,6 +45,12 @@ import {
   writeTraceSpan,
 } from "../trace-writer.util";
 import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
+import {
+  parseMergeMode,
+  synthesizeMergeBranches,
+  type MergeMode,
+  type MergeSynthesisResult,
+} from "./merge-decision-modes.util";
 import {
   planNodeBudgetSettlement,
   executeNodeBudgetSettlement,
@@ -384,6 +395,10 @@ interface MergePlan {
   reason: string;
   /** 是否问过 brain 端口（决定是否补写 decision span）。 */
   brainConsulted: boolean;
+  /** 汇合模式（缺省 select_branch 保持传统语义）。 */
+  mergeMode?: MergeMode;
+  /** 共识综合或对抗式复核的确定性产出（仅非 select_branch 模式存在）。 */
+  synthesis?: MergeSynthesisResult | null;
 }
 
 @Injectable()
@@ -406,6 +421,12 @@ export class MergeDecisionTransportAdapter {
      */
     @Optional()
     private readonly escalationNotifier: OrchestrationEscalationNotifierService | null = null,
+    /**
+     * A2A P0-2（W3-7）：领域事件总线（缺席即不发布，与 escalationNotifier 同款
+     * fail-safe；事件是旁路，不影响裁决主链）。
+     */
+    @Optional()
+    private readonly eventBus?: DomainEventBus,
   ) {}
 
   /**
@@ -469,6 +490,7 @@ export class MergeDecisionTransportAdapter {
     }
 
     const policy = this.resolvePolicy(nodeRun, nodeRow);
+    const mergeMode = this.resolveMergeMode(nodeRun, nodeRow);
     const policyVersion = this.resolvePolicyVersion(nodeRun, nodeRow);
     const branches = await this.collectBranches(nodeRun);
     const existing = await this.loadMergeDecision(nodeRun.id);
@@ -479,6 +501,8 @@ export class MergeDecisionTransportAdapter {
       policyVersion,
       branches,
       existing,
+      mergeMode,
+      nodeRow.config,
     );
 
     await this.commit({
@@ -504,6 +528,8 @@ export class MergeDecisionTransportAdapter {
     policyVersion: string,
     branches: MergeBranchResult[],
     existing: MergeDecisionRow | null,
+    mergeMode: MergeMode = "select_branch",
+    nodeConfig: Record<string, unknown> | null = null,
   ): Promise<MergePlan> {
     // ① 既有终局：只收敛节点状态，不重算、不改写既有裁决（幂等的读回面）。
     if (
@@ -562,6 +588,17 @@ export class MergeDecisionTransportAdapter {
           strategy.rationale,
           policyVersion,
           waitSlaAt,
+        );
+      }
+      if (mergeMode !== "select_branch") {
+        return this.decideWithSynthesis(
+          nodeRun,
+          policy,
+          policyVersion,
+          branches,
+          mergeMode,
+          nodeConfig,
+          "all",
         );
       }
       let decision: OrchestrationBrainDecision | null = null;
@@ -639,6 +676,14 @@ export class MergeDecisionTransportAdapter {
     if (policy === "all" && !allTerminal) {
       const failedBranch = branches.find((branch) => branch.state === "failed");
       if (failedBranch) {
+        const synthesis =
+          mergeMode !== "select_branch"
+            ? synthesizeMergeBranches(mergeMode, branches, {
+                escalateOnConflict:
+                  isObject(nodeConfig) &&
+                  nodeConfig.escalateOnConflict === true,
+              })
+            : null;
         return {
           outcome: "failed",
           status: "decided",
@@ -653,11 +698,23 @@ export class MergeDecisionTransportAdapter {
           slaAt: null,
           reason: "all_policy_failed_shortcircuit",
           brainConsulted: false,
+          ...(synthesis ? { mergeMode, synthesis } : {}),
         };
       }
     }
 
     if (strategy.outcome === "success") {
+      if (mergeMode !== "select_branch") {
+        return this.decideWithSynthesis(
+          nodeRun,
+          policy,
+          policyVersion,
+          branches,
+          mergeMode,
+          nodeConfig,
+          strategy.chosen ?? "all",
+        );
+      }
       return {
         outcome: "success",
         status: "decided",
@@ -675,11 +732,18 @@ export class MergeDecisionTransportAdapter {
       };
     }
     if (strategy.outcome === "failed") {
+      const synthesis =
+        mergeMode !== "select_branch"
+          ? synthesizeMergeBranches(mergeMode, branches, {
+              escalateOnConflict:
+                isObject(nodeConfig) && nodeConfig.escalateOnConflict === true,
+            })
+          : null;
       return {
         outcome: "failed",
         status: "decided",
         chosen: "none",
-        rationale: strategy.rationale,
+        rationale: synthesis?.synthesizedSummary ?? strategy.rationale,
         decidedBy: "brain",
         decisionId: null,
         brainVersion: null,
@@ -687,9 +751,145 @@ export class MergeDecisionTransportAdapter {
         slaAt: null,
         reason: `${policy}_policy_rejected`,
         brainConsulted: false,
+        ...(synthesis ? { mergeMode, synthesis } : {}),
       };
     }
     return this.pendingOrTimeout(strategy.rationale, policyVersion, waitSlaAt);
+  }
+
+  /**
+   * 非 `select_branch` 模式（`synthesize_consensus` / `adversarial_review`）的确定性综合裁决：
+   * - 全部失败 ⇒ `failed`；
+   * - `adversarial_review` 检出高危阻断性冲突（或共识模式显式开启 `escalateOnConflict`）⇒
+   *   `needs_human`（节点转 `escalated`，`merge_decision` 留 `proposed` 等人工）；
+   * - 否则确定性综合通过，把 `synthesis` 写入节点结果供下游消费。
+   */
+  private async decideWithSynthesis(
+    nodeRun: NodeRunRow,
+    policy: JoinPolicy,
+    policyVersion: string,
+    branches: MergeBranchResult[],
+    mergeMode: MergeMode,
+    nodeConfig: Record<string, unknown> | null,
+    defaultChosen: string,
+  ): Promise<MergePlan> {
+    const synthesis = synthesizeMergeBranches(mergeMode, branches, {
+      escalateOnConflict:
+        isObject(nodeConfig) && nodeConfig.escalateOnConflict === true,
+    });
+
+    const hasSucceeded = branches.some(
+      (branch) => branch.state === "succeeded",
+    );
+    if (!hasSucceeded) {
+      return {
+        outcome: "failed",
+        status: "decided",
+        chosen: "none",
+        rationale: synthesis.synthesizedSummary,
+        decidedBy: "brain",
+        decisionId: null,
+        brainVersion: null,
+        policyVersion,
+        slaAt: null,
+        reason: `${mergeMode}_all_branches_failed`,
+        brainConsulted: false,
+        mergeMode,
+        synthesis,
+      };
+    }
+
+    if (synthesis.requiresHumanEscalation) {
+      return {
+        outcome: "needs_human",
+        status: "proposed",
+        chosen: null,
+        rationale: synthesis.synthesizedSummary,
+        decidedBy: null,
+        decisionId: null,
+        brainVersion: null,
+        policyVersion,
+        slaAt: afterMinutes(MERGE_SLA_MS),
+        reason: `${mergeMode}_conflict_escalation`,
+        brainConsulted: false,
+        mergeMode,
+        synthesis,
+      };
+    }
+
+    // 当策略为 brain 且外部 brain 端口已注册时，尊重 brain 明确的人工升级或拒绝结论；
+    // 未注册 brain 端口时直接以确定性综合结论收敛，避免阻塞共识/对抗复核节点。
+    if (policy === "brain" && this.brain) {
+      try {
+        const decision = await this.brain.decide({
+          runId: nodeRun.runId,
+          nodeRunId: nodeRun.id,
+          policyVersion,
+          branchResults: branches,
+          options: [
+            ...branches.map((branch) => branch.nodeRunId),
+            "all",
+            "none",
+          ],
+        });
+        if (decision?.needsHuman) {
+          return {
+            ...this.needsHumanPlan(
+              "brain_decision_needs_human",
+              asText(decision.rationale) ?? synthesis.synthesizedSummary,
+              asText(decision.policyVersion) ?? policyVersion,
+              decision,
+              this.dateOf(decision.slaAt) ?? afterMinutes(MERGE_SLA_MS),
+            ),
+            mergeMode,
+            synthesis,
+          };
+        }
+        const chosen = decision ? asText(decision.chosen) : null;
+        if (chosen === "none") {
+          return {
+            outcome: "failed",
+            status: "decided",
+            chosen: "none",
+            rationale:
+              asText(decision?.rationale) ?? synthesis.synthesizedSummary,
+            decidedBy: "brain",
+            decisionId: decision ? asText(decision.decisionId) : null,
+            brainVersion: decision ? asText(decision.brainVersion) : null,
+            policyVersion:
+              (decision ? asText(decision.policyVersion) : null) ??
+              policyVersion,
+            slaAt: null,
+            reason: "brain_decision_rejected_all_branches",
+            brainConsulted: true,
+            mergeMode,
+            synthesis,
+          };
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Orchestration brain port error during ${mergeMode} synthesis (falling back to deterministic synthesis): nodeRun=${nodeRun.id} — ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    return {
+      outcome: "success",
+      status: "decided",
+      chosen: defaultChosen,
+      rationale: synthesis.synthesizedSummary,
+      decidedBy: "brain",
+      decisionId: null,
+      brainVersion: null,
+      policyVersion,
+      slaAt: null,
+      reason: `${mergeMode}_completed`,
+      brainConsulted: false,
+      mergeMode,
+      synthesis,
+    };
   }
 
   /**
@@ -796,7 +996,7 @@ export class MergeDecisionTransportAdapter {
     const decidedAt = plan.status === "decided" ? new Date() : null;
     // 裁决成立后要被收敛的在途分支（纯判定，写入全在事务里）。
     const shortCircuit = terminal ? this.shortCircuitBranches(branches) : [];
-    const nodeResult = JSON.stringify({
+    const nodeResultObj: Record<string, unknown> = {
       join: {
         policy,
         outcome: plan.outcome,
@@ -804,10 +1004,18 @@ export class MergeDecisionTransportAdapter {
         decidedBy: plan.decidedBy,
         policyVersion: plan.policyVersion,
         status: plan.status,
+        ...(plan.mergeMode && plan.mergeMode !== "select_branch"
+          ? { mergeMode: plan.mergeMode }
+          : {}),
       },
       branchKeys: branches.map((branch) => branch.nodeRunId),
       reason: plan.reason,
-    });
+    };
+    if (plan.synthesis) {
+      nodeResultObj.mergeMode = plan.synthesis.mergeMode;
+      nodeResultObj.synthesis = plan.synthesis;
+    }
+    const nodeResult = JSON.stringify(nodeResultObj);
 
     const outcome = await this.dataSource.transaction(async (manager) => {
       const locked = rowsOf<NodeRunRow>(
@@ -1067,6 +1275,14 @@ export class MergeDecisionTransportAdapter {
               (branch) => branch.nodeRunId,
             ),
             decisionKeys: plan.decisionId ? ["decisionId"] : [],
+            ...(plan.synthesis
+              ? {
+                  mergeMode: plan.synthesis.mergeMode,
+                  requiresHumanEscalation:
+                    plan.synthesis.requiresHumanEscalation,
+                  conflictCount: plan.synthesis.unresolvedConflicts.length,
+                }
+              : {}),
           },
           startedAt: new Date(spanBase + 1),
         });
@@ -1094,7 +1310,9 @@ export class MergeDecisionTransportAdapter {
               attempt,
               state: plan.outcome === "success" ? "succeeded" : "failed",
               errorCode: null,
-              resultKeys: ["join", "branchKeys", "reason"],
+              resultKeys: plan.synthesis
+                ? ["join", "branchKeys", "reason", "mergeMode", "synthesis"]
+                : ["join", "branchKeys", "reason"],
               reason: plan.reason,
             }),
             null,
@@ -1122,6 +1340,7 @@ export class MergeDecisionTransportAdapter {
         budgetAllocationId: nodeRun.budgetAllocationId,
         budgetSnapshot: nodeRun.inputSnapshot,
         cancelledBranches,
+        mergeDecisionId,
       };
     });
 
@@ -1130,6 +1349,18 @@ export class MergeDecisionTransportAdapter {
         `Orchestration merge node settled by another writer: nodeRun=${nodeRun.id} state=${outcome.nodeState}`,
       );
       return;
+    }
+
+    // A2A P0-2（W3-7）：裁决事实已提交 —— 先发布事件，再做预算/租约旁路收口。
+    // pending（分支未齐备）不发：节点仍 running，等下一拍。
+    if (plan.outcome !== "pending") {
+      this.emitMergeDecided(
+        nodeRun,
+        attempt,
+        policy,
+        plan,
+        outcome.mergeDecisionId,
+      );
     }
 
     // 预算与租约在事务之后由赢家执行一次（与 AgentNodeCompletionService 同款：
@@ -1224,6 +1455,47 @@ export class MergeDecisionTransportAdapter {
       nodeKind: "merge",
       decision,
     });
+  }
+
+  /**
+   * A2A P0-2（W3-7）：发布汇合裁决事件（旁路，fail-open）。
+   *
+   * 只在条件写赢家分支调用（事务已提交）；总线缺席或 emit 抛错只告警，不回滚已提交
+   * 的终态/升级事实。载荷只带标识与裁决事实，不带分支产出原文。
+   */
+  private emitMergeDecided(
+    nodeRun: NodeRunRow,
+    attempt: number,
+    policy: JoinPolicy,
+    plan: MergePlan,
+    mergeDecisionId: string | null,
+  ): void {
+    const bus = this.eventBus;
+    if (!bus) return;
+    const payload: OrchestrationMergeDecidedEventPayload = {
+      nodeRunId: nodeRun.id,
+      runId: nodeRun.runId,
+      ...(nodeRun.nodeId ? { nodeId: nodeRun.nodeId } : {}),
+      mergeDecisionId,
+      policy,
+      outcome: plan.outcome as OrchestrationMergeDecidedEventPayload["outcome"],
+      status: plan.status,
+      chosen: plan.chosen,
+      decidedBy: plan.decidedBy,
+      ...(plan.decisionId ? { decisionId: plan.decisionId } : {}),
+      attempt,
+      reason: plan.reason,
+      decidedAt: new Date().toISOString(),
+    };
+    try {
+      bus.emit(DOMAIN_EVENTS.ORCH_MERGE_DECIDED, payload);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `orchestration.merge.decided emit failed (bypass): nodeRun=${nodeRun.id} — ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**
@@ -1452,6 +1724,25 @@ export class MergeDecisionTransportAdapter {
       });
     }
     return raw as JoinPolicy;
+  }
+
+  /** mergeMode 先看节点定义 config，再看实例 inputSnapshot；缺省 select_branch（100% 向后兼容）。 */
+  private resolveMergeMode(nodeRun: NodeRunRow, node: NodeRow): MergeMode {
+    const raw =
+      (isObject(node.config) ? node.config.mergeMode : undefined) ??
+      (isObject(nodeRun.inputSnapshot)
+        ? nodeRun.inputSnapshot.mergeMode
+        : undefined) ??
+      null;
+    const parsed = parseMergeMode(raw);
+    if (!parsed) {
+      throw new AppError(ErrorCode.ORCH_JOIN_STRATEGY_INVALID, {
+        nodeRunId: nodeRun.id,
+        mergeMode: raw,
+        nodeType: node.nodeType,
+      });
+    }
+    return parsed;
   }
 
   /**

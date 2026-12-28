@@ -1,6 +1,15 @@
 # 部署指南
 
 > **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-22
+> **入口与部署步骤更新**：2026-12-26。只想试用请看[快速上手](quickstart.md)；已有实例请按[升级指南](#升级指南)操作，不要覆盖现有 `.env`。
+
+| 目标 | 从这里开始 | 部署前确认 |
+|---|---|---|
+| 在服务器上运行整套服务 | [Docker 部署脚本](#一键部署推荐p0)或[手动部署](#快速部署5-步docker-模式手动路线)，二选一 | 在仓库根目录准备[环境变量](#必填环境变量)，确认项目名、覆盖层和端口 |
+| 在 Linux 上由 systemd 托管进程 | [源码模式](#为什么生产端用源码模式) | 需要 root、systemd、nginx、Node.js 24+ 和 npm；运行 Python 执行器还需 Python。数据库与 Redis 地址必须从宿主机可达。生产环境应使用已启用认证的 Redis，并匹配 `REDIS_PASSWORD`；[开发用 Redis](../infra/docker-compose.yml) 默认未启用密码认证 |
+| 只接入执行器 | [执行器部署形态](#执行器部署形态对比e-4) | 确认控制面与执行器之间的网络方向、注册地址和认证配置 |
+
+部署完成后按[第 5 步](#第-5-步验证服务状态)验证。若服务已启动但无法接收请求，先看[就绪探针与排障](operations.md#查看服务状态)。
 
 ## 目录
 
@@ -21,8 +30,8 @@
 - [快速部署（5 步，Docker 模式手动路线）](#快速部署5-步docker-模式手动路线)
   - [第 1 步：克隆仓库](#第-1-步克隆仓库)
   - [第 2 步：配置环境变量](#第-2-步配置环境变量)
-  - [第 3 步：启动所有服务](#第-3-步启动所有服务)
-  - [第 4 步：执行数据库迁移](#第-4-步执行数据库迁移)
+  - [第 3 步：执行数据库迁移](#第-3-步执行数据库迁移必须先于服务启动)
+  - [第 4 步：启动所有服务](#第-4-步启动所有服务)
   - [第 5 步：验证服务状态](#第-5-步验证服务状态)
 - [服务访问地址](#服务访问地址)
   - [/uploads/ 必须单独代理（APP-002 生产故障）](#uploads-必须单独代理app-002-生产故障)
@@ -36,7 +45,7 @@
   - [数据库操作](#数据库操作)
   - [上传面 zip bomb 防护与病毒扫描（SEC-05）](#上传面-zip-bomb-防护与病毒扫描sec-05)
   - [读写分离与只读副本（可选，ARCH-24，默认关闭）](#读写分离与只读副本可选arch-24默认关闭)
-  - [分布式追踪现状（OBS-01，OTLP 出站未实现）](#分布式追踪现状obs-01otlp-出站未实现)
+  - [分布式追踪与可选的 OTLP 外发](#分布式追踪obs-01--r34-f3进程内父子--可选-otlp-外发)
   - [Redis 操作](#redis-操作)
   - [日志对象存储（profile: rustfs，LOG-02）](#日志对象存储profile-rustfslog-02)
   - [定时备份（profile: backup，M-1）](#定时备份profile-backupm-1)
@@ -92,7 +101,7 @@
 | 组件 | 最低要求 | 推荐配置 |
 |------|----------|----------|
 | Docker | 24.0+ | 最新稳定版 |
-| Docker Compose | 2.20+ | 最新稳定版 |
+| Docker Compose | v2 插件 ≥ 2.24.3（`deploy.sh` 预检要求） | 用 `docker compose version` 确认 |
 | CPU | 2 核 | 4 核+ |
 | 内存 | 4 GB | 8 GB+ |
 | 磁盘 | 20 GB | 50 GB+ |
@@ -173,21 +182,28 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 
 ## 必填环境变量
 
-复制 `.env.example` 为 `.env` 并按下表填写：
+首次部署先按[示例配置](../.env.example)准备根目录 `.env`。以下是根 Compose 的首启清单；下方长表还列出可选配置。不要提交 `.env`，也不要把展开后的 Compose 配置贴到工单里。
+
+- **口令与签名**：分别生成 `JWT_SECRET`、`JWT_REFRESH_SECRET`（各至少 32 字符）、`EXECUTOR_SECRET`、`REDIS_PASSWORD`、`DB_PASSWORD`（各至少 16 字符）。默认同一数据库账号下，`POSTGRES_PASSWORD` 必须与 `DB_PASSWORD` 一致，`POSTGRES_USER` 与 `DB_USERNAME` 一致。
+- **管理与存储**：设置强随机 `INITIAL_ADMIN_PASSWORD`、`REGISTRY_PASS` 和 `GRAFANA_ADMIN_PASSWORD`。生产必须另设 `SEC_SECRETS_KEY`（首次用 `openssl rand -hex 32` 生成并安全备份）。**升级时保留原密钥**，不能重新生成来解密旧数据。
+- **访问来源**：`ADMIN_WEB_ORIGIN` 填实际 Web 来源，例如 `https://flow.example.com`；将其加入 `CORS_ALLOWED_ORIGINS`（优先）或 `CORS_ORIGINS`。仅本机试跑时才可显式设置 `ALLOW_LOOPBACK_CORS=true`。根 Compose 默认 `NODE_ENV=production`，`deploy.sh --env staging` 不会自动切换容器内的 `NODE_ENV`。
+- **执行器**：单副本同栈可用示例中的 `EXECUTOR_PYTHON_PUBLIC_ADDRESS=executor-python:8001`、`EXECUTOR_NODE_PUBLIC_ADDRESS=executor-node:8002`，跨机或多副本请按实际可达地址分别配置。
+
+`deploy.sh` 自动生成的配置不含全部必填值，尤其要补齐 `REGISTRY_PASS` 与 `SEC_SECRETS_KEY`。运行 `docker compose config --quiet` 可检查 Compose 解析和必填插值；这不验证应用口令强度、网络连通性或生产启动条件。
 
 | 变量名 | 示例值 | 说明 |
 |--------|--------|------|
-| `JWT_SECRET` | `change-me-32chars-min` | JWT 签名密钥，生产环境须使用随机长字符串 |
+| `JWT_SECRET` / `JWT_REFRESH_SECRET` | 分别生成 | JWT 签名与刷新密钥，不要复用 |
 | `DB_HOST` | `postgres` | PostgreSQL 主机名 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
-| `DB_NAME` | `autoflow` | 数据库名称 |
-| `DB_USER` | `autoflow` | 数据库用户名 |
-| `DB_PASSWORD` | `your_db_password` | 数据库密码（必须修改） |
+| `DB_DATABASE` | `autoflow` | 数据库名称 |
+| `DB_USERNAME` | `autoflow` | 数据库用户名 |
+| `DB_PASSWORD` | 随机生成 | 数据库密码（必须修改） |
 | `REDIS_HOST` | `redis` | Redis 主机名 |
 | `REDIS_PORT` | `6379` | Redis 端口 |
-| `REDIS_PASSWORD` | `your_redis_password` | Redis 密码（生产环境必须设置） |
-| `ADMIN_API_PORT` | `3105` | Admin API 监听端口 |
-| `EXECUTOR_SECRET` | `change-me-executor-secret` | 执行器认证密钥 |
+| `REDIS_PASSWORD` | 随机生成 | Redis 密码（根 Compose 强制认证） |
+| `PORT` | `3105` | admin-api 进程监听端口；根 Compose 的端口映射、反代和探针依赖默认值，不要单独修改 |
+| `EXECUTOR_SECRET` | 随机生成 | 执行器认证密钥 |
 | `AI_API_KEY` | `sk-...` | AI 服务 API Key（可选） |
 | `AI_BASE_URL` | `https://api.openai.com/v1` | AI 服务端点（可选） |
 | `THROTTLE_LIMIT` / `THROTTLE_TTL` | `60` / `60000` | admin-api 全局限流（次/窗口毫秒，默认 60/分钟）；压测前建议调高，见 `scripts/load-test.README.md` |
@@ -214,7 +230,7 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `LOG_RETENTION_DAYS` | `7` | 执行器工作目录/日志 TTL 回收天数；**可配域 `[1, 30]`**，0/负数钳到 1，`>30` 钳到 30 并 warn（上限 30 与 admin 死信对账窗口同源，避免死信活得比查询窗口长）；旧表述「下限 1」漏了上限，配 31d/999d 不会真的延长保留期 |
 | `TASK_EXECUTION_RETENTION_DAYS` | `90` | **`task_executions` 执行记录保留天数**（Q7 每日 02:00 cron，仅 cron Leader 执行）。⚠️ **硬删除且不可逆**：到期行连同其执行日志与 S3 日志对象一并回收，**没有归档表**——需要留存的历史必须在到期前自行导出。缺省 90 与硬编码时期行为一致；非法/零/负数一律回落 90（绝不让配错把 cutoff 推到未来而删空表）。调小=更早丢历史，调大=占更多磁盘 |
 | `TASK_LOG_READ_SCOPE` / `TASK_LOG_READ_SCOPE_SUNSET` | `compat` / （空） | 执行日志读面归属口径（E-02 / D-33 / D-34）。`compat`（默认）= 保持既有开放读面（非 ADMIN 非属主也能读），但每次跨主体读取 +1 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 并打结构化 warn；`owner` = 仅 ADMIN / 任务属主 / 任务所属项目 editor 及以上可读，其余 403 `TASK_LOG_READ_FORBIDDEN`。`SUNSET` 是 compat 档的截止日期（ISO 日期/日期时间）：过期后启动 `logger.error` 提示切 owner + `autoflow_task_log_read_scope_sunset_expired=1`，只告警不阻断启动 |
-| `SEC_SECRETS_KEY` | - | 任务级 secrets（tasks.secrets）落库加密密钥，32 字节 hex（`openssl rand -hex 32`）或 base64。留空 = 明文存储（启动 warn 一次，零破坏升级路径）；配置后写路径全加密（AES-256-GCM，`enc:v1:` 信封格式，明文/密文行可共存——存量行首次 update 自然转密文）。**生产环境必须配置并纳入密钥备份**：密钥丢失则密文 secrets 无法解密（任务派发报错，不静默裸跑）；轮换 = 更换 key 后对任务执行一次任意 update。**它同时是 TTFV 匿名 install_id 的 HMAC 派生密钥**：留空会让授权端点 503、漏斗 listener 静默跳过，北极星启用前必须配置；换 key 使历史 install_id 失效，见 [北极星/TTFV 生产启用 runbook](plan/north-star-enablement.md) §1.2/§5.2 |
+| `SEC_SECRETS_KEY` | - | 任务级 secrets（tasks.secrets）落库加密密钥，32 字节 hex（`openssl rand -hex 32`）或 base64。生产留空会拒绝启动；非生产留空会告警并明文存储。配置后新写入的值加密（AES-256-GCM，`enc:v1:` 信封格式，明文/密文行可共存）。**必须备份原密钥**：丢失后旧密文无法解密，不要直接替换。它同时是 TTFV 匿名 install_id 的 HMAC 派生密钥；换 key 会使历史 install_id 失效，见[北极星/TTFV 生产启用 runbook](plan/north-star-enablement.md) §1.2/§5.2 |
 | `ZIP_MAX_RATIO` | `100` | SEC-05 上传面 zip bomb 防护——解压比上限（中央目录声明的 uncompressed 总量 / compressed 总量），超出拒绝上传（400） |
 | `ZIP_MAX_ENTRIES` | `10000` | SEC-05——zip 条目数上限，超出拒绝上传（400） |
 | `ZIP_MAX_FILE_BYTES` | `536870912` | SEC-05——单文件解压后大小上限（字节，默认 512 MiB；2026-09-23 OOM 事故后由 1 GiB 下调），超出拒绝上传（400） |
@@ -250,16 +266,19 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 - **恒拒例外（任何开关状态都不可达）**：云元数据地址 `169.254.169.254`、阿里云 `100.100.100.200` 等 link-local / metadata 段，以及 loopback、cgnat（`100.64/10`）、reserved 段。
 - 启动期预检：控制面启动时会扫描运行期配置的 AI 路由与已保存通知渠道，若指向内网 RFC1918 地址但对应开关仍为 `false`，在启动日志打 **warn**（不阻断启动）；开关开启后该 warn 不再出现。
 
-> 注：以上变量均已收入 `.env.example`；其中 `THROTTLE_*`、`STALE_RECOVERY_RETRY_ENABLED`、`EXECUTOR_ALLOW_PRIVATE_NETWORK`、`EXECUTION_CALLBACK_SECRET`、`NPM_REGISTRY_*`、`REGISTRY_UPLOAD_TIMEOUT_MS`、`DISK_CLEANUP_*` 由服务进程直接读取，根 compose 默认未注入——独立部署时通过进程环境传入，或在 compose 的 `environment:` 中显式添加。
+> 根 Compose 的 admin-api 通过 `env_file` 读取 `.env`，同名配置以服务的 `environment` 为准。执行器并不自动继承 admin-api 的环境变量；请逐个检查对应服务的 `environment`。
 >
 > **解释器缓存相关变量**（`UV_PYTHON_INSTALL_DIR` / `UV_PYTHON_INSTALL_MIRROR` / `INTERPRETER_DOWNLOAD_TIMEOUT_SECONDS` / `INTERPRETER_SINGLE_VERSION_MB` / `INTERPRETER_TOTAL_GB` / `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` / `UV_BIN`）根 compose **已注入并带缺省值**（见 `docker-compose.yml` 两个执行器服务与 `admin-api` 服务），无需配置即可用；需要覆盖时在根 `.env` 设同名变量。执行器侧逐项说明见 `apps/executor-python/.env.example` 与 `apps/executor-node/.env.example`，完整说明见下方「解释器缓存与私有化模式」段。
 
 ## 一键部署（推荐，P0）
 
-`deploy.sh` 提供**双模**部署：`docker`（开发/试跑）与 `source`（**生产推荐**）。
+`deploy.sh` 提供 `docker` 与 `source` 两种模式。先完成[配置](#必填环境变量)，再从以下命令中**选择一条**。正式部署前可追加 `--dry-run` 预览步骤；预览不代表部署成功。
 
 ```bash
-# 源码模式（生产）——需 root
+# Docker 模式（生产）——使用当前检出的代码重建镜像
+./deploy.sh --mode docker --env production --build --i-know-its-production
+
+# 源码模式（生产）——需 Linux、systemd 和 root
 sudo ./deploy.sh --mode source --env production --i-know-its-production
 
 # Docker 模式（试跑）——注意 --build：不给它就**不会重建镜像**
@@ -282,8 +301,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production
 > 而是自动切回上一份**已知可用**的版本并复验一次，详见下文「回滚」一节的
 > 「验证失败自动回滚」。一键关：`--no-auto-rollback` 或 `DEPLOY_AUTO_ROLLBACK=off`。
 
-> **向后兼容**：不带 `--mode` 时默认为 `docker`，与旧版 `deploy.sh` 行为一致；
-> `-e/--env`、`-b/--build`、`-d/--detach` 等旧参数仍可用。
+> 不带 `--mode` 时默认为 `docker`，不带 `--env` 时默认为 `development`。选项以 `./deploy.sh --help` 为准；生产实部署必须显式传入 `--i-know-its-production`。
 
 ### 部署形态：`--project` 与 `--overlay`（2026-10-31）
 
@@ -291,7 +309,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production
 
 ```bash
 # 本机生产形态（中台只跑控制面，执行器是局域网里的 Windows 客户端）
-./deploy.sh --mode docker --env production --build \
+./deploy.sh --mode docker --env production --build --i-know-its-production \
   --project acf \
   --overlay docker-compose.local.yml,docker-compose.no-executor.yml,docker-compose.frp.yml
 ```
@@ -340,17 +358,17 @@ executor-python 容器**也起起来，与机房里的真实执行器抢同一�
 
 ### 8 阶段流水线
 
-两种模式共用同一套阶段划分，**只有「启动」阶段分叉**（systemd vs compose）：
+两种模式共用以下阶段，依赖安装、构建、基础设施与进程托管方式不同：
 
 ```text
 ① 预检 Preflight    平台/版本/端口/磁盘（--skip-preflight 可跳过）
 ② 配置解析 Config   .env 缺失则自动生成 + 填充 openssl 随机密钥（含
                     INITIAL_ADMIN_PASSWORD，只打印一次）；非生产写
                     ALLOW_LOOPBACK_CORS=true，生产缺真实域名则 fail-fast；
-                    然后**无条件**跑生产强校验（长度/占位值/回环 CORS）
+                    --env production 检查长度、占位值与回环 CORS（不替代应用校验）
 ③ 依赖准备 Deps     源码模式：npm ci / uv venv（复用 Makefile 的 uv 优先策略）
-④ 构建 Build        npm run build；写产物指纹供回滚
-⑤ 基础设施 Infra    PostgreSQL + Redis（复用 infra/docker-compose.yml）
+④ 构建 Build        source 执行 npm run build；docker 按 --build 决定是否重建
+⑤ 基础设施 Infra    docker 用根 Compose；source 按数据库配置决定是否启动 infra 栈
 ⑥ 迁移 Migration    迁移前**强制备份**（复用 scripts/pg-backup.sh；失败原因
                     落 logs/pg-backup-last-error.log，生产失败即中止）
 ⑦ 启动 Start  ★分叉  source=systemd + nginx / docker=compose up
@@ -365,7 +383,7 @@ executor-python 容器**也起起来，与机房里的真实执行器抢同一�
 ./deploy.sh doctor --json     # 结构化输出（供中台 Agent 程序化消费）
 ./deploy.sh status            # 组件状态
 ./deploy.sh health            # 深度健康（含 DB/Redis 连通性）
-./deploy.sh logs admin-api    # 日志（source=journalctl / docker=compose logs）
+./deploy.sh logs admin-api    # Docker 日志；源码部署用 journalctl -u acf-admin-api
 ./deploy.sh restart executor-node
 ./deploy.sh rollback          # 回滚代码到上一版本
 ```
@@ -446,13 +464,13 @@ deploy.sh **默认自动回滚**，而不是像旧版那样只报错退出、把
 
 ```bash
 # 默认行为（自动回滚 on）
-./deploy.sh --mode docker --env production --build
+./deploy.sh --mode docker --env production --build --i-know-its-production
 
 # 一键关（单次）：保持旧行为——只报错退出，不回滚；失败清单仍会写入
-./deploy.sh --no-auto-rollback --mode docker --env production --build
+./deploy.sh --no-auto-rollback --mode docker --env production --build --i-know-its-production
 
 # 一键关（环境变量，便于 CI/整机全局关闭；取值 off|false|0|no，大小写不敏感）
-DEPLOY_AUTO_ROLLBACK=off ./deploy.sh --mode docker --env production --build
+DEPLOY_AUTO_ROLLBACK=off ./deploy.sh --mode docker --env production --build --i-know-its-production
 ```
 
 **回退这一特性**：加 `--no-auto-rollback`（或上面那个环境变量）即可，零迁移、
@@ -479,7 +497,7 @@ bash scripts/deploy-rollback.selftest.sh   # 验证失败自动回滚链（S6-§
 
 ## 快速部署（5 步，Docker 模式手动路线）
 
-以下为不使用 `deploy.sh` 的手动步骤，等价于 `./deploy.sh --mode docker`：
+以下以全新安装、根 Compose、默认端口为例。手工操作不会自动备份或回滚。**每一步成功后再继续**，已有实例请看[升级指南](#升级指南)。
 
 ### 第 1 步：克隆仓库
 
@@ -491,9 +509,10 @@ cd AutoCodeFlow
 ### 第 2 步：配置环境变量
 
 ```bash
-cp .env.example .env
-# 编辑 .env，至少修改所有密码和密钥字段
+test -e .env || (umask 077 && cp .env.example .env)
+# 按上方「必填环境变量」填写，保留已有配置
 nano .env
+docker compose config --quiet
 ```
 
 ### 第 3 步：执行数据库迁移（必须先于服务启动）
@@ -504,7 +523,7 @@ nano .env
 > `42703 undefined column`（列尚未创建）。列可空只解决存量行回填，**不豁免**这条
 > 顺序约束。旧服务不写新列，因此「旧服务在跑 + 迁移先行」是安全窗口；反向的
 > 「新服务在跑 + 迁移未跑」必然踩坑。`deploy.sh` 已按此顺序实现（备份 → 迁移 →
-> 启动 → 健康门，源码 `deploy.sh:1147` 明确「迁移发生在 ⑦ start 之前」），手工
+> 启动 → 健康门，见 `deploy.sh` 的 `main`），手工
 > 部署必须对齐同一顺序。该约束覆盖所有「加列即写」迁移，不逐条列出。
 
 > 容器镜像无 ts-node，必须用 `:prod` 入口（`node dist/migration-lock-cli.js`）；
@@ -512,6 +531,9 @@ nano .env
 > `ts-node: not found`。下同。
 
 ```bash
+# 先构建目标镜像，避免复用旧版迁移；只启动数据库和 Redis
+docker compose build && docker compose up -d --wait postgres redis
+
 # run --rm 在「全新部署（admin-api 尚未运行）」与「存量升级」两种场景都可用，
 # 与 deploy.sh 的迁移步骤同形；exec 仅适用于 admin-api 已在运行且用的是目标镜像。
 docker compose run --rm -T admin-api npm run migration:run:prod
@@ -527,8 +549,11 @@ docker compose up -d
 
 ```bash
 docker compose ps
-# 所有服务应显示 healthy 状态
+curl -fsS http://127.0.0.1:3105/api/health/ready
+curl -fsS http://127.0.0.1/health
 ```
+
+等待服务启动，确认 API 返回 HTTP 200、`data.status` 为 `ready`，Web 的 `/health` 返回 200。再从实际入口登录，确认目标执行器在线，并触发一个低风险测试任务，检查成功状态与日志。探针通过不等于任务已能执行。失败时见[运维手册](operations.md#查看服务状态)。
 
 ## 服务访问地址
 
@@ -536,7 +561,7 @@ docker compose ps
 |------|------|------|
 | Admin Web | http://localhost:80 | 管理后台界面 |
 | Admin API | http://localhost:3105 | REST API 接口 |
-| API 文档 | http://localhost:3105/api/docs | Swagger UI |
+| API 文档 | `/api/docs` | 仅非生产环境提供 Swagger UI；生产环境请查 [API 参考](api-reference.md) |
 | Executor Python | http://localhost:8001 | Python 执行器 |
 | Executor Node | http://localhost:8002 | Node.js 执行器 |
 
@@ -1012,43 +1037,7 @@ docker compose --profile monitoring up -d
 
 ## 升级指南
 
-1. **备份数据**
-
-```bash
-docker compose exec postgres pg_dump -U autoflow autoflow > backup_before_upgrade.sql
-```
-
-2. **拉取最新代码**
-
-```bash
-git pull origin main
-```
-
-3. **对比环境变量**（查看 `.env.example` 是否有新增变量）
-
-```bash
-diff .env .env.example
-```
-
-4. **重新构建并启动**
-
-```bash
-docker compose build
-docker compose up -d
-```
-
-5. **执行新增迁移**
-
-```bash
-docker compose exec admin-api npm run migration:run:prod
-```
-
-6. **验证服务正常**
-
-```bash
-docker compose ps
-curl http://localhost:3105/api/health/live
-```
+先读[跨版本注意事项](UPGRADING.md)，再按[运维手册的升级流程](operations.md#升级-runbook)执行：备份并核对恢复条件 → 选定目标版本并核对配置 → 构建目标镜像 → 用目标镜像迁移 → 启动新服务 → 验证就绪与业务任务。**迁移失败时停止切换**，不要在旧容器里补跑新版本的迁移。
 
 ## 常见问题排查
 
@@ -1060,15 +1049,15 @@ curl http://localhost:3105/api/health/live
 
 ### 数据库连接失败
 
-- 确认 `.env` 中 `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD` 填写正确
+- 确认 `.env` 中 `DB_HOST`、`DB_PORT`、`DB_DATABASE`、`DB_USERNAME`、`DB_PASSWORD` 填写正确
 - 确认 postgres 容器已启动：`docker compose ps postgres`
 - 检查数据库日志：`docker compose logs postgres`
 
 ### 迁移失败
 
 - 确认数据库已成功启动且可连接
-- 查看迁移日志了解具体错误：`docker compose exec admin-api npm run migration:run:prod 2>&1`
-- 如需回滚：`docker compose exec admin-api npm run migration:revert:prod`
+- 保留失败命令输出，用目标镜像查看状态：`docker compose run --rm -T admin-api node node_modules/typeorm/cli.js migration:show -d dist/data-source.js`。不要用再次迁移代替查看日志。
+- 核实已应用的迁移、备份和[回滚边界](operations.md#回滚边界)，不要对失败的迁移盲目执行 `revert`，它可能撤销上一条成功的迁移。
 
 ### 执行器无法注册
 
@@ -1303,28 +1292,32 @@ ls -l "$CFG"     # ① 配置未丢：config.json 仍在 userData 下
 ### 1. 前置
 
 - Node.js **24.x**（与 CI 对齐）、Git for Windows。PostgreSQL 16 + Redis 7 用 Docker Desktop（WSL2 后端）或 WSL2 内原生服务；WSL 开 **mirrored 网络模式**时 Windows 侧直接 `localhost:5432/6379` 可达。
-- ⚠️ 行尾：仓库已配 `.gitattributes`（`* text=auto eol=lf`，`*.sh`/`*.py` 强制 LF）。若 clone 时 `core.autocrlf=true` 早于该文件生效，用 `git add --renormalize . && git checkout .` 修复工作树（windows-findings W-01）。
+- 行尾：仓库已配 `.gitattributes`（`*.sh` / `*.py` 使用 LF）。若脚本报行尾错误，用 `git ls-files --eol` 检查出错文件，在编辑器里仅将该文件转换为 LF，不要覆盖未提交的修改。
 
 ### 2. admin-api
 
 ```powershell
 cd apps\admin-api
-copy .env.example .env    # 至少改掉 DB_PASSWORD / JWT_SECRET / EXECUTOR_SECRET / INITIAL_ADMIN_PASSWORD
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# 先按本机数据库、Redis 与认证配置编辑 .env，确认目标库已经创建
 npm ci
 npm run build
-# 首次需手动建库与迁移：
-npx typeorm-ts-node-commonjs migration:run -d src/data-source.ts
-node dist\main.js         # 生产；开发可 npm run start:dev
+if ($LASTEXITCODE -ne 0) { throw 'API build failed' }
+npm run migration:run:prod
+if ($LASTEXITCODE -ne 0) { throw 'Database migration failed' }
+node dist\main.js         # 运行模式取决于 NODE_ENV；开发可用 npm run start:dev
 ```
 
-- 生产模式有密钥 fail-fast（`DB_PASSWORD>=16` 非弱值、JWT>=32 等，configuration.ts M3）；示例占位值会被拒绝——本地冒烟建议用 dev 模式或改成强值。
+- 生产模式启动前须核对[必填环境变量](#必填环境变量)，包括 `SEC_SECRETS_KEY` 和 CORS 来源；示例占位值会被拒绝。仅做本地开发请看[开发指南](development.md)。
 - 同机部署（admin-api 与 executor 都在本机）时，**不要把 `EXECUTOR_ADDRESS` 设为 `127.0.0.1` 或 `localhost`**——按 SSRF 契约口径，`loopback` 在任何开关状态下恒拒（`EXECUTOR_ALLOW_PRIVATE_NETWORK=true` 仅放行 RFC1918 `privateIPv4`）。请将执行器注册地址设为本机 RFC1918 内网 IP（如 `http://192.168.x.y:8002`）并在 admin-api `.env` 中设 `EXECUTOR_ALLOW_PRIVATE_NETWORK=true`（详见 [UPGRADING.md §11](UPGRADING.md#11-执行器出站姿态r05-起破坏性)）。
 
 ### 3. executor-node（手动路线，替代 systemd）
 
 ```powershell
+# 在仓库根目录另开一个 PowerShell 窗口
 cd apps\executor-node
-copy .env.example .env    # 填 ADMIN_API_URL / EXECUTOR_SHARED_TOKEN(与 admin EXECUTOR_SECRET 一致) / EXECUTOR_ADDRESS / WORK_DIR
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# 填 ADMIN_API_URL / EXECUTOR_SHARED_TOKEN（与 API 的 EXECUTOR_SECRET 一致）/ EXECUTOR_ADDRESS / WORK_DIR
 npm ci
 npm run build
 node dist\main.js
@@ -1589,7 +1582,7 @@ npm run test:ha-compose                                     # 真机自检：多
 docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --scale admin-api=1
 ```
 
-要求 Docker Compose v2.24+（`docker-compose.ha.yml` 使用 `ports: !reset []` 清空基线的 `3105:3105` 宿主端口发布——多副本共用宿主端口必冲突，流量统一走 admin-web 内置 nginx 反代）。
+要求 Docker Compose v2.24.3+（`docker-compose.ha.yml` 使用 `ports: !reset []` 清空基线的 `127.0.0.1:3105:3105` 宿主端口发布——多副本共用宿主端口必冲突，流量统一走 admin-web 内置 nginx 反代）。
 
 ### nginx 侧行为（infra/nginx/default.conf，DEP-HA-1 已改）
 

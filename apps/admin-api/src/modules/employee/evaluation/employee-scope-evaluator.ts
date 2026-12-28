@@ -1,5 +1,13 @@
 import type { Decision } from "../../capability/scope/scope-engine";
 import { aggregateDecisions } from "../../capability/scope/merge-rules";
+import {
+  EmployeeQuotaRules,
+  EmployeeQuotaUsage,
+  evaluateQuota,
+  QUOTA_RULE_KEYS,
+  type QuotaRule,
+} from "../employee-quota.util";
+import type { EmployeeQuotaLayerScope } from "../quota-layers/entities/employee-quota-layer.entity";
 
 /**
  * 数字员工 Phase 1 切片 3a：E ∩ G ∩ S 求值纯函数（ADR-047 §3）。
@@ -34,8 +42,14 @@ import { aggregateDecisions } from "../../capability/scope/merge-rules";
  * 8. **节点归属**：`identity.nodeId` 有值时必须提供 node 快照；personal 节点要求
  *    `principalUserId === node.ownerUserId`，否则（含 node 缺失）deny
  *    `NODE_OWNER_MISMATCH`。shared 节点不做单人归属校验。
+ * 9. **Q 配额层（W40-2 / X-16）**：`quotaLayers` 非空时按「就近覆盖」求值——同一
+ *    规则键只认最具体的层（node > employee > user），超限 deny
+ *    `QUOTA_LAYER_EXCEEDED`，details 带 `quotaScope` / `quotaScopeId` /
+ *    `quotaRule` / `quotaUsed` / `quotaLimit` / `quotaResetsAt`。位置在 7/8
+ *    之后、ask 之前：未授权的请求仍以授权 reason 码归因（配额不掩盖越权），已超限
+ *    的请求不再弹二次确认（确认后必然失败）。
  *
- * 只有 7/8 均通过、策略层无 deny/ask 才 allow（reason = null）。
+ * 只有 7/8/9 均通过、策略层无 deny/ask 才 allow（reason = null）。
  *
  * ## 本切片明确的边界
  *
@@ -45,7 +59,15 @@ import { aggregateDecisions } from "../../capability/scope/merge-rules";
  *   `employee_id` / `user_id`，不匹配按 `MISSING_IDENTITY` fail-closed。
  * - **`system:schedule`**：Phase 1 系统主体授权行（G 层的系统主体）尚属切片 3b；
  *   服务层本轮对 `system:schedule` 返回 `NO_GRANT` 并登记待接入，不发明 grant 列。
- * - **时间**：`now` 是显式输入（默认 `new Date()`），仅用于 `expiryAt` 判定，便于单测。
+ * - **时间**：`now` 是显式输入（默认 `new Date()`），仅用于 `expiryAt` 与配额
+ *   `resetsAt` 判定，便于单测。
+ * - **配额行的取数与用量聚合不在本文件**：`EmployeeEvaluationService.evaluate` 用
+ *   一条 `where` 数组查询（TypeORM 生成 `(scope,scope_id)` 的 OR 组合）取三层配置
+ *   行，命中配置时才按层聚合用量；
+ *   纯函数只拿「已解析规则 + 该层用量」做判定。`quotaLayers` 缺省 / 空数组 = 未
+ *   配置，details 与决策和接入前逐字一致。
+ * - **`local-file-access` 的求值调用点本轮不接配额**：它跑在 `manager` 的事务锁
+ *   之内、没有线程用量快照，保持既有语义（不传 `quotaLayers` 即无 Q 层）。
  */
 
 export type EmployeeScopeDecision = "allow" | "ask" | "deny";
@@ -63,7 +85,8 @@ export type EmployeeScopeReasonCode =
   | "ASK_PENDING_APPROVAL"
   | "SCOPE_OUT_OF_GRANT_RANGE"
   | "SCOPE_OUT_OF_SESSION_RANGE"
-  | "NODE_OWNER_MISMATCH";
+  | "NODE_OWNER_MISMATCH"
+  | "QUOTA_LAYER_EXCEEDED";
 
 /** 双身份 + 会话/节点锚点（缺 actor 或 subject 即 fail-closed）。 */
 export interface EmployeeScopeIdentity {
@@ -108,6 +131,20 @@ export interface EmployeeScopeNodeSnapshot {
   ownerUserId?: number | null;
 }
 
+/**
+ * Q 配额层的一层：已解析规则 + **该层自己的**用量桶。
+ *
+ * `scopeId` 原样保留是为了 deny 时能指出「是谁的配额把你拦下的」（归因，不猜）；
+ * 用量必须逐层传入，因为三层计量的对象不同（user 看该用户的线程、employee 看该
+ * 员工全部主体的线程、node 看该节点上的线程），不能拿一层的用量去套另一层的上限。
+ */
+export interface EmployeeScopeQuotaLayer {
+  scope: EmployeeQuotaLayerScope;
+  scopeId: string;
+  rules: EmployeeQuotaRules;
+  usage: EmployeeQuotaUsage;
+}
+
 export interface EmployeeScopeEvaluatorInput {
   identity: EmployeeScopeIdentity;
   employee: EmployeeScopeEmployeeSnapshot | null;
@@ -118,7 +155,11 @@ export interface EmployeeScopeEvaluatorInput {
   request: EmployeeScopeRequest;
   node?: EmployeeScopeNodeSnapshot | null;
   principalUserId?: number | null;
-  /** 时间注入点（仅用于 expiry 判定）；缺省取当前时刻。 */
+  /** Q 配额层（缺省 / 空数组 = 未配置，行为与接入前逐字一致）。 */
+  quotaLayers?: EmployeeScopeQuotaLayer[] | null;
+  /** 配额行取数失败（fail-open 跳过 Q 层，只在 details 归因，不改决策）。 */
+  quotaLookupFailed?: boolean;
+  /** 时间注入点（仅用于 expiry / 配额 resetsAt 判定）；缺省取当前时刻。 */
   now?: Date;
 }
 
@@ -315,6 +356,87 @@ function policyDenyReason(
   return layers.managed === "deny" ? "MANAGED_DENY" : "POLICY_DENY";
 }
 
+/** 三层配额的就近覆盖序：下标越大越具体。grant 层不在内（它走 `grant.quota`）。 */
+const QUOTA_SCOPE_ORDER: readonly EmployeeQuotaLayerScope[] = [
+  "user",
+  "employee",
+  "node",
+];
+
+/** 一次配额越限的完整归因（scopeId 指明是哪一层的配置拦下的）。 */
+export interface QuotaLayerViolation {
+  scope: EmployeeQuotaLayerScope;
+  scopeId: string;
+  rule: QuotaRule;
+  used: number;
+  limit: number;
+  resetsAt: string | null;
+}
+
+/**
+ * 三层配额「就近覆盖」求值（W40-2 / X-16）。
+ *
+ * ## 与 `quota-layers.util.evaluateLayeredQuota` 的口径差异（有意，不是重复实现）
+ *
+ * 会话创建闸门（`EmployeeDeskService.startSession`）用「每层独立求值 + 任一层耗尽
+ * 即拒」：那一刻三层用量都已在手，且闸门要挡住「新建线程」这一件事本身。
+ *
+ * 本函数用在**执行面每一次能力判定**上，语义是**就近覆盖**：同一个规则键只认最
+ * 具体的层（node > employee > user），更宽的层在同一键上被覆盖——否则配置面
+ * 「node 覆盖 employee」的直觉在这里失效（node 写了 dailyRuns=50、employee 写 5，
+ * 按最小口径 node 那条等于没写）。未配置的键回落到更宽的层，三层都没配 ⇒ 不限。
+ * 显式清除某层某键 = 该层不再覆盖该键（回落更宽层），不是「变成不限」。
+ *
+ * 每个键用它**归属层**的用量桶判定：不同层计量对象不同，跨层套用会把
+ * 「user 99/100 + employee 0/2」误判成耗尽（与 `evaluateLayeredQuota` 的注释同源）。
+ *
+ * 越限归因取最具体的违规层；同一层内多条规则同时越限时由 `evaluateQuota` 取
+ * 剩余比例最小者（规则语法与并列裁决都不在本文件复制）。
+ */
+export function resolveQuotaLayerViolation(
+  layers: EmployeeScopeQuotaLayer[],
+  now: Date = new Date(),
+): QuotaLayerViolation | null {
+  const ordered = layers
+    .filter((layer) => QUOTA_SCOPE_ORDER.includes(layer.scope))
+    .map((layer) => ({ layer, rank: QUOTA_SCOPE_ORDER.indexOf(layer.scope) }))
+    .sort((a, b) => a.rank - b.rank);
+  if (ordered.length === 0) return null;
+
+  // 每个规则键归属「最具体的已配置层」；归属层的用量桶参与该键判定。
+  const ownedRules: EmployeeQuotaRules[] = ordered.map(
+    (): EmployeeQuotaRules => ({
+      dailyRuns: null,
+      monthlyRuns: null,
+      maxActive: null,
+    }),
+  );
+  for (const key of QUOTA_RULE_KEYS) {
+    for (let index = ordered.length - 1; index >= 0; index -= 1) {
+      const value = ordered[index].layer.rules?.[key];
+      if (value === null || value === undefined) continue;
+      ownedRules[index][key] = value;
+      break;
+    }
+  }
+
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    const layer = ordered[index].layer;
+    const verdict = evaluateQuota(ownedRules[index], layer.usage, now);
+    if (!("binding" in verdict)) continue;
+    const { rule, used, limit, resetsAt } = verdict.binding;
+    return {
+      scope: layer.scope,
+      scopeId: layer.scopeId,
+      rule,
+      used,
+      limit,
+      resetsAt,
+    };
+  }
+  return null;
+}
+
 /** 评估入口（纯函数：同一输入 + 同一 now 恒得同一输出）。 */
 export function evaluateEmployeeScope(
   input: EmployeeScopeEvaluatorInput,
@@ -334,6 +456,8 @@ export function evaluateEmployeeScope(
     resourceScope: request.resourceScope,
     principalUserId: input.principalUserId ?? null,
     layerDecisions: policyLayers,
+    // 只在真发生取数失败时出现；未配置配额时 details 与接入前逐字一致。
+    ...(input.quotaLookupFailed === true ? { quotaLookupFailed: true } : {}),
   };
 
   // 1. 身份：actor 与 subject 缺一不可（D-27：不存在匿名路径）。
@@ -500,7 +624,29 @@ export function evaluateEmployeeScope(
     detailsWithPolicy.nodeOwnerUserId = node.ownerUserId ?? null;
   }
 
-  // 9. 策略 ask（敏感档二次确认）在能力/资源/节点全通过后返回。
+  // 9. Q 配额层：三层就近覆盖（node > employee > user），超限 deny。
+  //    位置在 7/8 之后：越权仍以授权 reason 码归因，配额不掩盖授权失败。
+  const quotaViolation =
+    input.quotaLayers && input.quotaLayers.length > 0
+      ? resolveQuotaLayerViolation(input.quotaLayers, now)
+      : null;
+  if (quotaViolation) {
+    return deny(
+      "QUOTA_LAYER_EXCEEDED",
+      {
+        ...detailsWithPolicy,
+        quotaScope: quotaViolation.scope,
+        quotaScopeId: quotaViolation.scopeId,
+        quotaRule: quotaViolation.rule,
+        quotaUsed: quotaViolation.used,
+        quotaLimit: quotaViolation.limit,
+        quotaResetsAt: quotaViolation.resetsAt,
+      },
+      effectiveCapabilities,
+    );
+  }
+
+  // 10. 策略 ask（敏感档二次确认）在能力/资源/节点/配额全通过后返回。
   if (policyDecision === "ask") {
     return {
       decision: "ask",

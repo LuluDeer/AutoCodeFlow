@@ -24,6 +24,9 @@ import {
   checkReleaseNotesSections,
   RELEASE_NOTES_SECTIONS,
   checkDeployOrderDocs,
+  checkDocBudget,
+  HANDOFF_BUDGET,
+  PLAN_CLAIMS_BUDGET,
 } from "./check-docs.mjs";
 import { expectRequiredFixtures } from "../lib/guard-selftest.mjs";
 
@@ -790,6 +793,61 @@ const ADR_REQUIRED_SECTIONS = ["动机", "方案", "影响面", "回滚", "分�
     const dir = fixture({ "docs/deployment.md": "没有任何步骤标题\n" });
     const errors = checkDeployOrderDocs(dir);
     assert.equal(errors.some((e) => e.includes("定位失败")), true);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+// ── DOC-BUDGET：交接文件体积预算（2026-12-24）────────────────────────────
+{
+  const name = "交接预算正例：预算内 ⇒ 绿；夹具没有该文件 ⇒ 跳过（不误红）";
+  try {
+    const ok = fixture({ "docs/AGENT_HANDOFF.md": "# 交接\n\n## 本次交接（2026-12-24 · x）\n- 很短\n" });
+    assert.deepEqual(checkDocBudget(ok), []);
+    const missing = fixture({ "README.md": "# 空仓库\n" });
+    assert.deepEqual(checkDocBudget(missing), []);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "交接预算反例①：超过体积上限 ⇒ 红，且点名 rotate-handoff 修法";
+  try {
+    const dir = fixture({
+      "docs/AGENT_HANDOFF.md": "x".repeat(HANDOFF_BUDGET.maxBytes + 1),
+    });
+    const errors = checkDocBudget(dir);
+    assert.equal(errors.some((e) => e.includes("AGENT_HANDOFF.md") && e.includes("rotate-handoff.mjs")), true);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "交接预算反例②：行数超限（即使体积不大）⇒ 红";
+  try {
+    const dir = fixture({
+      "docs/AGENT_HANDOFF.md": Array.from({ length: HANDOFF_BUDGET.maxLines + 1 }, () => "x").join("\n"),
+    });
+    assert.equal(checkDocBudget(dir).length, 1);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "交接预算反例③：PLAN-CLAIMS 超预算 ⇒ 红（另一份 append-only 事实源同样受管）";
+  try {
+    const dir = fixture({
+      "docs/PLAN-CLAIMS.md": "x".repeat(PLAN_CLAIMS_BUDGET.maxBytes + 1),
+    });
+    const errors = checkDocBudget(dir);
+    assert.equal(errors.some((e) => e.includes("PLAN-CLAIMS.md") && e.includes("docs/archive/plans/")), true);
     passed += 1;
   } catch (err) {
     failures.push([name, err]);

@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
 import {
@@ -11,6 +12,10 @@ import {
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import {
+  guardDistinctApprover,
+  resolveSodSelfApprovalPolicy,
+} from "../../common/authz/sod.util";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
   clampPage,
@@ -19,6 +24,7 @@ import {
 import { AuditService } from "../audit/audit.service";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { User } from "../users/entities/user.entity";
+import { notifyPendingGrantRequest } from "../approval-center/approval-recipient.util";
 import {
   EmployeeGrantRequestApproveResponseDto,
   EmployeeGrantRequestBatchDecisionDto,
@@ -121,6 +127,8 @@ export class EmployeeGrantRequestService {
     private readonly audit: AuditService | null = null,
     @Optional()
     private readonly notifications: UserNotificationService | null = null,
+    @Optional()
+    private readonly config?: ConfigService | null,
   ) {}
 
   /**
@@ -203,6 +211,18 @@ export class EmployeeGrantRequestService {
         reason: dto.reason ?? null,
         requestedAt,
       },
+    });
+    // W41 A-3：pending 申请新建后向启用 ADMIN（及生效受托人）写站内通知；fail-open 旁路。
+    await notifyPendingGrantRequest({
+      notifications: this.notifications,
+      dataSource: this.dataSource,
+      requestId: id,
+      employeeId,
+      employeeName: employee.name,
+      requesterUserId: user.id,
+      requesterUsername: user.username,
+      reason: dto.reason ?? null,
+      logger: this.logger,
     });
     return { id, status: "pending", requestedAt };
   }
@@ -385,11 +405,14 @@ export class EmployeeGrantRequestService {
    *
    * 同一事务：锁申请行 → 404/409 → 员工/版本发布校验 → advisory lock →
    * 复用/创建 grant → 更新申请 approved。审计在提交后 best-effort。
+   *
+   * W17-1：approve 前先过统一 SoD 自批拦截（guardDistinctApprover）。
    */
   async approve(
     requestId: string,
     dto: EmployeeGrantRequestDecisionDto,
     user: AuthUser,
+    options: { sodChecked?: boolean } = {},
   ): Promise<EmployeeGrantRequestApproveResponseDto> {
     const decidedAt = new Date();
     const outcome = await this.dataSource.transaction(async (manager) => {
@@ -407,6 +430,21 @@ export class EmployeeGrantRequestService {
         throw new AppError(ErrorCode.EMPLOYEE_GRANT_REQUEST_NOT_PENDING, {
           requestId,
           status: request.status,
+        });
+      }
+
+      if (!options.sodChecked) {
+        await guardDistinctApprover({
+          actorUserId: user.id,
+          requesterUserId: request.userId,
+          actorRole: user.role,
+          policy: resolveSodSelfApprovalPolicy(
+            this.config,
+            "employee_grant_request",
+          ),
+          resourceId: requestId,
+          writeAudit: (action, detail) =>
+            this.writeAudit({ user, action, resourceId: requestId, detail }),
         });
       }
 

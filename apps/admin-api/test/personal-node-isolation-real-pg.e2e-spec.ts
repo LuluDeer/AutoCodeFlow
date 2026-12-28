@@ -63,6 +63,7 @@ import { EmployeeLocalFileAccessService } from "../src/modules/employee/local-fi
 import { EmployeeLocalFileAnalysis } from "../src/modules/employee/local-file-access/employee-local-file-analysis";
 import { MemoryController } from "../src/modules/memory/memory.controller";
 import { MemoryService } from "../src/modules/memory/memory.service";
+import { MemoryEpisodeService } from "../src/modules/memory/episode.service";
 import { NodeController } from "../src/modules/node/node.controller";
 import { NodeService } from "../src/modules/node/node.service";
 import { AgentSessionService } from "../src/modules/agent/runtime/agent-session.service";
@@ -282,6 +283,7 @@ beforeAll(async () => {
       EmployeeLocalFileAccessService,
       EmployeeLocalFileAnalysis,
       MemoryService,
+      { provide: MemoryEpisodeService, useValue: {} },
       NodeService,
       { provide: AgentSessionService, useValue: fakeSessions },
       { provide: AgentEventStreamService, useValue: fakeStream },

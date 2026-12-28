@@ -29,13 +29,133 @@ export type ResourceOptionGroup = {
 type Translate = (key: string) => string;
 
 /** 按域分组、组内字母序。resources 数组的字符串字面量是守卫的扫描对象，勿改成模板。 */
-export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: readonly string[] }[] = [
-  { labelKey: 'audit.group.task', resources: ['task', 'task_execution', 'task_template'] },
-  { labelKey: 'audit.group.application', resources: ['application', 'app_deployment', 'artifact'] },
-  { labelKey: 'audit.group.employee', resources: ['employee', 'employee_grant_request', 'employee_decision'] },
-  { labelKey: 'audit.group.sop', resources: ['sop', 'sop_assignment', 'sop_clarification'] },
-  { labelKey: 'audit.group.auth', resources: ['agent_approval', 'api_key', 'auth', 'user'] },
+export const AUDIT_RESOURCE_GROUPS: readonly {
+  labelKey: string;
+  resources: readonly string[];
+}[] = [
+  {
+    labelKey: 'audit.group.task',
+    resources: ['run_preset', 'task', 'task_execution', 'task_template', 'work_item'],
+  },
+  {
+    labelKey: 'audit.group.application',
+    resources: [
+      'application',
+      'app_deployment',
+      'artifact',
+      'orchestration_graph',
+      'orchestration_blackboard',
+      'config_promotion_bundle',
+      'runtime_ops_banner',
+      'runtime_ops_storage',
+      'maintenance_window',
+      'model_preset',
+      'llm_gateway_routing_strategy',
+      'ai_fallback_policy',
+      'budget_alert',
+      'sandbox_policy',
+    ],
+  },
+  {
+    labelKey: 'audit.group.employee',
+    resources: [
+      'employee',
+      'employee_goal',
+      'employee_grant_request',
+      'employee_decision',
+      'asset_transfer_report',
+      'employee_env_binding',
+      'employee_version',
+      'custom_runbook_pack',
+      'runbook_pack_install',
+      'prompt_snippet',
+      'mcp_client_server',
+      'memory_consolidation_revision',
+      'session_workspace_item',
+      'agent_ask_user_prompt',
+      'agent_session_bookmark',
+      'agent_session_feedback',
+      'agent_session_folder',
+      'agent_session_rewind',
+      'agent_session_share',
+      'inbound_trigger',
+    ],
+  },
+  {
+    labelKey: 'audit.group.knowledge',
+    // W6（R43）：知识库采集源 / 文档复审 / 团队提示词库与既有 kb-doc 同组，
+    // 「知识」域的审计行集中在一个筛选分组里。
+    resources: [
+      'kb-doc',
+      'kb_doc_review',
+      'kb_ingest_schedule',
+      'kb_source',
+      'kb_share_link',
+      'kb-retrieval',
+      'kb_doc',
+      'kb-batch',
+    ],
+  },
+  {
+    labelKey: 'audit.group.sop',
+    resources: ['sop', 'sop_assignment', 'sop_clarification'],
+  },
+  {
+    labelKey: 'audit.group.auth',
+    // R39：app_authorization（OAuth 授权关系）与 credential / user_credential
+    // （用户级凭据库及其下发授权）都是「谁能以我的身份做什么」，与既有 auth 域同组。
+    resources: [
+      'agent_approval',
+      'approval_center',
+      'approval_delegation',
+      'approval_policy_snapshot',
+      'api_key',
+      'app_authorization',
+      'app_client',
+      'auth',
+      'credential',
+      'privacy_request',
+      'user',
+      'user_credential',
+      'credential_grant',
+      'permission_rule',
+      'approval_auto_policy_rule',
+      'im_pairing',
+    ],
+  },
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
+  {
+    labelKey: 'audit.group.configExecutor',
+    resources: [
+      'bulk_ops',
+      'change-ledger',
+      'memory',
+      'memory_provenance',
+      'employee_duty_charter',
+      'workbench_pin',
+      'guardrail',
+      'guardrail_policy',
+      'operation_quality',
+      'agent_eval',
+      'compliance_check',
+      'access_review',
+      'compliance_check_waiver',
+      'personal_automation',
+      'data_retention',
+      'incident_postmortem',
+      'cost_attribution',
+      'llm_gateway_key_policy',
+      'model_price',
+      'executor_network_policy',
+      'agent_session',
+      'agent_session_checkpoint',
+      'loop_guard',
+      'llm_gateway_routing_variant',
+      'scim_token',
+      'scim_user',
+      'scim_group',
+    ],
+  },
   {
     labelKey: 'audit.group.notification',
     resources: [
@@ -47,9 +167,28 @@ export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: read
       'notification_silence',
     ],
   },
-  { labelKey: 'audit.group.eventSubscription', resources: ['event_subscription', 'event_subscription_dead_letter'] },
-  { labelKey: 'audit.group.configExecutor', resources: ['config', 'executor', 'node', 'capability', 'workbench', 'ai_provider', 'im_identity'] },
-  { labelKey: 'audit.group.registry', resources: ['registry', 'registry-package'] },
+  {
+    labelKey: 'audit.group.eventSubscription',
+    resources: ['event_subscription', 'event_subscription_dead_letter'],
+  },
+  {
+    labelKey: 'audit.group.configExecutor',
+    resources: [
+      'config',
+      'executor',
+      'node',
+      'capability',
+      'capability-installation',
+      'workbench',
+      'ai_provider',
+      'ai_fallback',
+      'im_identity',
+    ],
+  },
+  {
+    labelKey: 'audit.group.registry',
+    resources: ['registry', 'registry-package'],
+  },
 ];
 
 /** antd `<Select options>` 的分组形状（label=翻译后的域名，options=该域的 resource token）。 */
@@ -77,10 +216,7 @@ export function formatAuditResource(v: string | null | undefined, t: Translate):
 }
 
 /** action 代码 → 本地化标签（动态键由本文件承载，i18n 基线已登记本文件）。 */
-export function auditActionLabel(
-  action: string,
-  t: Translate,
-): { label: string; known: boolean } {
+export function auditActionLabel(action: string, t: Translate): { label: string; known: boolean } {
   const key = ACTION_LABEL_KEYS[action];
   if (!key) return { label: action, known: false };
   return { label: t(key), known: true };

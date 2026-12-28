@@ -40,6 +40,8 @@ import {
   type JsonToken,
 } from '../utils/logLevel';
 import { buildLogSearchSegments } from '../utils/log-search';
+import { LOG_FOCUS_FLASH_MS, type LogJumpTarget } from '../utils/log-line-index';
+import { prefersReducedMotion } from '../utils/scroll-reduced';
 
 /** 每行固定高度（px）——fontSize 12 × lineHeight 1.6 ≈ 19.2，取 20 便于整除 */
 export const LOG_ROW_HEIGHT = 20;
@@ -168,9 +170,17 @@ export interface LogWindowProps {
   /** 视口高度（px），默认与原 <pre> 的 maxHeight 500 一致 */
   height?: number;
   testId?: string;
+  /** UX-OPT-5：外部触发的跳行定位目标（lineIndex + 递增 seq） */
+  jumpTarget?: LogJumpTarget | null;
 }
 
-export default function LogWindow({ text, keyword = '', height = 500, testId }: LogWindowProps) {
+export default function LogWindow({
+  text,
+  keyword = '',
+  height = 500,
+  testId,
+  jumpTarget = null,
+}: LogWindowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const { t } = useTranslation();
@@ -187,6 +197,13 @@ export default function LogWindow({ text, keyword = '', height = 500, testId }: 
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useRef(true);
   const [showBackToBottom, setShowBackToBottom] = useState(false);
+  // UX-OPT-5：上翻态下新追加的行数统计，回到底部时归零
+  const [pendingNewLines, setPendingNewLines] = useState(0);
+  const prevLineCountRef = useRef<number | null>(null);
+  // UX-OPT-5：跳行定位目标的 900ms 闪烁高亮态
+  const [focusedLine, setFocusedLine] = useState<LogJumpTarget | null>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastHandledJumpSeqRef = useRef<number | null>(null);
 
   /** 由滚动事件/程序化滚动统一重算「是否贴底」并同步浮钮可见性。 */
   const measureBottom = useCallback((el: HTMLDivElement) => {
@@ -195,25 +212,104 @@ export default function LogWindow({ text, keyword = '', height = 500, testId }: 
     atBottomRef.current = near;
     setAtBottom(near);
     setShowBackToBottom(!near);
+    if (near) {
+      setPendingNewLines(0);
+    }
   }, []);
 
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    setScrollTop(el.scrollTop);
     atBottomRef.current = true;
     setAtBottom(true);
     setShowBackToBottom(false);
+    setPendingNewLines(0);
   }, []);
 
   const lines = useMemo(() => text.split('\n'), [text]);
+  const linesLengthRef = useRef(lines.length);
+  linesLengthRef.current = lines.length;
+  const heightRef = useRef(height);
+  heightRef.current = height;
 
-  // 流式追加后仅贴底时跟随（上翻保持位置）；初始挂载 atBottom=true，保持
-  // 「打开即看最新」的既有行为。
+  // 卸载时清理 900ms 闪烁定时器
+  useEffect(() => () => {
+    if (focusTimerRef.current !== null) {
+      clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+  }, []);
+
+  // 流式追加后仅贴底时跟随（上翻保持位置并累计新追加行数）；初始挂载 atBottom=true，
+  // 保持「打开即看最新」的既有行为。
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
+    const prevCount = prevLineCountRef.current;
+    prevLineCountRef.current = lines.length;
+
+    if (el && atBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setPendingNewLines(0);
+      return;
+    }
+
+    if (prevCount !== null) {
+      const delta = lines.length - prevCount;
+      if (delta > 0) {
+        setPendingNewLines((prev) => prev + delta);
+      } else if (delta < 0) {
+        setPendingNewLines(0);
+      }
+    }
+  }, [text, lines.length]);
+
+  // UX-OPT-5：响应外部 jumpTarget（行号 + 递增 seq）精确定位滚动 + 900ms 令牌闪烁高亮
+  useEffect(() => {
+    if (!jumpTarget) return;
+    if (jumpTarget.seq === lastHandledJumpSeqRef.current) return;
+    const totalLines = linesLengthRef.current;
+    if (totalLines <= 0) return;
+
+    lastHandledJumpSeqRef.current = jumpTarget.seq;
+    const clampedIndex = Math.max(0, Math.min(jumpTarget.lineIndex, totalLines - 1));
+    const el = scrollRef.current;
+    const viewportH = el && el.clientHeight > 0 ? el.clientHeight : heightRef.current;
+    const totalH = totalLines * LOG_ROW_HEIGHT;
+    const maxScroll = Math.max(0, totalH - viewportH);
+    const targetScrollTop = Math.max(
+      0,
+      Math.min(clampedIndex * LOG_ROW_HEIGHT - Math.floor(viewportH / 3), maxScroll),
+    );
+
+    if (el) {
+      const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: targetScrollTop, behavior });
+      } else {
+        el.scrollTop = targetScrollTop;
+      }
+    }
+    setScrollTop(targetScrollTop);
+
+    const nearBottom = maxScroll - targetScrollTop <= LOG_STICK_BOTTOM_THRESHOLD_PX;
+    atBottomRef.current = nearBottom;
+    setAtBottom(nearBottom);
+    setShowBackToBottom(!nearBottom);
+    if (nearBottom) {
+      setPendingNewLines(0);
+    }
+
+    setFocusedLine({ lineIndex: clampedIndex, seq: jumpTarget.seq });
+    if (focusTimerRef.current !== null) {
+      clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
+      setFocusedLine((curr) => (curr && curr.seq === jumpTarget.seq ? null : curr));
+    }, LOG_FOCUS_FLASH_MS);
+  }, [jumpTarget]);
 
   const start = Math.max(0, Math.floor(scrollTop / LOG_ROW_HEIGHT) - OVERSCAN);
   const end = Math.min(lines.length, Math.ceil((scrollTop + height) / LOG_ROW_HEIGHT) + OVERSCAN);
@@ -258,16 +354,24 @@ export default function LogWindow({ text, keyword = '', height = 500, testId }: 
             // LOG-JSON-01：JSON 着色只在**无关键词**时生效——搜索模式下行内已被
             // <mark> 整段切分，再叠逐 token 着色会互相切断（mark 必须整段包裹）。
             const jsonTokens = keyword ? null : jsonLineTokens(line);
+            const isFocused = focusedLine?.lineIndex === idx;
+            const focusCls = isFocused
+              ? focusedLine.seq % 2 === 0
+                ? 'acf-log-line--focused acf-log-line--flash-b'
+                : 'acf-log-line--focused'
+              : '';
+            const rowClassName = [cls, focusCls].filter(Boolean).join(' ') || undefined;
             return (
               <div
                 key={idx}
+                data-log-line={idx}
                 style={{
                   height: LOG_ROW_HEIGHT,
                   whiteSpace: 'pre',
                   // 窗口化行不折行（固定行高前提），长行横向滚动
                   overflow: 'visible',
                 }}
-                className={cls || undefined}
+                className={rowClassName}
               >
                 {row ? (
                   row.segments.map((piece, j) =>
@@ -295,8 +399,13 @@ export default function LogWindow({ text, keyword = '', height = 500, testId }: 
           size="small"
           icon={<VerticalAlignBottomOutlined />}
           onClick={scrollToBottom}
+          className="acf-log-back-to-bottom"
           data-testid={testId ? `${testId}-back-to-bottom` : 'log-back-to-bottom'}
-          aria-label={t('execDetail.log.backToBottom')}
+          aria-label={
+            pendingNewLines > 0
+              ? t('execDetail.log.backToBottomWithNewAria', { count: pendingNewLines })
+              : t('execDetail.log.backToBottom')
+          }
           style={{
             position: 'absolute',
             right: 16,
@@ -305,7 +414,15 @@ export default function LogWindow({ text, keyword = '', height = 500, testId }: 
             boxShadow: token.boxShadowSecondary,
           }}
         >
-          {t('execDetail.log.backToBottom')}
+          <span>{t('execDetail.log.backToBottom')}</span>
+          {pendingNewLines > 0 && (
+            <span
+              className="acf-log-new-lines-badge"
+              data-testid={testId ? `${testId}-new-lines` : 'log-new-lines-badge'}
+            >
+              {t('execDetail.log.newLinesCount', { count: pendingNewLines })}
+            </span>
+          )}
         </Button>
       )}
     </div>

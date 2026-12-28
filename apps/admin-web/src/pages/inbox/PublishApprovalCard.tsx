@@ -179,7 +179,7 @@ export default function PublishApprovalCard({
   return (
     <div
       data-testid="inbox-publish-card"
-      style={{ padding: '10px 0', borderBottom: '1px solid rgba(0,0,0,0.06)' }}
+      style={{ padding: '10px 0', borderBottom: '1px solid var(--acf-color-border)' }}
     >
       <Space orientation="vertical" size={4} style={{ width: '100%' }}>
         <Space size={8} wrap>

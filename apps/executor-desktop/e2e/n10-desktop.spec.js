@@ -22,6 +22,7 @@
 // .github/workflows/desktop-e2e.yml）：
 //   cd apps/executor-desktop && npm run build:main && npm run build:renderer
 //   npx playwright test --config=e2e/playwright.config.js e2e/n10-desktop.spec.js
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');
@@ -84,10 +85,13 @@ test.describe('N-10 三例', () => {
         void window.electronAPI.saveAndCloseWizard({ ...config, autoStart: false, autoStartExecutor: false });
       }, cfg);
       const status = await statusWindowReady;
-      await status.waitForLoadState('domcontentloaded');
 
-      // R33 IA：向导完成后主窗默认落在工作台（ModeSwitch），状态页需经命令中心进入。
+      // 新主窗加载 #main；空 userData 下 App 首次提交后将 hash 同步为 #workbench。
+      // 等实际落点，不能把 DOMContentLoaded 当作 React 已可交互。
+      await expect(status).toHaveURL(/#workbench$/, { timeout: 15_000 });
+      await expect(status.locator('#workbench-panel')).toBeVisible();
       await switchToTab(status, 'status');
+      await expect(status).toHaveURL(/#status$/);
       // ③ 主窗口（状态页）关键渲染面：整棵 DOM 画出来（防 N48 黑屏复发）
       await expect(status.locator('.app')).toHaveCount(1, { timeout: 15000 });
       // R29–R33 状态页已重构为 OverviewPage：用 overview-page / status-belt /

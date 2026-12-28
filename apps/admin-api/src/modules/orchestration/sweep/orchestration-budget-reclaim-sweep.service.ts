@@ -254,7 +254,12 @@ export class OrchestrationBudgetReclaimSweepService {
           settleClamped = true;
         }
         try {
-          await this.budget.settle(allocationId, settleAmount);
+          // W39-6：补结的这笔钱仍属于该节点——与终态路径同一归因口径，否则补偿
+          // 回收会退化成「只记到分配层级」，与首次结算的事件不同源。
+          await this.budget.settle(allocationId, settleAmount, undefined, {
+            scope: "node_run",
+            nodeRunId,
+          });
           settleOk = true;
           result.compensationRetried += 1;
           if (settleClamped) {

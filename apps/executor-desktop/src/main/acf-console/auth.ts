@@ -29,6 +29,15 @@ const REFRESH_TIMEOUT_MS = 15_000;
 let activeContext: AcfContext | null = null;
 /** 401 刷新单飞句柄。 */
 let refreshPromise: Promise<string | null> | null = null;
+/** 会话失效监听（例如停止活跃员工 SSE 流），避免模块循环依赖。 */
+const sessionInvalidatedListeners = new Set<() => void>();
+
+export function onSessionInvalidated(listener: () => void): () => void {
+  sessionInvalidatedListeners.add(listener);
+  return () => {
+    sessionInvalidatedListeners.delete(listener);
+  };
+}
 
 function errText(err: unknown): string {
   return sanitizeText(err instanceof Error ? err.message : String(err));
@@ -108,6 +117,13 @@ function applySession(session: AcfSession, accessToken: string, refreshToken: st
 export function invalidateSession(): void {
   activeContext = null;
   getAcfConsoleStore().clearAcfConsoleSession();
+  for (const listener of [...sessionInvalidatedListeners]) {
+    try {
+      listener();
+    } catch {
+      /* 清理回调异常不得阻断会话失效语义 */
+    }
+  }
 }
 
 /** 归一 login 的两种调用形态：对象 / 位置参数。 */

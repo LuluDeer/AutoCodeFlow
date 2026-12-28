@@ -131,13 +131,29 @@ class LinuxProcTreeSampler:
         return int(match.group(1)) if match else 0
 
     def _read_children(self, pid: int) -> list[int]:
-        # /proc/<pid>/task/<pid>/children 是内核直接给出的**直系子进程**列表
-        # （空格分隔，末尾换行）。比扫 /proc/*/stat 的 PPid 便宜一个数量级，
-        # 也不会在 pid 复用时把别人的孩子算进来。
-        raw = self._read(str(pid), 'task', str(pid), 'children')
-        if not raw:
+        # Iterate ALL <tid> entries under /proc/<pid>/task/ so children spawned
+        # by worker threads (not just the main thread tid == pid) are included
+        # in the process-tree RSS sum, deduplicated across threads.
+        task_dir = os.path.join(self._proc_root, str(pid), 'task')
+        try:
+            tids = sorted(os.listdir(task_dir))
+        except OSError:
             return []
-        return [int(tok) for tok in raw.split() if tok.isdigit() and int(tok) > 0]
+        seen: Set[int] = set()
+        children: list[int] = []
+        for tid in tids:
+            if not tid.isdigit():
+                continue
+            raw = self._read(str(pid), 'task', tid, 'children')
+            if not raw:
+                continue
+            for tok in raw.split():
+                if tok.isdigit():
+                    child_pid = int(tok)
+                    if child_pid > 0 and child_pid not in seen:
+                        seen.add(child_pid)
+                        children.append(child_pid)
+        return children
 
     def sample_rss_bytes(self, pid: int) -> int:
         """整棵树（自身 + 子 + 孙 …）的 RSS 总和，单位字节。"""

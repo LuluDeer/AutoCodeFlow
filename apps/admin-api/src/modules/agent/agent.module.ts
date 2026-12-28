@@ -1,4 +1,11 @@
-import { Module, OnModuleInit, Logger, forwardRef } from "@nestjs/common";
+// ALLOW: Wave 44–58 功能与测试集中本文件（onModuleInit@L378 函数体 330 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
+import {
+  Module,
+  OnModuleInit,
+  OnModuleDestroy,
+  Logger,
+  forwardRef,
+} from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { ConfigModule } from "@nestjs/config";
@@ -20,6 +27,9 @@ import { AgentApproval } from "./entities/agent-approval.entity";
 // 不登记时 `@Optional()` 会把它降级成 undefined，保留期清理就**静默不执行**
 // （一张永不清理的新表），这比抛装配错误危险得多。
 import { AgentEvent } from "./entities/agent-event.entity";
+// W40-1（r76 X-22）：工具调用**状态迁移**台账（append-only）。读面 provider 需要
+// `@InjectRepository(AgentToolCallEvent)`，故必须在这里登记。
+import { AgentToolCallEvent } from "./entities/agent-tool-call-event.entity";
 import { FunnelEvent } from "./entities/funnel-event.entity";
 // R305：opt-in 授权闸门的状态载体（默认不采集；双闸判定见 TelemetryOptinService）。
 import { TelemetryOptin } from "./entities/telemetry-optin.entity";
@@ -27,6 +37,9 @@ import { TelemetryOptin } from "./entities/telemetry-optin.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 import { Executor } from "../executor/entities/executor.entity";
 import { AgentSessionService } from "./runtime/agent-session.service";
+import { AgentSessionAssignCollaborator } from "./runtime/agent-session-assign.collaborator";
+// W40-6：模型步成本的查价口（只读 model_prices，写入时算）。
+import { AgentStepCostService } from "./runtime/agent-step-cost.service";
 import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentBacklogAutoReenqueueService } from "./runtime/agent-backlog-auto-reenqueue.service";
 import { AgentApprovalWakeupService } from "./runtime/agent-approval-wakeup.service";
@@ -36,7 +49,13 @@ import { AgentSessionReclaimService } from "./runtime/agent-session-reclaim.serv
 import { AgentOrphanedRunningSweepService } from "./runtime/agent-orphaned-running-sweep.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
+// C10（Wave 32）：队列事实接线层（三读端点按 owner 收窄 + per-session `/queue`）。
+// 只读、不写任何状态；判定全部委托上面三个既有服务（不新造判据）。
+import { AgentQueueFactsService } from "./runtime/agent-queue-facts.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
+// W40-1：工具调用状态迁移时间线（只读 provider；写入侧是纯函数，不经 DI 注入——
+// `agent-session.service.ts` 的构造器参数已在 size-caps 棘轮上顶格）。
+import { AgentToolCallTimelineService } from "./runtime/agent-tool-call-timeline.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import {
   AgentRuntimeService,
@@ -103,6 +122,9 @@ import {
 } from "./tools/sop-clarify.port";
 import { AgentTriggerService } from "./trigger/agent-trigger.service";
 import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
+// R40-W2：入站 MCP 客户端模块（导出 McpClientService；单向依赖——本模块 import
+// 它，它不回指本模块）。桥接 handler 经 ModuleRef 惰性解析。
+import { McpClientModule } from "../mcp-client/mcp-client.module";
 
 /**
  * P3（agent-and-deployment）：中台 Agent 运行时 + 工具集 + 边界闸门。
@@ -120,6 +142,42 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
  * ## 独立队列（资源隔离）
  * `agent-jobs` 与 `task-queue` 分开，并发固定 2（见 processor）。
  */
+import { AuditService } from "../audit/audit.service";
+import { GuardrailsService } from "../guardrails/guardrails.service";
+// Wave 33 · C10：入站内容护栏端口（纯函数 + setter 注入，不 import 服务类）。
+import { setInboundScreenDeps } from "../guardrails/inbound-screen";
+// Wave 33 · C09：能力调用闸的工厂与端口（capabilities 经 ModuleRef 惰性解析）。
+import { CapabilityService } from "../capability/capability.service";
+import {
+  createCapabilityCallGate,
+  setCapabilityCallGate,
+} from "../capability/capability-call-gate";
+// Wave 44–47：工具权限、出站护栏、会话导出、受控检索、蒸馏、运行时扩展端口。
+import { AgentToolPermissionModule } from "./tool-permission/tool-permission.module";
+import { ToolPolicyGateCollaborator } from "./boundary/tool-policy-gate.collaborator";
+import { OutboundGuardrailService } from "../guardrails/outbound-guardrail.service";
+import { setOutboundGuardrailPort } from "./runtime/agent-outbound-guardrail.helper";
+import {
+  AgentSessionExportController,
+  AgentSessionExportService,
+} from "./session-export";
+import { WebSearchModule } from "./web-search/web-search.module";
+import {
+  SessionCrystallizeController,
+  SessionCrystallizeService,
+} from "./crystallize";
+import { AgentKillSwitchService } from "./kill-switch/agent-kill-switch.service";
+import { AgentCompactionService } from "./compaction/agent-compaction.service";
+import { AgentSpillService } from "./spill/spill.service";
+import { AgentSessionGoalService } from "./session-goal/session-goal.service";
+import { AgentHooksService } from "./hooks/agent-hooks.service";
+import { AgentDurableApprovalsService } from "./durable-approvals/agent-durable-approvals.service";
+import { SessionModelPreferenceService } from "./model-preference/session-model-preference.service";
+import { EmployeeEnvBindingsService } from "../employee/env-bindings/employee-env-bindings.service";
+import { InboundTriggerDispatchBridge } from "../inbound-triggers/inbound-trigger-dispatch.bridge";
+import { InboundTriggersService } from "../inbound-triggers/inbound-triggers.service";
+import { ChannelInboundRouterService } from "../im-identity/channel-inbound-router.service";
+
 @Module({
   imports: [
     ConfigModule,
@@ -130,6 +188,7 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
       AgentToolCall,
       AgentApproval,
       AgentEvent,
+      AgentToolCallEvent,
       FunnelEvent,
       TelemetryOptin,
       // R307：listener 回查用的执行行 / 执行器（只读；不改 exports）。
@@ -154,14 +213,24 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // 下方 ModuleRef 惰性解析适配器提供，工具层只见 SOP_CLARIFY_PORT。
     // R300-A：只取 AuditService（无环，见顶部 import 注释）；审计写入失败不影响撤销结果。
     AuditModule,
+    // R40-W2：入站 MCP 客户端（list_mcp_tools / call_mcp_tool 桥接执行体）。
+    McpClientModule,
+    AgentToolPermissionModule,
+    WebSearchModule,
   ],
   controllers: [
     AgentController,
     AgentInteractionController,
     AgentGrantInventoryController,
+    AgentSessionExportController,
+    SessionCrystallizeController,
   ],
   providers: [
     AgentSessionService,
+    // Wave 41（r77 B-1/B-3）：会话只读交接协作者（不撑大 AgentSessionService / AgentController）。
+    AgentSessionAssignCollaborator,
+    // W40-6 / X-23：步骤成本查价口（只读 model_prices；失败即 NULL，不阻断写入）。
+    AgentStepCostService,
     // R202：与队列「对账」（积压判据的接线层）。独立 provider ——
     // 会话侧服务里需要 `@InjectQueue` 的都独立成 provider（session service 刻意不依赖队列）。
     AgentBacklogService,
@@ -181,7 +250,10 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // R207：队列「空转」观测（worker 在册却不再消费 —— 停摆判据的互补格）。
     // 与 stall 服务并列注册：两者读同一队列、但问的是不同问题（R399 互补纪律）。
     AgentQueueIdleService,
+    // C10：把上面三个判据按「员工可读」的视角收窄（owner 过滤 + per-session 事实）。
+    AgentQueueFactsService,
     AgentApprovalsService,
+    AgentToolCallTimelineService,
     // R309：全局会话级免审授权只读盘点（GET /agent/grants；独立 provider，不碰顶格 controller）。
     AgentGrantInventoryService,
     AgentBudgetService,
@@ -191,6 +263,9 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     AgentProcessor,
     // P3：边界闸门 + 工具执行器 + 执行体客户端 + 只读工具绑定
     AgentBoundaryService,
+    ToolPolicyGateCollaborator,
+    AgentSessionExportService,
+    SessionCrystallizeService,
     // R291：DB/_env 同步策略快照（首帧 fail-closed，失效广播 + 30s 兜底）
     AgentPolicySnapshotService,
     ToolExecutorService,
@@ -261,9 +336,12 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     AgentApiClient,
     // W1-S2：workbench / 实时交互面消费（ModuleRef 惰性代理按类 token 解析）。
     AgentEventStreamService,
+    // R40 统一审批中心：批量决策须经底层 grant/deny（保留 CAS / once 派生 / 事件）。
+    AgentApprovalsService,
+    AgentApprovalWakeupService,
   ],
 })
-export class AgentModule implements OnModuleInit {
+export class AgentModule implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentModule.name);
 
   constructor(
@@ -341,6 +419,16 @@ export class AgentModule implements OnModuleInit {
         // 让 active grant 校验始终生效，无权限时由上下文层 fail-closed 吞掉。
         listTeam: (employeeId, ownerUserId, page, pageSize) =>
           memory.listTeam(employeeId, ownerUserId, false, page, pageSize),
+        // C06：岗位记忆段（scope='role'）。role 行没有属主列，可见性完全由
+        // 「该员工的有效授权」决定，所以 isAdmin 固定 false——这里的调用方是
+        // 运行期会话，不是管理员面板，不能借 ADMIN 旁路读别人的岗位记忆。
+        listRole: (employeeId, ownerUserId, page, pageSize) =>
+          memory.listRole(employeeId, ownerUserId, false, page, pageSize),
+        // C06：任务记忆段（scope='task' + 线程归属 + TTL 未过期）。不传 taskId
+        // 即「该用户在该员工下的全部未过期任务记忆」；线程谓词与 TTL 谓词都在
+        // listTasks 的 SQL 里，上下文层不做二次过滤。
+        listTask: (employeeId, ownerUserId, page, pageSize, taskId) =>
+          memory.listTasks(employeeId, ownerUserId, page, pageSize, taskId),
         // R290：workbench 会话的 createdBy 是服务端写入的 `user:<数字id>`，
         // agent 会话则是 `user:<username>`。两者都只认服务端主体；数字 id 必须
         // 校验存在且 isActive（findIdentitiesByIds 不抛，查不到返回空 Map）。
@@ -383,6 +471,94 @@ export class AgentModule implements OnModuleInit {
         "EmployeeEvaluationService 未装配——employee_run 非只读工具将被门禁拒绝",
       );
     }
+    // R44-W8：内容护栏端口经 ModuleRef 惰性解析（GuardrailsModule 不 import
+    // AgentModule，无环）；缺席或抛错即 fail-open，runtime 逐字回退既有脱敏行为。
+    try {
+      const guardrails = this.moduleRef.get(GuardrailsService, {
+        strict: false,
+      });
+      this.runtime.setGuardrails({
+        evaluateText: (direction, text) =>
+          guardrails.evaluateText(direction, text),
+      });
+      // Wave 33 · C10：入站内容护栏（用户这一轮进模型之前的一判断）。
+      //
+      // 与 setGuardrails 同一个实例、同一份策略：两条路的差别只在方向
+      // （inbound=用户输入，output=工具结果回模型）。放行条件由
+      // inbound-screen.ts 决定（未装配 ⇒ 放行；求值抛错 ⇒ fail-open +
+      // degraded + warn；只有 block 才阻断），所以这里不需要 try/catch。
+      //
+      // audit 取不到也不影响阻断：审计失败只 warn + auditFailures++。
+      setInboundScreenDeps({
+        guardrails: {
+          evaluateText: (direction, text) =>
+            guardrails.evaluateText(direction, text),
+        },
+        audit: (() => {
+          try {
+            return this.moduleRef.get(AuditService, { strict: false });
+          } catch {
+            return null;
+          }
+        })(),
+        warn: (message) => this.logger.warn(message),
+      });
+      // R46-W9-4：护栏脱敏/阻断信号入 append-only 审计（只含策略标签与计数，
+      // 不含原文/excerpt）；AuditService 为 @Global，缺席即 fail-open。
+      try {
+        this.runtime.setAuditPort(
+          this.moduleRef.get(AuditService, { strict: false }),
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `AuditService 未装配（guardrail 审计 fail-open）: ` +
+            (err instanceof Error ? err.message : String(err)),
+        );
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `GuardrailsService 未装配（agent runtime 护栏 fail-open）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    // ── Wave 33 · C09：能力调用闸 ──────────────────────────────────
+    //
+    // 接在 executor.execute() 的最前面（见 tool-executor.service.ts 的
+    // "能力调用闸" 段）。能力源经 ModuleRef 惰性解析：CapabilityModule 在
+    // AppModule 装配，AgentModule 不 import 它（与 GuardrailsService 同姿态）。
+    //
+    // failOpenOnError 刻意置 true：这道闸读的是"有没有配置"，不是授权证据。
+    // 读不到能力表就不收紧——与 boundary 闸门"策略不可读即 fail-closed"判据
+    // 不同源，绝不能混用（那边守的是副作用，这边守的是能力目录）。
+    //
+    // 解析失败 ⇒ 不装配（端口缺席 ⇒ check 恒 allow）⇒ 行为逐字回退到改造前。
+    try {
+      const capabilities = this.moduleRef.get(CapabilityService, {
+        strict: false,
+      });
+      setCapabilityCallGate(
+        createCapabilityCallGate({
+          capabilities,
+          options: {
+            failOpenOnError: true,
+            defaultMode: "write",
+            onDecision: (decision) => {
+              if (decision.verdict === "deny") {
+                this.logger.warn(
+                  `能力调用闸拒绝 tool=${decision.toolName} capability=${decision.capabilityKey ?? "-"}: ${decision.reason}`,
+                );
+              }
+            },
+          },
+        }),
+      );
+    } catch (err: unknown) {
+      setCapabilityCallGate(null);
+      this.logger.warn(
+        `CapabilityService 未装配（能力调用闸不生效，行为回退到改造前）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
     this.runtime.setEventStream(this.eventStream);
     this.runtime.setDoomLoopGuard(this.doomLoop);
     // TOOLS-02：重放文案要知道审批单真实状态（已批准 → 提示重提执行）。
@@ -393,6 +569,27 @@ export class AgentModule implements OnModuleInit {
     // session 的第四段 sweep 从同一实例 drain 收敛；缺席即 fail-open。
     this.runtime.setDeferredSettleOutbox(this.deferredSettleOutbox);
     this.sessions.attachDeferredSettleOutbox(this.deferredSettleOutbox);
+    // W40-6 / X-23：步骤成本的查价口（runtime 只认「一次查价」的签名）。
+    // 装配在 onModuleInit 同 toolExecutor/enqueueLlmResume；resolve 自身永不抛出。
+    // 解析失败 ⇒ 端口留空 ⇒ costMicroUsd 恒 NULL（读面「未记录」），绝不因为
+    // 「价目查不了」让整个模块起不来。
+    try {
+      const stepCost = this.moduleRef.get(AgentStepCostService, {
+        strict: false,
+      });
+      // 形状校验：拿到的不是查价口（替身/错装配）就当场留空，绝不让一个
+      // 「没有 resolve」的对象在写步时抛进主链。
+      if (typeof stepCost?.resolve !== "function") {
+        throw new Error("AgentStepCostService.resolve 不可用");
+      }
+      this.runtime.stepCostResolver = (input) => stepCost.resolve(input);
+    } catch (err: unknown) {
+      this.runtime.stepCostResolver = null;
+      this.logger.warn(
+        `AgentStepCostService 未装配（步骤成本记 NULL，读面显示「未记录」）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
     // GAP-3：LLM 瞬态耗尽的自动续跑出队口——agent-jobs delayed job（60s）。
     //
     // jobId 固定为「会话 id + 用途」：同一会话重复收敛（重试耗尽与并发判定
@@ -451,8 +648,72 @@ export class AgentModule implements OnModuleInit {
     // W1-S2：有未处置审批单时消息走 steer，不自动恢复（与 manual resume 同闸门）。
     this.eventStream.hasPendingApprovals = (sessionId: string) =>
       this.approvals.hasPendingForSession(sessionId);
+    // Wave 44–47：惰性装配工具权限闸、出站护栏、急停闸、压缩、溢写、目标准入、Hooks、持久化审批与会话模型偏好。
+    const tryGet = <T>(token: new (...args: never[]) => T): T | null => {
+      try {
+        return this.moduleRef.get(token, { strict: false }) ?? null;
+      } catch {
+        return null;
+      }
+    };
+    this.executor.setToolPolicyGate?.(tryGet(ToolPolicyGateCollaborator));
+    const outboundGuard = tryGet(OutboundGuardrailService);
+    if (outboundGuard) setOutboundGuardrailPort(outboundGuard);
+    const ks = tryGet(AgentKillSwitchService);
+    if (ks) this.runtime.setKillSwitch?.(ks);
+    const compaction = tryGet(AgentCompactionService);
+    if (compaction) this.runtime.setCompactionService?.(compaction);
+    const spill = tryGet(AgentSpillService);
+    if (spill) this.executor.setSpillService?.(spill);
+    const sessionGoal = tryGet(AgentSessionGoalService);
+    if (typeof sessionGoal?.checkRoundAdmissionSafe === "function") {
+      this.runtime.setSessionGoalChecker?.((sid) =>
+        sessionGoal.checkRoundAdmissionSafe(sid),
+      );
+    }
+    const agentHooks = tryGet(AgentHooksService);
+    if (typeof agentHooks?.runHooks === "function") {
+      this.executor.setLifecycleHooks?.(agentHooks);
+      this.runtime.setLifecycleHooks?.(agentHooks);
+    }
+    const durableApprovals = tryGet(AgentDurableApprovalsService);
+    if (durableApprovals) this.executor.setDurableApprovals?.(durableApprovals);
+    const modelPrefs = tryGet(SessionModelPreferenceService);
+    if (typeof modelPrefs?.resolveEffectiveModelForSession === "function") {
+      this.runtime.sessionModelResolver = (sid, req) =>
+        modelPrefs.resolveEffectiveModelForSession(sid, req);
+    }
+    // BUG-BE-14：装配数字员工受控环境变量摘要解析端口（仅暴露键名与脱敏状态，不读明文密钥）。
+    const envBindings = tryGet(EmployeeEnvBindingsService);
+    if (typeof envBindings?.resolveSafeSummaryForPrompt === "function") {
+      this.runtime.setEmployeeEnvSummaryResolver?.(envBindings);
+    }
+    // BUG-BE-07/08：统一派发桥接器同时接入签名入站 Webhook 触发器与 IM 双向员工对话路由。
+    const dispatchBridge = InboundTriggerDispatchBridge.fromDeps({
+      moduleRef: this.moduleRef,
+      sessions: this.sessions,
+      eventStream: this.eventStream,
+    });
+    const inboundTriggers = tryGet(InboundTriggersService);
+    if (typeof inboundTriggers?.setDispatchPort === "function") {
+      inboundTriggers.setDispatchPort(dispatchBridge);
+    }
+    const channelInboundRouter = tryGet(ChannelInboundRouterService);
+    if (typeof channelInboundRouter?.setDispatchPort === "function") {
+      channelInboundRouter.setDispatchPort(dispatchBridge);
+    }
     this.logger.log(
       `Agent tool executor wired. Implemented tools: ${this.api.implementedTools().length}`,
     );
+  }
+
+  /**
+   * BUG-BE-16：模块销毁时清理全部模块级全局端口指针，避免测试/重载跨实例泄漏旧引用。
+   */
+  onModuleDestroy(): void {
+    setOutboundGuardrailPort(null);
+    setPrivateMemoryContextPorts(null);
+    setInboundScreenDeps(null);
+    setCapabilityCallGate(null);
   }
 }

@@ -308,7 +308,7 @@ check('接线：Sidebar 把 workbenchBadge 交给 ModeSwitch；旧 NavButton 角
   const start = sidebar.indexOf('<ModeSwitch');
   const block = sidebar.slice(start, sidebar.indexOf('/>', start));
   assert.ok(start >= 0 && block.includes('workbenchBadge={workbenchBadge}'), 'ModeSwitch 必须收到 workbenchBadge');
-  assert.ok(block.includes('mode="executor"'), '执行器侧栏的 ModeSwitch 仍是 executor 模式');
+  assert.ok(block.includes("mode={tab === 'employee' ? 'employee' : 'executor'}"), '侧栏 ModeSwitch 随 tab 在 employee/executor 间切换（ADR-054 三模式）');
   assert.ok(!sidebar.includes('workbench-tab-badge'), '旧 NavButton 的 workbench-tab-badge 死分支已删');
   assert.ok(!sidebar.includes('hasBadge'), '旧 hasBadge 死分支已删');
   assert.ok(!sidebar.includes('shell.tabPendingAria'), '旧 NavButton 的 pending aria 分支已删');

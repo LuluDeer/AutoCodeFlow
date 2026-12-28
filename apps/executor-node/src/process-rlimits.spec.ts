@@ -10,8 +10,10 @@
  * 本测试不真 spawn（保持单测轻量），断言包装后的 argv 形状与脚本内容：
  * 命令与参数必须经位置参数透传，占位名绝不进入 exec。
  */
+import { spawnSync } from "child_process";
 import {
   applyTaskRlimits,
+  buildPrepareRlimitStatements,
   CPU_CONCURRENCY_ALLOWANCE,
   CPU_CONCURRENCY_ALLOWANCE_ENV,
   CPU_LIMIT_MARGIN_ENV,
@@ -19,6 +21,7 @@ import {
   deriveCpuLimitSeconds,
   resolveCpuConcurrencyAllowance,
   resolveCpuLimitMarginSeconds,
+  RLIMIT_WARN_MARKER,
   RlimitWrappedArgv,
 } from "./process-rlimits";
 
@@ -114,6 +117,47 @@ describeIfPosix("applyTaskRlimits POSIX wrapper", () => {
     } finally {
       if (oldFsize === undefined) delete process.env.TASK_FSIZE_LIMIT_MB;
       else process.env.TASK_FSIZE_LIMIT_MB = oldFsize;
+    }
+  });
+
+  it("P1: emits visible AUTOCF_RLIMIT_WARN on ulimit failure instead of silently discarding via >/dev/null 2>&1", () => {
+    const r = wrap("node", ["glue.js"], 60);
+    const script = r.args[1] as string;
+    expect(script).not.toContain(">/dev/null 2>&1");
+    expect(script).toContain(RLIMIT_WARN_MARKER);
+    expect(script).toContain("RLIMIT_NOFILE");
+    expect(script).toContain("RLIMIT_CPU");
+
+    const prep = buildPrepareRlimitStatements();
+    expect(prep.length).toBeGreaterThan(0);
+    for (const stmt of prep) {
+      expect(stmt).not.toContain(">/dev/null 2>&1");
+      expect(stmt).toContain(RLIMIT_WARN_MARKER);
+    }
+
+    // Real POSIX /bin/sh proof: lower hard NOFILE limit first so attempting to
+    // raise it fails, then verify AUTOCF_RLIMIT_WARN is printed to stderr and
+    // the wrapped command still executes cleanly.
+    const oldNofile = process.env.TASK_NOFILE_LIMIT;
+    const oldCpu = process.env.TASK_CPU_LIMIT_SECONDS;
+    process.env.TASK_NOFILE_LIMIT = "512";
+    process.env.TASK_CPU_LIMIT_SECONDS = "0";
+    try {
+      const wrapped = wrap("/bin/echo", ["ran-ok"], 0);
+      const run = spawnSync(
+        "/bin/sh",
+        ["-c", 'ulimit -n 256; exec "$@"', "setup", wrapped.cmd, ...wrapped.args],
+        { encoding: "utf8" },
+      );
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("ran-ok");
+      expect(run.stderr).toContain(RLIMIT_WARN_MARKER);
+      expect(run.stderr).toContain("ulimit -n 512");
+    } finally {
+      if (oldNofile === undefined) delete process.env.TASK_NOFILE_LIMIT;
+      else process.env.TASK_NOFILE_LIMIT = oldNofile;
+      if (oldCpu === undefined) delete process.env.TASK_CPU_LIMIT_SECONDS;
+      else process.env.TASK_CPU_LIMIT_SECONDS = oldCpu;
     }
   });
 });

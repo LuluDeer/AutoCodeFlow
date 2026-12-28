@@ -2,12 +2,14 @@
 Configuration hot-reload endpoint.
 Allows admin-api to push configuration updates without executor restart.
 """
+import asyncio
 import os
 import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AliasChoices, BaseModel, Field, ValidationError
+from admin_api import is_safe_single_admin_url, sanitize_admin_api_origin
 from auth import verify_token
 from config import settings, MAX_RUNNING_EXECUTION_IDS
 # A3-C：协议闸门/响应契约（由 packages/executor-protocol/protocol.json 生成，勿手改产物）
@@ -163,6 +165,24 @@ async def reload_config(req: ConfigReloadRequest, request: Request) -> ConfigRel
                 detail=f'无效的 config reload 请求：{where}：{first["msg"]}',
             ) from exc
 
+    # P0-1 SSRF guard: validate admin API URL targets BEFORE mutating any settings
+    # so cloud metadata, non-standard IPv4, IPv6 IMDS/NAT64, link-local,
+    # unspecified, multicast, or DNS-rebound metadata hosts are rejected atomically.
+    for field_name, raw_url in (
+        ('admin_api_url', req.admin_api_url),
+        ('admin_api_url_internal', req.admin_api_url_internal),
+        ('admin_api_url_external', req.admin_api_url_external),
+    ):
+        if raw_url is not None and raw_url.strip():
+            if not await asyncio.to_thread(is_safe_single_admin_url, raw_url):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f'{field_name} 指向不允许的目标主机'
+                        '（元数据/链路本地/未指定/组播或非法地址）'
+                    ),
+                )
+
     try:
         if req.max_concurrent_tasks is not None:
             if req.max_concurrent_tasks < 1:
@@ -214,7 +234,10 @@ async def reload_config(req: ConfigReloadRequest, request: Request) -> ConfigRel
             if req.admin_api_url.strip():
                 settings.admin_api_url = req.admin_api_url
                 updated_fields.append('admin_api_url')
-                logger.info(f'Hot-reloaded admin_api_url={req.admin_api_url}')
+                logger.info(
+                    'Hot-reloaded admin_api_url=%s',
+                    sanitize_admin_api_origin(req.admin_api_url) or '<redacted>',
+                )
                 # Node parity (apps/executor-node/src/routes/config.ts:244-246):
                 # admin only pushes adminApiUrl; mirror it into the internal
                 # base when no explicit internal was supplied, otherwise
@@ -231,7 +254,7 @@ async def reload_config(req: ConfigReloadRequest, request: Request) -> ConfigRel
                     logger.info(
                         'Derived admin_api_url_internal=%s from adminApiUrl '
                         '(no explicit adminApiUrlInternal)',
-                        req.admin_api_url,
+                        sanitize_admin_api_origin(req.admin_api_url) or '<redacted>',
                     )
             else:
                 ignored_fields.append('adminApiUrl(empty)')
@@ -243,12 +266,18 @@ async def reload_config(req: ConfigReloadRequest, request: Request) -> ConfigRel
         if req.admin_api_url_internal is not None:
             settings.admin_api_url_internal = req.admin_api_url_internal
             updated_fields.append('admin_api_url_internal')
-            logger.info(f'Hot-reloaded admin_api_url_internal={req.admin_api_url_internal}')
+            logger.info(
+                'Hot-reloaded admin_api_url_internal=%s',
+                sanitize_admin_api_origin(req.admin_api_url_internal) or '<cleared>',
+            )
 
         if req.admin_api_url_external is not None:
             settings.admin_api_url_external = req.admin_api_url_external
             updated_fields.append('admin_api_url_external')
-            logger.info(f'Hot-reloaded admin_api_url_external={req.admin_api_url_external}')
+            logger.info(
+                'Hot-reloaded admin_api_url_external=%s',
+                sanitize_admin_api_origin(req.admin_api_url_external) or '<cleared>',
+            )
 
         # E-22（DEEP_REVIEW 0ef3bbe）：WORK_DIR 热切换——新基目录必须过与 node
         # routes/config.ts 同一套四闸（规则不得漂移）：

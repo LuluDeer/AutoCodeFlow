@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bot, ChevronRight, Globe, Package } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { Input, NativeSelect, StatusDot, Switch } from '../../ui';
 import { uiLanguageValue } from '../config/about-view';
 import { ltForLocale } from '../../local-agent/texts';
@@ -43,7 +43,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
   const summaryItems = [
     {
       id: 'connection' as const,
-      icon: Globe,
       label: t('settings.general.statusPlatform'),
       value: effectiveResult
         ? effectiveResult.ok
@@ -62,7 +61,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
     },
     {
       id: 'models' as const,
-      icon: Package,
       label: t('settings.general.statusModels'),
       value:
         enabledProviderCount && enabledProviderCount > 0
@@ -72,7 +70,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
     },
     {
       id: 'agent' as const,
-      icon: Bot,
       label: t('settings.general.statusAgent'),
       value: agentEnabled ? t('settings.general.statusAgentOn') : t('settings.general.statusAgentOff'),
       tone: agentEnabled ? ('success' as const) : ('neutral' as const),
@@ -81,31 +78,23 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
 
   return (
     <div className="cfg-section space-y-6">
-      {/* 顶部全局状态概览：高密度、可直达 */}
-      <div className="grid gap-2.5 sm:grid-cols-3">
-        {summaryItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActive(item.id)}
-              className="group flex items-center gap-3 rounded-xl border border-border-default/80 bg-surface px-3.5 py-2.5 text-left shadow-2xs transition-all hover:border-border-strong hover:shadow-xs cursor-pointer"
-            >
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-subtle/60 text-fg-muted group-hover:text-fg-primary">
-                <Icon className="size-3.5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] text-fg-muted">{item.label}</div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-ui-xs font-medium text-fg-primary">
-                  <StatusDot tone={item.tone} className="size-1.5" />
-                  <span className="truncate">{item.value}</span>
-                </div>
-              </div>
-              <ChevronRight className="size-3.5 shrink-0 text-fg-subtle opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100" aria-hidden="true" />
-            </button>
-          );
-        })}
+      {/* 次级入口共用一条状态行，不与下方表单争夺主位。 */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border-subtle bg-subtle/60 p-1.5">
+        {summaryItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setActive(item.id)}
+            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg bg-surface/85 px-3 py-2 text-left text-ui-xs text-fg-secondary shadow-2xs ring-1 ring-border-subtle/70 transition-colors hover:bg-surface hover:text-fg-primary hover:ring-border-default"
+          >
+            <StatusDot tone={item.tone} className="size-1.5 shrink-0" />
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              <span>{item.label}</span>
+              <span className="font-medium text-fg-primary">{item.value}</span>
+            </span>
+            <ChevronRight className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+          </button>
+        ))}
       </div>
 
       <SettingsGroup title={t('settings.general.groupPrefs')}>
@@ -175,7 +164,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
               <Input
                 id="notifyQuietStart"
                 type="time"
-                inputSize="sm"
                 aria-label={t('cfg.gen.quietStart')}
                 className="w-28"
                 value={String(form.notifyQuietStart ?? '22:00')}
@@ -186,7 +174,6 @@ export default function GeneralSection({ state }: { state: ConfigState }) {
                 id="notifyQuietEnd"
                 data-cfgx-field="notifyQuietEnd"
                 type="time"
-                inputSize="sm"
                 aria-label={t('cfg.gen.quietEnd')}
                 className="w-28"
                 value={String(form.notifyQuietEnd ?? '08:00')}

@@ -84,25 +84,32 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            script: dist:win
+            builder: win
             paths: |
               apps/executor-desktop/dist-electron/*.exe
               apps/executor-desktop/dist-electron/*.blockmap
               apps/executor-desktop/dist-electron/latest.yml
           - os: macos-latest
-            script: dist:mac
+            builder: mac
             paths: |
               apps/executor-desktop/dist-electron/*.dmg
               apps/executor-desktop/dist-electron/*.blockmap
               apps/executor-desktop/dist-electron/latest-mac.yml
           - os: ubuntu-24.04
-            script: dist:linux
+            builder: linux
             paths: |
               apps/executor-desktop/dist-electron/*.AppImage
               apps/executor-desktop/dist-electron/*.deb
               apps/executor-desktop/dist-electron/latest-linux.yml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # C4（Wave 28）：运行时清单（`runtime-manifest.json`）的开关。**只在配置了
+    # CDN 基址时**生成/断言；未配置时整条链路不参与发布（与今日「清单不可读 ⇒
+    # reason=config」的行为完全一致），因此本改动对现有发布是**可回退的**：
+    # 删掉仓库 variable 即回到零清单出包。基址配好后，发布者还必须把生成脚本打出的
+    # 同一份 zip 上传到该基址（清单里的 sha256 是那份字节的哈希）。
+    env:
+      ACF_RUNTIME_CDN_BASE: ${{ vars.ACF_RUNTIME_CDN_BASE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -134,7 +141,13 @@ jobs:
       # 全部不可用，而用户侧只有一条 WARN。因此发布构建显式打开 uv 打包，
       # 并用 ACF_UV_REQUIRED=1 把"没打进 uv"从 WARN 升级为硬失败——绝不允许
       # 再产出一个能力残缺的安装包。ACF_UV_VERSION 固定版本，保证可复现。
-      - name: Build installer
+      #
+      # C4（Wave 28）：打包改写成「build → 生成运行时清单 → electron-builder」三步。
+      # 原因：清单必须**从已 staged 的 resources/playwright 算出来**，而那个目录是
+      # `npm run build`（bundle-agent-worker.cjs 的 ACF_BUNDLE_PLAYWRIGHT=1）才创建的；
+      # `npm run dist:*` 把 build 与 electron-builder 串在同一个 `run` 里，清单没有
+      # 插入点。三步各自独立报错（体积/清单/打包分别归因），语义与 dist:* 等价。
+      - name: Build bundles and staged resources
         working-directory: apps/executor-desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -154,7 +167,51 @@ jobs:
           # launch 点是 headless:true），离线构建可用 ACF_PLAYWRIGHT_SOURCE。
           ACF_BUNDLE_PLAYWRIGHT: '1'
           ACF_PLAYWRIGHT_REQUIRED: '1'
-        run: npm run ${{ matrix.script }} -- --publish never
+        run: npm run build
+
+      # C4（Wave 28）：运行时清单（按需下载链路唯一的构建期产物）。
+      #   · 未配置 ACF_RUNTIME_CDN_BASE ⇒ 跳过（并删掉可能的陈旧文件）。这时
+      #     extraResources 里那条 `from` 不存在，electron-builder 只记一条
+      #     "file source doesn't exist" warn 并跳过——**不会让出包失败**
+      #     （app-builder-lib 26 fileMatcher.copyFiles 先 statOrNull；见
+      #     electron-builder.yml 该条注释）。故「未配置 CDN」与今日行为完全一致，
+      #     删掉仓库 variable 即回退。
+      #   · 配置了基址却缺 resources/playwright 会**硬失败**：脚本的 `--optional`
+      #     只吞「基址未配置」这一种情况，不吞真错配置（CDN 已就绪的发布包不该
+      #     永远 reason=config）。
+      #   · 发布者必须把**同一份 zip** 上传到该基址：清单里的 sha256 是生成脚本
+      #     现场打出的那份归档的哈希（store-only，同输入 ⇒ 同字节）。CI 只算哈希，
+      #     不上传（这里没有 CDN 凭据）。
+      #   · `--require-revision-match`：清单 revision 必须等于随包 playwright-core 的
+      #     `browsers.json` 里的 headless-shell 目录名（slimming 计划 §5 守卫③）。
+      #     正常路径必然一致（浏览器就是这份 core 下载进 resources/playwright 的）；
+      #     不一致 = registry 来自别的版本/别的机器 ⇒ 客户端会下载成功但 launch 失败。
+      - name: Generate runtime manifest (CDN configured only)
+        working-directory: apps/executor-desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ACF_RUNTIME_CDN_BASE:-}" ]; then
+            echo "::notice::ACF_RUNTIME_CDN_BASE 未配置 — 跳过 runtime-manifest 生成（按需下载链路保持 reason=config，与今日行为一致）"
+            rm -f resources/runtime-manifest.json
+            exit 0
+          fi
+          node scripts/gen-runtime-manifest.cjs \
+            --playwright-dir resources/playwright \
+            --base-url "$ACF_RUNTIME_CDN_BASE" \
+            --require-revision-match \
+            --out resources/runtime-manifest.json
+
+      # 等价 `npm run dist:*` 的后半段。刻意用本地的 cli.js 而不是 `npx`：
+      # 三个 runner 的默认 shell 不同（windows 默认 pwsh），`node <路径>` 是唯一
+      # 不依赖 shell 解析规则、也不会因 npx 找不到包而联网安装的写法。
+      # `--publish never` 保留原语义（产物由后面的 gh CLI 上传到 Release）。
+      - name: Build installer
+        working-directory: apps/executor-desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+        run: node node_modules/electron-builder/cli.js --${{ matrix.builder }} --publish never
 
       # 首装体积基线（P1「安装包瘦身」T1）：**打印真实产物字节数**。
       # 为什么必须是产物而不是源目录：resources/ 只是打包输入，用户下载到的是
@@ -287,6 +344,31 @@ jobs:
             exit 1
           fi
           echo "::notice::安装包内已确认自带 uv（${exe_name}）— Python 多版本任务可用"
+
+      # C4（Wave 28）：**只在配置了 CDN 基址时**才断言清单进了安装包——未配置时本步
+      # 整个跳过（`if` 判 job 级 env），所以「不带清单的发布包」不是被这一步放过，而是
+      # 「按需下载还没启用」的如实反映（provisioner 会返回 reason=config）。
+      # 为什么解包/产物对账而不是只看 resources/：extraResources 的 `to` 或 filter 写错
+      # 时源目录有文件也会漏带（同上面 uv 一节的教训）；mac 落点是 .app/Contents/Resources、
+      # win/linux 落点是 <app>-unpacked/resources，靠 `find -name` + 路径断言覆盖三种。
+      - name: Verify runtime manifest embedded (CDN configured)
+        if: env.ACF_RUNTIME_CDN_BASE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          staged="apps/executor-desktop/resources/runtime-manifest.json"
+          test -f "$staged" \
+            || { echo "::error::$staged 缺失 — 清单生成步骤没跑或失败（发布闸不该走到这里）"; exit 1; }
+          # 刻意不用 `find | grep -q`：pipefail 打开时 grep 提前退出会让 find 吃
+          # SIGPIPE，管道状态变 141，闸会在「明明找到了」的情况下假红。
+          packed="$(find apps/executor-desktop/dist-electron -maxdepth 6 -name runtime-manifest.json 2>/dev/null \
+            | grep -E '(/Resources/|/resources/)' || true)"
+          if [ -z "$packed" ]; then
+            echo "::error::安装包内未找到 runtime-manifest.json — electron-builder extraResources 可能漏带（按需下载链路会永远 reason=config）"
+            exit 1
+          fi
+          contents="$(grep -c '"path"' "$staged" || true)"
+          echo "::notice::安装包内已确认自带 runtime-manifest.json（${contents} 个 contents 条目；路径：$(echo "$packed" | head -n 1)）— 按需下载链路可用"
 
       # 产物哈希：供下载者核对完整性。三平台各一份，避免并行互相覆盖。
       # N46（v1.4.1 实证）：文件名含空格，不能用 xargs sha256sum（会按空白

@@ -104,16 +104,114 @@
 }
 
 .acf-orch-canvas {
-  overflow: auto;
+  position: relative;
+  overflow: hidden;
   max-width: 100%;
   border: 1px solid var(--acf-color-border);
   border-radius: var(--acf-radius-md);
   background: var(--acf-color-surface-raised);
 }
 
+.acf-orch-canvas__viewport {
+  overflow: auto;
+  max-width: 100%;
+  max-height: 70vh;
+  padding-top: 28px;
+}
+
+.acf-orch-canvas__stage {
+  position: relative;
+  min-width: 100%;
+}
+
+.acf-orch-canvas__controls {
+  position: absolute;
+  top: var(--acf-space-2);
+  right: var(--acf-space-2);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  background: color-mix(in srgb, var(--acf-color-surface) 90%, transparent);
+  box-shadow: var(--acf-shadow-1);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.acf-orch-canvas__ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--acf-color-text);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-orch-canvas__ctrl-btn:hover:not(:disabled) {
+  border-color: var(--acf-color-border);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-primary);
+}
+
+html[data-theme="dark"] .acf-orch-canvas__ctrl-btn:hover:not(:disabled),
+[data-theme="dark"] .acf-orch-canvas__ctrl-btn:hover:not(:disabled) {
+  color: var(--acf-color-link);
+}
+
+.acf-orch-canvas__ctrl-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.acf-orch-canvas__ctrl-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+.acf-orch-canvas__ctrl-btn:disabled {
+  cursor: not-allowed;
+  opacity: var(--acf-opacity-disabled, 0.5);
+}
+
+.acf-orch-canvas__ctrl-pct {
+  min-width: 44px;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-orch-canvas__ctrl-fit {
+  padding-inline: var(--acf-space-2);
+  font-family: var(--acf-font-family-body);
+}
+
+.acf-orch-canvas__ctrl-sep {
+  width: 1px;
+  height: 14px;
+  margin-inline: 2px;
+  background: var(--acf-color-border);
+}
+
 .acf-orch-svg {
   display: block;
   max-width: none;
+  transform-origin: 0 0;
+  transition-property: transform;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .acf-orch-edge__line {
@@ -138,21 +236,37 @@
   --node-border: var(--acf-color-accent-line);
 }
 
+.acf-orch-node:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.acf-orch-node:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
 .acf-orch-node__box {
   fill: var(--node-bg);
-  stroke: var(--node-border);
+  stroke: var(--node-state-stroke, var(--node-border));
   stroke-width: 2;
+  transition-property: stroke, stroke-width, fill !important;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-orch-node[data-state] .acf-orch-node__box {
+  stroke-width: 2.25;
 }
 
 .acf-orch-node:hover .acf-orch-node__box,
 .acf-orch-node:focus-visible .acf-orch-node__box {
-  stroke: var(--node-accent);
+  stroke: var(--node-state-stroke, var(--node-accent));
   stroke-width: 3;
 }
 
 .acf-orch-node.is-selected .acf-orch-node__box {
-  stroke: var(--node-accent);
-  stroke-width: 4;
+  stroke: var(--node-state-stroke, var(--node-accent));
+  stroke-width: 3.5;
 }
 
 .acf-orch-node__title {
@@ -168,23 +282,95 @@
 }
 
 .acf-orch-node__state {
-  fill: var(--node-accent);
+  fill: var(--node-state-color, var(--acf-color-text-secondary));
+  font-weight: var(--acf-fw-semibold);
 }
 
-.acf-orch-node--agent { --node-accent: var(--acf-color-info); --node-bg: var(--acf-color-info-bg); --node-border: var(--acf-color-info-border); }
-.acf-orch-node--employee { --node-accent: var(--acf-color-primary); --node-bg: var(--acf-color-accent-soft); --node-border: var(--acf-color-accent-line); }
-.acf-orch-node--approval { --node-accent: var(--acf-color-warning-text); --node-bg: var(--acf-color-warning-bg); --node-border: var(--acf-color-warning-border); }
-.acf-orch-node--script { --node-accent: var(--acf-color-success-text); --node-bg: var(--acf-color-success-bg); --node-border: var(--acf-color-success-border); }
-.acf-orch-node--sop { --node-accent: var(--acf-color-success); --node-bg: var(--acf-color-success-bg); --node-border: var(--acf-color-success-border); }
-.acf-orch-node--wait { --node-accent: var(--acf-color-text-tertiary); --node-bg: var(--acf-color-surface); --node-border: var(--acf-color-border-strong); }
-.acf-orch-node--merge { --node-accent: var(--acf-color-info-text); --node-bg: var(--acf-color-info-bg); --node-border: var(--acf-color-info-border); }
+.acf-orch-node--agent {
+  --node-accent: var(--acf-color-info);
+  --node-bg: var(--acf-color-info-bg);
+  --node-border: var(--acf-color-info-border);
+}
+.acf-orch-node--employee {
+  --node-accent: var(--acf-color-primary);
+  --node-bg: var(--acf-color-accent-soft);
+  --node-border: var(--acf-color-accent-line);
+}
+.acf-orch-node--approval {
+  --node-accent: var(--acf-color-warning-text);
+  --node-bg: var(--acf-color-warning-bg);
+  --node-border: var(--acf-color-warning-border);
+}
+.acf-orch-node--script {
+  --node-accent: var(--acf-color-success-text);
+  --node-bg: var(--acf-color-success-bg);
+  --node-border: var(--acf-color-success-border);
+}
+.acf-orch-node--sop {
+  --node-accent: var(--acf-color-success);
+  --node-bg: var(--acf-color-success-bg);
+  --node-border: var(--acf-color-success-border);
+}
+.acf-orch-node--wait {
+  --node-accent: var(--acf-color-text-tertiary);
+  --node-bg: var(--acf-color-surface);
+  --node-border: var(--acf-color-border-strong);
+}
+.acf-orch-node--merge {
+  --node-accent: var(--acf-color-info-text);
+  --node-bg: var(--acf-color-info-bg);
+  --node-border: var(--acf-color-info-border);
+}
 
-/* 暗色分面：employee 节点的 --node-accent 同时用于 SVG 状态文字与抽屉 kind chip 文字。
- * --acf-color-primary(#15803d) 在暗色 accent-soft 底上只有 2.69:1（< WCAG AA 4.5:1），
- * 暗面改用亮绿 --acf-color-link(#4ade80)（同底 7.7:1）；亮面保持原 primary 不动。 */
-html[data-theme='dark'] .acf-orch-node--employee,
-[data-theme='dark'] .acf-orch-node--employee {
+/* 暗色分面：employee 节点的 --node-accent 同时用于抽屉 kind chip 文字。
+ * --acf-color-primary 在暗色 accent-soft 底上对比度不足，暗面改用 --acf-color-link。 */
+html[data-theme="dark"] .acf-orch-node--employee,
+[data-theme="dark"] .acf-orch-node--employee {
   --node-accent: var(--acf-color-link);
+}
+
+/* 节点运行态语义色：独立于节点类型（kind），避免失败的 script 节点被画成绿色。 */
+.acf-orch-node[data-state="failed"],
+.acf-orch-node[data-state="cancelled"] {
+  --node-state-color: var(--acf-color-danger-text);
+  --node-state-stroke: var(--acf-color-danger);
+}
+
+.acf-orch-node[data-state="blocked"],
+.acf-orch-node[data-state="escalated"],
+.acf-orch-node[data-state="paused"] {
+  --node-state-color: var(--acf-color-warning-text);
+  --node-state-stroke: var(--acf-color-warning);
+}
+
+.acf-orch-node[data-state="running"] {
+  --node-state-color: var(--acf-color-info-text);
+  --node-state-stroke: var(--acf-color-info);
+}
+
+.acf-orch-node[data-state="succeeded"] {
+  --node-state-color: var(--acf-color-success-text);
+  --node-state-stroke: var(--acf-color-success);
+}
+
+.acf-orch-node[data-state="taken_over"] {
+  --node-state-color: var(--acf-color-info-text);
+  --node-state-stroke: var(--acf-color-info-border);
+}
+
+.acf-orch-node[data-state="running"] .acf-orch-node__box {
+  stroke-dasharray: 8 4;
+  animation: acf-orch-running-dash 1.2s linear infinite;
+}
+
+.acf-orch-node__halo {
+  fill: none;
+  stroke: var(--acf-color-info);
+  stroke-width: 2;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: acf-orch-running-halo 2.1s var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1)) infinite;
 }
 
 .acf-orch-run-list,
@@ -211,11 +397,29 @@ html[data-theme='dark'] .acf-orch-node--employee,
   color: var(--acf-color-text);
   text-align: left;
   cursor: pointer;
+  transition-property: background-color, border-color, box-shadow, transform;
+  transition-duration: 130ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.acf-orch-run-select[aria-current='true'] {
-  border-color: var(--acf-color-primary);
-  box-shadow: inset 3px 0 0 var(--acf-color-primary);
+.acf-orch-run-select:hover {
+  border-color: var(--acf-color-border-strong);
+  background: var(--acf-color-surface);
+  box-shadow: var(--acf-shadow-1);
+}
+
+.acf-orch-run-select:active {
+  transform: scale(0.995);
+}
+
+.acf-orch-run-select:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-orch-run-select[aria-current="true"] {
+  border-color: var(--acf-color-link);
+  box-shadow: inset 3px 0 0 var(--acf-color-link);
 }
 
 .acf-orch-run-select__trace,
@@ -231,7 +435,7 @@ html[data-theme='dark'] .acf-orch-node--employee,
   border-radius: var(--acf-radius-sm);
 }
 
-.acf-orch-run-node[data-highlighted='true'] {
+.acf-orch-run-node[data-highlighted="true"] {
   border-color: var(--acf-color-warning);
   background: var(--acf-color-warning-bg);
 }
@@ -391,7 +595,7 @@ html[data-theme='dark'] .acf-orch-node--employee,
   font-size: var(--acf-font-xs);
 }
 
-.acf-orch-dialog .acf-orch-field__error[role='alert'] {
+.acf-orch-dialog .acf-orch-field__error[role="alert"] {
   padding: var(--acf-space-3);
   border: 1px solid var(--acf-color-danger-border);
   border-radius: var(--acf-radius-sm);
@@ -419,7 +623,7 @@ html[data-theme='dark'] .acf-orch-node--employee,
 }
 
 .acf-orch-textarea:focus-visible {
-  outline: 2px solid var(--acf-color-primary);
+  outline: 2px solid var(--acf-color-focus-ring);
   outline-offset: 1px;
 }
 
@@ -448,9 +652,17 @@ html[data-theme='dark'] .acf-orch-node--employee,
   cursor: pointer;
 }
 
-.acf-btn:hover:not(:disabled) { border-color: var(--acf-color-primary); }
-.acf-btn:focus-visible { outline: 2px solid var(--acf-color-primary); outline-offset: 2px; }
-.acf-btn:disabled { cursor: not-allowed; opacity: 0.55; }
+.acf-btn:hover:not(:disabled) {
+  border-color: var(--acf-color-primary);
+}
+.acf-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+.acf-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .acf-btn--primary {
   border-color: var(--acf-color-primary);
   background: var(--acf-color-primary);
@@ -479,13 +691,16 @@ html[data-theme='dark'] .acf-orch-node--employee,
   font: inherit;
   font-size: var(--acf-font-sm);
 }
-.acf-input:focus-visible { outline: 2px solid var(--acf-color-primary); outline-offset: 1px; }
+.acf-input:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
 
 .acf-orch-table-scroll {
   overflow-x: auto;
 }
 .acf-orch-table-scroll:focus-visible {
-  outline: 2px solid var(--acf-color-primary);
+  outline: 2px solid var(--acf-color-focus-ring);
   outline-offset: 2px;
 }
 .acf-orch-table {
@@ -502,10 +717,17 @@ html[data-theme='dark'] .acf-orch-node--employee,
   text-align: left;
   overflow-wrap: anywhere;
 }
-.acf-orch-table th { color: var(--acf-color-text-secondary); font-weight: var(--acf-fw-semibold); }
-.acf-orch-table tbody tr { cursor: pointer; }
+.acf-orch-table th {
+  color: var(--acf-color-text-secondary);
+  font-weight: var(--acf-fw-semibold);
+}
+.acf-orch-table tbody tr {
+  cursor: pointer;
+}
 .acf-orch-table tbody tr:hover,
-.acf-orch-table tbody tr:focus-within { background: var(--acf-color-surface-raised); }
+.acf-orch-table tbody tr:focus-within {
+  background: var(--acf-color-surface-raised);
+}
 
 .acf-orch-tag {
   display: inline-flex;
@@ -523,8 +745,14 @@ html[data-theme='dark'] .acf-orch-node--employee,
   display: grid;
   gap: var(--acf-space-2);
 }
-.acf-orch-form label { color: var(--acf-color-text-secondary); font-size: var(--acf-font-sm); }
-.acf-orch-form__error { color: var(--acf-color-danger-text); font-size: var(--acf-font-sm); }
+.acf-orch-form label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+.acf-orch-form__error {
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+}
 
 .acf-orch-overlay {
   position: fixed;
@@ -536,28 +764,45 @@ html[data-theme='dark'] .acf-orch-node--employee,
   align-items: center;
   justify-content: center;
   padding: var(--acf-space-4);
-  background: var(--acf-color-scrim, var(--acf-color-surface-raised));
+  background: var(--acf-color-scrim, rgba(15, 23, 42, 0.42));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: acf-orch-scrim-in var(--acf-dur-fast, 140ms) var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .acf-orch-dialog,
 .acf-orch-drawer {
   display: flex;
   flex-direction: column;
-  max-height: 90vh;
   border: 1px solid var(--acf-color-border);
-  border-radius: var(--acf-radius-lg);
   background: var(--acf-color-surface);
   color: var(--acf-color-text);
-  box-shadow: var(--acf-shadow-2);
+  box-shadow: var(--acf-shadow-3);
 }
-.acf-orch-dialog { width: min(520px, 100%); padding: var(--acf-space-5); }
+.acf-orch-dialog {
+  width: min(520px, 100%);
+  max-height: 90vh;
+  padding: var(--acf-space-5);
+  border-radius: var(--acf-radius-lg);
+  animation: acf-orch-dialog-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
 /* 节点详情抽屉是**被动读面**（点节点就开），压在错误条之下：抽屉打开时，
  * 顶部错误条的 dismiss 仍要能点到（R13 真浏览器缺陷 3）。不加这一条时，
  * 抽屉遮罩与错误条同为 1000/1100 的层级关系取决于 DOM 顺序，靠不住。 */
 .acf-orch-overlay--drawer {
+  align-items: stretch;
   justify-content: flex-end;
+  padding: 0;
   z-index: var(--acf-orch-z-scrim, 1000);
 }
-.acf-orch-drawer { width: min(440px, 100%); }
+.acf-orch-drawer {
+  width: min(440px, 100%);
+  height: 100%;
+  max-height: 100vh;
+  padding: var(--acf-space-5);
+  border-right: none;
+  border-radius: var(--acf-radius-lg) 0 0 var(--acf-radius-lg);
+  animation: acf-orch-drawer-in var(--acf-dur-normal, 220ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
 .acf-orch-dialog__head,
 .acf-orch-drawer__head {
   display: flex;
@@ -566,8 +811,16 @@ html[data-theme='dark'] .acf-orch-node--employee,
   gap: var(--acf-space-3);
   margin-bottom: var(--acf-space-4);
 }
+.acf-orch-drawer__head {
+  padding-bottom: var(--acf-space-3);
+  border-bottom: 1px solid var(--acf-color-border);
+}
 .acf-orch-dialog__body,
-.acf-orch-drawer__body { overflow: auto; }
+.acf-orch-drawer__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
 .acf-orch-dialog__foot {
   display: flex;
   justify-content: flex-end;
@@ -602,7 +855,17 @@ html[data-theme='dark'] .acf-orch-node--employee,
 .acf-orch-skeleton__row {
   height: 16px;
   border-radius: var(--acf-radius-sm);
-  background: var(--acf-color-surface-raised);
+  background: linear-gradient(
+    90deg,
+    var(--acf-polish-shimmer-base, var(--acf-color-surface-raised)) 25%,
+    var(--acf-polish-shimmer-mid, var(--acf-color-border)) 50%,
+    var(--acf-polish-shimmer-base, var(--acf-color-surface-raised)) 75%
+  );
+  background-size: 200% 100%;
+  animation: acf-orch-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+.acf-orch-skeleton__row:last-child {
+  width: 68%;
 }
 
 .acf-orch-error {
@@ -613,8 +876,14 @@ html[data-theme='dark'] .acf-orch-node--employee,
   color: var(--acf-color-danger-text);
   outline: none;
 }
-.acf-orch-error h3 { margin-bottom: var(--acf-space-2); font-size: var(--acf-font-lg); }
-.acf-orch-error p { margin-bottom: var(--acf-space-3); font-size: var(--acf-font-sm); }
+.acf-orch-error h3 {
+  margin-bottom: var(--acf-space-2);
+  font-size: var(--acf-font-lg);
+}
+.acf-orch-error p {
+  margin-bottom: var(--acf-space-3);
+  font-size: var(--acf-font-sm);
+}
 
 .acf-orch-empty {
   display: flex;
@@ -625,7 +894,10 @@ html[data-theme='dark'] .acf-orch-node--employee,
   color: var(--acf-color-text-secondary);
   font-size: var(--acf-font-sm);
 }
-.acf-orch-empty__mark { color: var(--acf-color-border-strong); font-size: var(--acf-font-2xl); }
+.acf-orch-empty__mark {
+  color: var(--acf-color-border-strong);
+  font-size: var(--acf-font-2xl);
+}
 
 /* 空图起步：保留提示，同时给出可点击的「添加第一个节点」起点。 */
 .acf-orch-empty-state {
@@ -635,9 +907,241 @@ html[data-theme='dark'] .acf-orch-node--employee,
   gap: var(--acf-space-2);
   padding-bottom: var(--acf-space-4);
 }
-.acf-orch-empty-state .acf-orch-empty { padding-bottom: var(--acf-space-1); }
+.acf-orch-empty-state .acf-orch-empty {
+  padding-bottom: var(--acf-space-1);
+}
 .acf-orch-empty-state__hint {
   margin: 0;
   color: var(--acf-color-text-secondary);
   font-size: var(--acf-font-sm);
+}
+
+/* P1-4 等待可见：run 详情「在等谁、等多久」。一行一条等待事实（节点 / 等待类型 /
+   起始 / SLA）；节点名是 UUID，必须可换行。超时复用与错误条同一组 danger token，
+   不另立色值。 */
+.acf-orch-wait__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-wait__node {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--acf-font-family-mono);
+}
+
+.acf-orch-wait__kind {
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-orch-wait__sla {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-orch-wait__sla--overdue {
+  color: var(--acf-color-danger-text);
+  font-weight: 600;
+}
+
+.acf-orch-wait__muted {
+  color: var(--acf-color-text-tertiary);
+}
+
+/* P1 卡住的原因：紧跟在节点状态后面的一行「为什么起不来」。终态用 danger token
+   与错误条同源，暂时态（还在按退避重试）保持中性——把「等一下就好」画成红色
+   会训练用户忽略红色。倒计时复用 .acf-orch-wait__sla（含 --overdue 红态），
+   不另立色值。 */
+.acf-orch-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-1);
+  font-size: var(--acf-font-sm);
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-orch-blocked--terminal .acf-orch-blocked__reason {
+  color: var(--acf-color-danger-text);
+}
+
+.acf-orch-blocked__reason {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-blocked__code {
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-orch-blocked__handling {
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  padding: 0 var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-orch-blocked__stuck {
+  font-variant-numeric: tabular-nums;
+  color: var(--acf-color-text-tertiary);
+}
+
+/* W43-D · run overview 抽屉：各分段面板 + 字段行 + 主工作项徽标 + span 概览入口。 */
+.acf-orch-run-overview {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--acf-space-4);
+}
+
+.acf-orch-run-overview__field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-1) 0;
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-run-overview__label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-run-overview__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acf-orch-run-overview__badge {
+  margin-left: var(--acf-space-2);
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  padding: 0 var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-run-overview__link {
+  margin-left: auto;
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--acf-color-info-text);
+  font-size: var(--acf-font-xs);
+  cursor: pointer;
+}
+
+.acf-orch-run-overview__link:hover {
+  text-decoration: underline;
+}
+
+/* ── 编排画布与浮层动效关键帧 ────────────────────────────────────────────── */
+
+@keyframes acf-orch-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes acf-orch-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-orch-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes acf-orch-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes acf-orch-running-dash {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes acf-orch-running-halo {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  65%,
+  100% {
+    opacity: 0;
+    transform: scale(1.045, 1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-orch-overlay,
+  .acf-orch-dialog,
+  .acf-orch-drawer,
+  .acf-orch-node[data-state="running"] .acf-orch-node__box,
+  .acf-orch-node__halo {
+    animation: none !important;
+  }
+
+  .acf-orch-node[data-state="running"] .acf-orch-node__box {
+    stroke-dasharray: none;
+  }
+
+  .acf-orch-node__halo {
+    opacity: 0.35;
+    transform: none;
+  }
+
+  .acf-orch-skeleton__row {
+    animation: none !important;
+    background: var(--acf-color-surface-raised);
+  }
+
+  .acf-orch-svg,
+  .acf-orch-canvas__ctrl-btn,
+  .acf-orch-node__box,
+  .acf-orch-run-select {
+    transition-property: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .acf-orch-canvas__ctrl-btn:active:not(:disabled),
+  .acf-orch-run-select:active {
+    transform: none !important;
+  }
 }

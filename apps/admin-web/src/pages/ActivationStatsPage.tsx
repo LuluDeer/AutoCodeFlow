@@ -289,12 +289,15 @@ export default function ActivationStatsPage() {
         title: t('activation.col.capability'),
         dataIndex: 'capabilityKey',
         key: 'capabilityKey',
+        width: 220,
+        ellipsis: true,
         render: (v: string) => <span className="sys-mono">{v}</span>,
       },
       {
         title: t('activation.col.count'),
         dataIndex: 'count',
         key: 'count',
+        width: 110,
         align: 'right',
         sorter: (a, b) => a.count - b.count,
         defaultSortOrder: 'descend',
@@ -303,18 +306,21 @@ export default function ActivationStatsPage() {
         title: t('activation.status.success'),
         dataIndex: 'success',
         key: 'success',
+        width: 110,
         render: (value: number) => <Tag color="success">{t('activation.success.count', { count: value })}</Tag>,
       },
       {
         title: t('activation.status.failure'),
         dataIndex: 'failure',
         key: 'failure',
+        width: 110,
         render: (value: number) => <Tag color="error">{t('activation.failure.count', { count: value })}</Tag>,
       },
       {
         title: t('activation.status.blocked'),
         dataIndex: 'blocked',
         key: 'blocked',
+        width: 110,
         render: (value: number) => <Tag color="warning">{t('activation.blocked.count', { count: value })}</Tag>,
       },
       {
@@ -461,6 +467,7 @@ export default function ActivationStatsPage() {
                   rowKey="capabilityKey"
                   columns={capabilityColumns}
                   dataSource={data.byCapability}
+                  scroll={{ x: 800 }}
                   pagination={false}
                 />
               </div>

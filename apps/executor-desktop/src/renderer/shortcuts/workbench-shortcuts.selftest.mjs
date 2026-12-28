@@ -45,16 +45,17 @@ for (const key of ['k', '1', 'b', 'j', ',', 'n']) {
   eq(resolveGlobalShortcut(event(key, { metaKey: true, shiftKey: true })), null, `Cmd+Shift+${key} 不触发`);
 }
 eq(resolveGlobalShortcut(event('K', { ctrlKey: true })), 'command-palette', '大写 K 归一后仍命中');
-eq(resolveGlobalShortcut(event('8', { ctrlKey: true })), null, '超出 1..7 的数字不触发');
+eq(resolveGlobalShortcut(event('8', { ctrlKey: true })), 'tab-8', '数字 8 切数字员工 Tab（ADR-054）');
+eq(resolveGlobalShortcut(event('9', { ctrlKey: true })), null, '超出 1..8 的数字不触发');
 eq(resolveGlobalShortcut(event('z', { ctrlKey: true })), null, '未知键不触发');
 
-// ③ 输入框保护：新增键跳过，K/1..7 原有行为不变。
+// ③ 输入框保护：新增键跳过，K/1..8 原有行为不变。
 for (const editable of [{ editable: true }, { targetTag: 'INPUT' }, { targetTag: 'textarea' }, { targetTag: 'Select' }]) {
   for (const key of ['b', 'j', ',', 'n']) {
     eq(resolveGlobalShortcut(event(key, { ctrlKey: true, ...editable })), null, `可编辑目标下 Ctrl+${key} 不触发`);
   }
   eq(resolveGlobalShortcut(event('k', { ctrlKey: true, ...editable })), 'command-palette', '可编辑目标下 K 行为保留');
-  eq(resolveGlobalShortcut(event('3', { ctrlKey: true, ...editable })), 'tab-3', '可编辑目标下 1..7 行为保留');
+  eq(resolveGlobalShortcut(event('3', { ctrlKey: true, ...editable })), 'tab-3', '可编辑目标下 1..8 行为保留');
 }
 eq(resolveGlobalShortcut(event(',', { metaKey: true, targetTag: 'DIV' })), 'open-settings', '普通元素不触发输入框保护');
 

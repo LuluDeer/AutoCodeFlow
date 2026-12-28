@@ -176,6 +176,162 @@ export const CREDENTIAL_EXEMPTION_KINDS = [
  * 两者都不做 ⇒ 守卫红（这是本守卫唯一的判据，没有别的出口）。
  */
 export const CREDENTIAL_COLUMN_EXEMPTIONS = [
+  {
+    file: "apps/admin-api/src/modules/personal-automations/entities/personal-automation.entity.ts",
+    property: "webhookTokenHash",
+    kind: "hashed",
+    note: "W42 AUTO-1 入站 Webhook 令牌的 sha256 十六进制摘要（personal-automation-webhook.util.ts 只落 hash/prefix，明文只在创建/轮换响应返回一次、从不落库）；校验路径按 automationId 读回比对，无明文可泄。",
+  },
+  {
+    file: "apps/admin-api/src/modules/personal-automations/entities/personal-automation.entity.ts",
+    property: "webhookTokenPrefix",
+    kind: "not-a-credential",
+    note: "W42 AUTO-1 Webhook 令牌的展示前缀（仅前 12 字符，personal-automation-webhook.util.ts 定义），用于列表/详情展示定位，长度不足以还原 256-bit 令牌；不是凭据本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "sessionId",
+    kind: "not-a-credential",
+    note: "W38-4 成本归属：token 用量台账关联的 agent 会话 uuid（裸 uuid 无 FK），用于按员工归集 token；不是凭据、无令牌/密钥语义。",
+  },
+  {
+    file: "apps/admin-api/src/modules/asset-transfer/entities/asset-transfer-report.entity.ts",
+    property: "reason",
+    kind: "not-a-credential",
+    note: "移交业务原因说明文本（非凭据），列表/详情需要展示原因字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "apiKeyId",
+    kind: "not-a-credential",
+    note: "调用日志关联的 API Key UUID 外键（非 Key 字符串本体），展示与按 Key 过滤需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "promptTokens",
+    kind: "not-a-credential",
+    note: "模型输入 token 计数指标（非凭据 token），用量统计核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "completionTokens",
+    kind: "not-a-credential",
+    note: "模型输出 token 计数指标（非凭据 token），用量统计核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-key-policy.entity.ts",
+    property: "apiKeyId",
+    kind: "not-a-credential",
+    note: "Key 策略关联的 API Key UUID 外键（非 Key 字符串本体），策略查询与过滤需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-rate-bucket.entity.ts",
+    property: "apiKeyId",
+    kind: "not-a-credential",
+    note: "限流桶关联的 API Key UUID 外键（非 Key 字符串本体），按 Key 限流聚合需要。",
+  },
+  {
+    file: "apps/admin-api/src/modules/my-todo/entities/my-todo-reminder.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "提醒账本关联的用户凭据 UUID 外键（非凭据明文），待办聚合与去重过滤需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/my-todo/entities/my-todo-reminder.entity.ts",
+    property: "expiresAt",
+    kind: "not-a-credential",
+    note: "凭据到期时间戳（注释含到期/凭据触发信号，非凭据值），倒计时展示需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/a2a/entities/a2a-task-callback.entity.ts",
+    property: "secretCiphertext",
+    kind: "sanitized-at-write",
+    note: "\u5b58\u7684\u662f encryptSecret \u673a\u68b0\u4fe1\u5c01\u52a0\u5bc6\u7684 `enc:v1:` \u5bc6\u6587\uff08a2a-callback.service.ts:137\uff09\uff0c\u5217\u91cc\u4e0d\u662f\u660e\u6587\u51ed\u636e\uff1b\u89e3\u5bc6\u53ea\u5728\u6295\u9012\u7b7e\u540d\u5185\u90e8\u8def\u5f84\u4f7f\u7528\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/a2a/entities/a2a-task-callback.entity.ts",
+    property: "createdByApiKeyId",
+    kind: "not-a-credential",
+    note: "\u521b\u5efa\u8005 API Key \u7684 uuid \u5916\u952e id\uff08\u4e0d\u662f API Key \u5b57\u7b26\u4e32\u672c\u8eab\uff09\uff0c\u6cc4\u9732\u4e00\u4e2a\u8bb0\u5f55 UUID \u4e0d\u63d0\u4f9b\u9274\u6743\u80fd\u529b\uff0c\u4e14\u8bfb\u9762\u9700\u6309\u521b\u5efa\u6765\u6e90\u8fc7\u6ee4\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/autonomy/entities/agent-scheduled-delivery.entity.ts",
+    property: "createdBy",
+    kind: "not-a-credential",
+    note: "\u521b\u5efa\u4e3b\u4f53\u6807\u8bc6\u5b57\u7b26\u4e32\uff08\u5982 user:<username>\uff09\uff0c\u7528\u4e8e\u6309\u521b\u5efa\u4eba\u8fc7\u6ee4\u4e0e\u9274\u6743\uff1b\u6ce8\u91ca\u4e2d\u4e3b\u4f53/\u51ed\u636e\u5173\u8054\u8bcd\u89e6\u53d1\u542f\u53d1\u5f0f\uff0c\u503c\u672c\u8eab\u975e\u51ed\u636e\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-quota-bucket.entity.ts",
+    property: "usedTokens",
+    kind: "not-a-credential",
+    note: "LLM \u5df2\u6d88\u8017 token \u914d\u989d\u8ba1\u6570\u5668\uff08integer\uff09\uff0c\u540d\u79f0\u542b tokens \u88ab\u542f\u53d1\u5f0f\u8bef\u6355\uff1b\u5b83\u662f\u7528\u91cf\u8ba1\u91cf\uff0c\u6cc4\u9732\u8ba1\u6570\u4e0d\u63d0\u4f9b\u9274\u6743\u80fd\u529b\uff0c\u4e14\u5e38\u89c4\u67e5\u8be2\u4e0e\u770b\u677f\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-quota-rule.entity.ts",
+    property: "tokenBudget",
+    kind: "not-a-credential",
+    note: "\u914d\u989d\u89c4\u5219 token \u9884\u7b97\u4e0a\u9650\uff08\u6574\u6570\u914d\u7f6e\uff09\uff0c\u4e0d\u662f\u8ba4\u8bc1 token\uff1b\u914d\u989d\u7ba1\u7406\u4e0e\u9884\u5360\u8ba1\u7b97\u5fc5\u987b\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "tokensIn",
+    kind: "not-a-credential",
+    note: "LLM \u8f93\u5165 token \u7528\u91cf\u6574\u6570\u7edf\u8ba1\uff0c\u975e\u8ba4\u8bc1\u51ed\u636e\uff1b\u7528\u91cf\u53f0\u8d26\u67e5\u8be2\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "tokensOut",
+    kind: "not-a-credential",
+    note: "LLM \u8f93\u51fa token \u7528\u91cf\u6574\u6570\u7edf\u8ba1\uff0c\u975e\u8ba4\u8bc1\u51ed\u636e\uff1b\u7528\u91cf\u53f0\u8d26\u67e5\u8be2\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "cachedTokens",
+    kind: "not-a-credential",
+    note: "LLM \u7f13\u5b58\u547d\u4e2d token \u7528\u91cf\u6574\u6570\u7edf\u8ba1\uff0c\u975e\u8ba4\u8bc1\u51ed\u636e\uff1b\u7528\u91cf\u53f0\u8d26\u67e5\u8be2\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/app-authorizations/entities/app-refresh-token.entity.ts",
+    property: "expiresAt",
+    kind: "not-a-credential",
+    note: "\u5237\u65b0\u4ee4\u724c\u8bb0\u5f55\u7684\u5230\u671f\u65f6\u95f4\u6233\uff08\u5143\u6570\u636e\uff0c\u975e\u4ee4\u724c\u503c\uff09\uff1b\u9274\u6743\u8fc7\u671f\u5224\u65ad\u4e0e\u6e05\u7406\u626b\u63cf\u5fc5\u987b\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/app-authorizations/entities/app-refresh-token.entity.ts",
+    property: "replacedByHash",
+    kind: "hashed",
+    note: "\u88ab\u8f6e\u6362\u53d6\u4ee3\u7684\u65b0 refresh token \u7684\u54c8\u5e0c\u6458\u8981\uff08\u5217\u540d Hash \u4e0e\u6ce8\u91ca\u89e6\u53d1\u4fe1\u53f7\uff09\uff0c\u5b58\u7684\u662f\u4e0d\u53ef\u9006\u6458\u8981\u975e\u660e\u6587 token\uff0c\u4f9b\u8f6e\u6362\u94fe\u8ffd\u8e2a\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/approval-im/entities/approval-im-card.entity.ts",
+    property: "recipient",
+    kind: "not-a-credential",
+    note: "\u6536\u4ef6\u4eba\u5916\u90e8 IM id / \u7fa4\u5907\u6ce8\u6807\u8bc6\uff1b\u6ce8\u91ca\u300c\u4e0d\u843d\u660e\u6587\u5bc6\u94a5\u300d\u4e2d\u7684\u300c\u5bc6\u94a5\u300d\u4e8c\u5b57\u89e6\u53d1 comment \u4fe1\u53f7\uff0c\u5217\u672c\u8eab\u662f\u6536\u4ef6\u4eba\u6807\u8bc6\uff0c\u8bfb\u9762\u5361\u7247\u5217\u8868\u9700\u5c55\u793a\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee/entities/employee-trigger-run.entity.ts",
+    property: "errorSummary",
+    kind: "convention-only",
+    note: "\u89e6\u53d1\u5668\u8fd0\u884c\u5931\u8d25\u6458\u8981\uff08varchar 500\uff0c\u6ce8\u91ca\u5199\u660e\u4e0d\u542b\u5bc6\u94a5\u4f46\u65e0\u673a\u68b0\u8131\u654f\u51fd\u6570\u515c\u5e95\u2014\u2014\u6309\u7ea6\u5b9a\u7ea7\u5982\u5b9e\u767b\u8bb0\uff09\uff1b\u8bfb\u9762\u8fd0\u884c\u8be6\u60c5\u9700\u8981\u5c55\u793a\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/mcp-client/entities/mcp-client-server.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "\u7ed1\u5b9a\u7684\u7528\u6237\u51ed\u636e\u5e93\u8bb0\u5f55 uuid \u5916\u952e\uff08\u4e0d\u662f\u51ed\u636e\u5bc6\u6587\u6216 token\uff09\uff1b\u670d\u52a1\u7aef\u51ed\u636e\u7ed1\u5b9a\u5143\u6570\u636e\u56de\u663e\u4e0e\u5173\u8054\u67e5\u8be2\u9700\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/user-credentials/entities/user-credential.entity.ts",
+    property: "refreshLeaseUntil",
+    kind: "not-a-credential",
+    note: "OAuth \u81ea\u52a8\u5237\u65b0\u79df\u7ea6\u5230\u671f\u65f6\u95f4\u6233\uff08\u79df\u7ea6\u4e92\u65a5\u5143\u6570\u636e\uff0c\u975e\u51ed\u636e\u503c\uff09\uff1b\u5237\u65b0\u79df\u7ea6\u62a2\u5360\u4e0e\u6062\u590d\u903b\u8f91\u9700\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/user-credentials/entities/user-credential.entity.ts",
+    property: "refreshLastError",
+    kind: "sanitized-at-write",
+    note: "\u5237\u65b0\u5931\u8d25\u539f\u56e0\u5199\u5165\u524d\u5df2\u8fc7 `sanitizeSecrets` \u8131\u654f\u5e76\u622a\u65ad 200 \u5b57\uff08credential-refresh.service.ts:414\uff09\uff0c\u5217\u91cc\u4e0d\u662f\u660e\u6587\u51ed\u636e\uff1b\u8be6\u60c5\u5c55\u793a\u9700\u8bfb\u53d6\u3002",
+  },
   // P4-A：`leaseFencingToken` 是 fencing token（单调租约版本号），不是凭据。
   // 它必须能被常规查询读取以做条件写比对（ADR-053），泄露不提供鉴权能力。
   {
@@ -278,6 +434,15 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
     property: "tokensOut",
     kind: "not-a-credential",
     note: "本步响应的 LLM token **计数**，不是令牌/密钥。",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/entities/agent-step.entity.ts",
+    property: "costMicroUsd",
+    kind: "not-a-credential",
+    note:
+      "本步花费的**微美元整数金额**（bigint），不是令牌/密钥。" +
+      "注释被启发式命中的那句是「非模型步没有 LLM 调用，也没有 token」——在解释 NULL 的三种来源，" +
+      "与凭据无关；金额本身泄漏不提供鉴权能力，而步骤表/导出/成本汇总必须常规读取。",
   },
   {
     file: "apps/admin-api/src/modules/agent/entities/agent-step.entity.ts",
@@ -396,6 +561,211 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
       "它不是鉴权凭据，泄露只告诉对方「该资源被租用过几次」；真正的写安全靠调用方在" +
       "条件更新里带对 token（WHERE fencing_token = :token），而读回响应本来就要返回它。" +
       "加 select:false 会让 acquire/renew/release 的每次读取都多一次 addSelect 往返。",
+  },
+  // R38（应用授权 P0-1）：接入客户端的三列逐一说明「为什么不需要 select: false」。
+  {
+    file: "apps/admin-api/src/modules/app-clients/entities/app-client.entity.ts",
+    property: "clientId",
+    kind: "not-a-credential",
+    note:
+      "`client_id` 是**公开标识**（OAuth 语义里的 client identifier），不是密钥：" +
+      "它出现在授权请求的 query 里、会写进第三方日志。真正的秘密是同表 client_secret" +
+      "（库里只有它的 sha256，且已 select:false）。且它必须可被常规查询读到——" +
+      "verifySecret / checkRedirect 都按 clientId 做 where lookups，加 select:false 会" +
+      "让每次凭据校验多一次 addSelect 往返。",
+  },
+  {
+    file: "apps/admin-api/src/modules/app-clients/entities/app-client.entity.ts",
+    property: "secretPrefix",
+    kind: "not-a-credential",
+    note:
+      "明文 secret 的**前 8 字符**（`acfcs_` + 2 位），仅用于列表/审计里认出是哪个凭据：" +
+      "剩余 56 位十六进制不在库里，前缀反推不出完整值，也不提供任何鉴权能力。" +
+      "它必须能被常规查询读到（视图与审计 detail 都要展示），故不加 select:false。",
+  },
+  {
+    file: "apps/admin-api/src/modules/a2a/entities/a2a-task.entity.ts",
+    property: "callerApiKeyId",
+    kind: "not-a-credential",
+    note:
+      "外部调用方的 `api_keys.id` **内部外键**，不是凭据值（凭据本身是请求头里的" +
+      "acf_ key，库里只有它的 sha256，在 api_keys 表且早已 select:false）。" +
+      "这一列只承载归属与幂等键拼接（uq_a2a_task_caller_idempotency），" +
+      "泄露它等于知道「这个句柄是哪个 key 建的」，不提供任何越权能力。",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/compaction/entities/agent-session-compaction.entity.ts",
+    property: "tokenBefore",
+    kind: "not-a-credential",
+    note: "上下文压缩前的 token 计数指标（非凭据 token），压缩账本展示需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/compaction/entities/agent-session-compaction.entity.ts",
+    property: "tokenAfter",
+    kind: "not-a-credential",
+    note: "上下文压缩后的 token 计数指标（非凭据 token），压缩账本展示需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee/env-bindings/entities/employee-env-binding.entity.ts",
+    property: "plainValue",
+    kind: "sanitized-at-write",
+    note: "仅 value_kind='plain_config' 存放非敏感配置值（DB CHECK 约束 credential_ref 时恒为 NULL）；写入路径经 validatePlainConfigValue → detectSuspectedSecretInPlainConfig（env-binding.validation.ts:228-268）机械拦截疑似密钥与敏感键名，敏感值强制走 credential_ref，故视图与运行时需常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee/env-bindings/entities/employee-env-binding.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "指向 user_credentials.id 的 UUID 外键引用（仅在 value_kind='credential_ref' 时有值），不含任何凭据明文或密文；列表视图与运行时凭据状态检查必须常规读取该引用 ID。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "cachedInputTokens",
+    kind: "not-a-credential",
+    note: "LLM Prompt Cache 命中输入 token 计数指标（非认证凭据 token），与 promptTokens/completionTokens 同类，用量统计与计费汇总核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "cacheWriteTokens",
+    kind: "not-a-credential",
+    note: "LLM Prompt Cache 写入 token 计数指标（非认证凭据 token），用量统计与缓存计费核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "reasoningTokens",
+    kind: "not-a-credential",
+    note: "LLM 推理思考过程 token 计数指标（非认证凭据 token），用量统计与成本分析核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "keyFingerprint",
+    kind: "hashed",
+    note: "API Key 脱敏短指纹（≤16 字符前缀/短哈希摘要，llm-gateway-policy.service.ts:225 截断落库），绝不存明文密钥且无法反推完整 Key；网关调用台账排障展示需常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/model-price.entity.ts",
+    property: "cacheReadMicroUsdPer1k",
+    kind: "not-a-credential",
+    note: "Prompt Cache 读单价配置（微美元/1k token，bigint），注释含 token 计费单位触发启发式误报；并非认证凭据，计费与价格列表必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/model-price.entity.ts",
+    property: "cacheWriteMicroUsdPer1k",
+    kind: "not-a-credential",
+    note: "Prompt Cache 写单价配置（微美元/1k token，bigint），注释含 token 计费单位触发启发式误报；并非认证凭据，计费与价格列表必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/model-price.entity.ts",
+    property: "tieredPricing",
+    kind: "not-a-credential",
+    note: "长上下文阶梯定价规则数组（jsonb），注释含「按总输入 token 匹配最高档位」触发启发式误报；纯计价配置而非凭据，计费与价格管理必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/mcp-client/entities/mcp-client-server.entity.ts",
+    property: "oauthConfigJson",
+    kind: "sanitized-at-write",
+    note: "仅存非密 OAuth 2.1 发现元数据（authorizationEndpoint / tokenEndpoint / scopes / clientId）；create/update 写入点均强制经 sanitizeOAuthConfig（mcp-health.util.ts:246-337）按四键白名单清洗并显式拒绝任何 secret/refreshToken/accessToken 键，绝不存密钥，视图展示与发现流程需常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/arena/entities/agent-arena-run.entity.ts",
+    property: "promptPreview",
+    kind: "sanitized-at-write",
+    note: "W44–58 Agent 竞技场：提示词摘要经 RuntimeSecretScrubber 脱敏且截断至 300 字符后落库（实体注释已注明），列里不是明文凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee-duty/entities/employee-duty-charter.entity.ts",
+    property: "precheckConfig",
+    kind: "not-a-credential",
+    note: "W44–58 员工值守预检门控配置 JSON（DutyPrecheckConfig：规则/阈值）；注释里的 token 指 LLM token 计数，不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/inbound-email/entities/inbound-email-trigger.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "W44–58 入站邮件触发器关联的 user_credentials uuid 外键（非凭据本体），列表/详情需要展示引用。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "label",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：管理员可辨识的账号凭据标签（如 OpenAI Enterprise Primary），展示名非凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "encryptedApiKey",
+    kind: "masked-at-read",
+    note: "W44–58 LLM 凭据池：AES-256-GCM 加密信封 enc:v1:<iv>:<tag>:<ciphertext>，无明文；调度解密路径按需读取该列，加 select:false 会破坏解密调用路径。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "baseUrlOverride",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：可选自定义上游 Base URL（已做 http(s)/SSRF 校验、禁内嵌凭据），不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "tpmLimit",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：单 Key 每分钟 Token 上限（整数配额，默认 120000）；token 指 LLM token 计数，不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/credential-pool/entities/llm-provider-pool-key.entity.ts",
+    property: "lastErrorCode",
+    kind: "not-a-credential",
+    note: "W44–58 LLM 凭据池：最近一次失败/熔断的简短错误码（enums，实体注释注明不含任何凭据）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/shadow/entities/llm-shadow-sample.entity.ts",
+    property: "maskedDiffPreview",
+    kind: "sanitized-at-write",
+    note: "W44–58 LLM 影子采样：响应差异摘要预览经敏感信息擦除后落库（实体注释注明绝不存明文密钥）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/quota-guardrails/entities/quota-guardrail-budget.entity.ts",
+    property: "limitTokens",
+    kind: "not-a-credential",
+    note: "W44–58 配额护栏预算：可选 Token 消耗上限（整数 LLM token 计数），不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/saved-views/entities/agent-step-tag.entity.ts",
+    property: "color",
+    kind: "not-a-credential",
+    note: "W44–58 Agent 步骤标签：视觉徽标色令牌/hex（1..24 字符），不是凭据。",
+  },
+  {
+    file: "apps/admin-api/src/modules/saved-views/entities/agent-step-tag.entity.ts",
+    property: "note",
+    kind: "sanitized-at-write",
+    note: "W44–58 Agent 步骤标签：证据备注经 secret-scrubbed 后落库（最长 300 字符，实体注释注明）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/shift-handover/roster/entities/employee-shift-handoff-brief.entity.ts",
+    property: "summaryMarkdown",
+    kind: "sanitized-at-write",
+    note: "W44–58 交接班简报：确定性渲染并做 secret-scrubbed 的 Markdown 摘要（实体注释注明）。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-endpoint-circuit.entity.ts",
+    property: "hasSigningSecret",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 熔断表：布尔标志（是否配置签名密钥），非凭据本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-endpoint-circuit.entity.ts",
+    property: "signingSecretPrefix",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 熔断表：签名密钥展示前缀（≤24 字符，用于定位），不是密钥本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-outbox-delivery.entity.ts",
+    property: "hasSigningSecret",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 发件箱投递表：布尔标志（是否配置签名密钥），非凭据本体。",
+  },
+  {
+    file: "apps/admin-api/src/modules/webhook-outbox/entities/webhook-outbox-delivery.entity.ts",
+    property: "signingSecretPrefix",
+    kind: "not-a-credential",
+    note: "W44–58 Webhook 发件箱投递表：签名密钥展示前缀（≤24 字符），不是密钥本体。",
   },
 ];
 

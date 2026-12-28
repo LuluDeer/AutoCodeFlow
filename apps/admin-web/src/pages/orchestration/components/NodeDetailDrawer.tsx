@@ -12,7 +12,9 @@
  *     刻意不改节点状态，所以 running 就是待处置；blocked / escalated 仍走上面两条。
  */
 import { useEffect, useState } from 'react';
-import { displayDuration, displayTime, isHandleableState, NODE_KIND_CLASS, useT } from '../view';
+import { displayDuration, displayTime, isHandleableState, NODE_KIND_CLASS, useNowMs, useT } from '../view';
+import { readNodeRunBlockedReason } from '../blockedReason';
+import BlockedReasonNote from './BlockedReasonNote';
 import type { GraphNode, NodeRun, RunDto } from '../api';
 import { JoinPolicyLabel, RunStateLabel } from './Labels';
 import { actionsForState, ESCALATION_STATE, escalatedForMs } from '../intervention';
@@ -46,6 +48,10 @@ export default function NodeDetailDrawer({
   const t = useT();
   const closed = runDetail != null && !canCreateNodeRun(runDetail.state);
   const selectedRuns = nodeRuns.filter((run) => run.nodeId === node?.id);
+  // 同 RunTracePanel：抽到同一个节点的多个实例后，有原因才起一只 1s 定时器。
+  const nowMs = useNowMs(
+    selectedRuns.some((run) => readNodeRunBlockedReason(run) !== null),
+  );
   /**
    * 关闭时 node 已是 null，拿不到 nodeKey；记住最后一个非空节点，让焦点能按
    * 「同一个节点入口」归位（干预成功后图会重拉，入口是重渲染后的新按钮）。
@@ -119,6 +125,7 @@ export default function NodeDetailDrawer({
                         {t('orch.node.field.attempt')} {run.attempt}
                       </span>
                     </div>
+                    <BlockedReasonNote nodeRun={run} nowMs={nowMs} />
                     <div className="acf-orch-run-item__meta">
                       {run.assignedCloneId ?? '—'} · {t('orch.node.checkpoint')} {run.checkpointSeq}
                     </div>

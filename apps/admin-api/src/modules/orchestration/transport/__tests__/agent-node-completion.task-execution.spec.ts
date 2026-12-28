@@ -1,6 +1,7 @@
 import { createFakeDb } from "./transport-fake-db.helper";
 import { AgentNodeCompletionService } from "../agent-node-completion.service";
 import { ORCH_TASK_ERROR_CODES } from "../script-sop-support.util";
+import { DOMAIN_EVENTS } from "../../../../common/events/domain-events";
 
 /**
  * P4-D T2 · script/sop 的终态收敛单测（AGENTS §4.4 第 2 级）。
@@ -20,12 +21,15 @@ function makeService(init: Parameters<typeof createFakeDb>[0]) {
     release: jest.fn(async () => undefined),
   };
   const leases = { release: jest.fn(async () => undefined) };
+  const eventBus = { emit: jest.fn() };
   const service = new AgentNodeCompletionService(
     db.dataSource as never,
     budget as never,
     leases as never,
+    undefined,
+    eventBus as never,
   );
-  return { db, service, budget, leases };
+  return { db, service, budget, leases, eventBus };
 }
 
 describe("AgentNodeCompletionService.reconcileTaskExecution", () => {
@@ -170,5 +174,94 @@ describe("AgentNodeCompletionService.reconcileTaskExecution", () => {
         reason: "x",
       }),
     ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+  });
+
+  /**
+   * W3-7（R39 残余）：script/sop 任务执行事件 `orchestration.task.completed`。
+   * 钉：终态赢家发一次、载荷锚点齐全；总线抛错 fail-open；终态重放不重复发。
+   */
+  describe("W3-7 任务执行事件", () => {
+    /** 只挑出本切片新增的 task.completed 调用（同一路径还会发既有 node/run 事件）。 */
+    function taskCalls(h: ReturnType<typeof makeService>) {
+      return h.eventBus.emit.mock.calls.filter(
+        (args) => args[0] === DOMAIN_EVENTS.ORCH_TASK_COMPLETED,
+      );
+    }
+
+    it("执行 success ⇒ 发一次 task.completed（status=success, state=succeeded）", async () => {
+      const h = makeService({
+        anchorTaskId: TASK_ID,
+        latestExecution: { status: "success", result: { conclusion: "42 条" } },
+      });
+      await h.service.reconcileTaskExecution({
+        nodeRunId: NODE_RUN_ID,
+        attempt: 1,
+        reason: "unit",
+      });
+
+      expect(taskCalls(h)).toHaveLength(1);
+      const [, payload] = taskCalls(h)[0] as [string, Record<string, unknown>];
+      expect(payload).toMatchObject({
+        nodeRunId: NODE_RUN_ID,
+        taskId: TASK_ID,
+        executionId: "abababab-abab-abab-abab-abababababab",
+        status: "success",
+        state: "succeeded",
+        attempt: 1,
+        completedAt: expect.any(String),
+      });
+    });
+
+    it("执行 timeout ⇒ 发一次 state=failed（errorCode 落载荷）", async () => {
+      const h = makeService({
+        anchorTaskId: TASK_ID,
+        latestExecution: { status: "timeout", errorMessage: "超时" },
+      });
+      await h.service.reconcileTaskExecution({
+        nodeRunId: NODE_RUN_ID,
+        attempt: 1,
+        reason: "unit",
+      });
+
+      expect(taskCalls(h)).toHaveLength(1);
+      const [, payload] = taskCalls(h)[0] as [string, Record<string, unknown>];
+      expect(payload).toMatchObject({
+        status: "timeout",
+        state: "failed",
+        errorCode: expect.any(String),
+      });
+    });
+
+    it("总线 emit 抛错 ⇒ 主流程仍成功（fail-open）", async () => {
+      const h = makeService({
+        anchorTaskId: TASK_ID,
+        latestExecution: { status: "success" },
+      });
+      h.eventBus.emit.mockImplementationOnce(() => {
+        throw new Error("bus down");
+      });
+      await expect(
+        h.service.reconcileTaskExecution({
+          nodeRunId: NODE_RUN_ID,
+          attempt: 1,
+          reason: "unit",
+        }),
+      ).resolves.toMatchObject({ won: true });
+      expect(h.db.nodeRun.state).toBe("succeeded");
+    });
+
+    it("节点已终态 ⇒ 不重复发事件", async () => {
+      const h = makeService({
+        anchorTaskId: TASK_ID,
+        latestExecution: { status: "success" },
+        nodeRun: { state: "succeeded" },
+      });
+      await h.service.reconcileTaskExecution({
+        nodeRunId: NODE_RUN_ID,
+        attempt: 1,
+        reason: "unit",
+      });
+      expect(taskCalls(h)).toHaveLength(0);
+    });
   });
 });

@@ -260,7 +260,7 @@ beforeEach(() => {
   stubMatchMedia(mediaMode);
   mockedMetrics.getSummary.mockResolvedValue(summaryFixture as never);
   mockedMetrics.getDailyTrend.mockResolvedValue([
-    { date: '2026-09-10', success: 5, failed: 1 },
+    { date: new Date().toISOString().slice(0, 10), success: 5, failed: 1, timeout: 0 },
   ] as never);
   mockedMetrics.getExecutorStats.mockResolvedValue([] as never);
   mockedMetrics.getRecentFailures.mockResolvedValue([] as never);
@@ -342,7 +342,7 @@ describe('UI-09 DashboardPage 375px 产物', () => {
     await screen.findByText('执行趋势');
     // 趋势图数据到达后才从骨架切到 recharts（ResponsiveContainer 已注入尺寸）
     await waitFor(() => {
-      expect(document.querySelectorAll('svg.recharts-surface').length).toBeGreaterThan(0);
+      expect(document.querySelectorAll('.dash5-chart svg.recharts-surface').length).toBeGreaterThan(0);
     });
   });
 });

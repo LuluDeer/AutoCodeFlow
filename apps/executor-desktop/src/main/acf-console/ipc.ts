@@ -41,9 +41,34 @@ import {
   testConnection,
   registerForUser,
   listMyExecutors,
+  listMyNodes,
   requestBinding,
 } from './operations';
-import { startEmployeeSession } from './employee-session';
+import { registerEmployeeIpcHandlers } from './employee-ipc';
+import { registerEmployeeArtifactIpcHandlers } from './employee-artifact-ipc';
+import { registerEmployeeAttentionIpcHandlers } from './employee-attention-wiring';
+import { registerEmployeeStreamIpcHandlers } from './employee-stream-ipc';
+import { registerEmployeeLocalFileAccessIpcHandlers } from './employee-local-file-access';
+import { registerEmployeeLocalFileExcerptIpcHandlers } from './employee-local-file-excerpt';
+import { registerEmployeeLocalDirectoryAccessIpcHandlers } from './employee-local-directory-access';
+import { registerEmployeeSessionSearchIpcHandlers } from './employee-session-search';
+import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-archive';
+import { registerEmployeeSessionApprovalsIpcHandlers } from './employee-session-approvals';
+import { registerEmployeeSessionTitleIpcHandlers } from './employee-session-title';
+import { registerEmployeeWindowIpcHandlers } from './employee-window-ipc';
+import { registerEmployeeSessionFactsIpcHandlers } from './employee-session-facts';
+import { registerEmployeeNotificationSeenIpcHandlers } from './employee-notification-seen-ipc';
+import { getEmployeeWindowOpener } from './deps';
+import { registerEmployeeAuditIpcHandlers } from './employee-audit';
+import { registerEmployeeWorkScheduleIpcHandlers } from './employee-work-schedule';
+import { registerDiagnosticsBundleIpcHandlers } from '../diagnostics-ipc';
+import { registerEmployeeNotificationFeedIpcHandlers } from './employee-notification-feed';
+import { registerEmployeeTaskBoardWriteIpcHandlers } from './employee-taskboard-write';
+import { registerGlobalShortcutIpcHandlers } from '../global-shortcut-ipc';
+import { registerEmployeeLocalExecutionIpcHandlers } from './employee-local-execution';
+import { registerEmployeeSessionCacheIpcHandlers } from './employee-session-cache';
+import { registerKbFolderSyncIpc } from './kb-folder-sync-ipc';
+import { stopAllEmployeeStreamSubscriptions } from './employee-stream';
 
 /** 过 IPC 的统一包络（与 A-CORE 的 AcfResult 同形，但错误串额外脱敏）。 */
 type AcfIpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -160,6 +185,7 @@ export function registerAcfConsoleIpcHandlers(): void {
 
   acfIpc.handle('acfConsole:logout', async () => {
     return duringWorkbenchConsoleAuthTransition(async () => {
+      stopAllEmployeeStreamSubscriptions();
       // C1：先下线本机节点（best-effort），再清会话；下线请求仍需要 Bearer。
       await notifyPersonalNodeLogout();
       return acfVoid(() => logout());
@@ -276,6 +302,7 @@ export function registerAcfConsoleIpcHandlers(): void {
   });
 
   acfIpc.handle('acfConsole:listMyExecutors', () => acfCall(() => listMyExecutors()));
+  acfIpc.handle('acfConsole:listMyNodes', () => acfCall(() => listMyNodes()));
 
   acfIpc.handle('acfConsole:requestBinding', async (_event, input: unknown) => {
     const value = acfRecord(input);
@@ -284,20 +311,37 @@ export function registerAcfConsoleIpcHandlers(): void {
     return acfCall(() => requestBinding(executorId));
   });
 
-  // 员工会话入口（additive）：渲染层只传 employeeId/prompt/title；nodeId 由主进程
-  // 从 personal-node 绑定注入，绝不信任渲染层传来的 nodeId（防绕过配额闸门）。
-  acfIpc.handle('acfConsole:startEmployeeSession', async (_event, input: unknown) => {
-    const value = acfRecord(input);
-    const employeeId = acfText(value.employeeId, 120);
-    const prompt = acfText(value.prompt, 4_000);
-    if (!employeeId || !prompt) {
-      return { ok: false, error: 'invalid employee session payload' };
-    }
-    const title = acfText(value.title, 120) || undefined;
-    return acfCall(() => startEmployeeSession({
-      employeeId,
-      prompt,
-      ...(title ? { title } : {}),
-    }));
+  // 员工相关 channel（startEmployeeSession + 数字员工数据面）抽到
+  // employee-ipc.ts：同一 guarded ipcMain（sender guard 不变）、同一
+  // acfCall/acfRecord/acfText 归一与脱敏包络，字面量 channel 名不变。
+  registerEmployeeIpcHandlers(acfIpc, { acfCall, acfRecord, acfText });
+  registerEmployeeArtifactIpcHandlers(acfIpc);
+  registerEmployeeAttentionIpcHandlers(acfIpc);
+  registerEmployeeStreamIpcHandlers(acfIpc);
+  registerEmployeeLocalFileAccessIpcHandlers(acfIpc);
+  registerEmployeeLocalFileExcerptIpcHandlers(acfIpc);
+  registerEmployeeLocalDirectoryAccessIpcHandlers(acfIpc);
+  registerEmployeeSessionSearchIpcHandlers(acfIpc);
+  registerEmployeeSessionArchiveIpcHandlers(acfIpc);
+  registerEmployeeSessionApprovalsIpcHandlers(acfIpc);
+  registerEmployeeSessionTitleIpcHandlers(acfIpc);
+  // W32：会话三条只读事实（队列成因 / 折叠账本 / 交付物分组）。
+  registerEmployeeSessionFactsIpcHandlers(acfIpc);
+  // C12：独立窗口入口（窗口层从 deps 注入缝取，不反向 import window-manager）。
+  registerEmployeeWindowIpcHandlers(acfIpc, {
+    openEmployeeSessionWindow: (input: unknown) =>
+      getEmployeeWindowOpener()?.(input) ?? { action: 'rejected', reason: 'create-failed' },
   });
+  // C8：通知已读水位（主进程单一存储 + 变更广播，两窗口同水位）。
+  registerEmployeeNotificationSeenIpcHandlers(acfIpc);
+  registerEmployeeAuditIpcHandlers(acfIpc);
+  registerEmployeeWorkScheduleIpcHandlers(acfIpc);
+  registerDiagnosticsBundleIpcHandlers(acfIpc);
+  registerEmployeeNotificationFeedIpcHandlers(acfIpc);
+  registerEmployeeTaskBoardWriteIpcHandlers(acfIpc);
+  registerGlobalShortcutIpcHandlers(acfIpc);
+  registerEmployeeLocalExecutionIpcHandlers(acfIpc);
+  registerEmployeeSessionCacheIpcHandlers(acfIpc);
+  // W42 DESK-3：本机文件夹 → 知识库同步（5 条 acfConsole:kbSync* channel）。
+  registerKbFolderSyncIpc(acfIpc);
 }

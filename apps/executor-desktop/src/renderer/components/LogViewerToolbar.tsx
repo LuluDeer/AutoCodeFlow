@@ -79,6 +79,22 @@ export default function LogViewerToolbar({
           placeholder={t('logviewer.searchPlaceholder')}
           value={query}
           onChange={(e) => { onQueryChange(e.target.value); }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Enter') {
+              if (totalMatches > 0) {
+                e.preventDefault();
+                if (e.shiftKey) onPrevMatch();
+                else onNextMatch();
+              }
+              return;
+            }
+            if (e.key === 'Escape' && query.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              onQueryChange('');
+            }
+          }}
         />
         {deferredQ && (
           <span className="text-xs font-mono text-fg-muted whitespace-nowrap tabular-nums">
@@ -242,10 +258,10 @@ export function LogViewerErrorBanner({
   if (!error) return null;
   return (
     <div
-      className="mx-4 mb-3 flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200"
+      className="mx-4 mb-3 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger"
       role="alert"
     >
-      <AlertTriangle className="size-4 shrink-0 text-rose-400" aria-hidden="true" />
+      <AlertTriangle className="size-4 shrink-0 text-danger" aria-hidden="true" />
       <span className="flex-1 min-w-0 break-words">{error}</span>
       {onRetry && (
         <Button variant="secondary" size="xs" onClick={onRetry}>

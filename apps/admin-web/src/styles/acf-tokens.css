@@ -5,17 +5,16 @@
  * name used by existing components is kept as an alias. Theme surface is the
  * `data-theme` attribute set on <html> by theme/store.ts (light | dark).
  *
- * All legacy aliases are declared only in :root. Because CSS custom properties
- * resolve lazily on the element where they are consumed, an alias pointing at
- * `--acf-color-*` automatically follows the dark overrides below.
+ * The theme attribute and legacy aliases share the same root element, so
+ * the aliases resolve against the active theme's custom properties.
  */
 
 :root {
-  /* Brand / actions. The accessible green is canonical for both themes so
-     white-on-primary keeps >= 4.5:1; the bright green stays as `--accent`. */
-  --acf-color-primary: #15803d;
-  --acf-color-primary-hover: #166534;
-  --acf-color-primary-active: #14532d;
+  /* White-on-blue fills stay fixed across themes. Green is reserved for
+     brand artwork and successful states, not interactive affordances. */
+  --acf-color-primary: #175cd3;
+  --acf-color-primary-hover: #155eab;
+  --acf-color-primary-active: #0f4f9e;
   --acf-color-on-primary: #ffffff;
   --acf-color-accent: #22c55e;
   --acf-color-on-accent: #0f172a;
@@ -23,9 +22,9 @@
   /* Text. Contrast on white: secondary 7.4:1, tertiary 4.8:1. */
   --acf-color-text: #0f172a;
   --acf-color-text-secondary: #475569;
-  --acf-color-text-tertiary: #64748b;
+  --acf-color-text-tertiary: #5b6879;
   /* 禁用态文字专用档：禁用控件常压在**中性面**（#f1f5f9）或**边框色底**
-     （#e2e8f0）上，三级文字色在那两种底上只有 4.34 / 3.86:1，不够。
+     （#e2e8f0）上，独立于普通表单占位文字。
      #51607a 实测：白 6.36、surface-raised 5.80、border 5.16、#f5f5f5 5.83，
      四种底盘全部 ≥4.5；仍明显浅于正文（#0f172a），「不可用」的语义靠
      底色 + cursor 表达，不靠把字压到看不清。 */
@@ -40,6 +39,7 @@
   --acf-color-surface-raised: #f1f5f9;
   --acf-color-border: #e2e8f0;
   --acf-color-border-strong: #cbd5e1;
+  --acf-color-scrim: rgba(15, 23, 42, 0.42);
 
   /* Semantic colors. Light values are darker than the legacy 2.x:1 hues. */
   --acf-color-success: #15803d;
@@ -62,25 +62,25 @@
   --acf-color-neutral-border: #cbd5e1;
   --acf-color-neutral-text: #475569;
 
-  --acf-color-link: #15803d;
-  --acf-color-link-hover: #166534;
-  --acf-color-focus-ring: #16a34a;
+  --acf-color-link: var(--acf-color-primary);
+  --acf-color-link-hover: var(--acf-color-primary-hover);
+  --acf-color-focus-ring: var(--acf-color-link);
   --acf-color-secondary: #1e293b;
   --acf-color-chart-grid: #e2e8f0;
   --acf-color-chart-axis: #475569;
   --acf-color-log-bg: #ffffff;
   --acf-color-log-text: #0f172a;
   --acf-color-table-head: #f7f9fc;
-  --acf-color-table-row-hover: #f4f8f5;
+  --acf-color-table-row-hover: #f3f7fc;
   --acf-color-table-zebra: #fafbfd;
-  --acf-color-accent-soft: #ecfdf3;
-  --acf-color-accent-line: #a7f3d0;
+  --acf-color-accent-soft: #eaf2ff;
+  --acf-color-accent-line: #bfd5f7;
 
   /* Shape, rhythm, elevation. */
   --acf-radius-sm: 6px;
-  --acf-radius-md: 10px;
-  --acf-radius-lg: 14px;
-  --acf-radius-xl: 20px;
+  --acf-radius-md: 8px;
+  --acf-radius-lg: 12px;
+  --acf-radius-xl: 16px;
   --acf-space-1: 4px;
   --acf-space-2: 8px;
   --acf-space-3: 12px;
@@ -99,12 +99,13 @@
   --acf-dur-slow: 360ms;
   --acf-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Typography — the only six text-size steps used by new styles. */
+  /* Typography — unified readable scale (minimum 12px; unified 22px Page H1). */
   --acf-font-xs: 12px;
   --acf-font-sm: 13px;
   --acf-font-md: 14px;
   --acf-font-lg: 16px;
   --acf-font-xl: 20px;
+  --acf-font-page-title: 22px;
   --acf-font-2xl: 24px;
   --acf-font-3xl: 32px;
   --acf-font-family-body: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
@@ -248,7 +249,7 @@
   --kpi-color-end: var(--acf-color-primary);
 
   --vs-success: var(--acf-color-success);
-  --vs-success-hover: var(--acf-color-primary-hover);
+  --vs-success-hover: var(--acf-color-success-text);
   --vs-warning: var(--acf-color-warning);
   --vs-warning-hover: var(--acf-color-warning-text);
   --vs-error: var(--acf-color-danger);
@@ -300,13 +301,6 @@
    runtime attribute, `[data-theme=dark]` is accepted by the shared contract. */
 html[data-theme='dark'],
 [data-theme='dark'] {
-  --acf-color-primary: #15803d;
-  --acf-color-primary-hover: #166534;
-  --acf-color-primary-active: #14532d;
-  --acf-color-on-primary: #ffffff;
-  --acf-color-accent: #22c55e;
-  --acf-color-on-accent: #0f172a;
-
   --acf-color-text: #f8fafc;
   --acf-color-text-secondary: #cbd5e1;
   --acf-color-text-tertiary: #94a3b8;
@@ -318,8 +312,9 @@ html[data-theme='dark'],
   --acf-color-bg: #020617;
   --acf-color-surface: #0f172a;
   --acf-color-surface-raised: #1a1e2f;
-  --acf-color-border: #334155;
-  --acf-color-border-strong: #475569;
+  --acf-color-border: #283548;
+  --acf-color-border-strong: #3b4a62;
+  --acf-color-scrim: rgba(2, 6, 23, 0.68);
 
   --acf-color-success: #4ade80;
   --acf-color-warning: #fcd34d;
@@ -341,9 +336,8 @@ html[data-theme='dark'],
   --acf-color-neutral-border: rgba(148, 163, 184, 0.32);
   --acf-color-neutral-text: #cbd5e1;
 
-  --acf-color-link: #4ade80;
-  --acf-color-link-hover: #86efac;
-  --acf-color-focus-ring: #22c55e;
+  --acf-color-link: #93c5fd;
+  --acf-color-link-hover: #bfdbfe;
   --acf-color-secondary: #1e293b;
   --acf-color-chart-grid: #334155;
   --acf-color-chart-axis: #94a3b8;
@@ -352,8 +346,9 @@ html[data-theme='dark'],
   --acf-color-table-head: #141a2b;
   --acf-color-table-row-hover: #182236;
   --acf-color-table-zebra: #121829;
-  --acf-color-accent-soft: rgba(74, 222, 128, 0.1);
-  --acf-color-accent-line: rgba(74, 222, 128, 0.32);
+  --acf-color-accent-soft: #192e4c;
+  --acf-color-accent-line: #315989;
+  --accent-soft: var(--acf-color-accent-soft);
 
   /* Stronger outlines + black fill keep elevation visible on near-black. */
   --acf-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(148, 163, 184, 0.08);
@@ -363,9 +358,9 @@ html[data-theme='dark'],
   /* Scale tokens are theme-invariant; restated so every contract token has a
      literal definition in both theme blocks. */
   --acf-radius-sm: 6px;
-  --acf-radius-md: 10px;
-  --acf-radius-lg: 14px;
-  --acf-radius-xl: 20px;
+  --acf-radius-md: 8px;
+  --acf-radius-lg: 12px;
+  --acf-radius-xl: 16px;
   --acf-space-1: 4px;
   --acf-space-2: 8px;
   --acf-space-3: 12px;
@@ -383,41 +378,39 @@ html[data-theme='dark'],
   --acf-font-md: 14px;
   --acf-font-lg: 16px;
   --acf-font-xl: 20px;
+  --acf-font-page-title: 22px;
   --acf-font-2xl: 24px;
   --acf-font-3xl: 32px;
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Console V5 surface layer（执行总览 / 工作台 重构专用）
+ * Console V5 surface layer（执行总览 / 工作台 / 实体页统一四级表面阶梯）
  *
- * 为什么新增一层而不是复用 --acf-color-*：既有语义面（bg/surface/border）
- * 服务全站，暗面是 #020617 的 OLED 蓝黑；这两页是长时间停留的「控制台」，
- * 需要更中性的灰阶、更清晰的三级文字与更轻的卡片投影。新层只被 .cx-* 消费，
- * 不改动既有页面的任何视觉。--cx-accent 与主按钮 --color-cta 同源，
- * 白字对比度 ≥4.5:1（primary-button-contrast.ux.test.ts 钉住）。
+ * 与 --acf-color-* 和 tokens.ts 对齐同一套四级抬升阶梯：
+ *   亮面：画布 #f6f7f9 → 主卡 #ffffff → 浅底 #f8fafc → 抬升/嵌套 #f1f5f9 → 细边 #e2e8f0
+ *   暗面：画布 #020617 → 主卡 #0f172a → 次级 #161e2e → 抬升/嵌套 #1a1e2f → 细边 #283548
+ * --cx-accent 与主按钮 --color-cta 同源，白字对比度 ≥4.5:1。
  * ──────────────────────────────────────────────────────────────────────────── */
 :root {
-  --cx-canvas: #f4f5f7;
+  --cx-canvas: #f6f7f9;
   --cx-surface: #ffffff;
-  --cx-surface-2: #f8f9fb;
-  --cx-surface-3: #eef1f5;
+  --cx-surface-2: #f8fafc;
+  --cx-surface-3: #f1f5f9;
 
-  --cx-border: #e4e7ec;
-  --cx-border-strong: #cfd4dc;
+  --cx-border: #e2e8f0;
+  --cx-border-strong: #cbd5e1;
 
   --cx-ink: #0f172a;
-  --cx-ink-2: #475467;
-  /* 三级文字此前 #8b95a5 在白底只有 3.03:1，低于 WCAG AA 正文 4.5:1 ——
-     全站所有「时间 / 共 N 条 / 辅助说明」都是这个色，属于系统性不可读。
-     改为 #667085：白底 4.97:1、surface-2 4.72:1、surface-3 4.76:1，三面全达标，
-     且与 ink-2 (#475467) 仍保持可辨的两级。 */
-  --cx-ink-3: #616e83;
+  --cx-ink-2: #475569;
+  /* 三级文字与 --acf-color-text-tertiary 同源：白底 5.68:1、#f8fafc 5.52:1、
+     #f1f5f9 5.19:1，全部 ≥ WCAG AA 4.5:1 且与 ink-2 (#475569) 保持清晰层级。 */
+  --cx-ink-3: #5b6879;
 
-  --cx-accent: #15803d;
-  --cx-accent-hover: #166534;
-  --cx-accent-ink: #15803d;
-  --cx-accent-soft: #edfdf3;
-  --cx-accent-line: #b7ecc9;
+  --cx-accent: var(--acf-color-primary);
+  --cx-accent-hover: var(--acf-color-primary-hover);
+  --cx-accent-ink: var(--acf-color-link);
+  --cx-accent-soft: var(--acf-color-accent-soft);
+  --cx-accent-line: var(--acf-color-accent-line);
 
   --cx-warn: #b54708;
   --cx-warn-soft: #fffaeb;
@@ -438,30 +431,24 @@ html[data-theme='dark'],
 
   --cx-radius-sm: 8px;
   --cx-radius: 12px;
-  --cx-radius-lg: 14px;
+  --cx-radius-lg: 12px;
 }
 
 html[data-theme='dark'],
 [data-theme='dark'] {
-  --cx-canvas: #07090c;
-  --cx-surface: #101318;
-  --cx-surface-2: #151920;
-  --cx-surface-3: #1b2029;
+  --cx-canvas: #020617;
+  --cx-surface: #0f172a;
+  --cx-surface-2: #161e2e;
+  --cx-surface-3: #1a1e2f;
 
-  --cx-border: #242a34;
-  --cx-border-strong: #333b47;
+  --cx-border: #283548;
+  --cx-border-strong: #3b4a62;
 
-  --cx-ink: #f2f4f7;
-  --cx-ink-2: #a9b2c0;
-  /* 暗面 #737d8c 在 #101318 上 4.47:1（差一点达标）；提亮到 #8b95a5 → 6.15:1，
-     与暗面 ink-2 (#a9b2c0) 相差约 2.5:1，层级仍清晰。 */
-  --cx-ink-3: #8b95a5;
-
-  --cx-accent: #15803d;
-  --cx-accent-hover: #166534;
-  --cx-accent-ink: #4ade80;
-  --cx-accent-soft: rgba(74, 222, 128, 0.12);
-  --cx-accent-line: rgba(74, 222, 128, 0.28);
+  --cx-ink: #f8fafc;
+  --cx-ink-2: #cbd5e1;
+  /* 暗面三级文字与 --acf-color-text-tertiary 同源：#0f172a 上 7.2:1、
+     #161e2e 上 6.7:1、#1a1e2f 上 6.56:1，全部 ≥ WCAG AA 4.5:1。 */
+  --cx-ink-3: #94a3b8;
 
   --cx-warn: #fdb022;
   --cx-warn-soft: rgba(253, 176, 34, 0.12);

@@ -101,7 +101,12 @@ export function ModalDialog({
   });
   if (!open) return null;
   return (
-    <div className="acf-orch-overlay">
+    <div
+      className="acf-orch-overlay"
+      onClick={(event) => {
+        if (!busy && event.target === event.currentTarget) onClose();
+      }}
+    >
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -167,7 +172,12 @@ export function SideDrawer({
   });
   if (!open) return null;
   return (
-    <div className="acf-orch-overlay acf-orch-overlay--drawer">
+    <div
+      className="acf-orch-overlay acf-orch-overlay--drawer"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <aside
         ref={panelRef}
         tabIndex={-1}

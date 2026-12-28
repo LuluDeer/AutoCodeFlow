@@ -1,4 +1,17 @@
 import type { AgentToolTier } from "../entities/agent-tool-call.entity";
+import { DISPATCH_TO_MY_NODE_SPEC } from "./dispatch-to-my-node";
+// Wave 34 · W34-1：工作项读取通道（只读面，员工只读得到派给自己的单子）。
+import {
+  GET_WORK_ITEM_TOOL_SPEC,
+  LIST_MY_WORK_ITEMS_TOOL_SPEC,
+} from "./work-item-tools";
+// Wave 34 · W34-3：员工侧委派（写面，仅 employee_chat 放行 + delegation.propose 能力）。
+import { DELEGATE_TOOL_SPEC } from "./delegate-tool";
+// Wave 34 · W34-4：无人值守侧的请示通道（read tier，靠 tier 自动进 employee_run）。
+import { RAISE_DECISION_ASYNC_TOOL_SPEC } from "./raise-decision-async";
+// Wave 38 · W38-1（r74 P0-1）：交付物声明工具——`agent_turn_deliverables` 的**第一个写者**。
+// 规格文件只导出常量（Wave 21 就写好了），本处是它第一次真正进入注册表。
+import { PRESENT_TOOL_SPEC } from "../deliverables/deliverables.tool-specs";
 
 /**
  * P3（agent-and-deployment）：Agent 工具注册表（设计文档 03）。
@@ -27,6 +40,14 @@ import type { AgentToolTier } from "../entities/agent-tool-call.entity";
 /**
  * 工具定义（喂给 LLM 的 function-calling schema + 本地执行信息）。
  */
+import { DESCRIBE_MCP_TOOL_SPEC, MCP_META_TOOL_SPECS } from "./mcp-meta-tools";
+import { AUTONOMY_TOOL_SPECS } from "../autonomy/autonomy-tool-specs";
+import { KB_SEARCH_TOOL_SPEC } from "./kb-search-tool";
+import { REMEMBER_TOOL_SPEC } from "./remember-tool";
+import { READ_ATTACHMENT_TOOL_SPECS } from "../attachments/read-attachment.tool-specs";
+import { WEB_SEARCH_TOOL_SPEC } from "../web-search/web-search-tool.handler";
+import { READ_SPILL_TOOL_SPECS } from "../spill/spill.tool-specs";
+import { ASK_USER_TOOL_SPEC } from "../ask-user/ask-user.tool-specs";
 export interface AgentToolSpec {
   name: string;
   description: string;
@@ -156,11 +177,8 @@ const pagination = {
   },
 } as const;
 
-const uuid = (desc: string) => ({
-  type: "string",
-  format: "uuid",
-  description: desc,
-});
+// prettier-ignore
+const uuid = (desc: string) => ({ type: "string", format: "uuid", description: desc });
 
 const str = (desc: string) => ({ type: "string", description: desc });
 
@@ -1377,6 +1395,7 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     // `notify:<channel>` 的细粒度键。
     resourceKeys: () => ["notify:global"],
   },
+  DISPATCH_TO_MY_NODE_SPEC, // ADR-055 规格与执行体同文件
   /**
    * P1 S2 · control-plane, intentionally read-tier / not capability-gated。
    *
@@ -1475,6 +1494,42 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     effectBound: "call",
     resourceKind: "none",
   },
+  // Wave 33 · C03/C04：知识库检索（员工可用的只读工具；主体由服务端会话推导）。
+  KB_SEARCH_TOOL_SPEC,
+  // Wave 33 · C05：运行期写记忆（写面；默认只 private 域，暴露面由白名单与能力投影收窄）。
+  REMEMBER_TOOL_SPEC,
+  // Wave 34 · W34-1：工作项读取通道。read tier ⇒ 由 isGenericReadTool 自动进入
+  // employee_run / employee_chat 等只读面，不必手写白名单（这正是「干活的人得先
+  // 看得见派给自己的单子」该有的默认）。
+  LIST_MY_WORK_ITEMS_TOOL_SPEC,
+  GET_WORK_ITEM_TOOL_SPEC,
+  // Wave 34 · W34-4：无人值守请示。read tier 同上，自动进 employee_run——那恰恰是
+  // 最需要请示的一侧（raise_decision 被 EMPLOYEE_CHAT_ONLY_TOOLS 挡在外面）。
+  RAISE_DECISION_ASYNC_TOOL_SPEC,
+  /**
+   * Wave 38 · W38-1（r74 P0-1）：`present`——本轮交付文件声明。
+   *
+   * 为什么是 `write` 而不是 `read`：它**写库**（`agent_turn_deliverables`），
+   * 用 read 只是为了让能力投影/白名单少过一道关——把「有副作用」说成「只读」，
+   * 正是本仓 `HIGH_RISK_NAME_PATTERN` 那条判据要防的形态。但它只**新建自己这一轮的
+   * 声明行**：不外发、不改任何业务对象、不改变既有行（唯一键 upsert 只覆盖同
+   * `(sessionId, turnSeq, path, source)` 的声明本身）⇒ 不挂逐工具审批，
+   * 无门理由登记在 `gate-inventory.ts`；非 read tier ⇒ 必须登记
+   * `CAPABILITY_TO_TOOLS`（deliverable.declare），否则员工会话 fail-closed。
+   */
+  PRESENT_TOOL_SPEC,
+  // Wave 34 · W34-3：员工侧委派。write tier ⇒ 不进通用只读面，只在 employee_chat
+  // 白名单里显式放行（有人值守）；无人值守会话不做横向派活。
+  DELEGATE_TOOL_SPEC,
+  ...MCP_META_TOOL_SPECS,
+  DESCRIBE_MCP_TOOL_SPEC,
+  // W3-3：会话内子代理（spawn/control）内部工具。
+  ...AUTONOMY_TOOL_SPECS,
+  // Wave 44–47：只读附件回读、受控 Web 检索、溢写回读、交互提问（均 tier=read）。
+  ...READ_ATTACHMENT_TOOL_SPECS,
+  WEB_SEARCH_TOOL_SPEC,
+  ...READ_SPILL_TOOL_SPECS,
+  ASK_USER_TOOL_SPEC,
 ];
 
 /** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */
@@ -1505,6 +1560,15 @@ export const AGENT_TOOL_BY_NAME: ReadonlyMap<string, AgentToolSpec> = new Map(
  */
 const EMPLOYEE_CHAT_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "raise_decision",
+  // Wave 44–47：交互会话/工作台专用工具（tier=read，但不应经由通用只读推导自动放宽到
+  // ops_watch/incident/sop_*/app_scaffold/employee_run 等无人值守自动化会话；
+  // `chat`（null 不限）与 `employee_chat` 有人值守会话仍可完整使用）。
+  "describe_mcp_tool",
+  "list_attachments",
+  "read_attachment",
+  "web_search",
+  "read_spill",
+  "ask_user",
 ]);
 const isGenericReadTool = (t: AgentToolSpec): boolean =>
   t.tier === "read" && !EMPLOYEE_CHAT_ONLY_TOOLS.has(t.name);
@@ -1540,6 +1604,8 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
           "kill_execution",
           "pause_task",
           "resume_task",
+          "spawn_subagent",
+          "control_subagent",
         ].includes(t.name),
     ).map((t) => t.name),
 
@@ -1562,6 +1628,8 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
           "sop_draft",
           "sop_publish",
           "sop_assign",
+          "spawn_subagent",
+          "control_subagent",
         ].includes(t.name),
     ).map((t) => t.name),
 
@@ -1594,6 +1662,8 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
           "deploy_application",
           "deploy_app",
           "trigger_task",
+          "spawn_subagent",
+          "control_subagent",
         ].includes(t.name),
     ).map((t) => t.name),
 
@@ -1615,6 +1685,13 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
       "notify.send",
       // P3-B：主管裁决（服务层强校验 L2 + 直接下属；manager 身份来自会话快照）。
       "resolve_subordinate_decision",
+      // Wave 38 · W38-1（r74 P0-1）：无人值守员工也要能声明「这一轮产出了哪些文件」——
+      // 「员工干成了什么」在数据面只能靠这张表回答，而 employee_run 恰恰是最主要的
+      // 产出一侧。它只写声明行、不改业务状态，故与 notify.send 同列为受控写例外；
+      // 放行不等于无条件执行：write tier ⇒ employee_run 门禁按 CAPABILITY_TO_TOOLS
+      // 求 deliverable.declare，员工版本未授予即 fail-closed，投影侧同一条映射还会
+      // 把工具从模型眼前裁掉（不是「看得见但必然被拒」）。
+      "present",
     ],
 
     /**
@@ -1628,7 +1705,43 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     employee_chat: [
       ...READ_ONLY_TOOL_NAMES,
       "notify.send",
+      // Wave 38 · W38-1：有人值守会话同样声明本轮交付文件（判据同 employee_run：
+      // write tier ⇒ 求 deliverable.declare，未授予即 fail-closed + 投影裁掉）。
+      "present",
+      "dispatch_to_my_node", // ADR-055 派活到本人 personal 节点
+      // Wave 33 · C05：有人值守会话可把一条受控记忆写进 private 域。
+      //
+      // 只给 employee_chat、**不给** employee_run：无人值守会话 + 「写进未来提示面」
+      // = 持久化 prompt injection 通道，放开前必须先接上入站内容护栏（C10 已落地，
+      // 但 employee_run 侧的记忆写入治理尚未定稿）。employee_chat 有人在场，用户
+      // 能立刻纠正一条坏记忆。
+      //
+      // 放行不等于无条件执行：remember 是 write tier，employee_chat 门禁会按
+      // CAPABILITY_TO_TOOLS 求出 memory.write 并要求该员工版本持有此能力，否则
+      // fail-closed 拒绝；投影侧同样按能力裁剪，未授予时模型根本看不见这个工具
+      // （不是「看得见但必然被拒」）。域由装配处的 allowedScopes 再收一次：只放 private。
+      "remember",
       "raise_decision",
+      // Wave 44–47：有人值守员工对话可按需使用附件回读、溢写回读、受控检索、MCP 工具描述与结构化追问。
+      "describe_mcp_tool",
+      "list_attachments",
+      "read_attachment",
+      "web_search",
+      "read_spill",
+      "ask_user",
+      // Wave 34 · W34-3：把一件事交给别的员工。
+      //
+      // 只给 employee_chat、**不给** employee_run：无人值守会话不该有横向派活面
+      // （写面工具 + 无人监督 = 可以无限转发，且委派正文会成为接收方无人值守
+      // 执行时的指令依据）。执行体另外要求 createdBy 是 `user:` 主体，`system:`
+      // 发起的值守会话即使被放进这个白名单也会被拒。
+      //
+      // 放行不等于无条件执行：write tier ⇒ employee_chat 门禁按
+      // CAPABILITY_TO_TOOLS 求 delegation.propose，员工版本未授予即 fail-closed；
+      // 投影侧同一条映射决定「未授予时模型看不见这个工具」。落库复用
+      // EmployeeDelegationService.propose 的全部判据（grant / 链深 / 链内回环 /
+      // 归档禁用），本工具不新增授权通道。
+      "delegate_to_employee",
       // P3-B：主管裁决（同上；模型参数不能指定 manager）。
       "resolve_subordinate_decision",
     ],

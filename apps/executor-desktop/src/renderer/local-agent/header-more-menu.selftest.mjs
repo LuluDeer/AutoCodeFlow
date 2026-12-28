@@ -210,15 +210,18 @@ const MORE_KEYS = [
   assert.equal(byTestId(tree, 'wb-header-workspace').length, 1, '不覆盖 header-context 的工作区锚点');
   assert.equal(byTestId(tree, 'wb-header-branch').length, 1, '不覆盖 header-context 的分支锚点');
 
-  // ②-2 打开菜单：role=menu + 四项 role=menuitem/testid/文案。
+  // ②-2 打开菜单：完整上下文 + 各项 role=menuitem/testid/文案。
   tree = openMore();
   const menu = byTestId(tree, 'wb-header-more-menu');
   assert.equal(menu.length, 1, '点击后渲染 wb-header-more-menu');
   assert.equal(menu[0].props.role, 'menu', '浮层 role=menu');
+  assert.ok(textOf(menu[0]).includes('/tmp/demo'), '菜单显示完整工作区路径');
+  assert.ok(textOf(menu[0]).includes('整理工作区'), '菜单显示完整会话标题');
   assert.equal(byTestId(tree, 'wb-header-more')[0].props['aria-expanded'], true, '打开时 aria-expanded=true');
   const expectedItems = [
     ['wb-header-more-copy-session', 'localWb4.header.more.copySession'],
     ['wb-header-more-copy-workspace', 'localWb4.header.more.copyWorkspace'],
+    ['wb-header-more-copy-path', 'localWb4.header.more.copyPath'],
     ['wb-header-more-reveal', 'localWb4.header.more.reveal'],
     ['wb-header-more-settings', 'localWb4.header.more.settings'],
   ];
@@ -236,6 +239,10 @@ const MORE_KEYS = [
   tree = renderHeader(baseProps);
   assert.equal(byTestId(tree, 'wb-header-more-menu').length, 0, '选中后菜单关闭');
   assert.ok(textOf(tree).includes(T('localWb4.header.more.copied')), '复制后有 aria-live 反馈');
+  assert.equal(focused.at(-1)?.props['data-testid'], 'wb-header-more', '复制后还焦到触发按钮');
+  tree = openMore();
+  byTestId(tree, 'wb-header-more-copy-path')[0].props.onClick();
+  assert.deepEqual(copied, ['session-42', '/tmp/demo'], '完整路径与工作区名称分开复制');
 
   // ②-4 无 electron 剪贴板桥时降级 navigator.clipboard（复制工作区名称）。
   delete globalThis.window.electronAPI.writeClipboardText;
@@ -274,6 +281,7 @@ const MORE_KEYS = [
   const sparseTree = openMore(sparse);
   assert.equal(byTestId(sparseTree, 'wb-header-more-copy-session').length, 0, '无 session.id 不显示复制会话 ID');
   assert.equal(byTestId(sparseTree, 'wb-header-more-reveal').length, 0, '无 workspaceRoot 不显示在文件夹中显示');
+  assert.equal(byTestId(sparseTree, 'wb-header-more-copy-path').length, 0, '无路径时不提供假路径复制入口');
   assert.equal(byTestId(sparseTree, 'wb-header-more-copy-workspace').length, 1, '有 workspaceName 仍可复制工作区名称');
   assert.equal(byTestId(sparseTree, 'wb-header-more-settings').length, 1, '设置项始终可见');
   globalThis.window = savedWindow;
@@ -347,6 +355,21 @@ const MORE_KEYS = [
     '../local-agent/conversation/width-auto-collapse': loadTsModule(resolve(here, 'conversation', 'width-auto-collapse.ts')),
     '../local-agent/texts': { lt: (key) => key },
     '../local-agent/error-copy': loadTsModule(resolve(here, 'error-copy.ts')),
+    '../components/WorkspaceLayoutPresetBar': {
+      __esModule: true,
+      default: Stub,
+      WorkspaceLayoutPresetBar: Stub,
+      WORKSPACE_LAYOUT_PRESET_EVENT: 'acf:apply-workspace-layout-preset',
+      buildWorkspaceLayoutSnapshot: (id) => ({
+        presetId: id, sidebarCollapsed: false, railWidth: 256, inspectorOpen: true,
+        drawer: 'inspector', inspectorTab: 'overview', inspectorWidth: 360,
+        inspectorSubView: null, terminalOpen: false, terminalHeight: 220,
+      }),
+      inferWorkspaceLayoutPreset: () => null,
+      loadWorkspaceLayoutPreset: () => null,
+      saveWorkspaceLayoutPreset: () => true,
+      clearWorkspaceLayoutPreset: () => true,
+    },
   };
   const shellModule = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbenchShell.tsx'), shellDeps);
   const renderModule = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbenchRender.tsx'), {
@@ -357,7 +380,9 @@ const MORE_KEYS = [
     '../local-agent/components/SessionInspector': { __esModule: true, default: Stub },
     '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: Stub },
     '../local-agent/components/TerminalSessionPane': { __esModule: true, default: Stub },
+    '../components/WorkspaceLayoutPresetBar': shellDeps['../components/WorkspaceLayoutPresetBar'],
     '../local-agent/view-model': shellDeps['../local-agent/view-model'],
+    '../local-agent/conversation/selection-quote': { appendQuoteToDraft: (d, q) => (d ? `${d}\n\n${q}` : String(q ?? '')) },
     '../local-agent/conversation/background-works': { projectBackgroundWorks: () => ({ items: [], count: 0 }) },
     '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
     '../local-agent/workbench-empty': loadTsModule(resolve(here, 'workbench-empty.ts')),
@@ -365,6 +390,7 @@ const MORE_KEYS = [
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
     '../local-agent/components/shared': shellDeps['../local-agent/components/shared'],
+    '../local-agent/components/useLocalWorkbenchController': { getComposerDraftStore: () => ({ get: () => '' }) },
     '../local-agent/texts': { lt: (key) => key },
     './LocalWorkbenchShell': shellModule,
   });
@@ -400,6 +426,7 @@ const MORE_KEYS = [
     '../local-agent/components/RuntimeDock': { __esModule: true, default: Stub },
     '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: Stub },
     '../local-agent/components/TerminalSessionPane': { __esModule: true, default: Stub },
+    '../components/WorkspaceLayoutPresetBar': shellDeps['../components/WorkspaceLayoutPresetBar'],
     '../local-agent/components/useLocalWorkbenchController': {
       useLocalWorkbenchController: () => controller,
     },

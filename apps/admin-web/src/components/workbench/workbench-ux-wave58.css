@@ -1,0 +1,524 @@
+/* ============================================================================
+ * Wave 58 FE-9 — Selection Quote / `/btw` Floating Popover & Live Session
+ * Quick-Metrics Micro-Strip (inspired by R7 + R8 + R10)
+ *
+ * Components covered:
+ *   1. SelectionQuotePopover      (.acf-w58-quote-*)
+ *   2. WorkbenchQuickMetricsStrip (.acf-w58-metrics*, .acf-w58-metric-*, .acf-w58-profiler-btn)
+ *
+ * Design & Performance Guardrails:
+ *   - Paired `:root` + `html[data-theme='dark'], [data-theme='dark']` `--acf-*` tokens
+ *     ensuring WCAG AA contrast in both light and dark themes.
+ *   - Explicit non-layout `transition-property` on every transitioned rule
+ *     (`transform`, `opacity`, `background-color`, `border-color`, `color`,
+ *     `box-shadow` — NEVER `transition: all` or layout properties).
+ *   - GPU-composited `@keyframes` ONLY (`opacity` and `transform`).
+ *   - Zero layout shift (fixed-position popover portal, reserved single-line
+ *     min-height + `tabular-nums` + `contain: layout style` on metrics strip).
+ *   - Complete `@media (prefers-reduced-motion: reduce)` downgrade at bottom.
+ * ========================================================================== */
+
+:root {
+  /* ── Motion Tokens ─────────────────────────────────────────────────────── */
+  --acf-w58-dur-micro: 120ms;
+  --acf-w58-dur-fast: 165ms;
+  --acf-w58-dur-pop: 185ms;
+  --acf-w58-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --acf-w58-ease-std: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* ── Surface & Typography Tokens (Light) ───────────────────────────────── */
+  --acf-w58-ink: var(--cx-ink, var(--acf-color-text));
+  --acf-w58-ink-2: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-w58-ink-3: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  --acf-w58-border: var(--cx-border, var(--acf-color-border));
+  --acf-w58-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-w58-focus-ring: var(--acf-color-focus-ring);
+  --acf-w58-focus-halo: color-mix(in srgb, var(--acf-color-focus-ring) 26%, transparent);
+
+  /* ── Selection Quote Floating Popover (Light) ──────────────────────────── */
+  --acf-w58-popover-bg: color-mix(in srgb, var(--acf-color-surface) 94%, transparent);
+  --acf-w58-popover-border: color-mix(in srgb, var(--acf-color-border-strong) 82%, transparent);
+  --acf-w58-popover-shadow:
+    0 12px 28px -8px rgba(15, 23, 42, 0.2),
+    0 2px 6px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --acf-w58-popover-divider: color-mix(in srgb, var(--acf-color-border-strong) 72%, transparent);
+
+  --acf-w58-action-hover-bg: color-mix(in srgb, var(--acf-color-surface-raised) 88%, var(--acf-color-border));
+  --acf-w58-action-active-bg: color-mix(in srgb, var(--acf-color-surface-raised) 76%, var(--acf-color-border-strong));
+
+  --acf-w58-quote-primary-bg: var(--acf-color-accent-soft);
+  --acf-w58-quote-primary-border: var(--acf-color-accent-line);
+  --acf-w58-quote-primary-ink: var(--acf-color-primary);
+  --acf-w58-quote-primary-hover-bg: color-mix(in srgb, var(--acf-color-accent-soft) 72%, var(--acf-color-primary) 14%);
+
+  --acf-w58-btw-bg: color-mix(in srgb, var(--acf-color-info-bg) 78%, var(--acf-color-surface));
+  --acf-w58-btw-border: color-mix(in srgb, var(--acf-color-info-border) 82%, transparent);
+  --acf-w58-btw-ink: var(--acf-color-info-text);
+  --acf-w58-btw-hover-bg: var(--acf-color-info-bg);
+
+  --acf-w58-copied-bg: var(--acf-color-success-bg);
+  --acf-w58-copied-border: var(--acf-color-success-border);
+  --acf-w58-copied-ink: var(--acf-color-success-text);
+
+  /* ── Quick-Metrics Micro-Strip (Light) ─────────────────────────────────── */
+  --acf-w58-strip-bg: color-mix(in srgb, var(--acf-color-surface-raised) 68%, var(--acf-color-surface));
+  --acf-w58-strip-border: color-mix(in srgb, var(--acf-color-border) 85%, transparent);
+  --acf-w58-pill-bg: color-mix(in srgb, var(--acf-color-surface) 92%, var(--acf-color-surface-raised));
+  --acf-w58-pill-border: color-mix(in srgb, var(--acf-color-border) 90%, transparent);
+  --acf-w58-pill-hover-border: var(--acf-color-border-strong);
+
+  /* Emerald cache hit >= 50% (WCAG AA > 7:1 contrast) */
+  --acf-w58-cache-high-bg: color-mix(in srgb, var(--acf-color-success-bg) 92%, #d1fae5);
+  --acf-w58-cache-high-border: color-mix(in srgb, var(--acf-color-success-border) 86%, #34d399);
+  --acf-w58-cache-high-ink: #065f46;
+
+  /* Tool health degraded accent */
+  --acf-w58-tool-warn-bg: var(--acf-color-warning-bg);
+  --acf-w58-tool-warn-border: var(--acf-color-warning-border);
+  --acf-w58-tool-warn-ink: var(--acf-color-warning-text);
+
+  /* Live running dot */
+  --acf-w58-live-dot: var(--acf-color-info);
+
+  /* Profiler quick-click micro-button */
+  --acf-w58-profiler-bg: var(--acf-color-surface);
+  --acf-w58-profiler-border: var(--acf-color-border-strong);
+  --acf-w58-profiler-ink: var(--acf-color-text-secondary);
+  --acf-w58-profiler-hover-bg: var(--acf-color-accent-soft);
+  --acf-w58-profiler-hover-border: var(--acf-color-accent-line);
+  --acf-w58-profiler-hover-ink: var(--acf-color-primary);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  /* ── Surface & Typography Tokens (Dark) ────────────────────────────────── */
+  --acf-w58-ink: var(--cx-ink, var(--acf-color-text));
+  --acf-w58-ink-2: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-w58-ink-3: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  --acf-w58-border: var(--cx-border, var(--acf-color-border));
+  --acf-w58-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-w58-focus-ring: var(--acf-color-link);
+  --acf-w58-focus-halo: color-mix(in srgb, var(--acf-color-link) 36%, transparent);
+
+  /* ── Selection Quote Floating Popover (Dark) ───────────────────────────── */
+  --acf-w58-popover-bg: color-mix(in srgb, var(--acf-color-surface-raised) 92%, #0b1120);
+  --acf-w58-popover-border: color-mix(in srgb, var(--acf-color-border-strong) 86%, rgba(148, 163, 184, 0.25));
+  --acf-w58-popover-shadow:
+    0 16px 38px -8px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(148, 163, 184, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --acf-w58-popover-divider: color-mix(in srgb, var(--acf-color-border-strong) 80%, transparent);
+
+  --acf-w58-action-hover-bg: color-mix(in srgb, var(--acf-color-surface) 74%, rgba(148, 163, 184, 0.22));
+  --acf-w58-action-active-bg: color-mix(in srgb, var(--acf-color-surface) 60%, rgba(148, 163, 184, 0.3));
+
+  --acf-w58-quote-primary-bg: color-mix(in srgb, var(--acf-color-link) 18%, var(--acf-color-surface));
+  --acf-w58-quote-primary-border: color-mix(in srgb, var(--acf-color-link) 42%, var(--acf-color-border));
+  --acf-w58-quote-primary-ink: #93c5fd;
+  --acf-w58-quote-primary-hover-bg: color-mix(in srgb, var(--acf-color-link) 28%, var(--acf-color-surface));
+
+  --acf-w58-btw-bg: color-mix(in srgb, var(--acf-color-info) 16%, var(--acf-color-surface));
+  --acf-w58-btw-border: color-mix(in srgb, var(--acf-color-info) 38%, var(--acf-color-border));
+  --acf-w58-btw-ink: #bfdbfe;
+  --acf-w58-btw-hover-bg: color-mix(in srgb, var(--acf-color-info) 26%, var(--acf-color-surface));
+
+  --acf-w58-copied-bg: color-mix(in srgb, #10b981 18%, var(--acf-color-surface));
+  --acf-w58-copied-border: color-mix(in srgb, #34d399 44%, var(--acf-color-border));
+  --acf-w58-copied-ink: #6ee7b7;
+
+  /* ── Quick-Metrics Micro-Strip (Dark) ──────────────────────────────────── */
+  --acf-w58-strip-bg: color-mix(in srgb, var(--acf-color-surface) 84%, var(--acf-color-surface-raised));
+  --acf-w58-strip-border: color-mix(in srgb, var(--acf-color-border) 86%, transparent);
+  --acf-w58-pill-bg: color-mix(in srgb, var(--acf-color-surface-raised) 84%, var(--acf-color-surface));
+  --acf-w58-pill-border: color-mix(in srgb, var(--acf-color-border-strong) 62%, transparent);
+  --acf-w58-pill-hover-border: var(--acf-color-border-strong);
+
+  /* Emerald cache hit >= 50% (WCAG AA > 8:1 contrast on dark) */
+  --acf-w58-cache-high-bg: color-mix(in srgb, #10b981 16%, var(--acf-color-surface-raised));
+  --acf-w58-cache-high-border: color-mix(in srgb, #34d399 44%, var(--acf-color-border));
+  --acf-w58-cache-high-ink: #6ee7b7;
+
+  /* Tool health degraded accent */
+  --acf-w58-tool-warn-bg: color-mix(in srgb, #f59e0b 16%, var(--acf-color-surface-raised));
+  --acf-w58-tool-warn-border: color-mix(in srgb, #fbbf24 44%, var(--acf-color-border));
+  --acf-w58-tool-warn-ink: #fcd34d;
+
+  /* Live running dot */
+  --acf-w58-live-dot: var(--acf-color-link);
+
+  /* Profiler quick-click micro-button */
+  --acf-w58-profiler-bg: color-mix(in srgb, var(--acf-color-surface-raised) 88%, var(--acf-color-surface));
+  --acf-w58-profiler-border: color-mix(in srgb, var(--acf-color-border-strong) 78%, transparent);
+  --acf-w58-profiler-ink: var(--acf-color-text-secondary);
+  --acf-w58-profiler-hover-bg: color-mix(in srgb, var(--acf-color-link) 20%, var(--acf-color-surface-raised));
+  --acf-w58-profiler-hover-border: color-mix(in srgb, var(--acf-color-link) 48%, var(--acf-color-border));
+  --acf-w58-profiler-hover-ink: #93c5fd;
+}
+
+/* ============================================================================
+ * GPU-Composited Keyframes (strictly `opacity` + `transform`)
+ * ========================================================================== */
+
+@keyframes acf-w58-popover-enter-above {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-w58-popover-enter-below {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-w58-live-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+/* ============================================================================
+ * 1. SelectionQuotePopover (.acf-w58-quote-*)
+ * ========================================================================== */
+
+.acf-w58-quote-popover {
+  position: fixed;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--acf-w58-popover-border);
+  background-color: var(--acf-w58-popover-bg);
+  box-shadow: var(--acf-w58-popover-shadow);
+  color: var(--acf-w58-ink);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  user-select: none;
+  white-space: nowrap;
+  pointer-events: auto;
+  will-change: transform, opacity;
+  animation: acf-w58-popover-enter-above var(--acf-w58-dur-pop) var(--acf-w58-ease-out) both;
+}
+
+.acf-w58-quote-popover[data-placement='below'] {
+  animation-name: acf-w58-popover-enter-below;
+}
+
+.acf-w58-quote-action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--acf-w58-ink);
+  font-family: var(--acf-font-family-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition-property: transform, opacity, background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-w58-dur-micro);
+  transition-timing-function: var(--acf-w58-ease-std);
+}
+
+.acf-w58-quote-action:hover {
+  background-color: var(--acf-w58-action-hover-bg);
+}
+
+.acf-w58-quote-action:active {
+  background-color: var(--acf-w58-action-active-bg);
+  transform: scale(0.97);
+}
+
+.acf-w58-quote-action:focus-visible {
+  outline: 2px solid var(--acf-w58-focus-ring);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--acf-w58-focus-halo);
+}
+
+.acf-w58-quote-action--primary {
+  background-color: var(--acf-w58-quote-primary-bg);
+  border-color: var(--acf-w58-quote-primary-border);
+  color: var(--acf-w58-quote-primary-ink);
+  font-weight: 600;
+}
+
+.acf-w58-quote-action--primary:hover {
+  background-color: var(--acf-w58-quote-primary-hover-bg);
+}
+
+.acf-w58-quote-action--btw {
+  background-color: var(--acf-w58-btw-bg);
+  border-color: var(--acf-w58-btw-border);
+  color: var(--acf-w58-btw-ink);
+}
+
+.acf-w58-quote-action--btw:hover {
+  background-color: var(--acf-w58-btw-hover-bg);
+}
+
+.acf-w58-quote-action--copied {
+  background-color: var(--acf-w58-copied-bg);
+  border-color: var(--acf-w58-copied-border);
+  color: var(--acf-w58-copied-ink);
+}
+
+.acf-w58-quote-action-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  opacity: 0.92;
+}
+
+.acf-w58-quote-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background-color: var(--acf-w58-popover-divider);
+  flex-shrink: 0;
+}
+
+.acf-w58-quote-caret {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background-color: var(--acf-w58-popover-bg);
+  border-right: 1px solid var(--acf-w58-popover-border);
+  border-bottom: 1px solid var(--acf-w58-popover-border);
+  pointer-events: none;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.acf-w58-quote-popover[data-placement='above'] .acf-w58-quote-caret {
+  bottom: -5px;
+}
+
+.acf-w58-quote-popover[data-placement='below'] .acf-w58-quote-caret {
+  top: -5px;
+  transform: translateX(-50%) rotate(225deg);
+}
+
+/* ============================================================================
+ * 2. WorkbenchQuickMetricsStrip (.acf-w58-metrics*)
+ * ========================================================================== */
+
+.acf-w58-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--acf-w58-strip-border);
+  background-color: var(--acf-w58-strip-bg);
+  color: var(--acf-w58-ink-2);
+  font-family: var(--acf-font-family-body);
+  font-size: 11.5px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  flex-shrink: 0;
+  contain: layout style;
+}
+
+.acf-w58-metrics-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  flex: 1 1 auto;
+}
+
+.acf-w58-metrics-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.acf-w58-metrics-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--acf-w58-live-dot);
+  flex-shrink: 0;
+  animation: acf-w58-live-dot-pulse 1.8s var(--acf-w58-ease-std) infinite;
+}
+
+.acf-w58-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w58-pill-border);
+  background-color: var(--acf-w58-pill-bg);
+  color: var(--acf-w58-ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--acf-w58-dur-fast);
+  transition-timing-function: var(--acf-w58-ease-std);
+}
+
+.acf-w58-metric-pill:hover {
+  border-color: var(--acf-w58-pill-hover-border);
+}
+
+.acf-w58-metric-pill--cache-high {
+  background-color: var(--acf-w58-cache-high-bg);
+  border-color: var(--acf-w58-cache-high-border);
+  color: var(--acf-w58-cache-high-ink);
+}
+
+.acf-w58-metric-pill--cache-high .acf-w58-metric-val,
+.acf-w58-metric-pill--cache-high .acf-w58-metric-label {
+  color: var(--acf-w58-cache-high-ink);
+}
+
+.acf-w58-metric-pill--tool-warn {
+  background-color: var(--acf-w58-tool-warn-bg);
+  border-color: var(--acf-w58-tool-warn-border);
+  color: var(--acf-w58-tool-warn-ink);
+}
+
+.acf-w58-metric-pill--tool-warn .acf-w58-metric-val,
+.acf-w58-metric-pill--tool-warn .acf-w58-metric-label {
+  color: var(--acf-w58-tool-warn-ink);
+}
+
+.acf-w58-metric-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.acf-w58-metric-label {
+  color: var(--acf-w58-ink-3);
+  font-weight: 500;
+}
+
+.acf-w58-metric-val {
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--acf-w58-ink);
+}
+
+.acf-w58-profiler-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w58-profiler-border);
+  background-color: var(--acf-w58-profiler-bg);
+  color: var(--acf-w58-profiler-ink);
+  font-family: var(--acf-font-family-body);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition-property: transform, opacity, background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-w58-dur-micro);
+  transition-timing-function: var(--acf-w58-ease-std);
+}
+
+.acf-w58-profiler-btn:hover {
+  background-color: var(--acf-w58-profiler-hover-bg);
+  border-color: var(--acf-w58-profiler-hover-border);
+  color: var(--acf-w58-profiler-hover-ink);
+}
+
+.acf-w58-profiler-btn:active {
+  transform: scale(0.97);
+}
+
+.acf-w58-profiler-btn:focus-visible {
+  outline: 2px solid var(--acf-w58-focus-ring);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--acf-w58-focus-halo);
+}
+
+/* ============================================================================
+ * Responsive Narrow-Width Collapse (Strict Single-Line, Zero CLS)
+ * ========================================================================== */
+
+@media (max-width: 780px) {
+  .acf-w58-metric-label {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .acf-w58-metric-pill--tertiary {
+    display: none;
+  }
+}
+
+@media (max-width: 460px) {
+  .acf-w58-metric-pill--secondary {
+    display: none;
+  }
+
+  .acf-w58-profiler-btn-text {
+    display: none;
+  }
+}
+
+/* ============================================================================
+ * Reduced-Motion Downgrade (WCAG 2.1 / prefers-reduced-motion)
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-w58-quote-popover,
+  .acf-w58-metrics-live-dot {
+    animation: none;
+  }
+
+  .acf-w58-quote-action,
+  .acf-w58-metric-pill,
+  .acf-w58-profiler-btn {
+    transition-duration: 0.01ms;
+    transition-delay: 0s;
+  }
+
+  .acf-w58-quote-action:active,
+  .acf-w58-profiler-btn:active {
+    transform: none;
+  }
+}

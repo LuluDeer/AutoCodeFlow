@@ -601,8 +601,10 @@ export interface LocalProviderProbeCandidate {
   id: string;
   baseUrl: string;
   model: string;
-  source: 'ollama' | 'lm-studio' | 'configured';
+  source: 'ollama' | 'lm-studio' | 'llama-cpp' | 'vllm' | 'configured';
   capability: LocalProviderProbeCapability;
+  /** 该端点 /models 往返耗时（ms）；非枚举属性以保持既有序列化/键白名单契约。 */
+  readonly latencyMs?: number;
 }
 
 export type ProbeFailureReason =
@@ -619,6 +621,19 @@ export interface LocalProviderProbeFailure {
 export interface LocalProviderProbeResult {
   candidates: LocalProviderProbeCandidate[];
   failures: LocalProviderProbeFailure[];
+  /** 各端点 /models 往返耗时（ms）；供混合模型选择器展示延迟徽标。 */
+  timings: LocalProviderProbeTiming[];
+  /** 整轮并发探测总耗时（ms）。 */
+  latencyMs: number;
+}
+
+export interface LocalProviderProbeTiming {
+  id: string;
+  source: LocalProviderProbeCandidate['source'];
+  baseUrl: string;
+  latencyMs: number;
+  ok: boolean;
+  modelCount: number;
 }
 
 export interface ProbeLocalProvidersOptions {
@@ -629,7 +644,7 @@ export interface ProbeLocalProvidersOptions {
   signal?: AbortSignal;
   /** 已有 provider 的 baseUrl；与内置端点重复的自动去重。 */
   baseUrls?: string[];
-  /** 每个端点最多取几个模型名，默认 3。 */
+  /** 每个端点最多取几个模型名，默认 20。 */
   maxModels?: number;
 }
 
@@ -638,10 +653,13 @@ const DEFAULT_PROBE_ENDPOINTS: ReadonlyArray<{
 }> = [
   { id: 'ollama', source: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1' },
   { id: 'lm-studio', source: 'lm-studio', baseUrl: 'http://127.0.0.1:1234/v1' },
+  { id: 'llama-cpp', source: 'llama-cpp', baseUrl: 'http://127.0.0.1:8080/v1' },
+  { id: 'vllm', source: 'vllm', baseUrl: 'http://127.0.0.1:8000/v1' },
 ];
 const MAX_PROBE_TIMEOUT_MS = 2000;
 const DEFAULT_PROBE_TIMEOUT_MS = 1500;
-const DEFAULT_MAX_PROBE_MODELS = 3;
+const DEFAULT_MAX_PROBE_MODELS = 20;
+const MAX_PROBE_MODELS = 64;
 
 /**
  * 规范化为 `<origin>/v1`：丢弃 query / fragment / userinfo（防 key 混进 URL），
@@ -719,11 +737,24 @@ async function probeEndpoint(
   opts: {
     timeoutMs: number; maxModels: number; fetchImpl: typeof fetch; signal?: AbortSignal;
   },
-): Promise<{ candidates: LocalProviderProbeCandidate[]; failure: LocalProviderProbeFailure | null }> {
+): Promise<{
+  candidates: LocalProviderProbeCandidate[];
+  failure: LocalProviderProbeFailure | null;
+  timing: LocalProviderProbeTiming;
+}> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
   const onOuterAbort = (): void => controller.abort();
   opts.signal?.addEventListener('abort', onOuterAbort, { once: true });
+  const startedAt = Date.now();
+  const timing = (ok: boolean, modelCount: number): LocalProviderProbeTiming => ({
+    id: endpoint.id,
+    source: endpoint.source,
+    baseUrl: endpoint.baseUrl,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    ok,
+    modelCount,
+  });
   try {
     // 只发 GET + Accept；本地端点空 key 可用，绝不构造 Authorization / api-key 头。
     const res = await opts.fetchImpl(`${endpoint.baseUrl}/models`, {
@@ -732,37 +763,83 @@ async function probeEndpoint(
       signal: controller.signal,
     });
     if (!res.ok) {
-      return { candidates: [], failure: probeFailure(endpoint.baseUrl, 'http-error', opts.timeoutMs, res.status) };
+      return {
+        candidates: [],
+        failure: probeFailure(endpoint.baseUrl, 'http-error', opts.timeoutMs, res.status),
+        timing: timing(false, 0),
+      };
     }
     let payload: unknown;
     try {
       payload = JSON.parse(await res.text());
     } catch {
-      return { candidates: [], failure: probeFailure(endpoint.baseUrl, 'invalid-response', opts.timeoutMs) };
+      return {
+        candidates: [],
+        failure: probeFailure(endpoint.baseUrl, 'invalid-response', opts.timeoutMs),
+        timing: timing(false, 0),
+      };
     }
     const body = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
     const models = modelNamesFrom(body.data ?? body.models, opts.maxModels);
     if (models.length === 0) {
-      return { candidates: [], failure: probeFailure(endpoint.baseUrl, 'no-models', opts.timeoutMs) };
+      return {
+        candidates: [],
+        failure: probeFailure(endpoint.baseUrl, 'no-models', opts.timeoutMs),
+        timing: timing(false, 0),
+      };
     }
-    return {
-      candidates: models.map((model, index) => ({
+    const roundTripMs = Math.max(1, Date.now() - startedAt);
+    const candidates = models.map((model, index) => {
+      const candidate: LocalProviderProbeCandidate = {
         // 首个模型用稳定短 id（重复探测幂等覆盖）；同端点多模型追加序号。
         id: index === 0 ? endpoint.id : `${endpoint.id}-${index + 1}`,
         baseUrl: endpoint.baseUrl,
         model,
         source: endpoint.source,
         capability: probeModelCapability(model),
-      })),
+      };
+      Object.defineProperty(candidate, 'latencyMs', {
+        value: roundTripMs,
+        enumerable: false,
+        configurable: true,
+      });
+      return candidate;
+    });
+    return {
+      candidates,
       failure: null,
+      timing: {
+        id: endpoint.id,
+        source: endpoint.source,
+        baseUrl: endpoint.baseUrl,
+        latencyMs: roundTripMs,
+        ok: true,
+        modelCount: models.length,
+      },
     };
   } catch (err) {
-    if (opts.signal?.aborted) return { candidates: [], failure: probeFailure(endpoint.baseUrl, 'cancelled', opts.timeoutMs) };
-    if (controller.signal.aborted) return { candidates: [], failure: probeFailure(endpoint.baseUrl, 'timeout', opts.timeoutMs) };
+    if (opts.signal?.aborted) {
+      return {
+        candidates: [],
+        failure: probeFailure(endpoint.baseUrl, 'cancelled', opts.timeoutMs),
+        timing: timing(false, 0),
+      };
+    }
+    if (controller.signal.aborted) {
+      return {
+        candidates: [],
+        failure: probeFailure(endpoint.baseUrl, 'timeout', opts.timeoutMs),
+        timing: timing(false, 0),
+      };
+    }
     // Node fetch 的 cause.code 为 ECONNREFUSED/ECONNRESET；无 cause 的 fetch failed
     // 同样按「连不上」归类。cause 不回显，避免任何内部细节外泄。
     void err;
-    return { candidates: [], failure: probeFailure(endpoint.baseUrl, 'connection-refused', opts.timeoutMs) };
+    return {
+      candidates: [],
+      failure: probeFailure(endpoint.baseUrl, 'connection-refused', opts.timeoutMs),
+      timing: timing(false, 0),
+    };
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener('abort', onOuterAbort);
@@ -773,10 +850,11 @@ async function probeEndpoint(
 export async function probeLocalProviders(
   options: ProbeLocalProvidersOptions = {},
 ): Promise<LocalProviderProbeResult> {
+  const probeStartedAt = Date.now();
   const rawTimeout = options.timeoutMs;
   const timeoutMs = Math.min(MAX_PROBE_TIMEOUT_MS,
     Math.max(50, typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : DEFAULT_PROBE_TIMEOUT_MS));
-  const maxModels = Math.min(8, Math.max(1,
+  const maxModels = Math.min(MAX_PROBE_MODELS, Math.max(1,
     typeof options.maxModels === 'number' && Number.isFinite(options.maxModels) ? options.maxModels : DEFAULT_MAX_PROBE_MODELS));
   const fetchImpl = options.fetchImpl ?? fetch;
 
@@ -800,6 +878,8 @@ export async function probeLocalProviders(
   return {
     candidates: settled.flatMap((r) => r.candidates),
     failures: settled.flatMap((r) => (r.failure ? [r.failure] : [])),
+    timings: settled.map((r) => r.timing),
+    latencyMs: Math.max(1, Date.now() - probeStartedAt),
   };
 }
 
@@ -821,6 +901,38 @@ export function registerProbeCandidate(
   });
 }
 
+/**
+ * 解析 `providerId/modelName` 选中的目标模型：
+ * `provider.model`（主模型）→ `provider.models` → `provider.modelConfigs` 键的并集；
+ * 命中即用该精确模型名，未命中回落主模型（旧引用 / 未知后缀保持既有行为）。
+ * 导出供单测钉住「选择次模型必须真正发给端点」。
+ */
+export function resolveProviderTargetModel(
+  provider: Pick<LocalAgentProviderRecord, 'model' | 'models' | 'modelConfigs'>,
+  requestedModel?: string,
+): string {
+  const primary = cleanModel(provider?.model);
+  const requested = cleanModel(requestedModel);
+  if (!requested) return primary;
+  if (requested === primary) return requested;
+  const candidates = new Set<string>();
+  if (primary) candidates.add(primary);
+  if (Array.isArray(provider?.models)) {
+    for (const item of provider.models) {
+      const name = cleanModel(item);
+      if (name) candidates.add(name);
+    }
+  }
+  if (provider?.modelConfigs && typeof provider.modelConfigs === 'object') {
+    for (const key of Object.keys(provider.modelConfigs)) {
+      const name = cleanModel(key);
+      if (name) candidates.add(name);
+    }
+  }
+  if (candidates.has(requested)) return requested;
+  return primary || requested;
+}
+
 /** 将 OpenAI 兼容响应收敛为 runtime.ts 的 LlmClient 返回形状。 */
 export function resolveProviderLlm(
   id: string,
@@ -828,12 +940,17 @@ export function resolveProviderLlm(
   opts: ResolveProviderOptions = {},
 ): LlmClient {
   const all = store.getLocalAgentProviders();
-  const mixed = typeof id === 'string' ? id.split('/', 2) : [];
-  const provider = all.find((p) => p.id === id && p.enabled !== false)
-    ?? all.find((p) => p.model === id && p.enabled !== false)
-    ?? (mixed.length === 2 ? all.find((p) => p.id === mixed[0] && p.enabled !== false) : undefined)
-    ?? (mixed.length === 2 ? all.find((p) => p.model === mixed[1] && p.enabled !== false) : undefined);
+  const rawId = typeof id === 'string' ? id.trim() : '';
+  const slashIndex = rawId.indexOf('/');
+  const providerPart = slashIndex > 0 ? rawId.slice(0, slashIndex) : rawId;
+  const requestedModel = slashIndex > 0 ? rawId.slice(slashIndex + 1) : '';
+  const provider = all.find((p) => p.id === rawId && p.enabled !== false)
+    ?? all.find((p) => p.id === providerPart && p.enabled !== false)
+    ?? all.find((p) => p.model === rawId && p.enabled !== false)
+    ?? (requestedModel ? all.find((p) => p.model === requestedModel && p.enabled !== false) : undefined);
   if (!provider) throw new Error('请先配置本地模型');
+  const targetModel = resolveProviderTargetModel(provider, requestedModel) || provider.model;
+  if (!targetModel) throw new Error('provider 未配置模型');
   const endpoint = chatCompletionsUrl(provider.baseUrl);
   if (!endpoint) throw new Error('provider baseUrl 非法');
 
@@ -851,7 +968,7 @@ export function resolveProviderLlm(
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const body: Record<string, unknown> = {
-          model: provider.model,
+          model: targetModel,
           messages: input.messages.map((m) => ({
             role: m.role,
             content: m.content,
@@ -859,7 +976,7 @@ export function resolveProviderLlm(
         };
         if (provider.temperature !== undefined) body.temperature = provider.temperature;
         if (provider.maxTokens !== undefined) body.max_tokens = provider.maxTokens;
-        Object.assign(body, reasoningRequestBodyFor(provider, provider.model, opts.reasoningEffortOverride));
+        Object.assign(body, reasoningRequestBodyFor(provider, targetModel, opts.reasoningEffortOverride));
 
         // R29：内置头为底 + 用户 headers 覆盖（Host/Content-Length/空值被丢弃，大小写不敏感去重）。
         // R30：先按读面规则剔除认证类头，存量数据里的旧 Authorization 不得覆盖 API Key 派生的 Bearer。

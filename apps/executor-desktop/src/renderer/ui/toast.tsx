@@ -55,6 +55,8 @@ const TONE_VISUALS: Record<ToastTone, ToneVisual> = {
 export interface ToastViewportProps {
   items: readonly ToastItem[];
   onDismiss: (id: string) => void;
+  onPause?: (id: string) => void;
+  onResume?: (id: string) => void;
   closeLabel: string;
   regionLabel?: string;
   className?: string;
@@ -64,6 +66,8 @@ export interface ToastViewportProps {
 export function ToastViewport({
   items,
   onDismiss,
+  onPause,
+  onResume,
   closeLabel,
   regionLabel,
   className,
@@ -90,6 +94,22 @@ export function ToastViewport({
             role="status"
             aria-live={item.tone === 'danger' ? 'assertive' : 'polite'}
             aria-atomic="true"
+            onMouseEnter={() => onPause?.(item.id)}
+            onMouseLeave={(event) => {
+              const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+              if (!activeEl || !event.currentTarget.contains(activeEl)) {
+                onResume?.(item.id);
+              }
+            }}
+            onFocus={() => onPause?.(item.id)}
+            onBlur={(event) => {
+              const nextTarget = event.relatedTarget as Node | null;
+              const stillFocused = Boolean(nextTarget && event.currentTarget.contains(nextTarget));
+              const stillHovered = Boolean(event.currentTarget.matches?.(':hover'));
+              if (!stillFocused && !stillHovered) {
+                onResume?.(item.id);
+              }
+            }}
             className={cn(
               'app-no-drag pointer-events-auto relative flex w-full gap-2.5 rounded-card',
               'border border-border-subtle bg-elevated p-3 text-fg-primary shadow-md',

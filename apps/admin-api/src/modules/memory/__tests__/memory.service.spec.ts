@@ -20,6 +20,7 @@ import {
   ROLE_MEMORY_PREDICATE,
   ROLE_MEMORY_SEARCH_COUNT_SQL,
   ROLE_MEMORY_SEARCH_SQL,
+  TEAM_MEMORY_PREDICATE,
   MemoryService,
   TASK_MEMORY_INSERT_SQL,
   TASK_MEMORY_LIST_COUNT_SQL,
@@ -93,6 +94,17 @@ describe("MemoryService · role 读面授权与 SQL 谓词", () => {
       ROLE_MEMORY_SEARCH_COUNT_SQL,
     ]) {
       expect(sql).toContain(ROLE_MEMORY_PREDICATE);
+    }
+  });
+
+  it("审阅门：各召回谓词只认 active，不纳入 pending_review", () => {
+    for (const predicate of [
+      TEAM_MEMORY_PREDICATE,
+      ROLE_MEMORY_PREDICATE,
+      TASK_MEMORY_PREDICATE,
+    ]) {
+      expect(predicate).toMatch(/"status"\s*=\s*'active'/);
+      expect(predicate).not.toContain("pending_review");
     }
   });
 

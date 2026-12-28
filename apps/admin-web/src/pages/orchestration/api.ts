@@ -39,6 +39,134 @@ export type RunRow = Pick<RunDto, 'id' | 'graphId' | 'traceId' | 'createdAt'> & 
   status: RunDto['state'];
 };
 
+/**
+ * P1-4 · run 读面「在等谁、等多久」（`waitingOn` / `waitingNodes`）。
+ *
+ * ## 现在是合同派生，不再手写
+ * 这两个字段已进 openapi（`OrchestrationRunDto.waitingOn` / `waitingNodes`，
+ * 元素类型 `OrchestrationRunWaitingOnDto` / `OrchestrationWaitingNodeDto`），
+ * 本模块只给生成类型起短名，字段名与可选性以后端契约为准；手写镜像一并退场，
+ * 免得同一份形状出现两个定义（一处 `string | null`、一处 `string | null |
+ * undefined`）。调用方签名不变。
+ *
+ * ## 与会话侧 `waitingKind` 不是同一个枚举（硬约束）
+ * 这里是**编排侧精化词表** `waitingOnKind`（5 值）；会话侧读面的是
+ * `waitingKind: 'approval' | 'auto_resume' | 'other'`。两者名字相近、值域不同，
+ * 后端 `toSessionWaitingKind` 负责把这边收敛回去。前端**不得**把同一份联合类型
+ * 同时用在两个字段上，也不得把会话侧三值喂进等待面板。
+ *
+ * ## 空值与未知
+ * 两个字段整体可选：滚动升级窗口里老后端不返回它们，「缺省」必须读作「没有等待
+ * 信息」，不能读成「没有人在等」。`since` / `slaAt` 后端明确「未知 ⇒ null
+ * （不编造）」，且在合同里是可选键，渲染层因此必须同时兜住 null 与 undefined
+ * （见 `components/WaitingOnPanel.tsx` 的空值分支）。
+ */
+export type WaitingOnKind = Schemas['OrchestrationWaitingNodeDto']['waitingOnKind'];
+
+/** `waitingNodes[]` 元素：单个正在等待的节点实例（只读派生，不落库）。 */
+export type WaitingNode = Schemas['OrchestrationWaitingNodeDto'];
+
+/**
+ * run 级等待摘要：等于 `waitingNodes` 里最该被看到的那个节点。
+ * 比 `WaitingNode` 多 `waitingNodeCount`（含主等待节点），所以「共 N 个在等」
+ * 直接取它，不靠 `waitingNodes.length` 猜。
+ */
+export type RunWaitingOn = Schemas['OrchestrationRunWaitingOnDto'];
+
+/**
+ * run 详情读模型。
+ *
+ * 合同里没有单独的 detail DTO：`OrchestrationRunDto` 已带两个等待字段，所以
+ * `RunDetail` 现在与 `RunDto` 等价。保留这个名字是因为调用方语义上是「详情」
+ * （`getRun` 的返回、`RunTracePanel` 的 prop），将来后端若拆出 detail DTO 只需
+ * 改这一行；所有把详情当 `RunDto` 用的既有调用方无需改动。
+ */
+export type RunDetail = RunDto;
+
+// ── W43-D · run overview 聚合概览（各段独立降级）─────────────────────────────
+
+/** 单段降级信封：`status=ok` 取数成功；`degraded` 时 `data` 为 null，`reason` 为受控短码。 */
+export interface OverviewSegment<T> {
+  status: 'ok' | 'degraded';
+  reason: string | null;
+  data: T | null;
+}
+
+/** agent_run 本体投影。 */
+export interface RunOverviewRunSummary {
+  id: string;
+  nodeRunId: string | null;
+  workItemId: string | null;
+  employeeId: string | null;
+  cloneId: string | null;
+  sessionId: string | null;
+  threadId: string | null;
+  attempt: number;
+  state: string;
+  errorCode: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface RunOverviewSessionSummary {
+  id: string;
+  title: string | null;
+  status: string;
+  kind: string;
+  createdAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface RunOverviewToolCallSummary {
+  total: number;
+  byStatus: Record<string, number>;
+  byTier: Record<string, number>;
+}
+
+export interface RunOverviewWorkItemSummary {
+  id: string;
+  state: string;
+  source: string;
+  priority: number;
+  employeeId: string | null;
+  cloneId: string | null;
+  primary: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface RunOverviewArtifactSummary {
+  id: string;
+  path: string;
+  display: string | null;
+  source: string;
+  added: number;
+  deleted: number;
+  binary: boolean;
+  turnSeq: number;
+  createdAt: string | null;
+}
+
+export interface RunOverviewCostSummary {
+  stepCount: number;
+  tokensIn: number;
+  tokensOut: number;
+  costMicroUsd: string | null;
+  pricedStepCount: number;
+  unpricedStepCount: number;
+}
+
+/** GET /runs/:runId/overview 响应：run 本体 + 五个独立降级分段。 */
+export interface RunOverviewResponse {
+  run: RunOverviewRunSummary;
+  session: OverviewSegment<RunOverviewSessionSummary>;
+  toolCalls: OverviewSegment<RunOverviewToolCallSummary>;
+  workItems: OverviewSegment<RunOverviewWorkItemSummary[]>;
+  artifacts: OverviewSegment<RunOverviewArtifactSummary[]>;
+  cost: OverviewSegment<RunOverviewCostSummary>;
+}
+
 export interface PageResult<T> {
   data: T[];
   total: number;
@@ -147,14 +275,23 @@ export const orchestrationApi = {
     ) as Promise<RunDto>,
   listRuns: (params: ListParams, signal?: AbortSignal) =>
     fetchPage<RunRow>('/orchestration-runs', params, signal),
+  /**
+   * run 详情。响应含 Wave 35 新增的 `waitingOn` / `waitingNodes`（老后端缺省
+   * 这两键，见 `RunDetail` 注释）；`RunDetail` 仍是 `RunDto` 的子类型。
+   */
   getRun: (id: string, signal?: AbortSignal) =>
     client.get(`/orchestration-runs/${encodeURIComponent(id)}`, {
       ...(signal ? { signal } : {}),
-    }) as Promise<RunDto>,
+    }) as Promise<RunDetail>,
   getTrace: (id: string, signal?: AbortSignal) =>
     client.get(`/orchestration-runs/${encodeURIComponent(id)}/trace`, {
       ...(signal ? { signal } : {}),
     }) as Promise<TraceSpan[]>,
+  /** W43-D · 一次 run 一张图：聚合会话 / 工具调用计数 / 工作项 / 产物 / 成本，各段独立降级。 */
+  getRunOverview: (runId: string, signal?: AbortSignal) =>
+    client.get(`/runs/${encodeURIComponent(runId)}/overview`, {
+      ...(signal ? { signal } : {}),
+    }) as Promise<RunOverviewResponse>,
   /** 非根节点实例建行（幂等；201 返回 OrchestrationNodeRunDto，不做乐观更新）。 */
   createNodeRun: (runId: string, payload: CreateNodeRunPayload): Promise<NodeRun> =>
     client.post(

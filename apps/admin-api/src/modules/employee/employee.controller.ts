@@ -28,6 +28,7 @@ import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeService } from "./employee.service";
+import type { Employee, EmployeeStatus } from "./entities/employee.entity";
 import { EmployeeVersionService } from "./employee-version.service";
 import { EmployeeUsageService } from "./employee-usage.service";
 import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.service";
@@ -70,10 +71,39 @@ const EMPLOYEE_USAGE_EXPORT_AUDIT_ACTION = "employee.usage.export";
 const EMPLOYEE_AUDIT_RESOURCE = "employee";
 
 /**
+ * 非 ADMIN 的员工列表窄投影（r72 §6.2 第 2 条）。
+ *
+ * 非管理员读名册只有一个理由：填员工下拉。仓里三处非 ADMIN 路由都只取
+ * `id` + `name` —— `/inbox` 主动汇报面板、`/employee-delegations` 发起委派、
+ * `/bulk-ops` 改派动作。故非 ADMIN 只返回 `{id, name, status}`；岗位 / 项目归属 /
+ * 主管 / 职级 / 创建人 / 当前版本引用（可再经 `GET /employees/:id/versions/:vid`
+ * 读到配置快照）一律不外泄。
+ *
+ * 不按 grant 收窄列表：`EmployeeDelegationService.propose` 只对**发起方**校验
+ * grant（`assertCanPropose`），接收方候选本来就跨员工（接收时才由
+ * `assertCanReceive` 校验接收人自己的 grant）。按 grant 收窄会把委派目标候选清空。
+ */
+interface EmployeePickerItemDto {
+  id: string;
+  name: string;
+  status: EmployeeStatus;
+}
+
+function toEmployeePickerItemDto(employee: Employee): EmployeePickerItemDto {
+  return { id: employee.id, name: employee.name, status: employee.status };
+}
+
+/**
  * 切片 A：数字员工管理面。路由前缀 /api/employees（全局前缀 `api`）。
  *
- * 鉴权口径与 application.controller.ts 一致：类级 JwtAuthGuard；写面端点
- * `@Roles(UserRole.ADMIN)`；读面任意已认证用户。不自造 guard。
+ * 鉴权口径与 application.controller.ts 一致（不自造 guard）：
+ *  · 写面端点 `@Roles(UserRole.ADMIN)`；
+ *  · 名册 / 组织面读端点（`org-tree`、`:id/reports`）同样 `@Roles(UserRole.ADMIN)` ——
+ *    它们的消费者只有 ADMIN 路由：`/employees/:id` 的 `EmployeeOrgTab`，以及
+ *    `/workbench?view=cockpit` 的 `OrgPanel`（`CockpitPage` 对非 ADMIN 直接渲染
+ *    `cockpit-forbidden`，面板根本不挂载）。
+ *  · `GET /employees` 保留登录用户可读（`@Roles(ADMIN, USER)`）以满足上述三条
+ *    非 ADMIN 下拉，但非 ADMIN 只拿到 {@link EmployeePickerItemDto} 窄投影。
  */
 @ApiTags("Employee")
 @ApiBearerAuth()
@@ -98,19 +128,27 @@ export class EmployeeController {
   ) {}
 
   @Get()
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "获取员工列表（projectId / status / page / pageSize）",
   })
   @ApiOkResponse({ type: EmployeePageDto })
-  async findAll(@Query() query: ListEmployeesQueryDto) {
+  async findAll(
+    @Query() query: ListEmployeesQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
     const result = await this.employeeService.findAll({
       projectId: query.projectId,
       status: query.status,
       page: query.page,
       pageSize: query.pageSize,
     });
+    const data =
+      user.role === UserRole.ADMIN
+        ? result.data.map(toEmployeeListItemDto)
+        : result.data.map(toEmployeePickerItemDto);
     return {
-      data: result.data.map(toEmployeeListItemDto),
+      data,
       total: result.total,
       page: result.page,
       pageSize: result.pageSize,
@@ -129,6 +167,7 @@ export class EmployeeController {
   }
 
   @Get("org-tree")
+  @Roles(UserRole.ADMIN)
   @ApiOperation({
     summary: "获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC）",
   })
@@ -138,6 +177,7 @@ export class EmployeeController {
   }
 
   @Get(":id/reports")
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: "获取员工的直接下级列表（grade DESC / name ASC）" })
   @ApiOkResponse({ type: [EmployeeResponseDto] })
   @ApiNotFoundResponse({ description: "EMPLOYEE_NOT_FOUND：员工不存在" })

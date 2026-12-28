@@ -11,6 +11,7 @@ import ScopeBar from './ScopeBar';
 import SettingsNav from './SettingsNav';
 import SettingsFooter from './SettingsFooter';
 import GeneralSection from './GeneralSection';
+import KbSyncSection from './KbSyncSection';
 import AppearanceSection from './AppearanceSection';
 import ShortcutSettingsSection from './ShortcutSettingsSection';
 import ConnectionSection from './ConnectionSection';
@@ -76,19 +77,21 @@ function ConnectionStatusPill({ state }: { state: ReturnType<typeof useConfigSta
 /**
  * AutoCodeFlow 桌面端设置工作区：
  * - 左列与外壳侧栏同构：贴窗口最左、共享持久化宽度、顶部品牌头与标题栏齐平
- * - 右侧清爽内容列（模型供应商双栏宽 960px，其余阅读列 780px）
+ * - 普通表单限制阅读宽度；模型供应商和资源管理沿用可用空间
  * - 偏好开关即时保存；运维/网络/校验项通过底部悬浮保存岛显式确认
  */
 export default function SettingsPage({
+  active: pageActive = true,
   sidebarWidth,
   onSidebarWidthResize,
   onSidebarWidthReset,
 }: {
+  active?: boolean;
   sidebarWidth?: number;
   onSidebarWidthResize?: (delta: number) => void;
   onSidebarWidthReset?: () => void;
 }) {
-  const state = useConfigState();
+  const state = useConfigState(pageActive);
   const chrome = useShellChrome();
   const scope = useSettingsScope(state.t);
   const { t, active } = state;
@@ -144,8 +147,11 @@ export default function SettingsPage({
         />
       <div className="cfg-body relative flex min-h-0 min-w-0 flex-1 flex-col bg-subtle/35">
         <div
+          key={active}
+          role="region"
+          aria-labelledby="settings-section-title"
           className={cn(
-            'cfg-scroll flex min-h-0 flex-1 flex-col',
+            'cfg-scroll acf-fade-up flex min-h-0 flex-1 flex-col',
             isFullHeightPane ? 'overflow-hidden' : 'overflow-y-auto',
           )}
           ref={(node) => {
@@ -158,13 +164,13 @@ export default function SettingsPage({
         >
           <div
             className={cn(
-              'cfg-scroll-inner flex w-full flex-col gap-5 px-6 pt-6 lg:px-10',
-              isFullHeightPane ? 'min-h-0 flex-1 pb-6' : 'min-h-full pb-24',
+              'cfg-scroll-inner mx-auto flex w-full flex-col gap-5 px-6 pt-6 lg:px-10',
+              isFullHeightPane ? 'min-h-0 flex-1 pb-6' : 'min-h-full max-w-[920px] pb-24',
             )}
           >
-            <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-border-subtle pb-4">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <h1 className="text-ui-xl font-semibold tracking-tight text-fg-primary">
+                <h1 id="settings-section-title" className="text-ui-xl font-semibold tracking-tight text-fg-primary">
                   {t(activeView.labelKey)}
                 </h1>
                 <p className="mt-1 text-ui-sm text-fg-muted">
@@ -200,7 +206,13 @@ export default function SettingsPage({
               </div>
             )}
 
-            {active === 'general' && <GeneralSection state={state} />}
+            {active === 'general' && (
+              <>
+                <GeneralSection state={state} />
+                {/* W42 DESK-3：本机文件夹 → 知识库同步（自带标题/说明分组）。 */}
+                <KbSyncSection locale={state.locale} />
+              </>
+            )}
             {active === 'appearance' && <AppearanceSection state={state} />}
             {active === 'shortcuts' && <ShortcutSettingsSection state={state} />}
             {active === 'models' && <ModelsSection state={state} />}

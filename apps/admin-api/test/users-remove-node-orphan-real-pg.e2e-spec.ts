@@ -43,6 +43,18 @@ import { ApiKey } from "../src/modules/api-keys/entities/api-key.entity";
 import { ProjectMember } from "../src/modules/project/entities/project-member.entity";
 import { Node } from "../src/modules/node/entities/node.entity";
 import { UsersService } from "../src/modules/users/users.service";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -235,6 +247,18 @@ beforeAll(async () => {
   // Phase 1 4b：生产态迁移 214——personal+orphaned/revoked 允许 owner NULL。
   await new FixNodeOwnerProfileCheck1790000000214().up(qr);
 
+  await new AddUserDepartmentAndCostSnapshots1790000000378().up(qr);
+  await new AddEmployeeAppointmentsAndLifecycle1790000000382().up(qr);
+  await new AddMemoryEpisodeKind1790000000260().up(qr);
+  await new AddMemoryImportanceAndStatus1790000000288().up(qr);
+  await new AddMemoryPendingReviewStatus1790000000291().up(qr);
+  await new AddMemoryVitality1790000000341().up(qr);
+  await new AddAgentSessionAssignedToUser1790000000376().up(qr);
+  await new AddAgentSessionAutoResumeCount1790000000074().up(qr);
+  await new AddAgentContextFoldLedger1790000000086().up(qr);
+  await new AddBacklogReenqueueCount1790000000099().up(qr);
+  await new AddSubagentTimeoutAt1790000000337().up(qr);
+  await new AddAgentSessionTitleMeta1790000000347().up(qr);
   await seedUser(USER_WITH_NODES, "r286-delete-with-nodes");
   await seedUser(USER_WITHOUT_NODES, "r286-delete-no-nodes");
   await seedUser(USER_WITH_SHARED, "r286-delete-shared");

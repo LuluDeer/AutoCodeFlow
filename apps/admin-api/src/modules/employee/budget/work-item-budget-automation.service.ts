@@ -9,6 +9,7 @@ import {
   amountRuToUnits,
   formatAmountRu,
 } from "./budget.util";
+import { parseCostEventScope } from "./cost-event-scope";
 import { EmployeeBudgetService } from "./employee-budget.service";
 import { EmployeeCostEventDto } from "./dto/work-item-budget-automation.dto";
 
@@ -43,7 +44,7 @@ function toEventDto(row: CostEventRow): EmployeeCostEventDto {
       : new Date(String(row.created_at)).toISOString();
   return {
     id: row.id,
-    scope: row.scope,
+    scope: parseCostEventScope(row.scope),
     scopeId: row.scope_id,
     workItemId: row.work_item_id,
     amountRu: amountRuToNumber(units),

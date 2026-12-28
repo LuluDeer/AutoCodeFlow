@@ -64,21 +64,21 @@ function px(value: string): number | null {
 }
 
 const SYSTEM_CSS_PATH = join(__dirname, '..', 'styles', 'system-pages-v5.css');
+const SETTINGS_CSS_PATH = join(__dirname, '..', 'pages', 'settings', 'settings-page.css');
 const WRAP_MEDIA = 'max-width: 819px';
 
-function wrapDeclarations(): Declared[] {
-  if (!existsSync(SYSTEM_CSS_PATH)) throw new Error(`缺 ${SYSTEM_CSS_PATH}（扫描面塌方）`);
-  const root = parse(readFileSync(SYSTEM_CSS_PATH, 'utf8'));
+function wrapDeclarations(path: string, ruleName: string, condition: string): Declared[] {
+  const root = parse(readFileSync(path, 'utf8'));
   const found: Declared[] = [];
-  root.walkAtRules('media', (at: AtRule) => {
-    if (!at.params.replace(/\s+/g, ' ').includes(WRAP_MEDIA)) return;
+  root.walkAtRules(ruleName, (at: AtRule) => {
+    if (at.params.replace(/\s+/g, ' ') !== condition) return;
     at.walkRules((rule: Rule) => {
       rule.walkDecls((decl) => {
         found.push({ selector: rule.selector.replace(/\s+/g, ' '), prop: decl.prop, value: decl.value.trim() });
       });
     });
   });
-  if (found.length === 0) throw new Error(`@media (${WRAP_MEDIA}) 内解析出 0 条声明（结构红）`);
+  if (found.length === 0) throw new Error(`@${ruleName} ${condition} 内解析出 0 条声明（结构红）`);
   return found;
 }
 
@@ -121,29 +121,19 @@ describe('移动端控件尺寸契约（390px 真栈回归）', () => {
   });
 });
 
-describe('窄屏折行 Tabs：激活下划线必须落在 active tab 自身', () => {
-  const decls = wrapDeclarations();
-
-  it('settings / notifications 的 ink-bar 在 ≤819px 隐藏（antd 按单行测量会错行）', () => {
-    for (const selector of [
-      '.sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar',
-      '.sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar',
-    ]) {
-      const rule = hasSelector(decls, selector, 'display');
-      expect(rule, `缺 ${selector} 的 display 规则`).toBeTruthy();
-      expect(rule!.value).toBe('none');
-    }
+describe.each([
+  { tabs: '.sysset-tabs', decls: wrapDeclarations(SETTINGS_CSS_PATH, 'container', 'settings (max-width: 900px)'), color: 'var(--acf-color-link)' },
+  { tabs: '.sysnotif-tabs', decls: wrapDeclarations(SYSTEM_CSS_PATH, 'media', `(${WRAP_MEDIA})`), color: 'var(--cx-accent)' },
+])('窄屏折行 $tabs：激活下划线必须落在 active tab 自身', ({ tabs, decls, color }) => {
+  const nav = `${tabs}.ant-tabs > .ant-tabs-nav`;
+  it('禁用按单行测量的 ink-bar，并允许列表折行', () => {
+    expect(hasSelector(decls, `${nav} .ant-tabs-ink-bar`, 'display')?.value).toBe('none');
+    expect(hasSelector(decls, `${nav} .ant-tabs-nav-list`, 'flex-wrap')?.value).toBe('wrap');
   });
 
   it('active tab 用 box-shadow 画 2px 下划线（折行时跟随自身行）', () => {
-    for (const selector of [
-      '.sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active',
-      '.sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active',
-    ]) {
-      const rule = hasSelector(decls, selector, 'box-shadow');
-      expect(rule, `缺 ${selector} 的 box-shadow 规则`).toBeTruthy();
-      expect(rule!.value).toContain('inset 0 -2px 0');
-      expect(rule!.value).toContain('var(--cx-accent)');
-    }
+    const rule = hasSelector(decls, `${nav} .ant-tabs-tab.ant-tabs-tab-active`, 'box-shadow');
+    expect(rule?.value).toContain('inset 0 -2px 0');
+    expect(rule?.value).toContain(color);
   });
 });

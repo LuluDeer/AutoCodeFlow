@@ -1,5 +1,5 @@
 /** ALLOW: L-BRIDGE 字段白名单新增 forkSession/revertFile/projectLocalStep.stepId 投影与会话生命周期通道，非注释行 928>900；拆分桥面属独立任务。 */
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 // R102-A1：桥形参归一（fail-closed）。签名只是类型声明，运行时可以是任何形状
 // ——主进程的 sender 闸只校验 frame，不校验参数，所以这里先收成
 // string / number / boolean 再投递（理由见 bridge-args.ts 文件头）。
@@ -34,12 +34,20 @@ ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
   switchTabBuffer.push(raw);
 });
 
+// Quick-Ask 冷启动展开的「早到消息」缓冲（与 switchTabBuffer 同构）：
+// 主窗首次创建时主进程在 did-finish-load 后立即推送 quick-ask:expand，可能早于 React
+// 挂载并订阅 quickAsk.onExpand；顶层常驻监听先保留最后一条，订阅时同步补投并清空。
+const quickAskExpandBuffer = createSwitchTabBuffer<unknown>();
+ipcRenderer.on('quick-ask:expand', (_: Electron.IpcRendererEvent, raw: unknown) => {
+  quickAskExpandBuffer.push(raw);
+});
+
 /** T1/T3：switch-tab 载荷二次白名单。主进程已归一一次，桥上再收一次形状：
  *  只放 tab + 三枚 history* 字段；未知键、超长串、非法值一律掉，字符串 tab
  *  保持旧形态（托盘菜单仍走纯字符串）。不新增 IPC channel。 */
 // R5：与渲染层 tab-switch.ts 的 TAB_WHITELIST 完全一致。此前只有 4 个 tab，
 // 主进程发起的 workbench / console 跳转会被 preload 静默归一成空串。
-const SWITCH_TAB_VALUES = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
+const SWITCH_TAB_VALUES = ['status', 'workbench', 'history', 'apps', 'console', 'config', 'employee'];
 const SWITCH_TAB_FILTERS = ['success', 'failed', 'running'];
 const SWITCH_TAB_FIELD_MAX = 256;
 
@@ -57,6 +65,8 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
   historyStatusFilter?: string;
   executorId?: string;
   workbenchSessionId?: string;
+  employeeSessionId?: string;
+  employeeId?: string;
 } {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
   const tab = typeof raw === 'string' ? raw : obj?.tab;
@@ -69,16 +79,22 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
     historyStatusFilter?: string;
     executorId?: string;
     workbenchSessionId?: string;
+    employeeSessionId?: string;
+    employeeId?: string;
   } = { tab };
   const id = switchTabField(obj, 'historyExecutionId');
   const query = switchTabField(obj, 'historyTaskQuery');
   const status = obj.historyStatusFilter;
   const executorId = switchTabField(obj, 'executorId');
   const workbenchSessionId = switchTabField(obj, 'workbenchSessionId');
+  const employeeSessionId = switchTabField(obj, 'employeeSessionId');
+  const employeeId = switchTabField(obj, 'employeeId');
   if (id) payload.historyExecutionId = id;
   if (query) payload.historyTaskQuery = query;
   if (executorId) payload.executorId = executorId;
   if (workbenchSessionId) payload.workbenchSessionId = workbenchSessionId;
+  if (employeeSessionId) payload.employeeSessionId = employeeSessionId;
+  if (employeeId) payload.employeeId = employeeId;
   if (SWITCH_TAB_FILTERS.includes(String(status))) payload.historyStatusFilter = String(status);
   return Object.keys(payload).length > 1 ? payload : tab;
 }
@@ -865,7 +881,7 @@ async function invokeSettings<T>(invoke: () => Promise<unknown>): Promise<Settin
 // A-BRIDGE：连接中台高级操作（用户 JWT 管理面）。与 localAgent 同款 envelope
 // 归一 + 字段白名单投影；channel 一律在下方具名方法里以字面量绑定 thunk。
 // ─────────────────────────────────────────────────────────────────────────────
-type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
 interface AcfSessionViewLike {
   username: string;
   role: string;
@@ -936,7 +952,12 @@ async function invokeAcfConsole<T>(
     const res: unknown = await invoke();
     if (!isLocalRecord(res) || res.ok !== true) {
       const error = isLocalRecord(res) ? safeLocalText(res.error, 300) : '';
-      return { ok: false, error: error || 'acf_console_failed' };
+      const status = isLocalRecord(res) && typeof res.status === 'number' ? res.status : undefined;
+      return {
+        ok: false,
+        error: error || 'acf_console_failed',
+        ...(status === undefined ? {} : { status }),
+      };
     }
     return { ok: true, data: project(res.data) };
   } catch {
@@ -1167,7 +1188,28 @@ function projectWorkspaceGitStatus(raw: unknown): WorkspaceGitStatusView {
   return out;
 }
 
-type GitWriteActionView = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+type GitWriteActionView =
+  | 'stage'
+  | 'unstage'
+  | 'commit'
+  | 'push'
+  | 'switchBranch'
+  | 'stageHunk'
+  | 'unstageHunk'
+  | 'revertHunk';
+
+const GIT_HUNK_PATCH_MAX_BRIDGE_BYTES = 64 * 1024;
+const QUICK_ASK_EXPAND_TABS_BRIDGE: ReadonlySet<string> = new Set([
+  'status',
+  'logs',
+  'history',
+  'apps',
+  'console',
+  'employee',
+  'workbench',
+  'config',
+]);
+const QUICK_ASK_PLAYBOOK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 interface GitWriteResultView {
   action: GitWriteActionView;
@@ -1180,7 +1222,14 @@ interface GitWriteResultView {
 }
 
 function isGitWriteActionView(value: unknown): value is GitWriteActionView {
-  return value === 'stage' || value === 'unstage' || value === 'commit' || value === 'push' || value === 'switchBranch';
+  return value === 'stage'
+    || value === 'unstage'
+    || value === 'commit'
+    || value === 'push'
+    || value === 'switchBranch'
+    || value === 'stageHunk'
+    || value === 'unstageHunk'
+    || value === 'revertHunk';
 }
 
 /** R9/R10/R12 Git 写回执字段白名单：只回 action/paths/commit/target/summary/auditStepId/auditOk。 */
@@ -1249,6 +1298,827 @@ function projectGitWorktreeResult(raw: unknown): Record<string, unknown> {
     summary,
     auditStepId: typeof raw.auditStepId === 'string' ? raw.auditStepId.slice(0, 128) : '',
     auditOk: raw.auditOk === true,
+  };
+}
+
+/** Wave 57 DESKTOP-1：结构化 Plan Exit 授予范围白名单投影（绝不把绝对 workspaceRoot 传回 renderer）。 */
+interface LocalPlanApprovalGrantView {
+  version: 1;
+  planDigest: string;
+  approvedStepIds: string[];
+  skippedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  sessionId?: string;
+  approvedAt: string;
+}
+
+function projectLocalPlanGrant(raw: unknown): LocalPlanApprovalGrantView | null {
+  if (!isLocalRecord(raw) || raw.version !== 1) return null;
+  const planDigest = boundedText(raw.planDigest, 64).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(planDigest)) return null;
+  const targetMode = raw.targetMode === 'guarded' || raw.targetMode === 'full_access'
+    ? raw.targetMode
+    : null;
+  if (!targetMode || !isLocalRecord(raw.allowedScope)) return null;
+  const approvedStepIds = Array.isArray(raw.approvedStepIds)
+    ? raw.approvedStepIds.map((id) => boundedText(id, 128)).filter(Boolean).slice(0, 200)
+    : [];
+  const skippedStepIds = Array.isArray(raw.skippedStepIds)
+    ? raw.skippedStepIds.map((id) => boundedText(id, 128)).filter(Boolean).slice(0, 200)
+    : [];
+  const scope = raw.allowedScope;
+  const tools = Array.isArray(scope.tools)
+    ? scope.tools.map((t) => boundedText(t, 64)).filter(Boolean).slice(0, 128)
+    : [];
+  const pathPrefixes = Array.isArray(scope.pathPrefixes)
+    ? scope.pathPrefixes.map((p) => projectRelativePath(p)).filter(Boolean).slice(0, 128)
+    : [];
+  const maxSideEffects = typeof scope.maxSideEffects === 'number' && Number.isFinite(scope.maxSideEffects) && scope.maxSideEffects >= 0
+    ? Math.min(200, Math.floor(scope.maxSideEffects))
+    : 0;
+  const sessionId = boundedText(raw.sessionId, 128);
+  return {
+    version: 1,
+    planDigest,
+    approvedStepIds,
+    skippedStepIds,
+    targetMode,
+    allowedScope: { tools, pathPrefixes, maxSideEffects },
+    ...(sessionId ? { sessionId } : {}),
+    approvedAt: boundedText(raw.approvedAt, 64),
+  };
+}
+
+/** Wave 57 DESKTOP-2：本地后台作业快照白名单投影（仅相对 cwd，脱敏字段）。 */
+const LOCAL_JOB_STATUSES = ['running', 'completed', 'failed', 'stopped'] as const;
+type LocalJobStatusView = (typeof LOCAL_JOB_STATUSES)[number];
+
+interface LocalJobSnapshotView {
+  jobId: string;
+  sessionId: string;
+  label: string;
+  command: string;
+  args: string[];
+  cwdRelative: string;
+  status: LocalJobStatusView;
+  pid: number | null;
+  startedAt: number;
+  startedAtIso: string;
+  endedAt: number | null;
+  endedAtIso: string | null;
+  elapsedMs: number;
+  exitCode: number | null;
+  signal: string | null;
+  errorMessage: string | null;
+  outputTotalBytes: number;
+  outputStartCursor: number;
+  outputTruncated: boolean;
+}
+
+function projectLocalJobSnapshot(raw: unknown): LocalJobSnapshotView | null {
+  if (!isLocalRecord(raw)) return null;
+  const jobId = boundedText(raw.jobId, 128);
+  const sessionId = boundedText(raw.sessionId, 128);
+  if (!jobId || !sessionId) return null;
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  const rawCwd = typeof raw.cwdRelative === 'string' ? raw.cwdRelative.trim() : '.';
+  const cwdRelative = rawCwd === '.' ? '.' : (projectRelativePath(rawCwd) || '.');
+  return {
+    jobId,
+    sessionId,
+    label: safeLocalText(raw.label, 160),
+    command: safeLocalText(raw.command, 512),
+    args: Array.isArray(raw.args)
+      ? raw.args.slice(0, 64).map((a) => safeLocalText(a, 1024))
+      : [],
+    cwdRelative,
+    status: oneOf(raw.status, LOCAL_JOB_STATUSES, 'failed'),
+    pid: numOrNull(raw.pid),
+    startedAt: nonNeg(raw.startedAt),
+    startedAtIso: boundedText(raw.startedAtIso, 64),
+    endedAt: numOrNull(raw.endedAt),
+    endedAtIso: boundedText(raw.endedAtIso, 64) || null,
+    elapsedMs: nonNeg(raw.elapsedMs),
+    exitCode: numOrNull(raw.exitCode),
+    signal: boundedText(raw.signal, 32) || null,
+    errorMessage: typeof raw.errorMessage === 'string' && raw.errorMessage
+      ? safeLocalText(raw.errorMessage, 512)
+      : null,
+    outputTotalBytes: nonNeg(raw.outputTotalBytes),
+    outputStartCursor: nonNeg(raw.outputStartCursor),
+    outputTruncated: raw.outputTruncated === true,
+  };
+}
+
+interface LocalJobReadOutputView {
+  jobId: string;
+  sessionId: string;
+  status: LocalJobStatusView;
+  chunk: string;
+  fromCursor: number;
+  nextCursor: number;
+  earliestCursor: number;
+  totalBytes: number;
+  droppedBeforeCursor: boolean;
+  hasMore: boolean;
+  eof: boolean;
+}
+
+function projectLocalJobReadOutput(raw: unknown): LocalJobReadOutputView | null {
+  if (!isLocalRecord(raw)) return null;
+  const jobId = boundedText(raw.jobId, 128);
+  const sessionId = boundedText(raw.sessionId, 128);
+  if (!jobId || !sessionId) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  return {
+    jobId,
+    sessionId,
+    status: oneOf(raw.status, LOCAL_JOB_STATUSES, 'failed'),
+    chunk: typeof raw.chunk === 'string' ? raw.chunk.slice(0, 256 * 1024) : '',
+    fromCursor: nonNeg(raw.fromCursor),
+    nextCursor: nonNeg(raw.nextCursor),
+    earliestCursor: nonNeg(raw.earliestCursor),
+    totalBytes: nonNeg(raw.totalBytes),
+    droppedBeforeCursor: raw.droppedBeforeCursor === true,
+    hasMore: raw.hasMore === true,
+    eof: raw.eof === true,
+  };
+}
+
+interface LocalJobStopResultView {
+  jobId: string;
+  stopped: boolean;
+  alreadyTerminal: boolean;
+  signalSent: 'SIGTERM' | 'SIGKILL' | null;
+  status: LocalJobStatusView;
+}
+
+function projectLocalJobStopResult(raw: unknown): LocalJobStopResultView | null {
+  if (!isLocalRecord(raw)) return null;
+  const jobId = boundedText(raw.jobId, 128);
+  if (!jobId) return null;
+  const signalSent = raw.signalSent === 'SIGTERM' || raw.signalSent === 'SIGKILL'
+    ? raw.signalSent
+    : null;
+  return {
+    jobId,
+    stopped: raw.stopped === true,
+    alreadyTerminal: raw.alreadyTerminal === true,
+    signalSent,
+    status: oneOf(raw.status, LOCAL_JOB_STATUSES, 'stopped'),
+  };
+}
+
+/** Wave 57 DESKTOP-3：OSC 133 终端命令块只读投影（字段白名单 + 4 KiB 有界输出）。 */
+const TERMINAL_BLOCK_STATUSES = ['running', 'ok', 'failed'] as const;
+interface TerminalCommandBlockView {
+  id: string;
+  seq: number;
+  command: string;
+  outputPreview: string;
+  exitCode: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  status: (typeof TERMINAL_BLOCK_STATUSES)[number];
+  redactionCount: number;
+  outputTruncated: boolean;
+}
+
+function projectTerminalCommandBlock(raw: unknown): TerminalCommandBlockView | null {
+  if (!isLocalRecord(raw)) return null;
+  const id = boundedText(raw.id, 160);
+  if (!id) return null;
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  return {
+    id,
+    seq: nonNeg(raw.seq),
+    command: typeof raw.command === 'string' ? raw.command.slice(0, 1024) : '',
+    outputPreview: typeof raw.outputPreview === 'string' ? raw.outputPreview.slice(0, 8 * 1024) : '',
+    exitCode: numOrNull(raw.exitCode),
+    startedAt: nonNeg(raw.startedAt),
+    finishedAt: numOrNull(raw.finishedAt),
+    durationMs: numOrNull(raw.durationMs),
+    status: oneOf(raw.status, TERMINAL_BLOCK_STATUSES, 'ok'),
+    redactionCount: nonNeg(raw.redactionCount),
+    outputTruncated: raw.outputTruncated === true,
+  };
+}
+
+/** Wave 58 DESKTOP-1：本地协同浏览快照白名单投影（仅允许非敏感响应头与有界 DOM/诊断字段）。 */
+const LOCAL_BROWSER_ALLOWED_RESPONSE_HEADERS = new Set<string>([
+  'content-type',
+  'content-length',
+  'cache-control',
+  'content-security-policy',
+  'x-frame-options',
+  'x-content-type-options',
+  'x-powered-by',
+  'server',
+  'etag',
+  'last-modified',
+  'vary',
+  'access-control-allow-origin',
+]);
+const LOCAL_BROWSER_MATCH_SOURCES = ['default_localhost', 'explicit_allowlist'] as const;
+const LOCAL_BROWSER_CONSOLE_LEVELS = ['error', 'warn', 'info'] as const;
+const LOCAL_BROWSER_CONTROL_TAGS = ['a', 'button', 'input', 'select', 'textarea', 'form'] as const;
+
+interface LocalBrowserSnapshotView {
+  id: string;
+  url: string;
+  finalUrl: string;
+  origin: string;
+  matchSource: (typeof LOCAL_BROWSER_MATCH_SOURCES)[number];
+  capturedAt: string;
+  durationMs: number;
+  httpStatus: number;
+  httpStatusText: string;
+  contentType: string;
+  bodyBytes: number;
+  bodyTruncated: boolean;
+  redirectsFollowed: number;
+  responseHeaders: Record<string, string>;
+  title: string;
+  metaDescription: string;
+  headings: Array<{ level: 1 | 2 | 3 | 4 | 5 | 6; text: string; id?: string }>;
+  interactiveControls: Array<{
+    tag: (typeof LOCAL_BROWSER_CONTROL_TAGS)[number];
+    type?: string;
+    role?: string;
+    label: string;
+    name?: string;
+    id?: string;
+    href?: string;
+    disabled: boolean;
+  }>;
+  domTextSummary: string;
+  domTextTruncated: boolean;
+  htmlMeta: {
+    lang?: string;
+    charset?: string;
+    scriptCount: number;
+    stylesheetCount: number;
+    formCount: number;
+    linkCount: number;
+  };
+  consoleEntries: Array<{
+    level: (typeof LOCAL_BROWSER_CONSOLE_LEVELS)[number];
+    message: string;
+    source?: string;
+    line?: number;
+    column?: number;
+    stack?: string;
+    timestamp: string;
+  }>;
+  networkErrors: Array<{
+    url: string;
+    method: string;
+    status: number | null;
+    statusText?: string;
+    errorText?: string;
+    durationMs?: number;
+    timestamp: string;
+  }>;
+  redactionCount: number;
+}
+
+type LocalBrowserUrlValidationView =
+  | {
+    ok: true;
+    normalizedUrl: string;
+    origin: string;
+    protocol: 'http:' | 'https:';
+    hostname: string;
+    port: string;
+    matchSource: (typeof LOCAL_BROWSER_MATCH_SOURCES)[number];
+  }
+  | {
+    ok: false;
+    errorCode: string;
+    reason: string;
+  };
+
+function projectBrowserAllowlist(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 32)
+    .map((item) => item.trim().slice(0, 256));
+}
+
+function projectLocalBrowserUrlValidation(raw: unknown): LocalBrowserUrlValidationView {
+  if (!isLocalRecord(raw)) {
+    return { ok: false, errorCode: 'invalid_url', reason: 'invalid_url' };
+  }
+  if (raw.ok === true) {
+    const protocol = raw.protocol === 'https:' ? 'https:' : 'http:';
+    return {
+      ok: true,
+      normalizedUrl: boundedText(raw.normalizedUrl, 2048),
+      origin: boundedText(raw.origin, 256),
+      protocol,
+      hostname: boundedText(raw.hostname, 256),
+      port: boundedText(raw.port, 16),
+      matchSource: oneOf(raw.matchSource, LOCAL_BROWSER_MATCH_SOURCES, 'default_localhost'),
+    };
+  }
+  return {
+    ok: false,
+    errorCode: boundedText(raw.errorCode, 64) || 'invalid_url',
+    reason: boundedText(raw.reason, 240) || 'invalid_url',
+  };
+}
+
+function projectLocalBrowserSnapshot(raw: unknown): LocalBrowserSnapshotView | null {
+  if (!isLocalRecord(raw)) return null;
+  const id = boundedText(raw.id, 128);
+  const url = boundedText(raw.url, 2048);
+  const finalUrl = boundedText(raw.finalUrl, 2048);
+  if (!id || !url) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+
+  const responseHeaders: Record<string, string> = {};
+  if (isLocalRecord(raw.responseHeaders)) {
+    for (const [k, v] of Object.entries(raw.responseHeaders)) {
+      const lower = k.toLowerCase();
+      if (!LOCAL_BROWSER_ALLOWED_RESPONSE_HEADERS.has(lower)) continue;
+      if (typeof v === 'string') responseHeaders[lower] = v.slice(0, 512);
+    }
+  }
+
+  const headings: LocalBrowserSnapshotView['headings'] = [];
+  if (Array.isArray(raw.headings)) {
+    for (const item of raw.headings.slice(0, 40)) {
+      if (!isLocalRecord(item)) continue;
+      const lvl = typeof item.level === 'number' && Number.isInteger(item.level) && item.level >= 1 && item.level <= 6
+        ? (item.level as 1 | 2 | 3 | 4 | 5 | 6)
+        : 1;
+      const text = boundedText(item.text, 240);
+      if (!text) continue;
+      const hId = boundedText(item.id, 128);
+      headings.push({ level: lvl, text, ...(hId ? { id: hId } : {}) });
+    }
+  }
+
+  const interactiveControls: LocalBrowserSnapshotView['interactiveControls'] = [];
+  if (Array.isArray(raw.interactiveControls)) {
+    for (const item of raw.interactiveControls.slice(0, 60)) {
+      if (!isLocalRecord(item)) continue;
+      const tag = oneOf(item.tag, LOCAL_BROWSER_CONTROL_TAGS, 'button');
+      const label = boundedText(item.label, 240);
+      const ctrlType = boundedText(item.type, 40);
+      const role = boundedText(item.role, 40);
+      const name = boundedText(item.name, 128);
+      const ctrlId = boundedText(item.id, 128);
+      const href = boundedText(item.href, 512);
+      interactiveControls.push({
+        tag,
+        label,
+        disabled: item.disabled === true,
+        ...(ctrlType ? { type: ctrlType } : {}),
+        ...(role ? { role } : {}),
+        ...(name ? { name } : {}),
+        ...(ctrlId ? { id: ctrlId } : {}),
+        ...(href ? { href } : {}),
+      });
+    }
+  }
+
+  const rawMeta = isLocalRecord(raw.htmlMeta) ? raw.htmlMeta : {};
+  const metaLang = boundedText(rawMeta.lang, 32);
+  const metaCharset = boundedText(rawMeta.charset, 32);
+
+  const consoleEntries: LocalBrowserSnapshotView['consoleEntries'] = [];
+  if (Array.isArray(raw.consoleEntries)) {
+    for (const item of raw.consoleEntries.slice(0, 50)) {
+      if (!isLocalRecord(item)) continue;
+      const message = boundedText(item.message, 1024);
+      if (!message) continue;
+      const source = boundedText(item.source, 512);
+      const stack = boundedText(item.stack, 1024);
+      const line = typeof item.line === 'number' && Number.isFinite(item.line) ? Math.trunc(item.line) : undefined;
+      const column = typeof item.column === 'number' && Number.isFinite(item.column) ? Math.trunc(item.column) : undefined;
+      consoleEntries.push({
+        level: oneOf(item.level, LOCAL_BROWSER_CONSOLE_LEVELS, 'info'),
+        message,
+        timestamp: boundedText(item.timestamp, 64),
+        ...(source ? { source } : {}),
+        ...(line !== undefined ? { line } : {}),
+        ...(column !== undefined ? { column } : {}),
+        ...(stack ? { stack } : {}),
+      });
+    }
+  }
+
+  const networkErrors: LocalBrowserSnapshotView['networkErrors'] = [];
+  if (Array.isArray(raw.networkErrors)) {
+    for (const item of raw.networkErrors.slice(0, 50)) {
+      if (!isLocalRecord(item)) continue;
+      const errUrl = boundedText(item.url, 1024);
+      if (!errUrl) continue;
+      const status = typeof item.status === 'number' && Number.isFinite(item.status)
+        ? Math.trunc(item.status)
+        : null;
+      const statusText = boundedText(item.statusText, 128);
+      const errorText = boundedText(item.errorText, 512);
+      const durationMs = typeof item.durationMs === 'number' && Number.isFinite(item.durationMs) && item.durationMs >= 0
+        ? Math.trunc(item.durationMs)
+        : undefined;
+      networkErrors.push({
+        url: errUrl,
+        method: boundedText(item.method, 16) || 'GET',
+        status,
+        timestamp: boundedText(item.timestamp, 64),
+        ...(statusText ? { statusText } : {}),
+        ...(errorText ? { errorText } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+      });
+    }
+  }
+
+  return {
+    id,
+    url,
+    finalUrl: finalUrl || url,
+    origin: boundedText(raw.origin, 256),
+    matchSource: oneOf(raw.matchSource, LOCAL_BROWSER_MATCH_SOURCES, 'default_localhost'),
+    capturedAt: boundedText(raw.capturedAt, 64),
+    durationMs: nonNeg(raw.durationMs),
+    httpStatus: nonNeg(raw.httpStatus),
+    httpStatusText: boundedText(raw.httpStatusText, 128),
+    contentType: boundedText(raw.contentType, 160),
+    bodyBytes: nonNeg(raw.bodyBytes),
+    bodyTruncated: raw.bodyTruncated === true,
+    redirectsFollowed: nonNeg(raw.redirectsFollowed),
+    responseHeaders,
+    title: boundedText(raw.title, 256),
+    metaDescription: boundedText(raw.metaDescription, 512),
+    headings,
+    interactiveControls,
+    domTextSummary: typeof raw.domTextSummary === 'string' ? raw.domTextSummary.slice(0, 8 * 1024) : '',
+    domTextTruncated: raw.domTextTruncated === true,
+    htmlMeta: {
+      ...(metaLang ? { lang: metaLang } : {}),
+      ...(metaCharset ? { charset: metaCharset } : {}),
+      scriptCount: nonNeg(rawMeta.scriptCount),
+      stylesheetCount: nonNeg(rawMeta.stylesheetCount),
+      formCount: nonNeg(rawMeta.formCount),
+      linkCount: nonNeg(rawMeta.linkCount),
+    },
+    consoleEntries,
+    networkErrors,
+    redactionCount: nonNeg(raw.redactionCount),
+  };
+}
+
+/** Wave 58 DESKTOP-2：工作区 Hooks & 本地 MCP 只读检查与演练白名单投影（绝不透出明文密钥与原始绝对路径）。 */
+const LOCAL_HOOK_CONFIG_STATUSES = [
+  'loaded',
+  'missing',
+  'unsafe_path',
+  'too_large',
+  'parse_error',
+  'invalid_schema',
+] as const;
+const LOCAL_HOOK_EVENTS_BRIDGE = ['PreToolUse', 'PostToolUse', 'OnSessionStop'] as const;
+const LOCAL_HOOK_ACTIONS_BRIDGE = ['deny_tool', 'require_approval', 'redact_output', 'notify_banner'] as const;
+const LOCAL_HOOK_SEVERITIES_BRIDGE = ['info', 'warning', 'danger'] as const;
+const LOCAL_HOOK_DECISIONS_BRIDGE = ['allow', 'require_approval', 'deny'] as const;
+const LOCAL_HOOK_STOP_STATUSES_BRIDGE = ['succeeded', 'failed', 'aborted', 'stopped'] as const;
+const LOCAL_MCP_TRANSPORTS_BRIDGE = ['stdio', 'http', 'sse', 'unknown'] as const;
+const MASKED_MCP_ENV_CONSTANT = '••••••••';
+
+interface LocalHookValidationIssueView {
+  code: string;
+  message: string;
+  ruleIndex?: number;
+  ruleId?: string;
+  field?: string;
+}
+
+interface LocalHookRuleView {
+  id: string;
+  name?: string;
+  description?: string;
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  enabled: boolean;
+  action: (typeof LOCAL_HOOK_ACTIONS_BRIDGE)[number];
+  matcher: {
+    tool?: string;
+    pathPrefix?: string;
+    pathGlob?: string;
+    argRegex?: string;
+  };
+  reason?: string;
+  message?: string;
+  severity: (typeof LOCAL_HOOK_SEVERITIES_BRIDGE)[number];
+  pattern?: string;
+  literal?: boolean;
+  flags?: string;
+  replacement?: string;
+  sessionStatuses?: Array<(typeof LOCAL_HOOK_STOP_STATUSES_BRIDGE)[number]>;
+}
+
+interface LoadedLocalHooksConfigView {
+  workspaceRoot: string;
+  configPath: string;
+  status: (typeof LOCAL_HOOK_CONFIG_STATUSES)[number];
+  version: number;
+  sizeBytes: number;
+  rules: LocalHookRuleView[];
+  issues: LocalHookValidationIssueView[];
+  loadedAt: string;
+}
+
+interface LocalMcpServerBridgeView {
+  name: string;
+  transport: (typeof LOCAL_MCP_TRANSPORTS_BRIDGE)[number];
+  enabled: boolean;
+  command?: string;
+  args: string[];
+  url?: string;
+  envKeys: string[];
+  maskedEnv: Array<{ key: string; masked: '••••••••'; sensitive: boolean }>;
+  hasEnvSecrets: boolean;
+  headerKeys: string[];
+  hasHeaderSecrets: boolean;
+}
+
+interface WorkspaceLocalMcpInspectionView {
+  workspaceRoot: string;
+  sourcePath: '.acf/mcp.json' | '.mcp.json' | null;
+  status: (typeof LOCAL_HOOK_CONFIG_STATUSES)[number];
+  sizeBytes: number;
+  servers: LocalMcpServerBridgeView[];
+  issues: LocalHookValidationIssueView[];
+  inspectedAt: string;
+}
+
+interface WorkspaceHooksAndMcpSnapshotView {
+  hooks: LoadedLocalHooksConfigView;
+  mcp: WorkspaceLocalMcpInspectionView;
+}
+
+interface LocalHookMatchedRuleView {
+  ruleId: string;
+  ruleName?: string;
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  action: (typeof LOCAL_HOOK_ACTIONS_BRIDGE)[number];
+  severity: (typeof LOCAL_HOOK_SEVERITIES_BRIDGE)[number];
+  reason?: string;
+  message?: string;
+}
+
+interface LocalHookNoticeView {
+  ruleId: string;
+  ruleName?: string;
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  severity: (typeof LOCAL_HOOK_SEVERITIES_BRIDGE)[number];
+  message: string;
+}
+
+interface DryRunHookResultView {
+  event: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+  toolName: string;
+  path?: string;
+  decision: (typeof LOCAL_HOOK_DECISIONS_BRIDGE)[number];
+  reason?: string;
+  matchedRules: LocalHookMatchedRuleView[];
+  notices: LocalHookNoticeView[];
+  redactedOutput?: string;
+  redactionCount: number;
+  appliedRedactionRuleIds: string[];
+}
+
+function projectHookIssues(raw: unknown): LocalHookValidationIssueView[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LocalHookValidationIssueView[] = [];
+  for (const item of raw.slice(0, 64)) {
+    if (!isLocalRecord(item)) continue;
+    const code = boundedText(item.code, 64);
+    const message = safeLocalText(item.message, 320);
+    if (!code || !message) continue;
+    const ruleId = boundedText(item.ruleId, 128);
+    const field = boundedText(item.field, 128);
+    const ruleIndex = typeof item.ruleIndex === 'number' && Number.isInteger(item.ruleIndex) && item.ruleIndex >= 0
+      ? item.ruleIndex
+      : undefined;
+    out.push({
+      code,
+      message,
+      ...(ruleIndex !== undefined ? { ruleIndex } : {}),
+      ...(ruleId ? { ruleId } : {}),
+      ...(field ? { field } : {}),
+    });
+  }
+  return out;
+}
+
+function projectHookRules(raw: unknown): LocalHookRuleView[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LocalHookRuleView[] = [];
+  for (const item of raw.slice(0, 64)) {
+    if (!isLocalRecord(item)) continue;
+    const id = boundedText(item.id, 128);
+    if (!id) continue;
+    const mRaw = isLocalRecord(item.matcher) ? item.matcher : {};
+    const tool = boundedText(mRaw.tool, 256);
+    const pathPrefix = boundedText(mRaw.pathPrefix, 512);
+    const pathGlob = boundedText(mRaw.pathGlob, 256);
+    const argRegex = boundedText(mRaw.argRegex, 256);
+    const name = boundedText(item.name, 160);
+    const description = boundedText(item.description, 320);
+    const reason = boundedText(item.reason, 320);
+    const message = boundedText(item.message, 320);
+    const pattern = boundedText(item.pattern, 256);
+    const flags = boundedText(item.flags, 16);
+    const replacement = boundedText(item.replacement, 128);
+    const sessionStatuses = Array.isArray(item.sessionStatuses)
+      ? item.sessionStatuses
+        .filter((s): s is (typeof LOCAL_HOOK_STOP_STATUSES_BRIDGE)[number] =>
+          typeof s === 'string' && (LOCAL_HOOK_STOP_STATUSES_BRIDGE as readonly string[]).includes(s))
+        .slice(0, 8)
+      : undefined;
+    out.push({
+      id,
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
+      event: oneOf(item.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+      enabled: item.enabled !== false,
+      action: oneOf(item.action, LOCAL_HOOK_ACTIONS_BRIDGE, 'notify_banner'),
+      matcher: {
+        ...(tool ? { tool } : {}),
+        ...(pathPrefix ? { pathPrefix } : {}),
+        ...(pathGlob ? { pathGlob } : {}),
+        ...(argRegex ? { argRegex } : {}),
+      },
+      ...(reason ? { reason } : {}),
+      ...(message ? { message } : {}),
+      severity: oneOf(item.severity, LOCAL_HOOK_SEVERITIES_BRIDGE, 'info'),
+      ...(pattern ? { pattern } : {}),
+      ...(item.literal === true ? { literal: true } : {}),
+      ...(flags ? { flags } : {}),
+      ...(replacement ? { replacement } : {}),
+      ...(sessionStatuses && sessionStatuses.length > 0 ? { sessionStatuses } : {}),
+    });
+  }
+  return out;
+}
+
+function projectWorkspaceHooksAndMcpSnapshot(raw: unknown): WorkspaceHooksAndMcpSnapshotView | null {
+  if (!isLocalRecord(raw) || !isLocalRecord(raw.hooks) || !isLocalRecord(raw.mcp)) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  const h = raw.hooks;
+  const m = raw.mcp;
+
+  const servers: LocalMcpServerBridgeView[] = [];
+  if (Array.isArray(m.servers)) {
+    for (const item of m.servers.slice(0, 64)) {
+      if (!isLocalRecord(item)) continue;
+      const name = boundedText(item.name, 120);
+      if (!name) continue;
+      const command = boundedText(item.command, 200);
+      const url = boundedText(item.url, 512);
+      const args = Array.isArray(item.args)
+        ? item.args.slice(0, 48).map((a) => boundedText(a, 240)).filter(Boolean)
+        : [];
+      const envKeys = Array.isArray(item.envKeys)
+        ? item.envKeys.slice(0, 64).map((k) => boundedText(k, 128)).filter(Boolean)
+        : [];
+      const maskedEnv: LocalMcpServerBridgeView['maskedEnv'] = [];
+      if (Array.isArray(item.maskedEnv)) {
+        for (const entry of item.maskedEnv.slice(0, 64)) {
+          if (!isLocalRecord(entry)) continue;
+          const key = boundedText(entry.key, 128);
+          if (!key) continue;
+          // Constant mask literal: never propagate any raw env value or secret metadata across IPC.
+          maskedEnv.push({
+            key,
+            masked: MASKED_MCP_ENV_CONSTANT,
+            sensitive: entry.sensitive === true,
+          });
+        }
+      }
+      const headerKeys = Array.isArray(item.headerKeys)
+        ? item.headerKeys.slice(0, 32).map((k) => boundedText(k, 128)).filter(Boolean)
+        : [];
+      servers.push({
+        name,
+        transport: oneOf(item.transport, LOCAL_MCP_TRANSPORTS_BRIDGE, 'unknown'),
+        enabled: item.enabled !== false,
+        ...(command ? { command } : {}),
+        args,
+        ...(url ? { url } : {}),
+        envKeys,
+        maskedEnv,
+        hasEnvSecrets: item.hasEnvSecrets === true,
+        headerKeys,
+        hasHeaderSecrets: item.hasHeaderSecrets === true,
+      });
+    }
+  }
+
+  const sourcePath: '.acf/mcp.json' | '.mcp.json' | null =
+    m.sourcePath === '.acf/mcp.json' || m.sourcePath === '.mcp.json' ? m.sourcePath : null;
+
+  return {
+    hooks: {
+      // Never echo raw absolute workspaceRoot back through preload.
+      workspaceRoot: '',
+      configPath: boundedText(h.configPath, 128) || '.acf/hooks.json',
+      status: oneOf(h.status, LOCAL_HOOK_CONFIG_STATUSES, 'missing'),
+      version: nonNeg(h.version) || 1,
+      sizeBytes: nonNeg(h.sizeBytes),
+      rules: projectHookRules(h.rules),
+      issues: projectHookIssues(h.issues),
+      loadedAt: boundedText(h.loadedAt, 64),
+    },
+    mcp: {
+      workspaceRoot: '',
+      sourcePath,
+      status: oneOf(m.status, LOCAL_HOOK_CONFIG_STATUSES, 'missing'),
+      sizeBytes: nonNeg(m.sizeBytes),
+      servers,
+      issues: projectHookIssues(m.issues),
+      inspectedAt: boundedText(m.inspectedAt, 64),
+    },
+  };
+}
+
+function projectDryRunHookResult(raw: unknown): DryRunHookResultView | null {
+  if (!isLocalRecord(raw)) return null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0;
+  const matchedRules: LocalHookMatchedRuleView[] = [];
+  if (Array.isArray(raw.matchedRules)) {
+    for (const item of raw.matchedRules.slice(0, 64)) {
+      if (!isLocalRecord(item)) continue;
+      const ruleId = boundedText(item.ruleId, 128);
+      if (!ruleId) continue;
+      const ruleName = boundedText(item.ruleName, 160);
+      const reason = boundedText(item.reason, 320);
+      const message = boundedText(item.message, 320);
+      matchedRules.push({
+        ruleId,
+        ...(ruleName ? { ruleName } : {}),
+        event: oneOf(item.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+        action: oneOf(item.action, LOCAL_HOOK_ACTIONS_BRIDGE, 'notify_banner'),
+        severity: oneOf(item.severity, LOCAL_HOOK_SEVERITIES_BRIDGE, 'info'),
+        ...(reason ? { reason } : {}),
+        ...(message ? { message } : {}),
+      });
+    }
+  }
+  const notices: LocalHookNoticeView[] = [];
+  if (Array.isArray(raw.notices)) {
+    for (const item of raw.notices.slice(0, 16)) {
+      if (!isLocalRecord(item)) continue;
+      const ruleId = boundedText(item.ruleId, 128);
+      const message = boundedText(item.message, 320);
+      if (!ruleId || !message) continue;
+      const ruleName = boundedText(item.ruleName, 160);
+      notices.push({
+        ruleId,
+        ...(ruleName ? { ruleName } : {}),
+        event: oneOf(item.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+        severity: oneOf(item.severity, LOCAL_HOOK_SEVERITIES_BRIDGE, 'info'),
+        message,
+      });
+    }
+  }
+  const relPath = boundedText(raw.path, 1024);
+  const reason = boundedText(raw.reason, 320);
+  const appliedRedactionRuleIds = Array.isArray(raw.appliedRedactionRuleIds)
+    ? raw.appliedRedactionRuleIds.slice(0, 64).map((id) => boundedText(id, 128)).filter(Boolean)
+    : [];
+  return {
+    event: oneOf(raw.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse'),
+    toolName: boundedText(raw.toolName, 256),
+    ...(relPath ? { path: relPath } : {}),
+    decision: oneOf(raw.decision, LOCAL_HOOK_DECISIONS_BRIDGE, 'allow'),
+    ...(reason ? { reason } : {}),
+    matchedRules,
+    notices,
+    ...(typeof raw.redactedOutput === 'string'
+      ? { redactedOutput: raw.redactedOutput.slice(0, 256 * 1024) }
+      : {}),
+    redactionCount: nonNeg(raw.redactionCount),
+    appliedRedactionRuleIds,
   };
 }
 
@@ -1467,6 +2337,85 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // （token 不落明文）；导入走 config:save 同一条消毒+保存链路。
   exportConfig: () => ipcRenderer.invoke('config:export'),
   importConfig: () => ipcRenderer.invoke('config:import'),
+  // Wave 55 DESKTOP-2 (R9 #6): 加密便携备份保险箱（scrypt + AES-256-GCM + SHA-256 清单）。
+  exportVault: (input: {
+    passphrase: string;
+    localState?: Record<string, unknown>;
+    entries?: Record<string, unknown>;
+    note?: string;
+  }) => {
+    const raw = localAgentInput(input);
+    const passphrase = typeof raw.passphrase === 'string' ? raw.passphrase : '';
+    const localState = isLocalRecord(raw.localState) ? raw.localState : undefined;
+    const entries = isLocalRecord(raw.entries) ? raw.entries : undefined;
+    const note = typeof raw.note === 'string' ? raw.note.slice(0, 500) : undefined;
+    return ipcRenderer.invoke('vault:export', {
+      passphrase,
+      ...(localState ? { localState } : {}),
+      ...(entries ? { entries } : {}),
+      ...(note ? { note } : {}),
+    });
+  },
+  inspectVault: () => ipcRenderer.invoke('vault:inspect'),
+  importVault: (input: {
+    passphrase: string;
+    selectionId?: string;
+    applyConfig?: boolean;
+  }) => {
+    const raw = localAgentInput(input);
+    const passphrase = typeof raw.passphrase === 'string' ? raw.passphrase : '';
+    const selectionId = typeof raw.selectionId === 'string' ? raw.selectionId.trim().slice(0, 64) : undefined;
+    const applyConfig = raw.applyConfig === false ? false : true;
+    return ipcRenderer.invoke('vault:import', {
+      passphrase,
+      ...(selectionId ? { selectionId } : {}),
+      applyConfig,
+    });
+  },
+  // Wave 55 DESKTOP-3: 本地文件监听自动化触发器（list / sync / simulate / clearHistory / pickDirectory + 事件推送）。
+  fileTriggers: {
+    list: () => ipcRenderer.invoke('fileTriggers:list'),
+    sync: (rules: unknown[]) =>
+      ipcRenderer.invoke('fileTriggers:sync', Array.isArray(rules) ? rules.slice(0, 64) : []),
+    simulate: (input: {
+      ruleId: string;
+      relativePath: string;
+      eventType: 'create' | 'change' | 'delete';
+      overrideRule?: unknown;
+    }) => {
+      const raw = localAgentInput(input);
+      const ruleId = typeof raw.ruleId === 'string' ? raw.ruleId.trim().slice(0, 128) : '';
+      const relativePath = typeof raw.relativePath === 'string' ? raw.relativePath.slice(0, 2048) : '';
+      const eventType =
+        raw.eventType === 'create' || raw.eventType === 'change' || raw.eventType === 'delete'
+          ? raw.eventType
+          : 'change';
+      return ipcRenderer.invoke('fileTriggers:simulate', {
+        ruleId,
+        relativePath,
+        eventType,
+        ...(isLocalRecord(raw.overrideRule) ? { overrideRule: raw.overrideRule } : {}),
+      });
+    },
+    clearHistory: () => ipcRenderer.invoke('fileTriggers:clearHistory'),
+    pickDirectory: () => ipcRenderer.invoke('fileTriggers:pickDirectory'),
+    onFired: (cb: (payload: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
+      const listener = (_event: unknown, payload: unknown): void => cb(payload);
+      ipcRenderer.on('fileTriggers:fired', listener);
+      return () => {
+        ipcRenderer.removeListener('fileTriggers:fired', listener);
+      };
+    },
+    onHistoryUpdated: (cb: (entry: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
+      const listener = (_event: unknown, entry: unknown): void => cb(entry);
+      ipcRenderer.on('fileTriggers:history-updated', listener);
+      return () => {
+        ipcRenderer.removeListener('fileTriggers:history-updated', listener);
+      };
+    },
+  },
   // PLAN-EXECUTOR-DESKTOP-UX 5.2：诊断报告导出——把环境/配置(脱敏)/健康/
   // 工作目录/最近日志拼成**单一 JSON 包**经 saveDialog 落盘。载荷由主进程的
   // 纯函数 buildDiagnosticReport() 组装（凭据恒掩码，见 export-flows.ts），
@@ -1477,9 +2426,62 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // runtime / health / workDir 三段（不带 config 与 recentLogs）；渲染层
   // 因此不必自己探 /health 或 statfs（那会形成第二套真值源）。
   getHealthPanel: () => ipcRenderer.invoke('diagnostics:health-panel'),
+  /** Wave 56 DESKTOP-1：7 项本地工作站环境体检（脱敏报告，不含凭据）。 */
+  runLocalDoctor: () => ipcRenderer.invoke('diagnostics:local-doctor'),
+  /**
+   * W31-C2/C3（Wave 31）：本机执行器 /health 的只读白名单投影
+   * （CPU/内存/磁盘/worker 池 / 409 冲突态 / 权威 runningCount）。
+   * 渲染层不自己发 HTTP：唯一真值源仍是主进程（health-panel.ts 头注纪律）。
+   */
+  getExecutorHealth: () => ipcRenderer.invoke('diagnostics:executor-health'),
+  // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
+  exportDiagnosticsBundle: () => ipcRenderer.invoke('acfConsole:diagnosticsExportBundle'),
   // TR-08：最近一次系统通知不可用的原因（isSupported=false / show() 抛错）。
   // 只读布尔级状态；设置页据此在「系统通知」下方显示应用内降级提示。
   getNotifierFailure: () => ipcRenderer.invoke('notifier:get-last-failure'),
+  // P1 #8：主进程专注/勿扰模式读取与同步（all / critical_only / silent_digest + 可选过期毫秒时间戳）。
+  getFocusMode: () => ipcRenderer.invoke('notifier:get-focus-mode'),
+  onFocusModeChanged: (
+    cb: (state: { mode: 'all' | 'critical_only' | 'silent_digest'; untilMs: number | null }) => void,
+  ) => {
+    if (typeof cb !== 'function') return () => {};
+    const listener = (_event: unknown, raw: unknown): void => {
+      if (!isLocalRecord(raw)) return;
+      const mode =
+        raw.mode === 'all' || raw.mode === 'critical_only' || raw.mode === 'silent_digest'
+          ? raw.mode
+          : null;
+      if (!mode) return;
+      const untilMs =
+        typeof raw.untilMs === 'number' && Number.isFinite(raw.untilMs)
+          ? Math.trunc(raw.untilMs)
+          : null;
+      cb({ mode, untilMs });
+    };
+    ipcRenderer.on('notifier:focus-mode-changed', listener);
+    return () => {
+      ipcRenderer.removeListener('notifier:focus-mode-changed', listener);
+    };
+  },
+  setFocusMode: (input: {
+    mode: 'all' | 'critical_only' | 'silent_digest';
+    untilMs: number | null;
+  }) => {
+    const raw = localAgentInput(input);
+    const mode =
+      raw.mode === 'all' || raw.mode === 'critical_only' || raw.mode === 'silent_digest'
+        ? raw.mode
+        : null;
+    if (!mode) return Promise.resolve({ ok: false, error: 'invalid_focus_mode' });
+    const untilMs =
+      raw.untilMs === null || raw.untilMs === undefined
+        ? null
+        : typeof raw.untilMs === 'number' && Number.isFinite(raw.untilMs)
+          ? Math.trunc(raw.untilMs)
+          : undefined;
+    if (untilMs === undefined) return Promise.resolve({ ok: false, error: 'invalid_focus_until' });
+    return ipcRenderer.invoke('notifier:set-focus-mode', { mode, untilMs });
+  },
 
   // Agent 托管状态（P7b，只读）——设置页 Agent 组的状态行；旧版 preload
   // 未暴露时渲染层容错降级为不显示（同 getAutoLaunch 先例）。
@@ -1564,8 +2566,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 导致主窗口 useEffect 同步抛异常 → React 卸载整棵树 → 窗口只有背景色黑屏。
   getTodayLogs: () => ipcRenderer.invoke('logs:getToday'),
 
-  // 日志文件列表 & 打开
+  // 日志文件列表、只读加载 & 打开
   listLogFiles: () => ipcRenderer.invoke('log:list-files'),
+  // P0 #2：按路径只读加载历史日志文件（主进程与 log:open-file 同源域校验 + .log 扩展名闸）。
+  readLogFile: (filePath: string, fromLine?: number) =>
+    ipcRenderer.invoke('log:read-file', asString(filePath), asLineNumber(fromLine)),
   // R102-A1：路径是渲染层可控入参——过桥前归一成字符串（空串/超长一律拒绝，
   // 主进程的 path-domain 再做真正的路径域校验，这里只是不让"任意形状"过桥）。
   openLogFile: (filePath: string) =>
@@ -1606,6 +2611,127 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('clipboard:write-text', normalized);
   },
 
+  // W42 DESK-1 & UX-F8：Spotlight 式快捷提问窗的窄桥（剪贴板文本/截图 / 拖放摘录 / Pin / 隐藏 / 展开回主窗）。
+  quickAsk: {
+    clipboardRead: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskClipboardRead'),
+        (data) => data,
+      ),
+    readClipboardImage: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('quickAsk:readClipboardImage'),
+        (data) => {
+          if (data === null) return null;
+          if (!isLocalRecord(data)) return null;
+          const dataUrl = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+          if (!dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 2 * 1024 * 1024) {
+            return null;
+          }
+          const bytes = typeof data.bytes === 'number' && Number.isFinite(data.bytes) && data.bytes >= 0
+            ? Math.trunc(data.bytes) : 0;
+          const width = typeof data.width === 'number' && Number.isFinite(data.width) && data.width >= 0
+            ? Math.trunc(data.width) : 0;
+          const height = typeof data.height === 'number' && Number.isFinite(data.height) && data.height >= 0
+            ? Math.trunc(data.height) : 0;
+          return { dataUrl, bytes, width, height };
+        },
+      ),
+    readDroppedFileExcerpt: (input: unknown) => {
+      // BUG-PLAT-01：仅接受真实 OS 拖放 File 经 Electron webUtils.getPathForFile 解析出的路径，
+      // 严禁接受原始字符串 input / input.filePath / input.path 兜底回落（fail-closed）。
+      let resolvedPath = '';
+      const candidateFile = isLocalRecord(input) && 'file' in input ? input.file : input;
+      if (
+        candidateFile &&
+        typeof candidateFile === 'object' &&
+        !Array.isArray(candidateFile) &&
+        typeof webUtils?.getPathForFile === 'function'
+      ) {
+        try {
+          const fromWebUtils = webUtils.getPathForFile(candidateFile as File);
+          if (typeof fromWebUtils === 'string') resolvedPath = fromWebUtils;
+        } catch {
+          resolvedPath = '';
+        }
+      }
+      const safePath = asString(resolvedPath, MAX_STRING_ARG).trim();
+      if (!safePath || safePath.includes('\u0000')) {
+        return Promise.resolve({ ok: false as const, error: 'dropped file path unavailable' });
+      }
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('quickAsk:readDroppedFileExcerpt', { filePath: safePath }),
+        (data) => {
+          if (!isLocalRecord(data)) return null;
+          const name = typeof data.name === 'string' ? data.name.slice(0, 160) : '';
+          const text = typeof data.text === 'string' ? data.text.slice(0, 16_384) : '';
+          if (!name || !text) return null;
+          return { name, text, truncated: data.truncated === true };
+        },
+      );
+    },
+    togglePin: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskTogglePin'),
+        (data) => data,
+      ),
+    hide: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskHide'),
+        () => null,
+      ),
+    expand: (input: {
+      target?: unknown;
+      sessionId?: unknown;
+      employeeId?: unknown;
+      prompt?: unknown;
+      tab?: unknown;
+      playbookId?: unknown;
+    }) => {
+      const raw = isLocalRecord(input) ? input : {};
+      let tab: string | undefined;
+      if (raw.tab !== undefined) {
+        if (typeof raw.tab !== 'string' || !QUICK_ASK_EXPAND_TABS_BRIDGE.has(raw.tab.trim())) {
+          return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
+        }
+        tab = raw.tab.trim();
+      }
+      let playbookId: string | undefined;
+      if (raw.playbookId !== undefined) {
+        if (typeof raw.playbookId !== 'string' || !QUICK_ASK_PLAYBOOK_ID_RE.test(raw.playbookId.trim())) {
+          return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
+        }
+        playbookId = raw.playbookId.trim();
+      }
+      let target: 'employee' | 'local' | null = null;
+      if (raw.target === 'employee' || raw.target === 'local') {
+        target = raw.target;
+      } else if (raw.target === undefined && (tab !== undefined || playbookId !== undefined)) {
+        target = tab === 'employee' ? 'employee' : 'local';
+      }
+      if (!target) return Promise.resolve({ ok: false, error: 'invalid quick ask expand payload' });
+      const payload: Record<string, unknown> = { target };
+      if (typeof raw.sessionId === 'string' && raw.sessionId.trim()) {
+        payload.sessionId = raw.sessionId.trim().slice(0, 128);
+      }
+      if (target === 'employee' && typeof raw.employeeId === 'string' && raw.employeeId.trim()) {
+        payload.employeeId = raw.employeeId.trim().slice(0, 128);
+      }
+      if (typeof raw.prompt === 'string' && raw.prompt.trim()) {
+        payload.prompt = raw.prompt.trim().slice(0, 2000);
+      }
+      if (tab) payload.tab = tab;
+      if (playbookId) payload.playbookId = playbookId;
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskExpand', payload),
+        (data) => data,
+      );
+    },
+    onExpand: (cb: (payload: unknown) => void) => {
+      return quickAskExpandBuffer.subscribe((payload) => cb(payload));
+    },
+  },
+
   // 日志流（主进程 → 渲染进程，单向推送）
   onLogLine: (cb: (line: string) => void) => {
     const handler = (_: Electron.IpcRendererEvent, line: string) => cb(line);
@@ -1628,6 +2754,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     historyExecutionId?: string;
     historyTaskQuery?: string;
     historyStatusFilter?: string;
+    executorId?: string;
+    workbenchSessionId?: string;
+    employeeSessionId?: string;
+    employeeId?: string;
   }) => void) => {
     // R23：订阅前的消息由 switchTabBuffer 暂存，subscribe 时同步补投并清空；
     // 实时消息直接分发。订阅/退订不再各自挂 ipcRenderer 监听。
@@ -1795,6 +2925,74 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => projectLocalSession(data),
     );
   },
+  approveScopedPlan: (input: {
+    sessionId: string;
+    steps: ReadonlyArray<{
+      id: string;
+      text: string;
+      tools?: readonly string[];
+      pathPrefixes?: readonly string[];
+      estimatedSideEffects?: number;
+    }>;
+    planDigest: string;
+    approvedStepIds: readonly string[];
+    targetMode: 'guarded' | 'full_access';
+    allowedScope?: {
+      tools?: readonly string[];
+      pathPrefixes?: readonly string[];
+      maxSideEffects?: number;
+    };
+  }) => {
+    const value = localAgentInput(input);
+    const steps = Array.isArray(value.steps)
+      ? value.steps.slice(0, 200).filter(isLocalRecord).map((step) => ({
+        id: asString(step.id, 128),
+        text: asString(step.text, 4_000),
+        ...(Array.isArray(step.tools)
+          ? { tools: step.tools.slice(0, 64).map((t) => asString(t, 64)).filter(Boolean) }
+          : {}),
+        ...(Array.isArray(step.pathPrefixes)
+          ? { pathPrefixes: step.pathPrefixes.slice(0, 64).map((p) => asString(p, 512)).filter(Boolean) }
+          : {}),
+        ...(typeof step.estimatedSideEffects === 'number' && Number.isFinite(step.estimatedSideEffects)
+          ? { estimatedSideEffects: Math.trunc(step.estimatedSideEffects) }
+          : {}),
+      }))
+      : [];
+    const approvedStepIds = Array.isArray(value.approvedStepIds)
+      ? value.approvedStepIds.slice(0, 200).map((id) => asString(id, 128)).filter(Boolean)
+      : [];
+    const allowedScope = isLocalRecord(value.allowedScope)
+      ? {
+        ...(Array.isArray(value.allowedScope.tools)
+          ? { tools: value.allowedScope.tools.slice(0, 128).map((t) => asString(t, 64)).filter(Boolean) }
+          : {}),
+        ...(Array.isArray(value.allowedScope.pathPrefixes)
+          ? { pathPrefixes: value.allowedScope.pathPrefixes.slice(0, 128).map((p) => asString(p, 512)).filter(Boolean) }
+          : {}),
+        ...(typeof value.allowedScope.maxSideEffects === 'number' && Number.isFinite(value.allowedScope.maxSideEffects)
+          ? { maxSideEffects: Math.trunc(value.allowedScope.maxSideEffects) }
+          : {}),
+      }
+      : undefined;
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:approveScopedPlan', {
+        sessionId: asString(value.sessionId ?? value.id, 128),
+        steps,
+        planDigest: asString(value.planDigest, 128),
+        approvedStepIds,
+        targetMode: value.targetMode === 'full_access' ? 'full_access' : 'guarded',
+        ...(allowedScope ? { allowedScope } : {}),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { grant: null, session: null };
+        return {
+          grant: projectLocalPlanGrant(data.grant),
+          session: projectLocalSession(data.session),
+        };
+      },
+    );
+  },
   setSessionThoughtLevel: (id: string, thoughtLevel?: string) => {
     // 超长/非字符串不能经 asString 折成空串（那会变成「清除覆盖」的静默成功）。
     if (thoughtLevel !== undefined && (typeof thoughtLevel !== 'string' || thoughtLevel.length > 32)) {
@@ -1880,21 +3078,33 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => (data === null ? null : projectLocalSession(data)),
     );
   },
-  revertFile: (input: { sessionId: string; seq: number }) => {
+  revertFile: async (input: { sessionId: string; seq: number }) => {
     const value = localAgentInput(input);
-    return invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:revertFile', {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:revertFile', {
         sessionId: asString(value.sessionId), seq: Number(value.seq),
-      }),
-      (data) => {
-        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
-        if (data.ok === true) return { ok: true };
-        const error = typeof data.error === 'string'
-          ? data.error.slice(0, 64)
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const rawErr = isLocalRecord(res) && typeof res.error === 'string'
+          ? res.error.trim().slice(0, 64)
+          : '';
+        const errCode = rawErr || 'invalid_input';
+        return { ok: false as const, error: errCode, reason: errCode };
+      }
+      const data = res.data;
+      if (!isLocalRecord(data)) {
+        return { ok: false as const, error: 'invalid_input', reason: 'invalid_input' };
+      }
+      if (data.ok === true) return { ok: true as const, data: { ok: true as const } };
+      const rawCode = typeof data.reason === 'string' && data.reason.trim()
+        ? data.reason.trim().slice(0, 64)
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error.trim().slice(0, 64)
           : 'invalid_input';
-        return { ok: false, error };
-      },
-    );
+      return { ok: false as const, error: rawCode, reason: rawCode };
+    } catch {
+      return { ok: false as const, error: 'invalid_input', reason: 'invalid_input' };
+    }
   },
   rewindToCheckpoint: (input: {
     id: string;
@@ -1924,6 +3134,34 @@ contextBridge.exposeInMainWorld('electronAPI', {
           error: typeof data.error === 'string' ? data.error.slice(0, 64) : undefined,
         };
       },
+    );
+  },
+  // W42 DESK-2：影子 git 工作区检查点（隔离 GIT_DIR，不碰用户 .git/index）。
+  listGitCheckpoints: (input: { sessionId: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:listCheckpoints', { sessionId: asString(value.sessionId) }),
+      (data) => (Array.isArray(data) ? data.filter(isLocalRecord) : []),
+    );
+  },
+  diffGitCheckpoint: (input: { sessionId: string; ref: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:diffCheckpoint', {
+        sessionId: asString(value.sessionId), ref: asString(value.ref),
+      }),
+      (data) => (isLocalRecord(data) && Array.isArray(data.files)
+        ? { files: data.files.filter(isLocalRecord), ...(data.truncated === true ? { truncated: true } : {}) } // mutation-residue-ok: 派生字段按真实截断/错误分支取值，非钉死常量
+        : { files: [] }),
+    );
+  },
+  restoreGitCheckpoint: (input: { sessionId: string; ref: string; force?: boolean }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:restoreCheckpoint', {
+        sessionId: asString(value.sessionId), ref: asString(value.ref), force: value.force === true,
+      }),
+      (data) => (isLocalRecord(data) ? data : { ok: false, conflicts: [] }),
     );
   },
   getProviders: () => invokeLocalAgent(
@@ -2054,55 +3292,87 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // 终端 PTY：只传 sessionId + 白名单输入；cwd/env/token 绝不进 renderer。
-  createTerminalSession: (input: { sessionId: string; workspaceRoot: string }) => {
+  createTerminalSession: async (input: { sessionId: string; workspaceRoot: string }) => {
     const value = localAgentInput(input);
-    return invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:createTerminalSession', {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:createTerminalSession', {
         sessionId: asString(value.sessionId, 256),
         workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG),
-      }),
-      (data) => {
-        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
-        return {
-          ok: data.ok === true,
-          ...(typeof data.sessionId === 'string'
-            ? { sessionId: boundedText(data.sessionId, 256) }
-            : {}),
-          ...(typeof data.error === 'string' ? { error: safeLocalText(data.error, 240) } : {}),
-        };
-      },
-    );
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const data = res.data;
+      if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
+      if (data.ok !== true) {
+        const error = typeof data.error === 'string' ? safeLocalText(data.error, 240) : '';
+        return { ok: false, error: error || 'terminal_create_failed' };
+      }
+      return {
+        ok: true,
+        ...(typeof data.sessionId === 'string'
+          ? { sessionId: boundedText(data.sessionId, 256) }
+          : {}),
+      };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
   },
-  writeTerminal: (sessionId: string, data: string) =>
-    invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:writeTerminal', {
+  writeTerminal: async (sessionId: string, data: string) => {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:writeTerminal', {
         sessionId: asString(sessionId, 256),
         data: asString(data, 64 * 1024),
-      }),
-      (raw) => {
-        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
-        return { ok: raw.written === true };
-      },
-    ),
-  resizeTerminal: (sessionId: string, cols: number, rows: number) =>
-    invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:resizeTerminal', {
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const raw = res.data;
+      if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+      if (raw.written === true) return { ok: true };
+      const error = typeof raw.error === 'string' ? safeLocalText(raw.error, 240) : '';
+      return { ok: false, error: error || 'terminal_write_failed' };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
+  },
+  resizeTerminal: async (sessionId: string, cols: number, rows: number) => {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:resizeTerminal', {
         sessionId: asString(sessionId, 256),
         cols: Number(cols), rows: Number(rows),
-      }),
-      (raw) => {
-        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
-        return { ok: raw.resized === true };
-      },
-    ),
-  killTerminal: (sessionId: string) =>
-    invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:killTerminal', asString(sessionId, 256)),
-      (raw) => {
-        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
-        return { ok: raw.killed === true };
-      },
-    ),
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const raw = res.data;
+      if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+      if (raw.resized === true) return { ok: true };
+      const error = typeof raw.error === 'string' ? safeLocalText(raw.error, 240) : '';
+      return { ok: false, error: error || 'terminal_resize_failed' };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
+  },
+  killTerminal: async (sessionId: string) => {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:killTerminal', asString(sessionId, 256));
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const raw = res.data;
+      if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+      if (raw.killed === true) return { ok: true };
+      const error = typeof raw.error === 'string' ? safeLocalText(raw.error, 240) : '';
+      return { ok: false, error: error || 'terminal_kill_failed' };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
+  },
   onTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => {
     const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
       if (!isLocalRecord(raw)) return;
@@ -2112,6 +3382,433 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
     ipcRenderer.on('localAgent:terminalData', handler);
     return () => ipcRenderer.removeListener('localAgent:terminalData', handler);
+  },
+  terminalBlocks: (sessionId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:terminalBlocks', { sessionId: asString(sessionId, 256) }),
+      (data) => (Array.isArray(data)
+        ? data.map(projectTerminalCommandBlock).filter((b): b is TerminalCommandBlockView => b !== null)
+        : []),
+    ),
+  terminalLastFailedBlock: (sessionId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:terminalLastFailedBlock', { sessionId: asString(sessionId, 256) }),
+      (data) => (data === null ? null : projectTerminalCommandBlock(data)),
+    ),
+
+  // Wave 57 DESKTOP-2：本地可分离后台作业受保护桥（顶层与 localAgent 子命名空间均可用）。
+  startJob: (input: {
+    sessionId: string;
+    command: string;
+    args?: readonly string[];
+    cwd?: string;
+    label?: string;
+    env?: Readonly<Record<string, string>>;
+  }) => {
+    const value = localAgentInput(input);
+    const args = Array.isArray(value.args)
+      ? value.args.slice(0, 64).filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 8 * 1024))
+      : undefined;
+    let env: Record<string, string> | undefined;
+    if (isLocalRecord(value.env)) {
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(value.env).slice(0, 64)) {
+        if (typeof v === 'string' && k.length <= 128 && v.length <= 4_096) clean[k] = v;
+      }
+      if (Object.keys(clean).length > 0) env = clean;
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:startJob', {
+        sessionId: asString(value.sessionId, 128),
+        command: asString(value.command, 512),
+        ...(args ? { args } : {}),
+        ...(typeof value.cwd === 'string' && value.cwd.trim() ? { cwd: asString(value.cwd, 4_096) } : {}),
+        ...(typeof value.label === 'string' && value.label.trim() ? { label: asString(value.label, 160) } : {}),
+        ...(env ? { env } : {}),
+      }),
+      (data) => projectLocalJobSnapshot(data),
+    );
+  },
+  getJobStatus: (jobId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:getJobStatus', { jobId: asString(jobId, 128) }),
+      (data) => (data === null ? null : projectLocalJobSnapshot(data)),
+    ),
+  listJobs: (sessionId?: string | { sessionId?: string }) => {
+    const sid = typeof sessionId === 'string'
+      ? asString(sessionId, 128)
+      : isLocalRecord(sessionId) && typeof sessionId.sessionId === 'string'
+        ? asString(sessionId.sessionId, 128)
+        : undefined;
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:listJobs', sid ? { sessionId: sid } : undefined),
+      (data) => (Array.isArray(data)
+        ? data.map(projectLocalJobSnapshot).filter((j): j is LocalJobSnapshotView => j !== null)
+        : []),
+    );
+  },
+  readJobOutput: (input: { jobId: string; cursor?: number; maxBytes?: number }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:readJobOutput', {
+        jobId: asString(value.jobId, 128),
+        ...(typeof value.cursor === 'number' && Number.isFinite(value.cursor) && value.cursor >= 0
+          ? { cursor: Math.floor(value.cursor) }
+          : {}),
+        ...(typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes) && value.maxBytes > 0
+          ? { maxBytes: Math.floor(value.maxBytes) }
+          : {}),
+      }),
+      (data) => projectLocalJobReadOutput(data),
+    );
+  },
+  stopJob: (input: string | { jobId: string; force?: boolean; graceMs?: number }) => {
+    const payload = typeof input === 'string'
+      ? { jobId: asString(input, 128) }
+      : {
+        jobId: asString(localAgentInput(input).jobId, 128),
+        ...(localAgentInput(input).force === true ? { force: true } : {}),
+        ...(typeof localAgentInput(input).graceMs === 'number' && Number.isFinite(localAgentInput(input).graceMs)
+          ? { graceMs: Math.max(0, Math.trunc(localAgentInput(input).graceMs as number)) }
+          : {}),
+      };
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:stopJob', payload),
+      (data) => projectLocalJobStopResult(data),
+    );
+  },
+  onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+      const snapshot = projectLocalJobSnapshot(raw);
+      if (snapshot) cb(snapshot);
+    };
+    ipcRenderer.on('localAgent:jobChanged', handler);
+    return () => ipcRenderer.removeListener('localAgent:jobChanged', handler);
+  },
+
+  /** Wave 57：结构化 localAgent 子命名空间（Plan Exit / 后台作业 / OSC 133 命令块）。 */
+  localAgent: {
+    approveScopedPlan: (input: {
+      sessionId: string;
+      steps: ReadonlyArray<{
+        id: string;
+        text: string;
+        tools?: readonly string[];
+        pathPrefixes?: readonly string[];
+        estimatedSideEffects?: number;
+      }>;
+      planDigest: string;
+      approvedStepIds: readonly string[];
+      targetMode: 'guarded' | 'full_access';
+      allowedScope?: {
+        tools?: readonly string[];
+        pathPrefixes?: readonly string[];
+        maxSideEffects?: number;
+      };
+    }) => {
+      const value = localAgentInput(input);
+      const steps = Array.isArray(value.steps)
+        ? value.steps.slice(0, 200).filter(isLocalRecord).map((step) => ({
+          id: asString(step.id, 128),
+          text: asString(step.text, 4_000),
+          ...(Array.isArray(step.tools)
+            ? { tools: step.tools.slice(0, 64).map((t) => asString(t, 64)).filter(Boolean) }
+            : {}),
+          ...(Array.isArray(step.pathPrefixes)
+            ? { pathPrefixes: step.pathPrefixes.slice(0, 64).map((p) => asString(p, 512)).filter(Boolean) }
+            : {}),
+          ...(typeof step.estimatedSideEffects === 'number' && Number.isFinite(step.estimatedSideEffects)
+            ? { estimatedSideEffects: Math.trunc(step.estimatedSideEffects) }
+            : {}),
+        }))
+        : [];
+      const approvedStepIds = Array.isArray(value.approvedStepIds)
+        ? value.approvedStepIds.slice(0, 200).map((id) => asString(id, 128)).filter(Boolean)
+        : [];
+      const allowedScope = isLocalRecord(value.allowedScope)
+        ? {
+          ...(Array.isArray(value.allowedScope.tools)
+            ? { tools: value.allowedScope.tools.slice(0, 128).map((t) => asString(t, 64)).filter(Boolean) }
+            : {}),
+          ...(Array.isArray(value.allowedScope.pathPrefixes)
+            ? { pathPrefixes: value.allowedScope.pathPrefixes.slice(0, 128).map((p) => asString(p, 512)).filter(Boolean) }
+            : {}),
+          ...(typeof value.allowedScope.maxSideEffects === 'number' && Number.isFinite(value.allowedScope.maxSideEffects)
+            ? { maxSideEffects: Math.trunc(value.allowedScope.maxSideEffects) }
+            : {}),
+        }
+        : undefined;
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:approveScopedPlan', {
+          sessionId: asString(value.sessionId ?? value.id, 128),
+          steps,
+          planDigest: asString(value.planDigest, 128),
+          approvedStepIds,
+          targetMode: value.targetMode === 'full_access' ? 'full_access' : 'guarded',
+          ...(allowedScope ? { allowedScope } : {}),
+        }),
+        (data) => {
+          if (!isLocalRecord(data)) return { grant: null, session: null };
+          return {
+            grant: projectLocalPlanGrant(data.grant),
+            session: projectLocalSession(data.session),
+          };
+        },
+      );
+    },
+    startJob: (input: {
+      sessionId: string;
+      command: string;
+      args?: readonly string[];
+      cwd?: string;
+      label?: string;
+      env?: Readonly<Record<string, string>>;
+    }) => {
+      const value = localAgentInput(input);
+      const args = Array.isArray(value.args)
+        ? value.args.slice(0, 64).filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 8 * 1024))
+        : undefined;
+      let env: Record<string, string> | undefined;
+      if (isLocalRecord(value.env)) {
+        const clean: Record<string, string> = {};
+        for (const [k, v] of Object.entries(value.env).slice(0, 64)) {
+          if (typeof v === 'string' && k.length <= 128 && v.length <= 4_096) clean[k] = v;
+        }
+        if (Object.keys(clean).length > 0) env = clean;
+      }
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:startJob', {
+          sessionId: asString(value.sessionId, 128),
+          command: asString(value.command, 512),
+          ...(args ? { args } : {}),
+          ...(typeof value.cwd === 'string' && value.cwd.trim() ? { cwd: asString(value.cwd, 4_096) } : {}),
+          ...(typeof value.label === 'string' && value.label.trim() ? { label: asString(value.label, 160) } : {}),
+          ...(env ? { env } : {}),
+        }),
+        (data) => projectLocalJobSnapshot(data),
+      );
+    },
+    getJobStatus: (jobId: string) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:getJobStatus', { jobId: asString(jobId, 128) }),
+        (data) => (data === null ? null : projectLocalJobSnapshot(data)),
+      ),
+    listJobs: (sessionId?: string | { sessionId?: string }) => {
+      const sid = typeof sessionId === 'string'
+        ? asString(sessionId, 128)
+        : isLocalRecord(sessionId) && typeof sessionId.sessionId === 'string'
+          ? asString(sessionId.sessionId, 128)
+          : undefined;
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:listJobs', sid ? { sessionId: sid } : undefined),
+        (data) => (Array.isArray(data)
+          ? data.map(projectLocalJobSnapshot).filter((j): j is LocalJobSnapshotView => j !== null)
+          : []),
+      );
+    },
+    readJobOutput: (input: { jobId: string; cursor?: number; maxBytes?: number }) => {
+      const value = localAgentInput(input);
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:readJobOutput', {
+          jobId: asString(value.jobId, 128),
+          ...(typeof value.cursor === 'number' && Number.isFinite(value.cursor) && value.cursor >= 0
+            ? { cursor: Math.floor(value.cursor) }
+            : {}),
+          ...(typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes) && value.maxBytes > 0
+            ? { maxBytes: Math.floor(value.maxBytes) }
+            : {}),
+        }),
+        (data) => projectLocalJobReadOutput(data),
+      );
+    },
+    stopJob: (input: string | { jobId: string; force?: boolean; graceMs?: number }) => {
+      const payload = typeof input === 'string'
+        ? { jobId: asString(input, 128) }
+        : {
+          jobId: asString(localAgentInput(input).jobId, 128),
+          ...(localAgentInput(input).force === true ? { force: true } : {}),
+          ...(typeof localAgentInput(input).graceMs === 'number' && Number.isFinite(localAgentInput(input).graceMs)
+            ? { graceMs: Math.max(0, Math.trunc(localAgentInput(input).graceMs as number)) }
+            : {}),
+        };
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:stopJob', payload),
+        (data) => projectLocalJobStopResult(data),
+      );
+    },
+    onJobChanged: (cb: (snapshot: LocalJobSnapshotView) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+        const snapshot = projectLocalJobSnapshot(raw);
+        if (snapshot) cb(snapshot);
+      };
+      ipcRenderer.on('localAgent:jobChanged', handler);
+      return () => ipcRenderer.removeListener('localAgent:jobChanged', handler);
+    },
+    terminalBlocks: (sessionId: string) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:terminalBlocks', { sessionId: asString(sessionId, 256) }),
+        (data) => (Array.isArray(data)
+          ? data.map(projectTerminalCommandBlock).filter((b): b is TerminalCommandBlockView => b !== null)
+          : []),
+      ),
+    terminalLastFailedBlock: (sessionId: string) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:terminalLastFailedBlock', { sessionId: asString(sessionId, 256) }),
+        (data) => (data === null ? null : projectTerminalCommandBlock(data)),
+      ),
+    // Wave 58 DESKTOP-1：本地协同浏览快照与只读 Console/DOM 检查器（仅本地/显式白名单 + 字段白名单投影）。
+    captureBrowserSnapshot: async (input: {
+      url: string;
+      allowlist?: readonly string[];
+      timeoutMs?: number;
+    }): Promise<
+      | { ok: true; data: LocalBrowserSnapshotView }
+      | { ok: false; error: string; errorCode?: string }
+    > => {
+      const value = localAgentInput(input);
+      const url = asString(value.url, 2048);
+      const allowlist = Array.isArray(value.allowlist)
+        ? projectBrowserAllowlist(value.allowlist)
+        : undefined;
+      const timeoutMs =
+        typeof value.timeoutMs === 'number' && Number.isFinite(value.timeoutMs)
+          ? Math.min(15_000, Math.max(100, Math.trunc(value.timeoutMs)))
+          : undefined;
+      try {
+        const res: unknown = await ipcRenderer.invoke('localAgent:captureBrowserSnapshot', {
+          url,
+          ...(allowlist && allowlist.length > 0 ? { allowlist } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
+        if (!isLocalRecord(res) || res.ok !== true) {
+          const errorCode = isLocalRecord(res) ? boundedText(res.errorCode, 64) : '';
+          const error = isLocalRecord(res) && typeof res.error === 'string'
+            ? res.error.slice(0, 240)
+            : 'local_browser_capture_failed';
+          return { ok: false, error, ...(errorCode ? { errorCode } : {}) };
+        }
+        const projected = projectLocalBrowserSnapshot(res.data);
+        if (!projected) {
+          return { ok: false, error: 'invalid_browser_snapshot', errorCode: 'fetch_failed' };
+        }
+        return { ok: true, data: projected };
+      } catch {
+        return { ok: false, error: 'local_browser_capture_failed', errorCode: 'fetch_failed' };
+      }
+    },
+    validateBrowserUrl: (input: string | { url: string; allowlist?: readonly string[] }) => {
+      const payload = typeof input === 'string'
+        ? { url: asString(input, 2048) }
+        : {
+          url: asString(localAgentInput(input).url, 2048),
+          ...(Array.isArray(localAgentInput(input).allowlist)
+            ? { allowlist: projectBrowserAllowlist(localAgentInput(input).allowlist) }
+            : {}),
+        };
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:validateBrowserUrl', payload),
+        (data) => projectLocalBrowserUrlValidation(data),
+      );
+    },
+    getBrowserAllowlist: () =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:getBrowserAllowlist'),
+        (data) => projectBrowserAllowlist(data),
+      ),
+    setBrowserAllowlist: (entries: readonly string[]) =>
+      invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:setBrowserAllowlist', projectBrowserAllowlist(entries)),
+        (data) => projectBrowserAllowlist(data),
+      ),
+    formatBrowserErrorsPrompt: (input: {
+      snapshot?: LocalBrowserSnapshotView;
+      locale?: 'zh' | 'en';
+      maxBytes?: number;
+      includeDomSummary?: boolean;
+    }) => {
+      const value = localAgentInput(input);
+      const snapshot = isLocalRecord(value.snapshot)
+        ? projectLocalBrowserSnapshot(value.snapshot)
+        : null;
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:formatBrowserErrorsPrompt', {
+          ...(snapshot ? { snapshot } : {}),
+          locale: value.locale === 'en' ? 'en' : 'zh',
+          ...(typeof value.maxBytes === 'number' && Number.isFinite(value.maxBytes)
+            ? { maxBytes: Math.min(4096, Math.max(256, Math.trunc(value.maxBytes))) }
+            : {}),
+          ...(typeof value.includeDomSummary === 'boolean'
+            ? { includeDomSummary: value.includeDomSummary }
+            : {}),
+        }),
+        (data) => (typeof data === 'string' ? data.slice(0, 4096) : ''),
+      );
+    },
+    // Wave 58 DESKTOP-2：工作区声明式 Hooks 与脱敏本地 MCP 检查/演练（强制常量掩码，零明文密钥）。
+    inspectWorkspaceHooksAndMcp: (input: {
+      sessionId?: string;
+      workspaceRoot?: string;
+      root?: string;
+    }) => {
+      const value = localAgentInput(input);
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:inspectWorkspaceHooksAndMcp', {
+          ...(typeof value.sessionId === 'string' && value.sessionId.trim()
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+          ...(typeof value.workspaceRoot === 'string' && value.workspaceRoot.trim()
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.root === 'string' && value.root.trim()
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+        }),
+        (data) => projectWorkspaceHooksAndMcpSnapshot(data),
+      );
+    },
+    dryRunWorkspaceHooks: (input: {
+      sessionId?: string;
+      workspaceRoot?: string;
+      root?: string;
+      event?: (typeof LOCAL_HOOK_EVENTS_BRIDGE)[number];
+      toolName: string;
+      path?: string;
+      argsText?: string;
+      sampleOutput?: string;
+      sessionStatus?: (typeof LOCAL_HOOK_STOP_STATUSES_BRIDGE)[number];
+    }) => {
+      const value = localAgentInput(input);
+      const event = oneOf(value.event, LOCAL_HOOK_EVENTS_BRIDGE, 'PreToolUse');
+      return invokeLocalAgent(
+        () => ipcRenderer.invoke('localAgent:dryRunWorkspaceHooks', {
+          ...(typeof value.sessionId === 'string' && value.sessionId.trim()
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+          ...(typeof value.workspaceRoot === 'string' && value.workspaceRoot.trim()
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.root === 'string' && value.root.trim()
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+          event,
+          toolName: typeof value.toolName === 'string' ? value.toolName.slice(0, 256) : '',
+          ...(typeof value.path === 'string' && value.path.trim()
+            ? { path: value.path.slice(0, 1024) }
+            : {}),
+          ...(typeof value.argsText === 'string' && value.argsText.length > 0
+            ? { argsText: value.argsText.slice(0, 16 * 1024) }
+            : {}),
+          ...(typeof value.sampleOutput === 'string'
+            ? { sampleOutput: value.sampleOutput.slice(0, 256 * 1024) }
+            : {}),
+          ...(typeof value.sessionStatus === 'string'
+            && (LOCAL_HOOK_STOP_STATUSES_BRIDGE as readonly string[]).includes(value.sessionStatus)
+            ? { sessionStatus: value.sessionStatus }
+            : {}),
+        }),
+        (data) => projectDryRunHookResult(data),
+      );
+    },
   },
 
   // C-CORE 文件上下文：只回有界相对路径 / 有界内容，绝对路径与主进程 size 不进 renderer。
@@ -2211,41 +3908,47 @@ contextBridge.exposeInMainWorld('electronAPI', {
     );
   },
   /** 单文件 diff 只读桥：只传 sessionId + 相对路径，不泄漏 root/env/token。 */
-  getWorkspaceGitDiff: (input: { sessionId: string; path: string; staged?: boolean }) => {
+  getWorkspaceGitDiff: async (input: { sessionId: string; path: string; staged?: boolean }) => {
     const value = localAgentInput(input);
-    return invokeLocalAgent(
-      () =>
-        ipcRenderer.invoke('localAgent:getWorkspaceGitDiff', {
-          sessionId: asString(value.sessionId, 256),
-          path: asString(value.path, WORKSPACE_PATH_MAX),
-          ...(value.staged === true ? { staged: true } : {}),
-        }),
-      (data) => {
-        if (!isLocalRecord(data) || typeof data.path !== 'string' || typeof data.diff !== 'string') {
-          return { ok: false, error: 'invalid_input' };
-        }
-        return {
-          ok: true,
-          data: {
-            path: safeLocalText(data.path, WORKSPACE_PATH_MAX),
-            diff: data.diff.length <= GIT_DIFF_MAX_BRIDGE_BYTES ? data.diff : '',
-            ...(data.truncated === true ? { truncated: true } : {}),
-            ...(typeof data.totalLines === 'number' && Number.isFinite(data.totalLines)
-              ? { totalLines: Math.max(0, Math.trunc(data.totalLines)) }
-              : {}),
-          },
-        };
-      },
-    );
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:getWorkspaceGitDiff', {
+        sessionId: asString(value.sessionId, 256),
+        path: asString(value.path, WORKSPACE_PATH_MAX),
+        ...(value.staged === true ? { staged: true } : {}),
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false as const, error: error || 'local_agent_failed' };
+      }
+      const data = res.data;
+      if (!isLocalRecord(data) || typeof data.path !== 'string' || typeof data.diff !== 'string') {
+        return { ok: false as const, error: 'invalid_input' };
+      }
+      return {
+        ok: true as const,
+        data: {
+          path: safeLocalText(data.path, WORKSPACE_PATH_MAX),
+          diff: data.diff.length <= GIT_DIFF_MAX_BRIDGE_BYTES ? data.diff : '',
+          ...(data.truncated === true ? { truncated: true } : {}),
+          ...(typeof data.totalLines === 'number' && Number.isFinite(data.totalLines)
+            ? { totalLines: Math.max(0, Math.trunc(data.totalLines)) }
+            : {}),
+        },
+      };
+    } catch {
+      return { ok: false as const, error: 'local_agent_failed' };
+    }
   },
-  /** R9/R10/R12 Git 写操作：push/switchBranch 只透传最小字段；不接受自报 root。 */
+  /** R9/R10/R12/R14 Git 写操作：push/switchBranch/hunk 只透传最小字段；不接受自报 root。 */
   gitWrite: (input: {
     sessionId: string;
-    action: 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+    action: GitWriteActionView;
     paths?: string[];
     message?: string;
     branch?: string;
     remote?: string;
+    path?: string;
+    patch?: string;
   }) => {
     const value = localAgentInput(input);
     if (!isGitWriteActionView(value.action)) {
@@ -2275,6 +3978,35 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const branch = projectGitWriteBranchTarget(value.branch);
       if (!branch) return Promise.resolve({ ok: false as const, error: 'invalid_branch' });
       payload.branch = branch;
+    } else if (
+      value.action === 'stageHunk'
+      || value.action === 'unstageHunk'
+      || value.action === 'revertHunk'
+    ) {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'path' && key !== 'patch'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      if (
+        typeof value.path !== 'string'
+        || value.path.length === 0
+        || value.path.length > WORKSPACE_PATH_MAX
+        || value.path.startsWith('/')
+        || value.path.includes('\\')
+        || value.path.includes('\u0000')
+      ) {
+        return Promise.resolve({ ok: false as const, error: 'invalid_path' });
+      }
+      if (
+        typeof value.patch !== 'string'
+        || value.patch.length === 0
+        || value.patch.includes('\u0000')
+        || new TextEncoder().encode(value.patch).byteLength > GIT_HUNK_PATCH_MAX_BRIDGE_BYTES
+      ) {
+        return Promise.resolve({ ok: false as const, error: 'invalid_patch' });
+      }
+      payload.path = value.path;
+      payload.patch = value.patch;
     } else if (value.action === 'commit') {
       if (typeof value.message !== 'string') {
         return Promise.resolve({ ok: false as const, error: 'invalid_message' });
@@ -2409,8 +4141,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return { candidates, failures };
     },
   ),
+  // W42 DESK-4：混合模型快照（已配置本机 / 探测本机 / 企业中继只读模型表）。
+  listHybridModels: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:listHybridModels'),
+    (data) => {
+      if (!isLocalRecord(data)) {
+        return { localConfigured: [], localDiscovered: [], enterpriseRelayModels: [], probedAt: '' };
+      }
+      return {
+        localConfigured: Array.isArray(data.localConfigured)
+          ? data.localConfigured.filter(isLocalRecord)
+          : [],
+        localDiscovered: Array.isArray(data.localDiscovered)
+          ? data.localDiscovered.filter(isLocalRecord)
+          : [],
+        enterpriseRelayModels: Array.isArray(data.enterpriseRelayModels)
+          ? data.enterpriseRelayModels.filter(isLocalRecord)
+          : [],
+        probedAt: typeof data.probedAt === 'string' ? data.probedAt : '',
+      };
+    },
+  ),
 
-  // C1（R361）：本机 personal 节点状态（只读 + 重连）。载荷是白名单投影：
+  // C1（R361）& UX-F8：本机 personal 节点状态（只读 / 重连 / 中止在跑云端任务）。载荷是白名单投影：
   // 全量指纹 / 设备令牌 / 原始错误串永不跨桥。
   personalNode: {
     getStatus: () => invokeAcfConsole(
@@ -2420,6 +4173,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     reconnect: () => invokeAcfConsole(
       () => ipcRenderer.invoke('personalNode:reconnect'),
       (data) => projectPersonalNodeStatus(data),
+    ),
+    abortExecution: (executionId: string) => invokeAcfConsole(
+      () => ipcRenderer.invoke('personalNode:abortExecution', {
+        executionId: asString(executionId, 256),
+      }),
+      (data) => ({ aborted: isLocalRecord(data) && data.aborted === true }),
+    ),
+    cancelAssignment: (assignmentId?: string) => invokeAcfConsole(
+      () => ipcRenderer.invoke(
+        'personalNode:cancelAssignment',
+        typeof assignmentId === 'string' && assignmentId.trim()
+          ? { assignmentId: asString(assignmentId, 256) }
+          : {},
+      ),
+      (data) => ({ cancelled: isLocalRecord(data) && data.cancelled === true }),
     ),
     onChanged: (cb: (status: PersonalNodeStatusView) => void) => {
       const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
@@ -2596,6 +4364,869 @@ contextBridge.exposeInMainWorld('electronAPI', {
             employeeId: asString(value.employeeId, 120),
             prompt: asString(value.prompt, 4000),
             ...(typeof value.title === 'string' ? { title: asString(value.title, 120) } : {}),
+          }),
+        (data) => data,
+      );
+    },
+
+    // 数字员工模块数据面（ADR-054 切片 B）：channel 字面量写在调用点；
+    // 分页只透传有限数字，字符串全部有界，枚举在此归一、主进程再校验。
+    employeeList: (input?: { page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeList', {
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeDirectory: (input?: { q?: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeDirectory', {
+            ...(typeof value.q === 'string' ? { q: asString(value.q, 100) } : {}),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSetFavorite: (input: { employeeId: string; favorite: boolean }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSetFavorite', {
+            employeeId: asString(value.employeeId, 120),
+            favorite: value.favorite === true,
+          }),
+        (data) => data,
+      );
+    },
+    employeeListAccessRequests: (input?: { page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeListAccessRequests', {
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeCreateAccessRequest: (input: { employeeId: string; reason?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeCreateAccessRequest', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 500) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeCancelAccessRequest: (input: { requestId: string; reason?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeCancelAccessRequest', {
+            requestId: asString(value.requestId, 120),
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 200) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeListSessions: (input: { employeeId: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeListSessions', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeTaskBoard: (input: { employeeId: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeTaskBoard', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionArtifacts: (input: { sessionId: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArtifacts', {
+            sessionId: asString(value.sessionId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeMemories: (input: {
+      employeeId: string;
+      scope?: 'private' | 'team' | 'role' | 'task';
+      page?: number;
+      pageSize?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeMemories', {
+            employeeId: asString(value.employeeId, 120),
+            ...(value.scope === 'private' || value.scope === 'team' || value.scope === 'role'
+            || value.scope === 'task'
+              ? { scope: value.scope }
+              : {}),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionDetail: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionDetail', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSendMessage: (input: {
+      sessionId: string;
+      content: string;
+      mode?: 'followup' | 'steer';
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSendMessage', {
+            sessionId: asString(value.sessionId, 120),
+            content: asString(value.content, 4000),
+            ...(value.mode === 'followup' || value.mode === 'steer'
+              ? { mode: value.mode }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeCancelSession: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeCancelSession', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSteerSession: (input: { sessionId: string; content: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSteerSession', {
+            sessionId: asString(value.sessionId, 120),
+            content: asString(value.content, 4000),
+          }),
+        (data) => data,
+      );
+    },
+    employeeDecideApproval: (input: {
+      sessionId: string;
+      key: string;
+      decision: 'grant' | 'deny';
+      scope?: 'once' | 'session';
+      reason?: string;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeDecideApproval', {
+            sessionId: asString(value.sessionId, 120),
+            key: asString(value.key, 200),
+            decision: value.decision === 'grant' ? 'grant' : 'deny',
+            ...(value.scope === 'once' || value.scope === 'session'
+              ? { scope: value.scope }
+              : {}),
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 500) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeApprovalPhrase: (input: { sessionId: string; key: string; phrase: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeApprovalPhrase', {
+            sessionId: asString(value.sessionId, 120),
+            key: asString(value.key, 200),
+            phrase: asString(value.phrase, 64),
+          }),
+        (data) => data,
+      );
+    },
+     // C2（Wave 22）：员工会话产物预览 / 保存到本机（主进程流式落盘 + 原生对话框）。
+    employeeArtifactPreview: (input: { sessionId?: string; executionId: string; name: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeArtifactPreview', {
+            sessionId: asString(value.sessionId, 120),
+            executionId: asString(value.executionId, 120),
+            name: asString(value.name, 255),
+          }),
+        (data) => data,
+      );
+    },
+    employeeArtifactSave: (input: {
+      sessionId?: string;
+      executionId: string;
+      name: string;
+      sizeBytes?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeArtifactSave', {
+            sessionId: asString(value.sessionId, 120),
+            executionId: asString(value.executionId, 120),
+            name: asString(value.name, 255),
+            ...(typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes)
+              ? { sizeBytes: Math.max(0, Math.trunc(value.sizeBytes)) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // C4（Wave 22）：员工会话 SSE 订阅（主进程 → 渲染层帧推送）。
+    // C14（Wave 26）：已保存产物的「在本机定位」。只传标识，绝不传路径。
+    employeeArtifactReveal: (input: { sessionId?: string; executionId: string; name: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeArtifactReveal', {
+            sessionId: asString(value.sessionId, 120),
+            executionId: asString(value.executionId, 120),
+            name: asString(value.name, 255),
+          }),
+        (data) => data,
+      );
+    },
+    employeeStreamStart: (input: { sessionId: string; fromSeq?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeStreamStart', {
+            sessionId: asString(value.sessionId, 120),
+            ...(typeof value.fromSeq === 'number' && Number.isFinite(value.fromSeq)
+              ? { fromSeq: Math.max(0, Math.trunc(value.fromSeq)) }
+              : {}),
+          }),
+        () => null,
+      );
+    },
+    employeeStreamStop: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeStreamStop', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        () => null,
+      );
+    },
+    onEmployeeStreamFrame: (cb: (payload: { sessionId: string; frame: unknown }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return;
+        const value = raw as { sessionId?: unknown; frame?: unknown };
+        if (typeof value.sessionId !== 'string' || value.sessionId.length > 120) return;
+        cb({ sessionId: value.sessionId, frame: value.frame });
+      };
+      ipcRenderer.on('acfConsole:employeeStreamFrame', handler);
+      return () => ipcRenderer.removeListener('acfConsole:employeeStreamFrame', handler);
+    },
+    // C1（Wave 22）：员工待办角标（主进程轮询后推送计数，渲染层不发 HTTP）。
+    employeeAttention: {
+      get: () =>
+        invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:employeeAttentionGet'), (data) => data),
+      remember: (input: { employeeName?: string; sessionIds?: string[] }) => {
+        const value = acfInput(input);
+        const sessionIds = Array.isArray(value.sessionIds)
+          ? value.sessionIds
+              .filter((item): item is string => typeof item === 'string')
+              .slice(0, 500)
+              .map((item) => asString(item, 120))
+              .filter((item) => item.length > 0)
+          : [];
+        return invokeAcfConsole(
+          () =>
+            ipcRenderer.invoke('acfConsole:employeeAttentionRemember', {
+              ...(typeof value.employeeName === 'string'
+                ? { employeeName: asString(value.employeeName, 120) }
+                : {}),
+              sessionIds,
+            }),
+          (data) => data,
+        );
+      },
+      onChanged: (cb: (view: unknown) => void) => {
+        const handler = (_: Electron.IpcRendererEvent, view: unknown) => cb(view);
+        ipcRenderer.on('acfConsole:employeeAttentionChanged', handler);
+        return () => ipcRenderer.removeListener('acfConsole:employeeAttentionChanged', handler);
+      },
+    },
+    // C3（Wave 22）：员工主动汇报读面 + 静音开关。
+    employeeProactiveReports: (input: {
+      employeeId: string;
+      page?: number;
+      pageSize?: number;
+      status?: 'sent' | 'suppressed_rate_limited' | 'suppressed_muted';
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeProactiveReports', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+            ...(value.status === 'sent' ||
+            value.status === 'suppressed_rate_limited' ||
+            value.status === 'suppressed_muted'
+              ? { status: value.status }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeProactiveMuteGet: (input: { employeeId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeProactiveMuteGet', {
+            employeeId: asString(value.employeeId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeProactiveMuteSet: (input: { employeeId: string; muted: boolean }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeProactiveMuteSet', {
+            employeeId: asString(value.employeeId, 120),
+            muted: value.muted === true,
+          }),
+        (data) => data,
+      );
+    },
+    // C12（Wave 22）：本机个人节点只读（node/mine，含 capabilityProfile）。
+    listMyNodes: () => invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listMyNodes'), (data) => data),
+    // C5（Wave 23）：原生员工模块本地文件问答（票据/选择/确认/读取全在主进程）。
+    employeeLocalFileAsk: (input: { sessionId: string; question: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalFileAsk', {
+            sessionId: asString(value.sessionId, 64),
+            question: asString(value.question, 4000),
+          }),
+        (data) => data,
+      );
+    },
+    // C9（Wave 26）：任务板就地更新（只更新既有行；entityType/entityId 不截断，主进程严格校验）。
+    employeeTaskBoardUpsert: (input: {
+      employeeId: string;
+      entityType: string;
+      entityId: string;
+      patch: { state: Record<string, unknown>; expectedVersion: number };
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeTaskBoardUpsert', {
+            employeeId: value.employeeId,
+            entityType: value.entityType,
+            entityId: value.entityId,
+            patch: value.patch,
+          }),
+        (data) => data,
+      );
+    },
+    // C6（Wave 26）：通知中心三源聚合（审批 / 主动汇报 / 待办计数）。
+    employeeNotificationFeed: (input: { employeeId?: string } = {}) => {
+      const value = acfInput(input);
+      const employeeId = asString(value.employeeId, 64);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke(
+            'acfConsole:employeeNotificationFeed',
+            employeeId ? { employeeId } : {},
+          ),
+        (data) => data,
+      );
+    },
+    // C10（Wave 26）：系统级热键状态/开关（默认关闭；失败带 reason，不丢）。
+    globalShortcutStatus: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:globalShortcutStatus'),
+        (data) => data,
+      ),
+    globalShortcutSet: async (input: { enabled: boolean }) => {
+      try {
+        const res: unknown = await ipcRenderer.invoke('acfConsole:globalShortcutSet', {
+          enabled: (input as { enabled?: unknown })?.enabled === true,
+        });
+        if (isLocalRecord(res) && res.ok === true) return { ok: true, data: res.data };
+        const rec = isLocalRecord(res) ? res : {};
+        return {
+          ok: false,
+          error: safeLocalText(rec.error, 300) || 'acf_console_failed',
+          ...(rec.reason === 'unsupported' || rec.reason === 'conflict' || rec.reason === 'invalid'
+            ? { reason: rec.reason }
+            : {}),
+          ...(rec.data === undefined ? {} : { data: rec.data }),
+        };
+      } catch {
+        return { ok: false, error: 'acf_console_failed' };
+      }
+    },
+    // W42 DESK-1：快捷提问窗的全局快捷键槽位（默认关闭，设置页 opt-in）。
+    quickAskShortcutStatus: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:quickAskShortcutStatus'),
+        (data) => data,
+      ),
+    quickAskShortcutSet: async (input: { enabled: boolean }) => {
+      try {
+        const res: unknown = await ipcRenderer.invoke('acfConsole:quickAskShortcutSet', {
+          enabled: (input as { enabled?: unknown })?.enabled === true,
+        });
+        if (isLocalRecord(res) && res.ok === true) return { ok: true, data: res.data };
+        const rec = isLocalRecord(res) ? res : {};
+        return {
+          ok: false,
+          error: safeLocalText(rec.error, 300) || 'acf_console_failed',
+          ...(rec.reason === 'unsupported' || rec.reason === 'conflict' || rec.reason === 'invalid'
+            ? { reason: rec.reason }
+            : {}),
+          ...(rec.data === undefined ? {} : { data: rec.data }),
+        };
+      } catch {
+        return { ok: false, error: 'acf_console_failed' };
+      }
+    },
+    // Wave 25 C1：员工会话全文检索（跨会话命中 + seq 定位）。
+    employeeSessionSearch: (input: {
+      q: string;
+      role?: string;
+      tool?: string;
+      from?: string;
+      to?: string;
+      cursor?: string;
+      limit?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionSearch', {
+            q: asString(value.q, 100),
+            ...(typeof value.role === 'string' ? { role: asString(value.role, 40) } : {}),
+            ...(typeof value.tool === 'string' ? { tool: asString(value.tool, 120) } : {}),
+            ...(typeof value.from === 'string' ? { from: asString(value.from, 64) } : {}),
+            ...(typeof value.to === 'string' ? { to: asString(value.to, 64) } : {}),
+            ...(typeof value.cursor === 'string' ? { cursor: asString(value.cursor, 512) } : {}),
+            ...(typeof value.limit === 'number' && Number.isFinite(value.limit)
+              ? { limit: Math.max(1, Math.min(50, Math.trunc(value.limit))) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C2：员工会话归档（创建/列表/详情；后端无撤销端点）。
+    employeeSessionArchiveCreate: (input: { threadId: string; summary?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveCreate', {
+            threadId: asString(value.threadId, 64),
+            ...(typeof value.summary === 'string' ? { summary: asString(value.summary, 4000) } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionArchiveList: (input?: {
+      employeeId?: string;
+      page?: number;
+      pageSize?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveList', {
+            ...(typeof value.employeeId === 'string'
+              ? { employeeId: asString(value.employeeId, 64) }
+              : {}),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionArchiveGet: (input: { id: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveGet', {
+            id: asString(value.id, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionArchiveDelete: (input: { id: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveDelete', {
+            id: asString(value.id, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C3（Wave 28）：会话重命名（PATCH）与重新生成自动标题（POST）。
+    employeeSessionTitleSet: (input: { sessionId: string; title: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionTitleSet', {
+            sessionId: asString(value.sessionId, 64),
+            title: asString(value.title, 255),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionTitleRegenerate: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionTitleRegenerate', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C8（Wave 30）：通知已读水位（主进程单一存储；变更由主进程广播，两窗口同水位）。
+    employeeNotificationSeenGet: (input: { employeeId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeNotificationSeenGet', {
+            employeeId: asString(value.employeeId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeNotificationSeenSet: (input: {
+      employeeId: string;
+      keys?: string[];
+      seenBefore?: string;
+      clear?: boolean;
+    }) => {
+      const value = acfInput(input);
+      const keys = Array.isArray(value.keys)
+        ? value.keys.filter((k): k is string => typeof k === 'string').map((k) => asString(k, 200)).filter(Boolean).slice(0, 500)
+        : undefined;
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeNotificationSeenSet', {
+            employeeId: asString(value.employeeId, 64),
+            ...(keys ? { keys } : {}),
+            ...(typeof value.seenBefore === 'string' ? { seenBefore: asString(value.seenBefore, 40) } : {}),
+            ...(value.clear === true ? { clear: true } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // 主进程 → 渲染层：已读水位变更广播（返回退订函数）。
+    onEmployeeNotificationSeenChanged: (handler: (payload: unknown) => void) => {
+      if (typeof handler !== 'function') return () => {};
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on('acfConsole:employeeNotificationSeenChanged', listener);
+      return () => {
+        ipcRenderer.removeListener('acfConsole:employeeNotificationSeenChanged', listener);
+      };
+    },
+    // W42 DESK-3：本机文件夹 → 知识库同步（列表/选目录添加/移除/暂停/立即同步/状态广播）。
+    kbSyncList: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:kbSyncList'), (data) => data),
+    kbSyncPickAndAdd: (input: { kbFolder?: string; visibility?: 'private' | 'team' | 'authenticated' }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:kbSyncPickAndAdd', {
+            ...(typeof value.kbFolder === 'string' && value.kbFolder.trim()
+              ? { kbFolder: asString(value.kbFolder, 500) }
+              : {}),
+            ...(typeof value.visibility === 'string'
+              ? { visibility: asString(value.visibility, 32) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    kbSyncRemove: (input: { id: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:kbSyncRemove', { id: asString(value.id, 80) }),
+        (data) => data,
+      );
+    },
+    kbSyncTogglePause: (input: { id: string; paused?: boolean }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:kbSyncTogglePause', {
+            id: asString(value.id, 80),
+            ...(typeof value.paused === 'boolean' ? { paused: value.paused } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    kbSyncNow: (input?: { id?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke(
+            'acfConsole:kbSyncNow',
+            typeof value.id === 'string' && value.id.trim() ? { id: asString(value.id, 80) } : {},
+          ),
+        (data) => data,
+      );
+    },
+    onKbSyncStatusChanged: (handler: (payload: unknown) => void) => {
+      if (typeof handler !== 'function') return () => {};
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on('acfConsole:kbSyncStatusChanged', listener);
+      return () => {
+        ipcRenderer.removeListener('acfConsole:kbSyncStatusChanged', listener);
+      };
+    },
+    // W32（Wave 32）：会话三条只读事实（队列成因 / 折叠账本 / 交付物分组）。
+    employeeSessionQueue: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionQueue', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionContextFolds: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionContextFolds', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionDeliverables: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionDeliverables', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C12（Wave 29）：把当前员工会话开到独立窗口（主进程单例窗 + 深链）。
+    employeeSessionPopout: (input: { sessionId: string; employeeId?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionPopout', {
+            sessionId: asString(value.sessionId, 64),
+            ...(typeof value.employeeId === 'string' && value.employeeId.trim()
+              ? { employeeId: asString(value.employeeId, 64) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // C9（Wave 28）：本会话全部审批行（含已决）；USER 仅本人会话。
+    employeeSessionApprovals: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionApprovals', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C3：员工/授权维度审计时间线（只读；403 独立态）。
+    employeeAuditResource: (input: {
+      resource: 'employee' | 'employee_grant' | 'employee_grant_request';
+      resourceId: string;
+      page?: number;
+      pageSize?: number;
+      action?: string;
+      result?: 'success' | 'failure';
+    }) => {
+      const value = acfInput(input);
+      const resource =
+        value.resource === 'employee' ||
+        value.resource === 'employee_grant' ||
+        value.resource === 'employee_grant_request'
+          ? value.resource
+          : '';
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeAuditResource', {
+            resource,
+            resourceId: asString(value.resourceId, 64),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+            ...(typeof value.action === 'string' ? { action: asString(value.action, 120) } : {}),
+            ...(value.result === 'success' || value.result === 'failure'
+              ? { result: value.result }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C8：员工在岗时段只读。
+    employeeWorkScheduleGet: (input: { employeeId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeWorkScheduleGet', {
+            employeeId: asString(value.employeeId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C5-A（Wave 27）：本机文本摘录（建票/原生确认/decision → 返回摘录；不调模型）。
+    employeeLocalFileExcerpt: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalFileExcerpt', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 24 C6：原生员工模块本地目录问答（票据/目录选择/确认/读取全在主进程）。
+    employeeLocalDirectoryAsk: (input: { sessionId: string; question: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalDirectoryAsk', {
+            sessionId: asString(value.sessionId, 64),
+            question: asString(value.question, 4000),
+          }),
+        (data) => data,
+      );
+    },
+    // C14（Wave 23）：产物 → 本机执行日志只读查找。
+    employeeLocalExecutionLookup: (input: { executionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalExecutionLookup', {
+            executionId: asString(value.executionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C13（Wave 23）：员工会话离线缓存（主进程 userData 持久化）。
+    employeeSessionCacheGet: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionCacheGet', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionCachePut: (input: { detail: unknown }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:employeeSessionCachePut', { detail: value.detail }),
+        (data) => data,
+      );
+    },
+    employeeSessionCacheClear: (input?: { sessionId?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionCacheClear', {
+            ...(typeof value.sessionId === 'string'
+              ? { sessionId: asString(value.sessionId, 120) }
+              : {}),
           }),
         (data) => data,
       );

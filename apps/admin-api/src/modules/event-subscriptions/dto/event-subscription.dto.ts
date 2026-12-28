@@ -7,6 +7,7 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  IsObject,
   IsString,
   IsUrl,
   Max,
@@ -15,7 +16,10 @@ import {
   MinLength,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { SUBSCRIBABLE_EVENTS } from "../event-subscription.util";
+import {
+  SUBSCRIBABLE_EVENTS,
+  type EventSubscriptionFilter,
+} from "../event-subscription.util";
 
 /**
  * FEAT-07: 出站事件订阅 CRUD DTO。
@@ -53,6 +57,15 @@ export class CreateEventSubscriptionDto {
   @MaxLength(256)
   @IsOptional()
   secret?: string;
+
+  /** W16-5：可选过滤条件（白名单 / 上限由 service 侧 validateEventFilter 把关）。 */
+  @ApiPropertyOptional({
+    description:
+      "事件订阅过滤条件（可选）：{ all: [{ field, op, values? }] }，条件间 AND、values 间 OR；op 限 eq/neq/in/nin/exists，最多 8 条条件、每条最多 20 个 ≤128 字符的值。",
+  })
+  @IsOptional()
+  @IsObject()
+  filter?: EventSubscriptionFilter | null;
 }
 
 export class UpdateEventSubscriptionDto {
@@ -81,6 +94,15 @@ export class UpdateEventSubscriptionDto {
   @MaxLength(256)
   @IsOptional()
   secret?: string;
+
+  /** W16-5：替换过滤条件；传 null 清空过滤（缺省保持原值）。 */
+  @ApiPropertyOptional({
+    description:
+      "替换事件订阅过滤条件（可选，传 null 清空）：{ all: [{ field, op, values? }] }，条件间 AND、values 间 OR；op 限 eq/neq/in/nin/exists，最多 8 条条件、每条最多 20 个 ≤128 字符的值。",
+  })
+  @IsOptional()
+  @IsObject()
+  filter?: EventSubscriptionFilter | null;
 }
 
 /**

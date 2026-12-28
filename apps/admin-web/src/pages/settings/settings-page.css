@@ -6,13 +6,98 @@
  * 警告 Alert 层级清晰，宽屏不把输入框无限拉满。
  */
 
+/* 可用宽度随侧栏而变化；按设置页自身尺寸安排二级导航和双栏表单。 */
+.sys-settings-page {
+  container: settings / inline-size;
+}
+
+.sys-settings-jump.ant-select {
+  width: 240px;
+  max-width: 100%;
+}
+
+.sys-settings-page .sys-settings-groups {
+  margin-bottom: 6px;
+}
+
+.sys-settings-groups .ant-segmented-item-label {
+  display: grid;
+  align-items: center;
+  min-height: 34px;
+  line-height: 1.4;
+  padding-inline: 16px;
+}
+
+.sys-settings-groups .ant-segmented-item-selected {
+  font-weight: 600;
+}
+
+.sysset-tabs.ant-tabs > .ant-tabs-nav {
+  margin: 0 0 16px;
+}
+
+.sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+  font-size: 13px;
+}
+
+/* 6 个英文标签超出单行时，直接显示所有入口。换行后不能再由单行 ink-bar 标记当前项。 */
+@container settings (max-width: 900px) {
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0 18px;
+    transform: none !important;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations,
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab-icon,
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar,
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap::before,
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap::after {
+    display: none;
+  }
+
+  .sys-settings-page .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab {
+    margin-inline-start: 0;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active {
+    box-shadow: inset 0 -2px 0 var(--acf-color-link);
+  }
+
+  .sys-config-desc {
+    flex-basis: 100%;
+  }
+
+  .sys-config-filter.ant-input-affix-wrapper {
+    flex: 1 1 220px;
+  }
+}
+
 /* ── 卡片节奏：同 Tab 内分区卡片 16px 纵向间距 ─────────────────────────── */
 
 .sysset-tabs .ant-card + .ant-card {
   margin-top: 16px;
 }
 
-/* 卡片内边距与表格卡片对齐（system-pages-v5 已收口卡头，这里补 body）。 */
+.sysset-tabs .ant-card-head-title {
+  color: var(--cx-ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sysset-tabs .ant-card-head {
+  min-height: 44px;
+  padding: 10px 18px;
+  border-bottom-color: var(--cx-border);
+}
+
 .sysset-tabs .ant-card > .ant-card-body {
   padding: 16px 18px;
 }
@@ -40,41 +125,207 @@
   max-width: 520px;
 }
 
-.sysset-token-card .ant-card-body > .ant-typography {
+.sys-token-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.sysset-token-card .cost-token-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sysset-token-card .cost-token-row input {
+  flex: 1;
+  min-width: 0;
+  font: 13px/1.5 ui-monospace, monospace;
+}
+
+.sys-config-toolbar,
+.sys-retention-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
   margin-bottom: 12px;
 }
 
-.sysset-token-card .cost-token-row,
-.sysset-token-card .ant-card-body > .ant-space.ant-space-vertical {
-  width: 100%;
+.sys-config-desc {
+  flex: 1 1 24rem;
 }
 
-.sysset-token-card .ant-card-body > .ant-space.ant-space-vertical > .ant-space-item {
-  width: 100%;
+.sys-config-filter.ant-input-affix-wrapper {
+  width: min(100%, 252px);
 }
 
-/* 危险操作按钮与上方输入行、下方 Alert 各留 12px。 */
-.sysset-token-card .ant-card-body .ant-btn-dangerous {
-  margin-top: 12px;
+.sys-retention-hint {
+  flex-wrap: wrap;
+  background: var(--cx-accent-soft);
+  border: 1px solid var(--cx-accent-line);
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
 }
 
-.sysset-token-card .ant-card-body .ant-alert {
-  margin-top: 12px;
+.sys-retention-hint details {
+  flex: 1 1 200px;
+}
+
+.sys-retention-hint summary {
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.5;
+  padding-block: 5px;
+}
+
+.sys-retention-hint summary::marker {
+  color: var(--acf-color-link);
+}
+
+.sys-retention-hint p {
+  color: var(--acf-color-text-secondary);
+  line-height: 1.6;
+  max-width: 80ch;
+  margin: 2px 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.sys-search-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 13fr) minmax(0, 11fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.sys-search-columns .ant-card-body {
+  container: search-form / inline-size;
+}
+
+.sys-search-test {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px auto;
+  gap: 8px;
+}
+
+@container settings (max-width: 850px) {
+  .sys-search-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container search-form (max-width: 440px) {
+  .sys-search-test {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+
+  .sys-search-test > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ── 窄屏：卡头操作钮与标题同排换行，不压标题省略号 ─────────────────────── */
 
-@media (max-width: 639px) {
-  .sysset-tabs .ant-card-head {
+@container settings (max-width: 639px) {
+  .sys-settings-page .acf-page-actions,
+  .sys-settings-jump.ant-select,
+  .sys-config-filter.ant-input-affix-wrapper {
+    width: 100%;
+  }
+
+  .sys-settings-groups .ant-segmented {
+    display: flex;
+    width: 100%;
+  }
+
+  .sys-settings-groups .ant-segmented-group,
+  .sys-settings-groups .ant-segmented-item {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sys-settings-page .sys-settings-groups .ant-segmented-item-label {
+    padding: 4px;
+    min-height: 40px;
+    height: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav {
+    margin-bottom: 12px;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 4px;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+    min-height: 42px;
+    justify-content: center;
+    padding-block: 5px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  [data-settings-count='1'] .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+    grid-column: 1 / -1;
+  }
+
+  .sysset-tabs .ant-card-head-wrapper {
     flex-wrap: wrap;
     gap: 8px;
   }
 
+  .sysset-tabs .ant-card-head-title {
+    flex: 1 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .sysset-tabs .ant-card-head .ant-card-extra {
     margin-inline-start: 0;
+    max-width: 100%;
   }
 
   .sysset-tabs .ant-card > .ant-card-body {
     padding: 14px 14px;
+  }
+
+  .sys-token-warning.ant-alert {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 10px;
+  }
+
+  .sys-token-warning .ant-alert-actions {
+    grid-column: 2;
+    margin-inline-start: 0;
+  }
+
+  .sysset-tabs .sys-config-mobile .ant-card + .ant-card {
+    margin-top: 0;
+  }
+
+  .sysset-tabs .sys-config-mobile .ant-btn-icon-only,
+  .sysset-token-card .cost-token-row .ant-btn-icon-only {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+/* 中文入口的宽度能容纳完整行时，避免少量标签占用三行。 */
+@container settings (min-width: 350px) and (max-width: 639px) {
+  [data-settings-count='6']:lang(zh) .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  [data-settings-count='4']:lang(zh) .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

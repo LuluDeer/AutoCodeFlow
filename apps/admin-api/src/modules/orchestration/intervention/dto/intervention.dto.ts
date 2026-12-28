@@ -19,6 +19,35 @@ export interface InterventionInput {
   expectedFencingToken?: string | number | null;
   toEmployeeId?: string;
   toCloneId?: string | null;
+  /**
+   * 超出人工重跑配额时的**显式理由**（P1-1）。
+   *
+   * 与 `reason` 分开：`reason` 是每次干预都要留痕的通用说明；`rationale` 只在
+   * 「这一跑超出了节点 `max_attempts` 给人工的额度」时才被要求，用来区分
+   * 「按配额正常重跑」与「人主动放开额度」。配额内可省略，服务端不会要求。
+   */
+  rationale?: string | null;
+}
+
+/**
+ * 重跑记账事实（P1-1）：人工重跑次数与自动 attempt 计数**分开回传**，
+ * 调用方不必再从 `attempt` 一列里猜「这是第几次人的重跑 / 第几次自动重跑」。
+ */
+export interface RetryHandleFacts {
+  /** 人工重跑次数（本次动作之后的值）。 */
+  humanRetries: number;
+  /** 自动 attempt 计数（含首次运行，本次动作之后的值）。 */
+  autoAttempts: number;
+  /** 节点的自动尝试预算（`orchestration_node.max_attempts`）。 */
+  maxAttempts: number;
+  /** 稳定判据：allowed / allowed_with_rationale / human_retry_rationale_required。 */
+  reason: string;
+  /** 自动重跑退避（毫秒）；人工重跑恒 0（人点的立即生效）。 */
+  delayMs: number;
+  /** 本次是否需要显式理由（被拒时为 true，提示补理由后重提）。 */
+  requiresRationale: boolean;
+  /** 自动预算是否已耗尽（死信判据）。 */
+  autoExhausted: boolean;
 }
 
 /**
@@ -113,6 +142,8 @@ export interface RunResumeHandle {
   spanId: string;
   fencingToken: string | null;
   attempt: number;
+  /** P1-1：仅 retry 填充的重跑记账（人工重跑次数 / 自动 attempt 计数分列）。 */
+  retry?: RetryHandleFacts;
   idempotent: boolean;
   branches: { resumed: string[]; skipped: string[] };
   resumedNodeRunIds: string[];
@@ -188,6 +219,16 @@ export class InterventionBodyDto {
   })
   @IsOptional()
   expectedFencingToken?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "超出人工重跑配额时的显式理由（P1-1）：未超配额可省略；超配额时缺失 ⇒ 409（human_retry_rationale_required）",
+    maxLength: 2000,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  rationale?: string;
 }
 
 export class ReassignBodyDto extends InterventionBodyDto {

@@ -1,4 +1,5 @@
 import HealthPanelCard from '../../components/HealthPanelCard';
+import UpdateBanner from '../../components/UpdateBanner';
 import { SettingsContextSummary, buildSystemSummaryRows } from './settings-density';
 import { createSettingsDensityTexts } from './settings-density-texts';
 import type { ConfigState } from './use-config-state';
@@ -41,6 +42,7 @@ export default function SystemSection({ state }: { state: ConfigState }) {
 
       {/* 4. 应用更新 */}
       <SystemUpdateSection state={state} />
+      <UpdateBanner />
 
       <SettingsContextSummary
         section="system"

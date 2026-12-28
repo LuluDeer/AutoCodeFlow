@@ -240,7 +240,7 @@ export default function DecisionsPanel({
         onChange={(value) => { onKindChange(value); onPageChange(1); }}
       />
       <Button
-        aria-label={t('workbench.action.retry')}
+        aria-label={t('workbench.cockpit.refresh')}
         icon={<ReloadOutlined aria-hidden />}
         data-testid="cockpit-decision-refresh"
         loading={loading}

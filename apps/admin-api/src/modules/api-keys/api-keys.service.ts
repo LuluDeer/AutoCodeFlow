@@ -6,16 +6,20 @@ import { IsNull, Repository } from "typeorm";
 import { AppError } from "../../common/errors/app-error";
 import {
   ApiKey,
+  ApiKeyPrincipalKind,
   ApiKeyScope,
   parseApiKeyScopes,
 } from "./entities/api-key.entity";
 import {
   generateApiKey,
   hashApiKey,
+  normalizeApiKeyPrincipal,
   parseSpendLimit,
   withSpendLimit,
   withoutSpendLimit,
   MAX_SPEND_LIMIT,
+  type ApiKeyPrincipal,
+  type ApiKeyPrincipalInput,
 } from "./api-key.util";
 import { AuditService } from "../audit/audit.service";
 // R32-A4: 属主账号状态（存在 / 未禁用）是 API Key 凭据的活性条件——
@@ -35,6 +39,13 @@ export interface CreateApiKeyInput {
   scopes?: string | null;
   /** Days until expiry; omit/0/null = never expires. */
   expiresInDays?: number | null;
+  /**
+   * R38 P0-4：调用方主体。省略 ⇒ `user`（既有行为不变）。
+   * 校验（agent 必带 agentRef、非 agent 不得带）在 `normalizeApiKeyPrincipal` 里，
+   * 纯函数、可被 CLI/内部调用方复用。
+   */
+  principalKind?: ApiKeyPrincipalKind | null;
+  agentRef?: string | null;
   ip?: string | null;
 }
 
@@ -64,6 +75,10 @@ export interface ApiKeyView {
   scopes: string[];
   /** N19: spend cap; null = 无限。存于 scopes 词表的 `spend:<n>` 词。 */
   spendLimit: number | null;
+  /** R38 P0-4：调用方主体类别（user / system / agent）。 */
+  principalKind: ApiKeyPrincipalKind;
+  /** R38 P0-4：外部集成方标识（仅 agent 主体非空）。 */
+  agentRef: string | null;
   expiresAt: Date | null;
   revokedAt: Date | null;
   lastUsedAt: Date | null;
@@ -126,6 +141,13 @@ export class ApiKeysService {
   async create(
     input: CreateApiKeyInput,
   ): Promise<{ apiKey: ApiKeyView; plaintext: string }> {
+    // R38 P0-4：主体校验放在最前——非法入参必须在任何 DB 往返（配额计数也算）
+    // 之前 400，否则一次非法请求会先消耗一次 count 查询并可能先撞 409 配额，
+    // 让调用方拿到的错误与真实原因不符。
+    const principal = normalizeApiKeyPrincipal({
+      principalKind: input.principalKind,
+      agentRef: input.agentRef,
+    });
     // A-9: 配额闸——按属主 userId 统计活跃（未吊销）key，超限 409。判定与
     // 写入非同一原子操作（无「计数」唯一约束可用），极端并发下可能短暂超额，
     // 属可接受的软限（审计面记录每次创建，可事后清理）。
@@ -152,6 +174,8 @@ export class ApiKeysService {
         scopes: input.scopes
           ? input.scopes.split(/\s+/).filter(Boolean).join(" ")
           : null,
+        principalKind: principal.principalKind,
+        agentRef: principal.agentRef,
         expiresAt,
       }),
     );
@@ -167,6 +191,10 @@ export class ApiKeysService {
         scopes: parseApiKeyScopes(input.scopes ?? null),
         keyPrefix,
         expiresInDays: input.expiresInDays ?? null,
+        // R38 P0-4：主体进既有 detail——审计不变式「每一行凭据创建都写明它代表谁」。
+        // 不新增 action 名：既有 `apikey.create` 行数的统计口径不能断。
+        principalKind: principal.principalKind,
+        agentRef: principal.agentRef,
       },
       ip: input.ip ?? undefined,
     });
@@ -348,6 +376,93 @@ export class ApiKeysService {
   }
 
   /**
+   * R38 P0-4：改写一把 key 的调用方主体（principalKind / agentRef）。
+   *
+   * ## 为什么是「赋值语义」而不是「读后整行回写」（ADR-026）
+   *
+   * 写面是**带前置状态的条件 UPDATE**：WHERE 里带上读到的旧主体，命中 0 行说明
+   * 有人在这几毫秒内改过同一列。此时**不覆盖**，而是重读并把真实当前值返回给调用方
+   * ——主体是"目标状态赋值"（不是增量），所以「已是目标值」与「被人抢先改成别的值」
+   * 都不该报错；把它们收敛成同一条出口既满足幂等（同一请求重放不产生第二条审计），
+   * 又不会静默丢掉别人的写入（响应里就是库里的真值）。这正是 ADR-026 对
+   * 「幂等目标 ⇒ 幂等返回 / 并发冲突 ⇒ 409」中前一支的形态。
+   *
+   * 返回 null 仅表示行不存在（上层 404，不泄露存在性）；权限面与 rotate/limit 同款
+   * （ADMIN 面，actor 只用于审计）。
+   */
+  async updatePrincipal(
+    id: number,
+    input: ApiKeyPrincipalInput,
+    actor: ApiKeyActor,
+  ): Promise<ApiKeyView | null> {
+    const next = normalizeApiKeyPrincipal(input);
+    const row = await this.repo.findOne({ where: { id } });
+    if (!row) return null;
+    const current: ApiKeyPrincipal = {
+      principalKind: this.principalKindOf(row),
+      agentRef: row.agentRef ?? null,
+    };
+    // 幂等目标：已是目标值 ⇒ 零写库、零审计（重复提交同一变更不留噪声行）。
+    if (
+      current.principalKind === next.principalKind &&
+      current.agentRef === next.agentRef
+    ) {
+      return this.toView(row);
+    }
+    const result = await this.repo.update(
+      {
+        id,
+        principalKind: current.principalKind,
+        // 前置状态：空 agentRef 用 IS NULL 表达（否则 PG 里 = NULL 恒假，条件形同虚设）。
+        agentRef: current.agentRef === null ? IsNull() : current.agentRef,
+      },
+      { principalKind: next.principalKind, agentRef: next.agentRef },
+    );
+    if (!result.affected) {
+      // 并发窗口：别人已经改过这一列。重读后按「当前真值」返回，不覆盖。
+      const fresh = await this.repo.findOne({ where: { id } });
+      if (!fresh) return null;
+      await this.safeAudit({
+        userId: actor.userId,
+        username: actor.username ?? undefined,
+        action: "apikey.set_principal",
+        resource: "api_key",
+        resourceId: String(id),
+        detail: {
+          name: fresh.name,
+          keyPrefix: fresh.keyPrefix,
+          ownerId: fresh.userId,
+          from: current,
+          requested: next,
+          applied: false,
+          reason: "并发改写：前置主体已变化，本次未覆盖，返回库内当前值",
+        },
+        ip: actor.ip ?? undefined,
+      });
+      return this.toView(fresh);
+    }
+    row.principalKind = next.principalKind;
+    row.agentRef = next.agentRef;
+    await this.safeAudit({
+      userId: actor.userId,
+      username: actor.username ?? undefined,
+      action: "apikey.set_principal",
+      resource: "api_key",
+      resourceId: String(id),
+      detail: {
+        name: row.name,
+        keyPrefix: row.keyPrefix,
+        ownerId: row.userId,
+        from: current,
+        to: next,
+        applied: true,
+      },
+      ip: actor.ip ?? undefined,
+    });
+    return this.toView(row);
+  }
+
+  /**
    * Hard delete（永久删除）：只允许删**已失效**的行（已吊销 / 已过期）。
    *
    * 为什么不让活跃 key 一步删掉：吊销与删除是两种语义——吊销是「立即止血」，
@@ -500,6 +615,14 @@ export class ApiKeysService {
   // (no cron — expiry is evaluated lazily at authenticate(); avoids another
   //  scheduled job for zero behavioral gain)
 
+  /**
+   * 主体类别的读面兜底：e2e/裸 SQL 种子行可能不带新列（迁移前建的夹具），
+   * 缺值一律按 `user` 解释——与迁移的 DEFAULT 'user' 同一口径，读面绝不吐 undefined。
+   */
+  private principalKindOf(row: ApiKey): ApiKeyPrincipalKind {
+    return row.principalKind ?? "user";
+  }
+
   private toView(row: ApiKey): ApiKeyView {
     return {
       id: row.id,
@@ -509,6 +632,8 @@ export class ApiKeysService {
       // N19: spend 词是存储记账，不混入对外 scope 词表。
       scopes: parseApiKeyScopes(withoutSpendLimit(row.scopes)),
       spendLimit: parseSpendLimit(row.scopes),
+      principalKind: this.principalKindOf(row),
+      agentRef: row.agentRef ?? null,
       expiresAt: row.expiresAt,
       revokedAt: row.revokedAt,
       lastUsedAt: row.lastUsedAt,

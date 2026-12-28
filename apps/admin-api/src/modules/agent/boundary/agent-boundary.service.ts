@@ -9,6 +9,10 @@ import {
 } from "../tools/tool-registry";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import type { AgentPolicySnapshotSource } from "./agent-policy-snapshot.service";
+import {
+  detectBatchDeleteRisk,
+  evaluateNonOverridableCommandDeny,
+} from "./non-overridable-denylist.util";
 
 /**
  * P3（agent-and-deployment）：边界闸门（设计文档 03 §5）。
@@ -33,6 +37,10 @@ import type { AgentPolicySnapshotSource } from "./agent-policy-snapshot.service"
  * 「为什么被拒」的统计失去意义。
  */
 
+/** NEED_APPROVAL 的触发源，便于上层策略协作者区分「可被 allow 覆盖的写审批闸」与不可绕过的代码源/危险/逐工具闸。 */
+export type BoundaryApprovalCause =
+  "dangerous" | "executable_source" | "approval_required" | "write_policy";
+
 /** 闸门判定结果。 */
 export type BoundaryVerdict =
   // approvedApprovalKey：本次放行所依据的审批单键（执行体据此原子领取；
@@ -40,7 +48,12 @@ export type BoundaryVerdict =
   // 一个键，调用方不必重算。
   | { kind: "ALLOW"; spec: AgentToolSpec; approvedApprovalKey?: string }
   | { kind: "DENY"; reason: DenyReason; message: string }
-  | { kind: "NEED_APPROVAL"; spec: AgentToolSpec; message: string };
+  | {
+      kind: "NEED_APPROVAL";
+      spec: AgentToolSpec;
+      message: string;
+      approvalCause?: BoundaryApprovalCause;
+    };
 
 /** 拒绝原因——与 `autoflow_agent_denied_total{reason}` 的标签取值一一对应。 */
 export type DenyReason =
@@ -115,8 +128,7 @@ export const EXECUTABLE_SOURCE_KEYS: ReadonlySet<string> = new Set([
   "runtimeVersion",
 ]);
 
-/**
- * 嵌套扫描深度上限。
+/** 嵌套扫描深度上限。
  *
  * scanValue 对嵌套对象/数组递归；参数来自 LLM 的 JSON 输出，`[[[…]]]`
  * 形态在 100KB 字符预算内可嵌数万层——递归本身会先于任何模式匹配爆栈
@@ -125,6 +137,34 @@ export const EXECUTABLE_SOURCE_KEYS: ReadonlySet<string> = new Set([
  * 两三层结构），拒绝是如实的语义而不是猜测。
  */
 const MAX_SCAN_DEPTH = 32;
+
+/** 显式命令执行字段名集合：即便出现在自由文本容器内，仍必须走不可覆盖命令黑名单预检。 */
+const EXPLICIT_COMMAND_ARG_KEYS: ReadonlySet<string> = new Set([
+  "command",
+  "cmd",
+  "shell",
+  "shellCommand",
+  "shell_command",
+  "exec",
+  "execCommand",
+  "exec_command",
+  "cmdline",
+  "commandLine",
+  "command_line",
+  "argv",
+]);
+
+function joinArgvForDenylist(items: readonly string[]): string {
+  return items
+    .map((item) => {
+      if (item.length === 0) return "''";
+      if (/[\s"'\\]/.test(item)) {
+        return `'${item.replace(/'/g, "'\\''")}'`;
+      }
+      return item;
+    })
+    .join(" ");
+}
 
 /**
  * 危险模式扫描（设计文档 03 §5.2）。
@@ -149,6 +189,9 @@ const DANGEROUS_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }> = [
     label: "SSRF (private/link-local address)",
   },
 ];
+
+/** 进程内熔断计数表上限（LRU 淘汰最久未用键，防止异常中断会话键永久残留）。 */
+export const MAX_CONSECUTIVE_FAILURE_ENTRIES = 4096;
 
 @Injectable()
 export class AgentBoundaryService {
@@ -192,6 +235,14 @@ export class AgentBoundaryService {
   ): BoundaryVerdict {
     const spec = AGENT_TOOL_BY_NAME.get(toolName);
 
+    // ── ⓪ 不可覆盖的命令黑名单（预策略 fail-closed，任何会话授权/审批/规则均不可覆盖）──
+    const denylistVerdict = this.validateNonOverridableCommands(
+      toolName,
+      spec,
+      args,
+    );
+    if (denylistVerdict) return denylistVerdict;
+
     // ── ① 工具存在性 + 会话白名单 ──────────────────────────────────
     if (!spec) {
       return this.deny(
@@ -228,7 +279,7 @@ export class AgentBoundaryService {
     const rateLimit = this.resolveRateLimit();
 
     const breakerKey = `${session.id}:${toolName}`;
-    const failures = this.consecutiveFailures.get(breakerKey) ?? 0;
+    const failures = this.touchFailureCount(breakerKey);
     if (failures >= rateLimit.maxConsecutiveFailures) {
       return this.deny(
         "circuit_open",
@@ -276,6 +327,7 @@ export class AgentBoundaryService {
             kind: "NEED_APPROVAL",
             spec,
             message: `危险类工具 ${toolName} 需人工审批。`,
+            approvalCause: "dangerous",
           };
         }
       }
@@ -306,6 +358,7 @@ export class AgentBoundaryService {
           kind: "NEED_APPROVAL",
           spec,
           message: `工具 ${toolName} 需人工审批（发布/修订会改变执行器 Agent 的执行依据）。`,
+          approvalCause: "approval_required",
         };
       }
 
@@ -314,8 +367,16 @@ export class AgentBoundaryService {
           kind: "NEED_APPROVAL",
           spec,
           message: `写类工具 ${toolName} 需人工审批。`,
+          approvalCause: "write_policy",
         };
       }
+
+      // 批量删除高危命令：即便写策略放宽，也必须强制人工单次确认（approval_required 不可被 allow 规则覆盖）。
+      const batchDeleteVerdict = this.validateBatchDeleteConfirmation(
+        spec,
+        args,
+      );
+      if (batchDeleteVerdict) return batchDeleteVerdict;
     }
 
     // ── ⑦ 可执行代码源（C1；审批不能把它放宽）────────────────────────
@@ -335,6 +396,199 @@ export class AgentBoundaryService {
     return approvedApprovalKey
       ? { kind: "ALLOW", spec, approvedApprovalKey }
       : { kind: "ALLOW", spec };
+  }
+
+  // ── ⓪ 不可覆盖命令黑名单 & 批量删除高危确认 ────────────────────
+
+  private validateNonOverridableCommands(
+    toolName: string,
+    spec: AgentToolSpec | undefined,
+    args: Record<string, unknown> | null,
+  ): BoundaryVerdict | null {
+    if (!args || typeof args !== "object") return null;
+    for (const [key, value] of Object.entries(args)) {
+      const inFreeText = spec?.freeTextFields?.includes(key) ?? false;
+      const isExplicitCmdKey = EXPLICIT_COMMAND_ARG_KEYS.has(key);
+      const verdict = this.scanCommandDenylist(
+        toolName,
+        key,
+        key,
+        value,
+        0,
+        inFreeText && !isExplicitCmdKey,
+      );
+      if (verdict) return verdict;
+    }
+    return null;
+  }
+
+  private scanCommandDenylist(
+    toolName: string,
+    path: string,
+    leafKey: string,
+    value: unknown,
+    depth: number,
+    skipNonCommandStrings: boolean,
+  ): BoundaryVerdict | null {
+    if (depth > MAX_SCAN_DEPTH) return null;
+
+    if (typeof value === "string") {
+      if (skipNonCommandStrings || value.length > MAX_STRING_LEN) return null;
+      const hit = evaluateNonOverridableCommandDeny(value);
+      if (hit.denied) {
+        return this.deny(
+          "invalid_params",
+          `${toolName}.${path}: 命中不可覆盖命令黑名单（${hit.category ?? "denied"}）——${hit.reason ?? "禁止执行高危破坏性命令"}`,
+        );
+      }
+      return null;
+    }
+
+    if (Array.isArray(value)) {
+      if (
+        EXPLICIT_COMMAND_ARG_KEYS.has(leafKey) &&
+        value.length > 0 &&
+        value.every((item): item is string => typeof item === "string")
+      ) {
+        const joined = joinArgvForDenylist(value);
+        if (joined.length <= MAX_STRING_LEN) {
+          const hit = evaluateNonOverridableCommandDeny(joined);
+          if (hit.denied) {
+            return this.deny(
+              "invalid_params",
+              `${toolName}.${path}: 命中不可覆盖命令黑名单（${hit.category ?? "denied"}）——${hit.reason ?? "禁止执行高危破坏性命令"}`,
+            );
+          }
+        }
+      }
+      for (const item of value) {
+        const verdict = this.scanCommandDenylist(
+          toolName,
+          path,
+          leafKey,
+          item,
+          depth + 1,
+          skipNonCommandStrings,
+        );
+        if (verdict) return verdict;
+      }
+      return null;
+    }
+
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const childSkip =
+          skipNonCommandStrings && !EXPLICIT_COMMAND_ARG_KEYS.has(k);
+        const verdict = this.scanCommandDenylist(
+          toolName,
+          `${path}.${k}`,
+          k,
+          v,
+          depth + 1,
+          childSkip,
+        );
+        if (verdict) return verdict;
+      }
+    }
+
+    return null;
+  }
+
+  private validateBatchDeleteConfirmation(
+    spec: AgentToolSpec,
+    args: Record<string, unknown> | null,
+  ): BoundaryVerdict | null {
+    if (!args || typeof args !== "object") return null;
+    for (const [key, value] of Object.entries(args)) {
+      const inFreeText = spec.freeTextFields?.includes(key) ?? false;
+      const isExplicitCmdKey = EXPLICIT_COMMAND_ARG_KEYS.has(key);
+      const verdict = this.scanBatchDeleteRisk(
+        spec,
+        key,
+        key,
+        value,
+        0,
+        inFreeText && !isExplicitCmdKey,
+      );
+      if (verdict) return verdict;
+    }
+    return null;
+  }
+
+  private scanBatchDeleteRisk(
+    spec: AgentToolSpec,
+    path: string,
+    leafKey: string,
+    value: unknown,
+    depth: number,
+    skipNonCommandStrings: boolean,
+  ): BoundaryVerdict | null {
+    if (depth > MAX_SCAN_DEPTH) return null;
+
+    if (typeof value === "string") {
+      if (skipNonCommandStrings || value.length > MAX_STRING_LEN) return null;
+      const risk = detectBatchDeleteRisk(value);
+      if (risk.isBatchDelete) {
+        return {
+          kind: "NEED_APPROVAL",
+          spec,
+          message: `${spec.name}.${path}: ${risk.reason ?? "检测到批量删除高危命令，需人工单次确认。"}`,
+          approvalCause: "approval_required",
+        };
+      }
+      return null;
+    }
+
+    if (Array.isArray(value)) {
+      if (
+        EXPLICIT_COMMAND_ARG_KEYS.has(leafKey) &&
+        value.length > 0 &&
+        value.every((item): item is string => typeof item === "string")
+      ) {
+        const joined = joinArgvForDenylist(value);
+        if (joined.length <= MAX_STRING_LEN) {
+          const risk = detectBatchDeleteRisk(joined);
+          if (risk.isBatchDelete) {
+            return {
+              kind: "NEED_APPROVAL",
+              spec,
+              message: `${spec.name}.${path}: ${risk.reason ?? "检测到批量删除高危命令，需人工单次确认。"}`,
+              approvalCause: "approval_required",
+            };
+          }
+        }
+      }
+      for (const item of value) {
+        const verdict = this.scanBatchDeleteRisk(
+          spec,
+          path,
+          leafKey,
+          item,
+          depth + 1,
+          skipNonCommandStrings,
+        );
+        if (verdict) return verdict;
+      }
+      return null;
+    }
+
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const childSkip =
+          skipNonCommandStrings && !EXPLICIT_COMMAND_ARG_KEYS.has(k);
+        const verdict = this.scanBatchDeleteRisk(
+          spec,
+          `${path}.${k}`,
+          k,
+          v,
+          depth + 1,
+          childSkip,
+        );
+        if (verdict) return verdict;
+      }
+    }
+
+    return null;
   }
 
   // ── ⑦ 可执行代码源（C1）──────────────────────────────────────────
@@ -411,6 +665,7 @@ export class AgentBoundaryService {
         message:
           `${where} 含可执行代码源（会落到任务定义的代码源列，随后由执行器` +
           `执行）——需人工确认这是本人意图，而不是被注入的载荷。`,
+        approvalCause: "executable_source",
       };
     }
 
@@ -595,15 +850,27 @@ export class AgentBoundaryService {
    * 为什么由执行器回调而不是闸门自己判断：闸门在**执行前**运行，拿不到
    * 本次结果。执行器执行后回调，下一步闸门即可看到累计值。
    */
+  private touchFailureCount(key: string): number {
+    const count = this.consecutiveFailures.get(key);
+    if (count === undefined) return 0;
+    this.consecutiveFailures.delete(key);
+    this.consecutiveFailures.set(key, count);
+    return count;
+  }
+
   recordOutcome(sessionId: string, toolName: string, ok: boolean): void {
     const key = `${sessionId}:${toolName}`;
     if (ok) {
       this.consecutiveFailures.delete(key);
     } else {
-      this.consecutiveFailures.set(
-        key,
-        (this.consecutiveFailures.get(key) ?? 0) + 1,
-      );
+      const next = (this.consecutiveFailures.get(key) ?? 0) + 1;
+      this.consecutiveFailures.delete(key);
+      this.consecutiveFailures.set(key, next);
+      while (this.consecutiveFailures.size > MAX_CONSECUTIVE_FAILURE_ENTRIES) {
+        const oldest = this.consecutiveFailures.keys().next().value;
+        if (oldest === undefined) break;
+        this.consecutiveFailures.delete(oldest);
+      }
     }
   }
 

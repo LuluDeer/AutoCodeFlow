@@ -805,6 +805,7 @@ export class SystemConfigService implements OnModuleInit {
       username: data.username,
       ipAddress: data.ipAddress,
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     await historyRepo.save(history);
   }
 

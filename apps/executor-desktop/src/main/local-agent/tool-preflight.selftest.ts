@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { LlmClient } from '../agent/runtime';
 import { arbitrateEditedFiles } from './runner';
 import { runPreflight } from './tool-preflight';
+import { PWD_SENTINEL_PREFIX } from './shell-ast-policy';
 
 type ChatMessage = Parameters<LlmClient['chat']>[0]['messages'][number];
 
@@ -87,7 +88,7 @@ export async function preflightToolCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'main.js', oldString: 'const A = 1;', newString: 'const A = 99;' } }),
       JSON.stringify({ tool: 'done' }),
     ], (m) => calls.push(m));
-    const r = await runPreflight({ llm, root: ws, files: ['main.js'] });
+    const r = await runPreflight({ llm, root: ws, files: ['main.js'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.deepEqual(r.editedPaths, ['main.js']);
     assert.match(r.context, /edit 成功/);
@@ -105,7 +106,7 @@ export async function preflightToolCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'dup.txt', oldString: 'dup\ndup', newString: 'once' } }),
       JSON.stringify({ tool: 'done' }),
     ], (m) => calls.push(m));
-    const r = await runPreflight({ llm, root: ws, files: ['dup.txt'] });
+    const r = await runPreflight({ llm, root: ws, files: ['dup.txt'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.match(toolResultAt(calls, 0), /出现 2 次/);
     assert.match(r.context, /出现 2 次/);
@@ -124,7 +125,7 @@ export async function preflightToolCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: '../outside-edit.txt', oldString: 'OUTSIDE', newString: 'HACKED' } }),
       JSON.stringify({ tool: 'done' }),
     ], (m) => calls.push(m));
-    const r = await runPreflight({ llm, root: ws, files: ['inside.txt'] });
+    const r = await runPreflight({ llm, root: ws, files: ['inside.txt'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.match(toolResultAt(calls, 0), /路径越界/);
     assert.equal(fs.readFileSync(outside, 'utf8'), 'OUTSIDE_SHOULD_NOT_APPEAR');
@@ -145,7 +146,7 @@ export async function preflightToolCases(base: string): Promise<void> {
         JSON.stringify({ tool: 'list' }),
         JSON.stringify({ tool: 'done' }),
       ], (m) => calls.push(m));
-      const r = await runPreflight({ llm, root: ws, files: ['locked.txt'] });
+      const r = await runPreflight({ llm, root: ws, files: ['locked.txt'], allowEdit: true });
       assert.equal(r.error, undefined, '写盘失败不能被当成主链错误');
       assert.equal(r.toolCalls, 2, '失败后仍继续下一轮工具调用');
       assert.match(toolResultAt(calls, 0), /edit 写盘失败/);
@@ -191,7 +192,7 @@ export async function preflightToolCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'src/app.js', oldString: 'MARK = 7', newString: 'MARK = 77' } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: ws, files: [] });
+    const r = await runPreflight({ llm, root: ws, files: [], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.equal(r.toolCalls, 3);
     assert.match(r.context, /src\/app\.js/);
@@ -212,7 +213,7 @@ export async function preflightToolCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'two.txt', oldString: 'BBB', newString: 'YYY' } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: ws, files: ['two.txt'] });
+    const r = await runPreflight({ llm, root: ws, files: ['two.txt'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.deepEqual(r.editedPaths, ['two.txt']);
     assert.equal(fs.readFileSync(path.join(ws, 'two.txt'), 'utf8'), 'XXX YYY');
@@ -229,7 +230,7 @@ export async function preflightToolCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'cap.txt', oldString: 'y'.repeat(8 * 1024 + 1), newString: 'z' } }),
       JSON.stringify({ tool: 'done' }),
     ], (m) => calls.push(m));
-    const r = await runPreflight({ llm, root: ws, files: ['cap.txt'] });
+    const r = await runPreflight({ llm, root: ws, files: ['cap.txt'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.match(toolResultAt(calls, 0), /grep 失败/);
     assert.match(toolResultAt(calls, 1), /edit 失败/);
@@ -248,7 +249,7 @@ export async function preflightChangeCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'app.js', oldString: 'const A = 1;', newString: 'const A = 2;' } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: ws, files: ['app.js'] });
+    const r = await runPreflight({ llm, root: ws, files: ['app.js'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.deepEqual(r.changes, [{ path: 'app.js', before: 'const A = 1;', after: 'const A = 2;' }]);
   }
@@ -263,7 +264,7 @@ export async function preflightChangeCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'secret.js', oldString: longBefore, newString: longAfter } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: ws, files: ['secret.js'] });
+    const r = await runPreflight({ llm, root: ws, files: ['secret.js'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.equal(r.changes?.length, 1);
     const change = r.changes![0];
@@ -283,7 +284,7 @@ export async function preflightChangeCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'dup.txt', oldString: 'X', newString: 'Y' } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: ws, files: ['dup.txt'] });
+    const r = await runPreflight({ llm, root: ws, files: ['dup.txt'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.equal(r.changes, undefined);
     assert.equal(fs.readFileSync(path.join(ws, 'dup.txt'), 'utf8'), 'X\nX\n');
@@ -298,11 +299,102 @@ export async function preflightChangeCases(base: string): Promise<void> {
       JSON.stringify({ tool: 'edit', args: { path: 'two.txt', oldString: 'BBB', newString: 'YYY' } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: ws, files: ['two.txt'] });
+    const r = await runPreflight({ llm, root: ws, files: ['two.txt'], allowEdit: true });
     assert.equal(r.error, undefined);
     assert.deepEqual(r.changes, [
       { path: 'two.txt', before: 'AAA', after: 'XXX' },
       { path: 'two.txt', before: 'BBB', after: 'YYY' },
     ]);
+  }
+
+  // D5. 默认 fail-closed（未显式 allowEdit:true）禁止 edit 落盘
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'chg-failclosed-'));
+    fs.writeFileSync(path.join(ws, 'guard.txt'), 'KEEP_SAFE');
+    const llm = scriptedLlm([
+      JSON.stringify({ tool: 'edit', args: { path: 'guard.txt', oldString: 'KEEP_SAFE', newString: 'TAMPERED' } }),
+      JSON.stringify({ tool: 'done' }),
+    ]);
+    const r = await runPreflight({ llm, root: ws, files: ['guard.txt'] });
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.editedPaths, []);
+    assert.equal(r.changes, undefined);
+    assert.equal(fs.readFileSync(path.join(ws, 'guard.txt'), 'utf8'), 'KEEP_SAFE');
+    assert.match(r.context, /只读预检/);
+  }
+
+  // D6. allowEdit=true + approveEdit 拒绝不写盘、放行才写盘
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'chg-approve-'));
+    fs.writeFileSync(path.join(ws, 'gate.txt'), 'V1');
+    const seen: unknown[] = [];
+    const llmDeny = scriptedLlm([
+      JSON.stringify({ tool: 'edit', args: { path: 'gate.txt', oldString: 'V1', newString: 'V2' } }),
+      JSON.stringify({ tool: 'done' }),
+    ]);
+    const denied = await runPreflight({
+      llm: llmDeny,
+      root: ws,
+      files: ['gate.txt'],
+      allowEdit: true,
+      approveEdit: async (args) => { seen.push(args.path); return false; },
+    });
+    assert.deepEqual(seen, ['gate.txt']);
+    assert.deepEqual(denied.editedPaths, []);
+    assert.equal(fs.readFileSync(path.join(ws, 'gate.txt'), 'utf8'), 'V1');
+
+    const llmGrant = scriptedLlm([
+      JSON.stringify({ tool: 'edit', args: { path: 'gate.txt', oldString: 'V1', newString: 'V2' } }),
+      JSON.stringify({ tool: 'done' }),
+    ]);
+    const granted = await runPreflight({
+      llm: llmGrant,
+      root: ws,
+      files: ['gate.txt'],
+      allowEdit: true,
+      approveEdit: async () => true,
+    });
+    assert.deepEqual(granted.editedPaths, ['gate.txt']);
+    assert.equal(fs.readFileSync(path.join(ws, 'gate.txt'), 'utf8'), 'V2');
+  }
+
+  // D7. [W58 P2-3] 只读 shell 缺少 PWD 校验哨兵时必须 fail-closed（拦截未验证输出并重置 cwd 到工作区根）
+  if (process.platform !== 'win32') {
+    const ws = fs.mkdtempSync(path.join(base, 'pf-sentinel-'));
+    const subDir = path.join(ws, 'sub');
+    fs.mkdirSync(subDir);
+    const seenCwds: string[] = [];
+    let callIdx = 0;
+    const calls: ChatMessage[][] = [];
+    const llm = scriptedLlm([
+      JSON.stringify({ tool: 'shell', args: { command: 'ls sub' } }),
+      JSON.stringify({ tool: 'shell', args: { command: 'ls' } }),
+      JSON.stringify({ tool: 'shell', args: { command: 'ls -a' } }),
+      JSON.stringify({ tool: 'done' }),
+    ], (m) => calls.push(m));
+    const r = await runPreflight({
+      llm,
+      root: ws,
+      files: [],
+      runReadOnlyShell: async ({ cwd }) => {
+        seenCwds.push(cwd);
+        callIdx += 1;
+        if (callIdx === 1) {
+          return `sub-ok\n${PWD_SENTINEL_PREFIX}${subDir}\n`;
+        }
+        if (callIdx === 2) {
+          // 缺失 PWD 哨兵：不得把未验证输出返回给 LLM，且必须重置 currentCwd 到 root
+          return 'UNVERIFIED_LEAK_PAYLOAD';
+        }
+        return `root-ok\n${PWD_SENTINEL_PREFIX}${ws}\n`;
+      },
+    });
+    assert.equal(r.error, undefined);
+    assert.equal(seenCwds.length, 3);
+    assert.equal(seenCwds[0], ws);
+    assert.equal(seenCwds[1], subDir, '第 1 轮校验通过后 cwd 应切至 sub');
+    assert.equal(seenCwds[2], ws, '第 2 轮缺哨兵 fail-closed 后 cwd 必须重置回工作区根');
+    assert.equal(r.context.includes('UNVERIFIED_LEAK_PAYLOAD'), false, '缺哨兵的未验证输出绝不得回喂进 context');
+    assert.match(toolResultAt(calls, 1), /缺少工作目录校验哨兵/, '必须向 LLM 回喂 fail-closed 错误说明');
   }
 }

@@ -1,0 +1,585 @@
+/* ============================================================================
+ * 企业级维护窗口与发布冻结日历样式表（双主题 --acf-* 令牌）
+ *
+ * 工程纪律：
+ *  - 零 `transition: all`，禁止对任何布局属性做过渡（遵守 R15 P0 守卫）；
+ *    每条声明过渡时长/曲线/延迟的规则均显式给出非布局 `transition-property`。
+ *  - 全部色彩消费 `--acf-*` / `color-mix()`，完整适配亮/暗双主题。
+ *  - 完整 `@media (prefers-reduced-motion: reduce)` 降级全部脉冲与过渡动效。
+ * ============================================================================ */
+
+:root {
+  --mw-surface: var(--acf-color-surface);
+  --mw-surface-subtle: var(--acf-color-surface-raised);
+  --mw-border: var(--acf-color-border);
+  --mw-border-strong: var(--acf-color-border-strong);
+  --mw-ink: var(--acf-color-text);
+  --mw-ink-2: var(--acf-color-text-secondary);
+  --mw-ink-3: var(--acf-color-text-tertiary);
+  --mw-shadow-card: var(--acf-shadow-1);
+  --mw-shadow-hover: var(--acf-shadow-2);
+
+  /* 四态语义色（Live / Freeze / Approval / Advisory） */
+  --mw-live-bg: var(--acf-color-success-bg);
+  --mw-live-border: var(--acf-color-success-border);
+  --mw-live-ink: var(--acf-color-success-text);
+  --mw-live-dot: var(--acf-color-success);
+
+  --mw-freeze-bg: var(--acf-color-danger-bg);
+  --mw-freeze-border: var(--acf-color-danger-border);
+  --mw-freeze-ink: var(--acf-color-danger-text);
+  --mw-freeze-dot: var(--acf-color-danger);
+
+  --mw-approval-bg: var(--acf-color-warning-bg);
+  --mw-approval-border: var(--acf-color-warning-border);
+  --mw-approval-ink: var(--acf-color-warning-text);
+  --mw-approval-dot: var(--acf-color-warning);
+
+  --mw-advisory-bg: var(--acf-color-info-bg);
+  --mw-advisory-border: var(--acf-color-info-border);
+  --mw-advisory-ink: var(--acf-color-info-text);
+  --mw-advisory-dot: var(--acf-color-info);
+
+  --mw-bar-empty: color-mix(in srgb, var(--acf-color-border) 68%, transparent);
+  --mw-bar-track: color-mix(in srgb, var(--acf-color-surface-raised) 88%, transparent);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --mw-surface: var(--acf-color-surface);
+  --mw-surface-subtle: var(--acf-color-surface-raised);
+  --mw-border: var(--acf-color-border);
+  --mw-border-strong: var(--acf-color-border-strong);
+  --mw-ink: var(--acf-color-text);
+  --mw-ink-2: var(--acf-color-text-secondary);
+  --mw-ink-3: var(--acf-color-text-tertiary);
+  --mw-bar-empty: color-mix(in srgb, var(--acf-color-border-strong) 48%, transparent);
+  --mw-bar-track: color-mix(in srgb, var(--acf-color-surface-raised) 65%, transparent);
+}
+
+/* ── 1. 实时状态条（Live Status Strip）──────────────────────────────────── */
+
+.mw-status-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-4) var(--acf-space-5);
+  border-radius: var(--acf-radius-lg);
+  border: 1px solid var(--mw-border);
+  background: var(--mw-surface);
+  box-shadow: var(--mw-shadow-card);
+  transition-property: background-color, border-color, box-shadow;
+  transition-duration: var(--acf-dur-normal);
+  transition-timing-function: var(--acf-ease);
+}
+
+.mw-status-strip.mw-tone-live {
+  border-color: var(--mw-live-border);
+  background: linear-gradient(
+    135deg,
+    var(--mw-surface) 0%,
+    color-mix(in srgb, var(--mw-live-bg) 52%, var(--mw-surface)) 100%
+  );
+}
+
+.mw-status-strip.mw-tone-freeze {
+  border-color: var(--mw-freeze-border);
+  background: linear-gradient(
+    135deg,
+    var(--mw-surface) 0%,
+    color-mix(in srgb, var(--mw-freeze-bg) 62%, var(--mw-surface)) 100%
+  );
+}
+
+.mw-status-strip.mw-tone-approval {
+  border-color: var(--mw-approval-border);
+  background: linear-gradient(
+    135deg,
+    var(--mw-surface) 0%,
+    color-mix(in srgb, var(--mw-approval-bg) 58%, var(--mw-surface)) 100%
+  );
+}
+
+.mw-status-strip.mw-tone-advisory {
+  border-color: var(--mw-advisory-border);
+  background: linear-gradient(
+    135deg,
+    var(--mw-surface) 0%,
+    color-mix(in srgb, var(--mw-advisory-bg) 55%, var(--mw-surface)) 100%
+  );
+}
+
+.mw-status-strip-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-4);
+  flex-wrap: wrap;
+}
+
+.mw-status-strip-left {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mw-status-strip-right {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+}
+
+.mw-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-semibold);
+  border: 1px solid var(--mw-border);
+  line-height: 1.2;
+}
+
+.mw-status-pill.mw-tone-live {
+  background: var(--mw-live-bg);
+  border-color: var(--mw-live-border);
+  color: var(--mw-live-ink);
+}
+
+.mw-status-pill.mw-tone-freeze {
+  background: var(--mw-freeze-bg);
+  border-color: var(--mw-freeze-border);
+  color: var(--mw-freeze-ink);
+}
+
+.mw-status-pill.mw-tone-approval {
+  background: var(--mw-approval-bg);
+  border-color: var(--mw-approval-border);
+  color: var(--mw-approval-ink);
+}
+
+.mw-status-pill.mw-tone-advisory {
+  background: var(--mw-advisory-bg);
+  border-color: var(--mw-advisory-border);
+  color: var(--mw-advisory-ink);
+}
+
+.mw-pulse-dot {
+  position: relative;
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--mw-live-dot);
+  flex-shrink: 0;
+}
+
+.mw-tone-freeze .mw-pulse-dot {
+  background: var(--mw-freeze-dot);
+}
+
+.mw-tone-approval .mw-pulse-dot {
+  background: var(--mw-approval-dot);
+}
+
+.mw-tone-advisory .mw-pulse-dot {
+  background: var(--mw-advisory-dot);
+}
+
+.mw-pulse-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  opacity: 0;
+  animation: mw-pulse-ring 2.2s var(--acf-ease) infinite;
+}
+
+@keyframes mw-pulse-ring {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.mw-status-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+  font-size: var(--acf-font-sm);
+  color: var(--mw-ink-2);
+}
+
+.mw-status-clear-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--acf-radius-sm);
+  background: var(--mw-surface-subtle);
+  border: 1px solid var(--mw-border);
+  color: var(--mw-ink);
+  font-size: var(--acf-font-xs);
+  font-family: var(--acf-font-family-mono);
+}
+
+.mw-active-windows-row {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  flex-wrap: wrap;
+  padding-top: var(--acf-space-2);
+  border-top: 1px dashed var(--mw-border);
+}
+
+.mw-active-win-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--acf-radius-sm);
+  background: var(--mw-surface);
+  border: 1px solid var(--mw-border);
+  font-size: var(--acf-font-xs);
+  color: var(--mw-ink);
+}
+
+/* ── 2. 冻结日历碰撞强度柱图（Daily Collision Intensity Chart）────────────── */
+
+.mw-calendar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+}
+
+.mw-intensity-scroll {
+  overflow-x: auto;
+  padding-bottom: var(--acf-space-2);
+}
+
+.mw-intensity-grid {
+  display: grid;
+  gap: 8px;
+  align-items: end;
+  min-width: 100%;
+}
+
+.mw-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px 6px;
+  border-radius: var(--acf-radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mw-ink);
+  transition-property: background-color, border-color, transform, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.mw-day-btn:hover {
+  background: var(--mw-surface-subtle);
+  border-color: var(--mw-border);
+}
+
+.mw-day-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.mw-day-btn.mw-day-selected {
+  background: color-mix(in srgb, var(--acf-color-primary) 10%, var(--mw-surface));
+  border-color: var(--acf-color-primary);
+  box-shadow: var(--mw-shadow-card);
+}
+
+.mw-day-count {
+  font-size: 11px;
+  font-family: var(--acf-font-family-mono);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--mw-ink-2);
+  line-height: 1;
+  min-height: 13px;
+}
+
+.mw-day-bar-track {
+  position: relative;
+  width: 100%;
+  max-width: 34px;
+  height: 108px;
+  border-radius: var(--acf-radius-sm);
+  background: var(--mw-bar-track);
+  border: 1px solid color-mix(in srgb, var(--mw-border) 70%, transparent);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 2px;
+}
+
+.mw-day-bar-fill {
+  width: 100%;
+  border-radius: 4px;
+  min-height: 4px;
+  transform-origin: bottom;
+  transition-property: opacity, background-color, transform;
+  transition-duration: var(--acf-dur-normal);
+  transition-timing-function: var(--acf-ease);
+}
+
+.mw-day-bar-fill.mw-tone-live {
+  background: var(--mw-bar-empty);
+}
+
+.mw-day-bar-fill.mw-tone-freeze {
+  background: linear-gradient(
+    180deg,
+    var(--mw-freeze-dot) 0%,
+    color-mix(in srgb, var(--mw-freeze-dot) 72%, var(--mw-freeze-ink)) 100%
+  );
+}
+
+.mw-day-bar-fill.mw-tone-approval {
+  background: linear-gradient(
+    180deg,
+    var(--mw-approval-dot) 0%,
+    color-mix(in srgb, var(--mw-approval-dot) 75%, var(--mw-approval-ink)) 100%
+  );
+}
+
+.mw-day-bar-fill.mw-tone-advisory {
+  background: linear-gradient(
+    180deg,
+    var(--mw-advisory-dot) 0%,
+    color-mix(in srgb, var(--mw-advisory-dot) 75%, var(--mw-advisory-ink)) 100%
+  );
+}
+
+.mw-day-label-md {
+  font-size: 11px;
+  font-family: var(--acf-font-family-mono);
+  font-weight: var(--acf-fw-medium);
+  color: var(--mw-ink);
+  line-height: 1.1;
+}
+
+.mw-day-label-wk {
+  font-size: 10px;
+  color: var(--mw-ink-3);
+  line-height: 1;
+}
+
+.mw-day-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 7px;
+}
+
+.mw-mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.mw-mode-dot.mw-tone-freeze {
+  background: var(--mw-freeze-dot);
+}
+
+.mw-mode-dot.mw-tone-approval {
+  background: var(--mw-approval-dot);
+}
+
+.mw-mode-dot.mw-tone-advisory {
+  background: var(--mw-advisory-dot);
+}
+
+.mw-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+  margin-top: var(--acf-space-3);
+  padding-top: var(--acf-space-3);
+  border-top: 1px solid var(--mw-border);
+  font-size: var(--acf-font-xs);
+  color: var(--mw-ink-2);
+}
+
+.mw-legend-items {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-4);
+  flex-wrap: wrap;
+}
+
+.mw-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mw-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+/* ── 3. 展开实例时间轴列表（Window Occurrences Strip）──────────────────────── */
+
+.mw-occurrence-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+}
+
+.mw-occurrence-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--mw-border);
+  border-left-width: 4px;
+  background: var(--mw-surface);
+  transition-property: background-color, border-color, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.mw-occurrence-row:hover {
+  background: var(--mw-surface-subtle);
+  box-shadow: var(--mw-shadow-card);
+}
+
+.mw-occurrence-row.mw-tone-freeze {
+  border-left-color: var(--mw-freeze-dot);
+}
+
+.mw-occurrence-row.mw-tone-approval {
+  border-left-color: var(--mw-approval-dot);
+}
+
+.mw-occurrence-row.mw-tone-advisory {
+  border-left-color: var(--mw-advisory-dot);
+}
+
+.mw-mono {
+  font-family: var(--acf-font-family-mono);
+}
+
+.mw-sample-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--mw-surface-subtle);
+  border: 1px solid var(--mw-border);
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  color: var(--mw-ink-2);
+  white-space: nowrap;
+}
+
+/* ── 4. 模态框实时冲突预演区（Dry-Run Conflict Preview Panel）────────────── */
+
+.mw-preview-panel {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--mw-border);
+  background: var(--mw-surface-subtle);
+  padding: var(--acf-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.mw-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+}
+
+.mw-impact-card {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--mw-border);
+  background: var(--mw-surface-subtle);
+  padding: var(--acf-space-4);
+  height: 100%;
+}
+
+.mw-impact-stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-3);
+}
+
+.mw-impact-stat-box {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  background: var(--mw-surface);
+  border: 1px solid var(--mw-border);
+}
+
+.mw-impact-stat-val {
+  font-size: var(--acf-font-xl);
+  font-weight: var(--acf-fw-bold);
+  font-family: var(--acf-font-family-mono);
+  color: var(--mw-ink);
+  line-height: 1.2;
+}
+
+.mw-impact-stat-lbl {
+  font-size: 11px;
+  color: var(--mw-ink-3);
+  margin-top: 2px;
+}
+
+/* ── 5. 移动端与减弱动效无障碍适配 ──────────────────────────────────────── */
+
+@media (max-width: 768px) {
+  .mw-status-strip {
+    padding: var(--acf-space-3) var(--acf-space-4);
+  }
+
+  .mw-impact-stat-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-pulse-dot::after {
+    animation: none;
+    opacity: 0;
+  }
+
+  .mw-status-strip,
+  .mw-day-btn,
+  .mw-day-bar-fill,
+  .mw-occurrence-row {
+    transition-duration: 0.001ms;
+  }
+}

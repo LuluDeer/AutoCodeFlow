@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（WorkbenchHeader@L337 函数体 305 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 工作台单层顶栏（桌面独立圆角面板顶部唯一顶栏）：
  * - 左侧：侧栏折叠钮 / 窄屏抽屉呼出钮 + 当前会话标题与状态点（落地页显示简洁标题）。
@@ -94,6 +95,8 @@ export interface WorkbenchHeaderProps {
   showWindowControls?: boolean;
   sidebarCollapsed?: boolean;
   onToggleSidebarCollapse?: () => void;
+  /** Wave 56 DESKTOP-2: optional multi-workspace layout preset switcher slot. */
+  layoutPresetSlot?: React.ReactNode;
 }
 
 function mapConnectionDotTone(tone: WorkbenchHeaderProps['connectionTone']): StatusTone {
@@ -238,6 +241,11 @@ function useWorkbenchHeaderMoreMenu(
       label: lt('localWb4.header.more.copyWorkspace'),
       run: () => copyHeaderValue(workspaceName),
     }] : []),
+    ...(sessionWorkspaceRoot && sessionWorkspaceRoot !== workspaceName ? [{
+      id: 'copy-path',
+      label: lt('localWb4.header.more.copyPath'),
+      run: () => copyHeaderValue(sessionWorkspaceRoot),
+    }] : []),
     ...(sessionWorkspaceRoot ? [{
       id: 'reveal',
       label: lt('localWb4.header.more.reveal'),
@@ -261,6 +269,7 @@ function useWorkbenchHeaderMoreMenu(
           moreOpen && 'bg-card-selected text-fg-primary',
         )}
         data-testid="wb-header-more"
+        tooltipSide="left"
         aria-label={lt('localWb4.header.more.aria')}
         label={lt('localWb4.header.more.aria')}
         title={lt('localWb4.header.more.aria')}
@@ -277,12 +286,17 @@ function useWorkbenchHeaderMoreMenu(
       {moreOpen ? (
         <div
           ref={moreMenuRef}
-          className="app-no-drag absolute right-0 top-full z-40 mt-1 w-56 rounded-xl border border-border-default bg-popover p-1 shadow-lg"
+          className="app-no-drag absolute right-0 top-full z-40 mt-1 max-h-[min(75vh,32rem)] w-[min(300px,60cqw)] overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-1 shadow-lg"
           role="menu"
           data-testid="wb-header-more-menu"
           aria-label={lt('localWb4.header.more.aria')}
           onKeyDown={onMoreMenuKeyDown}
         >
+          <div role="presentation" className="mb-1 space-y-1 border-b border-border-subtle p-2 text-ui-sm [overflow-wrap:anywhere]">
+            <strong className="block font-semibold text-fg-primary">{session.title}</strong>
+            {sessionWorkspaceRoot ? <div className="font-mono text-ui-xs text-fg-muted">{sessionWorkspaceRoot}</div> : null}
+            {session.branch ? <div className="font-mono text-ui-xs text-fg-secondary">{session.branch}</div> : null}
+          </div>
           {moreItems.map((item, index) => (
             <button
               key={item.id}
@@ -290,9 +304,9 @@ function useWorkbenchHeaderMoreMenu(
               role="menuitem"
               tabIndex={index === moreActiveIndex ? 0 : -1}
               data-testid={`wb-header-more-${item.id}`}
-              className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
+              className="flex min-h-[30px] w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
               onFocus={() => setMoreActiveIndex(index)}
-              onClick={() => { item.run(); setMoreOpen(false); }}
+              onClick={() => { setMoreOpen(false); moreButtonRef.current?.focus(); item.run(); }}
             >
               {item.label}
             </button>
@@ -331,6 +345,7 @@ export default function WorkbenchHeader({
   showWindowControls = false,
   sidebarCollapsed = false,
   onToggleSidebarCollapse,
+  layoutPresetSlot,
 }: WorkbenchHeaderProps): React.JSX.Element {
   const chrome = useShellChrome();
   const pendingAria = lt('localWb4.header.pendingApprovals.aria', pendingApprovals);
@@ -348,13 +363,15 @@ export default function WorkbenchHeader({
   const lastActiveExactText = lastActiveText && lastActiveExact ? lastActiveExact : null;
   const isInspectorActive = inspectorOpen ?? drawer === 'inspector';
   const showInspectorToggle = Boolean(onToggleInspector && (session || inspectorOpen !== undefined));
+  // 常驻栏或已展开的抽屉自带「新任务」主按钮。保留空态顶栏的 DOM 供快捷键触发。
+  const railPrimaryVisible = drawer === 'rail' || (Boolean(onToggleSidebarCollapse) && !railToggleVisible && !sidebarCollapsed);
   const headerMoreMenu = useWorkbenchHeaderMoreMenu(session, onOpenConfig);
 
   const connectionButton = (
     <button
       type="button"
       className={cn(
-        'wb-conn-pill inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-ui-sm text-fg-muted transition-colors cursor-pointer select-none',
+        'wb-conn-pill inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1.5 rounded-md border px-2 text-ui-sm text-fg-muted transition-colors cursor-pointer select-none',
         connectionOpen
           ? 'border-border-default bg-card text-fg-primary shadow-2xs'
           : 'border-transparent bg-transparent hover:bg-menu-hover hover:text-fg-primary',
@@ -368,17 +385,17 @@ export default function WorkbenchHeader({
       onClick={onToggleConnection}
     >
       <StatusDot tone={dotTone} />
-      <span className="hidden sm:inline whitespace-nowrap text-ui-sm font-medium">{connectionText}</span>
+      <span className="hidden max-w-[14rem] truncate @min-[62rem]/head:inline-block">{connectionText}</span>
     </button>
   );
 
   return (
     <header
-      className="wb-head app-drag flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border-subtle/80 bg-panel px-3"
+      className="wb-head app-drag @container/head flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle/80 bg-panel px-3"
       onDoubleClick={chrome?.onTitlebarDoubleClick}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        {onToggleSidebarCollapse ? (
+        {onToggleSidebarCollapse && !railToggleVisible ? (
           <IconButton
             type="button"
             variant="ghost"
@@ -393,7 +410,7 @@ export default function WorkbenchHeader({
             title={lt('localWb4.action.sessions')}
             onClick={onToggleSidebarCollapse}
           >
-            <PanelLeft className="size-3.5" />
+            <PanelLeft className="size-4" />
           </IconButton>
         ) : null}
 
@@ -403,33 +420,27 @@ export default function WorkbenchHeader({
             variant="ghost"
             size="sm"
             className={cn(
-              'wb-rail-toggle relative h-7 shrink-0 gap-1.5 rounded-md border px-2 text-ui-sm font-medium text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
+              'wb-rail-toggle relative h-7 shrink-0 gap-1.5 rounded-md border px-1.5 text-ui-sm font-medium text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
               drawer === 'rail'
                 ? 'border-border-default bg-card text-fg-primary shadow-2xs'
                 : 'border-transparent',
             )}
+            data-testid="wb-sidebar-toggle"
             aria-controls={railId}
             aria-expanded={drawer === 'rail'}
             aria-label={lt('localWb4.action.sessions')}
             title={lt('localWb4.action.sessions')}
             onClick={onToggleRail}
           >
-            <PanelLeft className="size-3.5" />
-            <span>{lt('localWb4.action.sessions')}</span>
-            {pendingApprovals > 0 ? (
-              <span className="inline-flex items-center rounded-full bg-warning-soft px-1.5 text-ui-xs font-semibold text-warning tabular-nums">
-                {pendingApprovals > 99 ? '99+' : pendingApprovals}
-              </span>
-            ) : hasSession ? null : (
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-            )}
+            <PanelLeft className="size-4" />
+            <span className="hidden @min-[46rem]/head:inline">{lt('localWb4.action.sessions')}</span>
           </Button>
         ) : null}
 
         {session ? (
-          <div className="wb-session-head flex min-w-0 flex-1 items-center gap-2 overflow-hidden" data-testid="wb-session-head">
+          <div className="wb-session-head @container/session flex min-w-0 flex-1 items-center gap-2 overflow-hidden" data-testid="wb-session-head">
             <strong
-              className="wb-session-title min-w-0 truncate text-ui-base font-medium tracking-[-0.01em] text-fg-primary"
+              className="wb-session-title min-w-0 truncate text-ui-base font-semibold tracking-[-0.01em] text-fg-primary"
               title={session.title}
             >
               {session.title}
@@ -445,10 +456,10 @@ export default function WorkbenchHeader({
             ) : null}
             {workspaceName ? (
               <span
-                className="wb-header-workspace inline-flex min-w-0 shrink-0 items-center gap-1 text-ui-xs text-fg-subtle"
+                className="wb-header-workspace hidden min-w-0 max-w-[24%] shrink-0 items-center gap-1 text-ui-xs text-fg-subtle @min-[22rem]/session:inline-flex"
                 data-testid="wb-header-workspace"
                 aria-label={lt('localWb4.header.workspaceContext.aria')}
-                title={workspaceName}
+                title={session.workspaceRoot || workspaceName}
               >
                 <span aria-hidden="true">·</span>
                 <span className="min-w-0 max-w-[16rem] truncate">{workspaceName}</span>
@@ -456,7 +467,7 @@ export default function WorkbenchHeader({
             ) : null}
             {branch ? (
               <span
-                className="wb-header-branch inline-flex min-w-0 shrink-0 items-center gap-1 rounded-full border border-border-subtle bg-subtle/60 px-1.5 py-0.5 text-ui-xs text-fg-secondary"
+                className="wb-header-branch hidden min-w-0 max-w-[21%] shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-subtle/60 px-1.5 py-0.5 text-ui-xs text-fg-secondary @min-[28rem]/session:inline-flex"
                 data-testid="wb-header-branch"
                 aria-label={lt('localWb4.header.branch.aria')}
                 title={branch}
@@ -467,7 +478,7 @@ export default function WorkbenchHeader({
             ) : null}
             {lastActiveExactText ? (
               <span
-                className="wb-header-last-active inline-flex min-w-0 shrink-0 items-center rounded-full border border-border-subtle bg-subtle/60 px-1.5 py-0.5 text-ui-xs text-fg-subtle"
+                className="wb-header-last-active hidden min-w-0 max-w-[15%] shrink-0 items-center text-ui-xs text-fg-subtle tabular-nums @min-[34rem]/session:inline-flex"
                 data-testid="wb-header-last-active"
                 aria-label={lt('localWb4.header.lastActive.aria', lastActiveExactText)}
                 title={lastActiveExactText}
@@ -478,13 +489,8 @@ export default function WorkbenchHeader({
           </div>
         ) : (
           <div className="wb-head-brand flex min-w-0 items-center gap-2">
-            <span
-              className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border-subtle/80 bg-card text-fg-secondary"
-              aria-hidden="true"
-            >
-              <Sparkles className="size-3" />
-            </span>
-            <strong className="truncate text-ui-base font-medium tracking-[-0.01em] text-fg-primary">
+            <Sparkles className="hidden size-4 shrink-0 text-fg-subtle @min-[46rem]/head:block" aria-hidden="true" />
+            <strong className="truncate text-ui-base font-semibold tracking-[-0.01em] text-fg-primary">
               {lt('localWb.title')}
             </strong>
           </div>
@@ -530,30 +536,45 @@ export default function WorkbenchHeader({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 rounded-md border border-border-subtle bg-card px-2.5 text-ui-sm font-medium text-fg-secondary shadow-2xs hover:border-border-default hover:bg-menu-hover hover:text-fg-primary"
+            className={cn(
+              'h-7 gap-1.5 rounded-md px-1.5 text-ui-sm font-medium text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
+              !hasSession && railPrimaryVisible && 'hidden',
+            )}
             data-testid="wb-new-session"
+            aria-label={lt('localWb4.action.newSession')}
+            title={lt('localWb4.action.newSession')}
             disabled={busy}
             onClick={onNewSession}
           >
             <Plus className="size-3.5" />
-            <span>{lt('localWb4.action.newSession')}</span>
+            <span className="hidden @min-[46rem]/head:inline">{lt('localWb4.action.newSession')}</span>
           </Button>
         )}
 
         {connectionButton}
+        <span className="mx-1 hidden h-4 w-px shrink-0 bg-border-default @min-[40rem]/head:block" aria-hidden="true" />
 
         {chrome ? (
           <button
             type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
+            className="inline-flex h-7 min-h-[var(--control-h-sm)] items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
             data-testid="wb-command-palette"
             aria-label="⌘K"
             title="⌘K"
             onClick={() => chrome.onOpenPalette()}
           >
             <Command className="size-3.5" />
-            <span className="hidden md:inline font-mono text-ui-xs">K</span>
+            <span className="hidden font-mono text-ui-xs @min-[40rem]/head:inline">K</span>
           </button>
+        ) : null}
+
+        {layoutPresetSlot ? (
+          <div
+            className="hidden shrink-0 items-center @min-[44rem]/head:flex"
+            data-testid="wb-header-layout-presets"
+          >
+            {layoutPresetSlot}
+          </div>
         ) : null}
 
         {onToggleTerminal ? (
@@ -571,7 +592,7 @@ export default function WorkbenchHeader({
             title={lt('runtimeDock.tab.terminal')}
             onClick={onToggleTerminal}
           >
-            <Terminal className="size-3.5" />
+            <Terminal className="size-4" />
           </IconButton>
         ) : null}
 
@@ -590,7 +611,7 @@ export default function WorkbenchHeader({
             title={lt('localWb4.action.details')}
             onClick={onToggleInspector}
           >
-            <PanelRight className="size-3.5" />
+            <PanelRight className="size-4" />
           </IconButton>
         ) : null}
 

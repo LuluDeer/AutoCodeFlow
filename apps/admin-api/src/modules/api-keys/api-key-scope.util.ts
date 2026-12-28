@@ -66,6 +66,20 @@ export function isExecutionLogReadPath(path: string): boolean {
 }
 
 /**
+ * True when path matches `mcp-hub/rpc/<profileSlug>` (Streamable-HTTP JSON-RPC 2.0).
+ * JSON-RPC transports read-only calls (`initialize`, `ping`, `tools/list`, read-only
+ * `tools/call`) over HTTP POST; `McpHubService.handleRpc` enforces `readonly` API-key
+ * method and tool restrictions at the JSON-RPC layer.
+ */
+export function isMcpHubRpcPath(path: string): boolean {
+  const normalized = path
+    .split("?")[0]
+    .replace(/^\/+|\/+$/g, "")
+    .toLowerCase();
+  return /^mcp-hub\/rpc\/[^/]+$/.test(normalized);
+}
+
+/**
  * Decide whether an API-Key-authenticated request is allowed by its scope.
  * Returns `true` (allow) or a Chinese denial reason carrying the required
  * scope (surfaced as the 403 message by the guard).
@@ -82,6 +96,17 @@ export function scopeAllows(
 
   // From here on this is a write.
   if (scope === "manage") return { allowed: true };
+
+  // Streamable-HTTP MCP Hub JSON-RPC 2.0 endpoint: POST is allowed across
+  // readonly, trigger, and manage scopes (readonly method/tool gates are
+  // enforced inside McpHubService.handleRpc).
+  if (
+    method === "POST" &&
+    isMcpHubRpcPath(path) &&
+    (scope === "readonly" || scope === "trigger")
+  ) {
+    return { allowed: true };
+  }
 
   const isTriggerWrite =
     method === "POST" &&

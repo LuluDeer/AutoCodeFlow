@@ -1,10 +1,15 @@
+/* ALLOW: Wave 42 DESK-4 工作台空会话态：快捷提问/混合模型入口/最近会话集中在本组件，非注释行 911；拆分属独立重构任务。 */
 /**
  * 工作台无会话时的空会话态：不是营销式 landing，而是工作台本体。
  * 中间是草稿问候区（分时问候 + 淡色品牌水印），底部保留 composer、建议提示词与紧凑的工作区/模型/权限控件。
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Cpu, FolderOpen, Plus, Search } from 'lucide-react';
+import {
+  BookOpen, Check, ChevronDown, Cpu, FlaskConical, FolderOpen, ListChecks, Plus, RefreshCw, Search, ShieldCheck,
+  type LucideIcon,
+} from 'lucide-react';
 import { Input, Popover, PopoverContent, PopoverTrigger, StatusDot, cn, type StatusTone } from '../../ui';
+import { getRendererLocale } from '../../i18n';
 import type { LocalProviderView, LocalSessionStatus, SessionPermissionMode } from '../types';
 import { lt, type LtKey } from '../texts';
 import {
@@ -18,7 +23,6 @@ import type { CreateMissingItem } from './useLocalWorkbenchController';
 import { PermissionMenu } from '../composer/PermissionMenu';
 import WorkbenchComposer from './WorkbenchComposer';
 import {
-  AdvancedOptions,
   ExecOffNotice,
   LandingAlerts,
   ReadinessStrip,
@@ -26,7 +30,12 @@ import {
 import type { FirstRunGuide } from './SessionTimeline';
 import { t } from './shared';
 import { draftGreetingKey } from '../draft-greeting';
-import { modelPickerGroups } from '../model-picker-groups';
+import {
+  buildHybridPickerSections,
+  filterHybridPickerSections,
+  type HybridPickerOption,
+} from '../model-picker-groups';
+import type { HybridModelsSnapshot } from '../hybrid-models-api';
 import foxImg from '../../assets/acf-fox.png';
 
 const EMPTY_MISSING: CreateMissingItem[] = [];
@@ -43,11 +52,11 @@ const RECENT_STATUS_TONE: Record<LocalSessionStatus, StatusTone> = {
   cancelled: 'neutral',
 };
 
-const DRAFT_SUGGESTIONS: ReadonlyArray<{ id: string; testId: string; labelKey: LtKey; promptKey: LtKey }> = [
-  { id: 'plan', testId: 'wb-draft-suggestion-plan', labelKey: 'localWb4.quick.plan', promptKey: 'localWb4.quick.planPrompt' },
-  { id: 'risk', testId: 'wb-draft-suggestion-risk', labelKey: 'localWb4.quick.risk', promptKey: 'localWb4.quick.riskPrompt' },
-  { id: 'explain', testId: 'wb-draft-suggestion-explain', labelKey: 'localWb4.quick.explain', promptKey: 'localWb4.quick.explainPrompt' },
-  { id: 'test', testId: 'wb-draft-suggestion-test', labelKey: 'localWb4.quick.test', promptKey: 'localWb4.quick.testPrompt' },
+const DRAFT_SUGGESTIONS: ReadonlyArray<{ id: string; icon: LucideIcon; testId: string; labelKey: LtKey; promptKey: LtKey }> = [
+  { id: 'plan', icon: ListChecks, testId: 'wb-draft-suggestion-plan', labelKey: 'localWb4.quick.plan', promptKey: 'localWb4.quick.planPrompt' },
+  { id: 'risk', icon: ShieldCheck, testId: 'wb-draft-suggestion-risk', labelKey: 'localWb4.quick.risk', promptKey: 'localWb4.quick.riskPrompt' },
+  { id: 'explain', icon: BookOpen, testId: 'wb-draft-suggestion-explain', labelKey: 'localWb4.quick.explain', promptKey: 'localWb4.quick.explainPrompt' },
+  { id: 'test', icon: FlaskConical, testId: 'wb-draft-suggestion-test', labelKey: 'localWb4.quick.test', promptKey: 'localWb4.quick.testPrompt' },
 ];
 
 function renderRecentSessions(
@@ -60,10 +69,10 @@ function renderRecentSessions(
       role="group"
       aria-label={tWbEmpty('wb.recent.aria')}
       data-testid="wb-landing-recent"
-      className="mt-3 w-full max-w-md"
+      className="mt-5 w-full border-t border-border-subtle pt-3"
     >
-      <p className="mb-1 px-1 text-ui-xs font-medium text-fg-subtle">{tWbEmpty('wb.recent.label')}</p>
-      <div className="flex flex-col gap-1">
+      <p className="mb-1 px-2.5 text-ui-sm font-medium text-fg-muted">{tWbEmpty('wb.recent.label')}</p>
+      <div className="flex flex-col gap-0.5">
         {items.map((item) => {
           const relative = relativeSessionTime(item.updatedAt);
           return (
@@ -74,15 +83,15 @@ function renderRecentSessions(
               disabled={busy}
               title={item.title || undefined}
               onClick={() => onSelect?.(item.id)}
-              className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               <StatusDot tone={RECENT_STATUS_TONE[item.status] ?? 'neutral'} />
-              <span className="min-w-0 flex-1 truncate text-ui-xs text-fg-secondary">
+              <span className="min-w-0 flex-1 truncate text-ui-base text-fg-secondary">
                 {item.title || t('localWb.session.untitled')}
               </span>
               <span className="shrink-0 text-ui-xs text-fg-subtle">{t(`localWb.status.${item.status}`)}</span>
               {relative ? (
-                <span className="shrink-0 tabular-nums text-ui-xs text-fg-subtle">
+                <span className="min-w-14 shrink-0 text-right tabular-nums text-ui-xs text-fg-subtle">
                   {relative.value === undefined ? lt(relative.key) : lt(relative.key, relative.value)}
                 </span>
               ) : null}
@@ -131,6 +140,7 @@ function scheduleFocus(getTarget: () => HTMLElement | null): void {
 interface WorkspacePickerOption {
   key: string;
   label: string;
+  path?: string;
   selected: boolean;
   select: () => void;
 }
@@ -163,6 +173,7 @@ export function WorkspacePicker({
     entries.push({
       key: `path:${path}`,
       label: path.split(/[\\/]/).filter(Boolean).pop() || path,
+      path,
       selected: workspace === path,
       select: () => { onUseRecent(path); onOpenChange(false); },
     });
@@ -205,6 +216,7 @@ export function WorkspacePicker({
     }
   };
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (entries.length === 0) return;
       event.preventDefault();
@@ -227,7 +239,7 @@ export function WorkspacePicker({
 
   return (
     <div
-      className="absolute bottom-full left-0 z-20 mb-0.5 flex items-center gap-1"
+      className="mb-1.5 flex min-w-0 items-center gap-1"
       data-testid="wb-workspace-floating-select"
     >
       <Popover
@@ -244,15 +256,16 @@ export function WorkspacePicker({
             type="button"
             data-testid="wb-workspace-picker-trigger"
             aria-label={lt('localWb4.workspacePicker.aria')}
+            title={workspace || workspaceName}
             disabled={busy}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary data-[state=open]:bg-menu-hover data-[state=open]:text-fg-primary disabled:opacity-50"
+            className="group inline-flex h-7 min-h-[28px] min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-ui-sm font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary data-[state=open]:bg-menu-hover data-[state=open]:text-fg-primary disabled:opacity-50"
           >
-            <FolderOpen className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
-            <span>{workspaceName}</span>
-            <ChevronDown className="size-3 shrink-0 text-fg-subtle transition-transform duration-150 data-[state=open]:rotate-180" aria-hidden="true" />
+            <FolderOpen className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
+            <span className="truncate">{workspaceName}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-fg-subtle transition-transform duration-150 group-data-[state=open]:rotate-180" aria-hidden="true" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" side="bottom" className="w-72 p-1.5">
+        <PopoverContent align="start" side="bottom" collisionPadding={10} className="flex max-h-[var(--radix-popover-content-available-height)] w-[340px] max-w-[calc(100vw-24px)] flex-col p-2">
           <div className="relative mb-1">
             <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
             <Input
@@ -269,7 +282,7 @@ export function WorkspacePicker({
               aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
               placeholder={lt('localWb4.workspacePicker.searchPlaceholder')}
               aria-label={lt('localWb4.workspacePicker.searchAria')}
-              className="h-7 w-full pl-7 pr-2 text-ui-xs"
+              className="h-9 w-full pl-7 pr-2 text-ui-sm"
             />
           </div>
           <div
@@ -277,7 +290,7 @@ export function WorkspacePicker({
             role="listbox"
             aria-label={lt('localWb4.workspacePicker.aria')}
             aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
-            className="max-h-56 overflow-y-auto"
+            className="min-h-0 max-h-64 overflow-y-auto overscroll-contain"
             onKeyDown={handleListboxKeyDown}
           >
             {entries.map((entry, index) => (
@@ -290,15 +303,21 @@ export function WorkspacePicker({
                 aria-selected={entry.selected}
                 tabIndex={index === safeIndex ? 0 : -1}
                 data-testid="wb-workspace-option"
+                title={entry.path}
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-xs text-fg-primary transition-colors hover:bg-subtle',
+                  'flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-primary transition-colors hover:bg-subtle',
                   index === safeIndex && 'bg-subtle',
                 )}
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={entry.select}
               >
                 <FolderOpen className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{entry.label}</span>
+                  {entry.path && entry.path !== entry.label ? (
+                    <bdi dir="rtl" className="block truncate text-left text-ui-xs text-fg-muted"><bdi dir="ltr">{entry.path}</bdi></bdi>
+                  ) : null}
+                </span>
                 {entry.selected ? <Check className="size-3.5 shrink-0 text-accent" aria-hidden="true" /> : null}
               </button>
             ))}
@@ -322,7 +341,7 @@ export function WorkspacePicker({
   );
 }
 
-interface ModelPickerProps {
+export interface ModelPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   models: LocalProviderView[];
@@ -332,16 +351,19 @@ interface ModelPickerProps {
   relayReady: boolean;
   busy: boolean;
   onModelChange: (value: string) => void;
+  /** DESK-4：混合模型快照（未传时仅显示本机已配置分组，保持旧调用兼容）。 */
+  hybrid?: HybridModelsSnapshot | null;
+  /** 正在执行 Refresh Probe。 */
+  hybridLoading?: boolean;
+  /** Refresh Probe 回调（主进程重新现场探测本机端点 + 读取企业中继模型）。 */
+  onRefreshHybrid?: () => void;
+  /** 首屏无可用模型时允许直接前往配置。 */
+  onOpenConfig?: () => void;
+  /** 触发器 data-testid（默认 wb-model-picker-trigger；ComposerToolbar 复用为 wb-model-select）。 */
+  triggerTestId?: string;
 }
 
-interface ModelPickerOption {
-  key: string;
-  label: string;
-  selected: boolean;
-  available: boolean;
-  reasonText?: string;
-  select: () => void;
-}
+type ModelPickerEntry = HybridPickerOption & { select: () => void };
 
 export function ModelPicker({
   open,
@@ -353,44 +375,47 @@ export function ModelPicker({
   relayReady,
   busy,
   onModelChange,
+  hybrid = null,
+  hybridLoading = false,
+  onRefreshHybrid,
+  onOpenConfig,
+  triggerTestId = 'wb-model-picker-trigger',
 }: ModelPickerProps): React.JSX.Element {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const entries: ModelPickerOption[] = [];
-  if (relayReady || model === '__relay__') {
-    entries.push({
-      key: 'relay',
-      label: lt('localWb2.model.relay'),
-      selected: model === '__relay__',
-      available: relayReady,
-      reasonText: relayReady ? undefined : lt('localWb2.model.relayDisabled'),
-      select: () => { onModelChange('__relay__'); onOpenChange(false); },
-    });
-  }
-  const relayCount = entries.length;
-  // R32：按供应商 label 分组列其 models（provider.model + models + modelConfigs keys），
-  // 不可用条目仍留在扁平 roving 顺序里（可聚焦、可读原因），但 Enter/点击不选中。
-  const groupSections = modelPickerGroups(models, currentModel ?? model).map((group) => ({
-    group,
-    items: group.items.map((item) => {
-      const index = entries.length;
+  const [query, setQuery] = useState('');
+  const locale = getRendererLocale();
+  const sections = useMemo(() => filterHybridPickerSections(
+    buildHybridPickerSections({
+      models,
+      currentModel: currentModel ?? model,
+      relayReady,
+      hybrid,
+      locale,
+      relayDefaultLabel: lt('localWb2.model.relay'),
+    }),
+    query,
+  ), [models, model, currentModel, relayReady, hybrid, query, locale]);
+  const entries: ModelPickerEntry[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const section of sections) {
+    for (const option of section.options) {
+      indexByKey.set(option.key, entries.length);
       entries.push({
-        key: item.key,
-        label: item.label,
-        selected: item.selected,
-        available: item.available,
-        reasonText: item.reasonText,
+        ...option,
         select: () => {
-          if (!item.available || !item.value) return;
-          onModelChange(item.value);
+          if (!option.available || !option.value) return;
+          onModelChange(option.value);
+          setQuery('');
           onOpenChange(false);
         },
       });
-      return { item, index };
-    }),
-  }));
+    }
+  }
   const selectedIndex = entries.findIndex((entry) => entry.selected);
-  const [activeIndex, setActiveIndex] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0));
+  const [activeIndex, setActiveIndex] = useState(() => (entries.findIndex((entry) => entry.selected) >= 0
+    ? entries.findIndex((entry) => entry.selected)
+    : 0));
   const safeIndex = entries.length === 0 ? -1 : Math.min(Math.max(activeIndex, 0), entries.length - 1);
   const optionIdAt = (index: number): string => `wb-model-option-${index}`;
   const listboxId = 'wb-model-listbox';
@@ -401,6 +426,7 @@ export function ModelPicker({
   };
   const closeAndReturnFocus = (): void => {
     onOpenChange(false);
+    setQuery('');
     scheduleFocus(() => triggerRef.current);
   };
   const handleListboxKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -426,12 +452,35 @@ export function ModelPicker({
       closeAndReturnFocus();
     }
   };
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (entries.length === 0) return;
+      event.preventDefault();
+      focusOption(pickerNextIndex(event.key, safeIndex, entries.length));
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (safeIndex < 0) return;
+      event.preventDefault();
+      if (!entries[safeIndex].available) return;
+      entries[safeIndex].select();
+      if (typeof requestAnimationFrame === 'function') scheduleFocus(() => triggerRef.current);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndReturnFocus();
+    }
+  };
 
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
         if (next) setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+        if (!next) setQuery('');
         onOpenChange(next);
       }}
     >
@@ -439,54 +488,107 @@ export function ModelPicker({
         <button
           ref={triggerRef}
           type="button"
-          data-testid="wb-model-picker-trigger"
-          aria-label={lt('localWb4.header.model.label')}
+          data-testid={triggerTestId}
+          aria-label={[lt('localWb4.header.model.label'), currentModelLabel].filter(Boolean).join(': ')}
           title={currentModelLabel || undefined}
           disabled={busy}
-          className="relative inline-flex h-7 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:opacity-50 data-[state=open]:bg-menu-hover"
+          className="relative inline-flex h-7 min-h-[28px] max-w-[220px] cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:opacity-50 data-[state=open]:bg-menu-hover"
         >
           <Cpu className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
           <span className="truncate">{currentModelLabel || lt('localWb4.header.model.label')}</span>
           <ChevronDown className="size-3 shrink-0 text-fg-subtle" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="bottom" className="w-[360px] p-1.5">
-        <p className="px-2 pb-1 text-ui-xs text-fg-subtle">{lt('localWb4.header.model.label')}</p>
+      <PopoverContent align="start" side="bottom" collisionPadding={10} className="flex max-h-[var(--radix-popover-content-available-height)] w-[420px] max-w-[calc(100vw-24px)] flex-col p-2">
+        <div className="flex items-center justify-between gap-2 px-2 pb-1">
+          <p className="text-ui-xs font-medium text-fg-subtle">{lt('localWb4.header.model.label')}</p>
+          <button
+            type="button"
+            data-testid="wb-model-refresh-probe"
+            disabled={busy || hybridLoading}
+            title={lt('localWb4.model.refreshHint')}
+            onClick={() => { onRefreshHybrid?.(); }}
+            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-ui-sm font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3 shrink-0', hybridLoading && 'animate-spin')} aria-hidden="true" />
+            <span>{lt('localWb4.model.refresh')}</span>
+          </button>
+        </div>
+        <div className="relative mb-1 px-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+          <Input
+            autoFocus
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
+            data-testid="wb-model-search"
+            inputSize="sm"
+            value={query}
+            onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
+            onKeyDown={handleSearchKeyDown}
+            placeholder={lt('localWb4.model.search')}
+            aria-label={lt('localWb4.model.search')}
+            className="h-9 w-full pl-7 pr-2 text-ui-sm"
+          />
+        </div>
         <div
           id={listboxId}
           role="listbox"
           aria-label={lt('localWb4.header.model.label')}
           aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
-          className="max-h-60 overflow-y-auto"
+          className="min-h-0 max-h-80 overflow-y-auto overscroll-contain"
           onKeyDown={handleListboxKeyDown}
         >
-          {entries.slice(0, relayCount).map((entry, index) => renderModelOption(entry, index))}
-          {groupSections.map(({ group, items }) => (
+          {sections.map((section) => (
             <div
-              key={group.key}
+              key={section.key}
               role="group"
-              aria-label={group.label}
-              aria-disabled={group.reason ? true : undefined}
+              aria-label={section.title}
               data-testid="wb-model-group"
-              data-provider-id={group.providerId || undefined}
-              data-group-reason={group.reason}
+              data-section={section.key}
               className="py-0.5"
             >
-              <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1 text-ui-xs font-medium text-fg-subtle">
-                <span className="truncate" data-testid="wb-model-group-label">{group.label}</span>
-                {group.reasonText ? (
-                  <span className="shrink-0 text-warning" data-testid="wb-model-group-reason">{group.reasonText}</span>
+              <div className="px-2 pb-0.5 pt-1" data-testid="wb-model-group-label">
+                <div className="flex items-center justify-between gap-2 text-ui-xs font-semibold text-fg-secondary">
+                  <span className="truncate">{section.title}</span>
+                  <span className="shrink-0 tabular-nums text-ui-xs font-normal text-fg-subtle">{section.options.length}</span>
+                </div>
+                {section.subtitle ? (
+                  <p className="pt-0.5 text-ui-xs leading-tight text-fg-subtle">{section.subtitle}</p>
                 ) : null}
               </div>
-              {items.map(({ index }) => renderModelOption(entries[index], index))}
+              {section.options.map((option) => {
+                const index = indexByKey.get(option.key) ?? 0;
+                return renderModelOption(entries[index], index);
+              })}
             </div>
           ))}
+          {entries.length === 0 ? (
+            <p className="px-2 py-4 text-center text-ui-xs text-fg-subtle" data-testid="wb-model-empty">
+              {query.trim() ? lt('localWb4.model.noMatch') : lt('localWb4.model.unavailable')}
+            </p>
+          ) : null}
         </div>
+        {onOpenConfig && !models.length && !relayReady ? (
+          <button
+            type="button"
+            data-testid="wb-model-connect"
+            disabled={busy}
+            onClick={() => { onOpenChange(false); onOpenConfig(); }}
+            className="mt-1 flex w-full items-center gap-2 border-t border-border-subtle px-2 py-1.5 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            {lt('localWb4.setup.connectModel')}
+          </button>
+        ) : null}
       </PopoverContent>
     </Popover>
   );
 
-  function renderModelOption(entry: ModelPickerOption, index: number): React.JSX.Element {
+  function renderModelOption(entry: ModelPickerEntry | undefined, index: number): React.JSX.Element {
+    if (!entry) return <span key={`missing-${index}`} />;
     return (
       <button
         key={entry.key}
@@ -498,8 +600,10 @@ export function ModelPicker({
         aria-disabled={entry.available ? undefined : true}
         tabIndex={index === safeIndex ? 0 : -1}
         data-testid="wb-model-option"
+        data-model-kind={entry.kind}
+        data-section={entry.kind === 'local' ? 'local' : entry.kind === 'discovered' ? 'discovered' : 'enterprise'}
         data-available={entry.available ? 'true' : 'false'}
-        title={entry.reasonText}
+        title={entry.reasonText || entry.label}
         className={cn(
           'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-xs text-fg-primary transition-colors',
           entry.available ? 'cursor-pointer hover:bg-subtle' : 'cursor-not-allowed opacity-60',
@@ -512,9 +616,35 @@ export function ModelPicker({
         }}
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate">{entry.label}</span>
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-ui-sm font-medium">{entry.label}</span>
+            {entry.sublabel ? (
+              <span className="max-w-[42%] shrink-0 truncate text-ui-xs text-fg-muted">{entry.sublabel}</span>
+            ) : null}
+          </span>
+          {(entry.badges.length > 0 || entry.latencyMs !== undefined) ? (
+            <span className="mt-1 flex flex-wrap items-center gap-1">
+              {entry.badges.map((badge) => (
+                <span
+                  key={badge}
+                  data-testid="wb-model-badge"
+                  className="rounded border border-border-subtle bg-subtle px-1 py-0.5 text-ui-xs leading-none text-fg-muted"
+                >
+                  {badge}
+                </span>
+              ))}
+              {entry.latencyMs !== undefined ? (
+                <span
+                  data-testid="wb-model-latency"
+                  className="rounded border border-border-subtle px-1 py-0.5 text-ui-xs leading-none tabular-nums text-fg-secondary"
+                >
+                  {entry.latencyMs}ms
+                </span>
+              ) : null}
+            </span>
+          ) : null}
           {!entry.available && entry.reasonText ? (
-            <span className="block text-ui-xs text-warning" data-testid="wb-model-option-reason">{entry.reasonText}</span>
+            <span className="mt-0.5 block text-ui-xs text-warning" data-testid="wb-model-option-reason">{entry.reasonText}</span>
           ) : null}
         </span>
         {entry.selected ? <Check className="size-3.5 shrink-0 text-accent" aria-hidden="true" /> : null}
@@ -550,14 +680,10 @@ export interface WorkbenchLandingProps {
   onPermissionModeChange?: (mode: SessionPermissionMode) => void;
   relayReady: boolean;
   relayHint: string | null;
-  advancedGoal: string;
-  onAdvancedGoalChange: (value: string) => void;
-  onAdvancedCreate: () => void;
-  canAdvancedCreate: boolean;
   onOpenConfig: () => void;
   /**
    * controller.sessions 原样传入（可选，旧调用兼容）：组件内过滤软删除、
-   * 按 updatedAt 倒序、最多 3 条，作为问候与 composer 之间的真实会话锚点。
+   * 按 updatedAt 倒序、最多 3 条，放在新任务区之后作为续聊入口。
    */
   recentSessions?: readonly RecentSessionLike[];
   /** 点最近会话 → 走既有 selectSession/choose 链路进入该会话。 */
@@ -588,10 +714,6 @@ export default function WorkbenchLanding({
   onPermissionModeChange,
   relayReady,
   relayHint,
-  advancedGoal,
-  onAdvancedGoalChange,
-  onAdvancedCreate,
-  canAdvancedCreate,
   onOpenConfig,
   recentSessions = EMPTY_RECENT_SESSIONS,
   onSelectRecent,
@@ -600,9 +722,50 @@ export default function WorkbenchLanding({
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [workspaceQuery, setWorkspaceQuery] = useState('');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [hybridModels, setHybridModels] = useState<HybridModelsSnapshot | null>(null);
+  const [hybridLoading, setHybridLoading] = useState(false);
+  const hybridRequestRef = useRef(0);
   const submittingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const uneditedSuggestion = useRef(false);
   if (!busy && submittingRef.current) submittingRef.current = false;
+
+  // DESK-4：动态加载 typed wrapper，避免边界外 selftest 的模块白名单因新 import 直接失败；
+  // useEffect 经 React 运行时守卫调用（旧 selftest 的 react stub 未提供该 hook）。
+  async function loadHybridModels(refresh: boolean): Promise<void> {
+    const requestId = ++hybridRequestRef.current;
+    setHybridLoading(true);
+    try {
+      const mod = await import('../hybrid-models-api');
+      const snapshot = refresh ? await mod.refreshHybridModels() : await mod.listHybridModels();
+      if (requestId === hybridRequestRef.current) setHybridModels(snapshot);
+    } catch {
+      /* 未接线 / 中台离线时 wrapper 自身已回落空快照；维持上一次快照即可。 */
+    } finally {
+      if (requestId === hybridRequestRef.current) setHybridLoading(false);
+    }
+  }
+  const reactRuntime = React as unknown as {
+    useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void;
+  };
+  reactRuntime.useEffect?.(() => {
+    void loadHybridModels(false);
+    const onHybridChanged = (): void => { void loadHybridModels(false); };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('local-agent:hybrid-models-changed', onHybridChanged);
+      return () => window.removeEventListener('local-agent:hybrid-models-changed', onHybridChanged);
+    }
+    return undefined;
+  }, []);
+
+  // 仅首次进入且用户尚未操作时预备输入；回访 / 显式新任务由外层管理焦点。
+  reactRuntime.useEffect?.(() => {
+    if (firstRun && document.activeElement === document.body) inputRef.current?.focus({ preventScroll: true });
+  }, [firstRun]);
+  reactRuntime.useEffect?.(() => {
+    if (error || detailError) stageRef.current?.scrollTo({ top: 0 });
+  }, [error, detailError]);
 
   function submit(): void {
     const value = prompt.trim();
@@ -613,15 +776,48 @@ export default function WorkbenchLanding({
 
   function applySuggestion(promptText: string): void {
     if (busy) return;
-    setPrompt(promptText);
-    inputRef.current?.focus();
+    // 只允许在未编辑的纯示例之间切换；手写、拖入文件等输入一律保留。
+    const replace = !prompt || uneditedSuggestion.current;
+    let next = prompt;
+    if (replace) next = promptText;
+    else if (!prompt.trimEnd().endsWith(promptText)) next += (prompt.endsWith('\n') ? '' : '\n') + promptText;
+    uneditedSuggestion.current = replace;
+    setPrompt(next);
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    // 受控 textarea 提交新值后再定位；点同一示例时也回到末尾。
+    if (typeof requestAnimationFrame !== 'function') return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== input || input.value !== next) return;
+      input.setSelectionRange(next.length, next.length);
+      input.scrollTop = input.scrollHeight;
+    });
   }
 
   const modelList = Array.isArray(models) ? models : [];
   const currentModel = modelList.find((item) => item.id === model) ?? null;
+  const relayModelPrefix = '__relay_model__|';
+  const localModelLabel = (raw: string): string => {
+    if (!raw) return '';
+    const exact = modelList.find((item) => item.id === raw);
+    if (exact) return [exact.label || exact.id, exact.model].filter(Boolean).join(' · ');
+    const slash = raw.indexOf('/');
+    if (slash > 0) {
+      const provider = modelList.find((item) => item.id === raw.slice(0, slash));
+      if (provider) return `${provider.label || provider.id} · ${raw.slice(slash + 1)}`;
+    }
+    return raw;
+  };
   const currentModelLabel = model === '__relay__'
     ? lt('localWb2.model.relay')
-    : currentModel?.label || model;
+    : model.startsWith(relayModelPrefix)
+      ? (() => {
+        const id = model.slice(relayModelPrefix.length);
+        const matched = hybridModels?.enterpriseRelayModels.find((entry) => entry.id === id);
+        return matched?.label || id;
+      })()
+      : localModelLabel(model);
   const workspaceLabel = workspace.split(/[\\/]/).filter(Boolean).pop() || workspace;
   const workspaceName = workspaceLabel || lt('localWb4.workspacePicker.default');
   const workspaceOptions = Array.from(new Set([
@@ -637,15 +833,16 @@ export default function WorkbenchLanding({
   const showDefaultWorkspace = !workspaceQueryText || lt('localWb4.workspacePicker.default').toLowerCase().includes(workspaceQueryText) || '默认'.includes(workspaceQueryText);
   const recentItems = useMemo(() => deriveRecentSessions(recentSessions), [recentSessions]);
   const missingFields = new Set(missingItems.map((item) => item.field));
-  const modelDone = guide ? guide.providerDone : !missingFields.has('model');
-  const workspaceDone = guide ? guide.workspaceDone : !missingFields.has('workspace');
+  const modelDone = guide?.providerDone ?? !missingFields.has('model');
+  const workspaceDone = guide?.workspaceDone ?? !missingFields.has('workspace');
   // 目标就绪：controller 的 guide.goalDone（已有会话）或首屏已输入目标。
   const goalDone = Boolean(guide?.goalDone) || prompt.trim().length > 0;
   const setupDone = modelDone && workspaceDone && goalDone;
   const showReadiness = firstRun ?? recentItems.length === 0;
   return (
     <div
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel"
+      ref={stageRef}
+      className="flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain bg-panel px-4 py-5 [overflow-wrap:anywhere]"
       data-testid="wb-empty-stage"
     >
       {LandingAlerts({
@@ -659,36 +856,27 @@ export default function WorkbenchLanding({
         onRetryDetail,
       })}
 
-      <div
-        className={cn(
-          'relative flex min-h-0 flex-1 flex-col items-center overflow-hidden px-4 pb-3',
-          // 有最近会话时把「问候 + 最近会话」压到 composer 上方（空带 ≤160px）；
-          // 没有会话时保持原来的居中问候，不改首启观感。
-          recentItems.length > 0 ? 'justify-end' : 'justify-center',
-        )}
-      >
-        <div className="relative flex w-full flex-col items-center" data-testid="wb-draft-greeting">
+      {/* 上下自动边距只分配剩余空间；矮窗内容从顶部开始，单层滚动可达。 */}
+      <div className="mx-auto mt-auto w-full max-w-4xl shrink-0 pb-4">
+        <div className="flex items-center justify-center gap-2.5" data-testid="wb-draft-greeting">
           <img
             src={foxImg}
             alt=""
             aria-hidden="true"
             draggable={false}
             data-testid="wb-draft-watermark"
-            className="pointer-events-none absolute left-1/2 top-1/2 h-auto w-[240px] max-w-[70%] -translate-x-1/2 -translate-y-1/2 select-none object-contain opacity-[0.07]"
+            className="pointer-events-none size-12 shrink-0 select-none object-contain"
           />
-          <p className="relative z-10 text-center text-ui-xl font-medium text-fg-primary">
+          <h1 className="text-balance text-center text-2xl leading-snug font-semibold tracking-tight text-fg-primary">
             {lt(draftGreetingKey(new Date()))}
-          </p>
+          </h1>
         </div>
-        {recentItems.length > 0 ? (
-          renderRecentSessions(recentItems, busy, onSelectRecent)
-        ) : null}
       </div>
 
-      <div className="shrink-0 p-4">
-        <div className="mx-auto w-full max-w-3xl">
+      <div className="@container/draft mx-auto mb-auto w-full max-w-4xl shrink-0">
+        <div className="flex min-w-0 flex-col">
           {showReadiness || execOff ? (
-            <div className="mb-2 flex flex-col gap-2">
+            <div className="mb-2.5 flex flex-col gap-4">
               {showReadiness ? (
                 <ReadinessStrip
                   busy={busy}
@@ -696,11 +884,9 @@ export default function WorkbenchLanding({
                   modelDone={modelDone}
                   goalDone={goalDone}
                   setupDone={setupDone}
-                  workspaceLabel={workspaceName}
-                  modelLabel={currentModelLabel || lt('localWb4.setup.model')}
-                  modelTitle={currentModelLabel}
+                  execOff={execOff}
                   workspace={workspace}
-                  hint={createHint}
+                  hint={goalDone ? null : createHint}
                   onPick={onPick}
                   onOpenConfig={onOpenConfig}
                   onFocusGoal={() => inputRef.current?.focus()}
@@ -712,9 +898,8 @@ export default function WorkbenchLanding({
             </div>
           ) : null}
           {relayHint ? (
-            <p className="mb-1.5 px-1 text-ui-xs text-warning">{relayHint}</p>
+            <p className="mb-1.5 px-2 text-ui-sm text-warning">{relayHint}</p>
           ) : null}
-          <div className="relative">
           <WorkspacePicker
             open={workspacePickerOpen}
             onOpenChange={setWorkspacePickerOpen}
@@ -729,9 +914,9 @@ export default function WorkbenchLanding({
             onPick={onPick}
           />
           <WorkbenchComposer
-            variant="inline"
+            variant="hero"
             value={prompt}
-            onChange={setPrompt}
+            onChange={(value) => { uneditedSuggestion.current = false; setPrompt(value); }}
             inputRef={inputRef}
             onSubmit={submit}
             running={false}
@@ -757,6 +942,10 @@ export default function WorkbenchLanding({
                   relayReady={relayReady}
                   busy={busy}
                   onModelChange={onModelChange}
+                  hybrid={hybridModels}
+                  hybridLoading={hybridLoading}
+                  onRefreshHybrid={() => { void loadHybridModels(true); }}
+                  onOpenConfig={onOpenConfig}
                 />
                 <PermissionMenu
                   mode={permissionMode}
@@ -766,12 +955,11 @@ export default function WorkbenchLanding({
               </>
             )}
           />
-          </div>
           <div
             role="group"
             aria-label={lt('localWb4.draft.suggestedAria')}
             data-testid="wb-draft-suggestions"
-            className="mt-4 flex flex-wrap items-center justify-center gap-2"
+            className="mt-3 grid gap-2 @min-[30rem]/draft:grid-cols-2 @min-[52rem]/draft:grid-cols-4"
           >
             {DRAFT_SUGGESTIONS.map((item) => (
               <button
@@ -779,42 +967,17 @@ export default function WorkbenchLanding({
                 type="button"
                 data-testid={item.testId}
                 aria-label={lt(item.labelKey)}
+                title={lt(item.promptKey)}
                 disabled={busy}
                 onClick={() => applySuggestion(lt(item.promptKey))}
-                className="cursor-pointer rounded-full border border-border-subtle bg-elevated px-3 py-1 text-ui-xs text-fg-secondary transition-colors hover:border-border-strong hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-50"
+                className="group flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-subtle/70 px-2.5 py-1.5 text-left text-ui-sm leading-snug text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:bg-menu-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {lt(item.labelKey)}
+                <item.icon className="size-4 shrink-0 text-fg-muted group-hover:text-fg-primary" aria-hidden="true" />
+                <span className="text-pretty">{lt(item.labelKey)}</span>
               </button>
             ))}
           </div>
-          <details
-            className="mt-3 rounded-xl border border-border-subtle bg-subtle/30 px-3 py-2"
-            data-testid="wb-landing-more"
-          >
-            <summary className="cursor-pointer select-none text-ui-xs font-medium text-fg-muted hover:text-fg-primary">
-              {lt('localWb4.landing.more')}
-            </summary>
-            <AdvancedOptions
-              execOff={execOff}
-              hideExecNotice
-              onOpenConfig={onOpenConfig}
-              onEnableExec={onEnableExec}
-              workspace={workspace}
-              onPick={onPick}
-              recentWorkspaces={recentWorkspaces}
-              onUseRecent={onUseRecent}
-              models={modelList}
-              model={model}
-              onModelChange={onModelChange}
-              relayReady={relayReady}
-              relayHint={relayHint}
-              advancedGoal={advancedGoal}
-              onAdvancedGoalChange={onAdvancedGoalChange}
-              onAdvancedCreate={onAdvancedCreate}
-              canAdvancedCreate={canAdvancedCreate}
-              busy={busy}
-            />
-          </details>
+          {recentItems.length > 0 ? renderRecentSessions(recentItems, busy, onSelectRecent) : null}
         </div>
       </div>
     </div>

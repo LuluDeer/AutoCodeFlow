@@ -32,6 +32,7 @@ import {
   type LocalToolPart,
   type SessionPermissionMode,
 } from './types';
+import type { LocalPlanApprovalGrant } from './local-plan-exit';
 import { cleanProviderEffort } from './r23-provider-fields';
 import { applyUnreadTransition, snapshotUnreadState } from './session-unread';
 import {
@@ -286,6 +287,71 @@ function normalizeApproval(raw: unknown, timestamp: string): LocalApproval | nul
   return normalized;
 }
 
+const PLAN_DIGEST_RE = /^[0-9a-f]{64}$/;
+
+/** Wave 57 DESKTOP-1：结构化 Plan Exit 审批授予范围的落盘白名单。 */
+function normalizeActivePlanGrant(raw: unknown): LocalPlanApprovalGrant | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const g = raw as Record<string, unknown>;
+  if (g.version !== 1) return undefined;
+  if (typeof g.planDigest !== 'string' || !PLAN_DIGEST_RE.test(g.planDigest)) return undefined;
+  if (g.targetMode !== 'guarded' && g.targetMode !== 'full_access') return undefined;
+  if (!Array.isArray(g.approvedStepIds) || g.approvedStepIds.length === 0) return undefined;
+  if (!g.allowedScope || typeof g.allowedScope !== 'object' || Array.isArray(g.allowedScope)) return undefined;
+  const scope = g.allowedScope as Record<string, unknown>;
+  if (!Array.isArray(scope.tools) || !Array.isArray(scope.pathPrefixes)) return undefined;
+  if (typeof scope.maxSideEffects !== 'number' || !Number.isInteger(scope.maxSideEffects) || scope.maxSideEffects < 0) {
+    return undefined;
+  }
+  const approvedStepIds = g.approvedStepIds
+    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    .map((id) => id.trim().slice(0, 128))
+    .slice(0, 200);
+  if (approvedStepIds.length === 0) return undefined;
+  const skippedStepIds = Array.isArray(g.skippedStepIds)
+    ? g.skippedStepIds
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .map((id) => id.trim().slice(0, 128))
+      .slice(0, 200)
+    : [];
+  const tools = scope.tools
+    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    .map((t) => t.trim().slice(0, 64))
+    .slice(0, 128);
+  const pathPrefixes = scope.pathPrefixes
+    .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    .map((p) => p.trim().slice(0, 512))
+    .slice(0, 128);
+  const sideEffectsUsed = typeof g.sideEffectsUsed === 'number'
+    && Number.isInteger(g.sideEffectsUsed)
+    && g.sideEffectsUsed >= 0
+    ? Math.min(10_000, g.sideEffectsUsed)
+    : undefined;
+  const approvedAt = typeof g.approvedAt === 'string' && g.approvedAt
+    ? g.approvedAt.slice(0, 64)
+    : new Date().toISOString();
+  return {
+    version: 1,
+    planDigest: g.planDigest,
+    approvedStepIds,
+    skippedStepIds,
+    targetMode: g.targetMode,
+    allowedScope: {
+      tools,
+      pathPrefixes,
+      maxSideEffects: Math.min(200, scope.maxSideEffects),
+    },
+    ...(sideEffectsUsed !== undefined ? { sideEffectsUsed } : {}),
+    ...(typeof g.sessionId === 'string' && g.sessionId.trim()
+      ? { sessionId: g.sessionId.trim().slice(0, 128) }
+      : {}),
+    ...(typeof g.workspaceRoot === 'string' && g.workspaceRoot.trim()
+      ? { workspaceRoot: g.workspaceRoot.trim().slice(0, 4_000) }
+      : {}),
+    approvedAt,
+  };
+}
+
 /** 把外部输入收敛为可安全落盘的会话形状（同时执行 steps 上限）。 */
 export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
   const timestamp = typeof raw.updatedAt === 'string' && raw.updatedAt
@@ -319,6 +385,10 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
   };
   if (typeof raw.permissionMode === 'string' && PERMISSION_MODES.has(raw.permissionMode as SessionPermissionMode)) {
     normalized.permissionMode = raw.permissionMode as SessionPermissionMode;
+  }
+  const activePlanGrant = normalizeActivePlanGrant(raw.activePlanGrant);
+  if (activePlanGrant && normalized.permissionMode !== 'plan') {
+    normalized.activePlanGrant = activePlanGrant;
   }
   const thoughtLevel = cleanProviderEffort(raw.thoughtLevel);
   if (thoughtLevel) normalized.thoughtLevel = thoughtLevel;
@@ -828,6 +898,9 @@ export class LocalSessionStore {
     }
     return this.update(id, (session) => {
       session.permissionMode = permissionMode;
+      if (permissionMode === 'plan') {
+        delete session.activePlanGrant;
+      }
     });
   }
 

@@ -273,7 +273,23 @@ describe("ADR-048 S0-a: 链深与失败姿态", () => {
       }),
       correlationId: UUID_B,
       parentExecutionId: "p3",
+      agentSessionId: null,
     });
+  });
+
+  it("ADR-055: agent 会话上下文 → agentSessionId 独立列落值；非 UUID 降 null", () => {
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    const columns = toExecutionTriggerColumns(
+      buildAgentSessionTriggerContext({ sessionId, actor: { id: 7 } }),
+      jest.fn(),
+    );
+    expect(columns.agentSessionId).toBe(sessionId);
+    expect(columns.triggerContext?.agentSessionId).toBe(sessionId);
+    const dirty = toExecutionTriggerColumns(
+      buildAgentSessionTriggerContext({ sessionId: "session-1" }),
+      jest.fn(),
+    );
+    expect(dirty.agentSessionId).toBeNull();
   });
 
   it("trigger_context 构造失败 → warn + 回退 {source:'system', actorType:'system'}，不阻断", () => {
@@ -325,6 +341,7 @@ describe("ADR-048 S0-a: 链深与失败姿态", () => {
         },
         correlationId: UUID_A,
         parentExecutionId: null,
+        agentSessionId: "11111111-1111-4111-8111-111111111111",
       },
       warn,
     );

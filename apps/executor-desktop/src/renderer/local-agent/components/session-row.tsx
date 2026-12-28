@@ -7,14 +7,14 @@ import {
   Archive, ArchiveRestore, Copy, Download, ExternalLink, FolderInput, MoreHorizontal,
   Pencil, Pin, PinOff, RotateCcw, Trash2,
 } from 'lucide-react';
-import { Badge, Button, Input, StatusDot, cn } from '../../ui';
+import { Badge, Button, Input, cn } from '../../ui';
 import type { LocalSessionView } from '../api';
 import type { RailGroup, RailSession } from './rail-organization';
 import { t } from './shared';
 import { lt } from '../texts';
 import { tSession } from '../texts-session';
 import {
-  RailReorderHandle, StatusSymbol, relativeTime, useRailRuntime,
+  RailReorderHandle, StatusSymbol, fitRailMenu, moveRailMenuFocus, relativeTime, useRailRuntime,
 } from './session-rail-parts';
 
 const SESSION_READ_ERROR_MARKER = 'local_agent_session_read_error';
@@ -34,6 +34,7 @@ export function hasSubsessionParent(item: { parentId?: unknown } | null | undefi
 
 interface SessionRowProps {
   item: RailSession;
+  query?: string;
   selected: boolean;
   tabIndex: number;
   queuedPosition?: number;
@@ -98,8 +99,23 @@ export function useStableRowHandlers(handlers: RowHandlers): RowHandlers {
   }), []);
 }
 
+/** 与标题/目标检索使用同一大小写口径。目标只摘录命中附近，不把整段提示词铺到侧栏。 */
+function matchText(text: string, needle: string, excerpt = false): React.ReactNode {
+  const index = text.toLocaleLowerCase().indexOf(needle);
+  if (index < 0) return null;
+  const start = excerpt ? Math.max(0, index - 5) : 0;
+  const end = index + needle.length;
+  return (
+    <>
+      {start > 0 && '…'}{text.slice(start, index)}
+      <mark className="rounded-sm bg-accent-soft font-medium text-accent">{text.slice(index, end)}</mark>
+      {text.slice(end, excerpt ? end + 32 : undefined)}
+    </>
+  );
+}
+
 export const SessionRow = React.memo(function SessionRow({
-  item, selected, tabIndex, queuedPosition, renaming, renameDraft, confirming, busy,
+  item, query = '', selected, tabIndex, queuedPosition, renaming, renameDraft, confirming, busy,
   unread = false, pinned = false, archived = false, groups = [], groupId = null,
   canPin = false, canArchive = false, canGroup = false, canReorder = false,
   onSelect, onBeginRename, onRenameDraftChange, onCommitRename, onCancelRename,
@@ -108,7 +124,9 @@ export const SessionRow = React.memo(function SessionRow({
 }: SessionRowProps): React.JSX.Element {
   const { rt } = useRailRuntime();
   const title = item.title || item.goal || t('localWb.session.untitled');
-  const pending = item.status === 'waiting_approval';
+  const needle = query.trim().toLocaleLowerCase();
+  const titleMatch = needle ? matchText(title, needle, true) : null;
+  const goalMatch = needle && !titleMatch && item.goal ? matchText(item.goal, needle, true) : null;
   const readError = item.error === SESSION_READ_ERROR_MARKER;
   const [exportedName, setExportedName] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -124,6 +142,9 @@ export const SessionRow = React.memo(function SessionRow({
       const details = event.currentTarget.closest('li')?.querySelector<HTMLDetailsElement>('details.wb-row-menu');
       if (!details) return;
       details.open = true;
+      setMenuOpen(true);
+      const menu = details.querySelector<HTMLDivElement>('.wb-row-menu-list');
+      if (menu) fitRailMenu(menu);
       details.querySelector<HTMLElement>('.wb-row-menu-list button')?.focus();
       return;
     }
@@ -136,6 +157,7 @@ export const SessionRow = React.memo(function SessionRow({
     if (!event.currentTarget.open) return;
     event.preventDefault();
     event.currentTarget.open = false;
+    setMenuOpen(false);
     event.currentTarget.closest('li')?.querySelector<HTMLButtonElement>('.wb-session-main')?.focus();
   }
 
@@ -165,6 +187,7 @@ export const SessionRow = React.memo(function SessionRow({
   function runMenuAction(event: React.MouseEvent<HTMLButtonElement>, action: () => void): void {
     const details = event.currentTarget.closest('details');
     if (details) details.open = false;
+    setMenuOpen(false);
     action();
   }
 
@@ -296,14 +319,6 @@ export const SessionRow = React.memo(function SessionRow({
         menuOpen && 'z-30',
       )}
       data-session-id={item.id}
-      onMouseEnter={(event) => {
-        const titleEl = event.currentTarget.querySelector<HTMLElement>('.wb-session-title');
-        const textEl = titleEl?.firstElementChild as HTMLElement | null;
-        if (!titleEl || !textEl) return;
-        const overflow = textEl.scrollWidth - titleEl.clientWidth;
-        if (overflow > 0) titleEl.style.setProperty('--wb-session-title-shift', `-${overflow}px`);
-        else titleEl.style.removeProperty('--wb-session-title-shift');
-      }}
     >
       {renaming ? (
         <form
@@ -331,10 +346,11 @@ export const SessionRow = React.memo(function SessionRow({
         </form>
       ) : (
         <>
-          <div className="flex items-center gap-0.5 pr-1">
+          <div className="flex items-center gap-1 pr-1">
             <button
               type="button"
-              className="wb-session-main flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              className="wb-session-main flex min-h-[32px] min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              aria-keyshortcuts="Shift+F10"
               tabIndex={tabIndex}
               aria-current={selected ? 'true' : undefined}
               onClick={() => onSelect(item.id)}
@@ -345,15 +361,18 @@ export const SessionRow = React.memo(function SessionRow({
                 <StatusSymbol item={item} position={queuedPosition} />
               </span>
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <span
-                  className={cn(
-                    'wb-session-title min-w-0 flex-1 truncate whitespace-nowrap text-sm leading-snug',
-                    selected ? 'font-medium text-fg-primary' : 'font-normal text-fg-secondary group-hover:text-fg-primary',
-                  )}
-                  data-testid="wb-session-title"
-                  title={title}
-                >
-                  <span className="wb-session-title-text">{title}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span
+                    className={cn(
+                      'wb-session-title min-w-0 truncate text-sm leading-snug',
+                      selected ? 'font-medium text-fg-primary' : 'font-normal text-fg-secondary group-hover:text-fg-primary',
+                    )}
+                    data-testid="wb-session-title"
+                    title={title}
+                  >
+                    {titleMatch ? <><span aria-hidden="true">{titleMatch}</span><span className="sr-only">{title}</span></> : title}
+                  </span>
+                  {goalMatch && <span className="truncate text-ui-xs text-fg-muted" data-testid="wb-session-goal-match">{goalMatch}</span>}
                 </span>
                   {unread ? (
                     <span
@@ -385,21 +404,12 @@ export const SessionRow = React.memo(function SessionRow({
                       {rt('rail.subsession')}
                     </Badge>
                   ) : null}
-                  {pending ? (
-                    <span
-                      className="wb-pending-badge inline-flex shrink-0 text-[11px]"
-                      title={lt('localWb4.rail.pending')}
-                      aria-label={lt('localWb4.rail.pending')}
-                    >
-                      <StatusDot tone="warning" pulse />
-                    </span>
-                  ) : null}
               </span>
               {timeLabel ? (
                 <span
                   className={cn(
-                    'wb-session-time -mr-2 shrink-0 self-center text-right text-[10px] leading-none text-fg-subtle tabular-nums transition-opacity',
-                    menuOpen ? 'opacity-0' : 'group-hover:opacity-0',
+                    'wb-session-time -mr-1 min-w-6 shrink-0 self-center text-right text-ui-xs leading-none text-fg-muted tabular-nums transition-opacity',
+                    menuOpen ? 'opacity-0' : 'group-hover:opacity-0 group-focus-within:opacity-0',
                   )}
                   data-testid="wb-session-time"
                   title={item.updatedAt}
@@ -426,9 +436,13 @@ export const SessionRow = React.memo(function SessionRow({
             <details
               className="wb-row-menu absolute right-1 top-1/2 z-20 -translate-y-1/2"
               onKeyDown={handleMenuKeyDown}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }}
               onToggle={(event) => {
                 const isOpen = event.currentTarget.open;
                 setMenuOpen(isOpen);
+                if (isOpen) fitRailMenu(event.currentTarget.querySelector('.wb-row-menu-list'));
                 event.currentTarget.closest('li')?.classList.toggle('is-menu-open', isOpen);
               }}
             >
@@ -437,13 +451,18 @@ export const SessionRow = React.memo(function SessionRow({
                 aria-label={lt('localWb4.rail.more')}
                 title={lt('localWb4.rail.more')}
                 className={cn(
-                  'flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-md text-fg-muted transition-opacity hover:bg-muted hover:text-fg-primary [&::-webkit-details-marker]:hidden',
-                  menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100 group-focus-within:opacity-100',
+                  'flex size-[25px] cursor-pointer list-none items-center justify-center rounded-md text-fg-muted transition-opacity hover:bg-muted hover:text-fg-primary [&::-webkit-details-marker]:hidden',
+                  menuOpen
+                    ? 'visible pointer-events-auto opacity-100'
+                    : 'invisible pointer-events-none opacity-0 group-hover:visible group-hover:pointer-events-auto group-hover:opacity-100 focus:visible focus:pointer-events-auto focus:opacity-100 group-focus-within:visible group-focus-within:pointer-events-auto group-focus-within:opacity-100',
                 )}
               >
                 <MoreHorizontal className="size-3.5" />
               </summary>
-              <div className="wb-row-menu-list absolute right-0 top-full z-40 mt-1 w-40 rounded-xl border border-border-default bg-elevated p-1 shadow-md">
+              <div
+                onKeyDown={moveRailMenuFocus}
+                className="wb-row-menu-list absolute right-0 top-full z-40 w-[184px] overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-1 shadow-lg"
+              >
                 <button
                   type="button"
                   data-testid="wb-row-copy-id"

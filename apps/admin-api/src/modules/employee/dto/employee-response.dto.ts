@@ -102,6 +102,22 @@ export class EmployeeResponseDto {
   @ApiPropertyOptional({ nullable: true, type: String, format: "date-time" })
   publishedAt: Date | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    format: "date-time",
+    description: "入职时刻（人事域；NULL = 尚未登记）",
+  })
+  hiredAt: Date | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    format: "date-time",
+    description: "转正时刻（人事域；NULL = 尚未转正）",
+  })
+  regularizedAt: Date | null;
+
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: Date;
 
@@ -227,6 +243,8 @@ export function toEmployeeDto(employee: Employee): EmployeeResponseDto {
     createdBy: employee.createdBy,
     publishedBy: employee.publishedBy,
     publishedAt: employee.publishedAt,
+    hiredAt: employee.hiredAt,
+    regularizedAt: employee.regularizedAt,
     createdAt: employee.createdAt,
     updatedAt: employee.updatedAt,
   };

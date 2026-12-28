@@ -4,7 +4,6 @@
  * SSO 探测与登录表单正交，独立成 hook 更清晰。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { message } from '../utils/toast';
 import { useTranslation } from 'react-i18next';
 import { authApi } from '../api/auth';
 import '../i18n';
@@ -26,10 +25,9 @@ export function useSsoStatus(): UseSsoStatusResult {
       .oidcStatus()
       .then((r) => { setEnabled(!!r.enabled); setCheckFailed(false); })
       .catch(() => {
-        // UX-AUDIT：此前静默移除 SSO 入口，用户既不知道检测失败也没有重试路径。
+        // 登录页在重试按钮旁常驻说明；不要再叠加短时全局提示。
         setEnabled(false);
         setCheckFailed(true);
-        message.warning(t('login.ssoCheckFailed'));
       });
   }, [t, retryToken]);
 

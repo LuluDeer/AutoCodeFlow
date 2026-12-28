@@ -1,10 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**70** 个 controller 文件，**53** 个路由前缀）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**72** 个 controller 文件，**54** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**296** 个 controller 文件，**246** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
-> 本页是**地图**不是全量清单（全量 477 个操作 / 412 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -36,7 +34,7 @@
 
 - `/users`：`POST`(ADMIN)、`GET` 列表(ADMIN)、`GET/PATCH /users/:id`、`DELETE /users/:id`(ADMIN)、`POST /users/:id/offboard`(ADMIN，离职处理：停用账号 + 撤销员工授权 + personal 节点脱管 + 关闭在途线程，响应逐项计数)、`POST /users/import`(ADMIN，批量导入 ≤50 行 `username,email`；同批/库内重复 409 `USER_IMPORT_CONFLICT` 整批回滚；201 响应含一次性 16 位初始口令，`Cache-Control: no-store`)。
 - `/projects`：CRUD + `GET/POST /:id/members`、`PATCH/DELETE /:id/members/:userId`（写面 ADMIN/Owner）、`GET /projects/me/roles`。
-- `/api-keys`：`GET/POST`、`DELETE /:id`、`POST /:id/revoke`、`POST /:id/rotate`（轮换，ADMIN）、`PATCH /:id/limit`（spendLimit，ADMIN，仅 trigger scope）（JWT；API Key 限权访问见 [api-keys 模块](../01-apps/admin-api/modules/api-keys.md)）。
+- `/api-keys`：`GET/POST`、`DELETE /:id`、`POST /:id/revoke`、`POST /:id/rotate`（轮换，ADMIN）、`PATCH /:id/limit`（spendLimit，ADMIN，仅 trigger scope）、`PATCH /:id/principal`（改写调用方主体 `principalKind`/`agentRef`，ADMIN，幂等赋值语义）（JWT；创建时可带 `principalKind`: user/system/agent + `agentRef`，见 [api-keys 模块](../01-apps/admin-api/modules/api-keys.md)）。
 
 ## Tasks（核心域，[task 模块](../01-apps/admin-api/modules/task.md)）
 
@@ -79,6 +77,52 @@
 
 - `/applications`：CRUD、`GET :id/versions·releases`、`POST :id/upgrade-all·sync-tasks·analyze·rollback/:deploymentId`（JWT）；`POST upload`（应用包 ≤200MB）；`POST webhook`（@Public，CI 机器回调，`ALERT_WEBHOOK_SECRET` 同族语义）。
 - `/app-deployments`：`GET` 列表/`:id`、`POST applications/:appId/deploy`、`POST :id/upgrade·stop`、`GET approvals/pending`、`POST :id/approval/approve·reject·cancel`（JWT；DEP-04 第二人审批，[审批流](../04-flows/approval-flow.md)）；`POST heartbeat`（@Public，部署实例心跳）。
+
+## 接入客户端（app-clients，[app-clients 模块](../01-apps/admin-api/modules/app-clients.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/app-clients` | JWT+ADMIN | 分页列表（name/status 过滤） |
+| POST | `/app-clients` | JWT+ADMIN | 注册接入客户端；明文 `client_secret` **只在这一次响应里出现** |
+| GET | `/app-clients/:id` | JWT+ADMIN | 详情（不含 secretHash 与明文） |
+| PATCH | `/app-clients/:id/redirect-uris` | JWT+ADMIN | 整份替换回调白名单（规范化 + 精确匹配，拒通配/非 https/重复） |
+| POST | `/app-clients/:id/revoke` | JWT+ADMIN | 撤销（终态）；之后改白名单 409、校验恒 false |
+
+## OAuth 2.0 应用授权（app-authorizations，[app-authorizations 模块](../01-apps/admin-api/modules/app-authorizations.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/oauth/authorize` | JWT | 同意页读面（应用名 + 中文可解释范围 + 风险提示）；未注册词 / 空 scope 整请求 400 `OAUTH_SCOPE_DENIED` |
+| POST | `/oauth/authorize` | JWT | 用户允许 / 拒绝 → 一次性授权码（只存 sha256；`redirect_uri` 逐字节比对） |
+| POST | `/oauth/token` | 公开（client 凭据 + PKCE S256） | 码换令牌：不透明 `aca_` 串、900 秒、**不发 refresh**；码不存在 / 已用 / 过期 / 校验不匹配共用 `OAUTH_INVALID_GRANT` |
+| POST | `/oauth/revoke` | 公开（client 凭据） | 撤销发往该客户端的授权（幂等） |
+| GET | `/me/authorizations` | JWT | 「我在授权谁」（API Key 面不可达：`API_KEY_JWT_ONLY_SURFACE`） |
+| DELETE | `/me/authorizations/:id` | JWT | 撤销一条授权（终态）；之后换令牌即 `OAUTH_AUTHORIZATION_REVOKED` |
+
+校验失败一律只回 JSON 错误体，**不 302 回 `redirect_uri`**：OAuth 面上「失败就回跳」是开放重定向的经典入口。
+
+## 用户级凭据库（user-credentials，[user-credentials 模块](../01-apps/admin-api/modules/user-credentials.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/me/credentials` | JWT | 新建：写入即加密（`enc:v1:` 信封），响应只回掩码；同 provider 下 `label` 唯一 |
+| GET | `/me/credentials` | JWT | 列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用） |
+| POST | `/me/credentials/:id/rotate` | JWT | 轮换（`version+1`、`refreshState` 回 `none`，派生票据随之失效） |
+| POST | `/me/credentials/:id/revoke` | JWT | 撤销（终态，重复撤销幂等 204） |
+| POST | `/me/credentials/:id/grants` | JWT | 授给某个主体（逐主体主机白名单 `host[:port]` / `http(s)://host[:port]`，任一项不合格整请求拒） |
+| DELETE | `/me/credentials/:id/grants/:grantId` | JWT | 收回一条授权 |
+
+越权口径：不存在 / 非本人 / 已撤销**同形**（`RELATED_RESOURCE_NOT_FOUND`），不把「存在但你没权限」泄露成一次枚举。
+
+## A2A 对外协作面（[a2a 模块](../01-apps/admin-api/modules/a2a.md)｜[协议页](a2a-protocol.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/.well-known/agent-card.json`（别名 `/a2a/agent-card.json`） | 公开 | Agent Card 发现（协议版本 / 操作 / 鉴权方式 / 八态词表 / 错误语义） |
+| GET | `/a2a/agents/:employeeId/card` | token | 单个员工的能力卡（只列 E∩G 的 `Capability.key + label`） |
+| POST | `/a2a/tasks` | token（`a2a:task:create`） | 受理委派，202 + 任务句柄；同键同体重放、同键异体 409 |
+| GET | `/a2a/tasks/:taskId` | token（`a2a:task:read`） | 查句柄状态（八态由 work_item/会话派生） |
+| POST | `/a2a/tasks/:taskId/cancel` | token（`a2a:task:cancel`） | 取消（复用 `requestAbort`） |
 
 ## Employees（数字员工，[employee 模块](../01-apps/admin-api/modules/employee.md)）
 
@@ -123,6 +167,16 @@
 | GET | `/employee-desk/:employeeId/task-board` | JWT | 员工工作事实列表（active grant 或 ADMIN；`{data,total,page,pageSize}`，默认 20 上限 100，`updated_at DESC, id DESC`；无 grant 403 `EMPLOYEE_GRANT_MISSING`） |
 | GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
 | PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |
+
+## 员工主动汇报（employee-proactive，[employee 模块](../01-apps/admin-api/modules/employee.md)｜[汇报记录实体](../03-data/entities/employee-proactive-report.md)）
+
+Phase 3「主动性与协作」的最小主动闭环：事件触发员工主动汇报，同一用户同一员工 24 小时内默认最多 1 条，用户可静音。三个端点都是**当前登录用户视角**（`@Roles(ADMIN, USER)`），不提供他人视图。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-proactive/:employeeId/mute` | JWT | 我的静音开关（员工 × 用户一格；没有表态过返回 `muted=false`；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| PUT | `/employee-proactive/:employeeId/mute` | JWT | 设置静音开关（body `{muted}`，幂等 upsert；静音后**只落记录不推送**；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| GET | `/employee-proactive/:employeeId/reports` | JWT | 我的该员工汇报记录，**含被抑制的行**（`status` 可过滤；默认 20 / 上限 100；行含 `signal` / `reportClass` / `subjectId` / `title` / `body` / `status` / `suppressReason` / `createdAt`） |
 
 ## 员工 P2（业务对象 / 工作项 / 资源租约，[P2 任务书](../../plan/employee-business-object-lease-p2-tasks.md)）
 
@@ -416,14 +470,34 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 
 ## Capabilities（能力注册表）
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/capabilities` | 列出能力 |
-| POST | `/capabilities/resolve` | 解析合并后配置 |
-| GET | `/capabilities/:key/dump` | 三栏 dump（分层来源/生效值/凭据占位符） |
-| POST | `/capabilities` | 新建能力 |
-| PATCH | `/capabilities/:id` | 更新能力 |
-| DELETE | `/capabilities/:id` | 删除能力 |
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/capabilities` | JWT | 列出**当前主体可见**的能力（可见性收窄 + kind/visibility/sourceType/q + 分页）；ADMIN 不收窄 |
+| GET | `/capabilities/:key` | JWT | 按 key 查详情（同一可见性约束；不可见与不存在同为 404） |
+| POST | `/capabilities/resolve` | JWT | 解析合并后配置（语义只读） |
+| GET | `/capabilities/:key/dump` | JWT | 三栏 dump（分层来源/生效值/凭据占位符） |
+| POST | `/capabilities/:key/install` | JWT | 安装能力到我/我的项目/我的数字员工（同目标重复安装幂等；详见 [安装语义](#安装卸载订阅语义capability-installations)） |
+| POST/GET | `/capabilities/:key/reviews` | JWT | 市场评价（同人同能力唯一，重复提交**覆盖**；GET 带全量平均分 `summary`） |
+| DELETE | `/capabilities/:key/reviews/:id` | JWT | 删除评价（本人或 ADMIN；他人行按不存在处理） |
+| POST/DELETE | `/capabilities/:key/favorite` | JWT | 收藏 / 取消收藏（两个方向都幂等） |
+| GET | `/me/favorite-capabilities` | JWT | 我收藏的能力（数量口径只计**当前可见**） |
+| POST | `/capabilities` | JWT+ADMIN | 新建能力 |
+| PATCH | `/capabilities/:id` | JWT+ADMIN | 更新能力 |
+| POST | `/capabilities/:id/transfer` | JWT+ADMIN | 所有权移交（新 owner + backer 双签） |
+| DELETE | `/capabilities/:id` | JWT+ADMIN | 删除能力 |
+
+## 安装/卸载（订阅）语义（capability-installations，[capability-installation 模块](../01-apps/admin-api/modules/capability-installation.md)）
+
+「市场」与「配置页」的分界线：安装只授**使用权**，不放宽 managed 策略（ADR-040 §2）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/capabilities/:key/install` | JWT | 入参 `{version?, scopeType, scopeId}`；`version` 省略即当前版本，给了别的号 409；同目标重复安装幂等，版本落后就地升级（同一行） |
+| GET | `/installations` | JWT | 按 `scopeType`/`scopeId` 列在装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
+| DELETE | `/installations/:id` | JWT | 卸载（软删：写 `uninstalledAt`，卸载后可重装） |
+| GET | `/me/installations` | JWT | 我自己的安装（市场页签「已装」列表，带版本与是否有更新的服务端判定） |
+
+越权口径：不属于我的安装行、目标不可达、目标不存在**共用同一个 404**（`CAPABILITY_INSTALLATION_NOT_FOUND` / `CAPABILITY_INSTALL_SCOPE_DENIED`），不把「存在但你没权限」泄露成一次枚举。
 
 ## Workbench（业务工作台）
 
@@ -452,7 +526,353 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | GET | `/capability-activation/quota` | 列出所有配额配置 |
 | GET | `/capability-activation/quota-status` | 用量 vs 配额状态（ok/warn/exceeded）+ 软阈值告警 |
 
+## Wave 3 新域：AI 运行治理、值班告警、IM 审批与个人触达偏好（2026-12-23 补登）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET/POST | `/ai/ops/quota-rules` | JWT+ADMIN | AI 配额规则列表与新建（token/次数预算与周期） |
+| PUT/DELETE | `/ai/ops/quota-rules/:id` | JWT+ADMIN | 配额规则修改/删除 |
+| GET | `/ai/ops/quota-ledger` | JWT+ADMIN | AI 用量消耗台账聚合查询 |
+| GET | `/ai/ops/health-dashboard`、POST `/ai/ops/health-probe` | JWT+ADMIN | Provider 健康看板与主动探测（`/ai/ops` 在 API Key 禁入表） |
+| GET/PUT | `/ai/ops/providers/:id/keys` | JWT+ADMIN | Provider 多 Key 池查询/替换（只回显指纹与掩码） |
+| DELETE | `/ai/ops/providers/:id/keys/:fingerprint`、POST `/ai/ops/providers/:id/keys/reset` | JWT+ADMIN | 移除指定指纹 Key 或重置 Key 池冷却 |
+| GET/POST | `/oncall/schedules` | JWT+ADMIN | 值班表列表/创建（`/oncall` 域其余见值班表与告警规则 CRUD） |
+| POST | `/oncall/overrides`、GET `/oncall/current` | JWT+ADMIN | 新增值班覆盖窗口 / 查询当前值班人 |
+| GET/POST | `/oncall/alert-rules` | JWT+ADMIN | 告警路由规则 CRUD（另有 `PATCH/DELETE /oncall/alert-rules/:id`） |
+| POST | `/oncall/alerts`、POST `/oncall/alerts/:id/ack` | JWT+ADMIN | 触发告警路由与确认告警阻断升级 |
+| GET/POST | `/approval-im/cards` | JWT+ADMIN | IM 审批卡片记录查询与发送（`/approval-im` 在 API Key 禁入表） |
+| POST | `/approval-im/callback` | 公开（HMAC+时间窗+nonce） | IM 卡片交互回调；未配密钥恒 503 fail-closed |
+| GET/PUT/PATCH | `/notification-prefs/me` | JWT | 查询/更新本人通知免打扰与摘要偏好（`/notification-prefs` 在 API Key 禁入表） |
+| POST | `/notification-prefs/me/clear-manual-dnd` | JWT | 清除手动免打扰截止时刻 |
+| GET | `/skill-recommend/recommendations`、`/skill-recommend/upgrades` | JWT | 团队技能推荐与已装可升级技能查询（`/skill-recommend`） |
+| POST | `/skill-recommend/upgrades/check` | JWT | 触发已装技能升级提醒去重投递 |
+
+## Wave 4 新域（第一批：我的待办 / 运行预设 / 资产移交 / 计划卡，2026-12-24 补登）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/me/todo` | JWT | 聚合当前登录用户的审批/委派/工作项/临期凭据/死信等待办（`/me/todo` 在 API Key 禁入表） |
+| POST | `/me/todo/credential-reminders/run` | JWT+ADMIN | 手动触发凭据临期提醒扫描（支持 `dryRun` 预览） |
+| GET | `/run-presets`、`/run-presets/schema-template` | JWT | 运行预设分页查询与参数模式模板（`/run-presets` 在 API Key 禁入表） |
+| POST/PATCH/DELETE | `/run-presets`、`/run-presets/:id` | JWT | 运行预设新建/更新/删除（更新与删除限属主或 ADMIN） |
+| POST | `/run-presets/run`、`/run-presets/:id/run` | JWT | 临时参数或已保存预设触发真实派发 |
+| GET/POST | `/run-presets/schedules` | JWT（属主/ADMIN 写） | 运行预设定时计划查询与新建（cron 校验、属主/ADMIN 写权限） |
+| PATCH/DELETE | `/run-presets/schedules/:id` | JWT（属主/ADMIN） | 定时计划改 cron/启停与删除（204 无体） |
+| POST | `/run-presets/schedules/:id/toggle` | JWT（属主/ADMIN） | 定时计划启停切换（200）；到期由 leader 副本原子条件认领触发，失败如实记 `lastStatus` |
+| GET/POST | `/workbench-pins` | JWT（本人隔离） | 个人跨对象置顶快捷入口列表（200，`items`）与新增（201，任务/任务模板/站内页面白名单，上限 30，重复幂等） |
+| PUT | `/workbench-pins/order` | JWT（本人隔离） | 批量重排本人置顶顺序（200，`sortOrder` 条件 UPDATE） |
+| DELETE | `/workbench-pins/:id` | JWT（本人隔离） | 删除本人置顶（204，非本人 404，错误码 `WORKBENCH_PIN_*`） |
+| POST | `/asset-transfers/preview`、`/asset-transfers` | JWT（本人或 ADMIN） | 资产盘点预览与发起移交（`/asset-transfers` 在 API Key 禁入表） |
+| POST | `/asset-transfers/:id/confirm`、`/asset-transfers/:id/reject`、`/asset-transfers/:id/cancel` | JWT（接收人/相关人/ADMIN） | 确认过户、拒绝或取消移交（事务 CAS） |
+| GET | `/asset-transfers`、`/asset-transfers/:id` | JWT（相关人/ADMIN） | 移交报告分页与详情 |
+| POST | `/agent-plan/sessions/:sessionId/enter`、`/agent-plan/sessions/:sessionId/exit` | JWT | 进入/退出会话 Plan 模式并恢复原模式（`/agent-plan` 在 API Key 禁入表） |
+| GET | `/agent-plan/sessions/:sessionId/active`、`/agent-plan/cards/:id` | JWT | 查询活跃计划卡与计划卡详情（非属主同形 404） |
+| POST | `/agent-plan/cards/:id/approve`、`/agent-plan/cards/:id/reject` | JWT | 批准（携 digest 与可收紧范围）或驳回计划卡 |
+
+
+### Wave 4 新域（第二批：LLM 网关 / 批量操作 / 变更账本 / 值守职责 / 记忆治理，2026-12-24 补登）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/v1/chat/completions` | `acf_` API Key（`LlmGatewayKeyGuard`，免 JWT） | OpenAI 兼容聊天补全（非流式 / SSE 流式，模型别名解析、白名单与 PG 原子配额计数桶） |
+| GET | `/v1/models` | `acf_` API Key | 网关可用模型目录（按 Key 白名单过滤） |
+| GET/PUT | `/ai/llm-gateway/aliases` | JWT+ADMIN | 读取 / 整体保存稳定模型别名（链式解引用与环检测，`ai/llm-gateway` 在 API Key 禁入表） |
+| GET/PUT | `/ai/llm-gateway/capabilities` | JWT+ADMIN | 模型能力元数据表（`contextWindow`/`visionSupported`）读写，用于视觉与超窗前置筛选 |
+| GET/PUT/DELETE | `/ai/llm-gateway/policies`、`/ai/llm-gateway/policies/:apiKeyId` | JWT+ADMIN | API Key 模型白名单与速率策略查询、保存与删除 |
+| GET | `/ai/llm-gateway/logs` | JWT+ADMIN | 网关调用归因台账分页（只存归因字段，不落正文与密钥） |
+| POST | `/bulk-ops/work-items`、`/bulk-ops/notifications`、`/bulk-ops/delegations` | JWT（service 逐项 ACL） | 工作项、本人通知、本人发起的待接收委派批量处理（支持 `dryRun` 预览，权限外条目进失败明细，不跨权查询） |
+| GET | `/change-ledger`、`/change-ledger/:id`、`/change-ledger/asset/:assetType/:assetId` | JWT | 资产变更时间线分页、详情与单资产历史查询 |
+| POST | `/change-ledger/:id/rollback` | JWT | 按变更快照回滚白名单资产（KB 公开方法与 `system_configs` 非 secret 键，`rollbackOfId` 防二次回滚） |
+| GET/POST/PATCH/DELETE | `/employee-duty`、`/employee-duty/:id` | JWT（属主/ADMIN） | 值守职责 charter CRUD（结构化触发、范围与工具约束） |
+| POST | `/employee-duty/:id/toggle`、`/employee-duty/:id/run` | JWT（属主/ADMIN） | 职责启停与手动触发值守运行 |
+| GET | `/employee-duty/:id/runs` | JWT（属主/ADMIN） | 职责运行记录查询 |
+| GET | `/memory-governance/stats`、`/memory-governance/conflicts`、`/memory-governance/memories` | JWT | 记忆治理统计、冲突候选与治理视图记忆分页 |
+| POST | `/memory-governance/auto-score`、`/memory-governance/merge`、`/memory-governance/:id/archive`、`/memory-governance/:id/restore` | JWT | 记忆重要度自动评分、冲突合并归档与恢复（召回仅取 `status='active'`） |
+| GET | `/memory-governance/pending` | JWT | 待审记忆列表（`status='pending_review'`，普通召回不命中） |
+| POST | `/memory-governance/:id/submit-review`、`/memory-governance/:id/approve-review`、`/memory-governance/:id/reject-review` | JWT | 提交审阅 / 审阅通过转 active / 驳回转 archived（均 200） |
+
 ## 相关文档
 
 - [README.md](README.md)（鉴权速查、OpenAPI 链）· [mcp-tools.md](mcp-tools.md) · [cli.md](cli.md) · [sdks.md](sdks.md)
 - 手册全文：`docs/api-reference.md`；模块细节：[../01-apps/admin-api/modules/](../01-apps/admin-api/README.md)
+
+## R48 Wave 11 企业场景补登（2026-12-24）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/approval-policy-snapshots` | JWT（ADMIN 或审批 session 创建者；verify ADMIN） | 审批策略指纹快照、漂移检测与证据链复查 |
+| `/audit/resource/:resource/:resourceId` | JWT（按单资源归属校验） | 审计单资源受控读面，全局列表仍 ADMIN-only |
+
+## R47 Wave 10 企业场景补登（2026-12-24）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/personal-automation-schedules` | JWT（本人隔离） | 个人自动化 schedule 定时计划查看与立即运行（5 字段 cron + LeaderGate 原子认领） |
+
+## R52 Wave 15 企业治理补登（2026-12-25）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/access-reviews` | JWT+ADMIN | 数字员工授权定期复核：活动创建/启动快照/逐项保留或撤销/完成与取消 |
+| `/compliance-checks/waivers` | JWT（申请 starter/ADMIN；批准 ADMIN） | 合规巡检风险接受单：申请、批准/驳回、有效期与过期状态 |
+
+## R46 Wave 9 企业场景新域（2026-12-24 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/operation-quality` | JWT（生成 ADMIN；普通用户仅自身 user scope） | 客观运行质量汇总快照与 30 天摘要（成功率/平均时长/Top5 失败与降级工具） |
+| `/compliance-evidence` | JWT（verify ADMIN；其余 starter/ADMIN） | 合规巡检模板策略指纹快照、漂移检测与证据链备注 |
+
+## R44 Wave 7 企业场景新域（2026-12-24 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/kb-ingest-schedules` | JWT（创建人本人或 ADMIN） | 知识库采集源定时同步计划、cron 原子认领、立即运行与运行记录 |
+| `/guardrails` | JWT（策略 ADMIN；evaluate 登录用户） | 内容安全护栏策略 CRUD、输入/输出测试预览与脱敏命中记录 |
+| `/agent-evals` | JWT（team 全可见；写限创建者/ADMIN） | 数字员工评测集与用例、手动运行与结果提交回归、通过率趋势 |
+| `/compliance-checks` | JWT（模板 ADMIN；运行 starter/ADMIN） | 合规巡检模板、发起运行快照、逐项结果与聚合统计 |
+| `/personal-automations` | JWT（本人隔离） | 个人「当…则…」自动化规则、启停、手动运行与运行日志 |
+
+## R43 Wave 6 企业场景新域（2026-12-24 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/approval-delegations` | JWT（委托人本人或 ADMIN） | 审批外出委托 CRUD、effective 命中查询与手动提醒（时间窗重叠 409） |
+| `/agent-feedback` | JWT（本人隔离；统计与最近反馈 ADMIN） | AI 回答点赞点踩 upsert、我的反馈、质量趋势与差评原因分布 |
+| `/search` | JWT | 跨任务/SOP/员工/知识库/会话/技能/项目的只读分组搜索与轻量建议 |
+| `/kb-docs/ingest`、`/kb-docs/sources` | JWT（创建人本人或 ADMIN） | 网页导入知识库、来源列表、重同步与来源删除（SSRF 闸 + 内容 hash 去重） |
+| `/kb-doc-reviews` | JWT（负责人或 ADMIN） | 文档复审记录列表、批量补建、改期、复审推进与延后、统计 |
+| `/privacy-requests` | JWT（本人或 ADMIN；审批 ADMIN） | 数据导出与匿名化删除申请、双人审批、执行与附件下载 |
+
+## R40 企业协同与平台治理新域（2026-12-23 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/employee-goals` | JWT（后端按员工 grant/创建者收窄） | 员工目标与里程碑 CRUD、状态流转 CAS、进度重算（详见 `employee-goal.md`） |
+| `/employee-delegations` | JWT（两端员工 grant 收窄） | 跨员工内部委派发起、接受/拒绝/完成/撤回与事件时间线 |
+| `/kb-docs` | JWT（ACL SQL 收窄） | 团队知识库文档 CRUD、乐观锁、版本快照与恢复 |
+| `/mcp-servers` | JWT+ADMIN | 外部 MCP 服务器登记、握手刷工具缓存、试调工具 |
+| `/ai/fallbacks` | JWT+ADMIN | 各用途 LLM Provider 有序备选链保存/查询与 provider 冷却状态 |
+| `/employee-digests` | JWT（grant 与订阅创建者收窄） | 员工日报/周报生成、查询与订阅计划 CRUD |
+| `/approval-center` | JWT+ADMIN | 跨源统一待办 UNION ALL 分页、批量决策、SLA 催办规则 CRUD |
+| `/a2a-callbacks` | JWT+ADMIN | A2A 出站回调配置管理、投递账本查询/手动重投/test.ping |
+
+
+## R53 Wave 16 企业治理与员工场景新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/retention` | JWT（ADMIN） | 数据保留策略、法律保留主体与到期清理扫描（支持 dryRun） |
+| `/cost-attribution` | JWT（ADMIN） | LLM 消耗按项目 / 团队 / 员工查询时归因、未计价覆盖率与 CSV 导出 |
+| `/kb-shares`、`/kb-shares/public` | JWT（管理面）；公开读凭 URL token | 知识库不可变快照分享链接、TTL / 撤销 / 恢复，过期或撤销统一 410 |
+| `/incident-postmortems` | JWT（写 ADMIN 或当前值班） | 事故复盘 CRUD、发布与行动项状态流转，非 ADMIN 仅见已发布 |
+| `/scim/v2`、`/scim/admin/tokens` | SCIM Bearer；令牌管理 JWT+ADMIN | SCIM 2.0 用户 / 组同步机器面与 SCIM 令牌创建、吊销 |
+| `/executor-network-policies` | JWT（ADMIN） | 执行器出网代理、CA 证书与白名单主机的全局基线 / 按执行器覆写 |
+| `/kb-retrieval` | JWT | 知识库分块重建、检索与带 `[1]` 编号引用的溯源问答 |
+| `/agent-evals/candidates` | JWT（ADMIN） | 线上差评生成评测候选、接受入集与驳回 |
+
+## R54 Wave 17 治理候选新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/loop-guard` | JWT（ADMIN） | A2A 与个人自动化回环防护：窗口上限 / 冷却配置与命中记录 |
+
+## R56 Wave 19 Agent 运行内核新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/agent/sessions/:id/compactions` | JWT（会话归属） | 模型摘要式上下文压缩账本：列表与手动触发判定 |
+| `/agent/sessions/:id/checkpoints` | JWT（会话归属） | 步级会话检查点：创建/列表/详情/回退(rewind)/分叉(fork) |
+| `/agent/team-tasks` | JWT（根会话归属） | 多 Agent 共享任务板：DAG 依赖、revision CAS 认领/完成/释放/重开 |
+| `/agent/kill-switch` | JWT 读 / ADMIN 写 | Agent 全局与项目级紧急停机闸（全停/恢复、原因与操作者） |
+| `/agent/session-auto-resume` | JWT | 崩溃后会话自动恢复：策略、候选、扫描、不再继续、继续全部 |
+| `/memory-governance/consolidate` | JWT | 记忆衰减、自动整合、低 vitality 归档与 GC（支持 dryRun） |
+
+## R57 Wave 20 会话体验新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/agent/session-query` | JWT（会话归属） | 跨会话消息全文检索：查询 / 同步索引 / 游标分页 |
+| `/agent/session-title` | JWT（会话归属） | 会话自动标题：读取 / 修改（用户钉住）/ 重新生成 |
+| `/agent/session-telemetry` | JWT（本人或 ADMIN） | 会话遥测采集：record / settings / sharing / preview |
+| `/agent/session-worktrees` | JWT（会话归属） | 会话隔离工作树：创建 / 列表 / 移除（git worktree 封装） |
+| `/agent/session-references` | JWT（双方会话归属） | 跨会话引用快照：创建 / 列表 / 详情 / 删除 |
+| `/agent/session-mind-map` | JWT（会话归属） | 任务探索图 / 思维导图：读图 / 批量 ops 应用 |
+
+## R58 Wave 21 Agent 治理与指令新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/agent/workspace-instructions` | JWT（写 ADMIN） | 项目/用户工作区指令文件：级联、预算、hash |
+| `/agent/tool-permissions` | JWT（写 ADMIN） | 统一工具权限规则：allow/ask/deny、scope、dry-run |
+| `/agent/session-deliverables` | JWT（会话归属） | 每轮交付物与工作区变更摘要 |
+| `/agent/session-goal` | JWT（会话归属） | 会话级目标：状态机、revision CAS、轮次 |
+| `/agent/spill` | JWT（会话归属） | 大工具结果溢写存储：locator 分页与 grep |
+| `/agent/session-shares`、`/agent/session-share` | 管理面 JWT；公开读凭 URL token | 会话只读分享：创建/列表/撤销、公开只读 |
+| `/employees/:id/work-schedule` | JWT（写 ADMIN） | 数字员工工作时段窗 |
+| `/agent/hooks` | JWT（ADMIN） | Agent 生命周期钩子：CRUD、试跑、账本 |
+| `/memory-provenance` | JWT（写 ADMIN） | 记忆来源血缘、按源遗忘与排除 |
+
+## Wave 41–43 补登（2026-12-26）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/runs` | JWT | 一次 run 一张图读面：`GET /runs/:runId/overview` 六段信封（run/session/toolCalls/workItems/artifacts/cost，降级段 data=null） |
+| `/personal-automations/webhooks` | 公开（令牌） | 入站 Webhook 触发：`POST /personal-automations/webhooks/:automationId` 校验令牌哈希、规则级回环/冷却门禁 |
+
+## Wave 44–58 新域补登（2026-12-27）
+
+### LLM 网关与 AI 默认值
+
+| 域前缀 | 说明 |
+|---|---|
+| `/admin/llm-gateway/catalog` | LLM 模型目录同步 |
+| `/admin/llm-gateway/credential-pool` | LLM 凭据池管理 |
+| `/admin/llm-gateway/fallback-simulator` | 降级链路模拟器 |
+| `/admin/llm-gateway/prompt-cache-advisor` | Prompt 缓存建议 |
+| `/admin/llm-gateway/shadow` | LLM 影子流量对比 |
+| `/ai/llm-gateway/masking-policy` | LLM 脱敏策略 |
+| `/v1/messages` | Anthropic Messages 兼容入口 |
+| `/ai-defaults` | AI 默认值级联 |
+| `/ai/cognitive-profiles` | 认知档位 |
+| `/ai/modality-sanitizer` | 多模态净化 |
+| `/ai/provider-health` | 供应商健康检查 |
+| `/model-presets` | 模型预设 |
+| `/prompt-snippets` | Prompt 片段 |
+
+### Agent 运行内核与诊断
+
+| 域前缀 | 说明 |
+|---|---|
+| `/agent-followups` | Agent 跟进队列 |
+| `/agent-plan/cards/:cardId` | 计划步骤卡决策 |
+| `/agent-topic-bus` | 会话主题总线 |
+| `/agent/arena` | Agent 竞技场 |
+| `/agent/context-pins` | 上下文固定项 |
+| `/agent/context-tools` | 工具检索与微压缩 |
+| `/agent/durable-approvals` | 持久化审批 |
+| `/agent/ephemeral` | 临时会话 |
+| `/agent/goal-controller` | 目标控制器 |
+| `/agent/plan-crew` | 规划协作思维图 |
+| `/agent/ptc` | 程序化工具调用（PTC） |
+| `/agent/replay-fixtures` | 回放夹具 |
+| `/agent/safety` | 安全分类器 |
+| `/agent/session-folders` | 会话文件夹 |
+| `/agent/session-profiler` | 会话画像与性能分析 |
+| `/agent/sessions/:id/branches` | 会话分支 |
+| `/agent/sessions/:sessionId` | 会话诊断链路瀑布 |
+| `/agent/sessions/:sessionId/ask-user` | 向用户提问与回答 |
+| `/agent/sessions/:sessionId/attachments` | 会话附件 |
+| `/agent/sessions/:sessionId/compaction` | 上下文压缩预览 |
+| `/agent/sessions/:sessionId/manifest` | 会话清单 |
+| `/agent/sessions/:sessionId/rewind` | 会话回退 |
+| `/agent/sessions/:sessionId/workspace-items` | 会话工作区条目 |
+| `/agent/tool-sandbox` | 工具回放沙箱 |
+| `/agent/web-search` | Agent 联网搜索 |
+| `/workbench/mentions` | 工作台 @ 提及 |
+| `/saved-views` | 保存的视图 |
+
+### 审批、权限与护栏
+
+| 域前缀 | 说明 |
+|---|---|
+| `/approval-auto-policy` | 审批自动策略 |
+| `/approval-escalation` | 审批升级链 |
+| `/permission-rules` | 权限规则 |
+| `/sandbox-policies` | 沙箱策略 |
+| `/guardrails/egress-firewall` | 出网防火墙 |
+| `/guardrails/redteam` | 护栏红队测试 |
+| `/quota-guardrails` | 配额护栏 |
+
+### 数字员工与组织协作
+
+| 域前缀 | 说明 |
+|---|---|
+| `/employees/:employeeId/activity-replay` | 员工活动回放 |
+| `/employees/:employeeId/env-bindings` | 员工环境绑定 |
+| `/employees/:employeeId/evolution-proposals` | 员工进化提案 |
+| `/employees/:employeeId/input-schema` | 员工输入模式 |
+| `/employees/:employeeId/preflight` | 员工启动前检查 |
+| `/employees/:employeeId/shadow-campaigns` | 员工影子对比活动 |
+| `/employees/analytics` | 员工 ROI 分析 |
+| `/employees/skill-matrix` | 员工技能矩阵 |
+| `/roundtables` | 员工圆桌 |
+| `/shift-handover` | 交接班 |
+| `/shift-roster` | 排班表 |
+| `/presence` | 在线状态 |
+
+### 知识库与记忆
+
+| 域前缀 | 说明 |
+|---|---|
+| `/kb-batch` | 知识库批量上传 |
+| `/kb-retrieval/grounding` | 检索溯源校验 |
+| `/kb-watch` | 知识监听 |
+| `/memory-governance/crystallizer` | 记忆结晶器 |
+| `/memory-governance/session-feedback` | 会话记忆反馈 |
+| `/memory/active-recall` | 主动记忆召回 |
+
+### 编排、SOP 与手册
+
+| 域前缀 | 说明 |
+|---|---|
+| `/orchestration-blueprints` | 编排蓝图 |
+| `/orchestrations/runs/:runId` | 编排泳道图 |
+| `/orchestrations/runs/:runId/blackboard` | 编排黑板 |
+| `/sop-recipes` | SOP 配方模板 |
+| `/sop-step-debug` | SOP 步骤调试 |
+| `/sops` | SOP 差异对比 |
+| `/runbook-packs` | 运行手册包 |
+| `/evidence-packs` | 证据包 |
+| `/evidence-packs/compliance-posture` | 合规态势 |
+
+### 调度、任务与能力
+
+| 域前缀 | 说明 |
+|---|---|
+| `/scheduler/cron-governance` | Cron 治理 |
+| `/scheduler/dependency-dag` | 调度依赖 DAG |
+| `/automation-rules` | 自动化规则 |
+| `/briefing-schedules` | 简报计划 |
+| `/ops-briefing` | 运维简报 |
+| `/tasks/reliability` | 任务可靠性 |
+| `/tasks/schedule-advisor` | 排程建议 |
+| `/capabilities/surface` | 能力面差异 |
+| `/capability-gap-radar` | 能力缺口雷达 |
+| `/capability-installations` | 能力安装 |
+| `/executors/capacity` | 执行器容量 |
+| `/artifacts/hub` | 产物枢纽 |
+
+### 运行运维、治理与审计
+
+| 域前缀 | 说明 |
+|---|---|
+| `/maintenance-windows` | 维护窗口 |
+| `/runtime-ops` | 运行运维 |
+| `/runtime-ops/traffic-lanes` | 运行流量车道 |
+| `/health/config-drift` | 配置漂移检测 |
+| `/health/diagnostic-bundle` | 健康诊断包导出 |
+| `/delivery-diagnostics` | 投递诊断 |
+| `/incident-war-room` | 事故作战室 |
+| `/im-warroom` | IM 作战室 |
+| `/metrics/genai-traces` | GenAI OTel Traces |
+| `/audit/compliance-export` | 审计合规导出 |
+| `/governance/change-impact` | 变更影响分析 |
+| `/governance/policy-explain` | 策略解释 |
+| `/env-promotion` | 环境晋升 |
+| `/cost-attribution/optimizer` | 成本优化器 |
+| `/source-investigations` | 来源调查 |
+
+### IM、入站集成与通知
+
+| 域前缀 | 说明 |
+|---|---|
+| `/im-identity/pairings` | IM 身份配对 |
+| `/im-identity/routes` | IM 通道路由 |
+| `/inbound-email-triggers` | 入站邮件触发 |
+| `/inbound-triggers` | 入站触发模拟器 |
+| `/notification-templates` | 通知模板 |
+| `/webhook-outbox` | Webhook 发件箱 |
+| `/mcp-clients` | MCP 客户端 OAuth 授权 |
+| `/mcp-hub` | MCP Hub |
+| `/user-credentials` | 用户级凭据库 |

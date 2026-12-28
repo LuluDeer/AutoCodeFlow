@@ -12,6 +12,7 @@ import ts from 'typescript';
 import * as notifierRulesModule from './notifier-rules';
 import * as uiLanguageModule from './ui-language';
 import * as uiTextsModule from './ui-texts';
+import * as employeeAttentionModule from './acf-console/employee-attention';
 import { summarizeExecMeta } from './notifier-rules';
 
 class FakeNotification {
@@ -93,6 +94,7 @@ function loadNotifierModule(): {
     if (spec === './notifier-rules') return notifierRulesModule;
     if (spec === './ui-language') return uiLanguageModule;
     if (spec === './ui-texts') return uiTextsModule;
+    if (spec === './acf-console/employee-attention') return employeeAttentionModule;
     throw new Error(`notifier selftest: unmocked dependency ${spec}`);
   });
   return mod.exports as ReturnType<typeof loadNotifierModule>;

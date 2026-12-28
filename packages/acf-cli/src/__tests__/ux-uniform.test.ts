@@ -80,7 +80,16 @@ import { CommanderError } from 'commander';
 import { program, parseErrorExitCode } from '../index.js';
 import { post } from '../client.js';
 import pkg from '../../package.json' with { type: 'json' };
-import { EXIT_CODES, exitCodeFor, emitError, emitUsageError, UsageError, confirmDestructive } from '../ui.js';
+import {
+  EXIT_CODES,
+  VALUE_TAKING_OPTIONS,
+  exitCodeFor,
+  emitError,
+  emitUsageError,
+  isJsonInvocation,
+  UsageError,
+  confirmDestructive,
+} from '../ui.js';
 import { maskEcho } from '../commands/login.js';
 
 beforeEach(() => {
@@ -140,11 +149,22 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
   });
 
   it('命令树规模护栏：叶子命令数量符合预期（防止守卫意外失效/空转）', () => {
-    // 74 个叶子 = login(1)+whoami(1)+logout(1)+task(23,含 webhook/glue)
-    //            +app(14,含 upload/upgrade-all/releases/set-current-version/deploy-version)
-    //            +executor(4)+deploy(4,含 list/remove)+audit(1)+exec(1)+project(2)
-    //            +sop(2)+agent(1)+apikey(3)+approval(4)+config(3)
-    //            +mutex(4: list/create/update/delete) +artifact(3) +template(2)
+    // 114 个叶子 = login(1)+whoami(1)+logout(1)+task(23,含 webhook/glue)
+    //             +app(14,含 upload/upgrade-all/releases/set-current-version/deploy-version)
+    //             +executor(4)+deploy(4,含 list/remove)+audit(1)+exec(1)+project(2)
+    //             +sop(4: list/show/validate/pull)
+    //             +agent(5: sessions/export/kill-switch status|pause|resume)
+    //             +employee(8: list/chat/ask/sessions/board/approvals/approve/deny)
+    //             +apikey(3)+approval(4)+config(3)
+    //             +mutex(4: list/create/update/delete) +artifact(3) +template(2)
+    //             +chat(1)+plan(1)+watch(1)  ← Wave 42：交互会话 / 计划审批 / 实时看板
+    //             +presence(1)+subscriptions(2: health/replay-all)
+    //             +snippets(2: list/render)+mcp(2: probe/tools)
+    //             +evidence(3: list/create/verify)  ← Wave 44 CLI-1：企业运维与高频效率命令包
+    //             +doctor(1)+gateway(1: dry-run)
+    //             +orch(4: list/export/validate/status)  ← Wave 46 CLI-2：架构体检/网关 Dry-Run/SOP GitOps/编排图
+    //             +briefing(1)+exec-diff(1)+arena(1)
+    //             +session-share(3: create/list/revoke)+employee-preflight(1)  ← Wave 48 CLI-3：企业高频运维生产力命令包
     // whoami/logout 由 CLI-AGENT-UX-AUDIT（2026-10-08）补：agent 开工前需要
     // 自检身份/角色（后端大量 ADMIN-only 面），收工时需要吊销并清本地凭据。
     // mutex 由 MUTEX-CLI（2026-10）补：后端 4 端点自 MUTEX-01 起就存在且中台
@@ -154,8 +174,41 @@ describe('help 覆盖守卫（集中式 EXAMPLES × 真实命令树）', () => {
     // §4.2）补：应用回滚拆分出的两个显式动作（admin-web 已切双动作，CLI 对齐）。
     // artifact(3)/template(2) 由 76f2ee80（executor 交付链）补：CLI 直连产物
     // 跨执行索引与模板实例化（两组顶层入口，README 与命令地图同步 74）。
+    // employee(7) 由 CLI 员工命令组补：employee-desk（我的员工/目录/开会话/
+    // 会话历史/任务板）+ agent 待审批队列与 grant/deny 处置（后者 ADMIN-only）。
+    // Wave 51：mcp oauth-status/start/revoke(+3) + agent open(+1) + trigger flush(+1)
+    //          + maintenance list/active/calendar(+3) + delivery summary/failures/endpoints/replay(+4)
+    //          + policy explain(+1) = +13 → 129
+    // Power-User Trio：completion(+1) + profile list/add/use/show/remove(+5)
+    //          + exec watch(+1) = +7 → 136
+    // Enterprise GitOps：diff(+1) + apply(+1) = +2 → 138
+    // Wave 55 CLI-1：run(+1) + replay export|verify(+2) + approval watch(+1) = +4 → 142
+    // Wave 56 CLI-1：incident list|create|postmortem(+3) + pack list|install(+2) + chaos llm-failover(+1) = +6 → 148
+    // Wave 57 CLI-1：mcp-hub list|inspect(+2) + roundtable list|show|conclude(+3) + doctor bundle(+1, doctor 升格为带默认 action 的父命令 -1) = +5 → 153
+    // Wave 58 CLI-1：trace list|show|export(+3) + shift coverage|handoff(+2) + drift check|compare(+2) + profile-session(+1) = +8 → 161
     const leaves = leafCommands(program);
-    expect(leaves.length).toBe(74);
+    expect(leaves.length).toBe(161);
+  });
+
+  it('VALUE_TAKING_OPTIONS 覆盖全命令树所有取值型选项（防止 `--opt --json` 误判）', () => {
+    const missing: Array<{ command: string; flag: string }> = [];
+    const walk = (cmd: typeof program, path: string): void => {
+      for (const opt of cmd.options) {
+        if (!opt.required && !opt.optional) continue;
+        for (const flag of [opt.short, opt.long].filter((f): f is string => Boolean(f))) {
+          if (flag === '--json') continue;
+          if (!VALUE_TAKING_OPTIONS.has(flag) || isJsonInvocation(['node', 'acf', flag, '--json'])) {
+            missing.push({ command: path || 'root', flag });
+          }
+        }
+      }
+      for (const sub of cmd.commands) {
+        if (sub.name() === 'help') continue;
+        walk(sub, path ? `${path} ${sub.name()}` : sub.name());
+      }
+    };
+    walk(program, '');
+    expect(missing).toEqual([]);
   });
 });
 

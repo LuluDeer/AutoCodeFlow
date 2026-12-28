@@ -1,4 +1,4 @@
-/** D21 后台工作面板：折叠态、真实计数、打开/取消入口；无工作返回空态，由调用方决定是否挂载。 */
+/** D21 后台工作面板（W2 起挂在对话流展开区内）：折叠态、真实计数、打开/取消入口；无工作返回空态，由调用方决定是否挂载。 */
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Button } from '../../ui';
@@ -39,7 +39,7 @@ export function BackgroundWorksPanel({
   if (items.length === 0) {
     return (
       <div
-        className="shrink-0 border-b border-border-subtle bg-subtle/25 px-5 py-1.5 text-ui-xs text-fg-muted"
+        className="text-ui-xs text-fg-muted"
         data-testid="wb-background-works-empty"
         role="status"
       >
@@ -58,7 +58,7 @@ export function BackgroundWorksPanel({
       : null;
   return (
     <section
-      className="wb-background-works shrink-0 border-b border-border-subtle bg-subtle/25 px-5 py-1.5"
+      className="wb-background-works rounded-lg border border-border-subtle bg-subtle/25 px-3 py-2"
       data-testid="wb-background-works"
       role="region"
       aria-label={backgroundWorksT('backgroundWorks.aria')}

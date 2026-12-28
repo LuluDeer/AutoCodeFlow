@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, del } from '../client.js';
-import { pageOption } from '../args.js';
+import { encodePathParam, pageOption } from '../args.js';
 import { emitError, statusColor, confirmDestructive } from '../ui.js';
 
 interface Deployment {
@@ -103,7 +103,7 @@ export function deployCommand(): Command {
       const spinner = ora('Triggering upgrade…').start();
       try {
         // POST /app-deployments/:id/upgrade — AppDeploymentController.upgrade
-        const dep = await post<Deployment>(`/app-deployments/${deploymentId}/upgrade`);
+        const dep = await post<Deployment>(`/app-deployments/${encodePathParam(deploymentId)}/upgrade`);
         const status = String(dep?.status ?? '').toLowerCase();
         console.log(chalk.gray(`  status: ${dep?.status ?? '-'}  executor: ${dep?.executorId ?? '-'}`));
         if (DISPATCH_CONFIRMED_STATUSES.has(status)) {
@@ -139,7 +139,7 @@ export function deployCommand(): Command {
       const spinner = ora('Stopping deployment…').start();
       try {
         // POST /app-deployments/:id/stop — AppDeploymentController.stop
-        const dep = await post<Deployment>(`/app-deployments/${deploymentId}/stop`);
+        const dep = await post<Deployment>(`/app-deployments/${encodePathParam(deploymentId)}/stop`);
         const status = String(dep?.status ?? '').toLowerCase();
         // 停机有两个事实：行转 STOPPED（回包 status）＋信号是否送达（statusMessage
         // 前缀，服务端 best-effort 失败时只写前缀、行照样 STOPPED）。两个都要确认
@@ -189,7 +189,7 @@ export function deployCommand(): Command {
       const spinner = ora('Deleting deployment record…').start();
       try {
         // DELETE /app-deployments/:id — AppDeploymentController.remove
-        const r = await del<{ ok: boolean; deletedId: string }>(`/app-deployments/${deploymentId}`);
+        const r = await del<{ ok: boolean; deletedId: string }>(`/app-deployments/${encodePathParam(deploymentId)}`);
         spinner.succeed(`Deployment record ${r?.deletedId ?? deploymentId} removed`);
       } catch (e: unknown) {
         emitError('Failed to remove deployment record', e, { spinner });

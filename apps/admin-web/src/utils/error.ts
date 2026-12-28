@@ -202,7 +202,7 @@ export function translateEmployeeQuotaError(data: {
  * catch 只要漏一次 `if (signal.aborted) return` / seq guard，就会把取消交给
  * showApiError；这里是所有错误 toast 的唯一出口，兜住才不会弹假「请求失败」。
  */
-function isCanceledRequest(err: unknown): boolean {
+export function isCanceledRequest(err: unknown): boolean {
   if (isCancel(err)) return true;
   if (err === null || typeof err !== 'object') return false;
   const e = err as { code?: unknown; name?: unknown };

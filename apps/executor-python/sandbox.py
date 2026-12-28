@@ -109,6 +109,9 @@ RLIMIT_NAMES: tuple[str, ...] = (
 #: ``sys.path``/cwd：任务子进程的 cwd 是任务工作目录，那里不可信。
 LAUNCHER_SCRIPT: Path = Path(__file__).resolve().with_name('task_launcher.py')
 
+#: 执行器代码根目录（用于定位并遮罩 ``<executorRoot>/.env``）。
+EXECUTOR_ROOT: Path = Path(__file__).resolve().parent
+
 
 # ---------------------------------------------------------------------------
 # 发现 6（审计 2026-12-01 / executor-runtime）：RLIMIT_CPU 与墙钟口径对齐
@@ -405,13 +408,185 @@ def build_launcher_cmd(cmd: list[str], limits) -> list[str]:
     return [sys.executable, '-I', str(LAUNCHER_SCRIPT), spec, '--', *cmd]
 
 
+def _resolve_work_dir_root(settings, work_dir: Path) -> Optional[Path]:
+    """Return the workDirRoot ancestor to mask with ``--tmpfs`` inside bwrap."""
+    configured = getattr(settings, 'work_dir', None)
+    if configured:
+        cfg_path = Path(configured)
+        if work_dir != cfg_path and work_dir.is_relative_to(cfg_path):
+            return cfg_path if str(cfg_path) != '/' else None
+        try:
+            w_res = work_dir.resolve()
+            c_res = cfg_path.resolve()
+            if w_res != c_res and w_res.is_relative_to(c_res):
+                return c_res if str(c_res) != '/' else None
+        except OSError:
+            pass
+    parent = work_dir.parent
+    if parent != work_dir and str(parent) != '/':
+        return parent
+    return None
+
+
+def _is_path_under(path: Path, root: Path) -> bool:
+    if path.is_relative_to(root):
+        return True
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return False
+
+
+def _read_venv_home_dir(venv_dir: Path) -> Optional[Path]:
+    """Extract ``home`` from ``<venv_dir>/pyvenv.cfg`` if readable."""
+    cfg_path = venv_dir / 'pyvenv.cfg'
+    try:
+        raw = cfg_path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    for line in raw.splitlines():
+        if '=' not in line:
+            continue
+        k, _, v = line.partition('=')
+        if k.strip().lower() == 'home' and v.strip():
+            return Path(v.strip())
+    return None
+
+
+def _bind_root_under(exe_path: Path, root: Path) -> Optional[Path]:
+    """Derive the minimal read-only directory under ``root`` needed by ``exe_path``."""
+    matched_root: Optional[Path] = None
+    target: Path = exe_path
+    if exe_path.is_relative_to(root):
+        matched_root = root
+    else:
+        try:
+            root_res = root.resolve()
+            exe_res = exe_path.resolve()
+            if exe_res.is_relative_to(root_res):
+                matched_root = root_res
+                target = exe_res
+        except OSError:
+            return None
+    if matched_root is None or target == matched_root:
+        return None
+    rel = target.relative_to(matched_root)
+    if not rel.parts:
+        return None
+    # Task venv: <root>/.venvs/<task_id>/... -> mount ONLY that task's venv dir.
+    if rel.parts[0] == '.venvs':
+        if len(rel.parts) >= 2:
+            return matched_root / '.venvs' / rel.parts[1]
+        return None
+    # Interpreter prefix under root (e.g. .../cpython-3.12/bin/python3)
+    if target.parent.name == 'bin' and target.parent.parent != matched_root and target.parent.parent.is_relative_to(matched_root):
+        return target.parent.parent
+    if target.parent != matched_root and target.parent.is_relative_to(matched_root):
+        return target.parent
+    return target
+
+
+def _bind_root_for_exe(exe_path: Path, work_dir_root: Optional[Path]) -> Optional[Path]:
+    """Derive the minimal read-only directory under ``work_dir_root`` or ``/tmp`` needed by ``exe_path``.
+
+    Checks ``work_dir_root`` first (so task venvs under ``<workDirRoot>/.venvs``
+    keep minimal per-task scope even when ``work_dir_root`` itself is inside
+    ``/tmp``), then checks ``Path('/tmp')`` so Python/uv interpreters residing
+    under ``/tmp`` receive ``--ro-bind`` instead of disappearing behind
+    ``--tmpfs /tmp`` (ENOENT).
+    """
+    if work_dir_root is not None:
+        found = _bind_root_under(exe_path, work_dir_root)
+        if found is not None:
+            return found
+    tmp_path = Path('/tmp')
+    if work_dir_root is None or work_dir_root != tmp_path:
+        return _bind_root_under(exe_path, tmp_path)
+    return None
+
+
+def _collect_work_dir_ro_binds(
+    cmd: list[str],
+    work_dir: Path,
+    work_dir_root: Optional[Path],
+) -> list[str]:
+    """Collect explicit ``--ro-bind`` paths for task venv/interpreter under masked roots."""
+    if not cmd:
+        return []
+    raw_exe = cmd[0]
+    if not raw_exe or (os.sep not in raw_exe and not Path(raw_exe).is_absolute()):
+        return []
+
+    candidates: list[Path] = []
+    exe_path = Path(raw_exe)
+
+    primary = _bind_root_for_exe(exe_path, work_dir_root)
+    if primary is not None:
+        candidates.append(primary)
+        home_dir = _read_venv_home_dir(primary)
+        if home_dir is not None:
+            home_bind = _bind_root_for_exe(home_dir / 'python', work_dir_root)
+            if home_bind is not None:
+                candidates.append(home_bind)
+
+    try:
+        resolved_exe = exe_path.resolve()
+    except OSError:
+        resolved_exe = exe_path
+    if resolved_exe != exe_path:
+        resolved_bind = _bind_root_for_exe(resolved_exe, work_dir_root)
+        if resolved_bind is not None:
+            candidates.append(resolved_bind)
+
+    result: list[Path] = []
+    tmp_path = Path('/tmp')
+    try:
+        tmp_resolved = tmp_path.resolve()
+    except OSError:
+        tmp_resolved = tmp_path
+    forbidden_roots: set[Path] = {tmp_path, tmp_resolved}
+    if work_dir_root is not None:
+        forbidden_roots.add(work_dir_root)
+        forbidden_roots.add(work_dir_root / '.venvs')
+    for cand in candidates:
+        if cand in forbidden_roots:
+            continue
+        if _is_path_under(cand, work_dir):
+            continue
+        if any(cand == existing or cand.is_relative_to(existing) for existing in result):
+            continue
+        result.append(cand)
+    return [str(p) for p in result]
+
+
+def _executor_env_files(work_dir: Path, work_dir_root: Optional[Path]) -> list[str]:
+    """Locate ``<executorRoot>/.env`` to mask with ``--ro-bind /dev/null`` when present."""
+    env_path = EXECUTOR_ROOT / '.env'
+    try:
+        if not env_path.exists() or env_path.is_dir():
+            return []
+    except OSError:
+        return []
+    if _is_path_under(env_path, work_dir):
+        return []
+    if work_dir_root is not None and _is_path_under(env_path, work_dir_root):
+        return []
+    return [str(env_path)]
+
+
 def build_sandbox_cmd(
     cmd: list[str],
     work_dir: Path,
 ) -> list[str]:
     """Wrap ``cmd`` in the configured sandbox (F-1).
 
-    * ``settings.task_sandbox == 'bwrap'`` → bubblewrap wrapper;
+    * ``settings.task_sandbox == 'bwrap'`` → bubblewrap wrapper with hardened
+      filesystem isolation: immediately after ``--ro-bind / /``, mounts
+      ``--tmpfs <workDirRoot>`` to mask sibling workDirs, ``callbacks/``,
+      ``dead-letter/``, ``logs/``, ``.device-identity``, and ``.git_cache/``,
+      then ``--bind <wd> <wd>``, plus explicit ``--ro-bind`` for any task
+      venv/interpreter under ``workDirRoot``, and masks ``<executorRoot>/.env``
+      with ``--ro-bind /dev/null`` when present.
       bwrap missing or unusable → raise SandboxUnavailable (fail-closed).
     * anything else (default '') → returns ``cmd`` unchanged (零变化).
     """
@@ -431,20 +606,39 @@ def build_sandbox_cmd(
             '或取消 TASK_SANDBOX —— 拒绝在无沙箱模式下运行任务'
         )
     wd = str(work_dir)
-    return [
+    argv: list[str] = [
         bwrap,
         '--die-with-parent',
         '--unshare-all',
         '--share-net',
         '--ro-bind', '/', '/',
-        '--bind', wd, wd,
-        '--tmpfs', '/tmp',
+    ]
+
+    work_dir_root = _resolve_work_dir_root(settings, work_dir)
+
+    # Always mount --tmpfs /tmp BEFORE --bind <wd> and --ro-bind <ro_path>
+    # (even when work_dir_root is outside /tmp) so PrivateTmp never hides
+    # --ro-bind interpreters/venvs residing under /tmp.
+    argv.extend(['--tmpfs', '/tmp'])
+    if work_dir_root is not None and str(work_dir_root) != '/tmp':
+        argv.extend(['--tmpfs', str(work_dir_root)])
+
+    argv.extend(['--bind', wd, wd])
+
+    for ro_path in _collect_work_dir_ro_binds(cmd, work_dir, work_dir_root):
+        argv.extend(['--ro-bind', ro_path, ro_path])
+
+    for env_path in _executor_env_files(work_dir, work_dir_root):
+        argv.extend(['--ro-bind', '/dev/null', env_path])
+
+    argv.extend([
         '--proc', '/proc',
         '--dev', '/dev',
         '--chdir', wd,
         '--',
         *cmd,
-    ]
+    ])
+    return argv
 
 
 def with_task_tmpdir(env: dict[str, str], work_dir: Path) -> None:

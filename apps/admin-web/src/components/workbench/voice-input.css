@@ -1,0 +1,620 @@
+/* ============================================================================
+ * Workbench Voice Dictation & Read-Aloud Controls (voice-input.css)
+ *
+ * Design guardrails:
+ *  - Paired light (:root) and dark (html[data-theme='dark'], [data-theme='dark'])
+ *    tokens anchored to `--acf-*` semantic custom properties (zero hardcoded
+ *    bright surfaces).
+ *  - Explicit GPU-composited `transition-property` whitelists ONLY (never
+ *    shorthand "all", never layout property transitions).
+ *  - Strictly non-layout `transform` / `opacity` keyframes.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` and
+ *    `[data-reduced-motion='true']` fallback preserving clear static visual cues.
+ * ============================================================================ */
+
+:root {
+  --acf-voice-ink: var(--acf-color-text-secondary, #475569);
+  --acf-voice-ink-strong: var(--acf-color-text, #0f172a);
+  --acf-voice-ink-muted: var(--acf-color-text-tertiary, #5b6879);
+  --acf-voice-surface: var(--acf-color-surface, #ffffff);
+  --acf-voice-surface-raised: var(--acf-color-surface-raised, #f1f5f9);
+  --acf-voice-border: var(--acf-color-border, #e2e8f0);
+  --acf-voice-border-strong: var(--acf-color-border-strong, #cbd5e1);
+
+  --acf-voice-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-text, #0f172a) 6%,
+    transparent
+  );
+  --acf-voice-rec-bg: var(--acf-color-danger-bg, #fef2f2);
+  --acf-voice-rec-border: var(--acf-color-danger-border, #fecaca);
+  --acf-voice-rec-ink: var(--acf-color-danger, #dc2626);
+  --acf-voice-rec-ring: color-mix(
+    in srgb,
+    var(--acf-color-danger, #dc2626) 44%,
+    transparent
+  );
+
+  --acf-voice-speak-bg: var(--acf-color-accent-soft, #eaf2ff);
+  --acf-voice-speak-border: var(--acf-color-accent-line, #bfd5f7);
+  --acf-voice-speak-ink: var(--acf-color-primary, #175cd3);
+  --acf-voice-speak-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-primary, #175cd3) 14%,
+    transparent
+  );
+
+  --acf-voice-chip-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface, #ffffff) 94%,
+    var(--acf-color-surface-raised, #f1f5f9)
+  );
+  --acf-voice-chip-border: var(--acf-color-border-strong, #cbd5e1);
+  --acf-voice-chip-shadow: var(
+    --acf-shadow-2,
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 8px 20px -10px rgba(15, 23, 42, 0.12)
+  );
+
+  --acf-voice-error-bg: var(--acf-color-danger-bg, #fef2f2);
+  --acf-voice-error-border: var(--acf-color-danger-border, #fecaca);
+  --acf-voice-error-ink: var(--acf-color-danger-text, #b42318);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-voice-ink: var(--acf-color-text-secondary, #cbd5e1);
+  --acf-voice-ink-strong: var(--acf-color-text, #f8fafc);
+  --acf-voice-ink-muted: var(--acf-color-text-tertiary, #94a3b8);
+  --acf-voice-surface: var(--acf-color-surface, #0f172a);
+  --acf-voice-surface-raised: var(--acf-color-surface-raised, #1a1e2f);
+  --acf-voice-border: var(--acf-color-border, #334155);
+  --acf-voice-border-strong: var(--acf-color-border-strong, #475569);
+
+  --acf-voice-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-text, #f8fafc) 10%,
+    transparent
+  );
+  --acf-voice-rec-bg: var(--acf-color-danger-bg, rgba(248, 113, 113, 0.15));
+  --acf-voice-rec-border: var(--acf-color-danger-border, rgba(248, 113, 113, 0.32));
+  --acf-voice-rec-ink: var(--acf-color-danger, #f87171);
+  --acf-voice-rec-ring: color-mix(
+    in srgb,
+    var(--acf-color-danger, #f87171) 48%,
+    transparent
+  );
+
+  --acf-voice-speak-bg: var(--acf-color-accent-soft, #192e4c);
+  --acf-voice-speak-border: var(--acf-color-accent-line, #315989);
+  --acf-voice-speak-ink: var(--acf-color-link, #93c5fd);
+  --acf-voice-speak-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-link, #93c5fd) 18%,
+    transparent
+  );
+
+  --acf-voice-chip-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface-raised, #1a1e2f) 94%,
+    var(--acf-color-surface, #0f172a)
+  );
+  --acf-voice-chip-border: var(--acf-color-border-strong, #475569);
+  --acf-voice-chip-shadow: 0 10px 26px -10px rgba(2, 6, 23, 0.65);
+
+  --acf-voice-error-bg: var(--acf-color-danger-bg, rgba(248, 113, 113, 0.15));
+  --acf-voice-error-border: var(--acf-color-danger-border, rgba(248, 113, 113, 0.32));
+  --acf-voice-error-ink: var(--acf-color-danger-text, #fca5a5);
+}
+
+/* ── GPU-Composited Keyframes (transform + opacity ONLY) ────────────────── */
+
+@keyframes acf-voice-sonar {
+  0% {
+    transform: scale(1);
+    opacity: 0.56;
+  }
+  75% {
+    transform: scale(1.92);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.92);
+    opacity: 0;
+  }
+}
+
+@keyframes acf-voice-dot-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.24);
+    opacity: 0.48;
+  }
+}
+
+@keyframes acf-voice-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-voice-rate-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-3px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes acf-voice-eq-a {
+  0%,
+  100% {
+    transform: scaleY(0.38);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes acf-voice-eq-b {
+  0%,
+  100% {
+    transform: scaleY(0.95);
+  }
+  45% {
+    transform: scaleY(0.32);
+  }
+  80% {
+    transform: scaleY(0.84);
+  }
+}
+
+@keyframes acf-voice-eq-c {
+  0%,
+  100% {
+    transform: scaleY(0.55);
+  }
+  35% {
+    transform: scaleY(0.96);
+  }
+  70% {
+    transform: scaleY(0.34);
+  }
+}
+
+/* ── Screen-Reader Only Utility ─────────────────────────────────────────── */
+
+.acf-voice-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── VoiceInputButton (Composer Mic Control) ────────────────────────────── */
+
+.acf-voice-input {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.acf-voice-mic-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-color: transparent;
+  color: var(--acf-voice-ink);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition-property: background-color, border-color, color, transform, box-shadow, opacity;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-voice-input--default .acf-voice-mic-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+}
+
+.acf-voice-mic-btn:hover:not(:disabled) {
+  background-color: var(--acf-voice-hover-bg);
+  color: var(--acf-voice-ink-strong);
+}
+
+.acf-voice-mic-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.acf-voice-mic-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #175cd3);
+  outline-offset: 2px;
+}
+
+.acf-voice-mic-btn:disabled {
+  opacity: var(--acf-opacity-disabled, 0.5);
+  cursor: not-allowed;
+}
+
+.acf-voice-mic-btn.is-listening {
+  border-color: var(--acf-voice-rec-border);
+  background-color: var(--acf-voice-rec-bg);
+  color: var(--acf-voice-rec-ink);
+  box-shadow: 0 0 0 1px var(--acf-voice-rec-border);
+}
+
+.acf-voice-mic-btn.is-listening:hover:not(:disabled) {
+  background-color: var(--acf-voice-rec-bg);
+  color: var(--acf-voice-rec-ink);
+}
+
+/* Concentric pulsing sonar rings while recording */
+.acf-voice-sonar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--acf-voice-rec-ring);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+}
+
+.acf-voice-sonar-ring--primary {
+  animation: acf-voice-sonar 1.45s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.acf-voice-sonar-ring--secondary {
+  animation: acf-voice-sonar 1.45s cubic-bezier(0.16, 1, 0.3, 1) 0.55s infinite;
+}
+
+/* Live floating interim transcript & error chip above mic button */
+.acf-voice-chip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  inset-inline-start: 0;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 112px;
+  max-width: min(300px, 72vw);
+  padding: 5px 10px;
+  border: 1px solid var(--acf-voice-chip-border);
+  border-radius: var(--acf-radius-md, 10px);
+  background-color: var(--acf-voice-chip-bg);
+  color: var(--acf-voice-ink-strong);
+  box-shadow: var(--acf-voice-chip-shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1.4;
+  animation: acf-voice-chip-enter 160ms var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  transition-property: opacity, transform, background-color, border-color;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-voice-chip--listening {
+  border-color: var(--acf-voice-rec-border);
+}
+
+.acf-voice-chip--error {
+  border-color: var(--acf-voice-error-border);
+  background-color: var(--acf-voice-error-bg);
+  color: var(--acf-voice-error-ink);
+}
+
+.acf-voice-chip-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background-color: var(--acf-voice-rec-ink);
+  animation: acf-voice-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.acf-voice-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.acf-voice-chip-placeholder {
+  color: var(--acf-voice-ink-muted);
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.acf-voice-chip-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  color: currentColor;
+  font-size: 10px;
+  cursor: pointer;
+  opacity: 0.78;
+  transition-property: opacity, background-color, transform;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-voice-chip-dismiss:hover {
+  opacity: 1;
+  background-color: var(--acf-voice-hover-bg);
+}
+
+.acf-voice-chip-dismiss:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #175cd3);
+  outline-offset: 1px;
+}
+
+/* ── ReadAloudButton (Assistant Message Speaker + Speed Control) ────────── */
+
+.acf-read-aloud {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 999px;
+  vertical-align: middle;
+  transition-property: background-color, border-color;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-read-aloud--speaking {
+  padding-inline-end: 3px;
+  background-color: var(--acf-voice-speak-bg);
+  box-shadow: inset 0 0 0 1px var(--acf-voice-speak-border);
+}
+
+/* Keep timeline hover action bar visible while an assistant message is reading aloud */
+.wb-ux-msg-actions:has(.acf-read-aloud--speaking) {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.acf-read-aloud-btn {
+  /* 朗读是纯图标按钮：实测 22×22px，低于 24px 触控下限。
+     只把按钮盒抬到 24×24，其中图标 font-size 保持 12px、padding 仍为 0，
+     视觉图标大小与横向留白都不变（`--default` 变体本就是 26×26，不受影响）。 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  color: var(--acf-voice-ink-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition-property: background-color, color, transform, opacity;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-read-aloud--default .acf-read-aloud-btn {
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+}
+
+.acf-read-aloud-btn:hover:not(:disabled) {
+  background-color: var(--acf-voice-hover-bg);
+  color: var(--acf-voice-ink-strong);
+}
+
+.acf-read-aloud-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.acf-read-aloud-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #175cd3);
+  outline-offset: 1px;
+}
+
+.acf-read-aloud-btn:disabled {
+  opacity: var(--acf-opacity-disabled, 0.5);
+  cursor: not-allowed;
+}
+
+.acf-read-aloud-btn.is-speaking {
+  color: var(--acf-voice-speak-ink);
+}
+
+.acf-read-aloud-btn.is-speaking:hover:not(:disabled) {
+  background-color: var(--acf-voice-speak-hover-bg);
+  color: var(--acf-voice-speak-ink);
+}
+
+/* Mini 3-bar GPU-composited soundwave equalizer */
+.acf-read-aloud-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1.5px;
+  width: 12px;
+  height: 11px;
+}
+
+.acf-read-aloud-eq-bar {
+  width: 2px;
+  height: 100%;
+  border-radius: 999px;
+  background-color: currentColor;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
+.acf-read-aloud-eq-bar:nth-child(1) {
+  animation: acf-voice-eq-a 740ms ease-in-out infinite;
+}
+
+.acf-read-aloud-eq-bar:nth-child(2) {
+  animation: acf-voice-eq-b 680ms ease-in-out infinite;
+}
+
+.acf-read-aloud-eq-bar:nth-child(3) {
+  animation: acf-voice-eq-c 780ms ease-in-out infinite;
+}
+
+/* Compact speed cycle chip (1x / 1.25x / 1.5x) */
+.acf-read-aloud-rate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 18px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  color: var(--acf-voice-speak-ink);
+  font-family: var(--acf-font-family-mono, monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  animation: acf-voice-rate-enter 150ms var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  transition-property: background-color, color, transform, opacity;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-read-aloud-rate-btn:hover:not(:disabled) {
+  background-color: var(--acf-voice-speak-hover-bg);
+}
+
+.acf-read-aloud-rate-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.acf-read-aloud-rate-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #175cd3);
+  outline-offset: 1px;
+}
+
+.acf-read-aloud-rate-btn:disabled {
+  opacity: var(--acf-opacity-disabled, 0.5);
+  cursor: not-allowed;
+}
+
+/* ── Reduced-Motion Fallback (Media Query + Runtime Attribute Parity) ──── */
+
+.acf-voice-input[data-reduced-motion='true'] .acf-voice-sonar-ring--primary {
+  animation: none;
+  transform: scale(1.22);
+  opacity: 0.42;
+}
+
+.acf-voice-input[data-reduced-motion='true'] .acf-voice-sonar-ring--secondary {
+  display: none;
+}
+
+.acf-voice-input[data-reduced-motion='true'] .acf-voice-chip,
+.acf-voice-input[data-reduced-motion='true'] .acf-voice-chip-dot,
+.acf-read-aloud[data-reduced-motion='true'] .acf-read-aloud-rate-btn {
+  animation: none;
+}
+
+.acf-read-aloud[data-reduced-motion='true'] .acf-read-aloud-eq-bar {
+  animation: none;
+}
+
+.acf-read-aloud[data-reduced-motion='true'] .acf-read-aloud-eq-bar:nth-child(1) {
+  transform: scaleY(0.55);
+}
+
+.acf-read-aloud[data-reduced-motion='true'] .acf-read-aloud-eq-bar:nth-child(2) {
+  transform: scaleY(0.92);
+}
+
+.acf-read-aloud[data-reduced-motion='true'] .acf-read-aloud-eq-bar:nth-child(3) {
+  transform: scaleY(0.68);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-voice-sonar-ring--primary {
+    animation: none;
+    transform: scale(1.22);
+    opacity: 0.42;
+  }
+
+  .acf-voice-sonar-ring--secondary {
+    display: none;
+  }
+
+  .acf-voice-chip,
+  .acf-voice-chip-dot,
+  .acf-read-aloud-rate-btn,
+  .acf-read-aloud-eq-bar {
+    animation: none;
+  }
+
+  .acf-read-aloud-eq-bar:nth-child(1) {
+    transform: scaleY(0.55);
+  }
+
+  .acf-read-aloud-eq-bar:nth-child(2) {
+    transform: scaleY(0.92);
+  }
+
+  .acf-read-aloud-eq-bar:nth-child(3) {
+    transform: scaleY(0.68);
+  }
+
+  .acf-voice-mic-btn,
+  .acf-voice-chip,
+  .acf-voice-chip-dismiss,
+  .acf-read-aloud,
+  .acf-read-aloud-btn,
+  .acf-read-aloud-rate-btn {
+    transition-duration: 0.001ms;
+  }
+}

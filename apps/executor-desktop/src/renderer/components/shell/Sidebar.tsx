@@ -9,8 +9,10 @@ import {
 } from '../../ui';
 import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from './ModeSwitch';
+import { useEmployeeAttentionBadge } from './employee-attention';
 import ExecutorMetrics from '../../local-agent/components/ExecutorMetrics';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
+import { shortcutLabel } from '../../shortcuts/platform';
 import type { ThemeMode } from '../../theme/theme-mode';
 import type { WorkbenchAttentionBadge } from '../../local-agent/useWorkbenchAttention';
 import { NAV_ITEMS, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, type NavItem, type Tab } from './nav';
@@ -20,8 +22,8 @@ const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
 interface NavButtonProps {
   meta: NavItem;
   active: boolean;
+  tabIndex: number;
   collapsed: boolean;
-  compact?: boolean;
   daemonOnline: boolean | null;
   onSelect: (next: Tab) => void;
 }
@@ -29,15 +31,16 @@ interface NavButtonProps {
 function NavButton({
   meta,
   active,
+  tabIndex,
   collapsed,
-  compact = false,
   daemonOnline,
   onSelect,
 }: NavButtonProps) {
   const IconComp = meta.icon;
   const idx = NAV_ITEMS.findIndex((n) => n.key === meta.key);
-  const tooltipText = shellT('shell.tabTooltip', meta.label, idx + 1);
-  const iconOnly = collapsed || compact;
+  const label = meta.key === 'config' ? shellT('cfg.page.title') : meta.label;
+  const shortcut = shortcutLabel(String(idx + 1));
+  const tooltipText = `${label} · ${shortcut}`;
 
   const buttonEl = (
     <button
@@ -49,48 +52,43 @@ function NavButton({
       aria-controls={meta.panel}
       aria-label={tooltipText}
       aria-keyshortcuts={`Control+${idx + 1} Meta+${idx + 1}`}
-      tabIndex={active ? 0 : -1}
-      title={iconOnly ? undefined : tooltipText}
+      tabIndex={tabIndex}
+      title={collapsed ? undefined : tooltipText}
       onClick={() => onSelect(meta.key)}
       className={cn(
         'app-no-drag group relative flex items-center rounded-lg text-sm leading-snug transition-colors duration-120 cursor-pointer select-none',
-        compact
-          ? 'size-7 justify-center'
-          : collapsed
-            ? 'h-8 w-8 mx-auto justify-center px-0'
-            : 'h-8 w-full gap-2 px-2.5',
+        collapsed ? 'size-10 mx-auto justify-center px-0' : 'h-10 w-full gap-3 px-3',
         active
-          ? 'bg-card-selected text-fg-primary font-medium'
+          ? 'bg-focus-ring/10 text-fg-primary font-semibold before:absolute before:left-0 before:h-5 before:w-[3px] before:rounded-full before:bg-focus-ring'
           : 'text-fg-secondary font-normal hover:bg-menu-hover hover:text-fg-primary',
       )}
     >
       <IconComp
         className={cn(
-          compact ? 'size-3.5' : 'size-[15px]',
-          'shrink-0 transition-colors',
-          active ? 'text-fg-primary' : 'text-fg-muted group-hover:text-fg-primary',
+          'size-[16px] shrink-0 transition-colors',
+          active ? 'text-focus-ring' : 'text-fg-muted group-hover:text-fg-primary',
         )}
       />
-      {!iconOnly && <span className="truncate flex-1 text-left">{meta.label}</span>}
-      {meta.key === 'status' && daemonOnline !== null && !iconOnly && (
+      {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
+      {meta.key === 'status' && daemonOnline !== null && !collapsed && (
         <StatusDot tone={daemonOnline ? 'success' : 'neutral'} className="size-1.5 shrink-0" />
       )}
-      {!iconOnly && meta.shortcutHint && (
+      {!collapsed && meta.shortcutHint && (
         <span
           aria-hidden="true"
           data-shortcut-hint={meta.shortcutHint}
           className={cn(
             'shrink-0 font-mono text-ui-xs tabular-nums transition-opacity',
-            'text-fg-subtle opacity-0 group-hover:opacity-75 group-focus-visible:opacity-75',
+            'text-fg-primary opacity-0 group-hover:opacity-75 group-focus-visible:opacity-75',
           )}
         >
-          {meta.shortcutHint}
+          {shortcut}
         </span>
       )}
     </button>
   );
 
-  if (iconOnly) {
+  if (collapsed) {
     return (
       <Tooltip key={meta.key}>
         <TooltipTrigger asChild>{buttonEl}</TooltipTrigger>
@@ -133,6 +131,8 @@ export function ShellSidebar({
   onToggleSidebar,
   onTitlebarDoubleClick,
 }: ShellSidebarProps) {
+  // C1：数字员工待办角标来自主进程推送的共享 store（null = 未知 → 隐藏）。
+  const employeeBadge = useEmployeeAttentionBadge();
   const ThemeIcon = themeMode === 'light' ? Sun : themeMode === 'dark' ? Moon : Monitor;
   const themeLabel =
     themeMode === 'light'
@@ -141,12 +141,19 @@ export function ShellSidebar({
         ? shellT('shell.theme.dark')
         : shellT('shell.theme.system');
   const themeAria = shellT('shell.themeAria', themeLabel);
+  // 当前页签不在执行器侧栏（如 employee / workbench）时，首个侧栏项保留 tabIndex=0，避免键盘 Tab 丢失整个导航列表。
+  const firstSidebarKey = groups.flatMap((group) => group.items)[0]?.key ?? systemNavItems[0]?.key ?? null;
+  const hasActiveSidebarTab =
+    groups.some((group) => group.items.some((item) => item.key === tab)) ||
+    systemNavItems.some((item) => item.key === tab);
+  const tabIndexFor = (key: Tab): number => (
+    tab === key || (!hasActiveSidebarTab && key === firstSidebarKey) ? 0 : -1
+  );
   return (
     <aside
       id="executor-sidebar"
-      className={cn(
-        'flex h-full shrink-0 flex-col bg-transparent transition-[width] duration-200 ease-out',
-      )}
+      // 宽度必须与外层 grid 同帧变化，避免收起时导航覆盖主区、拖拽时反向留白。
+      className="flex h-full shrink-0 flex-col bg-transparent"
       style={{ width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth }}
     >
       {/* Brand Header (Draggable, aligned with floating panel TitleBar) */}
@@ -163,11 +170,11 @@ export function ShellSidebar({
             alt=""
             aria-hidden="true"
             draggable={false}
-            className="size-5 shrink-0 rounded-md object-contain"
+            className="size-7 shrink-0 rounded-md object-contain"
           />
           {!collapsed && (
             <div className="flex min-w-0 items-baseline gap-1.5">
-              <span className="shrink-0 text-ui-sm font-semibold tracking-tight text-fg-primary">
+              <span className="shrink-0 text-sm font-semibold tracking-tight text-fg-primary">
                 AutoCodeFlow
               </span>
               <span className="truncate text-ui-xs font-medium text-fg-subtle">
@@ -180,10 +187,15 @@ export function ShellSidebar({
 
       <div className={cn('app-no-drag shrink-0 px-2 pb-1', collapsed && 'px-1.5')}>
         <ModeSwitch
-          mode="executor"
+          mode={tab === 'employee' ? 'employee' : 'executor'}
           compact={collapsed}
           workbenchBadge={workbenchBadge}
-          onSelect={(next) => { if (next === 'workbench') onSelect('workbench'); }}
+          employeeBadge={employeeBadge}
+          onSelect={(next) => {
+            if (next === 'workbench') onSelect('workbench');
+            else if (next === 'employee') onSelect('employee');
+            else if (tab === 'employee') onSelect('status');
+          }}
         />
       </div>
 
@@ -194,14 +206,14 @@ export function ShellSidebar({
         aria-label={shellT('shell.tablistAria')}
         onKeyDown={onNavKeyDown}
         className={cn(
-          'flex flex-1 flex-col gap-3.5 overflow-y-auto py-2.5',
+          'flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto py-2.5 [@media(max-height:540px)]:gap-1.5',
           collapsed ? 'px-1.5' : 'px-2',
         )}
       >
         {groups.map((group, gIdx) => (
-          <div key={group.key} className="flex flex-col gap-0.5">
+          <div key={group.key} className="flex flex-col gap-1">
             {!collapsed ? (
-              <div className="px-2 pb-1 text-ui-xs font-semibold uppercase tracking-wider text-fg-subtle">
+              <div className="px-3 pb-1 text-ui-xs font-medium text-fg-muted">
                 {shellT(`shell.group.${group.key}`)}
               </div>
             ) : (
@@ -212,6 +224,7 @@ export function ShellSidebar({
                 key={meta.key}
                 meta={meta}
                 active={tab === meta.key}
+                tabIndex={tabIndexFor(meta.key)}
                 collapsed={collapsed}
                 daemonOnline={daemonOnline}
                 onSelect={onSelect}
@@ -219,11 +232,23 @@ export function ShellSidebar({
             ))}
           </div>
         ))}
+        <div className="mt-auto flex flex-col gap-1">
+          {systemNavItems.map((meta) => (
+            <NavButton
+              key={meta.key}
+              meta={meta}
+              active={tab === meta.key}
+              tabIndex={tabIndexFor(meta.key)}
+              collapsed={collapsed}
+              daemonOnline={daemonOnline}
+              onSelect={onSelect}
+            />
+          ))}
+        </div>
       </nav>
 
-      {/* Bottom Minimalist Action Dock: daemon pill + theme + settings + collapse */}
+      {/* Dock: executor metrics + theme + collapse */}
       <div
-        onKeyDown={onNavKeyDown}
         className={cn(
           'flex shrink-0 flex-col gap-1.5 border-t border-border-subtle/70',
           collapsed ? 'items-center px-1.5 py-2' : 'px-2 py-2',
@@ -232,7 +257,6 @@ export function ShellSidebar({
         {/* 与工作台一致的「执行器状态 + 数值胶囊」，点击回到状态监控 */}
         <ExecutorMetrics collapsed={collapsed} onOpenExecutor={() => onSelect('status')} />
 
-        {/* Action Row: theme toggle + system settings tab + sidebar collapse toggle */}
         <div
           className={cn(
             'flex w-full items-center gap-1',
@@ -248,47 +272,35 @@ export function ShellSidebar({
                 title={themeAria}
                 className={cn(
                   'app-no-drag flex items-center gap-1.5 rounded-md text-ui-xs text-fg-muted hover:bg-menu-hover hover:text-fg-primary transition-colors cursor-pointer',
-                  collapsed ? 'size-7 justify-center' : 'h-7 flex-1 px-2',
+                  collapsed ? 'size-9 justify-center' : 'h-9 flex-1 px-2',
                 )}
               >
-                <ThemeIcon className="size-3.5 shrink-0" />
+                <ThemeIcon className="size-[15px] shrink-0" />
                 {!collapsed && <span className="truncate">{themeLabel}</span>}
               </button>
             </TooltipTrigger>
             <TooltipContent side="right">{themeAria}</TooltipContent>
           </Tooltip>
 
-          <div className={cn('flex items-center gap-0.5', collapsed && 'flex-col gap-1')}>
-            {systemNavItems.map((meta) => (
-              <NavButton
-                key={meta.key}
-                meta={meta}
-                active={tab === meta.key}
-                collapsed={collapsed}
-                compact
-                daemonOnline={daemonOnline}
-                onSelect={onSelect}
-              />
-            ))}
-
-            <Tooltip>
+          <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
                   data-testid="sidebar-toggle"
                   onClick={onToggleSidebar}
+                  aria-expanded={!collapsed}
+                  aria-controls="executor-sidebar"
                   aria-label={collapsed ? shellT('shell.expandSidebar') : shellT('shell.collapseSidebar')}
                   title={collapsed ? shellT('shell.expandSidebar') : shellT('shell.collapseSidebar')}
-                  className="app-no-drag flex size-7 items-center justify-center rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary transition-colors cursor-pointer"
+                  className="app-no-drag flex size-9 items-center justify-center rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary transition-colors cursor-pointer"
                 >
-                  {collapsed ? <PanelLeftOpen className="size-3.5" /> : <PanelLeftClose className="size-3.5" />}
+                  {collapsed ? <PanelLeftOpen className="size-[15px]" /> : <PanelLeftClose className="size-[15px]" />}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">
                 {collapsed ? shellT('shell.expandSidebar') : shellT('shell.collapseSidebar')}
               </TooltipContent>
-            </Tooltip>
-          </div>
+          </Tooltip>
         </div>
       </div>
     </aside>

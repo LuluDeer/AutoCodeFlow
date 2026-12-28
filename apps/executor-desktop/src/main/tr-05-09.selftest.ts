@@ -255,11 +255,20 @@ function tr05RendererSelftest(): void {
     2,
     'TR-05: texts.ts 的 zh/en 两表都必须有 cfgx.checkUpToDate（成对）',
   );
-  // V2 页面清理后旧 UpdateBanner 已删除：检查终态只在设置页文案里呈现，
-  // 不再有常驻横幅冒充检查完成；这里钉住旧组件不得回归。
+  // 新版 UpdateBanner 只承载可操作的自更新态（available/downloading/downloaded/error），
+  // idle 与 up-to-date 必须回到 idle 不渲染；检查完成仍只在设置页文案里呈现。
+  const updateBannerSrc = fs.readFileSync(
+    path.join(root, 'components', 'UpdateBanner.tsx'),
+    'utf-8',
+  );
   assert.ok(
-    !fs.existsSync(path.join(root, 'components', 'UpdateBanner.tsx')),
-    'TR-05: 旧 UpdateBanner 不得回归（不得用横幅冒充检查完成）',
+    updateBannerSrc.includes("if (snap.phase === 'idle') return null;"),
+    'TR-05: UpdateBanner 在 idle 态不得渲染（不得用横幅冒充检查完成）',
+  );
+  assert.ok(
+    updateBannerSrc.includes('res.upToDate === true') &&
+      updateBannerSrc.includes('{ ...INITIAL_SNAPSHOT }'),
+    'TR-05: 检查结果为 up-to-date 时必须复位 idle，不得显示完成横幅',
   );
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload', 'index.ts'), 'utf-8');
   assert.ok(

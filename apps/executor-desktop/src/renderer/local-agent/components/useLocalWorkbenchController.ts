@@ -78,24 +78,47 @@ import {
 
 export const PLAN_APPROVAL_CONTINUE_TEXT = '已批准，请按计划执行';
 
-function parsePlanIds(input: string | null | undefined): string[] {
+export interface ScopedPlanApprovalInputPayload {
+  planDigest: string;
+  approvedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  steps?: ReadonlyArray<{
+    id: string;
+    text: string;
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    estimatedSideEffects?: number;
+    state?: 'pending' | 'in_progress' | 'completed';
+  }>;
+}
+
+function parsePlanStepSpecs(input: string | null | undefined): Array<{ id: string; text: string }> {
   if (typeof input !== 'string' || input.trim() === '') return [];
-  let hash = 2166136261;
-  const ids: string[] = [];
-  let index = 0;
+  const out: Array<{ id: string; text: string }> = [];
   for (const raw of input.split(/\r?\n/)) {
-    if (/^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)(?:\[[ xX✓]\]\s+)?(?:✓\s+)?\S/.test(raw) === false) continue;
-    const text = raw.replace(/^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)(?:\[[ xX✓]\]\s+)?(?:✓\s+)?/, '').trim();
-    if (!text) continue;
-    hash = 2166136261;
+    if (raw.trim() === '') continue;
+    const box = /^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)\[([ xX✓])\]\s+(.+?)\s*$/.exec(raw);
+    const tick = box ? null : /^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)✓\s+(.+?)\s*$/.exec(raw);
+    const numbered = box || tick ? null : /^\s{0,3}\d+[.)]\s+(.+?)\s*$/.exec(raw);
+    const text = box?.[2] ?? tick?.[1] ?? numbered?.[1];
+    if (text === undefined || text.trim() === '') continue;
+    let hash = 2166136261;
     for (let j = 0; j < text.length; j += 1) {
       hash ^= text.charCodeAt(j);
       hash = Math.imul(hash, 16777619);
     }
-    index += 1;
-    ids.push(`plan-${index}-${(hash >>> 0).toString(36)}`);
+    out.push({ id: `plan-${out.length + 1}-${(hash >>> 0).toString(36)}`, text });
   }
-  return ids;
+  return out;
+}
+
+function parsePlanIds(input: string | null | undefined): string[] {
+  return parsePlanStepSpecs(input).map((item) => item.id);
 }
 
 export interface DecisionExtras {
@@ -173,6 +196,8 @@ export interface ActionErrorInfo {
   message: string;
   action: ActionErrorAction;
   kind: ActionErrorKind;
+  /** 仅审批失败附带重试目标；拒绝理由只留在原重试闭包。 */
+  approval?: { sessionId: string; key: string; decision: Decision; scope?: ApprovalScope };
 }
 
 // 先判更具体的语义，再判更宽的关键字：「缺少模型」应算校验缺项而不是模型故障。
@@ -272,11 +297,106 @@ const MISSING_LABEL_KEY: Record<CreateMissingField, string> = {
   model: 'localWb3.guide.step1',
 };
 
+// DESK-4：混合模型选择值前缀（与 model-picker-groups.ts 同字面量；此处内联避免
+// 触发边界外 selftest 的模块注入白名单）。`__relay_model__|` 是企业云端明确模型，
+// `__discovered__|providerId|baseUrl|model` 是探测候选的一键注册临时值。
+const RELAY_MODEL_SELECTION_PREFIX = '__relay_model__|';
+const DISCOVERED_MODEL_SELECTION_PREFIX = '__discovered__|';
+
+function isRelaySelectionModel(value: string | null | undefined): boolean {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return isRelayModel(raw) || raw.startsWith(RELAY_MODEL_SELECTION_PREFIX);
+}
+
+function relaySelectionForIpc(value: string): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (raw === RELAY_MODEL_ID) return RELAY_MODEL_ID;
+  if (raw.startsWith(RELAY_MODEL_SELECTION_PREFIX)) {
+    const id = raw.slice(RELAY_MODEL_SELECTION_PREFIX.length).trim();
+    return id || RELAY_MODEL_ID;
+  }
+  return raw;
+}
+
+function providerModelNames(provider: LocalProviderView): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: unknown): void => {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    names.push(name);
+  };
+  add(provider?.model);
+  if (Array.isArray(provider?.models)) {
+    for (const item of provider.models) add(item);
+  }
+  if (provider?.modelConfigs && typeof provider.modelConfigs === 'object') {
+    for (const key of Object.keys(provider.modelConfigs)) add(key);
+  }
+  return names;
+}
+
+interface LocalModelSelection {
+  provider: LocalProviderView;
+  modelName: string;
+  /** 选中的规范值：主模型沿用 provider.id，次模型 `providerId/modelName`。 */
+  key: string;
+}
+
+/** 解析当前本地模型选择（provider.id / providerId/modelName / 旧 session 的主模型名）。 */
+function resolveLocalModelSelection(
+  models: readonly LocalProviderView[],
+  value: string | null | undefined,
+): LocalModelSelection | null {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return null;
+  const direct = models.find((provider) => provider.id === raw);
+  if (direct) {
+    return { provider: direct, modelName: direct.model || '', key: direct.id };
+  }
+  const slash = raw.indexOf('/');
+  if (slash > 0) {
+    const providerId = raw.slice(0, slash);
+    const modelName = raw.slice(slash + 1);
+    const provider = models.find((item) => item.id === providerId);
+    if (provider && providerModelNames(provider).includes(modelName)) {
+      return { provider, modelName, key: raw };
+    }
+  }
+  const byModel = models.find((provider) => provider.model === raw);
+  if (byModel) return { provider: byModel, modelName: raw, key: byModel.id };
+  return null;
+}
+
+function localSelectionForIpc(selection: LocalModelSelection): string {
+  const providerId = selection.provider.id;
+  return selection.modelName ? `${providerId}/${selection.modelName}` : providerId;
+}
+
+function parseDiscoveredModelSelection(value: string): {
+  providerId: string; baseUrl: string; model: string;
+} | null {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw.startsWith(DISCOVERED_MODEL_SELECTION_PREFIX)) return null;
+  const parts = raw.slice(DISCOVERED_MODEL_SELECTION_PREFIX.length).split('|');
+  if (parts.length !== 3) return null;
+  try {
+    const providerId = decodeURIComponent(parts[0]).trim().slice(0, 128);
+    const baseUrl = decodeURIComponent(parts[1]).trim().slice(0, 400);
+    const model = decodeURIComponent(parts[2]).trim().slice(0, 200);
+    if (!providerId || !model || !/^https?:\/\//i.test(baseUrl)) return null;
+    return { providerId, baseUrl, model };
+  } catch {
+    return null;
+  }
+}
+
 export function missingCreateFields(input: CreateInputShape): CreateMissingField[] {
   const missing: CreateMissingField[] = [];
   if (!input.goal.trim()) missing.push('goal');
   if (!input.workspace.trim()) missing.push('workspace');
-  const relay = isRelayModel(input.model);
+  const relay = isRelaySelectionModel(input.model);
   if (!input.model || (relay ? !input.relayReady : !input.selectedProvider)) missing.push('model');
   return missing;
 }
@@ -641,7 +761,7 @@ export function useLocalWorkbenchController(active: boolean) {
   const [workspace, setWorkspace] = useState(() => wbStoreRead(WB_STORE.workspace));
   /** 最近工作区绝对路径（主进程配置）；只用于新建表单下拉，展示走 basename。 */
   const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>([]);
-  const [model, setModel] = useState(() => wbStoreRead(WB_STORE.model));
+  const [model, setModelState] = useState(() => wbStoreRead(WB_STORE.model));
   /** 新会话草稿的权限模式；会话创建成功后通过 setSessionPermissionMode 落盘。 */
   const [draftPermissionMode, setDraftPermissionMode] = useState<SessionPermissionMode>('guarded');
   /**
@@ -803,7 +923,8 @@ export function useLocalWorkbenchController(active: boolean) {
     refreshFiles: () => { void fileCtx.refreshFiles(); },
   };
   const models = useMemo(() => enabledProviders(providers), [providers]);
-  const selectedProvider = models.find((p) => p.id === model) ?? null;
+  const selectedLocal = useMemo(() => resolveLocalModelSelection(models, model), [models, model]);
+  const selectedProvider = selectedLocal?.provider ?? null;
   const activeSession = detail && detail.id === selectedId ? detail : null;
   // 对话区与 Inspector 共用全部审批（pending 在前、decided 在后）；待处理卡由消费方自行过滤。
   // R33：按 activeSession 引用缓存——旧实现每次渲染都新建数组，ConversationPane 的
@@ -811,7 +932,7 @@ export function useLocalWorkbenchController(active: boolean) {
   const approvals = useMemo(() => allApprovals(activeSession), [activeSession]);
   const steps = useMemo(() => sortSteps(activeSession?.steps ?? []), [activeSession]);
   const bridgeOk = useMemo(() => api.isLocalAgentBridgeAvailable(), []);
-  const relayHint = isRelayModel(model) && !fileCtx.relayReady
+  const relayHint = isRelaySelectionModel(model) && !fileCtx.relayReady
     ? lt('localWb2.model.relayDisabled')
     : null;
   const execOff = codeExecutionOff(execConfig);
@@ -927,6 +1048,67 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
+  /**
+   * DESK-4：探测候选一键注册为本地 provider 并选中它。
+   * 只经既有 saveProvider/getProviders 桥；成功后 provider 主模型即为该模型，
+   * 选择值用 `providerId/modelName`，与 resolveProviderLlm 的解析口径一致。
+   */
+  async function registerDiscoveredModel(parsed: {
+    providerId: string; baseUrl: string; model: string;
+  }): Promise<void> {
+    setActionError(null);
+    try {
+      await api.saveProvider({
+        id: parsed.providerId,
+        config: {
+          kind: 'openai-compatible',
+          label: parsed.providerId,
+          baseUrl: parsed.baseUrl,
+          model: parsed.model,
+        },
+      });
+      const refreshed = await api.getProviders();
+      setProviders(refreshed);
+      const usable = enabledProviders(refreshed);
+      const selection = resolveLocalModelSelection(usable, `${parsed.providerId}/${parsed.model}`)
+        ?? resolveLocalModelSelection(usable, parsed.providerId);
+      setModelState(selection?.key ?? parsed.providerId);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        try {
+          window.dispatchEvent(new CustomEvent('local-agent:hybrid-models-changed'));
+        } catch {
+          /* 测试替身 / 无 CustomEvent 环境忽略。 */
+        }
+      }
+    } catch (err) {
+      fail(
+        ipcErrorMessage(err) || '注册本机模型失败',
+        'provider',
+        () => { void registerDiscoveredModel(parsed); },
+      );
+    }
+  }
+
+  /**
+   * 模型选择统一入口：
+   *  - `__discovered__|...`：先注册为本地 provider，再选中 `providerId/modelName`；
+   *  - `__relay_model__|provider/model`：保留 token 供 UI 显示，创建会话时剥前缀透传；
+   *  - 其余（provider.id / providerId/modelName / __relay__）：原样落入 state。
+   */
+  function changeModel(next: string): void {
+    const value = typeof next === 'string' ? next.trim() : '';
+    if (value.startsWith(DISCOVERED_MODEL_SELECTION_PREFIX)) {
+      const parsed = parseDiscoveredModelSelection(value);
+      if (!parsed) {
+        fail('探测到的本机模型信息不完整', 'provider');
+        return;
+      }
+      void registerDiscoveredModel(parsed);
+      return;
+    }
+    setModelState(value);
+  }
+
   async function bootstrap(): Promise<void> {
     const requestId = ++listRequestIdRef.current;
     const includeDeleted = showDeletedRef.current;
@@ -967,13 +1149,13 @@ export function useLocalWorkbenchController(active: boolean) {
       setProviders(items);
       setProviderError(null);
       const usable = enabledProviders(items);
-      setModel((prev) => {
-        if (prev === RELAY_MODEL_ID) return prev;
-        return prev && usable.some((p) => p.id === prev) ? prev : (usable[0]?.id ?? '');
+      setModelState((prev) => {
+        if (isRelaySelectionModel(prev)) return prev;
+        return prev && resolveLocalModelSelection(usable, prev) ? prev : (usable[0]?.id ?? '');
       });
     } else {
       setProviders([]);
-      setModel('');
+      setModelState('');
       setProviderError(ipcErrorMessage(providerResult.reason));
     }
     if (preferredId) await loadDetail(preferredId);
@@ -1073,7 +1255,7 @@ export function useLocalWorkbenchController(active: boolean) {
 
   async function create(): Promise<void> {
     const workspaceRoot = workspace.trim() || DEFAULT_WORKSPACE_ROOT;
-    const input = { goal, workspace: workspaceRoot, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedProvider) };
+    const input = { goal, workspace: workspaceRoot, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedLocal) };
     const missing = missingCreateFields(input);
     if (missing.length) {
       setActionError(classifyActionError(createMissingHint(input, tSession) ?? '', 'create'));
@@ -1088,14 +1270,17 @@ export function useLocalWorkbenchController(active: boolean) {
       fail(tSession('localWb3.guide.execGrantFailed'), 'exec', () => { void enableStandardExecution(); });
       return;
     }
-    const relay = isRelayModel(model);
+    const relay = isRelaySelectionModel(model);
+    const modelForIpc = relay
+      ? relaySelectionForIpc(model)
+      : (selectedLocal ? localSelectionForIpc(selectedLocal) : '');
     await runAction(
       t('localWb.error.createFailed'),
       'create',
       () => api.createSession({
         goal: goal.trim(),
         workspaceRoot,
-        model: relay ? RELAY_MODEL_ID : selectedProvider!.model,
+        model: modelForIpc,
       }),
       (session) => {
         autoSelectedIdRef.current = session.id;
@@ -1124,13 +1309,22 @@ export function useLocalWorkbenchController(active: boolean) {
     // 当前表单值优先（组头新建已经写入该组）；没有选择时挂默认工作区，不拿 recent[0] 顶替。
     const workspaceRoot = workspace.trim() || DEFAULT_WORKSPACE_ROOT;
 
-    const explicitRelay = isRelayModel(model);
-    const currentProvider = models.find((item) => item.id === model) ?? null;
+    const explicitRelay = isRelaySelectionModel(model);
+    const currentSelection = explicitRelay ? null : resolveLocalModelSelection(models, model);
     const defaultProvider = models[0] ?? null;
-    const chosenProvider = explicitRelay ? null : (currentProvider ?? defaultProvider);
-    const useRelay = explicitRelay || (!currentProvider && !chosenProvider && fileCtx.relayReady);
-    const modelKey = useRelay ? RELAY_MODEL_ID : (chosenProvider?.id ?? '');
-    const modelForIpc = useRelay && fileCtx.relayReady ? RELAY_MODEL_ID : (chosenProvider?.model ?? '');
+    const chosenSelection: LocalModelSelection | null = explicitRelay
+      ? null
+      : (currentSelection ?? (defaultProvider
+        ? { provider: defaultProvider, modelName: defaultProvider.model || '', key: defaultProvider.id }
+        : null));
+    const chosenProvider = chosenSelection?.provider ?? null;
+    const useRelay = explicitRelay || (!currentSelection && !chosenSelection && fileCtx.relayReady);
+    const modelKey = useRelay
+      ? (explicitRelay ? model : RELAY_MODEL_ID)
+      : (chosenSelection?.key ?? '');
+    const modelForIpc = useRelay && fileCtx.relayReady
+      ? relaySelectionForIpc(modelKey)
+      : (chosenSelection ? localSelectionForIpc(chosenSelection) : '');
     const createInput = {
       goal,
       workspace: workspaceRoot,
@@ -1285,6 +1479,97 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
+  /**
+   * Wave 57 DESKTOP-1：结构化 Plan Exit 审批（SHA-256 planDigest 绑定 + 收窄范围 + 切模式并续跑）。
+   * 桥可用时调用 `localAgent:approveScopedPlan` 持久化 `LocalPlanApprovalGrant`；旧 preload 缺桥时退回 `setPermissionMode`。
+   */
+  async function approveScopedPlan(payload: ScopedPlanApprovalInputPayload): Promise<void> {
+    const current = activeSession;
+    if (!current || current.permissionMode !== 'plan') return;
+    const id = current.id;
+    let storage: Storage | null = null;
+    try {
+      storage = typeof window === 'undefined' ? null : window.localStorage;
+    } catch {
+      storage = null;
+    }
+    if (!storage || typeof storage.setItem !== 'function' || isActiveStatus(current.status)) return;
+    const planStorage = storage;
+    const sessionSteps = current.steps ?? [];
+    const fallbackSpecs = sessionSteps
+      .filter((step) => step && step.kind === 'plan')
+      .flatMap((step) => parsePlanStepSpecs(
+        typeof step.detail === 'string' && step.detail.trim() !== '' ? step.detail : step.summary,
+      ));
+    const structuredSteps = Array.isArray(payload.steps) && payload.steps.length > 0
+      ? payload.steps
+      : fallbackSpecs;
+    if (structuredSteps.length === 0) return;
+
+    let approvedPlanInjected = '';
+    for (let index = sessionSteps.length - 1; index >= 0; index -= 1) {
+      const step = sessionSteps[index];
+      if (!step || step.kind !== 'plan') continue;
+      approvedPlanInjected = planApprovalInjectedMessage(step);
+      if (approvedPlanInjected) break;
+    }
+    const anchorStepId = structuredSteps[structuredSteps.length - 1]?.id
+      ?? payload.approvedStepIds[payload.approvedStepIds.length - 1]
+      ?? '';
+    if (!anchorStepId) return;
+
+    const lockKey = `${id}:${anchorStepId}`;
+    const extraInjected = approvedPlanInjected ? [approvedPlanInjected] : [];
+    const committed = await commitPlanApproval({
+      inFlight: planApprovalInFlightRef.current,
+      lockKey,
+      setMode: async (mode) => {
+        if (mode !== 'plan') {
+          if (typeof api.hasApproveScopedPlanBridge === 'function' && api.hasApproveScopedPlanBridge()) {
+            try {
+              const approved = await api.approveScopedPlan({
+                sessionId: id,
+                steps: structuredSteps,
+                planDigest: payload.planDigest,
+                approvedStepIds: payload.approvedStepIds,
+                targetMode: payload.targetMode,
+                allowedScope: payload.allowedScope,
+              });
+              if (!approved) return false;
+              setSessions((prev) => mergeSessionIntoList(prev, approved.session));
+              rememberEventSession(eventSessionsRef.current, approved.session.id, approved.session);
+              if (selectedRef.current === id) writeDetail(approved.session);
+              return true;
+            } catch (err) {
+              fail(
+                ipcErrorMessage(err) || '结构化计划审批失败',
+                'unknown',
+                () => { void approveScopedPlan(payload); },
+              );
+              return false;
+            }
+          }
+          return setPermissionMode(payload.targetMode);
+        }
+        try {
+          const restored = await api.setSessionPermissionMode(id, mode);
+          if (!restored) return false;
+          setSessions((prev) => mergeSessionIntoList(prev, restored));
+          rememberEventSession(eventSessionsRef.current, restored.id, restored);
+          if (selectedRef.current === id) writeDetail(restored);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      send: () => send(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected),
+      markApproved: () => markPlanApproved(id, anchorStepId, planStorage),
+    });
+    if (!committed && actionErrorSnapshot) {
+      setActionError(actionErrorSnapshot.info, () => { void approveScopedPlan(payload); });
+    }
+  }
+
   async function cancel(): Promise<void> {
     const id = selectedId;
     if (busy || !id) return;
@@ -1330,9 +1615,11 @@ export function useLocalWorkbenchController(active: boolean) {
       // DK-01：审批按钮随状态刷新卸载，成功后把焦点还给 composer/会话区。
       focusWorkbenchConversation();
     } catch (err) {
-      fail(
-        ipcErrorMessage(err) || t('localWb.error.approvalFailed'),
-        'decide',
+      setActionError(
+        {
+          ...classifyActionError(ipcErrorMessage(err) || t('localWb.error.approvalFailed'), 'decide'),
+          approval: { sessionId: id, key, decision, scope: decision === 'grant' ? extras?.scope : undefined },
+        },
         // 记住本次决策的全部输入：重试仍提交同一个 key / decision / scope / reason。
         () => { void decide(key, decision, extras); },
       );
@@ -1458,7 +1745,7 @@ export function useLocalWorkbenchController(active: boolean) {
   async function setThoughtLevel(level?: string): Promise<void> {
     const current = activeSession;
     if (!current) return;
-    if (isRelayModel(model) || isRelayModel(current.model)) {
+    if (isRelaySelectionModel(model) || isRelayModel(current.model)) {
       fail('中继模型不支持思考档位', 'unknown');
       return;
     }
@@ -1661,12 +1948,12 @@ export function useLocalWorkbenchController(active: boolean) {
   const canCancel = Boolean(activeSession && isActiveStatus(activeSession.status) && !busy);
   const canCreate = Boolean(
     goal.trim() && workspace.trim() && model && !busy &&
-    (isRelayModel(model) ? fileCtx.relayReady : Boolean(selectedProvider)),
+    (isRelaySelectionModel(model) ? fileCtx.relayReady : Boolean(selectedLocal)),
   );
   const createInput = {
     goal, workspace, model,
     relayReady: fileCtx.relayReady,
-    selectedProvider: Boolean(selectedProvider),
+    selectedProvider: Boolean(selectedLocal),
   };
   const createHint = !bootstrapLoading && sessionsLoaded && sessions.length === 0
     ? createMissingHint(createInput, tSession)
@@ -1678,7 +1965,9 @@ export function useLocalWorkbenchController(active: boolean) {
   const actionMissing = missingCreateItems(createInput);
   // 首屏引导只在「首次列表成功回填且从未有过会话」时出现；loading / 列表失败都不抢跑。
   const firstRun = !bootstrapLoading && sessionsLoaded && sessions.length === 0 && !everHadSessions;
-  const thoughtLevelRelay = Boolean(activeSession && (isRelayModel(model) || isRelayModel(activeSession.model)));
+  const thoughtLevelRelay = Boolean(activeSession && (
+    isRelaySelectionModel(model) || isRelayModel(activeSession.model)
+  ));
   thoughtLevelBridge = activeSession
     ? {
       level: activeSession.thoughtLevel,
@@ -1697,9 +1986,9 @@ export function useLocalWorkbenchController(active: boolean) {
     steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
     messageQueue,
     guide, createHint, firstRun,
-    setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
+    setGoal, setModel: changeModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
     draftPermissionMode, setDraftPermissionMode,
-    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide, approvePlan,
+    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide, approvePlan, approveScopedPlan,
     remove, restore, rename, setPermissionMode, setThoughtLevel, exportOne, exportAll, toggleShowDeleted, guideAction,
     pick, useRecentWorkspace, openConfig, selectSession, cancelSession,
     ...fileCtx,

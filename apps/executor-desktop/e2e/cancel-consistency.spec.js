@@ -2,6 +2,7 @@
 // 目标：覆盖「单测全绿但真机坏」的取消竞态——stub 故意延迟规划响应，让真 UI
 // 点「取消」后仍有在途规划；观察窗口内 UI/落盘都必须保持 cancelled，
 // 不能被迟到的 succeeded 结论覆盖。
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

@@ -12,6 +12,9 @@
  * 捕获注册的 schema/handler，用 vi.fn() 替代 ApiCall，不起真实 HTTP。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 
@@ -19,6 +22,7 @@ import { registerTaskExecutionTools } from "../tools/task-execution";
 
 type ToolHandler = (
   args: Record<string, unknown>,
+  extra?: Record<string, unknown>,
 ) => Promise<{
   content: Array<{ type: string; text: string }>;
   isError?: boolean;
@@ -325,5 +329,125 @@ describe("get_execution schema（三个可选参数）", () => {
         String(bad),
       ).toThrow();
     }
+  });
+});
+
+describe("get_execution MCP notifications/progress (SDK 1.32)", () => {
+  it("waitSeconds>0 且存在 _meta.progressToken 时，每个轮询 tick 发出 notifications/progress", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    call
+      .mockResolvedValueOnce({
+        id: EXECUTION_ID,
+        status: "pending",
+      })
+      .mockResolvedValueOnce({
+        id: EXECUTION_ID,
+        status: "running",
+        startTime: "2026-01-01T00:00:00.000Z",
+      })
+      .mockResolvedValueOnce({
+        id: EXECUTION_ID,
+        status: "success",
+        duration: 2000,
+      });
+
+    const sendNotification = vi.fn().mockResolvedValue(undefined);
+    const pendingResult = tools.get("get_execution")!.handler(
+      { executionId: EXECUTION_ID, waitSeconds: 5 },
+      { _meta: { progressToken: "tok-42" }, sendNotification },
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    const body = parse(await pendingResult);
+
+    expect(body.status).toBe("success");
+    expect(sendNotification).toHaveBeenCalledTimes(2);
+    expect(sendNotification.mock.calls[0][0]).toEqual({
+      method: "notifications/progress",
+      params: {
+        progressToken: "tok-42",
+        progress: 1,
+        total: 5,
+        message: "status=running phase=running elapsedMs=1000",
+      },
+    });
+    expect(sendNotification.mock.calls[1][0]).toEqual({
+      method: "notifications/progress",
+      params: {
+        progressToken: "tok-42",
+        progress: 2,
+        total: 5,
+        message: "status=success phase=terminal elapsedMs=2000",
+      },
+    });
+  });
+
+  it("sendNotification 抛错时静默降级，不影响 get_execution 正常返回", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    call
+      .mockResolvedValueOnce({ id: EXECUTION_ID, status: "running" })
+      .mockResolvedValueOnce({ id: EXECUTION_ID, status: "success", duration: 1000 });
+
+    const sendNotification = vi
+      .fn()
+      .mockRejectedValue(new Error("client does not support progress"));
+    const pendingResult = tools.get("get_execution")!.handler(
+      { executionId: EXECUTION_ID, waitSeconds: 3 },
+      { _meta: { progressToken: 99 }, sendNotification },
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    const body = parse(await pendingResult);
+
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+    expect(body.status).toBe("success");
+  });
+
+  it("真实 MCP 协议往返：Client.callTool 带 onprogress 收到实时进度通知", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const liveCall = vi
+      .fn()
+      .mockResolvedValueOnce({ id: EXECUTION_ID, status: "running" })
+      .mockResolvedValueOnce({ id: EXECUTION_ID, status: "running" })
+      .mockResolvedValueOnce({ id: EXECUTION_ID, status: "success", duration: 2000 });
+
+    const server = new McpServer({ name: "exec-progress-e2e", version: "0.0.0" });
+    registerTaskExecutionTools(server, liveCall as never);
+    const [clientT, serverT] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverT);
+    const client = new Client({ name: "exec-progress-client", version: "0.0.0" });
+    await client.connect(clientT);
+
+    const progressEvents: Array<{ progress: number; total?: number; message?: string }> = [];
+    const callPromise = client.callTool(
+      {
+        name: "get_execution",
+        arguments: { executionId: EXECUTION_ID, waitSeconds: 5 },
+      },
+      undefined,
+      {
+        onprogress: (p) => {
+          progressEvents.push(p);
+        },
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    const res: any = await callPromise;
+
+    expect(JSON.parse(res.content[0].text).status).toBe("success");
+    expect(progressEvents).toHaveLength(2);
+    expect(progressEvents[0]).toMatchObject({ progress: 1, total: 5 });
+    expect(progressEvents[0].message).toContain("status=running");
+    expect(progressEvents[1]).toMatchObject({ progress: 2, total: 5 });
+    expect(progressEvents[1].message).toContain("status=success");
   });
 });

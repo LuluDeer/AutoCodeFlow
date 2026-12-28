@@ -32,6 +32,13 @@ export type WorkItemState =
  * 的对象记录，保证 ACL 只有一处事实源。`dedupe_key` 非空时按
  * `(employee_id, dedupe_key)` 部分唯一索引幂等。
  *
+ * Wave 38（W38-2）：补执行归属两列（`executed_by_session_id` /
+ * `executed_by_run_id`）——此前工作项只有 `employee_id`，「这张单是哪次执行
+ * 办的」不可答。两列都可空（NULL = 未执行 / 不是经由受管执行路径办理的），
+ * 由 `WorkItemService.transition` 在状态迁移时写；`runId` 口径是
+ * `agent_run.id`（一次具体执行行），不是 `orchestration_run.id`。
+ * 单列会被重试/换人覆盖：本列回答的是「最后一次」，完整明细不在这里。
+ *
  * 索引只在迁移 1790000000233 的 DDL 声明，实体不挂 `@Index`——与
  * `employee-clone.entity.ts` 同款取舍。
  */
@@ -56,6 +63,23 @@ export class WorkItem {
 
   @Column({ name: "budget_reservation_id", type: "uuid", nullable: true })
   budgetReservationId: string | null;
+
+  /**
+   * 最后一次执行该工作项的会话（`agent_session.id`）。
+   *
+   * 无 FK：会话行可被清理，工作项的历史事实不该被它拖住；只用于回指执行。
+   */
+  @Column({ name: "executed_by_session_id", type: "uuid", nullable: true })
+  executedBySessionId: string | null;
+
+  /**
+   * 最后一次执行该工作项的运行行（`agent_run.id`）。
+   *
+   * 无 FK（同上）；通常与 `executed_by_session_id` 一起写——但
+   * `agent_run.session_id` 可为 NULL（脚本节点），此时只有本列有值。
+   */
+  @Column({ name: "executed_by_run_id", type: "uuid", nullable: true })
+  executedByRunId: string | null;
 
   @Column({
     name: "policy_version",

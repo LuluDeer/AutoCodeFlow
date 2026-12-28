@@ -41,76 +41,77 @@ export default function StepFinish({
   ];
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="wizard-title text-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
-          {t('wizard.finish.title')}
-        </h1>
-        <p className="wizard-subtitle mt-1.5 text-sm text-fg-muted leading-relaxed">
-          {t('wizard.finish.subtitle')}
-        </p>
-      </div>
-
-      <div className="wizard-body flex flex-col gap-4">
-        <Card className="divide-y divide-border-subtle overflow-hidden bg-surface">
-          {summaryRows.map((row) => (
-            <div key={row.key} className="flex items-center justify-between gap-4 px-4 py-2.5 text-xs">
-              <span className="shrink-0 text-fg-muted">{row.label}</span>
-              <span className="truncate font-mono tabular-nums text-fg-primary">{row.value}</span>
-            </div>
-          ))}
-        </Card>
-
-        <div className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-surface">
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-fg-primary">{t('wizard.finish.autoRunTitle')}</div>
-              <div className="mt-0.5 text-xs text-fg-muted">{t('wizard.finish.autoRunDesc')}</div>
-            </div>
-            <Toggle
-              id="autoStartExecutor"
-              label={t('wizard.finish.autoRunTitle')}
-              checked={form.autoStartExecutor}
-              onChange={(v) => onChange('autoStartExecutor', v)}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-fg-primary">{t('wizard.finish.autoLaunchTitle')}</div>
-              <div className="mt-0.5 text-xs text-fg-muted">{t('wizard.finish.autoLaunchDesc')}</div>
-            </div>
-            <Toggle
-              id="autoStart"
-              label={t('wizard.finish.autoLaunchTitle')}
-              checked={form.autoStart}
-              onChange={(v) => onChange('autoStart', v)}
-            />
-          </div>
+    <>
+      <div className="wizard-scroll">
+        <div>
+          <h1 className="wizard-title text-ui-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
+            {t('wizard.finish.title')}
+          </h1>
+          <p className="wizard-subtitle mt-1.5 text-ui-caption text-fg-muted leading-relaxed">
+            {t('wizard.finish.subtitle')}
+          </p>
         </div>
 
-        <Card className="flex flex-col gap-2 bg-subtle/30 p-3.5 text-xs text-fg-muted">
-          <div className="flex items-center gap-2">
-            <Monitor className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
-            <span>{t('wizard.finish.aftercare1')}</span>
+        <div className="wizard-body flex flex-col gap-4">
+          <Card className="divide-y divide-border-subtle overflow-hidden bg-surface">
+            {summaryRows.map((row) => (
+              <div key={row.key} className="flex items-baseline justify-between gap-4 px-4 py-2 text-ui-sm">
+                <span className="shrink-0 text-fg-muted">{row.label}</span>
+                <span className="min-w-0 select-text text-right font-mono tabular-nums text-fg-primary">{row.value}</span>
+              </div>
+            ))}
+          </Card>
+
+          <div className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-surface">
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-fg-primary">{t('wizard.finish.autoRunTitle')}</div>
+                <div className="mt-0.5 text-xs text-fg-muted">{t('wizard.finish.autoRunDesc')}</div>
+              </div>
+              <Toggle
+                id="autoStartExecutor"
+                label={t('wizard.finish.autoRunTitle')}
+                checked={form.autoStartExecutor}
+                onChange={(v) => onChange('autoStartExecutor', v)}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-fg-primary">{t('wizard.finish.autoLaunchTitle')}</div>
+                <div className="mt-0.5 text-xs text-fg-muted">{t('wizard.finish.autoLaunchDesc')}</div>
+              </div>
+              <Toggle
+                id="autoStart"
+                label={t('wizard.finish.autoLaunchTitle')}
+                checked={form.autoStart}
+                onChange={(v) => onChange('autoStart', v)}
+              />
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Activity className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
-            <span>{t('wizard.finish.aftercare2')}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Clock className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
-            <span>{t('wizard.finish.aftercare3')}</span>
-          </div>
-        </Card>
+
+          <Card className="flex flex-col gap-2 bg-subtle/30 p-3.5 text-xs text-fg-muted">
+            <div className="flex items-center gap-2">
+              <Monitor className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
+              <span>{t('wizard.finish.aftercare1')}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Activity className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
+              <span>{t('wizard.finish.aftercare2')}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Clock className="size-3.5 shrink-0 text-fg-secondary" aria-hidden="true" />
+              <span>{t('wizard.finish.aftercare3')}</span>
+            </div>
+          </Card>
+        </div>
+
+        {error && (
+          <InlineNotice tone="danger" role="alert" tabIndex={-1} className="wizard-error">
+            {error}
+          </InlineNotice>
+        )}
       </div>
-
-      {error && (
-        <InlineNotice tone="danger" role="alert" className="wizard-error">
-          {error}
-        </InlineNotice>
-      )}
-
-      <div className="wizard-actions flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
+      <div className="wizard-actions flex items-center justify-between gap-2 border-t border-border-subtle">
         <Button variant="secondary" onClick={onBack} disabled={saving}>
           <ChevronLeft className="size-4" aria-hidden="true" />
           {t('wizard.back')}
@@ -126,6 +127,6 @@ export default function StepFinish({
           )}
         </Button>
       </div>
-    </div>
+    </>
   );
 }

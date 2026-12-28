@@ -507,6 +507,8 @@ const HEARTBEAT_OWNED_COLUMNS = [
   // 采纳点在下方 taskSandbox 三态采纳段（非数值指标，不进 metricsWhitelist）；
   // 登记在这里才能进最终 patch —— 漏登记 = 上报落不了库，本项直接失效。
   "taskSandbox",
+  "logRetentionDays",
+  "oldestLogAt",
 ] as const;
 
 /** 心跳白名单列名(见 HEARTBEAT_OWNED_COLUMNS 的逐列依据)。 */
@@ -4133,6 +4135,8 @@ export class ExecutorService implements OnModuleInit {
       // 旧执行器未上报，两侧执行器都恒发该键）。取值域只有 '' 与 'bwrap'，
       // 三态采纳与非法值 fail-safe 见下方 taskSandbox 采纳段。
       taskSandbox?: string | null;
+      logRetentionDays?: number | null;
+      oldestLogAt?: string | Date | null;
     },
   ) {
     // ADR-017 阶段 3：身份解析——**指纹优先**（稳定安装身份），`address` 兜底。
@@ -4351,6 +4355,8 @@ export class ExecutorService implements OnModuleInit {
       // 摘出，走下方的三态采纳段（它需要取值域校验，落进通用数值环会被
       // writableMetrics 的类型面拒绝，也拿不到非法值 warn）。
       taskSandbox,
+      logRetentionDays: _lrd,
+      oldestLogAt: _ola,
       ...metricValues
     } = metrics;
     if (didRestart) {
@@ -4802,11 +4808,21 @@ export class ExecutorService implements OnModuleInit {
    * Round16：`visibleIds` 是 HTTP 层算出的**绑定设备 id 集合**；null/undefined
    * = 不按归属收口（ADMIN / 内部调用逐字节走旧路径）。空数组 fail-closed。
    */
-  findAll(visibleIds?: readonly string[] | null) {
+  findAll(
+    visibleIds?: readonly string[] | null,
+    opts?: { orderBy?: "createdAt" | "lastHeartbeat" },
+  ) {
     // Cap the result set: an admin UI listing does not need every historical executor.
     // Use pagination if the UI needs more — the ExecutorListPage supports filters/search.
     // 上限值经 EXECUTOR_LIST_LIMIT 导出并由 getRuntimeConfig() 回传前端，
     // 超限时 UI 显示 "仅显示前 N / 共 M 台"（P3-9，不再静默截断）。
+    //
+    // W43-F：?mine=1 视图按 lastHeartbeat DESC，以 id DESC 作稳定二级排序键
+    // （同心跳时间戳/NULL 之间不抖动）；默认视图仍按 createdAt DESC。
+    const order =
+      opts?.orderBy === "lastHeartbeat"
+        ? { lastHeartbeat: "DESC" as const, id: "DESC" as const }
+        : { createdAt: "DESC" as const };
     //
     // UI-17: 逐行计算 versionCompliant（EXE-VER-1 门禁 EXECUTOR_MIN_VERSION 的
     // 读面投影）——执行器版本存于 register/心跳，下限在中心端配置，合规态是
@@ -4820,15 +4836,13 @@ export class ExecutorService implements OnModuleInit {
         versionCompliant: isVersionCompliant(e.executorVersion, minVersion),
       }));
     if (visibleIds === null || visibleIds === undefined) {
-      return this.repo
-        .find({ order: { createdAt: "DESC" }, take: EXECUTOR_LIST_LIMIT })
-        .then(project);
+      return this.repo.find({ order, take: EXECUTOR_LIST_LIMIT }).then(project);
     }
     if (!visibleIds.length) return Promise.resolve([]);
     return this.repo
       .find({
         where: { id: In([...visibleIds]) },
-        order: { createdAt: "DESC" },
+        order,
         take: EXECUTOR_LIST_LIMIT,
       })
       .then(project);
@@ -5001,6 +5015,7 @@ export class ExecutorService implements OnModuleInit {
       tags?: string[] | null;
       description?: string | null;
       maxConcurrentTasks?: number | null;
+      ownerNote?: string | null;
     },
   ): Promise<Executor> {
     // R37-A4：PATCH 元数据与 register 同口径（simple-array 禁逗号、字节上限、
@@ -5018,12 +5033,17 @@ export class ExecutorService implements OnModuleInit {
     const patch: Partial<
       Pick<
         Executor,
-        "groupName" | "tags" | "description" | "maxConcurrentTasks"
+        | "groupName"
+        | "tags"
+        | "description"
+        | "maxConcurrentTasks"
+        | "ownerNote"
       >
     > = {};
     if (data.groupName !== undefined) patch.groupName = data.groupName;
     if (data.tags !== undefined) patch.tags = data.tags;
     if (data.description !== undefined) patch.description = data.description;
+    if (data.ownerNote !== undefined) patch.ownerNote = data.ownerNote;
     if (data.maxConcurrentTasks !== undefined) {
       // A-5（执行器域审计 P3）：管理台 PATCH 的容量上限必须过与 register/
       // heartbeat 相同的 1..10000 整数闸（isAdoptableMaxConcurrentTasks 先例）

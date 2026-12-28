@@ -73,6 +73,50 @@ export function parseJwtExpiresIn(raw: string | undefined): number {
   return ms;
 }
 
+/** Redis Sentinel / Cluster 节点地址。 */
+export interface RedisEndpoint {
+  host: string;
+  port: number;
+}
+
+/**
+ * 解析逗号分隔的 `host:port` 列表（`REDIS_SENTINEL_HOSTS` / `REDIS_CLUSTER_NODES`）。
+ *
+ * 支持 `host:port`（IPv4 / 主机名）与 `[::1]:port`（IPv6）；端口须为 1~65535 整数。
+ * 防御性校验：非法条目逐条丢弃（单条手滑不让整台控制面启动失败），
+ * 未设置 / 空串 / 全部非法 → `undefined`（视为未配置，不触发拓扑切换）。
+ */
+export function parseRedisEndpointList(
+  raw: string | undefined,
+): RedisEndpoint[] | undefined {
+  if (typeof raw !== "string") return undefined;
+  const endpoints: RedisEndpoint[] = [];
+  for (const part of raw.split(",")) {
+    const item = part.trim();
+    if (!item) continue;
+    let host = "";
+    let portRaw = "";
+    if (item.startsWith("[")) {
+      const match = /^\[([0-9a-fA-F:.%]+)\]\s*:\s*(\S+)$/.exec(item);
+      if (!match) continue;
+      host = match[1];
+      portRaw = match[2];
+    } else {
+      const colon = item.indexOf(":");
+      if (colon <= 0 || item.indexOf(":", colon + 1) !== -1) continue;
+      host = item.slice(0, colon).trim();
+      portRaw = item.slice(colon + 1).trim();
+    }
+    if (!host || !/^\d+$/.test(portRaw)) continue;
+    // 拒绝非主机名字符（URL/凭据/空白混入如 `evil.com/path`、`user@host`）
+    if (/[\s/@?#]/.test(host)) continue;
+    const port = Number(portRaw);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+    endpoints.push({ host, port });
+  }
+  return endpoints.length > 0 ? endpoints : undefined;
+}
+
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
  *
@@ -398,6 +442,11 @@ export default () => ({
     tls: process.env.REDIS_TLS === "true",
     tlsRejectUnauthorized:
       process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== "false",
+    // R51 / W14-1：个人自动化冷却窗可选 Redis 拓扑（未配置 = undefined = 单节点）。
+    // 消费方优先级：clusterNodes > sentinelHosts > 单节点（其它消费者不受影响）。
+    sentinelHosts: parseRedisEndpointList(process.env.REDIS_SENTINEL_HOSTS),
+    sentinelName: process.env.REDIS_SENTINEL_NAME?.trim() || "mymaster",
+    clusterNodes: parseRedisEndpointList(process.env.REDIS_CLUSTER_NODES),
   },
   // ARCH-001: CORS 显式白名单 —— 优先 CORS_ALLOWED_ORIGINS，兼容旧的 CORS_ORIGINS。
   // 为空时仅开发环境默认放行 http://localhost:* / http://127.0.0.1:*（见 main.ts）；
@@ -480,6 +529,17 @@ export default () => ({
       process.env.AGENT_OBSERVATION_TIMEOUT_MS || "5000",
       10,
     ),
+    // Wave 18（W18-core）：子代理并发闸门与超时回收的配置源。
+    subagent: {
+      maxConcurrent: parseInt(
+        process.env.AGENT_SUBAGENT_MAX_CONCURRENT || "5",
+        10,
+      ),
+      timeoutMs: parseInt(
+        process.env.AGENT_SUBAGENT_TIMEOUT_MS || "900000",
+        10,
+      ),
+    },
     // R279：收件箱「Agent 会话失败」小节的统计窗口（小时，默认 24）。
     // 为什么必须有窗口：收件箱是「今天要处理的」，不是全 history；无窗口时徽标
     // 会随部署时长无限增大 ⇒ 运营学会忽略它（判据见
@@ -546,6 +606,35 @@ export default () => ({
       const n = parseInt(process.env.AGENT_MEDIA_RETENTION_DAYS || "7", 10);
       return Number.isFinite(n) && n > 0 ? n : 7;
     })(),
+  },
+  // Phase 3 最小主动闭环（数字员工主动汇报）：频率上限的唯一配置源。
+  //
+  // 默认「同一用户同一员工 24 小时内最多 1 条」——即计划 REV-03 的「每日一次 +
+  // 异常即时」。异常即时类（工作项失败 / 预算超限 / 服务时限超时 / 审批逾期）
+  // 默认**不**绕过上限；urgentBypass 是运营可调的加速档，不是默认行为。
+  //
+  // 非法值（空串 / NaN / ≤0）一律回落默认，消费侧（EmployeeProactiveReportService
+  // 的 resolveLimits）也独立再兜一次——本层只做 env → 配置映射，不在启动期抛错
+  // （与 mediaRetentionDays 同款形态）。
+  employee: {
+    proactive: {
+      enabled: process.env.EMPLOYEE_PROACTIVE_ENABLED !== "false",
+      windowHours: (() => {
+        const n = parseInt(
+          process.env.EMPLOYEE_PROACTIVE_WINDOW_HOURS || "24",
+          10,
+        );
+        return Number.isFinite(n) && n > 0 ? n : 24;
+      })(),
+      maxPerWindow: (() => {
+        const n = parseInt(
+          process.env.EMPLOYEE_PROACTIVE_MAX_PER_WINDOW || "1",
+          10,
+        );
+        return Number.isFinite(n) && n > 0 ? n : 1;
+      })(),
+      urgentBypass: process.env.EMPLOYEE_PROACTIVE_URGENT_BYPASS === "true",
+    },
   },
   // ARCH-31（2026-09-13）: 事件订阅 webhook 出站私网豁免（订阅创建/更新校验
   // 与 outbox 派发前复核共用此开关）。默认 false 零行为变化。
@@ -1092,6 +1181,10 @@ export default () => ({
     // 探测路径，缺省由 health.service 回落 process.cwd()（admin-api 的
     // 日志与上传产物落盘处，即真正会被写满的那块盘）。
     diskCheckPath: process.env.HEALTH_DISK_CHECK_PATH || undefined,
+  },
+  // W17-1 统一职责分离：自批拦截策略（enforce 阻断 / warn 只审计）。
+  sod: {
+    selfApproval: process.env.SOD_SELF_APPROVAL ?? "enforce",
   },
 });
 

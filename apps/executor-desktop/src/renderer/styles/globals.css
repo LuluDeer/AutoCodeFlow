@@ -47,8 +47,8 @@
   --bg-subtle: #f1f2f5;
   --bg-muted: #e5e7eb;
 
-  /* 桌面工作台语义表面：外框 #eceef2 与独立圆角面板 #ffffff 形成清晰浮岛对比 */
-  --surface-sidebar: #eceef2;
+  /* 桌面工作台语义表面：外框 #eceef2、侧栏柔雾 #f1f3f7、独立面板 #ffffff 层次分明 */
+  --surface-sidebar: #f1f3f7;
   --surface-header: #ffffff;
   --surface-panel: #ffffff;
   --surface-card: #f8f9fb;
@@ -59,7 +59,7 @@
   --surface-input: #ffffff;
   --surface-input-focused: #ffffff;
 
-  --border-subtle: rgba(15, 23, 42, 0.07);
+  --border-subtle: rgba(15, 23, 42, 0.08);
   --border-default: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(15, 23, 42, 0.2);
 
@@ -83,8 +83,8 @@
   --warning-soft: rgba(217, 119, 6, 0.1);
   --danger: #b91c1c;
   --danger-soft: rgba(220, 38, 38, 0.09);
-  --info: #2563eb;
-  --info-soft: rgba(37, 99, 235, 0.09);
+  --info: #1d4ed8;
+  --info-soft: rgba(29, 78, 216, 0.09);
 
   /* 实色状态面（bg-success / bg-warning / bg-danger）上的前景 */
   --on-success: #ffffff;
@@ -109,8 +109,14 @@
   --font-sans: "Fira Sans", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "Fira Code", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
-  /* 动态 UI 字阶基准（默认 14px，支持用户按偏好缩放） */
+  /* 动态 UI 字阶基准（默认 14px，支持用户按偏好缩放 12–18px；最小字阶设 11px/11.5px 保护下限） */
   --ui-font-size: 14px;
+  --ui-text-xl: calc(var(--ui-font-size) + 6px);
+  --ui-text-lg: calc(var(--ui-font-size) + 2px);
+  --ui-text-base: var(--ui-font-size);
+  --ui-text-caption: calc(var(--ui-font-size) - 1px);
+  --ui-text-sm: max(11.5px, calc(var(--ui-font-size) - 2px));
+  --ui-text-xs: max(11px, calc(var(--ui-font-size) - 2.5px));
 
   /* 字阶：12 辅助/徽章 · 13 控件/列表/chrome · 14 对话正文 · 16 小节标题 · 20 页头标题 · 24 指标/空态标题 */
   --text-xs: 12px;
@@ -131,6 +137,19 @@
   --space-6: 24px;
   --space-8: 32px;
 
+  /*
+   * 控件高度：刻意使用绝对 px，不跟随根字号。
+   * 本文件在 html/body 上设了 13px 根字号，Tailwind v4 的 --spacing 默认 0.25rem
+   * 会跟着缩成 3.25px，导致 h-6=19.5px、h-7=22.75px，控件被字阶缩放压扁。
+   * 这里只收口「可交互控件的高度下限」；padding/gap/圆角仍走既有 spacing 刻度，
+   * 避免一次改动让全站间距重排。
+   */
+  --control-h-xs: 24px;
+  --control-h-sm: 28px;
+  --control-h-md: 32px;
+  --control-h-lg: 36px;
+  --control-h-icon: 24px;
+
   /* 圆角：卡片 12 · 控件/按钮/输入 8 · 小控件 6 · 代码块 8 · 胶囊全圆；内层圆角 ≤ 外层 */
   --radius-card: 12px;
   --radius-control: 8px;
@@ -149,24 +168,24 @@
 [data-theme="dark"] {
   --focus-ring: #818cf8;
 
-  /* 暗色相邻面明度差清晰：浮岛外框 #0b0c0f → 独立圆角面板 #16181d */
+  /* 暗色相邻面明度差清晰：应用底 #0b0c0f → 侧栏 #0f1116 → 独立面板 #15171d → 卡片 #1c1f27；输入框下沉 #12141a */
   --bg-app: #0b0c0f;
-  --bg-surface: #16181d;
+  --bg-surface: #15171d;
   --bg-elevated: #1e2128;
   --bg-subtle: #232732;
   --bg-muted: #2c313e;
 
   /* 桌面工作台语义表面（Dark）：深邃沉稳、独立面板浮岛边界清晰 */
-  --surface-sidebar: #0b0c0f;
-  --surface-header: #16181d;
-  --surface-panel: #16181d;
-  --surface-card: #1d2027;
+  --surface-sidebar: #0f1116;
+  --surface-header: #15171d;
+  --surface-panel: #15171d;
+  --surface-card: #1c1f27;
   --surface-card-selected: #252934;
   --surface-popover: #1f222b;
-  --surface-menu: #1d2027;
+  --surface-menu: #1c1f27;
   --surface-menu-hover: rgba(255, 255, 255, 0.07);
-  --surface-input: #1b1e25;
-  --surface-input-focused: #20242d;
+  --surface-input: #12141a;
+  --surface-input-focused: #161922;
 
   --border-subtle: rgba(255, 255, 255, 0.09);
   --border-default: rgba(255, 255, 255, 0.15);
@@ -267,6 +286,20 @@
   --radius-control: var(--radius-control);
   --radius-sm: var(--radius-sm);
   --radius-code: var(--radius-code);
+  --radius-pill: 9999px;
+
+  /* 控件高度主题视图：值单源在 :root；这里只做别名映射，工具类用 min-h-[var(--control-h-*)] 读绝对值 */
+  --control-size-xs: var(--control-h-xs);
+  --control-size-sm: var(--control-h-sm);
+  --control-size-md: var(--control-h-md);
+  --control-size-lg: var(--control-h-lg);
+  --control-size-icon: var(--control-h-icon);
+
+  --shadow-2xs: var(--shadow-2xs);
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
 
   --duration-fast: var(--motion-fast);
   --duration-base: var(--motion-base);
@@ -363,28 +396,101 @@
 
 /* 标准动态 UI 字阶（基于 --ui-font-size 派生，供所有工作台组件统一使用） */
 .text-ui-xl {
-  font-size: calc(var(--ui-font-size) + 6px);
+  font-size: var(--ui-text-xl);
   line-height: 1.3;
 }
 .text-ui-lg {
-  font-size: calc(var(--ui-font-size) + 2px);
+  font-size: var(--ui-text-lg);
   line-height: 1.35;
 }
 .text-ui-base {
-  font-size: var(--ui-font-size);
+  font-size: var(--ui-text-base);
   line-height: 1.5;
 }
 .text-ui-caption {
-  font-size: calc(var(--ui-font-size) - 1px);
+  font-size: var(--ui-text-caption);
   line-height: 1.45;
 }
 .text-ui-sm {
-  font-size: calc(var(--ui-font-size) - 2px);
+  font-size: var(--ui-text-sm);
   line-height: 1.4;
 }
 .text-ui-xs {
-  font-size: calc(var(--ui-font-size) - 3px);
+  font-size: var(--ui-text-xs);
   line-height: 1.35;
+}
+
+/* NativeSelect 自定义精修下拉箭头（保留单节点 <select> 语义与暗色下拉项适配） */
+.acf-native-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23525866' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px 14px;
+}
+[data-theme="dark"] .acf-native-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a8acbd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.acf-native-select option {
+  background-color: var(--surface-popover);
+  color: var(--fg-primary);
+}
+
+/* Shared @autocodeflow/workbench-ui WorkbenchEmptyState 桌面端原生空态样式 */
+.wb-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 440px;
+  padding: 20px 24px;
+  text-align: center;
+  color: var(--fg-muted);
+}
+.wb-empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-subtle);
+  color: var(--fg-muted);
+  box-shadow: var(--shadow-xs);
+}
+.wb-empty-state-icon > svg {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.wb-empty-state-title {
+  margin: 0;
+  font-size: var(--ui-text-lg);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--fg-primary);
+}
+.wb-empty-state-description {
+  margin: 0;
+  max-width: 360px;
+  font-size: var(--ui-text-sm);
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+.wb-empty-state-action,
+.wb-empty-state-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 /* 图标 + 文字的光学居中：Fira Sans 的 line box 上下留白不对称，11–13px 文字的字形中心
@@ -484,7 +590,7 @@
   flex-shrink: 0;
   min-width: 28px;
   text-align: right;
-  color: var(--fg-subtle);
+  color: var(--log-dim);
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
@@ -534,15 +640,52 @@
   width: 20px;
   height: 20px;
   border-radius: var(--radius-sm);
-  color: var(--fg-muted);
+  color: var(--log-dim);
   cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 .log-line-tool:hover {
-  background: var(--bg-subtle);
-  color: var(--fg-primary);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--log-fg);
+}
+.log-line-tool.is-ok {
+  color: var(--log-info);
+}
+.log-line-tool.is-err {
+  color: var(--log-error);
+}
+.log-mark {
+  border-radius: 2px;
+  padding: 0 2px;
+  background: color-mix(in srgb, var(--log-warn) 35%, transparent);
+  color: var(--log-fg);
+}
+.log-line.log-highlight {
+  background: color-mix(in srgb, var(--focus-ring) 25%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-ring) 55%, transparent);
+}
+.log-line.log-trace-block {
+  border-left: 2px solid color-mix(in srgb, var(--focus-ring) 45%, transparent);
+  padding-left: 10px;
+}
+@keyframes log-line-arrive {
+  from {
+    background: color-mix(in srgb, var(--log-info) 24%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+.log-line.log-line-arrive {
+  animation: log-line-arrive 2s var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .log-line.log-line-arrive {
+    animation: none;
+  }
   *,
   *::before,
   *::after {
@@ -562,25 +705,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .wb-search-overlay-icon { animation: none; }
-}
-
-/* 工作台会话行：标题默认单行省略；悬浮在溢出时来回滚动看全文。 */
-.wb-session-title-text {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wb-session-row:hover .wb-session-title-text {
-  max-width: none;
-  text-overflow: clip;
-  animation: wb-session-title-scroll 4.8s linear infinite alternate;
-}
-@keyframes wb-session-title-scroll {
-  0%, 12% { transform: translateX(0); }
-  88%, 100% { transform: translateX(var(--wb-session-title-shift, 0px)); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wb-session-row:hover .wb-session-title-text { animation: none; }
 }

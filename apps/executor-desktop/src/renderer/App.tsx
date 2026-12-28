@@ -1,8 +1,17 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（MainWindow@L347 函数体 320 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import React, { useEffect, useRef, useState } from 'react';
 import { TooltipProvider } from './ui';
 import { ToastProvider } from './components/feedback/ToastProvider';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
 import { drainPendingWorkbenchFocus, requestWorkbenchFocus } from './local-agent/workbench-focus-pending';
+import { drainPendingEmployeePopoutOpen, queueEmployeePopoutOpen } from './employee/employee-popout';
+import QuickAskOverlay from './pages/QuickAskOverlay';
+import { isQuickAskRouteHash, subscribeQuickAskExpand } from './quick-ask-api';
+import {
+  requestEmployeePrefill,
+  requestOpenWorkstationPlaybooks,
+  requestWorkbenchPrefill,
+} from './components/shell/desktop-workstation-events';
 import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
@@ -23,6 +32,7 @@ import {
 import {
   NAV_ITEMS,
   NARROW_SIDEBAR_MAX,
+  SIDEBAR_TAB_ORDER,
   SIDEBAR_WIDTH,
   TAB_ORDER,
   clampSidebarWidth,
@@ -34,6 +44,7 @@ import {
 } from './components/shell/nav';
 import type { ShellChromeValue } from './components/shell/ShellChromeContext';
 import { resolveGlobalShortcut } from './shortcuts/workbench-shortcuts';
+import { dispatchEmployeeShortcut } from './shortcuts/employee-shortcuts';
 import {
   loadShortcutBindings,
   SHORTCUT_CHANGED_EVENT,
@@ -112,6 +123,11 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  // W42 DESK-1：快捷提问窗路由（独立的 frameless 窗口加载 #quick-ask）。
+  if (isQuickAskRouteHash(hash)) {
+    return <QuickAskOverlay />;
+  }
 
   if (hash === 'wizard') {
     return (
@@ -262,6 +278,14 @@ function useAppWindowGlobalShortcuts(
             document.querySelector<HTMLButtonElement>('[data-testid="wb-new-session"]')?.click();
           });
           break;
+        case 'employee-inbox':
+        case 'employee-last':
+        case 'employee-new-session':
+          // C10：App 只切页签；员工/会话状态由 EmployeeModule 通过 DOM 事件处理
+          // （acf:employee-shortcut，detail.action 为当前动作）。
+          current.selectTab('employee');
+          dispatchEmployeeShortcut(action);
+          break;
         default: {
           const idx = Number(action.slice(-1)) - 1;
           const next = TAB_ORDER[idx];
@@ -293,13 +317,27 @@ function useAppTabSwitchListener(setTab: (tab: Tab) => void): void {
           });
         });
       }
+      if (detail.tab === 'employee' && detail.employeeSessionId) {
+        // C12：独立窗口（与主窗的托盘/快捷键深链）定位到具体员工会话。与 R24 同形态：
+        // 先入队再双帧补发，EmployeeModule 的监听注册完成才派发，冷启动不丢。
+        queueEmployeePopoutOpen({
+          sessionId: detail.employeeSessionId,
+          employeeId: detail.employeeId,
+        });
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            drainPendingEmployeePopoutOpen();
+          });
+        });
+      }
     };
     window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
     return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
   }, []);
 }
 
-// 工作台已独立为顶部模式切换，执行器侧栏不再重复放一个「工作台」入口。
+// 工作台与数字员工已独立为顶部模式切换（ADR-054 三模式），执行器侧栏不再重复放入口；
+// 两者同属 workspace 组，不进执行器导航分组。tab 持久化/深链走 TAB_ORDER 白名单，旧值兼容。
 const mainNavGroups: { key: NavItem['group']; items: NavItem[] }[] = [
   { key: 'runtime', items: NAV_ITEMS.filter((i) => i.group === 'runtime') },
   { key: 'resource', items: NAV_ITEMS.filter((i) => i.group === 'resource') },
@@ -418,6 +456,46 @@ function MainWindow() {
   useAppWindowGlobalShortcuts(globalShortcutStateRef, shortcutBindingsRef, setPaletteOpen, setManualOverride);
   useAppWindowDaemonStatus(setDaemonOnline);
   useAppTabSwitchListener(setTab);
+  // W42 DESK-1 & P1 #3：快捷提问窗「在主工作台打开」/ 通用页签与剧本展开通知（切页签 + 剧本弹窗 + 定位会话 + 预填提示词）。
+  useEffect(
+    () =>
+      subscribeQuickAskExpand((detail) => {
+        const prompt = typeof detail.prompt === 'string' ? detail.prompt.trim() : '';
+        const nextTab: Tab =
+          detail.tab ?? (detail.target === 'employee' ? 'employee' : 'workbench');
+        setTab(nextTab);
+        if (detail.playbookId) {
+          requestOpenWorkstationPlaybooks({ playbookId: detail.playbookId });
+        }
+        if (nextTab === 'employee') {
+          if (detail.sessionId) {
+            queueEmployeePopoutOpen({
+              sessionId: detail.sessionId,
+              ...(detail.employeeId ? { employeeId: detail.employeeId } : {}),
+            });
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => drainPendingEmployeePopoutOpen());
+            });
+          }
+          if (prompt && !detail.playbookId) {
+            requestEmployeePrefill({ prompt, source: 'quick-ask' });
+          }
+          return;
+        }
+        if (nextTab === 'workbench') {
+          if (detail.sessionId) {
+            requestWorkbenchFocus(detail.sessionId);
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
+            });
+          }
+          if (prompt && !detail.playbookId) {
+            requestWorkbenchPrefill({ prompt, source: 'quick-ask' });
+          }
+        }
+      }),
+    [setTab],
+  );
 
   function toggleMaximize() {
     const action = window.electronAPI?.toggleMaximizeWindow;
@@ -463,16 +541,23 @@ function MainWindow() {
   }
 
   const onNavKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = TAB_ORDER.indexOf(tab);
+    const targetId = e.target instanceof HTMLElement
+      ? e.target.closest<HTMLElement>('[role="tab"]')?.id
+      : undefined;
+    const focusedTab = targetId
+      ? SIDEBAR_TAB_ORDER.find((key) => `${key}-tab` === targetId)
+      : undefined;
+    const currentTab = focusedTab ?? (SIDEBAR_TAB_ORDER.includes(tab) ? tab : SIDEBAR_TAB_ORDER[0]);
+    const idx = SIDEBAR_TAB_ORDER.indexOf(currentTab);
     let next: Tab | null = null;
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      next = TAB_ORDER[(idx + 1) % TAB_ORDER.length];
+      next = SIDEBAR_TAB_ORDER[(idx + 1) % SIDEBAR_TAB_ORDER.length];
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      next = TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length];
+      next = SIDEBAR_TAB_ORDER[(idx - 1 + SIDEBAR_TAB_ORDER.length) % SIDEBAR_TAB_ORDER.length];
     } else if (e.key === 'Home') {
-      next = TAB_ORDER[0];
+      next = SIDEBAR_TAB_ORDER[0];
     } else if (e.key === 'End') {
-      next = TAB_ORDER[TAB_ORDER.length - 1];
+      next = SIDEBAR_TAB_ORDER[SIDEBAR_TAB_ORDER.length - 1];
     }
     if (next) {
       e.preventDefault();

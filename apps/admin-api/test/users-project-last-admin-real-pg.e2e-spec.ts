@@ -29,6 +29,10 @@
 import { randomUUID } from "node:crypto";
 import { DataSource } from "typeorm";
 import { User } from "../src/modules/users/entities/user.entity";
+import { UserOffboardingReport } from "../src/modules/users/offboarding/entities/user-offboarding-report.entity";
+import { ImIdentity } from "../src/modules/im-identity/entities/im-identity.entity";
+import { AppAuthorization } from "../src/modules/app-authorizations/entities/app-authorization.entity";
+import { UserCredential } from "../src/modules/user-credentials/entities/user-credential.entity";
 import { RefreshToken } from "../src/modules/auth/entities/refresh-token.entity";
 import { ApiKey } from "../src/modules/api-keys/entities/api-key.entity";
 import { ProjectMember } from "../src/modules/project/entities/project-member.entity";
@@ -195,6 +199,10 @@ beforeAll(async () => {
       Node,
       EmployeeGrant,
       AgentThread,
+      UserCredential,
+      AppAuthorization,
+      ImIdentity,
+      UserOffboardingReport,
     ],
     synchronize: false,
     extra: { max: 4, options: `-c search_path=${SCHEMA},public` },
@@ -217,12 +225,81 @@ beforeAll(async () => {
       "sessionVersion" integer NOT NULL DEFAULT 0,
       "lastTotpCounter" integer NULL,
       "oidcSub" varchar(255) NULL,
+      "department" varchar(128) NULL,
       "createdAt" timestamp NOT NULL DEFAULT now(),
       "updatedAt" timestamp NOT NULL DEFAULT now()
     )
   `);
 
   // 以下为本 spec 触及的最小列集（只用于同事务回收 / 离职四类写的断言）。
+  // R39/R254/R255/R264/R104：UserOffboardingService 同事务撤销的四类表 + 报告表。
+  await db.query(`
+    CREATE TABLE "app_clients" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "ownerUserId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE
+    )
+  `);
+  await db.query(`
+    CREATE TABLE "app_authorizations" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "appClientId" uuid NOT NULL,
+      "userId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "scopes" text[] NOT NULL DEFAULT '{}',
+      "scopeFingerprint" varchar(64) NOT NULL DEFAULT '0000000000000000000000000000000000000000000000000000000000000000',
+      "accessTokenHash" varchar(64) NULL,
+      "accessTokenExpiresAt" timestamptz NULL,
+      "grantedAt" timestamptz NOT NULL DEFAULT now(),
+      "expiresAt" timestamptz NULL,
+      "revokedAt" timestamptz NULL,
+      "lastUsedAt" timestamptz NULL,
+      "createdAt" timestamptz NOT NULL DEFAULT now(),
+      "updatedAt" timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.query(`
+    CREATE TABLE "user_credentials" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "userId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "providerKey" varchar(64) NOT NULL,
+      "label" varchar(64) NOT NULL,
+      "kind" varchar(16) NOT NULL,
+      "payloadEnc" jsonb NOT NULL,
+      "scopes" text[] NULL,
+      "expiresAt" timestamptz NULL,
+      "refreshState" varchar(16) NOT NULL DEFAULT 'none',
+      "version" integer NOT NULL DEFAULT 1,
+      "revokedAt" timestamptz NULL,
+      "revokeReason" varchar(200) NULL,
+      "lastUsedAt" timestamptz NULL,
+      "createdBy" varchar(64) NOT NULL DEFAULT 'test',
+      "createdAt" timestamptz NOT NULL DEFAULT now(),
+      "updatedAt" timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.query(`
+    CREATE TABLE "im_identities" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "platform" varchar(16) NOT NULL,
+      "imSenderId" varchar(128) NOT NULL,
+      "platformUserId" int,
+      "projectId" varchar,
+      "projectRole" varchar(16),
+      "verified" boolean NOT NULL DEFAULT false,
+      "createdBy" varchar(64),
+      "createdAt" timestamptz NOT NULL DEFAULT now(),
+      "updatedAt" timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.query(`
+    CREATE TABLE "user_offboarding_reports" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "targetUserId" integer NOT NULL,
+      "operatorUserId" integer NOT NULL,
+      "status" varchar(16) NOT NULL DEFAULT 'completed',
+      "summary" jsonb NOT NULL,
+      "createdAt" timestamptz NOT NULL DEFAULT now()
+    )
+  `);
   await db.query(`
     CREATE TABLE "refresh_tokens" (
       "id" SERIAL PRIMARY KEY,
@@ -232,7 +309,8 @@ beforeAll(async () => {
   await db.query(`
     CREATE TABLE "api_keys" (
       "id" SERIAL PRIMARY KEY,
-      "userId" integer NOT NULL
+      "userId" integer NOT NULL,
+      "revokedAt" timestamptz NULL
     )
   `);
   await db.query(`

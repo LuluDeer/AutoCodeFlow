@@ -27,6 +27,10 @@ function makeRow(overrides: Partial<EmployeeDecision> = {}): EmployeeDecision {
     decidedBy: null,
     needsHuman: false,
     slaAt: new Date("2026-01-01T00:30:00.000Z"),
+    // 迁移 1790000000365：升级链两列。缺省「未升级」——超时扫描的幂等闸就是
+    // escalatedAt IS NULL，所以夹具必须显式写 null，不能省略。
+    escalatedToEmployeeId: null,
+    escalatedAt: null,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     decidedAt: null,
     ...overrides,

@@ -86,6 +86,60 @@ export type {
   WorkbenchConvertSessionResult,
 } from "./workbench-convert.port";
 
+/** 进程内 convert 结果缓存上限与 TTL（未命中时走 DB convertKey 唯一约束兜底）。 */
+export const CONVERT_RESULT_CACHE_MAX_ENTRIES = 2000;
+export const CONVERT_RESULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** 有界 LRU + TTL 缓存：防止常驻进程内转换结果映射无界增长。 */
+class BoundedTtlLruMap<V> {
+  private readonly entries = new Map<string, { value: V; expiresAt: number }>();
+
+  constructor(
+    private readonly maxEntries: number,
+    private readonly ttlMs: number,
+  ) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: string): V | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (Date.now() >= entry.expiresAt) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: V): void {
+    const now = Date.now();
+    this.entries.delete(key);
+    this.entries.set(key, { value, expiresAt: now + this.ttlMs });
+    if (this.entries.size <= this.maxEntries) return;
+    for (const [k, entry] of this.entries) {
+      if (this.entries.size <= this.maxEntries) return;
+      if (now >= entry.expiresAt) this.entries.delete(k);
+    }
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  delete(key: string): boolean {
+    return this.entries.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
 @Injectable()
 export class ConvertToSopService {
   private readonly logger = new Logger(ConvertToSopService.name);
@@ -113,10 +167,11 @@ export class ConvertToSopService {
    * 防御关系，不是二选一。
    */
   private readonly convertLocks = new Map<string, Promise<void>>();
-  private readonly convertResults = new Map<
-    string,
-    WorkbenchConvertSessionResult
-  >();
+  private readonly convertResults =
+    new BoundedTtlLruMap<WorkbenchConvertSessionResult>(
+      CONVERT_RESULT_CACHE_MAX_ENTRIES,
+      CONVERT_RESULT_CACHE_TTL_MS,
+    );
 
   private async withConvertLock<T>(
     key: string,

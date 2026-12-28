@@ -47,6 +47,67 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "auth",
   "users",
   "config",
+  // P0-1（应用注册表）：注册/撤销接入客户端等于铸造或停用「平台的对外身份」。
+  // RolesGuard 虽然对 ApiKeyUser 恒拒（无 role 字段），但那是**字段缺失的副作用**
+  // 而非显式裁定（见本文件 SEC-KEY-CFG 的同一结论）；把它并进本表后，任何
+  // `acf_` 凭据打到这里直接 401，连作用域矩阵都不进。
+  "app-clients",
+  // R39 AUTHZ-P0-2/P0-3：凭据库与「我在授权谁」。控制器已逐请求显式拒 API Key，
+  // 这里在守卫层再钉一次——凭据明文（主机白名单、轮换、授权下发）与授权关系
+  // 都是**账号本体**语义，`acf_` 凭据不该具备，哪怕是别人的泄漏串。
+  "me/credentials",
+  "me/authorizations",
+  // R40：以「人」或「管理面身份」为语义的新写面/读面，不向 acf_ API Key 开放。
+  "employee-goals",
+  "employee-delegations",
+  "mcp-servers",
+  "a2a-callbacks",
+  "approval-center",
+  "kb-shares",
+  "incident-postmortems",
+  "event-subscriptions",
+  "agent-evals/candidates",
+  "retention",
+  "cost-attribution",
+  "me/favorite-capabilities",
+  "me/skill-hub/review-summary",
+  "agent/subagents",
+  "agent/deliveries",
+  "oncall",
+  "approval-im",
+  "notification-prefs",
+  "ai/ops",
+  "agent-plan",
+  "ai/llm-gateway",
+  "change-ledger",
+  "bulk-ops",
+  "memory-governance",
+  "employee-duty",
+  "workbench-pins",
+  "asset-transfers",
+  "run-presets",
+  "me/todo",
+  // R43 Wave 6：保留路由——审批委托、回答反馈、全局搜索、文档复审、隐私请求均为
+  // 「人或管理面身份」语义；知识库网页导入是服务端出站抓取（SSRF 面），同样不向
+  // acf_ API Key 开放。
+  "approval-delegations",
+  "agent-feedback",
+  "search",
+  "kb-docs/ingest",
+  "kb-docs/sources",
+  "kb-doc-reviews",
+  "privacy-requests",
+  // R44 Wave 7：保留路由——定时采集同步、内容护栏、员工评测、合规巡检、个人自动化、
+  // 运维质量均为组织治理或「人/管理面身份」语义，不向 acf_ API Key 开放。
+  "kb-ingest-schedules",
+  "guardrails",
+  "agent-evals",
+  "compliance-checks",
+  "personal-automations",
+  "operation-quality",
+  // R53 Wave 16 企业治理与员工场景面
+  "scim",
+  "executor-network-policies",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

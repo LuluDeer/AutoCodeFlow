@@ -3,18 +3,38 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import contextlib
 import asyncio
+from datetime import datetime, timezone
 import inspect
 import logging
 import os
 import signal
+import threading
 import time
 
-from routers import execute, health, logs, config as config_router
+from routers import (
+    execute,
+    health,
+    logs,
+    config as config_router,
+    diagnostics_metrics,
+    maintenance_ops,
+    egress_sandbox_probe,
+    runtime_telemetry,
+)
 import maintenance
-from admin_api import build_admin_api_url, check_admin_api_connectivity, get_admin_api_base_url
+from admin_api import (
+    build_admin_api_url,
+    check_admin_api_connectivity,
+    get_admin_api_base_url,
+    record_admin_api_failure,
+    record_admin_api_success,
+    should_failover_exception,
+    should_failover_status,
+)
 from config import settings, EXECUTOR_VERSION, PROTOCOL_VERSION
 from scheduler import (
     heartbeat_task,
+    get_pull_reserved_slots,
     get_running_count,
     executor_started_at,
     executor_startup_id,
@@ -69,8 +89,12 @@ def _setup_logging() -> None:
 _setup_logging()
 logger = logging.getLogger(__name__)
 
-# Graceful shutdown state
+# Graceful shutdown & manual drain state
 _shutting_down = False
+_draining = False
+_drain_started_at: str | None = None
+_drained_at: str | None = None
+_drain_lock = threading.Lock()
 _heartbeat_task = None
 _pull_task = None  # E-07: pull 取件循环句柄（优雅停机第一步取消）
 
@@ -80,8 +104,71 @@ _pull_task = None  # E-07: pull 取件循环句柄（优雅停机第一步取消
 _register_succeeded = False
 
 
+def _iso_utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
 def is_shutting_down() -> bool:
+    """Return True ONLY when permanent process shutdown has started (NOT manual drain)."""
     return _shutting_down
+
+
+def is_draining() -> bool:
+    """Return True when manual drain mode OR permanent process shutdown is active."""
+    return _shutting_down or _draining
+
+
+def get_drain_started_at() -> str | None:
+    return _drain_started_at if (_shutting_down or _draining) else None
+
+
+def get_drained_at() -> str | None:
+    return _drained_at if (_shutting_down or _draining) else None
+
+
+def mark_drained_if_zero(active_jobs: int) -> str | None:
+    """Stamp ``_drained_at`` once active jobs reach 0 while draining/shutting down."""
+    global _drained_at
+    with _drain_lock:
+        if (_draining or _shutting_down) and active_jobs <= 0 and _drained_at is None:
+            _drained_at = _iso_utc_now()
+        return _drained_at if (_draining or _shutting_down) else None
+
+
+def set_draining(
+    draining: bool,
+    active_jobs: int | None = None,
+) -> tuple[bool, str | None]:
+    """Toggle manual drain mode safely; returns ``(effective_draining, drained_at)``."""
+    global _draining, _drain_started_at, _drained_at
+    if active_jobs is None:
+        from scheduler import get_pull_reserved_slots, get_running_count
+        active_jobs = max(
+            0,
+            int(get_running_count()) - max(0, int(get_pull_reserved_slots())),
+        )
+    with _drain_lock:
+        if draining:
+            now = _iso_utc_now()
+            if not _draining:
+                _draining = True
+                if _drain_started_at is None:
+                    _drain_started_at = now
+                logger.info(
+                    'Executor entered manual drain mode (activeJobs=%d)',
+                    active_jobs,
+                )
+            if active_jobs <= 0 and _drained_at is None:
+                _drained_at = now
+        else:
+            if not _shutting_down:
+                if _draining:
+                    _draining = False
+                    logger.info('Executor exited manual drain mode')
+                _drain_started_at = None
+                _drained_at = None
+        effective = _shutting_down or _draining
+        return effective, (_drained_at if effective else None)
 
 
 def install_signal_drain_gate() -> None:
@@ -107,9 +194,11 @@ def install_signal_drain_gate() -> None:
 
     def _chain(previous):
         def _handler(signum, frame):
-            global _shutting_down
+            global _shutting_down, _drain_started_at
             if not _shutting_down:
                 _shutting_down = True
+                if _drain_started_at is None:
+                    _drain_started_at = _iso_utc_now()
                 logger.info(
                     'Received signal %s, drain gate engaged (new executions will be rejected)',
                     signum,
@@ -185,7 +274,11 @@ async def wait_for_tasks(timeout_seconds: int = 30):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _heartbeat_task, _pull_task, _register_succeeded
+    global _shutting_down, _draining, _drain_started_at, _drained_at, _heartbeat_task, _pull_task, _register_succeeded
+    _shutting_down = False
+    _draining = False
+    _drain_started_at = None
+    _drained_at = None
     # Check Admin API connectivity first so startup logs show clear diagnostics.
     await check_admin_api_connectivity()
     # R4-C P2 / S-3 (audit-r4): warn loudly when the executor runs without a
@@ -242,6 +335,13 @@ async def lifespan(app: FastAPI):
     maintenance.start_disk_cleanup_task()
     logger.info(f'Executor started: {settings.app_name} @ {settings.executor_address}')
     yield
+    # Mark shutting down on lifespan teardown (even when shutdown was not
+    # triggered by SIGTERM/SIGINT) so readiness probes and shutdown drain
+    # paths immediately observe draining state.
+    _shutting_down = True
+    if _drain_started_at is None:
+        _drain_started_at = _iso_utc_now()
+    mark_drained_if_zero(max(0, int(get_running_count()) - max(0, int(get_pull_reserved_slots()))))
     # E-07: 优雅停机第一步取消 pull 取件循环（node main.ts clearInterval 对等）
     # ——否则 pull 循环在 drain/关机阶段仍领取新任务，与停机流程竞争。
     if _pull_task is not None:
@@ -249,8 +349,19 @@ async def lifespan(app: FastAPI):
         with contextlib.suppress(asyncio.CancelledError):
             await _pull_task
         _pull_task = None
-    # Graceful shutdown: wait for running tasks to complete
-    _heartbeat_task.cancel()
+    # Graceful shutdown: cancel AND await heartbeat task cleanly so no
+    # dangling task / unawaited coroutine leaks into teardown.
+    if _heartbeat_task is not None:
+        _heartbeat_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _heartbeat_task
+        _heartbeat_task = None
+    # Drain/cancel any fire-and-forget pull claim ack tasks before closing HTTP pool.
+    try:
+        from pull_ack import cancel_pending_pull_acks
+        await cancel_pending_pull_acks()
+    except Exception as e:
+        logger.warning(f'Shutdown pull-ack cleanup failed: {e}')
     if get_running_count() > 0:
         logger.info(f'Graceful shutdown: waiting for {get_running_count()} task(s) to finish...')
         await wait_for_tasks()
@@ -461,6 +572,7 @@ async def register_executor() -> bool:
     # E-15: 默认置 False；成功分支下方置位，确保补注册收敛（SEC-NEW-3 钩子
     # 在首次补注册成功后不再重发 register，避免与 admin 幂等注册叠加成风暴）。
     _register_succeeded = False
+    base_url = get_admin_api_base_url()
     try:
         # R9-fix (P1, VERIFY-round9-e2e §1.4): admin's POST /executors/register
         # authenticates with verifyExecutorToken, which only accepts the shared
@@ -488,6 +600,8 @@ async def register_executor() -> bool:
         # process restart — maybe_re_register() re-fires this call once
         # the token chain heals (hook below).
         if not 200 <= response.status_code < 300:
+            if should_failover_status(response.status_code):
+                record_admin_api_failure(base_url, status_code=response.status_code)
             body_summary = (response.text or '')[:200]
             logger.error(
                 'Register rejected by admin-api: HTTP %s %s '
@@ -495,7 +609,10 @@ async def register_executor() -> bool:
                 response.status_code,
                 body_summary,
             )
+            # F-2: 结构化注册判定（/health/admin-status 据此给 desktop 消费）。
+            health.record_registration(False)
             return False
+        record_admin_api_success(base_url)
         # R9 (round-9, W3 parity with executor-node main.ts): the
         # register response carries the stored tokenHash (N26) — adopt
         # it as the per-execution callback-token HMAC source secret.
@@ -512,11 +629,15 @@ async def register_executor() -> bool:
             pass
         logger.info('Registered to admin-api')
         _register_succeeded = True  # E-15: 成功置位 → 补注册收敛
+        health.record_registration(True)
         return True
     except Exception as e:
+        if should_failover_exception(e):
+            record_admin_api_failure(base_url, exc=e)
         # SEC-NEW-3 (N41 parity): register failure is recoverable — the
         # on_token_acquired hook re-registers once _fetch_token succeeds.
         logger.warning(f'Register failed (will re-register with rich metadata on next token acquisition): {e}')
+        health.record_registration(False)
         return False
 
 
@@ -578,9 +699,14 @@ from request_size_limit import MAX_BODY_BYTES, RequestSizeLimitMiddleware  # noq
 
 app.add_middleware(RequestSizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 app.include_router(health.router)
+app.include_router(diagnostics_metrics.metrics_router)
 app.include_router(execute.router, prefix='/api')
 app.include_router(logs.router, prefix='/api')
 app.include_router(config_router.router, prefix='/api')
+app.include_router(diagnostics_metrics.api_router, prefix='/api')
+app.include_router(maintenance_ops.router, prefix='/api')
+app.include_router(egress_sandbox_probe.router, prefix='/api')
+app.include_router(runtime_telemetry.router, prefix='/api')
 
 if __name__ == '__main__':
     import uvicorn

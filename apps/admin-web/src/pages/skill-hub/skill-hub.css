@@ -1,0 +1,117 @@
+/* R40-S7：技能大厅卡片 / 详情抽屉局部样式（紧凑应用商店风）。 */
+
+.skill-hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 16px;
+  background: var(--cx-surface);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.skill-hub-card:hover {
+  border-color: #1677ff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.skill-hub-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-hub-card-label {
+  max-width: 100%;
+}
+
+.skill-hub-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-hub-card-desc {
+  margin: 0;
+  min-height: 44px;
+}
+
+.skill-hub-card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.skill-hub-card-rate {
+  font-size: 12px;
+}
+
+.skill-hub-card-rating {
+  font-size: 12px;
+}
+
+.skill-hub-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-hub-detail-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.skill-hub-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.skill-hub-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.skill-hub-review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--cx-border);
+}
+
+.skill-hub-fav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-hub-fav-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--cx-surface);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  cursor: pointer;
+}
+
+.skill-hub-fav-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

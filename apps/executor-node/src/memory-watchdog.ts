@@ -49,15 +49,46 @@ function readVmRssKb(pid: number): number {
   return m ? parseInt(m[1], 10) : 0;
 }
 
-function readChildren(pid: number): number[] {
-  const children = readProcFile(`/proc/${pid}/task/${pid}/children`);
-  if (!children) return [];
-  return children
+function parseChildPids(raw: string | null): number[] {
+  if (!raw) return [];
+  return raw
     .trim()
     .split(/\s+/)
     .filter(Boolean)
     .map((p) => parseInt(p, 10))
     .filter((p) => Number.isFinite(p) && p > 0);
+}
+
+/**
+ * Enumerate every thread id (`<tid>`) under `/proc/<pid>/task/` so subprocesses
+ * spawned by non-main worker threads (e.g. Node worker_threads, Python/C++
+ * thread pools) are included in the process-tree RSS sum and cannot evade
+ * `TASK_MEMORY_LIMIT_MB`. Falls back to the main thread tid (`String(pid)`) if
+ * `/proc/<pid>/task` cannot be enumerated.
+ */
+function readTaskTids(pid: number): string[] {
+  try {
+    const entries = fs.readdirSync(`/proc/${pid}/task`);
+    const tids = entries.filter((entry) => /^\d+$/.test(entry));
+    if (tids.length > 0) return tids;
+  } catch {
+    // Process exited or /proc/<pid>/task unavailable — fall back to main tid.
+  }
+  return [String(pid)];
+}
+
+function readChildren(pid: number): number[] {
+  const seen = new Set<number>();
+  const result: number[] = [];
+  for (const tid of readTaskTids(pid)) {
+    const childPids = parseChildPids(readProcFile(`/proc/${pid}/task/${tid}/children`));
+    for (const childPid of childPids) {
+      if (seen.has(childPid)) continue;
+      seen.add(childPid);
+      result.push(childPid);
+    }
+  }
+  return result;
 }
 
 /** Linux /proc 进程树 RSS 采样（含孙进程，见模块注释）。 */

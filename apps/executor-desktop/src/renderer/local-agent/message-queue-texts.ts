@@ -10,7 +10,15 @@ const ZH = {
   'messageQueue.aria': '消息队列',
   'messageQueue.title': '待发送队列',
   'messageQueue.count': (n) => `排队 ${n} 条`,
-  'messageQueue.composerHint': '当前轮次运行中：按 Enter 加入队列；点停止按钮可取消当前轮次。本轮成功结束后自动发送队首。',
+  'messageQueue.running': '运行中',
+  'messageQueue.queued': '本轮排队中',
+  'messageQueue.approvalDraft': '等待审批 · 可先起草，暂不能发送',
+  'messageQueue.composerHint': 'Enter 入队 · 本轮成功后自动发送队首',
+  'messageQueue.composerPaused': 'Enter 入队 · 自动发送已暂停',
+  'messageQueue.enqueue': '入队',
+  'messageQueue.enqueueHint': 'Enter 入队',
+  'messageQueue.expand': '查看全文',
+  'messageQueue.collapse': '收起',
   'messageQueue.autoHint': '本轮成功结束后自动发送队首',
   'messageQueue.manualHint': '点队首「立即发送」可继续这条排队消息',
   'messageQueue.pausedModeHint': '自动发送已暂停',
@@ -30,6 +38,11 @@ const ZH = {
   'messageQueue.remove': '删除',
   'messageQueue.removeAria': (text) => `删除排队消息：${text}`,
   'messageQueue.clear': '清空队列',
+  'messageQueue.clearConfirm': (n) => `确认清空 ${n} 条`,
+  'messageQueue.editPaused': '编辑时已暂停，结束后可手动恢复',
+  'messageQueue.collapseQueue': '收起待发送队列',
+  'messageQueue.expandQueue': '展开待发送队列',
+  'messageQueue.files': (n) => `${n} 条快照`,
   'messageQueue.editInputAria': '编辑排队消息',
   'messageQueue.editSave': '保存',
   'messageQueue.editCancel': '取消',
@@ -45,7 +58,15 @@ const EN: Record<keyof typeof ZH, TextEntry> = {
   'messageQueue.aria': 'Message queue',
   'messageQueue.title': 'Queued messages',
   'messageQueue.count': (n) => `${n} queued`,
-  'messageQueue.composerHint': 'This run is active: press Enter to queue your message; use the Stop button to cancel the current run. The first queued message is sent automatically after this run succeeds.',
+  'messageQueue.running': 'Running',
+  'messageQueue.queued': 'Run queued',
+  'messageQueue.approvalDraft': 'Awaiting approval · You can draft a message, but not send it yet',
+  'messageQueue.composerHint': 'Enter to queue · The next message is sent when this run succeeds',
+  'messageQueue.composerPaused': 'Enter to queue · Auto-send paused',
+  'messageQueue.enqueue': 'Queue',
+  'messageQueue.enqueueHint': 'Enter to queue',
+  'messageQueue.expand': 'View full text',
+  'messageQueue.collapse': 'Collapse',
   'messageQueue.autoHint': 'The first queued message is sent automatically after this run succeeds',
   'messageQueue.manualHint': 'Use Send now on the first item to continue this queued message',
   'messageQueue.pausedModeHint': 'Auto-send is paused',
@@ -65,6 +86,11 @@ const EN: Record<keyof typeof ZH, TextEntry> = {
   'messageQueue.remove': 'Remove',
   'messageQueue.removeAria': (text) => `Remove queued message: ${text}`,
   'messageQueue.clear': 'Clear queue',
+  'messageQueue.clearConfirm': (n) => `Clear ${n} queued?`,
+  'messageQueue.editPaused': 'Paused for editing. Resume manually when ready.',
+  'messageQueue.collapseQueue': 'Collapse queue',
+  'messageQueue.expandQueue': 'Expand queue',
+  'messageQueue.files': (n) => `${n} snapshot${Number(n) === 1 ? '' : 's'}`,
   'messageQueue.editInputAria': 'Edit queued message',
   'messageQueue.editSave': 'Save',
   'messageQueue.editCancel': 'Cancel',
@@ -89,4 +115,21 @@ export function messageQueueT(
   const table: Record<string, TextEntry> = locale === 'en' ? EN : ZH;
   const entry = table[key] ?? key;
   return typeof entry === 'function' ? String(entry(...args)) : String(entry);
+}
+
+/** 只投影已知的提交门禁，不自行决定是否发送或取消。 */
+export function queueComposerCopy(state: {
+  approvalBlocked: boolean;
+  queued: boolean;
+  panelVisible?: boolean;
+  paused?: boolean;
+  busy: boolean;
+}): { status: string; queueLabel?: string } {
+  if (state.approvalBlocked) return { status: messageQueueT('messageQueue.approvalDraft') };
+  const run = messageQueueT(state.queued ? 'messageQueue.queued' : 'messageQueue.running');
+  if (state.busy) return { status: run };
+  const hint = state.panelVisible
+    ? messageQueueT('messageQueue.enqueueHint')
+    : messageQueueT(state.paused ? 'messageQueue.composerPaused' : 'messageQueue.composerHint');
+  return { status: `${run} · ${hint}`, queueLabel: messageQueueT('messageQueue.enqueue') };
 }

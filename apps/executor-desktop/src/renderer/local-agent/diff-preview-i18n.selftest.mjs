@@ -269,6 +269,8 @@ const Pane = loadTsModule(resolve(here, 'components', 'DiffPreviewPane.tsx'), {
   '../diff-split': split,
   '../diff-split-texts': splitTexts,
   '../diff-preview-texts': previewTexts,
+  '../git-hunk-parser': { parseGitDiffHunks: () => ({ hunkByHeaderLine: new Map(), hunks: [] }) },
+  './GitHunkActionBar': { GitHunkActionBar: () => null },
   './MarkdownProse': {
     copyTextToClipboard: async (text) => {
       clipboardCalls.push(text);

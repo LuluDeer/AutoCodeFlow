@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { HTMLAttributes } from 'react';
-import { Button, Card, Empty, Space, Table, Tag, Typography } from 'antd';
+import {
+  Button,
+  Card,
+  Empty,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import type { TableProps } from 'antd';
 import type { TFunction } from 'i18next';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -18,7 +27,19 @@ import { Modal } from '../../utils/modal';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
+import UnitBoundary from '../../i18n/UnitBoundary';
+import TriggerRunHistory from './trigger-runs/TriggerRunHistory';
 import '../../i18n';
+
+/**
+ * R40-S2：面板本地触发器行 = 既有 `EmployeeTrigger` 叠加熔断三字段（openapi/types
+ * 为 lead 独占，不在本切片再生；后端读面已回传这三个字段，缺省按空值处理）。
+ */
+type PanelTrigger = EmployeeTrigger & {
+  consecutiveFailures?: number;
+  lastFailureAt?: string | null;
+  autoPausedReason?: string | null;
+};
 
 const { Text } = Typography;
 
@@ -58,6 +79,182 @@ function runStatusLabel(t: TFunction, status: string): string {
     default:
       return status;
   }
+}
+
+/** 定时计划表列配置（抽出主函数体，见 size-caps 函数体上限；渲染行为不变）。 */
+function buildTriggerColumns(
+  t: TFunction,
+  actions: {
+    pendingAction: string | null;
+    confirmDisable: (trigger: EmployeeTrigger) => void;
+    confirmEnable: (trigger: EmployeeTrigger) => void;
+    confirmRunNow: (trigger: EmployeeTrigger) => void;
+  },
+): TableProps<PanelTrigger>['columns'] {
+  const { pendingAction, confirmDisable, confirmEnable, confirmRunNow } =
+    actions;
+  return [
+    {
+      title: t('empDetail.triggers.col.cronExpression'),
+      dataIndex: 'cronExpression',
+      key: 'cronExpression',
+      width: 170,
+      render: (value: string) => <Text code>{value}</Text>,
+    },
+    {
+      title: t('empDetail.triggers.col.timezone'),
+      dataIndex: 'timezone',
+      key: 'timezone',
+      width: 160,
+    },
+    {
+      title: t('empDetail.triggers.col.enabled'),
+      dataIndex: 'enabled',
+      key: 'enabled',
+      width: 110,
+      render: (value: boolean, record: EmployeeTrigger) => (
+        <Tag
+          color={value ? 'green' : 'default'}
+          data-testid={`employee-trigger-enabled-${record.id}`}
+          data-enabled={value ? 'true' : 'false'}
+        >
+          {value
+            ? t('empDetail.triggers.enabledState.enabled')
+            : t('empDetail.triggers.enabledState.disabled')}
+        </Tag>
+      ),
+    },
+    {
+      title: t('triggerRuns.col.breaker'),
+      key: 'circuitBreaker',
+      width: 150,
+      render: (_: unknown, record: PanelTrigger) => {
+        const failures = record.consecutiveFailures ?? 0;
+        if (record.autoPausedReason) {
+          return (
+            <Tooltip title={record.autoPausedReason}>
+              <Tag color="red" data-testid={`trigger-auto-paused-${record.id}`}>
+                {t('triggerRuns.badge.autoPaused')}
+              </Tag>
+            </Tooltip>
+          );
+        }
+        if (failures > 0) {
+          return (
+            <Tag color="orange" data-testid={`trigger-failures-${record.id}`}>
+              {t('triggerRuns.badge.failures', { count: failures })}
+            </Tag>
+          );
+        }
+        return <Text type="secondary">—</Text>;
+      },
+    },
+    {
+      title: t('empDetail.triggers.col.nextRunAt'),
+      dataIndex: 'nextRunAt',
+      key: 'nextRunAt',
+      width: 180,
+      render: (value: string | null | undefined) =>
+        value ? formatDateTime(value) : <Text type="secondary">—</Text>,
+    },
+    {
+      title: t('empDetail.triggers.col.lastRunAt'),
+      dataIndex: 'lastRunAt',
+      key: 'lastRunAt',
+      width: 180,
+      render: (value: string | null | undefined) =>
+        value ? (
+          formatDateTime(value)
+        ) : (
+          <Text type="secondary">{t('empDetail.triggers.never')}</Text>
+        ),
+    },
+    {
+      title: t('empDetail.triggers.col.actions'),
+      key: 'actions',
+      width: 210,
+      render: (_: unknown, record: EmployeeTrigger) => {
+        const busy = pendingAction !== null;
+        return (
+          <Space size="small" wrap>
+            {record.enabled ? (
+              <Button
+                size="small"
+                danger
+                disabled={busy}
+                loading={pendingAction === `disable:${record.id}`}
+                data-testid={`employee-trigger-disable-${record.id}`}
+                onClick={() => confirmDisable(record)}
+              >
+                {t('empDetail.triggers.actions.disable')}
+              </Button>
+            ) : (
+              <Button
+                size="small"
+                disabled={busy}
+                loading={pendingAction === `enable:${record.id}`}
+                data-testid={`employee-trigger-enable-${record.id}`}
+                onClick={() => confirmEnable(record)}
+              >
+                {t('empDetail.triggers.actions.enable')}
+              </Button>
+            )}
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              disabled={busy}
+              loading={pendingAction === `run:${record.id}`}
+              data-testid={`employee-trigger-run-now-${record.id}`}
+              onClick={() => confirmRunNow(record)}
+            >
+              {t('empDetail.triggers.actions.runNow')}
+            </Button>
+          </Space>
+        );
+      },
+    },
+  ];
+}
+
+/** 最近运行表列配置（抽出主函数体；渲染行为不变）。 */
+function buildRunColumns(t: TFunction): TableProps<EmployeeRunItem>['columns'] {
+  return [
+    {
+      title: t('empDetail.triggers.col.status'),
+      dataIndex: 'status',
+      key: 'status',
+      width: 120,
+      render: (value: string) => (
+        <Tag color={RUN_STATUS_TONE[value] ?? 'default'} data-status={value}>
+          {runStatusLabel(t, value)}
+        </Tag>
+      ),
+    },
+    {
+      title: t('empDetail.triggers.col.title'),
+      dataIndex: 'title',
+      key: 'title',
+      ellipsis: true,
+      render: (value: string | null | undefined) =>
+        value ? value : <Text type="secondary">—</Text>,
+    },
+    {
+      title: t('empDetail.triggers.col.triggerSource'),
+      dataIndex: 'triggerSource',
+      key: 'triggerSource',
+      width: 190,
+      render: (value: string) => <Text code>{value}</Text>,
+    },
+    {
+      title: t('empDetail.triggers.col.createdAt'),
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      width: 180,
+      render: (value: string | null | undefined) =>
+        value ? formatDateTime(value) : <Text type="secondary">—</Text>,
+    },
+  ];
 }
 
 /**
@@ -166,11 +363,13 @@ function useTriggerActions(
  *   - 最近运行：employee_run 会话的状态 / 标题 / 触发来源 / 创建时间（分页 20）。
  * 三态由面板自持：首屏骨架 / 空态（无触发器、无运行）/ 错误重试。
  */
-export default function EmployeeTriggerPanel({ employeeId }: EmployeeTriggerPanelProps) {
+export default function EmployeeTriggerPanel({
+  employeeId,
+}: EmployeeTriggerPanelProps) {
   const { t } = useTranslation();
   const raceGuard = useRaceGuard();
 
-  const [triggers, setTriggers] = useState<EmployeeTrigger[] | null>(null);
+  const [triggers, setTriggers] = useState<PanelTrigger[] | null>(null);
   const [runs, setRuns] = useState<EmployeeRunListResponse | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -213,142 +412,15 @@ export default function EmployeeTriggerPanel({ employeeId }: EmployeeTriggerPane
   const { pendingAction, confirmDisable, confirmEnable, confirmRunNow } =
     useTriggerActions(employeeId, page, load);
 
-  const triggerColumns: TableProps<EmployeeTrigger>['columns'] = [
-    {
-      title: t('empDetail.triggers.col.cronExpression'),
-      dataIndex: 'cronExpression',
-      key: 'cronExpression',
-      width: 170,
-      render: (value: string) => <Text code>{value}</Text>,
-    },
-    {
-      title: t('empDetail.triggers.col.timezone'),
-      dataIndex: 'timezone',
-      key: 'timezone',
-      width: 160,
-    },
-    {
-      title: t('empDetail.triggers.col.enabled'),
-      dataIndex: 'enabled',
-      key: 'enabled',
-      width: 110,
-      render: (value: boolean, record: EmployeeTrigger) => (
-        <Tag
-          color={value ? 'green' : 'default'}
-          data-testid={`employee-trigger-enabled-${record.id}`}
-          data-enabled={value ? 'true' : 'false'}
-        >
-          {value
-            ? t('empDetail.triggers.enabledState.enabled')
-            : t('empDetail.triggers.enabledState.disabled')}
-        </Tag>
-      ),
-    },
-    {
-      title: t('empDetail.triggers.col.nextRunAt'),
-      dataIndex: 'nextRunAt',
-      key: 'nextRunAt',
-      width: 180,
-      render: (value: string | null | undefined) =>
-        value ? formatDateTime(value) : <Text type="secondary">—</Text>,
-    },
-    {
-      title: t('empDetail.triggers.col.lastRunAt'),
-      dataIndex: 'lastRunAt',
-      key: 'lastRunAt',
-      width: 180,
-      render: (value: string | null | undefined) =>
-        value ? (
-          formatDateTime(value)
-        ) : (
-          <Text type="secondary">{t('empDetail.triggers.never')}</Text>
-        ),
-    },
-    {
-      title: t('empDetail.triggers.col.actions'),
-      key: 'actions',
-      width: 210,
-      render: (_: unknown, record: EmployeeTrigger) => {
-        const busy = pendingAction !== null;
-        return (
-          <Space size="small" wrap>
-            {record.enabled ? (
-              <Button
-                size="small"
-                danger
-                disabled={busy}
-                loading={pendingAction === `disable:${record.id}`}
-                data-testid={`employee-trigger-disable-${record.id}`}
-                onClick={() => confirmDisable(record)}
-              >
-                {t('empDetail.triggers.actions.disable')}
-              </Button>
-            ) : (
-              <Button
-                size="small"
-                disabled={busy}
-                loading={pendingAction === `enable:${record.id}`}
-                data-testid={`employee-trigger-enable-${record.id}`}
-                onClick={() => confirmEnable(record)}
-              >
-                {t('empDetail.triggers.actions.enable')}
-              </Button>
-            )}
-            <Button
-              size="small"
-              type="primary"
-              ghost
-              disabled={busy}
-              loading={pendingAction === `run:${record.id}`}
-              data-testid={`employee-trigger-run-now-${record.id}`}
-              onClick={() => confirmRunNow(record)}
-            >
-              {t('empDetail.triggers.actions.runNow')}
-            </Button>
-          </Space>
-        );
-      },
-    },
-  ];
+  const triggerColumns = buildTriggerColumns(t, {
+    pendingAction,
+    confirmDisable,
+    confirmEnable,
+    confirmRunNow,
+  });
+  const runColumns = buildRunColumns(t);
 
-  const runColumns: TableProps<EmployeeRunItem>['columns'] = [
-    {
-      title: t('empDetail.triggers.col.status'),
-      dataIndex: 'status',
-      key: 'status',
-      width: 120,
-      render: (value: string) => (
-        <Tag color={RUN_STATUS_TONE[value] ?? 'default'} data-status={value}>
-          {runStatusLabel(t, value)}
-        </Tag>
-      ),
-    },
-    {
-      title: t('empDetail.triggers.col.title'),
-      dataIndex: 'title',
-      key: 'title',
-      ellipsis: true,
-      render: (value: string | null | undefined) =>
-        value ? value : <Text type="secondary">—</Text>,
-    },
-    {
-      title: t('empDetail.triggers.col.triggerSource'),
-      dataIndex: 'triggerSource',
-      key: 'triggerSource',
-      width: 190,
-      render: (value: string) => <Text code>{value}</Text>,
-    },
-    {
-      title: t('empDetail.triggers.col.createdAt'),
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      width: 180,
-      render: (value: string | null | undefined) =>
-        value ? formatDateTime(value) : <Text type="secondary">—</Text>,
-    },
-  ];
-
-  const triggerRows = triggers ?? [];
+  const triggerRows: PanelTrigger[] = triggers ?? [];
   const runRows = runs?.data ?? [];
   const firstLoad = triggers === null && runs === null && loadError === null;
 
@@ -386,7 +458,7 @@ export default function EmployeeTriggerPanel({ employeeId }: EmployeeTriggerPane
               {t('empDetail.triggers.scheduleTitle')}
             </Text>
             <div data-testid="employee-trigger-schedule-table">
-              <Table<EmployeeTrigger>
+              <Table<PanelTrigger>
                 rowKey="id"
                 size="middle"
                 dataSource={triggerRows}
@@ -448,6 +520,10 @@ export default function EmployeeTriggerPanel({ employeeId }: EmployeeTriggerPane
               />
             </div>
           </div>
+
+          <UnitBoundary unit="triggerRuns">
+            <TriggerRunHistory employeeId={employeeId} triggers={triggerRows} />
+          </UnitBoundary>
         </>
       )}
     </Card>

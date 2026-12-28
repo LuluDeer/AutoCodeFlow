@@ -57,6 +57,11 @@ vi.mock('../api/ai', () => ({
   },
 }));
 
+// 这两个独立面板挂载时会拉取路由和运营数据。它们的网络错误与提供商表单无关，
+// 且可能在下一条用例才到达；只隔离兄弟面板，保留真实表单、校验和错误处理。
+vi.mock('../pages/settings/ai-fallback/AiFallbackChainPanel', () => ({ default: () => null }));
+vi.mock('../pages/settings/ai-ops/AiOpsPanel', () => ({ default: () => null }));
+
 vi.mock('../utils/error', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../utils/error')>();
   return { ...actual, showApiError: vi.fn() };

@@ -393,7 +393,11 @@ describe("EmployeeThreadService（假仓储）", () => {
     const createdAt = new Date("2026-12-10T08:00:00.000Z");
     dataSource.query.mockImplementation(
       async (sql: string, _params: unknown[]) => {
-        if (sql.includes("COUNT(*)")) return [{ total: 2 }];
+        if (sql.includes("COUNT(*)")) {
+          // R60 C9：total 计数与取行同样 INNER JOIN agent_sessions（避免 total 偏大）。
+          expect(sql).toContain('INNER JOIN "agent_sessions"');
+          return [{ total: 2 }];
+        }
         expect(sql).toContain('t."employee_id" = $1');
         expect(sql).toContain('t."user_id" = $2');
         expect(sql).toContain("t.\"principal_kind\" = 'user'");
@@ -403,6 +407,8 @@ describe("EmployeeThreadService（假仓储）", () => {
         // 实体 @CreateDateColumn 无 name），不是 `created_at`。
         expect(sql).toContain('s."createdAt" AS "createdAt"');
         expect(sql).toContain('ORDER BY t."last_active_at" DESC');
+        // R60 C9：同 last_active_at 用 id 兜底，分页跨页不重不漏。
+        expect(sql).toContain('ORDER BY t."last_active_at" DESC, t."id" DESC');
         return [
           {
             sessionId: "sess-2",

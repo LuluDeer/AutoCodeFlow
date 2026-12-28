@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1806 > 900、WorkbenchTimeline@L1120 函数体 830 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Console V5 —— 会话态时间线（对话优先、技术细节默认收起）。
  *
@@ -8,18 +9,28 @@
  * 行为逐字保留：审批命令按 callId 关联 argsRaw（同名工具不串单）、
  * 新审批自动跟到底、滚动离心判定、终态结论卡、重试入口。
  */
-import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  FocusEvent as ReactFocusEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+} from 'react';
 import { Alert, Button, Collapse, Typography } from 'antd';
 import {
-  ArrowDownOutlined,
   BulbOutlined,
+  CheckOutlined,
+  CloseOutlined,
   CopyOutlined,
-  LoadingOutlined,
+  DownOutlined,
+  EditOutlined,
+  MessageOutlined,
+  RedoOutlined,
   RobotOutlined,
+  SearchOutlined,
   SettingOutlined,
   ThunderboltOutlined,
   ToolOutlined,
+  UpOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -27,10 +38,38 @@ import MarkdownView from '../MarkdownView';
 import { copyText } from '../../utils/clipboard';
 import { message } from '../../utils/toast';
 import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
-import { isTerminalStatus } from '../../pages/workbench/session-status';
-import { approvalDisplay, approvalTone, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+import { isRecoverableStatus, isTerminalStatus } from '../../pages/workbench/session-status';
+import { approvalDisplay, approvalTone, toolStatusLabel } from './statusLabel';
 import ApprovalNoteField from './ApprovalNoteField';
 import { isApprovalNoteTooLong, normalizeApprovalNote } from './approvalNote';
+import WorkbenchAskUserCard from './WorkbenchAskUserCard';
+import SessionFeedbackButton from './SessionFeedbackButton';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
+import StreamingReasoningPanel, { StreamingCursor } from './StreamingReasoningPanel';
+import ToolElapsedBadge, { useToolTerminalFlash } from './ToolElapsedBadge';
+import TimelineScrollPill from './TimelineScrollPill';
+import ApprovalCardFeedback, { ApprovalKeycap, useApprovalCardFeedback } from './ApprovalCardFeedback';
+import { formatSelectionQuote } from './selection-quote';
+import { dispatchWorkbenchToolbarAction } from './WorkbenchSessionToolbar';
+import SessionStepMinimap, { scrollToWorkbenchStep } from './SessionStepMinimap';
+import { ReadAloudButton } from './VoiceInputButton';
+import { useViewportAutoScroll } from './useViewportAutoScroll';
+import type { TurnRegeneratePayload } from './TurnRegenerateMenu';
+import type { TurnBranchSibling } from './TurnBranchPicker';
+import type { TurnStopReason } from './TurnTimingAndStoppedFooter';
+import type { TurnFollowUpChip } from './TurnFollowUpChips';
+import '../../styles/ux-workbench-timeline.css';
+
+const StepTagPopover = lazy(() => import('./StepTagPopover'));
+const ToolCallRichCard = lazy(() => import('./ToolCallRichCard'));
+const TurnTimingAndStoppedFooter = lazy(() => import('./TurnTimingAndStoppedFooter'));
+const TurnBranchPicker = lazy(() => import('./TurnBranchPicker'));
+const TurnRegenerateMenu = lazy(() => import('./TurnRegenerateMenu'));
+const InlineGuardrailNoticeCard = lazy(() => import('./InlineGuardrailNoticeCard'));
+const ContextBoundaryDivider = lazy(() => import('./ContextBoundaryDivider'));
+const InlineUserMessageEditor = lazy(() => import('./InlineUserMessageEditor'));
+const TurnToolGroupCard = lazy(() => import('./TurnToolGroupCard'));
+const TurnFollowUpChips = lazy(() => import('./TurnFollowUpChips'));
 
 import type {
   WorkbenchApprovalDecision,
@@ -221,15 +260,6 @@ function approvalCommandOf(
   return { text: clip(value, COMMAND_PREVIEW_LIMIT), truncated: value.length > COMMAND_PREVIEW_LIMIT };
 }
 
-function toolDuration(call: WorkbenchToolCall): string | null {
-  if (!call.createdAt || !call.stateChangedAt) return null;
-  const start = new Date(call.createdAt).getTime();
-  const end = new Date(call.stateChangedAt).getTime();
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
-  const ms = end - start;
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
-}
-
 /**
  * 阶段 3 · 活动折叠摘要：折叠默认收起，用户此前只看得到「工具调用（N）」，
  * 看不到里面有没有失败、整体多久。两值都只从已有 toolCalls 事实推导，缺时间
@@ -249,61 +279,420 @@ function toolActivityDurationMs(calls: readonly WorkbenchToolCall[]): number | n
   return seen > 0 ? total : null;
 }
 
+const STEP_COPY_FEEDBACK_MS = 1800;
+const STEP_JUMP_HIGHLIGHT_MS = 1400;
+
+const ACTIONABLE_STOP_REASONS = new Set(['user_cancelled', 'max_tokens', 'timeout']);
+
+function hasTurnTimingOrStop(step: WorkbenchStep): boolean {
+  if (
+    typeof step.ttftMs === 'number' ||
+    typeof step.tokensPerSecond === 'number' ||
+    typeof step.totalDurationMs === 'number' ||
+    typeof step.tokenCount === 'number' ||
+    typeof step.outputTokens === 'number'
+  ) {
+    return true;
+  }
+  return Boolean(step.stopReason && ACTIONABLE_STOP_REASONS.has(step.stopReason));
+}
+
 /**
  * 三种密度：
  *   user      气泡右对齐，最大 86% 宽；
  *   assistant 无气泡、整行宽（正文才是主体）；
  *   tool      紧凑单行（图标 20px + 弱化正文），不再和对话抢同一份视觉重量。
  */
-function StepCard({ step }: { step: WorkbenchStep }) {
-  const { t } = useTranslation();
+const StepCard = memo(function StepCard({
+  step,
+  sessionId,
+  showFeedback = false,
+  canRerun = false,
+  precedingUserText = '',
+  onQuote,
+  onRetry,
+  onRegenerate,
+  onSelectBranch,
+  onJumpToStep,
+  onSelectSession,
+  onForkBeforeCut,
+  editing = false,
+  subsequentRepliesCount = 0,
+  onStartEdit,
+  onCancelEdit,
+  onUserMessageForked,
+  findMatch,
+  jumpHighlighted = false,
+}: {
+  step: WorkbenchStep;
+  sessionId?: string;
+  showFeedback?: boolean;
+  canRerun?: boolean;
+  precedingUserText?: string;
+  onQuote?: (text: string) => void;
+  onRetry?: (text: string) => void;
+  onRegenerate?: (payload: TurnRegeneratePayload) => void | Promise<void>;
+  onSelectBranch?: (siblingId: string, sibling: TurnBranchSibling) => void;
+  onJumpToStep?: (seq: number) => void;
+  onSelectSession?: (targetSessionId: string) => void;
+  onForkBeforeCut?: (cutBeforeStepSeq: number | null) => void;
+  editing?: boolean;
+  subsequentRepliesCount?: number;
+  onStartEdit?: () => void;
+  onCancelEdit?: () => void;
+  onUserMessageForked?: (forkedSessionId: string) => void;
+  findMatch?: 'match' | 'active';
+  jumpHighlighted?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
+  const [copied, setCopied] = useState(false);
+  const copyLabel = copied ? t('errorFallback.copied') : t('workbench.timeline.copyMarkdown');
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+
   // 最后一道防线：即使调用方直接喂了未归一化的快照（回放/测试），
   // 也不让后端 `[user:<id>]` 归因前缀进气泡。
   const body = stripActorPrefix(step.role, step.content || step.contentPreview || '');
   const isUser = step.role === 'user';
   const isAssistant = step.role === 'assistant';
   const dense = !isUser && !isAssistant;
-  const modifier = isUser ? ' cxwb-msg--user' : isAssistant ? ' cxwb-msg--assistant' : ' cxwb-msg--tool cxwb-msg--compact';
+  const showActions = !dense && Boolean(body.trim());
+  const modifier = isUser ? 'cxwb-msg--user' : isAssistant ? 'cxwb-msg--assistant' : 'cxwb-msg--tool cxwb-msg--compact';
+  const cardClass = [
+    'cxwb-msg',
+    modifier,
+    findMatch === 'active'
+      ? 'wb-ux-step--find-active'
+      : findMatch === 'match'
+        ? 'wb-ux-step--find-match'
+        : '',
+    jumpHighlighted ? 'wb-ux-step--jump-highlight' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const handleCopyMarkdown = async () => {
+    if (!body) return;
+    if (await copyText(body)) {
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, STEP_COPY_FEEDBACK_MS);
+    } else {
+      message.error(t('common.copyFailed'));
+    }
+  };
+
+  const handleQuoteStep = () => {
+    if (!onQuote || !body.trim()) return;
+    const sourceLabel = t('workbench.selectionQuote.stepSource', { seq: step.seq });
+    const formatted = formatSelectionQuote(body, { stepSeq: step.seq, sourceLabel });
+    if (formatted.text) {
+      onQuote(`${formatted.text}\n\n`);
+    }
+  };
+
+  const handleRerunStep = () => {
+    if (!onRetry || !body.trim()) return;
+    onRetry(body);
+  };
+
+  const handleRetryAssistantTurn = () => {
+    if (!onRetry || !precedingUserText.trim()) return;
+    onRetry(precedingUserText);
+  };
+
+  const showTimingFooter = isAssistant && hasTurnTimingOrStop(step);
+  const branchSiblings = step.branchSiblings;
+  const showBranchPicker = Boolean(
+    branchSiblings && branchSiblings.length > 1 && onSelectBranch,
+  );
+  const showRegenerateMenu = Boolean(isAssistant && canRerun && onRegenerate);
+  const showSimpleAssistantRetry = Boolean(
+    isAssistant && canRerun && !onRegenerate && onRetry && precedingUserText.trim(),
+  );
+
   return (
+    <>
+      {step.contextBoundary ? (
+        <Suspense fallback={null}>
+          <ContextBoundaryDivider
+            variant={step.contextBoundary.variant}
+            cutBeforeStepSeq={step.contextBoundary.cutBeforeStepSeq ?? step.seq}
+            foldedStepCount={step.contextBoundary.foldedStepCount}
+            preservedConstraintCount={step.contextBoundary.preservedConstraintCount}
+            preservedConstraints={step.contextBoundary.preservedConstraints}
+            savedTokens={step.contextBoundary.savedTokens}
+            summaryText={step.contextBoundary.summaryText}
+            compactedAt={step.contextBoundary.compactedAt}
+            onForkBeforeCut={onForkBeforeCut}
+            forkDisabled={!canRerun}
+          />
+        </Suspense>
+      ) : null}
     <div
       data-testid="workbench-step"
       data-role={step.role}
       data-step-seq={step.seq}
-      className={`cxwb-msg${modifier}`}
+      data-find-match={findMatch ?? undefined}
+      className={cardClass}
     >
       <span className="cxwb-msg-avatar" aria-hidden="true">{roleIcon(step.role)}</span>
       <div className="cxwb-msg-main">
         <div className="cxwb-msg-head">
           <span className="cxwb-msg-role">{stepRoleLabel(t, step.role)}</span>
           <span className="cxwb-msg-time">{formatTime(step.createdAt)}</span>
+          {showActions ? (
+            <div
+              className="wb-ux-msg-actions"
+              role="toolbar"
+              aria-label={t('workbench.selectionQuote.aria')}
+              data-testid="workbench-step-actions"
+              data-selection-quote-ignore="true"
+            >
+              <button
+                type="button"
+                className={`wb-ux-msg-action-btn${copied ? ' is-copied' : ''}`}
+                data-testid="workbench-step-copy"
+                data-copied={copied ? 'true' : 'false'}
+                aria-label={copyLabel}
+                title={copyLabel}
+                onClick={handleCopyMarkdown}
+              >
+                {copied
+                  ? <CheckOutlined aria-hidden="true" />
+                  : <CopyOutlined aria-hidden="true" />}
+              </button>
+              {onQuote ? (
+                <button
+                  type="button"
+                  className="wb-ux-msg-action-btn"
+                  data-testid="workbench-step-quote"
+                  aria-label={t('workbench.selectionQuote.quoteAsk')}
+                  title={t('workbench.selectionQuote.quoteAskTip')}
+                  onClick={handleQuoteStep}
+                >
+                  <MessageOutlined aria-hidden="true" />
+                </button>
+              ) : null}
+              {isAssistant ? (
+                <ReadAloudButton
+                  messageId={`${sessionId ?? 'step'}-${step.seq}`}
+                  text={body}
+                  size="compact"
+                  dataTestId="workbench-step-read-aloud"
+                />
+              ) : null}
+              {sessionId && step.seq >= 1 ? (
+                <Suspense fallback={null}>
+                  <StepTagPopover
+                    sessionId={sessionId}
+                    stepId={step.seq}
+                    stepSeq={step.seq}
+                    size="compact"
+                    onSelectStep={
+                      onJumpToStep || onSelectSession
+                        ? (hit) => {
+                            if (hit.sessionId === sessionId) {
+                              onJumpToStep?.(hit.stepSeq);
+                            } else if (hit.sessionId) {
+                              onSelectSession?.(hit.sessionId);
+                            }
+                          }
+                        : undefined
+                    }
+                  />
+                </Suspense>
+              ) : null}
+              {showRegenerateMenu && onRegenerate ? (
+                <Suspense fallback={null}>
+                  <TurnRegenerateMenu
+                    stepSeq={step.seq}
+                    currentModelLabel={step.modelName ?? null}
+                    onRegenerate={onRegenerate}
+                    disabled={!canRerun}
+                    compact
+                  />
+                </Suspense>
+              ) : null}
+              {showSimpleAssistantRetry ? (
+                <button
+                  type="button"
+                  className="wb-ux-msg-action-btn"
+                  data-testid="workbench-step-retry"
+                  aria-label={t('workbench.action.retry')}
+                  title={t('workbench.action.retry')}
+                  onClick={handleRetryAssistantTurn}
+                >
+                  <RedoOutlined aria-hidden="true" />
+                </button>
+              ) : null}
+              {isUser && canRerun && sessionId && onStartEdit ? (
+                <button
+                  type="button"
+                  className="wb-ux-msg-action-btn"
+                  data-testid="workbench-step-edit-fork"
+                  aria-label={isEn ? 'Edit & Fork' : '编辑并分叉'}
+                  title={isEn ? 'Edit & Fork' : '编辑并分叉'}
+                  onClick={onStartEdit}
+                >
+                  <EditOutlined aria-hidden="true" />
+                </button>
+              ) : null}
+              {isUser && canRerun && onRetry ? (
+                <button
+                  type="button"
+                  className="wb-ux-msg-action-btn"
+                  data-testid="workbench-step-rerun"
+                  aria-label={t('workbench.timeline.rerun')}
+                  title={t('workbench.timeline.rerun')}
+                  onClick={handleRerunStep}
+                >
+                  <RedoOutlined aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="cxwb-msg-body">
-          {body
-            ? (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
+          {isUser && editing && sessionId ? (
+            <Suspense fallback={null}>
+              <InlineUserMessageEditor
+                sessionId={sessionId}
+                stepSeq={step.seq}
+                initialContent={body}
+                subsequentRepliesCount={subsequentRepliesCount}
+                disabled={!canRerun}
+                onCancel={onCancelEdit}
+                onForked={(forkedId) => {
+                  onCancelEdit?.();
+                  onUserMessageForked?.(forkedId);
+                }}
+              />
+            </Suspense>
+          ) : body
+            ? step.role === 'reasoning'
+              ? <StreamingReasoningPanel text={body} streaming={false} createdAt={step.createdAt} />
+              : (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
             : <Text type="secondary">{t('workbench.timeline.emptyStep')}</Text>}
         </div>
+        {showBranchPicker && branchSiblings && onSelectBranch ? (
+          <div style={{ marginTop: 6 }}>
+            <Suspense fallback={null}>
+              <TurnBranchPicker
+                siblings={branchSiblings}
+                activeId={step.activeBranchId ?? branchSiblings[0].id}
+                stepSeq={step.seq}
+                disabled={!canRerun}
+                onSelect={onSelectBranch}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+        {showTimingFooter ? (
+          <div style={{ marginTop: 6 }}>
+            <Suspense fallback={null}>
+              <TurnTimingAndStoppedFooter
+                ttftMs={step.ttftMs}
+                tokensPerSecond={step.tokensPerSecond}
+                totalDurationMs={step.totalDurationMs}
+                tokenCount={step.tokenCount}
+                inputTokens={step.inputTokens}
+                outputTokens={step.outputTokens}
+                modelName={step.modelName}
+                stopReason={step.stopReason as TurnStopReason | undefined}
+                onContinue={
+                  onRetry
+                    ? () =>
+                        onRetry(
+                          isEn
+                            ? 'Continue from where you stopped.'
+                            : '请从中断处继续生成。',
+                        )
+                    : undefined
+                }
+                disabled={!canRerun}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+        {step.guardrailBlock ? (
+          <div style={{ marginTop: 8 }}>
+            <Suspense fallback={null}>
+              <InlineGuardrailNoticeCard
+                policyId={step.guardrailBlock.policyId}
+                policyName={step.guardrailBlock.policyName}
+                reason={step.guardrailBlock.reason}
+                title={step.guardrailBlock.title}
+                blockedToolName={step.guardrailBlock.blockedToolName}
+                blockedAt={step.guardrailBlock.blockedAt}
+                alternatives={step.guardrailBlock.alternatives}
+                onSelectAlternative={
+                  onQuote ? (promptText) => onQuote(promptText) : undefined
+                }
+                disabled={!canRerun}
+                compact
+              />
+            </Suspense>
+          </div>
+        ) : null}
+        {isAssistant && showFeedback && body && sessionId ? (
+          <SessionFeedbackButton key={sessionId} sessionId={sessionId} turnSeq={step.seq} size="small" className="wb-ux-turn-feedback" />
+        ) : null}
       </div>
     </div>
+    </>
   );
-}
+});
+StepCard.displayName = 'StepCard';
 
-function ToolCard({ call }: { call: WorkbenchToolCall }) {
+const ToolCard = memo(function ToolCard({
+  call,
+  onExpand,
+}: {
+  call: WorkbenchToolCall;
+  onExpand?: () => void;
+}) {
   const { t } = useTranslation();
-  const duration = toolDuration(call);
+  const flashTone = useToolTerminalFlash(call.status);
+  const foldClass = [
+    'cxwb-msg-fold',
+    'wb-ux-tool-fold',
+    flashTone ? `wb-ux-tool-fold--flash-${flashTone}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div data-testid="workbench-tool-card" className="cxwb-msg cxwb-msg--tool">
       <span className="cxwb-msg-avatar" aria-hidden="true"><ToolOutlined /></span>
       <div className="cxwb-msg-main">
-        <div className="cxwb-msg-fold">
+        <div className={foldClass} data-terminal-flash={flashTone ?? undefined}>
           <Collapse
             ghost
+            onChange={(keys) => {
+              const opened = Array.isArray(keys) ? keys.length > 0 : Boolean(keys);
+              if (opened) onExpand?.();
+            }}
             items={[{
               key: 'tool',
               label: (
                 <span className="cxwb-fold-label">
                   <Text strong>{call.toolName}</Text>
                   <span className={pillClass(statusTone(call.status))}>{toolStatusLabel(t, call.status)}</span>
-                  {duration ? <span className="cxwb-msg-time">{duration}</span> : null}
+                  <ToolElapsedBadge call={call} />
                   {call.errorSummary ? <Text type="danger" className="cxwb-msg-time">{clip(call.errorSummary, 120)}</Text> : null}
                 </span>
               ),
@@ -317,9 +706,29 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
                   </div>
                   <div>
                     <Text type="secondary" className="cxwb-msg-time">{t('workbench.tool.output')}</Text>
-                    <pre className="cxwb-code">
-                      {call.outputPreview || t('workbench.timeline.none')}
-                    </pre>
+                    {call.outputPreview ? (
+                      <Suspense fallback={<pre className="cxwb-code">{call.outputPreview}</pre>}>
+                        <ToolCallRichCard
+                          toolName={call.toolName}
+                          argsPreview={call.argsPreview}
+                          output={call.outputPreview}
+                          durationMs={
+                            call.createdAt && call.stateChangedAt
+                              ? Math.max(
+                                  0,
+                                  new Date(call.stateChangedAt).getTime() -
+                                    new Date(call.createdAt).getTime(),
+                                )
+                              : null
+                          }
+                          onToggleExpand={(expanded) => {
+                            if (expanded) onExpand?.();
+                          }}
+                        />
+                      </Suspense>
+                    ) : (
+                      <pre className="cxwb-code">{t('workbench.timeline.none')}</pre>
+                    )}
                   </div>
                 </div>
               ),
@@ -329,7 +738,8 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
       </div>
     </div>
   );
-}
+});
+ToolCard.displayName = 'ToolCard';
 
 function ApprovalDecisionButtons({
   item,
@@ -345,15 +755,18 @@ function ApprovalDecisionButtons({
   const sessionEligible = item.sessionGrantEligible === true;
   return (
     <div className="cxwb-approval-decisions">
-      <Button
-        size="small"
-        danger
-        loading={acting}
-        data-testid="workbench-approval-decision-deny"
-        onClick={() => onDecide('deny')}
-      >
-        {t('workbench.approval.deny')}
-      </Button>
+      <span className="wb-ux-decision-slot">
+        <Button
+          size="small"
+          danger
+          loading={acting}
+          data-testid="workbench-approval-decision-deny"
+          onClick={() => onDecide('deny')}
+        >
+          {t('workbench.approval.deny')}
+        </Button>
+        <ApprovalKeycap keyLabel="N" tone="deny" />
+      </span>
       {sessionEligible ? (
         <Button
           size="small"
@@ -367,17 +780,20 @@ function ApprovalDecisionButtons({
           {t('workbench.approval.grantSessionSameArgs')}
         </Button>
       ) : null}
-      <Button
-        size="small"
-        type="primary"
-        className="wb2-cta-token"
-        loading={acting}
-        title={t('workbench.approval.grant')}
-        data-testid="workbench-approval-decision-grant-once"
-        onClick={() => onDecide('grant')}
-      >
-        {t('workbench.approval.grantOnce')}
-      </Button>
+      <span className="wb-ux-decision-slot">
+        <Button
+          size="small"
+          type="primary"
+          className="wb2-cta-token"
+          loading={acting}
+          title={t('workbench.approval.grant')}
+          data-testid="workbench-approval-decision-grant-once"
+          onClick={() => onDecide('grant')}
+        >
+          {t('workbench.approval.grantOnce')}
+        </Button>
+        <ApprovalKeycap keyLabel="Y" tone="grant" />
+      </span>
     </div>
   );
 }
@@ -415,17 +831,21 @@ function ApprovalCopy({ value, kind }: { value: string; kind: 'command' | 'diges
   );
 }
 
-function ApprovalCard({
-  item,
-  command,
-  acting,
-  onDecide,
-}: {
+interface ApprovalCardProps {
   item: WorkbenchApprovalItem;
   command: ApprovalCommand | null;
   acting: boolean;
   onDecide: WorkbenchApprovalDecide;
-}) {
+  onDisclosureExpand?: () => void;
+}
+
+const ApprovalCard = memo(function ApprovalCard({
+  item,
+  command,
+  acting,
+  onDecide,
+  onDisclosureExpand,
+}: ApprovalCardProps) {
   const { t } = useTranslation();
   const pending = item.status === 'pending';
   const digest = item.argsDigest?.trim();
@@ -435,6 +855,8 @@ function ApprovalCard({
   // R34：每张卡自己的受控附言草稿。仅 pending 且可裁决/可撤回时显示输入。
   // 显式动作成功（onDecide 返回 true）才清空；失败或旧替身（false/undefined）保留可重试。
   const [note, setNote] = useState('');
+  const canShowKeycaps = pending && !acting && item.canDecide === true;
+  const feedback = useApprovalCardFeedback(pending, canShowKeycaps);
   const showNote = pending && (item.canDecide || item.canWithdraw);
   const decide = (decision: WorkbenchApprovalAction): void => {
     const trimmed = normalizeApprovalNote(note);
@@ -464,40 +886,53 @@ function ApprovalCard({
    * 不绑定 Esc——抽屉关闭沿用既有契约。
    */
   const onCardKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!pending || acting || item.canDecide === false) return;
-    const native = event.nativeEvent;
-    if (native.isComposing) return;
-    const target = event.target as HTMLElement | null;
-    // 输入类控件与按钮/链接等交互元素交给原生行为（Enter 激活按钮走 click），
-    // 不冒泡到卡片快捷键——否则聚焦「拒绝」按 Enter 会被这里吞成 grant。
-    if (target && (target.isContentEditable
-      || target.closest('button, a, [role="button"], input, textarea, select, [contenteditable="true"]') !== null)) {
-      return;
-    }
-    const decision: WorkbenchApprovalAction | null =
+    // 只有审批卡本身接收快捷键。子控件（包括原生 summary）必须保留自己的 Enter 行为。
+    if (!canShowKeycaps || event.target !== event.currentTarget || event.defaultPrevented
+      || event.repeat || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+      || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const decision: 'grant' | 'deny' | null =
       event.key === 'Enter' || event.key === 'y' || event.key === 'Y' ? 'grant'
       : event.key === 'n' || event.key === 'N' ? 'deny'
       : null;
     if (!decision) return;
     event.preventDefault();
     event.stopPropagation();
+    feedback.triggerKbdConfirm(decision);
     decide(decision);
   };
 
+  const cardClassName = [
+    pending ? 'cxwb-approval is-pending' : 'cxwb-approval is-resolved',
+    'wb-ux-approval-card',
+    feedback.kbdConfirm ? `wb-ux-approval-card--kbd-confirm wb-ux-approval-card--kbd-confirm-${feedback.kbdConfirm}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div
+      ref={feedback.cardRef}
       data-testid="workbench-approval-card"
       data-approval-key={item.approvalKey}
       data-approval-outcome={outcome}
+      data-can-kbd={canShowKeycaps ? 'true' : 'false'}
+      data-kbd-confirm={feedback.kbdConfirm ?? undefined}
       tabIndex={-1}
       role="group"
       aria-label={item.toolName}
+      onFocus={feedback.onFocus}
+      onBlur={feedback.onBlur}
       onKeyDown={onCardKeyDown}
-      className={pending ? 'cxwb-approval is-pending' : 'cxwb-approval is-resolved'}
+      className={cardClassName}
     >
       <div className="cxwb-approval-head">
         <span className="cxwb-approval-title">{item.toolName}</span>
-        {pending ? <span className={pillClass(tone)}>{status}</span> : (
+        {pending ? (
+          <span className="wb-ux-approval-head-meta">
+            <ApprovalCardFeedback createdAt={item.createdAt} pending={pending} />
+            <span className={pillClass(tone)}>{status}</span>
+          </span>
+        ) : (
           <span className="cxwb-approval-receipt" role="status">
             {actor ? <span>{actor}</span> : null}
             <span className={pillClass(tone)}>{status}</span>
@@ -506,8 +941,8 @@ function ApprovalCard({
       </div>
       {item.reason ? <div className="cxwb-approval-reason">{item.reason}</div> : null}
       {preview ? (
-        <div className="cxwb-approval-data" style={{ display: 'block' }}>
-          <div className="cxwb-approval-preview-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="cxwb-approval-data wb-ux-approval-preview">
+          <div className="cxwb-approval-preview-head">
             <span className="cxwb-approval-meta">{t('workbench.approval.preview')}</span>
             {preview.truncated ? (
               <span className="cxwb-approval-meta" data-testid="workbench-approval-preview-truncated">
@@ -527,9 +962,7 @@ function ApprovalCard({
           >
             {preview.text}
           </pre>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <ApprovalCopy kind="preview" value={preview.copyText} />
-          </div>
+          <ApprovalCopy kind="preview" value={preview.copyText} />
         </div>
       ) : command ? (
         <div className="cxwb-approval-data">
@@ -544,7 +977,12 @@ function ApprovalCard({
       ) : null}
       {preview ? (
         digest ? (
-          <details className="cxwb-approval-meta">
+          <details
+            className="cxwb-approval-meta"
+            onToggle={(event) => {
+              if (event.currentTarget.open) onDisclosureExpand?.();
+            }}
+          >
             <summary>{t('workbench.approval.digest')}</summary>
             <code className="cxwb-approval-digest">{digest}</code>
             <ApprovalCopy kind="digest" value={digest} />
@@ -557,14 +995,19 @@ function ApprovalCard({
           <ApprovalCopy kind="digest" value={digest} />
         </div>
       ) : digest ? (
-        <details className="cxwb-approval-meta">
+        <details
+          className="cxwb-approval-meta"
+          onToggle={(event) => {
+            if (event.currentTarget.open) onDisclosureExpand?.();
+          }}
+        >
           <summary>{t('workbench.approval.digest')}</summary>
           <code className="cxwb-approval-digest">{digest}</code>
         </details>
       ) : null}
-      {showNote ? <ApprovalNoteField value={note} onChange={setNote} disabled={acting} /> : null}
       {pending ? (
         <div className="cxwb-approval-actions" role="group" aria-label={status}>
+          {showNote ? <ApprovalNoteField value={note} onChange={setNote} disabled={acting} /> : null}
           {item.reviewUrl || item.canWithdraw || !item.canDecide ? (
             <div className="cxwb-approval-secondary">
               {item.reviewUrl ? (
@@ -592,7 +1035,15 @@ function ApprovalCard({
       ) : null}
     </div>
   );
-}
+}, (prev, next) => (
+  prev.item === next.item
+  && prev.acting === next.acting
+  && prev.onDecide === next.onDecide
+  && prev.onDisclosureExpand === next.onDisclosureExpand
+  && prev.command?.text === next.command?.text
+  && prev.command?.truncated === next.command?.truncated
+));
+ApprovalCard.displayName = 'ApprovalCard';
 
 /**
  * R261 P2-2：tool-loop 里最后一个 tool step 之后若已有本轮同 role 的非空 step，
@@ -622,24 +1073,76 @@ function hasCurrentTurnTextStep(
 export interface WorkbenchTimelineProps {
   detail: WorkbenchSessionDetail;
   live: boolean;
+  /** 会话是否正处于运行态（用于控制用户消息重跑按钮显示；缺省时由 live / status 推导）。 */
+  running?: boolean;
   actingKey: string | null;
   sessionAutoGrant?: boolean;
   onDisableAutoGrant?: () => void;
   hideError?: boolean;
   onDecide: WorkbenchApprovalDecide;
   onRetry: (text: string) => void;
+  /** 将单条消息以 Markdown 引用块回填至输入框。 */
+  onQuote?: (text: string) => void;
+  /** `ask_user` 互动追问卡提交回答后的刷新回调。 */
+  onAskUserAnswered?: () => void;
+  /** 可选分支切换回调（渲染 `TurnBranchPicker` 时触发）。 */
+  onSelectBranch?: (siblingId: string, sibling: TurnBranchSibling) => void;
+  /** 可选带模型/推理强度覆盖的重生成回调（渲染 `TurnRegenerateMenu` 时触发）。 */
+  onRegenerate?: (payload: TurnRegeneratePayload) => void | Promise<void>;
+  /** 可选上下文压缩边界分叉回调（渲染 `ContextBoundaryDivider` 时触发）。 */
+  onForkBeforeCut?: (cutBeforeStepSeq: number | null) => void;
+  /** 跨会话步骤标签搜索命中时跳转到目标会话。 */
+  onSelectSession?: (targetSessionId: string) => void;
+  /** 外部跨会话检索触发的待跳转步骤序号。 */
+  pendingJumpStepSeq?: number | null;
+  /** 步骤定位完成后通知宿主清空待跳转序号。 */
+  onJumpStepConsumed?: () => void;
+  /** 用户消息行内编辑并分叉成功后通知宿主切换至新分支会话。 */
+  onUserMessageForked?: (forkedSessionId: string) => void;
+  /** 推荐后续操作「预览上下文压缩」触发时打开宿主上下文压缩预览弹窗。 */
+  onOpenCompactionPreview?: () => void;
 }
 
 export default function WorkbenchTimeline({
-  detail, live, actingKey, sessionAutoGrant = false, onDisableAutoGrant,
-  hideError = false, onDecide, onRetry,
+  detail, live, running, actingKey, sessionAutoGrant = false, onDisableAutoGrant,
+  hideError = false, onDecide, onRetry, onQuote, onAskUserAnswered,
+  onSelectBranch, onRegenerate, onForkBeforeCut, onSelectSession,
+  pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
+  onOpenCompactionPreview,
 }: WorkbenchTimelineProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
   const [processOpen, setProcessOpen] = useState(false);
-  const [follow, setFollow] = useState(true);
+  const [askUserObservedFor, setAskUserObservedFor] = useState<string | null>(null);
+  const [activeStepSeq, setActiveStepSeq] = useState<number | null>(null);
+  const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
+  const [editingUserStepSeq, setEditingUserStepSeq] = useState<number | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const approvalCountRef = useRef(detail.approvalItems.length);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const pendingJumpSeqRef = useRef<number | null>(null);
+  const prevFindQueryRef = useRef('');
+
   const isTerminal = isTerminalStatus(detail.status);
+  const isRunning = running ?? (live || isRecoverableStatus(detail.status));
+  const hasAskUserSignal =
+    detail.status === 'waiting_input'
+    || Boolean(detail.waitingFor)
+    || detail.toolCalls.some((call) => call.toolName === 'ask_user' || call.toolName.endsWith('.ask_user'));
+  useEffect(() => {
+    if (hasAskUserSignal && detail.sessionId) {
+      setAskUserObservedFor(detail.sessionId);
+    }
+  }, [hasAskUserSignal, detail.sessionId]);
+  const showAskUserCard = Boolean(detail.sessionId) && (hasAskUserSignal || askUserObservedFor === detail.sessionId);
   /**
    * R261：tool-loop 的 synced.snapshot 是会话级累计文本，无法归属到既有 step，
    * 只作为 detail 观测字段存在。非终态时在这里渲染成尾部「实时草稿」，
@@ -654,22 +1157,54 @@ export default function WorkbenchTimeline({
   const liveDraft = !isTerminal && (draftContent || draftReasoning)
     ? { content: draftContent, reasoning: draftReasoning }
     : null;
-  const userSteps = detail.steps.filter((s) => s.role === 'user');
-  const assistantSteps = detail.steps.filter((s) => s.role === 'assistant');
-  // 失败会话里常有一个「空 assistant step」（模型没产出正文）。它只会在时间线里
-  // 渲染「（本步暂无正文）」，而真正的失败原因在顶部横幅——空步骤是噪声，不是信息。
-  const visibleAssistantSteps = detail.errorMessage
-    ? assistantSteps.filter((s) => stripActorPrefix('assistant', s.content || s.contentPreview || '').trim())
-    : assistantSteps;
-  const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
+  const isStreamingLive = Boolean(live && liveDraft);
+
+  const { userSteps, conversationSteps, processSteps, minimapSteps } = useMemo(() => {
+    const users = detail.steps.filter((s) => s.role === 'user');
+    const assistants = detail.steps.filter((s) => s.role === 'assistant');
+    // 失败会话里常有一个「空 assistant step」（模型没产出正文）。它只会在时间线里
+    // 渲染「（本步暂无正文）」，而真正的失败原因在顶部横幅——空步骤是噪声，不是信息。
+    const visibleAssistants = detail.errorMessage
+      ? assistants.filter((s) => stripActorPrefix('assistant', s.content || s.contentPreview || '').trim())
+      : assistants;
+    const processes = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
+    // 多轮会话：历史 user 步不能只留最后一条；和可见 assistant 步一起按 seq 还原顺序。
+    const conversation = [...users, ...visibleAssistants].sort((a, b) => a.seq - b.seq);
+    const minimap = [...conversation, ...processes].sort((a, b) => a.seq - b.seq);
+    return {
+      userSteps: users,
+      conversationSteps: conversation,
+      processSteps: processes,
+      minimapSteps: minimap,
+    };
+  }, [detail.steps, detail.errorMessage]);
+
+  const precedingUserTextBySeq = useMemo(() => {
+    const map = new Map<number, string>();
+    let currentUserText = '';
+    for (const step of conversationSteps) {
+      if (step.role === 'user') {
+        currentUserText = stripActorPrefix(
+          'user',
+          step.content || step.contentPreview || '',
+        );
+      } else if (step.role === 'assistant') {
+        map.set(step.seq, currentUserText);
+      }
+    }
+    return map;
+  }, [conversationSteps]);
+
+  const showMinimap = conversationSteps.length >= 12;
   const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
   const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
   const failedToolCalls = detail.toolCalls.filter((call) => FAILED_TOOL_STATUSES.has(call.status)).length;
+  const activeToolCalls = isRunning ? detail.toolCalls.filter((call) =>
+    ['running', 'pending', 'in_flight'].includes(call.status),
+  ).length : 0;
   const activityDurationMs = toolActivityDurationMs(detail.toolCalls);
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
-  // 多轮会话：历史 user 步不能只留最后一条；和可见 assistant 步一起按 seq 还原顺序。
-  const conversationSteps = [...userSteps, ...visibleAssistantSteps].sort((a, b) => a.seq - b.seq);
   const conclusionText = typeof detail.conclusion === 'string'
     ? detail.conclusion
     : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
@@ -683,194 +1218,713 @@ export default function WorkbenchTimeline({
     liveDraft?.reasoning.length ?? 0,
   ].join(':');
 
-  useEffect(() => {
-    if (detail.approvalItems.length > approvalCountRef.current) setFollow(true);
-    approvalCountRef.current = detail.approvalItems.length;
-  }, [detail.approvalItems.length]);
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (node && follow) node.scrollTop = node.scrollHeight;
-  }, [contentKey, follow]);
-  /**
-   * 首帧贴底不够：审批卡里的 Collapse 展开后才落定高度，直接读 scrollHeight
-   * 会停在「差几十像素」的位置（实测 1440×900 下 scrollTop=191 / 应 276），
-   * 表现为刚进来就看不到最新一条。下一帧再贴一次，并在容器尺寸变化时补。
-   */
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node || !follow) return undefined;
-    let raf = 0;
-    const pin = () => { node.scrollTop = node.scrollHeight; };
-    raf = requestAnimationFrame(() => { pin(); raf = requestAnimationFrame(pin); });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => { if (follow) pin(); });
-      observer.observe(node);
+  const viewportAutoScroll = useViewportAutoScroll({
+    contentKey,
+    resetKey: detail.sessionId,
+    bottomThresholdPx: 48,
+  });
+  const follow = viewportAutoScroll.isPinned;
+
+  const mergedScrollRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      viewportAutoScroll.containerProps.ref(node);
+    },
+    [viewportAutoScroll.containerProps],
+  );
+
+  const clearHighlightTimer = useCallback(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
     }
+  }, []);
+
+  useEffect(() => () => {
+    clearHighlightTimer();
+    if (scrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+  }, [clearHighlightTimer]);
+
+  useEffect(() => {
+    clearHighlightTimer();
+    pendingJumpSeqRef.current = null;
+    prevFindQueryRef.current = '';
+    setActiveStepSeq(null);
+    setHighlightedSeq(null);
+    setEditingUserStepSeq(null);
+    setFindOpen(false);
+    setFindQuery('');
+    setActiveMatchIdx(0);
+  }, [detail.sessionId, clearHighlightTimer]);
+
+  const handleJumpToBottom = useCallback(() => {
+    const smooth = !prefersReducedMotion();
+    viewportAutoScroll.scrollToBottom({ behavior: smooth ? 'smooth' : 'auto' });
+  }, [viewportAutoScroll]);
+
+  const pauseAutoFollow = useCallback(() => {
+    viewportAutoScroll.unpin();
+  }, [viewportAutoScroll]);
+
+  const handleDisclosureExpand = useCallback(() => {
+    if (follow) {
+      pauseAutoFollow();
+    }
+  }, [follow, pauseAutoFollow]);
+
+  const handleFlowClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!follow) return;
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    const reasoningToggle = target.closest<HTMLElement>('.wb-ux-reasoning-head');
+    if (reasoningToggle && reasoningToggle.getAttribute('aria-expanded') === 'false') {
+      pauseAutoFollow();
+      return;
+    }
+    const summary = target.closest('summary');
+    const details = summary?.closest('details');
+    if (details && !details.open) {
+      pauseAutoFollow();
+    }
+  }, [follow, pauseAutoFollow]);
+
+  const handleFlowFocusCapture = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
+    if (!follow || !(live || !isTerminal)) return;
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('.cxwb-approval') && target.closest('textarea, input, details')) {
+      pauseAutoFollow();
+    }
+  }, [follow, live, isTerminal, pauseAutoFollow]);
+
+  const flashStepHighlight = useCallback((seq: number) => {
+    setHighlightedSeq(seq);
+    clearHighlightTimer();
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSeq((current) => (current === seq ? null : current));
+      highlightTimerRef.current = null;
+    }, STEP_JUMP_HIGHLIGHT_MS);
+  }, [clearHighlightTimer]);
+
+  const scrollToStepSeq = useCallback((seq: number): boolean => {
+    const node = scrollRef.current;
+    if (!node) return false;
+    const scrolled = scrollToWorkbenchStep(node, seq);
+    if (scrolled) {
+      flashStepHighlight(seq);
+    }
+    return scrolled;
+  }, [flashStepHighlight]);
+
+  const handleJumpToStep = useCallback((seq: number) => {
+    pauseAutoFollow();
+    setActiveStepSeq(seq);
+    if (scrollToStepSeq(seq)) {
+      pendingJumpSeqRef.current = null;
+      return;
+    }
+    if (processSteps.some((step) => step.seq === seq)) {
+      pendingJumpSeqRef.current = seq;
+      setProcessOpen(true);
+    }
+  }, [pauseAutoFollow, processSteps, scrollToStepSeq]);
+
+  useEffect(() => {
+    if (pendingJumpStepSeq == null) return;
+    if (!detail.steps.some((step) => step.seq === pendingJumpStepSeq)) return;
+    handleJumpToStep(pendingJumpStepSeq);
+    onJumpStepConsumed?.();
+  }, [detail.steps, handleJumpToStep, onJumpStepConsumed, pendingJumpStepSeq]);
+
+  useEffect(() => {
+    const targetSeq = pendingJumpSeqRef.current;
+    if (!processOpen || targetSeq === null) return undefined;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      if (scrollToStepSeq(targetSeq)) {
+        pendingJumpSeqRef.current = null;
+        return;
+      }
+      raf2 = requestAnimationFrame(() => {
+        scrollToStepSeq(targetSeq);
+        pendingJumpSeqRef.current = null;
+      });
+    });
     return () => {
-      cancelAnimationFrame(raf);
-      observer?.disconnect();
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
     };
-  }, [contentKey, follow]);
+  }, [processOpen, scrollToStepSeq]);
+
+  const syncActiveStepFromScroll = useCallback(() => {
+    const node = scrollRef.current;
+    if (!node || !showMinimap) return;
+    const stepEls = node.querySelectorAll<HTMLElement>('[data-testid="workbench-step"][data-step-seq]');
+    if (stepEls.length === 0) return;
+    const containerRect = node.getBoundingClientRect();
+    const anchorY = containerRect.top + Math.min(120, containerRect.height * 0.35);
+    let candidate: number | null = null;
+    for (const el of stepEls) {
+      const seq = Number(el.getAttribute('data-step-seq'));
+      if (!Number.isFinite(seq)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= anchorY) {
+        candidate = seq;
+      } else if (candidate === null) {
+        candidate = seq;
+        break;
+      } else {
+        break;
+      }
+    }
+    if (candidate !== null) {
+      setActiveStepSeq((prev) => (prev === candidate ? prev : candidate));
+    }
+  }, [showMinimap]);
+
   const onScroll = () => {
     const node = scrollRef.current;
-    if (!node) return;
+    if (!node || !showMinimap) return;
     const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
-    setFollow(nearBottom);
+    if (!nearBottom && typeof requestAnimationFrame === 'function') {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        syncActiveStepFromScroll();
+      });
+    }
   };
 
+  // 会话内查找（Ctrl/Cmd+Shift+F）：Esc 仅收起查找条，绝不终止当前运行。
+  const findMatches = useMemo<number[]>(() => {
+    const normalized = findQuery.trim().toLowerCase();
+    if (!findOpen || !normalized) return [];
+    return minimapSteps
+      .filter((step) => stripActorPrefix(step.role, step.content || step.contentPreview || '').toLowerCase().includes(normalized))
+      .map((step) => step.seq);
+  }, [findOpen, findQuery, minimapSteps]);
+
+  const findMatchSet = useMemo(() => new Set(findMatches), [findMatches]);
+  const safeMatchIdx = findMatches.length > 0 ? Math.min(activeMatchIdx, findMatches.length - 1) : 0;
+  const activeMatchSeq = findMatches.length > 0 ? findMatches[safeMatchIdx] : null;
+
+  const openFindBar = useCallback(() => {
+    setFindOpen(true);
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, []);
+
+  const closeFindBar = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery('');
+    setActiveMatchIdx(0);
+    prevFindQueryRef.current = '';
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      const isFindShortcut =
+        (event.metaKey || event.ctrlKey)
+        && event.shiftKey
+        && !event.altKey
+        && event.key.toLowerCase() === 'f';
+      if (isFindShortcut) {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest?.('[role="dialog"], .ant-modal')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openFindBar();
+        return;
+      }
+      if (findOpen && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        closeFindBar();
+      }
+    };
+    const onOpenFind = () => openFindBar();
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('acf:wb-open-find', onOpenFind);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('acf:wb-open-find', onOpenFind);
+    };
+  }, [findOpen, openFindBar, closeFindBar]);
+
+  useEffect(() => {
+    const normalized = findQuery.trim();
+    if (!findOpen || !normalized) {
+      prevFindQueryRef.current = normalized;
+      return;
+    }
+    if (prevFindQueryRef.current !== normalized) {
+      prevFindQueryRef.current = normalized;
+      setActiveMatchIdx(0);
+      if (findMatches.length > 0) {
+        handleJumpToStep(findMatches[0]);
+      }
+    }
+  }, [findOpen, findQuery, findMatches, handleJumpToStep]);
+
+  const stepFindMatch = useCallback((delta: 1 | -1) => {
+    if (findMatches.length === 0) return;
+    const nextIdx = (safeMatchIdx + delta + findMatches.length) % findMatches.length;
+    setActiveMatchIdx(nextIdx);
+    handleJumpToStep(findMatches[nextIdx]);
+  }, [findMatches, safeMatchIdx, handleJumpToStep]);
+
+  const onFindInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeFindBar();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      stepFindMatch(event.shiftKey ? -1 : 1);
+    }
+  };
+
+  const latestConversationStep = conversationSteps[conversationSteps.length - 1] ?? null;
+  const latestConversationSeq = latestConversationStep?.seq ?? null;
+  const latestAssistantBody =
+    latestConversationStep?.role === 'assistant'
+      ? stripActorPrefix(
+          'assistant',
+          latestConversationStep.content || latestConversationStep.contentPreview || '',
+        )
+      : '';
+  const showFollowUpChips = Boolean(
+    !isRunning &&
+      !liveDraft &&
+      latestConversationStep?.role === 'assistant' &&
+      latestAssistantBody.trim().length > 0,
+  );
+  const contextUtilizationPct =
+    detail.usage &&
+    typeof detail.usage.total === 'number' &&
+    typeof detail.usage.window === 'number' &&
+    detail.usage.window > 0
+      ? Math.min(100, Math.round((detail.usage.total / detail.usage.window) * 100))
+      : null;
+
+  const subsequentRepliesCountBySeq = useMemo(() => {
+    const map = new Map<number, number>();
+    let assistantAfter = 0;
+    for (let i = conversationSteps.length - 1; i >= 0; i -= 1) {
+      const step = conversationSteps[i];
+      if (step.role === 'assistant') {
+        assistantAfter += 1;
+      } else if (step.role === 'user') {
+        map.set(step.seq, assistantAfter);
+      }
+    }
+    return map;
+  }, [conversationSteps]);
+
+  const handleFollowUpChipAction = useCallback(
+    (chip: TurnFollowUpChip) => {
+      if (chip.id === 'review_blocked_approval') {
+        const node = document.querySelector<HTMLElement>(
+          '[data-testid="workbench-approval-card"]',
+        );
+        node?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        node?.focus?.({ preventScroll: true });
+        return;
+      }
+      if (chip.id === 'open_live_canvas') {
+        if (!dispatchWorkbenchToolbarAction('canvas')) {
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="session-workspace-canvas-button"]')
+            ?.click();
+        }
+        return;
+      }
+      if (chip.id === 'crystallize_sop') {
+        if (!dispatchWorkbenchToolbarAction('crystallize')) {
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="crystallize-asset-button"]')
+            ?.click();
+        }
+        return;
+      }
+      if (chip.id === 'preview_compaction') {
+        onOpenCompactionPreview?.();
+        return;
+      }
+      const promptText = chip.prompt ? (isEn ? chip.prompt.en : chip.prompt.zh) : '';
+      if (promptText) {
+        if (onQuote) onQuote(promptText);
+        else onRetry(promptText);
+      }
+    },
+    [isEn, onOpenCompactionPreview, onQuote, onRetry],
+  );
+
+  const resolvedActiveStepSeq = follow ? latestConversationSeq : (activeStepSeq ?? latestConversationSeq);
+  const hasFindQuery = findQuery.trim().length > 0;
+  const findCountText = hasFindQuery
+    ? (findMatches.length > 0 ? `${safeMatchIdx + 1} / ${findMatches.length}` : '0 / 0')
+    : '';
+
   return (
-    <div className="cxwb-timeline wb-ux-timeline" data-testid="workbench-timeline">
-      <div className="cxwb-timeline-head">
-        <div className="cxwb-timeline-headrow wb-ux-timeline-headrow">
-          <span className={pillClass(statusTone(detail.status))}>{sessionStatusLabel(t, detail.status)}</span>
-          {detail.phase ? <span className="cx-pill">{detail.phase}</span> : null}
-          {live ? (
-            <span className="cx-pill cx-pill--info">
-              <LoadingOutlined aria-hidden />
-              {t('workbench.timeline.live')}
-            </span>
-          ) : null}
+    <div className="wb-ux-timeline-host">
+      <div
+        className="cxwb-timeline wb-ux-timeline"
+        data-testid="workbench-timeline"
+        role="group"
+        aria-label={t('workbench.timeline.steps', { count: detail.stepCount ?? detail.steps.length })}
+      >
+        <div className="cxwb-timeline-inner">
           {sessionAutoGrant ? (
-            <span className="cx-pill cx-pill--warning" data-testid="workbench-auto-grant-tag">
-              {t('workbench.approval.sessionPolicyOn')}
-              {onDisableAutoGrant ? (
-                <Button type="link" size="small" onClick={onDisableAutoGrant} data-testid="workbench-auto-grant-stop">
-                  {t('workbench.approval.sessionPolicyOff')}
-                </Button>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-        <span className="cxwb-timeline-count">
-          {t('workbench.timeline.steps', { count: detail.stepCount ?? detail.steps.length })}
-        </span>
-      </div>
-
-      <div className="cxwb-timeline-inner">
-        <div className="cxwb-timeline-scroll wb-ux-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
-          {!hideError && detail.errorMessage ? (
-            <Alert
-              type="error"
-              showIcon
-              title={detail.errorMessage}
-              className="cxwb-timeline-alert"
-              action={lastUserText ? (
-                <Button size="small" onClick={() => onRetry(lastUserText)}>
-                  {t('workbench.action.retry')}
-                </Button>
-              ) : undefined}
-            />
-          ) : null}
-          {detail.waitingFor ? (
-            <Alert type="warning" showIcon title={detail.waitingFor} className="cxwb-timeline-alert" />
-          ) : null}
-
-          <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
-          {conversationSteps.map((step) => (
-            <StepCard key={`${step.role}-${step.seq}`} step={step} />
-          ))}
-          {liveDraft ? (
-            <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
-              <div className="cxwb-msg-main">
-                <div className="cxwb-msg-head">
-                  <span className="cxwb-msg-role">
-                    {t('workbench.role.assistant')} · {t('workbench.timeline.live')}
-                  </span>
-                </div>
-                {liveDraft.reasoning ? (
-                  <div className="cxwb-msg-body" data-testid="workbench-live-draft-reasoning">
-                    <Text type="secondary">{t('workbench.role.reasoning')}</Text>
-                    <MarkdownView source={liveDraft.reasoning} />
-                  </div>
+            <div className="cxwb-timeline-autogrant-strip">
+              <span className="cx-pill cx-pill--warning" data-testid="workbench-auto-grant-tag">
+                {t('workbench.approval.sessionPolicyOn')}
+                {onDisableAutoGrant ? (
+                  <Button type="link" size="small" onClick={onDisableAutoGrant} data-testid="workbench-auto-grant-stop">
+                    {t('workbench.approval.sessionPolicyOff')}
+                  </Button>
                 ) : null}
-                {liveDraft.content ? (
-                  <div className="cxwb-msg-body" data-testid="workbench-live-draft-content">
-                    <MarkdownView source={liveDraft.content} />
-                  </div>
-                ) : null}
-              </div>
+              </span>
             </div>
           ) : null}
-          {isTerminal && conclusionText ? (
-            <div className="cxwb-msg">
-              <span className="cxwb-msg-avatar" aria-hidden="true"><RobotOutlined /></span>
-              <div className="cxwb-msg-main">
-                <div className="cxwb-msg-head">
-                  <span className="cxwb-msg-role">{t('workbench.timeline.conclusion')}</span>
-                </div>
-                <div className="cxwb-msg-body">{conclusionText}</div>
-              </div>
-            </div>
-          ) : null}
-          {detail.steps.length === 0 && !lastUserStep && !conclusionText ? (
-            <Text type="secondary">{t('workbench.timeline.empty')}</Text>
-          ) : null}
-
-          <ApprovalList
-            key={detail.sessionId}
-            items={detail.approvalItems}
-            toolCalls={detail.toolCalls}
-            actingKey={actingKey}
-            onDecide={onDecide}
-          />
-
-          {processSteps.length > 0 || detail.toolCalls.length > 0 ? (
-            <div className="cxwb-msg-fold cxwb-process-fold">
-              <Collapse
-                ghost
-                activeKey={processOpen ? ['process'] : []}
-                onChange={(keys) => setProcessOpen(Array.isArray(keys) ? keys.includes('process') : keys === 'process')}
-                items={[{
-                  key: 'process',
-                  label: (
-                    <span className="cxwb-fold-label">
-                      <Text strong>{t('workbench.v2.executionDetails')}</Text>
-                      <Text type="secondary" className="cxwb-msg-time">
-                        {processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}
-                      </Text>
-                      <Text type="secondary" className="cxwb-msg-time">
-                        {t('workbench.timeline.tools', { count: detail.toolCallCount ?? detail.toolCalls.length })}
-                        {hiddenToolCalls > 0 ? (
-                          <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
-                        ) : null}
-                      </Text>
-                      {detail.toolCalls.length > 0 ? (
-                        <Text type="secondary" className="cxwb-msg-time" data-testid="workbench-timeline-activity-summary">
-                          {t('workbench.timeline.failed', { count: failedToolCalls })}
-                          {activityDurationMs !== null
-                            ? ` · ${t('workbench.timeline.duration', {
-                              duration: activityDurationMs < 1000 ? `${activityDurationMs} ms` : `${(activityDurationMs / 1000).toFixed(1)} s`,
-                            })}`
-                            : null}
-                        </Text>
-                      ) : null}
-                    </span>
-                  ),
-                  children: (
-                    <div className="cxwb-fold-body">
-                      {processSteps.map((step) => <StepCard key={step.seq} step={step} />)}
-                      {renderedToolCalls.map((call, idx) => (
-                        <ToolCard key={call.id ?? `${call.toolName}-${idx}`} call={call} />
-                      ))}
-                    </div>
-                  ),
-                }]}
+          {findOpen ? (
+            <div
+              className={`wb-ux-find-bar${showMinimap ? ' wb-ux-find-bar--with-minimap' : ''}`}
+              role="search"
+              aria-label={t('workbench.memory.search')}
+              data-testid="workbench-timeline-find-bar"
+              data-selection-quote-ignore="true"
+            >
+              <SearchOutlined className="wb-ux-find-icon" aria-hidden="true" />
+              <input
+                ref={findInputRef}
+                type="search"
+                className="wb-ux-find-input"
+                data-testid="workbench-timeline-find-input"
+                value={findQuery}
+                placeholder={`${t('workbench.memory.search')}…`}
+                aria-label={t('workbench.memory.search')}
+                onChange={(event) => setFindQuery(event.target.value)}
+                onKeyDown={onFindInputKeyDown}
               />
+              {hasFindQuery ? (
+                <span
+                  className={`wb-ux-find-count${findMatches.length === 0 ? ' is-empty' : ''}`}
+                  data-testid="workbench-timeline-find-count"
+                  aria-live="polite"
+                  title={findMatches.length === 0 ? t('palette.noResults') : undefined}
+                >
+                  {findCountText}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="wb-ux-find-btn"
+                data-testid="workbench-timeline-find-prev"
+                aria-label="Previous match"
+                title="Previous match (Shift+Enter)"
+                disabled={findMatches.length === 0}
+                onClick={() => stepFindMatch(-1)}
+              >
+                <UpOutlined aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="wb-ux-find-btn"
+                data-testid="workbench-timeline-find-next"
+                aria-label="Next match"
+                title="Next match (Enter)"
+                disabled={findMatches.length === 0}
+                onClick={() => stepFindMatch(1)}
+              >
+                <DownOutlined aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="wb-ux-find-btn"
+                data-testid="workbench-timeline-find-close"
+                aria-label={t('palette.hint.esc')}
+                title={t('palette.hint.esc')}
+                onClick={closeFindBar}
+              >
+                <CloseOutlined aria-hidden="true" />
+              </button>
             </div>
           ) : null}
-        </div>
-        {!follow ? (
-          <Button
-            className="cxwb-back-latest wb-ux-back-latest"
-            icon={<ArrowDownOutlined aria-hidden />}
-            data-testid="workbench-timeline-back-latest"
-            onClick={() => { setFollow(true); if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }}
+
+          <div
+            className={`cxwb-timeline-scroll wb-ux-timeline-scroll${showMinimap ? ' wb-ux-timeline-scroll--with-minimap' : ''}`}
+            ref={mergedScrollRef}
+            onWheel={viewportAutoScroll.containerProps.onWheel}
+            onTouchStart={viewportAutoScroll.containerProps.onTouchStart}
+            onTouchMove={viewportAutoScroll.containerProps.onTouchMove}
+            onTouchEnd={viewportAutoScroll.containerProps.onTouchEnd}
+            onScroll={(event) => {
+              viewportAutoScroll.containerProps.onScroll(event);
+              onScroll();
+            }}
           >
-            {t('workbench.timeline.backToLatest')}
-          </Button>
-        ) : null}
+            <div
+              ref={contentRef}
+              className="cxwb-timeline-flow"
+              onClickCapture={handleFlowClickCapture}
+              onFocusCapture={handleFlowFocusCapture}
+            >
+              {!hideError && detail.errorMessage ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={detail.errorMessage}
+                  className="cxwb-timeline-alert"
+                  action={lastUserText ? (
+                    <Button size="small" onClick={() => onRetry(lastUserText)}>
+                      {t('workbench.action.retry')}
+                    </Button>
+                  ) : undefined}
+                />
+              ) : null}
+              {detail.waitingFor ? (
+                <Alert type="warning" showIcon title={detail.waitingFor} className="cxwb-timeline-alert" />
+              ) : null}
+
+              <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
+              {conversationSteps.map((step, idx) => (
+                <StepCard
+                  key={`${step.role}-${step.seq}`}
+                  step={step}
+                  sessionId={detail.sessionId}
+                  showFeedback={
+                    step.role === 'assistant'
+                    && (!live || isTerminal || idx < conversationSteps.length - 1)
+                  }
+                  canRerun={!isRunning}
+                  precedingUserText={precedingUserTextBySeq.get(step.seq) ?? ''}
+                  onQuote={onQuote}
+                  onRetry={onRetry}
+                  onRegenerate={onRegenerate}
+                  onSelectBranch={onSelectBranch}
+                  onJumpToStep={handleJumpToStep}
+                  onSelectSession={onSelectSession}
+                  onForkBeforeCut={onForkBeforeCut}
+                  editing={step.role === 'user' && editingUserStepSeq === step.seq}
+                  subsequentRepliesCount={subsequentRepliesCountBySeq.get(step.seq) ?? 0}
+                  onStartEdit={
+                    step.role === 'user'
+                      ? () => setEditingUserStepSeq(step.seq)
+                      : undefined
+                  }
+                  onCancelEdit={
+                    step.role === 'user'
+                      ? () => setEditingUserStepSeq(null)
+                      : undefined
+                  }
+                  onUserMessageForked={onUserMessageForked}
+                  findMatch={
+                    activeMatchSeq === step.seq
+                      ? 'active'
+                      : findMatchSet.has(step.seq)
+                        ? 'match'
+                        : undefined
+                  }
+                  jumpHighlighted={highlightedSeq === step.seq}
+                />
+              ))}
+              {showFollowUpChips ? (
+                <Suspense fallback={null}>
+                  <TurnFollowUpChips
+                    hasFailedTool={failedToolCalls > 0}
+                    hasArtifactOrCode={
+                      detail.artifacts.length > 0 || /```/.test(latestAssistantBody)
+                    }
+                    contextUtilizationPct={contextUtilizationPct}
+                    hasApprovalBlocked={detail.approvalItems.some(
+                      (item) => item.status === 'pending',
+                    )}
+                    hasCompletedWorkflow={
+                      isTerminal &&
+                      detail.status === 'completed' &&
+                      detail.toolCalls.length >= 2
+                    }
+                    disabled={isRunning}
+                    onAction={handleFollowUpChipAction}
+                  />
+                </Suspense>
+              ) : null}
+              {liveDraft ? (
+                <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
+                  <span className="cxwb-msg-avatar" aria-hidden="true">{roleIcon('assistant')}</span>
+                  <div className="cxwb-msg-main">
+                    <div className="cxwb-msg-head">
+                      <span className="cxwb-msg-role">
+                        {t('workbench.role.assistant')} · {t('workbench.timeline.live')}
+                      </span>
+                    </div>
+                    {liveDraft.reasoning ? (
+                      <StreamingReasoningPanel
+                        text={liveDraft.reasoning}
+                        streaming={live && !isTerminal}
+                        hasContentOutput={Boolean(liveDraft.content)}
+                        testId="workbench-live-draft-reasoning"
+                      />
+                    ) : null}
+                    {liveDraft.content ? (
+                      <div className="cxwb-msg-body wb-ux-stream-content" data-testid="workbench-live-draft-content">
+                        <MarkdownView
+                          source={liveDraft.content}
+                          streaming={live && !isTerminal}
+                        />
+                        {live && !isTerminal ? <StreamingCursor /> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              {isTerminal && conclusionText ? (
+                <div className="cxwb-msg">
+                  <span className="cxwb-msg-avatar" aria-hidden="true"><RobotOutlined /></span>
+                  <div className="cxwb-msg-main">
+                    <div className="cxwb-msg-head">
+                      <span className="cxwb-msg-role">{t('workbench.timeline.conclusion')}</span>
+                    </div>
+                    <div className="cxwb-msg-body">{conclusionText}</div>
+                  </div>
+                </div>
+              ) : null}
+              {detail.steps.length === 0 && !lastUserStep && !conclusionText ? (
+                <Text type="secondary">{t('workbench.timeline.empty')}</Text>
+              ) : null}
+
+              <ApprovalList
+                key={detail.sessionId}
+                items={detail.approvalItems}
+                toolCalls={detail.toolCalls}
+                actingKey={actingKey}
+                onDecide={onDecide}
+                onDisclosureExpand={handleDisclosureExpand}
+              />
+
+              {showAskUserCard ? (
+                <WorkbenchAskUserCard
+                  sessionId={detail.sessionId}
+                  refreshKey={`${detail.status}:${detail.stepCount ?? detail.steps.length}:${detail.toolCalls.length}`}
+                  disabled={isTerminal}
+                  onAnswered={() => onAskUserAnswered?.()}
+                />
+              ) : null}
+
+              {processSteps.length > 0 || detail.toolCalls.length > 0 ? (
+                <div className="cxwb-msg-fold cxwb-process-fold">
+                  <Collapse
+                    ghost
+                    activeKey={processOpen ? ['process'] : []}
+                    onChange={(keys) => {
+                      const nextOpen = Array.isArray(keys) ? keys.includes('process') : keys === 'process';
+                      setProcessOpen(nextOpen);
+                      if (nextOpen && follow) {
+                        pauseAutoFollow();
+                      }
+                    }}
+                    items={[{
+                      key: 'process',
+                      label: (
+                        <span className="cxwb-fold-label wb-ux-process-label" title={processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}>
+                          <Text strong>{t('workbench.v2.executionDetails')}</Text>
+                          <Text type="secondary" className="cxwb-msg-time">
+                            {t('workbench.timeline.tools', { count: detail.toolCallCount ?? detail.toolCalls.length })}
+                            {hiddenToolCalls > 0 ? (
+                              <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
+                            ) : null}
+                          </Text>
+                          {activeToolCalls > 0 ? (
+                            <span className="wb-ux-process-live">{t('console.wb.activeCount', { count: activeToolCalls })}</span>
+                          ) : null}
+                          {detail.toolCalls.length > 0 ? (
+                            <Text type={failedToolCalls ? 'danger' : 'secondary'} className="cxwb-msg-time" data-testid="workbench-timeline-activity-summary">
+                              {t('workbench.timeline.failed', { count: failedToolCalls })}
+                              {activityDurationMs !== null
+                                ? ` · ${t('workbench.timeline.duration', {
+                                  duration: activityDurationMs < 1000 ? `${activityDurationMs} ms` : `${(activityDurationMs / 1000).toFixed(1)} s`,
+                                })}`
+                                : null}
+                            </Text>
+                          ) : null}
+                        </span>
+                      ),
+                      children: (
+                        <div className="cxwb-fold-body">
+                          {renderedToolCalls.length > 0 ? (
+                            <Suspense fallback={null}>
+                              <TurnToolGroupCard
+                                calls={renderedToolCalls}
+                                active={isRunning}
+                                onExpandedChange={(expanded) => {
+                                  if (expanded) handleDisclosureExpand();
+                                }}
+                              />
+                            </Suspense>
+                          ) : null}
+                          {processSteps.map((step) => (
+                            <StepCard
+                              key={step.seq}
+                              step={step}
+                              findMatch={
+                                activeMatchSeq === step.seq
+                                  ? 'active'
+                                  : findMatchSet.has(step.seq)
+                                    ? 'match'
+                                    : undefined
+                              }
+                              jumpHighlighted={highlightedSeq === step.seq}
+                            />
+                          ))}
+                          {renderedToolCalls.map((call, idx) => (
+                            <ToolCard
+                              key={call.id ?? `${call.toolName}-${idx}`}
+                              call={call}
+                              onExpand={handleDisclosureExpand}
+                            />
+                          ))}
+                        </div>
+                      ),
+                    }]}
+                  />
+                </div>
+              ) : null}
+            </div>
+          </div>
+          <TimelineScrollPill
+            follow={follow}
+            sessionId={detail.sessionId}
+            stepCount={detail.stepCount ?? detail.steps.length}
+            toolCallCount={detail.toolCallCount ?? detail.toolCalls.length}
+            approvalCount={detail.approvalItems.length}
+            isStreamingLive={isStreamingLive}
+            scrollContainerRef={scrollRef}
+            onJumpToBottom={handleJumpToBottom}
+          />
+        </div>
       </div>
+      {showMinimap ? (
+        <SessionStepMinimap
+          steps={minimapSteps}
+          activeStepSeq={resolvedActiveStepSeq}
+          onJumpToStep={handleJumpToStep}
+          className="wb-ux-timeline-minimap"
+          style={{ top: 42, right: 2, maxHeight: 'calc(100% - 86px)' }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -880,11 +1934,13 @@ export function ApprovalList({
   toolCalls = [],
   actingKey,
   onDecide,
+  onDisclosureExpand,
 }: {
   items: WorkbenchApprovalItem[];
   toolCalls?: readonly WorkbenchToolCall[];
   actingKey: string | null;
   onDecide: WorkbenchApprovalDecide;
+  onDisclosureExpand?: () => void;
 }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
@@ -912,6 +1968,7 @@ export function ApprovalList({
             command={approvalCommandOf(item, toolCalls)}
             acting={actingKey === item.approvalKey}
             onDecide={onDecide}
+            onDisclosureExpand={onDisclosureExpand}
           />
         ))}
       </div>

@@ -4,6 +4,7 @@ export default {
   'empDetail.back': 'Back to list',
   'empDetail.refresh': 'Refresh',
   'empDetail.title': 'Employee details',
+  'empDetail.allSections': 'All employee sections',
   'empDetail.notFound': 'Employee does not exist or has been archived',
   'empDetail.loadFail': 'Failed to load employee',
   'empDetail.archivedNotice': 'This employee is archived: scheduled triggers are disabled, and no new versions can be created or published. Existing versions remain readable.',
@@ -257,6 +258,27 @@ export default {
   'empDetail.archives.loadFail': 'Failed to load session archives',
   'empDetail.archives.total': '{{total}} total',
 
+// Proactive reports (Phase 3 minimal proactive loop, R38): mute switch + records.
+  'empDetail.proactive.title': 'Proactive reports',
+  'empDetail.proactive.muteLabel': 'Mute proactive reports from this employee',
+  'empDetail.proactive.muteHint':
+    'Records are still written while muted, but no in-app notification is pushed. By default an employee reports at most once per 24 hours per user; extra attempts are stored as suppressed records with the reason shown below.',
+  'empDetail.proactive.muteSaved': 'Mute setting saved',
+  'empDetail.proactive.muteSaveFail': 'Failed to save the mute setting',
+  'empDetail.proactive.col.createdAt': 'Time',
+  'empDetail.proactive.col.signal': 'Signal',
+  'empDetail.proactive.col.status': 'Status',
+  'empDetail.proactive.col.reason': 'Suppression reason',
+  'empDetail.proactive.empty': 'No proactive reports yet',
+  'empDetail.proactive.error': 'Failed to load proactive reports',
+  'empDetail.proactive.status.sent': 'Sent',
+  'empDetail.proactive.status.suppressedRateLimited': 'Rate limited',
+  'empDetail.proactive.status.suppressedMuted': 'Muted',
+  'empDetail.proactive.signal.workItemFailed': 'Work item failed',
+  'empDetail.proactive.signal.budgetExceeded': 'Budget exceeded',
+  'empDetail.proactive.signal.slaTimeout': 'SLA timed out',
+  'empDetail.proactive.signal.approvalOverdue': 'Approval overdue',
+
   // Scheduled run visibility (employee-trigger-visibility-v1 §2.2 B).
   'empDetail.triggers.title': 'Scheduled runs',
   'empDetail.triggers.scheduleTitle': 'Scheduled plans',
@@ -443,4 +465,27 @@ export default {
   'empDetail.org.emptyReports': 'No direct reports',
   'empDetail.org.loadFail': 'Failed to load organization data',
   'empDetail.org.nodeDirectReports': 'Reports: {{count}}',
+
+  'empDetail.lifecycle.title': 'Lifecycle',
+  'empDetail.lifecycle.hiredAt': 'Hired at',
+  'empDetail.lifecycle.regularizedAt': 'Regularized at',
+  'empDetail.lifecycle.appointments': 'Appointment timeline',
+  'empDetail.lifecycle.empty': 'No appointment records yet',
+  'empDetail.lifecycle.kind.hire': 'Hire',
+  'empDetail.lifecycle.kind.regularize': 'Regularized (HR)',
+  'empDetail.lifecycle.kind.transfer': 'Transfer',
+  'empDetail.lifecycle.kind.offboard': 'Offboard',
+
+  'empDetail.reactivate.button': 'Reactivate',
+  'empDetail.reactivate.confirmTitle': 'Reactivate employee?',
+  'empDetail.reactivate.confirmDesc':
+    'Reactivation only restores the employee to draft; the following are NOT restored automatically and must be re-enabled or handled manually after reactivation:',
+  'empDetail.reactivate.ok': 'Reactivate',
+  'empDetail.reactivate.cancel': 'Cancel',
+  'empDetail.reactivate.success': 'Reactivated; not restored: {{items}}',
+  'empDetail.reactivate.fail': 'Reactivation failed',
+  'empDetail.reactivate.item.trigger': 'Scheduled triggers',
+  'empDetail.reactivate.item.charter': 'Duty charters',
+  'empDetail.reactivate.item.grant': 'Employee grants',
+  'empDetail.reactivate.item.delegation': 'Existing delegations',
 };

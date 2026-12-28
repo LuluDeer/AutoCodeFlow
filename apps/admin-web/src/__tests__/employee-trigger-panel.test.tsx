@@ -89,6 +89,7 @@ const TRIGGERS: EmployeeTrigger[] = [
     kind: 'cron',
     cronExpression: '0 9 * * *',
     timezone: 'Asia/Shanghai',
+    consecutiveFailures: 0,
     enabled: true,
     nextRunAt: '2026-12-11T01:00:00.000Z',
     lastRunAt: null,
@@ -98,6 +99,7 @@ const TRIGGERS: EmployeeTrigger[] = [
     kind: 'cron',
     cronExpression: '30 18 * * 1-5',
     timezone: 'Asia/Shanghai',
+    consecutiveFailures: 0,
     enabled: false,
     nextRunAt: null,
     lastRunAt: '2026-12-09T10:30:00.000Z',
@@ -140,7 +142,9 @@ beforeEach(() => {
   mockedGetRuns.mockReset().mockResolvedValue(runPage());
   mockedDisable.mockReset().mockResolvedValue(TRIGGERS[0]);
   mockedEnable.mockReset().mockResolvedValue(TRIGGERS[1]);
-  mockedRunNow.mockReset().mockResolvedValue({ status: 'ran', sessionId: 'run-x' });
+  mockedRunNow
+    .mockReset()
+    .mockResolvedValue({ status: 'ran', sessionId: 'run-x' });
   mockedShowApiError.mockClear();
 });
 
@@ -152,8 +156,12 @@ afterEach(() => {
 
 describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
   it('① 加载态：请求在途渲染骨架，不渲染表格', async () => {
-    mockedGetTriggers.mockReturnValue(new Promise<EmployeeTrigger[]>(() => undefined));
-    mockedGetRuns.mockReturnValue(new Promise<EmployeeRunListResponse>(() => undefined));
+    mockedGetTriggers.mockReturnValue(
+      new Promise<EmployeeTrigger[]>(() => undefined),
+    );
+    mockedGetRuns.mockReturnValue(
+      new Promise<EmployeeRunListResponse>(() => undefined),
+    );
 
     render(<EmployeeTriggerPanel employeeId="emp-1" />);
 
@@ -173,7 +181,9 @@ describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
     expect(screen.getByText('定时运行')).toBeTruthy();
 
     // 定时计划列：时区 / 启用状态 / 下次运行 / 上次运行（null ⇒ 从未）
-    expect(screen.getAllByText('Asia/Shanghai').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Asia/Shanghai').length).toBeGreaterThanOrEqual(
+      1,
+    );
     expect(screen.getByText('已启用')).toBeTruthy();
     expect(screen.getByText('已停用')).toBeTruthy();
     expect(screen.getByText('从未')).toBeTruthy();
@@ -227,9 +237,7 @@ describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /重\s*试|Retry/ }));
 
-    await waitFor(() =>
-      expect(mockedGetRuns).toHaveBeenCalledTimes(2),
-    );
+    await waitFor(() => expect(mockedGetRuns).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('0 9 * * *')).toBeTruthy();
     expect(screen.getByText('日报生成')).toBeTruthy();
   });
@@ -258,7 +266,9 @@ describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
     render(<EmployeeTriggerPanel employeeId="emp-1" />);
     await screen.findByText('日报生成');
 
-    const page2 = document.querySelector('.ant-pagination-item-2') as HTMLElement | null;
+    const page2 = document.querySelector(
+      '.ant-pagination-item-2',
+    ) as HTMLElement | null;
     expect(page2).toBeTruthy();
     fireEvent.click(page2!.querySelector('a') ?? page2!);
 
@@ -291,16 +301,15 @@ describe('EmployeeTriggerPanel（R352 · 定时运行控制）', () => {
     mockedGetTriggers
       .mockReset()
       .mockResolvedValueOnce(TRIGGERS)
-      .mockResolvedValueOnce([
-        { ...TRIGGERS[0], enabled: false },
-        TRIGGERS[1],
-      ]);
+      .mockResolvedValueOnce([{ ...TRIGGERS[0], enabled: false }, TRIGGERS[1]]);
     mockedDisable.mockResolvedValue({ ...TRIGGERS[0], enabled: false });
 
     render(<EmployeeTriggerPanel employeeId="emp-1" />);
     expect(await screen.findByText('0 9 * * *')).toBeTruthy();
     expect(
-      screen.getByTestId('employee-trigger-enabled-trg-1').getAttribute('data-enabled'),
+      screen
+        .getByTestId('employee-trigger-enabled-trg-1')
+        .getAttribute('data-enabled'),
     ).toBe('true');
 
     fireEvent.click(screen.getByTestId('employee-trigger-disable-trg-1'));
@@ -326,7 +335,9 @@ describe('EmployeeTriggerPanel（R352 · 定时运行控制）', () => {
     expect(mockedGetRuns).toHaveBeenCalledTimes(2);
     expect(successSpy).toHaveBeenCalledWith('定时计划已停用');
     expect(
-      screen.getByTestId('employee-trigger-enabled-trg-1').getAttribute('data-enabled'),
+      screen
+        .getByTestId('employee-trigger-enabled-trg-1')
+        .getAttribute('data-enabled'),
     ).toBe('false');
     expect(screen.getByTestId('employee-trigger-enable-trg-1')).toBeTruthy();
     expect(screen.queryByTestId('employee-trigger-disable-trg-1')).toBeNull();
@@ -340,14 +351,20 @@ describe('EmployeeTriggerPanel（R352 · 定时运行控制）', () => {
       .mockResolvedValueOnce(TRIGGERS)
       .mockResolvedValueOnce([
         TRIGGERS[0],
-        { ...TRIGGERS[1], enabled: true, nextRunAt: '2026-12-12T10:30:00.000Z' },
+        {
+          ...TRIGGERS[1],
+          enabled: true,
+          nextRunAt: '2026-12-12T10:30:00.000Z',
+        },
       ]);
     mockedEnable.mockResolvedValue({ ...TRIGGERS[1], enabled: true });
 
     render(<EmployeeTriggerPanel employeeId="emp-1" />);
     await screen.findByText('30 18 * * 1-5');
     expect(
-      screen.getByTestId('employee-trigger-enabled-trg-2').getAttribute('data-enabled'),
+      screen
+        .getByTestId('employee-trigger-enabled-trg-2')
+        .getAttribute('data-enabled'),
     ).toBe('false');
 
     fireEvent.click(screen.getByTestId('employee-trigger-enable-trg-2'));
@@ -364,7 +381,9 @@ describe('EmployeeTriggerPanel（R352 · 定时运行控制）', () => {
     await waitFor(() => expect(mockedGetTriggers).toHaveBeenCalledTimes(2));
     expect(successSpy).toHaveBeenCalledWith('定时计划已启用');
     expect(
-      screen.getByTestId('employee-trigger-enabled-trg-2').getAttribute('data-enabled'),
+      screen
+        .getByTestId('employee-trigger-enabled-trg-2')
+        .getAttribute('data-enabled'),
     ).toBe('true');
     expect(screen.getByTestId('employee-trigger-disable-trg-2')).toBeTruthy();
   });
@@ -453,7 +472,9 @@ describe('EmployeeTriggerPanel（R352 · 定时运行控制）', () => {
     expect(mockedGetTriggers).toHaveBeenCalledTimes(1);
     expect(mockedGetRuns).toHaveBeenCalledTimes(1);
     expect(
-      screen.getByTestId('employee-trigger-enabled-trg-1').getAttribute('data-enabled'),
+      screen
+        .getByTestId('employee-trigger-enabled-trg-1')
+        .getAttribute('data-enabled'),
     ).toBe('true');
     expect(screen.getByTestId('employee-trigger-disable-trg-1')).toBeTruthy();
   });

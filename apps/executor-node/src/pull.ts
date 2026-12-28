@@ -11,14 +11,29 @@ import {
   ExecuteRequest,
 } from './routes/execute';
 import { pushCallback } from './callback';
-import { noteDispatchAttemptSeq, forgetDispatchAttemptSeq } from './callback-attemptseq';
+import {
+  noteDispatchAttemptSeq,
+  forgetDispatchAttemptSeq,
+  getDispatchAttemptSeq,
+} from './callback-attemptseq';
+// W39-4（W38 遗留 A）：领取回执 —— accept 成功后告诉中台「这条 execution 已被本机
+// 领取」，让 stale sweep 的两档判据在真实系统里真的能分出档。旁路：失败不影响执行。
+import { type PullClaimAckInput, sendPullClaimAck } from './pull-ack';
 // R2-1·P1b·A7：gitRepo 出站地址闸（与 HTTP 路由**同一份**实现 —— 两条领取
 // 入口（push / pull）的 SSRF 判据必须一致，否则「同一载荷走 push 被拒、走 pull
 // 放行」就是新的漂移面）。
 import { assertGitRepoNetworkPolicyResolved } from './git-repo-network-policy';
+// BUG-PLAT-03：gitRepo 凭据闸（与 routes/execute.ts:920-924 同序：先于 DNS 预闸拒绝 userinfo）。
+import { checkGitRepoCredentials } from './git-repo-credentials';
 // R72：accept 期 packageUrl 的 DNS 预闸（与 gitRepo 预闸同形，2 s 超时按 deny）。
 import { assertSafeDnsResolutionWithTimeout } from './lib/ssrf-guard';
 import { rewritePackageUrlToAdminBase } from './admin-api-url';
+import {
+  isExecutorDraining,
+  registerOnDrainStart,
+  registerPullReservedSlotsReader,
+} from './drain-state';
+import { isExecutorShuttingDown } from './shutdown-state';
 import { isZipChannelEnabled } from './task-channel';
 import { getDeviceFingerprint } from './device-identity';
 import { getExecutorInstanceId } from './executor-instance-id';
@@ -77,6 +92,18 @@ let pullInFlight = false;
  */
 let pullReservedSlots = 0;
 
+/**
+ * E-07（残差收口）：在飞长轮询的中止句柄。
+ *
+ * 旧实现只 clearInterval——已发出的那一轮长轮询（服务端阻塞至多 25s）仍在
+ * 飞。停机 drain 阶段若它在窗口末端带回一个任务，acceptExecution 照样会领取
+ * 并执行，与「停机第一步停止取件」的意图相悖；进程也因该 socket 未关而多挂
+ * 至多 25s。现改为：每轮发起前建 AbortController，停机时 abort 之——服务端
+ * 连接立即断开，窗口内的任务不再被领取（admin 侧无人认领的 RUNNING 行由既有
+ * stale sweep 收敛，与 pull 请求失败路径同一语义）。
+ */
+let pullAbortController: AbortController | null = null;
+
 /** E-01-RPT: 与 `slotReserved = true` 同点调用（预留成立）。 */
 function trackReservation(): void {
   pullReservedSlots += 1;
@@ -89,9 +116,30 @@ function untrackReservation(): void {
   pullReservedSlots = Math.max(0, pullReservedSlots - 1);
 }
 
+/** P1-6: Read current pull-mode reserved slots so metrics/drain exclude idle long-poll reservations. */
+export function getPullReservedSlots(): number {
+  return pullReservedSlots;
+}
+
+/**
+ * P1-6: Abort an in-flight pull long-poll immediately upon entering drain mode
+ * so idle 25s polls exit promptly without claiming new jobs.
+ */
+export function abortInFlightPullForDrain(): boolean {
+  if (!pullAbortController) return false;
+  const ctrl = pullAbortController;
+  pullAbortController = null;
+  ctrl.abort();
+  return true;
+}
+
 // 模块加载即接线（main.ts 顶层 import 本模块，故 push 模式下同样注册成功，
 // 此时恒上报 0 = 「已上报且无预留」，语义正确）。
 registerPullReservedSlotsProvider(() => pullReservedSlots);
+registerPullReservedSlotsReader(getPullReservedSlots);
+registerOnDrainStart(() => {
+  abortInFlightPullForDrain();
+});
 
 /**
  * E-01-STARVE（审计 P1-5）：pull 长轮询上报给服务端的 `freeSlots`。
@@ -122,18 +170,6 @@ export function pullFreeSlotsFor(
   const available = capacity - runningCount + (slotReserved ? 1 : 0);
   return Math.max(0, Math.min(capacity, available));
 }
-
-/**
- * E-07（残差收口）：在飞长轮询的中止句柄。
- *
- * 旧实现只 clearInterval——已发出的那一轮长轮询（服务端阻塞至多 25s）仍在
- * 飞。停机 drain 阶段若它在窗口末端带回一个任务，acceptExecution 照样会领取
- * 并执行，与「停机第一步停止取件」的意图相悖；进程也因该 socket 未关而多挂
- * 至多 25s。现改为：每轮发起前建 AbortController，停机时 abort 之——服务端
- * 连接立即断开，窗口内的任务不再被领取（admin 侧无人认领的 RUNNING 行由既有
- * stale sweep 收敛，与 pull 请求失败路径同一语义）。
- */
-let pullAbortController: AbortController | null = null;
 
 /**
  * 1-3（audit-r4）：预留槽位停滞看门狗硬期限（毫秒）。postLong 自带 40s 请求
@@ -334,9 +370,13 @@ async function maybePullConfig(adminConfigVersion: unknown): Promise<void> {  if
     // 复用本地 /api/config/reload 的校验 + 应用路径（schema 闸门 + workDir
     // 校验 + ignored_fields 上报），与 admin 主动推送行为逐字节一致。
     const localUrl = `http://127.0.0.1:${config.port}/api/config/reload`;
+    const authToken = getExecutorAuthToken();
     const local = await axios.post(localUrl, body, {
-      headers: { Authorization: `Bearer ${getExecutorAuthToken()}` },
+      headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
       timeout: 10_000,
+      // 本地回环，不经代理也不跟随重定向（对齐 commands.ts，防止 HTTP_PROXY 截获 Authorization 凭据）。
+      proxy: false,
+      maxRedirects: 0,
     });
     if (local.status >= 200 && local.status < 300) {
       appliedConfigVersion = adminConfigVersion;
@@ -365,6 +405,101 @@ export async function pullOnce(): Promise<void> {
   await pullOnceWithOutcome();
 }
 
+/**
+ * W39-4（W38 遗留 A）：领取回执的**唯一调用口**（fire-and-forget）。
+ *
+ * 为什么不在调用点直接 `void sendPullClaimAck(...)`：`sendPullClaimAck` 自己已经
+ * 全包 try/catch（契约「永不抛出」），但这条不变式不该只由被调方保证——一次未来
+ * 的重构把某个 await 前的同步抛出漏出去，就会顺着 pull 的 try 块把一轮**已经领取
+ * 成功**的取件记成 `error`（连带触发指数退避）。这里补一层 .catch 把它彻底挡在
+ * 取件语义之外：ack 的任何结局都不改变「这一轮 claimed」。
+ */
+function ackAcceptedExecution(input: PullClaimAckInput): void {
+  void sendPullClaimAck(input).catch((): undefined => undefined);
+}
+
+/**
+ * accept 期出站策略预闸（gitRepo 凭据闸 → gitRepo DNS/SSRF 闸 → zip packageUrl DNS 闸）。
+ *
+ * 与 HTTP push 路由（`routes/execute.ts`）保持同一判据与同一顺序：
+ * - BUG-PLAT-03：gitRepo 凭据检查必须先于 DNS 解析，命中即脱敏拒绝；
+ * - R2-1·P1b·A7 / R72 / R74 / R75：与 push 共用同一份 SSRF 判据与渠道判定；
+ * - 拒绝时按既有约定记 warn 并补发 failed 回调，返回 `false` 通知调用方早退。
+ */
+async function precheckPulledTaskOutboundPolicies(
+  executionId: string,
+  taskPayload?: Record<string, unknown>,
+): Promise<boolean> {
+  const pullGitRepo = taskPayload?.gitRepo ?? taskPayload?.git_repo;
+  if (typeof pullGitRepo === 'string' && pullGitRepo) {
+    // BUG-PLAT-03（与 routes/execute.ts:920-924 对齐）：userinfo 必须先于
+    // DNS 解析被拒；拒绝文案不含原 URL，防止凭据泄露进日志与回调。
+    const credentialVerdict = checkGitRepoCredentials(pullGitRepo);
+    if (credentialVerdict !== null) {
+      logger.warn(
+        `Pulled execution ${executionId} rejected by credentialPolicy: ${credentialVerdict}`,
+      );
+      pushCallback({
+        executionId,
+        status: 'failed',
+        failureReason: 'unknown',
+        errorMessage: truncateCallbackErrorMessage(
+          `执行器拒绝了拉取到的派发任务：${credentialVerdict}`,
+        ),
+      });
+      return false;
+    }
+    try {
+      await assertGitRepoNetworkPolicyResolved(pullGitRepo);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn(
+        `Pulled execution ${executionId} rejected by networkPolicy: ${message}`,
+      );
+      pushCallback({
+        executionId,
+        status: 'failed',
+        failureReason: 'unknown',
+        errorMessage: truncateCallbackErrorMessage(
+          `执行器拒绝了拉取到的派发任务：${message}`,
+        ),
+      });
+      return false;
+    }
+  }
+
+  // R72（2026-11-06，方案 A）：zip 渠道 packageUrl 的 accept 期 **DNS** 预闸
+  // （主机名形态；2 s 超时按 deny）。与上面的 gitRepo 预闸同形同位置：仍在
+  // `acceptExecution` 之前 ⇒ 未登记、未占容量、未落盘，满足 `enforcement.stage="accept"`。
+  const pullPackageUrl = taskPayload?.packageUrl ?? taskPayload?.package_url;
+  // R75：与 HTTP 路由同源——「该不该判」用渠道判定（python `_zip_channel_enabled` 同口径）。
+  if (isZipChannelEnabled(taskPayload).enabled
+      && typeof pullPackageUrl === 'string' && pullPackageUrl) {
+    try {
+      // R74：判**实际下载目标**（prepare 阶段会用 rewritePackageUrlToAdminBase
+      // 改写后再下载）——与 HTTP 路由同口径，否则同一任务两条入口结论可能不同。
+      await assertSafeDnsResolutionWithTimeout(
+        rewritePackageUrlToAdminBase(pullPackageUrl, config),
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn(
+        `Pulled execution ${executionId} rejected by networkPolicy (packageUrl): ${message}`,
+      );
+      pushCallback({
+        executionId,
+        status: 'failed',
+        failureReason: 'unknown',
+        errorMessage: truncateCallbackErrorMessage(
+          `执行器拒绝了拉取到的派发任务：出站目标被拒：${message}`,
+        ),
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
 async function pullOnceWithOutcome(): Promise<PullOutcome> {
   if (pullInFlight) return 'idle';
   pullInFlight = true;
@@ -377,7 +512,8 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
   let controller: AbortController | null = null;
   // 1-3: 停滞看门狗句柄（finally 摘除）。
   let stallTimer: NodeJS.Timeout | null = null;
-  // 本轮已登记的派发世代：accept 未接手时由 finally 回收（回调已在 push 时盖章）。
+  // 本轮新登记的派发世代：仅当本轮首次写入 dispatchAttemptSeq 时才赋值，
+  // accept 未接手时由 finally 回收（避免 409 重复领取抹除正在运行任务的世代号）。
   let notedExecutionId: string | null = null;
   // 第十一轮①（PULL-CADENCE）：本轮结果分类。默认 idle；只有 accept 200 才是
   // claimed（真领到任务），任何抛出才是 error——与 python `_pull_once` 的三态
@@ -389,7 +525,9 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
     // 旧实现满载时直接 return，连长轮询都不发——若沿用，**执行器满载时控制
     // 命令永远送不到**（部署/停止/热更新全部静默失效）。现在满载时仍然长轮询，
     // 只是不预留槽位、不让服务端出队任务（freeSlots=0 告知服务端）。
-    const freeSlots = config.maxConcurrentTasks - getRunningCount();
+    const freeSlots = isExecutorDraining()
+      ? 0
+      : config.maxConcurrentTasks - getRunningCount();
 
     if (freeSlots > 0) {
       // 原子预留：add 返回旧值，旧值已 ≥ 上限说明无空闲槽位——回退并跳过
@@ -450,11 +588,13 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
         //
         // 现在显式把「本轮是否持有预留」传进去（账本数字本身区分不了
         // 「满载」与「max-1 个任务 + 1 个预留」），见 pullFreeSlotsFor 头注。
-        freeSlots: pullFreeSlotsFor(
-          config.maxConcurrentTasks,
-          getRunningCount(),
-          slotReserved,
-        ),
+        freeSlots: isExecutorDraining()
+          ? 0
+          : pullFreeSlotsFor(
+              config.maxConcurrentTasks,
+              getRunningCount(),
+              slotReserved,
+            ),
       },
       40_000,
       controller.signal,
@@ -496,74 +636,31 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
     const { traceparent: rawTraceparent, ...body } = task;
     const traceparent = isValidTraceparent(rawTraceparent) ? rawTraceparent : undefined;
     // 派发世代：pull 载荷与 push 同形（顶层 attemptSeq）。在 accept 之前先
-    // 登记，这样 SSRF/校验失败这类「未登记就补发 failed 回调」的拒绝路径
+    // 登记，这样凭据/SSRF/校验失败这类「未登记就补发 failed 回调」的拒绝路径
     // 也能把派发时的世代原样回传；accept 成功路径会重复记同一值（幂等）。
-    notedExecutionId = task.executionId;
-    noteDispatchAttemptSeq(task.executionId, task.attemptSeq);
+    // BUG-PLAT-04：若该 executionId 已登记（正在运行的任务），既不覆盖既有世代
+    // 也不记入 notedExecutionId，避免 409 重复领取在 finally 中抹除在跑任务的世代号。
+    if (getDispatchAttemptSeq(task.executionId) === undefined) {
+      noteDispatchAttemptSeq(task.executionId, task.attemptSeq);
+      if (getDispatchAttemptSeq(task.executionId) !== undefined) {
+        notedExecutionId = task.executionId;
+      }
+    }
     // NETOPT-9-6: 任务先落地再拉配置——原先在 accept 之前 await
     // maybePullConfig（GET 10s + 本地 reload 10s，最坏 ~20s），既延迟了
     // 已到手任务的领取，又按 E-01 语义让 admin 看到该预留槽位长期被占。
-    // R2-1·P1b·A7：**异步** DNS 级 SSRF 闸——必须先于 acceptExecution。
-    //
-    // pull 是第二条领取入口（与 HTTP push 并列）：SSRF 判据必须与 push 侧
-    // **同一份实现**，否则「同一载荷走 push 被拒、走 pull 放行」就是新的漂移面。
-    //
-    // 与 push 侧的**唯一**差异是拒绝的可见形式：push 返回 HTTP 400；pull 没有
-    // 同步调用方，按既有约定补发 failed 回调（与 node pull.ts 对 accept 400 的
-    // 处置同款 —— 见下方 `accepted.status` 的 else 分支）。
-    const pullGitRepo = (body as { task?: Record<string, unknown> }).task?.gitRepo
-      ?? (body as { task?: Record<string, unknown> }).task?.git_repo;
-    if (typeof pullGitRepo === 'string' && pullGitRepo) {
-      try {
-        await assertGitRepoNetworkPolicyResolved(pullGitRepo);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        logger.warn(
-          `Pulled execution ${task.executionId} rejected by networkPolicy: ${message}`,
-        );
-        pushCallback({
-          executionId: task.executionId,
-          status: 'failed',
-          failureReason: 'unknown',
-          errorMessage: truncateCallbackErrorMessage(
-            `执行器拒绝了拉取到的派发任务：${message}`,
-          ),
-        });
-        return outcome;
-      }
+    // BUG-PLAT-03 / R2-1·P1b·A7 / R72：accept 期凭据闸 + 异步 DNS/SSRF 预闸。
+    const outboundOk = await precheckPulledTaskOutboundPolicies(
+      task.executionId,
+      (body as { task?: Record<string, unknown> }).task,
+    );
+    if (!outboundOk) {
+      return outcome;
     }
 
-    // R72（2026-11-06，方案 A）：zip 渠道 packageUrl 的 accept 期 **DNS** 预闸
-    // （主机名形态；2 s 超时按 deny）。与上面的 gitRepo 预闸同形同位置：仍在
-    // `acceptExecution` 之前 ⇒ 未登记、未占容量、未落盘，满足 `enforcement.stage="accept"`。
-    const pullPackageUrl = (body as { task?: Record<string, unknown> }).task?.packageUrl
-      ?? (body as { task?: Record<string, unknown> }).task?.package_url;
-    // R75：与 HTTP 路由同源——「该不该判」用渠道判定（python `_zip_channel_enabled` 同口径）。
-    if (isZipChannelEnabled((body as { task?: Record<string, unknown> }).task).enabled
-        && typeof pullPackageUrl === 'string' && pullPackageUrl) {
-      try {
-        // R74：判**实际下载目标**（prepare 阶段会用 rewritePackageUrlToAdminBase
-        // 改写后再下载）——与 HTTP 路由同口径，否则同一任务两条入口结论可能不同。
-        await assertSafeDnsResolutionWithTimeout(
-          rewritePackageUrlToAdminBase(pullPackageUrl, config),
-        );
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        logger.warn(
-          `Pulled execution ${task.executionId} rejected by networkPolicy (packageUrl): ${message}`,
-        );
-        pushCallback({
-          executionId: task.executionId,
-          status: 'failed',
-          failureReason: 'unknown',
-          errorMessage: truncateCallbackErrorMessage(
-            `执行器拒绝了拉取到的派发任务：出站目标被拒：${message}`,
-          ),
-        });
-        return outcome;
-      }
-    }
-
+    // W39-4：领取时刻由本机记（回执里的 claimedAt 就是它）。取在 accept **之前**
+    // ——口径是「本机开始领取」，而不是「回执发出」。
+    const claimStartedAt = Date.now();
     const accepted = acceptExecution(body as ExecuteRequest, traceparent, {
       slotPreReserved: true,
     });
@@ -575,6 +672,15 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
       // runningExecutionIds 里）——此刻起它不再是「预留」，故撤销预留上报，
       // 避免中台把它从「实际运行」里又减一次（重复扣减会让显示比真值少 1）。
       untrackReservation();
+      // W39-4（W38 遗留 A）：所有权已移交 ⇒ 报一次「已领取」回执，让中台
+      // `claimedAttemptSeq` 真的落值（stale sweep 的两档判据据此分档）。
+      // fire-and-forget：回执的任何结局（网络失败 / 409 / 404）都不影响这次已经
+      // 在跑的执行，也不改变本轮的 claimed 结论（见 ackAcceptedExecution）。
+      ackAcceptedExecution({
+        executionId: task.executionId,
+        attemptSeq: task.attemptSeq,
+        claimedAt: claimStartedAt,
+      });
     } else if (accepted.status === 429) {
       // 防御路径（正常流程不可达——预留模式下 accept 的容量检查必然通过；
       // 仅当账本被异常推高/竞态残余时触发）：释放预留 + warn，但【不回调
@@ -586,8 +692,22 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
           '(capacity ledger drift) — releasing reservation, no failed callback ' +
           '(admin stale sweep converges the orphan RUNNING row)',
       );
+    } else if (accepted.status === 409 || accepted.status === 503) {
+      // BUG-PLAT-04：409（重复领取：同一 executionId 已在本机运行/登记）与
+      // 503（停机 drain / 磁盘临界水位等瞬态不可接收）均非载荷校验失败，
+      // 不得补发 failed 回调——否则 409 会将 admin 侧在跑任务行误杀为 failed，
+      // 503 会将停机窗口内的任务固化为永久失败。与 429 同口径：释放预留、
+      // 记 warn、不补发 failed 回调。
+      const error =
+        typeof (accepted.payload as { error?: string }).error === 'string'
+          ? (accepted.payload as { error: string }).error
+          : `HTTP ${accepted.status}`;
+      logger.warn(
+        `Pulled execution ${task.executionId} not claimed (HTTP ${accepted.status}): ${error} ` +
+          '— releasing reservation, no failed callback',
+      );
     } else {
-      // 非 200 且非 429（400 校验失败等）：真失败——维持既有语义补发
+      // 非 200 且非 429/409/503（400 校验失败等）：真失败——维持既有语义补发
       // failed 回调，admin 侧不留僵尸 RUNNING 行。预留由 finally 释放。
       const error =
         typeof (accepted.payload as { error?: string }).error === 'string'
@@ -619,7 +739,11 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
     // E-07: 停机 abort 是预期中止，不是故障——记 info 而非 warn，避免把正常
     // 关机路径污染成告警噪声（运维侧 warn 应保持可行动信号）。
     if (controller?.signal.aborted) {
-      logger.info('Pull long-poll aborted during shutdown');
+      logger.info(
+        isExecutorShuttingDown() || !isExecutorDraining()
+          ? 'Pull long-poll aborted during shutdown'
+          : 'Pull long-poll aborted during drain',
+      );
     } else {
       logger.warn(
         `Pull failed: ${err instanceof Error ? err.message : String(err)}`,

@@ -474,6 +474,7 @@ const railModule = loadTs(resolve(here, 'components', 'SessionRail.tsx'), {
   react: railRunner.react, '../../ui': rpcUi,
   '../../assets/acf-fox.png': { __esModule: true, default: '' },
   '../../components/shell/ModeSwitch': { __esModule: true, default: () => null },
+  '../../components/shell/employee-attention': { useEmployeeAttentionBadge: () => null },
   './ExecutorMetrics': { __esModule: true, default: () => null },
   '../../components/shell/ShellChromeContext': { useShellChrome: () => null },
   '../error-copy': { railLoadErrorKeyOf: () => null },

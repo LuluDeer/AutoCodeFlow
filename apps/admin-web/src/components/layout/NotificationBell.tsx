@@ -49,6 +49,20 @@ function titleOfKind(kind: string, t: TFunction): string {
       return t("shell.notification.kind.employee_memory_promotion_approved");
     case "employee.memory.promotion.rejected":
       return t("shell.notification.kind.employee_memory_promotion_rejected");
+    case "agent.approval.pending":
+      return t("shell.notification.kind.agent_approval_pending");
+    case "employee.grant.request.pending":
+      return t("shell.notification.kind.employee_grant_request_pending");
+    case "approval.escalation":
+      return t("shell.notification.kind.approval_escalation");
+    case "agent.session.assigned":
+      return t("shell.notification.kind.agent_session_assigned");
+    case "employee.duty.missed":
+      return t("shell.notification.kind.employee_duty_missed");
+    case "oncall.alert.unmatched_digest":
+      return t("shell.notification.kind.oncall_alert_unmatched_digest");
+    case "access_review.campaign.overdue":
+      return t("shell.notification.kind.access_review_campaign_overdue");
     default:
       return t("shell.notification.kind.unknown");
   }
@@ -461,20 +475,25 @@ export default function NotificationBell() {
     >
       <button
         type="button"
+        className="acf-header-icon-btn"
         data-testid="notify-bell"
         aria-label={t("nav.notify.aria")}
         aria-haspopup="menu"
         aria-expanded={open}
         style={{
+          width: 32,
+          height: 32,
+          minWidth: 32,
           display: "inline-flex",
           alignItems: "center",
           justifyContent: "center",
-          padding: 4,
+          padding: 0,
           border: "none",
+          borderRadius: 8,
           background: "transparent",
           cursor: "pointer",
           fontSize: 16,
-          color: "inherit",
+          color: "var(--acf-color-text-secondary)",
         }}
       >
         <span

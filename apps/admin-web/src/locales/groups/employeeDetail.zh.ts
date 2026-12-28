@@ -5,6 +5,7 @@ export default {
   'empDetail.back': '返回列表',
   'empDetail.refresh': '刷新',
   'empDetail.title': '员工详情',
+  'empDetail.allSections': '全部员工详情栏目',
   'empDetail.notFound': '员工不存在或已被归档',
   'empDetail.loadFail': '员工详情加载失败',
   'empDetail.archivedNotice': '该员工已归档：定时触发器已停用，不可再新建版本或发布；已有版本保留可查。',
@@ -258,6 +259,27 @@ export default {
   'empDetail.archives.loadFail': '会话归档加载失败',
   'empDetail.archives.total': '共 {{total}} 条',
 
+// 主动汇报（Phase 3 最小主动闭环，R38）：静音开关 + 记录读面。
+  'empDetail.proactive.title': '主动汇报',
+  'empDetail.proactive.muteLabel': '静音该员工的主动汇报',
+  'empDetail.proactive.muteHint':
+    '开启后仍会留下汇报记录，但不再推送站内通知。同一员工 24 小时内默认最多主动汇报一次，超出的记成抑制记录，可在下方列表查看原因。',
+  'empDetail.proactive.muteSaved': '静音设置已保存',
+  'empDetail.proactive.muteSaveFail': '静音设置保存失败',
+  'empDetail.proactive.col.createdAt': '时间',
+  'empDetail.proactive.col.signal': '信号',
+  'empDetail.proactive.col.status': '状态',
+  'empDetail.proactive.col.reason': '抑制原因',
+  'empDetail.proactive.empty': '暂无主动汇报记录',
+  'empDetail.proactive.error': '主动汇报记录加载失败',
+  'empDetail.proactive.status.sent': '已发送',
+  'empDetail.proactive.status.suppressedRateLimited': '频率抑制',
+  'empDetail.proactive.status.suppressedMuted': '静音抑制',
+  'empDetail.proactive.signal.workItemFailed': '工作项失败',
+  'empDetail.proactive.signal.budgetExceeded': '预算超限',
+  'empDetail.proactive.signal.slaTimeout': '服务时限超时',
+  'empDetail.proactive.signal.approvalOverdue': '审批逾期',
+
   // 定时运行可见性（employee-trigger-visibility-v1 §2.2 B）。
   'empDetail.triggers.title': '定时运行',
   'empDetail.triggers.scheduleTitle': '定时计划',
@@ -443,4 +465,27 @@ export default {
   'empDetail.org.emptyReports': '暂无直接下级',
   'empDetail.org.loadFail': '组织信息加载失败',
   'empDetail.org.nodeDirectReports': '下级 {{count}}',
+
+  'empDetail.lifecycle.title': '人事信息',
+  'empDetail.lifecycle.hiredAt': '入职时间',
+  'empDetail.lifecycle.regularizedAt': '转正时间（人事）',
+  'empDetail.lifecycle.appointments': '任免 / 异动时间线',
+  'empDetail.lifecycle.empty': '暂无任免 / 异动记录',
+  'empDetail.lifecycle.kind.hire': '入职',
+  'empDetail.lifecycle.kind.regularize': '转正（人事）',
+  'empDetail.lifecycle.kind.transfer': '调岗',
+  'empDetail.lifecycle.kind.offboard': '离职',
+
+  'empDetail.reactivate.button': '复职',
+  'empDetail.reactivate.confirmTitle': '确认复职？',
+  'empDetail.reactivate.confirmDesc':
+    '复职只会把员工状态从「已归档」恢复为草稿；以下对象不会自动恢复，需复职后逐项重新启用或处理：',
+  'empDetail.reactivate.ok': '确认复职',
+  'empDetail.reactivate.cancel': '取消',
+  'empDetail.reactivate.success': '已复职；未自动恢复：{{items}}',
+  'empDetail.reactivate.fail': '复职失败',
+  'empDetail.reactivate.item.trigger': '定时触发器',
+  'empDetail.reactivate.item.charter': '值守章程',
+  'empDetail.reactivate.item.grant': '员工授权',
+  'empDetail.reactivate.item.delegation': '旧委派',
 };

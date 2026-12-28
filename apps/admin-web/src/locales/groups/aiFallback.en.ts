@@ -1,0 +1,25 @@
+// i18n 分组词条（en）——单元 `aiFallback`。扁平 dotted key，与 zh 键集合一致。
+export default {
+  'aiFallback.title': 'Provider Fallback Chain',
+  'aiFallback.description':
+    'When the primary model is rate-limited (429), returns 5xx, or times out at the gateway, the call transparently falls back to the next configured endpoint. Failed endpoints enter a short cooldown and are skipped by later requests. Deterministic errors (400/401/403/404/422) do not trigger a switch.',
+  'aiFallback.purposes.analysis': 'Analysis',
+  'aiFallback.purposes.agent': 'Agent',
+  'aiFallback.purposes.video': 'Video',
+  'aiFallback.currentPrimary': 'Primary',
+  'aiFallback.followGlobal': 'Follow global',
+  'aiFallback.col.provider': 'Fallback provider',
+  'aiFallback.col.model': 'Model (optional)',
+  'aiFallback.col.enabled': 'Enabled',
+  'aiFallback.col.actions': 'Actions',
+  'aiFallback.modelOptional': 'Default = entry model',
+  'aiFallback.add': 'Add fallback',
+  'aiFallback.save': 'Save',
+  'aiFallback.clear': 'Clear fallbacks',
+  'aiFallback.refresh': 'Refresh status',
+  'aiFallback.saved': 'Fallback chain saved',
+  'aiFallback.empty': 'No fallbacks — no switch on primary failure',
+  'aiFallback.loadFailed': 'Failed to load fallback chain',
+  'aiFallback.health.title': 'Cooldown status',
+  'aiFallback.health.none': 'No failure records',
+};

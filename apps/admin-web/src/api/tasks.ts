@@ -392,6 +392,8 @@ export interface TaskExecution {
   // optional 只表达「旧响应可能缺席」，类型语义仍由生成 schema 单一持有。
   artifacts?: components['schemas']['TaskExecutionResponseDto']['artifacts'];
   attemptSeq?: components['schemas']['TaskExecutionResponseDto']['attemptSeq'];
+  claimedAt?: components['schemas']['TaskExecutionResponseDto']['claimedAt'];
+  claimedAttemptSeq?: components['schemas']['TaskExecutionResponseDto']['claimedAttemptSeq'];
   depsFiredAt?: components['schemas']['TaskExecutionResponseDto']['depsFiredAt'];
   executeMode?: components['schemas']['TaskExecutionResponseDto']['executeMode'];
   isBroadcast?: components['schemas']['TaskExecutionResponseDto']['isBroadcast'];

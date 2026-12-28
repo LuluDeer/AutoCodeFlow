@@ -5,7 +5,25 @@ import {
   type MultimodalMessage,
   type ToolCall,
 } from "../../ai/ai.service";
+import { applyManualCompactionToSteps } from "../compaction-preview/compaction-preview.planner";
 import { AgentSessionService, redactForStorage } from "./agent-session.service";
+// Wave 33 · C10：入站内容护栏（纯函数 + 端口；未装配即放行，行为不变）。
+import { screenInboundText } from "../../guardrails/inbound-screen";
+import { screenFinalReplyOutbound } from "./agent-outbound-guardrail.helper";
+import {
+  applyRebuildExtensions,
+  checkKillSwitchGate,
+  checkWallClockReserve,
+  createEmptyRuntimeExtensionPorts,
+  ensureWaitingForAskUser,
+  fireRuntimeHookSafe,
+  fireStopHookIfTerminal,
+  isSuccessfulAskUserResult,
+  maybeAutoCompactContext,
+  resolveSessionModelOverride,
+  runBudgetGracefulFinalize,
+  type RuntimeExtensionPorts,
+} from "./agent-runtime-extensions.helper";
 import type { RunOptions } from "./agent-job-options";
 export type { RunOptions } from "./agent-job-options";
 import { AgentBudgetService, DEFAULT_BUDGET } from "./agent-budget.service";
@@ -26,10 +44,21 @@ import {
 // TS import() 加载，无扩展名的相对 re-export 会触发 ERR_MODULE_NOT_FOUND。
 import { withPrivateMemoryContext } from "../../memory/private-memory-context";
 import {
+  buildAutoResumeStepContent,
+  buildLlmFailureStepContent,
+  createLlmAttemptBox,
+  describeLlmErrorKind,
   isRetryableLlmError,
+  normalizeRetryPolicy,
   withLlmRetry,
+  type LlmAttemptBox,
   type LlmRetryOptions,
 } from "./agent-llm-retry";
+// W40-6：步骤成本 / 提示版本的写入口径（纯口径 + 占位常量，无 DI 依赖）。
+import {
+  AGENT_STEP_PROMPT_VERSION_UNVERSIONED,
+  type AgentStepCostResolver,
+} from "./agent-step-meta";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import {
   AGENT_TERMINAL_STATUSES,
@@ -40,7 +69,18 @@ import type {
   AgentToolCall,
   AgentToolTier,
 } from "../entities/agent-tool-call.entity";
+// W39-5：轮末工作区变更回写口（只收端口；实现见 deliverables/workspace-changes.turn-hook.ts）。
+import type { TurnWorkspaceChangesPort } from "../deliverables/workspace-changes.turn-hook";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
+// Wave 33 · 员工可见性：待办摘要（纯渲染 + 端口；端口未装配即零注入，行为不变）。
+import { withWorkItemDigest } from "../tools/work-item-tools";
+// W4-6 / W5-5：上下文守卫（分级修剪 / 脱敏定界 / 防循环 / 超时 / 重复 advisory），纯函数链。
+import {
+  pruneForModel,
+  sanitizeToolResultText,
+  ToolGuardHooks,
+} from "../context-guard";
+import type { ToolTier } from "../context-guard";
 import type { ReplayDeclaration } from "../tools/tool-call-context";
 // N8：steer inbox 只以注入口进入热路径——缺席时 drain 不调用，主链逐字不变。
 import type { StepBoundary } from "./steer-inbox";
@@ -58,6 +98,12 @@ import {
   type RealtimePorts,
 } from "./agent-runtime-realtime.collaborator";
 import type { AgentEventStreamService } from "./agent-event-stream.service";
+import { offloadHistoricalImages } from "../../ai/modality-sanitizer/image-offload.util";
+import {
+  planLengthContinuation,
+  stitchContinuedReply,
+} from "./length-recovery.util";
+import { evaluateUnattendedWrapUp } from "./unattended-wrapup-guard.util";
 import type { AgentDoomLoopGuard } from "./agent-doom-loop.guard";
 import {
   convergePreLoopFailure,
@@ -65,6 +111,18 @@ import {
 } from "./agent-preloop-failure";
 import { replayApprovedToolCalls as replayApprovedToolCallsFromLedger } from "./agent-approved-replay.collaborator";
 import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
+import type { AuditService } from "../../audit/audit.service";
+
+/**
+ * W9-4：护栏实际脱敏 / 阻断时写入 append-only 审计表的统一动作名。
+ * 只记元数据信号，绝不记原文 / excerpt / output / 工具结果内容。
+ */
+const GUARDRAIL_REDACTION_AUDIT_ACTION = "guardrail.tool_result_redacted";
+const GUARDRAIL_AUDIT_RESOURCE = "guardrail_policy";
+/** detail 白名单字段的长度与条目上限（审计行保持有界）。 */
+const GUARDRAIL_AUDIT_TOOL_NAME_MAX_CHARS = 64;
+const GUARDRAIL_AUDIT_LABEL_MAX_CHARS = 64;
+const GUARDRAIL_AUDIT_MAX_LABELS = 5;
 
 /**
  * 重放进上下文时单条工具结果的上限（字符）。
@@ -349,11 +407,18 @@ const AGENT_OUTPUT_RESERVE_TOKENS = 2000;
  * 都有 tool 应答，缺一条上游直接 400；而「这批里剩下的没执行」是模型在
  * 恢复后必须知道的事实——否则它会在 resume 时以为那几次也做过了。
  */
-const NOT_EXECUTED_TEXT: Record<"approval" | "wall_clock", string> = {
+const NOT_EXECUTED_TEXT: Record<
+  "approval" | "ask_user" | "wall_clock",
+  string
+> = {
   approval:
     "【未执行】本次调用未执行：同一批调用里前一个工具调用已进入人工审批，" +
     "会话已挂起等待处置（已提交的审批单批准后会自动恢复）。" +
     "如需执行本调用，请在恢复后重新提交。",
+  ask_user:
+    "【未执行】本次调用未执行：同一批调用里已通过 ask_user 向用户发起提问，" +
+    "会话已挂起等待用户提交回答（用户提交后会自动恢复）。" +
+    "如需执行本调用，请在收到用户回答后重新提交。",
   wall_clock:
     "【未执行】本次调用未执行：会话墙钟预算（wallClockMs）已到期，" +
     "平台不再发起新的工具调用（避免在注定失败的会话里继续产生副作用）。" +
@@ -466,12 +531,18 @@ export interface AgentToolExecutor {
     content: string;
     truncated: boolean;
     needsApproval?: boolean;
+    isError?: boolean;
     /** r269：可选的内部补偿信号；不对外（模型 / run / batch）暴露。 */
     settle?: ToolCallSettleSignal;
   }>;
 }
 
-type Batch = { content: string; truncated: boolean; needsApproval?: boolean };
+type Batch = {
+  content: string;
+  truncated: boolean;
+  needsApproval?: boolean;
+  isError?: boolean;
+};
 
 @Injectable()
 export class AgentRuntimeService {
@@ -523,11 +594,67 @@ export class AgentRuntimeService {
   enqueueLlmResume:
     ((sessionId: string, delayMs: number) => Promise<boolean>) | null = null;
 
+  /**
+   * W40-6 / X-23：模型步成本的查价口（生产由 AgentModule.onModuleInit 装配）。
+   *
+   * 为什么是**可写字段**而不是构造参数（同 `enqueueLlmResume` / `setToolExecutor`）：
+   * 它只在写模型步时用一次，且必须允许缺席——缺席即 `costMicroUsd = NULL`
+   * （读面「未记录」），既有单测的 3 参构造与没有价目表的进程都逐字不变。
+   *
+   * 契约：**永不抛出**、无单价返回 `null`（见 `AgentStepCostResolver`）。
+   */
+  stepCostResolver: AgentStepCostResolver | null = null;
+
   constructor(
     private readonly sessionService: AgentSessionService,
     private readonly budgetService: AgentBudgetService,
     private readonly aiService: AiService,
-  ) {}
+  ) {
+    this.guardHooks = new ToolGuardHooks(this.sessionService);
+  }
+
+  /**
+   * R44-W8：内容护栏端口（可选注入，fail-open）。
+   *
+   * 只取 `evaluateText` 一法：生产由 AgentModule 经 ModuleRef 惰性解析
+   * GuardrailsService 注入；缺席 / 异常一律回退原文，不改变既有 tool result
+   * 回灌语义。block 命中时也不阻断主链（以说明性文本告知模型并记日志），
+   * 因为工具结果已经真实执行——阻断的是「回灌给模型的不可信内容」，不是工具本身。
+   */
+  private guardrails: {
+    evaluateText: (
+      direction: "input" | "output",
+      text: string,
+    ) => Promise<{
+      action: string;
+      blocked: boolean;
+      output: string;
+      hits: ReadonlyArray<{
+        policyId?: string;
+        policyName: string;
+        ruleLabel: string;
+      }>;
+    }>;
+  } | null = null;
+
+  setGuardrails(
+    guardrails: NonNullable<AgentRuntimeService["guardrails"]>,
+  ): void {
+    this.guardrails = guardrails;
+  }
+
+  /**
+   * W9-4：护栏脱敏信号审计端口（可选注入，fail-open）。
+   *
+   * 与 `setGuardrails` 同风格的 setter 注入，保持既有 3 参构造器不变；
+   * 生产由 AgentModule.onModuleInit 经 ModuleRef 惰性解析 AuditService 接线。
+   * 缺席或抛错一律只 warn，绝不改变回灌给模型的文本或主链结果。
+   */
+  private auditPort: Pick<AuditService, "log"> | null = null;
+
+  setAuditPort(port: Pick<AuditService, "log">): void {
+    this.auditPort = port;
+  }
 
   /** P3 装配点：注入工具执行器。 */
   setToolExecutor(executor: AgentToolExecutor): void {
@@ -562,6 +689,13 @@ export class AgentRuntimeService {
     this.steerInbox = inbox;
   }
 
+  /** W39-5 装配点：轮末工作区变更回写口（可选端口，缺席即跳过；实现侧永不抛，故此处不 try）。 */
+  private workspaceChanges: TurnWorkspaceChangesPort | null = null;
+
+  setWorkspaceChangesPort(port: TurnWorkspaceChangesPort): void {
+    this.workspaceChanges = port;
+  }
+
   /**
    * W1-S2 装配点：两个端口**各自**注入（缺席即对应能力 fail-open）。
    * 这里不再合成一个「两者都在才在场」的 RealtimePorts —— 那样缺 stream
@@ -569,11 +703,40 @@ export class AgentRuntimeService {
    */
   private eventStream: AgentEventStreamService | null = null;
   private doomGuard: AgentDoomLoopGuard | null = null;
+  /** W5-5：超时幂等认领 + 重复 advisory 的薄钩子（纯函数链，台账经结构化端口写入）。 */
+  private readonly guardHooks: ToolGuardHooks;
   setEventStream(s: AgentEventStreamService): void {
     this.eventStream = s;
   }
   setDoomLoopGuard(g: AgentDoomLoopGuard): void {
     this.doomGuard = g;
+  }
+
+  /** Wave 44–47：运行期扩展端口（Kill-Switch / 压缩 / 目标准入 / Hooks / 会话模型偏好）。 */
+  private readonly extPorts: RuntimeExtensionPorts =
+    createEmptyRuntimeExtensionPorts();
+
+  setKillSwitch(ks: RuntimeExtensionPorts["killSwitch"]): void {
+    this.extPorts.killSwitch = ks;
+  }
+  setCompactionService(c: RuntimeExtensionPorts["compaction"]): void {
+    this.extPorts.compaction = c;
+  }
+  setSessionGoalChecker(
+    checker: RuntimeExtensionPorts["sessionGoalChecker"],
+  ): void {
+    this.extPorts.sessionGoalChecker = checker;
+  }
+  setLifecycleHooks(hooks: RuntimeExtensionPorts["lifecycleHooks"]): void {
+    this.extPorts.lifecycleHooks = hooks;
+  }
+  set sessionModelResolver(fn: RuntimeExtensionPorts["sessionModelResolver"]) {
+    this.extPorts.sessionModelResolver = fn;
+  }
+  setEmployeeEnvSummaryResolver(
+    resolver: RuntimeExtensionPorts["employeeEnvSummaryResolver"],
+  ): void {
+    this.extPorts.employeeEnvSummaryResolver = resolver ?? null;
   }
   /** 仅 LLM 流式调用使用：它必须有 stream；guard 单独走 `this.doomGuard`。 */
   private get realtimePorts(): RealtimePorts | null {
@@ -645,6 +808,17 @@ export class AgentRuntimeService {
       } as RunOutcome;
     }
 
+    const outcome = await this.runClaimed(sessionId, session);
+    await fireStopHookIfTerminal(this.extPorts, sessionId, outcome, (w) =>
+      this.logger.warn(w),
+    );
+    return outcome;
+  }
+
+  private async runClaimed(
+    sessionId: string,
+    session: AgentSession,
+  ): Promise<RunOutcome> {
     // TOOLS-02：先重放已批准调用再重建消息（顺序与副作用语义见下方
     // prepareLoopContext）。pre-loop 的 DB 异常必须在这里收敛为 failed：
     // 异常若逃到 AgentProcessor 会被「不重抛」吞成永久 running。
@@ -660,9 +834,71 @@ export class AgentRuntimeService {
       );
     }
 
+    // ── 入站内容护栏（Wave 33 · C10）────────────────────────────────
+    //
+    // 用户这一轮的文本在**进模型之前**过一道内容判定，用的是与出站/上下文
+    // 脱敏同一份 GuardrailsService 配置。位置刻意放在 pre-loop 之后：重放已
+    // 批准调用也会产出 user 消息，护栏要看的是模型真正会读到的最后一条。
+    //
+    // 失败语义全部在 inbound-screen.ts：未接线 ⇒ 放行；求值异常 ⇒ fail-open
+    // + degraded + warn（护栏不可用不该让所有会话停摆）；只有判定 block 才
+    // 阻断。这里复用 convergePreLoopFailure，把"这一轮被拦"收敛成可判定的
+    // failed 终态——直接 return 会留下一个僵尸 running 会话（30 分钟后被陈旧
+    // 清扫写成"进程崩溃"，那是假原因）。
+    const inboundUser = [...messages]
+      .reverse()
+      .find((message) => message.role === "user");
+    if (inboundUser && typeof inboundUser.content === "string") {
+      const inbound = await screenInboundText(inboundUser.content, {
+        stage: "user_turn",
+        sessionId,
+        source: "agent.runtime.run",
+      });
+      if (inbound.blocked) {
+        return convergePreLoopFailure(
+          this.sessionService,
+          this.logger,
+          sessionId,
+          new Error(inbound.reason),
+        );
+      }
+    }
+
+    // ── 待办摘要（Wave 33 · 员工可见性）──────────────────────────────
+    //
+    // 员工第一次能「不调工具就看到」自己名下被派的单子：最高 5 条，只放 id /
+    // 标题 / state / dueAt / 来源。位置刻意落在入站护栏**之后**、循环之前：
+    //   · 摘要正文由系统写入（不是用户这一轮说的话），不该被入站判定当成外部输入；
+    //   · 循环里（steer / 工具轮）都以这份 messages 为基，注入一次即覆盖整轮 run；
+    //   · 每次 run 都从 DB 重建 messages ⇒ 不会跨 run 重复叠加。
+    //
+    // 只注入标题不注入正文，是这一层刻意的取舍：handoffNote / expectedOutcome /
+    // acceptanceCriteria 是别的员工或外部调用方写的自由文本，每轮无条件进上下文
+    // 等于把一条没人请求过的注入面常驻在提示里。正文只走 get_work_item（模型显式
+    // 给出 id 时才读），摘要负责让模型知道「有哪些单子、要不要去读哪一张」。
+    //
+    // 失败语义（fail-closed 到「与改造前逐字相同」）：端口未装配 / 会话解析不出员工
+    // 主体 / 读口抛错 ⇒ withWorkItemDigest 返回空串，messages 一个字节都不改。
+    // 摘要是一层便利，绝不允许它把会话跑挂；读口故障只 warn（与记忆上下文的
+    // onError 同款纪律：观测失败不改变零注入结论）。
+    const workItemDigest = await withWorkItemDigest(session, (message) =>
+      this.logger.warn(message),
+    );
+    if (workItemDigest) {
+      messages = [...messages, { role: "user", content: workItemDigest }];
+    }
+
     // 跨副本 abort 消费：本地 requestAbort 与 relay abort 都走 subscribeAbort。
     // 订阅必须在循环开始前挂上，dispose 在 finally 成对释放。
     const abortBinding = bindSessionAbort(this.eventStream, sessionId);
+
+    // 每次 run() 进入主循环前最多触发一次 SessionStart（compaction 触发 rebuildMessages 不再重放）。
+    await fireRuntimeHookSafe(
+      this.extPorts,
+      "SessionStart",
+      { sessionId: session.id, kind: session.kind },
+      (w) => this.logger.warn(w),
+    );
 
     // ── 循环 ────────────────────────────────────────────────────────
     //
@@ -689,6 +925,11 @@ export class AgentRuntimeService {
      * 正是本列（迁移 1790000000093）要消灭的东西。缺口可数：每次 run 至多一条。
      */
     let lastStepEventSeq: number | null = null;
+    let lengthContinuationsUsed = 0;
+    let pendingContinuedText: string | null = null;
+    let unattendedSoftNudgeSent = false;
+    let unattendedSubstanceRetryUsed = false;
+    let successfulToolCallCount = 0;
     try {
       for (;;) {
         // 闸门 1：预算（在循环**开头**——末尾判会让最后一轮副作用已发生）
@@ -716,22 +957,98 @@ export class AgentRuntimeService {
           fresh.totalSteps,
         );
         if (abortedAtBoundary) return abortedAtBoundary;
+        const ksCheck = await checkKillSwitchGate(this.extPorts, fresh);
+        if (ksCheck.blocked) {
+          await this.sessionService.finish(sessionId, "aborted", {
+            errorMessage: `紧急停机闸熔断（${ksCheck.scope ?? "global"}）：${ksCheck.reason ?? ""}`,
+          });
+          return {
+            status: "aborted",
+            steps: fresh.totalSteps,
+            reason: ksCheck.reason,
+          };
+        }
         const usage = await this.sessionService.getUsage(fresh);
         const verdict = this.budgetService.check(fresh.budgetJson, usage);
-        if (!verdict.ok) {
+        const wallReserve = verdict.ok ? checkWallClockReserve(fresh) : null;
+        if (!verdict.ok || wallReserve?.exceeded) {
+          const exceedKind = !verdict.ok ? verdict.kind : "wall_clock";
+          const exceedReason =
+            (!verdict.ok ? verdict.message : wallReserve?.message) ??
+            `预算触顶（${exceedKind}）`;
+          const finalized = await runBudgetGracefulFinalize({
+            ai: this.aiService,
+            session: fresh,
+            messages,
+            exceedKind,
+            exceedReason,
+            onWarn: (msg) => this.logger.warn(msg),
+          });
+          await this.sessionService
+            .appendStep(sessionId, {
+              role: "assistant",
+              content: finalized.summary,
+              tokensIn: finalized.usage?.tokensIn ?? 0,
+              tokensOut: finalized.usage?.tokensOut ?? 0,
+              latencyMs: finalized.latencyMs,
+              model: finalized.model,
+              provider: finalized.provider,
+              summary: `预算触顶收口（${exceedKind}/${finalized.source}）`,
+            })
+            .catch((): null => null);
           await this.sessionService.finish(sessionId, "budget_exceeded", {
-            errorMessage: verdict.message,
-            summary: `预算触顶（${verdict.kind}）`,
+            errorMessage: exceedReason,
+            summary: finalized.summary,
           });
           return {
             status: "budget_exceeded",
             steps: usage.steps,
-            reason: verdict.message,
+            reason: exceedReason,
           };
+        }
+        if (this.extPorts.sessionGoalChecker) {
+          const admission = await this.extPorts.sessionGoalChecker(sessionId);
+          if (!admission.admitted) {
+            const waitMsg =
+              admission.message ?? "会话目标当前不允许继续推进，等待人工确认";
+            await this.sessionService
+              .appendStep(sessionId, {
+                role: "assistant",
+                content: waitMsg,
+                summary: `目标准入拦截（${admission.reason}）`,
+              })
+              .catch((): null => null);
+            await this.sessionService.markWaiting(
+              sessionId,
+              `session_goal:${admission.reason}`,
+            );
+            return {
+              status: "waiting_input",
+              steps: usage.steps,
+              reason: waitMsg,
+            };
+          }
+        }
+
+        // 自动上下文压缩必须在 drain steer 之前执行，避免 rebuildMessages 覆写丢失本轮用户干预消息。
+        const window = this.resolveContextWindow();
+        if (
+          await maybeAutoCompactContext(
+            this.extPorts,
+            sessionId,
+            Math.max(
+              estimateTextTokens(JSON.stringify(messages)),
+              lastPromptTokens,
+            ),
+            window.maxTokens,
+          )
+        ) {
+          messages = await this.rebuildMessages(sessionId);
+          lastPromptTokens = 0;
         }
 
         // ── N8：步边界 drain steer 意图，追加为下一轮 user 消息 ──────────
-        // 落点纪律：预算闸门 + 终态复查之后、上下文折叠规划之前。
+        // 落点纪律：预算闸门 + 终态复查 + 自动压缩重建之后、上下文折叠规划之前。
         //   · 终态/超预算轮次不 drain，不给已停止的会话制造新输入；
         //   · 注入的是 rebuildMessages 产出的 messages，审批重放语义（其尾部
         //     的 tool 应答）原样保留，steer 只追加在末尾；
@@ -761,7 +1078,6 @@ export class AgentRuntimeService {
         // 上下文窗口（设计文档 02 §4.3 的滑动窗口）：每轮都基于**完整**历史
         // 重新算一次折叠计划，而不是改写 messages 变量本身——这样崩溃重启/
         // 审批恢复/重复入队的每一次 run 都从同一份事实出发（可重入纪律）。
-        const window = this.resolveContextWindow();
         // 工具 schema 也占窗口，且首次调用还没有 usage 可校准：把 schema
         // 估算 + 输出预留（max_tokens 同样占上下文）计入 reserved；有实测
         // prompt token 后不再重复加 schema（实测已包含它们）。
@@ -783,6 +1099,9 @@ export class AgentRuntimeService {
               `tokens≈${plan.tokensBefore}→${plan.tokensAfter}`,
           );
         }
+
+        // W4-6：分级修剪再做一道字符预算收敛（tool/assistant 配对不变量由 pruneContext 保证）。
+        const prunedMessages = pruneForModel(plan.messages);
 
         // ── S2-A2（R5/R18）：折叠**派生账本** + 连续不收敛熔断 ─────────────
         //
@@ -851,7 +1170,9 @@ export class AgentRuntimeService {
               foldedToolCallIds: [...plan.foldedToolCallIds],
               // 摘要全文可达 digestMaxChars（4k）：账本只存 hash。空串 = 本轮
               // 没生成摘要（折不动），与「摘要恰好为空」在语义上不冲突。
-              digestHash: plan.digest ? digestHash(plan.digest) : "",
+              digestHash: plan.digest
+                ? digestHash(plan.digestContent ?? plan.digest)
+                : "",
               maxTokens: window.maxTokens,
               streakAfter: nextStreak,
             },
@@ -953,11 +1274,60 @@ export class AgentRuntimeService {
         }
 
         const deadlineAt = this.retryDeadline(fresh);
+        let workingMessages = prunedMessages;
+        const unattendedGuardEnabled =
+          (fresh.contextJson as Record<string, unknown> | null)
+            ?.enableUnattendedWrapUpGuard === true;
+        if (unattendedGuardEnabled) {
+          const maxSteps =
+            (fresh.budgetJson as { maxSteps?: number } | null)?.maxSteps ??
+            DEFAULT_BUDGET.maxSteps;
+          const preStepDecision = evaluateUnattendedWrapUp({
+            sessionKind: fresh.kind ?? "",
+            currentStep: usage.steps,
+            maxSteps,
+            softNudgeAlreadySent: unattendedSoftNudgeSent,
+            toolCallCount: usage.toolCalls,
+            successfulToolCallCount,
+            artifactCount: 0,
+            candidateFinalReply: null,
+            substanceRetryAlreadyUsed: unattendedSubstanceRetryUsed,
+          });
+          if (
+            preStepDecision.action === "soft_wrapup_nudge" &&
+            preStepDecision.nudgeMessage
+          ) {
+            unattendedSoftNudgeSent = true;
+            messages = [
+              ...messages,
+              { role: "user", content: preStepDecision.nudgeMessage },
+            ];
+            workingMessages = [
+              ...workingMessages,
+              { role: "user", content: preStepDecision.nudgeMessage },
+            ];
+          }
+        }
+        const imageOffload = offloadHistoricalImages(workingMessages);
+        const outboundMessages =
+          imageOffload.offloadedCount > 0
+            ? imageOffload.messages
+            : workingMessages;
 
+        const preferredProviderRef = await resolveSessionModelOverride(
+          this.extPorts,
+          sessionId,
+          outboundMessages,
+          tools.length > 0,
+        );
         // 本轮实际发送给 provider 的请求体（提出来是因为 S7-G1 要在**调用之前**
         // 对同一份对象取指纹——内联在调用实参里就没法在调用前拿到它）。
         const request: Parameters<AiService["chatMultimodal"]>[0] = {
-          messages: plan.messages,
+          // W38-4：token 台账的归属键（与 ai_usage_ledger."sessionId" 同口径）。
+          // 只进记账上下文，不进出站请求体。
+          sessionId,
+          ...(preferredProviderRef ? { provider: preferredProviderRef } : {}),
+          messages: outboundMessages,
           tools:
             tools.length > 0
               ? tools.map((t) => ({
@@ -1008,6 +1378,9 @@ export class AgentRuntimeService {
         );
         if (abortedBeforeLlm) return abortedBeforeLlm;
 
+        // C5：本次调用的重试观测盒子（失败时 catch 里据此写 attempt/kind）。
+        // 每轮循环新建一份 ⇒ 与并发会话天然隔离，且不会把上一轮的成功次数带下来。
+        const attemptBox = createLlmAttemptBox();
         let res: Awaited<ReturnType<AiService["chatMultimodal"]>>;
         const t0 = Date.now();
         try {
@@ -1017,15 +1390,26 @@ export class AgentRuntimeService {
             this.realtimePorts,
             request,
             sessionId,
-            () => this.callLlmWithRetry(request, deadlineAt),
+            () => this.callLlmWithRetry(request, deadlineAt, attemptBox),
           );
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
+          // C5：失败事实带**受控前缀**（`[模型调用失败·attempt=a/b·kind=k] 原文`）。
+          // 为什么不是另开一列：见 `agent-llm-retry.ts` 该段头注——零迁移，而读面
+          // （详情/导出/桌面/管理面）本来就渲染 step 正文。attempt 缺席（流式路径
+          // 不经过重试循环）就**不写**次数，绝不写 `1/1` 冒充策略只允许一次。
+          const failureKind =
+            attemptBox.info?.kind ?? describeLlmErrorKind(err);
           // 模型调用失败 → 记 step 后收敛（不是 budget_exceeded：预算没超，
           // 是链路坏了，两者的运维含义不同）。
           const failedStep = await this.sessionService.appendStep(sessionId, {
             role: "assistant",
-            content: `[模型调用失败] ${msg}`,
+            content: buildLlmFailureStepContent({
+              attempt: attemptBox.info?.attempt ?? null,
+              maxAttempts: attemptBox.info?.maxAttempts ?? null,
+              kind: failureKind,
+              detail: msg,
+            }),
             latencyMs: Date.now() - t0,
           });
           // A2：这一条 step_appended 也会成为「下一个 prompt 的输入步」——若下面
@@ -1049,6 +1433,13 @@ export class AgentRuntimeService {
           const deadline = this.retryDeadline(freshAfterFail);
           const wallClockLeft =
             deadline === null ? null : deadline - Date.now();
+          // C5：这是本会话的第几次自动续跑（读的是**claim 之前**的值 ⇒ 排队的这次
+          // 是 `已有的 + 1`）。不额外查一次库：`freshAfterFail` 刚读过。
+          const autoResumeNumber =
+            Number.isFinite(freshAfterFail.autoResumeCount) &&
+            (freshAfterFail.autoResumeCount as number) > 0
+              ? Math.trunc(freshAfterFail.autoResumeCount as number) + 1
+              : 1;
           if (
             isRetryableLlmError(err) &&
             wallClockLeft !== null &&
@@ -1071,6 +1462,21 @@ export class AgentRuntimeService {
                   sessionId,
                   AUTO_RESUME_WAITING_FOR,
                 );
+                // C5：把「我等下自己再试」写成一条**可见步骤**。此前这条判定在会话行
+                // 上只剩一个 `auto_resume` 字符串——员工侧看不出「它在等 60 秒」，
+                // 只看到会话突然停下。文案与错因同源（`agent-llm-retry.ts` 的
+                // build/parse 是一对），客户端据此渲染「即将自动重试」徽标。
+                // 旁路纪律：记账失败不得把**已经排好队**的续跑弄死（同 prompt_fingerprint）。
+                await this.sessionService
+                  .appendStep(sessionId, {
+                    role: "assistant",
+                    content: buildAutoResumeStepContent({
+                      delayMs: RESUME_LLM_DELAY_MS,
+                      retryNumber: autoResumeNumber,
+                      previousKind: failureKind,
+                    }),
+                  })
+                  .catch((): null => null);
                 recordRuntime(LLM_RETRY_METRIC, { result: "resume_queued" });
                 this.logger.warn(
                   `Agent LLM transient failure, auto-resume in ` +
@@ -1119,15 +1525,30 @@ export class AgentRuntimeService {
         );
         lastPromptTokens = res.usage.tokensIn;
 
+        // W40-6：成本在**写入这一刻**按当次单价算（查价口缺席 / 无单价 ⇒ NULL，
+        // 读面显示「未记录」）。绝不事后拿今天的价反算历史步骤：那会随每次调价
+        // 集体跳变，把「改 prompt 之后质量掉了」污染成「单价变了」。
+        const costMicroUsd =
+          (await this.stepCostResolver?.({
+            provider: route.provider,
+            model: route.model,
+            tokensIn: res.usage.tokensIn,
+            tokensOut: res.usage.tokensOut,
+          })) ?? null;
+        const replyContent = await screenFinalReplyOutbound(res, fresh);
         const step = await this.sessionService.appendStep(sessionId, {
           role: "assistant",
-          content: res.content || null,
+          content: replyContent || null,
           toolCallsJson: res.toolCalls ?? null,
           tokensIn: res.usage.tokensIn,
           tokensOut: res.usage.tokensOut,
           latencyMs,
           provider: route.provider,
           model: route.model,
+          costMicroUsd,
+          // 仓内暂无 prompt 版本概念 ⇒ 记占位值（NULL 留给存量行，两者是不同事实，
+          // 见 agent-step-meta.ts 的常量注释与后续接法）。
+          promptVersion: AGENT_STEP_PROMPT_VERSION_UNVERSIONED,
         });
 
         // A2：记下这一步 `step_appended` 事件的 seq —— 它就是下一轮
@@ -1135,11 +1556,89 @@ export class AgentRuntimeService {
         // tryAppendEvent 的返回值原样带出；事件写失败时是 null，因果留 NULL）。
         lastStepEventSeq = step.eventSeq ?? null;
 
-        // 把 assistant 消息放进上下文（下一轮要能看到自己说了什么）
-        messages = this.pushAssistant(messages, res.content, res.toolCalls);
+        const effectiveReply =
+          pendingContinuedText !== null &&
+          (!res.toolCalls || res.toolCalls.length === 0)
+            ? stitchContinuedReply(pendingContinuedText, replyContent)
+            : replyContent;
+        const rawMaxTokens = Number(
+          (fresh.budgetJson as { maxTokens?: unknown } | null)?.maxTokens ??
+            DEFAULT_BUDGET.maxTokens,
+        );
+        const usedTokensAfterTurn =
+          usage.tokensIn +
+          usage.tokensOut +
+          (res.usage?.tokensIn ?? 0) +
+          (res.usage?.tokensOut ?? 0);
+        const remainingTokenBudget =
+          Number.isFinite(rawMaxTokens) && rawMaxTokens > 0
+            ? Math.max(0, rawMaxTokens - usedTokensAfterTurn)
+            : null;
+        const remainingWallClockMs =
+          deadlineAt !== null ? Math.max(0, deadlineAt - Date.now()) : null;
+        const lengthPlan = planLengthContinuation({
+          finishReason: res.finishReason,
+          replyContent: effectiveReply,
+          tokensOut: res.usage?.tokensOut,
+          rawToolCalls: res.toolCalls,
+          continuationsUsed: lengthContinuationsUsed,
+          remainingTokenBudget,
+          remainingWallClockMs,
+        });
+
+        // 把 assistant 消息放进上下文（下一轮要能看到自己说了什么）。
+        // 当 truncated_tool_call 触发并抑制工具执行时，必须省略截断且未执行的
+        // tool_calls，否则下一轮消息历史会出现缺少 role:"tool" 响应的孤儿 tool_calls。
+        messages = this.pushAssistant(
+          messages,
+          replyContent,
+          lengthPlan.shouldContinue && lengthPlan.suppressToolExecution
+            ? undefined
+            : res.toolCalls,
+        );
+
+        if (lengthPlan.shouldContinue && lengthPlan.continuationPrompt) {
+          lengthContinuationsUsed += 1;
+          pendingContinuedText = lengthPlan.shouldStitchReply
+            ? effectiveReply
+            : null;
+          messages = [
+            ...messages,
+            { role: "user", content: lengthPlan.continuationPrompt },
+          ];
+          continue;
+        }
+        pendingContinuedText = null;
 
         // ── 终态判定：模型不再要求调工具 = 给出结论 ──
         if (!res.toolCalls || res.toolCalls.length === 0) {
+          if (unattendedGuardEnabled && effectiveReply.trim()) {
+            const maxSteps =
+              (fresh.budgetJson as { maxSteps?: number } | null)?.maxSteps ??
+              DEFAULT_BUDGET.maxSteps;
+            const wrapDecision = evaluateUnattendedWrapUp({
+              sessionKind: fresh.kind ?? "",
+              currentStep: usage.steps + 1,
+              maxSteps,
+              softNudgeAlreadySent: unattendedSoftNudgeSent,
+              toolCallCount: usage.toolCalls,
+              successfulToolCallCount,
+              artifactCount: 0,
+              candidateFinalReply: effectiveReply,
+              substanceRetryAlreadyUsed: unattendedSubstanceRetryUsed,
+            });
+            if (
+              wrapDecision.action === "substance_gate_retry" &&
+              wrapDecision.nudgeMessage
+            ) {
+              unattendedSubstanceRetryUsed = true;
+              messages = [
+                ...messages,
+                { role: "user", content: wrapDecision.nudgeMessage },
+              ];
+              continue;
+            }
+          }
           // A1（P1）：**空响应 ≠ 给出结论**。
           //
           // AiService 在路由不可用（未配置/disabled/missing_key/能力不符）时
@@ -1156,7 +1655,7 @@ export class AgentRuntimeService {
           //   · token > 0 ⇒ 模型确实答了，只是答了空串（空响应）。
           // 「有 toolCalls 但 content 为空」是正常路径（模型直接发起调用），
           // 不进这里——那是下面工具执行分支的入口。
-          if (!res.content?.trim()) {
+          if (!replyContent?.trim()) {
             const routeUnavailable =
               (res.usage?.tokensIn ?? 0) === 0 &&
               (res.usage?.tokensOut ?? 0) === 0;
@@ -1194,7 +1693,7 @@ export class AgentRuntimeService {
           //     不同，不产生明文。最坏情况是把占位符切一半成 `[REDA…`——难看，
           //     但不是凭据。
           // ⇒ 安全优先：宁可摘要的截断位置随打码浮动，也不让半截凭据落地。
-          const conclusion = redactForStorage(res.content);
+          const conclusion = redactForStorage(effectiveReply);
           const summary = this.summarize(conclusion);
           await this.sessionService.finish(sessionId, "succeeded", {
             result: { conclusion },
@@ -1207,6 +1706,7 @@ export class AgentRuntimeService {
         // 保留期（write/dangerous ≥180 天、read 30 天），猜错等于把一次写操作
         // 的审计记录提前 150 天删掉。
         const tierByName = new Map(tools.map((t) => [t.name, t.tier]));
+        const h = this.guardHooks;
 
         // W1-S2：整批 tool_calls 过死循环守卫。
         // 只依赖 doomGuard：即使 stream 未装配，守卫仍执行判定（不再被 realtimePorts 连带 fail-open）。
@@ -1241,10 +1741,11 @@ export class AgentRuntimeService {
               errorMessage:
                 "tool execution not available (P2: no toolset wired)",
             });
-            messages = this.pushToolResult(
+            messages = await this.pushGuardedToolResult(
               messages,
               call,
               "工具执行不可用：当前运行时未装配工具集。",
+              sessionId,
             );
           }
           continue;
@@ -1276,27 +1777,51 @@ export class AgentRuntimeService {
           ) &&
           !(deadlineAt !== null && Date.now() >= deadlineAt);
         let waitingForApproval = false;
+        let waitingForAskUser = false;
         if (allReadOnly) {
           const results = await this.executeReadOnlyBatch(
             fresh,
             res.toolCalls,
             step.id,
+            tierByName,
           );
           for (let i = 0; i < res.toolCalls.length; i += 1) {
-            messages = this.pushToolResult(
+            messages = await this.pushGuardedToolResult(
               messages,
               res.toolCalls[i],
               results[i].content,
+              sessionId,
+            );
+            messages = h.advisory(
+              sessionId,
+              res.toolCalls[i],
+              results[i],
+              messages,
             );
             if (results[i].needsApproval) waitingForApproval = true;
+            if (!results[i].isError && !results[i].needsApproval) {
+              successfulToolCallCount += 1;
+            }
+            if (
+              isSuccessfulAskUserResult(
+                res.toolCalls[i].function?.name,
+                results[i],
+              )
+            ) {
+              waitingForAskUser = true;
+            }
           }
         } else {
           for (const call of res.toolCalls) {
             const wallClockExpired =
               deadlineAt !== null && Date.now() >= deadlineAt;
-            if (waitingForApproval || wallClockExpired) {
+            if (waitingForApproval || waitingForAskUser || wallClockExpired) {
               const toolName = call.function?.name ?? "unknown";
-              const reason = waitingForApproval ? "approval" : "wall_clock";
+              const reason = waitingForApproval
+                ? "approval"
+                : waitingForAskUser
+                  ? "ask_user"
+                  : "wall_clock";
               // 记 denied：它确实没执行，且 denied 不计入速率预算（不会被
               // "等审批"这件与它无关的事拖累配额）。A3：这条口径由
               // AgentSessionService.recordToolCall 落地——denied 行只落审计、
@@ -1310,10 +1835,11 @@ export class AgentRuntimeService {
                 status: "denied",
                 errorMessage: `skipped: ${reason}`,
               });
-              messages = this.pushToolResult(
+              messages = await this.pushGuardedToolResult(
                 messages,
                 call,
                 NOT_EXECUTED_TEXT[reason],
+                sessionId,
               );
               continue;
             }
@@ -1330,11 +1856,27 @@ export class AgentRuntimeService {
               fresh,
               call,
               step.id,
+              tierByName.get(call.function?.name ?? "unknown") ?? "read",
             );
-            messages = this.pushToolResult(messages, call, result.content);
+            messages = await this.pushGuardedToolResult(
+              messages,
+              call,
+              result.content,
+              sessionId,
+            );
+            messages = h.advisory(sessionId, call, result, messages);
+
             if (result.needsApproval) waitingForApproval = true;
+            if (!result.isError && !result.needsApproval) {
+              successfulToolCallCount += 1;
+            }
+            if (isSuccessfulAskUserResult(call.function?.name, result)) {
+              waitingForAskUser = true;
+            }
           }
         }
+        // W39-5：本轮工具已落库 ⇒ 回写本轮工作区变更（端口缺席即跳过，永不抛）。
+        await this.workspaceChanges?.recordTurnChanges(sessionId, step);
         if (waitingForApproval) {
           this.logger.log(
             `Agent run paused for approval: session=${sessionId} steps=${usage.steps + 1}`,
@@ -1343,6 +1885,17 @@ export class AgentRuntimeService {
             status: "waiting_input",
             steps: usage.steps + 1,
             reason: "needs_approval",
+          };
+        }
+        if (waitingForAskUser) {
+          await ensureWaitingForAskUser(this.sessionService, sessionId);
+          this.logger.log(
+            `Agent run paused for ask_user: session=${sessionId} steps=${usage.steps + 1}`,
+          );
+          return {
+            status: "waiting_input",
+            steps: usage.steps + 1,
+            reason: "ask_user",
           };
         }
       }
@@ -1366,6 +1919,7 @@ export class AgentRuntimeService {
       return { status: "failed", steps, reason: msg };
     } finally {
       abortBinding.dispose();
+      this.doomGuard?.clear(sessionId);
     }
   }
 
@@ -1451,6 +2005,7 @@ export class AgentRuntimeService {
     session: AgentSession,
     calls: ToolCall[],
     stepId: string | null,
+    tierByName: Map<string, ToolTier>,
   ): Promise<Batch[]> {
     const results = new Array<Batch>(calls.length);
     let cursor = 0;
@@ -1460,10 +2015,14 @@ export class AgentRuntimeService {
         while (cursor < calls.length) {
           const idx = cursor;
           cursor += 1;
+          const call = calls[idx];
+          const tier =
+            tierByName.get(call.function?.name ?? "unknown") ?? "read";
           results[idx] = await this.executeToolCallGuarded(
             session,
-            calls[idx],
+            call,
             stepId,
+            tier,
           );
         }
       },
@@ -1476,54 +2035,46 @@ export class AgentRuntimeService {
     session: AgentSession,
     call: ToolCall,
     stepId: string | null,
-  ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }> {
-    const toolName = call.function?.name ?? "unknown";
-    try {
-      const result = await this.toolExecutor!.execute(session, call, stepId);
-      // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
-      // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
-      if (result.settle) {
-        // r272：先落持久标记再做有界重试——长 outage / 进程崩溃后由 sweep 收敛；
-        // enqueue 内部已 try/catch，这里再吞一层，入列失败绝不阻断补偿。
-        await this.deferredSettleOutbox
-          ?.enqueue(session.id, call.id, result.settle)
-          .catch(() => false);
-        await this.settleAfterConsumeWriteFailure(
-          session.id,
-          call,
-          result.settle,
-        );
-      }
-      // 回执不外泄给 run()/executeReadOnlyBatch：对外形状逐字不变。
-      const { settle: _drop, ...observation } = result;
-      return observation;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+    tier: ToolTier,
+  ): Promise<Batch> {
+    const outcome = await this.guardHooks.runGuarded(
+      session,
+      call,
+      stepId,
+      tier,
+      () => this.toolExecutor!.execute(session, call, stepId),
+    );
+    if (outcome.kind === "timeout") {
+      return { content: outcome.content, truncated: false, isError: true };
+    }
+    if (outcome.kind === "error") {
       this.logger.error(
-        `Agent tool call threw unexpectedly: session=${session.id} tool=${toolName} — ${msg}`,
-        err instanceof Error ? err.stack : undefined,
+        `Agent tool call threw unexpectedly: session=${session.id} tool=${call.function?.name ?? "unknown"} — ${outcome.message}`,
       );
-      await this.sessionService
-        .recordToolCall({
-          sessionId: session.id,
-          stepId,
-          toolCallId: call.id,
-          toolName,
-          // RT-5：未知层级按**最长保留期**记（write ≥180 天），不按 read。
-          // 猜 read 等于把一次写操作的最后痕迹提前 150 天删掉；猜 write 的
-          // 代价只是多留几行。args 仍不落库：这里拿不到脱敏器，宁可少记
-          // 也不把可能含凭据的原始参数写进审计表。
-          tier: "write",
-          args: null,
-          status: "error",
-          errorMessage: `unexpected: ${msg}`.slice(0, 500),
-        })
-        .catch((): undefined => undefined);
       return {
-        content: `【调用失败】工具执行发生未预期异常：${msg}。请改用其他手段或说明需要人工介入。`,
+        content: `【调用失败】工具执行发生未预期异常：${outcome.message}。请改用其他手段或说明需要人工介入。`,
         truncated: false,
+        isError: true,
       };
     }
+    const result = outcome.value;
+    // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
+    // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
+    if (result.settle) {
+      // r272：先落持久标记再做有界重试——长 outage / 进程崩溃后由 sweep 收敛；
+      // enqueue 内部已 try/catch，这里再吞一层，入列失败绝不阻断补偿。
+      await this.deferredSettleOutbox
+        ?.enqueue(session.id, call.id, result.settle)
+        .catch(() => false);
+      await this.settleAfterConsumeWriteFailure(
+        session.id,
+        call,
+        result.settle,
+      );
+    }
+    // 回执不外泄给 run()/executeReadOnlyBatch：对外形状逐字不变。
+    const { settle: _drop, ...observation } = result;
+    return observation;
   }
 
   /**
@@ -1603,9 +2154,13 @@ export class AgentRuntimeService {
   private async callLlmWithRetry(
     request: Parameters<AiService["chatMultimodal"]>[0],
     deadlineAt: number | null,
+    attemptBox?: LlmAttemptBox,
   ): ReturnType<AiService["chatMultimodal"]> {
     const injected = this.llmRetryOptions;
     let retried = false;
+    // C5：策略上限取**归一化之后**的值（与 `withLlmRetry` 内部用的同一份），
+    // 否则写进 step 的 `attempt=a/b` 的 b 会与真正允许的次数不一致。
+    const maxAttempts = normalizeRetryPolicy(injected.policy).maxAttempts;
 
     const res = await withLlmRetry(
       () => this.aiService.chatMultimodal(request),
@@ -1636,6 +2191,17 @@ export class AgentRuntimeService {
           injected.onRetry?.(evt);
         },
         onGiveUp: (info) => {
+          // C5：把「试了几次 / 为什么放弃 / 哪一类失败」交给调用方（盒子）。
+          // 不抛包装错误、不给错误对象挂属性——原始错误必须原样上抛（401/502 的
+          // 原话是运维判读的第一手事实）。
+          if (attemptBox) {
+            attemptBox.info = {
+              attempt: info.attempts,
+              maxAttempts,
+              giveUp: info.reason,
+              kind: describeLlmErrorKind(info.error),
+            };
+          }
           recordRuntime(LLM_RETRY_METRIC, { result: info.reason });
           if (info.reason !== "fatal") {
             // fatal 的成因（密钥失效/参数错）由上层收敛为 failed 并落库，
@@ -1702,12 +2268,19 @@ export class AgentRuntimeService {
     sessionId: string,
   ): Promise<MultimodalMessage[]> {
     const session = await this.sessionService.requireById(sessionId);
-    const steps = await this.sessionService.listSteps(sessionId);
+    const rawSteps = await this.sessionService.listSteps(sessionId);
     // W1-S2：系统提示词按会话 kind 分派（chi/orchestration identity），
     // 上下文仍作为「用户提供的数据」注入——判定体抽到 collaborator，避免本
     // 棘轮文件增长；缺省 kind/无上下文时逐字回落既有口径。
     // prettier-ignore
-    const systemContent = await withPrivateMemoryContext(session, resolveSystemContent(session));
+    const baseSystemContent = await withPrivateMemoryContext(session, resolveSystemContent(session));
+    const { steps: extSteps, systemContent } = await applyRebuildExtensions(
+      this.extPorts,
+      session,
+      rawSteps,
+      baseSystemContent,
+    );
+    const steps = applyManualCompactionToSteps(session, extSteps);
     const messages: MultimodalMessage[] = [
       { role: "system", content: systemContent },
     ];
@@ -2039,12 +2612,134 @@ export class AgentRuntimeService {
     ];
   }
 
-  private pushToolResult(
+  /**
+   * W9-4：护栏实际发生 redact / block 时记录一条脱敏信号审计。
+   *
+   * detail 严格白名单：toolName（截断 64）、action、policyLabels（去重后最多
+   * 5 个）、hitCount（整数）、sessionId（可取得 run 上下文时）。**绝不记**
+   * 原文 / excerpt / output / 工具结果内容。审计抛错只 warn（fail-open），
+   * 由调用方 fire-and-forget 收口，不影响回灌文本。
+   */
+  private recordToolResultGuardrailAudit(
+    decision: "redact" | "block",
+    call: ToolCall,
+    hits: ReadonlyArray<{
+      policyId?: string;
+      policyName: string;
+      ruleLabel: string;
+    }>,
+    sessionId?: string,
+  ): void {
+    const port = this.auditPort;
+    if (!port) return;
+    try {
+      const labels = Array.from(
+        new Set(
+          (hits ?? [])
+            .map((h) => `${h.policyName}/${h.ruleLabel}`)
+            .map((label) =>
+              label.length > GUARDRAIL_AUDIT_LABEL_MAX_CHARS
+                ? label.slice(0, GUARDRAIL_AUDIT_LABEL_MAX_CHARS)
+                : label,
+            )
+            .filter((label) => label.length > 0),
+        ),
+      ).slice(0, GUARDRAIL_AUDIT_MAX_LABELS);
+      const toolName = (call.function?.name ?? "unknown").slice(
+        0,
+        GUARDRAIL_AUDIT_TOOL_NAME_MAX_CHARS,
+      );
+      const detail: Record<string, unknown> = {
+        toolName,
+        action: decision,
+        policyLabels: labels,
+        hitCount: Math.trunc(hits?.length ?? 0),
+      };
+      if (typeof sessionId === "string" && sessionId.length > 0) {
+        detail.sessionId = sessionId.slice(0, 128);
+      }
+      void Promise.resolve(
+        port.log({
+          action: GUARDRAIL_REDACTION_AUDIT_ACTION,
+          resource: GUARDRAIL_AUDIT_RESOURCE,
+          resourceId: hits?.[0]?.policyId || "runtime",
+          detail,
+        }),
+      ).catch((err: unknown) => {
+        this.logger.warn(
+          `guardrail audit append failed (fail-open): ${err instanceof Error ? err.name : "unknown"}`,
+        );
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `guardrail audit append failed (fail-open): ${err instanceof Error ? err.name : "unknown"}`,
+      );
+    }
+  }
+
+  /**
+   * R44-W8 / W9-4：工具结果回灌前的护栏求值（方向 output = 工具结果下游入模型）。
+   *
+   * fail-open：端口缺席 / 抛错 / 无策略命中均返回 `sanitizeToolResultText` 的原结果；
+   * redact ⇒ 用脱敏后的 `output` 再走既有不可信定界；
+   * block ⇒ 不把原文回灌，替换为说明性 tool 应答（工具已真实执行，不能假装没执行）；
+   * 实际 redact / block 时另记一条只含元数据的审计（fail-open）。
+   */
+  private async applyToolResultGuardrail(
+    call: ToolCall,
+    content: string,
+    sessionId?: string,
+  ): Promise<string> {
+    const baseline = sanitizeToolResultText(content, call.function?.name);
+    if (!this.guardrails) return baseline;
+    try {
+      const res = await this.guardrails.evaluateText("output", content);
+      if (res.blocked || res.action === "block") {
+        const labels = (res.hits ?? [])
+          .map((h) => `${h.policyName}/${h.ruleLabel}`)
+          .join(", ")
+          .slice(0, 200);
+        this.logger.warn(
+          `guardrail blocked tool result: tool=${call.function?.name ?? "unknown"} hits=${labels || "policy"}`,
+        );
+        this.recordToolResultGuardrailAudit(
+          "block",
+          call,
+          res.hits ?? [],
+          sessionId,
+        );
+        return `工具结果被内容安全护栏阻断（策略命中：${labels || "安全策略"}），未回灌原始内容。`;
+      }
+      if (res.action === "redact" && res.output !== content) {
+        this.recordToolResultGuardrailAudit(
+          "redact",
+          call,
+          res.hits ?? [],
+          sessionId,
+        );
+        return sanitizeToolResultText(res.output, call.function?.name);
+      }
+      return baseline;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `guardrail evaluate failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return baseline;
+    }
+  }
+
+  /** 在既有 tool 消息入队前套用护栏；语义与 pushToolResult 一致但异步。 */
+  private async pushGuardedToolResult(
     messages: MultimodalMessage[],
     call: ToolCall,
     content: string,
-  ): MultimodalMessage[] {
-    return [...messages, { role: "tool", content, tool_call_id: call.id }];
+    sessionId?: string,
+  ): Promise<MultimodalMessage[]> {
+    const safe = await this.applyToolResultGuardrail(call, content, sessionId);
+    return [
+      ...messages,
+      { role: "tool", content: safe, tool_call_id: call.id },
+    ];
   }
 
   // ── 辅助 ────────────────────────────────────────────────────────

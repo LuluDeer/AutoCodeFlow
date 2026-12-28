@@ -9,6 +9,7 @@
  * 验证级别：单测 / 内存替身；不连 PG/Redis，不启 Nest。
  */
 import { AgentController } from "../agent.controller";
+import { UserRole } from "../../users/entities/user.entity";
 import { AgentInteractionController } from "../agent-interaction.controller";
 import {
   AgentApprovalDecisionResponseDto,
@@ -52,9 +53,11 @@ describe("AgentMessageResponseDto 三值 action + 可选 reason", () => {
 
   it("postMessage 原样透出 stream 的 action/reason，不改形", async () => {
     const sendMessageAndResume = jest.fn(async () => rejected);
-    const ctl = new AgentInteractionController({
-      sendMessageAndResume,
-    } as never);
+    const ctl = new AgentInteractionController(
+      { sendMessageAndResume } as never,
+      // W40-1：时间线读面是第二个依赖（本 spec 不触达它）。
+      {} as never,
+    );
 
     const out = await ctl.postMessage(SID, { content: "补充一个目标" }, {
       username: "admin",
@@ -67,7 +70,42 @@ describe("AgentMessageResponseDto 三值 action + 可选 reason", () => {
       content: "补充一个目标",
       mode: undefined,
       actor: "admin",
+      viewer: { username: "admin" },
+      // C6：未带幂等键时原样下传 undefined（缺省=不做幂等，与旧行为等价）。
+      clientMessageId: undefined,
     });
+  });
+
+  it("C6：clientMessageId 原样下传到 stream（响应 deduplicated 可直接穿过 DTO）", async () => {
+    const deduplicated: AgentMessageResponseDto = {
+      sessionId: SID,
+      status: "pending",
+      stepSeq: 4,
+      action: "enqueued",
+      deduplicated: true,
+    };
+    const sendMessageAndResume = jest.fn(async () => deduplicated);
+    const ctl = new AgentInteractionController(
+      { sendMessageAndResume } as never,
+      // W40-1：时间线读面是第二个依赖（本 spec 不触达它）。
+      {} as never,
+    );
+
+    const out = await ctl.postMessage(
+      SID,
+      { content: "补一句", clientMessageId: "o1m9z3-2" },
+      { username: "alice" } as never,
+    );
+
+    expect(sendMessageAndResume).toHaveBeenCalledWith(SID, {
+      content: "补一句",
+      mode: undefined,
+      actor: "alice",
+      viewer: { username: "alice" },
+      clientMessageId: "o1m9z3-2",
+    });
+    expect(out.deduplicated).toBe(true);
+    expect(out.stepSeq).toBe(4);
   });
 });
 
@@ -117,7 +155,7 @@ describe("审批处置响应 DTO 的 resumeReason", () => {
       SID,
       "k1",
       "denied",
-      { username: "admin" } as Any,
+      { username: "admin", role: UserRole.ADMIN } as Any,
     );
 
     expect(out.resumed).toBe(false);

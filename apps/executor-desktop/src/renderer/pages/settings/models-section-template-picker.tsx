@@ -36,8 +36,8 @@ export function TemplatePicker({
       </div>
 
       <div className="space-y-2.5">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">{t('settings.models.pickerCloud')}</div>
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="text-ui-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">{t('settings.models.pickerCloud')}</div>
+        <div className="grid gap-2.5 @min-[420px]/editor:grid-cols-2 @min-[660px]/editor:grid-cols-3">
           {cloudPresets.map((preset) => (
             <button
               key={preset.id}
@@ -52,7 +52,7 @@ export function TemplatePicker({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-ui-sm font-medium text-fg-primary">
                   <span className="truncate">{preset.label}</span>
-                  <span className="rounded bg-subtle px-1 py-0.25 font-mono text-[10px] text-fg-muted">
+                  <span className="rounded bg-subtle px-1 py-0.25 font-mono text-ui-xs text-fg-muted">
                     {preset.models.length}
                   </span>
                 </div>
@@ -65,8 +65,8 @@ export function TemplatePicker({
       </div>
 
       <div className="space-y-2.5">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">{t('settings.models.pickerLocal')}</div>
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="text-ui-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">{t('settings.models.pickerLocal')}</div>
+        <div className="grid gap-2.5 @min-[420px]/editor:grid-cols-2 @min-[660px]/editor:grid-cols-3">
           {localPresets.map((preset) => (
             <button
               key={preset.id}
@@ -81,7 +81,7 @@ export function TemplatePicker({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-ui-sm font-medium text-fg-primary">
                   <span className="truncate">{preset.label}</span>
-                  <span className="rounded bg-subtle px-1 py-0.25 font-mono text-[10px] text-fg-muted">
+                  <span className="rounded bg-subtle px-1 py-0.25 font-mono text-ui-xs text-fg-muted">
                     {preset.models.length}
                   </span>
                 </div>

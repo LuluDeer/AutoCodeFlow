@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useRef, type CSSProperties, type KeyboardEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import foxImg from '../../assets/acf-fox.png';
 import { useShellChrome } from '../../components/shell/ShellChromeContext';
@@ -19,7 +19,7 @@ function NavMeta({ viewId, state }: { viewId: ViewId; state: ConfigState }) {
     return (
       <span
         className={cn(
-          'shrink-0 rounded px-1.5 py-0.25 font-mono text-[11px] tabular-nums max-[820px]:hidden',
+          'shrink-0 rounded px-1.5 py-0.25 font-mono text-ui-xs tabular-nums max-[820px]:hidden',
           state.enabledProviderCount > 0
             ? 'bg-subtle text-fg-muted'
             : 'bg-warning-soft text-warning',
@@ -66,6 +66,47 @@ export default function SettingsNav({
 }) {
   const { active, setActive, searchQuery, setSearchQuery, searchResults, pickSearchResult, dirtySections, t } = state;
   const chrome = useShellChrome();
+  const navItems = useRef<HTMLDivElement>(null);
+  const activeExists = VIEWS.some((view) => view.id === active);
+  const fallbackViewId = VIEWS[0]?.id;
+
+  function handleNavKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      event.key !== 'ArrowUp' &&
+      event.key !== 'ArrowDown' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    const target = event.target instanceof HTMLElement
+      ? event.target.closest<HTMLButtonElement>('button[data-view]')
+      : null;
+    if (!target) return;
+    const buttons = Array.from(
+      navItems.current?.querySelectorAll<HTMLButtonElement>('button[data-view]') ?? [],
+    );
+    if (buttons.length === 0) return;
+    const currentIndex = buttons.indexOf(target);
+    if (currentIndex < 0) return;
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % buttons.length;
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = buttons.length - 1;
+    }
+    const nextButton = buttons[nextIndex];
+    const nextView = nextButton?.dataset.view as ViewId | undefined;
+    if (!nextButton || !nextView) return;
+    event.preventDefault();
+    setActive(nextView);
+    nextButton.focus();
+  }
 
   return (
     <nav
@@ -98,61 +139,85 @@ export default function SettingsNav({
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-col gap-2 px-3 pb-2 pt-1 max-[820px]:items-center max-[820px]:px-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 px-2 pb-3 pt-1 max-[820px]:flex-col">
         <button
           type="button"
           data-testid="settings-back-to-workbench"
           onClick={() => requestTabSwitch('workbench')}
           aria-label={t('settings.nav.backToWorkbench')}
           title={t('settings.nav.backToWorkbench')}
-          className="app-no-drag flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer max-[820px]:size-8 max-[820px]:justify-center max-[820px]:px-0"
+          className="app-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary"
         >
-          <ArrowLeft className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-          <span className="truncate max-[820px]:sr-only">{t('settings.nav.backToWorkbench')}</span>
+          <ArrowLeft className="size-4" aria-hidden="true" />
         </button>
 
-        <div className="w-full max-[820px]:hidden">
-          <ConfigSearchBox
-            query={searchQuery}
-            term={state.searchTerm}
-            results={searchResults}
-            sectionLabelOf={(id) => t(VIEWS.find((view) => view.id === id)?.labelKey ?? '')}
-            onQueryChange={setSearchQuery}
-            onPick={pickSearchResult}
-            t={t}
-          />
+        {/* 窄栏仍保留同一个输入框：聚焦时向内容区展开，不挤动分区或重置输入法。 */}
+        <div
+          className="relative z-20 min-w-0 flex-1 max-[820px]:size-8 max-[820px]:flex-none [&_input::-webkit-search-cancel-button]:hidden"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setSearchQuery('');
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation();
+          }}
+        >
+          <div className="max-[820px]:absolute max-[820px]:left-0 max-[820px]:w-full max-[820px]:focus-within:w-[min(20rem,90vw)] max-[820px]:not-focus-within:[&_input]:px-0 max-[820px]:not-focus-within:[&_input]:placeholder:text-transparent">
+            <ConfigSearchBox
+              query={searchQuery}
+              term={state.searchTerm}
+              results={searchResults}
+              sectionLabelOf={(id) => t(VIEWS.find((view) => view.id === id)?.labelKey ?? '')}
+              onQueryChange={setSearchQuery}
+              onPick={(result) => {
+                pickSearchResult(result);
+                // 字段交给原有定位逻辑聚焦；分区命中则移出搜索框并露出当前项。
+                if (result.kind === 'section') {
+                  navItems.current?.querySelector<HTMLButtonElement>(`[data-view="${result.section}"]`)?.focus();
+                }
+              }}
+              t={t}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 pb-4 pt-1 max-[820px]:px-1.5">
+      <div
+        ref={navItems}
+        onKeyDown={handleNavKeyDown}
+        className="flex-1 overflow-y-auto px-2 pb-4 pt-1 max-[820px]:px-1.5"
+      >
         {NAV_GROUPS.map((group, groupIndex) => (
           <div
             key={group.id}
             role="group"
             aria-label={t(group.labelKey)}
-            className={cn(groupIndex > 0 && 'mt-4 border-t border-border-subtle pt-3')}
+            className={cn(groupIndex > 0 && 'mt-4 max-[820px]:mt-2 max-[820px]:border-t max-[820px]:border-border-subtle max-[820px]:pt-2')}
           >
-            <div className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle max-[820px]:sr-only">
+            <div className="px-2.5 pb-1 text-ui-xs font-medium text-fg-muted max-[820px]:sr-only">
               {t(group.labelKey)}
             </div>
-            <div className="flex flex-col gap-0.5">
+            <div className="flex flex-col gap-1">
               {VIEWS.filter((view) => group.viewIds.includes(view.id)).map((view) => {
                 const Icon = view.icon;
                 const isActive = active === view.id;
                 const hasDirty = dirtySections.has(view.id);
+                const isTabStop = isActive || (!activeExists && view.id === fallbackViewId);
                 return (
                   <button
                     key={view.id}
                     type="button"
+                    data-view={view.id}
+                    tabIndex={isTabStop ? 0 : -1}
                     onClick={() => setActive(view.id)}
                     aria-current={isActive ? 'page' : undefined}
                     aria-label={t(view.labelKey)}
+                    aria-describedby={hasDirty ? `settings-dirty-${view.id}` : undefined}
                     title={t(view.labelKey)}
                     className={cn(
-                      'cfg-nav-item relative flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm leading-snug transition-all cursor-pointer select-none',
+                      'cfg-nav-item relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm leading-snug transition-colors cursor-pointer select-none',
                       'max-[820px]:mx-auto max-[820px]:size-9 max-[820px]:justify-center max-[820px]:px-0',
                       isActive
-                        ? 'active bg-surface font-medium text-fg-primary shadow-2xs ring-1 ring-border-subtle'
+                        ? 'active bg-card-selected font-semibold text-fg-primary before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-accent'
                         : 'text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
                     )}
                   >
@@ -163,10 +228,12 @@ export default function SettingsNav({
                     <span className="min-w-0 flex-1 truncate max-[820px]:sr-only">{t(view.labelKey)}</span>
                     {hasDirty ? (
                       <span
+                        id={`settings-dirty-${view.id}`}
                         className="size-1.5 shrink-0 rounded-full bg-warning max-[820px]:absolute max-[820px]:right-1.5 max-[820px]:top-1.5"
                         title={t('cfg.common.unsavedDotTitle')}
-                        aria-label={t('cfg.common.unsavedDotAria')}
-                      />
+                      >
+                        <span className="sr-only">{t('cfg.common.unsavedDotAria')}</span>
+                      </span>
                     ) : (
                       <NavMeta viewId={view.id} state={state} />
                     )}

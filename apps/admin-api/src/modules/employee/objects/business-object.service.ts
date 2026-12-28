@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { type EntityManager, Repository } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
@@ -131,8 +131,12 @@ export class BusinessObjectService {
   }
 
   /** 供工作项创建复用：按 id 取对象，不存在 → 404。 */
-  async getEntity(id: string): Promise<BusinessObject> {
-    const row = await this.objects.findOne({ where: { id } });
+  async getEntity(
+    id: string,
+    manager?: EntityManager,
+  ): Promise<BusinessObject> {
+    const repo = manager?.getRepository(BusinessObject) ?? this.objects;
+    const row = await repo.findOne({ where: { id } });
     if (!row) {
       throw new AppError(ErrorCode.BUSINESS_OBJECT_NOT_FOUND, {
         objectId: id,
@@ -145,25 +149,30 @@ export class BusinessObjectService {
    * 工作项创建时按 `(objectType, externalRef)` 取或建对象。
    *
    * 并发双建由唯一索引仲裁：23505 后回读胜者；仍读不到才把错误抛回。
+   *
+   * 传入 `manager` 时，查询与落库都走同一事务内的仓储（同事务创建工作项）；
+   * 不传时行为与 HEAD 完全一致（全局仓储）。
    */
   async getOrCreate(
     objectType: BusinessObjectType,
     externalRef: string,
+    manager?: EntityManager,
   ): Promise<BusinessObject> {
+    const repo = manager?.getRepository(BusinessObject) ?? this.objects;
     const type = this.assertObjectType(objectType);
     const ref = normalizeRequiredText(
       externalRef,
       "externalRef",
       MAX_EXTERNAL_REF_LENGTH,
     );
-    const existing = await this.objects.findOne({
+    const existing = await repo.findOne({
       where: { objectType: type, externalRef: ref },
     });
     if (existing) return existing;
 
     try {
-      return await this.objects.save(
-        this.objects.create({
+      return await repo.save(
+        repo.create({
           objectType: type,
           externalRef: ref,
           name: ref,
@@ -174,7 +183,7 @@ export class BusinessObjectService {
       );
     } catch (err: unknown) {
       if (isDuplicateOn(err, "uq_business_object_type_ref")) {
-        const winner = await this.objects.findOne({
+        const winner = await repo.findOne({
           where: { objectType: type, externalRef: ref },
         });
         if (winner) return winner;

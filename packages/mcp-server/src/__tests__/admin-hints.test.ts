@@ -310,7 +310,7 @@ function collectControllerFiles(dir: string, out: string[] = []): string[] {
 
 /**
  * 工具总数取**单一事实源**：`scripts/lib/mcp-tool-sources.mjs` 的
- * `EXPECTED_TOOL_COUNT`（当前 63 = 源码 `server.tool(` 的准确出现次数）。
+ * `EXPECTED_TOOL_COUNT`（当前 67 = 源码 `server.tool(` 的准确出现次数）。
  *
  * 为什么要钉**准确值**而不只是下界：`tools.ts` 拆完仍剩 49 个工具，若取数面漏了
  * `tools/*.ts`，`> 40` 的防空转断言**照样绿**——少 7 个工具无人发现。钉总数后，

@@ -23,12 +23,9 @@
   border-bottom: 0;
 }
 
-/* 表头底色与卡片内嵌区一致（表格贴边后表头需要一条明确的起止边界）。 */
+/* 表头字阶和字重由共享表格令牌提供。 */
 .lpx-panel .cx-card-body--table .ant-table-thead > tr > th {
   background: var(--cx-surface-2);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
   color: var(--cx-ink-3);
   white-space: nowrap;
 }
@@ -54,8 +51,8 @@
 /* 文件/任务等以等宽字呈现的标识符，13px 保证 ≥11px 硬线。 */
 .lpx-mono {
   font-family: var(--acf-font-family-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
 }
 
 /* antd 的 <code>（Typography code）默认按 0.85em 缩放——12px 会落到 10.2px，
@@ -66,39 +63,113 @@
   line-height: 1.5;
 }
 
-.lpx-sub {
+.lpx-sub,
+.lpx-panel .ant-typography.lpx-sub {
   color: var(--cx-ink-2);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-snug);
 }
 
-/* ── 批量操作条：与工具条同色系，不再是一片高饱和主色块 ────────────────── */
+/* ── 产物文件名可点预览触发器 ─────────────────────────────────────────── */
+
+.lpx-artifact-name-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--acf-radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition-property: color, opacity;
+  transition-duration: var(--acf-motion-micro, 130ms);
+  transition-timing-function: var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.lpx-artifact-name-btn:hover code {
+  color: var(--acf-color-link);
+  border-color: var(--cx-accent-line, var(--acf-color-accent-line));
+}
+
+.lpx-artifact-name-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ── 批量操作条：底部吸底毛玻璃悬浮胶囊（零表格纵移，双主题一致） ───────── */
+
+@keyframes lpx-bulkbar-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 
 .lpx-bulkbar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 24px);
   min-width: 0;
-  margin: 0;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--cx-accent-line);
-  background: var(--cx-accent-soft);
-  color: var(--cx-ink);
+  margin: 0 auto;
+  padding: 8px 16px;
+  border: 1px solid var(--cx-accent-line, var(--acf-color-accent-line));
+  border-radius: 999px;
+  background: var(--acf-polish-glass-bg, color-mix(in srgb, var(--acf-color-surface) 88%, transparent));
+  -webkit-backdrop-filter: blur(var(--acf-polish-glass-blur, 12px));
+  backdrop-filter: blur(var(--acf-polish-glass-blur, 12px));
+  box-shadow:
+    var(--acf-polish-overlay-shadow, var(--acf-shadow-3)),
+    inset 0 1px 0 var(--acf-polish-rim-highlight, transparent);
+  color: var(--cx-ink, var(--acf-color-text));
+  animation: lpx-bulkbar-dock-in var(--acf-motion-fast, 180ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  transition-property: transform, opacity, box-shadow, border-color, background-color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.lpx-bulkbar.acf-bulkbar-enter {
+  animation: lpx-bulkbar-dock-in var(--acf-motion-fast, 180ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.lpx-panel > .lpx-bulkbar {
+  margin: 10px auto;
+}
+
+[data-theme='dark'] .lpx-bulkbar {
+  border-color: var(--acf-polish-glass-border, var(--acf-color-border-strong));
+  background: var(--acf-polish-glass-bg, color-mix(in srgb, var(--acf-color-surface) 82%, transparent));
 }
 
 .lpx-bulkbar-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--cx-accent-ink);
+  color: var(--cx-accent-ink, var(--acf-color-primary));
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .lpx-bulkbar-spacer {
-  margin-left: auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--cx-border-strong, var(--acf-color-border-strong));
+  flex: 0 0 auto;
 }
 
 /* ── 工具条内的「筛选口径」提示串：灰色说明 + 错误态红字 ─────────────────── */
@@ -114,6 +185,268 @@
 
 .lpx-toolbar-flag--danger {
   color: var(--cx-danger);
+}
+
+/* ── 统一工具条节奏（TaskListPage / ExecutionsPage：单行收口 + 32px 零错位） ── */
+
+.lpx-panel .acf-density-toggle,
+.lpx-density-toggle.acf-density-toggle {
+  box-sizing: border-box;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+.lpx-density-toggle .acf-density-toggle__option {
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+.lpx-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--cx-border-strong);
+  flex: 0 0 auto;
+}
+
+.lpx-paging-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+/* TaskListPage：搜索 + 3 筛选 + 保存视图 + 稳定翻页 + 列设置 + 密度 一行收口 */
+.lpx-task-toolbar {
+  padding: 10px 16px;
+  gap: 8px;
+}
+
+.lpx-task-toolbar .lpx-task-toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lpx-task-toolbar .lpx-task-search.ant-input-affix-wrapper {
+  flex: 1 1 164px;
+  width: 184px;
+  min-width: 148px;
+  max-width: 224px;
+  height: 32px;
+}
+
+.lpx-task-toolbar .lpx-task-filter.ant-select {
+  flex: 0 0 auto;
+  height: 32px;
+}
+
+.lpx-task-toolbar .lpx-task-filter--status.ant-select {
+  width: 118px;
+}
+
+.lpx-task-toolbar .lpx-task-filter--trigger.ant-select {
+  width: 118px;
+}
+
+.lpx-task-toolbar .lpx-task-filter--lastrun.ant-select {
+  width: 116px;
+}
+
+.lpx-task-toolbar .lpx-views .ant-select {
+  min-width: 148px !important;
+  max-width: 168px;
+  height: 32px;
+}
+
+.lpx-task-toolbar .ant-btn,
+.lpx-task-toolbar .lpx-colset-trigger.ant-btn {
+  height: 32px;
+}
+
+.lpx-task-tools-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* ExecutionsPage：卡头承载 ServerSavedViewsBar + 表格视图控件（零重框 + 32px 对齐） */
+.lpx-exec-panel > .cx-card-head.lpx-exec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-surface);
+}
+
+.lpx-exec-panel > .cx-card-head.lpx-exec-head > .lpx-exec-head-views {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.lpx-sv-bar-inline.sv-bar {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-height: 32px;
+  gap: 8px;
+}
+
+.lpx-sv-bar-inline .sv-bar-scope-switch {
+  height: 32px;
+  box-sizing: border-box;
+  padding: 2px;
+}
+
+.lpx-sv-bar-inline .sv-bar-scope-btn {
+  height: 26px;
+  white-space: nowrap;
+}
+
+.lpx-sv-bar-inline .sv-bar-trailing .ant-btn {
+  height: 32px;
+  white-space: nowrap;
+}
+
+.lpx-exec-head-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* 统一 PagingModePopover(size="small") 与 ColumnSettings / DensityToggle 同为 32px 高 */
+.lpx-exec-head-tools .ant-btn {
+  height: 32px;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+
+/* ExecutionsPage 主工具条：单行清晰分布（搜索 + 状态 + 时间 + 更多筛选 + 本地视图） */
+.exec-history .lpx-exec-panel > .cx-toolbar.lpx-exec-toolbar {
+  padding: 10px 16px;
+  gap: 8px;
+  background: var(--cx-surface-2);
+}
+
+.exec-history .lpx-exec-toolbar .cx-toolbar-row.exec-filters.lpx-exec-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exec-history .lpx-exec-filters > .cx-toolbar-search {
+  flex: 1 1 164px;
+  width: 184px;
+  min-width: 148px;
+  max-width: 240px;
+  height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .lpx-exec-status.ant-select {
+  flex: 0 1 164px;
+  width: 164px;
+  min-width: 136px;
+  min-height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .lpx-exec-picker.ant-picker {
+  flex: 1 1 256px;
+  width: 268px;
+  min-width: 248px;
+  max-width: 320px;
+  height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .exec-filter-actions {
+  flex: 0 0 auto;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.exec-history .lpx-exec-filters > .exec-filter-actions .ant-btn {
+  height: 32px;
+  white-space: nowrap;
+}
+
+.exec-history .lpx-exec-filters > .lpx-views {
+  flex: 0 1 auto;
+  width: auto;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.exec-history .lpx-exec-filters > .lpx-views .ant-select {
+  min-width: 148px !important;
+  max-width: 176px;
+  height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .lpx-views .ant-btn {
+  height: 32px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1199px) {
+  .lpx-toolbar-sep {
+    display: none;
+  }
+
+  .lpx-task-tools-group {
+    margin-left: 0;
+  }
+
+  .exec-history .lpx-exec-filters > .lpx-views {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 819px) {
+  .lpx-task-toolbar,
+  .exec-history .lpx-exec-panel > .cx-toolbar.lpx-exec-toolbar,
+  .lpx-exec-panel > .cx-card-head.lpx-exec-head {
+    padding: 10px 12px;
+  }
+
+  .lpx-task-toolbar .lpx-task-search.ant-input-affix-wrapper,
+  .exec-history .lpx-exec-filters > .cx-toolbar-search,
+  .exec-history .lpx-exec-filters > .lpx-exec-picker.ant-picker {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .lpx-task-toolbar .lpx-task-filter.ant-select,
+  .exec-history .lpx-exec-filters > .lpx-exec-status.ant-select {
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+    min-width: 120px;
+  }
+
+  .lpx-exec-head-views,
+  .lpx-exec-head-tools {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
 }
 
 /* ── 移动端卡片：一屏 3 行信息（主标题 + 状态 / 次要行 / 操作） ──────────── */
@@ -132,7 +465,7 @@
 
 .lpx-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -141,9 +474,9 @@
 .lpx-card-title {
   min-width: 0;
   color: var(--cx-ink);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-medium);
+  line-height: var(--acf-lh-snug);
 }
 
 .lpx-card-meta {
@@ -153,15 +486,22 @@
   flex-wrap: wrap;
   min-width: 0;
   color: var(--cx-ink-2);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
+}
+
+/* 卡片元信息行里的链接是独立导航目标（artifacts 实测 314×17.4 / 45.1×17.4），
+   抬到 24px 触控高度；.lpx-ellipsis 仍保持 block 单行省略。 */
+.lpx-card-meta > a {
+  min-height: 24px;
+  line-height: 24px;
 }
 
 .lpx-card-error {
   margin: 0;
   color: var(--cx-danger);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -210,14 +550,13 @@
 .lpx-views .ant-select,
 .lpx-views .ant-input-affix-wrapper,
 .lpx-views .ant-input {
-  font-size: 12px;
+  font-size: var(--acf-font-sm);
 }
 
 .lpx-views .ant-btn {
   height: 32px;
   padding: 0 10px;
   border-radius: var(--cx-radius-sm);
-  font-size: 12px;
 }
 
 .lpx-views-error {
@@ -226,11 +565,10 @@
   line-height: 1.4;
 }
 
-/* 列设置：按钮与弹层同密度（32px / 12px），弹层内行高 28px。 */
+/* 列设置入口跟随工具条字号，弹层内行高 28px。 */
 .lpx-colset-trigger.ant-btn {
   height: 32px;
   border-radius: var(--cx-radius-sm);
-  font-size: 12px;
 }
 
 .lpx-colset {
@@ -287,7 +625,18 @@
 
 @media (max-width: 819px) {
   .lpx-bulkbar {
+    bottom: 12px;
+    width: calc(100% - 16px);
+    max-width: calc(100% - 16px);
     padding: 8px 12px;
+    border-radius: var(--acf-radius-lg);
+  }
+
+  .lpx-bulkbar-spacer {
+    width: auto;
+    height: auto;
+    margin: 0 0 0 auto;
+    background: transparent;
   }
 
   .lpx-card {
@@ -296,6 +645,18 @@
 
   .lpx-colset {
     width: min(244px, calc(100vw - 64px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lpx-bulkbar,
+  .lpx-bulkbar.acf-bulkbar-enter {
+    animation: none;
+    transition-duration: 0.001ms;
+  }
+
+  .lpx-artifact-name-btn {
+    transition-duration: 0.001ms;
   }
 }
 
@@ -318,17 +679,13 @@
    3.63:1，低于 AA 4.5:1。本片面板内的 danger 文字按钮改用 V5 的 danger 令牌
    （与 cx-pill--danger 同源：亮色约 6.5:1，暗色同样过线），
    底色不变、语义不变，只把「看得见的红字」提到可读对比度。 */
-.lpx-panel .ant-btn-link.ant-btn-dangerous,
-.lpx-panel .ant-btn-link.ant-btn-dangerous > span {
+.lpx-panel .ant-btn-link.ant-btn-dangerous:not(:disabled, .ant-btn-disabled) {
   color: var(--cx-danger);
 }
 
 /* 移动端卡片里的 danger 按钮走的是**实心描边**变体（不是 link），红字同样低于
    AA。这里覆盖的是通用 danger 文字色，不区分 link / default：语义与底色都不动。 */
-.lpx-card .ant-btn-dangerous,
-.lpx-card .ant-btn-dangerous > span,
-.lpx-pager .ant-btn-dangerous,
-.lpx-pager .ant-btn-dangerous > span {
+:is(.lpx-card, .lpx-pager) .ant-btn-dangerous:not(:disabled, .ant-btn-disabled) {
   color: var(--cx-danger);
 }
 

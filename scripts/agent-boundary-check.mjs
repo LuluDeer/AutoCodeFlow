@@ -57,7 +57,8 @@ const root = join(here, "..");
  * 搬出去的 7 个工具既不被闸门纳管、也不在显式排除清单里 ⇒ 判据**静默失效**
  * （只看到 49/56，仍满足一切下界）。
  *
- * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（56）。
+ * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（当前 67，
+ * 唯一事实源 = `scripts/lib/mcp-tool-sources.mjs`）。
  * 下界只能挡「扫描器全瞎」，挡不住「有人把工具搬出取数面」—— 搬走 7 个后
  * 仍有 49 ≥ 任何下界，判据会沉默地缩水。精确常量把「取数面缩水」与「工具真的
  * 增删」这两件事分开：前者红，后者需要人同步改常量并在 commit 里说明。
@@ -68,7 +69,7 @@ const MCP_TOOL_SRC_DIR_REL = "packages/mcp-server/src/tools";
  * 扫描面自检的**期望工具数**。
  *
  * ⚠️ 这个数字**只有一份定义**：`scripts/lib/mcp-tool-sources.mjs` 的
- * `EXPECTED_TOOL_COUNT`（= tools.ts 49 + tools/{audit,executor,project}.ts 7 = 56）。
+ * `EXPECTED_TOOL_COUNT`（当前 = tools.ts 20 + tools/*.ts 47 = 67）。
  * 本文件曾各留一份副本 —— 两份副本一旦不同步，就是"看起来在检查、实际检查面不一致"
  * 的又一种形态（与扫描面缩水同族）。⇒ 增删工具时**只改 lib 里那一处**。
  */
@@ -92,7 +93,7 @@ function readMcpToolSurface(rootDir) {
     }
   }
   const text = files.map((f) => readFileSync(f, "utf8")).join("\n");
-  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z_]+)"/g)].map((m) => m[1]);
+  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
   return { files, text, names };
 }
 
@@ -508,14 +509,19 @@ function transpileGraph(entryRel) {
   }
 }
 
-let boundaryMod, registryMod, executorMod;
+let boundaryMod, registryMod, executorMod, capabilityMapMod;
 try {
   transpileGraph("src/modules/agent/boundary/agent-boundary.service.ts");
   transpileGraph("src/modules/agent/tools/tool-registry.ts");
   transpileGraph("src/modules/agent/tools/tool-executor.service.ts");
+  // 员工会话的能力对账（纯函数表，零 Nest/IO 依赖）。
+  transpileGraph("src/modules/employee/evaluation/tool-capability-map.ts");
   boundaryMod = require(join(scratch, "src/modules/agent/boundary/agent-boundary.service.js"));
   registryMod = require(join(scratch, "src/modules/agent/tools/tool-registry.js"));
   executorMod = require(join(scratch, "src/modules/agent/tools/tool-executor.service.js"));
+  capabilityMapMod = require(
+    join(scratch, "src/modules/employee/evaluation/tool-capability-map.js"),
+  );
 } catch (err) {
   console.error(`\n[FATAL] 转译失败: ${err.message}\n`);
   rmSync(scratch, { recursive: true, force: true });
@@ -629,6 +635,71 @@ console.log("── 1. 工具注册表 ──");
     // 在工具面检索）。让 Agent 用它检索自己的工具面属自我引用、无运行时用途，
     // 还会摊薄预算；与上面的 agent_session_list（Agent 自省）同类，刻意排除。
     "tool_search",
+    // 数字员工 desk 面（employee_*）：面向**人/外部操作者**以本人 grant 身份
+    // 列员工、开会话、看任务板。内部 Agent 以用户 grant 身份给员工派活属
+    // 身份借用 + 自我引用（员工会话本身就是 Agent 会话，可递归派活），
+    // 与 send_agent_message 同类，刻意排除；Agent 侧协作走既有内部工具。
+    "employee_list",
+    "employee_chat_start",
+    "employee_sessions",
+    "employee_task_board",
+    // 企业运维与外部 MCP 客户端集成面（enterprise.ts 9 个工具）：面向外部 MCP
+    // 客户端（IDE/桌面助手/运维集成）的只读观测与受控管理动作，非内置 Agent 推理循环
+    // 直接消费工具——其中 MCP 工具发现会话内部已有内置工具 list_mcp_tools /
+    // describe_mcp_tool，证据包验签/凭据到期巡检/事件健康/在席总览/会话导出与
+    // 提示词片段渲染均属人机操作面或管理员运维面，刻意排除。
+    "get_presence_overview",
+    "export_session_markdown",
+    "list_prompt_snippets",
+    "render_prompt_snippet",
+    "get_event_subscriptions_health",
+    "list_expiring_credentials",
+    "probe_mcp_server",
+    "search_mcp_cached_tools",
+    "verify_evidence_pack",
+    // Wave 48 只读诊断与对比工具组（wave48-diagnostics.ts 4 个工具）：面向外部 MCP
+    // 客户端（IDE/桌面助手/值班巡检）的只读对比、运营简报、员工发版预检与 SOP 差异对比，
+    // 非内置 Agent 推理循环默认工具面，刻意排除。
+    "compare_task_executions",
+    "get_ops_briefing",
+    "preflight_employee",
+    "diff_sop_versions",
+    // 企业治理与诊断只读工具组（governance.ts 4 个工具）：面向外部 MCP 客户端（管理员/
+    // IDE/运维巡检）的策略溯源、变更爆炸半径模拟、维护窗口冻结评估与投递健康诊断，
+    // 属平台治理与变更前预检面（部分为 ADMIN-only 策略元观测），非内置 Agent 推理循环
+    // 默认工具面，刻意排除。
+    "explain_policy",
+    "simulate_change_impact",
+    "check_maintenance_windows",
+    "get_delivery_diagnostics",
+    // Wave 55 企业巡检、修复预演、环境晋升预检与编排蓝图只读工具组（wave55-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/发布值班）的只读控制面巡检、干跑自愈预演、晋升包预检与
+    // 内置编排蓝图目录浏览，属运维/治理操作面（前 3 个为 ADMIN-only），非内置 Agent 推理循环默认工具面，刻意排除。
+    "run_control_plane_doctor",
+    "preview_doctor_fix",
+    "preview_env_promotion",
+    "list_orchestration_blueprints",
+    // Wave 56 企业安全分类、Cron 错峰治理、能力权限面与 BM25 工具检索只读工具组（wave56-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/桌面助手/安全巡检）的离线 Shell 只读分类、集群 Cron 惊群分析、
+    // 能力 7 维声明权限面检查与 Okapi BM25 延迟工具检索，非内置 Agent 推理循环默认工具面，刻意排除。
+    "classify_shell_readonly",
+    "inspect_cron_fleet_clashes",
+    "inspect_capability_surface",
+    "search_mcp_tools_bm25",
+    // Wave 57 企业依赖拓扑、能力矩阵、沙箱预检与故障演练只读工具组（wave57-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/桌面助手/值班巡检）的跨自动化依赖 DAG 拓扑、数字员工能力矩阵、
+    // 工具调用四层干跑沙箱预检与多 Provider LLM 故障演练模拟，非内置 Agent 推理循环默认工具面，刻意排除。
+    "get_dependency_dag_graph",
+    "get_employee_skill_matrix",
+    "preflight_tool_call_sandbox",
+    "simulate_llm_failover_chaos",
+    // Wave 58 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道只读工具组（wave58-enterprise.ts 4 个工具）：
+    // 面向外部 MCP 客户端（管理员/IDE/桌面助手/值班巡检）的虚拟 MCP Hub Profile 列表、多数字员工圆桌讨论室列表、
+    // 知识库分块索引健康度与运行时流量隔离通道实时并发/削峰状态，非内置 Agent 推理循环默认工具面，刻意排除。
+    "list_mcp_hub_profiles",
+    "list_employee_roundtables",
+    "get_kb_index_health",
+    "get_traffic_lanes_status",
   ];
 
   const ungated = mcpNames.filter(
@@ -652,6 +723,33 @@ console.log("── 1. 工具注册表 ──");
     "排除清单与纳管集合不重叠（声明排除却又登记=自相矛盾）",
     gatedExcluded.length === 0,
     `overlap=${gatedExcluded.join(",")}`,
+  );
+
+  // ── 员工会话工具面的 capability 对账（新增工具必须同步登记）────────────
+  // 三个面必须同时对齐，缺一面就是「白名单放行了、运行期却静默不可用」：
+  //   ① 闸门决定：SESSION_TOOL_ALLOWLIST 把工具放进 employee_run / employee_chat；
+  //   ② 能力登记：tool-capability-map 给出该工具对应的 `Capability.key`；
+  //   ③ 求值消费：employee-chat-gate / employee-run-tool-evaluator 的 E 层求值。
+  // ①有②无 ⇒ resolveToolCapability 返回 unmapped，员工门禁 fail-closed 拒绝并留
+  // `tool:<name>` 审计行——安全上是对的，产品上等于「新工具上线即不可用且没人知道」。
+  // 只读工具不要求能力（`not-required`），故只比对非 read tier。
+  // 现有唯一权威的 jest 断言（tool-capability-map.spec ④）只覆盖 employee_run；
+  // dispatch_to_my_node（ADR-055，write）走的是 **employee_chat**，正是①有②无的
+  // 高危组合，这里把两个 kind 一起钉住。
+  const EMPLOYEE_CAPABILITY_KINDS = ["employee_run", "employee_chat"];
+  const mappedCapabilities = new Set(capabilityMapMod.mappedToolNames());
+  const unmappedEmployeeWrite = [];
+  for (const kind of EMPLOYEE_CAPABILITY_KINDS) {
+    for (const name of SESSION_TOOL_ALLOWLIST[kind] ?? []) {
+      const spec = AGENT_TOOL_BY_NAME.get(name);
+      if (!spec || spec.tier === "read") continue;
+      if (!mappedCapabilities.has(name)) unmappedEmployeeWrite.push(`${kind}:${name}`);
+    }
+  }
+  check(
+    `员工会话（${EMPLOYEE_CAPABILITY_KINDS.join("/")}）非只读白名单工具都有 capability 映射（新增工具必须同步登记 tool-capability-map）`,
+    unmappedEmployeeWrite.length === 0,
+    `未映射=${unmappedEmployeeWrite.join(",")}`,
   );
 
   // 每个工具必须有 tier 与合法 schema

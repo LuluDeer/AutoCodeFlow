@@ -1,10 +1,12 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, In, Repository } from "typeorm";
+import { DataSource, type EntityManager, In, Repository } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
+import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
 import {
   isUniqueViolation,
   uniqueConstraintName,
@@ -41,10 +43,29 @@ import {
 
 const MAX_EXTERNAL_REF_LENGTH = 128;
 
+/** 工作项终态集合（R40-S3：进入这些状态后发布 work_item.terminal）。 */
+const WORK_ITEM_TERMINAL_STATES = new Set(["done", "failed", "cancelled"]);
+
 /** 创建结果：`deduped=true` 表示命中既有行（controller 据此返回 200）。 */
 export interface CreateWorkItemResult {
   deduped: boolean;
   row: WorkItemResponseDto;
+}
+
+/**
+ * 显式传入的执行归属（Wave 38 / W38-2）。
+ *
+ * `sessionId` = `agent_session.id`；`runId` = `agent_run.id`（一次具体执行行，
+ * 不是 `orchestration_run.id`）。两者都可选：缺的一边保持 NULL，不编造。
+ */
+export interface WorkItemExecutionRef {
+  sessionId?: string | null;
+  runId?: string | null;
+}
+
+/** uuid 形状闸：非 UUID 一律 null（写 uuid 列会 22P02，不能让它炸一次状态迁移）。 */
+function normalizeUuidOrNull(value: unknown): string | null {
+  return isUuidShape(value) ? (value as string) : null;
 }
 
 function isDuplicateOn(err: unknown, constraint: string): boolean {
@@ -80,6 +101,8 @@ function isForeignKeyViolation(err: unknown): boolean {
  */
 @Injectable()
 export class WorkItemService {
+  private readonly logger = new Logger(WorkItemService.name);
+
   constructor(
     @InjectRepository(WorkItem)
     private readonly workItems: Repository<WorkItem>,
@@ -87,15 +110,28 @@ export class WorkItemService {
     private readonly employees: Repository<Employee>,
     private readonly businessObjects: BusinessObjectService,
     private readonly dataSource: DataSource,
+    private readonly bus: DomainEventBus,
   ) {}
 
-  async create(dto: CreateWorkItemDto): Promise<CreateWorkItemResult> {
+  /**
+   * 创建工作项。
+   *
+   * 传入 `manager` 时，幂等查询、员工校验、业务对象取/建与落库全部走同一事务内的
+   * 仓储（调用方在自己的 `dataSource.transaction` 内落库，保证同回滚）；不传时
+   * 行为与 HEAD 完全一致（全局仓储）。
+   */
+  async create(
+    dto: CreateWorkItemDto,
+    manager?: EntityManager,
+  ): Promise<CreateWorkItemResult> {
+    const workRepo = manager?.getRepository(WorkItem) ?? this.workItems;
+    const employeeRepo = manager?.getRepository(Employee) ?? this.employees;
     const employeeId = normalizeRequiredText(dto.employeeId, "employeeId", 64);
     const dedupeKey = normalizeDedupeKey(dto.dedupeKey);
 
     // 幂等优先于一切副作用：命中时不得顺手建业务对象。
     if (dedupeKey) {
-      const existing = await this.workItems.findOne({
+      const existing = await workRepo.findOne({
         where: { employeeId, dedupeKey },
       });
       if (existing) {
@@ -103,15 +139,15 @@ export class WorkItemService {
       }
     }
 
-    const employee = await this.employees.findOne({
+    const employee = await employeeRepo.findOne({
       where: { id: employeeId },
     });
     if (!employee) {
       throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
     }
 
-    const businessObjectId = await this.resolveBusinessObjectId(dto);
-    const row = this.workItems.create({
+    const businessObjectId = await this.resolveBusinessObjectId(dto, manager);
+    const row = workRepo.create({
       employeeId,
       cloneId: dto.cloneId ?? null,
       businessObjectId,
@@ -131,11 +167,11 @@ export class WorkItemService {
     });
 
     try {
-      const saved = await this.workItems.save(row);
+      const saved = await workRepo.save(row);
       return { deduped: false, row: await this.toEnrichedDto(saved) };
     } catch (err: unknown) {
       if (dedupeKey && isDuplicateOn(err, "uq_work_item_employee_dedupe")) {
-        const winner = await this.workItems.findOne({
+        const winner = await workRepo.findOne({
           where: { employeeId, dedupeKey },
         });
         if (winner) {
@@ -257,10 +293,15 @@ export class WorkItemService {
   /**
    * 状态迁移（§3.3）。`to === from` 幂等返回；非法迁移 409；
    * `blocked/escalated` 缺 `slaAt` 400（不落库）。
+   *
+   * Wave 38（W38-2）：同一次条件写里补执行归属 `executedBySessionId` /
+   * `executedByRunId`（见 `resolveExecutionRef`）。`to === from` 的幂等分支
+   * 不改写任何列（与迁移前一致）。
    */
   async transition(
     id: string,
     dto: TransitionWorkItemDto,
+    execution?: WorkItemExecutionRef | null,
   ): Promise<WorkItemResponseDto> {
     const row = await this.getEntity(id);
     const to = this.assertState(dto.to);
@@ -280,12 +321,17 @@ export class WorkItemService {
       });
     }
 
+    const executionRef = await this.resolveExecutionRef(id, to, execution);
     const result = await this.workItems
       .createQueryBuilder()
       .update(WorkItem)
       .set({
         state: to,
         slaAt,
+        ...(executionRef.sessionId
+          ? { executedBySessionId: executionRef.sessionId }
+          : {}),
+        ...(executionRef.runId ? { executedByRunId: executionRef.runId } : {}),
         updatedAt: () => "now()",
       })
       .where(`"id" = :id AND "state" = :from`, {
@@ -308,7 +354,69 @@ export class WorkItemService {
         to,
       });
     }
+
+    // R40-S3：终态落库后发布领域事件（fail-open，总线吞 listener 异常），
+    // memory 域据此沉淀情景记忆；不改变工作项主链语义。
+    if (WORK_ITEM_TERMINAL_STATES.has(to)) {
+      this.bus.emit(DOMAIN_EVENTS.WORK_ITEM_TERMINAL, {
+        workItemId: id,
+        employeeId: row.employeeId,
+        state: to,
+        occurredAt: new Date().toISOString(),
+      });
+    }
     return this.get(id);
+  }
+
+  /**
+   * 解析本次迁移要写入的执行归属（Wave 38 / W38-2）。
+   *
+   * 优先级：
+   *   ① 显式传入的 `execution`（既有执行路径有确切身份时传：编排节点完成 /
+   *      A2A 派发拿到 `agentSessionId` 之后）；
+   *   ② 否则在**终态**迁移时读该工作项最近一条 `agent_run`——它是唯一同时
+   *      带 `work_item_id` + `session_id` 的事实表：`sessionId` 取其
+   *      `session_id`，`runId` 取其 `id`；
+   *   ③ 都没有 ⇒ 两个 null（不编造）。
+   *
+   * 读 `agent_run` 是 fail-open：表不存在 / 查询失败（裁剪装配的最小 schema）
+   * 只记 debug，不让一次状态迁移因为「补观测列」失败。
+   */
+  private async resolveExecutionRef(
+    id: string,
+    to: WorkItemState,
+    execution?: WorkItemExecutionRef | null,
+  ): Promise<{ sessionId: string | null; runId: string | null }> {
+    const explicitSession = normalizeUuidOrNull(execution?.sessionId);
+    const explicitRun = normalizeUuidOrNull(execution?.runId);
+    if (explicitSession || explicitRun) {
+      return { sessionId: explicitSession, runId: explicitRun };
+    }
+    if (!WORK_ITEM_TERMINAL_STATES.has(to)) {
+      return { sessionId: null, runId: null };
+    }
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT "session_id" AS "sessionId", "id" AS "runId"
+           FROM "agent_run"
+          WHERE "work_item_id" = $1::uuid
+          ORDER BY "created_at" DESC
+          LIMIT 1`,
+        [id],
+      )) as Array<{ sessionId?: unknown; runId?: unknown }>;
+      const latest = Array.isArray(rows) ? rows[0] : undefined;
+      return {
+        sessionId: normalizeUuidOrNull(latest?.sessionId),
+        runId: normalizeUuidOrNull(latest?.runId),
+      };
+    } catch (err: unknown) {
+      this.logger.debug(
+        `work item ${id}: agent_run execution lookup skipped: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return { sessionId: null, runId: null };
+    }
   }
 
   /**
@@ -363,9 +471,13 @@ export class WorkItemService {
    */
   private async resolveBusinessObjectId(
     dto: CreateWorkItemDto,
+    manager?: EntityManager,
   ): Promise<string> {
     if (dto.businessObjectId) {
-      const object = await this.businessObjects.getEntity(dto.businessObjectId);
+      const object = await this.businessObjects.getEntity(
+        dto.businessObjectId,
+        manager,
+      );
       return object.id;
     }
     const objectType = dto.objectType;
@@ -383,6 +495,7 @@ export class WorkItemService {
         "externalRef",
         MAX_EXTERNAL_REF_LENGTH,
       ),
+      manager,
     );
     return object.id;
   }

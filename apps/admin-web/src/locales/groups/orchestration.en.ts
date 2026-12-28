@@ -159,6 +159,40 @@ export default {
   'orch.escalation.pending.hint': 'These nodes exceeded their SLA. Open a node to take over, cancel or resume it.',
   'orch.escalation.pending.loadFail': 'Could not load pending escalations. Refresh to try again.',
   'orch.escalation.pending.total': '{{total}} node(s) awaiting disposition',
+  // P1-4 waiting visibility (run detail): turns the backend-derived waitingOn /
+  // waitingNodes facts into plain language. One label per waitingOnKind; unknown
+  // values fall back to "other" so a raw code never reaches the user.
+  'orch.waiting.title': 'Waiting on',
+  'orch.waiting.count': '{{total}} node(s) waiting',
+  'orch.waiting.kind.approval': 'Waiting for approval',
+  'orch.waiting.kind.human_decision': 'Waiting for a human decision',
+  'orch.waiting.kind.slave_node': 'Waiting for a slave node',
+  'orch.waiting.kind.budget': 'Waiting for budget',
+  'orch.waiting.kind.sla': 'Past SLA, awaiting escalation',
+  'orch.waiting.kind.other': 'Waiting on another condition',
+  'orch.waiting.sinceUnknown': 'Start time unknown',
+  'orch.waiting.waited': 'Waiting for {{duration}}',
+  'orch.waiting.remaining': '{{duration}} left',
+  'orch.waiting.overdue': 'Overdue by {{duration}}',
+  'orch.waiting.noSla': 'No SLA set',
+  'orch.waiting.slaUnknown': 'SLA time unreadable',
+  // P1 why-it-is-stuck (run detail node list + graph detail node drawer): the backend
+  // records the cause in two namespaces of node_run.result (dispatch.budget.* /
+  // promoter.*). One label per stable code; unknown values fall back to "unknown" and
+  // render the raw code in a separate fragment so triage still sees the exact term
+  // without turning the UI into a stack trace. Countdown and elapsed time reuse the
+  // waiting panel's implementation, and SLA phrasings reuse orch.waiting.* verbatim
+  // so the same sentence never exists twice.
+  'orch.blockedReason.reason.budget_exhausted': 'Budget exhausted: no allowance left on this allocation',
+  'orch.blockedReason.reason.budget_allocation_missing': 'Budget allocation missing: the referenced row is gone',
+  'orch.blockedReason.reason.budget_reservation_timeout': 'Budget reservation timed out: still not ready after repeated deferrals, handed to a human',
+  'orch.blockedReason.reason.budget_reservation_pending': 'Budget not reserved yet: still retrying with backoff, not a terminal failure',
+  'orch.blockedReason.reason.queued_without_live_lease': 'Promoter converged: queued with no live lease, so dispatch can never pick it up',
+  'orch.blockedReason.reason.unknown': 'Cause unknown',
+  'orch.blockedReason.code': 'Reason code {{code}}',
+  'orch.blockedReason.needsHuman': 'Needs a human',
+  'orch.blockedReason.retrying': 'Retrying automatically',
+  'orch.blockedReason.stuckFor': 'Stuck for {{duration}}',
   // Gate node actions (P4-D): approve/deny for human_approval and event delivery for
   // wait_event. The only criterion is gate node type + state=running (see ../gates):
   // the transport layer deliberately keeps the node running while it waits, and
@@ -313,4 +347,35 @@ export default {
   'orch.authoring.run.contextSnapshot.hint': 'Optional, must be a JSON object, defaults to {}.',
   'orch.authoring.run.contextSnapshot.invalid': 'Context snapshot must be a JSON object',
   'orch.authoring.run.error.fallback': 'Failed to start the run; check the form and try again.',
+  'orch.overview.title': 'Run overview',
+  'orch.overview.close': 'Close',
+  'orch.overview.loadFail': 'Failed to load the overview',
+  'orch.overview.retry': 'Retry',
+  'orch.overview.open': 'Overview',
+  'orch.overview.degraded': 'This section is unavailable',
+  'orch.overview.run': 'Run',
+  'orch.overview.run.attempt': 'Attempt',
+  'orch.overview.run.state': 'State',
+  'orch.overview.run.employee': 'Employee',
+  'orch.overview.run.errorCode': 'Error code',
+  'orch.overview.session': 'Linked session',
+  'orch.overview.session.title': 'Title',
+  'orch.overview.session.status': 'Status',
+  'orch.overview.session.kind': 'Kind',
+  'orch.overview.toolCalls': 'Tool calls',
+  'orch.overview.toolCalls.total': 'Calls',
+  'orch.overview.toolCalls.byStatus': 'By status',
+  'orch.overview.toolCalls.byTier': 'By tier',
+  'orch.overview.workItems': 'Work items',
+  'orch.overview.workItems.primary': 'Primary',
+  'orch.overview.artifacts': 'Artifacts',
+  'orch.overview.cost': 'Cost',
+  'orch.overview.cost.steps': 'Steps',
+  'orch.overview.cost.tokens': 'Tokens in / out',
+  'orch.overview.cost.cost': 'Cost (micro-USD)',
+  'orch.overview.cost.priced': 'Priced steps',
+  'orch.overview.reason.no_session': 'No session attached to this run',
+  'orch.overview.reason.session_missing': 'The linked session no longer exists',
+  'orch.overview.reason.no_work_item': 'No work item attached to this run',
+  'orch.overview.reason.query_failed': 'Failed to read the data',
 } as const;

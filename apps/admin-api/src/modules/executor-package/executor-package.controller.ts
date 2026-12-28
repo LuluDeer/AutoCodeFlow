@@ -53,7 +53,10 @@ import {
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
-import { ExecutorPackageService } from "./executor-package.service";
+import {
+  ExecutorPackageService,
+  type ExecutorPushResult,
+} from "./executor-package.service";
 import { PACKAGE_UPLOAD_TMP_DIR } from "./executor-package.service";
 import { ExecutorSharedTokenGuard } from "./executor-shared-token.guard";
 import { ExecutorService } from "../executor/executor.service";
@@ -65,6 +68,7 @@ import {
   PushExecutorPackageDto,
 } from "./dto/executor-package.dto";
 import { ExecutorPackage } from "./executor-package.entity";
+import { resolveRollout } from "./rollout.strategy";
 import { UserRole } from "../users/entities/user.entity";
 import { UsersService } from "../users/users.service";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
@@ -544,6 +548,23 @@ export class ExecutorPackageController {
           items: { type: "string" },
           description: "目标执行器 ID 列表，为空 = 全部",
         },
+        strategy: {
+          type: "string",
+          enum: ["ring", "percent"],
+          description:
+            "灰度策略：ring=按批次环，percent=按百分比；缺省=全量推送",
+        },
+        ring: {
+          type: "string",
+          enum: ["canary", "1", "10", "50", "100"],
+          description: "ring 策略批次环（strategy=ring 时生效）",
+        },
+        percent: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          description: "percent 策略目标百分比（strategy=percent 时生效）",
+        },
       },
     },
   })
@@ -559,9 +580,7 @@ export class ExecutorPackageController {
   async push(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() body: PushExecutorPackageDto,
-  ): Promise<
-    { executorId: string; address: string; success: boolean; error?: string }[]
-  > {
+  ): Promise<ExecutorPushResult[]> {
     // A-9（执行器域审计 P3）：push 场景专用目标查询（findPushTargets）——
     // 空 executorIds = 全部 ONLINE 全量分页扫描，不再经 findAll() 的列表投影
     //（take=500 最新行、含离线行）：在线机队 > 500 时老机器被静默漏推。
@@ -573,13 +592,16 @@ export class ExecutorPackageController {
         this.configService,
         this.systemConfigService,
       )) ?? undefined;
+    // W43-F：灰度策略归一化（缺省 = 旧全量推送；非法 ring/percent 抛 400）。
     // 审计 E-P2-S3：executorIds 现经 PushExecutorPackageDto 校验（v4 UUID × ≤100）。
     // body 可能为空（单测直接调用 push(id)），故可选链。
+    const rollout = resolveRollout(body ?? {});
     return this.svc.pushToExecutors(
       id,
       body?.executorIds,
       executors,
       sharedToken,
+      rollout,
     );
   }
 }

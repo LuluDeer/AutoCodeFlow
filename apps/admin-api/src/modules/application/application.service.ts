@@ -844,6 +844,7 @@ export class ApplicationService implements OnModuleInit {
             : null;
         // 同版本重传可能同时换包和换配置；完整刷新才能让回滚包与配置成对。
         existing.snapshot = snapshot;
+        // adr-026-exempt: 单行配置/派生缓存按主键回写（非并发状态机条件迁移），字段由当前调用方独占生成
         await this.versionRepo.save(existing);
         if (
           oldPackageUrl &&

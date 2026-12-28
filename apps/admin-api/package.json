@@ -24,7 +24,7 @@
     "check:route-authz:selftest": "node scripts/check-route-authz-matrix.mjs --selftest",
     "typeorm": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli",
     "//swagger:export": "ACF_OPENAPI_EXPORT=1 是**落盘开关**：只有本命令设它，openapi-export.e2e-spec.ts 据此决定要不要覆盖写 openapi.json。不设时同一个 spec 在 npm test / 裸 jest / CI admin-api-test job 里只校验不落盘——否则每跑一次 e2e 都会把入库产物里的 1503 处 x-i18n-en 静默抹掉（2026-10-27 实测：grep -c 1503 → 0，5059 行 diff）。注入步骤必须串联在本命令里：单独跑 spec 会写出缺英文的半成品。",
-    "swagger:export": "ACF_OPENAPI_EXPORT=1 npx --node-options=--experimental-vm-modules jest --config ./test/jest-e2e.json -t \"OpenAPI export\" && node ../../scripts/api-i18n/inject-openapi-en.mjs",
+    "swagger:export": "ACF_OPENAPI_EXPORT=1 npx --node-options=--experimental-vm-modules jest --config ./test/jest-e2e.json --runInBand --runTestsByPath ./test/openapi-export.e2e-spec.ts && node ../../scripts/api-i18n/inject-openapi-en.mjs",
     "migration:run": "ts-node -r tsconfig-paths/register src/migration-lock-cli.ts up",
     "migration:revert": "ts-node -r tsconfig-paths/register src/migration-lock-cli.ts down",
     "migration:generate": "npm run typeorm -- migration:generate -d src/data-source.ts",

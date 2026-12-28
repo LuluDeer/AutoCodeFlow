@@ -3,6 +3,8 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { Application } from "./entities/application.entity";
 import { AppDeployment } from "./entities/app-deployment.entity";
 import { ApplicationVersion } from "./entities/application-version.entity";
+// X-10：应用灰度批次持久化台账（deployment_rollouts）。
+import { DeploymentRollout } from "./entities/deployment-rollout.entity";
 // R4（§4.1A）：不可变部署事件表（部署域动作追溯，纯旁路记录）。
 import { AppDeploymentEvent } from "./entities/app-deployment-event.entity";
 // MUTEX-01：互斥组配置实体（组 CRUD + 应用挂组）。
@@ -38,6 +40,7 @@ import { NotificationModule } from "../notification/notification.module";
       MutexGroup,
       AppDeploymentEvent,
       WebhookDelivery,
+      DeploymentRollout,
     ]),
     forwardRef(() => TaskModule),
     ExecutorModule,

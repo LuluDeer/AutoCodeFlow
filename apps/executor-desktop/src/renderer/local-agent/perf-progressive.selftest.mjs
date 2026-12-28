@@ -222,6 +222,42 @@ function baseProps(session) {
   const findTexts = loadTsModule(resolve(here, 'conversation-find-texts.ts'), {
     '../i18n': { getRendererLocale: () => 'zh' },
   });
+  // W2：流内行组件真模块注入（分级/transient 逻辑不走替身）。
+  const flowI18n = { getRendererLocale: () => 'zh' };
+  const flowChrome = loadTsModule(resolve(here, 'components/ConversationFlowChrome.tsx'), {
+    react: env.react,
+    '../../ui': createUiStub(createElement),
+    '../conversation-status-texts': loadTsModule(resolve(here, 'conversation-status-texts.ts'), { '../i18n': flowI18n }),
+    '../conversation/background-works-texts': loadTsModule(resolve(here, 'conversation/background-works-texts.ts'), { '../../i18n': flowI18n }),
+    '../conversation/subagents-texts': loadTsModule(resolve(here, 'conversation/subagents-texts.ts'), { '../../i18n': flowI18n }),
+  });
+  // W4：StepGroupRow 真模块注入（组头人话摘要/受控开合不走替身），并供展开断言调用。
+  const textsStepRow = loadTsModule(resolve(here, 'texts-step-row.ts'), {
+    '../i18n': { getRendererLocale: () => 'zh' },
+  });
+  const stepRowHuman = loadTsModule(resolve(here, 'components/step-row-human.ts'), {
+    '../texts-step-row': textsStepRow,
+  });
+  const stepRowParts = loadTsModule(resolve(here, 'components/step-row-parts.tsx'), {
+    react: env.react,
+    '../../ui': createUiStub(createElement),
+    '../texts': texts,
+    '../message-render-texts': messageRenderTexts,
+    '../texts-step-row': textsStepRow,
+  });
+  const sharedStepRowReal = loadTsModule(resolve(here, 'components/shared-step-row.tsx'), {
+    react: env.react,
+    '../../ui': createUiStub(createElement),
+    '../view-model': vm,
+    '../api': { copyConclusionText: async () => ({ ok: true }), hasClipboardBridge: () => false },
+    '../texts': texts,
+    '../texts-result': { tResult: T },
+    '../texts-context': { ctxNumber: (value) => String(value) },
+    '../texts-step-row': textsStepRow,
+    './step-row-parts': stepRowParts,
+    './step-row-human': stepRowHuman,
+  });
+  sharedStub.StepGroupRow = sharedStepRowReal.StepGroupRow;
   const Pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
     react: env.react,
     '@ant-design/x': createAntdXStub(),
@@ -248,6 +284,8 @@ function baseProps(session) {
     './ComposerMentionPopover': { ComposerMentionPopover: () => null, filterMentionFiles: () => [] },
     './ComposerToolbar': { ComposerToolbar: (p) => createElement('div', { className: 'wb-composer-actions' }, p.fileTriggerSlot) },
     './QuotaBanner': { __esModule: true, default: () => null },
+    './ConversationFlowChrome': flowChrome,
+    '../conversation/subagents': loadTsModule(resolve(here, 'conversation/subagents.ts')),
     './SelectionQuoteToolbar': { __esModule: true, default: () => null },
     '../conversation/selection-quote': {
       normalizeSelectionQuote: () => ({ text: '', truncated: false }),
@@ -379,17 +417,24 @@ function baseProps(session) {
       ],
     }));
   };
-  const completedTree = singleToolTree('ok');
+  // W4：组头已收进 StepGroupRow，展开一层真组件再断言既有 testid/图标语义。
+  const expandActivity = (tree) => {
+    const group = byType(tree, 'StepGroupRow')[0];
+    assert.ok(group, 'W4：对话 activity 组头走 StepGroupRow');
+    return sharedStepRowReal.StepGroupRow(group.props);
+  };
+  const completedTree = expandActivity(singleToolTree('ok'));
   const completedRow = byTestId(completedTree, 'wb-turn-activity-single')[0];
   const hasActivityIcon = (row, name) => walk(row).some((node) => node.type === name || node.props?.['data-icon'] === name);
   assert.ok(completedRow, 'R29：单步工具活动行保持 wb-turn-activity-single');
   assert.equal(hasActivityIcon(completedRow, 'Loader2'), false, 'R29：会话 running 但单步工具已完成 → 不再转圈');
   assert.equal(walk(completedRow).some((node) => String(node.props?.className || '').includes('animate-spin')), false, 'R29：已完成单步工具无旋转动画');
   assert.equal(walk(completedRow).some((node) => (node.type === 'Check' || node.props?.['data-icon'] === 'Check') && String(node.props?.className || '').includes('text-success')), true, 'R29：已完成单步工具显示成功勾');
-  const runningTree = singleToolTree('running');
+  const runningTree = expandActivity(singleToolTree('running'));
   const runningRow = byTestId(runningTree, 'wb-turn-activity-single')[0];
   assert.ok(runningRow, 'R29：运行中单步工具活动行存在');
-  assert.equal(walk(runningRow).some((node) => (node.type === 'Loader2' || node.props?.['data-icon'] === 'Loader2') && String(node.props?.className || '').includes('animate-spin')), true, 'R29：toolPart.status=running 的单步工具仍转圈');
+  assert.equal(walk(runningRow).some((node) => String(node.props?.className || '').includes('animate-pulse')), true, 'W4：toolPart.status=running 的单步工具显示运行脉冲点（替代转圈）');
+  assert.equal(hasActivityIcon(runningRow, 'Loader2'), false, 'W4：运行中组头不再用 Loader2 转圈');
   assert.equal(hasActivityIcon(runningRow, 'Check'), false, 'R29：运行中单步工具不显示成功勾');
 
   const enTexts = loadTsModule(resolve(here, 'texts.ts'), {
@@ -405,15 +450,50 @@ function baseProps(session) {
       { seq: 2, kind: 'plan', summary: '长'.repeat(80), detail: '计划正文', timestamp: '2026-12-13T00:00:01.000Z' },
     ],
   }));
-  const planRow = byTestId(planTree, 'wb-turn-activity-single')[0];
+  const planRow = byTestId(expandActivity(planTree), 'wb-turn-activity-single')[0];
   assert.ok(planRow, 'R29：单步 plan 活动行存在');
   assert.ok(textOf(planRow).includes(texts.lt('localWb2.tool.thinking')), 'R29：超长 plan 摘要的折叠标题走 i18n 文案');
   const paneSrcR29 = readFileSync(resolve(here, 'components', 'ConversationPane.tsx'), 'utf8');
   assert.ok(!paneSrcR29.includes('思考过程'), 'R29：ConversationPane 不再硬编码中文「思考过程」');
-  assert.ok(paneSrcR29.includes("lt('localWb2.tool.thinking')"), 'R29：ConversationPane 标题走 localWb2.tool.thinking');
-  assert.match(paneSrcR29, /const stepRunning = singleStep\?\.toolPart\?\.status === 'running';/, 'R29：stepRunning 只认真实 toolPart.status');
-  assert.ok(!/const stepRunning = [^;]*activeSession\.status/.test(paneSrcR29), 'R29：stepRunning 不得再用会话 running 兜底');
-  console.log('R29 单步工具行自检: 已完成不转圈+成功勾 / running 仍转圈 / 思考过程 zh-en 成对与接线通过');
+  assert.ok(paneSrcR29.includes('<StepGroupRow'), 'W4：ConversationPane 组头走 StepGroupRow');
+  const stepRowSrcR29 = readFileSync(resolve(here, 'components', 'shared-step-row.tsx'), 'utf8');
+  assert.ok(stepRowSrcR29.includes("lt('localWb2.tool.thinking')"), 'W4：plan 组头标题走 localWb2.tool.thinking（随组头迁入 StepGroupRow）');
+  const humanSrcR29 = readFileSync(resolve(here, 'components', 'step-row-human.ts'), 'utf8');
+  assert.match(humanSrcR29, /const status = step\.toolPart\?\.status;/, 'R29/W4：运行态只认真实 toolPart.status');
+  assert.ok(!humanSrcR29.includes('activeSession'), 'R29/W4：运行态不得用会话 running 兜底');
+  // ── W4：多步组头人话摘要 + 受控展开/折叠（缓存驱动、折叠不挂载 StepRow）──
+  env.reset();
+  const groupProps = baseProps({
+    ...session,
+    id: 's-group-w4',
+    status: 'succeeded',
+    steps: [
+      { seq: 1, kind: 'user', summary: '改两个文件', timestamp: '2026-12-13T00:00:00.000Z' },
+      { seq: 2, kind: 'tool', summary: '读取 src/a.ts', toolName: 'local.read', stepId: 'g1', timestamp: '2026-12-13T00:00:01.000Z',
+        toolPart: { tool: 'local.read', status: 'ok', output: 'ok' } },
+      { seq: 3, kind: 'tool', summary: '修改 src/b.ts', toolName: 'local.edit', stepId: 'g2', timestamp: '2026-12-13T00:00:02.000Z',
+        toolPart: { tool: 'local.edit', status: 'error', output: 'boom' } },
+    ],
+  });
+  let groupTreeW4 = expandActivity(env.render(Pane, groupProps));
+  const groupToggle = byTestId(groupTreeW4, 'wb-turn-activity-toggle')[0];
+  assert.ok(groupToggle, 'W4：多步组头保持 wb-turn-activity-toggle');
+  assert.equal(textOf(byTestId(groupTreeW4, 'step-group-summary')[0]), '有 1 步没成功 · 共 2 步', 'W4：多步组头是人话摘要，不是 kind 列表·条数');
+  assert.equal(byTestId(groupTreeW4, 'wb-turn-activity-failed').length, 1, 'W4：失败徽标保留');
+  assert.equal(byTestId(groupTreeW4, 'wb-turn-activity-list').length, 0, 'W4：折叠时不挂载活动列表');
+  assert.equal(byType(groupTreeW4, 'StepRow').length, 0, 'W4：折叠时不挂载 StepRow（CV-14）');
+  groupToggle.props.onClick({ preventDefault() {}, stopPropagation() {} });
+  groupTreeW4 = expandActivity(env.render(Pane, groupProps));
+  const groupList = byTestId(groupTreeW4, 'wb-turn-activity-list')[0];
+  assert.ok(groupList, 'W4：点击组头展开活动列表');
+  assert.ok(String(groupList.props.id || '').endsWith('-list'), 'W4：列表 id 保持 activityKey-list 定位语义');
+  assert.equal(byType(groupTreeW4, 'StepRow').length, 2, 'W4：展开后每步一行 StepRow');
+  assert.deepEqual(byClass(groupTreeW4, 'wb-turn-activity-step').map((node) => node.props['data-step-id']), ['g1', 'g2'], 'W4：步骤定位 data-step-id 保留');
+  byTestId(groupTreeW4, 'wb-turn-activity-toggle')[0].props.onClick({ preventDefault() {}, stopPropagation() {} });
+  groupTreeW4 = expandActivity(env.render(Pane, groupProps));
+  assert.equal(byTestId(groupTreeW4, 'wb-turn-activity-list').length, 0, 'W4：再点组头折叠（缓存翻转）');
+
+  console.log('R29 单步工具行自检: 已完成不转圈+成功勾 / running 脉冲点 / 思考过程 zh-en 成对与接线通过');
 
   // ── R29 对话查找：assistant 结论（receipt）分支也被 FindScope 包裹，计数与 activeIndex 一一对应 ──
   await new Promise((done) => { setTimeout(done, 0); }); // 等动态 import 落 runtime（conversation-find / MarkdownProse）

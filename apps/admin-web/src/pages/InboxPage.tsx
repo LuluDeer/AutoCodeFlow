@@ -22,21 +22,29 @@ import {
   Typography,
 } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import InboxFilterBar, { type InboxFilterMode } from '../components/inbox/InboxFilterBar';
 import { INBOX_GROUPS, matchesInboxQuery } from '../components/inbox/InboxGroups';
+import ApprovalUrgencyBadge, {
+  computeApprovalUrgency,
+  urgencyRowClassName,
+} from '../components/inbox/ApprovalUrgencyBadge';
+import { useInboxKeyboardNav } from '../components/inbox/useInboxKeyboardNav';
 import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
 import InboxSection from './inbox/InboxSection';
 import InboxGroupCard from './inbox/InboxGroupCard';
+import ProactiveReportsPanel from './inbox/ProactiveReportsPanel';
 import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 // QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
 import '../styles/queue-pages-v5.css';
 import './inbox/inbox-row.css';
+import './lists-hierarchy.css';
+import './inbox/inbox-density.css';
 import { showApiError } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
 import { agentKindLabel } from '../utils/agent-label';
@@ -44,12 +52,14 @@ import { formatRelativeTime } from '../utils/timeFormat';
 import { useAuthStore, isAdminUser } from '../store/auth';
 import { isAdminOnlyRoute } from '../routes/route-registry';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { isInboxSectionClear } from '../api/inbox-all-clear';
 import {
   isInboxAllClear,
   isSectionVisible,
   isSelfDeployment,
   blockedHours,
   loadInbox,
+  sectionNotices,
   sortInboxItemsByWaitingSince,
   truncateFailureReason,
   type InboxItem,
@@ -243,7 +253,7 @@ function InboxRowActions({
   switch (item.section) {
     case 'deployments':
       return (
-        <Space size={4} wrap>
+        <div className="qp-row-decisions">
           <Tooltip title={self ? t('inbox.selfApprovalHint') : undefined}>
             <Button
               size="small"
@@ -271,14 +281,14 @@ function InboxRowActions({
               {t('inbox.action.viewDetail')}
             </Link>
           )}
-        </Space>
+        </div>
       );
     case 'agentApprovals': {
       // R396：卡点行（已批准但未生效）不能再「拒绝」——它已经是 granted。
       // 给的是事件时间线深链：让用户看「批了却没执行」的上下文，而不是再操作一次。
       const stalled = !!item.consumeFailureReason;
       return (
-        <Space size={4} wrap>
+        <div className="qp-row-decisions">
           {canFollowDetailUrl(item.detailUrl, canWrite) && (
             <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">
               {t(stalled ? 'diaginbox.action.viewEvents' : 'inbox.action.reviewApproval')}
@@ -295,14 +305,14 @@ function InboxRowActions({
               {t('inbox.action.deny')}
             </Button>
           )}
-        </Space>
+        </div>
       );
     }
     case 'agentWaiting':
     case 'stalled':
     case 'backlogged':
       return (
-        <Space size={4} wrap>
+        <div className="qp-row-decisions">
           {item.canResume && (
             <Button
               size="small"
@@ -315,7 +325,7 @@ function InboxRowActions({
             </Button>
           )}
           {canFollowDetailUrl(item.detailUrl, canWrite) && <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">{t('inbox.action.viewSession')}</Link>}
-        </Space>
+        </div>
       );
     default:
       return null;
@@ -347,9 +357,16 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   const { t } = useTranslation();
   const subtitle = inboxSubtitleText(item, t);
   const title = inboxTitleText(item, t);
-  // 只读参考小节（失败会话 / SOP 澄清 / 阻塞工单）没有处置动作，行整体降为次级墨色，
-  // 扫读时与「需要动手」的待办行区分开（动作区仍只保留详情深链）。
+  // 只读小节以字重区别于需要处置的待办，详情深链仍由权限决定。
   const readonly = READONLY_SECTIONS.has(item.section);
+  const urgencyLevel = readonly ? 'normal' : computeApprovalUrgency({ waitingSince: item.waitingSince }).level;
+  const urgencyClass = urgencyRowClassName(urgencyLevel);
+  const urgencyLabels = {
+    elevated: t('inbox.urgency.elevated'),
+    urgent: t('inbox.urgency.urgent'),
+    dueSoon: t('inbox.urgency.dueSoon'),
+    overdue: t('inbox.urgency.overdue'),
+  };
   // ADR-045：发布审批行（`sop_publish`）走专用卡——通用行只有「会话标题 · 工具名 ·
   // 理由」，主管看不到被批的是哪份方案、批下去会发生什么。判定只看工具名（逐工具
   // 审批闸，不随全局策略放宽），其余小节/行的版式与文案一行未动。
@@ -357,7 +374,19 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   // 函数体（默认导出已 296 行，离 300 红线只剩 4 行）。
   if (item.section === 'agentApprovals' && item.approval?.toolName === PUBLISH_TOOL_NAME) {
     return (
-      <div data-testid={`inbox-row-${item.section}`}>
+      <div
+        data-testid={`inbox-row-${item.section}`}
+        data-inbox-row="true"
+        data-inbox-row-id={item.id}
+        data-urgency-level={urgencyLevel}
+        tabIndex={-1}
+        className={['acf-inbox-row', urgencyClass].filter(Boolean).join(' ')}
+      >
+        {urgencyLevel !== 'normal' && (
+          <div className="acf-publish-urgency-strip">
+            <ApprovalUrgencyBadge waitingSince={item.waitingSince} labels={urgencyLabels} />
+          </div>
+        )}
         <PublishApprovalCard
           item={item}
           title={title}
@@ -377,10 +406,18 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
      * 全在 CSS）。行为契约不变：`data-testid` 仍在行根，标题/时间/副标题/动作的
      * 层级与 DOM 顺序一致。
      */
-    <div data-testid={`inbox-row-${item.section}`} className={`qp-row${readonly ? ' qp-row--readonly' : ''}`}>
+    <div
+      data-testid={`inbox-row-${item.section}`}
+      data-inbox-row="true"
+      data-inbox-row-id={item.id}
+      data-urgency-level={urgencyLevel}
+      tabIndex={-1}
+      className={['qp-row', 'acf-inbox-row', readonly ? 'qp-row--readonly' : '', urgencyClass].filter(Boolean).join(' ')}
+    >
       <div className="qp-row-main">
         <div className="qp-row-title">
           <span>{title}</span>
+          <ApprovalUrgencyBadge waitingSince={item.waitingSince} level={readonly ? 'normal' : undefined} labels={urgencyLabels} />
           <span className="qp-row-time">
             {item.section === 'stalled' ? t('inbox.inspectProgress') : item.waitingSince
               ? formatRelativeTime(item.waitingSince, t)
@@ -396,7 +433,7 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
             </Tag>
           )}
         </div>
-        {subtitle && <p className="qp-row-sub">{subtitle}</p>}
+        {subtitle && <p className="qp-row-sub" title={subtitle}>{subtitle}</p>}
       </div>
       <div className="qp-row-actions">
         <InboxRowActions
@@ -415,6 +452,17 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   );
 }
 
+// 仅收起已确认空且无警告的类别。积压数缺字段时仍有告警；健康队列的一行是横幅，不是待办。
+function canFoldSection(section: InboxSectionState) {
+  return isInboxSectionClear(section) && !sectionNotices(section).length
+    && (section.key !== 'queueStall' || !section.snapshot || section.snapshot.pendingJobs === 0);
+}
+
+function needsAttention(section: InboxSectionState) {
+  return section.status !== 'ready' || sectionNotices(section).length > 0
+    || ((section.key === 'queueStall' || !section.items.length) && !isInboxSectionClear(section));
+}
+
 export default function InboxPage() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
@@ -431,8 +479,7 @@ export default function InboxPage() {
   const [loadError, setLoadError] = useState<unknown>(null);
   const [filterMode, setFilterMode] = useState<InboxFilterMode>('all');
   const [query, setQuery] = useState('');
-  // R12 · 375：小屏把三张分组卡做成手风琴——默认只展开第一组（首屏主操作可见），
-  // 其余组折叠。桌面端 isMobile=false ⇒ 全部展开，DOM 与改动前一致。
+  const [showEmpty, setShowEmpty] = useState(false);
   const isMobile = useIsMobile();
   const [groupOverrides, setGroupOverrides] = useState<Record<string, boolean>>({});
   const toggleGroup = (key: string, defaultExpanded: boolean) => {
@@ -499,6 +546,7 @@ export default function InboxPage() {
   // 队列未停摆 / 没有「只计入总数却没行」的待办）收在 api/inbox.isInboxAllClear
   // 里——页面只读一个布尔，判定不再散落在组件体里（check:size-caps 是结构闸）。
   const allClear = sections ? isInboxAllClear(sections) : false;
+  const { containerRef, searchInputRef, kbdHint } = useInboxKeyboardNav({ enabled: !loading && !allClear && !rejectTarget });
   const queueStall = sections?.queueStall.snapshot;
   // 分组标题、实际小节和筛选空态共享同一份交集。计数未知或读取失败的小节仍可见。
   const visibleGroups = sections ? INBOX_GROUPS.map((group) => ({
@@ -509,11 +557,14 @@ export default function InboxPage() {
       && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(section.key)),
     ),
   })).filter((group) => group.sections.length > 0) : [];
-  // 375 首屏默认展开组：优先第一个**有行**的分组（部署/审批都为空时自动落到
-  // 等待输入组，接管/恢复主按钮仍会在首屏）；全空时展开第一组显示空态说明。
+  // 不用搜索命中数判空；指定范围或分段筛选时保留原来的小节和空态。
+  const emptySections = !sectionFilter && filterMode === 'all' && !query.trim()
+    ? visibleGroups.flatMap(group => group.sections.filter(canFoldSection)) : [];
+  const folded = showEmpty ? [] : emptySections;
+  // 优先展开第一个有实际行的分组；队列快照不能抢占主操作的位置。
   const defaultExpandedGroupKey = visibleGroups.find((group) =>
-    group.sections.some((section) => section.items.length > 0),
-  )?.key ?? visibleGroups[0]?.key;
+    group.sections.some(section => section.key !== 'queueStall' && section.items.length > 0),
+  )?.key ?? visibleGroups.find(group => group.sections.some(section => !folded.includes(section)))?.key;
 
   const showFullInbox = () => {
     setFilterMode('all');
@@ -553,13 +604,15 @@ export default function InboxPage() {
       )
     : section.items;
 
-  const renderSection = (section: InboxSectionState) => {
+  const renderSection = (section: InboxSectionState, standalone: boolean) => {
     const filtered = filterSectionItems(section);
 
     return (
       <InboxSection
         key={section.key}
         sectionKey={section.key}
+        hidden={folded.includes(section)}
+        standalone={standalone}
         section={section}
         rows={sortInboxItemsByWaitingSince(filtered).map(renderRow)}
         queueStall={queueStall ?? undefined}
@@ -571,10 +624,10 @@ export default function InboxPage() {
   };
 
   return (
-    <div data-testid="inbox-page" className="cx-page cx-list-page">
+    <div ref={containerRef} data-testid="inbox-page" className="cx-page cx-list-page inbox-list">
       <PageHeader
         title={t('inbox.title')}
-        description={<span className="qp-page-desc">{t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}</span>}
+        description={t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}
         extra={<Button icon={<ReloadOutlined aria-hidden />} onClick={() => void reload()} loading={loading}>{t('inbox.action.refresh')}</Button>}
       />
 
@@ -597,29 +650,28 @@ export default function InboxPage() {
         </div>
       ) : (
         <>
-          {/*
-           * QUEUE-PAGES-V5：三个分段 + 裸搜索框收进一条 `cx-toolbar`。
-           *
-           * 此前 `全部 / 需处理 / 只读关注`（antd Radio 组）在左、搜索框在下一行
-           * 且各自带独立外边距，两个控件像两套筛选体系。现在它们是同一条工具条的
-           * 两段：分段在左、搜索右对齐（`cx-toolbar-spacer`），窄屏自动换行。
-           */}
-          <div className="cx-card qp-panel">
-            <div className="cx-toolbar">
-              <div className="cx-toolbar-row">
-                <InboxFilterBar value={filterMode} onChange={setFilterMode} />
-                <span className="cx-toolbar-spacer" />
-                <Input
-                  allowClear
-                  className="cx-toolbar-search"
-                  aria-label={t('nav.search.aria')}
-                  prefix={<SearchOutlined aria-hidden />}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-            </div>
+          <div className="cx-toolbar-row inbox-filters">
+            <InboxFilterBar value={filterMode} onChange={setFilterMode} />
+            <Input
+              ref={searchInputRef}
+              allowClear
+              className="cx-toolbar-search"
+              aria-label={t('nav.search.aria')}
+              aria-description={t('inbox.searchPlaceholder')}
+              placeholder={t('inbox.searchPlaceholder')}
+              prefix={<SearchOutlined aria-hidden />}
+              suffix={query ? undefined : <kbd className="acf-kbd" aria-hidden="true" style={{ pointerEvents: 'none' }}>/</kbd>}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {kbdHint}
           </div>
+          {sectionFilter && visibleGroups.length > 0 && (
+            <div className="inbox-scope">
+              {Array.from(sectionFilter, key => <Tag key={key}>{t(`inbox.section.${key}`)}</Tag>)}
+              <Button type="link" size="small" onClick={showFullInbox}>{t('inbox.filter.viewFullInbox')}</Button>
+            </div>
+          )}
           {!canWrite && (
             <Space wrap data-testid="inbox-user-actions">
               <Link to="/workbench" className="qp-tap-link">{t('nav.workbench')}</Link>
@@ -635,27 +687,51 @@ export default function InboxPage() {
             </div>
           )}
           {visibleGroups.map((group) => {
+            const shown = group.sections.filter(section => !folded.includes(section));
+            const attention = shown.some(needsAttention);
+            const standalone = !isMobile && group.key !== 'approvals' && shown.length === 1;
             // 搜索时强制展开全部组：否则命中项藏在折叠组里，等于「搜了但看不见」。
-            const defaultExpanded = group.key === defaultExpandedGroupKey;
+            const defaultExpanded = group.key === defaultExpandedGroupKey || attention
+              || (showEmpty && shown.some(section => emptySections.includes(section)));
             const expanded = !isMobile
               || query.trim().length > 0
               || (groupOverrides[group.key] ?? defaultExpanded);
-            const itemCount = group.sections.reduce((sum, section) => sum + filterSectionItems(section).length, 0);
+            const itemCount = shown.reduce((sum, section) =>
+              section.key === 'queueStall' ? sum : sum + filterSectionItems(section).length, 0);
             return (
               <InboxGroupCard
                 key={group.key}
                 group={group}
-                itemCount={itemCount}
+                hidden={!shown.length}
+                standalone={standalone}
+                itemCount={!attention && (!expanded || shown.length > 1) ? itemCount : null}
                 mobile={isMobile}
                 expanded={expanded}
                 onToggle={() => toggleGroup(group.key, defaultExpanded)}
               >
-                {group.sections.map(renderSection)}
+                {group.sections.map(section => renderSection(section, standalone))}
               </InboxGroupCard>
             );
           })}
+          {emptySections.length > 0 && (
+            <Button
+              type="text"
+              className="inbox-toggle-empty"
+              data-testid="inbox-toggle-empty"
+              icon={showEmpty ? <DownOutlined /> : <RightOutlined />}
+              aria-expanded={showEmpty}
+              onClick={() => setShowEmpty(!showEmpty)}
+            >
+              {t(showEmpty ? 'inbox.empty.hide' : 'inbox.empty.show', { n: emptySections.length })}
+            </Button>
+          )}
         </>
       )}
+
+      {/* R39：数字员工主动汇报区块。与待办小节分开渲染——它读的是
+          /employee-proactive 报表端点，读失败只在本区块内提示，不把整个收件箱拖进
+          错误态；全清零时也要能看（汇报过什么都没发生过，与待办是否清零无关）。 */}
+      <ProactiveReportsPanel />
 
       {anyError && <Text type="secondary" style={{ fontSize: 12 }}>{t('inbox.partialErrorHint')}</Text>}
 
@@ -674,6 +750,7 @@ export default function InboxPage() {
         </Paragraph>
         <Input.TextArea
           rows={3}
+          aria-label={t('inbox.rejectConfirm.reasonPlaceholder')}
           value={rejectReason}
           onChange={(e) => setRejectReason(e.target.value)}
           placeholder={t('inbox.rejectConfirm.reasonPlaceholder')}

@@ -1,0 +1,932 @@
+/* ============================================================================
+ * UX-OPT-ENTERPRISE-POLISH · 企业治理新页与运维简报脉搏精修样式
+ *
+ * 覆盖范围：
+ *  - 通知模板中心（NotificationTemplatesPage）
+ *  - 企业合规证据包（EvidencePacksPage）
+ *  - 签名入站事件触发器（InboundTriggersPage）
+ *  - 沙箱姿态策略与审计（SandboxPoliciesPage）
+ *  - 运维运行简报（OpsBriefingPage）与仪表盘紧凑实时脉搏横幅（OpsBriefingQuickBanner）
+ *
+ * 工程纪律：
+ *  - 严格零 `transition: all`，禁止对任何布局属性做过渡（遵守 R15 P0 守卫）；
+ *    凡设置过渡时长/曲线/延迟的规则均显式声明非布局 `transition-property`。
+ *  - 完整亮 / 暗双主题令牌（消费 `--acf-*` / `--cx-*` + `color-mix()`，零硬编码亮面底色）。
+ *  - 移动端 `<= 768px` 表格横向平滑滚动指示（局部/滚动双层边缘投影）与抽屉满宽适配。
+ *  - 完整 `@media (prefers-reduced-motion: reduce)` 降级覆盖全部动效与过渡。
+ * ============================================================================ */
+
+/* ── 1. 亮 / 暗双主题企业表面与状态胶囊令牌 ──────────────────────────────── */
+
+:root {
+  --acf-ent-surface: var(--cx-surface, var(--acf-color-surface));
+  --acf-ent-surface-subtle: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-ent-surface-raised: var(--cx-surface-3, var(--acf-color-surface-raised));
+  --acf-ent-border: var(--cx-border, var(--acf-color-border));
+  --acf-ent-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-ent-border-hover: var(
+    --acf-polish-card-hover-border,
+    color-mix(in srgb, var(--acf-color-primary) 26%, var(--acf-color-border-strong))
+  );
+  --acf-ent-ink: var(--cx-ink, var(--acf-color-text));
+  --acf-ent-ink-2: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-ent-ink-3: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  --acf-ent-rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --acf-ent-card-shadow:
+    var(--acf-ent-rim-top),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --acf-ent-card-hover-shadow:
+    var(--acf-ent-rim-top),
+    0 6px 18px -8px rgba(15, 23, 42, 0.14),
+    0 2px 5px -2px rgba(15, 23, 42, 0.06);
+  --acf-ent-scroll-edge: rgba(15, 23, 42, 0.14);
+  --acf-ent-scroll-fade-tip: color-mix(in srgb, var(--acf-ent-surface) 92%, transparent);
+  --acf-ent-scroll-hint-bar: color-mix(in srgb, var(--acf-color-primary) 24%, var(--acf-ent-border));
+
+  /* 高对比状态胶囊令牌（Light） */
+  --acf-ent-pill-healthy-bg: var(--cx-success-soft, var(--acf-color-success-bg));
+  --acf-ent-pill-healthy-border: var(--cx-success-line, var(--acf-color-success-border));
+  --acf-ent-pill-healthy-ink: var(--cx-success, var(--acf-color-success-text));
+  --acf-ent-pill-healthy-dot: var(--acf-color-success);
+
+  --acf-ent-pill-attention-bg: var(--cx-warn-soft, var(--acf-color-warning-bg));
+  --acf-ent-pill-attention-border: var(--cx-warn-line, var(--acf-color-warning-border));
+  --acf-ent-pill-attention-ink: var(--cx-warn, var(--acf-color-warning-text));
+  --acf-ent-pill-attention-dot: var(--acf-color-warning);
+
+  --acf-ent-pill-critical-bg: var(--cx-danger-soft, var(--acf-color-danger-bg));
+  --acf-ent-pill-critical-border: var(--cx-danger-line, var(--acf-color-danger-border));
+  --acf-ent-pill-critical-ink: var(--cx-danger, var(--acf-color-danger-text));
+  --acf-ent-pill-critical-dot: var(--acf-color-danger);
+
+  --acf-ent-pill-neutral-bg: var(--cx-surface-2, var(--acf-color-neutral-bg));
+  --acf-ent-pill-neutral-border: var(--cx-border-strong, var(--acf-color-neutral-border));
+  --acf-ent-pill-neutral-ink: var(--cx-ink-2, var(--acf-color-neutral-text));
+
+  /* 仪表盘运维简报实时脉搏横幅令牌（Light） */
+  --acf-ops-pulse-bg: linear-gradient(
+    135deg,
+    var(--acf-ent-surface) 0%,
+    color-mix(in srgb, var(--acf-color-accent-soft) 38%, var(--acf-ent-surface)) 100%
+  );
+  --acf-ops-pulse-hover-bg: linear-gradient(
+    135deg,
+    var(--acf-ent-surface) 0%,
+    color-mix(in srgb, var(--acf-color-accent-soft) 58%, var(--acf-ent-surface)) 100%
+  );
+  --acf-ops-pulse-border: var(--acf-ent-border);
+  --acf-ops-pulse-divider: color-mix(in srgb, var(--acf-ent-border-strong) 65%, transparent);
+  --acf-ops-pulse-shadow:
+    var(--acf-ent-rim-top),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 4px 12px -6px rgba(15, 23, 42, 0.08);
+  --acf-ops-pulse-hover-shadow:
+    var(--acf-ent-rim-top),
+    0 8px 22px -10px rgba(23, 92, 211, 0.2),
+    0 2px 6px -2px rgba(15, 23, 42, 0.08);
+  --acf-ops-pulse-focus-ring: var(
+    --acf-polish-focus-halo,
+    color-mix(in srgb, var(--acf-color-focus-ring) 24%, transparent)
+  );
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-ent-surface: var(--cx-surface, var(--acf-color-surface));
+  --acf-ent-surface-subtle: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-ent-surface-raised: var(--cx-surface-3, var(--acf-color-surface-raised));
+  --acf-ent-border: var(--cx-border, var(--acf-color-border));
+  --acf-ent-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-ent-border-hover: var(
+    --acf-polish-card-hover-border,
+    color-mix(in srgb, var(--acf-color-link) 36%, var(--acf-color-border-strong))
+  );
+  --acf-ent-ink: var(--cx-ink, var(--acf-color-text));
+  --acf-ent-ink-2: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-ent-ink-3: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  --acf-ent-rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --acf-ent-card-shadow:
+    var(--acf-ent-rim-top),
+    0 1px 3px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(148, 163, 184, 0.07);
+  --acf-ent-card-hover-shadow:
+    var(--acf-ent-rim-top),
+    0 10px 26px -10px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(147, 197, 253, 0.16);
+  --acf-ent-scroll-edge: rgba(0, 0, 0, 0.62);
+  --acf-ent-scroll-fade-tip: color-mix(in srgb, var(--acf-ent-surface) 94%, transparent);
+  --acf-ent-scroll-hint-bar: color-mix(in srgb, var(--acf-color-link) 36%, var(--acf-ent-border));
+
+  /* 高对比状态胶囊令牌（Dark） */
+  --acf-ent-pill-healthy-bg: var(--cx-success-soft, var(--acf-color-success-bg));
+  --acf-ent-pill-healthy-border: var(--cx-success-line, var(--acf-color-success-border));
+  --acf-ent-pill-healthy-ink: var(--acf-color-success-text, #86efac);
+  --acf-ent-pill-healthy-dot: var(--acf-color-success, #4ade80);
+
+  --acf-ent-pill-attention-bg: var(--cx-warn-soft, var(--acf-color-warning-bg));
+  --acf-ent-pill-attention-border: var(--cx-warn-line, var(--acf-color-warning-border));
+  --acf-ent-pill-attention-ink: var(--acf-color-warning-text, #fcd34d);
+  --acf-ent-pill-attention-dot: var(--acf-color-warning, #fcd34d);
+
+  --acf-ent-pill-critical-bg: var(--cx-danger-soft, var(--acf-color-danger-bg));
+  --acf-ent-pill-critical-border: var(--cx-danger-line, var(--acf-color-danger-border));
+  --acf-ent-pill-critical-ink: var(--acf-color-danger-text, #fca5a5);
+  --acf-ent-pill-critical-dot: var(--acf-color-danger, #f87171);
+
+  --acf-ent-pill-neutral-bg: var(--cx-surface-2, var(--acf-color-neutral-bg));
+  --acf-ent-pill-neutral-border: var(--cx-border-strong, var(--acf-color-neutral-border));
+  --acf-ent-pill-neutral-ink: var(--cx-ink-2, var(--acf-color-neutral-text));
+
+  /* 仪表盘运维简报实时脉搏横幅令牌（Dark） */
+  --acf-ops-pulse-bg: linear-gradient(
+    135deg,
+    var(--acf-ent-surface) 0%,
+    color-mix(in srgb, var(--acf-color-accent-soft) 52%, var(--acf-ent-surface)) 100%
+  );
+  --acf-ops-pulse-hover-bg: linear-gradient(
+    135deg,
+    var(--acf-ent-surface-subtle) 0%,
+    color-mix(in srgb, var(--acf-color-accent-soft) 72%, var(--acf-ent-surface)) 100%
+  );
+  --acf-ops-pulse-border: var(--acf-ent-border-strong);
+  --acf-ops-pulse-divider: color-mix(in srgb, var(--acf-ent-border-strong) 82%, transparent);
+  --acf-ops-pulse-shadow:
+    var(--acf-ent-rim-top),
+    0 2px 8px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(148, 163, 184, 0.08);
+  --acf-ops-pulse-hover-shadow:
+    var(--acf-ent-rim-top),
+    0 10px 28px -10px rgba(0, 0, 0, 0.8),
+    0 0 0 1px rgba(147, 197, 253, 0.2);
+  --acf-ops-pulse-focus-ring: var(
+    --acf-polish-focus-halo,
+    color-mix(in srgb, var(--acf-color-focus-ring) 34%, transparent)
+  );
+}
+
+/* ── 2. 精修动效关键帧 ─────────────────────────────────────────────────── */
+
+@keyframes acf-ent-kpi-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-ent-pulse-ring {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.25);
+  }
+}
+
+/* ── 3. 企业治理页 KPI 网格错峰入场与双主题层次 ─────────────────────────── */
+
+[data-testid='evidence-packs-kpi-row'] > .ant-col,
+[data-testid='inbound-triggers-page'] > .ant-row > .ant-col,
+[data-testid='sandbox-policies-page'] .ant-row > .ant-col,
+[data-testid='ops-briefing-page'] .ant-row > .ant-col,
+[data-testid='notification-templates-page'] .acf-nt-summary-pills > .acf-nt-summary-pill,
+.acf-ent-kpi-grid > * {
+  animation-name: acf-ent-kpi-enter;
+  animation-duration: var(--acf-motion-panel, 280ms);
+  animation-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+  animation-fill-mode: both;
+}
+
+[data-testid='evidence-packs-kpi-row'] > .ant-col:nth-child(2),
+[data-testid='inbound-triggers-page'] > .ant-row > .ant-col:nth-child(2),
+[data-testid='sandbox-policies-page'] .ant-row > .ant-col:nth-child(2),
+[data-testid='ops-briefing-page'] .ant-row > .ant-col:nth-child(2),
+[data-testid='notification-templates-page'] .acf-nt-summary-pills > .acf-nt-summary-pill:nth-child(2),
+.acf-ent-kpi-grid > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+
+[data-testid='evidence-packs-kpi-row'] > .ant-col:nth-child(3),
+[data-testid='inbound-triggers-page'] > .ant-row > .ant-col:nth-child(3),
+[data-testid='sandbox-policies-page'] .ant-row > .ant-col:nth-child(3),
+[data-testid='ops-briefing-page'] .ant-row > .ant-col:nth-child(3),
+[data-testid='notification-templates-page'] .acf-nt-summary-pills > .acf-nt-summary-pill:nth-child(3),
+.acf-ent-kpi-grid > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+[data-testid='evidence-packs-kpi-row'] > .ant-col:nth-child(4),
+[data-testid='inbound-triggers-page'] > .ant-row > .ant-col:nth-child(4),
+[data-testid='sandbox-policies-page'] .ant-row > .ant-col:nth-child(4),
+[data-testid='ops-briefing-page'] .ant-row > .ant-col:nth-child(4),
+[data-testid='notification-templates-page'] .acf-nt-summary-pills > .acf-nt-summary-pill:nth-child(4),
+.acf-ent-kpi-grid > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+
+[data-testid='sandbox-policies-page'] .ant-row > .ant-col:nth-child(5),
+[data-testid='ops-briefing-page'] .ant-row > .ant-col:nth-child(5),
+.acf-ent-kpi-grid > *:nth-child(5) {
+  animation-delay: 180ms;
+}
+
+[data-testid='sandbox-policies-page'] .ant-row > .ant-col:nth-child(6),
+[data-testid='ops-briefing-page'] .ant-row > .ant-col:nth-child(6),
+.acf-ent-kpi-grid > *:nth-child(6) {
+  animation-delay: 225ms;
+}
+
+/* 企业治理页卡片表面层次与微抬升反馈 */
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-card {
+  border-color: var(--acf-ent-border);
+  border-radius: var(--cx-radius, var(--acf-radius-md, 10px));
+  box-shadow: var(--acf-ent-card-shadow);
+  transition-property: border-color, box-shadow, transform;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+/* KPI 行卡片悬停轻抬升（不作用于大型表格主容器避免阅读抖动） */
+:is(
+  [data-testid='evidence-packs-kpi-row'],
+  [data-testid='inbound-triggers-page'] > .ant-row,
+  [data-testid='ops-briefing-page'] .ant-row
+) > .ant-col > .ant-card:hover {
+  border-color: var(--acf-ent-border-hover);
+  box-shadow: var(--acf-ent-card-hover-shadow);
+  transform: translateY(-1px);
+}
+
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-statistic-content,
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-statistic-content-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--acf-tracking-tight, -0.018em);
+}
+
+[data-testid='notification-templates-page'] .acf-nt-summary-pill {
+  border-radius: 999px !important;
+  box-shadow: var(--acf-ent-card-shadow);
+  font-variant-numeric: tabular-nums;
+  transition-property: border-color, box-shadow, background-color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+[data-testid='notification-templates-page'] .acf-nt-summary-pill:hover {
+  border-color: var(--acf-ent-border-hover);
+}
+
+/* ── 4. 高对比状态胶囊 ─────────────────────────────────────────────────── */
+
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag {
+  border-radius: 999px;
+  padding-inline: 9px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.005em;
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--acf-motion-micro, 130ms);
+  transition-timing-function: var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+html[data-theme='dark'] :is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag-success,
+[data-theme='dark'] :is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag-success {
+  color: var(--acf-ent-pill-healthy-ink);
+  border-color: var(--acf-ent-pill-healthy-border);
+  background-color: var(--acf-ent-pill-healthy-bg);
+}
+
+html[data-theme='dark'] :is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag-warning,
+[data-theme='dark'] :is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag-warning {
+  color: var(--acf-ent-pill-attention-ink);
+  border-color: var(--acf-ent-pill-attention-border);
+  background-color: var(--acf-ent-pill-attention-bg);
+}
+
+html[data-theme='dark'] :is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag-error,
+[data-theme='dark'] :is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-tag-error {
+  color: var(--acf-ent-pill-critical-ink);
+  border-color: var(--acf-ent-pill-critical-border);
+  background-color: var(--acf-ent-pill-critical-bg);
+}
+
+/* 语义化高对比状态胶囊类（供脉搏横幅与企业治理页复用） */
+.acf-ent-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-ent-pill-neutral-border);
+  background-color: var(--acf-ent-pill-neutral-bg);
+  color: var(--acf-ent-pill-neutral-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-ent-status-pill--healthy {
+  background-color: var(--acf-ent-pill-healthy-bg);
+  border-color: var(--acf-ent-pill-healthy-border);
+  color: var(--acf-ent-pill-healthy-ink);
+}
+
+.acf-ent-status-pill--attention {
+  background-color: var(--acf-ent-pill-attention-bg);
+  border-color: var(--acf-ent-pill-attention-border);
+  color: var(--acf-ent-pill-attention-ink);
+}
+
+.acf-ent-status-pill--critical {
+  background-color: var(--acf-ent-pill-critical-bg);
+  border-color: var(--acf-ent-pill-critical-border);
+  color: var(--acf-ent-pill-critical-ink);
+}
+
+/* ── 5. 表格表面层次与滚动体验 ──────────────────────────────────────────── */
+
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-table-thead > tr > th {
+  background-color: var(--acf-color-table-head);
+  color: var(--acf-ent-ink-2);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-table-tbody > tr > td {
+  transition-property: background-color;
+  transition-duration: var(--acf-motion-instant, 90ms);
+  transition-timing-function: var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-table-content,
+:is(
+  [data-testid='notification-templates-page'],
+  [data-testid='evidence-packs-page'],
+  [data-testid='inbound-triggers-page'],
+  [data-testid='sandbox-policies-page'],
+  [data-testid='ops-briefing-page']
+) .ant-table-body {
+  scrollbar-width: thin;
+}
+
+/* ── 6. 仪表盘紧凑运维简报实时脉搏横幅（OpsBriefingQuickBanner） ──────── */
+
+.acf-ops-pulse-banner {
+  appearance: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 16px 12px 18px;
+  border-radius: var(--cx-radius, var(--acf-radius-md, 10px));
+  border: 1px solid var(--acf-ops-pulse-border);
+  border-left: 3px solid var(--acf-ops-pulse-accent, var(--acf-color-info));
+  background: var(--acf-ops-pulse-bg);
+  color: var(--acf-ent-ink);
+  box-shadow: var(--acf-ops-pulse-shadow);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation-name: acf-ent-kpi-enter;
+  animation-duration: var(--acf-motion-panel, 280ms);
+  animation-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+  animation-fill-mode: both;
+  transition-property: background-color, border-color, box-shadow, transform;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-ops-pulse-banner[data-health-level='healthy'] {
+  --acf-ops-pulse-accent: var(--acf-ent-pill-healthy-dot);
+  --acf-ops-pulse-beacon-ring: var(--acf-breathe-success-ring, color-mix(in srgb, var(--acf-color-success) 30%, transparent));
+}
+
+.acf-ops-pulse-banner[data-health-level='attention'] {
+  --acf-ops-pulse-accent: var(--acf-ent-pill-attention-dot);
+  --acf-ops-pulse-beacon-ring: var(--acf-breathe-warning-ring, color-mix(in srgb, var(--acf-color-warning) 32%, transparent));
+}
+
+.acf-ops-pulse-banner[data-health-level='critical'] {
+  --acf-ops-pulse-accent: var(--acf-ent-pill-critical-dot);
+  --acf-ops-pulse-beacon-ring: var(--acf-breathe-danger-ring, color-mix(in srgb, var(--acf-color-danger) 36%, transparent));
+}
+
+.acf-ops-pulse-banner:hover {
+  background: var(--acf-ops-pulse-hover-bg);
+  border-color: var(--acf-ent-border-hover);
+  border-left-color: var(--acf-ops-pulse-accent, var(--acf-color-info));
+  box-shadow: var(--acf-ops-pulse-hover-shadow);
+  transform: translateY(-1px);
+}
+
+.acf-ops-pulse-banner:active {
+  transform: translateY(0);
+}
+
+.acf-ops-pulse-banner:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-ops-pulse-focus-ring);
+}
+
+.acf-ops-pulse-head {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.acf-ops-pulse-beacon {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--acf-ops-pulse-accent, var(--acf-color-info));
+  flex: 0 0 auto;
+}
+
+.acf-ops-pulse-beacon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background-color: var(--acf-ops-pulse-accent, var(--acf-color-info));
+  box-shadow: 0 0 0 2px var(--acf-ops-pulse-beacon-ring, transparent);
+  pointer-events: none;
+  animation-name: acf-ent-pulse-ring;
+  animation-duration: var(--acf-motion-breathe-dur, 2.2s);
+  animation-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+  animation-iteration-count: infinite;
+}
+
+.acf-ops-pulse-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--acf-ent-ink);
+  letter-spacing: var(--acf-tracking-tight, -0.018em);
+  white-space: nowrap;
+}
+
+.acf-ops-pulse-window {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-ent-border);
+  background-color: var(--acf-ent-surface-subtle);
+  color: var(--acf-ent-ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acf-ops-pulse-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+}
+
+.acf-ops-pulse-metric {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.acf-ops-pulse-metric + .acf-ops-pulse-metric::before {
+  content: '';
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  margin-right: 12px;
+  align-self: center;
+  background-color: var(--acf-ops-pulse-divider);
+}
+
+.acf-ops-pulse-metric-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--acf-ent-ink-3);
+}
+
+.acf-ops-pulse-metric-label {
+  font-size: 12px;
+  color: var(--acf-ent-ink-2);
+  font-weight: 500;
+}
+
+.acf-ops-pulse-metric-value {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--acf-ent-ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--acf-tracking-tight, -0.018em);
+}
+
+.acf-ops-pulse-metric[data-tone='healthy'] .acf-ops-pulse-metric-value {
+  color: var(--acf-ent-pill-healthy-ink);
+}
+
+.acf-ops-pulse-metric[data-tone='attention'] .acf-ops-pulse-metric-value {
+  color: var(--acf-ent-pill-attention-ink);
+}
+
+.acf-ops-pulse-metric[data-tone='critical'] .acf-ops-pulse-metric-value {
+  color: var(--acf-ent-pill-critical-ink);
+}
+
+.acf-ops-pulse-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--acf-color-link) 28%, var(--acf-ent-border));
+  background-color: color-mix(in srgb, var(--acf-color-accent-soft) 72%, var(--acf-ent-surface));
+  color: var(--acf-color-link);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-ops-pulse-arrow {
+  display: inline-flex;
+  font-size: 10.5px;
+  transition-property: transform;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-ops-pulse-banner:hover .acf-ops-pulse-arrow {
+  transform: translateX(2px);
+}
+
+/* ── 7. 移动端 <= 768px 响应式体验：表格平滑横滚指示 + 抽屉满宽适配 ─────── */
+
+@media (max-width: 768px) {
+  /* 企业治理页表格横向平滑滚动与双侧边缘阴影滚动指示 */
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-wrapper {
+    position: relative;
+  }
+
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-content,
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-body {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scroll-behavior: smooth;
+    background-image:
+      linear-gradient(to right, var(--acf-ent-surface), var(--acf-ent-surface)),
+      linear-gradient(to right, var(--acf-ent-surface), var(--acf-ent-surface)),
+      linear-gradient(to right, var(--acf-ent-scroll-edge), transparent),
+      linear-gradient(to left, var(--acf-ent-scroll-edge), transparent);
+    background-position: left center, right center, left center, right center;
+    background-repeat: no-repeat;
+    background-color: var(--acf-ent-surface);
+    background-size: 20px 100%, 20px 100%, 14px 100%, 14px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  /* 右缘柔和淡出提示条，直观暗示可横向滑动查看完整列 */
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-container {
+    position: relative;
+  }
+
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-container::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 18px;
+    pointer-events: none;
+    background: linear-gradient(to left, var(--acf-ent-scroll-fade-tip), transparent);
+    z-index: 2;
+  }
+
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-wrapper::after {
+    content: '';
+    display: block;
+    height: 3px;
+    width: 48px;
+    margin: 6px auto 0;
+    border-radius: 999px;
+    background-color: var(--acf-ent-scroll-hint-bar);
+  }
+
+  /* 移动端抽屉满宽适配与触控滚动隔离 */
+  .ant-drawer .ant-drawer-content-wrapper {
+    width: 100vw !important;
+    max-width: 100vw !important;
+  }
+
+  .ant-drawer .ant-drawer-header {
+    padding: 14px 16px;
+  }
+
+  .ant-drawer .ant-drawer-header-title {
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ant-drawer .ant-drawer-extra {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .ant-drawer .ant-drawer-body {
+    padding: 16px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ant-drawer .ant-drawer-footer {
+    padding: 12px 16px;
+  }
+
+  /* 移动端筛选栏、分段器与通知模板摘要胶囊自适应换行 */
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  :is(
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page']
+  ) .ant-card-head-title {
+    white-space: normal;
+  }
+
+  /* 脉搏横幅在移动端收成清晰的 2×2 指标网格 */
+  .acf-ops-pulse-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .acf-ops-pulse-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .acf-ops-pulse-metric {
+    justify-content: space-between;
+    padding: 6px 8px;
+    border-radius: var(--acf-radius-sm, 6px);
+    background-color: var(--acf-ent-surface-subtle);
+    border: 1px solid var(--acf-ent-border);
+  }
+
+  .acf-ops-pulse-metric + .acf-ops-pulse-metric::before {
+    display: none;
+  }
+
+  .acf-ops-pulse-cta {
+    margin-left: 0;
+    justify-content: center;
+    width: 100%;
+    min-height: 36px;
+  }
+}
+
+/* ── 8. 完整 prefers-reduced-motion 降级 ───────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  [data-testid='evidence-packs-kpi-row'] > .ant-col,
+  [data-testid='inbound-triggers-page'] > .ant-row > .ant-col,
+  [data-testid='sandbox-policies-page'] .ant-row > .ant-col,
+  [data-testid='ops-briefing-page'] .ant-row > .ant-col,
+  [data-testid='notification-templates-page'] .acf-nt-summary-pills > .acf-nt-summary-pill,
+  .acf-ent-kpi-grid > *,
+  .acf-ops-pulse-banner,
+  .acf-ops-pulse-beacon,
+  .acf-ops-pulse-beacon::after {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  /* 减弱动效时信标收成高对比静态双环实点，状态等级依然一眼可辨 */
+  .acf-ops-pulse-beacon {
+    box-shadow:
+      0 0 0 2px var(--acf-ent-surface),
+      0 0 0 3.5px var(--acf-ops-pulse-accent, var(--acf-color-info));
+  }
+
+  .acf-ops-pulse-beacon::after {
+    opacity: 0 !important;
+    transform: none !important;
+  }
+
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-card,
+  [data-testid='notification-templates-page'] .acf-nt-summary-pill,
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-tag,
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-tbody > tr > td,
+  .acf-ops-pulse-banner,
+  .acf-ops-pulse-cta,
+  .acf-ops-pulse-arrow {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  :is(
+    [data-testid='evidence-packs-kpi-row'],
+    [data-testid='inbound-triggers-page'] > .ant-row,
+    [data-testid='ops-briefing-page'] .ant-row
+  ) > .ant-col > .ant-card:hover,
+  .acf-ops-pulse-banner:hover,
+  .acf-ops-pulse-banner:hover .acf-ops-pulse-arrow {
+    transform: none !important;
+  }
+
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-content,
+  :is(
+    [data-testid='notification-templates-page'],
+    [data-testid='evidence-packs-page'],
+    [data-testid='inbound-triggers-page'],
+    [data-testid='sandbox-policies-page'],
+    [data-testid='ops-briefing-page']
+  ) .ant-table-body {
+    scroll-behavior: auto !important;
+  }
+}

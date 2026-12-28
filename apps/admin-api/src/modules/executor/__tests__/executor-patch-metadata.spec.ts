@@ -66,6 +66,19 @@ describe("R37-A4 · PATCH 执行器元数据与 register 同口径", () => {
       });
     });
 
+    it("接受 ownerNote 备注与显式 null 清空（W43-F）", async () => {
+      const dto = await transform({ ownerNote: "edge node" });
+      expect(dto).toEqual({ ownerNote: "edge node" });
+      const cleared = await transform({ ownerNote: null });
+      expect(cleared).toEqual({ ownerNote: null });
+    });
+
+    it("拒绝超 1000 字符的 ownerNote → 400", async () => {
+      await expect(transform({ ownerNote: "x".repeat(1001) })).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
     it("拒绝非白名单实体列（tokenHash / version / status）→ 400", async () => {
       for (const extra of [
         { tokenHash: "$2b$12$attacker" },

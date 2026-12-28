@@ -39,8 +39,9 @@ function isAdmin(user: AuthUser): boolean {
 /**
  * P1.5 · 会话归档服务。
  *
- * 三个端点共用的归属判定收敛在此：ADMIN 越过 `user_id` 约束，普通用户只能
- * 读自己的归档。凡「目标不存在」与「目标属于他人」都抛同一个 404
+ * 四个端点（create / list / findOne / remove）共用的归属判定收敛在此：
+ * ADMIN 越过 `user_id` 约束，普通用户只能读写自己的归档。凡「目标不存在」
+ * 与「目标属于他人」都抛同一个 404
  * （`EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`），不返回 403/404 差异——否则
  * 归档 id / 线程 id 会变成存在性预言机（与 private memory 同口径）。
  *
@@ -155,6 +156,37 @@ export class SessionArchiveService {
       });
     }
     return toEmployeeSessionArchiveDto(row);
+  }
+
+  /**
+   * DELETE 单条：取消归档（删除归档记录，线程回到未归档状态）。
+   *
+   * 归属判定与 findOne 同口径：先按 id 取行，再判 owner/ADMIN；不存在、他人
+   * 归档、以及并发下已被删掉的重复删除，统一 404 `EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`
+   * （不区分「无权」与「不存在」，也不给幂等 204——重复删除必须是可观测的 404）。
+   * 只删 `employee_session_archive` 行：线程/会话本体不动，唯一索引
+   * `uq_employee_session_archive_thread` 随行释放，同一线程可再次归档。
+   * 返回被删行的 DTO（调用方据此知道删了哪条；行在事务外已被移除，DTO 是快照）。
+   */
+  async remove(id: string, user: AuthUser): Promise<EmployeeSessionArchiveDto> {
+    const row = await this.archives.findOne({ where: { id } });
+    if (!row || (!isAdmin(user) && row.userId !== user.id)) {
+      throw new AppError(ErrorCode.EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND, {
+        archiveId: id,
+      });
+    }
+    const deleted = toEmployeeSessionArchiveDto(row);
+    // 条件删除带 id + user_id（非 ADMIN）：findOne 与 delete 之间若有并发
+    // 改属主/删除，affected=0 → 同形 404，不假装删成功。
+    const where: FindOptionsWhere<EmployeeSessionArchive> = { id };
+    if (!isAdmin(user)) where.userId = user.id;
+    const result = await this.archives.delete(where);
+    if ((result.affected ?? 0) === 0) {
+      throw new AppError(ErrorCode.EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND, {
+        archiveId: id,
+      });
+    }
+    return deleted;
   }
 
   /**

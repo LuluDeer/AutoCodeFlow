@@ -12,6 +12,9 @@ export interface ApiKeyView {
   name: string;
   keyPrefix: string;
   scope: ApiKeyScope;
+  /** R38 A2A P0-4：调用方主体（user/system/agent）与外部集成方标识。 */
+  principalKind: 'user' | 'system' | 'agent';
+  agentRef: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
   lastUsedAt: string | null;

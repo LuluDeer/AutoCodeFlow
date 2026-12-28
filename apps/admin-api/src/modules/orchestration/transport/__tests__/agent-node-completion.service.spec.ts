@@ -68,10 +68,17 @@ describe("AgentNodeCompletionService", () => {
         "node.end",
         "graph.end",
       ]);
-      // 满额结算（reserved 全额，快照里没有 fork 切片）
+      // 满额结算（reserved 全额，快照里没有 fork 切片）。
+      // W39-6：归因下沉到节点——第三参不传 manager，第四参声明 scope=node_run，
+      // 事件的 scope_id 因此是 nodeRun 而不是分配层级（否则成本永远到不了节点）。
       expect(budget.settle).toHaveBeenCalledWith(
         db.nodeRun.budgetAllocationId,
         "5.0000",
+        undefined,
+        {
+          scope: "node_run",
+          nodeRunId: "55555555-5555-5555-5555-555555555555",
+        },
       );
       expect(budget.release).not.toHaveBeenCalled();
       expect(leases.release).toHaveBeenCalledWith(db.lease!.id, "7");

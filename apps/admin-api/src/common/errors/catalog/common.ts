@@ -236,6 +236,11 @@ export const COMMON_CODES = {
     zh: "编排运行不存在",
     en: "Orchestration run not found",
   },
+  ORCH_AGENT_RUN_NOT_FOUND: {
+    status: 404,
+    zh: "Agent 执行行不存在",
+    en: "Agent run not found",
+  },
   ORCH_RUN_IDEMPOTENCY_CONFLICT: {
     status: 409,
     zh: "编排运行的幂等键已被使用",
@@ -305,5 +310,58 @@ export const COMMON_CODES = {
     status: 409,
     zh: "brain 汇合需要先完成主脑裁决",
     en: "brain join requires a completed brain decision",
+  },
+  /**
+   * LANG-ERR-01 迁移兜底码（2026-12-28）：Wave 58/59 新增模块里仍有大量
+   * `throw new XxxException("中文…")` 直抛点。逐条造业务码成本过高，先统一
+   * 迁到「状态级透传码」：响应体因此带上稳定 errorCode，`message` 仍原样
+   * 保留（`{{detail}}` 透传），instanceof / name 由 AppError 原型链保住。
+   * 后续可按域细化为更具体的业务码（只替换调用点的 code，不改变协议形态）。
+   * ⚠️ 新写代码请直接选用域内具体码，不要再新增使用这组兜底码的调用点。
+   */
+  STATUS_BAD_REQUEST: {
+    status: 400,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_UNAUTHORIZED: {
+    status: 401,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_FORBIDDEN: {
+    status: 403,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_NOT_FOUND: {
+    status: 404,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_CONFLICT: {
+    status: 409,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_PAYLOAD_TOO_LARGE: {
+    status: 413,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_UNPROCESSABLE: {
+    status: 422,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_INTERNAL_ERROR: {
+    status: 500,
+    zh: "{{detail}}",
+    en: "{{detail}}",
+  },
+  STATUS_SERVICE_UNAVAILABLE: {
+    status: 503,
+    zh: "{{detail}}",
+    en: "{{detail}}",
   },
 } as const satisfies Record<string, ErrorCodeDef>;

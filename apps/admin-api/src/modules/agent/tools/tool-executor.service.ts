@@ -1,6 +1,12 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
+import type { AgentApprovalRequestedEventPayload } from "../../../common/events/domain-events";
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+
 import { createHash } from "node:crypto";
 import type { AgentSession } from "../entities/agent-session.entity";
+// W4-5：Plan 批准授权范围守卫（纯函数判定在 agent-plan 模块，本文件只做薄调用收口）。
+import { checkWithinPlanGrant } from "../../agent-plan/plan-grant-guard";
 import {
   AgentSessionService,
   type RecordToolCallInput,
@@ -13,14 +19,32 @@ import {
   isSessionScopeEligible,
 } from "../runtime/agent-approvals.service";
 import { waitingForApproval } from "../runtime/agent-approval-waiting";
-import { AgentBoundaryService } from "../boundary/agent-boundary.service";
-import { EXECUTABLE_SOURCE_KEYS } from "../boundary/agent-boundary.service";
+import {
+  AgentBoundaryService,
+  EXECUTABLE_SOURCE_KEYS,
+} from "../boundary/agent-boundary.service";
+import type { ToolPolicyGatePort } from "../boundary/tool-policy-gate.collaborator";
+import {
+  applyPreToolLifecycleHooks,
+  buildPostToolHookContext,
+  createEmptyToolExecutorExtensionPorts,
+  firePostToolHookSafe,
+  maybeSpillLargeToolObservation,
+  tryConsumeDurableApprovalIfNeeded,
+  type ToolExecutorExtensionPorts,
+} from "./tool-executor.extensions.util";
 import { SOP_CLARIFY_PORT, type SopClarifyPort } from "./sop-clarify.port";
 import {
   ALL_AGENT_TOOL_SPECS,
   toolsForSessionKind,
   type AgentToolSpec,
 } from "./tool-registry";
+// Wave 33 · C01/C16：能力集 → 工具面的纯投影（含确定性排序与上限）。
+import {
+  MAX_PROJECTED_TOOLS,
+  projectToolsForCapabilities,
+  type CapabilityToolProjection,
+} from "./tool-surface-projection";
 import type {
   AgentToolDefinition,
   AgentToolExecutor,
@@ -72,6 +96,12 @@ import type { EmployeeRunEvaluator } from "../../employee/evaluation/employee-ru
 import { backfillEmployeeAuditOutcome } from "../../employee/evaluation/employee-run-ask-approval";
 // v2 切片 D：employee_run / employee_chat 两条平行门禁的薄装配与分发在 evaluation 侧。
 import { employeeSessionGate } from "../../employee/evaluation/employee-chat-gate";
+// Wave 33 · C09：能力调用闸的纯函数入口（端口未装配 ⇒ 恒 allow，行为不变）。
+import {
+  applyToolPolicyGate,
+  handleBoundaryCheckError,
+  runCapabilityCallGate,
+} from "./tool-executor.policy-gate.util";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -261,6 +291,8 @@ export class ToolExecutorService implements AgentToolExecutor {
     // ARCH-03：工具层只依赖 SOP_CLARIFY_PORT 端口（slug→id、澄清归属投影）。
     @Inject(SOP_CLARIFY_PORT)
     private readonly sops: SopClarifyPort,
+    @Optional()
+    private readonly eventBus?: DomainEventBus | null,
   ) {}
 
   /**
@@ -276,21 +308,59 @@ export class ToolExecutorService implements AgentToolExecutor {
     this.employeeEvaluator = evaluator;
   }
 
-  /** 本次会话可用的工具（白名单过滤后的定义，喂给 LLM）。 */
+  /** Wave 44（W44-1）：工具权限规则 + 员工版本 approvalPolicy 运行时策略闸门装配口（setter，不增构造器参数）。 */
+  private toolPolicyGate: ToolPolicyGatePort | null = null;
+
+  setToolPolicyGate(gate: ToolPolicyGatePort | null): void {
+    this.toolPolicyGate = gate;
+  }
+
+  /** Wave 45–47：生命周期 Hooks / 持久化审批 / 超长输出溢写扩展端口。 */
+  private readonly extPorts: ToolExecutorExtensionPorts =
+    createEmptyToolExecutorExtensionPorts();
+
+  setLifecycleHooks(hooks: ToolExecutorExtensionPorts["lifecycleHooks"]): void {
+    this.extPorts.lifecycleHooks = hooks;
+  }
+
+  setDurableApprovals(
+    svc: ToolExecutorExtensionPorts["durableApprovals"],
+  ): void {
+    this.extPorts.durableApprovals = svc;
+  }
+
+  setSpillService(spill: ToolExecutorExtensionPorts["spillService"]): void {
+    this.extPorts.spillService = spill;
+  }
+
+  /**
+   * C16：下发给模型的工具数上限（缺省 `MAX_PROJECTED_TOOLS`，可注入）。
+   *
+   * 为什么是 setter 而不是构造器参数：与 `setEmployeeEvaluator` 同款理由
+   * （ctorParams 已在 size baseline 顶格），且这里只需要一个标量。
+   */
+  private maxProjectedTools: number = MAX_PROJECTED_TOOLS;
+
+  setMaxProjectedTools(limit: number): void {
+    // 非法上限**直接抛**：静默退化成「无上限」正是这个上限存在的反面。
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new Error(
+        `setMaxProjectedTools: 上限必须是正整数（收到 ${String(limit)}）`,
+      );
+    }
+    this.maxProjectedTools = limit;
+  }
+
+  /** 本次会话可用的工具（白名单 ∩ 能力集投影后的定义，喂给 LLM）。 */
   async availableTools(session: AgentSession): Promise<AgentToolDefinition[]> {
-    const specs = this.specsForSession(session);
-    return (
-      specs
-        // 硬禁用的工具**不暴露给模型**——连看都看不到，就不会尝试。
-        // 这是纵深防御的第一层（L1），比「暴露但拒绝」更干净。
-        .filter((s) => !s.hardDisabled)
-        .map((s) => ({
-          name: s.name,
-          description: s.description,
-          parameters: s.parameters,
-          tier: s.tier,
-        }))
-    );
+    // 白名单、硬禁用、能力投影、排序与上限全在 specsForSession 里收口——这里只做
+    // 「spec → 函数定义」的整形，保持「暴露面只有一个出口」。
+    return this.specsForSession(session).map((s) => ({
+      name: s.name,
+      description: s.description,
+      parameters: s.parameters,
+      tier: s.tier,
+    }));
   }
 
   /**
@@ -401,6 +471,30 @@ export class ToolExecutorService implements AgentToolExecutor {
     }
     let args: Record<string, unknown> | null = parsed.args;
     rawArgsForAudit = args;
+
+    // W4-5：Plan 批准授权范围守卫——非 Plan 身份原样放行；Plan 模式按授权快照收口。
+    const planGrantVerdict = checkWithinPlanGrant({
+      sessionId: session.id,
+      contextJson: session.contextJson,
+      toolName,
+      tier: tierOf(toolName),
+      args,
+      sessionKind: session.kind,
+    });
+    if (!planGrantVerdict.allowed) {
+      await persist(
+        deniedRow(
+          rowIds,
+          tierOf(toolName),
+          this.sanitizeArgs(args),
+          planGrantVerdict.message ?? "",
+        ),
+      );
+      return {
+        content: `【调用被拒绝】${planGrantVerdict.message ?? ""}`,
+        truncated: false,
+      };
+    }
 
     // 该工具在本会话内的已调用次数（速率闸门的输入）
     const priorCalls = await this.countPriorCalls(session.id, toolName);
@@ -550,6 +644,26 @@ export class ToolExecutorService implements AgentToolExecutor {
     const approvedBySessionGrant =
       approvedKey !== null && approvedKey === sessionGrant?.approvalKey;
 
+    // ── 能力调用闸（Wave 33 · C09）──────────────────────────────────
+    //
+    // 位置刻意在 boundary 闸门**之前**：能力策略回答"这个员工能不能用这个
+    // 工具"，边界闸门管"当前会话状态允不允许这次调用"。前者不通过就不该再
+    // 产生审批单、更不该消费掉一张已批准的单（那是"能力不允许却把票用掉"）。
+    //
+    // 端口未装配 ⇒ checkCapabilityCall 恒 allow ⇒ 行为逐字不变。闸内异常向
+    // 外抛是刻意的：它读的是"有没有配置"而不是授权证据，与 boundary 的
+    // "策略读不到即 fail-closed"不同源，装配处传 failOpenOnError: true。
+    const capabilityDenied = await runCapabilityCallGate({
+      session,
+      toolName,
+      args,
+      rowIds,
+      sanitizeArgs: (v) => this.sanitizeArgs(v),
+      persist,
+      logWarn: (msg) => this.logger.warn(msg),
+    });
+    if (capabilityDenied) return capabilityDenied;
+
     // ── 闸门（唯一入口）──
     //
     // N3 纪律 ③（主会话复核补记，2026-11-01）：**策略读不到 ⇒ fail-closed**，
@@ -574,27 +688,46 @@ export class ToolExecutorService implements AgentToolExecutor {
         approvedKey,
       );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.warn(
-        `Agent boundary check failed (policy unreadable) — failing closed: ` +
-          `session=${session.id} tool=${toolName} err=${sanitize.sanitizeString(msg)}`,
-      );
-      await persist(
-        deniedRow(
-          rowIds,
-          tierOf(toolName),
-          this.sanitizeArgs(args),
-          `策略不可读（fail-closed）：${sanitize.sanitizeString(msg)}`,
-        ),
-      );
-      return {
-        content:
-          `【调用被拒绝】策略不可读（fail-closed）：${msg}。` +
-          `这是环境侧的问题（配置读取失败），不是本次调用本身有问题；` +
-          `请让管理员修复配置后重试，本次调用没有任何副作用。`,
-        truncated: false,
-      };
+      return handleBoundaryCheckError({
+        session,
+        toolName,
+        args,
+        rowIds,
+        sanitizeArgs: (v) => this.sanitizeArgs(v),
+        persist,
+        logWarn: (msg) => this.logger.warn(msg),
+        err,
+      });
     }
+
+    // Wave 44（W44-1）：工具权限规则表 + 员工版本 approvalPolicy 三态闸门（仅在硬边界未 DENY 时组合；绝不绕过硬边界）。
+    verdict = await applyToolPolicyGate(this.toolPolicyGate, {
+      session,
+      toolName,
+      args,
+      boundaryVerdict: verdict,
+      approvedApprovalKey: approvedKey,
+    });
+    // Wave 45（W45-4/W45-7）：先匹配持久化作用域审批（仅消费基础边界/策略的 NEED_APPROVAL），
+    // 再跑 PreToolUse 单向收紧钩子（只透传人工审批重放键 approvedKey，绝不透传 durable:...）。
+    const durableRes = await tryConsumeDurableApprovalIfNeeded(this.extPorts, {
+      session,
+      toolName,
+      toolArgs: args,
+      verdict,
+      approvedKey,
+      currentPolicyFingerprint,
+    });
+    verdict = durableRes.verdict;
+    const approvedByDurableGrant = durableRes.durableApprovalId !== null;
+    verdict = await applyPreToolLifecycleHooks(this.extPorts, {
+      session,
+      toolName,
+      toolArgs: args,
+      verdict,
+      approvedApprovalKey: approvedKey,
+      onWarn: (msg) => this.logger.warn(msg),
+    });
 
     if (verdict.kind === "DENY") {
       await persist(
@@ -711,7 +844,11 @@ export class ToolExecutorService implements AgentToolExecutor {
     //
     // S1-C2：走**会话级授权**时不领取——它是常驻授权（可反复命中直到过期/
     // 策略变更），被 consume 掉就退化成"一次免审"。故只有**一次性单**进这里。
-    if (verdict.approvedApprovalKey && !approvedBySessionGrant) {
+    if (
+      verdict.approvedApprovalKey &&
+      !approvedBySessionGrant &&
+      !approvedByDurableGrant
+    ) {
       const claimed = await this.approvals.consume(
         verdict.approvedApprovalKey,
         // N3：领取的原子谓词里带上当前策略指纹（不一致 ⇒ 命中 0 行 ⇒ 拒绝）。
@@ -889,6 +1026,12 @@ export class ToolExecutorService implements AgentToolExecutor {
           args: this.sanitizeArgs(args),
           ...failed.patch,
         });
+        await firePostToolHookSafe(
+          this.extPorts,
+          "PostToolUseFailure",
+          { sessionId: session.id, toolName, input: args, error: msg },
+          (w) => this.logger.warn(w),
+        );
         return failed.observation;
       }
 
@@ -918,8 +1061,21 @@ export class ToolExecutorService implements AgentToolExecutor {
         args: this.sanitizeArgs(args),
         ...finalized.patch,
       });
-
-      return finalized.observation;
+      await firePostToolHookSafe(
+        this.extPorts,
+        result.isError ? "PostToolUseFailure" : "PostToolUse",
+        buildPostToolHookContext(session.id, toolName, args, result),
+        (w) => this.logger.warn(w),
+      );
+      if (result.isError) return finalized.observation;
+      return maybeSpillLargeToolObservation(this.extPorts, {
+        sessionId: session.id,
+        stepId,
+        toolCallId: call.id,
+        toolName,
+        serialized: finalized.sanitizedSerialized,
+        observation: finalized.observation,
+      });
     } catch (err: unknown) {
       // r266（第 266 轮审批重放残余风险）：一次性审批在副作用**之前**已 consume，
       // 且**不可回退**。执行或落库一旦抛错，若本行停在 in_flight / awaiting_approval，
@@ -1098,6 +1254,21 @@ export class ToolExecutorService implements AgentToolExecutor {
     return null;
   }
 
+  /**
+   * 本次会话的**暴露面**：kind 白名单 ∩ 能力集投影，已排序并截断到上限。
+   *
+   * 三道判据的顺序是刻意的：
+   *   ① **kind 白名单**（第一维，与闸门读同一份 `SESSION_TOOL_ALLOWLIST`）；
+   *   ② **硬禁用过滤**：硬禁用工具**不暴露给模型**——连看都看不到，就不会尝试
+   *      （纵深防御第一层 L1）。放在投影**之前**，上限必须按真正下发的条数算，
+   *      否则被硬禁用的两条会白占名额；
+   *   ③ **C01 能力集投影**：员工会话的工具面再与「被授予能力映射到的工具 ∪
+   *      基础工具」求交——**只做减法**，永远不放宽 ①。非员工会话 / 存量行
+   *      没有能力集快照 ⇒ 投影不介入，成员集合与改造前逐字相同。
+   *
+   * 排序与上限（C16）也在投影里：基础工具在前、其余按名字典序，超过
+   * `maxProjectedTools` 截断。
+   */
   private specsForSession(session: AgentSession): AgentToolSpec[] {
     // 复用注册表的白名单判定——与闸门读**同一份**数据源，不会漂移。
     //
@@ -1111,8 +1282,105 @@ export class ToolExecutorService implements AgentToolExecutor {
     // 行为不变。阶段维度只在**暴露侧**收窄；闸门（agent-boundary.service.ts）
     // 仍按类型判，两者是「暴露 ⊆ 放行」的关系（收窄不会放宽任何闸门）。
     const allowed = toolsForSessionKind(session.kind, null);
-    if (allowed === null) return [...ALL_AGENT_TOOL_SPECS];
-    return ALL_AGENT_TOOL_SPECS.filter((s) => allowed.includes(s.name));
+    const candidates = (
+      allowed === null
+        ? [...ALL_AGENT_TOOL_SPECS]
+        : ALL_AGENT_TOOL_SPECS.filter((s) => allowed.includes(s.name))
+    ).filter((s) => !s.hardDisabled);
+
+    const projection = projectToolsForCapabilities(
+      candidates,
+      this.sessionCapabilitySet(session),
+      { maxTools: this.maxProjectedTools },
+    );
+    this.reportToolProjection(session, candidates, projection);
+    return projection.tools;
+  }
+
+  /**
+   * C01：从会话快照取员工能力集（投影的唯一输入）。
+   *
+   * ## 真相源核实结论（Wave 33，HEAD 8ce4128a8 逐行核对）
+   *
+   * 两条员工会话路径**都已经**把能力集快照进 `agent_sessions.context_json.capabilitySet`：
+   *   · `employee-run.service.ts:159`（kind=`employee_run`，值 = 锁定版本的 `capability_set`，
+   *     与写进线程的 `sessionCapabilities` 同源同值）；
+   *   · `employee-desk.service.ts:742`（kind=`employee_chat`，值 = E∩G 的 `effective`）。
+   *
+   * 所以这里**直接读会话快照**，不新增 port、不伪造数据源（另建一条「能力集端口」
+   * 只会造出第二个真值，且默认 null 时与今天等价、纯属多余）。
+   *
+   * ## 为什么快照够用（不会因此放宽任何门禁）
+   * 快照只可能比求值侧的**实时**集合更宽（例如线程后来收窄了 sessionCapabilities，
+   * 或员工版本被换版）。而投影只做「暴露侧」减法，真正能不能执行仍由
+   * `employee-chat-gate` / `employee-run-tool-evaluator` 按 E∩G∩S 逐调用求值
+   * ⇒ 偏宽的最坏结果是「模型看到一个必被拒的工具」，不是越权执行。
+   * 反过来，快照偏窄只会少暴露工具，安全。
+   *
+   * 返回：
+   *   · 键不存在 / 值为 null ⇒ `null`（非员工会话、存量行、或未来别的 kind）⇒ 投影不介入；
+   *   · 数组 ⇒ 归一后的 key 列表（可能是 `[]`）；
+   *   · 键存在但形状非法 ⇒ `[]` + warn（fail-closed：字段存在就说明这是员工会话，
+   *     坏形状不能退化成「不裁剪」）。
+   */
+  private sessionCapabilitySet(
+    session: AgentSession,
+  ): readonly string[] | null {
+    const context = (session.contextJson ?? {}) as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(context, "capabilitySet")) {
+      return null;
+    }
+    const value = context["capabilitySet"];
+    if (value === null || value === undefined) return null;
+    if (!Array.isArray(value)) {
+      this.logger.warn(
+        `会话 ${session.id} 的 context.capabilitySet 不是数组（形状非法）——` +
+          `按空集投影，只保留基础工具（fail-closed，不退化成「不裁剪」）`,
+      );
+      return [];
+    }
+    const keys: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string") continue;
+      const key = item.trim();
+      if (key) keys.push(key);
+    }
+    return keys;
+  }
+
+  /**
+   * 投影结果的可观测面（C01 最小切片的第 ③ 条：被裁掉的工具名要留痕）。
+   *
+   * 三级：截断（warn，模型看不到工具是**行为变更**）、未映射能力 key
+   * （warn，能力注册表比工具侧新，是配置问题）、能力裁掉的工具（debug，每轮都会有，
+   * 用 warn 会淹没日志）。
+   */
+  private reportToolProjection(
+    session: AgentSession,
+    candidates: readonly AgentToolSpec[],
+    projection: CapabilityToolProjection<AgentToolSpec>,
+  ): void {
+    if (projection.truncated) {
+      this.logger.warn(
+        `工具面按上限 ${this.maxProjectedTools} 截断：session=${session.id} ` +
+          `kind=${session.kind} 候选 ${candidates.length} 条——被截掉的工具模型看不到，` +
+          `也就不会调用（上限可经 setMaxProjectedTools 调整）`,
+      );
+    }
+    if (projection.unmapped.length > 0) {
+      this.logger.warn(
+        `会话能力集含未映射的能力 key（不授予任何工具）：session=${session.id} ` +
+          `keys=${projection.unmapped.join(",")}`,
+      );
+    }
+    const kept = new Set(projection.tools.map((t) => t.name));
+    const cut = candidates.filter((s) => !kept.has(s.name)).map((s) => s.name);
+    if (cut.length > 0) {
+      this.logger.debug(
+        `能力集投影裁掉工具：session=${session.id} kind=${session.kind} ` +
+          `cut=${cut.join(",")}`,
+      );
+    }
   }
 
   private async countPriorCalls(
@@ -1492,6 +1760,21 @@ export class ToolExecutorService implements AgentToolExecutor {
       approvalKey,
       reason,
     );
+    // R44-W8：审批待办事件 → 个人自动化 approval_pending 订阅方；只带标识。
+    try {
+      this.eventBus?.emit<AgentApprovalRequestedEventPayload>(
+        DOMAIN_EVENTS.AGENT_APPROVAL_REQUESTED,
+        {
+          approvalKey,
+          sessionId: session.id,
+          toolName: spec.name,
+          owner: session.createdBy ?? null,
+          occurredAt: new Date().toISOString(),
+        },
+      );
+    } catch {
+      /* fail-open：事件总线异常不影响审批单已落库的事实 */
+    }
   }
 }
 

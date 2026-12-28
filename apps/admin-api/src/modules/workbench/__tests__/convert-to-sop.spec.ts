@@ -22,6 +22,8 @@ import { AgentApprovalsService } from "../../agent/runtime/agent-approvals.servi
 import { AuditService } from "../../audit/audit.service";
 import { rebuildCardFromInput } from "../preview-validator";
 import {
+  CONVERT_RESULT_CACHE_MAX_ENTRIES,
+  CONVERT_RESULT_CACHE_TTL_MS,
   ConvertToSopService,
   buildSopConvertKey,
 } from "../convert-to-sop.service";
@@ -403,5 +405,70 @@ describe("ConvertToSopService — workbench 会话转 SOP 草稿（切片 E1）"
     const h = makeHarness({ draftError: err });
     await expect(h.call(SAME_CARD_INPUT)).rejects.toBe(err);
     expect(h.sops.getByConvertKey).not.toHaveBeenCalled();
+  });
+});
+
+describe("ConvertToSopService · convertResults 有界 LRU + 24h TTL（PERF-06）", () => {
+  it("超出 2000 上限时按 LRU 淘汰最久未用条目", () => {
+    const h = makeHarness();
+    const cache = (
+      h.service as unknown as {
+        convertResults: {
+          size: number;
+          get(k: string): Record<string, unknown> | undefined;
+          set(k: string, v: Record<string, unknown>): void;
+        };
+      }
+    ).convertResults;
+
+    for (let i = 0; i < CONVERT_RESULT_CACHE_MAX_ENTRIES; i += 1) {
+      cache.set(`s-${i}`, {
+        slug: `slug-${i}`,
+        sopId: `sop-${i}`,
+        status: "draft",
+        published: false,
+        deeplink: `/sops?sop=sop-${i}`,
+      });
+    }
+    expect(cache.size).toBe(CONVERT_RESULT_CACHE_MAX_ENTRIES);
+
+    // 刷新 s-0，再写入 3 条 → s-1..s-3 被淘汰，s-0 保留
+    expect(cache.get("s-0")?.sopId).toBe("sop-0");
+    for (let j = 0; j < 3; j += 1) {
+      cache.set(`extra-${j}`, {
+        slug: `extra-${j}`,
+        sopId: `extra-${j}`,
+        status: "draft",
+        published: false,
+        deeplink: `/sops?sop=extra-${j}`,
+      });
+    }
+    expect(cache.size).toBe(CONVERT_RESULT_CACHE_MAX_ENTRIES);
+    expect(cache.get("s-0")?.sopId).toBe("sop-0");
+    expect(cache.get("s-1")).toBeUndefined();
+    expect(cache.get("s-3")).toBeUndefined();
+    expect(cache.get("s-4")?.sopId).toBe("sop-4");
+  });
+
+  it("超过 24h TTL 后缓存失效，再次 convert 重新进入底层路径", async () => {
+    const baseNow = 1_700_000_000_000;
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(baseNow);
+    try {
+      const h = makeHarness();
+      const first = await h.call(SAME_CARD_INPUT);
+      expect(h.draft).toHaveBeenCalledTimes(1);
+
+      // TTL 内命中进程内缓存
+      const second = await h.call(SAME_CARD_INPUT);
+      expect(second).toEqual(first);
+      expect(h.draft).toHaveBeenCalledTimes(1);
+
+      // 超过 24h TTL：缓存失效，重新走底层转换（生产由 DB convertKey 唯一索引兜底）
+      nowSpy.mockReturnValue(baseNow + CONVERT_RESULT_CACHE_TTL_MS + 1);
+      await h.call(SAME_CARD_INPUT);
+      expect(h.draft).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

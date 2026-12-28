@@ -122,7 +122,7 @@ return { audits: results.map((r, i) => ({ domain: args.domains[i].id, ...(r ?? {
 | 实体/迁移 | `check-migrations.mjs`（时间戳注册）+ 迁移 spec + 全量 jest |
 | 队列/装配 | 抽出纯函数（如 job options）用 `validateOptions` 规则单测 + 装配级用例 |
 | 守卫/脚本 | **它所在 CI job 的完整命令序列**（只跑自建守卫会假绿——本项目踩过两次） |
-| 文档 | `node scripts/docs/check-docs.mjs`（4 条判据：死链 / 孤儿 / 根目录洁癖 / 正文裸路径） |
+| 文档 | `node scripts/docs/check-docs.mjs`（判据见脚本头注释：死链 / 孤儿 / 根目录洁癖 / 裸路径 / 锚点 / README 三语 / ADR 结构 / 发版公告 / 部署顺序 / 交接预算）+ `node scripts/docs/check-doc-style.mjs` |
 
 本项目命令要点：
 

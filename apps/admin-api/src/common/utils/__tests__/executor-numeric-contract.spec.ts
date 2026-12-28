@@ -383,15 +383,26 @@ describe("R18/task-70：执行器数值契约（admin 侧源码断言）", () =>
       expect(nodeClipIdx).toBeGreaterThanOrEqual(0);
       expect(nodeUtf8Idx).toBeGreaterThan(nodeClipIdx);
 
+      // 现实现把裁剪与字节记账下沉到 _add_line_locked（add_line 持锁后委托），
+      // 源码断言随实现边界走：add_line 必须经 _add_line_locked，且裁剪置于字节
+      // 记账之前。
+      const pythonSrc = readSource(pythonPusherRel);
       const pythonAddLine = extractBetween(
-        readSource(pythonPusherRel),
+        pythonSrc,
         "async def add_line(self, content: str)",
         "async def add_output",
         pythonPusherRel,
       );
-      expect(pythonAddLine).toMatch(/_clip_log_line\(content\)/);
-      const pyClipIdx = pythonAddLine.indexOf("_clip_log_line(content)");
-      const pyUtf8Idx = pythonAddLine.indexOf("_utf8_len(");
+      expect(pythonAddLine).toMatch(/_add_line_locked\(content\)/);
+      const pythonLockedAddLine = extractBetween(
+        pythonSrc,
+        "def _add_line_locked(self, content: str)",
+        "async def add_line",
+        pythonPusherRel,
+      );
+      expect(pythonLockedAddLine).toMatch(/_clip_log_line\(content\)/);
+      const pyClipIdx = pythonLockedAddLine.indexOf("_clip_log_line(content)");
+      const pyUtf8Idx = pythonLockedAddLine.indexOf("_utf8_len(");
       expect(pyClipIdx).toBeGreaterThanOrEqual(0);
       expect(pyUtf8Idx).toBeGreaterThan(pyClipIdx);
     });

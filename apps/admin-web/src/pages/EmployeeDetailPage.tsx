@@ -4,9 +4,16 @@
  * Tab 状态语义，属独立重构任务。
  * ALLOW: P3-UI 两个只读 Tab 的组装集中在 304 行，拆分属独立重构任务
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Space, Tabs } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Dropdown, Empty, Tabs } from 'antd';
+import {
+  AppstoreOutlined,
+  ArrowLeftOutlined,
+  MessageOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
@@ -24,7 +31,10 @@ import {
   showApiError,
 } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { employeeWorkbenchHash } from '../routes/workbench-employee-link';
 import PageHeader from '../components/PageHeader';
+import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import { type EmployeeInfoValues } from './employee-detail/EmployeeInfoForm';
 import EmployeeDecisionBadge from './employee-detail/EmployeeDecisionBadge';
@@ -38,9 +48,30 @@ import EmployeeWorkItemsTab from './employee-detail/EmployeeWorkItemsTab';
 import EmployeeOrgTab from './employee-detail/EmployeeOrgTab';
 import EmployeeRoleMemoriesPanel from './employee-detail/EmployeeRoleMemoriesPanel';
 import EmployeeSessionArchivesPanel from './employee-detail/EmployeeSessionArchivesPanel';
+import EmployeeLifecyclePanel from './employee-detail/EmployeeLifecyclePanel';
+import EmployeeReactivateAction from './employee-detail/EmployeeReactivateAction';
+import { isAdminUser, useAuthStore } from '../store/auth';
+import { EmployeeEnvBindingsPanel } from './employees/EmployeeEnvBindingsPanel';
+const EmployeePreflightDrawer = lazy(() => import('./employees/EmployeePreflightDrawer'));
+const EmployeeEvolutionProposalsPanel = lazy(
+  () => import('../components/employee/EmployeeEvolutionProposalsPanel'),
+);
+const EmployeeShadowRunPanel = lazy(
+  () => import('../components/employee/EmployeeShadowRunPanel'),
+);
+const CapabilityGapRadarPanel = lazy(
+  () => import('../components/employee/CapabilityGapRadarPanel'),
+);
+const EmployeeActivityReplayPanel = lazy(
+  () => import('../components/employee/EmployeeActivityReplayPanel'),
+);
+const EmployeeSkillMatrixDrawer = lazy(
+  () => import('../components/employee/EmployeeSkillMatrixDrawer'),
+);
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
+import './employee-detail/employee-detail.css';
 
 
 /**
@@ -53,12 +84,17 @@ const EMP_DETAIL_TAB_DEFAULT = 'overview';
 const EMP_DETAIL_TABS = [
   'overview',
   'grants',
+  'envBindings',
   'workItems',
   'org',
   'usage',
   'audit',
   'roleMemories',
   'archives',
+  'evolution',
+  'shadowCanary',
+  'gapRadar',
+  'activityReplay',
 ] as const;
 type EmployeeDetailTabKey = (typeof EMP_DETAIL_TABS)[number];
 
@@ -68,11 +104,15 @@ function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
     : EMP_DETAIL_TAB_DEFAULT;
 }
 
-/** 员工详情：8 个 Tab 组织基本信息/版本、授权与权限、工作项、组织、运行与使用、审计与记忆、岗位记忆与会话归档。 */
+/** 员工详情：URL 中的 tab 对应各业务面板。 */
 export default function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isMobile = useIsMobile();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = isAdminUser(user);
   const raceGuard = useRaceGuard();
   // 版本请求独立守卫：与员工本体请求分开编号，避免「保存/重试」互相作废。
   const versionsRaceGuard = useRaceGuard();
@@ -96,6 +136,8 @@ export default function EmployeeDetailPage() {
   const [versionSaving, setVersionSaving] = useState(false);
   const [versionCreating, setVersionCreating] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [skillMatrixOpen, setSkillMatrixOpen] = useState(false);
 
   const fetchEmployee = useCallback(async () => {
     if (!id) return;
@@ -163,6 +205,17 @@ export default function EmployeeDetailPage() {
   const sortedVersions = useMemo(
     () => [...versions].sort((a, b) => b.version - a.version),
     [versions],
+  );
+
+  const shadowVersionOptions = useMemo(
+    () =>
+      sortedVersions.map((v) => ({
+        id: v.id,
+        version: v.version,
+        status: v.status,
+        changelog: v.changelog ?? null,
+      })),
+    [sortedVersions],
   );
 
   const selectedVersion = useMemo(() => {
@@ -268,26 +321,29 @@ export default function EmployeeDetailPage() {
       key: 'overview',
       label: t('empDetail.tab.overview'),
       children: (
-        <EmployeeOverviewTab
-          employee={employee}
-          infoSaving={infoSaving}
-          archived={archived}
-          onInfoSave={handleInfoSave}
-          versions={sortedVersions}
-          loading={versionsLoading}
-          loadError={versionsError}
-          selectedVersion={selectedVersion}
-          onSelectVersion={setSelectedVersionId}
-          onCreateVersion={handleCreateVersion}
-          onRetry={() => void fetchVersions()}
-          capabilities={capabilities}
-          capabilitiesLoadError={capabilitiesLoadError}
-          versionSaving={versionSaving}
-          versionCreating={versionCreating}
-          publishing={publishing}
-          onVersionSave={handleVersionSave}
-          onPublish={handlePublishClick}
-        />
+        <>
+          <EmployeeOverviewTab
+            employee={employee}
+            infoSaving={infoSaving}
+            archived={archived}
+            onInfoSave={handleInfoSave}
+            versions={sortedVersions}
+            loading={versionsLoading}
+            loadError={versionsError}
+            selectedVersion={selectedVersion}
+            onSelectVersion={setSelectedVersionId}
+            onCreateVersion={handleCreateVersion}
+            onRetry={() => void fetchVersions()}
+            capabilities={capabilities}
+            capabilitiesLoadError={capabilitiesLoadError}
+            versionSaving={versionSaving}
+            versionCreating={versionCreating}
+            publishing={publishing}
+            onVersionSave={handleVersionSave}
+            onPublish={handlePublishClick}
+          />
+          {id && <EmployeeLifecyclePanel employeeId={id} employee={employee} />}
+        </>
       ),
     },
     {
@@ -301,6 +357,18 @@ export default function EmployeeDetailPage() {
           onOpenFullAudit={() => handleTabChange('audit')}
         />
       ) : null,
+    },
+    {
+      key: 'envBindings',
+      label: isEn ? 'Env & Credential Bindings' : '环境变量与凭据绑定',
+      children:
+        id && activeTab === 'envBindings' ? (
+          <EmployeeEnvBindingsPanel
+            key={`env-bindings-${id}`}
+            employeeId={employee?.id ?? id}
+            readOnly={archived}
+          />
+        ) : null,
     },
     {
       key: 'workItems',
@@ -342,12 +410,81 @@ export default function EmployeeDetailPage() {
         <EmployeeSessionArchivesPanel key={`archives-${id}`} employeeId={id} />
       ) : null,
     },
+    {
+      key: 'evolution',
+      label: isEn ? 'Self-Evolution' : '自进化提案',
+      children: employee ? (
+        <Suspense fallback={<PageSkeleton />}>
+          <EmployeeEvolutionProposalsPanel
+            key={`evolution-${employee.id}`}
+            employeeId={employee.id}
+            archived={archived}
+            onStaged={refreshAfterMutation}
+          />
+        </Suspense>
+      ) : null,
+    },
+    {
+      key: 'shadowCanary',
+      label: isEn ? 'Shadow Canary' : '影子灰度',
+      children:
+        employee && activeTab === 'shadowCanary' ? (
+          <Suspense fallback={<PageSkeleton />}>
+            <EmployeeShadowRunPanel
+              key={`shadow-canary-${employee.id}`}
+              employeeId={employee.id}
+              versions={shadowVersionOptions}
+              canManage={isAdmin && !archived}
+              onPromoted={refreshAfterMutation}
+            />
+          </Suspense>
+        ) : null,
+    },
+    {
+      key: 'gapRadar',
+      label: isEn ? 'Gap Radar' : '能力缺口雷达',
+      children:
+        employee && activeTab === 'gapRadar' ? (
+          <Suspense fallback={<PageSkeleton />}>
+            <CapabilityGapRadarPanel
+              key={`gap-radar-${employee.id}`}
+              employeeId={employee.id}
+              canManage={isAdmin && !archived}
+            />
+          </Suspense>
+        ) : null,
+    },
+    {
+      key: 'activityReplay',
+      label: isEn ? 'Activity Replay' : '活动时间轴回放',
+      children:
+        employee && activeTab === 'activityReplay' ? (
+          <Suspense fallback={<PageSkeleton />}>
+            <EmployeeActivityReplayPanel
+              key={`activity-replay-${employee.id}`}
+              employeeId={employee.id}
+              employeeName={employee.name}
+            />
+          </Suspense>
+        ) : null,
+    },
   ];
 
+  const sectionLabel = t('empDetail.allSections');
   if (notFound) {
     return (
       <div className="cx-page">
-        <Empty description={t('empDetail.notFound')} />
+        <Empty description={t('empDetail.notFound')}>
+          <Button onClick={() => nav('/employees')}>{t('empDetail.back')}</Button>
+        </Empty>
+      </div>
+    );
+  }
+
+  if (loading && !employee && !loadError) {
+    return (
+      <div className="cx-page">
+        <PageSkeleton variant="detail" />
       </div>
     );
   }
@@ -362,15 +499,57 @@ export default function EmployeeDetailPage() {
           { title: employee?.name ?? t('empDetail.title') },
         ]}
         extra={
-          <Space wrap>
+          <>
+            <Button
+              icon={<ArrowLeftOutlined aria-hidden />}
+              aria-label={t('empDetail.back')}
+              title={t('empDetail.back')}
+              onClick={() => nav('/employees')}
+            />
             {id && <EmployeeDecisionBadge employeeId={id} />}
-            <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/employees')}>
-              {t('empDetail.back')}
+            {id && (
+              <EmployeeReactivateAction
+                employeeId={id}
+                archived={archived}
+                onDone={refreshAfterMutation}
+              />
+            )}
+            {id && !archived && (
+              <Button
+                icon={<SafetyCertificateOutlined />}
+                data-testid="employee-preflight-btn"
+                onClick={() => setPreflightOpen(true)}
+              >
+                {isEn ? 'Preflight' : '发布预检'}
+              </Button>
+            )}
+            <Button
+              icon={<TeamOutlined />}
+              data-testid="employee-detail-skill-matrix-btn"
+              onClick={() => setSkillMatrixOpen(true)}
+            >
+              {isEn ? 'Skill Matrix & Handover' : '技能矩阵与交接'}
             </Button>
-            <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
-              {t('empDetail.refresh')}
-            </Button>
-          </Space>
+            <Button
+              icon={<ReloadOutlined aria-hidden />}
+              title={t('empDetail.refresh')}
+              aria-label={t('empDetail.refresh')}
+              onClick={refreshAfterMutation}
+              loading={loading}
+            />
+            {id && (
+              <Button
+                type="primary"
+                icon={<MessageOutlined />}
+                disabled={archived}
+                title={archived ? t('empDetail.archivedNotice') : undefined}
+                data-testid="employee-chat-workbench-btn"
+                onClick={() => nav(`/workbench${employeeWorkbenchHash(employee?.id ?? id)}`)}
+              >
+                {isEn ? 'Chat in Workbench' : '在工作台对话'}
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -383,12 +562,54 @@ export default function EmployeeDetailPage() {
       )}
 
       <Tabs
-        className="cx-res-tabs cx-res-tabs--scroll-hint emp-detail-tabs"
+        className="emp-detail-tabs"
+        more={{ trigger: 'click' }}
+        tabBarExtraContent={isMobile && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              items: tabItems.map(({ key, label }) => ({ key, label })),
+              selectedKeys: [activeTab],
+              onClick: ({ key }) => handleTabChange(key),
+              className: 'employee-section-menu',
+            }}
+          >
+            <Button
+              icon={<AppstoreOutlined aria-hidden />}
+              title={sectionLabel}
+              aria-label={sectionLabel}
+              data-testid="employee-section-switcher"
+            />
+          </Dropdown>
+        )}
+        tabBarGutter={20}
         activeKey={activeTab}
         onChange={handleTabChange}
         destroyOnHidden={false}
         items={tabItems}
       />
+      {preflightOpen && id ? (
+        <Suspense fallback={null}>
+          <EmployeePreflightDrawer
+            open
+            employeeId={employee?.id ?? id}
+            employeeName={employee?.name}
+            versionId={selectedVersionId ?? undefined}
+            onClose={() => setPreflightOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {skillMatrixOpen ? (
+        <Suspense fallback={null}>
+          <EmployeeSkillMatrixDrawer
+            open
+            canManage={isAdmin}
+            initialEmployeeId={employee?.id ?? id}
+            onClose={() => setSkillMatrixOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

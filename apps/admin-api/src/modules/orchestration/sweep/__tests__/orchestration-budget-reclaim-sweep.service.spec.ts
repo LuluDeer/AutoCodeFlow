@@ -279,8 +279,16 @@ describe("P4 · OrchestrationBudgetReclaimSweepService（单测/内存替身）"
       },
     });
     const result = await svc.sweep();
-    expect(budget.settle).toHaveBeenCalledWith("alloc", "2.0000");
-    expect(budget.settle).not.toHaveBeenCalledWith("alloc", "4.0000");
+    expect(budget.settle).toHaveBeenCalledWith("alloc", "2.0000", undefined, {
+      scope: "node_run",
+      nodeRunId: "nr-1",
+    });
+    expect(budget.settle).not.toHaveBeenCalledWith(
+      "alloc",
+      "4.0000",
+      undefined,
+      { scope: "node_run", nodeRunId: "nr-1" },
+    );
     expect(result.failed).toBe(0);
     expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
     expect(
@@ -313,7 +321,10 @@ describe("P4 · OrchestrationBudgetReclaimSweepService（单测/内存替身）"
       },
     });
     const result = await svc.sweep();
-    expect(budget.settle).toHaveBeenCalledWith("alloc", "3.0000");
+    expect(budget.settle).toHaveBeenCalledWith("alloc", "3.0000", undefined, {
+      scope: "node_run",
+      nodeRunId: "nr-1",
+    });
     expect(budget.release).toHaveBeenCalledWith("alloc", "2.0000");
     expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
     expect(result.failed).toBe(0);
@@ -344,8 +355,14 @@ describe("P4 · OrchestrationBudgetReclaimSweepService（单测/内存替身）"
       },
     });
     const result = await svc.sweep();
-    expect(settle).toHaveBeenCalledWith("alloc", "3.0000");
-    expect(settle).not.toHaveBeenCalledWith("alloc", "4.0000");
+    expect(settle).toHaveBeenCalledWith("alloc", "3.0000", undefined, {
+      scope: "node_run",
+      nodeRunId: "nr-1",
+    });
+    expect(settle).not.toHaveBeenCalledWith("alloc", "4.0000", undefined, {
+      scope: "node_run",
+      nodeRunId: "nr-1",
+    });
     expect(budget.release).not.toHaveBeenCalled();
     expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
     expect(

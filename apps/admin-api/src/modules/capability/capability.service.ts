@@ -55,6 +55,22 @@ import {
 } from "./scope/scope-engine";
 import { ReachabilityProbeService } from "./reachability-probe.service";
 import type { DegradePath, ReachabilityCapability } from "./reachability";
+// R38 / P0-1：入口读面的可见性谓词（纯函数，与 findAll 的全量对账语义分离）。
+import {
+  buildCapabilityListWhere,
+  canViewCapability,
+  type CapabilityViewer,
+} from "./capability-visibility";
+// R38 / P0-3：内容指纹（canonical 序列化复用 SOP 的 stableStringify）。
+import {
+  capabilityContentHash,
+  contentHashOf,
+} from "./capability-content-hash";
+import {
+  paginate,
+  type PaginatedEnvelope,
+} from "../../common/dto/pagination.dto";
+import type { ListCapabilitiesQueryDto } from "./dto/list-capabilities-query.dto";
 
 /** key 形态：小写字母/数字起头，1-128 位 [a-z0-9._-]。 */
 const KEY_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/;
@@ -170,6 +186,19 @@ function assertOptionalText(
   if (value === undefined || value === null) return;
   if (typeof value !== "string" || value.length > maxLength) {
     invalid(`${field} must be a string of at most ${maxLength} chars`);
+  }
+}
+
+/**
+ * R38 / P0-3：`contentHash` 是**服务端派生列**，请求体里出现即 400。
+ *
+ * HTTP 面上有 `forbidNonWhitelisted` 兜底（DTO 里根本没有这个字段），但内存单测
+ * 与内部直接调 service 的调用方绕过 DTO 管道，故语义闸必须住在 service 里——
+ * 与 key/scope/manifest 的既有分工一致（DTO 只管形态，语义归 service）。
+ */
+function assertNoClientContentHash(payload: unknown): void {
+  if (isPlainRecord(payload) && "contentHash" in payload) {
+    invalid("contentHash is server-derived; clients must not send it");
   }
 }
 
@@ -290,6 +319,12 @@ export interface CapabilityResolution {
   key: string;
   effective: Record<string, unknown>;
   decision: Decision;
+  /**
+   * R38 / P0-3：注册表里**这份声明**的内容指纹（manifest+scope+source）。
+   * 注意它证明的不是本次 layers 合并结果——合并结果由调用方输入派生，
+   * 没有发布者可言；指纹只回答"注册表里存的是哪份清单"。
+   */
+  contentHash?: string;
   /** N9：可达性降级编排标记；探测口缺席时不写该字段（旧响应逐字不变）。 */
   degradePath?: DegradePath;
   /** N9：降级原因提示，格式「可达性分级:降级编排标记」。 */
@@ -300,6 +335,8 @@ export interface CapabilityResolution {
 export interface CapabilityDump {
   key: string;
   dump: DumpField[];
+  /** R38 / P0-3：附加字段（ADR-040 §3 的三栏契约不动）。 */
+  contentHash?: string;
   /** N9：与 resolve 同口径的降级编排标记（可选）。 */
   degradePath?: DegradePath;
   /** N9：降级原因提示（可选）。 */
@@ -339,6 +376,56 @@ export class CapabilityService {
   }
 
   /**
+   * R38 / P0-1：市场（目录）读面——按调用者可见性收窄 + 可查询 + 分页。
+   *
+   * 与 `findAll()` 的分工必须刻意保留：`findAll` 是**对账用全量**
+   * （resolveFor/dumpFor/inprocess-gate 复用；少一行就有一条能力被判"未注册"），
+   * 本方法是**入口读面**——谓词只在这里生效，不污染全量口径。
+   *
+   * 排序带 `id` 次级键：`createdAt` 是微秒但批量写入会同刻，并列行的返回顺序
+   * 未定义，offset 翻页会重复/漏行（与 task 列表同款修法）。
+   */
+  async list(
+    query?: ListCapabilitiesQueryDto,
+    viewer?: CapabilityViewer | null,
+  ): Promise<PaginatedEnvelope<Capability>> {
+    const page = query?.page ?? 1;
+    const pageSize = query?.pageSize ?? 20;
+    const [rows, total] = await this.repo.findAndCount({
+      where: buildCapabilityListWhere(viewer, {
+        kind: query?.kind,
+        visibility: query?.visibility,
+        sourceType: query?.sourceType,
+        q: query?.q,
+      }),
+      order: { createdAt: "DESC", id: "DESC" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+    return paginate(rows, total, page, pageSize);
+  }
+
+  /**
+   * R38 / P0-1：按 key 的详情读面。
+   *
+   * 不可见与不存在**返回同一个 404**（CAPABILITY_NOT_FOUND）：把两者分开等于告诉
+   * 调用者"存在一个你看不到的私有能力"，那正是可见性本身要藏的信息。
+   */
+  async findVisibleByKey(
+    key: string,
+    viewer?: CapabilityViewer | null,
+  ): Promise<Capability> {
+    if (typeof key !== "string" || key.length === 0) {
+      invalid("key must be a non-empty string");
+    }
+    const cap = await this.repo.findOne({ where: { key } });
+    if (!cap || !canViewCapability(cap, viewer)) {
+      throw new AppError(ErrorCode.CAPABILITY_NOT_FOUND);
+    }
+    return cap;
+  }
+
+  /**
    * POST /api/capabilities/resolve —— 只读查询：这条能力在给定层叠下的最终生效配置。
    * 层由调用方按高→低提供；key 必须已注册（findAll 对账），防止任意 JSON 被当配置探针。
    * decision 以 capability key 为 resource、'*' 为 action 求值：未传 semanticLayers
@@ -349,10 +436,7 @@ export class CapabilityService {
     if (typeof key !== "string" || key.length === 0) {
       invalid("key must be a non-empty string");
     }
-    const caps = await this.findAll();
-    if (!caps.some((cap) => cap.key === key)) {
-      invalid(`key not registered: ${key}`);
-    }
+    const cap = await this.registeredByKey(key);
     const layers = this.assertLayers(dto.layers);
     const rules = this.assertFieldRules(dto.fieldRules);
     const semanticLayers = this.assertSemanticLayers(dto.semanticLayers);
@@ -364,11 +448,14 @@ export class CapabilityService {
     const decision = semanticLayers
       ? evaluateAll(semanticLayers, [{ resource: key, action: "*" }])
       : evaluatePolicy(layers, key, "*", policyField);
-    const resolution: CapabilityResolution = { key, effective, decision };
-    await this.attachDegradation(
-      resolution,
-      caps.find((c) => c.key === key),
-    );
+    const resolution: CapabilityResolution = {
+      key,
+      effective,
+      decision,
+      // P0-3：附加字段（ADR-040 §3 的既有响应形状只增不改）。
+      contentHash: contentHashOf(cap),
+    };
+    await this.attachDegradation(resolution, cap);
     return resolution;
   }
 
@@ -385,9 +472,7 @@ export class CapabilityService {
     if (typeof key !== "string" || key.length === 0) {
       invalid("key must be a non-empty string");
     }
-    const caps = await this.findAll();
-    const cap = caps.find((c) => c.key === key);
-    if (!cap) invalid(`key not registered: ${key}`);
+    const cap = await this.registeredByKey(key);
 
     const layers: ConfigLayer[] = [
       {
@@ -406,9 +491,22 @@ export class CapabilityService {
     const result: CapabilityDump = {
       key,
       dump: dumpConfig(layers, { ...DEFAULT_FIELD_RULES }),
+      // P0-3：指纹作为**第四栏之外的附加字段**，三栏数组逐字不变。
+      contentHash: contentHashOf(cap),
     };
     await this.attachDegradation(result, cap);
     return result;
+  }
+
+  /**
+   * 注册表对账：key 必须已注册（findAll 全量口径，不受可见性收窄）。
+   * resolve/dump 都是"注册表里有这条吗"的探针，收窄会让私有能力被误判成未注册。
+   */
+  private async registeredByKey(key: string): Promise<Capability> {
+    const caps = await this.findAll();
+    const cap = caps.find((row) => row.key === key);
+    if (!cap) invalid(`key not registered: ${key}`);
+    return cap;
   }
 
   /**
@@ -433,6 +531,7 @@ export class CapabilityService {
     dto: CreateCapabilityDto,
     actor?: CapabilityActor,
   ): Promise<Capability> {
+    assertNoClientContentHash(dto);
     const fields = {
       key: dto.key,
       kind: dto.kind,
@@ -471,6 +570,12 @@ export class CapabilityService {
       versionPin: fields.versionPin as string | null,
       attestation:
         fields.attestation as unknown as CapabilityAttestation | null,
+      // P0-3：指纹由服务端按确定口径派生，客户端无法指定（也无需知道）。
+      contentHash: capabilityContentHash({
+        manifest: fields.manifest,
+        scope: fields.scope,
+        source: fields.source,
+      }),
     });
     // adr-026-exempt: 创建路径 INSERT —— entity 来自 repo.create，无前置状态可断言。
     let saved: Capability;
@@ -500,6 +605,7 @@ export class CapabilityService {
     dto: UpdateCapabilityDto,
     actor?: CapabilityActor,
   ): Promise<Capability> {
+    assertNoClientContentHash(dto);
     const cap = await this.findOne(id);
     // 合并后校验：PATCH 只改 visibility 也不能绕过 scope/manifest 的既有合法性。
     const merged = {
@@ -541,6 +647,19 @@ export class CapabilityService {
     const patch = this.capabilityPatchFromDto(
       dto as unknown as Record<string, unknown>,
     );
+    // P0-3：内容三列（manifest/scope/source）任一被改 ⇒ 用**合并后**的值重算指纹。
+    // 不按请求体片段算：PATCH 只带 manifest 时 scope/source 仍取库里的旧值。
+    if (
+      dto.manifest !== undefined ||
+      dto.scope !== undefined ||
+      dto.source !== undefined
+    ) {
+      patch.contentHash = capabilityContentHash({
+        manifest: merged.manifest,
+        scope: merged.scope,
+        source: merged.source,
+      });
+    }
     const applied = await this.patchCapabilityColumns(
       id,
       patch,

@@ -3,7 +3,7 @@
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
 > **Audience / 受众**: Open-source contributors filing issues, improving docs, or submitting PRs to AutoCodeFlow / 计划向 AutoCodeFlow 提交问题反馈、文档改进或代码 PR 的开源贡献者。
-> **Status / 状态**: Stable / 稳定 · **Last checked / 最后核对**: 2026-12-17
+> **Status / 状态**: Stable / 稳定 · **Last updated / 最后更新**: 2026-12-26
 > Development setup, branching & commit conventions, dual-domain licensing, local verification, and PR workflow / 开发环境搭建、分支与提交规范、分域许可条款、本地验证命令及 PR 协作流程。
 
 ---
@@ -21,7 +21,7 @@ Use the right entry point for your contribution to avoid rework:
 | Usage questions, configuration advice, or open-ended design ideas | Start a thread in [GitHub Discussions](https://github.com/LuluDeer/AutoCodeFlow/discussions) |
 | Security vulnerability | **Do not open a public issue** — report privately via [SECURITY.md](SECURITY.md) |
 
-New to the project? Browse the [Docs Hub](docs/README.md) to understand the architecture layers, then follow the [Development Guide](docs/development.md) to configure your local debugging environment.
+**Docs only?** Skip the local stack. With Node.js, npm and Python 3 installed, run `npm run test:docs` at the repository root. See the [documentation guidelines](#7-documentation-guidelines) for generated files. To try the product before contributing, follow the [Quick Start](docs/quickstart.en.md).
 
 ### 2. Environment Setup
 
@@ -29,27 +29,32 @@ New to the project? Browse the [Docs Hub](docs/README.md) to understand the arch
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | `>=24` | Declared in root `package.json`; `npm@11.19.0` is recommended |
-| Python | `3.12` + `uv` | Used by the Python executor and helper libraries; the install script falls back to `venv` and `pip` if `uv` is not installed |
-| Docker & Docker Compose | Compose `>=2.24.3` | Runs local PostgreSQL 16 and Redis 7 infrastructure |
+| Node.js + npm | Node.js `>=24` | See `engines.node` and `packageManager` in the [root manifest](package.json) |
+| Python | `3.12` recommended | `make install` prefers `uv`, falling back to `venv` and `pip`. For executor tests, also install [test dependencies](apps/executor-python/requirements-dev.txt) in the executor's virtual environment |
+| Bash, Make, Docker & Docker Compose | Compose `>=2.24.3` recommended | The local stack runs PostgreSQL and Redis in Docker and application processes on the host |
 
-> The root `package.json` intentionally **disables workspace dependency hoisting**—each app and shared package manages its own lockfile and dependency directory. Do not switch package managers (such as `pnpm` or `yarn`) or install application dependencies at the repository root.
+> The root manifest does not use workspace dependency hoisting. Use npm inside the relevant JS/TS project, not at the repository root. `npm ci` requires a lockfile; source-only packages such as `packages/workbench-ui` are consumed by the host apps.
 
 #### Quick Local Stack Startup
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git
 cd AutoCodeFlow
-cp .env.example .env           # Fill in required local environment variables per comments
-make install                   # Install core control-plane and executor dependencies
-make dev                       # Start PostgreSQL/Redis, run DB migrations, and launch dev services
+git switch develop
+make install
+for d in . apps/admin-api apps/executor-node apps/executor-python; do
+  [ -e "$d/.env" ] || [ -L "$d/.env" ] || cp "$d/.env.example" "$d/.env"
+done
 ```
 
-Additional notes:
+**Edit the files before starting.** The sample database credentials and database names do not match across templates. Use unique local secrets; do not commit any `.env` files.
 
-- `make install` covers `apps/admin-api`, `apps/admin-web`, `apps/executor-node`, and `apps/executor-python`. If your changes touch the desktop executor (`apps/executor-desktop`) or shared packages (`packages/*`), run `npm ci` or install Python dependencies inside that package directory.
-- Run `make db-migrate` to apply database migrations on their own. For multi-terminal debugging and troubleshooting, see the [Development Guide](docs/development.md).
-- The platform mainline and its companion SDK / CLI / MCP packages release in lockstep (source of truth: `version.txt` and [GitHub Releases](https://github.com/LuluDeer/AutoCodeFlow/releases)). The desktop executor and Python task helper libraries each follow independent release tracks.
+1. In the root `.env`, set `POSTGRES_PASSWORD`. In `apps/admin-api/.env`, match `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE` to the root `POSTGRES_USER`, `POSTGRES_PASSWORD` and `DB_DATABASE`. Use `127.0.0.1` for `DB_HOST` and `REDIS_HOST` and leave `REDIS_PASSWORD` empty for the [local infrastructure](infra/docker-compose.yml).
+2. In the API file set distinct `JWT_SECRET`, `JWT_REFRESH_SECRET`, `SEC_SECRETS_KEY` and `EXECUTOR_SECRET` values (generate each separately with `openssl rand -hex 32`), plus a strong `INITIAL_ADMIN_PASSWORD`. Set the same `EXECUTOR_SECRET` in both executor files. For same-host development use `ADMIN_API_URL=http://localhost:3105` and `EXECUTOR_PULL_MODE=true` in both so the API need not push to a loopback address.
+3. Run `make dev` in a trusted development environment. It applies migrations before starting the API, Web and both executors. The Python executor listens on all interfaces. Check `curl -fsS http://127.0.0.1:3105/api/health/ready` from another terminal. On a fresh database sign in to the [local UI](http://localhost:5176) as `admin` with your initial password.
+4. Press `Ctrl-C` to stop application processes and run `make infra-down` to stop the containers without deleting their data.
+
+`make install` does not install desktop or shared package dependencies. Follow the [Development Guide](docs/development.md) for separate installs, individual services and tests.
 
 ### 3. Branching & Commit Guidelines
 
@@ -126,14 +131,15 @@ If your change affects authentication, task scheduling, data models, the executo
 
 #### Common Verification Commands
 
-```bash
-npm run test:unit        # Run full-repo unit tests (or per-module: test:api / test:web / test:node / test:python)
-npm run test:quick       # Run JS/TS tests affected by current git changes
-npm run test:docs        # Run doc consistency checks (links, orphans, structure, paths, anchors, style, CLI flags & examples)
-npm run typecheck:all    # Run full-repo TypeScript type checking
-npm run lint:all         # Run full-repo linting
-npm run ci:preflight     # Pre-push gate combining repo consistency guards and full type checking
-```
+Run from the repository root. Pick checks that cover what you changed:
+
+| Change | Command | Limits |
+|---|---|---|
+| Docs or examples | `npm run test:docs` | Checks links, formatting, README slices, CLI flags and example syntax. For the SDK site, also run `npm run check:docs-site-sync` and `npm run build:docs-site` |
+| Local JS/TS edits | `make check` | Type checks, lint and nearby tests. Use `make check NO_SYNC=1` without a CodeGraph index. No matching tests is not a tested change |
+| One app | `npm run test:api`, `npm run test:web`, `npm run test:node`, `npm run test:python` or `npm run test:desktop` | Choose the affected suite. `npm run test:quick` uses Git changes for selected Jest/Vitest suites only, not Python or desktop |
+| Cross-package changes | `npm run test:unit`, `npm run typecheck:all`, `npm run lint:all` | Install dependencies per package. These do not replace integration or browser tests |
+| Before pushing | `npm run check:precommit` or `npm run ci:preflight` | The optional first command checks file size, guard wiring, docs and types. The second runs the repository guard chain and type checks. Neither runs the full CI pipeline |
 
 **Tests only grow**: include regression tests with bug fixes and unit coverage with new features. See [Testing Overview](docs/atlas/07-testing/README.md) for test tiers and consistency-check authoring guidelines.
 
@@ -154,6 +160,7 @@ PRs automatically run build, test, contract-drift, documentation, and security c
 When changes affect external behavior, configuration, CLI flags, APIs, or deployment, update the corresponding docs in the same PR:
 
 - Follow [`docs/DOCS-STYLE.md`](docs/DOCS-STYLE.md) for doc layering, header metadata, version conventions, screenshots, and archiving.
+- Edit the bilingual [README](README.md) first. Run both extraction steps from [README Sync](.github/workflows/readme-sync.yml), including the navigation footers, and commit `README.en.md` and `README.zh.md` with the source. CI checks these files before merge.
 - Add an entry link in [`docs/README.md`](docs/README.md) for every new user-facing doc to avoid orphan pages.
 - Place one-off investigations, reports, or historical retrospectives in `docs/archive/` rather than the repository root.
 - Run `npm run test:docs` before pushing to confirm all doc checks pass.
@@ -162,7 +169,7 @@ When changes affect external behavior, configuration, CLI flags, APIs, or deploy
 
 1. Branch off the latest `develop`, implement and verify your changes, and ensure every commit includes `Signed-off-by`.
 2. Push your branch and open a Pull Request targeting `develop` (never directly against `main`).
-3. Fill out the PR template completely, including the commands you ran and their results under Testing & Verification.
+3. Fill out the [PR template](.github/PULL_REQUEST_TEMPLATE.md). List the commands actually run, their results, and any integration or browser paths you could not verify.
 4. Wait for all CI checks to pass; use the table above to diagnose and fix any failures.
 5. Respond to review feedback promptly and delete your merged feature branch afterward.
 
@@ -187,7 +194,7 @@ Participating in AutoCodeFlow means agreeing to follow [CODE_OF_CONDUCT.md](CODE
 | 使用咨询、配置探讨或方案不确定 | 在 [GitHub Discussions](https://github.com/LuluDeer/AutoCodeFlow/discussions) 发起讨论 |
 | 安全漏洞 | **请勿提交公开 Issue**，按 [SECURITY.md](SECURITY.md) 私密上报 |
 
-首次参与项目建议先浏览 [文档中心](docs/README.md) 了解架构分层，再按 [开发指南](docs/development.md) 完成本地调试环境配置。
+**只改文档？** 不用启动服务。准备 Node.js、npm 和 Python 3 后，在根目录运行 `npm run test:docs`；生成文件的处理见[文档规范](#七文档规范)。只想先体验产品，请看[快速上手](docs/quickstart.md)。
 
 ### 二、环境准备
 
@@ -195,27 +202,26 @@ Participating in AutoCodeFlow means agreeing to follow [CODE_OF_CONDUCT.md](CODE
 
 | 工具 | 版本要求 | 说明 |
 |---|---|---|
-| Node.js | `>=24` | 根 `package.json` 已声明引擎约束，配套推荐 `npm@11.19.0` |
-| Python | `3.12` + `uv` | 用于 Python 执行器与辅助库；未安装 `uv` 时安装脚本会自动回退到 `venv` 与 `pip` |
-| Docker & Docker Compose | Compose `>=2.24.3` | 用于拉起本地 PostgreSQL 16 与 Redis 7 基础设施 |
+| Node.js + npm | Node.js `>=24` | 以[根清单](package.json) 的 `engines.node` 与 `packageManager` 为准 |
+| Python | 推荐 `3.12` | `make install` 优先用 `uv`，否则回退到 `venv` 与 `pip`；运行执行器单测需在其虚拟环境额外安装[测试依赖](apps/executor-python/requirements-dev.txt) |
+| Bash、Make、Docker 与 Docker Compose | 推荐 Compose `>=2.24.3` | PostgreSQL 和 Redis 运行在容器里，应用服务运行在宿主机 |
 
-> 仓库根 `package.json` 刻意**不启用 workspace 依赖提升**，各应用与共享包独立维护各自的锁文件与依赖目录。请勿在仓库根目录切换包管理器（如 `pnpm` / `yarn`）或在根目录安装业务依赖。
+> 仓库不启用 workspace 依赖提升。请在对应的 JS/TS 项目目录用 npm 安装依赖，不要装在仓库根目录。`npm ci` 要求有锁文件；`packages/workbench-ui` 等源码包由宿主应用直接使用。
 
 #### 快速启动本地栈
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git
 cd AutoCodeFlow
-cp .env.example .env           # 按注释填写本地必填环境变量
-make install                   # 安装控制面与执行器核心依赖
-make dev                       # 启动 PG/Redis、执行数据库迁移并拉起开发服务
+git switch develop
+make install
 ```
 
-补充说明：
+1. 按[开发指南的配置对照表](docs/development.md#本地开发环境启动)准备根目录、API 与两端执行器的 `.env`。**根模板和 API 模板的数据库用户名、密码、库名不同**，必须先对齐。为开发环境单独生成密钥；同机调试使用 PULL 模式。
+2. 在可信开发环境运行 `make dev`。它先运行迁移，再启动 API、Web 和两个执行器。Python 执行器会监听所有网卡。另开终端执行 `curl -fsS http://127.0.0.1:3105/api/health/ready`，新库可用 `admin` 与设置的初始密码登录[本地界面](http://localhost:5176)。
+3. 按 `Ctrl-C` 停止应用，再用 `make infra-down` 停止基础设施并保留数据。
 
-- `make install` 覆盖 `apps/admin-api`、`apps/admin-web`、`apps/executor-node` 与 `apps/executor-python`。如果改动涉及桌面执行器（`apps/executor-desktop`）或共享包（`packages/*`），请进入对应子目录执行 `npm ci` 或安装对应 Python 依赖。
-- 单独执行数据库迁移可运行 `make db-migrate`；更多多终端调试与排障步骤见 [开发指南](docs/development.md)。
-- 平台主线与配套 SDK / CLI / MCP 保持版本同步（事实源见 `version.txt` 与 [GitHub Releases](https://github.com/LuluDeer/AutoCodeFlow/releases)），桌面执行器与 Python 任务辅助库组各自按独立版本线发布。
+`make install` 不包含桌面端和共享包的依赖。按需安装、单服务调试和测试的步骤见[开发指南](docs/development.md)。
 
 ### 三、分支与提交规范
 
@@ -291,14 +297,15 @@ AutoCodeFlow 按组件职责实行分域开源许可：
 
 #### 常用验证命令
 
-```bash
-npm run test:unit        # 运行全仓单元测试（也可按模块单独跑 test:api / test:web / test:node / test:python）
-npm run test:quick       # 仅运行受当前 git 变更影响的 JS/TS 测试
-npm run test:docs        # 运行文档一致性检查（链接、孤儿、目录规范、路径、锚点、风格、CLI 旗标与示例）
-npm run typecheck:all    # 运行全仓 TypeScript 类型检查
-npm run lint:all         # 运行全仓代码风格检查
-npm run ci:preflight     # 推送前综合预检（聚合仓库一致性守卫 + 全量类型检查）
-```
+从仓库根目录按改动范围选命令，详见[开发指南的验证说明](docs/development.md#验证测试与质量门)：
+
+| 改动 | 命令 | 注意事项 |
+|---|---|---|
+| 文档或示例 | `npm run test:docs` | 检查链接、格式、README 切片、CLI 参数和示例语法。涉及 SDK 站点时另跑 `npm run check:docs-site-sync`、`npm run build:docs-site` |
+| 本地 JS/TS | `make check` | 类型检查、lint 和相邻单测。未配置 CodeGraph 索引时用 `make check NO_SYNC=1`，零命中不算已验证 |
+| 单个应用 | `npm run test:api`、`npm run test:web`、`npm run test:node`、`npm run test:python` 或 `npm run test:desktop` | 按应用选择。`npm run test:quick` 只按 Git 改动选择部分 Jest / Vitest 套件，不含 Python 和桌面端 |
+| 跨包 | `npm run test:unit`、`npm run typecheck:all`、`npm run lint:all` | 先安装各包依赖；不替代集成或浏览器验证 |
+| 推送前 | `npm run check:precommit` 或 `npm run ci:preflight` | 前者检查源码体积、检查脚本接线、文档和类型；后者运行仓库检查链和类型检查。两者都不是完整 CI |
 
 **测试只增不减**：修复缺陷时请补充回归测试，新增能力时请附带对应单测覆盖。完整的测试分层与一致性校验脚本编写方式见 [测试体系总览](docs/atlas/07-testing/README.md)。
 
@@ -319,6 +326,7 @@ PR 提交后会自动运行构建、测试、契约漂移、文档与安全扫�
 当改动影响对外行为、配置项、命令行参数、API 或部署方式时，请在同一 PR 中同步更新对应文档：
 
 - 写作分层、文首三行格式、版本号口径、截图要求与归档规则统一以 [`docs/DOCS-STYLE.md`](docs/DOCS-STYLE.md) 为准。
+- 先改双语 [README](README.md)，再执行 [README Sync 工作流](.github/workflows/readme-sync.yml) 的英文和中文提取步骤（含尾部导航）。将生成的 `README.en.md` 和 `README.zh.md` 一并提交，合入前 CI 就会校验切片是否一致。
 - 新增对外文档必须在 [`docs/README.md`](docs/README.md) 建立入口链接，避免产生无法触达的孤儿文档。
 - 一次性调研、报告或历史复盘请放入 `docs/archive/`，不要直接新增在仓库根目录。
 - 提交前运行 `npm run test:docs` 确认文档检查全部通过。
@@ -327,7 +335,7 @@ PR 提交后会自动运行构建、测试、契约漂移、文档与安全扫�
 
 1. 从最新 `develop` 切出分支完成修改与自测，确认每个提交均包含 `Signed-off-by`。
 2. 推送分支并向 `develop` 发起 Pull Request（不要直接指向 `main`）。
-3. 完整填写 PR 模板，在「测试与验证」中给出实际执行的命令与结果摘要。
+3. 完整填写 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)，在「测试与验证」中列出实际执行的命令、结果和未覆盖的集成或浏览器路径。
 4. 等待 CI 全部通过，如有失败先对照上文排查并修正。
 5. 及时响应维护者评审意见；合入后删除已合并的特性分支。
 

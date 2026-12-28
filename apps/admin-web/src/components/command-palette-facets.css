@@ -1,0 +1,418 @@
+/* ============================================================================
+ * Unified Faceted Enterprise Search bar & results inside CommandPalette (⌘K).
+ *
+ * Guardrails:
+ *  - Dual-theme `--acf-*` tokens (light & dark via `[data-theme='dark']`).
+ *  - ZERO `transition: all`; every transition explicitly declares
+ *    `transition-property` (color/background/border only, no layout props).
+ *  - Full `@media (prefers-reduced-motion: reduce)` degradation.
+ * ============================================================================ */
+
+:root {
+  --acf-facet-bar-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface-raised, #f1f5f9) 48%,
+    var(--acf-color-surface, #ffffff)
+  );
+  --acf-facet-chip-bg: var(--acf-color-surface, #ffffff);
+  --acf-facet-chip-border: var(--acf-color-border, #e2e8f0);
+  --acf-facet-chip-ink: var(--acf-color-text-secondary, #475569);
+  --acf-facet-chip-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-primary, #175cd3) 7%,
+    var(--acf-color-surface, #ffffff)
+  );
+  --acf-facet-chip-hover-border: color-mix(
+    in srgb,
+    var(--acf-color-primary, #175cd3) 34%,
+    var(--acf-color-border, #e2e8f0)
+  );
+  --acf-facet-chip-active-bg: color-mix(
+    in srgb,
+    var(--acf-color-primary, #175cd3) 13%,
+    var(--acf-color-surface, #ffffff)
+  );
+  --acf-facet-chip-active-border: var(--acf-color-primary, #175cd3);
+  --acf-facet-chip-active-ink: var(--acf-color-primary, #175cd3);
+  --acf-facet-count-bg: var(--acf-color-surface-raised, #f1f5f9);
+  --acf-facet-count-ink: var(--acf-color-text-secondary, #475569);
+  --acf-facet-count-active-bg: color-mix(
+    in srgb,
+    var(--acf-color-primary, #175cd3) 18%,
+    transparent
+  );
+  --acf-facet-count-active-ink: var(--acf-color-primary, #175cd3);
+  --acf-facet-help-bg: var(--acf-color-surface-raised, #f8fafc);
+  --acf-facet-tag-bg: var(--acf-color-surface-raised, #f1f5f9);
+  --acf-facet-tag-ink: var(--acf-color-text-secondary, #475569);
+  --acf-facet-degraded-bg: var(--acf-color-warning-bg, #fffbeb);
+  --acf-facet-degraded-border: var(--acf-color-warning-border, #fcd34d);
+  --acf-facet-degraded-ink: var(--acf-color-warning-text, #92400e);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-facet-bar-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface-raised, #1a1e2f) 62%,
+    var(--acf-color-surface, #0f172a)
+  );
+  --acf-facet-chip-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface, #0f172a) 78%,
+    var(--acf-color-surface-raised, #1a1e2f)
+  );
+  --acf-facet-chip-border: var(--acf-color-border, #334155);
+  --acf-facet-chip-ink: var(--acf-color-text-secondary, #cbd5e1);
+  --acf-facet-chip-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-info, #60a5fa) 14%,
+    var(--acf-color-surface-raised, #1a1e2f)
+  );
+  --acf-facet-chip-hover-border: color-mix(
+    in srgb,
+    var(--acf-color-info, #60a5fa) 48%,
+    var(--acf-color-border, #334155)
+  );
+  --acf-facet-chip-active-bg: color-mix(
+    in srgb,
+    var(--acf-color-info, #60a5fa) 22%,
+    var(--acf-color-surface, #0f172a)
+  );
+  --acf-facet-chip-active-border: var(--acf-color-info, #60a5fa);
+  --acf-facet-chip-active-ink: #93c5fd;
+  --acf-facet-count-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface-raised, #1e293b) 88%,
+    var(--acf-color-border, #334155)
+  );
+  --acf-facet-count-ink: var(--acf-color-text-secondary, #cbd5e1);
+  --acf-facet-count-active-bg: color-mix(
+    in srgb,
+    var(--acf-color-info, #60a5fa) 26%,
+    transparent
+  );
+  --acf-facet-count-active-ink: #bfdbfe;
+  --acf-facet-help-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface-raised, #1a1e2f) 88%,
+    var(--acf-color-surface, #0f172a)
+  );
+  --acf-facet-tag-bg: color-mix(
+    in srgb,
+    var(--acf-color-surface-raised, #1e293b) 88%,
+    var(--acf-color-border, #334155)
+  );
+  --acf-facet-tag-ink: var(--acf-color-text-secondary, #cbd5e1);
+  --acf-facet-degraded-bg: color-mix(
+    in srgb,
+    var(--acf-color-warning-bg, #451a03) 72%,
+    transparent
+  );
+  --acf-facet-degraded-border: var(--acf-color-warning-border, #b45309);
+  --acf-facet-degraded-ink: var(--acf-color-warning-text, #fcd34d);
+}
+
+/* ── Facet chip strip directly below the search input ──────────────────────── */
+
+.acf-palette-facet-bar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  max-height: 30dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+  padding: 7px 2px 8px;
+  border-bottom: 1px solid var(--acf-color-border, #e2e8f0);
+  background: var(--acf-facet-bar-bg);
+}
+
+.acf-palette-facet-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 3px;
+  scroll-padding-inline: 3px;
+  scrollbar-width: thin;
+}
+
+.acf-palette-facet-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  flex: none;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--acf-facet-chip-border);
+  background: var(--acf-facet-chip-bg);
+  color: var(--acf-facet-chip-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition-property: background-color, border-color, color;
+  transition-duration: 120ms;
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-palette-facet-chip:hover {
+  background: var(--acf-facet-chip-hover-bg);
+  border-color: var(--acf-facet-chip-hover-border);
+  color: var(--acf-color-text, #0f172a);
+}
+
+.acf-palette-facet-chip:focus-visible {
+  outline: 2px solid var(--acf-facet-chip-active-border);
+  outline-offset: 1px;
+}
+
+.acf-palette-facet-chip--active {
+  background: var(--acf-facet-chip-active-bg);
+  border-color: var(--acf-facet-chip-active-border);
+  color: var(--acf-facet-chip-active-ink);
+  font-weight: 600;
+}
+
+.acf-palette-facet-chip--active:hover {
+  background: var(--acf-facet-chip-active-bg);
+  border-color: var(--acf-facet-chip-active-border);
+  color: var(--acf-facet-chip-active-ink);
+}
+
+.acf-palette-facet-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+}
+
+.acf-palette-facet-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--acf-facet-count-bg);
+  color: var(--acf-facet-count-ink);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-palette-facet-chip--active .acf-palette-facet-count {
+  background: var(--acf-facet-count-active-bg);
+  color: var(--acf-facet-count-active-ink);
+}
+
+.acf-palette-facet-count--zero {
+  opacity: 0.55;
+}
+
+.acf-palette-facet-tools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.acf-palette-facet-util-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--acf-color-text-tertiary, #5b6879);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: 120ms;
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-palette-facet-util-btn:hover,
+.acf-palette-facet-util-btn--open {
+  background: var(--acf-facet-chip-hover-bg);
+  border-color: var(--acf-facet-chip-border);
+  color: var(--acf-color-text, #0f172a);
+}
+
+/* ── Expandable syntax helper tray ─────────────────────────────────────────── */
+
+.acf-palette-facet-help {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--acf-facet-chip-border);
+  background: var(--acf-facet-help-bg);
+}
+
+.acf-palette-facet-example {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--acf-facet-chip-border);
+  background: var(--acf-facet-chip-bg);
+  color: var(--acf-facet-chip-ink);
+  font-size: 11px;
+  cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: 120ms;
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-palette-facet-example:hover {
+  background: var(--acf-facet-chip-hover-bg);
+  border-color: var(--acf-facet-chip-hover-border);
+  color: var(--acf-color-text, #0f172a);
+}
+
+.acf-palette-facet-example code {
+  font-family: var(--acf-font-family-mono, monospace);
+  font-size: 10.5px;
+  color: var(--acf-facet-chip-active-ink);
+}
+
+/* ── Degraded kinds banner ─────────────────────────────────────────────────── */
+
+.acf-palette-facet-degraded {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--acf-facet-degraded-border);
+  background: var(--acf-facet-degraded-bg);
+  color: var(--acf-facet-degraded-ink);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* ── Unified faceted hit rows ──────────────────────────────────────────────── */
+
+.acf-palette-faceted-head-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.acf-palette-faceted-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--acf-color-text, #0f172a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-palette-faceted-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--acf-facet-chip-border);
+  background: var(--acf-facet-count-bg);
+  color: var(--acf-facet-count-ink);
+}
+
+.acf-palette-faceted-kind-badge--session {
+  background: var(--acf-color-info-bg, #eff6ff);
+  border-color: var(--acf-color-info-border, #bfdbfe);
+  color: var(--acf-color-info-text, #1d4ed8);
+}
+
+.acf-palette-faceted-kind-badge--sop {
+  background: var(--acf-color-success-bg, #ecfdf5);
+  border-color: var(--acf-color-success-border, #a7f3d0);
+  color: var(--acf-color-success-text, #15803d);
+}
+
+.acf-palette-faceted-kind-badge--kb {
+  background: color-mix(in srgb, var(--acf-color-primary, #175cd3) 10%, transparent);
+  border-color: color-mix(in srgb, var(--acf-color-primary, #175cd3) 28%, transparent);
+  color: var(--acf-color-primary, #175cd3);
+}
+
+.acf-palette-faceted-kind-badge--task {
+  background: var(--acf-color-warning-bg, #fffbeb);
+  border-color: var(--acf-color-warning-border, #fcd34d);
+  color: var(--acf-color-warning-text, #92400e);
+}
+
+.acf-palette-faceted-kind-badge--employee {
+  background: color-mix(in srgb, var(--acf-color-info, #3b82f6) 14%, transparent);
+  border-color: color-mix(in srgb, var(--acf-color-info, #3b82f6) 32%, transparent);
+  color: var(--acf-color-info-text, #1d4ed8);
+}
+
+.acf-palette-faceted-kind-badge--artifact {
+  background: var(--acf-color-neutral-bg, #f1f5f9);
+  border-color: var(--acf-color-neutral-border, #cbd5e1);
+  color: var(--acf-color-neutral-text, #475569);
+}
+
+.acf-palette-faceted-snippet {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--acf-color-text-secondary, #475569);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-palette-faceted-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--acf-color-text-tertiary, #5b6879);
+}
+
+.acf-palette-faceted-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--acf-facet-tag-bg);
+  color: var(--acf-facet-tag-ink);
+  font-size: 10px;
+}
+
+/* ── Reduced motion ────────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-palette-facet-chip,
+  .acf-palette-facet-util-btn,
+  .acf-palette-facet-example {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

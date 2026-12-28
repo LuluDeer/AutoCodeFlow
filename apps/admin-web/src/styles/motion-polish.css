@@ -1,0 +1,669 @@
+/* ============================================================================
+ * AutoCodeFlow Site-Wide Motion & Visual Polish System (UX-MOTION-1)
+ *
+ * Layer: loaded after console-lists-v5.css in src/main.tsx.
+ * Design discipline:
+ *  - Explicit non-layout transition properties only (NEVER `transition: all`,
+ *    NEVER left/top/right/bottom/inset/width/height/margin/padding/flex/grid).
+ *  - Preserves R16 P1 `.ant-tooltip` transform exemption (never re-enables
+ *    `transform` transition on `.ant-tooltip`).
+ *  - Full light + dark dual-theme parity via --acf-* / --cx-* custom properties
+ *    and `color-mix()` (zero hardcoded light-only opaque backgrounds).
+ *  - Preserves WCAG AA/AAA contrast on primary buttons and focus rings.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade for every
+ *    keyframe animation and micro-interaction.
+ * ============================================================================ */
+
+:root {
+  /* ── Unified Motion Scale ─────────────────────────────────────────────── */
+  --acf-motion-instant: 90ms;
+  --acf-motion-micro: 130ms;
+  --acf-motion-fast: 165ms;
+  --acf-motion-base: 220ms;
+  --acf-motion-panel: 280ms;
+  --acf-motion-gentle: 340ms;
+  --acf-motion-stagger-step: 28ms;
+  --acf-motion-shimmer-dur: 1.65s;
+  --acf-motion-breathe-dur: 2.2s;
+
+  /* ── Easing Curves ────────────────────────────────────────────────────── */
+  --acf-ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --acf-ease-spring: cubic-bezier(0.34, 1.38, 0.64, 1);
+  --acf-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --acf-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── Dual-Theme Polish Tokens (Light) ─────────────────────────────────── */
+  --acf-polish-shimmer-base: color-mix(in srgb, var(--acf-color-surface-raised) 88%, var(--acf-color-border));
+  --acf-polish-shimmer-mid: color-mix(in srgb, var(--acf-color-surface) 78%, var(--acf-color-surface-raised));
+  --acf-polish-focus-halo: color-mix(in srgb, var(--acf-color-focus-ring) 20%, transparent);
+  --acf-polish-card-hover-border: color-mix(in srgb, var(--acf-color-primary) 24%, var(--acf-color-border-strong));
+  --acf-polish-card-hover-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.09), 0 12px 28px -14px rgba(15, 23, 42, 0.14);
+  --acf-polish-cta-hover-shadow: 0 4px 12px -3px color-mix(in srgb, var(--acf-color-primary) 42%, transparent);
+  --acf-polish-overlay-border: color-mix(in srgb, var(--acf-color-border-strong) 65%, transparent);
+  --acf-polish-overlay-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.2), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --acf-polish-glass-bg: color-mix(in srgb, var(--acf-color-surface) 84%, transparent);
+  --acf-polish-glass-border: color-mix(in srgb, var(--acf-color-border-strong) 70%, transparent);
+  --acf-polish-glass-blur: 12px;
+  --acf-polish-rim-highlight: rgba(255, 255, 255, 0.65);
+
+  /* ── Status Breathing Ring Tokens (Light) ─────────────────────────────── */
+  --acf-breathe-info-ring: color-mix(in srgb, var(--acf-color-info) 30%, transparent);
+  --acf-breathe-success-ring: color-mix(in srgb, var(--acf-color-success) 28%, transparent);
+  --acf-breathe-warning-ring: color-mix(in srgb, var(--acf-color-warning) 30%, transparent);
+  --acf-breathe-danger-ring: color-mix(in srgb, var(--acf-color-danger) 30%, transparent);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  /* ── Dual-Theme Polish Tokens (Dark) ──────────────────────────────────── */
+  --acf-polish-shimmer-base: color-mix(in srgb, var(--acf-color-surface-raised) 86%, var(--acf-color-surface));
+  --acf-polish-shimmer-mid: color-mix(in srgb, var(--acf-color-border) 62%, var(--acf-color-surface-raised));
+  --acf-polish-focus-halo: color-mix(in srgb, var(--acf-color-focus-ring) 28%, transparent);
+  --acf-polish-card-hover-border: color-mix(in srgb, var(--acf-color-link) 34%, var(--acf-color-border-strong));
+  --acf-polish-card-hover-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(148, 163, 184, 0.14);
+  --acf-polish-cta-hover-shadow: 0 4px 16px -2px color-mix(in srgb, var(--acf-color-link) 36%, transparent);
+  --acf-polish-overlay-border: color-mix(in srgb, var(--acf-color-border-strong) 78%, transparent);
+  --acf-polish-overlay-shadow: 0 16px 42px -10px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(148, 163, 184, 0.14);
+  --acf-polish-glass-bg: color-mix(in srgb, var(--acf-color-surface) 78%, transparent);
+  --acf-polish-glass-border: color-mix(in srgb, var(--acf-color-border-strong) 78%, transparent);
+  --acf-polish-glass-blur: 14px;
+  --acf-polish-rim-highlight: rgba(255, 255, 255, 0.06);
+
+  /* ── Status Breathing Ring Tokens (Dark) ──────────────────────────────── */
+  --acf-breathe-info-ring: color-mix(in srgb, var(--acf-color-info) 36%, transparent);
+  --acf-breathe-success-ring: color-mix(in srgb, var(--acf-color-success) 34%, transparent);
+  --acf-breathe-warning-ring: color-mix(in srgb, var(--acf-color-warning) 36%, transparent);
+  --acf-breathe-danger-ring: color-mix(in srgb, var(--acf-color-danger) 36%, transparent);
+}
+
+/* ── Canonical Motion Keyframes ─────────────────────────────────────────── */
+
+@keyframes acf-motion-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-motion-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-motion-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-motion-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-motion-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes acf-motion-breathe-halo {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  70%,
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes acf-motion-breathe-glow {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(1.2);
+  }
+  50% {
+    opacity: 0.14;
+    transform: scale(2.05);
+  }
+}
+
+@keyframes acf-motion-tab-pane {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── Exported `.acf-motion-*` Utility Classes ───────────────────────────── */
+
+.acf-motion-enter {
+  animation: acf-motion-enter var(--acf-motion-base) var(--acf-ease-out-expo) backwards;
+}
+
+.acf-motion-rise {
+  animation: acf-motion-rise var(--acf-motion-base) var(--acf-ease-out-expo) backwards;
+}
+
+.acf-motion-scale-in {
+  animation: acf-motion-scale-in var(--acf-motion-fast) var(--acf-ease-out-expo) backwards;
+}
+
+.acf-motion-slide-in-right {
+  animation: acf-motion-slide-in-right var(--acf-motion-panel) var(--acf-ease-out-expo) backwards;
+}
+
+.acf-motion-stagger > * {
+  animation: acf-motion-rise var(--acf-motion-base) var(--acf-ease-out-expo) backwards;
+}
+
+.acf-motion-stagger > *:nth-child(2) { animation-delay: calc(var(--acf-motion-stagger-step) * 1); }
+.acf-motion-stagger > *:nth-child(3) { animation-delay: calc(var(--acf-motion-stagger-step) * 2); }
+.acf-motion-stagger > *:nth-child(4) { animation-delay: calc(var(--acf-motion-stagger-step) * 3); }
+.acf-motion-stagger > *:nth-child(5) { animation-delay: calc(var(--acf-motion-stagger-step) * 4); }
+.acf-motion-stagger > *:nth-child(6) { animation-delay: calc(var(--acf-motion-stagger-step) * 5); }
+.acf-motion-stagger > *:nth-child(7) { animation-delay: calc(var(--acf-motion-stagger-step) * 6); }
+.acf-motion-stagger > *:nth-child(n + 8) { animation-delay: calc(var(--acf-motion-stagger-step) * 7); }
+
+.acf-motion-shimmer {
+  background-color: var(--acf-polish-shimmer-base);
+  background-image: linear-gradient(
+    105deg,
+    var(--acf-polish-shimmer-base) 20%,
+    var(--acf-polish-shimmer-mid) 50%,
+    var(--acf-polish-shimmer-base) 80%
+  );
+  background-size: 220% 100%;
+  animation: acf-motion-shimmer var(--acf-motion-shimmer-dur) var(--acf-ease-in-out) infinite;
+}
+
+.acf-motion-breathe {
+  position: relative;
+  display: inline-block;
+  border-radius: 50%;
+  --acf-breathe-ring-color: var(--acf-breathe-info-ring);
+}
+
+.acf-motion-breathe::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: currentColor;
+  content: '';
+  pointer-events: none;
+  animation: acf-motion-breathe-halo var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
+}
+
+.acf-motion-breathe--info {
+  color: var(--acf-color-info);
+  --acf-breathe-ring-color: var(--acf-breathe-info-ring);
+}
+
+.acf-motion-breathe--success {
+  color: var(--acf-color-success);
+  --acf-breathe-ring-color: var(--acf-breathe-success-ring);
+}
+
+.acf-motion-breathe--warning {
+  color: var(--acf-color-warning);
+  --acf-breathe-ring-color: var(--acf-breathe-warning-ring);
+}
+
+.acf-motion-breathe--danger {
+  color: var(--acf-color-danger);
+  --acf-breathe-ring-color: var(--acf-breathe-danger-ring);
+}
+
+.acf-motion-card-lift {
+  transition-property: transform, border-color, box-shadow, background-color !important;
+  transition-duration: var(--acf-motion-fast) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.acf-motion-card-lift:hover {
+  border-color: var(--acf-polish-card-hover-border);
+  box-shadow: var(--acf-polish-card-hover-shadow);
+  transform: translateY(-2px);
+}
+
+.acf-motion-card-lift:active {
+  transform: translateY(0) scale(0.994);
+}
+
+.acf-motion-press {
+  transition-property: transform, opacity, background-color, border-color, box-shadow !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.acf-motion-press:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.acf-motion-focus-ring:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-polish-focus-halo);
+}
+
+.acf-motion-glass {
+  background: var(--acf-polish-glass-bg);
+  border: 1px solid var(--acf-polish-glass-border);
+  backdrop-filter: saturate(165%) blur(var(--acf-polish-glass-blur));
+  -webkit-backdrop-filter: saturate(165%) blur(var(--acf-polish-glass-blur));
+}
+
+/* ── 1. Skeleton Shimmer Polish (AntD Skeleton + PageSkeleton + ACF) ────── */
+
+.ant-skeleton.ant-skeleton-active .ant-skeleton-title,
+.ant-skeleton.ant-skeleton-active .ant-skeleton-paragraph > li,
+.ant-skeleton.ant-skeleton-active .ant-skeleton-avatar,
+.ant-skeleton.ant-skeleton-active .ant-skeleton-button,
+.ant-skeleton.ant-skeleton-active .ant-skeleton-input,
+.ant-skeleton.ant-skeleton-active .ant-skeleton-image,
+[data-testid='page-skeleton'] .ant-skeleton-paragraph > li {
+  border-radius: var(--acf-radius-sm);
+  background: linear-gradient(
+    105deg,
+    var(--acf-polish-shimmer-base) 20%,
+    var(--acf-polish-shimmer-mid) 50%,
+    var(--acf-polish-shimmer-base) 80%
+  ) !important;
+  background-size: 220% 100% !important;
+  animation: acf-motion-shimmer var(--acf-motion-shimmer-dur) var(--acf-ease-in-out) infinite !important;
+}
+
+.acf-skeleton,
+.acf-skeleton-line,
+.acf-skeleton-block,
+.acf-table-loading-cell {
+  background: linear-gradient(
+    105deg,
+    var(--acf-polish-shimmer-base) 20%,
+    var(--acf-polish-shimmer-mid) 50%,
+    var(--acf-polish-shimmer-base) 80%
+  );
+  background-size: 220% 100%;
+  animation: acf-motion-shimmer var(--acf-motion-shimmer-dur) var(--acf-ease-in-out) infinite;
+}
+
+/* ── 2. Status Breathing Dots (AntD Badge + Console Status Dots) ────────── */
+
+.ant-badge .ant-badge-status-processing {
+  position: relative;
+  --acf-breathe-ring-color: var(--acf-breathe-info-ring);
+  animation: none;
+}
+
+.ant-badge .ant-badge-status-processing::after {
+  animation: acf-motion-breathe-halo var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
+}
+
+.cx-dot--live,
+.cx-dot--warn,
+.cx-dot--danger {
+  position: relative;
+  animation: none;
+}
+
+.cx-dot--live {
+  --acf-breathe-ring-color: var(--acf-breathe-success-ring);
+}
+
+.cx-dot--warn {
+  --acf-breathe-ring-color: var(--acf-breathe-warning-ring);
+}
+
+.cx-dot--danger {
+  --acf-breathe-ring-color: var(--acf-breathe-danger-ring);
+}
+
+.cx-dot--live::after,
+.cx-dot--warn::after,
+.cx-dot--danger::after {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background-color: var(--acf-breathe-ring-color, var(--acf-breathe-info-ring));
+  content: '';
+  pointer-events: none;
+  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur) var(--acf-ease-out-expo) infinite;
+}
+
+/* ── 3. Card Hover & Interactive Surface Polish ─────────────────────────── */
+
+.ant-card {
+  transition-property: border-color, box-shadow, transform, background-color !important;
+  transition-duration: var(--acf-motion-fast) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.ant-card.ant-card-hoverable:hover,
+.ant-card[role='button']:hover,
+.ant-card.clickable:hover,
+.ant-card.interactive:hover,
+.acf-kpi-card:hover,
+.kpi-card-modern:hover {
+  border-color: var(--acf-polish-card-hover-border) !important;
+  box-shadow: var(--acf-polish-card-hover-shadow) !important;
+  transform: translateY(-2px);
+}
+
+.ant-card.ant-card-hoverable:active,
+.ant-card[role='button']:active,
+.ant-card.clickable:active,
+.ant-card.interactive:active,
+.acf-kpi-card:active,
+.kpi-card-modern:active {
+  transform: translateY(0) scale(0.995);
+  box-shadow: var(--acf-shadow-1) !important;
+}
+
+.cx-kpi {
+  transition-property: transform, border-color, box-shadow, background-color !important;
+  transition-duration: var(--acf-motion-fast) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.cx-kpi:hover {
+  border-color: var(--acf-polish-card-hover-border);
+  box-shadow: var(--acf-polish-card-hover-shadow);
+  transform: translateY(-2px);
+}
+
+.cx-card {
+  transition-property: border-color, box-shadow, background-color !important;
+  transition-duration: var(--acf-motion-base) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.cx-action-row {
+  transition-property: background-color, border-color, color, transform !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.cx-action-row > :last-child {
+  transition-property: transform, color, opacity !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.cx-action-row:hover > :last-child {
+  transform: translateX(3px);
+}
+
+.cx-action-row:active {
+  transform: scale(0.997);
+}
+
+/* ── 4. Button Tactile Feedback (Contrast-Safe, Primary Fill Untouched) ─── */
+
+.ant-btn:not(:disabled):not(.ant-btn-disabled) {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):hover {
+  box-shadow: var(--acf-polish-cta-hover-shadow);
+}
+
+.ant-btn:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-link):active {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+.ant-btn-icon-only:not(:disabled):not(.ant-btn-disabled):active {
+  transform: scale(0.94);
+}
+
+.ant-layout-header .ant-btn-text:not(:disabled):hover {
+  background-color: var(--acf-color-surface-raised);
+}
+
+.ant-segmented .ant-segmented-thumb {
+  transition-property: transform, opacity, background-color, box-shadow !important;
+  transition-duration: var(--acf-motion-fast) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.ant-tag {
+  transition-property: background-color, border-color, color, opacity, transform !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+/* ── 5. Modals, Drawers, Popovers, Dropdowns & Tabs Polish ──────────────── */
+
+.ant-modal-mask {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.ant-modal-content {
+  border: 1px solid var(--acf-polish-overlay-border);
+  box-shadow: var(--acf-polish-overlay-shadow), inset 0 1px 0 var(--acf-polish-rim-highlight) !important;
+}
+
+.ant-drawer-content {
+  border-inline-start: 1px solid var(--acf-polish-overlay-border);
+  box-shadow: var(--acf-polish-overlay-shadow) !important;
+}
+
+/* Animate inner popup surfaces only — never rc-trigger positioning wrappers
+   and never `.ant-tooltip` (R16 P1 guard). */
+.ant-popover-inner,
+.ant-dropdown .ant-dropdown-menu {
+  border: 1px solid var(--acf-polish-overlay-border);
+  box-shadow: var(--acf-polish-overlay-shadow) !important;
+  animation: acf-motion-scale-in var(--acf-motion-fast) var(--acf-ease-out-expo) backwards;
+}
+
+.ant-tabs-ink-bar {
+  transition-property: transform, opacity, background-color !important;
+  transition-duration: var(--acf-motion-fast) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.ant-tabs-tab:not(.ant-tabs-tab-disabled) {
+  transition-property: color, background-color, border-color, opacity, transform !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.ant-tabs-tab:not(.ant-tabs-tab-disabled):active {
+  transform: scale(0.985);
+}
+
+.ant-tabs-tabpane-active {
+  animation: acf-motion-tab-pane var(--acf-motion-fast) var(--acf-ease-out-expo) backwards;
+}
+
+/* ── 6. MainLayout Sider & Navigation Micro-Interactions ────────────────── */
+
+.acf-shell-menu .ant-menu-item,
+.ant-layout-sider .ant-menu-item,
+.ant-layout-sider .ant-menu-submenu-title {
+  transition-property: background-color, color, border-color, box-shadow, opacity !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.acf-shell-menu .ant-menu-item .anticon,
+.ant-layout-sider .ant-menu-item .anticon {
+  transition-property: transform, color, opacity !important;
+  transition-duration: var(--acf-motion-micro) !important;
+  transition-timing-function: var(--acf-ease-out-expo) !important;
+}
+
+.acf-shell-menu .ant-menu-item:hover .anticon,
+.ant-layout-sider .ant-menu-item:hover .anticon {
+  transform: translateX(1.5px);
+}
+
+/* ── 7. Accessible Focus Ring Refinement (Preserves WCAG AA 2px Outline) ── */
+
+.ant-btn:focus-visible,
+.ant-tabs-tab:focus-visible,
+.ant-menu-item:focus-visible,
+.ant-segmented-item:focus-visible,
+.ant-pagination-item:focus-visible,
+.cx-action-row:focus-visible,
+.acf-filter-tag:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-polish-focus-halo);
+}
+
+.ant-card[role='button']:focus-visible,
+.ant-card.clickable:focus-visible,
+.ant-card.interactive:focus-visible,
+.ant-card.ant-card-hoverable:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-polish-focus-halo), var(--acf-shadow-2) !important;
+}
+
+/* ── 8. Complete Reduced-Motion Downgrade ───────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-motion-instant: 0.01ms;
+    --acf-motion-micro: 0.01ms;
+    --acf-motion-fast: 0.01ms;
+    --acf-motion-base: 0.01ms;
+    --acf-motion-panel: 0.01ms;
+    --acf-motion-gentle: 0.01ms;
+    --acf-motion-stagger-step: 0.01ms;
+    --acf-motion-shimmer-dur: 0.01ms;
+    --acf-motion-breathe-dur: 0.01ms;
+  }
+
+  .acf-motion-enter,
+  .acf-motion-rise,
+  .acf-motion-scale-in,
+  .acf-motion-slide-in-right,
+  .acf-motion-stagger > *,
+  .acf-motion-shimmer,
+  .acf-motion-breathe,
+  .acf-motion-breathe::after,
+  .acf-skeleton,
+  .acf-skeleton-line,
+  .acf-skeleton-block,
+  .acf-table-loading-cell,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-title,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-paragraph > li,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-avatar,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-button,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-input,
+  .ant-skeleton.ant-skeleton-active .ant-skeleton-image,
+  [data-testid='page-skeleton'] .ant-skeleton-paragraph > li,
+  .ant-badge .ant-badge-status-processing,
+  .ant-badge .ant-badge-status-processing::after,
+  .cx-dot--live,
+  .cx-dot--live::after,
+  .cx-dot--warn,
+  .cx-dot--warn::after,
+  .cx-dot--danger,
+  .cx-dot--danger::after,
+  .ant-popover-inner,
+  .ant-dropdown .ant-dropdown-menu,
+  .ant-tabs-tabpane-active {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .acf-motion-breathe::after,
+  .ant-badge .ant-badge-status-processing::after,
+  .cx-dot--live::after,
+  .cx-dot--warn::after,
+  .cx-dot--danger::after {
+    opacity: 0 !important;
+    transform: none !important;
+  }
+
+  /* AntD uses translate to position the active item. Disable motion, not positioning. */
+  .ant-segmented .ant-segmented-thumb,
+  .ant-tabs-ink-bar {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .acf-motion-card-lift,
+  .acf-motion-card-lift:hover,
+  .acf-motion-card-lift:active,
+  .acf-motion-press,
+  .acf-motion-press:active:not(:disabled),
+  .ant-card,
+  .ant-card.ant-card-hoverable:hover,
+  .ant-card.ant-card-hoverable:active,
+  .ant-card[role='button']:hover,
+  .ant-card[role='button']:active,
+  .ant-card.clickable:hover,
+  .ant-card.clickable:active,
+  .ant-card.interactive:hover,
+  .ant-card.interactive:active,
+  .acf-kpi-card:hover,
+  .acf-kpi-card:active,
+  .kpi-card-modern:hover,
+  .kpi-card-modern:active,
+  .cx-kpi,
+  .cx-kpi:hover,
+  .cx-card,
+  .cx-action-row,
+  .cx-action-row:active,
+  .cx-action-row > :last-child,
+  .cx-action-row:hover > :last-child,
+  .ant-btn:not(:disabled):not(.ant-btn-disabled),
+  .ant-btn:not(:disabled):not(.ant-btn-disabled):not(.ant-btn-link):active,
+  .ant-btn-icon-only:not(:disabled):not(.ant-btn-disabled):active,
+  .ant-tag,
+  .ant-tabs-tab:not(.ant-tabs-tab-disabled),
+  .ant-tabs-tab:not(.ant-tabs-tab-disabled):active,
+  .acf-shell-menu .ant-menu-item,
+  .ant-layout-sider .ant-menu-item,
+  .ant-layout-sider .ant-menu-submenu-title,
+  .acf-shell-menu .ant-menu-item .anticon,
+  .ant-layout-sider .ant-menu-item .anticon,
+  .acf-shell-menu .ant-menu-item:hover .anticon,
+  .ant-layout-sider .ant-menu-item:hover .anticon {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    transform: none !important;
+  }
+}

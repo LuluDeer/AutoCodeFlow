@@ -1,18 +1,25 @@
 # autocodeflow-notify
 
-> **包名**：`autocodeflow-notify`（导入名：`autocodeflow_notify`） · **版本**：`0.3.5` · **许可**：`MIT` · **运行时**：Python ≥ 3.10
+> **包名**：`autocodeflow-notify`（导入名：`autocodeflow_notify`） · **版本与依赖**：[pyproject.toml](pyproject.toml) · **许可**：`MIT` · **运行时**：Python ≥ 3.10
 > AutoCodeFlow 任务脚本的多渠道告警通知库，通过控制面 `/api/notification/send` 端点投递告警。当前属仓内独立版本线，**不对外发布至公共 PyPI**（见 `scripts/version-lines.json`）。
 
 ## 安装
 
-可从仓库源码安装，或构建 wheel 上传至私有 PyPI（`apps/registry-pypi`）后安装：
+在虚拟环境中任选一种方式。源码安装从仓库根目录执行；私有 PyPI 安装要求已上传 wheel，并将示例变量 `PRIVATE_PYPI_URL` 设置为可信的私有索引地址（如 `https://pypi.example.org/simple/`）。
 
 ```bash
 # 方式一：源码可编辑安装
-pip install -e packages/autocodeflow-notify
+python -m pip install -e packages/autocodeflow-notify
+```
 
+```bash
 # 方式二：从私有 PyPI 安装
-pip install --index-url http://<registry-pypi-host>:8003/simple/ autocodeflow-notify
+python -m pip install --index-url "${PRIVATE_PYPI_URL:?请先配置私有索引}" autocodeflow-notify
+```
+
+```bash
+# 查看当前环境的版本与安装位置
+python -m pip show autocodeflow-notify
 ```
 
 ## 核心导出与特性

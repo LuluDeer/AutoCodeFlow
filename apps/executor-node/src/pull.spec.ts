@@ -6,6 +6,12 @@
  * 构造点），无法压进剩余的 29 行预算；把它们拆到独立 spec 文件属于独立重构，
  * 不在本次写域（写域仅限 pull.spec.ts 单文件）。后续应把「pull 控制面命令」与
  * 「账本并发正确性」两组用例拆出去，随后回收本豁免（基线/豁免只减不增）。
+ *
+ * W39-4 续记（同一豁免、逐条追加理由）：领取回执 `POST /executors/pull/ack` 的
+ * 3 条用例（accept 200 才发 / 回执失败不影响执行 / 拒绝领取不发）必须断言的是
+ * **pull 循环的时机**，而本文件的 accept 替身、槽位账本、admin-client 三件套正是
+ * 那句话的判据；回执模块内部的载荷形状与去重放在 pull-ack.spec.ts。本文件实测
+ * 非注释行 1107（阈值 900），仍靠本头部豁免；拆文件的账记在上一段。
  */
 jest.mock('./config', () => ({
   EXECUTOR_VERSION: '1.0.0',
@@ -61,6 +67,12 @@ jest.mock('./routes/execute', () => ({
 }));
 const pushCallback = jest.fn();
 jest.mock('./callback', () => ({ pushCallback }));
+// W39-4：领取回执（POST /executors/pull/ack）本文件只钉「pull 循环在什么时机调它
+// 一次、带什么」；回执模块内部的载荷形状/去重/失败分类由 pull-ack.spec.ts 覆盖。
+// 打桩而非打真：否则每个 accept 200 用例都会多一跳出站，把 requestMock /
+// adminPostMock 的 once 队列与调用次数断言（NETOPT-9-6 组）搅乱。
+const sendPullClaimAck = jest.fn().mockResolvedValue('sent');
+jest.mock('./pull-ack', () => ({ sendPullClaimAck }));
 const getRunningCount = jest.fn(() => Atomics.load(ledger, 0));
 // E-01-RPT: 预留计数上报——pull.ts 在模块加载时用真实 register 接线，故此处
 // 只需收集 provider（断言「上报值随预留状态跃迁」而非只断言调用关系）。
@@ -237,6 +249,79 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
     // 完成路径（entry.release）负责归还这个槽位——pull 循环侧账本仍 +1。
     expect(Atomics.load(ledger, 0)).toBe(1);
     expect(pushCallback).not.toHaveBeenCalled();
+  });
+
+  // ── W39-4（W38 遗留 A）：pull 领取回执的三个方向 ─────────────────────────
+  // ① 只有「本机已接受」（accept 200）才报；② 报失败不许影响执行；③ 拒绝领取
+  // 压根不报。回执模块内部的载荷形状/去重/状态码分类见 pull-ack.spec.ts。
+
+  it('W39-4: accept 200 后报一次领取回执（executionId / attemptSeq / 本机领取时刻）', async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack', task: {}, attemptSeq: 3 } },
+      },
+    });
+
+    await pullOnce();
+
+    expect(sendPullClaimAck).toHaveBeenCalledTimes(1);
+    expect(sendPullClaimAck).toHaveBeenCalledWith({
+      executionId: 'exec-ack',
+      attemptSeq: 3,
+      // 领取时刻取在 accept **之前**的本机毫秒时刻：中台把它落成 claimedAt 列，
+      // 宽限判据只用"过了多久"，不要求与中台时钟对齐，故只钉形态。
+      claimedAt: expect.any(Number),
+    });
+  });
+
+  it('W39-4: 回执失败不影响执行——异常被吞、仍按 claimed 处理、不补 failed 回调', async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack-boom', task: {}, attemptSeq: 1 } },
+      },
+    });
+    // 反证：回执侧真的抛了（网络失败/实现抛错都走这条），且抛在 accept 之后。
+    sendPullClaimAck.mockRejectedValueOnce(new Error('admin unreachable'));
+
+    await expect(pullOnce()).resolves.toBeUndefined();
+
+    expect(sendPullClaimAck).toHaveBeenCalledTimes(1);
+    // 执行已被本机接受：槽位仍归执行条目持有；回执是旁路，不产生 failed 回调。
+    expect(Atomics.load(ledger, 0)).toBe(1);
+    expect(pushCallback).not.toHaveBeenCalled();
+  });
+
+  it('W39-4: 拒绝领取（400/429）不发回执——只有"本机已接受"才报', async () => {
+    // 400：真失败（补 failed 回调）——中台执行行不会进入本机领取态，回执没意义。
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack-400', task: {}, attemptSeq: 0 } },
+      },
+    });
+    acceptExecution.mockReturnValueOnce({
+      status: 400,
+      payload: { error: 'bad payload' },
+    });
+    await pullOnce();
+    expect(sendPullClaimAck).not.toHaveBeenCalled();
+
+    // 429：容量账本漂移的瞬态拒绝（不回调）——同样不是「已接受」。
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack-429', task: {}, attemptSeq: 0 } },
+      },
+    });
+    acceptExecution.mockReturnValueOnce({ status: 429, payload: {} });
+    await pullOnce();
+    expect(sendPullClaimAck).not.toHaveBeenCalled();
   });
 
   it('accept 400（校验失败，真失败）：释放预留 + 维持 failed 回调语义', async () => {
@@ -1280,30 +1365,63 @@ describe('R62: pull 账本并发正确性（track/untrack 与 ±1 同落点）',
       }
     });
 
-    it('非 admin-api 出站（本地 /config/reload）不带该头', async () => {
+    it('非 admin-api 出站（本地 /config/reload）不带该头，且禁用代理/重定向并仅在令牌非空时附 Authorization', async () => {
       const axios = require('axios');
       const postSpy = jest
         .spyOn(axios, 'post')
         .mockResolvedValue({ status: 200, data: { updated_fields: [] } });
+      const savedShared = process.env.EXECUTOR_SHARED_TOKEN;
+      const savedSecret = process.env.EXECUTOR_SECRET;
       try {
+        // 1) 无令牌时：不发空的 "Bearer " 头，且强制 proxy: false, maxRedirects: 0
+        delete process.env.EXECUTOR_SHARED_TOKEN;
+        delete process.env.EXECUTOR_SECRET;
         postMock.mockResolvedValueOnce({
-          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr' } },
+          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr-notok' } },
         });
         requestMock.mockResolvedValueOnce({ data: { data: { maxConcurrentTasks: 3 } } });
 
         await pullOnce();
 
         expect(postSpy).toHaveBeenCalledTimes(1);
-        const [url, , cfg] = postSpy.mock.calls[0] as [
+        const [url1, , cfg1] = postSpy.mock.calls[0] as [
           string,
           unknown,
-          { headers: Record<string, string> },
+          { headers: Record<string, string>; proxy?: boolean; maxRedirects?: number },
         ];
         // 本地回环（执行器自己的 /config/reload），不是 admin-api。
-        expect(url).toContain('127.0.0.1');
-        expect(cfg.headers).not.toHaveProperty('x-executor-address');
-        expect(cfg.headers['Authorization']).toMatch(/^Bearer /);
+        expect(url1).toContain('127.0.0.1');
+        expect(cfg1.headers).not.toHaveProperty('x-executor-address');
+        expect(cfg1.headers).not.toHaveProperty('Authorization');
+        expect(cfg1.proxy).toBe(false);
+        expect(cfg1.maxRedirects).toBe(0);
+
+        // 2) 配置令牌后：附 Authorization: Bearer <token>，仍强制 proxy: false, maxRedirects: 0
+        resetConfigPullThrottleForTest();
+        process.env.EXECUTOR_SHARED_TOKEN = 'loopback-reload-secret';
+        postMock.mockResolvedValueOnce({
+          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr' } },
+        });
+        requestMock.mockResolvedValueOnce({ data: { data: { maxConcurrentTasks: 4 } } });
+
+        await pullOnce();
+
+        expect(postSpy).toHaveBeenCalledTimes(2);
+        const [url2, , cfg2] = postSpy.mock.calls[1] as [
+          string,
+          unknown,
+          { headers: Record<string, string>; proxy?: boolean; maxRedirects?: number },
+        ];
+        expect(url2).toContain('127.0.0.1');
+        expect(cfg2.headers).not.toHaveProperty('x-executor-address');
+        expect(cfg2.headers['Authorization']).toBe('Bearer loopback-reload-secret');
+        expect(cfg2.proxy).toBe(false);
+        expect(cfg2.maxRedirects).toBe(0);
       } finally {
+        if (savedShared === undefined) delete process.env.EXECUTOR_SHARED_TOKEN;
+        else process.env.EXECUTOR_SHARED_TOKEN = savedShared;
+        if (savedSecret === undefined) delete process.env.EXECUTOR_SECRET;
+        else process.env.EXECUTOR_SECRET = savedSecret;
         postSpy.mockRestore();
       }
     });
@@ -1353,6 +1471,178 @@ describe('R62: pull 账本并发正确性（track/untrack 与 ±1 同落点）',
         'artifacts.ts',
         'callback.ts',
       ]);
+    });
+  });
+
+  // ─── BUG-PLAT-03：Pull 模式 gitRepo 凭据闸先于 DNS 解析，不泄露 userinfo ───
+  describe('BUG-PLAT-03: Pull 模式 gitRepo 凭据脱敏拒绝', () => {
+    const dnsMod = require('node:dns') as typeof import('node:dns');
+    const { logger: pullLogger } = require('./logger') as {
+      logger: { warn: jest.Mock; info: jest.Mock };
+    };
+
+    it.each([
+      ['https user:pass + 受限 IP', { gitRepo: 'https://alice:s3cr3t@127.0.0.1/org/repo.git' }],
+      ['https user:pass + 主机名', { gitRepo: 'https://alice:s3cr3t@rebind.example/org/repo.git' }],
+      ['snake_case git_repo + token', { git_repo: 'https://s3cr3t@internal.example/org/repo.git' }],
+      ['ssh 内嵌密码', { gitRepo: 'ssh://alice:s3cr3t@169.254.169.254/org/repo.git' }],
+    ])('%s：先于 DNS 预闸被拒，日志与回调均不泄露凭据', async (_label, taskFields) => {
+      const lookupSpy = jest.spyOn(dnsMod.promises, 'lookup');
+      postMock.mockResolvedValueOnce({
+        data: {
+          code: 0,
+          message: 'ok',
+          data: { task: { executionId: 'exec-cred-pull', task: taskFields } },
+        },
+      });
+      try {
+        await pullOnce();
+        expect(lookupSpy).not.toHaveBeenCalled();
+        expect(acceptExecution).not.toHaveBeenCalled();
+        expect(sendPullClaimAck).not.toHaveBeenCalled();
+        expect(Atomics.load(ledger, 0)).toBe(0);
+        expect(reservedSlotsProvider?.()).toBe(0);
+
+        expect(pushCallback).toHaveBeenCalledTimes(1);
+        const cb = pushCallback.mock.calls[0][0] as {
+          executionId: string;
+          status: string;
+          failureReason: string;
+          errorMessage: string;
+        };
+        expect(cb).toMatchObject({
+          executionId: 'exec-cred-pull',
+          status: 'failed',
+          failureReason: 'unknown',
+        });
+        expect(cb.errorMessage).toMatch(/gitRepo 不得内嵌/);
+        expect(cb.errorMessage).not.toContain('alice');
+        expect(cb.errorMessage).not.toContain('s3cr3t');
+
+        const warnText = pullLogger.warn.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+        expect(warnText).toContain('credentialPolicy');
+        expect(warnText).not.toContain('alice');
+        expect(warnText).not.toContain('s3cr3t');
+      } finally {
+        lookupSpy.mockRestore();
+      }
+    });
+
+    it('纵深防御：畸形含 userinfo URL 落入 networkPolicy 时也不回显凭据', async () => {
+      postMock.mockResolvedValueOnce({
+        data: {
+          code: 0,
+          message: 'ok',
+          data: {
+            task: {
+              executionId: 'exec-cred-malformed',
+              task: { gitRepo: 'ssh://alice:s3cr3t@[fe80::1%eth0]/org/repo.git' },
+            },
+          },
+        },
+      });
+      await pullOnce();
+      expect(acceptExecution).not.toHaveBeenCalled();
+      expect(pushCallback).toHaveBeenCalledTimes(1);
+      const cb = pushCallback.mock.calls[0][0] as { errorMessage: string };
+      expect(cb.errorMessage).toMatch(/gitRepo URL 指向受限网络地址/);
+      expect(cb.errorMessage).not.toContain('alice');
+      expect(cb.errorMessage).not.toContain('s3cr3t');
+      const warnText = pullLogger.warn.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+      expect(warnText).not.toContain('alice');
+      expect(warnText).not.toContain('s3cr3t');
+    });
+  });
+
+  // ─── BUG-PLAT-04：409（重复领取）/ 503（停机等瞬态）不补发 failed 且保护 attemptSeq ───
+  describe('BUG-PLAT-04: accept 409 / 503 不误杀在跑任务并保护 dispatchAttemptSeq', () => {
+    const attemptSeqMod = require('./callback-attemptseq') as typeof import('./callback-attemptseq');
+    const { logger: pullLogger } = require('./logger') as {
+      logger: { warn: jest.Mock; info: jest.Mock };
+    };
+
+    it('accept 409（在跑任务重复领取）：释放预留 + warn + 不补发 failed + 不抹除/覆盖既有 attemptSeq', async () => {
+      attemptSeqMod.noteDispatchAttemptSeq('exec-409-live', 7);
+      try {
+        postMock.mockResolvedValueOnce({
+          data: {
+            code: 0,
+            message: 'ok',
+            data: {
+              task: { executionId: 'exec-409-live', attemptSeq: 8, task: {} },
+            },
+          },
+        });
+        acceptExecution.mockReturnValueOnce({
+          status: 409,
+          payload: { error: '执行已在本机领取（重复派发）' },
+        });
+
+        await pullOnce();
+
+        expect(pushCallback).not.toHaveBeenCalled();
+        expect(sendPullClaimAck).not.toHaveBeenCalled();
+        expect(Atomics.load(ledger, 0)).toBe(0);
+        expect(reservedSlotsProvider?.()).toBe(0);
+        expect(
+          pullLogger.warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('HTTP 409')),
+        ).toBe(true);
+        // 正在运行任务的 attemptSeq 必须完好保留，既未被覆盖成 8 也未被 finally 抹除
+        expect(attemptSeqMod.getDispatchAttemptSeq('exec-409-live')).toBe(7);
+      } finally {
+        attemptSeqMod.forgetDispatchAttemptSeq('exec-409-live');
+      }
+    });
+
+    it('accept 409（无既有 attemptSeq 登记，如已终态账本冲突）：不发 failed 且回收本轮新登记', async () => {
+      attemptSeqMod.forgetDispatchAttemptSeq('exec-409-finished');
+      postMock.mockResolvedValueOnce({
+        data: {
+          code: 0,
+          message: 'ok',
+          data: {
+            task: { executionId: 'exec-409-finished', attemptSeq: 3, task: {} },
+          },
+        },
+      });
+      acceptExecution.mockReturnValueOnce({
+        status: 409,
+        payload: { error: 'execution already finished in claim ledger' },
+      });
+
+      await pullOnce();
+
+      expect(pushCallback).not.toHaveBeenCalled();
+      expect(Atomics.load(ledger, 0)).toBe(0);
+      expect(attemptSeqMod.getDispatchAttemptSeq('exec-409-finished')).toBeUndefined();
+    });
+
+    it('accept 503（停机 drain / 磁盘临界）：释放预留 + warn + 不补发 failed + 回收本轮新登记', async () => {
+      attemptSeqMod.forgetDispatchAttemptSeq('exec-503-drain');
+      postMock.mockResolvedValueOnce({
+        data: {
+          code: 0,
+          message: 'ok',
+          data: {
+            task: { executionId: 'exec-503-drain', attemptSeq: 4, task: {} },
+          },
+        },
+      });
+      acceptExecution.mockReturnValueOnce({
+        status: 503,
+        payload: { error: '执行器正在停机' },
+      });
+
+      await pullOnce();
+
+      expect(pushCallback).not.toHaveBeenCalled();
+      expect(sendPullClaimAck).not.toHaveBeenCalled();
+      expect(Atomics.load(ledger, 0)).toBe(0);
+      expect(reservedSlotsProvider?.()).toBe(0);
+      expect(
+        pullLogger.warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('HTTP 503')),
+      ).toBe(true);
+      expect(attemptSeqMod.getDispatchAttemptSeq('exec-503-drain')).toBeUndefined();
     });
   });
 });

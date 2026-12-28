@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
 } from "class-validator";
 
@@ -45,6 +46,14 @@ export class ExecutorUpdateDto {
   @IsOptional()
   @IsString()
   description?: string | null;
+
+  @ApiPropertyOptional({
+    description: "管理员人工备注（≤1000 字符；显式 null 清空；不参与派发判定）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  ownerNote?: string | null;
 
   @ApiPropertyOptional({
     description: "最大并发任务数（1..10000 整数；显式 null 清除上限）",

@@ -39,6 +39,9 @@ function harness(over: Record<string, unknown> = {}) {
     ] as Array<Record<string, unknown>>,
     managerChain: [] as unknown[],
     employees: [] as unknown[],
+    // P1-1：`orchestration_node.max_attempts` 与人工重跑行数（缺省回落 1 / 0）。
+    nodeRows: [] as unknown[],
+    humanRetryRows: [] as unknown[],
     stateRows: [{ id: NODE }] as unknown[],
     writes: [] as string[],
     ...over,
@@ -47,6 +50,8 @@ function harness(over: Record<string, unknown> = {}) {
   const fakeDs = {
     query: jest.fn(async (sql: string, params?: unknown[]) => {
       if (/FROM "orchestration_node_run" WHERE/.test(sql)) return [state.node];
+      if (/FROM "orchestration_node" WHERE/.test(sql)) return state.nodeRows;
+      if (/count\(\*\)::int AS "count"/.test(sql)) return state.humanRetryRows;
       if (/FROM "orchestration_run"/.test(sql)) return [state.run];
       if (/FROM "budget_allocation"/.test(sql)) return state.reserved;
       if (/FROM "employee_node"/.test(sql)) return [state.binding];
@@ -323,6 +328,109 @@ describe("P4-B 人工干预 service（单测/内存替身）", () => {
     ).rejects.toMatchObject({
       errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
       params: expect.objectContaining({ reason: "reassign_escalation" }),
+    });
+  });
+
+  describe("P1-1 重跑记账接线", () => {
+    /** 人工配额（= max_attempts）已用完：attempt 里已经有 1 次是人点的。 */
+    function overQuota(over: Record<string, unknown> = {}) {
+      return harness({
+        nodeRows: [{ max_attempts: 1 }],
+        humanRetryRows: [{ count: 1 }],
+        node: {
+          id: NODE,
+          run_id: RUN,
+          node_id: "44444444-4444-4444-8444-444444444444",
+          state: "failed",
+          attempt: 2,
+          assigned_employee_id: EMP,
+          assigned_clone_id: null,
+          owner_user_id: 991,
+          dedupe_key: "d1",
+        },
+        ...over,
+      });
+    }
+
+    const retryInput = {
+      runId: RUN,
+      nodeRunId: NODE,
+      reason: "人工重跑",
+      idempotencyKey: "retry-plan",
+      expectedFencingToken: "7",
+      actor: admin,
+    };
+
+    it("超出人工配额且没带 rationale：409 + 稳定理由，零事务、不换发租约", async () => {
+      const { service, fakeDs, leases } = overQuota();
+      await expect(service.retry(retryInput)).rejects.toMatchObject({
+        errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
+        params: expect.objectContaining({
+          reason: "human_retry_rationale_required",
+          attempt: 2,
+          maxAttempts: 1,
+          humanRetries: 1,
+        }),
+      });
+      // 被拒时不得有任何副作用：租约不换发、事务不开启。
+      expect(leases.acquire).not.toHaveBeenCalled();
+      expect(fakeDs.transaction).not.toHaveBeenCalled();
+    });
+
+    it("超出人工配额但带 rationale：放行，并把两个计数分开回传", async () => {
+      const { service, leases } = overQuota();
+      await expect(
+        service.retry({
+          ...retryInput,
+          rationale: "上游 503 已排查，确认不是配置问题",
+        }),
+      ).resolves.toMatchObject({
+        action: "retry",
+        afterState: "created",
+        // 执行序号 2 → 3，其中人工重跑次数 1 → 2、自动 attempt 计数不变（1）。
+        attempt: 3,
+        retry: {
+          humanRetries: 2,
+          autoAttempts: 1,
+          maxAttempts: 1,
+          reason: "allowed_with_rationale",
+          requiresRationale: true,
+          delayMs: 0,
+          autoExhausted: true,
+        },
+      });
+      // 人工重跑保持立即生效（不借自动路径的退避），但租约仍照既有口径换发。
+      expect(leases.acquire).toHaveBeenCalledTimes(1);
+    });
+
+    it("配额内的人工重跑不要求理由，且不因自动额度见底被拦", async () => {
+      const { service } = harness({
+        nodeRows: [{ max_attempts: 2 }],
+        node: {
+          id: NODE,
+          run_id: RUN,
+          node_id: "44444444-4444-4444-8444-444444444444",
+          state: "failed",
+          attempt: 2,
+          assigned_employee_id: EMP,
+          assigned_clone_id: null,
+          owner_user_id: 991,
+          dedupe_key: "d1",
+        },
+      });
+      await expect(
+        service.retry({ ...retryInput, idempotencyKey: "retry-in-quota" }),
+      ).resolves.toMatchObject({
+        attempt: 3,
+        retry: {
+          humanRetries: 1,
+          autoAttempts: 2,
+          maxAttempts: 2,
+          reason: "allowed",
+          requiresRationale: false,
+          autoExhausted: true,
+        },
+      });
     });
   });
 });

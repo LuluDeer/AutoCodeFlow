@@ -83,3 +83,16 @@ export function sameOrder(a: Record<string, number>, b: Record<string, number>):
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
+
+/**
+ * R33 PERF：渲染期 `id → 会话` 索引。原实现 `renderRow` 每渲染一行都
+ * `railSessions.find(...)` 一遍（O(S) × S 行 = O(S²)）；这里一次建表 O(S)，
+ * 查找 O(1)。同 id 重复时保留第一个，与 `Array#find` 的语义一致。
+ */
+export function railSessionIndex(sessions: readonly RailSession[]): Map<string, RailSession> {
+  const index = new Map<string, RailSession>();
+  for (const session of sessions) {
+    if (!index.has(session.id)) index.set(session.id, session);
+  }
+  return index;
+}

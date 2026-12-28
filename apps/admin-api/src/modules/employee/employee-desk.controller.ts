@@ -28,6 +28,13 @@ import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeDeskService } from "./employee-desk.service";
+import { EmployeeDeskReadService } from "./employee-desk-read.service";
+import {
+  EmployeeDeskMemoriesQueryDto,
+  EmployeeDeskMemoryListDto,
+  EmployeeDeskSessionArtifactListDto,
+  EmployeeDeskSessionArtifactsQueryDto,
+} from "./dto/employee-desk-read.dto";
 import { EmployeeGrantRequestService } from "./employee-grant-request.service";
 import { EmployeeTaskBoardService } from "./employee-task-board.service";
 import { EmployeeFavoriteResponseDto } from "./dto/employee-favorite.dto";
@@ -77,6 +84,8 @@ export class EmployeeDeskController {
     private readonly grantRequests?: EmployeeGrantRequestService,
     @Optional()
     private readonly taskBoard?: EmployeeTaskBoardService,
+    @Optional()
+    private readonly deskRead?: EmployeeDeskReadService,
   ) {}
 
   @Get()
@@ -182,6 +191,33 @@ export class EmployeeDeskController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.desk.listHistory(employeeId, user, {
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  }
+
+  @Get(":employeeId/memories")
+  @ApiOperation({
+    summary: "本人可见的员工记忆（四域聚合只读面，可按 scope 收窄）",
+  })
+  @ApiOkResponse({ type: EmployeeDeskMemoryListDto })
+  listMemories(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @Query() query: EmployeeDeskMemoriesQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.deskRead!.listMemories(employeeId, user, query);
+  }
+
+  @Get("sessions/:sessionId/artifacts")
+  @ApiOperation({ summary: "本人员工会话的产物列表（只读）" })
+  @ApiOkResponse({ type: EmployeeDeskSessionArtifactListDto })
+  listSessionArtifacts(
+    @Param("sessionId", ParseUuidShapePipe) sessionId: string,
+    @Query() query: EmployeeDeskSessionArtifactsQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.deskRead!.listSessionArtifacts(sessionId, user, {
       page: query.page,
       pageSize: query.pageSize,
     });

@@ -25,6 +25,7 @@ import { CreateOrchestrationGraph1790000000243 } from "../../../migrations/17900
 import { CreateOrchestrationRun1790000000244 } from "../../../migrations/1790000000244-CreateOrchestrationRun";
 import { CreateAgentCheckpoint1790000000245 } from "../../../migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../../../migrations/1790000000246-CreateOrchestrationTraceSpan";
+import { AddOrchestrationEdgeMapping1790000000400 } from "../../../migrations/1790000000400-AddOrchestrationEdgeMapping";
 import { HttpExceptionFilter } from "../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../common/guards/roles.guard";
@@ -348,6 +349,7 @@ beforeAll(async () => {
     new CreateOrchestrationRun1790000000244(),
     new CreateAgentCheckpoint1790000000245(),
     new CreateOrchestrationTraceSpan1790000000246(),
+    new AddOrchestrationEdgeMapping1790000000400(),
   ]) {
     await migration.up(qr);
   }

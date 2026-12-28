@@ -59,16 +59,16 @@ const CONTROLLER_FILES = collectControllerFiles(SRC_ROOT_FOR_CONTROLLERS);
  * 与全路由矩阵 spec（route-authz-matrix.spec.ts）用同一发现逻辑——两处都
  * 「扫不到东西就红」，而不是各自维护一份手写清单。
  */
-const CONTROLLERS: ReadonlyArray<readonly [string, ControllerCtor]> =
+const CONTROLLERS: ReadonlyArray<readonly [string, ControllerCtor, string]> =
   CONTROLLER_FILES.flatMap((file) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require(file) as Record<string, unknown>;
-    const found: Array<readonly [string, ControllerCtor]> = [];
+    const found: Array<readonly [string, ControllerCtor, string]> = [];
     for (const key of Object.keys(mod)) {
       const candidate = mod[key];
       if (typeof candidate !== "function") continue;
       if (Reflect.getMetadata(PATH_METADATA, candidate) === undefined) continue;
-      found.push([key, candidate as ControllerCtor] as const);
+      found.push([key, candidate as ControllerCtor, file] as const);
     }
     return found;
   });
@@ -389,10 +389,16 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
   it("扫描面非空——控制器清单与装饰器常量键正确接线（防扫描器静默失效）", () => {
     // 扫描器一旦因为元数据键写错/控制器漏登记而「扫不到东西」，本 spec 会
     // 变成永真断言——先钉住规模下界。
-    // R203-A1：控制器改为磁盘发现后，同步钉住「发现到的控制器数」与
-    // 「磁盘上的控制器文件数」相等——发现逻辑失效时立刻红，而不是静默少扫。
+    // R203-A1：控制器改为磁盘发现后，钉住「**每个**控制器文件至少贡献一个
+    // @Controller 类」——某个文件发现不到附件时立刻红，而不是静默少扫。
+    // 反方向不钉等号：一个文件可以声明多个控制器（capability-installation.controller.ts
+    // 同时挂 /installations 与 /me），等号会把「合法新增」误判成扫描器失效。
     expect(CONTROLLER_FILES.length).toBeGreaterThanOrEqual(30);
-    expect(CONTROLLERS.length).toBe(CONTROLLER_FILES.length);
+    expect(CONTROLLERS.length).toBeGreaterThanOrEqual(CONTROLLER_FILES.length);
+    const filesWithController = new Set(CONTROLLERS.map(([, , file]) => file));
+    expect(CONTROLLER_FILES.filter((f) => !filesWithController.has(f))).toEqual(
+      [],
+    );
     expect(endpoints.length).toBeGreaterThanOrEqual(120);
     // 抽样确认元数据键确实能读出（POST /tasks/:id/kill 为已知写端点）
     const kill = endpoints.find((e) => e.id === "TaskController.killExecution");
@@ -639,6 +645,9 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // @WriteGuard public），其后 intake 做 sender→平台 user 绑定校验。
         // 与 ADMIN 的 POST intake 手动入口并存，不替换。
         "ImIdentityController.webhook",
+        // 统一入站触发器 webhook 接入面（@Public + @WriteGuard scope=public）：
+        // 凭触发器级 HMAC 签名或 Bearer 令牌常数时间比对鉴权，不依赖 JWT 会话。
+        "InboundTriggersController.ingest",
         // P4-E：`wait_event` 事件的机器面上报（CI 流水线 / 外部系统）。
         // 不新造令牌体系——复用既有 API Key（`acf_…`，manage 档），认证与 scope
         // 矩阵都走 `ApiKeyAuth`；@Public 是给全局 JwtAuthGuard 让路，真正的鉴权
@@ -648,6 +657,43 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // FEAT-21：任务 webhook 入站触发——per-task secret HMAC（webhook-hmac.util），
         // 与 applications/alerts webhook 同一安全范式。
         "TaskWebhookController.trigger",
+        // R38 P0-1：A2A 入站委派机器面（外部 agent / CI / 业务系统派活）。
+        // 与 P4-E gate 面同一范式：@Public 给全局 JwtAuthGuard 让路，真正的
+        // 鉴权在 A2aAuthGuard——只接受 acf_ API Key（bearer），并按
+        // api_keys.scopes 的 a2a:task:create|read|cancel 词判定。刻意**不要求**
+        // manage 档（§5.2：manage 覆盖太多写工具，外部集成方不该被授予它）。
+        // 取消走既有会话中止（AgentEventStreamService.requestAbort），不新造。
+        "A2aTaskController.create",
+        "A2aTaskController.cancel",
+        // R39 P0-2：OAuth 令牌面。调用方是**第三方服务端进程**（RFC 6749 换令牌 /
+        // RFC 7009 撤销），凭据是 client_id/client_secret + 一次性 code + PKCE
+        // verifier，既没有平台会话也没有 role ⇒ @Public + @WriteGuard scope="token"。
+        // 真正的鉴权在 AppAuthorizationsService：client 凭据常数时间比对 → 码条件消费
+        // （consumedAt IS NULL）→ 未过期 → redirect_uri 逐字节相等 → S256 → 同意行未
+        // 撤销；任一失败只回 JSON 错误，**不 302 回跳**（否则就是开放重定向）。
+        "OAuthTokenController.revoke",
+        "OAuthTokenController.token",
+        // Wave 3 W3-5：IM 审批回调，@Public + HMAC-SHA256 签名与 ±5min 时间窗校验，密钥缺失 fail-closed 503。
+        "ApprovalImController.callback",
+        // Wave 4 W4-1：OpenAI 兼容 /v1/chat/completions 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key。
+        "LlmGatewayController.chatCompletions",
+        // Wave 55：Anthropic 兼容 /v1/messages 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key（与 chatCompletions 同源鉴权）。
+        "AnthropicMessagesController.createMessage",
+        // Wave 42 GW-1：/v1/embeddings 向量透传与 chat 面同源鉴权（@Public + LlmGatewayKeyGuard）。
+        "LlmGatewayController.createEmbeddings",
+        // Wave 42 AUTO-1：个人自动化入站 webhook（@Public + @WriteGuard scope=public），
+        // 凭规则级令牌（Authorization: Bearer paw_… 或 X-Webhook-Token；库内只存
+        // sha256 + timingSafeEqual 比对）触发；规则不存在/停用/令牌错一律同一 401，
+        // 不泄露规则存在性，载荷 64KB 上限。
+        "PersonalAutomationWebhookController.receive",
+        // 沙箱执行器审计事件上报（@Public + @WriteGuard scope=token）：
+        // 执行器凭机器侧 Bearer 令牌经 SandboxPolicyAuthHelper 自证身份后落审计行。
+        "SandboxPolicyController.reportAuditEvent",
+        "ScimV2Controller.createUser",
+        "ScimV2Controller.patchUser",
+        "ScimV2Controller.createGroup",
+        "ScimV2Controller.patchGroup",
+        "ScimV2Controller.deleteGroup",
       ].sort(),
     );
   });
@@ -664,6 +710,42 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
 
     expect(ids).toEqual(
       [
+        // 多模型竞技场投票与揭盲：按竞赛运行发起人属主或 ADMIN 校验并落 'agent_arena_run:write' 证据。
+        "AgentArenaController.revealRun",
+        "AgentArenaController.voteRun",
+        // 会话附件上传/删除：服务层按会话属主或 ADMIN 校验并落写面证据。
+        "AgentAttachmentsController.remove",
+        "AgentAttachmentsController.upload",
+        // 会话诊断干跑回放：校验目标会话归属或 ADMIN 权限后落写面证据。
+        "AgentDiagnosticsController.replayDryRun",
+        // 跨会话跟进待办与有界自唤醒调度：按待办/会话属主或 ADMIN 校验并落 'agent_followup_todo' / 'agent_session_wake' 写面证据。
+        "AgentFollowupsController.cancelWake",
+        "AgentFollowupsController.createTodo",
+        "AgentFollowupsController.dismissTodo",
+        "AgentFollowupsController.handoverTodo",
+        "AgentFollowupsController.resetWakeRelay",
+        "AgentFollowupsController.scheduleWake",
+        "AgentFollowupsController.updateTodoStatus",
+        // Wave 53 会话检查点回溯：创建检查点与执行回溯均校验会话属主或 ADMIN 并落 'agent-rewind:write' 证据。
+        "AgentRewindController.createCheckpoint",
+        "AgentRewindController.executeRewind",
+        // 会话书签与批量打标签：按当前登录用户专属书签属主校验落证。
+        "AgentSessionBookmarksController.batchTag",
+        "AgentSessionBookmarksController.upsert",
+        // 会话文件夹管理：更新/删除/增删会话/更新上下文均按文件夹属主或团队管理员校验落证。
+        "AgentSessionFoldersController.addSessions",
+        "AgentSessionFoldersController.remove",
+        "AgentSessionFoldersController.removeSession",
+        "AgentSessionFoldersController.update",
+        "AgentSessionFoldersController.updateContext",
+        // 会话只读复盘分享链接创建/撤销：按会话属主或 ADMIN 校验落证。
+        "AgentSessionSharesController.create",
+        "AgentSessionSharesController.revoke",
+        // 会话结构化追问作答：校验会话发起人/参与者属主或 ADMIN 后落写面证据。
+        "AskUserController.answer",
+        // Wave 53 上下文压缩预览：更新消息置顶与应用压缩均校验会话属主或 ADMIN 并落 'compaction-preview:write' 证据。
+        "CompactionPreviewController.applyCompaction",
+        "CompactionPreviewController.updatePins",
         // P1 员工本地文件一次性访问：四条写面都先按 `申请行.userId === 当前用户`
         // 锁行（lockRequest 要求 created/bound 态 + 活跃会话 + 节点凭据），
         // create/advance 落 `employee-local-file-access:write` 证据。
@@ -673,7 +755,16 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "EmployeeLocalFileAccessController.decide",
         "EventSubscriptionController.remove",
         "EventSubscriptionController.replay",
+        // 批量重放订阅死信：同 replay 校验订阅属主或 ADMIN 并落 'event-subscription:write' 证据。
+        "EventSubscriptionController.replayAll",
         "EventSubscriptionController.update",
+        // 失败执行归因后一键发起数字员工排障会话：按任务读权限与员工有效授权校验落证。
+        "ExecutionTriageController.launchEmployee",
+        "KbSharesController.create",
+        "KbSharesController.remove",
+        "KbSharesController.restore",
+        "KbSharesController.revoke",
+        "KbSharesController.updateTtl",
         // N-02③（ADR-013 2026-10-02 温和下放）：元数据面写权限下沉
         // ExecutorController.assertCanManageMetadata（ADMIN 短路 + 所属项目
         // editor+，落证 'executor:write'）——取代原 @Roles(ADMIN) 声明。
@@ -683,11 +774,65 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // `owner_user_id = $2 AND scope='private'` 谓词（0 行 404，不泄露存在性），
         // 成功删除后由 MemoryService.deletePrivate 落 `memory:write` 证据。
         "MemoryController.remove",
+        // Wave 3：私人记忆更新条件 UPDATE（owner_user_id + scope='private'）后落 'memory:write' 证据。
+        "MemoryController.updatePrivate",
+        // Wave 3：员工目标 7 条写端点均走 EmployeeGoalService 属主/授权校验并落 'employee-goal:write' 证据。
+        "EmployeeGoalController.create",
+        "EmployeeGoalController.update",
+        "EmployeeGoalController.transition",
+        "EmployeeGoalController.addMilestone",
+        "EmployeeGoalController.updateMilestone",
+        "EmployeeGoalController.removeMilestone",
+        "EmployeeGoalController.toggleMilestone",
+        // Wave 3：知识文档更新/归档/恢复均走属主或 ADMIN 校验并在 kb-doc.service 落 'kb-doc:write' 证据。
+        "KbDocController.update",
+        "KbDocController.archive",
+        "KbDocController.restore",
+        // Wave 6 W6-8：文档复审改期/复审/延后均按「复审负责人本人或 ADMIN」校验，
+        // 成功后由 KbDocReviewService 落 'kb-doc-review:write' 证据。
+        "KbDocReviewController.update",
+        "KbDocReviewController.review",
+        "KbDocReviewController.snooze",
+        // Wave 4 W4-3：预设更新/删除校验属主或 ADMIN 并落 'run-preset:write' 证据。
+        "RunPresetsController.update",
+        "RunPresetsController.remove",
+        // 提示词片段更新/删除/版本回滚：按片段属主（private 仅本人，team 需属主或 ADMIN）校验落证。
+        "PromptSnippetsController.remove",
+        "PromptSnippetsController.restoreVersion",
+        "PromptSnippetsController.update",
+        // 会话级模型偏好设置/清除：按会话属主或 ADMIN 校验后落写面证据。
+        "SessionModelPreferenceController.clearPreference",
+        "SessionModelPreferenceController.setPreference",
+        // 会话画布与置顶产物 CRUD/置顶/排序/版本回滚/晋升：按会话属主或 ADMIN 校验并落 'session_workspace:write' 证据。
+        "SessionWorkspaceController.create",
+        "SessionWorkspaceController.pin",
+        "SessionWorkspaceController.promote",
+        "SessionWorkspaceController.remove",
+        "SessionWorkspaceController.reorder",
+        "SessionWorkspaceController.restore",
+        "SessionWorkspaceController.update",
+        // Wave 55 计划卡逐步骤勾选审批与进度追踪：均校验会话写归属或 ADMIN 并落 'agent-session:write' 证据。
+        "StepDecisionsController.applyStepDecisions",
+        "StepDecisionsController.updateStepProgress",
+        // 成功后由 ShiftHandoffService 落 'shift-handoff:write' 证据。
+        // Wave 4 W4-4：资产移交 5 端点先校验发起人/接收人/属主/ADMIN，成功后落 'asset-transfer:write' 证据。
+        "AssetTransferController.preview",
+        "AssetTransferController.create",
+        "AssetTransferController.confirm",
+        "AssetTransferController.reject",
+        "AssetTransferController.cancel",
         "TaskBatchController.batchDelete",
         "TaskController.analyzeExecution",
         "TaskController.batchDelete",
         "TaskController.killExecution",
         "TaskController.remove",
+        // W40-8（r76 X-8）：改派重试是**写**面（把这次执行重投到另一台机器），
+        // 属主校验由服务层 `assertCanWriteProjectAware`（ADMIN / 属主 / 项目
+        // editor+，落 `task:write` 证）执行，其后紧跟 `assertCanOperate` 保留
+        // 执行类写面的 viewer 拒绝口径（落 `task:operate` 证）。
+        // ⚠️ 只留 assertCanOperate 会 500：ownership 要的是 'write' 证据，
+        // 而 assertCanOperate 落的是 'operate'（ADR-013）。
+        "TaskController.retryExecution",
         "TaskController.rollback",
         "TaskController.rollbackToVersion",
         "TaskController.suggestSchedule",

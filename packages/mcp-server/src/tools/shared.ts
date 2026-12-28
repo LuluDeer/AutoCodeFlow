@@ -38,14 +38,20 @@ export type ApiCall = <T = unknown>(
 export const ANALYZE_TIMEOUT_MS = 120_000;
 
 /**
- * R110（SEC-MCP-REDACT）：所有工具出参都经 `redactSensitive` 剥一层敏感键。
+ * R110（SEC-MCP-REDACT）+ BUG-PLAT-06：所有工具出参都经 `redactSensitive` 剥敏感键，
+ * 并经 `redactUrlUserInfoDeep` 打码嵌套字符串里的 URL userinfo 凭据。
  *
  * 上游（admin-api）当前是干净的（`select:false` + 响应 DTO 排除 + `maskReadSurface`，R107-A1 逐项核过），
  * 但那是**三处彼此独立的约定**；任何一处新增面时漏一次，凭据就会经这里**直接进 LLM 上下文**。
  * 这一层不替代上游，只保证「上游漏了也还在本地被拦住」。
  */
 export const JSON_CONTENT = (data: unknown) => ({
-  content: [{ type: "text" as const, text: JSON.stringify(redactSensitive(data), null, 2) }],
+  content: [
+    {
+      type: "text" as const,
+      text: JSON.stringify(redactUrlUserInfoDeep(redactSensitive(data)), null, 2),
+    },
+  ],
 });
 
 /**
@@ -67,9 +73,15 @@ export const JSON_CONTENT_VERBATIM = (data: unknown) => ({
  * （未知模板/未知应用名/缺二选一 id）发生在 handler 内部——也必须带
  * isError:true，否则 MCP 客户端会把失败当成功。结构化 JSON 负载保留
  * （如 available 列表），让 agent 同时拿到失败信号与下一步可用的取值。
+ * BUG-PLAT-06：同步经过 `redactUrlUserInfoDeep(redactSensitive(data))` 双层清洗。
  */
 export const JSON_ERROR = (data: unknown) => ({
-  content: [{ type: "text" as const, text: JSON.stringify(redactSensitive(data), null, 2) }],
+  content: [
+    {
+      type: "text" as const,
+      text: JSON.stringify(redactUrlUserInfoDeep(redactSensitive(data)), null, 2),
+    },
+  ],
   isError: true as const,
 });
 
@@ -676,4 +688,265 @@ export function taskParamsWithinLimits() {
         `(and must be JSON-serializable)`,
     },
   );
+}
+
+// ---------------------------------------------------------------------------
+// BUG-PLAT-15: Structured field-level truncation (before JSON serialization)
+// ---------------------------------------------------------------------------
+
+/** Per-field UTF-8 byte cap (64 KiB) for oversized resource/export fields. */
+export const MAX_RESPONSE_FIELD_BYTES = 64 * 1024;
+
+/** Default per-item byte cap when compacting oversized array entries (e.g. nodeRuns). */
+const MAX_ARRAY_ITEM_BYTES = 4096;
+/** Per-subfield byte cap when compacting an oversized object inside an array. */
+const MAX_ARRAY_SUBFIELD_BYTES = 1024;
+/** Essential scalar fields retained when an array entry still exceeds the item cap. */
+const ARRAY_ITEM_SUMMARY_KEYS = [
+  "id",
+  "nodeKey",
+  "nodeId",
+  "name",
+  "state",
+  "status",
+  "attempt",
+  "startedAt",
+  "finishedAt",
+  "durationMs",
+  "error",
+  "errorMessage",
+] as const;
+
+function safeJsonStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "null";
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * Slice a string so its UTF-8 encoding does not exceed `maxBytes`, without
+ * splitting UTF-16 surrogate pairs.
+ */
+export function sliceUtf8Safe(value: string, maxBytes: number): string {
+  if (maxBytes <= 0 || value.length === 0) return "";
+  // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes (surrogate pair = 2 units / 4 bytes).
+  if (value.length * 3 <= maxBytes || utf8ByteLength(value) <= maxBytes) {
+    return value;
+  }
+  let lo = 0;
+  let hi = Math.min(value.length, maxBytes);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (utf8ByteLength(value.slice(0, mid)) <= maxBytes) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  let cut = lo;
+  // Avoid ending on an unpaired high surrogate (U+D800..U+DBFF).
+  if (cut > 0) {
+    const code = value.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      cut -= 1;
+    }
+  }
+  return value.slice(0, cut);
+}
+
+export interface TruncatedStringResult {
+  readonly value: string;
+  readonly truncated: boolean;
+  readonly originalChars: number;
+}
+
+/**
+ * Redact embedded URL credentials FIRST (so credentials straddling the truncation
+ * boundary cannot leak) and cap the string to `maxBytes` UTF-8 bytes (default 64 KiB).
+ */
+export function truncateStringField(
+  value: string,
+  maxBytes: number = MAX_RESPONSE_FIELD_BYTES,
+): TruncatedStringResult {
+  const safe = redactUrlUserInfo(value);
+  const originalChars = safe.length;
+  if (safe.length * 3 <= maxBytes || utf8ByteLength(safe) <= maxBytes) {
+    return { value: safe, truncated: false, originalChars };
+  }
+  return {
+    value: sliceUtf8Safe(safe, maxBytes),
+    truncated: true,
+    originalChars,
+  };
+}
+
+export interface TruncatedJsonPreview {
+  readonly truncated: true;
+  readonly originalChars: number;
+  readonly preview: string;
+}
+
+export interface TruncatedJsonResult {
+  readonly value: unknown;
+  readonly truncated: boolean;
+  readonly originalChars: number;
+}
+
+/**
+ * Redact secrets and URL credentials FIRST, then enforce `maxBytes` (default 64 KiB)
+ * on an arbitrary JSON field before final serialization.
+ * - Strings stay strings (truncated safely at UTF-8/surrogate boundary).
+ * - Oversized objects/arrays collapse to a valid JSON `{ truncated: true, originalChars, preview }`.
+ */
+export function truncateJsonField(
+  value: unknown,
+  maxBytes: number = MAX_RESPONSE_FIELD_BYTES,
+): TruncatedJsonResult {
+  const safe = redactUrlUserInfoDeep(redactSensitive(value));
+  if (typeof safe === "string") {
+    return truncateStringField(safe, maxBytes);
+  }
+  const serialized = safeJsonStringify(safe);
+  const originalChars = serialized.length;
+  if (utf8ByteLength(serialized) <= maxBytes) {
+    return { value: safe, truncated: false, originalChars };
+  }
+  const preview: TruncatedJsonPreview = {
+    truncated: true,
+    originalChars,
+    preview: sliceUtf8Safe(serialized, maxBytes),
+  };
+  return { value: preview, truncated: true, originalChars };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function compactArrayItem(
+  item: unknown,
+  maxItemBytes: number,
+  maxSubfieldBytes: number,
+): unknown {
+  const serialized = safeJsonStringify(item);
+  if (utf8ByteLength(serialized) <= maxItemBytes) {
+    return item;
+  }
+  if (!isPlainRecord(item)) {
+    return {
+      truncated: true,
+      originalChars: serialized.length,
+      preview: sliceUtf8Safe(serialized, maxSubfieldBytes),
+    };
+  }
+  const compacted: Record<string, unknown> = {};
+  let anyFieldTruncated = false;
+  for (const [k, v] of Object.entries(item)) {
+    if (typeof v === "string") {
+      if (utf8ByteLength(v) > maxSubfieldBytes) {
+        compacted[k] = sliceUtf8Safe(v, maxSubfieldBytes);
+        anyFieldTruncated = true;
+      } else {
+        compacted[k] = v;
+      }
+    } else {
+      const subSerialized = safeJsonStringify(v);
+      if (utf8ByteLength(subSerialized) > maxSubfieldBytes) {
+        compacted[k] = {
+          truncated: true,
+          originalChars: subSerialized.length,
+          preview: sliceUtf8Safe(subSerialized, maxSubfieldBytes),
+        };
+        anyFieldTruncated = true;
+      } else {
+        compacted[k] = v;
+      }
+    }
+  }
+  if (anyFieldTruncated) {
+    compacted.truncated = true;
+  }
+  if (utf8ByteLength(safeJsonStringify(compacted)) <= maxItemBytes) {
+    return compacted;
+  }
+  // Fallback for wide objects with hundreds of small keys: retain summary scalars only.
+  const summary: Record<string, unknown> = {};
+  const scalarCap = Math.min(512, maxSubfieldBytes);
+  for (const key of ARRAY_ITEM_SUMMARY_KEYS) {
+    if (key in item && item[key] !== undefined) {
+      const v = item[key];
+      summary[key] = typeof v === "string" ? sliceUtf8Safe(v, scalarCap) : v;
+    }
+  }
+  summary.truncated = true;
+  summary.originalChars = serialized.length;
+  return summary;
+}
+
+export interface TruncatedArrayResult {
+  readonly value: unknown[];
+  readonly truncated: boolean;
+  readonly originalCount: number;
+  readonly keptCount: number;
+  readonly originalChars: number;
+}
+
+/**
+ * Redact and bound an array field (such as orchestration `nodeRuns`) to `maxBytes`
+ * UTF-8 bytes (default 64 KiB) before final JSON serialization. Oversized entries
+ * are compacted first; remaining entries are accumulated strictly within the byte budget.
+ */
+export function truncateJsonArrayField(
+  items: readonly unknown[],
+  maxBytes: number = MAX_RESPONSE_FIELD_BYTES,
+  maxItemBytes: number = MAX_ARRAY_ITEM_BYTES,
+): TruncatedArrayResult {
+  const safeRaw = redactUrlUserInfoDeep(redactSensitive(items));
+  const safeItems = Array.isArray(safeRaw) ? safeRaw : [];
+  const fullSerialized = safeJsonStringify(safeItems);
+  const originalChars = fullSerialized.length;
+  if (utf8ByteLength(fullSerialized) <= maxBytes) {
+    return {
+      value: safeItems,
+      truncated: false,
+      originalCount: safeItems.length,
+      keptCount: safeItems.length,
+      originalChars,
+    };
+  }
+
+  const effectiveItemCap = Math.min(
+    maxItemBytes,
+    Math.max(256, Math.floor(maxBytes / 2)),
+  );
+  const effectiveSubfieldCap = Math.min(
+    MAX_ARRAY_SUBFIELD_BYTES,
+    Math.max(128, Math.floor(effectiveItemCap / 4)),
+  );
+  const kept: unknown[] = [];
+  let usedBytes = 2; // "[]"
+  for (const item of safeItems) {
+    const compacted = compactArrayItem(
+      item,
+      effectiveItemCap,
+      effectiveSubfieldCap,
+    );
+    const itemBytes = utf8ByteLength(safeJsonStringify(compacted));
+    const sepBytes = kept.length > 0 ? 1 : 0; // ","
+    if (usedBytes + sepBytes + itemBytes > maxBytes) {
+      break;
+    }
+    kept.push(compacted);
+    usedBytes += sepBytes + itemBytes;
+  }
+
+  return {
+    value: kept,
+    truncated: true,
+    originalCount: safeItems.length,
+    keptCount: kept.length,
+    originalChars,
+  };
 }

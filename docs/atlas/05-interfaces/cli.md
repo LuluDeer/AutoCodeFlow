@@ -1,5 +1,5 @@
-# CLI 命令地图（acf，74 个子命令）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-11-27 · 对应代码: packages/acf-cli/src（index.ts + commands/ 14 个文件）
+# CLI 命令地图（acf，145 个子命令）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/acf-cli/src（index.ts + commands/ 44+ 个文件；含 `check-cli-doc` 统计口径 145 个子命令与完整叶节点 161 可调用动作）
 
 ## 怎么连
 
@@ -17,7 +17,7 @@
 
 优先级：CLI 选项 > 环境变量 > conf 存储。CLI 不持有 executor token；执行器面操作不在命令范围内。
 
-## 命令地图（15 个域 + config，共 74 个子命令）
+## 命令地图（按命令域分组，共 145 个子命令）
 
 ### login / config（6）
 
@@ -122,13 +122,16 @@
 | `apikey list` | 脱敏列表 | `--json` |
 | `apikey revoke <id>` | 吊销 | — |
 
-### project（2）与 sop（2）与 agent（1）
+### project（2）与 sop（4）与 agent（7）
 
-| 命令 | 作用 |
-|---|---|
-| `project list` / `project members <id>` | 项目列表 / 成员 |
-| `sop list` / `sop show <id>` | SOP 列表 / 详情 |
-| `agent sessions` | Agent 会话（`--status` 过滤） |
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `project list` / `project members <id>` | 项目列表 / 成员 | — |
+| `sop list` / `sop show <sopId>` | SOP 列表 / 详情 | `--status` `-p/-n` `--json` |
+| `sop validate <file>` / `sop pull <slug>` | 本地校验声明式 SOP / 拉取 SOP 定义到本地 | `--slug` `--expected-hash` `-o/--output` `--json` |
+| `agent sessions` | Agent 会话列表 | `--kind` `--status` `-p/-n` `--json` |
+| `agent export <sessionId>` / `agent open <sessionId>` | 导出会话 Markdown 或在浏览器打开 | `-f/--format` `-o/--output` `--json` |
+| `agent kill-switch status\|pause\|resume` | 紧急熔断开关状态查询、立即触发与恢复（ADMIN） | `--project` `--json` |
 
 ### audit（1）与 exec（1）
 
@@ -163,6 +166,191 @@
 |---|---|---|
 | `acf template list` | 列出任务模板 | `--json` |
 | `acf template use <id>` | 用模板实例化任务 | `--name` `--body '<json>'` |
+
+### employee（8）— commands/employee.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf employee list` | 我的可用数字员工（grant 门控）；`--directory` 改列已发布目录 | `--directory` `-q/--query`（仅目录，≤100）`-p/-n` 分页 `--json` |
+| `acf employee chat <employeeId> <message...>` | 向已授权员工开新会话派活 | `--title`（≤120）`--json` |
+| `acf employee ask <employeeId> [message...]` | 派活并（可选）经 SSE 实时流式收回复；无消息时读管道 stdin | `--stream` `--session <id>` `--file <path>`（可重复 ≤32KB）`--plan` `--json` |
+| `acf employee sessions <employeeId>` | 与该员工的会话历史（新→旧） | `-p/-n` 分页 `--json` |
+| `acf employee board <employeeId>` | 员工任务板工作事实（只读） | `-p/-n` 分页 `--json` |
+| `acf employee approvals` | 待审批工具调用队列（服务端当前 ADMIN-only） | `--limit` `--json` |
+| `acf employee approve <sessionId> <approvalKey>` | 批准一条待审批工具调用 | 见 `acf employee approve --help` |
+| `acf employee deny <sessionId> <approvalKey>` | 拒绝一条待审批工具调用 | 见 `acf employee deny --help` |
+
+### mcp-hub（2）— commands/mcp-hub.ts（Wave 57）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf mcp-hub list` | 列出工作区托管虚拟 MCP Hub 端点与聚合工具计数 | `--project` `--enabled` `--disabled` `--json` |
+| `acf mcp-hub inspect <slug>` | 查看指定虚拟 MCP Hub 端点的聚合工具清单（支持关键词过滤） | `-q/--query` `--json` |
+
+### roundtable（3）— commands/roundtable.ts（Wave 57）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf roundtable list` | 列出多智能体圆桌讨论会话 | `--status` `--project` `--mode` `--limit` `--json` |
+| `acf roundtable show <id>` | 查看圆桌讨论详情、参与者与发言轮次 | `--json` |
+| `acf roundtable conclude <id>` | 结束指定圆桌讨论并输出/导出最终纪要 | `-o/--out` `--note` `--json` |
+
+### doctor（1）— commands/doctor.ts（Wave 55/57）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf doctor` | 零 LLM 消耗只读控制面 7 域自检（支持 `--fix` 自愈清理） | `--checks` `--fix` `--actions` `--ttl-hours` `--dry-run` `-y/--yes` `--json` |
+| `acf doctor bundle` | 导出一致别名脱敏诊断归档包并校验 SHA-256（Wave 57） | `--checks` `--limit` `-o/--out` `--json` |
+
+### chaos（1）— commands/chaos.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf chaos llm-failover` | 多 Provider LLM 故障演练只读容灾模拟（ADMIN） | `--disable-provider` `--rate-limit-model` `--fail-on-outage` `--json` |
+
+### delivery（4）— commands/delivery.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf delivery summary` | 出站投递健康汇总（Webhook/Outbox/通知/IM/A2A） | `--hours` `--json` |
+| `acf delivery failures` | 投递失败与死信明细分页查询 | `--source` `--channel` `--endpoint` `--status-code` `--hours` `-p/-n` `--json` |
+| `acf delivery endpoints` | 按目标端点聚合的投递健康度与熔断状态 | `--hours` `--json` |
+| `acf delivery replay <ids...>` | 批量重放指定失败投递记录 | `--json` |
+
+### evidence（3）— commands/evidence.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf evidence list` | 列出合规证据包 | `--scope` `--scope-id` `--status` `-q/--keyword` `-p/-n` `--json` |
+| `acf evidence create` | 打包生成不可篡改合规证据包 | `--retention-days` `--retention-until` `--json` |
+| `acf evidence verify <id>` | 只读校验合规证据包 SHA-256 完整性 | `--json` |
+
+### gateway（1）— commands/gateway.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf gateway dry-run` | LLM 网关路由与凭据池干跑预检 | `--key-id` `--tokens` `--max-tokens` `--vision` `--tools` `--sticky-key` `--json` |
+
+### incident（3）— commands/incident.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf incident list` | 列出事件战情室记录 | `--status` `--severity` `--project` `--limit` `--json` |
+| `acf incident create` | 新建事件战情室工单 | `--severity` `--execution` `--summary` `--project` `--json` |
+| `acf incident postmortem <id>` | 导出事件复盘报告 | `-o/--out` `--json` |
+
+### maintenance（3）— commands/maintenance.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf maintenance list` | 列出维护窗口与发布冻结策略 | `--project` `--mode` `--schedule-type` `--enabled` `--disabled` `-q/--search` `-p/-n` `--json` |
+| `acf maintenance active` | 评估当前时刻生效的维护窗口 | `--project` `--tags` `--json` |
+| `acf maintenance calendar` | 未来维护窗口日历视图 | `--project` `--json` |
+
+### mcp（5）— commands/mcp.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf mcp probe [serverId]` | 主动探测托管外部 MCP 服务器健康与工具漂移 | `--json` |
+| `acf mcp tools` | 检索外部 MCP 服务器缓存工具清单 | `-q/--query` `--server` `--limit` `--read-only` `--json` |
+| `acf mcp oauth-status <id>` | 查询外部 MCP 服务器 OAuth 授权状态 | `--json` |
+| `acf mcp oauth-start <id>` | 启动外部 MCP 服务器 OAuth 授权流程 | `--redirect-uri` `--scopes` `--resource` `--json` |
+| `acf mcp oauth-revoke <id>` | 吊销外部 MCP 服务器 OAuth 令牌 | `-y/--yes` `--json` |
+
+### orch（4）— commands/orchestration.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf orch list` | 列出多智能体编排图 | `-p/-n` `--json` |
+| `acf orch export <graphId>` | 导出编排图定义 | `-o/--output` `--json` |
+| `acf orch validate <file>` | 离线校验本地编排图定义文件 | `--json` |
+| `acf orch status <runId>` | 查询编排运行实例状态 | `--json` |
+
+### pack（2）— commands/pack.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf pack list` | 列出可安装 Runbook 模板包目录 | `--category` `-q/--search` `--json` |
+| `acf pack install <slug>` | 安装（或 `--dry-run` 预演）Runbook 模板包 | `--dry-run` `--project` `--acknowledge-risk` `--collision-strategy` `--slug-prefix` `-P/--param` `--json` |
+
+### policy（1）— commands/policy.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf policy explain` | 7 层治理策略只读溯源解释（ADMIN） | `--tool` `--command` `--path` `--host` `--employee` `--project` `--session` `--executor` `--mcp-server` `--file-mode` `--capability` `--sample-text` |
+
+### profile（5）— commands/profile.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf profile list` | 列出本地 CLI 多环境配置档案 | `--json` |
+| `acf profile add <name>` | 新增或导入环境配置档案 | `-u/--url` `--auth-mode` `--token-hint` `--api-key` `--token` `--project` `--from-current` `--use` `--json` |
+| `acf profile use <name>` | 切换当前活动配置档案 | `--json` |
+| `acf profile show [name]` | 查看脱敏配置档案详情 | `--json` |
+| `acf profile remove <name>` | 删除本地配置档案 | `--json` |
+
+### replay（2）— commands/replay.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf replay export <executionId>` | 导出执行回放夹具包 | `-o/--out` `--json` |
+| `acf replay verify <fixtureFile>` | 在本地离线/在线策略下校验回放夹具 | `--offline` `--deny-tool` `--approval-tool` `--json` |
+
+### snippets（2）— commands/snippets.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf snippets list` | 分页检索企业提示词片段库 | `--scope` `-q/--query` `--category` `--slash` `-p/-n` `--json` |
+| `acf snippets render <id>` | 渲染参数化提示词片段 | `--var` `--json` |
+
+### subscriptions（2）— commands/subscriptions.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf subscriptions health [id]` | 查看事件订阅投递健康度与 24h 成功率 | `--status` `--event-type` `--json` |
+| `acf subscriptions replay-all <id>` | 批量重放指定事件订阅失败投递 | `--json` |
+
+### trigger（1）— commands/trigger.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf trigger` | 投递签名入站触发器事件（支持本地 spool 离线暂存） | `--idempotency-key` `--source` `--event-type` `--secret` `--spool` `--queue-only` `--spool-dir` `--json` |
+| `acf trigger flush` | 刷新并重投本地离线 spool 队列中的触发事件 | `--spool-dir` `--retry-failed` `--limit` `--max-attempts` |
+
+### briefing（3）— commands/wave48-ops.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf briefing` | 获取管理员运营值班简报（同文件亦导出 `exec-diff`、`arena`、`employee-preflight`） | `--hours` `--markdown` `--lang` `--json` |
+| `acf session-share create\|list\|revoke <id>` | 创建、列出或立即吊销 Agent 会话脱敏快照分享链接（3 个子命令） | `--json` |
+
+### drift（2）— commands/drift.ts（Wave 58）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf drift check` | 运行 6 维控制面配置漂移与执行器偏斜实时审计（支持保存基线文件与 CI 门禁） | `-o/--out` `--fail-on-drift` `--json` |
+| `acf drift compare` | 对比已保存的基线漂移快照与当前在线控制面或另一份快照，识别回归与配置形状差异 | `--baseline` `--current` `--baseline-label` `--current-label` `--fail-on-regression` `--json` |
+
+### shift（2）— commands/shift.ts（Wave 58）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf shift coverage` | 查看 7×24 周值班覆盖矩阵、空窗期、重叠段与员工周工时负载 | `--project` `--timezone` `--role-slot` `--json` |
+| `acf shift handoff` | 生成值班交接简报并在落盘/输出前使用常时 `timingSafeEqual` 校验 `contentSha256` | `--incoming` `--outgoing` `--project` `--hours` `--role-slot` `--note` `-o/--out` `--persist` `--json` |
+
+### trace（3）— commands/trace.ts（Wave 58）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf trace list` | 列出控制面遥测环形缓冲区中记录的 GenAI OpenTelemetry Trace | `--model` `--system` `--operation` `--status` `--session` `--limit` `--json` |
+| `acf trace show <traceId>` | 查看指定 GenAI Trace 的 Span 瀑布图、关键路径、Token 明细与费用 | `--json` |
+| `acf trace export` | 导出 OTLP/JSON Trace 并使用常时 `timingSafeEqual` 校验规范化 `payloadSha256` | `-o/--out` `--trace` `--limit` `--include-sample` `--json` |
+
+### profile-session — commands/profile-session.ts（Wave 58，单叶根命令）
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf profile-session <sessionId>` | 剖析 Agent 会话执行火焰图、工具耗时瓶颈、Token 曲线与优化建议（支持导出脱敏 Markdown 并常时校验 `profileSha256` / `markdownSha256`） | `--export` `-o/--out` `--json` |
 
 ## 常见坑
 

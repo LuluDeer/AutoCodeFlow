@@ -9,6 +9,7 @@ import PageHeader from '../../components/PageHeader';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
   DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  IconButton,
 } from '../../ui';
 import { historyV2T } from './history-texts';
 import { historyV2Bridge as bridge, historyV2ErrorMessage as errorMessage } from './history-v2-bridge';
@@ -31,7 +32,7 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
-  const [logOpen, setLogOpen] = useState(false);
+  const [logOwner, setLogOwner] = useState<string | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [logLines, setLogLines] = useState<string[]>([]);
   const [logError, setLogError] = useState<string | null>(null);
@@ -111,20 +112,21 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
     setRecords, setCursor, setHasMore, setStatus, setQuery, setSelectedId,
   });
 
-  const selected = useMemo(
-    () => records.find((record) => record.executionId === selectedId) ?? null,
-    [records, selectedId],
-  );
   const visible = useMemo(
     () => records.filter((record) => matchesRecord(record, query, status)),
     [records, query, status],
   );
+  // 筛选时从当前结果选取详情，清除条件后仍可回到原选中项。
+  const selected = visible.find((record) => record.executionId === selectedId) ?? visible[0] ?? null;
+  const visibleId = selected?.executionId ?? null;
+  const logOpen = visibleId !== null && logOwner === visibleId;
 
   useEffect(() => {
-    setLogOpen(false);
+    setLogOwner(null);
+    setLogLoading(false);
     setLogLines([]);
     setLogError(null);
-  }, [selectedId]);
+  }, [visibleId]);
 
   useEffect(() => {
     if (!active || !selected || !logOpen) return;
@@ -236,40 +238,38 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
     } catch { /* ignore */ }
   }
 
-  const detailNotice = [notice, logError].filter(Boolean).join(' · ');
+  const detailNotice = [notice, logOpen && logError].filter(Boolean).join(' · ');
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel" data-testid="history-v2-page">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col gap-4 px-6 py-5">
-        <div className="shrink-0 [&_.page-header]:border-b-0 [&_.page-header]:bg-transparent [&_.page-header]:px-0 [&_.page-header]:py-0 [&_.page-header-description]:text-ui-caption [&_.page-header-title]:text-ui-xl">
-          <PageHeader
-            icon={<History className="size-4" aria-hidden="true" />}
-            title={historyV2T('historyV2.title')}
-            description={historyV2T('historyV2.subtitle')}
-            meta={historyV2T('historyV2.count', records.length)}
-            actions={(
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={historyV2T('historyV2.more')}
-                    title={historyV2T('historyV2.more')}
-                    data-testid="history-v2-more"
-                  >
-                    <MoreHorizontal className="size-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem danger onSelect={() => setClearDialogOpen(true)} data-testid="history-v2-clear">
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    <span>{historyV2T('historyV2.clear')}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          />
-        </div>
+      <div className="@container mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col gap-4 px-6 py-5">
+        <PageHeader
+          variant="plain"
+          className="shrink-0"
+          icon={<History className="size-4" aria-hidden="true" />}
+          title={historyV2T('historyV2.title')}
+          description={historyV2T('historyV2.subtitle')}
+          meta={historyV2T('historyV2.count', visible.length)}
+          actions={(
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  label={historyV2T('historyV2.more')}
+                  data-testid="history-v2-more"
+                >
+                  <MoreHorizontal aria-hidden="true" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem danger onSelect={() => setClearDialogOpen(true)} data-testid="history-v2-clear">
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  <span>{historyV2T('historyV2.clear')}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        />
         {bridgeMissing ? <p className="text-ui-caption text-warning" role="alert">{historyV2T('historyV2.bridgeMissing')}</p> : null}
         {loadError ? (
           <div className="flex items-center justify-between gap-2 rounded-control border border-danger/25 bg-danger-soft px-3 py-2 text-ui-caption text-danger" role="alert">
@@ -278,10 +278,10 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
               onClick={() => { void load(false); }} data-testid="history-v2-retry">{historyV2T('historyV2.retry')}</Button>
           </div>
         ) : null}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(150px,42%)_minmax(0,1fr)] gap-4 @min-[650px]:grid-cols-[clamp(240px,32%,300px)_minmax(0,1fr)] @min-[650px]:grid-rows-1">
           <HistoryRail
             records={visible}
-            selectedId={selectedId}
+            selectedId={visibleId}
             query={query}
             status={status}
             busy={loading}
@@ -294,13 +294,14 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
             onClearFilters={() => { setQuery(''); setStatus('all'); }}
           />
           <HistoryDetail
+            key={visibleId}
             record={selected}
             notice={detailNotice}
             logOpen={logOpen}
             logLoading={logLoading}
             logLines={logLines}
             hasRecords={records.length > 0}
-            onToggleLog={() => setLogOpen((open) => !open)}
+            onToggleLog={() => setLogOwner(logOpen ? null : visibleId)}
             onCopy={() => { void handleCopy(); }}
             onReveal={() => { void handleReveal(); }}
             onSession={handleSession}

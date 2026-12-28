@@ -205,8 +205,23 @@ child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
       const byName = new Map(tools.map((t) => [t.name, t]));
 
       // 57 → 63（新增 6 个高杠杆工具：create_task/delete_task/list_artifacts/
-      // send_agent_message/cancel_agent_session/decide_agent_approval）。
-      const EXPECTED_TOOLS = 63;
+      // send_agent_message/cancel_agent_session/decide_agent_approval）；
+      // 63 → 67（数字员工组 employee_list/employee_chat_start/
+      // employee_sessions/employee_task_board）；
+      // 67 → 76（企业运维工具组 enterprise.ts 9 个工具）；
+      // 76 → 80（Wave 48 只读诊断与对比工具组 wave48-diagnostics.ts 4 个工具：
+      // compare_task_executions/get_ops_briefing/preflight_employee/diff_sop_versions）；
+      // 80 → 84（治理与诊断工具组 governance.ts 4 个只读工具：
+      // explain_policy/simulate_change_impact/check_maintenance_windows/get_delivery_diagnostics）；
+      // 84 → 88（Wave 55 企业巡检与晋升工具组 wave55-enterprise.ts 4 个只读工具：
+      // run_control_plane_doctor/preview_doctor_fix/preview_env_promotion/list_orchestration_blueprints）；
+      // 88 → 92（Wave 56 企业安全、错峰治理、能力权限面与 BM25 工具组 wave56-enterprise.ts 4 个只读工具：
+      // classify_shell_readonly/inspect_cron_fleet_clashes/inspect_capability_surface/search_mcp_tools_bm25）；
+      // 92 → 96（Wave 57 企业依赖拓扑、能力矩阵、沙箱预检与故障演练工具组 wave57-enterprise.ts 4 个只读工具：
+      // get_dependency_dag_graph/get_employee_skill_matrix/preflight_tool_call_sandbox/simulate_llm_failover_chaos）；
+      // 96 → 100（Wave 58 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道工具组 wave58-enterprise.ts 4 个只读工具：
+      // list_mcp_hub_profiles/list_employee_roundtables/get_kb_index_health/get_traffic_lanes_status，达成 100 工具里程碑）。
+      const EXPECTED_TOOLS = 100;
       if (tools.length !== EXPECTED_TOOLS) {
         failures.push(
           `tool count is ${tools.length}, expected ${EXPECTED_TOOLS} — if you added/removed a tool, ` +
@@ -277,7 +292,7 @@ child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
         child.kill();
         process.exit(1);
       }
-      console.log('\nMCP tool-surface guard OK: 63 tools, annotations complete, runMode enums intact.');
+      console.log(`\nMCP tool-surface guard OK: ${EXPECTED_TOOLS} tools, annotations complete, runMode enums intact.`);
     }
 
     // names list — report mode only (the guard's output should stay short/parsable)

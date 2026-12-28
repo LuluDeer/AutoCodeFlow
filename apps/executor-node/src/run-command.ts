@@ -62,6 +62,8 @@ function defaultCommandEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+const WIN32_TASKKILL_FALLBACK_MS = 2_000;
+
 /** Kill a child process and — on POSIX — its entire process group.
  *  Children are spawned detached (group leaders), so the negative pid takes
  *  down the whole tree instead of orphaning grandchildren. */
@@ -80,17 +82,48 @@ export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'S
     // terminates the direct child (grandchildren linger). taskkill /T /F walks
     // the pid tree so a killed task cannot orphan its own spawns.
     // /F is forced (no graceful path exists for console trees on Windows).
+    //
+    // P1 race fix: do NOT invoke child.kill(signal) synchronously right after
+    // spawning taskkill — TerminateProcess kills the root before taskkill
+    // snapshots the live process tree, orphaning grandchildren. Defer direct
+    // child.kill(signal) to taskkill's 'error' / non-zero 'exit' callback plus
+    // a short unref'd fallback timer in case taskkill itself stalls.
+    let directKilled = false;
+    const fallbackKill = () => {
+      if (directKilled) return;
+      directKilled = true;
+      try { child.kill(signal); } catch (_) { /* already dead */ }
+    };
     try {
       const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+      if (!killer || typeof killer.on !== 'function') {
+        fallbackKill();
+        return;
+      }
+      const fallbackTimer = setTimeout(fallbackKill, WIN32_TASKKILL_FALLBACK_MS);
+      fallbackTimer.unref?.();
+      const cancelFallback = () => clearTimeout(fallbackTimer);
+      if (typeof child.once === 'function') {
+        child.once('exit', cancelFallback);
+        child.once('close', cancelFallback);
+      }
       // W-24 同款：spawn 的失败（ENOENT/EACCES）是异步 'error' 事件，try/catch
       // 接不到；没有监听器时 EventEmitter 会抛成 uncaughtException，单个任务的
-      // 超时/abort 就能打死整个执行器。这里只防止进程崩溃，真正的兜底仍是下方
-      // 的 child.kill（taskkill 不可用时至少杀掉直接子进程）。
-      killer.on('error', () => { /* fall back to the direct kill below */ });
+      // 超时/abort 就能打死整个执行器。出错或非零退出时立即退回 direct kill。
+      killer.on('error', () => {
+        cancelFallback();
+        fallbackKill();
+      });
+      killer.on('exit', (code) => {
+        cancelFallback();
+        if (code !== 0) {
+          fallbackKill();
+        }
+      });
     } catch (_) {
-      /* taskkill unavailable — fall back to direct kill only */
+      /* taskkill unavailable synchronously — fall back to direct kill immediately */
+      fallbackKill();
     }
-    try { child.kill(signal); } catch (_) { /* already dead */ }
   }
 }
 

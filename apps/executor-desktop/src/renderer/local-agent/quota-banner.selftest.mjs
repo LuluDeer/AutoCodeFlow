@@ -162,14 +162,16 @@ dismiss.props.onClick();
 assert.equal(render(Banner, dismissProps, false), null, 'D22：本地 dismiss 后本次挂载不再渲染');
 assert.equal(byTestId(render(Banner, dismissProps), 'wb-quota-banner').length, 1, 'D22：新挂载重新出现（不持久化）');
 
-// ── ⑤ ConversationPane 接线：状态条之后、滚动区之前，与后台面板共存 ─────
+// ── ⑤ ConversationPane 接线（W2）：配额为流内行内轻提示，阈值触发不变 ─────
 const paneSrc = readFileSync(resolve(here, 'components', 'ConversationPane.tsx'), 'utf8');
 assert.match(paneSrc, /import QuotaBanner from '\.\/QuotaBanner';/, 'D22：ConversationPane 静态注入组件');
-const statusMark = paneSrc.indexOf('data-testid="wb-conversation-status-strip"');
+const scrollMark = paneSrc.indexOf('className="wb-conversation-scroll');
+const flowMark = paneSrc.indexOf('<ConversationFlowLine');
 const bannerMark = paneSrc.indexOf('<QuotaBanner usageTotal={usageTotal} contextWindow={contextWindow} />');
 const worksMark = paneSrc.indexOf('<BackgroundWorksPanel');
-const scrollMark = paneSrc.indexOf('className="wb-conversation-scroll');
-assert.ok(statusMark > 0 && bannerMark > statusMark && scrollMark > bannerMark, 'D22：提示条位于状态条之后、滚动区之前');
-assert.ok(worksMark > bannerMark && worksMark < scrollMark, 'D22：与后台工作面板共存');
+assert.ok(scrollMark > 0 && flowMark > scrollMark, 'W2：流内行位于滚动区内，不再叠顶部横幅');
+assert.ok(bannerMark > flowMark, 'W2：配额轻提示在流内行内（inlineEntries）');
+assert.ok(worksMark > bannerMark, 'W2：后台面板在展开区，与配额共存于流内');
+assert.ok(!paneSrc.includes('wb-conversation-status-strip'), 'W2：顶部状态条已移除');
 
 console.log('R13 D22 quota-banner 自检: 阈值边界/非法输入/danger 优先/zh-en/组件 aria/本地 dismiss/接线 断言通过');

@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R30 真 Electron e2e：Slash 模板插入 / /clear 清正文 + chips；
  * 设置页即时保存失败 → 错误条 → 重试真实写盘。

@@ -248,6 +248,8 @@ describeWithPg("真实 PG：发布落地事务原子性（P2.3）", () => {
       employeeRepo,
       { execute: jest.fn(async () => ({ status: "ran" as const })) } as never,
       { getStats: jest.fn(() => ({ isLeader: true })) } as never,
+      // triggerRuns 不参与 syncTriggers 路径
+      {} as never,
     );
     const failingTrigger = {
       async syncTriggers(
@@ -316,6 +318,8 @@ describeWithPg("真实 PG：发布落地事务原子性（P2.3）", () => {
       employeeRepo,
       { execute: jest.fn(async () => ({ status: "ran" as const })) } as never,
       { getStats: jest.fn(() => ({ isLeader: true })) } as never,
+      // triggerRuns 不参与 syncTriggers 路径
+      {} as never,
     );
     const audit = new AuditService(auditRepo, ds);
     const okService = new EmployeeVersionService(

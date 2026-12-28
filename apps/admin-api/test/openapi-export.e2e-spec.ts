@@ -50,7 +50,8 @@ describe("OpenAPI export (e2e)", () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    // compile 失败或超时时 app 尚未创建，保留 beforeAll 的原始错误。
+    await app?.close();
   });
 
   it("exports a deterministic openapi.json", async () => {

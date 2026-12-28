@@ -159,6 +159,15 @@ export interface AgentBudget {
   unique: true,
   where: '"reviewKey" IS NOT NULL',
 })
+// Wave 41（r77 B-1）：按交接接收人反查可见会话（与迁移 1790000000376 逐字一致）。
+@Index("IDX_agent_sessions_assigned_to_user_id", ["assignedToUserId"])
+// PERF-05（迁移 1790000000411）：按发起人时间倒序列表 & 活跃会话巡检热路径。
+@Index("idx_agent_sessions_created_by_created_at", ["createdBy", "createdAt"], {
+  where: '"createdBy" IS NOT NULL',
+})
+@Index("idx_agent_sessions_active_updated_at", ["updatedAt"], {
+  where: `"status" IN ('pending', 'running', 'waiting_input')`,
+})
 export class AgentSession {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -170,6 +179,14 @@ export class AgentSession {
   @Column({ type: "varchar", length: 64, nullable: true })
   createdBy: string | null;
 
+  /**
+   * Wave 41（r77 B-1）：会话交接接收人用户编号（`users.id`，只读可见）。
+   * NULL = 未交接；非 NULL = 接收人可只读访问该会话的详情、历史与产出物，
+   * 但写/steer/审批/再交接仍仅限原发起人与 ADMIN。
+   */
+  @Column({ type: "int", nullable: true })
+  assignedToUserId: number | null;
+
   @Column({ type: "varchar", length: 32 })
   kind: AgentSessionKind;
 
@@ -179,6 +196,22 @@ export class AgentSession {
   /** 人可读标题，用于列表展示（如「executor-03 离线排查」）。 */
   @Column({ type: "varchar", length: 255, nullable: true })
   title: string | null;
+
+  /**
+   * Wave 20（w20-session-title）：标题来源。
+   * `auto` = 模型生成；`fallback` = 首条用户文本截断；`user` = 用户手工设置
+   * （钉住，不再自动覆盖）；NULL = 尚未生成。
+   */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  titleSource: string | null;
+
+  /** Wave 20（w20-session-title）：最近一次自动生成标题的时间；用户手工设置后清空。 */
+  @Column({ type: "timestamptz", nullable: true })
+  titleGeneratedAt: Date | null;
+
+  /** Wave 20（w20-session-title）：生成标题所采纳的首轮消息序号列表。 */
+  @Column({ type: "jsonb", default: () => "'[]'::jsonb" })
+  titleMessageSeqs: number[];
 
   /**
    * 触发来源：`cron` / `event:<name>` / `user:<id>` / `agent:<sessionId>`。
@@ -351,6 +384,10 @@ export class AgentSession {
    */
   @Column({ type: "varchar", length: 255, nullable: true })
   waitingFor: string | null;
+
+  /** Wave 18（W18-core）：子代理超时截止时刻（NULL = 不设超时）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  subagentTimeoutAt: Date | null;
 
   @Column({ type: "timestamptz", nullable: true })
   startedAt: Date | null;

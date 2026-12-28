@@ -29,15 +29,15 @@ packages/mcp-server/
 - **传输：仅 stdio**（`StdioServerTransport`，JSON-RPC over stdin/stdout）。代码中无 HTTP/SSE transport——若需远程 MCP 需自行扩展。
 - **鉴权：Bearer（API Key 或用户 JWT 二选一）**——服务端按 `acf_` 前缀把 API Key 分流到 scope 校验链，其余按 JWT。环境变量：
   - `AUTOCODEFLOW_API_URL`（默认 `http://localhost:3105`）；
-  - `AUTOCODEFLOW_API_TOKEN`（**必填**，缺失直接退出 exit 1，W-07）：推荐填中台「系统设置 → API Keys」创建的 `acf_…`（可设有效期/永不过期，吊销即时生效；scope 决定可用工具，JWT-only 面 `/api-keys` `/auth` `/users` `/config` 对本包 63 个工具均不涉及）；ADMIN-only 工具（`approve_deployment` / `list_pending_approvals` 等）必须用用户 JWT；
+  - `AUTOCODEFLOW_API_TOKEN`（**必填**，缺失直接退出 exit 1，W-07）：推荐填中台「系统设置 → API Keys」创建的 `acf_…`（可设有效期/永不过期，吊销即时生效；scope 决定可用工具，JWT-only 面 `/api-keys` `/auth` `/users` `/config` 对本包 67 个工具均不涉及）；ADMIN-only 工具（`approve_deployment` / `list_pending_approvals` 等）必须用用户 JWT；
   - `AUTOCODEFLOW_API_REFRESH_TOKEN`（可选，**仅 JWT 有意义**）：401 时单飞 `POST /auth/refresh` 换发并重放一次，新 refreshToken 只存内存（BUG-14 自愈；进程重启重新注入）。API Key 无 refresh 语义，设了也不起作用。
   - **没有账号密码登录、没有 `--token` 参数、不落盘**——凭据只能经环境变量注入。
 - 每次 API 调用 30s 超时（N12）；成功响应剥掉 admin-api 全局 `{code,message,data}` 信封。unwrap 判据（WIKI-OPT-4 收紧）：对象含 `data` 键且 `code` 为**数值**即视为信封（对齐 ResponseInterceptor 的 `code` 恒为 `statusCode ?? 200`）；`message` 不再作为判据——实体自带 data+message 而无数值 code 时原样透传，不再被误解包截断成 data 值。
 - bin 入口支持 `--help` / `--version`；无参即启动 stdio server。
 
-## 工具清单（63 个，自 `src/tools.ts` + `src/tools/*.ts` 的 `server.tool()` 逐个核实；由 `scripts/mcp-tools-probe.cjs --check` 真实 stdio 握手断言）
+## 工具清单（67 个，自 `src/tools.ts` + `src/tools/*.ts` 的 `server.tool()` 逐个核实；由 `scripts/mcp-tools-probe.cjs --check` 真实 stdio 握手断言）
 
-按源文件分布（14 个源文件：`tools.ts` 20 个 + `tools/*.ts` 43 个，`grep -c "server.tool("` 逐个点算）：
+按源文件分布（14 个源文件：`tools.ts` 20 个 + `tools/*.ts` 47 个，`grep -c "server.tool("` 逐个点算）：
 
 | 源文件 | 数 | 组 |
 |---|---|---|
@@ -59,8 +59,9 @@ packages/mcp-server/
 | `tools/audit.ts` | 1 | 审计 |
 | `tools/project.ts` | 3 | 项目与成员 |
 | `tools/turnaround-tools.ts` | 6 | 协作反转：建 / 删任务、产物、Agent 消息 / 会话 / 审批 |
+| `tools/employee.ts` | 4 | 数字员工：列表/目录、开会话、会话历史、任务板 |
 
-小计校验：20 + 3 + 1 + 8 + 4 + 3 + 2 + 3 + 2 + 4 + 3 + 1 + 3 + 6 = 63。
+小计校验：20 + 3 + 1 + 8 + 4 + 3 + 2 + 3 + 2 + 4 + 3 + 1 + 3 + 6 + 4 = 67。
 | tools.ts | 1 | `tool_search` 元工具 |
 
 **任务组（21，分布在 task-definition / task-update / task-execution / task-operations / task-version / task-template）**
@@ -89,6 +90,8 @@ packages/mcp-server/
 
 **协作反转组 registerTurnaroundTools（6，tools/turnaround-tools.ts）**：`create_task` / `delete_task`（按名或 id）、`list_artifacts`（产物检索，支持多查询参数）、`send_agent_message`（向执行中的 Agent 会话注入消息）、`cancel_agent_session`、`decide_agent_approval`（Agent 请求人工确认时的裁决入口）。这组是"AI 反过来驱动平台"的入口，与 SOP/Agent 会话共用状态机。
 
+**数字员工组 registerEmployeeTools（4，tools/employee.ts）**：`employee_list`（我的员工/目录）、`employee_chat_start`（开会话派活，grant 门控）、`employee_sessions`、`employee_task_board`（只读）。
+
 **应用组 registerApplicationTools（6）**：`list_applications` `get_application` `create_application` `update_application` `delete_application` `analyze_application`（AI 健康分析）。
 
 **互斥组 registerMutexTools（4，MUTEX-01）**：`list_mutex_groups`（列可选组 + `applicationCount`，与中台应用表单下拉同源）、`create_mutex_group`（`name` / `maxConcurrentPerDevice` 1..100 / `scope` device\|global / `description`）、`update_mutex_group`（同字段部分更新，热生效）、`delete_mutex_group`（挂载中后端 409，`force:true` 才解除互斥；挂载应用经 FK SET NULL 静默解组）。**挂应用不在本组**——走 `update_application` 的 `mutexGroupId`（uuid，可空；组不存在 404）。语义：同组应用在**同一台设备上**永不并发（`maxConcurrentPerDevice` 默认 1 = 串行）；`scope=global` 时升为全平台串行（单点登录顶号类场景）。
@@ -115,7 +118,7 @@ packages/mcp-server/
 1. 在 `tools.ts` 对应 `register*Tools` 里 `server.tool("my_tool", "<描述含语义与陷阱>", { zod 参数 }, handler)`；handler 只做 `call(method, path, body)` + `JSON_CONTENT`，HTTP 细节留给注入的 `call`（可 mock 单测）。
 2. 新参数一律过 zod 并 `.describe()`；注意后端 `forbidNonWhitelisted`——不要透传 DTO 白名单外的字段（参考 `trigger_task` 无 executorId 的注释）。
 3. 在 `src/__tests__/tools.test.ts` 用 mock `call` 补断言；若涉及新 REST 端点先看 [admin-api](../01-apps/admin-api/README.md)。
-4. 新增/删除工具后同步 `src/tools/` 的分组归属与本文档工具表；跑 `node scripts/mcp-tools-probe.cjs --check` 确认工具面 63 与注解完整。
+4. 新增/删除工具后同步 `src/tools/` 的分组归属与本文档工具表；跑 `node scripts/mcp-tools-probe.cjs --check` 确认工具面 67 与注解完整。
 5. 更新 [MCP 工具地图](../05-interfaces/mcp-tools.md)。
 
 ## 相关文档

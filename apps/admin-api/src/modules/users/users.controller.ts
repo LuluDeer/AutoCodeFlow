@@ -43,6 +43,9 @@ import {
   UserOffboardResponseDto,
 } from "./dto/offboard-user.dto";
 import { UserOffboardingService } from "./user-offboarding.service";
+// W43-H：本地文件访问授权按用户聚合读面（只读）。
+import { UserLocalFileAccessService } from "./user-local-file-access.service";
+import { UserLocalFileAccessListDto } from "./dto/user-local-file-access.dto";
 // F-52（UIAUDIT P2-1）：整数主键形态管道——形态非法 400 + INVALID_VALUE_FORMAT
 // 封套（此前原生 ParseIntPipe 抛裸英文、errorCode:null，与 UUID 侧漂移）。
 import { ParseIntShapePipe } from "../../common/pipes/parse-int-shape.pipe";
@@ -65,6 +68,7 @@ export class UsersController {
     private readonly audit: AuditService,
     private readonly userOffboardingService: UserOffboardingService,
     private readonly userImportService: UserImportService,
+    private readonly localFileAccessService: UserLocalFileAccessService,
   ) {}
 
   // S11: only admins can create users
@@ -141,6 +145,27 @@ export class UsersController {
     const found = await this.usersService.findByIdOrNull(id);
     if (!found) throw new AppError("USER_NOT_VISIBLE");
     return found;
+  }
+
+  // W43-H（X-11）：本地文件访问授权按用户聚合读面。权限口径与 findOne 一致：
+  // 非 ADMIN 只能看本人；目标用户不存在同样按 USER_NOT_VISIBLE（403，H-3 隐藏存在性）。
+  @Get(":id/local-file-access")
+  @ApiOkResponse({ type: UserLocalFileAccessListDto })
+  @ApiOperation({
+    summary:
+      "查看用户的本地文件访问授权（设备凭据指纹前缀、过期时间、关联员工/会话）",
+  })
+  async localFileAccess(
+    @Param("id", ParseIntShapePipe) id: number,
+    @CurrentUser() user: AuthUser,
+  ): Promise<UserLocalFileAccessListDto> {
+    const isAdmin = user?.role === UserRole.ADMIN;
+    if (!isAdmin && user?.id !== id) {
+      throw new AppError("USER_VIEW_SELF_ONLY");
+    }
+    const found = await this.usersService.findByIdOrNull(id);
+    if (!found) throw new AppError("USER_NOT_VISIBLE");
+    return this.localFileAccessService.listForUser(id);
   }
 
   // S11+S12: admin can update any user; non-admin can only update their own profile

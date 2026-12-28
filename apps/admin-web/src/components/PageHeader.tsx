@@ -1,9 +1,7 @@
-import type { ReactNode } from 'react';
-import { Typography, Breadcrumb, Space } from 'antd';
+import type { CSSProperties, ReactNode } from 'react';
+import { Breadcrumb } from 'antd';
 import { Link } from 'react-router-dom';
 import '../styles/page-header.css';
-
-const { Title, Text } = Typography;
 
 /** UI-03：面包屑项——title 支持字符串或自定义节点；to 提供时渲染为路由链接 */
 export interface PageHeaderCrumb {
@@ -26,13 +24,27 @@ export interface PageHeaderProps {
   breadcrumb?: PageHeaderCrumb[];
 }
 
+const PAGE_TITLE_STYLE: CSSProperties = {
+  margin: 0,
+  fontSize: 22,
+  fontWeight: 600,
+  lineHeight: 1.3,
+  letterSpacing: '-0.02em',
+  color: 'var(--acf-color-text)',
+};
+
+const PAGE_DESC_STYLE: CSSProperties = {
+  margin: 0,
+  maxWidth: 780,
+  fontSize: 13,
+  lineHeight: 1.5,
+  color: 'var(--acf-color-text-secondary)',
+};
+
 /**
  * UI-03：页头标准化组件（计划书 §6.1③）。
- * 统一各页「标题 / 描述 / 操作区 / 面包屑」的排版结构，样式消费 UI-01 主题
- * 分面令牌（亮暗面跟随 theme store），替代各页硬编码的 Typography.Title 区块。
- *
- * VISUAL-REFRESH（2026-11-30）：排版尺度从内联魔法数迁至 page-header.css，
- * 组件只保留语义 className、A11Y 大纲与数据契约。
+ * 统一各页「标题 / 描述 / 操作区 / 面包屑」的排版结构，与 page-kit PageIntro
+ * 共享同一套 22px 标题 / 13px 副标题 / 8px 间距操作组排版尺度。
  */
 export default function PageHeader({ title, description, extra, breadcrumb }: PageHeaderProps) {
   const crumbItems = breadcrumb?.map((c, i) => {
@@ -48,19 +60,18 @@ export default function PageHeader({ title, description, extra, breadcrumb }: Pa
       )}
       <div className="acf-page-header-row">
         <div className="acf-page-heading">
-          {/* A11Y（2026-10-27）：页级根标题保持 level={1}，屏幕阅读器按 "h" 键跳转
-              仍落在有父节点的大纲里。视觉字号 / 字重 / 行高不再由内联样式接管，
-              统一交给 page-header.css 的 .acf-page-title（VISUAL-REFRESH 令牌）。 */}
-          <Title level={1} className="acf-page-title">
+          {/* A11Y：页级根标题保持语义 h1，屏幕阅读器按 "h" 键跳转仍落在根大纲里。 */}
+          <h1 className="acf-page-title" style={PAGE_TITLE_STYLE}>
             {title}
-          </Title>
+          </h1>
           {description != null && (
-            <Text type="secondary" className="acf-page-desc">
+            <p className="acf-page-desc" style={PAGE_DESC_STYLE}>
               {description}
-            </Text>
+            </p>
           )}
         </div>
-        {extra != null && <Space wrap className="acf-page-actions">{extra}</Space>}
+        {/* 直接排列各操作：无需给隐藏的播报节点或未渲染的条件操作留出间距。 */}
+        {extra != null && <div className="acf-page-actions">{extra}</div>}
       </div>
       {/* 分隔线：色值由 CSS var(--color-border) 跟随亮暗主题，不再由 JS 分支注入 */}
       <div className="acf-page-divider" />

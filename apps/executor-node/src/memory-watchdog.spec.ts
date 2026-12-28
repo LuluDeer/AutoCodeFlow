@@ -12,7 +12,7 @@ import * as childProcess from 'child_process';
 
 jest.mock('fs', () => {
   const actual = jest.requireActual('fs');
-  return { ...actual, readFileSync: jest.fn() };
+  return { ...actual, readFileSync: jest.fn(), readdirSync: jest.fn() };
 });
 jest.mock('child_process', () => {
   const actual = jest.requireActual('child_process');
@@ -27,6 +27,7 @@ import {
 } from './memory-watchdog';
 
 const mockReadFileSync = fs.readFileSync as unknown as jest.Mock;
+const mockReaddirSync = fs.readdirSync as unknown as jest.Mock;
 const mockExecFile = childProcess.execFile as unknown as jest.Mock;
 
 describe('startMemoryWatchdog', () => {
@@ -126,6 +127,12 @@ describe('startMemoryWatchdog', () => {
 describe('linuxProcTreeSampler (4-2)', () => {
   beforeEach(() => {
     mockReadFileSync.mockReset();
+    mockReaddirSync.mockReset();
+    mockReaddirSync.mockImplementation(() => {
+      const err = new Error('ENOENT') as NodeJS.ErrnoException;
+      err.code = 'ENOENT';
+      throw err;
+    });
   });
 
   it('汇总进程树 VmRSS（父 + 子 + 孙）', async () => {
@@ -148,6 +155,48 @@ describe('linuxProcTreeSampler (4-2)', () => {
     });
     const rss = await linuxProcTreeSampler.sampleRssBytes(100);
     expect(rss).toBe((1024 + 512 + 256 + 128) * 1024);
+  });
+
+  it('P1: iterates all <tid> directories in /proc/<pid>/task/ and deduplicates children spawned by non-main worker threads', async () => {
+    const taskDirs: Record<string, string[]> = {
+      '/proc/100/task': ['100', '105', '106', 'non-numeric'],
+      '/proc/200/task': ['200'],
+      '/proc/201/task': ['201', '205'],
+      '/proc/300/task': ['300'],
+    };
+    const files: Record<string, string> = {
+      '/proc/100/status': 'Name:\tmain\nVmRSS:\t 1000 kB\n',
+      '/proc/100/task/100/children': '200\n',
+      // Worker thread 105 spawns child 201 (and duplicates 200)
+      '/proc/100/task/105/children': '200 201\n',
+      // Worker thread 106 exited mid-scan (ENOENT on children) — must not break scan
+      '/proc/200/status': 'Name:\tc1\nVmRSS:\t 500 kB\n',
+      '/proc/200/task/200/children': '\n',
+      '/proc/201/status': 'Name:\tworker-child\nVmRSS:\t 700 kB\n',
+      '/proc/201/task/201/children': '\n',
+      // Worker thread 205 of child 201 spawns grandchild 300
+      '/proc/201/task/205/children': '300\n',
+      '/proc/300/status': 'Name:\tworker-grand\nVmRSS:\t 300 kB\n',
+      '/proc/300/task/300/children': '\n',
+    };
+    mockReaddirSync.mockImplementation((p: unknown) => {
+      const dir = String(p);
+      if (dir in taskDirs) return taskDirs[dir];
+      const err = new Error(`ENOENT: ${dir}`) as NodeJS.ErrnoException;
+      err.code = 'ENOENT';
+      throw err;
+    });
+    mockReadFileSync.mockImplementation((p: unknown) => {
+      const procPath = String(p);
+      if (procPath in files) return files[procPath];
+      const err = new Error(`ENOENT: ${procPath}`) as NodeJS.ErrnoException;
+      err.code = 'ENOENT';
+      throw err;
+    });
+
+    const rss = await linuxProcTreeSampler.sampleRssBytes(100);
+    // 1000 + 500 + 700 + 300 = 2500 kB (200 is deduped, never double-counted)
+    expect(rss).toBe(2500 * 1024);
   });
 
   it('进程已退出返回 0（不抛）', async () => {

@@ -46,4 +46,18 @@ export default {
   'costReport.export.failed': '导出失败',
   'costReport.export.truncated': '已导出前 {{limit}} 条，结果被截断',
   'costReport.export.truncatedUnknown': '导出结果被截断，请缩小筛选范围后重试',
+  // W40-12「我的用量」（USER 可见；与成本报表共用本单元，避免多拉一个 chunk）。
+  'costReport.myUsage.title': '我的用量',
+  'costReport.myUsage.description':
+    '今日已用 / 本月已用 / 剩余额度，单位 RU——与成本报表同一口径（UTC 日历日、同一金额单位）。',
+  'costReport.myUsage.employee': '选择员工',
+  'costReport.myUsage.column.item': '项目',
+  'costReport.myUsage.column.amount': '金额（RU）',
+  'costReport.myUsage.row.usedToday': '今日已用',
+  'costReport.myUsage.row.usedThisMonth': '本月已用',
+  'costReport.myUsage.row.remainingQuota': '剩余额度',
+  'costReport.myUsage.window':
+    '今日起点 {{todayFrom}} · 本月起点 {{monthFrom}} · 单位 {{unit}}',
+  'costReport.myUsage.empty.noEmployee': '你还没有被授权任何员工：先在员工工位申请开通。',
+  'costReport.myUsage.error.load': '用量加载失败',
 };

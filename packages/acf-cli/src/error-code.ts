@@ -66,7 +66,10 @@ export const CATEGORY_HINTS: Readonly<Record<ApiErrorCategory, string>> = {
 const CATEGORY_RULES: ReadonlyArray<readonly [ApiErrorCategory, RegExp]> = [
   [
     'capacity',
-    /(QUOTA|RATE_?LIMIT|TOO_MANY|CAPACITY|THROTTL|TIMEOUT|_STREAM_LIMIT|LIMIT_GLOBAL|LIMIT_PER_EXECUTION|NO_[A-Z_]*EXECUTOR|_OFFLINE)/,
+    // 2026-12-26（W43-B / X-7）：补 `_BACKLOG_FULL`——`DELEGATION_BACKLOG_FULL`（429：
+    // 员工在办委派背压闸已满）。正确动作是稍后重试（等既有委派收尾）或减少并发，
+    // 与 QUOTA / TOO_MANY 同属容量类，不是入参错误，也不该让用户去重登。
+    /(QUOTA|RATE_?LIMIT|TOO_MANY|CAPACITY|THROTTL|TIMEOUT|_STREAM_LIMIT|LIMIT_GLOBAL|LIMIT_PER_EXECUTION|NO_[A-Z_]*EXECUTOR|_OFFLINE|_BACKLOG_FULL)/,
   ],
   [
     'permission',
@@ -116,7 +119,18 @@ const CATEGORY_RULES: ReadonlyArray<readonly [ApiErrorCategory, RegExp]> = [
     // 正确动作是让 owner 恢复分身或换一个分身（先 `acf ... get` 读回状态），
     // 与 `_PAUSED` 同类，故归 conflict。不用裸 `_INACTIVE`：`ACCOUNT_INACTIVE`
     // 必须先落到 auth（重新登录/找管理员），不能被状态冲突抢走。
-    /(EXISTS|_TAKEN|ALREADY_|CONFLICT|STILL_|IN_FLIGHT|(?<!MAX_)CONCURRENT|STALE|IMMUTABLE|_TERMINAL|_PAUSED|CLONE_INACTIVE|LAST_ADMIN|SELF_DELETE|AWAITING_|_PENDING|_HAS_ACTIVE_|_NOT_DEPRECATED|_TURN_IN_PROGRESS|_QUESTIONS_EXHAUSTED|_SOP_VIDEO_LIMIT|IDEMPOTENCY_(?:REPLAY|KEY_REUSED))/,
+    // 2026-12-23（R38 接入客户端注册表）：补 `APP_CLIENT_REVOKED`——接入客户端被撤销是**终态**，
+    // 调用方拿着 client_id 再试不会变通；正确动作是找管理员重新注册一个（先读回状态）。
+    // 刻意**不**用裸 `_REVOKED`：`SESSION_REVOKED` / `API_KEY_REVOKED` 的处置是「重新登录 / 换 key」，
+    // 属 auth 面，不能被状态冲突抢走。
+    // 2026-12-23（R39 应用授权 / 技能版本）：
+    //   · `OAUTH_AUTHORIZATION_REVOKED`（409 终态）：用户已撤销该应用的授权，拿旧 grant 再换令牌
+    //     不会变通。正确动作是**重新发起一次授权并由用户同意**——状态变更，不是权限不足，也不是
+    //     改入参。仍不用裸 `_REVOKED`（理由同上）；这里精确到本码。
+    //   · `CAPABILITY_VERSION_YANKED`（409）：撤下的版本不能当回滚目标，正确动作是换一个未撤下的
+    //     版本号（先 `acf capability versions` 读回），故归 conflict 而非 validation。
+    //     不用裸 `_YANKED` 并非必要，但保持「新码精确登记」的习惯，避免日后别的域复用该词。
+    /(EXISTS|_TAKEN|ALREADY_|CONFLICT|STILL_|IN_FLIGHT|(?<!MAX_)CONCURRENT|STALE|IMMUTABLE|_TERMINAL|_PAUSED|CLONE_INACTIVE|LAST_ADMIN|SELF_DELETE|AWAITING_|_PENDING|_HAS_ACTIVE_|_NOT_DEPRECATED|_TURN_IN_PROGRESS|_QUESTIONS_EXHAUSTED|_SOP_VIDEO_LIMIT|IDEMPOTENCY_(?:REPLAY|KEY_REUSED)|APP_CLIENT_REVOKED|INSTALL_VERSION_UNAVAILABLE|OAUTH_AUTHORIZATION_REVOKED|CAPABILITY_VERSION_YANKED)/,
   ],
   [
     'validation',

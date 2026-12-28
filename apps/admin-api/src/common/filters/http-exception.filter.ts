@@ -241,6 +241,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
     }
 
+    if (response.headersSent) {
+      if (!response.writableEnded && typeof response.end === "function") {
+        response.end();
+      }
+      return;
+    }
+
     response.status(status).json({
       code: status,
       errorCode,

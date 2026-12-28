@@ -26,49 +26,33 @@ export default function ApprovalNoteField({ value, onChange, disabled = false }:
   const countId = useId();
   const label = t('workbench.approval.noteLabel');
   return (
-    <div className="cxwb-approval-note">
-      <textarea
+    <div className="cxwb-approval-note cxwb-approval-note--inline">
+      <input
+        type="text"
         className="cxwb-approval-note-input"
         aria-label={label}
         aria-describedby={`${hintId} ${countId}`}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         maxLength={APPROVAL_NOTE_MAX_LENGTH}
-        rows={2}
         disabled={disabled}
         placeholder={t('workbench.approval.notePlaceholder')}
         data-testid="workbench-approval-note"
-        style={{
-          width: '100%',
-          boxSizing: 'border-box',
-          minHeight: 56,
-          resize: 'vertical',
-          padding: '6px 10px',
-          border: '1px solid var(--cx-border)',
-          borderRadius: 'var(--cx-radius-sm)',
-          background: 'var(--cx-surface)',
-          color: 'inherit',
-          font: 'inherit',
-          lineHeight: 1.5,
-        }}
       />
-      <div className="cxwb-approval-note-foot" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-        <div
-          id={hintId}
-          className="cxwb-approval-meta"
-          data-testid="workbench-approval-note-hint"
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {t('workbench.approval.noteHint')}
-        </div>
-        <span
-          id={countId}
-          className="cxwb-approval-meta ant-input-data-count"
-          data-testid="workbench-approval-note-count"
-        >
-          {`${value.length} / ${APPROVAL_NOTE_MAX_LENGTH}`}
-        </span>
-      </div>
+      <span
+        id={hintId}
+        className="cxwb-sr-only"
+        data-testid="workbench-approval-note-hint"
+      >
+        {t('workbench.approval.noteHint')}
+      </span>
+      <span
+        id={countId}
+        className={`cxwb-approval-note-count ant-input-data-count${value.length === 0 ? ' cxwb-sr-only' : ''}`}
+        data-testid="workbench-approval-note-count"
+      >
+        {`${value.length} / ${APPROVAL_NOTE_MAX_LENGTH}`}
+      </span>
     </div>
   );
 }

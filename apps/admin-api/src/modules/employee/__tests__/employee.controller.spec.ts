@@ -1,13 +1,20 @@
-import { INestApplication, RequestMethod } from "@nestjs/common";
+import {
+  ExecutionContext,
+  INestApplication,
+  RequestMethod,
+  UnauthorizedException,
+} from "@nestjs/common";
 import {
   HTTP_CODE_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { APP_GUARD } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
+import { RolesGuard } from "../../../common/guards/roles.guard";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import { UserRole } from "../../users/entities/user.entity";
@@ -277,12 +284,14 @@ describe("EmployeeController（P3-A · 组织树 / 直接下级）", () => {
     });
   });
 
-  it("路由元数据：org-tree 与 :id/reports 都是 GET（JWT 类级守卫，无额外角色限制）", () => {
+  it("路由元数据：org-tree 与 :id/reports 都是 GET 且 ADMIN-only（P0 收窄）", () => {
     expect(pathOf(EmployeeController.prototype.getOrgTree)).toBe("org-tree");
     expect(methodOf(EmployeeController.prototype.getOrgTree)).toBe(
       RequestMethod.GET,
     );
-    expect(roleOf(EmployeeController.prototype.getOrgTree)).toBeUndefined();
+    expect(roleOf(EmployeeController.prototype.getOrgTree)).toEqual([
+      UserRole.ADMIN,
+    ]);
 
     expect(pathOf(EmployeeController.prototype.listReports)).toBe(
       ":id/reports",
@@ -290,6 +299,219 @@ describe("EmployeeController（P3-A · 组织树 / 直接下级）", () => {
     expect(methodOf(EmployeeController.prototype.listReports)).toBe(
       RequestMethod.GET,
     );
-    expect(roleOf(EmployeeController.prototype.listReports)).toBeUndefined();
+    expect(roleOf(EmployeeController.prototype.listReports)).toEqual([
+      UserRole.ADMIN,
+    ]);
+  });
+});
+
+/**
+ * P0（r72 §6.2 第 2 条）：租户内越权收窄。
+ *
+ * 三条读面此前既无 `@Roles` 也无属主收窄 ⇒ 任意登录用户可读全员名册与组织树。
+ * 这里跑**真实的全局 RolesGuard**（与 app.module 的 APP_GUARD 挂载同形，只替换认证段），
+ * 按 role 驱动 401 / 403 / 200 三态，并对同一行数据做 ADMIN 与 USER 的投影对比。
+ */
+describe("EmployeeController（P0 · 名册 / 组织面鉴权矩阵）", () => {
+  const validId = "11111111-1111-4111-8111-111111111111";
+  const employeeService = {
+    findAll: jest.fn(),
+    getOrgTree: jest.fn(),
+    listReports: jest.fn(),
+  };
+  let app: INestApplication;
+
+  /** 认证替身：`x-test-role` 决定主体；`apikey` 模拟没有 role 的机器主体。 */
+  const jwtGuard = {
+    canActivate(context: ExecutionContext) {
+      const req = context.switchToHttp().getRequest();
+      const role = req.headers["x-test-role"];
+      if (!role) throw new UnauthorizedException();
+      req.user =
+        role === "apikey"
+          ? { type: "apiKey", userId: 1, keyPrefix: "acf_", apiKeyId: 9 }
+          : { id: 42, username: `u-${role}`, email: `${role}@t`, role };
+      return true;
+    },
+  };
+
+  /** 一行完整名册（ADMIN 契约）。 */
+  const fullRow = {
+    id: "e-full",
+    projectId: "p-1",
+    name: "执行小美",
+    title: "客服",
+    avatar: null,
+    managerId: validId,
+    grade: "L1",
+    currentVersionId: null,
+    status: "published",
+    createdBy: "admin",
+    publishedBy: null,
+    publishedAt: null,
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [EmployeeController],
+      providers: [
+        { provide: EmployeeService, useValue: employeeService },
+        { provide: EmployeeVersionService, useValue: {} },
+        { provide: EmployeeUsageService, useValue: {} },
+        { provide: EmployeeTriggerVisibilityService, useValue: {} },
+        { provide: EmployeeTriggerControlService, useValue: {} },
+        { provide: APP_GUARD, useValue: jwtGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue(jwtGuard)
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  beforeEach(() => {
+    employeeService.findAll.mockReset();
+    employeeService.getOrgTree.mockReset();
+    employeeService.listReports.mockReset();
+    employeeService.findAll.mockResolvedValue({
+      data: [{ ...fullRow, currentVersion: null }],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    });
+    employeeService.getOrgTree.mockResolvedValue({ nodes: [], roots: [] });
+    employeeService.listReports.mockResolvedValue([{ ...fullRow }]);
+  });
+
+  // ── ① 无权限被拒 ──────────────────────────────────────────────────
+  it("GET /employees/org-tree：普通用户 403 且 service 零调用", async () => {
+    await request(app.getHttpServer())
+      .get("/employees/org-tree")
+      .set("x-test-role", UserRole.USER)
+      .expect(403);
+    expect(employeeService.getOrgTree).not.toHaveBeenCalled();
+  });
+
+  it("GET /employees/:id/reports：普通用户 403 且 service 零调用", async () => {
+    await request(app.getHttpServer())
+      .get(`/employees/${validId}/reports`)
+      .set("x-test-role", UserRole.USER)
+      .expect(403);
+    expect(employeeService.listReports).not.toHaveBeenCalled();
+  });
+
+  it("GET /employees：无 role 的 API Key 机器主体 403 且 service 零调用", async () => {
+    await request(app.getHttpServer())
+      .get("/employees")
+      .set("x-test-role", "apikey")
+      .expect(403);
+    expect(employeeService.findAll).not.toHaveBeenCalled();
+  });
+
+  it("三条读面对未认证请求一律 401", async () => {
+    await request(app.getHttpServer()).get("/employees").expect(401);
+    await request(app.getHttpServer()).get("/employees/org-tree").expect(401);
+    await request(app.getHttpServer())
+      .get(`/employees/${validId}/reports`)
+      .expect(401);
+  });
+
+  // ── ② 有权限通过 ──────────────────────────────────────────────────
+  it("ADMIN：三条读面全部 200", async () => {
+    await request(app.getHttpServer())
+      .get("/employees")
+      .set("x-test-role", UserRole.ADMIN)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get("/employees/org-tree")
+      .set("x-test-role", UserRole.ADMIN)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get(`/employees/${validId}/reports`)
+      .set("x-test-role", UserRole.ADMIN)
+      .expect(200);
+  });
+
+  it("USER：GET /employees 仍可达（非管理员下拉），但只返回窄投影", async () => {
+    const res = await request(app.getHttpServer())
+      .get("/employees")
+      .set("x-test-role", UserRole.USER)
+      .expect(200);
+
+    expect(res.body.total).toBe(1);
+    expect(res.body.data).toHaveLength(1);
+    // 键集合相等：多一个字段就算泄漏，比逐个 toBeUndefined 更难绕过。
+    expect(Object.keys(res.body.data[0]).sort()).toEqual([
+      "id",
+      "name",
+      "status",
+    ]);
+    expect(res.body.data[0]).toEqual({
+      id: "e-full",
+      name: "执行小美",
+      status: "published",
+    });
+  });
+
+  // ── ③ 跨范围不可见 ────────────────────────────────────────────────
+  it("USER：名册敏感字段（岗位/项目/主管/职级/创建人/版本引用）全部不可见", async () => {
+    const res = await request(app.getHttpServer())
+      .get("/employees")
+      .set("x-test-role", UserRole.USER)
+      .expect(200);
+
+    const row = res.body.data[0];
+    for (const leaked of [
+      "title",
+      "projectId",
+      "managerId",
+      "grade",
+      "avatar",
+      "createdBy",
+      "publishedBy",
+      "publishedAt",
+      "currentVersion",
+      "currentVersionId",
+      "createdAt",
+      "updatedAt",
+    ]) {
+      expect(row).not.toHaveProperty(leaked);
+    }
+  });
+
+  it("ADMIN：同一行仍是完整名册（窄投影只作用于非 ADMIN）", async () => {
+    const res = await request(app.getHttpServer())
+      .get("/employees")
+      .set("x-test-role", UserRole.ADMIN)
+      .expect(200);
+
+    expect(res.body.data[0]).toMatchObject({
+      id: "e-full",
+      name: "执行小美",
+      title: "客服",
+      projectId: "p-1",
+      managerId: validId,
+      grade: "L1",
+      createdBy: "admin",
+    });
+  });
+
+  it("USER：组织拓扑完全不可见（org-tree 与直接下级都 403）", async () => {
+    await request(app.getHttpServer())
+      .get("/employees/org-tree")
+      .set("x-test-role", UserRole.USER)
+      .expect(403);
+    await request(app.getHttpServer())
+      .get(`/employees/${validId}/reports`)
+      .set("x-test-role", UserRole.USER)
+      .expect(403);
   });
 });

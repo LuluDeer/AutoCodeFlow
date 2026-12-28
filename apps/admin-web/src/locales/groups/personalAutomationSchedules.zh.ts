@@ -1,0 +1,32 @@
+// i18n 分组词条（zh）——单元 `personalAutomationSchedules`。
+// 个人自动化 cron 调度计划列表 / 立即运行文案；flat dotted keys，键集合与 personalAutomationSchedules.en.ts 保持一致。
+
+export default {
+  'personalAutomationSchedules.title': '调度计划',
+  'personalAutomationSchedules.description': '查看个人自动化规则对应的 cron 调度计划，手动立即触发一次或核对下次 / 上次运行状态。',
+  'personalAutomationSchedules.cronHint': '计划按 5 段 cron 表达式与服务器时区计算下次运行时间；立即运行会推进下次运行时间。',
+  'personalAutomationSchedules.total': '共 {{total}} 条计划',
+  'personalAutomationSchedules.refreshLabel': '刷新',
+  'personalAutomationSchedules.empty': '暂无调度计划（启用 schedule 类型规则后会自动生成）',
+  'personalAutomationSchedules.loadFailed': '加载调度计划失败',
+  'personalAutomationSchedules.runNow': '立即运行',
+  'personalAutomationSchedules.runSuccess': '已触发调度计划',
+  'personalAutomationSchedules.runRecordedFailed': '本次运行失败：{{detail}}',
+  'personalAutomationSchedules.runFailed': '立即运行失败',
+  'personalAutomationSchedules.cooldownMerged': '本次未命中执行规则：规则可能已停用，或触发被冷却窗口合并。',
+  'personalAutomationSchedules.ruleMissing': '未找到对应规则',
+  'personalAutomationSchedules.ruleLinked': '已关联规则',
+  'personalAutomationSchedules.enabled': '已启用',
+  'personalAutomationSchedules.disabled': '已停用',
+  'personalAutomationSchedules.noLastError': '无失败详情',
+  'personalAutomationSchedules.columns.automation': '规则名称',
+  'personalAutomationSchedules.columns.cron': 'Cron 表达式',
+  'personalAutomationSchedules.columns.enabled': '启用状态',
+  'personalAutomationSchedules.columns.nextRunAt': '下次运行时间',
+  'personalAutomationSchedules.columns.lastRunAt': '上次运行时间',
+  'personalAutomationSchedules.columns.lastStatus': '上次状态',
+  'personalAutomationSchedules.columns.actions': '操作',
+  'personalAutomationSchedules.status.ok': '成功',
+  'personalAutomationSchedules.status.failed': '失败',
+  'personalAutomationSchedules.status.skipped': '跳过',
+} as const;

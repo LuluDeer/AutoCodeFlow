@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（AgentGrantsPage@L56 函数体 324 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * R310/R311：全局会话级免审授权盘点页（ADMIN）。R31 起提供行内撤销。
  *
@@ -23,7 +24,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Alert, Button, Empty, Result, Space, Table } from 'antd';
+import { Alert, Button, Empty, Result, Space, Table, Tabs } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   agentApi,
@@ -45,6 +46,7 @@ import { buildGrantColumns } from './agent-grants/GrantColumns';
 import AgentGrantsMobileList from './agent-grants/AgentGrantsMobileList';
 import GrantBatchBar from './agent-grants/GrantBatchBar';
 import GrantBatchResultAlert from './agent-grants/GrantBatchResultAlert';
+import DurableApprovalsPanel from './agent-grants/DurableApprovalsPanel';
 import { useGrantBatchRevoke } from './agent-grants/useGrantBatchRevoke';
 import { normalizePolicyState, type PolicyState } from './agent-grants/shared';
 import '../i18n';
@@ -53,7 +55,9 @@ import '../i18n';
 const EMPTY_GRANT_ITEMS: AgentGrantInventoryItem[] = [];
 
 export default function AgentGrantsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const [activeTab, setActiveTab] = useState<'session' | 'durable'>('session');
   const [searchParams] = useSearchParams();
   const isMobile = useIsMobile();
   // AR-389-02/03：<1440 收掉发起人/批准人列；≤768 改为移动卡片（全列）。
@@ -210,7 +214,7 @@ export default function AgentGrantsPage() {
   const columns = isCompactTable ? buildGrantColumns(t, { compact: true, onRevoke: handleRevoke, revokingKeys }) : fullColumns;
 
   // 请求已结束但失败：整页错误态 + 重试；刷新在途才保留旧表格，失败后不再把旧数据当成功结果。
-  if (error && !loading) {
+  if (activeTab === 'session' && error && !loading) {
     return (
       <div className="cx-page">
         <Result
@@ -226,34 +230,8 @@ export default function AgentGrantsPage() {
     );
   }
 
-  return (
-    <div className="cx-page">
-      <PageHeader
-        title={t('nav.agentGrants')}
-        description={(
-          <span data-testid="grant-toolbar-desc">{t('agents.grantInventory.description')}</span>
-        )}
-        extra={(
-          <Space wrap data-testid="grant-toolbar-actions">
-            <Button
-              icon={<DownloadOutlined />}
-              loading={exporting}
-              disabled={exporting}
-              onClick={() => void handleExport()}
-            >
-              {t('agents.grantInventory.exportCsv')}
-            </Button>
-            <Button
-              icon={<ReloadOutlined />}
-              loading={loading}
-              onClick={() => setReloadToken((n) => n + 1)}
-            >
-              {t('agents.grantInventory.refresh')}
-            </Button>
-          </Space>
-        )}
-      />
-
+  const sessionGrantsContent = (
+    <>
       {(summary?.unknown ?? 0) > 0 && (
         <Alert
           type="warning"
@@ -306,44 +284,97 @@ export default function AgentGrantsPage() {
                 : t('agents.grantInventory.empty')}
             />
           ) : (
-          <Table
-            rowKey="approvalKey"
-            rowSelection={batch.rowSelection}
-            size="middle"
-            loading={loading}
-            dataSource={data?.items ?? []}
-            columns={columns}
-            scroll={{ x: isCompactTable ? 670 : 1100 }}
-            pagination={{
-              current: page,
-              pageSize,
-              total: data?.total ?? 0,
-              showSizeChanger: true,
-              pageSizeOptions: [20, 50, 100],
-              showTotal: (count) => t('agents.grantInventory.count', { count }),
-              onChange: (nextPage, nextPageSize) => {
-                if (nextPageSize !== pageSize) {
-                  setPageSize(parsePageSize(nextPageSize));
-                  setPage(1);
-                } else {
-                  setPage(parsePage(nextPage));
-                }
-              },
-            }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={hasFilter
-                    ? t('agents.grantInventory.emptyFiltered')
-                    : t('agents.grantInventory.empty')}
-                />
-              ),
-            }}
-          />
+            <Table
+              rowKey="approvalKey"
+              rowSelection={batch.rowSelection}
+              size="middle"
+              loading={loading}
+              dataSource={data?.items ?? []}
+              columns={columns}
+              scroll={{ x: isCompactTable ? 670 : 1100 }}
+              pagination={{
+                current: page,
+                pageSize,
+                total: data?.total ?? 0,
+                showSizeChanger: true,
+                pageSizeOptions: [20, 50, 100],
+                showTotal: (count) => t('agents.grantInventory.count', { count }),
+                onChange: (nextPage, nextPageSize) => {
+                  if (nextPageSize !== pageSize) {
+                    setPageSize(parsePageSize(nextPageSize));
+                    setPage(1);
+                  } else {
+                    setPage(parsePage(nextPage));
+                  }
+                },
+              }}
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={hasFilter
+                      ? t('agents.grantInventory.emptyFiltered')
+                      : t('agents.grantInventory.empty')}
+                  />
+                ),
+              }}
+            />
           )}
         </div>
       </section>
+    </>
+  );
+
+  return (
+    <div className="cx-page agent-grants-page">
+      <PageHeader
+        title={t('nav.agentGrants')}
+        description={(
+          <span data-testid="grant-toolbar-desc">{t('agents.grantInventory.description')}</span>
+        )}
+        extra={
+          activeTab === 'session' ? (
+            <Space wrap data-testid="grant-toolbar-actions">
+              <Button
+                icon={<DownloadOutlined />}
+                loading={exporting}
+                disabled={exporting}
+                onClick={() => void handleExport()}
+              >
+                {t('agents.grantInventory.exportCsv')}
+              </Button>
+              <Button
+                icon={<ReloadOutlined />}
+                loading={loading}
+                onClick={() => setReloadToken((n) => n + 1)}
+              >
+                {t('agents.grantInventory.refresh')}
+              </Button>
+            </Space>
+          ) : null
+        }
+      />
+
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setActiveTab(key as 'session' | 'durable')}
+        destroyOnHidden
+        items={[
+          {
+            key: 'session',
+            label: isEn ? 'Session Grants' : '会话授权记录',
+            children: sessionGrantsContent,
+          },
+          {
+            key: 'durable',
+            label: isEn ? 'Durable Approvals' : '永久范围审批票据',
+            children:
+              activeTab === 'durable' ? (
+                <DurableApprovalsPanel onChanged={() => setReloadToken((n) => n + 1)} />
+              ) : null,
+          },
+        ]}
+      />
     </div>
   );
 }

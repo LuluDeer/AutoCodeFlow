@@ -14,13 +14,15 @@
  * 详情与列表（服务端才是状态唯一事实源）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Input, Space, Typography } from 'antd';
+import { Button, Input, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSession } from '../../api/agent';
 import { agentStatusLabel } from '../../utils/agent-label';
 import { showApiError } from '../../utils/error';
 import { Modal as confirmModal } from '../../utils/modal';
 import { message } from '../../utils/toast';
+import SessionAssignModal from './SessionAssignModal';
+import { readAssignedToUserId } from './sessionAssign';
 
 const { Text } = Typography;
 
@@ -45,6 +47,7 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
   const [cancelling, setCancelling] = useState(false);
   const [steering, setSteering] = useState(false);
   const [steerText, setSteerText] = useState('');
+  const [assignOpen, setAssignOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef(false);
   const steerRef = useRef(false);
@@ -52,8 +55,11 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
   // 切换会话时丢弃上一会话的草稿与错误，避免误发给新会话。
   useEffect(() => {
     setSteerText('');
+    setAssignOpen(false);
     setError(null);
   }, [session.id]);
+
+  const assignedToUserId = readAssignedToUserId(session);
 
   const terminal = TERMINAL_STATUSES.includes(session.status);
   const waiting = session.status === 'waiting_input';
@@ -151,11 +157,37 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
         >
           {t('agents.control.cancel')}
         </Button>
+        <Button
+          size="small"
+          data-testid="agent-session-assign"
+          disabled={!ready}
+          onClick={() => setAssignOpen(true)}
+        >
+          {assignedToUserId !== null
+            ? t('agents.assign.changeButton')
+            : t('agents.assign.button')}
+        </Button>
+        {assignedToUserId !== null && (
+          <Tag color="cyan" data-testid="agent-session-assignee-badge">
+            {t('agents.assign.badge', {
+              userId: assignedToUserId,
+            })}
+          </Tag>
+        )}
         <Text type="secondary" style={{ fontSize: 12 }}>
           {terminal ? t('agents.control.cancelTerminal') : t('agents.control.cancelHint')}
         </Text>
       </Space>
-      <div style={{ marginTop: 8 }}>
+      <SessionAssignModal
+        open={assignOpen}
+        session={session}
+        onClose={() => setAssignOpen(false)}
+        onAssigned={onRefresh}
+      />
+      {!waiting && <Text type="secondary" className="as-steer-hint">
+        {t('agents.control.steerDisabled', { status: agentStatusLabel(session.status, t) })}
+      </Text>}
+      <div style={{ marginTop: 8 }} hidden={!waiting}>
         <Text strong style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
           {t('agents.control.steerLabel')}
         </Text>
@@ -164,9 +196,7 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
           aria-label={t('agents.control.steerLabel')}
           value={steerText}
           onChange={(e) => setSteerText(e.target.value)}
-          placeholder={waiting
-            ? t('agents.control.steerPlaceholder')
-            : t('agents.control.steerDisabled', { status: agentStatusLabel(session.status, t) })}
+          placeholder={t('agents.control.steerPlaceholder')}
           disabled={!canSteer || steering}
           maxLength={4000}
           showCount
@@ -184,9 +214,7 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
             {t('agents.control.steerSubmit')}
           </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {waiting
-              ? t('agents.control.steerHint')
-              : t('agents.control.steerDisabled', { status: agentStatusLabel(session.status, t) })}
+            {t('agents.control.steerHint')}
           </Text>
         </Space>
       </div>

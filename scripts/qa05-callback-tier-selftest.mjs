@@ -29,7 +29,7 @@ import net from 'node:net';
 import path from 'node:path';
 
 import { ensureDatabase } from './pg-provision.lib.mjs';
-import { hermeticEnv } from "./lib/selftest-hermetic.mjs";
+import { describeSpawnFailure, hermeticEnv } from "./lib/selftest-hermetic.mjs";
 import { pickPrivateIPv4 } from "./lib/private-ip.mjs";
 
 const REPO_ROOT = process.cwd();
@@ -109,7 +109,7 @@ function ok(name, pass, detail = '') {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (cmd, args, opts = {}) =>
-  spawnSync(cmd, args, { encoding: 'utf8', timeout: 300_000, ...opts });
+  spawnSync(cmd, args, { encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024, ...opts });
 const hasCommand = (cmd) => run('sh', ['-c', `command -v ${cmd}`]).status === 0;
 
 /** TCP 层探测：区别于 fetch——能分辨「端口没人在听」与「有服务但不回 HTTP」。 */
@@ -404,7 +404,7 @@ async function main() {
   ok('admin-api 构建通过', build.status === 0, build.stderr || build.stdout);
   if (build.status !== 0) return summary();
   const migrate = run('npm', ['run', 'migration:run'], { cwd: API_DIR, env: hermeticEnv(baseEnv(API_PORT)) });
-  ok('空库迁移链真跑通过', migrate.status === 0, migrate.stderr || migrate.stdout);
+  ok('空库迁移链真跑通过', migrate.status === 0, describeSpawnFailure(migrate));
   if (migrate.status !== 0) return summary();
 
   const apiLogPath = path.join(tmpDir, 'admin-api.log');

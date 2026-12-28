@@ -16,6 +16,14 @@
 import { extractJsonObject, type LlmClient } from '../agent/runtime';
 import { writeWorkspaceFile } from '../agent/workspace';
 import { sanitizeToolText } from './runner';
+import {
+  evaluateShellCommandPolicy,
+  extractVerifiedCwdFromOutput,
+  wrapCommandWithPwdSentinel,
+  type ShellPolicyCode,
+  type ShellPolicyEvaluation,
+  type VerifiedCwdResult,
+} from './shell-ast-policy';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspace';
 
 /** 预检系统提示词的辨识标记（selftest 用它区分预检回合与主 plan 回合）。 */
@@ -55,12 +63,80 @@ const EDIT_STRING_MAX = 8 * 1024;
 /** diff 片段入 step 前的长度上限（2KB ≈ 2048 字符）。 */
 const CHANGE_MAX = 2 * 1024;
 
+export interface PreflightEditApprovalArgs {
+  path?: unknown;
+  oldString?: unknown;
+  newString?: unknown;
+}
+
+export interface PreflightShellPolicyDecision {
+  allowed: boolean;
+  readOnly: boolean;
+  destructive: boolean;
+  code: ShellPolicyCode;
+  reason: string;
+  evaluation: ShellPolicyEvaluation;
+}
+
+export interface PreflightShellPolicyAlert {
+  code: ShellPolicyCode;
+  destructive: boolean;
+  reason: string;
+}
+
+/**
+ * Fail-closed AST policy gate for read-only shell inspection commands in preflight.
+ * Any non-read-only, unparseable, or destructive command evaluates to `allowed: false`
+ * while preserving the `destructive` signal for caller telemetry / escalation.
+ */
+export function evaluatePreflightShellCommand(command: unknown): PreflightShellPolicyDecision {
+  const raw = typeof command === 'string' ? command : '';
+  const evaluation = evaluateShellCommandPolicy(raw);
+  const allowed = evaluation.readOnly === true && evaluation.destructive === false;
+  return {
+    allowed,
+    readOnly: evaluation.readOnly,
+    destructive: evaluation.destructive,
+    code: evaluation.code,
+    reason: evaluation.reason,
+    evaluation,
+  };
+}
+
+/** Wraps a POSIX command with the persistent `pwd -P` sentinel for containment verification. */
+export function wrapPreflightShellCommand(command: string): string {
+  return wrapCommandWithPwdSentinel(command);
+}
+
+/** Verifies captured `pwd -P` sentinel output stays strictly inside `workspaceRoot`. */
+export function verifyPreflightShellCwd(
+  stdout: string,
+  workspaceRoot: string,
+): VerifiedCwdResult {
+  return extractVerifiedCwdFromOutput(stdout, workspaceRoot);
+}
+
 export interface PreflightOptions {
   llm: LlmClient;
   root: string;
   files: string[];
   maxTurns?: number;
   signal?: AbortSignal;
+  /** 是否允许 edit 直接写盘；默认 false（fail-closed），仅由调用方在权限模式允许或经审批后显式放开。 */
+  allowEdit?: boolean;
+  /** 允许 edit 时可选的写前审批门：返回 true 才执行 editWorkspace，否则拒绝落盘并回喂错误。 */
+  approveEdit?: (args: PreflightEditApprovalArgs) => Promise<boolean>;
+  /**
+   * 可选只读 shell 执行器：仅在命令通过 `evaluateShellCommandPolicy` 且 `readOnly === true`
+   * 且 `destructive === false` 时才调用；默认未注入（fail-closed，拒绝所有 shell 调用）。
+   */
+  runReadOnlyShell?: (input: {
+    command: string;
+    rawCommand: string;
+    cwd: string;
+  }) => Promise<string>;
+  /** 是否在 POSIX 平台下自动套用 `pwd -P` 哨兵并校验工作目录 containment（默认 true）。 */
+  usePwdSentinel?: boolean;
 }
 
 export interface PreflightResult {
@@ -74,6 +150,8 @@ export interface PreflightResult {
   editedPaths: string[];
   /** 每次成功 edit 的替换片段（保序）；失败不记。runner 逐条写入 tool step 的 toolPart.change。 */
   changes?: ToolChange[];
+  /** 预检阶段被 AST 策略拒绝的 shell 命令告警（含 destructive 信号）；未触发时省略。 */
+  shellPolicyAlerts?: PreflightShellPolicyAlert[];
   error?: string;
   truncated?: boolean;
 }
@@ -82,11 +160,12 @@ export interface PreflightResult {
 type ToolChange = { path: string; before: string; after: string };
 
 interface ToolCall {
-  tool: 'list' | 'read_file' | 'grep' | 'edit' | 'done';
+  tool: 'list' | 'read_file' | 'grep' | 'edit' | 'shell' | 'done';
   path?: unknown;
   pattern?: unknown;
   oldString?: unknown;
   newString?: unknown;
+  command?: unknown;
 }
 
 function asArgs(raw: unknown): Record<string, unknown> | null {
@@ -114,6 +193,13 @@ function parseToolCall(text: string): ToolCall | null {
       path: args?.path,
       oldString: args?.oldString,
       newString: args?.newString,
+    };
+  }
+  if (obj.tool === 'shell') {
+    const args = asArgs(obj.args);
+    return {
+      tool: 'shell',
+      command: args?.command,
     };
   }
   return null;
@@ -247,10 +333,14 @@ function editedNotice(paths: string[]): string {
  */
 export async function runPreflight(options: PreflightOptions): Promise<PreflightResult> {
   const { llm, root, files, signal } = options;
+  const allowEdit = options.allowEdit === true;
   const maxTurns = Math.max(1, Math.min(64, Math.floor(options.maxTurns ?? DEFAULT_MAX_TURNS)));
   const known = Array.isArray(files) ? files.filter((f): f is string => typeof f === 'string') : [];
+  const systemPrompt = allowEdit
+    ? PREFLIGHT_SYSTEM_PROMPT
+    : `${PREFLIGHT_SYSTEM_PROMPT}\n当前预检为只读模式，严禁调用 edit 修改任何文件；请仅使用 list / read_file / grep / done。`;
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: PREFLIGHT_SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
   ];
   let context = '';
   let toolCalls = 0;
@@ -258,6 +348,8 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   let truncated = false;
   const editedPaths: string[] = [];
   const changes: ToolChange[] = [];
+  const shellPolicyAlerts: PreflightShellPolicyAlert[] = [];
+  let currentCwd = root;
 
   const pushContext = (text: string): void => {
     const room = CONTEXT_CAP - TRUNC_MARK.length - context.length;
@@ -283,6 +375,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
       readFiles,
       editedPaths: [...editedPaths],
       ...(changes.length > 0 ? { changes: [...changes] } : {}),
+      ...(shellPolicyAlerts.length > 0 ? { shellPolicyAlerts: [...shellPolicyAlerts] } : {}),
       ...(error ? { error } : {}),
       ...(truncated ? { truncated: true } : {}),
     };
@@ -303,7 +396,12 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     const call = parseToolCall(res.content);
     messages.push({ role: 'assistant', content: String(res.content || '').slice(0, 2_000) });
     if (!call) {
-      messages.push({ role: 'user', content: '输出不是约定的严格 JSON。请只输出 {"tool":"list"} / {"tool":"read_file","args":{"path":"相对路径"}} / {"tool":"grep","args":{"pattern":"子串或正则"}} / {"tool":"edit","args":{"path":"相对路径","oldString":"唯一片段","newString":"新片段"}} / {"tool":"done"} 之一。' });
+      messages.push({
+        role: 'user',
+        content: allowEdit
+          ? '输出不是约定的严格 JSON。请只输出 {"tool":"list"} / {"tool":"read_file","args":{"path":"相对路径"}} / {"tool":"grep","args":{"pattern":"子串或正则"}} / {"tool":"edit","args":{"path":"相对路径","oldString":"唯一片段","newString":"新片段"}} / {"tool":"done"} 之一。'
+          : '输出不是约定的严格 JSON。请只输出 {"tool":"list"} / {"tool":"read_file","args":{"path":"相对路径"}} / {"tool":"grep","args":{"pattern":"子串或正则"}} / {"tool":"done"} 之一。',
+      });
       continue;
     }
     if (call.tool === 'done') return finish();
@@ -324,6 +422,68 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
       }
     } else if (call.tool === 'grep') {
       output = grepWorkspace(root, call.pattern, call.path);
+    } else if (call.tool === 'shell') {
+      const decision = evaluatePreflightShellCommand(call.command);
+      if (!decision.allowed) {
+        shellPolicyAlerts.push({
+          code: decision.code,
+          destructive: decision.destructive,
+          reason: decision.reason,
+        });
+        output = decision.destructive
+          ? `shell 失败：检测到破坏性命令（${decision.code}），只读预检已拒绝执行。`
+          : `shell 失败：命令未通过只读 AST 安全策略（${decision.code}），仅允许只读探查命令。`;
+      } else if (typeof options.runReadOnlyShell !== 'function') {
+        output = 'shell 失败：当前预检未启用只读 shell 执行器，请改用 list / read_file / grep。';
+      } else {
+        const rawCommand = String(call.command).trim();
+        const useSentinel = options.usePwdSentinel !== false && process.platform !== 'win32';
+        try {
+          const wrapped = useSentinel ? wrapCommandWithPwdSentinel(rawCommand) : rawCommand;
+          const rawOutput = await options.runReadOnlyShell({
+            command: wrapped,
+            rawCommand,
+            cwd: currentCwd,
+          });
+          if (signal?.aborted) return finish('用户取消（首轮预检中止）');
+          if (useSentinel) {
+            const verified = extractVerifiedCwdFromOutput(rawOutput, root);
+            if (verified.ok && verified.cwd) {
+              currentCwd = verified.cwd;
+              output = verified.cleanedStdout || '(空输出)';
+            } else if (verified.escaped) {
+              currentCwd = root;
+              output = 'shell 失败：命令执行后工作目录越出工作区边界，已拦截输出。';
+            } else {
+              currentCwd = root;
+              output = 'shell 失败：命令输出缺少工作目录校验哨兵（cwd 未经验证），已按 fail-closed 原则拦截输出并重置工作目录。';
+            }
+          } else {
+            output = rawOutput || '(空输出)';
+          }
+        } catch (err) {
+          if (signal?.aborted) return finish('用户取消（首轮预检中止）');
+          output = `shell 执行失败：${err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)}`;
+        }
+      }
+    } else if (!allowEdit) {
+      output = 'edit 失败：当前为只读预检模式，禁止直接修改工作区文件，请改为只读探查或将修改放入后续计划。';
+    } else if (typeof options.approveEdit === 'function') {
+      let approved = false;
+      try {
+        approved = (await options.approveEdit({
+          path: call.path,
+          oldString: call.oldString,
+          newString: call.newString,
+        })) === true;
+      } catch {
+        if (signal?.aborted) return finish('用户取消（首轮预检中止）');
+        approved = false;
+      }
+      if (signal?.aborted) return finish('用户取消（首轮预检中止）');
+      output = approved
+        ? editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes)
+        : 'edit 失败：用户拒绝直接修改该文件，请停止直接写盘。';
     } else {
       output = editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes);
     }

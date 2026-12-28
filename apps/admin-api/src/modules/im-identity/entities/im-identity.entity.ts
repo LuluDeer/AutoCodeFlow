@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
 } from "typeorm";
 import type { ProjectRole } from "../../project/entities/project-member.entity";
+import type { ChannelRoutePlatform } from "./channel-route-rule.entity";
 
 /** N6：受支持的 IM 平台（IM adapter 接入前的封闭取值）。 */
 // 用命名常量拼接而非字面量数组：check-enum-consumers 的启发式会把含 ≥2 个
@@ -16,6 +17,8 @@ const IM_PLATFORM_WECOM = "wecom";
 const IM_PLATFORM_FEISHU = "feishu";
 export const IM_PLATFORMS = [IM_PLATFORM_WECOM, IM_PLATFORM_FEISHU] as const;
 export type ImPlatform = (typeof IM_PLATFORMS)[number];
+/** `im_identities` 绑定行允许的 IM 平台（涵盖经典 webhook 平台与自服务配对全平台）。 */
+export type ImIdentityPlatform = ImPlatform | ChannelRoutePlatform;
 
 /**
  * N6 / GCO §11.3：IM sender → 平台 user + ProjectRole 的绑定关系。
@@ -35,7 +38,7 @@ export class ImIdentity {
   id: string;
 
   @Column({ type: "varchar", length: 16 })
-  platform: ImPlatform;
+  platform: ImIdentityPlatform;
 
   @Column({ type: "varchar", length: 128 })
   imSenderId: string;

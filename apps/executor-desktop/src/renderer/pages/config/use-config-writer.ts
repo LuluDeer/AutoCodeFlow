@@ -83,6 +83,8 @@ import { classifySaveResult, planSave, saveStatusOf, type SaveStatus } from './s
 
 /** 页面注入的依赖：配置真值源与展示面状态归页面，本 hook 只持有写路径原子。 */
 export interface ConfigWriterDeps {
+  /** 设置页是否当前激活；非激活时解绑全局快捷键，避免劫持其它页签的 Cmd/Ctrl+S 与 Alt+1..9。 */
+  active?: boolean;
   /** 文案取值（语言在页面求值一次，与既有 N-04 口径一致）。 */
   t: CfgText;
   /** 当前草稿（保存载荷的唯一来源）。 */
@@ -135,6 +137,7 @@ export interface ConfigWriter {
 
 export function useConfigWriter(deps: ConfigWriterDeps): ConfigWriter {
   const {
+    active = true,
     t, form, savedForm, isDirty, confirmOpenRef,
     setSavedForm, setSaved, refreshPyEnv, requestSaveRef, languageChangeReloadsUi, onSwitchSection,
   } = deps;
@@ -223,6 +226,7 @@ export function useConfigWriter(deps: ConfigWriterDeps): ConfigWriter {
   // requestSave 每次渲染都会重建，用 ref 取最新闭包，监听只挂一次——故这里
   // **只在事件体内读 `.current`**（头注①的第三个必要条件）。
   useEffect(() => {
+    if (!active) return undefined;
     function onKeyDown(e: KeyboardEvent): void {
       const modifier = e.ctrlKey || e.metaKey;
       if (modifier && !e.altKey && (e.key === 's' || e.key === 'S')) {
@@ -238,9 +242,9 @@ export function useConfigWriter(deps: ConfigWriterDeps): ConfigWriter {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-    // 依赖里只有 `isDirty` 会变；确认条开合由 ref 在事件体内读最新值
+    // 依赖里只有 `active` 与 `isDirty` 会变；确认条开合由 ref 在事件体内读最新值
     //（与 requestSaveRef 同款：不把 ref 当 effect deps，避免无谓重挂）。
-  }, [isDirty, requestSaveRef, onSwitchSection]);
+  }, [active, isDirty, requestSaveRef, onSwitchSection]);
 
   return {
     saving, checkingSaveImpact, saveImpact, saveError,

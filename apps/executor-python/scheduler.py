@@ -33,6 +33,7 @@ from capabilities import python_executor_capabilities
 # 只在函数内延迟导入 get_http_client，故此处模块级导入不成环。
 from commands import run_control_commands
 from config_pull import maybe_pull_config
+from pull_ack import schedule_pull_claim_ack
 
 
 # 历史入口别名（旧调用方/测试从 scheduler 导入 `_maybe_pull_config`）。
@@ -171,9 +172,12 @@ def decrement_running() -> None:
     global running_count
     with _running_count_lock:
         running_count = max(0, running_count - 1)
+        active_jobs = max(0, running_count - _pull_reserved_slots)
+    from main import mark_drained_if_zero
+    mark_drained_if_zero(active_jobs)
 
 
-def try_reserve_running_slot() -> bool:
+def try_reserve_running_slot(*, track_pull: bool = False) -> bool:
     """E-01（P1）pull 容量竞态——预留槽位原语（node pull.ts 同款原子模式）。
 
     在发起 pull 长轮询【之前】原子预留一个执行槽位：与 push 派发占用槽位
@@ -182,19 +186,38 @@ def try_reserve_running_slot() -> bool:
     持有——admin 无任务返回/领取被拒时经 release_running_slot() 归还；领取
     成功（accept_execution 的 slot_pre_reserved 模式）时预留即正式占用，
     完成路径 _run_and_callback 的 decrement_running 归还的正是这一个槽位。
+
+    When ``track_pull=True``, increments ``_pull_reserved_slots`` atomically
+    under ``_running_count_lock`` alongside ``running_count`` so concurrent
+    ``decrement_running()`` calls always see a consistent active-job count.
     """
-    global running_count
+    global running_count, _pull_reserved_slots
     with _running_count_lock:
         if running_count >= settings.max_concurrent_tasks:
             return False
         running_count += 1
+        if track_pull:
+            _pull_reserved_slots += 1
         return True
 
 
-def release_running_slot() -> None:
+def release_running_slot(*, untrack_pull: bool = False) -> None:
     """E-01: 归还 try_reserve_running_slot() 预留的槽位（同一账本；
-    max(0, …) 钳制与既有 decrement_running 释放路径一致）。"""
-    decrement_running()
+    max(0, …) 钳制与既有 decrement_running 释放路径一致）。
+
+    When ``untrack_pull=True``, decrements ``_pull_reserved_slots`` and
+    ``running_count`` atomically under ``_running_count_lock`` BEFORE calling
+    ``mark_drained_if_zero`` so a stale pull reservation is never subtracted
+    from real running jobs (preventing premature ``drainedAt``).
+    """
+    global running_count, _pull_reserved_slots
+    with _running_count_lock:
+        if untrack_pull:
+            _pull_reserved_slots = max(0, _pull_reserved_slots - 1)
+        running_count = max(0, running_count - 1)
+        active_jobs = max(0, running_count - _pull_reserved_slots)
+    from main import mark_drained_if_zero
+    mark_drained_if_zero(active_jobs)
 
 
 def pull_free_slots(
@@ -352,16 +375,18 @@ _pull_reserved_slots = 0
 def get_pull_reserved_slots() -> int:
     """E-01-RPT: 当前「已预留但尚未认领」的槽位数（恒为 0 或 1）。
 
-    不变量：pull_task 是单协程串行循环，且所有增减都紧贴 `reserved` 标记的
-    状态跃迁（与 running 账本同点增减），杜绝双计数/漏减。
+    Protected by ``_running_count_lock`` alongside ``running_count`` so drain
+    and metrics calculations never observe torn slot/reservation reads.
     """
-    return _pull_reserved_slots
+    with _running_count_lock:
+        return _pull_reserved_slots
 
 
 def _track_pull_reservation() -> None:
     """E-01-RPT: 与 `reserved = True` 同点调用（预留成立）。"""
     global _pull_reserved_slots
-    _pull_reserved_slots += 1
+    with _running_count_lock:
+        _pull_reserved_slots += 1
 
 
 def _untrack_pull_reservation() -> None:
@@ -369,7 +394,8 @@ def _untrack_pull_reservation() -> None:
     max(0, …) 钳制与 release_running_slot/decrement_running 的钳制口径一致
     ——纯防御，真值恒 0/1。"""
     global _pull_reserved_slots
-    _pull_reserved_slots = max(0, _pull_reserved_slots - 1)
+    with _running_count_lock:
+        _pull_reserved_slots = max(0, _pull_reserved_slots - 1)
 
 
 # FR-13/FR-14（python_task_multiversion, CONTRACT.md §2.3）：解释器缓存池清单
@@ -439,11 +465,14 @@ def _heartbeat_payload(cpu: float, mem: float) -> dict:
     「保留已存值」，故缺席与送 null 在此处**不等价**：前者不动 DB，后者需要
     admin 额外把非字符串判为无效。两端都省略，语义单一。
     """
+    from main import is_draining
+
     payload = {
         'address': settings.executor_address_public or settings.executor_address,
         'cpuUsage': cpu,
         'memUsage': mem,
         'runningTaskCount': get_running_count(),
+        'draining': bool(is_draining()),
         # E-01: runningTaskCount 诚实包含 pull 循环「预留中」的槽位——
         # 预留即占位（try_reserve_running_slot 与 push 派发同一账本），
         # admin 容量核算在长轮询窗口内看到的就是满载，不会再把 push 派
@@ -722,13 +751,22 @@ async def _pull_loop_sleep(seconds: float) -> None:
 
 
 def _pull_error_backoff_seconds(consecutive_failures: int) -> float:
-    """连续失败 n 次的退避时长：0.5/1/2/4/8/16/30(cap)，再叠 0–20% 抖动。"""
+    """连续失败 n 次的退避时长：基线封顶于 ``max / (1 + ratio)``，再叠 0–20% 正抖动。
+
+    先用 ``max / (1 + ratio)`` 封顶基线再乘 ``(1 + ratio * rand)``，与 executor-node
+    ``pullErrorBackoffMs`` 同口径：触顶时落在 ``[max/(1+ratio), max]``（默认 25s–30s）
+    保持随机抖动，既不突破 30s 硬顶，又避免先夹 30s 再加正抖动导致抖动被钳死为 0ms。
+    """
     exponent = min(max(0, int(consecutive_failures) - 1), 16)
+    capped_base = _PULL_ERROR_BACKOFF_MAX_SECONDS / (
+        1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO
+    )
     base = min(
-        _PULL_ERROR_BACKOFF_MAX_SECONDS,
+        capped_base,
         _PULL_ERROR_BACKOFF_BASE_SECONDS * (2 ** exponent),
     )
-    jittered = base * (1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO * _pull_rand())
+    rand_val = min(1.0, max(0.0, float(_pull_rand())))
+    jittered = base * (1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO * rand_val)
     return min(_PULL_ERROR_BACKOFF_MAX_SECONDS, jittered)
 
 
@@ -795,6 +833,10 @@ async def _pull_once() -> str:
 
     预留槽位的所有权语义（E-01）逐字保留：``reserved`` 标记 + 唯一释放点
     ``finally``，本轮之内完成，跨轮次不带任何状态。"""
+    from main import is_draining, is_shutting_down
+    if is_shutting_down():
+        return _PULL_OUTCOME_IDLE
+
     # 函数内延迟导入：routers.execute 模块级 import sched，模块级反向引入
     # 会成环（import 顺序敏感）；ExecuteRequest 一并在延迟段导入。
     from routers.execute import (
@@ -812,18 +854,12 @@ async def _pull_once() -> str:
     reserved = False
     claimed = False
     try:
-        # ARCH-33（ADR-016）：**不再**在满载时 continue。旧实现在满载时
-        # 连 pull 都不发，若沿用则执行器满载时控制命令永远送不到——部署/
-        # 停止/热更新全部静默失效。现在始终长轮询：满载时上报
-        # freeSlots=0，服务端只发命令、不派任务。
-        #
-        # 成本：满载执行器多出与空闲执行器相同的长轮询流量（1 请求/25s，
-        # 服务端阻塞窗口内不占 CPU）。这个代价换「满载时仍可运维」。
-        if try_reserve_running_slot():
+        # ARCH-33（ADR-016）+ executor-node pull.ts parity:
+        # 满载或手动排空（is_draining）时**继续**长轮询（不预留任务槽位、
+        # 上报 freeSlots=0），使控制面命令（kill-execution / config-reload）
+        # 在满载和排空期间仍可送达，同时绝不领取新任务。
+        if not is_draining() and try_reserve_running_slot(track_pull=True):
             reserved = True
-            # E-01-RPT: 预留成立——与账本 +1 同点上报，使中台能区分
-            # 「已占槽位」与「在跑执行」。
-            _track_pull_reservation()
         client = get_http_client()  # O-24: shared per-loop pool
         # SEC-THROTTLE-BUCKET（pull 切片，与 node pull.ts 同修法）：admin 侧
         # ExecutorAwareThrottlerGuard.getTracker 对机器面路由用
@@ -864,10 +900,14 @@ async def _pull_once() -> str:
                         # E-01-STARVE（审计 P1-5）：预留已计入账本，故必须按
                         # 「除本次预留之外」的空槽数上报——见 pull_free_slots
                         # 头注（max=1 时旧公式恒 0，执行器永久饥饿）。
-                        'freeSlots': pull_free_slots(
-                            settings.max_concurrent_tasks,
-                            get_running_count(),
-                            reserved,
+                        'freeSlots': (
+                            0
+                            if is_draining()
+                            else pull_free_slots(
+                                settings.max_concurrent_tasks,
+                                get_running_count(),
+                                reserved,
+                            )
                         ),
                     },
                     timeout=35,
@@ -908,11 +948,12 @@ async def _pull_once() -> str:
         # 预留：没有槽位就执行会把「暂时没容量」固化成执行失败（E-01 关闭
         # 的那类问题）。载荷留给 admin 侧 stale sweep 收敛，与既有「执行器
         # 长期不拉取」同一路径。
-        if not reserved:
+        if not reserved or is_draining():
             logger.warning(
-                'Pull returned execution %s while at capacity — not claiming it '
+                'Pull returned execution %s while %s — not claiming it '
                 '(admin stale sweep converges the orphan RUNNING row)',
                 task.get('executionId'),
+                'draining' if is_draining() else 'at capacity',
             )
             return _PULL_OUTCOME_IDLE
 
@@ -968,6 +1009,9 @@ async def _pull_once() -> str:
             # 比真值少 1）。
             _untrack_pull_reservation()
             claimed = True
+            # W39-4 parity: fire-and-forget pull claim ack right after accept_execution()
+            # succeeds; never blocks pull cadence or impacts execution.
+            schedule_pull_claim_ack(execution_id, _pulled_attempt_seq)
             # 已终结（领取成功）：登记，避免同一载荷的即时重投触发 accept 的
             # 重复领取守卫 → 400 → 给正在跑的执行补发 failed 回调。
             _remember_handled_pull_payload(execution_id, task.get('attemptSeq'))
@@ -980,6 +1024,17 @@ async def _pull_once() -> str:
                     '(capacity ledger drift) — releasing reservation, no failed callback '
                     '(admin stale sweep converges the orphan RUNNING row)',
                     execution_id,
+                )
+            elif e.status_code in (409, 503):
+                # 409（重复领取：同一 executionId / task 键已在本机活跃）与
+                # 503（停机 drain / 磁盘临界水位等瞬态不可接收）均非载荷校验失败，
+                # 不得补发 failed 回调——否则 409 会将 admin 侧在跑任务行误杀为 failed，
+                # 503 会将停机窗口内的任务固化为永久失败。释放预留（finally）、
+                # 记 warn、不补发 failed 回调（对齐 node pull.ts）。
+                logger.warning(
+                    'Pulled execution %s not claimed (HTTP %s): %s '
+                    '— releasing reservation, no failed callback',
+                    execution_id, e.status_code, e.detail,
                 )
             else:
                 # 真失败（校验被拒）：维持既有语义，补发 failed 回调。
@@ -995,11 +1050,12 @@ async def _pull_once() -> str:
         return _PULL_OUTCOME_ERROR
     finally:
         if reserved:
-            release_running_slot()
+            # E-01-RPT + drain safety: atomically untrack pull reservation and
+            # release the slot under _running_count_lock BEFORE checking
+            # mark_drained_if_zero, preventing premature drainedAt while real
+            # jobs are still executing.
+            release_running_slot(untrack_pull=True)
             reserved = False
-            # E-01-RPT: 与账本 -1 同点撤销预留上报（含 accept 429/400 路径
-            # ——那些路径 reserved 仍为 True，由本 finally 统一归还）。
-            _untrack_pull_reservation()
     return _PULL_OUTCOME_CLAIMED if claimed else _PULL_OUTCOME_IDLE
 
 
@@ -1087,15 +1143,41 @@ async def _heartbeat_once() -> None:
         record_heartbeat(False)
 
 
+_HEARTBEAT_JITTER_RATIO = 0.1  # 单侧提前 0–10%（与 executor-node jitteredHeartbeatIntervalMs 对齐）
+
+
+def _heartbeat_rand() -> float:
+    """[0, 1) 均匀随机——单点可注入，测试可钉死心跳抖动。"""
+    return random.random()
+
+
+def _heartbeat_jittered_interval_seconds(
+    base_seconds: float,
+    jitter_ratio: float = _HEARTBEAT_JITTER_RATIO,
+    rand_fn=None,
+) -> float:
+    """心跳单侧提前抖动：落在 ``[base*(1-ratio), base]``，绝不晚于基准周期。
+
+    只提前不推迟（对齐 executor-node ``jitteredHeartbeatIntervalMs``）：防多台执行器
+    同步心跳形成惊群，同时不缩小中台 stale 判定的安全余量。
+    """
+    if base_seconds <= 0:
+        return 0.0
+    ratio = min(max(float(jitter_ratio), 0.0), 0.5)
+    raw = _heartbeat_rand() if rand_fn is None else rand_fn()
+    r = min(max(float(raw), 0.0), 1.0)
+    return max(0.0, base_seconds * (1.0 - r * ratio))
+
+
 async def _heartbeat_interval_sleep(seconds: float) -> None:
     """心跳**节拍**的唯一等待点（`settings.heartbeat_interval_seconds`）。
 
     TEST-CLOCK：与 `_heartbeat_retry_sleep` 分开命名——两者语义不同（节拍 vs
     重试退避），合成一个会让「把间隔压到 0」的测试连退避也一起变成空转。默认
-    实现逐字等价 `await asyncio.sleep(seconds)`，生产行为不变；测试把本模块属性
+    实现叠加单侧提前抖动后 `await asyncio.sleep(...)`；测试把本模块属性
     换掉即可在**不真等**的前提下断言节拍（`assert_awaited_once_with(7)` 这类）。
     """
-    await asyncio.sleep(seconds)
+    await asyncio.sleep(_heartbeat_jittered_interval_seconds(seconds))
 
 
 async def heartbeat_task() -> None:

@@ -132,3 +132,32 @@ describe('工具状态缺漏不再裸 token', () => {
     expect(screen.queryByText('Status: denied')).toBeNull();
   });
 });
+
+describe('Wave 58 P1-1 — preview_compaction chip calls onOpenCompactionPreview directly', () => {
+  it('invokes onOpenCompactionPreview callback without relying on hidden DOM toolbar buttons', async () => {
+    const onOpenCompactionPreview = vi.fn();
+    render(
+      <WorkbenchTimeline
+        detail={{
+          ...baseDetail,
+          status: 'completed',
+          steps: [
+            { seq: 1, role: 'user', content: 'Review the system logs' },
+            { seq: 2, role: 'assistant', content: 'Completed log review.' },
+          ],
+          usage: { total: 102_400, window: 128_000 },
+        }}
+        live={false}
+        running={false}
+        actingKey={null}
+        onDecide={vi.fn()}
+        onRetry={vi.fn()}
+        onOpenCompactionPreview={onOpenCompactionPreview}
+      />,
+    );
+
+    const chip = await screen.findByTestId('turn-followup-chip-preview_compaction');
+    fireEvent.click(chip);
+    expect(onOpenCompactionPreview).toHaveBeenCalledTimes(1);
+  });
+});

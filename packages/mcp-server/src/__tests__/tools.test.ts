@@ -33,6 +33,14 @@ import {
   registerProjectTools,
   registerSopTools,
   registerTurnaroundTools,
+  registerEmployeeTools,
+  registerEnterpriseTools,
+  registerWave48DiagnosticTools,
+  registerGovernanceTools,
+  registerWave55EnterpriseTools,
+  registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
+  registerWave58EnterpriseTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -51,6 +59,14 @@ const registerFns = [
   registerProjectTools,
   registerSopTools,
   registerTurnaroundTools,
+  registerEmployeeTools,
+  registerEnterpriseTools,
+  registerWave48DiagnosticTools,
+  registerGovernanceTools,
+  registerWave55EnterpriseTools,
+  registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
+  registerWave58EnterpriseTools,
 ];
 
 function setup(): {
@@ -175,6 +191,51 @@ describe("tool registry surface", () => {
       "send_agent_message",
       "cancel_agent_session",
       "decide_agent_approval",
+      // digital employees (employee-desk)
+      "employee_list",
+      "employee_chat_start",
+      "employee_sessions",
+      "employee_task_board",
+      // enterprise capabilities (presence, session export, prompt snippets, webhook health, credentials, mcp hub, evidence packs)
+      "get_presence_overview",
+      "export_session_markdown",
+      "list_prompt_snippets",
+      "get_event_subscriptions_health",
+      "list_expiring_credentials",
+      "search_mcp_cached_tools",
+      "verify_evidence_pack",
+      "render_prompt_snippet",
+      "probe_mcp_server",
+      // Wave 48 diagnostic & comparison read-only tools (4):
+      "compare_task_executions",
+      "get_ops_briefing",
+      "preflight_employee",
+      "diff_sop_versions",
+      // Enterprise governance read-only tools (4):
+      "explain_policy",
+      "simulate_change_impact",
+      "check_maintenance_windows",
+      "get_delivery_diagnostics",
+      // Wave 55 enterprise governance & operations read-only tools (4):
+      "run_control_plane_doctor",
+      "preview_doctor_fix",
+      "preview_env_promotion",
+      "list_orchestration_blueprints",
+      // Wave 56 enterprise safety, cron governance, capability surface & BM25 read-only tools (4):
+      "classify_shell_readonly",
+      "inspect_cron_fleet_clashes",
+      "inspect_capability_surface",
+      "search_mcp_tools_bm25",
+      // Wave 57 enterprise dependency DAG, skill matrix, tool-call sandbox & LLM failover chaos read-only tools (4):
+      "get_dependency_dag_graph",
+      "get_employee_skill_matrix",
+      "preflight_tool_call_sandbox",
+      "simulate_llm_failover_chaos",
+      // Wave 58 enterprise virtual MCP Hub profiles, roundtables, KB index health & traffic lanes read-only tools (4):
+      "list_mcp_hub_profiles",
+      "list_employee_roundtables",
+      "get_kb_index_health",
+      "get_traffic_lanes_status",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });
@@ -2291,6 +2352,37 @@ describe("agent_session_list / agent_session_get", () => {
     const [method, path] = call.mock.calls[0];
     expect(method).toBe("GET");
     expect(path).toBe("/agent/sessions/550e8400-e29b-41d4-a716-446655440003");
+  });
+
+  it("agent_session_get bounds oversized 200-step sessions to 64 KiB and redacts secrets/URL credentials", async () => {
+    const hugeSteps = Array.from({ length: 200 }, (_, i) => ({
+      step: i + 1,
+      thought: `Investigating step ${i + 1} `.repeat(30),
+      toolCall: {
+        name: "http_get",
+        url: `https://ops:super_secret_pw_${i}@internal.local/api/step/${i}`,
+        apiKey: `tok_secret_${i}`,
+        output: "L".repeat(800),
+      },
+    }));
+    call.mockResolvedValueOnce({
+      id: "550e8400-e29b-41d4-a716-446655440003",
+      kind: "incident",
+      status: "succeeded",
+      steps: hugeSteps,
+    });
+
+    const out = await tools.get("agent_session_get")!.handler({
+      sessionId: "550e8400-e29b-41d4-a716-446655440003",
+    });
+    const text = out.content[0].text;
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(64 * 1024);
+    const parsed = JSON.parse(text);
+    expect(parsed.id).toBe("550e8400-e29b-41d4-a716-446655440003");
+    expect(parsed._truncated).toBe(true);
+    expect(parsed._truncation.maxBytes).toBe(64 * 1024);
+    expect(text).not.toContain("super_secret_pw_");
+    expect(text).not.toContain("tok_secret_");
   });
 });
 

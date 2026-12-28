@@ -29,6 +29,7 @@ import { isSafePathSegment } from '../safe-path';
 import { invalidateDeployedAppsCache } from '../deployed-apps';
 import { ZipSafetyError, safeExtractZip } from '../zip-safety';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import { isExecutorDraining } from '../drain-state';
 import {
   buildFailedExitMessage,
   pipeChildOutputToAppLog,
@@ -1805,6 +1806,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
   if (isExecutorShuttingDown()) {
     return res.status(503).json({ error: '执行器正在停机' });
   }
+  if (isExecutorDraining()) {
+    return res.status(503).json({ error: '执行器正在排空，拒绝接收新部署' });
+  }
   const payload = req.body as DeployPayload;
   const { deploymentId, appName, gitRepo, gitBranch, gitCommit, packageUrl, version, runtime, entrypoint, runMode, env: envVars = {}, upgrade = false, runtimeVersion = null } = payload;
 
@@ -2065,8 +2069,51 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         }
 
         if (gitCommit) {
-          const coR = await runCommand('git', ['checkout', gitCommit], { cwd: paths.extractDir, timeout: 30_000, signal: deployAbort.signal });
-          if (coR.status !== 0) throw new Error(coR.stderr?.toString() || 'git checkout 执行失败');
+          let coR = await runCommand('git', ['checkout', gitCommit], {
+            cwd: paths.extractDir,
+            timeout: 30_000,
+            signal: deployAbort.signal,
+          });
+          if (coR.status !== 0) {
+            throwIfDeployAborted('git 检出');
+            // 浅克隆（--depth 1）只含分支最新提交；检出历史/回滚提交时先尝试按需单提交拉取，
+            // 若远端不允许直接按 SHA fetch 再退回 --unshallow 补齐历史后重试检出。
+            const fetchCommitR = await runCommand(
+              'git',
+              ['fetch', '--depth', '1', 'origin', gitCommit],
+              { cwd: paths.extractDir, timeout: 120_000, signal: deployAbort.signal },
+            );
+            if (fetchCommitR.status !== 0) {
+              throwIfDeployAborted('git 拉取指定提交');
+              const unshallowR = await runCommand(
+                'git',
+                ['fetch', '--unshallow'],
+                { cwd: paths.extractDir, timeout: 120_000, signal: deployAbort.signal },
+              );
+              if (unshallowR.status !== 0) {
+                throwIfDeployAborted('git 完整拉取');
+                const fetchStderr =
+                  unshallowR.stderr?.toString().trim() || fetchCommitR.stderr?.toString().trim();
+                logger.warn(
+                  `[deploy] Failed to fetch commit ${gitCommit}: ${
+                    fetchStderr ? redactUrlUserInfoInText(fetchStderr) : 'unknown error'
+                  }`,
+                );
+              }
+            }
+            throwIfDeployAborted('git 检出');
+            coR = await runCommand('git', ['checkout', gitCommit], {
+              cwd: paths.extractDir,
+              timeout: 30_000,
+              signal: deployAbort.signal,
+            });
+          }
+          if (coR.status !== 0) {
+            const coStderr = coR.stderr?.toString().trim();
+            throw new Error(
+              coStderr ? redactUrlUserInfoInText(coStderr) : 'git checkout 执行失败',
+            );
+          }
         }
         // R5（task-25）：clone 刚成功、installDeps 还没 spawn 的窗口——abort 落在
         // 这里时旧实现会一路发布 release 并报 running（实测）。

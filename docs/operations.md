@@ -1,6 +1,13 @@
 # 运维手册
 
 > **受众**：日常值守与故障处置的运维值班人员 · **状态**：稳定 · **最后核对**：2026-12-05
+> **值班入口与升级步骤更新**：2026-12-26。首次安装看[部署指南](deployment.md)；下列命令默认在仓库根目录操作根 Compose 栈。
+
+| 现象或任务 | 第一步 | 接下来 |
+|---|---|---|
+| 页面打不开、请求返回 503 | [区分进程存活与依赖就绪](#查看服务状态) | [数据库](#数据库连接失败)或 [Redis](#redis-连接失败) |
+| 服务就绪但任务不执行 | [检查执行器及队列](#任务一直处于-pending-状态) | [查看日志](#查看日志)或[诊断具体任务](#用中台-agent-排查任务) |
+| 准备升级 | [核对备份对象](#备份对象清单) | [标准升级步骤](#标准升级步骤) → [升级后验证](#升级后验证) → [回滚边界](#回滚边界) |
 
 ## 目录
 
@@ -42,6 +49,7 @@
   - [四场景说明](#四场景说明)
   - [已知边界（需真机确认的断言）](#已知边界需真机确认的断言)
 - [故障演练演示包（demo-failure-seed）](#故障演练演示包demo-failure-seed)
+- [轮换执行器令牌派生密钥](#rotate-token-derivation-secret)
 - [升级 runbook](#升级-runbook)
   - [升级前准备](#升级前准备)
   - [标准升级步骤](#标准升级步骤)
@@ -93,16 +101,18 @@
 
 ### 查看服务状态
 
+有自定义项目名或覆盖层时，所有 Compose 命令都要沿用部署时的 `-p` 与 `-f` 参数，参见[部署形态](deployment.md#部署形态--project-与---overlay2026-10-31)。源码部署先看 `systemctl status acf-admin-api` 和 `journalctl -u acf-admin-api -n 100`。下列探针从部署主机访问默认 API 端口；若不发布该端口，请改用实际反代入口。
+
 ```bash
-# 查看所有服务状态
-docker compose ps
-
-# 查看资源使用
-docker stats
-
-# 健康检查端点
-curl http://localhost:3105/api/health/live
+docker compose ps -a
+docker stats --no-stream
+curl -sS -i --max-time 10 http://127.0.0.1:3105/api/health/live
+curl -sS -i --max-time 10 http://127.0.0.1:3105/api/health/ready
 ```
+
+- **`live` 不通**：先查地址、端口、容器退出状态及 [API 启动日志](#查看日志)。`live` 返回 200 只表示进程存活，根 Compose 的 API 容器健康检查也只探这一项。
+- **`live` 200、`ready` 503**：查看响应的 `data.reason` 和 `data.checks`，按 `database` 或 `redis` 的 `fail` 项排查。两项均通过时 `ready` 返回 200、`data.status` 为 `ready`。
+- **两项均为 200**：若任务仍失败，继续核对执行器心跳、队列与执行记录。`/api/health/services`、`/api/health/metrics` 和 `/api/health/detailed` 需 JWT；未登录返回 401 不代表服务宕机。
 
 ### 查看日志
 
@@ -160,17 +170,7 @@ docker compose up -d --force-recreate admin-api
 
 ### 更新到最新版本
 
-```bash
-# 拉取最新代码
-git pull
-
-# 重新构建并重启
-docker compose pull
-docker compose up -d --build
-
-# 执行新的数据库迁移（如有）
-docker compose exec admin-api npm run migration:run:prod
-```
+按[升级前准备](#升级前准备)保存备份、确认目标版本，再执行[标准升级步骤](#标准升级步骤)。**先构建目标镜像并迁移，成功后才启动新服务**；只重启旧容器不会加载新镜像或更新配置。
 
 > **为什么用 `:prod` 变体**：容器镜像 `npm ci --omit=dev` + 只 COPY dist，**没有
 > ts-node**；不带 `:prod` 的 `migration:run/show/revert`（ts-node + src/）在容器内
@@ -224,17 +224,7 @@ crontab -e
 
 ### 恢复数据库
 
-```bash
-# 停止依赖数据库的服务
-docker compose stop admin-api
-
-# 恢复数据
-gunzip -c /backup/autoflow/db_20240101_020000.sql.gz \
-  | docker compose exec -T postgres psql -U autoflow autoflow
-
-# 重启服务
-docker compose start admin-api
-```
+先在隔离环境校验备份，确认目标库、恢复点与停写窗口。按[恢复步骤骨架](#恢复步骤骨架)执行，不要将普通 SQL 全量备份直接回放到已有业务数据的库中。
 
 ### 备份执行器日志文件
 
@@ -337,27 +327,29 @@ docker volume rm "<project>_minio_data"    # 仅在确认不再需要历史日�
 ### 恢复步骤骨架
 
 ```bash
+# 在独立 Bash 脚本中执行，任一步失败即停止
+set -e -o pipefail
 # 1. 停止依赖数据库的服务
 docker compose stop admin-api
 
-# 2. 恢复 PG 全库（与上文「恢复数据库」一致）
+# 2. 核对已准备好的空目标库与备份路径（示例使用默认库名和用户）；失败即停止
 gunzip -c /backup/autoflow/db_20240101_020000.sql.gz \
-  | docker compose exec -T postgres psql -U autoflow autoflow
+  | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U autoflow autoflow
 
 # 3. 按备份对象清单回放其余对象：.env、uploads 包目录（docker compose cp 回灌）、
 #    RustFS 日志对象（mc mirror --overwrite 回放；RustFS 与旧 MinIO 卷不同，见「MinIO → RustFS 迁移」）
 
-# 4. 启动并跑迁移链（幂等，重复执行无副作用，可安全重跑）
+# 4. 确认已备好目标镜像，先迁移再启动
 #    注意用 :prod 入口——镜像是 npm ci --omit=dev + 只 COPY dist，**没有 ts-node**，
 #    因此 `npm run migration:show` / `migration:run`（ts-node + src/）在容器里
 #    必然报 "ts-node: not found"。查已应用清单与其等价 psql 写法二选一：
-docker compose start admin-api
-docker compose exec admin-api npm run migration:run:prod
+docker compose run --rm -T admin-api npm run migration:run:prod
 docker compose exec -T postgres psql -U autoflow -d autoflow \
   -c "SELECT name FROM migrations ORDER BY id;"
 
-# 5. 健康检查
-curl http://localhost:3105/api/health/live
+# 5. 仅在恢复和迁移成功后启动，等待就绪
+docker compose up -d admin-api
+curl -fsS http://127.0.0.1:3105/api/health/ready
 ```
 
 **迁移链幂等性说明**：全部迁移以 `IF NOT EXISTS` / `IF EXISTS` 编写，重复执行与
@@ -393,8 +385,7 @@ pg1-user=autoflow
 
 建议每季度演练一次，逐项验证：
 
-- [ ] 恢复后健康检查端点通过：`curl http://localhost:3105/api/health/live`、
-      `/api/health/services`（各组件 healthy）、`/api/health/metrics`（`queueSize` 可读）
+- [ ] 恢复后[存活与就绪探针](#查看服务状态)通过，认证后检查 `/api/health/services`（各组件 healthy）、`/api/health/metrics`（`queueSize` 可读）
 - [ ] 任务列表抽查：`GET /api/tasks` 返回记录数量与备份点一致，抽样任务可查看
       执行记录与日志明细
 - [ ] 执行器重注册：`docker compose restart executor-node executor-python` 后约
@@ -1026,6 +1017,8 @@ SELFTEST_SKIP_ENV_FILE=1 npm test -- --maxWorkers=2   # 全量（夹具干净态
 删/改开发者 `.env`、或把它 `.gitignore` 掉，只是让本机"看起来绿"——CI 上本来就没有 `.env`，
 本地差异反而被掩盖。开关的意义是**让同一份代码在两种环境下给出同一个结论**。
 
+<a id="rotate-token-derivation-secret"></a>
+
 ## 轮换 per-executor 令牌派生密钥 {#rotate-token-derivation-secret}
 
 > 适用：已把 `EXECUTOR_TOKEN_EPOCH_MODE=on` 的部署（ADR-030 ②′，令牌确定性派生）。
@@ -1112,25 +1105,30 @@ docker compose exec admin-api node node_modules/typeorm/cli.js migration:show -d
 > **顺序硬约束**：迁移必须先于新服务代码上线。凡「加列即写」迁移
 > （如 0206 `agent_sessions.reviewKey`、0207 `sops.convertKey`），新服务 INSERT
 > 立即带上新列；先起新服务、后跑迁移 ⇒ 迁移窗口内写入撞 `42703 undefined column`。
-> 列可空只解决存量回填，不豁免此顺序。旧服务不写新列，故「旧服务在跑 + 迁移先行」
-> 是安全窗口。`deploy.sh` 已按迁移先行实现（备份 → 迁移 → 启动 → 健康门），
+> 列可空只解决存量回填，不豁免此顺序。只有确认迁移向后兼容，才能在旧服务运行时迁移；
+> 否则应先安排停写窗口。`deploy.sh` 已按迁移先行实现（备份 → 迁移 → 启动 → 健康门），
 > 手工升级对齐同一顺序。
 
 ```bash
-# 1. 拉取目标版本
+# 在已备份的干净部署目录中执行。子 shell 任一步失败即退出，不继续切换服务。
+(
+set -e
+read -rp '目标发布标签或提交：' target
+test -n "$target"
 git fetch --tags origin
-git checkout <target-tag-or-commit>
+git checkout --detach "$target"
 
-# 2. 执行迁移（必须在新服务启动前完成；迁移链幂等，可安全续跑）
-#    run --rm 在 admin-api 尚未切到新镜像时也能跑，与 deploy.sh 同形
-docker compose pull
+# 2. 根 Compose 的 admin-api 从源码构建，仅 pull 不会更新它的迁移文件
+docker compose config --quiet
+docker compose build admin-api
 docker compose run --rm -T admin-api npm run migration:run:prod
 
-# 3. 重建并滚动启动应用容器
-docker compose up -d --build admin-api admin-web
+# 3. 保持检出版本与构建配置不变，启动 API 和 Web
+docker compose up -d --build admin-api admin-web --wait
 
 # 4. 重启执行器，使运行时配置和 artifact 版本收敛
 docker compose up -d --build executor-node executor-python
+)
 ```
 
 多 admin-api 实例部署时，先升级非 Leader 实例并确认健康，再切 Leader/流量；Redis Leader Election + DB 条件 claim 会保护调度唯一性，但维护窗口内仍建议避免人为批量触发。
@@ -1138,7 +1136,7 @@ docker compose up -d --build executor-node executor-python
 ### 升级后验证
 
 - [ ] `docker compose ps` 全部关键服务 healthy。
-- [ ] `curl http://localhost:3105/api/health/live` 返回 healthy，`/api/health/services` 中 DB/Redis/queue 正常。
+- [ ] [存活与就绪探针](#查看服务状态)均返回 200，认证后确认 `/api/health/services` 中 DB/Redis/queue 正常。
 - [ ] `docker compose exec admin-api node node_modules/typeorm/cli.js migration:show -d dist/data-source.js` 无待执行迁移。
 - [ ] 管理后台可登录，任务列表、执行器列表、执行详情可打开。
 - [ ] 手动触发一个低风险测试任务，执行记录进入终态且日志可读。
@@ -1174,29 +1172,27 @@ gunzip -c /backup/autoflow/db_YYYYMMDD_HHMMSS.sql.gz \
 
 ### 任务一直处于 `pending` 状态
 
+先在管理后台核对执行器在线状态、运行时类型和最后心跳。再在根 Compose 栈检查 BullMQ 队列（默认 Redis 逻辑库 0，使用其他库时请加 `-n` 指定库号）。
+
 ```bash
-# 1. 检查执行器是否在线
-curl http://localhost:3105/api/executors
-
-# 2. 检查 Redis 队列积压（队列名 task-queue，见
-#    apps/admin-api/src/modules/task/task.processor.ts 的 @Processor("task-queue")；
-#    bull 为 BullMQ 默认键前缀）
-docker compose exec redis redis-cli llen bull:task-queue:wait
-
-# 3. 查看 BullMQ 队列其余状态（admin-api 没有 queue:status 脚本，
-#    状态只能从 Redis 按 bull:<队列名>:<状态> 直接读）
-docker compose exec redis redis-cli llen bull:task-queue:active
-docker compose exec redis redis-cli llen bull:task-queue:failed
-docker compose exec redis redis-cli llen bull:task-queue:delayed
-
-# 4. 检查 admin-api 日志中的调度错误
-docker compose logs --tail=50 admin-api | grep ERROR
+# 按提示输入 Redis 口令，不要将口令直接写入命令行
+docker compose exec redis redis-cli --askpass
 ```
+
+```text
+LLEN bull:task-queue:wait
+LLEN bull:task-queue:active
+ZCARD bull:task-queue:failed
+ZCARD bull:task-queue:delayed
+QUIT
+```
+
+结合 `docker compose logs --tail=100 admin-api` 和执行记录判断是否持续积压。`wait`、`active` 是列表，`failed`、`delayed` 是有序集合；单次计数不能证明某个任务的状态。
 
 常见根因：
 - 执行器全部下线或未注册（检查 `EXECUTOR_SECRET` 配置是否一致）
 - 执行器类型不匹配（任务指定了 `node` 但只有 `python` 执行器在线）
-- Redis 连接中断导致队列不消费（重启 redis 和 admin-api）
+- Redis 连接中断导致队列不消费（先按[Redis 连接失败](#redis-连接失败)核对认证和连通性）
 
 ### 任务执行失败，报 `timeout`
 
@@ -1206,7 +1202,7 @@ docker compose logs --tail=50 admin-api | grep ERROR
 
 ```bash
 # 查看执行器资源占用
-docker stats executor-node
+docker compose stats --no-stream executor-node
 ```
 
 ### 数据库连接失败
@@ -1225,12 +1221,12 @@ docker compose logs postgres
 ### Redis 连接失败
 
 ```bash
-# 检查 Redis 是否正常
-docker compose exec redis redis-cli ping
+# 根 Compose 强制认证；按提示输入 Redis 口令
+docker compose exec redis redis-cli --askpass PING
 # 应返回 PONG
 
 # 查看内存使用
-docker compose exec redis redis-cli info memory
+docker compose exec redis redis-cli --askpass INFO memory
 ```
 
 ### 上传大包报 413 或 /api 请求 404
@@ -1659,22 +1655,28 @@ CREATE TABLE execution_log_lines_20260910
 # 0. 进入维护窗口前：暂停调度器入队（可选，长迁移时建议）
 #    方式：管理台逐个暂停 cron 任务，或直接在低峰期硬切（BullMQ 在途任务重启后恢复）。
 
-# 1. 拉取目标版本
-git fetch && git checkout <target-tag>   # 或 git pull（develop 跟踪部署）
+# 1. 确认备份与目标版本；子 shell 任一步失败即停止
+(
+set -e
+read -rp '目标发布标签或提交：' target
+test -n "$target"
+git fetch --tags origin
+git checkout --detach "$target"
 
-# 2. 数据库迁移（幂等；重复执行为 no-op；容器内必须 :prod 入口——镜像无 ts-node）
-#    必须先于第 3 步的新服务启动；run --rm 与 deploy.sh 同形
-docker compose pull
+# 2. 先构建目标镜像并迁移；任何一步失败都不要继续启动新服务
+docker compose config --quiet
+docker compose build admin-api
 docker compose run --rm -T admin-api npm run migration:run:prod
 
-# 3. 构建并滚动重启（先 API/后执行器；执行器与 API 版本需同批升级）
-docker compose up -d --build admin-api admin-web
+# 3. 保持检出版本与构建配置不变，先启动 API 和 Web，再升级执行器
+docker compose up -d --build admin-api admin-web --wait
 docker compose up -d --build executor-node executor-python
 
 # 4. 通过判据（逐条验证）
-curl -fsS http://localhost:<api端口>/api/health   # 健康检查 200（另 /api/health/ready）
+curl -fsS http://127.0.0.1:3105/api/health/ready  # 默认 API 端口，应返回 ready
 docker compose ps                                     # 各服务 Up
 docker compose logs admin-api --since 5m | grep -iE "error|warn" || true   # 无新错误刷屏
+)
 ```
 
 升级后验证（业务面抽样）：

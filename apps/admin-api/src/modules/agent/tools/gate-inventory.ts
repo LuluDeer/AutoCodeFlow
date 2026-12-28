@@ -73,6 +73,11 @@ import type { AgentToolSpec } from "./tool-registry";
  * 却被转移给了签字人，比零门更糟。
  * 按判据①它不再属于本清单 ⇒ **条目删除**；保留本段作为历史说明。
  *
+ * **Wave 38（W38-1 / r74 P0-1）**：新增 `present`（每轮交付物声明，upstream-gated）；
+ * 本清单因此为 **20 条**，仍然是「今天所有 `write` 且无审批工具」的全集（判据①双向）。
+ * 它是交付物表 `agent_turn_deliverables` 的第一个生产者——在此之前那张表零写入者、
+ * 唯一入口是两个 HTTP POST，仓内零调用方。
+ *
  * 判据（与 spec 一一对应，可人工复核）：
  *   ① `write` 且无 `approvalRequired` 的工具集合 == 本清单的名字集合（双向）；
  *   ② 每条理由非空、非占位；`known-gap` 必须带 `ref`；
@@ -270,6 +275,68 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
       "只对 employee_run / employee_chat 工具面开放（SESSION_TOOL_ALLOWLIST），执行体服务层强校验" +
       "「操作者必须是 decision.employeeId 的 L2 直接主管」，manager 身份只从会话快照读取、模型不可自证；" +
       "该工具本身就是审批动作，故不挂逐工具 approvalRequired（避免审批套娃）。",
+  },
+  {
+    name: "spawn_subagent",
+    kind: "create-only",
+    note:
+      "只新建子会话对象，不改任何既有会话的行为；子会话的 createdBy / scope / 预算快照继承父会话且预算只能收窄，" +
+      "嵌套深度封顶 2 层（autonomy/agent-subagent.service.ts）；首条任务经既有消息入口入队，不直写运行态。",
+  },
+  {
+    name: "control_subagent",
+    kind: "convergent",
+    note:
+      "只作用于当前父会话名下的子会话：service 强校验 child.parentSessionId === 当前会话，跨树同形 404；" +
+      "list/status/read_result 为只读，send_message 向在管子会话追加指令，stop 走既有取消路径终止子会话（清理 pending 审批、置终态）。",
+  },
+  {
+    name: "remember",
+    kind: "upstream-gated",
+    note:
+      "写的是**员工私有记忆**（装配处 allowedScopes 只开 private；role 域是全员可见话术面、" +
+      "task 域会挂进线程上下文，两者放开都要能力 + 审批配套——本轮刻意不放开）。发放面由上游两道收窄：" +
+      "① 只进 employee_chat 白名单，employee_run 刻意不给（无人值守会话 + 写进未来提示面 = " +
+      "持久化 prompt injection）；② write tier ⇒ employee_chat 门禁按 CAPABILITY_TO_TOOLS 求 " +
+      "memory.write，员工版本未授予即 fail-closed，投影侧同样按能力裁掉这个工具。" +
+      "逐条 approvalRequired 刻意不挂：模型记笔记要人逐条点头，无人值守会话就永远沉淀不了" +
+      "（与 notify.send 同一理由）；effectBound=persisted 已如实声明「写入的内容会进后续提示」。" +
+      "落库口径见 memory/remember-fact.service.ts（sha256 去重 / sourceSessionId 必填 / 审计 fail-open）。",
+  },
+  {
+    name: "delegate_to_employee",
+    kind: "create-only",
+    note:
+      "只新建一条 pending 状态的委派单（+ 一条状态事件 + 审计），不改任何既有对象：" +
+      "委派是**双人**动作，接收方 accept 之后才会建工作项、才会真正开始执行，所以这次调用本身" +
+      "的效果边界是「把球发出去」。发起方只从会话快照取（createdBy 必须是 user: 主体，system: " +
+      "发起的值守会话一律拒），员工 id 不可由模型参数指定；落库复用 " +
+      "EmployeeDelegationService.propose 的全部判据（assertCanPropose 的 grant 判据 / " +
+      "MAX_DELEGATION_DEPTH 链深 / 链内 (from,to) 回环 / 归档员工禁用），不新增授权通道。" +
+      "逐工具 approvalRequired 刻意不挂：审批位置在接收方的 accept，提前让发起人点头既不改变" +
+      "任何既有对象，也挡不住真正该挡的东西（与 resolve_subordinate_decision 同一条理由）；" +
+      "发放面由上游两道收窄——① 只进 employee_chat 白名单，employee_run 刻意不给（无人值守会话" +
+      "不做横向派活）；② write tier ⇒ employee_chat 门禁按 CAPABILITY_TO_TOOLS 求 " +
+      "delegation.propose，未授予即 fail-closed，投影侧同一条映射还会把工具从模型眼前裁掉。" +
+      "effectBound 如实声明为 persisted：handoffNote 会进编排 contextSnapshot，成为接收方" +
+      "无人值守执行时的指令依据。",
+  },
+  {
+    name: "present",
+    kind: "upstream-gated",
+    note:
+      "只写**本轮交付物声明行**（`agent_turn_deliverables`，source=declared）：不经手任何业务对象、" +
+      "不改既有行（唯一键 (sessionId,turnSeq,path,source) 的 upsert 只覆盖声明本身）、不外发，" +
+      "也不改变会话状态；「这一轮声明了哪些文件」是自述事实，不是外部副作用。" +
+      "发放面由上游两道收窄：① SESSION_TOOL_ALLOWLIST 只给 employee_run / employee_chat（chat 的 null " +
+      "另算；ops_watch / plan 是纯只读面、incident 与 sop_* / app_scaffold 刻意不给）；" +
+      "② write tier ⇒ 两个员工面都按 CAPABILITY_TO_TOOLS 求 deliverable.declare，员工版本未授予即 " +
+      "fail-closed，投影侧同一条映射还会把工具从模型眼前裁掉。" +
+      "逐条 approvalRequired 刻意不挂：让人类逐次点头「我批准你声明你交付了什么」既不改变任何既有对象、" +
+      "也挡不住真正该挡的东西，且 employee_run 无人值守根本没有人可点头（与 notify.send / remember 同一理由）。" +
+      "turnSeq 不是自造：handler（deliverables/deliverables.tool-handler.ts:193 的 executePresentTool）" +
+      "从 ctx.idempotencyKey 取 toolCallId → agent_tool_calls.stepId → agent_steps.seq（:122 的 " +
+      "lookupPresentTurnSeq），台账缺行返回可读错误且**不写库**（fail-closed，绝不编造第 0 轮）。",
   },
 ];
 

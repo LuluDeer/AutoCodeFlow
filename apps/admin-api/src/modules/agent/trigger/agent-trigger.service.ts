@@ -27,6 +27,8 @@ import { guardedCron } from "../../../common/utils/cron-guard.util";
 // 中台可写巡检开关（DB 优先、env 兜底）。SystemConfigService 为 @Optional 尾参：
 // 既有 spec/装配按位置注入 6 参，插在中间会整体错位（同 AgentController 的多处教训）。
 import { SystemConfigService } from "../../config/config.service";
+// W45-1：紧急停机闸（@Global KillSwitchModule 导出，@Optional 尾参保持既有单测零破坏）。
+import { AgentKillSwitchService } from "../kill-switch/agent-kill-switch.service";
 // 静默降级轮：两处 fail-open 的信号（计数不抛错、不改语义），走 runtime-metrics
 // 的模块级注册表——metrics 模块位于依赖链上游，接 DI 会成环，故只走 recordRuntime。
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
@@ -220,6 +222,12 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
      */
     @Optional()
     private readonly systemConfig?: SystemConfigService | null,
+    /**
+     * W45-1：全局/项目级紧急停机闸（@Optional 尾参，保持既有 6/7 参单测零破坏）。
+     * 拉闸期间直接拦截事件触发与定时巡检并写结构化 warn 日志，不创建新会话。
+     */
+    @Optional()
+    private readonly killSwitch?: AgentKillSwitchService | null,
   ) {}
 
   // ── 生命周期 ────────────────────────────────────────────────────
@@ -308,6 +316,13 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
     thresholdOverride?: number,
   ): Promise<void> {
     if (!this.enabled()) return;
+
+    const projectId = this.extractProjectId(payload);
+    if (
+      !(await this.isAllowedByKillSwitch(eventType, resourceKey, projectId))
+    ) {
+      return;
+    }
 
     // 会话行是否真的建出来了：catch 里据此区分两种**方向相反**的故障
     // （见 recordEventTriggerFailed 的 note）。这里只是一个观测用的局部事实，
@@ -466,6 +481,11 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    // ★ W45-1：紧急停机闸硬熔断（拉闸期间跳过定时巡检，不创建新会话）
+    if (!(await this.isAllowedByKillSwitch("cron:ops_watch", null, null))) {
+      return;
+    }
+
     // ★ 熔断（2026-10-23 实测缺陷）：巡检的**失败发生在 LLM 调用阶段**
     // （job 内部），不在下面这个 try 里——于是 `createWatchSession` 每次都成功，
     // 失败会话照样每小时落一行。实测 demo 库 22 条一模一样的
@@ -612,6 +632,53 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
       return this.scheduler.getStats().isLeader === true;
     } catch {
       // 读不到 leader 状态时**保守跳过**：宁可少巡检，不可多副本重复触发
+      return false;
+    }
+  }
+
+  private extractProjectId(payload: unknown): string | null {
+    if (!payload || typeof payload !== "object") return null;
+    const raw = (payload as { projectId?: unknown }).projectId;
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+  }
+
+  /**
+   * 紧急停机闸拦截判定：
+   * - 未注入 killSwitch（既有单测/独立装配）→ 放行；
+   * - 命中全局或项目级拉闸 → 写结构化 warn 日志并返回 false（不建会话、不入队）；
+   * - 查闸异常 → 写结构化 warn 日志并保守拦截自动触发，绝不把异常抛回事件总线/cron。
+   */
+  private async isAllowedByKillSwitch(
+    triggerType: string,
+    resourceKey: string | null,
+    projectId: string | null,
+  ): Promise<boolean> {
+    if (!this.killSwitch) return true;
+    try {
+      const verdict = await this.killSwitch.checkRuntimeAllowed(projectId);
+      if (verdict.allowed) return true;
+      this.logger.warn(
+        JSON.stringify({
+          event: "agent.trigger.blocked_by_kill_switch",
+          triggerType,
+          resourceKey,
+          projectId,
+          scope: verdict.scope ?? "global",
+          reason: verdict.reason ?? null,
+          pausedAt: verdict.pausedAt ?? null,
+        }),
+      );
+      return false;
+    } catch (err: unknown) {
+      this.logger.warn(
+        JSON.stringify({
+          event: "agent.trigger.kill_switch_check_failed",
+          triggerType,
+          resourceKey,
+          projectId,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
       return false;
     }
   }

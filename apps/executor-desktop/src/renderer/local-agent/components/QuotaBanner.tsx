@@ -1,6 +1,7 @@
 /**
- * D22 上下文配额提示条：状态条之后、滚动区之前的非阻塞提示。
- * 只在 quotaBannerOf 判为可见时渲染；本地 dismiss 仅存活于本次挂载会话，不持久化。
+ * D22 上下文配额轻提示（W2 起为对话流内一行，不再是顶部横幅）。
+ * 阈值触发：quotaBannerOf 既有口径 >=80% warning、>=95% danger（见 quota-banner.ts），
+ * 低于阈值或数据未知整块不渲染；本地 dismiss 仅存活于本次挂载会话，不持久化。
  */
 import React, { useState } from 'react';
 import { compactQuotaTokens, quotaBannerOf } from '../quota-banner';
@@ -25,13 +26,11 @@ export default function QuotaBanner({
   const percent = Math.round(view.ratio * 100);
   const used = compactQuotaTokens(view.used);
   const limit = compactQuotaTokens(view.limit);
-  const toneClass = view.tone === 'danger'
-    ? 'border-danger/30 bg-danger-soft/40 text-danger'
-    : 'border-warning/30 bg-warning-soft/35 text-warning';
+  const toneClass = view.tone === 'danger' ? 'text-danger' : 'text-warning';
 
   return (
     <div
-      className={`wb-quota-banner flex shrink-0 items-center gap-2 border-b px-5 py-1.5 text-ui-xs tabular-nums ${toneClass}`}
+      className={`wb-quota-banner inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs tabular-nums ${toneClass}`}
       data-testid="wb-quota-banner"
       role="status"
       aria-label={quotaBannerT('quotaBanner.aria')}

@@ -1,4 +1,5 @@
 import { isObject } from "../join/orchestration-shared.util";
+import { withStaleResultCleared } from "./stale-result.util";
 
 /**
  * ADR-053 · `resume` / `cancel` 的「沿图往下走」窄工具面。
@@ -115,7 +116,7 @@ export const CANCEL_NODE_SQL = `
 /** 恢复：只认 `blocked`（pause 写出的唯一暂停态）；`sla_at` 一并清空。 */
 export const RESUME_NODE_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'queued', "sla_at" = NULL, "finished_at" = NULL
+     SET ${withStaleResultCleared(`"state" = 'queued', "sla_at" = NULL, "finished_at" = NULL`)}
    WHERE "id" = $1::uuid AND "state" = 'blocked'
   RETURNING "id"
 `;

@@ -6,6 +6,7 @@
 // R145：已知错误码的「成因 + 下一步」层（表在 error-hints.ts，含与后端码表的对应关系）。
 // R248：同一模块导出 sanitizeErrorText——与 params 插值共用一份清洗规则。
 import { formatBackendErrorHint, sanitizeErrorText } from './error-hints';
+import { redactCredentialText } from './redact';
 
 // ---------------------------------------------------------------------------
 // Config
@@ -86,7 +87,13 @@ const ERROR_SKELETON_MAX_LENGTH = 512;
  */
 function sanitizeThrownError(err: unknown): unknown {
   if (!(err instanceof Error) || typeof err.message !== "string") return err;
-  const cleaned = sanitizeErrorText(err.message, ERROR_SKELETON_MAX_LENGTH);
+  // Pre-truncation credential scrub: URL userinfo / Bearer / JWT / acf_ keys
+  // must be redacted BEFORE the 512-char cap in sanitizeErrorText so a secret
+  // straddling the truncation boundary can never leak half-cut into LLM context.
+  const cleaned = sanitizeErrorText(
+    redactCredentialText(err.message),
+    ERROR_SKELETON_MAX_LENGTH,
+  );
   if (cleaned !== err.message) {
     try {
       err.message = cleaned;
@@ -98,7 +105,7 @@ function sanitizeThrownError(err: unknown): unknown {
   const cause = (err as Error & { cause?: unknown }).cause;
   if (cause instanceof Error && typeof cause.message === "string") {
     const cleanedCause = sanitizeErrorText(
-      cause.message,
+      redactCredentialText(cause.message),
       ERROR_SKELETON_MAX_LENGTH,
     );
     if (cleanedCause !== cause.message) {
@@ -215,7 +222,7 @@ export async function apiRequest<T>(
       // R249：超时文案里的 method / path 也过同一份清洗，畸形响应 id 拼进 path
       // 时不能另起一行伪造状态文案。
       throw new Error(
-        `API request timed out after ${budget}: ${sanitizeErrorText(method, ERROR_SKELETON_MAX_LENGTH)} ${sanitizeErrorText(path, ERROR_SKELETON_MAX_LENGTH)}`,
+        `API request timed out after ${budget}: ${sanitizeErrorText(redactCredentialText(method), ERROR_SKELETON_MAX_LENGTH)} ${sanitizeErrorText(redactCredentialText(path), ERROR_SKELETON_MAX_LENGTH)}`,
       );
     }
     throw sanitizeThrownError(err);
@@ -349,9 +356,18 @@ function buildHttpError(method: string, path: string, status: number, text: stri
   // 与 R246 的 params 插值共用 sanitizeErrorText：有限长、单行、无控制字符。
   // R249：method / path 也可能夹带 API 响应插值，同样过一份清洗（更宽上限），
   // 其余骨架（HTTP 状态 / 已知码 hint）与机读字段保持原样。
-  const safeMethod = sanitizeErrorText(method, ERROR_SKELETON_MAX_LENGTH);
-  const safePath = sanitizeErrorText(path, ERROR_SKELETON_MAX_LENGTH);
-  const detail = sanitizeErrorText(rawDetail);
+  // Pre-truncation credential scrub: redact URL userinfo + Bearer / acf_ / JWT
+  // BEFORE sanitizeErrorText truncates to 256/512 chars so secrets straddling
+  // the truncation boundary never lose their delimiter and leak into LLM context.
+  const safeMethod = sanitizeErrorText(
+    redactCredentialText(method),
+    ERROR_SKELETON_MAX_LENGTH,
+  );
+  const safePath = sanitizeErrorText(
+    redactCredentialText(path),
+    ERROR_SKELETON_MAX_LENGTH,
+  );
+  const detail = sanitizeErrorText(redactCredentialText(rawDetail));
   const fields = extractErrorCodeFields(body);
   // R145：命中已知码（当前只有 A6b 的三条）时补「成因 + 下一步」，让模型知道
   // **为什么**被拒、**接下来做什么**；未知码 / 无码 ⇒ 空串 ⇒ 既有文案逐字节不变
@@ -362,7 +378,7 @@ function buildHttpError(method: string, path: string, status: number, text: stri
     // 收敛（有限长 / 无控制字符 / 单行），骨架与信息量不变。
     return attachErrorCodeFields(
       new Error(
-        `API ${safeMethod} ${safePath} → ${status}: ${sanitizeErrorText(text)}${hint}`,
+        `API ${safeMethod} ${safePath} → ${status}: ${sanitizeErrorText(redactCredentialText(text))}${hint}`,
       ),
       fields,
     );

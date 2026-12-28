@@ -7,8 +7,1333 @@
     "它是棘轮、不是自动跟随：任何 status 变更都必须人工同步这里并在 changes 记理由，否则 check:api-error-format 红。",
     "重生快照：node scripts/check-api-error-format.mjs --gen-registry（保留 changes）；diff 必须人审。"
   ],
-  "changes": [],
+  "changes": [
+    {
+      "code": "AGENT_PLAN_CARD_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_DIGEST_MISMATCH",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_GRANT_REQUIRED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_GRANT_TAMPERED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_PAYLOAD_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_SCOPE_DENIED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_SCOPE_WIDENED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_SESSION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_ALREADY_PROCESSED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_PENDING_EXISTS",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_SELF_TRANSFER",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_TARGET_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_DELEGATION_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_INVALID_STATE_TRANSITION",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_ITEM_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_ITEM_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_MISSING_PARAM",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_SLA_REQUIRED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_ACTION_UNSUPPORTED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_CHARTER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_EMPLOYEE_NOT_FOUND",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_INTERVAL_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_INVALID_ACTION_TYPE",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_INVALID_SCOPE_TYPE",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_RUN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_SCOPE_REF_REQUIRED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_VERSION_CONFLICT",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_ALIAS_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_KEY_INVALID",
+      "from": 401,
+      "to": 401,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_MODEL_DENIED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_POLICY_DISABLED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_RATE_LIMITED",
+      "from": 429,
+      "to": 429,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_REQUEST_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_TARGET_UNKNOWN",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_UPSTREAM_ERROR",
+      "from": 502,
+      "to": 502,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MY_TODO_INVALID_KIND",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MY_TODO_INVALID_PAGINATION",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_INVALID_PARAMS",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_RUN_REJECTED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_SCHEMA_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_TARGET_KIND_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_TARGET_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_ROLLBACK_FAILED",
+      "from": 500,
+      "to": 500,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_ROLLBACK_NOT_ALLOWED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_SECRET_KEY_FORBIDDEN",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_STATE_DIVERGED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_UNSUPPORTED_ASSET",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_ALREADY_SUPERSEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_INVALID_STATUS",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_INVALID_TARGET",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_SELF_MERGE",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_VERSION_CONFLICT",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_DUPLICATE",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_LIMIT_EXCEEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_ORDER_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_TARGET_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "AGENT_EVAL_CASE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_DATASET_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_DUPLICATE_NAME",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_EMPTY_DATASET",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_RESULT_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_RESULT_SETTLED",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_EVAL_RUN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ANNOUNCEMENT_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ANNOUNCEMENT_INVALID_AUDIENCE",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ANNOUNCEMENT_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ANNOUNCEMENT_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_DUPLICATE_TEMPLATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_INVALID_TEMPLATE",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_RESULT_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_RUN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_TEMPLATE_DISABLED",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_CHECK_TEMPLATE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "GUARDRAIL_DUPLICATE_NAME",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "GUARDRAIL_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "GUARDRAIL_INVALID_PATTERN",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "GUARDRAIL_INVALID_RULE",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "GUARDRAIL_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "GUARDRAIL_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_DEPTH_EXCEEDED",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_DOC_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_PARENT_MISMATCH",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_INGEST_SCHEDULE_DUPLICATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_INGEST_SCHEDULE_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_INGEST_SCHEDULE_INVALID_INTERVAL",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_INGEST_SCHEDULE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_INGEST_SCHEDULE_SOURCE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_INVALID_ACTION",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_LIMIT_EXCEEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_DUPLICATE_TEMPLATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_INVALID_FORM",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_INVALID_TEMPLATE",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_TEMPLATE_DISABLED",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SERVICE_REQUEST_TEMPLATE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_INVALID_WINDOW",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_OVERRIDE_FAILED",
+      "from": 500,
+      "to": 500,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_SCHEDULE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_SELF_TARGET",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "SHIFT_SWAP_TARGET_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "USER_FEEDBACK_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "USER_FEEDBACK_INVALID_CATEGORY",
+      "from": 400,
+      "to": 400,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "USER_FEEDBACK_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "USER_FEEDBACK_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "USER_FEEDBACK_VOTE_CONFLICT",
+      "from": 409,
+      "to": 409,
+      "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_INVALID_HASH",
+      "from": 400,
+      "to": 400,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_DOC_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_INVALID_ANCHOR",
+      "from": 400,
+      "to": 400,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_DUPLICATE_SNAPSHOT",
+      "from": 409,
+      "to": 409,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_INVALID_PERIOD",
+      "from": 400,
+      "to": 400,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
+      "from": 400,
+      "to": 400,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT",
+      "from": 400,
+      "to": 400,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_DUPLICATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_INVALID_CONTENT",
+      "from": 400,
+      "to": 400,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_EMPTY_SCOPE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_GRANT_NOT_ACTIVE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_ITEM_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_ALREADY_ACTIVE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_EXPIRED",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_RESULT_NOT_FAILED",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "DELEGATION_CHAIN_CYCLE",
+      "from": 409,
+      "to": 409,
+      "reason": "R71 Wave 34 新增业务错误码首次登记入快照，非存量 status 变更（链内 (from,to) 重复即拒）"
+    },
+    {
+      "code": "DELEGATION_CHAIN_DEPTH_EXCEEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "R71 Wave 34 新增业务错误码首次登记入快照，非存量 status 变更（委派链深超 MAX_DELEGATION_DEPTH）"
+    },
+    {
+      "code": "DELEGATION_BACKLOG_FULL",
+      "from": 429,
+      "to": 429,
+      "reason": "W43-B 新增在办委派背压闸错误码首次登记入快照，非存量 status 变更；open 委派数达上限默认 20 → 429"
+    }
+  ],
   "fragments": {
+    "a2a-callback-codes": {
+      "codes": [
+        {
+          "code": "A2A_CALLBACK_DELIVERY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_CALLBACK_EVENTS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "A2A_CALLBACK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_CALLBACK_TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_CALLBACK_URL_REJECTED",
+          "status": 400
+        }
+      ]
+    },
+    "a2a": {
+      "codes": [
+        {
+          "code": "A2A_IDEMPOTENCY_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "A2A_TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_UNSUPPORTED_PROTOCOL_VERSION",
+          "status": 400
+        }
+      ]
+    },
+    "access-review-codes": {
+      "codes": [
+        {
+          "code": "ACCESS_REVIEW_EMPTY_SCOPE",
+          "status": 409
+        },
+        {
+          "code": "ACCESS_REVIEW_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "ACCESS_REVIEW_GRANT_NOT_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "ACCESS_REVIEW_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "ACCESS_REVIEW_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ACCESS_REVIEW_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "agent-evals-codes": {
+      "codes": [
+        {
+          "code": "AGENT_EVAL_CASE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_EVAL_DATASET_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_EVAL_DUPLICATE_NAME",
+          "status": 409
+        },
+        {
+          "code": "AGENT_EVAL_EMPTY_DATASET",
+          "status": 400
+        },
+        {
+          "code": "AGENT_EVAL_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AGENT_EVAL_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "AGENT_EVAL_RESULT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_EVAL_RESULT_SETTLED",
+          "status": 409
+        },
+        {
+          "code": "AGENT_EVAL_RUN_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "agent-feedback-codes": {
+      "codes": [
+        {
+          "code": "AGENT_FEEDBACK_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AGENT_FEEDBACK_INVALID_RATING",
+          "status": 400
+        },
+        {
+          "code": "AGENT_FEEDBACK_INVALID_REASON",
+          "status": 400
+        },
+        {
+          "code": "AGENT_FEEDBACK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_FEEDBACK_PAIR_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AGENT_FEEDBACK_RANGE_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "agent-plan-codes": {
+      "codes": [
+        {
+          "code": "AGENT_PLAN_CARD_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_PLAN_DIGEST_MISMATCH",
+          "status": 409
+        },
+        {
+          "code": "AGENT_PLAN_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_GRANT_REQUIRED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_GRANT_TAMPERED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "AGENT_PLAN_PAYLOAD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AGENT_PLAN_SCOPE_DENIED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_SCOPE_WIDENED",
+          "status": 400
+        },
+        {
+          "code": "AGENT_PLAN_SESSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CREW_DEPENDENCY_CYCLE",
+          "status": 400
+        },
+        {
+          "code": "CREW_INVALID_WRITE_SCOPE",
+          "status": 400
+        },
+        {
+          "code": "CREW_WRITE_SCOPE_COLLISION",
+          "status": 409
+        }
+      ]
+    },
+    "ai-fallback-codes": {
+      "codes": [
+        {
+          "code": "AI_FALLBACK_ENTRY_MALFORMED",
+          "status": 400
+        },
+        {
+          "code": "AI_FALLBACK_INVALID_PROVIDER",
+          "status": 400
+        },
+        {
+          "code": "AI_FALLBACK_INVALID_PURPOSE",
+          "status": 400
+        },
+        {
+          "code": "AI_FALLBACK_TOO_MANY",
+          "status": 400
+        }
+      ]
+    },
+    "ai-key-pool-codes": {
+      "codes": [
+        {
+          "code": "AI_KEY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AI_KEY_POOL_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "ai-quota-codes": {
+      "codes": [
+        {
+          "code": "AI_QUOTA_EXCEEDED",
+          "status": 429
+        },
+        {
+          "code": "AI_QUOTA_RULE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AI_QUOTA_RULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "app-client": {
+      "codes": [
+        {
+          "code": "APP_CLIENT_NAME_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "APP_CLIENT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APP_CLIENT_REDIRECT_URI_INVALID",
+          "status": 400
+        },
+        {
+          "code": "APP_CLIENT_REVOKED",
+          "status": 409
+        },
+        {
+          "code": "OAUTH_AUTHORIZATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "OAUTH_AUTHORIZATION_REVOKED",
+          "status": 409
+        },
+        {
+          "code": "OAUTH_CLIENT_UNAUTHORIZED",
+          "status": 401
+        },
+        {
+          "code": "OAUTH_INVALID_GRANT",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_PKCE_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_REDIRECT_URI_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_SCOPE_DENIED",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_UNSUPPORTED_RESPONSE_TYPE",
+          "status": 400
+        }
+      ]
+    },
     "application": {
       "codes": [
         {
@@ -464,6 +1789,14 @@
           "status": 400
         },
         {
+          "code": "NOTIFICATION_MUTED_KINDS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_MUTED_KINDS_TOO_MANY",
+          "status": 400
+        },
+        {
           "code": "NOTIFICATION_SILENCE_APPLICATION_ID_REQUIRED",
           "status": 400
         },
@@ -754,6 +2087,166 @@
         {
           "code": "WRITE_GUARD_ASSERTION_MISSING",
           "status": 500
+        }
+      ]
+    },
+    "approval-center-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_CENTER_BATCH_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_BATCH_TOO_MANY",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_INVALID_DECISION",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_INVALID_SOURCE",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_RULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_CENTER_UNSUPPORTED_SOURCE",
+          "status": 400
+        }
+      ]
+    },
+    "approval-cosign-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_COSIGN_DUPLICATE",
+          "status": 409
+        },
+        {
+          "code": "APPROVAL_COSIGN_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_COSIGN_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "APPROVAL_COSIGN_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "approval-delegation-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_DELEGATION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_DELEGATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_DELEGATION_OVERLAP",
+          "status": 409
+        },
+        {
+          "code": "APPROVAL_DELEGATION_SELF_DELEGATION",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_DELEGATION_USER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_DELEGATION_WINDOW_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "approval-im-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_IM_CALLBACK_DISABLED",
+          "status": 503
+        },
+        {
+          "code": "APPROVAL_IM_CARD_EXPIRED",
+          "status": 410
+        },
+        {
+          "code": "APPROVAL_IM_CARD_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_IM_DECISION_FAILED",
+          "status": 502
+        },
+        {
+          "code": "APPROVAL_IM_IDENTITY_UNBOUND",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_IM_SIGNATURE_INVALID",
+          "status": 401
+        }
+      ]
+    },
+    "approval-policy-snapshot-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "asset-transfer-codes": {
+      "codes": [
+        {
+          "code": "ASSET_TRANSFER_ALREADY_PROCESSED",
+          "status": 409
+        },
+        {
+          "code": "ASSET_TRANSFER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "ASSET_TRANSFER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ASSET_TRANSFER_PENDING_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "ASSET_TRANSFER_SELF_TRANSFER",
+          "status": 400
+        },
+        {
+          "code": "ASSET_TRANSFER_TARGET_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "audit-resource-codes": {
+      "codes": [
+        {
+          "code": "AUDIT_RESOURCE_FORBIDDEN",
+          "status": 403
         }
       ]
     },
@@ -1077,11 +2570,139 @@
         }
       ]
     },
+    "auto-resume-codes": {
+      "codes": [
+        {
+          "code": "AUTO_RESUME_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AUTO_RESUME_INVALID_REQUEST",
+          "status": 400
+        },
+        {
+          "code": "AUTO_RESUME_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "bulk-ops-codes": {
+      "codes": [
+        {
+          "code": "BULK_OPS_DELEGATION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "BULK_OPS_INVALID_STATE_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "BULK_OPS_ITEM_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "BULK_OPS_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "BULK_OPS_MISSING_PARAM",
+          "status": 400
+        },
+        {
+          "code": "BULK_OPS_SLA_REQUIRED",
+          "status": 400
+        }
+      ]
+    },
     "capability": {
       "codes": [
         {
+          "code": "CAPABILITY_INSTALL_SCOPE_DENIED",
+          "status": 404
+        },
+        {
+          "code": "CAPABILITY_INSTALL_VERSION_UNAVAILABLE",
+          "status": 409
+        },
+        {
+          "code": "CAPABILITY_INSTALLATION_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "CAPABILITY_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "CAPABILITY_ROLLBACK_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "CAPABILITY_VERSION_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "CAPABILITY_VERSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CAPABILITY_VERSION_YANKED",
+          "status": 409
+        }
+      ]
+    },
+    "change-ledger-codes": {
+      "codes": [
+        {
+          "code": "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
+          "status": 409
+        },
+        {
+          "code": "CHANGE_LEDGER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "CHANGE_LEDGER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CHANGE_LEDGER_ROLLBACK_FAILED",
+          "status": 500
+        },
+        {
+          "code": "CHANGE_LEDGER_ROLLBACK_NOT_ALLOWED",
+          "status": 409
+        },
+        {
+          "code": "CHANGE_LEDGER_SECRET_KEY_FORBIDDEN",
+          "status": 400
+        },
+        {
+          "code": "CHANGE_LEDGER_STATE_DIVERGED",
+          "status": 409
+        },
+        {
+          "code": "CHANGE_LEDGER_UNSUPPORTED_ASSET",
+          "status": 400
+        }
+      ]
+    },
+    "checkpoint-codes": {
+      "codes": [
+        {
+          "code": "AGENT_CHECKPOINT_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "AGENT_CHECKPOINT_INVALID_LABEL",
+          "status": 400
+        },
+        {
+          "code": "AGENT_CHECKPOINT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_CHECKPOINT_SNAPSHOT_INVALID",
+          "status": 500
         }
       ]
     },
@@ -1117,6 +2738,10 @@
         },
         {
           "code": "NOTIFICATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ORCH_AGENT_RUN_NOT_FOUND",
           "status": 404
         },
         {
@@ -1224,12 +2849,308 @@
           "status": 404
         },
         {
+          "code": "STATUS_BAD_REQUEST",
+          "status": 400
+        },
+        {
+          "code": "STATUS_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "STATUS_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "STATUS_INTERNAL_ERROR",
+          "status": 500
+        },
+        {
+          "code": "STATUS_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "STATUS_PAYLOAD_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "STATUS_SERVICE_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "STATUS_UNAUTHORIZED",
+          "status": 401
+        },
+        {
+          "code": "STATUS_UNPROCESSABLE",
+          "status": 422
+        },
+        {
           "code": "VALIDATION_FAILED",
           "status": 400
         },
         {
           "code": "VALIDATION_FAILED_NO_DETAIL",
           "status": 400
+        }
+      ]
+    },
+    "compaction-codes": {
+      "codes": [
+        {
+          "code": "COMPACTION_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "COMPACTION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "compliance-checks-codes": {
+      "codes": [
+        {
+          "code": "COMPLIANCE_CHECK_DUPLICATE_TEMPLATE",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_CHECK_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "COMPLIANCE_CHECK_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_CHECK_INVALID_TEMPLATE",
+          "status": 400
+        },
+        {
+          "code": "COMPLIANCE_CHECK_RESULT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "COMPLIANCE_CHECK_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "COMPLIANCE_CHECK_TEMPLATE_DISABLED",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_CHECK_TEMPLATE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "compliance-waiver-codes": {
+      "codes": [
+        {
+          "code": "COMPLIANCE_WAIVER_ALREADY_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_EXPIRED",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_RESULT_NOT_FAILED",
+          "status": 409
+        }
+      ]
+    },
+    "cost-attribution-codes": {
+      "codes": [
+        {
+          "code": "COST_ATTRIBUTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "COST_ATTRIBUTION_INVALID_GROUP_BY",
+          "status": 400
+        },
+        {
+          "code": "COST_ATTRIBUTION_INVALID_RANGE",
+          "status": 400
+        }
+      ]
+    },
+    "data-retention-codes": {
+      "codes": [
+        {
+          "code": "DATA_RETENTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "DATA_RETENTION_INVALID_POLICY",
+          "status": 400
+        },
+        {
+          "code": "DATA_RETENTION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "DATA_RETENTION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "delegation-codes": {
+      "codes": [
+        {
+          "code": "DELEGATION_BACKLOG_FULL",
+          "status": 429
+        },
+        {
+          "code": "DELEGATION_CHAIN_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "DELEGATION_CHAIN_DEPTH_EXCEEDED",
+          "status": 409
+        },
+        {
+          "code": "DELEGATION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "DELEGATION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "DELEGATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "DELEGATION_REASON_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "DELEGATION_SAME_EMPLOYEE",
+          "status": 400
+        }
+      ]
+    },
+    "deliverables-codes": {
+      "codes": [
+        {
+          "code": "DELIVERABLES_INVALID_FILE",
+          "status": 400
+        },
+        {
+          "code": "DELIVERABLES_INVALID_PATH",
+          "status": 400
+        },
+        {
+          "code": "DELIVERABLES_INVALID_TURN",
+          "status": 400
+        },
+        {
+          "code": "DELIVERABLES_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "doc-review-codes": {
+      "codes": [
+        {
+          "code": "DOC_REVIEW_DOC_MISSING",
+          "status": 404
+        },
+        {
+          "code": "DOC_REVIEW_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "DOC_REVIEW_INVALID_DAYS",
+          "status": 400
+        },
+        {
+          "code": "DOC_REVIEW_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "DOC_REVIEW_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "employee-digest-codes": {
+      "codes": [
+        {
+          "code": "EMPLOYEE_DIGEST_EMPLOYEE_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DIGEST_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_DIGEST_INVALID_PERIOD",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DIGEST_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_SUBSCRIPTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_SUBSCRIPTION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "employee-duty-codes": {
+      "codes": [
+        {
+          "code": "EMPLOYEE_DUTY_ACTION_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_CHARTER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DUTY_EMPLOYEE_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_INTERVAL_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_INVALID_ACTION_TYPE",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_INVALID_SCOPE_TYPE",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DUTY_SCOPE_REF_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_VERSION_CONFLICT",
+          "status": 409
         }
       ]
     },
@@ -1380,6 +3301,10 @@
           "status": 403
         },
         {
+          "code": "EMPLOYEE_NOT_ARCHIVED",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_NOT_FOUND",
           "status": 404
         },
@@ -1490,6 +3415,110 @@
         {
           "code": "WORK_ITEM_STATE_INVALID",
           "status": 409
+        }
+      ]
+    },
+    "ephemeral-codes": {
+      "codes": [
+        {
+          "code": "EPHEMERAL_AI_EMPTY_RESPONSE",
+          "status": 503
+        },
+        {
+          "code": "EPHEMERAL_AI_INVOCATION_FAILED",
+          "status": 503
+        },
+        {
+          "code": "EPHEMERAL_AI_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EPHEMERAL_PROMOTE_UNAVAILABLE",
+          "status": 503
+        }
+      ]
+    },
+    "eval-automation-codes": {
+      "codes": [
+        {
+          "code": "EVAL_AUTOMATION_ALERT_RULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EVAL_AUTOMATION_INVALID_CRON",
+          "status": 400
+        },
+        {
+          "code": "EVAL_AUTOMATION_JUDGE_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EVAL_AUTOMATION_RUN_NOT_JUDGEABLE",
+          "status": 409
+        },
+        {
+          "code": "EVAL_AUTOMATION_SCHEDULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "eval-candidate-codes": {
+      "codes": [
+        {
+          "code": "EVAL_CANDIDATE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EVAL_CANDIDATE_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "EVAL_CANDIDATE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "event-filter-codes": {
+      "codes": [
+        {
+          "code": "EVENT_FILTER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EVENT_FILTER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EVENT_FILTER_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "executor-network-policy-codes": {
+      "codes": [
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_CERT",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_HOST",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_NO_PROXY",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_PROXY",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -1646,6 +3675,10 @@
         {
           "code": "EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED",
           "status": 500
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_ROLLOUT_INVALID",
+          "status": 400
         },
         {
           "code": "EXECUTOR_PACKAGE_SCANNER_UNAVAILABLE",
@@ -1805,6 +3838,637 @@
         }
       ]
     },
+    "goal-codes": {
+      "codes": [
+        {
+          "code": "GOAL_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "GOAL_INVALID_STATE_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "GOAL_MILESTONE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "GOAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "GOAL_VERSION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "guardrails-codes": {
+      "codes": [
+        {
+          "code": "GUARDRAIL_DUPLICATE_NAME",
+          "status": 409
+        },
+        {
+          "code": "GUARDRAIL_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "GUARDRAIL_INVALID_PATTERN",
+          "status": 400
+        },
+        {
+          "code": "GUARDRAIL_INVALID_RULE",
+          "status": 400
+        },
+        {
+          "code": "GUARDRAIL_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "GUARDRAIL_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "hooks-codes": {
+      "codes": [
+        {
+          "code": "HOOKS_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "HOOKS_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "HOOKS_INVALID_MATCHER",
+          "status": 400
+        },
+        {
+          "code": "HOOKS_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "HOOKS_STATE_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "incident-postmortem-codes": {
+      "codes": [
+        {
+          "code": "INCIDENT_POSTMORTEM_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "INCIDENT_POSTMORTEM_INVALID_ACTION_ITEM",
+          "status": 400
+        },
+        {
+          "code": "INCIDENT_POSTMORTEM_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "INCIDENT_POSTMORTEM_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "kb-doc-codes": {
+      "codes": [
+        {
+          "code": "KB_DOC_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_DOC_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_DOC_NOT_PROJECT_MEMBER",
+          "status": 403
+        },
+        {
+          "code": "KB_DOC_PROJECT_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "KB_DOC_RESTORE_VERSION_MISSING",
+          "status": 404
+        },
+        {
+          "code": "KB_DOC_VERSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "KB_DOC_VERSION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "kb-ingest-codes": {
+      "codes": [
+        {
+          "code": "KB_INGEST_FETCH_FAILED",
+          "status": 502
+        },
+        {
+          "code": "KB_INGEST_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_INGEST_INVALID_URL",
+          "status": 400
+        },
+        {
+          "code": "KB_INGEST_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_INGEST_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "KB_INGEST_UNSUPPORTED_CONTENT",
+          "status": 415
+        }
+      ]
+    },
+    "kb-ingest-schedule-codes": {
+      "codes": [
+        {
+          "code": "KB_INGEST_SCHEDULE_DUPLICATE",
+          "status": 409
+        },
+        {
+          "code": "KB_INGEST_SCHEDULE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_INGEST_SCHEDULE_INVALID_INTERVAL",
+          "status": 400
+        },
+        {
+          "code": "KB_INGEST_SCHEDULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_INGEST_SCHEDULE_SOURCE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "kb-retrieval-codes": {
+      "codes": [
+        {
+          "code": "KB_RETRIEVAL_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_RETRIEVAL_INVALID_QUERY",
+          "status": 400
+        },
+        {
+          "code": "KB_RETRIEVAL_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "kb-share-codes": {
+      "codes": [
+        {
+          "code": "KB_SHARE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_SHARE_INVALID_TTL",
+          "status": 400
+        },
+        {
+          "code": "KB_SHARE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_SHARE_UNAVAILABLE",
+          "status": 410
+        }
+      ]
+    },
+    "kill-switch-codes": {
+      "codes": [
+        {
+          "code": "KILL_SWITCH_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "KILL_SWITCH_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "liveshare-codes": {
+      "codes": [
+        {
+          "code": "LIVE_SHARE_GONE",
+          "status": 410
+        },
+        {
+          "code": "LIVE_SHARE_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "LIVE_SHARE_INVALID_LIMIT",
+          "status": 400
+        },
+        {
+          "code": "LIVE_SHARE_INVALID_TTL",
+          "status": 400
+        },
+        {
+          "code": "LIVE_SHARE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "llm-budget-codes": {
+      "codes": [
+        {
+          "code": "LLM_BUDGET_EXCEEDED",
+          "status": 429
+        },
+        {
+          "code": "LLM_BUDGET_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "LLM_BUDGET_INVALID_PRICE",
+          "status": 400
+        }
+      ]
+    },
+    "llm-gateway-codes": {
+      "codes": [
+        {
+          "code": "LLM_GATEWAY_ALIAS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "LLM_GATEWAY_KEY_INVALID",
+          "status": 401
+        },
+        {
+          "code": "LLM_GATEWAY_MODEL_DENIED",
+          "status": 403
+        },
+        {
+          "code": "LLM_GATEWAY_POLICY_DISABLED",
+          "status": 403
+        },
+        {
+          "code": "LLM_GATEWAY_RATE_LIMITED",
+          "status": 429
+        },
+        {
+          "code": "LLM_GATEWAY_REQUEST_INVALID",
+          "status": 400
+        },
+        {
+          "code": "LLM_GATEWAY_TARGET_UNKNOWN",
+          "status": 400
+        },
+        {
+          "code": "LLM_GATEWAY_UPSTREAM_ERROR",
+          "status": 502
+        }
+      ]
+    },
+    "loop-guard-codes": {
+      "codes": [
+        {
+          "code": "LOOP_GUARD_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "LOOP_GUARD_INVALID_CONFIG",
+          "status": 400
+        },
+        {
+          "code": "LOOP_GUARD_SUPPRESSED",
+          "status": 429
+        }
+      ]
+    },
+    "mcp-client-codes": {
+      "codes": [
+        {
+          "code": "MCP_CLIENT_CREDENTIALS_IN_URL",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_DISABLED",
+          "status": 409
+        },
+        {
+          "code": "MCP_CLIENT_HEADER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_HOST_DENIED",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_HOST_MISSING",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_HOST_UNRESOLVABLE",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_NAME_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "MCP_CLIENT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MCP_CLIENT_PAYLOAD_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_PROTOCOL_ERROR",
+          "status": 502
+        },
+        {
+          "code": "MCP_CLIENT_PROTOCOL_NOT_HTTP",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_RESOLVED_TO_BLOCKED",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_TIMEOUT",
+          "status": 504
+        },
+        {
+          "code": "MCP_CLIENT_TOOL_ERROR",
+          "status": 502
+        },
+        {
+          "code": "MCP_CLIENT_TOOL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MCP_CLIENT_UNREACHABLE",
+          "status": 502
+        },
+        {
+          "code": "MCP_CLIENT_URL_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "memory-episode-codes": {
+      "codes": [
+        {
+          "code": "MEMORY_EPISODE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEMORY_EXPERIENCE_FORBIDDEN",
+          "status": 403
+        }
+      ]
+    },
+    "memory-governance-codes": {
+      "codes": [
+        {
+          "code": "MEMORY_GOVERNANCE_ALREADY_SUPERSEDED",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_INVALID_STATUS",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_INVALID_TARGET",
+          "status": 400
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_SELF_MERGE",
+          "status": 400
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_VERSION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "memory-provenance-codes": {
+      "codes": [
+        {
+          "code": "MEMORY_PROVENANCE_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "MEMORY_PROVENANCE_MEMORY_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "mind-map-codes": {
+      "codes": [
+        {
+          "code": "MIND_MAP_CYCLE_DETECTED",
+          "status": 409
+        },
+        {
+          "code": "MIND_MAP_INVALID_OPS",
+          "status": 400
+        },
+        {
+          "code": "MIND_MAP_LIMIT_EXCEEDED",
+          "status": 409
+        }
+      ]
+    },
+    "model-routing-codes": {
+      "codes": [
+        {
+          "code": "MODEL_ROUTING_ALIAS_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MODEL_ROUTING_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "MODEL_ROUTING_INVALID_VARIANTS",
+          "status": 400
+        }
+      ]
+    },
+    "my-todo-codes": {
+      "codes": [
+        {
+          "code": "MY_TODO_INVALID_KIND",
+          "status": 400
+        },
+        {
+          "code": "MY_TODO_INVALID_PAGINATION",
+          "status": 400
+        }
+      ]
+    },
+    "oauth-refresh-codes": {
+      "codes": [
+        {
+          "code": "OAUTH_REFRESH_INVALID_GRANT",
+          "status": 400
+        }
+      ]
+    },
+    "offboarding-codes": {
+      "codes": []
+    },
+    "oncall-codes": {
+      "codes": [
+        {
+          "code": "ALERT_LOG_ALREADY_CLOSED",
+          "status": 409
+        },
+        {
+          "code": "ALERT_LOG_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ALERT_RULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ONCALL_OVERRIDE_INVALID_WINDOW",
+          "status": 400
+        },
+        {
+          "code": "ONCALL_SCHEDULE_INVALID_MEMBERS",
+          "status": 400
+        },
+        {
+          "code": "ONCALL_SCHEDULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "operation-quality-codes": {
+      "codes": [
+        {
+          "code": "OPERATION_QUALITY_DUPLICATE_SNAPSHOT",
+          "status": 409
+        },
+        {
+          "code": "OPERATION_QUALITY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "OPERATION_QUALITY_INVALID_PERIOD",
+          "status": 400
+        },
+        {
+          "code": "OPERATION_QUALITY_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "personal-automation-schedules-codes": {
+      "codes": [
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
+          "status": 400
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "personal-automations-codes": {
+      "codes": [
+        {
+          "code": "PERSONAL_AUTOMATION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_INVALID_ACTION",
+          "status": 400
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+          "status": 400
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_LIMIT_EXCEEDED",
+          "status": 409
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "privacy-codes": {
+      "codes": [
+        {
+          "code": "PRIVACY_CONFIRM_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "PRIVACY_DUPLICATE_PENDING",
+          "status": 409
+        },
+        {
+          "code": "PRIVACY_EXECUTE_FAILED",
+          "status": 500
+        },
+        {
+          "code": "PRIVACY_EXPORT_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "PRIVACY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "PRIVACY_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "PRIVACY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "PRIVACY_SELF_APPROVAL",
+          "status": 403
+        }
+      ]
+    },
     "project": {
       "codes": [
         {
@@ -1838,6 +4502,245 @@
         {
           "code": "PROJECT_ROLE_UNAVAILABLE",
           "status": 503
+        }
+      ]
+    },
+    "run-presets-codes": {
+      "codes": [
+        {
+          "code": "RUN_PRESET_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "RUN_PRESET_INVALID_PARAMS",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "RUN_PRESET_RUN_REJECTED",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_SCHEMA_INVALID",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_TARGET_KIND_INVALID",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_TARGET_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "scim-codes": {
+      "codes": [
+        {
+          "code": "SCIM_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "SCIM_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SCIM_INVALID_PATCH",
+          "status": 400
+        },
+        {
+          "code": "SCIM_INVALID_TOKEN",
+          "status": 401
+        },
+        {
+          "code": "SCIM_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "search-codes": {
+      "codes": [
+        {
+          "code": "SEARCH_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SEARCH_INVALID_TYPE",
+          "status": 400
+        },
+        {
+          "code": "SEARCH_QUERY_TOO_SHORT",
+          "status": 400
+        }
+      ]
+    },
+    "session-goal-codes": {
+      "codes": [
+        {
+          "code": "SESSION_GOAL_ALREADY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "SESSION_GOAL_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "SESSION_GOAL_INVALID_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "SESSION_GOAL_LIMIT_REACHED",
+          "status": 409
+        },
+        {
+          "code": "SESSION_GOAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SESSION_GOAL_REVISION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "session-query-codes": {
+      "codes": [
+        {
+          "code": "SESSION_QUERY_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "SESSION_QUERY_INVALID_CURSOR",
+          "status": 400
+        },
+        {
+          "code": "SESSION_QUERY_INVALID_TIME",
+          "status": 400
+        },
+        {
+          "code": "SESSION_QUERY_QUERY_REQUIRED",
+          "status": 400
+        }
+      ]
+    },
+    "session-reference-codes": {
+      "codes": [
+        {
+          "code": "SESSION_REFERENCE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SESSION_REFERENCE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "session-telemetry-codes": {
+      "codes": [
+        {
+          "code": "SESSION_TELEMETRY_INVALID_SHARING",
+          "status": 400
+        }
+      ]
+    },
+    "session-title-codes": {
+      "codes": [
+        {
+          "code": "SESSION_TITLE_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "SESSION_TITLE_TOO_LONG",
+          "status": 400
+        }
+      ]
+    },
+    "session-worktree-codes": {
+      "codes": [
+        {
+          "code": "SESSION_WORKTREE_GIT_FAILED",
+          "status": 500
+        },
+        {
+          "code": "SESSION_WORKTREE_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "SESSION_WORKTREE_INVALID_REPO",
+          "status": 400
+        },
+        {
+          "code": "SESSION_WORKTREE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SESSION_WORKTREE_PATH_ESCAPE",
+          "status": 400
+        },
+        {
+          "code": "SESSION_WORKTREE_STATE_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "skill-hub-codes": {
+      "codes": []
+    },
+    "skill-scan-codes": {
+      "codes": [
+        {
+          "code": "SKILL_SCAN_BLOCKED",
+          "status": 409
+        }
+      ]
+    },
+    "sod-codes": {
+      "codes": [
+        {
+          "code": "SOD_MISCONFIGURED",
+          "status": 500
+        },
+        {
+          "code": "SOD_SELF_APPROVAL_DENIED",
+          "status": 403
+        }
+      ]
+    },
+    "spill-codes": {
+      "codes": [
+        {
+          "code": "SPILL_DIRECTORY_INVALID",
+          "status": 500
+        },
+        {
+          "code": "SPILL_INVALID_CONTENT",
+          "status": 400
+        },
+        {
+          "code": "SPILL_INVALID_LOCATOR",
+          "status": 400
+        },
+        {
+          "code": "SPILL_INVALID_READ_OPTIONS",
+          "status": 400
+        },
+        {
+          "code": "SPILL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SPILL_STORAGE_FAILED",
+          "status": 500
+        }
+      ]
+    },
+    "subagent-codes": {
+      "codes": [
+        {
+          "code": "SUBAGENT_CONCURRENCY_LIMIT",
+          "status": 429
         }
       ]
     },
@@ -1934,6 +4837,14 @@
         {
           "code": "TASK_EXECUTION_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "TASK_EXECUTION_RETRY_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "TASK_EXECUTION_RETRY_TARGET_UNAVAILABLE",
+          "status": 409
         },
         {
           "code": "TASK_EXECUTION_SCOPE_UNKNOWN",
@@ -2161,6 +5072,110 @@
         }
       ]
     },
+    "team-task-codes": {
+      "codes": [
+        {
+          "code": "TEAM_TASK_BLOCKED",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_DEPENDENCY_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "TEAM_TASK_INVALID_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_LIMIT",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TEAM_TASK_NOT_OWNER",
+          "status": 403
+        },
+        {
+          "code": "TEAM_TASK_REVISION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "tool-permission-codes": {
+      "codes": [
+        {
+          "code": "TOOL_PERMISSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "TOOL_PERMISSION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "TOOL_PERMISSION_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "TOOL_PERMISSION_RULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "trigger-run-codes": {
+      "codes": [
+        {
+          "code": "TRIGGER_RUN_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "work-schedule-codes": {
+      "codes": [
+        {
+          "code": "WORK_SCHEDULE_EMPLOYEE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORK_SCHEDULE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "WORK_SCHEDULE_WRITE_FAILED",
+          "status": 500
+        }
+      ]
+    },
+    "workbench-pins-codes": {
+      "codes": [
+        {
+          "code": "WORKBENCH_PIN_DUPLICATE",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_PIN_LIMIT_EXCEEDED",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_PIN_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORKBENCH_PIN_ORDER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "WORKBENCH_PIN_TARGET_INVALID",
+          "status": 400
+        }
+      ]
+    },
     "workbench": {
       "codes": [
         {
@@ -2182,6 +5197,30 @@
         {
           "code": "WORKBENCH_RUN_DRAFT_FORBIDDEN",
           "status": 403
+        }
+      ]
+    },
+    "workspace-instructions-codes": {
+      "codes": [
+        {
+          "code": "WORKSPACE_INSTRUCTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_INVALID_SCOPE",
+          "status": 400
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_WRITE_CONFLICT",
+          "status": 409
         }
       ]
     }

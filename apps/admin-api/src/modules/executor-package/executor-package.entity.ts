@@ -106,6 +106,33 @@ export class ExecutorPackage {
   @Column({ type: "uuid", nullable: true })
   projectId: string | null;
 
+  /**
+   * W43-F：本次推送的灰度策略。`ring` = 按批次环；`percent` = 按百分比；
+   * NULL = 旧的全量推送（行为与迁移前一致）。
+   */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  rolloutStrategy: "ring" | "percent" | null;
+
+  /** W43-F：ring 策略下的批次环 `canary|1|10|50|100`；其余策略为 NULL。 */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  rolloutRing: string | null;
+
+  /** W43-F：percent 策略下的目标百分比（1..100）；其余策略为 NULL。 */
+  @Column({ type: "int", nullable: true })
+  rolloutPercent: number | null;
+
+  /**
+   * W43-F：本次灰度状态。任一台失败即停在当前环（不自动回滚旧版本），
+   * 状态可查询、可审计。
+   */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  rolloutState:
+    "pending" | "in_progress" | "completed" | "paused" | "failed" | null;
+
+  /** W43-F：灰度元信息（批次/百分比/失败目标/原因/时间戳），观测与排障用。 */
+  @Column({ type: "jsonb", nullable: true })
+  rolloutMeta: Record<string, unknown> | null;
+
   @CreateDateColumn({ default: () => "CURRENT_TIMESTAMP" })
   createdAt: Date;
 

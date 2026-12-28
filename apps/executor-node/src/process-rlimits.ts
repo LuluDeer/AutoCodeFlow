@@ -169,20 +169,35 @@ export function deriveCpuLimitSeconds(
  *
  * 返回空数组 = 该部署未配置任何上限（保持原 argv，零开销）。
  */
+/** Visible stderr warning marker emitted when a POSIX `ulimit` call fails (parity with python launcher). */
+export const RLIMIT_WARN_MARKER = 'AUTOCF_RLIMIT_WARN';
+
+function formatRlimitStatement(
+  flag: '-n' | '-t' | '-f',
+  value: number,
+  label: string,
+): string {
+  // Best-effort non-blocking cap: on success `ulimit <flag> <value>` emits
+  // nothing; on failure (e.g. host hard limit lower than requested), emit a
+  // visible AUTOCF_RLIMIT_WARN line to stderr instead of silently discarding
+  // via `>/dev/null 2>&1`, then continue to `exec` the task.
+  return `ulimit ${flag} ${value} || echo "${RLIMIT_WARN_MARKER}: ulimit ${flag} ${value} (${label}) failed" >&2`;
+}
+
 export function buildPrepareRlimitStatements(): string[] {
   if (process.platform === 'win32') return [];
   const statements: string[] = [];
   const nofile = config.taskNofileLimit;
   if (nofile > 0) {
-    statements.push(`ulimit -n ${nofile} >/dev/null 2>&1`);
+    statements.push(formatRlimitStatement('-n', nofile, 'RLIMIT_NOFILE'));
   }
   const cpu = config.taskCpuLimitSeconds;
   if (cpu > 0) {
-    statements.push(`ulimit -t ${cpu} >/dev/null 2>&1`);
+    statements.push(formatRlimitStatement('-t', cpu, 'RLIMIT_CPU'));
   }
   const fsizeMb = config.taskFsizeLimitMb;
   if (fsizeMb > 0) {
-    statements.push(`ulimit -f ${fsizeMb * 2048} >/dev/null 2>&1`);
+    statements.push(formatRlimitStatement('-f', fsizeMb * 2048, 'RLIMIT_FSIZE'));
   }
   return statements;
 }
@@ -218,7 +233,7 @@ export function applyTaskRlimits(
   const nofile = config.taskNofileLimit;
   if (nofile > 0) {
     // 软/硬同值：超过即拒——与 python RLIMIT_NOFILE=(n,n) 同语义。
-    statements.push(`ulimit -n ${nofile} >/dev/null 2>&1`);
+    statements.push(formatRlimitStatement('-n', nofile, 'RLIMIT_NOFILE'));
   }
 
   const configuredCpu = config.taskCpuLimitSeconds;
@@ -228,7 +243,7 @@ export function applyTaskRlimits(
   if (cpu > 0) {
     // ulimit -t 同时设软/硬；墙钟超时 kill 先到场（进程组杀），这里是防它失效
     // 的第二道保险——上限已按进程树累计 CPU 口径放宽，不再误伤并行任务。
-    statements.push(`ulimit -t ${cpu} >/dev/null 2>&1`);
+    statements.push(formatRlimitStatement('-t', cpu, 'RLIMIT_CPU'));
   }
 
   // 第四轮审计（A10）: 单文件写上限（RLIMIT_FSIZE），与 python sandbox.py
@@ -238,7 +253,7 @@ export function applyTaskRlimits(
   // 固定经 /bin/sh（生产镜像为 dash 系），属 best-effort 防护，量纲取保守 POSIX 值。
   const fsizeMb = config.taskFsizeLimitMb;
   if (fsizeMb > 0) {
-    statements.push(`ulimit -f ${fsizeMb * 2048} >/dev/null 2>&1`);
+    statements.push(formatRlimitStatement('-f', fsizeMb * 2048, 'RLIMIT_FSIZE'));
   }
 
   if (statements.length === 0) {

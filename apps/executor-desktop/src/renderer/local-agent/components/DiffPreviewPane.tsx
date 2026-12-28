@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 901 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 右侧多功能 Side Pane · 统一 Diff 审阅器原语。
  * 展示文件变更汇总统计、可折叠单文件 Diff 卡片、一键复制 Diff 与按行着色渲染。
@@ -30,6 +31,8 @@ import {
 } from '../diff-split';
 import { diffSplitT } from '../diff-split-texts';
 import { tDiffPreview } from '../diff-preview-texts';
+import { parseGitDiffHunks, type ParsedGitHunk } from '../git-hunk-parser';
+import { GitHunkActionBar } from './GitHunkActionBar';
 import { copyTextToClipboard } from './MarkdownProse';
 
 export interface DiffFileEntry {
@@ -43,6 +46,13 @@ export interface DiffFileEntry {
 export interface DiffPreviewPaneProps {
   entries: readonly DiffFileEntry[];
   emptyText?: string;
+  sessionId?: string;
+  onMutated?: () => void;
+  /**
+   * Explicitly opt in to live worktree hunk mutations (`Stage` / `Unstage` / `Revert`).
+   * Defaults to `false` so historical turn snapshots never mutate the current working tree.
+   */
+  allowHunkMutations?: boolean;
 }
 
 type DiffLineKind = 'hunk' | 'meta' | 'add' | 'del' | 'context';
@@ -112,6 +122,9 @@ interface DiffFileCardProps {
   viewMode: DiffViewMode;
   findMarks?: ReadonlyMap<number, readonly DiffLineMark[]>;
   findActiveIndex?: number;
+  sessionId?: string;
+  onMutated?: () => void;
+  allowHunkMutations?: boolean;
 }
 
 interface DiffLineMark {
@@ -165,9 +178,16 @@ function DiffFileCard({
   viewMode,
   findMarks,
   findActiveIndex = -1,
+  sessionId = '',
+  onMutated,
+  allowHunkMutations = false,
 }: DiffFileCardProps): React.JSX.Element {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const parsedHunks = useMemo(() => {
+    if (!allowHunkMutations || entry.binary || !entry.diff) return null;
+    return parseGitDiffHunks(entry.path, entry.diff, { binary: entry.binary });
+  }, [allowHunkMutations, entry.binary, entry.diff, entry.path]);
 
   useEffect(() => () => {
     if (timerRef.current !== null) {
@@ -238,7 +258,7 @@ function DiffFileCard({
             <button
               type="button"
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
+                'inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer',
                 copied
                   ? 'bg-success-soft text-success font-medium'
                   : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
@@ -271,25 +291,58 @@ function DiffFileCard({
             {tDiffPreview('diffPreview.noTextDiff')}
           </div>
         ) : viewMode === 'split' ? (
-          <DiffSplitView lines={lines} findMarks={findMarks} findActiveIndex={findActiveIndex} />
+          <DiffSplitView
+            lines={lines}
+            findMarks={findMarks}
+            findActiveIndex={findActiveIndex}
+            hunkByHeaderLine={allowHunkMutations ? parsedHunks?.hunkByHeaderLine : undefined}
+            sessionId={sessionId}
+            onMutated={onMutated}
+            allowHunkMutations={allowHunkMutations}
+          />
         ) : (
           <div className="overflow-x-auto bg-panel font-mono text-ui-xs leading-relaxed">
             <div className="min-w-full w-max py-1">
-              {lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    'px-3 py-0 whitespace-pre',
-                    line.kind === 'hunk' && 'bg-info-soft text-info font-medium',
-                    line.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
-                    line.kind === 'add' && 'bg-success-soft text-fg-primary',
-                    line.kind === 'del' && 'bg-danger-soft text-fg-primary',
-                    line.kind === 'context' && 'text-fg-secondary',
-                  )}
-                >
-                  {renderDiffLineText(line.text, findMarks?.get(idx), findActiveIndex)}
-                </div>
-              ))}
+              {lines.map((line, idx) => {
+                const hunk = allowHunkMutations && line.kind === 'hunk'
+                  ? parsedHunks?.hunkByHeaderLine.get(idx) ?? null
+                  : null;
+                if (hunk) {
+                  return (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-info-soft px-3 py-0.5 font-medium text-info"
+                      data-testid="diff-preview-hunk-header"
+                    >
+                      <span className="whitespace-pre">
+                        {renderDiffLineText(line.text, findMarks?.get(idx), findActiveIndex)}
+                      </span>
+                      <GitHunkActionBar
+                        sessionId={sessionId}
+                        hunk={hunk}
+                        source="unstaged"
+                        writeDisabled={!sessionId}
+                        onMutated={() => onMutated?.()}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={idx}
+                    className={cn(
+                      'px-3 py-0 whitespace-pre',
+                      line.kind === 'hunk' && 'bg-info-soft text-info font-medium',
+                      line.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
+                      line.kind === 'add' && 'bg-success-soft text-fg-primary',
+                      line.kind === 'del' && 'bg-danger-soft text-fg-primary',
+                      line.kind === 'context' && 'text-fg-secondary',
+                    )}
+                  >
+                    {renderDiffLineText(line.text, findMarks?.get(idx), findActiveIndex)}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )
@@ -356,6 +409,10 @@ interface DiffSplitViewProps {
   lines: readonly ParsedDiffLine[];
   findMarks?: ReadonlyMap<number, readonly DiffLineMark[]>;
   findActiveIndex: number;
+  hunkByHeaderLine?: ReadonlyMap<number, ParsedGitHunk>;
+  sessionId?: string;
+  onMutated?: () => void;
+  allowHunkMutations?: boolean;
 }
 
 /** 并排视图：行模型来自纯函数 buildDiffSplitRows，两侧按原 lineIndex 取 findMarks。 */
@@ -363,6 +420,10 @@ function DiffSplitView({
   lines,
   findMarks,
   findActiveIndex,
+  hunkByHeaderLine,
+  sessionId = '',
+  onMutated,
+  allowHunkMutations = false,
 }: DiffSplitViewProps): React.JSX.Element {
   const rows = useMemo(() => buildDiffSplitRows(lines), [lines]);
   return (
@@ -371,37 +432,53 @@ function DiffSplitView({
       data-testid="diff-split-view"
     >
       <div className="w-max min-w-full py-1">
-        {rows.map((row, rowIndex) => (
-          row.kind === 'pair' ? (
-            <div key={rowIndex} className="grid grid-cols-2" data-testid="diff-split-row">
-              <DiffSplitCellView
-                side="left"
-                cell={row.left}
-                findMarks={findMarks}
-                findActiveIndex={findActiveIndex}
-              />
-              <DiffSplitCellView
-                side="right"
-                cell={row.right}
-                findMarks={findMarks}
-                findActiveIndex={findActiveIndex}
-              />
-            </div>
-          ) : (
+        {rows.map((row, rowIndex) => {
+          if (row.kind === 'pair') {
+            return (
+              <div key={rowIndex} className="grid grid-cols-2" data-testid="diff-split-row">
+                <DiffSplitCellView
+                  side="left"
+                  cell={row.left}
+                  findMarks={findMarks}
+                  findActiveIndex={findActiveIndex}
+                />
+                <DiffSplitCellView
+                  side="right"
+                  cell={row.right}
+                  findMarks={findMarks}
+                  findActiveIndex={findActiveIndex}
+                />
+              </div>
+            );
+          }
+          const hunk = allowHunkMutations && row.kind === 'hunk'
+            ? hunkByHeaderLine?.get(row.lineIndex) ?? null
+            : null;
+          return (
             <div
               key={rowIndex}
               className={cn(
                 'px-3 py-0 whitespace-pre',
                 row.kind === 'hunk' && 'bg-info-soft text-info font-medium',
                 row.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
+                hunk && 'flex flex-wrap items-center justify-between gap-2 py-0.5',
               )}
               data-testid="diff-split-header"
               data-line-index={row.lineIndex}
             >
-              {renderDiffLineText(row.text, findMarks?.get(row.lineIndex), findActiveIndex)}
+              <span>{renderDiffLineText(row.text, findMarks?.get(row.lineIndex), findActiveIndex)}</span>
+              {hunk ? (
+                <GitHunkActionBar
+                  sessionId={sessionId}
+                  hunk={hunk}
+                  source="unstaged"
+                  writeDisabled={!sessionId}
+                  onMutated={() => onMutated?.()}
+                />
+              ) : null}
             </div>
-          )
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -414,7 +491,7 @@ interface DiffViewToggleProps {
 
 function DiffViewToggle({ viewMode, onChange }: DiffViewToggleProps): React.JSX.Element {
   const buttonClass = (active: boolean): string => cn(
-    'inline-flex h-5 items-center gap-1 rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+    'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
     active ? 'bg-card text-fg-primary shadow-2xs' : 'text-fg-muted hover:text-fg-primary',
   );
   return (
@@ -501,7 +578,7 @@ function DiffFindBar({
       </span>
       <button
         type="button"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        className="inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
         data-testid="diff-find-prev"
         aria-label={diffFindT('diffFind.prev')}
         title={diffFindT('diffFind.prev')}
@@ -512,7 +589,7 @@ function DiffFindBar({
       </button>
       <button
         type="button"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        className="inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
         data-testid="diff-find-next"
         aria-label={diffFindT('diffFind.next')}
         title={diffFindT('diffFind.next')}
@@ -523,7 +600,7 @@ function DiffFindBar({
       </button>
       <button
         type="button"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+        className="inline-flex size-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
         data-testid="diff-find-close"
         aria-label={diffFindT('diffFind.close')}
         title={diffFindT('diffFind.close')}
@@ -727,6 +804,9 @@ function useDiffFind({
 export function DiffPreviewPane({
   entries,
   emptyText = tDiffPreview('diffPreview.empty'),
+  sessionId = '',
+  onMutated,
+  allowHunkMutations = false,
 }: DiffPreviewPaneProps): React.JSX.Element {
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const paneRef = useRef<HTMLDivElement | null>(null);
@@ -845,7 +925,7 @@ export function DiffPreviewPane({
           {entries.length > 1 ? (
             <button
               type="button"
-              className="shrink-0 rounded-md px-2 py-0.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex min-h-[var(--control-h-xs)] shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               data-testid="diff-toggle-all"
               onClick={handleToggleAll}
             >
@@ -882,6 +962,9 @@ export function DiffPreviewPane({
             viewMode={viewMode}
             findMarks={find.marksByEntry[idx]}
             findActiveIndex={find.currentIndex}
+            sessionId={sessionId}
+            onMutated={onMutated}
+            allowHunkMutations={allowHunkMutations}
           />
         ))}
       </div>

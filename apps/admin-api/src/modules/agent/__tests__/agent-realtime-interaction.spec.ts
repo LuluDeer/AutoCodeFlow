@@ -149,12 +149,18 @@ function makeStream(over: Any = {}) {
     }),
     tryAppendEvent: jest.fn(async () => 9),
   };
+  const redisLists = new Map<string, string[]>();
   const redis = {
     set: jest.fn(async () => "OK"),
-    rpush: jest.fn(async () => 1),
+    rpush: jest.fn(async (key: string, val: string) => {
+      const list = redisLists.get(key) ?? [];
+      list.push(val);
+      redisLists.set(key, list);
+      return list.length;
+    }),
     expire: jest.fn(async () => 1),
-    lrange: jest.fn(async () => []),
-    del: jest.fn(async () => 1),
+    lrange: jest.fn(async (key: string) => [...(redisLists.get(key) ?? [])]),
+    del: jest.fn(async (key: string) => (redisLists.delete(key) ? 1 : 0)),
   };
   const config = { get: jest.fn(() => undefined) };
   // 直接构造，避开 Nest DI（构造器只有 config/sessions/dataSource）。
@@ -228,11 +234,29 @@ describe("AgentEventStreamService abort / resume", () => {
       "acf:agent-steer:s1",
       expect.stringContaining("换个方向查"),
     );
-    // Redis lrange 假端口返回空，内存兜底仍能被 drain 一次；再次 drain 为空。
+    // Redis 写入成功时本地 steers 不永久滞留（对齐 SteerInboxService.park）。
+    expect((svc as Any).steers.size).toBe(0);
+    // drainSteers 从 Redis 取出一次；再次 drain 为空。
     expect(await svc.drainSteers("s1")).toEqual(
       expect.arrayContaining([expect.stringContaining("换个方向查")]),
     );
     expect(await svc.drainSteers("s1")).toEqual([]);
+  });
+
+  it("running 会话 steer 写 Redis 失败时回落本地有界 steers，仍可 drain 一次", async () => {
+    const { svc, redis } = makeStream({ status: "running" });
+    redis.rpush.mockRejectedValueOnce(new Error("redis down"));
+    const result = await svc.sendMessageAndResume("s1", {
+      content: "改查日志",
+      mode: "steer",
+      actor: "alice",
+    });
+    expect(result.action).toBe("steered");
+    expect((svc as Any).steers.size).toBe(1);
+    expect(await svc.drainSteers("s1")).toEqual(
+      expect.arrayContaining([expect.stringContaining("改查日志")]),
+    );
+    expect((svc as Any).steers.size).toBe(0);
   });
 
   it("pending 会话发消息写 user step 并重入 agent-jobs", async () => {

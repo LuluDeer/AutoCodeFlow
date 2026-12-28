@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { Table,
   Button,
+  Dropdown,
   Space,
   Typography,
   Input,
@@ -13,12 +14,13 @@ import { Table,
   Checkbox,
   Pagination,
   theme } from 'antd';
+import type { MenuProps } from 'antd';
 import { message } from '../utils/toast';
 import {
   PlusOutlined, SearchOutlined, FilterOutlined, ThunderboltOutlined,
-  DeleteOutlined, ImportOutlined,
-  CheckSquareOutlined, FileTextOutlined,
-  LeftOutlined, RightOutlined,
+  DeleteOutlined, ImportOutlined, DeploymentUnitOutlined,
+  CheckSquareOutlined, FileTextOutlined, FireOutlined, RadarChartOutlined,
+  LeftOutlined, RightOutlined, AppstoreOutlined, DownOutlined,
 } from '@ant-design/icons';
 // PK-02（DEEP_REVIEW 0ef3bbe）：clone payload 经 Object.keys 删除 undefined 后
 // 类型变宽，create 调用点显式断言为生成的 CreateTaskDto。
@@ -54,6 +56,9 @@ import {
 import type { SavedView } from '../utils/savedViews';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import ColumnSettingsPopover from '../components/columns/ColumnSettingsPopover';
+import { useTableDensity } from '../hooks/useTableDensity';
+import DensityToggle from '../components/TableDensityToggle';
+import { showUndoToast } from '../components/feedback/undoToast';
 import { useSavedViews, type SaveResult } from '../hooks/useSavedViews';
 import SavedViewsBar from '../components/views/SavedViewsBar';
 import {
@@ -64,13 +69,23 @@ import {
 import { summarizeBatchSelection } from './task-list/batchOutcome';
 import ParamsEditor from '../components/ParamsEditor';
 import TaskImportModal from '../components/TaskImportModal';
+const ScheduleHeatmapDrawer = lazy(() =>
+  import('../components/tasks/ScheduleHeatmapDrawer').then((m) => ({ default: m.ScheduleHeatmapDrawer })),
+);
+const TaskFlakinessDrawer = lazy(() =>
+  import('../components/tasks/TaskFlakinessDrawer').then((m) => ({ default: m.TaskFlakinessDrawer })),
+);
+const DependencyDagBlastModal = lazy(
+  () => import('../components/scheduler/DependencyDagBlastModal'),
+);
 import TaskListVacuumEmpty from '../components/task-list/TaskListVacuumEmpty';
 import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
-// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
-import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
 import './task-list/list-slice.css';
+// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌），后置确保单行工具条规约优先生效
+import '../styles/list-pages-v5.css';
+import TaskListToolbar from './task-list/TaskListToolbar';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
 // P0-2（UI 优化 2026-12）：使用新的加载态组件
 import { LoadingTable, LoadingList } from '../components/LoadingState';
@@ -191,10 +206,23 @@ const initialCursorStack = (
 // 禁用态会被读成「暂时不满足」）。triggerType 取本页行数据 `tasks`——列定义的
 // onTrigger 回调只回传 id/name/params，改它的签名会越出本次写域。勾选状态每次开
 // 弹窗重置为 false（见 handleTrigger）。
+const COMPACT_HIDDEN_KEYS = new Set(['nextRun', 'trigger', 'priority', 'schedule', 'runtime']);
+
+function buildHeaderToolItems(t: (k: string) => string, isEn: boolean): MenuProps['items'] {
+  return [
+    { key: 'templates', icon: <FileTextOutlined />, label: t('taskList.templates') },
+    { type: 'divider' },
+    { key: 'heatmap', icon: <FireOutlined />, label: <span data-testid="tasklist-schedule-heatmap-btn">{isEn ? '24h Heatmap' : '24h 并发热力图'}</span> },
+    { key: 'flakiness', icon: <RadarChartOutlined />, label: <span data-testid="tasklist-flakiness-radar-btn">{isEn ? 'Flakiness Radar' : '抖动雷达'}</span> },
+    { key: 'dag', icon: <DeploymentUnitOutlined />, label: <span data-testid="tasklist-dependency-dag-btn">{isEn ? 'Dependency DAG' : '依赖拓扑 / 爆炸半径'}</span> },
+  ];
+}
+
 export default function TaskListPage() {
   const nav = useNavigate();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+  const tableDensity = useTableDensity('acf.tableDensity.tasks.v1');
   // S3（R8）：1024×768 内容宽 762，缺省六列 940 会内部横滚 178px；
   // <1440 只保留值班首查五列（名称/状态/上次执行/启用/操作），
   // 「下次执行」与四个可勾选的辅助列收进紧凑模式，≥1440 全部恢复。
@@ -203,7 +231,11 @@ export default function TaskListPage() {
   const isNarrowTable = useListTableNarrow();
   // P1-5：写操作仅管理员可用（普通用户按钮禁用+提示，不发起会 403 的请求）。
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const [heatmapOpen, setHeatmapOpen] = useState(false);
+  const [flakinessOpen, setFlakinessOpen] = useState(false);
+  const [dagOpen, setDagOpen] = useState(false);
   // F-15（DEEP_REVIEW 0ef3bbe）：主色/淡色背景走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
   // URL-SYNC-01：筛选/分页以 URL 查询参数为初始源并回写——刷新/分享不丢状态
@@ -384,15 +416,15 @@ export default function TaskListPage() {
 
   // FEAT-17: 写后失效句柄（原 useRequest refresh → invalidate 面收口）
   const queryClient = useQueryClient();
-  const refresh = () => void invalidateTaskData(queryClient);
+  const refresh = useCallback(() => void invalidateTaskData(queryClient), [queryClient]);
 
   // OPTIMISTIC-01：任务暂停/恢复的乐观 mutation（全仓唯一两处 onMutate）。
   // 行内 Switch 点下去立刻翻态，失败自动回滚——见 api/queries.ts 的
   // usePauseTask / useResumeTask 与 OPTIMISTIC-01 段注释。
-  const pauseMutation = usePauseTask();
-  const resumeMutation = useResumeTask();
+  const { mutateAsync: pauseTask } = usePauseTask();
+  const { mutateAsync: resumeTask } = useResumeTask();
 
-  const tasks: Task[] = data?.items ?? [];
+  const tasks: Task[] = useMemo(() => data?.items ?? [], [data?.items]);
   const total: number = data?.total ?? 0;
 
   useTaskListPageRecovery({
@@ -458,11 +490,11 @@ export default function TaskListPage() {
 
   // UX-WALK 2026-10：显式声明勾选列宽（antd v6 默认不给 width）——否则勾选列与
   // 名称列同为无宽度列，在 table-layout:fixed 下平分剩余空间，名称列吃不满下限 220。
-  const rowSelection = {
+  const rowSelection = useMemo(() => ({
     selectedRowKeys,
     columnWidth: TASK_LIST_SELECTION_COLUMN_WIDTH,
     onChange: (keys: React.Key[]) => setSelectedRowKeys(keys as string[]),
-  };
+  }), [selectedRowKeys]);
 
   /**
    * 批量操作的部分失败必须如实呈现。
@@ -508,8 +540,41 @@ export default function TaskListPage() {
   const handleBatchPause = async () => {
     if (batchAction) return;
     setBatchAction('pause');
-    try { reportBatch(await tasksApi.batchPause(selectedRowKeys), 'taskList.batchPaused'); }
-    catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
+    try {
+      const results = await tasksApi.batchPause(selectedRowKeys);
+      const { succeeded, failed, failures, failedIds } = summarizeBatchSelection(results);
+      const succeededIds = (Array.isArray(results) ? results : [])
+        .filter((r) => r && !r.error && typeof r.id === 'string')
+        .map((r) => r.id);
+      if (failed > 0 && succeeded === 0) {
+        message.error(t('taskList.batchAllFailed', { count: failed }));
+      } else {
+        const content =
+          failed > 0
+            ? `${t('taskList.batchPaused', { count: succeeded })} / ${t('taskList.batchPartialFailed', {
+                count: failed,
+                reasons: failures.map((f) => f.error).join(t('common.listSep.semicolon')),
+              })}`
+            : t('taskList.batchPaused', { count: succeeded });
+        if (succeededIds.length > 0) {
+          showUndoToast({
+            key: 'task-batch-pause-undo',
+            type: failed > 0 ? 'warning' : 'success',
+            content,
+            undoLabel: t('common.undo'),
+            onUndo: async () => {
+              const resumeResults = await tasksApi.batchResume(succeededIds);
+              reportBatch(resumeResults, 'taskList.batchResumed');
+            },
+            onUndoError: (err) => showApiError(err, t('taskList.batchResumeFail')),
+          });
+        } else {
+          message.success(content);
+        }
+      }
+      setSelectedRowKeys(failedIds);
+      refresh();
+    } catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
     finally { setBatchAction(null); }
   };
   const handleBatchResume = async () => {
@@ -534,7 +599,7 @@ export default function TaskListPage() {
     finally { setBatchAction(null); }
   };
 
-  const handleTrigger = (id: string, name: string, defaultParams?: Record<string, unknown>) => {
+  const handleTrigger = useCallback((id: string, name: string, defaultParams?: Record<string, unknown>) => {
     // A-11R：默认参数**原样**回填，不再 String(v) 强制转换。
     //
     // 此前这里把每个值转成字符串，于是服务端存的是布尔 true、一进触发弹窗就
@@ -544,7 +609,7 @@ export default function TaskListPage() {
     setTriggerParams({ ...(defaultParams ?? {}) });
     setConsumeNextFirePoint(false);
     setTriggerTarget({ id, name, defaultParams });
-  };
+  }, []);
 
   const handleTriggerConfirm = async () => {
     if (!triggerTarget || triggeringRef.current) return;
@@ -567,7 +632,7 @@ export default function TaskListPage() {
     }
   };
 
-  const handlePause = async (id: string) => {
+  const handlePause = useCallback(async (id: string) => {
     if (togglingId || batchAction) return;
     setTogglingId(id);
     // OPTIMISTIC-01：pause 走带 onMutate 的 mutation——Switch 在**请求发出前**
@@ -575,28 +640,37 @@ export default function TaskListPage() {
     // onSettled 再失效任务面由服务端校正。语义细节见 api/queries.ts 的
     // OPTIMISTIC-01 段注释（含与 SSE invalidateExecutionData 的互操作）。
     try {
-      await pauseMutation.mutateAsync(id);
-      message.success(t('taskList.paused'));
+      await pauseTask(id);
+      showUndoToast({
+        key: `task-pause-${id}`,
+        content: t('taskList.pausedUndo'),
+        undoLabel: t('common.undo'),
+        onUndo: async () => {
+          await resumeTask(id);
+        },
+        onUndoSuccess: t('taskList.resumed'),
+        onUndoError: (err) => showApiError(err, t('taskList.resumeFail')),
+      });
     } catch (err: unknown) {
       showApiError(err, t('taskList.pauseFail'));
     } finally {
       setTogglingId(null);
     }
-  };
+  }, [togglingId, batchAction, pauseTask, resumeTask, t]);
 
-  const handleResume = async (id: string) => {
+  const handleResume = useCallback(async (id: string) => {
     if (togglingId || batchAction) return;
     setTogglingId(id);
     // OPTIMISTIC-01：与 handlePause 对称（目标态 active）。
     try {
-      await resumeMutation.mutateAsync(id);
+      await resumeTask(id);
       message.success(t('taskList.resumed'));
     } catch (err: unknown) {
       showApiError(err, t('taskList.resumeFail'));
     } finally {
       setTogglingId(null);
     }
-  };
+  }, [togglingId, batchAction, resumeTask, t]);
 
   // 空页钳制（删除路径）：useTaskListPageRecovery 只在「服务端返回的新 total 已经
   // 缩小」后才把 page 收进末页。但删除成功后 list 的刷新**不保证**同一发就带回新
@@ -604,17 +678,17 @@ export default function TaskListPage() {
   // 页，恢复钩子不会动它 —— 用户会停在空表上。所以删除路径保留这条**基于本页剩余
   // 行数**的即时钳制：本页只剩被删的这一条且不在第 1 页 ⇒ 立刻回退一页
   // （服务端分页是稠密填充，page-1 必然有数据）。两条互补，不互相替代。
-  const clampPageAfterRemoval = (removedCount: number) => {
+  const clampPageAfterRemoval = useCallback((removedCount: number) => {
     if (removedCount >= tasks.length && page > 1) setPage(page - 1);
-  };
+  }, [tasks.length, page]);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = useCallback(async (id: string) => {
     if (deletingIdRef.current || batchAction) return;
     deletingIdRef.current = id;
     try { await tasksApi.delete(id); message.success(t('taskList.deleted')); clampPageAfterRemoval(1); refresh(); }
     catch (err: unknown) { showApiError(err, t('taskList.deleteFail')); }
     finally { deletingIdRef.current = null; }
-  };
+  }, [batchAction, t, clampPageAfterRemoval, refresh]);
 
   // CORE-03-lite：一键克隆——复制任务全部可编辑字段生成 "-copy-" 副本，
   // 服务端字段（id/createdAt/status 等）不回传；glue 源码一并复制。
@@ -622,7 +696,7 @@ export default function TaskListPage() {
   // （timeoutAction/timeoutWarnRatio/maintenanceWindows/runbook/
   // executorAffinityTags/executorAntiAffinityTags），undefined 由下方统一剔除。
   const [cloningId, setCloningId] = useState<string | null>(null);
-  const handleClone = async (r: Task) => {
+  const handleClone = useCallback(async (r: Task) => {
     if (cloningId || batchAction) return;
     setCloningId(r.id);
     try {
@@ -692,13 +766,13 @@ export default function TaskListPage() {
     } finally {
       setCloningId(null);
     }
-  };
+  }, [cloningId, batchAction, t, refresh, nav]);
 
-  const statusConfig = STATUS_CONFIG(t);
-  const triggerLabel = TRIGGER_LABEL(t);
+  const statusConfig = useMemo(() => STATUS_CONFIG(t), [t]);
+  const triggerLabel = useMemo(() => TRIGGER_LABEL(t), [t]);
   // 列定义已外提到 pages/task-list-columns.tsx（纯搬移，无逻辑变更）。
   // 依赖一律**显式传入**，新模块不捕获本页任何 state。
-  const columns = buildTaskListColumns({
+  const columns = useMemo(() => buildTaskListColumns({
     t,
     statusConfig,
     triggerLabel,
@@ -714,17 +788,21 @@ export default function TaskListPage() {
     onTrigger: handleTrigger,
     onClone: handleClone,
     onDelete: handleDelete,
-  });
+  }), [
+    t, statusConfig, triggerLabel, nav, isAdmin, togglingId, cloningId,
+    batchAction, token.colorPrimary, handlePause, handleResume, handleTrigger,
+    handleClone, handleDelete,
+  ]);
 
   // COLSET-01：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
   // S3（R8）：紧凑模式（<1440）只收「下次执行」与四个低频辅助列——
   // 用户若在列设置里勾选过辅助列，窄屏也不渲染，避免把 1024 首屏重新撑爆；
   // ≥1440 时列设置偏好逐字生效。
-  const compactHiddenKeys = new Set(['nextRun', 'trigger', 'priority', 'schedule', 'runtime']);
-  const visibleColumns = cols.orderedVisible
+  const visibleColumns = useMemo(() => cols.orderedVisible
     .map((k) => columns.find((c) => String(c.key) === k))
     .filter((c): c is (typeof columns)[number] => Boolean(c))
-    .filter((c) => !isCompactTable || !compactHiddenKeys.has(String(c.key)));
+    .filter((c) => !isCompactTable || !COMPACT_HIDDEN_KEYS.has(String(c.key))),
+  [cols.orderedVisible, columns, isCompactTable]);
 
   // R17 task-68：scroll.x 随可见列宽推导（名称列无 width，由 NAME_MIN_WIDTH 兜底）。
   // 缺省六列 = 112+190+170+80+160 = 712，+ 名称 196 + 勾选 32 = 940px。
@@ -754,7 +832,7 @@ export default function TaskListPage() {
   // + 贴边表格 + 底栏分页）。筛选不再浮在页头下面当一排裸控件：它们与所过滤的
   // 表格同住一张卡，读的人不需要再猜「这排控件在筛谁」。
   return (
-    <div className="cx-page cx-list-page">
+    <div className="cx-page cx-list-page task-list-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，操作按钮进 extra） */}
       <PageHeader
         title={t('taskList.title')}
@@ -764,21 +842,11 @@ export default function TaskListPage() {
         description={error ? undefined : t('taskList.total', { count: total })}
         extra={
           <>
-            {/* CORE-03: 任务模板入口——从预置/自定义模板一键克隆 config */}
-            <Button icon={<FileTextOutlined />} onClick={() => nav('/task-templates')}>
-              {t('taskList.templates')}
-            </Button>
-            {/* P1-5：任务定义导入（导出 JSON 回灌）；写操作与新建同口径，非管理员禁用。 */}
-            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
-              <Button icon={<ImportOutlined />} disabled={!isAdmin} onClick={() => setImportOpen(true)}>
-                {t('taskList.import')}
-              </Button>
-            </Tooltip>
-            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
-            <Button type="primary" icon={<PlusOutlined />} disabled={!isAdmin} onClick={() => nav('/tasks/new')}>
-              {t('taskList.create')}
-            </Button>
-            </Tooltip>
+            <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: buildHeaderToolItems(t, isEn), onClick: ({ key }) => { const actions: Record<string, () => void> = { templates: () => { void nav('/task-templates'); }, heatmap: () => setHeatmapOpen(true), flakiness: () => setFlakinessOpen(true), dag: () => setDagOpen(true) }; actions[key]?.(); } }}>
+              <Button icon={<AppstoreOutlined />} data-testid="tasklist-more-tools-btn">{t('nav.more.aria')} <DownOutlined /></Button>
+            </Dropdown>
+            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}><Button icon={<ImportOutlined />} disabled={!isAdmin} onClick={() => setImportOpen(true)}>{t('taskList.import')}</Button></Tooltip>
+            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}><Button type="primary" icon={<PlusOutlined />} disabled={!isAdmin} onClick={() => nav('/tasks/new')}>{t('taskList.create')}</Button></Tooltip>
           </>
         }
       />
@@ -794,32 +862,23 @@ export default function TaskListPage() {
       )}
 
       <section className="cx-card lpx-panel" data-testid="tasklist-panel">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('nav.tasks')}</h2>
-          </div>
-          <div className="cx-card-tools">
-            {/* COLSET-01：列设置入口（显隐 + 顺序 + 重置默认）。移动端卡片视图无列概念，不渲染。 */}
-            {!isMobile && (
-              <ColumnSettingsPopover
-                buttonTestId="tasklist-column-settings"
-                buttonLabel={t('taskList.columnSettings')}
-                options={TASK_LIST_COLUMN_KEYS.map((k) => ({ key: k, label: t(COLUMN_LABEL_KEY[k]) }))}
-                prefs={cols.prefs}
-                hidden={cols.hidden}
-                onToggle={cols.toggle}
-                onMove={cols.move}
-                onReset={cols.reset}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* 工具条第 1 行：搜索 + 三个筛选 + 清除；右侧稳定翻页开关 */}
-        <div className="cx-toolbar" data-testid="tasklist-toolbar">
-          <div className="cx-toolbar-row">
+        <TaskListToolbar
+          label={t('taskList.filterViews')}
+          activeView={taskViews.views.find((view) => view.id === taskViews.activeId)?.name}
+          views={<SavedViewsBar views={taskViews.views} activeId={taskViews.activeId} onSave={saveTaskView} onRename={taskViews.rename} onRemove={taskViews.remove} onApply={applyTaskView} onClearActive={() => taskViews.activate(null)} />}
+          tools={!isMobile && <>
+            <ColumnSettingsPopover buttonTestId="tasklist-column-settings" buttonLabel={t('taskList.columnSettings')} options={TASK_LIST_COLUMN_KEYS.map((k) => ({ key: k, label: t(COLUMN_LABEL_KEY[k]) }))} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
+            <DensityToggle className="lpx-density-toggle" value={tableDensity.density} onChange={tableDensity.setDensity} testId="tasklist-density-toggle" />
+          </>}
+          note={stablePaging && (
+            <span className={`lpx-toolbar-flag${lastStatusIgnored ? ' lpx-toolbar-flag--danger' : ''}`} id="tasklist-laststatus-note" data-testid={lastStatusIgnored ? 'tasklist-laststatus-ignored' : 'tasklist-laststatus-disabled-note'}>
+              {lastStatusIgnored ? t('taskList.stablePaging.lastStatusIgnored') : t('taskList.stablePaging.lastStatusDisabled')}
+            </span>
+          )}
+        >
             <Input
-              className="cx-toolbar-search"
+              className="cx-toolbar-search lpx-task-search"
+              aria-label={t('taskList.searchPlaceholder')}
               placeholder={t('taskList.searchPlaceholder')}
               prefix={<SearchOutlined />}
               value={search}
@@ -829,19 +888,26 @@ export default function TaskListPage() {
               onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
               allowClear
             />
+            {hasFilters && (
+              <Button type="text" className="task-list-reset" onClick={() => { setSearch(''); setStatusFilter(undefined); setTriggerFilter(undefined); setLastStatusFilter(undefined); setPage(1); resetCursorStack(stablePaging); taskViews.activate(null); }}>
+                {t('taskList.clearFilters')}
+              </Button>
+            )}
             <Select
+              className="lpx-task-filter lpx-task-filter--status"
+              aria-label={t('taskList.statusAll')}
               placeholder={t('taskList.statusAll')}
               allowClear
-              style={{ width: 140 }}
               value={statusFilter}
               onChange={v => { setStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
               suffix={<FilterOutlined />}
               options={TASK_STATUS_FILTER_VALUES.map((v) => ({ value: v, label: statusConfig[v].label }))}
             />
             <Select
+              className="lpx-task-filter lpx-task-filter--trigger"
+              aria-label={t('taskList.triggerAll')}
               placeholder={t('taskList.triggerAll')}
               allowClear
-              style={{ width: 140 }}
               value={triggerFilter}
               onChange={v => { setTriggerFilter(v); setPage(1); resetCursorStack(stablePaging); }}
               options={[
@@ -853,20 +919,13 @@ export default function TaskListPage() {
                 { value: 'api', label: t('taskList.trigger.api') },
               ]}
             />
-            {/* §2.1：**keyset 模式下禁用**。后端 assertCursorCompatibleWithQuery 明确
-                拒绝 `cursor` + `lastStatus`（按最近执行状态过滤走独立的关联子查询分支，
-                不支持游标分页），放行只会让用户选完再吃一次 400。
-
-                禁用之外**必须**给出可见原因：给一个点不动又不说为什么的死控件，等
-                于把「后端不支持」这个事实藏起来。这里刻意用**常驻可见文本**而不是
-                只挂 Tooltip——Tooltip 需要悬停，键盘/读屏用户拿不到。 */}
             <Select
+              className="lpx-task-filter lpx-task-filter--lastrun"
               placeholder={t('taskList.lastRunAll')}
               allowClear
               disabled={stablePaging}
               aria-label={t('taskList.lastRunAll')}
               aria-describedby={stablePaging ? 'tasklist-laststatus-note' : undefined}
-              style={{ width: 136 }}
               value={lastStatusFilter}
               onChange={v => { setLastStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
               options={[
@@ -875,67 +934,7 @@ export default function TaskListPage() {
                 { value: 'timeout', label: t('execs.status.timeout') },
               ]}
             />
-            {hasFilters && (
-              <Button size="small" onClick={() => { setSearch(''); setStatusFilter(undefined); setTriggerFilter(undefined); setLastStatusFilter(undefined); setPage(1); resetCursorStack(stablePaging); }}>
-                {t('taskList.clearFilters')}
-              </Button>
-            )}
-            <span className="cx-toolbar-spacer" />
-            {/* COLSET 之外的第二组入口：保存视图（切换/保存/重命名/删除）。 */}
-            <SavedViewsBar
-              views={taskViews.views}
-              activeId={taskViews.activeId}
-              onSave={saveTaskView}
-              onRename={(id, name) => taskViews.rename(id, name)}
-              onRemove={taskViews.remove}
-              onApply={applyTaskView}
-              onClearActive={() => taskViews.activate(null)}
-            />
-            {/* §2.1：稳定翻页开关与保存视图同组，避免在第二行孤立换行。 */}
-            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
-          </div>
-
-          {/* 第 2 行：仅承载口径说明 / 计数等上下文提示（有内容才出现）。 */}
-          <div className="cx-toolbar-row">
-            {hasFilters && !error && (
-              <span className="cx-toolbar-note">{t('taskList.count', { count: total })}</span>
-            )}
-            {stablePaging && (lastStatusIgnored ? (
-              // 已选过值时是"数据可能不符预期"（更严重，红色）；未选值时是"该入口
-              // 为何不可用"（灰色说明）。两者都常驻可见，不依赖悬停。
-              <span className="lpx-toolbar-flag lpx-toolbar-flag--danger" id="tasklist-laststatus-note" data-testid="tasklist-laststatus-ignored">
-                {t('taskList.stablePaging.lastStatusIgnored')}
-              </span>
-            ) : (
-              <span className="lpx-toolbar-flag" id="tasklist-laststatus-note" data-testid="tasklist-laststatus-disabled-note">
-                {t('taskList.stablePaging.lastStatusDisabled')}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {selectedRowKeys.length > 0 && (
-          <div className="lpx-bulkbar">
-            <span className="lpx-bulkbar-label">
-              <CheckSquareOutlined />
-              <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
-            </span>
-            <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
-              <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
-            </Popconfirm>
-            <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.confirm')}>
-              <Button size="small" loading={batchAction === 'pause'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchPause')}</Button>
-            </Popconfirm>
-            <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
-              <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
-            </Popconfirm>
-            <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
-              <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
-            </Popconfirm>
-            <span className="lpx-bulkbar-spacer" />
-            <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
-          </div>
-        )}
+        </TaskListToolbar>
 
         <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
@@ -968,8 +967,9 @@ export default function TaskListPage() {
             </div>
           ) : (
           <Table
-            className="acf-table-enhanced acf-table-striped"
+            className={`acf-table-enhanced acf-table-striped ${tableDensity.densityClassName}`}
             rootClassName="cx-table-scroll"
+            size={tableDensity.tableSize}
             rowKey="id"
             rowSelection={rowSelection}
             columns={visibleColumns}
@@ -1012,6 +1012,7 @@ export default function TaskListPage() {
           <span className="cx-panel-foot-info" data-testid="tasklist-total">
             {error ? '' : t('taskList.count', { count: total })}
           </span>
+          <span className="lpx-paging-wrap"><StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} /></span>
           {error ? null : stablePaging ? (
             <span className="lpx-pager">
               <Button
@@ -1056,6 +1057,29 @@ export default function TaskListPage() {
         </div>
       </section>
 
+      {selectedRowKeys.length > 0 && (
+        <div className="lpx-bulkbar acf-bulkbar-enter">
+          <span className="lpx-bulkbar-label">
+            <CheckSquareOutlined />
+            <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
+          </span>
+          <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
+            <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
+          </Popconfirm>
+          <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.confirm')}>
+            <Button size="small" loading={batchAction === 'pause'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchPause')}</Button>
+          </Popconfirm>
+          <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
+            <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
+          </Popconfirm>
+          <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
+            <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
+          </Popconfirm>
+          <span className="lpx-bulkbar-spacer" />
+          <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
+        </div>
+      )}
+
       <Modal
         title={<Space><ThunderboltOutlined /> {t('taskList.triggerModal.title', { name: triggerTarget?.name })}</Space>}
         open={!!triggerTarget}
@@ -1078,14 +1102,10 @@ export default function TaskListPage() {
         </Form>
       </Modal>
 
-      <TaskImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        existing={tasks}
-        currentProjectId={backendProjectId}
-        onImported={refresh}
-        onViewDetail={(id) => nav(`/tasks/${id}`)}
-      />
+      <TaskImportModal open={importOpen} onClose={() => setImportOpen(false)} existing={tasks} currentProjectId={backendProjectId} onImported={refresh} onViewDetail={(id) => nav(`/tasks/${id}`)} />
+      {heatmapOpen ? <Suspense fallback={null}><ScheduleHeatmapDrawer open onClose={() => setHeatmapOpen(false)} onNavigateTask={(id) => nav(`/tasks/${id}`)} /></Suspense> : null}
+      {flakinessOpen ? <Suspense fallback={null}><TaskFlakinessDrawer open onClose={() => setFlakinessOpen(false)} onNavigateTask={(id) => nav(`/tasks/${id}`)} /></Suspense> : null}
+      {dagOpen ? <Suspense fallback={null}><DependencyDagBlastModal open projectId={backendProjectId && backendProjectId !== 'default' ? backendProjectId : undefined} onClose={() => setDagOpen(false)} /></Suspense> : null}
     </div>
   );
 }

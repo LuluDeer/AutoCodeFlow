@@ -12,6 +12,7 @@ import {
   Min,
 } from "class-validator";
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import type { MemorySensitivity } from "../entities/memory.entity";
 
 /** 私人记忆内容长度上限（与 service 层校验同口径）。 */
@@ -42,6 +43,15 @@ export const ROLE_MEMORY_SENSITIVITIES: readonly MemorySensitivity[] = [
 export const TASK_MEMORY_TTL_DEFAULT_SECONDS = 604800;
 export const TASK_MEMORY_TTL_MAX_SECONDS = 2592000;
 
+/** 标签串长度上限（逗号分隔，整体截断校验，不限制标签个数）。 */
+export const MEMORY_TAGS_MAX_LENGTH = 500;
+
+/** 记忆种类值域（与迁移 `chk_memory_kind` 同口径）。 */
+export const MEMORY_KINDS = ["fact", "episode", "experience"] as const;
+
+/** 经验 / 情景结果值域（与迁移 `chk_memory_outcome` 同口径）。 */
+export const MEMORY_OUTCOMES = ["succeeded", "failed", "cancelled"] as const;
+
 /**
  * 创建私人记忆（POST /api/employees/:id/memories）。
  *
@@ -67,6 +77,122 @@ export class CreateMemoryDto {
   @IsOptional()
   @IsIn(MEMORY_SENSITIVITIES as readonly string[])
   sensitivity?: MemorySensitivity;
+
+  @ApiPropertyOptional({
+    maxLength: MEMORY_TAGS_MAX_LENGTH,
+    description: "逗号分隔标签（trim 后按 `,` 切分；空串视为未传）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MEMORY_TAGS_MAX_LENGTH)
+  tags?: string;
+}
+
+/**
+ * 私人记忆 PATCH 请求（PATCH /api/memories/:id）。
+ *
+ * 只允许改本人 private 记忆；`content` 与 `tags` 可选，但至少给一个可更新字段。
+ * `sensitivity` 允许在既有三值内调整；不接受 scope / owner / kind 等系统字段。
+ */
+export class UpdatePrivateMemoryDto {
+  @ApiPropertyOptional({
+    maxLength: MEMORY_CONTENT_MAX_LENGTH,
+    description: "新记忆正文（服务端 trim 后非空；不传则不改）",
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(MEMORY_CONTENT_MAX_LENGTH)
+  content?: string;
+
+  @ApiPropertyOptional({
+    enum: MEMORY_SENSITIVITIES,
+    description: "新敏感级；不传则不改",
+  })
+  @IsOptional()
+  @IsIn(MEMORY_SENSITIVITIES as readonly string[])
+  sensitivity?: MemorySensitivity;
+
+  @ApiPropertyOptional({
+    maxLength: MEMORY_TAGS_MAX_LENGTH,
+    description: "逗号分隔标签；传空串表示清空标签",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MEMORY_TAGS_MAX_LENGTH)
+  tags?: string;
+}
+
+/**
+ * 经验条目列表查询（GET /api/memory/experiences）。
+ * `employeeId` 必填；`q` 匹配正文，`outcome` / `tags` 可选收窄。
+ */
+export class ListExperiencesQueryDto extends PageQueryDto {
+  @ApiProperty({ format: "uuid", description: "员工 ID（必填）" })
+  @IsUuidShape()
+  employeeId: string;
+
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description: "正文关键词（trim 后空串视为未传）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+
+  @ApiPropertyOptional({
+    enum: [...MEMORY_OUTCOMES],
+    description: "按结果收窄",
+  })
+  @IsOptional()
+  @IsIn([...MEMORY_OUTCOMES])
+  outcome?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description: "按标签收窄（包含该标签即命中）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  tags?: string;
+}
+
+/**
+ * 经验条目写请求（POST /api/memory/experiences）。
+ * 手动沉淀一条可回看的经验；`employeeId` 在 body 中声明，写权限由 service 校验。
+ */
+export class CreateExperienceDto {
+  @ApiProperty({ format: "uuid", description: "员工 ID" })
+  @IsUuidShape()
+  employeeId: string;
+
+  @ApiProperty({
+    maxLength: MEMORY_ROLE_TASK_CONTENT_MAX_LENGTH,
+    description: "经验正文（结论 / 教训，服务端 trim 后非空）",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(MEMORY_ROLE_TASK_CONTENT_MAX_LENGTH)
+  content: string;
+
+  @ApiPropertyOptional({
+    maxLength: MEMORY_TAGS_MAX_LENGTH,
+    description: "逗号分隔标签",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MEMORY_TAGS_MAX_LENGTH)
+  tags?: string;
+
+  @ApiPropertyOptional({
+    enum: [...MEMORY_OUTCOMES],
+    description: "对应结果（可选）",
+  })
+  @IsOptional()
+  @IsIn([...MEMORY_OUTCOMES])
+  outcome?: string;
 }
 
 /**
@@ -222,6 +348,79 @@ export class MemoryResponseDto {
     description: "task 域 TTL 到期时间（NULL 表示永不过期）",
   })
   ttlAt?: Date | null;
+
+  @ApiPropertyOptional({
+    enum: MEMORY_KINDS,
+    description: "记忆种类（fact / episode / experience；存量行缺省 fact）",
+  })
+  kind?: string;
+
+  @ApiPropertyOptional({
+    enum: MEMORY_OUTCOMES,
+    nullable: true,
+    description: "终态结果（episode / experience 可能为 NULL）",
+  })
+  outcome?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "逗号分隔标签串（NULL 表示无标签）",
+  })
+  tags?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: "date-time",
+    description: "最近更新时间",
+  })
+  updatedAt?: Date;
+}
+
+/** 经验条目响应行（GET /memory/experiences / POST /memory/experiences）。 */
+export class ExperienceResponseDto {
+  @ApiProperty({ description: "记忆 ID（uuid）" })
+  id: string;
+
+  @ApiProperty({ description: "所属员工 ID（uuid）" })
+  employeeId: string;
+
+  @ApiProperty({ description: "经验正文" })
+  content: string;
+
+  @ApiPropertyOptional({
+    enum: MEMORY_OUTCOMES,
+    nullable: true,
+    description: "对应结果（NULL 表示未标注）",
+  })
+  outcome?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "逗号分隔标签串" })
+  tags?: string | null;
+
+  @ApiProperty({ type: String, format: "date-time", description: "创建时间" })
+  createdAt: Date;
+
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    description: "最近更新时间",
+  })
+  updatedAt: Date;
+}
+
+/** 经验条目分页信封。 */
+export class ExperiencePageDto {
+  @ApiProperty({ type: [ExperienceResponseDto] })
+  data: ExperienceResponseDto[];
+
+  @ApiProperty()
+  total: number;
+
+  @ApiProperty()
+  page: number;
+
+  @ApiProperty()
+  pageSize: number;
 }
 
 /** 私人记忆分页信封。 */

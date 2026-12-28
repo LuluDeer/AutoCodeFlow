@@ -56,6 +56,8 @@ function makeRow(over: Partial<AgentApproval>): AgentApproval {
     preview: '{"args":{"secret":"hunter2"}}',
     status: "granted",
     scope: "session",
+    requiredApprovers: 1,
+    cosignStatus: "none",
     policyFingerprint: "fp",
     expiresAt: LATE,
     decidedBy: "alice",

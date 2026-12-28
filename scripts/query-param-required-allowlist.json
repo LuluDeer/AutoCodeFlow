@@ -23,6 +23,82 @@
     "GET /orchestration-node-runs/{id}/checkpoints/latest :: attempt": {
       "class": "semantic-required",
       "reason": "检查点 attempt 是恢复序号，DTO 上 @IsInt 必填；缺值会落到 NaN 并 fail-closed，契约 required 与运行期一致，不对调用方放松"
+    },
+    "GET /oauth/authorize :: scope": {
+      "class": "semantic-required",
+      "reason": "同意页的 scope 词表：缺值 / 空集 / 未注册词都由 service 以 OAUTH_SCOPE_DENIED（400）拒绝，永不 200。签名写 | undefined 是为了让\"缺范围\"落进语义错误而不是 class-validator 的 VALIDATION_FAILED（两种 400 对前端意味着不同处置）"
+    },
+    "GET /oauth/authorize :: code_challenge": {
+      "class": "semantic-required",
+      "reason": "PKCE challenge 是硬要求：checkPkce 对缺值返回 missing_code_challenge ⇒ OAUTH_PKCE_REQUIRED（400），永不 200。契约 required:true 与运行期一致；放松它等于教调用方不带 PKCE"
+    },
+    "GET /oauth/authorize :: code_challenge_method": {
+      "class": "semantic-required",
+      "reason": "变换方法缺值即 missing_method、非 S256 即 unsupported_method ⇒ 同样 OAUTH_PKCE_REQUIRED（400），永不 200；plain 已从 OAuth 2.1 移除，本平台只签 S256，故契约必填与实现一致"
+    },
+    "GET /memory/experiences :: employeeId": {
+      "class": "semantic-required",
+      "reason": "ListExperiencesQueryDto.employeeId 声明为非可选 string 且 @ApiProperty 必填 + @IsUuidShape 校验；handler 用 @Query() query: ListExperiencesQueryDto 整体绑定 DTO，静态守卫只扫 @Query(\"param\") 形参故无法映射该属性名。契约与运行期均真必填，登记豁免。"
+    },
+    "GET /agent/session-references :: toSessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListSessionReferencesQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /agent/session-shares :: sessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListLiveSharesQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /agent/session-worktrees :: sessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListSessionWorktreesQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /agent/team-tasks :: rootSessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListTeamTasksQueryDto），@IsUuidShape 强制必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /approval-policy-snapshots/verify :: approvalKey": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（VerifyApprovalPolicySnapshotQueryDto），@IsString 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /approval-policy-snapshots/verify :: expectedFingerprint": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（VerifyApprovalPolicySnapshotQueryDto），@IsString+@Matches(64 hex) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /kb-docs/export :: format": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ExportKbDocsQueryDto），@IsIn(KB_DOC_EXPORT_FORMATS) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /capability-installations/{id}/revisions/diff :: from": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffCapabilityRevisionsQueryDto），from 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；handler 传给 history.diffRevisions，契约 required 与运行期一致"
+    },
+    "GET /capability-installations/{id}/revisions/diff :: to": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffCapabilityRevisionsQueryDto），to 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /orchestration-graphs/{id}/revisions/diff :: from": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffOrchestrationRevisionsQueryDto），from 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /orchestration-graphs/{id}/revisions/diff :: to": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（DiffOrchestrationRevisionsQueryDto），to 非可选 number，@Type(() => Number)+@IsInt+@Min(1) 必填，缺参 400；契约 required 与运行期一致"
+    },
+    "GET /tasks/executions/compare :: baseId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（CompareExecutionsQueryDto），baseId 非可选 string，@IsUuidShape() 必填，缺参恒 400；对比基线执行 ID 不可省略，契约 required 与运行期一致"
+    },
+    "GET /tasks/executions/compare :: targetId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（CompareExecutionsQueryDto），targetId 非可选 string，@IsUuidShape() 必填，缺参恒 400；对比目标执行 ID 不可省略，契约 required 与运行期一致"
+    },
+    "GET /artifacts/hub/preview :: source": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ArtifactHubPreviewQueryDto），source 非可选 ArtifactHubSource，@IsIn(ARTIFACT_HUB_SOURCES) 必填，缺参 400；按来源校验访问权限前必须知道来源，契约 required 与运行期一致"
+    },
+    "GET /artifacts/hub/preview :: id": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ArtifactHubPreviewQueryDto），id 非可选 string，@IsString+@IsUuidShape() 必填，缺参 400；定位单条交付物必须给出主键 UUID，契约 required 与运行期一致"
     }
   }
 }

@@ -34,8 +34,18 @@ export interface RewindResult {
   error?: string;
 }
 
+type ShadowBridgeMethod = (input: { sessionId: string; ref?: string; force?: boolean }) => Promise<unknown>;
+
 interface RewindBridge {
   rewindToCheckpoint?: (input: RewindRequest) => Promise<unknown>;
+  /** W42 DESK-2 影子 git 检查点：preload 投影后的三通道（lead 接线后可用）。 */
+  listGitCheckpoints?: ShadowBridgeMethod;
+  diffGitCheckpoint?: ShadowBridgeMethod;
+  restoreGitCheckpoint?: ShadowBridgeMethod;
+  /** 通道同名别名容错（若 preload 直接按 localAgent:* 后段命名）。 */
+  listCheckpoints?: ShadowBridgeMethod;
+  diffCheckpoint?: ShadowBridgeMethod;
+  restoreCheckpoint?: ShadowBridgeMethod;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,4 +147,220 @@ export async function callRewindToCheckpoint(input: RewindRequest): Promise<Rewi
   } catch (err) {
     return fail(throwMessage(err));
   }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * W42 DESK-2：影子 git 检查点（shadow-git checkpoint）renderer 侧桥门禁。
+ * 刻意零 runtime import（本文件被 selftest 以空依赖注入加载），只通过
+ * window.electronAPI 的 typeof 守卫访问；缺方法时只降级不发 IPC。
+ * 统一信封：{ ok:true, data } | { ok:false, error }；也兼容裸结果。
+ * ────────────────────────────────────────────────────────────────────── */
+
+export interface GitCheckpointEntry {
+  ref: string;
+  stepId: string;
+  label: string;
+  createdAt: string;
+  fileCount: number;
+}
+
+export interface GitCheckpointDiffFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  unifiedDiff: string;
+  binary?: boolean;
+  truncated?: boolean;
+}
+
+export interface GitCheckpointDiff {
+  files: GitCheckpointDiffFile[];
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface GitCheckpointListReply {
+  ok: boolean;
+  checkpoints: GitCheckpointEntry[];
+  error?: string;
+}
+
+export type GitCheckpointRestoreResult =
+  | { ok: true; ref: string; restoredFiles: number; deletedFiles: number; safetyRef: string }
+  | { ok: false; conflicts: string[]; error?: string };
+
+const MAX_SHADOW_DIFF_FILES = 200;
+const MAX_SHADOW_DIFF_CHARS = 60_000;
+const SHADOW_REF_RE = /^[0-9a-fA-F]{7,64}$/;
+
+function shadowBridgeMethod(names: readonly string[]): ShadowBridgeMethod | null {
+  const bridge = getRewindBridge() as (RewindBridge & Record<string, unknown>) | null;
+  if (!bridge) return null;
+  for (const name of names) {
+    const fn = bridge[name];
+    if (typeof fn === 'function') return (fn as ShadowBridgeMethod).bind(bridge);
+  }
+  return null;
+}
+
+/** 影子 git 桥是否可用（list 方法存在即视为可用）。 */
+export function hasShadowCheckpointBridge(): boolean {
+  return shadowBridgeMethod(['listGitCheckpoints', 'listCheckpoints']) !== null;
+}
+
+function shadowErrorText(raw: Record<string, unknown>): string {
+  const nested = isRecord(raw.error) ? raw.error : null;
+  return firstString(
+    typeof raw.error === 'string' ? raw.error : undefined,
+    raw.message,
+    raw.code,
+    nested?.message,
+    nested?.code,
+  ) ?? 'invalid_input';
+}
+
+function normalizeCheckpointEntry(raw: unknown): GitCheckpointEntry | null {
+  if (!isRecord(raw)) return null;
+  const ref = firstString(raw.ref, raw.commit, raw.sha);
+  if (!ref || !SHADOW_REF_RE.test(ref)) return null;
+  return {
+    ref,
+    stepId: firstString(raw.stepId, raw.step) ?? '',
+    label: typeof raw.label === 'string' ? raw.label : '',
+    createdAt: firstString(raw.createdAt, raw.created) ?? '',
+    fileCount: firstNumber(raw.fileCount, raw.changedFiles, raw.files),
+  };
+}
+
+function normalizeCheckpointDiffFile(raw: unknown): GitCheckpointDiffFile | null {
+  if (!isRecord(raw)) return null;
+  const rel = firstString(raw.path, raw.file);
+  if (!rel) return null;
+  const status = firstString(raw.status, raw.kind) ?? 'unknown';
+  const rawDiff = typeof raw.unifiedDiff === 'string' ? raw.unifiedDiff : '';
+  const truncated = raw.truncated === true || rawDiff.length > MAX_SHADOW_DIFF_CHARS;
+  const file: GitCheckpointDiffFile = {
+    path: rel,
+    status,
+    additions: firstNumber(raw.additions, raw.added),
+    deletions: firstNumber(raw.deletions, raw.deleted),
+    unifiedDiff: rawDiff.length > MAX_SHADOW_DIFF_CHARS ? rawDiff.slice(0, MAX_SHADOW_DIFF_CHARS) : rawDiff,
+  };
+  if (raw.binary === true) file.binary = true;
+  if (truncated) file.truncated = true;
+  return file;
+}
+
+/** 列出影子 git 检查点：桥缺失/参数非法本地失败，不发 IPC。 */
+export async function callListGitCheckpoints(sessionId: string): Promise<GitCheckpointListReply> {
+  const id = firstString(sessionId);
+  if (!id) return { ok: false, checkpoints: [], error: 'invalid_input' };
+  const method = shadowBridgeMethod(['listGitCheckpoints', 'listCheckpoints']);
+  if (!method) return { ok: false, checkpoints: [], error: 'bridge_unavailable' };
+  try {
+    const raw = await method({ sessionId: id });
+    const obj = isRecord(raw) ? raw : {};
+    const unwrapped = obj.ok === true && 'data' in obj ? obj.data : obj;
+    const listRaw = Array.isArray(unwrapped)
+      ? unwrapped
+      : (isRecord(unwrapped) && Array.isArray(unwrapped.checkpoints)
+        ? unwrapped.checkpoints
+        : (Array.isArray(obj.checkpoints) ? obj.checkpoints : null));
+    if (obj.ok === false || listRaw === null) {
+      return { ok: false, checkpoints: [], error: shadowErrorText(obj) };
+    }
+    const checkpoints = listRaw
+      .map(normalizeCheckpointEntry)
+      .filter((entry): entry is GitCheckpointEntry => entry !== null);
+    return { ok: true, checkpoints };
+  } catch (err) {
+    return { ok: false, checkpoints: [], error: throwMessage(err) };
+  }
+}
+
+/** 预览「恢复将撤销的改动」：目标检查点 → 当前工作区的 unified diff。 */
+export async function callDiffGitCheckpoint(sessionId: string, ref: string): Promise<GitCheckpointDiff> {
+  const id = firstString(sessionId);
+  const targetRef = firstString(ref);
+  if (!id || !targetRef || !SHADOW_REF_RE.test(targetRef)) {
+    return { files: [], error: 'invalid_input' };
+  }
+  const method = shadowBridgeMethod(['diffGitCheckpoint', 'diffCheckpoint']);
+  if (!method) return { files: [], error: 'bridge_unavailable' };
+  try {
+    const raw = await method({ sessionId: id, ref: targetRef });
+    return normalizeGitCheckpointDiffReply(raw);
+  } catch (err) {
+    return { files: [], error: throwMessage(err) };
+  }
+}
+
+/** 归一 diff 返回：裸 {files} / 信封 {ok:true,data:{files}} / 错误信封 三类。 */
+export function normalizeGitCheckpointDiffReply(raw: unknown): GitCheckpointDiff {
+  const obj = isRecord(raw) ? raw : {};
+  if (obj.ok === false) return { files: [], error: shadowErrorText(obj) };
+  const unwrapped = obj.ok === true && 'data' in obj ? obj.data : obj;
+  const data = isRecord(unwrapped) ? unwrapped : {};
+  const filesRaw = Array.isArray(data.files) ? data.files : (Array.isArray(obj.files) ? obj.files : null);
+  if (!filesRaw) return { files: [], error: shadowErrorText(obj) };
+  if (data.error !== undefined) return { files: [], error: shadowErrorText(data) };
+  const files = filesRaw
+    .slice(0, MAX_SHADOW_DIFF_FILES)
+    .map(normalizeCheckpointDiffFile)
+    .filter((file): file is GitCheckpointDiffFile => file !== null);
+  const truncated = data.truncated === true || filesRaw.length > MAX_SHADOW_DIFF_FILES;
+  return truncated ? { files, truncated: true } : { files }; // mutation-residue-ok: 派生字段按真实截断/错误分支取值，非钉死常量
+}
+
+/** 恢复影子检查点：force=false 遇冲突返回 { ok:false, conflicts[] }，不覆盖手工修改。 */
+export async function callRestoreGitCheckpoint(
+  sessionId: string,
+  ref: string,
+  opts?: { force?: boolean },
+): Promise<GitCheckpointRestoreResult> {
+  const id = firstString(sessionId);
+  const targetRef = firstString(ref);
+  const force = opts?.force === true;
+  const fail = (error: string, conflicts: string[] = []): GitCheckpointRestoreResult => (
+    { ok: false, conflicts, error }
+  );
+  if (!id || !targetRef || !SHADOW_REF_RE.test(targetRef)) return fail('invalid_input');
+  const method = shadowBridgeMethod(['restoreGitCheckpoint', 'restoreCheckpoint']);
+  if (!method) return fail('bridge_unavailable');
+  try {
+    const raw = await method({ sessionId: id, ref: targetRef, force });
+    return normalizeGitCheckpointRestoreReply(raw, targetRef);
+  } catch (err) {
+    return fail(throwMessage(err));
+  }
+}
+
+/** 归一恢复返回：冲突清单逐项保留，畸形返回不吞成成功。 */
+export function normalizeGitCheckpointRestoreReply(
+  raw: unknown,
+  fallbackRef = '',
+): GitCheckpointRestoreResult {
+  let obj = isRecord(raw) ? raw : {};
+  if (obj.ok === true && isRecord(obj.data)) {
+    obj = 'ok' in obj.data ? obj.data : { ...obj, ...obj.data };
+  }
+  const rawConflicts = Array.isArray(obj.conflicts) ? obj.conflicts : [];
+  const conflicts = Array.from(new Set(
+    rawConflicts
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  ));
+  if (obj.ok === true) {
+    return {
+      ok: true,
+      ref: firstString(obj.ref, fallbackRef) ?? fallbackRef,
+      restoredFiles: firstNumber(obj.restoredFiles, obj.restored, obj.restoredCount),
+      deletedFiles: firstNumber(obj.deletedFiles, obj.deleted),
+      safetyRef: firstString(obj.safetyRef, obj.safety) ?? '',
+    };
+  }
+  if (conflicts.length > 0) return { ok: false, conflicts };
+  return { ok: false, conflicts: [], error: shadowErrorText(obj) };
 }

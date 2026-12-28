@@ -72,6 +72,15 @@ export type AgentApprovalStatus = (typeof AGENT_APPROVAL_STATUSES)[number];
 export const AGENT_APPROVAL_SCOPES = ["once", "session"] as const;
 export type AgentApprovalScope = (typeof AGENT_APPROVAL_SCOPES)[number];
 
+/** 会签进度状态机（W16-4，迁移 327）：none → pending_second → complete。 */
+export const AGENT_APPROVAL_COSIGN_STATUSES = [
+  "none",
+  "pending_second",
+  "complete",
+] as const;
+export type AgentApprovalCosignStatus =
+  (typeof AGENT_APPROVAL_COSIGN_STATUSES)[number];
+
 @Entity("agent_approvals")
 // 运营看板按状态扫待审批单（pending 是唯一需要人看的行）
 @Index("idx_agent_approvals_status_createdAt", ["status", "createdAt"])
@@ -222,6 +231,20 @@ export class AgentApproval {
    */
   @Column({ type: "varchar", length: 64, nullable: true })
   revokedBy: string | null;
+
+  /**
+   * 会签所需审批人数（W16-4，迁移 327；1..5，默认 1）。
+   * 默认值 1 即存量单人审批语义，不改变既有字段行为。
+   */
+  @Column({ type: "int", default: 1 })
+  requiredApprovers: number;
+
+  /**
+   * 会签进度状态（W16-4，迁移 327；none / pending_second / complete）。
+   * 只有 `requiredApprovers >= 2` 的单会离开 `none`。
+   */
+  @Column({ type: "varchar", length: 16, default: "none" })
+  cosignStatus: AgentApprovalCosignStatus;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

@@ -1,4 +1,5 @@
 import { ErrorCode } from "../../../../common/errors/error-codes";
+import { DOMAIN_EVENTS } from "../../../../common/events/domain-events";
 import type { OrchestrationDispatchAgentNodeInput } from "../../dispatch/orchestration-dispatch.port";
 import type { OrchestrationNodeRoute } from "../script-sop-transport.adapter";
 import { WaitEventTransportAdapter } from "../wait-event-transport.adapter";
@@ -246,13 +247,15 @@ function makeHarness(init: FakeInit = {}) {
       leaseReleased: true,
     })),
   };
+  const eventBus = { emit: jest.fn() };
   const adapter = new WaitEventTransportAdapter(
     { query: fake.query, transaction: fake.transaction } as never,
     budget as never,
     leases as never,
     completion as never,
+    eventBus as never,
   );
-  return { fake, budget, leases, completion, adapter };
+  return { fake, budget, leases, completion, adapter, eventBus };
 }
 
 function portInput(
@@ -524,6 +527,78 @@ describe("WaitEventTransportAdapter", () => {
         adapter.deliverEvent({ nodeRunId: NODE_RUN_ID, eventKey: "e.done" }),
       ).rejects.toMatchObject({ errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE });
       expect(fake.node.state).toBe("running");
+    });
+  });
+
+  /**
+   * W3-7（R39 残余）：闸门裁决事件 `orchestration.gate.decided`（wait_event 路径）。
+   */
+  describe("W3-7 闸门裁决事件", () => {
+    it("事件到达 ⇒ 发一次 gate.decided（gate=wait_event, decision=delivered, eventKey 落载荷）", async () => {
+      const { fake, adapter, eventBus } = makeHarness();
+      await adapter.dispatchWaitEventNode(
+        portInput(),
+        route({ eventKey: "e.done" }),
+      );
+
+      await adapter.deliverEvent({
+        nodeRunId: NODE_RUN_ID,
+        eventKey: "e.done",
+        payload: { mergeCommit: "abc123" },
+      });
+
+      expect(eventBus.emit).toHaveBeenCalledTimes(1);
+      const [event, payload] = eventBus.emit.mock.calls[0] as [
+        string,
+        Record<string, unknown>,
+      ];
+      expect(event).toBe(DOMAIN_EVENTS.ORCH_GATE_DECIDED);
+      expect(payload).toMatchObject({
+        nodeRunId: NODE_RUN_ID,
+        runId: RUN_ID,
+        nodeId: NODE_ID,
+        gate: "wait_event",
+        decision: "delivered",
+        nodeState: "succeeded",
+        attempt: 1,
+        eventKey: "e.done",
+        decidedAt: expect.any(String),
+      });
+      expect(fake.node.state).toBe("succeeded");
+    });
+
+    it("总线 emit 抛错 ⇒ 主流程仍成功（fail-open）", async () => {
+      const { fake, adapter, eventBus } = makeHarness();
+      await adapter.dispatchWaitEventNode(
+        portInput(),
+        route({ eventKey: "e.done" }),
+      );
+      eventBus.emit.mockImplementationOnce(() => {
+        throw new Error("bus down");
+      });
+
+      await expect(
+        adapter.deliverEvent({ nodeRunId: NODE_RUN_ID, eventKey: "e.done" }),
+      ).resolves.toMatchObject({ nodeState: "succeeded" });
+      expect(fake.node.state).toBe("succeeded");
+    });
+
+    it("同一事件重复到达 ⇒ 事件只发一次（第二拍终态早退，不重复发）", async () => {
+      const { adapter, eventBus } = makeHarness();
+      await adapter.dispatchWaitEventNode(
+        portInput(),
+        route({ eventKey: "e.done" }),
+      );
+      await adapter.deliverEvent({
+        nodeRunId: NODE_RUN_ID,
+        eventKey: "e.done",
+      });
+      await adapter.deliverEvent({
+        nodeRunId: NODE_RUN_ID,
+        eventKey: "e.done",
+      });
+
+      expect(eventBus.emit).toHaveBeenCalledTimes(1);
     });
   });
 });

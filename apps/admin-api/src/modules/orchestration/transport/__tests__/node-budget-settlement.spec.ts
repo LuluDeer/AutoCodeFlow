@@ -99,6 +99,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "0.1300",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(budget.release).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
@@ -123,6 +125,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "5.0000",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(budget.release).not.toHaveBeenCalled();
   });
@@ -179,6 +183,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "5.0000",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("usage unavailable"),
@@ -196,6 +202,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "5.0000",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("usage unavailable"),
@@ -218,6 +226,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "5.0000",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("usage read failed"),
@@ -272,6 +282,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "0.1500",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
   });
 
@@ -287,6 +299,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "1.2000",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(budget.release).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
@@ -331,6 +345,8 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.settle).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "1.0000",
+      undefined,
+      { scope: "node_run", nodeRunId: db.nodeRun.id },
     );
     expect(budget.release).not.toHaveBeenCalled();
   });

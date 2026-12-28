@@ -12,6 +12,7 @@ import { UsersController } from "../users.controller";
 import { UsersService } from "../users.service";
 import { UserOffboardingService } from "../user-offboarding.service";
 import { UserImportService } from "../user-import.service";
+import { UserLocalFileAccessService } from "../user-local-file-access.service";
 import { AuditService } from "../../audit/audit.service";
 import { UserRole } from "../entities/user.entity";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -44,6 +45,10 @@ const mockImportService = () => ({
   importUsers: jest.fn(),
 });
 
+const mockLocalFileAccessService = () => ({
+  listForUser: jest.fn(),
+});
+
 const adminUser: AuthUser = {
   id: 1,
   username: "admin",
@@ -62,6 +67,7 @@ describe("UsersController", () => {
   let auditSvc: ReturnType<typeof mockAuditService>;
   let offboardingSvc: ReturnType<typeof mockOffboardingService>;
   let importSvc: ReturnType<typeof mockImportService>;
+  let localFileAccessSvc: ReturnType<typeof mockLocalFileAccessService>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -74,6 +80,10 @@ describe("UsersController", () => {
           useFactory: mockOffboardingService,
         },
         { provide: UserImportService, useFactory: mockImportService },
+        {
+          provide: UserLocalFileAccessService,
+          useFactory: mockLocalFileAccessService,
+        },
       ],
     }).compile();
 
@@ -82,6 +92,7 @@ describe("UsersController", () => {
     auditSvc = module.get(AuditService);
     offboardingSvc = module.get(UserOffboardingService);
     importSvc = module.get(UserImportService);
+    localFileAccessSvc = module.get(UserLocalFileAccessService);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -138,6 +149,39 @@ describe("UsersController", () => {
     it("returns ForbiddenException when user is missing (H-3)", async () => {
       usersSvc.findByIdOrNull.mockResolvedValue(null);
       await expect(controller.findOne(5, adminUser)).rejects.toThrow();
+    });
+  });
+
+  describe("localFileAccess (W43-H)", () => {
+    it("admin can fetch another user's local file access", async () => {
+      usersSvc.findByIdOrNull.mockResolvedValue({ id: 5 } as any);
+      localFileAccessSvc.listForUser.mockResolvedValue({
+        userId: 5,
+        items: [],
+      });
+      await controller.localFileAccess(5, adminUser);
+      expect(localFileAccessSvc.listForUser).toHaveBeenCalledWith(5);
+    });
+
+    it("non-admin can fetch their own local file access", async () => {
+      usersSvc.findByIdOrNull.mockResolvedValue({ id: 2 } as any);
+      localFileAccessSvc.listForUser.mockResolvedValue({
+        userId: 2,
+        items: [],
+      });
+      await controller.localFileAccess(2, normalUser);
+      expect(localFileAccessSvc.listForUser).toHaveBeenCalledWith(2);
+    });
+
+    it("non-admin cannot fetch another user's local file access", async () => {
+      await expect(controller.localFileAccess(5, normalUser)).rejects.toThrow();
+      expect(localFileAccessSvc.listForUser).not.toHaveBeenCalled();
+    });
+
+    it("returns ForbiddenException when target user is missing (H-3)", async () => {
+      usersSvc.findByIdOrNull.mockResolvedValue(null);
+      await expect(controller.localFileAccess(5, adminUser)).rejects.toThrow();
+      expect(localFileAccessSvc.listForUser).not.toHaveBeenCalled();
     });
   });
 

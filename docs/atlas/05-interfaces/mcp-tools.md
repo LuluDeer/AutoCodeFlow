@@ -1,5 +1,5 @@
-# MCP 工具地图（63 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **63** 个 server.tool，19 个 register*Tools 注册函数（含 3 个聚合入口）；index.ts 入口）
+# MCP 工具地图（100 个）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **100** 个 server.tool，27 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
 >
 > 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
 
@@ -43,7 +43,7 @@
 
 3. 创建弹窗里的明文 `acf_…` **只显示这一次**（服务端只存 SHA-256），复制后填进 `AUTOCODEFLOW_API_TOKEN`。
 
-API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 63 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`）需要走路线 B。
+API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 100 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`、`simulate_llm_failover_chaos`、`get_traffic_lanes_status`）及 JWT-only 工具（如 `list_expiring_credentials`、`list_orchestration_blueprints`、Wave 56 四个、Wave 57 三个与 Wave 58 三个 `@Roles(ADMIN, USER)` 工具）需要走路线 B。
 
 ### 路线 B：用户 JWT（只有它能用 ADMIN-only 工具）
 
@@ -69,7 +69,7 @@ acf config show                                    # 打印配置文件路径
 
 请求侧：30s 超时预算（`REQUEST_TIMEOUT_MS`）；工具调用即对应 REST 端点，因此同样受 scope / RBAC / 限流约束——建议给 Agent 建**独立低权用户或 readonly API Key**，而非共用 ADMIN。
 
-## 工具地图（按注册域分组，共 63 个）
+## 工具地图（按注册域分组，共 100 个）
 
 ### Task 域 — registerTaskTools（0 个）
 
@@ -237,6 +237,83 @@ acf config show                                    # 打印配置文件路径
 | `send_agent_message` | sessionId, content, mode? | 向 agent 会话追加用户消息（followup/steer） |
 | `cancel_agent_session` | sessionId | 中止正在运行的 agent 会话 |
 | `decide_agent_approval` | sessionId, approvalKey, decision, scope? | 审批 agent 工具调用（grant 可带 scope=once\|session；deny 不接收理由） |
+
+### 数字员工域 — registerEmployeeTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `employee_list` | directory?, q?, 分页 | 我的员工（employee-desk）；directory=true 查目录（q 仅目录可用） |
+| `employee_chat_start` | employeeId, prompt, title? | 向已授权数字员工开会话派活（grant 门控） |
+| `employee_sessions` | employeeId, 分页 | 与该员工的会话历史 |
+| `employee_task_board` | employeeId, 分页 | 该员工任务板（只读） |
+
+### 企业运维域 — registerEnterpriseTools（9 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `get_presence_overview` | — | 工作空间实时在席与负载总览（GET /presence/overview） |
+| `export_session_markdown` | sessionId | 导出指定 Agent 会话为脱敏且有界（64 KiB）的 Markdown 复盘文档（GET /agent/sessions/:id/export/markdown） |
+| `list_prompt_snippets` | page?, pageSize?, scope?, q?, slash?, category?, employeeId? | 分页检索企业提示词片段库（GET /prompt-snippets） |
+| `get_event_subscriptions_health` | status?, enabled?, eventType? | 查询事件订阅（Webhook）投递健康度、24h 成功率与死信积压（GET /event-subscriptions/health） |
+| `list_expiring_credentials` | withinDays? | 巡检即将到期凭据/授权及长期未轮换凭据（GET /user-credentials/expiring，JWT-only，仅返回脱敏预览） |
+| `search_mcp_cached_tools` | q?, serverId?, readOnlyOnly?, limit? | 检索平台托管外部 MCP 服务器缓存的工具清单（GET /mcp-servers/tools/search，ADMIN） |
+| `verify_evidence_pack` | packId | 只读校验合规证据包的 SHA-256 完整性与规范字节数（GET /evidence-packs/:id/verify，ADMIN） |
+| `render_prompt_snippet` | snippetId, values? | 渲染参数化提示词片段并校验必填占位符（POST /prompt-snippets/:id/render） |
+| `probe_mcp_server` | serverId | 主动探测外部 MCP 服务器健康状态并刷新工具漂移报告（POST /mcp-servers/:id/probe，ADMIN） |
+
+### 诊断与对比域 — registerWave48DiagnosticTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `compare_task_executions` | baseId?, targetId?, taskId?, executionId?, maxLogLines?, contextLines?, normalizeLogs? | 双模式只读执行回归对比与归一化日志差异（GET /tasks/executions/compare 或 compare-last-success） |
+| `get_ops_briefing` | windowHours?, format?, lang? | 管理员运维值班简报（GET /ops-briefing/summary 或 markdown，ADMIN） |
+| `preflight_employee` | employeeId, versionId?, projectId?, sampleInputs?, samplePrompt? | 数字员工只读发版预检与策略干跑（POST /employees/:employeeId/preflight，ADMIN） |
+| `diff_sop_versions` | sopId, fromVersion?, toVersion? | SOP 版本差异对比与安全权限漂移风险提示（GET /sops/:sopId/diff） |
+
+### 治理与诊断域 — registerGovernanceTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `explain_policy` | toolName?, command?, filePath?, targetHost?, employeeId?, projectId?, executorId?, sampleOutputText?, sessionId?, mcpServerId?, fileAccessMode?, guardrailDirection? | 7 层企业治理策略只读溯源诊断（POST /governance/policy-explain，ADMIN，零副作用） |
+| `simulate_change_impact` | targetKind, targetId, proposedAction | 变更前爆炸半径与单点依赖只读模拟（POST /governance/change-impact/simulate，ADMIN） |
+| `check_maintenance_windows` | projectId?, tags?, at? | 评估当前或指定时刻生效的维护窗口与发布冻结策略（GET /maintenance-windows/active） |
+| `get_delivery_diagnostics` | windowHours? | 统一出站投递健康汇总（Webhook/Outbox/通知/IM 审批卡/A2A 回调，GET /delivery-diagnostics/summary，ADMIN） |
+
+### 企业巡检与晋升域 — registerWave55EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `run_control_plane_doctor` | checks? | 零 LLM Token 只读控制面 7 项健康与配置诊断巡检（GET /health/doctor，ADMIN，64 KiB 脱敏有界返回） |
+| `preview_doctor_fix` | actions?, resumeMarkerTtlHours? | 强制 `dryRun=true` 预演控制面自愈清理动作影响计数（POST /health/doctor/fix，ADMIN，零写库） |
+| `preview_env_promotion` | bundleId, targetEnv? | 环境晋升包 SHA-256 完整性、字段 diff、缺失依赖与风险门禁只读预检（POST /env-promotion/bundles/:id/preflight，ADMIN） |
+| `list_orchestration_blueprints` | category?, search? | 列出内置受治理多智能体编排蓝图目录（GET /orchestration-blueprints，JWT-only (USER/ADMIN)，支持按类别服务端过滤与关键词本地筛选） |
+
+### 企业安全、错峰治理、能力权限面与 BM25 域 — registerWave56EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `classify_shell_readonly` | command | 离线零 I/O Shell 只读安全分类（POST /agent/safety/classify-shell，JWT-only (USER/ADMIN)，识别 read_only_safe / requires_approval / hard_denied，不执行命令，64 KiB 脱敏有界返回） |
+| `inspect_cron_fleet_clashes` | windowHours? | 扫描当前用户可见启用态 Cron 整点/半点惊群峰值与确定性 SHA-256 错峰削峰建议（GET /scheduler/cron-governance/fleet-clashes，JWT-only (USER/ADMIN)，只读） |
+| `inspect_capability_surface` | key | 读取已安装能力的规范 7 维声明权限面与确定性 SHA-256 指纹（GET /capabilities/surface/:key/inspect，JWT-only (USER/ADMIN)，只读） |
+| `search_mcp_tools_bm25` | query, serverId?, limit?, tools? | 零依赖 Okapi BM25 延迟 MCP 工具检索（POST /agent/context-tools/search-bm25，JWT-only (USER/ADMIN)，支持 camelCase/snake_case/CJK 与拼写建议，只读） |
+
+### 企业依赖拓扑、能力矩阵、沙箱预检与故障演练域 — registerWave57EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `get_dependency_dag_graph` | projectId? | 跨自动化依赖与触发拓扑 DAG 诊断（GET /scheduler/dependency-dag/graph，JWT-only (USER/ADMIN)，检测 Tarjan SCC 环路、孤立触发器与高扇出 SPOF，64 KiB 脱敏有界返回） |
+| `get_employee_skill_matrix` | environment?, status?, capability?, projectId?, spofOnly?, overlapThresholdPct? | 数字员工能力×环境覆盖矩阵、bus-factor-1 SPOF、Jaccard 角色重叠与零覆盖缺口诊断（GET /employees/skill-matrix，JWT-only (USER/ADMIN)，只读） |
+| `preflight_tool_call_sandbox` | toolName, args?, command?, riskTier?, projectId?, employeeId?, environment? | 单条工具调用四层干跑沙箱预检（POST /agent/tool-sandbox/preflight，JWT-only (USER/ADMIN)，零执行、零写库，返回风险分级与脱敏审计预览） |
+| `simulate_llm_failover_chaos` | disabledProviders?, rateLimitedModels?, latencyPenaltyByProviderMs?, budgetMode?, includeLiveWorkloads?, workloads? | 多 Provider LLM 故障演练与容灾韧性干跑模拟（POST /admin/llm-gateway/fallback-simulator/run，ADMIN only，零配置写与外部 LLM 调用，64 KiB 脱敏有界返回） |
+
+### 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道域 — registerWave58EnterpriseTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `list_mcp_hub_profiles` | enabled?, projectId? | 列出受控虚拟 MCP Hub Profile、实时投影工具数、命名空间路由规则、glob 过滤与渐进式 BM25 发现状态（GET /mcp-hub/profiles，JWT-only (USER/ADMIN)，64 KiB 脱敏有界返回） |
+| `list_employee_roundtables` | status?, projectId?, moderatorMode?, limit? | 列出当前用户可见的多数字员工结构化技术圆桌讨论室与席位/主持模式/轮次摘要（GET /roundtables，JWT-only (USER/ADMIN)，64 KiB 脱敏有界返回） |
+| `get_kb_index_health` | folderPath?, visibility? | 检查知识库文档分块覆盖率与过期分块健康统计（GET /kb-batch/index-health，JWT-only (USER/ADMIN)，存储异常时 fail-open 返回 degraded=true，只读） |
+| `get_traffic_lanes_status` | — | 获取运行时控制/交互/后台数据三条流量隔离通道的实时并发、利用率、放行与 429 削峰计数及挂起诊断快照缓冲数（GET /runtime-ops/traffic-lanes/status，ADMIN only，64 KiB 脱敏有界返回） |
 
 ## 与 REST 的对应关系要点
 

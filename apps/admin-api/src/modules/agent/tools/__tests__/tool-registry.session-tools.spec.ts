@@ -62,6 +62,11 @@ const BASELINE: Record<string, readonly string[]> = {
     "get_my_project_roles",
     "sop_list",
     "sop_get",
+    "kb_search",
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "list_mcp_tools",
   ],
   incident: [
     "list_tasks",
@@ -99,6 +104,13 @@ const BASELINE: Record<string, readonly string[]> = {
     "get_my_project_roles",
     "sop_list",
     "sop_get",
+    "kb_search",
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "list_mcp_tools",
+    "spawn_subagent",
+    "control_subagent",
   ],
   sop_authoring: [
     "list_tasks",
@@ -140,6 +152,13 @@ const BASELINE: Record<string, readonly string[]> = {
     "sop_draft",
     "sop_publish",
     "sop_assign",
+    "kb_search",
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "list_mcp_tools",
+    "spawn_subagent",
+    "control_subagent",
   ],
   sop_review: [
     "list_tasks",
@@ -174,6 +193,11 @@ const BASELINE: Record<string, readonly string[]> = {
     "sop_list",
     "sop_get",
     "sop_reply_clarification",
+    "kb_search",
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "list_mcp_tools",
   ],
   app_scaffold: [
     "list_tasks",
@@ -212,16 +236,23 @@ const BASELINE: Record<string, readonly string[]> = {
     "get_my_project_roles",
     "sop_list",
     "sop_get",
+    "kb_search",
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "list_mcp_tools",
+    "spawn_subagent",
+    "control_subagent",
   ],
 };
 
 /** 每个 kind 的期望规模（= 冻结基线的长度；规模变化同样是工具面变化）。 */
 const EXPECTED_SIZE: Record<string, number> = {
-  ops_watch: 30,
-  incident: 35,
-  sop_authoring: 39,
-  sop_review: 32,
-  app_scaffold: 36,
+  ops_watch: 35,
+  incident: 42,
+  sop_authoring: 46,
+  sop_review: 37,
+  app_scaffold: 43,
 };
 
 describe("会话工具面 · 类型维度（冻结基线 + 只收窄）", () => {

@@ -11,6 +11,7 @@
 jest.mock("@nestjs/common", () => ({
   Body: () => () => undefined,
   Controller: () => () => undefined,
+  Delete: () => () => undefined,
   Get: () => () => undefined,
   Headers: () => () => undefined,
   HttpCode: () => () => undefined,
@@ -23,6 +24,7 @@ jest.mock("@nestjs/common", () => ({
   },
   Optional: () => () => undefined,
   Param: () => () => undefined,
+  ParseUUIDPipe: class {},
   Post: () => () => undefined,
   Query: () => () => undefined,
   Req: () => () => undefined,
@@ -33,6 +35,8 @@ jest.mock("@nestjs/common", () => ({
 jest.mock("@nestjs/swagger", () => ({
   ApiBearerAuth: () => () => undefined,
   ApiBody: () => () => undefined,
+  ApiForbiddenResponse: () => () => undefined,
+  ApiNotFoundResponse: () => () => undefined,
   ApiOkResponse: () => () => undefined,
   ApiOperation: () => () => undefined,
   ApiParam: () => () => undefined,
@@ -118,13 +122,16 @@ function reqOf(raw: string): Request & { rawBody: Buffer } {
 
 function makeController(secret = SECRET) {
   const intake = jest.fn().mockResolvedValue({ eligible: true });
+  const dryRunPipeline = jest
+    .fn()
+    .mockResolvedValue({ sideEffects: "none", allowed: true, action: "allow" });
   const get = jest.fn().mockReturnValue(secret);
   const controller = new ImIdentityController(
     {} as ImIdentityService,
-    { intake } as unknown as ImIntakeService,
+    { intake, dryRunPipeline } as unknown as ImIntakeService,
     { get } as unknown as ConfigService,
   );
-  return { controller, intake, get };
+  return { controller, intake, dryRunPipeline, get };
 }
 
 const spies = () => ({
@@ -283,10 +290,12 @@ describe("ImIdentityController.webhook — N6 接入层纪律（单测/内存替
       imSenderId: "zhangsan",
       message: WETEXT,
       cadence: "monthly",
+      chatId: "chat-001",
+      messageId: "msg-001",
     });
   });
 
-  it("[控制组] 飞书消息 ⇒ 平台严格隔离，取 event.sender.sender_id", async () => {
+  it("[控制组] 飞书消息 ⇒ 平台严格隔离，透传 chatId/messageId 且取 event.sender.sender_id", async () => {
     const body = { ...feishuBody(), platform: "wecom", FromUserName: "spoof" };
     const raw = rawOf(body);
     const { controller, intake } = makeController();
@@ -306,7 +315,116 @@ describe("ImIdentityController.webhook — N6 接入层纪律（单测/内存替
       imSenderId: "u-123",
       message: WETEXT,
       cadence: "monthly",
+      chatId: "oc-789",
+      messageId: "om-abc",
     });
+  });
+
+  it("[控制组] 钉钉消息 ⇒ 提取 senderStaffId/conversationId/msgId/isInAtList/conversationType 并完整透传 intake", async () => {
+    const body = {
+      senderStaffId: "dt-staff-1",
+      senderNick: "王五",
+      conversationId: "cid_finance",
+      msgId: "dt_msg_001",
+      conversationType: "2",
+      isInAtList: true,
+      text: { content: ` ${WETEXT} ` },
+    };
+    const raw = rawOf(body);
+    const { controller, intake } = makeController();
+    await controller.webhook(
+      "dingtalk",
+      {},
+      body,
+      sign(raw, String(NOW)),
+      String(NOW),
+      reqOf(raw),
+    );
+
+    expect(spies().extract).toHaveBeenCalledWith("dingtalk", body);
+    expect(intake).toHaveBeenCalledWith({
+      platform: "dingtalk",
+      imSenderId: "dt-staff-1",
+      message: WETEXT,
+      cadence: "monthly",
+      chatId: "cid_finance",
+      messageId: "dt_msg_001",
+      isGroupChat: true,
+      mentionedBot: true,
+      senderDisplay: "王五",
+    });
+  });
+
+  it("[控制组] Slack Events API 消息与机器人自回环 ⇒ 透传 chatId/threadId/messageId/isBotSelf", async () => {
+    const body = {
+      type: "event_callback",
+      event: {
+        type: "message",
+        subtype: "bot_message",
+        bot_id: "B_SELF",
+        channel: "C_OPS",
+        thread_ts: "1700000000.000100",
+        ts: "1700000005.000200",
+        text: "自动化回执",
+      },
+    };
+    const raw = rawOf(body);
+    const { controller, intake } = makeController();
+    await controller.webhook(
+      "slack",
+      {},
+      body,
+      sign(raw, String(NOW)),
+      String(NOW),
+      reqOf(raw),
+    );
+
+    expect(intake).toHaveBeenCalledWith({
+      platform: "slack",
+      imSenderId: "B_SELF",
+      message: "自动化回执",
+      cadence: "monthly",
+      chatId: "C_OPS",
+      threadId: "1700000000.000100",
+      messageId: "1700000005.000200",
+      isGroupChat: true,
+      isBotSelf: true,
+    });
+  });
+
+  it("[控制组] Slack url_verification challenge 仅在验签通过后回显且不调 intake", async () => {
+    const body = {
+      type: "url_verification",
+      challenge: "slack-verify-998877",
+    };
+    const raw = rawOf(body);
+    const { controller, intake } = makeController();
+
+    // 未验签 ⇒ 401，不回显
+    expectCode(
+      () =>
+        controller.webhook(
+          "slack",
+          {},
+          body,
+          "sha256=deadbeef",
+          String(NOW),
+          reqOf(raw),
+        ),
+      "APP_WEBHOOK_AUTH_FAILED",
+    );
+
+    // 验签通过 ⇒ 原样回显且零 intake
+    const echo = controller.webhook(
+      "slack",
+      {},
+      body,
+      sign(raw, String(NOW)),
+      String(NOW),
+      reqOf(raw),
+    );
+    expect(echo).toBe("slack-verify-998877");
+    expect(intake).not.toHaveBeenCalled();
   });
 
   it("[反证] 路径平台非法 ⇒ VALIDATION_FAILED 且 intake 零调用", async () => {
@@ -316,7 +434,7 @@ describe("ImIdentityController.webhook — N6 接入层纪律（单测/内存替
     expectCode(
       () =>
         controller.webhook(
-          "dingtalk",
+          "telegram",
           {},
           body,
           sign(raw, String(NOW)),
@@ -327,6 +445,19 @@ describe("ImIdentityController.webhook — N6 接入层纪律（单测/内存替
     );
     expect(spies().extract).not.toHaveBeenCalled();
     expect(intake).not.toHaveBeenCalled();
+  });
+
+  it("POST /im-identity/pipeline/dry-run 委托给 intakeSvc.dryRunPipeline（零副作用入口）", async () => {
+    const { controller, dryRunPipeline } = makeController();
+    const dto = {
+      platform: "slack",
+      senderId: "U1",
+      message: "每周五导出报表",
+      isGroupChat: true,
+    };
+    const res = await controller.dryRunPipeline(dto);
+    expect(dryRunPipeline).toHaveBeenCalledWith(dto);
+    expect(res).toMatchObject({ sideEffects: "none", allowed: true });
   });
 
   it("[反证] payload 缺字段 ⇒ VALIDATION_FAILED 且 intake 零调用", async () => {

@@ -16,7 +16,16 @@ import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:c
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-export const GIT_WRITE_ACTIONS = ['stage', 'unstage', 'commit', 'push', 'switchBranch'] as const;
+export const GIT_WRITE_ACTIONS = [
+  'stage',
+  'unstage',
+  'commit',
+  'push',
+  'switchBranch',
+  'stageHunk',
+  'unstageHunk',
+  'revertHunk',
+] as const;
 export type GitWriteAction = (typeof GIT_WRITE_ACTIONS)[number];
 
 export const GIT_WRITE_MAX_PATHS = 100;
@@ -26,6 +35,7 @@ export const GIT_WRITE_TIMEOUT_MS = 8000;
 export const GIT_WRITE_ERROR_MAX = 500;
 export const GIT_BRANCH_MAX = 200;
 export const GIT_REMOTE_MAX = 200;
+export const GIT_HUNK_PATCH_MAX_BYTES = 64 * 1024;
 
 /**
  * 已按主进程口径脱敏/截断的错误；ipc 对这类错误直接回 clientMessage，
@@ -48,6 +58,9 @@ export interface GitWriteRequest {
   message?: string;
   branch?: string;
   remote?: string;
+  /** R14 #3：单文件 hunk 补丁操作（stageHunk / unstageHunk / revertHunk）专用。 */
+  path?: string;
+  patch?: string;
 }
 
 /** 审计 detail 的结构化来源：只含相对路径（绝不含 root）。 */
@@ -111,8 +124,174 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isGitWriteAction(value: unknown): value is GitWriteAction {
-  return value === 'stage' || value === 'unstage' || value === 'commit'
-    || value === 'push' || value === 'switchBranch';
+  return typeof value === 'string' && (GIT_WRITE_ACTIONS as readonly string[]).includes(value);
+}
+
+function isGitHunkAction(action: GitWriteAction): action is 'stageHunk' | 'unstageHunk' | 'revertHunk' {
+  return action === 'stageHunk' || action === 'unstageHunk' || action === 'revertHunk';
+}
+
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/;
+const INDEX_HEADER_RE = /^index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: (100644|100755))?$/i;
+
+/**
+ * R14 #3：单文件 hunk 补丁校验闸（纯结构，零文件系统/git 副作用）：
+ *  - 严格 ≤64 KB（UTF-8 字节），拒 NUL 字节；
+ *  - 必须且仅能包含目标文件 `--- a/<relPath>` 与 `+++ b/<relPath>` 头；
+ *  - 拒绝多文件拼装、二进制补丁、rename/copy、mode 篡改（含 120000 符号链接/160000 子模块）；
+ *  - 逐 hunk 精确校验 `@@ -a,b +c,d @@` 行计数，杜绝 hunk 结束后夹带第二个文件补丁。
+ */
+export function validateGitHunkPatch(rawPatch: unknown, relPath: string): string {
+  if (typeof rawPatch !== 'string' || rawPatch.length === 0) {
+    throw new GitWriteError('补丁内容不能为空');
+  }
+  if (rawPatch.includes('\u0000')) {
+    throw new GitWriteError('补丁包含非法 NUL 字节');
+  }
+  if (Buffer.byteLength(rawPatch, 'utf8') > GIT_HUNK_PATCH_MAX_BYTES) {
+    throw new GitWriteError(`补丁大小不能超过 ${GIT_HUNK_PATCH_MAX_BYTES / 1024} KB`);
+  }
+
+  const expectedDiff = `diff --git a/${relPath} b/${relPath}`;
+  const expectedOld = `--- a/${relPath}`;
+  const expectedNew = `+++ b/${relPath}`;
+
+  const rawLines = rawPatch.split('\n');
+  if (rawPatch.endsWith('\n')) rawLines.pop();
+  const lines = rawLines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+
+  let state: 'header' | 'hunk' = 'header';
+  let seenDiff = false;
+  let seenIndex = false;
+  let seenOld = false;
+  let seenNew = false;
+  let hunkCount = 0;
+  let hasChange = false;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+  let canExpectNoNewline = false;
+
+  for (const line of lines) {
+    if (state === 'header') {
+      if (line === expectedDiff) {
+        if (seenDiff || seenIndex || seenOld || seenNew) {
+          throw new GitWriteError('补丁只允许包含单个文件头');
+        }
+        seenDiff = true;
+        continue;
+      }
+      if (INDEX_HEADER_RE.test(line)) {
+        if (seenIndex || seenOld || seenNew) {
+          throw new GitWriteError('补丁 index 头位置或数量非法');
+        }
+        seenIndex = true;
+        continue;
+      }
+      if (line === expectedOld) {
+        if (seenOld || seenNew) {
+          throw new GitWriteError('补丁只允许包含单个目标文件');
+        }
+        seenOld = true;
+        continue;
+      }
+      if (line === expectedNew) {
+        if (!seenOld || seenNew) {
+          throw new GitWriteError('补丁 +++ 文件头顺序非法');
+        }
+        seenNew = true;
+        continue;
+      }
+      const hunkMatch = HUNK_HEADER_RE.exec(line);
+      if (hunkMatch) {
+        if (!seenOld || !seenNew) {
+          throw new GitWriteError(`补丁缺少目标文件头（--- a/${relPath} / +++ b/${relPath}）`);
+        }
+        oldRemaining = hunkMatch[2] !== undefined ? Number(hunkMatch[2]) : 1;
+        newRemaining = hunkMatch[4] !== undefined ? Number(hunkMatch[4]) : 1;
+        if (
+          !Number.isSafeInteger(oldRemaining)
+          || !Number.isSafeInteger(newRemaining)
+          || (oldRemaining === 0 && newRemaining === 0)
+        ) {
+          throw new GitWriteError('补丁 hunk 行计数非法');
+        }
+        state = 'hunk';
+        hunkCount += 1;
+        canExpectNoNewline = false;
+        continue;
+      }
+      throw new GitWriteError('补丁包含不受支持的文件头或目标路径不匹配');
+    }
+
+    // state === 'hunk'
+    if (oldRemaining === 0 && newRemaining === 0) {
+      if (line === '\\ No newline at end of file' && canExpectNoNewline) {
+        canExpectNoNewline = false;
+        continue;
+      }
+      const nextHunk = HUNK_HEADER_RE.exec(line);
+      if (!nextHunk) {
+        throw new GitWriteError('补丁 hunk 结束后存在非法内容或多文件片段');
+      }
+      oldRemaining = nextHunk[2] !== undefined ? Number(nextHunk[2]) : 1;
+      newRemaining = nextHunk[4] !== undefined ? Number(nextHunk[4]) : 1;
+      if (
+        !Number.isSafeInteger(oldRemaining)
+        || !Number.isSafeInteger(newRemaining)
+        || (oldRemaining === 0 && newRemaining === 0)
+      ) {
+        throw new GitWriteError('补丁 hunk 行计数非法');
+      }
+      hunkCount += 1;
+      canExpectNoNewline = false;
+      continue;
+    }
+
+    if (line === '\\ No newline at end of file') {
+      if (!canExpectNoNewline) throw new GitWriteError('补丁换行标记位置非法');
+      canExpectNoNewline = false;
+      continue;
+    }
+    if (line.startsWith(' ')) {
+      if (oldRemaining <= 0 || newRemaining <= 0) {
+        throw new GitWriteError('补丁上下文行超出 hunk 行数声明');
+      }
+      oldRemaining -= 1;
+      newRemaining -= 1;
+      canExpectNoNewline = true;
+      continue;
+    }
+    if (line.startsWith('-')) {
+      if (oldRemaining <= 0) {
+        throw new GitWriteError('补丁删除行超出 hunk 行数声明');
+      }
+      oldRemaining -= 1;
+      hasChange = true;
+      canExpectNoNewline = true;
+      continue;
+    }
+    if (line.startsWith('+')) {
+      if (newRemaining <= 0) {
+        throw new GitWriteError('补丁新增行超出 hunk 行数声明');
+      }
+      newRemaining -= 1;
+      hasChange = true;
+      canExpectNoNewline = true;
+      continue;
+    }
+    throw new GitWriteError('补丁 hunk 内存在非法前缀行');
+  }
+
+  if (!seenOld || !seenNew) {
+    throw new GitWriteError(`补丁缺少目标文件头（--- a/${relPath} / +++ b/${relPath}）`);
+  }
+  if (hunkCount === 0 || !hasChange) {
+    throw new GitWriteError('补丁缺少有效变更块');
+  }
+  if (oldRemaining !== 0 || newRemaining !== 0) {
+    throw new GitWriteError('补丁 hunk 行数不完整');
+  }
+  return rawPatch.endsWith('\n') ? rawPatch : `${rawPatch}\n`;
 }
 
 /** 单个相对路径的形状闸（纯结构，不碰文件系统）。 */
@@ -223,6 +402,15 @@ export function parseGitWriteRequest(input: unknown): GitWriteRequest {
     const extra = Object.keys(input).find((key) => key !== 'sessionId' && key !== 'action' && key !== 'branch');
     if (extra) throw new GitWriteError(`switchBranch 不接受 ${extra} 字段`);
     return { sessionId, action, branch: validateGitWriteBranch(input.branch) };
+  }
+  if (isGitHunkAction(action)) {
+    const extra = Object.keys(input).find((key) => (
+      key !== 'sessionId' && key !== 'action' && key !== 'path' && key !== 'patch'
+    ));
+    if (extra) throw new GitWriteError(`${action} 不接受 ${extra} 字段`);
+    const relPath = validateGitWritePath(input.path, 0);
+    const patch = validateGitHunkPatch(input.patch, relPath);
+    return { sessionId, action, path: relPath, patch };
   }
   if (action === 'commit') {
     if (typeof input.message !== 'string') throw new GitWriteError('提交信息不能为空');
@@ -343,13 +531,17 @@ export function sanitizeGitFailure(raw: unknown, root: string, maxChars = GIT_WR
   return truncateChars(text, maxChars);
 }
 
-function gitExecOptions(root: string): ExecFileSyncOptionsWithStringEncoding {
+function gitExecOptions(
+  root: string,
+  input?: string,
+): ExecFileSyncOptionsWithStringEncoding {
   return {
     cwd: root,
     timeout: GIT_WRITE_TIMEOUT_MS,
     encoding: 'utf8',
     windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    ...(input !== undefined ? { input } : {}),
     maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_EDITOR: 'true' },
   };
@@ -406,6 +598,9 @@ function gitActionLabel(action: GitWriteAction): string {
   if (action === 'unstage') return 'Git 取消暂存失败';
   if (action === 'commit') return 'Git 提交失败';
   if (action === 'switchBranch') return 'Git 切换分支失败';
+  if (action === 'stageHunk') return 'Git 暂存代码块失败';
+  if (action === 'unstageHunk') return 'Git 取消暂存代码块失败';
+  if (action === 'revertHunk') return 'Git 撤销代码块失败';
   return 'Git 推送失败';
 }
 
@@ -419,9 +614,9 @@ function gitFailure(error: unknown, root: string, action: GitWriteAction): Error
   return new GitWriteError(truncateChars(message, GIT_WRITE_ERROR_MAX));
 }
 
-function runGit(root: string, args: string[], action: GitWriteAction): string {
+function runGit(root: string, args: string[], action: GitWriteAction, input?: string): string {
   try {
-    return execFileSync('git', args, gitExecOptions(root));
+    return execFileSync('git', args, gitExecOptions(root, input));
   } catch (error) {
     throw gitFailure(error, root, action);
   }
@@ -473,6 +668,19 @@ export function buildGitWriteAuditStep(audit: GitWriteAudit): { summary: string;
     };
   }
   const paths = Array.isArray(audit.paths) ? audit.paths.slice(0, GIT_WRITE_MAX_PATHS) : [];
+  if (isGitHunkAction(audit.action)) {
+    const fileLabel = paths[0] ?? '';
+    const prefix =
+      audit.action === 'stageHunk'
+        ? 'Git 暂存代码块'
+        : audit.action === 'unstageHunk'
+          ? 'Git 取消暂存代码块'
+          : 'Git 撤销代码块';
+    return {
+      summary: fileLabel ? `${prefix}：${fileLabel}` : prefix,
+      detail: JSON.stringify({ action: audit.action, paths }),
+    };
+  }
   const summary = audit.action === 'stage'
     ? `Git 暂存：${paths.length} 个文件`
     : `Git 取消暂存：${paths.length} 个文件`;
@@ -555,6 +763,25 @@ export function executeGitWrite(workspaceRoot: string, request: GitWriteRequest)
     return {
       action: 'commit',
       ...(commit ? { commit } : {}),
+      summary: buildGitWriteAuditStep(audit).summary,
+      audit,
+    };
+  }
+  if (isGitHunkAction(request.action)) {
+    const relPath = request.path ?? '';
+    const patch = validateGitHunkPatch(request.patch, relPath);
+    const verifiedPaths = resolveGitWritePaths(root, [relPath]);
+    const args =
+      request.action === 'stageHunk'
+        ? ['apply', '--cached', '--unidiff-zero', '-']
+        : request.action === 'unstageHunk'
+          ? ['apply', '--cached', '--reverse', '--unidiff-zero', '-']
+          : ['apply', '--reverse', '--unidiff-zero', '-'];
+    runGit(root, args, request.action, patch);
+    const audit: GitWriteAudit = { action: request.action, paths: verifiedPaths };
+    return {
+      action: request.action,
+      paths: verifiedPaths,
       summary: buildGitWriteAuditStep(audit).summary,
       audit,
     };

@@ -5,6 +5,8 @@ import type {
 } from 'react';
 import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import CommandPalette from './components/CommandPalette';
+import PersonalNodeActivityBanner from './components/PersonalNodeActivityBanner';
+import DesktopWorkstationOverlays from './components/shell/DesktopWorkstationOverlays';
 import { ShellSidebar } from './components/shell/Sidebar';
 import { ShellTitleBar } from './components/shell/TitleBar';
 import { ShellContent } from './components/shell/ShellContent';
@@ -180,9 +182,18 @@ export function AppWindowShell({
                   onSidebarWidthReset={onResetSidebarWidth}
                 />
               </main>
+
+              <PersonalNodeActivityBanner />
             </div>
           </div>
         </div>
+
+        <DesktopWorkstationOverlays
+          tab={tab}
+          daemonOnline={daemonOnline}
+          onSelectTab={onSelectTab}
+          onCycleTheme={onCycleTheme}
+        />
 
         <CommandPalette
           open={paletteOpen}

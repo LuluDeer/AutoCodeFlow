@@ -1,12 +1,23 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 949 > 900、SessionRail@L721 函数体 301 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 窗口左侧唯一侧栏（S1 UI 切片）：状态机按「状态 / 派生 / 动作」拆成小 hook，
  * 渲染部件在 session-rail-parts / session-row。静态依赖表与既有 selftest 注入表
- * 逐字一致，不新增运行时 import。
+ * 逐字一致（C1 新增的 employee-attention 共享 store 已同步补进注入表）。
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { cn } from '../../ui';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  cn,
+} from '../../ui';
 import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from '../../components/shell/ModeSwitch';
+import { useEmployeeAttentionBadge } from '../../components/shell/employee-attention';
 import ExecutorMetrics from './ExecutorMetrics';
 import { useShellChrome } from '../../components/shell/ShellChromeContext';
 import type { LocalSessionView, SessionStatusFilter } from '../api';
@@ -19,11 +30,11 @@ import type {
 } from './rail-organization';
 import {
   RailDiagnosticsButton, RailEmptyState, RailFooter, RailHeader,
-  RailToolbar, emptyRailReasonOf, focusableIn, nextSessionIndex, resolveRovingSessionId,
+  RailToolbar, emptyRailReasonOf, focusableIn, handleRailPanelRef, nextSessionIndex, resolveRovingSessionId,
   useRailRuntime,
 } from './session-rail-parts';
 import {
-  groupIdOf, isUnread, loadOrganization, moveIds, projectKeyOfSession, reconcileOrder, sameOrder, sortSessions, unreadAtOf,
+  groupIdOf, isUnread, loadOrganization, moveIds, projectKeyOfSession, railSessionIndex, reconcileOrder, sameOrder, sortSessions, unreadAtOf,
   type StoredOrganization,
 } from './session-rail-ordering';
 import { RailChromeFooter, RailLoadingSkeleton } from './session-rail-shell';
@@ -38,21 +49,6 @@ type RailNoticeKey = Parameters<RailRuntime['rt']>[0];
 
 export { forkLabelOf, nextSessionIndex, resolveRovingSessionId, emptyRailReasonOf } from './session-rail-parts';
 export type { EmptyRailReason } from './session-rail-parts';
-
-let focusBeforeRailDrawer: HTMLElement | null = null;
-
-/**
- * R33 PERF：渲染期 `id → 会话` 索引。原实现 `renderRow` 每渲染一行都
- * `railSessions.find(...)` 一遍（O(S) × S 行 = O(S²)）；这里一次建表 O(S)，
- * 查找 O(1)。同 id 重复时保留第一个，与 `Array#find` 的语义一致。
- */
-function railSessionIndex(sessions: readonly RailSession[]): Map<string, RailSession> {
-  const index = new Map<string, RailSession>();
-  for (const session of sessions) {
-    if (!index.has(session.id)) index.set(session.id, session);
-  }
-  return index;
-}
 
 /** 工作区本地偏好（名称 / 隐藏 / 分组顺序）；纯本地持久化，无 IPC。 */
 function useWorkspacePreferences(): {
@@ -90,22 +86,6 @@ function useWorkspacePreferences(): {
     workspaceNames, setWorkspaceNames, hiddenWorkspaces, setHiddenWorkspaces,
     workspaceOrder, changeWorkspaceOrder,
   };
-}
-
-function handleRailPanelRef(node: HTMLElement | null, drawerOpen: boolean): void {
-  if (!node) return;
-  if (drawerOpen) {
-    if (!node.contains(document.activeElement)) {
-      const active = document.activeElement;
-      focusBeforeRailDrawer = active instanceof HTMLElement ? active : null;
-      node.focus();
-    }
-    return;
-  }
-  if (focusBeforeRailDrawer?.isConnected) {
-    focusBeforeRailDrawer.focus();
-    focusBeforeRailDrawer = null;
-  }
 }
 
 export interface SessionRailProps {
@@ -213,24 +193,28 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
 interface RailDerived {
   railSessions: RailSession[]; base: RailSession[]; statusCounts: Record<SessionStatusFilter, number>;
   unreadCount: number; visible: RailSession[]; ordered: RailSession[]; pinned: RailSession[];
-  rest: RailSession[]; archived: RailSession[]; queuedPositions: Map<string, number>;
-  rovingSessions: RailSession[]; rovingId: string | null;
+  rest: RailSession[]; queuedPositions: Map<string, number>;
+  rovingId: string | null;
   emptyRailReason: ReturnType<typeof emptyRailReasonOf>; linkSelection: boolean;
 }
 
-function useRailDerived(input: RailControllerInput, state: RailState): RailDerived {
+function useRailDerived(input: RailControllerInput, state: RailState, hiddenWorkspaces: readonly string[]): RailDerived {
   const railSessions = useMemo(() => input.sessions.map((item) => {
     const session = item as RailSession;
     const override = state.overrides[session.id];
     return override ? { ...session, ...override } as RailSession : session;
   }), [input.sessions, state.overrides]);
-  const base = useMemo(() => railSessions.filter((item) => state.view === 'archived'
-    ? item.archived === true
-    : item.archived !== true && (state.view !== 'groups'
-      || (state.activeGroupId
-        ? groupIdOf(item, state.organization.membership) === state.activeGroupId
-        : groupIdOf(item, state.organization.membership) === null))),
-  [railSessions, state.view, state.activeGroupId, state.organization.membership]);
+  const base = useMemo(() => {
+    const hidden = new Set(hiddenWorkspaces);
+    return railSessions.filter((item) => {
+      if (state.view === 'archived') return item.archived === true;
+      if (item.archived) return false;
+      if (state.view === 'groups') return groupIdOf(item, state.organization.membership) === state.activeGroupId;
+      // 工作区隐藏仅作用于项目桶；置顶、按时间和时间线仍沿用各自的范围。
+      return item.pinned || state.listMode !== 'project' || !hidden.size
+        || !hidden.has((item.workspaceRoot || '').replace(/[\\/]+$/, '') || '__default_workspace__');
+    });
+  }, [railSessions, state.view, state.activeGroupId, state.organization.membership, state.listMode, hiddenWorkspaces]);
   const statusCounts = useMemo(() => {
     const counts: Record<SessionStatusFilter, number> = {
       all: base.length, waiting_approval: 0, failed: 0, succeeded: 0,
@@ -251,15 +235,13 @@ function useRailDerived(input: RailControllerInput, state: RailState): RailDeriv
   );
   const pinned = useMemo(() => ordered.filter((item) => item.pinned === true), [ordered]);
   const rest = useMemo(() => ordered.filter((item) => item.pinned !== true), [ordered]);
-  const archived = useMemo(() => railSessions.filter((item) => item.archived === true), [railSessions]);
   const queuedPositions = useMemo(() => {
     const map = new Map<string, number>();
     let count = 0;
     for (const item of visible) if (item.status === 'queued') map.set(item.id, ++count);
     return map;
   }, [visible]);
-  const rovingSessions = useMemo(() => [...pinned, ...rest], [pinned, rest]);
-  const rovingId = resolveRovingSessionId(rovingSessions, input.selectedId);
+  const rovingId = resolveRovingSessionId(ordered, input.selectedId);
   const emptyRailReason = emptyRailReasonOf({
     firstRun: Boolean(input.emptyRail),
     query: input.query,
@@ -273,14 +255,16 @@ function useRailDerived(input: RailControllerInput, state: RailState): RailDeriv
     input.onSelect(visible[0].id);
   }, [linkSelection, visible, input.selectedId, input.onSelect]);
   useEffect(() => {
+    // 搜索结果只是子集，不能用它覆盖其他会话的手动顺序。
+    if (input.query.trim()) return;
     const order = reconcileOrder(railSessions, state.organization.order);
     if (sameOrder(order, state.organization.order)) return;
     state.setOrganization((prev) => ({ ...prev, order }));
-  }, [railSessions, state.organization, state.setOrganization]);
+  }, [input.query, railSessions, state.organization, state.setOrganization]);
 
   return {
     railSessions, base, statusCounts, unreadCount, visible, ordered, pinned, rest,
-    archived, queuedPositions, rovingSessions, rovingId, emptyRailReason, linkSelection,
+    queuedPositions, rovingId, emptyRailReason, linkSelection,
   };
 }
 
@@ -350,17 +334,21 @@ function useRailCoreActions(
   }
   function cancelRename(): void { state.setRenamingId(null); }
 
-  function moveSessionFocus(event: React.KeyboardEvent<HTMLButtonElement>, id: string): void {
-    const current = derived.rovingSessions.findIndex((item) => item.id === id);
-    const next = nextSessionIndex(current, derived.rovingSessions.length, event.key);
+  function moveSessionFocus(event: React.KeyboardEvent<HTMLButtonElement>): void {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    // 分组可折叠、分页和重排；按实际呈现顺序移动，不选中不可见的历史项。
+    const rows = Array.from(event.currentTarget.closest('aside')?.querySelectorAll<HTMLButtonElement>('.wb-session-main') ?? []);
+    const current = rows.indexOf(event.currentTarget);
+    const next = nextSessionIndex(current, rows.length, event.key);
     if (next === null) return;
     event.preventDefault();
+    event.stopPropagation();
     if (next === current) return;
-    const target = derived.rovingSessions[next];
-    input.onSelect(target.id);
-    document
-      .querySelector<HTMLButtonElement>(`[data-testid="wb-rail"] [data-session-id="${CSS.escape(target.id)}"] .wb-session-main`)
-      ?.focus();
+    const target = rows[next];
+    target.focus();
+    // 抽屉内方向键只预览；Enter 才提交选择并关抽屉。
+    const id = target.closest('li')?.dataset.sessionId;
+    if (id && !input.drawerOpen) handleSelect(id);
   }
 
   function handlePin(id: string, value: boolean): void {
@@ -579,7 +567,7 @@ interface SessionRailController extends RailDerived {
   handleDrawerKey: (event: React.KeyboardEvent<HTMLElement>) => void;
 }
 
-function useSessionRailController(input: RailControllerInput): SessionRailController {
+function useSessionRailController(input: RailControllerInput, hiddenWorkspaces: readonly string[]): SessionRailController {
   const runtime = useRailRuntime();
   const canPin = Boolean(runtime.bridge?.hasRailMethod('setSessionPinned'));
   const canArchive = Boolean(runtime.bridge?.hasRailMethod('setSessionArchived'));
@@ -587,7 +575,7 @@ function useSessionRailController(input: RailControllerInput): SessionRailContro
   const canReorder = Boolean(runtime.bridge?.hasRailMethod('reorderSession'));
   const canDiagnostics = Boolean(runtime.bridge?.hasRailMethod('exportDiagnosticReport'));
   const state = useRailState(input, canDiagnostics);
-  const derived = useRailDerived(input, state);
+  const derived = useRailDerived(input, state, hiddenWorkspaces);
   const core = useRailCoreActions(input, state, derived, runtime, {
     pin: canPin, archive: canArchive, group: canGroup, diagnostics: canDiagnostics,
   });
@@ -695,10 +683,55 @@ function RailLoadError({ text, retryLabel, testId, onRetry }: {
   );
 }
 
+/** 删除工作区确认模态框（替代阻塞式 window.confirm，复用设计系统 Dialog）。 */
+function WorkspaceDeleteDialog({
+  open,
+  title,
+  description,
+  cancelLabel,
+  confirmLabel,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  onClose: () => void;
+  onConfirm: () => void;
+}): React.JSX.Element | null {
+  if (!open) return null;
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent role="alertdialog" showClose={false} className="max-w-sm p-5" data-testid="wb-workspace-delete-dialog">
+        <DialogHeader className="mb-3 pr-0">
+          <DialogTitle className="text-base">{title}</DialogTitle>
+          <DialogDescription className="text-ui-xs leading-relaxed">{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="mt-4">
+          <Button type="button" variant="secondary" size="sm" data-testid="wb-workspace-delete-cancel" onClick={onClose}>
+            {cancelLabel}
+          </Button>
+          <Button type="button" variant="danger" size="sm" data-testid="wb-workspace-delete-confirm" onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function SessionRail(props: SessionRailProps): React.JSX.Element {
   const chrome = useShellChrome();
+  // C1：数字员工待办角标（共享 store 读 IPC 推送；null = 未知 → 隐藏）。
+  const employeeBadge = useEmployeeAttentionBadge();
   const runtime = useRailRuntime();
-  const c = useSessionRailController(props);
+  const {
+    workspaceNames, setWorkspaceNames, hiddenWorkspaces, setHiddenWorkspaces,
+    workspaceOrder, changeWorkspaceOrder,
+  } = useWorkspacePreferences();
+  const c = useSessionRailController(props, hiddenWorkspaces);
   const {
     sessions, selectedId, query, onQueryChange, onNewSession, onExport, onAskDelete,
     onCancelDelete, onRemove, onRestore, confirmDeleteId, showDeleted, deletedCount = 0,
@@ -718,14 +751,15 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
   // R33：railSessions 本身已 memo；索引随之只重建一次，renderRow 不再逐行线性查找。
   const sessionIndex = useMemo(() => railSessionIndex(c.railSessions), [c.railSessions]);
 
-  function renderRow(item: LocalSessionView): React.JSX.Element {
+  function renderRow(item: LocalSessionView, tabStop = c.rovingId): React.JSX.Element {
     const session = sessionIndex.get(item.id) ?? (item as RailSession);
     return (
       <SessionRow
         key={item.id}
         item={session}
+        query={query}
         selected={selectedId === item.id}
-        tabIndex={item.id === c.rovingId ? 0 : -1}
+        tabIndex={item.id === tabStop ? 0 : -1}
         queuedPosition={c.queuedPositions.get(item.id)}
         renaming={c.state.renamingId === item.id}
         renameDraft={c.state.renameDraft}
@@ -772,10 +806,16 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       ? (en ? 'Group by project / Group by time (Current: Time)' : '按项目分组 / 按时间分组（当前：按时间）')
       : (en ? 'Group by project / Group by time / Timeline (Current: Timeline)' : '按项目分组 / 按时间分组 / 时间线（当前：时间线）');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const {
-    workspaceNames, setWorkspaceNames, hiddenWorkspaces, setHiddenWorkspaces,
-    workspaceOrder, changeWorkspaceOrder,
-  } = useWorkspacePreferences();
+  const [pendingDeleteWorkspace, setPendingDeleteWorkspace] = useState<string | null>(null);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const localScope = c.state.unreadOnly || c.state.view !== 'all';
+  // 主区只知道 query + status。只有这两项仍匹配、左栏局部条件却排空时才给局部恢复。
+  const localMiss = localScope && !railLoadErrorKey && c.visible.length === 0
+    && (statusFilter === 'all' ? sessions.length > 0 : sessions.some((item) => item.status === statusFilter));
+  function resetScope(): void {
+    c.setUnreadOnly(false);
+    c.setView('all');
+  }
 
   function renameWorkspace(root: string, name: string): void {
     setWorkspaceNames((prev) => ({ ...prev, [root]: name }));
@@ -796,8 +836,12 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     void Promise.resolve(api.openWorkspaceFolder({ workspaceRoot: root })).catch(() => undefined);
   }
   function deleteWorkspace(root: string): void {
-    if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-      && !window.confirm(lt('localWb4.rail.workspace.deleteConfirm'))) return;
+    setPendingDeleteWorkspace(root);
+  }
+  function confirmDeleteWorkspace(): void {
+    const root = pendingDeleteWorkspace;
+    if (!root) return;
+    setPendingDeleteWorkspace(null);
     setHiddenWorkspaces((prev) => (prev.includes(root) ? prev : [...prev, root]));
     const api = window.electronAPI;
     if (typeof api?.removeRecentWorkspace === 'function') {
@@ -811,10 +855,6 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       .map((item) => item.id);
     for (const id of ids) c.core.handleArchive(id, true);
   }
-  const focusSearch = (): void => {
-    if (typeof document === 'undefined') return;
-    document.querySelector<HTMLInputElement>('[data-testid="wb-search"]')?.focus();
-  };
   function retryNotice(): void {
     const retry = c.state.noticeRetry;
     if (!retry) return;
@@ -835,12 +875,17 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         modeSwitch={
           <ModeSwitch
             mode="workbench"
-            onSelect={(next) => { if (next === 'executor') chrome?.onSelectTab('status'); }}
+            employeeBadge={employeeBadge}
+            onSelect={(next) => {
+              if (next === 'executor') chrome?.onSelectTab('status');
+              else if (next === 'employee') chrome?.onSelectTab('employee');
+            }}
           />
         }
       />
 
       <RailToolbar
+        searchInputRef={searchInputRef}
         query={query}
         onQueryChange={onQueryChange}
         searchPlaceholder={tSession('localWb3.search.placeholder')}
@@ -860,8 +905,10 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         workspaceLabel={lt('localWb4.rail.workspace')}
         addWorkspaceLabel={lt('localWb4.rail.addWorkspace')}
         onAddWorkspace={onAddWorkspace}
-        onFocusSearch={focusSearch}
-        onToggleFilters={() => setFiltersExpanded((prev) => !prev)}
+        resultCount={c.visible.length}
+        groupName={c.state.view === 'groups' ? c.state.organization.groups.find((group) => group.id === c.state.activeGroupId)?.name : undefined}
+        onResetScope={localMiss ? resetScope : undefined}
+        onFiltersExpandedChange={setFiltersExpanded}
         filtersExpanded={filtersExpanded}
         view={c.state.view}
         onViewChange={c.setView}
@@ -883,7 +930,9 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
 
       <RailListBody
         pinned={c.pinned}
+        rovingId={c.rovingId}
         rest={c.rest}
+        filtering={Boolean(query.trim()) || statusFilter !== 'all' || c.state.unreadOnly}
         workspaceRoots={workspaceRoots}
         workspaceNames={workspaceNames}
         hiddenWorkspaces={hiddenWorkspaces}
@@ -919,15 +968,16 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onRecolorGroup={c.groups.handleRecolorGroup}
         onDeleteGroup={c.groups.handleDeleteGroup}
         canGroup={c.canGroup}
-        archived={c.archived}
+        archived={c.visible}
         archiveSelected={c.state.archiveSelected}
         busy={busy}
         onToggleArchive={c.groups.handleToggleArchive}
         onRestore={c.core.handleRestoreArchive}
         onDeleteArchiveSelected={c.groups.handleDeleteArchiveSelected}
-        emptyNode={c.visible.length === 0 && c.emptyRailReason !== 'error' ? (
+        emptyNode={!localScope && c.visible.length === 0 && c.emptyRailReason !== 'error' ? (
           <RailEmptyState
             reason={c.emptyRailReason}
+            drawerSearchRef={drawerOpen ? searchInputRef : undefined}
             query={query}
             statusFilter={statusFilter}
             onQueryChange={onQueryChange}
@@ -960,6 +1010,16 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
             onExport={c.core.handleDiagnostics}
           />
         }
+      />
+
+      <WorkspaceDeleteDialog
+        open={pendingDeleteWorkspace !== null}
+        title={lt('localWb4.rail.workspace.delete')}
+        description={lt('localWb4.rail.workspace.deleteConfirm')}
+        cancelLabel={lt('localWb.action.cancel')}
+        confirmLabel={lt('localWb4.rail.workspace.delete')}
+        onClose={() => setPendingDeleteWorkspace(null)}
+        onConfirm={confirmDeleteWorkspace}
       />
     </aside>
   );

@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { type EntityManager, Repository } from "typeorm";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { AuditService } from "../audit/audit.service";
@@ -10,13 +10,30 @@ import {
   isProjectRole,
   type ProjectRole,
 } from "../project/entities/project-member.entity";
-import { ImIdentity, type ImPlatform } from "./entities/im-identity.entity";
+import {
+  ImIdentity,
+  type ImIdentityPlatform,
+  type ImPlatform,
+} from "./entities/im-identity.entity";
+import type { RevokeImIdentityBindingResponseDto } from "./dto/im-pairing.dto";
 import { VerifyBindDto } from "./dto/verify-bind.dto";
 import { scanImMessage, type ImInjectionScanResult } from "./injection-guard";
 import { verifyImSender } from "./sender-validator";
 
 /** 审计动作名（N6 要求进 audit.md 登记，由 lead 补）。 */
 export const IM_IDENTITY_BIND_ACTION = "im_identity.bind";
+/** 即时撤销 IM 绑定审计动作名。 */
+export const IM_IDENTITY_REVOKE_ACTION = "im_identity.revoke";
+
+/** 配对审批原子绑定入参（支持在同一事务 EntityManager 内落库）。 */
+export interface BindFromPairingInput {
+  platform: ImIdentityPlatform;
+  imSenderId: string;
+  platformUserId: number;
+  projectId?: string | null;
+  projectRole?: string | null;
+  actor?: { id: number; username: string };
+}
 
 /** 绑定入口消费的 Gateway sender 签名头 + 原始体。 */
 export interface ImSenderHeaders {
@@ -113,6 +130,82 @@ export class ImIdentityService {
   }
 
   /**
+   * 管理员审批自服务配对码时调用的原子绑定入口：
+   * 支持传入外层事务 `EntityManager`，确保 `im_identities` 写入与
+   * `im_pairing_requests.status = 'approved'` 同事务提交或回滚。
+   */
+  async upsertBindingFromPairing(
+    input: BindFromPairingInput,
+    manager?: EntityManager,
+  ): Promise<ImIdentity> {
+    const trimmedSenderId = input.imSenderId.trim();
+    if (!trimmedSenderId || trimmedSenderId.length > 128) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "imSenderId 长度必须在 1-128 字符之间",
+      });
+    }
+    if (
+      input.projectRole !== undefined &&
+      input.projectRole !== null &&
+      !isProjectRole(input.projectRole)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `invalid projectRole: ${String(input.projectRole)}`,
+      });
+    }
+
+    const repo = manager ? manager.getRepository(ImIdentity) : this.repo;
+    let row = await repo.findOne({
+      where: {
+        platform: input.platform,
+        imSenderId: trimmedSenderId,
+      },
+    });
+    if (!row) {
+      row = repo.create({
+        platform: input.platform,
+        imSenderId: trimmedSenderId,
+      });
+    }
+    row.platformUserId = input.platformUserId;
+    row.projectId = input.projectId ?? null;
+    row.projectRole = (input.projectRole as ProjectRole | null) ?? null;
+    row.verified = true;
+    row.createdBy =
+      input.actor !== undefined
+        ? `user:${input.actor.id}`
+        : (row.createdBy ?? null);
+
+    return repo.save(row);
+  }
+
+  /**
+   * 即时撤销已绑定的 IM 身份映射（硬删绑定行，与离职清理同口径，
+   * 确保该外部 sender 的后续入站请求立即失效并无法冒充原用户）。
+   */
+  async revokeBinding(
+    id: string,
+    actor?: { id: number; username: string },
+  ): Promise<RevokeImIdentityBindingResponseDto> {
+    const row = await this.repo.findOne({ where: { id } });
+    if (!row) {
+      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+        resource: "im_identity",
+        id,
+      });
+    }
+    await this.repo.delete({ id: row.id });
+    await this.writeRevokeAudit(actor, row);
+    return {
+      revoked: true,
+      id: row.id,
+      platform: row.platform,
+      imSenderId: row.imSenderId,
+      platformUserId: row.platformUserId,
+    };
+  }
+
+  /**
    * 按 (platform, imSenderId) 返回绑定关系，供后续 IM adapter 消费。
    * 本轮只提供方法，不接任何真实 Gateway / adapter。
    */
@@ -121,13 +214,43 @@ export class ImIdentityService {
     imSenderId: string,
   ): Promise<ImIdentity | null> {
     return this.repo.findOne({
-      where: { platform: platform as ImPlatform, imSenderId },
+      where: { platform: platform as ImIdentityPlatform, imSenderId },
     });
   }
 
   /** IM adapter 接入前的消息自检（纯规则扫描，不调 LLM）。 */
   scan(text: string): ImInjectionScanResult {
     return scanImMessage(text);
+  }
+
+  /** 撤销审计落证（best-effort，失败只 warn，不阻断主链）。 */
+  private async writeRevokeAudit(
+    actor: { id: number; username: string } | undefined,
+    row: ImIdentity,
+  ): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log({
+        userId: actor?.id,
+        username: actor?.username,
+        action: "im_identity.revoke",
+        resource: "im_identity",
+        resourceId: row.id,
+        detail: {
+          bindingId: row.id,
+          userId: row.platformUserId,
+          imSenderId: row.imSenderId,
+          platform: row.platform,
+          projectId: row.projectId,
+          projectRole: row.projectRole,
+        },
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Audit write failed for ${IM_IDENTITY_REVOKE_ACTION}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
   }
 
   /** 审计落证（best-effort，失败只 warn，不阻断主链）。 */

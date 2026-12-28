@@ -1,7 +1,7 @@
 import type * as React from 'react';
 import type { ThemeMode } from '../../theme/theme-mode';
 
-export type PaletteTab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config';
+export type PaletteTab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config' | 'employee';
 export type Scope = 'all' | 'actions' | 'tasks' | 'files';
 
 export interface TranscriptLine {
@@ -38,6 +38,12 @@ export interface CommandPaletteProps {
   sessions?: readonly CommandSession[];
   onOpenSession?: (sessionId: string) => void;
   onOpenFile?: (path: string) => void;
+  /** Optional extra static actions injected by shell wrapper (e.g. Playbooks, Offline SOP). */
+  extraActions?: readonly PaletteEntry[];
+  /** Optional zero-token NL intent resolver injected by shell wrapper. */
+  resolveIntentEntries?: (query: string) => readonly PaletteEntry[];
+  /** Optional shortcut strip rendered directly below the palette search input. */
+  renderBelowInput?: (ctx: { query: string; closePalette: () => void }) => React.ReactNode;
 }
 
 export type EntryGroup =

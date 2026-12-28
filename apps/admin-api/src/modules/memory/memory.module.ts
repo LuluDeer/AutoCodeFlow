@@ -1,11 +1,14 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
+import { MemoryEpisodeListener } from "./episode.listener";
+import { MemoryEpisodeService } from "./episode.service";
 import { Memory } from "./entities/memory.entity";
 import { MemoryController } from "./memory.controller";
 import { MemoryPromotionController } from "./memory-promotion.controller";
 import { MemoryPromotionService } from "./memory-promotion.service";
 import { MemoryService } from "./memory.service";
+import { RememberFactService } from "./remember-fact.service";
 
 /**
  * 私人记忆 + 团队记忆升格模块（Phase 1 切片 5 / R355 切片 A）。
@@ -28,7 +31,19 @@ import { MemoryService } from "./memory.service";
 @Module({
   imports: [TypeOrmModule.forFeature([Memory])],
   controllers: [MemoryController, MemoryPromotionController],
-  providers: [MemoryService, MemoryPromotionService],
-  exports: [MemoryService, MemoryPromotionService],
+  providers: [
+    MemoryService,
+    MemoryPromotionService,
+    MemoryEpisodeService,
+    MemoryEpisodeListener,
+    RememberFactService,
+  ],
+  exports: [
+    MemoryService,
+    MemoryPromotionService,
+    MemoryEpisodeService,
+    // C05：运行期受控写入口（`remember` 工具经 ModuleRef 解析后委派到这里）。
+    RememberFactService,
+  ],
 })
 export class MemoryModule {}

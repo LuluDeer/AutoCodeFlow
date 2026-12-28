@@ -415,6 +415,16 @@ export const APPLICATION_CODES = {
     zh: "告警静默规则过多（上限 {{max}}）。请先删除已过期的规则。",
     en: "Too many alert silence rules (max {{max}}). Delete expired rules first.",
   },
+  NOTIFICATION_MUTED_KINDS_INVALID: {
+    status: 400,
+    zh: "静默通知类别列表非法：{{reason}}",
+    en: "Invalid muted notification kinds: {{reason}}",
+  },
+  NOTIFICATION_MUTED_KINDS_TOO_MANY: {
+    status: 400,
+    zh: "静默通知类别最多允许 {{max}} 条",
+    en: "At most {{max}} muted notification kinds are allowed",
+  },
   NOTIFICATION_SILENCE_SCOPE_INVALID: {
     status: 400,
     zh: "scope 非法：{{scope}}；应为以下之一：{{validScopes}}",

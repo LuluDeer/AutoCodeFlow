@@ -28,6 +28,7 @@ const REC = (globalThis.__r30 = {
   decideCalls: [],
   thoughtCalls: [],
   permissionCalls: [],
+  scopedPlanCalls: [],
   archiveCalls: [],
   cancelCalls: [],
   config: null,
@@ -213,6 +214,32 @@ electron.ipcMain.handle = (channel, listener) => {
       if (level) next.thoughtLevel = level;
       else delete next.thoughtLevel;
       return ok(save(next));
+    });
+  }
+  if (channel === 'localAgent:approveScopedPlan') {
+    return origHandle(channel, async (_e, input) => {
+      REC.scopedPlanCalls.push(clone(input || {}));
+      const cur = get(input && input.sessionId);
+      if (!cur) return { ok: false, error: 'stub: session missing' };
+      const targetMode = input && input.targetMode === 'full_access' ? 'full_access' : 'guarded';
+      const session = patch(cur.id, { permissionMode: targetMode });
+      // preload.projectLocalPlanGrant 要求完整 LocalPlanApprovalGrant 契约（version/digest/scope/时间），
+      // 与 main/local-agent/service.ts 的真实回执同形，否则投影为 null 触发「返回格式错误」。
+      const approvedIds = Array.isArray(input && input.approvedStepIds) ? input.approvedStepIds : [];
+      const steps = Array.isArray(input && input.steps) ? input.steps : [];
+      return ok({
+        grant: {
+          version: 1,
+          planDigest: input && input.planDigest,
+          approvedStepIds: approvedIds,
+          skippedStepIds: steps.filter((s) => !approvedIds.includes(s.id)).map((s) => s.id),
+          targetMode,
+          allowedScope: input && input.allowedScope,
+          sessionId: cur.id,
+          approvedAt: new Date().toISOString(),
+        },
+        session,
+      });
     });
   }
   if (channel === 'localAgent:setPermissionMode') {

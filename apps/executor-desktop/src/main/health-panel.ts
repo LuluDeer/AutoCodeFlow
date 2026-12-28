@@ -16,7 +16,15 @@
  * 唯一可能把绝对路径带到界面上的是 `workDir.path` 与 `runtime` 里的版本串，
  * 前者由 `diagnosticWorkDirDisplay()` 收敛成「末两段」（保留可辨识性、
  * 不暴露完整用户名路径），后者本来就是版本号不是路径。
+ *
+ * W31-C1/C2：第四个入参是**执行器 `/health` 的白名单投影**
+ * （`executor-health-read.ts`，主进程回环读取、经字面量 IPC 到达渲染层）。
+ * 它仍是「主进程取一次数、渲染层只摊行」：渲染层**不自己发 HTTP**，也不在这里
+ * 重新算百分比/阈值。投影为 null（未取到/执行器没起）时，新增行一律 unknown
+ * 且文案是「指标不可用」——**绝不**把 null 渲染成 0%。
  */
+
+import type { ExecutorHealthProjection } from './executor-health-read';
 
 /** 诊断报告的形状（只取面板用得到的字段，避免把整个 DiagnosticReport 拖进来）。 */
 export interface HealthPanelReport {
@@ -76,7 +84,7 @@ export type HealthRowState = 'ok' | 'warn' | 'bad' | 'unknown';
  */
 export interface HealthRow {
   /** 行标题的 i18n 键（`health.row.<id>`）。 */
-  id: 'adminApi' | 'executor' | 'adminReg' | 'heartbeat' | 'python' | 'node' | 'workDir' | 'disk';
+  id: HealthRowId;
   state: HealthRowState;
   /**
    * 值的 i18n 键（`health.value.*`）。null = 这一项没有值可显示（只有状态）。
@@ -92,6 +100,26 @@ export interface HealthRow {
   detailKey: string | null;
   detailArgs: (string | number)[];
 }
+
+/**
+ * 行的固定 id 集合。**顺序即渲染顺序**（`buildHealthPanel` 按固定常量顺序出，
+ * selftest 逐位钉住）：既有的 8 行位置不变，C1（W31）的冲突行紧跟「平台注册」，
+ * C2 的四行资源面（CPU / 内存 / 系统盘 / worker 池）接在磁盘之后。
+ */
+export type HealthRowId =
+  | 'adminApi'
+  | 'executor'
+  | 'adminReg'
+  | 'registrationConflict'
+  | 'heartbeat'
+  | 'python'
+  | 'node'
+  | 'workDir'
+  | 'disk'
+  | 'cpu'
+  | 'mem'
+  | 'diskUsage'
+  | 'workerPool';
 
 /** 面板顶部汇总：ok / warn / bad / unknown 各自几行。 */
 export interface HealthPanelSummary {
@@ -220,6 +248,86 @@ export function executorState(
 }
 
 /**
+ * C1（W31）：`/token` 409 慢性冲突态 → 行状态。
+ *
+ * 三态口径（与 executor-health-read.ts 的 `parseRegistrationConflict` 同一判据）：
+ * `true` = 冲突中（**bad**：心跳成功但令牌取不到 ⇒ 任务根本不派发，这是"在线但
+ * 不可用"）；`false` = 已上报且无冲突（ok）；`null` = 未上报/不可用（unknown，
+ * **不得**当 false 报「无冲突」——旧 bundle 压根没这个键）。
+ */
+export function registrationConflictState(conflict: boolean | null | undefined): HealthRowState {
+  if (conflict === true) return 'bad';
+  if (conflict === false) return 'ok';
+  return 'unknown';
+}
+
+/** 资源占用百分比的两道阈值（与执行器 `/health` 的 degraded 判据同源：cpu<80、mem<80）。 */
+export const HEALTH_RESOURCE_WARN_PERCENT = 80;
+export const HEALTH_RESOURCE_BAD_PERCENT = 90;
+/** 系统盘占用先给 warn 的阈值（执行器一侧的硬阈值同样是 90）。 */
+export const HEALTH_DISK_USAGE_WARN_PERCENT = 85;
+
+/**
+ * 资源占用百分比 → 行状态。
+ *
+ * `null`（不可用/未上报）→ unknown，**绝不**按 0% 判 ok：Windows 上 statfs 根盘
+ * 失败、python 的 `/health` 没有这些键，都会走到这里。
+ */
+export function resourcePercentState(
+  value: number | null | undefined,
+  warn = HEALTH_RESOURCE_WARN_PERCENT,
+  bad = HEALTH_RESOURCE_BAD_PERCENT,
+): HealthRowState {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) return 'unknown';
+  if (value >= bad) return 'bad';
+  if (value >= warn) return 'warn';
+  return 'ok';
+}
+
+/** 展示值：整数百分比（面板不做小数位，避免一行数字挤成两行）；非法值 → null。 */
+export function percentRowArgs(value: number | null | undefined): number[] {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return [];
+  return [Math.round(value)];
+}
+
+/**
+ * C2（W31）：任务 worker 池 → 行状态。
+ *
+ * 池**空**（entries=0）是正常态（没有在跑的任务），不是不可用；不可用只有
+ * `workerStats === null`（未上报/形状非法）。`running > max` 时给 warn——
+ * 超额保留（C3 的口径：`running > max` 是真实信号，不因"看着奇怪"就被抹平）。
+ */
+export function workerPoolState(health: ExecutorHealthProjection | null | undefined): HealthRowState {
+  if (!health || !health.workerStats) return 'unknown';
+  const running = health.runningTasks;
+  const max = health.maxConcurrentTasks;
+  if (typeof running === 'number' && typeof max === 'number' && max > 0 && running > max) return 'warn';
+  return 'ok';
+}
+
+/**
+ * 执行器自评 `degraded` 的显形口径：把「资源降级」的说明挂到**确实越阈的行**上。
+ *
+ * 若 `status === 'degraded'` 但三个资源值都没越我们自己的阈值（执行器采样的
+ * 瞬时值与面板拿到的值不是同一次采样，或越阈的是我们没投影的维度），退回到
+ * CPU 行——**执行器的自评是权威的**，不能因为它没落在我们的阈值里就不显示。
+ */
+export function degradedDetailIds(
+  status: 'healthy' | 'degraded' | null | undefined,
+  states: { cpu: HealthRowState; mem: HealthRowState; diskUsage: HealthRowState },
+): HealthRowId[] {
+  if (status !== 'degraded') return [];
+  const over = ([
+    ['cpu', states.cpu],
+    ['mem', states.mem],
+    ['diskUsage', states.diskUsage],
+  ] as const)
+    .filter(([, state]) => state === 'warn' || state === 'bad')
+    .map(([id]) => id);
+  return over.length > 0 ? [...over] : ['cpu'];
+}
+
+/**
  * 由行状态汇总出整体判定（顺序：bad > warn > 未知占多数 > ok）。
  *
  * CF-01：诊断数据全空时，中台连接（独立通道）仍可能是 ok，于是面板会出现
@@ -288,11 +396,14 @@ export function buildHealthPanel(
   report: HealthPanelReport | null | undefined,
   pythonEnv: HealthPanelPythonEnv | null | undefined,
   adminApi: { ok: boolean; message: string } | null | undefined,
+  /** C1/C2（W31）：执行器 `/health` 的白名单投影；null/缺省 = 未取到（新增行一律 unknown）。 */
+  executorHealth: ExecutorHealthProjection | null | undefined = null,
 ): HealthPanel {
   const rows: HealthRow[] = [];
   const runtime = report?.sections?.runtime;
   const health = report?.sections?.health;
   const workDir = report?.sections?.workDir;
+  const execHealth = executorHealth ?? null;
 
   // ① 中台连接：复用 config:test-connection 的判定（收到应答即 ok）。
   rows.push({
@@ -331,7 +442,29 @@ export function buildHealthPanel(
     detailArgs: [],
   });
 
-  // ④ 心跳通道
+  // ④ C1（W31）：/token 409 慢性冲突（固定位置：紧跟「平台注册」）。
+  // 三态：true=冲突中 / false=无冲突 / null=未上报或不可用（**不得**当 false）。
+  // 注意：**不改**活性判定——heartbeatStatus 仍是 online/offline 的唯一判据，
+  // 冲突场景里它恰好是 'ok'，这正是本条缺口的成因（本行只负责显形）。
+  const conflict = execHealth ? execHealth.registrationConflict : null;
+  rows.push({
+    id: 'registrationConflict',
+    state: registrationConflictState(conflict),
+    // 「投影整个缺失」（执行器没起/旧 bundle 无该端点）与「投影在但冲突键缺席」
+    // 是两种不同的"不知道"，文案分开（两者都**不是**「无冲突」）。
+    valueKey: execHealth
+      ? conflict === true
+        ? 'conflict'
+        : conflict === false
+          ? 'noConflict'
+          : 'unreported'
+      : 'unavailable',
+    args: [],
+    detailKey: conflict === true ? 'conflictHint' : null,
+    detailArgs: [],
+  });
+
+  // ⑤ 心跳通道
   rows.push({
     id: 'heartbeat',
     state: heartbeatState(health?.heartbeatStatus),
@@ -341,7 +474,7 @@ export function buildHealthPanel(
     detailArgs: [],
   });
 
-  // ⑤ Python 运行时（复用既有 python-env-status，不重新推断）
+  // ⑥ Python 运行时（复用既有 python-env-status，不重新推断）
   // uvPath 是**绝对路径**，与工作目录同理：面板会进截图与工单，只留末两段。
   // （设置页诊断块显示完整路径是刻意的——那里是本地页面；这里是常驻一览。）
   const pyState = pythonState(pythonEnv);
@@ -357,7 +490,7 @@ export function buildHealthPanel(
     detailArgs: [],
   });
 
-  // ⑥ Node 运行时版本（来自诊断报告的 runtime 段——主进程注入，渲染层不自报）
+  // ⑦ Node 运行时版本（来自诊断报告的 runtime 段——主进程注入，渲染层不自报）
   const nodeVersion = runtime?.nodeVersion ? String(runtime.nodeVersion) : '';
   rows.push({
     id: 'node',
@@ -368,7 +501,7 @@ export function buildHealthPanel(
     detailArgs: [],
   });
 
-  // ⑦ 工作目录可写性（路径只显示末两段）
+  // ⑧ 工作目录可写性（路径只显示末两段）
   const workDirLabel = diagnosticWorkDirDisplay(workDir?.path ?? null);
   const wdState = workDirState(workDir?.writable ?? null, workDir?.exists ?? null);
   rows.push({
@@ -380,7 +513,7 @@ export function buildHealthPanel(
     detailArgs: workDir?.probeError ? [workDir.probeError] : [],
   });
 
-  // ⑧ 磁盘可用空间
+  // ⑨ 磁盘可用空间（工作目录所在卷的剩余空间，来自诊断报告的 statfs）
   const freeHuman = workDir?.freeHuman ?? null;
   rows.push({
     id: 'disk',
@@ -389,6 +522,47 @@ export function buildHealthPanel(
     args: freeHuman ? [freeHuman] : [],
     detailKey: null,
     detailArgs: [],
+  });
+
+  // ⑩–⑬ C2（W31）：执行器 /health 的资源面（CPU / 内存 / 系统盘 / worker 池）。
+  // 全部取自**同一个投影**；不可用（null）显示「指标不可用」，绝不画成 0%。
+  const degraded = degradedDetailIds(execHealth?.status, {
+    cpu: resourcePercentState(execHealth?.cpuUsage),
+    mem: resourcePercentState(execHealth?.memUsage),
+    diskUsage: resourcePercentState(
+      execHealth?.diskUsage,
+      HEALTH_DISK_USAGE_WARN_PERCENT,
+      HEALTH_RESOURCE_BAD_PERCENT,
+    ),
+  });
+  const percentRow = (id: HealthRowId, value: number | null, warn?: number): HealthRow => {
+    const args = percentRowArgs(value);
+    return {
+      id,
+      state: resourcePercentState(value, warn, HEALTH_RESOURCE_BAD_PERCENT),
+      valueKey: args.length > 0 ? 'percent' : 'unavailable',
+      args,
+      detailKey: degraded.includes(id) ? 'degraded' : null,
+      detailArgs: [],
+    };
+  };
+  rows.push(percentRow('cpu', execHealth?.cpuUsage ?? null));
+  rows.push(percentRow('mem', execHealth?.memUsage ?? null));
+  rows.push(percentRow('diskUsage', execHealth?.diskUsage ?? null, HEALTH_DISK_USAGE_WARN_PERCENT));
+
+  // worker 池：值 =「池内 N 项 / 排队 Q」；说明 = 权威的「运行中 R / 上限 M」。
+  const pool = execHealth?.workerStats ?? null;
+  const poolRunning = execHealth?.runningTasks ?? null;
+  const poolMax = execHealth?.maxConcurrentTasks ?? null;
+  const poolConcurrencyKnown =
+    typeof poolRunning === 'number' && typeof poolMax === 'number' && poolMax > 0;
+  rows.push({
+    id: 'workerPool',
+    state: workerPoolState(execHealth),
+    valueKey: pool ? 'workerPool' : 'unavailable',
+    args: pool ? [pool.entries, pool.queueSize] : [],
+    detailKey: poolConcurrencyKnown ? 'workerRunning' : null,
+    detailArgs: poolConcurrencyKnown ? [poolRunning, poolMax] : [],
   });
 
   return { rows, summary: summarizeHealthRows(rows) };

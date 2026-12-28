@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（LogsPage@L28 函数体 321 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * 执行器模式「日志中心」独立页：左侧日志文件栏 + 右侧全宽日志视图。
  * 页面只做数据编排；行渲染复用 LogLineList，规范化/合并复用 status/log-lines。
@@ -26,7 +27,8 @@ import { createLogsTexts } from './logs-texts';
 export { filterLogLines } from './logs-data';
 
 export default function LogsPage({ active }: { active: boolean }): React.JSX.Element {
-  const t = useMemo(() => createLogsTexts(resolveRendererLocale(() => navigator.language)), []);
+  const locale = useMemo(() => resolveRendererLocale(() => navigator.language), []);
+  const t = useMemo(() => createLogsTexts(locale), [locale]);
   const [files, setFiles] = useState<readonly LogFile[]>([]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [fileQuery, setFileQuery] = useState('');
@@ -42,7 +44,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   const [level, setLevel] = useState<LogsLevelFilter>('all');
   const [query, setQuery] = useState('');
   const [following, setFollowing] = useState(true);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const [copied, setCopied] = useState(false);
   const [fullViewerOpen, setFullViewerOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -89,7 +91,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
 
   const historyKey = selected ? selected.path : '';
 
-  // 选中文件时优先 readLog（若桥支持）；老桥无该端点则明确降级，不伪造文件内容。
+  // 选中文件时优先 readLogFile（主进程按路径尾窗读），单测替身缺失时回退 readLog；老桥均无端点则明确降级，不伪造文件内容。
   useEffect(() => {
     if (!active) return undefined;
     const api = bridge();
@@ -99,22 +101,53 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
     setHistoryFor(historyKey);
     setViewError(null);
     if (selected) {
+      const readApi = api as typeof api & {
+        readLogFile?: (filePath: string, fromLine?: number) => Promise<unknown>;
+      };
+      const readLogFile = readApi.readLogFile;
       const readLog = api.readLog;
-      if (typeof readLog !== 'function') {
+      const reader = typeof readLogFile === 'function'
+        ? () => readLogFile.call(readApi, selected.path, 0)
+        : typeof readLog === 'function'
+          ? () => readLog.call(api, selected.path)
+          : null;
+      if (!reader) {
         setViewError(t('logs.files.unavailable'));
         setLoading(false);
         return undefined;
       }
       setLoading(true);
       void Promise.resolve()
-        .then(() => readLog(selected.path))
+        .then(() => reader())
         .then((result) => {
           if (cancelled) return;
+          const rec = asRecord(result);
+          const errMsg = typeof rec?.error === 'string' && rec.error.trim().length > 0
+            ? rec.error.trim()
+            : null;
+          if (errMsg) {
+            setHistoryLines([]);
+            setHistoryFor(historyKey);
+            setViewError(errMsg);
+            return;
+          }
+          if (rec?.missing === true) {
+            setHistoryLines([]);
+            setHistoryFor(historyKey);
+            setViewError(
+              rec.reason === 'permission'
+                ? (locale === 'en' ? 'Permission denied while reading this log file.' : '没有权限读取该日志文件')
+                : (locale === 'en' ? 'Log file is missing or no longer available.' : '日志文件不存在或已被移除'),
+            );
+            return;
+          }
           const raw = linesOf(result);
           setHistoryLines(raw.map(normalizeLogLine));
           setHistoryFor(historyKey);
           setViewError(null);
-          if (raw.length === HISTORY_LIMIT) showNotice('info', t('logs.files.tooMany'));
+          if (raw.length === HISTORY_LIMIT || rec?.truncated === true) {
+            showNotice('info', t('logs.files.tooMany'));
+          }
         })
         .catch(() => { if (!cancelled) setViewError(t('logs.files.failed')); })
         .finally(() => { if (!cancelled) setLoading(false); });
@@ -140,7 +173,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
       .catch(() => { if (!cancelled) setViewError(t('logs.notice.liveOnly')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [active, selected, historyKey, showNotice, t, reloadKey]);
+  }, [active, selected, historyKey, showNotice, t, locale, reloadKey]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -229,23 +262,23 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   }, [selected, showNotice, t]);
 
   const handleRefresh = useCallback(() => {
-    setSelected(null);
-    setLiveLines([]);
+    if (!selected) setLiveLines([]);
     setReloadKey((value) => value + 1);
     loadFiles();
-  }, [loadFiles]);
+  }, [loadFiles, selected]);
 
   return (
-    <div data-testid="logs-page" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-app text-fg-primary">
+    <div data-testid="logs-page" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel text-fg-primary">
       <div className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col gap-4 px-6 py-5">
-        <div className="shrink-0 [&_.page-header]:border-b-0 [&_.page-header]:bg-transparent [&_.page-header]:px-0 [&_.page-header]:py-0 [&_.page-header-description]:text-ui-caption [&_.page-header-title]:text-ui-xl">
-          <PageHeader
-            icon={<FileText className="size-4" aria-hidden="true" />}
-            title={t('logs.title')}
-            description={<span className="text-ui-caption">{t('logs.subtitle')}</span>}
-            meta={`${selected ? fileBasename(selected) : t('logs.live.label')} · ${t('logs.files.lines', lines.length)}`}
-          />
-        </div>
+        {/* PageHeader plain 变体保留默认 text-ui-xl 主标题 */}
+        <PageHeader
+          variant="plain"
+          className="shrink-0"
+          icon={<FileText className="size-4" aria-hidden="true" />}
+          title={t('logs.title')}
+          description={t('logs.subtitle')}
+          meta={`${selected ? fileBasename(selected) : t('logs.live.label')} · ${t('logs.files.lines', lines.length)}`}
+        />
         {notice ? (
           <div
             role={notice.kind === 'error' ? 'alert' : 'status'}
@@ -256,14 +289,14 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
             {notice.text}
           </div>
         ) : null}
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-card border border-border-subtle bg-surface">
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-card border border-border-default/80 bg-surface">
           <LogsFileRail
             t={t}
             files={files}
             filesError={filesError}
             fileQuery={fileQuery}
             selected={selected}
-            liveCount={liveLines.length}
+            liveCount={selected ? null : lines.length}
             lineCount={lines.length}
             onQueryChange={setFileQuery}
             onSelect={setSelected}

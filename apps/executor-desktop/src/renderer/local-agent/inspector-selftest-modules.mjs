@@ -62,6 +62,7 @@ export function loadInspectorModules({
     '../texts-revert': textsRevert,
     '../refresh-on-focus': refreshModule,
     './GitChangeReviewPane': gitReviewStub,
+    './BinaryPreviewPane': { BinaryPreviewPane: () => null, isBinaryPreviewablePath: () => false },
     './CodePreviewPane': previewModule,
     './DiffPreviewPane': { DiffPreviewPane: () => null },
     './GitStatusPane': { GitStatusPane: () => null },

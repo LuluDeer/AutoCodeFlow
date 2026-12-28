@@ -20,11 +20,12 @@ let adminUrls: string[] = [];
 let currentIndex = 0;
 
 export function initAdminClients(urls: string[]): void {
-  adminUrls = urls.map(normalizeAdminApiBaseUrl).filter(Boolean);
-  currentIndex = 0;
-  if (adminUrls.length === 0) {
+  const next = urls.map(normalizeAdminApiBaseUrl).filter(Boolean);
+  if (next.length === 0) {
     throw new Error('未配置任何中台（admin）地址');
   }
+  adminUrls = next;
+  currentIndex = 0;
   logger.info(`Initialized ${adminUrls.length} admin server(s): ${adminUrls.join(', ')}`);
 }
 

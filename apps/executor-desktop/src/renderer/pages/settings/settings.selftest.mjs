@@ -149,6 +149,32 @@ check(modelView.legacySectionToView('localModel') === 'models'
 check(textsZh('settings.nav.backToWorkbench') === '返回工作台', '中文「返回工作台」入口文案');
 check(textsEn('settings.nav.backToWorkbench') === 'Back to workbench', '英文返回入口文案');
 
+// ⑧ C15：macOS 的 gui 能力诚实边界 —— 设置页必须给出只读说明与替代能力。
+// 这里钉的是「界面真的接了这条文案」：删掉说明段落、或把判据换回"永远可用"，
+// 下面的断言会红（不是只验了文案表里有字）。
+const agentPartsSrc = readFileSync(resolve(here, 'agent-section-parts.tsx'), 'utf8');
+check(
+  agentPartsSrc.includes('data-testid="agent-gui-platform-note"')
+  && agentPartsSrc.includes('settings.agent.guiUnsupportedNote')
+  && agentPartsSrc.includes('settings.agent.capAppsUnsupportedMac')
+  && agentPartsSrc.includes('guiSupportedOnHostPlatform'),
+  'C15：能力矩阵在 macOS 标 GUI 不可用并渲染只读说明',
+);
+const guiNoteZh = textsZh('settings.agent.guiUnsupportedNote');
+check(
+  guiNoteZh.includes('macOS 暂不支持本机 GUI 自动化')
+  && guiNoteZh.includes('browser')
+  && guiNoteZh.includes('filesystem')
+  && guiNoteZh.includes('本地文件问答'),
+  'C15：中文说明点名 macOS 并列出 browser/filesystem/本地文件问答',
+);
+check(
+  textsEn('settings.agent.guiUnsupportedNote').includes('not supported on macOS')
+  && textsEn('settings.agent.capAppsUnsupportedMac') === 'Unavailable (macOS)'
+  && textsZh('settings.agent.capAppsUnsupportedMac') === '不可用（macOS）',
+  'C15：GUI 平台说明 zh/en 成对',
+);
+
 console.log(`✔ S9 settings selftest：${passed} 条断言通过`);
 
 function textsZh(key) {

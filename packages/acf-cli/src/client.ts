@@ -3,18 +3,77 @@
  */
 import axios, { AxiosInstance, AxiosError, AxiosRequestConfig } from "axios";
 import { appendErrorCodeHint, messageFromData } from "./error-code.js";
-import {
-  getApiUrl,
-  getApiKey,
-  getToken,
-  getRefreshToken,
-  setToken,
-  setRefreshToken,
-  clearAuth,
-} from "./config.js";
+import * as config from "./config.js";
 import { redactUrlUserInfo } from "./redact.js";
 
 let _client: AxiosInstance | null = null;
+/**
+ * In-memory fallback for rotated env JWT tokens when `config` is partially
+ * mocked in tests (or when `setEphemeralAuth` is unavailable on a stub).
+ * In production `config.setEphemeralAuth` also holds the rotated tokens so
+ * every consumer (`sse.ts`, `exec.ts`, `trigger.ts`) sees the fresh JWT.
+ */
+let clientEphemeralEnvToken: {
+  sourceEnvToken: string;
+  sourceEnvRefresh: string;
+  accessToken: string;
+  refreshToken: string;
+} | null = null;
+
+/**
+ * Safely look up an optional helper exported by `./config.js`.
+ * Unit tests that `vi.mock('../config.js', () => ({ ... }))` with only the core
+ * config functions use a strict Vitest module proxy that throws on missing
+ * property access; catching that error lets `client.ts` fall back cleanly while
+ * using the real helpers in production and full tests.
+ */
+function optionalConfigFn<K extends keyof typeof config>(
+  name: K,
+): (typeof config)[K] | undefined {
+  try {
+    const val = config[name];
+    return typeof val === "function" ? val : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isEnvTokenMode(): boolean {
+  const fn = optionalConfigFn("isEnvTokenAuth");
+  return fn ? fn() : Boolean(process.env.ACF_TOKEN);
+}
+
+function isStoreOriginAligned(): boolean {
+  const fn = optionalConfigFn("isStoreOriginMatched");
+  return fn ? fn() : true;
+}
+
+function activeClientEphemeralToken(): {
+  accessToken: string;
+  refreshToken: string;
+} | null {
+  if (!clientEphemeralEnvToken) return null;
+  const envToken = process.env.ACF_TOKEN || "";
+  const envRefresh = process.env.ACF_REFRESH_TOKEN || "";
+  if (
+    clientEphemeralEnvToken.sourceEnvToken !== envToken ||
+    clientEphemeralEnvToken.sourceEnvRefresh !== envRefresh
+  ) {
+    clientEphemeralEnvToken = null;
+    return null;
+  }
+  return clientEphemeralEnvToken;
+}
+
+function resolveRequestCredential(): string {
+  const apiKey = config.getApiKey();
+  if (apiKey) return apiKey;
+  if (isEnvTokenMode()) {
+    const ephemeral = activeClientEphemeralToken();
+    if (ephemeral?.accessToken) return ephemeral.accessToken;
+  }
+  return config.getToken();
+}
 
 /**
  * NETOPT-6④：analyze/suggest 类调用的 per-call 超时预算。
@@ -40,6 +99,8 @@ export const UPLOAD_TIMEOUT_MS = 300_000;
  */
 export function resetClient(): void {
   _client = null;
+  clientEphemeralEnvToken = null;
+  optionalConfigFn("resetEphemeralAuth")?.();
 }
 
 // The admin-api applies a global ResponseInterceptor that wraps every
@@ -96,12 +157,16 @@ let refreshInFlight: Promise<string | null> | null = null;
  * 修复：走与其它请求同一个归一入口 `normalizeApiBase(getApiUrl())`，
  * 两条路径的 base 永远一致（同源漂移已被本缺陷证明代价极高）。
  */
-async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = getRefreshToken();
+async function refreshAccessToken(envMode: boolean): Promise<string | null> {
+  const refreshToken = envMode
+    ? activeClientEphemeralToken()?.refreshToken ||
+      process.env.ACF_REFRESH_TOKEN ||
+      ""
+    : config.getRefreshToken();
   if (!refreshToken) return null;
   try {
     const r = await axios.post(
-      `${normalizeApiBase(getApiUrl())}/auth/refresh`,
+      `${normalizeApiBase(config.getApiUrl())}/auth/refresh`,
       { refreshToken },
       { timeout: 10_000 },
     );
@@ -109,13 +174,30 @@ async function refreshAccessToken(): Promise<string | null> {
       r.data,
     );
     if (typeof data?.accessToken === "string" && data.accessToken.length > 0) {
-      setToken(data.accessToken);
-      // DR-07 修复后的 refresh 是原子轮换：响应携带新 refreshToken 必须跟进
-      if (
-        typeof data.refreshToken === "string" &&
-        data.refreshToken.length > 0
-      ) {
-        setRefreshToken(data.refreshToken);
+      const nextRefresh =
+        typeof data.refreshToken === "string" && data.refreshToken.length > 0
+          ? data.refreshToken
+          : refreshToken;
+      if (envMode) {
+        // Hold rotated env-session tokens strictly in process memory so we
+        // never pollute the user's on-disk config store, while ensuring retries
+        // prefer the rotated token over stale process.env.ACF_TOKEN.
+        clientEphemeralEnvToken = {
+          sourceEnvToken: process.env.ACF_TOKEN || "",
+          sourceEnvRefresh: process.env.ACF_REFRESH_TOKEN || "",
+          accessToken: data.accessToken,
+          refreshToken: nextRefresh,
+        };
+        optionalConfigFn("setEphemeralAuth")?.(data.accessToken, nextRefresh);
+      } else {
+        config.setToken(data.accessToken);
+        // DR-07 修复后的 refresh 是原子轮换：响应携带新 refreshToken 必须跟进
+        if (
+          typeof data.refreshToken === "string" &&
+          data.refreshToken.length > 0
+        ) {
+          config.setRefreshToken(data.refreshToken);
+        }
       }
       return data.accessToken;
     }
@@ -162,10 +244,10 @@ export function normalizeApiBase(url: string): string {
  * （api.ts，仅超时 + 401 refresh 自愈）同样无重试/熔断。修订任何一端前先
  * 互读各端注释。
  */
-function getClient(): AxiosInstance {
+export function getClient(): AxiosInstance {
   if (!_client) {
     _client = axios.create({
-      baseURL: normalizeApiBase(getApiUrl()),
+      baseURL: normalizeApiBase(config.getApiUrl()),
       timeout: 30_000,
     });
     // Credentials 逐请求读取（不再在实例创建时烘焙）：同进程内 login / 刷新
@@ -173,7 +255,7 @@ function getClient(): AxiosInstance {
     // admin-api 的 JwtAuthGuard 按 `acf_` 前缀分流 API Key 认证；API Key 是
     // 长期凭据，即使同时存在 JWT 也优先，并跳过 401 refresh 自愈。
     _client.interceptors.request.use((cfg) => {
-      const token = getApiKey() || getToken();
+      const token = resolveRequestCredential();
       if (token) {
         cfg.headers = Object.assign({}, cfg.headers, {
           Authorization: `Bearer ${token}`,
@@ -183,7 +265,10 @@ function getClient(): AxiosInstance {
     });
     _client.interceptors.response.use(undefined, async (err: AxiosError) => {
       const status = err.response?.status;
-      if (status === 401 && getApiKey()) {
+      if (
+        status === 401 &&
+        (config.getApiKey() || resolveRequestCredential().startsWith("acf_"))
+      ) {
         throw err;
       }
       const cfg = err.config as
@@ -196,8 +281,20 @@ function getClient(): AxiosInstance {
       ) {
         throw err;
       }
+      const envMode = isEnvTokenMode();
+      // When --token / ACF_TOKEN is set without ACF_REFRESH_TOKEN, skip 401
+      // refresh completely and NEVER wipe the user's on-disk store.
+      if (envMode && !process.env.ACF_REFRESH_TOKEN) {
+        throw err;
+      }
+      // When ACF_API_URL / --api-url points to a different origin than the
+      // on-disk store, we never attached store credentials — skip refresh and
+      // NEVER wipe the on-disk store.
+      if (!envMode && !isStoreOriginAligned()) {
+        throw err;
+      }
       cfg._acfAuthRetried = true;
-      refreshInFlight ??= refreshAccessToken().finally(() => {
+      refreshInFlight ??= refreshAccessToken(envMode).finally(() => {
         refreshInFlight = null;
       });
       const token = await refreshInFlight;
@@ -206,7 +303,12 @@ function getClient(): AxiosInstance {
         // Authorization 头，无需手工改 cfg.headers。
         return getClient().request(cfg);
       }
-      clearAuth();
+      if (envMode) {
+        clientEphemeralEnvToken = null;
+        optionalConfigFn("resetEphemeralAuth")?.();
+      } else {
+        config.clearAuth();
+      }
       throw err;
     });
   }
@@ -215,7 +317,7 @@ function getClient(): AxiosInstance {
 
 export async function get<T>(
   path: string,
-  params?: Record<string, string | number | undefined>,
+  params?: Record<string, string | number | boolean | undefined>,
 ): Promise<T> {
   const r = await getClient().get<unknown>(path, { params });
   return unwrap<T>(r.data);
@@ -229,7 +331,7 @@ export interface RawResponse {
 
 export async function getRaw(
   path: string,
-  params?: Record<string, string | number | undefined>,
+  params?: Record<string, string | number | boolean | undefined>,
 ): Promise<RawResponse> {
   const r = await getClient().get<ArrayBuffer>(path, {
     params,
@@ -399,7 +501,7 @@ function formatApiErrorBase(e: unknown): string {
         if (status) {
           return `API error (${status}): ${detail || err.message}`;
         }
-        return `Network error: ${err.message} (is the API reachable at ${getApiUrl()}?)`;
+        return `Network error: ${err.message} (is the API reachable at ${config.getApiUrl()}?)`;
     }
   }
   return e instanceof Error ? e.message : String(e);

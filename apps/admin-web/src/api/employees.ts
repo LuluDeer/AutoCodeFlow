@@ -4,6 +4,10 @@ import {
   parsePageResponse,
   type PageEnvelope,
 } from './pagination';
+import type {
+  EmployeeAppointmentList,
+  EmployeeReactivateResult,
+} from '../pages/employee-detail/lifecycle-types';
 
 /**
  * 数字员工（无人值守数字员工 MVP，Phase 0）前端契约。
@@ -205,6 +209,19 @@ export const employeesApi = {
   /** 归档（POST /:id/archive）；归档后不可再创建版本，后端守卫。 */
   archive: (id: string) =>
     client.post<Employee>(`/employees/${encodeURIComponent(id)}/archive`),
+
+  /** GET /api/employees/:id/appointments：任免/异动时间线（effectiveAt 倒序）。 */
+  listAppointments: (id: string, params?: { limit?: number }) =>
+    client.get<EmployeeAppointmentList>(
+      `/employees/${encodeURIComponent(id)}/appointments`,
+      { params },
+    ),
+
+  /** POST /api/employees/:id/reactivate：归档员工条件复职（CAS archived→draft）。 */
+  reactivate: (id: string) =>
+    client.post<EmployeeReactivateResult>(
+      `/employees/${encodeURIComponent(id)}/reactivate`,
+    ),
 
   listVersions: (id: string) =>
     client.get<EmployeeVersion[]>(`/employees/${encodeURIComponent(id)}/versions`),

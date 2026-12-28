@@ -8,7 +8,7 @@
  * onActionError / onRunError 落到顶部错误条——已渲染的读模型一律不动，避免
  * 「请求失败但界面已经变成成功态」这种不可复现的状态。
  */
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { GraphDto, RunDto, RunRow } from './api';
 import { useRunTrace } from './useRunTrace';
@@ -20,6 +20,10 @@ import NodeDetailDrawer from './components/NodeDetailDrawer';
 import RunTracePanel from './components/RunTracePanel';
 import { GraphStatusLabel, RunStateLabel } from './components/Labels';
 import './orchestration.css';
+
+const OrchestrationRevisionDiffDrawer = lazy(
+  () => import('./components/OrchestrationRevisionDiffDrawer'),
+);
 
 export default function OrchestrationGraphDetailPage() {
   const { id = '' } = useParams();
@@ -37,6 +41,7 @@ function GraphDetail({ id }: { id: string }) {
   const [graphLoading, setGraphLoading] = useState(true);
   const [graphError, setGraphError] = useState<unknown>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
   /** 空图 CTA 与工具条共用同一个作者表单（GraphAuthoring 暴露 openAddNode）。 */
   const authoringRef = useRef<GraphAuthoringHandle | null>(null);
 
@@ -174,6 +179,14 @@ function GraphDetail({ id }: { id: string }) {
               <span className="acf-orch-tag"><GraphStatusLabel status={graph.status} /></span>
               <span className="acf-orch-tag">{graph.dedupeKey}</span>
               {runDetail ? <RunStateLabel state={runDetail.state} /> : null}
+              <button
+                type="button"
+                className="acf-btn"
+                data-testid="orch-revisions-btn"
+                onClick={() => setRevisionsOpen(true)}
+              >
+                {t('orch.col.version')} Diff / Rollback
+              </button>
             </p>
           ) : null}
         </div>
@@ -290,6 +303,18 @@ function GraphDetail({ id }: { id: string }) {
         onActionDone={refetchAfterIntervention}
         onActionError={setActionError}
       />
+      {revisionsOpen && graph ? (
+        <Suspense fallback={null}>
+          <OrchestrationRevisionDiffDrawer
+            open
+            graphId={graph.id}
+            graphName={graph.name}
+            currentVersion={graph.version}
+            onClose={() => setRevisionsOpen(false)}
+            onRolledBack={refetchAfterAuthoring}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

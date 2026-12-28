@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { UserRole } from "../../users/entities/user.entity";
 import { AgentController } from "../agent.controller";
 import type { AgentApproval } from "../entities/agent-approval.entity";
 import {
@@ -241,6 +243,16 @@ describe("S1-C3 · 审批端点原样返回新字段（旧单 NULL 不报错）"
     return { ctl, approvals, sessions };
   }
 
+  // C9：listApprovals 现在带归属校验与白名单投影 ⇒ 装配里补一个 ADMIN 主体
+  // （ADMIN 全量可达，投影仍保留 admin-web「入参」列依赖的 argsDigest/preview）。
+  const ADMIN = {
+    id: 1,
+    username: "admin",
+    email: "admin@example.test",
+    role: UserRole.ADMIN,
+    isActive: true,
+  } as unknown as AuthUser;
+
   it("GET sessions/:id/approvals 返回 argsDigest/preview；跨会话列不出别人的单", async () => {
     const fresh = {
       id: "a-1",
@@ -264,7 +276,7 @@ describe("S1-C3 · 审批端点原样返回新字段（旧单 NULL 不报错）"
       preview: null,
     };
     const { ctl, approvals } = harness([fresh, legacy]);
-    const out = await ctl.listApprovals("s-1");
+    const out = await ctl.listApprovals("s-1", ADMIN);
     expect(approvals.listForSession).toHaveBeenCalledWith("s-1");
     expect(out).toHaveLength(2);
     expect(out[0]).toMatchObject({

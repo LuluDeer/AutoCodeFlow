@@ -1032,6 +1032,9 @@ def test_git_checkout_to_uses_salted_cache_dir(tmp_path, monkeypatch):
     from routers.execute import git_checkout_to, _repo_dir_name
 
     monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    # Production hardens git with `-c protocol.file.allow=never`; this unit test
+    # clones a local tmp_path repo to exercise cache dir salting without network.
+    monkeypatch.setattr(execute_module, '_GIT_HARDEN_ARGS', ('-c', 'core.hooksPath=/dev/null'))
 
     src = tmp_path / 'src'
     src.mkdir()
@@ -1100,6 +1103,9 @@ def test_git_checkout_to_heals_corrupt_cache_from_killed_clone(tmp_path, monkeyp
     from routers.execute import git_checkout_to, _repo_dir_name
 
     monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    # Production hardens git with `-c protocol.file.allow=never`; this unit test
+    # clones a local tmp_path repo to exercise corrupt-cache healing without network.
+    monkeypatch.setattr(execute_module, '_GIT_HARDEN_ARGS', ('-c', 'core.hooksPath=/dev/null'))
 
     src = tmp_path / 'src'
     src.mkdir()
@@ -2604,10 +2610,10 @@ def test_execute_module_registers_heartbeat_provider():
         execute_module.unregister_live_execution('exec-wired')
 
 
-def test_execute_duplicate_execution_id_returns_400(auth_client, monkeypatch):
-    """E7 (node execute.ts:339-342 parity): a second /execute for an
+def test_execute_duplicate_execution_id_returns_409(auth_client, monkeypatch):
+    """E7 (node execute.ts parity): a second /execute for an
     executionId still live on this executor (queued/prepare/running) is
-    refused with 400 — the 429→BullMQ retry chain can otherwise re-dispatch a
+    refused with 409 — the 429→BullMQ retry chain can otherwise re-dispatch a
     merely-slow execution and double-run it."""
     from routers import execute as execute_module
 
@@ -2634,7 +2640,7 @@ def test_execute_duplicate_execution_id_returns_400(auth_client, monkeypatch):
 
     assert first.status_code == 200
     assert first.json()['status'] == 'accepted'
-    assert second.status_code == 400
+    assert second.status_code == 409
     assert '已在本执行器上活跃' in second.json()['detail']
     # the rejected duplicate must not leak a second registry entry
     assert list(execute_module._live_executions) == ['exec-double-dispatch']

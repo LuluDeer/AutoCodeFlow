@@ -123,9 +123,9 @@ export function useDetailErrorState(sessionId: string | null): WorkbenchDetailEr
 }
 
 /**
- * SSE 断线后的 REST 轮询兜底（既有行为逐字保留）：2s 一拍、失败继续、
- * 终态停止、健康一拍提升回 SSE。抽取到本文件只为给 `useWorkbenchLiveSession`
- * 的主函数腾出体量，不改变语义。
+ * SSE 断线后的 REST 轮询兜底：2s 一拍、失败继续、终态停止、健康一拍提升回 SSE；
+ * 页面切至后台（`document.visibilityState === 'hidden'`）时暂停轮询，切回可见时
+ * 立刻恢复拉取，停止轮询时严格摘除 `visibilitychange` 监听。
  */
 export interface RestPollingOptions {
   intervalMs: number;
@@ -142,21 +142,88 @@ export interface RestPollingHandle {
   isActive: () => boolean;
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function canListenVisibility(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    typeof document.addEventListener === 'function' &&
+    typeof document.removeEventListener === 'function'
+  );
+}
+
 export function createRestPolling(options: RestPollingOptions): RestPollingHandle {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let polling = false;
+  let paused = false;
+  let inFlight = false;
+  let listening = false;
+  let runEpoch = 0;
 
-  const stop = (): void => {
-    polling = false;
+  const clearTimer = (): void => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   };
 
-  const poll = async (): Promise<void> => {
+  const scheduleNext = (): void => {
+    clearTimer();
+    timer = setTimeout(() => {
+      timer = undefined;
+      void poll();
+    }, options.intervalMs);
+  };
+
+  const onVisibilityChange = (): void => {
     if (!polling) return;
+    if (isDocumentHidden()) {
+      paused = true;
+      clearTimer();
+      return;
+    }
+    if (paused) {
+      paused = false;
+      clearTimer();
+      if (!inFlight) {
+        void poll();
+      }
+    }
+  };
+
+  const attachVisibilityListener = (): void => {
+    if (listening || !canListenVisibility()) return;
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    listening = true;
+  };
+
+  const detachVisibilityListener = (): void => {
+    if (!listening || !canListenVisibility()) return;
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    listening = false;
+  };
+
+  const stop = (): void => {
+    runEpoch += 1;
+    polling = false;
+    paused = false;
+    inFlight = false;
+    clearTimer();
+    detachVisibilityListener();
+  };
+
+  const poll = async (): Promise<void> => {
+    if (!polling || inFlight) return;
+    if (isDocumentHidden()) {
+      paused = true;
+      clearTimer();
+      return;
+    }
+    const epoch = runEpoch;
+    inFlight = true;
     try {
       const next = await options.load();
-      if (!polling) return;
+      if (!polling || epoch !== runEpoch) return;
       // 轮询快照只含已落库步骤：与本地 detail 合并，避免 SSE 断开后把
       // 已流式显示的 assistant/reasoning 尾部截短，或把终态打回运行中。
       const merged = options.apply(next);
@@ -174,14 +241,30 @@ export function createRestPolling(options: RestPollingOptions): RestPollingHandl
       }
     } catch {
       // Keep the last snapshot; retry on the next tick.
+    } finally {
+      if (epoch === runEpoch) {
+        inFlight = false;
+      }
     }
-    if (polling) timer = setTimeout(() => void poll(), options.intervalMs);
+    if (!polling || epoch !== runEpoch) return;
+    if (isDocumentHidden()) {
+      paused = true;
+      clearTimer();
+      return;
+    }
+    scheduleNext();
   };
 
   return {
     start: () => {
       if (polling) return;
       polling = true;
+      attachVisibilityListener();
+      if (isDocumentHidden()) {
+        paused = true;
+        return;
+      }
+      paused = false;
       void poll();
     },
     stop,

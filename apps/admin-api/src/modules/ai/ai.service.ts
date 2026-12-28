@@ -79,6 +79,20 @@ import {
   type RouteResolution,
 } from "./ai-route";
 import { parseProviderModelVariant } from "./provider-ref";
+import { AiFallbackService } from "./ai-fallback.service";
+import {
+  AiQuotaService,
+  type QuotaHold,
+  type LedgerMeta,
+  type LedgerUsage,
+} from "./ai-quota.service";
+import {
+  AiKeyPoolService,
+  type InvokeWithKeysOptions,
+} from "./ai-key-pool.service";
+import type { KeyPoolAffinityMode } from "./key-pool-affinity.util";
+import { estimateInputTokens, fingerprintSecret } from "./ai-quota.util";
+import { markNonSwitchable, describeErrorKind } from "./ai-fallback";
 
 // ═══════════════════════════════════════════════════════════════════
 // P1（agent-and-deployment）：多模态消息契约
@@ -147,6 +161,22 @@ export interface MultimodalRequest {
    * 只在调用方明确需要时下发——强制 JSON 会毁掉"给结论"的自由文本输出。
    */
   responseFormat?: "json_object";
+  /**
+   * W38-4：本次调用归属的 agent 会话 id（裸 uuid；可空）。
+   *
+   * 只有 agent 运行时这类「有会话载体」的调用方会填；写出网关 / 失败分析 /
+   * 视频转 SOP 等非会话路径保持 null。它只进 token 台账与配额上下文，
+   * **不进出站请求体**（provider 不该看到平台内部会话键）。
+   */
+  sessionId?: string | null;
+  /** W47-6：可选关联的 agent_steps.seq（只进台账与配额上下文，不进出站请求体）。 */
+  stepSeq?: number | null;
+  /** 可选 Key 池粘性亲和键（未显式提供时自动回落至 `sessionId`，保留上游 Prompt Cache 命中率）。 */
+  stickyKey?: string | null;
+  /** 可选 Key 池亲和模式（`cache_auto` | `session` | `turn` | `off` | `strict`）。 */
+  affinityMode?: KeyPoolAffinityMode;
+  /** 可选 Key 池亲和 TTL（毫秒）。 */
+  affinityTtlMs?: number;
 }
 
 export interface MultimodalResponse {
@@ -161,6 +191,80 @@ export interface MultimodalResponse {
   model: string;
   /** 实际命中的 provider id（多 provider 下"这一步是谁答的"必须可归因）。 */
   provider?: string;
+  /** 上游模型返回的终止原因（如 `stop` / `length` / `tool_calls`），缺席时省略。 */
+  finishReason?: string;
+}
+
+interface CallKeyTrace {
+  keyAttempts: number;
+  keyFingerprint: string | null;
+}
+
+function fingerprintApiKey(apiKey: string | null | undefined): string | null {
+  const trimmed = typeof apiKey === "string" ? apiKey.trim() : "";
+  return trimmed ? fingerprintSecret(trimmed) : null;
+}
+
+function buildKeyPoolOptions(
+  model: string,
+  req: MultimodalRequest,
+): InvokeWithKeysOptions {
+  const stickyKey = req.stickyKey ?? req.sessionId ?? null;
+  return {
+    model,
+    ...(stickyKey ? { stickyKey } : {}),
+    ...(req.affinityMode ? { affinityMode: req.affinityMode } : {}),
+    ...(req.affinityTtlMs !== undefined
+      ? { affinityTtlMs: req.affinityTtlMs }
+      : {}),
+  };
+}
+
+function createCallTraceTracker(
+  primaryRoute: ResolvedRoute,
+  hasKeyPool: boolean,
+) {
+  let attemptCount = 0;
+  let fallbackHops = 0;
+  let lastRouteKey = `${primaryRoute.provider}::${primaryRoute.model}`;
+  let lastCandidate: ResolvedRoute = primaryRoute;
+  let lastCandidateKeyAttempted = false;
+  const keyTrace: CallKeyTrace = { keyAttempts: 0, keyFingerprint: null };
+
+  return {
+    keyTrace,
+    beginCandidate(candidate: ResolvedRoute): number {
+      const candidateKey = `${candidate.provider}::${candidate.model}`;
+      if (candidateKey !== lastRouteKey) {
+        fallbackHops += 1;
+        lastRouteKey = candidateKey;
+      }
+      lastCandidate = candidate;
+      keyTrace.keyFingerprint = null;
+      return keyTrace.keyAttempts;
+    },
+    endCandidate(keyAttemptsBefore: number): void {
+      const keyDelta = keyTrace.keyAttempts - keyAttemptsBefore;
+      lastCandidateKeyAttempted = keyDelta > 0;
+      attemptCount += Math.max(1, keyDelta);
+    },
+    snapshot(): {
+      attemptCount: number;
+      fallbackHops: number;
+      keyFingerprint: string | null;
+    } {
+      const keyFingerprint =
+        keyTrace.keyFingerprint ??
+        (!lastCandidateKeyAttempted && !hasKeyPool
+          ? fingerprintApiKey(lastCandidate.apiKey)
+          : null);
+      return {
+        attemptCount: Math.max(1, attemptCount),
+        fallbackHops,
+        keyFingerprint,
+      };
+    },
+  };
 }
 
 /** 媒体 URL 的允许协议（拒绝 file:// 等怪协议）。 */
@@ -231,8 +335,13 @@ export class AiService {
   constructor(
     private config: ConfigService,
     private systemConfig: SystemConfigService,
+    // R40-S12：备选链编排（@Optional 保持既有单测替身不补依赖也能装配）
+    @Optional() private readonly fallback?: AiFallbackService,
     // ADR-044：出域 deny 审计（末尾 @Optional，缺席时 fail-open 不崩）
     @Optional() private readonly audit?: AuditService | null,
+    // W3-2：配额闸 / 台账 与 多 Key 池（@Optional 缺席时零行为退化）
+    @Optional() private readonly quota?: AiQuotaService,
+    @Optional() private readonly keyPool?: AiKeyPoolService,
   ) {
     this.secretsCrypto = new SecretsCryptoService(config);
   }
@@ -288,6 +397,64 @@ export class AiService {
       );
     }
     return plain;
+  }
+
+  /**
+   * 经 Key 池执行一次远端调用；无 Key 池服务时用传入兜底 key（旧 route.apiKey 路径）。
+   * Key 级错误（401/403/429）由池内轮换处理，非 Key 级错误原样上抛。
+   */
+  private async withKey<T>(
+    providerId: string,
+    fallbackKey: string,
+    fn: (bearer: string) => Promise<T>,
+    trace?: CallKeyTrace,
+    options?: InvokeWithKeysOptions,
+  ): Promise<T> {
+    const run = (bearer: string, poolFp?: string): Promise<T> => {
+      if (trace) {
+        trace.keyAttempts += 1;
+        const trimmedFp = typeof poolFp === "string" ? poolFp.trim() : "";
+        trace.keyFingerprint = trimmedFp
+          ? trimmedFp.slice(0, 16)
+          : fingerprintApiKey(bearer);
+      }
+      return fn(bearer);
+    };
+    if (!this.keyPool) return run(fallbackKey);
+    return this.keyPool.invokeWithKeys(
+      providerId,
+      async (key, fp) => run(key ?? fallbackKey, fp),
+      options,
+    );
+  }
+
+  /** 成功结算：修正预占桶 + 写成功台账；记账失败不影响主响应。 */
+  private async settleQuotaSuccess(
+    hold: QuotaHold | null,
+    usage: LedgerUsage,
+    meta: LedgerMeta,
+  ): Promise<void> {
+    try {
+      await this.quota?.settleSuccess(hold, usage, meta);
+    } catch (err) {
+      this.logger.warn(
+        `配额成功结算失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** 失败结算：释放预占 + 写失败台账；记账失败不吞原始错误。 */
+  private async settleQuotaFailure(
+    hold: QuotaHold | null,
+    meta: LedgerMeta & { errorKind: string },
+  ): Promise<void> {
+    try {
+      await this.quota?.settleFailure(hold, meta);
+    } catch (err) {
+      this.logger.warn(
+        `配额失败结算失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
@@ -733,6 +900,39 @@ export class AiService {
     return resolved;
   }
 
+  /**
+   * R40-S12：按给定覆盖解析一条备选路由（复用注册表 / deny / 模型名单 /
+   * 能力闸判据）。非法候选返回 null——候选链只跳过，不抛整链失败。
+   *
+   * 与 `routeFor` 的判据保持一致：enabled / managed deny / 能力闸 / 缺密钥 /
+   * model 黑白名单 / openai 传输面；不读 `ai.routes.*` 配置覆盖（备选用自己的
+   * provider/model）。
+   */
+  private async resolveRouteOverride(
+    purpose: AiPurpose,
+    override: RouteOverride,
+  ): Promise<ResolvedRoute | null> {
+    const [{ entries, keys }, globalProvider, deniedProviderIds] =
+      await Promise.all([
+        this.loadProviders(),
+        this.getAiConfig("provider", "disabled"),
+        this.loadDeniedProviders(),
+      ]);
+    const resolved = resolveAiRoute({
+      purpose,
+      globalProvider,
+      providers: entries,
+      keys,
+      override,
+      deniedProviderIds,
+    });
+    if (resolved.status === "error") return null;
+    if (resolved.route.transport !== "openai") return null;
+    const entry = entries.find((p) => p.id === resolved.route.provider);
+    if (!entry || !isModelAllowed(entry, resolved.route.model)) return null;
+    return resolved.route;
+  }
+
   /** 供设置页显示：注册表条目 + 每个条目是否已配密钥（永不回传密钥值）。 */
   async listProviderViews(): Promise<{
     providers: Array<AiProviderEntry & ProviderViewWithDeny>;
@@ -982,15 +1182,66 @@ export class AiService {
     const route = resolved.route;
     for (const note of route.notes)
       this.logger.debug(`AI route(${route.purpose}): ${note}`);
+
+    // W3-2：配额闸（analysis 用途）。闸拒绝按既有 fail-open 姿态返回空，不上抛打断老路径。
+    const started = Date.now();
+    let hold: QuotaHold | null = null;
     try {
-      if (route.transport === "ollama") {
-        return await this.callGenerate(route, prompt);
+      hold =
+        (await this.quota?.preflight({
+          purpose: "analysis",
+          providerId: route.provider,
+          estTokens:
+            route.maxTokens + Math.max(1, Math.ceil(prompt.length / 4)),
+        })) ?? null;
+    } catch (err) {
+      this.logger.warn(
+        `analysis 配额闸拒绝：${err instanceof Error ? err.message : String(err)}`,
+      );
+      return "";
+    }
+
+    const tracker = createCallTraceTracker(route, Boolean(this.keyPool));
+    try {
+      let content: string;
+      let usage: LedgerUsage = { tokensIn: 0, tokensOut: 0 };
+      const keyBefore = tracker.beginCandidate(route);
+      try {
+        if (route.transport === "ollama") {
+          content = await this.callGenerate(route, prompt);
+        } else {
+          const res = await this.callCompatible(
+            route,
+            { messages: [{ role: "user", content: prompt }] },
+            tracker.keyTrace,
+          );
+          content = res.content;
+          usage = res.usage;
+        }
+      } finally {
+        tracker.endCandidate(keyBefore);
       }
-      const res = await this.callCompatible(route, {
-        messages: [{ role: "user", content: prompt }],
+      const traceSnap = tracker.snapshot();
+      await this.settleQuotaSuccess(hold, usage, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Math.max(0, Date.now() - started),
+        ttftMs: null,
+        generationDurationMs: null,
+        ...traceSnap,
       });
-      return res.content;
+      return content;
     } catch (e: unknown) {
+      const traceSnap = tracker.snapshot();
+      await this.settleQuotaFailure(hold, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Math.max(0, Date.now() - started),
+        errorKind: describeErrorKind(e),
+        ttftMs: null,
+        generationDurationMs: null,
+        ...traceSnap,
+      });
       this.logger.warn(
         `AI error: ${e instanceof Error ? e.message : String(e)}`,
       );
@@ -1051,7 +1302,85 @@ export class AiService {
       return emptyResponse();
     }
 
-    return this.callCompatible(route, req);
+    // W3-2：调用前配额预占（无规则命中 / 无配额服务时为 null 句柄，零开销放行）。
+    const started = Date.now();
+    let hold: QuotaHold | null = null;
+    try {
+      hold =
+        (await this.quota?.preflight({
+          purpose,
+          providerId: route.provider,
+          estTokens:
+            (req.maxTokens ?? route.maxTokens) +
+            estimateInputTokens(req.messages),
+          callerRef: req.provider,
+          sessionId: req.sessionId ?? null,
+          ...(req.stepSeq !== undefined ? { stepSeq: req.stepSeq } : {}),
+        })) ?? null;
+    } catch (err) {
+      // 配额闸拒绝：远端未被调用，原样上抛（台账已记 quota_rejected）。
+      throw err;
+    }
+
+    const tracker = createCallTraceTracker(route, Boolean(this.keyPool));
+    try {
+      // R40-S12：非流式候选链（主用 → 有序备选）；确定性错误原样上抛，
+      // retryable 错误才切候选并记冷却。编排逻辑在 AiFallbackService。
+      const invoke = async (candidate: ResolvedRoute) => {
+        const keyBefore = tracker.beginCandidate(candidate);
+        try {
+          return await this.callCompatible(candidate, req, tracker.keyTrace);
+        } finally {
+          tracker.endCandidate(keyBefore);
+        }
+      };
+      const result = this.fallback
+        ? await this.fallback.chainNonFallback<MultimodalResponse>({
+            purpose,
+            primaryRoute: route,
+            resolve: (override) => this.resolveRouteOverride(purpose, override),
+            invoke,
+          })
+        : await invoke(route);
+      const traceSnap = tracker.snapshot();
+      const latencyMs = Math.max(0, Date.now() - started);
+      const effectiveProvider = result.provider ?? route.provider;
+      if (traceSnap.keyFingerprint) {
+        this.keyPool?.recordKeyResponsiveness?.(
+          effectiveProvider,
+          traceSnap.keyFingerprint,
+          {
+            latencyMs,
+            outputTokens: result.usage.tokensOut,
+          },
+        );
+      }
+      await this.settleQuotaSuccess(hold, result.usage, {
+        providerId: effectiveProvider,
+        model: result.model,
+        latencyMs,
+        sessionId: req.sessionId ?? null,
+        stepSeq: req.stepSeq ?? null,
+        ttftMs: null,
+        generationDurationMs: null,
+        ...traceSnap,
+      });
+      return result;
+    } catch (err) {
+      const traceSnap = tracker.snapshot();
+      await this.settleQuotaFailure(hold, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Math.max(0, Date.now() - started),
+        errorKind: describeErrorKind(err),
+        sessionId: req.sessionId ?? null,
+        stepSeq: req.stepSeq ?? null,
+        ttftMs: null,
+        generationDurationMs: null,
+        ...traceSnap,
+      });
+      throw err;
+    }
   }
 
   /**
@@ -1106,6 +1435,7 @@ export class AiService {
   private async callCompatible(
     route: ResolvedRoute,
     req: MultimodalRequest,
+    trace?: CallKeyTrace,
   ): Promise<MultimodalResponse> {
     // AI-001 / F-3：SSRF 守卫 + DNS pin（Host/SNI 保留），关闭 rebinding 窗口。
     // ARCH-31：AI_ALLOW_PRIVATE_NETWORK=true 时放开内网（link-local 恒拒）。
@@ -1135,13 +1465,22 @@ export class AiService {
       body.response_format = { type: req.responseFormat };
     }
 
-    const r = await axios.post(`${route.baseUrl}/chat/completions`, body, {
-      headers: { Authorization: `Bearer ${route.apiKey}` },
-      timeout: route.timeoutMs,
-      // R3: maxRedirects=0 —— 3xx 不得绕过首跳 SSRF 校验。
-      maxRedirects: 0,
-      ...pinCfg,
-    });
+    // W3-2：多 Key 池轮换。池为空时退化为 route.apiKey 旧路径；Key 级错误
+    // （401/403/429）由 KeyPool 冷却当前 Key 后试下一把，其余错误原样上抛。
+    const r = await this.withKey(
+      route.provider,
+      route.apiKey,
+      (bearer) =>
+        axios.post(`${route.baseUrl}/chat/completions`, body, {
+          headers: { Authorization: `Bearer ${bearer}` },
+          timeout: route.timeoutMs,
+          // R3: maxRedirects=0 —— 3xx 不得绕过首跳 SSRF 校验。
+          maxRedirects: 0,
+          ...pinCfg,
+        }),
+      trace,
+      buildKeyPoolOptions(route.model, req),
+    );
 
     const choice = r.data?.choices?.[0];
     const usage = r.data?.usage ?? {};
@@ -1170,6 +1509,11 @@ export class AiService {
       );
     }
 
+    const finishReason =
+      typeof choice?.finish_reason === "string" && choice.finish_reason
+        ? choice.finish_reason
+        : undefined;
+
     return {
       content,
       toolCalls,
@@ -1180,6 +1524,7 @@ export class AiService {
       },
       model: route.model,
       provider: route.provider,
+      ...(finishReason ? { finishReason } : {}),
     };
   }
 
@@ -1210,6 +1555,145 @@ export class AiService {
     if (!route.supportsVideo && hasVideoPart(req.messages))
       return emptyResponse();
 
+    // W3-2：调用前配额预占（无规则命中 / 无配额服务时为 null 句柄，零开销放行）。
+    const started = Date.now();
+    let hold: QuotaHold | null = null;
+    try {
+      hold =
+        (await this.quota?.preflight({
+          purpose,
+          providerId: route.provider,
+          estTokens:
+            (req.maxTokens ?? route.maxTokens) +
+            estimateInputTokens(req.messages),
+          callerRef: req.provider,
+          sessionId: req.sessionId ?? null,
+          ...(req.stepSeq !== undefined ? { stepSeq: req.stepSeq } : {}),
+        })) ?? null;
+    } catch (err) {
+      // 配额闸拒绝：远端未被调用，原样上抛（台账已记 quota_rejected）。
+      throw err;
+    }
+
+    const tracker = createCallTraceTracker(route, Boolean(this.keyPool));
+    let firstChunkAt: number | null = null;
+    const markFirstChunk = () => {
+      if (firstChunkAt === null) firstChunkAt = Date.now();
+    };
+    const computeStreamTimings = () => {
+      const totalMs = Math.max(0, Date.now() - started);
+      if (firstChunkAt === null) {
+        return { latencyMs: totalMs, ttftMs: null, generationDurationMs: null };
+      }
+      const ttftMs = Math.max(0, Math.min(totalMs, firstChunkAt - started));
+      const generationDurationMs = Math.max(0, totalMs - ttftMs);
+      return { latencyMs: totalMs, ttftMs, generationDurationMs };
+    };
+
+    // 首块边界追踪：产出任何 chunk 后置 produced=true；之后失败打不可切换标记。
+    const invoke = async (candidate: ResolvedRoute) => {
+      const keyBefore = tracker.beginCandidate(candidate);
+      firstChunkAt = null;
+      let produced = false;
+      const tracked: MultimodalStreamHandlers = {
+        ...handlers,
+        onDelta: (text) => {
+          produced = true;
+          if (text) markFirstChunk();
+          handlers.onDelta?.(text);
+        },
+        onToolCallDelta: (delta) => {
+          produced = true;
+          markFirstChunk();
+          handlers.onToolCallDelta?.(delta);
+        },
+        onReasoningDelta: (text) => {
+          if (text) markFirstChunk();
+          handlers.onReasoningDelta?.(text);
+        },
+      };
+      try {
+        const result = await this.openStream(
+          candidate,
+          req,
+          tracked,
+          tracker.keyTrace,
+        );
+        return { result, produced };
+      } catch (err) {
+        if (produced) markNonSwitchable(err);
+        throw err;
+      } finally {
+        tracker.endCandidate(keyBefore);
+      }
+    };
+
+    try {
+      const result = this.fallback
+        ? await this.fallback.chainStream<MultimodalResponse>(
+            {
+              purpose,
+              primaryRoute: route,
+              resolve: (override) =>
+                this.resolveRouteOverride(purpose, override),
+            },
+            invoke,
+          )
+        : (await invoke(route)).result;
+      const timings = computeStreamTimings();
+      const traceSnap = tracker.snapshot();
+      const effectiveProvider = result.provider ?? route.provider;
+      if (traceSnap.keyFingerprint) {
+        this.keyPool?.recordKeyResponsiveness?.(
+          effectiveProvider,
+          traceSnap.keyFingerprint,
+          {
+            ttftMs: timings.ttftMs,
+            latencyMs: timings.latencyMs,
+            outputTokens: result.usage.tokensOut,
+            generationDurationMs: timings.generationDurationMs,
+          },
+        );
+      }
+      await this.settleQuotaSuccess(hold, result.usage, {
+        providerId: effectiveProvider,
+        model: result.model,
+        latencyMs: timings.latencyMs,
+        sessionId: req.sessionId ?? null,
+        stepSeq: req.stepSeq ?? null,
+        ttftMs: timings.ttftMs,
+        generationDurationMs: timings.generationDurationMs,
+        ...traceSnap,
+      });
+      return result;
+    } catch (err) {
+      const timings = computeStreamTimings();
+      const traceSnap = tracker.snapshot();
+      await this.settleQuotaFailure(hold, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: timings.latencyMs,
+        errorKind: describeErrorKind(err),
+        sessionId: req.sessionId ?? null,
+        stepSeq: req.stepSeq ?? null,
+        ttftMs: timings.ttftMs,
+        generationDurationMs: timings.generationDurationMs,
+        ...traceSnap,
+      });
+      throw err;
+    }
+  }
+
+  /**
+   * 打开一次 SSE 流并消费到底（chatMultimodalStream 的单候选执行体）。
+   * 与候选链解耦：首块边界 / 切换决策在调用方编排层。
+   */
+  private async openStream(
+    route: ResolvedRoute,
+    req: MultimodalRequest,
+    handlers: MultimodalStreamHandlers,
+    trace?: CallKeyTrace,
+  ): Promise<MultimodalResponse> {
     const pinned = await assertAndPinHttpUrl(route.baseUrl, {
       allowPrivateNetwork:
         this.config.get<boolean>("ai.allowPrivateNetwork") === true,
@@ -1234,15 +1718,22 @@ export class AiService {
     }
     if (req.responseFormat) body.response_format = { type: req.responseFormat };
 
-    const r = await axios.post(`${route.baseUrl}/chat/completions`, body, {
-      headers: { Authorization: `Bearer ${route.apiKey}` },
-      // 流式下 timeout 是"整条连接"的上限；视频推理本来慢，取路由分配值
-      timeout: route.timeoutMs,
-      responseType: "stream",
-      maxRedirects: 0,
-      ...(handlers.signal ? { signal: handlers.signal } : {}),
-      ...pinCfg,
-    });
+    const r = await this.withKey(
+      route.provider,
+      route.apiKey,
+      (bearer) =>
+        axios.post(`${route.baseUrl}/chat/completions`, body, {
+          headers: { Authorization: `Bearer ${bearer}` },
+          // 流式下 timeout 是"整条连接"的上限；视频推理本来慢，取路由分配值
+          timeout: route.timeoutMs,
+          responseType: "stream",
+          maxRedirects: 0,
+          ...(handlers.signal ? { signal: handlers.signal } : {}),
+          ...pinCfg,
+        }),
+      trace,
+      buildKeyPoolOptions(route.model, req),
+    );
 
     const streamed = await consumeOpenAiSseStream(
       r.data as NodeJS.ReadableStream,
@@ -1267,6 +1758,7 @@ export class AiService {
       },
       model: route.model,
       provider: route.provider,
+      ...(streamed.finishReason ? { finishReason: streamed.finishReason } : {}),
     };
   }
 

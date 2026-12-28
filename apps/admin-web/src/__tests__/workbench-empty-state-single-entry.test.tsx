@@ -107,19 +107,17 @@ describe('R9 S6 工作台新建入口', () => {
 
     renderPage();
     const top = await screen.findByTestId('workbench-start-task');
-    const footer = await screen.findByTestId('workbench-new-session');
+    // V2 decluttered rail: single "+ New session" entry in rail Row 1, zero duplicate bottom rail CTA.
+    expect(screen.queryByTestId('workbench-new-session')).toBeNull();
     expect(top.textContent?.trim()).toBe('新建会话');
-    expect(footer.textContent?.trim()).toBe('新建会话');
+    expect(top.getAttribute('aria-label')).toBe('新建会话');
+    expect(top.getAttribute('title')).toBe('新建会话');
 
-    // P2-1：rail 底部入口收成紧凑图标钮，但 testid / title / aria-label 全称保留，可达性不弱化。
-    expect(footer.getAttribute('aria-label')).toBe('新建会话');
-    expect(footer.getAttribute('title')).toBe('新建会话');
-
-    // 非空态的两个入口分属「全局 / 列表内」，术语必须一致。
-    expect(visibleNewSessionButtons().map((el) => el.getAttribute('data-testid')).sort()).toEqual([
-      'workbench-new-session',
+    // Keep consistent terminology across the single visible entry (placeholder retains baseline CJK count: '新建会话').
+    expect(visibleNewSessionButtons().map((el) => el.getAttribute('data-testid'))).toEqual([
       'workbench-start-task',
     ]);
+    expect(top.textContent?.trim()).toBe('新建会话');
   });
 
   it('会话列表未知（加载失败）时不把顶栏入口误判为空态隐藏', async () => {

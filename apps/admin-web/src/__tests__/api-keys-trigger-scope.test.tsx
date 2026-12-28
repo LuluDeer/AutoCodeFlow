@@ -20,8 +20,16 @@ vi.mock('../api/api-keys', () => ({
 }));
 
 vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
-  return { ...actual, Link: (p: { to: string; children: React.ReactNode }) => <a href={p.to}>{p.children}</a> };
+  const actual =
+    await vi.importActual<typeof import('react-router-dom')>(
+      'react-router-dom',
+    );
+  return {
+    ...actual,
+    Link: (p: { to: string; children: React.ReactNode }) => (
+      <a href={p.to}>{p.children}</a>
+    ),
+  };
 });
 
 const mocked = vi.mocked(apiKeysApi);
@@ -37,9 +45,13 @@ if (!g.ResizeObserver) {
 }
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -54,6 +66,8 @@ const keyRow = (over: Partial<ApiKeyView> = {}): ApiKeyView => ({
   lastUsedAt: null,
   createdAt: '2026-09-08T00:00:00Z',
   ...over,
+  principalKind: over.principalKind ?? 'user',
+  agentRef: over.agentRef ?? null,
 });
 
 function renderPage() {
@@ -71,12 +85,16 @@ function renderPage() {
 async function openModalWithTriggerScope() {
   renderPage();
   fireEvent.click(await screen.findByTestId('apikey-create'));
-  fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'ci-key' } });
+  fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+    target: { value: 'ci-key' },
+  });
   // antd Select（v5）：在 combobox 上 mouseDown 展开下拉，再点选 trigger 选项
   const combobox = await screen.findByRole('combobox');
   fireEvent.mouseDown(combobox);
   fireEvent.click(await screen.findByText('只读 + 任务触发（CI/CD 推荐）'));
-  await waitFor(() => expect(screen.getByTestId('apikey-task-trigger')).toBeTruthy());
+  await waitFor(() =>
+    expect(screen.getByTestId('apikey-task-trigger')).toBeTruthy(),
+  );
 }
 
 beforeEach(() => {
@@ -97,7 +115,11 @@ describe('A-14 task:trigger 扩展域勾选', () => {
 
     await waitFor(() => expect(mocked.create).toHaveBeenCalledTimes(1));
     expect(mocked.create).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'ci-key', scope: 'trigger', scopes: 'task:trigger' }),
+      expect.objectContaining({
+        name: 'ci-key',
+        scope: 'trigger',
+        scopes: 'task:trigger',
+      }),
     );
   });
 
@@ -120,7 +142,9 @@ describe('A-14 task:trigger 扩展域勾选', () => {
   it('默认 scope=readonly → 不展示勾选；载荷不含 scopes', async () => {
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'r-key' } });
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'r-key' },
+    });
 
     expect(screen.queryByTestId('apikey-task-trigger')).toBeNull();
 

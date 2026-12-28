@@ -1,101 +1,92 @@
-# 快速开始（5 分钟上手）
+# 快速开始：在本地运行第一个任务脚本
 
-> 本页从 [docs/sdk-guide.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/sdk-guide.md)
-> 与双语言 SDK README 提炼，所有 API 均与 SDK 源码核对一致。
+选择 **Python** 或 **Node.js** 中的一种，在自己的任务项目目录里安装对应 SDK。下面的示例从三条记录里取出前两条，验证脚本能读到执行 ID 和数字参数。无需启动 AutoCodeFlow，也无需提供回调令牌。
 
-AutoCodeFlow 的任务脚本由执行器以子进程运行：执行器向任务进程注入作用域环境变量（任务标识、触发参数 `AUTOFLOW_*` 与 `AUTOFLOW_PARAMS_JSON`、一次性回调凭证与执行器身份），脚本可显式引入 SDK 读取上下文、记录日志并按需主动回调。
+## 准备本地参数
 
-> **运行时说明**：Glue 内联脚本运行在系统运行时中，不安装 `requirements`；如需第三方依赖或引入 `@autocodeflow/sdk` / `autoflow-sdk`，请使用 Git 仓库或 Zip 应用包形式部署任务。
-
-## Python（autoflow-sdk）
-
-### 1. 安装
-
-```bash
-pip install autoflow-sdk
-# 或在仓库内以可编辑模式安装：pip install -e packages/autoflow-sdk
-```
-
-<!-- x-release-please-version -->
-当前 2.7.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
-
-### 2. 编写任务脚本
-
-```python
-# tasks/fetch_data.py
-from autoflow_sdk import TaskContext
-
-ctx = TaskContext.from_env()                     # 缺失标识变量时回落为 "unknown"
-ctx.log.info(f"task {ctx.task_id} started, execution={ctx.execution_id}")
-
-source_url = ctx.get_param("source_url")         # 优先读取 AUTOFLOW_PARAMS_JSON，再回落 AUTOFLOW_*
-limit = ctx.get_param("limit", 100)
-
-rows = do_work(source_url, limit)                # 你的业务逻辑
-
-# 主动回调 Admin API（绑定本次执行的一次性令牌）。
-# 若当前环境未注入回调凭证，ctx.callback.enabled 为 False，跳过即可；
-# 任务终态仍由执行器进程统一上报。
-if ctx.callback.enabled:
-    ctx.report_success(summary=f"{rows} rows written", duration_ms=1200)
-```
-
-### 3. 本地模拟（无需平台）
-
-```bash
-export EXECUTION_ID=exec-local-001
-export TASK_ID=demo
-export TASK_NAME=演示任务
-python tasks/fetch_data.py       # 未注入回调凭证 → 走降级分支
-```
-
-完整示例（含失败上报与 `CallbackDisabledError` 降级处理）见
-[examples/callback-report](https://github.com/LuluDeer/AutoCodeFlow/tree/main/examples/callback-report)。
-
-## Node.js（@autocodeflow/sdk）
-
-### 1. 安装
-
-```bash
-npm install @autocodeflow/sdk
-```
-
-<!-- x-release-please-version -->
-当前 2.7.0，要求 Node ≥ 20。<!-- x-release-please-version -->
-
-在平台以应用包形态部署任务时无需手工安装：在任务依赖 `requirements` 中声明 `["@autocodeflow/sdk"]`（或包内 `package.json` 声明），执行器会自动安装依赖并注入 `NODE_PATH`。
-
-### 2. 编写任务脚本
-
-```ts
-// tasks/send_report.ts
-import { TaskContext } from '@autocodeflow/sdk';
-
-export default async function main() {
-  const ctx = TaskContext.fromEnv();   // 缺 EXECUTION_ID / TASK_ID / TASK_NAME 时直接抛错
-  ctx.logger.info('task started', { executionId: ctx.executionId });
-
-  const rows = await doWork();
-
-  if (ctx.http.enabled) {              // 能力探测（未注入回调凭证时自动降级）
-    await ctx.reportSuccess({ summary: `${rows} rows written`, durationMs: 1200 });
-  }
-
-  return ctx.success('all done', { rows });   // 构造 TaskResult（自动附带结构化日志）
-}
-```
-
-### 3. 本地模拟
+在 Bash 或 Zsh 中运行一次，后续步骤使用同一终端。实际部署时这些变量由执行器注入，不要在业务脚本里写死。
 
 ```bash
 export EXECUTION_ID=exec-local-001
 export TASK_ID=demo
 export TASK_NAME=demo-task
-npx tsx tasks/send_report.ts
+export AUTOFLOW_PARAMS_JSON='{"limit":2}'
 ```
 
-完整示例见
-[examples/callback-report-node](https://github.com/LuluDeer/AutoCodeFlow/tree/main/examples/callback-report-node)。
+## Python（autoflow-sdk）
+
+### 1. 安装
+
+<!-- x-release-please-version -->
+当前 2.7.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
+
+在已激活的虚拟环境中安装。包名使用连字符，导入时使用下划线。
+
+```bash
+python -m pip install autoflow-sdk
+python -m pip show autoflow-sdk
+```
+
+### 2. 编写任务脚本
+
+保存为 `demo.py`：
+
+```python
+from autoflow_sdk import TaskContext
+
+ctx = TaskContext.from_env()
+limit = ctx.get_param("limit", 1)
+rows = ["A", "B", "C"][:limit]
+print(f"execution={ctx.execution_id} rows={','.join(rows)}")
+```
+
+### 3. 本地模拟（无需平台）
+
+```bash
+python demo.py
+# execution=exec-local-001 rows=A,B
+```
+
+若输出 `execution=unknown`，检查是否在同一个终端设置了 `EXECUTION_ID`。需要主动回调时，先检查 `ctx.callback.enabled`，再参考 [Python 回调示例](https://github.com/LuluDeer/AutoCodeFlow/tree/main/examples/callback-report)。
+
+## Node.js（@autocodeflow/sdk）
+
+### 1. 安装
+
+<!-- x-release-please-version -->
+当前 2.7.0，要求 Node ≥ 20。<!-- x-release-please-version -->
+
+```bash
+npm install @autocodeflow/sdk
+npm ls @autocodeflow/sdk --depth=0
+```
+
+### 2. 编写任务脚本
+
+保存为 `demo.cjs`，直接用 Node.js 执行，无需 TypeScript 编译器：
+
+```js
+const { TaskContext } = require('@autocodeflow/sdk');
+const ctx = TaskContext.fromEnv();
+const limit = ctx.getParam('limit', 1);
+const rows = ['A', 'B', 'C'].slice(0, limit);
+console.log(`execution=${ctx.executionId} rows=${rows.join(',')}`);
+```
+
+### 3. 本地模拟
+
+```bash
+node demo.cjs
+# execution=exec-local-001 rows=A,B
+```
+
+若 `TaskContext.fromEnv()` 报缺少任务标识，检查 `EXECUTION_ID`、`TASK_ID` 和 `TASK_NAME`。需要主动回调时，先检查 `ctx.http.enabled`，再参考 [Node.js 回调示例](https://github.com/LuluDeer/AutoCodeFlow/tree/main/examples/callback-report-node)。
+
+## 交给执行器运行
+
+本地输出仅验证 SDK 安装和参数读取，不代表平台收到了回调。可以把 `AUTOFLOW_PARAMS_JSON` 中的 `limit` 改为 `1` 后重新运行，确认输出变为 `rows=A`。
+
+发布任务时使用 Git 仓库或 Zip 应用包，在任务的 `requirements` 中声明 `["autoflow-sdk"]` 或 `["@autocodeflow/sdk"]`。**Glue 内联脚本不会安装 `requirements`**。按[官方示例](examples)配置入口，触发一次任务，再用执行 ID 核对日志与终态。
 
 ## 执行器注入的环境变量
 

@@ -1,5 +1,6 @@
 import { createLogger as createWinstonLogger, format, transports, type Logger } from 'winston';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createOplogWritableStream } from './oplog';
 
 // LOG_LEVEL 透传：compose（docker-compose.yml 的 LOG_LEVEL: ${LOG_LEVEL:-info}）
 // 与桌面端（buildExecutorChildEnv 把设置页 logLevel 下发为 LOG_LEVEL）共用这一
@@ -79,6 +80,8 @@ export function createLogFormat(outputFormat: LogOutputFormat) {
  */
 export interface CreateExecutorLoggerOptions {
   stream?: NodeJS.WritableStream;
+  /** Capture formatted lines into the in-memory sanitized oplog ring buffer. */
+  captureOplog?: boolean;
 }
 
 export function createExecutorLogger(
@@ -88,11 +91,14 @@ export function createExecutorLogger(
   const transport = options.stream
     ? new transports.Stream({ stream: options.stream })
     : new transports.Console();
+  const loggerTransports = options.captureOplog
+    ? [transport, new transports.Stream({ stream: createOplogWritableStream() })]
+    : [transport];
   return createWinstonLogger({
     level: resolveLogLevel(env.LOG_LEVEL),
     format: createLogFormat(resolveLogFormat(env.LOG_FORMAT)),
-    transports: [transport],
+    transports: loggerTransports,
   });
 }
 
-export const logger = createExecutorLogger();
+export const logger = createExecutorLogger(process.env, { captureOplog: true });

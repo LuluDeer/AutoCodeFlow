@@ -1,0 +1,112 @@
+.employee-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.employee-filters > .ant-input-affix-wrapper {
+  flex: 1 1 220px;
+  width: 220px;
+}
+
+.employee-filters > .ant-select {
+  width: 136px;
+}
+
+.employee-identity {
+  display: grid;
+  gap: 2px;
+}
+
+.employee-identity > *,
+.employee-list-page .ant-table .employee-role {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.employee-identity > span,
+.employee-cards time {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.employee-list-page .ant-table-pagination {
+  padding-inline: var(--space-md);
+}
+
+.employee-cards > article {
+  padding: var(--space-xs) 12px;
+  border-top: 1px solid var(--cx-border);
+}
+
+.employee-mobile-card-head,
+.employee-mobile-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.employee-mobile-card-head {
+  justify-content: space-between;
+}
+
+.employee-mobile-card-head > .ant-tag {
+  flex: none;
+}
+
+.employee-mobile-card-name {
+  min-width: 0;
+  font-weight: var(--fw-semibold);
+}
+
+.employee-mobile-card-name > span,
+.employee-cards .employee-role {
+  overflow-wrap: anywhere;
+}
+
+.employee-cards .employee-role {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.employee-mobile-card-actions time {
+  margin-right: auto;
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .employee-list-page .acf-page-actions > .ant-btn-icon-only {
+    min-width: var(--acf-touch-target);
+  }
+
+  .employee-tools .ant-segmented {
+    width: 100%;
+  }
+
+  .employee-tools .ant-segmented-item {
+    flex: 1;
+  }
+
+  .employee-tools .ant-segmented-item-label {
+    display: grid;
+    place-items: center;
+    min-height: var(--acf-touch-target);
+  }
+
+  .employee-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 36%;
+    width: 100%;
+  }
+
+  .employee-filters > .ant-input-affix-wrapper,
+  .employee-filters > .ant-select {
+    min-width: 0;
+    width: 100%;
+  }
+}

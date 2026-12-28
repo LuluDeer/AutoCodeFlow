@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 920 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { Module, NestModule, MiddlewareConsumer, Logger } from "@nestjs/common";
 import { TraceIdMiddleware } from "./common/middleware/trace-id.middleware";
 import { ConfigModule, ConfigService } from "@nestjs/config";
@@ -119,6 +120,83 @@ import { RuntimeModule } from "./modules/runtime/runtime.module";
 import { WorkbenchModule } from "./modules/workbench/workbench.module";
 // ADR-040 / P1: Capability 注册表（entity + CRUD + 确定性校验）。
 import { CapabilityModule } from "./modules/capability/capability.module";
+// R38 A2A-P0：Agent Card 发现面 + 入站委派任务句柄（复用既有 Task 派发，不新建引擎）。
+import { A2aModule } from "./modules/a2a/a2a.module";
+// R38 AUTHZ-P0：应用注册表（client 凭据哈希 + 精确回调白名单 + 撤销终态）。
+import { AppClientsModule } from "./modules/app-clients/app-clients.module";
+// R39 AUTHZ-P0-2：授权码 + PKCE 同意面 + 不透明令牌 + 撤销（`/api/oauth/*`、`/api/me/authorizations`）。
+import { AppAuthorizationsModule } from "./modules/app-authorizations/app-authorizations.module";
+// R39 AUTHZ-P0-3：用户级凭据库（加密存储 + 主机白名单 + 终态撤销，`/api/me/credentials`）。
+import { UserCredentialsModule } from "./modules/user-credentials/user-credentials.module";
+// R39 MARKET-P1-1：能力评价 + 收藏（`/api/capabilities/:key/reviews|favorite`、`/api/me/favorite-capabilities`）。
+import { CapabilitySocialModule } from "./modules/capability-social/capability-social.module";
+// R38 MARKET-P0-4：能力安装/订阅语义（装到用户/项目/员工，与启停分离）。
+import { CapabilityInstallationModule } from "./modules/capability-installation/capability-installation.module";
+import { EmployeeGoalModule } from "./modules/employee-goal/employee-goal.module";
+import { EmployeeDelegationModule } from "./modules/employee-delegation/employee-delegation.module";
+import { KnowledgeBaseModule } from "./modules/knowledge-base/knowledge-base.module";
+import { McpClientModule } from "./modules/mcp-client/mcp-client.module";
+import { EmployeeDigestModule } from "./modules/employee-digest/employee-digest.module";
+import { ApprovalCenterModule } from "./modules/approval-center/approval-center.module";
+import { AgentAutonomyModule } from "./modules/agent/autonomy/agent-autonomy.module";
+import { CompactionModule } from "./modules/agent/compaction/compaction.module";
+import { AgentCheckpointsModule } from "./modules/agent/checkpoints/checkpoints.module";
+import { AgentTeamTaskModule } from "./modules/agent/team-task/team-task.module";
+import { KillSwitchModule } from "./modules/agent/kill-switch/kill-switch.module";
+import { AgentTokenMeterModule } from "./modules/agent/token-meter/token-meter.module";
+import { AgentAutoResumeModule } from "./modules/agent/auto-resume/auto-resume.module";
+import { AgentSessionQueryModule } from "./modules/agent/session-query/session-query.module";
+import { SessionTitleModule } from "./modules/agent/session-title/session-title.module";
+import { SessionTelemetryModule } from "./modules/agent/session-telemetry/session-telemetry.module";
+import { AgentSessionWorktreeModule } from "./modules/agent/session-worktree/session-worktree.module";
+import { AgentSessionReferenceModule } from "./modules/agent/session-reference/session-reference.module";
+import { AgentMindMapModule } from "./modules/agent/mind-map/mind-map.module";
+import { WorkspaceInstructionsModule } from "./modules/agent/workspace-instructions/workspace-instructions.module";
+import { AgentToolPermissionModule } from "./modules/agent/tool-permission/tool-permission.module";
+import { AgentDeliverablesModule } from "./modules/agent/deliverables/deliverables.module";
+import { AgentSessionGoalModule } from "./modules/agent/session-goal/session-goal.module";
+import { AgentSpillModule } from "./modules/agent/spill/spill.module";
+import { LiveShareModule } from "./modules/agent/liveshare/liveshare.module";
+import { EmployeeWorkScheduleModule } from "./modules/employee/work-schedule/work-schedule.module";
+import { AgentHooksModule } from "./modules/agent/hooks/hooks.module";
+import { MemoryProvenanceModule } from "./modules/memory/provenance/memory-provenance.module";
+import { OncallModule } from "./modules/oncall/oncall.module";
+import { ApprovalImModule } from "./modules/approval-im/approval-im.module";
+import { SkillRecommendModule } from "./modules/skill-recommend/skill-recommend.module";
+import { NotificationPrefsModule } from "./modules/notification-prefs/notification-prefs.module";
+import { AgentPlanModule } from "./modules/agent-plan/agent-plan.module";
+import { LlmGatewayModule } from "./modules/llm-gateway/llm-gateway.module";
+import { ChangeLedgerModule } from "./modules/change-ledger/change-ledger.module";
+import { BulkOpsModule } from "./modules/bulk-ops/bulk-ops.module";
+import { MemoryGovernanceModule } from "./modules/memory-governance/memory-governance.module";
+import { EmployeeDutyModule } from "./modules/employee-duty/employee-duty.module";
+import { AssetTransferModule } from "./modules/asset-transfer/asset-transfer.module";
+import { RunPresetsModule } from "./modules/run-presets/run-presets.module";
+import { MyTodoModule } from "./modules/my-todo/my-todo.module";
+import { WorkbenchPinsModule } from "./modules/workbench-pins/workbench-pins.module";
+// R43 Wave 6：保留模块（审批委托 / 回答反馈 / 全局搜索 / 知识库文档复审 / 隐私请求）。
+// 知识库网页导入挂在既有 KnowledgeBaseModule 内，无需在此新增。
+import { ApprovalDelegationModule } from "./modules/approval-delegation/approval-delegation.module";
+import { AgentFeedbackModule } from "./modules/agent-feedback/agent-feedback.module";
+import { SearchModule } from "./modules/search/search.module";
+import { DocReviewModule } from "./modules/doc-review/doc-review.module";
+import { PrivacyModule } from "./modules/privacy/privacy.module";
+// R44 Wave 7：保留模块（采集定时同步[挂 KnowledgeBaseModule] / 内容护栏 /
+// 员工评测 / 合规巡检 / 个人自动化）。
+import { GuardrailsModule } from "./modules/guardrails/guardrails.module";
+import { AgentEvalsModule } from "./modules/agent-evals/agent-evals.module";
+import { ComplianceChecksModule } from "./modules/compliance-checks/compliance-checks.module";
+import { PersonalAutomationsModule } from "./modules/personal-automations/personal-automations.module";
+import { OperationQualityModule } from "./modules/operation-quality/operation-quality.module";
+import { AccessReviewModule } from "./modules/access-review/access-review.module";
+import { KbSharesModule } from "./modules/kb-shares/kb-share.module";
+import { IncidentPostmortemsModule } from "./modules/incident-postmortems/incident-postmortems.module";
+import { DataRetentionModule } from "./modules/data-retention/data-retention.module";
+import { CostAttributionModule } from "./modules/cost-attribution/cost-attribution.module";
+import { LoopGuardModule } from "./modules/loop-guard/loop-guard.module";
+import { ExecutorNetworkPolicyModule } from "./modules/executors/network-policy/executor-network-policy.module";
+import { KbRetrievalModule } from "./modules/kb-retrieval/kb-retrieval.module";
+import { ScimModule } from "./modules/scim/scim.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -132,11 +210,128 @@ import { EmployeeBudgetModule } from "./modules/employee/budget/employee-budget.
 import { EmployeeQuotaLayerModule } from "./modules/employee/quota-layers/employee-quota-layer.module";
 // P1.5：数字员工会话归档（独立模块，直接装配，不动 employee.module.ts）。
 import { SessionArchiveModule } from "./modules/employee/session-archive/session-archive.module";
+// W43-A：员工人事生命周期（任免/异动时间线 + 复职；独立模块，不动 employee.module.ts）。
+import { EmployeeLifecycleModule } from "./modules/employee/lifecycle/lifecycle.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
 // P4-A：显式编排图/边/运行/检查点/trace（独立模块，直接装配，不动既有模块）。
 import { OrchestrationModule } from "./modules/orchestration/orchestration.module";
+// Wave 44–47：企业治理与数字员工核心能力模块（均独立装配、零循环依赖）。
+import { AgentAttachmentsModule } from "./modules/agent/attachments/agent-attachments.module";
+import { AgentSessionFoldersModule } from "./modules/agent/session-folders/agent-session-folders.module";
+import { PromptSnippetsModule } from "./modules/prompt-snippets/prompt-snippets.module";
+import { PresenceModule } from "./modules/presence/presence.module";
+import { EvidencePacksModule } from "./modules/evidence-packs/evidence-packs.module";
+import { SessionModelPreferenceModule } from "./modules/agent/model-preference";
+import { EmployeeEnvBindingsModule } from "./modules/employee/env-bindings/employee-env-bindings.module";
+import { InboundTriggersModule } from "./modules/inbound-triggers/inbound-triggers.module";
+import { AgentDurableApprovalsModule } from "./modules/agent/durable-approvals";
+import { SandboxPolicyModule } from "./modules/sandbox-policy/sandbox-policy.module";
+import { AskUserModule } from "./modules/agent/ask-user";
+import { AgentDiagnosticsModule } from "./modules/agent/diagnostics/agent-diagnostics.module";
+// Wave 48–50：企业级诊断、对比、版本治理、成本/排程/交班/影响面分析独立模块（零循环依赖）。
+import { ExecutionDiffModule } from "./modules/task/execution-diff/execution-diff.module";
+import { ExecutionTriageModule } from "./modules/task/triage/execution-triage.module";
+import { ScheduleAdvisorModule } from "./modules/task/schedule-advisor/schedule-advisor.module";
+import { TaskReliabilityModule } from "./modules/task/reliability/task-reliability.module";
+import { EmployeePreflightModule } from "./modules/employee/preflight/employee-preflight.module";
+import { EmployeeRoiModule } from "./modules/employee/roi/employee-roi.module";
+import { AgentSessionSharesModule } from "./modules/agent/session-shares/agent-session-shares.module";
+import { AgentSessionBookmarksModule } from "./modules/agent/session-bookmarks/agent-session-bookmarks.module";
+import { AgentArenaModule } from "./modules/agent/arena/agent-arena.module";
+import { OpsBriefingModule } from "./modules/ops-briefing/ops-briefing.module";
+import { SopDiffModule } from "./modules/sop/sop-diff/sop-diff.module";
+import { OrchestrationRevisionsModule } from "./modules/orchestration/revisions/orchestration-revisions.module";
+import { CredentialImpactModule } from "./modules/user-credentials/impact/credential-impact.module";
+import { CostOptimizerModule } from "./modules/cost-attribution/optimizer/cost-optimizer.module";
+import { ShiftHandoverModule } from "./modules/shift-handover/shift-handover.module";
+import { CompliancePostureModule } from "./modules/evidence-packs/compliance-posture/compliance-posture.module";
+import { ExecutorCapacityModule } from "./modules/executor/capacity/executor-capacity.module";
+import { GuardrailRedteamModule } from "./modules/guardrails/redteam/guardrail-redteam.module";
+// Wave 51–52：企业治理、自进化、运行时运维与工作台能力独立模块（零循环依赖）。
+import { MaintenanceWindowsModule } from "./modules/maintenance-windows/maintenance-windows.module";
+import { EnvPromotionModule } from "./modules/env-promotion/env-promotion.module";
+import { SessionWorkspaceModule } from "./modules/session-workspace/session-workspace.module";
+import { DeliveryDiagnosticsModule } from "./modules/delivery-diagnostics/delivery-diagnostics.module";
+import { EmployeeEvolutionModule } from "./modules/employee-evolution/employee-evolution.module";
+import { PolicyExplainModule } from "./modules/policy-explain/policy-explain.module";
+import { AgentFollowupsModule } from "./modules/agent-followups/agent-followups.module";
+import { ModelPresetsModule } from "./modules/model-presets/model-presets.module";
+import { ChangeImpactModule } from "./modules/change-impact/change-impact.module";
+import { RuntimeOpsModule } from "./modules/runtime-ops/runtime-ops.module";
+import { SideQuestionModule } from "./modules/agent/side-question/side-question.module";
+// Wave 53–54：审批升级、上下文压缩预览、权限规则、主动简报、会话回溯、编排黑板/蓝图/泳道、临时会话、事件总线、影子演练、回放夹具、能力清单与缺口雷达（零循环依赖）。
+import { ApprovalEscalationModule } from "./modules/approval-escalation/approval-escalation.module";
+import { CompactionPreviewModule } from "./modules/agent/compaction-preview/compaction-preview.module";
+import { PermissionRulesModule } from "./modules/permission-rules/permission-rules.module";
+import { BriefingSchedulesModule } from "./modules/briefing-schedules/briefing-schedules.module";
+import { AgentRewindModule } from "./modules/agent/rewind/agent-rewind.module";
+import { OrchestrationBlackboardModule } from "./modules/orchestration/blackboard/orchestration-blackboard.module";
+import { OrchestrationBlueprintsModule } from "./modules/orchestration/blueprints";
+import { EphemeralSessionModule } from "./modules/agent/ephemeral/ephemeral-session.module";
+import { AgentTopicBusModule } from "./modules/agent-topic-bus/agent-topic-bus.module";
+import { EmployeeShadowModule } from "./modules/employee-shadow/employee-shadow.module";
+import { ReplayFixtureModule } from "./modules/agent/replay-fixtures/replay-fixture.module";
+import { SessionManifestModule } from "./modules/agent/manifest";
+import { CapabilityGapRadarModule } from "./modules/capability-gap-radar/gap-radar.module";
+import { OrchestrationSwimlaneModule } from "./modules/orchestration/swimlane";
+// Wave 55：多协议 Anthropic 网关、模型目录自动同步、LLM 灰度影子镜像、计划卡逐步骤决策、
+// 条件审批自动放行、SOP 步骤调试、数字员工全链路活动回放、保存视图与步骤标签、能力权限面差值扫描、
+// Cron 执行治理、延迟 MCP 工具检索与微压缩、零 I/O 安全分类器、项目/文件夹/会话级联 AI 默认配置（零循环依赖）。
+import { AnthropicMessagesModule } from "./modules/llm-gateway/anthropic";
+import { CatalogSyncModule } from "./modules/llm-gateway/catalog-sync";
+import { LlmShadowModule } from "./modules/llm-gateway/shadow";
+import { StepDecisionsModule } from "./modules/agent-plan/step-decisions";
+import { ApprovalAutoPolicyModule } from "./modules/approval-auto-policy";
+import { SopStepDebugModule } from "./modules/sop/step-debug";
+import { EmployeeActivityReplayModule } from "./modules/employee/activity-replay";
+import { SavedViewsModule } from "./modules/saved-views";
+import { CapabilitySurfaceModule } from "./modules/capability/surface-diff";
+import { CronGovernanceModule } from "./modules/scheduler/cron-governance";
+import { ToolSearchMicrocompactModule } from "./modules/agent/tool-search-microcompact";
+import { SafetyClassifiersModule } from "./modules/agent/safety-classifiers";
+import { AiDefaultsCascadeModule } from "./modules/ai-defaults-cascade";
+// Wave 56：事件作战室与复盘、自动化 Runbook 套件、出站 Webhook Outbox 与熔断 SLO、
+// 知识库新鲜度雷达、多作用域 AI 预算护栏、Prompt Cache 前缀分析、上下文预算置顶、
+// 跨任务依赖 DAG 影响半径、数字员工技能矩阵与单点风险、工具调用沙箱演练、
+// 多 Provider 故障演练与帕累托前沿（零循环依赖）。
+import { IncidentWarRoomModule } from "./modules/incident-war-room";
+import { RunbookPacksModule } from "./modules/runbook-packs";
+import { WebhookOutboxModule } from "./modules/webhook-outbox";
+import { KbWatchModule } from "./modules/kb-watch";
+import { QuotaGuardrailsModule } from "./modules/quota-guardrails";
+import { PromptCacheAdvisorModule } from "./modules/llm-gateway/prompt-cache-advisor";
+import { ContextPinsModule } from "./modules/agent/context-pins";
+import { DependencyDagModule } from "./modules/scheduler/dependency-dag";
+import { EmployeeSkillMatrixModule } from "./modules/employee/skill-matrix";
+import { ToolReplaySandboxModule } from "./modules/agent/tool-replay-sandbox";
+import { FallbackSimulatorModule } from "./modules/llm-gateway/fallback-simulator";
+// Wave 57：受控虚拟 MCP Hub、多数字员工结构化圆桌会议室、外部问题源自动排查与受控回写、
+// 自主目标执行控制器、入站认证邮件（IMAP）触发器、可编程工具调用（PTC）只读沙箱、
+// 主动深度记忆召回侧车、知识库多文件批量入库与目录树、Plan-to-Crew 协作派发与探索图注脚（零循环依赖）。
+import { McpHubModule } from "./modules/mcp-hub/mcp-hub.module";
+import { EmployeeRoundtableModule } from "./modules/employee-roundtable";
+import { SourceInvestigationsModule } from "./modules/source-investigations";
+import { GoalControllerModule } from "./modules/agent/goal-controller/goal-controller.module";
+import { InboundEmailModule } from "./modules/inbound-email";
+import { AgentPtcModule } from "./modules/agent/ptc";
+import { ActiveMemoryRecallModule } from "./modules/memory/active-recall";
+import { KbBatchModule } from "./modules/knowledge-base/batch-upload";
+import { PlanCrewMindMapModule } from "./modules/agent/plan-crew-mindmap/plan-crew-mindmap.module";
+// Wave 58：IM 作战室防抖与审批卡片、GenAI OTel 追踪、数字员工 24x7 排班与交接简报、
+// LLM 凭据池与订阅配额路由、SOP 配方模板、事件驱动自动化规则引擎、
+// 出站防火墙与零信任 DLP、记忆结晶器与过期归档、会话执行火焰图剖析器（零循环依赖；
+// BE-9 GroundingVerifierModule 已挂入 KbRetrievalModule，BE-11 ConfigDrift 已挂入 HealthModule）。
+import { ImWarRoomModule } from "./modules/im-warroom";
+import { GenAiOtelModule } from "./modules/metrics/genai-otel/genai-otel.module";
+import { ShiftRosterModule } from "./modules/shift-handover/roster";
+import { CredentialPoolModule } from "./modules/llm-gateway/credential-pool";
+import { SopRecipesModule } from "./modules/sop/recipe-templates";
+import { AutomationRulesModule } from "./modules/automation-rules";
+import { EgressFirewallModule } from "./modules/guardrails/egress-firewall/egress-firewall.module";
+import { MemoryCrystallizerModule } from "./modules/memory-governance/crystallizer/memory-crystallizer.module";
+import { SessionProfilerModule } from "./modules/agent/session-profiler";
 
 @Module({
   imports: [
@@ -154,6 +349,24 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
       ignoreEnvFile: shouldSkipEnvFile(),
       // INFRA-04: Add configuration schema validation
       validationSchema: Joi.object({
+        OAUTH_REFRESH_TTL_DAYS: Joi.number()
+          .integer()
+          .min(1)
+          .max(30)
+          .default(7),
+        A2A_CALLBACK_ALLOW_PRIVATE: Joi.string()
+          .valid("true", "false")
+          .default("false"),
+        EMPLOYEE_TRIGGER_FAILURE_THRESHOLD: Joi.number()
+          .integer()
+          .min(1)
+          .max(20)
+          .default(3),
+        AI_FALLBACK_COOLDOWN_SECONDS: Joi.number()
+          .integer()
+          .min(10)
+          .max(600)
+          .default(60),
         // Application
         NODE_ENV: Joi.string()
           .valid("development", "production", "test")
@@ -896,7 +1109,15 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
 
     AuthModule,
     UsersModule,
+    // 路由优先级：静态路由（executions/compare、schedule-advisor/heatmap、triage）
+    // 必须在 TaskModule（含 GET /tasks/:id 与 /tasks/executions/:execId）之前注册。
+    ExecutionDiffModule,
+    ExecutionTriageModule,
+    ScheduleAdvisorModule,
+    TaskReliabilityModule,
     TaskModule,
+    // 路由优先级：GET /executors/capacity/health 必须在 ExecutorModule（含 GET /:id）之前注册。
+    ExecutorCapacityModule,
     ExecutorModule,
     SchedulerModule,
     NotificationModule,
@@ -925,18 +1146,187 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     ProjectsModule,
     RuntimeModule,
     WorkbenchModule,
+    // 路由优先级：静态路由 /capabilities/surface/* 必须在 CapabilityModule（含 /capabilities/:id）之前注册。
+    CapabilitySurfaceModule,
     CapabilityModule,
+    A2aModule,
+    AppClientsModule,
+    AppAuthorizationsModule,
+    UserCredentialsModule,
+    CapabilitySocialModule,
+    CapabilityInstallationModule,
     ImIdentityModule,
     CapabilityActivationModule,
+    // 路由优先级：POST /employees/:employeeId/preflight、GET /employees/analytics/roi-scorecard 与 GET /employees/skill-matrix 先于 EmployeeModule 注册。
+    EmployeePreflightModule,
+    EmployeeRoiModule,
+    EmployeeSkillMatrixModule,
     EmployeeModule,
     EmployeeLeaseModule,
     EmployeeBudgetModule,
     EmployeeQuotaLayerModule,
     SessionArchiveModule,
+    EmployeeLifecycleModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,
     OrchestrationModule,
+    EmployeeGoalModule,
+    EmployeeDelegationModule,
+    KnowledgeBaseModule,
+    McpClientModule,
+    EmployeeDigestModule,
+    ApprovalCenterModule,
+    AgentAutonomyModule,
+    CompactionModule,
+    AgentCheckpointsModule,
+    AgentTeamTaskModule,
+    KillSwitchModule,
+    AgentTokenMeterModule,
+    AgentAutoResumeModule,
+    AgentSessionQueryModule,
+    SessionTitleModule,
+    SessionTelemetryModule,
+    AgentSessionWorktreeModule,
+    AgentSessionReferenceModule,
+    AgentMindMapModule,
+    WorkspaceInstructionsModule,
+    AgentToolPermissionModule,
+    AgentDeliverablesModule,
+    AgentSessionGoalModule,
+    AgentSpillModule,
+    LiveShareModule,
+    EmployeeWorkScheduleModule,
+    AgentHooksModule,
+    MemoryProvenanceModule,
+    OncallModule,
+    ApprovalImModule,
+    SkillRecommendModule,
+    NotificationPrefsModule,
+    AgentPlanModule,
+    LlmGatewayModule,
+    ChangeLedgerModule,
+    BulkOpsModule,
+    MemoryGovernanceModule,
+    EmployeeDutyModule,
+    AssetTransferModule,
+    RunPresetsModule,
+    MyTodoModule,
+    WorkbenchPinsModule,
+    ApprovalDelegationModule,
+    AgentFeedbackModule,
+    SearchModule,
+    DocReviewModule,
+    PrivacyModule,
+    GuardrailsModule,
+    AgentEvalsModule,
+    ComplianceChecksModule,
+    PersonalAutomationsModule,
+    OperationQualityModule,
+    AccessReviewModule,
+    KbSharesModule,
+    IncidentPostmortemsModule,
+    DataRetentionModule,
+    CostAttributionModule,
+    LoopGuardModule,
+    ExecutorNetworkPolicyModule,
+    KbRetrievalModule,
+    ScimModule,
+    AgentAttachmentsModule,
+    AgentSessionFoldersModule,
+    PromptSnippetsModule,
+    PresenceModule,
+    // 路由优先级：GET /evidence-packs/compliance-posture 必须在 EvidencePacksModule（含 GET /:id）之前注册。
+    CompliancePostureModule,
+    EvidencePacksModule,
+    SessionModelPreferenceModule,
+    EmployeeEnvBindingsModule,
+    InboundTriggersModule,
+    AgentDurableApprovalsModule,
+    SandboxPolicyModule,
+    AskUserModule,
+    AgentDiagnosticsModule,
+    AgentSessionSharesModule,
+    AgentSessionBookmarksModule,
+    AgentArenaModule,
+    OpsBriefingModule,
+    SopDiffModule,
+    OrchestrationRevisionsModule,
+    CredentialImpactModule,
+    CostOptimizerModule,
+    ShiftHandoverModule,
+    GuardrailRedteamModule,
+    MaintenanceWindowsModule,
+    EnvPromotionModule,
+    SessionWorkspaceModule,
+    DeliveryDiagnosticsModule,
+    EmployeeEvolutionModule,
+    PolicyExplainModule,
+    AgentFollowupsModule,
+    ModelPresetsModule,
+    ChangeImpactModule,
+    RuntimeOpsModule,
+    SideQuestionModule,
+    // Wave 53
+    ApprovalEscalationModule,
+    CompactionPreviewModule,
+    PermissionRulesModule,
+    BriefingSchedulesModule,
+    AgentRewindModule,
+    OrchestrationBlackboardModule,
+    // Wave 54
+    OrchestrationBlueprintsModule,
+    EphemeralSessionModule,
+    AgentTopicBusModule,
+    EmployeeShadowModule,
+    ReplayFixtureModule,
+    SessionManifestModule,
+    CapabilityGapRadarModule,
+    OrchestrationSwimlaneModule,
+    // Wave 55（CapabilitySurfaceModule 已在 CapabilityModule 前注册以保障 /capabilities/surface/* 路由优先级）
+    AnthropicMessagesModule,
+    CatalogSyncModule,
+    LlmShadowModule,
+    StepDecisionsModule,
+    ApprovalAutoPolicyModule,
+    SopStepDebugModule,
+    EmployeeActivityReplayModule,
+    SavedViewsModule,
+    CronGovernanceModule,
+    ToolSearchMicrocompactModule,
+    SafetyClassifiersModule,
+    AiDefaultsCascadeModule,
+    // Wave 56（EmployeeSkillMatrixModule 已在 EmployeeModule 前注册以保障 /employees/skill-matrix 路由优先级）
+    IncidentWarRoomModule,
+    RunbookPacksModule,
+    WebhookOutboxModule,
+    KbWatchModule,
+    QuotaGuardrailsModule,
+    PromptCacheAdvisorModule,
+    ContextPinsModule,
+    DependencyDagModule,
+    ToolReplaySandboxModule,
+    FallbackSimulatorModule,
+    // Wave 57（BE-7/BE-8/BE-9 已分别挂入 AiModule / HealthModule / RuntimeOpsModule）
+    McpHubModule,
+    EmployeeRoundtableModule,
+    SourceInvestigationsModule,
+    GoalControllerModule,
+    InboundEmailModule,
+    AgentPtcModule,
+    ActiveMemoryRecallModule,
+    KbBatchModule,
+    PlanCrewMindMapModule,
+    // Wave 58（BE-9 已挂入 KbRetrievalModule；BE-11 已挂入 HealthModule）
+    ImWarRoomModule,
+    GenAiOtelModule,
+    ShiftRosterModule,
+    CredentialPoolModule,
+    SopRecipesModule,
+    AutomationRulesModule,
+    EgressFirewallModule,
+    MemoryCrystallizerModule,
+    SessionProfilerModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

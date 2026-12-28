@@ -173,8 +173,10 @@ async function main() {
           path.join(REPO_ROOT, 'apps', 'executor-node', 'src', 'main.ts'),
           'utf8',
         );
-        const hasBreak = /process\.on\(['"]SIGBREAK['"], \(\) => gracefulShutdown/.test(mainSrc);
-        const hasInt = /process\.on\(['"]SIGINT['"], \(\) => gracefulShutdown/.test(mainSrc);
+        // 兼容两种等价注册形态：`() => gracefulShutdown('SIGBREAK')` 与
+        // `() => { void gracefulShutdown('SIGBREAK'); }`（后者用于显式丢弃 Promise）。
+        const hasBreak = /process\.on\(['"]SIGBREAK['"],\s*\(\)\s*=>\s*\{?\s*(?:void\s+)?gracefulShutdown\(/.test(mainSrc);
+        const hasInt = /process\.on\(['"]SIGINT['"],\s*\(\)\s*=>\s*\{?\s*(?:void\s+)?gracefulShutdown\(/.test(mainSrc);
         ok('①b P-10 SIGBREAK/SIGINT 优雅退出注册（源级回归守卫）',
           hasBreak && hasInt,
           `SIGBREAK=${hasBreak}, SIGINT=${hasInt}`);

@@ -422,6 +422,46 @@ export interface LocalForkSessionInput {
   messageOverride?: string;
 }
 
+/** Wave 57 DESKTOP-1：结构化 Plan Exit 审批入参与回执类型（与主进程同形，不含绝对路径）。 */
+export interface LocalPlanApprovalGrantView {
+  version: 1;
+  planDigest: string;
+  approvedStepIds: string[];
+  skippedStepIds: string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope: {
+    tools: string[];
+    pathPrefixes: string[];
+    maxSideEffects: number;
+  };
+  sessionId?: string;
+  approvedAt: string;
+}
+
+export interface ApproveScopedPlanInput {
+  sessionId: string;
+  steps: ReadonlyArray<{
+    id: string;
+    text: string;
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    estimatedSideEffects?: number;
+  }>;
+  planDigest: string;
+  approvedStepIds: readonly string[];
+  targetMode: 'guarded' | 'full_access';
+  allowedScope?: {
+    tools?: readonly string[];
+    pathPrefixes?: readonly string[];
+    maxSideEffects?: number;
+  };
+}
+
+export interface ApproveScopedPlanResult {
+  grant: LocalPlanApprovalGrantView;
+  session: LocalSession;
+}
+
 export interface LocalAgentBridge {
   listSessions: () => Promise<IpcEnvelope<LocalSessionSummary[]>>;
   /** 可选能力：旧 preload 缺桥时命令中心退回本地 sessions 检索。 */
@@ -435,6 +475,18 @@ export interface LocalAgentBridge {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => Promise<IpcEnvelope<LocalSession>>;
+  /** Wave 57 DESKTOP-1：结构化 Plan Exit 审批（通道 localAgent:approveScopedPlan）。 */
+  approveScopedPlan?: (input: ApproveScopedPlanInput) => Promise<IpcEnvelope<{
+    grant: LocalPlanApprovalGrantView | null;
+    session: LocalSession | null;
+  }>>;
+  /** Wave 57：结构化 localAgent 子命名空间（可选，旧 preload 缺席时优雅降级）。 */
+  localAgent?: {
+    approveScopedPlan?: (input: ApproveScopedPlanInput) => Promise<IpcEnvelope<{
+      grant: LocalPlanApprovalGrantView | null;
+      session: LocalSession | null;
+    }>>;
+  };
   /** R27：会话级思考档位；level 空串/缺省表示清除覆盖。 */
   setSessionThoughtLevel?: (id: string, thoughtLevel?: string) => Promise<IpcEnvelope<LocalSession>>;
   /** 侧栏状态：精确未读 marker / 置顶 / 归档 / 分组 / 排序（可选能力）。 */

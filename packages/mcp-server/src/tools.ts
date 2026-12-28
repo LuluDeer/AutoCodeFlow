@@ -9,9 +9,10 @@
  * 已经搬走的组在 `./tools/*.ts`，这里用 `export ... from` **再导出**，所以
  * `index.ts` 与 5 个 spec 的 `from "../tools"` 一个字都不用改。
  *
- * 已搬出：audit(1) / project(3) / executor(3) / task(21) / deployment(9)。
+ * 已搬出：audit(1) / project(3) / executor(3) / task(21) / deployment(9) /
+ * employee(4) / enterprise(9)。
  * 仍在本文件：application(6) / mutex(4) / observability(3) / sop(6)。
- * 搬迁纪律：`server.tool` 调用块**整块搬移、逐字节不改**（63 个工具的
+ * 搬迁纪律：`server.tool` 调用块**整块搬移、逐字节不改**（76 个工具的
  * name/description/schema 是对外契约，`tool-schema-fidelity.test.ts` 守着）。
  *
  * ⚠️ **application 组已评估、结论是「不拆」** —— 理由写在 `registerApplicationTools`
@@ -36,12 +37,15 @@ import {
   withStructuredToolErrors as withStructuredToolErrorsBase,
 } from "./tools/shared";
 import type { ApiCall } from "./tools/shared";
-import { tierOf } from "./access-policy";
+import { decideAccess, readAccessPolicy, tierOf } from "./access-policy";
+import { boundedSanitizedJsonContent } from "./tools/wave48-diagnostics";
 
 // 共享件的**对外出口保持原路径**（消费方继续 `from "../tools"`），并且**只列拆分前
 // 就已经公开的那 13 个名字** —— 不写 `export *`：否则 `JSON_CONTENT` / `UUID_PATH_ID` /
 // 各 zod 枚举这些内部构件会顺着 "./tools" 漏成公开 API（多出来的出口没人用，
 // 却是往后重构的隐形锁）。
+// 值与类型合并成**一条再导出声明**（`type` 行内修饰符）：13 个名字本来就是同一个
+// 模块的同一组出口，拆成两条声明只会让「一条声明 = 一个出口单元」的计数多算一次。
 export {
   ANALYZE_TIMEOUT_MS,
   DEPLOYMENT_ENV_MAX_KEYS,
@@ -53,13 +57,13 @@ export {
   findRedactionSentinel,
   jsonByteLength,
   utf8ByteLength,
+  type ApiCall, type ToolErrorStructuredContent,
 } from "./tools/shared";
-export type { ApiCall, ToolErrorStructuredContent } from "./tools/shared";
 
 /**
  * R31-E2 注册边界 + N27 按需检索入口。
  *
- * 真实 MCP server 在这里拿到 `tool_search`；既有 register*Tools 的 63 工具面
+ * 真实 MCP server 在这里拿到 `tool_search`；既有 register*Tools 的 76 工具面
  * 不动（tools.test.ts 的 full-surface 断言仍按原集合校验）。handler 读的是
  * SDK 的 `_registeredTools`，即运行时真实工具表，不是测试夹具。
  */
@@ -73,20 +77,33 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
   // ---- tool_search ----------------------------------------------------------
   server.tool(
     "tool_search",
-    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 63 tools into the model context.",
+    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 100 tools into the model context. Each result includes effective access-policy metadata (tier, allowed, and denyReason when blocked); blocked tools are excluded by default unless includeBlocked=true.",
     {
       keyword: z.string().optional().describe("Keyword matched against tool names and descriptions"),
       tags: z.array(z.string()).optional().describe("Optional tags; any matching tag keeps a tool"),
       limit: z.number().int().optional().describe("Maximum results (default 10, max 50)"),
+      includeBlocked: z
+        .boolean()
+        .optional()
+        .describe(
+          "Include tools currently blocked by AUTOCODEFLOW_MCP_READONLY or AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE (default false)",
+        ),
     }, { readOnlyHint: true },
-    async ({ keyword, tags, limit }) => {
+    async ({ keyword, tags, limit, includeBlocked = false }) => {
       const registered = (
         server as unknown as {
           _registeredTools?: Record<string, RegisteredToolLike>;
         }
       )._registeredTools ?? {};
-      const tools: ToolDefinition[] = Object.entries(registered).map(
-        ([name, definition]) => {
+      const policy = readAccessPolicy();
+      const tools: Array<
+        ToolDefinition & {
+          allowed: boolean;
+          tier: ReturnType<typeof tierOf>;
+          denyReason?: string;
+        }
+      > = Object.entries(registered)
+        .map(([name, definition]) => {
           // R35-Q2：access 必须跟权威分级表（TOOL_TIERS via tierOf），不能看
           // annotations.readOnlyHint === false —— 31 个写工具只声明
           // destructiveHint，没有一个声明 readOnlyHint:false，旧判据于是把它们
@@ -97,13 +114,17 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
           const tier = tierOf(name);
           const access = tier === "readonly" ? "read" : "write";
           const domain = tier;
+          const decision = decideAccess(name, tier, policy);
           return {
             name,
             description: definition.description ?? "",
             tags: Array.from(new Set([access, domain].filter(Boolean))),
+            allowed: decision.allowed,
+            tier,
+            ...(decision.allowed ? {} : { denyReason: decision.denyReason }),
           };
-        },
-      );
+        })
+        .filter((tool) => includeBlocked || tool.allowed);
       return JSON_CONTENT(searchTools({ keyword, tags, limit }, tools));
     },
   );
@@ -116,6 +137,14 @@ export { registerAuditTools } from "./tools/audit";
 export { registerExecutorTools } from "./tools/executor";
 export { registerProjectTools } from "./tools/project";
 export { registerTurnaroundTools } from "./tools/turnaround-tools";
+export { registerEmployeeTools } from "./tools/employee";
+export { registerEnterpriseTools } from "./tools/enterprise";
+export { registerWave48DiagnosticTools } from "./tools/wave48-diagnostics";
+export { registerGovernanceTools } from "./tools/governance";
+export { registerWave55EnterpriseTools } from "./tools/wave55-enterprise";
+export { registerWave56EnterpriseTools } from "./tools/wave56-enterprise";
+export { registerWave57EnterpriseTools } from "./tools/wave57-enterprise";
+export { registerWave58EnterpriseTools } from "./tools/wave58-enterprise";
 
 // N27：ToolSearch 纯函数的对外出口；注册块见下方 withStructuredToolErrors 包装。
 import { searchTools, type ToolDefinition } from "./tool-search";
@@ -216,12 +245,12 @@ export function registerTaskTools(server: McpServer, call: ApiCall): void {
  * **假设现在硬拆，收益是什么**（我算过，结论是「只有口径收益」）：最长函数 194 → ~110、
  * `tools.ts` 非注释 726 → ~572 ⇒ 掉到 600 以下 ⇒ 反而**强制删掉基线条目**并把
  * `$ratchet.maxEntries` 从 98 下调到 97。**没有任何一条判据因此变强**（194 本来就在
- * 300 以内），而 63 个工具块 / `EXPECTED_TOOL_COUNT` / 文档分域计数 / `admin-hints`
+ * 300 以内），而 67 个工具块 / `EXPECTED_TOOL_COUNT` / 文档分域计数 / `admin-hints`
  * 的「每个文件 ≥1 个 `server.tool` 注册」全是新增的搬迁风险面。
  *
  * ⚠️ 写本段头注时踩过的坑：注释里**不能出现 `server.tool` 的完整调用写法**
  * （工具名 + 左括号）—— `scripts/lib/mcp-tool-sources.mjs` 的扫描面自检按它计
- * 63 个工具，注释里多写两次就报「出现 65 次，期望 63 次」⇒ `check-interface-maps`
+ * 67 个工具，注释里多写两次就报「出现 69 次，期望 67 次」⇒ `check-interface-maps`
  * 与 `check-consumer-routes` 直接 exit 1（实测）。要提它请写不带括号的形式。
  *
  * 若要动：先读 `docs/PLAN-CLAIMS.md` 自治优化第 8~12 轮那四条「已知未收口」，
@@ -1095,13 +1124,13 @@ export function registerSopTools(server: McpServer, call: ApiCall): void {
   // ---- agent_session_get ------------------------------------------------------
   server.tool(
     "agent_session_get",
-    "ADMIN only. Get one agent session with its full reasoning steps, tool calls and child sessions — the audit trail for what the agent did and why.",
+    "ADMIN only. Get one agent session with its full reasoning steps, tool calls and child sessions — the audit trail for what the agent did and why. Sensitive fields and URL credentials are redacted and oversized payloads are bounded to 64 KiB.",
     {
       sessionId: UUID_PATH_ID.describe("Agent session ID (UUID)"),
     }, { readOnlyHint: true },
     async ({ sessionId }) => {
       const data = await call<unknown>("GET", `/agent/sessions/${sessionId}`);
-      return JSON_CONTENT(data);
+      return boundedSanitizedJsonContent(data);
     },
   );
 

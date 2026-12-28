@@ -39,7 +39,24 @@ import {
   type EnvironmentReport,
 } from '../agent/perception';
 import { listWorkspaceFiles } from './workspace';
-import { LOCAL_TOOL_PREFLIGHT, runPreflight } from './tool-preflight';
+import {
+  LOCAL_TOOL_PREFLIGHT,
+  runPreflight,
+  type PreflightEditApprovalArgs,
+} from './tool-preflight';
+import {
+  assertActionWithinLocalPlanScope,
+  computeLocalPlanDigest,
+  LocalPlanScopeError,
+  parseLocalPlanStepsFromMarkdown,
+  type LocalPlanApprovalGrant,
+} from './local-plan-exit';
+import {
+  createWorkspaceHooksRuntime,
+  type LocalHookNotice,
+  type LocalSessionStopStatus,
+  type WorkspaceHooksRuntime,
+} from './local-hooks-engine';
 
 export type LocalRunnerEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 export type LocalApprovalDecision = 'granted' | 'denied';
@@ -504,9 +521,10 @@ async function applyMatchedApprovalRule(
   tool: string,
   timestamp: string,
   persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
+  failOnDeny = true,
 ): Promise<LocalApprovalDecision> {
   await persist('approval', (s) => {
-    s.status = matched.decision === 'grant' ? 'running' : 'failed';
+    s.status = matched.decision === 'grant' ? 'running' : (failOnDeny ? 'failed' : 'running');
     const recordStatus = matched.decision === 'grant' ? 'granted' : 'denied';
     const existing = s.approvals.find((a) => a.key === key);
     if (existing) {
@@ -520,7 +538,7 @@ async function applyMatchedApprovalRule(
         scope: matched.scope === 'workspace' ? 'workspace' : 'session',
       });
     }
-    if (matched.decision === 'deny') s.error = '用户拒绝执行试跑';
+    if (matched.decision === 'deny' && failOnDeny) s.error = '用户拒绝执行试跑';
   });
   // 规则表用 grant/deny 落盘，gate 的两态语义用 granted/denied —— 此处映射。
   return matched.decision === 'grant' ? 'granted' : 'denied';
@@ -579,6 +597,11 @@ async function preflightForPlan(
   sop: SopPayload,
   persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
   timestamp: () => string,
+  policy: {
+    allowEdit: boolean;
+    approveEdit?: (args: PreflightEditApprovalArgs) => Promise<boolean>;
+    postToolUse?: (output: string) => Promise<string> | string;
+  },
 ): Promise<string[]> {
   const record = async (
     error: string | undefined,
@@ -623,8 +646,15 @@ async function preflightForPlan(
       root,
       files: listWorkspaceFiles(root),
       signal: deps.signal,
+      allowEdit: policy.allowEdit,
+      ...(policy.approveEdit ? { approveEdit: policy.approveEdit } : {}),
     });
-    if (result.context) sop.bodyMarkdown += `\n## 工作区预检（只读）\n${result.context}`;
+    if (result.context) {
+      const safeContext = policy.postToolUse
+        ? await policy.postToolUse(result.context)
+        : result.context;
+      sop.bodyMarkdown += `\n## 工作区预检（只读）\n${safeContext}`;
+    }
     await record(result.error, result.readFiles, result.toolCalls, takeUsage());
     if (result.changes?.length) await recordChanges(result.changes);
     return result.editedPaths;
@@ -725,6 +755,22 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   if ((first.runEpoch ?? 0) !== expectedEpoch) throw new AbortError();
 
   const permissionMode = resolveSessionPermissionMode(session.permissionMode);
+  // Wave 58 DESKTOP-2：工作区声明式 Hooks 运行时（无 .acf/hooks.json 时零额外开销 no-op）。
+  const hooksRuntime: WorkspaceHooksRuntime | null = session.workspaceRoot
+    ? createWorkspaceHooksRuntime(session.workspaceRoot)
+    : null;
+  const hasActiveHooks = (hooksRuntime?.getConfig().rules.length ?? 0) > 0;
+  const emitHookNotices = async (notices: readonly LocalHookNotice[]): Promise<void> => {
+    for (const notice of notices) {
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'system',
+          summary: sanitizeToolText(`[hook:${notice.event}] ${notice.ruleName || notice.ruleId}`, 300),
+          detail: sanitizeToolText(notice.message, 2_000),
+        }, timestamp());
+      });
+    }
+  };
   const sop = deps.sop ?? buildLocalSop(session);
   if (permissionMode === 'plan' && !sop.bodyMarkdown.includes('只读规划约束（plan 模式）')) {
     sop.bodyMarkdown += `\n\n${PLAN_MODE_CONSTRAINT}`;
@@ -794,6 +840,90 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   /** 预检 edit 已写盘的文件；trialRun 包装据此过滤 candidate.files，防整文件覆盖。 */
   let editedPaths: string[] = [];
   let appliedMessages = 0;
+  const preRunMaxStepSeq = (session?.steps ?? []).reduce((max, step) => Math.max(max, step.seq), 0);
+  const readGrantSideEffectsUsed = (grant: LocalPlanApprovalGrant | undefined): number => (
+    typeof grant?.sideEffectsUsed === 'number'
+      && Number.isInteger(grant.sideEffectsUsed)
+      && grant.sideEffectsUsed >= 0
+      ? grant.sideEffectsUsed
+      : 0
+  );
+  let planGrantSideEffectsUsed = readGrantSideEffectsUsed(session?.activePlanGrant);
+  const activePlanGrantOf = (): LocalPlanApprovalGrant | undefined => session?.activePlanGrant;
+  const resolveExpectedPlanDigest = (grant: LocalPlanApprovalGrant): string => {
+    const allPlanSteps = (session?.steps ?? []).filter((step) => step.kind === 'plan');
+    if (allPlanSteps.length === 0) return grant.planDigest;
+    const approvedMs = Date.parse(grant.approvedAt);
+    let candidatePlanSteps = Number.isFinite(approvedMs)
+      ? allPlanSteps.filter((step) => {
+        const stepMs = Date.parse(step.timestamp);
+        return Number.isFinite(stepMs) && stepMs <= approvedMs;
+      })
+      : [];
+    if (candidatePlanSteps.length === 0) {
+      candidatePlanSteps = allPlanSteps.filter((step) => step.seq <= preRunMaxStepSeq);
+    }
+    const parsed = candidatePlanSteps.flatMap((step) =>
+      parseLocalPlanStepsFromMarkdown(step.detail ?? step.summary),
+    );
+    if (parsed.length === 0) return grant.planDigest;
+    return computeLocalPlanDigest(parsed);
+  };
+  const consumePlanGrantSideEffect = async (): Promise<void> => {
+    const grant = activePlanGrantOf();
+    if (!grant) return;
+    const nextUsed = Math.max(planGrantSideEffectsUsed, readGrantSideEffectsUsed(grant)) + 1;
+    planGrantSideEffectsUsed = nextUsed;
+    await persist('status', (s) => {
+      if (s.activePlanGrant) {
+        s.activePlanGrant.sideEffectsUsed = nextUsed;
+      }
+    });
+  };
+  const checkActivePlanScope = (action: {
+    tool: string;
+    path?: string;
+    paths?: string[];
+    sideEffect?: boolean;
+  }): { ok: true } | { ok: false; error: LocalPlanScopeError } => {
+    const grant = activePlanGrantOf();
+    if (!grant) return { ok: true };
+    try {
+      const expectedPlanDigest = resolveExpectedPlanDigest(grant);
+      const currentUsed = Math.max(planGrantSideEffectsUsed, readGrantSideEffectsUsed(grant));
+      assertActionWithinLocalPlanScope(grant, {
+        ...action,
+        planDigest: expectedPlanDigest,
+        sessionId,
+        sideEffectsUsed: currentUsed,
+      });
+      return { ok: true };
+    } catch (err: unknown) {
+      if (err instanceof LocalPlanScopeError) {
+        return { ok: false, error: err };
+      }
+      return {
+        ok: false,
+        error: new LocalPlanScopeError(
+          'invalid_grant',
+          err instanceof Error ? err.message : String(err),
+        ),
+      };
+    }
+  };
+  const extractCandidateFilePaths = (candidate: string): string[] => {
+    const obj = extractJsonObject(candidate);
+    if (!obj || !Array.isArray(obj.files)) return [];
+    const paths: string[] = [];
+    for (const item of obj.files) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.path === 'string' && rec.path.trim()) {
+        paths.push(rec.path.trim());
+      }
+    }
+    return paths;
+  };
   const flushInjected = (): void => {
     const injected = deps.injectedMessages ?? [];
     while (appliedMessages < injected.length) {
@@ -808,15 +938,19 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     key: string,
     detail: string,
     tool: string,
+    failOnDeny = true,
+    options?: { bypassSavedRules?: boolean },
   ): Promise<LocalApprovalDecision> => {
     const gate = deps.gate ?? new LocalApprovalGate();
-    const current = await deps.store.get(sessionId);
-    const sessionRules: LocalApprovalRule[] = current?.approvalRules ?? [];
-    const workspaceRules = await deps.store.getWorkspaceApprovalRules?.(current?.workspaceRoot) ?? [];
-    const matched = sessionRules.find((r) => r.tool === tool)
-      ?? workspaceRules.find((r) => r.tool === tool);
-    if (matched) {
-      return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist);
+    if (options?.bypassSavedRules !== true) {
+      const current = await deps.store.get(sessionId);
+      const sessionRules: LocalApprovalRule[] = current?.approvalRules ?? [];
+      const workspaceRules = await deps.store.getWorkspaceApprovalRules?.(current?.workspaceRoot) ?? [];
+      const matched = sessionRules.find((r) => r.tool === tool)
+        ?? workspaceRules.find((r) => r.tool === tool);
+      if (matched) {
+        return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist, failOnDeny);
+      }
     }
     let approval: LocalApproval | null = null;
     const wait = gate.request(sessionId, key, (created) => { approval = created; }, tool);
@@ -846,7 +980,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       await persist('approval', (s) => {
         const record = s.approvals.find((a) => a.key === key);
         if (record) record.status = decision;
-        if (decision === 'granted') s.status = 'running';
+        if (decision === 'granted' || !failOnDeny) s.status = 'running';
         else {
           s.status = 'failed';
           s.error = '用户拒绝执行试跑';
@@ -866,9 +1000,125 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         const preflightLlm = permissionMode === 'plan'
           ? wrapPlanModePreflightLlm(trackedLlm)
           : trackedLlm;
+        const allowPreflightEdit = permissionMode !== 'plan';
+        let preflightEditSeq = 0;
+        const needsPreflightApproval =
+          (permissionMode === 'guarded' && deps.approvalRequired !== false)
+          || Boolean(activePlanGrantOf())
+          || hasActiveHooks;
+        const approvePreflightEdit = needsPreflightApproval
+          ? async (args: PreflightEditApprovalArgs): Promise<boolean> => {
+            preflightEditSeq += 1;
+            const rawPath = typeof args.path === 'string' ? args.path.trim() : '';
+            const target = rawPath ? sanitizeToolText(rawPath, 200) : '(未指定文件)';
+            let hookRequiresApprovalReason: string | undefined;
+            if (hasActiveHooks && hooksRuntime) {
+              const hookPre = hooksRuntime.evaluatePreToolUse({
+                toolName: 'local.edit',
+                ...(rawPath ? { path: rawPath } : {}),
+                args,
+              });
+              if (hookPre.notices.length > 0) await emitHookNotices(hookPre.notices);
+              if (hookPre.denied) {
+                await persist('step', (s) => {
+                  appendStep(s, {
+                    kind: 'system',
+                    summary: `工作区 Hook 已拦截预检修改：${target}`,
+                    detail: sanitizeToolText(hookPre.reason ?? 'denied by workspace hook', 2_000),
+                  }, timestamp());
+                });
+                return false;
+              }
+              if (hookPre.requiresApproval) {
+                hookRequiresApprovalReason = hookPre.reason ?? 'approval required by workspace hook';
+              }
+            }
+            const scopeCheck = checkActivePlanScope({
+              tool: 'local.edit',
+              ...(rawPath ? { path: rawPath } : {}),
+              sideEffect: true,
+            });
+            if (!scopeCheck.ok) {
+              await persist('step', (s) => {
+                appendStep(s, {
+                  kind: 'system',
+                  summary: `已拦截计划范围外的预检修改（${scopeCheck.error.code}）`,
+                  detail: sanitizeToolText(scopeCheck.error.message, 2_000),
+                }, timestamp());
+              });
+              if (permissionMode === 'guarded' && deps.approvalRequired !== false) {
+                const decision = await requestApproval(
+                  `preflight-edit-scope-${preflightEditSeq}`,
+                  `超出已批准计划范围（${scopeCheck.error.code}），预检请求修改工作区文件：${target}`,
+                  LOCAL_TOOL_PREFLIGHT,
+                  false,
+                  { bypassSavedRules: true },
+                );
+                if (decision === 'granted') {
+                  await consumePlanGrantSideEffect();
+                  return true;
+                }
+                return false;
+              }
+              return false;
+            }
+            if (hookRequiresApprovalReason) {
+              const decision = await requestApproval(
+                `preflight-edit-hook-${preflightEditSeq}`,
+                `工作区 Hook 要求审批（${sanitizeToolText(hookRequiresApprovalReason, 240)}），预检请求修改工作区文件：${target}`,
+                LOCAL_TOOL_PREFLIGHT,
+                false,
+                { bypassSavedRules: true },
+              );
+              if (decision === 'granted') {
+                await consumePlanGrantSideEffect();
+                return true;
+              }
+              return false;
+            }
+            if (permissionMode === 'guarded' && deps.approvalRequired !== false) {
+              const decision = await requestApproval(
+                `preflight-edit-${preflightEditSeq}`,
+                `预检请求直接修改工作区文件：${target}`,
+                LOCAL_TOOL_PREFLIGHT,
+                false,
+              );
+              if (decision === 'granted') {
+                await consumePlanGrantSideEffect();
+                return true;
+              }
+              return false;
+            }
+            await consumePlanGrantSideEffect();
+            return true;
+          }
+          : undefined;
         editedPaths = await preflightForPlan(
-          deps, preflightLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
+          deps,
+          preflightLlm,
+          takeUsage,
+          runtimeDeps.workspaceRoot,
+          sop,
+          persist,
+          timestamp,
+          {
+            allowEdit: allowPreflightEdit,
+            ...(approvePreflightEdit ? { approveEdit: approvePreflightEdit } : {}),
+            ...(hasActiveHooks && hooksRuntime
+              ? {
+                postToolUse: async (output: string): Promise<string> => {
+                  const postRes = hooksRuntime.evaluatePostToolUse({
+                    toolName: LOCAL_TOOL_PREFLIGHT,
+                    output,
+                  });
+                  if (postRes.notices.length > 0) await emitHookNotices(postRes.notices);
+                  return postRes.output;
+                },
+              }
+              : {}),
+          },
         );
+        if (signal?.aborted) throw new AbortError();
       }
       const candidate = await base.plan(input);
       const usage = takeUsage();
@@ -921,10 +1171,94 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         });
       };
       const currentPermissionMode = resolveSessionPermissionMode(session?.permissionMode);
+      const candidatePaths = extractCandidateFilePaths(input.candidate);
+      const trialTargetPaths = [...new Set([...candidatePaths, ...writtenFiles])];
+      let hookTrialDeniedReason: string | undefined;
+      let hookTrialApprovalReason: string | undefined;
+      if (hasActiveHooks && hooksRuntime) {
+        const pathsToCheck: Array<string | undefined> =
+          trialTargetPaths.length > 0 ? trialTargetPaths : [undefined];
+        const hookPreNotices: LocalHookNotice[] = [];
+        for (const candidatePath of pathsToCheck) {
+          const hookPre = hooksRuntime.evaluatePreToolUse({
+            toolName: LOCAL_TOOL_TRIAL,
+            ...(candidatePath ? { path: candidatePath } : {}),
+            argsText: input.candidate.slice(0, 16 * 1024),
+          });
+          for (const notice of hookPre.notices) {
+            if (hookPreNotices.length < 16 && !hookPreNotices.some((x) => x.ruleId === notice.ruleId)) {
+              hookPreNotices.push(notice);
+            }
+          }
+          if (hookPre.denied && !hookTrialDeniedReason) {
+            hookTrialDeniedReason = hookPre.reason ?? 'denied by workspace hook';
+          } else if (hookPre.requiresApproval && !hookTrialApprovalReason) {
+            hookTrialApprovalReason = hookPre.reason ?? 'approval required by workspace hook';
+          }
+        }
+        if (hookPreNotices.length > 0) await emitHookNotices(hookPreNotices);
+      }
+      if (hookTrialDeniedReason) {
+        const deniedMsg = sanitizeToolText(`工作区 Hook 已拦截试跑：${hookTrialDeniedReason}`, 2_000);
+        await finishTool('error', deniedMsg, deniedMsg);
+        throw new Error(deniedMsg);
+      }
+      const trialScopeCheck = checkActivePlanScope({
+        tool: LOCAL_TOOL_TRIAL,
+        ...(candidatePaths.length > 0 ? { paths: candidatePaths } : {}),
+        sideEffect: true,
+      });
+      if (!trialScopeCheck.ok) {
+        const scopeReason = sanitizeToolText(
+          `超出已批准计划范围（${trialScopeCheck.error.code}）：${trialScopeCheck.error.message}`,
+          2_000,
+        );
+        if (currentPermissionMode === 'guarded' && deps.approvalRequired !== false) {
+          const decision = await requestApproval(
+            `trial-scope-${input.iteration}`,
+            `${scopeReason}\n第 ${input.iteration} 轮候选：${input.candidate.slice(0, 400)}`,
+            LOCAL_TOOL_TRIAL,
+            true,
+            { bypassSavedRules: true },
+          );
+          if (decision === 'denied') {
+            await persist('step', (s) => {
+              const target = s.steps.find((x) => x.seq === toolStepSeq);
+              if (target?.toolPart) target.toolPart.status = 'error';
+            });
+            if (signal?.aborted) throw new AbortError();
+            throw new Error('用户拒绝执行试跑');
+          }
+          await persist('status', (s) => { s.status = 'running'; });
+        } else {
+          await finishTool('error', scopeReason, scopeReason);
+          throw new Error(scopeReason);
+        }
+      }
+      let trialHookApproved = false;
+      if (hookTrialApprovalReason) {
+        const decision = await requestApproval(
+          `trial-hook-${input.iteration}`,
+          `工作区 Hook 要求审批（${sanitizeToolText(hookTrialApprovalReason, 240)}）\n第 ${input.iteration} 轮候选：${input.candidate.slice(0, 400)}`,
+          LOCAL_TOOL_TRIAL,
+          true,
+          { bypassSavedRules: true },
+        );
+        if (decision === 'denied') {
+          await persist('step', (s) => {
+            const target = s.steps.find((x) => x.seq === toolStepSeq);
+            if (target?.toolPart) target.toolPart.status = 'error';
+          });
+          if (signal?.aborted) throw new AbortError();
+          throw new Error('用户拒绝执行试跑');
+        }
+        trialHookApproved = true;
+        await persist('status', (s) => { s.status = 'running'; });
+      }
       const effectiveApprovalRequired = currentPermissionMode === 'full_access'
         ? false
         : deps.approvalRequired !== false;
-      if (effectiveApprovalRequired) {
+      if (trialScopeCheck.ok && !trialHookApproved && effectiveApprovalRequired) {
         const key = `trial-${input.iteration}`;
         const decision = await requestApproval(
           key,
@@ -946,6 +1280,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         await finishTool('error', '用户取消');
         throw new AbortError();
       }
+      await consumePlanGrantSideEffect();
       // 仲裁只改 JSON candidate.files；纯文本方案原样透传。
       const candidate = arbitrateEditedFiles(input.candidate, editedPaths);
       let trial: TrialOutcome;
@@ -956,6 +1291,33 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       } catch (err) {
         await finishTool('error', err instanceof Error ? err.message : String(err));
         throw err;
+      }
+      if (hasActiveHooks && hooksRuntime && typeof trial.output === 'string') {
+        const postPaths: Array<string | undefined> =
+          trialTargetPaths.length > 0 ? trialTargetPaths : [undefined];
+        let nextOutput = trial.output;
+        let anyRedacted = false;
+        const postNotices: LocalHookNotice[] = [];
+        for (const postPath of postPaths) {
+          const postTrial = hooksRuntime.evaluatePostToolUse({
+            toolName: LOCAL_TOOL_TRIAL,
+            ...(postPath ? { path: postPath } : {}),
+            output: nextOutput,
+          });
+          if (postTrial.redacted) {
+            nextOutput = postTrial.output;
+            anyRedacted = true;
+          }
+          for (const notice of postTrial.notices) {
+            if (postNotices.length < 16 && !postNotices.some((x) => x.ruleId === notice.ruleId)) {
+              postNotices.push(notice);
+            }
+          }
+        }
+        if (postNotices.length > 0) await emitHookNotices(postNotices);
+        if (anyRedacted) {
+          trial = { ...trial, output: nextOutput };
+        }
       }
       await finishTool(
         trial.ok ? 'ok' : 'error',
@@ -1023,6 +1385,19 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       : succeeded
         ? undefined
         : result.stopMessage || result.pendingQuestion || `本地循环结束：${result.outcome}`;
+    if (hasActiveHooks && hooksRuntime) {
+      try {
+        const stopStatus: LocalSessionStopStatus = cancelled ? 'aborted' : succeeded ? 'succeeded' : 'failed';
+        const stopRes = hooksRuntime.evaluateOnSessionStop({
+          sessionId,
+          status: stopStatus,
+          ...(error ? { summary: error } : {}),
+        });
+        if (stopRes.notices.length > 0) await emitHookNotices(stopRes.notices);
+      } catch {
+        /* hook notice failure never blocks terminal session state */
+      }
+    }
     // 结论只从已经落盘的事实归纳，不额外调 LLM（不增加 relay 成本/失败面）。
     return await persist(succeeded ? 'done' : cancelled ? 'status' : 'error', (s) => {
       s.status = status;
@@ -1039,6 +1414,19 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     const message = err instanceof Error ? err.message : String(err);
     const status: LocalSessionStatus = cancelled ? 'cancelled' : 'failed';
     const error = cancelled ? '用户取消' : message.slice(0, 4_000);
+    if (hasActiveHooks && hooksRuntime) {
+      try {
+        const stopStatus: LocalSessionStopStatus = cancelled ? 'aborted' : 'failed';
+        const stopRes = hooksRuntime.evaluateOnSessionStop({
+          sessionId,
+          status: stopStatus,
+          summary: error,
+        });
+        if (stopRes.notices.length > 0) await emitHookNotices(stopRes.notices);
+      } catch {
+        /* hook notice failure never blocks terminal session state */
+      }
+    }
     return await persist(cancelled ? 'status' : 'error', (s) => {
       s.status = status;
       s.error = error;

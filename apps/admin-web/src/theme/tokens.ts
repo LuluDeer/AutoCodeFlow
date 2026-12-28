@@ -1,15 +1,11 @@
 /**
- * UI-01：设计系统令牌——单一常量源（design-system/autocodeflow/MASTER.md 的
- * 程序化镜像）。antd ConfigProvider token 与 index.css 的 CSS 变量均从本文件
- * 消费，防止两处手写漂移。
- *
- * 主题分面：MASTER.md 定义的是暗色 OLED dashboard 色板；亮色主题复用同一套
- * 强调色/字体/间距，仅背景/前景/边框三面切换为可读亮色（对比度 ≥4.5:1）。
+ * antd 主题令牌。实心动作、交互文字、状态与品牌各自独立；CSS 镜像在
+ * styles/acf-tokens.css，由颜色契约校验两边的一致性。
  */
 
 /** MASTER.md §Color Palette 原值（暗色面） */
 export const DESIGN_TOKENS = {
-  /** Accent/CTA #22C55E——antd colorPrimary 与强调色共源 */
+  /** 品牌标识，不作为交互或正文色。 */
   accent: '#22C55E',
   /** Primary #0F172A（MASTER 语义=深色结构色；亮色主题用作正文文字色） */
   primaryDark: '#0F172A',
@@ -37,14 +33,15 @@ export const LIGHT_TOKENS = {
   muted: '#F1F5F9',
 } as const;
 
-/** 暗色面（MASTER.md 色板） */
+/** 暗色面（统一四级抬升阶梯：画布 #020617 → 主面 #0F172A → 浮层/次级面 #1A1E2F → 细边框 #283548） */
 export const DARK_TOKENS = {
-  background: DESIGN_TOKENS.backgroundDark, // #020617 OLED 画布
-  container: DESIGN_TOKENS.muted, // #1A1E2F 卡片容器
-  border: DESIGN_TOKENS.borderDark, // #334155
+  background: DESIGN_TOKENS.backgroundDark, // #020617 OLED 画布（Tier 0）
+  container: DESIGN_TOKENS.primaryDark, // #0F172A 主卡片容器（Tier 1，与 --acf-color-surface / --cx-surface 同源）
+  elevated: DESIGN_TOKENS.muted, // #1A1E2F 浮层/抬升容器（Tier 2，与 --acf-color-surface-raised / --cx-surface-3 同源）
+  border: '#283548', // Tier 3 柔和结构边框（与 --acf-color-border / --cx-border 同源）
   text: DESIGN_TOKENS.foregroundOnDark, // #F8FAFC
   textSecondary: '#94A3B8',
-  muted: '#0F172A',
+  muted: DESIGN_TOKENS.muted, // #1A1E2F 次级/嵌套容器（Tier 2，消除旧版 container/muted 倒置）
 } as const;
 
 /** MASTER.md §Typography——Fira Code=代码/日志/等宽，Fira Sans=正文 */
@@ -87,11 +84,11 @@ export const LAYOUT_TOKENS = {
 /**
  * 卡片圆角（px）。
  *
- * 卡片圆角统一走容器档 `--acf-radius-lg`(14px)：acf-components.css 的
- * `.ant-card` 以 `!important` 落到 14，本常量镜像同一值，避免组件令牌与
- * 样式层各写一套。按钮/输入框/选择器等控件走控制档 `--acf-radius-sm`(6px)。
+ * 卡片圆角统一走容器档 `--acf-radius-lg`(12px)，与桌面端 `--radius-card` 及
+ * `--cx-radius` 同源，避免组件令牌与样式层各写一套。按钮/输入框/选择器等常规
+ * 控件走 `--acf-radius-md`(8px)，紧凑控件与标签走 `--acf-radius-sm`(6px)。
  */
-export const CARD_RADIUS = 14;
+export const CARD_RADIUS = 12;
 
 /** MASTER.md §Shadow Depths */
 export const SHADOW_TOKENS = {  sm: '0 1px 2px rgba(0, 0, 0, 0.05)',
@@ -116,7 +113,8 @@ export const SEMANTIC_COLORS = {
 
 /** 图表配色集合（Dashboard 趋势图 / ExecutorDetail 资源趋势共用） */
 export const CHART_COLORS = {
-  success: SEMANTIC_COLORS.success,
+  // SVG 描边/渐变走主题成功色；品牌亮绿在白色图表底上只有 2.28:1。
+  success: 'var(--chart-success-color)',
   failed: SEMANTIC_COLORS.error,
   cpu: SEMANTIC_COLORS.info,
   memory: SEMANTIC_COLORS.purple,
@@ -144,22 +142,13 @@ export const CHART_COLORS = {
 export const BRAND_GRADIENT = 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)';
 
 /**
- * 阶段一设计遗留（设计建议#1）：主操作按钮填充加深档。
- * 品牌绿 #22C55E 上白字仅 2.28:1（< WCAG 2.1 AA SC 1.4.11 正文 4.5:1）。
- * 按钮填充改用 green-700 `#15803d`——白字 5.02:1，亮/暗双主题同源均达标；
- * hover/active 取同色相更深档（白字对比仍 ≥4.5:1）。
- * 品牌绿 `#22C55E` 仍保留在 `DESIGN_TOKENS.accent` / `BRAND_GRADIENT`（Logo、
- * 头像）/ `SEMANTIC_COLORS.success`（状态点）——仅主操作按钮填充加深，不改品牌色相。
- * index.css 的 `.ant-btn-primary` 覆盖块与本处镜像，由
- * `__tests__/primary-button-contrast.ux.test.ts` 双向钉住（值一致 + 实测对比）。
+ * 沿用工作台操作蓝。实心控件双主题同色，三态白字分别为 5.99 / 6.52 / 7.98:1。
+ * 深底上的链接、描边与焦点另用浅蓝，不能把这组深色填充当文字使用。
  */
 export const PRIMARY_BUTTON = {
-  /** 主按钮填充（白字 5.02:1） */
-  bg: '#15803d',
-  /** hover 填充（白字 7.13:1） */
-  hoverBg: '#166534',
-  /** active 填充（白字 9.11:1） */
-  activeBg: '#14532d',
+  bg: '#175cd3',
+  hoverBg: '#155eab',
+  activeBg: '#0f4f9e',
   /** 主按钮文字色（antd colorTextLightSolid，亮/暗面均为白） */
   text: '#FFFFFF',
 } as const;
@@ -187,9 +176,11 @@ export const DANGER_BUTTON = {
  */
 export const SEMANTIC_TEXT = {
   warning: { light: '#b45309', dark: '#fbbf24' },
-  danger: { light: '#dc2626', dark: '#f87171' },
+  danger: { light: '#b42318', dark: '#fca5a5' },
   info: { light: '#2563EB', dark: '#60A5FA' },
-  link: { light: '#15803d', dark: '#4ade80' },
+  link: { light: PRIMARY_BUTTON.bg, dark: '#93c5fd' },
+  linkHover: { light: PRIMARY_BUTTON.hoverBg, dark: '#bfdbfe' },
+  linkActive: { light: PRIMARY_BUTTON.activeBg, dark: '#7aa7ff' },
   success: { light: '#15803d', dark: '#4ade80' },
 } as const;
 

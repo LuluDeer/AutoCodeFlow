@@ -60,6 +60,7 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
     selectedPaths,
   } = props;
   const [dropActive, setDropActive] = useState(false);
+
   const showStop = variant === 'inline' && running;
   const sendTestId = submitTestId ?? 'wb-send';
   const submitBlocked = !canSubmit || Boolean(disabled);
@@ -92,7 +93,7 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
   return (
     <div
       className={cn(
-        'wb-composer rounded-2xl border border-border-subtle bg-elevated p-3 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-md',
+        'wb-composer rounded-2xl border border-border-default bg-elevated px-3 py-2.5 shadow-xs transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-focus-ring has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-focus-ring/15',
         `is-${variant}`,
         dropActive && 'border-accent ring-2 ring-accent/20',
       )}
@@ -104,9 +105,13 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {/* Electron 的原生内容尺寸跟随分栏、字号和窗口宽度重排，不只在文本改变时更新。 */}
       <textarea
         ref={inputRef}
-        className="wb-composer-input w-full resize-none bg-transparent px-1 py-0.5 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
+        className={cn(
+          'wb-composer-input block field-sizing-content w-full resize-none overflow-y-auto bg-transparent px-1.5 py-1 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none focus-visible:shadow-none disabled:opacity-50',
+          variant === 'hero' ? 'min-h-[clamp(58px,10vh,84px)] max-h-[clamp(104px,24vh,200px)]' : 'min-h-[52px] max-h-[180px]',
+        )}
         rows={variant === 'hero' ? 3 : 2}
         data-testid={inputTestId}
         value={value}
@@ -121,8 +126,8 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
           if (!submitBlocked) onSubmit();
         }}
       />
-      <div className="wb-composer-actions mt-2 flex min-w-0 items-center gap-2 border-t border-border-subtle/70 pt-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{footer}</div>
+      <div className="wb-composer-actions mt-1.5 flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 [&>button]:min-w-0">{footer}</div>
         <div className="flex shrink-0 items-center gap-1.5">
           {showStop ? (
             <Button type="button" variant="danger-subtle" size="sm" data-testid={sendTestId} disabled={!canStop} onClick={() => onStop?.()}>
@@ -139,7 +144,7 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
               title={submitLabel ?? messageRenderT('messageRender.send')}
               disabled={submitBlocked}
               onClick={onSubmit}
-              className="h-8 w-8 rounded-full px-0"
+              className="size-[32px] rounded-full px-0 [&_svg]:size-4.5"
             >
               <ArrowUp className="size-4" />
               <span className="sr-only">{submitLabel ?? messageRenderT('messageRender.send')}</span>

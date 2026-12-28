@@ -526,3 +526,79 @@ def test_sandbox_bwrap_argv_order_is_semantic(monkeypatch):
     sep = cmd.index('--')
     assert cmd[sep + 1:] == ['python', 'main.py']
     assert sep == len(cmd) - 3
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='bwrap 仅 Linux')
+def test_sandbox_bwrap_mounts_tmpfs_tmp_before_binds_and_exposes_tmp_interpreter(
+    monkeypatch, tmp_path
+):
+    """P1 regression: --tmpfs /tmp must precede --bind/--ro-bind even when
+    work_dir_root is outside /tmp, and /tmp-resident interpreters must receive
+    --ro-bind so they are not hidden behind PrivateTmp (ENOENT)."""
+    work_root = tmp_path / 'data-tasks'
+    wd = work_root / 'exec-1'
+    wd.mkdir(parents=True)
+    # Use a real directory path outside /tmp for work_dir_root if tmp_path is under /tmp
+    outside_root = Path('/var/lib/acf-test-tasks')
+    outside_wd = outside_root / 'exec-1'
+
+    settings = _Settings(task_sandbox='bwrap')
+    settings.work_dir = str(outside_root)
+    monkeypatch.setattr('sandbox._get_settings', lambda: settings)
+    monkeypatch.setattr('sandbox.shutil.which', lambda _name: '/usr/bin/bwrap')
+
+    tmp_interp_prefix = Path('/tmp/acf-uv-pool/cpython-3.12')
+    tmp_interp_bin = tmp_interp_prefix / 'bin' / 'python3'
+    argv = build_sandbox_cmd([str(tmp_interp_bin), 'main.py'], outside_wd)
+
+    def find_pair(flag, val):
+        for i in range(len(argv) - 1):
+            if argv[i] == flag and argv[i + 1] == val:
+                return i
+        raise AssertionError(f'missing {flag} {val!r} in {argv!r}')
+
+    tmpfs_tmp_idx = find_pair('--tmpfs', '/tmp')
+    tmpfs_work_idx = find_pair('--tmpfs', str(outside_root))
+    bind_wd_idx = find_pair('--bind', str(outside_wd))
+    ro_interp_idx = find_pair('--ro-bind', str(tmp_interp_prefix))
+
+    assert tmpfs_tmp_idx < bind_wd_idx
+    assert tmpfs_work_idx < bind_wd_idx
+    assert tmpfs_tmp_idx < ro_interp_idx
+    assert argv[ro_interp_idx:ro_interp_idx + 3] == [
+        '--ro-bind', str(tmp_interp_prefix), str(tmp_interp_prefix),
+    ]
+
+    # Direct file in /tmp must only --ro-bind that file, never all of /tmp
+    direct_argv = build_sandbox_cmd(['/tmp/python3', 'main.py'], outside_wd)
+    ro_pairs = [
+        (direct_argv[i + 1], direct_argv[i + 2])
+        for i in range(len(direct_argv) - 2)
+        if direct_argv[i] == '--ro-bind'
+    ]
+    assert ('/tmp/python3', '/tmp/python3') in ro_pairs
+    assert ('/tmp', '/tmp') not in ro_pairs
+
+    # Task venv under work_dir_root whose pyvenv.cfg home lives under /tmp
+    # must receive --ro-bind for BOTH the venv and the /tmp base interpreter.
+    venv_dir = work_root / '.venvs' / 'task-99'
+    (venv_dir / 'bin').mkdir(parents=True)
+    venv_py = venv_dir / 'bin' / 'python3'
+    venv_py.write_text('#!/bin/sh\n', encoding='utf-8')
+    (venv_dir / 'pyvenv.cfg').write_text(
+        f'home = {tmp_interp_prefix / "bin"}\n', encoding='utf-8'
+    )
+    settings_real = _Settings(task_sandbox='bwrap')
+    settings_real.work_dir = str(work_root)
+    monkeypatch.setattr('sandbox._get_settings', lambda: settings_real)
+
+    venv_argv = build_sandbox_cmd([str(venv_py), 'main.py'], wd)
+    venv_ro_pairs = [
+        (venv_argv[i + 1], venv_argv[i + 2])
+        for i in range(len(venv_argv) - 2)
+        if venv_argv[i] == '--ro-bind'
+    ]
+    assert (str(venv_dir), str(venv_dir)) in venv_ro_pairs
+    assert (str(tmp_interp_prefix), str(tmp_interp_prefix)) in venv_ro_pairs
+    assert venv_argv.index('--tmpfs') < venv_argv.index('--bind')
+

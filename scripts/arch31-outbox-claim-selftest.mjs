@@ -25,6 +25,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { ensureDatabase } from './pg-provision.lib.mjs';
+import { describeSpawnFailure } from './lib/selftest-hermetic.mjs';
 
 const REPO_ROOT = process.cwd();
 const API_DIR = path.join(REPO_ROOT, 'apps', 'admin-api');
@@ -64,7 +65,7 @@ function ok(name, pass, detail = '') {
   console.log(`${pass ? '✔' : '✘'} ${name}${pass || !detail ? '' : `\n    ${String(detail).slice(0, 700)}`}`);
 }
 const run = (cmd, args, opts = {}) =>
-  spawnSync(cmd, args, { encoding: 'utf8', timeout: 300_000, ...opts });
+  spawnSync(cmd, args, { encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024, ...opts });
 
 /** 从生产源码现取 claim SQL 与常量（不手抄，避免与实现漂移）。 */
 function readClaimSqlFromSource() {
@@ -158,7 +159,7 @@ async function main() {
     },
   });
   ok('空库迁移链真跑通过（event_outbox 就绪）', migrate.status === 0,
-    migrate.stderr || migrate.stdout);
+    describeSpawnFailure(migrate));
   if (migrate.status !== 0) return summary();
 
   const setup = client();

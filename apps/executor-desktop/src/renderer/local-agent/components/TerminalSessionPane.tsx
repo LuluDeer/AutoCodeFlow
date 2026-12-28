@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（TerminalSessionPane@L567 函数体 376 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * S5 工作台可输入终端 UI 底座：textarea 输入 / pre 输出，不引 xterm 等新依赖。
  * bridge 经 typeof 守卫读取；缺桥只显示降级文案，不发 IPC、不崩。
@@ -11,7 +12,7 @@
  *   export default function TerminalSessionPane(props): React.JSX.Element
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, Plus, Square, Trash2, X } from 'lucide-react';
+import { Copy, Layers, Plus, Square, Trash2, X } from 'lucide-react';
 import { Button, IconButton, cn } from '../../ui';
 import {
   appendTerminalHistory, appendTerminalLine, navigateTerminalHistory,
@@ -35,6 +36,14 @@ import {
   TerminalSessionOutputLines, TerminalSessionSearchBar, TerminalSessionSearchToggle,
   useTerminalSessionSearch,
 } from './TerminalSessionSearchBar';
+import {
+  TerminalSendToAgentBar,
+  type TerminalAgentPayload,
+} from './TerminalSendToAgentBar';
+import {
+  TerminalBlockTimelineRail,
+  type TerminalCommandBlockSnapshot,
+} from './TerminalBlockTimelineRail';
 
 interface TerminalDataPayload { sessionId: string; data: string }
 interface TerminalBridge {
@@ -46,6 +55,22 @@ interface TerminalBridge {
   killTerminal?: (sessionId: string) => Promise<unknown>;
   onTerminalData?: (cb: (payload: TerminalDataPayload) => void) => (() => void) | void;
   writeClipboardText?: (text: string) => Promise<unknown>;
+  terminalBlocks?: (sessionId: string) => Promise<{ ok?: boolean; data?: unknown }>;
+  localAgent?: {
+    terminalBlocks?: (sessionId: string) => Promise<{ ok?: boolean; data?: unknown }>;
+  };
+}
+
+function readTerminalBlocksFn(
+  bridge: TerminalBridge | null,
+): ((sessionId: string) => Promise<{ ok?: boolean; data?: unknown }>) | null {
+  if (typeof bridge?.localAgent?.terminalBlocks === 'function') {
+    return bridge.localAgent.terminalBlocks;
+  }
+  if (typeof bridge?.terminalBlocks === 'function') {
+    return bridge.terminalBlocks;
+  }
+  return null;
 }
 
 export interface TerminalSessionPaneProps {
@@ -54,6 +79,7 @@ export interface TerminalSessionPaneProps {
   active: boolean;
   onClose(): void;
   height?: number;
+  onSendToAgent?: (payload: TerminalAgentPayload) => void;
 }
 interface PropsInternal extends TerminalSessionPaneProps {
   /** 仅 selftest 注入；生产走默认单例。 */
@@ -467,6 +493,11 @@ interface TerminalSessionHeaderProps {
   onLineNumbersChange: (value: boolean) => void;
   searchOpen: boolean;
   onToggleSearch: () => void;
+  hasBlocksBridge?: boolean;
+  blocksOpen?: boolean;
+  blockCount?: number;
+  failedBlockCount?: number;
+  onToggleBlocks?: () => void;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string, event?: React.MouseEvent) => void;
   onNewTab: () => void;
@@ -478,27 +509,49 @@ interface TerminalSessionHeaderProps {
 
 function TerminalSessionHeader({
   t, tabs, activeTabId, lineCount, session, workspaceRoot, lineNumbers, onLineNumbersChange, panelId,
-  searchOpen, onToggleSearch, onSelectTab, onCloseTab, onNewTab, onCopyAll, onInterrupt, onClear, onClose,
+  searchOpen, onToggleSearch, hasBlocksBridge, blocksOpen, blockCount = 0, failedBlockCount = 0, onToggleBlocks,
+  onSelectTab, onCloseTab, onNewTab, onCopyAll, onInterrupt, onClear, onClose,
 }: TerminalSessionHeaderProps): React.JSX.Element {
+  const isEn = t('terminal.title') === 'Terminal';
+  const blocksLabel = isEn ? 'Command blocks' : '命令块时间线';
   return (
-    <header className="shrink-0 border-b border-border-subtle px-2 py-1 text-ui-xs text-fg-muted select-none">
+    <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border-subtle px-2 text-ui-xs text-fg-muted select-none">
       <TerminalSessionTabs
         tabs={tabs} activeTabId={activeTabId} lineCount={lineCount} t={t} panelId={panelId}
         onSelect={onSelectTab} onCloseTab={onCloseTab} onNew={onNewTab}
       />
-      <div className="mt-0.5 flex h-7 items-center gap-2">
-        <span className="font-semibold text-fg-primary">{t('terminal.title')}</span>
-        <span data-testid="wb-terminal-cwd" className="min-w-0 truncate font-mono" title={session.cwd ?? workspaceRoot}>
-          {t('terminal.cwd')}: {session.cwd ?? workspaceRoot}
-        </span>
-        <span data-testid="wb-terminal-pid" className="shrink-0 font-mono tabular-nums">
-          {t('terminal.pid')}: {session.pid ?? t('terminal.pid.unknown')}
-        </span>
-        <label className="ml-auto inline-flex shrink-0 items-center gap-1 cursor-pointer">
+      <span className="h-3.5 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
+      <span data-testid="wb-terminal-cwd" className="hidden min-w-0 max-w-[180px] truncate font-mono sm:inline" title={session.cwd ?? workspaceRoot}>
+        {t('terminal.cwd')}: {session.cwd ?? workspaceRoot}
+      </span>
+      <span data-testid="wb-terminal-pid" className="hidden shrink-0 font-mono tabular-nums lg:inline">
+        {t('terminal.pid')}: {session.pid ?? t('terminal.pid.unknown')}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        <label className="inline-flex shrink-0 items-center gap-1 cursor-pointer">
           <input type="checkbox" data-testid="wb-terminal-line-numbers" checked={lineNumbers}
             onChange={(event) => onLineNumbersChange(event.target.checked)} className="size-3" />
-          {t('terminal.lineNumbers')}
+          <span className="hidden md:inline">{t('terminal.lineNumbers')}</span>
         </label>
+        {hasBlocksBridge && onToggleBlocks ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-testid="wb-terminal-blocks-toggle"
+            aria-pressed={blocksOpen}
+            title={blocksLabel}
+            onClick={onToggleBlocks}
+            className={cn(
+              'h-6 gap-1 px-1.5 font-mono transition-colors duration-fast motion-reduce:transition-none',
+              blocksOpen && 'bg-accent-soft text-fg-primary',
+              failedBlockCount > 0 && !blocksOpen && 'text-danger',
+            )}
+          >
+            <Layers className="size-3 shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">{blockCount}</span>
+          </Button>
+        ) : null}
         <IconButton label={t('terminal.copy.all')} title={t('terminal.copy.all')} data-testid="wb-terminal-copy-all"
           size="sm" variant="ghost" disabled={lineCount === 0} onClick={onCopyAll}><Copy aria-hidden="true" /></IconButton>
         <TerminalSessionSearchToggle open={searchOpen} onToggle={onToggleSearch} />
@@ -511,7 +564,7 @@ function TerminalSessionHeader({
 }
 
 export function TerminalSessionPane({
-  sessionId, workspaceRoot, active, onClose, height = 260, registry = defaultRegistry,
+  sessionId, workspaceRoot, active, onClose, height = 260, onSendToAgent, registry = defaultRegistry,
 }: PropsInternal): React.JSX.Element {
   const t = useCallback((k: TerminalTextKey, ...args: (string | number | boolean)[]) => terminalT(k, ...args), []);
   const makeLabel = useCallback((index: number) => t('terminal.tab.label', index), [t]);
@@ -564,9 +617,45 @@ export function TerminalSessionPane({
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [lineNumbers, setLineNumbers] = useState(false);
   const [terminalFontSize, setTerminalFontSize] = useState(loadTerminalFontSize);
+  const [commandBlocks, setCommandBlocks] = useState<TerminalCommandBlockSnapshot[]>([]);
+  const [hasBlocksBridge, setHasBlocksBridge] = useState(false);
+  const [blocksOpen, setBlocksOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => subscribeTerminalFontSize(setTerminalFontSize), []);
+
+  // Wave 58 DESKTOP-3: Safely pull Wave 57 OSC 133 command blocks when bridge is present.
+  const refreshCommandBlocks = useCallback(async (): Promise<void> => {
+    const fetchBlocks = readTerminalBlocksFn(readBridge());
+    if (!fetchBlocks) {
+      setHasBlocksBridge(false);
+      return;
+    }
+    setHasBlocksBridge(true);
+    const tabId = activeTabIdRef.current;
+    const liveId = stateFor(tabId).liveSessionId || tabId;
+    if (!liveId) return;
+    try {
+      const res = await fetchBlocks(liveId);
+      if (!mountedRef.current || activeTabIdRef.current !== tabId) return;
+      if (res && res.ok !== false && Array.isArray(res.data)) {
+        setCommandBlocks(res.data as TerminalCommandBlockSnapshot[]);
+      }
+    } catch {
+      /* keep previous command blocks cleanly if bridge fails transiently */
+    }
+  }, [stateFor]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const fetchBlocks = readTerminalBlocksFn(readBridge());
+    if (!fetchBlocks) {
+      setHasBlocksBridge(false);
+      return undefined;
+    }
+    void refreshCommandBlocks();
+    return undefined;
+  }, [active, activeTab.id, session.liveSessionId, lines.length, refreshCommandBlocks]);
 
   // 命中结果只从「当前 tab 的 lines + 该 tab 的 query/current」派生（hook 内 useMemo）。
   const {
@@ -752,6 +841,16 @@ export function TerminalSessionPane({
 
   const handleClose = useCallback(() => { handleCloseTab(activeTabIdRef.current); }, [handleCloseTab]);
   const terminalPanelId = `wb-terminal-session-${sessionId}-panel`;
+  const failedBlockCount = commandBlocks.filter((block) => block.status === 'failed').length;
+  // Default closed so command blocks rail never auto-steals 288px width; toggleable via header button.
+  const showBlocksRail = hasBlocksBridge && blocksOpen;
+  const handleToggleBlocks = useCallback(() => {
+    setBlocksOpen((prev) => {
+      const next = !prev;
+      if (next) void refreshCommandBlocks();
+      return next;
+    });
+  }, [refreshCommandBlocks]);
 
   return (
     <section data-testid="wb-terminal-session" data-session-id={sessionId} data-active-tab-id={activeTab.id}
@@ -762,7 +861,13 @@ export function TerminalSessionPane({
         t={t} tabs={tabs} activeTabId={activeTab.id} lineCount={lines.length}
         panelId={terminalPanelId} session={session} workspaceRoot={workspaceRoot} lineNumbers={lineNumbers}
         onLineNumbersChange={setLineNumbers} searchOpen={activeSearch.open}
-        onToggleSearch={toggleSearch} onSelectTab={handleSelectTab} onCloseTab={handleCloseTab}
+        onToggleSearch={toggleSearch}
+        hasBlocksBridge={hasBlocksBridge}
+        blocksOpen={showBlocksRail}
+        blockCount={commandBlocks.length}
+        failedBlockCount={failedBlockCount}
+        onToggleBlocks={handleToggleBlocks}
+        onSelectTab={handleSelectTab} onCloseTab={handleCloseTab}
         onNewTab={handleNewTab} onCopyAll={handleCopyAll} onInterrupt={interrupt}
         onClear={handleClear} onClose={handleClose}
       />
@@ -775,25 +880,47 @@ export function TerminalSessionPane({
       ) : null}
       {error ? <p role="alert" data-testid="wb-terminal-error" className="shrink-0 border-b border-border-subtle px-3 py-1 text-ui-xs text-danger">{error}</p> : null}
       <TerminalCopyNotice notice={copyNotice} t={t} />
-      <pre ref={outputRef} data-testid="wb-terminal-output" aria-live="polite" tabIndex={-1}
-        id={terminalPanelId} role="tabpanel"
-        aria-labelledby={`${terminalPanelId}-tab-${activeTab.id}`}
-        style={{ fontSize: `${terminalFontSize}px` }}
-        className={cn('min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all bg-app px-3 py-2', 'font-mono leading-relaxed text-fg-primary')}>
-        {bridgeMissing ? (
-          <span data-testid="wb-terminal-bridge-missing" className="text-warning">{t('terminal.bridge.missing')}</span>
-        ) : lines.length === 0 ? (
-          <span className="text-fg-muted">{t('terminal.noOutput')}</span>
-        ) : (
-          <TerminalSessionOutputLines
-            lines={lines} lineNumbers={lineNumbers} highlight={activeSearch.open}
-            matchIndices={searchMatchIndices} currentIndex={searchResult.currentIndex}
-            query={activeSearch.query} registerMatchNode={registerMatchNode}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <pre ref={outputRef} data-testid="wb-terminal-output" aria-live="polite" tabIndex={-1}
+          id={terminalPanelId} role="tabpanel"
+          aria-labelledby={`${terminalPanelId}-tab-${activeTab.id}`}
+          style={{ fontSize: `${terminalFontSize}px` }}
+          className={cn('min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all bg-app px-3 py-2', 'font-mono leading-relaxed text-fg-primary')}>
+          {bridgeMissing ? (
+            <span data-testid="wb-terminal-bridge-missing" className="text-warning">{t('terminal.bridge.missing')}</span>
+          ) : lines.length === 0 ? (
+            <span className="text-fg-muted">{t('terminal.noOutput')}</span>
+          ) : (
+            <TerminalSessionOutputLines
+              lines={lines} lineNumbers={lineNumbers} highlight={activeSearch.open}
+              matchIndices={searchMatchIndices} currentIndex={searchResult.currentIndex}
+              query={activeSearch.query} registerMatchNode={registerMatchNode}
+            />
+          )}
+        </pre>
+        {showBlocksRail ? (
+          <TerminalBlockTimelineRail
+            blocks={commandBlocks}
+            sessionId={session.liveSessionId ?? activeTab.id}
+            tabLabel={activeTab.label}
+            onRefreshBlocks={() => { void refreshCommandBlocks(); }}
+            onClose={() => {
+              setBlocksOpen(false);
+            }}
+            disabled={bridgeMissing || !active}
+            className="w-72 shrink-0 border-l border-border-subtle"
           />
-        )}
-      </pre>
+        ) : null}
+      </div>
+      <TerminalSendToAgentBar
+        lines={lines}
+        outputRef={outputRef}
+        tabLabel={activeTab.label}
+        onSendToAgent={onSendToAgent}
+        disabled={bridgeMissing || !active}
+      />
       <textarea ref={textareaRef} data-testid="wb-terminal-input" aria-label={t('terminal.placeholder')} placeholder={t('terminal.placeholder')}
-        value={activeTab.draft} disabled={bridgeMissing || !active} spellCheck={false} rows={2}
+        value={activeTab.draft} disabled={bridgeMissing || !active} spellCheck={false} rows={1}
         style={{ fontSize: `${terminalFontSize}px` }}
         onChange={(event) => {
           const value = event.target.value;
@@ -804,7 +931,7 @@ export function TerminalSessionPane({
         // 粘贴走 textarea 原生 onPaste：不 preventDefault、不新增读剪贴板 IPC，value 仍由 onChange 接管。
         onPaste={() => { setCopyNotice(null); }}
         onKeyDown={handleKeyDown}
-        className="shrink-0 resize-none border-t border-border-subtle bg-surface px-3 py-2 font-mono text-fg-primary outline-none placeholder:text-fg-subtle focus:border-border-default" />
+        className="shrink-0 resize-none border-t border-border-subtle bg-surface px-3 py-1.5 font-mono text-fg-primary outline-none placeholder:text-fg-subtle focus:border-border-default" />
     </section>
   );
 }

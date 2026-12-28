@@ -168,12 +168,12 @@ function eq(actual, expected, message) {
     '../../ui': ui,
     'lucide-react': createLucideStub(createElement),
     '../texts': { lt: T },
-    '../texts-workspace': { tWs: T },
     '../texts-session': { tSession: T },
     './shared': sharedStub,
   });
   const landing = loadTsModule(resolve(here, 'components', 'WorkbenchLanding.tsx'), {
     react,
+    '../../i18n': { getRendererLocale: () => 'zh' },
     '../../ui': ui,
     'lucide-react': createLucideStub(createElement),
     '../texts': { lt: T },
@@ -199,7 +199,6 @@ function eq(actual, expected, message) {
     models: [{ id: 'local', model: 'chat-model', label: 'Dev' }], model: 'local', onModelChange() {},
     workspace: '/work/review', recentWorkspaces: [], onUseRecent() {}, onPick() {},
     execOff: false, onEnableExec() {}, relayReady: false, relayHint: null,
-    advancedGoal: '', onAdvancedGoalChange() {}, onAdvancedCreate() {}, canAdvancedCreate: false,
     onOpenConfig() {},
   };
   const now = Date.now();
@@ -215,6 +214,13 @@ function eq(actual, expected, message) {
   const tree = landing({ ...baseLanding, recentSessions: sessions, onSelectRecent: (id) => { picked = id; } });
 
   eq(byTestId(tree, 'wb-empty-stage').length, 1, '草稿页根节点保留');
+  eq(byTestId(tree, 'wb-landing-more').length, 0, '回访无重复表单');
+  // 本文件是浅渲染；子组件展开与真实回调由 first-run-workbench.selftest 覆盖。
+  const composers = nodesOf(tree).filter((n) => n.type === 'WorkbenchComposerStub');
+  eq(composers.length, 1, '回访仅保留一个任务输入区');
+  eq(composers[0].props.inputTestId, 'wb-start-input', '唯一任务输入区使用主输入框');
+  eq(nodesOf(tree).filter((n) => n.type === 'WorkspacePicker').length, 1, '主输入区保留工作区选择器');
+  eq(nodesOf(composers[0].props.footer).filter((n) => n.type === 'ModelPicker').length, 1, '输入区工具栏保留模型选择器');
   eq(byTestId(tree, 'wb-draft-greeting').length, 1, '保留 1 个问候');
   const suggestions = nodesOf(tree).filter((n) => String(n.props?.['data-testid'] || '').startsWith('wb-draft-suggestion-') && n.props?.['data-testid'] !== 'wb-draft-suggestions');
   eq(suggestions.length, 4, '保留 4 个既有建议词');
@@ -242,17 +248,14 @@ function eq(actual, expected, message) {
   eq(picked, 's-new', '点击最近会话回调会话 id');
   eq(byTestId(recentSection[0], 'wb-landing-recent-item-s-del').length, 0, '已删除会话不进入最近会话');
 
-  // 布局预算：问候 → 最近会话 mt-3(12) + 标签 18 + mb-1(4) + 3 行 h-7(28) + 2×gap-1(4)
-  // + pb-3(12) + composer 容器 p-4(16) = 154 ≤ 160。几何最终以真渲染为准。
-  const greetingEntry = walk(tree).find((entry) => entry.node.props?.['data-testid'] === 'wb-draft-greeting');
-  assert.ok(greetingEntry?.parent, '问候外层容器可定位');
-  const regionClass = String(greetingEntry.parent.props?.className || '');
-  ok(regionClass.includes('justify-end'), '有最近会话时问候组贴向 composer（justify-end）');
-  ok(regionClass.includes('pb-3'), '问候区底部内边距 pb-3 在预算内');
-  ok(String(recentSection[0].props?.className || '').includes('mt-3'), '问候与最近会话间距 mt-3');
-  ok(String(items[0].props?.className || '').includes('h-7'), '最近会话行高 h-7（28px）');
-  const gapBudget = 12 + (18 + 4 + 28 * 3 + 4 * 2) + 12 + 16;
-  ok(gapBudget <= 160, `静态空带预算 ${gapBudget}px ≤ 160px`);
+  // 按真实 DOM 顺序检查首次 Tab 流向；历史记录不得再把主输入和示例挤出短窗。
+  const order = nodesOf(tree);
+  const greeting = byTestId(tree, 'wb-draft-greeting')[0];
+  ok(order.indexOf(greeting) < order.indexOf(composers[0]), '问候先于输入框');
+  ok(order.indexOf(composers[0]) < order.indexOf(suggestions[0]), '示例位于输入框下方');
+  ok(order.indexOf(suggestions.at(-1)) < order.indexOf(recentSection[0]), '最近会话位于全部快捷示例之后');
+  ok(items.every((item) => item.props.disabled === false), '回访可直接续聊');
+  ok(greeting.props.className.includes('justify-center'), '回访问候保持居中');
 
   // 无最近会话：保持原居中问候；旧调用不传 props 也不崩。
   slots = [];
@@ -260,7 +263,7 @@ function eq(actual, expected, message) {
   const emptyTree = landing({ ...baseLanding });
   eq(byTestId(emptyTree, 'wb-landing-recent').length, 0, '无会话时不渲染最近会话块');
   const emptyGreeting = walk(emptyTree).find((entry) => entry.node.props?.['data-testid'] === 'wb-draft-greeting');
-  ok(String(emptyGreeting.parent.props?.className || '').includes('justify-center'), '无会话时问候仍居中（首启观感不变）');
+  ok(String(emptyGreeting.node.props?.className || '').includes('justify-center'), '无会话时问候仍居中（首启观感不变）');
 
   // busy 时最近会话不可点（与建议词一致）。
   slots = [];

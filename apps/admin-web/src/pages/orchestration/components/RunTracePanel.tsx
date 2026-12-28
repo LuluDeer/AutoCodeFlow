@@ -2,10 +2,12 @@
  * 运行实例（含 run 级动作及深链节点处置）+ 只读 trace 时间线。错误态与空态严格区分；
  * 所有 span 均来自 GET /orchestration-runs/:id/trace，不写 trace、不重放事件。
  */
-import { useEffect, useRef } from 'react';
-import type { NodeRun, RunDto, RunRow, TraceSpan } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import type { NodeRun, RunDetail, RunRow, TraceSpan } from '../api';
 import { useT } from '../view';
-import { displayDuration, displayTime, isHandleableState } from '../view';
+import { displayDuration, displayTime, isHandleableState, useNowMs } from '../view';
+import { readNodeRunBlockedReason } from '../blockedReason';
+import BlockedReasonNote from './BlockedReasonNote';
 import { RunStateLabel, SpanKindLabel } from './Labels';
 import InterventionActions from './InterventionActions';
 import NodeRunCreate from './NodeRunCreate';
@@ -13,12 +15,15 @@ import { canCreateNodeRun } from './nodeRunCreateForm';
 import RunActions from './RunActions';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
+import WaitingOnPanel from './WaitingOnPanel';
+import RunOverviewDrawer from './RunOverviewDrawer';
 
 interface RunTracePanelProps {
   runs: readonly RunRow[];
   selectedRunId?: string;
   onSelectRun: (id: string) => void;
-  runDetail?: RunDto | null;
+  /** 详情读模型（含 waitingOn / waitingNodes，见 api.ts 的 RunDetail）。 */
+  runDetail?: RunDetail | null;
   spans: readonly TraceSpan[];
   runsLoading?: boolean;
   runsError?: unknown;
@@ -56,9 +61,14 @@ export default function RunTracePanel({
   onRunError,
 }: RunTracePanelProps) {
   const t = useT();
+  const [overviewRunId, setOverviewRunId] = useState<string | null>(null);
 
   const nodeRuns: readonly NodeRun[] = runDetail?.nodeRuns ?? [];
   const handleable = nodeRuns.filter((run) => isHandleableState(run.state));
+  // 有原因才起表：倒计时与「已卡住多久」都要每秒推进，没有原因就不该常驻定时器。
+  const nowMs = useNowMs(
+    nodeRuns.some((run) => readNodeRunBlockedReason(run) !== null),
+  );
   const targetId = nodeIntervention ? highlightedNodeRunId : undefined;
   const target = handleable.find((run) => run.id === targetId && run.runId === selectedRunId);
   const targetRef = useRef<HTMLLIElement>(null);
@@ -128,6 +138,7 @@ export default function RunTracePanel({
               onError={onRunError}
             />
           ) : null}
+          <WaitingOnPanel detail={runDetail} />
           {targetId !== undefined && !target ? (
             <p
               ref={unavailableRef}
@@ -154,6 +165,7 @@ export default function RunTracePanel({
                   <span>{run.nodeId}</span>
                   <RunStateLabel state={run.state} />
                 </div>
+                <BlockedReasonNote nodeRun={run} nowMs={nowMs} />
                 {nodeIntervention && run === target ? (
                   <InterventionActions
                     run={run}
@@ -195,12 +207,28 @@ export default function RunTracePanel({
                 <div className="acf-orch-timeline__meta">
                   <span>{span.spanId}</span>
                   {span.endedAt ? <span>{displayDuration(new Date(span.endedAt).getTime() - new Date(span.startedAt).getTime())}</span> : null}
+                  {span.agentRunId ? (
+                    <button
+                      type="button"
+                      className="acf-orch-run-overview__link"
+                      data-testid="orch-overview-open"
+                      onClick={() => setOverviewRunId(span.agentRunId ?? null)}
+                    >
+                      {t('orch.overview.open')}
+                    </button>
+                  ) : null}
                 </div>
               </li>
             ))}
           </ol>
         )}
       </section>
+
+      <RunOverviewDrawer
+        agentRunId={overviewRunId}
+        open={overviewRunId !== null}
+        onClose={() => setOverviewRunId(null)}
+      />
     </aside>
   );
 }

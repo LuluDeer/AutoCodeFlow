@@ -1,12 +1,14 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（OrchestrationGraphsPage@L38 函数体 340 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * P4-C 编排图列表（ADMIN）：名称/版本/状态/去重键/更新时间；新建弹窗；点击进入详情。
  * 首屏加载、空、错误（含 403）三态严格区分；列表端点未就绪时按 ID 深链仍可用。
  * 刻意只用原生控件 + --acf-* 令牌：新路由引入 antd 会多 3 条首屏 preload。
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { CreateGraphPayload, GraphRow } from './api';
+import type { CrewEmployeeOption } from './orchestrationBlueprintsTypes';
 import { useT, displayTime, errText, getOrchestrationApi, isForbidden } from './view';
 import EscalationPendingPanel from './components/EscalationPendingPanel';
 import { GraphStatusLabel } from './components/Labels';
@@ -23,6 +25,9 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { name: '', version: 1, ownerEmployeeId: '', dedupeKey: '' };
 const PAGE_SIZE = 50;
+const CrewBlueprintWizardModal = lazy(
+  () => import('./components/CrewBlueprintWizardModal'),
+);
 
 interface GraphListResult {
   query: { page: number; refreshKey: number };
@@ -42,6 +47,13 @@ export default function OrchestrationGraphsPage() {
   const [formError, setFormError] = useState('');
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [idInput, setIdInput] = useState('');
+  const [blueprintOpen, setBlueprintOpen] = useState(false);
+  const [blueprintEmployees, setBlueprintEmployees] = useState<CrewEmployeeOption[]>([]);
+  const isEn = Boolean(
+    (globalThis as unknown as { __ACF_I18N__?: { language?: string } }).__ACF_I18N__
+      ?.language?.toLowerCase()
+      .startsWith('en'),
+  );
 
   // 每次请求（包括原页重试）都换一个 query。同页刷新可保留原行，切页不能把旧行挂在新页码下。
   const { page, refreshKey } = query;
@@ -83,6 +95,37 @@ export default function OrchestrationGraphsPage() {
   useEffect(() => () => {
     creating.current = false;
   }, []);
+
+  // 打开蓝图向导时按需拉取在职数字员工列表（失败降级为空数组，允许手动 UUID 绑定）。
+  useEffect(() => {
+    if (!blueprintOpen) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const { employeesApi } = await import('../../api/employees');
+        if (controller.signal.aborted) return;
+        const pageData = await employeesApi.list(
+          { page: 1, pageSize: 100 },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const active: CrewEmployeeOption[] = (pageData.items ?? [])
+          .filter((emp) => emp.status !== 'archived')
+          .map((emp) => ({
+            id: emp.id,
+            name: emp.name,
+            title: emp.title ?? null,
+            status: emp.status ?? null,
+          }));
+        setBlueprintEmployees(active);
+      } catch {
+        if (!controller.signal.aborted) {
+          setBlueprintEmployees([]);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [blueprintOpen]);
 
   const openDetail = (id: string) => navigate(`/orchestration-graphs/${encodeURIComponent(id)}`);
 
@@ -169,6 +212,14 @@ export default function OrchestrationGraphsPage() {
           </button>
           <button type="button" className="acf-btn" data-testid="orch-refresh" onClick={refresh}>
             {t('orch.refresh')}
+          </button>
+          <button
+            type="button"
+            className="acf-btn"
+            data-testid="orch-blueprint-open"
+            onClick={() => setBlueprintOpen(true)}
+          >
+            {isEn ? 'From Blueprint' : '从蓝图创建'}
           </button>
           <button
             type="button"
@@ -307,6 +358,21 @@ export default function OrchestrationGraphsPage() {
           <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         </form>
       </ModalDialog>
+
+      {blueprintOpen ? (
+        <Suspense fallback={null}>
+          <CrewBlueprintWizardModal
+            open={blueprintOpen}
+            employees={blueprintEmployees}
+            onClose={() => setBlueprintOpen(false)}
+            onCreated={(graphId) => {
+              setBlueprintOpen(false);
+              refresh();
+              openDetail(graphId);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

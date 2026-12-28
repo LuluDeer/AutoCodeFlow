@@ -1,4 +1,5 @@
-import { app, BrowserWindow, Menu, dialog, powerMonitor, nativeTheme, ipcMain as electronIpcMain } from 'electron';
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 927 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
+import { app, BrowserWindow, Menu, dialog, powerMonitor, powerSaveBlocker, nativeTheme, ipcMain as electronIpcMain } from 'electron';
 import { ConfigStore } from './config-store';
 import { ExecutorProcess } from './executor-process';
 import { AgentWorkerHandle } from './agent-worker-process';
@@ -17,10 +18,29 @@ import { HeartbeatMonitor } from './heartbeat';
 import { TrayManager } from './tray';
 import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
-import { setLocalSessionAttentionHandler } from './local-agent/ipc';
+import { registerQuickAskIpc } from './quick-ask-ipc';
+import { getQuickAskWindow, setQuickAskResolvedTheme, toggleQuickAskWindow } from './quick-ask-window';
+import {
+  disposeLocalAgentRuntime,
+  selectSafeDialogParentWindow,
+  setLocalAgentDialogParentResolver,
+  setLocalSessionAttentionHandler,
+} from './local-agent/ipc';
+import { PowerHoldManager } from './power-hold';
+import { createQuitGuard } from './quit-guard';
+import { FileWatchTriggerManager } from './local-triggers/file-watch-triggers';
+import { loadPersistedFileWatchRules } from './local-triggers/file-watch-triggers-ipc';
+import { localAgentService } from './local-agent/service';
+import { getDefaultLocalJobRegistry } from './local-agent/job-registry';
+import {
+  activeEmployeeStreamCount,
+  onAllEmployeeStreamsStopped,
+} from './acf-console/employee-stream';
 import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesFromTray } from './updater';
-import { Notifier } from './notifier';
+import { Notifier, type NotifierFocusModeState } from './notifier';
+import { startEmployeeAttentionPolling } from './acf-console/employee-attention-wiring';
+import { startKbFolderSync, stopKbFolderSync } from './acf-console/kb-folder-sync';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
 import { scanRunningCount } from './running-count';
 import { resolveStoredTheme } from './theme-bridge';
@@ -38,6 +58,7 @@ import { resolveRendererIndex } from './window-manager';
 import { readLocalFileSelection, WORKBENCH_EVENT_REPLAY_MAX } from './workbench-window-helpers';
 import { PersonalNodeLifecycle } from './personal-node/lifecycle';
 import { setPersonalNodeManager } from './personal-node/manager';
+import { setEmployeeWindowOpener } from './acf-console/deps';
 import { getActiveContext } from './acf-console/auth';
 import { heartbeatNode, offlineNode, registerPersonalNode } from './personal-node/node-client';
 // FR-09：托盘「打开配置」与 second-instance 共用的主进程判据（纯函数，零 electron 依赖）。
@@ -112,7 +133,14 @@ const crashGuard = createCrashGuard({
   showErrorBox: (title, body) => dialog.showErrorBox(title, body),
   locale: () => resolveTrayLocale(() => app.getLocale(), savedUiLanguage()),
   isQuitting: () => isQuitting,
-  quitApp: () => app.quit(),
+  quitApp: () => {
+    try {
+      quitGuard.markConfirmed();
+    } catch {
+      /* crash before quitGuard construction */
+    }
+    app.quit();
+  },
   forceExit: (code) => process.exit(code),
 });
 process.on('uncaughtException', (err) => crashGuard.handle('uncaughtException', err));
@@ -125,20 +153,148 @@ export const executorProcess = new ExecutorProcess();
 export const heartbeat = new HeartbeatMonitor();
 export const trayManager = new TrayManager();
 export const windowManager = new WindowManager();
+// C12（Wave 29）：把独立窗口入口注入 acf-console（渲染层 IPC 只到这一层）。
+setEmployeeWindowOpener((input) => windowManager.openEmployeeSessionWindow(input));
 // ⑤ 启动首窗底色：读后端镜像 config.theme 解析；system 跟随 nativeTheme 偏好兜底，
 // 避免显式浅/暗用户重启后首窗边框/首绘闪错色。运行中切换走 theme:apply IPC 即时更新。
-windowManager.setResolvedTheme(
-  resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
-);
-// 工作台底色跟随深浅主题（与四页 windowManager.setResolvedTheme 同轨）。
+const initialResolvedTheme = resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors);
+windowManager.setResolvedTheme(initialResolvedTheme);
+setWorkbenchResolvedTheme(initialResolvedTheme);
+setQuickAskResolvedTheme(initialResolvedTheme);
+// 系统主题切换时（配置为 system / 未配置），同步扇出到主窗/向导、独立工作台与 Quick-Ask 浮窗。
 nativeTheme.on('updated', () => {
   if (configStore.get('theme') === 'system' || configStore.get('theme') === undefined) {
-    setWorkbenchResolvedTheme(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+    const resolved = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    windowManager.setResolvedTheme(resolved);
+    setWorkbenchResolvedTheme(resolved);
+    setQuickAskResolvedTheme(resolved);
   }
 });
-setWorkbenchResolvedTheme(resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors));
 // DSK-04：系统通知（任务终态 / 执行器离线）
 export const notifier = new Notifier();
+// R9 #8：引用计数型 OS 防休眠守卫（执行器运行任务期间保持 prevent-app-suspension，退出自动释放）。
+export const powerHold = new PowerHoldManager({
+  blocker: powerSaveBlocker,
+  log,
+});
+process.on('exit', () => powerHold.releaseAll());
+
+let lastRunningCount = 0;
+
+function broadcastFocusModeChanged(state: NotifierFocusModeState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('notifier:focus-mode-changed', state);
+    }
+  }
+}
+
+// Wave 55 DESKTOP-3: 本地文件监听触发器管理器（支持安全路径守卫、防抖/冷却、小时限流与干跑模拟）。
+export const fileWatchTriggerManager = new FileWatchTriggerManager({
+  onTrigger: (payload) => {
+    log.info(
+      `[file-triggers] fired rule=${payload.ruleId} target=${payload.targetKind}:${payload.targetId} path=${payload.relativePath}`,
+    );
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('fileTriggers:fired', payload);
+      }
+    }
+  },
+  onHistoryEntry: (entry) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('fileTriggers:history-updated', entry);
+      }
+    }
+    quitGuard.notifyWorkDrained();
+  },
+  onPendingWorkChanged: (pendingCount) => {
+    if (pendingCount === 0) {
+      quitGuard.notifyWorkDrained();
+    }
+  },
+  onError: (err) => {
+    log.warn(`[file-triggers] rule=${err.ruleId}: ${err.message}`);
+  },
+});
+
+// Wave 55 DESKTOP-2 (R9 #8) + Wave 57 DESKTOP-2: 活跃运行时退出保护——仅在有运行中任务/后台作业/流/待落盘本地任务时拦截 before-quit。
+export const quitGuard = createQuitGuard({
+  getActiveWork: () => {
+    const runningExecutions =
+      (executorProcess.isRunning() ? lastRunningCount : 0)
+      + getDefaultLocalJobRegistry().getActiveJobCount();
+    const localWork = localAgentService.getActiveWorkCounts();
+    const activeStreams = activeEmployeeStreamCount() + localWork.activeRuns;
+    const pendingTasks = localWork.queuedRuns;
+    const activeFileTriggers = fileWatchTriggerManager
+      .getAllRuleStatuses()
+      .reduce((sum, status) => sum + status.pendingDebounceCount, 0);
+    return {
+      runningExecutions,
+      activeStreams,
+      pendingTasks,
+      activeFileTriggers,
+    };
+  },
+  getLocale: () => resolveUiLanguage(() => app.getLocale(), savedUiLanguage()),
+  confirmQuit: async (summary) => {
+    const parent = getSafeDialogParentWindow();
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning',
+      title: summary.title,
+      message: summary.message,
+      detail: summary.detail,
+      buttons: [
+        summary.buttons.cancel,
+        summary.buttons.waitAndQuit,
+        summary.buttons.quitNow,
+      ],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const res = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    if (res.response === 1) return 'wait_and_quit';
+    if (res.response === 2) return 'quit_now';
+    return 'cancel';
+  },
+  onForceQuit: () => app.quit(),
+  log,
+});
+
+onAllEmployeeStreamsStopped(() => {
+  quitGuard.notifyWorkDrained();
+});
+
+localAgentService.onActiveWorkChanged(() => {
+  quitGuard.notifyWorkDrained();
+});
+
+// Wave 57 DESKTOP-2: 本地后台作业活跃计数联动 OS 防休眠守卫与退出保护排空信号。
+const localJobRegistry = getDefaultLocalJobRegistry();
+localJobRegistry.onActiveCountChanged((count) => {
+  powerHold.setHold('local-background-jobs', count > 0);
+  if (count === 0) {
+    quitGuard.notifyWorkDrained();
+  }
+});
+
+/**
+ * P1 #7：获取安全的可见原生对话框父窗。
+ * 优先返回当前聚焦且可见的非销毁主窗口（排除隐藏/浮层 quickAskWindow），
+ * 其次返回第一个可见的非销毁非 quickAskWindow 窗口，全部不可用时返回 null（无父窗弹框）。
+ */
+export function getSafeDialogParentWindow(): BrowserWindow | null {
+  return selectSafeDialogParentWindow({
+    focused: BrowserWindow.getFocusedWindow(),
+    all: BrowserWindow.getAllWindows(),
+    quickAskWindow: getQuickAskWindow(),
+  });
+}
 
 /**
  * C1（R361）：本机 personal 节点生命周期。
@@ -198,8 +354,21 @@ function broadcastPersonalNodeChanged(status: unknown): void {
  */
 function refreshRunningCount(): void {
   try {
+    if (!executorProcess.isRunning()) {
+      lastRunningCount = 0;
+      trayManager.setRunningCount(0);
+      powerHold.setHold('executor-running-tasks', false);
+      quitGuard.notifyWorkDrained();
+      return;
+    }
     const workDir = configStore.get('workDir');
-    trayManager.setRunningCount(scanRunningCount(metaDirFor(workDir)));
+    const count = scanRunningCount(metaDirFor(workDir));
+    lastRunningCount = count;
+    trayManager.setRunningCount(count);
+    powerHold.setHold('executor-running-tasks', count > 0);
+    if (count === 0) {
+      quitGuard.notifyWorkDrained();
+    }
   } catch (err) {
     log.warn(`refresh running count failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -267,21 +436,55 @@ app.on('second-instance', (_event, argv) => {
 // 托盘应用不随最后一个窗口关闭而退出
 app.on('window-all-closed', () => undefined);
 
+// P1 #6：macOS 点击 Dock 图标时重新唤出并聚焦主窗口（忽略预创建的隐藏 quickAskWindow）。
+app.on('activate', () => {
+  if (!app.isReady() || isQuitting) return;
+  const quickAskWin = getQuickAskWindow();
+  const visibleMain = BrowserWindow.getAllWindows().find(
+    (win) => !win.isDestroyed() && win.isVisible() && win !== quickAskWin,
+  );
+  if (visibleMain) {
+    if (visibleMain.isMinimized()) visibleMain.restore();
+    visibleMain.show();
+    visibleMain.focus();
+    return;
+  }
+  const statusWin = windowManager.getStatusWindow();
+  if (statusWin && !statusWin.isDestroyed() && statusWin.isMinimized()) {
+    statusWin.restore();
+  }
+  const activateMode = setupEntryMode(configStore.getAll(), process.env.ACF_FORCE_WIZARD === '1');
+  if (activateMode === 'wizard') windowManager.openWizard();
+  else windowManager.focusOrOpenStatus();
+});
+
+app.on('will-quit', () => {
+  powerHold.releaseAll();
+  fileWatchTriggerManager.disposeAll();
+  disposeLocalAgentRuntime();
+});
+
 // before-quit 是同步事件，Electron 不等 async 回调。
 // 用 preventDefault 阻止退出，待 executor-node 子进程真正结束后再 quit。
 // （isQuitting 声明已上移到崩溃兜底之前——兜底的 isQuitting 判定要覆盖
 // before-quit 链本身，见文件顶部 B-1① 注释。）
 app.on('before-quit', (e) => {
   if (isQuitting) return; // 第二次进来直接放行
+  const guardResult = quitGuard.handleBeforeQuit(e);
+  if (!guardResult.allowed) return;
   e.preventDefault();
   isQuitting = true;
   log.info('App quitting, stopping executor and heartbeat...');
+  powerHold.releaseAll();
+  fileWatchTriggerManager.disposeAll();
+  disposeLocalAgentRuntime();
   // C1：best-effort 下线（内部 3s 硬上限），与执行器停机并行，不拖慢退出。
   void personalNodeManager.shutdown().catch((err: unknown) => {
     log.warn(`personal-node shutdown failed: ${err instanceof Error ? err.message : String(err)}`);
   });
   heartbeat.stop();
   historyWatcher.stop();
+  stopKbFolderSync();
   // N-06①：agent worker 硬杀——中断的指派由 journal running 阶段恢复
   //（与崩溃恢复同语义），绝不阻塞退出链。
   agentHost?.kill();
@@ -314,9 +517,10 @@ const workbenchMode = process.argv.slice(2).includes('--workbench');
 app.whenReady().then(async () => {
   // 移除默认菜单栏（File/Edit/View 等），Linux/Windows 上会显示原生菜单
   Menu.setApplicationMenu(null);
-  // R31：注册 acf:// 深链协议（打包后由安装包写入系统协议表；开发态尽力而为）。
+  // R31 & UX-F8：注册 acf:// 与 autocodeflow:// 深链协议（打包后由安装包写入系统协议表；开发态尽力而为）。
   try {
     app.setAsDefaultProtocolClient('acf');
+    app.setAsDefaultProtocolClient('autocodeflow');
   } catch (err) {
     log.warn(`deeplink: setAsDefaultProtocolClient failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -353,7 +557,7 @@ app.whenReady().then(async () => {
   // cancelId=0）与 ui-texts 双语文案；取消时 TrayManager 不落 stop。
   trayManager.confirmStop = async () => {
     const locale = resolveUiLanguage(() => app.getLocale(), savedUiLanguage());
-    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+    const win = getSafeDialogParentWindow();
     const options = {
       type: 'warning' as const,
       buttons: [uiText(locale, 'dialog.confirm.cancel'), uiText(locale, 'dialog.trayStop.accept')],
@@ -391,6 +595,24 @@ app.whenReady().then(async () => {
   trayManager.onOpenHistory = () => windowManager.openHistory();
   // V4-4：托盘菜单补齐第四 Tab（X-04）
   trayManager.onOpenApps = () => windowManager.openApps();
+  // C11（Wave 29）：托盘「打开数字员工」——只调用既有入口，不改 window-manager。
+  trayManager.onOpenEmployeeTab = () => windowManager.openEmployeeTab();
+  // R9 #4：托盘快捷动作——Quick-Ask 浮窗与勿扰模式（30 分钟 / 关闭）。
+  trayManager.onOpenQuickAsk = () => toggleQuickAskWindow();
+  trayManager.onToggleFocusMode = (enableDnd30m) => {
+    const next = enableDnd30m
+      ? { mode: 'silent_digest' as const, untilMs: Date.now() + 30 * 60 * 1000 }
+      : { mode: 'all' as const, untilMs: null };
+    const state = notifier.setFocusMode(next);
+    trayManager.setFocusMode(state);
+  };
+  notifier.onFocusModeChanged = (state) => {
+    trayManager.setFocusMode(state);
+    broadcastFocusModeChanged(state);
+  };
+  // P1 #7：向托盘与本地工作台 IPC 注入安全对话框父窗解析（排除隐藏 frameless quickAskWindow）。
+  trayManager.getDialogParent = () => getSafeDialogParentWindow();
+  setLocalAgentDialogParentResolver(() => getSafeDialogParentWindow());
   // V4 审计 P2：托盘菜单拓展——「检查更新」走用户主动检查链路（与设置页
   // 按钮同口径：错误经 updater:error 广播显性化，dev 未打包时静默 no-op）；
   // 「打开日志文件夹」与 IPC history:open-log-folder 共用同一实现，托盘态
@@ -444,6 +666,9 @@ app.whenReady().then(async () => {
   executorProcess.setStatusCallback((status) => {
     trayManager.setStatus(status);
     notifier.onExecutorStatus(status);
+    if (status === 'stopped') {
+      powerHold.setHold('executor-running-tasks', false);
+    }
     refreshRunningCount();
   });
 
@@ -485,6 +710,22 @@ app.whenReady().then(async () => {
     windowManager.openWorkbenchTab(sessionId || undefined);
   };
   setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e));
+  // C1（Wave 22）：员工待办角标 + 员工会话本地通知。主进程 30s 轮询
+  // inbox/counts + approvals/pending，按本地员工会话目录求交后只推计数；
+  // 通知文案只带员工名 + 通用动作（不含正文）。点击通知聚焦主窗。
+  // C2（Wave 30）：点击通知带上会话 id → 主窗员工 Tab 并定位该会话；
+  // 无 sessionId 时按 undefined 传递，行为与旧的无参调用一致（只切 Tab）。
+  notifier.onOpenEmployeeCallback = (payload) => {
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+    windowManager.openEmployeeTab(sessionId || undefined);
+  };
+  const employeeAttention = startEmployeeAttentionPolling({
+    notify: (notice) => notifier.notifyEmployeeAttention(notice),
+    isNotificationAllowed: () => !notifier.isSuppressed(),
+  });
+  // C11（Wave 29）：同一份 attention 视图驱动托盘「数字员工」段——数值不变时
+  // tray 侧判据不发重建（见 tray-employee.ts 的 shouldRebuildEmployeeTray）。
+  employeeAttention.subscribe((view) => trayManager.setEmployeeAttention(view));
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
   notifier.getUiLanguage = () => savedUiLanguage();
@@ -506,6 +747,35 @@ app.whenReady().then(async () => {
 
   // 注册所有 IPC handlers
   registerIpcHandlers();
+  // Wave 55 DESKTOP-2：本地 Agent 会话终态通知 quit-guard 优雅排空检查（在 whenReady 后订阅，不提前构造 defaultService）。
+  localAgentService.subscribe((event) => {
+    if (
+      event.type === 'done'
+      || event.type === 'error'
+      || (event.type === 'status' && event.session.status !== 'running' && event.session.status !== 'queued')
+    ) {
+      quitGuard.notifyWorkDrained();
+    }
+  });
+  // W42 DESK-1：Spotlight 式快捷提问窗（4 条 acfConsole:quickAsk* 通道 + 预创建隐藏窗口）。
+  registerQuickAskIpc();
+  // W42 DESK-3：本机文件夹 → 知识库同步（watcher + 去抖对账；启动失败不阻断主流程）。
+  void startKbFolderSync().catch((err: unknown) => {
+    log.warn(`kb-folder-sync start failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  // Wave 55 DESKTOP-3：恢复持久化的本地文件监听触发规则（失败不阻断主流程）。
+  try {
+    const triggerRulesPath = path.join(app.getPath('userData'), 'file-watch-triggers.json');
+    const savedTriggers = loadPersistedFileWatchRules(triggerRulesPath);
+    if (savedTriggers.length > 0) {
+      const summary = fileWatchTriggerManager.syncRules(savedTriggers);
+      log.info(
+        `[file-triggers] restored ${summary.activeCount} active / ${summary.totalCount} total rule(s)`,
+      );
+    }
+  } catch (err: unknown) {
+    log.warn(`file-triggers restore failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
   // 阶段 A（ADR-044）：独立工作台的窄 channel 面，独立于四页注册链；
   // ipc-handlers.ts 是棘轮文件，新增段放在 workbench-ipc.ts（既有 handler 零改动）。
   registerWorkbenchIpcHandlers({
@@ -1034,4 +1304,10 @@ export function getAgentHostStatus(): AgentStatusSnapshot {
     polling: agentTimer !== null,
     ...(agentHost?.stats ?? { working: false, lastAssignmentId: null, lastOutcome: null, processed: 0, lastEffectiveProfile: null }),
   };
+}
+
+/** IPC 面（UX-F8）：本机个人节点实时活动浮条一键中止正在运行的云端 Agent 指派。 */
+export function cancelAgentHostAssignment(assignmentId?: string): boolean {
+  const host = agentHost;
+  return host !== null && host.cancel(assignmentId);
 }

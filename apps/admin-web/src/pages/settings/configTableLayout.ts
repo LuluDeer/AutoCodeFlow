@@ -10,11 +10,13 @@ import { useEffect, useState } from 'react';
  *   第 2/3 个图标按钮（right 1006 / 1034）被裁到容器外、点不到。
  *
  * 方案：按容器宽切三档，**不删任何入口**（编辑/历史/删除三个按钮全留）。
- *   · 宽档（≥1200px）：列宽与改动前逐列一致（220/180/80/100/120），1440 走查
- *     基线「描述列 472px、表宽 1172」保持不动；
- *   · 紧凑档（900–1199px）：定宽合计 584，1024 下说明列仍有 180px；操作列 104
- *     容得下 3 个 24px 图标按钮（3×24 + 2×4 间距 + 2×8 单元格内距 = 96 ≤ 104）；
- *   · 超紧凑档（<900px）：收起 类型/标签 两个次要列，只留 键/值/说明/操作，
+ * 移除死列 `tag` 后全表共 5 列（键 / 值 / 类型 / 说明 / 操作）：
+ *   · 宽档（≥1200px）：原 `tag(100)` 宽度分配给 键/值/类型（260/220/100/120，
+ *     定宽合计仍为 700，scroll.x 保持 820 兼容宽屏基线与 UI-09 契约）；
+ *   · 紧凑档（900–1199px）：定宽合计 500（180/140/76/104），scroll.x = 620，
+ *     1024 下说明列有 264px；操作列 104 容得下 3 个 24px 图标按钮
+ *     （3×24 + 2×4 间距 + 2×8 单元格内距 = 96 ≤ 104）；
+ *   · 超紧凑档（<900px）：收起「类型」次要列，只留 键/值/说明/操作（4 列），
  *     scroll.x 544 ≤ 769px 视口的 649px 内容区。
  *
  * 为什么 ultra 保留「说明」而不是三列全收：说明列是全表唯一的无 width 弹性列，
@@ -56,30 +58,29 @@ export interface ConfigTableWidths {
   key: number;
   value: number;
   type: number;
-  tag: number;
   actions: number;
 }
 
-/** 宽档：改动前原值，1440 逐列宽度契约（键 220 / 值 180 / 类型 80 / 标签 100 / 操作 120）。 */
+/** 宽档：5 列布局（原死列 tag 的 100px 分配给 键/值/类型，定宽合计 700、scroll.x=820）。 */
 export const CONFIG_TABLE_WIDTHS_WIDE: ConfigTableWidths = {
-  key: 220, value: 180, type: 80, tag: 100, actions: 120,
+  key: 260, value: 220, type: 100, actions: 120,
 };
 
-/** 紧凑档：1024×768 下让 6 列全部落进 764px 内容区。 */
+/** 紧凑档：1024×768 下让 5 列全部落进 764px 内容区（scroll.x=620）。 */
 export const CONFIG_TABLE_WIDTHS_COMPACT: ConfigTableWidths = {
-  key: 180, value: 140, type: 76, tag: 84, actions: 104,
+  key: 180, value: 140, type: 76, actions: 104,
 };
 
-/** 超紧凑档：只渲染 键/值/操作 三列；type/tag 值仅占位（这两列不渲染）。 */
+/** 超紧凑档：只渲染 键/值/说明/操作 四列；type 值仅占位（该列不渲染）。 */
 export const CONFIG_TABLE_WIDTHS_ULTRA: ConfigTableWidths = {
-  key: 170, value: 150, type: 76, tag: 84, actions: 104,
+  key: 170, value: 150, type: 76, actions: 104,
 };
 
 /**
- * ultra 档收起的次要列。只收「类型 / 标签」：两列都是定宽 Tag 列，信息量低；
+ * ultra 档收起的次要列。只收「类型」：该列是定宽 Tag 列，信息量低；
  * 「说明」保留作弹性列（见文件头注释：收了它就没有列吸收剩余宽度）。
  */
-export const CONFIG_TABLE_SECONDARY_COLUMNS = ['type', 'tag'] as const;
+export const CONFIG_TABLE_SECONDARY_COLUMNS = ['type'] as const;
 
 /**
  * 次要列在 `<th>/<td>` 上挂的类名（onHeaderCell/onCell 双端）。
@@ -93,7 +94,7 @@ export const CONFIG_SECONDARY_CELL = 'ui09-hide-mobile cfg-col-secondary';
 export interface ConfigTableLayout {
   tier: ConfigTableTier;
   widths: ConfigTableWidths;
-  /** 是否收起 类型/标签 两个次要列（仅 ultra；说明列保留作弹性列）。 */
+  /** 是否收起「类型」次要列（仅 ultra；说明列保留作弹性列）。 */
   hideSecondary: boolean;
   /** antd `scroll.x`：参与布局的定宽列合计 + 说明列下限。 */
   scrollX: number;
@@ -106,9 +107,9 @@ export function configTableTier(compact: boolean, ultra: boolean): ConfigTableTi
 
 /**
  * 单档布局计算（纯函数，单测直接断言）。
- *   · wide    → 820 = 220+180+80+100+120 + 120
- *   · compact → 704 = 180+140+76+84+104 + 120
- *   · ultra   → 544 = 170+150+104 + 120（类型/标签 不参与布局，说明列吃剩余）
+ *   · wide    → 820 = 260+220+100+120 + 120
+ *   · compact → 620 = 180+140+76+104 + 120
+ *   · ultra   → 544 = 170+150+104 + 120（类型不参与布局，说明列吃剩余）
  */
 export function configTableLayout(tier: ConfigTableTier): ConfigTableLayout {
   if (tier === 'ultra') {
@@ -121,14 +122,14 @@ export function configTableLayout(tier: ConfigTableTier): ConfigTableLayout {
     };
   }
   const widths = tier === 'compact' ? CONFIG_TABLE_WIDTHS_COMPACT : CONFIG_TABLE_WIDTHS_WIDE;
-  const fixed = widths.key + widths.value + widths.type + widths.tag + widths.actions;
+  const fixed = widths.key + widths.value + widths.type + widths.actions;
   return { tier, widths, hideSecondary: false, scrollX: fixed + CONFIG_TABLE_DESC_MIN };
 }
 
-/** 定宽列合计（不含说明列）；ultra 档不含被收起的类型/标签列。 */
+/** 定宽列合计（不含说明列）；ultra 档不含被收起的类型列。 */
 export function configTableFixedWidth(w: ConfigTableWidths, hideSecondary = false): number {
   const base = w.key + w.value + w.actions;
-  return hideSecondary ? base : base + w.type + w.tag;
+  return hideSecondary ? base : base + w.type;
 }
 
 /**

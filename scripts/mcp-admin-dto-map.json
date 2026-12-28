@@ -2,7 +2,7 @@
   "$comment": [
     "R21/task-84：**MCP 工具 ↔ admin-api DTO 的显式映射表**（对账守卫的事实源）。",
     "工具名 ↔ admin 路由/DTO 之间**没有**可推导的命名约定（send_agent_message → POST /agent/sessions/:id/messages），",
-    "所以对账**不猜**：63 个工具逐个登记。新增工具必须在这里加一条，否则 check-mcp-admin-dto-reconcile 会红（TOOL_UNREGISTERED）。",
+    "所以对账**不猜**：100 个工具逐个登记。新增工具必须在这里加一条，否则 check-mcp-admin-dto-reconcile 会红（TOOL_UNREGISTERED）。",
     "字段：kind=body（POST/PUT/PATCH 带 @Body() DTO）| noBody（端点不收请求体）| passthrough（单参数整体就是请求体 / @Body() 无类型）| query（参数走 query string）| local（纯本地工具，必须写 why）。",
     "controller/method/dto/dtoFile 会被**回读源码核对**（方法存在？@Body() 类型等于 dto？class 在 dtoFile 里？）—— 表过期会红，不会静默失效。",
     "pathParams = 走 URL 路径的 tool 参数（不是 DTO 属性）；localParams = MCP 侧自己消费、不发给后端的参数；queryParams = 走 query string 的参数。后两者必须写 why。"
@@ -619,9 +619,352 @@
       ]
     },
     {
+      "tool": "employee_list",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "listDirectory",
+      "dto": "EmployeeDirectoryQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-grant-request.dto.ts",
+      "localParams": [
+        "directory"
+      ],
+      "why": "directory 是 MCP 侧路由开关（true → GET /employee-desk/directory，缺省 → GET /employee-desk 的 listDesk），本身不进 query；登记目录 DTO 是因为 q/page/pageSize 的约束以它为准（listDesk 的 EmployeeDeskListQueryDto 只有 page/pageSize 且无 @Min/@Max，schema 更严不放行非法值）"
+    },
+    {
+      "tool": "employee_chat_start",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "startSession",
+      "dto": "EmployeeDeskStartSessionRequestDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-desk.dto.ts",
+      "pathParams": [
+        "employeeId"
+      ]
+    },
+    {
+      "tool": "employee_sessions",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "listHistory",
+      "dto": "EmployeeDeskSessionsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-desk.dto.ts",
+      "pathParams": [
+        "employeeId"
+      ]
+    },
+    {
+      "tool": "employee_task_board",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "listTaskBoard",
+      "dto": "EmployeeTaskBoardQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-task-board.dto.ts",
+      "pathParams": [
+        "employeeId"
+      ]
+    },
+    {
       "tool": "tool_search",
       "kind": "local",
       "why": "纯本地工具：它只读 MCP server 内存里的 _registeredTools 做检索，不发任何 HTTP 请求，没有后端 DTO"
+    },
+    {
+      "tool": "get_presence_overview",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/presence/presence.controller.ts",
+      "method": "getOverview",
+      "pathParams": []
+    },
+    {
+      "tool": "export_session_markdown",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/agent/session-export/agent-session-export.controller.ts",
+      "method": "exportMarkdown",
+      "pathParams": [
+        "sessionId"
+      ]
+    },
+    {
+      "tool": "list_prompt_snippets",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/prompt-snippets/prompt-snippets.controller.ts",
+      "method": "list",
+      "dto": "ListPromptSnippetsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/prompt-snippets/dto/prompt-snippet.dto.ts"
+    },
+    {
+      "tool": "get_event_subscriptions_health",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/event-subscriptions/event-subscription.controller.ts",
+      "method": "healthList",
+      "dto": "ListEventSubscriptionHealthQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/event-subscriptions/dto/event-subscription-health.dto.ts"
+    },
+    {
+      "tool": "list_expiring_credentials",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/user-credentials/user-credentials.controller.ts",
+      "method": "getExpiring",
+      "dto": "CredentialExpiringQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/user-credentials/dto/credential-grant-ledger.dto.ts"
+    },
+    {
+      "tool": "search_mcp_cached_tools",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/mcp-client/mcp-client.controller.ts",
+      "method": "searchTools",
+      "dto": "McpToolSearchQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/mcp-client/dto/mcp-health.dto.ts"
+    },
+    {
+      "tool": "verify_evidence_pack",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/evidence-packs/evidence-packs.controller.ts",
+      "method": "verifyIntegrity",
+      "pathParams": [
+        "packId"
+      ]
+    },
+    {
+      "tool": "render_prompt_snippet",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/prompt-snippets/prompt-snippets.controller.ts",
+      "method": "render",
+      "dto": "RenderPromptSnippetDto",
+      "dtoFile": "apps/admin-api/src/modules/prompt-snippets/dto/prompt-snippet.dto.ts",
+      "pathParams": [
+        "snippetId"
+      ]
+    },
+    {
+      "tool": "probe_mcp_server",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/mcp-client/mcp-client.controller.ts",
+      "method": "probe",
+      "pathParams": [
+        "serverId"
+      ]
+    },
+    {
+      "tool": "compare_task_executions",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/task/execution-diff/execution-diff.controller.ts",
+      "method": "compare",
+      "dto": "CompareExecutionsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/task/execution-diff/dto/execution-diff.dto.ts",
+      "pathParams": [
+        "taskId",
+        "executionId"
+      ],
+      "why": "双模式只读工具：默认传 baseId+targetId 调 GET /tasks/executions/compare，或传 pathParams（taskId/executionId）调 GET /tasks/:taskId/executions/:executionId/compare-last-success"
+    },
+    {
+      "tool": "get_ops_briefing",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/ops-briefing/ops-briefing.controller.ts",
+      "method": "getMarkdown",
+      "dto": "OpsBriefingMarkdownQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/ops-briefing/dto/ops-briefing.dto.ts",
+      "localParams": [
+        "format"
+      ],
+      "why": "format 是 MCP 侧路由开关（markdown → GET /ops-briefing/markdown，缺省/summary → GET /ops-briefing/summary），本身不进 query；登记 OpsBriefingMarkdownQueryDto（继承 OpsBriefingSummaryQueryDto）以同时对账 windowHours（1..168）与 lang（zh|en）"
+    },
+    {
+      "tool": "preflight_employee",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/employee/preflight/employee-preflight.controller.ts",
+      "method": "runPreflight",
+      "dto": "EmployeePreflightRequestDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/preflight/dto/employee-preflight.dto.ts",
+      "pathParams": [
+        "employeeId"
+      ]
+    },
+    {
+      "tool": "diff_sop_versions",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/sop/sop-diff/sop-diff.controller.ts",
+      "method": "diffVersions",
+      "dto": "SopVersionDiffQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/sop/sop-diff/dto/sop-diff.dto.ts",
+      "pathParams": [
+        "sopId"
+      ]
+    },
+    {
+      "tool": "explain_policy",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/policy-explain/policy-explain.controller.ts",
+      "method": "explain",
+      "dto": "PolicyExplainRequestDto",
+      "dtoFile": "apps/admin-api/src/modules/policy-explain/dto/policy-explain.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "simulate_change_impact",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/change-impact/change-impact.controller.ts",
+      "method": "simulate",
+      "dto": "SimulateChangeImpactDto",
+      "dtoFile": "apps/admin-api/src/modules/change-impact/dto/change-impact.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "check_maintenance_windows",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/maintenance-windows/maintenance-windows.controller.ts",
+      "method": "evaluateActive",
+      "dto": "EvaluateActiveWindowQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/maintenance-windows/dto/maintenance-window-write.dto.ts"
+    },
+    {
+      "tool": "get_delivery_diagnostics",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/delivery-diagnostics/delivery-diagnostics.controller.ts",
+      "method": "getSummary",
+      "dto": "DeliveryDiagnosticsSummaryQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/delivery-diagnostics/dto/delivery-diagnostics.dto.ts"
+    },
+    {
+      "tool": "run_control_plane_doctor",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/health/health.controller.ts",
+      "method": "doctor",
+      "dto": "DoctorQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/health/dto/doctor.dto.ts"
+    },
+    {
+      "tool": "preview_doctor_fix",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/health/health.controller.ts",
+      "method": "doctorFix",
+      "dto": "DoctorFixRequestDto",
+      "dtoFile": "apps/admin-api/src/modules/health/dto/doctor-fix.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "preview_env_promotion",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/env-promotion/env-promotion.controller.ts",
+      "method": "preflightBundle",
+      "dto": "PreflightPromotionBundleDto",
+      "dtoFile": "apps/admin-api/src/modules/env-promotion/dto/env-promotion.dto.ts",
+      "pathParams": [
+        "bundleId"
+      ]
+    },
+    {
+      "tool": "list_orchestration_blueprints",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/orchestration/blueprints/orchestration-blueprints.controller.ts",
+      "method": "list",
+      "dto": "ListOrchestrationBlueprintsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/orchestration/blueprints/dto/orchestration-blueprints.dto.ts",
+      "localParams": [
+        "search"
+      ],
+      "why": "search 在 MCP 侧对 GET /orchestration-blueprints 返回的内置蓝图目录 items（slug/name/description/category/roleSlots）做大小写不敏感的本地筛选并重算 total，不作为 query 发给后端（ListOrchestrationBlueprintsQueryDto 仅支持 category）"
+    },
+    {
+      "tool": "classify_shell_readonly",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/agent/safety-classifiers/safety-classifiers.controller.ts",
+      "method": "classifyShell",
+      "dto": "ClassifyShellDto",
+      "dtoFile": "apps/admin-api/src/modules/agent/safety-classifiers/dto/safety-classifiers.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "inspect_cron_fleet_clashes",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/scheduler/cron-governance/cron-governance.controller.ts",
+      "method": "getFleetClashes",
+      "dto": "FleetClashesQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/scheduler/cron-governance/dto/cron-governance.dto.ts"
+    },
+    {
+      "tool": "inspect_capability_surface",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/capability/surface-diff/capability-surface.controller.ts",
+      "method": "inspect",
+      "pathParams": [
+        "key"
+      ]
+    },
+    {
+      "tool": "search_mcp_tools_bm25",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/agent/tool-search-microcompact/tool-search-microcompact.controller.ts",
+      "method": "searchBm25",
+      "dto": "SearchToolsBm25Dto",
+      "dtoFile": "apps/admin-api/src/modules/agent/tool-search-microcompact/dto/tool-search-microcompact.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "get_dependency_dag_graph",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/scheduler/dependency-dag/dependency-dag.controller.ts",
+      "method": "getGraph",
+      "dto": "DependencyDagGraphQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/scheduler/dependency-dag/dto/dependency-dag.dto.ts"
+    },
+    {
+      "tool": "get_employee_skill_matrix",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/skill-matrix/skill-matrix.controller.ts",
+      "method": "getSkillMatrix",
+      "dto": "SkillMatrixQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/skill-matrix/dto/skill-matrix.dto.ts"
+    },
+    {
+      "tool": "preflight_tool_call_sandbox",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/agent/tool-replay-sandbox/tool-replay-sandbox.controller.ts",
+      "method": "preflight",
+      "dto": "PreflightToolCallDto",
+      "dtoFile": "apps/admin-api/src/modules/agent/tool-replay-sandbox/dto/tool-replay-sandbox.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "simulate_llm_failover_chaos",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/llm-gateway/fallback-simulator/fallback-simulator.controller.ts",
+      "method": "runChaosSimulation",
+      "dto": "RunFallbackSimulationDto",
+      "dtoFile": "apps/admin-api/src/modules/llm-gateway/fallback-simulator/dto/fallback-simulator.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "list_mcp_hub_profiles",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/mcp-hub/mcp-hub.controller.ts",
+      "method": "listProfiles",
+      "dto": "ListMcpHubProfilesQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/mcp-hub/dto/mcp-hub.dto.ts"
+    },
+    {
+      "tool": "list_employee_roundtables",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee-roundtable/roundtable.controller.ts",
+      "method": "listRooms",
+      "dto": "ListRoundtableRoomsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee-roundtable/dto/roundtable.dto.ts"
+    },
+    {
+      "tool": "get_kb_index_health",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/knowledge-base/batch-upload/kb-batch.controller.ts",
+      "method": "getIndexHealth",
+      "dto": "KbIndexHealthQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/knowledge-base/batch-upload/dto/kb-batch.dto.ts"
+    },
+    {
+      "tool": "get_traffic_lanes_status",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/runtime-ops/traffic-lanes/traffic-lanes.controller.ts",
+      "method": "getStatus",
+      "pathParams": []
     }
   ]
 }

@@ -1,4 +1,5 @@
 import * as os from 'os';
+import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { config, EXECUTOR_VERSION, PROTOCOL_VERSION } from './config';
 import { logger } from './logger';
@@ -10,6 +11,7 @@ import { getDeviceFingerprint } from './device-identity';
 import { adoptExecutorTokenHash, unwrapAdminResponseData } from './admin-envelope';
 // A7（第四轮审计）：磁盘水位随心跳透出（admin 既有 diskUsage 列，免迁移）。
 import { diskUsagePercentOrNull } from './file-logger';
+import { getOldestLogAtCached } from './oplog';
 // R3-B（部署模型评审 2026-10-23 §4.3/§P5）：设备级应用版本事实随心跳上报。
 import { collectDeployedAppsForHeartbeat } from './deployed-apps';
 // P10（executor 包版本收敛）：已安装执行器包清单随心跳上报（失败语义与
@@ -17,6 +19,11 @@ import { collectDeployedAppsForHeartbeat } from './deployed-apps';
 import { collectInstalledPackages } from './installed-packages';
 import { getExecutorInstanceId } from './executor-instance-id';
 import { executorCapabilities } from './capabilities';
+import {
+  getReservedPullSlots,
+  isExecutorDraining,
+  markDrainedIfZero,
+} from './drain-state';
 
 // BUG-03: Use atomic operations to prevent race conditions in concurrent task counting
 // SharedArrayBuffer allows atomic operations across threads, but for single-process Node.js
@@ -43,7 +50,9 @@ export function incrementRunning(): void {
 }
 
 export function decrementRunning(): void {
-  Atomics.sub(runningCountArray, 0, 1);
+  const prev = Atomics.sub(runningCountArray, 0, 1);
+  const remaining = Math.max(0, prev - 1);
+  markDrainedIfZero(Math.max(0, remaining - getReservedPullSlots()));
 }
 
 /**
@@ -401,6 +410,10 @@ async function sendHeartbeat() {
       // 直跑，故这里报 '' 是**诚实**的（不是「猜」）。协议取值域只有 '' 与
       // 'bwrap'，见 protocol.json compatibilityMatrix v9。
       taskSandbox: config.taskSandbox === 'bwrap' ? 'bwrap' : '',
+      // Wave 41 Slice F (F-2): log retention policy & oldest retained log mtime (cached 60s).
+      logRetentionDays: config.logRetentionDays,
+      oldestLogAt: getOldestLogAtCached(path.resolve(path.join(config.workDir, 'logs'))),
+      draining: isExecutorDraining(),
     });
     // R9 (round-8 P1 W3): the heartbeat response echoes admin's current
     // stored tokenHash (same adoption as register/POST /token), so the
@@ -456,15 +469,28 @@ export function startHeartbeat(options: HeartbeatOptions = {}) {
   const random = options.random ?? Math.random;
   let lastHeartbeatAt = Date.now();
   let heartbeatInFlight = false;
+  let sampledIntervalMs = config.heartbeatIntervalSeconds * 1000;
+  let sampledJitterRatio = config.heartbeatJitterRatio ?? 0.1;
+  // P2 fix: sample nextHeartbeatDelayMs ONCE per completed heartbeat cycle
+  // instead of re-rolling every 1s tick (which skewed firing heavily toward the
+  // lower jitter bound). Resample immediately if hot-reload changes interval/ratio.
+  let nextHeartbeatDelayMs = jitteredHeartbeatIntervalMs(
+    sampledIntervalMs,
+    sampledJitterRatio,
+    random,
+  );
+  const resampleNextDelay = (intervalMs: number, jitterRatio: number) => {
+    sampledIntervalMs = intervalMs;
+    sampledJitterRatio = jitterRatio;
+    nextHeartbeatDelayMs = jitteredHeartbeatIntervalMs(intervalMs, jitterRatio, random);
+  };
   return setInterval(async () => {
     const intervalMs = config.heartbeatIntervalSeconds * 1000;
-    // 第十一轮②：每次判定都套单侧提前抖动；基准周期语义不变（见上方纯函数注释）。
-    const jitteredIntervalMs = jitteredHeartbeatIntervalMs(
-      intervalMs,
-      config.heartbeatJitterRatio ?? 0.1,
-      random,
-    );
-    if (heartbeatInFlight || Date.now() - lastHeartbeatAt < jitteredIntervalMs) {
+    const jitterRatio = config.heartbeatJitterRatio ?? 0.1;
+    if (intervalMs !== sampledIntervalMs || jitterRatio !== sampledJitterRatio) {
+      resampleNextDelay(intervalMs, jitterRatio);
+    }
+    if (heartbeatInFlight || Date.now() - lastHeartbeatAt < nextHeartbeatDelayMs) {
       return;
     }
 
@@ -474,6 +500,10 @@ export function startHeartbeat(options: HeartbeatOptions = {}) {
       await sendHeartbeat();
     } finally {
       heartbeatInFlight = false;
+      resampleNextDelay(
+        config.heartbeatIntervalSeconds * 1000,
+        config.heartbeatJitterRatio ?? 0.1,
+      );
     }
   }, 1000);
 }

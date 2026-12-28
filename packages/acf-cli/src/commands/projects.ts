@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get } from '../client.js';
+import { encodePathParam } from '../args.js';
 import { emitError } from '../ui.js';
 
 /** 与后端 ProjectViewRow 对齐（AUTH-02-B 读面过滤视图）。 */
@@ -81,7 +82,7 @@ export function projectsCommand(): Command {
     .action(async (projectId: string, opts) => {
       const spinner = ora('Fetching members…').start();
       try {
-        const rows = (await get(`/projects/${projectId}/members`)) as MemberRow[];
+        const rows = (await get(`/projects/${encodePathParam(projectId)}/members`)) as MemberRow[];
         spinner.stop();
         if (opts.json) {
           console.log(JSON.stringify(rows, null, 2));

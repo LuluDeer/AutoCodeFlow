@@ -159,9 +159,9 @@ const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
 
 /** R12：二级 Tab 归属的一级分组（按可见标签文字匹配）。 */
 const SETTINGS_TAB_GROUPS: Array<{ group: string; pattern: RegExp }> = [
-  { group: '平台配置', pattern: /系统配置|AI 配置|Agent 触发器/ },
-  { group: '集成与计费', pattern: /执行器 Token|事件订阅|价目表/ },
-  { group: '安全与审计', pattern: /安全设置|API Keys|TTFV 授权/ },
+  { group: '平台配置', pattern: /系统配置|AI 配置|Agent 触发器|联网搜索|Agent 钩子与指令/ },
+  { group: '集成与计费', pattern: /执行器 Token|事件订阅|价目表|IM 渠道路由/ },
+  { group: '安全与审计', pattern: /安全设置|API Keys|TTFV 授权|工具权限策略/ },
 ];
 
 /** 点一级分组（Segmented 的 radio）。 */
@@ -1030,7 +1030,7 @@ describe('settings/index.tsx 提交幂等（FORM-IDEM-03 反证）', () => {
  * 「3 个一级分组 + 当前组 3 个二级 Tab」；分组不落 URL，?tab= 仍为唯一真源。
  */
 describe('设置页：两级分组导航（R12 / IA-SETTINGS）', () => {
-  it('㉕ admin 渲染 3 个一级分组 + 当前组 3 个二级 Tab，tablist 可访问名称存在', async () => {
+  it('㉕ admin 渲染 3 个一级分组 + 当前组二级 Tab，tablist 可访问名称存在', async () => {
     renderSettings();
     await screen.findAllByRole('tab');
 
@@ -1043,12 +1043,13 @@ describe('设置页：两级分组导航（R12 / IA-SETTINGS）', () => {
     ).toEqual(['平台配置', '集成与计费', '安全与审计']);
     expect((screen.getByRole('radio', { name: '集成与计费' }) as HTMLInputElement).checked).toBe(true);
 
-    // 二级只渲染当前组（默认「集成与计费」）的 3 个 Tab，而不是 9 个平铺。
+    // 二级只渲染当前组（默认「集成与计费」）的 4 个 Tab，而不是全部平铺。
     const labels = screen.getAllByRole('tab').map((el) => el.textContent ?? '');
-    expect(labels).toHaveLength(3);
+    expect(labels).toHaveLength(4);
     expect(labels[0]).toContain('执行器 Token');
     expect(labels.some((label) => label.includes('事件订阅'))).toBe(true);
     expect(labels.some((label) => label.includes('价目表'))).toBe(true);
+    expect(labels.some((label) => label.includes('IM 渠道路由'))).toBe(true);
 
     expect(screen.getByRole('tablist').getAttribute('aria-label')).toBe('系统设置');
     // 旧的横滚外壳已删除（滚动补丁不再有挂载点）。

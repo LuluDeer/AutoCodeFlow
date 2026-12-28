@@ -2,7 +2,7 @@ import asyncio
 
 import httpx
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from unittest.mock import AsyncMock
 
@@ -530,4 +530,70 @@ class TestConcurrentRefreshDedupE45:
         await auth_module._refresh_token_if_needed()
         await auth_module._refresh_token_if_needed()
         await auth_module._refresh_token_if_needed()
+        assert fetch.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_concurrent_force_token_refresh_dedups_single_fetch(self, monkeypatch):
+        """并发 401 触发多个 force_token_refresh(failed_token=stale) 时只发一次 /token。"""
+        gate = asyncio.Event()
+
+        async def slow_fetch():
+            await gate.wait()
+            return 'rotated-token'
+
+        fetch = AsyncMock(side_effect=slow_fetch)
+        monkeypatch.setattr(auth_module, '_fetch_token', fetch)
+        monkeypatch.setattr(auth_module, '_dynamic_token', 'stale-token')
+        monkeypatch.setattr(
+            auth_module, '_token_expires_at',
+            datetime.now(timezone.utc) + timedelta(minutes=25),
+        )
+        monkeypatch.setattr(auth_module, '_token_fetch_failed_at', 0.0)
+
+        tasks = [
+            asyncio.create_task(auth_module.force_token_refresh(failed_token='stale-token'))
+            for _ in range(5)
+        ]
+        # 让第一个任务进入 _fetch_token，其余在锁外排队
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gate.set()
+        results = await asyncio.gather(*tasks)
+
+        assert results == ['rotated-token'] * 5
+        assert fetch.await_count == 1
+        assert auth_module._token_expires_at is not None
+
+        # 迟到的同批 401（带着旧 failed_token）直接复用已刷新的令牌，不再发 /token
+        late = await auth_module.force_token_refresh(failed_token='stale-token')
+        assert late == 'rotated-token'
+        assert fetch.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_concurrent_force_token_refresh_without_failed_token_dedups_by_seq(
+        self, monkeypatch,
+    ):
+        """不传 failed_token 的并发 force_token_refresh 通过 _refresh_seq 同样去重为一次 /token。"""
+        gate = asyncio.Event()
+
+        async def slow_fetch():
+            await gate.wait()
+            return 'seq-token'
+
+        fetch = AsyncMock(side_effect=slow_fetch)
+        monkeypatch.setattr(auth_module, '_fetch_token', fetch)
+        monkeypatch.setattr(auth_module, '_dynamic_token', 'old-token')
+        monkeypatch.setattr(
+            auth_module, '_token_expires_at',
+            datetime.now(timezone.utc) + timedelta(minutes=25),
+        )
+        monkeypatch.setattr(auth_module, '_token_fetch_failed_at', 0.0)
+
+        tasks = [asyncio.create_task(auth_module.force_token_refresh()) for _ in range(4)]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gate.set()
+        results = await asyncio.gather(*tasks)
+
+        assert results == ['seq-token'] * 4
         assert fetch.await_count == 1

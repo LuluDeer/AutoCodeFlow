@@ -1,195 +1,91 @@
 # AutoCodeFlow — Positioning / 产品定位
 
-<p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
-
-> **Audience / 受众**: Engineers, platform owners, and evaluators comparing self-hosted automation platforms / 评估与对比自托管自动化平台的工程师、平台负责人与架构师。
-> **Status / 状态**: Stable（稳定） · **Last checked / 最后核对**：2026-12-17
-> External product positioning and verified capability boundaries. Internal plans, ADRs, and handoff logs live under `docs/` as working records rather than marketing claims. / 对外产品定位与经核实的真实能力边界；内部规划、ADR 与交接记录仅作为 `docs/` 下的工作台账，不作对外宣传口径。
-
----
+> **Audience / 受众**: Engineers, platform owners and teams evaluating self-hosted automation / 评估自托管自动化的工程师、平台负责人与业务团队。
+> **Status / 状态**: Stable（稳定） · **Last updated / 最后更新**：2026-12-26
+> [English](#english) · [中文](#中文) — When to use a task, an SOP or a digital employee, and what each requires / 如何选择任务、标准作业程序或数字员工，以及各自需要的条件。
 
 ## English
 
-### The one promise
-
-**A self-hosted automation platform inside your network — scheduled scripts, desktop executors, and declarative SOPs on one auditable runtime, extended with governed digital employees and explicit orchestration on the same foundation.**
-
-The **automation core** is the stable primary foundation. **SOP & Agent collaboration**, the **digital-employee and explicit orchestration layer**, and **client personal nodes** all run on the same scheduler, executors, permission gates, and audit trail — additive capabilities, not a separate stack.
-
-### Primary audience
-
-- **Ops and automation engineers** — replace ad-hoc crontabs with observable jobs, automate internal systems without APIs, and run audited SOPs across Node, Python, and desktop executors. Comfortable with Docker and a CLI.
-- **Platform admins and governance owners** — self-host the control plane and private registries, manage RBAC/OIDC/credentials, publish immutable employee versions, configure scoped grants, layered quotas, org hierarchy, and hierarchical budgets.
-- **Business users and process owners** — work in a prompt-first conversational workbench, invoke granted digital employees, handle approvals, convert validated sessions into SOP drafts, and monitor operations through the cockpit view without authoring Cron expressions or glue scripts.
+**AutoCodeFlow runs scripts, standard operating procedures (SOPs) and digital employees on infrastructure you control.** The control plane schedules work and records decisions; executors do the work on machines that can reach the target systems. You can start with a scheduled script without configuring a model.
 
 ### Core product paths
 
-1. **Automation core path (stable).** Start an isolated local stack with `./scripts/demo.sh` → instantiate a template or script task → schedule via Cron, fixed-rate, Webhook, or DAG → pull-based executors run work inside your network → review logs, artifacts, 6-channel alerts, and ops-Agent diagnostics.
-2. **SOP & Agent collaboration path (stable).** Author a declarative SOP from chat or a screen recording → pass the human publish gate → assign to an executor → run multimodal execution with clarifications, human approvals, and machine acceptance → inspect the audited timeline and iterate via controlled revisions, or integrate via the 63-tool MCP Server and 74-command `acf` CLI.
-3. **Digital employee & explicit orchestration path (core closed-loop delivered).** Admins define employees and publish immutable versions → issue scoped per-user grants (batch, expiry, request-approval, one-action offboarding) → business users collaborate with isolated per-user Clones backed by employee brain decisions (`/employee-decisions`), business objects, work items, fencing-token resource leases, 3-layer quotas (`user` / `employee` / `node`), 4-domain memory (`private` / `team` / `role` / `task` with admin-approved team promotion), org hierarchy with L2 manager approval chains, hierarchical budget allocation and cost reporting, and explicit `Orchestration` graphs (Fork-Join, checkpoints, human/machine gates, node-level intervention, real transports, reconciler, and SLA escalation).
-4. **Client personal node path (core delivered, local capabilities expanding).** The desktop app binds a device-fingerprinted personal node with heartbeat, automatic offline reporting, and isolation dispatch gates; opens an isolated workbench window with `AcfConsole` employee session entry; and supports audited read-only local file access via OS file picker and native confirmation.
+| If you need to… | Start with | What to check |
+|---|---|---|
+| Run a report every morning or react to a webhook | A [script task](app-development-guide.md) | Is the right executor online? Check the execution status, logs and artifacts, not just the schedule. |
+| Repeat a reviewed procedure, such as an inspection with an approval step | A [declarative SOP](design/agent-and-deployment/04-sop-protocol.md) | Define the goal, allowed actions and acceptance criteria. Review the draft before publishing; a chat-generated draft is not a published procedure. |
+| Let staff ask an authorized assistant to handle a work item | A [digital employee](atlas/01-apps/admin-api/modules/employee.md) | Publish an immutable version, grant the user access, then check the assigned work, approvals and cost. A grant can narrow the version’s capabilities, not extend them. |
+| Coordinate scripts, employees and human decisions across branches | An [orchestration graph](atlas/01-apps/admin-api/modules/orchestration.md) | Specify dependencies, joins and checkpoints. Inspect waiting nodes before retrying: an approval or a missing budget is not a failed script. |
 
 ### Current capability matrix
 
-Baseline as of 2026-12-17: platform `v2.6.0` (Pre-release, matching `version.txt` and lockstep SDK/CLI/MCP packages), desktop executor `desktop-v1.12.4`, Python task helper libraries `0.3.5`.
+This describes the **source tree**, not every published installer. Check the [platform version](../version.txt), [changelog](../CHANGELOG.md) and [release assets](https://github.com/LuluDeer/AutoCodeFlow/releases) for your deployment. Desktop releases are independent of platform releases.
 
-#### Automation core (stable)
-
-| Capability | Status | What works today |
+| Area | Available in source | Deployment boundary |
 |---|---|---|
-| Control plane & UI | Stable | 39-module `admin-api` (NestJS 12, TypeORM, PostgreSQL 16, Redis/BullMQ) and `admin-web` (React 19, Vite 8, Ant Design 6). |
-| Scheduling & runtime | Stable | Cron, fixed-rate, Webhook, and DAG scheduling; templates, version rollback, artifacts; Node, Python (`uv` + optional `bwrap` sandbox), and Electron desktop pull executors. |
-| Private registries | Stable | Bundled Verdaccio npm registry and FastAPI PyPI registry for air-gapped or internal dependency workflows. |
-| Security & governance | Stable | RBAC, OIDC SSO, TOTP, API Keys, encrypted credentials, 6-channel alerting and notifications, and append-only audit trail. |
-| Observability | Partial | Prometheus metrics, SSE log streaming, and W3C `traceparent` propagation with in-process `[trace]` logs. **Boundary**: OTLP/Jaeger export is not wired yet. |
-
-#### SOP & Agent collaboration (stable)
-
-| Capability | Status | What works today |
-|---|---|---|
-| Declarative SOP lifecycle | Stable | Draft, human publish gate, capability registry, assignment, multimodal executor collaboration, clarifications, acceptance, and controlled revision. |
-| Approvals & grant governance | Stable | Human approval workflows, four-eyes controls, and session-level grant governance with inspection, revocation, and audit. |
-| Conversational workbench | Stable | Prompt-first session stream, session-to-SOP draft conversion, ops Agent diagnostics, and operational cockpit view (`?view=cockpit`). |
-| Developer interfaces | Stable | 63-tool MCP Server (`autocodeflow-mcp-server`), 74-command `acf` CLI (`@autocodeflow/cli`), and Node/Python SDKs (`@autocodeflow/sdk`, `autoflow-sdk`). |
-
-#### Digital employee & explicit orchestration (core closed-loop delivered)
-
-| Capability | Status | What works today |
-|---|---|---|
-| Employees, versions & grants | Delivered | Employee lifecycle with immutable versions; per-user narrow-only grants with batch operations, expiry, request-approval workflow, and one-action offboarding revocation. |
-| Clones, objects & leases | Delivered | Isolated per-user Clones, employee brain decisions (`/employee-decisions`), business objects, work items, and fencing-token resource leases. |
-| Quotas, memory & org budgets | Delivered | 3-layer quotas (`user` / `employee` / `node`), 4-domain memory (`private` / `team` / `role` / `task` with approved team promotion), org hierarchy with L2 manager approval chains, hierarchical budget allocation, and cost reports. |
-| Explicit orchestration graph | Delivered | `Orchestration` graphs with Fork-Join, checkpoints, human and machine gates, node-level `pause` / `resume` / `retry` / `takeover`, real transports for `agent` / `script` / `sop` / `human_approval` / `wait_event` / `merge`, reconciler, and SLA escalation notifications. |
-
-#### Client personal node & desktop boundaries
-
-| Capability | Status | What works today & honest boundaries |
-|---|---|---|
-| Personal node & workbench window | Delivered | Device-fingerprinted registration, heartbeat, automatic offline handling, isolation dispatch gates, isolated desktop workbench window, and `AcfConsole` employee session entry. |
-| Local capability authorization | Expanding | Read-only local file access works with OS picker, native confirmation, and audit logging. Broader local desktop capabilities for digital employees are still being expanded. |
-| Desktop GUI driver | Platform-scoped | Supports Windows (Beta) and Linux X11/Xvfb. **Boundary**: Linux Wayland and macOS do not advertise the `gui` capability yet. |
-| Desktop runtime packaging | In progress | **Boundary**: On-demand runtime download does not unpack archives yet, so Playwright Chromium remains bundled (macOS `.dmg` size ceiling 240 MiB). |
+| Scheduling and execution | Cron, fixed intervals, webhooks and dependency graphs; templates, task version rollback, logs and artifacts. Node, Python and desktop executors; private npm and PyPI registries. | In pull mode the executor initiates contact. Push dispatch requires a route from the control plane to the executor. Rolling back task code does not undo external writes. |
+| SOPs and workbench | Conversation-to-draft conversion, clarification, approvals, acceptance and revision; [session grants](agent-grant-governance.md) can be inspected and revoked. | Model-backed workflows need a configured provider. A task demo does not validate model access or desktop permissions. |
+| Employees and governance | Per-user clones, expiring grants, revocation, delegation, business objects and resource leases; user, employee and node quotas; organizational budgets and approval chains. | Private, role, task and team memory have different scopes. Sharing a private entry with the team requires approval. |
+| Orchestration | Fork/join, checkpoints, human and machine gates, pause, resume, retry and takeover. The [run overview](../apps/admin-api/src/modules/orchestration/run-overview/run-overview.service.ts) combines session, tool, work item, artifact and cost summaries. | A `degraded` section means unavailable data, not zero activity. Check for unpriced steps before interpreting a cost total. |
+| Personal nodes | Device binding, heartbeats and an isolated desktop workbench. Employee sessions support one-time, read-only questions about a file or selected [directory](adr/adr-056-client-employee-directory-access.md). | Directory questions use limited excerpts of eligible top-level text files, not recursive access. The separate workbench file picker is for one file. |
+| Desktop GUI automation | Windows (Beta) and Linux X11, including suitably configured Xvfb sessions. | The driver must pass its probe and the application must be allowed. Native Wayland windows and macOS GUI automation are not supported. Installing the desktop client does not grant GUI access. |
+| Observability | Prometheus metrics, streaming logs and optional [control-plane tracing](observability/README.md). | Tracing is off by default. `OTEL_ENABLED=true` alone produces local trace logs; add `OTEL_EXPORTER_OTLP_ENDPOINT` to export spans via OTLP/HTTP to your own collector. |
+| Integration | [Node and Python SDKs](sdk-guide.md), [CLI](../packages/acf-cli/README.md), [MCP server](../packages/mcp-server/README.md) and [REST API](api-reference.md). | Use the interface and permissions appropriate to the operation. SDK support differs by language. |
 
 ### Governance & trust model
 
-- **Intranet-first pull architecture**: Executors poll the control plane for work and control commands; no inbound public ports are required on worker hosts.
-- **Narrow-only capability ceiling**: Published employee versions are immutable; per-user grants can only narrow capabilities and quotas, never widen them.
-- **Fail-closed operational guards**: Layered quotas (`user` / `employee` / `node`), hierarchical budget reservation and settlement, fencing-token leases on shared business objects, and explicit human publish/approval gates prevent runaway execution.
-- **Explicit local-device consent**: Personal nodes reject cross-user task dispatch, and local file reads require an OS picker, native user confirmation, and an audit entry.
+- **Decide where data may go.** Self-hosting does not block outbound traffic. Review the destinations for model requests, webhooks, alerts and trace exports. For an intranet-only deployment, use approved internal endpoints and enforce network policy.
+- **Separate access from consent.** Role-based access control (RBAC), employee grants and approval policies govern who may act. Local file questions also require a native picker and confirmation. The question and selected text are sent to the configured model through the control plane. Do not approve sensitive content for an unsuitable provider.
+- **Plan for intervention.** Check the execution record, approvals and artifacts before retrying work that might have written to another system. A timeline is not a deterministic replay or a transaction rollback.
 
 ### Quick local verification
 
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-./scripts/demo.sh
-```
-
-- `scripts/demo.sh` boots an isolated local stack (leaving your `.env` untouched), seeds demo tasks and SOPs, runs an end-to-end execution, and prints the UI URL (`http://localhost:8088`), API docs (`http://127.0.0.1:3105/api/docs`), and admin password.
-- Stop or clean the demo stack with `./scripts/demo.sh --down` or `./scripts/demo.sh --reset`.
-- To explore the digital-employee workbench on the same stack, run `scripts/demo-employee-desk-seed.mjs`.
-- Full walkthrough and upcoming priorities: [quickstart.en.md](quickstart.en.md) and [ROADMAP.md](ROADMAP.md#english).
+Follow the [Quick Start](quickstart.en.md) for prerequisites, first-start configuration and cleanup. Check that the script exits successfully, the seed summary is complete and the latest `demo-hello-fixed` execution shows `SUCCESS` with logs.
 
 ### Explicit non-goals
 
-- **Not a managed SaaS or public multi-tenant employee marketplace** — self-hosted and intranet-first by design.
-- **Not a digital-employee wrapper without an execution core** — the automation scheduler, executors, and audit trail remain the primary foundation.
-- **Not an unrestricted autonomous agent or org designer** — admins publish versions and issue grants; grants only narrow capabilities; sensitive actions remain gated and audited.
-- **Not a deterministic step-by-step replay engine** — run timelines reflect stored timestamps, checkpoints, and artifacts rather than VM-level execution replay.
-- **Not an OTLP/Jaeger trace backend today** — W3C `traceparent` propagates and spans are written to in-process `[trace]` logs only.
-- **Not a cross-platform Wayland or macOS GUI driver today** — GUI automation currently targets Windows (Beta) and Linux X11/Xvfb.
-- **Not a Spark/Flink big-data processing engine or general BI suite.**
+AutoCodeFlow is not a managed SaaS, a public employee marketplace, an unrestricted autonomous agent, a trace storage backend or a general-purpose analytics engine. For planned work rather than available features, see the [roadmap](ROADMAP.md#english).
 
 ---
 
 ## 中文
 
-### 一句话承诺
-
-**一套运行在企业内网中的自托管自动化平台——将定时脚本、桌面执行器与声明式 SOP（标准作业程序）统一在同一套可审计运行时之上，并在同一底座上自然扩展受治理的数字员工与显式编排。**
-
-**自动化核心**是稳定且首要的产品底座；**SOP 与 Agent 协作**、**数字员工与显式编排层**以及**客户端个人节点**全部复用同一套调度器、执行器、权限闸门与审计链路，是增量叠加的能力层，而非另起炉灶的独立技术栈。
-
-### 核心受众
-
-- **运维与自动化工程师**——用可观测、可回滚的任务取代零散 crontab，自动化无 API 的内网系统，在 Node、Python 与桌面执行器上运行受审计的 SOP；熟悉 Docker 与命令行工具。
-- **平台管理员与治理负责人**——自托管控制面与私有包仓库，管理 RBAC（基于角色的访问控制）/ OIDC / 加密凭据，发布不可变员工版本，配置按人授权、三层配额、组织架构与层级预算。
-- **业务人员与流程负责人**——在 Prompt-first 对话工作台中调用已获授权的数字员工、处理人工审批、把验证过的会话一键转为 SOP 草稿，并通过驾驶舱视图监控日常运营，无需手写 Cron 表达式或胶水脚本。
+**AutoCodeFlow 让你在自己管理的基础设施上运行脚本、标准作业程序（SOP）和数字员工。** 控制面负责调度和记录决策，执行器在能访问目标系统的机器上处理任务。只想定时跑脚本，无需先配置模型。
 
 ### 核心产品路径
 
-1. **自动化核心路径（稳定）**：运行 `./scripts/demo.sh` 启动隔离本地栈 → 从模板或脚本新建任务 → 通过 Cron、固定间隔、Webhook 或 DAG 调度 → 内网拉取式执行器领单执行 → 查看日志、产物、6 渠道告警与运维 Agent 故障诊断。
-2. **SOP 与 Agent 协作路径（稳定）**：从对话或录屏生成声明式 SOP 草稿 → 通过人工发布审批闸 → 指派给执行器 → 在澄清、人工审批与机器验收护栏内执行多模态协作 → 审阅可审计时间线并受控修订，或通过 63 工具 MCP Server 与 74 命令 `acf` CLI 集成外部工作流。
-3. **数字员工与显式编排路径（核心闭环已交付）**：管理员定义员工并发布不可变版本 → 下发按人窄化授权（批量授权/撤销、到期失效、自助申请审批、一键离职回收）→ 业务人员与按人隔离的专属分身（Clone）协作，背后接入主脑裁决（`/employee-decisions`）、业务对象、工作项、Fencing Token 资源租约、三层配额（`user` / `employee` / `node`）、四域记忆（`private` / `team` / `role` / `task`，含管理员审批的团队记忆升格）、带 L2 主管审批链的组织架构、层级预算分配与成本报表，以及显式 `Orchestration` 编排图（Fork-Join、检查点、人工/机器闸门、节点级干预、真实传输层、Reconciler 对账与 SLA 升级通知）。
-4. **客户端个人节点路径（核心闭环已交付，本地能力持续扩展）**：桌面应用通过设备指纹幂等绑定个人节点，具备心跳保活、锁屏/退出自动离线与跨用户隔离派发闸；提供独立工作台窗口与 `AcfConsole` 员工会话入口，并支持经 OS 原生文件选择器与原生确认的只读本地文件受控访问及审计。
+| 想解决的问题 | 从哪里开始 | 怎么判断是否符合需求 |
+|---|---|---|
+| 每天早上生成报表，或收到 Webhook 后执行脚本 | [脚本任务](app-development-guide.md) | 确认目标执行器在线，查看执行状态、日志和产物。只看到排期不代表任务已执行。 |
+| 反复执行经过审核的流程，例如带审批的巡检 | [声明式 SOP](design/agent-and-deployment/04-sop-protocol.md) | 写明目标、允许的操作和验收标准。对话生成的是草稿，审核发布后才是可用流程。 |
+| 让业务人员请获授权的助手处理工作项 | [数字员工](atlas/01-apps/admin-api/modules/employee.md) | 发布不可变版本，按人授权，再核对工作项、审批与成本。授权只能收窄版本能力，不能额外扩权。 |
+| 多条分支需要脚本、员工和人工决策配合 | [显式编排图](atlas/01-apps/admin-api/modules/orchestration.md) | 定义依赖、汇合点和检查点。重试前先看节点在等什么：待审批、缺预算都不等于脚本失败。 |
 
 ### 当前能力矩阵
 
-截至 2026-12-17 基线：平台主线 `v2.6.0`（Pre-release，与 `version.txt` 及 SDK/CLI/MCP 四包 lockstep 一致）、桌面执行器 `desktop-v1.12.4`、Python 任务辅助库 `0.3.5`。
+下表描述**当前源码**，不代表每个已发布的安装包都包含这些能力。部署前请核对[平台版本](../version.txt)、[变更记录](../CHANGELOG.md)和[发布产物](https://github.com/LuluDeer/AutoCodeFlow/releases)。桌面端独立发版。
 
-#### 自动化核心（稳定）
-
-| 能力域 | 状态 | 当前已落地能力 |
+| 能力 | 源码已提供 | 使用边界 |
 |---|---|---|
-| 控制面与 Web 中台 | 稳定 | 39 模块 `admin-api`（NestJS 12、TypeORM、PostgreSQL 16、Redis/BullMQ）与 `admin-web`（React 19、Vite 8、Ant Design 6）。 |
-| 调度与执行运行时 | 稳定 | Cron、固定间隔、Webhook 与 DAG 调度；任务模板、版本回滚、产物管理；Node、Python（`uv` + 可选 `bwrap` 沙箱）与 Electron 桌面拉取式执行器。 |
-| 私有包仓库 | 稳定 | 内置 Verdaccio npm 私服与 FastAPI PyPI 私服，支撑离线或内网依赖闭环。 |
-| 安全与治理 | 稳定 | RBAC、OIDC 单点登录、TOTP、API Key、凭据加密、6 渠道告警通知与只追加审计日志。 |
-| 可观测性 | 部分交付 | Prometheus 指标、SSE 实时日志流，以及 W3C `traceparent` 透传与进程内 `[trace]` 日志。**边界**：暂未接入 OTLP / Jaeger 外发。 |
-
-#### SOP 与 Agent 协作（稳定）
-
-| 能力域 | 状态 | 当前已落地能力 |
-|---|---|---|
-| 声明式 SOP 生命周期 | 稳定 | 草稿生成、人工发布闸、能力注册表、执行器指派、多模态协作执行、澄清、验收与受控版本修订。 |
-| 审批与授权治理 | 稳定 | 人工审批流、双人复核（four-eyes）约束，以及会话级免审授权的巡检、撤销与审计。 |
-| 对话工作台 | 稳定 | Prompt-first 会话流、会话转 SOP 草稿、运维 Agent 诊断与运营驾驶舱视图（`?view=cockpit`）。 |
-| 开发者集成面 | 稳定 | 63 工具 MCP Server（`autocodeflow-mcp-server`）、74 命令 `acf` CLI（`@autocodeflow/cli`）以及 Node / Python 双 SDK（`@autocodeflow/sdk`、`autoflow-sdk`）。 |
-
-#### 数字员工与显式编排（核心闭环已交付）
-
-| 能力域 | 状态 | 当前已落地能力 |
-|---|---|---|
-| 员工、版本与授权 | 已交付 | 员工生命周期与不可变版本；按人仅可收窄的授权，支持批量操作、到期失效、自助申请审批与一键离职回收。 |
-| 分身、对象与租约 | 已交付 | 按人隔离分身（Clone）、主脑裁决（`/employee-decisions`）、业务对象、工作项与 Fencing Token 资源租约。 |
-| 配额、记忆与组织预算 | 已交付 | 三层配额（`user` / `employee` / `node`）、四域记忆（`private` / `team` / `role` / `task`，含审批制团队升格）、带 L2 主管审批链的组织架构、层级预算分配与成本报表。 |
-| 显式编排图 | 已交付 | `Orchestration` 编排图支持 Fork-Join、检查点、人工与机器闸门、节点级 `pause` / `resume` / `retry` / `takeover` 干预、`agent` / `script` / `sop` / `human_approval` / `wait_event` / `merge` 真实传输层、Reconciler 对账与 SLA 升级通知。 |
-
-#### 客户端个人节点与桌面边界
-
-| 能力域 | 状态 | 当前能力与诚实边界 |
-|---|---|---|
-| 个人节点与独立工作台窗口 | 已交付 | 设备指纹注册、心跳保活、自动离线处理、隔离派发闸、独立桌面工作台窗口与 `AcfConsole` 员工会话入口。 |
-| 本地能力授权 | 扩展中 | 只读本地文件访问已落地（OS 文件选择器 + 原生确认 + 能力审计）；面向数字员工的更多本地桌面能力仍在分级扩展中。 |
-| 桌面 GUI 驱动 | 按平台限定 | 支持 Windows（Beta）与 Linux X11/Xvfb。**边界**：Linux Wayland 与 macOS 暂不上报 `gui` 能力。 |
-| 桌面运行时打包 | 进行中 | **边界**：按需下载尚未实现压缩包解压，Playwright Chromium 仍随包打包（macOS `.dmg` 体积硬闸 240 MiB）。 |
+| 调度与执行 | Cron、固定间隔、Webhook 与依赖图；任务模板、版本回滚、日志和产物；Node、Python 与桌面执行器，npm 和 PyPI 私有包仓库。 | 拉取模式由执行器主动连接；推送模式要求控制面能访问执行器。回滚任务代码不会撤销已写入外部系统的数据。 |
+| SOP 与工作台 | 会话转草稿、澄清、审批、验收和修订；[会话级免审授权](agent-grant-governance.md)可巡检、撤销。 | 依赖模型的流程需要配置模型服务。示例任务成功不代表模型可用或桌面权限已就绪。 |
+| 员工与治理 | 按人隔离的分身、限时授权与回收、委派、业务对象与资源租约；用户、员工、节点配额，以及组织预算与审批链。 | 私有、角色、任务与团队记忆范围不同。将私有记忆共享到团队需要审批。 |
+| 显式编排 | 分支与汇合、检查点、人工和机器验收、暂停、恢复、重试和接管。[运行概览](../apps/admin-api/src/modules/orchestration/run-overview/run-overview.service.ts)汇总会话、工具调用、工作项、产物与成本。 | 某一项为 `degraded` 表示该项数据不可用，不能按零计算。解读成本合计前，先看是否还有未计价步骤。 |
+| 个人节点 | 设备绑定、心跳和独立桌面工作台。员工会话可就单个文件或所选[目录](adr/adr-056-client-employee-directory-access.md)发起一次性只读问答。 | 目录问答仅摘录顶层符合条件的文本文件，受容量限制，不递归读取。独立工作台的文件选择入口仍限单文件。 |
+| 桌面 GUI 自动化 | Windows（Beta）与 Linux X11，包括符合条件的 Xvfb 会话。 | 必须通过驱动探测并配置应用白名单。不支持原生 Wayland 窗口或 macOS GUI 自动化。安装桌面端不等于获得 GUI 权限。 |
+| 可观测性 | Prometheus 指标、实时日志和可选的[控制面追踪](observability/README.md)。 | 追踪默认关闭。仅设 `OTEL_ENABLED=true` 时记录本地追踪日志；另配 `OTEL_EXPORTER_OTLP_ENDPOINT` 才会通过 OTLP/HTTP 向自备的采集器导出 span。 |
+| 开发者集成 | [Node 与 Python SDK](sdk-guide.md)、[CLI](../packages/acf-cli/README.md)、[MCP 服务](../packages/mcp-server/README.md) 和 [REST API](api-reference.md)。 | 按实际操作选择接口并分配所需权限，两种语言的 SDK 能力有差异。 |
 
 ### 治理与信任模型
 
-- **内网优先拉取架构**：执行器主动向控制面轮询领单与拉取控制指令，执行宿主机无需向公网暴露入站端口。
-- **能力天花板只收不放**：已发布的员工版本不可变；按人下发的授权只能收窄能力与配额上限，绝不可向上突破。
-- **Fail-closed 运行护栏**：三层配额（`user` / `employee` / `node`）、层级预算预占与结算、共享业务对象的 Fencing Token 租约，以及显式人工发布/审批闸，防止失控执行。
-- **终端显式授权同意**：个人节点拒绝跨用户任务派发；读取本地文件必须经由 OS 原生文件选择器、用户原生确认并写入审计记录。
+- **先确定数据去向。** 自托管不会自动阻断出站请求。上线前核对模型、Webhook、告警和追踪的接收端。若要求数据不出内网，请使用获准的内网端点，并执行相应的网络策略。
+- **区分使用权限与本次同意。** 基于角色的访问控制（RBAC）、员工授权与审批策略决定谁能操作。本地文件问答还需要系统选择器和原生确认；问题和选中的文本会经控制面发给配置的模型。请先确认模型服务适合接收这些内容。
+- **重试前核对实际结果。** 对可能写入外部系统的操作，先查执行记录、审批和产物。时间线不能确定性重放每一步，也不提供跨系统事务回滚。
 
 ### 本地快速验证
 
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-./scripts/demo.sh
-```
-
-- `scripts/demo.sh` 会拉起完全隔离的本地体验栈（不触碰你的 `.env`），自动注入示例任务与 SOP、跑完一次端到端执行，并在终端打印 Web 入口（`http://localhost:8088`）、API 文档（`http://127.0.0.1:3105/api/docs`）及管理员密码。
-- 使用 `./scripts/demo.sh --down` 停止服务，或 `./scripts/demo.sh --reset` 彻底清理数据卷与 `.env.demo`。
-- 如需在同一栈上体验数字员工工位，可接着运行 `scripts/demo-employee-desk-seed.mjs`。
-- 完整上手流程与近期演进重点见 [quickstart.md](quickstart.md) 与 [ROADMAP.md](ROADMAP.md#中文)。
+按[快速上手](quickstart.md)准备环境、完成首次配置并了解清理方式。确认脚本成功退出、示例数据汇总完整，再查看 `demo-hello-fixed` 的最新执行是否为 `SUCCESS` 且有日志。
 
 ### 明确不做
 
-- **不做托管 SaaS 或公开多租户员工市场**——产品按自托管与内网优先原则设计。
-- **不做脱离执行底座的纯数字员工外壳**——自动化调度器、执行器与审计运行时始终是首要根基。
-- **不做无护栏的自治代理或组织设计器**——版本由管理员发布、授权只能收窄能力，敏感写入始终受审批与审计约束。
-- **不做虚拟机级确定性单步回放引擎**——执行时间线基于持久化时间戳、检查点与产物呈现，而非指令级重演。
-- **当前不做 OTLP / Jaeger 追踪后端**——目前仅实现 W3C `traceparent` 透传与进程内 `[trace]` 日志落盘。
-- **当前不做跨平台 Wayland 或 macOS GUI 驱动**——桌面 GUI 自动化现阶段面向 Windows（Beta）与 Linux X11/Xvfb。
-- **不做 Spark / Flink 级大数据计算引擎，也不做通用 BI 报表套件。**
+AutoCodeFlow 不提供托管 SaaS、公开员工市场、无限制的自治代理、追踪存储后端或通用数据分析引擎。尚未交付的方向请看[路线图](ROADMAP.md#中文)。

@@ -175,8 +175,48 @@ export class EmployeeDeskSessionItemDto {
   @ApiPropertyOptional({ nullable: true, description: "会话标题" })
   title: string | null;
 
+  /**
+   * 标题来源（Wave 28 C3 投影补口）：`auto` | `fallback` | `user` | null。
+   * `user` = 用户手工命名（钉住，自动标题不再覆盖）——桌面端据此显示
+   * 「已手动命名」并隐藏「重新生成」。存量行/未生成标题为 null。
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ["auto", "fallback", "user"],
+    description: "标题来源；user = 用户手工命名（钉住）",
+  })
+  titleSource: string | null;
+
   @ApiProperty({ description: "会话状态" })
   status: string;
+
+  /**
+   * R68-C2（Wave 32）：`agent_sessions.waitingFor` 原文
+   * （`等待审批 <approvalKey>` / `auto_resume` / 其它自由文本 / null）。
+   *
+   * ⚠️ 下发原文**不代表**客户端可以解析它：分类判据只有服务端一份
+   * （`runtime/agent-approval-waiting.ts` 的 `classifyWaitingFor`），客户端要
+   * 「该不该我动手」一律读 `needsMe`，不要用正则猜前缀——那会把「唯一事实源」
+   * 复制到渲染层并在下一次改文案时静默失配。
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "会话当前在等什么（原始串；判据见 needsMe）",
+  })
+  waitingFor: string | null;
+
+  /**
+   * R68-C2：**这条会话在等我**（`waitingFor` 分类为 `approval`）。
+   *
+   * 为什么不在客户端算：`auto_resume` 期间会话同样是 `waiting_input`，与审批等待
+   * 无法用 status 区分；用 `waitingFor` 前缀区分又需要客户端持有一份前缀字面量。
+   * 因此判据落在服务端，客户端只消费布尔值。
+   */
+  @ApiProperty({
+    description:
+      "是否在等我处理（waitingFor 分类为 approval）。false 也包括「系统 60 秒后自己重试」",
+  })
+  needsMe: boolean;
 
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: Date;

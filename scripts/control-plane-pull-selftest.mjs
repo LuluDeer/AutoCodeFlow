@@ -34,7 +34,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { hermeticEnv } from "./lib/selftest-hermetic.mjs";
+import { describeSpawnFailure, hermeticEnv } from "./lib/selftest-hermetic.mjs";
 
 const REPO_ROOT = process.cwd();
 const API_DIR = path.join(REPO_ROOT, 'apps', 'admin-api');
@@ -119,6 +119,7 @@ const run = (cmd, args, opts = {}) =>
   spawnSync(cmd, args, {
     encoding: 'utf8',
     timeout: 180_000,
+    maxBuffer: 64 * 1024 * 1024,
     ...(IS_WIN ? { shell: true } : {}),
     ...opts,
   });
@@ -237,7 +238,7 @@ async function main() {
     const migrate = run('npm', ['run', 'migration:run'], {
       cwd: API_DIR, env: hermeticEnv(baseEnv(API_PORT)),
     });
-    ok('空库迁移链真跑', migrate.status === 0, (migrate.stderr || '').slice(-300));
+    ok('空库迁移链真跑', migrate.status === 0, describeSpawnFailure(migrate));
     if (migrate.status !== 0) return summary();
 
     const apiChild = spawn('node', ['dist/main.js'], {

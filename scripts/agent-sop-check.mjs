@@ -36,7 +36,8 @@ const root = join(here, "..");
  * 搬出去的 7 个工具既不被闸门纳管、也不在显式排除清单里 ⇒ 判据**静默失效**
  * （只看到 49/56，仍满足一切下界）。
  *
- * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（56）。
+ * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（当前 67，
+ * 唯一事实源 = `scripts/lib/mcp-tool-sources.mjs`）。
  * 下界只能挡「扫描器全瞎」，挡不住「有人把工具搬出取数面」—— 搬走 7 个后
  * 仍有 49 ≥ 任何下界，判据会沉默地缩水。精确常量把「取数面缩水」与「工具真的
  * 增删」这两件事分开：前者红，后者需要人同步改常量并在 commit 里说明。
@@ -47,7 +48,7 @@ const MCP_TOOL_SRC_DIR_REL = "packages/mcp-server/src/tools";
  * 扫描面自检的**期望工具数**。
  *
  * ⚠️ 这个数字**只有一份定义**：`scripts/lib/mcp-tool-sources.mjs` 的
- * `EXPECTED_TOOL_COUNT`（= tools.ts 49 + tools/{audit,executor,project}.ts 7 = 56）。
+ * `EXPECTED_TOOL_COUNT`（当前 = tools.ts 20 + tools/*.ts 47 = 67）。
  * 本文件曾各留一份副本 —— 两份副本一旦不同步，就是"看起来在检查、实际检查面不一致"
  * 的又一种形态（与扫描面缩水同族）。⇒ 增删工具时**只改 lib 里那一处**。
  */
@@ -71,7 +72,7 @@ function readMcpToolSurface(rootDir) {
     }
   }
   const text = files.map((f) => readFileSync(f, "utf8")).join("\n");
-  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z_]+)"/g)].map((m) => m[1]);
+  const names = [...text.matchAll(/server\.tool\(\s*\n?\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
   return { files, text, names };
 }
 
@@ -759,6 +760,17 @@ console.log("\n── 2. SopService（发布/指派/澄清/完成）──");
     // 会话打桩：记录创建的会话与状态（澄清复核兜底的 sweep 要按 requireById
     // 读会话状态——测试改写状态来模拟「复核会话失败/成功」）
     const sessionStore = new Map();
+    const sessionRows = new Map();
+    const stepRows = [];
+    const toolCallRows = [];
+    const eventSeqBySession = new Map();
+    const autoResumeCounts = new Map();
+    const TERMINAL = new Set(["succeeded", "failed", "aborted", "budget_exceeded"]);
+    const rowOf = (id, status) => ({
+      ...(sessionRows.get(id) ?? {}),
+      id,
+      status,
+    });
     const svc = new SopService(
       sopRepo,
       verRepo,
@@ -768,6 +780,13 @@ console.log("\n── 2. SopService（发布/指派/澄清/完成）──");
         create: async (input) => {
           const id = `sess-${++opts.sessionSeq || 1}`;
           sessionStore.set(id, "running");
+          sessionRows.set(id, {
+            kind: input.kind,
+            triggerSource: input.triggerSource,
+            parentSessionId: input.parentSessionId ?? null,
+            scopeJson: input.scope,
+            contextJson: input.context,
+          });
           return {
             id,
             kind: input.kind,
@@ -790,6 +809,110 @@ console.log("\n── 2. SopService（发布/指派/澄清/完成）──");
           ids
             .filter((id) => sessionStore.has(id))
             .map((id) => ({ id, status: sessionStore.get(id) })),
+        // 以下方法按生产 AgentSessionService 契约补齐（ADR-027 替身保真守卫）：
+        // SopService 当前只调 create / requireById / findStatusByIds，但守卫按
+        // modules/agent 下生产调用面对齐替身，缺方法会在真机路径上 TypeError。
+        findById: async (id) => {
+          const status = sessionStore.get(id);
+          return status === undefined ? null : rowOf(id, status);
+        },
+        findChildren: async (parentSessionId) =>
+          [...sessionStore.entries()]
+            .filter(
+              ([id]) =>
+                (sessionRows.get(id)?.parentSessionId ?? null) === parentSessionId,
+            )
+            .map(([id, status]) => rowOf(id, status)),
+        list: async (options = {}) => {
+          const items = [...sessionStore.entries()]
+            .map(([id, status]) => rowOf(id, status))
+            .filter(
+              (row) =>
+                (!options.status || row.status === options.status) &&
+                (!options.kind || row.kind === options.kind),
+            );
+          return { items, total: items.length };
+        },
+        listSteps: async (sessionId) =>
+          stepRows.filter((row) => row.sessionId === sessionId),
+        listToolCalls: async (sessionId) =>
+          toolCallRows.filter((row) => row.sessionId === sessionId),
+        appendStep: async (sessionId, input) => {
+          const seq =
+            stepRows.filter((row) => row.sessionId === sessionId).length + 1;
+          const row = {
+            id: `step-${sessionId}-${seq}`,
+            sessionId,
+            seq,
+            role: input.role,
+            content: input.content ?? null,
+            summary: input.summary ?? null,
+            eventSeq: null,
+          };
+          stepRows.push(row);
+          return row;
+        },
+        recordToolCall: async (input) => {
+          const row = {
+            id: `tc-${toolCallRows.length + 1}`,
+            ...input,
+          };
+          toolCallRows.push(row);
+          return row;
+        },
+        updateToolCallByToolCallId: async (
+          sessionId,
+          toolCallId,
+          patch,
+        ) => {
+          const row = toolCallRows.find(
+            (r) => r.sessionId === sessionId && r.toolCallId === toolCallId,
+          );
+          if (!row) return false;
+          Object.assign(row, patch);
+          return true;
+        },
+        tryAppendEvent: async (sessionId) => {
+          const seq = (eventSeqBySession.get(sessionId) ?? 0) + 1;
+          eventSeqBySession.set(sessionId, seq);
+          return seq;
+        },
+        recordContextFold: async () => undefined,
+        getUsage: async () => ({
+          steps: stepRows.length,
+          tokensIn: 0,
+          tokensOut: 0,
+          toolCalls: toolCallRows.length,
+          startedAt: null,
+        }),
+        markRunning: async (id) => {
+          const status = sessionStore.get(id);
+          if (!status || status === "running" || TERMINAL.has(status)) {
+            return false;
+          }
+          sessionStore.set(id, "running");
+          return true;
+        },
+        markWaiting: async (id, waitingFor) => {
+          const status = sessionStore.get(id);
+          if (!status || TERMINAL.has(status)) return;
+          sessionStore.set(id, "waiting_input");
+          const row = sessionRows.get(id);
+          if (row) row.waitingFor = waitingFor;
+        },
+        claimAutoResume: async (id, max = 1) => {
+          const status = sessionStore.get(id);
+          if (!status || TERMINAL.has(status)) return false;
+          const used = autoResumeCounts.get(id) ?? 0;
+          if (used >= max) return false;
+          autoResumeCounts.set(id, used + 1);
+          return true;
+        },
+        finish: async (id, status) => {
+          const current = sessionStore.get(id);
+          if (!current || TERMINAL.has(current)) return;
+          sessionStore.set(id, status);
+        },
       },
       { notify: async (...a) => notifyCalls.push(a) },
       { getStats: () => ({ isLeader: true }) }, // SchedulerService 打桩
@@ -1181,7 +1304,7 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
   //   · 显式排除（EXCLUDED，共 8）——刻意不给 agent 的 mcp 工具；
   //   · 经**内部表**纳管的（sop_list / sop_get）——它们同时是 mcp 工具与
   //     agent 内部工具，登记在 AGENT_INTERNAL_TOOL_SPECS 而非收编集。
-  // 探针 scripts/mcp-tools-probe.cjs 另有真实 stdio 握手的绝对计数断言（56），
+  // 探针 scripts/mcp-tools-probe.cjs 另有真实 stdio 握手的绝对计数断言（67），
   // 三者互为交叉校验：源文件解析、探针握手、收编集长度。
   const mcpSurface = readMcpToolSurface(root);
   const mcpToolNames = mcpSurface.names;
@@ -1219,6 +1342,60 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     // 在工具面检索）。让 Agent 用它检索自己的工具面属自我引用、无运行时用途，
     // 还会摊薄预算；与上面的 agent_session_list（Agent 自省）同类，刻意排除。
     "tool_search",
+    // 数字员工 desk 面：面向人/外部操作者的 grant 身份面，内部 Agent 借
+    // 用户 grant 给员工派活属身份借用 + 自我引用（与 agent-boundary-check
+    // 同源口径），刻意排除。
+    "employee_list",
+    "employee_chat_start",
+    "employee_sessions",
+    "employee_task_board",
+    // 企业运维与外部 MCP 客户端集成面（enterprise.ts 9 个工具，与 agent-boundary-check
+    // 同源口径）：面向外部 MCP 客户端的只读观测与受控运维动作，非内置 Agent 工具循环
+    // 直接消费工具（MCP 工具发现会话内部已有 list_mcp_tools / describe_mcp_tool）。
+    "get_presence_overview",
+    "export_session_markdown",
+    "list_prompt_snippets",
+    "render_prompt_snippet",
+    "get_event_subscriptions_health",
+    "list_expiring_credentials",
+    "probe_mcp_server",
+    "search_mcp_cached_tools",
+    "verify_evidence_pack",
+    // Wave 48 只读诊断与对比工具组（wave48-diagnostics.ts 4 个工具，与 agent-boundary-check 同源口径）。
+    "compare_task_executions",
+    "get_ops_briefing",
+    "preflight_employee",
+    "diff_sop_versions",
+    // 企业治理与诊断只读工具组（governance.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的只读策略溯源、变更影响模拟、维护窗口检查与投递健康诊断，非内置 Agent 工具面。
+    "explain_policy",
+    "simulate_change_impact",
+    "check_maintenance_windows",
+    "get_delivery_diagnostics",
+    // Wave 55 企业巡检与晋升只读工具组（wave55-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的只读控制面巡检、干跑自愈预演、环境晋升预检与编排蓝图目录查询，非内置 Agent 工具面。
+    "run_control_plane_doctor",
+    "preview_doctor_fix",
+    "preview_env_promotion",
+    "list_orchestration_blueprints",
+    // Wave 56 企业安全分类、Cron 错峰治理、能力权限面与 BM25 工具检索只读工具组（wave56-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的离线 Shell 只读分类、集群 Cron 错峰分析、能力权限面检查与 BM25 工具检索，非内置 Agent 工具面。
+    "classify_shell_readonly",
+    "inspect_cron_fleet_clashes",
+    "inspect_capability_surface",
+    "search_mcp_tools_bm25",
+    // Wave 57 企业依赖拓扑、能力矩阵、沙箱预检与故障演练只读工具组（wave57-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的跨自动化依赖 DAG 拓扑、数字员工能力矩阵、工具调用干跑沙箱预检与多 Provider 故障演练模拟，非内置 Agent 工具面。
+    "get_dependency_dag_graph",
+    "get_employee_skill_matrix",
+    "preflight_tool_call_sandbox",
+    "simulate_llm_failover_chaos",
+    // Wave 58 虚拟 MCP Hub、圆桌会议、知识库索引健康与流量隔离通道只读工具组（wave58-enterprise.ts 4 个工具，与 agent-boundary-check 同源口径）：
+    // 面向外部 MCP 客户端的虚拟 MCP Hub Profile 列表、多数字员工圆桌讨论室列表、知识库分块索引健康度与运行时流量隔离通道状态，非内置 Agent 工具面。
+    "list_mcp_hub_profiles",
+    "list_employee_roundtables",
+    "get_kb_index_health",
+    "get_traffic_lanes_status",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。
@@ -1250,18 +1427,74 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
       agentOnly.every((n) => AGENT_ONLY_EXPECTED.includes(n)),
     `实际 ${agentOnly.join(",")}，期望 ${AGENT_ONLY_EXPECTED.join(",")}`,
   );
-  // 9 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
-  //   + notify.send（既有站内通知）
+  // 内部工具 = mcp 面**之外**的 Agent 专属能力（03 §4）。**逐名登记**而不是只比长度：
+  // 长度式断言（`=== 9` / `> 0`）对「新增内部工具」只有两种反应——静默吸收（下界
+  // 类判据仍绿，新工具绕过登记）或改数字（看起来像修复了）。钉死名字集合后，新增/
+  // 改名都必须在本清单显式表态「这是内部工具，不是 mcp 收编项」。
+  //
+  // 10 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
+  //   + notify.send（既有站内通知，dot 命名）
   //   + raise_decision（P1 S2 员工分身待裁决，2026-12 新增；read tier 是治理决定）
-  //   + resolve_subordinate_decision（P3-B L2 主管审批直接下属，2026-12 新增）。
+  //   + resolve_subordinate_decision（P3-B L2 主管审批直接下属，2026-12 新增）
+  //   + dispatch_to_my_node（ADR-055 员工派活到本人 personal 执行器，2026-12 新增；
+  //     write tier + approvalRequired=true ⇒ 不吃 GATE_INVENTORY 豁免；
+  //     capability `node.dispatch` 登记在 employee/evaluation/tool-capability-map.ts；
+  //     暴露面收窄到 employee_chat，规格与执行体同文件 dispatch-to-my-node.ts）。
+  const EXPECTED_INTERNAL_TOOLS = [
+    "sop_list",
+    "sop_get",
+    "sop_draft",
+    "sop_publish",
+    "sop_assign",
+    "sop_reply_clarification",
+    "notify.send",
+    "raise_decision",
+    "resolve_subordinate_decision",
+    "dispatch_to_my_node",
+    // R40 入站 MCP 桥：list_mcp_tools / describe_mcp_tool（read）/ call_mcp_tool（write，默认需审批）。
+    "list_mcp_tools",
+    "describe_mcp_tool",
+    "call_mcp_tool",
+    // W3-3：会话内子代理 spawn / control。
+    "spawn_subagent",
+    "control_subagent",
+    // R70 / Wave 33：知识库检索（tier=read，主体由会话推导）与运行期写记忆
+    // （tier=write，默认只 private 域；SOP 会话无员工主体 ⇒ 绑定期即空结果 + note）。
+    "kb_search",
+    "remember",
+    // R71 / Wave 34：员工协作面四个工具。
+    //  · list_my_work_items / get_work_item —— 工作项读取通道（tier=read ⇒ 由
+    //    isGenericReadTool 自动进 ops_watch / incident / employee_run 等只读面，
+    //    这是刻意的：干活的人得先看得见派给自己的单子）；
+    //  · raise_decision_async —— 无人值守侧的请示通道（tier=read，靠 tier 自动进
+    //    employee_run；raise_decision 被 EMPLOYEE_CHAT_ONLY_TOOLS 挡在外面）；
+    //  · delegate_to_employee —— 员工侧委派（tier=write，只进 employee_chat 白名单，
+    //    GATE_INVENTORY 登记为 create-only；能力键 delegation.propose）。
+    "list_my_work_items",
+    "get_work_item",
+    "raise_decision_async",
+    "delegate_to_employee",
+    // R75 / Wave 38：交付物声明（tier=write，只进 employee_run / employee_chat；
+    // GATE_INVENTORY 登记 upstream-gated；能力键 deliverable.declare）——它是
+    // `agent_turn_deliverables` 表的第一个生产者，所以必须在这张清单里显式亮名。
+    "present",
+    // 会话附件只读读取、内建网页检索、超大工具结果溢出分页回读、结构化追问用户。
+    "list_attachments",
+    "read_attachment",
+    "web_search",
+    "read_spill",
+    "ask_user",
+  ];
   check(
-    "内部工具 9 个（6 SOP + notify.send + raise_decision + resolve_subordinate_decision）",
-    reg.AGENT_INTERNAL_TOOL_SPECS.length === 9,
+    `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,
+    internalNames.length === EXPECTED_INTERNAL_TOOLS.length &&
+      EXPECTED_INTERNAL_TOOLS.every((n) => internalNames.includes(n)),
+    `实际 ${internalNames.length}：${internalNames.join(", ")}`,
   );
   const allNames = reg.ALL_AGENT_TOOL_SPECS.map((t) => t.name);
-  const expectedAll = reg.AGENT_TOOL_SPECS.length + 9;
+  const expectedAll = reg.AGENT_TOOL_SPECS.length + EXPECTED_INTERNAL_TOOLS.length;
   check(
-    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 9 = ${expectedAll}）且无重复`,
+    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + ${EXPECTED_INTERNAL_TOOLS.length} = ${expectedAll}）且无重复`,
     allNames.length === expectedAll && new Set(allNames).size === expectedAll,
     `实际 ${allNames.length}`,
   );

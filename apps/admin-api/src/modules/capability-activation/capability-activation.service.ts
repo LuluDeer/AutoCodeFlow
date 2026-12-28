@@ -273,6 +273,7 @@ export class CapabilityActivationService {
         });
       }
     }
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     return this.save(bound, actor ? "success" : (dto.result ?? "success"));
   }
 
@@ -400,6 +401,7 @@ export class CapabilityActivationService {
       improvement: dto.improvement ?? null,
       confirmed: dto.confirmed ?? false,
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     return this.repo.save(entity);
   }
 

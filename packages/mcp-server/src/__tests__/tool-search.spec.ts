@@ -5,7 +5,7 @@
  * 稳定排序（score 降序 → 名称字典序）、空 query 默认前 N、纯函数不改动入参，
  * 以及 `tools.ts` 的 re-export 接线（56 工具面本身由 test:mcp-tool-surface 守）。
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { searchTools, type ToolDefinition } from "../tool-search";
 import {
@@ -18,6 +18,14 @@ import {
   registerProjectTools,
   registerSopTools,
   registerTaskTools,
+  registerEmployeeTools,
+  registerEnterpriseTools,
+  registerWave48DiagnosticTools,
+  registerGovernanceTools,
+  registerWave55EnterpriseTools,
+  registerWave56EnterpriseTools,
+  registerWave57EnterpriseTools,
+  registerWave58EnterpriseTools,
   registerTurnaroundTools,
   searchTools as reExported,
   withStructuredToolErrors,
@@ -198,9 +206,39 @@ describe("tool_search — MCP 注册", () => {
     return { registered, server };
   }
 
+  type PolicyToolRow = ToolDefinition & {
+    allowed: boolean;
+    tier: "readonly" | "mutating" | "destructive";
+    denyReason?: "readonly_mode" | "destructive_disabled";
+  };
+
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    savedEnv.AUTOCODEFLOW_MCP_READONLY = process.env.AUTOCODEFLOW_MCP_READONLY;
+    savedEnv.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE =
+      process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+    delete process.env.AUTOCODEFLOW_MCP_READONLY;
+    delete process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+  });
+
+  afterEach(() => {
+    if (savedEnv.AUTOCODEFLOW_MCP_READONLY === undefined) {
+      delete process.env.AUTOCODEFLOW_MCP_READONLY;
+    } else {
+      process.env.AUTOCODEFLOW_MCP_READONLY = savedEnv.AUTOCODEFLOW_MCP_READONLY;
+    }
+    if (savedEnv.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE === undefined) {
+      delete process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+    } else {
+      process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE =
+        savedEnv.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+    }
+  });
+
   const rowsOf = async (handler: ToolHandler, args: Record<string, unknown>) => {
     const result = await handler(args);
-    return JSON.parse(result.content[0]!.text) as ToolDefinition[];
+    return JSON.parse(result.content[0]!.text) as PolicyToolRow[];
   };
 
   it("生产注册边界把 tool_search 加进工具名集合", () => {
@@ -210,6 +248,7 @@ describe("tool_search — MCP 注册", () => {
     const tool = registered.get("tool_search")!;
     expect(tool.description).toContain("keyword/tag");
     expect(Object.keys(tool.schema).sort()).toEqual([
+      "includeBlocked",
       "keyword",
       "limit",
       "tags",
@@ -217,7 +256,7 @@ describe("tool_search — MCP 注册", () => {
     expect(tool.annotations).toEqual({ readOnlyHint: true });
   });
 
-  it("handler 消费真实 _registeredTools，不是纯函数测试夹具 TOOLS", async () => {
+  it("handler 消费真实 _registeredTools，默认隐藏被策略拦截的工具并附带策略注解", async () => {
     const { registered, server } = setupRegistered();
     Object.assign(server._registeredTools, {
       get_task: {
@@ -231,28 +270,106 @@ describe("tool_search — MCP 注册", () => {
     });
 
     const handler = registered.get("tool_search")!.handler;
-    expect(names(await rowsOf(handler, { keyword: "task" }))).toEqual([
-      "delete_task",
-      "get_task",
-    ]);
+    // 默认策略下 delete_task（destructive）被拦截，缺省 includeBlocked=false 不返回它
+    const defaultTaskRows = await rowsOf(handler, { keyword: "task" });
+    expect(names(defaultTaskRows)).toEqual(["get_task"]);
+    expect(defaultTaskRows[0]).toMatchObject({
+      name: "get_task",
+      allowed: true,
+      tier: "readonly",
+    });
+    expect(defaultTaskRows[0].denyReason).toBeUndefined();
+
+    // includeBlocked=true 返回全部匹配项并标注 blocked 原因
+    const allTaskRows = await rowsOf(handler, {
+      keyword: "task",
+      includeBlocked: true,
+    });
+    expect(names(allTaskRows)).toEqual(["delete_task", "get_task"]);
+    expect(allTaskRows[0]).toMatchObject({
+      name: "delete_task",
+      allowed: false,
+      tier: "destructive",
+      denyReason: "destructive_disabled",
+    });
+    expect(allTaskRows[1]).toMatchObject({
+      name: "get_task",
+      allowed: true,
+      tier: "readonly",
+    });
+
     expect(names(await rowsOf(handler, { tags: ["read"] }))).toEqual([
       "get_task",
       "tool_search",
     ]);
   });
+
+  it("策略感知：READONLY 模式隐藏所有写工具，ALLOW_DESTRUCTIVE 白名单仅放行指定破坏性工具", async () => {
+    const { registered, server } = setupRegistered();
+    Object.assign(server._registeredTools, {
+      get_task: { description: "Get task" },
+      create_task: { description: "Create task" },
+      delete_task: { description: "Delete task" },
+      kill_execution: { description: "Kill execution" },
+    });
+    const handler = registered.get("tool_search")!.handler;
+
+    // 1. 只读模式
+    process.env.AUTOCODEFLOW_MCP_READONLY = "1";
+    expect(names(await rowsOf(handler, { keyword: "task" }))).toEqual([
+      "get_task",
+    ]);
+    const roAll = await rowsOf(handler, {
+      keyword: "task",
+      includeBlocked: true,
+    });
+    const createRo = roAll.find((r) => r.name === "create_task")!;
+    expect(createRo.allowed).toBe(false);
+    expect(createRo.tier).toBe("mutating");
+    expect(createRo.denyReason).toBe("readonly_mode");
+
+    // 2. 非只读 + 白名单放行 delete_task
+    delete process.env.AUTOCODEFLOW_MCP_READONLY;
+    process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE = "delete_task";
+    const allowedTasks = await rowsOf(handler, { keyword: "task" });
+    expect(names(allowedTasks)).toEqual([
+      "create_task",
+      "delete_task",
+      "get_task",
+    ]);
+    expect(
+      allowedTasks.find((r) => r.name === "delete_task"),
+    ).toMatchObject({
+      allowed: true,
+      tier: "destructive",
+    });
+    // 未在白名单内的 kill_execution 仍被隐藏
+    expect(await rowsOf(handler, { keyword: "kill" })).toEqual([]);
+    const blockedKill = await rowsOf(handler, {
+      keyword: "kill",
+      includeBlocked: true,
+    });
+    expect(blockedKill).toHaveLength(1);
+    expect(blockedKill[0]).toMatchObject({
+      name: "kill_execution",
+      allowed: false,
+      tier: "destructive",
+      denyReason: "destructive_disabled",
+    });
+  });
 });
 
 /**
- * R35-Q2：真实 63 工具面的 access/domain 标签。
+ * R35-Q2：真实 76 工具面的 access/domain 标签。
  *
  * 旧实现用 `annotations.readOnlyHint === false` 判 write，但写工具只声明
  * `destructiveHint`，于是 31 个写工具全被标成 read（tags:["write"] 恒空）。
  * 本组测试装配**生产注册集合**，从 tool_search 的 handler 读回真实标签表：
  *  - 每个非 readonly 工具带 write、不带 read；readonly 工具带 read；
- *  - tags:["write"] / tags:["read"] 分别就是 31 / 32 个工具；
+ *  - tags:["write"] / tags:["read"] 分别就是 34 / 42 个工具；
  *  - domain 标签 = TOOL_TIERS 的 tier（mutating / destructive / readonly）。
  */
-describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2）", () => {
+describe("tool_search — 生产 100 工具面的 access/domain 标签（R35-Q2）", () => {
   type Handler = (
     args: Record<string, unknown>,
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
@@ -281,7 +398,7 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
       },
     };
     // 与 index.ts 的装配顺序一致：先包结构化错误（注册 tool_search），
-    // 再把 10 组 register*Tools 注册到这个 server 上。
+    // 再把 12 组 register*Tools 注册到这个 server 上。
     const wrapped = withStructuredToolErrors(server as never);
     const call = (async () => ({ ok: true })) as never;
     for (const fn of [
@@ -295,15 +412,53 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
       registerProjectTools,
       registerSopTools,
       registerTurnaroundTools,
+      registerEmployeeTools,
+      registerEnterpriseTools,
+      registerWave48DiagnosticTools,
+      registerGovernanceTools,
+      registerWave55EnterpriseTools,
+      registerWave56EnterpriseTools,
+      registerWave57EnterpriseTools,
+      registerWave58EnterpriseTools,
     ]) {
       (fn as (s: never, c: never) => void)(wrapped as never, call);
     }
     return handlers;
   }
 
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    savedEnv.AUTOCODEFLOW_MCP_READONLY = process.env.AUTOCODEFLOW_MCP_READONLY;
+    savedEnv.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE =
+      process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+    delete process.env.AUTOCODEFLOW_MCP_READONLY;
+    delete process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+  });
+
+  afterEach(() => {
+    if (savedEnv.AUTOCODEFLOW_MCP_READONLY === undefined) {
+      delete process.env.AUTOCODEFLOW_MCP_READONLY;
+    } else {
+      process.env.AUTOCODEFLOW_MCP_READONLY = savedEnv.AUTOCODEFLOW_MCP_READONLY;
+    }
+    if (savedEnv.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE === undefined) {
+      delete process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+    } else {
+      process.env.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE =
+        savedEnv.AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE;
+    }
+  });
+
+  type PolicyToolRow = ToolDefinition & {
+    allowed: boolean;
+    tier: "readonly" | "mutating" | "destructive";
+    denyReason?: "readonly_mode" | "destructive_disabled";
+  };
+
   const rowsOf = async (handler: Handler, args: Record<string, unknown>) => {
     const result = await handler(args);
-    return JSON.parse(result.content[0]!.text) as ToolDefinition[];
+    return JSON.parse(result.content[0]!.text) as PolicyToolRow[];
   };
 
   const namesOfTier = (tier: string): Set<string> =>
@@ -313,11 +468,24 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
         .map(([name]) => name),
     );
 
-  it("31 个写工具全部 access=write 且不再带 read；32 个只读工具仍 read", async () => {
+  it("34 个写工具全部 access=write 且不再带 read；66 个只读工具仍 read（含默认策略过滤与 limit=50 上限验证）", async () => {
     const handler = setupFullSurface().get("tool_search")!;
 
-    const writeRows = await rowsOf(handler, { tags: ["write"], limit: 50 });
+    // 默认策略下（includeBlocked=false）：write 仅含 15 个 mutating，19 个 destructive 被过滤
+    const allowedWriteRows = await rowsOf(handler, { tags: ["write"], limit: 50 });
+    expect(new Set(allowedWriteRows.map((r) => r.name))).toEqual(
+      namesOfTier("mutating"),
+    );
+    expect(allowedWriteRows.every((r) => r.allowed)).toBe(true);
+
+    // includeBlocked=true：可检索全部 34 个写工具 + 只读工具按 MAX_LIMIT=50 字典序截断（总只读 66 个）
+    const writeRows = await rowsOf(handler, {
+      tags: ["write"],
+      limit: 50,
+      includeBlocked: true,
+    });
     const readRows = await rowsOf(handler, { tags: ["read"], limit: 50 });
+    const allReadonlyNames = [...namesOfTier("readonly")].sort();
 
     expect(new Set(writeRows.map((r) => r.name))).toEqual(
       new Set([
@@ -325,19 +493,56 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
         ...namesOfTier("destructive"),
       ]),
     );
-    expect(new Set(readRows.map((r) => r.name))).toEqual(namesOfTier("readonly"));
-    expect(writeRows).toHaveLength(31);
-    expect(readRows).toHaveLength(32);
-    expect(writeRows.length + readRows.length).toBe(
+    expect(writeRows).toHaveLength(34);
+    expect(allReadonlyNames).toHaveLength(66);
+    expect(readRows).toHaveLength(50);
+    expect(readRows.map((r) => r.name)).toEqual(allReadonlyNames.slice(0, 50));
+    expect(writeRows.length + allReadonlyNames.length).toBe(
       Object.keys(TOOL_TIERS).length,
     );
+
+    // 验证超出 limit=50 的尾部只读工具（含 Wave 55 / Wave 56 / Wave 57 / Wave 58 新增工具）均可通过关键词命中且带 read/readonly 标签
+    for (const [toolName, keyword] of [
+      ["run_control_plane_doctor", "doctor"],
+      ["preview_doctor_fix", "doctor fix"],
+      ["preview_env_promotion", "promotion"],
+      ["list_orchestration_blueprints", "blueprint"],
+      ["classify_shell_readonly", "shell classify"],
+      ["inspect_cron_fleet_clashes", "cron clashes"],
+      ["inspect_capability_surface", "capability surface"],
+      ["search_mcp_tools_bm25", "bm25"],
+      ["get_dependency_dag_graph", "dependency dag"],
+      ["get_employee_skill_matrix", "skill matrix"],
+      ["preflight_tool_call_sandbox", "sandbox preflight"],
+      ["simulate_llm_failover_chaos", "failover chaos"],
+      ["list_mcp_hub_profiles", "mcp hub profiles"],
+      ["list_employee_roundtables", "roundtables"],
+      ["get_kb_index_health", "kb index health"],
+      ["get_traffic_lanes_status", "traffic lanes"],
+    ] as const) {
+      const hits = await rowsOf(handler, { keyword, tags: ["read"], limit: 20 });
+      const hit = hits.find((r) => r.name === toolName);
+      expect(hit, `${toolName} should be discoverable via keyword "${keyword}"`).toBeDefined();
+      expect(hit?.tags).toEqual(["read", "readonly"]);
+      expect(hit?.allowed).toBe(true);
+      expect(hit?.tier).toBe("readonly");
+    }
 
     for (const row of writeRows) {
       expect(row.tags).toContain("write");
       expect(row.tags).not.toContain("read");
+      if (row.tier === "destructive") {
+        expect(row.allowed).toBe(false);
+        expect(row.denyReason).toBe("destructive_disabled");
+      } else {
+        expect(row.allowed).toBe(true);
+        expect(row.denyReason).toBeUndefined();
+      }
     }
     for (const row of readRows) {
       expect(row.tags).toContain("read");
+      expect(row.allowed).toBe(true);
+      expect(row.tier).toBe("readonly");
     }
     // 破坏性工具不能再被当成「只读检索」结果。
     for (const name of [
@@ -355,10 +560,20 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
     const handler = setupFullSurface().get("tool_search")!;
 
     for (const tier of ["readonly", "mutating", "destructive"]) {
-      const rows = await rowsOf(handler, { tags: [tier], limit: 50 });
-      expect(new Set(rows.map((r) => r.name))).toEqual(namesOfTier(tier));
+      const rows = await rowsOf(handler, {
+        tags: [tier],
+        limit: 50,
+        includeBlocked: true,
+      });
+      const expectedSorted = [...namesOfTier(tier)].sort().slice(0, 50);
+      expect(rows.map((r) => r.name)).toEqual(expectedSorted);
       for (const row of rows) expect(row.tags).toContain(tier);
     }
+
+    // 默认 includeBlocked=false 时 destructive 分组为空
+    expect(await rowsOf(handler, { tags: ["destructive"], limit: 50 })).toEqual(
+      [],
+    );
 
     // 旧实现的动词 domain 已不存在：create_task 的标签里没有 create。
     const [createTask] = await rowsOf(handler, {
@@ -367,5 +582,7 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
     });
     expect(createTask?.name).toBe("create_task");
     expect(createTask?.tags).toEqual(["write", "mutating"]);
+    expect(createTask?.allowed).toBe(true);
+    expect(createTask?.tier).toBe("mutating");
   });
 });

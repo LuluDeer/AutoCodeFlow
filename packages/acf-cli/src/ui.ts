@@ -318,17 +318,37 @@ export function exitCodeFor(e: unknown): number {
  * 因为同一个 token 有两种语义，这里配一条**反向判据**（见 `looksLikeJsonPayload`）：
  * 只有后继 token 确实是 JSON 载荷时才把它当取值跳过，否则仍按开关处理。
  */
-const VALUE_TAKING_OPTIONS: ReadonlySet<string> = new Set([
-  '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-q', '-s',
-  '--action', '--action-like', '--api-url', '--application', '--body', '--code',
-  '--description', '--end-time', '--env', '--execution', '--executor', '--executors',
-  '--expires', '--ext', '--file', '--from', '--from-line', '--ids', '--json',
-  '--kind', '--keyword', '--language', '--limit', '--max-bytes', '--max-concurrent',
-  '--name', '--note', '--output', '--page', '--page-size', '--params', '--password',
-  '--percentage', '--query', '--reason', '--resource', '--run-mode', '--runtime',
-  '--scope', '--search', '--start-command', '--start-time', '--status', '--strategy',
-  '--tail', '--task', '--to', '--token', '--url', '--user', '--user-id', '--username',
-  '--version', '--wait-timeout',
+export const VALUE_TAKING_OPTIONS: ReadonlySet<string> = new Set([
+  '-P', '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-q', '-s', '-u',
+  '--action', '--action-like', '--actions', '--api-key', '--api-url',
+  '--application', '--approval-tool', '--at', '--auth-mode', '--baseline',
+  '--baseline-label', '--body', '--bundle', '--capability', '--category',
+  '--channel', '--checks', '--code', '--collision-strategy', '--command',
+  '--comment', '--context', '--current', '--current-label', '--days',
+  '--deny-tool', '--description', '--digest', '--disable-provider', '--employee',
+  '--end-time', '--endpoint', '--env', '--event-type', '--execution',
+  '--executor', '--executors', '--expected-hash', '--expires', '--expires-hours',
+  '--ext', '--file', '--file-mode', '--format', '--from', '--from-line',
+  '--goal', '--guardrail-dir', '--host', '--hours', '--idempotency-key', '--ids',
+  '--incoming', '--interval', '--json', '--key-id', '--kind', '--keyword',
+  '--lang', '--language', '--limit', '--max-attempts', '--max-bytes',
+  '--max-concurrent', '--max-lines', '--max-tokens', '--mcp-server', '--mode',
+  '--model', '--models', '--name', '--note', '--operation', '--out',
+  '--outgoing', '--output', '--page', '--page-size', '--param', '--params',
+  '--params-file', '--password', '--path', '--percentage', '--profile',
+  '--project', '--provider', '--query', '--rate-limit-model', '--reason',
+  '--redirect-uri', '--resource', '--retention-days', '--retention-until',
+  '--risk', '--role-slot', '--rollback', '--run-mode', '--runtime',
+  '--sample-inputs', '--sample-prompt', '--sample-text', '--schedule-type',
+  '--scope', '--scope-id', '--scopes', '--search', '--secret', '--server',
+  '--session', '--severity', '--slash', '--slug', '--slug-prefix', '--source',
+  '--spool-dir', '--start', '--start-command', '--start-time', '--status',
+  '--status-code', '--sticky-key', '--strategy', '--summary', '--system',
+  '--system-prompt', '--tags', '--tail', '--target-env', '--task',
+  '--temperature', '--timeout', '--timezone', '--title', '--to', '--token',
+  '--token-hint', '--tokens', '--tool', '--trace', '--ttl-hours', '--url',
+  '--user', '--user-id', '--username', '--var', '--version', '--visibility',
+  '--wait-timeout', '--web-url',
 ]);
 
 /**
@@ -363,7 +383,7 @@ export function isJsonInvocation(
       i += 1; // 跳过该选项的值（即便它字面量是 "--json"）
       continue;
     }
-    if (token === '--json') return true;
+    if (token === '--json' || token === '--ndjson') return true;
   }
   return false;
 }

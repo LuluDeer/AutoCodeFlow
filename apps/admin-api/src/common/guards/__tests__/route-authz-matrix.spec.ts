@@ -83,8 +83,12 @@ const GLOBAL_GUARD_NAMES: ReadonlySet<string> = new Set([
  * 空守卫就能把「公开」洗成「委托鉴权」。
  */
 const COMPENSATING_GUARDS: Readonly<Record<string, string>> = {
+  ScimTokenGuard:
+    "SCIM 2.0 目录同步机器面：@Public() 跳过全局 JWT，由本守卫校验 scim_ Bearer 令牌（SHA-256 摘要查表 + timingSafeEqual 恒定时间比对；lastUsedAt 尽力更新）",
   MetricsScraperAuthGuard:
     "Prometheus 抓取专用守卫：共享令牌仅放行 GET /api/metrics，其余路径回落真 JWT（内部用 NonPublicReflector 屏蔽 IS_PUBLIC）",
+  LlmGatewayKeyGuard:
+    "W5-1 网关机器面：@Public() 跳过全局 JWT，由本守卫校验 acf_ API Key（复用 ApiKeysService.authenticate 做 sha256 查行 + 过期/吊销/属主失活闸），并判定网关策略停用位；模型白名单与速率闸在控制器内按解析结果执行",
 };
 
 /**
@@ -115,6 +119,10 @@ const OPEN_ROUTE_REGISTRY: Readonly<Record<string, string>> = {
     "视频转 SOP 的直链下载：取字节的是**模型 provider**（没有也不该有平台凭据），授权由 URL 里的短时 HMAC 签名承担（覆盖 mediaId+exp+fileName，默认 60 分钟）——挂 JWT 只会把它 401 掉。签名无效 403 / 过期 410 / 文件不存在 404；能力只覆盖那一个文件",
   "ExecutorPackageController.download":
     "执行器包下载：控制器内**手搓双凭据**校验（verifyExecutorToken 执行器令牌 / access JWT），失败即 401——鉴权在 handler 里而不在守卫里，故登记在此",
+  "KbSharesPublicController.publicRead":
+    "知识库外部分享公开读面：鉴权由 URL 中 32 字节随机 token 的 sha256 哈希承担，过期/撤销统一 410，只回创建时冻结的快照，审计只记 linkId",
+  "AgentLiveSharePublicController.readShared":
+    "会话只读分享公开读面：URL 中 32 字节随机 token 的 sha256 哈希即凭证，过期/撤销同形 410；只回剥离工具参数后的只读步骤，不授予任何工具或写入口",
 };
 
 const WRITE_METHODS: ReadonlySet<string> = new Set([
@@ -520,8 +528,15 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
     expect(bucket("DELETE")).toBeGreaterThanOrEqual(14);
     expect(bucket("PUT")).toBeGreaterThanOrEqual(4);
 
-    // 发现逻辑自洽：每个 *.controller.ts 至少贡献一个 @Controller 类。
-    expect(CONTROLLERS.length).toBe(CONTROLLER_FILES.length);
+    // 发现逻辑自洽：每个 *.controller.ts **至少**贡献一个 @Controller 类
+    // （反向的等号不成立：一个文件可声明多个控制器，如
+    // capability-installation.controller.ts 的 /installations 与 /me；
+    // 钉等号会把合法新增误判成扫描器失效，而少扫才是真正的风险）。
+    const filesWithController = new Set(CONTROLLERS.map((c) => c.file));
+    expect(CONTROLLER_FILES.filter((f) => !filesWithController.has(f))).toEqual(
+      [],
+    );
+    expect(CONTROLLERS.length).toBeGreaterThanOrEqual(CONTROLLER_FILES.length);
   });
 
   it("分类完备：每条路由都落进一个具名鉴权形态，且形态计数守恒", () => {
@@ -572,6 +587,8 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
         "HealthController.health",
         "HealthController.live",
         "HealthController.ready",
+        "KbSharesPublicController.publicRead",
+        "AgentLiveSharePublicController.readShared",
         "OidcController.callback",
         "OidcController.login",
         "OidcController.status",
@@ -587,7 +604,9 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
 
   it("补偿守卫白名单：@Public + 自定义守卫 必须登记该守卫做了什么", () => {
     expect(Object.keys(COMPENSATING_GUARDS).sort()).toEqual([
+      "LlmGatewayKeyGuard",
       "MetricsScraperAuthGuard",
+      "ScimTokenGuard",
     ]);
     // 白名单里的守卫必须真的还在被某个控制器使用（防止白名单腐化成死登记）。
     const used = new Set(classified.flatMap((r) => r.compensating));

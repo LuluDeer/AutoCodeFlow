@@ -66,6 +66,7 @@ const SENSITIVE_STEMS = [
   'webhooksecret',
   'credential',
   'authorization',
+  'cookie',
   'token',
 ] as const;
 
@@ -74,7 +75,7 @@ const SENSITIVE_STEMS = [
  *
  * 其余词干（`password` / `passwd` / `apikey` / `privatekey` / `accesstoken` /
  * `refreshtoken` / `tokenhash` / `clientsecret` / `webhooksecret` / `credential` /
- * `authorization`）**一律无条件剥**，不进任何例外分支 —— 它们的语义就是「凭据本身」，
+ * `authorization` / `cookie`）**一律无条件剥**，不进任何例外分支 —— 它们的语义就是「凭据本身」，
  * 不存在「关于它的计数」。这条边界是上一版的缺陷修正：上一版用一个全局限定词表，
  * `passwordInput` 剥掉尾词 `input` 后恰好剩 `password`，被判成「关于密码的元信息」
  * 而放行；`apiKeyInput` / `privateKeyInput` / `credentialInput` 同理 —— 但它们都是
@@ -175,6 +176,14 @@ const TOKEN_SUFFIX_QUALIFIERS = [
  */
 const SECRET_SUFFIX_QUALIFIERS = ['name', 'names', 'label', 'type', 'kind'] as const;
 
+/**
+ * 精确放行的非凭据词法/元数据复数键（归一化后精确相等，不放宽单数形态或其它词干）：
+ *  - `matchedtokens`：`Bm25ToolMatchDto.matchedTokens`（tool-search-microcompact.dto.ts），
+ *    为 Okapi BM25 词法检索命中的词元数组（unigrams/bigrams），不是认证令牌；
+ *    单数 `matchedToken` 与 `matchedAccessToken` 仍按敏感键照剥。
+ */
+const EXACT_SAFE_METADATA_KEYS = new Set<string>(['matchedtokens']);
+
 /** 限定词按**长度降序**匹配：`input` 必须先于 `in` 命中，否则 `inputTokens` 会被
  * 切成 `puttokens`（剥完不是词干）⇒ 计数键被误剥。同理 `output` 先于 `out`。 */
 function longestFirst(list: readonly string[]): readonly string[] {
@@ -244,6 +253,7 @@ function isMetadataOnlyKey(normalized: string, stem: SoftStem): boolean {
 function isSensitiveKey(key: string): boolean {
   const normalized = normalizeKey(key);
   if (normalized.length === 0) return false;
+  if (EXACT_SAFE_METADATA_KEYS.has(normalized)) return false;
   const matched = SENSITIVE_STEMS.filter((stem) => normalized.includes(stem));
   if (matched.length === 0) return false;
   const soft = matched.filter(isSoftStem);
@@ -357,11 +367,11 @@ export function redactSensitive(value: unknown, depth = 0, seen = new WeakSet<ob
  *  - scp-like `git@host:path`（无 `//`）不匹配：这种形态结构上不能带密码，且
  *    用户名不是凭据。
  */
-const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)([^\s/?#\[\],;]+)@/gi;
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]{0,31}:\/\/)([^\s/?#\[\],;]+)@/gi;
 
-/** 文本里的 URL userinfo → `[redacted]`；无 `@` 走快路径（长文本保护）。 */
+/** 文本里的 URL userinfo → `[redacted]`；无 `@` 或无 `://` 走快路径（长文本保护）。 */
 export function redactUrlUserInfo(text: string): string {
-  if (!text.includes('@')) return text;
+  if (!text.includes('@') || !text.includes('://')) return text;
   return text.replace(
     URL_USERINFO_RE,
     (whole: string, scheme: string, userinfo: string) => {
@@ -370,6 +380,46 @@ export function redactUrlUserInfo(text: string): string {
       return `${scheme}${REDACTED}@`;
     },
   );
+}
+
+/**
+ * `Bearer <token>`（RFC 6750 b64token 字符集）：大小写不敏感，保留原 `Bearer ` 前缀。
+ * `[` / `<` 不在字符集内，已打码的 `Bearer [redacted]` 与占位 `Bearer <token>` 幂等。
+ */
+const BEARER_TOKEN_RE = /(\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
+
+/**
+ * 裸 JWT：三段 base64url，header 与 payload 均以 `eyJ` 开头（JSON `{"` 前缀）。
+ */
+const JWT_RE =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g;
+
+/**
+ * 平台 API Key（`acf_<body ≥ 8 chars>`，大小写敏感：不误伤 `ACF_API_KEY` 环境变量名）。
+ */
+const ACF_API_KEY_RE = /(?<![A-Za-z0-9_-])acf_[A-Za-z0-9._-]{8,}/g;
+
+/**
+ * 错误通道文本凭据统一清洗（URL userinfo → 裸 Bearer → 裸 JWT → `acf_` API Key）。
+ *
+ * 必须在任何长度截断（`sanitizeErrorText` 256/512 字符封顶）**之前**调用：
+ * 否则横跨截断边界的 `https://user:pass@host`、`Bearer ...`、`acf_...` 或 JWT 会被
+ * 截掉特征边界（如 `@` 或第三段），使下游脱敏漏网并把半截明文凭据送入 LLM 上下文。
+ *
+ * 幂等：已打码的 `[redacted]` 不再命中任何一条规则；无凭据文本逐字节不变。
+ */
+export function redactCredentialText(text: string): string {
+  let out = redactUrlUserInfo(text);
+  if (out.toLowerCase().includes('bearer')) {
+    out = out.replace(BEARER_TOKEN_RE, (_whole: string, prefix: string) => prefix + REDACTED);
+  }
+  if (out.includes('eyJ')) {
+    out = out.replace(JWT_RE, REDACTED);
+  }
+  if (out.includes('acf_')) {
+    out = out.replace(ACF_API_KEY_RE, REDACTED);
+  }
+  return out;
 }
 
 /**

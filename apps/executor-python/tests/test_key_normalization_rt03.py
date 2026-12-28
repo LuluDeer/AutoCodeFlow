@@ -120,7 +120,7 @@ def test_accept_execution_rejects_normalized_execution_id_collision(fake_bg):
                 variant,
                 {'id': 'rt03-acc-task-2', 'runtime': 'node', 'entrypoint': 'index.js'},
             )
-        assert excinfo.value.status_code == 400
+        assert excinfo.value.status_code == 409
         assert '已在本执行器上活跃' in excinfo.value.detail
         assert execute_module.execution_exists(variant) is False
 
@@ -150,7 +150,7 @@ def test_accept_execution_rejects_case_variant_task_id_collision(fake_bg):
             'rt03-acc-task-b',
             {'id': 'RT03-SHARED-TASK', 'runtime': 'node', 'entrypoint': 'index.js'},
         )
-    assert excinfo.value.status_code == 400
+    assert excinfo.value.status_code == 409
     assert '归一化后同名' in excinfo.value.detail
     assert execute_module.execution_exists('rt03-acc-task-b') is False
     assert sched.running_count == 1
@@ -185,7 +185,7 @@ def test_accept_execution_rejects_case_variant_fallback_task_key(fake_bg):
             'rt03-fb-other',
             {'id': 'RT03-FB-ABC', 'runtime': 'node', 'entrypoint': 'index.js'},
         )
-    assert excinfo.value.status_code == 400
+    assert excinfo.value.status_code == 409
     assert '归一化后同名' in excinfo.value.detail
     assert execute_module.execution_exists('rt03-fb-other') is False
     assert sched.running_count == 1

@@ -58,6 +58,8 @@ interface PushResult { executorId: string; address: string; success: boolean; er
 import UploadPackageModal from './executor-packages/UploadPackageModal';
 import ExecutorPackagesMobileList from './executor-packages/ExecutorPackagesMobileList';
 import { formatPackageBytes, packageStatusTags, packageTypeOptions, shortUploader } from './executor-packages/package-meta';
+import RolloutStrategyPicker, { DEFAULT_ROLLOUT_VALUE, rolloutPayloadOf, type RolloutFormValue } from './executor-packages/RolloutStrategyPicker';
+import RolloutStateBadge from './executor-packages/RolloutStateBadge';
 
 /** 服务端分页固定每页 20 条（桌面 Table 与移动卡片共用）。 */
 const PAGE_SIZE = 20;
@@ -238,6 +240,7 @@ export default function ExecutorPackagesPage() {
   // 「推送全部在线」不能冒充「全部」——显式标记并禁用该模式。
   const [pushTruncation, setPushTruncation] = useState<{ limit: number; total: number } | null>(null);
   const [pushAll, setPushAll] = useState(true);
+  const [rollout, setRollout] = useState<RolloutFormValue>(DEFAULT_ROLLOUT_VALUE);
   const [selectedExecutors, setSelectedExecutors] = useState<string[]>([]);
   const [pushing, setPushing] = useState(false);
   const [pushResults, setPushResults] = useState<PushResult[] | null>(null);
@@ -453,6 +456,7 @@ export default function ExecutorPackagesPage() {
     setPushTarget(pkg);
     setPushResults(null);
     setPushAll(true);
+    setRollout(DEFAULT_ROLLOUT_VALUE);
     setSelectedExecutors([]);
     setExecutors([]);
     setPushTruncation(null);
@@ -468,7 +472,7 @@ export default function ExecutorPackagesPage() {
       // （并兼容旧版后端：空名单曾推给全部行含离线机），勾选「全部」时显式
       // 发送当前在线 id 列表；0 台在线时按钮禁用，不会对离线机群发起推送。
       const ids = pushAll ? onlineExecutors.map(e => e.id) : selectedExecutors;
-      const results = await pushPackage(pushTarget.id, ids);
+      const results = await pushPackage(pushTarget.id, ids, rolloutPayloadOf(rollout));
       setPushResults(results);
     } catch (e: unknown) {
       // D-P2-12：裸 `(e as Error).message` 是 "Request failed with 500" 之类壳，
@@ -681,9 +685,9 @@ export default function ExecutorPackagesPage() {
     },
     {
       title: t('execPkg.col.status'), dataIndex: 'status', width: 100,
-      render: (v: string) => {
+      render: (v: string, row: ExecutorPackage) => {
         const s = statusTags[v] ?? { color: 'default', label: v };
-        return <Tag color={s.color}>{s.label}</Tag>;
+        return <Space size={4}><Tag color={s.color}>{s.label}</Tag><RolloutStateBadge pkg={row} /></Space>;
       },
     },
     {
@@ -977,10 +981,8 @@ export default function ExecutorPackagesPage() {
       >
         {!pushResults ? (
           <Space orientation="vertical" style={{ width: '100%' }} size="middle">
-            <Alert
-              title={t('execPkg.push.alert')}
-              type="info" showIcon
-            />
+            <Alert title={t('execPkg.push.alert')} type="info" showIcon />
+            <RolloutStrategyPicker value={rollout} onChange={setRollout} />
             {/* P3-12：执行器列表拉取失败 ≠ 机群为空——原位报错并给重试，
                 绝不在未知机群状态下渲染「暂无在线调度机」。 */}
             {executorsLoadError ? (

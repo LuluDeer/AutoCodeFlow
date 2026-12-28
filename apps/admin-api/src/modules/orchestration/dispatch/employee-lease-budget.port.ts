@@ -48,6 +48,18 @@ export interface OrchLeasePort {
   release(leaseId: string, fencingToken: OrchFencingToken): Promise<void>;
 }
 
+/**
+ * 成本事件归因（与 employee 域 `BudgetSettleAttribution` 同形，端口不回引其类型）。
+ *
+ * `node_run` ⇒ 事件 scope_id 是节点 run id；`assigned_employee` ⇒ 是承接员工 id。
+ * 省略 = 沿用「事件归因到被结算的分配层级」的旧口径。
+ */
+export interface OrchBudgetSettleAttribution {
+  scope: "node_run" | "assigned_employee";
+  nodeRunId?: string | null;
+  assignedEmployeeId?: string | null;
+}
+
 export const ORCH_BUDGET_PORT = Symbol("ORCH_BUDGET_PORT");
 
 export interface OrchBudgetPort {
@@ -58,11 +70,17 @@ export interface OrchBudgetPort {
     manager?: EntityManager,
   ): Promise<unknown>;
 
-  /** reserved → settled（只动本层）；可复用调用方事务。 */
+  /**
+   * reserved → settled（只动本层）；可复用调用方事务。
+   *
+   * `attribution` 只在**不传 manager**（实现侧自开事务、自己写成本事件）时有效：
+   * 编排节点结算靠它把事件的 scope 标成 `node_run`，成本才落到节点级。
+   */
   settle(
     allocationId: string,
     amountRu: unknown,
     manager?: EntityManager,
+    attribution?: OrchBudgetSettleAttribution,
   ): Promise<unknown>;
 
   /** 释放本层未用 reserved；可复用调用方事务（fork 切片同源认领用）。 */

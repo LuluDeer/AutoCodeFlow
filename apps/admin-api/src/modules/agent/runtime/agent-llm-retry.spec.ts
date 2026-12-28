@@ -61,6 +61,10 @@ describe("isRetryableLlmError —— 分类", () => {
   it("网络类错误码可重试（ECONNRESET 等），未知 code 交给文案判定", () => {
     expect(isRetryableLlmError(codeError("ECONNRESET"))).toBe(true);
     expect(isRetryableLlmError(codeError("ETIMEDOUT"))).toBe(true);
+    expect(isRetryableLlmError(codeError("LLM_STREAM_IDLE_STALL"))).toBe(true);
+    expect(isRetryableLlmError(codeError("LLM_STREAM_DEGENERATE_LOOP"))).toBe(
+      true,
+    );
     // 未知 code + 无网络语义文案 → 不猜
     expect(isRetryableLlmError(codeError("ERR_BAD_OPTION"))).toBe(false);
   });

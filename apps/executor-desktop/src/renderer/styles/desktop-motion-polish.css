@@ -1,0 +1,648 @@
+/*
+ * AutoCodeFlow Desktop — 统一微动效与交互精修样式（desktop-motion-polish.css）
+ *
+ * 严格约束：
+ *  1. 复用 globals.css 单源语义令牌（明暗主题自动适配，零硬编码覆盖状态色）；
+ *  2. 禁用全属性过渡，所有过渡只声明具体 GPU 友好 / 语义属性；
+ *  3. 完整支持 `@media (prefers-reduced-motion: reduce)`，减弱动态偏好下退化为瞬时无闪烁反馈。
+ */
+
+/* ============================================================================
+ * 1. 桌面端统一微动效（卡片 / 按钮 / 侧栏会话行 / 对话框 / 抽屉 / 浮层 / 焦点环）
+ * ========================================================================== */
+
+/* 卡片：克制的边框与层次过渡；可点击卡片悬停轻微浮起、按下微收 */
+[data-slot="card"] {
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+}
+[data-slot="card"]:is(.cursor-pointer, [role="button"], [data-interactive="true"]):hover {
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+[data-slot="card"]:is(.cursor-pointer, [role="button"], [data-interactive="true"]):active {
+  transform: translateY(0) scale(0.992);
+}
+
+/* 按钮：克制触感微缩（仅作用于可点击态，避免禁用态误触发） */
+[data-slot="button"] {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+[data-slot="button"]:not(:disabled):active {
+  transform: scale(0.978);
+}
+
+/* 侧栏会话行与导航项：丝滑悬停反馈与温和按压微缩 */
+.wb-session-row {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+.wb-session-row .wb-session-main {
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+.wb-session-row:not(.is-active):hover .wb-session-main {
+  transform: translateX(1.5px);
+}
+.wb-session-row .wb-session-main:active {
+  transform: scale(0.99);
+}
+
+[role="tab"] {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+[role="tab"]:not([aria-disabled="true"]):active {
+  transform: scale(0.985);
+}
+
+@layer base {
+  /* 统一焦点环精修：置于 @layer base，避免压过 Tailwind @layer utilities 的 focus-visible:outline-none / ring，杜绝双焦环与对话框/滚动容器杂散轮廓 */
+  :where(button, a[href], input, textarea, select, [tabindex], [role="button"], [role="tab"], [role="menuitem"]) {
+    transition-property: background-color, border-color, color, box-shadow, outline-color, opacity, transform;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-ring) 18%, transparent);
+  }
+  [data-theme="dark"] :focus-visible {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-ring) 26%, transparent);
+  }
+}
+
+/* Toast 入场微动效：右下角克制上浮 + 淡入 */
+@keyframes acf-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+[data-slot="toast"] {
+  animation: acf-toast-in var(--motion-base) var(--ease-out) both;
+}
+
+/* 模态遮罩、居中对话框、侧滑抽屉与非模态浮层入场动画 */
+@keyframes acf-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes acf-dialog-scale-in {
+  from {
+    opacity: 0;
+    scale: 0.968;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes acf-sheet-in-right {
+  from {
+    opacity: 0;
+    translate: 18px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes acf-sheet-in-left {
+  from {
+    opacity: 0;
+    translate: -18px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes acf-popper-in-bottom {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.975;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes acf-popper-in-top {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+    scale: 0.975;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes acf-popper-in-right {
+  from {
+    opacity: 0;
+    translate: -4px 0;
+    scale: 0.975;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes acf-popper-in-left {
+  from {
+    opacity: 0;
+    translate: 4px 0;
+    scale: 0.975;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+/* Radix Dialog / Sheet 遮罩层 */
+[data-state="open"].fixed.inset-0 {
+  animation: acf-backdrop-in var(--motion-base) var(--ease-out) both;
+}
+
+/* 居中模态对话框（独立 scale 属性，不干扰 Tailwind v4 的 -translate-x-1/2 -translate-y-1/2） */
+:is([role="dialog"], [role="alertdialog"])[aria-modal="true"][data-state="open"].left-1\/2 {
+  animation: acf-dialog-scale-in var(--motion-slow) var(--ease-out) both;
+}
+
+/* 右侧 / 左侧抽屉（SheetContent） */
+:is([role="dialog"], [role="alertdialog"])[aria-modal="true"][data-state="open"].right-0 {
+  animation: acf-sheet-in-right var(--motion-slow) var(--ease-out) both;
+}
+:is([role="dialog"], [role="alertdialog"])[aria-modal="true"][data-state="open"].left-0 {
+  animation: acf-sheet-in-left var(--motion-slow) var(--ease-out) both;
+}
+
+/* Popover / DropdownMenu / Tooltip 方向感应入场（作用在包装器内的内容节点，不冲突 Popper 定位 transform） */
+[data-radix-popper-content-wrapper] > [data-state="open"][data-side="bottom"],
+[data-radix-popper-content-wrapper] > [data-state="delayed-open"][data-side="bottom"],
+[data-radix-popper-content-wrapper] > [data-state="instant-open"][data-side="bottom"] {
+  animation: acf-popper-in-bottom var(--motion-base) var(--ease-out) both;
+}
+[data-radix-popper-content-wrapper] > [data-state="open"][data-side="top"],
+[data-radix-popper-content-wrapper] > [data-state="delayed-open"][data-side="top"],
+[data-radix-popper-content-wrapper] > [data-state="instant-open"][data-side="top"] {
+  animation: acf-popper-in-top var(--motion-base) var(--ease-out) both;
+}
+[data-radix-popper-content-wrapper] > [data-state="open"][data-side="right"],
+[data-radix-popper-content-wrapper] > [data-state="delayed-open"][data-side="right"],
+[data-radix-popper-content-wrapper] > [data-state="instant-open"][data-side="right"] {
+  animation: acf-popper-in-right var(--motion-base) var(--ease-out) both;
+}
+[data-radix-popper-content-wrapper] > [data-state="open"][data-side="left"],
+[data-radix-popper-content-wrapper] > [data-state="delayed-open"][data-side="left"],
+[data-radix-popper-content-wrapper] > [data-state="instant-open"][data-side="left"] {
+  animation: acf-popper-in-left var(--motion-base) var(--ease-out) both;
+}
+
+/* ============================================================================
+ * 2. Quick-Ask 拖拽全屏磨砂蒙层、附件 chip 动效与极速发送反馈
+ * ========================================================================== */
+
+@keyframes qa-overlay-reveal {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes qa-drop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes qa-drop-glow {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--focus-ring) 26%, transparent),
+      0 0 22px -4px color-mix(in srgb, var(--focus-ring) 24%, transparent),
+      inset 0 0 24px -8px color-mix(in srgb, var(--focus-ring) 16%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--focus-ring) 42%, transparent),
+      0 0 32px -2px color-mix(in srgb, var(--focus-ring) 38%, transparent),
+      inset 0 0 30px -6px color-mix(in srgb, var(--focus-ring) 24%, transparent);
+  }
+}
+
+@keyframes qa-drop-icon-bounce {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  45% {
+    transform: translateY(-5px) scale(1.05);
+  }
+  70% {
+    transform: translateY(1px) scale(0.98);
+  }
+}
+
+@keyframes qa-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes qa-chip-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes qa-send-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--focus-ring) 40%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--focus-ring) 0%, transparent);
+  }
+}
+
+@keyframes qa-input-recall-flash {
+  0% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 30%, transparent);
+    border-color: var(--focus-ring);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--focus-ring) 0%, transparent);
+    border-color: var(--border-default);
+  }
+}
+
+.qa-overlay-shell {
+  animation: qa-overlay-reveal var(--motion-base) var(--ease-out) both;
+}
+
+.qa-drop-overlay {
+  background:
+    radial-gradient(
+      circle at 50% 42%,
+      color-mix(in srgb, var(--focus-ring) 12%, transparent) 0%,
+      transparent 68%
+    ),
+    color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(12px) saturate(145%);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  animation: qa-drop-fade-in 140ms var(--ease-out) both;
+}
+
+[data-theme="dark"] .qa-drop-overlay {
+  background:
+    radial-gradient(
+      circle at 50% 42%,
+      color-mix(in srgb, var(--focus-ring) 18%, transparent) 0%,
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--bg-surface) 86%, transparent);
+}
+
+.qa-drop-frame {
+  border: 2px dashed color-mix(in srgb, var(--focus-ring) 78%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+  animation: qa-drop-glow 2s var(--ease-standard) infinite;
+}
+
+.qa-drop-icon-badge {
+  background: color-mix(in srgb, var(--focus-ring) 14%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 32%, transparent);
+  color: var(--focus-ring);
+  animation: qa-drop-icon-bounce 1.45s var(--ease-out) infinite;
+}
+
+.qa-chip {
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+.qa-chip:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+}
+.qa-chip-enter {
+  animation: qa-chip-enter var(--motion-base) var(--ease-out) both;
+}
+.qa-chip-exit {
+  animation: qa-chip-exit 130ms var(--ease-standard) forwards;
+  pointer-events: none;
+}
+
+.qa-chip-meta {
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.qa-chip-remove {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+.qa-chip-remove:hover {
+  transform: scale(1.08);
+}
+.qa-chip-remove:active {
+  transform: scale(0.9);
+}
+
+.qa-submit-btn {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+.qa-submit-btn:not(:disabled):active {
+  transform: scale(0.955);
+}
+.qa-submit-btn-running {
+  animation: qa-send-pulse 1.6s var(--ease-standard) infinite;
+}
+
+.qa-input-recalled {
+  animation: qa-input-recall-flash 360ms var(--ease-out);
+}
+
+/* ============================================================================
+ * 3. 个人节点实时活动横幅（呼吸态 / 跳表 / 平滑展开 / 防误触中止 / 回执）
+ * ========================================================================== */
+
+@keyframes pnab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pnab-breath {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.48;
+  }
+  50% {
+    transform: scale(1.95);
+    opacity: 0.08;
+  }
+}
+
+@keyframes pnab-confirm-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes pnab-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pnab-banner {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--info-soft) 75%, var(--bg-elevated)) 0%,
+      var(--bg-elevated) 48%,
+      color-mix(in srgb, var(--success-soft) 55%, var(--bg-elevated)) 100%
+    );
+  animation: pnab-enter var(--motion-base) var(--ease-out) both;
+  transition:
+    background-color var(--motion-base) var(--ease-standard),
+    border-color var(--motion-base) var(--ease-standard);
+}
+
+.pnab-breath-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+}
+.pnab-breath-dot-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  animation: pnab-breath 2.2s var(--ease-standard) infinite;
+}
+.pnab-breath-dot-core {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+
+.pnab-breath-dot--execution .pnab-breath-dot-halo,
+.pnab-breath-dot--execution .pnab-breath-dot-core {
+  background-color: var(--success);
+}
+.pnab-breath-dot--agent .pnab-breath-dot-halo,
+.pnab-breath-dot--agent .pnab-breath-dot-core {
+  background-color: var(--info);
+}
+
+.pnab-elapsed {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+/* CSS Grid 0fr -> 1fr 平滑展开/收起，仅过渡 grid-template-rows 与 opacity */
+.pnab-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-slow) var(--ease-out),
+    opacity var(--motion-base) var(--ease-standard);
+}
+.pnab-collapse[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.pnab-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.pnab-chevron {
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.pnab-abort-btn {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-out);
+}
+.pnab-abort-btn:not(:disabled):active {
+  transform: scale(0.96);
+}
+.pnab-abort-armed {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.pnab-confirm-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  transform-origin: left center;
+  background-color: color-mix(in srgb, var(--on-danger) 75%, transparent);
+  animation: pnab-confirm-countdown 3s linear forwards;
+  pointer-events: none;
+}
+
+.pnab-receipt,
+.pnab-notice-in {
+  animation: pnab-notice-in var(--motion-base) var(--ease-out) both;
+}
+
+/* ============================================================================
+ * 4. 无障碍减弱动态（prefers-reduced-motion: reduce）全覆盖
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="card"],
+  [data-slot="button"],
+  .wb-session-row,
+  .wb-session-row .wb-session-main,
+  [role="tab"],
+  .qa-chip,
+  .qa-chip-meta,
+  .qa-chip-remove,
+  .qa-submit-btn,
+  .pnab-banner,
+  .pnab-elapsed,
+  .pnab-collapse,
+  .pnab-chevron,
+  .pnab-abort-btn {
+    transition-duration: 0.01ms !important;
+  }
+
+  [data-slot="card"]:is(.cursor-pointer, [role="button"], [data-interactive="true"]):hover,
+  [data-slot="card"]:is(.cursor-pointer, [role="button"], [data-interactive="true"]):active,
+  [data-slot="button"]:not(:disabled):active,
+  .wb-session-row:not(.is-active):hover .wb-session-main,
+  .wb-session-row .wb-session-main:active,
+  [role="tab"]:not([aria-disabled="true"]):active,
+  .qa-chip-remove:hover,
+  .qa-chip-remove:active,
+  .qa-submit-btn:not(:disabled):active,
+  .pnab-abort-btn:not(:disabled):active {
+    transform: none !important;
+  }
+
+  [data-slot="toast"],
+  [data-state="open"].fixed.inset-0,
+  :is([role="dialog"], [role="alertdialog"])[aria-modal="true"][data-state="open"].left-1\/2,
+  :is([role="dialog"], [role="alertdialog"])[aria-modal="true"][data-state="open"].right-0,
+  :is([role="dialog"], [role="alertdialog"])[aria-modal="true"][data-state="open"].left-0,
+  [data-radix-popper-content-wrapper] > [data-state="open"],
+  [data-radix-popper-content-wrapper] > [data-state="delayed-open"],
+  [data-radix-popper-content-wrapper] > [data-state="instant-open"],
+  .qa-overlay-shell,
+  .qa-drop-overlay,
+  .qa-drop-frame,
+  .qa-drop-icon-badge,
+  .qa-chip-enter,
+  .qa-chip-exit,
+  .qa-submit-btn-running,
+  .qa-input-recalled,
+  .pnab-banner,
+  .pnab-breath-dot-halo,
+  .pnab-confirm-bar,
+  .pnab-receipt,
+  .pnab-notice-in {
+    animation: none !important;
+  }
+
+  .pnab-breath-dot-halo {
+    opacity: 0.25;
+  }
+}

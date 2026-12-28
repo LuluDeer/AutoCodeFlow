@@ -1,0 +1,184 @@
+/* 仅限已选会话的事实页；停靠栏与抽屉共用同一排版。 */
+.cxwb-facts .cxwb-section-head {
+  justify-content: flex-start;
+  margin: 0 0 var(--acf-space-2);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
+}
+
+.cxwb-facts .cxwb-section-title,
+.cxwb-facts .cxwb-fact-name,
+.cxwb-facts .cxwb-artifact-name {
+  font-size: var(--acf-font-sm);
+}
+
+.cxwb-facts .cxwb-section-count,
+.cxwb-facts .cxwb-inspector-row-sub,
+.cxwb-facts .cxwb-inspector-row-tail,
+.cxwb-facts .cxwb-inspector-jump.ant-btn,
+.cxwb-facts .cxwb-inspector-link,
+.cxwb-facts .cxwb-artifact-meta,
+.cxwb-facts .cxwb-facts-meta {
+  font-size: var(--acf-font-xs);
+}
+
+.cxwb-facts .cxwb-facts-pending .cxwb-section-count {
+  padding-inline: var(--acf-space-2);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+
+.cxwb-fact-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-bottom: 6px;
+}
+
+.cxwb-fact-heading .cxwb-section-head,
+.cxwb-fact-heading .cxwb-inspector-jump.ant-btn { margin: 0; }
+
+.cxwb-facts .cxwb-inspector-row {
+  min-height: 44px;
+  background: var(--cx-surface);
+  gap: 6px;
+}
+
+.cxwb-facts .cxwb-inspector-row:hover {
+  border-color: var(--acf-color-link);
+  background: var(--status-info-bg);
+}
+
+.cxwb-facts .cxwb-inspector-row-sub,
+.cxwb-facts .cxwb-artifact-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.cxwb-fact-id,
+.cxwb-facts .cxwb-fact-id .cxwb-fact-value { color: var(--cx-ink-3); }
+
+.cxwb-facts .cxwb-fact > span:first-child { flex-shrink: 0; }
+
+.cxwb-facts .cxwb-artifact {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 0;
+  margin: 0;
+  gap: 4px;
+}
+
+.cxwb-facts .cxwb-artifact + .cxwb-artifact { border-top: 1px solid var(--cx-border); }
+
+.cxwb-fact-actions { display: flex; gap: 2px; }
+
+.cxwb-facts .cxwb-artifact-meta { text-wrap: balance; }
+.cxwb-facts .cxwb-artifact-name { margin-bottom: 2px; }
+
+.cxwb-facts .cxwb-fact-actions .ant-btn.ant-btn-text,
+.cxwb-inspector-body .acf-isp-actions .ant-btn,
+.cxwb-inspector-body .acf-inspector-collapse-btn.ant-btn {
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.cxwb-facts .cxwb-inspector-link {
+  min-height: 24px;
+}
+
+.cxwb-facts .cxwb-facts-session .ant-typography-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  vertical-align: middle;
+}
+
+.cxwb-inspector-body .cxwb-inspector-tabs > .ant-tabs-nav {
+  min-height: 46px;
+  padding-inline: 6px;
+}
+
+.cxwb-inspector-body .cxwb-inspector-tabs > .ant-tabs-nav .ant-tabs-tab {
+  padding-inline: 4px;
+}
+
+/* 窄栏触摸目标扩容后，日期可另起一行而不被按钮挤成单个字符。 */
+@media (pointer: coarse) {
+  .cxwb-facts .cxwb-fact-actions .ant-btn.ant-btn-text,
+  .cxwb-inspector-body .acf-isp-actions .ant-btn,
+  .cxwb-inspector-body .acf-inspector-collapse-btn.ant-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .cxwb-facts .cxwb-inspector-jump.ant-btn,
+  .cxwb-facts .cxwb-inspector-link { min-height: 40px; }
+}
+
+.cxwb-facts-more > summary {
+  width: fit-content;
+  padding-block: var(--acf-space-1);
+  cursor: pointer;
+  color: var(--acf-color-link);
+  font-size: var(--acf-font-sm);
+}
+
+.cxwb-facts-more > summary:hover { text-decoration: underline; }
+.cxwb-facts-more > summary:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.cxwb-facts-meta {
+  display: grid;
+  gap: var(--acf-space-2);
+}
+
+/* 有实际用量时保留原组件整行进度条和明细，只有「未知」缩成键值行。 */
+.cxwb-facts-session,
+.cxwb-facts-meta .cxwb-context-usage:has(> .cxwb-context-usage-missing) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-1);
+}
+
+.cxwb-facts .cxwb-facts-meta .cxwb-context-usage,
+.cxwb-facts .cxwb-facts-meta h3 {
+  margin: 0;
+}
+
+.cxwb-facts .cxwb-facts-meta h3 {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+}
+
+.cxwb-facts-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin: 0;
+  padding-block: var(--acf-space-3);
+  border-top: 1px solid var(--acf-color-border);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+@media (pointer: coarse) {
+  .cxwb-facts-more > summary {
+    width: auto;
+    line-height: var(--acf-touch-target);
+    padding-block: 0;
+  }
+}

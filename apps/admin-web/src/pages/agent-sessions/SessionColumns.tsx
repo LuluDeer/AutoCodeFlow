@@ -12,10 +12,13 @@ import type { ColumnsType } from 'antd/es/table';
 import type { TFunction } from 'i18next';
 import type { AgentSession } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
+import { groupDigits } from '../../utils/number-format';
 import { AGENT_SESSION_STATUS_COLOR } from '../../utils/status-color';
-import { agentKindLabel, agentStatusLabel } from '../../utils/agent-label';
+import { agentStatusLabel } from '../../utils/agent-label';
+import { agentKindLabel, sessionTriggerLabel } from './sessionLabels';
 import { incidentCause, incidentTitleWithTaskName } from '../../utils/incident';
 import AgentIncidentCause from '../../components/AgentIncidentCause';
+import { readAssignedToUserId } from './sessionAssign';
 
 const { Text } = Typography;
 
@@ -28,7 +31,7 @@ export function statusTag(status: string, t: TFunction) {
 export function usageOf(s: AgentSession, t: TFunction): string {
   return t('agents.usageSummary', {
     steps: s.totalSteps,
-    tokens: s.totalTokensIn + s.totalTokensOut,
+    tokens: groupDigits(s.totalTokensIn + s.totalTokensOut),
     tools: s.totalToolCalls,
   });
 }
@@ -59,7 +62,7 @@ export function buildSessionColumns(
       title: t('sops.col.status'),
       dataIndex: 'status',
       key: 'status',
-      width: compact ? 110 : 132,
+      width: compact ? 128 : 132,
       render: (v: string, s) => (
         <Space size={4} wrap>
           {statusTag(v, t)}
@@ -78,9 +81,21 @@ export function buildSessionColumns(
       ellipsis: true,
       render: (_, s) => {
         const title = s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t);
+        const assignedToUserId = readAssignedToUserId(s);
         return (
           <div style={{ minWidth: 0 }}>
             <Text strong ellipsis={{ tooltip: title }} style={{ display: 'block' }}>{title}</Text>
+            {assignedToUserId !== null && (
+              <Tag
+                color="cyan"
+                data-testid="agent-session-assignee-badge"
+                style={{ marginTop: 4 }}
+              >
+                {t('agents.assign.badge', {
+                  userId: assignedToUserId,
+                })}
+              </Tag>
+            )}
             {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
               <AgentIncidentCause session={s} prefix />
             </Text>}
@@ -101,8 +116,9 @@ export function buildSessionColumns(
       key: 'triggerSource',
       width: 180,
       ellipsis: true,
+      render: (source: string) => sessionTriggerLabel(source, t),
     },
-    { title: t('agents.col.usage'), key: 'usage', width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
+    { title: t('agents.col.usage'), key: 'usage', width: 200, render: (_, s) => usageOf(s, t) },
     { title: t('agents.col.startedAt'), dataIndex: 'startedAt', key: 'startedAt', width: compact ? 150 : 170, render: (v: string | null) => formatDateTime(v) },
     {
       title: t('sops.col.actions'),

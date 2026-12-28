@@ -9,6 +9,7 @@
 // 运行方式（Linux 冒烟，CI windows job 同 spec 同入口）：
 //   cd apps/executor-desktop && npm run build && npx playwright test
 //     --config=e2e/playwright.config.js e2e/desktop-smoke.spec.js
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 // Round17：递归收集桥面（含 acfConsole.* 嵌套方法），防"加到嵌套对象里顶层键不变"的假绿。
@@ -174,6 +175,41 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'acfConsole.publishSop', 'acfConsole.registerForUser',
           'acfConsole.requestBinding', 'acfConsole.startEmployeeSession',
           'acfConsole.testConnection',
+          // ADR-054 客户端数字员工第三模式（切片 C）：employee* 14 个通道已在
+          // src/preload/index.ts 落地（员工目录 / 收藏 / 访问申请 / 会话列表 /
+          // 任务板 / 会话详情 / 发消息 / 取消 / steer / 审批决策 / 审批口令），
+          // 主进程 handler 见 main/acf-console/employee-ipc.ts，均属「实现已落地、
+          // 白名单没跟上」。补进后仍保持「新增即红」。
+          'acfConsole.employeeApprovalPhrase', 'acfConsole.employeeCancelAccessRequest',
+          'acfConsole.employeeCancelSession', 'acfConsole.employeeCreateAccessRequest',
+          'acfConsole.employeeDecideApproval', 'acfConsole.employeeDirectory',
+          'acfConsole.employeeList', 'acfConsole.employeeListAccessRequests',
+          'acfConsole.employeeListSessions', 'acfConsole.employeeSendMessage',
+          'acfConsole.employeeSessionDetail', 'acfConsole.employeeSetFavorite',
+          'acfConsole.employeeSteerSession', 'acfConsole.employeeTaskBoard',
+          // 员工会话：产物、审批、队列、归档、缓存与流式推送。
+          'acfConsole.employeeSessionArtifacts', 'acfConsole.employeeSessionDeliverables',
+          'acfConsole.employeeArtifactPreview', 'acfConsole.employeeArtifactSave', 'acfConsole.employeeArtifactReveal',
+          'acfConsole.employeeSessionApprovals', 'acfConsole.employeeSessionQueue',
+          'acfConsole.employeeSessionContextFolds', 'acfConsole.employeeSessionPopout', 'acfConsole.employeeSessionSearch',
+          'acfConsole.employeeSessionTitleSet', 'acfConsole.employeeSessionTitleRegenerate',
+          'acfConsole.employeeSessionArchiveCreate', 'acfConsole.employeeSessionArchiveList',
+          'acfConsole.employeeSessionArchiveGet', 'acfConsole.employeeSessionArchiveDelete',
+          'acfConsole.employeeSessionCacheGet', 'acfConsole.employeeSessionCachePut', 'acfConsole.employeeSessionCacheClear',
+          'acfConsole.employeeStreamStart', 'acfConsole.employeeStreamStop', 'acfConsole.onEmployeeStreamFrame',
+          // 员工工作台、本机协作与通知。
+          'acfConsole.employeeAuditResource', 'acfConsole.employeeMemories', 'acfConsole.employeeWorkScheduleGet',
+          'acfConsole.employeeTaskBoardUpsert', 'acfConsole.listMyNodes', 'acfConsole.employeeLocalExecutionLookup',
+          'acfConsole.employeeLocalFileAsk', 'acfConsole.employeeLocalFileExcerpt', 'acfConsole.employeeLocalDirectoryAsk',
+          'acfConsole.employeeProactiveReports', 'acfConsole.employeeProactiveMuteGet', 'acfConsole.employeeProactiveMuteSet',
+          'acfConsole.employeeNotificationFeed', 'acfConsole.employeeNotificationSeenGet',
+          'acfConsole.employeeNotificationSeenSet', 'acfConsole.onEmployeeNotificationSeenChanged',
+          // 文件夹同步与快捷键设置属于 acfConsole；随手问窗口操作走独立的 quickAsk 桥。
+          'acfConsole.kbSyncList', 'acfConsole.kbSyncPickAndAdd', 'acfConsole.kbSyncRemove',
+          'acfConsole.kbSyncTogglePause', 'acfConsole.kbSyncNow', 'acfConsole.onKbSyncStatusChanged',
+          'acfConsole.globalShortcutStatus', 'acfConsole.globalShortcutSet',
+          'acfConsole.quickAskShortcutStatus', 'acfConsole.quickAskShortcutSet',
+          'quickAsk', 'quickAsk.clipboardRead', 'quickAsk.togglePin', 'quickAsk.hide', 'quickAsk.expand', 'quickAsk.onExpand',
           'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
           'deleteSession',
           'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'getHistoryBefore', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
@@ -204,6 +240,29 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'setSessionPinned', 'testProvider', 'writeTerminal',
           // R31：本地数据占用 / 缓存清理 / Git worktree / 外部打开工作区文件。
           'getStorageUsage', 'clearStorageCache', 'gitWorktree', 'openWorkspaceFileExternal',
+          // 执行器健康投影、诊断包导出、本地 Agent 混合模型与 Git 检查点。
+          'getExecutorHealth', 'exportDiagnosticsBundle', 'listHybridModels',
+          'listGitCheckpoints', 'diffGitCheckpoint', 'restoreGitCheckpoint',
+          // Wave 44–58 桌面新桥面：文件触发器 / 本地任务队列 / 焦点模式 / 加密库 /
+          // 桌面自检 / 结构化 Plan 审批 / 终端块 / 日志文件等，均已在 preload 落地。
+          'approveScopedPlan', 'exportVault', 'importVault', 'inspectVault',
+          'fileTriggers', 'fileTriggers.clearHistory', 'fileTriggers.list',
+          'fileTriggers.onFired', 'fileTriggers.onHistoryUpdated', 'fileTriggers.pickDirectory',
+          'fileTriggers.simulate', 'fileTriggers.sync',
+          'getFocusMode', 'setFocusMode', 'getJobStatus', 'listJobs',
+          'onFocusModeChanged', 'onJobChanged', 'readJobOutput', 'readLogFile',
+          'runLocalDoctor', 'startJob', 'stopJob', 'terminalBlocks', 'terminalLastFailedBlock',
+          'localAgent',
+          'localAgent.approveScopedPlan', 'localAgent.captureBrowserSnapshot',
+          'localAgent.dryRunWorkspaceHooks', 'localAgent.formatBrowserErrorsPrompt',
+          'localAgent.getBrowserAllowlist', 'localAgent.getJobStatus',
+          'localAgent.inspectWorkspaceHooksAndMcp', 'localAgent.listJobs',
+          'localAgent.onJobChanged', 'localAgent.readJobOutput',
+          'localAgent.setBrowserAllowlist', 'localAgent.startJob', 'localAgent.stopJob',
+          'localAgent.terminalBlocks', 'localAgent.terminalLastFailedBlock',
+          'localAgent.validateBrowserUrl',
+          'personalNode.abortExecution', 'personalNode.cancelAssignment',
+          'quickAsk.readClipboardImage', 'quickAsk.readDroppedFileExcerpt',
         ].sort(),
       );
     } finally {
@@ -240,9 +299,9 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       // 窄窗侧栏收成图标轨时标签只落在 accessible name 上，故按可访问名定位状态页。
       await expect(win.getByRole('tab', { name: '状态监控' })).toBeAttached();
       const bodyText = (await win.textContent('body')) || '';
-      // 新 IA 状态页（OverviewPage）把日志区命名为「日志尾翼」、入口为「日志中心」；
-      // 断言意图不变：主窗口必须真实渲染日志区，而非只有背景色。
-      expect(bodyText).toContain('日志尾翼');
+      // OverviewPage（952c9a020）把 overview.logs.title 从「日志尾翼」改为「最近日志」，
+      // 入口仍是「日志中心」。断言意图不变：主窗口必须真实渲染日志区，而非只有背景色。
+      expect(bodyText).toContain('最近日志');
       expect(bodyText).toContain('日志中心');
     } finally {
       await app.close();

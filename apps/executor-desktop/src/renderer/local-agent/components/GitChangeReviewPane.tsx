@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDiff, FolderTree, Info, RefreshCw, X } from 'lucide-react';
 import { cn } from '../../ui';
 import { isGitDiffPayload, parseGitDiff } from '../git-diff';
+import { parseGitDiffHunks } from '../git-hunk-parser';
+import { GitHunkActionBar } from './GitHunkActionBar';
 import { tGitDiff } from './git-change-review-texts';
 
 export interface GitChangeReviewPaneProps {
@@ -14,6 +16,8 @@ export interface GitChangeReviewPaneProps {
   staged?: boolean;
   /** 传入即受控：来源切换只回调，由父级更新 staged prop 后再重新取 diff。 */
   onStagedChange?: (staged: boolean) => void;
+  /** Hunk 暂存 / 取消暂存 / 回退成功后触发父级刷新 git 状态。 */
+  onMutated?: () => void;
   onClose?: () => void;
   onOpenFile?: (path: string) => void;
 }
@@ -43,6 +47,7 @@ export default function GitChangeReviewPane({
   path,
   staged = false,
   onStagedChange,
+  onMutated,
   onClose,
   onOpenFile,
 }: GitChangeReviewPaneProps): React.JSX.Element {
@@ -110,6 +115,13 @@ export default function GitChangeReviewPane({
     return parseGitDiff(isGitDiffPayload(envelope.data));
   }, [envelope]);
 
+  const parsedHunks = useMemo(() => {
+    if (!envelope?.ok || !path || !envelope.data?.diff) return null;
+    return parseGitDiffHunks(path, envelope.data.diff, {
+      truncated: envelope.data.truncated === true,
+    });
+  }, [envelope, path]);
+
   const locateAvailable = typeof onOpenFile === 'function' && Boolean(path);
   const openAvailable = typeof onOpenFile === 'function' && Boolean(path);
 
@@ -118,8 +130,8 @@ export default function GitChangeReviewPane({
       className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border-subtle bg-panel text-fg-primary"
       data-testid="git-change-review-pane"
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-card px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border-subtle bg-card px-2.5 py-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <FileDiff className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
           <span className="shrink-0 text-ui-sm font-medium text-fg-primary">{tGitDiff('title')}</span>
           <div
@@ -131,7 +143,7 @@ export default function GitChangeReviewPane({
             <button
               type="button"
               className={cn(
-                'inline-flex h-5 items-center rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+                'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
                 !activeStaged
                   ? 'bg-card text-fg-primary shadow-2xs'
                   : 'text-fg-muted hover:text-fg-primary',
@@ -145,7 +157,7 @@ export default function GitChangeReviewPane({
             <button
               type="button"
               className={cn(
-                'inline-flex h-5 items-center rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+                'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center whitespace-nowrap rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
                 activeStaged
                   ? 'bg-card text-fg-primary shadow-2xs'
                   : 'text-fg-muted hover:text-fg-primary',
@@ -173,10 +185,10 @@ export default function GitChangeReviewPane({
             {path || tGitDiff('emptyPath')}
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer disabled:pointer-events-none disabled:opacity-45"
+            className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer disabled:pointer-events-none disabled:opacity-45"
             title={tGitDiff('refresh')}
             aria-label={tGitDiff('refresh')}
             data-testid="git-change-review-refresh"
@@ -188,7 +200,7 @@ export default function GitChangeReviewPane({
           {locateAvailable ? (
             <button
               type="button"
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               title={tGitDiff('locate')}
               data-testid="git-change-review-locate"
               onClick={() => onOpenFile?.(path as string)}
@@ -199,7 +211,7 @@ export default function GitChangeReviewPane({
           {openAvailable ? (
             <button
               type="button"
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center gap-1 rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               title={tGitDiff('open')}
               data-testid="git-change-review-open"
               onClick={() => onOpenFile?.(path as string)}
@@ -210,7 +222,7 @@ export default function GitChangeReviewPane({
           {onClose ? (
             <button
               type="button"
-              className="inline-flex h-6 items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              className="inline-flex h-6 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] items-center justify-center rounded-md px-1.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
               title={tGitDiff('close')}
               aria-label={tGitDiff('close')}
               data-testid="git-change-review-close"
@@ -263,21 +275,46 @@ export default function GitChangeReviewPane({
         <>
           <div className="min-h-0 flex-1 overflow-auto bg-panel" data-testid="git-change-review-body">
             <div className="min-w-full w-max py-1 font-mono text-ui-xs leading-relaxed">
-              {parsed?.lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    'px-3 py-0 whitespace-pre',
-                    line.kind === 'hunk' && 'bg-info-soft text-info font-medium',
-                    line.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
-                    line.kind === 'add' && 'bg-success-soft text-fg-primary',
-                    line.kind === 'del' && 'bg-danger-soft text-fg-primary',
-                    line.kind === 'context' && 'text-fg-secondary',
-                  )}
-                >
-                  {line.text === '' ? '\u00A0' : line.text}
-                </div>
-              ))}
+              {parsed?.lines.map((line, idx) => {
+                const hunk = line.kind === 'hunk'
+                  ? parsedHunks?.hunkByHeaderLine.get(idx) ?? null
+                  : null;
+                if (hunk) {
+                  return (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-info-soft px-3 py-0.5 font-medium text-info"
+                      data-testid="git-change-review-hunk-header"
+                    >
+                      <span className="whitespace-pre">{line.text}</span>
+                      <GitHunkActionBar
+                        sessionId={sessionId}
+                        hunk={hunk}
+                        source={activeStaged ? 'staged' : 'unstaged'}
+                        onMutated={() => {
+                          setNonce((n) => n + 1);
+                          onMutated?.();
+                        }}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={idx}
+                    className={cn(
+                      'px-3 py-0 whitespace-pre',
+                      line.kind === 'hunk' && 'bg-info-soft text-info font-medium',
+                      line.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
+                      line.kind === 'add' && 'bg-success-soft text-fg-primary',
+                      line.kind === 'del' && 'bg-danger-soft text-fg-primary',
+                      line.kind === 'context' && 'text-fg-secondary',
+                    )}
+                  >
+                    {line.text === '' ? '\u00A0' : line.text}
+                  </div>
+                );
+              })}
             </div>
           </div>
           {parsed?.truncated ? (

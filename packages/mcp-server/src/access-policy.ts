@@ -2,7 +2,7 @@
  * PKG-03（S4-4）：MCP 工具面的破坏性收敛闸。
  *
  * ## 背景
- * 此前 63 个工具凭一个环境变量凭据全权可用，其中含 delete_* / kill_execution /
+ * 此前 67 个工具凭一个环境变量凭据全权可用，其中含 delete_* / kill_execution /
  * approve_deployment / rollback_task_version 等破坏性动作；MCP 侧没有只读开关、
  * 没有工具级白名单，唯一闸门是后端角色校验。CLI 侧同类动作有 `-y/--yes` 硬闸，
  * MCP 侧此前无对应物。
@@ -27,7 +27,7 @@
 export type ToolTier = "readonly" | "mutating" | "destructive";
 
 /**
- * 63 个已注册工具的静态分级表（事实源）。
+ * 100 个已注册工具的静态分级表（事实源）。
  *
  * 定级依据：SDK 注解（readOnlyHint / destructiveHint）+ HTTP 方法 + 语义复核。
  * `access-policy.test.ts` 守两条不变量：
@@ -35,7 +35,7 @@ export type ToolTier = "readonly" | "mutating" | "destructive";
  *  2. 注解 readOnlyHint:true 的工具必须落在 readonly，destructiveHint:true 的必须落在 destructive。
  */
 export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
-  // ---- 只读（32） ----
+  // ---- 只读（66） ----
   tool_search: "readonly",
   list_applications: "readonly",
   get_application: "readonly",
@@ -68,8 +68,42 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   list_task_versions: "readonly",
   compare_task_versions: "readonly",
   list_artifacts: "readonly",
+  employee_list: "readonly",
+  employee_sessions: "readonly",
+  employee_task_board: "readonly",
+  get_presence_overview: "readonly",
+  export_session_markdown: "readonly",
+  list_prompt_snippets: "readonly",
+  get_event_subscriptions_health: "readonly",
+  list_expiring_credentials: "readonly",
+  search_mcp_cached_tools: "readonly",
+  verify_evidence_pack: "readonly",
+  compare_task_executions: "readonly",
+  get_ops_briefing: "readonly",
+  preflight_employee: "readonly",
+  diff_sop_versions: "readonly",
+  explain_policy: "readonly",
+  simulate_change_impact: "readonly",
+  check_maintenance_windows: "readonly",
+  get_delivery_diagnostics: "readonly",
+  run_control_plane_doctor: "readonly",
+  preview_doctor_fix: "readonly",
+  preview_env_promotion: "readonly",
+  list_orchestration_blueprints: "readonly",
+  classify_shell_readonly: "readonly",
+  inspect_cron_fleet_clashes: "readonly",
+  inspect_capability_surface: "readonly",
+  search_mcp_tools_bm25: "readonly",
+  get_dependency_dag_graph: "readonly",
+  get_employee_skill_matrix: "readonly",
+  preflight_tool_call_sandbox: "readonly",
+  simulate_llm_failover_chaos: "readonly",
+  list_mcp_hub_profiles: "readonly",
+  list_employee_roundtables: "readonly",
+  get_kb_index_health: "readonly",
+  get_traffic_lanes_status: "readonly",
 
-  // ---- 可变写操作（12） ----
+  // ---- 可变写操作（15） ----
   create_application: "mutating",
   analyze_application: "mutating",
   create_mutex_group: "mutating",
@@ -82,6 +116,9 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   create_task_from_template: "mutating",
   create_task: "mutating",
   send_agent_message: "mutating",
+  employee_chat_start: "mutating",
+  render_prompt_snippet: "mutating",
+  probe_mcp_server: "mutating",
 
   // ---- 破坏性 / 高影响（19） ----
   update_application: "destructive",
@@ -150,9 +187,17 @@ export function readAccessPolicy(
 /** 拒绝原因机读码（与既有工具错误面同口径，供 agent 按码分支）。 */
 export type DenyReason = "readonly_mode" | "destructive_disabled";
 
+/** 拒绝错误码（与 text 载荷 `error` 及 structuredContent.errorCode 同口径）。 */
+export type DenyErrorCode =
+  | "MCP_READONLY_MODE"
+  | "MCP_DESTRUCTIVE_TOOL_DISABLED"
+  | "ACCESS_DENIED";
+
 export interface AccessDecision {
   allowed: boolean;
+  tier?: ToolTier;
   denyReason?: DenyReason;
+  errorCode?: DenyErrorCode;
 }
 
 /**
@@ -167,30 +212,57 @@ export function decideAccess(
   tier: ToolTier,
   policy: AccessPolicy,
 ): AccessDecision {
-  if (tier === "readonly") return { allowed: true };
-  if (policy.readonlyMode) return { allowed: false, denyReason: "readonly_mode" };
+  if (tier === "readonly") return { allowed: true, tier };
+  if (policy.readonlyMode) {
+    return {
+      allowed: false,
+      tier,
+      denyReason: "readonly_mode",
+      errorCode: "MCP_READONLY_MODE",
+    };
+  }
   if (tier === "destructive") {
     const allowed =
       policy.allowDestructive === "*" || policy.allowDestructive.has(toolName);
     return allowed
-      ? { allowed: true }
-      : { allowed: false, denyReason: "destructive_disabled" };
+      ? { allowed: true, tier }
+      : {
+          allowed: false,
+          tier,
+          denyReason: "destructive_disabled",
+          errorCode: "MCP_DESTRUCTIVE_TOOL_DISABLED",
+        };
   }
-  return { allowed: true };
+  return { allowed: true, tier };
 }
 
-/** 拒绝回执：与既有 `JSON_ERROR` 同形（isError:true + 结构化 JSON 文本）。 */
+/** 拒绝回执：与既有 `JSON_ERROR` 同形（isError:true + 结构化 JSON 文本 + structuredContent）。 */
 export function denyAccessResult(
   toolName: string,
   tier: ToolTier,
   reason: DenyReason,
-): { content: Array<{ type: "text"; text: string }>; isError: true } {
+): {
+  content: Array<{ type: "text"; text: string }>;
+  isError: true;
+  structuredContent: {
+    ok: false;
+    errorCode: DenyErrorCode;
+    tier: ToolTier;
+    tool: string;
+  };
+} {
+  const errorCode: DenyErrorCode =
+    reason === "readonly_mode"
+      ? "MCP_READONLY_MODE"
+      : reason === "destructive_disabled"
+        ? "MCP_DESTRUCTIVE_TOOL_DISABLED"
+        : "ACCESS_DENIED";
   const guidance =
     reason === "readonly_mode"
       ? `The server is running in read-only mode (AUTOCODEFLOW_MCP_READONLY=1), which rejects every write/destructive tool. Re-start without AUTOCODEFLOW_MCP_READONLY to allow write tools; read-only tools remain available.`
       : `This destructive tool is disabled by default. To enable it, restart with AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE="${toolName}" (comma-separated list, or "*" to allow all destructive tools). Read-only tools are always available.`;
   const body = {
-    error: reason === "readonly_mode" ? "MCP_READONLY_MODE" : "MCP_DESTRUCTIVE_TOOL_DISABLED",
+    error: errorCode,
     tool: toolName,
     tier,
     message: `Tool "${toolName}" is blocked: ${guidance}`,
@@ -199,6 +271,12 @@ export function denyAccessResult(
   return {
     content: [{ type: "text" as const, text: JSON.stringify(body, null, 2) }],
     isError: true as const,
+    structuredContent: {
+      ok: false as const,
+      errorCode,
+      tier,
+      tool: toolName,
+    },
   };
 }
 

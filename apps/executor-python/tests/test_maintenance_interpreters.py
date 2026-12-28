@@ -471,25 +471,36 @@ def test_live_paths_provider_failure_pins_everything_fail_closed(layout, caplog)
     assert any('fail-closed' in r.getMessage() for r in caplog.records)
 
 
-def test_live_pool_interpreter_registry_is_idempotent_and_snapshot_is_a_copy():
-    """NETOPT-6② execute 侧登记表：幂等登记/注销，快照是防御性副本。"""
+def test_live_pool_interpreter_registry_is_refcounted_and_snapshot_is_a_copy():
+    """NETOPT-6② execute 侧登记表：引用计数登记/注销，并发任务共享同一解释器不互相误摘，快照是防御性副本。"""
     from routers import execute as execute_module
 
     live_python = str('/pool/cpython-3.9.20-x/python.exe')
     execute_module._live_pool_interpreters.clear()
     try:
         execute_module._register_live_pool_interpreter(live_python)
-        execute_module._register_live_pool_interpreter(live_python)  # 幂等
+        execute_module._register_live_pool_interpreter(live_python)  # 两个并发任务共享同一路径 → refcount=2
+        assert execute_module._live_pool_interpreters[live_python] == 2
         assert execute_module.list_live_pool_interpreter_paths() == [live_python]
 
         snapshot = execute_module.list_live_pool_interpreter_paths()
         snapshot.append('mutated')  # 改快照不得影响登记表
         assert execute_module.list_live_pool_interpreter_paths() == [live_python]
 
+        # 第一个任务结束 → refcount=1，路径仍保持受保护
+        execute_module._unregister_live_pool_interpreter(live_python)
+        assert execute_module._live_pool_interpreters[live_python] == 1
+        assert execute_module.list_live_pool_interpreter_paths() == [live_python]
+
+        # 第二个任务结束 → refcount 归零并摘除
         execute_module._unregister_live_pool_interpreter(live_python)
         assert execute_module.list_live_pool_interpreter_paths() == []
-        execute_module._unregister_live_pool_interpreter(None)  # no-op
-        execute_module._unregister_live_pool_interpreter('/never-registered')  # 幂等 no-op
+        assert live_python not in execute_module._live_pool_interpreters
+
+        # 多余注销 / None / 未登记路径均为无害 no-op
+        execute_module._unregister_live_pool_interpreter(live_python)
+        execute_module._unregister_live_pool_interpreter(None)
+        execute_module._unregister_live_pool_interpreter('/never-registered')
         assert execute_module.list_live_pool_interpreter_paths() == []
     finally:
         execute_module._live_pool_interpreters.clear()

@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, put, del } from '../client.js';
-import { intOption } from '../args.js';
+import { encodePathParam, intOption } from '../args.js';
 import { emitError, emitUsageError, confirmDestructive } from '../ui.js';
 
 /**
@@ -215,7 +215,7 @@ export function mutexCommand(): Command {
           }
           if (opts.scope !== undefined) body.scope = opts.scope;
           if (opts.description !== undefined) body.description = opts.description;
-          const group = await put<MutexGroup>(`/mutex-groups/${id}`, body);
+          const group = await put<MutexGroup>(`/mutex-groups/${encodePathParam(id)}`, body);
           spinner.stop();
           if (opts.json) {
             console.log(JSON.stringify(group));
@@ -258,7 +258,7 @@ export function mutexCommand(): Command {
         // 查询串交给 del() 的 params（不在路径字面量里拼 `?`）——见 client.ts
         // 的 del() 注释：手工拼串会让 consumer-routes 守卫无法静态解析该路由。
         await del<{ ok: true }>(
-          `/mutex-groups/${id}`,
+          `/mutex-groups/${encodePathParam(id)}`,
           opts.force ? { force: 'true' } : undefined,
         );
         spinner.succeed(`Mutex group ${id} deleted`);

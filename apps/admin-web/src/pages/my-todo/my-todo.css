@@ -1,0 +1,33 @@
+.my-todo-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.my-todo-card {
+  padding: 12px 16px;
+  border: 1px solid var(--ant-border-color, #e5e6eb);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container, #fff);
+}
+
+.my-todo-due {
+  color: var(--ant-color-text-secondary, #86909c);
+  font-size: 12px;
+}
+
+.my-todo-degraded {
+  margin: 4px 0;
+}
+
+.my-todo-loading {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+.my-todo-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}

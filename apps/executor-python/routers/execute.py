@@ -63,6 +63,7 @@ from js_json import js_json_dumps
 import network_policy
 # SEC-02 续：secrets 按原名注入（含保留名闸门），与 node secret-env.ts 对等。
 from secret_env import inject_secret_env
+from secret_stream_redactor import SecretStreamRedactor
 from sandbox import (
     SANDBOX_BWRAP,
     SandboxUnavailable,
@@ -292,6 +293,14 @@ def _repo_dir_name(repo_url: str) -> str:
     return f'{name}-{salt}'
 
 
+# Git prepare hardening flags: disable repository-controlled hooks and block
+# local/file:// transports on clone/fetch/checkout.
+_GIT_HARDEN_ARGS: tuple[str, ...] = (
+    '-c', 'core.hooksPath=/dev/null',
+    '-c', 'protocol.file.allow=never',
+)
+
+
 def _is_bare_git_repo(cache_dir: Path) -> bool:
     """W-23 (windows-findings): validity probe for the clone cache. A process
     kill (taskkill /F, OOM) mid-clone leaves a partial directory behind; the
@@ -302,8 +311,14 @@ def _is_bare_git_repo(cache_dir: Path) -> bool:
     if not (cache_dir / 'HEAD').exists():
         return False
     try:
-        r = subprocess.run(['git', '-C', str(cache_dir), 'rev-parse', '--is-bare-repository'],
-                           capture_output=True, text=True, timeout=10)
+        r = subprocess.run(
+            ['git', '-C', str(cache_dir), 'rev-parse', '--is-bare-repository'],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=_build_prepare_env(),
+            stdin=subprocess.DEVNULL,
+        )
         return r.returncode == 0 and r.stdout.strip() == 'true'
     except Exception:
         return False
@@ -352,8 +367,10 @@ def _unshallow_bare_repo(cache_dir: Path) -> None:
         # 与 _run_prepare_cmd 修的是同一失效模式。改走 _run_prepare_cmd 后它
         # 自动获得 start_new_session + 超时整树杀；limits 传 None 表示不施加
         # RLIMIT（本路径本就无资源限制预算，不改既有语义）。
-        _run_prepare_cmd(['git', '-C', str(cache_dir), 'fetch', '--unshallow'],
-                         None, timeout=_git_clone_timeout())
+        _run_prepare_cmd(
+            ['git', *_GIT_HARDEN_ARGS, '-C', str(cache_dir), 'fetch', '--unshallow'],
+            None, timeout=_git_clone_timeout(),
+        )
         logger.info('Unshallowed git cache %s (restored full history)', cache_dir.name)
     except subprocess.CalledProcessError as exc:
         # Already complete / concurrent unshallow / remote does not support it —
@@ -561,8 +578,13 @@ def _run_prepare_cmd(cmd: list[str], limits, *, timeout: float):
     spawn_kwargs = {} if sys.platform == 'win32' else {'start_new_session': True}
     # stdout/stderr 不设 PIPE：与改动前的 subprocess.run 完全一致（继承执行器
     # 的 fd，异常对象里的 output/stderr 仍是 None）——不借这次改动改用户可见
-    # 文案的输入面。
-    proc = subprocess.Popen(wrapped, **spawn_kwargs)
+    # 文案的输入面。显式传入脱敏后的 prepare env 与 stdin=DEVNULL。
+    proc = subprocess.Popen(
+        wrapped,
+        env=_build_prepare_env(),
+        stdin=subprocess.DEVNULL,
+        **spawn_kwargs,
+    )
     try:
         proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -618,7 +640,7 @@ def _git_checkout_to_locked(repo_url: str, cache_dir: Path, ref: str, dest: Path
             # first refresh (and on a checkout miss) so arbitrary refs keep
             # resolving like the old full clone.
             _run_prepare_cmd(
-                ['git', 'clone', '--bare', '--depth', '1', repo_url, str(cache_dir)],
+                ['git', *_GIT_HARDEN_ARGS, 'clone', '--bare', '--depth', '1', repo_url, str(cache_dir)],
                 _prep_limits, timeout=_git_clone_timeout(),
             )
         except Exception:
@@ -631,14 +653,14 @@ def _git_checkout_to_locked(repo_url: str, cache_dir: Path, ref: str, dest: Path
         # it once so arbitrary-ref checkouts don't regress.
         _unshallow_bare_repo(cache_dir)
         _run_prepare_cmd(
-            ['git', '-C', str(cache_dir), 'fetch', '--all'],
+            ['git', *_GIT_HARDEN_ARGS, '-C', str(cache_dir), 'fetch', '--all'],
             _prep_limits, timeout=60,
         )
     dest.mkdir(parents=True, exist_ok=True)
     # --work-tree + checkout exports files at the given ref to dest.
     try:
         _run_prepare_cmd(
-            ['git', f'--git-dir={cache_dir}', f'--work-tree={dest}',
+            ['git', *_GIT_HARDEN_ARGS, f'--git-dir={cache_dir}', f'--work-tree={dest}',
              'checkout', ref, '--', '.'],
             _prep_limits, timeout=30,
         )
@@ -650,7 +672,7 @@ def _git_checkout_to_locked(repo_url: str, cache_dir: Path, ref: str, dest: Path
             raise
         _unshallow_bare_repo(cache_dir)
         _run_prepare_cmd(
-            ['git', f'--git-dir={cache_dir}', f'--work-tree={dest}',
+            ['git', *_GIT_HARDEN_ARGS, f'--git-dir={cache_dir}', f'--work-tree={dest}',
              'checkout', ref, '--', '.'],
             _prep_limits, timeout=60,
         )
@@ -793,18 +815,23 @@ def _get_admin_api_url() -> str:
 
 
 def _is_shutting_down() -> bool:
-    """Read the process-wide shutdown drain gate owned by ``main.py``.
+    """Read the process-wide shutdown flag owned by ``main.py``.
 
     ``main`` imports this module at top level (``main -> routers.execute``), so
     the reverse import must stay inside the function — same lazy-import pattern
     the ``accept_execution`` drain guard has always used. This deliberately
-    reads ``main.is_shutting_down()`` (backed by ``main._shutting_down``, the
-    flag flipped by ``install_signal_drain_gate``) instead of keeping a second
-    copy: the 503 accept gate and the terminal-artifact skip must never
-    disagree about whether the executor is draining.
+    reads ``main.is_shutting_down()`` (backed ONLY by ``main._shutting_down``):
+    manual ``POST /api/drain`` must NOT alias permanent shutdown, so in-flight
+    tasks completing during manual drain still gather and upload artifacts.
     """
     from main import is_shutting_down
     return is_shutting_down()
+
+
+def _is_draining() -> bool:
+    """Read unified draining / shutting-down admission gate owned by ``main.py``."""
+    from main import is_draining
+    return is_draining()
 
 
 def _get_callback_token() -> str:
@@ -1075,6 +1102,90 @@ def _build_child_env() -> dict:
         wl_upper = {w.upper() for w in _ENV_WHITELIST}
         return {k.upper(): v for k, v in os.environ.items() if k.upper() in wl_upper}
     return {k: v for k, v in os.environ.items() if k in _ENV_WHITELIST}
+
+
+_PREPARE_ENV_PASSTHROUGH: tuple[str, ...] = (
+    # Controlled git/SSH transport vars (matches executor-node run-command.ts)
+    'SSH_AUTH_SOCK', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE',
+    'GIT_ASKPASS', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_PROXY_COMMAND',
+    'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM',
+    'GIT_TERMINAL_PROMPT',
+    # Controlled HTTP(S) proxy vars
+    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+    'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+    # Controlled custom CA / TLS vars
+    'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE',
+    'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH', 'GIT_SSL_NO_VERIFY',
+)
+
+_PREPARE_ENV_DENYLIST: frozenset[str] = frozenset({
+    'EXECUTOR_SHARED_TOKEN',
+    'EXECUTOR_SECRET',
+    'EXECUTION_CALLBACK_SECRET',
+})
+
+
+def _build_prepare_env() -> dict[str, str]:
+    """Scrubbed environment for prepare-phase git subprocesses.
+
+    Starts from SEC-01 ``_build_child_env()``, preserves only controlled
+    git/SSH/proxy/CA variables, strips executor credentials, and forces
+    ``GIT_TERMINAL_PROMPT='0'`` so git never hangs on interactive prompts.
+    """
+    env = _build_child_env()
+    if sys.platform == 'win32':
+        pt_upper = {k.upper() for k in _PREPARE_ENV_PASSTHROUGH}
+        for k, v in os.environ.items():
+            if k.upper() in pt_upper and k.upper() not in _PREPARE_ENV_DENYLIST:
+                env[k] = v
+    else:
+        for key in _PREPARE_ENV_PASSTHROUGH:
+            val = os.environ.get(key)
+            if val is not None:
+                env[key] = val
+    for existing in list(env.keys()):
+        if existing.upper() in _PREPARE_ENV_DENYLIST:
+            env.pop(existing, None)
+    env['GIT_TERMINAL_PROMPT'] = '0'
+    return env
+
+
+def _ensure_safe_artifacts_dir(work_dir: Path) -> Optional[Path]:
+    """Ensure ``<work_dir>/artifacts`` is a real directory inside ``work_dir`` (not a symlink).
+
+    Returns the safe path if valid, or ``None`` if ``artifacts`` is a symlink,
+    non-directory, or resolves outside ``work_dir``.
+    """
+    art_dir = artifacts_dir_for(work_dir)
+    try:
+        st = os.lstat(art_dir)
+    except FileNotFoundError:
+        try:
+            art_dir.mkdir(parents=True, exist_ok=True)
+            st = os.lstat(art_dir)
+        except OSError as err:
+            logger.warning("create artifacts dir failed (non-critical): %s", err)
+            return None
+    except OSError as err:
+        logger.warning("stat artifacts dir failed (non-critical): %s", err)
+        return None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        logger.warning(
+            "artifacts dir %s is a symlink or non-directory — refusing to expose AUTOFLOW_ARTIFACTS_DIR",
+            art_dir,
+        )
+        return None
+    try:
+        if art_dir.resolve().parent != work_dir.resolve():
+            logger.warning(
+                "artifacts dir %s resolves outside work_dir %s — refusing to expose AUTOFLOW_ARTIFACTS_DIR",
+                art_dir, work_dir,
+            )
+            return None
+    except OSError as err:
+        logger.warning("resolve artifacts dir failed (non-critical): %s", err)
+        return None
+    return art_dir
 
 # R4-C P0 (parity with executor-node 6062bee deploy.ts SAFE charset): shell
 # runtime entrypoints come straight from task parameters. Any shell
@@ -1622,28 +1733,36 @@ def list_live_execution_entries() -> list['_LiveExecution']:
 # uv venv 窗口、glue、无依赖 python 三处）；注销点：ensure_venv 的 finally、
 # run_task spawn 前 killed 检查点早退、run_task 的 finally（幂等 discard）。
 # main.py lifespan 通过 maintenance.register_live_pool_paths_provider 接线。
-_live_pool_interpreters: set[str] = set()
+_live_pool_interpreters: dict[str, int] = {}
 _live_pool_interpreters_lock = threading.Lock()
 
 
 def _register_live_pool_interpreter(path: 'str | Path') -> None:
-    """登记一个正在被使用的池解释器路径（幂等；str 化后存集合）。"""
+    """登记一个正在被使用的池解释器路径（引用计数 +1，防并发任务间误解除）。"""
+    key = str(path)
     with _live_pool_interpreters_lock:
-        _live_pool_interpreters.add(str(path))
+        _live_pool_interpreters[key] = _live_pool_interpreters.get(key, 0) + 1
 
 
 def _unregister_live_pool_interpreter(path: 'str | Path | None') -> None:
-    """解除登记（幂等 discard；None 或未登记的路径均为无害 no-op）。"""
+    """解除一次池解释器登记（引用计数 -1，归零删除；None 或未登记路径为无害 no-op）。"""
     if path is None:
         return
+    key = str(path)
     with _live_pool_interpreters_lock:
-        _live_pool_interpreters.discard(str(path))
+        count = _live_pool_interpreters.get(key, 0)
+        if count <= 1:
+            _live_pool_interpreters.pop(key, None)
+        else:
+            _live_pool_interpreters[key] = count - 1
 
 
 def list_live_pool_interpreter_paths() -> list[str]:
     """maintenance.register_live_pool_paths_provider 的数据源（快照副本）。"""
     with _live_pool_interpreters_lock:
-        return sorted(_live_pool_interpreters)
+        return sorted(
+            path for path, count in _live_pool_interpreters.items() if count > 0
+        )
 
 
 def _get_task_lock(task_id: str) -> asyncio.Lock:
@@ -3382,6 +3501,8 @@ def accept_execution(
     # 与 sandbox._get_settings 同款延迟导入；同源读取见 `_is_shutting_down`。
     if _is_shutting_down():
         raise ExecutionRejected(503, '执行器正在停机')
+    if _is_draining():
+        raise ExecutionRejected(503, '执行器正在排空')
     if slot_pre_reserved:
         # E-01 预留模式的防御性复查（不再是 add-then-check 的常规预检）。
         if sched.get_running_count() > settings.max_concurrent_tasks:
@@ -3596,7 +3717,7 @@ def accept_execution(
                 f'（大小写不敏感文件系统会共享 .venvs 目录）'
             )
         raise ExecutionRejected(
-            400,
+            409,
             detail,
         )
     # 派发世代：只在传入有限整数时记入上下文；旧中台不派该键 ⇒ 终态回调
@@ -4852,18 +4973,21 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
         task_key_error = exc
     if entry is not None and task_key_error is None:
         entry.task_id = task_id
+    cb_secret_redactor = SecretStreamRedactor.from_secrets(req.secrets)
     try:
         async with _get_task_lock(task_id):
             try:
                 if task_key_error is not None:
                     raise task_key_error
                 result = await run_task(req, entry)
+                raw_err = result.get('errorMessage')
+                safe_err = cb_secret_redactor.redact_text(raw_err) if isinstance(raw_err, str) else raw_err
                 payload = {
                     'executionId': req.executionId,
                     'status': 'success' if result.get('success') else 'failed',
                     'exitCode': result.get('exitCode'),
                     'logs': result.get('logs'),
-                    'errorMessage': _truncate_error_message(result.get('errorMessage')),
+                    'errorMessage': _truncate_error_message(safe_err),
                     'durationMs': result.get('durationMs'),
                     'executorAddress': _executor_callback_address(),
                     **_executor_callback_identity(),
@@ -4873,7 +4997,7 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 # BUG-10: 运行期失败（依赖/Git/运行时）细分类，未命中不设
                 # reason（admin inferFailureReason 兜底，旧语义不变）
                 if not result.get('success'):
-                    reason = _refine_failure_reason(str(result.get('errorMessage') or ''))
+                    reason = _refine_failure_reason(str(safe_err or ''))
                     if reason is not None:
                         payload['failureReason'] = reason
                 # FR-12/AC-12a（python_task_multiversion）：解释器失败的结构化
@@ -4898,6 +5022,8 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 # 但 duplicate 计数/审计噪音以及「旧回合无 attemptSeq 的重放抢
                 # 新回合」风险都不该由取消路径制造）。只跳过落盘，不跳过 re-raise。
                 if entry is None or not entry.killed_callback_pushed:
+                    from routers.diagnostics_metrics import record_job_outcome
+                    record_job_outcome('cancelled')
                     payload = _build_cancel_terminal_payload(req, entry)
                     _persist_giving_up(
                         payload, build_admin_api_url('/executions/callback'))
@@ -4909,10 +5035,11 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                     )
                 raise
             except Exception as exc:
+                safe_exc_msg = cb_secret_redactor.redact_text(str(exc)) or ''
                 payload = {
                     'executionId': req.executionId,
                     'status': 'failed',
-                    'errorMessage': _truncate_error_message(str(exc)),
+                    'errorMessage': _truncate_error_message(safe_exc_msg),
                     'executorAddress': _executor_callback_address(),
                     **_executor_callback_identity(),
                 }
@@ -4923,7 +5050,7 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 # 执行器在发生地就知道归因，不让文本二次猜测把它覆盖掉。
                 reason = getattr(exc, 'failure_reason', None)
                 if reason is None:
-                    reason = _refine_failure_reason(str(exc))
+                    reason = _refine_failure_reason(safe_exc_msg)
                 if reason is not None:
                     payload['failureReason'] = reason
             finally:
@@ -4947,6 +5074,8 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
             # E4: the kill endpoint already pushed the terminal killed callback
             # for this execution — sending another would race admin's terminal
             # transition guard with a redundant (and possibly misleading) one.
+            from routers.diagnostics_metrics import record_job_outcome
+            record_job_outcome('cancelled')
             logger.info('Callback skipped (killed callback already pushed): %s',
                         req.executionId)
             return
@@ -4982,6 +5111,14 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
             # `_refine_failure_reason` 已给出 dependency_install_failed /
             # runtime_missing 等具体码，绝不能被 unknown 覆盖。
             payload['failureReason'] = 'unknown'
+
+        from routers.diagnostics_metrics import record_job_outcome
+        if payload.get('failureReason') == 'killed':
+            record_job_outcome('cancelled')
+        elif payload.get('failureReason') == 'timeout':
+            record_job_outcome('timeout')
+        else:
+            record_job_outcome(str(payload.get('status') or 'failed'))
 
         admin_api_url = _get_admin_api_url()
         if admin_api_url:
@@ -5379,21 +5516,23 @@ async def ensure_venv(
 
     if not venv_dir.exists():
         venv_args = [UV_BIN, 'venv']
-        if python_version is not None:
-            # 已缓存的 venv 直接复用，不需要解释器池参与（AC-16b：同版本复用，
-            # 不重复探测/下载）；只有真要新建 venv 时才解析解释器。
-            pool_python = await _ensure_interpreter(
-                str(python_version), timeout=_interpreter_download_timeout()
-            )
-            venv_args.extend(['--python', str(pool_python)])
-            # NETOPT-6②：`uv venv` 进行中该池目录还没有任何 venv 的 pyvenv.cfg
-            # home 指向它（venv 依赖扫描覆盖不了这个窗口），先登记防并发 LRU
-            # 回收；venv 建成后由 pyvenv.cfg home 接管，失败清理后自然解除。
-            _register_live_pool_interpreter(str(pool_python))
-        # 兼容红线 §4.1：无版本分支的剩余 argv 与改造前逐字节相同。
-        venv_args.extend(['--no-project', str(venv_dir)])
-        logger.info(f'Creating venv with uv: {venv_dir}')
+        pool_python_registered: str | None = None
         try:
+            if python_version is not None:
+                # 已缓存的 venv 直接复用，不需要解释器池参与（AC-16b：同版本复用，
+                # 不重复探测/下载）；只有真要新建 venv 时才解析解释器。
+                pool_python = await _ensure_interpreter(
+                    str(python_version), timeout=_interpreter_download_timeout()
+                )
+                venv_args.extend(['--python', str(pool_python)])
+                # NETOPT-6②：`uv venv` 进行中该池目录还没有任何 venv 的 pyvenv.cfg
+                # home 指向它（venv 依赖扫描覆盖不了这个窗口），先登记防并发 LRU
+                # 回收；venv 建成后由 pyvenv.cfg home 接管，失败清理后自然解除。
+                _register_live_pool_interpreter(str(pool_python))
+                pool_python_registered = str(pool_python)
+            # 兼容红线 §4.1：无版本分支的剩余 argv 与改造前逐字节相同。
+            venv_args.extend(['--no-project', str(venv_dir)])
+            logger.info(f'Creating venv with uv: {venv_dir}')
             try:
                 code, out = await _run_uv(venv_args, UV_VENV_TIMEOUT_SECONDS, env=install_env)
             except asyncio.TimeoutError:
@@ -5410,11 +5549,9 @@ async def ensure_venv(
                 raise RuntimeError(f'uv venv 执行失败：{_truncate_error_message(out)}')
         finally:
             # NETOPT-6②：成功 → pyvenv.cfg home 已指向池目录（依赖扫描接管）；
-            # 失败 → venv 已删/未建成，无依赖者。两条路径都可解除登记。
-            # 条件短路保证 python_version 为 None（pool_python 未绑定）时不求值。
-            _unregister_live_pool_interpreter(
-                str(pool_python) if python_version is not None else None
-            )
+            # 失败 → venv 已删/未建成，无依赖者。严格按是否已登记 1:1 解除。
+            if pool_python_registered is not None:
+                _unregister_live_pool_interpreter(pool_python_registered)
 
     # A-5 检查点：venv 已建好、尚未 pip install——kill 命中即不再装依赖
     # （半成品 venv 留给下次 _venv_reuse_problem 重建，无需特殊清理）。
@@ -5491,12 +5628,9 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     except Exception as chmod_err:
         logger.warning("chmod work_dir failed (non-critical): %s", chmod_err)
 
-    # FEAT-05: 预建产物目录约定 <work_dir>/artifacts/，供任务写入截图/报表等；
-    # best-effort，失败不阻断（收集阶段目录不存在则视为无产物）。
-    try:
-        artifacts_dir_for(work_dir).mkdir(parents=True, exist_ok=True)
-    except Exception as art_dir_err:
-        logger.warning("create artifacts dir failed (non-critical): %s", art_dir_err)
+    # FEAT-05: 预建产物目录约定 <work_dir>/artifacts/（先校验非符号链接），供任务写入
+    # 截图/报表等；best-effort，失败不阻断（收集阶段目录不存在则视为无产物）。
+    _ensure_safe_artifacts_dir(work_dir)
 
     # --- Git version binding: if task specifies gitRepo, clone/checkout to work dir ---
     git_repo: str | None = req.task.get('gitRepo') or req.task.get('git_repo')
@@ -5888,6 +6022,13 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     )
     if callback_token:
         env['AUTOFLOW_CALLBACK_TOKEN'] = callback_token
+    # Local streaming secret-value redactor: scrubs req.secrets (len >= 6),
+    # AUTOFLOW_CALLBACK_TOKEN, and URL-encoded forms across chunk boundaries
+    # before BoundedLogBuffer, log file, LogStreamPusher, and errorMessage.
+    secret_redactor = SecretStreamRedactor.from_secrets(
+        req.secrets,
+        extra_secrets=(callback_token,) if callback_token else (),
+    )
     admin_api_url = _get_admin_api_url()
     if admin_api_url:
         env['AUTOFLOW_ADMIN_API_URL'] = admin_api_url
@@ -5907,8 +6048,13 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     fingerprint = get_device_fingerprint()
     if fingerprint:
         env['AUTOFLOW_DEVICE_FINGERPRINT'] = fingerprint
-    # FEAT-05: 告诉任务产物目录约定位置，任务把交付物写入此目录即被收集上传。
-    env['AUTOFLOW_ARTIFACTS_DIR'] = str(artifacts_dir_for(work_dir))
+    # FEAT-05: 告诉任务产物目录约定位置（在 git/zip 解压之后、spawn 之前再次校验
+    # 防止恶意代码包把 artifacts 替换成符号链接）。
+    safe_art_dir = _ensure_safe_artifacts_dir(work_dir)
+    if safe_art_dir is not None:
+        env['AUTOFLOW_ARTIFACTS_DIR'] = str(safe_art_dir)
+    else:
+        env.pop('AUTOFLOW_ARTIFACTS_DIR', None)
     # OBS-01: 把 dispatch 请求的 W3C traceparent 头透传为任务 env（任务代码
     # 可读 AUTOFLOW_TRACE_ID 做下游关联）。在 params 注入之后（用户参数不可
     # 覆盖，与 AUTOFLOW_CALLBACK_TOKEN 同一纪律）。缺省不注入。
@@ -5946,6 +6092,17 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     # ---------------------------------------------------------------------
     interpreter_failure: dict | None = None
     resolved_interpreter: str | None = None
+    registered_pool_interpreter: str | None = None
+    pool_interpreter_registered = False
+
+    def _release_registered_pool_interpreter() -> None:
+        nonlocal pool_interpreter_registered, registered_pool_interpreter
+        if pool_interpreter_registered and registered_pool_interpreter is not None:
+            pool_interpreter_registered = False
+            path_to_release = registered_pool_interpreter
+            registered_pool_interpreter = None
+            _unregister_live_pool_interpreter(path_to_release)
+
     if runtime_version is not None and runtime == 'python' and glue_source:
         # AC-11a：glue 不建 venv（FR-11/AC-11b 既有语义逐字保留），但声明了
         # 版本就必须用该版本的解释器执行脚本（仅 python glue 需要解释器；
@@ -5955,9 +6112,11 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 await _ensure_interpreter(runtime_version, timeout=_interpreter_download_timeout())
             )
             # NETOPT-6②：glue 用池解释器直接当 cmd[0] 跑（不建 venv，pyvenv.cfg
-            # 依赖扫描覆盖不了），登记进 liveness 集合阻止 LRU 回收在跑期间删
-            # 目录；run_task 的 finally（与 spawn 前 killed 早退）注销。
+            # 依赖扫描覆盖不了），登记进引用计数表阻止 LRU 回收在跑期间删
+            # 目录；run_task 任一退出路径通过 _release_registered_pool_interpreter 严格 1:1 注销。
             _register_live_pool_interpreter(resolved_interpreter)
+            registered_pool_interpreter = resolved_interpreter
+            pool_interpreter_registered = True
         except Exception as exc:  # noqa: BLE001 - 全部归类为解释器不可获取
             if not _is_interpreter_unavailable(exc):
                 raise
@@ -5969,19 +6128,20 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             return _interpreter_failure_result(
                 runtime_version, exc, pool, started_at, req.executionId,
             )
-
-    if runtime == 'python' and not requirements and runtime_version is not None:
+    elif runtime == 'python' and not requirements and runtime_version is not None:
         # AC-04c + D14：无依赖的 python 任务**同样**要按声明版本运行——它不建
         # venv，但解释器必须换。这条分支此前只在 glue 里处理，于是无依赖 +
         # 声明版本的任务会静默落回宿主解释器（D14 明令禁止的降级）。取不到
-        # 就明确失败，绝不回退。
+        # 就明确失败，绝不回退。使用 elif 避免 glue+无依赖场景重复登记。
         try:
             resolved_interpreter = str(
                 await _ensure_interpreter(runtime_version, timeout=_interpreter_download_timeout())
             )
             # NETOPT-6②：无依赖 python 同样直接跑池解释器（不建 venv），登记
-            # 进 liveness 集合；run_task 的 finally（与 spawn 前 killed 早退）注销。
+            # 进引用计数表；任一退出路径通过 _release_registered_pool_interpreter 严格 1:1 注销。
             _register_live_pool_interpreter(resolved_interpreter)
+            registered_pool_interpreter = resolved_interpreter
+            pool_interpreter_registered = True
         except Exception as exc:  # noqa: BLE001 - 全部归类为解释器不可获取
             if not _is_interpreter_unavailable(exc):
                 raise
@@ -5994,126 +6154,129 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 runtime_version, exc, pool, started_at, req.executionId,
             )
 
-    if runtime == 'python':
-        if requirements:
-            # Each task ID maps to a persistent venv; same task reuses the same env
-            _validate_requirements(requirements)
-            # FR-16/D6: task_id already carries the version signature
-            # (_derive_task_key) — `.venvs/<id>` vs `.venvs/<id>-3.7` — so a
-            # declared-version change can never reuse the old venv (AC-16a).
-            venv_dir = Path(settings.work_dir) / '.venvs' / task_id
-            # 第十一轮审计 R6（P0/P1）防御纵深：即使上面的键校验被短路/未来重构
-            # 绕过，也绝不让拼接后的目录逃出 `.venvs`。resolve() 后必须是该根的直接
-            # 子目录且末段与 task_id 逐字一致；违反即抛出，走 _run_and_callback 的
-            # 既有失败通道（与非法 requirements 同族，不是未捕获 500）。
-            venvs_root = (Path(settings.work_dir) / '.venvs').resolve()
-            resolved_venv_dir = venv_dir.resolve()
-            if resolved_venv_dir.parent != venvs_root or resolved_venv_dir.name != task_id:
-                raise UnsafeTaskKeyError(
-                    f'不安全的 venv 目录：{venv_dir} 解析为 {resolved_venv_dir}，'
-                    f'不是 {venvs_root} 的直接子目录'
+    entered_exec_try = False
+    try:
+        if runtime == 'python':
+            if requirements:
+                # Each task ID maps to a persistent venv; same task reuses the same env
+                _validate_requirements(requirements)
+                # FR-16/D6: task_id already carries the version signature
+                # (_derive_task_key) — `.venvs/<id>` vs `.venvs/<id>-3.7` — so a
+                # declared-version change can never reuse the old venv (AC-16a).
+                venv_dir = Path(settings.work_dir) / '.venvs' / task_id
+                # 第十一轮审计 R6（P0/P1）防御纵深：即使上面的键校验被短路/未来重构
+                # 绕过，也绝不让拼接后的目录逃出 `.venvs`。resolve() 后必须是该根的直接
+                # 子目录且末段与 task_id 逐字一致；违反即抛出，走 _run_and_callback 的
+                # 既有失败通道（与非法 requirements 同族，不是未捕获 500）。
+                venvs_root = (Path(settings.work_dir) / '.venvs').resolve()
+                resolved_venv_dir = venv_dir.resolve()
+                if resolved_venv_dir.parent != venvs_root or resolved_venv_dir.name != task_id:
+                    raise UnsafeTaskKeyError(
+                        f'不安全的 venv 目录：{venv_dir} 解析为 {resolved_venv_dir}，'
+                        f'不是 {venvs_root} 的直接子目录'
+                    )
+                # E6: ensure_venv mutates .venvs/<task_id> — its only production
+                # call site is here inside run_task, which only runs under the
+                # per-task lock from _run_and_callback, so venv creation/install
+                # never runs concurrently for the same task (E8 additionally
+                # protects a live task's venv dir from the disk TTL sweep).
+                try:
+                    python_bin = await ensure_venv(
+                        venv_dir, requirements, python_version=runtime_version,
+                        # A-5：kill 已下达时中断 venv/依赖安装，静默收敛。
+                        should_cancel=lambda: _prepare_cancelled(entry),
+                        # 第十一轮审计 R6：ensure_venv 内部所有 rmtree 前的最后一道根断言。
+                        venvs_root=Path(settings.work_dir) / '.venvs',
+                    )
+                except _PrepareCancelled:
+                    # A-5：kill 在 venv/依赖安装阶段下达——killed 回调已由 kill
+                    # 端点推送（proc is None 分支），这里静默早退、释放槽位。
+                    return _killed_prepare_result(started_at)
+                except Exception as exc:  # noqa: BLE001 - 仅解释器类失败改写留痕
+                    if not _is_interpreter_unavailable(exc):
+                        raise
+                    return _interpreter_failure_result(
+                        str(runtime_version), exc, _pool_summary(), started_at, req.executionId,
+                    )
+                resolved_interpreter = str(python_bin)
+                cmd = [str(python_bin), entrypoint]
+            else:
+                # W-02 follow-up (windows-findings): hardcoded `python3` is absent on
+                # Windows (Store stub returns 9009), so every non-venv python runtime
+                # and python glue task failed to launch there. sys.executable is the
+                # interpreter running this executor and exists on every platform; the
+                # task inherits the same stdlib the executor was validated against.
+                #
+                # AC-10a/AC-04c 兼容红线：无声明版本 → `sys.executable` 逐字节不变。
+                # 声明版本 → 用池内该版本解释器（解析已在上面完成，取不到即已返回
+                # 失败，绝不落到这里）。
+                cmd = [resolved_interpreter or sys.executable, entrypoint]
+        elif runtime == 'node':
+            node_exe = 'node.exe' if sys.platform == 'win32' else 'node'
+            cmd = [node_exe, entrypoint]
+            if requirements:
+                # P3-18（执行器服务审计，2026-10-26）：node 依赖在本执行器上
+                # **显式失败**而不是带着警告继续——旧实现只 warn 后照跑，任务
+                # 在运行期以 MODULE_NOT_FOUND 死掉且无 failureReason 分类。
+                # 归 runtime_missing（与 node 侧「runtime 不可用」同族：声明的
+                # 运行面在这台机器上不完整，处置动作 = 改派 node 执行器）。
+                # 正常调度按 capabilities 过滤不会把 node+requirements 任务派到
+                # 本侧；这条闸只对直连派发 / 能力误报的路径快速失败。
+                logger.warning(
+                    'Task %s: runtime=node with requirements %s rejected — '
+                    'npm dependency installation is not supported on the python '
+                    'executor (dispatch should filter by capabilities)',
+                    task.get('name'), requirements,
                 )
-            # E6: ensure_venv mutates .venvs/<task_id> — its only production
-            # call site is here inside run_task, which only runs under the
-            # per-task lock from _run_and_callback, so venv creation/install
-            # never runs concurrently for the same task (E8 additionally
-            # protects a live task's venv dir from the disk TTL sweep).
-            try:
-                python_bin = await ensure_venv(
-                    venv_dir, requirements, python_version=runtime_version,
-                    # A-5：kill 已下达时中断 venv/依赖安装，静默收敛。
-                    should_cancel=lambda: _prepare_cancelled(entry),
-                    # 第十一轮审计 R6：ensure_venv 内部所有 rmtree 前的最后一道根断言。
-                    venvs_root=Path(settings.work_dir) / '.venvs',
-                )
-            except _PrepareCancelled:
-                # A-5：kill 在 venv/依赖安装阶段下达——killed 回调已由 kill
-                # 端点推送（proc is None 分支），这里静默早退、释放槽位。
-                return _killed_prepare_result(started_at)
-            except Exception as exc:  # noqa: BLE001 - 仅解释器类失败改写留痕
-                if not _is_interpreter_unavailable(exc):
-                    raise
-                return _interpreter_failure_result(
-                    str(runtime_version), exc, _pool_summary(), started_at, req.executionId,
-                )
-            resolved_interpreter = str(python_bin)
-            cmd = [str(python_bin), entrypoint]
+                return {
+                    'success': False,
+                    'logs': '',
+                    'exitCode': None,
+                    # 文案同时承载两个职责：给用户指路（改派/去依赖）+ 命中
+                    # _refine_failure_reason 的 runtime_missing 规则（`runtime
+                    # "node" 不可用` 骨架，与 node 侧「runtime "node" 不可用」
+                    # 同族，两侧行为同判）。
+                    'errorMessage': (
+                        '本执行器（python executor）不支持 runtime=node 的依赖安装：'
+                        'runtime "node" 不可用（该任务声明了 requirements，'
+                        '本执行器不具备 node 依赖运行面）；'
+                        '请改派 node 执行器或去掉依赖声明'
+                    ),
+                    'durationMs': int((time.monotonic() - started_at) * 1000),
+                }
+        elif runtime == 'shell':
+            cmd = _build_shell_cmd(work_dir, entrypoint)
         else:
-            # W-02 follow-up (windows-findings): hardcoded `python3` is absent on
-            # Windows (Store stub returns 9009), so every non-venv python runtime
-            # and python glue task failed to launch there. sys.executable is the
-            # interpreter running this executor and exists on every platform; the
-            # task inherits the same stdlib the executor was validated against.
-            #
-            # AC-10a/AC-04c 兼容红线：无声明版本 → `sys.executable` 逐字节不变。
-            # 声明版本 → 用池内该版本解释器（解析已在上面完成，取不到即已返回
-            # 失败，绝不落到这里）。
-            cmd = [resolved_interpreter or sys.executable, entrypoint]
-    elif runtime == 'node':
-        node_exe = 'node.exe' if sys.platform == 'win32' else 'node'
-        cmd = [node_exe, entrypoint]
-        if requirements:
-            # P3-18（执行器服务审计，2026-10-26）：node 依赖在本执行器上
-            # **显式失败**而不是带着警告继续——旧实现只 warn 后照跑，任务
-            # 在运行期以 MODULE_NOT_FOUND 死掉且无 failureReason 分类。
-            # 归 runtime_missing（与 node 侧「runtime 不可用」同族：声明的
-            # 运行面在这台机器上不完整，处置动作 = 改派 node 执行器）。
-            # 正常调度按 capabilities 过滤不会把 node+requirements 任务派到
-            # 本侧；这条闸只对直连派发 / 能力误报的路径快速失败。
-            logger.warning(
-                'Task %s: runtime=node with requirements %s rejected — '
-                'npm dependency installation is not supported on the python '
-                'executor (dispatch should filter by capabilities)',
-                task.get('name'), requirements,
-            )
             return {
                 'success': False,
                 'logs': '',
                 'exitCode': None,
-                # 文案同时承载两个职责：给用户指路（改派/去依赖）+ 命中
-                # _refine_failure_reason 的 runtime_missing 规则（`runtime
-                # "node" 不可用` 骨架，与 node 侧「runtime "node" 不可用」
-                # 同族，两侧行为同判）。
-                'errorMessage': (
-                    '本执行器（python executor）不支持 runtime=node 的依赖安装：'
-                    'runtime "node" 不可用（该任务声明了 requirements，'
-                    '本执行器不具备 node 依赖运行面）；'
-                    '请改派 node 执行器或去掉依赖声明'
-                ),
+                'errorMessage': f'不支持的 runtime：{runtime}',
                 'durationMs': int((time.monotonic() - started_at) * 1000),
             }
-    elif runtime == 'shell':
-        cmd = _build_shell_cmd(work_dir, entrypoint)
-    else:
-        return {
-            'success': False,
-            'logs': '',
-            'exitCode': None,
-            'errorMessage': f'不支持的 runtime：{runtime}',
-            'durationMs': int((time.monotonic() - started_at) * 1000),
-        }
 
-    logger.info(f'Running task {task.get("name")} [{req.executionId}]: {cmd}')
+        logger.info(f'Running task {task.get("name")} [{req.executionId}]: {cmd}')
 
-    # E4: kill arrived while still queued/preparing (no live process yet) — the
-    # kill endpoint already pushed the terminal killed callback and unregistered
-    # the execution; bail out before spawning anything.
-    if entry is not None and entry.cancelled:
-        # NETOPT-6②：尚未 spawn，先解除池解释器 liveness 登记再退出
-        # （下方大 try 的 finally 覆盖不到这里；幂等 discard，其余路径为 no-op）。
-        _unregister_live_pool_interpreter(resolved_interpreter)
-        return {
-            'success': False,
-            'logs': '',
-            'exitCode': None,
-            'errorMessage': '已按中台请求终止该执行',
-            'durationMs': int((time.monotonic() - started_at) * 1000),
-        }
+        # E4: kill arrived while still queued/preparing (no live process yet) — the
+        # kill endpoint already pushed the terminal killed callback and unregistered
+        # the execution; bail out before spawning anything.
+        if entry is not None and entry.cancelled:
+            return {
+                'success': False,
+                'logs': '',
+                'exitCode': None,
+                'errorMessage': '已按中台请求终止该执行',
+                'durationMs': int((time.monotonic() - started_at) * 1000),
+            }
 
-    log_file = work_dir / f'{req.executionId}.log'
-    # S4-C2：看门狗句柄在 try 之前初始化——finally 才能无条件 stop（spawn 之前
-    # 就抛异常时它是 None，stop 是零开销）。
-    memory_watchdog = None
+        log_file = work_dir / f'{req.executionId}.log'
+        # S4-C2：看门狗句柄在 try 之前初始化——finally 才能无条件 stop（spawn 之前
+        # 就抛异常时它是 None，stop 是零开销）。
+        memory_watchdog = None
+        entered_exec_try = True
+    finally:
+        if not entered_exec_try:
+            _release_registered_pool_interpreter()
     try:
         # SEC-NEW (F-1): 沙箱包装——bwrap 用户命名空间 + 只读根文件系统 +
         # PrivateTmp（TASK_SANDBOX=bwrap 时生效）。fail-closed：配置启用但
@@ -6128,6 +6291,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         spawn_cmd = build_launcher_cmd(cmd, build_rlimit_limits(settings, timeout))
         proc = await asyncio.create_subprocess_exec(
             *spawn_cmd,
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=str(work_dir),
@@ -6204,53 +6368,74 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             # line (event-loop stall under high throughput). Now:
             # - memory accumulation stops at MAX_LOG_MEMORY_CHARS (marker added);
             # - disk writes stop at MAX_LOG_FILE_BYTES (marker added);
-            # - file buffer is flushed in batches, not per line.
+            # - file buffer is flushed in batches, not per line;
+            # - every chunk passes through SecretStreamRedactor before entering
+            #   BoundedLogBuffer, the log file, or LogStreamPusher.
             nonlocal streamed_bytes
             nonlocal file_truncated, file_disabled, lines_since_flush
+
+            def _write_file_chunk(lf, text: str) -> None:
+                nonlocal file_truncated, file_disabled, lines_since_flush
+                if file_disabled:
+                    return
+                if streamed_bytes <= MAX_LOG_FILE_BYTES:
+                    try:
+                        lf.write(text)
+                    except OSError as io_err:
+                        logger.warning('Log file write failed (continuing in memory only): %s', io_err)
+                        file_disabled = True
+                    else:
+                        lines_since_flush += 1
+                        if lines_since_flush >= _LOG_FLUSH_EVERY_LINES:
+                            try:
+                                lf.flush()
+                            except OSError as io_err:
+                                logger.warning('Log file flush failed: %s', io_err)
+                                file_disabled = True
+                            lines_since_flush = 0
+                elif not file_truncated:
+                    file_truncated = True
+                    try:
+                        lf.write(f'\n...[file log truncated at {MAX_LOG_FILE_BYTES} bytes]...\n')
+                        lf.flush()
+                    except OSError as io_err:
+                        logger.warning('Log file marker write failed: %s', io_err)
+                        file_disabled = True
+
             with _open_task_log_append(log_file) as lf:
-                async for raw_line in proc.stdout:  # type: ignore[union-attr]
-                    line = raw_line.decode('utf-8', errors='replace')
-                    streamed_bytes += len(raw_line)
-                    # A6：头+尾有界缓冲（内部自己管理 500KB/500KB 与 truncated 标志）
-                    log_buffer.append(line)
-                    # RT-LOG: Push to stream pusher for real-time streaming.
-                    # 交给 pusher 自己按行切分——它保留跨 chunk 的半行缓冲，
-                    # 行号才能与回调日志逐行对齐（此处再切一次会把一行劈成
-                    # 两行、并丢掉真实存在的空行）。
-                    if log_stream_pusher:
-                        try:
-                            await log_stream_pusher.add_output(line)
-                        except Exception as err:
-                            logger.debug(f"[execute] Failed to stream line to pusher: {err}")
-                    if file_disabled:
-                        continue
-                    if streamed_bytes <= MAX_LOG_FILE_BYTES:
-                        try:
-                            lf.write(line)
-                        except OSError as io_err:
-                            logger.warning('Log file write failed (continuing in memory only): %s', io_err)
-                            file_disabled = True
-                        else:
-                            lines_since_flush += 1
-                            if lines_since_flush >= _LOG_FLUSH_EVERY_LINES:
-                                try:
-                                    lf.flush()
-                                except OSError as io_err:
-                                    logger.warning('Log file flush failed: %s', io_err)
-                                    file_disabled = True
-                                lines_since_flush = 0
-                    elif not file_truncated:
-                        file_truncated = True
-                        try:
-                            lf.write(f'\n...[file log truncated at {MAX_LOG_FILE_BYTES} bytes]...\n')
-                            lf.flush()
-                        except OSError as io_err:
-                            logger.warning('Log file marker write failed: %s', io_err)
-                            file_disabled = True
                 try:
-                    lf.flush()
-                except OSError:
-                    pass
+                    async for raw_line in proc.stdout:  # type: ignore[union-attr]
+                        line = raw_line.decode('utf-8', errors='replace')
+                        streamed_bytes += len(raw_line)
+                        safe_chunk = secret_redactor.redact_chunk(line)
+                        if not safe_chunk:
+                            continue
+                        # A6：头+尾有界缓冲（内部自己管理 500KB/500KB 与 truncated 标志）
+                        log_buffer.append(safe_chunk)
+                        # RT-LOG: Push to stream pusher for real-time streaming.
+                        # 交给 pusher 自己按行切分——它保留跨 chunk 的半行缓冲，
+                        # 行号才能与回调日志逐行对齐（此处再切一次会把一行劈成
+                        # 两行、并丢掉真实存在的空行）。
+                        if log_stream_pusher:
+                            try:
+                                await log_stream_pusher.add_output(safe_chunk)
+                            except Exception as err:
+                                logger.debug(f"[execute] Failed to stream line to pusher: {err}")
+                        _write_file_chunk(lf, safe_chunk)
+                finally:
+                    tail = secret_redactor.flush()
+                    if tail:
+                        log_buffer.append(tail)
+                        _write_file_chunk(lf, tail)
+                    try:
+                        lf.flush()
+                    except OSError:
+                        pass
+                    if tail and log_stream_pusher:
+                        try:
+                            await log_stream_pusher.add_output(tail)
+                        except BaseException:
+                            pass
 
         stream_task = asyncio.ensure_future(_stream_to_file())
         # A-1（P1）：超时对象必须覆盖**整个任务生命周期**，而不只是 stdout 流。
@@ -6292,14 +6477,23 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 await inner_gather
             except BaseException:
                 pass
-            # RT-LOG: Fire-and-forget final flush of log stream pusher on timeout
-            if log_stream_pusher:
-                await _flush_log_stream_bounded(log_stream_pusher)
+            # Outer `except asyncio.TimeoutError` flushes log_stream_pusher once
+            # after killing the process tree (avoid duplicate flush here).
             raise
         except BaseException:
-            # 流/等待其一抛出（如日志文件打不开、外层取消）——回收兄弟 waiter，
-            # 不把悬挂任务留给事件循环；进程本身的收尾仍走下方既有处理器。
+            # 流/等待其一抛出（如日志文件打不开、外层取消）——同时取消并回收
+            # 两个子任务及被 shield 包住的 inner_gather，杜绝悬挂任务或
+            # "_GatheringFuture exception was never retrieved"。
+            stream_task.cancel()
             proc_wait_task.cancel()
+            try:
+                await asyncio.gather(stream_task, proc_wait_task, return_exceptions=True)
+            except BaseException:
+                pass
+            try:
+                await inner_gather
+            except BaseException:
+                pass
             raise
         # gather 完成 = 流结束且进程已退出（proc_wait_task 已取到 returncode），
         # 旧实现此处还有一个无超时的 await proc.wait()，正是 A-1 的悬挂点。
@@ -6334,7 +6528,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             # EXEC-02：同一位置再加一层——资源限制 launcher 启动失败
             # （参数畸形 / setsid 失败 / 真实命令 exec 失败）同样是「任务根本没
             # 跑起来」，必须报可读原因而不是「进程以退出码 126 结束」。
-            error_message = (
+            error_message = secret_redactor.redact_text(
                 _sandbox_startup_failure_reason(logs)
                 or _launcher_startup_failure_reason(logs)
                 or f'进程以退出码 {proc.returncode} 结束'
@@ -6365,10 +6559,9 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         duration_ms = int((time.monotonic() - started_at) * 1000)
         return {
             'success': False,
-            # R4-C P1: bounded + truncated like the normal path (previously this
-            # path returned the untruncated accumulation, which could exceed the
-            # admin DTO logs limit and get the callback rejected wholesale).
-            'logs': _build_callback_logs(log_buffer, log_file) if 'log_chunks' in locals() else '',
+            # R4-C P1: bounded + truncated like the normal path (fixed dead
+            # `'log_chunks' in locals()` check so logs are never dropped on timeout).
+            'logs': _build_callback_logs(log_buffer, log_file) if 'log_buffer' in locals() else '',
             'exitCode': None,
             'errorMessage': f'任务执行超时（{timeout}s）',
             'durationMs': duration_ms,
@@ -6378,11 +6571,12 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         # RT-LOG: Fire-and-forget final flush of log stream pusher on HTTP exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
             await _flush_log_stream_bounded(log_stream_pusher)
+        safe_detail = secret_redactor.redact_text(str(e.detail)) or ''
         return {
             'success': False,
-            'logs': '',
+            'logs': _build_callback_logs(log_buffer, log_file) if 'log_buffer' in locals() else '',
             'exitCode': None,
-            'errorMessage': _truncate_error_message(str(e.detail)),
+            'errorMessage': _truncate_error_message(safe_detail),
             'durationMs': int((time.monotonic() - started_at) * 1000),
         }
     except Exception as e:
@@ -6402,11 +6596,12 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 await asyncio.wait_for(proc.wait(), timeout=5)
             except Exception:
                 pass
+        safe_exc = secret_redactor.redact_text(str(e)) or ''
         return {
             'success': False,
-            'logs': '',
+            'logs': _build_callback_logs(log_buffer, log_file) if 'log_buffer' in locals() else '',
             'exitCode': None,
-            'errorMessage': _truncate_error_message(str(e)),
+            'errorMessage': _truncate_error_message(safe_exc),
             'durationMs': int((time.monotonic() - started_at) * 1000),
         }
     finally:
@@ -6431,8 +6626,6 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         # callback ownership), matching node's release-on-completion posture.
         if entry is not None:
             entry.proc = None
-        # NETOPT-6②：解除池解释器 liveness 登记（幂等 discard——glue/无依赖
-        # python 路径登记过 resolved_interpreter；venv 路径的 python_bin 是
-        # venv shim 而非池路径，discard 未登记键为无害 no-op。变量在解释器
-        # 解析段无条件初始化为 None，finally 处必已绑定）。
-        _unregister_live_pool_interpreter(resolved_interpreter)
+        # NETOPT-6②：按本地登记标记严格 1:1 解除池解释器引用计数（若此前早退已释放，
+        # 此处为无害 no-op，绝不二次递减）。
+        _release_registered_pool_interpreter()

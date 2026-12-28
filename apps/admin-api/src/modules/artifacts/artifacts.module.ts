@@ -8,6 +8,8 @@ import { ArtifactsService } from "./artifacts.service";
 import { ArtifactsController } from "./artifacts.controller";
 import { ArtifactUploadAuthGuard } from "./artifact-upload-auth.guard";
 import { ArtifactsRetentionService } from "./artifacts-retention.service";
+import { ArtifactHubController } from "./artifact-hub.controller";
+import { ArtifactHubService } from "./artifact-hub.service";
 // ARTIFACTS-INDEX-46: 产物元数据索引表（GET /artifacts 查询面 + 回调写点双轨写）。
 import { ExecutionArtifactRow } from "./entities/execution-artifact.entity";
 // A-2: 下载成功路径的 artifact.download 审计落证（AuditService 注入面）
@@ -21,12 +23,13 @@ import { AuditModule } from "../audit/audit.module";
     SystemConfigModule,
     AuditModule,
   ],
-  controllers: [ArtifactsController],
+  controllers: [ArtifactHubController, ArtifactsController],
   providers: [
     ArtifactsService,
     ArtifactsRetentionService,
     ArtifactUploadAuthGuard,
+    ArtifactHubService,
   ],
-  exports: [ArtifactsService],
+  exports: [ArtifactsService, ArtifactHubService],
 })
 export class ArtifactsModule {}

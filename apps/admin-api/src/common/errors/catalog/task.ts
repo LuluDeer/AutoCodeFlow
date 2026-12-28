@@ -167,6 +167,35 @@ export const TASK_CODES = {
     zh: "执行处于「{{status}}」终态，无法终止",
     en: 'Execution is in "{{status}}" (a terminal state) and cannot be terminated',
   },
+  /**
+   * W40-8（r76 X-8）：改派重试被拒——**这一行的当下状态**不允许「本次改派」。
+   *
+   * 为什么是 409 而不是 400：请求本身完全合法（形状、权限、目标执行器都在），
+   * 冲突的是该执行此刻的状态（已在跑 / 已在队列 / 已成功 / 被人主动停掉）。
+   * 状态一变同一请求就会成功——正是 409 的语义。
+   *
+   * 为什么 RUNNING / PENDING 必须显式拒绝而不是静默跳过：静默让操作者以为改派
+   * 生效，而实际仍在原机器（或原队列）上——「以为改了、其实没改」正是 X-8 要
+   * 消灭的那类误判；而对 RUNNING 再入队一次就是双派发（双副作用）。
+   */
+  TASK_EXECUTION_RETRY_CONFLICT: {
+    status: 409,
+    zh: "执行 {{executionId}} 当前状态为「{{status}}」，不能改派重试（只接受失败或排队等待中的执行——已在运行/已在队列的执行会被拒绝，避免同一执行被派发两次）",
+    en: 'Execution {{executionId}} is in "{{status}}" and cannot be retried with a reassignment (only failed or queue-waiting executions are accepted; running or already-queued executions are rejected so one execution is never dispatched twice)',
+  },
+  /**
+   * W40-8：改派目标执行器**不存在或不在线**。
+   *
+   * 与 `PINNED_EXECUTOR_OFFLINE`（503）刻意不同：那个是**派发时**发现 pin 掉了
+   * （执行已经失败了，属「现在没法跑」的服务不可用面）；本码是**请求时**校验
+   * 用户点名的机器（改派根本没发生，属「你选的这台不行」的冲突面）——此时改选
+   * 一台就能成功，故 409 且文案必须给出「换一台」的动作。
+   */
+  TASK_EXECUTION_RETRY_TARGET_UNAVAILABLE: {
+    status: 409,
+    zh: "目标执行器 {{executorId}} 当前不可派发（不存在或已离线），本次改派未生效；请选一台在线执行器",
+    en: "Target executor {{executorId}} is not dispatchable (missing or offline); the reassignment did not take effect — choose an online executor",
+  },
   TASK_LOG_STREAM_LIMIT: {
     status: 429,
     zh: "该执行的并发日志流过多（上限 {{max}}）",

@@ -1,9 +1,15 @@
 import {
+  EmployeeQuotaRules,
+  EmployeeQuotaUsage,
+} from "../../employee-quota.util";
+import {
   EmployeeScopeEvaluatorInput,
+  EmployeeScopeQuotaLayer,
   evaluateEmployeeScope,
   isWithinGrantScope,
   isWithinSessionScope,
   parseResourceScope,
+  resolveQuotaLayerViolation,
 } from "../employee-scope-evaluator";
 
 /**
@@ -395,5 +401,223 @@ describe("资源 scope 纯函数", () => {
         parseResourceScope("resource:file:b"),
       ),
     ).toBe(false);
+  });
+});
+
+/**
+ * W40-2（X-16）：Q 配额层判定矩阵（三层就近覆盖）。
+ *
+ * 覆盖：未配置 / 三层全空 = 行为逐字不变、node 覆盖 employee（不是取最小）、各层用
+ * 自己的用量桶、更具体层清空某键 ⇒ 回落更宽层、越权 reason 优先于配额、ask 之前先判
+ * 配额、取数失败只在 details 归因不改决策。
+ */
+function quotaLayer(
+  scope: "user" | "employee" | "node",
+  scopeId: string,
+  rules: Partial<EmployeeQuotaRules> = {},
+  usage: Partial<EmployeeQuotaUsage> = {},
+): EmployeeScopeQuotaLayer {
+  return {
+    scope,
+    scopeId,
+    rules: { dailyRuns: null, monthlyRuns: null, maxActive: null, ...rules },
+    usage: { today: 0, last30Days: 0, active: 0, ...usage },
+  };
+}
+
+/** 已通过 7/8 授权检查的请求：默认 fixture 的 global 会先被 grant scope 拦下，测不到 Q 层。 */
+function okFixture(
+  overrides: Partial<EmployeeScopeEvaluatorInput> = {},
+): EmployeeScopeEvaluatorInput {
+  return fixture({
+    request: { capabilityKey: "notify.send", resourceScope: "project:42" },
+    ...overrides,
+  });
+}
+
+describe("evaluateEmployeeScope：Q 配额层（node > employee > user 就近覆盖）", () => {
+  it("未配置配额层 ⇒ allow，且 details 不新增任何配额键（老路径逐字不变）", () => {
+    const result = evaluateEmployeeScope(okFixture());
+
+    expect(result.decision).toBe("allow");
+    expect(result.reasonCode).toBeNull();
+    expect(result.details.quotaScope).toBeUndefined();
+    expect("quotaLookupFailed" in result.details).toBe(false);
+  });
+
+  it("三层都有行但三键全空 ⇒ 不限（allow）", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        quotaLayers: [
+          quotaLayer("user", "12"),
+          quotaLayer("employee", "emp-7"),
+          quotaLayer("node", "node-3"),
+        ],
+      }),
+    );
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.quotaScope).toBeUndefined();
+  });
+
+  it("node 覆盖 employee：employee 已超限但 node 放宽 ⇒ allow（就近覆盖，不是取最小）", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        quotaLayers: [
+          quotaLayer("employee", "emp-7", { dailyRuns: 1 }, { today: 5 }),
+          quotaLayer("node", "node-3", { dailyRuns: 10 }, { today: 3 }),
+        ],
+      }),
+    );
+
+    expect(result.decision).toBe("allow");
+  });
+
+  it("employee 层超限（node 未配该键）⇒ deny QUOTA_LAYER_EXCEEDED 且带层归属", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        quotaLayers: [
+          quotaLayer("employee", "emp-7", { dailyRuns: 5 }, { today: 5 }),
+        ],
+      }),
+    );
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+    // deny 仍回传 E∩G∩S：调用侧要能看见「本来有这些能力，被配额挡住」。
+    expect(result.effectiveCapabilities).toEqual(["notify.send"]);
+    expect(result.details.quotaScope).toBe("employee");
+    expect(result.details.quotaScopeId).toBe("emp-7");
+    expect(result.details.quotaRule).toBe("dailyRuns");
+    expect(result.details.quotaUsed).toBe(5);
+    expect(result.details.quotaLimit).toBe(5);
+    expect(result.details.quotaResetsAt).toBe("2026-12-10T00:00:00.000Z");
+  });
+
+  it("node 超限用 node 自己的用量桶（不套 user 的用量）", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        quotaLayers: [
+          quotaLayer("user", "12", { dailyRuns: 100 }, { today: 0 }),
+          quotaLayer("node", "node-3", { dailyRuns: 2 }, { today: 2 }),
+        ],
+      }),
+    );
+
+    expect(result.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+    expect(result.details.quotaScope).toBe("node");
+    expect(result.details.quotaScopeId).toBe("node-3");
+    expect(result.details.quotaRule).toBe("dailyRuns");
+    expect(result.details.quotaUsed).toBe(2);
+    expect(result.details.quotaLimit).toBe(2);
+  });
+
+  it("不同键归属不同层：只有 user 层越限 ⇒ 归因 user", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        quotaLayers: [
+          quotaLayer("user", "12", { maxActive: 1 }, { active: 3 }),
+          quotaLayer("node", "node-3", { dailyRuns: 2 }, { today: 0 }),
+        ],
+      }),
+    );
+
+    expect(result.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+    expect(result.details.quotaScope).toBe("user");
+    expect(result.details.quotaRule).toBe("maxActive");
+  });
+
+  it("更具体层未配某键（null）= 该层不覆盖 ⇒ 回落更宽层", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        quotaLayers: [
+          quotaLayer("employee", "emp-7", { dailyRuns: 4 }, { today: 4 }),
+          quotaLayer("node", "node-3", {}, { today: 0 }),
+        ],
+      }),
+    );
+
+    expect(result.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+    expect(result.details.quotaScope).toBe("employee");
+  });
+
+  it("越权优先：无 grant 时是 NO_GRANT，不是 QUOTA_LAYER_EXCEEDED", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({
+        grant: null,
+        quotaLayers: [
+          quotaLayer("node", "node-3", { dailyRuns: 1 }, { today: 9 }),
+        ],
+      }),
+    );
+
+    expect(result.reasonCode).toBe("NO_GRANT");
+  });
+
+  it("ask 之前先判配额：已超限不再弹二次确认", () => {
+    const okRequest = {
+      capabilityKey: "notify.send",
+      resourceScope: "project:42",
+    };
+    const askLayers = {
+      managed: "allow" as const,
+      employee: "ask" as const,
+      grant: "allow" as const,
+      session: "allow" as const,
+    };
+
+    const askOnly = evaluateEmployeeScope(
+      okFixture({ request: okRequest, policyLayers: askLayers }),
+    );
+    expect(askOnly.reasonCode).toBe("ASK_PENDING_APPROVAL");
+
+    const overQuota = evaluateEmployeeScope(
+      okFixture({
+        request: okRequest,
+        policyLayers: askLayers,
+        quotaLayers: [
+          quotaLayer("employee", "emp-7", { dailyRuns: 1 }, { today: 1 }),
+        ],
+      }),
+    );
+    expect(overQuota.decision).toBe("deny");
+    expect(overQuota.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+  });
+
+  it("取数失败（quotaLookupFailed）= fail-open：决策不变，details 留痕", () => {
+    const result = evaluateEmployeeScope(
+      okFixture({ quotaLayers: [], quotaLookupFailed: true }),
+    );
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.quotaLookupFailed).toBe(true);
+  });
+
+  it("resolveQuotaLayerViolation：同层多规则越限取剩余比例最小者", () => {
+    const violation = resolveQuotaLayerViolation(
+      [
+        quotaLayer(
+          "employee",
+          "emp-7",
+          { dailyRuns: 5, maxActive: 4 },
+          { today: 5, active: 8 },
+        ),
+      ],
+      new Date("2026-12-09T00:00:00.000Z"),
+    );
+
+    expect(violation).toMatchObject({
+      scope: "employee",
+      scopeId: "emp-7",
+      rule: "maxActive",
+      used: 8,
+      limit: 4,
+      resetsAt: null,
+    });
+  });
+
+  it("resolveQuotaLayerViolation：零层 / 零规则 ⇒ null", () => {
+    expect(resolveQuotaLayerViolation([])).toBeNull();
+    expect(resolveQuotaLayerViolation([quotaLayer("user", "12")])).toBeNull();
   });
 });

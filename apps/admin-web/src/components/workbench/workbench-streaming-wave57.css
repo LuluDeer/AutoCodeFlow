@@ -1,0 +1,886 @@
+/* ============================================================================
+ * Wave 57 FE-7 — Streaming Workbench Ergonomics & Activity Polish (R8 + R10)
+ *
+ * Components covered:
+ *   1. TurnToolGroupCard + DotMatrixPhaseIndicator (.acf-w57-toolgroup*, .acf-w57-dotmatrix*)
+ *   2. WorkbenchConnectionBanner                   (.acf-w57-conn-*)
+ *   3. TurnFollowUpChips                           (.acf-w57-followups*)
+ *
+ * Guardrails:
+ *   - 100% light/dark parity via `--acf-*` / `--cx-*` WCAG AA tokens.
+ *   - Explicit non-layout `transition-property` on every transitioned rule
+ *     (`transform`, `opacity`, `background-color`, `border-color`, `color`,
+ *     `box-shadow` — NEVER `transition: all` or layout properties).
+ *   - GPU-composited animations ONLY (`opacity` and `transform`; the 5x5 SVG
+ *     dot-matrix animates `opacity` strictly).
+ *   - Zero layout height on `.acf-w57-conn-slot--hidden` when stream state is
+ *     `live`; `.acf-w57-conn-slot--resumed` uses normal flow above the timeline
+ *     so the transient pill never overlaps message text.
+ *   - Complete `@media (prefers-reduced-motion: reduce)` fallback at bottom.
+ * ========================================================================== */
+
+:root {
+  --acf-w57-dur-fast: 140ms;
+  --acf-w57-dur-normal: 190ms;
+  --acf-w57-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --acf-w57-surface: var(--cx-surface, var(--acf-color-surface));
+  --acf-w57-surface-2: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-w57-surface-hover: color-mix(
+    in srgb,
+    var(--cx-surface, var(--acf-color-surface)) 90%,
+    var(--acf-color-accent-soft)
+  );
+  --acf-w57-border: var(--cx-border, var(--acf-color-border));
+  --acf-w57-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-w57-ink: var(--cx-ink, var(--acf-color-text));
+  --acf-w57-ink-2: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-w57-ink-3: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  --acf-w57-focus-halo: color-mix(in srgb, var(--acf-color-focus-ring) 28%, transparent);
+
+  /* 5x5 Dot-Matrix Semantic Phase Colors */
+  --acf-w57-dot-thinking: var(--acf-color-info);
+  --acf-w57-dot-running: var(--acf-color-primary);
+  --acf-w57-dot-waiting: var(--acf-color-warning);
+  --acf-w57-dot-degraded: var(--acf-color-danger);
+
+  /* Verb badge accents */
+  --acf-w57-verb-search-bg: var(--acf-color-info-bg);
+  --acf-w57-verb-search-border: var(--acf-color-info-border);
+  --acf-w57-verb-search-ink: var(--acf-color-info-text);
+
+  --acf-w57-verb-read-bg: var(--acf-color-accent-soft);
+  --acf-w57-verb-read-border: var(--acf-color-accent-line);
+  --acf-w57-verb-read-ink: var(--acf-color-primary);
+
+  --acf-w57-verb-run-bg: var(--acf-color-warning-bg);
+  --acf-w57-verb-run-border: var(--acf-color-warning-border);
+  --acf-w57-verb-run-ink: var(--acf-color-warning-text);
+
+  --acf-w57-verb-mcp-bg: var(--acf-color-success-bg);
+  --acf-w57-verb-mcp-border: var(--acf-color-success-border);
+  --acf-w57-verb-mcp-ink: var(--acf-color-success-text);
+
+  --acf-w57-verb-other-bg: var(--acf-color-neutral-bg);
+  --acf-w57-verb-other-border: var(--acf-color-neutral-border);
+  --acf-w57-verb-other-ink: var(--acf-color-neutral-text);
+
+  --acf-w57-pill-shadow: var(--acf-shadow-2);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-w57-surface: var(--cx-surface, var(--acf-color-surface));
+  --acf-w57-surface-2: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-w57-surface-hover: color-mix(
+    in srgb,
+    var(--cx-surface-2, var(--acf-color-surface-raised)) 86%,
+    var(--acf-color-accent-soft)
+  );
+  --acf-w57-border: var(--cx-border, var(--acf-color-border));
+  --acf-w57-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-w57-ink: var(--cx-ink, var(--acf-color-text));
+  --acf-w57-ink-2: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-w57-ink-3: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  --acf-w57-focus-halo: color-mix(in srgb, var(--acf-color-link) 36%, transparent);
+
+  --acf-w57-dot-thinking: var(--acf-color-info);
+  --acf-w57-dot-running: var(--acf-color-link);
+  --acf-w57-dot-waiting: var(--acf-color-warning);
+  --acf-w57-dot-degraded: var(--acf-color-danger);
+
+  --acf-w57-verb-read-ink: var(--acf-color-link);
+
+  --acf-w57-pill-shadow: var(--acf-shadow-3);
+}
+
+/* ============================================================================
+ * GPU-Composited Keyframes
+ *   - Dot-matrix keyframes animate `opacity` STRICTLY.
+ *   - Reveal keyframes animate `opacity` and `transform` ONLY.
+ * ========================================================================== */
+
+@keyframes acf-w57-dot-thinking {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  42% {
+    opacity: 0.96;
+  }
+  65% {
+    opacity: 0.44;
+  }
+}
+
+@keyframes acf-w57-dot-running {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  30% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes acf-w57-dot-waiting {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+@keyframes acf-w57-dot-degraded {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  45% {
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes acf-w57-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes acf-w57-banner-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes acf-w57-resumed-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes acf-w57-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ============================================================================
+ * 1A. 5x5 SVG Dot-Matrix Phase Indicator (.acf-w57-dotmatrix*)
+ * ========================================================================== */
+
+.acf-w57-dotmatrix {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  color: var(--acf-w57-dot-thinking);
+}
+
+.acf-w57-dotmatrix--thinking {
+  color: var(--acf-w57-dot-thinking);
+}
+
+.acf-w57-dotmatrix--running {
+  color: var(--acf-w57-dot-running);
+}
+
+.acf-w57-dotmatrix--waiting {
+  color: var(--acf-w57-dot-waiting);
+}
+
+.acf-w57-dotmatrix--degraded {
+  color: var(--acf-w57-dot-degraded);
+}
+
+.acf-w57-dotmatrix-cell {
+  fill: currentColor;
+  opacity: var(--dot-static-opacity, 0.72);
+}
+
+.acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--thinking .acf-w57-dotmatrix-cell {
+  animation: acf-w57-dot-thinking 1.6s ease-in-out var(--dot-delay, 0ms) infinite;
+}
+
+.acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--running .acf-w57-dotmatrix-cell {
+  animation: acf-w57-dot-running 1.05s linear var(--dot-delay, 0ms) infinite;
+}
+
+.acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--waiting .acf-w57-dotmatrix-cell {
+  animation: acf-w57-dot-waiting 2.1s ease-in-out var(--dot-delay, 0ms) infinite;
+}
+
+.acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--degraded .acf-w57-dotmatrix-cell {
+  animation: acf-w57-dot-degraded 1.5s ease-in-out var(--dot-delay, 0ms) infinite;
+}
+
+.acf-w57-dotmatrix[data-static='true'] .acf-w57-dotmatrix-cell {
+  animation: none;
+  opacity: var(--dot-static-opacity, 0.72);
+}
+
+/* ============================================================================
+ * 1B. TurnToolGroupCard (.acf-w57-toolgroup*)
+ * ========================================================================== */
+
+.acf-w57-toolgroup {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-w57-border);
+  background: var(--acf-w57-surface-2);
+  color: var(--acf-w57-ink);
+  font-family: var(--acf-font-family-body);
+  font-size: var(--acf-font-xs);
+  line-height: 1.4;
+  transition-property: border-color, background-color, box-shadow;
+  transition-duration: var(--acf-w57-dur-fast);
+  transition-timing-function: var(--acf-w57-ease);
+}
+
+.acf-w57-toolgroup:hover {
+  border-color: var(--acf-w57-border-strong);
+}
+
+.acf-w57-toolgroup--degraded {
+  border-color: var(--acf-color-danger-border);
+}
+
+.acf-w57-toolgroup--waiting {
+  border-color: var(--acf-color-warning-border);
+}
+
+.acf-w57-toolgroup-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--acf-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition-property: background-color, color;
+  transition-duration: var(--acf-w57-dur-fast);
+  transition-timing-function: var(--acf-w57-ease);
+}
+
+.acf-w57-toolgroup-trigger:hover {
+  background: var(--acf-w57-surface-hover);
+}
+
+.acf-w57-toolgroup-trigger:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: -2px;
+}
+
+.acf-w57-toolgroup-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.acf-w57-toolgroup-summary {
+  color: var(--acf-w57-ink);
+  font-weight: var(--acf-fw-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-w57-toolgroup-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.acf-w57-toolgroup-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w57-border);
+  background: var(--acf-w57-surface);
+  color: var(--acf-w57-ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-w57-toolgroup-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--acf-w57-ink-3);
+  font-size: 10px;
+  transform: rotate(0deg);
+  transition-property: transform, color;
+  transition-duration: var(--acf-w57-dur-fast);
+  transition-timing-function: var(--acf-w57-ease);
+}
+
+.acf-w57-toolgroup[data-expanded='true'] .acf-w57-toolgroup-chevron {
+  transform: rotate(90deg);
+  color: var(--acf-w57-ink);
+}
+
+.acf-w57-toolgroup-body {
+  border-top: 1px solid var(--acf-w57-border);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: acf-w57-panel-enter var(--acf-w57-dur-normal) var(--acf-w57-ease) both;
+}
+
+.acf-w57-toolgroup-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.acf-w57-toolgroup-cluster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 1px 2px;
+  color: var(--acf-w57-ink-3);
+  font-size: 11px;
+}
+
+.acf-w57-verb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w57-verb-other-border);
+  background: var(--acf-w57-verb-other-bg);
+  color: var(--acf-w57-verb-other-ink);
+  font-size: 11px;
+  font-weight: var(--acf-fw-medium);
+  line-height: 1.3;
+}
+
+.acf-w57-verb-badge--search {
+  background: var(--acf-w57-verb-search-bg);
+  border-color: var(--acf-w57-verb-search-border);
+  color: var(--acf-w57-verb-search-ink);
+}
+
+.acf-w57-verb-badge--read {
+  background: var(--acf-w57-verb-read-bg);
+  border-color: var(--acf-w57-verb-read-border);
+  color: var(--acf-w57-verb-read-ink);
+}
+
+.acf-w57-verb-badge--run {
+  background: var(--acf-w57-verb-run-bg);
+  border-color: var(--acf-w57-verb-run-border);
+  color: var(--acf-w57-verb-run-ink);
+}
+
+.acf-w57-verb-badge--mcp {
+  background: var(--acf-w57-verb-mcp-bg);
+  border-color: var(--acf-w57-verb-mcp-border);
+  color: var(--acf-w57-verb-mcp-ink);
+}
+
+.acf-w57-tool-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-w57-border);
+  background: var(--acf-w57-surface);
+  transition-property: border-color, background-color;
+  transition-duration: var(--acf-w57-dur-fast);
+  transition-timing-function: var(--acf-w57-ease);
+}
+
+.acf-w57-tool-row--interactive {
+  cursor: pointer;
+}
+
+.acf-w57-tool-row--interactive:hover {
+  border-color: var(--acf-color-accent-line);
+  background: var(--acf-w57-surface-hover);
+}
+
+.acf-w57-tool-row--failed {
+  border-color: var(--acf-color-danger-border);
+}
+
+.acf-w57-tool-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.acf-w57-tool-row-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.acf-w57-tool-name {
+  font-family: var(--acf-font-family-mono);
+  font-size: 12px;
+  font-weight: var(--acf-fw-medium);
+  color: var(--acf-w57-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.acf-w57-tool-args-preview {
+  color: var(--acf-w57-ink-3);
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.acf-w57-tool-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.acf-w57-tool-duration {
+  color: var(--acf-w57-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-w57-tool-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-color-neutral-border);
+  background: var(--acf-color-neutral-bg);
+  color: var(--acf-color-neutral-text);
+  font-size: 11px;
+  font-weight: var(--acf-fw-medium);
+}
+
+.acf-w57-tool-status--ok {
+  border-color: var(--acf-color-success-border);
+  background: var(--acf-color-success-bg);
+  color: var(--acf-color-success-text);
+}
+
+.acf-w57-tool-status--running {
+  border-color: var(--acf-color-info-border);
+  background: var(--acf-color-info-bg);
+  color: var(--acf-color-info-text);
+}
+
+.acf-w57-tool-status--waiting {
+  border-color: var(--acf-color-warning-border);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+
+.acf-w57-tool-status--failed {
+  border-color: var(--acf-color-danger-border);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+}
+
+.acf-w57-tool-error {
+  color: var(--acf-color-danger-text);
+  background: var(--acf-color-danger-bg);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-sm);
+  padding: 3px 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* ============================================================================
+ * 2. WorkbenchConnectionBanner (.acf-w57-conn-*)
+ * ========================================================================== */
+
+.acf-w57-conn-slot {
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  font-family: var(--acf-font-family-body);
+}
+
+/* Zero layout height when state === 'live' -> zero CLS / layout shift */
+.acf-w57-conn-slot--hidden {
+  height: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Normal-flow centered strip for the transient "Stream resumed" confirmation
+   so the pill sits cleanly above the timeline and never overlaps message text. */
+.acf-w57-conn-slot--resumed {
+  display: flex;
+  justify-content: center;
+  padding: 0 0 8px;
+}
+
+.acf-w57-conn-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-w57-border);
+  background: var(--acf-w57-surface-2);
+  color: var(--acf-w57-ink);
+  font-size: var(--acf-font-xs);
+  line-height: 1.4;
+  animation: acf-w57-banner-enter var(--acf-w57-dur-normal) var(--acf-w57-ease) both;
+}
+
+.acf-w57-conn-banner--connecting {
+  border-color: var(--acf-color-info-border);
+  background: var(--acf-color-info-bg);
+  color: var(--acf-color-info-text);
+}
+
+.acf-w57-conn-banner--reconnecting {
+  border-color: var(--acf-color-warning-border);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+
+.acf-w57-conn-banner--polling {
+  border-color: var(--acf-color-warning-border);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+
+.acf-w57-conn-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.acf-w57-conn-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.acf-w57-conn-title {
+  font-weight: var(--acf-fw-semibold);
+}
+
+.acf-w57-conn-meta {
+  opacity: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-w57-conn-attempt {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 11px;
+  font-weight: var(--acf-fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-w57-conn-reconnect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid currentColor;
+  background: var(--acf-w57-surface);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  line-height: 1.35;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition-property: transform, background-color, border-color, box-shadow, opacity;
+  transition-duration: var(--acf-w57-dur-fast);
+  transition-timing-function: var(--acf-w57-ease);
+}
+
+.acf-w57-conn-reconnect-btn:hover:not(:disabled) {
+  background: var(--acf-w57-surface-hover);
+  box-shadow: var(--acf-shadow-1);
+}
+
+.acf-w57-conn-reconnect-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.acf-w57-conn-reconnect-btn:disabled {
+  opacity: var(--acf-opacity-disabled);
+  cursor: not-allowed;
+}
+
+.acf-w57-conn-reconnect-btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-w57-conn-resumed-pill {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-color-success-border);
+  background: var(--acf-color-success-bg);
+  color: var(--acf-color-success-text);
+  box-shadow: var(--acf-w57-pill-shadow);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  white-space: nowrap;
+  pointer-events: auto;
+  animation: acf-w57-resumed-enter var(--acf-w57-dur-normal) var(--acf-w57-ease) both;
+}
+
+/* ============================================================================
+ * 3. TurnFollowUpChips (.acf-w57-followups*)
+ * ========================================================================== */
+
+.acf-w57-followups {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 3px 1px 4px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+  font-family: var(--acf-font-family-body);
+}
+
+.acf-w57-followup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-w57-border-strong);
+  background: var(--acf-w57-surface);
+  color: var(--acf-w57-ink);
+  font-family: inherit;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--acf-shadow-1);
+  animation: acf-w57-chip-enter var(--acf-w57-dur-fast) var(--acf-w57-ease) both;
+  transition-property: transform, background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-w57-dur-fast);
+  transition-timing-function: var(--acf-w57-ease);
+}
+
+.acf-w57-followup-chip:nth-child(2) {
+  animation-delay: 24ms;
+}
+
+.acf-w57-followup-chip:nth-child(3) {
+  animation-delay: 48ms;
+}
+
+.acf-w57-followup-chip:nth-child(4) {
+  animation-delay: 72ms;
+}
+
+.acf-w57-followup-chip:nth-child(5) {
+  animation-delay: 96ms;
+}
+
+.acf-w57-followup-chip:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--acf-shadow-2);
+}
+
+.acf-w57-followup-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.acf-w57-followup-chip:disabled {
+  opacity: var(--acf-opacity-disabled);
+  cursor: not-allowed;
+}
+
+.acf-w57-followup-chip:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-w57-followup-chip--danger {
+  border-color: var(--acf-color-danger-border);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+}
+
+.acf-w57-followup-chip--danger:hover:not(:disabled) {
+  border-color: var(--acf-color-danger);
+}
+
+.acf-w57-followup-chip--warning {
+  border-color: var(--acf-color-warning-border);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+
+.acf-w57-followup-chip--warning:hover:not(:disabled) {
+  border-color: var(--acf-color-warning);
+}
+
+.acf-w57-followup-chip--info {
+  border-color: var(--acf-color-info-border);
+  background: var(--acf-color-info-bg);
+  color: var(--acf-color-info-text);
+}
+
+.acf-w57-followup-chip--info:hover:not(:disabled) {
+  border-color: var(--acf-color-info);
+}
+
+.acf-w57-followup-chip--accent {
+  border-color: var(--acf-color-accent-line);
+  background: var(--acf-color-accent-soft);
+  color: var(--acf-color-link);
+}
+
+.acf-w57-followup-chip--accent:hover:not(:disabled) {
+  border-color: var(--acf-color-primary);
+}
+
+.acf-w57-followup-chip--neutral:hover:not(:disabled) {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-w57-surface-hover);
+}
+
+.acf-w57-followup-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.acf-w57-followup-chip-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 10.5px;
+  font-weight: var(--acf-fw-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+/* ============================================================================
+ * Reduced-Motion Downgrade (WCAG 2.3.3 — Mandatory)
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-theme='dark'],
+  [data-theme='dark'] {
+    --acf-w57-dur-fast: 0.01ms;
+    --acf-w57-dur-normal: 0.01ms;
+  }
+
+  .acf-w57-dotmatrix-cell,
+  .acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--thinking .acf-w57-dotmatrix-cell,
+  .acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--running .acf-w57-dotmatrix-cell,
+  .acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--waiting .acf-w57-dotmatrix-cell,
+  .acf-w57-dotmatrix[data-static='false'].acf-w57-dotmatrix--degraded .acf-w57-dotmatrix-cell,
+  .acf-w57-toolgroup,
+  .acf-w57-toolgroup-trigger,
+  .acf-w57-toolgroup-chevron,
+  .acf-w57-toolgroup-body,
+  .acf-w57-tool-row,
+  .acf-w57-conn-banner,
+  .acf-w57-conn-reconnect-btn,
+  .acf-w57-conn-resumed-pill,
+  .acf-w57-followup-chip {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    transition-property: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .acf-w57-dotmatrix-cell {
+    opacity: var(--dot-static-opacity, 0.72) !important;
+  }
+
+  .acf-w57-conn-reconnect-btn:active:not(:disabled),
+  .acf-w57-followup-chip:hover:not(:disabled),
+  .acf-w57-followup-chip:active:not(:disabled) {
+    transform: none !important;
+  }
+}

@@ -50,6 +50,24 @@ export default function ApprovalsPanel({
   onRetryRow,
 }: ApprovalsPanelProps): React.JSX.Element {
   const [denyOpenFor, setDenyOpenFor] = React.useState<string | null>(null);
+  const denyInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
+  const denyTriggerRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
+
+  React.useEffect(() => {
+    if (!denyOpenFor) return;
+    denyInputRefs.current[denyOpenFor]?.focus();
+  }, [denyOpenFor]);
+
+  const closeDenyDrawer = (identity: string, refocusTrigger = false): void => {
+    setDenyOpenFor((prev) => (prev === identity ? null : prev));
+    if (refocusTrigger && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        denyTriggerRefs.current[identity]?.focus();
+      });
+    } else if (refocusTrigger) {
+      denyTriggerRefs.current[identity]?.focus();
+    }
+  };
 
   return (
     <SectionCard
@@ -80,6 +98,7 @@ export default function ApprovalsPanel({
             const errorKey = `approval:${item.identity}`;
             const busy = rowBusy === errorKey;
             const denyOpen = denyOpenFor === item.identity;
+            const denyReason = (denyReasons[item.identity] ?? '').trim();
             const timeText = approvalTimeText(item.createdAt);
             return (
               <li
@@ -89,7 +108,7 @@ export default function ApprovalsPanel({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-ui-lg font-semibold leading-snug text-fg-primary">
+                      <h3 className="text-ui-base font-semibold leading-snug text-fg-primary">
                         {item.reason || (item.toolName ? `${t('acfConsole.label.tool')} ${item.toolName}` : t('acfConsole.approval.title'))}
                       </h3>
                       <StatusBadge
@@ -115,12 +134,16 @@ export default function ApprovalsPanel({
                       data-testid={`acfc-approval-grant-${item.identity}`}
                       disabled={Boolean(rowBusy)}
                       loading={busy}
-                      onClick={() => onDecide(item, 'grant')}
+                      onClick={() => {
+                        if (denyOpen) setDenyOpenFor(null);
+                        onDecide(item, 'grant');
+                      }}
                     >
                       {!busy && <Check className="size-3.5" />}
                       <span>{busy ? t('acfConsole.action.working') : t('acfConsole.action.grant')}</span>
                     </Button>
                     <Button
+                      ref={(el) => { denyTriggerRefs.current[item.identity] = el; }}
                       type="button"
                       variant="danger-subtle"
                       size="sm"
@@ -143,12 +166,28 @@ export default function ApprovalsPanel({
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
+                      ref={(el) => { denyInputRefs.current[item.identity] = el; }}
                       inputSize="sm"
-                      className="h-7 flex-1 min-w-[200px] rounded-lg text-ui-xs"
+                      className="h-7 min-h-[var(--control-h-sm)] flex-1 min-w-[200px] rounded-lg text-ui-xs"
                       value={denyReasons[item.identity] ?? ''}
                       placeholder={t('acfConsole.approval.reasonPlaceholder')}
                       aria-label={t('acfConsole.approval.reasonPlaceholder')}
                       onChange={(e) => onDenyReasonChange(item.identity, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (!rowBusy && denyReason.length > 0) {
+                            onDecide(item, 'deny');
+                          }
+                          return;
+                        }
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          closeDenyDrawer(item.identity, true);
+                        }
+                      }}
                       disabled={Boolean(rowBusy)}
                     />
                     <div className="ml-auto flex items-center gap-1.5">
@@ -157,7 +196,7 @@ export default function ApprovalsPanel({
                         variant="ghost"
                         size="sm"
                         className="h-7 rounded-lg px-2.5"
-                        onClick={() => setDenyOpenFor(null)}
+                        onClick={() => closeDenyDrawer(item.identity, true)}
                       >
                         <span>{t('ui.cancel')}</span>
                       </Button>
@@ -167,7 +206,7 @@ export default function ApprovalsPanel({
                         size="sm"
                         className="h-7 rounded-lg px-2.5"
                         data-testid={`acfc-approval-deny-confirm-${item.identity}`}
-                        disabled={Boolean(rowBusy)}
+                        disabled={Boolean(rowBusy) || denyReason.length === 0}
                         loading={busy}
                         onClick={() => onDecide(item, 'deny')}
                       >

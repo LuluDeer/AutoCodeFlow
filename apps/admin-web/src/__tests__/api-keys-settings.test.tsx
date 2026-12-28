@@ -1,8 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import ApiKeysSettings, { apiKeyStatus } from '../pages/settings/ApiKeysSettings';
+import ApiKeysSettings, {
+  apiKeyStatus,
+} from '../pages/settings/ApiKeysSettings';
 import { apiKeysApi, ApiKeyView } from '../api/api-keys';
 
 /**
@@ -19,8 +27,16 @@ vi.mock('../api/api-keys', () => ({
 }));
 
 vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
-  return { ...actual, Link: (p: { to: string; children: React.ReactNode }) => <a href={p.to}>{p.children}</a> };
+  const actual =
+    await vi.importActual<typeof import('react-router-dom')>(
+      'react-router-dom',
+    );
+  return {
+    ...actual,
+    Link: (p: { to: string; children: React.ReactNode }) => (
+      <a href={p.to}>{p.children}</a>
+    ),
+  };
 });
 
 const mocked = vi.mocked(apiKeysApi);
@@ -36,9 +52,13 @@ if (!g.ResizeObserver) {
 }
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -53,6 +73,8 @@ const keyRow = (over: Partial<ApiKeyView> = {}): ApiKeyView => ({
   lastUsedAt: null,
   createdAt: '2026-09-08T00:00:00Z',
   ...over,
+  principalKind: over.principalKind ?? 'user',
+  agentRef: over.agentRef ?? null,
 });
 
 function renderPage() {
@@ -69,19 +91,31 @@ function renderPage() {
 const originalMatchMedia = window.matchMedia;
 function setViewportMobile(matches: boolean) {
   window.matchMedia = ((q: string) => ({
-    matches: matches && q.includes('max-width: 768px'), media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+    matches: matches && q.includes('max-width: 768px'),
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
 beforeEach(() => {
   vi.clearAllMocks();
   mocked.list.mockResolvedValue([
     keyRow(),
-    keyRow({ id: 2, name: 'old-key', scope: 'readonly', revokedAt: '2026-09-01T00:00:00Z' }),
+    keyRow({
+      id: 2,
+      name: 'old-key',
+      scope: 'readonly',
+      revokedAt: '2026-09-01T00:00:00Z',
+    }),
   ]);
 });
-afterEach(() => { window.matchMedia = originalMatchMedia; });
+afterEach(() => {
+  window.matchMedia = originalMatchMedia;
+});
 
 describe('AUTH-03 ApiKeysSettings', () => {
   it('渲染列表：名称/前缀/scope/状态（有效 vs 已吊销）', async () => {
@@ -101,11 +135,17 @@ describe('AUTH-03 ApiKeysSettings', () => {
       plaintext: 'acf_' + 'ab'.repeat(32),
     });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId('apikey-create')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('apikey-create')).toBeTruthy(),
+    );
     fireEvent.click(screen.getByTestId('apikey-create'));
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'new-key' } });
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'new-key' },
+    });
     fireEvent.click(screen.getByText('创 建'));
-    await waitFor(() => expect(screen.getByText('API Key 已创建')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText('API Key 已创建')).toBeTruthy(),
+    );
     // 明文回显一次 + 警示文案
     expect(screen.getByText(`acf_${'ab'.repeat(32)}`)).toBeTruthy();
     expect(screen.getByText('这是唯一一次显示机会')).toBeTruthy();
@@ -114,11 +154,15 @@ describe('AUTH-03 ApiKeysSettings', () => {
 
   it('创建失败：不弹明文（UI-15：onError 补齐后错误 toast 可见）', async () => {
     mocked.create.mockRejectedValue(
-      Object.assign(new Error('bad'), { response: { data: { message: '名称重复' } } }),
+      Object.assign(new Error('bad'), {
+        response: { data: { message: '名称重复' } },
+      }),
     );
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'x' } });
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'x' },
+    });
     fireEvent.click(screen.getByText('创 建'));
     await waitFor(() => expect(mocked.create).toHaveBeenCalled());
     expect(screen.queryByText('API Key 已创建')).toBeNull();
@@ -137,14 +181,26 @@ describe('AUTH-03 ApiKeysSettings', () => {
   it('apiKeyStatus 纯函数：吊销 > 过期 > 有效', () => {
     // i18n 化后纯函数需注入 t；此用例关心状态判定顺序而非文案，用最小 stub
     const t = (k: string): string =>
-      (({ 'apiKeys.status.revoked': '已吊销', 'apiKeys.status.expired': '已过期', 'apiKeys.status.active': '有效' }) as Record<string, string>)[k] ?? k;
-    expect(apiKeyStatus(keyRow({ revokedAt: '2026-01-01T00:00:00Z' }), t).label).toBe('已吊销');
-    expect(apiKeyStatus(keyRow({ expiresAt: '2000-01-01T00:00:00Z' }), t).label).toBe('已过期');
+      (
+        ({
+          'apiKeys.status.revoked': '已吊销',
+          'apiKeys.status.expired': '已过期',
+          'apiKeys.status.active': '有效',
+        }) as Record<string, string>
+      )[k] ?? k;
+    expect(
+      apiKeyStatus(keyRow({ revokedAt: '2026-01-01T00:00:00Z' }), t).label,
+    ).toBe('已吊销');
+    expect(
+      apiKeyStatus(keyRow({ expiresAt: '2000-01-01T00:00:00Z' }), t).label,
+    ).toBe('已过期');
     expect(apiKeyStatus(keyRow(), t).label).toBe('有效');
   });
 
   it('永不过期行显示「永不过期」，有 lastUsedAt 时展示时间', async () => {
-    mocked.list.mockResolvedValue([keyRow({ lastUsedAt: '2026-09-08T08:00:00Z' })]);
+    mocked.list.mockResolvedValue([
+      keyRow({ lastUsedAt: '2026-09-08T08:00:00Z' }),
+    ]);
     renderPage();
     await waitFor(() => expect(screen.getByText('永不过期')).toBeTruthy());
   });

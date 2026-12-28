@@ -11,6 +11,7 @@
 //  - connection.ts:360-377  probe fetch /api/health，401→auth_invalid(unauthorized)
 //  - connection.ts:102-110  maskBaseUrl 只回 ${protocol}//${host}，丢 userinfo/query
 //  - texts-connect.ts:8,11  connection.state.auth_invalid=鉴权失败 / reason.unauthorized=401 鉴权失败
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

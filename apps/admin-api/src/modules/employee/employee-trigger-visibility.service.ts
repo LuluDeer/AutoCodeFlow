@@ -21,7 +21,10 @@ const TRIGGERS_SQL_ENABLED_ONLY = `SELECT t."id" AS "id",
               t."timezone" AS "timezone",
               t."enabled" AS "enabled",
               t."next_run_at" AS "nextRunAt",
-              t."last_run_at" AS "lastRunAt"
+              t."last_run_at" AS "lastRunAt",
+              t."consecutiveFailures" AS "consecutiveFailures",
+              t."lastFailureAt" AS "lastFailureAt",
+              t."autoPausedReason" AS "autoPausedReason"
          FROM "employee_trigger" t
         WHERE t."employee_id" = $1
           AND t."enabled" = true
@@ -38,7 +41,10 @@ const TRIGGERS_SQL_INCLUDE_DISABLED = `SELECT t."id" AS "id",
               t."timezone" AS "timezone",
               t."enabled" AS "enabled",
               t."next_run_at" AS "nextRunAt",
-              t."last_run_at" AS "lastRunAt"
+              t."last_run_at" AS "lastRunAt",
+              t."consecutiveFailures" AS "consecutiveFailures",
+              t."lastFailureAt" AS "lastFailureAt",
+              t."autoPausedReason" AS "autoPausedReason"
          FROM "employee_trigger" t
         WHERE t."employee_id" = $1
         ORDER BY t."enabled" DESC, t."next_run_at" ASC NULLS LAST, t."created_at" ASC`;
@@ -51,6 +57,9 @@ interface TriggerRow {
   enabled: boolean;
   nextRunAt: Date | null;
   lastRunAt: Date | null;
+  consecutiveFailures: number;
+  lastFailureAt: Date | null;
+  autoPausedReason: string | null;
 }
 
 interface RunRow {

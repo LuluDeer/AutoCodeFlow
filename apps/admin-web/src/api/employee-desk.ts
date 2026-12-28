@@ -262,6 +262,63 @@ export function upsertTaskBoard(
   );
 }
 
+/* ── Phase 3 最小主动闭环（R38）：员工主动汇报 ─────────────────────────────
+ *
+ * 后端来源：admin-api/src/modules/employee/proactive/employee-proactive.controller.ts
+ * （`@Controller("employee-proactive")`，全局前缀 /api）。
+ *
+ * 三个端点都是**当前登录用户视角**：静音开关按「员工 × 用户」一格，汇报记录只
+ * 返回本人的行（抑制行也在内，便于回答「我为什么没收到」）。
+ *
+ * 类型口径：本切片的新 DTO 还没进 `components['schemas']`（openapi 导出由集成
+ * 阶段统一重生成）。故此处用**函数内的匿名结构**承接返回体，不新增顶层手写类型
+ * ——避免给「手写 API 类型只减不增」棘轮再加一条。生成物到位后应改成合同派生。
+ */
+
+/** 我的该员工静音开关（默认未表态 = 不静音）。 */
+export function fetchProactiveMute(employeeId: string) {
+  return client.get<{
+    employeeId: string;
+    muted: boolean;
+    updatedAt: string | null;
+  }>(`/employee-proactive/${encodeURIComponent(employeeId)}/mute`);
+}
+
+/** 设置静音开关（幂等）：true = 只落记录不推送。 */
+export function setProactiveMute(employeeId: string, muted: boolean) {
+  return client.put<{
+    employeeId: string;
+    muted: boolean;
+    updatedAt: string | null;
+  }>(`/employee-proactive/${encodeURIComponent(employeeId)}/mute`, { muted });
+}
+
+/** 我的该员工主动汇报记录（含被抑制的行；默认 20/页，上限 100）。 */
+export function fetchProactiveReports(
+  employeeId: string,
+  params?: { page?: number; pageSize?: number },
+) {
+  return client.get<{
+    data: Array<{
+      id: string;
+      signal: string;
+      reportClass: string;
+      subjectId: string | null;
+      title: string;
+      body: string;
+      status: string;
+      suppressReason: string | null;
+      createdAt: string;
+    }>;
+    total: number;
+    page: number;
+    pageSize: number;
+  }>(
+    `/employee-proactive/${encodeURIComponent(employeeId)}/reports`,
+    params ? { params } : undefined,
+  );
+}
+
 export const employeeDeskApi = {
   list: fetchEmployeeDesk,
   startSession: startEmployeeSession,
@@ -274,4 +331,7 @@ export const employeeDeskApi = {
   listTaskBoard,
   getTaskBoardEntity,
   upsertTaskBoard,
+  fetchProactiveMute,
+  setProactiveMute,
+  fetchProactiveReports,
 };

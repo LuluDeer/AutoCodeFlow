@@ -1,0 +1,317 @@
+/* ============================================================================
+ * UX-OPT-6 · 审批收件箱与自动化待办：紧急度三档脉动、J/K 键盘巡检与卡片质感
+ *
+ * 纪律：
+ *  - 禁止全属性过渡或对布局属性做过渡；每条含时长的规则必须显式声明
+ *    `transition-property`（仅限非布局属性，遵守 R15 P0 守卫）。
+ *  - 完整亮 / 暗双主题令牌（消费 `--acf-*` / `--cx-*`，零硬编码亮面底色）。
+ *  - 完整 `@media (prefers-reduced-motion: reduce)` 降级：紧急态圆点退化为
+ *    静态高对比实点，过渡时长压到 0.01ms。
+ * ============================================================================ */
+
+:root {
+  --acf-urgency-elevated-bar: var(--cx-warn, var(--acf-color-warning));
+  --acf-urgency-elevated-bg: var(--cx-warn-soft, var(--acf-color-warning-bg));
+  --acf-urgency-elevated-border: var(--cx-warn-line, var(--acf-color-warning-border));
+  --acf-urgency-elevated-text: var(--cx-warn, var(--acf-color-warning-text));
+  --acf-urgency-elevated-row-bg: color-mix(
+    in srgb,
+    var(--cx-warn-soft, var(--acf-color-warning-bg)) 48%,
+    transparent
+  );
+
+  --acf-urgency-urgent-bar: var(--cx-danger, var(--acf-color-danger));
+  --acf-urgency-urgent-bg: var(--cx-danger-soft, var(--acf-color-danger-bg));
+  --acf-urgency-urgent-border: var(--cx-danger-line, var(--acf-color-danger-border));
+  --acf-urgency-urgent-text: var(--cx-danger, var(--acf-color-danger-text));
+  --acf-urgency-urgent-row-bg: color-mix(
+    in srgb,
+    var(--cx-danger-soft, var(--acf-color-danger-bg)) 54%,
+    transparent
+  );
+  --acf-urgency-urgent-dot: var(--acf-color-danger);
+  --acf-urgency-urgent-ring: var(
+    --acf-breathe-danger-ring,
+    color-mix(in srgb, var(--acf-color-danger) 32%, transparent)
+  );
+
+  --acf-triage-focus-border: var(--acf-color-focus-ring, var(--cx-accent));
+  --acf-triage-focus-bg: color-mix(
+    in srgb,
+    var(--cx-accent-soft, var(--acf-color-accent-soft)) 72%,
+    var(--cx-surface, var(--acf-color-surface))
+  );
+  --acf-triage-focus-ring: var(
+    --acf-polish-focus-halo,
+    color-mix(in srgb, var(--acf-color-focus-ring) 22%, transparent)
+  );
+
+  --acf-kbd-bg: var(--cx-surface-2, var(--acf-color-surface-raised));
+  --acf-kbd-border: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-kbd-text: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --acf-kbd-shadow: 0 1px 0 var(--cx-border-strong, var(--acf-color-border-strong));
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-urgency-elevated-bar: var(--cx-warn, var(--acf-color-warning));
+  --acf-urgency-elevated-bg: var(--cx-warn-soft, var(--acf-color-warning-bg));
+  --acf-urgency-elevated-border: var(--cx-warn-line, var(--acf-color-warning-border));
+  --acf-urgency-elevated-text: var(--acf-color-warning-text, #fcd34d);
+  --acf-urgency-elevated-row-bg: color-mix(
+    in srgb,
+    var(--cx-warn-soft, var(--acf-color-warning-bg)) 68%,
+    transparent
+  );
+
+  --acf-urgency-urgent-bar: var(--cx-danger, var(--acf-color-danger));
+  --acf-urgency-urgent-bg: var(--cx-danger-soft, var(--acf-color-danger-bg));
+  --acf-urgency-urgent-border: var(--cx-danger-line, var(--acf-color-danger-border));
+  --acf-urgency-urgent-text: var(--acf-color-danger-text, #fca5a5);
+  --acf-urgency-urgent-row-bg: color-mix(
+    in srgb,
+    var(--cx-danger-soft, var(--acf-color-danger-bg)) 72%,
+    transparent
+  );
+  --acf-urgency-urgent-dot: var(--acf-color-danger);
+  --acf-urgency-urgent-ring: var(
+    --acf-breathe-danger-ring,
+    color-mix(in srgb, var(--acf-color-danger) 40%, transparent)
+  );
+
+  --acf-triage-focus-border: var(--acf-color-focus-ring, var(--cx-accent-ink));
+  --acf-triage-focus-bg: color-mix(
+    in srgb,
+    var(--cx-accent-soft, var(--acf-color-accent-soft)) 64%,
+    var(--cx-surface, var(--acf-color-surface))
+  );
+  --acf-triage-focus-ring: var(
+    --acf-polish-focus-halo,
+    color-mix(in srgb, var(--acf-color-focus-ring) 32%, transparent)
+  );
+
+  --acf-kbd-bg: var(--cx-surface-3, var(--acf-color-surface-raised));
+  --acf-kbd-border: var(--cx-border-strong, var(--acf-color-border-strong));
+  --acf-kbd-text: var(--acf-color-text, #f8fafc);
+  --acf-kbd-shadow: 0 1px 0 color-mix(in srgb, var(--cx-border-strong, var(--acf-color-border-strong)) 85%, transparent);
+}
+
+/* ── 1. 紧急度标签与柔和呼吸圆点 ──────────────────────────────────────── */
+
+@keyframes acf-urgency-breathe {
+  0% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+.acf-urgency-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.acf-urgency-badge--elevated {
+  background-color: var(--acf-urgency-elevated-bg);
+  border-color: var(--acf-urgency-elevated-border);
+  color: var(--acf-urgency-elevated-text);
+}
+
+.acf-urgency-badge--urgent {
+  background-color: var(--acf-urgency-urgent-bg);
+  border-color: var(--acf-urgency-urgent-border);
+  color: var(--acf-urgency-urgent-text);
+}
+
+.acf-urgency-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--acf-urgency-urgent-dot);
+  flex: 0 0 auto;
+}
+
+.acf-urgency-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background-color: var(--acf-urgency-urgent-dot);
+  box-shadow: 0 0 0 2px var(--acf-urgency-urgent-ring);
+  pointer-events: none;
+  animation: acf-urgency-breathe var(--acf-motion-breathe-dur, 2.2s) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) infinite;
+}
+
+.acf-urgency-label {
+  display: inline-block;
+}
+
+/* ── 2. 行 / 卡片左侧 3px 紧急度竖条 ────────────────────────────────────── */
+
+.acf-urgency-row--elevated {
+  border-left: 3px solid var(--acf-urgency-elevated-bar);
+  padding-left: 10px;
+  background-color: var(--acf-urgency-elevated-row-bg);
+  border-radius: 0 var(--acf-radius-sm, 6px) var(--acf-radius-sm, 6px) 0;
+}
+
+.acf-urgency-row--urgent {
+  border-left: 3px solid var(--acf-urgency-urgent-bar);
+  padding-left: 10px;
+  background-color: var(--acf-urgency-urgent-row-bg);
+  border-radius: 0 var(--acf-radius-sm, 6px) var(--acf-radius-sm, 6px) 0;
+}
+
+.acf-publish-urgency-strip {
+  display: flex;
+  align-items: center;
+  padding-top: 8px;
+}
+
+/* ── 3. 收件箱 J/K 键盘巡检聚焦态与键帽提示 ─────────────────────────────── */
+
+.acf-inbox-row {
+  transition-property: background-color, border-color, box-shadow;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-inbox-row[data-kb-active='true'] {
+  background-color: var(--acf-triage-focus-bg);
+  box-shadow:
+    inset 0 0 0 1.5px var(--acf-triage-focus-border),
+    0 0 0 3px var(--acf-triage-focus-ring);
+  border-radius: var(--acf-radius-sm, 6px);
+  outline: none;
+}
+
+.acf-inbox-row:focus-visible {
+  outline: 2px solid var(--acf-triage-focus-border);
+  outline-offset: 1px;
+}
+
+.acf-inbox-kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--cx-ink-2, var(--acf-color-text-secondary));
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.acf-inbox-kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.acf-inbox-kbd-sep {
+  color: var(--cx-ink-3, var(--acf-color-text-tertiary));
+}
+
+.acf-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--acf-kbd-border);
+  background-color: var(--acf-kbd-bg);
+  color: var(--acf-kbd-text);
+  box-shadow: var(--acf-kbd-shadow);
+  font-family: var(--acf-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+@media (max-width: 819px) {
+  .acf-inbox-kbd-hint {
+    display: none;
+  }
+}
+
+/* ── 4. 我的待办卡片与空态/骨架质感补齐 ────────────────────────────────── */
+
+.my-todo-card {
+  border-color: var(--cx-border, var(--acf-color-border));
+  background-color: var(--cx-surface, var(--acf-color-surface));
+  box-shadow: var(--cx-shadow-card, var(--acf-shadow-1));
+}
+
+.my-todo-card.acf-urgency-row--elevated {
+  border-left: 3px solid var(--acf-urgency-elevated-bar);
+  border-radius: var(--acf-radius-md, 8px);
+  padding-left: 14px;
+  background-color: var(--cx-surface, var(--acf-color-surface));
+}
+
+.my-todo-card.acf-urgency-row--urgent {
+  border-left: 3px solid var(--acf-urgency-urgent-bar);
+  border-radius: var(--acf-radius-md, 8px);
+  padding-left: 14px;
+  background-color: var(--cx-surface, var(--acf-color-surface));
+}
+
+.my-todo-skeleton-wrap {
+  width: 100%;
+  padding: 4px 0;
+}
+
+.my-todo-empty-surface {
+  border: 1px solid var(--cx-border, var(--acf-color-border));
+  border-radius: var(--cx-radius-lg, var(--acf-radius-lg, 14px));
+  background-color: var(--cx-surface, var(--acf-color-surface));
+  box-shadow: var(--cx-shadow-card, var(--acf-shadow-1));
+}
+
+/* ── 5. 完整 prefers-reduced-motion 降级 ───────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-urgency-dot,
+  .acf-urgency-dot::after {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  /* 减弱动效时取消呼吸扩散环，改用静态高对比双环实点，确保紧急态依然一眼可辨。 */
+  .acf-urgency-dot {
+    box-shadow:
+      0 0 0 1.5px var(--acf-urgency-urgent-bg),
+      0 0 0 3px var(--acf-urgency-urgent-dot);
+  }
+
+  .acf-urgency-dot::after {
+    opacity: 0 !important;
+    transform: none !important;
+  }
+
+  .acf-inbox-row {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1138 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * R41-A1（R34-A1 遗留②）：SOP 关键动作的**审计落库**。
  *
@@ -17,6 +18,9 @@
  * ③ **审计失败不阻断业务，但必须 error 留痕**：静默吞掉等于审计形同虚设
  *    （既没有行、也没有日志能说明「审计坏了」）。
  */
+import { Sop } from "../entities/sop.entity";
+import { SopAssignment } from "../entities/sop-assignment.entity";
+import { SopVersion } from "../entities/sop-version.entity";
 import { SopService } from "../sop.service";
 import { SopController } from "../sop.controller";
 import { SopCollabController } from "../sop-collab.controller";
@@ -121,7 +125,12 @@ function harness(
     find: jest.fn(async () => [{ ...assignmentRow }]),
     findOne: jest.fn(async () => ({ ...assignmentRow })),
     create: jest.fn((v: Any) => ({ id: "as-new", ...v })),
-    save: jest.fn(async (v: Any) => v),
+    save: jest.fn(async (v: Any) => {
+      if (v && v.id === assignmentRow.id) {
+        Object.assign(assignmentRow, v);
+      }
+      return v;
+    }),
     update: jest.fn(async (where: Any, patch: Any) => {
       if (!whereMatches(assignmentRow, where)) return { affected: 0 };
       Object.assign(assignmentRow, patch);
@@ -978,5 +987,303 @@ describe("R70-A1 · 澄清/交付审计行的 detail 带 sopId（审计页深链
         "sopId",
       ].sort(),
     );
+  });
+
+  it("assign 透传并脱敏运行时 params，在 pollPending 中渲染正文与下发 params，且审计仅记 paramKeys (P0-2)", async () => {
+    const h = harness({
+      sop: {
+        status: "published",
+        currentVersion: "1.0.0",
+        bodyMarkdown: "Deploy {{service}} to {{env}} with {{untouched}}",
+      },
+      version: {
+        ...VERSION_ROW,
+        bodyMarkdown: "Deploy {{service}} to {{env}} with {{untouched}}",
+      },
+      assignment: {
+        id: "as-new",
+        status: "assigned",
+        pulledAt: null,
+        progressJson: null,
+      },
+    });
+    // 让 clarifications.createQueryBuilder 返回空列表以便 pollPending 完整跑完
+    (h.clarifications as Any).createQueryBuilder = jest.fn(() => ({
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn(async () => []),
+    }));
+
+    const assigned = await h.service.assign({
+      sopId: "sop-1",
+      executorId: "exec-1",
+      assignedBy: "user:7",
+      params: {
+        env: "prod",
+        service: "billing-api",
+        tokenHint: "sk-live-secret1234567890abcdef",
+      },
+      audit: AUDIT,
+    });
+
+    expect(assigned.progressJson).toEqual({
+      runParams: {
+        env: "prod",
+        service: "billing-api",
+        tokenHint: "[REDACTED]",
+      },
+    });
+    // progressJson.runParams 随 create/save 原子落库，绝不发起 commit 后补写 UPDATE
+    expect(h.assignments.update).not.toHaveBeenCalled();
+
+    // 审计仅记 paramKeys，不记录参数原值
+    const auditPayload = h.auditService.log.mock.calls[0][0];
+    expect(auditPayload.action).toBe("sop.assign");
+    expect(auditPayload.detail.paramKeys).toEqual([
+      "env",
+      "service",
+      "tokenHint",
+    ]);
+    expect(JSON.stringify(auditPayload.detail)).not.toContain("billing-api");
+    expect(JSON.stringify(auditPayload.detail)).not.toContain(
+      "sk-live-secret1234567890abcdef",
+    );
+
+    // pollPending 领取时渲染 {{env}} / {{service}} 并透传 params，未提供占位符保留原样
+    const items = (await h.service.pollPending({
+      executorId: "exec-1",
+    })) as Any[];
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe("assignment");
+    expect(items[0].sop.bodyMarkdown).toBe(
+      "Deploy billing-api to prod with {{untouched}}",
+    );
+    expect(items[0].params).toEqual({
+      env: "prod",
+      service: "billing-api",
+      tokenHint: "[REDACTED]",
+    });
+
+    // 后续进度心跳保留 runParams，不丢失运行参数
+    await h.service.recordProgress({
+      assignmentId: "as-new",
+      executorId: "exec-1",
+      progressJson: { phase: "running", iterations: 1 },
+    });
+    const lastUpdatePatch =
+      h.assignments.update.mock.calls[
+        h.assignments.update.mock.calls.length - 1
+      ][1];
+    expect(lastUpdatePatch.progressJson).toEqual({
+      runParams: {
+        env: "prod",
+        service: "billing-api",
+        tokenHint: "[REDACTED]",
+      },
+      phase: "running",
+      iterations: 1,
+    });
+  });
+
+  it("assign 在行锁事务内原子写入 initialProgressJson，无 post-commit UPDATE TOCTOU 窗口 (P1-5)", async () => {
+    const h = harness({
+      sop: { status: "published", currentVersion: "1.0.0" },
+      version: VERSION_ROW,
+      assignment: {
+        id: "as-new",
+        status: "assigned",
+        pulledAt: null,
+        progressJson: null,
+      },
+    });
+
+    const events: string[] = [];
+    const txSops = {
+      findOne: jest.fn(async (arg?: Any) => {
+        if (arg?.lock?.mode === "pessimistic_write") {
+          events.push("tx.sop.lock");
+        }
+        return h.sops.findOne(arg);
+      }),
+    };
+    const txAssignments = {
+      create: jest.fn((v: Any) => {
+        events.push("tx.assignment.create");
+        return h.assignments.create(v);
+      }),
+      save: jest.fn(async (v: Any) => {
+        events.push("tx.assignment.save");
+        return h.assignments.save(v);
+      }),
+      update: jest.fn(async () => {
+        events.push("tx.assignment.update");
+        return { affected: 1 };
+      }),
+    };
+    const em = {
+      getRepository: jest.fn((entity: unknown) => {
+        if (entity === Sop) return txSops;
+        if (entity === SopVersion) return h.versions;
+        if (entity === SopAssignment) return txAssignments;
+        throw new Error(`unexpected entity: ${String(entity)}`);
+      }),
+    };
+    (h.sops as Any).manager = {
+      transaction: jest.fn(async (cb: (manager: Any) => Promise<Any>) => {
+        events.push("tx.begin");
+        const res = await cb(em);
+        events.push("tx.commit");
+        return res;
+      }),
+    };
+
+    const saved = await h.service.assign({
+      sopId: "sop-1",
+      executorId: "exec-1",
+      assignedBy: "user:7",
+      params: { env: "staging", retries: 2 },
+      audit: AUDIT,
+    });
+
+    expect(events).toEqual([
+      "tx.begin",
+      "tx.sop.lock",
+      "tx.assignment.create",
+      "tx.assignment.save",
+      "tx.commit",
+    ]);
+    expect(txAssignments.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        progressJson: { runParams: { env: "staging", retries: 2 } },
+      }),
+    );
+    expect(saved.progressJson).toEqual({
+      runParams: { env: "staging", retries: 2 },
+    });
+    expect(h.assignments.update).not.toHaveBeenCalled();
+    expect(txAssignments.update).not.toHaveBeenCalled();
+  });
+
+  it("recordProgress 禁止执行器心跳覆写或清空已落库的 runParams (P1-5)", async () => {
+    const h = harness({
+      assignment: {
+        id: "as-1",
+        status: "in_progress",
+        targetExecutorId: "exec-1",
+        progressJson: {
+          runParams: { env: "prod", service: "billing-api" },
+        },
+      },
+    });
+
+    // 1. 执行器恶意尝试覆写 runParams
+    await h.service.recordProgress({
+      assignmentId: "as-1",
+      executorId: "exec-1",
+      progressJson: {
+        phase: "step-2",
+        runParams: { env: "tampered", service: "evil" },
+      },
+    });
+    expect(h.assignments.update.mock.calls[0][1].progressJson).toEqual({
+      phase: "step-2",
+      runParams: { env: "prod", service: "billing-api" },
+    });
+
+    // 2. 执行器尝试把 runParams 置空为 null
+    await h.service.recordProgress({
+      assignmentId: "as-1",
+      executorId: "exec-1",
+      progressJson: {
+        phase: "step-3",
+        runParams: null,
+      },
+    });
+    expect(h.assignments.update.mock.calls[1][1].progressJson).toEqual({
+      phase: "step-3",
+      runParams: { env: "prod", service: "billing-api" },
+    });
+
+    // 3. 执行器尝试把 runParams 置为 undefined
+    await h.service.recordProgress({
+      assignmentId: "as-1",
+      executorId: "exec-1",
+      progressJson: {
+        phase: "step-4",
+        runParams: undefined,
+      },
+    });
+    expect(h.assignments.update.mock.calls[2][1].progressJson).toEqual({
+      phase: "step-4",
+      runParams: { env: "prod", service: "billing-api" },
+    });
+  });
+
+  it("sanitizeSopRunParams 递归脱敏嵌套对象与数组、保持结构不损坏为 [object Object]，并逐层剥离原型污染键 (P1-5)", async () => {
+    const h = harness({
+      sop: { status: "published", currentVersion: "1.0.0" },
+      version: VERSION_ROW,
+      assignment: {
+        id: "as-new",
+        status: "assigned",
+        pulledAt: null,
+        progressJson: null,
+      },
+    });
+
+    const rawParams = JSON.parse(
+      '{"__proto__":{"polluted":true},"db":{"password":"secret","host":"pg","port":5432,"dsn":"postgres://app:dbPass99@pg:5432/acf","constructor":{"bad":1},"nested":{"prototype":{"x":1},"note":"use sk-proj-TestSecretKeyValue1234567890"}},"items":[{"apiKey":"plain-key","label":"alpha","__proto__":{"p":1}},"ok-item",42,true,null]}',
+    ) as Record<string, unknown>;
+
+    const assigned = await h.service.assign({
+      sopId: "sop-1",
+      executorId: "exec-1",
+      assignedBy: "user:7",
+      params: rawParams,
+      audit: AUDIT,
+    });
+
+    const runParams = (assigned.progressJson as Any)?.runParams;
+    expect(runParams).toBeDefined();
+    expect(runParams.db).toEqual({
+      password: "[REDACTED]",
+      host: "pg",
+      port: 5432,
+      dsn: "postgres://app:[REDACTED]@pg:5432/acf",
+      nested: {
+        note: "use [REDACTED]",
+      },
+    });
+    expect(runParams.items).toEqual([
+      {
+        apiKey: "[REDACTED]",
+        label: "alpha",
+      },
+      "ok-item",
+      42,
+      true,
+      null,
+    ]);
+    // 绝不损坏成 "[object Object]"
+    const serialized = JSON.stringify(runParams);
+    expect(serialized).not.toContain("[object Object]");
+    expect(serialized).not.toContain("dbPass99");
+    expect(serialized).not.toContain("plain-key");
+    expect(serialized).not.toContain("sk-proj-TestSecretKeyValue1234567890");
+    // 原型污染键在每一层均已剥离，Object.prototype 完好无损
+    expect(Object.prototype.hasOwnProperty.call(runParams, "__proto__")).toBe(
+      false,
+    );
+    expect(
+      Object.prototype.hasOwnProperty.call(runParams.db, "constructor"),
+    ).toBe(false);
+    expect(
+      Object.prototype.hasOwnProperty.call(runParams.db.nested, "prototype"),
+    ).toBe(false);
+    expect(
+      Object.prototype.hasOwnProperty.call(runParams.items[0], "__proto__"),
+    ).toBe(false);
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
   });
 });

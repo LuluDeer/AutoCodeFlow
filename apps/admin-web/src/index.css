@@ -3,7 +3,7 @@
    —— CSS 变量承载，双主题分面：
    · :root = light（antd defaultAlgorithm 同面）
    · html[data-theme='dark'] = MASTER.md 暗色 OLED dashboard 色板
-   色值与 src/theme/tokens.ts 同源（一处常量导出两处消费，防漂移）。
+   交互、品牌和焦点变量统一由 styles/acf-tokens.css 提供。
    ============================================================ */
 
 @import '@fontsource/fira-sans/300.css';
@@ -16,78 +16,18 @@
 @import '@fontsource/fira-code/600.css';
 @import '@fontsource/fira-code/700.css';
 
+/* 仅保留源守卫单测直接断言的遗留分面/动效令牌；完整语义令牌、间距、阴影、字体与
+   场景变量统一由紧随其后的 styles/acf-tokens.css 单源提供。 */
 :root {
-  /* ---- 主题分面变量（UI-01 §色板）----
-     --color-accent #22C55E 强调色双主题同源；
-     背景/前景/边框三面随 data-theme 切换。 */
-  --color-primary: #0f172a;
-  --color-on-primary: #ffffff;
   --color-secondary: #1e293b;
-  --color-accent: #22c55e;
-  --color-on-accent: #0f172a;
-  --color-link: #15803d;
-  --color-link-hover: #166534;
-  /* A11Y-P2 / CTA：全站主操作统一令牌（antd 主按钮 + 工作台 .wb2-primary 同源）。 */
-  --color-cta: #15803d;
-  --color-cta-hover: #166534;
-  --color-cta-active: #14532d;
-  --color-on-cta: #ffffff;
   --color-background: #f8fafc;
-  --color-foreground: #0f172a;
-  --color-muted: #f1f5f9;
-  --color-border: #e2e8f0;
-  --color-destructive: #ef4444;
-  /* UX-03（本轮体验审查）：warning 语义色。此前三处「中间档」色阶写成
-     var(--color-ring)，而 --color-ring 双主题都是 #22C55E（品牌绿）——于是
-     「失败 2 次 / P99 300ms / CPU 70%」全部渲染成健康绿，告警语义丢失。
-     与 theme/tokens.ts 的 SEMANTIC_COLORS.warning 同源；亮面取深一档以保证
-     浅底对比度（#F59E0B on #F1F5F9 仅 2.2:1）。 */
   --color-warning: #d97706;
-  /* UX-09（本轮体验审查）：**焦点环**专用色，与 --color-accent 分开是有原因的。
-     --color-accent #22C55E 在亮面（#FFFFFF / #F1F5F9）上只有 2.28:1 / 2.08:1，
-     低于 WCAG 2.2 SC 1.4.11 对焦点指示器要求的 3:1——键盘用户看不清焦点在哪。
-     亮面取深一档的 green-600（3.30:1 / 3.01:1，实测通过）；
-     暗面品牌绿本身就够（7.25:1 / 8.85:1），见下方 dark 块。
-     注意不能沿用 --color-ring：MASTER.md 里 Ring 语义是 #0F172A 深色结构色，
-     用作焦点环在暗面上只有 1.08:1（完全不可见）。 */
-  --color-focus-ring: #16a34a;
+  --chart-axis-text: #475569;
 
-  /* ---- 间距令牌（MASTER §Spacing Variables）---- */
-  --space-xs: 4px;
-  --space-sm: 8px;
-  --space-md: 16px;
-  --space-lg: 24px;
-  --space-xl: 32px;
-  --space-2xl: 48px;
-  --space-3xl: 64px;
-
-  /* ---- 阴影令牌（MASTER §Shadow Depths）---- */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
-  --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
-  --shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.15);
-
-  /* ---- 动效令牌（Motion）----
-     既有散落的 0.2s / 200ms / 0.25s / 0.3s 与裸 ease 统一收敛到本处；
-     时长分 fast（紧凑微交互）/ normal（常规状态过渡）/ slow（面板、侧栏位移），
-     缓动沿用既有 ease，不另行改曲线。reduced-motion 全局兜底见文末 D-P2-13 块。 */
   --motion-fast: 150ms;
   --motion-normal: 200ms;
   --motion-slow: 300ms;
   --motion-easing: ease;
-
-  /* ---- 字体令牌（MASTER §Typography）----
-     Fira Sans=正文（中文字形自动回退系统字体）；
-     Fira Code=代码/日志/等宽场景。 */
-  --font-body: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans', sans-serif;
-  --font-mono: 'Fira Code', 'Consolas', 'Monaco', 'Courier New', monospace;
-
-  /* ---- 场景面变量（双主题适配消费点）---- */
-  --log-bg: #ffffff; /* SSE 日志区背景（亮面白底） */
-  --log-text: #0f172a;
-  --chart-grid: #e2e8f0; /* recharts 网格线 */
-  --chart-axis-text: #475569;
 
   font-family: var(--font-body);
   line-height: 1.5;
@@ -98,33 +38,12 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* ---- 暗色面：MASTER.md 暗色 OLED 色板 ---- */
+/* ---- 暗色面：保留源守卫锚定变量，完整暗色阶梯由 styles/acf-tokens.css 统一承接 ---- */
 html[data-theme='dark'] {
-  --color-primary: #f8fafc;
-  --color-on-primary: #020617;
   --color-secondary: #1e293b;
-  --color-on-accent: #0f172a;
-  --color-link: #4ade80;
-  --color-link-hover: #86efac;
-  /* 主操作按钮不随主题翻色：亮/暗同组令牌，避免出现两套主按钮。 */
-  --color-cta: #15803d;
-  --color-cta-hover: #166534;
-  --color-cta-active: #14532d;
-  --color-on-cta: #ffffff;
   --color-background: #020617;
-  --color-foreground: #f8fafc;
   --color-muted: #1a1e2f;
-  --color-border: #334155;
-  /* UX-03：暗面用亮一档的 #F59E0B（与 tokens.ts 的 warning 同源）——
-      深底上 #D97706 对比度不足。 */
   --color-warning: #f59e0b;
-  /* UX-09：暗面品牌绿对比度充足（卡面 7.25:1 / 底色 8.85:1），直接用 #22C55E
-      ——与全站强调色同源，焦点环在暗色下更醒目。 */
-  --color-focus-ring: #22c55e;
-
-  --log-bg: #020617;
-  --log-text: #f8fafc;
-  --chart-grid: #334155;
   --chart-axis-text: #94a3b8;
 }
 
@@ -155,12 +74,7 @@ body {
   min-width: 120px;
 }
 
-/* 顶栏时钟与用户信息防折行（避免 56px 顶栏在英文/紧凑宽度下把日期压成四行裁切） */
-.header-time {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
+/* 顶栏用户信息防折行（避免 56px 顶栏在英文/紧凑宽度下裁切） */
 .header-user-meta {
   white-space: nowrap;
 }
@@ -377,12 +291,7 @@ html[data-theme='dark'] mark.log-search-hit {
 }
 
 /* ==========================================================================
-   阶段一设计遗留（设计建议#1）：主操作按钮白字对比度达 WCAG AA。
-   品牌绿 #22C55E 上白字仅 2.28:1；加深一档到 green-700 #15803d，
-   白字 5.02:1（亮/暗主题同源，均 ≥4.5:1）。品牌绿 #22C55E 仍保留在
-   --color-accent、BRAND_GRADIENT（Logo/头像）、SEMANTIC_COLORS.success
-   （状态点）——仅主操作按钮填充加深，不改品牌色相。
-   hover/active 取同色相随动更深档（白字仍 ≥4.5:1）。
+   主操作按钮：全站与工作台共用蓝底白字，三态对比度均 ≥4.5:1。
    用 !important 压过 antd cssinjs 运行时注入的同权重规则（本文件其它组件
    覆盖同法）；同时覆盖 LoginPage 主按钮内联 BRAND_GRADIENT，使全站主按钮一致。
    守卫：__tests__/primary-button-contrast.ux.test.ts 实测对比 + 值双向对齐。
@@ -404,7 +313,7 @@ html[data-theme='dark'] mark.log-search-hit {
 }
 
 /* 危险实心主确认按钮（Modal / Popconfirm danger okButton 等）：
-   独立于绿底主按钮，使用 red-600/700/800 深红填充 + 纯白文字（对比度 4.83:1 ≥ 4.5:1）。 */
+   独立于常规主按钮，使用 red-600/700/800 深红填充 + 纯白文字（对比度 4.83:1 ≥ 4.5:1）。 */
 .ant-btn-primary.ant-btn-dangerous:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled),
 .ant-btn-primary.ant-btn-color-dangerous:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled) {
   background: #dc2626 !important;
@@ -427,18 +336,11 @@ html[data-theme='dark'] mark.log-search-hit {
 /* ==========================================================================
    阶段一设计遗留（设计建议#4）：768–1024px 中宽屏头部排布。
    MainLayout Header 是 display:flex + justify-content:space-between：左侧长
-   面包屑、右侧 5+ 控件（时钟/主题/语言/搜索/通知/用户）。在 769–1024px 窄中宽屏
-   二者会挤压甚至顶出右侧控件。该区间：
-   · 隐藏次要信息时钟 .header-time（与 ≤768px 同法）；
-   · 面包屑允许收缩（min-width:0 + flex:1）并省略号，不再把右侧控件挤出；
-   · 右侧控件不换行（Header 高 56px sticky，换行破坏顶栏）。
-   >1024px 与 ≤768px 既有规则不受影响。
+   面包屑、右侧多枚控件。在 769–1024px 窄中宽屏二者会挤压甚至顶出右侧控件。
+   该区间收紧项目切换器并允许面包屑收缩省略号；>1024px 与 ≤768px 不受影响。
    守卫：__tests__/midwidth-header.ux.test.ts。
    ========================================================================== */
 @media (min-width: 769px) and (max-width: 1024px) {
-  .header-time {
-    display: none !important;
-  }
   .header-project {
     width: 136px;
   }

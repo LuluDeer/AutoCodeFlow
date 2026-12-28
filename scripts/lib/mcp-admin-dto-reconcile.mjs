@@ -104,6 +104,13 @@ function routeTokens(raw) {
     .map(stemRouteToken);
 }
 
+/** 按完整标识符/词边界匹配，避免 `toolSearch` 误命中 `toolSearchMicrocompactService` 这类前缀子串。 */
+function containsWholeToken(haystack, needle) {
+  if (!needle) return false;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(haystack);
+}
+
 /** 找 local 工具在 controller 里疑似对应的后端路由；找不到返回 null。 */
 function findLocalBackendRoute(toolName, controllerSources) {
   if (!Array.isArray(controllerSources) || controllerSources.length === 0) return null;
@@ -115,7 +122,7 @@ function findLocalBackendRoute(toolName, controllerSources) {
     const file = typeof source === "string" ? "(controller)" : (source.file ?? "(controller)");
     const stripped = stripComments(text);
     const camel = name.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
-    if (name && (stripped.includes(name) || (camel !== name && stripped.includes(camel)))) {
+    if (name && (containsWholeToken(stripped, name) || (camel !== name && containsWholeToken(stripped, camel)))) {
       return `${file}（源码里出现工具名 ${JSON.stringify(name)}）`;
     }
     if (wanted.length === 0) continue;
@@ -795,6 +802,12 @@ export function parseDtoClass(rawText, className) {
       j += 1;
     }
     const declText = body.slice(i, j);
+    // 跳过静态辅助字段/方法（如 `static formatDeniedError = ...`），它们不是实例请求 DTO 字段。
+    if (/^\s*(?:(?:public|private|protected)\s+)?static\b/.test(declText)) {
+      decorators = [];
+      i = j + 1;
+      continue;
+    }
     const pm = /^\s*([A-Za-z0-9_$]+)\s*(\?)?\s*(?::\s*([^;=]+))?/.exec(declText);
     if (pm) {
       const type = pm[3] ? pm[3].trim() : null;
@@ -1032,7 +1045,7 @@ export function resolveDtoEnum(spec, sources, enums) {
   }
   let expr = String(spec.arg ?? "")
     .replace(/\s+as\s+unknown\s+as\s+string\[\]\s*$/, "")
-    .replace(/\s+as\s+string\[\]\s*$/, "")
+    .replace(/\s+as\s+(?:readonly\s+)?string\[\]\s*$/, "")
     .trim();
   const obj = /^Object\.values\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)$/.exec(expr);
   if (obj) {
@@ -1136,7 +1149,7 @@ export function parseControllerMethods(rawText) {
     // 那是 Swagger 元数据，删掉不影响运行期接收）。`@Query("x")` 与 `@Query() dto: Dto`
     // 两种形态都要认；`@Param("x")` 用于把路径参数从 ghost 判据里排除。
     const queryParams = [...params.matchAll(/@Query\(\s*["'`]([^"'`]+)["'`]\s*\)/g)].map((x) => x[1]);
-    const queryDtoM = /@Query\(\)\s*[A-Za-z0-9_$]+\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
+    const queryDtoM = /@Query\(\)\s*[A-Za-z0-9_$]+\s*\??\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
     const paramNames = [...params.matchAll(/@Param\(\s*["'`]([^"'`]+)["'`]/g)].map((x) => x[1]);
     out.push({
       verb: m[1].toUpperCase(),
@@ -1636,6 +1649,13 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
 /** `query`：参数走 query string，只对账约束（不判幽灵参数）。 */
 function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "", pairCounts = {} }) {
   if (!e.dto && !e.why) add("MAP_KIND_INVALID", e.tool, `kind:"query" 且没登记 dto 时必须写 why`);
+  // localParams 与 body/noBody 同口径：MCP 侧自己消费、不进 query 的参数
+  // （如 employee_list.directory 路由开关）必须显式登记并写 why，
+  // 否则按幽灵参数红——不许靠「不在 DTO 里就静默放行」。
+  const localParams = new Set(e.localParams ?? []);
+  if (localParams.size > 0 && !e.why) {
+    add("MAP_KIND_INVALID", e.tool, `登记了 localParams [${[...localParams].join(", ")}] 却没写 why —— 本地参数必须说明为什么不发给后端`);
+  }
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
     add("CONTROLLER_MISSING", e.tool, `映射表指向的 controller 读不到：${e.controller}`);
@@ -1671,7 +1691,7 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
         `${e.controller}#${wanted.join("/")} 没有任何具名 @Query("x") 参数，而映射表登记 dto:null —— 读不到 query 名称集合，判据不能当成通过`,
       );
     }
-    const allowed = new Set([...(e.pathParams ?? []), ...paramNames, ...queryNames]);
+    const allowed = new Set([...(e.pathParams ?? []), ...paramNames, ...queryNames, ...localParams]);
     for (const p of params) {
       if (!allowed.has(p.name)) {
         add(
@@ -1705,7 +1725,7 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
     );
   }
   const dtoProps = new Map(dto.props.map((p) => [p.name, p]));
-  const allowed = new Set([...dtoProps.keys(), ...paramNames, ...queryNames, ...(e.pathParams ?? [])]);
+  const allowed = new Set([...dtoProps.keys(), ...paramNames, ...queryNames, ...(e.pathParams ?? []), ...localParams]);
   for (const p of params) {
     if (!allowed.has(p.name)) {
       add(
@@ -1717,7 +1737,7 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
   }
   reconcileValueConstraints({
     e,
-    params,
+    params: params.filter((p) => !localParams.has(p.name)),
     dtoProps,
     add,
     constSources: [readFile(e.dtoFile) ?? "", ...constSources],

@@ -45,6 +45,18 @@ export class NodeResponseDto {
   @ApiPropertyOptional({ description: "最近心跳时间" })
   lastHeartbeatAt: Date | null;
 
+  @ApiProperty({ type: [String], description: "节点已声明的命令面集合" })
+  declaredCommands: string[];
+
+  @ApiProperty({ type: [String], description: "已审批放行的命令面集合" })
+  approvedCommands: string[];
+
+  @ApiProperty({ type: [String], description: "待审批的新增命令面集合" })
+  pendingCommands: string[];
+
+  @ApiPropertyOptional({ description: "最近一次命令面审批时间" })
+  surfaceReviewedAt: Date | null;
+
   @ApiProperty({ description: "创建时间" })
   createdAt: Date;
 
@@ -65,6 +77,16 @@ export function toNodeDto(node: Node): NodeResponseDto {
     resourceLimits: node.resourceLimits,
     clientVersion: node.clientVersion,
     lastHeartbeatAt: node.lastHeartbeatAt,
+    declaredCommands: Array.isArray(node.declaredCommandsJson)
+      ? [...node.declaredCommandsJson]
+      : [],
+    approvedCommands: Array.isArray(node.approvedCommandsJson)
+      ? [...node.approvedCommandsJson]
+      : [],
+    pendingCommands: Array.isArray(node.pendingCommandsJson)
+      ? [...node.pendingCommandsJson]
+      : [],
+    surfaceReviewedAt: node.surfaceReviewedAt ?? null,
     createdAt: node.createdAt,
     updatedAt: node.updatedAt,
   };

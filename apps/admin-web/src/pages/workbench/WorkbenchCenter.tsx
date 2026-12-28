@@ -1,3 +1,4 @@
+// ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 901 > 900、WorkbenchCenter@L193 函数体 783 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
 /**
  * Console V5 —— 工作台主栏。
  *
@@ -5,24 +6,88 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { useRef } from 'react';
-import { Button, Spin } from 'antd';
+import { Component, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, Popover, Spin, Tooltip } from 'antd';
 import {
   BulbOutlined,
-  EyeOutlined,
+  EyeInvisibleOutlined,
   FileSearchOutlined,
   FileTextOutlined,
+  LayoutOutlined,
   LoadingOutlined,
+  LockOutlined,
   MessageOutlined,
+  SettingOutlined,
+  ThunderboltOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
+import WorkbenchSessionToolbar from '../../components/workbench/WorkbenchSessionToolbar';
+import { useSessionPopover } from '../../components/workbench/useSessionPopover';
+import { focusApprovalDom } from '../../components/workbench/inspector/focusApproval';
+import SessionModelSelector from '../../components/workbench/SessionModelSelector';
+import SessionBranchBar, { type SessionBranchStepOption } from '../../components/workbench/SessionBranchBar';
+import ContextWindowMeter from '../../components/workbench/ContextWindowMeter';
+import SessionAttachmentsBar from '../../components/workbench/SessionAttachmentsBar';
+import WorkbenchPlanModeBar from '../../components/workbench/WorkbenchPlanModeBar';
+import {
+  WorkbenchMessageQueue,
+  type WorkbenchMessageQueueProps,
+} from '../../components/workbench/WorkbenchMessageQueue';
+import WorkbenchStructuredLaunchForm from '../../components/workbench/WorkbenchStructuredLaunchForm';
+import type { BuiltinSlashCommandId } from '../../components/workbench/SlashCommandPopover';
+import MarkdownView from '../../components/MarkdownView';
 import StateError from '../../components/StateError';
+import PageSkeleton from '../../components/PageSkeleton';
 import type { WorkbenchSessionDetail } from './types-public';
-import { clip } from './format';
+import { clip, formatTime } from './format';
+import { isTerminalStatus } from './session-status';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
+import { DEFAULT_PROJECT_ID } from '../../constants/project';
+import {
+  createEphemeralSession,
+  fetchUserWorkbenchPrefs,
+  sendEphemeralMessage,
+} from '../../api/ephemeralAndPrefs';
+import { getErrMsg } from '../../utils/error';
+import { message } from '../../utils/toast';
+import type {
+  ActiveEphemeralSessionState,
+  EphemeralTurnView,
+  WorkbenchPersonaEffectiveChange,
+} from '../../components/workbench/ephemeralAndPrefsTypes';
+
+const WorkbenchPersonaAndKnobsBar = lazy(
+  () => import('../../components/workbench/WorkbenchPersonaAndKnobsBar'),
+);
+const EphemeralSessionBanner = lazy(
+  () => import('../../components/workbench/EphemeralSessionBanner'),
+);
+const WorkbenchStarterGallery = lazy(
+  () => import('../../components/workbench/WorkbenchStarterGallery'),
+);
+const WorkbenchConnectionBanner = lazy(
+  () => import('../../components/workbench/WorkbenchConnectionBanner'),
+);
+const WorkbenchQuickMetricsStrip = lazy(
+  () => import('../../components/workbench/WorkbenchQuickMetricsStrip'),
+);
+const SelectionQuotePopover = lazy(
+  () => import('../../components/workbench/SelectionQuotePopover'),
+);
+
+class CenterOptionalWidgetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 /**
  * R31 · 会话发起人（`createdBy`）：后端存 `user:<username>` / `system:<...>` / null。
@@ -73,6 +138,38 @@ export interface WorkbenchCenterProps {
   employeeAccessBusy?: boolean;
   employeeLinkMessage?: string | null;
   onRetryEmployeeLink?: () => void;
+  /** 分支切换或复刻新会话时通知宿主切换（可携带续跑提示词）。 */
+  onSelectSession?: (
+    targetSessionId: string,
+    options?: { followUpPrompt?: string | null },
+  ) => void;
+  /** 分支或资产变更后刷新会话列表。 */
+  onSessionsChanged?: () => void;
+  /** `ask_user` 卡片作答后刷新会话详情。 */
+  onAskUserAnswered?: () => void;
+  /** 运行中发送排队与 Steer 插队面板属性（无会话或终态传 null）。 */
+  messageQueueProps?: WorkbenchMessageQueueProps | null;
+  /** 可选项目作用域 UUID（用于 AI 参数策略级联与锁定态展示）。 */
+  projectId?: string | null;
+  /** 可选目录作用域 UUID（用于目录级默认参数继承）。 */
+  folderId?: string | null;
+  /** 跨会话检索跳转目标步骤序号。 */
+  pendingJumpStepSeq?: number | null;
+  /** 目标步骤定位完成后清理待跳转序号。 */
+  onJumpStepConsumed?: () => void;
+  /** 用户消息行内编辑并分叉成功后的回调。 */
+  onUserMessageForked?: (forkedSessionId: string) => void;
+  /** 实时流传输状态（供非侵入式连接健康条消费；缺省或终态时不显示）。 */
+  streamStatus?: 'connecting' | 'live' | 'reconnecting' | 'polling' | null;
+  /** 连接降级或重连态下点击「立即重连」的回调。 */
+  onReconnectStream?: () => void;
+  /** Whether right Inspector pane is currently open (highlights toggle button). */
+  inspectorOpen?: boolean;
+  /** Toggle right Inspector docked column / drawer cleanly from the 48px session bar. */
+  onToggleInspector?: () => void;
+  /** Split-compare state & toggle surfaced inside Tools popover when single-tab hides tab strip. */
+  splitCompareActive?: boolean;
+  onToggleSplitCompare?: () => void;
 }
 
 function EmployeeLinkNotice({
@@ -104,16 +201,249 @@ export default function WorkbenchCenter({
   starterPrompt, starterCadence, seedToken,
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
   employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
+  onSelectSession, onSessionsChanged, onAskUserAnswered, messageQueueProps = null,
+  projectId = DEFAULT_PROJECT_ID, folderId = null,
+  pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
+  streamStatus = null, onReconnectStream,
+  inspectorOpen = false, onToggleInspector,
+  splitCompareActive = false, onToggleSplitCompare,
 }: WorkbenchCenterProps) {
   const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
 
   const insertExample = useRef<(example: string) => void>(null);
+  const insertQuote = useRef<(text: string, options?: { replace?: boolean }) => void>(null);
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+  const [crystallizeOpen, setCrystallizeOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
+  const [compactionPreviewOpen, setCompactionPreviewOpen] = useState(false);
+  const [profilerOpen, setProfilerOpen] = useState(false);
+  const config = useSessionPopover(t('nav.settings'));
+  const { setOpen: setConfigPopoverOpen } = config;
+  const [ephemeralSession, setEphemeralSession] =
+    useState<ActiveEphemeralSessionState | null>(null);
+  const [ephemeralTurns, setEphemeralTurns] = useState<EphemeralTurnView[]>([]);
+  const [ephemeralSending, setEphemeralSending] = useState(false);
+  const ephemeralTokenRef = useRef<string | null>(null);
+  const ephemeralReqSeqRef = useRef(0);
+  const ephemeralSendingRef = useRef(false);
+  const ephemeralPrefTouchedRef = useRef(false);
+  const [effectivePersona, setEffectivePersona] =
+    useState<WorkbenchPersonaEffectiveChange | null>(null);
+  const [ephemeralByDefault, setEphemeralByDefault] = useState(false);
+  const [starterTab, setStarterTab] = useState<'quick' | 'scenarios'>('quick');
+  const suggestLabelId = useId();
+
+  const resolvedProjectId =
+    projectId === 'default' ? DEFAULT_PROJECT_ID : (projectId ?? DEFAULT_PROJECT_ID);
+
+  const clearEphemeralState = useCallback(() => {
+    ephemeralReqSeqRef.current += 1;
+    ephemeralTokenRef.current = null;
+    ephemeralSendingRef.current = false;
+    setEphemeralSession(null);
+    setEphemeralTurns([]);
+    setEphemeralSending(false);
+  }, []);
+
+  useEffect(() => {
+    setCrystallizeOpen(false);
+    setTraceOpen(false);
+    setCompactionPreviewOpen(false);
+    setProfilerOpen(false);
+    setConfigPopoverOpen(false);
+    clearEphemeralState();
+  }, [sessionId, clearEphemeralState, setConfigPopoverOpen]);
+
+  const handleOpenCompactionPreview = useCallback(() => {
+    setCompactionPreviewOpen(true);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    fetchUserWorkbenchPrefs(controller.signal)
+      .then((prefs) => {
+        if (
+          !cancelled &&
+          !ephemeralPrefTouchedRef.current &&
+          typeof prefs?.ephemeralByDefault === 'boolean'
+        ) {
+          setEphemeralByDefault(prefs.ephemeralByDefault);
+        }
+      })
+      .catch(() => {
+        // Non-blocking preference hydration; keep default false when unavailable.
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      ephemeralReqSeqRef.current += 1;
+      ephemeralTokenRef.current = null;
+      ephemeralSendingRef.current = false;
+    };
+  }, []);
+
+  const handleEphemeralByDefaultChange = useCallback((enabled: boolean) => {
+    ephemeralPrefTouchedRef.current = true;
+    setEphemeralByDefault(enabled);
+  }, []);
+
+  const handleEffectivePersonaChange = useCallback(
+    (change: WorkbenchPersonaEffectiveChange) => {
+      setEffectivePersona(change);
+    },
+    [],
+  );
+
+  const handleComposerSend = useCallback(
+    async (draft: ComposerDraft): Promise<boolean> => {
+      const shouldAutoEphemeral =
+        !ephemeralSession && !sessionId && !detail && ephemeralByDefault;
+      if (!ephemeralSession && !shouldAutoEphemeral) {
+        const res = await onSend(draft);
+        return res !== false;
+      }
+      const content = draft.prompt.trim();
+      if (!content || ephemeralSending || ephemeralSendingRef.current) return false;
+      const reqSeq = ephemeralReqSeqRef.current + 1;
+      ephemeralReqSeqRef.current = reqSeq;
+      ephemeralSendingRef.current = true;
+      setEphemeralSending(true);
+      let activeToken: string | null = ephemeralSession?.token ?? null;
+      const isCurrentRequest = () =>
+        reqSeq === ephemeralReqSeqRef.current &&
+        (activeToken === null || ephemeralTokenRef.current === activeToken); // constant-time-exempt: 页面内临时会话 token 引用一致性比较，非校验凭据
+      try {
+        if (!activeToken) {
+          const created = await createEphemeralSession({
+            title: clip(content, 48),
+            ...(employeeDraft?.employeeId?.trim()
+              ? { employeeId: employeeDraft.employeeId.trim() }
+              : {}),
+            ...(effectivePersona?.effective.modelRef?.trim()
+              ? { modelRef: effectivePersona.effective.modelRef.trim() }
+              : {}),
+          });
+          if (reqSeq !== ephemeralReqSeqRef.current) {
+            return false;
+          }
+          const createdToken = created.token?.trim();
+          if (!createdToken) {
+            throw new Error(
+              isEn ? 'Failed to start incognito session' : '启动无痕会话失败',
+            );
+          }
+          activeToken = createdToken;
+          ephemeralTokenRef.current = activeToken;
+          setEphemeralTurns([]);
+          setEphemeralSession({
+            token: createdToken,
+            title: created.title,
+            expiresAt: created.expiresAt,
+            ttlMinutes: created.ttlMinutes,
+            turnCount: created.turnCount ?? 0,
+            zeroPersistence: true,
+            memoryExtractionDisabled: true,
+          });
+        }
+        const resp = await sendEphemeralMessage(activeToken, { content });
+        if (
+          ephemeralTokenRef.current !== activeToken ||
+          reqSeq !== ephemeralReqSeqRef.current
+        ) {
+          return false;
+        }
+        setEphemeralTurns((prev) => [...prev, resp.userTurn, resp.assistantTurn]);
+        setEphemeralSession((prev) =>
+          prev && prev.token === activeToken // constant-time-exempt: 页面内临时会话 token 引用一致性比较，非校验凭据
+            ? {
+                ...prev,
+                expiresAt: resp.expiresAt || prev.expiresAt,
+                turnCount: (prev.turnCount ?? 0) + 1,
+              }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        if (isCurrentRequest()) {
+          message.error(
+            getErrMsg(
+              err,
+              isEn ? 'Failed to send incognito message' : '发送无痕消息失败',
+            ),
+          );
+        }
+        return false;
+      } finally {
+        if (isCurrentRequest()) {
+          ephemeralSendingRef.current = false;
+          setEphemeralSending(false);
+        }
+      }
+    },
+    [
+      detail,
+      effectivePersona?.effective.modelRef,
+      employeeDraft?.employeeId,
+      ephemeralByDefault,
+      ephemeralSending,
+      ephemeralSession,
+      isEn,
+      onSend,
+      sessionId,
+    ],
+  );
+
+  const handleTimelineQuote = useCallback((text: string) => {
+    insertQuote.current?.(text);
+  }, []);
+
+  const handleSelectionQuote = useCallback((quotedMarkdown: string) => {
+    insertQuote.current?.(quotedMarkdown);
+  }, []);
+
+  const handleSelectionAskBtw = useCallback((rawText: string) => {
+    insertQuote.current?.(`/btw ${rawText}`);
+  }, []);
+
+  const handleStructuredLaunchFill = useCallback((generatedPrompt: string) => {
+    insertQuote.current?.(generatedPrompt, { replace: true });
+  }, []);
+
+  const handleUserMessageForked = useCallback(
+    (forkedSessionId: string) => {
+      if (onUserMessageForked) {
+        onUserMessageForked(forkedSessionId);
+        return;
+      }
+      onSessionsChanged?.();
+      onSelectSession?.(forkedSessionId);
+    },
+    [onSelectSession, onSessionsChanged, onUserMessageForked],
+  );
+
+  const handleSlashCommand = useCallback((commandId: BuiltinSlashCommandId) => {
+    if (commandId === 'crystallize') {
+      setCrystallizeOpen(true);
+    } else if (commandId === 'trace') {
+      setTraceOpen(true);
+    } else if (commandId === 'fork') {
+      document.querySelector<HTMLButtonElement>('[data-testid="session-branch-fork-btn"]')?.click();
+    } else if (commandId === 'export') {
+      document.querySelector<HTMLButtonElement>('[data-testid="session-report-export-button"]')?.click();
+    }
+  }, []);
   const quickStarts = [
     {
       key: 'summarize',
       label: t('workbench.starter.summarize.label'),
       benefit: t('console.wb.starter.summarize.benefit'),
-      tag: t('workbench.kind.chat'),
       prompt: t('workbench.starter.summarize.prompt'),
       icon: <MessageOutlined aria-hidden />,
     },
@@ -121,7 +451,6 @@ export default function WorkbenchCenter({
       key: 'sop',
       label: t('workbench.starter.sop.label'),
       benefit: t('console.wb.starter.sop.benefit'),
-      tag: t('workbench.kind.sop'),
       prompt: t('workbench.starter.sop.prompt'),
       icon: <FileTextOutlined aria-hidden />,
     },
@@ -129,7 +458,6 @@ export default function WorkbenchCenter({
       key: 'plan',
       label: t('workbench.starter.plan.label'),
       benefit: t('console.wb.starter.plan.benefit'),
-      tag: t('workbench.kind.plan'),
       prompt: t('workbench.starter.plan.prompt'),
       icon: <BulbOutlined aria-hidden />,
     },
@@ -137,40 +465,142 @@ export default function WorkbenchCenter({
       key: 'review',
       label: t('workbench.v2.starterReview'),
       benefit: t('console.wb.starter.review.benefit'),
-      tag: t('console.wb.starter.review.tag'),
       prompt: t('workbench.v2.starterReviewPrompt'),
       icon: <FileSearchOutlined aria-hidden />,
     },
   ];
 
 
+  const activeSessionKey = detail?.sessionId ?? sessionId ?? '';
+  const sessionTerminal = Boolean(detail && isTerminalStatus(detail.status));
+  const isEphemeralActive = ephemeralSession !== null;
+  const branchStepOptions = useMemo<SessionBranchStepOption[]>(
+    () =>
+      (detail?.steps ?? []).map((step) => ({
+        seq: step.seq,
+        role: step.role,
+        preview: step.contentPreview ?? step.content ?? null,
+      })),
+    [detail?.steps],
+  );
+  const maxStepSeq = useMemo(() => {
+    const steps = detail?.steps ?? [];
+    if (steps.length === 0) return detail?.stepCount;
+    return steps.reduce((max, step) => Math.max(max, step.seq), 0);
+  }, [detail?.stepCount, detail?.steps]);
+
   const composer = (testId: string, hero: boolean) => (
     <div
       className={`cxwb-composer-dock wb-ux-composer-dock${hero ? ' cxwb-composer-dock--empty wb-ux-composer-dock--empty' : ''}`}
       data-testid={testId}
     >
+      {!hero && !isEphemeralActive && messageQueueProps ? (
+        <WorkbenchMessageQueue {...messageQueueProps} hideWhenEmpty modeInComposer={messageQueueProps.running && !employeeDraft && !employeeLinkStatus} />
+      ) : null}
+      {!hero && !isEphemeralActive && activeSessionKey ? (
+        <>
+          <SessionAttachmentsBar
+            sessionId={activeSessionKey}
+            disabled={sessionTerminal}
+            compact
+            collapseWhenEmpty
+            hideWhenEmpty
+            hideWhenNoSession
+          />
+          <WorkbenchPlanModeBar
+            sessionId={activeSessionKey}
+            sessionKind={detail?.kind ?? null}
+            sessionTitle={detail?.title ?? null}
+            disabled={sessionTerminal}
+            compactExecute
+            hideWhenExecute
+            refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+          />
+        </>
+      ) : null}
       <WorkbenchComposer
-        onSend={onSend}
+        sessionId={isEphemeralActive ? null : (activeSessionKey || null)}
+        queueMode={!hero && !isEphemeralActive && !employeeDraft && !employeeLinkStatus && messageQueueProps?.running ? messageQueueProps : undefined}
+        onSend={handleComposerSend}
         onDraftChange={onDraftChange}
-        textOnly={Boolean(employeeDraft || employeeLinkStatus)}
+        textOnly={Boolean(employeeDraft || employeeLinkStatus || isEphemeralActive)}
         onCancel={onCancel}
         cancelConfirmation={cancelConfirmation}
-        running={running}
-        sending={sending}
+        running={isEphemeralActive ? false : running}
+        sending={isEphemeralActive ? ephemeralSending : (sending || ephemeralSending)}
         disabled={employeeLinkStatus !== undefined || employeeAccessBusy}
         initialPrompt={starterPrompt}
         initialCadence={starterCadence}
         seedToken={seedToken}
         hero={hero}
         insertExampleRef={hero ? insertExample : undefined}
+        insertQuoteRef={insertQuote}
+        employeeId={employeeDraft?.employeeId ?? null}
+        hasSession={!isEphemeralActive && Boolean(activeSessionKey)}
+        onSlashCommand={handleSlashCommand}
+        planModeSlot={
+          !hero && !isEphemeralActive && activeSessionKey ? (
+            <Tooltip title={t('workbench.kind.plan')}>
+              <Button
+                size="small"
+                type="text"
+                className="cxwb-plan-trigger-btn"
+                icon={<LockOutlined aria-hidden />}
+                aria-label={t('workbench.kind.plan')}
+                disabled={sessionTerminal || employeeAccessBusy}
+                data-testid="workbench-composer-plan-btn"
+                onClick={() => {
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new Event('acf:wb-enter-plan-mode'));
+                  }
+                }}
+              >
+                <span className="cxwb-plan-label">{t('workbench.kind.plan')}</span>
+              </Button>
+            </Tooltip>
+          ) : null
+        }
       />
     </div>
+  );
+
+  const ephemeralBanner = (
+    <EphemeralSessionBanner
+      session={ephemeralSession}
+      employeeId={employeeDraft?.employeeId ?? null}
+      modelRef={effectivePersona?.effective.modelRef ?? null}
+      busy={isEphemeralActive ? ephemeralSending : (running || sending || ephemeralSending)}
+      compact={!isEphemeralActive}
+      onStarted={(created) => {
+        ephemeralReqSeqRef.current += 1;
+        ephemeralTokenRef.current = created.token;
+        ephemeralSendingRef.current = false;
+        setEphemeralSending(false);
+        setEphemeralTurns([]);
+        setEphemeralSession({
+          token: created.token,
+          title: created.title,
+          expiresAt: created.expiresAt,
+          ttlMinutes: created.ttlMinutes,
+          turnCount: created.turnCount ?? 0,
+          zeroPersistence: true,
+          memoryExtractionDisabled: true,
+        });
+      }}
+      onWiped={() => clearEphemeralState()}
+      onExpired={() => clearEphemeralState()}
+      onPromoted={(newSessionId) => {
+        clearEphemeralState();
+        onSessionsChanged?.();
+        onSelectSession?.(newSessionId);
+      }}
+    />
   );
 
   const starterTestId = (index: number, key: string) =>
     index === 0 ? 'workbench-empty-start' : `workbench-empty-quick-${key}`;
 
-  if (!detail && !sessionId) {
+  if (!detail && !sessionId && !isEphemeralActive) {
     return (
       <div className="cxwb-center-body cxwb-center-empty wb-ux-center-empty">
         <div className="cxwb-hero">
@@ -199,39 +629,100 @@ export default function WorkbenchCenter({
             <p className="cxwb-hero-desc">{t('workbench.empty.desc')}</p>
           </div>)}
 
+          {employeeDraft && !employeeLinkStatus ? (
+            <WorkbenchStructuredLaunchForm
+              employeeId={employeeDraft.employeeId}
+              versionId={employeeDraft.currentVersion?.id ?? null}
+              disabled={sending || running || employeeAccessBusy}
+              onFillPrompt={handleStructuredLaunchFill}
+            />
+          ) : null}
+
           {composer('workbench-empty-composer', true)}
 
           {!employeeDraft && !employeeLinkStatus ? (
           <div className="cxwb-suggest-block">
-            <div className="cxwb-suggest-label">{t('console.wb.suggestTitle')}</div>
-            <div
-              className="cxwb-suggest"
-              role="group"
-              aria-label={t('workbench.starter.title')}
-              data-testid="workbench-center-empty"
-            >
-              {quickStarts.map((item, index) => (
+            <div className="cxwb-suggest-header">
+              <div className="cxwb-suggest-label" id={suggestLabelId}>{t('console.wb.suggestTitle')}</div>
+              <div
+                className="cxwb-suggest-mode-tabs"
+                role="tablist"
+                aria-label={t('workbench.starter.title')}
+              >
                 <button
-                  key={item.key}
                   type="button"
-                  className="cxwb-suggest-item"
-                  data-testid={starterTestId(index, item.key)}
-                  title={item.prompt}
-                  disabled={sending || running || employeeAccessBusy}
-                  onClick={() => insertExample.current?.(item.prompt)}
+                  role="tab"
+                  aria-selected={starterTab === 'quick'}
+                  className={`cxwb-suggest-mode-tab${starterTab === 'quick' ? ' is-active' : ''}`}
+                  data-testid="workbench-starter-tab-quick"
+                  onClick={() => setStarterTab('quick')}
                 >
-                  <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
-                  <span className="cxwb-suggest-body">
-                    <span className="cxwb-suggest-title-row">
-                      <span className="cxwb-suggest-title">{item.label}</span>
-                      <span className="cxwb-suggest-tag">{item.tag}</span>
-                    </span>
-                    <span className="cxwb-suggest-desc">{item.benefit}</span>
-                  </span>
+                  {t('workbench.starter.title')}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={starterTab === 'scenarios'}
+                  className={`cxwb-suggest-mode-tab${starterTab === 'scenarios' ? ' is-active' : ''}`}
+                  data-testid="workbench-starter-tab-scenarios"
+                  onClick={() => setStarterTab('scenarios')}
+                >
+                  {t('nav.taskTemplates')}
+                </button>
+              </div>
             </div>
+            {starterTab === 'quick' ? (
+              <div
+                className="cxwb-suggest acf-motion-stagger"
+                role="group"
+                aria-label={t('workbench.starter.title')}
+                data-testid="workbench-center-empty"
+              >
+                {quickStarts.map((item, index) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="cxwb-suggest-item"
+                    data-testid={starterTestId(index, item.key)}
+                    aria-describedby={suggestLabelId}
+                    title={item.prompt}
+                    disabled={sending || running || employeeAccessBusy}
+                    onClick={() => insertExample.current?.(item.prompt)}
+                  >
+                    <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
+                    <span className="cxwb-suggest-body">
+                      <span className="cxwb-suggest-title">{item.label}</span>
+                      <span className="cxwb-suggest-desc">{item.benefit}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <CenterOptionalWidgetBoundary>
+                <Suspense fallback={null}>
+                  <WorkbenchStarterGallery
+                    compact
+                    disabled={sending || running || employeeAccessBusy}
+                    onSelectStarter={(promptText) => insertExample.current?.(promptText)}
+                  />
+                </Suspense>
+              </CenterOptionalWidgetBoundary>
+            )}
           </div>
+          ) : null}
+
+          {!employeeLinkStatus ? (
+            <CenterOptionalWidgetBoundary>
+              <Suspense fallback={null}>
+                <div
+                  className="cxwb-empty-ephemeral-strip cxwb-empty-ephemeral-strip--footer"
+                  data-testid="workbench-empty-ephemeral-strip"
+                  data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+                >
+                  {ephemeralBanner}
+                </div>
+              </Suspense>
+            </CenterOptionalWidgetBoundary>
           ) : null}
         </div>
       </div>
@@ -241,119 +732,437 @@ export default function WorkbenchCenter({
   const sessionKey = detail?.sessionId ?? sessionId ?? '';
   // 请求失败不能伪装成「还没开始」：有错误且没有详情时用明确的不可用标题。
   const detailUnavailable = !detail && detailError != null;
-  const title = detail?.title?.trim()
-    || (detailUnavailable
-      ? t('workbench.session.detailUnavailable')
-      : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`);
-  const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
+  const title = isEphemeralActive
+    ? (ephemeralSession.title?.trim() || (isEn ? 'Incognito Session' : '无痕隐私会话'))
+    : (detail?.title?.trim()
+      || (detailUnavailable
+        ? t('workbench.session.detailUnavailable')
+        : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`));
+  const pending = detail?.approvalItems.filter((item) => item.status === 'pending') ?? [];
   const initiator = initiatorOf(detail?.createdBy);
-  const initiatorSep = (i18n.language || 'zh').startsWith('en') ? ': ' : '：';
+  const initiatorSep = isEn ? ': ' : '：';
+
+  const streamLabel = streamStatus === 'live'
+    ? t('workbench.v2.live')
+    : streamStatus === 'polling'
+      ? t('workbench.v2.polling')
+      : streamStatus === 'connecting' || streamStatus === 'reconnecting'
+        ? t('workbench.v2.connecting')
+        : null;
+  const streamDotClass = streamStatus === 'live'
+    ? 'cx-dot--live'
+    : streamStatus === 'polling'
+      ? 'cx-dot--warn'
+      : 'cx-dot--idle';
+  const handleInspectorClick = onToggleInspector ?? onOpenInspector;
+
+  const sessionConfigContent = (
+    <div
+      {...config.panelProps}
+      className="cxwb-config-popover"
+      data-testid="workbench-config-popover"
+      data-active-preset={effectivePersona?.activePreset?.id ?? undefined}
+      data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+    >
+      <CenterOptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <WorkbenchPersonaAndKnobsBar
+            projectId={resolvedProjectId}
+            folderId={folderId}
+            sessionId={sessionKey || null}
+            disabled={running || ephemeralSending}
+            onEffectiveChange={handleEffectivePersonaChange}
+            onEphemeralByDefaultChange={handleEphemeralByDefaultChange}
+          />
+        </Suspense>
+      </CenterOptionalWidgetBoundary>
+
+      {!isEphemeralActive && sessionKey ? (
+        <div className="cxwb-config-popover-row">
+          <SessionBranchBar
+            sessionId={sessionKey}
+            maxStepSeq={maxStepSeq}
+            stepOptions={branchStepOptions}
+            onSelectSession={onSelectSession}
+            onForked={() => onSessionsChanged?.()}
+            compact
+            refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+          />
+          <ContextWindowMeter
+            sessionId={sessionKey}
+            detail={detail}
+            running={running}
+            compact
+            onOpenTrace={() => {
+              setConfigPopoverOpen(false);
+              setTraceOpen(true);
+            }}
+            onOpenCompactionPreview={() => {
+              setConfigPopoverOpen(false);
+              setCompactionPreviewOpen(true);
+            }}
+          />
+        </div>
+      ) : null}
+
+      {!isEphemeralActive && detail ? (
+        <CenterOptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <WorkbenchQuickMetricsStrip
+              detail={detail}
+              running={running}
+              onOpenProfiler={() => {
+                setConfigPopoverOpen(false);
+                setProfilerOpen(true);
+              }}
+            />
+          </Suspense>
+        </CenterOptionalWidgetBoundary>
+      ) : null}
+
+      {!isEphemeralActive ? (
+        <CenterOptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <div className="cxwb-config-popover-ephemeral">{ephemeralBanner}</div>
+          </Suspense>
+        </CenterOptionalWidgetBoundary>
+      ) : null}
+
+      {!isEphemeralActive && sessionKey ? (
+        <div className="cxwb-config-popover-meta">
+          <span>{t('workbench.session.id', { id: sessionKey.slice(0, 8) })}</span>
+          {initiator ? (
+            <span data-testid="workbench-center-initiator">
+              {t('workbench.session.initiator')}{initiatorSep}{clip(initiator, 40)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="cxwb-center-body wb-ux-center-session">
-      <div className="cxwb-center-head" title={title}>
+      <div className="cxwb-center-head" style={{ position: 'relative' }}>
         <div className="cxwb-center-head-main">
-          <h2 className="cxwb-center-title">{title}</h2>
-          <div className="cxwb-center-meta">
-            <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--id">
-              {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
-            </span>
-            {detail?.phase ? (
-              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
-                <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
-                <span className="cxwb-meta-chip-val">{detail.phase}</span>
-              </span>
-            ) : null}
-            {initiator ? (
-              /* 次要 chip：容器查询只隐藏 --id / --phase 两档；本切片无 CSS 写域，
-                 故复用 --phase 让它在窄栏一并让位（保留 --initiator 语义类）。 */
+          <h2 className="cxwb-center-title" title={title}>{title}</h2>
+          {!isEphemeralActive && (streamLabel || running) ? (
+            <Tooltip title={[
+              running ? t('workbench.session.status.running') : null,
+              streamLabel,
+              streamLabel ? t('workbench.stream.statusHint') : null,
+            ].filter(Boolean).join(' · ')}>
               <span
-                className="cx-chip cxwb-meta-chip cxwb-meta-chip--initiator cxwb-meta-chip--phase"
-                data-testid="workbench-center-initiator"
-                title={`${t('workbench.session.initiator')}${initiatorSep}${initiator}`}
+                className="cxwb-stream-dot-pill"
+                data-testid={streamLabel ? 'workbench-stream-chip' : undefined}
+                data-status={streamStatus ?? undefined}
+                role="status"
+                aria-live="polite"
+                aria-label={[running ? t('workbench.session.status.running') : null, streamLabel].filter(Boolean).join(' · ')}
               >
-                <span className="cxwb-meta-chip-key">{t('workbench.session.initiator')}{initiatorSep}</span>
-                <span className="cxwb-meta-chip-val">{clip(initiator, 40)}</span>
+                <span
+                  className={`cx-dot ${streamLabel ? streamDotClass : 'cx-dot--live'}`}
+                  data-testid={running ? 'workbench-working-indicator' : undefined}
+                  aria-hidden="true"
+                />
               </span>
-            ) : null}
-            {pending > 0 ? (
-              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
-                {t('workbench.approval.pendingCount', { count: pending })}
-              </span>
-            ) : null}
-          </div>
-        </div>
-        <div className="cxwb-center-tools">
-          {running ? (
-            <span className="cxwb-working" data-testid="workbench-working-indicator" aria-live="polite">
-              <LoadingOutlined aria-hidden />
-              {t('workbench.session.status.running')}
-            </span>
+            </Tooltip>
           ) : null}
-          {onOpenInspector ? (
-            <Button
-              size="small"
-              className="cxwb-toggle"
-              data-testid="workbench-center-inspector-toggle"
-              aria-label={t('workbench.layout.inspector')}
-              title={t('workbench.layout.inspector')}
-              icon={<EyeOutlined aria-hidden />}
-              onClick={onOpenInspector}
+          {isEphemeralActive ? (
+            <span
+              className="cx-chip cxwb-meta-chip cxwb-meta-chip--incognito"
+              data-testid="workbench-center-ephemeral-chip"
             >
-              <span className="cxwb-toggle-label">{t('workbench.layout.inspector')}</span>
-            </Button>
+              <EyeInvisibleOutlined aria-hidden="true" style={{ marginInlineEnd: 4 }} />
+              {isEn ? 'Incognito · Zero persistence' : '无痕模式 · 零持久化'}
+            </span>
+          ) : pending.length > 0 ? (
+            <button
+              type="button"
+              className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn"
+              data-testid="workbench-pending-jump"
+              title={t('workbench.inspector.jumpTimeline')}
+              onClick={() => {
+                if (timelineContainerRef.current) focusApprovalDom(pending[0].approvalKey, timelineContainerRef.current);
+              }}
+            >
+              {t('workbench.approval.pendingCount', { count: pending.length })}
+            </button>
           ) : null}
         </div>
+
+        <div className="cxwb-center-tools">
+          {!isEphemeralActive && sessionKey ? (
+            <SessionModelSelector
+              sessionId={sessionKey}
+              employeeId={employeeDraft?.employeeId ?? null}
+              disabled={running}
+              size="small"
+              placement="bottom"
+            />
+          ) : null}
+
+          <Popover
+            open={config.open}
+            onOpenChange={setConfigPopoverOpen}
+            afterOpenChange={config.afterOpenChange}
+            trigger="click"
+            placement="bottom"
+            content={sessionConfigContent}
+          >
+            <Button
+              {...config.triggerProps}
+              size="small"
+              type="text"
+              className="cxwb-header-icon-btn"
+              icon={<SettingOutlined aria-hidden />}
+              title={t('nav.settings')}
+              aria-label={t('nav.settings')}
+              aria-expanded={config.open}
+              aria-haspopup="dialog"
+              data-testid="workbench-config-popover-btn"
+            />
+          </Popover>
+
+          {!isEphemeralActive && sessionKey ? (
+            <WorkbenchSessionToolbar
+              inlineTrigger
+              sessionId={sessionKey}
+              detail={detail}
+              running={running}
+              employeeId={employeeDraft?.employeeId ?? null}
+              onSelectSession={onSelectSession}
+              onSessionsChanged={onSessionsChanged}
+              crystallizeOpen={crystallizeOpen}
+              onCrystallizeOpenChange={setCrystallizeOpen}
+              traceOpen={traceOpen}
+              onTraceOpenChange={setTraceOpen}
+              compactionPreviewOpen={compactionPreviewOpen}
+              onCompactionPreviewOpenChange={setCompactionPreviewOpen}
+              profilerOpen={profilerOpen}
+              onProfilerOpenChange={setProfilerOpen}
+              splitCompareActive={splitCompareActive}
+              onToggleSplitCompare={onToggleSplitCompare}
+            />
+          ) : null}
+
+          {handleInspectorClick ? (
+            <Tooltip title={t('workbench.layout.inspector')}>
+              <Button
+                size="small"
+                type="text"
+                className={`cxwb-header-icon-btn cxwb-toggle${inspectorOpen ? ' is-active' : ''}`}
+                id="wb-center-inspector-toggle"
+                data-testid="workbench-center-inspector-toggle"
+                aria-label={t('workbench.layout.inspector')}
+                aria-pressed={inspectorOpen}
+                icon={<LayoutOutlined aria-hidden />}
+                onClick={handleInspectorClick}
+              />
+            </Tooltip>
+          ) : null}
+        </div>
+        {!isEphemeralActive && running && live ? (
+          <span
+            className="acf-shimmer-bar acf-shimmer-bar--sm acf-shimmer-bar--info"
+            data-testid="workbench-live-shimmer"
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              borderRadius: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        ) : null}
       </div>
+
+      {isEphemeralActive ? (
+        <CenterOptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <div
+              className="cxwb-active-ephemeral-bar"
+              data-testid="workbench-persona-ephemeral-strip"
+              data-active-preset={effectivePersona?.activePreset?.id ?? undefined}
+              data-ephemeral-default={ephemeralByDefault ? 'true' : 'false'}
+            >
+              {ephemeralBanner}
+            </div>
+          </Suspense>
+        </CenterOptionalWidgetBoundary>
+      ) : null}
 
       <div
         id="wb-ux-center-timeline"
+        ref={timelineContainerRef}
         className="cxwb-center-scroll v4-col-scroll wb-ux-center-timeline"
         data-testid="workbench-center-timeline"
         tabIndex={-1}
       >
-        {detail ? <EmployeeLocalFileAccess sessionId={sessionKey} kind={detail.kind} status={detail.status} /> : null}
-        {detail ? (
-          <WorkbenchTimeline
-            detail={detail}
-            live={live}
-            actingKey={actingKey}
-            sessionAutoGrant={sessionAutoGrant}
-            onDisableAutoGrant={onDisableAutoGrant}
-            hideError={hideError}
-            onDecide={onDecide}
-            onRetry={onRetry}
-          />
-        ) : detailError != null ? (
+        {isEphemeralActive ? (
           <div
-            className="cxwb-center-error"
-            data-testid="workbench-detail-error"
-            aria-busy={detailRetrying || undefined}
-            style={{ paddingTop: 8 }}
+            className="cxwb-timeline wb-ux-timeline"
+            data-testid="workbench-ephemeral-timeline"
+            style={{ padding: '16px 20px' }}
           >
-            <StateError
-              error={detailError}
-              title={t('workbench.session.detailLoadFail')}
-              onRetry={onRetryDetail}
-            />
-            {detailRetrying ? (
+            {ephemeralTurns.length === 0 ? (
               <div
-                className="cxwb-center-loading cxwb-center-retrying"
-                role="status"
-                aria-live="polite"
-                data-testid="workbench-detail-retrying"
+                data-testid="workbench-ephemeral-empty"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  padding: '40px 16px',
+                  color: 'var(--acf-color-text-secondary)',
+                  textAlign: 'center',
+                }}
               >
-                <Spin size="small" />
-                <span>{t('workbench.session.detailRetrying')}</span>
+                <EyeInvisibleOutlined style={{ fontSize: 22 }} aria-hidden="true" />
+                <div style={{ fontWeight: 600, color: 'var(--acf-color-text)' }}>
+                  {isEn ? 'Zero-Persistence Incognito Mode' : '零持久化无痕会话'}
+                </div>
+                <div style={{ maxWidth: 440, fontSize: 13 }}>
+                  {isEn
+                    ? 'Messages stay strictly in ephemeral memory and are never written to PostgreSQL or knowledge memory. Promote or wipe at any time.'
+                    : '对话正文仅驻留服务端内存，绝不写入数据库或知识记忆；可随时转正为正式会话或立即零化擦除。'}
+                </div>
               </div>
-            ) : null}
+            ) : (
+              <div className="cxwb-timeline-flow">
+                {ephemeralTurns.map((turn) => {
+                  const isUser = turn.role === 'user';
+                  return (
+                    <div
+                      key={`ephemeral-${turn.seq}-${turn.role}`}
+                      data-testid="workbench-ephemeral-turn"
+                      data-role={turn.role}
+                      className={`cxwb-msg ${isUser ? 'cxwb-msg--user' : 'cxwb-msg--assistant'}`}
+                    >
+                      <span className="cxwb-msg-avatar" aria-hidden="true">
+                        {isUser ? <UserOutlined /> : <ThunderboltOutlined />}
+                      </span>
+                      <div className="cxwb-msg-main">
+                        <div className="cxwb-msg-head">
+                          <span className="cxwb-msg-role">
+                            {isUser ? t('workbench.role.user') : t('workbench.role.assistant')}
+                          </span>
+                          <span className="cxwb-msg-time">{formatTime(turn.createdAt)}</span>
+                        </div>
+                        <div className="cxwb-msg-body">
+                          <MarkdownView source={turn.content} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {ephemeralSending ? (
+                  <div className="cxwb-msg cxwb-msg--assistant" role="status" aria-live="polite">
+                    <span className="cxwb-msg-avatar" aria-hidden="true">
+                      <LoadingOutlined />
+                    </span>
+                    <div className="cxwb-msg-main">
+                      <span className="cxwb-msg-time">
+                        {isEn ? 'Generating incognito reply…' : '正在生成无痕回复…'}
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
           </div>
         ) : (
-          <div className="cxwb-center-loading" role="status" aria-live="polite">
-            <Spin size="small" />
-          </div>
+          <>
+            {detail ? <EmployeeLocalFileAccess sessionId={sessionKey} kind={detail.kind} status={detail.status} /> : null}
+            {detail ? (
+              <>
+                <CenterOptionalWidgetBoundary>
+                  <Suspense fallback={null}>
+                    <WorkbenchConnectionBanner
+                      state={
+                        running &&
+                        !sessionTerminal &&
+                        (streamStatus === 'polling' || streamStatus === 'reconnecting')
+                          ? streamStatus
+                          : 'live'
+                      }
+                      reconnecting={detailRetrying}
+                      onReconnect={onReconnectStream ?? onRetryDetail}
+                    />
+                  </Suspense>
+                </CenterOptionalWidgetBoundary>
+                <WorkbenchTimeline
+                  detail={detail}
+                  live={live}
+                  running={running}
+                  actingKey={actingKey}
+                  sessionAutoGrant={sessionAutoGrant}
+                  onDisableAutoGrant={onDisableAutoGrant}
+                  hideError={hideError}
+                  onDecide={onDecide}
+                  onRetry={onRetry}
+                  onQuote={handleTimelineQuote}
+                  onAskUserAnswered={onAskUserAnswered}
+                  onSelectSession={
+                    onSelectSession ? (sid) => onSelectSession(sid) : undefined
+                  }
+                  pendingJumpStepSeq={pendingJumpStepSeq}
+                  onJumpStepConsumed={onJumpStepConsumed}
+                  onUserMessageForked={handleUserMessageForked}
+                  onOpenCompactionPreview={handleOpenCompactionPreview}
+                />
+              </>
+            ) : detailError != null ? (
+              <div
+                className="cxwb-center-error"
+                data-testid="workbench-detail-error"
+                aria-busy={detailRetrying || undefined}
+                style={{ paddingTop: 8 }}
+              >
+                <StateError
+                  error={detailError}
+                  title={t('workbench.session.detailLoadFail')}
+                  onRetry={onRetryDetail}
+                />
+                {detailRetrying ? (
+                  <div
+                    className="cxwb-center-loading cxwb-center-retrying"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="workbench-detail-retrying"
+                  >
+                    <Spin size="small" />
+                    <span>{t('workbench.session.detailRetrying')}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div
+                className="cxwb-center-loading cxwb-center-loading--skeleton"
+                role="status"
+                aria-live="polite"
+                data-testid="workbench-detail-loading"
+              >
+                <PageSkeleton variant="timeline" />
+              </div>
+            )}
+          </>
         )}
       </div>
+
+      <CenterOptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <SelectionQuotePopover
+            containerRef={timelineContainerRef}
+            disabled={isEphemeralActive || !detail}
+            onQuoteToComposer={handleSelectionQuote}
+            onAskBtw={handleSelectionAskBtw}
+          />
+        </Suspense>
+      </CenterOptionalWidgetBoundary>
 
       {composer('workbench-composer-dock', false)}
     </div>

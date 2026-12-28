@@ -100,7 +100,7 @@ function DirectoryRow({
         alignItems: 'center',
         gap: 12,
         padding: '10px 0',
-        borderBottom: '1px solid var(--border-subtle, #f0f0f0)',
+        borderBottom: '1px solid var(--acf-color-border)',
       }}
     >
       <Avatar src={item.avatar ?? undefined} size={40}>
@@ -108,7 +108,7 @@ function DirectoryRow({
       </Avatar>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 600 }}>{item.name}</div>
-        <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)' }}>
+        <div style={{ fontSize: 12, color: 'var(--acf-color-text-secondary)' }}>
           {item.title ? <span>{item.title} · </span> : null}
           <span>
             {t('workbench.employees.capabilities', {
@@ -167,18 +167,18 @@ function MyRequestRow({
         alignItems: 'flex-start',
         gap: 8,
         padding: '6px 0',
-        borderBottom: '1px solid var(--border-subtle, #f0f0f0)',
+        borderBottom: '1px solid var(--acf-color-border)',
       }}
     >
       <div style={{ flex: 1, minWidth: 0 }}>
         <div>{item.employeeName}</div>
-        <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)' }}>
+        <div style={{ fontSize: 12, color: 'var(--acf-color-text-secondary)' }}>
           {formatDateTime(item.requestedAt)}
         </div>
         {item.decisionNote ? (
           <div
             data-testid="employee-directory-my-request-note"
-            style={{ fontSize: 12, color: 'var(--text-secondary, #888)' }}
+            style={{ fontSize: 12, color: 'var(--acf-color-text-secondary)' }}
           >
             {t('workbench.employeeDiscover.decisionNote', { note: item.decisionNote })}
           </div>
@@ -697,7 +697,7 @@ export default function EmployeeDirectoryDrawer({
           style={{
             marginTop: 24,
             paddingTop: 12,
-            borderTop: '1px solid var(--border-color, #e5e5e5)',
+            borderTop: '1px solid var(--acf-color-border)',
           }}
         >
           <div className="cxwb-group-label" style={{ marginBottom: 8 }}>

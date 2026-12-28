@@ -36,7 +36,15 @@ live("AgentController 恢复契约 · 真 BullMQ", () => {
   // 只替换会话/审批库。入队和响应走真实控制器，job 的 waiting/active/completed 转换走 Redis Lua。
   function fixture() {
     const id = randomUUID();
-    const session = { id, status: "waiting_input", totalSteps: 3 };
+    // 归属列与生产同形（agent.controller.create 写 `user:<username>`）：
+    // 控制器在 grant 前先过归属校验，fixture 缺 createdBy 会被判「非本人」，
+    // 与「会话不存在」同形 404，本用例测的恢复契约就再也走不到。
+    const session = {
+      id,
+      status: "waiting_input",
+      totalSteps: 3,
+      createdBy: "user:admin",
+    };
     const controller = new AgentController(
       {
         requireById: async () => ({ ...session }),

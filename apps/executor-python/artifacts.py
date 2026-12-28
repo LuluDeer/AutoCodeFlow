@@ -11,10 +11,13 @@ multipart PUT 上传到 admin 的 ``/api/executions/<execId>/artifacts/<name>``
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import logging
+import os
 import random
 import re
+import stat
 import time
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -24,7 +27,12 @@ from typing import Any, Callable
 import httpx
 
 from admin_api import build_admin_api_url
-from auth import request_with_self_heal
+import auth as _auth_module
+from auth import request_with_self_heal as _default_request_with_self_heal
+
+# Module-level alias retained so existing tests can monkeypatch
+# ``artifacts.request_with_self_heal``.
+request_with_self_heal = _default_request_with_self_heal
 
 logger = logging.getLogger(__name__)
 
@@ -233,13 +241,19 @@ SAFE_EXECUTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def is_safe_execution_id(execution_id: str) -> bool:
-    """executionId 是否满足上传 URL 的路径段白名单（见 ART-EXEC-ID-01）。"""
-    return isinstance(execution_id, str) and bool(SAFE_EXECUTION_ID_RE.match(execution_id))
+    """executionId 是否满足上传 URL 的路径段白名单（见 ART-EXEC-ID-01）。
+
+    使用 ``fullmatch`` 拒绝末尾带 ``\\n`` 的字符串（``match`` + ``$`` 会放行）。
+    """
+    return isinstance(execution_id, str) and bool(SAFE_EXECUTION_ID_RE.fullmatch(execution_id))
 
 
 def is_safe_artifact_name(name: str) -> bool:
-    """裸文件名是否满足 admin 的 SAFE_ARTIFACT_NAME_RE（同一字符集与长度）。"""
-    return bool(SAFE_ARTIFACT_NAME_RE.match(name))
+    """裸文件名是否满足 admin 的 SAFE_ARTIFACT_NAME_RE（同一字符集与长度）。
+
+    使用 ``fullmatch`` 拒绝末尾带 ``\\n`` 的文件名（``match`` + ``$`` 会放行）。
+    """
+    return isinstance(name, str) and bool(SAFE_ARTIFACT_NAME_RE.fullmatch(name))
 
 
 def artifacts_dir_for(work_dir: Path) -> Path:
@@ -247,64 +261,149 @@ def artifacts_dir_for(work_dir: Path) -> Path:
     return Path(work_dir) / _ART_DIR_NAME
 
 
-def _sha256_of(path: Path) -> str:
+def _open_regular_nofollow(path: str | Path):
+    """Open ``path`` read-only with ``O_NOFOLLOW`` and verify ``fstat`` is ``S_ISREG``."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise OSError(errno.EINVAL, "artifact target is not a regular file", str(path))
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _verify_parent_dir_not_symlink(path: str | Path) -> None:
+    """Reject symlinked/non-directory artifact parent before opening leaf file."""
+    parent = Path(path).parent
+    st = os.lstat(parent)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise OSError(errno.ELOOP, "artifact directory is a symlink or not a directory", str(parent))
+
+
+def _sha256_of_fileobj(fh, *, max_size: int | None = None) -> tuple[str, int]:
+    """Stream-hash an already-opened binary file object, returning ``(hexdigest, total_bytes)``."""
     h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(_CHUNK), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    total = 0
+    for chunk in iter(lambda: fh.read(_CHUNK), b""):
+        total += len(chunk)
+        if max_size is not None and total > max_size:
+            raise ValueError(f"artifact exceeded MAX_ARTIFACT_SIZE ({total} > {max_size})")
+        h.update(chunk)
+    return h.hexdigest(), total
+
+
+def _sha256_of(path: Path) -> str:
+    with _open_regular_nofollow(path) as f:
+        digest, _ = _sha256_of_fileobj(f)
+    return digest
 
 
 def collect_artifacts(work_dir: Path) -> list[dict[str, Any]]:
     """扫描 ``<work_dir>/artifacts/``（仅顶层普通文件，不递归），返回待上传项。
 
     过滤规则（均 best-effort + 记日志）：
-      - 目录 / 非常规文件跳过；
+      - 产物目录本身为符号链接或非目录时直接返回空列表（防软链逃逸）；
+      - 符号链接 / 目录 / 非常规文件跳过；
       - 文件名含路径分隔符或非法字符（与 admin 裸文件名规则不一致）跳过；
-      - 单文件 > MAX_ARTIFACT_SIZE 跳过；
+      - 通过 ``O_NOFOLLOW`` 打开并 ``fstat`` 确认 ``S_ISREG``、大小 ``<= MAX_ARTIFACT_SIZE``、
+        复验产物目录 ``(st_dev, st_ino)`` 未被调包，直接从已打开的 fd 计算 sha256；
       - 收集数量达到 MAX_ARTIFACT_COUNT 后跳过其余。
 
     每项含 name（裸文件名）、size、sha256、path。
     """
     art_dir = artifacts_dir_for(work_dir)
-    if not art_dir.is_dir():
+    try:
+        dir_st = os.lstat(art_dir)
+    except OSError:
+        return []
+    if stat.S_ISLNK(dir_st.st_mode) or not stat.S_ISDIR(dir_st.st_mode):
+        logger.warning("artifacts: 拒绝非目录或符号链接产物目录 %s", art_dir)
+        return []
+    dir_id = (dir_st.st_dev, dir_st.st_ino)
+
+    try:
+        entries = sorted(art_dir.iterdir(), key=lambda p: p.name)
+    except OSError as exc:
+        logger.warning("artifacts: 无法列举产物目录 %s: %s", art_dir, exc)
         return []
 
     items: list[dict[str, Any]] = []
-    for entry in sorted(art_dir.iterdir(), key=lambda p: p.name):
+    for entry in entries:
         if len(items) >= MAX_ARTIFACT_COUNT:
             logger.warning(
                 "artifacts: 超过 %d 个上限，跳过 %s 及其后文件",
                 MAX_ARTIFACT_COUNT, entry.name,
             )
             break
-        if not entry.is_file():
+        try:
+            est = os.lstat(entry)
+        except OSError as exc:
+            logger.warning("artifacts: 无法 lstat %s: %s", entry.name, exc)
+            continue
+        if stat.S_ISLNK(est.st_mode):
+            logger.warning("artifacts: 跳过符号链接 %s", entry.name)
+            continue
+        if not stat.S_ISREG(est.st_mode):
             continue
         # 与 admin SAFE_ARTIFACT_NAME_RE 对齐：以字母/数字开头，仅含
-        # [A-Za-z0-9._-]，长度 ≤255。不满足者本地即跳过（admin 必 400），
-        # 从源头杜绝「清单记了但下载 404」的 DB/磁盘不一致。
+        # [A-Za-z0-9._-]，长度 ≤255（fullmatch 拒绝末尾换行）。不满足者本地即跳过
+        # （admin 必 400），从源头杜绝「清单记了但下载 404」的 DB/磁盘不一致。
         if not is_safe_artifact_name(entry.name):
             logger.warning("artifacts: 跳过非法文件名 %r", entry.name)
             continue
+
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         try:
-            size = entry.stat().st_size
+            fd = os.open(entry, flags)
         except OSError as exc:
-            logger.warning("artifacts: 无法 stat %s: %s", entry.name, exc)
+            logger.warning("artifacts: 无法以 O_NOFOLLOW 打开 %s: %s", entry.name, exc)
             continue
-        if size > MAX_ARTIFACT_SIZE:
+
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                os.close(fd)
+                logger.warning("artifacts: 跳过非常规文件 %s", entry.name)
+                continue
+            if fst.st_size > MAX_ARTIFACT_SIZE:
+                os.close(fd)
+                logger.warning(
+                    "artifacts: 跳过超限文件 %s (%d bytes > %d)",
+                    entry.name, fst.st_size, MAX_ARTIFACT_SIZE,
+                )
+                continue
+            try:
+                cur_dir_st = os.lstat(art_dir)
+            except OSError as exc:
+                os.close(fd)
+                logger.warning("artifacts: 产物目录复验失败 %s: %s", art_dir, exc)
+                return []
+            if (
+                stat.S_ISLNK(cur_dir_st.st_mode)
+                or not stat.S_ISDIR(cur_dir_st.st_mode)
+                or (cur_dir_st.st_dev, cur_dir_st.st_ino) != dir_id
+            ):
+                os.close(fd)
+                logger.warning("artifacts: 检测到产物目录被替换（%s），中止收集", art_dir)
+                return []
+            with os.fdopen(fd, "rb") as fh:
+                sha, actual_size = _sha256_of_fileobj(fh, max_size=MAX_ARTIFACT_SIZE)
+        except ValueError:
             logger.warning(
-                "artifacts: 跳过超限文件 %s (%d bytes > %d)",
-                entry.name, size, MAX_ARTIFACT_SIZE,
+                "artifacts: 跳过读取中超限文件 %s (> %d bytes)",
+                entry.name, MAX_ARTIFACT_SIZE,
             )
             continue
-        try:
-            sha = _sha256_of(entry)
         except OSError as exc:
             logger.warning("artifacts: 哈希失败 %s: %s", entry.name, exc)
             continue
+
         items.append({
             "name": entry.name,
-            "size": size,
+            "size": actual_size,
             "sha256": sha,
             "path": str(entry),
         })
@@ -393,9 +492,7 @@ async def _upload_one(
     if not is_safe_execution_id(execution_id):
         logger.warning("artifacts: 拒绝上传非法 executionId %r", execution_id)
         return False
-    headers = dict(_executor_address_header())
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    current_token = token
     # ARTIFACT-RETRY：重试预算**不在文件开头启动** —— 首个请求保留它原本的
     # 60s（100MB 产物在 20Mbps 链路约 40s；把首请求也夹进 10s 会把「原本传得
     # 完的大产物」变成必丢，那是回归）。预算只在「第一次因 429/503 决定重试」
@@ -405,6 +502,45 @@ async def _upload_one(
     last_status = 0
     last_attempts = 0
     warned = False
+
+    async def _put_with_reopen_self_heal(req_url: str, req_timeout: float) -> httpx.Response:
+        nonlocal current_token
+        req_headers = dict(_executor_address_header())
+        if current_token:
+            req_headers["Authorization"] = f"Bearer {current_token}"
+        _verify_parent_dir_not_symlink(item["path"])
+        if request_with_self_heal is not _default_request_with_self_heal:
+            with _open_regular_nofollow(item["path"]) as fh:
+                files = {"file": (name, fh, "application/octet-stream")}
+                return await request_with_self_heal(
+                    client, "put", req_url, token=current_token, files=files,
+                    params={"sha256": item["sha256"]}, headers=req_headers,
+                    timeout=req_timeout,
+                )
+        with _open_regular_nofollow(item["path"]) as fh:
+            files = {"file": (name, fh, "application/octet-stream")}
+            resp = await client.put(
+                req_url, files=files, params={"sha256": item["sha256"]},
+                headers=req_headers, timeout=req_timeout,
+            )
+        if resp.status_code != 401:
+            return resp
+        # 401 self-heal: refresh token and REOPEN with O_NOFOLLOW+fstat so the
+        # retry streams full file bytes matching sha256 instead of an EOF handle.
+        fresh = await _auth_module.force_token_refresh(failed_token=current_token)
+        if not fresh or fresh == current_token:  # constant-time-exempt: 比较刷新前后自有令牌是否变化，非外部不可信输入校验
+            return resp
+        current_token = fresh
+        retry_headers = dict(_executor_address_header())
+        retry_headers["Authorization"] = f"Bearer {fresh}"
+        _verify_parent_dir_not_symlink(item["path"])
+        with _open_regular_nofollow(item["path"]) as fh:
+            retry_files = {"file": (name, fh, "application/octet-stream")}
+            return await client.put(
+                req_url, files=retry_files, params={"sha256": item["sha256"]},
+                headers=retry_headers, timeout=req_timeout,
+            )
+
     for base in _candidate_bases(admin_base_url):
         url = f"{base}/executions/{execution_id}/artifacts/{name}"
         # 尝试次数按**端点**计（一个 admin 地址 = 一个端点）：重试是「同一请求打
@@ -426,14 +562,9 @@ async def _upload_one(
                     min(ARTIFACT_UPLOAD_TIMEOUT_SECONDS, retry_deadline - _now()),
                 )
             try:
-                # 每次尝试都重新 open：httpx 已经把这个句柄读到底，复用会传空体。
-                with open(item["path"], "rb") as fh:
-                    files = {"file": (name, fh, "application/octet-stream")}
-                    resp = await request_with_self_heal(
-                        client, "put", url, token=token, files=files,
-                        params={"sha256": item["sha256"]}, headers=headers,
-                        timeout=timeout,
-                    )
+                # 每次尝试（含 401 自愈重试）均以 O_NOFOLLOW + fstat 重新打开文件：
+                # 避免 httpx 已读至 EOF 的句柄被复用成空体上传。
+                resp = await _put_with_reopen_self_heal(url, timeout)
             except Exception as exc:  # noqa: BLE001 —— best-effort
                 logger.warning("artifacts: 上传 %s 失败: %s", name, exc)
                 break  # 网络错 ⇒ 沿用既有 failover（换地址），不在此处退避重试

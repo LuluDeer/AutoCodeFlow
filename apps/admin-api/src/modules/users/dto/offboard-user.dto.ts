@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsOptional, IsString, MaxLength } from "class-validator";
+import { OffboardingReportSummaryDto } from "../offboarding/dto/offboarding-report.dto";
 
 /**
  * 员工离职治理 v1（R346）请求契约。
@@ -37,4 +38,15 @@ export class UserOffboardResponseDto {
 
   @ApiProperty({ description: "本次关闭的 active/idle 员工线程数" })
   threadsClosed: number;
+
+  @ApiPropertyOptional({
+    description: "本次写入的交接报告 id（uuid），失败/旧口径时缺席",
+  })
+  reportId?: string;
+
+  @ApiPropertyOptional({
+    type: OffboardingReportSummaryDto,
+    description: "结构化交接清单（各类资产真实回收计数 + 人工跟进项）",
+  })
+  summary?: OffboardingReportSummaryDto;
 }

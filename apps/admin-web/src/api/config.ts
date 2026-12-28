@@ -35,7 +35,16 @@ export interface UpsertConfigPayload {
   description?: string;
   valueType?: 'string' | 'number' | 'boolean' | 'json';
   isSecret?: boolean;
-  tag?: string;
+}
+
+function pickUpsertConfigPayload(data: UpsertConfigPayload): UpsertConfigPayload {
+  return {
+    key: data.key,
+    value: data.value,
+    ...(data.description != null ? { description: data.description } : {}),
+    ...(data.valueType != null ? { valueType: data.valueType } : {}),
+    ...(data.isSecret != null ? { isSecret: data.isSecret } : {}),
+  };
 }
 
 export const configApi = {
@@ -48,10 +57,10 @@ export const configApi = {
     client.get<SystemConfig>(`/config/${encodeURIComponent(key)}`),
 
   upsert: (data: UpsertConfigPayload) =>
-    client.put<SystemConfig>('/config', data),
+    client.put<SystemConfig>('/config', pickUpsertConfigPayload(data)),
 
   batchUpsert: (items: UpsertConfigPayload[]) =>
-    client.post<SystemConfig[]>('/config/batch', items),
+    client.post<SystemConfig[]>('/config/batch', items.map(pickUpsertConfigPayload)),
 
   remove: (key: string) =>
     client.delete(`/config/${encodeURIComponent(key)}`),

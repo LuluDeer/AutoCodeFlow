@@ -65,11 +65,15 @@ modules/orchestration/
 ## 关键机制
 
 - **状态机只在一处**：`created → queued → running → 终态`（以及 `blocked`/`escalated`）。所有迁移都是**条件写**（带状态或 fencing 谓词），命中 0 行即让位，绝不整行覆盖；`resume`/`retry`/`recover` 再次 `start` 时复用同 `(node_run_id, attempt)` 的 `agent_run`、同一 `employee_node` 绑定与同一 `node.start` span（否则撞唯一键）。
+- **`created → queued` 由谁推**：唯一的状态机入口仍是 `NodeRuntimeService.claim`（条件写 + 租约），仓内有两个调用方——HTTP `POST /orchestration-node-runs/:id/claim` 与**节点 claim 推进器**（`dispatch/orchestration-run-promoter.service.ts`，每 30s 推根节点，kill-switch `orchestration.promoter.enabled` **默认关**）。
+  **run 停在 `created` 是正确状态**：`orchestration_run.state` 的 CHECK 里没有 `queued`，且 dispatch 候选集要求 `run.state IN ('created','running')`——把 run 改成别的状态会让它下面的节点**永久派不出去**。推进器因此只写 `node_run`，绝不写 run。
 - **派发 worker**：每分钟扫 `node_run.state='queued'` 且 `run.state IN ('created','running')`，按 `input_snapshot.workItemId` → 根节点回退 `run.root_work_item_id`、`assignedEmployeeId` → `node.config.employeeId` 派生 start 入参；缺前置条件记 skipped、坏节点不中断整批、不自动改终态。
+  预算不可用分**两种**处理：还没预留 ⇒ 写 `result.dispatch.budget.deferCount` 并进退避（退避谓词在候选 SQL 里，未到点的节点不进候选集，这是「退出队首」的本体）；耗尽 / 分配行不存在 ⇒ `blocked` + `sla_at` + 一条 `decision` span（`payload.event='node.budget_unavailable'`）。每拍的 skipped 归一成闭集 reason code 打一行 warn（`failed` 与 `skipped` 分开计数）。
 - **真传输（P4-D T1）**：`start` 成功后才调用 `ORCH_NODE_TRANSPORT.dispatchAgentNode`——建 `employee_run` 会话与 `agent_thread` 锚点（capabilities = 版本能力 ∩ grant 快照）、条件绑定 `agent_run.session_id/thread_id`、经 `AgentEventStreamService` 入队后快返回；LLM 在 `AgentProcessor` 中跑。会话终态由 `AgentNodeCompletionService` 幂等回写（`agent_run` + `node_run` + 检查点 + `node.end` span + 预算 settle/release + 租约释放），审批等待写 `await_approval` 且保持节点 running；reconciler 兜底钩子丢失并续租。
 - **锁序（实测钉住）**：所有写 `orchestration_run` 的路径统一「先节点行后 run 行」。反序会与 pause 构成 AB/BA 死锁——`test/orchestration-lock-order` 用行锁门控真的抓到过 40P01，改成统一锁序后 0 死锁。
 - **预算与租约**：节点切片在 fork 时预留、pause/cancel 释放、succeeded 结算；孤儿预留与持有者已终态的租约由定时 sweep 回收（grace 可配）。
 - **trace**（ADR-052）：`trace_id` 与 ADR-048 `correlation_id` 对齐；span 不写敏感 payload，写者幂等（同 spanId 不重复）。
+  `node.start.parentSpanId` 挂**上游节点的 `node.end`**（不是 `graph.start`：后者已用 `node_run_id` 锚定根节点，都挂它会令同 run 内节点成为并列兄弟、DAG 形状丢失）；多前驱主因取 `(nodeId, nodeRunId, attempt)` 稳定序首条，其余进 `payload.causal.upstreamSpanIds`；根节点回落 `graph.start`，两者皆无则 `null` + `causalSource="none"`。
 
 ## 迁移与门禁
 

@@ -356,6 +356,8 @@ describe("ExecutorAwareThrottlerGuard — SEC-THROTTLE-BUCKET", () => {
       "/api/executors/register",
       "/api/executors/heartbeat",
       "/api/executors/pull",
+      // W40-9：pull 领取回执（W38-3）此前没有独立条目，被 /executors/pull 的 $ 挡住。
+      "/api/executors/pull/ack",
       "/api/executors/command-result",
       "/api/executors/offline",
       "/api/executors/token",
@@ -650,5 +652,48 @@ describe("ExecutorAwareThrottlerGuard — SEC-THROTTLE-BUCKET", () => {
     }
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  // ─── PULL-ACK（W40-9）：W38-3 的回执端点必须算机器面 ─────────────────────
+  //
+  // 缺陷形态：/executors/pull 的尾部锚定让 /executors/pull/ack 落回 IP 键。
+  // 多执行器同 NAT 出口时 ack 被叠加 429 ⇒ claimedAt / claimedAttemptSeq 不落库，
+  // stale 判定看不到「这台已领取」，重派与误判 FAILED 回到 W38-3 之前。
+  // 把白名单里新增的 pull/ack 那条正则删掉，下面第一条即红。
+  it("PULL-ACK：/api/executors/pull/ack 命中机器面白名单并按执行器地址分桶", async () => {
+    // 两种部署形态（req.path 是否带全局 api 前缀）都要命中。
+    expect(isExecutorMachinePath("/api/executors/pull/ack")).toBe(true);
+    expect(isExecutorMachinePath("/executors/pull/ack")).toBe(true);
+    expect(
+      await callTracker({
+        ip: "10.0.0.1",
+        path: "/api/executors/pull/ack",
+        headers: { "x-executor-address": "exec-a:8002" },
+      }),
+    ).toBe("executor:exec-a:8002");
+  });
+
+  it("PULL-ACK：同前缀与共享尾部的人操作面路由仍不命中（锚定不越界）", async () => {
+    for (const path of [
+      // 前缀不越界：pull/ack 的登记没有把同前缀的其它路径一并划进机器面。
+      "/api/executors/pullhistory",
+      "/api/executors/pull/ack/history",
+      // 人操作面共享同一个尾部段的那两条（JWT 可达），不得被连带覆盖。
+      "/api/tasks/executions/exec-1/logs",
+      "/api/tasks/executions/exec-1/artifacts/report.json",
+      "/api/auth/login",
+    ]) {
+      expect({ path, machine: isExecutorMachinePath(path) }).toEqual({
+        path,
+        machine: false,
+      });
+      expect(
+        await callTracker({
+          ip: "198.51.100.7",
+          path,
+          headers: { "x-executor-address": "evil:1" },
+        }),
+      ).toBe("198.51.100.7");
+    }
   });
 });

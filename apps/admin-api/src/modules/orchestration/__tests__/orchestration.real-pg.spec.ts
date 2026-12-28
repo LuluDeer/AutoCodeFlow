@@ -29,6 +29,7 @@ import { CreateOrchestrationGraph1790000000243 } from "../../../migrations/17900
 import { CreateOrchestrationRun1790000000244 } from "../../../migrations/1790000000244-CreateOrchestrationRun";
 import { CreateAgentCheckpoint1790000000245 } from "../../../migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../../../migrations/1790000000246-CreateOrchestrationTraceSpan";
+import { AddOrchestrationEdgeMapping1790000000400 } from "../../../migrations/1790000000400-AddOrchestrationEdgeMapping";
 
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
@@ -425,11 +426,13 @@ beforeAll(async () => {
     entities: [],
     synchronize: false,
     installExtensions: false,
-    extra: { max: 4, options: `-c search_path=${SCHEMA},public` },
+    // 只给隔离 schema，不回落 public：down×2 幂等重放时未限定表名的
+    // `DROP TABLE IF EXISTS` 若落到 public 会误伤同名生产表（或撞上它的外键）。
+    extra: { max: 4, options: `-c search_path=${SCHEMA}` },
   }).initialize();
   qr = ds.createQueryRunner();
   await qr.connect();
-  await qr.query(`SET search_path TO "${SCHEMA}", public`);
+  await qr.query(`SET search_path TO "${SCHEMA}"`);
 
   // 245 的 merge_decision.decision_id 引用 employee_decision；只需 stub PK。
   await qr.query(`CREATE TABLE "employee_decision" ("id" uuid PRIMARY KEY)`);
@@ -448,6 +451,7 @@ beforeAll(async () => {
     new CreateOrchestrationRun1790000000244(),
     new CreateAgentCheckpoint1790000000245(),
     new CreateOrchestrationTraceSpan1790000000246(),
+    new AddOrchestrationEdgeMapping1790000000400(),
   ];
   for (const migration of migrations) await migration.up(qr);
 
@@ -534,6 +538,7 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
       new CreateOrchestrationRun1790000000244(),
       new CreateAgentCheckpoint1790000000245(),
       new CreateOrchestrationTraceSpan1790000000246(),
+      new AddOrchestrationEdgeMapping1790000000400(),
     ];
     for (const migration of migrations) {
       await migration.up(qr);

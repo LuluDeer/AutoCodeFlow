@@ -2,7 +2,7 @@
  * 工作台「方案卡锚点」· 真浏览器 e2e —— 现行唯一主路径（2026-12-01 单流程收口后）
  *
  * GCO 证伪判据（改写后）：
- *   「业务人员不填 cron / UUID / glue，只用一句业务语言 + 一个频率 chip，
+ *   「业务人员不填 cron / UUID / glue，只用一句业务语言 + 一个频率选择器，
  *     就能让方案卡锚点出现在检查面板，且页面全程不出现运行时术语。」
  *
  * ## 为什么不再是旧双轨链路
@@ -17,7 +17,7 @@
  *     单测直接渲染，页面零挂载。
  *
  * 因此本 spec 断言的是 `WorkbenchPage.handleSend` 这条真实用户路径：
- *   Composer(`workbench-composer-input`) + 频率 chip（`role=group`「执行频率」）
+ *   Composer(`workbench-composer-input`) + 频率选择器（`role=combobox`「执行频率」）
  *     → 发送(`workbench-send`)
  *     → 并行 POST /api/workbench/preview（方案卡锚点）与 POST /api/workbench/chat-sessions
  *     → 检查面板「说明」页签逐字回显 preview 返回的 cardHash / policyGeneration。
@@ -46,9 +46,9 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import {
+  selectWorkbenchCadence,
   sendWorkbenchGoal,
   waitForWorkbench,
-  waitForWorkbenchInspector,
   waitForWorkbenchSession,
 } from './workbench-legacy.helper';
 
@@ -61,6 +61,19 @@ const SESSION_ID = 'ses-e2e-preview-0001';
 const AT = '2026-11-30T01:00:00.000Z';
 /** 核心证伪词表：这些运行时术语不应出现在业务人员看到的工作台文本里。 */
 const RUNTIME_TERMS = ['cron', 'executor', 'uuid', 'glue', 'front-matter'];
+
+/**
+ * 现行工作台检查面板入口：WorkbenchPage.tsx:986 传 compactHeader，WorkbenchShell.tsx:403
+ * 不再渲染含旧 `workbench-inspector-toggle` 的顶栏；改由中栏会话头的「检查面板」按钮
+ * （WorkbenchCenter.tsx:956 `workbench-center-inspector-toggle`）按需展开
+ * （WorkbenchPage.tsx:488 handleToggleInspectorFromCenter：宽屏停靠第三栏，窄屏走抽屉）。
+ */
+async function openWorkbenchInspector(page: Page, timeout = 30_000): Promise<void> {
+  const inspector = page.getByTestId('workbench-inspector');
+  if (await inspector.isVisible().catch(() => false)) return;
+  await page.getByTestId('workbench-center-inspector-toggle').click({ timeout });
+  await expect(inspector, 'workbench inspector must be visible').toBeVisible({ timeout });
+}
 
 interface Check {
   field: string;
@@ -209,25 +222,6 @@ async function expectNoRuntimeTerms(page: Page, phase: string) {
 }
 
 /**
- * 选频率 chip（替代已下线的 legacy 频率下拉）。
- *
- * 破点：hero 大输入形态在 ≥1280px 宽度把 cadence chips 直接铺在页脚，窄屏则收在
- * 「更多选项」面板里（`workbench-composer-more`）。两种形态都走同一组
- * `role=group`「执行频率」按钮，所以这里先按可见性判断，再决定是否展开面板——
- * 不写死视口宽度，避免换个 viewport 就假红。
- */
-async function selectCadence(page: Page, label: string): Promise<void> {
-  const group = page.getByRole('group', { name: '执行频率' });
-  if ((await group.count()) === 0 || !(await group.first().isVisible())) {
-    await page.getByTestId('workbench-composer-more').click();
-  }
-  const chip = page.getByRole('group', { name: '执行频率' }).getByRole('button', { name: label, exact: true });
-  await expect(chip).toBeVisible();
-  await chip.click();
-  await expect(chip, 'cadence chip must reflect the selection').toHaveAttribute('aria-pressed', 'true');
-}
-
-/**
  * 业务语言 + 频率 → 方案卡锚点进检查面板；全程无运行时术语。
  *
  * 旧用例（旧双轨）：「业务语言 + monthly 得方案卡，确认落草稿并显示 slug」。
@@ -255,18 +249,18 @@ test('业务语言 + 每月：Composer 发送后方案卡锚点在检查面板�
 
   // 证伪核心①：发送前，业务字段里没有要求填任何运行时术语。
   await expectNoRuntimeTerms(page, '预览前');
-  // 业务语言入口是 Composer 的目标输入 + 执行频率 chip，不是 legacy 的 goal 输入框 + 下拉。
+  // 业务语言入口是 Composer 的目标输入 + 执行频率，不是 legacy 的 goal 输入框 + 下拉。
   await expect(page.getByTestId('workbench-composer-input')).toHaveAttribute('placeholder', /目标/);
   // 旧双轨入口已下线：反向断言（正向入口不存在任何生产渲染）。
   await expect(page.getByRole('button', { name: '预览方案' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '确认方案' })).toHaveCount(0);
 
-  await selectCadence(page, '每月');
+  await selectWorkbenchCadence(page, '每月');
   const { sessionId } = await sendWorkbenchGoal(page, GOAL);
   // 会话号必须来自传输层的 chat-sessions fixture，证明走的是现行主路径而非旧草稿会话。
   expect(sessionId).toBe(SESSION_ID);
   await expect.poll(() => chatCalls.length).toBe(1);
-  // 频率 chip 的选择必须一路带进会话上下文（不是只喂给 preview）。
+  // 选中的频率必须一路带进会话上下文（不是只喂给 preview）。
   expect(chatCalls[0]).toMatchObject({ prompt: GOAL, context: { cadence: 'monthly' } });
 
   // 方案卡锚点：preview 端点收到的是业务语言 + 选中频率，不是运行时参数。
@@ -278,7 +272,7 @@ test('业务语言 + 每月：Composer 发送后方案卡锚点在检查面板�
   await expectNoRuntimeTerms(page, '预览后');
 
   // 方案卡锚点在检查面板「说明」页签：cardHash 与策略代际逐字回显（截断/改写即红）。
-  await waitForWorkbenchInspector(page);
+  await openWorkbenchInspector(page);
   await page.getByRole('tab', { name: '说明' }).click();
   const verification = page.getByTestId('workbench-inspector-notes');
   await expect(verification).toContainText(CARD_HASH);
@@ -325,7 +319,7 @@ test('eligible=false 且存在 fail 核查项：页面不伪造确认/成功面�
   await page.goto('/workbench');
   await waitForWorkbench(page);
 
-  await selectCadence(page, '每月');
+  await selectWorkbenchCadence(page, '每月');
   await sendWorkbenchGoal(page, GOAL);
   await expect.poll(() => previewCalls.length).toBe(1);
   expect(previewCalls[0]).toMatchObject({ goal: GOAL, cadence: 'monthly' });
@@ -333,7 +327,7 @@ test('eligible=false 且存在 fail 核查项：页面不伪造确认/成功面�
 
   // 锚点仍在（fixture 的 cardHash 照常进检查面板），但**有锚点 ≠ 可执行**：
   // eligible=false 不得因此长出任何确认/成功面。
-  await waitForWorkbenchInspector(page);
+  await openWorkbenchInspector(page);
   await page.getByRole('tab', { name: '说明' }).click();
   await expect(page.getByTestId('workbench-inspector-notes')).toContainText(CARD_HASH);
 

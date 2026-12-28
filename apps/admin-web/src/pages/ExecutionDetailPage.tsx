@@ -1,11 +1,12 @@
 import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox, Tooltip, Empty } from 'antd';
 import { message } from '../utils/toast';
-import { ArrowLeftOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftOutlined, DiffOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { tasksApi } from '../api/tasks';
 import {
+  queryKeys,
   useExecutionDetail,
   useExecutionReport,
   useExecutionRetryChain,
@@ -38,6 +39,8 @@ import { buildRetryChain, nextPendingRetryAt, type RetryChainLink } from './retr
 // 失败诊断卡片与日志 Tab 内的失败卡片共用同一份 runbook 纯逻辑，避免两套建议动作漂移。
 // 页首失败诊断卡外提（本页 ceiling 已顶格，卡内自带状态但与本页数据流零耦合）
 import FailureDiagnosisCard from './executions/FailureDiagnosisCard';
+const ExecutionDiffDrawer = lazy(() => import('../components/executions/ExecutionDiffDrawer'));
+const ExecutionFailureTriagePanel = lazy(() => import('./executions/ExecutionFailureTriagePanel'));
 // 诊断口径（错误码/分类/原因/建议动作）外提成纯函数：外提卡片后行数降、分支没降，
 // 密度会被动上升，必须把分子（分支）也搬走。
 import { resolveDiagnosis } from './executions/diagnosis';
@@ -93,12 +96,15 @@ function ExecutionArtifactsPanel({ execId }: { execId: string }) {
 }
 
 export default function ExecutionDetailPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色/边框走 antd token，暗色主题自适应。
   const { token: antdToken } = theme.useToken();
   const statusMap = STATUS_MAP(t);
   const { taskId, execId } = useParams<{ taskId: string; execId: string }>();
   const nav = useNavigate();
+  const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+  const [diffBaseId, setDiffBaseId] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   // P1-26：重新触发确认 Modal 可见性
   const [retriggerOpen, setRetriggerOpen] = useState(false);
@@ -131,7 +137,12 @@ export default function ExecutionDetailPage() {
 
   // ===== UI-05: 重试链数据（CORE-02 语义原样迁移，Card 移入「重试链」Tab）=====
   // FEAT-17: 两个 Query 由 React Query 管理，切页/卸载共享 AbortSignal 取消底层请求。
-  const { taskData, siblings, retryPanelLoadError, retryPanelRetry } = useRetryPanelData(taskId, useTaskDetail, useExecutionRetryChain); // R169：次查询 error 此前无人解构
+  // P1-5：仅在需要重试链的 Tab（retry / report）启用 useExecutionRetryChain，避免默认 logs Tab 闲拉。
+  const reportTabActive = activeTab === 'report';
+  const needRetryChain = activeTab === 'retry' || reportTabActive;
+  const useGatedRetryChain = (id: string | undefined) =>
+    useExecutionRetryChain(needRetryChain ? id : undefined);
+  const { taskData, siblings, retryPanelLoadError, retryPanelRetry } = useRetryPanelData(taskId, useTaskDetail, useGatedRetryChain); // R169：次查询 error 此前无人解构
 
   const retryChain: RetryChainLink[] = useMemo(
     () => (data ? buildRetryChain(siblings, { id: data.id, retryCount: data.retryCount ?? 0 }) : []),
@@ -143,18 +154,16 @@ export default function ExecutionDetailPage() {
   // ===== OBS-04: 分析报告 / 时间线 =====
   // 一次性拉取 report 端点（execution 行 + DB 时间戳映射的 timeline +
   // execution_reports 当日聚合行；缺行 report=null 属正常态，面板内降级）。
-  // Query 在路由切换/卸载时将 signal 传到底层 axios。
+  // P1-5：仅在 activeTab === 'report' 时启用，切到日志 Tab 时跳过非当前 Tab 请求。
   const {
     data: reportPayload,
     isLoading: reportLoading,
     error: reportErr,
     refetch: refreshReport,
-  } = useExecutionReport(taskId, execId);
+  } = useExecutionReport(reportTabActive ? taskId : undefined, reportTabActive ? execId : undefined);
   const reportError = reportErr ? getErrMsg(reportErr, t('execDetail.reportLoadFail')) : null;
-  // F-17（DEEP_REVIEW 0ef3bbe）：修复挂载即双发 report。useExecutionReport 的
-  // useQuery 已在挂载时首取一次；旧 effect 在 deps 里无条件 refreshReport()，
-  // mount 即再发一废请求。现用 ref 跳过首帧（prevStatus 初始 undefined），
-  // 仅在执行状态真正变化时重拉 report（running→success 等）。
+  // F-17（DEEP_REVIEW 0ef3bbe）：跳过首帧，仅在执行状态真正变化时重拉（在 report Tab 直接 refetch，
+  // 离 Tab 仅 invalidate 缓存标记过期、切入时再拉）。
   const prevReportStatusRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const status = data?.status;
@@ -164,9 +173,13 @@ export default function ExecutionDetailPage() {
     }
     if (prevReportStatusRef.current !== status) {
       prevReportStatusRef.current = status;
-      void refreshReport();
+      if (reportTabActive) {
+        void refreshReport();
+      } else if (taskId && execId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.executions.report(taskId, execId) });
+      }
     }
-  }, [data?.status, refreshReport]);
+  }, [data?.status, reportTabActive, refreshReport, queryClient, taskId, execId]);
 
   const handleKill = async () => {
     setKilling(true);
@@ -227,7 +240,7 @@ export default function ExecutionDetailPage() {
 
   if (loading && !data) {
     // UI-08：首屏骨架屏替代裸 Spin（仅此加载区块；Tab 结构与业务 JSX 不动）
-    return <PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />;
+    return <div className="cdp-exec-page cdp-loading-state"><PageSkeleton variant="table" rows={6} /></div>;
   }
 
   // U7: 请求失败 ≠ 记录不存在——错误态给重试入口，数据确空才显示 Empty
@@ -236,12 +249,14 @@ export default function ExecutionDetailPage() {
     // 的分流口径（isNotFoundError），给专用空态 + 返回列表，不给「重试」。
     if (isNotFoundError(error)) {
       return (
-        <Empty description={t('execDetail.notFoundTitle')} style={{ padding: 80 }}>
-          <div style={{ color: antdToken.colorTextSecondary, marginBottom: 16 }}>
-            {t('execDetail.notFoundDesc')}
-          </div>
-          <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
-        </Empty>
+        <div className="cdp-exec-page cdp-empty-state">
+          <Empty description={t('execDetail.notFoundTitle')}>
+            <div style={{ color: antdToken.colorTextSecondary, marginBottom: 16 }}>
+              {t('execDetail.notFoundDesc')}
+            </div>
+            <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
+          </Empty>
+        </div>
       );
     }
     // AD-11：403 是权限问题，重试不会改变授权——给专用文案与出口。
@@ -401,6 +416,16 @@ export default function ExecutionDetailPage() {
                 />
               </Tooltip>
             )}
+            <Tooltip title={isEn ? 'Compare with last successful execution' : '对比最近一次成功执行'}>
+              <Button
+                className="cdp-icon-btn"
+                type="text"
+                icon={<DiffOutlined />}
+                aria-label={isEn ? 'Compare execution diff' : '对比执行差异'}
+                data-testid="exec-detail-compare-btn"
+                onClick={() => { setDiffBaseId(null); setDiffDrawerOpen(true); }}
+              />
+            </Tooltip>
             <Tooltip title={t('execDetail.refresh')}>
               <Button
                 className="cdp-icon-btn"
@@ -420,7 +445,6 @@ export default function ExecutionDetailPage() {
           type="warning"
           showIcon
           title={t('execDetail.streamDisconnected')}
-          style={{ marginBottom: 16 }}
           action={
             <Button
               size="small"
@@ -440,7 +464,6 @@ export default function ExecutionDetailPage() {
           type="warning"
           showIcon
           title={t('execDetail.waitingNotice')}
-          style={{ marginBottom: 16 }}
         />
       )}
 
@@ -466,6 +489,20 @@ export default function ExecutionDetailPage() {
           onOpenTask={() => nav(`/tasks/${taskId}`)}
           onRetrigger={openRetrigger}
         />
+      )}
+      {showDiagnosis && taskId && execId && (
+        <Suspense fallback={null}>
+          <ExecutionFailureTriagePanel
+            taskId={taskId}
+            execId={execId}
+            executionStatus={data?.status ?? null}
+            onOpenDiff={(baseId) => {
+              setDiffBaseId(baseId ?? null);
+              setDiffDrawerOpen(true);
+            }}
+            onRetrigger={openRetrigger}
+          />
+        </Suspense>
       )}
 
       {/* UI-05: 信息卡保留 Tab 外顶部——执行状态/耗时/执行器常驻视野
@@ -665,6 +702,18 @@ export default function ExecutionDetailPage() {
           <Text type="secondary">{t('execDetail.retriggerConfirm.noParams')}</Text>
         )}
       </Modal>
+      {diffDrawerOpen && execId ? (
+        <Suspense fallback={null}>
+          <ExecutionDiffDrawer
+            open
+            onClose={() => setDiffDrawerOpen(false)}
+            taskId={taskId ?? null}
+            targetExecutionId={execId}
+            baseExecutionId={diffBaseId}
+            taskName={taskData?.name}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

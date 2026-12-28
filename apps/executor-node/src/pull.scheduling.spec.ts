@@ -100,18 +100,47 @@ describe('pull-schedule 纯函数（第十一轮①）', () => {
     ).toBe(0);
   });
 
-  it('error 指数退避 0.5s→1s→2s…封顶 30s（random=0 时无抖动）', () => {
+  it('error 指数退避 0.5s→1s→2s…触顶前按 2^n 递增，触顶后在 [max/(1+ratio), max] 保留抖动', () => {
     const delays = [1, 2, 3, 4, 5, 6, 7].map((n) =>
       pullErrorBackoffMs(n, () => 0),
     );
-    expect(delays).toEqual([500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000]);
+    // n=1..6 未触顶；n=7（32s > 30s/1.2=25s）触顶，random=0 落到下界 max/(1+ratio)=25_000
+    expect(delays).toEqual([500, 1_000, 2_000, 4_000, 8_000, 16_000, 25_000]);
   });
 
-  it('error 退避带 0–20% 正抖动且仍受 max 封顶（random=1）', () => {
+  it('error 退避带 0–20% 正抖动且触顶不突破 max（random=1）', () => {
     expect(pullErrorBackoffMs(1, () => 1)).toBe(600); // 500 * 1.2
     expect(pullErrorBackoffMs(1, () => 0.5)).toBe(550);
     // 封顶后抖动不得把 30s 抬过 max
     expect(pullErrorBackoffMs(20, () => 1)).toBe(30_000);
+  });
+
+  it('BUG-PLAT-11：触顶后在 [max/(1+ratio), max] 均匀随机抖动，避免多节点同步惊群', () => {
+    const samples = [0, 0.25, 0.5, 0.75, 1].map((r) =>
+      pullErrorBackoffMs(20, () => r),
+    );
+    // 30_000 / 1.2 = 25_000；均匀覆盖 [25_000, 30_000]
+    expect(samples).toEqual([25_000, 26_250, 27_500, 28_750, 30_000]);
+    expect(new Set(samples).size).toBe(samples.length);
+    for (const ms of samples) {
+      expect(ms).toBeGreaterThanOrEqual(25_000);
+      expect(ms).toBeLessThanOrEqual(30_000);
+    }
+
+    // 自定义配置：当 base*2^(k-1) 落在 (max/(1+ratio), max) 区间时同样保持完整均匀抖动，不向 max 堆积
+    const cfg = {
+      ...DEFAULT_PULL_SCHEDULE_CONFIG,
+      errorBackoffBaseMs: 1_000,
+      errorBackoffMaxMs: 10_000,
+      errorBackoffJitterRatio: 0.5,
+    };
+    const midSamples = [0, 0.5, 1].map((r) => pullErrorBackoffMs(4, () => r, cfg));
+    expect(midSamples).toEqual([Math.round(10_000 / 1.5), Math.round((10_000 / 1.5) * 1.25), 10_000]);
+
+    // ratio=0 时退化为固定 max
+    const noJitterCfg = { ...DEFAULT_PULL_SCHEDULE_CONFIG, errorBackoffJitterRatio: 0 };
+    expect(pullErrorBackoffMs(20, () => 0, noJitterCfg)).toBe(30_000);
+    expect(pullErrorBackoffMs(20, () => 1, noJitterCfg)).toBe(30_000);
   });
 
   it('idle 退避区间可配置且 max<min 时安全收敛', () => {

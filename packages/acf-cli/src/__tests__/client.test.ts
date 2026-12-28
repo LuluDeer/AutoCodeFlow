@@ -18,7 +18,14 @@ const { axiosInstance, requestInterceptors, responseInterceptors, tokenState } =
     },
     requestInterceptors: { use: vi.fn() },
     responseInterceptors: { use: vi.fn() },
-    tokenState: { access: "test-token", refresh: "", apiKey: "" },
+    tokenState: {
+      access: "test-token",
+      refresh: "",
+      apiKey: "",
+      storeOriginMatched: true,
+      ephemeralAccess: "",
+      ephemeralRefresh: "",
+    },
   }));
 
 vi.mock("axios", () => ({
@@ -41,8 +48,28 @@ vi.mock("axios", () => ({
 vi.mock("../config.js", () => ({
   getApiUrl: () => "http://localhost:3105",
   getApiKey: () => tokenState.apiKey,
-  getToken: () => tokenState.access,
-  getRefreshToken: () => tokenState.refresh,
+  getToken: () => {
+    if (process.env.ACF_TOKEN) {
+      return tokenState.ephemeralAccess || process.env.ACF_TOKEN;
+    }
+    return tokenState.storeOriginMatched ? tokenState.access : "";
+  },
+  getRefreshToken: () => {
+    if (process.env.ACF_TOKEN || process.env.ACF_REFRESH_TOKEN) {
+      return tokenState.ephemeralRefresh || process.env.ACF_REFRESH_TOKEN || "";
+    }
+    return tokenState.storeOriginMatched ? tokenState.refresh : "";
+  },
+  isEnvTokenAuth: () => Boolean(process.env.ACF_TOKEN),
+  isStoreOriginMatched: () => tokenState.storeOriginMatched,
+  setEphemeralAuth: (a: string, r?: string) => {
+    tokenState.ephemeralAccess = a;
+    if (r) tokenState.ephemeralRefresh = r;
+  },
+  resetEphemeralAuth: () => {
+    tokenState.ephemeralAccess = "";
+    tokenState.ephemeralRefresh = "";
+  },
   setToken: (t: string) => {
     tokenState.access = t;
   },
@@ -77,11 +104,17 @@ const envelope = (data: unknown) => ({
 });
 
 beforeEach(() => {
+  delete process.env.ACF_TOKEN;
+  delete process.env.ACF_REFRESH_TOKEN;
+  delete process.env.ACF_API_URL;
   resetClient();
   vi.clearAllMocks();
   tokenState.access = "test-token";
   tokenState.refresh = "";
   tokenState.apiKey = "";
+  tokenState.storeOriginMatched = true;
+  tokenState.ephemeralAccess = "";
+  tokenState.ephemeralRefresh = "";
   vi.mocked(axios.post).mockClear();
 });
 
@@ -431,6 +464,71 @@ describe("401 refresh self-heal (BUG-13)", () => {
     });
     await expect(onRejected(err)).rejects.toBe(err);
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("P1 #4: ACF_TOKEN without ACF_REFRESH_TOKEN skips 401 refresh and NEVER wipes disk store", async () => {
+    process.env.ACF_TOKEN = "one-shot-jwt";
+    tokenState.access = "disk-jwt";
+    tokenState.refresh = "disk-refresh";
+    const onRejected = getOnRejected();
+
+    await expect(onRejected(retriable401())).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(tokenState.access).toBe("disk-jwt");
+    expect(tokenState.refresh).toBe("disk-refresh");
+  });
+
+  it("P1 #4: mismatched API origin skips 401 refresh and NEVER wipes disk store", async () => {
+    tokenState.access = "disk-jwt";
+    tokenState.refresh = "disk-refresh";
+    tokenState.storeOriginMatched = false;
+    const onRejected = getOnRejected();
+
+    await expect(onRejected(retriable401())).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(tokenState.access).toBe("disk-jwt");
+    expect(tokenState.refresh).toBe("disk-refresh");
+  });
+
+  it("P1 #4: ACF_TOKEN + ACF_REFRESH_TOKEN refreshes in memory without polluting disk store and prefers fresh token on retry", async () => {
+    process.env.ACF_TOKEN = "stale-env-jwt";
+    process.env.ACF_REFRESH_TOKEN = "env-refresh-1";
+    tokenState.access = "disk-jwt";
+    tokenState.refresh = "disk-refresh";
+
+    axiosInstance.get.mockResolvedValueOnce(envelope(null));
+    void get("/__probe__", {}).catch(() => undefined);
+    const onFulfilled = requestInterceptors.use.mock.calls.at(-1)?.[0] as (
+      cfg: { headers?: Record<string, string> },
+    ) => { headers: Record<string, string> };
+    const onRejected = responseInterceptors.use.mock.calls.at(-1)?.[1] as (
+      err: unknown,
+    ) => Promise<unknown>;
+
+    (axios.post as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      envelope({ accessToken: "fresh-env-jwt", refreshToken: "env-refresh-2" }),
+    );
+    axiosInstance.request.mockImplementationOnce(async (cfg: { headers?: Record<string, string> }) => {
+      // Simulate axios running the request interceptor on replay
+      const stamped = onFulfilled({ ...cfg, headers: { ...cfg.headers } });
+      expect(stamped.headers.Authorization).toBe("Bearer fresh-env-jwt");
+      return envelope({ ok: true });
+    });
+
+    const res = await onRejected(retriable401());
+    expect(res).toEqual(envelope({ ok: true }));
+    expect(axios.post).toHaveBeenCalledWith(
+      "http://localhost:3105/api/auth/refresh",
+      { refreshToken: "env-refresh-1" },
+      expect.objectContaining({ timeout: 10_000 }),
+    );
+    // Disk store remains completely untouched
+    expect(tokenState.access).toBe("disk-jwt");
+    expect(tokenState.refresh).toBe("disk-refresh");
   });
 });
 

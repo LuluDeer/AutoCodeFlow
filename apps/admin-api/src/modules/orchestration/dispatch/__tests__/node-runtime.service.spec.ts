@@ -633,3 +633,68 @@ describe("NodeRuntimeService.complete（条件终态 + 幂等）", () => {
     expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
   });
 });
+
+describe("NodeRuntimeService.start · P1-5 因果父（lead 接线）", () => {
+  const input = { workItemId: WORK_ITEM };
+
+  /** 在既有默认 query 实现上叠加两条 P1-5 只读 SQL 的桩，其余照原样透传。 */
+  function withCausalStubs(
+    h: ReturnType<typeof makeHarness>,
+    stub: { upstream?: unknown[]; graphStart?: unknown[] },
+  ) {
+    // 既有 mock 的返回类型是几条具体 SQL 结果的联合，桩要返回别的形状 ⇒ 断言成 never
+    // 只在这一处越过类型，不把整份 spec 的 query 放宽成 any。
+    const base = h.query.getMockImplementation() as
+      ((sql: string, params?: unknown[]) => Promise<unknown[]>) | undefined;
+    h.query.mockImplementation((async (
+      sql: string,
+      params?: unknown[],
+    ): Promise<unknown[]> => {
+      if (sql.includes('"orchestration_edge"')) return stub.upstream ?? [];
+      if (sql.includes("graph.start")) return stub.graphStart ?? [];
+      return base ? base(sql, params) : [];
+    }) as never);
+  }
+
+  it("有入边上游：父 span 是上游 node.end，extras 进 payload.causal", async () => {
+    const h = makeHarness({ state: "queued" });
+    withCausalStubs(h, {
+      upstream: [{ nodeRunId: "up-node-run", nodeId: "up-node", attempt: 2 }],
+      graphStart: [{ spanId: "graph.start:trace-1:root" }],
+    });
+    await h.service.start(NODE_RUN, input);
+    const span = h.repos.OrchestrationTraceSpan.inserts[0];
+    // 上游 attempt=2 ⇒ node.end 的 id 口径带 attempt，不是恒 1。
+    expect(span.parentSpanId).toBe("node.end:up-node-run:2");
+    expect(span.payload).toMatchObject({
+      causal: {
+        causalSource: "upstream_node_end",
+        primaryUpstreamNodeRunId: "up-node-run",
+        upstreamCount: 1,
+      },
+    });
+  });
+
+  it("无入边的根节点：回落 graph.start", async () => {
+    const h = makeHarness({ state: "queued" });
+    withCausalStubs(h, {
+      upstream: [],
+      graphStart: [{ spanId: "graph.start:trace-1:root" }],
+    });
+    await h.service.start(NODE_RUN, input);
+    const span = h.repos.OrchestrationTraceSpan.inserts[0];
+    expect(span.parentSpanId).toBe("graph.start:trace-1:root");
+    expect(span.payload).toMatchObject({
+      causal: { causalSource: "graph_start" },
+    });
+  });
+
+  it("上游与 graph.start 都没有：null + causalSource=none（不编造父节点）", async () => {
+    const h = makeHarness({ state: "queued" });
+    withCausalStubs(h, { upstream: [], graphStart: [] });
+    await h.service.start(NODE_RUN, input);
+    const span = h.repos.OrchestrationTraceSpan.inserts[0];
+    expect(span.parentSpanId).toBeNull();
+    expect(span.payload).toMatchObject({ causal: { causalSource: "none" } });
+  });
+});

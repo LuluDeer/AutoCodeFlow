@@ -22,6 +22,7 @@ import {
 } from "../../common/utils/safe-http.util";
 // A2-B: 属主/项目角色校验的运行时证据落点
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
+import { attachMissingLogsRetentionHint } from "./task-execution-logs-retention.util";
 import {
   DataSource,
   // A6b：登记与执行行落库同一事务 ⇒ 需要事务内的 EntityManager 形参类型
@@ -50,6 +51,10 @@ import {
 } from "./entities/task.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { assertPinnedNodeOwner } from "../node/personal-node-dispatch";
+// W40-8（r76 X-8）：执行级「本次改派」协作者（判据/授权两道闸/幂等/补偿与全部
+// 注释都在那个文件；本文件只留一行委托，因为 check-size-caps 的余量只有 2 行）。
+import { RetryExecution } from "./retry-execution.collaborator";
+import type { RetryExecutionCall } from "./retry-execution.collaborator";
 // Round16 读面过滤：只读复用绑定服务的 listBoundExecutorIds（不改绑定服务）。
 import type { ExecutorBindingService } from "../executor/executor-binding.service";
 import {
@@ -3916,11 +3921,18 @@ export class TaskService implements OnModuleInit {
     limit = 500,
     level?: string | null,
   ) {
-    return this.executionLogRead.getExecutionLogs(
+    const page = await this.executionLogRead.getExecutionLogs(
       execId,
       fromLine,
       limit,
       level,
+    );
+    return attachMissingLogsRetentionHint(
+      page,
+      execId,
+      fromLine,
+      this.execRepo,
+      this.executorService,
     );
   }
 
@@ -5621,5 +5633,25 @@ export class TaskService implements OnModuleInit {
     await this.notifyExecutorKill(execId, executorAddress, executorId);
     this.logger.warn(`Execution ${execId} has been manually terminated`);
     return { success: true, message: "Execution marked as terminated" };
+  }
+
+  /**
+   * W40-8（r76 X-8）：**本次改派重试**——把这一条执行重新入队，可指定「本次」派往
+   * 哪台执行器；tasks.executorId（持久 pin）**一个字都不动**。
+   *
+   * 实现整体在 RetryExecution 协作者（授权两道闸、幂等条件 UPDATE、入队与补偿，
+   * 以及「为什么两条授权都必须走」的完整论证，全部逐字搬迁）；本文件只留一行委托——
+   * 该文件的 check-size-caps 基线余量只有 2 行，而这段逻辑本身有 120+ 行。
+   */
+  retryExecution(call: RetryExecutionCall): Promise<TaskExecution> {
+    return new RetryExecution(
+      {
+        dataSource: this.dataSource,
+        taskQueue: this.taskQueue,
+        executorService: this.executorService,
+        logger: this.logger,
+      },
+      this,
+    ).run(call);
   }
 }

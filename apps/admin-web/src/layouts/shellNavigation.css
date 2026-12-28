@@ -1,0 +1,726 @@
+/* ============================================================================
+ * Shell Chrome: Sider Navigation, Top Header Grouping, Unified PageHeader &
+ * Page-Kit Surfaces (Single Source of Truth for Shell Geometry)
+ * ============================================================================ */
+
+/* Only the middle pane scrolls. Keep the brand, filter and collapse control reachable. */
+.autoflow-layout .acf-shell-sider {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.acf-shell-sider > .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+}
+
+.acf-shell-sider > .ant-layout-sider-children > button {
+  flex-shrink: 0;
+}
+
+/* ── Compact Sidebar Filter Input ─────────────────────────────────────────── */
+.acf-sider-filter-wrap {
+  flex-shrink: 0;
+  padding: 10px 10px 4px;
+}
+
+.acf-sider-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface-raised);
+  transition: border-color var(--acf-dur-fast, 140ms) var(--acf-ease, ease),
+    background-color var(--acf-dur-fast, 140ms) var(--acf-ease, ease),
+    box-shadow var(--acf-dur-fast, 140ms) var(--acf-ease, ease);
+}
+
+.acf-sider-filter:hover {
+  border-color: var(--acf-color-border-strong);
+}
+
+.acf-sider-filter:focus-within {
+  border-color: var(--acf-color-focus-ring);
+  background: var(--acf-color-surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--acf-color-focus-ring) 18%, transparent);
+}
+
+.acf-sider-filter__icon {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-sider-filter__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--acf-color-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.acf-sider-filter__input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.acf-sider-filter__input::placeholder {
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-sider-filter__clear {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--acf-color-text-tertiary);
+  font-size: 14px;
+  cursor: pointer;
+  transition: color var(--acf-dur-fast, 140ms) var(--acf-ease, ease);
+}
+
+.acf-sider-filter__clear:hover {
+  color: var(--acf-color-text);
+  background: var(--acf-color-surface);
+}
+
+.acf-sider-filter-empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--acf-color-text-secondary);
+}
+
+/* ── Sider Scrollable Nav & Slim Scrollbar ────────────────────────────────── */
+.acf-shell-sider nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  padding-block: 6px 16px;
+}
+
+.acf-shell-sider nav:hover,
+.acf-shell-sider nav:focus-within {
+  scrollbar-color: var(--acf-color-border-strong) transparent;
+}
+
+.acf-shell-sider nav::-webkit-scrollbar {
+  width: 5px;
+}
+
+.acf-shell-sider nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.acf-shell-sider nav::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.acf-shell-sider nav:hover::-webkit-scrollbar-thumb,
+.acf-shell-sider nav:focus-within::-webkit-scrollbar-thumb {
+  background: var(--acf-color-border-strong);
+}
+
+/* ── Menu Rhythm & Three-Tier Domain Hierarchy ────────────────────────────── */
+.acf-shell-sider .acf-shell-menu > .ant-menu-item {
+  margin-block: 2px;
+  height: var(--acf-nav-top-h, 36px);
+  min-height: 0;
+  line-height: var(--acf-nav-top-h, 36px);
+  font-weight: 500;
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-title {
+  margin-block: 2px;
+  height: var(--acf-nav-top-h, 36px);
+  min-height: 0;
+  line-height: var(--acf-nav-top-h, 36px);
+  font-weight: 600;
+}
+
+.acf-shell-sider .acf-shell-menu > .ant-menu-item .ant-menu-title-content,
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-title .ant-menu-title-content {
+  font-size: 13.5px;
+}
+
+.acf-shell-sider:not(.ant-layout-sider-collapsed) .acf-shell-menu > .ant-menu-item,
+.acf-shell-sider:not(.ant-layout-sider-collapsed) .acf-shell-menu .ant-menu-submenu-title {
+  padding-inline: 12px !important;
+}
+
+.acf-shell-sider:not(.ant-layout-sider-collapsed) .acf-shell-menu .ant-menu-submenu-title .ant-menu-title-content {
+  margin-inline-end: 20px;
+}
+
+.acf-shell-sider .acf-shell-menu > .ant-menu-submenu {
+  margin-block: 1px;
+}
+
+.acf-shell-sider .acf-shell-menu > .acf-shell-section-start {
+  margin-block-start: 12px;
+}
+
+/* Separate direct workspaces, operational groups, and administration domains. */
+.acf-shell-sider .acf-shell-menu > .ant-menu-item + .ant-menu-submenu::before,
+.acf-shell-sider .acf-shell-menu > .acf-shell-admin-start::before {
+  content: '';
+  display: block;
+  margin: 10px 8px 8px;
+  border-block-start: 1px solid var(--acf-color-border);
+}
+
+.acf-shell-sider .acf-shell-menu > .acf-shell-admin-domain > .ant-menu-submenu-title {
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-shell-sider .acf-shell-menu > .acf-shell-admin-domain.ant-menu-submenu-open > .ant-menu-submenu-title,
+.acf-shell-sider .acf-shell-menu > .acf-shell-admin-domain.ant-menu-submenu-selected > .ant-menu-submenu-title,
+.acf-shell-sider .acf-shell-menu > .acf-shell-admin-domain > .ant-menu-submenu-title:hover {
+  color: var(--acf-color-text);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-arrow,
+.acf-shell-sider .acf-shell-menu .ant-menu-item-icon {
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-item-icon {
+  font-size: 16px;
+}
+
+.acf-shell-sider.ant-layout-sider-collapsed .acf-shell-menu .ant-menu-item-icon {
+  font-size: 18px;
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-selected:not(.ant-menu-submenu-open) > .ant-menu-submenu-title,
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-item-icon {
+  color: var(--acf-color-link);
+}
+
+/* One guide line for nested pages rather than repeating icons on every row. */
+.acf-shell-sider .acf-shell-menu .ant-menu-sub.ant-menu-inline {
+  margin-inline: 20px 0;
+  width: auto;
+  padding-inline: 6px 0;
+  border-inline-start: 1px solid var(--acf-color-border);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item {
+  height: var(--acf-nav-sub-h, 34px);
+  min-height: 0;
+  line-height: var(--acf-nav-sub-h, 34px);
+  margin-block: 1px;
+  padding-inline: 10px 8px !important;
+  color: var(--acf-color-text-secondary);
+  font-weight: 400;
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item .ant-menu-title-content {
+  font-size: 13px;
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item-icon {
+  display: none;
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-title-content {
+  margin-inline-start: 0;
+}
+
+/* Use the space remaining after the sidebar, not just the viewport width. */
+.acf-shell-header {
+  container: shell-header / inline-size;
+}
+
+.acf-shell-header .header-breadcrumb,
+.acf-shell-header .header-breadcrumb > .ant-space-item {
+  min-width: 0;
+}
+
+.acf-shell-header .header-breadcrumb ol {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.acf-shell-header .header-breadcrumb li:not(.ant-breadcrumb-separator):last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 顶栏面包屑由壳层渲染（project-detail / sop-from-video 等页面未走页内
+   .acf-page-crumb）：链接实测 22×22，含首页图标链接，宽高一起补到 24×24。 */
+.acf-shell-header .header-breadcrumb .ant-breadcrumb-link > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.acf-shell-header .header-user-meta {
+  max-width: 144px;
+}
+
+.acf-shell-header .header-user-meta > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.acf-shell-header .acf-header-icon-btn .anticon {
+  font-size: 16px;
+}
+
+.acf-header-search-label {
+  display: none;
+}
+
+.acf-shell-header .acf-header-search {
+  gap: 0;
+}
+
+@container shell-header (min-width: 860px) {
+  .acf-shell-header .ant-btn.acf-header-search {
+    width: auto;
+    gap: 8px;
+    padding-inline: 10px 6px;
+    border-color: var(--acf-color-border);
+  }
+
+  .acf-header-search-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 16px;
+    font-weight: 400;
+  }
+
+  .acf-header-search-label kbd {
+    padding: 0 5px;
+    font: 500 12px/18px var(--acf-font-family-mono);
+    background: var(--acf-color-surface-raised);
+    border-radius: 4px;
+  }
+}
+
+/* During a halt, status text takes precedence over the search shortcut. */
+@container shell-header (max-width: 1100px) {
+  .header-controls:has(.acf-kill-switch-pill-pulse) .acf-header-search {
+    width: 32px;
+    gap: 0;
+    padding: 0;
+    border-color: transparent;
+  }
+
+  .header-controls:has(.acf-kill-switch-pill-pulse) .acf-header-search-label {
+    display: none;
+  }
+}
+
+@container shell-header (max-width: 700px) {
+  .acf-shell-header .header-user-meta {
+    display: none;
+  }
+}
+
+/* Keep the danger control and its tooltip/accessible name reachable even when
+ * an active emergency replaces the power icon with a long status pill. */
+@container shell-header (max-width: 910px) {
+  .acf-shell-header .acf-kill-switch-pill-pulse {
+    padding-inline: 8px !important;
+    justify-content: center;
+  }
+
+  .acf-shell-header .acf-kill-switch-pill-pulse > span:not(.anticon, .acf-kill-switch-dot-pulse) {
+    display: none;
+  }
+}
+
+/* ── Top Header Normalized 32px Controls & Visual Grouping ────────────────── */
+.ant-layout-header .header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.acf-header-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.acf-header-divider {
+  display: inline-block;
+  width: 1px;
+  height: 18px;
+  background: var(--acf-color-border);
+  flex-shrink: 0;
+}
+
+.header-controls .header-project.ant-select,
+.header-controls .header-project.ant-select .ant-select-selector {
+  height: 32px !important;
+}
+
+.acf-header-icon-btn,
+.ant-btn.acf-header-icon-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--acf-color-text-secondary);
+  transition: background-color var(--acf-dur-fast, 140ms) var(--acf-ease, ease),
+    color var(--acf-dur-fast, 140ms) var(--acf-ease, ease);
+}
+
+.acf-header-icon-btn:hover,
+.ant-btn.acf-header-icon-btn:hover {
+  background-color: var(--acf-color-surface-raised) !important;
+  color: var(--acf-color-text) !important;
+}
+
+.user-dropdown-trigger {
+  height: 32px;
+}
+
+.user-dropdown-trigger:hover {
+  background-color: var(--acf-color-surface-raised) !important;
+}
+
+/* The workbench shares the actual viewport with the header and announcements. */
+.autoflow-layout.acf-workbench-layout {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.acf-workbench-layout .acf-broadcast-strip {
+  max-height: 25%;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.ant-layout-content.acf-content-fullbleed {
+  padding: 0 !important;
+}
+
+@media (max-width: 1024px) {
+  .ant-layout-header .header-controls {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 768px) {
+  .acf-shell-header.ant-layout-header {
+    --header-target: clamp(34px, 10.5vw, 44px);
+    padding-inline: clamp(4px, 4vw - 8px, 12px) !important;
+    gap: 4px !important;
+  }
+
+  .acf-shell-header .header-breadcrumb {
+    display: none;
+  }
+
+  .acf-shell-header .header-controls {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+
+  .acf-shell-header .acf-header-group {
+    gap: 0;
+  }
+
+  .acf-shell-header .header-project {
+    flex: 0 1 176px;
+    min-width: 0;
+    margin-inline-end: auto;
+  }
+
+  .acf-shell-header .mobile-menu-toggle,
+  .acf-shell-header .acf-header-icon-btn,
+  .acf-shell-header .user-dropdown-trigger,
+  .acf-shell-header .acf-kill-switch-pill-pulse {
+    flex: none;
+    width: var(--header-target) !important;
+    min-height: 44px;
+    padding-inline: 0 !important;
+    justify-content: center;
+  }
+
+  .acf-shell-header .mobile-menu-toggle .anticon {
+    font-size: 18px;
+  }
+
+  .acf-shell-header .acf-kill-switch-pill-pulse .acf-kill-switch-dot-pulse {
+    display: none;
+  }
+
+  .acf-shell-header .acf-kill-switch-pill-pulse .anticon {
+    font-size: 18px !important;
+  }
+
+  .acf-header-divider {
+    display: none;
+  }
+
+  .acf-sider-filter {
+    height: 44px;
+  }
+
+  .acf-sider-filter__input {
+    font-size: 16px;
+  }
+
+  .acf-sider-filter__clear {
+    width: 36px;
+    height: 36px;
+  }
+
+  .acf-shell-sider .acf-shell-menu .ant-menu-item,
+  .acf-shell-sider .acf-shell-menu .ant-menu-submenu-title {
+    min-height: 44px;
+  }
+}
+
+/* ── Unified PageHeader & PageIntro Typography, Actions & Responsive Wrap ── */
+.acf-page-header .acf-page-header-row,
+.acf-page-intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.acf-page-header .acf-page-heading,
+.acf-page-intro .acf-page-heading {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acf-page-header .acf-page-title,
+.acf-page-header .acf-page-title.ant-typography,
+.acf-page-intro .acf-page-title {
+  margin: 0 !important;
+  color: var(--acf-color-text) !important;
+  font-size: 22px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  letter-spacing: -0.02em !important;
+}
+
+.acf-page-header .acf-page-desc,
+.acf-page-header .acf-page-desc.ant-typography,
+.acf-page-intro .acf-page-desc {
+  display: block;
+  margin: 0 !important;
+  max-width: 780px;
+  color: var(--acf-color-text-secondary) !important;
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+}
+
+.acf-page-header .acf-page-actions,
+.acf-page-intro .acf-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.acf-page-header .acf-page-actions > .ant-space,
+.acf-page-intro .acf-page-actions > .ant-space {
+  flex-wrap: wrap;
+  gap: 8px !important;
+  max-width: 100%;
+}
+
+.acf-page-header .acf-page-actions .ant-btn:not(.ant-btn-sm):not(.ant-btn-lg),
+.acf-page-intro .acf-page-actions .ant-btn:not(.ant-btn-sm):not(.ant-btn-lg) {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 768px) {
+  .acf-page-header .acf-page-header-row,
+  .acf-page-intro {
+    gap: 10px;
+  }
+
+  .acf-page-header .acf-page-title,
+  .acf-page-header .acf-page-title.ant-typography,
+  .acf-page-intro .acf-page-title {
+    font-size: 20px !important;
+  }
+
+  .acf-page-header .acf-page-actions,
+  .acf-page-intro .acf-page-actions {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .acf-page-header .acf-page-actions .ant-btn,
+  .acf-page-intro .acf-page-actions .ant-btn {
+    padding-inline: 10px;
+    font-size: 12.5px;
+  }
+}
+
+/* ── Page-Kit: Flat SectionBlock (No Borderitis) & Crisp MetricTile ───────── */
+.acf-section-block.ant-card {
+  border: 1px solid var(--acf-color-border) !important;
+  border-radius: var(--acf-radius-lg, 12px) !important;
+  background: var(--acf-color-surface);
+  box-shadow: none !important;
+}
+
+.acf-section-block.ant-card > .ant-card-head {
+  min-height: 44px !important;
+  padding: 0 16px !important;
+  border-bottom: 1px solid var(--acf-color-border) !important;
+}
+
+.acf-section-block.ant-card > .ant-card-body {
+  padding: 16px !important;
+}
+
+/* Suppress harsh double-shadow / nested-card borderitis inside SectionBlock. */
+.acf-section-block .ant-card {
+  box-shadow: none !important;
+  border-radius: var(--acf-radius-md, 8px) !important;
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-section-block--plain {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.acf-section-block__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.acf-section-block__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acf-section-block__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--acf-color-text);
+}
+
+.acf-section-block__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-metric-tile {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--acf-radius-lg, 12px);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface);
+}
+
+.acf-section-block:not(.acf-section-block--plain) .acf-metric-tile {
+  border-radius: var(--acf-radius-md, 8px);
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-metric-tile__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acf-metric-tile__label {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-metric-tile__icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-metric-tile__value {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--acf-color-text);
+  overflow-wrap: anywhere;
+}
+
+.acf-metric-tile__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--acf-color-text-secondary);
+}

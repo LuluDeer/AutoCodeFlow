@@ -2,8 +2,8 @@
  * R12 / IA-SETTINGS：设置页两级导航的归属、深链与角色矩阵。
  *
  * 验收口径（与浏览器取证互补，本文件只到 jsdom 单测级）：
- *  ① ADMIN 一级 3 组、每组 3 个二级 Tab，组归属与顺序固定；
- *  ② 9 个既有 `?tab=` 深链一个不改：激活项正确、所在组正确、URL 原样保留；
+ *  ① ADMIN 一级 3 组、二级 Tab 归属与顺序固定；
+ *  ② 所有 `?tab=` 深链一个不改：激活项正确、所在组正确、URL 原样保留；
  *  ③ USER 只有 `account` 一个 Tab，且不渲染一级分组（按 tabs 数组推导）；
  *  ④ 点一级分组写 URL 用 replace（不产生多余历史项）。
  *
@@ -28,6 +28,11 @@ vi.mock('../pages/settings/AiProvidersSettings', () => ({ default: () => <div da
 vi.mock('../pages/settings/ApiKeysSettings', () => ({ default: () => <div data-testid="mock-api-keys" /> }));
 vi.mock('../pages/settings/EventSubscriptionsSettings', () => ({ default: () => <div data-testid="mock-events" /> }));
 vi.mock('../pages/settings/PriceSettings', () => ({ default: () => <div data-testid="mock-price" /> }));
+vi.mock('../pages/settings/web-search/WebSearchSettingsPanel', () => ({ default: () => <div data-testid="mock-web-search" /> }));
+vi.mock('../pages/settings/tool-permissions/ToolPermissionPolicyPanel', () => ({ default: () => <div data-testid="mock-tool-permissions" /> }));
+vi.mock('../pages/settings/ChannelRoutesPanel', () => ({ default: () => <div data-testid="mock-channel-routes" /> }));
+vi.mock('../pages/settings/hooks/AgentHooksAndInstructionsPanel', () => ({ default: () => <div data-testid="mock-agent-hooks" /> }));
+vi.mock('../pages/settings/RuntimeOpsPanel', () => ({ default: () => <div data-testid="mock-runtime-ops" /> }));
 
 vi.mock('../api/config', () => ({
   configApi: {
@@ -87,17 +92,22 @@ const ADMIN_TABS = [
   { key: 'ai', label: 'AI 配置', group: '平台配置' },
   { key: 'agent-trigger', label: 'Agent 触发器', group: '平台配置' },
   { key: 'config', label: '系统配置', group: '平台配置' },
+  { key: 'web-search', label: '联网搜索', group: '平台配置' },
+  { key: 'agent-hooks', label: 'Agent 钩子与指令', group: '平台配置' },
+  { key: 'runtime-ops', label: '运行时运维', group: '平台配置' },
   { key: 'security', label: '安全设置', group: '安全与审计' },
   { key: 'api-keys', label: 'API Keys', group: '安全与审计' },
   { key: 'event-subscriptions', label: '事件订阅', group: '集成与计费' },
+  { key: 'channel-routes', label: 'IM 渠道路由', group: '集成与计费' },
   { key: 'telemetry', label: 'TTFV 授权', group: '安全与审计' },
+  { key: 'tool-permissions', label: '工具权限策略', group: '安全与审计' },
   { key: 'price', label: '价目表', group: '集成与计费' },
 ] as const;
 
 const GROUP_ORDER: Record<string, string[]> = {
-  平台配置: ['系统配置', 'AI 配置', 'Agent 触发器'],
-  集成与计费: ['执行器 Token', '事件订阅', '价目表'],
-  安全与审计: ['安全设置', 'API Keys', 'TTFV 授权'],
+  平台配置: ['系统配置', 'AI 配置', 'Agent 触发器', '联网搜索', 'Agent 钩子与指令', '运行时运维'],
+  集成与计费: ['执行器 Token', '事件订阅', '价目表', 'IM 渠道路由'],
+  安全与审计: ['安全设置', 'API Keys', 'TTFV 授权', '工具权限策略'],
 };
 
 function LocationProbe() {
@@ -150,7 +160,7 @@ const groupRadio = (name: string) =>
 const tabLabels = () => screen.getAllByRole('tab').map((el) => el.textContent ?? '');
 
 describe('R12 设置页一级分组：归属与可达', () => {
-  it('ADMIN 默认落「集成与计费」，三组各带且只带自己的 3 个二级 Tab', async () => {
+  it('ADMIN 默认落「集成与计费」，三组各带且只带自己归属的二级 Tab', async () => {
     renderSettings();
     await screen.findAllByRole('tab');
 
@@ -186,7 +196,41 @@ describe('R12 设置页一级分组：归属与可达', () => {
   });
 });
 
-describe('R12 设置页 9 个 ?tab= 深链', () => {
+describe('查找设置和筛选配置', () => {
+  it('管理员从默认页面按关键字跳到其他组，保留当前项目且不提前请求配置', async () => {
+    renderSettings(['/settings?project=dev']);
+    const jump = await screen.findByRole('combobox', { name: '查找设置页' });
+    fireEvent.change(jump, { target: { value: '系统配置' } });
+    const option = await screen.findByRole('option', { name: '系统配置' });
+    expect(configApi.findAll).not.toHaveBeenCalled();
+    fireEvent.click(option);
+    await waitFor(() => expect(screen.getByTestId('location-probe').textContent).toBe('?project=dev&tab=config|REPLACE'));
+    expect(groupRadio('平台配置').checked).toBe(true);
+    expect(configApi.findAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('只按键或说明筛选，不匹配敏感值；清空筛选恢复全部行', async () => {
+    vi.mocked(configApi.findAll).mockResolvedValue([
+      { id: 1, key: 'display.Theme', description: '显示主题', value: 'dark' },
+      { id: 2, key: 'server.secret', description: null, value: 'hidden-value', isSecret: true },
+    ] as never);
+    renderSettings(['/settings?tab=config']);
+    const input = await screen.findByRole('textbox', { name: '筛选配置键或说明' });
+    const search = (value: string) => fireEvent.change(input, { target: { value } });
+    for (const term of ['theme', ' 显示 ']) {
+      search(term);
+      expect(screen.getByText('display.Theme')).toBeTruthy();
+      expect(screen.queryByText('server.secret')).toBeNull();
+    }
+    search('hidden-value');
+    expect(screen.getByText(/没有匹配的配置/)).toBeTruthy();
+    search('');
+    expect(screen.getByText('server.secret')).toBeTruthy();
+    expect(screen.queryByText('hidden-value')).toBeNull();
+  });
+});
+
+describe('R12 设置页 ?tab= 深链', () => {
   it.each(ADMIN_TABS)('?tab=$key 激活「$label」并落在「$group」组，URL 保持 $key', async ({ key, label, group }) => {
     renderSettings([`/settings?tab=${key}`]);
 
@@ -208,6 +252,7 @@ describe('R12 设置页 USER 角色', () => {
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.querySelector('.sys-settings-groups')).toBeNull();
     expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '查找设置页' })).toBeNull();
     expect(screen.getByTestId('location-probe').textContent).toContain('tab=token');
   });
 });

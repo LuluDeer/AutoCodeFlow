@@ -8,249 +8,301 @@
  * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
  * 时自动翻页，失败则保留已有结果、等待用户重试。
  */
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Input, Select, Tooltip } from 'antd';
-import {
-  BulbOutlined,
-  CompassOutlined,
-  FileTextOutlined,
-  InboxOutlined,
-  MessageOutlined,
-  MoreOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { memo, useEffect, useRef, useState } from 'react';
+import type { InputRef } from 'antd';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-import { WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
-import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
-import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
 import WorkbenchEmployeeSection, { type WorkbenchEmployeeSectionProps } from './WorkbenchEmployeeSection';
-import SessionRailPreferencesPanel from './SessionRailPreferencesPanel';
 import {
   loadSessionListPreferences,
   saveSessionListPreferences,
-  sortSessionListItems,
   type SessionListPreferences,
   type SessionRowDensity,
   type SessionSortMode,
 } from './session-list-preferences';
+import type { SessionKindFilter } from './session-rail-r31';
+import { useSessionOverrides } from './session-prefs/useSessionOverrides';
 import {
-  SESSION_KIND_FILTERS,
-  kindLabel,
-  sessionKindOf,
-  type SessionKindFilter,
-} from './session-rail-r31';
-// 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
-// C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
-// 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
-// statusLabel.status.unknown 本地化兜底，属**有意行为修正**，见 PR 说明）。
-import { sessionStatusLabel } from './statusLabel';
+  EMPTY_SESSION_BOOKMARK_FILTER,
+  SESSION_BOOKMARK_FILTER_PINNED_LABEL,
+  SESSION_BOOKMARK_FILTER_STARRED_LABEL,
+  SESSION_BOOKMARK_GROUP_PINNED_LABEL,
+  sessionBookmarkStore,
+  type SessionBookmarkFilterValue,
+  type SessionBookmarksSnapshot,
+} from '../../api/sessionBookmarks';
+import {
+  SessionRailHeader,
+  SessionRailListContent,
+  handleSessionRailKeyDown,
+  revealSessionRow,
+  type SessionRailStarter,
+  type SessionRowContext,
+} from './SessionRailRowGroup';
+import {
+  SessionRailToolband,
+  toggleSessionArchiveWithUndo,
+  toggleSessionBookmarkPin,
+  useSessionRailGroups,
+  type StatusFilter,
+} from './SessionRailFilterPopover';
+import './workbench-session-rail.css';
 
-interface Starter {
-  key: string;
-  labelKey: string;
-  promptKey: string;
-  kind: 'chat' | 'sop_authoring' | 'plan';
-  cadence: ComposerCadence;
-}
+const NOOP = () => {};
 
-// Keys are literal strings so the i18n orphan detector sees them as used.
-const STARTERS: Starter[] = [
-  { key: 'summarize', labelKey: 'workbench.starter.summarize.label', promptKey: 'workbench.starter.summarize.prompt', kind: 'chat', cadence: 'once' },
-  { key: 'sop', labelKey: 'workbench.starter.sop.label', promptKey: 'workbench.starter.sop.prompt', kind: 'sop_authoring', cadence: 'once' },
-  { key: 'plan', labelKey: 'workbench.starter.plan.label', promptKey: 'workbench.starter.plan.prompt', kind: 'plan', cadence: 'once' },
-];
+type ForwardedEmployeeProps = Partial<
+  Pick<
+    WorkbenchEmployeeSectionProps,
+    | 'employees'
+    | 'employeeDeskStatus'
+    | 'hasMoreEmployees'
+    | 'onLoadMoreEmployees'
+    | 'onRetryEmployees'
+    | 'historySessions'
+    | 'historyState'
+    | 'onRetryHistory'
+    | 'onRestoreSession'
+    | 'onOpenMemory'
+    | 'onOpenDiscover'
+    | 'onToggleFavorite'
+  >
+>;
 
-const STATUS_FILTERS = ['all', 'running', 'waiting_input', 'succeeded', 'failed'] as const;
-type StatusFilter = (typeof STATUS_FILTERS)[number];
-
-// 行密度只做本地视图投影（内联样式；不改 workbench-v5.css）。
-// 舒适 = 不覆盖既有 CSS（默认外观）；紧凑 = 压掉上下留白，两档肉眼可辨。
-const COMPACT_ROW_STYLE = { padding: '2px 10px', minHeight: 0 };
-
-/**
- * R33（AUDIT-UI §1.2）：statusTone 是 console-v5 的五值口径，共享原语
- * WorkbenchStatusDot 是四值语义 tone，两套 token 不同名 → 必须显式映射。
- * size=sm（6px）与 `.cxwb-dot` 在会话行/审批行的既有尺寸一致。
- */
-function statusDotTone(
-  tone: ReturnType<typeof statusTone>,
-): 'success' | 'info' | 'warning' | 'danger' | 'neutral' {
-  switch (tone) {
-    case 'success': return 'success';
-    case 'processing': return 'info';
-    case 'warning': return 'warning';
-    case 'error': return 'danger';
-    default: return 'neutral';
-  }
-}
-
-interface SessionRowContext {
-  activeId: string | null;
-  density: SessionRowDensity;
-  onRestore: (id: string) => void;
-  t: TFunction;
-}
-
-function SessionRailRow({
-  item, activeId, density, onRestore, t,
-}: SessionRowContext & { item: WorkbenchSessionListItem }) {
-  const tone = statusTone(item.status);
-  const active = item.sessionId === activeId;
-  const awaiting = item.status === 'waiting_approval';
-  const fullTitle = sessionFallbackTitle(item);
-  // 行时间与「最近更新」排序同源：updatedAt 优先，旧数据缺省回退 createdAt。
-  const rowTime = item.updatedAt ?? item.createdAt;
-  return (
-    <button
-      type="button"
-      data-testid="workbench-rail-session"
-      aria-current={active ? 'true' : undefined}
-      onClick={() => onRestore(item.sessionId)}
-      className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
-      title={fullTitle}
-      style={density === 'compact' ? COMPACT_ROW_STYLE : undefined}
-    >
-      <span className="cxwb-session-main">
-        <span className="cxwb-session-title" title={fullTitle}>{fullTitle}</span>
-        <span className="cxwb-session-sub">
-          <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
-            <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
-            {kindLabel(t, sessionKindOf(item))}
-          </span>
-          {awaiting ? null : (
-            <span className="cxwb-session-status">{sessionStatusLabel(t, item.status)}</span>
-          )}
-          <span className="cxwb-session-time" title={formatDateTime(rowTime)}>
-            {formatRelativeTime(rowTime, t)}
-          </span>
-        </span>
-      </span>
-      {awaiting ? <span className="cxwb-badge">{t('workbench.approval.status.pending')}</span> : null}
-    </button>
-  );
-}
-
-function SessionRailGroup({
-  label, items, activeId, density, onRestore, t,
-}: SessionRowContext & { label: string; items: WorkbenchSessionListItem[] }) {
-  if (items.length === 0) return null;
-  return (
-    <div className="cxwb-session-group">
-      <div className="cxwb-group-label">
-        <span>{label}</span>
-        <span className="cxwb-rail-count">{items.length}</span>
-      </div>
-      {items.map((item) => (
-        <SessionRailRow
-          key={item.sessionId}
-          item={item}
-          activeId={activeId}
-          density={density}
-          onRestore={onRestore}
-          t={t}
-        />
-      ))}
-    </div>
-  );
-}
-
-export interface WorkbenchSessionRailProps {
+export interface WorkbenchSessionRailProps extends ForwardedEmployeeProps {
   sessions: WorkbenchSessionListItem[];
   state: string;
   error: string | null;
   initialError?: boolean;
   activeId: string | null;
   onNew: () => void;
-  onStarter: (starter: { prompt: string; kind: Starter['kind']; cadence: ComposerCadence }) => void;
+  onStarter: (starter: { prompt: string; kind: SessionRailStarter['kind']; cadence: ComposerCadence }) => void;
   onRestore: (id: string) => void;
   onReload: () => void;
   total?: number;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
-  /** 我的可用员工分区（员工工位 v1）；空列表时整块不渲染。 */
-  employees?: WorkbenchEmployeeSectionProps['employees'];
-  employeeDeskStatus?: WorkbenchEmployeeSectionProps['employeeDeskStatus'];
-  hasMoreEmployees?: WorkbenchEmployeeSectionProps['hasMoreEmployees'];
-  onLoadMoreEmployees?: WorkbenchEmployeeSectionProps['onLoadMoreEmployees'];
-  onRetryEmployees?: WorkbenchEmployeeSectionProps['onRetryEmployees'];
   activeEmployeeId?: string | null;
   onSelectEmployee?: WorkbenchEmployeeSectionProps['onSelect'];
-  /** 当前草稿员工的历史会话（三态）；纯转发到员工分区，不在此持状态。 */
-  historySessions?: WorkbenchEmployeeSectionProps['historySessions'];
-  historyState?: WorkbenchEmployeeSectionProps['historyState'];
-  onRetryHistory?: WorkbenchEmployeeSectionProps['onRetryHistory'];
-  onRestoreSession?: WorkbenchEmployeeSectionProps['onRestoreSession'];
-  /** 打开当前员工的「私人记忆」抽屉（员工记忆中心 v1）。 */
-  onOpenMemory?: WorkbenchEmployeeSectionProps['onOpenMemory'];
-  /** 打开「发现员工」抽屉（员工授权申请 v1）；纯透传，不在此持状态。 */
-  onOpenDiscover?: WorkbenchEmployeeSectionProps['onOpenDiscover'];
-  /** R353：员工收藏切换后的页面级刷新通知；纯透传，不在此持状态。 */
-  onToggleFavorite?: WorkbenchEmployeeSectionProps['onToggleFavorite'];
+  /** 打开跨会话全文检索弹窗。 */
+  onOpenCrossSessionSearch?: () => void;
+  /** Compact V2 header: integrate page <h1> into rail Row 1 (eliminating redundant shell top bar). */
+  pageTitle?: string;
+  /** Accessible session count summary paired with compact header mode. */
+  sessionCount?: number | string;
+  activeCount?: number | string;
+  /** Show "+ 新建会话" button in Row 1 (defaults to true when sessions exist or pageTitle is set). */
+  showHeaderNew?: boolean;
 }
 
-export default function WorkbenchSessionRail({
-  sessions, state, error, initialError = false, activeId, onNew, onStarter, onRestore, onReload,
-  total = 0, hasMore = false, loadingMore = false, onLoadMore,
-  employees = [], employeeDeskStatus, hasMoreEmployees, onLoadMoreEmployees, onRetryEmployees,
-  activeEmployeeId = null, onSelectEmployee,
-  historySessions = [], historyState = 'loading', onRetryHistory, onRestoreSession,
-  onOpenMemory, onOpenDiscover, onToggleFavorite,
+function WorkbenchSessionRailImpl({
+  sessions,
+  state,
+  error,
+  initialError = false,
+  activeId,
+  onNew,
+  onStarter,
+  onRestore,
+  onReload,
+  total = 0,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  employees = [],
+  employeeDeskStatus,
+  hasMoreEmployees,
+  onLoadMoreEmployees,
+  onRetryEmployees,
+  activeEmployeeId = null,
+  onSelectEmployee,
+  historySessions = [],
+  historyState = 'loading',
+  onRetryHistory,
+  onRestoreSession,
+  onOpenMemory,
+  onOpenDiscover,
+  onToggleFavorite,
+  onOpenCrossSessionSearch,
+  pageTitle,
+  sessionCount,
+  activeCount,
+  showHeaderNew,
 }: WorkbenchSessionRailProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const searchRef = useRef<InputRef>(null);
+  const filterRef = useRef<HTMLButtonElement>(null);
+  const firstActionRef = useRef<HTMLButtonElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [kind, setKind] = useState<SessionKindFilter>('all');
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [folderSessionIds, setFolderSessionIds] = useState<string[] | null>(null);
+  const [bookmarks, setBookmarks] = useState<SessionBookmarksSnapshot>(() =>
+    sessionBookmarkStore.getSnapshot(),
+  );
+  const [bookmarkFilter, setBookmarkFilter] = useState<SessionBookmarkFilterValue>(() => ({
+    ...EMPTY_SESSION_BOOKMARK_FILTER,
+  }));
   const [filterOpen, setFilterOpen] = useState(false);
   const [startersOpen, setStartersOpen] = useState(false);
-  // 本地视图偏好：初始值同步读 localStorage（坏值 / 不可用由 loader 安全回落默认）。
   const [preferences, setPreferences] = useState<SessionListPreferences>(() => loadSessionListPreferences());
+  const prefs = useSessionOverrides();
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return sessions.filter((item) => {
-      if (status !== 'all' && item.status !== status) return false;
-      if (kind !== 'all' && sessionKindOf(item) !== kind) return false;
-      if (!needle) return true;
-      return (
-        sessionFallbackTitle(item).toLowerCase().includes(needle)
-        || item.sessionId.toLowerCase().includes(needle)
-      );
-    });
-  }, [sessions, query, status, kind]);
+  useEffect(() => sessionBookmarkStore.subscribe(setBookmarks), []);
 
-  // 排序是纯本地派生：`recent` 按 updatedAt ?? createdAt 倒序（缺失回退 createdAt）；
-  // 不改 sessions、不触发请求。
-  const ordered = useMemo(
-    () => sortSessionListItems(filtered, preferences.sort),
-    [filtered, preferences.sort],
-  );
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [
+    query,
+    status,
+    kind,
+    selectedFolderId,
+    bookmarkFilter.pinnedOnly,
+    bookmarkFilter.starredOnly,
+    bookmarkFilter.tag,
+  ]);
 
-  const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
+  const {
+    filtered,
+    visible,
+    archived,
+    pinnedItems,
+    activeItems,
+    recentItems,
+    visibleCount,
+    archivedOnly,
+    filterActive,
+  } = useSessionRailGroups({
+    sessions,
+    folderSessionIds,
+    selectedFolderId,
+    bookmarkFilter,
+    bookmarksBySessionId: bookmarks.bySessionId,
+    status,
+    kind,
+    query,
+    sort: preferences.sort,
+    overrides: prefs.overrides,
+    showArchived: prefs.showArchived,
+  });
+
   const loadingFiltered = filterActive && hasMore && !error && Boolean(onLoadMore);
   const pageFailed = state === 'ready' && hasMore && Boolean(error && onLoadMore);
   useEffect(() => {
-    if (loadingFiltered && !loadingMore) onLoadMore?.();
+    if (loadingFiltered && !loadingMore && onLoadMore) onLoadMore();
   }, [loadingFiltered, loadingMore, onLoadMore]);
 
-  const isActiveStatus = (value: string) =>
-    value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
-  const activeItems = ordered.filter((item) => isActiveStatus(item.status));
-  const recentItems = ordered.filter((item) => !isActiveStatus(item.status));
   const isEmpty = !error && filtered.length === 0;
   const count = initialError ? t('workbench.session.countUnknown') : total > 0 ? total : sessions.length;
+  const activeListed = visible.some(({ item }) => item.sessionId === activeId);
 
-  const clearFilters = () => { setQuery(''); setStatus('all'); setKind('all'); };
-  // 偏好是持久化的本地视图状态，不随「清除筛选」重置（只清搜索/状态/类型）。
+  useEffect(() => {
+    if (!activeListed || filterActive) return;
+    const list = scrollRef.current;
+    const current = list?.querySelector<HTMLElement>('.cxwb-session[aria-current="true"]');
+    if (list && current) revealSessionRow(list, current);
+  }, [activeId, activeListed, filterActive]);
+
+  const clearFilters = () => {
+    setQuery('');
+    setStatus('all');
+    setKind('all');
+    setSelectedFolderId(null);
+    setFolderSessionIds(null);
+    setBookmarkFilter({ ...EMPTY_SESSION_BOOKMARK_FILTER });
+    setFilterOpen(false);
+    searchRef.current?.focus();
+  };
+
   const applyPreferences = (next: SessionListPreferences) => {
     setPreferences(saveSessionListPreferences(next));
   };
   const changeSort = (sort: SessionSortMode) => applyPreferences({ ...preferences, sort });
   const changeDensity = (density: SessionRowDensity) => applyPreferences({ ...preferences, density });
-  const rowContext: SessionRowContext = { activeId, density: preferences.density, onRestore, t };
+
+  const overridesRef = useRef(prefs.overrides);
+  overridesRef.current = prefs.overrides;
+  const toggleArchiveRef = useRef(prefs.toggleArchive);
+  toggleArchiveRef.current = prefs.toggleArchive;
+
+  const handleTogglePin = (sessionId: string) => {
+    const localPinned = Boolean(overridesRef.current[sessionId]?.pinned);
+    toggleSessionBookmarkPin(sessionId, localPinned, prefs.togglePin);
+  };
+
+  const handleToggleTagFilter = (tag: string) => {
+    setBookmarkFilter((prev) => ({
+      ...prev,
+      tag: prev.tag === tag ? null : tag,
+    }));
+  };
+
+  const handleToggleArchive = (sessionId: string, title?: string) => {
+    const wasArchived = Boolean(overridesRef.current[sessionId]?.archived);
+    toggleSessionArchiveWithUndo(
+      sessionId,
+      title,
+      wasArchived,
+      (id) => toggleArchiveRef.current(id),
+      () => Boolean(overridesRef.current[sessionId]?.archived),
+      t,
+    );
+  };
+
+  const localeKey = isEn ? 'en' : 'zh';
+  const rowContext: SessionRowContext = {
+    activeId,
+    density: preferences.density,
+    selectedFolderId,
+    bookmarksBySessionId: bookmarks.bySessionId,
+    activeTag: bookmarkFilter.tag,
+    onRestore,
+    t,
+    onTogglePin: handleTogglePin,
+    onToggleArchive: handleToggleArchive,
+    onRename: prefs.rename,
+    onToggleTagFilter: handleToggleTagFilter,
+  };
+
+  const employeeSection = (
+    <WorkbenchEmployeeSection
+      key="employees"
+      employees={employees}
+      employeeDeskStatus={employeeDeskStatus}
+      hasMoreEmployees={hasMoreEmployees}
+      onLoadMoreEmployees={onLoadMoreEmployees}
+      onRetryEmployees={onRetryEmployees}
+      activeEmployeeId={activeEmployeeId}
+      onSelect={onSelectEmployee ?? NOOP}
+      historySessions={historySessions}
+      historyState={historyState}
+      onRetryHistory={onRetryHistory ?? NOOP}
+      onRestoreSession={onRestoreSession ?? NOOP}
+      onOpenMemory={onOpenMemory}
+      onOpenDiscover={onOpenDiscover}
+      onToggleFavorite={onToggleFavorite}
+      hideWhenEmpty
+    />
+  );
+
+  const showTopNewButton = showHeaderNew ?? !(isEmpty && !filterActive);
+  const crossSearchTitle = isEn ? 'Search across all sessions' : '跨会话全文检索';
+  const crossSearchAriaLabel = isEn ? 'Search across all sessions' : '跨会话全文检索';
+  const handleCrossSearch = onOpenCrossSessionSearch
+    ? () => {
+        setFilterOpen(false);
+        onOpenCrossSessionSearch();
+      }
+    : undefined;
+  const handleDiscoverFromPopover = onOpenDiscover
+    ? () => {
+        setFilterOpen(false);
+        onOpenDiscover();
+      }
+    : undefined;
 
   return (
     <div
@@ -259,220 +311,121 @@ export default function WorkbenchSessionRail({
       data-rail-sort={preferences.sort}
       data-rail-density={preferences.density}
     >
-      <div className="cxwb-rail-head">
-        <div className="cxwb-rail-title-row">
-          <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
-          <div className="cxwb-rail-tools">
-            <span className="cxwb-rail-count" data-testid="workbench-rail-count">{count}</span>
-            <Button
-              type="text"
-              icon={<ReloadOutlined aria-hidden />}
-              aria-label={t('workbench.session.reload')}
-              onClick={onReload}
-            />
-            <Tooltip title={t('workbench.v2.quickStartCollapsed')} placement="bottom">
-              <Button
-                type="text"
-                icon={<CompassOutlined aria-hidden />}
-                aria-label={t('workbench.v2.quickStartCollapsed')}
-                aria-expanded={startersOpen}
-                onClick={() => setStartersOpen((v) => !v)}
-              />
-            </Tooltip>
-            <Button
-              type="text"
-              icon={<MoreOutlined aria-hidden />}
-              onClick={() => setFilterOpen((v) => !v)}
-              aria-expanded={filterOpen}
-              aria-label={t('workbench.v2.filterToggle')}
-              data-testid="workbench-rail-filter-toggle"
-            />
-          </div>
-        </div>
-      </div>
+      <SessionRailHeader
+        pageTitle={pageTitle}
+        count={count}
+        sessionCount={sessionCount}
+        activeCount={activeCount}
+        showTopNewButton={showTopNewButton}
+        onNew={onNew}
+        t={t}
+      />
 
-      <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
-        {/* 搜索与筛选是工具带而不是栏头：三栏的滚动区必须在同一 y 起点开始，
-            所以它们留在滚动容器里 sticky 吸顶，栏头只承担标题 + 工具。 */}
-        {!initialError ? <div className="cxwb-rail-toolband">
-          <Input
-            className="cxwb-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('workbench.session.search')}
-            allowClear
-            aria-label={t('workbench.session.search')}
+      <div
+        className="cxwb-rail-scroll"
+        data-testid="workbench-session-list"
+        ref={scrollRef}
+        onKeyDown={(event) =>
+          handleSessionRailKeyDown(event, scrollRef.current, searchRef.current?.input, () =>
+            searchRef.current?.focus({ preventScroll: true }),
+          )
+        }
+        onFocus={(event) => {
+          const row = event.target.closest<HTMLElement>('.cxwb-session-item');
+          if (row && event.currentTarget.contains(row)) revealSessionRow(event.currentTarget, row);
+        }}
+      >
+        {!initialError && (
+          <SessionRailToolband
+            t={t}
+            searchRef={searchRef}
+            filterRef={filterRef}
+            firstActionRef={firstActionRef}
+            query={query}
+            onQueryChange={setQuery}
+            filterOpen={filterOpen}
+            onFilterOpenChange={setFilterOpen}
+            filterActive={filterActive}
+            initialError={initialError}
+            pinnedFilterLabel={SESSION_BOOKMARK_FILTER_PINNED_LABEL[localeKey]}
+            starredFilterLabel={SESSION_BOOKMARK_FILTER_STARRED_LABEL[localeKey]}
+            showCount={!loadingFiltered && !error && !archivedOnly}
+            visibleCount={visibleCount}
+            onClearFilters={clearFilters}
+            pageFailed={pageFailed}
+            error={error}
+            onLoadMore={onLoadMore}
+            onCloseAndFocusSearch={() => {
+              setFilterOpen(false);
+              searchRef.current?.focus();
+            }}
+            onReload={onReload}
+            onOpenCrossSessionSearch={handleCrossSearch}
+            crossSearchTitle={crossSearchTitle}
+            crossSearchAriaLabel={crossSearchAriaLabel}
+            startersOpen={startersOpen}
+            onToggleStarters={() => setStartersOpen((v) => !v)}
+            showDiscoverAction={employees.length === 0}
+            onOpenDiscover={handleDiscoverFromPopover}
+            bookmarkFilter={bookmarkFilter}
+            onBookmarkFilterChange={setBookmarkFilter}
+            status={status}
+            onStatusChange={setStatus}
+            kind={kind}
+            onKindChange={setKind}
+            preferences={preferences}
+            hasMore={hasMore}
+            loadedCount={sessions.length}
+            onSortChange={changeSort}
+            onDensityChange={changeDensity}
+            showArchived={prefs.showArchived}
+            archivedCount={archived.length}
+            onShowArchivedChange={prefs.setShowArchived}
+            selectedFolderId={selectedFolderId}
+            onSelectFolder={(folderId, sessionIds) => {
+              setSelectedFolderId(folderId);
+              setFolderSessionIds(sessionIds);
+            }}
+            totalSessionCount={typeof count === 'number' ? count : undefined}
           />
-
-          {filterOpen ? (
-            <div className="cxwb-filter-panel" data-testid="workbench-rail-filter-panel">
-              <div className="cxwb-filter-row" title={t('workbench.filter.all')}>
-                <Select<StatusFilter>
-                  value={status}
-                  onChange={setStatus}
-                  aria-label={t('workbench.session.filter.status')}
-                  options={STATUS_FILTERS.map((value) => ({
-                    value,
-                    label: value === 'all' ? t('workbench.filter.allStatus') : sessionStatusLabel(t, value),
-                  }))}
-                />
-                <Select<SessionKindFilter>
-                  data-testid="workbench-rail-kind"
-                  value={kind}
-                  onChange={setKind}
-                  aria-label={t('workbench.session.filter.kind')}
-                  options={SESSION_KIND_FILTERS.map((value) => ({
-                    value,
-                    label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
-                  }))}
-                />
-              </div>
-              <SessionRailPreferencesPanel
-                sort={preferences.sort}
-                density={preferences.density}
-                hasMore={hasMore}
-                loadedCount={sessions.length}
-                onSortChange={changeSort}
-                onDensityChange={changeDensity}
-              />
-            </div>
-          ) : null}
-          {pageFailed ? (
-            <div className="cxwb-rail-error" role="alert">
-              <span>{error}</span>
-              <Button data-testid="workbench-rail-retry" onClick={onLoadMore}>
-                {t('workbench.action.retry')}
-              </Button>
-            </div>
-          ) : null}
-        </div> : null}
-        <WorkbenchEmployeeSection
-          employees={employees}
-          employeeDeskStatus={employeeDeskStatus}
-          hasMoreEmployees={hasMoreEmployees}
-          onLoadMoreEmployees={onLoadMoreEmployees}
-          onRetryEmployees={onRetryEmployees}
-          activeEmployeeId={activeEmployeeId}
-          onSelect={onSelectEmployee ?? (() => {})}
-          historySessions={historySessions}
-          historyState={historyState}
-          onRetryHistory={onRetryHistory ?? (() => {})}
-          onRestoreSession={onRestoreSession ?? (() => {})}
-          onOpenMemory={onOpenMemory}
-          onOpenDiscover={onOpenDiscover}
-          onToggleFavorite={onToggleFavorite}
-        />
-        {error && !pageFailed ? (
-          <div className="cxwb-rail-error">
-            <span>{error}</span>
-            <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
-              {t('workbench.session.reload')}
-            </Button>
-          </div>
-        ) : isEmpty ? (
-          <div className="cxwb-rail-empty">
-            {state === 'idle' || state === 'loading' || loadingFiltered ? (
-              <span className="cxwb-rail-empty-title" role="status">{t('workbench.session.loading')}</span>
-            ) : filterActive ? (
-              <>
-                <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
-                <span className="cxwb-rail-empty-title">{t('console.wb.searchEmpty')}</span>
-                <span className="cxwb-rail-empty-desc">{t('console.wb.searchEmptyDesc')}</span>
-                <Button size="small" data-testid="workbench-rail-clear-filters" onClick={clearFilters}>
-                  {t('workbench.session.clearFilters')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
-                <span className="cxwb-rail-empty-title">{t('workbench.session.empty')}</span>
-                <span className="cxwb-rail-empty-desc">{t('console.wb.desc')}</span>
-                <Button
-                  type="default"
-                  size="small"
-                  className="cxwb-rail-cta"
-                  icon={<PlusOutlined aria-hidden />}
-                  data-testid="workbench-rail-empty-new"
-                  onClick={onNew}
-                >
-                  {t('workbench.session.new')}
-                </Button>
-              </>
-            )}
-          </div>
-        ) : (
-          <>
-            {startersOpen && !activeEmployeeId ? (
-              <div className="cxwb-starters">
-                <div className="cxwb-group-label">
-                  <span>{t('workbench.starter.title')}</span>
-                </div>
-                {STARTERS.map((starter) => {
-                  const icon = starter.kind === 'sop_authoring'
-                    ? <FileTextOutlined aria-hidden />
-                    : starter.kind === 'plan' ? <BulbOutlined aria-hidden /> : <MessageOutlined aria-hidden />;
-                  return (
-                    <Tooltip key={starter.key} title={t(starter.promptKey)} placement="right">
-                      <Button
-                        type="text"
-                        block
-                        className="cxwb-starter"
-                        icon={icon}
-                        data-testid={`workbench-starter-${starter.key}`}
-                        onClick={() => onStarter({
-                          prompt: t(starter.promptKey),
-                          kind: starter.kind,
-                          cadence: starter.cadence,
-                        })}
-                      >
-                        {t(starter.labelKey)}
-                      </Button>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            ) : null}
-
-            <SessionRailGroup label={t('workbench.session.groupActive')} items={activeItems} {...rowContext} />
-            <SessionRailGroup label={t('workbench.session.recent')} items={recentItems} {...rowContext} />
-
-            {hasMore && !error ? (
-              <div className="cxwb-rail-more">
-                <span className="cxwb-rail-count">
-                  {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
-                </span>
-                <Button
-                  size="small"
-                  type="text"
-                  block
-                  data-testid="workbench-session-load-more"
-                  loading={loadingMore}
-                  onClick={onLoadMore}
-                >
-                  {t('diagwb.session.loadMore')}
-                </Button>
-              </div>
-            ) : null}
-          </>
         )}
-      </div>
 
-      {isEmpty && !filterActive ? null : (
-        <div className="cxwb-rail-foot">
-          <Button
-            type="text"
-            block
-            className="cxwb-rail-cta"
-            icon={<PlusOutlined aria-hidden />}
-            title={t('workbench.session.new')}
-            aria-label={t('workbench.session.new')}
-            data-testid="workbench-new-session"
-            onClick={onNew}
-          >
-            <span className="cxwb-rail-cta-label">{t('workbench.session.new')}</span>
-          </Button>
-        </div>
-      )}
+        {!filterActive && employeeSection}
+
+        <SessionRailListContent
+          error={error}
+          pageFailed={pageFailed}
+          isEmpty={isEmpty}
+          loadingEmpty={state === 'idle' || state === 'loading' || loadingFiltered}
+          filterActive={filterActive}
+          archivedOnly={archivedOnly}
+          loadingFiltered={loadingFiltered}
+          showStarters={startersOpen && !activeEmployeeId}
+          pinnedGroupLabel={SESSION_BOOKMARK_GROUP_PINNED_LABEL[localeKey]}
+          pinnedItems={pinnedItems}
+          activeItems={activeItems}
+          recentItems={recentItems}
+          archivedItems={archived}
+          showArchived={prefs.showArchived}
+          hasMore={hasMore}
+          loadedCount={sessions.length}
+          total={total}
+          loadingMore={loadingMore}
+          onReload={onReload}
+          onNew={onNew}
+          onStarter={onStarter}
+          onLoadMore={onLoadMore}
+          rowContext={rowContext}
+          t={t}
+        />
+
+        {filterActive && employeeSection}
+      </div>
     </div>
   );
 }
+
+const WorkbenchSessionRail = memo(WorkbenchSessionRailImpl);
+WorkbenchSessionRail.displayName = 'WorkbenchSessionRail';
+
+export default WorkbenchSessionRail;

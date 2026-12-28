@@ -2,7 +2,9 @@
  * Agent 会话实时交互 HTTP 面（SSE 流 / 追加消息 / 中断）。
  *
  * 与 agent.controller.ts 分开注册：那个文件已在 size-caps 棘轮基线顶格，新增
- * 路由放这里。权限与它一致——class 级 JwtAuthGuard + @Roles(ADMIN)。
+ * 路由放这里。权限：class 级 JwtAuthGuard + @Roles(ADMIN)；切片 C 起三个会话面
+ * 端点方法级放行 USER，但 service 层按会话归属（createdBy）严格校验，
+ * 非本人与不存在同形 404（见 runtime/agent-session-ownership.ts）。
  * SSE 使用 @Res() library mode 直写（不能改成 @Sse()/Observable：那会绕过
  * 直写语义，且全局 ResponseInterceptor 的 envelope 无法正确渲染流）。
  *
@@ -40,6 +42,8 @@ import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
 import { AgentEventStreamService } from "./runtime/agent-event-stream.service";
+import { AgentToolCallTimelineService } from "./runtime/agent-tool-call-timeline.service";
+import { AgentToolCallTimelineResponseDto } from "./dto/agent-tool-call-timeline.dto";
 import {
   AgentCancelResponseDto,
   AgentMessageDto,
@@ -53,9 +57,15 @@ import {
 @Roles(UserRole.ADMIN)
 @Controller("agent")
 export class AgentInteractionController {
-  constructor(private readonly stream: AgentEventStreamService) {}
+  constructor(
+    private readonly stream: AgentEventStreamService,
+    // W40-1（r76 X-22）：工具调用状态迁移时间线（只读，挂在既有 controller 上——
+    // 不新建模块/controller，auth 与守卫直接继承类级那套）。
+    private readonly timelineService: AgentToolCallTimelineService,
+  ) {}
 
   @Get("sessions/:id/stream")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "Agent 会话事件 SSE 流",
     description:
@@ -85,6 +95,7 @@ export class AgentInteractionController {
     @Query() query: AgentStreamQueryDto,
     @Req() req: Request,
     @Res() res: Response,
+    @CurrentUser() user?: AuthUser | null,
   ): Promise<void> {
     const ac = new AbortController();
     req.on("close", () => ac.abort());
@@ -92,10 +103,12 @@ export class AgentInteractionController {
       fromSeq: query?.fromSeq,
       res,
       signal: ac.signal,
+      viewer: user ?? null,
     });
   }
 
   @Post("sessions/:id/messages")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "追加用户消息并续跑 Agent 会话",
     description:
@@ -115,10 +128,15 @@ export class AgentInteractionController {
       content: dto.content,
       mode: dto.mode,
       actor: user?.username ?? "unknown",
+      viewer: user ?? null,
+      // C6：客户端幂等键原样下传（controller 不做二次校验——DTO 的 @Matches 已判 400，
+      // 服务层落库前还会再归一化一次；两处共用 `client-message-id.ts` 的同一份口径）。
+      clientMessageId: dto.clientMessageId,
     });
   }
 
   @Post("sessions/:id/cancel")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "取消（中止）Agent 会话",
     description:
@@ -133,6 +151,55 @@ export class AgentInteractionController {
     @Param("id", ParseUuidShapePipe) id: string,
     @CurrentUser() user: AuthUser,
   ): Promise<AgentCancelResponseDto> {
-    return this.stream.requestAbort(id, user?.username ?? "unknown");
+    return this.stream.requestAbort(
+      id,
+      user?.username ?? "unknown",
+      user ?? null,
+    );
+  }
+
+  /**
+   * W40-1（r76 X-22）：单次工具调用的**状态迁移时间线**。
+   *
+   * 为什么需要：`agent_tool_calls.status` 是就地覆盖的，一行只剩最后一个快照 ⇒
+   * 「先超时后报错」与「一上手就报错」在数据面**长得一样**，排障按终态推出来的根因
+   * 是错的。写入侧每次迁移追加一行 `agent_tool_call_events`
+   * （`runtime/agent-tool-call-events.ts`），这里按 `seq` 升序读回。
+   *
+   * 归属与另两个会话面端点**逐字同口径**：不存在与非本人同形
+   * `AGENT_SESSION_NOT_FOUND`（不泄露会话存在性）；台账行还必须属于该会话
+   * （`(id, sessionId)` 同时命中），拿别的会话的调用 id 查不到 ⇒ `found: false`。
+   *
+   * ⚠️ `events` 只含**迁移 1790000000372 之后**发生的迁移：存量调用返回空数组，
+   * 这是「没记过」而不是「没发生过」——DTO 用 `found` 把两种空分开。
+   */
+  @Get("sessions/:id/tool-calls/:rowId/timeline")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "工具调用的状态迁移时间线",
+    description:
+      "按 seq 升序返回该次调用每一次状态迁移（迁移前状态 → 迁移后状态）、发生时刻与上下文（{ source, error }：写入来源与本次迁移是否带错误文案）。只含迁移 1790000000372 上线后的迁移，存量调用返回空数组；返回值用 found 区分「这条调用不存在」与「存在但没有记录过迁移」。",
+  })
+  @ApiParam({ name: "id", description: "会话 ID", format: "uuid" })
+  @ApiParam({
+    name: "rowId",
+    description:
+      "工具调用台账行 id（agent_tool_calls.id，即会话详情页 toolCalls[].id）",
+    format: "uuid",
+  })
+  @ApiOkResponse({
+    type: AgentToolCallTimelineResponseDto,
+    description: "按 seq 升序的状态迁移序列（超上限时截断并标 truncated）",
+  })
+  async toolCallTimeline(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("rowId", ParseUuidShapePipe) rowId: string,
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<AgentToolCallTimelineResponseDto> {
+    return this.timelineService.timeline({
+      sessionId: id,
+      toolCallRowId: rowId,
+      viewer: user ?? null,
+    });
   }
 }

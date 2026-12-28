@@ -29,6 +29,7 @@
  * 决定（`--page` / `--page-size` 传 min=1）。
  */
 import { InvalidArgumentError } from 'commander';
+import { UsageError } from './ui.js';
 
 /**
  * 严格整数选项解析器（commander option-parser 工厂）。
@@ -69,4 +70,24 @@ export function intOption(
  */
 export function pageOption(flag: string): (value: string) => number {
   return intOption(flag, 1);
+}
+
+/**
+ * URL 路径段参数编码与空白/穿越校验 —— 全 CLI 拼装服务端路由路径段的单一入口（BUG-PLAT-05）。
+ *
+ * 1) 去除首尾空白；空白值直接以 `UsageError`（退出码 2）拒绝，请求不发出；
+ * 2) 拒绝裸 `.` / `..` 路径段（RFC 3986 非保留字符不会被 `encodeURIComponent` 转义，
+ *    拼进 `/resource/../other` 仍会触发路由穿越）；
+ * 3) 对其余合法字符做 `encodeURIComponent(trimmed)`，将 `/`、`?`、`#`、`%`、空白等
+ *    锁定在单个路径段内，杜绝路径穿越与 query/fragment 注入。
+ */
+export function encodePathParam(raw: string, label = 'Path parameter'): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) {
+    throw new UsageError(`${label} cannot be blank`);
+  }
+  if (trimmed === '.' || trimmed === '..') {
+    throw new UsageError(`${label} cannot be "." or ".."`);
+  }
+  return encodeURIComponent(trimmed);
 }

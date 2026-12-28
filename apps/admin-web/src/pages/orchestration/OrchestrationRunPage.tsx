@@ -5,7 +5,7 @@
  * 失败语义与详情页同口径：动作失败只落到顶部错误条（role=alert），已渲染的
  * run/trace 一律不动；成功则由服务端 2xx 触发重拉，不做乐观更新。
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { RunRow } from './api';
 import { useRunTrace } from './useRunTrace';
@@ -13,6 +13,10 @@ import { useT, errText, isForbidden, isNotFound, bannerText } from './view';
 import { ErrorBlock, Skeleton } from './components/Ui';
 import RunTracePanel from './components/RunTracePanel';
 import './orchestration.css';
+
+const RunSwimlaneTimeline = lazy(
+  () => import('./components/RunSwimlaneTimeline'),
+);
 
 export default function OrchestrationRunPage() {
   const { id = '' } = useParams();
@@ -114,18 +118,26 @@ function RunDetail({ id }: { id: string }) {
       ) : loading && run === null ? (
         <Skeleton rows={4} />
       ) : run ? (
-        <RunTracePanel
-          runs={runRow ? [runRow] : []}
-          selectedRunId={id}
-          onSelectRun={() => undefined}
-          runDetail={run}
-          spans={spans}
-          highlightedNodeRunId={highlightedNodeRunId}
-          nodeIntervention={{ onRefetch: afterAction, onError: setActionError }}
-          onNodeRunCreated={afterAction}
-          onRunRefetch={afterAction}
-          onRunError={setActionError}
-        />
+        <>
+          <RunTracePanel
+            runs={runRow ? [runRow] : []}
+            selectedRunId={id}
+            onSelectRun={() => undefined}
+            runDetail={run}
+            spans={spans}
+            highlightedNodeRunId={highlightedNodeRunId}
+            nodeIntervention={{ onRefetch: afterAction, onError: setActionError }}
+            onNodeRunCreated={afterAction}
+            onRunRefetch={afterAction}
+            onRunError={setActionError}
+          />
+          <Suspense fallback={null}>
+            <RunSwimlaneTimeline
+              runId={run.id}
+              highlightedNodeRunId={highlightedNodeRunId}
+            />
+          </Suspense>
+        </>
       ) : null}
     </div>
   );

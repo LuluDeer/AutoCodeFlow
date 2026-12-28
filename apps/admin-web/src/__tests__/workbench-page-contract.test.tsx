@@ -3,7 +3,7 @@
  * 旧版草稿卡的时间戳断言随双轨 UI 一并下线。
  * Level: 单测 / 内存替身（API 与 SSE 全 mock）。
  */
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import WorkbenchPage from '../pages/WorkbenchPage';
@@ -24,6 +24,29 @@ vi.mock('../api/sse-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/sse-client')>();
   return { ...actual, createSseClient: createSseClientMock };
 });
+
+vi.mock('../components/workbench/CrossSessionSearchModal', () => ({
+  default: ({
+    open,
+    onJumpToSessionStep,
+  }: {
+    open: boolean;
+    onJumpToSessionStep?: (sessionId: string, stepSeq: number) => void;
+  }) =>
+    open ? (
+      <div data-testid="mock-cross-search-modal">
+        <button
+          type="button"
+          data-testid="mock-jump-session-b-step-2"
+          onClick={() =>
+            onJumpToSessionStep?.('44444444-4444-4444-8444-444444444444', 2)
+          }
+        >
+          Jump B#2
+        </button>
+      </div>
+    ) : null,
+}));
 
 vi.mock('../api/workbench', () => ({
   previewPlan: vi.fn(),
@@ -172,5 +195,134 @@ describe('WorkbenchPage 契约修复', () => {
 
     await waitFor(() => expect(document.querySelector('.cxwb-meta')?.textContent).toBe('4 个会话 · 3 个进行中'));
     expect(document.querySelector('.cxwb-rail-count')?.textContent).toBe('4');
+  });
+
+  it('Wave 58 P2-3: 运行中且已加载详情进入 polling 时仅显示 WorkbenchConnectionBanner，不叠加旧版壳层降级横幅', async () => {
+    vi.mocked(getWorkbenchSession)
+      .mockReset()
+      .mockResolvedValueOnce(detail() as never)
+      .mockImplementation(() => new Promise(() => {}) as never);
+
+    renderWorkbench(<WorkbenchPage />);
+    await waitFor(() => expect(createSseClientMock).toHaveBeenCalled());
+    await screen.findByTestId('workbench-timeline');
+
+    await act(async () => {
+      captured().onStatus?.('reconnecting');
+    });
+
+    const banner = await screen.findByTestId('workbench-connection-banner');
+    expect(banner.getAttribute('data-state')).toBe('polling');
+    expect(banner.getAttribute('data-visible')).toBe('true');
+    // 旧版 WorkbenchShell 降级 Alert 已被抑制，不产生双横幅堆叠
+    expect(screen.queryByText('实时连接暂不可用，已切换为定时刷新。')).toBeNull();
+  });
+
+  it('Wave 58 P2-4: 跨会话跳转 pendingJumpStep 绑定目标 sessionId，并在切换无关会话或新建任务时清空', async () => {
+    const SESSION_B_ID = '44444444-4444-4444-8444-444444444444';
+    const SESSION_C_ID = '55555555-5555-4555-8555-555555555555';
+
+    const makeStepsDetail = (sid: string, label: string): WorkbenchSessionDetail => ({
+      sessionId: sid,
+      title: label,
+      kind: 'chat',
+      status: 'completed',
+      stepCount: 2,
+      steps: [
+        { seq: 1, role: 'user', content: `${label} user prompt` },
+        { seq: 2, role: 'assistant', content: `${label} assistant answer` },
+      ],
+      toolCallCount: 0,
+      toolCalls: [],
+      approvals: {},
+      approvalItems: [],
+      artifacts: [],
+    });
+
+    let resolveB!: (v: WorkbenchSessionDetail) => void;
+    let deferB = true;
+    vi.mocked(getWorkbenchSession).mockImplementation((sid: string) => {
+      if (sid === SESSION_ID) return Promise.resolve(makeStepsDetail(SESSION_ID, 'Session A')) as never;
+      if (sid === SESSION_C_ID) return Promise.resolve(makeStepsDetail(SESSION_C_ID, 'Session C')) as never;
+      if (sid === SESSION_B_ID) {
+        if (deferB) {
+          return new Promise<WorkbenchSessionDetail>((res) => {
+            resolveB = res;
+          }) as never;
+        }
+        return Promise.resolve(makeStepsDetail(SESSION_B_ID, 'Session B')) as never;
+      }
+      return Promise.resolve(makeStepsDetail(sid, sid)) as never;
+    });
+    vi.mocked(listWorkbenchSessions).mockResolvedValue({
+      items: [
+        { sessionId: SESSION_ID, title: 'Session A', kind: 'chat', status: 'completed', createdAt: null },
+        { sessionId: SESSION_B_ID, title: 'Session B', kind: 'chat', status: 'completed', createdAt: null },
+        { sessionId: SESSION_C_ID, title: 'Session C', kind: 'chat', status: 'completed', createdAt: null },
+      ],
+      total: 3,
+    } as never);
+
+    renderWorkbench(<WorkbenchPage />);
+    await screen.findByText('Session A assistant answer');
+    const railList = () => screen.getByTestId('workbench-session-list');
+
+    // 1. 触发跨会话跳转到 Session B step 2，此时 Session B 详情尚未返回
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    fireEvent.click(await screen.findByTestId('workbench-rail-cross-search-btn'));
+    fireEvent.click(await screen.findByTestId('mock-jump-session-b-step-2'));
+
+    // Session A（即使存在 step 2）绝不能错误消费 Session B 的待跳转序号
+    expect(document.querySelector('.wb-ux-step--jump-highlight')).toBeNull();
+
+    // 2. 在 Session B 返回前切换到无关会话 Session C -> 清空 pendingJumpStep
+    const sessionCBtn = await within(railList()).findByText('Session C');
+    fireEvent.click(sessionCBtn);
+    await screen.findByText('Session C assistant answer');
+    expect(document.querySelector('.wb-ux-step--jump-highlight')).toBeNull();
+
+    // 让旧的 Session B 请求收口，之后手动切换回 Session B -> 不应回放已清空的跳转
+    deferB = false;
+    await act(async () => {
+      resolveB(makeStepsDetail(SESSION_B_ID, 'Session B'));
+      await Promise.resolve();
+    });
+    fireEvent.click(within(railList()).getByText('Session B'));
+    await screen.findByText('Session B assistant answer');
+    expect(document.querySelector('.wb-ux-step--jump-highlight')).toBeNull();
+
+    // 3. 切回 Session A 后直接跨会话跳转到 Session B step 2 -> Session B 正确高亮 step 2
+    fireEvent.click(within(railList()).getByText('Session A'));
+    await screen.findByText('Session A assistant answer');
+
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    fireEvent.click(await screen.findByTestId('workbench-rail-cross-search-btn'));
+    fireEvent.click(await screen.findByTestId('mock-jump-session-b-step-2'));
+
+    await screen.findByText('Session B assistant answer');
+    await waitFor(() => {
+      const highlighted = document.querySelector<HTMLElement>(
+        '[data-testid="workbench-step"][data-step-seq="2"].wb-ux-step--jump-highlight',
+      );
+      expect(highlighted).not.toBeNull();
+    });
+
+    // 4. 新建任务（handleNew）也会清空未消费的 pendingJumpStep
+    deferB = true;
+    fireEvent.click(within(railList()).getByText('Session A'));
+    await screen.findByText('Session A assistant answer');
+    fireEvent.click(screen.getByTestId('workbench-rail-filter-toggle'));
+    fireEvent.click(await screen.findByTestId('workbench-rail-cross-search-btn'));
+    fireEvent.click(await screen.findByTestId('mock-jump-session-b-step-2'));
+    fireEvent.click(screen.getByTestId('workbench-start-task'));
+    await screen.findByTestId('workbench-empty-composer');
+    deferB = false;
+    await act(async () => {
+      resolveB(makeStepsDetail(SESSION_B_ID, 'Session B'));
+      await Promise.resolve();
+    });
+    fireEvent.click(within(railList()).getByText('Session B'));
+    await screen.findByText('Session B assistant answer');
+    expect(document.querySelector('.wb-ux-step--jump-highlight')).toBeNull();
   });
 });

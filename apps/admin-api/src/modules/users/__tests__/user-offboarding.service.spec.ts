@@ -4,6 +4,11 @@ import { EmployeeGrant } from "../../employee/entities/employee-grant.entity";
 import { AgentThread } from "../../employee/entities/agent-thread.entity";
 import { Node } from "../../node/entities/node.entity";
 import { ProjectMember } from "../../project/entities/project-member.entity";
+import { UserCredential } from "../../user-credentials/entities/user-credential.entity";
+import { AppAuthorization } from "../../app-authorizations/entities/app-authorization.entity";
+import { ApiKey } from "../../api-keys/entities/api-key.entity";
+import { ImIdentity } from "../../im-identity/entities/im-identity.entity";
+import { UserOffboardingReport } from "../offboarding/entities/user-offboarding-report.entity";
 
 type MockRepo = {
   findOne: jest.Mock;
@@ -31,6 +36,14 @@ const makeUpdateQb = (ids: string[] = []) => {
   return qb;
 };
 
+const makeDeleteQb = (affected = 0) => {
+  const qb: any = {};
+  qb.delete = jest.fn().mockReturnValue(qb);
+  qb.where = jest.fn().mockReturnValue(qb);
+  qb.execute = jest.fn().mockResolvedValue({ affected });
+  return qb;
+};
+
 const makeLockQb = (admins: Array<{ id: number; role: UserRole }>) => {
   const qb: any = {};
   for (const method of ["setLock", "where"]) {
@@ -47,8 +60,13 @@ describe("UserOffboardingService", () => {
   let grantRepo: MockRepo;
   let nodeRepo: MockRepo;
   let threadRepo: MockRepo;
+  let credRepo: MockRepo;
+  let authzRepo: MockRepo;
+  let keyRepo: MockRepo;
+  let imRepo: MockRepo;
   let projectMemberRepo: MockRepo;
   let manager: { getRepository: jest.Mock };
+  let reportRepo: { create: jest.Mock; save: jest.Mock };
   let audit: { log: jest.Mock };
   let service: UserOffboardingService;
 
@@ -57,6 +75,10 @@ describe("UserOffboardingService", () => {
     grantRepo = makeRepo();
     nodeRepo = makeRepo();
     threadRepo = makeRepo();
+    credRepo = makeRepo();
+    authzRepo = makeRepo();
+    keyRepo = makeRepo();
+    imRepo = makeRepo();
     projectMemberRepo = makeRepo();
     manager = {
       getRepository: jest.fn((entity: unknown) => {
@@ -64,13 +86,27 @@ describe("UserOffboardingService", () => {
         if (entity === EmployeeGrant) return grantRepo;
         if (entity === Node) return nodeRepo;
         if (entity === AgentThread) return threadRepo;
+        if (entity === UserCredential) return credRepo;
+        if (entity === AppAuthorization) return authzRepo;
+        if (entity === ApiKey) return keyRepo;
+        if (entity === ImIdentity) return imRepo;
         if (entity === ProjectMember) return projectMemberRepo;
+        if (entity === UserOffboardingReport) return reportRepo;
         throw new Error("unexpected entity");
       }),
+    };
+    reportRepo = {
+      create: jest.fn((entry: unknown) => entry),
+      save: jest.fn().mockResolvedValue({ id: "report-1" }),
     };
     usersRepo.manager.transaction.mockImplementation(async (cb: any) =>
       cb(manager),
     );
+    // 默认空回收 QB，保证既有用例的条件 UPDATE/DELETE 链可走通。
+    credRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    authzRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    keyRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    imRepo.createQueryBuilder.mockReturnValue(makeDeleteQb());
     audit = { log: jest.fn().mockResolvedValue(undefined) };
     service = new UserOffboardingService(usersRepo as any, audit as any);
   });
@@ -89,18 +125,41 @@ describe("UserOffboardingService", () => {
     nodeRepo.createQueryBuilder.mockReturnValue(nodeQb);
     const threadQb = makeUpdateQb(["t1", "t2"]);
     threadRepo.createQueryBuilder.mockReturnValue(threadQb);
+    const credQb = makeUpdateQb(["c1"]);
+    credRepo.createQueryBuilder.mockReturnValue(credQb);
+    const authzQb = makeUpdateQb(["a1", "a2"]);
+    authzRepo.createQueryBuilder.mockReturnValue(authzQb);
+    const keyQb = makeUpdateQb(["k1"]);
+    keyRepo.createQueryBuilder.mockReturnValue(keyQb);
+    imRepo.createQueryBuilder.mockReturnValue(makeDeleteQb(3));
 
     const result = await service.offboard(5, adminActor, {
       reason: "组织调整",
     });
 
-    expect(result).toEqual({
-      userId: 5,
-      deactivated: true,
-      grantsRevoked: 2,
-      nodesOrphaned: 2,
-      threadsClosed: 2,
-    });
+    expect(result).toEqual(
+      expect.objectContaining({
+        userId: 5,
+        deactivated: true,
+        grantsRevoked: 2,
+        nodesOrphaned: 2,
+        threadsClosed: 2,
+        reportId: "report-1",
+      }),
+    );
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        disabledUser: true,
+        revokedEmployeeGrants: 2,
+        orphanedPersonalNodes: 2,
+        closedThreads: 2,
+        revokedCredentials: 1,
+        revokedAppAuthorizations: 2,
+        revokedApiKeys: 1,
+        removedImIdentities: 3,
+        warnings: ["offboarding.warning.nodesOrphaned"],
+      }),
+    );
 
     // 账号：条件 UPDATE + sessionVersion 原子自增。
     const userSet = userQb.set.mock.calls[0][0];
@@ -146,24 +205,81 @@ describe("UserOffboardingService", () => {
       "status IN ('active', 'idle')",
     );
 
-    // 审计在事务提交后写，detail 精确到四类计数 + reason。
-    expect(audit.log).toHaveBeenCalledWith({
-      userId: 1,
-      username: "admin",
-      action: "user.offboard",
-      resource: "user",
-      resourceId: "5",
-      detail: {
-        deactivated: true,
-        grantsRevoked: 2,
-        nodesOrphaned: 2,
-        threadsClosed: 2,
-        reason: "组织调整",
-      },
+    // 凭据：只撤未撤行，version +1 使派生票据失效。
+    const credSet = credQb.set.mock.calls[0][0];
+    expect(credSet.revokeReason).toBe("user offboarded");
+    expect(credSet.version()).toBe('"version" + 1');
+    expect(credQb.where).toHaveBeenCalledWith('"userId" = :userId', {
+      userId: 5,
     });
+    expect(credQb.andWhere).toHaveBeenCalledWith('"revokedAt" IS NULL');
+
+    // 应用授权：撤同意即阻断 refresh，并清空在途令牌影子。
+    const authzSet = authzQb.set.mock.calls[0][0];
+    expect(authzSet.accessTokenHash).toBeNull();
+    expect(authzSet.accessTokenExpiresAt).toBeNull();
+    expect(authzQb.where).toHaveBeenCalledWith('"userId" = :userId', {
+      userId: 5,
+    });
+    expect(authzQb.andWhere).toHaveBeenCalledWith('"revokedAt" IS NULL');
+
+    // API Key：按用户归属精确过滤，只写 revokedAt；不误撤 system/agent 主体。
+    const keySet = keyQb.set.mock.calls[0][0];
+    expect(Object.keys(keySet)).toEqual(["revokedAt"]);
+    expect(keyQb.where).toHaveBeenCalledWith('"userId" = :userId', {
+      userId: 5,
+    });
+    expect(keyQb.andWhere).toHaveBeenCalledWith('"revokedAt" IS NULL');
+
+    // IM 绑定：硬删 platformUserId 对应行（无软撤列）。
+    const imDeleteQb = imRepo.createQueryBuilder.mock.results[0].value;
+    expect(imDeleteQb.delete).toHaveBeenCalledTimes(1);
+    expect(imDeleteQb.where).toHaveBeenCalledWith(
+      '"platformUserId" = :userId',
+      { userId: 5 },
+    );
+
+    // 审计在事务提交后写，detail 精确到各类计数 + reason。
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 1,
+        username: "admin",
+        action: "user.offboard",
+        resource: "user",
+        resourceId: "5",
+        detail: expect.objectContaining({
+          deactivated: true,
+          grantsRevoked: 2,
+          nodesOrphaned: 2,
+          threadsClosed: 2,
+          revokedCredentials: 1,
+          revokedAppAuthorizations: 2,
+          revokedApiKeys: 1,
+          removedImIdentities: 3,
+          reportId: "report-1",
+          reason: "组织调整",
+        }),
+      }),
+    );
     expect(
       usersRepo.manager.transaction.mock.invocationCallOrder[0],
     ).toBeLessThan(audit.log.mock.invocationCallOrder[0]);
+
+    // 报告在事务内落库：载荷计数与 summary 一致，operator = 办理管理员。
+    expect(reportRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetUserId: 5,
+        operatorUserId: 1,
+        status: "completed",
+        summary: expect.objectContaining({
+          revokedCredentials: 1,
+          revokedAppAuthorizations: 2,
+          revokedApiKeys: 1,
+          removedImIdentities: 3,
+        }),
+      }),
+    );
+    expect(reportRepo.save).toHaveBeenCalledTimes(1);
   });
 
   it("is idempotent for an already-inactive user (no sessionVersion bump)", async () => {
@@ -178,28 +294,48 @@ describe("UserOffboardingService", () => {
 
     const result = await service.offboard(5, adminActor);
 
-    expect(result).toEqual({
-      userId: 5,
-      deactivated: false,
-      grantsRevoked: 0,
-      nodesOrphaned: 0,
-      threadsClosed: 0,
-    });
+    expect(result).toEqual(
+      expect.objectContaining({
+        userId: 5,
+        deactivated: false,
+        grantsRevoked: 0,
+        nodesOrphaned: 0,
+        threadsClosed: 0,
+      }),
+    );
+    // 幂等：第二次执行时已撤行被 revokedAt IS NULL 条件归零，各类回收计数为 0。
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        disabledUser: false,
+        revokedCredentials: 0,
+        revokedAppAuthorizations: 0,
+        revokedApiKeys: 0,
+        removedImIdentities: 0,
+      }),
+    );
     // 已禁用账号不再执行 UPDATE，sessionVersion 不会二次 bump。
     expect(usersRepo.createQueryBuilder).not.toHaveBeenCalled();
     expect(grantRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
     expect(nodeRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
     expect(threadRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(credRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(authzRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(keyRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(imRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "user.offboard",
-        detail: {
+        detail: expect.objectContaining({
           deactivated: false,
           grantsRevoked: 0,
           nodesOrphaned: 0,
           threadsClosed: 0,
+          revokedCredentials: 0,
+          revokedAppAuthorizations: 0,
+          revokedApiKeys: 0,
+          removedImIdentities: 0,
           reason: null,
-        },
+        }),
       }),
     );
   });
@@ -252,13 +388,15 @@ describe("UserOffboardingService", () => {
     nodeRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
     threadRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
 
-    await expect(service.offboard(7, adminActor)).resolves.toEqual({
-      userId: 7,
-      deactivated: true,
-      grantsRevoked: 0,
-      nodesOrphaned: 0,
-      threadsClosed: 0,
-    });
+    await expect(service.offboard(7, adminActor)).resolves.toEqual(
+      expect.objectContaining({
+        userId: 7,
+        deactivated: true,
+        grantsRevoked: 0,
+        nodesOrphaned: 0,
+        threadsClosed: 0,
+      }),
+    );
   });
 
   it("R33-C1: rejects offboarding the last active project admin with 409 and zero writes", async () => {
@@ -319,13 +457,15 @@ describe("UserOffboardingService", () => {
     nodeRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
     threadRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
 
-    await expect(service.offboard(7, adminActor)).resolves.toEqual({
-      userId: 7,
-      deactivated: true,
-      grantsRevoked: 0,
-      nodesOrphaned: 0,
-      threadsClosed: 0,
-    });
+    await expect(service.offboard(7, adminActor)).resolves.toEqual(
+      expect.objectContaining({
+        userId: 7,
+        deactivated: true,
+        grantsRevoked: 0,
+        nodesOrphaned: 0,
+        threadsClosed: 0,
+      }),
+    );
     expect(usersRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
   });
 
@@ -443,12 +583,14 @@ describe("UserOffboardingService", () => {
     threadRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
     audit.log.mockRejectedValue(new Error("audit db down"));
 
-    await expect(service.offboard(5, adminActor)).resolves.toEqual({
-      userId: 5,
-      deactivated: true,
-      grantsRevoked: 0,
-      nodesOrphaned: 0,
-      threadsClosed: 0,
-    });
+    await expect(service.offboard(5, adminActor)).resolves.toEqual(
+      expect.objectContaining({
+        userId: 5,
+        deactivated: true,
+        grantsRevoked: 0,
+        nodesOrphaned: 0,
+        threadsClosed: 0,
+      }),
+    );
   });
 });

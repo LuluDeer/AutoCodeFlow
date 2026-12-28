@@ -123,12 +123,19 @@ const resultTextsStub = { tResult: (key) => key };
 const messageRenderTexts = loadTs('message-render-texts.ts', {
   '../i18n': { getRendererLocale: () => 'zh' },
 });
+const textsStepRow = loadTs('texts-step-row.ts', {
+  '../i18n': { getRendererLocale: () => 'zh' },
+});
+const stepRowHuman = loadTs('components/step-row-human.ts', {
+  '../texts-step-row': textsStepRow,
+});
 const stepRowParts = loadTs('components/step-row-parts.tsx', {
   react,
   '../../ui': createUiStub(createElement),
   'lucide-react': createLucideStub(createElement),
   '../texts': { lt: (key) => key },
   '../message-render-texts': messageRenderTexts,
+  '../texts-step-row': textsStepRow,
 });
 const sharedStepRow = loadTs('components/shared-step-row.tsx', {
   react,
@@ -140,6 +147,8 @@ const sharedStepRow = loadTs('components/shared-step-row.tsx', {
   '../texts-result': resultTextsStub,
   '../texts-context': { ctxCost: () => '', ctxNumber: (v) => String(v ?? '—'), tCtx: (key) => key },
   './step-row-parts': stepRowParts,
+  '../texts-step-row': textsStepRow,
+  './step-row-human': stepRowHuman,
 });
 const sharedRewind = loadTs('components/shared-rewind.tsx', {
   react,
@@ -363,6 +372,7 @@ try {
       '../../ui': createUiStub(createElement),
       '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
       '../../components/shell/ModeSwitch': { __esModule: true, default: function ModeSwitch() { return null; } },
+      '../../components/shell/employee-attention': { useEmployeeAttentionBadge: () => null },
       './ExecutorMetrics': { __esModule: true, default: function ExecutorMetrics() { return null; } },
       '../../assets/acf-fox.png': { __esModule: true, default: '' },
       '../../components/Icon': { __esModule: true, default: () => null },

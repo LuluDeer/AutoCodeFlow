@@ -49,6 +49,14 @@ import { JwtModule } from "@nestjs/jwt";
 import request from "supertest";
 
 import { InitialSchema1717473142678 } from "../src/migrations/1717473142678-InitialSchema";
+import { AddUserCredentialRefreshLease1790000000269 } from "../src/migrations/1790000000269-AddUserCredentialRefreshLease";
+import { CreateUserOffboardingReports1790000000264 } from "../src/migrations/1790000000264-CreateUserOffboardingReports";
+import { CreateUserCredentials1790000000255 } from "../src/migrations/1790000000255-CreateUserCredentials";
+import { CreateAppAuthorizations1790000000254 } from "../src/migrations/1790000000254-CreateAppAuthorizations";
+import { CreateAppClients1790000000250 } from "../src/migrations/1790000000250-CreateAppClients";
+import { CreateImIdentities1790000000104 } from "../src/migrations/1790000000104-CreateImIdentities";
+import { CreateApiKeys1790000000000 } from "../src/migrations/1790000000000-CreateApiKeys";
+import { AddApiKeyPrincipal1790000000257 } from "../src/migrations/1790000000257-AddApiKeyPrincipal";
 import { RefreshTokenTable1717473142680 } from "../src/migrations/1717473142680-RefreshTokenTable";
 import { AccountLockout1717473142681 } from "../src/migrations/1717473142681-AccountLockout";
 import { LimitUsersUsernameLength1717473142702 } from "../src/migrations/1717473142702-LimitUsersUsernameLength";
@@ -68,6 +76,10 @@ import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000
 import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 
 import { User } from "../src/modules/users/entities/user.entity";
+import { UserOffboardingReport } from "../src/modules/users/offboarding/entities/user-offboarding-report.entity";
+import { ImIdentity } from "../src/modules/im-identity/entities/im-identity.entity";
+import { AppAuthorization } from "../src/modules/app-authorizations/entities/app-authorization.entity";
+import { UserCredential } from "../src/modules/user-credentials/entities/user-credential.entity";
 import { RefreshToken } from "../src/modules/auth/entities/refresh-token.entity";
 import { ApiKey } from "../src/modules/api-keys/entities/api-key.entity";
 import { ProjectMember } from "../src/modules/project/entities/project-member.entity";
@@ -83,12 +95,26 @@ import { UserOffboardingService } from "../src/modules/users/user-offboarding.se
 // R348 给 UsersController 追加了批量导入依赖：本 spec 只打离职/登录路径，
 // 不触 UserImportService 的方法，空桩仅满足 DI（同 UsersService 真实 provider 口径）。
 import { UserImportService } from "../src/modules/users/user-import.service";
+import { UserLocalFileAccessService } from "../src/modules/users/user-local-file-access.service";
 import { AuthController } from "../src/modules/auth/auth.controller";
 import { AuthService } from "../src/modules/auth/auth.service";
 import { AuditService } from "../src/modules/audit/audit.service";
 import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../src/common/guards/roles.guard";
 import { HttpExceptionFilter } from "../src/common/filters/http-exception.filter";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddAuditLogHashChain1790000000379 } from "../src/migrations/1790000000379-AddAuditLogHashChain";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -412,6 +438,14 @@ beforeAll(async () => {
   );
   const migrations = [
     new InitialSchema1717473142678(),
+    new CreateImIdentities1790000000104(),
+    new CreateApiKeys1790000000000(),
+    new AddApiKeyPrincipal1790000000257(),
+    new CreateAppClients1790000000250(),
+    new CreateAppAuthorizations1790000000254(),
+    new CreateUserCredentials1790000000255(),
+    new CreateUserOffboardingReports1790000000264(),
+    new AddUserCredentialRefreshLease1790000000269(),
     new RefreshTokenTable1717473142680(),
     new AccountLockout1717473142681(),
     new LimitUsersUsernameLength1717473142702(),
@@ -429,6 +463,19 @@ beforeAll(async () => {
     new AddEmployeeGrantSystemPrincipal1790000000215(),
     new AddThreadSystemPrincipal1790000000217(),
     new AddEmployeeClone1790000000231(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddAuditLogHashChain1790000000379(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ];
   for (const migration of migrations) {
     await migration.up(qr);
@@ -453,6 +500,9 @@ beforeAll(async () => {
   await seedUser(USER.c4Self, "offb-c4-self");
   await seedUser(USER.c4Admin, "offb-c4-admin", { role: "admin" });
   await seedUser(USER.c5, "offb-c5");
+  // 离职交接报告 operatorUserId 外键指向 users(id)：操作者（JWT 桩主体）必须有落库行；
+  // 用 role=user 种入，避免影响 C4-2「全库恰好 1 名 ADMIN」的断言口径。
+  await seedUser(ACTING_ADMIN.id, ACTING_ADMIN.username);
 
   // C1/C2 夹具：2 active grant + 1 revoked（不计数）；2 personal + 1 shared；
   // 2 active/idle + 1 closed（不动）。
@@ -559,6 +609,10 @@ beforeAll(async () => {
           AgentThread,
           Node,
           AuditLog,
+          UserCredential,
+          AppAuthorization,
+          ImIdentity,
+          UserOffboardingReport,
         ],
       }),
       TypeOrmModule.forFeature([
@@ -568,9 +622,13 @@ beforeAll(async () => {
         AgentThread,
         Node,
         AuditLog,
+        UserCredential,
+        AppAuthorization,
+        ImIdentity,
+        UserOffboardingReport,
       ]),
       JwtModule.register({
-        secret: "offb-test-jwt-secret-0123456789abcdef",
+        secret: randomUUID(),
         signOptions: { expiresIn: "15m" },
       }),
     ],
@@ -579,6 +637,7 @@ beforeAll(async () => {
       UsersService,
       UserOffboardingService,
       { provide: UserImportService, useValue: {} },
+      { provide: UserLocalFileAccessService, useValue: {} },
       AuditService,
       AuthService,
       {
@@ -705,6 +764,18 @@ describe("员工离职治理 v1 · 真 PG 验收（C1–C5，契约 §2.3）", (
       grantsRevoked: 2,
       nodesOrphaned: 2,
       threadsClosed: 2,
+      reportId: expect.any(String),
+      summary: {
+        disabledUser: true,
+        revokedEmployeeGrants: 2,
+        orphanedPersonalNodes: 2,
+        closedThreads: 2,
+        revokedCredentials: 0,
+        revokedAppAuthorizations: 0,
+        revokedApiKeys: 0,
+        removedImIdentities: 0,
+        warnings: ["offboarding.warning.nodesOrphaned"],
+      },
     });
 
     // C5 在 C1 真实副作用上再钉一次：本事务只写 1 行 user.offboard，
@@ -716,6 +787,11 @@ describe("员工离职治理 v1 · 真 PG 验收（C1–C5，契约 §2.3）", (
       grantsRevoked: 2,
       nodesOrphaned: 2,
       threadsClosed: 2,
+      revokedCredentials: 0,
+      revokedAppAuthorizations: 0,
+      revokedApiKeys: 0,
+      removedImIdentities: 0,
+      reportId: res.body.reportId,
       reason: "C1 离职",
     });
   });
@@ -735,6 +811,18 @@ describe("员工离职治理 v1 · 真 PG 验收（C1–C5，契约 §2.3）", (
       grantsRevoked: 0,
       nodesOrphaned: 0,
       threadsClosed: 0,
+      reportId: expect.any(String),
+      summary: {
+        disabledUser: false,
+        revokedEmployeeGrants: 0,
+        orphanedPersonalNodes: 0,
+        closedThreads: 0,
+        revokedCredentials: 0,
+        revokedAppAuthorizations: 0,
+        revokedApiKeys: 0,
+        removedImIdentities: 0,
+        warnings: ["offboarding.warning.accountAlreadyInactive"],
+      },
     });
     expect(await snapshot(USER.target)).toEqual(before);
   });
@@ -811,6 +899,11 @@ describe("员工离职治理 v1 · 真 PG 验收（C1–C5，契约 §2.3）", (
       "grantsRevoked",
       "nodesOrphaned",
       "reason",
+      "removedImIdentities",
+      "reportId",
+      "revokedApiKeys",
+      "revokedAppAuthorizations",
+      "revokedCredentials",
       "threadsClosed",
     ]);
     expect(row.detail).toEqual({
@@ -818,6 +911,11 @@ describe("员工离职治理 v1 · 真 PG 验收（C1–C5，契约 §2.3）", (
       grantsRevoked: 1,
       nodesOrphaned: 1,
       threadsClosed: 1,
+      revokedCredentials: 0,
+      revokedAppAuthorizations: 0,
+      revokedApiKeys: 0,
+      removedImIdentities: 0,
+      reportId: expect.any(String),
       reason: "员工离职（C5 审计）",
     });
     expect(JSON.stringify(row.detail)).not.toMatch(/password|token/i);

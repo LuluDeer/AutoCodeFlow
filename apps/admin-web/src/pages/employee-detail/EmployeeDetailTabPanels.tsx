@@ -17,6 +17,7 @@ import EmployeeAuditPanel from './EmployeeAuditPanel';
 import EmployeeUsagePanel from './EmployeeUsagePanel';
 import EmployeeMemoryPromotionsPanel from './EmployeeMemoryPromotionsPanel';
 import EmployeeTriggerPanel from './EmployeeTriggerPanel';
+import EmployeeProactivePanel from './EmployeeProactivePanel';
 import EmployeeGrantAuditSummary from './EmployeeGrantAuditSummary';
 
 const { Text } = Typography;
@@ -144,6 +145,7 @@ export function EmployeeUsageTab({ employeeId }: { employeeId: string }): React.
   return (
     <div className="emp-detail-tab-stack" data-testid="emp-tab-usage">
       <EmployeeTriggerPanel employeeId={employeeId} />
+      <EmployeeProactivePanel employeeId={employeeId} />
       <Card variant="borderless" title={t('empDetail.section.usage')}>
         <EmployeeUsagePanel employeeId={employeeId} />
       </Card>

@@ -1,6 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import { ROUTE_ARGS_METADATA } from "@nestjs/common/constants";
+import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../../common/pipes/parse-uuid-shape.pipe";
+import { UserRole } from "../../users/entities/user.entity";
 import type { Queue } from "bullmq";
 
 import { AgentController } from "../agent.controller";
@@ -367,5 +370,87 @@ describe("AgentController · 读面响应不回显 reviewKey（R-RL-01）", () =
     expect(JSON.stringify(out)).not.toContain(REVIEW_KEY);
     expect(out.items[0].id).toBe("s-1");
     expect(out.items[1].id).toBe("s-2");
+  });
+});
+
+describe("BUG-FE-01 · GET /agent/sessions/:id/export 权限与归属隔离", () => {
+  const adminUser: AuthUser = {
+    id: 1,
+    username: "root",
+    email: "root@local",
+    role: UserRole.ADMIN,
+    isActive: true,
+  };
+  const aliceUser: AuthUser = {
+    id: 2,
+    username: "alice",
+    email: "alice@local",
+    role: UserRole.USER,
+    isActive: true,
+  };
+  const bobUser: AuthUser = {
+    id: 3,
+    username: "bob",
+    email: "bob@local",
+    role: UserRole.USER,
+    isActive: true,
+  };
+
+  it("方法级 @Roles 覆写为 [ADMIN, USER]（不再被类级 ADMIN 拦 403）", () => {
+    const handler = AgentController.prototype.exportSession;
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([
+      UserRole.ADMIN,
+      UserRole.USER,
+    ]);
+  });
+
+  it("USER 可导出本人发起会话及交接给本人的会话，ADMIN 可导出任意会话", async () => {
+    const ownHarness = harness({
+      ...baseSession,
+      id: "s-alice",
+      createdBy: "user:alice",
+      assignedToUserId: null,
+    });
+    const ownOut = await ownHarness.ctl.exportSession("s-alice", aliceUser);
+    expect(ownOut.session.id).toBe("s-alice");
+
+    const assignedHarness = harness({
+      ...baseSession,
+      id: "s-assigned",
+      createdBy: "user:bob",
+      assignedToUserId: 2,
+    });
+    const assignedOut = await assignedHarness.ctl.exportSession(
+      "s-assigned",
+      aliceUser,
+    );
+    expect(assignedOut.session.id).toBe("s-assigned");
+
+    const adminOut = await assignedHarness.ctl.exportSession(
+      "s-assigned",
+      adminUser,
+    );
+    expect(adminOut.session.id).toBe("s-assigned");
+  });
+
+  it("USER 导出他人会话与 null 主体均同形 404（AGENT_SESSION_NOT_FOUND）且不拉取步骤/审批", async () => {
+    const h = harness({
+      ...baseSession,
+      id: "s-alice",
+      createdBy: "user:alice",
+      assignedToUserId: null,
+    });
+
+    await expect(h.ctl.exportSession("s-alice", bobUser)).rejects.toMatchObject(
+      {
+        errorCode: "AGENT_SESSION_NOT_FOUND",
+      },
+    );
+    await expect(h.ctl.exportSession("s-alice", null)).rejects.toMatchObject({
+      errorCode: "AGENT_SESSION_NOT_FOUND",
+    });
+    expect(h.sessions.listSteps).not.toHaveBeenCalled();
+    expect(h.sessions.listToolCalls).not.toHaveBeenCalled();
+    expect(h.approvals.listForSession).not.toHaveBeenCalled();
   });
 });
