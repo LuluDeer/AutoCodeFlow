@@ -127,12 +127,31 @@ executor-node (:8002) · executor-python (:8001) · executor-desktop
 - **Desktop Agent SOP Run**
   ![Desktop Agent executing an SOP in Linux X11](docs/assets/screenshots/en/desktop-agent-sop.png)
 
+### Governance, Knowledge & Operations
+
+- **Approval Center & Content Guardrails**
+  ![Unified approval center with cross-source pending items, grant requests and SLA escalation tabs](docs/assets/screenshots/en/approval-center.png)
+  ![Content safety guardrails with built-in secret and PII redaction policies](docs/assets/screenshots/en/guardrails.png)
+- **Team Knowledge Base & Shift Roster**
+  ![Team knowledge base with category tree, tags and retrieval diagnostics](docs/assets/screenshots/en/knowledge-base.png)
+  ![7×24 shift roster with weekly coverage grid, employee load and handoff briefs](docs/assets/screenshots/en/shift-roster.png)
+- **Automation Rules, Runbook Packs & Ops Briefing**
+  ![Automation recipes and event rules with approval gates and storm suppression](docs/assets/screenshots/en/automation-rules.png)
+  ![Enterprise runbook packs directory with SHA-256 verified built-in automation packs](docs/assets/screenshots/en/runbook-packs.png)
+  ![Automated operations briefing with health score, task pass rate and priority actions](docs/assets/screenshots/en/ops-briefing.png)
+- **Incident War Room**
+  ![Incident war room with SEV board, lifecycle timeline and postmortem export](docs/assets/screenshots/en/incident-war-room.png)
+
 ### Desktop Executor
 
 ![Desktop executor setup wizard](docs/assets/screenshots/en/executor-desktop/wizard.png)
 ![Desktop executor live status monitor](docs/assets/screenshots/en/executor-desktop/status-live.png)
 ![Desktop executor run history](docs/assets/screenshots/en/executor-desktop/history.png)
 ![Desktop executor local applications panel](docs/assets/screenshots/en/executor-desktop/apps-detail.png)
+![Desktop local AI workbench showing workspace sessions and agent task conversation](docs/assets/screenshots/en/executor-desktop/workbench.png)
+![Desktop digital-employee node showing employee list, device connection and heartbeat status](docs/assets/screenshots/en/executor-desktop/employee-mode.png)
+![Desktop model provider settings with local LM Studio provider and per-model parameters](docs/assets/screenshots/en/executor-desktop/settings-models.png)
+![Workstation Doctor drawer with seven-dimension diagnostics and encrypted backup vault](docs/assets/screenshots/en/executor-desktop/doctor-drawer.png)
 
 </details>
 
@@ -356,12 +375,31 @@ executor-node (:8002) · executor-python (:8001) · executor-desktop
 - **桌面 Agent SOP 执行**
   ![桌面 Agent 在 Linux X11 会话中执行 SOP 的演示界面](docs/assets/screenshots/zh/desktop-agent-sop.png)
 
+### 治理、知识与运维
+
+- **审批中心与内容安全护栏**
+  ![统一审批中心，展示跨源待办、批量审批与 SLA 升级阶梯](docs/assets/screenshots/zh/approval-center.png)
+  ![内容安全护栏，展示内置密钥与 PII 脱敏策略](docs/assets/screenshots/zh/guardrails.png)
+- **团队知识库与值守排班**
+  ![团队知识库，展示分类目录、标签与检索诊断入口](docs/assets/screenshots/zh/knowledge-base.png)
+  ![7×24 值守排班，展示每周值守覆盖、员工负载与交接简报](docs/assets/screenshots/zh/shift-roster.png)
+- **自动化规则、运行手册包与运行简报**
+  ![自动化配方与事件规则，展示审批门禁与风暴抑制](docs/assets/screenshots/zh/automation-rules.png)
+  ![企业运行手册包目录，展示 SHA-256 校验通过的内置自动化资产](docs/assets/screenshots/zh/runbook-packs.png)
+  ![自动化运行简报，展示运行健康分、任务通过率与优先待办处置清单](docs/assets/screenshots/zh/ops-briefing.png)
+- **事故作战室**
+  ![事故作战室，展示 SEV 看板、生命周期时间线与复盘导出](docs/assets/screenshots/zh/incident-war-room.png)
+
 ### 桌面执行器
 
 ![桌面执行器连接向导界面](docs/assets/screenshots/zh/executor-desktop/wizard.png)
 ![桌面执行器状态监控与实时日志界面](docs/assets/screenshots/zh/executor-desktop/status-live.png)
 ![桌面执行器执行历史界面](docs/assets/screenshots/zh/executor-desktop/history.png)
 ![桌面执行器本地应用管理界面](docs/assets/screenshots/zh/executor-desktop/apps-detail.png)
+![桌面端本地 AI 工作台，展示工作区会话与 Agent 任务对话](docs/assets/screenshots/zh/executor-desktop/workbench.png)
+![桌面端数字员工个人节点，展示员工列表与本机节点连接状态](docs/assets/screenshots/zh/executor-desktop/employee-mode.png)
+![桌面端模型提供商设置，展示本地 LM Studio 与逐模型参数](docs/assets/screenshots/zh/executor-desktop/settings-models.png)
+![工位体检抽屉，展示 7 维本地环境诊断与加密备份库](docs/assets/screenshots/zh/executor-desktop/doctor-drawer.png)
 
 </details>
 

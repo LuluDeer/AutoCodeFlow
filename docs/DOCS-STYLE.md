@@ -72,10 +72,10 @@ docs/assets/
 ├── banner-{zh,en}.png                         # 首屏横幅
 ├── architecture-{zh,en}.png                   # 架构图
 └── screenshots/
-    ├── zh/<page>.png                          # 中台中文界面（16 页真栈清单 + 2 张专题图，成对）
-    ├── en/<page>.png                          # 中台英文界面（同上，18 张）
+    ├── zh/<page>.png                          # 中台中文界面（24 页真栈清单 + 2 张专题图，成对）
+    ├── en/<page>.png                          # 中台英文界面（同上，26 张）
     ├── {zh,en}/desktop-agent-sop.png          # 桌面 Agent GUI 实机演示证据图（成对存放）
-    └── {zh,en}/executor-desktop/<page>.png    # 桌面执行器 Electron 界面（4 页）
+    └── {zh,en}/executor-desktop/<page>.png    # 桌面执行器 Electron 界面（8 页）
 ```
 
 - 文件名用**页面语义**（`dashboard.png`、`execution-detail.png`），不要用日期或 `截图1.png`。
@@ -112,9 +112,9 @@ docs/assets/
 
 | 入口 | 数据来源 | 产出 | 什么时候用 |
 |---|---|---|---|
-| `scripts/capture-docs-screenshots.mjs` | **真栈**（admin-api 3105 + admin-web 5176 + `npm run demo:seed` + 员工种子） | 16 页 × zh/en，1760×1100（含工作台、驾驶舱、数字员工、编排图） | **默认**。文档要体现真实数据（成功率、执行器在线、SOP、员工与编排图）时 |
+| `scripts/capture-docs-screenshots.mjs` | **真栈**（admin-api 3105 + admin-web 5176 + `npm run demo:seed` + 员工种子） | 24 页 × zh/en，1760×1100（含工作台、驾驶舱、数字员工、编排图、审批中心、知识库与运维作战室） | **默认**。文档要体现真实数据（成功率、执行器在线、SOP、员工与编排图）时 |
 | `apps/admin-web/scripts/docs-screenshots.mjs` | demo 栈（`./scripts/demo.sh --port 8090`） | 13 页 × zh/en | 只需要页面稳定截图且不想单独拉真栈时 |
-| `scripts/capture-desktop-screenshots.mjs` | **真栈**（桌面端真实注册到 admin-api，`EXECUTOR_SECRET` 只读 `.env`） | `executor-desktop/{wizard,status-live,history}.png` | 文档要展示「执行器在线 + 运行日志」时 |
+| `scripts/capture-desktop-screenshots.mjs` | **真栈**（桌面端真实注册到 admin-api，`EXECUTOR_SECRET` 只读 `.env`） | `executor-desktop/{wizard,status-live,history,apps-detail,workbench,employee-mode,settings-models,doctor-drawer}.png`（8 视图 × zh/en） | 文档要展示「执行器在线 + 本地工作台/员工节点 + 工位体检」时 |
 | `apps/executor-desktop/e2e/visual-audit.cjs` | 假数据（无需登录） | 多尺寸全页图 + 越界检测 | 视觉/几何审计，或只要向导页形态时 |
 
 ```bash
@@ -133,14 +133,15 @@ node scripts/docs-screenshots.mjs --base-url http://127.0.0.1:8090 --password '<
 # 桌面（真栈入口）：先 build，再在仓库根拍；向导模式由脚本自设 ACF_FORCE_WIZARD=1
 (cd apps/executor-desktop && npm run build)
 node scripts/capture-desktop-screenshots.mjs \
-  --api-url http://localhost:3105 \
-  --secret "$(grep -E '^EXECUTOR_SECRET=' .env | cut -d= -f2-)"
+  --api-url http://127.0.0.1:3105 \
+  --secret "$EXECUTOR_SECRET" \
+  --username admin --password "$INITIAL_ADMIN_PASSWORD"
 ```
 
 两条环境注意点：
 
-- 桌面端注册地址必须是**内网 IP**（如 `192.0.2.10:8002` 或实际局域网地址），`127.0.0.1` 会被派发侧拒绝；
-- 桌面端界面语言不由 `--lang` 决定，需写进 `config.uiLanguage`；中台语言走 `localStorage.autoflow-lang`。
+- 桌面端默认以 pull 模式、固定 RFC 5737 文档网段 `192.0.2.10` 注册（不读取宿主机真实内网 IP），`--lan-address` 只接受 `192.0.2.0/24`；`127.0.0.1` 会被派发侧拒绝；
+- 桌面端界面语言与浅色主题由脚本写入临时 `config.uiLanguage` / `theme`（语言取值随 `--lang`）；中台语言走 `localStorage.autoflow-lang`。
 
 ## 7. 代码块与命令
 

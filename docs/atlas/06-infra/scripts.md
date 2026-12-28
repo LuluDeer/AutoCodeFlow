@@ -111,11 +111,11 @@
 
 ### 文档截图（`docs/assets/screenshots` 的生成器）
 
-`capture-docs-screenshots.mjs`（Playwright）——起好真栈（PG/Redis + admin-api + admin-web + 演示数据）后一条命令重拍中台 **16 页** × 中英双语：登录走真实 API、token 注入 `autoflow-auth`、语言切 `autoflow-lang`、详情页 id 从 API 现取、隐藏 dev-only 的 TanStack Query 调试浮球。参数：`--base-url/--api-url/--username/--password/--only/--lang/--out`。拍完照例 `pngquant --quality=78-96` 压缩。
+`capture-docs-screenshots.mjs`（Playwright）——起好真栈（PG/Redis + admin-api + admin-web + 演示数据）后一条命令重拍中台 **24 页** × 中英双语（含审批中心、知识库、值守排班与运维作战室等）：登录走真实 API、token 注入 `autoflow-auth`、语言切 `autoflow-lang`、详情页 id 从 API 现取、隐藏 dev-only 的 TanStack Query 调试浮球。参数：`--base-url/--api-url/--username/--password/--only/--lang/--out`。拍完照例 `pngquant --quality=78-96` 压缩。
 
 ### 桌面端文档截图
 
-`capture-desktop-screenshots.mjs`（Playwright `_electron`）——`cd apps/executor-desktop && npm run build` 后，用 `ELECTRON_USER_DATA_DIR` 指向临时目录（不碰真实 `~/Library/Application Support`）拉起打包产物：首启向导单独一次（`ACF_FORCE_WIZARD=1`，窗口保持产品原生的 660×780），状态页在临时配置里写入平台地址 + `EXECUTOR_SECRET`、以**内网 IP**（回环地址会被派发侧恒拒）注册执行器，再点「启动执行器」等「在线运行中」后截图。参数：`--api-url/--secret/--lang/--only/--out/--lan-address`。历史与应用两页读的是本机 `workDir/meta` 台账，临时实例必然空态，故默认不拍。
+`capture-desktop-screenshots.mjs`（Playwright `_electron`）——`cd apps/executor-desktop && npm run build` 后，用 `ELECTRON_USER_DATA_DIR` 指向临时目录（不碰真实 `~/Library/Application Support`）拉起打包产物，按语种写入浅色主题与 `uiLanguage` 后截 **8 视图 × 2 语种**（1440×900；向导 660×780）：首启向导（`ACF_FORCE_WIZARD=1`）、状态监控、执行历史、本地应用详情、本地 AI 工作台、数字员工个人节点、模型提供商设置与 7 维 Local Doctor 抽屉。注册默认走 pull 模式并固定 RFC 5737 文档网段 `192.0.2.10`（不调用 `os.networkInterfaces()` 读取真实内网 IP，`--lan-address` 仅接受 `192.0.2.0/24`）；凭据与演示数据只写入临时目录、退出即删。参数：`--api-url/--secret/--username/--password/--lang/--only/--out/--lan-address`。
 
 ### 执行器协议链（A3）
 

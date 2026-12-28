@@ -111,12 +111,31 @@ executor-node (:8002) · executor-python (:8001) · executor-desktop
 - **Desktop Agent SOP Run**
   ![Desktop Agent executing an SOP in Linux X11](docs/assets/screenshots/en/desktop-agent-sop.png)
 
+### Governance, Knowledge & Operations
+
+- **Approval Center & Content Guardrails**
+  ![Unified approval center with cross-source pending items, grant requests and SLA escalation tabs](docs/assets/screenshots/en/approval-center.png)
+  ![Content safety guardrails with built-in secret and PII redaction policies](docs/assets/screenshots/en/guardrails.png)
+- **Team Knowledge Base & Shift Roster**
+  ![Team knowledge base with category tree, tags and retrieval diagnostics](docs/assets/screenshots/en/knowledge-base.png)
+  ![7×24 shift roster with weekly coverage grid, employee load and handoff briefs](docs/assets/screenshots/en/shift-roster.png)
+- **Automation Rules, Runbook Packs & Ops Briefing**
+  ![Automation recipes and event rules with approval gates and storm suppression](docs/assets/screenshots/en/automation-rules.png)
+  ![Enterprise runbook packs directory with SHA-256 verified built-in automation packs](docs/assets/screenshots/en/runbook-packs.png)
+  ![Automated operations briefing with health score, task pass rate and priority actions](docs/assets/screenshots/en/ops-briefing.png)
+- **Incident War Room**
+  ![Incident war room with SEV board, lifecycle timeline and postmortem export](docs/assets/screenshots/en/incident-war-room.png)
+
 ### Desktop Executor
 
 ![Desktop executor setup wizard](docs/assets/screenshots/en/executor-desktop/wizard.png)
 ![Desktop executor live status monitor](docs/assets/screenshots/en/executor-desktop/status-live.png)
 ![Desktop executor run history](docs/assets/screenshots/en/executor-desktop/history.png)
 ![Desktop executor local applications panel](docs/assets/screenshots/en/executor-desktop/apps-detail.png)
+![Desktop local AI workbench showing workspace sessions and agent task conversation](docs/assets/screenshots/en/executor-desktop/workbench.png)
+![Desktop digital-employee node showing employee list, device connection and heartbeat status](docs/assets/screenshots/en/executor-desktop/employee-mode.png)
+![Desktop model provider settings with local LM Studio provider and per-model parameters](docs/assets/screenshots/en/executor-desktop/settings-models.png)
+![Workstation Doctor drawer with seven-dimension diagnostics and encrypted backup vault](docs/assets/screenshots/en/executor-desktop/doctor-drawer.png)
 
 </details>
 
