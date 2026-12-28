@@ -337,13 +337,24 @@ async function testSensitiveDenylistAndSenderGuard(): Promise<void> {
     assert.strictEqual(viaFileLink.ok, false, '符号链接指向 .npmrc 时必须被拒绝');
 
     // D) 正常文本文件 & userData 兄弟前缀目录仍可正常读取
-    const okSafe = await mod.readQuickAskDroppedFileExcerpt({ filePath: safeNotePath });
-    assert.strictEqual(okSafe.ok, true, '合法文本文件应正常摘录');
-    assert.strictEqual(okSafe.data.name, 'notes.md');
-    assert.ok(okSafe.data.text.includes('Hello Quick Ask!'));
+    // Windows 无 POSIX O_NOFOLLOW | O_NONBLOCK，supportsSecureEmployeeFileReads()
+    // 为 false ⇒ readQuickAskDroppedFileExcerpt 按安全设计 fail-closed（全量拒绝）。
+    // 在支持安全读取的平台断言「合法文件可读」，在不支持的平台断言 fail-closed，
+    // 避免 Windows 打包前置 test:main 因平台能力差异必红。
+    if (!localFileReader.supportsSecureEmployeeFileReads()) {
+      const deniedSafe = await mod.readQuickAskDroppedFileExcerpt({ filePath: safeNotePath });
+      assert.strictEqual(deniedSafe.ok, false, '缺少 O_NOFOLLOW/O_NONBLOCK 的平台必须 fail-closed');
+      const deniedSibling = await mod.readQuickAskDroppedFileExcerpt({ filePath: siblingNotePath });
+      assert.strictEqual(deniedSibling.ok, false, '缺少安全读取能力的平台必须 fail-closed');
+    } else {
+      const okSafe = await mod.readQuickAskDroppedFileExcerpt({ filePath: safeNotePath });
+      assert.strictEqual(okSafe.ok, true, '合法文本文件应正常摘录');
+      assert.strictEqual(okSafe.data.name, 'notes.md');
+      assert.ok(okSafe.data.text.includes('Hello Quick Ask!'));
 
-    const okSibling = await mod.readQuickAskDroppedFileExcerpt({ filePath: siblingNotePath });
-    assert.strictEqual(okSibling.ok, true, '非 userData 子目录的同前缀目录不应被误伤');
+      const okSibling = await mod.readQuickAskDroppedFileExcerpt({ filePath: siblingNotePath });
+      assert.strictEqual(okSibling.ok, true, '非 userData 子目录的同前缀目录不应被误伤');
+    }
 
     // E) IPC handler 调用来源校验：仅允许 getQuickAskWindow()?.webContents
     const handlers = new Map<string, (event: any, ...args: any[]) => any>();
