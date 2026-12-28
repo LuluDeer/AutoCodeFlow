@@ -891,7 +891,7 @@ export function TerminalBlockTimelineRail({
               }}
               className={cn(
                 RAIL_BTN_BASE,
-                'h-6 bg-accent px-2 text-ui-xs text-accent-fg shadow-2xs hover:bg-accent-hover',
+                'h-6 min-h-[var(--control-h-xs)] bg-accent px-2 text-ui-xs text-accent-fg shadow-2xs hover:bg-accent-hover',
               )}
             >
               <Sparkles className="size-3 shrink-0" aria-hidden="true" />
@@ -940,7 +940,7 @@ export function TerminalBlockTimelineRail({
             }}
             className={cn(
               RAIL_BTN_BASE,
-              'h-6 px-2 text-ui-xs',
+              'h-6 min-h-[var(--control-h-xs)] px-2 text-ui-xs',
               filter === 'all'
                 ? 'bg-elevated text-fg-primary shadow-2xs'
                 : 'text-fg-muted hover:text-fg-primary',
@@ -958,7 +958,7 @@ export function TerminalBlockTimelineRail({
             }}
             className={cn(
               RAIL_BTN_BASE,
-              'h-6 px-2 text-ui-xs',
+              'h-6 min-h-[var(--control-h-xs)] px-2 text-ui-xs',
               filter === 'failed'
                 ? 'bg-elevated text-danger shadow-2xs'
                 : 'text-fg-muted hover:text-fg-primary',
@@ -1170,7 +1170,7 @@ export function TerminalBlockTimelineRail({
                             }}
                             className={cn(
                               RAIL_BTN_BASE,
-                              'h-6 bg-danger-soft px-2 text-ui-xs text-danger hover:bg-danger hover:text-on-danger',
+                              'h-6 min-h-[var(--control-h-xs)] bg-danger-soft px-2 text-ui-xs text-danger hover:bg-danger hover:text-on-danger',
                             )}
                           >
                             <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
@@ -1188,7 +1188,7 @@ export function TerminalBlockTimelineRail({
                             }}
                             className={cn(
                               RAIL_BTN_BASE,
-                              'h-6 border border-border-default bg-elevated px-2 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary',
+                              'h-6 min-h-[var(--control-h-xs)] border border-border-default bg-elevated px-2 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary',
                             )}
                           >
                             <Sparkles className="size-3 shrink-0" aria-hidden="true" />

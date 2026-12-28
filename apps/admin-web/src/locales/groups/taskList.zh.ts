@@ -8,7 +8,8 @@ export default {
   'taskImport.conflict.acknowledge': '我已知悉上述冲突，仍继续导入',
   'taskImport.conflict.id': '任务 ID {{id}} 已存在',
   'taskImport.conflict.name': '已有同名任务「{{name}}」',
-  'taskImport.conflict.noOverwrite': '后端不会覆盖既有任务：重名时自动追加后缀「 (imported)」；ID 冲突将被拒绝。',
+  'taskImport.conflict.noOverwrite':
+    '后端不会覆盖既有任务：重名时自动追加后缀「 (imported)」；ID 冲突将被拒绝。',
   'taskImport.conflict.project': '定义所属项目（{{projectId}}）与当前项目不一致',
   'taskImport.conflict.title': '检测到 {{count}} 处冲突',
   'taskImport.error.arrayNotSupported': '当前仅支持单条任务定义导入（数组载荷不被支持）',
@@ -26,7 +27,8 @@ export default {
   'taskImport.error.taskMissing': '缺少 task 定义对象',
   'taskImport.error.taskNotObject': 'task 必须是对象',
   'taskImport.error.title': '校验未通过',
-  'taskImport.error.triggerTypeInvalid': 'triggerType「{{value}}」不在允许范围内（cron / fixed_rate / api / manual）',
+  'taskImport.error.triggerTypeInvalid':
+    'triggerType「{{value}}」不在允许范围内（cron / fixed_rate / api / manual）',
   'taskImport.error.triggerTypeMissing': 'task.triggerType 为必填项',
   'taskImport.file.hint': '点击或拖拽上传 JSON 导出文件（.json）',
   'taskImport.parse': '解析并校验',
@@ -68,6 +70,7 @@ export default {
   'taskList.batchTriggerFail': '批量触发失败',
   'taskList.cancelSelect': '取消选择',
   'taskList.clearFilters': '清除筛选',
+  'taskList.filterViews': '筛选视图',
   'taskList.cloneFail': '克隆失败',
   'taskList.cloned': '已克隆为 {{name}}（参数与依赖引用原样复制）',
   'taskList.col.actions': '操作',
@@ -94,22 +97,24 @@ export default {
   'taskList.error.title': '任务列表加载失败',
   'taskList.import': '导入',
   'taskList.lastRun.never': '从未执行',
-  'taskList.lastRun.neverTooltip': '该任务自创建以来从未被触发过。若它是定时任务且已启用，说明调度没有生效——请检查触发配置。',
+  'taskList.lastRun.neverTooltip':
+    '该任务自创建以来从未被触发过。若它是定时任务且已启用，说明调度没有生效——请检查触发配置。',
   'taskList.nextRun.cronTooltip': '下次 Cron 触发时间',
   'taskList.nextRun.manual': '手动触发',
   'taskList.confirm': '确认',
   'taskList.nextRun.none': '-',
   'taskList.nextRun.skippedByWindow': '跳过（维护窗口 {{start}}–{{end}}）',
-  'taskList.nextRun.skippedTooltip': '下一次计划触发落在该任务的维护窗口内：调度器会跳过它，不建执行记录、不补跑。窗口关闭后的下一个调度点恢复正常。原计划时刻 {{time}}。',
+  'taskList.nextRun.skippedTooltip':
+    '下一次计划触发落在该任务的维护窗口内：调度器会跳过它，不建执行记录、不补跑。窗口关闭后的下一个调度点恢复正常。原计划时刻 {{time}}。',
   'taskList.nextRun.unknownWindow': '窗口内？时区未知',
   'taskList.nextRun.unpredictable': '无法预估',
-  'taskList.nextRun.unpredictableTooltip': '表达式无法在本地解析（超出预览支持的 5 字段子集），或该调度方式无法推算下次时刻。以后端实际调度为准。',
+  'taskList.nextRun.unpredictableTooltip':
+    '表达式无法在本地解析（超出预览支持的 5 字段子集），或该调度方式无法推算下次时刻。以后端实际调度为准。',
   'taskList.ok': '删除',
   'taskList.pager.next': '下一页',
   'taskList.pager.prev': '上一页',
   'taskList.params.label': '执行参数',
   'taskList.pauseFail': '暂停失败',
-  'taskList.paused': '已暂停',
   'taskList.pausedUndo': '已暂停该任务',
   'taskList.resumeFail': '恢复失败',
   'taskList.resumed': '已恢复',
@@ -120,9 +125,12 @@ export default {
   'taskList.selected': '已选 <1>{{count}}</1> 项',
   'taskList.stablePaging': '稳定翻页',
   'taskList.stablePaging.aria': '稳定翻页（游标分页，深翻页不受数据变动影响）',
-  'taskList.stablePaging.hint': '改用游标分页：深翻页速度稳定，但只能「上一页 / 下一页」，没有页码跳转。开启期间「最近执行」筛选不可用。关闭则回到原来的页码分页。',
-  'taskList.stablePaging.lastStatusDisabled': '稳定翻页模式不能按最近执行状态筛选（后端游标分页不支持该组合），请先关闭稳定翻页',
-  'taskList.stablePaging.lastStatusIgnored': '「最近执行」筛选在稳定翻页下已失效（结果未按该条件过滤）',
+  'taskList.stablePaging.hint':
+    '改用游标分页：深翻页速度稳定，但只能「上一页 / 下一页」，没有页码跳转。开启期间「最近执行」筛选不可用。关闭则回到原来的页码分页。',
+  'taskList.stablePaging.lastStatusDisabled':
+    '稳定翻页模式不能按最近执行状态筛选（后端游标分页不支持该组合），请先关闭稳定翻页',
+  'taskList.stablePaging.lastStatusIgnored':
+    '「最近执行」筛选在稳定翻页下已失效（结果未按该条件过滤）',
   'taskList.statusAll': '全部状态',
   'taskList.templates': '任务模板',
   'taskList.title': '任务调度',
@@ -131,7 +139,8 @@ export default {
   'taskList.triggerAll': '触发方式',
   'taskList.triggerFail': '触发失败',
   'taskList.triggerModal.title': '立即触发：{{name}}',
-  'taskList.triggerParams.desc': '此处填写的参数会覆盖任务默认参数，以 AUTOFLOW_<KEY> 环境变量注入任务。留空则使用任务默认参数。',
+  'taskList.triggerParams.desc':
+    '此处填写的参数会覆盖任务默认参数，以 AUTOFLOW_<KEY> 环境变量注入任务。留空则使用任务默认参数。',
   'taskList.triggerParams.title': '运行时参数（可选）',
   'taskList.triggered': '已触发: {{name}}',
 } as const;

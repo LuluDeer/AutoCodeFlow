@@ -156,8 +156,6 @@ const BLOCKED_PROXY_HOST_RISKS: ReadonlySet<AddressRisk> = new Set([
   "reserved",
 ]);
 
-const PEM_PRIVATE_KEY_HEADER_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/i;
 const PEM_CERT_BLOCK_RE =
   /-----BEGIN CERTIFICATE-----\r?\n([\s\S]*?)\r?\n-----END CERTIFICATE-----/g;
 const PEM_BEGIN_ANY_RE = /-----BEGIN ([A-Z0-9 ]+)-----/g;
@@ -347,7 +345,8 @@ function validateCustomCaPem(
   const trimmed = rawPem.trim();
 
   // 1. Hard reject any private key material — custom CA bundles must hold public certs only.
-  if (PEM_PRIVATE_KEY_HEADER_RE.test(trimmed)) {
+  // 私钥头检测复用共享实现（其 PEM 未闭合规则同时覆盖纯头部与截断块，且不误伤公钥证书）。
+  if (sanitizeSecrets(trimmed).includes("[REDACTED_PEM]")) {
     const msg =
       "customCaPem contains a PRIVATE KEY block; supply only public CA certificates (BEGIN CERTIFICATE)";
     errors.push(msg);

@@ -8,15 +8,8 @@ import type { AgentToolSpec } from "../tools/tool-registry";
 import {
   ASK_USER_MAX_DESCRIPTION_LENGTH,
   ASK_USER_MAX_EXPIRES_SECONDS,
-  ASK_USER_MAX_KEY_LENGTH,
-  ASK_USER_MAX_LABEL_LENGTH,
-  ASK_USER_MAX_OPTION_DESCRIPTION_LENGTH,
-  ASK_USER_MAX_OPTION_VALUE_LENGTH,
-  ASK_USER_MAX_OPTIONS,
-  ASK_USER_MAX_QUESTIONS,
   ASK_USER_MAX_TITLE_LENGTH,
   ASK_USER_MIN_EXPIRES_SECONDS,
-  ASK_USER_QUESTION_KINDS,
   type AskUserPromptStatus,
 } from "./ask-user.types";
 import { validateAndNormalizeQuestions } from "./ask-user.validation";
@@ -54,7 +47,6 @@ const ASK_USER_ALLOWED_ARG_KEYS = new Set<string>([
   "questions",
   "expiresInSeconds",
 ]);
-
 
 /** Handler 依赖的最小服务端口（便于单测替身与惰性解析）。 */
 export type AskUserToolServicePort = Pick<

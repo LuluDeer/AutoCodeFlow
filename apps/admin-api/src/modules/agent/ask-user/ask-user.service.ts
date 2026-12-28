@@ -1,11 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type Repository } from "typeorm";
 
@@ -187,26 +180,30 @@ export class AskUserService {
     input: CreateAskUserPromptInput,
   ): Promise<AskUserPromptViewDto> {
     if (!isUuidShape(input.sessionId)) {
-      throw new BadRequestException("sessionId 必须是合法 UUID");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sessionId 必须是合法 UUID",
+      });
     }
 
     const title = typeof input.title === "string" ? input.title.trim() : "";
     if (!title || title.length > ASK_USER_MAX_TITLE_LENGTH) {
-      throw new BadRequestException(
-        `title 必须是 1..${ASK_USER_MAX_TITLE_LENGTH} 字符的非空字符串`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `title 必须是 1..${ASK_USER_MAX_TITLE_LENGTH} 字符的非空字符串`,
+      });
     }
 
     let description: string | null = null;
     if (input.description !== undefined && input.description !== null) {
       if (typeof input.description !== "string") {
-        throw new BadRequestException("description 必须是字符串");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "description 必须是字符串",
+        });
       }
       const trimmed = input.description.trim();
       if (trimmed.length > ASK_USER_MAX_DESCRIPTION_LENGTH) {
-        throw new BadRequestException(
-          `description 长度不能超过 ${ASK_USER_MAX_DESCRIPTION_LENGTH}`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `description 长度不能超过 ${ASK_USER_MAX_DESCRIPTION_LENGTH}`,
+        });
       }
       description = trimmed.length > 0 ? trimmed : null;
     }
@@ -224,9 +221,9 @@ export class AskUserService {
         input.expiresInSeconds < ASK_USER_MIN_EXPIRES_SECONDS ||
         input.expiresInSeconds > ASK_USER_MAX_EXPIRES_SECONDS
       ) {
-        throw new BadRequestException(
-          `expiresInSeconds 必须是 ${ASK_USER_MIN_EXPIRES_SECONDS}..${ASK_USER_MAX_EXPIRES_SECONDS} 之间的整数`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `expiresInSeconds 必须是 ${ASK_USER_MIN_EXPIRES_SECONDS}..${ASK_USER_MAX_EXPIRES_SECONDS} 之间的整数`,
+        });
       }
       expiresAt = new Date(Date.now() + input.expiresInSeconds * 1000);
     }
@@ -323,7 +320,7 @@ export class AskUserService {
       throw new AppError("AGENT_SESSION_NOT_FOUND", { sessionId });
     }
     if (!isUuidShape(promptId)) {
-      throw new NotFoundException("提问卡片不存在");
+      throw new AppError("STATUS_NOT_FOUND", { detail: "提问卡片不存在" });
     }
 
     const session = await this.requireSessionTarget(sessionId);
@@ -334,7 +331,7 @@ export class AskUserService {
       where: { id: promptId, sessionId },
     });
     if (!prompt) {
-      throw new NotFoundException("提问卡片不存在");
+      throw new AppError("STATUS_NOT_FOUND", { detail: "提问卡片不存在" });
     }
 
     if (
@@ -343,13 +340,15 @@ export class AskUserService {
       prompt.expiresAt.getTime() <= Date.now()
     ) {
       await this.expirePromptIfPending(prompt.id, sessionId);
-      throw new ConflictException("该提问卡片已过期，无法再提交回答");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "该提问卡片已过期，无法再提交回答",
+      });
     }
 
     if (prompt.status !== "pending") {
-      throw new ConflictException(
-        `该提问卡片当前状态为 ${prompt.status}，不可重复作答`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `该提问卡片当前状态为 ${prompt.status}，不可重复作答`,
+      });
     }
 
     const normalizedAnswers = validateAndNormalizeAnswers(
@@ -389,7 +388,9 @@ export class AskUserService {
     const updatedRows = returningRows<RawAskUserPromptRow>(rawUpdate);
     if (updatedRows.length === 0) {
       await this.expirePromptIfPending(promptId, sessionId);
-      throw new ConflictException("该提问卡片已被回答或已失效，请刷新后查看");
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "该提问卡片已被回答或已失效，请刷新后查看",
+      });
     }
 
     const frozenPrompt = rawRowToPromptView(updatedRows[0]);
@@ -436,7 +437,7 @@ export class AskUserService {
       throw new AppError("AGENT_SESSION_NOT_FOUND", { sessionId });
     }
     if (!isUuidShape(promptId)) {
-      throw new NotFoundException("提问卡片不存在");
+      throw new AppError("STATUS_NOT_FOUND", { detail: "提问卡片不存在" });
     }
 
     const session = await this.requireSessionTarget(sessionId);
@@ -474,11 +475,11 @@ export class AskUserService {
         where: { id: promptId, sessionId },
       });
       if (!existing) {
-        throw new NotFoundException("提问卡片不存在");
+        throw new AppError("STATUS_NOT_FOUND", { detail: "提问卡片不存在" });
       }
-      throw new ConflictException(
-        `该提问卡片当前状态为 ${existing.status}，不可取消`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `该提问卡片当前状态为 ${existing.status}，不可取消`,
+      });
     }
 
     return rawRowToPromptView(updatedRows[0]);

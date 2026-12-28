@@ -1,17 +1,9 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -137,7 +129,9 @@ export class SopRecipesService {
     const projectIdFilter = query.projectId?.trim() || null;
     if (projectIdFilter) {
       if (!isUuidShape(projectIdFilter)) {
-        throw new BadRequestException("projectId must be a valid UUID.");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "projectId must be a valid UUID.",
+        });
       }
       if (!actor.isAdmin) {
         const isMember = await this.isProjectMember(
@@ -145,18 +139,18 @@ export class SopRecipesService {
           projectIdFilter,
         );
         if (!isMember) {
-          throw new ForbiddenException(
-            "You do not have access to recipes in this project.",
-          );
+          throw new AppError("STATUS_FORBIDDEN", {
+            detail: "You do not have access to recipes in this project.",
+          });
         }
       }
     }
 
     const categoryFilter = query.category?.trim() || null;
     if (categoryFilter && !isRecipeCategory(categoryFilter)) {
-      throw new BadRequestException(
-        `category must be one of: ${SOP_RECIPE_CATEGORIES.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `category must be one of: ${SOP_RECIPE_CATEGORIES.join(", ")}.`,
+      });
     }
 
     const sourceFilter = query.source?.trim() || null;
@@ -165,7 +159,9 @@ export class SopRecipesService {
       sourceFilter !== "builtin" &&
       sourceFilter !== "custom"
     ) {
-      throw new BadRequestException('source must be "builtin" or "custom".');
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: 'source must be "builtin" or "custom".',
+      });
     }
 
     const searchNeedle = query.q?.trim().toLowerCase() || null;
@@ -267,32 +263,33 @@ export class SopRecipesService {
 
     const slug = this.wrapValidation(() => normalizeRecipeSlug(dto.slug));
     if (BUILTIN_SOP_RECIPE_BY_SLUG.has(slug)) {
-      throw new ConflictException(
-        `Slug "${slug}" is reserved by a built-in recipe template.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Slug "${slug}" is reserved by a built-in recipe template.`,
+      });
     }
 
     const name = this.requireName(dto.name);
     if (!isRecipeCategory(dto.category)) {
-      throw new BadRequestException(
-        `category must be one of: ${SOP_RECIPE_CATEGORIES.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `category must be one of: ${SOP_RECIPE_CATEGORIES.join(", ")}.`,
+      });
     }
 
     const defaultRiskLevel = dto.defaultRiskLevel ?? "low";
     if (!isRiskLevel(defaultRiskLevel)) {
-      throw new BadRequestException(
-        `defaultRiskLevel must be one of: ${SOP_RECIPE_RISK_LEVELS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `defaultRiskLevel must be one of: ${SOP_RECIPE_RISK_LEVELS.join(", ")}.`,
+      });
     }
 
     const projectId = this.normalizeOptionalProjectId(dto.projectId);
     if (!actor.isAdmin && projectId !== null) {
       const canWrite = await this.hasProjectWriteRole(actor.userId, projectId);
       if (!canWrite) {
-        throw new ForbiddenException(
-          "Project editor or admin membership is required to create recipes in this project.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Project editor or admin membership is required to create recipes in this project.",
+        });
       }
     }
 
@@ -307,9 +304,9 @@ export class SopRecipesService {
 
     const duplicate = await this.recipeRepo.findOne({ where: { slug } });
     if (duplicate) {
-      throw new ConflictException(
-        `A recipe template with slug "${slug}" already exists.`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `A recipe template with slug "${slug}" already exists.`,
+      });
     }
 
     const entity = this.recipeRepo.create({
@@ -332,9 +329,9 @@ export class SopRecipesService {
       saved = await this.recipeRepo.save(entity);
     } catch (err: unknown) {
       if (getPgErrorCode(err) === "23505") {
-        throw new ConflictException(
-          `A recipe template with slug "${slug}" already exists.`,
-        );
+        throw new AppError("STATUS_CONFLICT", {
+          detail: `A recipe template with slug "${slug}" already exists.`,
+        });
       }
       throw err;
     }
@@ -373,25 +370,31 @@ export class SopRecipesService {
       BUILTIN_SOP_RECIPE_BY_ID.has(trimmedId) ||
       BUILTIN_SOP_RECIPE_BY_SLUG.has(trimmedId.toLowerCase())
     ) {
-      throw new ForbiddenException(
-        "Built-in recipe templates are read-only and cannot be modified.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Built-in recipe templates are read-only and cannot be modified.",
+      });
     }
 
     if (!isUuidShape(trimmedId)) {
-      throw new BadRequestException("Recipe id must be a valid UUID.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Recipe id must be a valid UUID.",
+      });
     }
 
     const existing = await this.recipeRepo.findOne({
       where: { id: trimmedId },
     });
     if (!existing) {
-      throw new NotFoundException("SOP recipe template not found.");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "SOP recipe template not found.",
+      });
     }
     if (existing.isBuiltin) {
-      throw new ForbiddenException(
-        "Built-in recipe templates are read-only and cannot be modified.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Built-in recipe templates are read-only and cannot be modified.",
+      });
     }
 
     if (!actor.isAdmin) {
@@ -402,9 +405,10 @@ export class SopRecipesService {
           ? await this.hasProjectWriteRole(actor.userId, existing.projectId)
           : false;
       if (!isOwner && !isProjectEditor) {
-        throw new ForbiddenException(
-          "Only the recipe owner, a project editor/admin, or a global admin can update this recipe.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Only the recipe owner, a project editor/admin, or a global admin can update this recipe.",
+        });
       }
     }
 
@@ -417,9 +421,9 @@ export class SopRecipesService {
 
     if (dto.category !== undefined) {
       if (!isRecipeCategory(dto.category)) {
-        throw new BadRequestException(
-          `category must be one of: ${SOP_RECIPE_CATEGORIES.join(", ")}.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `category must be one of: ${SOP_RECIPE_CATEGORIES.join(", ")}.`,
+        });
       }
       existing.category = dto.category;
       changedFields.push("category");
@@ -435,9 +439,9 @@ export class SopRecipesService {
 
     if (dto.defaultRiskLevel !== undefined) {
       if (!isRiskLevel(dto.defaultRiskLevel)) {
-        throw new BadRequestException(
-          `defaultRiskLevel must be one of: ${SOP_RECIPE_RISK_LEVELS.join(", ")}.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `defaultRiskLevel must be one of: ${SOP_RECIPE_RISK_LEVELS.join(", ")}.`,
+        });
       }
       existing.defaultRiskLevel = dto.defaultRiskLevel;
       changedFields.push("defaultRiskLevel");
@@ -455,9 +459,10 @@ export class SopRecipesService {
           nextProjectId,
         );
         if (!canWriteTarget) {
-          throw new ForbiddenException(
-            "Project editor or admin membership is required to move a recipe into the target project.",
-          );
+          throw new AppError("STATUS_FORBIDDEN", {
+            detail:
+              "Project editor or admin membership is required to move a recipe into the target project.",
+          });
         }
       }
       existing.projectId = nextProjectId;
@@ -510,31 +515,36 @@ export class SopRecipesService {
       BUILTIN_SOP_RECIPE_BY_ID.has(trimmedId) ||
       BUILTIN_SOP_RECIPE_BY_SLUG.has(trimmedId.toLowerCase())
     ) {
-      throw new ForbiddenException(
-        "Built-in recipe templates cannot be deleted.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Built-in recipe templates cannot be deleted.",
+      });
     }
 
     if (!isUuidShape(trimmedId)) {
-      throw new BadRequestException("Recipe id must be a valid UUID.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Recipe id must be a valid UUID.",
+      });
     }
 
     const existing = await this.recipeRepo.findOne({
       where: { id: trimmedId },
     });
     if (!existing) {
-      throw new NotFoundException("SOP recipe template not found.");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "SOP recipe template not found.",
+      });
     }
     if (existing.isBuiltin) {
-      throw new ForbiddenException(
-        "Built-in recipe templates cannot be deleted.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Built-in recipe templates cannot be deleted.",
+      });
     }
 
     if (!actor.isAdmin && existing.createdBy !== actor.userId) {
-      throw new ForbiddenException(
-        "Only the recipe owner or a global admin can delete this recipe.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Only the recipe owner or a global admin can delete this recipe.",
+      });
     }
 
     await this.recipeRepo.remove(existing);
@@ -617,9 +627,9 @@ export class SopRecipesService {
     if (dto.slugOverride !== undefined && dto.slugOverride !== null) {
       const normalizedSlug = dto.slugOverride.trim().toLowerCase();
       if (!SOP_SLUG_RE.test(normalizedSlug)) {
-        throw new BadRequestException(
-          "slugOverride must match /^[a-z0-9][a-z0-9-]{0,127}$/.",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "slugOverride must match /^[a-z0-9][a-z0-9-]{0,127}$/.",
+        });
       }
     }
 
@@ -638,9 +648,9 @@ export class SopRecipesService {
         .map((e) => e.message)
         .slice(0, 5)
         .join("; ");
-      throw new BadRequestException(
-        `Recipe parameter validation failed: ${summary}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Recipe parameter validation failed: ${summary}`,
+      });
     }
 
     let usageCount = definition.usageCount;
@@ -706,13 +716,15 @@ export class SopRecipesService {
 
   private resolveActor(user?: RequestUser | null): ResolvedActor {
     if (!user) {
-      throw new UnauthorizedException("Authenticated user is required.");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user is required.",
+      });
     }
     if (isApiKeyUser(user)) {
       if (!Number.isInteger(user.userId) || user.userId <= 0) {
-        throw new UnauthorizedException(
-          "Authenticated API key user is invalid.",
-        );
+        throw new AppError("STATUS_UNAUTHORIZED", {
+          detail: "Authenticated API key user is invalid.",
+        });
       }
       return {
         userId: user.userId,
@@ -721,7 +733,9 @@ export class SopRecipesService {
       };
     }
     if (!Number.isInteger(user.id) || user.id <= 0) {
-      throw new UnauthorizedException("Authenticated user ID is invalid.");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authenticated user ID is invalid.",
+      });
     }
     return {
       userId: user.id,
@@ -736,7 +750,9 @@ export class SopRecipesService {
   ): Promise<ResolvedRecipeTarget> {
     const trimmed = typeof idOrSlug === "string" ? idOrSlug.trim() : "";
     if (!trimmed) {
-      throw new NotFoundException("SOP recipe template not found.");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "SOP recipe template not found.",
+      });
     }
 
     const builtinBySlug = BUILTIN_SOP_RECIPE_BY_SLUG.get(trimmed.toLowerCase());
@@ -755,7 +771,9 @@ export class SopRecipesService {
         });
 
     if (!dbRow) {
-      throw new NotFoundException("SOP recipe template not found.");
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "SOP recipe template not found.",
+      });
     }
 
     if (!actor.isAdmin && !dbRow.isBuiltin) {
@@ -764,7 +782,9 @@ export class SopRecipesService {
         dbRow.createdBy === actor.userId ||
         (await this.isProjectMember(actor.userId, dbRow.projectId));
       if (!visible) {
-        throw new NotFoundException("SOP recipe template not found.");
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: "SOP recipe template not found.",
+        });
       }
     }
 
@@ -835,11 +855,15 @@ export class SopRecipesService {
 
   private requireName(raw: unknown): string {
     if (typeof raw !== "string" || raw.trim().length === 0) {
-      throw new BadRequestException("name must be a non-empty string.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "name must be a non-empty string.",
+      });
     }
     const cleaned = scrubSingleLine(raw, MAX_RECIPE_NAME_LENGTH);
     if (!cleaned) {
-      throw new BadRequestException("name must be a non-empty string.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "name must be a non-empty string.",
+      });
     }
     return cleaned;
   }
@@ -852,7 +876,9 @@ export class SopRecipesService {
       return null;
     }
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${fieldName} must be a valid UUID.`,
+      });
     }
     return raw.trim();
   }
@@ -862,7 +888,7 @@ export class SopRecipesService {
       return fn();
     } catch (err: unknown) {
       if (err instanceof RecipeValidationError) {
-        throw new BadRequestException(err.message);
+        throw new AppError("STATUS_BAD_REQUEST", { detail: err.message });
       }
       throw err;
     }

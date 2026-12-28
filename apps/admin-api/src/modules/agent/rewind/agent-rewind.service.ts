@@ -21,6 +21,7 @@ import {
 import {
   AgentSessionService,
   AppendStepRejectedError,
+  redactContextForStorage,
 } from "../runtime/agent-session.service";
 import {
   buildRewindMarkerPayload,
@@ -435,7 +436,7 @@ export class AgentRewindService {
         id: session.id,
         status: Not(In([...AGENT_TERMINAL_STATUSES])),
       },
-      { contextJson: nextContext },
+      { contextJson: redactContextForStorage(nextContext) },
     );
     if (!cursorUpdate.affected) {
       this.logger.warn(

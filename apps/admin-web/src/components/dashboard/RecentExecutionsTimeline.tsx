@@ -10,7 +10,7 @@
  * 完整列表出口由页面卡片头统一提供（taskList.lastRunAll + palette.viewFullList），
  * 组件不再重复第二个同名链接。
  */
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import { Button, Skeleton } from 'antd';
 import { RightOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
@@ -18,7 +18,6 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { TaskExecution } from '../../api/tasks';
 import { formatDuration, formatShortTime } from '../../utils/timeFormat';
-import { useIsMobile } from '../../hooks/useIsMobile';
 import '../../i18n';
 
 interface RecentExecutionsTimelineProps {
@@ -72,7 +71,6 @@ export default function RecentExecutionsTimeline({
   onOpenExecution,
   onRetry,
 }: RecentExecutionsTimelineProps) {
-  const isMobile = useIsMobile();
   const { t } = useTranslation();
 
   if (error) {
@@ -113,19 +111,19 @@ export default function RecentExecutionsTimeline({
         <colgroup>
           <col className="dash5-col-status" />
           <col />
-          {isMobile ? null : <col className="dash5-col-time" />}
+          <col className="dash5-col-time" />
           <col className="dash5-col-duration" />
-          {isMobile ? null : <col className="dash5-col-result" />}
+          <col className="dash5-col-result" />
           <col className="dash5-col-detail" />
         </colgroup>
         <thead>
           <tr>
             <th scope="col">{t('execs.col.status')}</th>
             <th scope="col">{t('execs.col.task')}</th>
-            {isMobile ? null : <th scope="col">{t('execs.col.startTime')}</th>}
-            <th scope="col">{t('execs.col.duration')}</th>
-            {isMobile ? null : <th scope="col">{t('audit.col.result')}</th>}
-            <th scope="col">{t('execs.action.detail')}</th>
+            <th scope="col" className="dash5-col-time">{t('execs.col.startTime')}</th>
+            <th scope="col" className="dash5-col-duration">{t('execs.col.duration')}</th>
+            <th scope="col" className="dash5-col-result">{t('audit.col.result')}</th>
+            <th scope="col"><span className="dash5-detail-label">{t('execs.action.detail')}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -141,6 +139,7 @@ export default function RecentExecutionsTimeline({
                 tabIndex={0}
                 onClick={open}
                 onKeyDown={(event: KeyboardEvent<HTMLTableRowElement>) => {
+                  if (event.target !== event.currentTarget) return;
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
                     open();
@@ -156,24 +155,21 @@ export default function RecentExecutionsTimeline({
                   </span>
                 </td>
                 <td className="cx-strong dash5-recent-task" title={row.taskName || row.taskId}>
-                  {row.taskName || row.taskId}
+                  <span>{row.taskName || row.taskId}</span>
                 </td>
-                {isMobile ? null : <td className="cx-muted">{formatShortTime(row.startTime ?? row.createdAt)}</td>}
+                <td className="cx-muted dash5-col-time">{formatShortTime(row.startTime ?? row.createdAt)}</td>
                 <td className="cx-num">{formatDuration(row.duration, t)}</td>
-                {isMobile ? null : <td className="cx-muted dash5-recent-result" title={summary}>{summary}</td>}
+                <td className="cx-muted dash5-col-result dash5-recent-result" title={summary}>{summary}</td>
                 <td>
                   <Link
                     className="cx-link dash5-recent-detail"
                     to={`/tasks/${row.taskId}/executions/${row.id}`}
                     data-testid="dashboard-recent-executions-detail"
-                    onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      open();
-                    }}
+                    aria-label={`${t('execs.action.detail')} · ${row.taskName || row.taskId}`}
+                    onClick={event => event.stopPropagation()}
                   >
-                    {t('execs.action.detail')}
-                    <RightOutlined />
+                    <span className="dash5-detail-label">{t('execs.action.detail')}</span>
+                    <RightOutlined aria-hidden />
                   </Link>
                 </td>
               </tr>

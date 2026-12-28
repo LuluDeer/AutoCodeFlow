@@ -256,14 +256,14 @@ function ActivityRow({
           </span>
         )}
         {isPrimary && totalCount > 1 && (
-          <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px font-mono text-[11px] font-medium text-fg-secondary tabular-nums">
+          <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px font-mono text-ui-xs font-medium text-fg-secondary tabular-nums">
             {copy.runningCount(totalCount)}
           </span>
         )}
         <span className="truncate font-medium text-fg-primary" title={item.name}>
           {item.name}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-fg-secondary">
+        <span className="shrink-0 font-mono text-ui-xs text-fg-secondary">
           {item.sourceLabel}
         </span>
         <Badge tone={badgeTone} className="shrink-0">
@@ -272,7 +272,7 @@ function ActivityRow({
         <span
           data-testid="personal-node-activity-elapsed"
           aria-label={copy.elapsedAria(elapsedText)}
-          className="pnab-elapsed shrink-0 rounded-sm border border-border-subtle bg-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-fg-primary tabular-nums"
+          className="pnab-elapsed shrink-0 rounded-sm border border-border-subtle bg-subtle px-1.5 py-0.5 font-mono text-ui-xs font-medium text-fg-primary tabular-nums"
         >
           {elapsedText}
         </span>
@@ -666,7 +666,7 @@ export default function PersonalNodeActivityBanner({
       aria-label={copy.heading}
       data-testid="personal-node-activity-banner"
       className={cn(
-        'pnab-banner shrink-0 border-b border-border-default px-3 py-1.5 text-fg-primary',
+        'pnab-banner shrink-0 border-t border-border-default px-3 py-1.5 text-fg-primary',
         className,
       )}
     >
@@ -732,7 +732,7 @@ export default function PersonalNodeActivityBanner({
             aria-live="polite"
             aria-atomic="true"
             data-testid="personal-node-activity-receipt"
-            className="pnab-receipt flex items-center justify-between gap-2 rounded-sm border border-success/25 bg-success-soft px-2 py-1 text-[11px] font-medium text-success"
+            className="pnab-receipt flex items-center justify-between gap-2 rounded-sm border border-success/25 bg-success-soft px-2 py-1 text-ui-xs font-medium text-success"
           >
             <span className="flex min-w-0 items-center gap-1.5">
               <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
@@ -755,7 +755,7 @@ export default function PersonalNodeActivityBanner({
             aria-live="assertive"
             aria-atomic="true"
             data-testid="personal-node-activity-error"
-            className="pnab-notice-in flex items-center justify-between gap-2 rounded-sm border border-danger/25 bg-danger-soft px-2 py-1 text-[11px] font-medium text-danger"
+            className="pnab-notice-in flex items-center justify-between gap-2 rounded-sm border border-danger/25 bg-danger-soft px-2 py-1 text-ui-xs font-medium text-danger"
           >
             <span className="truncate">{errorNotice}</span>
             <button

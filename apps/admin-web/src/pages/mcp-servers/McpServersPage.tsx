@@ -640,9 +640,15 @@ function buildServerColumns(args: ServerColumnsArgs) {
       key: 'status',
       render: (_: unknown, row: McpClientRow) => {
         const tag = STATUS_TAG[row.status];
+        const tagColor = tag?.color ?? 'default';
+        const tagLabel = tag
+          ? t(tag.key)
+          : typeof row.status === 'string' && row.status.trim()
+            ? row.status
+            : '—';
         return (
           <Space size={[4, 4]} wrap>
-            <Tag color={tag.color}>{t(tag.key)}</Tag>
+            <Tag color={tagColor}>{tagLabel}</Tag>
             {row.lastError && (
               <Tooltip title={row.lastError}>
                 <Tag color="red">{t('mcpServers.lastErrorTag')}</Tag>
@@ -883,6 +889,7 @@ export function McpServersPage() {
                   <Table
                     rowKey="id"
                     size="middle"
+                    scroll={{ x: 'max-content' }}
                     dataSource={list.items}
                     columns={columns}
                     expandable={{

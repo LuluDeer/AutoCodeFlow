@@ -436,7 +436,7 @@ export function InspectorHeader({
               draggable
               id={`${baseId}-tab-${entry.id}`}
               className={cn(
-                'relative inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer select-none',
+                'relative inline-flex h-7 min-h-[var(--control-h-sm)] shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui-xs transition-colors cursor-pointer select-none',
                 isSelected
                   ? 'bg-card-selected text-fg-primary font-medium'
                   : 'text-fg-muted hover:bg-menu-hover/70 hover:text-fg-primary',
@@ -481,7 +481,7 @@ export function InspectorHeader({
                 <span
                   data-testid="wb-inspector-tab-badge"
                   className={cn(
-                    'rounded-full px-1.5 py-px text-[10px] font-semibold leading-tight tabular-nums',
+                    'rounded-full px-1.5 py-px text-ui-xs font-semibold leading-tight tabular-nums',
                     attention ? 'bg-warning-soft text-warning' : isSelected ? 'bg-accent-soft text-accent' : 'bg-subtle text-fg-muted',
                   )}
                   aria-hidden="true"
@@ -492,7 +492,7 @@ export function InspectorHeader({
               {attention ? <StatusDot data-testid="wb-inspector-tab-attention" tone="warning" pulse /> : null}
               <button
                 type="button"
-                className="app-no-drag ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded text-fg-subtle transition-colors cursor-pointer hover:bg-menu-hover/70 hover:text-fg-primary"
+                className="app-no-drag ml-0.5 inline-flex min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded text-fg-subtle transition-colors cursor-pointer hover:bg-menu-hover/70 hover:text-fg-primary"
                 aria-label={tSidePane('tab.closeAria')}
                 title={tSidePane('tab.close')}
                 data-testid={`wb-inspector-tab-close-${entry.id}`}

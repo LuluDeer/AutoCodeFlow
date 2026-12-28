@@ -35,7 +35,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  StatusDot,
   cn,
 } from '../../ui';
 import DesktopVaultAndDoctorDrawer, {
@@ -117,9 +116,11 @@ import {
   DESKTOP_OPEN_WORKSPACE_RULES_EVENT,
   DESKTOP_REPORT_ERROR_EVENT,
   DESKTOP_SCAN_ERROR_EVENT,
+  DESKTOP_TOGGLE_WORKSTATION_TOOLKIT_EVENT,
   executeDesktopIntent,
   getLatestActiveWorkspacePath,
   notifyActiveWorkspaceChanged,
+  notifyWorkstationToolkitState,
   notifyWorkspaceRulesChanged,
   requestEmployeePrefill,
   requestOpenWorkstationPlaybooks,
@@ -149,7 +150,7 @@ export interface DesktopWorkstationOverlaysProps {
 
 const COPY = {
   zh: {
-    barAria: '桌面工作站快捷能力栏',
+    barAria: '工作站工具箱',
     playbooksBtn: '情景剧本',
     playbooksTip: '一键启动工作站情景自动化剧本（值班巡检 / 发布门禁 / 故障止血 / 交班存证）',
     runbooksBtn: '离线 SOP',
@@ -201,7 +202,7 @@ const COPY = {
     criticalTag: '高危',
   },
   en: {
-    barAria: 'Desktop workstation quick tools',
+    barAria: 'Workstation tools',
     playbooksBtn: 'Playbooks',
     playbooksTip: 'Launch one-click workstation scenario playbooks (On-Call / Release / Incident / Handover)',
     runbooksBtn: 'Offline SOP',
@@ -376,7 +377,14 @@ export function DesktopWorkstationOverlays({
   const locale = getRendererLocale();
   const copy = COPY[locale];
 
-  // ── 1. Playbooks modal state ───────────────────────────────────────────────
+  // ── 1. Playbooks & Workstation Toolkit Popover state ───────────────────────
+  const [toolkitOpen, setToolkitOpen] = useState(false);
+  const toolkitRef = useRef<HTMLDivElement | null>(null);
+  const toolkitTrigger = useRef<HTMLElement | null>(null);
+  const closeToolkit = useCallback(() => {
+    setToolkitOpen(false);
+    toolkitTrigger.current?.focus({ preventScroll: true });
+  }, []);
   const [playbooksOpen, setPlaybooksOpen] = useState(false);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<string | undefined>(undefined);
   const [playbookInitialInput, setPlaybookInitialInput] = useState<string | null>(null);
@@ -1327,6 +1335,9 @@ export function DesktopWorkstationOverlays({
     window.addEventListener(DESKTOP_OPEN_LOCAL_BROWSER_INSPECTOR_EVENT, onOpenLocalBrowserInspector);
     window.addEventListener(DESKTOP_OPEN_WORKSPACE_RULES_EVENT, onOpenWorkspaceRules);
     window.addEventListener(DESKTOP_ACTIVE_WORKSPACE_CHANGED_EVENT, onActiveWorkspaceChanged);
+    const onToggleToolkit = (): void => {
+      setToolkitOpen((prev) => !prev);
+    };
     window.addEventListener(DESKTOP_OPEN_FILE_TRIGGERS_EVENT, onOpenFileTriggers);
     window.addEventListener(DESKTOP_OPEN_MRU_SWITCHER_EVENT, onOpenMruSwitcher);
     window.addEventListener(DESKTOP_MRU_VISIT_EVENT, onMruVisit);
@@ -1334,6 +1345,7 @@ export function DesktopWorkstationOverlays({
     window.addEventListener(DESKTOP_REPORT_ERROR_EVENT, onReportError);
     window.addEventListener(DESKTOP_CYCLE_FOCUS_EVENT, onCycleFocus);
     window.addEventListener(DESKTOP_NL_INTENT_EVENT, onNlIntent);
+    window.addEventListener(DESKTOP_TOGGLE_WORKSTATION_TOOLKIT_EVENT, onToggleToolkit);
     return () => {
       window.removeEventListener(DESKTOP_OPEN_PLAYBOOKS_EVENT, onOpenPlaybooks);
       window.removeEventListener(DESKTOP_OPEN_RUNBOOKS_EVENT, onOpenRunbooks);
@@ -1348,6 +1360,7 @@ export function DesktopWorkstationOverlays({
       window.removeEventListener(DESKTOP_REPORT_ERROR_EVENT, onReportError);
       window.removeEventListener(DESKTOP_CYCLE_FOCUS_EVENT, onCycleFocus);
       window.removeEventListener(DESKTOP_NL_INTENT_EVENT, onNlIntent);
+      window.removeEventListener(DESKTOP_TOGGLE_WORKSTATION_TOOLKIT_EVENT, onToggleToolkit);
     };
   }, [
     handleFocusConfigChange,
@@ -1358,252 +1371,383 @@ export function DesktopWorkstationOverlays({
     recordMruEntry,
   ]);
 
+  const showOfflinePrompt = isOffline && !offlinePromptDismissed && !runbooksOpen;
+  const activeAlertCount =
+    (detectedSourceText ? 1 : 0)
+    + (showOfflinePrompt ? 1 : 0)
+    + (pendingSopTrigger ? 1 : 0);
+  const activeAlertKind: 'error' | 'offline' | 'focus' | null = detectedSourceText
+    ? 'error'
+    : showOfflinePrompt
+      ? 'offline'
+      : focusConfig.mode !== 'all'
+        ? 'focus'
+        : null;
+
+  useEffect(() => {
+    notifyWorkstationToolkitState({
+      open: toolkitOpen,
+      hasAlert: activeAlertCount > 0 || focusConfig.mode !== 'all',
+      alertCount: activeAlertCount,
+      alertKind: activeAlertKind,
+    });
+  }, [activeAlertCount, activeAlertKind, focusConfig.mode, toolkitOpen]);
+
+  useEffect(() => {
+    if (!toolkitOpen || typeof document === 'undefined') return undefined;
+    const panel = toolkitRef.current;
+    if (!panel) return undefined;
+    const trigger = '[data-testid="desktop-workstation-trigger"]';
+    toolkitTrigger.current = document.activeElement instanceof HTMLElement
+      && document.activeElement.matches(trigger) ? document.activeElement : null;
+    panel.focus({ preventScroll: true });
+    // 专注模式菜单由 Radix Portal 放在 body 下；通过触发器的 aria-controls
+    // 关联子浮层。选项点击或第一层 Esc 不能连同整个工具箱一起关闭。
+    const nestedPopover = (): HTMLElement | null => {
+      const id = panel.querySelector('[aria-expanded="true"][aria-controls]')?.getAttribute('aria-controls');
+      return id ? document.getElementById(id) : null;
+    };
+    const onOutside = (event: PointerEvent | FocusEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (panel.contains(target) || nestedPopover()?.contains(target)) return;
+      if (target instanceof Element && target.closest(trigger)) return;
+      setToolkitOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || nestedPopover()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeToolkit();
+    };
+    document.addEventListener('pointerdown', onOutside);
+    document.addEventListener('focusin', onOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('focusin', onOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [toolkitOpen, closeToolkit]);
+
+  const enabledTriggerCount = fileTriggerRules.filter((r) => r.enabled).length;
+  const hasPopoverNotices = Boolean(
+    statusNotice || pendingSopTrigger || showOfflinePrompt || detectedSourceText,
+  );
+  const toolkitActionBtnClass =
+    'inline-flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-border-subtle bg-subtle/50 px-3 text-left text-ui-caption font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none cursor-pointer';
+
   return (
     <>
-      {/* Compact Desktop Workstation Quick-Launch & Focus Utility Strip */}
-      <div
-        role="toolbar"
-        aria-label={copy.barAria}
-        data-testid="desktop-workstation-bar"
-        className="app-no-drag flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle/70 bg-panel/95 px-3 py-1"
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="desktop-playbooks-trigger"
-            title={copy.playbooksTip}
-            onClick={() => {
-              setSelectedPlaybookId(undefined);
-              setPlaybookInitialInput(null);
-              setPlaybooksOpen(true);
-            }}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <Play className="size-3 shrink-0 text-accent" aria-hidden="true" />
-            <span>{copy.playbooksBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-runbooks-trigger"
-            title={copy.runbooksTip}
-            onClick={() => {
-              setRunbookEntries(ensureDefaultOfflineRunbooks());
-              setRunbooksOpen(true);
-            }}
-            className={cn(
-              'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-ui-xs font-medium transition-colors duration-fast motion-reduce:transition-none cursor-pointer',
-              isOffline
-                ? 'border-warning/40 bg-warning-soft text-warning hover:bg-warning-soft/80'
-                : 'border-border-subtle bg-subtle/60 text-fg-secondary hover:border-border-default hover:bg-subtle hover:text-fg-primary',
-            )}
-          >
-            {isOffline ? (
-              <WifiOff className="size-3 shrink-0" aria-hidden="true" />
-            ) : (
-              <BookOpen className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            )}
-            <span>{copy.runbooksBtn}</span>
-            <span className="font-mono text-[10px] tabular-nums opacity-75">
-              {runbookEntries.length}
+      {/* On-Demand Workstation Toolkit Popover (0px permanent chrome, 0 floating overlaps!) */}
+      {toolkitOpen ? (
+        <div
+          ref={toolkitRef}
+          id="desktop-workstation-popover"
+          tabIndex={-1}
+          role="dialog"
+          aria-label={copy.barAria}
+          data-testid="desktop-workstation-popover"
+          className="app-no-drag fixed right-3 top-[50px] z-50 max-h-[calc(100vh-64px)] w-[400px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-3.5 text-fg-primary shadow-xl focus:outline-none"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
+            <span className="truncate text-sm font-semibold text-fg-primary">
+              {copy.barAria}
             </span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-workspace-rules-trigger"
-            title={copy.workspaceRulesTip}
-            onClick={() => setWorkspaceRulesOpen(true)}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <BookMarked className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.workspaceRulesBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-file-triggers-trigger"
-            title={copy.fileTriggersTip}
-            onClick={() => setFileTriggersOpen(true)}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <Radio className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.fileTriggersBtn}</span>
-            {fileTriggerRules.filter((r) => r.enabled).length > 0 ? (
-              <span className="font-mono text-[10px] tabular-nums opacity-75">
-                {fileTriggerRules.filter((r) => r.enabled).length}
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-mru-switcher-trigger"
-            title={copy.mruSwitcherTip}
-            onClick={() => {
-              setMruOpenMode('search');
-              setMruOpen(true);
-            }}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <ArrowLeftRight className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.mruSwitcherBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-scan-error-trigger"
-            title={copy.scanErrorTip}
-            onClick={() => void handleManualErrorScan()}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <ScanSearch className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.scanErrorBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-doctor-trigger"
-            title={copy.doctorTip}
-            onClick={() => {
-              setVaultDoctorTab('doctor');
-              setVaultDoctorOpen(true);
-            }}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <Stethoscope className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.doctorBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-vault-trigger"
-            title={copy.vaultTip}
-            onClick={() => {
-              setVaultDoctorTab('vault');
-              setVaultDoctorOpen(true);
-            }}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <ShieldCheck className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.vaultBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="desktop-local-browser-trigger"
-            title={copy.browserInspectorTip}
-            onClick={() => setBrowserOpen(true)}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 text-ui-xs font-medium text-fg-secondary transition-colors duration-fast hover:border-border-default hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
-          >
-            <Globe className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span>{copy.browserInspectorBtn}</span>
-          </button>
-
-          {statusNotice ? (
-            <span
-              role="status"
-              aria-live="polite"
-              data-testid="desktop-workstation-notice"
-              className="truncate text-ui-xs text-fg-muted"
-            >
-              {statusNotice}
-            </span>
-          ) : null}
-
-          {pendingSopTrigger ? (
-            <span className="inline-flex items-center gap-1" data-testid="desktop-file-trigger-sop-cta">
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingSopTrigger(null);
-                  if (isOffline) {
-                    setRunbookEntries(ensureDefaultOfflineRunbooks());
-                    setRunbooksOpen(true);
-                  } else {
-                    onSelectTab('console');
-                  }
+            <div className="flex shrink-0 items-center gap-1.5">
+              <FocusFilterPill
+                config={focusConfig}
+                onConfigChange={handleFocusConfigChange}
+                suppressedCount={digestState.totalSuppressed}
+                suppressedCriticalCount={digestState.criticalSuppressed}
+                onOpenDigest={() => {
+                  setToolkitOpen(false);
+                  setDigestOpen(true);
                 }}
-                className="inline-flex h-5 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 text-ui-xs font-medium text-accent transition-colors duration-fast hover:bg-accent-soft/80 motion-reduce:transition-none cursor-pointer"
-              >
-                <span>
-                  {isOffline ? copy.fileTriggerSopActionOffline : copy.fileTriggerSopActionOnline}
-                </span>
-              </button>
+                locale={locale}
+              />
               <button
                 type="button"
                 aria-label={copy.digestClose}
-                onClick={() => setPendingSopTrigger(null)}
-                className="inline-flex size-5 items-center justify-center rounded-full text-fg-muted transition-colors duration-fast hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+                onClick={closeToolkit}
+                className="inline-flex size-8 items-center justify-center rounded-md text-fg-muted transition-colors duration-fast hover:bg-menu-hover hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
               >
-                <X className="size-3" aria-hidden="true" />
+                <X className="size-3.5" aria-hidden="true" />
               </button>
-            </span>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label={copy.barAria}
+            data-testid="desktop-workstation-bar"
+            className="grid grid-cols-2 gap-1.5"
+          >
+            <button
+              type="button"
+              data-testid="desktop-playbooks-trigger"
+              title={copy.playbooksTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setSelectedPlaybookId(undefined);
+                setPlaybookInitialInput(null);
+                setPlaybooksOpen(true);
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Play className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                <span className="truncate">{copy.playbooksBtn}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-runbooks-trigger"
+              title={copy.runbooksTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setRunbookEntries(ensureDefaultOfflineRunbooks());
+                setRunbooksOpen(true);
+              }}
+              className={cn(
+                toolkitActionBtnClass,
+                isOffline && 'border-warning/40 bg-warning-soft text-warning hover:bg-warning-soft/80 hover:text-warning',
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                {isOffline ? (
+                  <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <BookOpen className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                )}
+                <span className="truncate">{copy.runbooksBtn}</span>
+              </span>
+              <span className="shrink-0 font-mono text-ui-xs tabular-nums text-fg-muted">
+                {runbookEntries.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-workspace-rules-trigger"
+              title={copy.workspaceRulesTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setWorkspaceRulesOpen(true);
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <BookMarked className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.workspaceRulesBtn}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-file-triggers-trigger"
+              title={copy.fileTriggersTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setFileTriggersOpen(true);
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Radio className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.fileTriggersBtn}</span>
+              </span>
+              {enabledTriggerCount > 0 ? (
+                <span className="shrink-0 font-mono text-ui-xs tabular-nums text-fg-muted">
+                  {enabledTriggerCount}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-mru-switcher-trigger"
+              title={copy.mruSwitcherTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setMruOpenMode('search');
+                setMruOpen(true);
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ArrowLeftRight className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.mruSwitcherBtn}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-scan-error-trigger"
+              title={copy.scanErrorTip}
+              onClick={() => {
+                void handleManualErrorScan();
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ScanSearch className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.scanErrorBtn}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-doctor-trigger"
+              title={copy.doctorTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setVaultDoctorTab('doctor');
+                setVaultDoctorOpen(true);
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Stethoscope className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.doctorBtn}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-vault-trigger"
+              title={copy.vaultTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setVaultDoctorTab('vault');
+                setVaultDoctorOpen(true);
+              }}
+              className={toolkitActionBtnClass}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ShieldCheck className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.vaultBtn}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="desktop-local-browser-trigger"
+              title={copy.browserInspectorTip}
+              onClick={() => {
+                setToolkitOpen(false);
+                setBrowserOpen(true);
+              }}
+              className={cn(toolkitActionBtnClass, 'col-span-2')}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Globe className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <span className="truncate">{copy.browserInspectorBtn}</span>
+              </span>
+            </button>
+          </div>
+
+          {hasPopoverNotices ? (
+            <div className="mt-2.5 space-y-2 border-t border-border-subtle pt-2.5">
+              {statusNotice ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="desktop-workstation-notice"
+                  className="rounded-lg border border-border-subtle bg-subtle/70 px-2.5 py-1.5 text-ui-xs text-fg-secondary"
+                >
+                  {statusNotice}
+                </div>
+              ) : null}
+
+              {pendingSopTrigger ? (
+                <div
+                  className="flex items-center justify-between gap-2 rounded-lg border border-accent/35 bg-accent-soft/40 px-2.5 py-1.5 text-ui-xs"
+                  data-testid="desktop-file-trigger-sop-cta"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingSopTrigger(null);
+                      setToolkitOpen(false);
+                      if (isOffline) {
+                        setRunbookEntries(ensureDefaultOfflineRunbooks());
+                        setRunbooksOpen(true);
+                      } else {
+                        onSelectTab('console');
+                      }
+                    }}
+                    className="inline-flex h-6 min-h-[var(--control-h-xs)] items-center gap-1 rounded-md border border-accent/40 bg-accent-soft px-2 text-ui-xs font-medium text-accent transition-colors duration-fast hover:bg-accent-soft/80 motion-reduce:transition-none cursor-pointer"
+                  >
+                    <span>
+                      {isOffline ? copy.fileTriggerSopActionOffline : copy.fileTriggerSopActionOnline}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={copy.digestClose}
+                    onClick={() => setPendingSopTrigger(null)}
+                    className="inline-flex size-6 items-center justify-center rounded-md text-fg-muted transition-colors duration-fast hover:bg-subtle hover:text-fg-primary motion-reduce:transition-none cursor-pointer"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
+
+              {showOfflinePrompt ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="desktop-offline-runbook-prompt"
+                  className="flex flex-col gap-2 rounded-lg border border-warning/35 bg-warning-soft/50 px-3 py-2.5 text-ui-caption text-fg-primary"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <WifiOff className="size-[15px] shrink-0 text-warning" aria-hidden="true" />
+                    <span className="font-semibold text-warning">{copy.offlinePromptTitle}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-1">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="desktop-offline-runbook-open"
+                      onClick={() => {
+                        setToolkitOpen(false);
+                        setRunbooksOpen(true);
+                      }}
+                    >
+                      <BookOpen className="size-3" aria-hidden="true" />
+                      <span>{copy.offlinePromptAction}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="desktop-offline-runbook-dismiss"
+                      onClick={() => setOfflinePromptDismissed(true)}
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                      <span>{copy.offlinePromptDismiss}</span>
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {detectedSourceText ? (
+                <SmartErrorDetectorBanner
+                  clipboardText={detectedSourceText}
+                  onDiagnose={(prompt, detection) => {
+                    setToolkitOpen(false);
+                    handleDiagnoseDetectedError(prompt, detection);
+                  }}
+                  onDismiss={() => setDetectedSourceText(null)}
+                  locale={locale}
+                  className="flex-wrap shadow-none"
+                />
+              ) : null}
+            </div>
           ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <FocusFilterPill
-            config={focusConfig}
-            onConfigChange={handleFocusConfigChange}
-            suppressedCount={digestState.totalSuppressed}
-            suppressedCriticalCount={digestState.criticalSuppressed}
-            onOpenDigest={() => setDigestOpen(true)}
-            locale={locale}
-          />
-        </div>
-      </div>
-
-      {/* Auto-Prompt Banner when Offline / Executor Disconnected */}
-      {isOffline && !offlinePromptDismissed && !runbooksOpen ? (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="desktop-offline-runbook-prompt"
-          className="app-no-drag flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning-soft/75 px-3.5 py-2 text-ui-xs text-fg-primary"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <StatusDot tone="warning" className="shrink-0" />
-            <WifiOff className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-            <span className="font-semibold text-warning">{copy.offlinePromptTitle}</span>
-            <span className="hidden truncate text-fg-secondary sm:inline">
-              {copy.offlinePromptDesc}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              type="button"
-              variant="primary"
-              size="xs"
-              data-testid="desktop-offline-runbook-open"
-              onClick={() => setRunbooksOpen(true)}
-            >
-              <BookOpen className="size-3" aria-hidden="true" />
-              <span>{copy.offlinePromptAction}</span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              data-testid="desktop-offline-runbook-dismiss"
-              onClick={() => setOfflinePromptDismissed(true)}
-            >
-              <X className="size-3" aria-hidden="true" />
-              <span>{copy.offlinePromptDismiss}</span>
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Live Local SmartErrorDetectorBanner (Zero Upload, Auto-Redacted) */}
-      {detectedSourceText ? (
-        <div className="app-no-drag shrink-0 border-b border-border-subtle/70 bg-panel px-3 py-2">
-          <SmartErrorDetectorBanner
-            clipboardText={detectedSourceText}
-            onDiagnose={handleDiagnoseDetectedError}
-            onDismiss={() => setDetectedSourceText(null)}
-            locale={locale}
-          />
         </div>
       ) : null}
 

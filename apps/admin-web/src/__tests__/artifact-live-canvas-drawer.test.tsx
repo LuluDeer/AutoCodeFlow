@@ -132,9 +132,15 @@ describe('ArtifactLiveCanvasDrawer — 视图切换与分屏', () => {
     const { rerender, props } = renderDrawer({ previousContent: null });
     expect(screen.queryByTestId('alc-diff-toggle')).toBeNull();
 
-    const prevText = ['line-1', 'line-2-old', 'line-3', 'line-4', 'line-5', 'line-6', 'line-7'].join(
-      '\n',
-    );
+    const prevText = [
+      'line-1',
+      'line-2-old',
+      'line-3',
+      'line-4',
+      'line-5',
+      'line-6',
+      'line-7',
+    ].join('\n');
     const nextText = [
       'line-1',
       'line-2-new',
@@ -354,7 +360,7 @@ describe('ArtifactLiveCanvasDrawer — 快捷操作栏、Escape 与中英文切�
     fireEvent.click(screen.getByTestId('alc-copy-btn'));
     await waitFor(() => expect(mockedCopyText).toHaveBeenCalledWith(artifact.content));
     expect(onCopy).toHaveBeenCalledWith(artifact.content);
-    expect(screen.getByTestId('alc-copy-btn').textContent).toContain('已复制');
+    await waitFor(() => expect(screen.getByTestId('alc-copy-btn').textContent).toContain('已复制'));
 
     // 下载（外部回调）
     fireEvent.click(screen.getByTestId('alc-download-btn'));
@@ -418,36 +424,58 @@ describe('纯函数契约与设计系统安全守卫', () => {
         { id: '1', title: 'Architecture', content: '<svg/>', kind: 'svg' },
         'svg',
       ),
-    ).toEqual({ fileName: 'Architecture.svg', mimeType: 'image/svg+xml;charset=utf-8' });
+    ).toEqual({
+      fileName: 'Architecture.svg',
+      mimeType: 'image/svg+xml;charset=utf-8',
+    });
 
     expect(
       buildArtifactDownloadInfo(
-        { id: '2', title: 'worker.py', content: 'print(1)', kind: 'code', language: 'python' },
+        {
+          id: '2',
+          title: 'worker.py',
+          content: 'print(1)',
+          kind: 'code',
+          language: 'python',
+        },
         'code',
       ),
     ).toEqual({ fileName: 'worker.py', mimeType: 'text/plain;charset=utf-8' });
 
     expect(
       buildArtifactDownloadInfo(
-        { id: '3', title: 'Flow Diagram', content: 'graph TD; A-->B', kind: 'mermaid' },
+        {
+          id: '3',
+          title: 'Flow Diagram',
+          content: 'graph TD; A-->B',
+          kind: 'mermaid',
+        },
         'mermaid',
       ),
-    ).toEqual({ fileName: 'Flow-Diagram.mmd', mimeType: 'text/plain;charset=utf-8' });
+    ).toEqual({
+      fileName: 'Flow-Diagram.mmd',
+      mimeType: 'text/plain;charset=utf-8',
+    });
   });
 
   it('resolveArtifactKind 按显式 kind / language / 后缀 / 内容嗅探准确判别', () => {
     expect(
-      resolveArtifactKind({ id: '1', title: 'chart.svg', content: '<svg></svg>' }),
+      resolveArtifactKind({
+        id: '1',
+        title: 'chart.svg',
+        content: '<svg></svg>',
+      }),
     ).toBe('svg');
     expect(
-      resolveArtifactKind({ id: '2', title: 'runbook', language: 'python', content: 'x = 1' }),
+      resolveArtifactKind({
+        id: '2',
+        title: 'runbook',
+        language: 'python',
+        content: 'x = 1',
+      }),
     ).toBe('code');
-    expect(
-      resolveArtifactKind({ id: '3', title: 'raw', content: '{"a":1}' }),
-    ).toBe('json');
-    expect(
-      resolveArtifactKind({ id: '4', title: 'notes', content: 'hello world' }),
-    ).toBe('text');
+    expect(resolveArtifactKind({ id: '3', title: 'raw', content: '{"a":1}' })).toBe('json');
+    expect(resolveArtifactKind({ id: '4', title: 'notes', content: 'hello world' })).toBe('text');
   });
 
   it('computeUnifiedLineDiff 精确计算增删改与行号（兼容 CRLF）', () => {
@@ -466,14 +494,8 @@ describe('纯函数契约与设计系统安全守卫', () => {
   });
 
   it('样式与源码守卫：零 transition-all、含 reduced-motion、零 dangerouslySetInnerHTML', () => {
-    const cssPath = resolve(
-      __dirname,
-      '../components/workbench/artifact-live-canvas.css',
-    );
-    const tsxPath = resolve(
-      __dirname,
-      '../components/workbench/ArtifactLiveCanvasDrawer.tsx',
-    );
+    const cssPath = resolve(__dirname, '../components/workbench/artifact-live-canvas.css');
+    const tsxPath = resolve(__dirname, '../components/workbench/ArtifactLiveCanvasDrawer.tsx');
     const css = readFileSync(cssPath, 'utf-8');
     const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
     const tsx = readFileSync(tsxPath, 'utf-8');

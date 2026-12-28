@@ -172,14 +172,14 @@ export function DialogTitle({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof RadixDialog.Title>) {
-  return <RadixDialog.Title className={cn('text-lg font-semibold text-fg-primary', className)} {...props} />;
+  return <RadixDialog.Title className={cn('text-ui-lg font-semibold tracking-tight text-fg-primary', className)} {...props} />;
 }
 
 export function DialogDescription({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof RadixDialog.Description>) {
-  return <RadixDialog.Description className={cn('text-xs text-fg-muted', className)} {...props} />;
+  return <RadixDialog.Description className={cn('text-ui-sm text-fg-muted', className)} {...props} />;
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
@@ -318,7 +318,7 @@ export function TooltipContent({
       <RadixTooltip.Content
         sideOffset={sideOffset}
         className={cn(
-          'z-50 rounded-sm border border-border-default bg-elevated px-2 py-1 text-xs font-medium text-fg-primary shadow-sm',
+          'z-50 rounded-sm border border-border-default bg-elevated px-2 py-1 text-ui-sm font-medium text-fg-primary shadow-sm',
           className,
         )}
         {...props}
@@ -370,7 +370,7 @@ export function DropdownMenuItem({
   return (
     <RadixDropdown.Item
       className={cn(
-        'flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-xs outline-none transition-colors duration-fast ease-standard',
+        'flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-ui-sm outline-none transition-colors duration-fast ease-standard',
         danger
           ? 'text-danger hover:bg-danger-soft focus:bg-danger-soft'
           : 'text-fg-primary hover:bg-subtle focus:bg-subtle',
@@ -415,7 +415,7 @@ export function TabsTrigger({
   return (
     <RadixTabs.Trigger
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium text-fg-muted',
+        'inline-flex min-h-[26px] items-center justify-center gap-1.5 rounded-sm px-2.5 py-1 text-ui-sm font-medium text-fg-muted',
         'transition-[background-color,color,box-shadow] duration-fast ease-standard cursor-pointer select-none',
         'hover:text-fg-primary',
         'data-[state=active]:bg-elevated data-[state=active]:text-fg-primary data-[state=active]:shadow-xs',

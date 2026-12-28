@@ -2,6 +2,7 @@
 // 流程：真机跑通到 succeeded → 关应用 → 只改 session.json 的 status 回 running
 // （模拟崩溃残留）→ 用同一 userData 重启 → 断言不进 failed、原 steps 保留，
 // 有 provider 时自动续跑（新 steps）或明确停在 queued 可续跑态。
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

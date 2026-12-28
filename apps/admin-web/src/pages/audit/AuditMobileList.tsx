@@ -18,7 +18,7 @@ import { RESULT_COLOR, RESULT_LABELS, operatorText, resourceIdHref } from './aud
 export interface AuditMobileListProps {
   rows: AuditLog[];
   emptyNode: ReactNode;
-  onViewDetail: (detail: Record<string, unknown>, action: string) => void;
+  onViewDetail: (row: AuditLog, trigger: HTMLElement) => void;
   t: TFunction;
 }
 
@@ -31,7 +31,7 @@ export default function AuditMobileList({
   const resultLabels = RESULT_LABELS(t);
   if (rows.length === 0) return <>{emptyNode}</>;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="audit-mobile-list">
       {rows.map((r) => {
         const { label, known } = auditActionLabel(r.action, t);
         const href = resourceIdHref(r.resource, r.resourceId, r.detail);
@@ -67,7 +67,7 @@ export default function AuditMobileList({
                   type="link"
                   size="small"
                   icon={<EyeOutlined />}
-                  onClick={() => onViewDetail(r.detail ?? {}, r.action)}
+                  onClick={(e) => onViewDetail(r, e.currentTarget)}
                 >
                   {t('audit.action.view')}
                 </Button>

@@ -94,7 +94,11 @@ describe('analyzeApprovalRisk · 风险模式识别与四级评定', () => {
     expect(k8sDel.resources).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: 'k8s', value: 'pod/worker-7' }),
-        expect.objectContaining({ kind: 'namespace', value: 'staging', isProduction: false }),
+        expect.objectContaining({
+          kind: 'namespace',
+          value: 'staging',
+          isProduction: false,
+        }),
       ]),
     );
 
@@ -129,7 +133,9 @@ describe('analyzeApprovalRisk · 风险模式识别与四级评定', () => {
     expect(sqlRes.level).toBe('critical');
     expect(sqlRes.signals.map((s) => s.id)).toContain('destructive_sql');
     expect(sqlRes.resources).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: 'table', value: 'billing_invoices' })]),
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'table', value: 'billing_invoices' }),
+      ]),
     );
 
     const k8sProd = analyzeApprovalRisk({
@@ -203,7 +209,11 @@ describe('analyzeApprovalRisk · 风险模式识别与四级评定', () => {
     );
     expect(result.resources).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ kind: 'domain', value: 'prod.api.acme.internal', isProduction: true }),
+        expect.objectContaining({
+          kind: 'domain',
+          value: 'prod.api.acme.internal',
+          isProduction: true,
+        }),
       ]),
     );
 
@@ -306,7 +316,7 @@ describe('ApprovalRiskHighlightCard · 结构化可视化、复制与防误点�
     expect(copied).toContain('DROP TABLE sessions;');
     expect(copied).not.toContain('my_secret_pwd');
     expect(onCopyCommand).toHaveBeenCalledWith(copied);
-    expect(copyBtn.textContent).toContain('已复制');
+    await waitFor(() => expect(copyBtn.textContent).toContain('已复制'));
   });
 
   it('防误点确认（默认 auto checkbox 模式）：高危未勾选禁点，勾选后放行；拒绝始终一键可用', () => {

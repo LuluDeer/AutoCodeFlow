@@ -49,7 +49,6 @@ import {
   selectWorkbenchCadence,
   sendWorkbenchGoal,
   waitForWorkbench,
-  waitForWorkbenchInspector,
   waitForWorkbenchSession,
 } from './workbench-legacy.helper';
 
@@ -62,6 +61,19 @@ const SESSION_ID = 'ses-e2e-preview-0001';
 const AT = '2026-11-30T01:00:00.000Z';
 /** 核心证伪词表：这些运行时术语不应出现在业务人员看到的工作台文本里。 */
 const RUNTIME_TERMS = ['cron', 'executor', 'uuid', 'glue', 'front-matter'];
+
+/**
+ * 现行工作台检查面板入口：WorkbenchPage.tsx:986 传 compactHeader，WorkbenchShell.tsx:403
+ * 不再渲染含旧 `workbench-inspector-toggle` 的顶栏；改由中栏会话头的「检查面板」按钮
+ * （WorkbenchCenter.tsx:956 `workbench-center-inspector-toggle`）按需展开
+ * （WorkbenchPage.tsx:488 handleToggleInspectorFromCenter：宽屏停靠第三栏，窄屏走抽屉）。
+ */
+async function openWorkbenchInspector(page: Page, timeout = 30_000): Promise<void> {
+  const inspector = page.getByTestId('workbench-inspector');
+  if (await inspector.isVisible().catch(() => false)) return;
+  await page.getByTestId('workbench-center-inspector-toggle').click({ timeout });
+  await expect(inspector, 'workbench inspector must be visible').toBeVisible({ timeout });
+}
 
 interface Check {
   field: string;
@@ -260,7 +272,7 @@ test('业务语言 + 每月：Composer 发送后方案卡锚点在检查面板�
   await expectNoRuntimeTerms(page, '预览后');
 
   // 方案卡锚点在检查面板「说明」页签：cardHash 与策略代际逐字回显（截断/改写即红）。
-  await waitForWorkbenchInspector(page);
+  await openWorkbenchInspector(page);
   await page.getByRole('tab', { name: '说明' }).click();
   const verification = page.getByTestId('workbench-inspector-notes');
   await expect(verification).toContainText(CARD_HASH);
@@ -315,7 +327,7 @@ test('eligible=false 且存在 fail 核查项：页面不伪造确认/成功面�
 
   // 锚点仍在（fixture 的 cardHash 照常进检查面板），但**有锚点 ≠ 可执行**：
   // eligible=false 不得因此长出任何确认/成功面。
-  await waitForWorkbenchInspector(page);
+  await openWorkbenchInspector(page);
   await page.getByRole('tab', { name: '说明' }).click();
   await expect(page.getByTestId('workbench-inspector-notes')).toContainText(CARD_HASH);
 

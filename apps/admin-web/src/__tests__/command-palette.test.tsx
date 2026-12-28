@@ -15,7 +15,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useState } from 'react';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CommandPalette from '../components/CommandPalette';
@@ -285,6 +285,16 @@ describe('CommandPalette — 快捷键与开关（FEAT-09）', () => {
 });
 
 describe('CommandPalette — 分组渲染与跳转', () => {
+  it('输入法候选期间方向键不移动高亮，确认不触发导航', () => {
+    const { container } = renderPalette();
+    const input = getPaletteInput();
+    const first = input.getAttribute('aria-activedescendant');
+    fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true });
+    expect(input.getAttribute('aria-activedescendant')).toBe(first);
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(container.textContent).toContain('route:/dashboard');
+  });
+
   it('单一关键词命中四组：分组标题与条目齐全，点击执行器行跳 /executors/:id（操作分组置顶共存）', async () => {
     const { container } = renderPalette();
     const input = getPaletteInput();
@@ -296,7 +306,7 @@ describe('CommandPalette — 分组渲染与跳转', () => {
     expect(screen.getByText('order-service')).toBeTruthy();
     // 五个分组标题齐全（UI-11：操作分组 + 原四搜索分组）
     expect(screen.getByText('操作')).toBeTruthy();
-    expect(screen.getByText('任务')).toBeTruthy();
+    expect(within(screen.getByRole('listbox')).getByText('任务')).toBeTruthy();
     expect(screen.getByText('执行记录')).toBeTruthy();
     expect(screen.getByText('执行器')).toBeTruthy();
     expect(screen.getByText('应用')).toBeTruthy();
@@ -682,8 +692,9 @@ describe('CommandPalette — P1-6 管理页面分组（UX 审计）', () => {
   it('零输入列出全部可达页面（含四域分组内的 SOP / Agent 会话 / 执行器包）', () => {
     renderPalette();
     expect(screen.getByText('管理页面')).toBeTruthy();
+    const pages = within(screen.getByRole('group', { name: '管理页面' }));
     for (const page of ['执行总览', '任务', '任务模板', '执行记录', '执行器', '执行器包', '应用', '注册中心', '用户', '项目', '审计', '通知', '设置', 'SOP', 'Agent 会话', '产物库', '待办收件箱']) {
-      expect(screen.getByText(page)).toBeTruthy();
+      expect(pages.getByText(page)).toBeTruthy();
     }
   });
 
@@ -743,7 +754,7 @@ describe('CommandPalette — P1-6 管理页面分组（UX 审计）', () => {
     renderPalette();
     // 零输入即可判定：普通用户的管理页面分组不含 admin-only 项
     expect(screen.queryByText('审计')).toBeNull();
-    expect(screen.queryByText('SOP')).toBeNull();
+    expect(within(screen.getByRole('listbox')).queryByText('SOP')).toBeNull();
     expect(screen.queryByText('Agent 会话')).toBeNull();
     expect(screen.queryByText('执行器包')).toBeNull();
     // 普通用户只看到侧栏也可见的页面（角色死路修复后不再列 /projects）。

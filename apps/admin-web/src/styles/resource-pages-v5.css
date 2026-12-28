@@ -58,6 +58,247 @@
   padding: 32px 16px;
 }
 
+/* ── 状态列与分组标签精炼（收敛徽标堆叠：点 + 简标 + 次级哑光字幕 + 至多 3 枚静默标签） ── */
+
+.cx-res-status-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cx-res-status-sub {
+  display: inline-block;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.cx-res-status-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.cx-res-inline-meta {
+  display: inline-flex;
+  align-items: center;
+  color: var(--cx-ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.cx-res-inline-meta::before {
+  content: '·';
+  margin-inline-end: 6px;
+  color: var(--cx-ink-3);
+}
+
+.cx-res-tag-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cx-res-group-chip,
+.cx-res-tag,
+.cx-res-tag-more {
+  display: inline-flex;
+  align-items: center;
+  max-width: 136px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cx-res-group-chip {
+  background: var(--cx-accent-soft);
+  border-color: var(--cx-accent-line);
+  color: var(--cx-accent-ink);
+  font-weight: 500;
+}
+
+.cx-res-tag {
+  background: var(--cx-surface-2);
+  color: var(--cx-ink-2);
+}
+
+.cx-res-tag-more {
+  background: var(--cx-surface-3);
+  color: var(--cx-ink-2);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+/* 执行器列表：KPI 网格与分组过滤条对齐收紧（无需触碰 GroupFilterBar 内联样式） */
+.cx-res-page .cx-stat-grid .cx-stat {
+  min-height: 76px;
+  justify-content: space-between;
+}
+
+.cx-res-executors .cx-res-fleet-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.cx-res-executors .cx-stat[aria-pressed='true'] {
+  background: var(--cx-accent-soft);
+}
+
+.cx-res-fleet-stats .acf-metric-number__suffix {
+  margin-inline-start: 0.2em;
+  color: var(--cx-ink-2);
+  font-size: 0.8em;
+}
+
+.cx-res-offline-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-md);
+  overflow-wrap: anywhere;
+}
+
+.cx-res-offline-notice summary {
+  width: fit-content;
+  color: var(--cx-accent-ink);
+  cursor: pointer;
+  line-height: 28px;
+}
+
+.cx-res-offline-notice details[open] {
+  flex-basis: 100%;
+}
+
+/* 展开态与搜索、状态共用同一排版上下文，不引入额外布局盒子。 */
+.cx-res-extra-filters:not([hidden]) {
+  display: contents;
+}
+
+.cx-res-group-bar-wrap[hidden] {
+  display: none;
+}
+
+.cx-res-group-bar-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-bottom: -12px;
+}
+
+.cx-res-group-bar-wrap .ant-tag-checkable {
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  padding-inline: 8px;
+  line-height: 22px;
+  margin-inline-end: 0;
+  font-size: 12px;
+  color: var(--cx-ink-2);
+  background: var(--cx-surface);
+}
+
+.cx-res-group-bar-wrap .ant-tag-checkable-checked {
+  border-color: var(--cx-accent-line);
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent-ink);
+  font-weight: 500;
+}
+
+.cx-res-panel .cx-toolbar-row .ant-btn,
+.cx-res-panel .cx-toolbar-row .ant-select,
+.cx-res-panel .cx-toolbar-row .ant-input-affix-wrapper {
+  height: 32px;
+}
+
+/* 资源域统一移动端卡片（替代裸 <Card size="small"> 混用） */
+.cx-res-mobile-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.cx-card-body--table > .cx-res-mobile-stack {
+  padding: 12px;
+}
+
+.cx-res-mobile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.cx-res-mobile-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.cx-res-mobile-card-meta {
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.cx-res-mobile-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cx-border);
+}
+
+.cx-res-app-actions .ant-btn-link.ant-btn-sm {
+  padding-inline: 4px;
+}
+
+.cx-res-app-link {
+  /* 移动端卡片标题链接实测 56×22px：inline-flex + 居中抬到 24px 触控高度，
+     字号/字重不变。 */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-res-app-link + .ant-tag {
+  flex-shrink: 0;
+}
+
+/* 语义化加载/空态容器（取代页面内联 padding: 24 / 80） */
+.cx-res-loading-state {
+  padding: var(--acf-space-6, 24px);
+  text-align: center;
+}
+
+.cx-res-empty-state {
+  padding: var(--acf-space-12, 48px) var(--acf-space-6, 24px);
+}
+
+/* 详情页内嵌次级卡片去双阴影（防 borderitis） */
+.cx-res-page .ant-card .ant-card {
+  box-shadow: none;
+}
+
 /* ── 卡片头里的计数/口径短语 ──────────────────────────────────────────── */
 
 .cx-res-count {
@@ -85,7 +326,7 @@
 
 .cx-res-metric {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 38px;
+  grid-template-columns: 32px minmax(0, 1fr) minmax(38px, max-content);
   align-items: center;
   gap: var(--space-xs);
   min-width: 0;
@@ -147,6 +388,9 @@
 }
 
 .cx-res-card-name {
+  /* 执行器卡片名称是外层可点区域（role=link），实测 214×18.9px；
+     保留 block 以维持单行省略号，min-height 抬到 24px 触控高度。 */
+  min-height: 24px;
   color: var(--cx-ink);
   font-size: 13.5px;
   font-weight: 600;
@@ -176,6 +420,51 @@
 
 /* ── 详情页摘要头：一屏判断这台机器健康与否 ───────────────────────────── */
 
+.cx-res-executor-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.cx-res-executor-heading .ui09-pageheader-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-res-executor-heading .ant-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.cx-res-executor-actions,
+.cx-res-executor-management {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+/* 执行器详情 · 移动端执行历史卡片里的任务名链接：实测 124.9×14 / 96×14px。
+   该 <a> 独占 grid 的一整格，同级 <span> 是列标签（「任务」）而非连续正文，
+   所以它是独立的导航目标，不属于 WCAG 2.5.8 的句内嵌文例外，必须补到 24px
+   触控高度。用 inline-block + min-height（而非 inline-flex 居中）：文字仍贴
+   行首，与左侧列标签同基线；字号、颜色、横向 padding 全部不变。 */
+.cx-res-exec-hist-card .ant-card-body a {
+  display: inline-block;
+  min-height: 24px;
+}
+
+.cx-res-attributes .cx-res-hint {
+  white-space: normal;
+  font-weight: 400;
+}
+
+.cx-res-attributes .ant-descriptions-item-content,
+.cx-res-attributes .ant-descriptions-item-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .cx-res-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -192,6 +481,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .cx-res-summary-label {
@@ -201,7 +491,7 @@
   color: var(--cx-ink-3);
   font-size: var(--fs-xs);
   line-height: 1.4;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .cx-res-summary-value {
@@ -230,9 +520,7 @@
   color: var(--cx-ink-3);
   font-size: 11.5px;
   line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ── 注册表配置命令块：中性底 + 一行说明 + 复制按钮（不再用绿色大色块） ── */
@@ -420,7 +708,7 @@
     gap: var(--space-sm);
   }
 
-  .cx-res-summary-value {
+  .cx-res-summary-value:not(.cx-res-summary-value--text) {
     font-size: 16px;
   }
 
@@ -432,6 +720,77 @@
     align-items: flex-start;
     flex-direction: column;
     gap: var(--space-sm);
+  }
+}
+
+@media (max-width: 768px) {
+  .cx-res-executor-actions .ant-btn-icon-only {
+    min-width: 40px;
+  }
+
+  .cx-res-attributes .ant-descriptions-item-label {
+    max-width: 44%;
+  }
+
+  .cx-res-filters > .ant-input-affix-wrapper {
+    flex: 1 0 100%;
+  }
+
+  .cx-res-filters > .ant-select,
+  .cx-res-extra-filters > .ant-select {
+    min-width: 0;
+    flex: 1 1 118px;
+  }
+
+  .cx-res-extra-filters .ant-checkbox-wrapper {
+    min-height: 40px;
+    align-items: center;
+  }
+
+  .cx-res-executors .cx-res-panel > .cx-card-head + .cx-toolbar {
+    margin-top: 0;
+  }
+
+  .cx-res-executors .cx-card-body {
+    padding-inline: var(--space-sm);
+    padding-top: var(--space-sm);
+  }
+
+  .cx-res-mobile-card-actions > .ant-btn {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .cx-res-executors .cx-res-fleet-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cx-res-executors .cx-res-fleet-stats .cx-stat {
+    min-height: 0;
+    gap: 4px;
+    padding: var(--space-sm) 10px;
+  }
+
+  .cx-res-summary--executor {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+
+  .cx-res-summary--executor .cx-res-summary-value--text {
+    text-wrap: balance;
+  }
+
+  .cx-res-summary--app .cx-res-summary-cell:last-child {
+    grid-column: 1 / -1;
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: var(--space-sm);
+    border-top: 1px solid var(--cx-border);
+    padding-top: var(--space-sm);
+  }
+
+  .cx-res-summary--app .cx-res-summary-cell:last-child .cx-res-summary-foot {
+    margin-inline-start: auto;
   }
 }
 

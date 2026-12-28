@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { Button, Dropdown, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
-import { CloseOutlined, PlusOutlined, RobotOutlined, SplitCellsOutlined } from '@ant-design/icons';
+import { CloseOutlined, DownOutlined, PlusOutlined, RobotOutlined, SplitCellsOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import '../../styles/ux-workbench-tabs.css';
 import {
@@ -37,6 +37,8 @@ export interface WorkbenchTabStripProps {
   maxTabs?: number;
   /** 无任何打开标签时默认隐藏，避免与工作台空态单入口冲突。 */
   hideWhenEmpty?: boolean;
+  /** 仅有 1 个标签且未开启分屏对比时隐藏标签条，释放垂直阅读空间。 */
+  hideWhenSingle?: boolean;
   /**
    * 是否允许「分屏对比」入口（顶栏按钮与右键菜单）。
    * 默认 `false`，仅当宿主真正接线了双栏分屏视图时显式传 `true`，避免假激活死按钮。
@@ -70,9 +72,10 @@ function useWideScreen(query: string): boolean {
 
 function prefersReducedMotion(): boolean {
   return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    typeof window !== 'undefined' && (
+      document.documentElement.dataset.reducedMotion === 'true' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    )
   );
 }
 
@@ -188,6 +191,7 @@ function WorkbenchTabItem({
       <Tooltip title={tooltipParts.join(' · ')} mouseEnterDelay={0.45}>
         <div
           role="tab"
+          aria-label={[displayTitle, tab.employeeName, statusText].filter(Boolean).join(' · ')}
           tabIndex={isActive ? 0 : -1}
           aria-selected={isActive}
           aria-keyshortcuts={shortcut ?? undefined}
@@ -225,6 +229,7 @@ function WorkbenchTabItem({
           ) : null}
           <button
             type="button"
+            tabIndex={isActive ? 0 : -1}
             className="acf-wb-tab-close"
             aria-label={t('workbench.tabs.closeTabWithTitle', { title: displayTitle })}
             data-testid={`workbench-tab-close-${tab.id}`}
@@ -250,6 +255,7 @@ export default function WorkbenchTabStrip({
   altHeld: altHeldProp,
   maxTabs = MAX_WORKBENCH_TABS,
   hideWhenEmpty = true,
+  hideWhenSingle = false,
   allowSplitCompare = false,
   onSelect: onSelectProp,
   onClose: onCloseProp,
@@ -270,7 +276,7 @@ export default function WorkbenchTabStrip({
   const splitCompare = splitCompareProp ?? controller?.splitCompare;
   const altHeld = altHeldProp !== undefined ? altHeldProp : (controller?.altHeld ?? false);
   const onSelect = onSelectProp ?? controller?.activateTab;
-  const onClose = onCloseProp ?? controller?.closeTab;
+  const close = onCloseProp ?? controller?.closeTab;
   const onCloseOthers = onCloseOthersProp ?? controller?.closeOtherTabs;
   const onCloseRight = onCloseRightProp ?? controller?.closeTabsToRight;
   const onNewTab = onNewTabProp ?? controller?.createNewTab;
@@ -289,34 +295,36 @@ export default function WorkbenchTabStrip({
     setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
+  const revealActive = useCallback(() => {
+    const active = tablistRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    active?.scrollIntoView?.({
+      inline: 'nearest', block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }, []);
+
   useEffect(() => {
     syncOverflow();
     const el = tablistRef.current;
     if (!el || typeof window === 'undefined') return;
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(syncOverflow);
+      observer = new ResizeObserver(() => {
+        syncOverflow();
+        revealActive();
+      });
       observer.observe(el);
+      for (const tab of el.children) observer.observe(tab);
     }
     window.addEventListener('resize', syncOverflow);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', syncOverflow);
     };
-  }, [syncOverflow, tabs.length, activeTabId]);
+  }, [syncOverflow, revealActive, tabs.length, activeTabId]);
 
   useEffect(() => {
-    const el = tablistRef.current;
-    if (!el || !activeTabId) return;
-    const activeNode = el.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (activeNode && typeof activeNode.scrollIntoView === 'function') {
-      activeNode.scrollIntoView({
-        inline: 'nearest',
-        block: 'nearest',
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      });
-    }
-  }, [activeTabId, tabs.length]);
+    revealActive();
+  }, [activeTabId, tabs.length, revealActive]);
 
   const statusLabel = (status: WorkbenchTabStatus): string => {
     switch (status) {
@@ -324,6 +332,8 @@ export default function WorkbenchTabStrip({
         return t('workbench.session.status.running');
       case 'waiting_input':
         return t('workbench.session.status.waiting_input');
+      case 'waiting_approval':
+        return t('workbench.approval.status.pending');
       case 'succeeded':
         return t('workbench.session.status.succeeded');
       case 'failed':
@@ -337,32 +347,48 @@ export default function WorkbenchTabStrip({
     }
   };
 
-  if (hideWhenEmpty && tabs.length === 0) return null;
-
   const canSplit = allowSplitCompare && tabs.length >= 2;
   const splitActive = Boolean(
     allowSplitCompare && splitCompare?.enabled && splitCompare.secondaryTabId,
   );
 
+  if (hideWhenEmpty && tabs.length === 0) return null;
+  if (hideWhenSingle && tabs.length <= 1 && !splitActive) return null;
+
+  const focusTab = (index: number) => {
+    tablistRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus({ preventScroll: true });
+  };
+
+  const onClose = (id: string) => {
+    if (!close) return;
+    const list = tablistRef.current;
+    const shell = list?.closest('.cxwb');
+    const hadFocus = list?.contains(document.activeElement);
+    close(id);
+    if (hadFocus) requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      // 剩下一个标签时整条会卸载，焦点转回当前会话或单栏的会话入口。
+      const target = tablistRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
+        ?? shell?.querySelector<HTMLElement>('.cxwb-session[aria-current="true"], [data-testid="workbench-rail-toggle"], [data-testid="workbench-composer-input"]');
+      target?.focus({ preventScroll: true });
+    });
+  };
+
+  const select = (index: number) => {
+    focusTab(index);
+    onSelect?.(tabs[index].id);
+  };
   const handleTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>, idx: number, tabId: string) => {
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      if (tabs[(idx + 1) % tabs.length]) onSelect?.(tabs[(idx + 1) % tabs.length].id);
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      if (tabs[(idx - 1 + tabs.length) % tabs.length]) {
-        onSelect?.(tabs[(idx - 1 + tabs.length) % tabs.length].id);
-      }
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      if (tabs[0]) onSelect?.(tabs[0].id);
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      if (tabs[tabs.length - 1]) onSelect?.(tabs[tabs.length - 1].id);
-    } else if (e.key === 'Delete') {
-      e.preventDefault();
-      onClose?.(tabId);
+    if (e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    switch (e.key) {
+      case 'ArrowRight': select((idx + 1) % tabs.length); break;
+      case 'ArrowLeft': select((idx - 1 + tabs.length) % tabs.length); break;
+      case 'Home': select(0); break;
+      case 'End': select(tabs.length - 1); break;
+      case 'Delete': onClose(tabId); break;
+      default: return;
     }
+    e.preventDefault();
   };
 
   return (
@@ -414,6 +440,32 @@ export default function WorkbenchTabStrip({
       </div>
 
       <div className="acf-wb-tab-actions">
+        {overflow.left || overflow.right ? (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            autoFocus
+            menu={{
+              selectedKeys: activeTabId ? [activeTabId] : [],
+              className: 'acf-wb-tab-menu',
+              items: tabs.map((tab, index) => ({
+                key: tab.id,
+                label: (
+                  <span className="acf-wb-tab-menu-row">
+                    <span className={`acf-wb-tab-dot acf-wb-tab-dot--${tab.status}`} aria-label={statusLabel(tab.status)} />
+                    <span>{tab.title.trim() || t('workbench.tabs.untitled')}</span>
+                  </span>
+                ),
+                onClick: () => select(index),
+              })),
+            }}
+          >
+            <Button type="text" size="small" className="acf-wb-tab-overflow" data-testid="workbench-tab-overflow"
+              aria-label={t('workbench.tabs.openList', { count: tabs.length })} aria-haspopup="menu">
+              {tabs.length}<DownOutlined aria-hidden />
+            </Button>
+          </Dropdown>
+        ) : null}
         <Tooltip title={t('workbench.tabs.newTabTooltip', { count: tabs.length, max: maxTabs })}>
           <Button
             type="text"

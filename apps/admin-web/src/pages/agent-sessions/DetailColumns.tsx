@@ -8,14 +8,38 @@ import { Button, Space, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { TFunction } from 'i18next';
 import type { AgentSession, AgentStep } from '../../api/agent';
-import { agentKindLabel, agentStepRoleLabel } from '../../utils/agent-label';
+import { agentStepRoleLabel } from '../../utils/agent-label';
+import { agentKindLabel } from './sessionLabels';
 import { incidentTitleWithTaskName } from '../../utils/incident';
 import { needsApprovalBadge, statusTag, usageOf } from './SessionColumns';
 import { formatStepCostMicroUsd, stepPromptVersionLabel } from './stepCostLabel';
 
 const { Text } = Typography;
 
-export function buildStepColumns(t: TFunction): ColumnsType<AgentStep> {
+export function detailName(name: string, t: TFunction) {
+  if (name.length <= 60) return name;
+  return (
+    <Typography.Paragraph className="as-detail-name" ellipsis={{
+      rows: 3, expandable: 'collapsible',
+      symbol: expanded => expanded ? t('agents.approval.collapse') : t('agents.approval.expand'),
+    }}>{name}</Typography.Paragraph>
+  );
+}
+
+// Keep cell rendering and decision controls identical on mobile. Stack the labelled
+// fields instead of asking a phone user to pan across a 1400px approval row.
+export function detailTableProps<T extends object>(columns: ColumnsType<T>, mobile: boolean, width: number) {
+  if (!mobile) return { columns, scroll: { x: width } };
+  return {
+    className: 'as-records',
+    columns: columns.map(column => ({
+      ...column, width: undefined, ellipsis: false,
+      onCell: () => ({ className: 'as-field', 'data-field': String(column.title) }),
+    })),
+  };
+}
+
+export function buildStepColumns(t: TFunction, mobile = false): ColumnsType<AgentStep> {
   return [
     { title: '#', dataIndex: 'seq', width: 56 },
     {
@@ -32,6 +56,12 @@ export function buildStepColumns(t: TFunction): ColumnsType<AgentStep> {
       ellipsis: { showTitle: false },
       render: (_, s) => {
         const full = s.summary ?? s.content ?? '';
+        if (mobile) return (
+          <Typography.Paragraph className="as-step-content" ellipsis={{
+            rows: 5, expandable: 'collapsible',
+            symbol: (expanded) => expanded ? t('agents.approval.collapse') : t('agents.approval.expand'),
+          }}>{full}</Typography.Paragraph>
+        );
         return (
           <Text style={{ fontSize: 12 }} ellipsis={{ tooltip: full }}>
             {full.slice(0, 200)}
@@ -73,7 +103,7 @@ export function buildChildColumns(
         <Space size={4} wrap>
           {statusTag(s.status, t)}
           {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-          <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>
+          <Text strong>{detailName(s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t), t)}</Text>
         </Space>
       ),
     },
@@ -83,7 +113,7 @@ export function buildChildColumns(
       width: 120,
       render: (v: string) => agentKindLabel(v, t),
     },
-    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
+    { title: t('agents.col.usage'), width: 200, render: (_, s) => usageOf(s, t) },
     {
       title: t('sops.col.actions'),
       width: 90,

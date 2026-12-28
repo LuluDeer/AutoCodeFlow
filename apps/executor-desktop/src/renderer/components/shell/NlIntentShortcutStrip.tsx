@@ -160,7 +160,7 @@ export function NlIntentShortcutStrip({
                 <ArrowUpRight className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
               )}
               <span className="truncate">{title}</span>
-              <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-70">
+              <span className="shrink-0 font-mono text-ui-xs tabular-nums opacity-75">
                 {item.requiresConfirmation ? copy.highRiskHint : `${pct}%`}
               </span>
             </button>

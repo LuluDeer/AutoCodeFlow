@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Card, Form, Input, Switch, Button, Space, Tabs, Divider, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, Spin, theme, Pagination } from 'antd';
+import { Card, Form, Input, Switch, Button, Space, Tabs, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, Spin, theme, Pagination } from 'antd';
 import { message } from '../utils/toast';
-import { CheckCircleFilled, CloseCircleFilled, InfoCircleOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, CloseCircleFilled, InfoCircleOutlined, BellOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
 import { client } from '../api/client';
@@ -37,7 +37,6 @@ interface NotificationChannel {
 interface TestResult {
   success: boolean;
   message: string;
-  channel?: string;
 }
 
 const notificationApi = {
@@ -154,22 +153,25 @@ function ChannelTemplatePanel({
   if (collapsed) {
     return (
       <Card
+        className="sysnotif-template"
         type="inner"
         title={t('notif.template.title')}
         style={{ marginTop: 16 }}
         extra={
-          <Button type="link" size="small" onClick={() => setCollapsed(false)}>
+          <Button type="link" size="small" aria-expanded={false} onClick={() => setCollapsed(false)}>
             {t('notif.template.expand')}
           </Button>
         }
       >
-        <Text type="secondary">{t('notif.template.notConfigured')}</Text>
+        <Text type="secondary">{config.titleTemplate || config.contentTemplate
+          ? t('notif.template.configured') : t('notif.template.notConfigured')}</Text>
       </Card>
     );
   }
 
   return (
     <Card
+      className="sysnotif-template"
       type="inner"
       title={
         <Space>
@@ -181,12 +183,13 @@ function ChannelTemplatePanel({
       }
       style={{ marginTop: 16 }}
       extra={
-        <Button type="link" size="small" onClick={() => setCollapsed(true)}>
+        <Button type="link" size="small" aria-expanded onClick={() => setCollapsed(true)}>
           {t('notif.template.collapse')}
         </Button>
       }
     >
       <Form
+        name={`template-${channelKey}`}
         form={form}
         layout="vertical"
         initialValues={{
@@ -236,12 +239,10 @@ function ChannelTemplatePanel({
 function ChannelConfigForm({
   channelKey,
   config,
-  description,
   onSaved,
 }: {
   channelKey: string;
   config: Record<string, string>;
-  description: string;
   onSaved: () => void;
 }) {
   const [form] = Form.useForm();
@@ -264,11 +265,11 @@ function ChannelConfigForm({
   const testChannelMut = useMutation({
     mutationFn: async (values: Record<string, string>) => {
       const result = await notificationApi.testChannel(channelKey, values);
-      setTestResult({ success: result.success, message: result.message, channel: channelKey });
+      setTestResult({ success: result.success, message: result.message });
     },
     onError: (err: unknown) => {
       showApiError(err, t('notif.channel.testFail'));
-      setTestResult({ success: false, message: getErrMsg(err, t('notif.channel.testFail')), channel: channelKey });
+      setTestResult({ success: false, message: getErrMsg(err, t('notif.channel.testFail')) });
     },
   });
   const testChannel = (values: Record<string, string>) => testChannelMut.mutate(values);
@@ -277,15 +278,17 @@ function ChannelConfigForm({
   const fields = CHANNEL_CONFIG_FIELDS(t)[channelKey] || [];
 
   return (
-    <div>
-      <Text type="secondary" className="sysnotif-desc">{description}</Text>
-      <Divider />
       <Form
+        name={`channel-${channelKey}`}
+        className="sysnotif-config"
         form={form}
         layout="vertical"
         initialValues={config}
         onFinish={updateChannel}
+        onValuesChange={() => setTestResult(null)}
+        scrollToFirstError={{ focus: true, block: 'center' }}
       >
+        <div className={channelKey === 'email' ? 'sysnotif-fields sysnotif-fields-email' : 'sysnotif-fields'}>
         {fields.map((f) => (
           <Form.Item
             key={f.key}
@@ -300,15 +303,16 @@ function ChannelConfigForm({
             ]}
           >
             {['password', 'secret'].includes(f.key) ? (
-              <Input.Password placeholder={f.placeholder} />
+              <Input.Password autoComplete="new-password" placeholder={f.placeholder} />
             ) : (
-              <Input placeholder={f.placeholder} />
+              <Input inputMode={f.key === 'port' ? 'numeric' : undefined} placeholder={f.placeholder} />
             )}
           </Form.Item>
         ))}
-        <Form.Item>
+        </div>
+        <Form.Item style={{ marginBottom: 0 }}>
           <Space orientation="vertical" style={{ width: '100%' }}>
-            <Space>
+            <Space wrap>
               <Button type="primary" htmlType="submit" loading={updating}>{t('notif.channel.save')}</Button>
               <Button
                 onClick={() => {
@@ -329,7 +333,7 @@ function ChannelConfigForm({
                 showIcon
                 title={
                   testResult.success
-                    ? t('notif.channel.testSuccess', { channel: testResult.channel ?? channelKey })
+                    ? t('notif.channel.testSuccess', { channel: CHANNEL_LABELS(t)[channelKey] ?? channelKey })
                     : t('notif.channel.testError', { msg: testResult.message })
                 }
                 closable
@@ -339,7 +343,6 @@ function ChannelConfigForm({
           </Space>
         </Form.Item>
       </Form>
-    </div>
   );
 }
 
@@ -683,8 +686,17 @@ export default function NotificationSettingsPage() {
     ...(isAdmin ? ['silences'] : []),
   ];
   const rawTab = searchParams.get('tab');
-  const activeTab = rawTab && availableTabKeys.includes(rawTab) ? rawTab : 'email';
-  const channel = channels?.find((c) => c.key === activeTab);
+  const defaultTab = availableTabKeys.includes('email') ? 'email' : channels?.[0]?.key ?? 'email';
+  const activeTab = rawTab && availableTabKeys.includes(rawTab) ? rawTab : defaultTab;
+  const labels = CHANNEL_LABELS(t);
+  const hints: Record<string, string> = {
+    email: t('notif.channel.hint.email'),
+    slack: t('notif.channel.hint.slack'),
+    dingtalk: t('notif.channel.hint.dingtalk'),
+    wecom: t('notif.channel.hint.wecom'),
+    webhook: t('notif.channel.hint.webhook'),
+    feishu: t('notif.channel.hint.feishu'),
+  };
 
   const sendTestMut = useMutation({
     mutationFn: async (data: { channels: string[]; title: string; content: string }) => {
@@ -716,11 +728,12 @@ export default function NotificationSettingsPage() {
   // 在途期间仍可连点，连点的两次 PATCH 乱序返回时最终状态可能与视觉相反
   // （对齐 EventSubscriptionsSettings 的 Switch loading 先例）。
   const [togglingChannel, setTogglingChannel] = useState<string | null>(null);
-  const handleEnableChange = async (enabled: boolean) => {
+  const handleEnableChange = async (channel: NotificationChannel, enabled: boolean) => {
     if (togglingChannel) return;
-    setTogglingChannel(activeTab);
+    setTogglingChannel(channel.key);
     try {
-      await notificationApi.updateChannel(activeTab, { enabled });
+      await notificationApi.updateChannel(channel.key, { enabled });
+      await refresh();
     } catch (err: unknown) {
       // UI-15：渠道启停失败反馈（此前失败静默，Switch 视觉状态与后端不一致且无提示）
       showApiError(err, t('notif.channel.updateFail'));
@@ -728,45 +741,47 @@ export default function NotificationSettingsPage() {
     } finally {
       setTogglingChannel(null);
     }
-    refresh();
+    const name = labels[channel.key] ?? channel.name;
     message.success(
       enabled
-        ? t('notif.channel.enabled', { name: channel?.name })
-        : t('notif.channel.disabled', { name: channel?.name }),
+        ? t('notif.channel.enabled', { name })
+        : t('notif.channel.disabled', { name }),
     );
   };
 
   const tabItems = channels?.map((c: NotificationChannel) => ({
     key: c.key,
     label: (
-      <span>
-        {/* I18N-CHANNEL-01：tab 标签走本地化映射（邮件/钉钉/企业微信/飞书），
-            与下方「全局测试」区的渠道中文名一致；此前直接渲染后端裸 name
-            （Email/DingTalk/WeCom/Feishu），同页中英两套称呼。 */}
-        {CHANNEL_LABELS(t)[c.key] ?? c.name}
-        {c.enabled ? <Tag color="green" style={{ marginLeft: 8 }}>{t('notif.status.enabled')}</Tag> : <Tag style={{ marginLeft: 8 }}>{t('notif.status.disabled')}</Tag>}
+      <span className="sysnotif-label">
+        {labels[c.key] ?? c.name}
+        <span className="sysnotif-status" data-enabled={c.enabled}>
+          {c.enabled ? t('notif.status.enabled') : t('notif.status.disabled')}
+        </span>
       </span>
     ),
     children: (
       <div>
-        <Space className="notif-enable-row" style={{ marginBottom: 16 }}>
-          <Text>{t('notif.channel.enablePrompt')}</Text>
-          <Switch
-            checked={c.enabled}
-            loading={togglingChannel === c.key}
-            disabled={togglingChannel !== null && togglingChannel !== c.key}
-            onChange={handleEnableChange}
-          />
-        </Space>
-        <Divider />
+        <div className="sysnotif-heading">
+          <h3>{labels[c.key] ?? c.name}</h3>
+          <label className="sysnotif-toggle">
+            <span>{t('notif.channel.enablePrompt')}</span>
+            <Switch
+              aria-label={t('notif.channel.switchLabel', { name: labels[c.key] ?? c.name })}
+              checked={c.enabled}
+              loading={togglingChannel === c.key}
+              disabled={togglingChannel !== null && togglingChannel !== c.key}
+              onChange={(enabled) => handleEnableChange(c, enabled)}
+            />
+          </label>
+        </div>
         {c.enabled ? (
           // W1：渠道级独立组件——每渠道私有 form 实例，面板间字段与保存互不影响
           <>
+            <p className="sysnotif-desc">{hints[c.key] ?? c.description}</p>
             <ChannelConfigForm
               key={c.key}
               channelKey={c.key}
               config={c.config || {}}
-              description={c.description}
               onSaved={refresh}
             />
             {/* FEAT-10: 渠道级消息模板（titleTemplate/contentTemplate，可折叠） */}
@@ -806,7 +821,7 @@ export default function NotificationSettingsPage() {
     ...(isAdmin
       ? [{
           key: 'silences',
-          label: t('notif.silence.tabLabel'),
+          label: <span className="sysnotif-silence-label"><BellOutlined aria-hidden />{t('notif.silence.tabLabel')}</span>,
           children: <SilenceRulesPanel active={activeTab === 'silences'} />,
         }]
       : []),
@@ -818,12 +833,9 @@ export default function NotificationSettingsPage() {
       <PageHeader
         title={t('notif.title')}
         description={
-          <span>
-            {t('notif.description')} · <span>{t('notif.alarmNotice.title')}</span>（
-            <span title={t('notif.alarmNotice.description')}>
-              <Link to="/tasks">{t('notif.alarmNotice.link')}</Link>
-            </span>
-            ）
+          <span className="sysnotif-intro">
+            <span>{t('notif.alarmNotice.title')}</span>
+            <Link to="/tasks" title={t('notif.alarmNotice.description')}>{t('notif.alarmNotice.link')} →</Link>
           </span>
         }
       />
@@ -835,6 +847,12 @@ export default function NotificationSettingsPage() {
       ) : (
         <section className="cx-card">
           <div className="cx-card-body">
+            <div className="sysnotif-heading">
+              <h2 className="cx-card-title">{t('notif.channel.title')}</h2>
+              {channels && <span className="sysnotif-count">{t('notif.channel.summary', {
+                enabled: channels.filter((c) => c.enabled).length, total: channels.length,
+              })}</span>}
+            </div>
             {/* 2026-10-23：**全部渠道禁用 = 平台不会发出任何告警**，这是最该被看见
                 的状态，而此前页面上只有一排灰色「已禁用」标签——运维很容易以为
                 "通知配好了"，直到出事才发现一条都没发出去。此处升为顶部告警条。
@@ -853,8 +871,10 @@ export default function NotificationSettingsPage() {
                 六个渠道共用一个卡片壳（此前面板各自成篇），字段说明统一在
                 system-pages-v5.css 的 .sysnotif-desc 里定行高与宽度。 */}
             <Spin spinning={loading}>
+              {!loading && channels?.length === 0 && <p className="sysnotif-desc">{t('notif.channel.empty')}</p>}
               <Tabs
                 className="sysnotif-tabs"
+                tabBarGutter={0}
                 activeKey={activeTab}
                 onChange={(k) => {
                   // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
@@ -879,30 +899,26 @@ export default function NotificationSettingsPage() {
         </div>
         <div className="cx-card-body">
           <Form
+            name="notification-test"
+            className="sysnotif-test"
             layout="vertical"
+            scrollToFirstError={{ focus: true, block: 'center' }}
+            onValuesChange={() => setGlobalTestResult(null)}
             onFinish={(values) => { setGlobalTestResult(null); sendTest(values); }}
           >
-          <Form.Item name="channels" label={t('notif.test.channels')} rules={[{ required: true, message: t('notif.test.channelsRequired') }]}>
-            <Checkbox.Group>
-              <Space wrap size={[16, 8]}>
-                <Checkbox value="email">{t('notif.channel.email')}</Checkbox>
-                <Checkbox value="slack">Slack</Checkbox>
-                <Checkbox value="dingtalk">{t('notif.channel.dingtalk')}</Checkbox>
-                <Checkbox value="wecom">{t('notif.channel.wecom')}</Checkbox>
-                <Checkbox value="webhook">Webhook</Checkbox>
-                {/* NF-05: 飞书加入全局测试发送渠道枚举（与后端一致） */}
-                <Checkbox value="feishu">{t('notif.channel.feishu')}</Checkbox>
-              </Space>
+          <Form.Item name="channels" label={t('notif.test.channels')} extra={t('notif.test.hint')} rules={[{ required: true, message: t('notif.test.channelsRequired') }]}>
+            <Checkbox.Group className="sysnotif-choices">
+              {Object.entries(labels).map(([key, label]) => <Checkbox key={key} value={key}>{label}</Checkbox>)}
             </Checkbox.Group>
           </Form.Item>
-          <Form.Item name="title" label={t('notif.test.titleLabel')} rules={[{ required: true }]}>
+          <Form.Item name="title" label={t('notif.test.titleLabel')} rules={[{ required: true, whitespace: true, message: t('notif.test.titleRequired') }]}>
             <Input placeholder={t('notif.test.titlePlaceholder')} />
           </Form.Item>
-          <Form.Item name="content" label={t('notif.test.contentLabel')} rules={[{ required: true }]}>
+          <Form.Item name="content" label={t('notif.test.contentLabel')} rules={[{ required: true, whitespace: true, message: t('notif.test.contentRequired') }]}>
             <TextArea rows={3} placeholder={t('notif.test.contentPlaceholder')} />
           </Form.Item>
-          <Form.Item>
-            <Space orientation="vertical" className="notif-action-row" style={{ width: '100%' }}>
+          <Form.Item style={{ marginBottom: 0 }}>
+            <Space orientation="vertical" style={{ width: '100%' }}>
               <Button type="primary" htmlType="submit" loading={sending}>{t('notif.test.send')}</Button>
               {globalTestResult && (
                 <Alert

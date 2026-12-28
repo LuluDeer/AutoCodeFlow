@@ -187,6 +187,268 @@
   color: var(--cx-danger);
 }
 
+/* ── 统一工具条节奏（TaskListPage / ExecutionsPage：单行收口 + 32px 零错位） ── */
+
+.lpx-panel .acf-density-toggle,
+.lpx-density-toggle.acf-density-toggle {
+  box-sizing: border-box;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+.lpx-density-toggle .acf-density-toggle__option {
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+.lpx-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--cx-border-strong);
+  flex: 0 0 auto;
+}
+
+.lpx-paging-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+/* TaskListPage：搜索 + 3 筛选 + 保存视图 + 稳定翻页 + 列设置 + 密度 一行收口 */
+.lpx-task-toolbar {
+  padding: 10px 16px;
+  gap: 8px;
+}
+
+.lpx-task-toolbar .lpx-task-toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lpx-task-toolbar .lpx-task-search.ant-input-affix-wrapper {
+  flex: 1 1 164px;
+  width: 184px;
+  min-width: 148px;
+  max-width: 224px;
+  height: 32px;
+}
+
+.lpx-task-toolbar .lpx-task-filter.ant-select {
+  flex: 0 0 auto;
+  height: 32px;
+}
+
+.lpx-task-toolbar .lpx-task-filter--status.ant-select {
+  width: 118px;
+}
+
+.lpx-task-toolbar .lpx-task-filter--trigger.ant-select {
+  width: 118px;
+}
+
+.lpx-task-toolbar .lpx-task-filter--lastrun.ant-select {
+  width: 116px;
+}
+
+.lpx-task-toolbar .lpx-views .ant-select {
+  min-width: 148px !important;
+  max-width: 168px;
+  height: 32px;
+}
+
+.lpx-task-toolbar .ant-btn,
+.lpx-task-toolbar .lpx-colset-trigger.ant-btn {
+  height: 32px;
+}
+
+.lpx-task-tools-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* ExecutionsPage：卡头承载 ServerSavedViewsBar + 表格视图控件（零重框 + 32px 对齐） */
+.lpx-exec-panel > .cx-card-head.lpx-exec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-surface);
+}
+
+.lpx-exec-panel > .cx-card-head.lpx-exec-head > .lpx-exec-head-views {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.lpx-sv-bar-inline.sv-bar {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-height: 32px;
+  gap: 8px;
+}
+
+.lpx-sv-bar-inline .sv-bar-scope-switch {
+  height: 32px;
+  box-sizing: border-box;
+  padding: 2px;
+}
+
+.lpx-sv-bar-inline .sv-bar-scope-btn {
+  height: 26px;
+  white-space: nowrap;
+}
+
+.lpx-sv-bar-inline .sv-bar-trailing .ant-btn {
+  height: 32px;
+  white-space: nowrap;
+}
+
+.lpx-exec-head-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* 统一 PagingModePopover(size="small") 与 ColumnSettings / DensityToggle 同为 32px 高 */
+.lpx-exec-head-tools .ant-btn {
+  height: 32px;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+
+/* ExecutionsPage 主工具条：单行清晰分布（搜索 + 状态 + 时间 + 更多筛选 + 本地视图） */
+.exec-history .lpx-exec-panel > .cx-toolbar.lpx-exec-toolbar {
+  padding: 10px 16px;
+  gap: 8px;
+  background: var(--cx-surface-2);
+}
+
+.exec-history .lpx-exec-toolbar .cx-toolbar-row.exec-filters.lpx-exec-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exec-history .lpx-exec-filters > .cx-toolbar-search {
+  flex: 1 1 164px;
+  width: 184px;
+  min-width: 148px;
+  max-width: 240px;
+  height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .lpx-exec-status.ant-select {
+  flex: 0 1 164px;
+  width: 164px;
+  min-width: 136px;
+  min-height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .lpx-exec-picker.ant-picker {
+  flex: 1 1 256px;
+  width: 268px;
+  min-width: 248px;
+  max-width: 320px;
+  height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .exec-filter-actions {
+  flex: 0 0 auto;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.exec-history .lpx-exec-filters > .exec-filter-actions .ant-btn {
+  height: 32px;
+  white-space: nowrap;
+}
+
+.exec-history .lpx-exec-filters > .lpx-views {
+  flex: 0 1 auto;
+  width: auto;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.exec-history .lpx-exec-filters > .lpx-views .ant-select {
+  min-width: 148px !important;
+  max-width: 176px;
+  height: 32px;
+}
+
+.exec-history .lpx-exec-filters > .lpx-views .ant-btn {
+  height: 32px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1199px) {
+  .lpx-toolbar-sep {
+    display: none;
+  }
+
+  .lpx-task-tools-group {
+    margin-left: 0;
+  }
+
+  .exec-history .lpx-exec-filters > .lpx-views {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 819px) {
+  .lpx-task-toolbar,
+  .exec-history .lpx-exec-panel > .cx-toolbar.lpx-exec-toolbar,
+  .lpx-exec-panel > .cx-card-head.lpx-exec-head {
+    padding: 10px 12px;
+  }
+
+  .lpx-task-toolbar .lpx-task-search.ant-input-affix-wrapper,
+  .exec-history .lpx-exec-filters > .cx-toolbar-search,
+  .exec-history .lpx-exec-filters > .lpx-exec-picker.ant-picker {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .lpx-task-toolbar .lpx-task-filter.ant-select,
+  .exec-history .lpx-exec-filters > .lpx-exec-status.ant-select {
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+    min-width: 120px;
+  }
+
+  .lpx-exec-head-views,
+  .lpx-exec-head-tools {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+}
+
 /* ── 移动端卡片：一屏 3 行信息（主标题 + 状态 / 次要行 / 操作） ──────────── */
 
 .lpx-card {
@@ -203,7 +465,7 @@
 
 .lpx-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -226,6 +488,13 @@
   color: var(--cx-ink-2);
   font-size: var(--acf-font-sm);
   line-height: var(--acf-lh-snug);
+}
+
+/* 卡片元信息行里的链接是独立导航目标（artifacts 实测 314×17.4 / 45.1×17.4），
+   抬到 24px 触控高度；.lpx-ellipsis 仍保持 block 单行省略。 */
+.lpx-card-meta > a {
+  min-height: 24px;
+  line-height: 24px;
 }
 
 .lpx-card-error {
@@ -410,17 +679,13 @@
    3.63:1，低于 AA 4.5:1。本片面板内的 danger 文字按钮改用 V5 的 danger 令牌
    （与 cx-pill--danger 同源：亮色约 6.5:1，暗色同样过线），
    底色不变、语义不变，只把「看得见的红字」提到可读对比度。 */
-.lpx-panel .ant-btn-link.ant-btn-dangerous,
-.lpx-panel .ant-btn-link.ant-btn-dangerous > span {
+.lpx-panel .ant-btn-link.ant-btn-dangerous:not(:disabled, .ant-btn-disabled) {
   color: var(--cx-danger);
 }
 
 /* 移动端卡片里的 danger 按钮走的是**实心描边**变体（不是 link），红字同样低于
    AA。这里覆盖的是通用 danger 文字色，不区分 link / default：语义与底色都不动。 */
-.lpx-card .ant-btn-dangerous,
-.lpx-card .ant-btn-dangerous > span,
-.lpx-pager .ant-btn-dangerous,
-.lpx-pager .ant-btn-dangerous > span {
+:is(.lpx-card, .lpx-pager) .ant-btn-dangerous:not(:disabled, .ant-btn-disabled) {
   color: var(--cx-danger);
 }
 

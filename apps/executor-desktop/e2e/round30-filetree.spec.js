@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R30 真 Electron e2e：文件树懒加载 / 隐藏过滤 / 截断提示 / 右键复制与预览。
  *

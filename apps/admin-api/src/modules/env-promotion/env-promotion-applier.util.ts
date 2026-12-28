@@ -1,8 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1120 > 900、applyEmployeeVersionItem@L433 函数体 301 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import { ConflictException } from "@nestjs/common";
+
 import type { EntityManager } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../common/errors/app-error";
 import { validateEnvKey } from "../employee/env-bindings/env-binding.validation";
 import { normalizeTaskPriorityLabel } from "./env-promotion-collector.util";
 import type {
@@ -764,11 +765,11 @@ async function applyOrchestrationGraphItem(
     resolvedOwnerId = byId[0]?.id ?? null;
   }
   if (!resolvedOwnerId) {
-    throw new ConflictException(
-      `Cannot apply orchestration_graph '${dedupeKey}': owner employee '${
+    throw new AppError("STATUS_CONFLICT", {
+      detail: `Cannot apply orchestration_graph '${dedupeKey}': owner employee '${
         ownerName ?? String(def.ownerEmployeeId ?? "unknown")
       }' does not exist in target environment`,
-    );
+    });
   }
 
   const nodes = Array.isArray(def.nodes)

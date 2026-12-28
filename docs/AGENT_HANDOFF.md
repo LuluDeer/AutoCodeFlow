@@ -14,6 +14,39 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-28 · 分批提交推送、CI 全绿并合入 main）
+
+- **发布结果**：develop 全部未提交改动按逻辑分批提交（26 个 commit），推送 GitHub，PR #273 经 10 轮 CI 迭代后 **73 个 job 全绿**（58 success + 13 skipped + 2 重跑 success，0 failure），以 squash 合入 main（`162c4e693`，保持 main 线性历史）。main 的 9 个 CI 性能提交已合并进 develop 后再发布。
+- **除 UI 探针与缺陷修复外的收口**：
+  - 静态守卫 20/157 → 0：错误码化迁移 1088 处裸内置异常 throw 到 `AppError`（新增状态级兜底码与 EPHEMERAL_/CREW_ 域码，同步前端错误码词条与 953/953 status registry）；api-reference 附录重生成、棘轮基线/allowlist 按有主有期限口径更新、sanitize-parity 去重 19 处脱敏正则、agent-stub-fidelity 补 15 个替身方法
+  - 真实产品回归修复：`useTaskListPageRecovery` 换页滚动复位（数据落地后 instant scrollIntoView）、免审授权页头底边对齐 CSS 特异性（`.agent-grants-page .acf-page-header .acf-page-header-row` 提高到 (0,3,0)，不被 shellNavigation 覆盖）
+  - Windows Electron 进程树泄漏根治：`electron-win-cleanup.js` 给 `app.close` 加 5s 兜底 + `taskkill /F /T` + 用例前后回收，消除 180s ×2 + 60s teardown 连锁超时；同步 26 个桌面 e2e 的过期选择器/文案契约
+  - 测试稳定性：jsdom ResizeObserver 桥接 window resize（保住 R30 三栏算术）、审批竞态 spec 等待 `markWaiting` 抵门、data-retention 按 PG 最早分区下界插入（跨 UTC 午夜）、多处 `findByTestId`/`waitFor` 消除四分片异步竞态
+- **验收口径（AGENTS §4.4 第 4 级）**：PR #273 CI 全绿、`make check` 17/17、`ci:preflight` 157 段守卫（本机仅 Node 26 `test:agent` 与本机残缺 `autoflow_test` 库两项环境差异，CI 用 Node 24 + 全新库均绿）、admin-web 全量 vitest 817 files / 6909 passed；浏览器级：默认 186/186 clean、交互态 254/254 clean、ux-stub 全量 108 passed、桌面真 Electron win32 清理路径模拟 69 passed。
+- **明确后续项**：① main 的 push 不触发 CI（已由 PR #273 验证），后续若再改 develop 需开 PR 复验；② Windows Electron 进程清理为 CI 侧进程回收，若后续出现新残留需检查 `electron-win-cleanup.js`；③ `scripts/check-user-facing-language` 与 web-type-drift 基线中登记的存量欠账均带 owner/review_by=2027-03-31，需按期限逐批收敛；④ 参考库代号制 `ref-leak-check` 新增文件 0 命中。
+
+## 本次交接（2026-12-28 · UI 探针「先修后补」：9 类缺陷清零 + 探针 25 维/交互态/语言压力/路由扩面）
+
+- **本轮口径**：先复核并收口已检出的真实 UI 缺陷，再补探针盲区，再用补完的探针照出新缺陷并修完。全程按 AGENTS §4 编排 10 个子 agent（2 侦察 + 8 实施），主 agent 只做切分、契约裁决、集成与最终复扫。
+- **修复（admin-web）**：真实交互控件热区统一 ≥24×24（dashboard 卡片头链、workbench 消息操作/朗读/保存视图标签、tasks/applications/executors 移动端标题链、面包屑（含壳层面包屑）、分段按钮、executor-detail 正文链、artifacts 元信息链、audit 资源链、AntD `.ant-typography-copy` / `.ant-input-password-icon` 全局 24px、w58 profiler 按钮）；热力图格标 `data-audit-target="compact"`（WCAG 2.5.8 间距例外：pitch 25px）；`incident-war-room` icon-only 删除按钮补 `flex-shrink:0`（卡片头换行修复暴露的潜在收缩）；`task-new` 移动端 submit-bar 改正常流不再遮输入框；`ops-briefing` 对比度 4.26→6.01、卡片头溢出与按钮高度；`activation-stats` 表头最小宽 + 横向滚动；`cost-attribution` forecast Tab 移动端取消固定列；dashboard 英文标签 `min-width`（text-bleed）、KPI 长数值不换行 + `cqw` 缩放（1e9 单行）；新增 `apps/admin-web/src/__tests__/hit-area-contract.test.ts`（32 条 postcss 结构断言 + 5 次反证实测）。
+- **修复（executor-desktop）**：根因是 `html,body,#root{font-size:13px}` 让 Tailwind v4 `--spacing:.25rem` 缩成 3.25px（`h-6`=19.5px、`h-7`=22.8px）。新增 `--control-h-xs/sm/md/lg/icon` 绝对 px token，primitives 改走 token；`ui-design-system-guard.mjs` 新增「零裸控件高度」规则（selftest 7→9），清理 61 个高度点；Inspector 交互态修复 9 个组件（13×13 图标按钮、推送按钮与文字重叠、控件遮挡、浮层小按钮）；h3/h2 层级倒挂与死 CSS 清理。
+- **探针（scripts/ui-audit/）**：`probe.mjs` 20→25 维（新增 `dark-mode-light-leak`、`media-broken`、`media-distorted`、`sticky-collision`（`scrollSweep` 可选）、`drag-region-hit`（按最近显式 app-region 判定））；tiny-target 改按 AntD 最外层组合控件量测并支持 `data-audit-target="compact"` 间距例外；near-misalign 豁免负 gutter 整宽条与左右对称内缩；selftest 25/25 + 两套负样本 0/0/0。`run-ui-audit.mjs`/`fixtures.mjs` 新增 `--locale en`、`--data stress`、`--interactions`（click/press/wait/expect-visible DSL，失败记 `interaction-error`）、`--extended`（+17 web 路由 + 桌面 wizard/config 二级分区）、`--narrow`（320x568）、`--scroll-sweep`、`--out`；默认 186 例 case id/顺序不变；交互点击 8s 超时 + 1 次重试 + 降动效。新增 `compare-audits.mjs` 与 `make ui-audit-diff BASE=...`；`Makefile` 接线新参数；`AGENTS.md` §2.6 更新为 25 维口径与豁免约定。
+- **验收（AGENTS §4.4 第 4 级：真实构建产物 + 真 Chromium，离线夹具 / 模拟桌面桥）**：`probe.selftest` 25/25；默认双端 **186/186 clean（err 0 / warn 0 / pageerror 0）**；`--extended` 294 例 0 err / 6 warn（notifications 句内链接，按 WCAG 2.5.8 inline 例外保留）；`--interactions` **254/254 clean**；`--locale en` 18 例、`--data stress` 12 例、`--narrow` 6 例、`--scroll-sweep` 30 例均 0 err；`make check` 11/11 通过；`check:docs`、`check:guards-wired`、`check:size-caps` 通过；`ref-leak-check` 仅历史归档命中（新增文件 0 命中）。
+- **未覆盖 / 后续**：① 未跑真实后端与真 Electron 原生窗口交互（离线夹具 + 模拟桥）；② 7 个候选路由因缺夹具未纳入（employee-cost-report / employee-decisions / me-credentials / employee-digests / a2a-callbacks / kb-shares / skill-hub）；③ `--spacing` 与 13px 根字号的系统性缩水只在控件高度维度收口，未改全局 spacing（会重排约 23% padding/gap，需单独立项）；④ 本轮改动均未提交 commit（工作区原有未提交改动一并保留）。
+
+## 本次交接（2026-12-28 · 统一前端视觉与布局几何探针落地及双端 186 场景实测）
+
+- 新增零类名耦合浏览器几何/排版/层级/遮挡审计套件：`scripts/ui-audit/probe.mjs`（20 维确定性检测 + 支持 `fullPage` 文档坐标的红/黄/紫/青叠层标注）、`scripts/ui-audit/probe.selftest.mjs`（真 Chromium 20/20 正样本 + 0/0/0 负样本自检）、`scripts/ui-audit/fixtures.mjs` 与 `scripts/ui-audit/run-ui-audit.mjs`，并接入 `Makefile`（`make ui-audit` / `make ui-audit-selftest`）与 `AGENTS.md` §2.6。
+- **验收口径（AGENTS §4.4 第 4 级：真实构建产物 + 真 Playwright Chromium，离线夹具 API / 模拟桌面桥，未触碰后端与产品 UI 代码）**：`probe.selftest.mjs` 20/20 通过；全量扫描中台 22 路由 × 3 视口 × 明暗双主题 + 桌面端 9 视图 × 3 视口 × 明暗双主题共 186 场景（0 `pageerror` / 0 `console.error`，报告落本机 `artifacts/verification/ui-audit/`），并逐一打开叠层截图确认检出多处此前多轮改动漏掉的真实缺陷（390px 成本热力图单元格被全局 44px 触控规则撑爆互相重叠溢出、班次排班表 390px 固定操作列吞掉 88% 宽度、工作台活跃会话「实时流已恢复」胶囊盖住首条正文、顶栏信封 `4` 与铃铛 `3` 角标因嵌套顺序相反错位 3.5px/9.5px、移动端卡片标题垂直中心偏 2.7–2.9px、审批中心 390px 标题按钮右偏 4px、执行器指纹文案对比度 3.92 < 4.5、桌面端多处 <20px 点击目标与标题字号层级漂移等）。
+- **明确后续项**：本轮仅规划落地并验证审计工具本身，尚未修改上述检出的中台/桌面产品 UI 缺陷；后续修完对应页面后可直接用 `make ui-audit FAIL_ON=err` 回归复验。
+
+## 本次交接（2026-12-27 · 双端布局与键盘交互及工作区收尾）
+
+- 中台：登录、导航/搜索、总览、工作台、任务与执行、待办审批、员工、设置、资源和排班。桌面：窗口工具、会话、员工、执行器与模型配置。保留原工作区改动；无新增服务或迁移。
+- 本轮收尾补齐全仓守卫与回归缺口：① 修复 `ShiftRosterPage` 新建班次/交接弹窗异步回填默认员工竞态、`SessionColumns`/`sessionLabels` 裸 `toLocaleString()` 改走 `groupDigits`、清理孤儿键 `notif.description` 并补齐 `REMOVED_KEYS`；② 重构 11 个超限文件并从 `scripts/source-size-baseline.json` 移出已瘦身的 `LoginPage.tsx`（棘轮 `maxEntries` 99→98），修复 `WorkbenchSessionRail` 归档撤销闭包过时问题；③ 核查并收口桌面端 `check:mutation-residue` 3 处误报/占位构造，同步 `scripts/source-text-contracts.json`（`STC-075`/`STC-091`/`STC-162`）与 `scripts/user-facing-language-baseline.json`（陈旧项清零 `maxKnown` 1→0）。
+- 验证（单测/内存替身 + 真实生产构建 + 离线 Chromium 浏览器）：两端构建 `npm run build:web`、`npm --prefix apps/executor-desktop run build:main && npm --prefix apps/executor-desktop run build:renderer` 通过；`node scripts/verify-ui-layout.mjs` 离线浏览器断言 16/16 全绿；中台全量 vitest 816/816 文件通过（6876 通过、1 跳过）；桌面 `test:main`、`test:renderer`、`test:desktop-upgrades`（8/8）、`check:ui-design-system`、`check:i18n` 与 `lint` 全绿；`npm run check:precommit`（4/4，含 `check:size-caps` / `check:guards-wired` / `check:docs` / `typecheck:all`）、`check:source-text-contracts`（61/61）、`check:mutation-residue`、`check:i18n-units`、`lint:i18n`、`lint:web`、`check:brand-drift` 均全绿。对照报告 `artifacts/verification/ui-pass-1227/UI-review.html` 仅本机保留。
+- 证据使用模拟 API 和桌面桥，含错误态。发布前另验真实登录、审批落库、原生窗口及真机软键盘。
+
 ## 本次交接（2026-12-27 · Wave 58 全 6 端企业与工作台拓展、MCP 里程碑 100 工具、Wave 57 37 项全栈审计清零与 R1–R14 四轮蓝图）
 
 | 项 | 内容 |
@@ -129,29 +162,6 @@
 - **验证范围**：在独立临时目录运行中英文初始化片段至 `--status` 与补键步骤，用 Compose 配置解析核对 API 收到密钥、二跑不换键，未启动应用。SDK 与教程示例在本地离线验证，文档站同步检查与构建通过。未使用真实数据库、执行器、外部模型或浏览器验收。
 - **合入与后续**：双语首页及两份生成切片一起提交，合入前运行 `npm run check:docs`；仅文档变更，无数据库迁移或发包要求。演示脚本仍未生成 `SEC_SECRETS_KEY`，且输出生产模式未开放的 Swagger 地址；修复脚本并在空环境验证后，再同步简化两份快速上手。
 
-## 本次交接（2026-12-26 · R77 / Wave 40 工具时间线、配额层、停机四步、委派回流、网关预授权）
-
-| 项 | 内容 |
-|---|---|
-| 范围 | `apps/admin-api` 约 95 文件（4 个迁移 372–375、十余个新 spec / 协作者）+ `apps/admin-web` 5 文件（成本词表、员工自查费用页）+ 契约产物（`openapi.json` / `api-types.ts` / api-reference 附录 / `openapi-en-map.json` +88 条）+ 文档与三份基线。**零新错误码**、零浏览器强依赖。 |
-| W40-1 工具调用时间线（X-22） | 唯一一条「会误导排障」的缺口。迁移 372 建 `agent_tool_call_events`（append-only，`tool_call_id + seq` 唯一，`occurred_at` 与 `created_at` **分列**：前者是状态真正发生的时刻，后者只是这行被写入的时刻，合成一列就会把「补记」当成「当时发生」）。三个状态写入点各记一次迁移，**写入失败只 warn**（台账是可观测旁路，不许把工具调用搅失败）。读面 `GET /agent/sessions/:id/tool-calls/:rowId/timeline`。 |
-| W40-2 三层配额（X-16） | 配额表、页面、接口都在，执行面**零读者**。`employee-scope-evaluator` 第 9 步接 Q 层：就近覆盖 node > employee > user，超限 deny `QUOTA_LAYER_EXCEEDED`（带 `quotaScope/quotaScopeId/quotaRule/quotaUsed/quotaLimit/quotaResetsAt`）；**越权判定优先于配额**（先判「你能不能干」，再判「还有没有额度」）。一次 OR 查询取三层，不注 service（避免模块环）；读失败 fail-open + `details.quotaLookupFailed`。ADR-047 §3.4 已补该 reason 码与语义。 |
-| W40-3 离职停机四步（X-2/X-3） | 停机从「三张表」扩到六步：`work_item` 迁 `blocked` + 事件、租约置过期、grant 撤销，返回三个计数；`checklist` 与四步一一对应。 |
-| W40-4 委派结果回流（X-5） | 新增 `delegation-run-finished.listener`：订 `orchestration.run.finished`，回查 `context_snapshot.source === 'delegation'`，条件写 `accepted→completed`（系统身份）+ 双通知（from_user_id + grant 持有者）。**刻意不改 `delegation.service.ts`**（该文件顶基线 860 行），也不回写 `work_item`。 |
-| W40-5 网关预授权闸（X-14） | 原闸只认「已记账 + 1 微美元」，挡不住**正在发生的那一笔**。`checkCap(apiKeyId, policy, request)` 双口径：账本到顶 / `spend + est > cap`（est 按 `max_tokens × 单价` 估上界）都直接拒；单价缺失不再静默放行，走 `x-llm-pricing-missing` 响应头 + warn。 |
-| W40-6 步骤成本与提示版本（X-23） | 迁移 373 给 `agent_steps` 加 `costMicroUsd`（bigint 微美元，不用 float：钱不能有二进制误差）与 `promptVersion`；**无 DEFAULT、不回填**，存量 NULL 表示「未记录」，读面显示「未记录」而不是 0；down fail-closed 并登记不可逆。前端两列。 |
-| W40-7 预算耗尽熔断（X-17） | 第一版把熔断接在两处 catch 上，但 `EmployeeRunService.execute` 全链路不调用预算/编排服务 ⇒ **抛不出 `EMPLOYEE_BUDGET_EXHAUSTED`，熔断生产恒不触发**（只读复核者发现，lead 判为必须修）。重修版：`guardBudget()` 在**发起值守之前**按员工层可用额度判定（`availableRu === null` ⇒ 放行，读失败 fail-open），拒绝时先把本次 run 记成带标记的 `failed`、再直接调熔断、最后抛 409；`classifyFailure()` 成为唯一失败分类口子（两个 catch 共用，标记不随调用方漂移）；人工 `enable` 写一条 `skipped` 记录断开连续段（`manual_reenable_budget_reset`）——不加列、不加迁移。QUOTA_LAYER_EXCEEDED 明确**不**计入预算熔断。 |
-| W40-8 一次性改派（X-8） | 迁移 374 `task_executions.dispatch_override`（jsonb，**刻意不进实体**：它是旁路事实，进实体就会被 ORM 整行回写覆盖）。路由 `POST /tasks/:id/executions/:execId/retry`（`@WriteGuard("task",{scope:"ownership"})` + 中档限流），只改本次、`tasks.executorId` 一字不动。逻辑整体在 `retry-execution.collaborator.ts`（276 行），service 只留一行委托（该文件净减 123 行）。**授权必须两道都走**：`assertCanWriteProjectAware` 落 `("task","write")` 证据 + `assertCanOperate` 保留 viewer 拒绝——只走后者会在成功返回前被 `WriteGuardEnforcementInterceptor` 判 500（假失败 + 真副作用）。幂等靠单条条件 `UPDATE ... WHERE status IS NOT DISTINCT FROM $4`：重复提交 409，不是静默返回上次结果（两次提交可能是不同目标执行器）。 |
-| W40-9 两处遗留 | `/executors/pull/ack` 进 `EXECUTOR_MACHINE_PATH_PATTERNS`（机器面不该被人档限流）；成本读面词表跟随迁移 371 的四值。**lead 收口时发现读面其实没跟随**：`EmployeeCostEventDto.scope` 的 `@ApiProperty` 手写了两值，于是 OpenAPI 与前端类型里根本没有 `node_run` / `assigned_employee` ⇒ 词表提到 `budget/cost-event-scope.ts` 单文件（两个 DTO 都要用，写在一处会成 dto 环），并补 `parseCostEventScope` 在运行时挡「表 CHECK 与代码漂移」。 |
-| W40-10 调研 | r77 企业审批与运维缺口 512 行：18 条（P0 3 / P1 8 / P2 7）+ 减法清单 + 落地顺序 A-3 审批送达 → A-1 裁决角色门 → A-2 委托生效 → C-1/C-2 漏跑 → D-1/D-2 分摊 → E-1/E-3 审计链。 |
-| W40-11 知识敏感级与复审生效（X-18/X-20） | 迁移 375 给 `kb_docs` 加 `sensitivity`（三档，CHECK）+ `reviewedAt`；confidential 不得分享、检索注入打 `[CONFIDENTIAL …]` 前缀、未审 30 天降权 ×0.5（降权而非排除：排除等于把没复审的文档变成不可见，比降权更伤可用性）。`markDocReviewed` 改**两条条件写**（`reviewedAt IS NULL` → `reviewedAt < at`）：单用 `IS NULL` 会让第二次周期复审永远 0 行，而 fail-open 会把它吞成静默错数据。 |
-| W40-12 员工自查费用（X-13） | `GET /employees/:id/usage/self`（USER + 本人判定，ADMIN 任意）只读；前端 `EmployeeMyUsagePage`。 |
-| lead 收口 | ① 体量基线重签四处（`agent-runtime` 1395→1409、`agent-session` 1348→1384、`task.processor` 465→471、`task.controller` 1442→1491、`task.service` 3189→3200），每条都写了回滚值与「为什么这段搬不走」；② 迁移登记四处文档（`PLAN-CLAIMS` + atlas 两处 + admin-api README）310→314；③ `migration-symmetry-baseline` 不可逆补 373 / 375，**375 的理由串改中文后必须同步基线**（`entryKey` 含 reason，改文案不改基线会同时报「新增不可逆」+「清单陈旧」）；④ 审计动作 216 / 41 域（`task.retryExecution`）；⑤ 契约产物重导：`openapi.json`（+1012 行，含此前数轮未导出的 P1-4 等待面）+ 88 条英文映射 + `api-types.ts` + api-reference 附录（982 行）+ 响应 schema 覆盖基线 825→831；⑥ 前端成本词表四值 + 四色 Tag（run 与 node_run 同色会让人把节点成本当运行成本加总）；⑦ 修了两处**存量红**：`employee-run.service.spec` 的受控写例外表漏登 `present`（HEAD 上就是红的）、migration 373/375 的 spec 断言还是英文原句（文案改中文后失配）。 |
-| 契约漂移代价（本轮最贵的一课） | `openapi.json` 从 W35 起就没再导出过，本轮一导就带出 1012 行增量，前端 31 条类型错误全部来自**旧夹具 vs 新合同**（等待面 `waitingNodes` / `waitingOn` / `waitingOnKind` / `waitingNodeCount` 变必填）。结论：**每轮末必须 `openapi:export` + `gen:api-types` + `typecheck:web`**，把漂移摊平到当轮，别攒到「某次顺手重导」。 |
-| 验证 | 受影响后端套件 **183 套 / 1619 例绿**（3 套 real-pg 因本机无冒烟库跳过）；W40-8 定向 32/32（含 `write-guard-coverage` 的 ownership 钉死）；迁移 12/12；`typecheck:api` + `tsconfig.spec` + `typecheck:web` 全 0；契约重导后 `api-i18n` / `api-reference` / `response-schema` 全绿；**守卫链 12/157，与基线名单逐段相同（零新增）**；泄漏检查 1 处历史真名（`PLAN-CLAIMS:357`，HEAD 既有）。**真 PG 补了两处**：`autoflow_w17_verify` 施到 375 后 kb-share 4/4 转绿；`autoflow_test` 施迁移时报 `RangeVarGetRelidExtended`（该库自身状态坏，与迁移无关），`employee-desk-quota-followup.real-pg` 因此仍是红的，**且 HEAD 上同样红**。 |
-| 未验证（诚实） | ① `guardBudget` 只看**员工层**可用额度：若真实扣减行是 run/节点层且员工层恰好为 0，预闸会比账本更早拒（判据同源但层次不同），没在真流量里验证过；② 熔断的「连续 3 次」依赖 `employee_trigger_runs` 最近 3 行，**并发两拍同时写**时的顺序只靠 `createdAt DESC, id DESC`，没有行锁；③ 改派路由只过了单测与拦截器级证据，**没有真执行器换台重跑的端到端**；④ 知识敏感级只在单测与 SQL 谓词层，没跑过「机密文档被分享 → 403」的真库路径；⑤ 前端 `EmployeeMyUsagePage` 无浏览器验证；⑥ `check:enum-consumers` 与 `check:query-param-required` 的两处红是 HEAD 存量（`approval-im.dto.ts` 的 `AlertChannel`、SCIM/approval-policy 的必填 query），本轮没碰。 |
-| 下一批 | ① r77 §8 顺序：A-3 审批送达 → A-1 裁决角色门 → A-2 委托生效；② `guardBudget` 与账本扣减行对齐（要么改成「判即将被扣的那一行」，要么把员工层 0 明确定义成硬拒）；③ 改派补真执行器端到端；④ 存量两处守卫红（`AlertChannel` 手抄、SCIM 必填 query）；⑤ 把「每轮末重导契约」写进任务书模板。 |
-
 
 ## 历史交接归档
 
@@ -165,6 +175,7 @@
 - [agent-handoff-2026-12-6.md](archive/handoffs/agent-handoff-2026-12-6.md)（2026-12-26 ~ 2026-12-26）
 - [agent-handoff-2026-12-7.md](archive/handoffs/agent-handoff-2026-12-7.md)（2026-12-26 ~ 2026-12-26）
 - [agent-handoff-2026-12-8.md](archive/handoffs/agent-handoff-2026-12-8.md)（2026-12-26 ~ 2026-12-26）
+- [agent-handoff-2026-12-9.md](archive/handoffs/agent-handoff-2026-12-9.md)（2026-12-26 ~ 2026-12-26）
 - [agent-handoff-2026-12.md](archive/handoffs/agent-handoff-2026-12.md)（2026-12-03 ~ 2026-12-24）
 
 （历史快照，仅供追溯；当前事实以本文件上半部分为准。）

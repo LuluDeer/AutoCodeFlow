@@ -475,20 +475,25 @@ export default function NotificationBell() {
     >
       <button
         type="button"
+        className="acf-header-icon-btn"
         data-testid="notify-bell"
         aria-label={t("nav.notify.aria")}
         aria-haspopup="menu"
         aria-expanded={open}
         style={{
+          width: 32,
+          height: 32,
+          minWidth: 32,
           display: "inline-flex",
           alignItems: "center",
           justifyContent: "center",
-          padding: 4,
+          padding: 0,
           border: "none",
+          borderRadius: 8,
           background: "transparent",
           cursor: "pointer",
           fontSize: 16,
-          color: "inherit",
+          color: "var(--acf-color-text-secondary)",
         }}
       >
         <span

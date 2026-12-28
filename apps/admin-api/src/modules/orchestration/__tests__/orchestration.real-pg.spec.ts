@@ -426,11 +426,13 @@ beforeAll(async () => {
     entities: [],
     synchronize: false,
     installExtensions: false,
-    extra: { max: 4, options: `-c search_path=${SCHEMA},public` },
+    // 只给隔离 schema，不回落 public：down×2 幂等重放时未限定表名的
+    // `DROP TABLE IF EXISTS` 若落到 public 会误伤同名生产表（或撞上它的外键）。
+    extra: { max: 4, options: `-c search_path=${SCHEMA}` },
   }).initialize();
   qr = ds.createQueryRunner();
   await qr.connect();
-  await qr.query(`SET search_path TO "${SCHEMA}", public`);
+  await qr.query(`SET search_path TO "${SCHEMA}"`);
 
   // 245 的 merge_decision.decision_id 引用 employee_decision；只需 stub PK。
   await qr.query(`CREATE TABLE "employee_decision" ("id" uuid PRIMARY KEY)`);

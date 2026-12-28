@@ -4,14 +4,17 @@
  * contrast-safe status colors, spacing, radii, and core workbench primitives.
  */
 
-:root {
+/* Zero-specificity :where(...) host defaults: standalone consumers get the full
+ * workbench palette, while host apps (e.g. admin-web's acf-tokens.css on :root)
+ * are never clobbered when this route stylesheet lazy-loads (e.g. --accent-soft). */
+:where(:root) {
   color-scheme: light;
 
   /* -------------------------------------------------------------------------
    * 1. Typography Scale (driven by --ui-font-size, default 14px)
    * ----------------------------------------------------------------------- */
   --ui-font-size: 14px;
-  --ui-text-xl: calc(var(--ui-font-size) + 4px);
+  --ui-text-xl: calc(var(--ui-font-size) + 6px);
   --ui-text-lg: calc(var(--ui-font-size) + 2px);
   --ui-text-base: var(--ui-font-size);
   --ui-text-caption: calc(var(--ui-font-size) - 1px);
@@ -20,7 +23,7 @@
 
   --wb-leading-tight: 1.3;
   --wb-leading-snug: 1.35;
-  --wb-leading-control: 1.4;
+  --wb-leading-control: 1.45;
   --wb-leading-base: 1.5;
 
   --wb-font-sans: "Fira Sans", -apple-system, BlinkMacSystemFont, "PingFang SC",
@@ -138,7 +141,7 @@
   --wb-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-[data-theme="dark"] {
+:where([data-theme="dark"]) {
   color-scheme: dark;
 
   /* Deep graphite surfaces with clear luminance separation between adjacent layers */

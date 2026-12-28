@@ -253,4 +253,86 @@ describe('UI-03 折叠态与持久化', () => {
     fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true });
     expect(await screen.findByRole('dialog', {}, { timeout: 3000 })).toBeTruthy();
   });
+
+  it('侧栏过滤框按标题/路由路径即时筛选并自动展开匹配分组，不污染持久化且折叠时隐藏', async () => {
+    renderLayout('/workbench');
+    const filter = screen.getByTestId('sider-nav-filter') as HTMLInputElement;
+    expect(filter.getAttribute('aria-label')).toBe('筛选菜单');
+
+    // 按路由路径关键词匹配管理域深层页面，自动展开所属分组
+    fireEvent.change(filter, { target: { value: 'scim' } });
+    await waitFor(() => {
+      expect(menuTitles()).toContain('SCIM 目录同步');
+    });
+    // 筛选展开不污染用户持久化分组展开态
+    expect(localStorage.getItem('autoflow-menu-open-keys')).toBeNull();
+
+    // 无命中时展示空态提示
+    fireEvent.change(filter, { target: { value: 'no-such-route-xyz' } });
+    expect(screen.getByText('未找到匹配结果')).toBeTruthy();
+
+    // 点击清空按钮恢复全量导航
+    fireEvent.click(screen.getByTestId('sider-nav-filter-clear'));
+    expect(filter.value).toBe('');
+    expect(document.activeElement).toBe(filter);
+    expect(menuTitles()).toContain('工作台');
+
+    // 折叠侧栏后隐藏过滤框
+    clickCollapseToggle();
+    await waitFor(() => {
+      expect(screen.queryByTestId('sider-nav-filter')).toBeNull();
+    });
+  });
+
+  it('筛选结果可用键盘进入，临时收起命中分组不改写未过滤的菜单偏好', () => {
+    localStorage.setItem('autoflow-menu-open-keys', JSON.stringify(['g-adm-res']));
+    renderLayout('/workbench');
+    const filter = screen.getByRole('textbox', { name: '筛选菜单' });
+    fireEvent.change(filter, { target: { value: 'scim' } });
+    fireEvent.keyDown(filter, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(groupTitle('系统'));
+    clickGroup('系统');
+    expect(readMenuOpenKeys(['g-adm-res', 'g-adm-sys'])).toEqual(['g-adm-res']);
+    fireEvent.keyDown(filter, { key: 'Escape' });
+    expect(groupTitle('资源').getAttribute('aria-expanded')).toBe('true');
+    expect(groupTitle('系统').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('顶栏控件统一 32px 几何、分组分隔符就位，用户头像显式绿底保证 AA 对比度', () => {
+    renderLayout('/workbench');
+    const themeBtn = screen.getByTestId('theme-toggle');
+    const langBtn = screen.getByTestId('lang-toggle');
+    const notifyBtn = screen.getByTestId('notify-bell');
+    const userTrigger = screen.getByTestId('user-dropdown-trigger');
+
+    for (const el of [themeBtn, langBtn, notifyBtn]) {
+      expect(el.style.width).toBe('32px');
+      expect(el.style.height).toBe('32px');
+    }
+    expect(userTrigger.style.height).toBe('32px');
+    expect(document.querySelectorAll('.acf-header-divider').length).toBeGreaterThanOrEqual(3);
+
+    const avatar = userTrigger.querySelector('.ant-avatar') as HTMLElement | null;
+    expect(avatar).toBeTruthy();
+    expect(avatar!.style.backgroundColor).toBe('rgb(21, 128, 61)');
+  });
+
+  it('/workbench 路由主内容区全幅无内边距且锁定视口余高；其余路由保留常规画布留白', () => {
+    renderLayout('/workbench');
+    const wbMain = document.getElementById('main-content') as HTMLElement;
+    expect(wbMain.className).toContain('acf-content-fullbleed');
+    expect(wbMain.style.padding).toBe('0px');
+    expect(wbMain.style.overflow).toBe('hidden');
+    expect(wbMain.closest('.acf-workbench-layout')).toBeTruthy();
+    expect(wbMain.style.minHeight).toMatch(/^0(px)?$/);
+    expect(wbMain.style.flex).toBe('1 1 0px');
+
+    cleanup();
+    renderLayout('/dashboard');
+    const dashMain = document.getElementById('main-content') as HTMLElement;
+    expect(dashMain.className).not.toContain('acf-content-fullbleed');
+    expect(dashMain.style.padding).toBe('20px 24px');
+    expect(dashMain.style.overflow).toBe('auto');
+    expect(dashMain.style.height).toBe('');
+  });
 });

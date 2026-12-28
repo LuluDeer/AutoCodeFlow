@@ -5,8 +5,7 @@
  *  - UI-06：锚点条是具名 navigation（aria-label），五分区单页的滚动定位入口；
  *    jsdom 无布局，Anchor 原生滚动监听依赖 getBoundingClientRect——测试环境只
  *    断言锚点渲染与点击可滚，不测监听。
- *  - G-4：宽屏（≥lg）显示锚点条，窄屏隐藏（antd Grid 断点内联自洽，不与外部
- *    CSS 争夺 display 优先级）。
+ *  - 宽屏常驻分区目录，窄屏使用相同的目录数据提供分区快速跳转。
  *  - UI-12：校验失败播报通道（role="status" + aria-live，视觉隐藏）；视觉反馈
  *    由 message + 锚点滚动承担，播报文案由父级 setValidationAnnouncement 写入。
  *  - PLAN-FRONTEND-UX-IMPROVEMENTS §2.3：锚点条顶部显示整体完成度（百分比 +
@@ -15,10 +14,11 @@
  *    父级用 utils/formCompletion 的纯函数算出后下传，本组件只负责呈现，
  *    避免出现第二套完成度口径。
  */
-import { Anchor, Grid, Typography, theme } from 'antd';
+import { Anchor, Grid, Select, Typography, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import { LAYOUT_TOKENS } from '../../theme/tokens';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
 // A11Y：视觉隐藏播报区的唯一一份样式（components/a11y/SrAnnouncement）。
 // 本处保留自有 div：既有 spec 断言的是该节点的 DOM 层级与 aria 口径。
 import { VISUALLY_HIDDEN_STYLE } from '../a11y/SrAnnouncement';
@@ -44,7 +44,7 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
   /** §2.3：分区 key → 完成态（父级按 requiredTotal 已筛掉无必填项的分区） */
   sectionStatus?: Record<string, TaskFormSectionStatus>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { token } = theme.useToken();
   // G-4：锚点条显隐改由 antd Grid 断点决定（lg 及以上才显示），
   // 不再用内联 display:none 硬编码（会覆盖外部 CSS 媒体查询）。
@@ -155,9 +155,21 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
 
   return (
     <>
-      {!screens.lg && completionBar && (
-        <div style={{ width: '100%' }}>
+      {!screens.lg && (
+        <div className="task-form-quick-nav">
           {completionBar}
+          <Select
+            aria-label={t('taskForm.anchorAria')}
+            placeholder={(i18n.resolvedLanguage ?? i18n.language)?.startsWith('en') ? 'Jump to section' : t('taskForm.anchorAria')}
+            value={null}
+            options={anchorItems.map(({ key, title }) => ({ value: key, label: title }))}
+            popupMatchSelectWidth={false}
+            onChange={(id: string) => {
+              document.getElementById(id)?.scrollIntoView?.({
+                behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start',
+              });
+            }}
+          />
         </div>
       )}
       {/* 左侧锚点条（jsdom 无布局，Anchor 原生滚动监听依赖 getBoundingClientRect——

@@ -95,7 +95,9 @@ describe('能力用量看板', () => {
     expect(screen.getByText('成功 10')).toBeTruthy();
     expect(screen.getByText('成功 4')).toBeTruthy();
     expect(screen.getByText('拦截 1')).toBeTruthy();
-    expect(screen.getByText('用量占比')).toBeTruthy();
+    // 表格设了 scroll.x 后 antd 会额外渲染隐藏的列宽测量 div（含同名文本），
+    // 用 columnheader role 精确断言真实表头，避免被测量节点误判为重复。
+    expect(screen.getByRole('columnheader', { name: '用量占比' })).toBeTruthy();
   });
 
   it('按项目表格渲染项目与未归属项目', async () => {

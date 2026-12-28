@@ -54,6 +54,7 @@ export default function ConfigMobileList({
 
   return (
     <div
+      className="sys-config-mobile"
       data-testid="system-config-mobile-list"
       style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
     >

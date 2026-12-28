@@ -1,14 +1,10 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 909 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
 import { createHash } from "node:crypto";
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import type { DomainEventName } from "../../common/events/domain-events";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
@@ -153,7 +149,9 @@ function assertValidDocId(docId: string): string {
     .trim()
     .toLowerCase();
   if (!isUuidShape(normalized)) {
-    throw new BadRequestException("docId must be a valid UUID.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "docId must be a valid UUID.",
+    });
   }
   return normalized;
 }
@@ -165,9 +163,9 @@ function validateMaxAgeDaysInput(raw: number): number {
     raw < MIN_MAX_AGE_DAYS ||
     raw > MAX_MAX_AGE_DAYS
   ) {
-    throw new BadRequestException(
-      `maxAgeDays must be an integer between ${MIN_MAX_AGE_DAYS} and ${MAX_MAX_AGE_DAYS}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `maxAgeDays must be an integer between ${MIN_MAX_AGE_DAYS} and ${MAX_MAX_AGE_DAYS}.`,
+    });
   }
   return raw;
 }
@@ -182,17 +180,19 @@ function sanitizeSourceUri(raw: string | null | undefined): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length > MAX_SOURCE_URI_LEN) {
-    throw new BadRequestException(
-      `sourceUri must not exceed ${MAX_SOURCE_URI_LEN} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `sourceUri must not exceed ${MAX_SOURCE_URI_LEN} characters.`,
+    });
   }
   if (CONTROL_CHAR_RE.test(trimmed)) {
-    throw new BadRequestException(
-      "sourceUri must not contain control characters.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "sourceUri must not contain control characters.",
+    });
   }
   if (FORBIDDEN_URI_SCHEME_RE.test(trimmed)) {
-    throw new BadRequestException("sourceUri uses a forbidden URI scheme.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "sourceUri uses a forbidden URI scheme.",
+    });
   }
 
   let sanitized = trimmed;
@@ -208,9 +208,9 @@ function sanitizeSourceUri(raw: string | null | undefined): string | null {
   }
 
   if (sanitized.length > MAX_SOURCE_URI_LEN) {
-    throw new BadRequestException(
-      `sourceUri must not exceed ${MAX_SOURCE_URI_LEN} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `sourceUri must not exceed ${MAX_SOURCE_URI_LEN} characters.`,
+    });
   }
   return sanitized;
 }
@@ -220,9 +220,9 @@ function validateSha256Input(raw: string | null | undefined): string | null {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return null;
   if (!SHA256_HEX_RE.test(trimmed)) {
-    throw new BadRequestException(
-      "contentSha256 must be a 64-character hex string.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "contentSha256 must be a 64-character hex string.",
+    });
   }
   return trimmed;
 }
@@ -545,9 +545,9 @@ export class KbWatchService {
       } else {
         const parsedOwner = parsePositiveIntUserId(dto.ownerUserId);
         if (parsedOwner === null) {
-          throw new BadRequestException(
-            "ownerUserId must be a positive integer.",
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: "ownerUserId must be a positive integer.",
+          });
         }
         insertOwnerUserId = parsedOwner;
         ownedPatch.ownerUserId = parsedOwner;

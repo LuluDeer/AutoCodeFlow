@@ -327,7 +327,7 @@ export function HunkSnippetChip({
           }}
           aria-label={copy.removeChipAria(chipLabel)}
           data-testid="git-hunk-snippet-chip-remove"
-          className="inline-flex size-4 shrink-0 items-center justify-center rounded-pill text-fg-muted transition-colors duration-fast ease-standard motion-reduce:transition-none hover:bg-subtle hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
+          className="inline-flex size-4 min-h-[var(--control-h-xs)] min-w-[var(--control-h-xs)] shrink-0 items-center justify-center rounded-pill text-fg-muted transition-colors duration-fast ease-standard motion-reduce:transition-none hover:bg-subtle hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
         >
           <X className="size-3" aria-hidden="true" />
         </button>
@@ -337,7 +337,7 @@ export function HunkSnippetChip({
 }
 
 const COMPACT_BTN_BASE = [
-  'inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5 font-sans text-ui-xs font-medium leading-none',
+  'inline-flex h-5 min-h-[var(--control-h-xs)] shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 font-sans text-ui-xs font-medium leading-none',
   'transition-colors duration-fast ease-standard motion-reduce:transition-none select-none cursor-pointer',
   'disabled:pointer-events-none disabled:opacity-45',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-panel',

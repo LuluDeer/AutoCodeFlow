@@ -12,7 +12,7 @@
  *  5. ShortcutHelpModal 双栏响应式三分组卡、路由匹配高亮置顶与「当前页面」badge（中/英双语）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -295,6 +295,29 @@ describe('UX-OPT-3 — Alt+9 跳末标签与 Alt+W 安全关闭护栏', () => {
 });
 
 describe('UX-OPT-3 — 样式令牌化、溢出渐隐与 CSS 守卫', () => {
+  it('方向键连续切换、关闭归焦，只有当前标签的关闭按钮进入 Tab 序列', async () => {
+    seedTabs([makeTab('s1', '旧会话'), makeTab('s2', '待处理', 'waiting_approval'), makeTab('s3', '最近会话')], 's3');
+    render(<TabsHarness />);
+    const first = screen.getByTestId('workbench-tab-s1');
+    const second = screen.getByTestId('workbench-tab-s2');
+    const last = screen.getByTestId('workbench-tab-s3');
+    expect(second.getAttribute('data-status')).toBe('waiting_approval');
+    expect(second.getAttribute('aria-label')).toContain('待审批');
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Home' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(second);
+    expect(second.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('workbench-tab-close-s2').tabIndex).toBe(0);
+    expect(screen.getByTestId('workbench-tab-close-s1').tabIndex).toBe(-1);
+    fireEvent.keyDown(second, { key: 'Delete', isComposing: true });
+    expect(second.isConnected).toBe(true);
+    fireEvent.keyDown(second, { key: 'Delete' });
+    expect(second.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(last));
+  });
+
   it('WorkbenchTabStrip 不再渲染内联 <style>，且溢出滚动同步 data-overflow-left/right', () => {
     const tabs = [
       makeTab('s1', '长标签一', 'waiting_input'),

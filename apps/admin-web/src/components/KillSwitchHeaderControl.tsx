@@ -345,8 +345,8 @@ export function KillSwitchHeaderControl({
               display: 'inline-flex',
               alignItems: 'center',
               gap: isMobile ? 5 : 7,
-              height: 30,
-              padding: isMobile ? '0 9px' : '0 12px',
+              height: 32,
+              padding: isMobile ? '0 10px' : '0 12px',
               borderRadius: 999,
               border: `1px solid ${token.colorError}`,
               background: token.colorErrorBg,
@@ -397,13 +397,21 @@ export function KillSwitchHeaderControl({
         >
           <Button
             type="text"
-            className={className}
+            className={['acf-header-icon-btn', className].filter(Boolean).join(' ')}
             aria-label={texts.idleAriaLabel}
             data-testid="kill-switch-header-trigger"
             icon={<PoweroffOutlined />}
             style={{
+              width: 32,
+              height: 32,
+              minWidth: 32,
+              padding: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: 8,
               fontSize: 16,
-              color: pollError ? token.colorWarning : token.colorTextSecondary,
+              color: pollError ? token.colorWarning : 'var(--acf-color-text-secondary)',
             }}
             onClick={handleOpenModal}
           />

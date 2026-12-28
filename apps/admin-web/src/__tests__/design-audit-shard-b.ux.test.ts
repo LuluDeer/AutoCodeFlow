@@ -51,7 +51,10 @@ describe('D-P1-2: 两处裸 clipboard 走 copyText 并按返回值分支', () =>
       ['AppDeploymentPage', APP_DEPLOY],
       ['ExecutionInfoCard', EXEC_INFO_CARD],
     ] as const) {
-      expect(/navigator\.clipboard\??\.writeText/.test(src), `${name} 仍裸调 navigator.clipboard.writeText`).toBe(false);
+      expect(
+        /navigator\.clipboard\??\.writeText/.test(src),
+        `${name} 仍裸调 navigator.clipboard.writeText`,
+      ).toBe(false);
       expect(src, `${name} 未用 copyText`).toContain('copyText(');
       expect(/if\s*\(\s*ok\s*\)/.test(src), `${name} 未按返回值分支`).toBe(true);
     }
@@ -64,10 +67,9 @@ describe('D-P2-01b: Alert 用 title= 而非 deprecated 的 message=', () => {
     // D-P2-01b 语义档：applyMode 三元也可以走 alert.applyIntro；这里只钉死
     // smartScheduling 这个 key 仍落在 Alert 的 title= 里。改成 message={t(...)}
     // 会同时触发本断言与下一行 not.toMatch 的红色（反证有效）。
-    expect(
-      APP_DEPLOY,
-      'smartScheduling 必须在 Alert title= 内（允许 applyMode 三元）',
-    ).toMatch(/title=\{[^}]*t\('appDeploy\.modal\.smartScheduling'\)[^}]*\}/);
+    expect(APP_DEPLOY, 'smartScheduling 必须在 Alert title= 内（允许 applyMode 三元）').toMatch(
+      /title=\{[^}]*t\('appDeploy\.modal\.smartScheduling'\)[^}]*\}/,
+    );
     expect(APP_DEPLOY).not.toMatch(/message=\{t\('appDeploy\.(alert|modal\.smartScheduling)/);
 
     expect(EXEC_PAGE).toContain("title={t('execDetail.retriggerConfirm.differs')}");
@@ -82,23 +84,25 @@ describe('D-P2-01b: Alert 用 title= 而非 deprecated 的 message=', () => {
     expect(EVENT_SUB).toContain("title={t('eventSub.createResult.title')}");
     expect(EVENT_SUB).toContain("title={t('eventSub.alertMessage')}");
 
-    expect(API_KEYS).toContain("title={t('apiKeys.result.warnTitle')}");
+    // 结果弹窗已抽到 OneTimeSecretRevealModal：warnTitle 以 warningDescription 传入
+    // （内部仍渲染为 Alert 的 title=），断言跟随新调用点。
+    expect(API_KEYS).toContain("warningDescription={t('apiKeys.result.warnTitle')}");
     expect(API_KEYS).toContain("title={t('apiKeys.alertMessage')}");
   });
 });
 
 describe('D-P2-02b: runtime/包类型读面走唯一事实源 runtimeLabel', () => {
   it('ApplicationListPage / ApplicationDetailPage / ExecutorPackagesPage 均映射且引入', () => {
-    expect(APP_LIST).toContain("runtimeLabel(v, t)");
+    expect(APP_LIST).toContain('runtimeLabel(v, t)');
     expect(APP_LIST).toContain("from '../utils/runtime-label'");
     expect(APP_LIST).not.toContain('<Tag color="blue">{v}</Tag>');
 
-    expect(APP_DETAIL).toContain("runtimeLabel(app.runtime, t)");
-    expect(TASKS_TAB).toContain("runtimeLabel(v, t)");
+    expect(APP_DETAIL).toContain('runtimeLabel(app.runtime, t)');
+    expect(TASKS_TAB).toContain('runtimeLabel(v, t)');
     expect(TASKS_TAB).toContain("from '../../utils/runtime-label'");
     expect(APP_DETAIL).toContain("from '../utils/runtime-label'");
 
-    expect(EXEC_PKG).toContain("runtimeLabel(v, t)");
+    expect(EXEC_PKG).toContain('runtimeLabel(v, t)');
     expect(EXEC_PKG).toContain("from '../utils/runtime-label'");
   });
 });

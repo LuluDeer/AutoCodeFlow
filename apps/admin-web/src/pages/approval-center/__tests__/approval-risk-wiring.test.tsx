@@ -6,6 +6,11 @@ import { ApprovalCenterPage } from '../ApprovalCenterPage';
 import * as api from '../api';
 import type { ApprovalItem } from '../types';
 import { useAuthStore } from '../../../store/auth';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { useListTableCompact } from '../../task-list/useListTableCompact';
+
+vi.mock('../../../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
+vi.mock('../../task-list/useListTableCompact', () => ({ useListTableCompact: vi.fn() }));
 
 vi.mock('../api', () => ({
   fetchApprovalItems: vi.fn(),
@@ -65,6 +70,29 @@ function mountPage() {
 }
 
 describe('ApprovalCenterPage — ApprovalRiskHighlightCard live wiring', () => {
+  it.each([false, true])('keeps risk details reachable in compact layout (mobile: %s)', async (mobile) => {
+    vi.mocked(useIsMobile).mockReturnValue(mobile);
+    vi.mocked(useListTableCompact).mockReturnValue(true);
+    vi.mocked(api.fetchApprovalItems).mockResolvedValue({
+      items: [{ ...CRITICAL_ITEM, decisionBasis: 'delegation', onBehalfOfUsername: 'delegate' }],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    });
+    mountPage();
+    const row = await screen.findByRole('row', { name: /delete_prod_cluster/ });
+    const cells = within(row);
+    expect(cells.getByTestId('approval-delegation-badge').textContent).toContain('delegate');
+    expect(cells.getByText(CRITICAL_ITEM.summary!)).toBeTruthy();
+    expect(cells.getByText(/alice/)).toBeTruthy();
+    expect(cells.getByRole('checkbox', { name: CRITICAL_ITEM.title })).toBeTruthy();
+    expect(cells.getAllByRole('cell')).toHaveLength(mobile ? 3 : 7);
+    fireEvent.click(cells.getByRole('button', { name: CRITICAL_ITEM.title }));
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByTestId('approval-risk-approve-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.batchDecide).not.toHaveBeenCalled();
+  });
+
   it('mounts high-risk highlight card on selection and enforces anti-misclick gate in detail drawer', async () => {
     vi.mocked(api.fetchApprovalItems).mockResolvedValue({
       items: [CRITICAL_ITEM],
@@ -149,5 +177,41 @@ describe('ApprovalCenterPage — ApprovalRiskHighlightCard live wiring', () => {
         reason: 'Unsafe production wipe',
       }),
     );
+  });
+
+  it('gracefully renders missing/unknown source and missing ageSeconds without raw i18n key or NaN', async () => {
+    const partialItem = {
+      ...CRITICAL_ITEM,
+      id: 'apr-partial-1',
+      source: undefined,
+      title: 'Missing source approval',
+      ageSeconds: undefined,
+      createdAt: '',
+      escalationCount: undefined,
+    } as unknown as ApprovalItem;
+    const unknownSourceItem = {
+      ...CRITICAL_ITEM,
+      id: 'apr-unknown-src-2',
+      source: 'custom_external_hook',
+      title: 'Custom webhook approval',
+      ageSeconds: Number.NaN,
+      createdAt: '',
+    } as unknown as ApprovalItem;
+
+    vi.mocked(api.fetchApprovalItems).mockResolvedValue({
+      items: [partialItem, unknownSourceItem],
+      total: 2,
+      page: 1,
+      pageSize: 20,
+    });
+
+    mountPage();
+
+    await screen.findByText('Missing source approval');
+    expect(screen.getByText('Custom webhook approval')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('approvalCenter.source.');
+    expect(document.body.textContent).not.toContain('NaN');
+    const customTag = screen.getByText('custom_external_hook');
+    expect(customTag.className).toContain('acf-ac-source-tag');
   });
 });

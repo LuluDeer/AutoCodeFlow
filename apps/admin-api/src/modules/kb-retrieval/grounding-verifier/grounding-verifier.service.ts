@@ -1,12 +1,8 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -87,9 +83,9 @@ export class GroundingVerifierService {
   ): Promise<VerifyGroundingResponseDto> {
     const replyText = typeof dto?.replyText === "string" ? dto.replyText : "";
     if (!replyText.trim() || replyText.length > GROUNDING_MAX_REPLY_CHARS) {
-      throw new BadRequestException(
-        `replyText must be a non-empty string of at most ${GROUNDING_MAX_REPLY_CHARS} characters`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `replyText must be a non-empty string of at most ${GROUNDING_MAX_REPLY_CHARS} characters`,
+      });
     }
 
     const rawInlineSources = dto?.sources ?? [];
@@ -97,9 +93,9 @@ export class GroundingVerifierService {
       !Array.isArray(rawInlineSources) ||
       rawInlineSources.length > GROUNDING_MAX_INLINE_SOURCES
     ) {
-      throw new BadRequestException(
-        `sources must be an array of at most ${GROUNDING_MAX_INLINE_SOURCES} items`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `sources must be an array of at most ${GROUNDING_MAX_INLINE_SOURCES} items`,
+      });
     }
 
     const inlineSources: GroundingVerificationSource[] = rawInlineSources.map(
@@ -109,9 +105,9 @@ export class GroundingVerifierService {
           !content.trim() ||
           content.length > GROUNDING_MAX_SOURCE_CONTENT_CHARS
         ) {
-          throw new BadRequestException(
-            `sources[${idx}].content must be a non-empty string of at most ${GROUNDING_MAX_SOURCE_CONTENT_CHARS} characters`,
-          );
+          throw new AppError("STATUS_BAD_REQUEST", {
+            detail: `sources[${idx}].content must be a non-empty string of at most ${GROUNDING_MAX_SOURCE_CONTENT_CHARS} characters`,
+          });
         }
         return {
           citationIndex: idx + 1,
@@ -182,18 +178,18 @@ export class GroundingVerifierService {
   private validateAndDedupeKbDocIds(rawIds: string[] | undefined): string[] {
     if (rawIds === undefined) return [];
     if (!Array.isArray(rawIds) || rawIds.length > GROUNDING_MAX_KB_DOC_IDS) {
-      throw new BadRequestException(
-        `kbDocIds must be an array of at most ${GROUNDING_MAX_KB_DOC_IDS} UUIDs`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `kbDocIds must be an array of at most ${GROUNDING_MAX_KB_DOC_IDS} UUIDs`,
+      });
     }
 
     const seen = new Set<string>();
     const out: string[] = [];
     for (const raw of rawIds) {
       if (!isUuidShape(raw)) {
-        throw new BadRequestException(
-          "Each kbDocIds entry must be a valid UUID shape",
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "Each kbDocIds entry must be a valid UUID shape",
+        });
       }
       const normalized = raw.toLowerCase();
       if (!seen.has(normalized)) {

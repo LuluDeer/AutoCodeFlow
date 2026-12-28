@@ -94,6 +94,22 @@ const getSaveBtn = (pane: HTMLElement) => {
 };
 
 describe('通知设置页多渠道表单隔离（W1）', () => {
+  it('两个已挂载的 Webhook 地址有独立 label 目标，必填错误不串到另一渠道', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /钉钉/ }));
+    const ding = await screen.findByPlaceholderText(DING_PLACEHOLDER);
+    fireEvent.click(getSaveBtn(ding.closest('[role="tabpanel"]')!));
+    await screen.findByText('请输入 Webhook 地址');
+    fireEvent.click(screen.getByRole('tab', { name: /企业微信/ }));
+    const wecom = await screen.findByPlaceholderText(WECOM_PLACEHOLDER);
+    const panel = wecom.closest<HTMLElement>('[role="tabpanel"]')!;
+    expect(wecom.id).not.toBe(ding.id);
+    expect(within(panel).getByLabelText('Webhook 地址')).toBe(wecom);
+    expect(within(panel).queryByText('请输入 Webhook 地址')).toBeNull();
+    expect(client.patch).not.toHaveBeenCalled();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
   it('≥2 渠道启用时同名字段各自独立；A 渠道保存不携带 B 渠道字段（精确 payload）', async () => {
     renderPage();
 

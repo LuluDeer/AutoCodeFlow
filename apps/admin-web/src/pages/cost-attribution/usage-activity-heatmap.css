@@ -1,0 +1,149 @@
+/* CostAttributionPage UsageActivityHeatmap layout & typography refinement.
+ * Loaded after `ux-polish-wave57.css` to:
+ *  1. Eliminate 10px tiny weekday text (bump to 12px AA readable scale).
+ *  2. Pair the 12-week heatmap grid with the 2x2 summary stat tiles in a
+ *     balanced 2-column responsive layout (eliminating the 70% right-side void).
+ *  3. Keep flat, hairline card hierarchy aligned with the rest of CostAttributionPage.
+ */
+
+.acf-w57-heatmap-card.acf-cost-heatmap-card {
+  border-radius: var(--acf-radius-lg, 12px);
+  box-shadow: none;
+  gap: var(--acf-space-4, 16px);
+}
+
+.acf-cost-heatmap-body {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(280px, 1fr);
+  gap: var(--acf-space-4, 16px);
+  align-items: stretch;
+}
+
+.acf-cost-heatmap-grid-panel {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: var(--acf-space-3, 12px) var(--acf-space-4, 16px);
+  border-radius: var(--acf-radius-md, 8px);
+  border: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-cost-heatmap-grid-panel .acf-w57-heatmap-scroll {
+  width: 100%;
+  padding-bottom: 0;
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-matrix {
+  grid-template-columns: 42px auto;
+  gap: 6px 8px;
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-months {
+  gap: 5px;
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1.3;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-weekdays {
+  grid-template-rows: repeat(7, 20px);
+  gap: 5px;
+  font-size: var(--acf-font-xs, 12px);
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-weekday {
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1;
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-grid {
+  gap: 5px;
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-week {
+  grid-template-rows: repeat(7, 20px);
+  gap: 5px;
+}
+
+.acf-cost-heatmap-card button.acf-w57-heat-cell,
+.acf-cost-heatmap-card .acf-w57-heat-cell {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  max-height: 20px;
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: 4px;
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(140px, 1fr));
+  gap: var(--acf-space-3, 12px);
+  height: 100%;
+  align-content: stretch;
+}
+
+.acf-cost-heatmap-card .acf-w57-kpi-tile {
+  height: 100%;
+  padding: 12px 14px;
+  border-radius: var(--acf-radius-md, 8px);
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.acf-cost-heatmap-card .acf-w57-kpi-label {
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1.4;
+}
+
+.acf-cost-heatmap-card .acf-w57-kpi-value {
+  font-size: var(--acf-font-xl, 20px);
+  font-weight: var(--acf-fw-semibold, 600);
+  line-height: 1.25;
+  letter-spacing: var(--acf-tracking-tight, -0.018em);
+}
+
+.acf-cost-heatmap-card .acf-w57-kpi-sub {
+  font-size: var(--acf-font-xs, 12px);
+  color: var(--acf-color-text-secondary);
+  line-height: 1.4;
+}
+
+.acf-cost-heatmap-card .acf-w57-heatmap-legend {
+  font-size: var(--acf-font-xs, 12px);
+}
+
+.acf-cost-heatmap-card .acf-w57-model-chip {
+  font-size: var(--acf-font-xs, 12px);
+}
+
+@media (max-width: 960px) {
+  .acf-cost-heatmap-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  /* Lock 7x12 heatmap cells to 20px squares so mobile global
+     `button { min-height: 44px }` cannot stretch cells into vertical overlap. */
+  .acf-cost-heatmap-card button.acf-w57-heat-cell,
+  .acf-cost-heatmap-card .acf-w57-heat-cell {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+    padding: 0;
+    box-sizing: border-box;
+  }
+}
+
+@media (max-width: 520px) {
+  .acf-cost-heatmap-card .acf-w57-heatmap-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -421,6 +421,7 @@ export default function PromptLibraryPopover({
           type="text"
           size="small"
           icon={<BookOutlined aria-hidden />}
+          title={t('workbenchPrefs.library.button')}
           aria-label={t('workbenchPrefs.library.button')}
           data-testid="workbench-prefs-library-button"
         >

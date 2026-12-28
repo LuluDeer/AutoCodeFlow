@@ -644,8 +644,12 @@ describe('StepTagPopover', () => {
       expect(screen.getByTestId('step-tag-search-hit-hit-session-a')).toBeTruthy();
     });
 
-    // Trigger a second search in Session A that stays in-flight while tag fetch is also pending
-    fireEvent.click(screen.getByTestId('step-tag-search-submit'));
+    // Rendering the first results can precede the button leaving its Ant loading state.
+    const submit = screen.getByTestId('step-tag-search-submit');
+    await waitFor(() => {
+      expect(submit.matches(':disabled, .ant-btn-loading')).toBe(false);
+    });
+    fireEvent.click(submit);
     await waitFor(() => {
       expect(searchSignalPending).toBeDefined();
     });

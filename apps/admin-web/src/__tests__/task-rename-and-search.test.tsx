@@ -19,7 +19,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useAuthStore } from '../store/auth';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskFormPage from '../pages/TaskFormPage';
 import TaskListPage from '../pages/TaskListPage';
@@ -174,7 +174,9 @@ describe('FEAT-RENAME 前端：任务名可编辑 + 支持中文', () => {
     fireEvent.change(input, { target: { value: ' 备份' } });
     fireEvent.click(screen.getByRole('button', { name: /保存修改|保存/ }));
 
-    await screen.findByText(/不能以空格开头或结尾/);
+    // 浮层及读屏摘要也会播报同一原因。这里必须命中名称字段自己的错误，不能只匹配摘要。
+    await within(input.closest<HTMLElement>('.ant-form-item')!).findByText(/不能以空格开头或结尾/);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(tasksApi.update).not.toHaveBeenCalled();
   });
 
@@ -188,7 +190,8 @@ describe('FEAT-RENAME 前端：任务名可编辑 + 支持中文', () => {
     fireEvent.change(input, { target: { value: '备份\u200b' } });
     fireEvent.click(screen.getByRole('button', { name: /保存修改|保存/ }));
 
-    await screen.findByText(/控制字符/);
+    await within(input.closest<HTMLElement>('.ant-form-item')!).findByText(/控制字符/);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(tasksApi.update).not.toHaveBeenCalled();
   });
 

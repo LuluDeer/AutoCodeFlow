@@ -155,8 +155,9 @@ describe('ExecutorListPage 错误态（P2-3）', () => {
 
     expect(await screen.findByTestId('state-error')).toBeTruthy();
     expect(screen.getByText('执行器列表加载失败')).toBeTruthy();
-    // 页头 + 面板两处统计都必须是「数量未知（加载失败）」
-    expect(screen.getAllByText('数量未知（加载失败）')).toHaveLength(2);
+    // 数量集中到页头，面板不再重复计数或在失败时回退到警示性零值。
+    expect(screen.getByText('数量未知（加载失败）')).toBeTruthy();
+    expect(document.querySelector('.cx-res-count')).toBeNull();
     expect(screen.queryByText(/0\s*\/\s*0\s*台在线/)).toBeNull();
     expect(screen.queryByText('无匹配执行器')).toBeNull();
     expect(screen.queryByText('安装第一个执行器')).toBeNull();
@@ -171,7 +172,8 @@ describe('ExecutorListPage 错误态（P2-3）', () => {
     const { container } = renderPage();
 
     expect(await screen.findByTestId('state-error')).toBeTruthy();
-    expect(screen.getAllByText('数量未知（加载失败）')).toHaveLength(2);
+    expect(screen.getByText('数量未知（加载失败）')).toBeTruthy();
+    expect(container.querySelector('.cx-res-count')).toBeNull();
     expect(container.querySelector('.ant-empty')).toBeNull();
     expect(screen.queryByText('无匹配执行器')).toBeNull();
     expect(screen.queryByText('安装第一个执行器')).toBeNull();

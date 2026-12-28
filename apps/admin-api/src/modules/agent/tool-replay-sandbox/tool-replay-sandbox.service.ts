@@ -1,12 +1,7 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
+import { AppError } from "../../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -174,14 +169,14 @@ export class ToolReplaySandboxService {
     },
   ): Promise<ToolSandboxPreflightBatchResult> {
     if (!Array.isArray(calls) || calls.length === 0) {
-      throw new BadRequestException(
-        "Batch preflight requires at least 1 tool call.",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "Batch preflight requires at least 1 tool call.",
+      });
     }
     if (calls.length > TOOL_SANDBOX_MAX_BATCH_SIZE) {
-      throw new BadRequestException(
-        `Batch preflight supports at most ${TOOL_SANDBOX_MAX_BATCH_SIZE} tool calls per request (got ${calls.length}).`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Batch preflight supports at most ${TOOL_SANDBOX_MAX_BATCH_SIZE} tool calls per request (got ${calls.length}).`,
+      });
     }
     const requestedProjectIds = new Set<string>();
     const requestedEmployeeIds = new Set<string>();
@@ -271,15 +266,17 @@ export class ToolReplaySandboxService {
   ): void {
     const prefix = index !== undefined ? `calls[${index}].` : "";
     if (!input || typeof input !== "object") {
-      throw new BadRequestException(`${prefix}payload must be an object.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${prefix}payload must be an object.`,
+      });
     }
     if (
       typeof input.toolName !== "string" ||
       input.toolName.trim().length === 0
     ) {
-      throw new BadRequestException(
-        `${prefix}toolName must be a non-empty string.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${prefix}toolName must be a non-empty string.`,
+      });
     }
   }
 
@@ -300,17 +297,18 @@ export class ToolReplaySandboxService {
     }
 
     if (caller.userId === null || !this.dataSource) {
-      throw new ForbiddenException(
-        "Forbidden: caller is not authorized to inspect scoped policy rules.",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Forbidden: caller is not authorized to inspect scoped policy rules.",
+      });
     }
 
     for (const projectId of projects) {
       const member = await this.hasProjectMembership(projectId, caller.userId);
       if (!member) {
-        throw new ForbiddenException(
-          "Forbidden: no access to requested project policy scope.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail: "Forbidden: no access to requested project policy scope.",
+        });
       }
     }
 
@@ -320,9 +318,10 @@ export class ToolReplaySandboxService {
         caller.userId,
       );
       if (!granted) {
-        throw new ForbiddenException(
-          "Forbidden: no active grant for requested employee policy scope.",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Forbidden: no active grant for requested employee policy scope.",
+        });
       }
     }
   }

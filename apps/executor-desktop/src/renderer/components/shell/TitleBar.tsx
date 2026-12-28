@@ -48,7 +48,7 @@ export function ShellTitleBar({
   return (
     <header
       aria-label={activeLabel}
-      className="app-drag relative grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-border-subtle/80 bg-panel px-3.5"
+      className="app-drag @container relative grid h-11 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-2 border-b border-border-subtle/80 bg-panel px-3.5"
       onDoubleClick={handleDoubleClick}
     >
       {/* 左列留空：路由名只放在 header 的 aria-label（屏幕阅读器语义），可见标题交给页内唯一 h1。 */}
@@ -59,15 +59,15 @@ export function ShellTitleBar({
         <button
           type="button"
           onClick={handleOpenPalette}
-          title={shellT('shell.quickJumpTip')}
+          title={`${shellT('shell.quickJumpAria')} · ${paletteShortcut}`}
           aria-label={shellT('shell.quickJumpAria')}
-          className="hidden sm:inline-flex h-7 min-w-[240px] max-w-[360px] items-center justify-between gap-3 rounded-lg border border-border-subtle bg-subtle/60 px-2.5 text-ui-caption text-fg-muted transition-colors hover:border-border-default hover:bg-subtle hover:text-fg-primary cursor-pointer"
+          className="inline-flex h-8 w-9 items-center justify-center gap-3 rounded-lg border border-border-subtle bg-subtle/60 px-2.5 text-ui-caption text-fg-muted transition-colors hover:border-border-default hover:bg-subtle hover:text-fg-primary cursor-pointer @min-[310px]:w-[min(240px,100cqw-156px)] @min-[310px]:justify-between"
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <Search className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
-            <span className="truncate">{shellT('shell.quickJump')}</span>
+            <Search className="size-[14px] shrink-0 text-fg-subtle" aria-hidden="true" />
+            <span className="hidden truncate @min-[310px]:inline">{shellT('shell.quickJump')}</span>
           </span>
-          <Kbd className="h-[18px] min-w-0 px-1.5 text-ui-xs">{paletteShortcut}</Kbd>
+          <Kbd className="hidden h-[18px] min-w-0 px-1.5 text-ui-xs @min-[310px]:inline-flex">{paletteShortcut}</Kbd>
         </button>
       </div>
 

@@ -229,6 +229,18 @@
     {
       "path": "scripts/platform-logs-config.selftest.mjs",
       "why": "R34 F8 配置断言 selftest：只作为 CLI 直接执行，不可被 import 复用"
+    },
+    {
+      "path": "scripts/ui-audit/compare-audits.mjs",
+      "why": "UI 审计报告前后对比 CLI（make ui-audit-diff 入口）：无 export，只按 argv 直接执行，不可被 import 复用"
+    },
+    {
+      "path": "scripts/ui-audit/probe.selftest.mjs",
+      "why": "UI 几何探针真 Chromium 自检 CLI（make ui-audit-selftest 入口）：无 export，直接执行才有效，不可被 import 复用"
+    },
+    {
+      "path": "scripts/ui-audit/run-ui-audit.mjs",
+      "why": "UI 审计统一执行器 CLI（make ui-audit 入口）：无 export，只作为命令行直接执行，不可被 import 复用"
     }
   ]
 }

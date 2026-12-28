@@ -1,10 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "crypto";
 import { In, Repository } from "typeorm";
@@ -151,19 +145,23 @@ export class CompactionPreviewService {
     recordOwnershipAssertion("agent-session", "write");
 
     if (!dto || !Array.isArray(dto.pinnedStepIds)) {
-      throw new BadRequestException("pinnedStepIds 必须是 UUID 字符串数组");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "pinnedStepIds 必须是 UUID 字符串数组",
+      });
     }
     if (dto.pinnedStepIds.length > MAX_COMPACTION_PINNED_STEPS) {
-      throw new BadRequestException(
-        `pinnedStepIds 最多允许置顶 ${MAX_COMPACTION_PINNED_STEPS} 个步骤`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `pinnedStepIds 最多允许置顶 ${MAX_COMPACTION_PINNED_STEPS} 个步骤`,
+      });
     }
 
     const dedupedInput: string[] = [];
     const seenLower = new Set<string>();
     for (const raw of dto.pinnedStepIds) {
       if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-        throw new BadRequestException("pinnedStepIds 包含非法 UUID 格式");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "pinnedStepIds 包含非法 UUID 格式",
+        });
       }
       const trimmed = raw.trim();
       const lower = trimmed.toLowerCase();
@@ -190,9 +188,9 @@ export class CompactionPreviewService {
         (id) => !canonicalByLower.has(id.toLowerCase()),
       ).length;
       if (missingCount > 0) {
-        throw new BadRequestException(
-          `存在 ${missingCount} 个步骤不属于当前会话或不存在，无法置顶`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `存在 ${missingCount} 个步骤不属于当前会话或不存在，无法置顶`,
+        });
       }
 
       validatedIds = dedupedInput.map((id) =>
@@ -227,16 +225,16 @@ export class CompactionPreviewService {
     const dryRun = dto?.dryRun !== undefined ? Boolean(dto.dryRun) : true;
 
     if (!dryRun && AGENT_TERMINAL_STATUSES.includes(session.status)) {
-      throw new ConflictException(
-        `终态会话（${session.status}）不允许执行上下文压缩`,
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `终态会话（${session.status}）不允许执行上下文压缩`,
+      });
     }
 
     const steps = await this.listSessionSteps(sessionId);
     if (!dryRun && hasUnresolvedTrailingToolCalls(steps)) {
-      throw new ConflictException(
-        "当前会话末尾存在尚未完成应答的工具调用，暂不可执行上下文压缩",
-      );
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "当前会话末尾存在尚未完成应答的工具调用，暂不可执行上下文压缩",
+      });
     }
 
     const pinnedFromContext = extractPinnedStepIds(session.contextJson);
@@ -343,9 +341,9 @@ export class CompactionPreviewService {
       raw < MIN_KEEP_RECENT_STEPS ||
       raw > MAX_KEEP_RECENT_STEPS
     ) {
-      throw new BadRequestException(
-        `keepRecentSteps 必须是 ${MIN_KEEP_RECENT_STEPS}–${MAX_KEEP_RECENT_STEPS} 之间的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `keepRecentSteps 必须是 ${MIN_KEEP_RECENT_STEPS}–${MAX_KEEP_RECENT_STEPS} 之间的整数`,
+      });
     }
     return raw;
   }
@@ -358,9 +356,9 @@ export class CompactionPreviewService {
       raw < MIN_TARGET_RATIO ||
       raw > MAX_TARGET_RATIO
     ) {
-      throw new BadRequestException(
-        `targetRatio 必须是 ${MIN_TARGET_RATIO}–${MAX_TARGET_RATIO} 之间的有限数值`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `targetRatio 必须是 ${MIN_TARGET_RATIO}–${MAX_TARGET_RATIO} 之间的有限数值`,
+      });
     }
     return raw;
   }
@@ -474,7 +472,9 @@ export class CompactionPreviewService {
         );
       }
     }
-    throw new BadRequestException("写入压缩摘要检查点步骤失败");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "写入压缩摘要检查点步骤失败",
+    });
   }
 
   private async recordApplyAudit(

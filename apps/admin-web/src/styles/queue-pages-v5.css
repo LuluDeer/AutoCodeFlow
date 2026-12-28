@@ -30,6 +30,95 @@
   border-bottom: 1px solid var(--cx-border);
 }
 
+/* 面板工具条统一 32px 控件高度，消除 Segmented / Input / Button 高度落差。 */
+.qp-panel > .cx-toolbar .cx-toolbar-row .ant-input-affix-wrapper,
+.qp-panel > .cx-toolbar .cx-toolbar-row .ant-btn,
+.qp-panel > .cx-toolbar .cx-toolbar-row .ant-segmented {
+  height: 32px;
+}
+
+.qp-panel > .cx-toolbar .ant-segmented-item-label {
+  min-height: 28px;
+  line-height: 28px;
+}
+
+/* SOP 表格操作列：统一 26px / small 按钮高度、6px 间距、AA 对比度，消除挤迫感。 */
+.qp-panel .ant-table-tbody td .ant-space {
+  gap: 6px !important;
+  align-items: center;
+}
+
+.qp-panel .ant-table-tbody td .ant-btn-sm {
+  height: 26px;
+  min-height: 26px;
+  padding-inline: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qp-panel .ant-table-tbody td .ant-btn-sm.ant-btn-icon-only {
+  width: 26px;
+  min-width: 26px;
+  padding-inline: 0;
+}
+
+.qp-panel .ant-table-tbody td .qp-act-link {
+  color: var(--cx-ink-2);
+}
+
+.qp-panel .ant-table-tbody td .qp-act-link:hover {
+  color: var(--cx-accent-ink);
+}
+
+.qp-panel .ant-table-tbody td .qp-act-link.ant-btn-dangerous {
+  color: var(--cx-danger);
+}
+
+.qp-empty-pad {
+  padding: var(--acf-space-6, 24px);
+}
+
+/* 移动端卡片统一走 .cx-card（取代裸 antd <Card size="small"> 混用）。 */
+.qp-mobile-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2, 8px);
+  min-width: 0;
+}
+
+.qp-mobile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.qp-mobile-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qp-mobile-card-meta {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cx-ink-2);
+}
+
+.qp-mobile-card-actions {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cx-border);
+}
+
+.qp-mobile-card-actions .ant-btn-sm {
+  height: 26px;
+}
+
 /* ── 计数格：徽标升格为可点跳转的小格 ─────────────────────────────────── */
 
 /* 徽标本体是 <button>，这里把 antd 按钮外观整体让位给 cx-stat。 */

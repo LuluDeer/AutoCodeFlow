@@ -16,8 +16,6 @@
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
 import {
-  Suspense,
-  lazy,
   memo,
   useCallback,
   useEffect,
@@ -30,10 +28,12 @@ import {
   type ClipboardEvent,
   type ComponentRef,
   type DragEvent,
+  type ReactNode,
   type Ref,
 } from 'react';
 import {
   Button,
+  Dropdown,
   Input,
   Popconfirm,
   Popover,
@@ -48,10 +48,13 @@ import {
   DownOutlined,
   FontSizeOutlined,
   HistoryOutlined,
+  OrderedListOutlined,
   PaperClipOutlined,
+  PlusOutlined,
   SendOutlined,
   SettingOutlined,
   StopOutlined,
+  ThunderboltOutlined,
   UpOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -65,6 +68,7 @@ import {
 import type { ComposerCadence } from '../../pages/workbench/types-public';
 import type { WorkbenchMentionItem } from '../../api/workbenchMentions';
 import { message } from '../../utils/toast';
+import type { WorkbenchMessageQueueProps } from './WorkbenchMessageQueue';
 import PromptLibraryPopover from './prompt-library/PromptLibraryPopover';
 import { recordPromptHistory } from './prompt-library/prompt-library';
 import { VoiceInputButton } from './VoiceInputButton';
@@ -80,10 +84,6 @@ import ReferenceChipsBar, {
   resolveReferencesIntoPrompt,
   type WorkbenchReferenceChip,
 } from './ReferenceChipsBar';
-import type { QuickSwitcherReferenceItem } from './CommandQuickSwitcherBar';
-
-const CommandQuickSwitcherBar = lazy(() => import('./CommandQuickSwitcherBar'));
-const EMPTY_QUICK_SWITCHER_REFS: readonly QuickSwitcherReferenceItem[] = [];
 import {
   appendWorkbenchReference,
   detectComposerTrigger,
@@ -381,6 +381,10 @@ export interface WorkbenchComposerProps {
   sessionId?: string | null;
   /** 执行工作台内置斜杠命令回调。 */
   onSlashCommand?: (commandId: BuiltinSlashCommandId) => void;
+  /** Optional compact inline mode control slot (e.g. Execute / Plan mode trigger). */
+  planModeSlot?: ReactNode;
+  /** Present only when the current submission will go through the queue controller. */
+  queueMode?: Pick<WorkbenchMessageQueueProps, 'sendMode' | 'onSendModeChange' | 'paused' | 'busy'>;
 }
 
 function WorkbenchComposerImpl({
@@ -402,6 +406,8 @@ function WorkbenchComposerImpl({
   hasSession = false,
   sessionId = null,
   onSlashCommand,
+  planModeSlot,
+  queueMode,
 }: WorkbenchComposerProps) {
   const { t, i18n } = useTranslation();
   const { prefs, setSubmitKey, setProseFontSize, setReadingWidth } =
@@ -414,6 +420,8 @@ function WorkbenchComposerImpl({
   const { restoredDraft, dismissRestored, clearDraft, saveDraft } =
     useDraftAutosave(sessionId ?? 'new', { enabled: !disabled });
   const [moreOpen, setMoreOpen] = useState(false);
+  const [quickInsertOpen, setQuickInsertOpen] = useState(false);
+  const quickInsertLabel = t('workbench.composer.quickInsert');
   const [prompt, setPrompt] = useState(initialPrompt);
   const [cadence, setCadence] = useState<ComposerCadence>(initialCadence);
   const [params, setParams] = useState<Array<{ key: string; value: string }>>(
@@ -828,6 +836,7 @@ function WorkbenchComposerImpl({
   };
 
   const handleInsertQuickTrigger = (prefix: string) => {
+    setQuickInsertOpen(false);
     if (disabled || sending || submittingRef.current) return;
     exitHistoryMode();
     replaceableExample.current = false;
@@ -1343,10 +1352,20 @@ function WorkbenchComposerImpl({
     </div>
   );
 
+  const steer = queueMode?.sendMode === 'steer';
+  const queueLabel = t('workbench.queue.enqueueLabel');
+  const steerLabel = t('workbench.queue.steerLabel');
+  const queueDetail = queueMode?.paused ? t('workbench.queue.pausedHint') : t('workbench.queue.enqueueDetail');
+  const steerDetail = t('workbench.queue.steerDetail');
+  const sendLabel = queueMode ? (steer ? steerLabel : queueLabel) : t('workbench.action.send');
+  const sendHelp = queueMode ? (steer ? steerDetail : queueDetail) : sendLabel;
   const composer = (
     <div
       className={`cxwb-composer wb-ux-composer${hero ? ' cxwb-composer--hero' : ''}`}
       data-testid="workbench-composer"
+      data-running={running || undefined}
+      data-more-open={moreOpen || undefined}
+      data-send-mode={queueMode?.sendMode}
       data-dragging={isDragging ? 'true' : undefined}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
@@ -1403,16 +1422,6 @@ function WorkbenchComposerImpl({
         resolving={resolvingRefs}
         style={references.length > 0 ? { padding: '6px 12px 0' } : undefined}
       />
-
-      <Suspense fallback={null}>
-        <CommandQuickSwitcherBar
-          references={EMPTY_QUICK_SWITCHER_REFS}
-          onInsertTrigger={handleInsertQuickTrigger}
-          compact
-          disabled={disabled || sending || resolvingRefs}
-          style={{ padding: '4px 12px 0' }}
-        />
-      </Suspense>
 
       {showDraftBanner || showSecretBanner ? (
         <div className="cxwb-ergo-banners">
@@ -1497,7 +1506,7 @@ function WorkbenchComposerImpl({
         ref={inputRef}
         className="cxwb-composer-textarea ux-wb-composer-textarea"
         aria-label={t('workbench.composer.placeholder')}
-        aria-describedby={showStarterHint ? enterHintId : undefined}
+        aria-describedby={running || (trimmed && (sending || disabled)) ? undefined : enterHintId}
         value={prompt}
         data-history-swap={inputHistory.swapPhase ?? undefined}
         onPaste={handlePaste}
@@ -1559,7 +1568,7 @@ function WorkbenchComposerImpl({
           }
         }}
         placeholder={activePlaceholder}
-        autoSize={{ minRows: hero ? 3 : 2, maxRows: 8 }}
+        autoSize={{ minRows: hero ? 3 : 1, maxRows: hero ? 8 : 6 }}
         disabled={disabled || sending}
         data-testid="workbench-composer-input"
       />
@@ -1670,7 +1679,7 @@ function WorkbenchComposerImpl({
             content={kvEditor}
             title={t('workbench.params.title')}
             trigger="click"
-            placement="topLeft"
+            placement="top"
           >
             <Button size="small" type="text" disabled={disabled}>
               {t('workbench.params.button')}
@@ -1684,10 +1693,91 @@ function WorkbenchComposerImpl({
       <div className="cxwb-composer-foot">
         <div className="cxwb-composer-left">
           {!textOnly ? (
+            <Tooltip title={t('workbench.attach.hint')}>
+              <Button
+                size="small"
+                type="text"
+                className="cxwb-attach-btn"
+                icon={<PaperClipOutlined aria-hidden />}
+                aria-label={t('workbench.attach.button')}
+                title={t('workbench.attach.button')}
+                disabled={disabled || running}
+                onClick={handleAttachClick}
+              >
+                <span className="cxwb-attach-label">
+                  {t('workbench.attach.button')}
+                </span>
+              </Button>
+            </Tooltip>
+          ) : null}
+          <Popover
+            open={quickInsertOpen}
+            onOpenChange={setQuickInsertOpen}
+            destroyOnHidden
+            trigger="click"
+            placement="top"
+            content={(
+              <div className="cxwb-quick-insert-menu" data-testid="workbench-composer-quick-insert-menu">
+                {[
+                  ['@SOP', '@sop ', t('workbench.composer.insertSop')],
+                  ['@KB', '@kb ', t('workbench.composer.insertKb')],
+                  ['@File', '@', t('workbench.composer.insertFile')],
+                  ['/', '/', t('workbench.composer.insertCommand')],
+                ].map(([label, prefix, description]) => (
+                  <Button key={label} size="small" type="text" onClick={() => handleInsertQuickTrigger(prefix)}>
+                    <span>{description}</span><code>{label}</code>
+                  </Button>
+                ))}
+              </div>
+            )}
+          >
+            <Button
+              size="small"
+              type="text"
+              className="cxwb-quick-insert-btn"
+              icon={<PlusOutlined aria-hidden />}
+              title={quickInsertLabel}
+              aria-label={quickInsertLabel}
+              aria-expanded={quickInsertOpen}
+              disabled={disabled || sending || resolvingRefs}
+              data-testid="workbench-composer-quick-insert-btn"
+            />
+          </Popover>
+          {!textOnly ? (
+            <PromptLibraryPopover onInsert={insertTextAtCursor} />
+          ) : null}
+          <div className="cxwb-composer-extras">
+          {planModeSlot}
+          <VoiceInputButton
+            onTranscript={insertTextAtCursor}
+            disabled={disabled || sending}
+            size="compact"
+            dataTestId="workbench-composer-voice"
+          />
+          <Popover
+            content={prefsPopoverContent}
+            title={ergoCopy.prefsPopoverTitle}
+            trigger="click"
+            placement="top"
+          >
+            <Button
+              size="small"
+              type="text"
+              className="cxwb-prefs-trigger"
+              icon={<FontSizeOutlined aria-hidden />}
+              title={ergoCopy.prefsTriggerTooltip}
+              aria-label={ergoCopy.prefsTriggerAria}
+              disabled={disabled}
+              data-testid="workbench-composer-prefs-trigger"
+            />
+          </Popover>
+          </div>
+          {!textOnly ? (
             <Button
               type="text"
               size="small"
               className="cxwb-more-toggle"
+              title={t('workbench.v2.moreOptions')}
               onClick={() => setMoreOpen((v) => !v)}
               aria-expanded={moreOpen}
               aria-label={t('workbench.v2.moreOptions')}
@@ -1704,49 +1794,6 @@ function WorkbenchComposerImpl({
               )}
             </Button>
           ) : null}
-          {!textOnly ? (
-            <Tooltip title={t('workbench.attach.hint')}>
-              <Button
-                size="small"
-                type="text"
-                className="cxwb-attach-btn"
-                icon={<PaperClipOutlined aria-hidden />}
-                aria-label={t('workbench.attach.button')}
-                disabled={disabled || running}
-                onClick={handleAttachClick}
-              >
-                <span className="cxwb-attach-label">
-                  {t('workbench.attach.button')}
-                </span>
-              </Button>
-            </Tooltip>
-          ) : null}
-          {!textOnly ? (
-            <PromptLibraryPopover onInsert={insertTextAtCursor} />
-          ) : null}
-          <VoiceInputButton
-            onTranscript={insertTextAtCursor}
-            disabled={disabled || sending}
-            size="compact"
-            dataTestId="workbench-composer-voice"
-          />
-          <Popover
-            content={prefsPopoverContent}
-            title={ergoCopy.prefsPopoverTitle}
-            trigger="click"
-            placement="topLeft"
-          >
-            <Button
-              size="small"
-              type="text"
-              className="cxwb-prefs-trigger"
-              icon={<FontSizeOutlined aria-hidden />}
-              title={ergoCopy.prefsTriggerTooltip}
-              aria-label={ergoCopy.prefsTriggerAria}
-              disabled={disabled}
-              data-testid="workbench-composer-prefs-trigger"
-            />
-          </Popover>
           {!textOnly && cadenceInFooter ? cadencePicker : null}
           {inputHistory.isActive ? (
             <div
@@ -1799,6 +1846,7 @@ function WorkbenchComposerImpl({
             </Text>
           ) : showStarterHint ? null : (
             <span
+              id={enterHintId}
               className="cxwb-composer-hint"
               data-testid="workbench-composer-submit-hint"
             >
@@ -1839,18 +1887,51 @@ function WorkbenchComposerImpl({
               <span className="ux-wb-char-budget__count">{charBudgetLabel}</span>
             </span>
           ) : null}
-          <Button
-            type="primary"
-            className="wb2-cta-token"
-            size="small"
-            icon={<SendOutlined aria-hidden />}
-            loading={sending}
-            disabled={!canSend}
-            onClick={() => void submit()}
-            data-testid="workbench-send"
-          >
-            {t('workbench.action.send')}
-          </Button>
+          <div className="cxwb-send-group">
+            <Button
+              type="primary"
+              className="wb2-cta-token"
+              size="small"
+              icon={queueMode ? (steer ? <ThunderboltOutlined aria-hidden /> : <OrderedListOutlined aria-hidden />) : <SendOutlined aria-hidden />}
+              loading={sending || queueMode?.busy}
+              disabled={!canSend}
+              onClick={() => void submit()}
+              aria-label={sendLabel}
+              title={sendHelp}
+              data-testid="workbench-send"
+            >
+              <span className="cxwb-send-label">{sendLabel}</span>
+            </Button>
+            {queueMode ? (
+              <Dropdown
+                trigger={['click']}
+                placement="topRight"
+                autoFocus
+                menu={{
+                  selectable: true,
+                  selectedKeys: [queueMode.sendMode],
+                  items: [
+                    { key: 'queue', icon: <OrderedListOutlined aria-hidden />, label: <span className="cxwb-mode-choice" data-testid="workbench-mode-queue">{queueLabel}<small>{queueDetail}</small></span> },
+                    { key: 'steer', icon: <ThunderboltOutlined aria-hidden />, label: <span className="cxwb-mode-choice" data-testid="workbench-mode-steer">{steerLabel}<small>{steerDetail}</small></span> },
+                  ],
+                  onClick: ({ key }) => {
+                    queueMode.onSendModeChange(key === 'steer' ? 'steer' : 'queue');
+                    inputRef.current?.focus({ preventScroll: true });
+                  },
+                }}
+              >
+                <Button
+                  size="small"
+                  icon={<DownOutlined aria-hidden />}
+                  title={t('workbench.queue.modeAria')}
+                  aria-label={t('workbench.queue.modeAria')}
+                  aria-haspopup="menu"
+                  disabled={sending || disabled || queueMode.busy}
+                  data-testid="workbench-send-mode"
+                />
+              </Dropdown>
+            ) : null}
+          </div>
         </div>
       </div>
 

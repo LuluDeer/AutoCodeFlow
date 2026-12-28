@@ -1,5 +1,6 @@
-import { Injectable, Logger, UnauthorizedException } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
+import { AppError } from "../../../common/errors/app-error";
 import { RequestUser } from "../../../common/interfaces/auth-user.interface";
 import { DEFAULT_PROJECT_ID } from "../../project/project.entity";
 import {
@@ -67,7 +68,9 @@ export class ScheduleAdvisorService {
   ): Promise<ScheduleHeatmapResponseDto> {
     const actor = resolveTaskLogReadActor(user);
     if (!actor) {
-      throw new UnauthorizedException("Authentication required");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authentication required",
+      });
     }
 
     const windowHours = query.hours ?? 24;

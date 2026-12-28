@@ -125,6 +125,39 @@ afterEach(() => {
 });
 
 describe('ExecutionsPage 列表渲染（QA-03）', () => {
+  it('筛选视图收起保留草稿，保存后清除筛选可再次选择同一视图', async () => {
+    mockedTasks.allExecutions.mockResolvedValue(pageFixture([exec({})]));
+    const key = 'autoflow-executions-views:v1';
+    try {
+      renderPage('/executions?runtime=node&status=success');
+      await screen.findByText('备份任务');
+      const toggle = screen.getByTestId('executions-views-toggle');
+      const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+      expect(panel.hidden).toBe(true);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(panel.hidden).toBe(false);
+      const local = panel.querySelector('.lpx-views')!;
+      fireEvent.click(findBtn(local, '保存视图')!);
+      const input = screen.getByPlaceholderText('视图名称') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '常用值班' } });
+      fireEvent.click(toggle);
+      fireEvent.click(toggle);
+      expect(input.value).toBe('常用值班');
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(local.textContent).toContain('常用值班'));
+      fireEvent.click(findBtn(document.body, '清除筛选')!);
+      await waitFor(() => expect(local.textContent).toContain('当前（未保存）'));
+      fireEvent.mouseDown(screen.getByText('当前（未保存）'));
+      fireEvent.click(await screen.findByText('常用值班', { selector: '.ant-select-item-option-content' }));
+      await waitFor(() => expect(mockedTasks.allExecutions.mock.calls.slice(-1)[0]?.[0]).toMatchObject({
+        runtime: 'node', status: 'success',
+      }));
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
   it('渲染状态中文 Badge、触发方式、执行器、错误信息红字与耗时', async () => {
     mockedTasks.allExecutions.mockResolvedValue(pageFixture([
       exec({ id: 'e1', status: 'success', triggerType: 'cron' }),

@@ -844,4 +844,5 @@ source-digest: c22230e4f6455a316ed72c530a2ce37d5c7a9895bcb4510594cb26cfb6a24c87
 # 2026-12-27（修 CI 红）：Wave 44–58 executor-node 源码（POSIX 路径归一 + 鉴权测试）
 #   重打后 source-digest 回填 c22230e4…；字节哈希用 Linux node:24 + ncc 0.45.1 本地
 #   干净重打实测 88b7ae3b…（与 macOS 重打逐字节一致）。
-88b7ae3b8f40aaf1897d0474cfa60afe2959def4fc860e8f3bce5ff85c5d3e70  index.js
+# 2026-12-27 回填（CI run 52082009435 desktop-bundle-drift 实测）：本机 macOS 与本地 Linux 容器重打得到 88b7ae3b…，但 CI Ubuntu runner 实测 actual=9c3f9b98…；按本清单既有口径以 CI Ubuntu 产物为权威，回填末行字节哈希。source-digest c22230e4… 两边一致。
+9c3f9b98124d3c0d9ee680ffda750484b7c4ffc309eae5ca070f4e04640ca6f6  index.js
