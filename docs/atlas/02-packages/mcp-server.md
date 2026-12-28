@@ -1,70 +1,85 @@
 # mcp-server — AI Agent 的 MCP 入口
 
-<!-- PK-25（DEEP_REVIEW 0ef3bbe）：版本号不写死，以 package.json 为准；工具组数/工具数以 src/tools.ts 实际 server.tool() 为准 -->
-> 所属: docs/atlas/02-packages · 最后核对: 2026-12-04 · 对应代码: packages/mcp-server
+<!-- PK-25：版本号以 package.json 为准；工具数与注册函数数以 src/tools.ts + src/tools/*.ts 实际注册为准 -->
+> 所属: docs/atlas/02-packages · 最后核对: 2026-12-28 · 对应代码: packages/mcp-server
 
 ## 职责
 
-npm 包 `autocodeflow-mcp-server`（bin `autocodeflow-mcp`；版本以 `packages/mcp-server/package.json` 为准，当前 2.4.0）：把 AutoCodeFlow 的任务/执行/应用/部署/执行器/审计/项目能力以 **MCP（Model Context Protocol）工具**形式暴露给 Claude、Cursor 等 AI Agent。本质是 admin-api REST 的一个"带语义包装"的客户端——每个工具做参数校验、端点调用、信封拆包与错误翻译，不含任何调度/执行逻辑。
+npm 包 `autocodeflow-mcp-server`（bin `autocodeflow-mcp`；当前版本 **`2.8.0`**，与四发布包 lockstep 同步）：把 AutoCodeFlow 的任务、执行、应用部署、执行器、SOP、数字员工、企业治理、诊断运维与可观测能力以 **MCP（Model Context Protocol）** 协议暴露给 Claude、Cursor 等 AI Agent。当前提供 **100 个工具（27 个 `register*Tools` 注册函数）**、**7 个运维 Prompts**、**5 个只读 Resources**、**三级访问策略收敛** 与 **`--doctor` 联机自检**。
 
-依赖（package.json 核实）：`@modelcontextprotocol/sdk 1.32.2`、`node-fetch 3.3.2`、zod；engines `node>=20`。测试 vitest（根目录 `npm run test:mcp`）。
+依赖（`packages/mcp-server/package.json` 核实）：`@modelcontextprotocol/sdk 1.32.3`、`zod ^4.6.5`（使用 Node 原生 `fetch`）；engines `node>=20.19`。测试 Vitest（根目录 `npm run test:mcp`）。
 
 ## 目录结构与关键文件
 
 ```text
 packages/mcp-server/
-├── package.json        bin: autocodeflow-mcp → dist/index.js
+├── package.json          bin: autocodeflow-mcp → dist/index.js（v2.8.0）
 ├── src/
-│   ├── index.ts        McpServer 装配 + bin CLI（--help/--version）；VERSION 带 x-release-please-version 标记
-│   ├── api.ts          apiRequest：Bearer 头、30s 超时、401 自愈刷新、信封 unwrap、错误翻译
-│   ├── tools.ts        registerTask/Application/Mutex/Deployment/Observability/Sop 聚合入口 + tool_search + TASK_TEMPLATES + buildExecutionTimeline
-│   ├── tool-search.ts  tool_search 元工具的检索实现
-│   ├── redact.ts       日志/错误体脱敏；error-hints.ts 错误码→修复提示
-│   ├── tools/          15 个按域拆分的注册模块（task-* / deployment-* / executor / project / audit / turnaround-tools）
-│   └── __tests__/      api / tools / cli 测试
+│   ├── index.ts          McpServer 装配、withStructuredToolErrors + withAccessGuard 包装、CLI（--help/--version/--doctor）
+│   ├── api.ts            apiRequest：Bearer 头、30s 超时、401 自愈刷新、信封 unwrap、错误翻译
+│   ├── access-policy.ts  100 工具三级访问策略表（readonly 66 / mutating 15 / destructive 19）与本地拒绝守卫
+│   ├── prompts.ts        7 个企业自动化与 SRE 诊断 Prompt 模板
+│   ├── resources.ts      5 个严格只读 acf:// ResourceTemplate（经脱敏投影，零越权）
+│   ├── doctor.ts         --doctor / --doctor --json 自检引擎（连通性、鉴权身份、策略统计、密钥擦除）
+│   ├── tools.ts          聚合与核心工具注册（Application/Mutex/SOP/Observability + tool_search + TASK_TEMPLATES）
+│   ├── tool-search.ts    tool_search 元工具检索实现
+│   ├── redact.ts · error-hints.ts
+│   ├── tools/            21 个分域工具注册文件 + shared.ts
+│   └── __tests__/        29 个 *.test.ts（src/__tests__/ 28 个 + src/tools/__tests__/ 1 个；工具面、访问策略、Prompts、Resources、Doctor 与契约测试）
 ```
 
-## 传输与鉴权（以代码为准）
+## 传输、鉴权、访问策略与 `--doctor`
 
-- **传输：仅 stdio**（`StdioServerTransport`，JSON-RPC over stdin/stdout）。代码中无 HTTP/SSE transport——若需远程 MCP 需自行扩展。
-- **鉴权：Bearer（API Key 或用户 JWT 二选一）**——服务端按 `acf_` 前缀把 API Key 分流到 scope 校验链，其余按 JWT。环境变量：
+- **传输：仅 stdio**（`StdioServerTransport`，JSON-RPC over stdin/stdout）。
+- **鉴权：Bearer（API Key 或用户 JWT 二选一）**：
   - `AUTOCODEFLOW_API_URL`（默认 `http://localhost:3105`）；
-  - `AUTOCODEFLOW_API_TOKEN`（**必填**，缺失直接退出 exit 1，W-07）：推荐填中台「系统设置 → API Keys」创建的 `acf_…`（可设有效期/永不过期，吊销即时生效；scope 决定可用工具，JWT-only 面 `/api-keys` `/auth` `/users` `/config` 对本包 67 个工具均不涉及）；ADMIN-only 工具（`approve_deployment` / `list_pending_approvals` 等）必须用用户 JWT；
-  - `AUTOCODEFLOW_API_REFRESH_TOKEN`（可选，**仅 JWT 有意义**）：401 时单飞 `POST /auth/refresh` 换发并重放一次，新 refreshToken 只存内存（BUG-14 自愈；进程重启重新注入）。API Key 无 refresh 语义，设了也不起作用。
-  - **没有账号密码登录、没有 `--token` 参数、不落盘**——凭据只能经环境变量注入。
-- 每次 API 调用 30s 超时（N12）；成功响应剥掉 admin-api 全局 `{code,message,data}` 信封。unwrap 判据（WIKI-OPT-4 收紧）：对象含 `data` 键且 `code` 为**数值**即视为信封（对齐 ResponseInterceptor 的 `code` 恒为 `statusCode ?? 200`）；`message` 不再作为判据——实体自带 data+message 而无数值 code 时原样透传，不再被误解包截断成 data 值。
-- bin 入口支持 `--help` / `--version`；无参即启动 stdio server。
+  - `AUTOCODEFLOW_API_TOKEN`（或 `AUTOCODEFLOW_API_KEY`，缺失启动即 exit 1，fail-closed）：常驻推荐 `acf_…` API Key；ADMIN-only 与 JWT-only 管理工具需用户 JWT；
+  - `AUTOCODEFLOW_API_REFRESH_TOKEN`（仅 JWT 有效）：401 时单飞 `POST /auth/refresh` 并重放一次，新 token 仅存内存不落盘。
+- **三级访问策略（`src/access-policy.ts`）**：最外层 `withAccessGuard` 在发 HTTP 前按静态表判定 100 个工具（**`readonly` 66 / `mutating` 15 / `destructive` 19**；未登记工具 fail-closed 视作 `destructive`）：
+  - `AUTOCODEFLOW_MCP_READONLY=1|true`：只读模式，一律拒绝全部 `mutating` 与 `destructive`（返回 `MCP_READONLY_MODE`）；
+  - `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE`：逗号分隔白名单或 `*`/`all`；未配置时全部 `destructive` 工具默认拒绝（返回 `MCP_DESTRUCTIVE_TOOL_DISABLED`）。
+- **内置体检（`src/doctor.ts`）**：执行 `autocodeflow-mcp --doctor`（支持 `--json`）不启动 stdio 循环，直接检查 `admin-api` 连通性、凭据类型与身份/presence 摘要、生效访问策略下各层级工具启用/拦截数以及 Prompts/Resources 数量，所有输出自动擦除凭据原文，失败返回 exit 1。
 
-## 工具清单（67 个，自 `src/tools.ts` + `src/tools/*.ts` 的 `server.tool()` 逐个核实；由 `scripts/mcp-tools-probe.cjs --check` 真实 stdio 握手断言）
+## MCP Prompts（7 个，`src/prompts.ts`）与 Resources（5 个，`src/resources.ts`）
 
-按源文件分布（14 个源文件：`tools.ts` 20 个 + `tools/*.ts` 47 个，`grep -c "server.tool("` 逐个点算）：
+### Prompts（7 个）
 
-| 源文件 | 数 | 组 |
+| Prompt 名称 | 必填 / 可选参数 | 用途 |
 |---|---|---|
-| `tools.ts` · `registerApplicationTools` | 6 | 应用 CRUD + AI 分析 |
-| `tools.ts` · `registerMutexTools` | 4 | 互斥组 |
-| `tools.ts` · `registerSopTools` | 6 | SOP 与 Agent 会话、澄清回复 |
-| `tools.ts` · `registerObservabilityTools` | 3 | 时间线 / 死信 / 调度健康 |
-| `tools.ts` · `withStructuredToolErrors` | 1 | 结构化错误包装（其余工具共用） |
-| `tools/task-definition.ts` | 3 | 任务定义 |
-| `tools/task-update.ts` | 1 | 任务部分更新 |
-| `tools/task-execution.ts` | 8 | 执行与日志 |
-| `tools/task-operations.ts` | 4 | 停 / 恢复 / 导出 / 导入 |
-| `tools/task-version.ts` | 3 | 版本史 |
-| `tools/task-template.ts` | 2 | 模板 |
-| `tools/deployment-deploy.ts` | 3 | 部署下发 |
-| `tools/deployment-lifecycle.ts` | 2 | 升级 / 停止 |
-| `tools/deployment-approval.ts` | 4 | 审批（DEP-04） |
-| `tools/executor.ts` | 3 | 执行器 |
-| `tools/audit.ts` | 1 | 审计 |
-| `tools/project.ts` | 3 | 项目与成员 |
-| `tools/turnaround-tools.ts` | 6 | 协作反转：建 / 删任务、产物、Agent 消息 / 会话 / 审批 |
-| `tools/employee.ts` | 4 | 数字员工：列表/目录、开会话、会话历史、任务板 |
+| `triage_execution_failure` | `executionId` | 结合时间线、分页日志、任务定义与 SOP 契约做失败根因分诊 |
+| `author_sop_from_context` | `goal`, `targetSystem?` | 按 YAML front-matter 规范起草可发布的企业 SOP 草稿 |
+| `review_pending_approvals` | — | 审阅待审批部署、SOP 澄清与 Agent 审批门并输出风险核查表 |
+| `distill_incident_to_asset` | `sessionId` | 将已解决事故会话提炼为脱敏参数化 SOP 草稿或个人自动化规则 |
+| `diagnose_control_plane_health` | `windowHours?` | 只读 SRE 控制面体检（运维简报、出站投递诊断、死信积压与维护窗口） |
+| `assess_change_blast_radius` | `targetKind`, `targetId`, `proposedAction?`, `projectId?` | 变更前评估下游依赖、单点故障、维护冻结窗与策略裁决 |
+| `investigate_delivery_failures` | `windowHours?` | 关联出站投递诊断、事件订阅健康与回调死信积压定位投递退化 |
 
-小计校验：20 + 3 + 1 + 8 + 4 + 3 + 2 + 3 + 2 + 4 + 3 + 1 + 3 + 6 + 4 = 67。
-| tools.ts | 1 | `tool_search` 元工具 |
+### Resources（5 个只读 `acf://` 模板）
 
-**任务组（21，分布在 task-definition / task-update / task-execution / task-operations / task-version / task-template）**
+| 名称 | URI 模板 | 底层只读端点 |
+|---|---|---|
+| `sop_by_slug` | `acf://sops/{slug}` | `GET /sop/by-slug/:slug` |
+| `employee_profile` | `acf://employees/{employeeId}/profile` | `GET /employees/:employeeId` |
+| `execution_timeline` | `acf://executions/{executionId}/timeline` | `GET /tasks/executions/:executionId`（大日志剥离） |
+| `kb_document` | `acf://kb/{docId}` | `GET /kb-docs/:docId` |
+| `orchestration_run` | `acf://orchestration/runs/{runId}` | `GET /orchestration-runs/:runId` |
+
+## 工具清单（100 个，27 个 `register*Tools` 函数；由 `scripts/mcp-tools-probe.cjs --check` 与 `scripts/check-interface-maps.mjs` 守卫）
+
+按源文件与注册函数分布（27 个函数 = 2 个聚合入口 `registerTaskTools` / `registerDeploymentTools` + 25 个叶子注册函数；`tools.ts` 注册 20 个工具 + `src/tools/*.ts` 21 个文件注册 80 个工具 = **100**）：
+
+| 源文件 | 注册函数 | 工具数 | 职责域 |
+|---|---|---|---|
+| `src/tools.ts` | `registerTaskTools` / `registerDeploymentTools` | 0（聚合） | 保持对外聚合导出，依次调用子注册函数 |
+| `src/tools.ts` | `registerApplicationTools` / `registerMutexTools` / `registerSopTools` / `registerObservabilityTools` + `tool_search` | 20 | 应用（6）、互斥组（4）、SOP 与会话（6）、可观测（3）、`tool_search` 元工具（1） |
+| `src/tools/task-*.ts`（6 文件） | `registerTaskDefinition/Update/Execution/Operation/Version/TemplateTools` | 21 | 任务定义（3）、更新（1）、执行日志（8）、启停导入导出（4）、版本（3）、模板（2） |
+| `src/tools/deployment-*.ts`（3 文件） | `registerDeploymentDeploy/Lifecycle/ApprovalTools` | 9 | 部署下发（3）、升级停止（2）、DEP-04 审批流（4） |
+| `src/tools/executor.ts` / `audit.ts` / `project.ts` | `registerExecutor/Audit/ProjectTools` | 7 | 执行器（3）、审计日志（1）、项目与成员角色（3） |
+| `src/tools/turnaround-tools.ts` / `employee.ts` | `registerTurnaroundTools` / `registerEmployeeTools` | 10 | 协作反转（6）、数字员工（4） |
+| `src/tools/enterprise.ts` / `governance.ts` | `registerEnterpriseTools` / `registerGovernanceTools` | 13 | 企业资产/在场/凭据/证据包/MCP 探测（9）、策略溯源/爆炸半径/维护窗/投递诊断（4） |
+| `src/tools/wave48-diagnostics.ts` / `wave55..58-enterprise.ts`（5 文件） | `registerWave48DiagnosticTools`、`registerWave55..58EnterpriseTools` | 20 | 执行对比/简报/员工预检/SOP diff（4）、控制面 Doctor/环境晋升/编排蓝图（4）、Shell 只读分类/Cron 冲突/能力面/BM25 检索（4）、依赖 DAG/技能矩阵/沙箱预检/LLM 混沌演练（4）、MCP Hub/圆桌/KB 索引健康/流量泳道（4） |
+
+### 高频任务与执行工具参数速查（含守卫对账行）
 
 | 工具 | 关键参数 | 语义 |
 |---|---|---|
@@ -84,45 +99,25 @@ packages/mcp-server/
 | `pause_task` / `resume_task` | taskId | 停/恢复排程（不影响进行中执行） |
 | `export_task` / `import_task` | taskId → 任务 JSON；import 反向 | 任务定义可移植（跨环境搬运不带执行史） |
 | `list_task_templates` | — | 列出可实例化模板 |
-| `create_task_from_template` | template, name, description?, overrides? | 从内置模板建任务（见下） |
+| `create_task_from_template` | template, name, description?, overrides? | 从内置模板建任务 |
 
-**SOP 组（6，tools.ts）**：`sop_list`、`sop_get`、`sop_assignments_pending`（执行侧待认领队列，带钉住的版本号）、`sop_clarification_reply`（对执行器澄清作结论：`answered` / `sop_amended` / `escalated_to_human`）、`agent_session_list`、`agent_session_get`。SOP 主线语义见 [sop-lifecycle](../04-flows/sop-lifecycle.md)。
+### 其余工具域摘要（全量 100 工具清单见 [MCP 工具地图](../05-interfaces/mcp-tools.md)）
 
-**协作反转组 registerTurnaroundTools（6，tools/turnaround-tools.ts）**：`create_task` / `delete_task`（按名或 id）、`list_artifacts`（产物检索，支持多查询参数）、`send_agent_message`（向执行中的 Agent 会话注入消息）、`cancel_agent_session`、`decide_agent_approval`（Agent 请求人工确认时的裁决入口）。这组是"AI 反过来驱动平台"的入口，与 SOP/Agent 会话共用状态机。
+- **应用（6） / 互斥组（4） / 部署与审批（9） / 执行器（3） / 可观测（3） / 审计（1） / 项目（3）**：覆盖应用 CRUD、AI 健康分析、互斥组、部署与 DEP-04 四眼审批、时间线/死信/调度健康及项目角色查询。
+- **SOP（6） / 协作反转（6） / 数字员工（4）**：涵盖 SOP 列表/待认领/澄清回复、产物检索、会话消息注入/审批裁决、员工目录/对话/任务板。
+- **企业运维与治理扩展（33，`enterprise.ts`、`governance.ts`、`wave48-diagnostics.ts`、`wave55..58-enterprise.ts`）**：涵盖在场概览、会话 Markdown 导出、指令片段、事件订阅健康、临期凭据、证据包核验、MCP 服务探测与 BM25 检索、策略溯源（`explain_policy`）、变更爆炸半径模拟、维护窗口检查、投递诊断、执行对比与 SOP diff、控制面 Doctor、环境晋升预览、Cron 冲突巡检、依赖 DAG、员工技能矩阵、沙箱预检、LLM 故障切换混沌演练、MCP Hub 配置、多员工圆桌、知识库索引健康与流量泳道状态。
 
-**数字员工组 registerEmployeeTools（4，tools/employee.ts）**：`employee_list`（我的员工/目录）、`employee_chat_start`（开会话派活，grant 门控）、`employee_sessions`、`employee_task_board`（只读）。
+## `TASK_TEMPLATES` 与 `admin-api` 官方模板对齐
 
-**应用组 registerApplicationTools（6）**：`list_applications` `get_application` `create_application` `update_application` `delete_application` `analyze_application`（AI 健康分析）。
-
-**互斥组 registerMutexTools（4，MUTEX-01）**：`list_mutex_groups`（列可选组 + `applicationCount`，与中台应用表单下拉同源）、`create_mutex_group`（`name` / `maxConcurrentPerDevice` 1..100 / `scope` device\|global / `description`）、`update_mutex_group`（同字段部分更新，热生效）、`delete_mutex_group`（挂载中后端 409，`force:true` 才解除互斥；挂载应用经 FK SET NULL 静默解组）。**挂应用不在本组**——走 `update_application` 的 `mutexGroupId`（uuid，可空；组不存在 404）。语义：同组应用在**同一台设备上**永不并发（`maxConcurrentPerDevice` 默认 1 = 串行）；`scope=global` 时升为全平台串行（单点登录顶号类场景）。
-
-**部署组 registerDeploymentTools（9）**：`list_deployments`、`deploy_application`（applicationId，executorId 省略自动选最低负载）、`deploy_app`（按 name 先查 applications 再走同一路由，NF-06）、`upgrade_deployment`、`stop_deployment`，以及 **DEP-04 审批工具组**：`list_pending_approvals`（ADMIN）、`approve_deployment`（ADMIN，第二人规则：审批人≠发起人，否则后端报错）、`reject_deployment`（ADMIN）、`cancel_deployment`（仅发起人可撤）。审批启用时 deploy 工具返回 `approvalStatus=pending_approval` + `dispatched:false` + 下一步提示——**未审批前不会下发任何东西**。
-
-**执行器组（3）**：`list_executors` `get_executor` `get_executor_metrics`。
-**可观测组（3）**：`get_execution_timeline`（OBS-04：created→started→finished + 失败分诊卡）、`list_dead_letters`（按执行器聚合回调死信积压）、`get_scheduler_health`（leader、BullMQ 队列深度、P99 触发延迟）。
-**审计组（1）**：`list_audit_logs`（page/pageSize/action/resource/userId/username/startTime/endTime，字段白名单外 400）。
-
-**项目组 registerProjectTools（3）**：`list_projects`（当前凭据可见项目，每行带 myRole 供写前能力判断）、`get_project_members`（projectId，列 userId+role）、`get_my_project_roles`（返回 { userId, isAdmin, memberships:[{ projectId, role }] }，用于能力感知自动化——viewer 项目跳过写操作）。
-
-## TASK_TEMPLATES 与 admin-api 官方模板的对齐
-
-`tools.ts` 导出 `TASK_TEMPLATES`，含 5 个模板：`scheduled_backup` / `health_check` / `data_sync` / `log_cleanup` / `webhook_ping`。它与 admin-api 的官方预置模板是**同一口径的两份镜像**：
-
-- 对齐声明在 `apps/admin-api/src/modules/task-template/task-template.constants.ts`（CORE-03）头部注释：五个 key、定位、config 字段集合**逐项对齐**，避免 admin 与 MCP 两套模板语义漂移；config 字段名/默认值以 CreateTaskDto 白名单为准，落库前经 `assertValidTaskTemplateConfig` 校验。
-- 两侧都省略 `name`（实例化时提供）；`create_task_from_template` 的 `overrides` 可覆盖任意 CreateTaskDto 字段。
-- **改动纪律**：改模板必须 admin-api 常量与本文件 `TASK_TEMPLATES` 同批改，两侧单测（task-template.service.spec / tools.test）都会拦漂移。
+`tools.ts` 导出的 5 个预置模板（`scheduled_backup` / `health_check` / `data_sync` / `log_cleanup` / `webhook_ping`）与 `apps/admin-api/src/modules/task-template/task-template.constants.ts` 保持镜像对齐，改模板须双侧同批更新。
 
 ## 常见改动场景
 
-**如何加一个 MCP 工具**：
-1. 在 `tools.ts` 对应 `register*Tools` 里 `server.tool("my_tool", "<描述含语义与陷阱>", { zod 参数 }, handler)`；handler 只做 `call(method, path, body)` + `JSON_CONTENT`，HTTP 细节留给注入的 `call`（可 mock 单测）。
-2. 新参数一律过 zod 并 `.describe()`；注意后端 `forbidNonWhitelisted`——不要透传 DTO 白名单外的字段（参考 `trigger_task` 无 executorId 的注释）。
-3. 在 `src/__tests__/tools.test.ts` 用 mock `call` 补断言；若涉及新 REST 端点先看 [admin-api](../01-apps/admin-api/README.md)。
-4. 新增/删除工具后同步 `src/tools/` 的分组归属与本文档工具表；跑 `node scripts/mcp-tools-probe.cjs --check` 确认工具面 67 与注解完整。
-5. 更新 [MCP 工具地图](../05-interfaces/mcp-tools.md)。
+1. 在 `src/tools/` 对应域注册 `server.tool(...)`，并在 `src/access-policy.ts` 补录该工具的三级定级（漏登记单测必红）；
+2. 同步更新 [MCP 工具地图](../05-interfaces/mcp-tools.md)，运行 `npm run test:mcp && npm run test:mcp-tool-surface && node scripts/mcp-doc-params-guard.mjs && node scripts/check-interface-maps.mjs` 验证全绿。
 
 ## 相关文档
 
-- [包生态总览](README.md) · [acf-cli（同源能力的终端入口）](acf-cli.md)
-- [MCP 审批流（DEP-04）](../04-flows/approval-flow.md) · [审批工具语义](../05-interfaces/mcp-tools.md)
-- [契约夹具](contract-fixtures.md)（api.test.ts 消费）
+- [包生态总览](README.md) · [acf-cli](acf-cli.md)
+- [MCP 工具地图（100 工具全表）](../05-interfaces/mcp-tools.md) · [MCP 审批流（DEP-04）](../04-flows/approval-flow.md)
+- [契约夹具](contract-fixtures.md)

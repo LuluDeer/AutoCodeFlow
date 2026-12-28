@@ -1,112 +1,98 @@
-# executor-desktop 应用总览（Electron 桌面执行器）
-> 所属: docs/atlas/01-apps/executor-desktop · 最后核对: 2026-12-04 · 对应代码: apps/executor-desktop/src（main/、preload/、renderer/、agent-worker/）
+# executor-desktop 应用总览（Electron 桌面执行器与工位客户端）
+
+> 所属: docs/atlas/01-apps/executor-desktop · 最后核对: 2026-12-28 · 对应代码: apps/executor-desktop/src（main/、preload/、renderer/、agent-worker/）
 
 ## 一句话定位
 
-executor-desktop 是 **Electron 托盘应用**，现在承载五件事：
+executor-desktop（当前版本 **`1.12.5`**）是 AutoCodeFlow 的 **Electron 45 三模桌面客户端与执行器宿主**，统一承载六项核心能力：
 
-1. **执行器托管**：把 ncc 打包的 executor-node 作为子进程（`ELECTRON_RUN_AS_NODE=1`）跑起来；对 admin-api 而言它就是一个 executor-node 实例，注册/心跳/回调协议不变。
-2. **Agent 托管**：中台派发的 SOP 指派由内置 Agent 领取、规划、试跑、验收（`main/agent/`，见 [agent.md](agent.md)），重活已挪到独立 `agent-worker` 子进程。
-3. **离线本地 Agent 工作台**：不接中台也能让本机 Agent 干活（`main/local-agent/`，见 [local-agent.md](local-agent.md)）。
-4. **中台操作台**：用用户 JWT 在桌面里做 SOP 发布/指派、审批、执行器与项目管理（`main/acf-console/`）。
-5. **独立工作台窗口**：把中台 `/workbench` 页面装进隔离窗口（ADR-044）。
+1. **执行器内核托管**：以 `ELECTRON_RUN_AS_NODE=1` 拉起 `@vercel/ncc` 打包的 `executor-node` 内核；对 `admin-api` 表现为标准执行器实例（支持 push / pull 回连、协议 v9 与 `bwrap` 姿态上报）。
+2. **离线本地 Agent 工作台（`workbench` 模式）**：脱离中台也可在本机项目目录中驱动 Agent 协作，集成 Git Worktree、Shell AST 策略、受限 Plan 退出、本地 Hooks/MCP 引擎、本地浏览器桥接、OSC 133 终端导轨、本地后台任务、离线产物/二进制预览、布局预设与指令片段库。
+3. **原生数字员工与个人工位节点（`employee` 模式，ADR-054 第三模式）**：通过 `personal-node`（`src/main/personal-node/`）自动完成设备指纹绑定与心跳保活；在原生员工视图（`src/renderer/employee/`）及独立员工会话窗（`src/main/employee-window.ts`）中直接对话、处理审批、管理任务板、主动简报、流式消息、本地文件/目录一次性受控授权。
+4. **执行器 Agent 托管**：中台派发的 SOP 指派由独立 `agent-worker` 子进程与 `src/main/agent/` 领取、规划、GUI/浏览器操作、试跑与机器验收（见 [agent.md](agent.md)）。
+5. **中台操作台与独立工作台窗**：用用户 JWT 在桌面端处理 SOP/审批/设备管理（`src/main/acf-console/`），并支持隔离分区加载中台 `/workbench`（`src/main/workbench-window.ts`，ADR-044）与全局悬浮快问窗（`src/renderer/pages/QuickAskOverlay.tsx`）。
+6. **工位运维安全套件**：加密便携备份库（`backup-vault.ts`）、Local Doctor 工位 7 维体检（`local-doctor.ts`）、活跃运行态退出守卫（`quit-guard.ts`）与本地文件监听触发器（`local-triggers/file-watch-triggers.ts`）。
 
-窗口、6 个 tab 与各页面职责见 [desktop-surfaces.md](desktop-surfaces.md)。
+主窗 **8 视图架构**（顶部 `ModeSwitch` 2 视图 + 执行器侧栏 6 tab）与多窗口拓扑见 [desktop-surfaces.md](desktop-surfaces.md)。
 
 ## 技术栈与版本（摘自 apps/executor-desktop/package.json）
 
 | 类别 | 依赖 | 版本 |
 |---|---|---|
-| 运行时 | electron | ^45.1.0 |
-| 构建 | electron-builder / vite / vite-plugin-electron | ^26.15.3 / ^8.2.1 / 0.28.7 |
-| UI | react / react-dom + @vitejs/plugin-react | 18.3.1 |
-| 更新 | electron-updater | 6.8.9 |
-| 存储 | electron-store | 8.2.0 |
-| 日志 | electron-log | 5.1.7 |
-| 自启 | auto-launch | 5.0.6 |
-| 内核打包 | @vercel/ncc | ^0.44.0 |
+| 应用版本 | `executor-desktop` | `1.12.5` |
+| 运行时 | electron | `^45.8.2` |
+| UI 与样式 | react / react-dom · tailwindcss / @tailwindcss/vite · radix-ui · lucide-react | `^19.3.1` / `^4.3.5` / `^1.9.1` / `^1.94.0` |
+| 构建 | electron-builder / vite / vite-plugin-electron / typescript | `^26.18.0` / `^8.4.4` / `^1.2.0` / `^5.9.3` |
+| 存储 / 更新 / 日志 / 自启 | electron-store · electron-updater · electron-log · auto-launch | `^12.0.0` / `6.8.11` / `5.4.4` / `5.0.6` |
+| 内核打包 | @vercel/ncc / esbuild | `^0.45.1` / `^0.28.2` |
 
-常用命令：`npm run dev`（vite）、`npm run build`（= build:executor → build:main → build:renderer）、`npm run dist:win|mac|linux`、`npm run test:main`（tsc 编译后串行跑 **93 个 selftest 入口**，覆盖 path-domain / token-crypto / updater / agent-* / local-agent / acf-console 等；源码里共 128 个 `*.selftest.*` 文件）、`npm run test:renderer`（渲染层 DOM 自检）、`npm run test:e2e`（Playwright，e2e/desktop-smoke.spec.js）。
+常用命令（`apps/executor-desktop` 下）：
+- `npm run dev`（Vite 开发）、`npm run build`（`build:executor` → `build:agent-worker` → `build:main` → `build:renderer`）、`npm run dist:win|mac|linux`；
+- `npm run test:main`：共 **144 步**（构建 worker + 编译 selftest + 142 项主进程/协议/个人节点/员工/安全自检）；
+- `npm run test:renderer`：共 **67 步**（设计系统守卫 + 渲染层/员工/工作台/终端/备份/触发器/Shell 策略等自检）；
+- `npm run test:e2e`（Playwright 冒烟）与仓库根 `make ui-audit TARGET=desktop`（真浏览器 25 维几何审计）。
 
-## 架构（主进程 / 预加载 / 渲染）
-
-```text
-┌─ main 进程（src/main/，tsc 编译到 dist/main）────────────────────────────┐
-│ index.ts      装配 + 单实例锁 + before-quit 等子进程退出后再 quit          │
-│ config-store  electron-store 配置（schema 默认值；token 加密落盘）        │
-│ executor-process  spawn executor-node 内核 + 日志推断注册/心跳状态        │
-│ heartbeat     每 10s 轮询 http://127.0.0.1:<port>/health/live（2 失败→offline）│
-│ tray          托盘图标（online/offline/pending/stopped 四态）+ 菜单       │
-│ window-manager 状态/向导窗口（统一 webPreferences，见 ipc-and-security.md）│
-│ ipc-handlers  主窗 46 个通道（配置/执行器/历史/日志/应用/更新/诊断/窗口/系统）│
-│ local-agent/ · acf-console/ · workbench-ipc  另三段独立通道（见 ipc-and-security）│
-│ updater       electron-updater：AUTOUPDATE_URL 泛用源 > GitHub Releases   │
-│ notifier      DSK-04：轮询 workDir/meta/*.json 捕获任务终态发系统通知      │
-│ autolaunch / token-crypto / path-domain / notifier-rules / logger        │
-│ agent/      P7a 执行器 Agent（档位/沙箱/感知/闸门/循环，见 agent.md）      │
-└──────────────────────────────────────────────────────────────────────────┘
-        ▲ ipcRenderer.invoke（白名单通道）      │ 'executor:log-line'、
-┌─ preload（src/preload/index.ts）─┐            │ 'executor:status-change'、
-│ contextBridge.exposeInMainWorld( │◀───────────┘ 'switch-tab'、'updater:*' 单向推送
-│   'electronAPI', {…})            │
-└──────────────────────────────────┘
-┌─ renderer（src/renderer/，React + Vite，hash 路由）──────────────────────┐
-│ 6 tab：StatusWindow · LocalWorkbench · History · Apps · AcfConsole · Config  │
-│ Wizard.tsx（首跑向导）；独立工作台窗口见 desktop-surfaces.md                │
-└──────────────────────────────────────────────────────────────────────────┘
-```
-
-## 内核托管（executor-process.ts）
-
-- 入口：打包态 `process.resourcesPath/executor-node/index.js`，开发态 `resources/executor-node/index.js`（由 `apps/executor-desktop/scripts/bundle-executor.sh` 用 @vercel/ncc 从 apps/executor-node 产出，见 `npm run build:executor`）。
-- spawn `process.execPath`（即 Electron 二进制）+ `ELECTRON_RUN_AS_NODE: '1'`，env 注入：`APP_NAME`、`PORT`（默认 8002）、`EXECUTOR_ADDRESS`（`<host>:<port>`）、`EXECUTOR_ADDRESS_PUBLIC`、`ADMIN_API_URL`、`WORK_DIR`（默认 `userData/tasks`）、`MAX_CONCURRENT_TASKS`、`EXECUTOR_SHARED_TOKEN`（由 `token-crypto.decryptToken` 解出 `enc:ss:` 信封）。
-- 在线状态判定：health 轮询只是"进程存活"信号；真正的 online/offline 由子进程日志文本推断（`Register failed` / `Heartbeat failed` → failed，见到成功日志 → registered），R23 修复了"存活即 online"的误判。
-- 停机：`stop()` 等待退出 8s 超时后强杀进程树；`before-quit` 用 `preventDefault` 保证先停执行器再退出。
-
-## 打包（electron-builder.yml）
-
-- `appId: com.autocodeflow.executor-desktop`，`productName: AutoCodeFlow Executor`；extraResources 把 `resources/executor-node/` 与托盘图标 `assets/tray-*.png` 带进包内。
-- 目标：win NSIS（x64+arm64）、mac dmg、linux AppImage+deb（deb 显式 maintainer/vendor 与 StartupWMClass，DSK-02）。
-- 更新源（DSK-03）：`publish.provider: github`（LuluDeer/AutoCodeFlow）为默认；运行时可用 env `AUTOUPDATE_URL` 切到泛用 HTTP 源（executor-packages 通道/私有化部署）。启动延迟 30s 检查、`autoDownload=false`（用户确认后 `updater:install`）、仅打包态启用（dev 无 app-update.yml 会报错）。
-
-## 与 admin-api 的关系
-
-- 桌面端自身**不直接**与 admin-api 通信（仅 `config:test-connection` 探活 `GET /api/health` 帮用户排错）；注册/心跳/回调全部由内置 executor-node 内核完成，契约见 [执行器协议契约](../executor-contract.md)。
-- 用户在向导/配置页填的 `adminApiUrl`、token、并发数等，经 IPC 落入 config-store 后，转换为内核的 env。
-- 配置变更即"停内核→按新配置重启"（`config:save` handler），对 admin 而言表现为一次重启（`startupId` 变化触发令牌轮换）。
-- **网络拓扑与回连模式（ARCH-32/ARCH-33，ADR-015/ADR-016）**：默认 push 模式要求 admin 能**反向连入**本机，故设置页的「对外地址」必须是一个 admin 可达的地址。桌面的典型部署「公网中台 + 内网办公机」下办公机在 NAT 后**没有**可填的公网地址，push 必然超时（生产实证 `Failed to reach executor after 3 attempts: timeout of 30000ms exceeded`）。此时应在设置页 → 网络 & 地址打开**回连模式**（`config-store.pullMode`）：执行器改为主动长轮询 admin-api 领取任务与控制面命令，admin 无需连入。该开关经 `buildExecutorChildEnv` 下发为子进程 env `EXECUTOR_PULL_MODE=true`（`uv-paths.ts` 有自检钉住；关闭时**不写该键**，以免覆盖用户手工设置的环境变量）。
-
-## 目录结构与关键文件
+## 架构（主进程 / 预加载 / 渲染 / 子进程）
 
 ```text
-apps/executor-desktop/
-├── electron-builder.yml / package.json / vite*.config.ts
-├── scripts/bundle-executor.sh        ncc 打包 executor-node 内核
-├── resources/executor-node/index.js  内核产物（构建时生成）
-├── src/main/…                        主进程（见架构图）
-├── src/preload/index.ts              contextBridge 白名单桥
-├── src/main/agent/                  执行器 Agent（循环/托管/浏览器/GUI/打包）
-├── src/main/local-agent/            离线本地 Agent 工作台（28 个 localAgent:* 通道）
-├── src/main/acf-console/            中台操作台主进程侧（15 个 acfConsole:* 通道）
-├── src/agent-worker/main.ts         Agent 子进程（无 HTTP 面，主进程 30s tick 驱动）
-├── src/preload/index.ts             主窗 contextBridge（1447 行）
-├── src/preload/workbench.ts         独立工作台窗口的极简桥（4 通道 + 1 事件）
-├── src/renderer/…                   React：6 tab（status/workbench/history/apps/console/config）+ Wizard
-└── e2e/desktop-smoke.spec.js         Playwright 冒烟（QA-12：env 隔离 userData）
+┌─ main 进程（src/main/，tsc 编译到 dist/main）───────────────────────────────────┐
+│ index.ts           装配 + 单实例锁 + quit-guard 活跃态退出拦截 + 全局快捷键     │
+│ config-store.ts    electron-store 12 配置（defaults 补缺 + config-sanitize 消毒）│
+│ executor-process   spawn ncc 打包的 executor-node 内核 + 日志推断注册/心跳状态   │
+│ personal-node/     个人工位节点：设备指纹、自动注册、心跳与生命周期状态机       │
+│ acf-console/       用户 JWT 中台操作台 + 员工会话/流/产物/任务板/本地文件授权   │
+│ local-agent/       离线本地 Agent：会话、Git Worktree、Hooks/MCP 引擎、浏览器   │
+│                    桥接、Shell AST 策略、受限 Plan 退出、本地后台任务、OSC 133  │
+│ local-triggers/    基于 fs.watch 的本地文件监听自动化触发器（防抖/冷却/限流）   │
+│ backup-vault.ts    加密便携备份库（scrypt + AES-256-GCM + manifest SHA-256）   │
+│ local-doctor.ts    本地工位 7 维环境体检（node/python/git/workDir/sandbox/...） │
+│ quit-guard.ts      活跃任务/流/文件触发器未排空时的退出确认与等待排空协调器     │
+│ window-manager · workbench-window · employee-window · quick-ask-window · tray   │
+│ agent/ + agent-worker 子进程：SOP 指派执行、沙箱、GUI/浏览器感知与机器验收      │
+└─────────────────────────────────────────────────────────────────────────────────┘
+        ▲ ipcRenderer.invoke（分域白名单 + sender 闸）   │ 单向事件推送
+┌─ preload（src/preload/index.ts & workbench.ts）─┐      │ executor:* / switch-tab /
+│ contextBridge.exposeInMainWorld('electronAPI')  │◀─────┘ updater:* / employee-stream
+└─────────────────────────────────────────────────┘
+┌─ renderer（src/renderer/，React 19 + Tailwind 4 + Radix UI）────────────────────┐
+│ 顶部 ModeSwitch：workbench（本地工作台） / employee（数字员工，ADR-054 第三模式）│
+│ 侧栏 6 tab：status / logs / history / apps / console / config                   │
+│ 辅助面：Wizard · QuickAskOverlay · 独立员工会话窗 · 独立中台工作台窗（ADR-044） │
+└─────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+## 核心子系统亮点（核实于源码）
+
+| 能力 | 关键文件 | 说明 |
+|---|---|---|
+| `personal-node` 自动绑定 | `apps/executor-desktop/src/main/personal-node/` | 跨重启稳定设备指纹生成、登录态自动注册/心跳保活、节点生命周期收敛与中台同步 |
+| 原生员工模式与独立窗 | `apps/executor-desktop/src/renderer/employee/`、`src/main/employee-window.ts` | 顶部 `ModeSwitch` 一键切入，支持流式对话、任务板编辑、主动通知、本地文件/目录受控授权与单例独立会话窗 |
+| 本地浏览器桥接 | `apps/executor-desktop/src/main/local-agent/local-browser-bridge.ts` | 本地 Agent 受控驱动浏览器检查与页面交互 |
+| Hooks / MCP 引擎 | `apps/executor-desktop/src/main/local-agent/local-hooks-engine.ts` | 本地工作台生命周期钩子与外部 MCP 工具接入 |
+| Git Worktree 隔离 | `apps/executor-desktop/src/main/local-agent/git-worktree.ts` | 会话级独立 worktree 创建、变更审查、hunk 桥接与检查点回滚 |
+| Shell AST 策略与受限 Plan 退出 | `apps/executor-desktop/src/main/local-agent/shell-ast-policy.ts`、`local-plan-exit.ts` | AST 级命令风险判定（区分只读/写/危险命令）与 Plan 模式退出授权门 |
+| 本地后台任务与 OSC 133 导轨 | `apps/executor-desktop/src/main/local-agent/job-registry.ts`、`terminal-block-index.ts` | 本地长跑任务注册追踪；解析终端 `OSC 133 A/B/C/D` 标记形成命令块导轨与退出码跳转 |
+| 离线产物与二进制预览 | `apps/executor-desktop/src/renderer/components/EmbeddedArtifactPreviewPane.tsx`、`src/renderer/employee/artifact-preview.tsx` | 离线渲染代码、Diff、Markdown 与常见二进制/媒体预览 |
+| 加密便携备份库 | `apps/executor-desktop/src/main/backup-vault.ts`、`backup-vault-ipc.ts` | `scrypt` + `AES-256-GCM` + AAD 与条目 SHA-256 双重校验，支持跨机迁移本地配置与状态 |
+| Local Doctor & 退出守卫 | `apps/executor-desktop/src/main/local-doctor.ts`、`quit-guard.ts` | 7 维工位环境体检；存在活跃执行/流/触发器时拦截 `before-quit` 提供取消、立即退出或等待排空后退出 |
+| 本地文件监听触发器 | `apps/executor-desktop/src/main/local-triggers/file-watch-triggers.ts` | `fs.watch` 路径安全守卫 + 防抖合并 + 冷却抑制 + 小时令牌桶限流 + dry-run 模拟 |
+| 布局预设与指令片段库 | `apps/executor-desktop/src/renderer/components/WorkspaceLayoutPresetBar.tsx`、`src/renderer/local-agent/local-snippets-store.ts` | 一键切换工作区多栏布局预设与本地可复用指令片段管理 |
+
+## 内核托管、打包与网络回连
+
+- **内核托管（`executor-process.ts`）**：通过 `apps/executor-desktop/scripts/bundle-executor.sh` 将 `apps/executor-node` 打包为单文件，以 `ELECTRON_RUN_AS_NODE=1` 拉起；在线状态由子进程注册/心跳日志推断，停机走 8s 优雅等待与进程树兜底回收。
+- **回连模式（pull mode，ARCH-32/33）**：面向「公网中台 + 内网办公机」场景，打开设置页回连开关后自动向子进程注入 `EXECUTOR_PULL_MODE=true`，由执行器主动长轮询领取任务与控制命令，免去办公机公网入站配置。
+- **打包与自更新（`electron-builder.yml`、`updater.ts`）**：支持 Win NSIS（x64/arm64）、macOS dmg、Linux AppImage/deb；更新源优先 `AUTOUPDATE_URL` 泛用源，默认回退 GitHub Releases，启动延迟检查且需用户确认安装。
 
 ## 常见改动场景
 
-- **新增设置项**：`config-store.ts` AppConfig 接口 + schema 默认值 → `ipc-handlers.ts` 校验 → renderer ConfigPage 表单；敏感项必须走掩码/加密通道。
-- **新增 IPC 通道**：`ipc-handlers.ts` 注册 handler + `preload/index.ts` 暴露；若涉及文件路径，必须复用 `path-domain.ts` 的 `checkPathWithinDomains()` 域校验（R13）。
-- **换更新源**：优先级逻辑在 `src/main/updater.ts resolveGenericFeedUrl()`；发布走 GitHub Releases（见 [发版流程](../../08-workflows/release-process.md)）。
-- **升级内置内核**：重跑 `npm run build:executor`；内核行为变更需同步 [executor-node 文档](../executor-node/README.md)。
+- **新增设置项**：更新 `config-store.ts` defaults 与类型 → `config-sanitize.ts` 消毒规则 → `ipc-handlers.ts` 校验 → `renderer/pages/settings/` 对应分区；敏感凭据必须走 `token-crypto.ts` 加密与掩码投影。
+- **新增 IPC 通道**：在对应分域注册 handler 并配置 `ipc-sender-guard.ts` 白名单 → 在 `preload/index.ts` 暴露；涉及本机路径必须过 `path-domain.ts` 域校验。
+- **升级内置执行内核**：执行 `npm run build:executor` 重新打包 `executor-node`；内核行为变更同步 [executor-node](../executor-node/README.md)。
 
 ## 相关文档
 
-- [IPC 通道白名单与安全收敛](ipc-and-security.md) —— 四段通道分区 / sender 闸 / token 掩码 / 路径域
-- [窗口与页面（desktop-surfaces）](desktop-surfaces.md) —— 6 tab / 独立工作台窗口 / 中台操作台
-- [Agent 子系统（执行器 Agent）](agent.md) —— 权限档位 / 沙箱工作区 / 硬闸门 / 循环 / 浏览器 / GUI / 打包 / 子进程
-- [离线本地 Agent 工作台](local-agent.md) —— 本地 provider 与中台 relay / 审批 / 撤销 / 会话
-- [executor-node](../executor-node/README.md) —— 被托管内核的完整文档
-- [执行器注册流程](../../04-flows/executor-registration.md) · [三种执行器对比](../executors-comparison.md)
+- [IPC 通道白名单与安全收敛](ipc-and-security.md)
+- [窗口与页面（desktop-surfaces）](desktop-surfaces.md) —— 8 视图架构、ModeSwitch、QuickAsk 与独立窗口
+- [Agent 子系统（执行器 Agent）](agent.md) · [离线本地 Agent 工作台](local-agent.md)
+- [executor-node](../executor-node/README.md) · [三种执行器对比](../executors-comparison.md)

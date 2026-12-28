@@ -1,81 +1,74 @@
 # 迁移机制（TypeORM Migrations）
 
-> 所属: docs/atlas/03-data · 最后核对: 2026-09-14 · 对应代码: apps/admin-api/src/migrations/ · apps/admin-api/src/data-source.ts
+> 所属: docs/atlas/03-data · 最后核对: 2026-12-28 · 对应代码: apps/admin-api/src/migrations/ · apps/admin-api/src/data-source.ts · apps/admin-api/src/main.ts · apps/admin-api/src/common/utils/migration-runner.util.ts
 
 ## 目录与命名
 
-<!-- PK-25（DEEP_REVIEW 0ef3bbe）：数字与"当前最新"标记以代码库实际为准，不写死硬编码版本号 -->
-- 目录：`apps/admin-api/src/migrations/`，当前 **323 个迁移文件**，末个为 `1790000000384-AddDeploymentRollouts`（另有 `migrations.spec.ts` 与 `__tests__/`；数量与首尾由 `scripts/check-atlas-counts.mjs` 守护）。
-- 命名：`<13位毫秒时间戳>-<PascalCase名称>.ts`，如 `1790000000008-AddTaskProjectId.ts`。TypeORM（0.3.x）按类名末尾 13 位 timestamp 排序执行，类名必须形如 `AddTaskProjectId1790000000008`。
-- 时间戳分两代：`17174731426xx` 系列（InitialSchema 时期，17 个）与 `178xx…/179xx…` 系列（后续演进），连续编号，无重复（有 spec 守卫，见下）。
+<!-- PK-25（DEEP_REVIEW 0ef3bbe）：数字与首尾迁移以代码库实际与守卫输出为准 -->
+- 目录：`apps/admin-api/src/migrations/`，当前 **391 个迁移文件**，首个为 `1717473142678-InitialSchema`，末个为 `1790000000452-AddAutomationRules`（另有 `migrations.spec.ts` 与 `__tests__/`；数量与首尾由 `scripts/check-atlas-counts.mjs`、`scripts/check-migrations.mjs` 联合守护）。
+- 命名：`<13位毫秒时间戳>-<PascalCase名称>.ts`，如 `1790000000008-AddTaskProjectId.ts`。TypeORM（`^1.1.4`）按类名末尾 13 位 timestamp 排序执行，类名必须形如 `AddTaskProjectId1790000000008`。
+- 时间戳分两代：`17174731426xx` 系列（InitialSchema 时期，17 个）与 `178xx…/179xx…` 系列（后续演进），连续递增、无重复（由 `migrations.spec.ts` 与 `scripts/check-migrations.mjs` 双重拦阻）。
 
 ## 生成与执行（package.json scripts，已核实）
 
-apps/admin-api 下：
+`apps/admin-api` 下：
 
 ```bash
-npm run migration:run       # 执行未应用迁移（生产部署用）
-npm run migration:revert    # 回滚最近一个迁移
+npm run migration:run       # 带 pg_advisory_lock 执行未应用迁移（生产/本地开发用）
+npm run migration:revert    # 带锁回滚最近一个迁移
 npm run migration:generate src/migrations/MyName   # 从实体 diff 生成迁移
 # 底层共用：
 npm run typeorm             # ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli
 ```
 
-三条 migration 命令均带 `-d src/data-source.ts`，走 **CLI 专用 DataSource**（`src/data-source.ts`）：
+- **CLI 迁移路径**（`apps/admin-api/src/data-source.ts` + `apps/admin-api/src/migration-lock-cli.ts`）：连接参数经 `apps/admin-api/src/config/env.ts` 的 `getEnvVar()` 收口读取（不经 Nest DI/ConfigModule）：`DB_HOST`（默认 `localhost`）、`DB_PORT`（默认 `5432`）、`DB_USERNAME`（默认 `autoflow`）、`DB_PASSWORD`、`DB_DATABASE`（默认 `autoflow`）、`NODE_ENV`。实体 glob `src/modules/**/*.entity{.ts,.js}`；迁移 glob `src/migrations/*{.ts,.js}`；`synchronize: false`；`migrationsTransactionMode: "each"`（TypeORM 1.x 默认 `"all"` 不允许单个迁移声明 `transaction = false`，显式切回 `"each"` 以兼容 `CONCURRENTLY` 索引与事务外 DDL）。
+- **运行面启动路径**（`apps/admin-api/src/config/configuration.ts` → `buildTypeOrmDataSourceOptions()` + `apps/admin-api/src/main.ts`）：
+  - **`migrationsRun: false`（恒关闭）**：不再让 TypeORM 在 `TypeOrmModule` 初始化时无锁自动跑迁移（HA 多副本并发 boot 会引发 `migrations` 表竞窗与 DDL 冲突）。
+  - **带锁自举**：非 `development` 环境下，`apps/admin-api/src/main.ts` 的 `runBootstrapMigrations()` 在 `NestFactory.create()` **之前**创建独立 bootstrap `DataSource`，调用 `runMigrationsWithAdvisoryLock()`（`apps/admin-api/src/common/utils/migration-runner.util.ts`）通过 PostgreSQL `pg_advisory_lock` 串行跑完 pending 迁移并释放锁，再释放临时连接进入应用启动；`development` 环境沿用不自动迁移策略，需显式运行 `npm run migration:run`（同键加锁）。
+  - `synchronize` 恒为 `false`；`DB_READ_REPLICA_URL` 非空时启用读写分离（SELECT 走 replica，迁移恒走 master）。环境变量全表见 [06-infra/env-vars.md](../06-infra/env-vars.md)。
 
-- 连接参数经 `src/config/env.ts` 的 `getEnvVar()` 收口读取（不经 Nest DI/ConfigModule）：`DB_HOST`（默认 localhost）、`DB_PORT`（默认 5432）、`DB_USERNAME`（默认 autoflow）、`DB_PASSWORD`、`DB_DATABASE`（默认 autoflow）、`NODE_ENV`（控制日志级别）。
-- 实体 glob `src/modules/**/*.entity{.ts,.js}`（**模块根直放的实体也能加载**，如 `project/project.entity.ts`、`executor-package/executor-package.entity.ts`）；迁移 glob `src/migrations/*{.ts,.js}`。
-- `synchronize: false`——schema 只能靠迁移演进。
+## 迁移守卫链（静态 + 单测 + 真库）
 
-运行面（App 启动）另有一套 `TypeOrmModule.forRootAsync` → `buildTypeOrmDataSourceOptions()`（`src/config/configuration.ts`）：`migrationsRun: NODE_ENV !== "development"`（**非 dev 启动时自动执行迁移**）、`synchronize` 由显式开关 `DB_SYNCHRONIZE` 收口（默认关闭）、`DB_READ_REPLICA_URL` 非空时启用读写分离（SELECT 走 replica，迁移恒走 master）。环境变量全表见 [06-infra](../06-infra/README.md)。
+除 `apps/admin-api/src/migrations/migrations.spec.ts` 外，仓库已建立完整的离线与 CI 迁移守卫链（均已接入 `npm run test:guards` 与 `.github/workflows/ci.yml`）：
 
-## migrations.spec.ts 的作用（DB-005 回归防护）
-
-`src/migrations/migrations.spec.ts` 在单测中守护迁移目录的健全性：
-
-1. 不存在重复 timestamp（重复时 TypeORM 退化为文件名字母序，跨平台不可靠）；
-2. 每个迁移类名后缀 timestamp 与文件名一致；
-3. timestamp 按文件名排序严格递增（执行顺序确定）；
-4. 抽查代表性迁移（`AddTaskExecutorId`、`AddExecutionExitCode`、`AddAppDeploymentsInFlightUniqueIndex`、`AddExecutionLogLineLevel` 等）可被 TypeORM 解析且幂等（up `IF NOT EXISTS` / down `IF EXISTS`）。
-
-该文件被迁移 glob 一并 require，因此内部做了环境自检（仅当自身是被执行的测试文件时才注册用例），避免 `migration:run` / e2e worker 误触发。
+| 守卫 | 校验内容 |
+|---|---|
+| `apps/admin-api/src/migrations/migrations.spec.ts` | 无重复 timestamp、类名后缀与文件名严格一致、按文件名排序严格递增、代表性迁移可解析且幂等（内部做运行环境自检，避免 `migration:run` require 时误触发） |
+| `scripts/check-migrations.mjs` | 校验迁移时间戳唯一性、`docs/PLAN-CLAIMS.md` 分配表注册状态，防多分支并发撞号 |
+| `scripts/check-migration-symmetry.mjs` | `up()` / `down()` 对称性棘轮：`up()` 创建的可逆对象（表/索引/列/类型/函数/触发器）须在 `down()` 有对应 `DROP`、`CONCURRENTLY` 两边一致、纯数据迁移或不可逆 `down()` 显式登记，存量由 `scripts/migration-symmetry-baseline.json` 棘轮收紧 |
+| `scripts/check-enum-drift.mjs` | TypeScript 枚举值 ⊆ PostgreSQL 迁移 DDL 枚举值，防实体加了枚举值却漏写 `ALTER TYPE ... ADD VALUE` |
+| `scripts/check-index-drift.mjs` | 实体 `@Index` 声明 ⊆ 迁移 DDL 索引定义，防实体索引未落进迁移文件 |
+| CI `admin-api-migrations` job | 真实 PostgreSQL 16 空库跑全链 **391 个迁移** + 二跑幂等断言 + `revert` 演练与副作用检查（`schedule` 轮追加实体/迁移全量漂移检查） |
 
 ## 数量与关键节点（分期代表）
 
+当前全量 **391 个迁移**（以 `ls apps/admin-api/src/migrations/*.ts | grep -v '\.spec\.ts$' | wc -l` 与 `node scripts/check-atlas-counts.mjs` 为准），关键演进节点：
+
 | 时期 | 代表迁移 | 内容 |
 |---|---|---|
-| 初始 | `1717473142678-InitialSchema` | 建 7 张核心表：`users`、`tasks`、`task_executions`、`execution_log_lines`、`executors`、`audit_logs`、`system_configs`（无 FK） |
-| 早期补强 | `1717473142679-TaskExecutionForeignKey` | task 域唯一 DB FK：`task_executions.taskId → tasks.id` ON DELETE CASCADE（taskId varchar→uuid） |
-| 早期补强 | `1717473142682/2683/2684/2691/2694` | executor token hash、性能索引、application 字段与 task_versions 索引、缺失唯一/复合索引、`executor_packages` 建表 |
-| 软删 | `1717473142700-AddTaskSoftDelete` | `tasks.deletedAt`（DB-001） |
-| 中期 | `1788274394054/4055`、`1788369816718`、`1788581485026` | executor 版本列重命名、`app_deployments` 建表、`tasks.executorId` pinning（R6） |
-| 可观测 | `1788800000000`、`1788900000000`、`1789300000000` | `task_executions.exitCode`、`executors.deadLetterCount`、日志行 `level` 列 |
-| 任务能力 | `1789200000000`、`1789400000000`、`1789500000000/0001`、`1789800000000` | 维护窗口、runbook、超时策略、任务级 secrets（SEC-02）、`task_templates` 建表+官方 seed |
-| 架构级 | `1789900000002-PartitionExecutionLogLines` | **日志表按日 RANGE 分区**：PK 改 `(id, createdAt)`、存量在线搬迁、legacy 表保留回退 |
-| 事件/审批 | `1789900000000`、`1790000000003/0012/0013` | 事件订阅、event outbox + 租约 + 死信 |
-| 多租户 AUTH-01 | `1790000000007` ~ `1790000000015` | `projects`、task/executor/package 加 `projectId`、`project_members` |
-| 审计加固 | `1790000000006-AuditLogsAppendOnlyGuard` | `audit_logs` append-only 触发器（SEC-10） |
-| OIDC SSO | `1790000000016-AddUsersOidcSub`（AUTH-04，已随 v1.3.0 发布） | `users` 加 `oidcSub` 可空列 + 唯一部分索引——IdP sub 稳定身份绑定；存量行不回填，本地登录路径零变化 |
-| 会话撤销 | `1790000000017-AddUserSessionVersion` | `users` 加 `sessionVersion` INTEGER NOT NULL DEFAULT 0（WIKI-AUTH-REVOC）——用户级会话版本，logout/改密原子 +1，access token 的 `ver` claim 失配即在途令牌 401；存量旧行取 0、无 ver 的旧令牌兼容放行 |
-| 配置历史强化 | `1790000000018-AddConfigHistoryMetadata`（原登记 1790000000016，因与已发布的 AUTH-04 迁移撞号于 2026-09-13 重编号，内容零变化） | `config_history` 加 `valueType`/`isSecret` 两可空列（WIKI-OPT-2）——历史行元数据快照，回滚恢复类型/敏感标记 + 读面行级掩码；NULL=元数据不可知零破坏升级 |
-| 执行器 pull 派发 | `1790000000019-AddExecutorDispatchMode`（ARCH-32） | `executors` 加 `dispatchMode` varchar(16) NOT NULL DEFAULT 'push'（幂等 IF [NOT] EXISTS）——pull 模式执行器 register 上报时写 'pull' |
-| enum 补值 | `1790000000020-AddCoverEarlyAndCancelledEnumValues`（PK-01/DR-FIX-ALL） | PG enum 与 TS 枚举对齐：`task_blockstrategy_enum` 补 `cover_early`、`execution_status_enum` 补 `cancelled`（均 `ADD VALUE IF NOT EXISTS` 幂等）；PG 不支持删 enum 值，down 为 no-op |
-| task_versions 唯一约束 | `1790000000021-AddTaskVersionsUniqueIndex`（PK-11/DR-FIX-ALL） | `task_versions` 补 (taskId, version) 唯一索引 `ux_task_versions_taskId_version`——并发 saveVersion 的 MAX+1 竞态可产生重复版本行；存量重复行先按 (createdAt, id) 确定性去重（ROW_NUMBER 先例 1789000000000，无重复时 no-op），顺带回收被唯一索引覆盖的旧非唯一索引 `idx_task_versions_taskId_version` |
-| audit/refresh 查询面索引 | `1790000000022-AddAuditAndRefreshTokenQueryIndexes`（PK-16/DR-FIX-ALL） | `audit_logs(action, createdAt)` 复合索引（过滤+排序一索两用）+ `refresh_tokens(userId)`、`refresh_tokens(expiresAt)` 两个普通索引（会话列表查询与过期清理免全表扫）；幂等 `CREATE/DROP INDEX IF [NOT] EXISTS` |
-| config_history.userId 类型对齐 | `1790000000023-AlterConfigHistoryUserIdToInteger`（**当前最新**；PK-21/DR-FIX-ALL） | `config_history."userId"` 由 VARCHAR `ALTER` 为 INTEGER（`USING "userId"::integer`），对齐全库其余 userId（users.id/audit_logs/project_members/api_keys/refresh_tokens 均 integer）；写面自始即 `String(user.id)` 数字串/NULL，可安全转换；实体 `userId: number \| null` 同步；down 回退 VARCHAR `::text` |
-
-完整清单以 `ls apps/admin-api/src/migrations` 为准（68 个）。
+| 初始 | `1717473142678-InitialSchema` | 建 7 张核心表：`users`、`tasks`、`task_executions`、`execution_log_lines`、`executors`、`audit_logs`、`system_configs` |
+| 早期补强 | `1717473142679-TaskExecutionForeignKey` ～ `1717473142700` | `task_executions → tasks` 级联 FK、executor token hash、`executor_packages`、`tasks.deletedAt` 软删 |
+| 中期与可观测 | `1788274394054` ～ `1789800000000` | `app_deployments`、`tasks.executorId` pinning、exitCode / deadLetterCount / 日志 `level`、维护窗口、任务级 secrets、`task_templates` |
+| 分区与事件 | `1789900000000` ～ `1790000000015` | `execution_log_lines` 按日 RANGE 分区、事件订阅与 outbox 租约/死信、`audit_logs` append-only 触发器、`projects` 多租户 |
+| 身份与协议基础 | `1790000000016` ～ `1790000000023` | OIDC `oidcSub`、`sessionVersion` 会话撤销、`config_history` 元数据、pull 派发、`task_versions` 唯一索引、`config_history.userId` 整型对齐 |
+| SOP / Agent / 能力 | `1790000000024` ～ `1790000000205` | SOP 版本/指派/澄清、Agent 会话/步骤/事件/工具调用/审批、能力与激活台账、执行器-用户绑定、广播与列表性能索引 |
+| 数字员工与外部集成 | `1790000000206` ～ `1790000000384` | 数字员工工位/目标/委派/圆桌、个人节点配对、A2A 任务句柄与回调（`a2a_task` 等）、用户加密凭据库、OAuth `app_authorizations`、SCIM 2.0、部署灰度 `deployment_rollouts` |
+| 审批治理与企业安全 | `1790000000385` ～ `1790000000444` | 统一审批中心/自动放行/SLA 升级/委托/IM 审批卡片、声明式权限规则引擎、沙箱策略、双向护栏与证据包 |
+| 自治与多渠道闭环 | `1790000000445` ～ `1790000000452-AddAutomationRules` | 外部源自动排查与漂移对账（445）、自主目标续航（446）、IMAP 认证邮件触发（447）、IM 战情室绑定与审批卡片（448）、员工 24×7 排班交接（449）、LLM 凭据池（450）、SOP 配方模板（451）、声明式事件自动化规则（452，当前最新） |
 
 ## 常见改动场景：怎么加一个迁移
 
-以"给 tasks 加一列"为例：
+以「给 `tasks` 加一列」为例：
 
-1. **改实体**：`task.entity.ts` 加 `@Column(...)`。
-2. **写迁移**：新建 `src/migrations/<当前毫秒时间戳>-AddTaskXxx.ts`：
-   - 类名 = `AddTaskXxx<timestamp>`，实现 `up/down`（generate 生成的骨架已满足命名）；
-   - **建议幂等**：`ADD COLUMN IF NOT EXISTS` / `DROP COLUMN IF EXISTS` / `CREATE INDEX IF NOT EXISTS`（存量脏数据先去重再建唯一索引，参考 `1789000000000` 在途部署唯一索引的 `ROW_NUMBER()` 去重先例）；
-   - timestamp 取"当前毫秒"，**不得与现有重复、必须严格递增**（`migrations.spec.ts` 会拦）。
-3. **验证**：`npm run typecheck` + `npm run test`（含 migrations.spec）；本地库 `npm run migration:run` 后 `npm run migration:revert` 验证 down。
-4. **同步文档**：更新 [03-data/README.md](README.md) 索引与对应实体篇的"最后核对"日期。
+1. **登记时间戳**：查看当前最大号（`node scripts/check-migrations.mjs`），在 `docs/PLAN-CLAIMS.md` 的迁移时间戳分配表登记下一个连续号（当前最大 `452`）。
+2. **改实体**：在对应 `*.entity.ts` 加 `@Column(...)`（若涉及新枚举或索引，同步遵循 `check-enum-drift` / `check-index-drift` 约束）。
+3. **写迁移**：新建 `apps/admin-api/src/migrations/<13位时间戳>-AddTaskXxx.ts`：
+   - 类名 = `AddTaskXxx<timestamp>`，同时实现对称的 `up()` / `down()`（满足 `scripts/check-migration-symmetry.mjs`）；
+   - **建议幂等**：`ADD COLUMN IF NOT EXISTS` / `DROP COLUMN IF EXISTS` / `CREATE INDEX IF NOT EXISTS`；使用 `CONCURRENTLY` 时须在类上声明 `transaction = false` 且 `up`/`down` 保持一致；
+   - `created_by` / `userId` 等外键列类型须严格对齐 `users.id`（`integer`，绝不用 `uuid`）。
+4. **验证**：
+   - 本地 `make check` + `npm run check:migrations && npm run check:migration-symmetry && npm run check:enum-drift && npm run check:index-drift`；
+   - 本地库执行 `npm run migration:run`（二跑验证幂等）后 `npm run migration:revert` 验证 `down()`。
+5. **同步文档**：更新 [03-data/README.md](README.md) 迁移演进表与 [01-apps/admin-api/README.md](../01-apps/admin-api/README.md) 的迁移数与末个迁移名（受 `scripts/check-atlas-counts.mjs` 守护）。
 
-注意：不要用 `DB_SYNCHRONIZE=true` 代替迁移（那是运行面逃生口，schema 漂移会让 generate 失真）；迁移里不要 import 业务 service（CLI 引导路径无 IoC 容器）。
+注意：切勿用 `synchronize: true` 代替迁移；迁移文件中不得 import Nest 业务 service（CLI 与 bootstrap 路径无 IoC 容器）。

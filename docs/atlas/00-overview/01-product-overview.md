@@ -1,104 +1,105 @@
 # 产品定位与能力地图
 
-> 所属: docs/atlas/00-overview · 最后核对: 2026-12-10 · 对应代码: README.md、docs/POSITIONING.md、docs/plan/digital-employee-program.md
+> 所属: docs/atlas/00-overview · 最后核对: 2026-12-28 · 对应代码: README.md、docs/POSITIONING.md、apps/admin-api/src/modules/、apps/executor-desktop/src/
 
 ## 一句话定位
 
-AutoCodeFlow 是**跑在网络内的自动化调度中台，其上叠加数字员工层**：定时脚本、桌面操作、SOP 和受治理的 AI 员工共用同一套执行与审计底座。自动化底座是稳定主线；数字员工层是同一套运行时上的 Preview 增值层（中台 + Web，客户端未交付）。
+AutoCodeFlow 是**跑在内网或私有化环境中的企业级自动化调度中台与受治理数字员工平台**：定时脚本、应用部署、SOP（标准作业程序）、AI Agent 会话与数字员工共用同一套执行器底座、审批治理面、策略引擎与审计账本。自动化底座、SOP 主线与企业数字员工层（含桌面端个人节点与原生员工界面）均已落地同一运行时。
 
 ## 能力地图
 
-标注口径：`已落地` = 当前代码可用；`部分` = 有真实能力但未接通全链；`计划中` = 尚未交付。**先看自动化底座，再看数字员工层（Preview）。**
+标注口径：`已落地` = 当前代码可用并具备中台/双端入口；`部分` = 核心引擎与接口已落地，部分外部生态或跨环境联动按部署按需启用。
 
 ```text
-┌─ 调度与任务（已落地，稳定底座）─────────────────────────────┐
-│ 任务 CRUD / Cron 调度 / 手动触发 / 启停 / 任务模板          │
-│ 重试策略 / 超时策略 / 任务依赖 / 失败链路追踪               │
-└──────────────────────────────────────────────────────────┘
-┌─ 执行侧（已落地，稳定底座）─────────────────────────────────┐
-│ Node.js / Python / Electron桌面 三种执行器                 │
-│ 自动注册 + 心跳保活 + 并发控制                              │
-│ Glue 脚本动态下发执行                                       │
-└──────────────────────────────────────────────────────────┘
-┌─ SOP 执行主线（已落地，业务 + 技术共用）────────────────────┐
-│ 【已落地】SOP 链：草稿 → 四眼发布 → 指派 → 桌面真实执行 → 澄清 → 机器验收 → 受控修订 │
-│ 【部分】工作台会话 → SOP 指派直连未接通，发布/指派仍走 SOP 主线       │
-└──────────────────────────────────────────────────────────┘
-┌─ 治理与能力面 ──────────────────────────────────────────────┐
-│ 【已落地】能力注册表：/capabilities CRUD + resolve + dump 三栏披露      │
-│ 【已落地】Scope 链：项目层/个人层合并解析、逐字段规则、dump 来源披露     │
-│ 【部分】IM 前置：sender→用户绑定验签、prompt injection 扫描、intake 编排 │
-│         真实 IM Gateway adapter（回调/加解密/challenge）计划中          │
-│ 【部分】离线 Agent：桌面离线工作台 + 本地 provider 已落地；              │
-│         企业真实 provider 端到端尚未在本仓验收                         │
-└──────────────────────────────────────────────────────────┘
-┌─ 支撑设施（已落地）─────────────────────────────────────────┐
-│ 私有 npm(Verdaccio) / PyPI 仓库 → 任务可装内部依赖          │
-│ 执行产物(Artifacts) 上传与下载                              │
-│ 通知渠道: 企微 / 钉钉 / Slack Webhook / SMTP 邮件          │
-│ Prometheus 指标 + 健康检查 + 审计日志                       │
-└──────────────────────────────────────────────────────────┘
-┌─ 数字员工层（Preview，组织治理层）───────────────────────────┐
-│ 【已落地】员工 + 不可变版本（岗位/人格/能力集/记忆与审批策略）→ 发布/归档 │
-│ 【已落地】按用户授权（只能收窄岗位）、单条/批量授权与撤销、到期失效      │
-│ 【已落地】类型化配额（日运行/月运行/最大并发）、使用统计与 CSV 导出      │
-│ 【已落地】私人记忆（SQL 层隔离）+ 管理员审批的团队记忆升格              │
-│ 【已落地】定时运行可见性/启停/立即运行、离职治理、CSV 批量建号、节点生命周期 │
-│ 【已落地】逐次求值审计 (员工, 主体, 能力)；员工会话工具面 = 只读 + notify.send │
-│ 【部分】role/task 记忆域、task_board、资源锁、三层配额计量              │
-│ 【计划中】员工主动性、员工间 handoff、跨员工转交                         │
-│ 【未交付】客户端员工：设备绑定 / personal 节点自动注册 / 本地能力 / 原生员工列表 │
-└──────────────────────────────────────────────────────────┘
-┌─ 业务工作台（部分，SOP 前台）───────────────────────────────┐
-│ 【已落地】方案卡 → SOP 草稿 → 四眼发布 → 指派 → 留证          │
-│ 【部分】工作台会话 → SOP 指派直连未接通                       │
-└──────────────────────────────────────────────────────────┘
-┌─ 员工工作台（Preview）───────────────────────────────────────┐
-│ 【已落地】我的员工、发现员工/申请/撤回、收藏、员工对话、私人记忆抽屉     │
-│ 【已落地】团队记忆 tab、待审批收件箱                           │
-└──────────────────────────────────────────────────────────┘
-┌─ 生态入口 ──────────────────────────────────────────────────┐
-│ admin-web 管理台 + 业务工作台 / acf CLI / MCP Server(AI Agent)│
-│ Python SDK(autoflow-sdk) / Node SDK(@autocodeflow/sdk)     │
-│ AI 辅助(OpenAI/Ollama/Qwen): 失败分析 + 排程建议 + 健康检查 │
-└──────────────────────────────────────────────────────────┘
+┌─ 调度与任务（已落地，稳定底座）──────────────────────────────────────┐
+│ 任务 CRUD / Cron 调度 / 手动触发 / 启停 / 批量操作 / 任务模板         │
+│ 重试与超时策略 / 失败分支依赖 DAG / 维护窗口与发布冻结 / 漏跑补偿     │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ 执行侧与运行时安全（已落地）────────────────────────────────────────┐
+│ Node.js / Python / Electron 桌面三种执行器（push + pull 零入站回连）  │
+│ 稳定设备指纹注册 + 心跳保活（协议 v9：taskSandbox 三态与 attemptSeq） │
+│ 双端运维面：/metrics /diagnostics /drain /config/effective /gc-workdir│
+│           /probe-egress /sandbox/self-test /telemetry/runtime        │
+│ bwrap 隔离沙箱策略（sandbox-policy）+ 出站防火墙 + 流式密钥脱敏       │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ SOP 执行主线与编排图（已落地）──────────────────────────────────────┐
+│ SOP 契约：草稿 / 视频转 SOP → 四眼发布 → 指派 → 桌面/无头执行 → 验收  │
+│ 编排图（orchestration）：显式 DAG 图/节点/边、run/node_run、跨 run 追踪│
+│ 业务工作台：方案卡、实时会话画布、参数化预设、团队指令片段库          │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ 数字员工与客户端工位（已落地，中台 + Web + 桌面三端贯通）────────────┐
+│ 员工与不可变版本、按人授权收窄、三层配额、成本归因与预算分配          │
+│ 私人记忆（SQL 隔离）+ 团队记忆审批升格 + 记忆治理（冲突合并/归档）    │
+│ 主动性与协作：跨员工委派（employee-delegation）、值守职责（employee-  │
+│   duty）、受控自进化（employee-evolution）、多员工圆桌（employee-     │
+│   roundtable）、入职灰度影子演练（employee-shadow）、目标/里程碑/简报 │
+│ 客户端员工（executor-desktop）：personal-node 自动绑定与心跳、原生    │
+│   员工模式与独立会话窗、本地文件/目录受控授权、离线本地 Agent 工作台  │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ 多协议 LLM 网关与知识库 RAG（已落地）───────────────────────────────┐
+│ 多协议 LLM 网关：OpenAI 兼容 /v1 + Anthropic 桥接、凭据池与故障切换   │
+│ 受治理虚拟模型预设、多作用域预算护栏（quota-guardrails）、成本归因    │
+│ 知识库 RAG：文档 ACL/版本、分块检索与编号引用、忠实度校验、外部分享、 │
+│   网页采集定时同步、新鲜度观察与近重复检测（kb-watch / doc-review）   │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ 企业治理、审批与 24×7 值守运维（已落地）────────────────────────────┐
+│ 统一审批中心（approval-center）：自动放行策略、SLA 分级升级、外出委托 │
+│ 安全治理：声明式权限规则与模拟器（permission-rules）、内容安全护栏    │
+│   （guardrails）、爆炸半径模拟、策略溯源、合规巡检、证据包与法律保留  │
+│ 24×7 值守：值班表与交接单（oncall / shift-handover）、事故作战室      │
+│   （incident-war-room / postmortems）、运行手册包（runbook-packs）、  │
+│   声明式自动化规则与告警风暴抑制（automation-rules）、定时运维简报    │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ 多通道接入与开放协议（已落地）──────────────────────────────────────┐
+│ IM 战情室（im-warroom / approval-im / im-identity）：防抖缓冲、审批卡 │
+│ 入站触发：认证邮件 IMAP 触发（inbound-email）、Webhook/事件主题总线   │
+│ A2A 协议（a2a + loop-guard）：Agent Card 发现、入站委派、回调与防环   │
+│ 受控虚拟 MCP Hub（mcp-hub / mcp-client）：统一代理、SSRF 闸与漂移监测 │
+│ 私有 npm(Verdaccio) / PyPI 仓库 + 产物存储 + Prometheus/OTel 追踪     │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ 生态入口（已落地）──────────────────────────────────────────────────┐
+│ admin-web（100 页面） / executor-desktop（三模桌面端）                │
+│ acf CLI（145 子命令） / MCP Server（100 工具 + 7 Prompts + 5 Resources）│
+│ Python SDK（autoflow-sdk） / Node SDK（@autocodeflow/sdk）            │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 目标用户与典型场景
 
-- **运维 / 自动化工程师（主用户）**：把重复脚本变成有调度、有告警、有审计的正式任务；定义并发布 SOP，管理执行器。
-- **开发团队**：通过"应用（Application）"分组隔离不同业务线的任务与执行器；用双 SDK / MCP 接入自动化。
-- **管理员 / 技术运营**：负责自托管与执行器；采用员工层时，定义员工与版本、按人授权与配额、管理节点、离职回收、读求值审计。
-- **业务人员 / 流程负责人**：在工作台提交目标、看确定性方案卡、跟审批、拿回带证据的产物（工作台直连部分）；采用员工层时，发现员工、申请开通、与员工对话、维护私人记忆（Preview）。不需要写 Cron、UUID 或 Glue 脚本。
-- **AI Agent**：通过 MCP Server 创建任务、触发执行、分析失败原因；同时在 SOP 链中作为真实桌面执行者。
+- **运维 / SRE / 自动化工程师**：把重复脚本与巡检沉淀为有调度、有重试、有维护窗口冻结与告警抑制的正式任务；利用运行手册包、值班表、事故作战室与双端执行器诊断/排空面实现 24×7 稳定运行。
+- **开发团队**：按项目（Project）与应用（Application）隔离业务线任务、依赖与部署；用双 SDK、`acf` CLI、A2A 协议或受控 MCP Hub 接入 CI/CD 与内部系统。
+- **平台管理员 / 安全合规负责人**：通过多协议 LLM 网关与凭据池统管模型成本与配额护栏；用统一审批中心、自动策略、权限规则模拟器、沙箱策略、出网白名单、SCIM 同步、授权复核与证据包满足企业治理。
+- **业务人员 / 流程负责人**：在 Web 工作台或桌面端原生数字员工模式（`apps/executor-desktop/src/renderer/employee/`）下直接向数字员工派活、审批敏感操作、复用知识库 RAG 与指令片段，无需接触 Cron 或脚本细节。
+- **AI Agent**：经 MCP Server（100 工具、分级访问策略与 `--doctor` 体检）或 A2A 协议读取 SOP/知识库、触发任务、诊断失败并参与多员工圆桌协作。
 
 ## 核心用户旅程
 
-1. **运维 / 自动化（稳定主线）**：管理员登录 admin-web → 创建应用 → 创建任务（选语言、写 Glue 脚本、配 Cron / 重试 / 超时）→ 执行器心跳领取任务 → 动态加载脚本与依赖（可从私有仓库安装）→ 执行并回调状态 / 日志 / 产物 → 用户在管理台看执行详情、对比历史。
-2. **业务人员（SOP 主线）**：在工作台提交目标 → 确定性方案卡（AI 建议仅展示、不进判定）→ 四眼审批 → SOP 草稿发布并指派 → 桌面 Agent 在真实桌面执行 → 时间线 + 产物留证。**边界**：工作台会话 → SOP 指派直连尚未接通，发布/指派经 SOP 主线完成。
-3. **数字员工（Preview）**：管理员创建员工 → 发布版本（岗位/人格 + 能力集 + 记忆策略）→ 按人授权 + 配额 → 业务用户在工作台「我的员工」开会话 → 工具按岗位 ∩ 授权 ∩ 会话求值 → `notify.send` 停在审批门 → 管理员批准后恰好发送一次 → 私人记忆与求值审计留痕；团队记忆需管理员审批升格。**边界**：客户端员工（设备绑定 / personal 节点 / 本地能力）尚未交付。
+1. **运维 / 自动化主线**：登录 `admin-web` 或 `acf` CLI → 创建项目与应用 → 定义任务（脚本/Git/Glue + Cron/依赖/重试/超时）或安装运行手册包 → 执行器（push 或 pull 回连）领取任务并在可选 `bwrap` 沙箱中执行 → 流式脱敏日志、产物与指标回传 → 异常触发值班路由、自动化规则或事故作战室。
+2. **SOP 与编排主线**：业务方在工作台提出目标（或视频转 SOP 生成草稿）→ 四眼审批发布 SOP 契约或组装编排图（`orchestration`）→ 指派给执行器 Agent / 桌面端执行 → 澄清交互、时间线留证与机器验收。
+3. **数字员工与个人工位主线**：管理员定义员工不可变版本（岗位人格、能力集、值守职责与审批策略）→ 经影子演练（`employee-shadow`）与评测集回归后发布并按人授权 → 员工在 `executor-desktop` 登录自动绑定 `personal-node`（`apps/executor-desktop/src/main/personal-node/`）→ 在原生员工模式或独立会话窗（`apps/executor-desktop/src/main/employee-window.ts`）直接对话，按需触发跨员工委派（`employee-delegation`）、多员工圆桌（`employee-roundtable`）、周期值守（`employee-duty`）或受控自进化提案（`employee-evolution`）→ 敏感动作落统一审批中心，记忆与求值审计全程留痕。
 
 ## 术语表
 
 | 术语 | 含义 | 详见 |
 |---|---|---|
-| Employee | 数字员工：组织的一等被治理实体（岗位 / 版本 / 授权 / 记忆） | [digital-employee-program.md](../../plan/digital-employee-program.md) |
+| Employee | 数字员工：具备版本、授权、配额、记忆、值守职责与协作关系的组织级一等实体 | [employee.md](../01-apps/admin-api/modules/employee.md) |
 | Employee version | 不可变发布版本：岗位人格 + 能力集 + 记忆/审批策略 | 同上 |
-| Grant | 员工 × 使用者的授权；只能收窄岗位能力，可带配额与有效期 | 同上 |
-| Workbench | 业务工作台：提交目标 / 方案卡 / 审批 / 会话；员工层入口为「我的员工」 | [workbench.md](../01-apps/admin-api/modules/workbench.md) |
-| Task | 一次可调度的任务定义（脚本 + 调度 + 策略） | [05-core-concepts.md](05-core-concepts.md) |
-| Execution | Task 的一次实际运行记录 | 同上 |
-| Executor | 执行器实例（node/python/desktop），注册后领任务 | [02-system-architecture.md](02-system-architecture.md) |
-| Application | 任务分组单元，权限与批量操作边界 | [05-core-concepts.md](05-core-concepts.md) |
-| Glue 脚本 | 任务运行时动态下发的 JS/Python 胶水代码 | [04-flows/task-lifecycle.md](../04-flows/task-lifecycle.md) |
-| Manifest | 脚本的依赖/入口声明，随任务下发 | [04-flows/task-lifecycle.md](../04-flows/task-lifecycle.md) |
-| Artifact | 执行产物文件，执行器上传、管理台下载 | [04-flows/execution-callback.md](../04-flows/execution-callback.md) |
-| Executor Package | 应用级安装包，由执行器下载安装 | [01-apps/admin-api/modules/executor-package.md](../01-apps/admin-api/modules/executor-package.md) |
+| Grant | 员工 × 主体的授权；只能收窄岗位能力，可带三层配额与有效期 | 同上 |
+| Personal Node | 桌面端绑定的个人工位节点（`personal-node`），承载设备指纹、心跳与受控本地能力 | [node.md](../01-apps/admin-api/modules/node.md) |
+| Workbench | 业务与 AI 工作台：目标提交、方案卡、实时会话画布与员工入口 | [workbench.md](../01-apps/admin-api/modules/workbench.md) |
+| SOP | 标准作业程序：带前置能力、约束与验收标准的声明式执行契约 | [sop-lifecycle.md](../04-flows/sop-lifecycle.md) |
+| Orchestration | 显式编排图：由图/节点/边组成的跨任务、跨员工协同运行模型 | [orchestration.md](../01-apps/admin-api/modules/orchestration.md) |
+| Task / Execution | 可调度的任务定义及其每次运行实例（状态机、日志、产物、耗时） | [05-core-concepts.md](05-core-concepts.md) |
+| Executor | 执行器实例（node / python / desktop），按协议 v9 注册、心跳、领任务与回调 | [02-system-architecture.md](02-system-architecture.md) |
+| Application / Project | 应用（部署与版本分组边界）与项目（多租户成员角色与资产隔离边界） | [05-core-concepts.md](05-core-concepts.md) |
+| Capability | 能力注册表中的统一技能/工具声明，支持版本化、安装订阅与激活审计 | [capability.md](../01-apps/admin-api/modules/capability.md) |
+| LLM Gateway | 控制面多协议模型网关（OpenAI `/v1` + Anthropic 桥接 + 凭据池与预算护栏） | [llm-gateway.md](../01-apps/admin-api/modules/llm-gateway.md) |
+| A2A | Agent-to-Agent 开放协作协议：Agent Card 发现、入站委派与回调 | [a2a-protocol.md](../05-interfaces/a2a-protocol.md) |
 
 ## 相关文档
 
 - 总体架构: [02-system-architecture.md](02-system-architecture.md)
 - 仓库目录: [03-repo-layout.md](03-repo-layout.md)
 - 产品定位（对外口径）: [POSITIONING.md](../../POSITIONING.md)
-- REST 接口（能力注册表 / 工作台 / IM 前置）: [rest-api.md](../05-interfaces/rest-api.md)
-- 业务工作台模块: [workbench.md](../01-apps/admin-api/modules/workbench.md)
+- REST 接口地图: [rest-api.md](../05-interfaces/rest-api.md)
+- 桌面端三模与窗口拓扑: [desktop-surfaces.md](../01-apps/executor-desktop/desktop-surfaces.md)

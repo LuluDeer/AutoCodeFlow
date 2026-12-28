@@ -1,5 +1,5 @@
 # 部署与 CI
-> 所属: docs/atlas/06-infra · 最后核对: 2026-12-22 · 对应代码: deploy.sh、.github/workflows/（共 10 个：ci.yml / release.yml / release-desktop.yml / release-please.yml / docs-site-deploy.yml / auto-label.yml / cost-monitor.yml / desktop-e2e.yml / readme-sync.yml / release-hygiene.yml）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-28 · 对应代码: deploy.sh、.github/workflows/（共 10 个：ci.yml / release.yml / release-desktop.yml / release-please.yml / docs-site-deploy.yml / auto-label.yml / cost-monitor.yml / desktop-e2e.yml / readme-sync.yml / release-hygiene.yml）
 
 ## 怎么部署（deploy.sh，2290 行）
 
@@ -54,8 +54,8 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 | Python | `executor-python-test`、`autoflow-sdk-python-test`、`python-packages-test`（autocodeflow-http/notify/db/ai matrix）、`registry-pypi-test`（均 py3.12） |
 | 桌面端 | `desktop-bundle-drift`（ncc 重打 bundle 与入库产物 diff，W-18）；`desktop-linux-bundle`（AppImage+deb，PR/手动）；`desktop-e2e-smoke`（Playwright _electron 8 例，windows，**每次 develop push**） |
 | Windows 基线 | `windows-node-tests`（executor-node/acf-cli/mcp-server matrix）、`windows-admin-web` |
-| E2E 全链 | `e2e-full`（ubuntu，入口口径 **51 例** Playwright = `e2e-full.spec.js` 48 + `e2e-python-executor.spec.js` 1 + `e2e-ui09-mobile.spec.js` 2，PG 15432/Redis 16379，`SKIP_DOCKER=1` 走 `scripts/e2e-full.sh`；逐文件点数见 [07-testing/e2e-testing.md](../07-testing/e2e-testing.md)）；`north-star-real-e2e`（真后端 + 真 PG + Playwright 校验北极星看板与生产启用路径）；`e2e-full-windows`（windows，PR/手动/schedule，预装 PG 服务 + portable Redis） |
-| 契约/杂项 | `check-migrations`（时间戳分配表 + 121 个静态守卫聚合）；`selftests-*`（行为自检按实测拆 5 组并行：arch31 / pull+qa05+compose / nginx-sse+oidc / race / 其余离线自检）；`private-registry-contract`（bug18 selftest `--dry-run`）；`docs-site-build`（DOC-09 sync-check 9 面 + VitePress build 死链 fail）；`api-types-drift`（重导 openapi.json / api-types.ts 并 git diff，见 [README 生成链](../05-interfaces/README.md)） |
+| E2E 全链 | `e2e-full`（ubuntu，入口口径 **52 例** Playwright = `e2e-full.spec.js` 48 + `e2e-python-executor.spec.js` 1 + `e2e-ui09-mobile.spec.js` 2 + `e2e-release-chain-fullstack.spec.js` 1，PG 15432/Redis 16379，`SKIP_DOCKER=1` 走 `scripts/e2e-full.sh`；逐文件点数见 [07-testing/e2e-testing.md](../07-testing/e2e-testing.md)）；`north-star-real-e2e`（真后端 + 真 PG + Playwright 校验北极星看板与生产启用路径）；`e2e-full-windows`（windows，PR/手动/schedule，预装 PG 服务 + portable Redis） |
+| 契约/杂项 | `check-migrations`（时间戳分配表 + **157 步**静态守卫聚合链 `scripts/guards-chain-steps.json`）；`selftests-*`（行为自检按实测拆 5 组并行：arch31 / pull+qa05+compose / nginx-sse+oidc / race / 其余离线自检）；`private-registry-contract`（bug18 selftest `--dry-run`）；`docs-site-build`（DOC-09 sync-check 9 面 + VitePress build 死链 fail）；`api-types-drift`（重导 openapi.json / api-types.ts 并 git diff，见 [README 生成链](../05-interfaces/README.md)） |
 
 ## 发版链（release.yml + release-please.yml + release-desktop.yml）
 

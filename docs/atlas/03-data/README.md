@@ -1,27 +1,29 @@
 # 数据层总览（03-data）
 
-> 所属: docs/atlas/03-data · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/data-source.ts · apps/admin-api/src/modules/*/entities/
+> 所属: docs/atlas/03-data · 最后核对: 2026-12-28 · 对应代码: apps/admin-api/src/data-source.ts · apps/admin-api/src/main.ts · apps/admin-api/src/config/configuration.ts · apps/admin-api/src/modules/*/entities/
 
 ## 一句话定位
 
-AutoCodeFlow 的持久层是 **PostgreSQL + TypeORM 0.3**：50 个实体分散在 admin-api 各模块（`apps/admin-api/src/modules/*/entities/*.entity.ts`，两个例外在模块根），schema 全部由 `apps/admin-api/src/migrations/` 演进，迁移数以 `node scripts/check-migrations.mjs` 为准（当前 **202** 个）。`synchronize` 恒关闭；Redis 仅承载 BullMQ 队列与缓存，不在本文档范围。
+AutoCodeFlow 的持久层是 **PostgreSQL 16 + TypeORM `^1.1.4`**（`apps/admin-api/package.json`）：全库 **279 个实体（`*.entity.ts`）**分散在 `apps/admin-api/src/modules/` 各模块（图谱 `entities/` 收编 **54 篇**核心实体详解，其余随模块文档与源码演进），schema 全部由 `apps/admin-api/src/migrations/` 演进，当前 **391 个迁移**（首 `1717473142678-InitialSchema`，尾 `1790000000452-AddAutomationRules`，数量与首尾由 `scripts/check-atlas-counts.mjs` 与 `scripts/check-migrations.mjs` 双重守护）。`synchronize` 与 `migrationsRun` 均恒关闭；Redis 仅承载 BullMQ 队列、分布式锁与缓存，不在本文档范围。
 
 ## 近期迁移演进
 
-按时间倒序取最近几个；完整定义与 down 逻辑见 `apps/admin-api/src/migrations/`。
+按时间倒序取最近 8 个迁移；完整 391 个定义与 `down()` 逻辑见 `apps/admin-api/src/migrations/`。
 
 | 迁移 | 内容 |
 |---|---|
-| `1790000000205-FixOfficialLogCleanupRealpath` | 官方 `log_cleanup` 模板的路径归一修复（macOS `/var` → `/private/var` 下删除判定恒 false）；data-only，无 DDL |
-| `1790000000204-AddAppDeploymentExecutorIndex` | `app_deployments ("executorId", "applicationId")` 复合索引，修复非管理员列表可见性整表扫 |
-| `1790000000203-AddAuditUsernameTrigramIndex` | `audit_logs.username` 的 `gin_trgm_ops` 索引，让自由文本 `ILIKE '%x%'` 走索引 |
-| `1790000000202-AddBroadcastTargetIds` | 执行行新增 `broadcastTargetIds`，承载广播扇出目标集合；可空、零回填 |
-| `1790000000201-AddExecutionListIndexes` | `task_executions ("taskId","startTime")` + `tasks` 的 `gin_trgm_ops` 索引 |
-| `1790000000200-CreateExecutorUserBindings` | `executor_user_bindings` 执行器-用户多对多绑定 |
+| `1790000000452-AddAutomationRules` | 声明式事件自动化规则表 `automation_event_rules` 与只追加评估账本 `automation_rule_evaluations`（含告警风暴去重/冷却/小时限流） |
+| `1790000000451-AddSopRecipeTemplates` | 可组合运维流水线配方模板表 `sop_recipe_templates`（串联 SOP、KB、数字员工会诊、Webhook 与审批门） |
+| `1790000000450-AddLlmCredentialPool` | LLM Provider 多账号凭据池表 `llm_provider_pool_keys`（AES-256-GCM 密文、订阅层级、RPM/TPM 与日预算、熔断与亲和路由） |
+| `1790000000449-AddEmployeeShiftRosters` | 数字员工 24×7 排班表 `employee_shift_rosters` 与脱敏交接简报表 `employee_shift_handoff_briefs` |
+| `1790000000448-AddImWarRoomBindings` | IM 战情室通道防抖绑定表 `im_warroom_channel_bindings` 与交互式审批卡片动作账本 `im_warroom_card_actions`（`action_nonce` 唯一防重放） |
+| `1790000000447-AddInboundEmailTriggers` | 入站认证邮件（IMAP）触发器表 `inbound_email_triggers` 与去重投递流水 `inbound_email_deliveries`（单调 UID 高水位） |
+| `1790000000446-AddGoalControllerFields` | 为 `agent_session_goals` 追加自主续航、墙钟截止、人工微调 `pending_nudge` 与关联员工目标字段 |
+| `1790000000445-AddSourceInvestigations` | 外部工单/告警源自动排查与事实漂移对账表 `source_investigation_runs` 与只追加回写账本 `source_writeback_logs` |
 
 ## 数据库与连接配置（以代码为准）
 
-**CLI 迁移路径**（`src/data-source.ts`，`npm run migration:*` 均走它）：
+**CLI 迁移路径**（`apps/admin-api/src/data-source.ts` + `apps/admin-api/src/migration-lock-cli.ts`，`npm run migration:*` 走它）：
 
 | 配置项 | 环境变量 | 默认值 |
 |---|---|---|
@@ -30,15 +32,20 @@ AutoCodeFlow 的持久层是 **PostgreSQL + TypeORM 0.3**：50 个实体分散�
 | username | `DB_USERNAME` | `autoflow` |
 | password | `DB_PASSWORD` | （空） |
 | database | `DB_DATABASE` | `autoflow` |
-| 日志级别 | `NODE_ENV` | 非 production 打印 query+error |
+| 日志级别 | `NODE_ENV` | `development` 打印 query+error |
 
-实体 glob：`src/modules/**/*.entity{.ts,.js}`（覆盖模块根直放的 `project/project.entity.ts` 与 `executor-package/executor-package.entity.ts`）；迁移 glob：`src/migrations/*{.ts,.js}`；`synchronize: false`。
+实体 glob：`src/modules/**/*.entity{.ts,.js}`（覆盖模块根直放的 `project/project.entity.ts` 与 `executor-package/executor-package.entity.ts`）；迁移 glob：`src/migrations/*{.ts,.js}`；`synchronize: false`；`migrationsTransactionMode: "each"`（TypeORM 1.x 默认 `"all"` 会拒绝单迁移 `transaction = false` 覆盖，显式固定 `"each"` 以兼容 `CONCURRENTLY` 建索引等事务外 DDL）。
 
-**运行面**（`app.module.ts` → `buildTypeOrmDataSourceOptions()`，`src/config/configuration.ts`）：`migrationsRun: NODE_ENV !== "development"`（非 dev 启动自动跑迁移）；`synchronize` 由显式开关 `DB_SYNCHRONIZE` 收口（默认关）；`DB_READ_REPLICA_URL` 非空时启用读写分离（SELECT 走 replica，迁移恒走 master）。运行时依赖还有 Redis/BullMQ（队列，见 [admin-api README](../01-apps/admin-api/README.md)）与 MinIO/S3（产物与日志对象，见 [execution-log-line](entities/execution-log-line.md)）。
+**运行面**（`apps/admin-api/src/app.module.ts` → `buildTypeOrmDataSourceOptions()`，`apps/admin-api/src/config/configuration.ts`）：
 
-## 实体索引（全部 50 个，均有详解）
+- **`migrationsRun: false`（恒关闭）**：TypeORM 自动迁移无跨实例互斥，多副本同时启动会竞跑 DDL。非 `development` 环境的启动期迁移改由 `apps/admin-api/src/main.ts` 的 `runBootstrapMigrations()` 在 `NestFactory.create()` **之前**建立独立 bootstrap `DataSource`，经 `runMigrationsWithAdvisoryLock()`（`apps/admin-api/src/common/utils/migration-runner.util.ts`）获取 PostgreSQL `pg_advisory_lock` 后串行执行并释放；`development` 环境不自动跑迁移，由开发者显式执行 `npm run migration:run`（走同一把锁）。
+- **`synchronize: false`（恒关闭）**：schema 严禁靠实体自动同步，所有变更必须走迁移文件。
+- **读写分离与连接池**：`DB_READ_REPLICA_URL` 非空时启用读写分离（SELECT 走 replica，写/事务/迁移恒走 master）；连接池保底 `min = max(1, floor(poolSize / 4))`、单语句硬超时 `statement_timeout = 30000ms`、会话时区钉为进程时区（`buildPgSessionTimezoneOption`）。
+- 运行时依赖还有 Redis/BullMQ（队列与锁，见 [admin-api README](../01-apps/admin-api/README.md)）与 RustFS/S3（产物与日志对象，见 [execution-log-line](entities/execution-log-line.md)）。
 
-每个表一份文档：表名 / 字段表（类型与约束取自源码装饰器）/ 索引 / 关系 / 相关实体。
+## 核心实体索引（全库 279 个实体，图谱收编 54 篇核心实体详解）
+
+全库 `apps/admin-api/src/modules/` 下共 **279 个 `*.entity.ts`**；下表索引图谱 `entities/` 中逐表建档的 **54 篇核心实体文档**（每篇含表名 / 字段表 / 索引 / 关系 / 改动场景）。其余扩展域实体（统一审批治理 `approval-*`、数字员工排班/目标/圆桌/委派 `employee-*`、LLM 网关与凭据池 `llm-gateway`、权限规则/沙箱/护栏 `permission-rules` / `sandbox-policy` / `guardrails`、用户凭据库与 OAuth/SCIM `user-credentials` / `app-authorizations` / `scim`、A2A 任务与回调 `a2a`、IM 战情室/入站邮件/自动化规则等）随对应模块文档与源码维护，完整模块清单见 [admin-api README](../01-apps/admin-api/README.md)。
 
 ### 任务执行域（task / task-template / artifacts）
 
@@ -128,10 +135,18 @@ AutoCodeFlow 的持久层是 **PostgreSQL + TypeORM 0.3**：50 个实体分散�
 | `agent_media` | AgentMedia | sop | `modules/sop/entities/agent-media.entity.ts` | [agent-media](entities/agent-media.md) |
 | `capabilities` | Capability | capability | `modules/capability/entities/capability.entity.ts` | [capability](entities/capability.md) |
 | `capability_activation_log` | CapabilityActivationLog | capability-activation | `modules/capability-activation/entities/activation-log.entity.ts` | [capability-activation-log](entities/capability-activation-log.md) |
+| `capability_installations` | CapabilityInstallation | capability-installation | `modules/capability-installation/entities/capability-installation.entity.ts` | [capability-installation](entities/capability-installation.md) |
 | `sop_assignments` | SopAssignment | sop | `modules/sop/entities/sop-assignment.entity.ts` | [sop-assignment](entities/sop-assignment.md) |
 | `sop_clarifications` | SopClarification | sop | `modules/sop/entities/sop-clarification.entity.ts` | [sop-clarification](entities/sop-clarification.md) |
 | `sop_versions` | SopVersion | sop | `modules/sop/entities/sop-version.entity.ts` | [sop-version](entities/sop-version.md) |
 | `sops` | Sop | sop | `modules/sop/entities/sop.entity.ts` | [sop](entities/sop.md) |
+
+### 数字员工主动汇报域（employee/proactive）
+
+| 表名 | 实体类 | 模块 | 实体文件 | 文档 |
+|---|---|---|---|---|
+| `employee_proactive_mute` | EmployeeProactiveMute | employee | `modules/employee/proactive/entities/employee-proactive-mute.entity.ts` | [employee-proactive-mute](entities/employee-proactive-mute.md) |
+| `employee_proactive_report` | EmployeeProactiveReport | employee | `modules/employee/proactive/entities/employee-proactive-report.entity.ts` | [employee-proactive-report](entities/employee-proactive-report.md) |
 
 ### AI 编排域（ai）
 

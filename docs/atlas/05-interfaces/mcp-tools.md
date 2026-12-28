@@ -1,7 +1,7 @@
 # MCP 工具地图（100 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **100** 个 server.tool，27 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-28 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **100** 个 server.tool，27 个 register*Tools 注册函数（含 2 个聚合入口）；index.ts 入口）
 >
-> 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
+> 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名与 27 个分域计数必须逐个与本页一致，缺一或漂移即红。
 
 ## 怎么连
 

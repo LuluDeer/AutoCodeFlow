@@ -1,8 +1,8 @@
 # 如何新增一个后端模块（admin-api）
 
-> 所属: docs/atlas/08-workflows · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/、apps/admin-api/src/app.module.ts
+> 所属: docs/atlas/08-workflows · 最后核对: 2026-12-28 · 对应代码: apps/admin-api/src/modules/、apps/admin-api/src/app.module.ts、scripts/check-migrations.mjs、scripts/check-migration-symmetry.mjs、scripts/check-enum-drift.mjs、scripts/check-index-drift.mjs
 
-本文以**真实的 project 模块**（AUTH-01 落地的多租户模块）为参照范例，每一步都在其源码上核对过。全文路径均相对仓库根目录。
+本文以**真实的 project 模块**（AUTH-01 落地的多租户模块）为参照范例，每一步都在其源码上核对过。全文路径均相对仓库根目录。探查既有实现时先按 AGENTS.md §1 用 CodeGraph（`codegraph explore` / `codegraph node`），中文需求可先 `make sem Q="..." EN="..."` 拿候选文件再精确定位。
 
 ## 前置条件
 
@@ -32,7 +32,8 @@ modules/<name>/
 ### 2. 定义实体与迁移
 
 - 实体文件名必须能被 `src/data-source.ts` 的 glob 命中：`entities: [__dirname + "/modules/**/*.entity{.ts,.js}"]`——所以实体文件必须以 `.entity.ts` 结尾（模块根直放或子目录均可，project.entity.ts 即模块根直放的先例）。
-- **新表/新列必须走迁移**（`DB_SYNCHRONIZE` 默认 false，生产强制 false）。迁移前**先登记时间戳**：`docs/PLAN-CLAIMS.md`「迁移时间戳分配表」常设段，规则 = 在盘最大 +1（当前在盘最大 `1790000000205`，下一可用 `1790000000206`；以 `node scripts/check-migrations.mjs` 的输出为准），撞号由 CI `check-migrations` job（`scripts/check-migrations.mjs`）拦截。
+- **新表/新列必须走迁移**（`DB_SYNCHRONIZE` 默认 false，生产强制 false）。迁移前**先登记时间戳**：`docs/PLAN-CLAIMS.md`「迁移时间戳分配表」常设段，规则 = 在盘最大 +1（当前在盘最大 `1790000000452-AddAutomationRules`，下一可用 `1790000000453`；当前在盘共 391 个迁移，以 `node scripts/check-migrations.mjs` 的输出为准），撞号由 CI `check-migrations` job（`scripts/check-migrations.mjs`）拦截。
+- 迁移守卫链（同批跑）：`node scripts/check-migrations.mjs`（编号/命名/首尾/对称）、`node scripts/check-migration-symmetry.mjs`（up/down 对称）、`node scripts/check-enum-drift.mjs`（枚举漂移）、`node scripts/check-index-drift.mjs`（索引漂移）；本地启动靠 `main.ts` 的 `runBootstrapMigrations()` 经 `pg_advisory_lock` 加锁执行（`migrationsRun: false`，细节见 [../03-data/migrations.md](../03-data/migrations.md)）。
 - 生成/执行：
 
 ```bash
@@ -73,35 +74,38 @@ cd ../../apps/admin-web && npm run gen:api-types   # 重新生成 src/types/gene
 
 ### 7. 测试
 
-- 单测放 `modules/<name>/__tests__/*.spec.ts`（jest，`testRegex: .*\.spec\.ts$`）。
-- 覆盖率门槛（`apps/admin-api/package.json`）：branches 75 / functions 69 / lines 84 / statements 84，**只增不减**是多轮纪律。
+- 单测放 `modules/<name>/__tests__/*.spec.ts`（jest，`testRegex: .*\.spec\.ts$`）。当前全仓 `src/` 下 `__tests__` 有 1387 个 `*.spec.ts`，集成 e2e 在 `test/` 有 127 个 `*.e2e-spec.ts`。
+- 覆盖率门槛（`apps/admin-api/package.json` 的 `jest.coverageThreshold.global`）：**branches 70 / functions 76 / lines 87 / statements 86**（%），**只增不减**是多轮纪律。
+- 日常改动后首选增量验收门 `make check`（按工作区改动收缩：`codegraph sync` → 受影响包 typecheck → 改动文件 eslint → 相邻单测）；改完迁移再手动补 `node scripts/check-migration-symmetry.mjs`。
 
 ```bash
+make check                                       # 增量验收门（仓库根）
 cd apps/admin-api
-npm test          # 全量
-npm run typecheck # tsc --noEmit
-npm run lint
+npm run test:full                                # typecheck:specs + 全量 jest
+npm run test:cov                                 # 带覆盖率门槛校验
+npm run test:e2e -- --runInBand -t "<新模块 e2e>" # 如新增了 e2e spec
+npm run lint && npm run typecheck
 ```
 
 ### 8. 文档与地图同步（漏了会在守卫里红）
 
-新增模块会改变三个被机检的数字/清单，必须同批更新：
+新增模块会改变多个被机检的数字/清单，必须同批更新：
 
-- `docs/atlas/05-interfaces/rest-api.md`：路由前缀数、controller 文件数（`node scripts/check-interface-maps.mjs` 实测值与文档不一致即红）。
-- `docs/atlas/01-apps/admin-api/modules/<name>.md`：新模块一篇 + `admin-api/README.md` 模块表补一行（`check-atlas-counts.mjs` 校验模块数 26）。
-- 若产生新的审计动作：`audit` 动作标签要在 zh/en 两份词条里都有（`check-interface-maps` 校验 80 个动作全覆盖）。
+- `docs/atlas/05-interfaces/rest-api.md`：路由前缀数、controller 文件数（当前 296 个 controller / 246 个路由前缀；`node scripts/check-interface-maps.mjs` 实测值与文档不一致即红）。
+- `docs/atlas/01-apps/admin-api/modules/<name>.md`：新模块一篇 + `admin-api/README.md` 模块表补一行（`check-atlas-counts.mjs` 校验模块规模 113——当前 `src/modules/` 下 113 个业务模块 + `DomainEventModule`/`TracingModule` 两个 @Global 支撑模块）。
+- 若产生新的审计动作：`audit` 动作清单当前 379 个动作 / 85 个域（`node scripts/check-audit-actions-doc.mjs` 校验与代码一致）；动作标签在 zh/en 两份词条里都要有（`check-interface-maps` 校验 246 个有标签动作全覆盖，530 个键双语齐全）。
 
 ## 验收清单
 
 - [ ] 模块注册进 `app.module.ts`，启动无 DI 报错（`npm run start:dev` 冒烟）
 - [ ] `node scripts/check-interface-maps.mjs` 与 `node scripts/check-atlas-counts.mjs` 绿（路由前缀/controller/模块数已同步）
 - [ ] 新模块有 atlas 文档，且进了 `docs/atlas/01-apps/admin-api/README.md` 的模块表（该表是模块索引的单一位置）
-- [ ] 实体文件名匹配 `*.entity.ts`，`npm run migration:run` 成功；迁移时间戳已在认领板分配表登记
+- [ ] 实体文件名匹配 `*.entity.ts`，`npm run migration:run` 成功；迁移时间戳已在认领板分配表登记；`node scripts/check-migrations.mjs` 与 `node scripts/check-migration-symmetry.mjs` 绿
 - [ ] 写面有 `@Roles(...)` 收口，读面/写面策略与 project 模块同形态
 - [ ] DTO 有 `@ApiProperty`，`npm run swagger:export` 后 `openapi.json` 含新端点
 - [ ] `apps/admin-web` 已 `npm run gen:api-types`，CI `api-types-drift` 绿
-- [ ] `__tests__/` 有 spec，`npm test` / `npm run typecheck` / `npm run lint` 全绿
-- [ ] 新 env（如有）三处同批登记
+- [ ] `__tests__/` 有 spec，`make check` / `npm run test:full`（含 70/76/87/86 覆盖率门）全绿
+- [ ] 新 env（如有）三处同批登记（`configuration.ts` + Joi schema + `.env.example`）
 - [ ] 认领板对应行改 `done` + commit hash
 
 ## 常见坑

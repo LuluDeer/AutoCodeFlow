@@ -1,9 +1,9 @@
 # 基础设施总览
-> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: docker-compose.yml、infra/docker-compose.yml、infra/nginx/、.github/workflows/、deploy.sh
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-28 · 对应代码: docker-compose.yml、infra/docker-compose.yml、infra/nginx/、.github/workflows/、deploy.sh、Makefile
 
 ## 一句话定位
 
-AutoCodeFlow 的部署面 = 两份 compose（根目录完整部署 / `infra/` 仅基础设施）+ admin-web 容器内置 nginx 反代 + GitHub Actions 10 个 workflow（ci / release / release-please / release-desktop / release-hygiene / desktop-e2e / docs-site-deploy / readme-sync / cost-monitor / auto-label）。所有服务经 `.env` 注入机密（复制 `.env.example`）。
+AutoCodeFlow 的部署面 = 两份 compose（根目录完整部署 / `infra/` 仅基础设施）+ admin-web 容器内置 nginx 反代 + 双模部署流水线 `deploy.sh`（源码 / Docker，含失败自动回滚）+ GitHub Actions 10 个 workflow（ci / release / release-please / release-desktop / release-hygiene / desktop-e2e / docs-site-deploy / readme-sync / cost-monitor / auto-label）。所有服务经 `.env` 注入机密（复制 `.env.example`，907 行 / 162 个变量）。
 
 ## 组件拓扑（根目录 docker-compose.yml 完整形态）
 

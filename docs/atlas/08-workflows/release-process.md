@@ -1,8 +1,8 @@
 # 发版流程（lockstep 单版本线 + 桌面独立线 + 部署）
 
-> 所属: docs/atlas/08-workflows · 最后核对: 2026-11-22 · 对应代码: .github/workflows/release.yml、.github/workflows/release-please.yml、.github/workflows/release-desktop.yml、release-please-config.json、release-please-manifest.json、version.txt、docs/release-checklist.md
+> 所属: docs/atlas/08-workflows · 最后核对: 2026-12-28 · 对应代码: .github/workflows/release.yml、.github/workflows/release-please.yml、.github/workflows/release-desktop.yml、release-please-config.json、release-please-manifest.json、version.txt、docs/release-checklist.md
 
-本文按三个发版 workflow 与配置文件的真实内容撰写（2026-11-22 核对）。走平台 4 包 lockstep 单版本线（当前 `v2.x`）的是：
+本文按三个发版 workflow 与配置文件的真实内容撰写（2026-12-28 核对）。**版本事实源是仓库根 `version.txt`**（release-please root 条目的 `version-file`），当前三条版本线：**平台 4 包 lockstep `2.8.0` / Python 辅助库 `0.4.1` / 桌面端 `1.12.5`**。走平台 4 包 lockstep 单版本线（当前 `v2.x`）的是：
 
 | 包 | 目录 | 版本落点 |
 |---|---|---|
@@ -14,9 +14,9 @@
 外加根 `package.json`/`package-lock.json`、文档面：`packages/docs-site/{release,sdk-node,sdk-python,getting-started,index}.md` 与 `docs/sdk-guide.md`。
 
 **lockstep 规则**：四包走**单一版本线**。`release-please-config.json`
-只有**一个 root 条目（`.`）**承担 `2.x` 平台版本线——`include-component-in-tag: false`
+只有**一个 root 条目（`.`）**承担 `2.x` 平台版本线——`type: simple` + `version-file: version.txt`、`include-component-in-tag: false`
 使 tag 形态为裸 `vX.Y.Z`，其余全部版本承载文件由该条目的 `extra-files` **广播**写入。
-`release-please-manifest.json` 的 `"."` 即该线基线（`version.txt` 是其事实源，当前 `2.3.0`）。
+`release-please-manifest.json` 的 `"."` 即该线基线，**事实源是 `version.txt`（当前 `2.8.0`）**。
 
 > 此前用「每包一个条目 + `linked-versions` 插件」的形态在本仓**结构性失效**
 > （顶层键被静默丢弃 → 写进 `plugins` 后又被 `include-component-in-tag: false`
@@ -24,12 +24,12 @@
 > 版本统一永不执行 → 反复人工补齐）。详见
 > `scripts/check-release-config.mjs` 头部与 `.github/workflows/release-please.yml`。
 
-四个仓内 py-libs（`autocodeflow-http/ai/db/notify`，当前 `0.3.2`）是**独立的**
+四个仓内 py-libs（`autocodeflow-http/ai/db/notify`，当前 `0.4.1`）是**独立的**
 `linked-versions` 组，逐包开 `include-component-in-tag: true`，tag 形态为
-`autocodeflow-http-v0.3.2`——**带 component 前缀，退出 `v*` 命名空间**，因此
+`autocodeflow-http-v0.4.1`——**带 component 前缀，退出 `v*` 命名空间**，因此
 不会误触发 `release.yml`（它们不在任何公共 publish job 内）。
 
-**桌面端独立发布线**：`apps/executor-desktop` 不参与上述 4 包 lockstep，采用独立版本线（当前 `1.12.0`）与独立 tag `desktop-vX.Y.Z`，由 `.github/workflows/release-desktop.yml` 负责构建三平台安装包与 `latest*.yml` 并发布为 GitHub Release `latest`。
+**桌面端独立发布线**：`apps/executor-desktop` 不参与上述 4 包 lockstep，采用独立版本线（当前 `1.12.5`）与独立 tag `desktop-vX.Y.Z`，由 `.github/workflows/release-desktop.yml` 负责构建三平台安装包与 `latest*.yml` 并发布为 GitHub Release `latest`。
 
 ## 前置条件
 
@@ -52,7 +52,7 @@
 
 job 依赖链（真实 job 名）：`version-guard` → `publish-npm` / `publish-pypi`（两者均 `needs: version-guard`，互不依赖）→ `demote-sdk-release`。
 
-1. **version-guard**：Python 脚本校验 tag `v(X.Y.Z[-pre])` 与 **6 处版本**逐一相等——`version.txt`、三个 npm `package.json`（`@autocodeflow/sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）、`pyproject.toml`、`autoflow_sdk/__init__.py`。任一不等 → fail，拒绝发布。
+1. **version-guard**：Python 脚本校验 tag `v(X.Y.Z[-pre])` 与 **6 处版本**逐一相等——`version.txt`（事实源）、三个 npm `package.json`（`@autocodeflow/sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）、`pyproject.toml`、`autoflow_sdk/__init__.py`（当前均应为 `2.8.0`）。任一不等 → fail，拒绝发布。
 2. **environment: release 审批闸**：`publish-npm` 与 `publish-pypi` 都挂 `environment: release`，停在 waiting 直到审批人 Approve。
 3. **publish-npm**（matrix **3 项**：`@autocodeflow/sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）：`npm ci` → `npm run build` → `npm publish --access public --dry-run` 结构校验 → `npm publish --access public`（node 24 + `secrets.NPM_TOKEN`）。
 4. **publish-pypi**：`python -m build`（sdist+wheel）→ `pypa/gh-action-pypi-publish` 经 **OIDC Trusted Publishing**（`permissions: id-token: write`）发布 `packages/autoflow-sdk/dist/`。

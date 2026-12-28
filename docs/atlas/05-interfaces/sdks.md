@@ -1,5 +1,5 @@
 # 双 SDK 能力对照（autoflow-sdk vs @autocodeflow/sdk）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: packages/autoflow-sdk/autoflow_sdk、packages/autocodeflow-node-sdk/src
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-28 · 对应代码: packages/autoflow-sdk/autoflow_sdk、packages/autocodeflow-node-sdk/src
 >
 > 版本声明由 `scripts/check-interface-maps.mjs` 守护：本页写的「当前 X.Y.Z」必须等于 `packages/mcp-server/package.json` 的 version（lockstep 单一版本线）。
 
@@ -38,7 +38,7 @@
 ## 回调契约（双端一致）
 
 - 端点：`POST {AUTOFLOW_ADMIN_API_URL}/api/executions/callback`，体为 `CallbackItemDto[]`（单批 ≤100）。
-- 字段：`executionId`（必填，只能为本执行）、`status: success|failed`、`executorAddress`、`logs`（≤512,000 字符）、`errorMessage`（≤4,096 字符）、`failureReason`（admin-api `ExecutionFailureReason` 枚举，非法值 Python 侧抛 `ValueError`，默认 `script_error`）、`durationMs`。
+- 字段：`executionId`（必填，只能为本执行）、`status: success|failed`、`executorAddress`、`logs`（≤512,000 字符）、`errorMessage`（≤4,096 字符）、`failureReason`（admin-api `ExecutionFailureReason` 枚举，双端均已实现 `VALID_FAILURE_REASONS` 本地早拒：非法值 Python 抛 `ValueError`、Node 抛 `TypeError`，默认 `script_error`）、`durationMs`。
 - per-execution token 只授权**本 executionId** 的回调，越权/过期 401（fail-closed）。
 - `executionId` / `executorAddress` 由 SDK 自动补齐（N27），显式书写的值不会被覆盖。
 
@@ -48,7 +48,7 @@
 2. **错误暴露形态不同**：Python 抛异常类型（`CallbackDisabledError` / `ValueError` / `HttpClientError`）；Node 走 `enabled` 标志 + `disabledReason` 字符串。
 3. **同步/异步**：Python 提供同步 `HttpClient` 与 `AsyncHttpClient` 两个类；Node 单一 axios 客户端 + async 方法。
 4. **结果构造**：Node 的 `ctx.success()/failure()` 会自动附带 logger 收集的结构化日志；Python 的 `TaskResult` 与 logging 体系解耦。
-5. Python 侧 `failure_reason` 校验在客户端（非法值本地 `ValueError`），Node 侧交给后端枚举校验。
+5. **异常类型（语义已对齐）**：`failureReason` 本地早拒已双端对齐（`packages/autoflow-sdk/autoflow_sdk/callback.py` 与 `packages/autocodeflow-node-sdk/src/context.ts` 均持有同步的 `VALID_FAILURE_REASONS` 白名单，非法值不发 HTTP 即拒），仅本地抛出异常类型随语言习惯区分——Python 抛 `ValueError`，Node 抛 `TypeError`。
 
 ## 安装与产物
 

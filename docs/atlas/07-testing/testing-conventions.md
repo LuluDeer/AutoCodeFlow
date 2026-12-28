@@ -1,5 +1,5 @@
 # 测试约定
-> 所属: docs/atlas/07-testing · 最后核对: 2026-09-13（e2e 计数与 CI 计数文案 2026-10-29 复核） · 对应代码: 各应用 jest/vitest/pytest 配置、package.json（根）、scripts/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-28 · 对应代码: 各应用 jest/vitest/pytest 配置、package.json（根）、Makefile、scripts/check.mjs、scripts/ui-audit/
 
 ## 命名约定（全仓一致，均已核实）
 
@@ -10,9 +10,9 @@
 | `*.test.ts` / `*.test.tsx` | vitest | admin-web（jsdom）、acf-cli、mcp-server（`include: ['src/**/*.test.ts']`） |
 | `test_*.py` | pytest | executor-python、autoflow-sdk、四个 python lib、registry-pypi |
 | `*.selftest.ts` | 自研断言 | executor-desktop 主进程自测（`src/main/`，tsc 编译后跑） |
-| `*.selftest.mjs` / `*.selftest.sh` | 自研断言 | scripts/ 工具自检，全过退出码 0 |
-| `e2e-*.spec.js` | Playwright | 根级全链（`testMatch: '**/e2e-*.spec.js'`） |
-| `*.spec.js`（`e2e/` 目录） | Playwright | desktop 冒烟（`e2e/desktop-smoke.spec.js`，独立配置）与 `apps/admin-web/e2e/*.spec.ts` 页面走查（`playwright.config.ts`，testDir `./e2e`） |
+| `*.selftest.mjs` / `*.selftest.sh` | 自研断言 | scripts/ 工具自检、executor-desktop 渲染层 `src/renderer/**/*.selftest.*` 与 `tests/*.selftest.mjs`，全过退出码 0 |
+| `e2e-*.spec.js` | Playwright | 根级全链（`testMatch: '**/e2e-*.spec.js'`，四份 legacy spec 共 52 例） |
+| `*.spec.js`（`e2e/` 目录） | Playwright | desktop 冒烟（`e2e/desktop-smoke.spec.js` 8 例，独立配置）与 `apps/admin-web/e2e/*.spec.ts` 页面走查（`playwright.config.ts`，testDir `./e2e`） |
 
 命名示例（照抄即可）：
 
@@ -22,23 +22,25 @@
 - `apps/executor-node/src/routes/execute.spec.ts`
 - `apps/executor-python/tests/test_registration.py`
 - `apps/executor-desktop/src/main/updater.selftest.ts`
-- `scripts/load-test.selftest.mjs`、`apps/admin-web/e2e/legacy/e2e-full.spec.js`（根级全链入口，编号 1–47 + `E-3`）
+- `apps/executor-desktop/tests/local-workspace-tools.selftest.mjs`、`scripts/load-test.selftest.mjs`、`apps/admin-web/e2e/legacy/e2e-full.spec.js`（根级全链入口，52 例）
 
 ## 与 Makefile / dev.sh 的关系
 
 - `make test` / `make lint` / `make typecheck` **全部委托**根 package.json（`npm run test:unit` 等），Makefile 不维护命令清单（ARCH-20）。
+- `make check`（`scripts/check.mjs`）是日常改动后的增量验收门：`codegraph sync` → 受影响包 typecheck → 改动文件 eslint → 相邻单测（`executor-desktop` 渲染层改动补跑 `test:renderer`）。
+- `make ui-audit` / `make ui-audit-selftest` / `make ui-audit-diff` 是前端视觉/几何布局验收入口（真 Chromium 25 维探针，双端 186 例基线），不在 `make check` 内，涉及页面布局/样式时必须单独跑。
 - `dev.sh` 只负责起开发环境（infra、install、迁移、4 服务），**不含任何测试步骤**——验证永远显式跑。
 - `scripts/ci-local.sh` 可在本地一条命令复刻 ci.yml 全部 job（远端无凭证时的等价物）。
 
 ## 组织约定
 
-- **admin-api**：模块内就近 `src/modules/<mod>/__tests__/`（264 个 spec）；集成 e2e 集中在 `test/`（4 个 + `helpers/app.helper.ts`）；大型夹具放 spec 旁子目录（如 `application/__tests__/deploy-fixture/manifest.json`）。
-- **admin-web**：全部集中在 `src/__tests__/`（262 个文件），源码目录不散放；公共 fixture 也放这里（如 `ThemeToggleFixture.tsx`）。
-- **executor-node**：spec 与被测源码同目录或同域子目录（`routes/`、`lib/`、`middleware/` 三处 21 个，全 `src/` 共 56 个）。
-- **executor-python**：`tests/` 平铺 + `conftest.py`（autouse 的 event loop 清理 fixture）。
-- **executor-desktop**：自测文件与被测代码同目录（`src/main/*.selftest.ts`），无独立 test 目录。
+- **admin-api**：模块内就近 `src/modules/<mod>/__tests__/`（`__tests__` 下 1387 个 spec，含同目录共 1420 个）；集成 e2e 集中在 `test/`（127 个 `*.e2e-spec.ts` + `helpers/app.helper.ts`）；大型夹具放 spec 旁子目录（如 `application/__tests__/deploy-fixture/manifest.json`）。
+- **admin-web**：常用断言集中在 `src/__tests__/`（694 个文件），新能力允许就近 `__tests__/` 或与源码同目录（合计 810 个）；公共 fixture 放 `src/__tests__/`（如 `ThemeToggleFixture.tsx`）。
+- **executor-node**：spec 与被测源码同目录或同域子目录（`routes/`、`__tests__/`、`lib/`、`middleware/`，全 `src/` 共 114 个）。
+- **executor-python**：`tests/` 平铺 97 个 `test_*.py` + `conftest.py`（autouse 的 event loop 清理 fixture）；覆盖率配置在 `.coveragerc`（`omit = tests/*`）。
+- **executor-desktop**：自测文件与被测代码同目录（`src/main/**/*.selftest.ts` 139 个 + `src/renderer/**/*.selftest.*` + `tests/*.selftest.mjs`），无独立单测框架。
 - **packages**：每包独立测试套件与配置（acf-cli/mcp-server 用独立 `vitest.config.ts`，node-sdk 用 package.json jest 键），互不共享 node_modules（无 workspace hoisting，ARCH-20）。
-- **新增测试放哪**（速判）：后端业务 → 模块 `__tests__`；前端 → `src/__tests__`；契约相关 → 消费 contract-fixtures 向量而非另造样例；跨服务/真机 → 并入根 e2e 或 scripts 真机自测并在 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) 登记。
+- **新增测试放哪**（速判）：后端业务 → 模块 `__tests__`；前端 → `src/__tests__` 或就近 `__tests__`；契约相关 → 消费 contract-fixtures 向量而非另造样例；跨服务/真机 → 并入根 e2e 或 scripts 真机自测并在 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) 登记；页面布局/样式 → 在 `scripts/ui-audit/` 的页面清单中登记并跑 `make ui-audit`。
 
 ## mock 纪律
 
@@ -81,16 +83,17 @@
 
 | 改动类型 | 必跑 | 可选/兜底 |
 |---|---|---|
-| admin-api 某模块 | `npm run test:api` | 改了 controller/DTO → `npm run test:e2e -- --runInBand`；改了 DTO → `openapi:export` + `gen:api-types` |
-| 数据库迁移 | 空库 `migration:run` ×2（第二次须 no-op）+ `node scripts/check-migrations.mjs` | CI `admin-api-migrations` job 全套；月度含 revert 演练 |
-| executor-node | `cd apps/executor-node && npm run build && npx jest` | 全链改动 → `bash scripts/e2e-full.sh` |
-| executor-python | `npm run test:python` | 回调/注册语义 → 真机项对照 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) |
-| admin-web | `npm run test:web` + `npm run typecheck` + `npm run build` | 页面走查 → `apps/admin-web/e2e` 手动 Playwright |
+| 任意代码改动（首选） | `make check`（`codegraph sync` → 受影响包 typecheck → 改动文件 eslint → 相邻单测；Markdown 改动同时查文档结构/样式） | 跨多包/不确定影响面 → `make check --all` 或整套：`npm run test:unit` + `npm run typecheck:all` |
+| admin-api 某模块 | `make check` / `npm run test:api` | 改了 controller/DTO → `npm run test:e2e -- --runInBand`；改了 DTO → `openapi:export` + `gen:api-types` |
+| 数据库迁移 | 空库 `migration:run` ×2（第二次须 no-op）+ `node scripts/check-migrations.mjs` + `node scripts/check-migration-symmetry.mjs` | 枚举/索引漂移 `check-enum-drift.mjs` / `check-index-drift.mjs`；CI `admin-api-migrations` job 全套；月度含 revert 演练 |
+| executor-node | `cd apps/executor-node && npm run lint && npm run build && npx jest` | 覆盖率门 `npm test -- --coverage`（78/62/80/80）；全链改动 → `bash scripts/e2e-full.sh` |
+| executor-python | `npm run test:python`（自带 `--cov --cov-fail-under=86`） | 回调/注册语义 → 真机项对照 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) |
+| admin-web | `npm run test:web` + `npm run typecheck` + `npm run build` | 改页面/布局/样式/响应式 → `make ui-audit TARGET=web PAGES=<页> FAIL_ON=err`（必要时 `make ui-audit-selftest` 与 `make ui-audit-diff`）；改词条 → `make i18n-units` / `make check-i18n-units` |
 | 客户端四包（cli/mcp/双 SDK） | 对应包测试（契约面向量会联动） | admin-api 信封改动 → 四端全跑 + `npm run test:unit` |
 | scripts/ 下工具 | 对应 `*.selftest.*`（见 [contract-and-selftest](contract-and-selftest.md) 清单） | 真机门禁脚本按其头注跑 live 形态 |
-| 桌面端 | `cd apps/executor-desktop && npm run test:main && npm run test:renderer` | 改了主进程/IPC → `npm run test:e2e` 冒烟 3 例 |
+| 桌面端 | `cd apps/executor-desktop && npm run test:main && npm run test:renderer`（144 步 + 67 步） | 改了主进程/IPC → `npm run test:e2e` 冒烟 8 例 |
 | nginx/反代配置 | `npm run test:nginx-sse` | 见 [nginx-and-reverse-proxy](../06-infra/nginx-and-reverse-proxy.md) |
-| 不确定影响面 | `npm run test:unit` + `npm run typecheck:all` | 终极兜底 `bash scripts/e2e-full.sh`；`make test`（委托 `npm run test:unit`，ARCH-20） |
+| 不确定影响面 | `npm run test:unit` + `npm run typecheck:all` | 终极兜底 `bash scripts/e2e-full.sh`（52 例）；`make test`（委托 `npm run test:unit`，ARCH-20） |
 
 ## 常见场景 → 先读哪篇
 
@@ -103,15 +106,13 @@
 | 排查/新增全链场景 | [e2e-testing](e2e-testing.md) + [task-lifecycle](../04-flows/task-lifecycle.md) |
 | 发版前最终验证 | 真机矩阵 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) + [06-infra/deployment-and-ci](../06-infra/deployment-and-ci.md) |
 
-## 已知覆盖薄弱点（如实记录，2026-09-13 核实）
+## 已知覆盖薄弱点（如实记录，2026-12-28 复核）
 
-- **admin-api**：coverage 统计显式排除 `main.ts`、`app.module.ts`、`data-source.ts`、`config/configuration.ts`、`http-exception.filter.ts`、`shutdown-guard.util.ts`、`migrations/**`——装配与生灭路径无单测，靠迁移 job 与 e2e 兜底。门槛是防倒退地板（75/69/84/84），不保证均衡；工作区残留 lcov 水位 lines 91.45% / funcs 82.17% / branches 78.32%，**branches 离地板最近**，新增条件分支最易触线。
-- **executor-node / admin-web / python 侧**：均未配置 coverage 门槛（如实缺省，不是"已达标"）。
-- **admin-api 的 CI e2e 只覆盖 auth / executors / tasks 三个域 + OpenAPI 导出**；notification、application/deployment、metrics 等域 HTTP 层靠 mock 单测，真实链路由根级 **51 例** e2e 部分覆盖（`e2e-full.spec.js` 48 + `e2e-python-executor.spec.js` 1 + `e2e-ui09-mobile.spec.js` 2；审批/RBAC/SSRF/私服/pull 派发/token 轮换有红线用例，其余域按 UI 走查粒度，清单见 [e2e-testing](e2e-testing.md)）。
-- **admin-web vitest 不在 CI**（CI 只有 lint+build），测试绿不绿依赖本地自觉——改前端必须手动 `npm run test:web`。
-- **桌面端无单元框架**：全部为自研自测脚本 + 3 例 Electron 冒烟，冒烟仅 PR/手动触发；executor-desktop 也不在 `test:unit` 里（只有根 `test:desktop`）。
-- **`lint:node` 显式跳过**（executor-node 无 eslint.config.*，ESLint v9 需要 flat config，ARCH-20 记录在案）——executor-node 只有类型检查与 jest 两道门。
-- **executor-desktop / scripts 真机门禁大多不在默认 CI 轮**（arch31 三件套、nginx-sse、qa05、private-registry:live 均为本地/真机轮跑），真正的回归拦截依赖人工按 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) 执行。
-- ci.yml 与 `scripts/e2e-full.sh` 里的计数文案与代码事实有滞后，且**四处口径互不一致**（2026-10-29 复核）：e2e step 名「48-case」只对得上 `e2e-full.spec.js` 单文件、job 头注释又写「29 例」、脚本头注「48 例」、脚本横幅「53 例」、脚本第 35 行「43 例」；真值是入口三份合计 **51 个 `test()`**（48+1+2，逐行静态点数）。coverage 注释 68/58/56/69 vs package.json 75/69/84/84 同样滞后——**读 CI 注释时以配置文件与 spec 实际声明为准**，本目录各篇均按代码口径记录。
-
-> ⚠️ 待核实：各套件"实跑用例数"（如 admin-api 静态 2238 处 `it/test` 展开后的总数、executor-python parametrize 展开后总数）需以最近一次 CI 输出为准；本文只承诺文件数与静态统计口径。发现实际数字与文档不符时，按 [仓库维护规则](../README.md) 以代码为准并回改文档。
+- **admin-api**：coverage 统计显式排除 `main.ts`、`app.module.ts`、`data-source.ts`、`config/configuration.ts`、`http-exception.filter.ts`、`shutdown-guard.util.ts`、`migrations/**`——装配与生灭路径无单测，靠迁移 job 与 e2e 兜底。门槛是防倒退地板（**branches 70 / functions 76 / lines 87 / statements 86**），不保证均衡；新增条件分支最易触线。
+- **executor-node**：已配置覆盖率地板（statements 78 / branches 62 / functions 80 / lines 80）且 CI `executor-node-test` 显式 `--coverage` 判定；`lint:node` 已接入 eslint（`apps/executor-node/eslint.config.js`），CI 侧 `npm run lint` 已运行，并由 `scripts/check-lint-gates.mjs` 守卫「每个子项目都有 lint 门」。
+- **admin-web**：vitest 已接入 `ci.yml`（PR 4 分片 `admin-web-test`；develop push/手动 4 片合并覆盖率门 `admin-web-coverage`，阈值 statements 64 / branches 56 / functions 59 / lines 66）；jsdom 仍有局限（真实布局/遮挡/对比度/窄屏由 25 维 `make ui-audit` 与根 e2e 兜底）。
+- **executor-python**：源码侧覆盖率地板 **86%**（pytest.ini `--cov-fail-under=86`，`.coveragerc` 已把 `tests/*` 排除出分母）。
+- **e2e 覆盖**：admin-api 集成 e2e 已扩至 127 个 `*.e2e-spec.ts`（覆盖认证、审批、数字员工、个人节点、成本口径、审计与迁移真库等）；根级全链仍是 **52 例**（legacy 四份 spec：48 + 1 + 2 + 1），审批/RBAC/SSRF/私服/pull 派发/token 轮换有红线用例，其余域按 UI 走查粒度，清单见 [e2e-testing](e2e-testing.md)。CI `e2e-full` step 名仍写 `48-case`，只是首份 spec 的数，四份合计 52。
+- **桌面端**：无 jest/vitest 单元框架，全部为自研自测脚本（`test:main` 144 步 + `test:renderer` 67 步）与 **8 例** Electron 冒烟（`desktop-e2e-smoke` 随每次 develop push 运行）；`test:desktop` 已计入根 `test:unit`。
+- **真机门禁**：arch31 三件套、nginx-sse、qa05、private-registry:live 等仍为本地/真机轮跑，真正的回归拦截依赖人工按 [VERIFY-MATRIX](../../VERIFY-MATRIX.md) 执行；`make ui-audit` 为本地/验收轮工具（不在 CI 内）。
+- **文档口径**：本目录各篇数字按配置文件与实际 spec 声明静态复核；实跑用例数（parametrize/pytest 展开、jest 运行期）以最近一次 CI 输出为准。发现实际数字与文档不符时，按 [仓库维护规则](../README.md) 以代码为准并回改文档。

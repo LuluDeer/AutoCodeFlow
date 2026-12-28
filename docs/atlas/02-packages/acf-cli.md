@@ -1,108 +1,83 @@
 # acf-cli — 命令行工具
 
-> 所属: docs/atlas/02-packages · 最后核对: 2026-10-09 · 对应代码: packages/acf-cli
+> 所属: docs/atlas/02-packages · 最后核对: 2026-12-28 · 对应代码: packages/acf-cli
 
 ## 职责
 
-`acf` 是 AutoCodeFlow 的命令行管理入口（npm 包名 `@autocodeflow/cli`，版本随 package.json，bin `acf`）：面向运维/开发者在终端里完成任务 CRUD、触发与跟日志、应用部署、执行器管理与审计查询。**它只是 admin-api REST 的客户端**——所有业务能力都来自 admin-api，CLI 不含调度/执行逻辑。
+`acf` 是 AutoCodeFlow 的命令行管理与自动化运维入口（npm 包 `@autocodeflow/cli`，当前版本 **`2.8.0`**，bin `acf`）：面向运维、SRE 与开发者在终端及 CI/CD 中管理任务、执行、应用、执行器、数字员工、编排图、事故作战室、MCP Hub、多员工圆桌、治理策略、值班交接与诊断体检。**它只是 `admin-api` REST 与 SSE 的客户端**，不含调度或执行逻辑。
 
-依赖（package.json 核实）：`commander 15`、`axios 1.21.0`、`conf 15`（持久配置）、`chalk 6`、`cli-table3 0.6.5`、`ora 9`；engines `node>=22.12.0`（ESM）。测试 vitest（根目录 `npm run test:cli`）。
+依赖（`packages/acf-cli/package.json` 核实）：`commander 15.1.0`、`axios ^1.21.1`、`conf ^15.1.0`、`chalk ^6.0.0`、`cli-table3 0.6.5`、`ora ^10.0.0`；engines `node>=22.12.0`（ESM）。测试 Vitest（根目录 `npm run test:cli`）。
 
 ## 目录结构与关键文件
 
 ```text
 packages/acf-cli/
-├── package.json          bin: acf → dist/index.js
+├── package.json          bin: acf → dist/index.js（v2.8.0）
 ├── src/
-│   ├── index.ts          program 装配：全局选项、preAction、15 个命令组、根级 --version 处理
+│   ├── index.ts          program 装配：全局选项、preAction、全量命令组、根级 --version 处理与退出码映射
 │   ├── client.ts         axios 实例：Bearer 头、401 单飞刷新、信封拆包、formatApiError
-│   ├── config.ts         conf 持久存储（0600）、env 覆盖、clearAuth、showConfig
-│   ├── commands/         15 个命令组文件：login / tasks / apps / executors / deploy /
-│   │                     audit / exec / projects / sop / agent / apikeys / approval /
-│   │                     mutex / artifact / template
-│   ├── help.ts           帮助渲染（分组与示例统一格式）
-│   ├── error-code.ts     错误码 → 人话（与 admin-api AppError 对齐）
-│   ├── ui.ts             输出层（表格 / 颜色 / 进度）
-│   └── __tests__/        client、commands、cli-gaps、config-security、exec、
-│                         executors-nf07、ux-uniform、release-metadata、projects
+│   ├── config.ts         conf 持久存储（0600）、多环境 profile、env 覆盖、URL userinfo 脱敏
+│   ├── commands/         49 个命令文件（覆盖 38 个命令域，含 tasks/apps/executors/employee/orch/
+│   │                     incident/pack/chaos/mcp-hub/roundtable/doctor/trace/shift/drift/profile 等）
+│   ├── args.ts · help.ts · error-code.ts · redact.ts · sse.ts · ui.ts · view/
+│   └── __tests__/        37 个 *.test.ts（客户端、命令面、安全、交互一致性、守卫与发版元数据）
 ```
 
-## 命令清单（自 src/commands/ 注册代码核实，共 74 个子命令 / 15 个组；含 3 个根级 `login`/`whoami`/`logout`）
+## 命令域总览（38 节 / 145 个子命令 / 161 个叶子动作）
 
-| 组 | 子命令 |
-|---|---|
-| `acf login`（3） | `login` 交互式（或 `--url/--user/--password`，TOTP 加 `--code`）登录，存双 token；`whoami` 打印当前身份/角色（ADMIN 面自检）；`logout` 服务端吊销 + 清本地（2026-10-08 补，CLI-AGENT-UX-AUDIT） |
-| `acf task`（23） | `list`（`--search` 走 name OR description）`get` `create` `update` `delete` `trigger`（`--params` 按 run 覆盖；`--wait` 等待完成）`executions` `logs` `stats` `versions` `rollback --version` `compare` `analyze` `suggest-schedule` `pause` `resume` `kill` `export` `import` `batch` `webhook` `glue` `lint <file>`（本地语法检查 js/mjs/cjs/py/sh） |
-| `acf app`（14） | `list` `get` `create`（`--body`，`--json <body>` 过渡别名）`update` `delete` `analyze`（AI 健康分析）`deploy`（缺省 `-m scheduled`——仅部署、中台触发；显式 once/daemon 预警"立即执行"）`deployments [appId]` `versions <id>` `releases <appId>`（DEP-01 统一发布追溯）`upload <zip>`（multipart upsert）`upgrade-all <appId>`（全量/灰度）`set-current-version <appId> <versionId>` `deploy-version <appId> <versionId>`（按版本直发，跳过升级链） |
-| `acf artifact`（3） | `list` `preview <execId> <name>` `download <execId> <name>`（执行产物：列 / 预览 / 落盘，路径来自回调 artifacts） |
-| `acf template`（2） | `list` `use <id>`（任务模板实例化，等价 `task create` 走模板路径） |
-| `acf executor`（4） | `list` `get` `rotate <nameOrId>`（ADMIN，新 token 只显示一次）`offline <nameOrId>`（ADMIN，不中断运行中任务） |
-| `acf deploy`（4） | `list [appId]`（与 `app deployments` 同源）`upgrade <deploymentId>`（overlay 升级拉最新应用版本）`stop <deploymentId>` `remove <deploymentId>`（删除终态记录 failed/stopped，其余 409） |
-| `acf approval`（4） | `list`（待办队列）`approve <id> --note` `reject <id> --note` `cancel <id>` |
-| `acf mutex`（4） | `list`（互斥组，与中台应用表单下拉同源，含 `applicationCount`）`create --name [--max-concurrent 1..100] [--scope device\|global] [--description]` `update <id>`（至少一个字段，空 patch 本地拒）`delete <id> [-f\|--force] [-y]`（挂载中需 `--force`，否则服务端 409 并告知数量）。写面 ADMIN；**挂应用仍走 `acf app update <appId> --body '{"mutexGroupId":"<id>"}'`**（2026-10 补，MUTEX-CLI） |
-| `acf apikey`（3） | `create --name --scope [--expires]`（明文只回显一次）`list` `revoke <id>` |
-| `acf audit`（1） | `list`（审计日志，倒序分页过滤） |
-| `acf exec`（1） | `tail <execId>`（SSE 实时跟踪执行日志；已终结则打印后退出） |
-| `acf project`（2） | `list` `members <id>` |
-| `acf sop`（2） | `list` `show <id>` |
-| `acf agent`（1） | `sessions`（Agent 会话） |
-| `acf config`（3） | `show` `set-url <url>` `set-token <token>` |
+全量命令树由 `scripts/check-cli-doc.mjs` 与源码强对账（**38 节 / 145 个子命令** = 142 个 `.command(` + 3 个根级命令，展开完整可调用叶子共 **161 个动作**）。逐命令参数与示例以单一事实源 [CLI 命令地图](../05-interfaces/cli.md) 为准，此处按能力域归类：
 
-## 鉴权与凭据
+| 能力域 | 代表命令组 | 覆盖能力 |
+|---|---|---|
+| 身份、配置与多环境 | `login` / `whoami` / `logout`、`config`、`profile`、`completion`、`apikey` | 交互/非交互登录与 TOTP、0600 配置、多环境命名 profile、Shell 补全、`acf_` API Key 生命周期 |
+| 任务与执行核心 | `task`（23）、`exec`（含 `tail` / `watch`）、`artifact`、`template`、`run`、`replay` | 任务 CRUD/触发/等待/版本 diff/回滚/导入导出/批量/Webhook/本地 lint、SSE 实时日志、产物下载、无头 CI 运行与回放校验 |
+| 应用、执行器与互斥组 | `app`（14）、`deploy`、`executor`、`mutex` | 应用发版/灰度/全量升级/回滚拆分、部署启停、执行器 token 轮换与下线、设备/全局互斥组 |
+| SOP、Agent 与数字员工 | `sop`、`agent`、`employee`（8）、`roundtable`、`orch`、`snippets`、`chat` | SOP 列表/发布/指派、Agent 会话、数字员工目录/会话/委派/演进、多员工圆桌、编排图运行、指令片段 |
+| 审批、治理与策略 | `approval`（含 `watch`）、`policy`、`evidence`、`maintenance`、`audit`、`plan` | 统一审批决策与流式监听、7 层策略溯源解释、合规证据包导出校验、维护窗口、审计查询 |
+| 值守、运维与诊断 | `incident`、`pack`、`shift`、`briefing`、`doctor`、`delivery`、`drift`、`trace`、`profile-session`、`chaos` | 事故作战室、运行手册包安装、值班覆盖与交接单、主动运维简报、诊断体检包、出站投递诊断重放、配置漂移审计、GenAI OTel 追踪、会话剖析、LLM 故障切换混沌演练 |
+| 网关、触发与 MCP Hub | `gateway`、`mcp`、`mcp-hub`、`trigger`、`subscriptions`、`presence`、`watch` | LLM 网关状态、MCP 服务管理、受控虚拟 MCP Hub 配置、入站触发与本地持久 Spool、事件订阅健康 |
 
-- `acf login` → `POST /auth/login`，保存 `accessToken` + `refreshToken`（BUG-13：refresh 一并入库，供 401 自愈）。
-- **401 自愈**：client.ts 收到 401 且本地有 refresh token 时做**单飞**（并发 401 共享一次）`POST /auth/refresh`，成功换发双 token（DR-07 原子轮换，新 refreshToken 必须跟进）并重放原请求一次；彻底失败则 `clearAuth()` 清凭据回未登录态。
-- **凭据解析优先级**：`ACF_API_URL` / `ACF_TOKEN` / `ACF_REFRESH_TOKEN` 环境变量 > conf 存储；全局选项 `--api-url` / `--token` 会在 preAction 里转写为环境变量。CI/cron 推荐纯 env 注入（不落盘）。
-- **`ACF_TOKEN` 可填 API Key（`acf_…`）**：与 JWT 同一条 `Bearer` 通道，无需先 `acf login`；scope 决定可用子命令（readonly / trigger / manage）。两条边界：① `/api-keys`、`auth`、`users`、`config` 是 JWT-only 面——`acf login`、`acf apikey …` 用 API Key 会 401（`API_KEY_JWT_ONLY_SURFACE`）；② API Key 没有 refresh token，401 时自愈失败会 `clearAuth()` 清掉**本地已保存**的登录态（env 注入的 `ACF_TOKEN` 本身不受影响）。
-- **落盘安全**（SEC-NEW-4）：conf 存储 projectName `acf-cli`，文件 0600；加载时 `hardenConfigPermissions()` 尽力修复旧文件权限；`ACF_CONFIG_DIR` 可重定向目录（测试/气隙 CI 用）。
-- `executor rotate` / `executor offline` 要求 ADMIN 角色（403 时 client 会透出后端 message）。
+完整 38 节 / 145 子命令逐条清单见 [CLI 命令地图](../05-interfaces/cli.md)。
 
-## 配置与输出格式
+## 鉴权、凭据与无人值守安全语义
 
-- 配置文件：conf 按平台默认用户配置目录存储（`acf config show` 打印实际路径）；`apiUrl` 默认 `http://localhost:3105`。
-- 输出：列表用 `cli-table3` 表格 + chalk 着色，长操作用 `ora` spinner；所有列表类命令支持 `--json` 输出原始 JSON（CI 可消费、无表格）。错误经 `formatApiError` 透出后端 message（信封/校验数组 `"; "` 连接），而非 axios 泛化文案。
+- **凭据优先级**：全局选项 `--api-url` / `--token` > 环境变量 `ACF_API_URL` / `ACF_TOKEN`（或 `ACF_API_KEY`） / `ACF_REFRESH_TOKEN` > 本地 conf 存储（`0600` 权限，支持 `ACF_CONFIG_DIR` 重定向）。
+- **双通道 Bearer**：同时支持用户 JWT（401 时单飞 `POST /auth/refresh` 原子轮换并重放一次）与 `acf_` 前缀 API Key（无 refresh 语义，受 scope 与 JWT-only 面约束）。
+- **破坏性操作确认门**：`app delete`、`app upgrade-all`（all）、`task delete`、`task batch delete`、`task kill`、`task webhook enable/rotate/disable`、`apikey revoke`、`deploy stop/remove`、`executor rotate` 等破坏性命令在非 TTY 下缺少 `-y/--yes` 时统一以**退出码 2** 拒绝，绝不静默放行。
+- **脱敏与退出码**：URL userinfo 口令在命令回显与配置提示中一律擦除；退出码定义在 `src/ui.ts`（0 成功、2 用法错误、3 认证失败、4 网络失败、130 中断）。
+- **根 `--version` 防劫持**：根命令不直接注册 `--version`，由根 `unknownOption` 接管，避免劫持 `app upload --version`、`task rollback --version` 等子命令选项。
 
 ## 典型用法
 
 ```bash
-# 首次登录（交互式，或 --url/--user/--password 免交互）
-acf login
+# 登录并检查身份 / 多环境切换
+acf login --url https://acf.example.com --user admin
+acf whoami --json
+acf profile list
 
-# 触发任务并等待执行完成（脚本里常用）
-acf task trigger <taskId> --wait
-
-# 跟踪一次执行的实时日志（SSE；已终结的执行直接打印后退出）
+# 触发任务并等待终态 / 实时跟日志 / 本地语法检查
+acf task trigger <taskId> --wait --json
 acf exec tail <execId>
-
-# 本地语法检查 glue 脚本（不上传、不执行；支持 js/mjs/cjs/py/sh）
 acf task lint ./scripts/sync.py
 
-# CI 环境：纯 env 注入凭据，不落盘
-ACF_API_URL=https://acf.example.com ACF_TOKEN=<jwt> acf task list --json
-
-# 管理操作（需 ADMIN 角色）
-acf executor rotate <nameOrId>    # 轮换执行器 token，新 token 只在输出里出现一次
-acf deploy upgrade <deploymentId> # 应用 overlay 升级
+# 运维诊断、值班交接与策略溯源
+acf doctor --json
+acf shift handover --json
+acf policy explain --json
 ```
-
-版本与帮助：`acf --version` / `acf -V` 打印 package.json 的 version（**根命令不注册 --version 选项**——Commander 根层扫描会劫持子命令 `app upload` / `app upgrade-all` / `task rollback` 的同名选项，改由根 unknownOption 接管根级请求，子命令的 `--version` 各归其位）；每个命令组支持 `--help`（根帮助顶部有 `acf v<version>` 横幅）。进程退出码：成功 0，用法错误 2，认证失败 3，网络失败 4，中断 130（表见 [包 README](../../../packages/acf-cli/README.md)「退出码」，单一事实源在 `src/ui.ts`）。
 
 ## 与其他组件的关系
 
-- **依赖**：apps/admin-api（REST：`/auth/*`、`/tasks*`、`/applications*`、`/app-deployments*`、`/executors*`、`/audit*`、SSE 日志端点）。
-- **被依赖**：无（终端用户直接使用；docs-site 文档引用其用法）。契约测试消费 [contract-fixtures](contract-fixtures.md)（client.test.ts）。
-- admin-api 的 [响应信封](../04-flows/security-model.md) 由 client.ts 统一拆包；`exec tail` 依赖 admin-api 的 SSE 推送（见 [执行回调链路](../04-flows/execution-callback.md)）。
+- **依赖**：`apps/admin-api` 全量 REST / SSE 接口，响应信封由 `client.ts` 统一拆包；契约测试消费 [contract-fixtures](contract-fixtures.md)。
+- **同源对照**：与 [mcp-server](mcp-server.md) 共享 `admin-api` 控制面能力，前者面向终端与 CI，后者面向 AI Agent。
 
 ## 常见改动场景
 
-**如何加一个命令**（以 `task` 组为例）：
-1. 在 `src/commands/tasks.ts` 的 `tasksCommand()` 里 `cmd.command('xxx <id>').description(...).option(...)` 并写 action（用 `get/put/post/del` helper，自动带鉴权与拆包）；
-2. 需要新 REST 端点时先在 admin-api 落地（见 [新增后端模块](../08-workflows/add-new-api-module.md)）；
-3. 在 `src/__tests__/commands.test.ts` 补测试；表格输出复用现有 Table 模式，机读字段记得加 `--json` 分支；
-4. 更新 `src/index.ts` 头部 Usage 注释与本文件命令表，勾选"最后核对"。
+1. 在 `src/commands/` 新增或扩展命令文件，复写 `get/post/put/del` helper 与 `--json` 分支；
+2. 在 `src/index.ts` 注册命令并在 `src/help.ts` 补充示例；
+3. 在 `src/__tests__/` 补测并更新 [CLI 命令地图](../05-interfaces/cli.md)，运行 `npm run check:cli-doc && npm run check:cli-doc-flags` 确认绿灯。
 
 ## 相关文档
 
-- [包生态总览](README.md) · [MCP Server（同源能力的 AI 入口）](mcp-server.md)
-- [CLI 对外接口地图](../05-interfaces/cli.md) · [认证与信任链](../04-flows/security-model.md)
-- admin-api 对应模块：[task](../01-apps/admin-api/README.md)、[executor](../01-apps/admin-api/README.md)、[audit](../01-apps/admin-api/README.md)
+- [包生态总览](README.md) · [CLI 命令地图（38 节 / 145 子命令全表）](../05-interfaces/cli.md)
+- [MCP Server](mcp-server.md) · [认证与信任链](../04-flows/security-model.md)

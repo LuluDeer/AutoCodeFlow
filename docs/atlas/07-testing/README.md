@@ -1,12 +1,12 @@
 # 测试体系总览
-> 所属: docs/atlas/07-testing · 最后核对: 2026-12-07 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-28 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、scripts/ui-audit/、scripts/check.mjs、apps/admin-web/e2e/legacy/
 
 > **本页数字由 `node scripts/check-atlas-counts.mjs --update` 机械维护**（它只改数字、不动文字）。
 > 判据带 **±5% 容差**（`--tolerance`，默认 5%；`--tolerance 0` 恢复旧的精确相等）：偏差超容差才红。
 > 另有两条独立判据：**表格 ↔ 命令旁必须精确相等**（文档内部自洽，永不放宽）；
 > **单调指标（spec 文件数 / 用例数）不得大于现场值**（领先于现实只能是编的）。
 > ⇒ 新增几十个 spec **不会**让本页红；把 7,000 写成 700 才会。
-> **表头日期口径**：`规模（2026-12-05 人工复核）` 中的日期是**最近一次人工复核日**；数字由 `check:atlas-counts` 守卫持续核对、`--update` 机械写入（只动数字不动文字），不随该日期单独采样。下方复核命令段的「采样时点 2026-11-25」是静态点数的口径说明（工作区在动、以命令输出为准），不是复核日。
+> **表头日期口径**：`规模（2026-12-26 按下列命令复核）` 中的日期是**最近一次人工复核日**；数字由 `check:atlas-counts` 守卫持续核对、`--update` 机械写入（只动数字不动文字），不随该日期单独采样。下方复核命令段的「采样时点 2026-12-26」是静态点数的口径说明（工作区在动、以命令输出为准），不是复核日。
 
 ## 测试金字塔（各层定位）
 
@@ -14,7 +14,7 @@
             ┌─────────────────────────────┐
             │  真机矩阵 / 全链 e2e（最上层）│  ← 根级 Playwright 52 例 `test()`（legacy 四份 spec）、Windows e2e、desktop 冒烟、scripts/ 真机自测
             ├─────────────────────────────┤
-            │  admin-api 集成 e2e          │  ← test/*.e2e-spec.ts（49 个，bootstrap 完整 AppModule + 真 PG/Redis）
+            │  admin-api 集成 e2e          │  ← test/*.e2e-spec.ts（127 个，bootstrap 完整 AppModule + 真 PG/Redis）
             ├─────────────────────────────┤
             │  契约测试（四端同源）        │  ← packages/contract-fixtures/contract.json 被 4 个客户端包测试消费
             ├─────────────────────────────┤
@@ -27,7 +27,7 @@
 | admin-api 单测 | `apps/admin-api/src/**/__tests__`（1387 个 `*.spec.ts`） | jest，`it/test` 17402 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（顶层 127 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
 | executor-node | `apps/executor-node/src`（114 个 `*.spec.ts`） | jest，`it/test` 1841 处（静态） | `npm run test:node` |
-| executor-python | `apps/executor-python/tests/`（97 个 `test_*.py`） | pytest，`def test_` 1480 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1519） | `npm run test:python` |
+| executor-python | `apps/executor-python/tests/`（97 个 `test_*.py`） | pytest，`def test_` 1480 个（静态；另有 232 处 `async def test_` 未计入此列；两类合计 1712） | `npm run test:python` |
 | admin-web | `apps/admin-web/src/__tests__/`（692 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
 | packages（JS） | acf-cli 37 文件 / mcp-server 29 文件 / node-sdk 9 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
@@ -51,7 +51,7 @@ grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l     
 find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 114
 grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1841
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 97
-grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1480（async def 另 197）
+grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1480（async def 另 232）
 find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 692
 find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 37
 find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 29
@@ -72,14 +72,43 @@ ls scripts/*selftest* | wc -l                                                   
 | `npm run test:node-sdk` | autocodeflow-node-sdk 的 jest |
 | `npm run test:sdk-py` | autoflow-sdk（Python SDK）pytest |
 | `npm run test:lib-http` / `lib-ai` / `lib-notify` / `lib-db` | 四个 Python 库 `python -m pytest tests -q` |
-| `npm run test:desktop` | executor-desktop `test:main`（串联 **61 个** `*.selftest.js`）+ `test:renderer`（1 个 `renderer.selftest.mjs`） |
+| `npm run test:desktop` | executor-desktop `test:main`（**144 步**串行：`npm run build:agent-worker` + `tsc -p tsconfig.selftest.json` + 142 个 `dist-selftest/*.selftest.js`）+ `test:renderer`（**67 步**：`apps/executor-desktop/scripts/ui-design-system-guard.mjs` 主跑与 `--selftest` + 65 份 renderer selftest） |
 | `npm run test:registry-npm` | registry-npm 配置三处一致性自检 |
 | `npm run test:private-registry`（`:live` / `:dispatch`） | BUG-18 私服契约（默认 dry-run / live 双仓 / executor 侧派发链） |
 | `npm run test:arch31-multi-instance` / `test:arch31-rollout` / `test:arch31-outbox` | ARCH-31 多实例三真机门禁 |
 | `npm run test:nginx-sse` / `test:qa05-callback-tier` | BUG-17 反代 SSE / QA-05 回调 10k 分钟真机门禁 |
 | `npm run demo:seed:selftest` / `demo:failure:seed:selftest` / `bench:micro:selftest` | 种子与基准工具自检 |
-| `npm run typecheck:all` / `lint:all` | 类型 / 规范（executor-node 的 `lint:node` 显式跳过，ARCH-20） |
+| `npm run typecheck:all` / `lint:all` | 类型 / 规范；`lint:node` 已接入 eslint（`apps/executor-node` 下 `npx eslint src --ext .ts`），与其余子包同列 `lint:all` |
+| `make check` / `make check FILES="..."` | **改动增量验收门**（`scripts/check.mjs`）：`codegraph sync` → 受影响包 typecheck → 改动文件 eslint → 相邻单测（renderer 改动补跑 `test:renderer`）；见下节 |
+| `make ui-audit-selftest` / `make ui-audit` / `make ui-audit-diff` | 25 维真 Chromium 跨端几何/遮挡/排版审计探针（`scripts/ui-audit/`）：正负样本自检 / 双端 186 例基线扫描 / 基线报告差集；见本文「前端视觉与几何布局审计」 |
 | `bash scripts/e2e-full.sh` | 全链 e2e 编排（`SKIP_DOCKER=1` 复用外部 PG/Redis），见 [e2e-testing.md](e2e-testing.md) |
+
+## 改动增量门（`make check`，2026-12-28）
+
+改动后不凭感觉挑测试：`make check`（`scripts/check.mjs`，支持 `FILES="a,b"` 指定文件、`NO_SYNC=1` 跳过 CodeGraph 同步）按工作区未提交改动收缩，依次执行：
+
+1. `codegraph sync` —— 先让代码索引追平工作区；
+2. 受影响包 typecheck —— 只跑改动落在的包（跨 3 个以上包自动转全量）；`admin-api` 同时跑 `tsconfig.json` 与 `tsconfig.spec.json`，`executor-desktop` 同时跑 `tsconfig.json` 与 `tsconfig.selftest.json`；
+3. 改动文件 eslint —— `executor-desktop` 按 main / renderer / worker 三份配置分流；
+4. 相邻测试 —— 同目录 `foo.spec.ts` / `__tests__/*foo*`；改 `executor-desktop` 的 `src/renderer/**` 时补跑 `npm run test:renderer`（主进程 selftest 全量仍显式调用 `npm run test:main`）；Markdown 改动同时走文档结构/样式校验。
+
+> 不要用 `codegraph affected` 决定测试范围：它按传递依赖扩散，单文件改动也会返回 200+ 个测试。`make check` 只到「单测」这一级，不证明真实进程集成与浏览器路径（见 AGENTS.md §4.4 验收分级）。
+
+## 前端视觉与几何布局审计（ui-audit，25 维真 Chromium 探针）
+
+`scripts/ui-audit/` 是跨 `admin-web` 与 `executor-desktop` 的确定性前端几何审计链，输出结构化 `audit-report.json`、`audit-summary.md`、`review.html` 与红/黄/青辅助线叠层图 `shots/*.png`（默认落 `artifacts/verification/ui-audit/`）：
+
+| 入口 | 作用 |
+|---|---|
+| `scripts/ui-audit/probe.mjs` | 零运行时依赖的纯 DOM 探针与叠层渲染：在真实页面内量测 25 类几何/遮挡/排版/对比度/暗色漏白/吸顶碰撞问题并生成辅助线标注 |
+| `scripts/ui-audit/probe.selftest.mjs` / `make ui-audit-selftest` | 真 Chromium 正负样本自检：25/25 检测器全命中、干净负样本 0 err/0 warn、暗色 + scrollSweep 负样本 0/0/0、叠层挂载/卸载 |
+| `scripts/ui-audit/run-ui-audit.mjs` / `make ui-audit` | 离线读 `dist` 扫双端：**默认 22 个 web 页 + 9 个桌面页 × 3 视口 × 2 主题 = 186 例基线**；`TARGET=web` / `PAGES=...` 定向、`FAIL_ON=err` 门禁、`EXTENDED=1`（+17 个 web 路由与桌面二级分区）、`INTERACTIONS=1`（打开 Modal/Drawer/Tab/Dropdown 子状态）、`LOCALE=en`、`DATA=stress`、`NARROW=1`（320×568）、`SCROLL_SWEEP=1`（滚动到 50%/100% 检测吸顶碰撞） |
+| `scripts/ui-audit/fixtures.mjs` | 离线接口/数据夹具与稳定化注入，保证审计不依赖活体后端 |
+| `scripts/ui-audit/compare-audits.mjs` / `make ui-audit-diff BASE=<旧 json>` | 按 target/page/kind 与基线报告做差集，err 上升返回非零 |
+
+25 个检测维度（与 `probe.selftest.mjs` 的 `requiredKinds` 一一对应）：`doc-overflow` / `region-overflow` / `viewport-spill` / `content-cut` / `clipped-text` / `text-bleed` / `unexpected-wrap` / `line-collision` / `occluded-control` / `text-overlap` / `control-overlap` / `near-misalign` / `gap-irregular` / `flex-squeeze` / `tiny-target` / `tiny-text` / `heading-scale-drift` / `low-contrast` / `sticky-column-crowding` / `attached-badge-drift` / `dark-mode-light-leak` / `media-broken` / `media-distorted` / `sticky-collision` / `drag-region-hit`。
+
+口径约定：`tiny-target` 按 WCAG 2.5.8 的 24×24 CSS px 判；AntD 组合控件按最外层可点控件量测；密集可视化网格可在元素上标 `data-audit-target="compact"` 显式退出（须写明依据）；`near-misalign` 豁免负 gutter 整宽条与左右间隙差 ≤1px 的对称内缩。视觉验收必须先跑探针拿到 `audit-summary.md` 与叠层图再人工复核，不跳过探针只看裸截图。
 
 ## CI 里的测试相关 job（ci.yml 实测 52 个 job）
 
@@ -90,7 +119,7 @@ ls scripts/*selftest* | wc -l                                                   
 | `executor-node-test` / `acf-cli-test` / `mcp-server-test` / `autocodeflow-node-sdk-test` | 各包 build/typecheck + 测试（node-sdk 带 coverage） |
 | `admin-web-build` / `windows-admin-web` | `admin-web-build`：lint + i18n 守卫 + `tsc -b` + `vite build`，把 `dist/` 上传成 `admin-web-dist` artifact（**不再跑 vitest**）；`windows-admin-web`：同一份 lint + build 的 Windows 侧口径 |
 | `admin-web-test` | **PR 门**：vitest 四分片（`--shard=N/4`，matrix `shard: [1,2,3,4]`），下载 `admin-web-dist` 后 `npx vitest run --shard=N/4 --maxWorkers=4`；不带 coverage（见下节「admin-web 分片」） |
-| `admin-web-coverage` | **develop push / 手动门**：`admin-web-coverage-shard` 四分片产 JSON → 合并 job 判全局阈值 `72/68/62/74`（与 `vite.config.ts` 同源） |
+| `admin-web-coverage` | **develop push / 手动门**：`admin-web-coverage-shard` 四分片产 JSON → 合并 job 判全局阈值 `64/56/59/66`（statements / branches / functions / lines，与 `apps/admin-web/coverage-thresholds.json` 同源） |
 | `executor-python-test` / `autoflow-sdk-python-test` / `python-packages-test` / `registry-pypi-test` | pytest（python 3.12；python-packages-test 为 http/notify/db/ai 四包矩阵） |
 | `windows-node-tests` | windows-latest 上 executor-node / acf-cli / mcp-server 单测（Windows 兼容基线，R15-3.5） |
 | `e2e-full` | ubuntu 全链（legacy 四份 spec：`e2e-full.spec.js` 48 例 + `e2e-python-executor` 1 例 + `e2e-ui09-mobile` 2 例 + `e2e-release-chain-fullstack` 1 例 = 52 例；PG/Redis 由 services 提供，`SKIP_DOCKER=1`）。⚠️ step 名仍写 `Run 48-case full-chain e2e`——48 只是首份 spec 的数，四份合计 52；同 job 头注释在 Windows 侧又写「29 例」，读 CI 文案请以本表为准 |
@@ -175,8 +204,8 @@ cd apps/admin-api
 npx --node-options="--experimental-vm-modules --max-old-space-size=4096" jest --maxWorkers=4
 # 类型检查模式（改造前等价；配置只写 /tmp，不动仓库）
 cat > /tmp/jest.tc.config.js <<'JS'
-const pkg = require('/data/project/AutoCodeFlow/apps/admin-api/package.json');
-const root = '/data/project/AutoCodeFlow/apps/admin-api';
+const root = process.cwd();
+const pkg = require(root + '/package.json');
 const abs = (v) => (typeof v === 'string' ? v.replace('<rootDir>', root + '/src') : v);
 module.exports = {
   ...pkg.jest,
@@ -231,12 +260,11 @@ done
 cd ../.. && node scripts/merge-admin-web-coverage.mjs --dir apps/admin-web/coverage-shards --expect 4
 ```
 
-## coverage 门槛（以 apps/admin-api/package.json jest 配置为准）
+## coverage 门槛（2026-12-28 按配置复核）
 
-- `coverageThreshold.global`：**branches 76 / functions 81 / lines 88 / statements 87**（%）。
-- 注意：ci.yml 内注释写的是"stmts 68 / branch 58 / funcs 56 / lines 69"，**已滞后于配置**，以 package.json 为准。
-- 2026-12-02 实测（转译模式，`jest --coverage --maxWorkers=4`）：`All files 91.25 / 78.22 / 86.36 / 92.44`，四项均高于阈值。
-- 工作区最近一次本地运行的 `apps/admin-api/coverage/lcov.info` 汇总：lines 91.45%、functions 82.17%、branches 78.32%（残留产物，仅作水位参考）。
+- `apps/admin-api/package.json` 的 `jest.coverageThreshold.global`：**branches 70 / functions 76 / lines 87 / statements 86**（%）。CI 的 `admin-api-coverage` job 按该全局口径判定；`ci.yml` 中的旧注释已滞后，以配置为准。
+- `apps/admin-web/coverage-thresholds.json`（`vite.config.ts` 与 `scripts/merge-admin-web-coverage.mjs` 同源引用）：**statements 64 / branches 56 / functions 59 / lines 66**（%），由 `admin-web-coverage` 合并 4 片 JSON 后判定。
+- 本表其余历史读数仅为水位参考；阈值以 `package.json` / `coverage-thresholds.json` 的实时值为准。
 
 ## 各文档导航
 
