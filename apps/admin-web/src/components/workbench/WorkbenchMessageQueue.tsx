@@ -99,6 +99,10 @@ export interface WorkbenchMessageQueueProps {
   onSteerNow: (itemId: string) => void | Promise<boolean>;
   onSendHeadNow?: (itemId: string) => void | Promise<boolean>;
   alwaysShowModeSwitcher?: boolean;
+  /** Hide completely when queue, pending steers, and error are all empty. */
+  hideWhenEmpty?: boolean;
+  /** The input already exposes Queue / Steer on its send button. */
+  modeInComposer?: boolean;
 }
 
 export interface WorkbenchMessageQueueController {
@@ -584,9 +588,22 @@ function QueueItemRow(props: QueueItemRowProps) {
   } = props;
   const { token } = theme.useToken();
   const isHead = index === 0;
-  const isLong = item.text.length > 110 || item.text.includes('\n');
+  const textRef = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const text = textRef.current;
+    if (!text || isExpanded) return;
+    const update = () => setClipped(text.scrollWidth > text.clientWidth + 1);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [item.text, isEditing, isExpanded]);
+  const isLong = clipped || item.text.length > 110 || item.text.includes('\n');
 
   const handleEditKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') { event.preventDefault(); onCancelEdit(); }
     else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onCommitEdit(); }
   };
@@ -628,7 +645,7 @@ function QueueItemRow(props: QueueItemRowProps) {
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+        <div className="cxwb-queue-row">
           <span
             style={{
               flexShrink: 0, minWidth: 24, height: 20, lineHeight: '20px', textAlign: 'center',
@@ -640,8 +657,8 @@ function QueueItemRow(props: QueueItemRowProps) {
             #{index + 1}
           </span>
 
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
+          <div className="cxwb-queue-preview">
+            <div ref={textRef}
               data-testid="workbench-queue-item-text"
               title={isExpanded ? undefined : item.text}
               style={{
@@ -653,7 +670,7 @@ function QueueItemRow(props: QueueItemRowProps) {
               {item.text}
             </div>
             {isLong ? (
-              <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 11 }} onClick={onToggleExpand}>
+              <Button type="link" size="small" aria-expanded={isExpanded} className="cxwb-queue-expand" onClick={onToggleExpand}>
                 {isExpanded
                   ? t('workbench.queue.collapse', { defaultValue: isEn ? 'Collapse' : '收起' })
                   : t('workbench.queue.expand', { defaultValue: isEn ? 'Expand' : '展开全文' })}
@@ -667,7 +684,7 @@ function QueueItemRow(props: QueueItemRowProps) {
             </Tag>
           ) : null}
 
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+          <div className="cxwb-queue-actions">
             {total > 1 ? (
               <>
                 <Tooltip title={t('workbench.queue.pinTop', { defaultValue: isEn ? 'Move to top' : '置顶' })}>
@@ -743,6 +760,8 @@ export function WorkbenchMessageQueue({
   pendingSteers = [], onClearPendingSteers, paused = false, onTogglePause, error = null,
   onClearError, onEdit, onMove, onMoveToTop, onRemove, onClear, onSteerNow, onSendHeadNow,
   alwaysShowModeSwitcher = false,
+  hideWhenEmpty = false,
+  modeInComposer = false,
 }: WorkbenchMessageQueueProps) {
   const { t, i18n } = useTranslation();
   const { token } = theme.useToken();
@@ -755,6 +774,9 @@ export function WorkbenchMessageQueue({
 
   const list = Array.isArray(items) ? items : [];
   const steers = Array.isArray(pendingSteers) ? pendingSteers : [];
+  if (hideWhenEmpty && list.length === 0 && steers.length === 0 && !error) {
+    return null;
+  }
   if (!(alwaysShowModeSwitcher || running || list.length > 0 || steers.length > 0 || Boolean(error))) {
     return null;
   }
@@ -796,19 +818,29 @@ export function WorkbenchMessageQueue({
       : '排队追加 (Queue)：等当前轮结束后按序自动发出；立即插队纠偏 (Steer)：立即注入运行中的下一步边界，及时调整执行方向。',
   });
 
+  const isCompactEmptyBar = list.length === 0 && steers.length === 0 && !error;
+
   return (
     <section
       role="region"
       aria-label={t('workbench.queue.aria', { defaultValue: isEn ? 'Message queue and send mode' : '待发消息队列与发送模式' })}
       data-testid="workbench-message-queue"
+      className="cxwb-queue"
       style={{
-        width: '100%', marginBottom: 8, padding: '8px 10px', borderRadius: token.borderRadiusLG,
+        width: '100%',
+        marginBottom: isCompactEmptyBar ? 4 : 6,
+        padding: isCompactEmptyBar ? '3px 8px' : '6px 10px',
+        borderRadius: token.borderRadius,
         border: `1px solid ${sendMode === 'steer' && running ? token.colorWarningBorder : token.colorBorderSecondary}`,
-        background: token.colorBgContainer, display: 'flex', flexDirection: 'column', gap: 8,
+        background: token.colorBgContainer,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: isCompactEmptyBar ? 0 : 6,
+        minWidth: 0,
       }}
     >
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, rowGap: 6 }}>
-        <Segmented<WorkbenchSendMode>
+      <div className="cxwb-queue-head">
+        {!modeInComposer && <Segmented<WorkbenchSendMode>
           size="small"
           value={sendMode}
           onChange={onSendModeChange}
@@ -834,12 +866,12 @@ export function WorkbenchMessageQueue({
               ),
             },
           ]}
-        />
+        />}
 
-        <span
+        <span className="cxwb-queue-hint"
           data-testid="workbench-queue-mode-hint"
           style={{
-            flex: '1 1 180px', minWidth: 0, fontSize: 12,
+            minWidth: 0, fontSize: 12,
             color: sendMode === 'steer' && running ? token.colorWarningText : token.colorTextSecondary,
             display: 'inline-flex', alignItems: 'center', gap: 4,
           }}
@@ -847,18 +879,17 @@ export function WorkbenchMessageQueue({
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={modeHint}>
             {modeHint}
           </span>
-          <Tooltip title={modeComparisonTooltip}>
-            <InfoCircleOutlined
+          <Tooltip title={modeComparisonTooltip} trigger={['hover', 'focus', 'click']}>
+            <button type="button" className="cxwb-queue-help"
               aria-label={t('workbench.queue.modeHelpAria', { defaultValue: isEn ? 'Compare Queue and Steer modes' : '查看 Queue 与 Steer 区别说明' })}
-              style={{ flexShrink: 0, color: token.colorTextTertiary, cursor: 'help' }}
-            />
+            ><InfoCircleOutlined aria-hidden /></button>
           </Tooltip>
         </span>
 
         <PendingSteerBadge steers={steers} onClear={onClearPendingSteers} t={t} isEn={isEn} />
 
         {list.length > 0 ? (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
+          <div className="cxwb-queue-controls">
             <Tag color="blue" data-testid="workbench-queue-count" style={{ marginInlineEnd: 0, fontVariantNumeric: 'tabular-nums' }}>
               {t('workbench.queue.count', { count: list.length, defaultValue: isEn ? '{{count}} queued' : '{{count}} 条待发' })}
             </Tag>
@@ -903,9 +934,10 @@ export function WorkbenchMessageQueue({
       {list.length > 0 ? (
         <ol
           data-testid="workbench-queue-list"
+          className="cxwb-queue-list"
           style={{
             listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column',
-            gap: 6, maxHeight: 220, overflowY: 'auto',
+            gap: 6, overflowY: 'auto',
           }}
         >
           {list.map((item, index) => (

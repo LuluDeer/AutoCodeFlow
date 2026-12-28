@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R29 真 Electron e2e：Inspector 文件 → Diff 并排视图（R22）+ Diff 内查找（R14）。
  *

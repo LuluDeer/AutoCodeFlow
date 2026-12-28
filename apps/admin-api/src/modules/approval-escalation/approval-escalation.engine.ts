@@ -1,5 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
-
+import { AppError } from "../../common/errors/app-error";
 import {
   APPROVAL_ESCALATION_ACTIONS,
   APPROVAL_ESCALATION_RISK_LEVELS,
@@ -186,9 +185,9 @@ export function normalizeRiskLevels(
       .trim()
       .toLowerCase();
     if (!VALID_RISK_LEVEL_SET.has(normalized)) {
-      throw new BadRequestException(
-        `Invalid riskLevel "${entry}". Allowed values: ${APPROVAL_ESCALATION_RISK_LEVELS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid riskLevel "${entry}". Allowed values: ${APPROVAL_ESCALATION_RISK_LEVELS.join(", ")}.`,
+      });
     }
     seen.add(normalized as ApprovalEscalationRiskLevel);
   }
@@ -206,12 +205,14 @@ export function validateAndNormalizeTiers(
   rawTiers: readonly ApprovalEscalationTier[] | undefined,
 ): ApprovalEscalationTier[] {
   if (!Array.isArray(rawTiers) || rawTiers.length === 0) {
-    throw new BadRequestException(
-      "tiers must contain between 1 and 3 entries.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "tiers must contain between 1 and 3 entries.",
+    });
   }
   if (rawTiers.length > 3) {
-    throw new BadRequestException("tiers must not exceed 3 entries.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "tiers must not exceed 3 entries.",
+    });
   }
 
   const normalized: ApprovalEscalationTier[] = [];
@@ -221,7 +222,9 @@ export function validateAndNormalizeTiers(
   for (let i = 0; i < rawTiers.length; i += 1) {
     const item = rawTiers[i];
     if (!item || typeof item !== "object") {
-      throw new BadRequestException(`tiers[${i}] must be a valid object.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}] must be a valid object.`,
+      });
     }
 
     if (
@@ -229,12 +232,14 @@ export function validateAndNormalizeTiers(
       !Number.isInteger(item.tier) ||
       !VALID_TIER_LEVEL_SET.has(item.tier)
     ) {
-      throw new BadRequestException(`tiers[${i}].tier must be 1, 2, or 3.`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].tier must be 1, 2, or 3.`,
+      });
     }
     if (item.tier <= prevTier) {
-      throw new BadRequestException(
-        `tiers[${i}].tier must be strictly ascending without duplicates.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].tier must be strictly ascending without duplicates.`,
+      });
     }
 
     if (
@@ -243,35 +248,35 @@ export function validateAndNormalizeTiers(
       item.afterMinutes < ESCALATION_TIER_MIN_AFTER_MINUTES ||
       item.afterMinutes > ESCALATION_TIER_MAX_AFTER_MINUTES
     ) {
-      throw new BadRequestException(
-        `tiers[${i}].afterMinutes must be an integer between ${ESCALATION_TIER_MIN_AFTER_MINUTES} and ${ESCALATION_TIER_MAX_AFTER_MINUTES}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].afterMinutes must be an integer between ${ESCALATION_TIER_MIN_AFTER_MINUTES} and ${ESCALATION_TIER_MAX_AFTER_MINUTES}.`,
+      });
     }
     if (item.afterMinutes <= prevMinutes) {
-      throw new BadRequestException(
-        `tiers[${i}].afterMinutes (${item.afterMinutes}) must be strictly greater than previous tier (${prevMinutes}).`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].afterMinutes (${item.afterMinutes}) must be strictly greater than previous tier (${prevMinutes}).`,
+      });
     }
 
     const targetType = String(item.targetType ?? "").trim();
     if (!VALID_TARGET_TYPE_SET.has(targetType)) {
-      throw new BadRequestException(
-        `tiers[${i}].targetType must be one of: ${APPROVAL_ESCALATION_TARGET_TYPES.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].targetType must be one of: ${APPROVAL_ESCALATION_TARGET_TYPES.join(", ")}.`,
+      });
     }
 
     const targetRef = String(item.targetRef ?? "").trim();
     if (!targetRef || targetRef.length > 160) {
-      throw new BadRequestException(
-        `tiers[${i}].targetRef must be between 1 and 160 characters.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].targetRef must be between 1 and 160 characters.`,
+      });
     }
 
     const action = String(item.action ?? "").trim();
     if (!VALID_ACTION_SET.has(action)) {
-      throw new BadRequestException(
-        `tiers[${i}].action must be one of: ${APPROVAL_ESCALATION_ACTIONS.join(", ")}.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `tiers[${i}].action must be one of: ${APPROVAL_ESCALATION_ACTIONS.join(", ")}.`,
+      });
     }
 
     normalized.push({
@@ -295,14 +300,16 @@ export function validateAndNormalizeQuietHours(
 ): ApprovalEscalationQuietHours | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw !== "object") {
-    throw new BadRequestException("quietHours must be an object or null.");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "quietHours must be an object or null.",
+    });
   }
 
   const timezone = String(raw.timezone ?? "").trim();
   if (!isValidIanaTimeZone(timezone)) {
-    throw new BadRequestException(
-      `quietHours.timezone "${raw.timezone}" is not a valid IANA timezone.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `quietHours.timezone "${raw.timezone}" is not a valid IANA timezone.`,
+    });
   }
 
   if (
@@ -311,9 +318,9 @@ export function validateAndNormalizeQuietHours(
     raw.startHour < 0 ||
     raw.startHour > 23
   ) {
-    throw new BadRequestException(
-      "quietHours.startHour must be an integer between 0 and 23.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "quietHours.startHour must be an integer between 0 and 23.",
+    });
   }
 
   if (
@@ -322,9 +329,9 @@ export function validateAndNormalizeQuietHours(
     raw.endHour < 0 ||
     raw.endHour > 23
   ) {
-    throw new BadRequestException(
-      "quietHours.endHour must be an integer between 0 and 23.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "quietHours.endHour must be an integer between 0 and 23.",
+    });
   }
 
   return {

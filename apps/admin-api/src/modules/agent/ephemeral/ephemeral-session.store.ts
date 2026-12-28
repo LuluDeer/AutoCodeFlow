@@ -1,7 +1,5 @@
 import { randomBytes } from "crypto";
 import {
-  HttpException,
-  HttpStatus,
   Inject,
   Injectable,
   OnModuleDestroy,
@@ -9,6 +7,7 @@ import {
   Optional,
 } from "@nestjs/common";
 
+import { AppError } from "../../../common/errors/app-error";
 import {
   EPHEMERAL_DEFAULT_SWEEP_INTERVAL_MS,
   EPHEMERAL_DEFAULT_TTL_MINUTES,
@@ -162,19 +161,17 @@ export class EphemeralSessionStore implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (ownerCount >= this.maxSessionsPerUser) {
-      throw new HttpException(
-        `单用户最多同时持有 ${this.maxSessionsPerUser} 个无痕会话，请先擦除或转正现有会话`,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      throw new AppError("RATE_LIMITED", {
+        detail: `单用户最多同时持有 ${this.maxSessionsPerUser} 个无痕会话，请先擦除或转正现有会话`,
+      });
     }
 
     while (this.sessions.size >= this.maxSessions) {
       const oldestKey = this.findOldestEvictableKey();
       if (oldestKey === undefined) {
-        throw new HttpException(
-          "当前活跃无痕会话已满且均在处理中，请稍后重试",
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
+        throw new AppError("RATE_LIMITED", {
+          detail: "当前活跃无痕会话已满且均在处理中，请稍后重试",
+        });
       }
       const oldest = this.sessions.get(oldestKey);
       this.sessions.delete(oldestKey);

@@ -12,7 +12,7 @@ interface Props {
   filesError: string | null;
   fileQuery: string;
   selected: LogFile | null;
-  liveCount: number;
+  liveCount: number | null;
   lineCount: number;
   onQueryChange: (value: string) => void;
   onSelect: (file: LogFile | null) => void;
@@ -50,7 +50,7 @@ export default function LogsFileRail({
     <aside
       data-testid="logs-file-rail"
       aria-label={t('logs.files.heading')}
-      className="flex w-60 shrink-0 flex-col border-r border-border-subtle bg-sidebar"
+      className="flex w-[clamp(150px,24%,240px)] shrink-0 flex-col border-r border-border-subtle bg-sidebar"
     >
       <div className="flex items-center justify-between px-3 pb-1.5 pt-3">
         <span className="text-ui-xs font-semibold text-fg-primary">{t('logs.files.heading')}</span>
@@ -74,20 +74,21 @@ export default function LogsFileRail({
         />
       </div>
       {filesError ? <div role="alert" className="px-3 pb-2 text-ui-xs text-danger">{filesError}</div> : null}
-      <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+      <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1.5 pb-2">
         <li>
           <button
             type="button"
             data-testid="logs-file-live"
+            aria-pressed={selected === null}
             onClick={() => onSelect(null)}
             className={cn(
-              'mb-1 block w-full rounded-md px-2 py-1.5 text-left text-ui-xs cursor-pointer',
-              selected === null ? 'bg-card-selected text-fg-primary' : 'text-fg-secondary hover:bg-menu-hover',
+              'block w-full rounded-control border px-2 py-2 text-left text-ui-caption transition-colors cursor-pointer',
+              selected === null ? 'border-accent/40 bg-card-selected text-fg-primary' : 'border-transparent text-fg-secondary hover:bg-menu-hover',
             )}
           >
             <span className="flex w-full items-center justify-between gap-2">
-              <span className="font-mono">{t('logs.live.label')}</span>
-              <span className="shrink-0 text-ui-xs text-fg-muted tabular-nums">{t('logs.files.lines', liveCount)}</span>
+              <span className="font-medium">{t('logs.live.label')}</span>
+              {liveCount !== null && <span className="shrink-0 text-ui-xs text-fg-muted tabular-nums">{t('logs.files.lines', liveCount)}</span>}
             </span>
           </button>
         </li>
@@ -96,11 +97,12 @@ export default function LogsFileRail({
             <button
               type="button"
               title={file.path}
+              aria-pressed={selected?.path === file.path}
               data-testid={`logs-file-item-${file.date || file.label}`}
               onClick={() => onSelect(file)}
               className={cn(
-                'mb-1 block w-full rounded-md px-2 py-1.5 text-left cursor-pointer',
-                selected?.path === file.path ? 'bg-card-selected text-fg-primary' : 'text-fg-secondary hover:bg-menu-hover',
+                'block w-full rounded-control border px-2 py-2 text-left transition-colors cursor-pointer',
+                selected?.path === file.path ? 'border-accent/40 bg-card-selected text-fg-primary' : 'border-transparent text-fg-secondary hover:bg-menu-hover',
               )}
             >
               <span className="flex w-full items-baseline justify-between gap-2">
@@ -109,7 +111,7 @@ export default function LogsFileRail({
                 </span>
                 <span className="text-ui-xs text-fg-muted tabular-nums">{dateYear(file.date)}</span>
               </span>
-              <span className="mt-0.5 block break-all font-mono text-ui-xs text-fg-secondary">
+              <span className="mt-0.5 block truncate font-mono text-ui-xs text-fg-secondary">
                 {file.label || basename(file)}
               </span>
             </button>

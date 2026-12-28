@@ -128,6 +128,7 @@ export function EphemeralSessionBanner({
   onPromoted,
   onExpired,
   nowMs,
+  compact = false,
   className,
 }: EphemeralSessionBannerProps) {
   const { i18n } = useTranslation();
@@ -300,15 +301,30 @@ export function EphemeralSessionBanner({
 
   // Inactive compact toggle strip.
   if (!session) {
+    const startButton = (
+      <Button
+        size="small"
+        icon={<EyeInvisibleOutlined />}
+        loading={starting}
+        disabled={busy}
+        aria-label={copy.startBtn}
+        data-testid="ephemeral-start-btn"
+        onClick={() => void handleStart()}
+      >
+        {compact ? (isEn ? 'Incognito' : copy.inactiveHint.slice(0, 4)) : copy.startBtn}
+      </Button>
+    );
     return (
       <div
-        className={`wb-ephemeral-inactive${className ? ` ${className}` : ''}`}
+        className={`wb-ephemeral-inactive${compact ? ' wb-ephemeral-inactive--compact' : ''}${className ? ` ${className}` : ''}`}
         data-testid="ephemeral-inactive-bar"
       >
-        <span className="wb-ephemeral-inactive__hint">
-          <EyeInvisibleOutlined aria-hidden="true" />
-          <span>{copy.inactiveHint}</span>
-        </span>
+        {!compact ? (
+          <span className="wb-ephemeral-inactive__hint">
+            <EyeInvisibleOutlined aria-hidden="true" />
+            <span>{copy.inactiveHint}</span>
+          </span>
+        ) : null}
         <div className="wb-ephemeral-inactive__controls">
           <Select
             size="small"
@@ -317,19 +333,16 @@ export function EphemeralSessionBanner({
             onChange={(val) => setSelectedTtl(clampTtl(val))}
             disabled={starting || busy}
             aria-label={copy.ttlSelectAria}
-            style={{ width: 96 }}
+            style={{ width: compact ? 82 : 96 }}
             data-testid="ephemeral-ttl-select"
           />
-          <Button
-            size="small"
-            icon={<EyeInvisibleOutlined />}
-            loading={starting}
-            disabled={busy}
-            data-testid="ephemeral-start-btn"
-            onClick={() => void handleStart()}
-          >
-            {copy.startBtn}
-          </Button>
+          {compact ? (
+            <Tooltip title={copy.inactiveHint}>
+              {startButton}
+            </Tooltip>
+          ) : (
+            startButton
+          )}
         </div>
       </div>
     );

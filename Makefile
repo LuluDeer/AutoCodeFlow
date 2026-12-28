@@ -1,4 +1,4 @@
-.PHONY: help dev install infra-up infra-down build start stop restart clean test lint typecheck sem-index sem-sync sem ref check db-migrate db-seed logs status \
+.PHONY: help dev install infra-up infra-down build start stop restart clean test lint typecheck sem-index sem-sync sem ref check ui-audit ui-audit-selftest ui-audit-diff db-migrate db-seed logs status \
         demo demo-down demo-reset demo-desktop demo-desktop-agent demo-desktop-diagnose demo-headless-agent demo-ops-agent \
         deploy deploy-source deploy-dry-run doctor selftest-deploy
 
@@ -128,6 +128,16 @@ ref: ## 参考库跨库检索（代号 R1..R5），用法：make ref Q="..." [EN
 
 check: ## 改动后的验收门：sync + 受影响包 typecheck + 改动文件 lint + 相邻测试
 	@node scripts/check.mjs $(if $(FILES),--files "$(FILES)",) $(if $(NO_SYNC),--no-sync,)
+
+ui-audit-selftest: ## 跑统一前端几何/遮挡/排版探针的真 Chromium 正负样本自检（25/25）
+	@node scripts/ui-audit/probe.selftest.mjs
+
+ui-audit: ## 跨 admin-web / executor-desktop 真浏览器布局/排版/层级/遮挡扫描（产红框叠层图 + 报告）
+	@node scripts/ui-audit/run-ui-audit.mjs --grid $(if $(TARGET),--target "$(TARGET)",) $(if $(PAGES),--pages "$(PAGES)",) $(if $(MODES),--modes "$(MODES)",) $(if $(LOCALE),--locale "$(LOCALE)",) $(if $(DATA),--data "$(DATA)",) $(if $(INTERACTIONS),--interactions,) $(if $(EXTENDED),--extended,) $(if $(NARROW),--narrow,) $(if $(SCROLL_SWEEP),--scroll-sweep,) $(if $(OUT),--out "$(OUT)",) $(if $(FAIL_ON),--fail-on "$(FAIL_ON)",)
+
+ui-audit-diff: ## 对比两份 ui-audit 报告（按 target/page/kind 做差集），用法：make ui-audit-diff BASE=<旧 json> [CUR=<新 json>]
+	@test -n "$(BASE)" || (echo '用法: make ui-audit-diff BASE=<baseline audit-report.json> [CUR=<current audit-report.json>]'; exit 1)
+	@node scripts/ui-audit/compare-audits.mjs "$(BASE)" "$(or $(CUR),artifacts/verification/ui-audit/audit-report.json)"
 
 i18n-units: ## 重新生成 admin-web i18n 单元清单（units.generated.ts）
 	cd apps/admin-web && npm run i18n:units

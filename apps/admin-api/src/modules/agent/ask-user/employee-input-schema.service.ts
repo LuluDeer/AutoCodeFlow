@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
@@ -121,9 +116,9 @@ export class EmployeeInputSchemaService {
       throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
     }
     if (dto.inputSchema === undefined) {
-      throw new BadRequestException(
-        "inputSchema 字段为必填（清空请显式传 null）",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "inputSchema 字段为必填（清空请显式传 null）",
+      });
     }
 
     const employee = await this.findEmployeeById(employeeId);

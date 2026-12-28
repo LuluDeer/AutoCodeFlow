@@ -392,28 +392,17 @@ html[data-theme='dark'],
   animation: acf-wb-thinking-shimmer 2.1s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
 }
 
-/* ── 4. Approval Card High-Signal Pulsing Border & Ask-User Signal ──────── */
+/* ── 4. 待审批卡保留细琥珀描边，以焦点而非持续脉冲强调当前操作 ───── */
 
 .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
 .cxwb-timeline [data-testid='workbench-approval-card'].is-pending {
   position: relative;
-  border: 1px solid var(--acf-wb-approval-border-peak);
-  box-shadow: 0 0 0 1px var(--acf-wb-approval-glow), 0 2px 10px -4px var(--acf-wb-approval-glow);
+  border: 1px solid color-mix(in srgb, var(--cx-warn) 42%, var(--cx-border));
+  box-shadow: none;
   animation: acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
   transition-property: border-color, box-shadow, background-color, transform !important;
   transition-duration: var(--acf-motion-fast, 165ms) !important;
   transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
-}
-
-.cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending::after,
-.cxwb-timeline [data-testid='workbench-approval-card'].is-pending::after {
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  box-shadow: 0 0 0 4px var(--acf-wb-approval-glow-peak), 0 6px 20px -6px var(--acf-wb-approval-glow-peak);
-  content: '';
-  pointer-events: none;
-  animation: acf-wb-approval-pulse 2.4s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
 }
 
 .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending:hover,
@@ -659,9 +648,7 @@ html[data-theme='dark'],
   .cxwb-center-tools .cxwb-working,
   .cxwb-center-tools [data-testid='workbench-working-indicator'],
   .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
-  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending::after,
   .cxwb-timeline [data-testid='workbench-approval-card'].is-pending,
-  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending::after,
   .cxwb-timeline [data-testid^='workbench-ask-user-card-'],
   .cxwb-timeline [data-testid^='workbench-ask-user-card-']::after,
   .cxwb .cxwb-inspector-tabs .ant-tabs-tabpane-active,
@@ -681,20 +668,11 @@ html[data-theme='dark'],
   }
 
   .acf-motion-wb-approval-pulse::after,
-  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending::after,
-  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending::after,
   .cxwb-timeline [data-testid^='workbench-ask-user-card-']::after,
   .cxwb .cxwb-dot--processing::after,
   .cxwb .cxwb-dot--warning::after {
     opacity: 0 !important;
     transform: none !important;
-  }
-
-  /* Keep static high-signal border visible on pending approvals without pulse. */
-  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
-  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending {
-    border-color: var(--acf-wb-approval-border-peak);
-    box-shadow: 0 0 0 2px var(--acf-wb-approval-glow);
   }
 
   .cxwb-timeline .cxwb-msg--user .cxwb-msg-body,

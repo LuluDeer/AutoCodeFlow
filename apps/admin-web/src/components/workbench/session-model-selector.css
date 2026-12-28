@@ -1,0 +1,25 @@
+/* The session header can shrink independently of the viewport (inspector / split view). */
+.cxwb-center-tools [data-testid='session-model-selector'] {
+  max-width: 100%;
+}
+
+.cxwb-center-tools [data-testid='session-model-selector-trigger'] {
+  overflow: hidden;
+}
+
+[data-testid='session-model-selector-panel'] > * {
+  flex-shrink: 0;
+}
+
+[data-testid='session-model-selector-panel'] .wb-model-refresh.ant-btn:focus-visible {
+  outline-offset: -3px !important;
+}
+
+/* Keep fallbacks and policy details in the popover, without crowding the title. */
+.cxwb-center-tools .wb-model-fallback-label {
+  display: none;
+}
+
+.cxwb-center-tools [data-testid='session-model-selector']:has([data-testid='session-model-fallback-badge']) [data-testid='session-model-policy-icon'] {
+  display: none !important;
+}

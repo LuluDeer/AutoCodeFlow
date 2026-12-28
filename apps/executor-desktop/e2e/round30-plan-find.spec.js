@@ -1,5 +1,7 @@
 'use strict';
 
+require('./electron-win-cleanup').installWinCleanupHooks();
+
 /**
  * R30 真 Electron e2e：Plan 批准携带计划正文（injectedMessages）+ 对话查找对
  * assistant receipt 也渲染高亮（计数 / 高亮 / 回环一致）。
@@ -57,7 +59,7 @@ test.describe('R30 真 Electron：Plan 上下文 / receipt FindScope', () => {
       // Wave 57：可解析步骤的 plan 走结构化审批卡（按步勾选 + SHA-256 planDigest）。
       const card = panel.locator('[data-testid="wb-structured-plan-exit"]');
       await expect(card).toBeVisible({ timeout: 15000 });
-      await expect(card.locator('[data-testid="wb-plan-exit-step"]')).toContainText('验证结果');
+      await expect(card.locator('[data-testid="wb-plan-exit-step"]').filter({ hasText: '验证结果' })).toBeVisible();
 
       await card.locator('[data-testid="wb-plan-exit-approve"]').click();
       await expect(card).toHaveCount(0, { timeout: 10000 });

@@ -95,7 +95,7 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
   } = c;
 
   return (
-    <div className="cfg-section flex min-h-0 flex-1 flex-col gap-4" data-testid="config-local-model-section">
+    <div className="cfg-section @container/providers flex min-h-0 flex-1 flex-col gap-3 [overflow-wrap:anywhere]" data-testid="config-local-model-section">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-ui-xs text-fg-muted">
           <span className="tabular-nums">{t('cfg.agent.itemsCount', providers.length)}</span>
@@ -179,7 +179,8 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-default/80 bg-surface shadow-2xs">
-        <div className="grid min-h-0 flex-1 grid-cols-[56px_minmax(0,1fr)] md:grid-cols-[236px_minmax(0,1fr)]">
+        {/* 侧栏可拖动：按剩余工作区排版，窄区把供应商移至表单上方。 */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] @min-[760px]/providers:grid-cols-[clamp(180px,22%,236px)_minmax(0,1fr)] @min-[760px]/providers:grid-rows-1">
           <ProviderNav
             t={t}
             mode={mode}
@@ -191,7 +192,11 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
             onRetry={() => void load()}
           />
 
-          <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-5 sm:p-6">
+          {/* 只在切换模板/供应商时重置滚动；编辑草稿时保留焦点与当前位置。 */}
+          <div
+            key={`${mode}:${selectedKey ?? ''}`}
+            className="@container/editor flex min-h-0 min-w-0 flex-col overflow-y-auto scroll-pb-16 p-4 @min-[900px]/providers:p-6 has-[form]:pb-0"
+          >
             {mode === 'probe' ? (
               <ProbePanel
                 t={t}
@@ -232,7 +237,7 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
                     openTemplatePicker();
                   }
                 }}
-                className="flex flex-1 flex-col space-y-5"
+                className="flex flex-1 flex-col gap-5"
               >
                 <ProviderFormHeader
                   t={t}

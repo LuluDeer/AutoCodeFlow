@@ -1,0 +1,177 @@
+/* Keep the progress and action layouts local to the install flow. */
+.install-wizard .cdp-wizard { scroll-margin-top: 72px; }
+.install-wizard .install-progress { padding: 8px; }
+.install-progress ol {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.install-progress li { min-width: 0; border-radius: 8px; }
+.install-progress li > :is(button, span) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  text-align: start;
+  color: var(--cx-ink-2);
+  font-weight: 500;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.install-progress button:not(:disabled) { cursor: pointer; }
+.install-progress button:not(:disabled):hover { background: var(--cx-surface-3); }
+.install-progress :is(li, button):focus-visible { outline: 2px solid var(--cx-accent); outline-offset: 1px; }
+.install-progress .install-marker {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  background: var(--cx-surface-2);
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 50%;
+  font-weight: 600;
+}
+.install-progress .is-done .install-marker {
+  color: var(--cx-accent-ink);
+  background: var(--cx-accent-soft);
+  border-color: var(--cx-accent-line);
+}
+.install-progress [aria-current] > span {
+  font-weight: 650;
+  background: var(--cx-accent-soft);
+  border-color: var(--cx-accent-line);
+  color: var(--cx-accent-ink);
+}
+.install-progress [aria-current] .install-marker {
+  color: var(--cx-surface);
+  background: var(--cx-accent-ink);
+  border-color: var(--cx-accent-ink);
+}
+.install-short { display: none; }
+.install-wizard .cdp-wizard-main {
+  container: wizard / inline-size;
+  overflow-wrap: anywhere;
+}
+.install-wizard .ant-card-head-title {
+  white-space: normal;
+  padding-block: 8px;
+}
+.install-wizard .ant-card-head-title .ant-space-item { min-width: 0; }
+.install-wizard .ant-card-head-title .ant-typography,
+.install-wizard .ant-alert .ant-alert-content,
+.install-wizard .ant-typography { overflow-wrap: anywhere; word-break: normal; }
+.install-wizard .ant-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  white-space: normal;
+  line-height: 1.4;
+}
+.install-wizard .ant-divider { margin-block: 16px; }
+.install-actions, .install-token, .install-code-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.install-actions { flex-wrap: wrap; justify-content: flex-end; }
+.install-wizard .ant-alert + .install-actions { margin-top: 12px; }
+.install-token .ant-btn { flex-shrink: 0; }
+.install-token .ant-btn-icon-only { min-width: 40px; }
+.install-requirements {
+  margin: 12px 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.install-requirement {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 2px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cx-border);
+}
+.install-requirement:last-child { border-bottom: 0; }
+.install-summary {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+}
+.install-summary dt { color: var(--cx-ink-2); font-size: 13px; }
+.install-summary dd { margin: 0; font-weight: 600; }
+.install-summary > :nth-child(4) { grid-column: 1 / -1; }
+.install-instructions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.install-code {
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 8px;
+  background: var(--cx-surface-2);
+}
+.install-code-tools {
+  justify-content: space-between;
+  padding: 3px 6px 3px 12px;
+  border-bottom: 1px solid var(--cx-border);
+  color: var(--cx-ink-2);
+  font-size: 13px;
+}
+.install-code-tools .ant-btn { flex: none; color: var(--cx-accent-ink); }
+.install-code > code {
+  display: block;
+  padding: 12px;
+  white-space: pre-wrap;
+  line-height: 1.7;
+  color: var(--cx-ink);
+  font-size: 13px;
+}
+.install-wizard .ant-radio-group { display: flex; max-width: 100%; }
+.install-wizard .ant-radio-button-wrapper {
+  display: flex;
+  align-items: center;
+  height: auto;
+  min-height: 40px;
+  padding-block: 7px;
+  line-height: 1.45;
+  white-space: normal;
+}
+@media (max-width: 991px) {
+  .install-wizard .install-progress { padding: 5px; }
+  .install-progress ol { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
+  .install-progress li > :is(button, span) {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px 0;
+    text-align: center;
+    font-size: 12px;
+  }
+  .install-long { display: none; }
+  .install-short { display: block; }
+}
+@container wizard (max-width: 660px) {
+  .install-requirement { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; padding-block: 7px; }
+  .install-requirement > :last-child { grid-column: 2; font-size: 13px; }
+  .install-summary { grid-template-columns: 1fr 1fr; }
+  .install-summary > :first-child { grid-column: 1 / -1; }
+  .install-wizard .ant-radio-group { flex-direction: column; gap: 6px; }
+  .install-wizard .ant-radio-button-wrapper { border-inline-start-width: 1px; border-radius: 6px; }
+  .install-wizard .ant-radio-button-wrapper::before { display: none; }
+}
+@container wizard (max-width: 480px) {
+  .install-wizard .ant-alert { flex-wrap: wrap; padding: 12px; gap: 8px; align-items: start; }
+  .install-wizard .ant-alert-icon { margin-inline-end: 0; font-size: 16px; }
+  .install-wizard .ant-alert-content { flex-basis: calc(100% - 30px); }
+  .install-wizard .ant-alert-actions { flex: 1 0 100%; margin: 0; padding-inline-start: 24px; }
+  .install-wizard .ant-btn, .install-wizard .ant-radio-button-wrapper { min-height: 44px; }
+  .install-token .ant-btn-icon-only { min-width: 44px; }
+  .install-actions .ant-btn { flex: 1 1 auto; }
+}

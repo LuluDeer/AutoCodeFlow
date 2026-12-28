@@ -19,7 +19,7 @@ function NavMeta({ viewId, state }: { viewId: ViewId; state: ConfigState }) {
     return (
       <span
         className={cn(
-          'shrink-0 rounded px-1.5 py-0.25 font-mono text-[11px] tabular-nums max-[820px]:hidden',
+          'shrink-0 rounded px-1.5 py-0.25 font-mono text-ui-xs tabular-nums max-[820px]:hidden',
           state.enabledProviderCount > 0
             ? 'bg-subtle text-fg-muted'
             : 'bg-warning-soft text-warning',
@@ -196,7 +196,7 @@ export default function SettingsNav({
             <div className="px-2.5 pb-1 text-ui-xs font-medium text-fg-muted max-[820px]:sr-only">
               {t(group.labelKey)}
             </div>
-            <div className="flex flex-col gap-0.5">
+            <div className="flex flex-col gap-1">
               {VIEWS.filter((view) => group.viewIds.includes(view.id)).map((view) => {
                 const Icon = view.icon;
                 const isActive = active === view.id;

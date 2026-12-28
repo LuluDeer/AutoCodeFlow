@@ -285,14 +285,14 @@ html[data-theme='dark'],
   align-items: center;
   justify-content: center;
   min-width: 24px;
-  height: 15px;
+  height: 16px;
   padding: 0 4px;
   border: 1px solid var(--ux-wb-history-kbd-border);
   border-radius: 4px;
   background-color: var(--ux-wb-history-kbd-bg);
   color: var(--ux-wb-history-ink);
   font-family: var(--acf-font-family-mono, monospace);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
@@ -405,5 +405,132 @@ html[data-theme='dark'],
 
   .ux-wb-history-pill__restore:active {
     transform: none !important;
+  }
+}
+
+/* Measure the dock, not the window: opening the inspector can remove a third of the writing space. */
+.cxwb-composer-dock { container: draft / inline-size; }
+.cxwb-composer-extras { display: contents; }
+.cxwb-send-group { display: inline-flex; align-items: center; flex: none; }
+.cxwb-composer[data-send-mode] .cxwb-send-group > :first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.cxwb-composer[data-send-mode] .cxwb-send-group > :last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  padding-inline: 0;
+  color: var(--cx-ink-2);
+  background: var(--cx-surface-2);
+}
+.cxwb-mode-choice { display: grid; max-width: min(225px, 68vw); font-weight: 600; }
+.cxwb-mode-choice small { white-space: normal; font-weight: 400; font-size: 12px; color: var(--cx-ink-2); }
+.cxwb-composer .cxwb-composer-tags {
+  max-height: clamp(72px, 15dvh, 132px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cxwb-composer-tags .ant-tag { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; }
+.cxwb-composer-tags .ant-tag > :not(.ant-tag-close-icon),
+.cxwb-composer-tags .wb-sp-attach-chip-main { min-width: 0; max-width: 100%; }
+.cxwb-composer-tags .ant-tag .ant-tag-close-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+
+.cxwb-queue-head, .cxwb-queue-controls, .cxwb-queue-actions, .cxwb-queue-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.cxwb-queue-head { flex-wrap: wrap; }
+.cxwb-queue-controls { margin-inline-start: auto; gap: 4px; }
+.cxwb-queue-actions { flex: none; gap: 2px; }
+.cxwb-queue-help {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: help;
+}
+.cxwb-queue-hint { flex: 1 1 120px; }
+.cxwb-queue-list { max-height: clamp(88px, 22dvh, 220px); overscroll-behavior: contain; }
+.cxwb-queue-preview { flex: 1; display: flex; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
+.cxwb-queue-preview > div { flex: 1; min-width: 0; }
+.cxwb-queue-preview .cxwb-queue-expand.ant-btn { padding-inline: 4px; font-size: 12px; min-height: 24px; }
+.cxwb-composer[data-running] .cxwb-composer-hint--live,
+.cxwb-composer:has(.ux-wb-char-budget) .cxwb-composer-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+@container draft (max-width: 740px) {
+  .cxwb-composer[data-running] .cxwb-more-toggle > :is(.cxwb-more-label, .anticon:last-child) { display: none; }
+  .cxwb-composer[data-running] .cxwb-more-toggle.ant-btn { width: 34px; padding-inline: 0; }
+  .cxwb-composer[data-running] .cxwb-attach-label { display: none; }
+  .cxwb-composer[data-running] .cxwb-attach-btn.ant-btn { width: 34px; padding-inline: 0; }
+}
+@container draft (max-width: 600px) {
+  .cxwb-composer .cxwb-more-toggle > :is(.cxwb-more-label, .anticon:last-child),
+  .cxwb-composer :is(.cxwb-attach-label, .cxwb-plan-label, .cxwb-prompt-library-label) { display: none; }
+  .cxwb-composer .cxwb-composer-left :is(.ant-btn, .acf-voice-mic-btn) { width: 34px; padding-inline: 0; }
+}
+@container draft (max-width: 470px) {
+  /* Keep Queue/Steer named even on phones; fold the secondary group into More options. */
+  .cxwb-composer[data-running]:has(.cxwb-more-toggle) .cxwb-composer-left { display: contents; }
+  .cxwb-composer[data-running]:has(.cxwb-more-toggle) .cxwb-composer-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+  }
+  .cxwb-composer[data-running]:has(.cxwb-more-toggle) .cxwb-composer-right { margin-inline-start: auto; gap: 4px; }
+  .cxwb-composer[data-running]:has(.cxwb-more-toggle) .cxwb-composer-extras {
+    display: none;
+    flex: 0 0 100%;
+    gap: 6px;
+    order: -1;
+  }
+  .cxwb-composer[data-running][data-more-open] .cxwb-composer-extras { display: flex; }
+  .cxwb-composer[data-running] .cxwb-composer-left .ant-btn { min-width: 32px; width: 32px; }
+  .cxwb-composer[data-running] .cxwb-stop-btn.ant-btn { min-width: 36px; padding-inline: 6px; }
+  .cxwb-composer[data-running] .cxwb-stop-btn > .ant-btn-icon { display: none; }
+  .cxwb--zen .cxwb-composer[data-send-mode] .cxwb-send-group .wb2-cta-token.ant-btn { width: auto; min-width: 46px; padding-inline: 8px; }
+  .cxwb-composer[data-send-mode] .cxwb-send-group .ant-btn-icon:first-child:not(:only-child) { display: none; }
+  .cxwb-composer[data-send-mode] .cxwb-send-label { display: inline; }
+  .cxwb-queue-head .cxwb-queue-hint { flex-basis: 0; }
+  .cxwb-queue-head .cxwb-queue-hint > span:first-child { display: none; }
+  .cxwb-queue-head .cxwb-queue-controls .ant-btn { padding-inline: 4px; }
+  .cxwb-queue-row { flex-wrap: wrap; }
+  .cxwb-queue-actions { width: 100%; justify-content: flex-end; gap: 5px; }
+  .cxwb-queue .cxwb-queue-actions .ant-btn { min-width: 32px; min-height: 34px; }
+  .cxwb-queue .cxwb-queue-actions .ant-btn:not(.ant-btn-icon-only) { padding-inline: 5px; }
+  .cxwb-queue .cxwb-queue-actions { gap: 2px; flex-wrap: wrap; }
+  .cxwb-queue .cxwb-queue-head .ant-btn,
+  .cxwb-queue .cxwb-queue-help,
+  .cxwb-queue .cxwb-queue-expand.ant-btn { min-height: 32px; height: 32px; }
+  .cxwb-queue-preview { align-items: center; }
+  .cxwb-composer[data-running] .cxwb-attach-btn:disabled { display: none; }
+}
+@media (max-height: 660px) {
+  .cxwb--zen .cxwb-composer:not(.cxwb-composer--hero) textarea.cxwb-composer-textarea {
+    max-height: 14dvh !important;
+    overflow-y: auto !important;
+  }
+  .cxwb-queue-list { max-height: 94px; }
+  .cxwb-queue-list:has([data-testid='workbench-queue-edit-input']) { max-height: 104px; }
+  .cxwb-composer-dock:has(.cxwb-queue-list) .cxwb-composer textarea.cxwb-composer-textarea {
+    max-height: 60px !important;
   }
 }

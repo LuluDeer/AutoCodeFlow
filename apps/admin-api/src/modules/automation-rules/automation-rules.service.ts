@@ -1,15 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1065 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import type { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import type { DomainEventName } from "../../common/events/domain-events";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
@@ -133,14 +127,16 @@ function normalizeOptionalText(
 ): string | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldName} must be a string or null`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be a string or null`,
+    });
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.length > maxLength) {
-    throw new BadRequestException(
-      `${fieldName} must not exceed ${maxLength} characters`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must not exceed ${maxLength} characters`,
+    });
   }
   return trimmed;
 }
@@ -148,18 +144,22 @@ function normalizeOptionalText(
 function assertPlainObjectPayload(raw: unknown): Record<string, unknown> {
   if (raw === undefined || raw === null) return {};
   if (!isPlainObject(raw)) {
-    throw new BadRequestException("payload must be a plain JSON object");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "payload must be a plain JSON object",
+    });
   }
   let bytes = 0;
   try {
     bytes = Buffer.byteLength(JSON.stringify(raw), "utf8");
   } catch {
-    throw new BadRequestException("payload must be JSON-serializable");
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "payload must be JSON-serializable",
+    });
   }
   if (bytes > AUTOMATION_MAX_PAYLOAD_BYTES) {
-    throw new BadRequestException(
-      `payload exceeds maximum size (${AUTOMATION_MAX_PAYLOAD_BYTES} bytes)`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `payload exceeds maximum size (${AUTOMATION_MAX_PAYLOAD_BYTES} bytes)`,
+    });
   }
   return raw;
 }
@@ -189,9 +189,9 @@ export class AutomationRulesService {
     actor?: AuthUser,
   ): Promise<AutomationRuleListResponseDto> {
     if (!actor) {
-      throw new ForbiddenException(
-        "Authentication is required to list automation rules",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authentication is required to list automation rules",
+      });
     }
 
     const limit = Math.min(
@@ -243,14 +243,16 @@ export class AutomationRulesService {
     actor?: AuthUser,
   ): Promise<AutomationRuleDetailViewDto> {
     if (!actor) {
-      throw new ForbiddenException(
-        "Authentication is required to inspect automation rule details",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authentication is required to inspect automation rule details",
+      });
     }
 
     const rule = await this.ruleRepo.findOne({ where: { id } });
     if (!rule) {
-      throw new NotFoundException(`Automation rule "${id}" not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Automation rule "${id}" not found`,
+      });
     }
 
     await this.assertRuleVisibleToActor(rule, actor);
@@ -352,7 +354,9 @@ export class AutomationRulesService {
   ): Promise<AutomationEventRuleViewDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`Automation rule "${id}" not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Automation rule "${id}" not found`,
+      });
     }
 
     const changedFields: string[] = [];
@@ -375,7 +379,9 @@ export class AutomationRulesService {
     }
     if (dto.enabled !== undefined) {
       if (typeof dto.enabled !== "boolean") {
-        throw new BadRequestException("enabled must be a boolean");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "enabled must be a boolean",
+        });
       }
       existing.enabled = dto.enabled;
       changedFields.push("enabled");
@@ -447,7 +453,9 @@ export class AutomationRulesService {
   ): Promise<DeleteAutomationRuleResponseDto> {
     const existing = await this.ruleRepo.findOne({ where: { id } });
     if (!existing) {
-      throw new NotFoundException(`Automation rule "${id}" not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Automation rule "${id}" not found`,
+      });
     }
 
     await this.ruleRepo.delete({ id });
@@ -469,9 +477,9 @@ export class AutomationRulesService {
     actor?: AuthUser,
   ): Promise<SimulateAutomationRuleResponseDto> {
     if (!actor) {
-      throw new ForbiddenException(
-        "Authentication is required to simulate automation rules",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail: "Authentication is required to simulate automation rules",
+      });
     }
 
     const eventSource = this.requireValidEventSource(dto.eventSource);
@@ -489,11 +497,15 @@ export class AutomationRulesService {
     if (dto.ruleId) {
       const ruleId = dto.ruleId.trim();
       if (!isUuidShape(ruleId)) {
-        throw new BadRequestException("ruleId must be a valid UUID");
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "ruleId must be a valid UUID",
+        });
       }
       const single = await this.ruleRepo.findOne({ where: { id: ruleId } });
       if (!single) {
-        throw new NotFoundException(`Automation rule "${ruleId}" not found`);
+        throw new AppError("STATUS_NOT_FOUND", {
+          detail: `Automation rule "${ruleId}" not found`,
+        });
       }
       await this.assertRuleVisibleToActor(single, actor);
       rules = [single];
@@ -734,7 +746,9 @@ export class AutomationRulesService {
         : null;
 
     if (requestedProjectId && !isUuidShape(requestedProjectId)) {
-      throw new BadRequestException("projectId must be a valid UUID");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "projectId must be a valid UUID",
+      });
     }
 
     if (actor.role === UserRole.ADMIN) {
@@ -749,9 +763,10 @@ export class AutomationRulesService {
     const memberProjectIds = await this.getMemberProjectIds(actor.id);
     if (requestedProjectId) {
       if (!memberProjectIds.includes(requestedProjectId)) {
-        throw new ForbiddenException(
-          "Caller does not have membership access to the requested project's automation rules",
-        );
+        throw new AppError("STATUS_FORBIDDEN", {
+          detail:
+            "Caller does not have membership access to the requested project's automation rules",
+        });
       }
       qb.andWhere("rule.project_id = :projectId", {
         projectId: requestedProjectId,
@@ -781,9 +796,10 @@ export class AutomationRulesService {
 
     const memberProjectIds = await this.getMemberProjectIds(actor.id);
     if (!memberProjectIds.includes(rule.projectId)) {
-      throw new ForbiddenException(
-        "Caller does not have access to this project-scoped automation rule",
-      );
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Caller does not have access to this project-scoped automation rule",
+      });
     }
   }
 
@@ -967,9 +983,9 @@ export class AutomationRulesService {
   private requireNonEmptyName(raw: string): string {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!trimmed || trimmed.length > AUTOMATION_MAX_NAME_LENGTH) {
-      throw new BadRequestException(
-        `name must be a non-empty string up to ${AUTOMATION_MAX_NAME_LENGTH} characters`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `name must be a non-empty string up to ${AUTOMATION_MAX_NAME_LENGTH} characters`,
+      });
     }
     return trimmed;
   }
@@ -979,21 +995,25 @@ export class AutomationRulesService {
   ): string | null {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") {
-      throw new BadRequestException("projectId must be a valid UUID or null");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "projectId must be a valid UUID or null",
+      });
     }
     const trimmed = raw.trim();
     if (!trimmed) return null;
     if (!isUuidShape(trimmed)) {
-      throw new BadRequestException("projectId must be a valid UUID");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "projectId must be a valid UUID",
+      });
     }
     return trimmed;
   }
 
   private requireValidEventSource(raw: unknown): AutomationEventSource {
     if (!isValidEventSource(raw)) {
-      throw new BadRequestException(
-        `eventSource must be one of: ${AUTOMATION_EVENT_SOURCES.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `eventSource must be one of: ${AUTOMATION_EVENT_SOURCES.join(", ")}`,
+      });
     }
     return raw;
   }
@@ -1001,9 +1021,10 @@ export class AutomationRulesService {
   private requireValidEventPattern(raw: unknown): string {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!isValidEventPattern(trimmed)) {
-      throw new BadRequestException(
-        "eventPattern must be a valid glob pattern (e.g. prod.deploy.*) without whitespace or control characters",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "eventPattern must be a valid glob pattern (e.g. prod.deploy.*) without whitespace or control characters",
+      });
     }
     return trimmed;
   }
@@ -1011,18 +1032,19 @@ export class AutomationRulesService {
   private requireValidEventKey(raw: unknown): string {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!isValidEventKey(trimmed)) {
-      throw new BadRequestException(
-        "eventKey must be a non-empty string up to 160 characters without control characters",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "eventKey must be a non-empty string up to 160 characters without control characters",
+      });
     }
     return trimmed;
   }
 
   private requireValidActionKind(raw: unknown): AutomationActionKind {
     if (!isValidActionKind(raw)) {
-      throw new BadRequestException(
-        `actionKind must be one of: ${AUTOMATION_ACTION_KINDS.join(", ")}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `actionKind must be one of: ${AUTOMATION_ACTION_KINDS.join(", ")}`,
+      });
     }
     return raw;
   }
@@ -1032,7 +1054,7 @@ export class AutomationRulesService {
   ): AutomationCondition[] {
     const err = validateConditions(conditions);
     if (err) {
-      throw new BadRequestException(err);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: err });
     }
     return conditions.map((c) => ({
       field: c.field.trim(),
@@ -1047,7 +1069,7 @@ export class AutomationRulesService {
   ): AutomationActionConfig {
     const err = validateActionConfig(actionKind, config);
     if (err) {
-      throw new BadRequestException(err);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: err });
     }
     return { ...(config as AutomationActionConfig) };
   }
@@ -1057,7 +1079,7 @@ export class AutomationRulesService {
   ): string | null {
     const err = validateDedupKeyTemplate(raw);
     if (err) {
-      throw new BadRequestException(err);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: err });
     }
     return normalizeOptionalText(
       raw,
@@ -1073,9 +1095,9 @@ export class AutomationRulesService {
       raw < 0 ||
       raw > AUTOMATION_MAX_COOLDOWN_SECONDS
     ) {
-      throw new BadRequestException(
-        `cooldownSeconds must be an integer between 0 and ${AUTOMATION_MAX_COOLDOWN_SECONDS}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `cooldownSeconds must be an integer between 0 and ${AUTOMATION_MAX_COOLDOWN_SECONDS}`,
+      });
     }
     return raw;
   }
@@ -1087,9 +1109,9 @@ export class AutomationRulesService {
       raw < AUTOMATION_MIN_FIRES_PER_HOUR ||
       raw > AUTOMATION_MAX_FIRES_PER_HOUR
     ) {
-      throw new BadRequestException(
-        `maxFiresPerHour must be an integer between ${AUTOMATION_MIN_FIRES_PER_HOUR} and ${AUTOMATION_MAX_FIRES_PER_HOUR}`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `maxFiresPerHour must be an integer between ${AUTOMATION_MIN_FIRES_PER_HOUR} and ${AUTOMATION_MAX_FIRES_PER_HOUR}`,
+      });
     }
     return raw;
   }
@@ -1099,22 +1121,23 @@ export class AutomationRulesService {
   ): number[] | undefined {
     if (raw === undefined) return undefined;
     if (!Array.isArray(raw)) {
-      throw new BadRequestException(
-        "recentFireTimestamps must be an array of ISO strings or epoch ms numbers",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "recentFireTimestamps must be an array of ISO strings or epoch ms numbers",
+      });
     }
     if (raw.length > AUTOMATION_MAX_SIMULATE_HISTORY_ITEMS) {
-      throw new BadRequestException(
-        `recentFireTimestamps exceeds maximum length (${AUTOMATION_MAX_SIMULATE_HISTORY_ITEMS})`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `recentFireTimestamps exceeds maximum length (${AUTOMATION_MAX_SIMULATE_HISTORY_ITEMS})`,
+      });
     }
     const out: number[] = [];
     for (let i = 0; i < raw.length; i += 1) {
       const ts = normalizeTimestampToMs(raw[i]);
       if (ts === null) {
-        throw new BadRequestException(
-          `recentFireTimestamps[${i}] is not a valid timestamp`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `recentFireTimestamps[${i}] is not a valid timestamp`,
+        });
       }
       out.push(ts);
     }
@@ -1126,22 +1149,22 @@ export class AutomationRulesService {
   ): string[] | undefined {
     if (raw === undefined) return undefined;
     if (!Array.isArray(raw)) {
-      throw new BadRequestException(
-        "recentDedupKeys must be an array of strings",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "recentDedupKeys must be an array of strings",
+      });
     }
     if (raw.length > AUTOMATION_MAX_SIMULATE_HISTORY_ITEMS) {
-      throw new BadRequestException(
-        `recentDedupKeys exceeds maximum length (${AUTOMATION_MAX_SIMULATE_HISTORY_ITEMS})`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `recentDedupKeys exceeds maximum length (${AUTOMATION_MAX_SIMULATE_HISTORY_ITEMS})`,
+      });
     }
     const out: string[] = [];
     for (let i = 0; i < raw.length; i += 1) {
       const item = raw[i];
       if (typeof item !== "string" || item.trim().length === 0) {
-        throw new BadRequestException(
-          `recentDedupKeys[${i}] must be a non-empty string`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `recentDedupKeys[${i}] must be a non-empty string`,
+        });
       }
       out.push(item.trim());
     }

@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Input, Popover, PopoverContent, PopoverTrigger, StatusDot, cn, type StatusTone } from '../../ui';
+import { getRendererLocale } from '../../i18n';
 import type { LocalProviderView, LocalSessionStatus, SessionPermissionMode } from '../types';
 import { lt, type LtKey } from '../texts';
 import {
@@ -68,10 +69,10 @@ function renderRecentSessions(
       role="group"
       aria-label={tWbEmpty('wb.recent.aria')}
       data-testid="wb-landing-recent"
-      className="mt-3 w-full max-w-xl"
+      className="mt-5 w-full border-t border-border-subtle pt-3"
     >
-      <p className="mb-1 px-2 text-ui-sm font-medium text-fg-subtle">{tWbEmpty('wb.recent.label')}</p>
-      <div className="flex flex-col gap-1">
+      <p className="mb-1 px-2.5 text-ui-sm font-medium text-fg-muted">{tWbEmpty('wb.recent.label')}</p>
+      <div className="flex flex-col gap-0.5">
         {items.map((item) => {
           const relative = relativeSessionTime(item.updatedAt);
           return (
@@ -82,10 +83,10 @@ function renderRecentSessions(
               disabled={busy}
               title={item.title || undefined}
               onClick={() => onSelect?.(item.id)}
-              className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               <StatusDot tone={RECENT_STATUS_TONE[item.status] ?? 'neutral'} />
-              <span className="min-w-0 flex-1 truncate text-ui-sm text-fg-secondary">
+              <span className="min-w-0 flex-1 truncate text-ui-base text-fg-secondary">
                 {item.title || t('localWb.session.untitled')}
               </span>
               <span className="shrink-0 text-ui-xs text-fg-subtle">{t(`localWb.status.${item.status}`)}</span>
@@ -139,6 +140,7 @@ function scheduleFocus(getTarget: () => HTMLElement | null): void {
 interface WorkspacePickerOption {
   key: string;
   label: string;
+  path?: string;
   selected: boolean;
   select: () => void;
 }
@@ -171,6 +173,7 @@ export function WorkspacePicker({
     entries.push({
       key: `path:${path}`,
       label: path.split(/[\\/]/).filter(Boolean).pop() || path,
+      path,
       selected: workspace === path,
       select: () => { onUseRecent(path); onOpenChange(false); },
     });
@@ -213,6 +216,7 @@ export function WorkspacePicker({
     }
   };
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (entries.length === 0) return;
       event.preventDefault();
@@ -254,14 +258,14 @@ export function WorkspacePicker({
             aria-label={lt('localWb4.workspacePicker.aria')}
             title={workspace || workspaceName}
             disabled={busy}
-            className="group inline-flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-ui-sm font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary data-[state=open]:bg-menu-hover data-[state=open]:text-fg-primary disabled:opacity-50"
+            className="group inline-flex h-7 min-h-[28px] min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-ui-sm font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary data-[state=open]:bg-menu-hover data-[state=open]:text-fg-primary disabled:opacity-50"
           >
             <FolderOpen className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
             <span className="truncate">{workspaceName}</span>
             <ChevronDown className="size-3.5 shrink-0 text-fg-subtle transition-transform duration-150 group-data-[state=open]:rotate-180" aria-hidden="true" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" side="bottom" className="w-72 p-1.5">
+        <PopoverContent align="start" side="bottom" collisionPadding={10} className="flex max-h-[var(--radix-popover-content-available-height)] w-[340px] max-w-[calc(100vw-24px)] flex-col p-2">
           <div className="relative mb-1">
             <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
             <Input
@@ -278,7 +282,7 @@ export function WorkspacePicker({
               aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
               placeholder={lt('localWb4.workspacePicker.searchPlaceholder')}
               aria-label={lt('localWb4.workspacePicker.searchAria')}
-              className="h-7 w-full pl-7 pr-2 text-ui-xs"
+              className="h-9 w-full pl-7 pr-2 text-ui-sm"
             />
           </div>
           <div
@@ -286,7 +290,7 @@ export function WorkspacePicker({
             role="listbox"
             aria-label={lt('localWb4.workspacePicker.aria')}
             aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
-            className="max-h-56 overflow-y-auto"
+            className="min-h-0 max-h-64 overflow-y-auto overscroll-contain"
             onKeyDown={handleListboxKeyDown}
           >
             {entries.map((entry, index) => (
@@ -299,15 +303,21 @@ export function WorkspacePicker({
                 aria-selected={entry.selected}
                 tabIndex={index === safeIndex ? 0 : -1}
                 data-testid="wb-workspace-option"
+                title={entry.path}
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-xs text-fg-primary transition-colors hover:bg-subtle',
+                  'flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-primary transition-colors hover:bg-subtle',
                   index === safeIndex && 'bg-subtle',
                 )}
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={entry.select}
               >
                 <FolderOpen className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{entry.label}</span>
+                  {entry.path && entry.path !== entry.label ? (
+                    <bdi dir="rtl" className="block truncate text-left text-ui-xs text-fg-muted"><bdi dir="ltr">{entry.path}</bdi></bdi>
+                  ) : null}
+                </span>
                 {entry.selected ? <Check className="size-3.5 shrink-0 text-accent" aria-hidden="true" /> : null}
               </button>
             ))}
@@ -374,16 +384,18 @@ export function ModelPicker({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [query, setQuery] = useState('');
+  const locale = getRendererLocale();
   const sections = useMemo(() => filterHybridPickerSections(
     buildHybridPickerSections({
       models,
       currentModel: currentModel ?? model,
       relayReady,
       hybrid,
+      locale,
       relayDefaultLabel: lt('localWb2.model.relay'),
     }),
     query,
-  ), [models, model, currentModel, relayReady, hybrid, query]);
+  ), [models, model, currentModel, relayReady, hybrid, query, locale]);
   const entries: ModelPickerEntry[] = [];
   const indexByKey = new Map<string, number>();
   for (const section of sections) {
@@ -394,6 +406,7 @@ export function ModelPicker({
         select: () => {
           if (!option.available || !option.value) return;
           onModelChange(option.value);
+          setQuery('');
           onOpenChange(false);
         },
       });
@@ -440,6 +453,7 @@ export function ModelPicker({
     }
   };
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (entries.length === 0) return;
       event.preventDefault();
@@ -475,42 +489,48 @@ export function ModelPicker({
           ref={triggerRef}
           type="button"
           data-testid={triggerTestId}
-          aria-label={lt('localWb4.header.model.label')}
+          aria-label={[lt('localWb4.header.model.label'), currentModelLabel].filter(Boolean).join(': ')}
           title={currentModelLabel || undefined}
           disabled={busy}
-          className="relative inline-flex h-7 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:opacity-50 data-[state=open]:bg-menu-hover"
+          className="relative inline-flex h-7 min-h-[28px] max-w-[220px] cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:opacity-50 data-[state=open]:bg-menu-hover"
         >
           <Cpu className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
           <span className="truncate">{currentModelLabel || lt('localWb4.header.model.label')}</span>
           <ChevronDown className="size-3 shrink-0 text-fg-subtle" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="bottom" className="w-[420px] max-w-[calc(100vw-24px)] p-1.5">
+      <PopoverContent align="start" side="bottom" collisionPadding={10} className="flex max-h-[var(--radix-popover-content-available-height)] w-[420px] max-w-[calc(100vw-24px)] flex-col p-2">
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <p className="text-ui-xs font-medium text-fg-subtle">{lt('localWb4.header.model.label')}</p>
           <button
             type="button"
             data-testid="wb-model-refresh-probe"
             disabled={busy || hybridLoading}
-            title="重新探测 Ollama / LM Studio / llama.cpp / vLLM 与中台模型"
+            title={lt('localWb4.model.refreshHint')}
             onClick={() => { onRefreshHybrid?.(); }}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-menu px-1.5 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-ui-sm font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw className={cn('size-3 shrink-0', hybridLoading && 'animate-spin')} aria-hidden="true" />
-            <span>Refresh Probe</span>
+            <span>{lt('localWb4.model.refresh')}</span>
           </button>
         </div>
         <div className="relative mb-1 px-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
           <Input
+            autoFocus
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
             data-testid="wb-model-search"
             inputSize="sm"
             value={query}
             onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
             onKeyDown={handleSearchKeyDown}
-            placeholder="搜索模型 / Search models"
-            aria-label="搜索模型"
-            className="h-7 w-full pl-7 pr-2 text-ui-xs"
+            placeholder={lt('localWb4.model.search')}
+            aria-label={lt('localWb4.model.search')}
+            className="h-9 w-full pl-7 pr-2 text-ui-sm"
           />
         </div>
         <div
@@ -518,7 +538,7 @@ export function ModelPicker({
           role="listbox"
           aria-label={lt('localWb4.header.model.label')}
           aria-activedescendant={safeIndex >= 0 ? optionIdAt(safeIndex) : undefined}
-          className="max-h-72 overflow-y-auto"
+          className="min-h-0 max-h-80 overflow-y-auto overscroll-contain"
           onKeyDown={handleListboxKeyDown}
         >
           {sections.map((section) => (
@@ -533,10 +553,10 @@ export function ModelPicker({
               <div className="px-2 pb-0.5 pt-1" data-testid="wb-model-group-label">
                 <div className="flex items-center justify-between gap-2 text-ui-xs font-semibold text-fg-secondary">
                   <span className="truncate">{section.title}</span>
-                  <span className="shrink-0 tabular-nums text-[10px] font-normal text-fg-subtle">{section.options.length}</span>
+                  <span className="shrink-0 tabular-nums text-ui-xs font-normal text-fg-subtle">{section.options.length}</span>
                 </div>
                 {section.subtitle ? (
-                  <p className="pt-0.5 text-[10px] leading-tight text-fg-subtle">{section.subtitle}</p>
+                  <p className="pt-0.5 text-ui-xs leading-tight text-fg-subtle">{section.subtitle}</p>
                 ) : null}
               </div>
               {section.options.map((option) => {
@@ -547,7 +567,7 @@ export function ModelPicker({
           ))}
           {entries.length === 0 ? (
             <p className="px-2 py-4 text-center text-ui-xs text-fg-subtle" data-testid="wb-model-empty">
-              {query.trim() ? '未找到匹配的模型' : '暂无可选模型'}
+              {query.trim() ? lt('localWb4.model.noMatch') : lt('localWb4.model.unavailable')}
             </p>
           ) : null}
         </div>
@@ -583,7 +603,7 @@ export function ModelPicker({
         data-model-kind={entry.kind}
         data-section={entry.kind === 'local' ? 'local' : entry.kind === 'discovered' ? 'discovered' : 'enterprise'}
         data-available={entry.available ? 'true' : 'false'}
-        title={entry.reasonText}
+        title={entry.reasonText || entry.label}
         className={cn(
           'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-xs text-fg-primary transition-colors',
           entry.available ? 'cursor-pointer hover:bg-subtle' : 'cursor-not-allowed opacity-60',
@@ -596,17 +616,19 @@ export function ModelPicker({
         }}
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate">{entry.label}</span>
-          {entry.sublabel ? (
-            <span className="block truncate text-[10px] text-fg-subtle">{entry.sublabel}</span>
-          ) : null}
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-ui-sm font-medium">{entry.label}</span>
+            {entry.sublabel ? (
+              <span className="max-w-[42%] shrink-0 truncate text-ui-xs text-fg-muted">{entry.sublabel}</span>
+            ) : null}
+          </span>
           {(entry.badges.length > 0 || entry.latencyMs !== undefined) ? (
             <span className="mt-1 flex flex-wrap items-center gap-1">
               {entry.badges.map((badge) => (
                 <span
                   key={badge}
                   data-testid="wb-model-badge"
-                  className="rounded border border-border-subtle bg-subtle px-1 py-0.5 text-[10px] leading-none text-fg-muted"
+                  className="rounded border border-border-subtle bg-subtle px-1 py-0.5 text-ui-xs leading-none text-fg-muted"
                 >
                   {badge}
                 </span>
@@ -614,7 +636,7 @@ export function ModelPicker({
               {entry.latencyMs !== undefined ? (
                 <span
                   data-testid="wb-model-latency"
-                  className="rounded border border-border-subtle px-1 py-0.5 text-[10px] leading-none tabular-nums text-fg-secondary"
+                  className="rounded border border-border-subtle px-1 py-0.5 text-ui-xs leading-none tabular-nums text-fg-secondary"
                 >
                   {entry.latencyMs}ms
                 </span>
@@ -661,7 +683,7 @@ export interface WorkbenchLandingProps {
   onOpenConfig: () => void;
   /**
    * controller.sessions 原样传入（可选，旧调用兼容）：组件内过滤软删除、
-   * 按 updatedAt 倒序、最多 3 条，作为问候与 composer 之间的真实会话锚点。
+   * 按 updatedAt 倒序、最多 3 条，放在新任务区之后作为续聊入口。
    */
   recentSessions?: readonly RecentSessionLike[];
   /** 点最近会话 → 走既有 selectSession/choose 链路进入该会话。 */
@@ -779,7 +801,7 @@ export default function WorkbenchLanding({
   const localModelLabel = (raw: string): string => {
     if (!raw) return '';
     const exact = modelList.find((item) => item.id === raw);
-    if (exact) return exact.label || exact.id;
+    if (exact) return [exact.label || exact.id, exact.model].filter(Boolean).join(' · ');
     const slash = raw.indexOf('/');
     if (slash > 0) {
       const provider = modelList.find((item) => item.id === raw.slice(0, slash));
@@ -835,12 +857,7 @@ export default function WorkbenchLanding({
       })}
 
       {/* 上下自动边距只分配剩余空间；矮窗内容从顶部开始，单层滚动可达。 */}
-      <div
-        className={cn(
-          'mx-auto mt-auto flex w-full max-w-4xl shrink-0 flex-col items-center pb-3',
-          recentItems.length > 0 ? 'justify-end' : 'justify-center',
-        )}
-      >
+      <div className="mx-auto mt-auto w-full max-w-4xl shrink-0 pb-4">
         <div className="flex items-center justify-center gap-2.5" data-testid="wb-draft-greeting">
           <img
             src={foxImg}
@@ -854,9 +871,6 @@ export default function WorkbenchLanding({
             {lt(draftGreetingKey(new Date()))}
           </h1>
         </div>
-        {recentItems.length > 0 ? (
-          renderRecentSessions(recentItems, busy, onSelectRecent)
-        ) : null}
       </div>
 
       <div className="@container/draft mx-auto mb-auto w-full max-w-4xl shrink-0">
@@ -945,7 +959,7 @@ export default function WorkbenchLanding({
             role="group"
             aria-label={lt('localWb4.draft.suggestedAria')}
             data-testid="wb-draft-suggestions"
-            className="mt-3 grid gap-1 @min-[30rem]/draft:grid-cols-2 @min-[52rem]/draft:grid-cols-[repeat(4,auto)] @min-[52rem]/draft:justify-between"
+            className="mt-3 grid gap-2 @min-[30rem]/draft:grid-cols-2 @min-[52rem]/draft:grid-cols-4"
           >
             {DRAFT_SUGGESTIONS.map((item) => (
               <button
@@ -956,13 +970,14 @@ export default function WorkbenchLanding({
                 title={lt(item.promptKey)}
                 disabled={busy}
                 onClick={() => applySuggestion(lt(item.promptKey))}
-                className="group flex min-h-9 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui-sm text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:bg-menu-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="group flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-subtle/70 px-2.5 py-1.5 text-left text-ui-sm leading-snug text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:bg-menu-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <item.icon className="size-4 shrink-0 text-fg-subtle group-hover:text-fg-primary" aria-hidden="true" />
+                <item.icon className="size-4 shrink-0 text-fg-muted group-hover:text-fg-primary" aria-hidden="true" />
                 <span className="text-pretty">{lt(item.labelKey)}</span>
               </button>
             ))}
           </div>
+          {recentItems.length > 0 ? renderRecentSessions(recentItems, busy, onSelectRecent) : null}
         </div>
       </div>
     </div>

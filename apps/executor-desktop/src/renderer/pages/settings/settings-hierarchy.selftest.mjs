@@ -74,4 +74,40 @@ const general = load('GeneralSection.tsx').default({ state });
 const shortcuts = elements(general).filter((node) => node.type === 'button' && node.props.onClick);
 for (const shortcut of shortcuts) shortcut.props.onClick();
 assert.deepEqual(events, ['connection', 'models', 'agent']);
-console.log('settings-hierarchy: 分区、当前项、脏点、返回、搜索焦点、输入法和三个状态跳转通过（内存替身）');
+
+// 父组件的定位 effect 在首帧查找字段；不能等折叠组自己的 effect 才渲染。
+const primitives = load('SettingsPrimitives.tsx');
+for (const open of [undefined, false]) {
+  const group = elements(primitives.CollapsibleGroup({ open, reveal: true, title: 'network' }));
+  assert.equal(group.find((node) => node.type === 'button').props['aria-expanded'], true);
+}
+
+// 用真实控件和配置编辑器检查默认数值约束及单选键盘导航。
+stubs['./SettingsPrimitives'] = primitives;
+stubs['./provider-presets'] = load('provider-presets.ts');
+stubs['./models-section-draft'] = { formatReasoningLabel: () => 'medium' };
+Object.assign(stubs['../../ui'], { Badge: 'span', Input: 'input', Button: 'button' });
+const { ProviderModelsSection } = load('models-section-model-list.tsx');
+const patches = [];
+const list = ProviderModelsSection({
+  t, expandedModel: 'test', newModelInput: '',
+  draft: { model: 'test', models: ['test'], modelConfigs: {
+    test: { contextWindow: '200000', thinkingBudget: '8192', reasoningEffort: 'medium' },
+  } },
+  onPatchModelConfig: (...args) => patches.push(args),
+});
+const row = elements(list).find((node) => node.props.modelId === 'test');
+const editor = elements(row.type(row.props)).find((node) => node.props.modelId === 'test');
+const controls = elements(editor.type(editor.props));
+const numeric = controls.filter(({ props }) => props.type === 'number' && props.value);
+assert.equal(numeric.length, 2);
+for (const { props } of numeric) {
+  assert.equal((Number(props.value) - props.min) % props.step, 0);
+}
+const radios = controls.filter((node) => node.props.role === 'radio');
+assert.deepEqual(radios.filter((node) => node.props.tabIndex === 0).map((node) => node.props['aria-checked']), [true]);
+radios.find((node) => node.props.tabIndex === 0).props.onKeyDown({
+  key: 'End', preventDefault() {}, stopPropagation() {}, currentTarget: {},
+});
+assert.deepEqual(patches, [['test', 'reasoningEffort', 'max']]);
+console.log('settings-hierarchy: 分区、搜索定位、输入法、状态跳转、折叠组、模型数值和键盘操作通过（内存替身）');

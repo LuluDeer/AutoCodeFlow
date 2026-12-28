@@ -27,6 +27,7 @@ import { CreateOrchestrationGraph1790000000243 } from "../../src/migrations/1790
 import { CreateOrchestrationRun1790000000244 } from "../../src/migrations/1790000000244-CreateOrchestrationRun";
 import { CreateAgentCheckpoint1790000000245 } from "../../src/migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
+import { AddOrchestrationEdgeMapping1790000000400 } from "../../src/migrations/1790000000400-AddOrchestrationEdgeMapping";
 
 import { JwtAuthGuard } from "../../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../src/common/guards/roles.guard";
@@ -186,6 +187,7 @@ export async function setupSchema(): Promise<void> {
     new CreateOrchestrationRun1790000000244(),
     new CreateAgentCheckpoint1790000000245(),
     new CreateOrchestrationTraceSpan1790000000246(),
+    new AddOrchestrationEdgeMapping1790000000400(),
   ]) {
     await migration.up(qr);
   }

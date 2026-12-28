@@ -24,6 +24,7 @@ import { useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
 import { message } from '../../utils/toast';
 import IncidentWarRoomPage from './IncidentWarRoomPage';
+import { formatShortId } from './incidentWarRoomTypes';
 
 vi.mock('../../api/incidentWarRoom', async (importOriginal) => {
   const actual =
@@ -829,5 +830,26 @@ describe('IncidentWarRoomPage', () => {
         .value,
     ).toBe('');
     expect(screen.queryByTestId('war-room-postmortem-preview')).toBeNull();
+  });
+
+  it('defensively guards optional missing strings and arrays without crashing', async () => {
+    expect(formatShortId(undefined)).toBe('—');
+    expect(formatShortId('')).toBe('—');
+    const sparseRoom = {
+      ...ROOM_2_SUMMARY,
+      id: 'wr-sparse-1',
+      title: undefined,
+      summary: undefined,
+      actionItems: undefined,
+      linkedExecutionIds: undefined,
+    } as unknown as IncidentWarRoomDto;
+    mockedApi.list.mockResolvedValueOnce({ items: [sparseRoom], total: 1 });
+    mockedApi.get.mockResolvedValueOnce({
+      ...sparseRoom,
+      events: undefined,
+    } as unknown as IncidentWarRoomDetailDto);
+
+    renderPage();
+    expect(await screen.findByTestId('war-room-card-wr-sparse-1')).toBeTruthy();
   });
 });

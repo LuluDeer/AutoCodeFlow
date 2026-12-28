@@ -1,14 +1,8 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1062 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import { AppError } from "../../../common/errors/app-error";
 import { AuditService } from "../../audit/audit.service";
 import { SystemConfigService } from "../../config/config.service";
 import {
@@ -244,9 +238,10 @@ export class ProviderHealthBoardService {
     const trimmed =
       typeof rawProviderId === "string" ? rawProviderId.trim() : "";
     if (!trimmed || !PROVIDER_ID_RE.test(trimmed)) {
-      throw new BadRequestException(
-        "Invalid providerId format (allowed: a-z, 0-9, '.', '_', '-', max 64 chars)",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Invalid providerId format (allowed: a-z, 0-9, '.', '_', '-', max 64 chars)",
+      });
     }
 
     const { providers } = await this.aiService.listProviderViews();
@@ -254,7 +249,9 @@ export class ProviderHealthBoardService {
       (p) => p.id.trim().toLowerCase() === trimmed.toLowerCase(),
     );
     if (!matched) {
-      throw new NotFoundException(`AI provider "${trimmed}" not found`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `AI provider "${trimmed}" not found`,
+      });
     }
 
     const canonicalId = matched.id;

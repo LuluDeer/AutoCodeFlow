@@ -140,6 +140,8 @@ html[data-density='compact'] {
   --acf-density-row-h: 34px;
   --acf-density-card-pad: 12px;
   --acf-density-section-gap: 12px;
+  --acf-nav-top-h: 32px;
+  --acf-nav-sub-h: 30px;
 }
 
 html[data-density='comfortable'] {
@@ -149,6 +151,8 @@ html[data-density='comfortable'] {
   --acf-density-row-h: 44px;
   --acf-density-card-pad: 18px;
   --acf-density-section-gap: 18px;
+  --acf-nav-top-h: 36px;
+  --acf-nav-sub-h: 34px;
 }
 
 html[data-density='spacious'] {
@@ -158,6 +162,8 @@ html[data-density='spacious'] {
   --acf-density-row-h: 54px;
   --acf-density-card-pad: 24px;
   --acf-density-section-gap: 24px;
+  --acf-nav-top-h: 42px;
+  --acf-nav-sub-h: 38px;
 }
 
 /* Opt-in density helper surface (works across all 3 tiers). */
@@ -187,10 +193,20 @@ html[data-density='spacious'] .ant-card > .ant-card-body {
   padding: var(--acf-density-card-pad);
 }
 
-html[data-density='compact'] .acf-shell-sider .ant-menu-item,
-html[data-density='spacious'] .acf-shell-sider .ant-menu-item {
-  height: var(--acf-density-row-h);
-  line-height: var(--acf-density-row-h);
+html[data-density='compact'] .acf-shell-sider .acf-shell-menu > .ant-menu-item,
+html[data-density='compact'] .acf-shell-sider .acf-shell-menu .ant-menu-submenu-title,
+html[data-density='spacious'] .acf-shell-sider .acf-shell-menu > .ant-menu-item,
+html[data-density='spacious'] .acf-shell-sider .acf-shell-menu .ant-menu-submenu-title {
+  height: var(--acf-nav-top-h);
+  min-height: 0;
+  line-height: var(--acf-nav-top-h);
+}
+
+html[data-density='compact'] .acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item,
+html[data-density='spacious'] .acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item {
+  height: var(--acf-nav-sub-h);
+  min-height: 0;
+  line-height: var(--acf-nav-sub-h);
 }
 
 /* ============================================================================
@@ -329,14 +345,14 @@ html[data-reduced-motion='true'] body {
   scroll-behavior: auto !important;
 }
 
+/* As in acf-motion.css, finish rc-motion transitions instead of cancelling
+   their end events and leaving portal content hidden at scale(0). */
 html[data-reduced-motion='true'] *,
 html[data-reduced-motion='true'] *::before,
 html[data-reduced-motion='true'] *::after {
-  animation-name: none !important;
   animation-duration: 0.01ms !important;
   animation-delay: 0s !important;
   animation-iteration-count: 1 !important;
-  transition-property: none !important;
   transition-duration: 0.01ms !important;
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
@@ -358,7 +374,14 @@ html[data-reduced-motion='true'] .ant-drawer-content-wrapper,
 html[data-reduced-motion='true'] .ant-layout-sider,
 html[data-reduced-motion='true'] [class*='motion-'],
 html[data-reduced-motion='true'] [class*='-motion'],
-html[data-reduced-motion='true'] [class*='Motion'],
+html[data-reduced-motion='true'] [class*='Motion'] {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+}
+
 html[data-reduced-motion='true'] .acf-fade-in,
 html[data-reduced-motion='true'] .acf-rise-in,
 html[data-reduced-motion='true'] .acf-enter,
@@ -393,9 +416,20 @@ html[data-reduced-motion='true'] .acf-live-pulse::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--acf-color-text-secondary);
   transition-property: background-color, border-color, color, box-shadow, opacity, transform;
   transition-duration: var(--acf-appearance-dur-fast);
   transition-timing-function: var(--acf-appearance-ease);
+}
+
+.acf-appearance-trigger:hover {
+  background-color: var(--acf-color-surface-raised);
+  color: var(--acf-color-text);
 }
 
 .acf-appearance-trigger[aria-expanded='true'] {

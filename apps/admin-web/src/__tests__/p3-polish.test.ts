@@ -251,7 +251,9 @@ describe('F-33 伪链接（<a onClick> 无 href）零残留', () => {
   it('src 下不存在无 href 的 <a onClick>', () => {
     const offenders = walk(join(appRoot, 'src'))
       .filter((f) => !f.includes('__tests__'))
-      .filter((f) => /<a\s[^>]*onClick/.test(stripComments(readFileSync(f, 'utf8'))));
+      .filter((f) =>
+        /<a\s(?![^>]*\bhref\s*=)[^>]*\bonClick\b/.test(stripComments(readFileSync(f, 'utf8'))),
+      );
     expect(offenders).toEqual([]);
   });
 });
@@ -266,8 +268,12 @@ describe('F-25 搜索快捷键提示按平台判定', () => {
   });
 
   it('Windows / Linux → Ctrl K（不再对 Mac 用户显示 Ctrl K）', () => {
-    expect(searchShortcutHint(isMacPlatform('Win32', 'Mozilla/5.0 (Windows NT 10.0)'))).toBe('Ctrl K');
-    expect(searchShortcutHint(isMacPlatform('Linux x86_64', 'Mozilla/5.0 (X11; Linux)'))).toBe('Ctrl K');
+    expect(searchShortcutHint(isMacPlatform('Win32', 'Mozilla/5.0 (Windows NT 10.0)'))).toBe(
+      'Ctrl K',
+    );
+    expect(searchShortcutHint(isMacPlatform('Linux x86_64', 'Mozilla/5.0 (X11; Linux)'))).toBe(
+      'Ctrl K',
+    );
   });
 
   it('iOS 设备（platform=iPhone/iPad）走 ⌘ 分支', () => {
@@ -314,7 +320,11 @@ describe('F-36 执行器编辑字段白名单', () => {
   });
 
   it('null 字段回填为 undefined（走空态）', () => {
-    const values = executorEditFormValues({ ...executor, groupName: null, tags: null } as Executor);
+    const values = executorEditFormValues({
+      ...executor,
+      groupName: null,
+      tags: null,
+    } as Executor);
     expect(values.groupName).toBeUndefined();
     expect(values.tags).toBeUndefined();
   });
@@ -333,6 +343,8 @@ describe('F-36 执行器编辑字段白名单', () => {
   });
 
   it('未提交的键不携带（PATCH 保留旧值语义）', () => {
-    expect(pickExecutorEditPayload({ description: 'x' })).toEqual({ description: 'x' });
+    expect(pickExecutorEditPayload({ description: 'x' })).toEqual({
+      description: 'x',
+    });
   });
 });

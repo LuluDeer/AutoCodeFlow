@@ -331,10 +331,16 @@ export function useConfigState(pageActive = true) {
     if (!pendingField) return;
     const field = pendingField;
     setPendingField(null);
-    const target = document.querySelector(`[data-cfgx-field="${field}"]`);
+    // 静默时段未开启时，起止时间尚不存在，只定位开关，不自动修改偏好。
+    const target = document.querySelector(`[data-cfgx-field="${field}"]`)
+      ?? (field === 'notifyQuietStart' || field === 'notifyQuietEnd'
+        ? document.querySelector('[data-cfgx-field="notifyQuietHoursEnabled"]') : null);
     if (target instanceof HTMLElement) {
       target.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-      target.querySelector<HTMLElement>('input, select, textarea, button')?.focus({ preventScroll: true });
+      const control = target.matches('input, select, textarea, button') ? target
+        : target.querySelector<HTMLElement>(':is(input,select,textarea,button):not(:disabled):not([tabindex="-1"])');
+      if (!control) target.tabIndex = -1;
+      (control ?? target).focus({ preventScroll: true });
       target.classList.add('bg-accent-soft/60');
       window.setTimeout(() => target.classList.remove('bg-accent-soft/60'), 1400);
     }

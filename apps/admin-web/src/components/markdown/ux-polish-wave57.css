@@ -523,6 +523,12 @@ html[data-theme='dark'],
 }
 
 .acf-w57-segmented-btn {
+  /* 分段切换是真实可点控件：实测 42×23 / 56×20px，低于 24px 触控下限。
+     只补垂直触控高度，横向 padding 与字号不变（文字视觉尺寸不动）。 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
   border: 0;
   border-radius: calc(var(--acf-radius-sm) - 2px);
   padding: 3px 9px;

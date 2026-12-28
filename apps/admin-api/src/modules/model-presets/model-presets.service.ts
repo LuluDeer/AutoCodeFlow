@@ -1,14 +1,8 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
   clampPage,
@@ -80,9 +74,9 @@ function normalizeOptionalText(
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   return trimmed;
 }
@@ -94,12 +88,14 @@ function requireNonEmptyText(
 ): string {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) {
-    throw new BadRequestException(`${fieldLabel} must not be empty.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not be empty.`,
+    });
   }
   if (trimmed.length > maxLen) {
-    throw new BadRequestException(
-      `${fieldLabel} must not exceed ${maxLen} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldLabel} must not exceed ${maxLen} characters.`,
+    });
   }
   return trimmed;
 }
@@ -255,7 +251,9 @@ export class ModelPresetsService {
   async getById(id: string): Promise<ModelPresetViewDto> {
     const preset = await this.presetRepo.findOne({ where: { id } });
     if (!preset) {
-      throw new NotFoundException(`Model preset ${id} not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Model preset ${id} not found.`,
+      });
     }
     return this.toViewDto(preset);
   }
@@ -298,9 +296,9 @@ export class ModelPresetsService {
       async (presetRepo, versionRepo) => {
         const existingBySlug = await presetRepo.findOne({ where: { slug } });
         if (existingBySlug) {
-          throw new ConflictException(
-            `Model preset slug "${slug}" already exists.`,
-          );
+          throw new AppError("STATUS_CONFLICT", {
+            detail: `Model preset slug "${slug}" already exists.`,
+          });
         }
 
         const entity = presetRepo.create({
@@ -324,9 +322,9 @@ export class ModelPresetsService {
           persisted = await presetRepo.save(entity);
         } catch (err: unknown) {
           if (isPgUniqueViolation(err)) {
-            throw new ConflictException(
-              `Model preset slug "${slug}" already exists.`,
-            );
+            throw new AppError("STATUS_CONFLICT", {
+              detail: `Model preset slug "${slug}" already exists.`,
+            });
           }
           throw err;
         }
@@ -378,7 +376,9 @@ export class ModelPresetsService {
           lockable,
         );
         if (!existing) {
-          throw new NotFoundException(`Model preset ${id} not found.`);
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Model preset ${id} not found.`,
+          });
         }
 
         const nextSlug =
@@ -390,9 +390,9 @@ export class ModelPresetsService {
             where: { slug: nextSlug },
           });
           if (conflict && conflict.id !== existing.id) {
-            throw new ConflictException(
-              `Model preset slug "${nextSlug}" already exists.`,
-            );
+            throw new AppError("STATUS_CONFLICT", {
+              detail: `Model preset slug "${nextSlug}" already exists.`,
+            });
           }
         }
 
@@ -466,9 +466,9 @@ export class ModelPresetsService {
           await presetRepo.update({ id: existing.id }, updatePatch);
         } catch (err: unknown) {
           if (isPgUniqueViolation(err)) {
-            throw new ConflictException(
-              `Model preset slug "${nextSlug}" already exists.`,
-            );
+            throw new AppError("STATUS_CONFLICT", {
+              detail: `Model preset slug "${nextSlug}" already exists.`,
+            });
           }
           throw err;
         }
@@ -518,7 +518,9 @@ export class ModelPresetsService {
       async (presetRepo, versionRepo) => {
         const existing = await presetRepo.findOne({ where: { id } });
         if (!existing) {
-          throw new NotFoundException(`Model preset ${id} not found.`);
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Model preset ${id} not found.`,
+          });
         }
         await versionRepo.delete({ presetId: existing.id });
         await presetRepo.delete({ id: existing.id });
@@ -542,7 +544,9 @@ export class ModelPresetsService {
   async listVersions(id: string): Promise<ModelPresetVersionListResponseDto> {
     const preset = await this.presetRepo.findOne({ where: { id } });
     if (!preset) {
-      throw new NotFoundException(`Model preset ${id} not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Model preset ${id} not found.`,
+      });
     }
 
     const versions = await this.versionRepo.find({
@@ -575,7 +579,9 @@ export class ModelPresetsService {
     actor: AuthUser,
   ): Promise<ModelPresetViewDto> {
     if (!Number.isInteger(targetVersion) || targetVersion < 1) {
-      throw new BadRequestException("version must be a positive integer.");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "version must be a positive integer.",
+      });
     }
 
     const commitMessage =
@@ -590,16 +596,18 @@ export class ModelPresetsService {
           lockable,
         );
         if (!existing) {
-          throw new NotFoundException(`Model preset ${id} not found.`);
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Model preset ${id} not found.`,
+          });
         }
 
         const versionRow = await versionRepo.findOne({
           where: { presetId: id, version: targetVersion },
         });
         if (!versionRow) {
-          throw new NotFoundException(
-            `Version v${targetVersion} not found for model preset ${id}.`,
-          );
+          throw new AppError("STATUS_NOT_FOUND", {
+            detail: `Version v${targetVersion} not found for model preset ${id}.`,
+          });
         }
 
         const snap = versionRow.snapshotJson;
@@ -609,9 +617,9 @@ export class ModelPresetsService {
             where: { slug: restoredSlug },
           });
           if (slugCollision && slugCollision.id !== existing.id) {
-            throw new ConflictException(
-              `Cannot restore v${targetVersion}: slug "${restoredSlug}" is currently used by another preset.`,
-            );
+            throw new AppError("STATUS_CONFLICT", {
+              detail: `Cannot restore v${targetVersion}: slug "${restoredSlug}" is currently used by another preset.`,
+            });
           }
         }
 
@@ -650,9 +658,9 @@ export class ModelPresetsService {
           await presetRepo.update({ id: existing.id }, restorePatch);
         } catch (err: unknown) {
           if (isPgUniqueViolation(err)) {
-            throw new ConflictException(
-              `Cannot restore v${targetVersion}: slug "${restoredSlug}" is currently used by another preset.`,
-            );
+            throw new AppError("STATUS_CONFLICT", {
+              detail: `Cannot restore v${targetVersion}: slug "${restoredSlug}" is currently used by another preset.`,
+            });
           }
           throw err;
         }
@@ -701,7 +709,9 @@ export class ModelPresetsService {
   ): Promise<CheckModelPresetAccessResponseDto> {
     const preset = await this.presetRepo.findOne({ where: { id } });
     if (!preset) {
-      throw new NotFoundException(`Model preset ${id} not found.`);
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Model preset ${id} not found.`,
+      });
     }
 
     let role = dto.role;

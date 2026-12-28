@@ -153,7 +153,7 @@ export interface ExecutorCardProps {
           地址已上移到卡头第二行，这里只留指纹。 */}
       <Text
         type="secondary"
-        style={{ fontSize: 11, opacity: 0.75 }}
+        style={{ fontSize: 11 }}
         ellipsis={{
           // 截断一致性：卡片只显示 12 位短指纹，但 tooltip 必须给**完整**指纹，否则
           // hover 看到的仍是已截断值（antd ellipsis 默认 title 取 children），完整

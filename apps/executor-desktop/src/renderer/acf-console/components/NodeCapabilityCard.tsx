@@ -35,9 +35,9 @@ export function NodeCapabilityCard({
     >
       <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
         <div className="min-w-0">
-          <h3 className="text-ui-base font-semibold text-fg-primary tracking-tight">
+          <h2 className="text-ui-base font-semibold text-fg-primary tracking-tight">
             {tx('nodeCapability.title')}
-          </h3>
+          </h2>
           <p className="mt-0.5 text-ui-caption text-fg-muted leading-relaxed">
             {tx('nodeCapability.desc')}
           </p>

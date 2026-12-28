@@ -9,7 +9,15 @@ import userEvent from '@testing-library/user-event';
 import { theme as antdTheme } from 'antd';
 import { useThemeStore, resolveTheme, applyThemeAttribute, subscribeSystemTheme, THEME_STORAGE_KEY } from '../theme/store';
 import { buildAntdTheme, ThemedProviders } from '../theme/ThemeProviders';
-import { CHART_COLORS, DESIGN_TOKENS, PRIMARY_BUTTON, SEMANTIC_TEXT } from '../theme/tokens';
+import {
+  CARD_RADIUS,
+  CHART_COLORS,
+  DANGER_BUTTON,
+  DARK_TOKENS,
+  DESIGN_TOKENS,
+  PRIMARY_BUTTON,
+  SEMANTIC_TEXT,
+} from '../theme/tokens';
 import { contrast, themeColor } from './theme-color-contract';
 import ThemeToggleFixture from './ThemeToggleFixture';
 
@@ -198,13 +206,34 @@ describe('T3 — 控件与标记对比度', () => {
         expect(contrast(fill, '#F8FAFC')).toBeGreaterThanOrEqual(3);
       }
       expect(contrast(components!.Badge!.colorSuccess!, themeColor(mode, '--acf-color-bg'))).toBeGreaterThanOrEqual(3);
+      expect(components?.Badge?.colorError).toBe(DANGER_BUTTON.bg);
+      expect(contrast(components!.Badge!.colorError!, '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(components!.Badge!.colorErrorHover!, '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
     });
   }
 
-  it('反例存档：亮色品牌绿当控件状态色低于 3:1', () => {
+  it('暗色表面四级抬升阶梯在 tokens.ts / ThemeProviders / acf-tokens.css 三处同源，不再倒置', () => {
+    const darkCfg = buildAntdTheme('dark');
+    expect(darkCfg.token?.colorBgLayout?.toLowerCase()).toBe('#020617');
+    expect(darkCfg.token?.colorBgContainer?.toLowerCase()).toBe(themeColor('dark', '--acf-color-surface'));
+    expect(darkCfg.token?.colorBgContainer?.toLowerCase()).toBe(themeColor('dark', '--cx-surface'));
+    expect(darkCfg.token?.colorBgElevated?.toLowerCase()).toBe(themeColor('dark', '--acf-color-surface-raised'));
+    expect(DARK_TOKENS.container.toLowerCase()).toBe('#0f172a');
+    expect(DARK_TOKENS.muted.toLowerCase()).toBe('#1a1e2f');
+    expect(DARK_TOKENS.elevated.toLowerCase()).toBe('#1a1e2f');
+    expect(darkCfg.token?.controlHeight).toBe(32);
+    expect(darkCfg.token?.controlHeightSM).toBe(26);
+    expect(darkCfg.token?.borderRadius).toBe(8);
+    expect(darkCfg.components?.Card?.borderRadiusLG).toBe(CARD_RADIUS);
+    expect(CARD_RADIUS).toBe(12);
+  });
+
+  it('反例存档：亮色品牌绿当控件状态色低于 3:1，原 #EF4444 徽标白字低于 4.5:1', () => {
     expect(contrast('#22c55e', '#ffffff')).toBeLessThan(3);
     expect(contrast('#22c55e', '#f8fafc')).toBeLessThan(3);
     expect(contrast('#15803d', '#ffffff')).toBeGreaterThanOrEqual(3);
+    expect(contrast('#ef4444', '#ffffff')).toBeLessThan(4.5);
+    expect(contrast('#dc2626', '#ffffff')).toBeGreaterThanOrEqual(4.5);
   });
 });
 

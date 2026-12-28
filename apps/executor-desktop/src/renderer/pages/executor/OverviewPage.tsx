@@ -92,11 +92,17 @@ function normalizeAgent(value: unknown): AgentState {
   if (snapshot.working === true || snapshot.enabled === true) return 'on';
   return snapshot.working === false || snapshot.enabled === false ? 'off' : 'unknown';
 }
+function heartbeatState(value: string): HealthState {
+  if (!value || value === 'unknown') return 'unknown';
+  if (['ok', 'online', 'live'].includes(value)) return 'ok';
+  return ['failed', 'offline', 'down', 'dead'].includes(value) ? 'bad' : 'warn';
+}
 function centerState(health: Record<string, unknown> | null): HealthState {
   const registration = str(health?.adminRegistration).toLowerCase(); const heartbeat = str(health?.heartbeatStatus).toLowerCase();
-  if (registration === 'failed' || heartbeat === 'failed' || heartbeat === 'offline' || heartbeat === 'down') return 'bad';
+  const pulse = heartbeatState(heartbeat);
+  if (registration === 'failed' || pulse === 'bad') return 'bad';
   if (!registration && !heartbeat) return 'unknown';
-  return registration === 'registered' && (!heartbeat || heartbeat === 'online' || heartbeat === 'ok' || heartbeat === 'live') ? 'ok' : 'warn';
+  return registration === 'registered' && (!heartbeat || pulse === 'ok') ? 'ok' : 'warn';
 }
 /**
  * W31-C2：主进程已做完白名单投影与归一 ⇒ 渲染层只做**类型收窄**。
@@ -143,9 +149,9 @@ function buildHealthRows(payload: unknown, checkedAt: number, t: Lt, locale: str
       registration === 'registered' ? 'ok' : registration === 'failed' ? 'bad' : registration ? 'warn' : 'unknown',
       healthValue(registration, t));
     const heartbeat = str(h.heartbeatStatus).toLowerCase();
-    push('heartbeat', t('overview.health.item.heartbeat'),
-      heartbeat === 'failed' || heartbeat === 'offline' || heartbeat === 'down' ? 'bad'
-        : heartbeat && heartbeat !== 'unknown' ? 'warn' : 'unknown', healthValue(heartbeat, t));
+    const pulse = heartbeatState(heartbeat);
+    push('heartbeat', t('overview.health.item.heartbeat'), pulse,
+      pulse === 'ok' ? t('overview.health.state.ok') : healthValue(heartbeat, t));
   }
   if (runtime) {
     const version = str(runtime.nodeVersion);
@@ -415,7 +421,7 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
   }, [healthRows, healthSurfaceWired, executorHealth, updated]);
   return (
     <div data-testid="overview-page"
-      className="mx-auto flex w-full min-w-0 max-w-[1200px] flex-col gap-4 overflow-x-hidden px-6 py-5 text-ui-caption text-fg-primary">
+      className="@container mx-auto flex w-full min-w-0 max-w-[1200px] flex-col gap-4 overflow-x-hidden px-6 py-5 text-ui-caption text-fg-primary">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="truncate text-ui-xl font-semibold tracking-tight text-fg-primary">{lt('overview.title')}</h1>
@@ -449,7 +455,7 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
       ) : null}
       <KpiRow total={summary?.total ?? null} success={summary?.success ?? null}
         failed={summary?.failed ?? null} running={summary?.running ?? null} t={lt} />
-      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[650px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <HealthMatrix rows={matrixRows} updated={updated} loading={healthLoading}
           error={healthError} onRetry={loadHealth} t={lt} />
         <FailureList rows={failures} loading={historyLoading} error={historyError}

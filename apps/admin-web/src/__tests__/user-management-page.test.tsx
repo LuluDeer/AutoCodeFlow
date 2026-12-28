@@ -166,7 +166,7 @@ afterEach(() => {
 });
 
 describe('UserManagementPage 列表渲染（QA-03）', () => {
-  it('渲染角色 Tag 中文、禁用状态 Tag、邮箱缺省占位与分页 total', async () => {
+  it('渲染中文角色和状态、邮箱缺省占位与分页总数，不重复页面标题', async () => {
     renderPage();
     expect(await screen.findByText('alice')).toBeTruthy();
     expect(screen.getByText('管理员')).toBeTruthy();
@@ -175,6 +175,8 @@ describe('UserManagementPage 列表渲染（QA-03）', () => {
     expect(screen.getAllByText('正常').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('bob@corp.io')).toBeTruthy();
     expect(screen.getByText('共 3 条')).toBeTruthy();
+    expect(screen.getAllByRole('heading', { name: '用户管理' })).toHaveLength(1);
+    expect(screen.getByRole('textbox', { name: '搜索用户名或邮箱' })).toBeTruthy();
   });
 
   it('搜索走后端 search 参数：关键词透传、命中过滤、无匹配文案', async () => {
@@ -652,6 +654,10 @@ describe('UserManagementPage 移动端点击目标（AR-381-01/03）', () => {
     await screen.findByText('alice');
 
     expect(container.querySelector('.cx-mobile-cards')).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'alice · 状态' }).querySelector('[role=switch]')).toBeTruthy();
+    const actions = screen.getByRole('group', { name: 'alice · 操作' });
+    expect(actions.querySelector('[role=switch]')).toBeNull();
+    expect(findBtn(actions, '删除')).toBeTruthy();
     const css = readFileSync('src/styles/console-lists-v5.css', 'utf-8');
     // 卡片内 Switch：::after inset -4px → 28×16 视觉尺寸的有效命中区 36×24。
     expect(css).toMatch(/\.cx-mobile-cards \.ant-switch::after\s*\{[^}]*inset:\s*-4px/);

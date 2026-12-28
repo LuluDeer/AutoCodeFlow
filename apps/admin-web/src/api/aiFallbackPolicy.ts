@@ -1,4 +1,5 @@
 import { client } from './client';
+import type { components } from '../types/generated/api-types';
 import type { AiPurpose } from './ai';
 
 /**
@@ -101,6 +102,7 @@ export interface SimulateFallbackPayload {
   primaryTier?: FallbackTier;
   policyOverride?: Partial<FallbackPolicy>;
   simulatedAttemptLatencyMs?: number;
+  fallbacksOverride?: components['schemas']['ExtendedFallbackEntryDto'][];
 }
 
 export interface SimulatedPrimary {

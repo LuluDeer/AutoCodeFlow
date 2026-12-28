@@ -548,7 +548,7 @@ export function FocusFilterPill({
                     aria-pressed={isSelectedDuration}
                     onClick={() => handleSelectDuration(minutes)}
                     className={cn(
-                      'inline-flex h-7 cursor-pointer items-center justify-center rounded-sm border px-2 text-xs font-medium tabular-nums',
+                      'inline-flex h-7 min-h-[var(--control-h-sm)] cursor-pointer items-center justify-center rounded-sm border px-2 text-xs font-medium tabular-nums',
                       'transition-colors duration-fast ease-standard motion-reduce:transition-none',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                       isSelectedDuration

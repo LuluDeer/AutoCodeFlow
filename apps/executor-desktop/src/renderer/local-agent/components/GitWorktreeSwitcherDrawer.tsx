@@ -1130,7 +1130,7 @@ export function GitWorktreeSwitcherDrawer({
             placeholder={copy.searchPlaceholder}
             aria-label={copy.searchAria}
             data-testid="worktree-search-input"
-            className="h-7 w-full rounded-control border border-border-default bg-input pl-8 pr-7 text-ui-xs text-fg-primary placeholder:text-fg-subtle outline-none transition-[border-color,background-color] duration-fast ease-standard motion-reduce:transition-none focus:border-focus-ring focus:bg-input-focused"
+            className="h-7 min-h-[var(--control-h-sm)] w-full rounded-control border border-border-default bg-input pl-8 pr-7 text-ui-xs text-fg-primary placeholder:text-fg-subtle outline-none transition-[border-color,background-color] duration-fast ease-standard motion-reduce:transition-none focus:border-focus-ring focus:bg-input-focused"
           />
           {query.length > 0 ? (
             <button
@@ -1161,7 +1161,7 @@ export function GitWorktreeSwitcherDrawer({
           }}
           className={cn(
             ACTION_BTN_BASE,
-            'h-7 shrink-0 px-2.5 text-ui-xs',
+            'h-7 min-h-[var(--control-h-sm)] shrink-0 px-2.5 text-ui-xs',
             createOpen
               ? 'border border-border-default bg-subtle text-fg-primary'
               : 'bg-accent text-accent-fg shadow-2xs hover:bg-accent-hover',
@@ -1252,7 +1252,7 @@ export function GitWorktreeSwitcherDrawer({
                 setCreateError(null);
               }}
               className={cn(
-                'h-7 w-full rounded-control border bg-input px-2.5 font-mono text-ui-xs text-fg-primary placeholder:text-fg-subtle outline-none',
+                'h-7 min-h-[var(--control-h-sm)] w-full rounded-control border bg-input px-2.5 font-mono text-ui-xs text-fg-primary placeholder:text-fg-subtle outline-none',
                 'transition-[border-color,background-color] duration-fast ease-standard motion-reduce:transition-none',
                 showBranchError
                   ? 'border-danger focus:border-danger'
@@ -1294,7 +1294,7 @@ export function GitWorktreeSwitcherDrawer({
                 setCreateError(null);
               }}
               className={cn(
-                'h-7 w-full rounded-control border bg-input px-2.5 font-mono text-ui-xs text-fg-primary placeholder:text-fg-subtle outline-none',
+                'h-7 min-h-[var(--control-h-sm)] w-full rounded-control border bg-input px-2.5 font-mono text-ui-xs text-fg-primary placeholder:text-fg-subtle outline-none',
                 'transition-[border-color,background-color] duration-fast ease-standard motion-reduce:transition-none',
                 showSlugError
                   ? 'border-danger focus:border-danger'
@@ -1334,7 +1334,7 @@ export function GitWorktreeSwitcherDrawer({
               }}
               className={cn(
                 ACTION_BTN_BASE,
-                'h-7 border border-border-default bg-elevated px-2.5 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary',
+                'h-7 min-h-[var(--control-h-sm)] border border-border-default bg-elevated px-2.5 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary',
               )}
             >
               {copy.cancelButton}
@@ -1345,7 +1345,7 @@ export function GitWorktreeSwitcherDrawer({
               data-testid="worktree-create-submit-btn"
               className={cn(
                 ACTION_BTN_BASE,
-                'h-7 bg-accent px-3 text-ui-xs text-accent-fg shadow-2xs hover:bg-accent-hover',
+                'h-7 min-h-[var(--control-h-sm)] bg-accent px-3 text-ui-xs text-accent-fg shadow-2xs hover:bg-accent-hover',
               )}
             >
               {creating ? (
@@ -1379,7 +1379,7 @@ export function GitWorktreeSwitcherDrawer({
               }}
               className={cn(
                 ACTION_BTN_BASE,
-                'h-6 border border-danger/40 bg-elevated px-2 text-ui-xs text-danger hover:bg-danger-soft',
+                'h-6 min-h-[var(--control-h-xs)] border border-danger/40 bg-elevated px-2 text-ui-xs text-danger hover:bg-danger-soft',
               )}
             >
               {copy.retryButton}
@@ -1556,7 +1556,7 @@ export function GitWorktreeSwitcherDrawer({
                         }}
                         className={cn(
                           ACTION_BTN_BASE,
-                          'h-7 px-2 text-ui-xs',
+                          'h-7 min-h-[var(--control-h-sm)] px-2 text-ui-xs',
                           isActive
                             ? 'border border-border-subtle bg-subtle text-fg-muted'
                             : 'border border-border-default bg-elevated text-fg-primary hover:border-border-strong hover:bg-subtle',
@@ -1640,7 +1640,7 @@ export function GitWorktreeSwitcherDrawer({
                           }}
                           className={cn(
                             ACTION_BTN_BASE,
-                            'h-6 border border-border-default bg-elevated px-2 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary',
+                            'h-6 min-h-[var(--control-h-xs)] border border-border-default bg-elevated px-2 text-ui-xs text-fg-secondary hover:bg-subtle hover:text-fg-primary',
                           )}
                         >
                           {copy.cancelButton}
@@ -1654,7 +1654,7 @@ export function GitWorktreeSwitcherDrawer({
                           }}
                           className={cn(
                             ACTION_BTN_BASE,
-                            'h-6 bg-danger px-2.5 text-ui-xs text-on-danger shadow-2xs hover:opacity-90',
+                            'h-6 min-h-[var(--control-h-xs)] bg-danger px-2.5 text-ui-xs text-on-danger shadow-2xs hover:opacity-90',
                           )}
                         >
                           {isRemoving ? (

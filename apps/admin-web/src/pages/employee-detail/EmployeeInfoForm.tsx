@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Button, Form, Input, Space, Typography } from 'antd';
+import { Button, Form, Input, Typography } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { Employee } from '../../api/employees';
@@ -53,13 +53,15 @@ export default function EmployeeInfoForm({ employee, saving, disabled, onSave }:
     });
   }, [employee, form]);
 
-  const handleOk = async () => {
-    const values = await form.validateFields();
-    onSave(values);
-  };
-
   return (
-    <Form form={form} layout="vertical" disabled={disabled}>
+    <Form
+      form={form}
+      name="employee-info"
+      layout="vertical"
+      disabled={disabled || saving}
+      onFinish={(values) => { if (!disabled && !saving) onSave(values); }}
+      scrollToFirstError={{ focus: true }}
+    >
       {/* S4：原始 ID 只作为详情字段展示（保留复制），不进页面标题/面包屑。 */}
       <div className="emp-detail-id-row">
         <Text type="secondary">{t('empDetail.field.id')}</Text>
@@ -72,35 +74,32 @@ export default function EmployeeInfoForm({ employee, saving, disabled, onSave }:
           {employee.id}
         </Text>
       </div>
-      <Space size={16} style={{ display: 'flex' }} wrap>
+      <div className="employee-info-fields">
         <Form.Item
           name="name"
           label={t('empDetail.field.name')}
-          rules={[{ required: true, message: t('empDetail.field.nameRequired') }]}
-          style={{ minWidth: 240 }}
+          rules={[{ required: true, whitespace: true, message: t('empDetail.field.nameRequired') }]}
         >
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="title" label={t('empDetail.field.title')} style={{ minWidth: 200 }}>
+        <Form.Item name="title" label={t('empDetail.field.title')}>
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="avatar" label={t('empDetail.field.avatar')} style={{ minWidth: 280 }}>
-          <Input maxLength={256} />
-        </Form.Item>
-      </Space>
-      <Form.Item>
-        <Button
-          type="primary"
-          // AR-04：随文字出现的保存图标是纯装饰（可访问名由「保存」文字承担），
-          // 与全站 `<Icon aria-hidden />` 惯例一致，避免读屏重复播报 "save"。
-          icon={<SaveOutlined aria-hidden />}
-          loading={saving}
-          disabled={disabled}
-          onClick={handleOk}
-        >
-          {t('empDetail.info.save')}
-        </Button>
-      </Form.Item>
+        <div className="employee-info-submit">
+          <Form.Item name="avatar" label={t('empDetail.field.avatar')}>
+            <Input maxLength={256} inputMode="url" placeholder="https://…" />
+          </Form.Item>
+          <Button
+            type="primary"
+            icon={<SaveOutlined aria-hidden />}
+            loading={saving}
+            disabled={disabled}
+            htmlType="submit"
+          >
+            {t('empDetail.info.save')}
+          </Button>
+        </div>
+      </div>
     </Form>
   );
 }

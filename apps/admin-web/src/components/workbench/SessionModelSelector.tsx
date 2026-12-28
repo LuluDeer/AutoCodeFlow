@@ -54,9 +54,10 @@ import {
   type SessionModelPreference,
   type SetSessionModelPreferencePayload,
 } from '../../api/sessionModelPref';
-import { getErrMsg, showApiError } from '../../utils/error';
+import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
+import './session-model-selector.css';
 
 const { Text } = Typography;
 
@@ -263,7 +264,13 @@ function buildDefaultPreference(sessionId: string): SessionModelPreference {
   };
 }
 
-export function SessionModelSelector({
+export function SessionModelSelector(props: SessionModelSelectorProps) {
+  // Scope pending reads, open popovers and the last known policy to this session only.
+  const scope = JSON.stringify([props.sessionId, props.employeeId]);
+  return <ModelPicker key={scope} {...props} />;
+}
+
+function ModelPicker({
   sessionId,
   employeeId,
   disabled = false,
@@ -273,7 +280,7 @@ export function SessionModelSelector({
   onChange,
   className,
 }: SessionModelSelectorProps) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isEn = (i18n.language || 'zh').toLowerCase().startsWith('en');
   const copy = isEn ? EN_COPY : ZH_COPY;
   const { token } = theme.useToken();
@@ -287,61 +294,65 @@ export function SessionModelSelector({
     null,
   );
   const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [failedRead, setFailedRead] = useState<'catalog' | 'preference' | 'both' | null>(null);
+  const loadError = failedRead === 'catalog' ? copy.loadFailed
+    : failedRead === 'preference' ? t('workbench.model.preferenceFailed')
+      : failedRead === 'both' ? t('workbench.model.bothFailed') : null;
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
 
-  const reqSeqRef = useRef(0);
+  const pendingRead = useRef<AbortController | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const refreshRef = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   const loadData = useCallback(
-    async (signal?: AbortSignal) => {
-      const seq = ++reqSeqRef.current;
+    async () => {
+      pendingRead.current?.abort();
+      const controller = new AbortController();
+      pendingRead.current = controller;
+      const { signal } = controller;
       setLoading(true);
-      setLoadError(null);
-      try {
-        const [avail, pref] = await Promise.all([
-          listAvailableModels(activeEmployeeId, signal),
-          activeSessionId
-            ? getSessionModelPreference(activeSessionId, signal)
-            : Promise.resolve(null),
-        ]);
-        if (signal?.aborted || seq !== reqSeqRef.current) return;
-        setCatalog(avail);
-        setPreference(pref);
-        if (pref) {
-          onChangeRef.current?.(pref);
-        }
-      } catch (err) {
-        if (signal?.aborted || isCanceledErr(err) || seq !== reqSeqRef.current) {
-          return;
-        }
-        setLoadError(getErrMsg(err, copy.loadFailed));
-      } finally {
-        if (!signal?.aborted && seq === reqSeqRef.current) {
-          setLoading(false);
-        }
+      const local = { skipGlobalToast: true };
+      const [avail, pref] = await Promise.allSettled([
+        listAvailableModels(activeEmployeeId, signal, local),
+        activeSessionId ? getSessionModelPreference(activeSessionId, signal, local) : null,
+      ]);
+      if (signal.aborted) return;
+      pendingRead.current = null;
+      setLoading(false);
+      if (avail.status === 'rejected' || pref.status === 'rejected') {
+        if ((avail.status === 'rejected' && isCanceledErr(avail.reason)) ||
+            (pref.status === 'rejected' && isCanceledErr(pref.reason))) return;
+        setFailedRead(avail.status === 'fulfilled' ? 'preference' : pref.status === 'fulfilled' ? 'catalog' : 'both');
+        return;
       }
+      if (retryRef.current && retryRef.current === document.activeElement) {
+        requestAnimationFrame(() => refreshRef.current?.focus({ preventScroll: true }));
+      }
+      setFailedRead(null);
+      setCatalog(avail.value);
+      setPreference(pref.value);
+      if (pref.value) onChangeRef.current?.(pref.value);
     },
-    [activeEmployeeId, activeSessionId, copy.loadFailed],
+    [activeEmployeeId, activeSessionId],
   );
 
   useEffect(() => {
-    setSearch('');
-    const controller = new AbortController();
-    void loadData(controller.signal);
-    return () => controller.abort();
+    mounted.current = true;
+    void loadData();
+    return () => {
+      mounted.current = false;
+      pendingRead.current?.abort();
+    };
   }, [loadData, refreshToken]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-    if (nextOpen) {
-      setSearch('');
-      if (loadError || !catalog) {
-        void loadData();
-      }
-    }
+    if (nextOpen) setSearch('');
   };
 
   const handleSelectPreference = useCallback(
@@ -357,6 +368,7 @@ export function SessionModelSelector({
           activeSessionId,
           payload,
         );
+        if (!mounted.current) return;
         setPreference(updated);
         onChangeRef.current?.(updated);
         message.success(
@@ -379,6 +391,7 @@ export function SessionModelSelector({
     setSaving(true);
     try {
       await clearSessionModelPreference(activeSessionId);
+      if (!mounted.current) return;
       const nextPref = buildDefaultPreference(activeSessionId);
       setPreference(nextPref);
       onChangeRef.current?.(nextPref);
@@ -456,7 +469,7 @@ export function SessionModelSelector({
     ? formatModelFallbackReason(fallbackReason, isEn)
     : null;
   const restrictedByPolicy = catalog?.restrictedByPolicy === true;
-  const canPersist = Boolean(activeSessionId && !disabled);
+  const canPersist = Boolean(activeSessionId && !disabled && !loading && !loadError);
   const buttonHeight = size === 'small' ? 24 : 28;
 
   const renderCapabilityBadges = (
@@ -829,9 +842,16 @@ export function SessionModelSelector({
   const popoverContent = (
     <div
       data-testid="session-model-selector-panel"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          setOpen(false);
+          triggerRef.current?.focus({ preventScroll: true });
+        }
+      }}
       style={{
         width: 352,
-        maxWidth: 'calc(100vw - 32px)',
+        maxWidth: 'calc(100vw - 52px)',
         display: 'flex',
         flexDirection: 'column',
         gap: 10,
@@ -885,22 +905,25 @@ export function SessionModelSelector({
               {copy.resetToDefault}
             </Button>
           ) : null}
-          <Tooltip title={copy.refresh}>
+          {!loadError && <Tooltip title={copy.refresh}>
             <Button
+              ref={refreshRef}
               size="small"
               type="text"
               icon={<ReloadOutlined aria-hidden />}
               loading={loading}
+              disabled={saving}
+              className="wb-model-refresh"
               aria-label={copy.refresh}
               onClick={() => void loadData()}
-              style={{ width: 22, height: 22, minWidth: 22, padding: 0 }}
+              style={{ width: 32, height: 32, minWidth: 32, padding: 0 }}
             />
-          </Tooltip>
+          </Tooltip>}
         </div>
       </div>
 
       {/* 回落留痕醒目提示 */}
-      {fallbackReason && fallbackExplanation ? (
+      {!loadError && fallbackReason && fallbackExplanation ? (
         <Alert
           type="warning"
           showIcon
@@ -924,7 +947,28 @@ export function SessionModelSelector({
         />
       ) : null}
 
-      {loading && !catalog ? (
+      {loadError ? (
+        <Alert
+          type="warning"
+          showIcon
+          data-testid="session-model-load-error"
+          title={loadError}
+          description={
+            <div style={{ display: 'grid', gap: 10, justifyItems: 'start' }}>
+              {t('workbench.model.keepSettings')}
+              <Button
+                ref={retryRef}
+                icon={<ReloadOutlined aria-hidden />}
+                loading={loading}
+                data-testid="session-model-retry"
+                onClick={() => void loadData()}
+              >
+                {copy.retry}
+              </Button>
+            </div>
+          }
+        />
+      ) : loading && !catalog ? (
         <div
           style={{
             display: 'flex',
@@ -935,33 +979,21 @@ export function SessionModelSelector({
         >
           <Spin size="small" />
         </div>
-      ) : loadError && !catalog ? (
-        <Alert
-          type="error"
-          showIcon
-          title={loadError}
-          action={
-            <Button size="small" onClick={() => void loadData()}>
-              {copy.retry}
-            </Button>
-          }
-        />
       ) : (
         <>
           {/* 上部：标准档位快捷选项 */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <Text
-              type="secondary"
-              style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.02em' }}
-            >
-              {copy.quickTiersHeading}
-            </Text>
+          {catalog && catalog.aliases.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {(catalog?.aliases ?? []).map(renderAliasCard)}
+              <Text
+                type="secondary"
+                style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.02em' }}
+              >
+                {copy.quickTiersHeading}
+              </Text>
+              {catalog.aliases.map(renderAliasCard)}
+              <Divider style={{ margin: '2px 0' }} />
             </div>
-          </div>
-
-          <Divider style={{ margin: '2px 0' }} />
+          ) : null}
 
           {/* 下部：可用具体 Provider / Model */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1033,7 +1065,7 @@ export function SessionModelSelector({
       )}
 
       {/* 底部状态说明 */}
-      <div
+      {!loadError && catalog && <div
         style={{
           paddingTop: 6,
           borderTop: `1px solid ${token.colorBorderSecondary}`,
@@ -1056,7 +1088,7 @@ export function SessionModelSelector({
                 )
               : copy.defaultFooter}
         </span>
-      </div>
+      </div>}
     </div>
   );
 
@@ -1074,17 +1106,22 @@ export function SessionModelSelector({
       <Popover
         open={open}
         onOpenChange={handleOpenChange}
+        afterOpenChange={(visible) => {
+          if (visible) (retryRef.current ?? refreshRef.current)?.focus({ preventScroll: true });
+        }}
         trigger="click"
         placement={placement}
         destroyOnHidden
         content={popoverContent}
       >
         <Button
+          ref={triggerRef}
           size="small"
           type="default"
-          loading={saving || (loading && !catalog)}
-          disabled={disabled}
-          aria-label={copy.triggerAria}
+          loading={saving || (loading && !catalog && !loadError)}
+          aria-label={loadError ? `${copy.panelTitle} · ${loadError}` : copy.triggerAria}
+          aria-expanded={open}
+          title={loadError ?? triggerText}
           data-testid="session-model-selector-trigger"
           style={{
             height: buttonHeight,
@@ -1095,25 +1132,28 @@ export function SessionModelSelector({
             alignItems: 'center',
             gap: 5,
             maxWidth: 220,
-            borderColor: isPinned
+            minWidth: 0,
+            borderColor: loadError ? token.colorWarningBorder : isPinned
               ? token.colorPrimaryBorder
               : token.colorBorderSecondary,
-            background: isPinned
+            background: loadError ? token.colorWarningBg : isPinned
               ? token.colorPrimaryBg
               : token.colorBgContainer,
           }}
         >
-          {triggerIcon}
+          {loadError ? (
+            <WarningOutlined aria-hidden data-testid="session-model-load-indicator" style={{ color: token.colorWarningText }} />
+          ) : triggerIcon}
           <span
             style={{
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
               maxWidth: 156,
-              color: isPinned ? token.colorPrimaryText : token.colorText,
+              color: loadError ? token.colorWarningText : isPinned ? token.colorPrimaryText : token.colorText,
             }}
           >
-            {triggerText}
+            {loadError ? t('workbench.model.loadIssue') : triggerText}
           </span>
           <DownOutlined
             style={{ fontSize: 10, color: token.colorTextTertiary }}
@@ -1122,7 +1162,7 @@ export function SessionModelSelector({
         </Button>
       </Popover>
 
-      {restrictedByPolicy ? (
+      {!loadError && restrictedByPolicy ? (
         <Tooltip title={copy.policyTooltip}>
           <span
             role="img"
@@ -1148,7 +1188,7 @@ export function SessionModelSelector({
         </Tooltip>
       ) : null}
 
-      {fallbackReason && fallbackExplanation ? (
+      {!loadError && fallbackReason && fallbackExplanation ? (
         <Tooltip
           title={
             <div>
@@ -1184,7 +1224,7 @@ export function SessionModelSelector({
             }}
           >
             <WarningFilled style={{ fontSize: 11 }} aria-hidden />
-            <span>{copy.fallbackBadge}</span>
+            <span className="wb-model-fallback-label">{copy.fallbackBadge}</span>
           </button>
         </Tooltip>
       ) : null}

@@ -621,7 +621,7 @@ describe('ComplianceEvidenceExportModal', () => {
     });
 
     // Verify chainHeadSha256 & 4 control pillar counts
-    expect(screen.getByTestId('compliance-chain-head-sha256').textContent).toBe(
+    expect((await screen.findByTestId('compliance-chain-head-sha256')).textContent).toBe(
       SAMPLE_HEAD_SHA,
     );
     expect(

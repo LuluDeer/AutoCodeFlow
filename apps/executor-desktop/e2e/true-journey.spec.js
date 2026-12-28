@@ -3,6 +3,7 @@
  * 执行过程展开 → Inspector 抽屉 → 追加消息。全部动作走真实 DOM 点击/输入，
  * 副作用通过主进程 IPC stub 写 marker 文件断言，不靠 page.evaluate 直调业务桥。
  */
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('fs');
 const os = require('os');

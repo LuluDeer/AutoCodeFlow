@@ -106,91 +106,92 @@ export function StepSourceView({
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="wizard-title text-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
-          {t('wizard.source.title')}
-        </h1>
-        <p className="wizard-subtitle mt-1.5 text-sm text-fg-muted leading-relaxed">
-          {t('wizard.source.subtitle')}
-        </p>
-      </div>
+    <>
+      <div className="wizard-scroll">
+        <div>
+          <h1 className="wizard-title text-ui-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
+            {t('wizard.source.title')}
+          </h1>
+          <p className="wizard-subtitle mt-1.5 text-ui-caption text-fg-muted leading-relaxed">
+            {t('wizard.source.subtitle')}
+          </p>
+        </div>
 
-      <div className="wizard-body flex flex-col gap-3.5">
-        <div role="radiogroup" aria-label={t('wizard.source.title')} className="wizard-source-options flex flex-col gap-2.5">
-          {(
-            [
-              {
-                key: 'official' as const,
-                title: t('wizard.source.optionOfficial'),
-                desc: t('wizard.source.optionOfficialDesc'),
-              },
-              {
-                key: 'mirror' as const,
-                title: t('wizard.source.optionMirror'),
-                desc: t('wizard.source.optionMirrorDesc'),
-              },
-            ] as const
-          ).map((opt) => {
-            const isSelected = selected === opt.key;
-            return (
-              <label
-                key={opt.key}
-                className={cn(
-                  'wizard-source-option flex cursor-pointer items-center gap-3.5 rounded-xl border px-4 py-3.5 transition-colors',
-                  isSelected
-                    ? 'selected border-accent bg-subtle/60 shadow-2xs'
-                    : 'border-border-subtle bg-surface hover:border-border-default hover:bg-subtle/40',
-                )}
-              >
-                <input
-                  type="radio"
-                  name="interpreter-source"
-                  value={opt.key}
-                  checked={isSelected}
-                  onChange={() => selectOption(opt.key)}
-                  className="sr-only"
-                />
-                <span
+        <div className="wizard-body flex flex-col gap-3.5">
+          <div role="radiogroup" aria-label={t('wizard.source.title')} className="wizard-source-options flex flex-col gap-2.5">
+            {(
+              [
+                {
+                  key: 'official' as const,
+                  title: t('wizard.source.optionOfficial'),
+                  desc: t('wizard.source.optionOfficialDesc'),
+                },
+                {
+                  key: 'mirror' as const,
+                  title: t('wizard.source.optionMirror'),
+                  desc: t('wizard.source.optionMirrorDesc'),
+                },
+              ] as const
+            ).map((opt) => {
+              const isSelected = selected === opt.key;
+              return (
+                <label
+                  key={opt.key}
                   className={cn(
-                    'flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors',
-                    isSelected ? 'border-accent bg-accent' : 'border-border-strong bg-surface',
+                    'wizard-source-option flex cursor-pointer items-center gap-3.5 rounded-xl border px-4 py-3.5 transition-colors',
+                    isSelected
+                      ? 'selected border-accent bg-subtle/60 shadow-2xs'
+                      : 'border-border-subtle bg-surface hover:border-border-default hover:bg-subtle/40',
                   )}
-                  aria-hidden="true"
                 >
-                  {isSelected && <span className="size-1.5 rounded-full bg-accent-fg" />}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-fg-primary">{opt.title}</div>
-                  <div className="mt-0.5 text-xs text-fg-muted leading-relaxed">{opt.desc}</div>
-                </div>
-                {probeBadge(opt.key)}
-              </label>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={runProbe} disabled={probing} loading={probing}>
-            {!probing && <RefreshCw className="size-3.5" aria-hidden="true" />}
-            {probing ? t('wizard.source.testing') : t('wizard.source.test')}
-          </Button>
-        </div>
-
-        {autoSelected && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg border border-success/25 bg-success-soft/70 px-3 py-2 text-xs text-fg-primary"
-          >
-            <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
-            <span>{t('wizard.source.autoSelected')}</span>
+                  <input
+                    type="radio"
+                    name="interpreter-source"
+                    value={opt.key}
+                    checked={isSelected}
+                    onChange={() => selectOption(opt.key)}
+                    className="sr-only"
+                  />
+                  <span
+                    className={cn(
+                      'flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors',
+                      isSelected ? 'border-accent bg-accent' : 'border-border-strong bg-surface',
+                    )}
+                    aria-hidden="true"
+                  >
+                    {isSelected && <span className="size-1.5 rounded-full bg-accent-fg" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-fg-primary">{opt.title}</div>
+                    <div className="mt-0.5 text-xs text-fg-muted leading-relaxed">{opt.desc}</div>
+                    {probeBadge(opt.key)}
+                  </div>
+                </label>
+              );
+            })}
           </div>
-        )}
 
-        <p className="text-xs text-fg-muted leading-relaxed">{t('wizard.source.hint')}</p>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={runProbe} disabled={probing} loading={probing}>
+              {!probing && <RefreshCw className="size-3.5" aria-hidden="true" />}
+              {probing ? t('wizard.source.testing') : t('wizard.source.test')}
+            </Button>
+          </div>
+
+          {autoSelected && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-success/25 bg-success-soft/70 px-3 py-2 text-xs text-fg-primary"
+            >
+              <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
+              <span>{t('wizard.source.autoSelected')}</span>
+            </div>
+          )}
+
+          <p className="text-xs text-fg-muted leading-relaxed">{t('wizard.source.hint')}</p>
+        </div>
       </div>
-
-      <div className="wizard-actions flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
+      <div className="wizard-actions flex items-center justify-between gap-2 border-t border-border-subtle">
         <Button variant="secondary" onClick={onBack}>
           <ChevronLeft className="size-4" aria-hidden="true" />
           {t('wizard.back')}
@@ -200,6 +201,6 @@ export function StepSourceView({
           <ChevronRight className="size-4" aria-hidden="true" />
         </Button>
       </div>
-    </div>
+    </>
   );
 }

@@ -1284,7 +1284,7 @@
       "id": "STC-075",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/audit-action-labels.test.ts",
-      "specLine": 256,
+      "specLine": 296,
       "needle": "const labelMap = extractLabelMap(readFileSync(PAGE_PATH, 'utf-8'));",
       "reads": [
         "pages/audit/index.tsx",
@@ -1591,6 +1591,7 @@
         "apps/admin-web/src/pages/TaskDetailPage.tsx",
         "apps/admin-web/src/pages/agent-sessions/DetailColumns.tsx",
         "apps/admin-web/src/pages/agent-sessions/SessionColumns.tsx",
+        "apps/admin-web/src/pages/agent-sessions/SessionDetailDrawer.tsx",
         "apps/admin-web/src/pages/agent-sessions/ToolColumns.tsx",
         "apps/admin-web/src/pages/sops/AssignmentClarificationsList.tsx",
         "apps/admin-web/src/pages/task-detail/ExecutionsTab.tsx"
@@ -2783,6 +2784,26 @@
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
       "dispositionNote": "断言对象就是 main.ts 的关停接线形态：直接 import main.ts 会加载 dotenv 并起 Express，违反 executor-node spec 环境隔离守卫，只有从源码提取协调器函数才能在零网络/零环境副作用下回归；若重构 main.ts 协调器定义，必须同批调整提取逻辑与 needle。"
+    },
+    {
+      "id": "STC-162",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/shared-control-layout.test.ts",
+      "specLine": 13,
+      "needle": "].map((file) => parse(readFileSync(join(__dirname, '..', file), 'utf8')));",
+      "reads": [
+        "apps/admin-web/src/styles/acf-components.css",
+        "apps/admin-web/src/styles/ux-density-undo.css",
+        "apps/admin-web/src/styles/list-pages-v5.css",
+        "apps/admin-web/src/pages/task-list/list-slice.css",
+        "apps/admin-web/src/pages/lists-hierarchy.css"
+      ],
+      "asserts": "用 postcss 解析共享样式源码并对真实 DOM 节点执行 matches()，验证表格测量行零内距、禁用危险按钮不继承红色、标准弹窗与确认框内距边界",
+      "disposition": "keep-and-accept",
+      "owner": "web-ui",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged",
+      "dispositionNote": "jsdom 不加载完整级联样式表，直接解析 CSS AST + Element.matches() 是低成本回归真实选择器边界的唯一方式；若重命名或合并上述 CSS 文件，需同步更新本 spec 列表与 needle。"
     }
   ],
   "discipline": [

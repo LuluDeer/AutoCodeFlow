@@ -1,15 +1,9 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（非注释行 1090 > 900）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { FindOptionsWhere, In, Repository } from "typeorm";
 
+import { AppError } from "../../common/errors/app-error";
 import {
   isApiKeyUser,
   type RequestUser,
@@ -179,18 +173,20 @@ function normalizeRequiredString(
   maxLength: number,
 ): string {
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldName} must be a non-empty string.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be a non-empty string.`,
+    });
   }
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > maxLength) {
-    throw new BadRequestException(
-      `${fieldName} must be between 1 and ${maxLength} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be between 1 and ${maxLength} characters.`,
+    });
   }
   if (CONTROL_CHAR_RE.test(trimmed)) {
-    throw new BadRequestException(
-      `${fieldName} must not contain control characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must not contain control characters.`,
+    });
   }
   return trimmed;
 }
@@ -202,26 +198,30 @@ function normalizeOptionalString(
 ): string | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") {
-    throw new BadRequestException(`${fieldName} must be a string or null.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be a string or null.`,
+    });
   }
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length > maxLength) {
-    throw new BadRequestException(
-      `${fieldName} must be at most ${maxLength} characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be at most ${maxLength} characters.`,
+    });
   }
   if (CONTROL_CHAR_RE.test(trimmed)) {
-    throw new BadRequestException(
-      `${fieldName} must not contain control characters.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must not contain control characters.`,
+    });
   }
   return trimmed;
 }
 
 function validateUuid(raw: unknown, fieldName: string): string {
   if (typeof raw !== "string" || !UUID_SHAPE_RE.test(raw.trim())) {
-    throw new BadRequestException(`${fieldName} must be a valid UUID.`);
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `${fieldName} must be a valid UUID.`,
+    });
   }
   return raw.trim().toLowerCase();
 }
@@ -239,9 +239,9 @@ function validatePort(raw: unknown): number {
     raw < 1 ||
     raw > 65535
   ) {
-    throw new BadRequestException(
-      "imapPort must be an integer between 1 and 65535.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: "imapPort must be an integer between 1 and 65535.",
+    });
   }
   return raw;
 }
@@ -254,9 +254,9 @@ function validateCooldownSeconds(raw: unknown): number {
     raw < 0 ||
     raw > MAX_EMAIL_COOLDOWN_SECONDS
   ) {
-    throw new BadRequestException(
-      `cooldownSeconds must be an integer between 0 and ${MAX_EMAIL_COOLDOWN_SECONDS}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `cooldownSeconds must be an integer between 0 and ${MAX_EMAIL_COOLDOWN_SECONDS}.`,
+    });
   }
   return raw;
 }
@@ -266,9 +266,9 @@ function validateTargetKind(raw: unknown): InboundEmailTargetKind {
     typeof raw !== "string" ||
     !(INBOUND_EMAIL_TARGET_KINDS as readonly string[]).includes(raw)
   ) {
-    throw new BadRequestException(
-      `targetKind must be one of: ${INBOUND_EMAIL_TARGET_KINDS.join(", ")}.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `targetKind must be one of: ${INBOUND_EMAIL_TARGET_KINDS.join(", ")}.`,
+    });
   }
   return raw as InboundEmailTargetKind;
 }
@@ -276,23 +276,24 @@ function validateTargetKind(raw: unknown): InboundEmailTargetKind {
 function validateSenderAllowlist(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) {
-    throw new BadRequestException(
-      "senderAllowlist must be an array of email addresses or @domain rules.",
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail:
+        "senderAllowlist must be an array of email addresses or @domain rules.",
+    });
   }
   if (raw.length > MAX_SENDER_ALLOWLIST_ITEMS) {
-    throw new BadRequestException(
-      `senderAllowlist supports at most ${MAX_SENDER_ALLOWLIST_ITEMS} rules.`,
-    );
+    throw new AppError("STATUS_BAD_REQUEST", {
+      detail: `senderAllowlist supports at most ${MAX_SENDER_ALLOWLIST_ITEMS} rules.`,
+    });
   }
   const seen = new Set<string>();
   const normalized: string[] = [];
   for (const item of raw) {
     const rule = normalizeSenderAllowlistRule(String(item ?? ""));
     if (!rule) {
-      throw new BadRequestException(
-        `Invalid senderAllowlist entry "${String(item ?? "").slice(0, 64)}": expected exact email (user@domain.com) or domain (@domain.com).`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Invalid senderAllowlist entry "${String(item ?? "").slice(0, 64)}": expected exact email (user@domain.com) or domain (@domain.com).`,
+      });
     }
     if (!seen.has(rule)) {
       seen.add(rule);
@@ -661,9 +662,9 @@ export class InboundEmailService {
           query.outcome,
         )
       ) {
-        throw new BadRequestException(
-          `outcome must be one of: ${INBOUND_EMAIL_DELIVERY_OUTCOMES.join(", ")}.`,
-        );
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: `outcome must be one of: ${INBOUND_EMAIL_DELIVERY_OUTCOMES.join(", ")}.`,
+        });
       }
       where.outcome = query.outcome;
     }
@@ -760,9 +761,9 @@ export class InboundEmailService {
   ): Promise<ProcessInboundEmailResult> {
     const trigger = await this.requireTrigger(triggerId);
     if (!trigger.enabled) {
-      throw new BadRequestException(
-        `Inbound email trigger ${trigger.id} is disabled.`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Inbound email trigger ${trigger.id} is disabled.`,
+      });
     }
 
     const messageId = normalizeRequiredString(
@@ -1035,9 +1036,9 @@ export class InboundEmailService {
   ): Promise<void> {
     const allowed = await this.canAccessProject(trigger.projectId, user);
     if (!allowed) {
-      throw new NotFoundException(
-        `Inbound email trigger ${trigger.id} not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound email trigger ${trigger.id} not found.`,
+      });
     }
   }
 
@@ -1103,9 +1104,9 @@ export class InboundEmailService {
     const validId = validateUuid(id, "id");
     const entity = await this.triggerRepo.findOne({ where: { id: validId } });
     if (!entity) {
-      throw new NotFoundException(
-        `Inbound email trigger ${validId} not found.`,
-      );
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: `Inbound email trigger ${validId} not found.`,
+      });
     }
     return entity;
   }
@@ -1119,7 +1120,7 @@ export class InboundEmailService {
       dnsLookup: this.dnsLookup,
     });
     if (!isImapHostValidationSuccess(result)) {
-      throw new BadRequestException(result.reason);
+      throw new AppError("STATUS_BAD_REQUEST", { detail: result.reason });
     }
     return result.normalizedHost;
   }

@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
@@ -256,14 +251,16 @@ export class GoalControllerService {
     assertAgentSessionOperate(viewer, session);
 
     if (!dto || dto.confirmed !== true) {
-      throw new BadRequestException(
-        "启动自主目标执行必须显式传入 confirmed: true",
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "启动自主目标执行必须显式传入 confirmed: true",
+      });
     }
 
     const objective = scrubGoalObjective(dto.objective);
     if (!objective) {
-      throw new BadRequestException("objective 不能为空");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "objective 不能为空",
+      });
     }
 
     const maxGoalRounds = this.requireIntRange(
@@ -353,7 +350,7 @@ export class GoalControllerService {
 
     const scrubbedNudge = scrubGoalNudge(dto?.nudge);
     if (!scrubbedNudge) {
-      throw new BadRequestException("nudge 不能为空");
+      throw new AppError("STATUS_BAD_REQUEST", { detail: "nudge 不能为空" });
     }
 
     const existing = await this.requireGoalRow(session.id);
@@ -648,7 +645,9 @@ export class GoalControllerService {
     Pick<AgentSession, "id" | "createdBy" | "assignedToUserId" | "status">
   > {
     if (!isUuidShape(sessionId)) {
-      throw new BadRequestException("sessionId 必须是合法的 UUID");
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: "sessionId 必须是合法的 UUID",
+      });
     }
     const session = await this.sessionsRepo.findOne({
       where: { id: sessionId },
@@ -955,16 +954,18 @@ export class GoalControllerService {
       value < min ||
       value > max
     ) {
-      throw new BadRequestException(
-        `${field} 必须是 ${min}..${max} 范围内的整数`,
-      );
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} 必须是 ${min}..${max} 范围内的整数`,
+      });
     }
     return value;
   }
 
   private requireNonNegativeInt(value: unknown, field: string): number {
     if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-      throw new BadRequestException(`${field} 必须是非负整数`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} 必须是非负整数`,
+      });
     }
     return value;
   }
@@ -972,7 +973,9 @@ export class GoalControllerService {
   private normalizeOptionalUuid(raw: unknown, field: string): string | null {
     if (raw === undefined || raw === null || raw === "") return null;
     if (typeof raw !== "string" || !isUuidShape(raw.trim())) {
-      throw new BadRequestException(`${field} 必须是合法的 UUID`);
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `${field} 必须是合法的 UUID`,
+      });
     }
     return raw.trim();
   }

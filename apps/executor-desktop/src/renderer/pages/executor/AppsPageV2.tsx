@@ -21,6 +21,9 @@ const ACTION_KEY: Record<ActionKind, AppsTextKey> = {
 };
 interface Notice { kind: 'ok' | 'error'; text: string; retry?: () => void }
 const lineText = (value: unknown): string => typeof value === 'string' ? value.trim().slice(0, 4096) : '';
+function createEmptyLogView(key: string, hasLogPath: boolean): LogView {
+  return { key, lines: [], total: 0, loading: hasLogPath, error: null, unavailable: !hasLogPath, truncated: false }; // mutation-residue-ok: 切换发布前的空日志初始占位，尚未读取日志行
+}
 
 export default function AppsPageV2({ active }: { active: boolean }): React.JSX.Element {
   const t = useMemo<Lt>(() => createAppsTexts(resolveRendererLocale(() => typeof navigator === 'undefined' ? '' : navigator.language)), []);
@@ -30,7 +33,7 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
   const [listError, setListError] = useState<string | null>(null), [loading, setLoading] = useState(true);
   const [query, setQuery] = useState(''), [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedReleaseKey, setSelectedReleaseKey] = useState<string | null>(null);
-  const [log, setLog] = useState<LogView>({ key: '', lines: [], total: 0, loading: false, error: null, unavailable: true, truncated: false });
+  const [log, setLog] = useState<LogView>(createEmptyLogView('', false));
   const [expanded, setExpanded] = useState(true), [busy, setBusy] = useState<ActionKind | null>(null);
   const [pending, setPending] = useState<PendingAction | null>(null), [notice, setNotice] = useState<Notice | null>(null);
   const listInFlight = useRef(false), logInFlight = useRef(false);
@@ -112,17 +115,18 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
   const logPath = selectedRelease?.hasLog ? selectedRelease.logPath : '';
   logKeyRef.current = logKey; logTotalRef.current = log.key === logKey ? log.total : 0;
   useEffect(() => {
-    setLog({ key: logKey, lines: [], total: 0, loading: Boolean(logPath), error: null, unavailable: !logPath, truncated: false });
+    setLog(createEmptyLogView(logKey, Boolean(logPath)));
   }, [logKey, logPath]);
 
   const loadLog = useCallback(async (from: number) => {
     const read = bridgeOf()?.readAppLog;
     if (!read || !logPath) { setLog((prev) => ({ ...prev, loading: false, error: null, unavailable: true })); return; }
     if (logInFlight.current) return;
-    logInFlight.current = true; setLog((prev) => ({ ...prev, loading: true, error: null }));
+    logInFlight.current = true;
+    if (!from) setLog((prev) => ({ ...prev, loading: true, error: null }));
     try {
       const raw = await read(logPath, from);
-      setLog((prev) => prev.key === logKey ? readLogView(raw, from, t, logKey) : prev);
+      setLog((prev) => prev.key === logKey ? readLogView(raw, from, t, logKey, prev) : prev);
     } catch (err) {
       setLog((prev) => prev.key === logKey ? { ...prev, loading: false, error: ipcErrorMessage(err) } : prev);
     } finally { logInFlight.current = false; }
@@ -136,7 +140,7 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
     const off = typeof subscribe === 'function' ? subscribe.call(api, (line: unknown) => {
       const value = lineText(line); if (!value || logKeyRef.current !== logKey) return;
       setLog((prev) => prev.key !== logKey ? prev : { ...prev,
-        lines: [...prev.lines, { id: prev.total + 1, text: value, level: levelOf(value) }].slice(-600), total: prev.total + 1 });
+        lines: [...prev.lines, { id: prev.total, text: value, level: levelOf(value) }].slice(-600), total: prev.total + 1 });
     }) : null;
     return () => { clearInterval(timer); if (typeof off === 'function') off(); };
   }, [active, logKey, logPath, loadLog]);
@@ -163,25 +167,26 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
   };
 
   return (
-    <div data-testid="apps2-page" className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-x-hidden text-ui-caption text-fg-primary">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col gap-4 px-6 py-5">
-        <div className="shrink-0 [&_h1]:text-ui-xl [&_h1]:text-[20px] [&_h1]:leading-[1.3]">
-          <PageHeader
-            icon={<Package className="size-4" aria-hidden="true" />}
-            title={t('apps2.title')}
-            description={t('apps2.subtitle')}
-            actions={<IconButton size="sm" variant="ghost" label={t('apps2.refresh')} onClick={() => { void refresh(false); }} data-testid="apps2-refresh"><RefreshCw aria-hidden="true" /></IconButton>}
-          />
-        </div>
+    <div data-testid="apps2-page" className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-panel text-ui-caption text-fg-primary">
+      <div className="@container mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col gap-4 px-6 py-5">
+        <PageHeader
+          variant="plain"
+          className="shrink-0"
+          icon={<Package className="size-4" aria-hidden="true" />}
+          title={t('apps2.title')}
+          meta={listError || loading ? undefined : t('apps2.list.count', rows.length)}
+          description={t('apps2.subtitle')}
+          actions={<IconButton size="sm" variant="ghost" label={t('apps2.refresh')} onClick={() => { void refresh(false); }} data-testid="apps2-refresh"><RefreshCw aria-hidden="true" /></IconButton>}
+        />
         {pending ? <div role="alert" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-card border border-warning/25 bg-warning-soft px-4 py-3 text-ui-caption text-fg-primary"><span className="min-w-0 flex-1">{confirmText}</span><Button size="xs" variant="secondary" onClick={confirmPending} data-testid="apps2-confirm-yes">{t('apps2.action.confirm')}</Button><Button size="xs" variant="ghost" onClick={() => setPending(null)}>{t('apps2.action.cancel')}</Button></div> : null}
         {notice ? <div role={notice.kind === 'error' ? 'alert' : 'status'} className={notice.kind === 'error' ? 'flex min-w-0 items-center justify-between gap-2 rounded-card border border-danger/25 bg-danger-soft px-4 py-3 text-ui-caption text-danger' : 'flex min-w-0 items-center justify-between gap-2 rounded-card border border-success/25 bg-success-soft px-4 py-3 text-ui-caption text-success'}><span className="min-w-0 truncate" title={notice.text}>{notice.text}</span>{notice.retry ? <Button size="xs" variant="ghost" onClick={notice.retry}>{t('apps2.retry')}</Button> : null}</div> : null}
-        <div className="grid min-h-0 w-full min-w-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="grid min-h-0 w-full min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(150px,42%)_minmax(0,1fr)] gap-4 @min-[650px]:grid-cols-[clamp(240px,32%,300px)_minmax(0,1fr)] @min-[650px]:grid-rows-1">
           <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
             <AppListPane rows={rows} selectedId={selectedRow?.appId ?? null} query={query} loading={loading} error={listError}
               bridgeMissing={!api?.listApps || !api?.getRunningApps} onQuery={setQuery} onSelect={selectApp}
               onRetry={() => { void refresh(false); }} t={t} />
           </div>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
+          <div key={selectedRow?.appId} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
             {selectedRow ? (
               <>
                 <AppOverview key={selectedRow.appId} app={selectedRow} running={running} runningUnknown={runningUnknown} busy={busy} canStart={canStart} canStop={canStop}
@@ -195,7 +200,7 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
                   onSelect={setSelectedReleaseKey}
                   onOpenFolder={(key) => { const item = selectedRow.entries.find((entry) => entry.releaseKey === key); if (item) void invoke('openRelease', selectedRow.appId, item); }}
                   onDelete={(release) => { if (deleteBlockKey(release, selectedRow, running, runningUnknown)) return; setPending({ kind: 'deleteRelease', appId: selectedRow.appId, appName: selectedRow.displayName, release }); }} t={t} />
-                <AppLogPane log={log.key === logKey ? log : { ...log, key: logKey, unavailable: !logPath }} expanded={expanded}
+                <AppLogPane log={log.key === logKey ? log : createEmptyLogView(logKey, Boolean(logPath))} expanded={expanded}
                   onToggle={() => setExpanded((value) => !value)} onRetry={() => void loadLog(0)} t={t} />
               </>
             ) : listError ? (

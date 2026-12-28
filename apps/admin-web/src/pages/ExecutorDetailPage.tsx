@@ -367,7 +367,7 @@ export default function ExecutorDetailPage() {
   const settingOffline = setOfflineMut.isPending;
 
   // UI-08：首屏骨架屏替代裸 Spin
-  if (loadingExecutor && !executor) return <PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />;
+  if (loadingExecutor && !executor) return <div className="cx-page cx-res-page cx-res-loading-state"><PageSkeleton variant="table" rows={6} /></div>;
   // U7: 请求失败 ≠ 执行器不存在——错误态给重试入口，数据确空才显示 Empty
   if (!executor && executorError) {
     return (
@@ -384,7 +384,7 @@ export default function ExecutorDetailPage() {
       />
     );
   }
-  if (!executor) return <div style={{ padding: 80 }}><Empty description={t('executorDetail.notFound')} /></div>;
+  if (!executor) return <div className="cx-page cx-res-page cx-res-empty-state"><Empty description={t('executorDetail.notFound')} /></div>;
 
   const isOnline = executor.status === 'online';
   const retentionMeta = executor as { logRetentionDays?: number | null; oldestLogAt?: string | null };
@@ -542,7 +542,13 @@ export default function ExecutorDetailPage() {
           描述行承载实体名、返回与管理操作进 extra。按钮组自 Card extra 原样迁移，
           可见性判定（N-02③/AUTH-05）与各提示语义不变。） */}
       <PageHeader
-        title={<Space size={8} align="center"><span className="ui09-pageheader-description" title={executor.appName}>{executor.appName}</span><Badge status={isOnline ? 'success' : 'default'} text={`${isOnline ? t('execList.status.online') : t('execList.status.offline')}\u200B`} /><ExecutorRetentionBadge logRetentionDays={retentionMeta.logRetentionDays} oldestLogAt={retentionMeta.oldestLogAt} /></Space>}
+        title={
+          <span className="cx-res-executor-heading">
+            <span className="ui09-pageheader-description" title={executor.appName}>{executor.appName}</span>
+            <Badge status={isOnline ? 'success' : 'default'} text={`${isOnline ? t('execList.status.online') : t('execList.status.offline')}\u200B`} />
+            <ExecutorRetentionBadge logRetentionDays={retentionMeta.logRetentionDays} oldestLogAt={retentionMeta.oldestLogAt} />
+          </span>
+        }
         breadcrumb={[
           { title: t('executorDetail.breadcrumb.list'), to: '/executors' },
           // UI-09 第二轮同款：超长不可断执行器名会撑破面包屑（li min-width:auto
@@ -551,8 +557,8 @@ export default function ExecutorDetailPage() {
           { title: t('executorDetail.title') },
         ]}
         extra={
-          <Space wrap size={4}>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/executors')}>{t('executorDetail.backToList')}</Button>
+          <div className="cx-res-executor-actions">
+            <Button aria-label={t('executorDetail.backToList')} title={t('executorDetail.backToList')} icon={<ArrowLeftOutlined />} onClick={() => navigate('/executors')}>{!isMobile && t('executorDetail.backToList')}</Button>
             {isAdmin && (
               <Button icon={<FileTextOutlined />} onClick={() => setOplogOpen(true)}>{t('executorDetail.oplog.title')}</Button>
             )}
@@ -567,8 +573,8 @@ export default function ExecutorDetailPage() {
               </>
             )}
             {isAdmin && (
-              <>
-                <Divider orientation="vertical" style={{ margin: 0 }} />
+              <div className="cx-res-executor-management">
+                {!isMobile && <Divider orientation="vertical" style={{ margin: 0 }} />}
                 {/* 危险分组①：设置离线是普通状态动作（不标红）——心跳回来会自动翻回在线 */}
                 <Button
                   disabled={!isOnline}
@@ -588,7 +594,7 @@ export default function ExecutorDetailPage() {
                 {/* 危险分组②：轮换 Token = warning（旧令牌立即失效、执行器短暂重注册，非不可逆） */}
                 <Tooltip title={t('executorDetail.rotate.oldTokenInvalidTip')}>
                   <Button
-                    icon={<KeyOutlined />}
+                    icon={!isMobile && <KeyOutlined />}
                     style={{ color: warnColor, borderColor: warnColor }}
                     onClick={() => { rotateForm.resetFields(); setRotateOpen(true); }}
                   >{t('executorDetail.rotate.rotateToken')}</Button>
@@ -597,7 +603,7 @@ export default function ExecutorDetailPage() {
                 <Tooltip title={t('executorDetail.remove.reRegisterTip')}>
                   <Button
                     danger
-                    icon={<DeleteOutlined />}
+                    icon={!isMobile && <DeleteOutlined />}
                     onClick={() => {
                       removeForm.resetFields();
                       setRemoveOpen(true);
@@ -612,16 +618,16 @@ export default function ExecutorDetailPage() {
                     }}
                   >{t('executorDetail.remove.delete')}</Button>
                 </Tooltip>
-              </>
+              </div>
             )}
-          </Space>
+          </div>
         }
       />
 
       {/* 资源域 V5：一屏摘要头 —— 此前进页后要先在 3 张 Card + 指标块里拼凑
           「这台机器到底健不健康」。这里把 在线/心跳/负载/在跑任务/派发/版本
           六个判据收成一行，正文再展开细项。数值/色阶仍走语义令牌。 */}
-      <div className="cx-res-summary" data-testid="executor-summary-head">
+      <div className="cx-res-summary cx-res-summary--executor" data-testid="executor-summary-head">
         {/* 在线/离线**不**在这里重复：页头标题旁已有状态 Badge（唯一事实源）。
             V5 原则「一个数字只出现一次」——重复一次就是两处需要同步的措辞。 */}
         <div className="cx-res-summary-cell">
@@ -666,7 +672,7 @@ export default function ExecutorDetailPage() {
 
       {/* UI 打磨：列数随断点收敛（全站 Descriptions 惯例），窄屏不再三列挤压 */}
       <Card
-        className="cx-res-panel"
+        className="cx-res-panel cx-res-attributes"
         title={<div><div>{t('resPg.execDetail.panelTitle')}</div><div className="cx-res-hint">{t('resPg.execDetail.panelSub')}</div></div>}
       >
         <ExecutorBaseInfoCard
@@ -715,12 +721,11 @@ export default function ExecutorDetailPage() {
               )}
             </Space>
           }
-          style={{ marginTop: 16 }}
         />
       )}
 
       {/* UI 打磨：窄屏两卡纵向堆叠（xs=24）、md 起并排且等高 */}
-      <Row gutter={[16, 16]} align="stretch" style={{ marginTop: 16 }}>
+      <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} md={12}>
           <Card
             title={t('executorDetail.live.title')}
@@ -779,7 +784,6 @@ export default function ExecutorDetailPage() {
           空数据显示显式空态（执行器新建或历史采样未启用时为常态）。 */}
       <Card
         title={t('executorDetail.resourceTrend')}
-        style={{ marginTop: 16 }}
         loading={loadingMetrics && !metrics}
         extra={<Text type="secondary" style={{ fontSize: 12 }}>{t('executorDetail.resourceTrendExtra')}</Text>}
       >
@@ -810,7 +814,7 @@ export default function ExecutorDetailPage() {
       </Card>
 
       {/* UI 打磨：窄屏三卡纵向堆叠（xs=24）、sm 起三等分且等高 */}
-      <Row gutter={[16, 16]} align="stretch" style={{ marginTop: 16 }}>
+      <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} sm={8}>
           <RunningMetricsCard
             occupiedSlots={occupiedSlots}
@@ -828,7 +832,7 @@ export default function ExecutorDetailPage() {
         </Col>
       </Row>
 
-      <Card title={t('executorDetail.historyTitle')} style={{ marginTop: 16 }}>
+      <Card title={t('executorDetail.historyTitle')}>
         {/* R149-F2：执行历史查询失败时给页内错误块 + 重试；空态文案同时撤掉，
             否则「读取失败」又被表格说成「该执行器暂无历史执行记录」。 */}
         {executionsError !== null && (

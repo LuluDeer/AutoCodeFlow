@@ -165,15 +165,6 @@ export function AppWindowShell({
                 />
               )}
 
-              <DesktopWorkstationOverlays
-                tab={tab}
-                daemonOnline={daemonOnline}
-                onSelectTab={onSelectTab}
-                onCycleTheme={onCycleTheme}
-              />
-
-              <PersonalNodeActivityBanner />
-
               <main
                 className={
                   isWorkbench
@@ -191,9 +182,18 @@ export function AppWindowShell({
                   onSidebarWidthReset={onResetSidebarWidth}
                 />
               </main>
+
+              <PersonalNodeActivityBanner />
             </div>
           </div>
         </div>
+
+        <DesktopWorkstationOverlays
+          tab={tab}
+          daemonOnline={daemonOnline}
+          onSelectTab={onSelectTab}
+          onCycleTheme={onCycleTheme}
+        />
 
         <CommandPalette
           open={paletteOpen}

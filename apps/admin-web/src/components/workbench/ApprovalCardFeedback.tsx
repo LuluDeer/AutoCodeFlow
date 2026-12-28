@@ -48,7 +48,7 @@ function syncCardFocusDom(card: HTMLDivElement | null, active: boolean, showKeyc
 
 /**
  * 审批卡焦点态 + 键盘裁决 260ms 缩放微反馈状态机。
- * 焦点态直接同步 DOM 属性/类名（零重渲染，配合 CSS :focus-within 渐显键帽），
+ * 焦点态直接同步 DOM 属性/类名，仅卡片本身有焦点时快捷键才生效，
  * 避免审批卡获得焦点时触发多余的按钮树重绘。
  */
 export function useApprovalCardFeedback(pending: boolean, canShowKeycaps: boolean) {
@@ -72,14 +72,12 @@ export function useApprovalCardFeedback(pending: boolean, canShowKeycaps: boolea
   }, []);
 
   const onFocus = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
-    if (!pending) return;
+    if (!pending || event.target !== event.currentTarget) return;
     focusedRef.current = true;
     syncCardFocusDom(event.currentTarget, true, canShowKeycaps);
   }, [pending, canShowKeycaps]);
 
   const onBlur = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
-    const nextTarget = event.relatedTarget as Node | null;
-    if (nextTarget && event.currentTarget.contains(nextTarget)) return;
     focusedRef.current = false;
     syncCardFocusDom(event.currentTarget, false, canShowKeycaps);
   }, [canShowKeycaps]);

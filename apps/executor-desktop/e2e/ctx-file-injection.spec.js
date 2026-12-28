@@ -13,6 +13,7 @@
 //  - workspace.ts:14  WORKSPACE_READ_MAX_BYTES = 64KB（>256KB 必然超限）
 //  - view-model.ts:419-444  buildInjectedMessages 文案含 <workspace-file path="..."> + 正文
 //  - runner.ts:495-503  flushInjected 把 injectedMessages 拼进 sop.bodyMarkdown → system prompt
+require('./electron-win-cleanup').installWinCleanupHooks();
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');

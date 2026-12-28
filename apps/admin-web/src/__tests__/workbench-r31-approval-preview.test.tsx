@@ -314,36 +314,40 @@ describe('R31 会话发起人 chip', () => {
     );
   }
 
-  it('createdBy 存在时显示「发起人：alice」chip，剥掉 user: 内部前缀', () => {
+  it('createdBy 存在时显示「发起人：alice」chip，剥掉 user: 内部前缀', async () => {
     renderCenter({ ...BASE, createdBy: 'user:alice' });
-    const chip = screen.getByTestId('workbench-center-initiator');
+    // V2 Zen header: session initiator lives cleanly inside Session Config Popover (not cluttering the 48px bar).
+    expect(screen.queryByTestId('workbench-center-initiator')).toBeNull();
+    fireEvent.click(screen.getByTestId('workbench-config-popover-btn'));
+    const chip = await screen.findByTestId('workbench-center-initiator');
     expect(chip.textContent).toBe('发起人：alice');
     expect(chip.textContent).not.toContain('user:');
-    // 归入窄栏容器查询可隐藏的次要 chip（不抢待批计数 warn 档）。
-    expect(chip.className).toContain('cxwb-meta-chip--phase');
-    expect(chip.className).not.toContain('cxwb-meta-chip--warn');
   });
 
   it('createdBy 缺失不显示 chip（不伪造发起人）', () => {
     renderCenter({ ...BASE });
+    fireEvent.click(screen.getByTestId('workbench-config-popover-btn'));
     expect(screen.queryByTestId('workbench-center-initiator')).toBeNull();
     expect(screen.queryByText(/发起人/)).toBeNull();
   });
 
-  it('createdBy 超长时截断并带省略号', () => {
+  it('createdBy 超长时截断并带省略号', async () => {
     renderCenter({ ...BASE, createdBy: `user:${'a'.repeat(80)}` });
-    const chip = screen.getByTestId('workbench-center-initiator');
+    fireEvent.click(screen.getByTestId('workbench-config-popover-btn'));
+    const chip = await screen.findByTestId('workbench-center-initiator');
     expect(chip.textContent).toBe(`发起人：${'a'.repeat(40)}…`);
   });
 
   it('英文界面显示 Started by: alice；system: 值原样保留', async () => {
     await setLanguage('en');
     renderCenter({ ...BASE, createdBy: 'user:alice' });
-    expect(screen.getByTestId('workbench-center-initiator').textContent).toBe('Started by: alice');
+    fireEvent.click(screen.getByTestId('workbench-config-popover-btn'));
+    expect((await screen.findByTestId('workbench-center-initiator')).textContent).toBe('Started by: alice');
 
     cleanup();
     renderCenter({ ...BASE, createdBy: 'system:cron:daily' });
-    expect(screen.getByTestId('workbench-center-initiator').textContent).toBe('Started by: system:cron:daily');
+    fireEvent.click(screen.getByTestId('workbench-config-popover-btn'));
+    expect((await screen.findByTestId('workbench-center-initiator')).textContent).toBe('Started by: system:cron:daily');
   });
 });
 

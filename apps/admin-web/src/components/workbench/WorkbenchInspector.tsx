@@ -15,6 +15,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -39,6 +40,9 @@ import { showApiError } from '../../utils/error';
 import type { MarkdownCitationItem } from '../markdown/CitationPill';
 // 事实/说明/预览页签各自外提，保持主组件体量远低于函数行上限。
 import InspectorFacts from './inspector/InspectorFacts';
+import { InspectorDismiss } from './inspector/InspectorDismiss';
+import { focusApprovalDom, focusTimelineDom } from './inspector/focusApproval';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
 import InspectorNotes from './inspector/InspectorNotes';
 import InspectorSourcePreviewTab from './InspectorSourcePreviewTab';
 
@@ -100,61 +104,16 @@ interface PreviewState {
 }
 
 const INSPECTOR_COLLAPSE_STORAGE_PREFIX = 'acf.wb.inspector.userCollapsed.';
-const INSPECTOR_STYLE_ID = 'acf-wb-inspector-focus-styles';
 
-const INSPECTOR_FOCUS_CSS = [
-  '@keyframes acf-inspector-dot-pop{from{opacity:0;transform:scale(0.5);}to{opacity:1;transform:scale(1);}}',
-  '.acf-inspector-tab-label{display:inline-flex;align-items:center;gap:5px;}',
-  '.acf-inspector-unread-dot{display:inline-block;width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--acf-color-info,var(--cx-info));box-shadow:0 0 0 2px color-mix(in srgb,var(--acf-color-info,var(--cx-info)) 22%,transparent);animation:acf-inspector-dot-pop var(--acf-motion-fast,165ms) var(--acf-ease-spring,cubic-bezier(0.34,1.38,0.64,1)) backwards;}',
-  '.acf-inspector-collapse-btn{display:inline-flex;align-items:center;justify-content:center;color:var(--cx-ink-3,var(--acf-color-text-tertiary));transition-property:background-color,color,transform;transition-duration:var(--acf-motion-micro,130ms);transition-timing-function:var(--acf-ease-out-expo,cubic-bezier(0.16,1,0.3,1));}',
-  '.acf-inspector-collapse-btn:hover{color:var(--cx-ink,var(--acf-color-text));}',
-  '.acf-inspector-collapse-btn:active{transform:scale(0.94);}',
-  '.acf-inspector-collapsed-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:6px 12px 6px 14px;border-bottom:1px solid var(--cx-border,var(--acf-color-border));background:var(--cx-surface-2,var(--acf-color-surface-raised));color:var(--cx-ink,var(--acf-color-text));}',
-  '.acf-inspector-collapsed-meta{display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;font-weight:500;color:var(--cx-ink-2,var(--acf-color-text-secondary));}',
-  '.acf-inspector-collapsed-unread{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:999px;border:1px solid var(--acf-color-info-border);background:var(--acf-color-info-bg);color:var(--acf-color-info-text);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;}',
-  '@media (prefers-reduced-motion: reduce){.acf-inspector-unread-dot{animation:none !important;animation-duration:0.01ms !important;}.acf-inspector-collapse-btn{transition-duration:0.01ms !important;transition-delay:0s !important;}.acf-inspector-collapse-btn:active{transform:none !important;}}',
-].join('\n');
-
-function ensureInspectorFocusStyles(): void {
-  if (typeof document === 'undefined' || document.getElementById(INSPECTOR_STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = INSPECTOR_STYLE_ID;
-  style.textContent = INSPECTOR_FOCUS_CSS;
-  document.head.appendChild(style);
-}
-
-const INSPECTOR_UI_FALLBACKS = {
-  'workbench.inspector.tabs.preview': 'Preview',
-  'workbench.inspector.collapse': 'Collapse inspector',
-  'workbench.inspector.expand': 'Expand inspector',
-  'workbench.inspector.unreadUpdates': '{{count}} updated',
+const INSPECTOR_BILINGUAL_COPY = {
+  zh: {
+    graphTab: '推理图谱',
+  },
+  en: {
+    graphTab: 'Graph',
+    graphTabTitle: 'Investigation Graph',
+  },
 } as const;
-
-type InspectorUiKey = keyof typeof INSPECTOR_UI_FALLBACKS;
-
-function formatFallback(template: string, vars?: Record<string, string | number>): string {
-  if (!vars) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (_, k: string) =>
-    vars[k] !== undefined ? String(vars[k]) : `{{${k}}}`,
-  );
-}
-
-function useInspectorI18n() {
-  const { i18n } = useTranslation();
-  return useCallback(
-    (key: InspectorUiKey, vars?: Record<string, string | number>): string => {
-      if (i18n.exists(key)) {
-        const resolver = i18n.getFixedT(i18n.language) as unknown as (
-          k: string,
-          o?: Record<string, string | number>,
-        ) => string;
-        return String(vars ? resolver(key, vars) : resolver(key));
-      }
-      return formatFallback(INSPECTOR_UI_FALLBACKS[key], vars);
-    },
-    [i18n],
-  );
-}
 
 function readStoredUserCollapsed(sessionKey: string): boolean {
   if (typeof window === 'undefined') return false;
@@ -195,28 +154,6 @@ function computeNotesSignature(
   return `${steps.length}:${lastSeq}|${verification?.cardHash ?? ''}|${verification?.policyGeneration ?? ''}`;
 }
 
-function focusTimelineDom(): void {
-  const node = document.getElementById('wb-ux-center-timeline');
-  if (!node) return;
-  node.scrollIntoView({ block: 'nearest' });
-  node.focus({ preventScroll: true });
-}
-
-/** 产物 / 审批直跳主时间线对应卡，未命中时回落聚焦时间线壳层。 */
-function focusApprovalDom(approvalKey: string): void {
-  const node = document.querySelector<HTMLElement>(
-    `[data-testid="workbench-approval-card"][data-approval-key="${CSS.escape(approvalKey)}"]`,
-  );
-  if (!node) {
-    focusTimelineDom();
-    return;
-  }
-  const group = node.closest('details');
-  if (group) group.open = true;
-  node.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  node.focus?.({ preventScroll: true });
-}
-
 /** 最近步骤锚点：只在主时间线内查 data-step-seq，临时 tabIndex=-1 失焦即还原。 */
 function focusStepDom(seq: number): void {
   const node = document.querySelector<HTMLElement>(
@@ -230,7 +167,7 @@ function focusStepDom(seq: number): void {
     node.setAttribute('tabindex', '-1');
     node.addEventListener('blur', () => node.removeAttribute('tabindex'), { once: true });
   }
-  node.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  node.scrollIntoView?.({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   node.focus?.({ preventScroll: true });
 }
 
@@ -424,8 +361,12 @@ function WorkbenchInspectorImpl({
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
     .toLowerCase()
     .startsWith('en');
-  const it = useInspectorI18n();
+  const biCopy = isEn ? INSPECTOR_BILINGUAL_COPY.en : INSPECTOR_BILINGUAL_COPY.zh;
   const navigate = useContext(InspectorNavigation);
+  const dismiss = useContext(InspectorDismiss);
+  const panel = useRef<HTMLDivElement>(null);
+  const previewTrigger = useRef<HTMLElement | null>(null);
+  const focusAfterTab = useRef<'preview' | 'facts' | null>(null);
   const sessionKey = detail?.sessionId ?? 'default';
 
   const [manifestOpen, setManifestOpen] = useState(false);
@@ -446,14 +387,20 @@ function WorkbenchInspectorImpl({
       factsSig: computeFactsSignature(detail),
       notesSig: computeNotesSignature(detail, verification),
       autoOpenEvent,
-      controlledCollapsed,
+      controlledCollapsed: dismiss ? false : controlledCollapsed,
       onUserCollapsedChange,
       initialTab: activeCitation ? 'preview' : 'facts',
     });
 
-  useEffect(() => { ensureInspectorFocusStyles(); }, []);
   useEffect(() => { setImageLoadFailed(false); }, [preview.imageUrl]);
-  useEffect(() => { setPreviewTarget(null); setManifestOpen(false); setLiveCanvasOpen(false); }, [sessionKey]);
+  useEffect(() => {
+    setPreviewTarget(null);
+    setManifestOpen(false);
+    setLiveCanvasOpen(false);
+    previewTrigger.current = null;
+    focusAfterTab.current = null;
+    if (activeTabRef.current === 'preview' && !prevCitationRef.current) selectTab('facts');
+  }, [sessionKey, selectTab]);
 
   const prevCitationRef = useRef<MarkdownCitationItem | null>(activeCitation);
   const mountedRef = useRef(false);
@@ -479,7 +426,18 @@ function WorkbenchInspectorImpl({
     }
   }, [activeCitation, previewTarget, markUnread, selectTab, setUserCollapsed]);
 
-  const handleOpenArtifactPreview = (artifact: WorkbenchArtifact) => {
+  useLayoutEffect(() => {
+    if (!focusAfterTab.current || activeTab !== focusAfterTab.current) return;
+    focusAfterTab.current = null;
+    const button = activeTab === 'facts' ? previewTrigger.current : null;
+    const target = button?.isConnected ? button : panel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    target?.focus({ preventScroll: true });
+    if (button?.isConnected) button.scrollIntoView?.({ block: 'nearest' });
+  }, [activeTab]);
+
+  const handleOpenArtifactPreview = (artifact: WorkbenchArtifact, trigger: HTMLElement) => {
+    previewTrigger.current = trigger;
+    focusAfterTab.current = 'preview';
     setPreviewTarget(artifact);
     setPreviewMode('artifact');
     if (isCollapsed) setUserCollapsed(false);
@@ -503,7 +461,10 @@ function WorkbenchInspectorImpl({
 
   const handleClearArtifactPreview = () => {
     setPreviewTarget(null);
-    if (!activeCitation && activeTab === 'preview') selectTab('facts');
+    if (!activeCitation && activeTab === 'preview') {
+      focusAfterTab.current = 'facts';
+      selectTab('facts');
+    }
     else if (activeCitation) setPreviewMode('citation');
   };
 
@@ -526,8 +487,12 @@ function WorkbenchInspectorImpl({
     }
   };
 
-  const renderTabLabel = (key: WorkbenchInspectorTabKey, text: string) => (
-    <span className="acf-inspector-tab-label" data-unread={unreadTabs.has(key) ? 'true' : 'false'}>
+  const renderTabLabel = (key: WorkbenchInspectorTabKey, text: string, title?: string) => (
+    <span
+      className="acf-inspector-tab-label"
+      data-unread={unreadTabs.has(key) ? 'true' : 'false'}
+      title={title}
+    >
       <span>{text}</span>
       {unreadTabs.has(key) ? (
         <span
@@ -543,6 +508,29 @@ function WorkbenchInspectorImpl({
   const hasVerification = Boolean(verification && (verification.cardHash || verification.policyGeneration));
   const showPreviewTab =
     Boolean(activeCitation) || Boolean(previewTarget) || activeTab === 'preview' || unreadTabs.has('preview');
+
+  // 预览紧跟事实，窄栏打开产物后仍能直接切回原列表，避免激活最末标签时两侧都被裁切。
+  const previewTab = {
+    key: 'preview',
+    label: renderTabLabel('preview', t('workbench.inspector.tabs.preview')),
+    children: (
+      <InspectorSourcePreviewTab
+        activeCitation={activeCitation}
+        highlightQuery={highlightQuery}
+        artifactTarget={previewTarget}
+        artifactPreview={preview}
+        imageLoadFailed={imageLoadFailed}
+        onImageLoadFailed={() => setImageLoadFailed(true)}
+        onDownloadArtifact={(art) => void handleDownloadPreview(art)}
+        onOpenLiveCanvas={handleOpenLiveCanvas}
+        downloadingArtifact={downloadingPreview}
+        onClearCitation={onClearActiveCitation ? handleClearCitation : undefined}
+        onClearArtifact={previewTarget ? handleClearArtifactPreview : undefined}
+        mode={previewMode}
+        onModeChange={setPreviewMode}
+      />
+    ),
+  };
 
   const tabItems = [
     {
@@ -560,6 +548,7 @@ function WorkbenchInspectorImpl({
         />
       ),
     },
+    ...(showPreviewTab ? [previewTab] : []),
     {
       key: 'notes',
       label: renderTabLabel('notes', t('workbench.inspector.tabs.about')),
@@ -595,7 +584,11 @@ function WorkbenchInspectorImpl({
     },
     {
       key: 'investigation',
-      label: renderTabLabel('investigation', isEn ? 'Investigation' : '推理图谱'),
+      label: renderTabLabel(
+        'investigation',
+        biCopy.graphTab,
+        isEn ? INSPECTOR_BILINGUAL_COPY.en.graphTabTitle : biCopy.graphTab,
+      ),
       children: activeTab === 'investigation' ? (
         <div data-testid="workbench-inspector-investigation" style={{ padding: '8px 0' }}>
           <Suspense fallback={<div style={{ padding: '16px 0', textAlign: 'center' }}><Spin size="small" /></div>}>
@@ -608,27 +601,6 @@ function WorkbenchInspectorImpl({
         </div>
       ) : null,
     },
-    ...(showPreviewTab ? [{
-      key: 'preview',
-      label: renderTabLabel('preview', it('workbench.inspector.tabs.preview')),
-      children: (
-        <InspectorSourcePreviewTab
-          activeCitation={activeCitation}
-          highlightQuery={highlightQuery}
-          artifactTarget={previewTarget}
-          artifactPreview={preview}
-          imageLoadFailed={imageLoadFailed}
-          onImageLoadFailed={() => setImageLoadFailed(true)}
-          onDownloadArtifact={(art) => void handleDownloadPreview(art)}
-          onOpenLiveCanvas={handleOpenLiveCanvas}
-          downloadingArtifact={downloadingPreview}
-          onClearCitation={onClearActiveCitation ? handleClearCitation : undefined}
-          onClearArtifact={previewTarget ? handleClearArtifactPreview : undefined}
-          mode={previewMode}
-          onModeChange={setPreviewMode}
-        />
-      ),
-    }] : []),
   ];
 
   const manifestButton = detail?.sessionId ? (
@@ -646,22 +618,23 @@ function WorkbenchInspectorImpl({
   ) : null;
 
   const collapseButton = (
-    <Tooltip title={it('workbench.inspector.collapse')}>
+    <Tooltip title={t('workbench.inspector.collapse')}>
       <Button
         size="small"
         type="text"
         className="acf-inspector-collapse-btn"
         data-testid="workbench-inspector-collapse"
-        aria-label={it('workbench.inspector.collapse')}
+        aria-label={t('workbench.inspector.collapse')}
         aria-expanded={!isCollapsed}
         icon={<MenuFoldOutlined aria-hidden="true" />}
-        onClick={() => setUserCollapsed(true)}
+        onClick={dismiss ?? (() => setUserCollapsed(true))}
       />
     </Tooltip>
   );
 
   return (
     <div
+      ref={panel}
       data-testid="workbench-inspector"
       data-user-collapsed={isCollapsed ? 'true' : 'false'}
       className="cxwb-inspector-body"
@@ -677,17 +650,17 @@ function WorkbenchInspectorImpl({
                 data-unread-count={unreadTabs.size}
               >
                 <span className="acf-inspector-unread-dot" aria-hidden="true" />
-                <span>{it('workbench.inspector.unreadUpdates', { count: unreadTabs.size })}</span>
+                <span>{t('workbench.inspector.unreadUpdates', { count: unreadTabs.size })}</span>
               </span>
             ) : null}
           </span>
-          <Tooltip title={it('workbench.inspector.expand')}>
+          <Tooltip title={t('workbench.inspector.expand')}>
             <Button
               size="small"
               type="text"
               className="acf-inspector-collapse-btn"
               data-testid="workbench-inspector-expand"
-              aria-label={it('workbench.inspector.expand')}
+              aria-label={t('workbench.inspector.expand')}
               aria-expanded={false}
               icon={<MenuUnfoldOutlined aria-hidden="true" />}
               onClick={() => setUserCollapsed(false)}

@@ -1,79 +1,113 @@
-/**
- * 用户管理页（/users）页面级版式。
- *
- * 边界：只作用于 `.user-mgmt-page` 容器内的搜索工具条、移动卡片、弹窗表单；
- * 不覆盖全局控件皮肤。目标：长用户名在卡片内正确省略、角色标签不被挤压、
- * 操作按钮组换行均匀。
- */
-
-/* ── 搜索工具条 ─────────────────────────────────────────────────────────── */
-
+/* 只调整用户列表；控件颜色、焦点和浮层均沿用中台主题。 */
 .user-mgmt-page .cx-toolbar-search {
-  width: 260px;
-  max-width: 100%;
+  width: min(100%, 320px);
 }
 
-/* ── 移动卡片：用户名省略 + 角色标签固定 ────────────────────────────────── */
+.user-mgmt-page .user-identity,
+.user-mgmt-page .user-card-head strong,
+.user-mgmt-page .user-card-email {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
-.user-mgmt-page .user-card-head {
+.user-mgmt-page .user-identity span,
+.user-mgmt-page .user-card-meta,
+.user-mgmt-page .user-card-email {
+  color: var(--cx-ink-2);
+  font-size: 12px;
+}
+
+.user-mgmt-page .user-identity span {
+  display: block;
+  margin-top: 2px;
+}
+
+.user-mgmt-page .user-card-head,
+.user-mgmt-page .user-card-meta,
+.user-mgmt-page .user-status,
+.user-mgmt-page .user-destructive-actions {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: 8px;
 }
 
-/* 用户名条目收缩到剩余空间并省略号；标签组不参与收缩。
-   antd Text 渲染为 span.ant-typography > strong：省略号链必须同时落到内层
-   strong 上，否则 inline strong 的内容宽度会撑出卡片边界。 */
-.user-mgmt-page .user-card-head .ant-typography {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.user-mgmt-page .user-status {
+  flex: none;
+  font-size: 12px;
   white-space: nowrap;
 }
 
-.user-mgmt-page .user-card-head strong {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.user-mgmt-page .user-status .ant-switch::after {
+  content: '';
+  position: absolute;
+  inset: -5px -2px;
 }
 
-.user-mgmt-page .user-card-tags {
-  flex: 0 0 auto;
-  max-width: 62%;
-}
+.user-mgmt-page .ant-tag { margin-inline-end: 0; }
 
-.user-mgmt-page .user-card-tags .ant-tag {
-  margin-inline-end: 0;
-  white-space: nowrap;
-}
-
-/* 操作行：开关 + 编辑 / 重置密码 / 删除 / 更多，换行均匀不挤。 */
-.user-mgmt-page .user-card-actions {
-  display: flex;
-  flex-wrap: wrap;
+/* 操作列按自身宽度换行，避免中英文、折叠导航及移动卡片各有一套断点。 */
+.user-mgmt-page .user-row-actions {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
   align-items: center;
+}
+
+.user-mgmt-page .user-row-actions .ant-btn {
+  min-height: 30px;
+  padding-inline: 4px;
+  justify-content: flex-start;
+  white-space: normal;
+  height: auto;
+  line-height: 1.3;
+  text-align: start;
+}
+
+.user-mgmt-page .user-destructive-actions {
+  border-inline-start: 1px solid var(--cx-border);
+  padding-inline-start: 6px;
   gap: 4px;
+}
+
+.user-mgmt-page .user-row-actions .ant-btn-icon-only {
+  min-width: 30px;
+  justify-content: center;
+}
+
+@container (width < 320px) {
+  .user-mgmt-page .user-row-actions .ant-btn:not(.ant-btn-icon-only) .ant-btn-icon {
+    display: none;
+  }
+}
+
+.user-mgmt-page .cx-mobile-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.user-mgmt-page .user-card-head {
+  justify-content: space-between;
+  min-height: 32px;
+}
+
+.user-mgmt-page .user-card-meta {
   margin-top: 8px;
+  flex-wrap: wrap;
 }
 
-.user-mgmt-page .user-card-actions .ant-btn {
-  flex: 0 0 auto;
+.user-mgmt-page .cx-mobile-cards .user-row-actions {
+  margin-top: 10px;
+  border-top: 1px solid var(--cx-border);
+  padding-top: 6px;
 }
 
-/* ── 新建 / 编辑弹窗：表单可读宽度 ──────────────────────────────────────── */
-
-.user-mgmt-page .ant-modal .ant-form .ant-input,
-.user-mgmt-page .ant-modal .ant-form .ant-input-password,
-.user-mgmt-page .ant-modal .ant-form .ant-select {
-  max-width: 420px;
-}
+.user-mgmt-page .cx-mobile-cards .user-row-actions .ant-btn { min-height: 40px; }
+.user-mgmt-page .cx-mobile-cards .user-row-actions .ant-btn-icon-only { min-width: 40px; }
 
 @media (max-width: 639px) {
-  .user-mgmt-page .cx-toolbar-search {
-    width: 100%;
-  }
+  .user-mgmt-page .cx-toolbar-search { width: 100%; }
 }

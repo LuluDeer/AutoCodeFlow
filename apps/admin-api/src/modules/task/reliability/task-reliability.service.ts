@@ -1,6 +1,7 @@
-import { Injectable, Logger, UnauthorizedException } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
+import { AppError } from "../../../common/errors/app-error";
 import type { RequestUser } from "../../../common/interfaces/auth-user.interface";
 import { DEFAULT_PROJECT_ID } from "../../project/project.entity";
 import {
@@ -130,7 +131,9 @@ export class TaskReliabilityService {
   ): Promise<TaskFlakinessReportDto> {
     const actor = resolveTaskLogReadActor(user);
     if (!actor) {
-      throw new UnauthorizedException("Authentication required");
+      throw new AppError("STATUS_UNAUTHORIZED", {
+        detail: "Authentication required",
+      });
     }
 
     const windowDays = clampReliabilityWindowDays(query?.days);

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { Table,
   Button,
+  Dropdown,
   Space,
   Typography,
   Input,
@@ -13,12 +14,13 @@ import { Table,
   Checkbox,
   Pagination,
   theme } from 'antd';
+import type { MenuProps } from 'antd';
 import { message } from '../utils/toast';
 import {
   PlusOutlined, SearchOutlined, FilterOutlined, ThunderboltOutlined,
   DeleteOutlined, ImportOutlined, DeploymentUnitOutlined,
   CheckSquareOutlined, FileTextOutlined, FireOutlined, RadarChartOutlined,
-  LeftOutlined, RightOutlined,
+  LeftOutlined, RightOutlined, AppstoreOutlined, DownOutlined,
 } from '@ant-design/icons';
 // PK-02（DEEP_REVIEW 0ef3bbe）：clone payload 经 Object.keys 删除 undefined 后
 // 类型变宽，create 调用点显式断言为生成的 CreateTaskDto。
@@ -79,10 +81,11 @@ const DependencyDagBlastModal = lazy(
 import TaskListVacuumEmpty from '../components/task-list/TaskListVacuumEmpty';
 import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
-// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
-import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
 import './task-list/list-slice.css';
+// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌），后置确保单行工具条规约优先生效
+import '../styles/list-pages-v5.css';
+import TaskListToolbar from './task-list/TaskListToolbar';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
 // P0-2（UI 优化 2026-12）：使用新的加载态组件
 import { LoadingTable, LoadingList } from '../components/LoadingState';
@@ -204,6 +207,16 @@ const initialCursorStack = (
 // onTrigger 回调只回传 id/name/params，改它的签名会越出本次写域。勾选状态每次开
 // 弹窗重置为 false（见 handleTrigger）。
 const COMPACT_HIDDEN_KEYS = new Set(['nextRun', 'trigger', 'priority', 'schedule', 'runtime']);
+
+function buildHeaderToolItems(t: (k: string) => string, isEn: boolean): MenuProps['items'] {
+  return [
+    { key: 'templates', icon: <FileTextOutlined />, label: t('taskList.templates') },
+    { type: 'divider' },
+    { key: 'heatmap', icon: <FireOutlined />, label: <span data-testid="tasklist-schedule-heatmap-btn">{isEn ? '24h Heatmap' : '24h 并发热力图'}</span> },
+    { key: 'flakiness', icon: <RadarChartOutlined />, label: <span data-testid="tasklist-flakiness-radar-btn">{isEn ? 'Flakiness Radar' : '抖动雷达'}</span> },
+    { key: 'dag', icon: <DeploymentUnitOutlined />, label: <span data-testid="tasklist-dependency-dag-btn">{isEn ? 'Dependency DAG' : '依赖拓扑 / 爆炸半径'}</span> },
+  ];
+}
 
 export default function TaskListPage() {
   const nav = useNavigate();
@@ -819,7 +832,7 @@ export default function TaskListPage() {
   // + 贴边表格 + 底栏分页）。筛选不再浮在页头下面当一排裸控件：它们与所过滤的
   // 表格同住一张卡，读的人不需要再猜「这排控件在筛谁」。
   return (
-    <div className="cx-page cx-list-page">
+    <div className="cx-page cx-list-page task-list-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，操作按钮进 extra） */}
       <PageHeader
         title={t('taskList.title')}
@@ -829,25 +842,11 @@ export default function TaskListPage() {
         description={error ? undefined : t('taskList.total', { count: total })}
         extra={
           <>
-            {/* CORE-03: 任务模板入口——从预置/自定义模板一键克隆 config */}
-            <Button icon={<FileTextOutlined />} onClick={() => nav('/task-templates')}>
-              {t('taskList.templates')}
-            </Button>
-            {/* INNOV-4: 24 小时并发热力图与一键错峰顾问 */}
-            <Button icon={<FireOutlined />} data-testid="tasklist-schedule-heatmap-btn" onClick={() => setHeatmapOpen(true)}>{isEn ? '24h Heatmap' : '24h 并发热力图'}</Button>
-            <Button icon={<RadarChartOutlined />} data-testid="tasklist-flakiness-radar-btn" onClick={() => setFlakinessOpen(true)}>{isEn ? 'Flakiness Radar' : '抖动雷达'}</Button>
-            <Button icon={<DeploymentUnitOutlined />} data-testid="tasklist-dependency-dag-btn" onClick={() => setDagOpen(true)}>{isEn ? 'Dependency DAG' : '依赖拓扑 / 爆炸半径'}</Button>
-            {/* P1-5：任务定义导入（导出 JSON 回灌）；写操作与新建同口径，非管理员禁用。 */}
-            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
-              <Button icon={<ImportOutlined />} disabled={!isAdmin} onClick={() => setImportOpen(true)}>
-                {t('taskList.import')}
-              </Button>
-            </Tooltip>
-            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
-            <Button type="primary" icon={<PlusOutlined />} disabled={!isAdmin} onClick={() => nav('/tasks/new')}>
-              {t('taskList.create')}
-            </Button>
-            </Tooltip>
+            <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: buildHeaderToolItems(t, isEn), onClick: ({ key }) => { const actions: Record<string, () => void> = { templates: () => { void nav('/task-templates'); }, heatmap: () => setHeatmapOpen(true), flakiness: () => setFlakinessOpen(true), dag: () => setDagOpen(true) }; actions[key]?.(); } }}>
+              <Button icon={<AppstoreOutlined />} data-testid="tasklist-more-tools-btn">{t('nav.more.aria')} <DownOutlined /></Button>
+            </Dropdown>
+            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}><Button icon={<ImportOutlined />} disabled={!isAdmin} onClick={() => setImportOpen(true)}>{t('taskList.import')}</Button></Tooltip>
+            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}><Button type="primary" icon={<PlusOutlined />} disabled={!isAdmin} onClick={() => nav('/tasks/new')}>{t('taskList.create')}</Button></Tooltip>
           </>
         }
       />
@@ -863,32 +862,22 @@ export default function TaskListPage() {
       )}
 
       <section className="cx-card lpx-panel" data-testid="tasklist-panel">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('nav.tasks')}</h2>
-          </div>
-          <div className="cx-card-tools">
-            {/* COLSET-01：列设置入口（显隐 + 顺序 + 重置默认）。移动端卡片视图无列概念，不渲染。 */}
-            {!isMobile && (
-              <ColumnSettingsPopover
-                buttonTestId="tasklist-column-settings"
-                buttonLabel={t('taskList.columnSettings')}
-                options={TASK_LIST_COLUMN_KEYS.map((k) => ({ key: k, label: t(COLUMN_LABEL_KEY[k]) }))}
-                prefs={cols.prefs}
-                hidden={cols.hidden}
-                onToggle={cols.toggle}
-                onMove={cols.move}
-                onReset={cols.reset}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* 工具条第 1 行：搜索 + 三个筛选 + 清除；右侧稳定翻页开关 */}
-        <div className="cx-toolbar" data-testid="tasklist-toolbar">
-          <div className="cx-toolbar-row">
+        <TaskListToolbar
+          label={t('taskList.filterViews')}
+          activeView={taskViews.views.find((view) => view.id === taskViews.activeId)?.name}
+          views={<SavedViewsBar views={taskViews.views} activeId={taskViews.activeId} onSave={saveTaskView} onRename={taskViews.rename} onRemove={taskViews.remove} onApply={applyTaskView} onClearActive={() => taskViews.activate(null)} />}
+          tools={!isMobile && <>
+            <ColumnSettingsPopover buttonTestId="tasklist-column-settings" buttonLabel={t('taskList.columnSettings')} options={TASK_LIST_COLUMN_KEYS.map((k) => ({ key: k, label: t(COLUMN_LABEL_KEY[k]) }))} prefs={cols.prefs} hidden={cols.hidden} onToggle={cols.toggle} onMove={cols.move} onReset={cols.reset} />
+            <DensityToggle className="lpx-density-toggle" value={tableDensity.density} onChange={tableDensity.setDensity} testId="tasklist-density-toggle" />
+          </>}
+          note={stablePaging && (
+            <span className={`lpx-toolbar-flag${lastStatusIgnored ? ' lpx-toolbar-flag--danger' : ''}`} id="tasklist-laststatus-note" data-testid={lastStatusIgnored ? 'tasklist-laststatus-ignored' : 'tasklist-laststatus-disabled-note'}>
+              {lastStatusIgnored ? t('taskList.stablePaging.lastStatusIgnored') : t('taskList.stablePaging.lastStatusDisabled')}
+            </span>
+          )}
+        >
             <Input
-              className="cx-toolbar-search"
+              className="cx-toolbar-search lpx-task-search"
               aria-label={t('taskList.searchPlaceholder')}
               placeholder={t('taskList.searchPlaceholder')}
               prefix={<SearchOutlined />}
@@ -899,21 +888,26 @@ export default function TaskListPage() {
               onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
               allowClear
             />
+            {hasFilters && (
+              <Button type="text" className="task-list-reset" onClick={() => { setSearch(''); setStatusFilter(undefined); setTriggerFilter(undefined); setLastStatusFilter(undefined); setPage(1); resetCursorStack(stablePaging); taskViews.activate(null); }}>
+                {t('taskList.clearFilters')}
+              </Button>
+            )}
             <Select
+              className="lpx-task-filter lpx-task-filter--status"
               aria-label={t('taskList.statusAll')}
               placeholder={t('taskList.statusAll')}
               allowClear
-              style={{ width: 140 }}
               value={statusFilter}
               onChange={v => { setStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
               suffix={<FilterOutlined />}
               options={TASK_STATUS_FILTER_VALUES.map((v) => ({ value: v, label: statusConfig[v].label }))}
             />
             <Select
+              className="lpx-task-filter lpx-task-filter--trigger"
               aria-label={t('taskList.triggerAll')}
               placeholder={t('taskList.triggerAll')}
               allowClear
-              style={{ width: 140 }}
               value={triggerFilter}
               onChange={v => { setTriggerFilter(v); setPage(1); resetCursorStack(stablePaging); }}
               options={[
@@ -925,20 +919,13 @@ export default function TaskListPage() {
                 { value: 'api', label: t('taskList.trigger.api') },
               ]}
             />
-            {/* §2.1：**keyset 模式下禁用**。后端 assertCursorCompatibleWithQuery 明确
-                拒绝 `cursor` + `lastStatus`（按最近执行状态过滤走独立的关联子查询分支，
-                不支持游标分页），放行只会让用户选完再吃一次 400。
-
-                禁用之外**必须**给出可见原因：给一个点不动又不说为什么的死控件，等
-                于把「后端不支持」这个事实藏起来。这里刻意用**常驻可见文本**而不是
-                只挂 Tooltip——Tooltip 需要悬停，键盘/读屏用户拿不到。 */}
             <Select
+              className="lpx-task-filter lpx-task-filter--lastrun"
               placeholder={t('taskList.lastRunAll')}
               allowClear
               disabled={stablePaging}
               aria-label={t('taskList.lastRunAll')}
               aria-describedby={stablePaging ? 'tasklist-laststatus-note' : undefined}
-              style={{ width: 136 }}
               value={lastStatusFilter}
               onChange={v => { setLastStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
               options={[
@@ -947,51 +934,7 @@ export default function TaskListPage() {
                 { value: 'timeout', label: t('execs.status.timeout') },
               ]}
             />
-            {hasFilters && (
-              <Button size="small" onClick={() => { setSearch(''); setStatusFilter(undefined); setTriggerFilter(undefined); setLastStatusFilter(undefined); setPage(1); resetCursorStack(stablePaging); }}>
-                {t('taskList.clearFilters')}
-              </Button>
-            )}
-            <span className="cx-toolbar-spacer" />
-            {/* COLSET 之外的第二组入口：保存视图（切换/保存/重命名/删除）。 */}
-            <SavedViewsBar
-              views={taskViews.views}
-              activeId={taskViews.activeId}
-              onSave={saveTaskView}
-              onRename={(id, name) => taskViews.rename(id, name)}
-              onRemove={taskViews.remove}
-              onApply={applyTaskView}
-              onClearActive={() => taskViews.activate(null)}
-            />
-            {/* §2.1：稳定翻页开关与保存视图同组，避免在第二行孤立换行。 */}
-            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
-            {!isMobile && (
-              <DensityToggle
-                value={tableDensity.density}
-                onChange={tableDensity.setDensity}
-                testId="tasklist-density-toggle"
-              />
-            )}
-          </div>
-
-          {/* 第 2 行：仅承载口径说明 / 计数等上下文提示（有内容才出现）。 */}
-          <div className="cx-toolbar-row">
-            {hasFilters && !error && (
-              <span className="cx-toolbar-note">{t('taskList.count', { count: total })}</span>
-            )}
-            {stablePaging && (lastStatusIgnored ? (
-              // 已选过值时是"数据可能不符预期"（更严重，红色）；未选值时是"该入口
-              // 为何不可用"（灰色说明）。两者都常驻可见，不依赖悬停。
-              <span className="lpx-toolbar-flag lpx-toolbar-flag--danger" id="tasklist-laststatus-note" data-testid="tasklist-laststatus-ignored">
-                {t('taskList.stablePaging.lastStatusIgnored')}
-              </span>
-            ) : (
-              <span className="lpx-toolbar-flag" id="tasklist-laststatus-note" data-testid="tasklist-laststatus-disabled-note">
-                {t('taskList.stablePaging.lastStatusDisabled')}
-              </span>
-            ))}
-          </div>
-        </div>
+        </TaskListToolbar>
 
         <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
@@ -1069,6 +1012,7 @@ export default function TaskListPage() {
           <span className="cx-panel-foot-info" data-testid="tasklist-total">
             {error ? '' : t('taskList.count', { count: total })}
           </span>
+          <span className="lpx-paging-wrap"><StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} /></span>
           {error ? null : stablePaging ? (
             <span className="lpx-pager">
               <Button
