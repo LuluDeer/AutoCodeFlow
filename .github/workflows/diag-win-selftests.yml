@@ -22,6 +22,7 @@ jobs:
         working-directory: apps/executor-desktop
         shell: pwsh
         run: |
+          $env:PATH = "$(Resolve-Path ./node_modules/.bin);$env:PATH"
           $script = (node -p "require('./package.json').scripts['test:main']")
           $cmds = @($script -split '&&' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
           $failed = @()
