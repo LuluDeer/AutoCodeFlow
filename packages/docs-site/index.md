@@ -4,7 +4,7 @@ layout: home
 hero:
   name: AutoCodeFlow SDK
   text: 用 Node.js 或 Python 编写任务
-  tagline: 读取执行器传入的参数，记录日志，把结果上报给 AutoCodeFlow。两种 SDK 使用同一份回调契约，版本同步发布（lockstep 2.7.0）。  # x-release-please-version
+  tagline: 读取执行器传入的参数，记录日志，把结果上报给 AutoCodeFlow。两种 SDK 使用同一份回调契约，版本同步发布（lockstep 2.8.0）。  # x-release-please-version
   actions:
     - theme: brand
       text: 在本地运行第一个脚本
