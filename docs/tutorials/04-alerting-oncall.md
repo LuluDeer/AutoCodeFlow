@@ -1,26 +1,27 @@
 # 教程 04 · 告警接入值班
 
-> **受众**：负责告警接入与值班响应的运维 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：负责告警接入与值班响应的运维 · **状态**：稳定 · **最后核对**：2026-12-28
 > 目标：任务失败、执行器掉线这类事件能在 5 分钟内出现在值班群
-> （企业微信/钉钉/Slack/邮件），Prometheus/Alertmanager 告警也能汇入同一
+> （企业微信/钉钉/飞书/Slack/邮件/Webhook），Prometheus/Alertmanager 告警也能汇入同一
 > 套通知渠道，且每条告警自带 runbook。
 > 前提：已完成[教程 03](03-multi-executor-scaling.md)；有 ADMIN 角色。
 
 ## 0. 通知体系一张图
 
 ```text
-┌ 平台事件（任务失败/超时/执行器离线…）──┐
-│                                        ├→ NotificationService.sendAll
-┌ Alertmanager ─→ POST /api/alerts/webhook ┘        │ 全渠道扇出
-│ Prometheus/Alertmanager 规则                       ├→ 企业微信
-└───────────────────────────────────────────────────┼→ 钉钉
-                                                     ├→ Slack
-                                                     └→ 邮件
+平台事件（任务失败 / 超时 / 执行器离线…）──┐
+                                          ├→ NotificationService.sendAll（全渠道扇出）
+Alertmanager ─→ POST /api/alerts/webhook ─┘   ├→ 企业微信（wecom）
+                                              ├→ 钉钉（dingtalk）
+                                              ├→ 飞书（feishu）
+                                              ├→ Slack（slack）
+                                              ├→ 邮件（email）
+                                              └→ Webhook（webhook）
 ```
 
-两条入路、五个出渠道，静默窗口对两条入路统一生效。
+两条入路、六个出渠道，静默窗口对两条入路统一生效。
 
-## 1. 配置通知渠道（五选一即可起步）
+## 1. 配置通知渠道（六选一即可起步）
 
 **方式 A：管理台**（推荐）——「设置 → 通知渠道」，选择渠道填 webhook/SMTP
 等配置、`enabled` 开启，可点「发送测试」即时验证（`POST
@@ -32,23 +33,24 @@
 **方式 B：环境变量**——`.env` 中至少配一个：
 
 | 渠道 | 变量 |
-|------|------|
+| --- | --- |
 | 企业微信 | `WECOM_WEBHOOK`（群机器人 webhook 地址） |
 | 钉钉 | `DINGTALK_WEBHOOK` |
+| 飞书 | `FEISHU_WEBHOOK`（可选加签 `FEISHU_SECRET`） |
 | Slack | `SLACK_WEBHOOK` |
 | 邮件 | `EMAIL_HOST` / `EMAIL_PORT` / `EMAIL_USER` / `EMAIL_PASS`… |
-| webhook | 渠道 config `{ url }`（N32 起可在管理台配置） |
+| Webhook | 渠道 config `{ url }`（在管理台配置） |
 
-> 通知可配**渠道级模板**（FEAT-10）：`titleTemplate` / `contentTemplate`
+> 通知可配**渠道级模板**：`titleTemplate` / `contentTemplate`
 > 支持 `{{taskName}}` / `{{failedReason}}` / `{{runbook}}` 等变量，
-> 语法与变量集见 [API 参考·FEAT-10](../api-reference.md)。
+> 语法与变量集见 [API 参考](../api-reference.md)。
 
-## 2. 配置静默窗口（FEAT-01）
+## 2. 配置静默窗口
 
 发版夜/计划停机不想被告警轰炸？「设置 → 通知渠道」页的**「静默规则」Tab**：
 
 | 字段 | 说明 |
-|------|------|
+| --- | --- |
 | `scope` | `global`（全部）/ `task`（指定任务）/ `application`（指定应用） |
 | `channelType` | 空=全渠道；指定=仅该渠道 |
 | `level` | 可按级别收窄（error/warning/info） |
@@ -67,7 +69,7 @@ curl -X POST -H "Authorization: Bearer <JWT>" \
 静默命中时**全渠道抑制**；过期规则列表里仍可见（`isSilenced=false`），
 可手动删除（`DELETE /api/notification/silences/:id`）。
 
-## 3. 接入 Alertmanager（OBS-02）
+## 3. 接入 Alertmanager
 
 平台暴露 `POST /api/alerts/webhook`，把 Alertmanager v2 载荷映射为平台
 通知并走第 1 步配置的全渠道扇出。
@@ -114,13 +116,13 @@ receivers:
 异常等。Prometheus 抓取配置（含 JWT 鉴权两个解法）与 Grafana 导入见
 [可观测性指南](../observability/README.md)。
 
-## 4. 让告警带上 runbook（FEAT-11 / OBS-02）
+## 4. 让告警带上 runbook
 
 值班最痛的是「收到告警不知道干嘛」。两条通路把排障知识接到告警消息里：
 
-1. **任务级 runbook**：任务表单的 `runbook` 字段（Markdown，迁移
-   1789400000000）展示在任务详情页；告警 `labels.taskId` 命中时，平台查
-   `tasks.runbook` 把内容拼成消息的 `Runbook:` 段——查询失败降级不阻断外发；
+1. **任务级 runbook**：任务表单的 `runbook` 字段（Markdown）展示在任务详情页；
+   告警 `labels.taskId` 命中时，平台查 `tasks.runbook` 把内容拼成消息的
+   `Runbook:` 段——查询失败降级不阻断外发；
 2. **规则级 runbook_url**：Alertmanager 规则的
    `annotations.runbook_url` 命中时直接追加链接。内置规则文件里的
    `runbook` annotation 是 Grafana 相对路径，**接值班时把规则加一行

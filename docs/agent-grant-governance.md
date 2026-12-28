@@ -1,6 +1,9 @@
 # 会话级免审授权治理手册
 
-- 适用对象：平台管理员、值班同学、审计/合规同学
+> **受众**：平台管理员、值班人员、审计与合规人员
+> **状态**：稳定 · **最后核对**：2026-12-28
+> 本手册覆盖会话级免审授权的查看、撤销、导出与审计，并串联平台级企业授权与审批治理体系。
+
 - 相关页面：`/agent-grants`、`/agent-sessions`（详情抽屉）
 - 相关契约：[api-reference.md](api-reference.md) 的 `/agent/grants*`、`/agent/sessions/:id/grants*`
 - 交付报告：[agent-grant-governance-2026-12-10.md](archive/reports/agent-grant-governance-2026-12-10.md)
@@ -152,10 +155,28 @@ A：合规只记录“谁在何时导出了哪些筛选、多少行、是否截�
 ## 8. 已知限制
 
 1. 撤销历史面板最多 50 行，无游标翻页；长期历史走 `/audit`。
-2. 批量撤销串行逐行 + 逐行审计，最多 100 行；无后台 job。
+2. 批量撤销采用有界 keyset 分页串行逐行撤销 + 逐行审计：每页最多 100 行、最多扫描 10 页，单次调用硬上限 **1000 行**（`SESSION_GRANT_REVOKE_PAGE_SIZE=100`、`SESSION_GRANT_REVOKE_MAX_PAGES=10`，见 `apps/admin-api/src/modules/agent/runtime/agent-approvals.service.ts`）；达到上限时 HTTP 仍返回 200 并在响应中标记 `truncated: true`（提示管理员可继续触发下一轮收口），无后台 job。
 3. 审计保留 180 天，不是永久归档。
 4. 导出每次 1 行审计，无采样/去重。
 5. 导出上限 10 000 行，只截断不分段。
 6. 仅 Chromium 做过浏览器验收；真实读屏软件、Safari/Firefox 未测。
 
 后续路线见交付报告第 8 节。
+
+---
+
+## 9. 关联企业授权与审批治理体系
+
+除本手册聚焦的「单会话派生免审授权（`/api/agent/grants*`）」之外，平台已落地完整的企业级授权、审批编排与策略溯源体系，与会话级免审共享策略指纹与审计留痕机制：
+
+| 能力域 | 核心接口 | 职责与安全边界 |
+|---|---|---|
+| **持久化审批票据** | `/api/agent/durable-approvals` | 面向跨会话可复用审批场景，按作用域类型与目标 UUID、工具名、归一化参数 SHA-256 摘要（`patternDigest`）和策略指纹签发；支持最大消费次数上限（`1..100`）、到期时间、四眼/共签校验，状态覆盖 `active` / `revoked` / `expired` / `exhausted` |
+| **审批自动策略与熔断** | `/api/approval-auto-policy/*` | 提供原子权限预设（`/presets`：`read-only` / `workspace-standard` / `elevated-change`）、按优先级求值的条件式自动放行规则（`/rules`）、历史审批回放模拟，以及速率与异常熔断护栏；**硬红线：高危（dangerous）工具严禁配置自动放行** |
+| **审批 SLA 与升级阶梯** | `/api/approval-escalation/*` | 为待审批单配置多级超时 SLA 阶梯，逾期自动逐级升级通知处理人并记录升级轨迹，防止高优先级审批长时间挂起 |
+| **审批代理与 IM 审批卡** | `/api/approval-delegations*`、`/api/approval-im/*` | 支持值班轮换或休假期间配置限时审批代理（可查询有效代理链并发送代理通知），并通过钉钉/飞书原生交互式审批卡在 IM 侧完成审批闭环（其余渠道降级为 Markdown 通知） |
+| **声明式权限规则与模拟** | `/api/permission-rules*` | 按优先级（`POST /api/permission-rules/reorder`）编排 Agent 工具与命令级权限规则，自动诊断同作用域高优先级规则遮蔽低优先级冲突规则；提供零副作用只读模拟（`POST /api/permission-rules/test`），系统级破坏性命令硬防线不可被 `allow` 规则覆盖 |
+| **策略溯源解释** | `/api/governance/policy-explain*` | 只读跨 7 层治理防线（Kill-Switch、硬边界、工具权限与员工审批策略、沙箱策略交集、执行器出站网络策略、内容护栏、持久化审批）追踪某次拟执行动作的最终裁决、决定层与修复建议，零副作用且不消费审批 |
+| **用户凭据台账与临期预警** | `/api/user-credentials/ledger`、`/api/user-credentials/expiring`、`/api/user-credentials/:id/impact` | 严格 **JWT-only**（拒绝 API Key 访问）；提供按员工/状态/到期窗筛选的脱敏授权台账、临期凭据与超 90 天未轮换预警（`withinDays` 默认 14 天）、一键按 `grantId` 撤销（`POST /api/user-credentials/grants/:grantId/revoke-by-id`），以及轮换/撤销前全平台依赖影响面预检 |
+
+上述模块的审计事件与权限规则均汇入 `audit_logs`（按 `action` 过滤检索），并与职责分离开关 `SOD_SELF_APPROVAL`（默认 `enforce`）协同生效。

@@ -1,7 +1,7 @@
 # 运维手册
 
-> **受众**：日常值守与故障处置的运维值班人员 · **状态**：稳定 · **最后核对**：2026-12-05
-> **值班入口与升级步骤更新**：2026-12-26。首次安装看[部署指南](deployment.md)；下列命令默认在仓库根目录操作根 Compose 栈。
+> **受众**：日常值守与故障处置的运维值班人员 · **状态**：稳定 · **最后核对**：2026-12-28
+> **值班入口与升级步骤更新**：2026-12-28。首次安装看[部署指南](deployment.md)；下列命令默认在仓库根目录操作根 Compose 栈。
 
 | 现象或任务 | 第一步 | 接下来 |
 |---|---|---|
@@ -69,6 +69,8 @@
   - [接入 Grafana](#接入-grafana)
   - [通知告警配置](#通知告警配置)
   - [告警规则与 Runbook（config/monitoring/alerts.yml）](#告警规则与-runbookconfigmonitoringalertsyml)
+  - [执行器 Day-2 运维端点（Node / Python 双端对等）](#执行器-day-2-运维端点node--python-双端对等)
+- [企业运维控制面 Runbook 速查](#企业运维控制面-runbook-速查)
 - [安全加固](#安全加固)
   - [生产环境必做事项](#生产环境必做事项)
   - [审计防篡改（SEC-10）](#审计防篡改sec-10)
@@ -1269,7 +1271,7 @@ find ./data/executor-logs -name '*.log' -mtime +90 -delete
 
 ### Prometheus 指标
 
-指标端点：`http://localhost:3105/api/metrics`。该端点受 JWT 保护，Prometheus 不能长期写死 15 分钟 TTL 的普通 access token；推荐按 `docs/observability/README.md` 第 1 节配置内网反向代理或 token 刷新 sidecar。
+指标端点：`http://localhost:3105/api/metrics`。该端点挂 `MetricsScraperAuthGuard`：推荐在 `.env` 配置专用抓取令牌 **`METRICS_SCRAPER_TOKEN`**（`Authorization: Bearer <METRICS_SCRAPER_TOKEN>` 恒时比较放行，且**仅授予 `GET /api/metrics`**，不授予其余 JSON 业务读面；Compose `monitoring` profile 已自动将该令牌写入 Prometheus `credentials_file`）。未配置 `METRICS_SCRAPER_TOKEN` 时端点回落普通 JWT 校验，切勿写死 15 分钟 TTL 的用户 access token，按 `docs/observability/README.md` 第 1 节配置反代注入或令牌刷新 sidecar。
 
 关键指标：
 
@@ -1320,31 +1322,45 @@ Grafana 中添加 Prometheus 数据源后导入 dashboard JSON；多实例部署
 
 ### 告警规则与 Runbook（config/monitoring/alerts.yml）
 
-compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts.yml`（prometheus.yml 的 `rule_files: /etc/prometheus/alerts.yml` 挂载，evaluation_interval 15s）。每条规则的表达式、`for` 时长与中文 annotations（summary/description 内嵌排查指引）以该文件为准；本节是运维侧速查表。
+compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts.yml`（共 **54 条**规则；prometheus.yml 的 `rule_files: /etc/prometheus/alerts.yml` 挂载，evaluation_interval 15s）。每条规则的表达式、`for` 时长与中文 annotations（summary/description 内嵌排查指引）以该文件为准；本节是运维侧全量速查表。
 
-规则集覆盖三个层次：**基础可达性**（InstanceDown / 指标抓取失联兜底）、**业务信号**（调度活性、执行结果、通知投递、AI 分析、SSE 槽位、agent 预算、回调认证、配置推送鉴权）、**容量水位**（executor 磁盘、PG 连接池、Redis 内存）。阈值均为低流量自部署场景的保守起点，建议上线观察两周基线后按 p99 的 2~3 倍回调。
+规则集覆盖四个层次：**基础可达性**（InstanceDown / 全局与单实例指标抓取失联）、**业务与安全信号**（调度活性与丢拍、执行结果与僵尸收尾门禁、通知投递与 SSRF 拦截、AI 分析、SSE 槽位与票据安全、Agent 预算/边界/静默降级、HTTP RED 与 503 容量面、回调认证与配置推送鉴权）、**容量水位**（执行器在线与磁盘水位、PG 连接池、Redis 内存 noeviction 防线）以及**维护 sweep 与编排/队列健康**。阈值均为低流量自部署场景的保守起点，建议上线观察两周基线后按 p99 的 2~3 倍回调。
 
 | 分组 | alert | severity | 触发条件（表达式要点） | 首响排查方向 |
 |------|-------|----------|------------------------|--------------|
 | 可达性 | `InstanceDown` | warning | `up == 0` 持续 5m（per-target） | 目标进程存活、容器网络 |
-| 可达性 | `AUTOFLOW_METRICS_TARGET_DOWN` | critical | `absent(autoflow_scheduler_ticks_total)` 持续 5m | admin-api 全体 target 失联：进程挂死 / 端点被关 / 抓取 401（JWT 过期坑，见上文「Prometheus 指标」） |
+| 可达性 | `AUTOFLOW_METRICS_TARGET_DOWN` | critical | `absent(autoflow_scheduler_ticks_total)` 持续 5m | admin-api 全体 target 失联：进程挂死 / 端点被关 / 抓取 401（核对 `METRICS_SCRAPER_TOKEN` 或 JWT，见上文「Prometheus 指标」） |
+| 可达性 | `AUTOFLOW_METRICS_INSTANCE_DOWN` | critical | `up{job="admin-api"} == 0` 或 `up == 1` 但该 instance 缺 `autoflow_scheduler_ticks_total` 持续 5m | 单副本指标失联（多副本下全局 absent 不响）：定位该副本容器日志、抓取凭据与 `METRICS_PROMETHEUS_ENABLED` |
 | 调度 | `AUTOFLOW_SCHEDULER_DOWN` | critical | `sum(rate(autoflow_scheduler_ticks_total[10m])) == 0` 持续 5m | tick 仅 leader 递增，集群求和为 0 = 无实例在调度；查 leader 竞选、Redis（leader 锁）、DB |
-| 调度 | `AUTOFLOW_QUEUE_UNREADABLE` | critical | `autoflow_queue_up == 0` 持续 5m | Redis 断链：进程、密码同源、与 redis-exporter 的 redis_up 对照定位故障面 |
+| 调度 | `AUTOFLOW_SCHEDULER_SLOT_MISSED` | critical | `increase(autoflow_scheduler_cron_slots_missed_total[10m]) > 0` 持续 1m | 计划落点丢失：查事件循环长阻塞、容器 CPU 节流或时钟跳变；丢拍不自动补发，人工确认受影响 cron 并补跑 |
+| 调度 | `AUTOFLOW_QUEUE_UNREADABLE` | critical | `autoflow_queue_up == 0` 持续 5m | Redis 断链：进程、密码同源、与 redis-exporter 的 `redis_up` 对照定位故障面 |
 | 调度 | `AUTOFLOW_QUEUE_BACKLOG` | warning | `waiting > 100` 持续 10m | 对比 active 曲线：高等待低活跃 = 消费端停摆；高等待高活跃 = 执行器容量不足 |
 | 调度 | `AUTOFLOW_SCHEDULER_TRIGGER_FAILURES` | warning | `failed` 触发 15m 内增长 | PG 触发领取异常：触发日志、连接池水位 |
 | 执行 | `AUTOFLOW_EXECUTION_FAILURE_RATE_HIGH` | warning | `failed+timeout` 速率 > 0.01/s（≈3 个/5 分钟）持续 10m | 按 failureReason 分组定位；单类任务失败查脚本，普遍失败查执行器资源/网络 |
 | 执行 | `AUTOFLOW_EXECUTION_FAILURE_STORM` | critical | `failed+timeout` 速率 > 0.05/s（≈15 个/5 分钟）持续 10m | 系统性故障口径：失败原因是否集中、执行器是否批量离线、最近发版是否回滚 |
 | 执行 | `AUTOFLOW_EXECUTION_KILLED_SPIKE` | warning | `killed` 15m 内 > 5 | killed 只来自人工 kill，成批出现 = 上游信号（自动化失控或批量止损），查操作来源 |
-| 执行 | `AUTOFLOW_STALE_FINALIZATION_DEFERRED` | warning | 按 `reason` 分组，`increase(autoflow_stale_finalization_deferred_total[1h]) > 0` 持续 5m | S3-C5 僵尸收尾门禁拒绝：被拒行保持 RUNNING、**继续占执行器槽位**。查 `execution_finalizations.recoveryHistory` 的 `finalization_deferred`（带 successorExecutionId）确认新工作已成功 → **人工 kill/cancel 该 executionId**（不经门禁）；确认误挡才临时 `STALE_FINALIZATION_GUARD_ENABLED=false`。详见上文「僵尸执行被门禁挡住」 |
+| 执行 | `AUTOFLOW_STALE_FINALIZATION_DEFERRED` | warning | 按 `reason` 分组，`increase(autoflow_stale_finalization_deferred_total[1h]) > 0` 持续 5m | 僵尸收尾门禁拒绝：被拒行保持 RUNNING、继续占执行器槽位。查 `execution_finalizations.recoveryHistory` 确认新工作已成功 → 人工 kill/cancel 该 executionId |
 | 通知 | `AUTOFLOW_NOTIFICATION_FAILURE_RATE_HIGH` | warning | 单渠道 `failure` 15m 内 > 3 | 渠道凭据失效 / 出网受限；管理台测试通知复现 |
 | 通知 | `AUTOFLOW_NOTIFICATION_FAILURE_STORM` | critical | 全渠道 `failure` 15m 内 > 10 | 多渠道齐挂 = admin-api 出网故障；恢复前告警外发静默，盯 Alertmanager UI |
+| 通知 | `AUTOFLOW_NOTIFICATION_BLOCKED_SPIKE` | warning | 单渠道 `blocked` 15m 内 > 0 持续 1m | SSRF 策略拦截（正常应恒 0）：核对渠道 URL 是否被改为内网/回环/云元数据，或查审计日志排查安全事件 |
 | AI | `AUTOFLOW_AI_ANALYSIS_CONTINUOUS_FAIL` | warning | 30m 内 `fail ≥ 3` 且 `ok == 0` | fail-open 生效中（分析缺失落库）：provider key/额度/网络；恢复后不自动补分析 |
 | SSE | `AUTOFLOW_SSE_STREAMS_REJECTED` | warning | 拒绝计数 10m 窗口增长持续 10m | 槽位饱和已发生（用户侧 503）：查前端连接泄漏，必要时调大 `SSE_MAX_STREAMS_GLOBAL` |
 | SSE | `AUTOFLOW_SSE_STREAM_CAPACITY_HIGH` | warning | `sum(active)/sum(limit) > 0.8` 持续 10m | 拒绝前的先行水位：定位长挂流页面 |
+| SSE 安全 | `AUTOFLOW_SSE_TICKET_REJECTED` | warning | `autoflow_sse_ticket_rejected_total{reason="wrong_path"}` 15m 内 > 0 持续 1m | 安全信号（正常恒 0）：SSE 票据被复用于非 stream 路由，立即定位 `sub`/来源 IP、吊销该用户全部会话并检查反代日志脱敏 |
 | Agent | `AUTOFLOW_AGENT_BUDGET_EXCEEDED_SPIKE` | warning | 单 `reason` 30m 内 > 5 | 按 reason 分辨循环空转 / 模型变慢 / 预算失配；成本对账用 `autoflow_agent_tokens_total` |
 | Agent | `AUTOFLOW_AGENT_DENIED_SPIKE` | warning | 单 `reason` 15m 内 > 10 | 边界拦截突增 = 安全信号：越界尝试保留轨迹取证，或工具集配置漂移 |
-| 容量 | `AUTOFLOW_EXECUTOR_DISK_USAGE_HIGH` | warning | `> 85` 持续 10m（per-executor） | 清理任务产物 / 解释器缓存池（见上文「磁盘空间告警」） |
-| 容量 | `AUTOFLOW_EXECUTOR_DISK_USAGE_CRITICAL` | critical | `> 95` 持续 5m | 即将写满：立即清理或摘除节点，避免写入失败把执行打成 FAILED |
+| Agent 降级 | `AUTOFLOW_AGENT_EVENT_APPEND_FAILED_TOTAL` | warning | 按 `kind` 分组，`autoflow_agent_event_append_failed_total` 10m 内 > 0 持续 10m | 旁路取证事件写入失败（主链不受影响但证据面有缺口）：查 DB 写入面与 `agent_events` 约束/迁移 |
+| Agent 降级 | `AUTOFLOW_AGENT_APPROVAL_STATUS_READ_FAILED_TOTAL` | warning | `autoflow_agent_approval_status_read_failed_total` 10m 内 > 0 持续 10m | 审批状态读取失败导致重放降级为「状态未知」：修 DB 查询面并核对挂起会话的真实审批状态 |
+| Agent 降级 | `AUTOFLOW_AGENT_WATCH_BREAKER_CHECK_FAILED_TOTAL` | warning | `autoflow_agent_watch_breaker_check_failed_total` 15m 内 > 0 持续 15m | 巡检熔断器读数失败（fail-open 放行会继续烧 LLM 额度）：查 `agent_sessions` 查询面，provider 异常时手工关 `agent.trigger.cronEnabled` |
+| Agent 降级 | `AUTOFLOW_AGENT_EVENT_TRIGGER_FAILED_TOTAL` | critical | 按 `stage` 分组，`autoflow_agent_event_trigger_failed_total` 15m 内 > 0 持续 15m | 领域事件达阈值却未起会话：`session_create` 查 DB 写入，`enqueue` 查 Redis/BullMQ 并清理永久 pending 行 |
+| Agent 上下文 | `AUTOFLOW_AGENT_CONTEXT_UNRECOVERABLE_TOTAL` | warning | `autoflow_agent_context_unrecoverable_total` 15m 内 > 0 持续 10m | 预判上下文无法靠折叠救回并终止（默认开关关闭）：核对 `AGENT_CONTEXT_MAX_TOKENS` 与模型真实窗口 |
+| Agent 上下文 | `AUTOFLOW_AGENT_CONTEXT_NOT_CONVERGING_TOTAL` | warning | `autoflow_agent_context_not_converging_total` 15m 内 > 0 持续 10m | 折叠连续 ≥2 轮未收敛：检查 `contextFoldLedger`，调小 `AGENT_CONTEXT_MIN_RECENT_MESSAGES` 或缩短大工具输出 |
+| HTTP RED | `AUTOFLOW_HTTP_5XX_RATE_HIGH` | warning | `status_class="5xx"` 占比 > 5% 持续 10m（不含 503） | 按 route 定位报错处理器或 `unmatched` 全局过滤器异常栈，伴生观察 PG/Redis 告警 |
+| HTTP RED | `AUTOFLOW_HTTP_TEMPORARY_UNAVAILABLE_RATE_HIGH` | warning | `status_class="5xx-temporary"`（仅 503）占比 > 2% 持续 15m | 容量面信号（非代码 500）：查执行器在线数/槽位、滚动升级窗口或 fail-closed 依赖 |
+| HTTP RED | `AUTOFLOW_HTTP_LATENCY_P99_HIGH` | warning | 非 5xx/503 请求 P99 > 2000ms 持续 10m | 对照均值与 P99，结合 `autoflow_db_pool_waiting_requests` 与事件循环延迟定位慢 SQL 或长尾 |
+| 容量 | `AUTOFLOW_ALL_EXECUTORS_OFFLINE` | critical | `sum(autoflow_executors_online) == 0` 且 `total > 0` 持续 10m | 全部执行器离线：查进程存活、心跳与 `offlineReason`、网络回连与 token 轮换状态 |
+| 容量 | `AUTOFLOW_EXECUTOR_DISK_USAGE_HIGH` | warning | `> 85` 持续 10m（per-executor） | 清理任务产物 / 解释器缓存池（见上文「磁盘空间告警」及执行器 `/api/gc-workdir`） |
+| 容量 | `AUTOFLOW_EXECUTOR_DISK_USAGE_CRITICAL` | critical | `> 95` 持续 5m | 即将写满：立即清理或排空摘除节点，避免写入失败把执行打成 FAILED |
 | 容量 | `AUTOFLOW_DB_POOL_WAITING` | warning | `waiting_requests > 0` 持续 5m | 池饱和：利用率 active/max、慢查询、连接泄漏；评估 `DB_POOL_SIZE` |
 | Redis | `AUTOFLOW_REDIS_MEMORY_HIGH` | warning | `used/maxmemory > 0.9` 持续 10m | noeviction 防线：`redis-cli --bigkeys`、未设 TTL 集合，评估扩容 `--maxmemory` |
 | Redis | `AUTOFLOW_REDIS_MEMORY_CRITICAL` | critical | `used/maxmemory > 0.95` 持续 5m | 写入拒绝临界：BullMQ 入队 / leader 锁 / 心跳即将失败，立即清理或扩容 |
@@ -1353,14 +1369,70 @@ compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts
 | 回调认证 | `AUTOFLOW_CALLBACK_AUTH_EXPIRED_ELEVATED` | warning | `v1_expired` 速率 > 0.05/s 持续 15m | 宽松：多为超时后迟到的合法回调，核对 token TTL 与任务超时配置 |
 | 回调认证 | `AUTOFLOW_CALLBACK_AUTH_SIGNATURE_CRITICAL` | critical | `v1_bad_signature\|legacy_shared_invalid` > 0.01/s 持续 5m | 应≈0：secret 轮换不同步或伪造探测，安全口径取证 |
 | 回调认证 | `AUTOFLOW_CALLBACK_AUTH_MISUSE` | warning | 绑定/缺 token/缺地址合计 > 0.1/s 持续 10m | 集成配置错误：复用 token、漏 header，按执行器定位修正 |
+| 维护 Sweep | `AUTOFLOW_SWEEP_STALLED` | critical | 排除 `leader_skipped` 后 node 或 employee-thread sweep 30m 速率为 0 持续 30m | 没有任何实例在跑维护 sweep：查 leader 竞选、Redis 租约、cron 入口与 DB 可达性 |
+| 维护 Sweep | `AUTOFLOW_SWEEP_ERROR` | warning | node 或 employee-thread sweep `outcome="error"` 15m 内 > 0 持续 5m | 扫描抛错被 guardedCron 吞掉：按 `CRON-GUARD:` 过滤日志查异常栈与 PG 条件 UPDATE |
+| 维护 Sweep | `AUTOFLOW_NODE_SWEEP_OFFLINE_STORM` | warning | node sweep `outcome="offline"` 1h 内 ≥ 3 轮 持续 10m | 持续扫出掉线节点：对照执行器在线数、网络抖动与 `NODE_HEARTBEAT_TIMEOUT_MS` |
+| 编排 | `AUTOFLOW_ORCHESTRATION_RUN_FAILURE_HIGH` | warning | `autoflow_orchestration_run_terminal_total{status="failed"}` 15m 内 > 0 持续 10m | 编排 run 失败收敛：按 runId 查编排轨迹，区分预算触顶、SLA 违约还是下游工具故障 |
+| 编排 | `AUTOFLOW_ORCHESTRATION_SLA_BREACH` | warning | `autoflow_orchestration_node_sla_breach_total` 15m 内 > 0 持续 5m | 节点超时被升级为 escalated：查卡住的节点/工具调用，按需人工 takeover/cancel |
+| 编排 | `AUTOFLOW_ORCHESTRATION_BUDGET_EXCEEDED_SPIKE` | warning | `autoflow_orchestration_node_budget_exceeded_total` 30m 内 > 5 持续 10m | 编排节点频繁因预算触顶失败：对照 Agent 预算 reason 排查循环空转或预算失配 |
+| 编排 | `AUTOFLOW_ORCHESTRATION_INTERVENTION_SPIKE` | warning | 按 `action` 分组，`autoflow_orchestration_intervention_total` 15m 内 > 0 持续 10m | 人工干预频次升高：区分 takeover/reassign/cancel，复盘自动恢复链路 |
+| 编排 | `AUTOFLOW_ORCHESTRATION_ESCALATION_DISPOSITION` | warning | 按 `action` 分组，`autoflow_orchestration_escalation_disposition_total` 15m 内 > 0 持续 10m | 升级处置结局集中出现：对照 escalation 记录与审计日志评估策略调优 |
+| 健康与队列 | `AUTOFLOW_HEALTH_COMPONENT_UNHEALTHY` | critical | `autoflow_health_component_status == 2` 持续 5m | 核心健康组件不可用：查 `GET /api/health/detailed` 对应 component 详情与依赖水位 |
+| 健康与队列 | `AUTOFLOW_HEALTH_COMPONENT_DEGRADED` | warning | `autoflow_health_component_status == 1` 持续 10m | 健康组件处于降级态：结合 `/api/health/detailed` 与水位曲线评估是否提前扩容或清理积压 |
+| 健康与队列 | `AUTOFLOW_TASK_QUEUE_WORKERS_MISSING` | critical | `autoflow_queue_workers{queue="task-queue"} == 0` 持续 5m | 执行派发队列无消费者：核对执行器存活/心跳与 Redis 连通（排除 `autoflow_queue_up == 0`） |
+| 健康与队列 | `AUTOFLOW_AGENT_QUEUE_WORKERS_MISSING` | warning | `autoflow_queue_workers{queue="agent-jobs"} == 0` 持续 10m | Agent 队列无消费者：核对 admin-api Agent worker 装配与共享 Redis 连接 |
+| 健康与队列 | `AUTOFLOW_AGENT_QUEUE_BACKLOG` | warning | `autoflow_queue_depth{queue="agent-jobs",state="waiting"} > 20` 持续 10m | Agent 队列等待积压（并发上限固定 2）：排查等待审批/长 LLM 调用或上游批量触发 |
 
 补充说明：
 
 - **Redis 内存告警的前提**：compose 已把 Redis 固定为 `--maxmemory 256mb --maxmemory-policy noeviction`——内存触顶后写入被 OOM 拒绝（BullMQ 入队、leader 锁、心跳全受损），因此用 `redis_memory_used_bytes / redis_memory_max_bytes` 比值告警（>0.9 warning / >0.95 critical）促扩容而非丢数据；表达式带 `redis_memory_max_bytes > 0` 守卫（未设 maxmemory 时不误报）。`redis_*` 系列由 monitoring profile 的 `redis-exporter` 服务（`oliver006/redis_exporter`，`REDIS_ADDR=redis:6379`，复用 `REDIS_PASSWORD`）暴露，prometheus.yml 已按 job `redis` 抓取。
-- **与 `docs/observability/alerting-rules.yml` 的关系**：那份是面向 `job=autoflow-admin-api` 抓取形态的文档版草稿（runbook 链接风格）；本文件是 compose 接线版。语义差异点：接线版 `AUTOFLOW_SCHEDULER_DOWN` 对全体实例求和（tick 仅 leader 递增，单实例 `rate==0` 会把 follower 误报成停摆）；接线版额外覆盖执行结果/通知/AI/SSE/agent/磁盘/Redis 内存/推送鉴权八组业务信号。
-- **runbook 链接（OBS3-06）**：31 条规则每条都带 `annotations.runbook_url`（**http(s) 绝对 URL**），锚点指向 `docs/observability/README.md` §3.6 的逐条 runbook 小节——告警经 Alertmanager → `POST /api/alerts/webhook` 转成通知后，正文末尾会出现可点击的 `Runbook: <url>` 段（映射层 `alert-webhook.mapping.ts` 同时兼容旧的相对路径 `annotations.runbook:`，按仓库文档地址补全）。改仓库地址/分支/小节标题时要同步这 31 处。
+- **与 `docs/observability/alerting-rules.yml` 的关系**：那份是阅读版规则集（**24 条**启用规则）；本文件是 compose 接线版（**54 条**全量规则），同名规则由 `npm run test:alerts` 做语义级一致性对账。
+- **runbook 链接**：54 条规则每条都带 `annotations.runbook_url`（**http(s) 绝对 URL**），锚点指向 `docs/observability/README.md` §3.6 的逐条 runbook 小节——告警经 Alertmanager → `POST /api/alerts/webhook` 转成通知后，正文末尾会出现可点击的 `Runbook: <url>` 段（映射层 `alert-webhook.mapping.ts` 同时兼容旧的相对路径 `annotations.runbook:`，按仓库文档地址补全）。改仓库地址/分支/小节标题时要同步这 54 处。
 - **变更守卫**：规则文件改动跑 `npm run test:alerts`（= `scripts/check-alerts-rules.mjs --selftest && …` 实扫：零依赖 YAML 解析 + 每规则必有 expr/for/severity/annotations + `runbook_url` 必须是绝对 URL 且锚点真的存在（死链即红）+ expr 指标名必须存在于 `apps/admin-api/src/modules/metrics/` 声明清单或 exporter 白名单，防止臆造指标名；第 4 轮审计 T1 起再加一层 expr 静态体检——括号/引号配平与截断、恒真恒假、对 gauge 用 rate/increase、`histogram_quantile` 缺 `*_bucket`、全式无比较运算符均红并点名 `告警名:行号`，`for` < 2×抓取间隔只 warn）。看板/告警里的 **label 取值** 另有一道守卫：`apps/admin-api/src/modules/metrics/__tests__/dashboard-label-values.spec.ts`（取值必须落在 `RUNTIME_COUNTERS[...].labelValueSets` 里，防止 `status="SUCCESS"` 这类大小写漂移再次变成「面板永远无数据」）。
 - **promtool**：本机未装 promtool，表达式语法守卫只到「结构 + 指标名 + 上面那层保守静态体检」层面（不是 PromQL 解析器，正则/字面量级别的微妙错误仍可能漏）；上真机后建议在部署前补跑 `promtool check rules config/monitoring/alerts.yml`（或 `docker run --rm -v $PWD/config/monitoring/alerts.yml:/etc/prometheus/alerts.yml prom/prometheus:v2.53.0 promtool check rules /etc/prometheus/alerts.yml`）。
+
+### 执行器 Day-2 运维端点（Node / Python 双端对等）
+
+Node 执行器（默认 `:8002`）与 Python 执行器（默认 `:8001`）已提供对等的 Day-2 运维、诊断与遥测接口（全部返回 `Cache-Control: no-store`；指标前缀为 `acf_executor_*`，详情见 [观测性指南 §7](observability/README.md#7-执行器观测与遥测node--python-双端对等)）：
+
+| 端点 | 方法 | 鉴权 | 运维用途 |
+|---|---|---|---|
+| `/metrics` | `GET` | `EXECUTOR_METRICS_AUTH`（默认 `required`）/ `EXECUTOR_METRICS_TOKEN` | 导出 `acf_executor_*` Prometheus 指标（存活、排空、活跃任务、累计终态、内存/堆/事件循环或主备切换） |
+| `/api/diagnostics` | `GET` | 执行器令牌 | 上线前与故障排查快照（版本、协议号 v9、PID、排空态、Admin API 拓扑、工作目录与沙箱状态） |
+| `/api/telemetry/runtime` | `GET` | 执行器令牌 | 运行时遥测与磁盘可用余量（含 `EXECUTOR_ARTIFACT_MIN_FREE_DISK_BYTES` 水位） |
+| `/api/drain` | `POST` | 执行器令牌 | 滚动升级/维护前优雅排空：立即拒绝新单并按有界超时等待在途任务完成 |
+| `/api/config/effective` | `GET` | 执行器令牌 | 输出脱敏后的生效配置及每项来源（`env` / `default`），排查配置漂移 |
+| `/api/gc-workdir` | `POST` | 执行器令牌 | 有界工作目录清理（默认 `dryRun=true` 预览；保护基础目录、拒绝符号链接工作根目录且不跟随符号链接） |
+| `/api/probe-egress` | `POST` | 执行器令牌 | 出站连通性与 `EXECUTOR_EGRESS_ALLOW_HOSTS`/代理策略验证（DNS Pinning 防重绑定，零回显凭据） |
+| `/api/sandbox/self-test` | `POST` | 执行器令牌 | 非破坏性沙箱自检（校验 `bwrap`、工作目录根遮罩顺序与敏感 env 清理） |
+
+```bash
+# 示例：滚动升级前对 Node 执行器做沙箱自检、排空与工作目录 dry-run 预检
+curl -fsS -H "Authorization: Bearer $EXECUTOR_SECRET" http://127.0.0.1:8002/api/diagnostics
+curl -fsS -X POST -H "Authorization: Bearer $EXECUTOR_SECRET" http://127.0.0.1:8002/api/sandbox/self-test
+curl -fsS -X POST -H "Authorization: Bearer $EXECUTOR_SECRET" -H "Content-Type: application/json" \
+  -d '{"dryRun":true}' http://127.0.0.1:8002/api/gc-workdir
+curl -fsS -X POST -H "Authorization: Bearer $EXECUTOR_SECRET" -H "Content-Type: application/json" \
+  -d '{"timeoutMs":30000}' http://127.0.0.1:8002/api/drain
+```
+
+---
+
+## 企业运维控制面 Runbook 速查
+
+以下控制面企业运维接口均需 JWT 认证（写操作与集群管理面默认 ADMIN-only，全量落审计）：
+
+| 运维场景 | 核心接口 | 典型值班动作 |
+|---|---|---|
+| **维护窗口与发布冻结** | `/api/maintenance-windows*`（含 `active`、`calendar`、`conflict-preview`、`:id/impact`） | 发版或高危变更前创建冻结窗口，先跑只读冲突预览与影响面评估再锁定窗口 |
+| **跨环境配置晋升** | `/api/env-promotion/bundles*`、`/api/env-promotion/import/preview` | 将 dev/staging 的任务/策略/编排打包导出，经预检、审批后受控应用至生产并支持回滚 |
+| **投递诊断与 Webhook 发件箱 SLO** | `/api/delivery-diagnostics/*`、`/api/webhook-outbox/*`（含 `/slo`、`/deliveries`、`/deliveries/:id/replay`、`/deliveries/bulk-replay`、`/circuits/:endpointKey/reset`） | 排查通知/事件/回调投递延迟与 24h/7d SLO，重置跳闸端点熔断器并单条或批量（上限 50）重放 DLQ |
+| **依赖 DAG 与爆炸半径** | `GET /api/scheduler/dependency-dag/graph`、`POST /api/scheduler/dependency-dag/blast-radius` | 变更任务/执行器/凭据前只读检测 Tarjan SCC 环路、悬空触发器与级联爆炸半径 |
+| **事故作战室与 Runbook Packs** | `/api/incident-war-room*`（含 `:id/events`、复盘生成）、`/api/runbook-packs*`（含预检与一键安装） | 重大故障时拉起作战室记录脱敏时间线并生成事后复盘，沉淀标准化 Runbook 包 |
+| **执行器集群容量健康** | `GET /api/executors/capacity/health` | 巡检在线/离线/心跳老化节点、单播+广播并发槽位水位，识别 SPOF 绑定任务并获取再均衡目标建议 |
+| **运行态运维（`runtime-ops`）** | `GET /api/runtime-ops/event-loop`、`POST /api/runtime-ops/event-loop/reset`、`GET /api/runtime-ops/storage-footprint`、`POST /api/runtime-ops/storage-cleanup`、`/api/runtime-ops/banners*`、`/api/runtime-ops/traffic-lanes*` | 诊断控制面事件循环卡顿（>250ms）、安全清理受控临时缓存（默认 dry-run）、发布工作区公告并观测三泳道流量准入 |
+| **AI 配额护栏与定时简报** | `/api/quota-guardrails/*`、`/api/briefing-schedules*`、`/api/ops-briefing*`、`/api/employee-digests*` | 配置多作用域 AI 预算护栏与自动限流，编排周期运维简报与数字员工工作汇总推送 |
+| **LLM 网关影子流量与凭据池** | `/api/admin/llm-gateway/shadow/*`、`/api/admin/llm-gateway/credential-pool/*` | 新模型上线前用影子规则按比例旁路对比输出；管理多 Key 加密凭据池的 RPM/TPM 水位、熔断与干跑路由模拟 |
 
 ---
 

@@ -1,7 +1,7 @@
 # SDK 使用指南
 
 > **受众**：在任务脚本中接入 Node.js 或 Python SDK 的开发者。
-> **状态**：稳定 · **最后更新**：2026-12-26
+> **状态**：稳定 · **最后核对**：2026-12-28
 > 本文对照两种 SDK 的任务上下文、日志与回调行为。只需跑一个本地示例？先看[快速开始](../packages/docs-site/getting-started.md)。
 
 ## 选择工具
@@ -20,7 +20,7 @@
 服务端就绪后，可用 CLI 创建任务或用 MCP 连接 AI 客户端。登录命令和客户端配置见[快速上手指南](quickstart.md#一行接入cli--mcp)。
 
 - CLI：`npm install -g @autocodeflow/cli` → `acf login` → `acf task create --file <task.example.json>`；载荷旗标是 `--file` / `--body`，**没有 `-f` 短选项**（`packages/acf-cli/src/commands/tasks.ts:579,581`）。示例可直接用 [examples/daily-report/task.example.json](../examples/daily-report/task.example.json)、[examples/intranet-inspection/task.example.json](../examples/intranet-inspection/task.example.json)、[examples/desktop-data-entry/task.example.json](../examples/desktop-data-entry/task.example.json)。
-- MCP：bin 名 `autocodeflow-mcp`，stdio 传输；环境变量真名 `AUTOCODEFLOW_API_URL`（默认 `http://localhost:3105`）、`AUTOCODEFLOW_API_TOKEN`（必填）、`AUTOCODEFLOW_API_REFRESH_TOKEN`（可选），见 `packages/mcp-server/src/api.ts:12,40,65`。
+- MCP：bin 名 `autocodeflow-mcp`，stdio 传输；环境变量支持 `AUTOCODEFLOW_API_URL`（默认 `http://localhost:3105`）、首选限权 API Key `AUTOCODEFLOW_API_KEY`（`acf_...`），支持只读模式 `AUTOCODEFLOW_MCP_READONLY=1` 与破坏性工具白名单 `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE`；未设 API Key 时可回落用户 JWT `AUTOCODEFLOW_API_TOKEN`（可选配 `AUTOCODEFLOW_API_REFRESH_TOKEN` 自动刷新），见 `packages/mcp-server/src/api.ts` 与 `packages/mcp-server/src/access-policy.ts`。
 
 ## SDK 矩阵
 
@@ -34,14 +34,14 @@
 | 查看实际安装版本 | `npm ls @autocodeflow/sdk --depth=0` | `python -m pip show autoflow-sdk` |
 | 执行上下文 | `TaskContext.fromEnv()`（缺 `EXECUTION_ID`/`TASK_ID`/`TASK_NAME` 抛错）；`TaskContext.create(env)` 显式构造 | `TaskContext.from_env()`（缺失变量回落 `"unknown"`）；`AUTOFLOW_*` 归入 `ctx.params`，凭证三件套除外 |
 | HTTP 客户端 | `ctx.http` / `new HttpClient(baseURL, token, traceId?, executorAddress?)`（axios；`enabled`/`disabledReason`） | `autoflow_sdk.HttpClient` / `AsyncHttpClient`（httpx，通用请求）+ `ctx.callback`（`CallbackClient`，回调专用） |
-| 回调上报 | `ctx.http.post('/api/executions/callback', [item])`，`executorAddress` 自动补齐（N27）；**ECO-01 起**另有 `ctx.reportSuccess()` / `ctx.reportFailure()` 便捷方法 | `ctx.report_success()` / `ctx.report_failure(e, failure_reason=...)` / `ctx.callback.report([item])`，`executionId`/`executorAddress` 自动补齐 |
+| 回调上报 | `ctx.http.post('/api/executions/callback', [item])`，`executorAddress` 自动补齐；另提供 `ctx.reportSuccess()` / `ctx.reportFailure()` 便捷方法 | `ctx.report_success()` / `ctx.report_failure(e, failure_reason=...)` / `ctx.callback.report([item])`，`executionId`/`executorAddress` 自动补齐 |
 | 回调契约 | `CallbackItemDto`：`executionId` / `status: success\|failed` / `executorAddress` / `deviceFingerprint` / `exitCode` / `logs` / `errorMessage` / `failureReason` / `durationMs` / `artifacts` / `result` | 同左（字段逐一对齐；`failureReason` **两侧**都在客户端做 12 项白名单早拒） |
 | 日志 | `ctx.logger`（`TaskLogger`，结构化，随 `ctx.success()/failure()` 附带进 `TaskResult.logs`） | `ctx.log`（`get_logger(task_name)`，stdout/stderr 由执行器采集） |
 | README | [packages/autocodeflow-node-sdk/README.md](../packages/autocodeflow-node-sdk/README.md) | [packages/autoflow-sdk/README.md](../packages/autoflow-sdk/README.md) |
 | 发布渠道 | npm（scoped 公开包，`publishConfig.access=public`） | PyPI（`pyproject.toml` 为元数据单一来源） |
 | 发布 job | `release.yml → publish-npm`（node 24，secret `NPM_TOKEN`） | `release.yml → publish-pypi`（python 3.12，PyPI Trusted Publishing OIDC，`id-token: write`，无需 `PYPI_API_TOKEN`） |
 
-### 能力矩阵（ECO-01，第十六轮逐项对齐）
+### 能力矩阵（双 SDK 逐项对齐）
 
 > 每项断言均标注证据文件路径；矩阵之后逐条解释差异。✅=两侧等价，
 > ⚠️=有差异（差异格说明语义）。
@@ -50,20 +50,20 @@
 |--------|--------------------------|----------------------|------|
 | **http: get/post/put/delete** | ✅ `HttpClient.get/post/put/delete`（泛型返回已解包 body） — `packages/autocodeflow-node-sdk/src/http-client.ts` | ✅ `HttpClient.get/post/put/delete` + **Async 双版本**（返回 `httpx.Response`，`raise_for_status` 已做） — `packages/autoflow-sdk/autoflow_sdk/http.py` | ⚠️ py 多异步客户端；node 多 envelope 解包（见下） |
 | **http: 默认超时** | 10 s（axios，注释对齐 py） — `http-client.ts:62` | 回调客户端 10 s（`callback.py`）；通用 `HttpClient` 30 s（`http.py`） | ⚠️ 通用客户端默认值不同（node 无独立通用客户端，10 s 全局） |
-| **http: 错误类型可识别** | axios error 携带 `response.status`；拦截器把 envelope `message` 追加进 `error.message` — `http-client.ts:81-94` | ✅ **ECO-01 起** `HttpClientError`（`httpx.HTTPStatusError` 子类，`isinstance` 可判 SDK 管辖错误；既有 `except httpx.HTTPStatusError` 零破坏） — `autoflow_sdk/http.py` | ✅ 对等（py 原直抛 HTTPStatusError，为 node 可识别性补了子类） |
+| **http: 错误类型可识别** | axios error 携带 `response.status`；拦截器把 envelope `message` 追加进 `error.message` — `http-client.ts:81-94` | ✅ `HttpClientError`（`httpx.HTTPStatusError` 子类，`isinstance` 可判 SDK 管辖错误；既有 `except httpx.HTTPStatusError` 零破坏） — `autoflow_sdk/http.py` | ✅ 对等（py 为可识别性补齐专用子类） |
 | **http: envelope 解包** | get/post/put/delete 全部自动解包 `{code,message,data}`（严格三元组） — `http-client.ts:157-169` | ⚠️ 仅 `CallbackClient.report` 解包（`unwrap_envelope`，同样严格三元组）；通用 `HttpClient` 返回原始 `httpx.Response` — `autoflow_sdk/callback.py:70` | ⚠️ node 通用客户端也解包，py 通用客户端不解（回调路径两侧一致严格） |
 | **log: 级别** | `debug/info/warn/error` 四级（`console.*` + 内存 buffer） — `packages/autocodeflow-node-sdk/src/logger.ts` | `logging` 全级别（DEBUG/…/CRITICAL），stdout handler — `autoflow_sdk/logger.py` | ✅ 实用面等价（py 侧底层 logging 能力更宽） |
 | **log: 结构化 buffer** | ✅ `getLogs()/clear()`，随 `ctx.success()/failure()` 进 `TaskResult.logs` — `logger.ts`、`context.ts` | ❌ 无内存 buffer（stdout/stderr 由执行器采集为执行日志） — `logger.py` | ⚠️ node 独有（执行器采集路径不同：executor-node 消费 handler 返回的 logs，executor-python 捕获 stdout） |
 | **log: meta 字段** | ✅ `logger.info(msg, {meta})` 结构化元数据 | ❌ printf 风格（`ctx.log.info("%s", x)`） | ⚠️ node 独有；py 侧结构化信息走返回值 |
-| **callback: report_success** | ✅ `ctx.reportSuccess({ summary?, durationMs? })`（ECO-01 补齐） — `packages/autocodeflow-node-sdk/src/context.ts` | ✅ `ctx.report_success(summary=..., duration_ms=...)` — `autoflow_sdk/context.py:84` | ✅ 对等 |
+| **callback: report_success** | ✅ `ctx.reportSuccess({ summary?, durationMs? })` — `packages/autocodeflow-node-sdk/src/context.ts` | ✅ `ctx.report_success(summary=..., duration_ms=...)` — `autoflow_sdk/context.py:84` | ✅ 对等 |
 | **callback: report_failure** | ✅ `ctx.reportFailure(error, { summary?, durationMs?, failureReason? })`（默认 `script_error`） — `context.ts` | ✅ `ctx.report_failure(error, summary=..., duration_ms=..., failure_reason=...)`（默认 `script_error`） — `context.py` | ✅ 两侧都按 `protocol.json` 的 `failureReason.executorReportable` 校验。非法值在 Python 中同步抛出 `ValueError`；Node.js 同步抛出 `TypeError`，请用 `try { await ctx.reportFailure(...) } catch {}`，单独用 `.catch(...)` 接不到同步错误。 |
 | **callback: 批量/自定义字段** | ✅ `ctx.http.post('/api/executions/callback', [items])`（executorAddress 仅对 callback URL 自动补齐） — `http-client.ts:122-138` | ✅ `ctx.callback.report([items])`（executionId/executorAddress 全量自动补齐） — `callback.py:195-208` | ✅ 对等 |
-| **callback: 截断上限** | ✅ `ERROR_MESSAGE_MAX_LENGTH=4096` / `LOGS_MAX_LENGTH=512_000`（ECO-01 起导出，与 py 同值） — `context.ts` | 同值常量 — `callback.py:44-45` | ✅ 对等（ECO-01 前 node 无便捷方法故无上限常量） |
+| **callback: 截断上限** | ✅ `ERROR_MESSAGE_MAX_LENGTH=4096` / `LOGS_MAX_LENGTH=512_000`（已导出，与 py 同值） — `context.ts` | 同值常量 — `callback.py:44-45` | ✅ 对等 |
 | **callback: 不可用异常** | 请求方法 rejects `HttpClientDisabledError`（继承 `Error`，包入口已导出，原因含缺失变量名） — `http-client.ts:272-277` | `CallbackDisabledError`（原因含缺失变量名） — `callback.py:66,155-156` | ✅ 语义等价 fail-closed（各自导出专用错误类） |
-| **env 注入: AUTOFLOW_\* 参数** | ✅ `ctx.getParam(key, fallback?)` 优先读 `AUTOFLOW_PARAMS_JSON`（**真实类型**），旧执行器回落逐键 `AUTOFLOW_<KEY>` 并做尽力而为的类型还原；`process.env.AUTOFLOW_X` 直读仍可用（字符串裸值） — `context.ts` | ✅ `from_env()` 优先读 `AUTOFLOW_PARAMS_JSON` 归一化为 `ctx.params`（小写键）；旧执行器回落逐键通道（含 A-11 引号容错） — `context.py` | ✅ 语义对等（A-11R 起两端都优先类型化通道；SDK-DX-09 起两端 `getParam()`/`get_param()` 都**大小写不敏感**；差异：py 收敛进 `ctx.params`，node 允许直读 env） |
-| **env 注入: 凭证三件套** | ✅ `AUTOFLOW_ADMIN_API_URL`+`AUTOFLOW_CALLBACK_TOKEN`→enabled；`AUTOFLOW_EXECUTOR_ADDRESS`→`ctx.executorAddress`；legacy `ADMIN_API_URL`/`EXECUTOR_TOKEN` 优先 — `context.ts:82-94` | ✅ 同名三键→`ctx.admin_api_url`/`callback_token`/`executor_address` 专用字段，**绝不混入 params**（泄漏面）；repr/to_dict 均脱敏（N40/N27） — `context.py:14-18,40-42` | ✅ 语义对等（差异：node 有 legacy 变量回退，py 无——py 执行器从 N23 起注入，无需 legacy 兼容） |
+| **env 注入: AUTOFLOW_\* 参数** | ✅ `ctx.getParam(key, fallback?)` 优先读 `AUTOFLOW_PARAMS_JSON`（**真实类型**），旧执行器回落逐键 `AUTOFLOW_<KEY>` 并做尽力而为的类型还原；`process.env.AUTOFLOW_X` 直读仍可用（字符串裸值） — `context.ts` | ✅ `from_env()` 优先读 `AUTOFLOW_PARAMS_JSON` 归一化为 `ctx.params`（小写键）；旧执行器回落逐键通道（含早期引号容错） — `context.py` | ✅ 语义对等（协议 v5 起两端都优先类型化通道，且 `getParam()`/`get_param()` 均**大小写不敏感**；差异：py 收敛进 `ctx.params`，node 允许直读 env） |
+| **env 注入: 凭证三件套** | ✅ `AUTOFLOW_ADMIN_API_URL`+`AUTOFLOW_CALLBACK_TOKEN`→enabled；`AUTOFLOW_EXECUTOR_ADDRESS`→`ctx.executorAddress`；legacy `ADMIN_API_URL`/`EXECUTOR_TOKEN` 优先 — `context.ts:82-94` | ✅ 同名三键→`ctx.admin_api_url`/`callback_token`/`executor_address` 专用字段，**绝不混入 params**（泄漏面）；repr/to_dict 均脱敏 — `context.py:14-18,40-42` | ✅ 语义对等（差异：node 有 legacy 变量回退，py 仅读新版标准变量） |
 | **env 注入: 缺变量行为** | `fromEnv()` 缺 `EXECUTION_ID`/`TASK_ID`/`TASK_NAME` **抛错** — `context.ts:72-80` | `from_env()` 缺失回落 `"unknown"` — `context.py:139-142` | ⚠️ node 严格抛错 vs py 宽松兜底（node 语境下 fromEnv 抛错在 worker 侧早失败更利于排障；py 脚本形态常见手工直跑，兜底更友好） |
-| **可靠性层: 重试 + 熔断** | ✅ **有自动重试**：幂等方法（`GET`/`HEAD`/`OPTIONS`）在 `429/500/502/503/504` 与网络层错误上重试 `maxRetries=3`（**总 4 次尝试**），指数退避 `1s→2s→4s` 封顶 `30s` 并与 `Retry-After` 取大；**终态回调 POST（`/api/executions/callback`）也重试**（豁免 `safeMethodsOnly`，任何 `≥500` + 429 + 网络层错误，单次等待封顶 `CALLBACK_MAX_WAIT_MS=5s`）；另有进程内熔断器（连续 5 次可熔断失败 → open 60s → half-open 单探测）。`new HttpClient(..., {retry: null})` 归一为 `maxRetries:0` + `breakerEnabled:false`（零重试 + 不熔断），`{retry: undefined}` 才是走默认 — `http-client.ts`（`DEFAULT_HTTP_RETRY` / `normalizeRetry` / `send()`） | ⚠️ **分两条通道**：通用 `HttpClient`/`AsyncHttpClient` **无自动重试**（`http.py:154` BUG-15 复审已把错 docstring 改准）；但 `CallbackClient.report()` **有**有界重试——`CALLBACK_MAX_ATTEMPTS=3`（总 3 次尝试）、5xx/429 + `httpx.TransportError`、退避 `0.5s` 起封顶 `2s` + 抖动、尊重 `Retry-After`（封顶 5s），4xx 单发即抛 — `callback.py:68,340-390` | ⚠️ 两侧**都有**回调重试（node 4 次 / py 3 次，两边都封顶 5s 等待）；差别在：node 的**通用**方法也重试 + 有熔断器，py 通用客户端不重试、无熔断。写跨语言任务时按「最少」的那一侧设计，别把重试次数当契约 |
+| **可靠性层: 重试 + 熔断** | ✅ **有自动重试**：幂等方法（`GET`/`HEAD`/`OPTIONS`）在 `429/500/502/503/504` 与网络层错误上重试 `maxRetries=3`（**总 4 次尝试**），指数退避 `1s→2s→4s` 封顶 `30s` 并与 `Retry-After` 取大；**终态回调 POST（`/api/executions/callback`）也重试**（豁免 `safeMethodsOnly`，任何 `≥500` + 429 + 网络层错误，单次等待封顶 `CALLBACK_MAX_WAIT_MS=5s`）；另有进程内熔断器（连续 5 次可熔断失败 → open 60s → half-open 单探测）。`new HttpClient(..., {retry: null})` 归一为 `maxRetries:0` + `breakerEnabled:false`（零重试 + 不熔断），`{retry: undefined}` 才是走默认 — `http-client.ts`（`DEFAULT_HTTP_RETRY` / `normalizeRetry` / `send()`） | ⚠️ **分两条通道**：通用 `HttpClient`/`AsyncHttpClient` **无自动重试**（`http.py:154` 已与 docstring 对齐）；但 `CallbackClient.report()` **有**有界重试——`CALLBACK_MAX_ATTEMPTS=3`（总 3 次尝试）、5xx/429 + `httpx.TransportError`、退避 `0.5s` 起封顶 `2s` + 抖动、尊重 `Retry-After`（封顶 5s），4xx 单发即抛 — `callback.py:68,340-390` | ⚠️ 两侧**都有**回调重试（node 4 次 / py 3 次，两边都封顶 5s 等待）；差别在：node 的**通用**方法也重试 + 有熔断器，py 通用客户端不重试、无熔断。写跨语言任务时按「最少」的那一侧设计，别把重试次数当契约 |
 | **禁用语义: 构造** | disabled 客户端可构造（不建 axios 实例），`enabled=false` + `disabledReason` — `http-client.ts:50-61` | 同构：可构造、`enabled=False` + `disabled_reason` — `callback.py:112-129` | ✅ 对等 |
 | **错误传播: envelope message** | 拦截器把 4xx/5xx envelope `message`（string）追加进 `error.message` — `http-client.ts:81-94` | 4xx/5xx 抛 `HTTPStatusError`，message（str 或 str[]）进异常文案 — `callback.py:168-193` | ⚠️ 小分歧：node 只采纳 string message；py 兼容 message 数组 join。对 admin-api 实际响应（string message）行为一致——见 contract.knownDivergence 注记 |
 | **models / 协议模型** | ❌ 无（类型定义在 `types.ts`，`TaskResult` 结构化输出） — `packages/autocodeflow-node-sdk/src/types.ts` | ✅ pydantic 模型（`TaskConfig`/`ExecuteRequest`/`ExecuteResult`，snake/camel 归一化） — `autoflow_sdk/models.py` | ⚠️ py 独有（供执行器/消费方导入校验协议体；node 执行器走 zod-free 手写校验，SDK 不承担） |
@@ -79,7 +79,7 @@
    `HttpClient.get()` 拿到的是原始 httpx Response（含 envelope）。任务
    代码若跨语言移植，注意这一格。**不收敛裁定**：py 返回 Response 对象
    是刻意的（保留 headers/status 全量信息），收敛会破坏既有任务。
-2. **unwrap 严格度（PK-06 已关闭）**：自 2026-09-14（PK-06 统一批次）起，四端
+2. **unwrap 严格度（已统一）**：自 2026-09-14 起，四端
    （`acf-cli` / `mcp-server` / `@autocodeflow/sdk` / `autoflow-sdk`）的信封拆包判据
    已完全一致：**载荷是对象、含 `data` 键、且 `code` 为数值**（`message` 是否存在不再
    参与判定）。`packages/contract-fixtures/contract.json` 的 `knownDivergence`
@@ -87,11 +87,10 @@
 3. **failureReason 校验位置**：**两侧都在客户端早拒**，白名单同源
    （`packages/executor-protocol/protocol.json` 的
    `failureReason.executorReportable`，12 项）：py 抛 `ValueError`
-   （`callback.py:514`），node 抛 `TypeError`（`context.ts:451`，NETOPT-F
-   P3-2 起）。**唯一差异是抛错形态**：node 的 `reportFailure` 是非 `async`
+   （`callback.py:514`），node 抛 `TypeError`（`context.ts:451`）。**唯一差异是抛错形态**：node 的 `reportFailure` 是非 `async`
    方法，非法值**同步 throw**（`ctx.reportFailure(...).catch(...)` 接不到）；
    Node.js 使用 `try { await ctx.reportFailure(...) } catch {}`，Python 使用 `try` / `except ValueError`，无需 `await`。
-4. **可靠性层（重试 + 熔断）**：node 自 B-4 起默认开启（幂等方法 + 终态回调
+4. **可靠性层（重试 + 熔断）**：node 侧默认开启（幂等方法 + 终态回调
    POST 都有界重试，并带进程内熔断）；py 只有 `CallbackClient.report()` 有界
    重试（3 次尝试），通用 `HttpClient` 无重试、两侧都无「按请求关闭重试」的
    参数（node 只在**构造期** `{retry: ...}` 生效）。**不收敛裁定**：node 多
@@ -100,30 +99,25 @@
 5. **缺变量行为**：node `fromEnv` 抛错 / py `from_env` 兜底 `"unknown"`。
    这是唯一的"失败模式"分歧；执行器恒注入三变量，实际执行不受影响，
    仅影响手工裸跑脚本的行为。
-6. **ECO-01 已补齐**（此前单侧缺失的小能力）：
-   - node 端 `reportSuccess`/`reportFailure` 便捷方法（原 py 独有，
-     node 任务只能手拼 `ctx.http.post` payload）——`context.ts`，+8 测试
-     `src/__tests__/context.test.ts`（条目形态/截断上限/地址缺省不发/
-     disabled 拒绝）；
-   - py 端 `HttpClientError` 可识别错误子类（原 node 错误对象天然带
-     `response.status` 可判别，py 只能裸 catch HTTPStatusError 无法区分
-     SDK 管辖与否）——`autoflow_sdk/http.py`，+5 测试 `tests/test_http.py`。
+6. **双端对称补齐说明**：
+   - node 端提供 `reportSuccess`/`reportFailure` 便捷方法（对齐 Python 侧体验，覆盖条目形态、截断上限与 disabled 拒绝）——见 `packages/autocodeflow-node-sdk/src/context.ts`；
+   - py 端提供 `HttpClientError` 可识别错误子类（对齐 Node 侧对 SDK 管辖错误的判别能力）——见 `packages/autoflow-sdk/autoflow_sdk/http.py`。
 
-#### 缺口与计划（大能力，本轮不实现）
+#### 缺口与计划
 
-- ~~**py 侧任务参数类型还原**~~：**A-11R（2026-10-14）已落地**。两个执行器自协议
+- ~~**py 侧任务参数类型还原**~~：**已落地（2026-10-14，协议 v5）**。两个执行器自协议
   v5 起额外注入 `AUTOFLOW_PARAMS_JSON`（整个 params 一份 JSON），两个 SDK 的
   `from_env()` / `getParam()` 优先读它并做类型还原；逐键 `AUTOFLOW_<KEY>` 通道
   保留兼容（字符串裸值）。旧执行器（< v5）上 SDK 回落逐键通道并尽力而为地还原
-  类型，对 A-11 的引号形态也做了剥离容错。
+  类型，并对早期版本字符串引号形态做了剥离容错。
 - **node 侧 TaskResult → 平台结构化输出的契约固化**：node 任务返回值经
   worker 序列化上报，`TaskResult.output` 的 schema 未在 SDK 层校验；
-  与 ARCH-25（插件化 runtime）一并考虑。
+  后续随运行时插件化演进一并评估。
 - **Artifacts 目录 SDK 包装**（`AUTOFLOW_ARTIFACTS_DIR` helper）——
   需求出现时再评估。
-- ~~**自动重试策略可插拔**~~：**B-4 已落地**（`{retry: {...}}` 覆盖默认值 /
+- ~~**自动重试策略可插拔**~~：**已落地**（`{retry: {...}}` 覆盖默认值 /
   `{retry: null}` 整体关闭）。仍缺的是**按请求**覆盖（当前只在构造期
-  生效）——需要再说。
+  生效），按需评估。
 
 ### 官方示例（examples/）
 
@@ -178,10 +172,10 @@ AutoCodeFlow 支持 Python 和 Node.js 两种执行器。每个执行器通过 `
 | `TASK_NAME` | 当前任务名称 | `fetch_data` |
 | `EXECUTION_ID` | 本次执行记录的唯一标识 | `exec_xyz789` |
 | `AUTOFLOW_<KEY>` | 触发参数，按参数名转大写后注入。**字符串是裸值**（不加引号），数字/布尔/数组/对象是对应 JSON 字面量 | `AUTOFLOW_SOURCE_URL=https://api.example.com` |
-| `AUTOFLOW_PARAMS_JSON` | 整个参数的 JSON 对象（A-11R 起，协议 v5）。**需要精确类型时读它**：逐键通道的值恒为字符串，无法区分字符串 `"true"` 与布尔 `true` | `AUTOFLOW_PARAMS_JSON={"limit":100}` |
-| `AUTOFLOW_ADMIN_API_URL` | Admin API 基地址（非机密路由信息，N23 起注入） | `AUTOFLOW_ADMIN_API_URL=http://admin-api:3105` |
-| `AUTOFLOW_CALLBACK_TOKEN` | 本次执行的一次性回调 token（`v1.` HMAC，绑定 executionId、随 TTL 过期，N23 起注入） | `AUTOFLOW_CALLBACK_TOKEN=v1.<uuid>.<exp>.<hmac>` |
-| `AUTOFLOW_EXECUTOR_ADDRESS` | 当前执行器注册地址（非机密路由信息，N27 起注入；SDK 经 `ctx.executorAddress`（Node）/ `ctx.executor_address`（Python）暴露并自动填入回调请求） | `AUTOFLOW_EXECUTOR_ADDRESS=executor-node:8002` |
+| `AUTOFLOW_PARAMS_JSON` | 整个参数的 JSON 对象（协议 v5 起）。**需要精确类型时读它**：逐键通道的值恒为字符串，无法区分字符串 `"true"` 与布尔 `true` | `AUTOFLOW_PARAMS_JSON={"limit":100}` |
+| `AUTOFLOW_ADMIN_API_URL` | Admin API 基地址（非机密路由信息） | `AUTOFLOW_ADMIN_API_URL=http://admin-api:3105` |
+| `AUTOFLOW_CALLBACK_TOKEN` | 本次执行的一次性回调 token（`v1.` HMAC，绑定 executionId、随 TTL 过期） | `AUTOFLOW_CALLBACK_TOKEN=v1.<uuid>.<exp>.<hmac>` |
+| `AUTOFLOW_EXECUTOR_ADDRESS` | 当前执行器注册地址（非机密路由信息；SDK 经 `ctx.executorAddress`（Node）/ `ctx.executor_address`（Python）暴露并自动填入回调请求） | `AUTOFLOW_EXECUTOR_ADDRESS=executor-node:8002` |
 | `AUTOFLOW_DEVICE_FINGERPRINT` | 当前执行器的稳定安装身份（非机密，协议 v6 起注入；SDK 经 `ctx.deviceFingerprint`（Node）/ `ctx.device_fingerprint`（Python）暴露并自动填入回调请求）。**回调的行身份**——两台执行器共用同一地址时（pull 模式允许），仅靠地址无法判断回调来自哪一行 | `AUTOFLOW_DEVICE_FINGERPRINT=<64 位小写十六进制>` |
 
 例如触发参数 `{ "source_url": "https://api.example.com", "limit": 100 }` 会注入为：
@@ -201,11 +195,10 @@ AUTOFLOW_LIMIT=100
 | `true`（布尔） | `true` | JSON 字面量（**不是** Python 的 `True`） |
 | `["a",1]` | `["a",1]` | 紧凑 JSON，与 Node `JSON.stringify` 逐字节一致 |
 
-> ⚠️ **历史坑（2026-10-02 ~ 10-14，A-11）**：那段时间执行器把**所有**参数值都做了
+> ⚠️ **历史兼容提醒（2026-10-02 ~ 10-14 期间的旧版执行器）**：那段时间执行器把**所有**参数值都做了
 > JSON 序列化，**字符串也带上一对首尾双引号**——`{"region":"欧盟"}` 注入成
-> `AUTOFLOW_REGION='"欧盟"'`，按本文档裸读的脚本直接报错，空串更会变成 `'""'`
-> （一个**真值**）。生产实证：`tk-ship-notify` 因此静默停摆 12 天。
-> 协议 v5（A-11R）已恢复字符串裸值；仍停留在 A-11 版本的执行器需升级。SDK 的
+> `AUTOFLOW_REGION='"欧盟"'`，按裸值读取的脚本会报错，空串也会变成 `'""'`
+> （一个**真值**）。协议 v5 已恢复字符串裸值；仍停留在旧版本的执行器需升级。SDK 的
 > `from_env()` / `getParam()` 对两种形态都做了容错。
 
 在脚本中读取示例：
@@ -219,9 +212,9 @@ source_url = os.environ["AUTOFLOW_SOURCE_URL"]
 limit = int(os.environ.get("AUTOFLOW_LIMIT", "100"))
 ```
 
-> 执行结果回调仍由执行器进程统一处理，任务脚本无需自行上报。但自 N23 起，任务脚本可以**安全地主动回调 Admin API**（如 `POST /api/executions/callback` 上报中间进度、或使用 SDK 的回调客户端——Node `ctx.http` / Python `ctx.callback`，见上方 SDK 矩阵）：执行器会注入仅绑定**本次执行**的一次性 token（`AUTOFLOW_CALLBACK_TOKEN`）、Admin API 地址（`AUTOFLOW_ADMIN_API_URL`）与执行器注册地址（`AUTOFLOW_EXECUTOR_ADDRESS`，N27）。该 token 由执行器侧密钥派生 HMAC 签名（优先 `EXECUTION_CALLBACK_SECRET`，其次注册时下发的 per-executor tokenHash，最后执行器共享 token，N26），只能用于本 `executionId` 的回调且随任务超时+15 分钟宽限过期；执行器共享 token 本身依旧绝不进入任务子进程（SEC-01）。旧版执行器不注入这些变量，任务脚本应通过能力探测判断回调是否可用——**分语言判据**（N39，第十轮修正：python `TaskContext` 没有 `ctx.http` 属性，照 Node 写法会直接 `AttributeError`）：Node 用 `ctx.http.enabled`（不可用时原因见 `ctx.http.disabledReason`）；Python 用 `ctx.callback.enabled`（见下方 Python 专节示例）。
+> 执行结果回调仍由执行器进程统一处理，任务脚本无需自行上报。同时，任务脚本也可以**安全地主动回调 Admin API**（如 `POST /api/executions/callback` 上报中间进度、或使用 SDK 的回调客户端——Node `ctx.http` / Python `ctx.callback`，见上方 SDK 矩阵）：执行器会注入仅绑定**本次执行**的一次性 token（`AUTOFLOW_CALLBACK_TOKEN`）、Admin API 地址（`AUTOFLOW_ADMIN_API_URL`）与执行器注册地址（`AUTOFLOW_EXECUTOR_ADDRESS`）。该 token 由执行器侧密钥派生 HMAC 签名（优先 `EXECUTION_CALLBACK_SECRET`，其次注册时下发的 per-executor tokenHash，最后执行器共享 token），只能用于本 `executionId` 的回调且随任务超时+15 分钟宽限过期；执行器共享 token 本身绝不进入任务子进程。旧版执行器不注入这些变量，任务脚本应通过能力探测判断回调是否可用——**分语言判据**（Python `TaskContext` 没有 `ctx.http` 属性，照 Node 写法会直接 `AttributeError`）：Node 用 `ctx.http.enabled`（不可用时原因见 `ctx.http.disabledReason`）；Python 用 `ctx.callback.enabled`（见下方 Python 专节示例）。
 >
-> **多节点部署约束（N26）**：若各执行器使用独立 `--secret` 安装，per-execution 回调 token 以注册时下发的 tokenHash 为签名密钥，Admin API 按地址回查同一值验签。管理员在后台**轮换执行器 token 后**无需重启执行器：executor-node 在下一次出站请求收到 401 时即时以注册凭证重取并对齐新密钥（R10，默认 ≤30s）；executor-python 自 R11 起同样具备 401 即时自愈（`request_with_self_heal`：出站心跳 401 时立即重取并对齐新 Token 与 tokenHash，重试原心跳恰一次），两端收敛均 ≤ 一个心跳间隔（默认 30s）。窗口期内以旧密钥签发的任务回调 token 会验签失败（401）。若两端都配置了相同的 `EXECUTION_CALLBACK_SECRET`，则始终优先使用该密钥，不受轮换影响。
+> **多节点部署约束**：若各执行器使用独立 `--secret` 安装，per-execution 回调 token 以注册时下发的 tokenHash 为签名密钥，Admin API 按地址回查同一值验签。管理员在后台**轮换执行器 token 后**无需重启执行器：executor-node 与 executor-python 在下一次出站请求/心跳收到 401 时都会自动以注册凭证重取 `POST /executors/token` 并对齐新 Token 与 tokenHash，重试原请求一次，两端收敛均 ≤ 一个心跳间隔（默认 30s）。窗口期内以旧密钥签发的任务回调 token 会验签失败（401）。若两端都配置了相同的 `EXECUTION_CALLBACK_SECRET`，则始终优先使用该密钥，不受轮换影响。
 
 ## 任务级调度策略
 
@@ -233,7 +226,7 @@ limit = int(os.environ.get("AUTOFLOW_LIMIT", "100"))
 | `timezone` | IANA 时区 | 仅 Cron 任务使用，例如 `Asia/Shanghai`、`UTC`；留空使用服务端默认时区 |
 | `maxRetry` | 次数 | 重试预算（0–10）：服务端 `attempts = Math.max(1, maxRetry)`，即 `0` 表示不重试（仅 1 次尝试），`1` 表示最多尝试 1 次（不额外重试） |
 | `retryDelay` | 秒 | 队列指数退避的起始延迟，`0` 表示不配置 backoff |
-| `requirements` | 字符串数组 | 任务级依赖声明（W-21）。python runtime → 执行器建 per-task venv 并 `uv pip install`（executor-python）；node runtime → 执行器安装 npm 包（executor-node）。仅 entrypoint（打包）任务生效，glue 脚本任务忽略。空数组/null 表示无额外依赖；拒绝以 `-` 开头的 option 形条目 |
+| `requirements` | 字符串数组 | 任务级依赖声明。python runtime → 执行器建 per-task venv 并 `uv pip install`（executor-python）；node runtime → 执行器安装 npm 包（executor-node）。仅 entrypoint（打包）任务生效，glue 脚本任务忽略。空数组/null 表示无额外依赖；拒绝以 `-` 开头的 option 形条目 |
 
 Python SDK 同时支持 snake_case 与 API camelCase，并会归一化到 API 字段：
 
@@ -436,7 +429,7 @@ def do_work() -> dict:
     return {"processed": True, "required_field": required_field}
 ```
 
-### 任务内回调 Admin API（Python SDK，N23 per-execution token）
+### 任务内回调 Admin API（Python SDK，一次性 per-execution token）
 
 `autoflow_sdk` 的 `TaskContext.from_env()` 会自动识别执行器注入的
 `AUTOFLOW_ADMIN_API_URL` + `AUTOFLOW_CALLBACK_TOKEN` + `AUTOFLOW_EXECUTOR_ADDRESS`
@@ -497,7 +490,7 @@ if ctx.callback.enabled:
 > 注意：per-execution token 只对 `POST /api/executions/callback` 的回调鉴权
 > 有意义，不能访问其他需要用户 JWT 的管理端点；它绑定单次 execution 且随任务
 > 超时+15 分钟宽限过期，任何越权或过期使用都会被 Admin API 拒绝（401，
-> fail-closed）。执行器共享 token 本身绝不进入任务子进程（SEC-01）。
+> fail-closed）。执行器共享 token 本身绝不进入任务子进程。
 
 ## Node.js SDK 使用示例
 
@@ -594,7 +587,7 @@ async function processFile(input: string, format: string): Promise<string> {
 }
 ```
 
-### 任务内回调 Admin API（N23，per-execution token）
+### 任务内回调 Admin API（一次性 per-execution token）
 
 `@autocodeflow/sdk` 的 `TaskContext.fromEnv()` 会自动识别执行器注入的
 `AUTOFLOW_ADMIN_API_URL` + `AUTOFLOW_CALLBACK_TOKEN`，此时 `ctx.http` 直接可用；
@@ -615,7 +608,7 @@ export default async function main() {
   // 例：向平台回报一次执行结果回调。请求体每条必须携带本 execution 的
   // executionId（服务端按 token 绑定的 executionId 校验）；executorAddress
   // 由 ctx.http 自动用执行器注入的 AUTOFLOW_EXECUTOR_ADDRESS 补齐，
-  // 无需硬编码（N27）——手写时请用 ctx.executorAddress，地址随部署
+  // 无需硬编码——手写时请用 ctx.executorAddress，地址随部署
   // 变化，硬编码必然在重注册后 mismatch。
   await ctx.http.post('/api/executions/callback', [
     {

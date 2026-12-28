@@ -1,6 +1,6 @@
 # AutoCodeFlow · 自动化应用开发指南
 
-> **受众**：在平台上开发和上线自动化应用的开发者（含 AI agent） · **状态**：稳定 · **最后核对**：2026-11-02
+> **受众**：在平台上开发和上线自动化应用的开发者（含 AI agent） · **状态**：稳定 · **最后核对**：2026-12-28
 > 本文档面向在 AutoCodeFlow 平台上**开发和部署自动化应用**的开发者（人工或 AI agent）。
 > 读完本文，你就能独立完成：编写任务脚本 → 注册执行器 → 创建任务 → 发布上线。
 
@@ -10,14 +10,14 @@
 
 ```text
 Application（应用）
-  └── Task（任务）               ← 你定义的业务逻辑单元
-        └── Execution（执行记录） ← 每次运行的快照和日志
+  ├── manifest.yaml / manifest.json ← 打包上传到平台时声明应用元信息与任务入口
+  └── Task（任务）                  ← 你定义的业务逻辑单元
+        └── Execution（执行记录）    ← 每次运行的快照、日志与产物
 
-Executor（执行器节点）            ← 实际运行脚本的进程/服务器
-  └── manifest.yaml              ← 声明该执行器支持哪些任务
+Executor（执行器节点）               ← 实际运行脚本的进程/服务器，启动后自注册并维持心跳
 ```
 
-**一句话流程**：写脚本 → 放到执行器 → 在平台创建任务 → 配置调度 → 自动跑。
+**一句话流程**：部署并启动执行器（自注册上线）→ 直接写 Glue 脚本或上传应用代码包 → 在平台创建任务 → 配置调度 → 自动跑。
 
 ---
 
@@ -25,10 +25,11 @@ Executor（执行器节点）            ← 实际运行脚本的进程/服务�
 
 | 运行时 | 适用场景 |
 |--------|----------|
-| **Node.js** | HTTP 调用、文件处理、前端自动化、发通知 |
-| **Python** | 数据处理、机器学习、爬虫、科学计算 |
+| **Node.js**（`node`） | HTTP 调用、文件处理、前端自动化、发通知 |
+| **Python**（`python`） | 数据处理、机器学习、爬虫、科学计算 |
+| **Shell**（`shell`） | 运维巡检、CLI 编排、系统命令与轻量管道（Node / Python 执行器容器均内置 `bash` 运行时支持） |
 
-两种运行时的执行器都已内置在 `docker-compose.yml`，开箱即用。
+内置 Node.js 与 Python 执行器均已集成在 `docker-compose.yml` 中，开箱即用；Shell 任务可由支持 `shell` 运行时的执行器直接调度运行。
 
 ---
 
@@ -163,17 +164,22 @@ tasks:
 | `EXECUTION_ID` | 本次执行记录 ID | `exec_xyz789` |
 | `AUTOFLOW_<KEY>` | 触发时传入的运行时参数（**字符串是裸值**，数字/布尔/数组为 JSON 字面量） | `AUTOFLOW_DATE=2024-01-01` |
 | `AUTOFLOW_PARAMS_JSON` | 整个参数的 JSON 对象（协议 v5 起）。需要精确类型时读它 | `AUTOFLOW_PARAMS_JSON={"limit":100,"dry_run":true}` |
+| `AUTOFLOW_ARTIFACTS_DIR` | 本次执行的产物输出目录；任务结束时双执行器自动扫描该目录顶层普通文件并上传（上限 20 个、单文件 ≤ 100 MB） | `/var/lib/autoflow/tasks/exec_xyz789/artifacts` |
+| `AUTOFLOW_ADMIN_API_URL` | Admin API 基地址（非机密路由信息），供任务内 SDK 主动回调使用 | `http://admin-api:3105` |
+| `AUTOFLOW_CALLBACK_TOKEN` | 本次执行的一次性 HMAC 回调令牌（`v1.<executionId>.<exp>.<hmac>`），仅绑定当前执行且随 TTL 过期 | `v1.<uuid>.<exp>.<hmac>` |
+| `AUTOFLOW_EXECUTOR_ADDRESS` | 当前执行器注册地址（非机密路由信息），SDK 主动回调时自动填入 | `executor-node:8002` |
+| `AUTOFLOW_DEVICE_FINGERPRINT` | 当前执行器的稳定安装身份（64 位小写十六进制，协议 v6 起注入），多实例/Pull 模式下唯一标识执行器行 | `<64 位小写十六进制>` |
 | `<凭据名>`（**无前缀**） | 任务级凭据（secrets），按**原名**注入 | `FEISHU_APP_ID=cli_xxx` |
 
-> 任务参数会以 `AUTOFLOW_` 前缀注入环境变量；例如触发参数 `{ "date": "2024-01-01" }` 会变成 `AUTOFLOW_DATE=2024-01-01`。执行结果回调由执行器进程统一处理，任务脚本不需要也不应持有平台回调 token。
+> 任务参数会以 `AUTOFLOW_` 前缀注入环境变量；例如触发参数 `{ "date": "2024-01-01" }` 会变成 `AUTOFLOW_DATE=2024-01-01`。默认由执行器进程统一上报最终状态；如需在任务脚本内主动回调，可通过 SDK 读取 `AUTOFLOW_ADMIN_API_URL` 与一次性 `AUTOFLOW_CALLBACK_TOKEN`（执行器共享密钥 `EXECUTOR_SECRET` 绝不会注入任务子进程）。
 >
 > **参数值的注入形态（协议 v5 起）**：字符串按**原样裸值**注入——`os.environ["AUTOFLOW_DATE"]` 直接得到 `2024-01-01`，空串就是空串（**假值**，`if` 判断正确）。数字/布尔/数组/对象是对应 JSON 字面量：`100`、`true`（**不是** Python 的 `True`）、`["a",1]`。要拿到精确类型（例如区分字符串 `"true"` 与布尔 `true`），读 `AUTOFLOW_PARAMS_JSON` 并用 `json.loads` 解析；SDK 的 `TaskContext.from_env()` 已自动优先使用它。
 >
-> ⚠️ **2026-10-02 ~ 10-14 期间部署的执行器（A-11）有个已知坑**：它把字符串也做了 JSON 序列化，于是每个经控制台配置的参数都带上一对首尾双引号（`AUTOFLOW_REGION='"欧盟"'`），按上表裸读会拿到带引号的值、`int(...)` 直接报错，空串更是变成 `'""'`（**真值**）。生产实证：`tk-ship-notify` 因此静默停摆 12 天。该行为已在协议 v5 修复；请确认执行器已升级，或让脚本对首尾引号做一次容错剥离。
+> ⚠️ **早期版本（2026-10-02 ~ 10-14 期间部署的执行器）的已知兼容点**：旧版本曾将字符串也做了 JSON 序列化，导致控制台配置的参数带上一对首尾双引号（`AUTOFLOW_REGION='"欧盟"'`），空串变成 `'""'`（**真值**）。该行为已在协议 v5 修复；请确认执行器已升级，或让脚本对首尾引号做一次容错剥离。
 >
 > **凭据（secrets）与参数不是一回事**：在控制台「凭据（secrets）」区配置的键值对按**原名**注入——配置 `FEISHU_APP_ID`，脚本就写 `os.environ["FEISHU_APP_ID"]`（或 `process.env.FEISHU_APP_ID`），**不要**加 `AUTOFLOW_` 前缀。第三方 SDK 认的规范名（boto3 的 `AWS_ACCESS_KEY_ID`、openai 的 `OPENAI_API_KEY`）因此可以直接用。凭据名需是合法环境变量名且不得占用平台保留名（`PATH`、`PYTHON*`、`AUTOFLOW_*` 等），否则保存时接口直接返回 400。凭据值加密存储、保存后不可回读（接口只回 `******`）。
 >
-> 若脚本按带前缀的名字读凭据（历史写法 `AUTOFLOW_FEISHU_APP_ID`），两种读法并存仍然可用；但**推荐改用原名**。注意：带前缀的旧通道同样受上面 A-11 引号问题影响，按原名注入的通道不受影响。
+> 若脚本按带前缀的名字读凭据（历史写法 `AUTOFLOW_FEISHU_APP_ID`），两种读法并存仍然可用；但**推荐改用原名**。注意：带前缀的旧通道同样受上面早期版本引号问题影响，按原名注入的通道不受影响。
 
 ---
 
@@ -211,7 +217,7 @@ def main() -> dict:
     result = do_work(date, output_format)
     # ─────────────────────────────────────────────
 
-    logger.info("[%s] done: %s", trace_id, result)
+    logger.info("[%s] done: %s", execution_id, result)
     return {"success": True, **result}
 
 
@@ -264,7 +270,7 @@ async function main() {
   const result = await doWork(url, webhook);
   // ─────────────────────────────────────────────
 
-  console.log(`[${traceId}] done`, result);
+  console.log(`[${executionId}] done`, result);
   return { success: true, ...result };
 }
 
@@ -301,45 +307,38 @@ function reportProgress(percent, message) {
 
 ---
 
-## 将执行器注册到平台
+## 将执行器接入平台与上传代码包
 
-### 方式 A：使用内置执行器（最简单）
+执行器采用**自注册 + 心跳保活**机制，启动后自动向控制面 `POST /api/executors/register` 登记自身支持的运行时（`node` / `python` / `shell`）、协议版本、设备指纹与并发上限，**无需也不再支持在后台手工填写 `manifest.yaml` 来注册执行器**。任务代码则以 Glue 内联脚本或应用 `.zip` 代码包的形式托管到平台。
 
-把任务脚本放到对应执行器的 `tasks/` 目录，更新 `manifest.yaml`，重启执行器容器：
+### 方式 A：使用内置执行器 + 上传应用代码包（推荐）
+
+内置的 `executor-node` 与 `executor-python` 已在 `docker-compose.yml` 中配置好自注册与心跳。将 `manifest.yaml`（或 `manifest.json`）放在代码目录根目录并打成 `.zip` 包，通过管理后台「应用管理」或 `POST /api/applications/upload`（亦可用 `acf app upload`）上传后关联任务即可：
 
 ```bash
-# 将脚本复制进容器
-docker compose cp tasks/my_task.py executor-python:/app/tasks/
+# 在应用目录打包（确保 manifest.yaml/manifest.json 位于 zip 根目录）
+zip -r my-app.zip manifest.yaml tasks/
 
-# 更新 manifest 后重启
-docker compose restart executor-python
+# 上传至平台（也可直接在管理后台「应用管理」上传）
+curl -X POST http://localhost:3105/api/applications/upload \
+  -H "Authorization: Bearer <ACCESS_TOKEN>" \
+  -F "name=my-app" \
+  -F "runtime=python" \
+  -F "file=@my-app.zip"
 ```
 
-### 方式 B：部署独立执行器容器
+上传后可调用 `POST /api/applications/:id/sync-tasks` 或在控制台根据清单同步/绑定任务；派发时执行器自动拉取对应版本代码包并按内容寻址缓存。
 
-1. 编写 `Dockerfile`：
+### 方式 B：部署独立执行器容器或主机进程
 
-```dockerfile
-FROM python:3.11-slim
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-COPY . .
-# 执行器进程由平台侧的 executor-python 基础镜像接管，
-# 这里只需保证依赖和脚本在 /app 下即可
-```
+当需要特定系统环境或内网访问能力时，可单独部署执行器并配置自注册凭据：
 
-2. 在 `docker-compose.yml` 加入你的执行器服务，挂载到 executor-python 同网络
-3. 设置环境变量：
-   - `ADMIN_API_URL=http://admin-api:3105`
-   - `EXECUTOR_SHARED_TOKEN=<与平台一致>`
-
-### 方式 C：在管理后台手动注册
-
-1. 左侧菜单 → **执行器** → **新增执行器**
-2. 填写名称、类型（Python/Node）、访问地址
-3. 上传或粘贴 `manifest.yaml` 内容
-4. 保存 → 平台自动同步任务定义
+1. 在管理后台「执行器管理 → 安装向导」（`/executors/install`，仅 ADMIN）获取一键安装命令，或在容器/宿主机部署 `executor-node` / `executor-python` / `executor-desktop`；
+2. 设置核心环境变量：
+   - `ADMIN_API_URL=http://admin-api:3105`（容器内）或控制面可达地址
+   - `EXECUTOR_SECRET=<与平台一致的共享密钥>`
+   - NAT 或内网环境建议设置 `EXECUTOR_PULL_MODE=true`，由执行器主动拉取任务，无需向控制面开放入站端口
+3. 如需在自定义镜像中预装系统级依赖，可基于平台执行器镜像扩展并在 `docker-compose.yml` 中加入同一网络；执行器启动后会自动完成自注册并按心跳周期保持在线。
 
 ---
 
@@ -347,11 +346,22 @@ COPY . .
 
 ### 调度方式
 
-| 方式 | 说明 | 示例 |
-|------|------|------|
-| **Cron** | 定时执行 | `0 9 * * 1-5`（工作日早 9 点）|
-| **手动** | 仅通过触发按钮或 API 执行 | 适合按需任务 |
-| **事件** | 由外部 Webhook 触发 | 适合流水线集成 |
+| 方式 | `triggerType` | 说明 | 示例 |
+|------|---------------|------|------|
+| **Cron** | `cron` | 按 5 段标准 Cron 表达式定时执行（支持 IANA 时区） | `0 9 * * 1-5`（工作日早 9 点） |
+| **固定间隔** | `fixed_rate` | 按固定周期（`fixedRate`，单位秒）循环触发 | `300`（每 5 分钟执行一次） |
+| **API / 事件** | `api` | 由外部 Webhook（`POST /api/webhooks/tasks/:taskId`）或 API 触发 | 适合流水线、邮件/IM 入站与事件驱动集成 |
+| **手动** | `manual` | 仅通过控制台「立即触发」按钮、CLI 或 API 执行 | 适合按需运维与调试任务 |
+
+### 任务依赖声明（`requirements`）与 Glue 边界
+
+打包上传（entrypoint）的任务可在任务配置中声明 `requirements` 字符串数组，指定任务级第三方依赖：
+
+- **Python 运行时**：`executor-python` 自动为任务建立独立虚拟环境并执行 `uv pip install`（如配置 `PYPI_REGISTRY_URL` 则走私有 PyPI 仓库）；
+- **Node.js 运行时**：`executor-node` 在隔离目录生成 `.npmrc` 并执行 `npm install --prefix`（如配置 `NPM_REGISTRY_URL` 则走私有 npm 仓库）；
+- 拒绝以 `-` 开头的选项形态条目，空数组或 `null` 表示无额外依赖。
+
+> **重要边界**：**Glue 内联脚本走系统运行时，不会安装 `requirements`**（配置项会被忽略）。若任务需要第三方依赖或 `@autocodeflow/sdk` / `autoflow-sdk`，请使用应用代码包上传并声明 `requirements`，详见[私服依赖教程](tutorials/02-private-registry-deps.md)与 [SDK 指南](sdk-guide.md)。
 
 ### 常用 Cron 表达式
 
@@ -407,7 +417,7 @@ export EXECUTION_ID=test-exec-001
 export TASK_NAME=fetch_and_notify
 export AUTOFLOW_URL=https://example.com
 
-node -e "require('./tasks/taskA').then(r => console.log(r)).catch(console.error)"
+node -e "require('./tasks/taskA')().then(r => console.log(r)).catch(console.error)"
 ```
 
 或者写一个 `.env.dev` 文件配合 `dotenv` 加载，避免每次 export。
@@ -421,8 +431,9 @@ node -e "require('./tasks/taskA').then(r => console.log(r)).catch(console.error)
 - [ ] 超时时间合理（`timeout` 字段 ≥ 脚本实际最长耗时 × 1.5）
 - [ ] 所有外部请求都有 `timeout` 参数，不会无限阻塞
 - [ ] 异常都有明确的错误信息，便于排查
-- [ ] `manifest.yaml` 已更新，`entry` 路径正确
-- [ ] 执行器已重启（manifest 变更后必须重启）
+- [ ] 如为打包应用：`manifest.yaml` / `manifest.json` 已置于 zip 根目录、`entry` 路径正确，并已重新上传代码包
+- [ ] 目标执行器已在控制台显示在线（心跳正常，且包含所需 `runtime` 能力）
+- [ ] 如任务需要第三方包：已改用打包任务并在 `requirements` 中声明依赖（未在 Glue 脚本中依赖 `requirements`）
 - [ ] 在平台手动触发一次，执行记录状态为「成功」
 - [ ] Cron 表达式用「Cron 助手」验证过
 - [ ] 任务已启用（状态为「运行中」）
@@ -433,11 +444,12 @@ node -e "require('./tasks/taskA').then(r => console.log(r)).catch(console.error)
 
 | 症状 | 原因 | 解决 |
 |------|------|------|
-| 触发后「无可用执行器」 | 执行器未在线或心跳未同步 | `docker compose ps executor-node`，等 15 秒再试 |
-| 执行状态 FAILED，日志显示 KeyError | 脚本读了不存在的环境变量 | 用 `.get()` 并给默认值，或在 manifest 加 `required: true` |
-| 脚本超时 | timeout 设置太小 | 调大 manifest 里的 `timeout` 字段，重启执行器 |
-| 运行时参数没生效 | 没读 `AUTOFLOW_` 前缀变量 | 脚本里加 `os.environ.get("AUTOFLOW_KEY")` 的读取逻辑 |
-| manifest 改了没生效 | 没重启执行器 | `docker compose restart executor-python` |
+| 触发后「无可用执行器」 | 执行器未在线、心跳未同步或运行时能力不匹配 | 检查 `docker compose ps` 与控制台执行器在线状态，核对 `ADMIN_API_URL` 与 `EXECUTOR_SECRET`，等待心跳恢复后重试 |
+| 执行状态 FAILED，日志显示 KeyError | 脚本读了不存在的环境变量 | 用 `.get()` 并给默认值，或在任务参数与凭据区核对变量名 |
+| 脚本超时 | 任务 `timeoutSeconds` 设置太小 | 在平台任务配置中调大 `timeoutSeconds`（单位秒）并保存 |
+| 运行时参数没生效 | 没读 `AUTOFLOW_` 前缀变量 | 脚本里加 `os.environ.get("AUTOFLOW_KEY")` 或解析 `AUTOFLOW_PARAMS_JSON` |
+| 代码包或 manifest 改了没生效 | 未上传新版本代码包或未切换当前版本 | 重新打包并调用 `POST /api/applications/upload` 上传，确认任务绑定版本已更新 |
+| Glue 脚本报缺包（`ModuleNotFoundError` / `Cannot find module`） | Glue 内联脚本不安装 `requirements` | 改为打包应用上传并声明 `requirements`，或配置私有包仓库 |
 | 执行日志为空 | 脚本没有输出 stdout/stderr | 增加 `print` / `console.log` / logger 输出，执行器会采集为日志 |
 
 ---

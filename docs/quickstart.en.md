@@ -3,7 +3,7 @@
 > **English** · [中文](quickstart.md)
 >
 > **Audience**: Developers trying AutoCodeFlow locally or connecting to an existing service via CLI or MCP.
-> **Status**: Stable · **Last updated**: 2026-12-26
+> **Status**: Stable · **Last checked**: 2026-12-28
 
 Start a local demo and inspect a successful run, an **intentional failure**, and a task created from a template. No AI key is required. Already have a server? Skip to [CLI & MCP Integration](#cli--mcp-integration). For source changes or server setup, see the [Development Guide](development.md) or [Deployment Guide](deployment.md).
 
@@ -109,7 +109,7 @@ read -rp 'Execution ID: ' exec_id
 acf task logs "$exec_id" --tail 200
 ```
 
-Use `acf task create --file` or `--body` to create tasks. Check the [Examples Library](../examples/README.md) for entrypoint and parameter requirements and the [CLI Guide](../packages/acf-cli/README.md) for additional options.
+Use `acf task create --file` or `--body` to create tasks. The CLI currently spans **38 command domains and 145+ subcommands** (161 leaf actions across tasks, executors, approvals, LLM gateway, ops diagnostics, and digital employees). Check the [Examples Library](../examples/README.md) for entrypoint and parameter requirements, and see the [CLI Guide](../packages/acf-cli/README.md) and [CLI Command Map](atlas/05-interfaces/cli.md) for additional options.
 
 ### MCP Server (`autocodeflow-mcp-server`)
 
@@ -131,7 +131,7 @@ Use Node.js ≥ 20.19 and an MCP client with stdio support. Start with a read-on
 }
 ```
 
-Restart the client and call `list_tasks` to verify the connection. If `AUTOCODEFLOW_API_KEY` is unset, supply `AUTOCODEFLOW_API_TOKEN`; JWT mode also accepts `AUTOCODEFLOW_API_REFRESH_TOKEN`. Read-only mode rejects writes. See the [MCP Guide](../packages/mcp-server/README.md) for configuration and access policies.
+Restart the client and call `list_tasks` to verify the connection. The MCP server currently exposes **100 tools** across 27 domains (plus 5 read-only Resources and 7 built-in Prompts), supports on-demand discovery via `tool_search`, and enforces read-only mode when `AUTOCODEFLOW_MCP_READONLY=1` (destructive tools remain disabled by default unless explicitly allowlisted). If `AUTOCODEFLOW_API_KEY` is unset, supply `AUTOCODEFLOW_API_TOKEN`; JWT mode also accepts `AUTOCODEFLOW_API_REFRESH_TOKEN`. See the [MCP Guide](../packages/mcp-server/README.md) and [MCP Tools Catalog](atlas/05-interfaces/mcp-tools.md) for configuration and access policies.
 
 | Goal | Read-only tools |
 |---|---|

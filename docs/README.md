@@ -1,7 +1,7 @@
 # AutoCodeFlow 文档中心
 
 > **受众**：第一次试用、编写任务、管理平台或参与开发的读者。
-> **状态**：稳定 · **最后更新**：2026-12-26
+> **状态**：稳定 · **最后核对**：2026-12-28
 > 从要完成的任务开始。查源码版本看 [version.txt](../version.txt)，查发布内容看[更新日志](../CHANGELOG.md)，下载安装包看 [Releases](https://github.com/LuluDeer/AutoCodeFlow/releases)。桌面端和 Python 辅助库独立发版。
 
 **第一次使用？** [启动本地演示](quickstart.md) → [创建并验证第一个定时任务](tutorials/01-first-scheduled-task.md) → [了解任务从调度到回调的全过程](atlas/04-flows/task-lifecycle.md)。演示环境与正式部署使用不同配置，已有实例可直接从教程开始。
@@ -14,9 +14,12 @@
 |---|---|
 | **判断是否适合团队** | [产品定位与边界](POSITIONING.md) → [系统总览](atlas/00-overview/01-product-overview.md) → [路线图](ROADMAP.md) |
 | **编写与运行任务** | [应用开发指南](app-development-guide.md) → [私服依赖](tutorials/02-private-registry-deps.md) → [多执行器扩容](tutorials/03-multi-executor-scaling.md) |
-| **将流程交给 Agent** | [SOP 实战](tutorials/05-sop-agent-demo.md) → [工作台行为](design/workbench-contract.md) → [授权与撤销](agent-grant-governance.md) |
-| **管理数字员工** | [员工与权限](atlas/01-apps/admin-api/modules/employee.md) → [显式编排](atlas/01-apps/admin-api/modules/orchestration.md) → [记忆](atlas/01-apps/admin-api/modules/memory.md) |
-| **接入现有工具** | [选包与运行时](../packages/README.md) → [SDK 指南](sdk-guide.md) · [CLI](../packages/acf-cli/README.md) · [MCP](../packages/mcp-server/README.md) · [REST API](api-reference.md) |
+| **将流程交给 Agent** | [SOP 实战](tutorials/05-sop-agent-demo.md) → [工作台行为](design/workbench-contract.md) → [授权与撤销](agent-grant-governance.md) → [审批中心](atlas/01-apps/admin-api/modules/approval-center.md) |
+| **管理数字员工** | [员工与权限](atlas/01-apps/admin-api/modules/employee.md) → [值守排班](atlas/01-apps/admin-api/modules/employee-duty.md) → [显式编排](atlas/01-apps/admin-api/modules/orchestration.md) → [记忆治理](atlas/01-apps/admin-api/modules/memory-governance.md) → [知识库](atlas/01-apps/admin-api/modules/knowledge-base.md) |
+| **审批中心与权限治理** | [审批中心](atlas/01-apps/admin-api/modules/approval-center.md) → [授权与撤销](agent-grant-governance.md) → [LLM 网关](atlas/01-apps/admin-api/modules/llm-gateway.md) · [安全护栏](atlas/01-apps/admin-api/modules/guardrails.md) |
+| **安全与合规取证** | [安全红线清单](SECURITY-REDLINE-CHECKLIST.md) → [合规基线](compliance-baseline.md) → [合规巡检](atlas/01-apps/admin-api/modules/compliance-checks.md) · [数据保留](atlas/01-apps/admin-api/modules/data-retention.md) · [隐私请求](atlas/01-apps/admin-api/modules/privacy.md) · [SCIM 2.0](atlas/01-apps/admin-api/modules/scim.md) |
+| **可观测与运行简报** | [监控与追踪](observability/README.md) → [指标与追踪模块](atlas/01-apps/admin-api/modules/metrics.md) → [运营质量](atlas/01-apps/admin-api/modules/operation-quality.md) · [员工运行简报](atlas/01-apps/admin-api/modules/employee-digest.md) · [事故复盘](atlas/01-apps/admin-api/modules/incident-postmortems.md) |
+| **接入现有工具** | [选包与运行时](../packages/README.md) → [SDK 指南](sdk-guide.md) · [CLI](../packages/acf-cli/README.md) · [MCP](../packages/mcp-server/README.md) · [A2A 协议](atlas/05-interfaces/a2a-protocol.md) · [REST API](api-reference.md) |
 | **部署到生产** | [部署指南](deployment.md) → [运维手册](operations.md) → [发布检查清单](release-checklist.md) → [升级手册](UPGRADING.md) |
 | **排查线上问题** | [运维手册](operations.md) → [已知问题](atlas/08-workflows/troubleshooting/known-issues.md) → [监控与追踪](observability/README.md) → [求助清单](../SUPPORT.md) |
 | **修改平台源码** | [开发环境](development.md) → [新增 API 模块](atlas/08-workflows/add-new-api-module.md) / [新增 Web 页面](atlas/08-workflows/add-new-web-page.md) → [贡献指南](../CONTRIBUTING.md) |
@@ -92,6 +95,11 @@
 | [DB-LEAST-PRIVILEGE.md](DB-LEAST-PRIVILEGE.md) | 数据库最小权限角色方案 |
 | [CAPACITY-WHITEPAPER.md](CAPACITY-WHITEPAPER.md) | 容量与性能边界白皮书 |
 | [compliance-baseline.md](compliance-baseline.md) | 合规基线：等保映射、日志留存、分类分级与模型出域 |
+| [审批中心](atlas/01-apps/admin-api/modules/approval-center.md) · [委托](atlas/01-apps/admin-api/modules/approval-delegation.md) · [IM 审批](atlas/01-apps/admin-api/modules/approval-im.md) | 跨源审批待办、会签、外出委托、SLA 催办升级与 IM 卡片回调 |
+| [LLM 网关](atlas/01-apps/admin-api/modules/llm-gateway.md) · [内容护栏](atlas/01-apps/admin-api/modules/guardrails.md) · [SCIM 2.0](atlas/01-apps/admin-api/modules/scim.md) | 多协议模型网关、可逆脱敏与出站防火墙、双向安全护栏与目录同步 |
+| [合规巡检](atlas/01-apps/admin-api/modules/compliance-checks.md) · [数据保留](atlas/01-apps/admin-api/modules/data-retention.md) · [隐私请求](atlas/01-apps/admin-api/modules/privacy.md) | 合规巡检与风险豁免、数据保留与法律保留、DSAR 导出与匿名化 |
+| [运营质量](atlas/01-apps/admin-api/modules/operation-quality.md) · [运行简报](atlas/01-apps/admin-api/modules/employee-digest.md) · [事故复盘](atlas/01-apps/admin-api/modules/incident-postmortems.md) | 运营质量评分、数字员工周期运行简报、事故作战室与复盘 |
+| [记忆模块](atlas/01-apps/admin-api/modules/memory.md) · [记忆治理](atlas/01-apps/admin-api/modules/memory-governance.md) | 四域记忆隔离、半衰期衰减、结晶治理与来源血缘 |
 | [SECURITY-REDLINE-CHECKLIST.md](SECURITY-REDLINE-CHECKLIST.md) | 安全红线回归检查清单 |
 | [DEPENDENCY-REVIEW-LOG.md](DEPENDENCY-REVIEW-LOG.md) | 依赖安全审计豁免与到期复查记录 |
 | [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md) | MIT 子包独立性论证与许可例外裁定 |

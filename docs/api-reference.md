@@ -1,6 +1,6 @@
 # API 参考
 
-> **受众**：要直接调用 HTTP 接口做集成的开发者与 CI/CD 维护者 · **状态**：稳定 · **最后核对**：2026-12-01
+> **受众**：要直接调用 HTTP 接口做集成的开发者与 CI/CD 维护者 · **状态**：稳定 · **最后核对**：2026-12-28
 
 所有接口基础路径：`http://localhost:3105/api`
 
@@ -55,6 +55,13 @@
 - [统一响应格式](#统一响应格式)
 - [常见错误码](#常见错误码)
   - [「暂时没有可用执行器」= 503（R178 口径统一）](#暂时没有可用执行器-503r178-口径统一)
+- [LLM 网关与凭据池（/v1/*、/ai/llm-gateway/*、/admin/llm-gateway/*）](#llm-网关与凭据池v1aillm-gatewayadminllm-gateway)
+- [SCIM 2.0 目录同步（/scim/v2/*、/scim/admin/*）](#scim-20-目录同步scimv2scimadmin)
+- [合规导出、证据包与数据治理](#合规导出证据包与数据治理)
+- [权限规则、策略溯源与审批治理](#权限规则策略溯源与审批治理)
+- [维护窗口与跨环境配置晋升](#维护窗口与跨环境配置晋升)
+- [事故作战室、运行手册包与可靠发件箱](#事故作战室运行手册包与可靠发件箱)
+- [配额护栏、双向安全护栏、出站防火墙与沙箱策略](#配额护栏双向安全护栏出站防火墙与沙箱策略)
 - [补充端点（由 openapi.json 生成，勿手改）](#补充端点由-openapijson-生成勿手改)
 
 ---
@@ -1111,6 +1118,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/metrics/failures` | 是 | 最近失败执行列表 |
 | GET | `/metrics/scheduler` | 是 | 调度器可观测性（第五轮新增）：tick 计数/耗时、trigger claimed/skipped/failed、依赖扇出 claim、BullMQ 队列深度、isLeader 与 pid/hostname（多实例区分）；进程内计数，重启归零。CORE-06 追加：`triggerLatencyCount/SumMs/Buckets`（与 TRIGGER_LATENCY_BUCKETS_MS 对齐的累计桶）与派生 `derived.avgTriggerLatencyMs`/`derived.p99TriggerLatencyMs`（直方图插值） |
 | GET | `/metrics/stream` | 是 | **Dashboard 汇总 SSE 流（UI-14 第一阶段）**：`text/event-stream` 常驻推送，每 `METRICS_STREAM_INTERVAL_MS`（默认 3000）一拍快照。见下节 |
+| GET | `/metrics/genai-traces` | 是 | 查询 GenAI OpenTelemetry 追踪摘要列表（支持 `/metrics/genai-traces/config`、`/metrics/genai-traces/:traceId`、`POST /metrics/genai-traces/export-otlp` 导出脱敏 OTLP/JSON 与 SHA-256 摘要） |
 
 **SSE 汇总流（GET /metrics/stream，UI-14 第一阶段）：**
 
@@ -1121,7 +1129,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 - **节奏**：`METRICS_STREAM_INTERVAL_MS`（默认 3000，快照间隔）/ `METRICS_STREAM_IDLE_PING_MS`（默认 15000）。快照为直读查询（非事件驱动），interval 越小 DB 压力越大——该流定位为 Dashboard 级客户端数（浏览器 Tab），不宜做大规模 fan-out
 - **消费方**：admin-web DashboardPage（`useMetricsStream`，断线按 3s×2^n 封顶 30s 退避重连，快照写 TanStack Query 缓存）
 
-> 注意：`/metrics` 与 `/metrics/*` 均需要 JWT（Prometheus 抓取方需配置 bearer token）。免认证的系统指标请使用 `GET /health/metrics`（见 Health 章节）。
+> 注意：未设置 `METRICS_SCRAPER_TOKEN` 时，`/metrics` 与 `/metrics/*` 均需用户 JWT；配置环境变量 `METRICS_SCRAPER_TOKEN` 后，Prometheus 抓取器可使用 `Authorization: Bearer <METRICS_SCRAPER_TOKEN>`（服务端经 `MetricsScraperAuthGuard` 恒时比对）仅访问 `GET /metrics` 文本抓取端点本身，而 `/metrics/summary`、`/metrics/trend`、`/metrics/executors`、`/metrics/failures`、`/metrics/scheduler`、`/metrics/stream` 及 `/metrics/genai-traces*` 等业务读面仍强制回落用户 JWT 校验（最小权限抓取凭据）。免认证的系统指标请使用 `GET /health/metrics`（见 Health 章节）。
 
 ---
 
@@ -1404,7 +1412,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 `message` 是**中文兜底**，不是给用户界面显示的。正确做法是**用 `errorCode` 查客户端自己的
 文案表**，并用 `params` 做插值；只有查不到该 `errorCode` 时才回落到 `message`。
 本仓的 `admin-web` 就是这么做的（`apps/admin-web/src/utils/error.ts` 的
-`translateByErrorCode`），错误码与中英文案由生成物统一提供（当前 **431 个码，zh + en 齐备**）。
+`translateByErrorCode`），错误码与中英文案由生成物统一提供（当前 **953 个码，zh + en 齐备**）。
 
 > ⚠️ 若客户端**只显示 `message`**，那么英文界面会**显示中文** —— 因为 `message` 恒为中文。
 > 这是「按旧文档实现」最容易踩到的坑。
@@ -1652,6 +1660,88 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 - 两域复用审计动作 `employee.memory.create`，以 `detail.scope='role'|'task'` 区分，不新增审计动作。
 - 复用错误码：`EMPLOYEE_GRANT_MISSING`（403）/ `MEMORY_NOT_FOUND`（404）/ `VALIDATION_FAILED`（400），无新增码。
 - 响应复用 `MemoryResponseDto` / `MemoryPageDto`；`task` 行可带可空 `ttlAt`。
+
+## LLM 网关与凭据池（`/v1/*`、`/ai/llm-gateway/*`、`/admin/llm-gateway/*`）
+
+多协议模型网关提供 OpenAI 兼容与 Anthropic 兼容两条机器数据面，以及管理面的模型路由、可逆脱敏、加密凭据池与故障演练能力（完整路径清单见下方生成附录）：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| POST | `/v1/chat/completions` | 网关 API Key | OpenAI 兼容聊天补全（支持非流式 / SSE 流式、工具调用与结构化输出）；`@Public()` + `LlmGatewayKeyGuard` 校验 `Authorization: Bearer acf_...`，执行模型白名单、速率/并发、预算与可逆脱敏 |
+| POST | `/v1/embeddings` | 网关 API Key | OpenAI 兼容文本向量透传，复用同套 API Key 鉴权、预算与调用台账 |
+| GET | `/v1/models` | 网关 API Key | 按当前 API Key 白名单列出网关允许的模型与稳定别名 |
+| POST | `/v1/messages` | 网关 API Key | Anthropic `/v1/messages` 多协议桥接端点（非流式 / SSE 流式）；`LlmGatewayKeyGuard` 同时接受 `x-api-key: acf_...` 或 `Authorization: Bearer acf_...` |
+| GET | `/ai/llm-gateway/masking-policy` | JWT（写面 ADMIN） | 读写可逆 PII / 密钥脱敏策略（`PUT /ai/llm-gateway/masking-policy`），并通过 `POST /ai/llm-gateway/masking-policy/preview` 零落库演练脱敏 |
+| GET | `/ai/llm-gateway/aliases` | JWT（写面 ADMIN） | 管理稳定模型别名（`PUT`）、能力元数据（`/ai/llm-gateway/capabilities`）、智能选路策略与变体（`/ai/llm-gateway/routing-strategies`、`/routing-variants/:alias`）、API Key 策略（`/policies/:apiKeyId`）、单价与消费台账，以及零消耗模拟 `POST /ai/llm-gateway/dry-run` |
+| GET | `/admin/llm-gateway/credential-pool/keys` | JWT（ADMIN） | 加密凭据池管理（`POST` / `PATCH` / `DELETE`、AES-256-GCM 落库仅回显掩码与指纹）、人工闭合熔断 `POST .../keys/:id/reset-circuit` 及路由干跑 `POST /admin/llm-gateway/credential-pool/simulate-route` |
+| POST | `/admin/llm-gateway/fallback-simulator/run` | JWT（ADMIN） | 只读多 Provider 故障演练；配套帕累托前沿 `GET .../pareto`、KV-Cache 前缀分析 `/admin/llm-gateway/prompt-cache-advisor/*`、影子流量对照 `/admin/llm-gateway/shadow/*` 与离线目录 `/admin/llm-gateway/catalog/*` |
+
+## SCIM 2.0 目录同步（`/scim/v2/*`、`/scim/admin/*`）
+
+面向企业 IdP（如 Okta / Entra ID）的 SCIM 2.0 自动化身份同步接口，以及管理员令牌签发面：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| GET | `/scim/v2/ServiceProviderConfig` | SCIM 令牌 | 返回 SCIM 2.0 服务提供方能力元数据；整组 `/scim/v2/*` 以 `@Public()` + `ScimTokenGuard` 校验 `Authorization: Bearer scim_...`（SHA-256 + 恒时比对） |
+| GET | `/scim/v2/Users` | SCIM 令牌 | 按 filter 分页查询 SCIM 用户；配套 `POST /scim/v2/Users` 预置与 `GET` / `PATCH /scim/v2/Users/:id` 启停与属性更新 |
+| GET | `/scim/v2/Groups` | SCIM 令牌 | 按 filter 分页查询 SCIM 组；配套 `POST /scim/v2/Groups`、`GET` / `PATCH` / `DELETE /scim/v2/Groups/:id` 同步组成员 |
+| GET | `/scim/admin/tokens` | JWT（ADMIN） | 列出 SCIM 令牌（脱敏，不含摘要与明文）；配套 `POST /scim/admin/tokens`（明文仅创建响应一次性返回）、`GET /scim/admin/tokens/status` 同步概览与 `POST /scim/admin/tokens/:id/revoke` 吊销 |
+
+## 合规导出、证据包与数据治理
+
+涵盖审计哈希链取证、合规态势体检、合规巡检与豁免、数据保留/法律保留以及数据主体隐私请求（DSAR）：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| POST | `/audit/compliance-export/generate` | JWT（ADMIN） | 按 SOC2 / ISO-27001 / 通用治理框架导出防篡改合规证据包与 SHA-256 哈希链（全程脱敏）；配套 `POST /audit/compliance-export/verify` 离/在线链校验与 `GET /audit/verify-chain` 审计链校验 |
+| POST | `/evidence-packs` | JWT（ADMIN） | 按员工/项目/用户与时间窗生成脱敏证据包；配套 `GET /evidence-packs`、`:id`、`GET .../:id/download`、`POST .../:id/seal` 封存、`GET .../:id/verify` SHA-256 完整性校验，以及 `GET /evidence-packs/compliance-posture`（与 `/export`）一键合规就绪体检 |
+| GET | `/compliance-checks/templates` | JWT（写面 ADMIN） | 合规巡检模板、运行实例（`/compliance-checks/runs*`）与风险豁免审批单（`/compliance-checks/waivers*`） |
+| GET | `/retention/policies` | JWT（ADMIN） | 读写分数据类保留策略（`PUT /retention/policies/:dataClass`）、管理法律保留单（`GET` / `POST /retention/holds`、`POST /retention/holds/:id/release`）及手动分批清理 `POST /retention/sweep` |
+| POST | `/privacy-requests` | JWT（见说明） | 发起 DSAR 隐私请求：`export` 本人可申请，`erasure` 仅 ADMIN 且 `POST /privacy-requests/:id/approve` 强制双人四眼审批；配套 `GET /privacy-requests`、`:id`、`reject`、`execute`（生成快照或匿名化）与 `GET /privacy-requests/:id/download` |
+
+## 权限规则、策略溯源与审批治理
+
+提供声明式 Agent 工具权限裁决、跨层治理策略解释以及统一审批中心、自动审批策略与 SLA 分级升级：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| GET | `/permission-rules` | JWT（写面 ADMIN） | 列出声明式 Agent 权限规则与同作用域遮蔽诊断；支持 `POST` / `PATCH` / `DELETE /permission-rules/:id`、`POST /permission-rules/reorder` 优先级重排及只读模拟 `POST /permission-rules/test` |
+| POST | `/governance/policy-explain` | JWT（ADMIN） | 统一多层策略溯源诊断（只读零副作用），逐层解释权限、护栏、预算与沙箱裁决依据；配套 `GET /governance/policy-explain/layers` 优先级目录 |
+| GET | `/approval-center/items` | JWT（配置 ADMIN） | 跨源审批待办统一列表（普通用户限本人待办与生效委托）；配套批量裁决 `POST /approval-center/batch-decision`、会签 `/approval-center/cosign/:approvalKey*`、SLA 催办规则、外出委托 `/approval-delegations/*`、IM 交互卡片 `/approval-im/*`（`POST /approval-im/callback` 走 HMAC + 防重放校验）与策略指纹快照 `/approval-policy-snapshots/*` |
+| GET | `/approval-auto-policy/rules` | JWT（写面 ADMIN） | 条件式审批自动策略（安全缺省 `enabled=false`），配套规范化预设 `GET /approval-auto-policy/presets`、历史回放模拟 `POST .../rules/:id/simulate` 与熔断重置 `POST .../rules/:id/reset-breaker` |
+| GET | `/approval-escalation/pending-sla` | JWT（写面 ADMIN） | 待审批单实时 SLA 态势（ok / warning / breached）；配套分级升级规则 `/approval-escalation/rules*` 与静默时段干跑模拟 `POST /approval-escalation/simulate` |
+
+## 维护窗口与跨环境配置晋升
+
+控制面变更窗口冻结、定时任务冲突预览，以及面向多环境的受控配置晋升流水线：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| GET | `/maintenance-windows` | JWT（写面 ADMIN） | 管理企业维护窗口与发布冻结规则（`POST` / `PATCH` / `DELETE`）；支持实时生效评估 `GET /maintenance-windows/active`、最长 31 天时间轴 `GET /maintenance-windows/calendar`、只读冲突预演 `POST /maintenance-windows/conflict-preview` 与单窗 7/30 天影响预估 `POST /maintenance-windows/:id/impact` |
+| POST | `/env-promotion/bundles` | JWT（ADMIN） | 跨环境配置晋升包生命周期：`GET` 列表/详情（含实时 SHA-256 完整性校验）→ `preflight` 干跑 Diff → `submit` 提交待审 → `approve`（强制四眼防自批）/ `reject` → `apply` 原子应用并保存回滚快照 → 按需 `rollback`；另支持 `export` 可验签清单与目标环境 `POST /env-promotion/import/preview` / `import` |
+
+## 事故作战室、运行手册包与可靠发件箱
+
+覆盖线上事故协同与自动复盘、受控 Runbook Pack 安全安装，以及出站 Webhook 可靠投递与熔断诊断：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| GET | `/incident-war-room` | JWT（按归属过滤） | 创建、查询与更新事故作战室（`POST` / `GET` / `PATCH /:id`，仅创建者、负责人、项目成员或 ADMIN 可见/可写）；支持追加时间线事件 `POST /incident-war-room/:id/events` 与确定性自动复盘导出 `POST /incident-war-room/:id/postmortem` |
+| GET | `/runbook-packs` | JWT（安装 ADMIN） | 列出内置与组织自定义 Runbook Pack；支持注册带 SHA-256 签名的自定义包 `POST /runbook-packs/custom`、零写库预检 `POST /runbook-packs/:slug/preflight`、安全一键安装 `POST /runbook-packs/:slug/install`（所有 SOP 强制 `draft`、触发器保持禁用）及安装历史 `GET /runbook-packs/installs` |
+| GET | `/webhook-outbox/deliveries` | JWT（ADMIN） | Webhook 可靠发件箱与 DLQ 查询（载荷预览已脱敏）；配套 `POST /webhook-outbox/enqueue`（SSRF 校验入队）、单条与批量重放 `POST .../deliveries/:id/replay` / `bulk-replay`、端点熔断重置 `POST /webhook-outbox/circuits/:endpointKey/reset` 及 24h/7d SLO 指标 `GET /webhook-outbox/slo` |
+| GET | `/delivery-diagnostics/summary` | JWT（ADMIN） | 跨子系统出站投递健康总览；配套按目标端点评分卡 `GET /delivery-diagnostics/endpoints`、近期脱敏失败样本 `GET /delivery-diagnostics/failures` 与受控批量重放 `POST /delivery-diagnostics/replay` |
+
+## 配额护栏、双向安全护栏、出站防火墙与沙箱策略
+
+聚合 AI 成本预算护栏、双向内容安全与红队探针、出站 DLP 防火墙、沙箱合成策略及控制面运行态流量隔离运维：
+
+| 方法 | 路径 | 需要认证 | 说明 |
+|------|------|:--------:|------|
+| GET | `/quota-guardrails/budgets` | JWT（写面 ADMIN） | 多作用域 AI 预算护栏配置（附加实时消耗与周期末燃烧率预测）；支持 `POST` / `PATCH` / `DELETE` 及实时多作用域预检 `POST /quota-guardrails/evaluate`（按最严优先序返回放行/告警/降级/审批/阻断） |
+| GET | `/guardrails/policies` | JWT（管理 ADMIN） | 内容安全双向护栏策略、命中审计 `GET /guardrails/hits`、入站/出站/结构化预览评估 `POST /guardrails/evaluate*`，以及内置 12 组提示词注入红队探针 `GET /guardrails/redteam/probes` 与 `POST /guardrails/redteam/run` |
+| GET | `/guardrails/egress-firewall/presets` | JWT | 获取内置企业出站白名单与 DLP 外泄防火墙基线；支持零副作用单次检验 `POST /guardrails/egress-firewall/inspect` 与最多 25 条 URL 批量策略模拟 `POST /guardrails/egress-firewall/test-policy` |
+| GET | `/sandbox-policies` | JWT（ADMIN） | 沙箱姿态策略 CRUD（`POST` / `GET` / `PATCH` / `DELETE`）、项目+员工+能力组合合成预览 `POST /sandbox-policies/resolve`，以及沙箱拦截/生效审计流水 `GET` / `POST /sandbox-policies/audit-events`（上报端点接受执行器令牌或管理员 JWT） |
+| GET | `/runtime-ops/traffic-lanes/status` | JWT（ADMIN） | 控制面三泳道流量隔离并发与削峰统计、在途请求与挂起快照（`/runtime-ops/traffic-lanes/inflight` / `snapshot*`）、事件循环卡顿遥测（`/runtime-ops/event-loop*`）、受控目录存储占用与清理（`/runtime-ops/storage-*`）及工作区广播公告（`/runtime-ops/banners*`，其中 `GET /runtime-ops/banners/active` 面向所有已登录用户） |
 
 <!-- API-APPENDIX:START -->
 

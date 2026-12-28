@@ -1,8 +1,8 @@
 # 教程 03 · 多执行器扩容
 
-> **受众**：需要横向扩容执行器并灰度发布的运维 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：需要横向扩容执行器并灰度发布的运维 · **状态**：稳定 · **最后核对**：2026-12-28
 > 目标：把执行器从 1 台扩到 2 台，理解平台如何分派任务、如何在应用发布时
-> 用灰度策略保护生产。
+> 用灰度策略保护生产，以及如何在维护缩容前优雅排空执行器。
 > 前提：已完成[教程 02](02-private-registry-deps.md)；你有 ADMIN 角色账号。
 
 ## 0. 平台如何挑执行器
@@ -11,7 +11,7 @@
 
 1. **过滤**：runtime 匹配（node 任务 → node 执行器）、在线状态、
    tags/group 路由；
-2. **评分**（CORE-05 负载感知）：
+2. **评分**（负载感知）：
    `loadScore = 0.5×负载 + 0.25×CPU + 0.25×内存 + 0.1×长任务惩罚`
    （长任务惩罚来自任务 `estimatedDurationSec` 预估时长；未知按 600s
    缺省）。分最低者胜出——长任务会被倾向派给更空闲的执行器；
@@ -57,7 +57,7 @@ curl -fsSL 'http://<admin>:3105/api/executors/install.sh' \
 ```
 
 | 参数 | 说明 |
-|------|------|
+| --- | --- |
 | `--runtime` | `node` / `python` / `universal` |
 | `--name` | 注册名（缺省 `executor-node-<hostname>`） |
 | `--port` / `--work-dir` / `--install-dir` | 端口（默认 8002）/任务目录/安装目录 |
@@ -83,11 +83,11 @@ curl -fsSL 'http://<admin>:3105/api/executors/install.sh' \
    「执行器」页的 `runningTaskCount` / CPU / 内存列实时反映两台的负载。
 
 进阶：给长任务填 `estimatedDurationSec`（如 3600），再混布一个 1 秒任务，
-观察长任务是否被派给更空闲的一台（CORE-05 的长任务惩罚生效）。
+观察长任务是否被派给更空闲的一台（长任务惩罚生效）。
 
 ![执行器详情：节点健康指标、7 日执行统计与实时并发负载](../assets/screenshots/zh/executor-detail.png)
 
-## 3. 灰度发布应用（DEP-02）
+## 3. 灰度发布应用
 
 多台执行器的真正价值在**应用部署**：发布新版本时不必一次性全量推送。
 
@@ -100,7 +100,7 @@ curl -fsSL 'http://<admin>:3105/api/executors/install.sh' \
 ```
 
 | 字段 | 取值 | 缺省 | 说明 |
-|------|------|------|------|
+| --- | --- | --- | --- |
 | `rollout.strategy` | `canary` \| `all` | `all` | canary=分批灰度 |
 | `rollout.percentage` | int 1-100 | 50 | 首批台数 = `ceil(N × percentage%)`，至少 1 台、至多 N |
 
@@ -121,14 +121,36 @@ curl -X POST -H "Authorization: Bearer <JWT>" \
 
 响应额外携带 `rollout: { batchId, strategy, canaryIds, promotedIds }`。
 
-## 4. 容量与隔离的进阶手段
+## 4. 容量、隔离与优雅排空
 
 | 手段 | 配置位置 | 效果 |
-|------|---------|------|
+| --- | --- | --- |
 | 任务 pinning | 任务表单 `executorId` | 指定任务只跑某台（绕过 tags/runtime 过滤） |
 | 广播执行 | 任务 `executeMode=broadcast` | 所有匹配执行器各跑一份（与 pinning 互斥） |
 | tags/group 路由 | 执行器 `tags`（`PATCH /executors/:id`） | 任务按标签路由到特定执行器池 |
 | 并发热更新 | 执行器心跳 `maxConcurrentTasks` | 不重启调整单台容量 |
+| 优雅排空（Drain） | 执行器 `POST /api/drain` | 节点维护/缩容前停止接新任务并等待在途任务完成（Node / Python 执行器双端对等） |
+
+### 维护前优雅排空（`POST /api/drain`）
+
+在宿主机维护、执行器升级或节点下线前，先向目标执行器发送排空请求（携带执行器 Bearer 令牌），使该节点停止拉取或承接新任务并等待在途执行自然结束：
+
+```bash
+# 进入排空状态，并最多同步等待 60 秒直到在途任务归零（timeoutMs 上限 300000 ms）
+curl -X POST -H "Authorization: Bearer <EXECUTOR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"timeoutMs": 60000}' \
+  http://<executor-host>:8002/api/drain
+```
+
+返回 `{ "draining": true, "activeJobs": 0, "drainedAt": "..." }` 表示已排空（若超时仍有任务在跑，额外返回 `"timedOut": true`）。如维护取消且节点尚未进入永久停机窗口，可随时取消排空恢复接单（永久停机窗口返回 `409`）：
+
+```bash
+curl -X POST -H "Authorization: Bearer <EXECUTOR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"cancel": true}' \
+  http://<executor-host>:8002/api/drain
+```
 
 ## 5. 下一步
 

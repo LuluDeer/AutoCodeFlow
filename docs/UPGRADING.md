@@ -1,16 +1,17 @@
-# 升级指南：v1.15.0 → v2.0.0，以及 v2.0.0 → v2.3.0（均已发布）
+# 升级指南：v1.15.0 → v2.0.0 → v2.3.0 → v2.8.0（均已发布）
 
-> **受众**：正在执行版本升级的自托管运维 · **状态**：稳定 · **最后核对**：2026-11-22
-> **读者**：自托管运维。本文覆盖两段路，按需取用：
+> **受众**：正在执行版本升级的自托管运维 · **状态**：稳定 · **最后核对**：2026-12-28
+> **读者**：自托管运维。本文覆盖三段升级路径，按需取用：
 > - **① v1.15.0（上一稳定线）→ v2.0.0（2026-10-30 已发布）**——**必须做**，含 15 个迁移与 3 条破坏性改动（§0–§8）；
-> - **② v2.0.0 → v2.3.0（2026-11-22 已发布）**——累计 20 个新迁移（`0082`–`0102`，全库共 **146 个迁移**），含 SSRF 出站闸收紧（§10–§13）、令牌派生轮换（§14）、Agent 工具调用审批键重写（§15，迁移 `0100`）以及 TTFV 漏斗与北极星体系（迁移 `0101`/`0102`，详见 [北极星/TTFV 生产启用 runbook](plan/north-star-enablement.md)）；桌面端最新为 **`desktop-v1.12.1`**。§9 保留截至 `0093` 的阶段快照以便对照。
+> - **② v2.0.0 → v2.3.0（2026-11-22 已发布）**——累计 20 个新迁移（`0082`–`0102`，全库共 **146 个迁移**），含 SSRF 出站闸收紧（§10–§13）、令牌派生轮换（§14）、Agent 工具调用审批键重写（§15，迁移 `0100`）以及 TTFV 漏斗与北极星体系（迁移 `0101`/`0102`，详见 [北极星/TTFV 生产启用 runbook](plan/north-star-enablement.md)）；§9 保留截至 `0093` 的阶段快照以便对照；
+> - **③ v2.3.0 → v2.8.0（2026-12-28 核对）**——全库迁移增至 **391 个**（末迁移 `1790000000452-AddAutomationRules`），桌面端最新 **`desktop-v1.12.5`**；含 JWT 有效期硬上限、私服强口令拦截、Prometheus 抓取令牌、职责分离自批阻断、执行日志读面隔离与 API Key `task:logs` 权限收紧（§16–§17）。
 >
-> **当前发布基线（2026-11-22 核对）**：
-> - `version.txt` = `2.3.0`；`release-please-manifest.json` 的 `"."` = `2.3.0`；最新平台 tag = `v2.3.0`（2026-11-22）；桌面最新 tag = `desktop-v1.12.1`（2026-11-23）。
+> **当前发布基线（2026-12-28 核对）**：
+> - `version.txt` = `2.8.0`；`release-please-manifest.json` 的 `"."` = `2.8.0`；平台版本基线 = `v2.8.0`；桌面最新 tag = `desktop-v1.12.5`；迁移总数 = **391**（末迁移 `1790000000452-AddAutomationRules`）。
 > - **历史核实基线（保留可追溯）**：v2.0.0 阶段（2026-11-05，commit `907879f0`）：`main` = `3159ad86`（v2.0.0 之后 31 个提交）；`develop` = `e3cb0797`（领先 main 45 个提交，main 无独有提交）；v2.0.0 tag commit `4da13ab3`（2026-10-30 04:44 +0800）；当时桌面 tag `desktop-v1.10.2`。
-> - **覆盖范围**：v1.15.0 → v2.0.0 的迁移矩阵（§0–§8）、v2.0.0 → v2.3.0 增量与破坏性变更（§9–§15）。**不覆盖** v1.15.0 之前的历史版本。
+> - **覆盖范围**：v1.15.0 → v2.0.0 的迁移矩阵（§0–§8）、v2.0.0 → v2.3.0 增量与破坏性变更（§9–§15）、v2.3.0 → v2.8.0 增量与安全收紧（§16–§17）。**不覆盖** v1.15.0 之前的历史版本。
 > - 本文所有命令/路径/env 键均可在仓库内核对；锚点写成 `file:line`，合并后行号可能漂移，**以符号名/文件名兜底**。
-> - v2.0.0 与 v2.3.0 的破坏性改动**均已随版本发布**；§6.4 保留可直接复制的验收命令。
+> - v2.0.0、v2.3.0 与 v2.8.0 的破坏性改动**均已随版本发布**；§6.4 保留可直接复制的验收命令。
 
 ## 0. 一页纸结论
 
@@ -825,9 +826,9 @@ SELECT count(*) AS blocking_rows FROM agent_tool_calls
 WHERE "approvalId" COLLATE "C" !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 ```
 
-## 16. 【行为变更】API Key 读取执行日志需 `task:logs`（R283 / E-01）
+## 16. 【行为变更】API Key 读取执行日志需 `task:logs`
 
-> **状态**：随下一版本发布。**无需迁移**，无 schema 变更；仅 API-Key 认证层收紧。
+> **状态**：**已发布**（随 `v2.8.0` 线生效）。**无需迁移**，无 schema 变更；仅 API-Key 认证层收紧。
 
 自该版本起，使用 API Key（`Authorization: Bearer acf_…`）读取执行日志的三条路径必须显式携带扩展域 `task:logs`：
 
@@ -856,3 +857,56 @@ curl -i http://localhost:3105/api/tasks/<taskId>/executions/<execId>/logs \
 ```
 
 **回滚**：仅代码回退（`git revert` 对应 commit）即可恢复旧行为；无数据库迁移需要回退。若临时无法换发 Key，可先用 `manage` Key 或用户 JWT 读取日志。
+
+## 17. v2.3.0 → v2.8.0 增量升级与安全收紧指南（2026-12-28 核对）
+
+本段覆盖自 `v2.3.0` 演进至 **`v2.8.0`** 的全部运维与安全变化。全库迁移由 `146` 增至 **`391` 个**（末迁移 `1790000000452-AddAutomationRules`），桌面客户端最新为 **`desktop-v1.12.5`**。
+
+### 17.1 破坏性 / 行为收紧项（升级前必核）
+
+| 变更项 | 新版本行为 | 升级动作 |
+|---|---|---|
+| `JWT_EXPIRES_IN` 上限 | 默认 **`15m`**，启动期硬上限 **`24h`（`1d`）**（`parseJwtExpiresIn`）。旧配置如 `7d` 或 `60d` 会在生产环境启动期直接被拒绝并退出（非生产环境非法值回退默认 `15m`，不阻塞本地开发） | 检查 `.env` 中 `JWT_EXPIRES_IN`，删去或改回 `<= 24h`（推荐保持默认 `15m`，靠 refresh token 轮换续期） |
+| `REGISTRY_PASS` 必填与弱口令拦截 | `registry-pypi` 启动期 fail-closed：空口令、默认组合 `autoflow/autoflow123` 以及常见弱口令/示例占位符均拒绝启动（仅本地开发可用 `ALLOW_DEFAULT_CREDS=1` 豁免空口令/内置默认对；已命中的弱口令/占位符不受该逃生阀覆盖） | 升级前在 `.env` 设置高强度随机 `REGISTRY_PASS`，并同步到依赖私服的执行器环境 |
+| `METRICS_SCRAPER_TOKEN`（monitoring profile） | 启用 `--profile monitoring` 时，`admin-api` 与 `prometheus` 服务需通过 `.env` 注入同源 `METRICS_SCRAPER_TOKEN`；`MetricsScraperAuthGuard` 以恒时比较（`timingSafeEqual`）校验 `Authorization: Bearer` 且**仅放行 `GET /api/metrics`** 文本端点 | 在 `.env` 生成并配置随机 `METRICS_SCRAPER_TOKEN`；未配置时 `/api/metrics` 回落普通 JWT 校验 |
+| `SOD_SELF_APPROVAL` | 取值 `enforce` / `warn`，默认 **`enforce`**（职责分离：禁止申请人自批自己提交的高风险请求） | 生产保持 `enforce`；如需临时灰度观察可设 `warn`（仅告警不阻断） |
+| `TASK_LOG_READ_SCOPE` 与 `TASK_LOG_READ_SCOPE_SUNSET` | 执行日志读面主体归属收紧：默认 `compat`（记录跨主体读取指标 `autoflow_task_log_cross_subject_read_total` 与 warn），切为 `owner` 后仅 ADMIN / 任务属主 / 项目 editor 及以上可读；配置 `TASK_LOG_READ_SCOPE_SUNSET` 后若到期仍停留在 `compat`，启动期打 `logger.error` 并置 `autoflow_task_log_read_scope_sunset_expired=1` | 先在 `compat` 档观察跨主体指标收敛，再在 `SUNSET` 到期前切至 `owner`；API Key 读日志同步按 §16 换发含 `task:logs` 的 Key |
+| 执行器默认日志格式 `LOG_FORMAT` | 根 `docker-compose.yml` 为 `executor-node` 与 `executor-python` 默认注入 `LOG_FORMAT=${LOG_FORMAT:-json}`（单行 JSON，适配 Promtail/Loki 提取 `level` 与 `traceId`） | 如旧日志采集依赖纯文本，在 `.env` 显式设置 `LOG_FORMAT=text` 回退 |
+
+### 17.2 新增可选环境变量总览
+
+下列新增键均有合理默认值，存量 `.env` 不补齐也可正常启动；按需启用对应能力时填写：
+
+| 分组 | 变量名 | 默认值 | 说明 |
+|---|---|---|---|
+| Redis 高可用 | `REDIS_SENTINEL_HOSTS` / `REDIS_SENTINEL_NAME` / `REDIS_CLUSTER_NODES` | 空 / `mymaster` / 空 | 建连优先级：`REDIS_CLUSTER_NODES > REDIS_SENTINEL_HOSTS > REDIS_HOST/PORT`，支持逗号分隔 `host:port` 列表 |
+| Agent 子代理 | `AGENT_SUBAGENT_MAX_CONCURRENT` / `AGENT_SUBAGENT_TIMEOUT_MS` | `5` / `900000` | 单会话并发子代理上限与超时毫秒数 |
+| 数字员工主动触达 | `EMPLOYEE_PROACTIVE_ENABLED` / `EMPLOYEE_PROACTIVE_WINDOW_HOURS` / `EMPLOYEE_PROACTIVE_MAX_PER_WINDOW` / `EMPLOYEE_PROACTIVE_URGENT_BYPASS` | `true` / `24` / `1` / `false` | 控制数字员工主动触达频控窗口、每窗上限与紧急旁路 |
+| OTLP 导出生产化 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` / `OTEL_EXPORTER_OTLP_COMPRESSION` / `OTEL_EXPORTER_OTLP_TIMEOUT_MS` | 空 / 空 / 空（按 `none` 处理） / `10000`（SDK 默认） | `OTEL_ENABLED=true` 时启用 OTLP/HTTP 导出与认证头（绝不入日志）；导出压缩可选 `none` / `gzip`，单次导出超时可自定义 |
+| OTLP TLS/mTLS 与停机上限 | `OTEL_EXPORTER_OTLP_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_KEY` / `OTEL_SHUTDOWN_TIMEOUT_MS` | 空 / 空 / 空 / `5000` | 仅 `https://` endpoint 生效的自定义 CA 与 mTLS 双向认证（证书/私钥须成对，文件异常仅告警不阻断启动）；forceFlush/shutdown 各自超时上限 |
+| 执行器观测与防护 | `EXECUTOR_METRICS_AUTH` / `EXECUTOR_METRICS_TOKEN` | `required` / 空 | 执行器 `GET /metrics` 鉴权策略（默认 fail-closed，`EXECUTOR_METRICS_TOKEN` 仅限抓取 `/metrics`） |
+| 执行器磁盘与出站 | `EXECUTOR_ARTIFACT_MIN_FREE_DISK_BYTES` / `EXECUTOR_EGRESS_ALLOW_HOSTS` | 内置阈值 / 空 | 产物落盘与运行态遥测最小可用磁盘保护阈值；出站探针与策略允许主机/通配符白名单 |
+
+### 17.3 执行器协议与双端升级建议
+
+- **协议演进至 `protocolVersion=9`**：心跳载荷支持可选的 `taskSandbox` 三态上报（`bwrap` / `none` / 未上报），使控制面可观测每台执行器的实际沙箱姿态；`supportedMinProtocolVersion` 仍保持 **`1`**，存量老执行器照常注册与接单，不会因协议号被拒。
+- **双端执行器与桌面端**：Node / Python 执行器已同步提供 `GET /metrics`（`acf_executor_*`）、`GET /api/diagnostics`、`GET /api/telemetry/runtime`、`POST /api/drain`、`GET /api/config/effective`、`POST /api/gc-workdir`、`POST /api/probe-egress`、`POST /api/sandbox/self-test` 等 Day-2 端点。桌面客户端建议升至 **`desktop-v1.12.5`**（不支持自动降级，失败回退仍按 [deployment.md](deployment.md) 的「回退：从 Releases 重装上一版」取旧版安装包，例如 `desktop-v1.9.3` 或上一可用版本覆盖安装）。
+
+### 17.4 升级与验收步骤
+
+```bash
+# 1. 核对 .env：确保 JWT_EXPIRES_IN <= 24h、REGISTRY_PASS 为强口令；
+#    若启用 monitoring profile，确保已设置 METRICS_SCRAPER_TOKEN
+grep -E '^(JWT_EXPIRES_IN|REGISTRY_PASS|METRICS_SCRAPER_TOKEN|SOD_SELF_APPROVAL|TASK_LOG_READ_SCOPE)=' .env
+
+# 2. 拉取代码并按「迁移先于服务启动」顺序升级（源码模式或 Docker 模式二选一）
+git fetch --all --tags
+git checkout v2.8.0
+sudo ./deploy.sh --mode source --env production --build --i-know-its-production
+# 或 Docker 模式：按 docs/operations.md「标准升级步骤」先 build + migration:run:prod 再 up -d
+
+# 3. 验收迁移计数与就绪状态
+node scripts/check-migrations.mjs          # 期望：391 个迁移全部唯一且已注册
+node scripts/check-env-drift.mjs           # 期望：exit 0
+curl -fsS http://127.0.0.1:3105/api/health/ready
+```

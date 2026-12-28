@@ -3,7 +3,7 @@
 > **中文** · [English](quickstart.en.md)
 >
 > **受众**：首次试用 AutoCodeFlow，或要通过 CLI / MCP 连接已有服务的开发者。
-> **状态**：稳定 · **最后更新**：2026-12-26
+> **状态**：稳定 · **最后核对**：2026-12-28
 
 第一次试用？在本机启动演示环境，查看一次成功执行、一次**预期失败**和一次从模板创建的任务。全程不需要 AI 密钥。已有服务可直接跳到 [CLI / MCP](#一行接入cli--mcp)；要修改源码或部署到服务器，请看[开发指南](development.md)或[部署指南](deployment.md)。
 
@@ -109,7 +109,7 @@ read -rp 'Execution ID: ' exec_id
 acf task logs "$exec_id" --tail 200
 ```
 
-创建新任务可用 `acf task create --file` 或 `--body`。先对照[示例库](../examples/README.md)配置脚本入口和参数；更多选项见 [CLI 手册](../packages/acf-cli/README.md)。
+创建新任务可用 `acf task create --file` 或 `--body`。当前 CLI 已覆盖 **38 个命令域、145+ 子命令**（161 个可执行叶子命令，涵盖任务、执行器、审批、LLM 网关、运维排障与数字员工等）。先对照[示例库](../examples/README.md)配置脚本入口和参数；完整选项与命令地图见 [CLI 手册](../packages/acf-cli/README.md)与 [CLI 命令地图](atlas/05-interfaces/cli.md)。
 
 ### MCP 接入（`autocodeflow-mcp-server`）
 
@@ -131,7 +131,7 @@ acf task logs "$exec_id" --tail 200
 }
 ```
 
-客户端重启后，调用 `list_tasks` 检查连接。未设置 `AUTOCODEFLOW_API_KEY` 时必须提供 `AUTOCODEFLOW_API_TOKEN`；JWT 模式可另配 `AUTOCODEFLOW_API_REFRESH_TOKEN`。只读模式拒绝写操作。完整配置和访问策略见 [MCP 手册](../packages/mcp-server/README.md)。
+客户端重启后，调用 `list_tasks` 检查连接。当前 MCP Server 提供 **100 个工具**（覆盖 27 个域，外加 5 个只读 Resources 与 7 个内置 Prompts），支持通过 `tool_search` 按需发现工具；未设置 `AUTOCODEFLOW_API_KEY` 时必须提供 `AUTOCODEFLOW_API_TOKEN`（JWT 模式可另配 `AUTOCODEFLOW_API_REFRESH_TOKEN`）。只读模式（`AUTOCODEFLOW_MCP_READONLY=1`）拒绝全部写操作，高影响/破坏性工具默认关闭并需显式配置白名单。完整配置和访问策略见 [MCP 手册](../packages/mcp-server/README.md)与 [MCP 工具地图](atlas/05-interfaces/mcp-tools.md)。
 
 | 要做什么 | 只读工具 |
 |---|---|

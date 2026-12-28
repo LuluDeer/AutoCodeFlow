@@ -1,7 +1,7 @@
 # 开发指南
 
 > **受众**：在本地开发、调试或提交 PR 的贡献者。
-> **状态**：稳定 · **最后更新**：2026-12-26
+> **状态**：稳定 · **最后核对**：2026-12-28
 > 只改文档可直接看[验证命令](#验证测试与质量门)；调试服务从[本地启动](#本地开发环境启动)开始。只想体验产品请用[隔离演示栈](quickstart.md)。
 
 ## 环境要求
@@ -13,7 +13,7 @@
 | Bash + Make | Linux / macOS 等环境 | 以下命令从仓库根目录运行；[dev.sh](../dev.sh) 的 `start` 直接转到 `make dev` |
 | Docker + Docker Compose | 推荐 Compose `>=2.24.3` | 本地开发只用容器运行 PostgreSQL 和 Redis；只改文档不需要 Docker |
 
-> **独立安装模型（禁止根目录 hoisting）**：仓库使用 npm（非 pnpm），根 `package.json` 仅作为统一命令入口，不承载任何运行或开发依赖，也不启用 workspace 提升（由 `scripts/check-no-hoisting.mjs` 守卫）。依赖必须在各应用/包目录独立安装。
+> **独立安装模型（禁止根目录 hoisting）与 TypeScript 版本共存**：仓库使用 npm（非 pnpm），根 `package.json` 仅作为统一命令入口，不承载任何运行或开发依赖，也不启用 workspace 提升（由 `scripts/check-no-hoisting.mjs` 守卫）。依赖必须在各应用/包目录独立安装。受 `@nestjs/schematics` peer 约束，`apps/admin-api` 锁定 **TypeScript 6（`^6.0.3`）**（由 `npm run check:admin-api-lock-consistency` / `scripts/check-admin-api-lock-consistency.mjs` 守护 manifest 与 lockfile 逐字一致），其余 JS/TS 应用与包维持 **TypeScript 5.9.x（`^5.9.3`）** 共存；执行类型检查时请使用各包独立 `tsc` 或根 `make typecheck`，切勿将 `admin-api` 降回 5.9 或跨包混用编译器。
 
 ---
 
@@ -160,6 +160,9 @@ make db-migrate                               # 应用待运行迁移
 | 需要按 Git 变更找关联测试 | `npm run test:quick` | API、Web、Node 执行器、CLI、MCP、Node SDK 的 Jest / Vitest 变更模式，允许零命中；不含桌面端和 Python |
 | 单个应用 | `npm run test:api`、`npm run test:web`、`npm run test:node`、`npm run test:python` 或 `npm run test:desktop` | 仅运行所选套件。桌面端命令串联主进程与渲染层自测，不是 Electron 真机验收 |
 | 站点页面 | `npm run check:docs-site-sync`，再 `npm run build:docs-site` | 校验与源文档的一致性，再构建 VitePress 站点；构建前需在 `packages/docs-site` 安装依赖 |
+| 前端视觉与布局验收 | `make ui-audit-selftest`、`make ui-audit`、`make ui-audit-diff BASE=<旧 json>` | 25 维确定性几何/遮挡/排版探针（`scripts/ui-audit/run-ui-audit.mjs`、`scripts/ui-audit/probe.selftest.mjs`、`scripts/ui-audit/compare-audits.mjs`），覆盖 `admin-web` 与 `executor-desktop`，产出叠层标注图与报告；支持 `TARGET=`/`PAGES=`/`FAIL_ON=err`/`EXTENDED=1`/`INTERACTIONS=1`/`LOCALE=en`/`DATA=stress`/`NARROW=1`/`SCROLL_SWEEP=1` |
+| `admin-web` i18n 单元清单 | `make i18n-units` / `make check-i18n-units` | 重新生成与校验 `apps/admin-web` 的 `units.generated.ts`（`apps/admin-web/scripts/gen-i18n-units.mjs`），防止语言包文件与单元清单漂移 |
+| 中文自然语言代码检索 | `make sem Q="<需求>" EN="<keywords>"`、`make sem-sync`、`make sem-index` | 基于本地 Embedding 服务与 `.codegraph/codegraph.db` 符号索引的中文语义检索（`scripts/sem-search.py`）；改完代码后跑 `make sem-sync` 同步 CodeGraph 与语义索引 |
 
 `make install` 不含 `pytest`。首次运行 Python 执行器单测前，在其虚拟环境补装[开发依赖](../apps/executor-python/requirements-dev.txt)：
 

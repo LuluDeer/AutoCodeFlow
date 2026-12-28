@@ -1,7 +1,7 @@
 # 部署指南
 
-> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-22
-> **入口与部署步骤更新**：2026-12-26。只想试用请看[快速上手](quickstart.md)；已有实例请按[升级指南](#升级指南)操作，不要覆盖现有 `.env`。
+> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-28
+> **入口与部署步骤更新**：2026-12-28。只想试用请看[快速上手](quickstart.md)；已有实例请按[升级指南](#升级指南)操作，不要覆盖现有 `.env`。
 
 | 目标 | 从这里开始 | 部署前确认 |
 |---|---|---|
@@ -194,6 +194,16 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | 变量名 | 示例值 | 说明 |
 |--------|--------|------|
 | `JWT_SECRET` / `JWT_REFRESH_SECRET` | 分别生成 | JWT 签名与刷新密钥，不要复用 |
+| `JWT_EXPIRES_IN` | `15m` | Access JWT 有效期：默认 `15m`，启动期硬上限 **`24h`（`1d`）**（`parseJwtExpiresIn`），配置超限（如旧 `7d`）将拒绝启动 |
+| `METRICS_SCRAPER_TOKEN` | 随机生成 | Prometheus 抓取 `/api/metrics` 的专用静态令牌（恒时比较，仅授予 `GET /api/metrics` 文本端点，不授予其他 JSON 接口）；启用 `--profile monitoring` 时必填并注入同源凭据 |
+| `SOD_SELF_APPROVAL` | `enforce` | 职责分离自批阻断：`enforce`（默认，阻断申请人自批）或 `warn`（仅告警观测） |
+| `AGENT_SUBAGENT_MAX_CONCURRENT` / `AGENT_SUBAGENT_TIMEOUT_MS` | `5` / `900000` | Agent 单会话并发子代理上限与超时毫秒数 |
+| `EMPLOYEE_PROACTIVE_ENABLED` / `EMPLOYEE_PROACTIVE_WINDOW_HOURS` / `EMPLOYEE_PROACTIVE_MAX_PER_WINDOW` / `EMPLOYEE_PROACTIVE_URGENT_BYPASS` | `true` / `24` / `1` / `false` | 数字员工主动触达开关、频控窗口（小时）、每窗最大次数与紧急旁路开关 |
+| `REDIS_SENTINEL_HOSTS` / `REDIS_SENTINEL_NAME` / `REDIS_CLUSTER_NODES` | 空 / `mymaster` / 空 | Redis 高可用拓扑配置（逗号分隔 `host:port`）；建连优先级 `REDIS_CLUSTER_NODES > REDIS_SENTINEL_HOSTS > REDIS_HOST/PORT` |
+| `EXECUTOR_METRICS_AUTH` / `EXECUTOR_METRICS_TOKEN` | `required` / 空 | 双端执行器 `GET /metrics`（`acf_executor_*`）鉴权策略：默认 `required`（fail-closed）；`EXECUTOR_METRICS_TOKEN` 为最小权限专用抓取令牌，仅限 `/metrics` |
+| `EXECUTOR_EGRESS_ALLOW_HOSTS` | 空 | 执行器出站主机/通配符白名单（逗号分隔，如 `api.github.com,*.npmjs.org`），供出站策略与 `/api/probe-egress` 使用 |
+| `EXECUTOR_ARTIFACT_MIN_FREE_DISK_BYTES` | 内置阈值 | 执行器产物收集与 `/api/telemetry/runtime` 最小可用磁盘保护阈值（字节） |
+| `LOG_FORMAT` | `json`（Compose 执行器） | 执行器日志输出格式：Compose 默认 `${LOG_FORMAT:-json}`（单行 JSON 供 Promtail/Loki 提取）；裸机/桌面默认 `text`，可显式设 `text` 回退 |
 | `DB_HOST` | `postgres` | PostgreSQL 主机名 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
 | `DB_DATABASE` | `autoflow` | 数据库名称 |
@@ -1003,7 +1013,9 @@ docker compose --profile monitoring up -d
 ```
 
 - **指标**：Prometheus 自动抓取 postgres / redis / admin-api（`/api/metrics`，
-  prom-client 内置，R7 默认开启）；Grafana 已预置 Prometheus+Loki 数据源。
+  prom-client 内置）；启用 `monitoring` profile 前请在 `.env` 配置随机
+  `METRICS_SCRAPER_TOKEN`（Compose 会自动同步给 `admin-api` 与 Prometheus 的
+  `credentials_file`，经恒时比较仅放行 `GET /api/metrics`）；Grafana 已预置 Prometheus+Loki 数据源。
 - **告警进平台通知渠道**（OBS-02，已接线）：`Alertmanager → alertmanager-hmac-proxy
   → POST /api/alerts/webhook → 企业微信/钉钉/Slack/邮件`。启用只需两步：
 
@@ -1038,6 +1050,26 @@ docker compose --profile monitoring up -d
 ## 升级指南
 
 先读[跨版本注意事项](UPGRADING.md)，再按[运维手册的升级流程](operations.md#升级-runbook)执行：备份并核对恢复条件 → 选定目标版本并核对配置 → 构建目标镜像 → 用目标镜像迁移 → 启动新服务 → 验证就绪与业务任务。**迁移失败时停止切换**，不要在旧容器里补跑新版本的迁移。
+
+### 上线预检与执行器滚动升级建议
+
+完成控制面与执行器部署或版本升级时，建议结合双端执行器（Node `:8002` / Python `:8001`）内置的 Day-2 端点做上线预检与零中断排空：
+
+```bash
+# 1. 上线前预检：运行态快照、运行时遥测、沙箱自检与出站策略探针
+curl -fsS -H "Authorization: Bearer $EXECUTOR_SECRET" http://127.0.0.1:8002/api/diagnostics
+curl -fsS -H "Authorization: Bearer $EXECUTOR_SECRET" http://127.0.0.1:8002/api/telemetry/runtime
+curl -fsS -X POST -H "Authorization: Bearer $EXECUTOR_SECRET" http://127.0.0.1:8002/api/sandbox/self-test
+curl -fsS -X POST -H "Authorization: Bearer $EXECUTOR_SECRET" -H "Content-Type: application/json" \
+  -d '{"dryRunPolicyOnly":true,"urls":["https://api.github.com"]}' http://127.0.0.1:8002/api/probe-egress
+
+# 2. 滚动升级单台执行器前：先排空在途任务，确认 activeJobs 归零后再重启/替换容器或进程
+curl -fsS -X POST -H "Authorization: Bearer $EXECUTOR_SECRET" -H "Content-Type: application/json" \
+  -d '{"timeoutMs":30000}' http://127.0.0.1:8002/api/drain
+```
+
+- 启用 `docker-compose.secure.yml`（`TASK_SANDBOX=bwrap`）时，务必确认 `/api/sandbox/self-test` 全项通过后再承接业务流量；
+- 多执行器节点滚动升级应逐台执行 `/api/drain` → 重建启动 → `/api/diagnostics` 验收，同时通过 `GET /api/executors/capacity/health` 确认集群剩余容量充足且无 SPOF 任务受阻。
 
 ## 常见问题排查
 
@@ -1203,7 +1235,7 @@ git tag desktop-v<version> → push tag → release-desktop.yml
 
 ### 桌面端安装包发布（DSK-06）
 
-**当前姿态：已通过独立 workflow `release-desktop.yml` 自动发布至 GitHub Releases。**
+**当前姿态：已通过独立 workflow `release-desktop.yml` 自动发布至 GitHub Releases**（当前桌面最新发版线为 **`desktop-v1.12.5`**）。
 
 推送 `desktop-v<version>` tag 后，`release-desktop.yml` 会执行：
 
@@ -1613,7 +1645,7 @@ docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --scale admi
 
 ```bash
 # 1. 执行器侧：启动时设 EXECUTOR_PULL_MODE=true（executor-node / executor-python 同名变量）
-#    重启后重注册自动上报 dispatchMode=pull + protocolVersion=2，管理台执行器列表可见
+#    重启后重注册自动上报 dispatchMode=pull + protocolVersion（>=2 即可启用控制面 pull，当前最新为 9），管理台执行器列表可见
 # 2. 中心端（可选调参，默认即工作）：
 #    EXECUTOR_PULL_WAIT_MS=25000   # 长轮询等待窗口，须 < 反代 60s 读超时
 #    EXECUTOR_PULL_TTL_MS=900000   # 任务载荷过期丢弃阈值（15min）

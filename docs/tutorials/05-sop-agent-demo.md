@@ -1,9 +1,9 @@
 # 教程 05 · SOP 生态演示：从种子到 Agent 执行
 
-> **受众**：想看 SOP 起草→执行→复核全链路与 GUI 演示的进阶用户 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：想看 SOP 起草→执行→复核全链路与 GUI 演示的进阶用户 · **状态**：稳定 · **最后核对**：2026-12-28
 > 目标：跑通「SOP 起草 → 发布 → 版本 → 指派 → 执行 → 平台复核」的完整链路，
 > 并在 Linux X11 会话里演示 GUI 能力域。内容面全程 ≤ 15 分钟、零配置；
-> 执行面（§4 起）需要 Agent 执行器在线，前置单独列出。
+> 执行面（§3 起）需要 Agent 执行器在线，前置单独列出。
 > 前提：已按[快速上手](../quickstart.md)启动全栈，并跑过一次种子：
 >
 > ```bash
@@ -38,7 +38,7 @@ front-matter 是 SOP 的机器契约（严格校验、未知键拒绝）：
 |------|--------|--------|
 | `demo-sop-portal-morning-check` | browser | 域名白名单 + 澄清回问给中台 Agent |
 | `demo-sop-incident-log-archiver` | filesystem | 与 `demo-fragile` 失败样本联动的叙事 |
-| `demo-sop-gui-x11-hello` | gui | Linux X11/Xvfb 会话的 GUI 动作（§5） |
+| `demo-sop-gui-x11-hello` | gui | Linux X11/Xvfb 会话的 GUI 动作（§4） |
 
 ## 1. 看懂 SOP 管理面（零配置，≤ 5 分钟）
 

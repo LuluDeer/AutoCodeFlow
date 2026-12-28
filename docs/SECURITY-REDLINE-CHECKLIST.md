@@ -1,6 +1,6 @@
-# 安全红线路径回归清单（QA-09）
+# 安全红线路径回归清单
 
-> **受众**：做安全红线回归的测试者与评审 · **状态**：稳定 · **最后核对**：2026-11-02
+> **受众**：做安全红线回归的测试者与评审 · **状态**：稳定 · **最后核对**：2026-12-28
 
 > 目的：把十五轮安全审计（R1-R19 / S1-S16 / DR-01~07 / W1-W8 / SEC-01）修掉的每一条"红线路径"固化为**可执行的回归检查**——防止后续重构把同一类口子重新打开。
 > 用法：① 触碰下列任一区域时，PR 必须附对应行的回归证据（测试名或真机断言）；② 每次安全专项复审以本清单为底册核对。
@@ -84,14 +84,50 @@
 
 ## 七、待办缺口（复审中识别、尚未闭环）
 
-- ~~SEC-NEW-1：desktop executorToken 明文落盘 → safeStorage 加密~~（已闭环：SEC-NEW-1/8fe9fe1 + BUG-12/49a75bb，对账见 docs/archive/audits/sec-01-review-report.md §三.5，SEC-01 v2 2026-09-10 五模块全「已确认/已排除」收口）。
-- registry-npm `someProp` 死键清理 + API JWT 60d 缩短评估（BUG-16 注记，SEC-01 v2 承接未决；死键防漂移已由 scripts/registry-npm-config.selftest.mjs 静态断言守卫，但断言未覆盖死键本身）。
+- ~~SEC-NEW-1：desktop executorToken 明文落盘 → safeStorage 加密~~（已闭环：对账见 `docs/archive/audits/sec-01-review-report.md` §三.5）。
+- ~~API JWT 60d 有效期缩短评估~~（**已闭环**：`JWT_EXPIRES_IN` 默认已缩短至 **`15m`**，并在启动期通过 `parseJwtExpiresIn` 施加硬上限 **`24h`（`1d`）**，超限配置如 `7d`/`60d` 启动即拒绝，见 `apps/admin-api/src/config/configuration.ts`）。
+- registry-npm `someProp` 死键清理（死键防漂移已由 `scripts/registry-npm-config.selftest.mjs` 静态断言守卫，但断言未覆盖死键本身）。
 - minio 链 3 moderate（上游未发版）——豁免归档，复查每轮 npm-audit job。
-- ~~N-SEC01-v2-1：acf-cli 双 token 明文落盘（P3，与 A-7 凭据链相关）~~（已闭环：config.ts 落盘文件 chmod 0600 + 存量 0644 自动收紧 + 环境变量注入面文档化，见 commit 与 packages/acf-cli/src/__tests__/config-security.test.ts；明文现状为纯 Node 无 keyring 的平台固有下限，加密落盘留 keytar 依赖评估）。
-- SEC-01 v2 新发现待裁定：N-SEC01-v2-2 desktop Linux 更新链无签名校验（Info，平台固有姿态）。
+- ~~N-SEC01-v2-1：acf-cli 双 token 明文落盘（P3，与 A-7 凭据链相关）~~（已闭环：`config.ts` 落盘文件 `chmod 0600` + 存量 `0644` 自动收紧 + 环境变量注入面文档化，见 `packages/acf-cli/src/__tests__/config-security.test.ts`；明文现状为纯 Node 无 keyring 的平台固有下限，加密落盘留 keytar 依赖评估）。
+- desktop Linux 更新链无签名校验（Info，平台固有姿态；以按平台拆分的 `SHA256SUMS-*.txt` 清单核验完整性）。
 
-## 八、e2e 覆盖与人工专项分界（P0-1 收尾注记，2026-09-09）
+## 八、e2e 覆盖与人工专项分界（2026-09-09 基线）
 
 - 已 e2e 套件化：legacy `apps/admin-web/e2e/legacy/e2e-full.spec.js`（`playwright.e2e.config.js` `testMatch` 圈定 `legacy/`）内 security-redline-ssrf / security-redline-rbac / security-redline-approval 三组 describe，随 CI `e2e-full`（ubuntu，develop push 即跑）与 `e2e-full-windows`（PR/手动/月度）首验；用例数以 spec 内 `test()` 声明为准。断言均为响应码级红线（400/401/403/409），不依赖 UI 渲染。
 - e2e 未覆盖、仍以单测 spec 为锚点的行：A-1~A-7（凭据/回调 token/轮换/登录枚举——需要进程内向量与真密钥，HTTP 黑盒不可达）、B-5/B-6（uploads 静态面/SSE 票据路径白名单——需静态资源与 SSE 客户端语义）、C-1~C-7（注入面——需要构造恶意载荷文件与执行器沙箱观测）、D-3/D-4（下载重定向/渠道优先级——需要假 upstream）、E-1~E-6（可靠性——需要进程内条件 UPDATE 断言与故障注入）、F-1~F-4（观测——需要 prom series 解析）。
-- 人工专项（真机轮）保留项：G 域 approve 后的真机派发闭环（P0-2 真机轮任务）；A-4 install.sh 真机下载链；C-5 clamd 容器联通 + EICAR 实测。
+- 人工专项（真机）保留项：G 域 approve 后的真机派发闭环；A-4 install.sh 真机下载链；C-5 clamd 容器联通 + EICAR 实测。
+
+## 九、执行器安全红线（Node / Python 双端）
+
+| # | 红线路径 | 源码与回归锚点 |
+|---|---|---|
+| H-1 | 双端 `SecretStreamRedactor` 流式日志脱敏：跨 stdout/stderr 分块边界保持重叠窗口，阻断秘密值被分块截断后漏网落盘或透传回调 | `apps/executor-node/src/secret-stream-redactor.ts`、`apps/executor-python/secret_stream_redactor.py` |
+| H-2 | `bwrap` 工作根目录遮蔽不变量：`--ro-bind / /` → `--tmpfs /tmp` → `--tmpfs <workDirRoot>` → `--bind <wd> <wd>` 严格先后次序（防兄弟任务目录互窥与 `/tmp` 覆盖），配套 `POST /api/sandbox/self-test` 非破坏性自检（含符号链接工作目录拒绝与环境清理校验） | `apps/executor-node/src/routes/execute-process-run.ts`、`apps/executor-node/src/routes/egress-sandbox-probe.ts`、`apps/executor-python/routers/egress_sandbox_probe.py` |
+| H-3 | `POST /api/probe-egress` DNS Pinning SSRF 防重绑定 + 凭据零回显：拒绝目标 URL 嵌入凭据、支持企业代理认证而不回显 `userinfo` 或 Basic Auth、实测连接按已校验 IP 钉扎且超时有界 | `apps/executor-node/src/routes/egress-sandbox-probe.ts`、`apps/executor-python/routers/egress_sandbox_probe.py` |
+| H-4 | `POST /api/gc-workdir` 防路径穿越与符号链接不跟随：默认 `dryRun=true`、保护基础设施目录、拒绝符号链接化工作根目录并跳过符号链接化 venvs 根，不跟随符号链接误删宿主机文件 | `apps/executor-node/src/routes/maintenance-ops.ts`、`apps/executor-python/routers/maintenance_ops.py` |
+| H-5 | `GET /metrics` 默认 fail-closed：`EXECUTOR_METRICS_AUTH` 缺省与非法值均按 `required` 强鉴权；专用抓取令牌 `EXECUTOR_METRICS_TOKEN` 严格限定仅放行 `GET /metrics`，绝不授予 `/api/diagnostics` 或 `/api/drain` | `apps/executor-node/src/routes/diagnostics-metrics.ts`、`apps/executor-python/routers/diagnostics_metrics.py` |
+
+## 十、桌面端安全红线（`executor-desktop` v1.12.5）
+
+| # | 红线路径 | 源码与回归锚点 |
+|---|---|---|
+| I-1 | IPC 发送方校验 fail-closed：`ipc-sender-guard`（`createGuardedIpcMain` / `isTrustedSenderUrl`）与 `quick-ask-ipc` 对所有主进程 IPC 通道强制校验发送方来源，阻断非受信页面/iframe 调用 | `apps/executor-desktop/src/main/ipc-sender-guard.ts`、`apps/executor-desktop/src/main/quick-ask-ipc.ts` |
+| I-2 | `git-worktree` 路径包含性与符号链接/junction 逃逸拦截：统一经 `realpathSync.native`（含 Win32 长短路径真实解析）验证工作树严格落在基目录内，阻断符号链接与 Windows junction 越界 | `apps/executor-desktop/src/main/local-agent/git-worktree.ts` |
+| I-3 | 加密备份库（`backup-vault`）：本地配置与状态备份加密落盘并剥离明文密钥，防止备份目录成为凭据旁路 | `apps/executor-desktop/src/main/backup-vault.ts` |
+| I-4 | `QuitGuard` 与 `CrashGuard` 停机收口：退出与未捕获异常时先优雅停止执行器子进程树（带硬超时兜底）且日志路径脱敏，避免孤儿任务进程与路径信息泄露 | `apps/executor-desktop/src/main/quit-guard.ts`、`apps/executor-desktop/src/main/crash-guard.ts` |
+| I-5 | Shell AST 策略引擎与受限 Plan 模式退出：对本地 Agent 命令先做 AST 解析再判定，阻断复合操作符/命令注入绕过；Plan 退出受显式策略闸约束 | `apps/executor-desktop/src/main/local-agent/shell-ast-policy.ts`、`apps/executor-desktop/src/main/local-agent/local-plan-exit.ts` |
+| I-6 | 配置写入白名单策略（`config-write-policy`）：收口渲染层可写配置键边界，阻止越权修改敏感运行参数 | `apps/executor-desktop/src/main/config-write-policy.ts` |
+
+## 十一、控制面与客户端集成安全红线
+
+| # | 红线路径 | 源码与回归锚点 |
+|---|---|---|
+| J-1 | 职责分离自批阻断（`SOD_SELF_APPROVAL`）：默认 `enforce`，禁止申请者审批本人提交的高危审批单 | `apps/admin-api/src/config/configuration.ts` |
+| J-2 | 审批自动放行策略硬不变量：`assertAutoApproveSafetyInvariant` 禁止对高危（dangerous）操作配置自动放行，并配备速率与异常熔断护栏 | `apps/admin-api/src/modules/approval-auto-policy/approval-auto-policy.service.ts` |
+| J-3 | 声明式权限规则高危强制 DENY：系统破坏性命令硬防线先于自定义规则执行、不可被 `allow` 规则覆盖；`POST /api/permission-rules/test` 零副作用只读模拟 | `apps/admin-api/src/modules/permission-rules/permission-rules.service.ts` |
+| J-4 | 出站防火墙与 LLM 网关可逆脱敏：统一拦截违规出站主机/敏感载荷，并对发往公有模型的敏感实体出域前掩码、回包流式还原 | `apps/admin-api/src/modules/guardrails/egress-firewall/egress-firewall.controller.ts`、`apps/admin-api/src/modules/llm-gateway/masking/llm-masking.service.ts` |
+| J-5 | SCIM 2.0 令牌恒时校验：仅接受 `scim_` 前缀，按 SHA-256 摘要查表（`tokenHash` 列 `select: false`）并经 `timingSafeEqual` 比对，软禁用即时失效 | `apps/admin-api/src/modules/scim/guards/scim-token.guard.ts` |
+| J-6 | API Key 执行日志读面与主体隔离：`readonly`/`trigger` Key 必须携带 `task:logs` scope，叠加 `TASK_LOG_READ_SCOPE`（`compat` / `owner`）归属判定与 `SUNSET` 过期监测 | `apps/admin-api/src/modules/task/task.controller.ts`、`apps/admin-api/src/modules/metrics/runtime-metrics.ts` |
+| J-7 | 会话分享脱敏与吊销 410：高熵 `acfsh_` 访问码创建时仅返回一次、SHA-256 存库、读取时校验快照完整性并附 `Cache-Control: no-store`，已吊销或过期统一返回 HTTP `410 Gone` | `apps/admin-api/src/modules/agent/session-shares/agent-session-shares.controller.ts` |
+| J-8 | 全量稳定错误码登记：各域错误码分片统一归口于 `apps/admin-api/src/common/errors/catalog/` 并经 `apps/admin-api/src/common/errors/error-codes.ts` 导出，避免原始异常文本或内部堆栈直接暴露，由 `scripts/check-api-error-format.mjs` 静态守卫 | `apps/admin-api/src/common/errors/error-codes.ts`、`apps/admin-api/src/common/errors/catalog/`、`scripts/check-api-error-format.mjs` |
+| J-9 | CLI 跨源凭据防泄漏与 MCP 路径安全/只读闸：CLI 目标 `--api-url` / `ACF_API_URL` 与已存凭据来源（origin）不一致时拒发已存凭据；MCP 服务端按 `readonly` / `mutating` / `destructive` 三档分级（`AUTOCODEFLOW_MCP_READONLY=1` 强制只读、破坏性工具默认禁用需 `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE` 白名单），并校验参数/资源标识防路径穿越与 `encodeURIComponent` 编码 | `packages/acf-cli/src/client.ts`、`packages/mcp-server/src/access-policy.ts`、`packages/mcp-server/src/resources.ts` |

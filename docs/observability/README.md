@@ -1,22 +1,21 @@
-# AutoCodeFlow 观测性（第十轮）
+# AutoCodeFlow 观测性指南
 
-> **受众**：负责部署/调优监控与告警的运维与 SRE · **状态**：稳定 · **最后核对**：2026-12-22
+> **受众**：负责部署/调优监控与告警的运维与 SRE · **状态**：稳定 · **最后核对**：2026-12-28
 
-admin-api 的 Prometheus 指标（`GET /api/metrics`）配套的 Grafana 面板、告警规则与抓取配置。
+admin-api 的 Prometheus 指标（`GET /api/metrics`）配套的 Grafana 面板、告警规则与抓取配置，以及双端执行器遥测与控制面运行态观测能力。
 
 | 文件 | 内容 |
 | --- | --- |
 | `grafana-dashboard.json` | Grafana dashboard（schemaVersion 39，uid `autoflow-obs-v1`）：调度健康 / 回调认证 / 进程资源 / 容量水位（OBS-05）/ 调度延迟（CORE-06） 五组共 17 个数据面板；compose monitoring profile 已自动 provisioning（§2），面板 PromQL 受 `npm run test:alerts` 同源守卫 |
-| `alerting-rules.yml` | 阅读版 Prometheus rule 文件（6 条启用告警 + 1 条注释预留 ExecutorOffline）：教学/调优思路载体，生效规则以 `config/monitoring/alerts.yml` 为准；受 `test:alerts` 三层对账（存在性 + 指标名 + 语义级：for/severity/expr 空白归一与接线版同名规则逐字一致，2026-10-07 升级） |
-| `README.md` | 本文件：抓取配置、导入/挂载步骤、指标字典、series 核对清单 |
+| `alerting-rules.yml` | 阅读版 Prometheus rule 文件（**24 条**启用告警 + 1 条注释预留 ExecutorOffline）：教学/调优思路载体，生效规则以 `config/monitoring/alerts.yml`（**54 条**规则）为准；受 `test:alerts` 三层对账（存在性 + 指标名 + 语义级：for/severity/expr 空白归一与接线版同名规则逐字一致） |
+| `README.md` | 本文件：抓取配置、导入/挂载步骤、告警 Runbook 锚点、指标字典、执行器遥测与控制面运行态观测 |
 
 指标事实来源（唯一注册处）：
 `apps/admin-api/src/modules/metrics/prometheus-metrics.service.ts`（独立 Registry，
 `collectDefaultMetrics` + 业务 series，逐字清单见第 4 节指标字典与附录 A）；
-SSE 两个 runtime gauge 的声明在同目录 `runtime-metrics.ts`（RUNTIME_GAUGES）。
-端点定义在
-`apps/admin-api/src/modules/metrics/metrics.controller.ts`（类级 `JwtAuthGuard`，
-全局前缀 `api` → 实际路径 `/api/metrics`，默认端口 `PORT=3105`）。
+runtime counter/gauge 声明在同目录 `runtime-metrics.ts`（`RUNTIME_COUNTERS` / `RUNTIME_GAUGES`）。
+端点定义在 `apps/admin-api/src/modules/metrics/metrics.controller.ts`（`@Public()` + 类级
+`MetricsScraperAuthGuard`，全局前缀 `api` → 实际路径 `/api/metrics`，默认端口 `PORT=3105`）。
 
 ## 0. 同期文档索引
 
@@ -34,18 +33,43 @@ SSE 两个 runtime gauge 的声明在同目录 `runtime-metrics.ts`（RUNTIME_GA
 
 ## 1. Prometheus 抓取配置
 
-### 1.1 坑：/api/metrics 需要 Bearer JWT
+### 1.1 抓取鉴权机制与相关开关
 
-`MetricsController` 类级挂 `JwtAuthGuard`，抓取端点**不是**免认证的：Prometheus
-必须带 `Authorization: Bearer <JWT>`。而 access token 默认 TTL 仅
-`JWT_EXPIRES_IN=15m`（`src/config/configuration.ts`），Prometheus 自身不会走
-登录/刷新流程——**直接写死一个 token 的 scrape 配置会在 15 分钟后开始 401**。
+`MetricsController` 挂 `MetricsScraperAuthGuard`（`apps/admin-api/src/modules/metrics/metrics-scraper-auth.guard.ts`），支持两种认证路径：
+
+1. **专用抓取令牌（推荐）**：配置环境变量 `METRICS_SCRAPER_TOKEN` 后，守卫对 `Authorization: Bearer <METRICS_SCRAPER_TOKEN>` 执行恒时比较（`crypto.timingSafeEqual`，长度不等先短路），命中即放行。**最小权限边界**：该令牌**仅授予 `GET /api/metrics` 文本抓取端点**，对其余 `/api/metrics/*` JSON 业务读面（`summary` / `trend` / `executors` / `failures` / `scheduler`）不授予权限，一律回落真实 JWT 校验。
+2. **JWT 回落（未配置 `METRICS_SCRAPER_TOKEN` 时）**：端点退回普通 `JwtAuthGuard`。由于 access token 默认 TTL 仅 `JWT_EXPIRES_IN=15m`（且启动期硬上限 `24h`），**直接写死一个用户 JWT 的 scrape 配置会在令牌过期后开始 401**。
+
 另有两个相关开关：
 
 - `METRICS_PROMETHEUS_ENABLED=false` → 端点返回 404（多实例去重/安全收紧场景）；
 - `METRICS_PROMETHEUS_DEFAULT_METRICS_ENABLED=false` → 关闭进程默认指标（裁剪抓取体积）。
 
-### 1.2 解法 A：反向代理注入静态 Bearer（推荐，改动最小）
+### 1.2 解法 A（首选）：`METRICS_SCRAPER_TOKEN` + `credentials_file`
+
+在根 `.env` 中配置高强度随机串 `METRICS_SCRAPER_TOKEN`（启用 Compose `monitoring` profile 时必填，Compose 会自动将该值写入 Prometheus 容器的 `/etc/prometheus/secrets/metrics-token` 与 `admin-api` 同源比对）：
+
+```yaml
+# config/monitoring/prometheus.yml（Compose monitoring profile 已内置同款配置）
+scrape_configs:
+  - job_name: admin-api
+    metrics_path: /api/metrics
+    scheme: http
+    static_configs:
+      - targets: ["admin-api:3105"]     # 默认 PORT=3105；多副本可用 dns_sd_configs
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/metrics-token
+```
+
+验证抓取：
+
+```bash
+curl -fsS -H "Authorization: Bearer $METRICS_SCRAPER_TOKEN" \
+  http://127.0.0.1:3105/api/metrics | head -n 20
+```
+
+### 1.3 解法 B：反向代理注入静态 Bearer（未配抓取令牌时备用）
 
 Prometheus 抓 nginx（免认证、仅限内网），nginx 注入长期有效的 metrics 专用
 token 后转发 admin-api：
@@ -74,7 +98,7 @@ scrape_configs:
       - targets: ["metrics-proxy.internal:9105"]   # 无鉴权，代理已注入
 ```
 
-### 1.3 解法 B：独立 metrics 用户 + credentials_file 自动刷新
+### 1.4 解法 C：独立 metrics 用户 + `credentials_file` 自动刷新（JWT 备用方案）
 
 给抓取方建一个低权限专用账号（仅可读 metrics），Prometheus 用
 `authorization.credentials_file` 读 token 文件，sidecar 定期刷新文件并触发
@@ -171,11 +195,9 @@ rule_files:
 | `AUTOFLOW_CALLBACK_AUTH_MISUSE` | warning | `v1_binding_mismatch\|missing_token\|bad_address` 合计 > 0.1/s（配置错误类） |
 | `AUTOFLOW_EXECUTOR_OFFLINE` | —（注释预留） | admin-api **无**执行器在线 Prometheus series（状态在 DB `Executor.status/lastHeartbeat`，仅 JSON 端点暴露）；建议走现有 notification 渠道（`apps/admin-api/src/modules/notification`），待未来补 gauge 后启用 |
 
-> **接线版告警规则（可观测性纵深轮）**：compose monitoring profile 实际挂载的规则文件是
+> **接线版告警规则**：compose monitoring profile 实际挂载的规则文件是
 > `config/monitoring/alerts.yml`（prometheus.yml `rule_files: /etc/prometheus/alerts.yml`，
-> job 名 `admin-api`）——在上述 6 条的基础上扩展为 26 条业务级规则集（执行结果失败率/
-> killed 风暴/通知投递/AI 分析连续失败/SSE 槽位/agent 预算与边界拦截/executor 磁盘水位/
-> PG 连接池/Redis 内存 noeviction 防线/配置推送鉴权 + 本节回调认证三条的接线版）。
+> job 名 `admin-api`）——在阅读版 `docs/observability/alerting-rules.yml`（**24 条**规则）的基础上扩展为 **54 条**业务级规则集（覆盖基础可达性、调度活性、执行结果与僵尸收尾门禁、通知投递、AI 分析、SSE 槽位与票据安全、Agent 预算/边界/静默降级、HTTP RED 与 503 容量面、执行器在线与磁盘水位、PG 连接池、Redis 内存 noeviction 防线、配置推送与回调认证、维护 sweep、编排域与健康组件/队列 worker）。
 > 语义差异点：接线版 `AUTOFLOW_SCHEDULER_DOWN` 用 `sum(rate(...)) == 0` 对全体实例求和
 > （tick 仅 leader 递增——本文件的单实例 `rate(...) == 0` 写法在多实例下会把 follower
 > 误报成停摆）；两处规则语义冲突时以接线版为准。运维侧速查表与 runbook 见
@@ -261,10 +283,9 @@ content = labels / annotations 摘要 + startsAt；任一 firing → level=error
 
 - **annotations.runbook_url**：Grafana/Alertmanager 规则的 annotations 惯例
   字段，命中时消息追加 `Runbook: <url>` 段。接线版 `config/monitoring/alerts.yml`
-  的 **31 条规则全部**写有绝对 URL 的 `runbook_url`（锚点见 §3.6）；本目录
-  `alerting-rules.yml` 同时保留旧的相对路径 `runbook:` 与新的 `runbook_url:`
-  ——映射层两个都认（`runbook_url` 优先，`runbook` 为回退），这是 OBS3-06 的
-  兼容面。
+  的 **54 条规则全部**写有绝对 URL 的 `runbook_url`（锚点见 §3.6）；本目录
+  `alerting-rules.yml`（24 条规则）同时保留旧的相对路径 `runbook:` 与新的 `runbook_url:`
+  ——映射层两个都认（`runbook_url` 优先，`runbook` 为回退）。
 - **labels.taskId**：告警 labels 带平台任务 ID 时，端点会查 `tasks.runbook`
   （FEAT-11 字段）并把内容拼接为 `Runbook:` 段——任务级排障知识随告警直达
   值班渠道。查询失败降级为无该段，不阻断外发。
@@ -293,7 +314,7 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 变红，不会再有说明书式的「建议你加一行」。
 
 > **改仓库地址 / 分支名 / 小节标题时要同步两处**：`config/monitoring/alerts.yml`
-> 的 31 处 `runbook_url` 与本节的小节标题（标题即锚点）。守卫只校验「绝对
+> 的 54 处 `runbook_url` 与本节的小节标题（标题即锚点）。守卫只校验「绝对
 > URL + 锚点存在」，域名/分支对不对它看不出来。
 
 下面每条只列**首响**要做的两三步；完整判据与长文排查以规则文件的
@@ -971,8 +992,13 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 ## 4. 指标字典
 
 业务 series（注册于 `prometheus-metrics.service.ts`；均为 per-process 计数，
-进程重启归零；`job`/`instance` label 由 Prometheus 抓取注入，代码不设置）：| series | 类型 | labels | 语义 |
+进程重启归零；`job`/`instance` label 由 Prometheus 抓取注入，代码不设置）：
+
+| series | 类型 | labels | 语义 |
 | --- | --- | --- | --- |
+| `autoflow_http_requests_total` | counter | `method\|route\|status_class` | 控制面 HTTP 请求总量（`route` 为 Express 路由模板，未匹配折为 `unmatched`；`status_class` 为 `2xx` / `3xx` / `4xx` / `5xx` / `5xx-temporary` / `other`，503 独立归 `5xx-temporary`；SSE 长连接不入账） |
+| `autoflow_http_request_duration_ms_{bucket,sum,count}` | counter/hist | `method\|route\|status_class`（`_bucket` 另含 `le`） | 控制面 HTTP 请求耗时手写累积直方图三序列（`_bucket` / `_sum` / `_count`，桶上界 5/10/25/50/100/250/500/1000/2500/5000/+Inf ms）；SSE 长流排除，P99 告警见 §3.6 `http-red` |
+| `autoflow_executors_online` / `autoflow_executors_total` | gauge | — | DB `executors` 表中当前在线数与已注册总数；DB 查询失败时保留上一轮值不置 0 |
 | `autoflow_agent_tokens_total` | counter | `provider\|model\|direction` | Agent 的 **LLM 令牌消耗**（按 provider/model/方向）。**成本对账的唯一数据源**——告警文案里凡涉及成本，都指向本项（不要用别的计数器推算成本，会差 2~3 个数量级）。`direction` 区分入/出。读法：按 provider+model 求和得总量，乘单价得成本。|
 | `autoflow_agent_tool_calls_total` | counter | `tool\|tier\|status` | Agent 的**工具调用**分类。`status` 里 `denied`/`circuit_open` 是**安全信号**（被边界拦下 / 熔断打开）——非 0 说明有会话在被诱导越权或下游过载；`tool` 维度**未知工具名会被钳成 `unknown`**（防止模型自由造工具名撑爆标签基数）。|
 | `autoflow_ai_cache_lookup_total` | counter | `result=hit\|miss` | AI 调用的 **prompt cache 命中率**：`hit/miss` 之比即命中率。命中率长期偏低 ⇒ prompt 前缀没复用好（system 段每次变动或未稳定），成本会偏高。|
@@ -1005,12 +1031,13 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 | `autoflow_notification_delivery_total` | counter | `channel=email\|slack\|dingtalk\|wecom\|webhook` × `result=success\|failure\|blocked\|skipped` | 通知扇出投递结果（R33-A1 起四值：`success` = 真的投出；`failure` = 传输/API 故障，含渠道自报 `failed` 与 promise rejected；`blocked` = 被 SSRF 策略拦截；`skipped` = 渠道未配置、零次尝试。四值均在 `RUNTIME_NOTIFICATION_RESULTS` 登记并铺 0 值基线，否则新值在首次命中前是「无数据」而非 0，告警会漏） |
 | `autoflow_notification_silenced_total` | counter | `level=error\|warning\|info` | 告警**被静默规则吞掉**的次数（R284）。⚠️ 这是**扇出之前**的事件：零渠道、零次尝试 ⇒ 不能并入 `delivery_total` 的 `skipped`（渠道未配置）或 `failure`（传输故障），否则会伪造事实。该计数器**刻意不登记 `critical`**——7 个静默写点都没有以 CRITICAL 调用，登记它只会造出一条永远为 0 的假序列。配套审计 `notification.silenced` 记录命中的规则（含 `endTime:null` = 无 `durationMinutes`、永久生效）。 |
 | `autoflow_callback_business_total` | counter | `result=accepted\|duplicate\|not_found\|address_mismatch\|address_mismatch_missing_address\|error` | 回调业务结果分类（终态重复/地址不符等） |
-| `autoflow_scheduler_trigger_latency_ms_bucket` | counter/hist | `le=10\|50\|100\|250\|500\|1000\|2500\|5000\|+Inf` | CORE-06：定时触发（fixed_rate/cron）fire→入队延迟累计桶（毫秒）；与 scheduler-metrics.service.ts 的 TRIGGER_LATENCY_BUCKETS_MS 逐字对齐 |
-| `autoflow_scheduler_trigger_latency_ms_sum` / `_count` | counter | — | 延迟累计和 / 样本数（avg = sum/count） |
-
-> CORE-06 消费注记：P99 = `histogram_quantile(0.99, sum by (le, instance) (rate(autoflow_scheduler_trigger_latency_ms_bucket[5m])))`（区间线性插值，落在空桶时取桶上界）；avg = `rate(sum[5m])/clamp_min(rate(count[5m]), 1e-9)`。Grafana row 5（面板 501/502）已按此查询渲染；无样本时 P99 曲线缺席（rate 无增量），属正常态而非断线。
-| `autoflow_sse_streams_active` | gauge | — | 本进程当前持有的 SSE 日志流连接数（占用/释放两点同步写，BUG-05）；多实例容量 = Σ(instance) |
-| `autoflow_sse_streams_limit` | gauge | — | 本实例全局 SSE 并发上限（SSE_MAX_STREAMS_GLOBAL，默认 64，BUG-05）；占用率 = active/limit |
+| `autoflow_scheduler_trigger_latency_ms_{bucket,sum,count}` | counter/hist | `_bucket` 含 `le=10\|50\|100\|250\|500\|1000\|2500\|5000\|+Inf` | 定时触发（fixed_rate/cron）fire→入队延迟手写直方图三序列（`_bucket` / `_sum` / `_count`）；与 `scheduler-metrics.service.ts` 的 `TRIGGER_LATENCY_BUCKETS_MS` 逐字对齐 |
+| `autoflow_sse_streams_active` | gauge | — | 本进程当前持有的 SSE 日志流连接数（占用/释放两点同步写）；多实例容量 = Σ(instance) |
+| `autoflow_sse_streams_limit` | gauge | — | 本实例全局 SSE 日志流并发上限（`SSE_MAX_STREAMS_GLOBAL`，默认 64）；占用率 = active/limit |
+| `autoflow_metrics_streams_active` | gauge | — | 本进程当前持有的 Dashboard 汇总流（`GET /api/metrics/stream`）活跃连接数，与日志流分开计数 |
+| `autoflow_metrics_streams_limit` | gauge | — | 本实例汇总流全局并发上限（`METRICS_STREAM_MAX_GLOBAL`）；占用率 = active/limit |
+| `autoflow_task_log_cross_subject_read_total` | counter | `outcome=compat_allowed\|owner_denied` | 跨主体读取任务执行日志计数：`compat_allowed` = `TASK_LOG_READ_SCOPE=compat` 放行的跨主体读取（用于切 `owner` 前评估影响面）；`owner_denied` = `owner` 档 403 拒绝（DB 查角色失败 503 不计入） |
+| `autoflow_task_log_read_scope_sunset_expired` | gauge | — | `1` = `TASK_LOG_READ_SCOPE=compat` 且已超过 `TASK_LOG_READ_SCOPE_SUNSET` 截止时间（启动日志同步打 `logger.error`）；`0` = 未配/未到期/已切 `owner` |
 | `autoflow_metrics_render_error_total` | counter | `query=executor_disk\|executor_fleet` | 指标**渲染期取数失败**次数（OBS3-05）：`/api/metrics` 每次抓取时 `renderExecutorDiskWaterLevel` 的 `find()` / `renderExecutorFleetGauges` 的 `count()` 抛错就 +1，该轮对应 gauge 保留上一轮值（`autoflow_executor_disk_usage_percent` / `autoflow_executors_online\|_total`）。`query` 取值是固定枚举（`RUNTIME_METRICS_RENDER_QUERIES`），每条渲染路径一个值、均铺 0 值基线——**恒为 0 才是健康态**；`increase(autoflow_metrics_render_error_total[10m]) > 0` 表示这段时间内抓取面上有陈旧水位，配合日志 `Metrics render-time query failed: query=<…>`（同一 query 每分钟最多 1 条 warn，逐次事实只在这里的计数里）判断是「DB 短抖」还是「DB 长时间不可查」。池水位不在此列：池句柄不可读由 `autoflow_db_pool_max_connections == 0` 表达，取数路径不抛错（见 §4.2）。 |
 | `autoflow_agent_approval_status_read_failed_total` | counter | — | 重建重放上下文时**审批单状态读失败**的次数（静默降级轮）：`loadApprovalStatuses` 的 `listForSession` 抛错就 +1，同一个 catch 里同时落一条 warn（`session=… pending=… cause=…`）。fail-open 方向不变（读不到绝不放行未批准的调用），但重放文案从「仍在等待审批（批准后会恢复）」改成「审批状态读不到」（**不**承诺恢复）；本计数器就是「这次会话被展示了猜测而非事实」的唯一可查询信号。**无标签**（唯一写点一个 catch，可拆维度只有无界错误文本）。**服务未装配不计数**（部署形态，不是故障）。语义与处置见 §3.6 `autoflow_agent_approval_status_read_failed_total`。 |
 | `autoflow_agent_watch_breaker_check_failed_total` | counter | — | 巡检熔断器**判定读失败**的次数（静默降级轮）：`watchBreakerVerdict` 里 `sessions.list` 抛错就 +1（先计数后 warn，同一 catch ⇒ 计数与 `watch breaker check failed (fail-open, will still schedule)` 同源）。fail-open 方向不变（熔断器坏了不该让巡检停摆）⇒ 返回 `blocked=false`，但那**不是判定结果而是默认值**：闸门失明时每个 cron 周期继续派发注定失败的 `ops_watch` 会话（烧 LLM 额度 + 刷错误会话），而业务指标上与「provider 真病了一小时」同形。**恒 0 = 闸门看得见**；`increase(...[1h]) > 0` = 至少一轮判定是瞎的，此时自动熔断等于不存在，需人工确认 `agent_sessions` 可查并考虑**手工** `agent.trigger.cronEnabled=false` 止损。**无标签**（唯一写点一个 catch，可拆维度只有无界错误文本）；非 leader / cron 关闭 / 总开关关闭在判定前直接返回，不计数。语义与处置见 §3.6 同名小节。 |
@@ -1018,6 +1045,8 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 | `autoflow_node_heartbeat_sweep_total` | counter | `outcome=leader_skipped\|no_candidate\|offline\|error`（5 档基线另含 `closed`，该指标不用） | node 心跳维护 sweep（R288，5m leader cron）：**每 tick 每实例恒 +1**（非每命中节点行 +1）。非 leader 记 `leader_skipped`，leader 记 `no_candidate`（0 行）/ `offline`（≥1 台 online 节点被置 offline）/ `error`（guardedCron 吞掉异常）之一。告警见 §3.6 `autoflow_sweep_stalled` / `autoflow_sweep_error` / `autoflow_node_sweep_offline_storm`；**裸 `sum(rate(...)) == 0` 会把 follower 的 +1 算进去**，停摆判据必须先排除 `leader_skipped`。 |
 | `autoflow_employee_thread_sweep_total` | counter | `outcome=leader_skipped\|no_candidate\|closed\|error`（5 档基线另含 `offline`，该指标不用） | employee thread 维护 sweep（R288，10m leader cron）：同款「每 tick 每实例恒 +1」口径；leader 的真实结局为 `closed`（≥1 个 active thread 置 closed）/ `no_candidate` / `error`。两指标均铺 `SWEEP_OUTCOME_LABELS` 全部 5 档 0 值基线，首次命中前 series 即稳定。告警见 §3.6 `autoflow_sweep_stalled` / `autoflow_sweep_error`。 |
 | `autoflow_stale_finalization_deferred_total` | counter | `reason=newer_execution_exists\|task_occupied_by_another_run\|lease_held\|unknown_guard` | stale sweep 的「不得覆盖更新工作」门禁**拒绝收尾**的次数（S3-C5；`RUNTIME_STALE_FINALIZATION_DEFERRED_REASONS` 登记、四条均铺 0 值基线）：护栏拒绝是正确的（否则会用旧快照重跑覆盖新成果），代价是被拒行**保持 RUNNING 并继续占着执行器槽位**（槽位只随终态释放 ⇒ `runningTaskCount` 虚高）。**只在真的新写入一条 deferral 证据时 +1**（同一 `reason`+`successor` 的重复拒绝被 `recoveryHistory @> …` 去重），因此 `increase(...[1h]) > 0` = 新出现被挡住的僵尸行（容量泄漏起点），稳定存量积压不会持续增长；**恒 0 = 门禁没造成积压**。语义与处置见 §3.6 `autoflow_stale_finalization_deferred` 与 `docs/operations.md`「僵尸执行被门禁挡住」。 |
+
+> 调度延迟消费注记：P99 = `histogram_quantile(0.99, sum by (le, instance) (rate(autoflow_scheduler_trigger_latency_ms_bucket[5m])))`（区间线性插值，落在空桶时取桶上界）；avg = `rate(sum[5m])/clamp_min(rate(count[5m]), 1e-9)`。Grafana row 5（面板 501/502）已按此查询渲染；无样本时 P99 曲线缺席（rate 无增量），属正常态而非断线。
 
 ### 4.2 容量水位 Gauge 四件套（OBS-05）
 
@@ -1252,6 +1281,67 @@ compose 的 executor-node / executor-python 两个服务默认注入
 
 非 JSON 行原样保留（`drop_malformed` 默认 false），其 `level` 不作为可靠过滤条件。
 离线配置断言：`node scripts/platform-logs-config.selftest.mjs`。
+
+---
+
+## 7. 执行器观测与遥测（Node / Python 双端对等）
+
+`executor-node`（`apps/executor-node/src/routes/diagnostics-metrics.ts`、`apps/executor-node/src/routes/runtime-telemetry.ts`、`apps/executor-node/src/routes/maintenance-ops.ts`、`apps/executor-node/src/routes/egress-sandbox-probe.ts`）与 `executor-python`（`apps/executor-python/routers/diagnostics_metrics.py`、`apps/executor-python/routers/runtime_telemetry.py`、`apps/executor-python/routers/maintenance_ops.py`、`apps/executor-python/routers/egress_sandbox_probe.py`）提供对等的 Prometheus 指标与 Day-2 诊断端点。
+
+### 7.1 `GET /metrics` 鉴权与 `acf_executor_*` 指标清单
+
+执行器指标前缀固定为 **`acf_executor_*`**（与控制面 `autoflow_*` 分离，Prometheus text exposition 0.0.4，`Cache-Control: no-store`）。
+
+- **鉴权姿态（默认 fail-closed）**：`EXECUTOR_METRICS_AUTH` 默认 `required`（Node 端仅把 `none` / `off` / `false` / `0` / `disabled` 识别为放开，其余任意值一律按 `required` 强鉴权）：
+  - `required`（默认）：双端共有；命中 `EXECUTOR_METRICS_TOKEN`（恒时比较）或执行器常规认证令牌放行；
+  - `token`：仅 Python 端支持，仅接受 `EXECUTOR_METRICS_TOKEN`（未配时返回 503）；
+  - `executor_token`：仅 Python 端支持，仅接受执行器常规认证令牌；
+  - `none`（仅限隔离集群内网显式放开免认证抓取）。
+- **最小权限边界**：`EXECUTOR_METRICS_TOKEN` **严格限定仅授予 `GET /metrics`**，不可访问 `/api/diagnostics`、`/api/drain` 等任意运维端点。
+
+| 指标名 | 类型 | 标签 | 适用端 | 语义 |
+| --- | --- | --- | --- | --- |
+| `acf_executor_up` | gauge | `runtime="node"\|"python"` | 双端共有 | 执行器进程存活标志（`1` = up） |
+| `acf_executor_draining` | gauge | `runtime` | 双端共有 | 是否处于排空状态（`1` = 拒绝新单、等待在途完成；`0` = 正常接单） |
+| `acf_executor_active_jobs` | gauge | `runtime` | 双端共有 | 当前正在执行的任务数 |
+| `acf_executor_jobs_total` | counter | `runtime`, `status="succeeded"\|"failed"\|"cancelled"`（Node；Python 另含 `timeout`） | 双端共有 | 本进程累计完成任务数（按终态分桶） |
+| `acf_executor_process_uptime_seconds` | gauge | `runtime` | 双端共有 | 进程运行时长（秒） |
+| `acf_executor_memory_rss_bytes` | gauge | `runtime` | 双端共有 | 进程常驻集内存 RSS（字节） |
+| `acf_executor_heap_used_bytes` | gauge | `runtime="node"` | Node 独有 | V8 堆已用内存（字节） |
+| `acf_executor_event_loop_lag_ms` | gauge | `runtime="node"` | Node 独有 | Node.js 事件循环瞬时延迟（毫秒） |
+| `acf_executor_cpu_user_seconds_total` | counter | `runtime="node"` | Node 独有 | 进程累计用户态 CPU 时间（秒） |
+| `acf_executor_cpu_system_seconds_total` | counter | `runtime="node"` | Node 独有 | 进程累计内核态 CPU 时间（秒） |
+| `acf_executor_admin_failovers_total` | counter | `runtime="python"` | Python 独有 | 控制面主备 URL 自动切换累计次数 |
+
+### 7.2 执行器 Day-2 诊断、遥测与运维端点
+
+下列端点双端路由与返回包结构对等，全部要求执行器认证令牌并返回 `Cache-Control: no-store`：
+
+| 端点 | 方法 | 用途 |
+| --- | --- | --- |
+| `/api/diagnostics` | `GET` | 运行态预检快照：版本、协议号（最新 v9）、PID、运行时长、排空状态、活跃任务数、当前 Admin API 来源、工作目录可写性与沙箱/内存状态 |
+| `/api/telemetry/runtime` | `GET` | 运行时遥测（内存、事件循环/负载、工作目录磁盘余量及 `EXECUTOR_ARTIFACT_MIN_FREE_DISK_BYTES` 保护水位） |
+| `/api/drain` | `POST` | 进入优雅排空模式，拒绝新任务并按有界超时等待在途任务收尾（配合滚动升级） |
+| `/api/config/effective` | `GET` | 输出脱敏后的生效配置清单及每项来源（`env` / `default`），不含明文密钥 |
+| `/api/gc-workdir` | `POST` | 有界工作目录垃圾回收：默认 `dryRun=true` 仅预览待清理项；保护基础设施目录、拒绝符号链接化工作根目录且不跟随符号链接 |
+| `/api/probe-egress` | `POST` | 出站连通性与策略探针：验证目标 URL、`EXECUTOR_EGRESS_ALLOW_HOSTS` 与企业代理配置，内置 DNS Pinning 防重绑定且零回显凭据 |
+| `/api/sandbox/self-test` | `POST` | 非破坏性沙箱自检：验证 `bwrap` 二进制、`--tmpfs /tmp` → `--tmpfs <workDirRoot>` → `--bind` 顺序不变量、工作目录非符号链接与敏感环境变量清理 |
+
+---
+
+## 8. 控制面运行态观测与 GenAI OTel
+
+除 Prometheus 指标与 Loki 日志外，控制面内置以下运行态观测与自诊断接口（除标明外均为 ADMIN-only JWT）：
+
+| 能力域 | 端点 | 核心说明 |
+| --- | --- | --- |
+| **GenAI 语义追踪** | `GET /api/metrics/genai-traces`、`GET /api/metrics/genai-traces/:traceId`、`GET /api/metrics/genai-traces/config`、`POST /api/metrics/genai-traces/export-otlp` | 按 OpenTelemetry `gen_ai.*` 语义约定记录并查询模型调用瀑布图，支持导出脱敏 OTLP/JSON 追踪包 |
+| **会话火焰图剖析（Session Profiler）** | `/api/agent/session-profiler/*` | 分析单条 Agent 会话在 LLM 推理、工具执行、审批等待等阶段的耗时分布并支持导出火焰图数据 |
+| **配置漂移检查（Config Drift）** | `/api/health/config-drift*` | 对比声明配置、运行期生效配置与安全基线，识别未对齐项与潜在风险 |
+| **脱敏诊断包（Diagnostic Bundle）** | `/api/health/diagnostic-bundle*` | 一键打包控制面 doctor 报告、配置形状、队列/执行器快照与 Provider/MCP 健康度；经 `DiagnosticAliasRedactor` 别名脱敏、附带 `bundleSha256` 校验并写 `health.diagnostic_bundle.export` 审计 |
+| **三泳道流量隔离（Traffic Lanes）** | `/api/runtime-ops/traffic-lanes*` | 将请求划分为 `control` / `interactive` / `background_data` 三条隔离泳道，提供各泳道并发配额、在途请求观测与过载准入控制 |
+| **运行态运维（Runtime Ops）** | `GET /api/runtime-ops/event-loop`、`POST /api/runtime-ops/event-loop/reset`、`GET /api/runtime-ops/storage-footprint`、`POST /api/runtime-ops/storage-cleanup` | 基于 `perf_hooks.monitorEventLoopDelay` 实时监控事件循环 P50/P95/P99/Max 与 >250ms 卡顿次数；只读有界扫描临时/缓存目录占用并支持默认 dry-run 选择性清理 |
+| **执行器集群容量健康** | `GET /api/executors/capacity/health` | 只读聚合在线/离线/心跳老化节点、单播+广播并发槽位水位（`runningTaskCount + broadcastReservedCount`），识别 SPOF 高危绑定任务并推荐低负载再均衡目标节点 |
 
 ---
 
