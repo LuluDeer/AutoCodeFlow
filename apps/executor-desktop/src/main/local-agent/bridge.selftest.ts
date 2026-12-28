@@ -168,7 +168,10 @@ async function main(): Promise<void> {
     console.log('bridge selftest passed: sidebar state + exact unread marker + PTY lifecycle/cap + tab session id contract');
   } finally {
     disposeAllTerminals();
-    fs.rmSync(base, { recursive: true, force: true });
+    // Windows 上 PTY/文件句柄刚释放时 rmSync 可能瞬时 EPERM（CI windows-latest
+    // 实测 bridge.selftest.js:188 因此使 test:main 整条失败）；maxRetries 让
+    // Node rimraf 对 EPERM/EBUSY 做有界重试，POSIX 行为不变。
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
