@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.8.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.7.0...v2.8.0) (2026-12-28)
+
+
+### Features
+
+* **cli,mcp:** 拓展 CLI 至 129 叶子命令、MCP Server 至 84 只读治理工具并同步契约守卫 ([7f55eaf](https://github.com/LuluDeer/AutoCodeFlow/commit/7f55eaff5c7f90a2705b768e393096d69939ddeb))
+* **cli,mcp:** 数字员工 desk 面补齐（CLI employee 组 + MCP 4 工具） ([8ef692c](https://github.com/LuluDeer/AutoCodeFlow/commit/8ef692c10618bafae9b0226ed7bdd575c2d2342d))
+* **cli:** 拓展 CLI 至 148 叶子命令（run/replay/approval watch/incident/pack/chaos）并修复轮询与跨源凭据安全 ([7efcbff](https://github.com/LuluDeer/AutoCodeFlow/commit/7efcbffc4b4f7c7752adcb4909a482a558e4f71c))
+* **cli:** 拓展 CLI 至 161 叶子命令（trace/shift/drift/profile-session）、修复阈值文案并同步 CLI 图谱 ([5f24e91](https://github.com/LuluDeer/AutoCodeFlow/commit/5f24e9190c6747e63627ce1a604c3b3d07bfc6d0))
+* **cli:** 拓展企业运维/诊断/CI 门禁命令并强化路径编码与凭据脱敏 ([879a012](https://github.com/LuluDeer/AutoCodeFlow/commit/879a012c8241eb87b32cf3e3620b689ea7af9abd))
+* **cli:** 新增 acf mcp-hub/roundtable/doctor bundle 命令、补齐 pack install 契约并同步 CLI 图谱 ([d937d21](https://github.com/LuluDeer/AutoCodeFlow/commit/d937d21065d6d75709438321f984f45d07b6ddbd))
+* **employee:** 主动汇报最小闭环（Phase 3 主动性与协作） ([e979d45](https://github.com/LuluDeer/AutoCodeFlow/commit/e979d459a54dd7db4b85d22530141b68b755c1f5))
+* **enterprise:** Wave 4 (R41) 十切片企业能力扩容与契约收口 ([b3b13c8](https://github.com/LuluDeer/AutoCodeFlow/commit/b3b13c82a3dc473b331569431bc4b795ab957900))
+* **mcp:** 扩展 MCP Server 至 80 工具、资源/提示词与安全硬化并同步守卫 ([06a7095](https://github.com/LuluDeer/AutoCodeFlow/commit/06a7095c381af3542abda1ccaf97e2cb6ec68654))
+* **mcp:** 拓展 MCP Server 至 92 只读治理工具、补齐 SRE Prompt/Resource/进度推送并同步全仓契约守卫 ([a1233db](https://github.com/LuluDeer/AutoCodeFlow/commit/a1233db18ff050452051dc9bd8f0bd2a4bae6b5a))
+* **mcp:** 拓展 MCP Server 至 96 只读工具、联动对齐 RBAC/UUID 校验并同步全仓根清单与守卫 ([cd0d65d](https://github.com/LuluDeer/AutoCodeFlow/commit/cd0d65d79d7879392c563139e101e48a1221f106))
+* **mcp:** 达成 MCP Server 100 只读治理工具里程碑、修复 DTO 对账解析并同步全仓根清单与图谱 ([d6d227b](https://github.com/LuluDeer/AutoCodeFlow/commit/d6d227ba397b4e7270c6007aca63121008a8b705))
+* **r39:** 技能市场版本/评价、OAuth 应用授权、用户级凭据、A2A 事件目录与 API Key 主体 ([943d594](https://github.com/LuluDeer/AutoCodeFlow/commit/943d59470ff2f8298cb42bbe9a0e07e33b4b7fea))
+* **r40:** 企业场景与员工需求 16 纵切落地（目标/值守/记忆/委派/知识库/技能大厅/凭据/会话偏好/OAuth refresh/离职交接/AI 备选/MCP 桥/A2A 回调/简报/审批中心） ([0cfa22d](https://github.com/LuluDeer/AutoCodeFlow/commit/0cfa22d6e17d19f74c37ae2dc66d61796ee35753))
+* **ui-audit:** 统一前端几何探针 25 维，补交互态/语言/压力/路由扩面与前后对比 ([ce87d5c](https://github.com/LuluDeer/AutoCodeFlow/commit/ce87d5ced9cee2788e0cb2857a426fe4a99e51a2))
+* **wave14:** R51 真 Redis 多拓扑多副本与调度计划页面 ([b134557](https://github.com/LuluDeer/AutoCodeFlow/commit/b134557c5cc70ed7f3c02af4fa7231b9b9156b99))
+* **wave18:** R55 子代理并发闸门、超时回收与等待聚合 ([c9e7f0f](https://github.com/LuluDeer/AutoCodeFlow/commit/c9e7f0f4d98207aa9a8456462db0065cf3ada55c))
+* **wave28:** R65 通知归属与卡点/会话标题/审批历史/崩溃闸门/运行时清单 ([59e40fe](https://github.com/LuluDeer/AutoCodeFlow/commit/59e40fe11fac0314a86157958a8e77583610ec91))
+* **wave3:** land 7 enterprise capability slices with PG-verified backend and full web mounting ([4dc4c27](https://github.com/LuluDeer/AutoCodeFlow/commit/4dc4c2790f66302d546450e05d737ff01c139df7))
+* **wave43:** R78 员工生命周期、执行器灰度、自动化与终端三波收口 ([a7895fc](https://github.com/LuluDeer/AutoCodeFlow/commit/a7895fcfd4f05b692ef685449e9a015c2f60a1fd))
+* **wave5:** R42 七切片企业能力深化与契约收口（290-294 迁移含 292 退还） ([7531390](https://github.com/LuluDeer/AutoCodeFlow/commit/7531390a8739154f58749b059aa880d6f7bfbfea))
+
+
+### Bug Fixes
+
+* **cli,mcp:** 守卫同步 employee 面（文档/计数/DTO 映射/闸门决定） ([cf4c881](https://github.com/LuluDeer/AutoCodeFlow/commit/cf4c881fbf815129ca953ad210775c888f40cd6f))
+* **r38:** real-pg 规格补齐 capabilities 指纹迁移 + CLI 错误码归类 ([557fc90](https://github.com/LuluDeer/AutoCodeFlow/commit/557fc90249ac2ea4571b086024003565ddf46436))
+* **r38:** 集成回归修复——会话归属夹具对齐 / 工具面计数同步 / 桌面冒烟选择器 ([a7530be](https://github.com/LuluDeer/AutoCodeFlow/commit/a7530beff3ce1dba45ddf915dc60f7bed2c672dd))
+
 ## [2.7.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.6.0...v2.7.0) (2026-12-22)
 
 

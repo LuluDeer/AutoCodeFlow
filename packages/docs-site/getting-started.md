@@ -18,7 +18,7 @@ export AUTOFLOW_PARAMS_JSON='{"limit":2}'
 ### 1. 安装
 
 <!-- x-release-please-version -->
-当前 2.7.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
+当前 2.8.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
 
 在已激活的虚拟环境中安装。包名使用连字符，导入时使用下划线。
 
@@ -54,7 +54,7 @@ python demo.py
 ### 1. 安装
 
 <!-- x-release-please-version -->
-当前 2.7.0，要求 Node ≥ 20。<!-- x-release-please-version -->
+当前 2.8.0，要求 Node ≥ 20。<!-- x-release-please-version -->
 
 ```bash
 npm install @autocodeflow/sdk

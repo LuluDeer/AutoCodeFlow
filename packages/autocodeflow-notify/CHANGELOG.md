@@ -2,6 +2,13 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.4.1](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-notify-v0.4.0...autocodeflow-notify-v0.4.1) (2026-12-28)
+
+
+### Documentation
+
+* Update README and documentation for autocodeflow-notify and docs-site ([91c28ef](https://github.com/LuluDeer/AutoCodeFlow/commit/91c28effe4d89a0de144a01ba41b59b30c14c439))
+
 ## [0.4.0](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-notify-v0.3.5...autocodeflow-notify-v0.4.0) (2026-12-22)
 
 
