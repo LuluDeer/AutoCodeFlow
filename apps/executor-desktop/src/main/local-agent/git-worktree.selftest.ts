@@ -670,9 +670,9 @@ function makeRepo(base: string): string {
 
 async function testRealGit(base: string): Promise<void> {
   const repo = makeRepo(base);
-  // Windows git 输出的 worktree 路径与 path.resolve 结果会有大小写/短名差异，
-  // 主工作区可能被脱敏成 <path>；POSIX 仍严格期望 <workspace>。
-  const workspaceLabel = process.platform === 'win32' ? '<path>' : '<workspace>';
+  // displayWorktreePath 统一 native realpath + win32 大小写不敏感比较后，
+  // 主工作区在所有平台都应严格脱敏为 <workspace>。
+  const workspaceLabel = '<workspace>';
   const mainBranch = git(repo, ['symbolic-ref', '--short', 'HEAD']);
   const head = git(repo, ['rev-parse', 'HEAD']);
   const state = makeState();
@@ -720,22 +720,10 @@ async function testRealGit(base: string): Promise<void> {
   const afterCreate = await gitWorktreeFromIpc({ sessionId: 'sess-1', action: 'list' }, deps);
   assert.ok(afterCreate.action === 'list');
   assert.equal(afterCreate.worktrees.length, 2);
-  // Windows git porcelain 路径与 root 大小写/短名可能不一致，displayWorktreePath
-  // 会保守返回 <path>；故按唯一 branch 定位，再断言路径形态（POSIX 仍严格相对路径）。
-  const linked = afterCreate.worktrees.find((entry) => entry.branch === 'feature/x');
-  assert.ok(linked, '新建的 feature/x worktree 必须出现在 list 中');
-  assert.equal(linked.branch, 'feature/x');
-  assert.equal(linked.head, head);
-  assert.equal(linked.bare, false);
-  assert.equal(linked.detached, false);
-  if (process.platform === 'win32') {
-    assert.ok(
-      linked.path === '.worktrees/feat-x' || linked.path === '<path>',
-      `Windows 下路径须为相对路径或脱敏占位符，实际 ${linked.path}`,
-    );
-  } else {
-    assert.equal(linked.path, '.worktrees/feat-x');
-  }
+  const linked = afterCreate.worktrees.find((entry) => entry.path === '.worktrees/feat-x');
+  assert.deepEqual(linked, {
+    path: '.worktrees/feat-x', branch: 'feature/x', head, bare: false, detached: false,
+  });
   assert.equal(afterCreate.worktrees.some((entry) => entry.path === workspaceLabel), true);
   assert.equal(JSON.stringify(afterCreate).includes(repo), false, '真实 git list 不得泄漏绝对 root');
 
@@ -768,21 +756,9 @@ async function testRealGit(base: string): Promise<void> {
   const withDetached = await gitWorktreeFromIpc({ sessionId: 'sess-1', action: 'list' }, deps);
   assert.ok(withDetached.action === 'list');
   assert.equal(withDetached.worktrees.length, 3);
-  // Windows 下 detached worktree 路径可能因大小写/短名差异被脱敏为 <path>，
-  // 故按唯一的 detached 标志定位，再分平台校验路径形态。
-  const detached = withDetached.worktrees.find((entry) => entry.detached);
-  assert.ok(detached, 'list 必须解析出 detached=true 的 worktree');
-  assert.equal(detached.branch, '');
-  assert.equal(detached.head, head);
-  assert.equal(detached.bare, false);
-  if (process.platform === 'win32') {
-    assert.ok(
-      detached.path === '.worktrees/det-x' || detached.path === '<path>',
-      `Windows 下路径须为相对路径或脱敏占位符，实际 ${detached.path}`,
-    );
-  } else {
-    assert.equal(detached.path, '.worktrees/det-x');
-  }
+  assert.deepEqual(withDetached.worktrees.find((entry) => entry.path === '.worktrees/det-x'), {
+    path: '.worktrees/det-x', branch: '', head, bare: false, detached: true,
+  });
 
   // 真实 bare 仓库：workspaceRoot 就是 bare 仓库时 list 解析出 bare=true
   const bareRepo = path.join(base, 'bare.git');
