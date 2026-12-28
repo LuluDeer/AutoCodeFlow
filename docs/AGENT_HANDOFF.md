@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-28 · 分批提交推送、CI 全绿并合入 main）
+
+- **发布结果**：develop 全部未提交改动按逻辑分批提交（26 个 commit），推送 GitHub，PR #273 经 10 轮 CI 迭代后 **73 个 job 全绿**（58 success + 13 skipped + 2 重跑 success，0 failure），以 squash 合入 main（`162c4e693`，保持 main 线性历史）。main 的 9 个 CI 性能提交已合并进 develop 后再发布。
+- **除 UI 探针与缺陷修复外的收口**：
+  - 静态守卫 20/157 → 0：错误码化迁移 1088 处裸内置异常 throw 到 `AppError`（新增状态级兜底码与 EPHEMERAL_/CREW_ 域码，同步前端错误码词条与 953/953 status registry）；api-reference 附录重生成、棘轮基线/allowlist 按有主有期限口径更新、sanitize-parity 去重 19 处脱敏正则、agent-stub-fidelity 补 15 个替身方法
+  - 真实产品回归修复：`useTaskListPageRecovery` 换页滚动复位（数据落地后 instant scrollIntoView）、免审授权页头底边对齐 CSS 特异性（`.agent-grants-page .acf-page-header .acf-page-header-row` 提高到 (0,3,0)，不被 shellNavigation 覆盖）
+  - Windows Electron 进程树泄漏根治：`electron-win-cleanup.js` 给 `app.close` 加 5s 兜底 + `taskkill /F /T` + 用例前后回收，消除 180s ×2 + 60s teardown 连锁超时；同步 26 个桌面 e2e 的过期选择器/文案契约
+  - 测试稳定性：jsdom ResizeObserver 桥接 window resize（保住 R30 三栏算术）、审批竞态 spec 等待 `markWaiting` 抵门、data-retention 按 PG 最早分区下界插入（跨 UTC 午夜）、多处 `findByTestId`/`waitFor` 消除四分片异步竞态
+- **验收口径（AGENTS §4.4 第 4 级）**：PR #273 CI 全绿、`make check` 17/17、`ci:preflight` 157 段守卫（本机仅 Node 26 `test:agent` 与本机残缺 `autoflow_test` 库两项环境差异，CI 用 Node 24 + 全新库均绿）、admin-web 全量 vitest 817 files / 6909 passed；浏览器级：默认 186/186 clean、交互态 254/254 clean、ux-stub 全量 108 passed、桌面真 Electron win32 清理路径模拟 69 passed。
+- **明确后续项**：① main 的 push 不触发 CI（已由 PR #273 验证），后续若再改 develop 需开 PR 复验；② Windows Electron 进程清理为 CI 侧进程回收，若后续出现新残留需检查 `electron-win-cleanup.js`；③ `scripts/check-user-facing-language` 与 web-type-drift 基线中登记的存量欠账均带 owner/review_by=2027-03-31，需按期限逐批收敛；④ 参考库代号制 `ref-leak-check` 新增文件 0 命中。
+
 ## 本次交接（2026-12-28 · UI 探针「先修后补」：9 类缺陷清零 + 探针 25 维/交互态/语言压力/路由扩面）
 
 - **本轮口径**：先复核并收口已检出的真实 UI 缺陷，再补探针盲区，再用补完的探针照出新缺陷并修完。全程按 AGENTS §4 编排 10 个子 agent（2 侦察 + 8 实施），主 agent 只做切分、契约裁决、集成与最终复扫。
