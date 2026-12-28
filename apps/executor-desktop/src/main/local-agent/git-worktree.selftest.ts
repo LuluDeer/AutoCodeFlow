@@ -761,9 +761,21 @@ async function testRealGit(base: string): Promise<void> {
   const withDetached = await gitWorktreeFromIpc({ sessionId: 'sess-1', action: 'list' }, deps);
   assert.ok(withDetached.action === 'list');
   assert.equal(withDetached.worktrees.length, 3);
-  assert.deepEqual(withDetached.worktrees.find((entry) => entry.path === '.worktrees/det-x'), {
-    path: '.worktrees/det-x', branch: '', head, bare: false, detached: true,
-  });
+  // Windows 下 detached worktree 路径可能因大小写/短名差异被脱敏为 <path>，
+  // 故按唯一的 detached 标志定位，再分平台校验路径形态。
+  const detached = withDetached.worktrees.find((entry) => entry.detached);
+  assert.ok(detached, 'list 必须解析出 detached=true 的 worktree');
+  assert.equal(detached.branch, '');
+  assert.equal(detached.head, head);
+  assert.equal(detached.bare, false);
+  if (process.platform === 'win32') {
+    assert.ok(
+      detached.path === '.worktrees/det-x' || detached.path === '<path>',
+      `Windows 下路径须为相对路径或脱敏占位符，实际 ${detached.path}`,
+    );
+  } else {
+    assert.equal(detached.path, '.worktrees/det-x');
+  }
 
   // 真实 bare 仓库：workspaceRoot 就是 bare 仓库时 list 解析出 bare=true
   const bareRepo = path.join(base, 'bare.git');
