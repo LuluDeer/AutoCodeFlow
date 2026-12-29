@@ -96,6 +96,14 @@
   .exec-views-panel .sv-bar-trailing { flex-wrap: wrap; }
 }
 
+@media (max-width: 768px) {
+  /* 留在记录区的正常流内：只有选中项出现后才占空间。 */
+  .exec-history .cx-card-body--table > .acf-floating-pill-anchor {
+    margin: 0 12px 8px;
+    padding-inline: 0;
+  }
+}
+
 @media (max-width: 620px) {
   .exec-history .cx-stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactElement } from 'react';
 import { ConfigProvider, theme as antdTheme } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '../../api/client';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../api/savedViews';
 import { DEFAULT_PROJECT_ID } from '../../constants/project';
 import { setLanguage } from '../../i18n';
+import { parseSharedExecutionViewLink } from '../../pages/executions/sharedExecutionViewLink';
 import { useAuthStore } from '../../store/auth';
 import { message } from '../../utils/toast';
 import { StepTagPopover } from '../workbench/StepTagPopover';
@@ -413,6 +414,157 @@ describe('ServerSavedViewsBar', () => {
     await waitFor(() => {
       expect(screen.getByTestId('server-saved-view-pill-v-ok')).toBeTruthy();
     });
+  });
+});
+
+describe('ServerSavedViewsBar copyable team execution views', () => {
+  const viewId = '926f523d-49b4-47d8-a166-01b61dab8144';
+  const otherProject = '3de9abe2-932b-4cdc-a211-2f12c9b212bf';
+  const makeTeamView = (changes: Partial<SavedFilterViewDto> = {}) => makeView({
+    id: viewId, projectId: PROJECT_UUID, scope: 'team', name: 'Shift handoff',
+    filtersJson: { q: 'saved-filter-value', executor: '', status: 'failed', page: 2, pageSize: 20 },
+    ...changes,
+  });
+  const visibleCopyButton = (id: string) => `server-saved-view-copy-link-${id}`;
+
+  function clipboardStubs({ rejected = false } = {}) {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const writeText = vi.fn<(text: string) => Promise<void>>();
+    if (rejected) writeText.mockRejectedValue(new DOMException('Clipboard denied', 'NotAllowedError'));
+    else writeText.mockResolvedValue(undefined);
+    const fallback = vi.fn(() => false);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback });
+    return {
+      writeText,
+      fallback,
+      restore() {
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+        if (execCommand) Object.defineProperty(document, 'execCommand', execCommand);
+        else Reflect.deleteProperty(document, 'execCommand');
+      },
+    };
+  }
+
+  function renderTeamView(view: SavedFilterViewDto, scope = 'executions', projectId: string | null = PROJECT_UUID) {
+    useAuthStore.setState({ user: { id: 2, username: 'incoming-operator', role: 'user' } });
+    mockedGet.mockResolvedValueOnce({ items: [view], total: 1 });
+    const onApplyFilters = vi.fn();
+    const onActiveViewChange = vi.fn();
+    renderWithTheme(
+      <ServerSavedViewsBar
+        scope={scope}
+        projectId={projectId}
+        currentFilters={{ q: 'current-unsaved-filter' }}
+        onApplyFilters={onApplyFilters}
+        onActiveViewChange={onActiveViewChange}
+      />,
+    );
+    return { onApplyFilters, onActiveViewChange };
+  }
+
+  async function findViewRow(view: SavedFilterViewDto) {
+    if (!view.pinned) fireEvent.click(await screen.findByTestId('server-saved-views-more-trigger'));
+    return screen.findByTestId(`server-saved-view-${view.pinned ? 'pill' : 'unpinned'}-${view.id}`);
+  }
+
+  function expectNoCopySideEffects(
+    callbacks: ReturnType<typeof renderTeamView>, reads: number, location: string, historyLength: number,
+  ) {
+    expect(callbacks.onApplyFilters).not.toHaveBeenCalled();
+    expect(callbacks.onActiveViewChange).not.toHaveBeenCalled();
+    expect(mockedGet).toHaveBeenCalledTimes(reads);
+    expect(mockedPost).not.toHaveBeenCalled();
+    expect(mockedPatch).not.toHaveBeenCalled();
+    expect(mockedPut).not.toHaveBeenCalled();
+    expect(mockedDelete).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(location);
+    expect(window.history.length).toBe(historyLength);
+  }
+
+  it.each([
+    ['pinned', true, 'en', 'Copy view link: Shift handoff', 'Team view link copied'],
+    ['More', false, 'zh', '复制视图链接: Shift handoff', '已复制团队视图链接'],
+  ] as const)('copies the %s row as a non-owner without applying or modifying it', async (_place, pinned, lang, label, success) => {
+    const stubs = clipboardStubs();
+    const previous = window.location.href;
+    window.history.replaceState(window.history.state, '', `/executions?project=${PROJECT_UUID}&q=other#old`);
+    try {
+      await setLanguage(lang);
+      const view = makeTeamView({ pinned });
+      const callbacks = renderTeamView(view);
+      const row = await findViewRow(view);
+      const copy = within(row).getByRole('button', { name: label });
+      const reads = mockedGet.mock.calls.length;
+      const location = window.location.href;
+      const historyLength = window.history.length;
+      const apply = pinned ? within(row).getByTestId(`server-saved-view-apply-${view.id}`) : null;
+      if (apply) expect(apply.getAttribute('aria-pressed')).toBe('false');
+      expect((within(row).getByTestId(`server-saved-view-pin-${view.id}`) as HTMLButtonElement).disabled).toBe(true);
+      expect(within(row).queryByTestId(`server-saved-view-delete-${view.id}`)).toBeNull();
+
+      fireEvent.click(copy);
+
+      await waitFor(() => expect(message.success).toHaveBeenCalledExactlyOnceWith(success));
+      expect(message.error).not.toHaveBeenCalled();
+      expect(stubs.writeText).toHaveBeenCalledTimes(1);
+      expect(stubs.fallback).not.toHaveBeenCalled();
+      const url = new URL(stubs.writeText.mock.calls[0][0]);
+      expect([url.origin, url.pathname, url.hash, url.username, url.password]).toEqual([window.location.origin, '/executions', '', '', '']);
+      expect([...url.searchParams].sort()).toEqual([['project', PROJECT_UUID], ['savedView', viewId]]);
+      expect(parseSharedExecutionViewLink(url.searchParams)).toEqual({ kind: 'shared', projectId: PROJECT_UUID, savedViewId: viewId });
+      expectNoCopySideEffects(callbacks, reads, location, historyLength);
+      if (apply) expect(apply.getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      stubs.restore();
+      window.history.replaceState(window.history.state, '', previous);
+    }
+  });
+
+  it.each([
+    ['private', 'executions', PROJECT_UUID, { scope: 'private' }],
+    ['global', 'executions', PROJECT_UUID, { projectId: null }],
+    ['no current project', 'executions', null, {}],
+    ['wrong current project', 'executions', otherProject, {}],
+    ['invalid current project', 'executions', 'bad-project', { projectId: 'bad-project' }],
+    ['default project ID', 'executions', DEFAULT_PROJECT_ID, { projectId: DEFAULT_PROJECT_ID }],
+    ['default project alias', 'executions', 'default', { projectId: DEFAULT_PROJECT_ID }],
+    ['invalid view ID', 'executions', PROJECT_UUID, { id: 'bad-view' }],
+    ['invalid saved filters', 'executions', PROJECT_UUID, { filtersJson: { q: '', executor: '', status: 'unknown', page: 1, pageSize: 20 } }],
+    ['other row surface', 'executions', PROJECT_UUID, { surface: 'tasks' }],
+    ['other host surface', 'tasks', PROJECT_UUID, {}],
+    ['unknown raw scope', 'unknown', PROJECT_UUID, {}],
+  ] as const)('leaves the %s row visible without a copy action', async (_label, scope, projectId, changes) => {
+    const view = makeTeamView(changes);
+    renderTeamView(view, scope, projectId);
+    const row = await findViewRow(view);
+    expect(within(row).getByRole('button', { name: view.name })).toBeTruthy();
+    expect(within(row).queryByTestId(visibleCopyButton(view.id))).toBeNull();
+    expect(within(row).queryByRole('button', { name: `Copy view link: ${view.name}` })).toBeNull();
+  });
+
+  it('reports a copy failure when both browser clipboard paths fail, without side effects', async () => {
+    const stubs = clipboardStubs({ rejected: true });
+    try {
+      const view = makeTeamView();
+      const callbacks = renderTeamView(view);
+      const row = await findViewRow(view);
+      const reads = mockedGet.mock.calls.length;
+      const location = window.location.href;
+      const historyLength = window.history.length;
+
+      fireEvent.click(within(row).getByRole('button', { name: `Copy view link: ${view.name}` }));
+
+      await waitFor(() => expect(message.error).toHaveBeenCalledExactlyOnceWith('Could not copy team view link'));
+      expect(stubs.writeText).toHaveBeenCalledTimes(1);
+      expect(stubs.fallback).toHaveBeenCalledExactlyOnceWith('copy');
+      expect(message.success).not.toHaveBeenCalled();
+      expectNoCopySideEffects(callbacks, reads, location, historyLength);
+    } finally {
+      stubs.restore();
+    }
   });
 });
 

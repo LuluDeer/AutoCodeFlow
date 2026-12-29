@@ -70,6 +70,7 @@ import ExecutionsBatchKillButton from '../components/executions/ExecutionsBatchK
 import { parseStatusFilter, formatStatusFilter, selectValueFor } from './executions/statusFilter';
 import PagingModePopover from './executions/PagingModePopover';
 import ExecMobileCard from './executions/mobileCards';
+import { revealFocusedExecutionControl, useExecutionSelection } from './executions/reveal-focused-execution-control';
 import { LiveStatusPulse, AnimatedMetricNumber, ContextualActionDock, type LiveStatusTone } from '../components/ux';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
 import './task-list/list-slice.css';
@@ -423,13 +424,7 @@ export default function ExecutionsPage() {
   // role 缺失（profile 尚未拉取）按非 ADMIN 处理（isAdminUser 的既有语义）。
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
   // FEAT-03: 多选对比——选中本页行后一键打开指标对比 modal
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  // 第一次勾选会新增吸底工具条；为靠近屏幕底边的卡片 / 行预留其高度。
-  useEffect(() => {
-    if (!selectedIds.length) return;
-    const row = document.activeElement?.closest('.exec-history :is(.lpx-card, tr[data-row-key])');
-    row?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [selectedIds]);
+  const [selectedIds, setSelectedIds] = useExecutionSelection();
   const [compareOpen, setCompareOpen] = useState(false);
   // COLSET：列显隐 + 顺序偏好（信封持久化；本页无旧版列存量，直接新键）
   const cols = useColumnPrefs('autoflow-executions-columns:v1', EXEC_COLUMN_REGISTRY);
@@ -497,7 +492,7 @@ export default function ExecutionsPage() {
   // 翻页/筛选变化后当前页数据会变，跨页选中行不再可见——清空选中防误比
   useEffect(() => {
     setSelectedIds([]);
-  }, [page, pageSize, statuses, search, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, cursorState, backendProjectId]);
+  }, [page, pageSize, statuses, search, executorFilter, runtimeFilter, triggerTypeFilter, timeRange, cursorState, backendProjectId, setSelectedIds]);
 
   const handleKill = useCallback(async (r: TaskExecution) => {
     setKillingId(r.id);
@@ -901,8 +896,8 @@ export default function ExecutionsPage() {
   // UI-09：375px 可用性——关键列=任务/状态/开始时间/错误/操作（值班首查项），
   const statusMap = useMemo(() => STATUS_MAP(t), [t]);
   const columns = useMemo(
-    () => enhanceExecStatusColumns(buildExecColumns({ t, statusMap, nameOf, nav, onKill: handleKill, killingId }), statusMap),
-    [t, statusMap, nameOf, nav, handleKill, killingId],
+    () => enhanceExecStatusColumns(buildExecColumns({ t, statusMap, nameOf, nav: (path) => nav(backendProjectId ? `${path}?project=${encodeURIComponent(backendProjectId)}` : path), onKill: handleKill, killingId }), statusMap),
+    [t, statusMap, nameOf, nav, backendProjectId, handleKill, killingId],
   );
   // COLSET：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
   // S3（R8）：紧凑模式（<1440）收掉触发方式/执行器/耗时三个低优先列；
@@ -919,7 +914,7 @@ export default function ExecutionsPage() {
   const rowSelection = useMemo(() => ({
     selectedRowKeys: selectedIds,
     onChange: (keys: Key[]) => setSelectedIds(keys as string[]),
-  }), [selectedIds]);
+  }), [selectedIds, setSelectedIds]);
   const summarySnapshot = useStableExecutionsSummary(executions, total, loading, error);
   const handleToggleStatus = useCallback((next: string) => {
     setStatuses((prev) => (prev.join(',') === next ? [] : [next]));
@@ -961,6 +956,21 @@ export default function ExecutionsPage() {
   );
 
   // 次级筛选收起后仍回显有效条件，包括视图回填、浏览器前进后退写入的值。
+  const selectionDock = (
+    <ContextualActionDock
+      position="sticky" placement="bottom" selectedCount={selectedIds.length}
+      showEscHint={!isMobile} dismissOnEsc={!pickerOpen && !compareOpen} zIndex={90}
+      selectionLabel={(count) => t('bulkOps.selectedCount', { count })}
+      onDismiss={() => setSelectedIds([])} dismissLabel={t('execCompare.clearSelection')}
+      ariaLabel={t('nav.executions')} testId="executions-bulkbar"
+    >
+      <Button size="small" icon={<SwapOutlined />} type="primary" disabled={selectedIds.length < 2} onClick={handleOpenCompare}>
+        {t('execs.compare', { count: selectedIds.length })}
+      </Button>
+      <ExecutionsBatchKillButton count={selectedIds.length} busy={batchKill.busy} progress={batchKill.progress} onConfirm={() => void batchKill.run()} />
+    </ContextualActionDock>
+  );
+
   return (
     <div className="cx-page cx-list-page exec-history">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，刷新进 extra） */}
@@ -1085,7 +1095,7 @@ export default function ExecutionsPage() {
           <SavedViewsBar views={execViews.views} activeId={activeViewId} onSave={saveExecView} onRename={(id, name) => execViews.rename(id, name)} onRemove={execViews.remove} onApply={applyExecView} onClearActive={() => execViews.activate(null)} />
         </div>
 
-        <div className="cx-card-body cx-card-body--table">
+        <div className="cx-card-body cx-card-body--table" onFocusCapture={isMobile ? revealFocusedExecutionControl : undefined}>
           {isMobile ? (
             /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下表格横向滚动，表头
                「任务名称」逐字竖排、操作列溢出。卡片视觉已收敛到 .lpx-card
@@ -1127,7 +1137,7 @@ export default function ExecutionsPage() {
                       ? (ids.includes(id) ? ids : [...ids, id])
                       : ids.filter((x) => x !== id)))}
                     onKill={handleKill}
-                    onOpen={(row) => nav(`/tasks/${row.taskId}/executions/${row.id}`)}
+                    onOpen={(row) => nav(`/tasks/${row.taskId}/executions/${row.id}${backendProjectId ? `?project=${encodeURIComponent(backendProjectId)}` : ''}`)}
                   />
                 ))
               )}
@@ -1191,6 +1201,8 @@ export default function ExecutionsPage() {
             }}
           />
           )}
+          {/* 移动工具条只在记录区内吸底，不能覆盖下方普通流的分页。 */}
+          {isMobile && selectionDock}
         </div>
 
         {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。
@@ -1250,18 +1262,7 @@ export default function ExecutionsPage() {
         </div>
       </section>
 
-      <ContextualActionDock
-        position="sticky" placement="bottom" selectedCount={selectedIds.length}
-        showEscHint={!isMobile} dismissOnEsc={!pickerOpen && !compareOpen} zIndex={90}
-        selectionLabel={(count) => t('bulkOps.selectedCount', { count })}
-        onDismiss={() => setSelectedIds([])} dismissLabel={t('execCompare.clearSelection')}
-        ariaLabel={t('nav.executions')} testId="executions-bulkbar"
-      >
-        <Button size="small" icon={<SwapOutlined />} type="primary" disabled={selectedIds.length < 2} onClick={handleOpenCompare}>
-          {t('execs.compare', { count: selectedIds.length })}
-        </Button>
-        <ExecutionsBatchKillButton count={selectedIds.length} busy={batchKill.busy} progress={batchKill.progress} onConfirm={() => void batchKill.run()} />
-      </ContextualActionDock>
+      {!isMobile && selectionDock}
 
       <ExecutionCompareModal open={compareOpen} onClose={() => setCompareOpen(false)} executions={executions} compareIds={selectedIds} />
     </div>

@@ -16,9 +16,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import dayjs from 'dayjs';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ExecutionsPage from '../pages/ExecutionsPage';
+import ExecutionDetailPage from '../pages/ExecutionDetailPage';
 import { tasksApi } from '../api/tasks';
 import type { TaskExecution } from '../api/tasks';
 
@@ -26,6 +27,9 @@ vi.mock('../api/tasks', () => ({
   tasksApi: {
     allExecutions: vi.fn(),
     killExecution: vi.fn(),
+    execution: vi.fn(),
+    executionLogs: vi.fn(),
+    get: vi.fn(),
   },
 }));
 const mockedTasks = vi.mocked(tasksApi, true);
@@ -52,6 +56,27 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+const mediaQueryList = (query: string, matches: boolean): MediaQueryList => ({
+  matches,
+  media: query,
+  onchange: null,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+  dispatchEvent: () => false,
+}) as unknown as MediaQueryList;
+
+let restoreViewport: (() => void) | undefined;
+
+function mockViewport(width: number) {
+  return vi.spyOn(window, 'matchMedia').mockImplementation(query => {
+    const bound = /\((min|max)-width:\s*(\d+)px\)/.exec(query);
+    const matches = bound != null && (bound[1] === 'min' ? width >= Number(bound[2]) : width <= Number(bound[2]));
+    return mediaQueryList(query, matches);
+  });
+}
+
 const exec = (over: Partial<TaskExecution>): TaskExecution => ({
   id: 'exec-1',
   taskId: 'task-1',
@@ -74,21 +99,27 @@ const pageFixture = (rows: TaskExecution[], total = rows.length) => ({
   pageSize: 20,
 });
 
-function renderPage(initialEntry = '/executions') {
+function renderPage(initialEntry = '/executions', withRealDetail = false) {
   // ARCH-26: ExecutionsPage 改用 TanStack Query——测试包 QueryClientProvider
   // （对齐 user-management-page.test 先例，retry:false 防 15s 轮询重试噪音）
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[initialEntry]}>
+        {withRealDetail && <LocationProbe />}
         <Routes>
           <Route path="/executions" element={<ExecutionsPage />} />
           <Route path="/tasks/:taskId" element={<div>task-detail-mock</div>} />
-          <Route path="/tasks/:taskId/executions/:execId" element={<div>execution-detail-mock</div>} />
+          <Route path="/tasks/:taskId/executions/:execId" element={withRealDetail ? <ExecutionDetailPage /> : <div>execution-detail-mock</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="execution-route">{pathname}{search}</output>;
 }
 
 /** antd 双汉字按钮自动插空格，textContent 归一化后再匹配（既有先例） */
@@ -120,8 +151,51 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreViewport?.();
+  restoreViewport = undefined;
   // antd 静态 message holder 为 body 单例，不做 DOM 清理（既有先例注记），
   // 跨用例残留 toast 用 queryByText 单一命中断言处需注意。
+});
+
+describe('执行详情回到同项目的执行记录', () => {
+  it.each([
+    { label: '桌面具体项目：正常详情面包屑', projectId: '11111111-1111-1111-1111-111111111111', mobile: false },
+    { label: '移动端默认项目：404 返回按钮', projectId: 'default', mobile: true },
+  ])('$label 保留 project 和回程首发列表请求', async ({ projectId, mobile }) => {
+    const row = exec({ id: 'fixture-e1', taskId: 'fixture-t1' });
+    const viewport = mockViewport(mobile ? 390 : 1440);
+    mockedTasks.allExecutions.mockResolvedValue(pageFixture([row]));
+    mockedTasks.get.mockResolvedValue({ id: row.taskId, params: {} } as never);
+    mockedTasks.executionLogs.mockResolvedValue({ lines: [], lineNumbers: [], nextCursor: null } as never);
+    mockedTasks.execution.mockReset();
+    if (mobile) mockedTasks.execution.mockRejectedValue({ __status: 404 });
+    else mockedTasks.execution.mockResolvedValue(row);
+
+    try {
+      renderPage(`/executions?project=${projectId}&status=success`, true);
+      const detail = await screen.findByRole('button', { name: /详情/ });
+      expect(Boolean(screen.queryByTestId('executions-mobile-card'))).toBe(mobile);
+      expect(mockedTasks.allExecutions.mock.calls[0]?.[0]).toMatchObject({ projectId, status: 'success' });
+      fireEvent.click(detail);
+
+      const back = mobile
+        ? await screen.findByRole('button', { name: /返回执行记录列表/ })
+        : await screen.findByRole('link', { name: '执行记录' });
+      expect(mockedTasks.execution).toHaveBeenCalledExactlyOnceWith(row.taskId, row.id, expect.any(AbortSignal));
+      const landed = screen.getByTestId('execution-route').textContent;
+      mockedTasks.allExecutions.mockClear();
+      fireEvent.click(back);
+      await waitFor(() => expect(mockedTasks.allExecutions).toHaveBeenCalled());
+
+      expect(landed).toBe(`/tasks/${row.taskId}/executions/${row.id}?project=${projectId}`);
+      expect(screen.getByTestId('execution-route').textContent).toBe(`/executions?project=${projectId}`);
+      expect(mockedTasks.allExecutions.mock.calls[0]?.[0]?.projectId).toBe(projectId);
+      expect(mockedTasks.allExecutions.mock.calls[0]?.[0]?.status).toBeUndefined();
+    } finally {
+      cleanup();
+      viewport.mockRestore();
+    }
+  });
 });
 
 describe('ExecutionsPage 列表渲染（QA-03）', () => {
@@ -159,6 +233,8 @@ describe('ExecutionsPage 列表渲染（QA-03）', () => {
   });
 
   it('渲染状态中文 Badge、触发方式、执行器、错误信息红字与耗时', async () => {
+    const viewport = mockViewport(1440);
+    restoreViewport = () => viewport.mockRestore();
     mockedTasks.allExecutions.mockResolvedValue(pageFixture([
       exec({ id: 'e1', status: 'success', triggerType: 'cron' }),
       exec({ id: 'e2', status: 'failed', triggerType: 'manual', errorMessage: 'exit code 1' }),
@@ -496,6 +572,8 @@ describe('ExecutionsPage 筛选空态区分（UX 边界）', () => {
   // 同址多行（pull 各自成行 / DHCP 复用同一 IP）时名字与地址会一模一样，
   // 只有行 id 能区分两台——它也正是运维在告警/审计里看到的那个标识。
   it('执行器列显示行 id 前 8 位（同址两行可区分）', async () => {
+    const viewport = mockViewport(1440);
+    restoreViewport = () => viewport.mockRestore();
     mockedTasks.allExecutions.mockResolvedValue(
       pageFixture([
         exec({ id: 'x-1', executorId: 'aaaa1111-2222-3333-4444-555566667777' }),

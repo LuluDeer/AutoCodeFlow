@@ -158,7 +158,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'executions',
-          element: gatedPage(['executions', 'dashboard', 'executorDetail', 'taskDetail', 'bulkOps'], () => import('./pages/ExecutionsPage')),
+          element: gatedPage(['executions', 'dashboard', 'executorDetail', 'taskDetail', 'bulkOps'], () => import('./pages/executions/SharedExecutionViewRoute')),
         },
         // P1-3：产物库——业务人员可见"我的交付物"（ADR-044 白名单内自主）；
         // 数据面由后端按 ownerUserId/项目角色过滤，管理页门控不动。

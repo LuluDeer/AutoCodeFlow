@@ -10,6 +10,7 @@ import { Button, Checkbox, Input, Popconfirm, Popover, Radio, Tooltip } from 'an
 import {
   DeleteOutlined,
   DownOutlined,
+  LinkOutlined,
   LockOutlined,
   PlusOutlined,
   PushpinFilled,
@@ -24,7 +25,9 @@ import {
   listSavedViews,
   toggleSavedViewPin,
 } from '../../api/savedViews';
+import { buildSharedExecutionViewLink } from '../../pages/executions/sharedExecutionViewLink';
 import { isAdminUser, useAuthStore } from '../../store/auth';
+import { copyText } from '../../utils/clipboard';
 import { getErrMsg } from '../../utils/error';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatShortTime } from '../../utils/timeFormat';
@@ -72,6 +75,9 @@ interface ViewsBarCopy {
   pinTooltip: string;
   unpinTooltip: string;
   deleteTooltip: string;
+  copyViewLink: string;
+  copiedViewLink: string;
+  copyViewLinkFailed: string;
   deleteConfirmTitle: string;
   deleteConfirmOk: string;
   deleteConfirmCancel: string;
@@ -116,6 +122,9 @@ const COPY: Record<'zh' | 'en', ViewsBarCopy> = {
     pinTooltip: '置顶到视图栏',
     unpinTooltip: '取消置顶',
     deleteTooltip: '删除视图',
+    copyViewLink: '复制视图链接',
+    copiedViewLink: '已复制团队视图链接',
+    copyViewLinkFailed: '无法复制团队视图链接',
     deleteConfirmTitle: '确认删除该保存视图？',
     deleteConfirmOk: '删除',
     deleteConfirmCancel: '取消',
@@ -158,6 +167,9 @@ const COPY: Record<'zh' | 'en', ViewsBarCopy> = {
     pinTooltip: 'Pin to views bar',
     unpinTooltip: 'Unpin from bar',
     deleteTooltip: 'Delete view',
+    copyViewLink: 'Copy view link',
+    copiedViewLink: 'Team view link copied',
+    copyViewLinkFailed: 'Could not copy team view link',
     deleteConfirmTitle: 'Delete this saved view?',
     deleteConfirmOk: 'Delete',
     deleteConfirmCancel: 'Cancel',
@@ -171,6 +183,37 @@ const COPY: Record<'zh' | 'en', ViewsBarCopy> = {
     readOnlyTeamTooltip: 'Only the creator or an admin can edit or delete this team view',
   },
 };
+
+function CopyExecutionViewLinkButton({ scope, projectId, view, copy }: {
+  scope: string;
+  projectId: string | null;
+  view: SavedFilterViewDto;
+  copy: ViewsBarCopy;
+}) {
+  const href = buildSharedExecutionViewLink(scope, projectId, view);
+  if (!href) return null;
+
+  const onCopy = async () => {
+    const copied = await copyText(new URL(href, window.location.origin).href);
+    if (copied) message.success(copy.copiedViewLink);
+    else message.error(copy.copyViewLinkFailed);
+  };
+
+  return (
+    <Tooltip title={copy.copyViewLink}>
+      <button
+        type="button"
+        className="sv-icon-btn"
+        style={{ width: 24, height: 24, flexShrink: 0 }}
+        aria-label={`${copy.copyViewLink}: ${view.name}`}
+        data-testid={`server-saved-view-copy-link-${view.id}`}
+        onClick={() => void onCopy()}
+      >
+        <LinkOutlined aria-hidden="true" />
+      </button>
+    </Tooltip>
+  );
+}
 
 export function ServerSavedViewsBar({
   scope,
@@ -533,6 +576,7 @@ export function ServerSavedViewsBar({
             </button>
 
             <div className="sv-view-pill-actions">
+              <CopyExecutionViewLinkButton scope={scope} projectId={projectId} view={view} copy={copy} />
               <Tooltip title={mutable ? copy.pinTooltip : copy.readOnlyTeamTooltip}>
                 <button
                   type="button"
@@ -686,6 +730,7 @@ export function ServerSavedViewsBar({
                 </Tooltip>
 
                 <div className="sv-view-pill-actions">
+                  <CopyExecutionViewLinkButton scope={scope} projectId={projectId} view={view} copy={copy} />
                   <Tooltip
                     title={mutable ? copy.unpinTooltip : copy.readOnlyTeamTooltip}
                   >
