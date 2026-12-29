@@ -19,6 +19,7 @@ import { LlmGatewayController } from "./llm-gateway.controller";
 import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
 import { LlmMaskingController } from "./masking/llm-masking.controller";
 import { LlmMaskingService } from "./masking/llm-masking.service";
+import { ResponsesController } from "./responses/responses.controller";
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关模块（独立装配，lead 在 `app.module.ts` 登记）。
@@ -45,6 +46,7 @@ import { LlmMaskingService } from "./masking/llm-masking.service";
     LlmGatewayController,
     LlmGatewayAdminController,
     LlmMaskingController,
+    ResponsesController,
   ],
   providers: [
     LlmGatewayAliasService,

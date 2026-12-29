@@ -679,6 +679,8 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "LlmGatewayController.chatCompletions",
         // Wave 55：Anthropic 兼容 /v1/messages 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key（与 chatCompletions 同源鉴权）。
         "AnthropicMessagesController.createMessage",
+        // Wave 59 A1：OpenAI Responses 兼容 /v1/responses 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key（与 chatCompletions 同源鉴权）。
+        "ResponsesController.createResponse",
         // Wave 42 GW-1：/v1/embeddings 向量透传与 chat 面同源鉴权（@Public + LlmGatewayKeyGuard）。
         "LlmGatewayController.createEmbeddings",
         // Wave 42 AUTO-1：个人自动化入站 webhook（@Public + @WriteGuard scope=public），
