@@ -47,7 +47,7 @@ export class DetailRetryController {
     this.clearTimer();
     this.attemptIndex = 0;
     if (this.inFlight) {
-      // 自动重试在途时点按钮不能吞掉用户意图：当前拍结束后立即补一次手查。
+      // 在途请求若可重试地失败，立即补一次手查；成功或不可恢复错误则不再查。
       this.manualQueued = true;
       return;
     }
@@ -87,9 +87,13 @@ export class DetailRetryController {
       this.options.onLoaded(detail);
     } catch (error) {
       if (this.disposed) return;
-      if (this.options.onAuthError(error)) return;
+      if (this.options.onAuthError(error)) {
+        this.manualQueued = false;
+        return;
+      }
       this.options.onError(error);
-      this.schedule();
+      // 排队手查接管本次失败。只有它也失败时，才从首档重新开始自动退避。
+      if (!this.manualQueued) this.schedule();
     } finally {
       this.inFlight = false;
       if (manual && !this.disposed) this.options.onRetryingChange(false);

@@ -11,6 +11,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { InputRef } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { useDebounce } from '../../hooks/useDebounce';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
 import WorkbenchEmployeeSection, { type WorkbenchEmployeeSectionProps } from './WorkbenchEmployeeSection';
 import {
@@ -60,6 +61,7 @@ type ForwardedEmployeeProps = Partial<
     | 'onRetryEmployees'
     | 'historySessions'
     | 'historyState'
+    | 'historyPaging'
     | 'onRetryHistory'
     | 'onRestoreSession'
     | 'onOpenMemory'
@@ -118,6 +120,7 @@ function WorkbenchSessionRailImpl({
   onSelectEmployee,
   historySessions = [],
   historyState = 'loading',
+  historyPaging,
   onRetryHistory,
   onRestoreSession,
   onOpenMemory,
@@ -189,11 +192,12 @@ function WorkbenchSessionRailImpl({
     showArchived: prefs.showArchived,
   });
 
+  const pagingQuerySettled = useDebounce(query) === query || !query.trim();
   const loadingFiltered = filterActive && hasMore && !error && Boolean(onLoadMore);
   const pageFailed = state === 'ready' && hasMore && Boolean(error && onLoadMore);
   useEffect(() => {
-    if (loadingFiltered && !loadingMore && onLoadMore) onLoadMore();
-  }, [loadingFiltered, loadingMore, onLoadMore]);
+    if (pagingQuerySettled && loadingFiltered && !loadingMore && onLoadMore) onLoadMore();
+  }, [pagingQuerySettled, loadingFiltered, loadingMore, onLoadMore]);
 
   const isEmpty = !error && filtered.length === 0;
   const count = initialError ? t('workbench.session.countUnknown') : total > 0 ? total : sessions.length;
@@ -279,6 +283,7 @@ function WorkbenchSessionRailImpl({
       onSelect={onSelectEmployee ?? NOOP}
       historySessions={historySessions}
       historyState={historyState}
+      historyPaging={historyPaging}
       onRetryHistory={onRetryHistory ?? NOOP}
       onRestoreSession={onRestoreSession ?? NOOP}
       onOpenMemory={onOpenMemory}

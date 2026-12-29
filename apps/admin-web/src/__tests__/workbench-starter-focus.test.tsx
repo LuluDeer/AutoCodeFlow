@@ -5,6 +5,17 @@ import { setLanguage } from '../i18n';
 import { recordPromptHistory } from '../components/workbench/prompt-library/prompt-library';
 import WorkbenchCenter, { type WorkbenchCenterProps } from '../pages/workbench/WorkbenchCenter';
 
+const mediaQueryList = (query: string, matches: boolean): MediaQueryList => ({
+  matches,
+  media: query,
+  onchange: null,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+  dispatchEvent: () => false,
+}) as unknown as MediaQueryList;
+
 beforeEach(async () => {
   await setLanguage('zh');
   if (!window.ResizeObserver) {
@@ -147,10 +158,10 @@ describe('空态执行频率', () => {
   });
 
   it('宽屏始终只有一个入口，键盘切换不影响已有输入，也不发送', async () => {
-    const match = window.matchMedia.bind(window);
-    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
-      ...match(query), matches: query === '(min-width: 1280px)',
-    }));
+    const width = 1280;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      mediaQueryList(query, query === '(min-width: 1280px)' && width >= 1280),
+    );
     const { input, onSend } = start({ starterPrompt: '每周核对' });
     const cadence = picker();
     fireEvent.click(screen.getByTestId('workbench-composer-more'));

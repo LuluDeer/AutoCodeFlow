@@ -8,6 +8,7 @@ import { setLanguage } from '../i18n';
 import { useWorkbenchSession } from '../hooks/useWorkbenchSession';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
 import {
+  cancelWorkbenchSession,
   decideWorkbenchApproval,
   getWorkbenchSession,
   listWorkbenchSessions,
@@ -105,6 +106,79 @@ describe('会话栏筛选与续页', () => {
     });
   });
 
+  it('文字稳定前即匹配已读会话；空命中仍显示加载，300ms 内清空不请求下一页', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof listWorkbenchSessions>>>();
+    list.mockResolvedValueOnce({ items: [initial, second], total: 4 }).mockReturnValueOnce(pending.promise);
+    render(<SessionRailProbe />);
+    const search = await screen.findByRole<HTMLInputElement>('textbox');
+    expect(screen.getByText(initial.title)).toBeTruthy();
+    expect(screen.getByText(second.title)).toBeTruthy();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.change(search, { target: { value: '季度计划' } });
+      expect(screen.getByText(initial.title)).toBeTruthy();
+      expect(screen.queryByText(second.title)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      fireEvent.change(search, { target: { value: '找不到的会话' } });
+      expect(screen.queryByText(initial.title)).toBeNull();
+      expect(screen.getByText('正在加载会话…')).toBeTruthy();
+      expect(screen.queryByText('没有匹配的会话')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(199));
+      fireEvent.change(search, { target: { value: '' } });
+      expect(screen.getByText(initial.title)).toBeTruthy();
+      expect(screen.getByText(second.title)).toBeTruthy();
+      expect(screen.queryByText('正在加载会话…')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(301));
+      expect(requestedPages()).toEqual([1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('第二页在途时换词：旧页可合并，但新词未稳定前不发第三页，稳定后继续去重到末页', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof listWorkbenchSessions>>>();
+    const followup = deferred<Awaited<ReturnType<typeof listWorkbenchSessions>>>();
+    const fourth = { sessionId: 'winter', status: 'running', title: '年度复盘' };
+    list.mockResolvedValueOnce({ items: [initial], total: 4 })
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(followup.promise)
+      .mockResolvedValueOnce({ items: [fourth, fourth], total: 4 });
+    render(<SessionRailProbe />);
+    const search = await screen.findByRole<HTMLInputElement>('textbox');
+    expect(screen.getByText(initial.title)).toBeTruthy();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.change(search, { target: { value: '季度' } });
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      expect(requestedPages()).toEqual([1, 2]);
+      fireEvent.change(search, { target: { value: '月度' } });
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      fireEvent.change(search, { target: { value: '年度' } });
+      await act(async () => pending.resolve({ items: [initial, second], total: 4 }));
+      expect(requestedPages()).toEqual([1, 2]);
+      expect(screen.getByText('正在加载会话…')).toBeTruthy();
+      expect(screen.queryByText('没有匹配的会话')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(299));
+      expect(requestedPages()).toEqual([1, 2]);
+
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(requestedPages()).toEqual([1, 2, 3]);
+      await act(async () => followup.resolve({ items: [second, third], total: 4 }));
+      expect(requestedPages()).toEqual([1, 2, 3, 4]);
+      expect(screen.getAllByText(fourth.title)).toHaveLength(1);
+      expect(screen.queryByText(initial.title)).toBeNull();
+      expect(screen.queryByText('正在加载会话…')).toBeNull();
+      fireEvent.change(search, { target: { value: '' } });
+      expect(screen.getAllByTestId('workbench-rail-session')).toHaveLength(4);
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      expect(requestedPages()).toEqual([1, 2, 3, 4]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['error', 'empty', 'duplicate'])('续页 %s 保留已匹配会话，手工从同一页重试后继续跨页去重', async (mode) => {
     const retry = deferred<Awaited<ReturnType<typeof listWorkbenchSessions>>>();
     list.mockResolvedValueOnce({ items: [initial], total: 3 });
@@ -176,12 +250,98 @@ describe('会话栏筛选与续页', () => {
     fireEvent.change(search, { target: { value: '月度' } });
     expect(screen.queryByText('没有匹配的会话')).toBeNull();
     expect(screen.getByText('正在加载会话…')).toBeTruthy();
+    await waitFor(() => expect(requestedPages()).toEqual([1, 2]));
     await act(async () => pending.resolve({ items: [], total: 1 }));
     expect(screen.getByText('没有匹配的会话')).toBeTruthy();
     expect(screen.queryByTestId('workbench-rail-retry')).toBeNull();
     expect(requestedPages()).toEqual([1, 2]);
     fireEvent.click(screen.getByTestId('workbench-rail-clear-filters'));
     expect(screen.getByText(initial.title)).toBeTruthy();
+  });
+});
+
+describe('useWorkbenchSession 取消回执守卫', () => {
+  const cancel = vi.mocked(cancelWorkbenchSession);
+  const get = vi.mocked(getWorkbenchSession);
+
+  beforeEach(() => {
+    vi.stubGlobal('EventSource', undefined);
+    window.localStorage.setItem('workbench.sessionId', SESSION_A);
+    get.mockImplementation(async (id) => detail(id, 'fresh') as never);
+    cancel.mockReset();
+  });
+
+  it.each([
+    ['成功', false],
+    ['403', false],
+    ['成功', true],
+    ['403', true],
+  ] as const)('迟到的取消 %s 不影响当前会话（切回原会话 %s）', async (outcome, returnToA) => {
+    const pending = deferred<void>();
+    cancel.mockImplementationOnce(async () => {
+      await pending.promise;
+      if (outcome === '403') throw Object.assign(new Error('Forbidden'), { __status: 403 });
+      return { ok: true, sessionId: SESSION_A };
+    });
+    const { result } = renderHook(() => useWorkbenchSession(() => null));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    let cancelling!: Promise<void>;
+    act(() => { cancelling = result.current.cancel(); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel.mock.calls[0]?.[0]).toBe(SESSION_A);
+
+    act(() => result.current.restore(SESSION_B));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_B));
+    if (returnToA) {
+      act(() => result.current.restore(SESSION_A));
+      await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    }
+    const currentDetail = result.current.detail;
+    get.mockClear();
+    await act(async () => {
+      pending.resolve();
+      expect(await cancelling).toBeUndefined();
+    });
+    expect(result.current.actionError).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(result.current.detail).toBe(currentDetail);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(SESSION_A, { skipGlobalToast: true });
+  });
+
+  it('卸载后到达的成功取消回执不再读取详情', async () => {
+    const pending = deferred<{ ok: boolean }>();
+    cancel.mockReturnValueOnce(pending.promise);
+    const { result, unmount } = renderHook(() => useWorkbenchSession(() => null));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    let cancelling!: Promise<void>;
+    act(() => { cancelling = result.current.cancel(); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    unmount();
+    get.mockClear();
+    pending.resolve({ ok: true });
+    await cancelling;
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ok:true', null],
+    ['ok:false', null],
+    ['403', '没有执行此操作的权限。'],
+  ] as const)('仍在原会话时处理取消回执 %s', async (outcome, expectedError) => {
+    if (outcome === '403') {
+      cancel.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { __status: 403 }));
+    } else {
+      cancel.mockResolvedValueOnce({ ok: outcome === 'ok:true', sessionId: SESSION_A });
+    }
+    const { result } = renderHook(() => useWorkbenchSession(() => null));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    get.mockClear().mockResolvedValueOnce(detail(SESSION_A, 'refreshed') as never);
+    await act(async () => {
+      expect(await result.current.cancel()).toBeUndefined();
+    });
+    expect(result.current.actionError).toBe(expectedError);
+    expect(get.mock.calls).toEqual(outcome === '403' ? [] : [[SESSION_A]]);
+    expect(result.current.detail?.steps[0]?.content).toBe(outcome === '403' ? 'fresh' : 'refreshed');
   });
 });
 
@@ -219,6 +379,72 @@ describe('useWorkbenchSession 陈旧响应守卫', () => {
     });
     expect(result.current.actionError).toBeNull();
     expect(getWorkbenchSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['terminal', false],
+    ['reject', false],
+    ['success', false],
+    ['terminal', true],
+    ['reject', true],
+    ['success', true],
+  ] as const)('迟到的消息回执 %s 不污染当前会话，仍返回发送结果（切回原会话 %s）', async (outcome, returnToA) => {
+    window.localStorage.setItem('workbench.sessionId', SESSION_A);
+    vi.mocked(getWorkbenchSession).mockImplementation(async (id) => detail(id, 'fresh') as never);
+    const pending = deferred<void>();
+    vi.mocked(postWorkbenchMessage).mockImplementationOnce(async () => {
+      await pending.promise;
+      if (outcome === 'reject') throw Object.assign(new Error('Forbidden'), { __status: 403 });
+      if (outcome === 'terminal') return { ok: false, action: 'rejected_terminal' };
+      return { ok: true };
+    });
+    const { result } = renderHook(() => useWorkbenchSession(() => null));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    let sending!: Promise<boolean>;
+    act(() => { sending = result.current.sendMessage('queued message', 'steer'); });
+    expect(vi.mocked(postWorkbenchMessage).mock.calls[0]?.slice(0, 2))
+      .toEqual([SESSION_A, { content: 'queued message', mode: 'steer' }]);
+    act(() => result.current.restore(SESSION_B));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_B));
+    if (returnToA) {
+      act(() => result.current.restore(SESSION_A));
+      await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    }
+    vi.mocked(getWorkbenchSession).mockClear();
+    await act(async () => {
+      pending.resolve();
+      expect(await sending).toBe(outcome === 'success');
+    });
+    expect(result.current.actionError).toBeNull();
+    expect(getWorkbenchSession).not.toHaveBeenCalled();
+    expect(postWorkbenchMessage).toHaveBeenCalledExactlyOnceWith(
+      SESSION_A,
+      { content: 'queued message', mode: 'steer' },
+      { skipGlobalToast: true },
+    );
+  });
+
+  it.each([
+    ['terminal', '会话已结束，请新建会话'],
+    ['reject', '没有执行此操作的权限。'],
+    ['success', null],
+  ] as const)('仍在原会话时处理消息回执 %s', async (outcome, expectedError) => {
+    window.localStorage.setItem('workbench.sessionId', SESSION_A);
+    vi.mocked(getWorkbenchSession).mockImplementation(async (id) => detail(id, 'fresh') as never);
+    if (outcome === 'reject') {
+      vi.mocked(postWorkbenchMessage).mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { __status: 403 }));
+    } else if (outcome === 'terminal') {
+      const terminal = { ok: false, action: 'rejected_terminal' };
+      vi.mocked(postWorkbenchMessage).mockResolvedValueOnce(terminal);
+    }
+    const { result } = renderHook(() => useWorkbenchSession(() => null));
+    await waitFor(() => expect(result.current.detail?.sessionId).toBe(SESSION_A));
+    vi.mocked(getWorkbenchSession).mockClear();
+    await act(async () => {
+      expect(await result.current.sendMessage('followup message')).toBe(outcome === 'success');
+    });
+    expect(result.current.actionError).toBe(expectedError);
+    expect(vi.mocked(getWorkbenchSession).mock.calls).toEqual(outcome === 'success' ? [[SESSION_A]] : []);
   });
 
   it('refreshActive 等待期切会话，旧 A 快照不覆盖 B 时间线', async () => {

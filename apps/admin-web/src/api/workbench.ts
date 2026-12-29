@@ -230,14 +230,16 @@ export function createWorkbenchChatSession(input: {
 export function postWorkbenchMessage(
   sessionId: string,
   input: { content: string; mode?: 'followup' | 'steer' },
+  options?: { skipGlobalToast?: boolean },
 ): Promise<{ ok: boolean; sessionId?: string; status?: string; resumed?: boolean }> {
-  return client.post(`/workbench/sessions/${encodeURIComponent(sessionId)}/messages`, input);
+  return client.post(`/workbench/sessions/${encodeURIComponent(sessionId)}/messages`, input, options);
 }
 
 export function cancelWorkbenchSession(
   sessionId: string,
+  options?: { skipGlobalToast?: boolean },
 ): Promise<{ ok: boolean; sessionId?: string; status?: string; resumed?: boolean }> {
-  return client.post(`/workbench/sessions/${encodeURIComponent(sessionId)}/cancel`);
+  return client.post(`/workbench/sessions/${encodeURIComponent(sessionId)}/cancel`, undefined, options);
 }
 
 /** R32：审批作用域。'once' 仅批本次；'session' 批准并派生本会话同工具同参免审（仅白名单工具）。取值派生自合同 DecideWorkbenchApprovalDto.scope。 */

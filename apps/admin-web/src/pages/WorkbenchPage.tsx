@@ -430,6 +430,7 @@ function WorkbenchChatPage() {
   const [inspectorRequest, setInspectorRequest] = useState(0);
   const [terminalNotice, setTerminalNotice] = useState<string | null>(null);
   const [starter, setStarter] = useState<Starter>(EMPTY_STARTER);
+  const [newConversationEpoch, setNewConversationEpoch] = useState(0);
   const [restoredAnchor, setRestoredAnchor] = useState<WorkbenchAnchor | null>(() => readWorkbenchAnchor());
   // 员工记忆中心 v1：null = 抽屉关闭；打开时持有目标员工（不参与员工会话主路径）。
   const [memoryEmployee, setMemoryEmployee] = useState<EmployeeDeskItem | null>(null);
@@ -559,6 +560,7 @@ function WorkbenchChatPage() {
   }, [t]);
 
   const handleNew = useCallback(() => deskRef.current.changeConversation(() => {
+    setNewConversationEpoch((prev) => prev + 1);
     setPendingJumpStep(null);
     sessionCtlRef.current.reset();
     setRestoredAnchor(null);
@@ -878,6 +880,7 @@ function WorkbenchChatPage() {
       onSelectEmployee={handleSelectEmployee}
       historySessions={stableHistorySessions}
       historyState={desk.historyState}
+      historyPaging={desk.historyPaging}
       onRetryHistory={handleRetryHistory}
       onRestoreSession={handleRestoreEmployeeSession}
       onOpenMemory={setMemoryEmployee}
@@ -915,6 +918,7 @@ function WorkbenchChatPage() {
       detailRetrying={sessionCtl.detailRetrying}
       onRetryDetail={sessionCtl.retryDetail}
       sessionId={sessionId}
+      newConversationEpoch={newConversationEpoch}
       live={isLive}
       running={running}
       sending={desk.active ? desk.starting : sessionCtl.startingChat}

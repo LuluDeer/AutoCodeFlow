@@ -9,7 +9,7 @@ import {
   type EmployeeDeskSessionItem,
 } from '../../api/employee-desk';
 import { sessionFallbackTitle } from '../../pages/workbench/format';
-import type { EmployeeHistoryState } from '../../pages/workbench/useEmployeeDesk';
+import type { EmployeeHistoryPaging, EmployeeHistoryState } from '../../pages/workbench/useEmployeeDesk';
 import { sessionStatusLabel } from './statusLabel';
 import { showApiError } from '../../utils/error';
 import { formatRelativeTime } from '../../utils/timeFormat';
@@ -33,6 +33,7 @@ export interface WorkbenchEmployeeSectionProps {
   /** 历史会话行（当前草稿员工）；非 ready 态为空数组。 */
   historySessions: EmployeeDeskSessionItem[];
   historyState: EmployeeHistoryState;
+  historyPaging?: EmployeeHistoryPaging;
   /** 历史加载失败后的重试入口。 */
   onRetryHistory: () => void;
   /** 恢复一条历史会话：把 sessionId 交给页面既有 restore 路径。 */
@@ -68,6 +69,27 @@ function EmployeeListFooter({
   ) : null;
 }
 
+function EmployeeHistoryFooter({ paging }: { paging?: EmployeeHistoryPaging }) {
+  const { t } = useTranslation();
+  if (!paging?.hasMore) return null;
+  return (
+    <div>
+      {paging.error && <span role="alert">{t('diagwb.session.loadMoreFail')}</span>}
+      <Button
+        size="small"
+        type="text"
+        style={{ minHeight: 24 }}
+        loading={paging.loading}
+        aria-busy={paging.loading}
+        data-testid={paging.error ? 'workbench-employee-history-load-more-retry' : 'workbench-employee-history-load-more'}
+        onClick={paging.onLoadMore}
+      >
+        {paging.error ? t('workbench.action.retry') : t('diagwb.session.loadMore')}
+      </Button>
+    </div>
+  );
+}
+
 export default function WorkbenchEmployeeSection({
   employees,
   employeeDeskStatus,
@@ -78,6 +100,7 @@ export default function WorkbenchEmployeeSection({
   onSelect,
   historySessions,
   historyState,
+  historyPaging,
   onRetryHistory,
   onRestoreSession,
   onOpenMemory,
@@ -206,6 +229,7 @@ export default function WorkbenchEmployeeSection({
             </button>
           );
         })}
+        <EmployeeHistoryFooter paging={historyPaging} />
       </div>
     );
   };

@@ -13,7 +13,9 @@ import {
   getWorkbenchSession,
   listWorkbenchSessions,
 } from '../api/workbench';
+import * as ephemeralApi from '../api/ephemeralAndPrefs';
 import { useAuthStore } from '../store/auth';
+import type { CreateEphemeralSessionResponse } from '../components/workbench/ephemeralAndPrefsTypes';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
 
 const { createSseClientMock } = vi.hoisted(() => ({
@@ -108,6 +110,55 @@ function detail(): WorkbenchSessionDetail {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function ephemeralSession(token: string): CreateEphemeralSessionResponse {
+  return {
+    token,
+    title: '无痕会话',
+    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    ttlMinutes: 30,
+    turnCount: 0,
+    zeroPersistence: true,
+    memoryExtractionDisabled: true,
+  };
+}
+
+function ephemeralReply(token: string, prompt: string, answer: string): ephemeralApi.SendEphemeralMessageResponse {
+  const createdAt = new Date().toISOString();
+  return {
+    token,
+    userTurn: { seq: 1, role: 'user', content: prompt, createdAt },
+    assistantTurn: { seq: 2, role: 'assistant', content: answer, createdAt },
+    expiresAt: ephemeralSession(token).expiresAt,
+  };
+}
+
+async function renderBlankEphemeralWorkbench() {
+  window.history.replaceState({}, '', '/workbench');
+  window.localStorage.removeItem('workbench.sessionId');
+  vi.spyOn(ephemeralApi, 'fetchUserWorkbenchPrefs').mockResolvedValue({
+    userId: 42,
+    pinnedPresetIds: [],
+    ephemeralByDefault: true,
+    defaultSamplingParams: {},
+    updatedAt: null,
+  });
+  renderWorkbench(<WorkbenchPage />);
+  await waitFor(() => {
+    expect(screen.getByTestId('workbench-empty-ephemeral-strip').getAttribute('data-ephemeral-default')).toBe('true');
+  });
+}
+
+function sendPrompt(prompt: string) {
+  fireEvent.change(screen.getByTestId('workbench-composer-input'), { target: { value: prompt } });
+  fireEvent.click(screen.getByTestId('workbench-send'));
+}
+
 beforeEach(async () => {
   await setLanguage('zh');
   window.localStorage.clear();
@@ -126,6 +177,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.localStorage.clear();
   window.history.replaceState({}, '', '/');
@@ -160,7 +212,73 @@ describe('WorkbenchPage 契约修复', () => {
 
     const ok = await screen.findByTestId('workbench-cancel-confirm-ok');
     fireEvent.click(ok);
-    await waitFor(() => expect(cancelWorkbenchSession).toHaveBeenCalledWith(SESSION_ID));
+    await waitFor(() => expect(cancelWorkbenchSession).toHaveBeenCalledWith(SESSION_ID, { skipGlobalToast: true }));
+  });
+
+  it('新建任务使仍在创建中的无痕首发作废，不向旧会话发送消息', async () => {
+    const oldCreate = deferred<CreateEphemeralSessionResponse>();
+    const create = vi.spyOn(ephemeralApi, 'createEphemeralSession')
+      .mockReturnValueOnce(oldCreate.promise)
+      .mockResolvedValue(ephemeralSession('new-incognito'));
+    const send = vi.spyOn(ephemeralApi, 'sendEphemeralMessage')
+      .mockImplementation(async (token, { content }) => ephemeralReply(token, content, '首发回执'));
+    await renderBlankEphemeralWorkbench();
+
+    sendPrompt('作废的首发内容');
+    expect(create).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByTestId('workbench-rail-empty-new')); });
+    const freshInput = screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement;
+    expect(freshInput.value).toBe('');
+
+    fireEvent.change(freshInput, { target: { value: '新会话首发内容' } });
+    expect(screen.getByTestId('workbench-send').hasAttribute('disabled')).toBe(false);
+    fireEvent.keyDown(freshInput, { key: 'Enter', code: 'Enter' });
+    expect(create).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('workbench-send'));
+    await screen.findByText('首发回执');
+
+    await act(async () => { oldCreate.resolve(ephemeralSession('old-incognito')); });
+    expect(screen.queryByText('作废的首发内容')).toBeNull();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls).toEqual([['new-incognito', { content: '新会话首发内容' }]]);
+  });
+
+  it('新建任务后，已发送的旧无痕消息不能恢复旧回执或清掉新会话的发送状态', async () => {
+    const oldSend = deferred<ephemeralApi.SendEphemeralMessageResponse>();
+    const newSend = deferred<ephemeralApi.SendEphemeralMessageResponse>();
+    const create = vi.spyOn(ephemeralApi, 'createEphemeralSession')
+      .mockResolvedValueOnce(ephemeralSession('old-incognito'))
+      .mockResolvedValueOnce(ephemeralSession('new-incognito'));
+    const send = vi.spyOn(ephemeralApi, 'sendEphemeralMessage')
+      .mockReturnValueOnce(oldSend.promise)
+      .mockReturnValueOnce(newSend.promise);
+    await renderBlankEphemeralWorkbench();
+
+    sendPrompt('旧会话问题');
+    await waitFor(() => expect(send).toHaveBeenCalledWith('old-incognito', { content: '旧会话问题' }));
+    await screen.findByTestId('workbench-ephemeral-timeline');
+    fireEvent.click(screen.getByTestId('workbench-rail-empty-new'));
+    expect(screen.queryByTestId('workbench-ephemeral-timeline')).toBeNull();
+
+    sendPrompt('新会话问题');
+    await waitFor(() => expect(send).toHaveBeenCalledWith('new-incognito', { content: '新会话问题' }));
+    const isSending = () => screen.getByTestId('workbench-send').classList.contains('ant-btn-loading');
+    expect(isSending()).toBe(true);
+    await act(async () => { oldSend.resolve(ephemeralReply('old-incognito', '旧会话问题', '旧会话答案')); });
+    expect(screen.queryByText('旧会话答案')).toBeNull();
+    expect(isSending()).toBe(true);
+
+    await act(async () => { newSend.resolve(ephemeralReply('new-incognito', '新会话问题', '新会话答案')); });
+    expect(isSending()).toBe(false);
+    expect(screen.getAllByTestId('workbench-ephemeral-turn').map((turn) => turn.textContent)).toEqual([
+      expect.stringContaining('新会话问题'),
+      expect.stringContaining('新会话答案'),
+    ]);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls).toEqual([
+      ['old-incognito', { content: '旧会话问题' }],
+      ['new-incognito', { content: '新会话问题' }],
+    ]);
   });
 
   /**

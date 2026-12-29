@@ -13,6 +13,7 @@ import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-l
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import WorkbenchPage from '../pages/WorkbenchPage';
+import { DetailRetryController } from '../hooks/workbench/detail-error';
 import { useWorkbenchLiveSession } from '../hooks/workbench/useWorkbenchLiveSession';
 import { getWorkbenchSession, listWorkbenchSessions } from '../api/workbench';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
@@ -62,12 +63,26 @@ function detail(overrides: Partial<WorkbenchSessionDetail> = {}): WorkbenchSessi
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
-  return { promise, resolve };
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((r, j) => { resolve = r; reject = j; });
+  return { promise, resolve, reject };
 }
 
 function httpError(status: number): Error {
   return Object.assign(new Error(`HTTP ${status}`), { __status: status });
+}
+
+function retryHarness() {
+  const load = vi.fn<() => Promise<WorkbenchSessionDetail | null>>().mockRejectedValue(httpError(500));
+  const onLoaded = vi.fn();
+  const onError = vi.fn();
+  const onAuthError = vi.fn((error: unknown) => {
+    const status = (error as { __status?: number })?.__status;
+    return status === 403 || status === 404;
+  });
+  const onRetryingChange = vi.fn();
+  const controller = new DetailRetryController({ load, onLoaded, onError, onAuthError, onRetryingChange });
+  return { controller, load, onLoaded, onError, onAuthError, onRetryingChange };
 }
 
 const g = globalThis as Record<string, unknown>;
@@ -150,6 +165,154 @@ describe('R10-02 工作台会话详情错误态', () => {
     await waitFor(() => expect(screen.getByText('详情恢复后的回答')).toBeTruthy());
     expect(screen.queryByTestId('workbench-detail-error')).toBeNull();
     expect(document.querySelector('.cxwb-center-title')?.textContent).toBe('恢复后的会话');
+  });
+
+  it('自动请求在途时点重试：手查接管后不会被多余的自动快照覆盖', async () => {
+    vi.useFakeTimers();
+    const automatic = deferred<WorkbenchSessionDetail>();
+    const manual = deferred<WorkbenchSessionDetail>();
+    const getDetail = vi.mocked(getWorkbenchSession)
+      .mockRejectedValueOnce(httpError(500))
+      .mockImplementationOnce(() => automatic.promise as never)
+      .mockImplementationOnce(() => manual.promise as never)
+      .mockResolvedValue(detail({
+        steps: [{ seq: 1, role: 'assistant', content: '旧自动快照的回答' }],
+      }) as never);
+
+    renderWorkbench(<WorkbenchPage />);
+    await act(async () => {});
+    const block = screen.getByTestId('workbench-detail-error');
+    expect(getDetail).toHaveBeenCalledTimes(1);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(getDetail).toHaveBeenCalledTimes(2);
+    fireEvent.click(block.querySelector('button') as HTMLButtonElement);
+    expect(getDetail).toHaveBeenCalledTimes(2);
+
+    await act(async () => { automatic.reject(httpError(500)); });
+    expect(getDetail).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('workbench-detail-retrying')).toBeTruthy();
+    expect(block.getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => { manual.resolve(detail()); });
+    expect(screen.getByText('详情恢复后的回答')).toBeTruthy();
+    expect(screen.queryByTestId('workbench-detail-error')).toBeNull();
+    expect(screen.queryByTestId('workbench-detail-retrying')).toBeNull();
+    expect(createSseClientMock).toHaveBeenCalledTimes(1);
+
+    // 必须等手查成功后才推进零延时 timer；在途时推进会被 inFlight 吞掉，掩盖回归。
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect.soft(getDetail).toHaveBeenCalledTimes(3);
+    expect.soft(screen.queryByText('详情恢复后的回答')).not.toBeNull();
+    expect.soft(screen.queryByText('旧自动快照的回答')).toBeNull();
+    expect.soft(createSseClientMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('workbench-detail-error')).toBeNull();
+    expect(screen.queryByTestId('workbench-detail-retrying')).toBeNull();
+  });
+});
+
+describe('DetailRetryController 手查接管与退出', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+
+  it.each([403, 404])('自动请求返回 %i：错误退出，不补排队手查', async (status) => {
+    const h = retryHarness();
+    const automatic = deferred<WorkbenchSessionDetail>();
+    h.load.mockImplementationOnce(() => automatic.promise);
+    h.controller.start();
+    h.controller.retry();
+
+    const error = httpError(status);
+    automatic.reject(error);
+    await vi.advanceTimersByTimeAsync(25_000);
+
+    expect(h.onAuthError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(h.load).toHaveBeenCalledTimes(1);
+    expect(h.onError).not.toHaveBeenCalled();
+    expect(h.onRetryingChange).not.toHaveBeenCalled();
+  });
+
+  it('排队手查失败后只按 0/2/4 秒自动重试，loading 复位', async () => {
+    const h = retryHarness();
+    const automatic = deferred<WorkbenchSessionDetail>();
+    const manual = deferred<WorkbenchSessionDetail>();
+    h.load.mockImplementationOnce(() => automatic.promise).mockImplementationOnce(() => manual.promise);
+    h.controller.start();
+    h.controller.retry();
+
+    automatic.reject(httpError(500));
+    await Promise.resolve();
+    expect(h.load).toHaveBeenCalledTimes(2);
+    expect(h.onRetryingChange.mock.calls).toEqual([[true]]);
+    expect.soft(vi.getTimerCount()).toBe(0);
+
+    const manualError = httpError(500);
+    manual.reject(manualError);
+    await Promise.resolve();
+    expect(h.onError).toHaveBeenLastCalledWith(manualError);
+    expect(h.onRetryingChange.mock.calls).toEqual([[true], [false]]);
+    expect(h.load).toHaveBeenCalledTimes(2);
+    expect.soft(vi.getTimerCount()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.load).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(h.load).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.load).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(h.load).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.load).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(h.load).toHaveBeenCalledTimes(5);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('在途请求已成功时吸收排队手查', async () => {
+    const h = retryHarness();
+    const automatic = deferred<WorkbenchSessionDetail>();
+    h.load.mockImplementationOnce(() => automatic.promise);
+    h.controller.start();
+    h.controller.retry();
+
+    const snapshot = detail();
+    automatic.resolve(snapshot);
+    await vi.advanceTimersByTimeAsync(25_000);
+
+    expect(h.onLoaded).toHaveBeenCalledExactlyOnceWith(snapshot);
+    expect(h.load).toHaveBeenCalledTimes(1);
+    expect(h.onRetryingChange).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('dispose 丢弃在途回执和排队手查（请求成功=%s）', async (success) => {
+    const h = retryHarness();
+    const pending = deferred<WorkbenchSessionDetail>();
+    h.load.mockImplementationOnce(() => pending.promise);
+    h.controller.start();
+    h.controller.retry();
+    h.controller.dispose();
+
+    if (success) pending.resolve(detail());
+    else pending.reject(httpError(404));
+    await vi.advanceTimersByTimeAsync(25_000);
+
+    expect(h.load).toHaveBeenCalledTimes(1);
+    expect(h.onLoaded).not.toHaveBeenCalled();
+    expect(h.onError).not.toHaveBeenCalled();
+    expect(h.onAuthError).not.toHaveBeenCalled();
+    expect(h.onRetryingChange).not.toHaveBeenCalled();
+  });
+
+  it('dispose 取消已预约的自动重试', async () => {
+    const h = retryHarness();
+    h.controller.start();
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(1);
+    h.controller.dispose();
+
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(h.load).toHaveBeenCalledTimes(1);
   });
 });
 

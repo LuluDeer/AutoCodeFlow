@@ -674,30 +674,39 @@ export function useWorkbenchSession(
   }, [setDetail]);
 
   const sendMessage = useCallback(async (content: string, mode: WorkbenchMessageMode = 'followup'): Promise<boolean> => {
-    if (!detailRef.current || typeof postWorkbenchMessage !== 'function') return false;
+    const activeId = detailRef.current?.sessionId;
+    if (!activeId || typeof postWorkbenchMessage !== 'function') return false;
+    const generation = detailGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === detailGenerationRef.current;
     setActionError(null);
     try {
-      const result = await postWorkbenchMessage(detailRef.current.sessionId, { content, mode });
+      // Let the originating view report failures; a late receipt must not toast in another view.
+      const result = await postWorkbenchMessage(activeId, { content, mode }, { skipGlobalToast: true });
       if (isTerminalRejection(result)) {
-        setActionError(t('workbench.session.terminalReject'));
+        if (isCurrent()) setActionError(t('workbench.session.terminalReject'));
         return false;
       }
-      await refreshActive();
+      if (isCurrent()) await refreshActive();
+      // A successful send still acknowledges the original queue item after a switch.
       return true;
     } catch (err: unknown) {
-      setActionError(actionErrorText(err));
+      if (isCurrent()) setActionError(actionErrorText(err));
       return false;
     }
   }, [actionErrorText, refreshActive, t]);
 
-  const cancel = useCallback(async () => {
-    if (!detailRef.current || typeof cancelWorkbenchSession !== 'function') return;
+  const cancel = useCallback(async (): Promise<void> => {
+    const activeId = detailRef.current?.sessionId;
+    if (!activeId || typeof cancelWorkbenchSession !== 'function') return;
+    const generation = detailGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === detailGenerationRef.current;
     setActionError(null);
     try {
-      await cancelWorkbenchSession(detailRef.current.sessionId);
-      await refreshActive();
+      await cancelWorkbenchSession(activeId, { skipGlobalToast: true });
+      // 即使未命中中止，也读取原会话的权威状态；切换后不再触发刷新。
+      if (isCurrent()) await refreshActive();
     } catch (err: unknown) {
-      setActionError(actionErrorText(err));
+      if (isCurrent()) setActionError(actionErrorText(err));
     }
   }, [actionErrorText, refreshActive]);
 

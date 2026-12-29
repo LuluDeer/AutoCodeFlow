@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import {
   fetchEmployeeDesk,
@@ -6,6 +6,7 @@ import {
   startEmployeeSession,
   type EmployeeDeskItem,
   type EmployeeDeskSessionItem,
+  type EmployeeDeskSessionList,
 } from '../../api/employee-desk';
 import { translateEmployeeQuotaError } from '../../utils/error';
 
@@ -37,11 +38,62 @@ export interface UseEmployeeDeskOptions {
 /** 历史会话面板三态（error 态自带重试入口）。 */
 export type EmployeeHistoryState = 'loading' | 'ready' | 'empty' | 'error';
 
+export interface EmployeeHistoryPaging {
+  hasMore: boolean;
+  loading: boolean;
+  error: boolean;
+  onLoadMore: () => void;
+}
+
+interface HistoryAccess {
+  employeeId: string;
+  page: number;
+  hasMore: boolean;
+  inFlight: boolean;
+}
+
 const DESK_PAGE_SIZE = 100;
 const DESK_MAX_PAGE = 10_000;
+const HISTORY_PAGE_SIZE = 20;
+const HISTORY_MAX_PAGE = 10_000;
+const INITIAL_HISTORY_PAGING = { hasMore: false, loading: false, error: false };
 const UNAVAILABLE_EMPLOYEE_CODES = new Set([
   'EMPLOYEE_GRANT_MISSING', 'EMPLOYEE_NOT_FOUND', 'EMPLOYEE_NOT_PUBLISHED', 'EMPLOYEE_NO_EFFECTIVE_CAPABILITY',
 ]);
+
+function isHistoryPage(list: EmployeeDeskSessionList, page: number): boolean {
+  return list?.page === page && list.pageSize === HISTORY_PAGE_SIZE &&
+    Number.isSafeInteger(list.total) && list.total >= 0 && Array.isArray(list.data);
+}
+
+function hasNextHistoryPage(page: number, total: number): boolean {
+  return page < HISTORY_MAX_PAGE && page * HISTORY_PAGE_SIZE < total;
+}
+
+/** 只校验实际渲染/恢复消费的字段；不把分页读面变成完整 DTO 校验。 */
+function hasRenderableHistoryRows(rows: EmployeeDeskSessionItem[] | undefined): rows is EmployeeDeskSessionItem[] {
+  if (!Array.isArray(rows)) return false;
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) ||
+        typeof row.sessionId !== 'string' || !row.sessionId.trim()) return false;
+    if ((row.title != null && typeof row.title !== 'string') ||
+        (row.status != null && typeof row.status !== 'string')) return false;
+    const time = row.lastActiveAt ?? row.createdAt;
+    if (time != null && typeof time !== 'string') return false;
+  }
+  return true;
+}
+
+function appendHistoryRows(previous: EmployeeDeskSessionItem[], rows: EmployeeDeskSessionItem[]) {
+  const seen = new Set(previous.map((item) => item.sessionId));
+  const merged = [...previous];
+  for (const row of rows) {
+    if (seen.has(row.sessionId)) continue;
+    seen.add(row.sessionId);
+    merged.push(row);
+  }
+  return merged;
+}
 
 /**
  * 从 catch 值里抽出错误体：client 拦截器 reject 的是 `err.response?.data`
@@ -68,8 +120,9 @@ export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessa
   const [historySessions, setHistorySessions] = useState<EmployeeDeskSessionItem[]>([]);
   const [historyState, setHistoryState] = useState<EmployeeHistoryState>('loading');
   const [historyEmployeeId, setHistoryEmployeeId] = useState<string | null>(null);
-  // 竞态序号：切员工 / 退出草稿时递增，丢弃上一次未落地的历史响应。
-  const historySeqRef = useRef(0);
+  const [historyPagingState, setHistoryPagingState] = useState(INITIAL_HISTORY_PAGING);
+  // 每次首读/重试使用新对象；旧响应不能提交数据或释放新访问的单飞锁。
+  const historyAccessRef = useRef<HistoryAccess | null>(null);
 
   // 工位行数据源：初次加载与「开会话成功后重拉」共用一条出口。seq 保证先发后到的
   // 两个响应不会互相覆盖（v2 §2.2 B-4：remainingDailyRuns 必须即时反映新配额）。
@@ -105,7 +158,6 @@ export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessa
     void refreshDesk();
     return () => {
       mountedRef.current = false;
-      historySeqRef.current += 1;
     };
   }, [refreshDesk]);
 
@@ -123,33 +175,73 @@ export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessa
     setUnavailableEmployeeId(null);
   }, [employeeId]);
 
-  const loadHistory = useCallback((id: string) => {
-    const seq = ++historySeqRef.current;
+  const loadHistory = useCallback(async (id: string) => {
+    const access: HistoryAccess = { employeeId: id, page: 1, hasMore: false, inFlight: true };
+    historyAccessRef.current = access;
     setHistoryEmployeeId(id);
     setHistorySessions([]);
     setHistoryState('loading');
-    void fetchEmployeeSessions(id, { pageSize: 20 })
-      .then((list) => {
-        if (historySeqRef.current !== seq) return;
-        const items = list.data ?? [];
-        setHistorySessions(items);
-        setHistoryState(items.length > 0 ? 'ready' : 'empty');
-      })
-      .catch(() => {
-        if (historySeqRef.current !== seq) return;
-        // 历史读失败不阻塞提交：留在错误态给重试，不把错误冒泡到主路径。
-        setHistorySessions([]);
+    setHistoryPagingState(INITIAL_HISTORY_PAGING);
+    try {
+      const list = await fetchEmployeeSessions(id, { pageSize: HISTORY_PAGE_SIZE });
+      if (historyAccessRef.current !== access) return;
+      const trustedPage = isHistoryPage(list, 1);
+      const rows = list?.data;
+      if (!hasRenderableHistoryRows(rows) || (trustedPage && rows.length === 0 && list.total > 0)) {
         setHistoryState('error');
-      });
+        return;
+      }
+      const items = appendHistoryRows([], rows);
+      access.hasMore = items.length > 0 && trustedPage && hasNextHistoryPage(1, list.total);
+      setHistorySessions(items);
+      setHistoryState(items.length > 0 ? 'ready' : 'empty');
+      setHistoryPagingState({ ...INITIAL_HISTORY_PAGING, hasMore: access.hasMore });
+    } catch {
+      if (historyAccessRef.current !== access) return;
+      // 历史读失败不阻塞提交：留在错误态给重试，不把错误冒泡到主路径。
+      setHistoryState('error');
+    } finally {
+      if (historyAccessRef.current === access) access.inFlight = false;
+    }
   }, []);
+
+  const loadMoreHistory = useCallback(async () => {
+    const access = historyAccessRef.current;
+    if (!access || access.employeeId !== draftId || !access.hasMore || access.inFlight) return;
+    access.inFlight = true;
+    const page = access.page + 1;
+    setHistoryPagingState({ hasMore: true, loading: true, error: false });
+    try {
+      const list = await fetchEmployeeSessions(access.employeeId, { page, pageSize: HISTORY_PAGE_SIZE });
+      if (historyAccessRef.current !== access) return;
+      const rows = list?.data;
+      if (!isHistoryPage(list, page) || !hasRenderableHistoryRows(rows) ||
+          (rows.length === 0 && list.total > (page - 1) * HISTORY_PAGE_SIZE)) {
+        setHistoryPagingState({ hasMore: true, loading: false, error: true });
+        return;
+      }
+      // OFFSET 可能重叠；一页即使全是重复行也要推进，不能用去重后的行数算页码。
+      access.page = page;
+      access.hasMore = rows.length > 0 && hasNextHistoryPage(page, list.total);
+      setHistorySessions((previous) => appendHistoryRows(previous, rows));
+      setHistoryPagingState({ ...INITIAL_HISTORY_PAGING, hasMore: access.hasMore });
+    } catch {
+      if (historyAccessRef.current === access) {
+        setHistoryPagingState({ hasMore: true, loading: false, error: true });
+      }
+    } finally {
+      if (historyAccessRef.current === access) access.inFlight = false;
+    }
+  }, [draftId]);
 
   useEffect(() => {
     setError(null);
   }, [employeeId]);
 
-  useEffect(() => {
-    if (draftId) loadHistory(draftId);
-    return () => { historySeqRef.current += 1; };
+  // 提交时换成新的访问；同一员工退出再进入也不能先露出上一轮历史。
+  useLayoutEffect(() => {
+    if (draftId) void loadHistory(draftId);
+    return () => { historyAccessRef.current = null; };
   }, [draftId, loadHistory]);
 
   /**
@@ -164,7 +256,8 @@ export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessa
   );
 
   const retryHistory = useCallback(() => {
-    if (draftId) loadHistory(draftId);
+    const access = historyAccessRef.current;
+    if (draftId && access?.employeeId === draftId && !access.inFlight) void loadHistory(draftId);
   }, [draftId, loadHistory]);
 
   /**
@@ -207,6 +300,10 @@ export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessa
   );
 
   const currentHistory = draftId !== null && draftId === historyEmployeeId;
+  const historyPaging = useMemo<EmployeeHistoryPaging | undefined>(
+    () => currentHistory ? { ...historyPagingState, onLoadMore: loadMoreHistory } : undefined,
+    [currentHistory, historyPagingState, loadMoreHistory],
+  );
   return {
     employees,
     draft,
@@ -216,6 +313,7 @@ export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessa
     busy,
     historySessions: currentHistory ? historySessions : [],
     historyState: currentHistory ? historyState : 'loading' as const,
+    historyPaging,
     deskStatus,
     hasMoreEmployees,
     loadMoreEmployees,

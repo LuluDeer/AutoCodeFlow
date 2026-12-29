@@ -6,7 +6,7 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { Component, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Popover, Spin, Tooltip } from 'antd';
 import {
   BulbOutlined,
@@ -113,6 +113,8 @@ export interface WorkbenchCenterProps {
    * 详情到达」之间闪回空态 hero，时间线容器与 composer 形态也跟着抖一帧。
    */
   sessionId?: string | null;
+  /** 显式新建已确认；无痕首发前后 sessionId 可能始终为 null。 */
+  newConversationEpoch?: number;
   live: boolean;
   running: boolean;
   sending: boolean;
@@ -196,7 +198,7 @@ function EmployeeLinkNotice({
 
 export default function WorkbenchCenter({
   detail, detailError = null, detailRetrying = false, onRetryDetail,
-  sessionId, live, running, sending, actingKey,
+  sessionId, newConversationEpoch, live, running, sending, actingKey,
   sessionAutoGrant = false, onDisableAutoGrant, hideError = false,
   starterPrompt, starterCadence, seedToken,
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
@@ -227,6 +229,7 @@ export default function WorkbenchCenter({
   const ephemeralTokenRef = useRef<string | null>(null);
   const ephemeralReqSeqRef = useRef(0);
   const ephemeralSendingRef = useRef(false);
+  const releaseEphemeralSubmitRef = useRef<(() => void) | null>(null);
   const ephemeralPrefTouchedRef = useRef(false);
   const [effectivePersona, setEffectivePersona] =
     useState<WorkbenchPersonaEffectiveChange | null>(null);
@@ -237,14 +240,23 @@ export default function WorkbenchCenter({
   const resolvedProjectId =
     projectId === 'default' ? DEFAULT_PROJECT_ID : (projectId ?? DEFAULT_PROJECT_ID);
 
-  const clearEphemeralState = useCallback(() => {
+  const invalidateEphemeralRequest = useCallback(() => {
     ephemeralReqSeqRef.current += 1;
     ephemeralTokenRef.current = null;
     ephemeralSendingRef.current = false;
+    releaseEphemeralSubmitRef.current?.();
+    releaseEphemeralSubmitRef.current = null;
+  }, []);
+
+  const clearEphemeralState = useCallback(() => {
+    invalidateEphemeralRequest();
     setEphemeralSession(null);
     setEphemeralTurns([]);
     setEphemeralSending(false);
-  }, []);
+  }, [invalidateEphemeralRequest]);
+
+  // 会话切换提交时即作废旧请求，不等异步回执与被动 effect 竞争。
+  useLayoutEffect(clearEphemeralState, [sessionId, newConversationEpoch, clearEphemeralState]);
 
   useEffect(() => {
     setCrystallizeOpen(false);
@@ -252,8 +264,7 @@ export default function WorkbenchCenter({
     setCompactionPreviewOpen(false);
     setProfilerOpen(false);
     setConfigPopoverOpen(false);
-    clearEphemeralState();
-  }, [sessionId, clearEphemeralState, setConfigPopoverOpen]);
+  }, [sessionId, setConfigPopoverOpen]);
 
   const handleOpenCompactionPreview = useCallback(() => {
     setCompactionPreviewOpen(true);
@@ -281,13 +292,7 @@ export default function WorkbenchCenter({
     };
   }, []);
 
-  useEffect(() => {
-    return () => {
-      ephemeralReqSeqRef.current += 1;
-      ephemeralTokenRef.current = null;
-      ephemeralSendingRef.current = false;
-    };
-  }, []);
+  useEffect(() => invalidateEphemeralRequest, [invalidateEphemeralRequest]);
 
   const handleEphemeralByDefaultChange = useCallback((enabled: boolean) => {
     ephemeralPrefTouchedRef.current = true;
@@ -315,22 +320,29 @@ export default function WorkbenchCenter({
       ephemeralReqSeqRef.current = reqSeq;
       ephemeralSendingRef.current = true;
       setEphemeralSending(true);
+      // 仅结束 Composer 对旧提交的等待；不撤回已发出的网络请求。
+      const invalidated = new Promise<null>((resolve) => {
+        releaseEphemeralSubmitRef.current = () => resolve(null);
+      });
       let activeToken: string | null = ephemeralSession?.token ?? null;
       const isCurrentRequest = () =>
         reqSeq === ephemeralReqSeqRef.current &&
         (activeToken === null || ephemeralTokenRef.current === activeToken); // constant-time-exempt: 页面内临时会话 token 引用一致性比较，非校验凭据
       try {
         if (!activeToken) {
-          const created = await createEphemeralSession({
-            title: clip(content, 48),
-            ...(employeeDraft?.employeeId?.trim()
-              ? { employeeId: employeeDraft.employeeId.trim() }
-              : {}),
-            ...(effectivePersona?.effective.modelRef?.trim()
-              ? { modelRef: effectivePersona.effective.modelRef.trim() }
-              : {}),
-          });
-          if (reqSeq !== ephemeralReqSeqRef.current) {
+          const created = await Promise.race([
+            createEphemeralSession({
+              title: clip(content, 48),
+              ...(employeeDraft?.employeeId?.trim()
+                ? { employeeId: employeeDraft.employeeId.trim() }
+                : {}),
+              ...(effectivePersona?.effective.modelRef?.trim()
+                ? { modelRef: effectivePersona.effective.modelRef.trim() }
+                : {}),
+            }),
+            invalidated,
+          ]);
+          if (!created || !isCurrentRequest()) {
             return false;
           }
           const createdToken = created.token?.trim();
@@ -352,11 +364,11 @@ export default function WorkbenchCenter({
             memoryExtractionDisabled: true,
           });
         }
-        const resp = await sendEphemeralMessage(activeToken, { content });
-        if (
-          ephemeralTokenRef.current !== activeToken ||
-          reqSeq !== ephemeralReqSeqRef.current
-        ) {
+        const resp = await Promise.race([
+          sendEphemeralMessage(activeToken, { content }),
+          invalidated,
+        ]);
+        if (!resp || !isCurrentRequest()) {
           return false;
         }
         setEphemeralTurns((prev) => [...prev, resp.userTurn, resp.assistantTurn]);
@@ -382,6 +394,7 @@ export default function WorkbenchCenter({
         return false;
       } finally {
         if (isCurrentRequest()) {
+          releaseEphemeralSubmitRef.current = null;
           ephemeralSendingRef.current = false;
           setEphemeralSending(false);
         }
@@ -572,9 +585,8 @@ export default function WorkbenchCenter({
       busy={isEphemeralActive ? ephemeralSending : (running || sending || ephemeralSending)}
       compact={!isEphemeralActive}
       onStarted={(created) => {
-        ephemeralReqSeqRef.current += 1;
+        invalidateEphemeralRequest();
         ephemeralTokenRef.current = created.token;
-        ephemeralSendingRef.current = false;
         setEphemeralSending(false);
         setEphemeralTurns([]);
         setEphemeralSession({
