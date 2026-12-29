@@ -13,6 +13,8 @@ export default {
   'chatGroups.list.noMessage': 'No messages yet',
   'chatGroups.list.loadError': 'Failed to load group chats',
   'chatGroups.list.retry': 'Retry',
+  'chatGroups.list.pollDegraded': 'Group list connection issue — retrying in {{seconds}}s',
+  'chatGroups.list.pollRetry': 'Retry now',
   'chatGroups.detail.selectPrompt': 'Select a group on the left, or create a new one',
   'chatGroups.detail.loadError': 'Failed to load group details',
   'chatGroups.detail.membersButton': 'Members ({{count}})',

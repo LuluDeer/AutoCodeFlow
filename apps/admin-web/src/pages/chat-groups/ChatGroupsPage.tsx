@@ -3,22 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { archiveChatGroup, listChatGroups, postChatGroupMessage } from '../../api/chatGroups';
+import { archiveChatGroup, postChatGroupMessage } from '../../api/chatGroups';
 import { useAuthStore } from '../../store/auth';
-import {
-  mergeChatGroupMessages,
-  type ChatGroupMessage,
-  type ChatGroupSummary,
-} from './chatGroupTypes';
+import { mergeChatGroupMessages, type ChatGroupMessage } from './chatGroupTypes';
 import { ChatGroupDetailPane } from './components/ChatGroupDetailPane';
 import { ChatGroupMemberDrawer } from './components/ChatGroupMemberDrawer';
 import { ChatGroupSidebar } from './components/ChatGroupSidebar';
 import { CreateChatGroupModal } from './components/CreateChatGroupModal';
 import { DelegateMessageModal } from './components/DelegateMessageModal';
 import { useChatGroupFeed, useChatGroupPreview } from './useChatGroupFeed';
+import { useChatGroupList } from './useChatGroupList';
 import './chat-groups.css';
-
-const POLL_MS = 5000;
 
 /** 客户端幂等键：优先 crypto.randomUUID，缺运行时降级为时间戳+随机串。 */
 function newClientMessageId(): string {
@@ -39,9 +34,14 @@ export default function ChatGroupsPage() {
   const routeGroupId = params.groupId ?? searchParams.get('groupId');
   const [selectedId, setSelectedId] = useState<string | null>(routeGroupId ?? null);
 
-  const [groups, setGroups] = useState<ChatGroupSummary[]>([]);
-  const [groupsLoading, setGroupsLoading] = useState(true);
-  const [groupsError, setGroupsError] = useState(false);
+  const {
+    groups,
+    setGroups,
+    loading: groupsLoading,
+    error: groupsError,
+    pollState: groupsPollState,
+    refreshGroups,
+  } = useChatGroupList();
 
   const [draft, setDraft] = useState('');
   const [mentionKeys, setMentionKeys] = useState<string[]>([]);
@@ -58,18 +58,6 @@ export default function ChatGroupsPage() {
   const [memberDrawerOpen, setMemberDrawerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
-
-  const refreshGroups = useCallback(async () => {
-    try {
-      const res = await listChatGroups();
-      setGroups(Array.isArray(res?.items) ? res.items : []);
-      setGroupsError(false);
-    } catch {
-      setGroupsError(true);
-    } finally {
-      setGroupsLoading(false);
-    }
-  }, []);
 
   const {
     detail,
@@ -107,15 +95,6 @@ export default function ChatGroupsPage() {
     setDelegateDone(false);
     pendingSendRef.current = null;
   }, [selectedId]);
-
-  useEffect(() => {
-    void refreshGroups();
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      void refreshGroups();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [refreshGroups]);
 
   const handleSelectGroup = useCallback(
     (id: string) => {
@@ -208,6 +187,7 @@ export default function ChatGroupsPage() {
           error={groupsError}
           onSelect={handleSelectGroup}
           onRetry={() => void refreshGroups()}
+          pollState={groupsPollState}
         />
         <ChatGroupDetailPane
           selectedId={selectedId}

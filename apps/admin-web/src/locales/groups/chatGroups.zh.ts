@@ -13,6 +13,8 @@ export default {
   'chatGroups.list.noMessage': '暂无消息',
   'chatGroups.list.loadError': '加载群列表失败',
   'chatGroups.list.retry': '重试',
+  'chatGroups.list.pollDegraded': '群列表连接异常，{{seconds}} 秒后自动重试',
+  'chatGroups.list.pollRetry': '立即重试',
   'chatGroups.detail.selectPrompt': '从左侧选择一个群聊，或新建一个群',
   'chatGroups.detail.loadError': '加载群详情失败',
   'chatGroups.detail.membersButton': '成员（{{count}}）',
