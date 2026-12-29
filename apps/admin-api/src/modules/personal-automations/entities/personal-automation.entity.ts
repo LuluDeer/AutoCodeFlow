@@ -48,6 +48,21 @@ export interface PersonalAutomationTriggerConfig {
   cron?: string;
   keyword?: string;
   cooldownMs?: number;
+  /**
+   * 员工会话定时（迁移 1790000000456）：到期回流到原会话的 prompt。
+   * 仅 `employeeSessionId` 非空的规则使用；人建规则不会写入。
+   */
+  prompt?: string;
+  /**
+   * 创建时冻结的会话/项目归属快照（展示与审计用，不参与调度判据）。
+   */
+  employeeScheduleSnapshot?: {
+    sessionId: string;
+    sessionKind: string | null;
+    employeeId: string | null;
+    projectId: string | null;
+    capturedAt: string;
+  };
 }
 
 /**
@@ -103,6 +118,15 @@ export class PersonalAutomation {
   /** 规则所有者（JWT 用户 id 字符串形态）。 */
   @Column({ type: "varchar", length: 64 })
   ownerUserId: string;
+
+  /**
+   * 员工会话回流绑定（迁移 1790000000456）：非 NULL = 该规则由员工在其会话内
+   * 创建，到期把 `triggerConfig.prompt` 送回同一会话而不新建会话；NULL = 现有
+   * 人建/简报自动化语义不变。列名 snake_case 与迁移 DDL 一致；索引只在 DDL
+   * 声明（不挂 @Index，避免属性名与物理列名在 index-drift 守卫里错配）。
+   */
+  @Column({ name: "employee_session_id", type: "uuid", nullable: true })
+  employeeSessionId: string | null;
 
   @Column({ type: "varchar", length: 32 })
   triggerType: PersonalAutomationTriggerType;

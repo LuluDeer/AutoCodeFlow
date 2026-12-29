@@ -1,5 +1,7 @@
 import {
+  Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -9,6 +11,8 @@ import {
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -20,10 +24,17 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { PersonalAutomationScheduleService } from "./personal-automation-schedule.service";
+import { PersonalAutomationEmployeeSessionService } from "./personal-automation-employee-session.service";
 import {
   PersonalAutomationScheduleListDto,
   RunPersonalAutomationScheduleResultDto,
 } from "./dto/personal-automation-schedule.dto";
+import {
+  CreateEmployeeSessionScheduleDto,
+  EmployeeSessionScheduleListDto,
+  EmployeeSessionScheduleViewDto,
+  ListEmployeeSessionSchedulesQueryDto,
+} from "./dto/personal-automation-employee-session.dto";
 import { QueryPersonalAutomationSchedulesDto } from "./dto/query-personal-automation-schedules.dto";
 
 /**
@@ -37,7 +48,10 @@ import { QueryPersonalAutomationSchedulesDto } from "./dto/query-personal-automa
 @UseGuards(JwtAuthGuard)
 @Controller("personal-automation-schedules")
 export class PersonalAutomationScheduleController {
-  constructor(private readonly schedules: PersonalAutomationScheduleService) {}
+  constructor(
+    private readonly schedules: PersonalAutomationScheduleService,
+    private readonly employeeSessions: PersonalAutomationEmployeeSessionService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -50,6 +64,58 @@ export class PersonalAutomationScheduleController {
     @Query() query: QueryPersonalAutomationSchedulesDto,
   ): Promise<PersonalAutomationScheduleListDto> {
     return this.schedules.list(user, query);
+  }
+
+  // ── 员工会话定时回流（Wave 59）：静态 `session` 段声明在 `:id` 之前 ──
+
+  @Get("session")
+  @ApiOperation({
+    summary: "列出当前用户在本员工会话内创建的定时（只认调用者自己的会话）",
+    description:
+      "强制 automation.employeeSessionId === sessionId 且规则归当前用户；会话不存在或越权一律 404。",
+  })
+  @ApiOkResponse({ type: EmployeeSessionScheduleListDto })
+  listSessionSchedules(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListEmployeeSessionSchedulesQueryDto,
+  ): Promise<EmployeeSessionScheduleListDto> {
+    return this.employeeSessions.listForSession({
+      sessionId: query.sessionId,
+      user,
+    });
+  }
+
+  @Post("session")
+  @WriteGuard("personal-automation-schedules", { scope: "authenticated" })
+  @ApiOperation({
+    summary: "在员工会话内创建回流定时（到期送回原会话，不新建会话）",
+    description:
+      "每会话活跃上限 50 条；拒绝没有下一次落点的 cron；创建即预排下一次 run 并冻结触发快照。",
+  })
+  @ApiCreatedResponse({ type: EmployeeSessionScheduleViewDto })
+  createSessionSchedule(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateEmployeeSessionScheduleDto,
+  ): Promise<EmployeeSessionScheduleViewDto> {
+    return this.employeeSessions.createForSession(
+      { sessionId: dto.sessionId, user },
+      dto,
+    );
+  }
+
+  @Delete("session/:sessionId/:id")
+  @WriteGuard("personal-automation-schedules", { scope: "authenticated" })
+  @HttpCode(204)
+  @ApiOperation({
+    summary: "取消本员工会话内的一条定时（跨会话 / 非本人 / 不存在同形 404）",
+  })
+  @ApiNoContentResponse({ description: "已取消" })
+  async cancelSessionSchedule(
+    @CurrentUser() user: AuthUser,
+    @Param("sessionId", ParseUuidShapePipe) sessionId: string,
+    @Param("id", ParseUuidShapePipe) id: string,
+  ): Promise<void> {
+    await this.employeeSessions.cancelForSession({ sessionId, user }, id);
   }
 
   @Post(":id/run")

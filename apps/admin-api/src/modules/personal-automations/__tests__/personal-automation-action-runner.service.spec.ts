@@ -38,6 +38,7 @@ function seedAutomation(
     } as PersonalAutomationActionConfig,
     webhookTokenHash: null,
     webhookTokenPrefix: null,
+    employeeSessionId: null,
     enabled: true,
     lastRunAt: null,
     runCount: 0,

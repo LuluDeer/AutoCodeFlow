@@ -10,9 +10,14 @@ import { PersonalAutomationCooldownStore } from "./personal-automation-cooldown.
 import { PersonalAutomationsController } from "./personal-automations.controller";
 import { PersonalAutomationEventsListener } from "./personal-automation-events.listener";
 import { PersonalAutomationScheduleService } from "./personal-automation-schedule.service";
+import { PersonalAutomationEmployeeSessionService } from "./personal-automation-employee-session.service";
 import { PersonalAutomationScheduleController } from "./personal-automation-schedule.controller";
 import { PersonalAutomationActionRunnerService } from "./personal-automation-action-runner.service";
 import { PersonalAutomationWebhookController } from "./personal-automation-webhook.controller";
+import { AgentSession } from "../agent/entities/agent-session.entity";
+import { BuiltinAppOperation } from "./builtin-apps/entities/builtin-app-operation.entity";
+import { BuiltinAppBindingService } from "./builtin-apps/builtin-app-binding.service";
+import { BuiltinAppBindingController } from "./builtin-apps/builtin-app-binding.controller";
 
 /**
  * W7-10：个人自动化规则独立模块（Wave 42 AUTO-1 扩展动作与入站 Webhook）。
@@ -41,6 +46,10 @@ import { PersonalAutomationWebhookController } from "./personal-automation-webho
       PersonalAutomation,
       PersonalAutomationRun,
       PersonalAutomationSchedule,
+      // Wave 59：员工会话定时回流只读会话归属/状态（实体注册，不 import AgentModule）。
+      AgentSession,
+      // Wave 60：内置 App 绑定控制的幂等操作账本（迁移 1790000000458）。
+      BuiltinAppOperation,
     ]),
     DomainEventModule,
   ],
@@ -48,6 +57,7 @@ import { PersonalAutomationWebhookController } from "./personal-automation-webho
     PersonalAutomationsController,
     PersonalAutomationScheduleController,
     PersonalAutomationWebhookController,
+    BuiltinAppBindingController,
   ],
   providers: [
     PersonalAutomationCooldownStore,
@@ -55,11 +65,14 @@ import { PersonalAutomationWebhookController } from "./personal-automation-webho
     PersonalAutomationsService,
     PersonalAutomationEventsListener,
     PersonalAutomationScheduleService,
+    PersonalAutomationEmployeeSessionService,
+    BuiltinAppBindingService,
   ],
   exports: [
     PersonalAutomationCooldownStore,
     PersonalAutomationsService,
     PersonalAutomationScheduleService,
+    PersonalAutomationEmployeeSessionService,
   ],
 })
 export class PersonalAutomationsModule {}

@@ -210,6 +210,7 @@ export class PersonalAutomationsService {
       actionConfig,
       webhookTokenHash: null,
       webhookTokenPrefix: null,
+      employeeSessionId: null,
       enabled: true,
       lastRunAt: null,
       runCount: 0,
@@ -233,6 +234,7 @@ export class PersonalAutomationsService {
   ): Promise<PersonalAutomationViewDto> {
     const ownerUserId = String(user.id);
     const row = await this.loadOwned(ownerUserId, id);
+    const sessionBound = Boolean(row.employeeSessionId);
 
     const patch: Partial<PersonalAutomation> = {};
     if (dto.name !== undefined) patch.name = this.requireName(dto.name);
@@ -244,14 +246,34 @@ export class PersonalAutomationsService {
       dto.triggerType !== undefined
         ? this.assertTriggerType(dto.triggerType)
         : row.triggerType;
+    // 员工会话定时只能保持 schedule 触发器：CHECK 约束与回流语义都依赖这一点。
+    if (sessionBound && effectiveTriggerType !== "schedule") {
+      throw new PersonalAutomationsError("PERSONAL_AUTOMATION_INVALID_TRIGGER");
+    }
     if (dto.triggerType !== undefined) patch.triggerType = effectiveTriggerType;
     if (dto.triggerType !== undefined || dto.triggerConfig !== undefined) {
       const rawConfig =
         dto.triggerConfig !== undefined ? dto.triggerConfig : row.triggerConfig;
-      patch.triggerConfig = this.normalizeTriggerConfig(
+      const normalized = this.normalizeTriggerConfig(
         rawConfig,
         effectiveTriggerType,
       );
+      // 更新端点不认识 prompt / 快照字段：会话绑定规则必须原样保留，否则
+      // 一次 cron 调整就会把到期要送回的 prompt 抹掉。
+      patch.triggerConfig = sessionBound
+        ? {
+            ...normalized,
+            ...(row.triggerConfig?.prompt !== undefined
+              ? { prompt: row.triggerConfig.prompt }
+              : {}),
+            ...(row.triggerConfig?.employeeScheduleSnapshot !== undefined
+              ? {
+                  employeeScheduleSnapshot:
+                    row.triggerConfig.employeeScheduleSnapshot,
+                }
+              : {}),
+          }
+        : normalized;
     }
 
     const effectiveActionType =

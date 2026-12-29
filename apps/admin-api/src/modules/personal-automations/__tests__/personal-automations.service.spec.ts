@@ -70,6 +70,7 @@ function seedAutomation(
     actionConfig: {} as PersonalAutomationActionConfig,
     webhookTokenHash: null,
     webhookTokenPrefix: null,
+    employeeSessionId: null,
     enabled: true,
     lastRunAt: null,
     runCount: 0,
@@ -436,6 +437,46 @@ describe("PersonalAutomationsService", () => {
     expect(partial.name).toBe("新名称");
     expect(partial.triggerType).toBe("schedule");
     expect(partial.description).toBeNull();
+  });
+
+  it("更新规则：员工会话绑定规则改 cron 保留 prompt/快照，禁止改成非 schedule", async () => {
+    const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const snapshot = {
+      sessionId,
+      sessionKind: "employee_chat",
+      employeeId: null,
+      projectId: null,
+      capturedAt: baseDate.toISOString(),
+    };
+    const { service, automationsRepo } = makeService({
+      automations: [
+        seedAutomation({
+          employeeSessionId: sessionId,
+          triggerType: "schedule" as PersonalAutomationTriggerType,
+          triggerConfig: {
+            cron: "*/5 * * * *",
+            prompt: "回流提示",
+            employeeScheduleSnapshot: snapshot,
+          } as PersonalAutomationTriggerConfig,
+        }),
+      ],
+    });
+
+    await service.update(ALICE, AUTO_ID, {
+      triggerConfig: { cron: "0 * * * *" },
+    });
+    expect(automationsRepo.rows[0].triggerConfig).toEqual({
+      cron: "0 * * * *",
+      prompt: "回流提示",
+      employeeScheduleSnapshot: snapshot,
+    });
+    expect(automationsRepo.rows[0].employeeSessionId).toBe(sessionId);
+
+    await expectAppError(
+      service.update(ALICE, AUTO_ID, { triggerType: "manual" }),
+      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      400,
+    );
   });
 
   it("删除规则：事务内删除 runs 与规则，保留其他规则运行记录", async () => {

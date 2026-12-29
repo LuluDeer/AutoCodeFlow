@@ -19,6 +19,7 @@ import {
   type PersonalAutomationScheduleRunStatus,
 } from "./entities/personal-automation-schedule.entity";
 import { PersonalAutomationsService } from "./personal-automations.service";
+import { PersonalAutomationEmployeeSessionService } from "./personal-automation-employee-session.service";
 import { PersonalAutomationScheduleError } from "./personal-automation-schedule.errors";
 import {
   computeNextCronRun,
@@ -35,6 +36,9 @@ const DUE_CLAIM_LIMIT = 50;
 
 /** 计划 lastError 的失败原因截断长度。 */
 const ERROR_MESSAGE_MAX = 500;
+
+/** 认领行附带原定到期时刻（CTE `dueAt`），供员工会话回流的漏送期限判定。 */
+type ClaimedSchedule = PersonalAutomationSchedule & { dueAt?: Date };
 
 /**
  * Wave 10 (R47)：个人自动化 `triggerType='schedule'` 真调度服务。
@@ -82,6 +86,9 @@ export class PersonalAutomationScheduleService {
     // LeaderGateModule 为 @Global()；standalone 装配缺席时按 Leader 行为跑（幂等认领）。
     @Optional()
     private readonly leaderGate?: LeaderGateService | null,
+    // 员工会话定时回流协作者（同模块 provider；缺席时绑定会话的规则按 failed 摘要落账）。
+    @Optional()
+    private readonly employeeSessions?: PersonalAutomationEmployeeSessionService | null,
   ) {}
 
   /* ─────────────────────────── 读面 ─────────────────────────── */
@@ -313,7 +320,8 @@ export class PersonalAutomationScheduleService {
     const claimed = await this.claimDueSchedules(now);
     let executed = 0;
     for (const row of claimed) {
-      await this.execute(row, "cron");
+      const dueAt = row.dueAt instanceof Date ? row.dueAt : now;
+      await this.execute(row, "cron", dueAt, now);
       executed += 1;
     }
     return executed;
@@ -327,25 +335,34 @@ export class PersonalAutomationScheduleService {
    * TypeORM `Repository.query` 对 UPDATE ... RETURNING 返回 `[rows, rowCount]`
    * 元组（pg 驱动 QueryResult 形态），取首元素才得到真实行数组。
    */
-  private async claimDueSchedules(
-    now: Date,
-  ): Promise<PersonalAutomationSchedule[]> {
+  private async claimDueSchedules(now: Date): Promise<ClaimedSchedule[]> {
     const result = await this.schedules.query(
-      `UPDATE "personal_automation_schedules" AS s
-          SET "nextRunAt" = $1::timestamptz,
-              "updatedAt" = now()
-        WHERE s."id" IN (
-          SELECT "id" FROM "personal_automation_schedules"
+      `WITH "due" AS (
+          SELECT "id", "nextRunAt" AS "dueAt"
+            FROM "personal_automation_schedules"
            WHERE "enabled" = true AND "nextRunAt" <= $1::timestamptz
            ORDER BY "nextRunAt" ASC
            LIMIT $2
            FOR UPDATE SKIP LOCKED
         )
-        RETURNING s.*`,
+        UPDATE "personal_automation_schedules" AS s
+           SET "nextRunAt" = $1::timestamptz,
+               "updatedAt" = now()
+          FROM "due"
+         WHERE s."id" = "due"."id"
+        RETURNING s.*, "due"."dueAt" AS "dueAt"`,
       [now, DUE_CLAIM_LIMIT],
     );
-    const rows = this.rowsOf(result);
+    const rows = this.rowsOf(result) as ClaimedSchedule[];
     for (const row of rows) {
+      // 真 PG 的 RETURNING 带原到期时刻；内存替身没带时按「现在到期」处理。
+      const rawDueAt = row.dueAt;
+      row.dueAt =
+        rawDueAt instanceof Date
+          ? rawDueAt
+          : rawDueAt
+            ? new Date(rawDueAt)
+            : now;
       const next = computeNextCronRun(row.cron, now);
       if (next) {
         // adr-026-exempt: nextRunAt 已由上面 FOR UPDATE SKIP LOCKED 条件认领占位，此处回写精确下次落点。
@@ -422,6 +439,8 @@ export class PersonalAutomationScheduleService {
   private async execute(
     schedule: PersonalAutomationSchedule,
     trigger: "cron" | "manual",
+    dueAt: Date = new Date(),
+    tickNow: Date = new Date(),
   ): Promise<{
     row: PersonalAutomationSchedule;
     status: PersonalAutomationScheduleRunStatus;
@@ -433,16 +452,38 @@ export class PersonalAutomationScheduleService {
     let errorMessage: string | null = null;
     let matched = 0;
     try {
-      const result = await this.personalAutomations.dispatchEvent(
-        schedule.ownerUserId,
-        "schedule",
-        {
-          source: trigger === "manual" ? "manual" : "cron",
-          automationId: schedule.automationId,
-          cron: schedule.cron,
-        },
-      );
-      matched = result?.matched ?? 0;
+      const rule = await this.automations.findOne({
+        where: { id: schedule.automationId },
+      });
+      if (rule && rule.employeeSessionId) {
+        // Wave 59：员工会话定时 —— 到期回流原会话，不新建会话、不走动作分发。
+        if (!this.employeeSessions) {
+          status = "failed";
+          errorMessage = "failed: 员工会话投递服务不可用，未回流投递";
+        } else {
+          const outcome = await this.employeeSessions.deliverDue({
+            automation: rule,
+            schedule,
+            trigger,
+            dueAt,
+            now: tickNow,
+          });
+          status = outcome.status;
+          errorMessage = outcome.error;
+          matched = outcome.matched;
+        }
+      } else {
+        const result = await this.personalAutomations.dispatchEvent(
+          schedule.ownerUserId,
+          "schedule",
+          {
+            source: trigger === "manual" ? "manual" : "cron",
+            automationId: schedule.automationId,
+            cron: schedule.cron,
+          },
+        );
+        matched = result?.matched ?? 0;
+      }
     } catch (err: unknown) {
       status = "failed";
       errorMessage = this.errorText(err);
