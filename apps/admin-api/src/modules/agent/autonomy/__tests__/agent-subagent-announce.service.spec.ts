@@ -43,6 +43,8 @@ interface FakeSessionRow {
   subagentBatchId: string | null;
   subagentAnnounceMode: string | null;
   subagentAnnouncedAt: Date | null;
+  triggerSource: string | null;
+  contextJson: Record<string, unknown> | null;
   status: string;
   title: string | null;
   summary: string | null;
@@ -101,6 +103,35 @@ function makeFakeDb(
       const row = sessions.get(id);
       if (row && row.subagentAnnouncedAt === null) {
         row.subagentAnnouncedAt = new Date();
+        return [
+          [{ id: row.id, subagentAnnouncedAt: row.subagentAnnouncedAt }],
+          1,
+        ];
+      }
+      return [[], 0];
+    }
+
+    if (
+      normalized.startsWith(
+        `UPDATE "agent_sessions" SET "subagentAnnouncedAt" = NULL WHERE "id" = $1`,
+      )
+    ) {
+      const id = String(params[0]);
+      const expected = params[1];
+      const expectedMs =
+        expected instanceof Date
+          ? expected.getTime()
+          : typeof expected === "string"
+            ? Date.parse(expected)
+            : NaN;
+      const row = sessions.get(id);
+      if (
+        row &&
+        row.subagentAnnouncedAt !== null &&
+        Number.isFinite(expectedMs) &&
+        row.subagentAnnouncedAt.getTime() === expectedMs
+      ) {
+        row.subagentAnnouncedAt = null;
         return [[{ id: row.id }], 1];
       }
       return [[], 0];
@@ -127,11 +158,15 @@ function makeFakeDb(
         (s) => s.id !== currentChildId && !TERMINAL.has(s.status),
       );
       if (hasOtherNonTerminal) return [[], 0];
-      const claimed: Array<{ id: string }> = [];
+      const claimed: Array<{ id: string; subagentAnnouncedAt: Date }> = [];
+      const claimedAt = new Date();
       for (const s of group) {
         if (s.subagentAnnouncedAt === null) {
-          s.subagentAnnouncedAt = new Date();
-          claimed.push({ id: s.id });
+          s.subagentAnnouncedAt = claimedAt;
+          claimed.push({
+            id: s.id,
+            subagentAnnouncedAt: s.subagentAnnouncedAt,
+          });
         }
       }
       return [claimed, claimed.length];
@@ -185,6 +220,8 @@ function rowOf(overrides: Partial<FakeSessionRow> = {}): FakeSessionRow {
     subagentBatchId: null,
     subagentAnnounceMode: "each",
     subagentAnnouncedAt: null,
+    triggerSource: `agent:${PARENT_ID}`,
+    contextJson: null,
     status: "succeeded",
     title: "子代理任务",
     summary: "调研完成",
@@ -217,6 +254,210 @@ describe("AgentSubagentAnnounceService · W45-5", () => {
     });
     expect(wakePort.steerOrResumeParent).not.toHaveBeenCalled();
     expect(db.queries).toHaveLength(1);
+  });
+
+  it("分支会话（parentSessionId 非空但非真子代理）不占坑、不唤醒、不释放团队任务", async () => {
+    const db = makeFakeDb(
+      [
+        rowOf({
+          id: PARENT_ID,
+          parentSessionId: null,
+          status: "waiting_input",
+        }),
+        rowOf({
+          id: CHILD_1_ID,
+          parentSessionId: PARENT_ID,
+          triggerSource: "checkpoint:fork",
+          contextJson: {
+            branchMeta: { forkedFromSessionId: PARENT_ID, forkedAtStepSeq: 3 },
+          },
+          status: "failed",
+          errorMessage: "分支运行失败",
+          subagentAnnounceMode: "each",
+        }),
+      ],
+      [
+        {
+          id: "task-branch",
+          status: "in_progress",
+          ownerSessionId: CHILD_1_ID,
+          revision: 1,
+        },
+      ],
+    );
+    const steerOrResumeParent = jest.fn(async () => ({ action: "enqueued" }));
+    const svc = new AgentSubagentAnnounceService(db.dataSource);
+    svc.registerParentWakePort({ steerOrResumeParent });
+
+    const res = await svc.handleChildTerminal(
+      CHILD_1_ID,
+      "failed",
+      "分支运行失败",
+    );
+
+    expect(res).toEqual({
+      action: "no_parent",
+      childSessionId: CHILD_1_ID,
+      parentSessionId: null,
+      releasedTaskIds: [],
+    });
+    expect(steerOrResumeParent).not.toHaveBeenCalled();
+    expect(db.sessions.get(CHILD_1_ID)!.subagentAnnouncedAt).toBeNull();
+    expect(db.tasks[0]).toMatchObject({
+      status: "in_progress",
+      ownerSessionId: CHILD_1_ID,
+      revision: 1,
+    });
+    // 仅做一次 child 行查询，未发生占坑/释放写库
+    expect(db.queries).toHaveLength(1);
+  });
+
+  it("contextJson.subagent=true 但 triggerSource 非 agent: 时仍按真子代理回报", async () => {
+    const db = makeFakeDb([
+      rowOf({ id: PARENT_ID, parentSessionId: null, status: "waiting_input" }),
+      rowOf({
+        id: CHILD_1_ID,
+        parentSessionId: PARENT_ID,
+        triggerSource: "user:11",
+        contextJson: { subagent: true },
+        status: "succeeded",
+      }),
+    ]);
+    const steerOrResumeParent = jest.fn(async () => ({ action: "enqueued" }));
+    const svc = new AgentSubagentAnnounceService(db.dataSource);
+    svc.registerParentWakePort({ steerOrResumeParent });
+
+    const res = await svc.handleChildTerminal(CHILD_1_ID, "succeeded");
+
+    expect(res.action).toBe("announced_each");
+    expect(steerOrResumeParent).toHaveBeenCalledTimes(1);
+  });
+
+  it("唤醒失败（wake_error）条件回滚 subagentAnnouncedAt，再次触发可重试唤醒", async () => {
+    const db = makeFakeDb([
+      rowOf({ id: PARENT_ID, parentSessionId: null, status: "waiting_input" }),
+      rowOf({
+        id: CHILD_1_ID,
+        parentSessionId: PARENT_ID,
+        subagentAnnounceMode: "each",
+        status: "succeeded",
+        summary: "结果就绪",
+      }),
+    ]);
+    let attempts = 0;
+    const steerOrResumeParent = jest.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error("redis down");
+      }
+      return { action: "enqueued" };
+    });
+    const svc = new AgentSubagentAnnounceService(db.dataSource);
+    svc.registerParentWakePort({ steerOrResumeParent });
+
+    const first = await svc.handleChildTerminal(
+      CHILD_1_ID,
+      "succeeded",
+      "结果就绪",
+    );
+    expect(first).toMatchObject({
+      action: "announced_each",
+      parentWakeAction: "wake_error",
+    });
+    expect(db.sessions.get(CHILD_1_ID)!.subagentAnnouncedAt).toBeNull();
+    const resetQueries = db.queries.filter((q) =>
+      q.sql.replace(/\s+/g, " ").includes(`SET "subagentAnnouncedAt" = NULL`),
+    );
+    expect(resetQueries).toHaveLength(1);
+    expect(resetQueries[0].params[0]).toBe(CHILD_1_ID);
+    expect(resetQueries[0].params[1]).toBeInstanceOf(Date);
+
+    const second = await svc.handleChildTerminal(
+      CHILD_1_ID,
+      "succeeded",
+      "结果就绪",
+    );
+    expect(second).toMatchObject({
+      action: "announced_each",
+      parentWakeAction: "enqueued",
+    });
+    expect(steerOrResumeParent).toHaveBeenCalledTimes(2);
+    expect(db.sessions.get(CHILD_1_ID)!.subagentAnnouncedAt).toBeInstanceOf(
+      Date,
+    );
+  });
+
+  it("唤醒失败回滚带条件写：不误清并发写入的新占坑时间戳", async () => {
+    const db = makeFakeDb([
+      rowOf({ id: PARENT_ID, parentSessionId: null, status: "waiting_input" }),
+      rowOf({
+        id: CHILD_1_ID,
+        parentSessionId: PARENT_ID,
+        status: "succeeded",
+      }),
+    ]);
+    const newerClaimAt = new Date(Date.now() + 60_000);
+    const steerOrResumeParent = jest.fn(async () => {
+      // 模拟另一副本在本次占坑后重新占坑（写入更新的时间戳）
+      db.sessions.get(CHILD_1_ID)!.subagentAnnouncedAt = newerClaimAt;
+      throw new Error("queue full");
+    });
+    const svc = new AgentSubagentAnnounceService(db.dataSource);
+    svc.registerParentWakePort({ steerOrResumeParent });
+
+    const res = await svc.handleChildTerminal(CHILD_1_ID, "succeeded");
+
+    expect(res.parentWakeAction).toBe("wake_error");
+    expect(db.sessions.get(CHILD_1_ID)!.subagentAnnouncedAt).toBe(newerClaimAt);
+  });
+
+  it("barrier 唤醒失败回滚整批占坑，再次触发可重新合流回报", async () => {
+    const db = makeFakeDb([
+      rowOf({ id: PARENT_ID, parentSessionId: null, status: "waiting_input" }),
+      rowOf({
+        id: CHILD_1_ID,
+        parentSessionId: PARENT_ID,
+        subagentBatchId: BATCH_ID,
+        subagentAnnounceMode: "barrier",
+        status: "succeeded",
+        title: "分析日志",
+      }),
+      rowOf({
+        id: CHILD_2_ID,
+        parentSessionId: PARENT_ID,
+        subagentBatchId: BATCH_ID,
+        subagentAnnounceMode: "barrier",
+        status: "failed",
+        title: "核对配置",
+      }),
+    ]);
+    let attempts = 0;
+    const steerOrResumeParent = jest.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error("redis timeout");
+      }
+      return { action: "steered" };
+    });
+    const svc = new AgentSubagentAnnounceService(db.dataSource);
+    svc.registerParentWakePort({ steerOrResumeParent });
+
+    const first = await svc.handleChildTerminal(CHILD_2_ID, "failed");
+    expect(first).toMatchObject({
+      action: "announced_barrier",
+      parentWakeAction: "wake_error",
+      announcedCount: 2,
+    });
+    expect(db.sessions.get(CHILD_1_ID)!.subagentAnnouncedAt).toBeNull();
+    expect(db.sessions.get(CHILD_2_ID)!.subagentAnnouncedAt).toBeNull();
+
+    const second = await svc.handleChildTerminal(CHILD_2_ID, "failed");
+    expect(second).toMatchObject({
+      action: "announced_barrier",
+      parentWakeAction: "steered",
+      announcedCount: 2,
+    });
+    expect(steerOrResumeParent).toHaveBeenCalledTimes(2);
   });
 
   it("each 模式：原子占坑、带受信任溯源唤醒父会话；重复调用严格幂等防双唤醒", async () => {

@@ -866,6 +866,7 @@ export default {
   'err.TASK_PROJECT_NOT_FOUND': 'Project #{{projectId}} does not exist',
   'err.TASK_PROJECT_UNSUPPORTED': 'This deployment does not support assigning tasks to projects',
   'err.TASK_PROJECTION_FIELD_INVALID': 'Illegal projection field(s): {{fields}}. Allowed fields: {{allowed}}',
+  'err.TASK_READ_FORBIDDEN': 'Not allowed to read task {{taskId}}: requires being the task owner, a user bound to the task\'s executor, or an administrator',
   'err.TASK_REQUIREMENT_EMPTY': 'Task requirements cannot contain an empty entry',
   'err.TASK_REQUIREMENT_OPTION_LIKE': 'Invalid task requirement (option-like entries are not allowed): {{spec}}',
   'err.TASK_ROLLBACK_NAME_TAKEN': 'Cannot roll back to version {{version}}: the task name "{{name}}" in that version is taken by another task (task names are globally unique; tasks in the recycle bin also hold the name). Rename the occupying task first, or pick another version.',

@@ -226,6 +226,16 @@ export interface ExecutionReadDeps {
   reportRepo: Repository<ExecutionReport> | null;
 }
 
+/**
+ * 任务读面归属过滤（由 `TaskService.readFilterForList` 产出，与 GET /tasks
+ * 列表同口径）：null = 全量（ADMIN / 内部调用）；否则可见任务 =
+ * `ownerUserId = userId` ∪ `executorId IN executorIds`。
+ */
+export interface ExecutionTaskReadFilter {
+  userId?: number;
+  executorIds: string[];
+}
+
 export class ExecutionRead {
   private readonly deps: ExecutionReadDeps;
 
@@ -492,12 +502,13 @@ export class ExecutionRead {
       triggerType?: string;
       cursor?: string;
     },
+    readFilter?: ExecutionTaskReadFilter | null,
   ) {
     // §2.1（推广到 GET /tasks/executions/all）: 游标分页分支。
     // 不带 cursor 时下面一行都不执行，旧路径**逐字节不变**（响应里连
     // nextCursor 这个键都不出现，见 paginate 的 options.nextCursor 契约）。
     if (p.cursor !== undefined && p.cursor !== null) {
-      return this.getAllExecutionsByKeyset(p, p.cursor);
+      return this.getAllExecutionsByKeyset(p, p.cursor, readFilter);
     }
     // PAGINATION-BOUNDS: 同 getExecutions——内部直调（agent 工具
     // list_executions）不受 DTO 约束，OFFSET 分支必须再钳。
@@ -524,7 +535,7 @@ export class ExecutionRead {
       .take(pageSize);
 
     // 过滤条件：与 keyset 分支**共用同一份**装配（见 applyAllExecutionsFilters）
-    this.applyAllExecutionsFilters(qb, p);
+    this.applyAllExecutionsFilters(qb, p, readFilter);
 
     const [list, total] = await qb.getManyAndCount();
 
@@ -688,6 +699,7 @@ export class ExecutionRead {
       runtime?: string;
       triggerType?: string;
     },
+    readFilter?: ExecutionTaskReadFilter | null,
   ): void {
     // 三条路径共用的唯一装配点：先过时间窗一致性闸，倒挂区间直接 400，
     // 后面的 andWhere / 查库一律不发生。
@@ -744,6 +756,30 @@ export class ExecutionRead {
       qb.andWhere("e.createdAt >= :startTime", { startTime: p.startTime });
     if (p.endTime)
       qb.andWhere("e.createdAt <= :endTime", { endTime: p.endTime });
+
+    // 读面归属收窄（与 GET /tasks 列表口径一致）：非 ADMIN 只看可见任务
+    // （本人创建 ∪ 绑定执行器上的任务）的执行。用相关子查询而非复用上方
+    // `t` join——join 只在 taskName/projectId/runtime 过滤时才挂，且存在
+    // 别名与行集语义差异；EXISTS 不改变既有过滤/游标/分页语义。
+    // null = 全量（ADMIN / 内部调用）⇒ 既有调用零变化。
+    if (readFilter) {
+      const parts: string[] = [];
+      const params: Record<string, unknown> = {};
+      if (readFilter.userId !== undefined) {
+        parts.push(`"scope_t"."ownerUserId" = :__readOwnerUserId`);
+        params.__readOwnerUserId = readFilter.userId;
+      }
+      if (readFilter.executorIds.length > 0) {
+        parts.push(`"scope_t"."executorId" IN (:...__readExecutorIds)`);
+        params.__readExecutorIds = readFilter.executorIds;
+      }
+      qb.andWhere(
+        parts.length > 0
+          ? `EXISTS (SELECT 1 FROM "tasks" "scope_t" WHERE "scope_t"."id" = e."taskId" AND "scope_t"."status" <> 'deleted' AND (${parts.join(" OR ")}))`
+          : "1 = 0",
+        params,
+      );
+    }
   }
 
   /**
@@ -816,6 +852,7 @@ export class ExecutionRead {
       triggerType?: string;
     },
     rawCursor: string,
+    readFilter?: ExecutionTaskReadFilter | null,
   ) {
     // 空串 = 调用方显式声明的 keyset 起点（与 getExecutions / findAll 同款约定）；
     // 非空则必须是合法游标，否则 400 —— 绝不降级到 OFFSET 分支。
@@ -830,7 +867,7 @@ export class ExecutionRead {
       .addOrderBy("e.id", "DESC");
 
     // 过滤条件：与 OFFSET 分支共用同一份装配（单份真值源，杜绝漂移）。
-    this.applyAllExecutionsFilters(qb, p);
+    this.applyAllExecutionsFilters(qb, p, readFilter);
 
     // ── total 与页查询：**并行**下发（审计 optimization-2026-12-01 · C2） ──
     //

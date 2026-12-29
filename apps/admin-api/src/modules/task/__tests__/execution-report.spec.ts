@@ -264,10 +264,17 @@ describe("OBS-04 execution report/timeline", () => {
       const spy = jest
         .spyOn(service, "getExecutionReport")
         .mockResolvedValue(payload as any);
+      const user = {
+        id: 2,
+        username: "u2",
+        email: "u2@local",
+        role: "user",
+        isActive: true,
+      } as any;
       await expect(
-        controller.executionReport("task-1", "exec-1"),
+        controller.executionReport("task-1", "exec-1", user),
       ).resolves.toBe(payload);
-      expect(spy).toHaveBeenCalledWith("exec-1", "task-1");
+      expect(spy).toHaveBeenCalledWith("exec-1", "task-1", user);
     });
   });
 });

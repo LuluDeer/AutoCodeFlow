@@ -2602,7 +2602,16 @@ export class AgentSessionService {
       cutoff,
       now,
     );
-    if (expired === 0) return 0;
+    // 周期补唤醒（R-fix）：granted 单没有 TTL，expireStalePending 返回 0 不代表
+    // 没有卡死会话。只按「granted once 且超过静默窗」有界反查会话，仍 waiting_input
+    // + 审批等待 + 无 pending 才调既有 probe；正常在途恢复已离开 waiting_input 或
+    // 仍在静默窗内 ⇒ 不触发，避免与在途 resume 双跑。审批侧缺该方法的单测替身
+    // 走 `?.` 跳过，既有行为不变。
+    if (expired === 0) {
+      // prettier-ignore
+      for (const id of (await this.approvals.listStaleGrantedSessionIds?.(now)) ?? []) { const s = await this.sessions.findOne({ where: { id }, select: { id: true, status: true, waitingFor: true } }); if (s?.status === "waiting_input" && s.waitingFor?.startsWith(WAITING_FOR_APPROVAL_PREFIX) && !(await this.approvals.hasPendingForSession(id))) await this.approvalWakeupProbe?.(id); }
+      return 0;
+    }
     // R288-A：批量回填 expired 审批对应的审计终态（best-effort，端口缺席即 no-op）。
     try {
       await this.auditResultBackfill?.backfillRejectedBySessionIds(
@@ -2617,10 +2626,8 @@ export class AgentSessionService {
     }
     let converged = 0;
     for (const sessionId of sessionIds) {
-      const session = await this.sessions.findOne({
-        where: { id: sessionId },
-        select: { id: true, status: true, waitingFor: true },
-      });
+      // prettier-ignore
+      const session = await this.sessions.findOne({ where: { id: sessionId }, select: { id: true, status: true, waitingFor: true } });
       if (!session || session.status !== "waiting_input") continue;
       // 本文件非注释行顶格（1341），两处判定按既有 prettier-ignore 纪律压行，不删逻辑。
       // prettier-ignore

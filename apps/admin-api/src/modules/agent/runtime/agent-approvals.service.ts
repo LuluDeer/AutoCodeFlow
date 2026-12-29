@@ -51,6 +51,22 @@ export const AGENT_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const EXPIRE_STALE_PENDING_SCAN_CAP = 1000;
 
 /**
+ * granted 未消费单的周期补唤醒静默窗（2 分钟）。
+ *
+ * 刚批准的单由 decide 入口同步 resume，给队列/worker 留出正常消费时间；
+ * 只有超过该窗口仍 granted 的单才进入周期 probe，避免与在途恢复双跑。
+ * 未注册新配置面，先用常量（与 7 天 TTL 相比是纯保守下限）。
+ */
+export const AGENT_GRANTED_WAKEUP_QUIET_MS = 2 * 60_000;
+
+/**
+ * granted 补唤醒候选的单拍扫描上限（有界，与 EXPIRE_STALE_PENDING_SCAN_CAP
+ * 同款纪律）：cron 每 10 分钟一拍，200 条/拍足够覆盖真实卡死面，且不会把
+ * 单拍拖成分钟级；更老的卡死单按 decidedAt 升序在后续拍继续处理。
+ */
+export const AGENT_GRANTED_WAKEUP_SCAN_CAP = 200;
+
+/**
  * R303 批量撤销的有界 keyset 分页参数。
  *
  * 每页取 PAGE_SIZE 条参与撤销，另取 1 条 lookahead 判断“是否还有下一页”；
@@ -1394,6 +1410,41 @@ export class AgentApprovalsService {
       take: 1,
     });
     return pending.length > 0;
+  }
+
+  /**
+   * 周期补唤醒候选：存在「已批准、超过静默窗仍未被 consume」的 once 单的会话
+   * （按 decidedAt 升序、有界 take，去重返回 sessionId）。
+   *
+   * 从 `agent_approvals` 反查而不是扫全量 waiting_input：waiting_input 还包含
+   * 澄清/自动续跑等无关等待，且会话表无 (status, waitingFor) 复合索引；
+   * `decidedAt < cutoff` 直接实现静默窗，刚批准、正排队恢复的会话不会进入
+   * 候选。`decidedAt IS NULL` 的存量 granted 行回落到 `createdAt` 判定，
+   * 避免这类行永久漏扫。
+   */
+  async listStaleGrantedSessionIds(
+    now: Date = new Date(),
+    quietMs: number = AGENT_GRANTED_WAKEUP_QUIET_MS,
+    limit: number = AGENT_GRANTED_WAKEUP_SCAN_CAP,
+  ): Promise<string[]> {
+    const cutoff = new Date(now.getTime() - quietMs);
+    const rows = await this.approvals.find({
+      where: [
+        { status: "granted", scope: "once", decidedAt: LessThan(cutoff) },
+        {
+          status: "granted",
+          scope: "once",
+          decidedAt: IsNull(),
+          createdAt: LessThan(cutoff),
+        },
+      ],
+      select: { sessionId: true },
+      order: { decidedAt: "ASC" },
+      take: limit,
+    });
+    const ids = new Set<string>();
+    for (const row of rows) if (row.sessionId) ids.add(row.sessionId);
+    return [...ids];
   }
 
   /**

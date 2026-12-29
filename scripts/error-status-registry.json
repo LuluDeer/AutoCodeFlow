@@ -1039,6 +1039,12 @@
       "from": 429,
       "to": 429,
       "reason": "W43-B 新增在办委派背压闸错误码首次登记入快照，非存量 status 变更；open 委派数达上限默认 20 → 429"
+    },
+    {
+      "code": "TASK_READ_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "任务读面归属收口（非 ADMIN 仅可读本人创建或绑定执行器上的任务）新增业务错误码首次登记入快照，非存量 status 变更"
     }
   ],
   "fragments": {
@@ -4973,6 +4979,10 @@
         {
           "code": "TASK_PROJECTION_FIELD_INVALID",
           "status": 400
+        },
+        {
+          "code": "TASK_READ_FORBIDDEN",
+          "status": 403
         },
         {
           "code": "TASK_REQUIREMENT_EMPTY",

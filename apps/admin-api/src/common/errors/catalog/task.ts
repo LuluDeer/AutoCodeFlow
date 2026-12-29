@@ -226,6 +226,17 @@ export const TASK_CODES = {
     zh: "无权读取执行 {{executionId}} 的日志：需要是任务属主、任务所属项目的 editor 及以上角色，或管理员；若当前部署需要兼容旧的开放读面，可将 TASK_LOG_READ_SCOPE 设为 compat",
     en: "Not allowed to read logs of execution {{executionId}}: requires task owner, editor-or-above role on the task's project, or administrator; deployments that need the legacy open read surface can set TASK_LOG_READ_SCOPE=compat",
   },
+  /**
+   * 任务读面归属拒绝（403）。与 GET /tasks 列表读面同口径：非 ADMIN 仅可读
+   * 「本人创建（ownerUserId）∪ 已绑定执行器上的任务（executorId ∈
+   * listBoundExecutorIds）」。任务不存在仍走 TASK_NOT_FOUND（404），不以 404
+   * 掩盖越权（与 TASK_LOG_READ_FORBIDDEN 同姿态）。文案只讲规则，不泄露属主。
+   */
+  TASK_READ_FORBIDDEN: {
+    status: 403,
+    zh: "无权读取任务 {{taskId}}：需要是任务属主、任务所绑定执行器的绑定用户，或管理员",
+    en: "Not allowed to read task {{taskId}}: requires being the task owner, a user bound to the task's executor, or an administrator",
+  },
   // ── 写面配对/互斥校验 ───────────────────────────────────────────────────
   /** R7/N17：executorId（钉定）与 executeMode=broadcast 互斥。 */
   TASK_PIN_BROADCAST_EXCLUSIVE: {

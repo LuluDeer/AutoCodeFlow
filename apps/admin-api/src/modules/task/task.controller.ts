@@ -543,8 +543,11 @@ export class TaskController {
     type: PaginatedExecutionListDto,
     description: "全局执行记录（已排除大文本列）",
   })
-  allExecutions(@Query() p: AllExecutionsQueryDto) {
-    return this.taskService.getAllExecutions(p);
+  allExecutions(
+    @Query() p: AllExecutionsQueryDto,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.taskService.getAllExecutions(p, user);
   }
 
   /**
@@ -774,8 +777,11 @@ export class TaskController {
   })
   @ApiParam({ name: "execId", description: "执行记录 ID" })
   @ApiOkResponse({ type: TaskExecutionResponseDto })
-  executionByExecId(@Param("execId", ParseUuidShapePipe) execId: string) {
-    return this.taskService.getExecution(execId);
+  executionByExecId(
+    @Param("execId", ParseUuidShapePipe) execId: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.taskService.getExecution(execId, undefined, user);
   }
 
   @Get("scheduler/stats")
@@ -796,8 +802,11 @@ export class TaskController {
     description:
       "FIX-5.1 起 successRate/succeeded/failed 均为全量执行口径；recentSuccessRate 仍保留最近 20 次窗口",
   })
-  getStats(@Param("id", ParseUuidShapePipe) id: string) {
-    return this.taskService.getExecutionStats(id);
+  getStats(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.taskService.getExecutionStats(id, user);
   }
 
   @WriteGuard("task", { scope: "ownership" })
@@ -831,8 +840,11 @@ export class TaskController {
     description: "完整任务实体，密钥已掩码",
   })
   @ApiResponse({ status: 404, description: "任务不存在" })
-  findOne(@Param("id", ParseUuidShapePipe) id: string) {
-    return this.taskService.findOne(id);
+  findOne(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.taskService.findOne(id, user);
   }
 
   // E-1: 任务定义导出——读面权限同 GET /tasks/:id（类级 JwtAuthGuard），
@@ -852,8 +864,12 @@ export class TaskController {
   async exportDefinition(
     @Param("id", ParseUuidShapePipe) id: string,
     @Res() res: Response,
+    @CurrentUser() user?: AuthUser,
   ): Promise<void> {
-    const { filename, payload } = await this.taskService.exportDefinition(id);
+    const { filename, payload } = await this.taskService.exportDefinition(
+      id,
+      user,
+    );
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.send(JSON.stringify(payload, null, 2));
@@ -1221,8 +1237,9 @@ export class TaskController {
   executions(
     @Param("id", ParseUuidShapePipe) id: string,
     @Query() p: TaskExecutionsQueryDto,
+    @CurrentUser() user?: AuthUser,
   ) {
-    return this.taskService.getExecutions(id, p);
+    return this.taskService.getExecutions(id, p, user);
   }
 
   @Get(":id/executions/:execId")
@@ -1240,8 +1257,9 @@ export class TaskController {
   execution(
     @Param("id", ParseUuidShapePipe) id: string,
     @Param("execId", ParseUuidShapePipe) execId: string,
+    @CurrentUser() user?: AuthUser,
   ) {
-    return this.taskService.getExecution(execId, id);
+    return this.taskService.getExecution(execId, id, user);
   }
 
   @Get(":id/executions/:execId/report")
@@ -1257,8 +1275,9 @@ export class TaskController {
   executionReport(
     @Param("id", ParseUuidShapePipe) id: string,
     @Param("execId", ParseUuidShapePipe) execId: string,
+    @CurrentUser() user?: AuthUser,
   ) {
-    return this.taskService.getExecutionReport(execId, id);
+    return this.taskService.getExecutionReport(execId, id, user);
   }
 
   @Get(":id/executions/:execId/logs")
@@ -1536,8 +1555,11 @@ export class TaskController {
     type: [TaskVersionDto],
     description: "最近 100 个快照",
   })
-  getVersions(@Param("id", ParseUuidShapePipe) id: string) {
-    return this.taskService.getVersions(id);
+  getVersions(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.taskService.getVersions(id, user);
   }
 
   @Get(":id/versions/:versionId1/compare/:versionId2")
@@ -1557,8 +1579,9 @@ export class TaskController {
     @Param("id", ParseUuidShapePipe) id: string,
     @Param("versionId1") versionId1: string,
     @Param("versionId2") versionId2: string,
+    @CurrentUser() user?: AuthUser,
   ) {
-    return this.taskService.compareVersions(id, versionId1, versionId2);
+    return this.taskService.compareVersions(id, versionId1, versionId2, user);
   }
 
   // SEC-09: 中档限流（触发/执行干预写面，OPS_THROTTLE 默认 30/min）

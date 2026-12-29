@@ -13,6 +13,7 @@ import {
   type AgentSessionFinishedEventPayload,
 } from "../../../common/events/domain-events";
 import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import { isSubagentSession } from "../checkpoints/agent-session-branches.helper";
 import { AGENT_TERMINAL_STATUSES } from "../entities/agent-session.entity";
 import { AgentEventStreamService } from "../runtime/agent-event-stream.service";
 
@@ -95,6 +96,8 @@ interface ChildSessionAnnounceRow {
   subagentBatchId: string | null;
   subagentAnnounceMode: string | null;
   subagentAnnouncedAt: Date | string | null;
+  triggerSource: string | null;
+  contextJson: Record<string, unknown> | null;
   status: string;
   title: string | null;
   summary: string | null;
@@ -107,6 +110,11 @@ interface ChildSessionAnnounceRow {
 interface ParentStatusRow {
   id: string;
   status: string;
+}
+
+interface ClaimedAnnounceRow {
+  id: string;
+  subagentAnnouncedAt: Date | string | null;
 }
 
 /**
@@ -382,6 +390,8 @@ export class AgentSubagentAnnounceService
               "subagentBatchId",
               "subagentAnnounceMode",
               "subagentAnnouncedAt",
+              "triggerSource",
+              "contextJson",
               "status",
               "title",
               "summary",
@@ -397,6 +407,21 @@ export class AgentSubagentAnnounceService
 
     const child = Array.isArray(childRows) ? childRows[0] : undefined;
     if (!child || !child.parentSessionId) {
+      return {
+        action: "no_parent",
+        childSessionId,
+        parentSessionId: null,
+        releasedTaskIds: [],
+      };
+    }
+
+    // 分支/fork 会话也会写 parentSessionId，但不是子代理；只有真子代理才走完成回报链。
+    if (
+      !isSubagentSession({
+        triggerSource: child.triggerSource ?? "",
+        contextJson: child.contextJson ?? null,
+      })
+    ) {
       return {
         action: "no_parent",
         childSessionId,
@@ -452,10 +477,10 @@ export class AgentSubagentAnnounceService
           SET "subagentAnnouncedAt" = NOW()
         WHERE "id" = $1
           AND "subagentAnnouncedAt" IS NULL
-       RETURNING "id"`,
+       RETURNING "id", "subagentAnnouncedAt"::text AS "subagentAnnouncedAt"`,
       [input.child.id],
     );
-    const claimed = extractReturningRows<{ id: string }>(claimedRaw);
+    const claimed = extractReturningRows<ClaimedAnnounceRow>(claimedRaw);
     if (claimed.length === 0) {
       return {
         action: "already_announced",
@@ -489,6 +514,7 @@ export class AgentSubagentAnnounceService
       announcedCount: 1,
       message,
       releasedTaskIds: input.releasedTaskIds,
+      claimedSessions: claimed,
     });
   }
 
@@ -552,10 +578,10 @@ export class AgentSubagentAnnounceService
                AND "sibling"."id" <> $3
                AND "sibling"."status" NOT IN ('succeeded', 'failed', 'aborted', 'budget_exceeded')
           )
-       RETURNING "id"`,
+       RETURNING "id", "subagentAnnouncedAt"::text AS "subagentAnnouncedAt"`,
       [input.parentSessionId, input.batchId, input.child.id],
     );
-    const claimed = extractReturningRows<{ id: string }>(claimedRaw);
+    const claimed = extractReturningRows<ClaimedAnnounceRow>(claimedRaw);
     if (claimed.length === 0) {
       // 区分「其他副本已先认领」与「认领瞬间又派生了新兄弟」两种竞态。
       const latest = await this.loadBatchSiblings(
@@ -620,6 +646,7 @@ export class AgentSubagentAnnounceService
       announcedCount: members.length,
       message,
       releasedTaskIds: input.releasedTaskIds,
+      claimedSessions: claimed,
     });
   }
 
@@ -683,6 +710,7 @@ export class AgentSubagentAnnounceService
     announcedCount: number;
     message: string;
     releasedTaskIds: string[];
+    claimedSessions: ClaimedAnnounceRow[];
   }): Promise<SubagentAnnounceResult> {
     const parentRows = (await this.dataSource.query(
       `SELECT "id", "status"
@@ -756,6 +784,7 @@ export class AgentSubagentAnnounceService
             err instanceof Error ? err.message : String(err)
           }`,
       );
+      await this.rollbackAnnounceClaim(input.claimedSessions);
     }
 
     this.logger.log(
@@ -777,6 +806,34 @@ export class AgentSubagentAnnounceService
       releasedTaskIds: input.releasedTaskIds,
       parentWakeAction,
     };
+  }
+
+  /**
+   * 唤醒失败补偿：仅当行上的 subagentAnnouncedAt 仍等于本次占坑写入的精确时间戳时置回 NULL，
+   * 避免误清其它副本后来写入的新占坑。
+   */
+  private async rollbackAnnounceClaim(
+    claimed: ClaimedAnnounceRow[],
+  ): Promise<void> {
+    for (const row of claimed) {
+      if (!row?.id || row.subagentAnnouncedAt == null) continue;
+      try {
+        await this.dataSource.query(
+          `UPDATE "agent_sessions"
+              SET "subagentAnnouncedAt" = NULL
+            WHERE "id" = $1
+              AND "subagentAnnouncedAt" = $2::timestamptz
+         RETURNING "id"`,
+          [row.id, row.subagentAnnouncedAt],
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `subagent announce claim rollback failed (bypass): session=${row.id} — ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
   }
 
   private resolveWakePort(): SubagentParentWakePort | null {

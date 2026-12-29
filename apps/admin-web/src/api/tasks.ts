@@ -945,6 +945,30 @@ export function resolveExportFilename(
   return `${base}-${stamp}.json`;
 }
 
+/**
+ * 任务写接口（create / update）跳过 client.ts 的全局错误 toast：错误提示由
+ * 调用方自己承担——`useTaskFormSubmit` 的 catch 会 `message.error(getErrMsg(...))`
+ * （409 另有专门分支），`TaskListPage` 克隆的 catch 走 `showApiError`。否则
+ * 一次 400/409 会被拦截器与页面 catch 各弹一条。
+ *
+ * 注意：client.ts 对带 `skipGlobalToast` 的请求**仍会**打 `__toastedByClient`
+ * 标（用于抑制页面 `showApiError` 兜底），但本接口实际没有弹过全局 toast：
+ * 该标记会让克隆路径静默丢提示、也会让 `useTaskFormSubmit` 的 409 分支直接
+ * return。因此在 API 层撤掉该标记，把唯一的提示权交还调用方。
+ */
+const TASK_WRITE_REQUEST_CONFIG = { skipGlobalToast: true } as const;
+
+async function taskWrite<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (err: unknown) {
+    if (err !== null && typeof err === 'object') {
+      delete (err as Record<string, unknown>).__toastedByClient;
+    }
+    throw err;
+  }
+}
+
 export const tasksApi = {
   list: async (params?: TaskListParams, signal?: AbortSignal): Promise<PageResult<Task>> => {
     const result: unknown = await client.get('/tasks', taskListRequestConfig(params, signal));
@@ -957,7 +981,9 @@ export const tasksApi = {
       ? client.get(`/tasks/${id}`, { signal }) as Promise<Task>
       : client.get(`/tasks/${id}`) as Promise<Task>,
   create: (data: components["schemas"]["CreateTaskDto"]) =>
-    client.post('/tasks', data) as Promise<Task>,
+    taskWrite(
+      client.post('/tasks', data, TASK_WRITE_REQUEST_CONFIG) as Promise<Task>,
+    ),
   /**
    * P1-5：导入任务定义（`POST /tasks/import`）。
    *
@@ -971,7 +997,9 @@ export const tasksApi = {
       components["schemas"]["TaskImportResultDto"]
     >,
   update: (id: string, data: components["schemas"]["UpdateTaskDto"]) =>
-    client.patch(`/tasks/${id}`, data) as Promise<Task>,
+    taskWrite(
+      client.patch(`/tasks/${id}`, data, TASK_WRITE_REQUEST_CONFIG) as Promise<Task>,
+    ),
   delete: (id: string) => client.delete(`/tasks/${id}`),
   /**
    * E-1（F-5 收口）：**导出任务定义**（`GET /tasks/:id/export`）→ 触发浏览器保存。

@@ -866,6 +866,7 @@ export default {
   'err.TASK_PROJECT_NOT_FOUND': '项目 #{{projectId}} 不存在',
   'err.TASK_PROJECT_UNSUPPORTED': '当前部署不支持任务归属项目',
   'err.TASK_PROJECTION_FIELD_INVALID': '非法的投影字段：{{fields}}。允许的字段：{{allowed}}',
+  'err.TASK_READ_FORBIDDEN': '无权读取任务 {{taskId}}：需要是任务属主、任务所绑定执行器的绑定用户，或管理员',
   'err.TASK_REQUIREMENT_EMPTY': '任务依赖项不能为空',
   'err.TASK_REQUIREMENT_OPTION_LIKE': '任务依赖项非法（不允许带选项）：{{spec}}',
   'err.TASK_ROLLBACK_NAME_TAKEN': '无法回滚到版本 {{version}}：该版本的任务名「{{name}}」已被其它任务占用（任务名全局唯一，回收站中的任务同样占用）。请先重命名占用该名称的任务，或改用其它版本。',

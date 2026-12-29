@@ -1761,8 +1761,11 @@ export class TaskService implements OnModuleInit {
    * ——三层防线保证 SEC-02 红线：secrets 值与键名 alike 绝不出现在导出物中。
    * 权限语义与 GET /tasks/:id 读面完全一致（控制器类级 JwtAuthGuard）。
    */
-  async exportDefinition(id: string): Promise<TaskExportResult> {
-    const task = await this.findOne(id);
+  async exportDefinition(
+    id: string,
+    user?: TaskListReadFilterUser,
+  ): Promise<TaskExportResult> {
+    const task = await this.findOne(id, user);
     return buildTaskExportResult(task);
   }
 
@@ -1884,6 +1887,53 @@ export class TaskService implements OnModuleInit {
         ? await this.bindings.listBoundExecutorIds(user.id)
         : [];
     return { userId: user.id, executorIds };
+  }
+
+  /**
+   * 读面归属判据（与 GET /tasks 列表口径一致）：
+   * - user 为空（内部/工具调用）或 ADMIN → 放行；
+   * - 否则需 task.ownerUserId === user.id 或 task.executorId ∈
+   *   listBoundExecutorIds(user.id)。
+   * 越权抛 403 TASK_READ_FORBIDDEN（不用 404 掩盖，保持与日志读面一致）。
+   */
+  private async assertTaskReadable(
+    task: {
+      id: string;
+      ownerUserId?: number | null;
+      executorId?: string | null;
+    },
+    user?: TaskListReadFilterUser,
+  ): Promise<void> {
+    if (!user || user.role === UserRole.ADMIN) return;
+    const readFilter = await this.readFilterForList(user);
+    if (!readFilter) return;
+    const ownerId = task.ownerUserId ?? null;
+    const ownerVisible =
+      readFilter.userId !== undefined && ownerId === readFilter.userId;
+    const executorVisible =
+      typeof task.executorId === "string" &&
+      task.executorId.length > 0 &&
+      readFilter.executorIds.includes(task.executorId);
+    if (ownerVisible || executorVisible) return;
+    throw new AppError("TASK_READ_FORBIDDEN", { taskId: task.id });
+  }
+
+  /**
+   * 按 taskId 取任务后做读面归属判定。
+   * ADMIN / 无主体直接放行（不查库，保持旧行为）；非 ADMIN 时任务不存在 → 404，
+   * 存在但不可见 → 403。
+   */
+  private async assertTaskReadableById(
+    taskId: string,
+    user?: TaskListReadFilterUser,
+  ): Promise<void> {
+    if (!user || user.role === UserRole.ADMIN) return;
+    const task = await this.taskRepo.findOne({
+      where: { id: taskId, status: Not(TaskStatus.DELETED) },
+      select: { id: true, ownerUserId: true, executorId: true },
+    });
+    if (!task) throw new AppError("TASK_NOT_FOUND", { taskId });
+    await this.assertTaskReadable(task, user);
   }
 
   async findAll(p: ListTasksQueryDto, user?: TaskListReadFilterUser) {
@@ -2572,11 +2622,12 @@ export class TaskService implements OnModuleInit {
     return paginate(list, total, p.page, p.pageSize);
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, user?: TaskListReadFilterUser) {
     const t = await this.taskRepo.findOne({
       where: { id, status: Not(TaskStatus.DELETED) },
     });
     if (!t) throw new AppError("TASK_NOT_FOUND", { taskId: id });
+    await this.assertTaskReadable(t, user);
     // SEC-02: 详情响应同样脱敏；写路径（update）走独立归一化，不受影响
     t.secrets = this.secretsCrypto.maskForResponse(t.secrets) as
       Record<string, unknown> | null | undefined;
@@ -3703,7 +3754,9 @@ export class TaskService implements OnModuleInit {
   async getExecutions(
     taskId: string,
     p: PaginationDto & { status?: string; cursor?: string },
+    user?: TaskListReadFilterUser,
   ) {
+    await this.assertTaskReadableById(taskId, user);
     return this.executionRead.getExecutions(taskId, p);
   }
 
@@ -3723,8 +3776,10 @@ export class TaskService implements OnModuleInit {
       triggerType?: string;
       cursor?: string;
     },
+    user?: TaskListReadFilterUser,
   ) {
-    return this.executionRead.getAllExecutions(p);
+    const readFilter = await this.readFilterForList(user);
+    return this.executionRead.getAllExecutions(p, readFilter);
   }
 
   /**
@@ -3850,7 +3905,8 @@ export class TaskService implements OnModuleInit {
   /**
    * T2-B4 第一刀：实现已迁至 `ExecutionRead` 协作者（转发层）。
    */
-  async getExecutionStats(taskId: string) {
+  async getExecutionStats(taskId: string, user?: TaskListReadFilterUser) {
+    await this.assertTaskReadableById(taskId, user);
     return this.executionRead.getExecutionStats(taskId);
   }
 
@@ -3859,8 +3915,14 @@ export class TaskService implements OnModuleInit {
   /**
    * T2-B4 第一刀：实现已迁至 `ExecutionRead` 协作者（转发层）。
    */
-  async getExecution(id: string, taskId?: string) {
-    return this.executionRead.getExecution(id, taskId);
+  async getExecution(
+    id: string,
+    taskId?: string,
+    user?: TaskListReadFilterUser,
+  ) {
+    const execution = await this.executionRead.getExecution(id, taskId);
+    await this.assertTaskReadableById(execution.taskId, user);
+    return execution;
   }
 
   /**
@@ -3871,8 +3933,14 @@ export class TaskService implements OnModuleInit {
    * public 方法**，且**不得**在转发前做任何预检（spy 的 `mockResolvedValue`
    * 必须在协作者实现被调用**之前**拦截）。
    */
-  async getExecutionReport(id: string, taskId?: string) {
-    return this.executionRead.getExecutionReport(id, taskId);
+  async getExecutionReport(
+    id: string,
+    taskId?: string,
+    user?: TaskListReadFilterUser,
+  ) {
+    const result = await this.executionRead.getExecutionReport(id, taskId);
+    await this.assertTaskReadableById(result.execution.taskId, user);
+    return result;
   }
 
   /**
@@ -5423,13 +5491,17 @@ export class TaskService implements OnModuleInit {
     );
   }
 
-  async getVersions(taskId: string): Promise<TaskVersion[]> {
+  async getVersions(
+    taskId: string,
+    user?: TaskListReadFilterUser,
+  ): Promise<TaskVersion[]> {
     // SOFTDEL-READ-GUARD: 版本列表是任务的**关联读面**——详情 findOne、
     // exportDefinition 均已排除已软删任务，其配置快照同样不得经本端点继续
     // 可见。findByIdRaw 的判据（status != DELETED + Repository 自动排除
     // deletedAt 非空）与详情读面同口径；命中 0 抛 TASK_NOT_FOUND，与"任务
     // 不存在"同形，不泄漏该任务曾存在。
-    await this.findByIdRaw(taskId);
+    const task = await this.findByIdRaw(taskId);
+    await this.assertTaskReadable(task, user);
     // O-7：版本表无上限拉取会随历史版本数线性膨胀；固定取最近 100 条
     // （已按 createdAt DESC），避免长尾任务一次性把全部版本读入内存。
     return this.versionRepo.find({
@@ -5468,11 +5540,13 @@ export class TaskService implements OnModuleInit {
     taskId: string,
     versionId1: string,
     versionId2: string,
+    user?: TaskListReadFilterUser,
   ): Promise<Record<string, { old: unknown; new: unknown }>> {
     // SOFTDEL-READ-GUARD: 与 getVersions 同口径——差异读面亦不得暴露已软删
     // 任务的快照（getVersion 只按 versionId/taskId 查版本行，本身不校验任务
     // 可见性，且被回滚/内部调用复用，故守卫放在本读面入口而非 getVersion）。
-    await this.findByIdRaw(taskId);
+    const task = await this.findByIdRaw(taskId);
+    await this.assertTaskReadable(task, user);
     const v1 = await this.getVersion(taskId, versionId1);
     const v2 = await this.getVersion(taskId, versionId2);
 

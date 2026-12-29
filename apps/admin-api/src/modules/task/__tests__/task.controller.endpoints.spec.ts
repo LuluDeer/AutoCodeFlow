@@ -194,14 +194,15 @@ describe("TaskController — 主链路端点委托与审计（QA-02）", () => {
       user,
     );
 
-    await controller.getVersions("task-1");
-    expect(taskService.getVersions).toHaveBeenCalledWith("task-1");
+    await controller.getVersions("task-1", user);
+    expect(taskService.getVersions).toHaveBeenCalledWith("task-1", user);
 
-    await controller.compareVersions("task-1", "v-1", "v-2");
+    await controller.compareVersions("task-1", "v-1", "v-2", user);
     expect(taskService.compareVersions).toHaveBeenCalledWith(
       "task-1",
       "v-1",
       "v-2",
+      user,
     );
   });
 
@@ -269,25 +270,41 @@ describe("TaskController — 主链路端点委托与审计（QA-02）", () => {
   it("report and read-only endpoints delegate without audit writes", async () => {
     const { controller, taskService, audit } = makeDeps();
 
-    await controller.execution("task-1", "exec-1");
-    expect(taskService.getExecution).toHaveBeenCalledWith("exec-1", "task-1");
+    await controller.execution("task-1", "exec-1", user);
+    expect(taskService.getExecution).toHaveBeenCalledWith(
+      "exec-1",
+      "task-1",
+      user,
+    );
 
-    await controller.executionReport("task-1", "exec-1");
+    await controller.executionReport("task-1", "exec-1", user);
     expect(taskService.getExecutionReport).toHaveBeenCalledWith(
       "exec-1",
       "task-1",
+      user,
     );
 
-    await controller.executions("task-1", { page: 2, pageSize: 10 } as any);
-    expect(taskService.getExecutions).toHaveBeenCalledWith("task-1", {
-      page: 2,
-      pageSize: 10,
-    });
+    await controller.executions(
+      "task-1",
+      { page: 2, pageSize: 10 } as any,
+      user,
+    );
+    expect(taskService.getExecutions).toHaveBeenCalledWith(
+      "task-1",
+      {
+        page: 2,
+        pageSize: 10,
+      },
+      user,
+    );
 
-    await controller.allExecutions({ status: "failed" } as any);
-    expect(taskService.getAllExecutions).toHaveBeenCalledWith({
-      status: "failed",
-    });
+    await controller.allExecutions({ status: "failed" } as any, user);
+    expect(taskService.getAllExecutions).toHaveBeenCalledWith(
+      {
+        status: "failed",
+      },
+      user,
+    );
 
     expect(audit.log).not.toHaveBeenCalled();
   });
@@ -295,8 +312,8 @@ describe("TaskController — 主链路端点委托与审计（QA-02）", () => {
   it("stats/schedule/glue endpoints delegate and glue/analyze audit their actions", async () => {
     const { controller, taskService, audit } = makeDeps();
 
-    await controller.getStats("task-1");
-    expect(taskService.getExecutionStats).toHaveBeenCalledWith("task-1");
+    await controller.getStats("task-1", user);
+    expect(taskService.getExecutionStats).toHaveBeenCalledWith("task-1", user);
 
     // A2-B: suggestSchedule 现需 user 才能执行属主校验
     await controller.suggestSchedule("task-1", user);
