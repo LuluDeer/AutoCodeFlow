@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 67 跨端一致与基线归零：读游标 / 保险库诊断 / 基线红 / ui-audit 交互）
+
+- **编排**：R80 收口并提交后，lead 立 Round 81「跨端一致 + 基线归零」，并行派 4 路（V1–V4）；V4 探针抓到 R80-U2 引入的 `flex-squeeze` warn（20→22），lead 追加 V5 修挤压并重签 baseline；五片均红→绿自证，lead 自跑复核后按片分 5 个提交（69e6c121a / 20ff7dfb3 / 80c999c66 / a7150818e / e9ad15beb）。
+- **V1 桌面 D-8 读游标（executor-desktop · 23 文件）**：新 `renderer/employee/employee-read-cursor.ts` 纯函数；`employee-stream-merge.ts` 增 `readCursor: number|null`（缺失按未知，不当 0）；`api.ts` 增 `getSessionReadCursor`/`ackSessionReadCursor`；SessionPane 单调 ack（active 且 synced 且 lastSeq 前进；相同 seq 不重发；失败静默）；EmployeeCenter 未读徽标（>99 → 99+）；`useEmployeeDesk` `unreadBySession`/`refreshUnread`（有界并发 4、前 30 条）；main `employee-desk.ts`/`employee-ipc.ts` + preload 两个只读/ack 桥方法；6 个既有 selftest 注入新依赖。
+- **V2 凭据保险库只读诊断面（executor-desktop renderer · 6 文件）**：`pages/settings/credential-vault-model.ts` 纯函数 + `credential-vault-texts.ts` + `CredentialVaultDiagnosticsSection.tsx` + `credential-vault.selftest.mjs`（95 checks）+ SystemSection 挂载 + renderer.selftest 接线；只用 preload 既有只读通道 status/list/sinks/useStatus；桥缺失降级；源码护栏无交付/明文通道。缺口：preload 未暴露 listUses → 只能按 useId 查单条（Round 82 X1）。
+- **V3 基线红清零（admin-web · 3 文件，未削弱断言）**：5 条失败根因均为产品代码缺陷——① ChatGroupsRailEntry 的 `listChatGroups()` 未带 `skipGlobalToast` → jsdom 失败触发全局 antMessage.error toast（role=alert 残留）→ 修 `api/chatGroups.ts` 加 `skipGlobalToast: true` + 同步测试；② `WorkbenchSessionRail` 的 employeeSection 按 `filterActive` 渲染两处 → 搜索/清除时重挂载丢本地状态 → 稳定 key + 拆 fragment。定向连跑 3 次 70/70、扩面 649/649。
+- **V4 ui-audit interactions（scripts/ui-audit/fixtures.mjs）**：3 条交互（create-group-modal / member-drawer / delivery-replay）+ POST 回执重放夹具；定向 INTERACTIONS=1 三页 30 cases clean。
+- **V5 连接指示器挤压修复（admin-web · 3 文件）**：ConnectionIndicator 文案拆 headline/reason + title/aria 全文；`@container ≤700` 隐倒计时/原因后缀、`≤500` 隐文案 + 重试 icon-only（≥24×24、aria 保留）；WorkbenchCenter 加 `cxwb-center-back-latest` class。全量 `make ui-audit FAIL_ON=err` → **204 cases，err=0，warn=18**（全为 desktop 既有 near-misalign 12 + tiny-target 6），selftest 25/25，**baseline 重签（204 / err0 / warn18）**。
+- **验收（AGENTS §4.4 第 2 级 + 离线几何探针）**：lead 自跑 desktop `typecheck:renderer` 0、main+preload `tsc` 0、`test:main` 0、`test:renderer` 0；admin-web tsc 0；vitest（`src/__tests__/workbench` + `pages/workbench` + `components/connection` + `pages/chat-groups`）第一次 1 failed / 639 passed、第二次 73 files / 640 passed（1 条 flaky，疑似既有 shell-layout Esc 焦点 flaky，列 Round 82 X4）；守卫：migration-symmetry · index-drift · module-cycles(1) · web-type-drift · check-migrations(403，下一可用 1790000000465) · audit-doc(395/89) · i18n units(102) · web lint:i18n · check-docs 10/10。
+- **未覆盖 / 后续**：未跑真 Electron / 真浏览器 / 真 PG；openapi.json / api-types 待活体刷新；ui-audit 未跑 LOCALE=en / NARROW=1 / STRESS / 全量 INTERACTIONS；凭据保险库无法枚举全部 uncertain/blocked；群列表轮询未退避；mentions `degradedKinds` 未同型；`check-enum-drift` 既有红（EMPLOYEE_SESSION_SCHEDULER）；1 条 flaky 测试；**Round 82 已派发**：X1 凭据保险库 listUses 只读 IPC + 渲染层枚举、X2 群列表轮询退避、X3 mentions degradedKinds 同型 + group-chat DB 回读 replies、X4 flaky shell-layout Esc + lastSyncedAt 接线。
+
 ## 本次交接（2026-12-30 · Wave 66 可恢复性一公里：降级结构化 / 连接三态 / 桌面终态页 / 员工的一天入口）
 
 - **编排**：R79（Wave 64+65）收口并分批提交后，lead 立 Round 80 目标「可恢复性一公里」并并行派 4 路实现 fork（U1–U4，写域互斥）；U3 因 PI_AI_ERROR 中断一次，send_message 原地重跑成功；四片均红→绿自证，lead 自跑复核后按片分 4 个提交（e9959bb49 / c3914a87f / 4810c0026 / 6e49bb31e）。
