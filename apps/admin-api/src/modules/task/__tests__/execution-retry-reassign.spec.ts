@@ -62,6 +62,8 @@ interface HarnessOptions {
   raceTo?: ExecutionStatus;
   /** 入队失败后的补偿写命中 0 行（模拟别人已把这一行推进走）。 */
   restoreMiss?: boolean;
+  /** 补偿查询在修改执行行之前失败。 */
+  restoreError?: Error;
   /**
    * 不替换 `assertCanOperate` / `assertCanWriteProjectAware`——让**真守卫**跑，
    * 于是 `("task","write")` / `("task","operate")` 证据真的落进 ALS。
@@ -108,6 +110,7 @@ function makeHarness(options: HarnessOptions = {}) {
         return [{ id: EXEC_ID }];
       }
       if (/SET status = \$2::execution_status_enum/.test(text)) {
+        if (options.restoreError) throw options.restoreError;
         if (options.restoreMiss) return [];
         row.status = params[1] as ExecutionStatus;
         return [{ id: EXEC_ID }];
@@ -445,6 +448,42 @@ describe("W40-8 retryExecution：本次改派不改任务 pin", () => {
     // 补偿发起了（条件写），但命中 0 行 ⇒ 让位 + warn，绝不覆盖别人的新状态。
     expect(h.sql).toHaveLength(2);
     expect(h.logger.warn).toHaveBeenCalled();
+    expect(h.task.executorId).toBe(PIN_ID);
+  });
+
+  it("入队失败 + 补偿查询抛错：保留原入队错误，告警且执行行仍为 PENDING", async () => {
+    const h = makeHarness({ restoreError: new Error("db down") });
+    h.taskQueue.add.mockRejectedValueOnce(new Error("redis down"));
+
+    const err = await caught(retry(h, { executorId: TARGET_ID }, user));
+
+    expect(err.errorCode).toBe("TASK_ENQUEUE_FAILED");
+    expect(err.params).toEqual({ message: "redis down" });
+    expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /Failed to restore status.*stale PENDING sweep.*db down/,
+      ),
+    );
+    expect(h.taskQueue.add).toHaveBeenCalledTimes(1);
+    expect(h.taskQueue.add).toHaveBeenCalledWith(
+      "execute",
+      { executionId: EXEC_ID },
+      expect.any(Object),
+    );
+    expect(h.sql).toHaveLength(2);
+    expect(h.sql[0].text).toContain("UPDATE task_executions");
+    expect(h.sql[0].text).toContain("SET status = 'pending'");
+    expect(h.sql[1].text).toContain("UPDATE task_executions");
+    expect(h.sql[1].text).toContain(
+      "status IS NOT DISTINCT FROM $3::execution_status_enum",
+    );
+    expect(h.sql[1].params).toEqual([
+      EXEC_ID,
+      ExecutionStatus.FAILED,
+      ExecutionStatus.PENDING,
+    ]);
+    expect(h.row.status).toBe(ExecutionStatus.PENDING);
     expect(h.task.executorId).toBe(PIN_ID);
   });
 });
