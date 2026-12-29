@@ -1,7 +1,7 @@
 /**
  * A4（第三轮审计）TaskFormPage 组件级接线回归：
  * 1. 乐观锁——编辑态提交带 expectedUpdatedAt（读取时刻的 updatedAt）；
- * 409 冲突时 message.error 专门提示且**不跳转**；
+ * 仅确认版本冲突时提示刷新；重名和其他 409 不引导刷新，失败不跳转；
  * 2. 保存成功后统一失效任务/执行/metrics 查询面（invalidateTaskData）；
  * 3. blockStrategy 控件回填与透传（serial/discard/cover_early）；
  * 4. 维护窗口行 flex wrap 布局（375px 溢出修复）。
@@ -33,6 +33,7 @@ vi.mock('../api/executors', () => ({
 }));
 vi.mock('../api/applications', () => ({ applicationsApi: { list: vi.fn() } }));
 vi.mock('../api/projects', () => ({ projectsApi: { list: vi.fn() } }));
+vi.mock('../api/config', () => ({ configApi: { getRuntimeVersion: () => Promise.resolve(null) } }));
 vi.mock('../components/GlueEditor', () => ({ default: () => <div data-testid="glue-editor" /> }));
 // 捕获 toast（页面从 utils/toast 取 message——与 utils/error 的 showApiError 不同源）
 vi.mock('../utils/toast', () => ({
@@ -106,6 +107,7 @@ beforeEach(() => {
   // 否则上一例的 candidates（groups/tags 5min、tasks 60s staleTime）会命中缓存，
   // 用例自己的 mock 数据根本发不出去（改前每例裸 fetch，不存在这层耦合）。
   testQueryClient.clear();
+  localStorage.clear();
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   mockRouteParams = { id: 'task-1' };
   mockNavigate = vi.fn();
@@ -124,6 +126,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -153,9 +156,14 @@ describe('TaskFormPage：乐观锁接线（A4）', () => {
     invalidateSpy.mockRestore();
   });
 
-  it('409 冲突：message.error 弹「请刷新」专门提示，不跳转', async () => {
+  it.each([
+    ['拦截器响应体', { __status: 409, errorCode: 'TASK_UPDATE_STALE' }],
+    ['裸 Axios 错误', Object.assign(new Error('Request failed with status code 409'), {
+      response: { status: 409, data: { errorCode: 'TASK_UPDATE_STALE' } },
+    })],
+  ] as const)('未提示过的 TASK_UPDATE_STALE 409（%s）弹「请刷新」专门提示，不跳转', async (_label, error) => {
     const { message } = await import('../utils/toast');
-    vi.mocked(tasksApi.update).mockRejectedValue({ __status: 409 } as never);
+    vi.mocked(tasksApi.update).mockRejectedValue(error);
     renderPage();
     await submitEditForm();
 
@@ -167,6 +175,65 @@ describe('TaskFormPage：乐观锁接线（A4）', () => {
     });
     // 不跳转：留在表单页
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['无码 409', { __status: 409, message: '冲突原因待确认' }, '冲突原因待确认'],
+    ['未知码 409', { __status: 409, errorCode: 'OTHER_CONFLICT', message: '另一个保存冲突' }, '另一个保存冲突'],
+    ['已提示过的无码 409', { __status: 409, message: '冲突原因待确认', __toastedByClient: true }, null],
+    ['已提示过的 TASK_UPDATE_STALE', { __status: 409, errorCode: 'TASK_UPDATE_STALE', __toastedByClient: true }, null],
+  ] as const)('%s 不猜测刷新或重复报错', async (_label, error, fallback) => {
+    const { message } = await import('../utils/toast');
+    vi.mocked(tasksApi.update).mockRejectedValueOnce(error);
+    renderPage();
+    await submitEditForm();
+    const save = screen.getByRole('button', { name: /保存更改/ });
+    await waitFor(() => expect(save.classList.contains('ant-btn-loading')).toBe(false));
+    if (fallback) expect(message.error).toHaveBeenCalledExactlyOnceWith(fallback);
+    else expect(message.error).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('TASK_NAME_TAKEN（拦截器已提示=%s）引导改名，原地重试保留版本戳和说明', async (marked) => {
+    const { message } = await import('../utils/toast');
+    const nameTaken = '已有任务名';
+    const availableName = '新的唯一任务名';
+    const description = '还没保存的交班说明';
+    const nameMessage = '已存在同名任务「已有任务名」（任务名全局唯一，回收站中的任务同样占用该名称）；请换一个名称';
+    vi.mocked(tasksApi.get).mockResolvedValue({ ...EDIT_TASK, maintenanceWindows: [] } as never);
+    vi.mocked(tasksApi.update).mockImplementationOnce(async () => {
+      // 模拟真实拦截器先按领域码反馈，再把带标记的响应体抛给表单。
+      if (marked) message.error(nameMessage, 4);
+      throw {
+        __status: 409, __toastedByClient: marked, errorCode: 'TASK_NAME_TAKEN',
+        params: { name: nameTaken }, message: '不要用服务端兜底文案覆盖本地化名称提示',
+      };
+    });
+    renderPage();
+    const name = await screen.findByDisplayValue(EDIT_TASK.name) as HTMLInputElement;
+    const desc = screen.getByPlaceholderText('简单说明这个任务做什么') as HTMLInputElement;
+    const save = screen.getByRole('button', { name: /保存更改/ });
+    fireEvent.change(name, { target: { value: nameTaken } });
+    fireEvent.change(desc, { target: { value: description } });
+    fireEvent.click(save);
+
+    const expected = { expectedUpdatedAt: EDIT_TASK.updatedAt, description };
+    await waitFor(() => expect(tasksApi.update).toHaveBeenCalledExactlyOnceWith(EDIT_TASK.id,
+      expect.objectContaining({ ...expected, name: nameTaken })));
+    await waitFor(() => expect(save.classList.contains('ant-btn-loading')).toBe(false));
+    expect(message.error).toHaveBeenCalledExactlyOnceWith(...(marked ? [nameMessage, 4] : [nameMessage]));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(name.value).toBe(nameTaken);
+    expect(desc.value).toBe(description);
+    expect(tasksApi.get).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(name, { target: { value: availableName } });
+    fireEvent.click(save);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledExactlyOnceWith(`/tasks/${EDIT_TASK.id}`));
+    expect(tasksApi.update).toHaveBeenCalledTimes(2);
+    expect(tasksApi.update).toHaveBeenNthCalledWith(2, EDIT_TASK.id,
+      expect.objectContaining({ ...expected, name: availableName }));
+    expect(tasksApi.get).toHaveBeenCalledTimes(1);
   });
 });
 

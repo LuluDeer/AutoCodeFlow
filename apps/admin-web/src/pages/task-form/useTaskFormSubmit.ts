@@ -44,15 +44,11 @@
  *    草稿：可再次成功提交」用例钉住这条）。`draftValues === null` 同时让 `useDraft`
  *    的 `enabled` 立刻为假，防抖窗口内的残留写入不会再发生。
  *
- * ## 409 乐观锁分支（逐字保留）
+ * ## 编辑冲突分支
  *
- * `task-form-optimistic-lock`（4 例）钉住的是「编辑态 409 ⇒ 弹专门文案、**不跳转**」：
- * 状态码判定沿用 `client.ts` 的 `__status` 打标约定（拦截器 reject 的是
- * `response.data`，`response.status` 已剥掉），并保留对「直传 axios error」的兜底
- * 取 `response.status`；命中条件是 `isEdit && conflictStatus === 409`，行为是
- * `message.error(t('taskForm.submit.conflict'), 6)` 后 `return`（＝留在表单页，
- * 用户刷新即拿到最新值重试）。**`??` 的短路顺序、`6` 秒停留时长、`return` 而非
- * `throw` 全部照搬**，一个字符未改。
+ * 编辑态 HTTP 409 不一定是版本冲突：同名、唯一键等仍走普通错误映射。
+ * 只对确有 `TASK_UPDATE_STALE` 的 409 提示刷新；客户端已处理提示时不再重复。
+ * 所有失败仍留在表单页，不清草稿。
  *
  * ## 依赖面参数化（16 个页面量 ⇒ 一个显式入参对象，零闭包捕获）
  *
@@ -242,19 +238,22 @@ export function useTaskFormSubmit({
         scrollToSectionWhenReady(glueAnchorId);
       }
     } catch (err: unknown) {
-      // A4（乐观锁冲突，409）：另一标签页/调用方已抢先修改同一任务——留在
-      // 表单页**不跳转**，给出「刷新后重试」的专门指引（比通用失败文案更可
-      // 操作：用户刷新表单即可拿到最新值再改）。状态码判定沿用 client.ts 的
-      // `__status` 打标约定（拦截器 reject 的是 response.data，原始
-      // response.status 已剥掉；旧路径兜底直传 axios error 的调用方）。
-      const conflictStatus =
-        err !== null && typeof err === 'object'
-          ? ((err as Record<string, unknown>)['__status'] ??
-            (err as { response?: { status?: unknown } })?.response?.status)
-          : undefined;
-      if (isEdit && conflictStatus === 409) {
-        message.error(t('taskForm.submit.conflict'), 6);
-        return;
+      // Prefer the client interceptor's unwrapped body; Axios errors can still carry
+      // the HTTP status and business code on response.
+      if (isEdit && editId && err !== null && typeof err === 'object') {
+        const failure = err as {
+          __status?: unknown;
+          __toastedByClient?: unknown;
+          errorCode?: unknown;
+          response?: { status?: unknown; data?: { errorCode?: unknown } };
+        };
+        if ((failure.__status ?? failure.response?.status) === 409) {
+          if (failure.__toastedByClient === true) return;
+          if ((failure.errorCode ?? failure.response?.data?.errorCode) === 'TASK_UPDATE_STALE') {
+            message.error(t('taskForm.submit.conflict'), 6);
+            return;
+          }
+        }
       }
       // client.ts 的错误拦截器 reject 的是**普通对象**（err.response?.data || err），
       // 不是 Error 实例——`err instanceof Error` 对后端 400 恒 false，于是
