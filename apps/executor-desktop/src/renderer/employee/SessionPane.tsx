@@ -72,6 +72,7 @@ import { subscribeEmployeeSessionStream } from './employee-stream-client';
 import {
   applyStreamConnectionFrame,
   initialStreamConnectionState,
+  markStreamInterrupted,
   markStreamStartFailure,
   markStreamSynced,
   streamConnectionStatus,
@@ -90,6 +91,8 @@ import { tDraft } from './employee-draft-texts';
 import { findInSession, nextHit, prevHit, type SessionFindHit } from './session-find';
 import { SessionFindBar } from './SessionFindBar';
 import { SessionStreamStatus } from './SessionStreamStatus';
+import { SessionStreamLostNotice } from './SessionStreamLostNotice';
+import { streamLostNotice } from './employee-stream-lost-view';
 import { useEmployeeSessionFocus } from './employee-session-focus';
 import {
   deriveSessionQueueLine,
@@ -252,6 +255,8 @@ export default function SessionPane({
    * 供会话头那行状态显示——原来这两个字段被直接丢掉，界面上没有任何降级线索。
    */
   const [sse, setSse] = useState<StreamConnectionState>(initialStreamConnectionState);
+  /** R79：「重新连接」按钮的重新订阅代次（只用来重跑订阅 effect，不重置数据）。 */
+  const [streamEpoch, setStreamEpoch] = useState(0);
   const [approvals, setApprovals] = useState<PendingApprovalView[]>([]);
   /**
    * C9：本会话审批**历史**（含已决行）。与 pending 分开存：一个是「还要我点什么」，
@@ -589,6 +594,9 @@ export default function SessionPane({
       } else if (frame.kind === 'connection') {
         // C5：failures 计数语义不变（轮询兜底仍读它），另把 attempt/delayMs 一并记下。
         setSse((prev) => applyStreamConnectionFrame(prev, frame));
+      } else if (frame.kind === 'lost') {
+        // R79：服务端宣告流失去上游 ⇒ 立即降级到轮询兜底（不等失败计数爬坡）。
+        setSse(markStreamInterrupted);
       }
 
       const current = streamRef.current;
@@ -618,7 +626,7 @@ export default function SessionPane({
       onStartError: () => setSse(markStreamStartFailure),
     });
     return () => subscription.stop();
-  }, [streamEligible, sessionId, handleStreamFrame]);
+  }, [streamEligible, sessionId, handleStreamFrame, streamEpoch]);
 
   // 轮询兜底：未 synced，或 SSE 连续失败 3 次 → 恢复 3s 轮询。
   const pollFallback = shouldPollAfterStreamFailure(sse);
@@ -632,6 +640,8 @@ export default function SessionPane({
 
   // C5：连接健康态 → 会话头那一行（`null` = 不占位）。
   const streamStatus = useMemo(() => streamConnectionStatus(sse), [sse]);
+  /** R79：断流事实 → 一行可见状态（没有事实 ⇒ null，不占位）。 */
+  const lostNotice = useMemo(() => streamLostNotice(stream), [stream]);
 
   /**
    * C3：读一次折叠账本。次要小节 ⇒ **永不抛出**，失败也只是这一块降级；
@@ -836,6 +846,16 @@ export default function SessionPane({
 
       {/* C5：SSE 连接状态（健康/首连时不占位；恢复后自己消失）。 */}
       <SessionStreamStatus status={streamStatus} />
+
+      {/* R79：断流/恢复提示（服务端 lost 帧与 synced.lostReason 的唯一可见面）。 */}
+      <SessionStreamLostNotice
+        notice={lostNotice}
+        onRetry={() => {
+          setSse(initialStreamConnectionState());
+          setStreamEpoch((n) => n + 1);
+          void refresh();
+        }}
+      />
 
       {/* C10：队列成因行（只说「为什么还没开始跑」，读到不知道就写不知道）。 */}
       {queueLine ? (

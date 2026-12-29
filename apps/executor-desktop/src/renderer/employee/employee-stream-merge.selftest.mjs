@@ -320,6 +320,97 @@ await test('SessionPane 接线护栏：synced 停轮询 / 3 次失败兜底 / �
   check(src.includes('return () => subscription.stop()'), '缺少离开/切会话 stop');
   check(src.includes('shouldPollDetail(active, status)'), '缺少轮询门禁');
   check(src.includes("frame.kind === 'synced'"), '缺少 synced 首帧处理');
+  check(src.includes("frame.kind === 'lost'"), 'R79：缺少 lost 帧降级处理');
+  check(src.includes('SessionStreamLostNotice'), 'R79：缺少断流提示条挂载');
+  check(src.includes('streamLostNotice'), 'R79：缺少断流视图派生');
+});
+
+await test('R79：normalize 接受 lost 与 resync/resync_required，并逐字段校验', () => {
+  const lost = merge.normalizeEmployeeStreamFrame({
+    kind: 'lost', sessionId: SESSION, reason: 'worker_exit', exitCode: 137, signal: 'SIGKILL', resumable: false,
+  });
+  check(lost && lost.kind === 'lost', 'lost 帧应通过');
+  check(lost.reason === 'worker_exit' && lost.exitCode === 137 && lost.signal === 'SIGKILL' && lost.resumable === false, 'lost 字段应保留');
+  const bad = merge.normalizeEmployeeStreamFrame({ kind: 'lost' });
+  check(bad && bad.kind === 'lost' && bad.reason === 'unknown' && bad.resumable === false, '缺字段 lost 不得伪造 resumable=true');
+
+  const server = merge.normalizeEmployeeStreamFrame({ kind: 'resync', reason: 'generation_mismatch', generation: 'g2', baseSequence: 20 });
+  check(server && server.kind === 'resync_required' && server.source === 'server', 'resync 应归一到 resync_required/server');
+  check(server.generation === 'g2' && server.baseSequence === 20, 'resync 应保留重建起点');
+  const queue = merge.normalizeEmployeeStreamFrame({ kind: 'resync_required', reason: 'subscriber_queue_overflow' });
+  check(queue && queue.kind === 'resync_required' && queue.source === 'queue', 'resync_required 应为 queue');
+
+  const synced = merge.normalizeEmployeeStreamFrame({
+    kind: 'synced', lastSeq: 3, status: 'running', activeStream: true,
+    generation: 'g1', baseSequence: 5, readCursor: 4, lostReason: 'worker_exit', exitCode: 1, signal: 'SIGTERM',
+  });
+  check(synced && synced.kind === 'synced' && synced.generation === 'g1' && synced.baseSequence === 5, 'synced 游标字段应保留');
+  check(synced.readCursor === 4 && synced.lostReason === 'worker_exit' && synced.exitCode === 1 && synced.signal === 'SIGTERM', 'synced 断流字段应保留');
+});
+
+await test('R79：lost → 显式断流事实（不改 status）；synced.lostReason → 带原因恢复；终态清空', () => {
+  const lostTexts = loadTsModule(resolve(here, 'employee-stream-lost-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
+  const lostView = loadTsModule(resolve(here, 'employee-stream-lost-view.ts'), {
+    './employee-stream-lost-texts': lostTexts,
+    './employee-stream-merge': merge,
+  });
+
+  const state = withDetail(baseDetail('running'));
+  const out = merge.reduceEmployeeStreamFrame(state, {
+    kind: 'lost', sessionId: SESSION, reason: 'worker_exit', exitCode: 137, signal: 'SIGKILL', resumable: false,
+  });
+  check(out.resync === false, 'lost 不应触发 resync');
+  check(out.state.lost && out.state.lost.reason === 'worker_exit' && out.state.lost.recovered === false, 'lost 应落断流事实');
+  check(out.state.lost.resumable === false && out.state.lost.exitCode === 137 && out.state.lost.signal === 'SIGKILL', 'lost 字段丢失');
+  check(out.state.detail.session.status === 'running', 'lost 是非终态，不得伪造 session status');
+  check(out.state.detail === state.detail, 'lost 不应重建 detail');
+
+  const notice = lostView.streamLostNotice(out.state);
+  check(notice && notice.kind === 'interrupted' && notice.tone === 'danger', '不可重连的中断应为 danger');
+  check(notice.text.includes('执行器进程已退出') && notice.text.includes('exitCode 137') && notice.text.includes('SIGKILL'), '提示应含原因与退出信息');
+  check(notice.text.includes('不会自动重连'), 'resumable=false 应明确告知不会自动重连');
+
+  const recovered = merge.reduceEmployeeStreamFrame(out.state, {
+    kind: 'synced', lastSeq: 8, status: 'running', activeStream: true, lostReason: 'worker_exit', exitCode: 137,
+  });
+  check(recovered.state.lost && recovered.state.lost.recovered === true, 'synced.lostReason 应标 recovered');
+  const recNotice = lostView.streamLostNotice(recovered.state);
+  check(recNotice && recNotice.kind === 'recovered' && recNotice.tone === 'info', '恢复应为 info 提示');
+  check(recNotice.text.includes('执行器进程已退出'), '恢复提示应带上次中断原因');
+
+  const clean = merge.reduceEmployeeStreamFrame(recovered.state, {
+    kind: 'synced', lastSeq: 9, status: 'running', activeStream: true,
+  });
+  check(clean.state.lost === null, '不带 lostReason 的 synced 应清空断流事实');
+  check(lostView.streamLostNotice(clean.state) === null, '清空后提示应消失');
+
+  const terminal = merge.reduceEmployeeStreamFrame(out.state, eventFrame(30, 'session_finished', { status: 'failed' }));
+  check(terminal.state.lost === null, '终态事件应清空断流事实');
+  const terminalState = { ...out.state, detail: { ...out.state.detail, session: { ...out.state.detail.session, status: 'failed' } } };
+  check(lostView.streamLostNotice(terminalState) === null, '终态会话不应再显示断流提示');
+
+  // R79：服务端 resync 带 baseSequence ⇒ 本地游标回退重建（否则重放被去重吞掉）。
+  const reset = merge.reduceEmployeeStreamFrame(withDetail(baseDetail('running'), 30), {
+    kind: 'resync_required', source: 'server', generation: 'g2', baseSequence: 9,
+  });
+  check(reset.resync === true, 'resync 应触发整拉');
+  check(reset.state.lastSeq === 8, '游标应回退到 baseSequence-1');
+  const afterReset = merge.reduceEmployeeStreamFrame(reset.state, eventFrame(9, 'unknown_kind', {}));
+  check(afterReset.state.lastSeq === 9, '回退后 baseSequence 起的事件必须被接受');
+  const queueOnly = merge.reduceEmployeeStreamFrame(withDetail(baseDetail('running'), 30), {
+    kind: 'resync_required', source: 'queue', reason: 'subscriber_queue_overflow',
+  });
+  check(queueOnly.resync === true && queueOnly.state.lastSeq === 30, '队列溢出 resync_required 不得动游标');
+
+  // 语言键集一致（zh/en 同键）。
+  const enTexts = loadTsModule(resolve(here, 'employee-stream-lost-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'en' },
+  });
+  const zhKeys = Object.keys(lostTexts.EMPLOYEE_STREAM_LOST_TEXTS.zh).sort().join(',');
+  const enKeys = Object.keys(enTexts.EMPLOYEE_STREAM_LOST_TEXTS.en).sort().join(',');
+  check(zhKeys === enKeys, 'lost 文案 zh/en 键集必须一致');
 });
 
 console.log(`\nemployee-stream-merge selftest: ${passed} cases passed`);

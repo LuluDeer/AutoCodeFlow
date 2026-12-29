@@ -332,5 +332,20 @@ test('⑩ 静态护栏：Pane 存 delayMs 喂视图，退避算法仍在主进�
   assert.ok(!comp.includes('subscribeEmployeeSessionStream'), '状态行不得自己订阅流');
 });
 
+/* ------------------------- ⑪ R79 断流降级与恢复 ------------------------ */
+
+test('⑪ R79：markStreamInterrupted 立即降级到轮询兜底，synced 后复位', () => {
+  const live = view.markStreamSynced(view.initialStreamConnectionState());
+  assert.equal(merge.shouldPollAfterStreamFailure(live), false, '健康态不应轮询');
+  const interrupted = view.markStreamInterrupted(live);
+  assert.equal(interrupted.live, false, '断流后 live 必须为 false');
+  assert.equal(interrupted.failures, merge.EMPLOYEE_STREAM_FALLBACK_FAILURES, '断流应直接把 failures 拉到阈值');
+  assert.equal(merge.shouldPollAfterStreamFailure(interrupted), true, '断流后应立刻回退轮询');
+  const restored = view.markStreamSynced(interrupted);
+  assert.equal(restored.live, true);
+  assert.equal(restored.failures, 0);
+  assert.equal(merge.shouldPollAfterStreamFailure(restored), false, '重连 synced 后应停轮询');
+});
+
 assert.ok(passed >= 10, `用例数偏少：${passed}`);
 console.log(`employee-stream-connection selftest: ${passed} passed`);

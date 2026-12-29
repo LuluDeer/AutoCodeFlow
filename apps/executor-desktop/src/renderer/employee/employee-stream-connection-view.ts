@@ -129,6 +129,21 @@ export function markStreamStartFailure(
   const current = state ?? initialStreamConnectionState();
   return { ...current, failures: failureCount(current.failures) + 1 };
 }
+/**
+ * R79：服务端宣告流已失去上游（lost 帧）⇒ 立即按降级处理：live=false 且
+ * failures 拉到轮询阈值，让 3s 轮询兜底接管（数据至少还能更新）；
+ * 恢复由重连后的 synced（markStreamSynced）复位。
+ */
+export function markStreamInterrupted(
+  state: StreamConnectionState | null,
+): StreamConnectionState {
+  const current = state ?? initialStreamConnectionState();
+  return {
+    ...current,
+    live: false,
+    failures: Math.max(failureCount(current.failures), EMPLOYEE_STREAM_FALLBACK_FAILURES),
+  };
+}
 
 /**
  * 把 `connection` 帧记进状态。**只记不判**（不碰退避算法）。

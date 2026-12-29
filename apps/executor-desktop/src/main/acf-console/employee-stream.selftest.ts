@@ -113,6 +113,9 @@ interface RecordedRequest {
   authorization: string;
   fromSeq: string | null;
   ticket: string | null;
+  capabilities: string | null;
+  generation: string | null;
+  baseSequence: string | null;
 }
 
 type StreamHandler = (signal: AbortSignal | null | undefined) => Response;
@@ -133,6 +136,9 @@ class ScriptedServer {
       authorization: String(headers.authorization ?? ''),
       fromSeq: url.searchParams.get('fromSeq'),
       ticket: url.searchParams.get('ticket'),
+      capabilities: url.searchParams.get('capabilities'),
+      generation: url.searchParams.get('generation'),
+      baseSequence: url.searchParams.get('baseSequence'),
     });
     if (url.pathname === '/api/auth/sse-ticket') {
       this.ticketCalls += 1;
@@ -268,6 +274,73 @@ async function run(): Promise<void> {
     assert.equal(employeeStreamSessionId('not a uuid'), '');
   });
 
+  await check('R79：synced 拷出游标/读游标/lostReason；lost 帧；resync 与 resync_required 同路分源', () => {
+    const synced = parseEmployeeStreamEvent(
+      'synced',
+      JSON.stringify({
+        sessionId: SESSION,
+        lastSeq: 12,
+        status: 'running',
+        activeStream: true,
+        generation: 'gen-7',
+        baseSequence: 10,
+        readCursor: 9,
+        lostReason: 'worker_exit',
+        exitCode: 137,
+        signal: 'SIGKILL',
+      }),
+    );
+    assert.ok(synced && synced.kind === 'synced');
+    if (!synced || synced.kind !== 'synced') return;
+    assert.equal(synced.generation, 'gen-7');
+    assert.equal(synced.baseSequence, 10);
+    assert.equal(synced.readCursor, 9);
+    assert.equal(synced.lostReason, 'worker_exit');
+    assert.equal(synced.exitCode, 137);
+    assert.equal(synced.signal, 'SIGKILL');
+
+    const lost = parseEmployeeStreamEvent(
+      'lost',
+      JSON.stringify({ sessionId: SESSION, reason: 'worker_exit', exitCode: 137, signal: 'SIGKILL', resumable: false }),
+    );
+    assert.ok(lost && lost.kind === 'lost');
+    if (!lost || lost.kind !== 'lost') return;
+    assert.equal(lost.reason, 'worker_exit');
+    assert.equal(lost.exitCode, 137);
+    assert.equal(lost.signal, 'SIGKILL');
+    assert.equal(lost.resumable, false);
+
+    const resyncServer = parseEmployeeStreamEvent(
+      'resync',
+      JSON.stringify({ sessionId: SESSION, reason: 'generation_mismatch', generation: 'gen-8', baseSequence: 20 }),
+    );
+    const resyncQueue = parseEmployeeStreamEvent(
+      'resync_required',
+      JSON.stringify({ sessionId: SESSION, reason: 'subscriber_queue_overflow' }),
+    );
+    assert.ok(resyncServer && resyncServer.kind === 'resync_required');
+    assert.ok(resyncQueue && resyncQueue.kind === 'resync_required');
+    if (!resyncServer || resyncServer.kind !== 'resync_required') return;
+    if (!resyncQueue || resyncQueue.kind !== 'resync_required') return;
+    assert.equal(resyncServer.source, 'server');
+    assert.equal(resyncServer.generation, 'gen-8');
+    assert.equal(resyncServer.baseSequence, 20);
+    assert.equal(resyncQueue.source, 'queue');
+  });
+
+  await check('R79：employeeStreamPath 带 capabilities/generation/baseSequence；旧签名逐字节不变', () => {
+    assert.equal(employeeStreamPath(SESSION, 't', 0), `/api/agent/sessions/${SESSION}/stream?ticket=t`);
+    const path = employeeStreamPath(SESSION, 't', 9, {
+      capabilities: ['dual_cursor', 'read_cursor'],
+      generation: 'gen-7',
+      baseSequence: 10,
+    });
+    assert.ok(path.includes('capabilities=dual_cursor%2Cread_cursor'));
+    assert.ok(path.includes('generation=gen-7'));
+    assert.ok(path.includes('baseSequence=10'));
+    assert.ok(path.includes('fromSeq=9'));
+  });
+
   // ── 订阅器：真 fetch 形状的假服务 + 假时钟 ──────────────────────────────
 
   await check('subscribeEmployeeSession：ticket → stream → synced → event → 断连 fromSeq 续传', async () => {
@@ -361,6 +434,75 @@ async function run(): Promise<void> {
     assert.ok(second);
     assert.equal(second.fromSeq, '11');
     sub.stop();
+  });
+
+  await check('R79：建连声明 capabilities；server resync 不重连；EOF 后带新 generation/baseSequence 续传', async () => {
+    const clock = new FakeClock();
+    const server = new ScriptedServer();
+    server.streamHandlers.push(() =>
+      sseResponse([
+        streamEvent('synced', { sessionId: SESSION, lastSeq: 30, status: 'running', activeStream: true, generation: 'gen-1', baseSequence: 5 }),
+        streamEvent('resync', { sessionId: SESSION, reason: 'generation_mismatch', generation: 'gen-2', baseSequence: 9 }),
+        streamEvent('event', { seq: 9, kind: 'step_appended', payload: { stepId: 's9', stepSeq: 9, role: 'assistant' } }),
+      ]),
+    );
+    server.streamHandlers.push(() => sseResponse([': ping\n\n']));
+
+    const frames: EmployeeStreamFrame[] = [];
+    const sub = subscribeEmployeeSession(SESSION, optionsFor(server, clock), (frame) => frames.push(frame));
+    await flush();
+
+    const first = server.streamRequests()[0];
+    assert.ok(first);
+    assert.equal(first.capabilities, 'dual_cursor,read_cursor');
+    assert.equal(first.generation, null, '首连还没有事实，不得伪造 generation');
+    assert.equal(first.baseSequence, null);
+    assert.ok(frames.some((frame) => frame.kind === 'resync_required' && frame.source === 'server'));
+    assert.ok(
+      !frames.some(
+        (frame) =>
+          frame.kind === 'connection' &&
+          frame.state === 'reconnecting' &&
+          frame.reason === 'resync_required',
+      ),
+      'server resync 已自动重放，不得断线重连（否则无限重连环）',
+    );
+    assert.equal(server.streamRequests().length, 1, 'resync 不得立即重连');
+    assert.ok(frames.some((frame) => frame.kind === 'event' && frame.event.seq === 9), 'resync 之后的事件必须继续处理');
+    assert.equal(sub.getCursor(), 9, 'resync 必须把本地游标回退到 baseSequence-1 再随重放前进');
+
+    clock.advance(500);
+    await flush();
+    const second = server.streamRequests()[1];
+    assert.ok(second, 'EOF 后应退避重连');
+    assert.equal(second.generation, 'gen-2');
+    assert.equal(second.baseSequence, '9');
+    assert.equal(second.capabilities, 'dual_cursor,read_cursor');
+    assert.equal(second.fromSeq, '9');
+    sub.stop();
+  });
+
+  await check('R79：lost(resumable=false) → 推 lost 帧后自行停表，不再重连', async () => {
+    const clock = new FakeClock();
+    const server = new ScriptedServer();
+    server.streamHandlers.push(() =>
+      sseResponse([
+        streamEvent('synced', { sessionId: SESSION, lastSeq: 3, status: 'running', activeStream: true }),
+        streamEvent('lost', { sessionId: SESSION, reason: 'server_shutdown', resumable: false }),
+      ]),
+    );
+    const frames: EmployeeStreamFrame[] = [];
+    const sub = subscribeEmployeeSession(SESSION, optionsFor(server, clock), (frame) => frames.push(frame));
+    await flush();
+
+    assert.ok(
+      frames.some((frame) => frame.kind === 'lost' && frame.reason === 'server_shutdown' && frame.resumable === false),
+    );
+    const before = server.requests.length;
+    clock.advance(60_000);
+    await flush();
+    assert.equal(server.requests.length, before, 'resumable=false 不得自动重连');
+    assert.equal(sub.isActive?.(), false);
   });
 
   await check('心跳超时：45s 无任何字节 → abort → 退避重连（reason=心跳超时）', async () => {

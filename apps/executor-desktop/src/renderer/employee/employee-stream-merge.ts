@@ -35,6 +35,14 @@ export interface EmployeeStreamSyncedFrame {
   snapshot?: EmployeeStreamSnapshot;
   hasMore?: boolean;
   truncated?: boolean;
+  /** R79：双游标元数据（服务端可选下发；缺省 = 老服务端，不伪造）。 */
+  generation?: string;
+  baseSequence?: number;
+  readCursor?: number;
+  /** R79：上次 `lost` 帧的原因（带原因重连；真实终态后服务端不再携带）。 */
+  lostReason?: string;
+  exitCode?: number;
+  signal?: string;
 }
 
 export interface EmployeeStreamDurableEvent {
@@ -67,6 +75,24 @@ export interface EmployeeStreamResyncFrame {
   kind: 'resync_required';
   sessionId?: string;
   reason?: string;
+  /** R79：服务端 `event: resync` 下发的重建起点（队列溢出时缺省）。 */
+  generation?: string;
+  baseSequence?: number;
+  /** R79：来源——server = 服务端游标失效（已自动重放）；queue = 有界队列溢出。 */
+  source?: 'server' | 'queue';
+}
+
+/**
+ * R79：`lost` 帧——服务端宣告流已失去上游（执行器退出/网络中断/世代丢失/服务关闭）。
+ * **非终态**：会话本身未必结束；`resumable=false` 表示不应自动重连。
+ */
+export interface EmployeeStreamLostFrame {
+  kind: 'lost';
+  sessionId?: string;
+  reason: string;
+  exitCode?: number;
+  signal?: string;
+  resumable: boolean;
 }
 
 export interface EmployeeStreamErrorFrame {
@@ -93,6 +119,7 @@ export type EmployeeStreamFrame =
   | EmployeeStreamEventFrame
   | EmployeeStreamDeltaFrame
   | EmployeeStreamResyncFrame
+  | EmployeeStreamLostFrame
   | EmployeeStreamErrorFrame
   | EmployeeStreamHeartbeatFrame
   | EmployeeStreamConnectionFrame;
@@ -140,16 +167,28 @@ export function shouldPollAfterStreamFailure(health: EmployeeStreamHealth): bool
 
 // ── 归并状态 ──────────────────────────────────────────────────────────────
 
+/** R79：断流事实（来自 `lost` 帧或 `synced.lostReason`）。 */
+export interface EmployeeStreamLostInfo {
+  reason: string;
+  exitCode?: number;
+  signal?: string;
+  resumable: boolean;
+  /** true = 流已重新建立（synced 带回原因）；false = 当前仍中断。 */
+  recovered: boolean;
+}
+
 export interface EmployeeStreamState {
   detail: SessionDetailView | null;
   /** 已应用的最大 durable event seq（fromSeq 游标；去重判据）。 */
   lastSeq: number;
   /** 尚未落 step 的 token 累积（由 withStreamingStep 渲染成尾部草稿 step）。 */
   streaming: string;
+  /** R79：断流事实；null = 没收到过 `lost`（不等于健康，只说无此事实）。 */
+  lost?: EmployeeStreamLostInfo | null;
 }
 
 export function emptyEmployeeStreamState(): EmployeeStreamState {
-  return { detail: null, lastSeq: 0, streaming: '' };
+  return { detail: null, lastSeq: 0, streaming: '', lost: null };
 }
 
 export interface EmployeeStreamMergeResult {
@@ -185,17 +224,31 @@ function snapshotStreaming(detail: SessionDetailView, snapshot: EmployeeStreamSn
   return content;
 }
 
+function lostInfoFromSynced(frame: EmployeeStreamSyncedFrame): EmployeeStreamLostInfo | null {
+  if (!frame.lostReason) return null;
+  return {
+    reason: frame.lostReason,
+    ...(typeof frame.exitCode === 'number' ? { exitCode: frame.exitCode } : {}),
+    ...(typeof frame.signal === 'string' ? { signal: frame.signal } : {}),
+    resumable: true,
+    recovered: true,
+  };
+}
+
 function applySynced(
   state: EmployeeStreamState,
   frame: EmployeeStreamSyncedFrame,
 ): EmployeeStreamMergeResult {
   const lastSeq = Math.max(state.lastSeq, Number.isFinite(frame.lastSeq) ? frame.lastSeq : 0);
   const resync = frame.truncated === true || frame.hasMore === true;
-  if (!state.detail) return { state: { ...state, lastSeq }, resync };
+  // R79：服务端是 lost 事实的唯一来源——重连后的 synced 带原因才是「已恢复」，
+  // 不带原因即说明服务端已清空该事实（终态落库或正常重连），不得把旧标识留在界面上。
+  const lost = lostInfoFromSynced(frame);
+  if (!state.detail) return { state: { ...state, lastSeq, lost }, resync };
   const detail = cloneDetail(state.detail);
   detail.session.status = frame.status;
   const streaming = TERMINAL_STATUSES.has(frame.status) ? '' : snapshotStreaming(detail, frame.snapshot);
-  return { state: { ...state, detail, lastSeq, streaming }, resync };
+  return { state: { ...state, detail, lastSeq, streaming, lost }, resync };
 }
 
 function applyDurable(
@@ -266,7 +319,8 @@ function applyDurable(
       if (!status) return { state: base, resync: false };
       const detail = cloneDetail(state.detail);
       detail.session.status = status;
-      return { state: { ...base, detail, streaming: '' }, resync: false };
+      // R79：真实终态落库 ⇒ 断流事实作废（服务端已清空 lostStreams）。
+      return { state: { ...base, detail, streaming: '', lost: null }, resync: false };
     }
 
     case 'status_changed':
@@ -276,7 +330,11 @@ function applyDurable(
       const detail = cloneDetail(state.detail);
       detail.session.status = status;
       return {
-        state: { ...base, detail, ...(TERMINAL_STATUSES.has(status) ? { streaming: '' } : {}) },
+        state: {
+          ...base,
+          detail,
+          ...(TERMINAL_STATUSES.has(status) ? { streaming: '', lost: null } : {}),
+        },
         resync: false,
       };
     }
@@ -305,7 +363,11 @@ function applyDelta(
     const detail = cloneDetail(state.detail);
     detail.session.status = status;
     return {
-      state: { ...state, detail, ...(TERMINAL_STATUSES.has(status) ? { streaming: '' } : {}) },
+      state: {
+        ...state,
+        detail,
+        ...(TERMINAL_STATUSES.has(status) ? { streaming: '', lost: null } : {}),
+      },
       resync: false,
     };
   }
@@ -318,6 +380,22 @@ function applyDelta(
  * 把一帧合到当前归并状态。纯函数：不修改入参，未知/坏形状帧原样返回。
  * `resync === true` 时调用方应整拉一次 detail（`api.getSessionDetail`）。
  */
+function applyLost(
+  state: EmployeeStreamState,
+  frame: EmployeeStreamLostFrame,
+): EmployeeStreamMergeResult {
+  const reason = text(frame.reason) ?? 'unknown';
+  const lost: EmployeeStreamLostInfo = {
+    reason,
+    ...(typeof frame.exitCode === 'number' ? { exitCode: frame.exitCode } : {}),
+    ...(typeof frame.signal === 'string' ? { signal: frame.signal } : {}),
+    resumable: frame.resumable === true,
+    recovered: false,
+  };
+  // 只记断流事实：不伪造会话 status（终态仍由服务端事件决定）。
+  return { state: { ...state, lost }, resync: false };
+}
+
 export function reduceEmployeeStreamFrame(
   state: EmployeeStreamState,
   frame: EmployeeStreamFrame,
@@ -329,8 +407,19 @@ export function reduceEmployeeStreamFrame(
       return applyDurable(state, frame);
     case 'delta':
       return applyDelta(state, frame);
-    case 'resync_required':
-      return { state, resync: true };
+    case 'resync_required': {
+      // R79：服务端 resync 带 baseSequence ⇒ 本地游标作废、从 baseSequence 起重建
+      // （否则重放事件会因 seq <= lastSeq 被去重吞掉）；队列溢出的
+      // resync_required 不带 baseSequence ⇒ 游标不动，只触发整拉。
+      const base =
+        typeof frame.baseSequence === 'number' && Number.isFinite(frame.baseSequence)
+          ? Math.max(0, Math.trunc(frame.baseSequence) - 1)
+          : null;
+      if (base === null) return { state, resync: true };
+      return { state: { ...state, lastSeq: base }, resync: true };
+    }
+    case 'lost':
+      return applyLost(state, frame);
     case 'error':
     case 'heartbeat':
     case 'connection':
@@ -386,6 +475,19 @@ export function normalizeEmployeeStreamFrame(raw: unknown): EmployeeStreamFrame 
       }
       if (raw.hasMore === true) frame.hasMore = true;
       if (raw.truncated === true) frame.truncated = true;
+      // R79：服务端可选的游标 / 读游标 / 带原因重连字段（IPC 输入不可信，逐字段校验）。
+      if (typeof raw.generation === 'string' && raw.generation) frame.generation = raw.generation;
+      if (typeof raw.baseSequence === 'number' && Number.isFinite(raw.baseSequence)) {
+        frame.baseSequence = Math.max(0, Math.trunc(raw.baseSequence));
+      }
+      if (typeof raw.readCursor === 'number' && Number.isFinite(raw.readCursor)) {
+        frame.readCursor = Math.max(0, Math.trunc(raw.readCursor));
+      }
+      if (typeof raw.lostReason === 'string' && raw.lostReason) frame.lostReason = raw.lostReason;
+      if (typeof raw.exitCode === 'number' && Number.isFinite(raw.exitCode)) {
+        frame.exitCode = Math.trunc(raw.exitCode);
+      }
+      if (typeof raw.signal === 'string' && raw.signal) frame.signal = raw.signal;
       return frame;
     }
     case 'event': {
@@ -417,11 +519,33 @@ export function normalizeEmployeeStreamFrame(raw: unknown): EmployeeStreamFrame 
       if (typeof d.status === 'string') delta.status = d.status;
       return { kind: 'delta', delta };
     }
+    // R79：`resync`（服务端游标裁决）与 `resync_required`（队列溢出）走同一
+    // 归一形状；`source` 缺省按 queue 处理（老主进程只发 resync_required）。
+    case 'resync':
     case 'resync_required':
       return {
         kind: 'resync_required',
+        source: raw.kind === 'resync' || raw.source === 'server' ? 'server' : 'queue',
         ...(typeof raw.sessionId === 'string' ? { sessionId: raw.sessionId } : {}),
         ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {}),
+        ...(typeof raw.generation === 'string' && raw.generation
+          ? { generation: raw.generation }
+          : {}),
+        ...(typeof raw.baseSequence === 'number' && Number.isFinite(raw.baseSequence)
+          ? { baseSequence: Math.max(0, Math.trunc(raw.baseSequence)) }
+          : {}),
+      };
+
+    case 'lost':
+      return {
+        kind: 'lost',
+        reason: typeof raw.reason === 'string' && raw.reason ? raw.reason : 'unknown',
+        resumable: raw.resumable === true,
+        ...(typeof raw.sessionId === 'string' ? { sessionId: raw.sessionId } : {}),
+        ...(typeof raw.exitCode === 'number' && Number.isFinite(raw.exitCode)
+          ? { exitCode: Math.trunc(raw.exitCode) }
+          : {}),
+        ...(typeof raw.signal === 'string' && raw.signal ? { signal: raw.signal } : {}),
       };
     case 'error': {
       if (typeof raw.message !== 'string') return null;

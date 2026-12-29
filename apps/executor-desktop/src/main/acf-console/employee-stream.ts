@@ -26,6 +26,8 @@ export const SSE_RETRY_BASE_MS = 500;
 export const SSE_RETRY_MAX_MS = 5_000;
 const MAX_SESSION_ID = 120;
 const TERMINAL_STATUSES: readonly string[] = ['succeeded', 'failed', 'aborted', 'budget_exceeded'];
+/** R79：本客户端声明消费的增强能力（服务端据此下发 generation/baseSequence/readCursor）。 */
+export const EMPLOYEE_STREAM_CAPABILITIES: readonly string[] = ['dual_cursor', 'read_cursor'];
 
 // ── 帧形状（与 admin-api agent-event-stream.service.ts 同形）────────────────
 
@@ -44,6 +46,14 @@ export interface EmployeeStreamSyncedFrame {
   snapshot?: EmployeeStreamSnapshot;
   hasMore?: boolean;
   truncated?: boolean;
+  /** R79：双游标元数据（服务端可选下发；老客户端忽略）。 */
+  generation?: string;
+  baseSequence?: number;
+  readCursor?: number;
+  /** R79：上次 `lost` 帧的原因（带原因重连；真实终态落库后服务端不再携带）。 */
+  lostReason?: string;
+  exitCode?: number;
+  signal?: string;
 }
 
 export interface EmployeeStreamDurableEvent {
@@ -76,6 +86,24 @@ export interface EmployeeStreamResyncFrame {
   kind: 'resync_required';
   sessionId?: string;
   reason?: string;
+  /** R79：服务端 `event: resync` 下发的重建起点（队列溢出时缺省）。 */
+  generation?: string;
+  baseSequence?: number;
+  /** R79：来源裁决——server = 服务端游标失效（已自动从 baseSequence 重放）；queue = 有界队列溢出（需重连）。 */
+  source?: 'server' | 'queue';
+}
+
+/**
+ * R79：`lost` 帧——服务端宣告流已失去上游（执行器退出/网络中断/世代丢失/服务关闭）。
+ * **非终态**：会话本身未必结束；`resumable=false` 表示不应自动重连。
+ */
+export interface EmployeeStreamLostFrame {
+  kind: 'lost';
+  sessionId?: string;
+  reason: string;
+  exitCode?: number;
+  signal?: string;
+  resumable: boolean;
 }
 
 export interface EmployeeStreamErrorFrame {
@@ -104,6 +132,7 @@ export type EmployeeStreamFrame =
   | EmployeeStreamEventFrame
   | EmployeeStreamDeltaFrame
   | EmployeeStreamResyncFrame
+  | EmployeeStreamLostFrame
   | EmployeeStreamErrorFrame
   | EmployeeStreamHeartbeatFrame
   | EmployeeStreamConnectionFrame;
@@ -231,6 +260,23 @@ export function parseEmployeeStreamEvent(eventName: string, data: string): Emplo
       ...(snap ? { snapshot: snap } : {}),
       ...(rec.hasMore === true ? { hasMore: true } : {}),
       ...(rec.truncated === true ? { truncated: true } : {}), // mutation-residue-ok: 由输入长度或数据可用性推导的契约字段，非钉死常量
+      // R79：双游标 / 读游标 / 带原因重连字段（服务端全部可选下发；缺省不伪造）。
+      ...(typeof rec.generation === 'string' && rec.generation
+        ? { generation: rec.generation }
+        : {}),
+      ...(typeof rec.baseSequence === 'number' && Number.isFinite(rec.baseSequence)
+        ? { baseSequence: Math.max(0, Math.trunc(rec.baseSequence)) }
+        : {}),
+      ...(typeof rec.readCursor === 'number' && Number.isFinite(rec.readCursor)
+        ? { readCursor: Math.max(0, Math.trunc(rec.readCursor)) }
+        : {}),
+      ...(typeof rec.lostReason === 'string' && rec.lostReason
+        ? { lostReason: rec.lostReason }
+        : {}),
+      ...(typeof rec.exitCode === 'number' && Number.isFinite(rec.exitCode)
+        ? { exitCode: Math.trunc(rec.exitCode) }
+        : {}),
+      ...(typeof rec.signal === 'string' && rec.signal ? { signal: rec.signal } : {}),
     };
   }
 
@@ -266,11 +312,35 @@ export function parseEmployeeStreamEvent(eventName: string, data: string): Emplo
     };
   }
 
-  if (eventName === 'resync_required') {
+  // R79：服务端有两种游标裁决事件——`resync`（世代/窗口失配，服务端随后自动
+  // 从 baseSequence 重放）与 `resync_required`（有界队列溢出，客户端必须重连）。
+  // 帧形状归一到同一类型，用 `source` 区分处置路径。
+  if (eventName === 'resync' || eventName === 'resync_required') {
     return {
       kind: 'resync_required',
+      source: eventName === 'resync' ? 'server' : 'queue',
       ...(typeof rec.sessionId === 'string' ? { sessionId: rec.sessionId } : {}),
       ...(typeof rec.reason === 'string' ? { reason: rec.reason } : {}),
+      ...(typeof rec.generation === 'string' && rec.generation
+        ? { generation: rec.generation }
+        : {}),
+      ...(typeof rec.baseSequence === 'number' && Number.isFinite(rec.baseSequence)
+        ? { baseSequence: Math.max(0, Math.trunc(rec.baseSequence)) }
+        : {}),
+    };
+  }
+
+  // R79：`lost` 帧——上游丢失（非终态）。resumable=false 时调用方不得自动重连。
+  if (eventName === 'lost') {
+    return {
+      kind: 'lost',
+      reason: typeof rec.reason === 'string' && rec.reason ? rec.reason : 'unknown',
+      resumable: rec.resumable !== false,
+      ...(typeof rec.sessionId === 'string' ? { sessionId: rec.sessionId } : {}),
+      ...(typeof rec.exitCode === 'number' && Number.isFinite(rec.exitCode)
+        ? { exitCode: Math.trunc(rec.exitCode) }
+        : {}),
+      ...(typeof rec.signal === 'string' && rec.signal ? { signal: rec.signal } : {}),
     };
   }
 
@@ -348,11 +418,40 @@ export function employeeStreamSessionId(value: unknown): string {
   return /^[0-9a-fA-F][0-9a-fA-F-]*$/.test(s) ? s : '';
 }
 
-/** GET /api/agent/sessions/:id/stream?ticket=&fromSeq=（纯函数，便于断言）。 */
-export function employeeStreamPath(sessionId: string, ticket: string, fromSeq: number): string {
+/** R79：双游标协商的建连参数（全部可选；缺省 = 旧客户端口径）。 */
+export interface EmployeeStreamPathCursor {
+  capabilities?: readonly string[];
+  generation?: string;
+  baseSequence?: number;
+}
+
+/**
+ * GET /api/agent/sessions/:id/stream?ticket=&fromSeq=&capabilities=&generation=&baseSequence=（纯函数，便于断言）。
+ * 第 4 参缺省 → 与旧签名逐字节一致的 URL（老调用方不受影响）。
+ */
+export function employeeStreamPath(
+  sessionId: string,
+  ticket: string,
+  fromSeq: number,
+  cursor: EmployeeStreamPathCursor = {},
+): string {
   const params = new URLSearchParams();
   params.set('ticket', ticket);
   if (Number.isFinite(fromSeq) && fromSeq > 0) params.set('fromSeq', String(Math.trunc(fromSeq)));
+  const capabilities = (cursor.capabilities ?? []).filter(
+    (cap) => typeof cap === 'string' && cap.length > 0,
+  );
+  if (capabilities.length > 0) params.set('capabilities', capabilities.join(','));
+  if (typeof cursor.generation === 'string' && cursor.generation) {
+    params.set('generation', cursor.generation);
+  }
+  if (
+    typeof cursor.baseSequence === 'number' &&
+    Number.isFinite(cursor.baseSequence) &&
+    cursor.baseSequence >= 0
+  ) {
+    params.set('baseSequence', String(Math.trunc(cursor.baseSequence)));
+  }
   return `/api/agent/sessions/${encodeURIComponent(sessionId)}/stream?${params.toString()}`;
 }
 
@@ -444,6 +543,10 @@ export function subscribeEmployeeSession(
   let failures = 0;
   // 连续 resync 次数：队列持续溢出时不能 0ms 无限重连（有真实 durable 进展才清零）。
   let resyncStreak = 0;
+  // R79：双游标——服务端在 synced/resync 帧里下发的世代与可回放窗口起点。
+  // 只在服务端真的下发时记录（不猜默认值），下次重连原样带回。
+  let streamGeneration: string | undefined;
+  let streamBaseSequence: number | undefined;
   let controller: AbortController | null = null;
   let retryTimer: unknown = null;
   let heartbeatTimer: unknown = null;
@@ -502,13 +605,22 @@ export function subscribeEmployeeSession(
     emit({ kind: 'connection', state: 'connecting', attempt: failures + 1 });
     let terminal = false;
     let resync = false;
+    // R79：lost(resumable=false) = 服务端明确要求不要自动重连。
+    let halted = false;
     try {
       const token = opts.getAccessToken();
       if (!token) throw new TerminalStreamError('未登录或会话已失效', 401);
       const ticket = await requestSseTicket(opts.baseUrl, token, fetchImpl, opts.onUnauthorized);
       if (stopped) return;
       if (!ticket) throw new Error('SSE 建连票据缺失');
-      const url = buildAcfUrl(opts.baseUrl, employeeStreamPath(sid, ticket, cursor));
+      const url = buildAcfUrl(
+        opts.baseUrl,
+        employeeStreamPath(sid, ticket, cursor, {
+          capabilities: EMPLOYEE_STREAM_CAPABILITIES,
+          ...(streamGeneration ? { generation: streamGeneration } : {}),
+          ...(typeof streamBaseSequence === 'number' ? { baseSequence: streamBaseSequence } : {}),
+        }),
+      );
       const ac = new AbortController();
       controller = ac;
       const res = await fetchImpl(url, {
@@ -551,13 +663,31 @@ export function subscribeEmployeeSession(
               if (frame.kind === 'synced') {
                 cursor = Math.max(cursor, frame.lastSeq);
                 failures = 0;
+                if (frame.generation) streamGeneration = frame.generation;
+                if (typeof frame.baseSequence === 'number') {
+                  streamBaseSequence = frame.baseSequence;
+                }
               } else if (frame.kind === 'event' && frame.event.seq > cursor) {
                 cursor = frame.event.seq;
                 resyncStreak = 0;
+              } else if (frame.kind === 'resync_required' && frame.source === 'server') {
+                // 服务端已按 baseSequence 自行重放：本连接继续读，绝不断线重连
+                // （否则会带旧 generation 再次触发 resync，形成无限重连环）。
+                if (frame.generation) streamGeneration = frame.generation;
+                if (typeof frame.baseSequence === 'number') {
+                  streamBaseSequence = frame.baseSequence;
+                  // 契约：收到 resync 即丢弃本地游标，从 baseSequence 起重建——
+                  // 否则重放事件的 seq 会小于旧游标，续传与去重判据把它当旧闻吞掉。
+                  cursor = Math.max(0, Math.trunc(frame.baseSequence) - 1);
+                }
               }
               emit(frame);
-              if (frame.kind === 'resync_required') {
+              if (frame.kind === 'resync_required' && frame.source !== 'server') {
                 resync = true;
+                break;
+              }
+              if (frame.kind === 'lost' && frame.resumable === false) {
+                halted = true;
                 break;
               }
               if (frameIsTerminal(frame)) terminal = true;
@@ -575,6 +705,11 @@ export function subscribeEmployeeSession(
       }
       controller = null;
       if (stopped) return;
+      if (halted) {
+        // 服务端宣告不可恢复：立即停表，等用户在界面上显式重试。
+        stopped = true;
+        return;
+      }
       if (terminal) {
         // 终态后服务端不再有增量：本订阅自行收尾（渲染层也会调用 stop）。
         stopped = true;
@@ -700,8 +835,10 @@ export function startEmployeeStreamSubscription(
     },
     (frame) => {
       let drainedToZero = false;
+      // R79：不可恢复的 lost 同样收表（订阅循环随后会 stopped=true，不能等下一次探测）。
+      const haltedLost = frame.kind === 'lost' && frame.resumable === false;
       if (
-        (frameIsTerminal(frame) || handleRef?.isActive?.() === false) &&
+        (frameIsTerminal(frame) || haltedLost || handleRef?.isActive?.() === false) &&
         handleRef &&
         activeStreams.get(sid) === handleRef
       ) {
