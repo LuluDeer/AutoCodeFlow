@@ -14,6 +14,14 @@ import {
   type CompactionSkipReason,
 } from "./compaction-planner";
 import {
+  IdleCompactionGate,
+  resolveIdleSweepLimit,
+  type IdleCompactionCandidate,
+  type IdleCompactionDecision,
+  type IdleCompactionInput,
+  type IdleCompactionSweepOptions,
+} from "./idle-compaction";
+import {
   buildFallbackCompactionSummary,
   buildLlmCompactionPrompt,
   COMPACTION_SUMMARY_SYSTEM_PROMPT,
@@ -62,6 +70,25 @@ export interface ListCompactionsOptions {
   offset?: number;
 }
 
+/** R16：空闲压缩入口的输入 = 纯调度输入 + 透传给 runCompaction 的摘要选项。 */
+export interface IdleCompactionRunInput extends IdleCompactionInput {
+  contextWindow?: number;
+  thresholdRatio?: number;
+  headroomTokens?: number;
+  retainTail?: number;
+  summaryText?: string;
+  model?: string;
+  provider?: string;
+  createdBy?: string;
+}
+
+export interface IdleCompactionRunOutcome {
+  sessionId: string;
+  decision: IdleCompactionDecision;
+  /** 仅 decision.fire=true 时有值；否则 null。 */
+  result: CompactionRunResult | null;
+}
+
 /**
  * W19 / W45-2：持久化 LLM 摘要式上下文压缩账本服务。
  *
@@ -78,6 +105,8 @@ export interface ListCompactionsOptions {
 export class AgentCompactionService {
   private readonly logger = new Logger(AgentCompactionService.name);
   private readonly inFlightCompactions = new Set<string>();
+  /** R16：空闲压缩状态门（进程内、有界；记录每会话上次尝试的 revision）。 */
+  private readonly idleCompactionGate = new IdleCompactionGate();
 
   constructor(
     @InjectRepository(AgentSessionCompaction)
@@ -370,6 +399,92 @@ export class AgentCompactionService {
         this.inFlightCompactions.delete(sessionId);
       }
     }
+  }
+
+  /**
+   * R16：只读预判此刻是否应触发空闲压缩（不执行 runCompaction、不记状态）。
+   * 供调度器/诊断端点查询「下一次该等多久」。
+   */
+  previewIdleCompaction(
+    sessionId: string,
+    input: IdleCompactionInput,
+  ): IdleCompactionDecision {
+    return this.idleCompactionGate.decide(sessionId, input);
+  }
+
+  /**
+   * R16：缓存窗口感知的主动空闲压缩入口。
+   *
+   * 仅当 planIdleCompaction 判定 fire=true（lastWork 锚点已空闲、缓存窗口仍热、
+   * revision 未尝试过、未 late-fire）时复用既有 runCompaction 写账本；
+   * 判定为 fire 后先记 attemptedRevision 再执行——并发/重复 tick 与失败都不会对
+   * 同一 revision 空转（新输入使 revision 递增后才会再次尝试）。
+   */
+  async runIdleCompactionIfDue(
+    sessionId: string,
+    input: IdleCompactionRunInput,
+  ): Promise<IdleCompactionRunOutcome> {
+    const decision = this.idleCompactionGate.decide(sessionId, input);
+    if (!decision.fire) {
+      return { sessionId, decision, result: null };
+    }
+    this.idleCompactionGate.markAttempted(sessionId, input.revision);
+    const result = await this.runCompaction(sessionId, {
+      summaryText: input.summaryText,
+      model: input.model,
+      provider: input.provider,
+      thresholdRatio: input.thresholdRatio,
+      headroomTokens: input.headroomTokens,
+      retainTail: input.retainTail,
+      createdBy: input.createdBy ?? "runtime:idle",
+      contextWindow: input.contextWindow,
+    });
+    return { sessionId, decision, result };
+  }
+
+  /**
+   * R16：有界 sweep——按候选顺序逐个评估，最多 maxPerSweep 个（默认/硬上限见
+   * resolveIdleSweepLimit）。候选的 lastWorkAt/revision 由调用方（运行时在每次
+   * 真实模型循环结束处记录）提供。
+   */
+  async sweepIdleCompactionCandidates(
+    candidates: readonly IdleCompactionCandidate[],
+    now: number,
+    options: IdleCompactionSweepOptions = {},
+  ): Promise<IdleCompactionRunOutcome[]> {
+    const limit = resolveIdleSweepLimit(options.maxPerSweep);
+    const outcomes: IdleCompactionRunOutcome[] = [];
+    for (const candidate of candidates.slice(0, limit)) {
+      outcomes.push(
+        await this.runIdleCompactionIfDue(candidate.sessionId, {
+          now,
+          lastWorkAt: candidate.lastWorkAt,
+          revision: candidate.revision,
+          lastRequestAt: candidate.lastRequestAt,
+          scheduledAt: candidate.scheduledAt,
+          estimatedTokens: candidate.estimatedTokens,
+          enabled: options.enabled,
+          idleMs: options.idleMs,
+          cacheWindowMs: options.cacheWindowMs,
+          lateFireGraceMs: options.lateFireGraceMs,
+          minTokens: options.minTokens,
+          contextWindow: candidate.contextWindow,
+          thresholdRatio: candidate.thresholdRatio,
+          headroomTokens: candidate.headroomTokens,
+          retainTail: candidate.retainTail,
+          summaryText: candidate.summaryText,
+          model: candidate.model,
+          provider: candidate.provider,
+          createdBy: candidate.createdBy,
+        }),
+      );
+    }
+    return outcomes;
+  }
+
+  /** 观测/测试辅助：清空空闲压缩状态门（缺省清全部会话）。 */
+  resetIdleCompactionState(sessionId?: string): void {
+    this.idleCompactionGate.clear(sessionId);
   }
 
   private resolveShadowedSeqSet(

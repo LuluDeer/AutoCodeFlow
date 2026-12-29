@@ -174,6 +174,8 @@ import { AgentHooksService } from "./hooks/agent-hooks.service";
 import { AgentDurableApprovalsService } from "./durable-approvals/agent-durable-approvals.service";
 import { SessionModelPreferenceService } from "./model-preference/session-model-preference.service";
 import { EmployeeEnvBindingsService } from "../employee/env-bindings/employee-env-bindings.service";
+// R16：员工会话 typed 身份块（只读投影；与 env 摘要共用同一装配端口对象）。
+import { EmployeeIdentityBlockService } from "../employee/identity/employee-identity-block.service";
 import { InboundTriggerDispatchBridge } from "../inbound-triggers/inbound-trigger-dispatch.bridge";
 import { InboundTriggersService } from "../inbound-triggers/inbound-triggers.service";
 import { ChannelInboundRouterService } from "../im-identity/channel-inbound-router.service";
@@ -684,8 +686,23 @@ export class AgentModule implements OnModuleInit, OnModuleDestroy {
         modelPrefs.resolveEffectiveModelForSession(sid, req);
     }
     // BUG-BE-14：装配数字员工受控环境变量摘要解析端口（仅暴露键名与脱敏状态，不读明文密钥）。
+    // R16：同一端口对象同时承载员工 typed 身份块（resolveIdentityBlockForPrompt）；
+    // 身份块在受控配置键摘要之前注入，属于不可变身份投影，读侧按 owner 过滤。
     const envBindings = tryGet(EmployeeEnvBindingsService);
-    if (typeof envBindings?.resolveSafeSummaryForPrompt === "function") {
+    const identityBlock = tryGet(EmployeeIdentityBlockService);
+    if (
+      identityBlock &&
+      typeof identityBlock.resolveIdentityBlockForPrompt === "function"
+    ) {
+      this.runtime.setEmployeeEnvSummaryResolver?.({
+        resolveSafeSummaryForPrompt: async (employeeId: string) =>
+          typeof envBindings?.resolveSafeSummaryForPrompt === "function"
+            ? envBindings.resolveSafeSummaryForPrompt(employeeId)
+            : null,
+        resolveIdentityBlockForPrompt: (employeeId, ctx) =>
+          identityBlock.resolveIdentityBlockForPrompt(employeeId, ctx),
+      });
+    } else if (typeof envBindings?.resolveSafeSummaryForPrompt === "function") {
       this.runtime.setEmployeeEnvSummaryResolver?.(envBindings);
     }
     // BUG-BE-07/08：统一派发桥接器同时接入签名入站 Webhook 触发器与 IM 双向员工对话路由。

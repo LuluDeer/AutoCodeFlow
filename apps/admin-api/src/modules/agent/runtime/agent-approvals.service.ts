@@ -386,6 +386,19 @@ export interface AgentApprovalEventSink {
   ): Promise<number | null>;
 }
 
+/**
+ * Wave 60 · R16 净室：审批结算结果的**幂等重推**回执。
+ *
+ * `repushDecision` 对同一张已结算审批单（granted / denied / consumed）补发
+ * `approval_decided` 事件：先按 (sessionId, approvalKey, status) 查重，已存在
+ * 即返回 already_present 不重复写；缺失才补一条。重复调用永远至多落一条事件。
+ */
+export interface ApprovalDecisionRepushResult {
+  outcome: "repushed" | "already_present" | "skipped";
+  reason?: string;
+  seq?: number | null;
+}
+
 @Injectable()
 export class AgentApprovalsService {
   private readonly logger = new Logger(AgentApprovalsService.name);
@@ -1598,6 +1611,102 @@ export class AgentApprovalsService {
       await this.findByKey(approvalKey),
       currentPolicyFingerprint,
     );
+  }
+
+  /**
+   * Wave 60 · R16 净室：**审批结算结果的幂等重推**（结果可靠重推的最小面）。
+   *
+   * 场景：`approval_decided` 事件是旁路写入（`emitDecision` / `emitConsumed` 失败
+   * 只 warn、进程在写库后崩溃也会丢这一条）。客户端重连按 seq 重放事件时，缺了
+   * 这条就会把「已批准 / 已拒绝 / 已执行」的调用投影回「等待人工审批」——模型据此
+   * 重提已结算的调用。本方法给已结算审批单一次**按需补发**的机会：读行 → 按
+   * (sessionId, approvalKey, status) 查 `agent_events` 是否已有同事实的事件 →
+   * 已有则 no-op，缺失才经事件端口补写。
+   *
+   * ## 幂等边界
+   *   · 查重键 = `sessionId + payload.approvalKey + payload.status`：同一张单的同一种
+   *     结算态只允许一条 `approval_decided`；重复调用返回 `already_present`（带 seq）；
+   *   · 只处理三种「决定态」（granted / denied / consumed）——pending / expired /
+   *     revoked 不进 `approval_decided` 白名单（与 `ApprovalDecidedStatus` 同源），
+   *     直接 skipped；
+   *   · 事件端口缺席 / 无法查询事件表（如单测替身没有 manager.query）/ 写失败：
+   *     一律 skipped，**不抛**（旁路纪律，不反向弄挂主链）。
+   *
+   * @returns repushed（补写成功，带 seq）/ already_present（已有，不重复写）/ skipped
+   */
+  async repushDecision(
+    approvalKey: string,
+  ): Promise<ApprovalDecisionRepushResult> {
+    const row = await this.findByKey(approvalKey);
+    if (!row) return { outcome: "skipped", reason: "missing" };
+    if (
+      row.status !== "granted" &&
+      row.status !== "denied" &&
+      row.status !== "consumed"
+    ) {
+      return { outcome: "skipped", reason: `not_decidable:${row.status}` };
+    }
+    const sink = this.eventSink;
+    if (!sink) return { outcome: "skipped", reason: "no_sink" };
+    const manager = (
+      this.approvals as unknown as {
+        manager?: {
+          query?: (
+            sql: string,
+            params?: unknown[],
+          ) => Promise<Array<{ seq?: number | string }>>;
+        };
+      }
+    ).manager;
+    if (!manager || typeof manager.query !== "function") {
+      return { outcome: "skipped", reason: "no_event_query" };
+    }
+    let existing: Array<{ seq?: number | string }>;
+    try {
+      existing = await manager.query(
+        `SELECT "seq" FROM "agent_events" WHERE "sessionId" = $1::uuid AND "kind" = 'approval_decided' AND "payload"->>'approvalKey' = $2 AND "payload"->>'status' = $3 ORDER BY "seq" ASC LIMIT 1`,
+        [row.sessionId, approvalKey, row.status],
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `agent approval decision repush lookup failed (skipped): key=${approvalKey} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { outcome: "skipped", reason: "lookup_failed" };
+    }
+    if (Array.isArray(existing) && existing.length > 0) {
+      const seq = Number(existing[0].seq);
+      return {
+        outcome: "already_present",
+        seq: Number.isFinite(seq) && seq > 0 ? seq : null,
+      };
+    }
+    const decidedAt =
+      row.status === "consumed"
+        ? (row.consumedAt ?? row.decidedAt ?? row.createdAt ?? new Date())
+        : (row.decidedAt ?? row.createdAt ?? new Date());
+    try {
+      const seq = await sink.tryAppendEvent(row.sessionId, {
+        kind: "approval_decided",
+        payload: buildApprovalDecidedPayload({
+          approvalKey,
+          status: row.status,
+          decidedBy: row.status === "consumed" ? null : (row.decidedBy ?? null),
+          decidedAt,
+        }),
+      });
+      if (seq === null) return { outcome: "skipped", reason: "append_failed" };
+      this.logger.log(
+        `Agent approval decision repushed: key=${approvalKey} status=${row.status} seq=${seq}`,
+      );
+      return { outcome: "repushed", seq };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `agent approval decision repush failed (bypass): key=${approvalKey} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { outcome: "skipped", reason: "append_failed" };
+    }
   }
 }
 

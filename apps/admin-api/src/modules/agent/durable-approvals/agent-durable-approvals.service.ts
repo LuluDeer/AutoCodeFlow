@@ -4,6 +4,7 @@ import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
+import { randomUUID } from "node:crypto";
 import { AppError } from "../../../common/errors/app-error";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -27,6 +28,10 @@ import {
   viewerOwnerTokens,
 } from "../runtime/agent-session-ownership";
 import { AgentSessionService } from "../runtime/agent-session.service";
+import {
+  recordPostAuditReceipt,
+  recordPreAuditReceipt,
+} from "../runtime/audit-receipt";
 import { AGENT_TOOL_BY_NAME, type AgentToolSpec } from "../tools/tool-registry";
 import {
   buildDurableApprovalPattern,
@@ -341,26 +346,46 @@ export class AgentDurableApprovalsService {
       revokedBy: null,
       reason: sanitizedReason,
     });
+    // R16 审计收据（治理要点 3）：签发是副作用——落库之前先写前置收据。
+    // 审计已装配但写入失败 => failed_pre，阻断签发（0 次 save）；审计未装配
+    // （@Optional，测试/精简装配）保持既有旁路语义。
+    if (!entity.id) {
+      entity.id = randomUUID();
+    }
+    const audit = this.audit;
+    if (audit) {
+      const receipt = await recordPreAuditReceipt(
+        (payload) => audit.log(payload),
+        this.logger,
+        {
+          userId: actor.id,
+          username: actor.username,
+          action: DURABLE_APPROVAL_GRANT_AUDIT_ACTION,
+          resource: DURABLE_APPROVAL_AUDIT_RESOURCE,
+          resourceId: entity.id,
+          detail: {
+            scopeType: entity.scopeType,
+            scopeId: entity.scopeId,
+            toolName: entity.toolName,
+            patternDigest: entity.patternDigest,
+            patternPreview: entity.patternPreview,
+            policyFingerprint: entity.policyFingerprint,
+            maxUses: entity.maxUses,
+            expiresAt: toIso(entity.expiresAt),
+            reason: entity.reason,
+          },
+          result: "success" as const,
+        },
+        "Durable approval audit receipt failed",
+      );
+      if (receipt.outcome !== "recorded") {
+        throw new AppError("STATUS_SERVICE_UNAVAILABLE", {
+          detail: "持久化审批审计收据写入失败，已阻断签发",
+        });
+      }
+    }
     const saved = await this.repo.save(entity);
     const view = toView(saved);
-
-    await this.writeAudit(
-      DURABLE_APPROVAL_GRANT_AUDIT_ACTION,
-      view.id,
-      {
-        scopeType: view.scopeType,
-        scopeId: view.scopeId,
-        toolName: view.toolName,
-        patternDigest: view.patternDigest,
-        patternPreview: view.patternPreview,
-        policyFingerprint: view.policyFingerprint,
-        maxUses: view.maxUses,
-        expiresAt: view.expiresAt,
-        reason: view.reason,
-      },
-      actor,
-    );
-
     return view;
   }
 
@@ -1105,23 +1130,23 @@ export class AgentDurableApprovalsService {
     detail: Record<string, unknown>,
     actor?: { id?: number; username?: string },
   ): Promise<void> {
-    if (!this.audit) return;
-    try {
-      await this.audit.log({
+    const audit = this.audit;
+    if (!audit) return;
+    // 消费/撤销是「副作用已发生」之后的后置收据：失败只 warn 并显式标注
+    // uncertain（不伪装成功、不自动重试）；返回值供后续 API 面标注使用。
+    await recordPostAuditReceipt(
+      (payload) => audit.log(payload),
+      this.logger,
+      {
         userId: actor?.id,
         username: actor?.username,
         action,
         resource: DURABLE_APPROVAL_AUDIT_RESOURCE,
         resourceId,
         detail,
-        result: "success",
-      });
-    } catch (err: unknown) {
-      this.logger.warn(
-        `Durable approval audit log failed (${action}, id=${resourceId}): ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
+        result: "success" as const,
+      },
+      "Durable approval audit log failed",
+    );
   }
 }

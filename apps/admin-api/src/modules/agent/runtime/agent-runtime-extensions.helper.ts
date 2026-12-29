@@ -18,6 +18,10 @@ import {
   type PreToolHooksServicePort,
 } from "../hooks/hook-runtime.facade";
 import { resolveInstructionPromptBlock } from "../workspace-instructions/workspace-instruction-runtime.facade";
+import type {
+  EmployeeIdentityOwnerContext,
+  EmployeeIdentityPromptResult,
+} from "../../employee/identity/employee-identity-block";
 
 export const ASK_USER_TOOL_NAME_RUNTIME = "ask_user";
 export const ASK_USER_WAITING_FOR = "ask_user";
@@ -31,10 +35,24 @@ const TOOL_ERROR_PREFIXES = [
   "【等待人工审批】",
 ] as const;
 
+/** R16：员工 typed 身份块解析端口（只读投影；缺席即不注入）。 */
+export interface EmployeeIdentityBlockResolverPort {
+  resolveIdentityBlockForPrompt(
+    employeeId: string,
+    ctx?: EmployeeIdentityOwnerContext | null,
+  ): Promise<EmployeeIdentityPromptResult | null>;
+}
+
 export interface EmployeeEnvSummaryResolverPort {
   resolveSafeSummaryForPrompt(
     employeeId: string,
   ): Promise<{ promptBlock: string } | null>;
+  /**
+   * R16：可选——员工会话 typed 身份块（平台自述 + 员工身份）。
+   * 同一端口对象同时承载环境变量摘要与身份块；老调用方不实现本方法时
+   * 行为完全不变（fail-open，不注入身份块）。
+   */
+  resolveIdentityBlockForPrompt?: EmployeeIdentityBlockResolverPort["resolveIdentityBlockForPrompt"];
 }
 
 export interface RuntimeExtensionPorts {
@@ -242,7 +260,26 @@ export async function applyRebuildExtensions(
     : baseSystemContent;
   const employeeId = extractSessionEmployeeId(session);
   if (employeeId && ports.employeeEnvSummaryResolver) {
-    const envSummary = await ports.employeeEnvSummaryResolver
+    const resolver = ports.employeeEnvSummaryResolver;
+    // R16：先注入不可变 typed 身份块（平台自述 + 员工身份），再注入受控配置键摘要。
+    const identityResolver = resolver.resolveIdentityBlockForPrompt;
+    if (typeof identityResolver === "function") {
+      const identity = await identityResolver
+        .call(resolver, employeeId, {
+          sessionCreatedBy: session.createdBy ?? null,
+        })
+        .catch((): null => null);
+      const identityBlock =
+        identity &&
+        identity.status === "ok" &&
+        typeof identity.promptBlock === "string"
+          ? identity.promptBlock.trim()
+          : "";
+      if (identityBlock) {
+        systemContent = `${systemContent}\n\n${identityBlock}`;
+      }
+    }
+    const envSummary = await resolver
       .resolveSafeSummaryForPrompt(employeeId)
       .catch((): null => null);
     const promptBlock =

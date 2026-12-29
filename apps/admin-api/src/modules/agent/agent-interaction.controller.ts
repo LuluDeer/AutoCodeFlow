@@ -43,11 +43,14 @@ import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
 import { AgentEventStreamService } from "./runtime/agent-event-stream.service";
 import { AgentToolCallTimelineService } from "./runtime/agent-tool-call-timeline.service";
+import { normalizeStreamCapabilities } from "./runtime/agent-stream-lost";
 import { AgentToolCallTimelineResponseDto } from "./dto/agent-tool-call-timeline.dto";
 import {
   AgentCancelResponseDto,
   AgentMessageDto,
   AgentMessageResponseDto,
+  AgentReadCursorDto,
+  AgentReadCursorResponseDto,
   AgentStreamQueryDto,
 } from "./dto/agent-interaction.dto";
 
@@ -104,6 +107,12 @@ export class AgentInteractionController {
       res,
       signal: ac.signal,
       viewer: user ?? null,
+      generation: query?.generation,
+      baseSequence: query?.baseSequence,
+      capabilities:
+        query?.capabilities !== undefined
+          ? normalizeStreamCapabilities(query.capabilities)
+          : undefined,
     });
   }
 
@@ -156,6 +165,45 @@ export class AgentInteractionController {
       user?.username ?? "unknown",
       user ?? null,
     );
+  }
+
+  @Get("sessions/:id/read-cursor")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "读取 Agent 会话的已读位点",
+    description:
+      "R16：按当前登录主体返回该会话的会话级 read-cursor（lastReadSeq，单调不回退）与未读事件数 unread（seq 大于 lastReadSeq 的 agent_events 条数，有界上限 10000）。归属口径同 SSE 流：非 ADMIN 仅可读本人/交接给本人的会话，不存在与无权同形 404。",
+  })
+  @ApiParam({ name: "id", description: "会话 ID", format: "uuid" })
+  @ApiOkResponse({
+    type: AgentReadCursorResponseDto,
+    description: "当前主体的读位点与未读数",
+  })
+  async getReadCursor(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<AgentReadCursorResponseDto> {
+    return this.stream.getReadCursor(id, user ?? null);
+  }
+
+  @Post("sessions/:id/read-cursor")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "上报 Agent 会话的已读位点",
+    description:
+      "R16：把当前登录主体在该会话的 read-cursor 推进到 seq（GREATEST 单调不回退，重复上报幂等），返回落库后的 lastReadSeq 与未读数 unread。并发 upsert 由 (session_id, subject_key) 主键约束串行化；归属校验同读取接口。",
+  })
+  @ApiParam({ name: "id", description: "会话 ID", format: "uuid" })
+  @ApiOkResponse({
+    type: AgentReadCursorResponseDto,
+    description: "落库后的读位点与未读数",
+  })
+  async ackReadCursor(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: AgentReadCursorDto,
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<AgentReadCursorResponseDto> {
+    return this.stream.ackReadCursor(id, user ?? null, dto.seq);
   }
 
   /**

@@ -23,6 +23,17 @@ import {
   computeApprovalPolicyFingerprint,
   isSessionScopeEligible,
 } from "../runtime/agent-approvals.service";
+// Wave 60 · R16 净室：审批执行期连续复核（纯判定在 runtime，读行/调度在 util）。
+import {
+  describeApprovalRecheckFailure,
+  type ApprovalRecheckResult,
+  type ApprovalRecheckSnapshot,
+} from "../runtime/approval-execution-recheck";
+import {
+  recheckApprovalExecutionNow,
+  startApprovalExecutionWatch,
+  type ApprovalRecheckTiming,
+} from "./tool-executor.approval-recheck.util";
 import { waitingForApproval } from "../runtime/agent-approval-waiting";
 import {
   AgentBoundaryService,
@@ -285,6 +296,17 @@ export class ToolExecutorService implements AgentToolExecutor {
     recordOutcome: (sessionId, toolName, ok) =>
       this.boundary.recordOutcome(sessionId, toolName, ok),
   });
+
+  /**
+   * Wave 60 · R16 净室：审批执行期连续复核的调度参数（测试可替换，避免等真实时间）。
+   *   · now：复核时刻（过期判定用），默认系统时钟；
+   *   · intervalMs：长执行的周期复核间隔，默认 15s；<= 0 关闭周期复核
+   *     （仍会做「进入副作用前复核一次」）。
+   */
+  approvalRecheckTiming: ApprovalRecheckTiming = {
+    now: () => new Date(),
+    intervalMs: 15_000,
+  };
 
   constructor(
     private readonly boundary: AgentBoundaryService,
@@ -923,6 +945,83 @@ export class ToolExecutorService implements AgentToolExecutor {
       );
     }
 
+    // ── Wave 60 · R16 净室：审批执行期连续复核（进入副作用前的最后一道）──
+    //
+    // 上面的闸门回答「批的那一刻是否允许」；这里回答「**此刻**是否仍被允许」：
+    // 一次性单领取后（consumed）/ 会话级授权命中后，再读一次最新审批行，用纯
+    // 函数判定（撤销 / 过期 / 策略指纹变化 / 读不到 → 一律 fail-closed）。
+    // 放行后对长执行按 approvalRecheckTiming.intervalMs 周期复核，失效即 abort。
+    const approvalTicketKey: string | null = consumedOneTimeApprovalKey
+      ? consumedOneTimeApprovalKey
+      : approvedBySessionGrant
+        ? approvedKey
+        : null;
+    let approvalTicketSnapshot: ApprovalRecheckSnapshot | null = null;
+    let approvalRecheckClaimed = false;
+    let approvalRecheckDigest: string | null = null;
+    if (approvalTicketKey) {
+      approvalTicketSnapshot = approvedBySessionGrant
+        ? sessionGrant
+        : existingApproval;
+      approvalRecheckClaimed = consumedOneTimeApprovalKey !== null;
+      // 审批改参（modifiedArgs）时「批的」与「要跑的」本就有意不同——不拿改参后
+      // 的参数去对账原始 argsDigest，否则合法的改参批准会被误判 uncertain。
+      approvalRecheckDigest = existingApproval?.modifiedArgs
+        ? null
+        : computeApprovalArgsDigest(args);
+      const preRecheck = await recheckApprovalExecutionNow(
+        this.approvals,
+        this.logger,
+        approvalTicketKey,
+        approvalTicketSnapshot,
+        {
+          claimedByThisCall: approvalRecheckClaimed,
+          expectedArgsDigest: approvalRecheckDigest,
+        },
+        this.currentPolicyFingerprint(),
+        this.approvalRecheckTiming.now(),
+      );
+      if (!preRecheck.permit) {
+        const why = describeApprovalRecheckFailure(
+          preRecheck,
+          approvalTicketKey,
+          "pre_execution",
+        );
+        await persist(
+          deniedRow(
+            rowIds,
+            spec.tier,
+            this.sanitizeArgs(args),
+            why,
+            approvalTicketKey,
+          ),
+        );
+        this.logger.warn(
+          `Agent approval execution recheck denied: session=${session.id} tool=${toolName} ` +
+            `approval=${approvalTicketKey} decision=${preRecheck.decision} reason=${preRecheck.reason}`,
+        );
+        return { content: `【调用被拒绝】${why}`, truncated: false };
+      }
+      // Wave 60 · R16 净室：幂等补齐「已结算事实」事件（旁路；已存在即 no-op）。
+      // 客户端重连按 seq 重放时，缺 approval_decided 会把已批准/已执行的调用
+      // 投影回「等待人工审批」；执行前顺手补齐是同一事实最省的自我修复点。
+      const repushDecision = (
+        this.approvals as unknown as {
+          repushDecision?: (key: string) => Promise<unknown>;
+        }
+      ).repushDecision;
+      if (typeof repushDecision === "function") {
+        try {
+          await repushDecision.call(this.approvals, approvalTicketKey);
+        } catch (err: unknown) {
+          this.logger.warn(
+            `Agent approval decision repush skipped: approval=${approvalTicketKey} — ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+
     // ── 在途台账 + 幂等闸（第 6 轮八域审计 P1）───────────────────────
     // 闸门放行到结果落库之间此前没有任何持久痕迹：进程崩溃/重启后 resume
     // 拿不到这一行，只能回「结果缺失，请重新观察」——模型最自然的下一步就是
@@ -971,6 +1070,61 @@ export class ToolExecutorService implements AgentToolExecutor {
       // 残差（不假装）：Promise 无法被外部杀死。只对「消费 ctx.signal」的
       // handler 生效；未改造的 handler 会继续跑完，abort 对它们只是通知。
       const controller = new AbortController();
+      // Wave 60：长执行的周期复核（有审批票时启用；测试可用 approvalRecheckTiming 注入）。
+      const approvalRecheckWatch = approvalTicketKey
+        ? startApprovalExecutionWatch({
+            approvalKey: approvalTicketKey,
+            fallback: approvalTicketSnapshot,
+            opts: {
+              claimedByThisCall: approvalRecheckClaimed,
+              expectedArgsDigest: approvalRecheckDigest,
+            },
+            timing: this.approvalRecheckTiming,
+            read: this.approvals,
+            logger: this.logger,
+            currentPolicyFingerprint: () => this.currentPolicyFingerprint(),
+            // 通知 handler 停止等待（与超时同一取消通道；handler 不消费 signal 时
+            // 仍可能在返回后产生副作用——终态文案按「可能已发生」如实告知）。
+            onRevoked: (verdictNow) =>
+              controller.abort(
+                new Error(
+                  `approval execution recheck: ${verdictNow.decision} (${verdictNow.reason})`,
+                ),
+              ),
+          })
+        : null;
+      const convergeApprovalRecheckFailure = async (
+        verdictNow: ApprovalRecheckResult,
+      ): Promise<{ content: string; truncated: boolean }> => {
+        const why = describeApprovalRecheckFailure(
+          verdictNow,
+          approvalTicketKey as string,
+          "mid_execution",
+        );
+        const safe = sanitize.sanitizeString(why);
+        this.outcomeRecorder.recordOutcome(session.id, toolName, false);
+        try {
+          await persist({
+            sessionId: session.id,
+            stepId,
+            toolCallId: call.id,
+            toolName,
+            tier: spec.tier,
+            args: this.sanitizeArgs(args),
+            status: "error",
+            errorMessage: safe,
+            stateChangedAt: new Date(),
+          });
+        } catch (persistErr: unknown) {
+          // 收敛写失败：不叠加异常；台账留在 in_flight，恢复路径按「结果未知」处理。
+          this.logger.error(
+            `Agent approval recheck convergence write failed: session=${session.id} ` +
+              `tool=${toolName} approval=${approvalTicketKey} — ` +
+              `${persistErr instanceof Error ? persistErr.message : String(persistErr)}`,
+          );
+        }
+        return { content: `【调用已中止】${safe}`, truncated: false };
+      };
       let result: ApiCallResult;
       try {
         result = await this.withTimeout(
@@ -993,7 +1147,18 @@ export class ToolExecutorService implements AgentToolExecutor {
           () =>
             controller.abort(new ToolTimeoutError(spec.name, TOOL_TIMEOUT_MS)),
         );
+        approvalRecheckWatch?.stop();
+        // 复核失效可能已 abort 但 handler 忽略 signal 仍返回结果——仍按中止处理。
+        const lateFailure = approvalRecheckWatch?.failure() ?? null;
+        if (lateFailure) {
+          return await convergeApprovalRecheckFailure(lateFailure);
+        }
       } catch (err: unknown) {
+        approvalRecheckWatch?.stop();
+        const lateFailure = approvalRecheckWatch?.failure() ?? null;
+        if (lateFailure) {
+          return await convergeApprovalRecheckFailure(lateFailure);
+        }
         const msg = err instanceof Error ? err.message : String(err);
         // R67（ADR-031 步骤 4/5）：失败/超时出口的判断（含「写类超时 = 结果未知」
         // 这条语义分叉）整段搬到 tool-executor.failure-finalize.util.ts。

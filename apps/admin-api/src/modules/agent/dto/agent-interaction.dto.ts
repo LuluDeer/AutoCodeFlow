@@ -18,7 +18,7 @@ import {
 import { ApprovalPhraseResponseDto } from "./approval-phrase.dto";
 
 /**
- * SSE 建连查询白名单：只允许 `ticket` 与 `fromSeq`。
+ * SSE 建连查询白名单：只允许 `ticket` / `fromSeq` / `capabilities` / `generation` / `baseSequence`。
  *
  * ticket 只进白名单做格式校验——鉴权由 JwtStrategy 在
  * `/agent|/workbench/sessions/:id/stream` 路径上读取 `?ticket=`，controller 不
@@ -47,6 +47,36 @@ export class AgentStreamQueryDto {
   @Min(0)
   @Max(Number.MAX_SAFE_INTEGER)
   fromSeq?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "R16：客户端能力声明（逗号分隔）：read_cursor / dual_cursor。缺省=旧客户端兼容口径（可选增强字段照常下发，忽略即可）；显式声明时只下发声明过的增强字段。",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  capabilities?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "R16 双游标：上次 synced 下发的流世代；缺省=老客户端，不校验。",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  generation?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "R16 双游标：上次 synced 下发的可回放窗口起点（含）；缺省=老客户端，不校验。",
+    minimum: 0,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
+  baseSequence?: number;
 }
 
 /** POST /agent/sessions/:id/messages 的请求体。 */
@@ -174,4 +204,40 @@ export class AgentCancelResponseDto {
       "本次请求是否把会话置为 aborted；false 表示会话此前已是终态，没有覆盖既有结论",
   })
   aborted: boolean;
+}
+
+/**
+ * POST /agent/sessions/:id/read-cursor 的请求体（R16 会话级 read-cursor）。
+ *
+ * `seq` 是客户端已读到的最大事件 seq；服务端只前进不回退（GREATEST），
+ * 重复上报同一 seq 幂等。非法值由全局 ValidationPipe 判 400。
+ */
+export class AgentReadCursorDto {
+  @ApiProperty({
+    description:
+      "客户端已读到的最大事件 seq（非负整数，0 表示尚未读）；上报后服务端按 GREATEST 单调前进，不回退",
+    minimum: 0,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
+  seq: number;
+}
+
+/** GET/POST /agent/sessions/:id/read-cursor 的响应（R16 会话级 read-cursor）。 */
+export class AgentReadCursorResponseDto {
+  @ApiProperty({ format: "uuid", description: "会话 id" })
+  sessionId: string;
+
+  @ApiProperty({
+    description: "当前主体在该会话的已读位点（最大已读 seq，单调不回退）",
+  })
+  lastReadSeq: number;
+
+  @ApiProperty({
+    description:
+      "seq 大于 lastReadSeq 的未读事件条数（有界上限 10000；达到上限表示「至少这么多」）",
+  })
+  unread: number;
 }

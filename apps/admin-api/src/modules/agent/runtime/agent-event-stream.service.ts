@@ -24,7 +24,10 @@ import type { Response } from "express";
 import Redis from "ioredis";
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
-import type { AgentSessionStatus } from "../entities/agent-session.entity";
+import type {
+  AgentSession,
+  AgentSessionStatus,
+} from "../entities/agent-session.entity";
 import type { AgentStep } from "../entities/agent-step.entity";
 import { normalizeClientMessageId } from "../client-message-id";
 import {
@@ -39,10 +42,35 @@ import {
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { assertAgentSessionAccess } from "./agent-session-ownership";
 import type {
+  AgentStreamLostPayload,
   AgentStreamReplayMeta,
   AgentStreamReplayResult,
   StreamSnapshotPayload,
 } from "./agent-event-stream.contract";
+import {
+  AGENT_STREAM_CAPABILITY,
+  normalizeStreamLostPayload,
+  streamCapabilityAllows,
+  streamLostSyncedFields,
+} from "./agent-stream-lost";
+import {
+  AGENT_STREAM_SESSION_CACHE_LIMIT,
+  ActiveStreamAccumulator,
+  BoundedSessionMap,
+} from "./agent-stream-state";
+import { loadStreamCursor, prepareStreamCursor } from "./agent-stream-cursor";
+import {
+  ackSessionReadCursor,
+  getSessionReadCursor,
+  loadStreamReadCursorValue,
+  type AgentReadCursorView,
+  type ReadCursorSessionDeps,
+} from "./agent-read-cursor";
+import {
+  MutationIdempotencyCache,
+  mutationScope,
+  runIdempotentMutation,
+} from "./agent-mutation-idempotency";
 
 /** 单次重放最多取多少条（多取 1 条用于判定 hasMore，发送仍只发 5000 条）。 */
 const REPLAY_BATCH_LIMIT = 5000;
@@ -78,6 +106,15 @@ export interface StreamSessionOptions {
   signal?: AbortSignal;
   /** 切片 C：HTTP 面传入的登录用户；非 ADMIN 仅可订阅本人会话。缺席=内部可信调用。 */
   viewer?: AuthUser | null;
+  /** R16：客户端上次见到的流世代（`synced` 下发）；缺省=老客户端，不校验。 */
+  generation?: string;
+  /** R16：客户端上次见到的可回放窗口起点（`synced` 下发）；缺省=不校验。 */
+  baseSequence?: number;
+  /**
+   * R16：客户端声明的流能力（read_cursor / dual_cursor）。显式声明时只下发
+   * 声明过的增强字段；缺省=旧客户端兼容口径（可选字段照常下发，忽略即可）。
+   */
+  capabilities?: string[];
 }
 
 export interface AgentAbortResult {
@@ -99,6 +136,12 @@ export interface SendMessageOptions {
    * steer/入队**，而是返回首次落库那条（`deduplicated: true`）。
    */
   clientMessageId?: string;
+  /**
+   * R16：写操作幂等键（缺省 = 不做 mutation 级缓存，行为逐字不变）。
+   * 同 (operation, subject, sessionId, mutationId) 并发/重试只执行一次写逻辑，
+   * 返回同一结果（进程内 TTL/LRU 缓存，不持久化、不替代数据库 CAS）。
+   */
+  mutationId?: string;
 }
 
 export interface SendMessageResult {
@@ -126,6 +169,7 @@ type RelayEnvelope =
       event: DurableAgentEvent;
       delta?: undefined;
       abort?: undefined;
+      lost?: undefined;
     }
   | {
       instanceId: string;
@@ -133,6 +177,7 @@ type RelayEnvelope =
       delta: AgentDeltaFrame;
       event?: undefined;
       abort?: undefined;
+      lost?: undefined;
     }
   | {
       instanceId: string;
@@ -140,13 +185,23 @@ type RelayEnvelope =
       abort: true;
       event?: undefined;
       delta?: undefined;
+      lost?: undefined;
+    }
+  | {
+      instanceId: string;
+      sessionId: string;
+      lost: AgentStreamLostPayload;
+      event?: undefined;
+      delta?: undefined;
+      abort?: undefined;
     };
 
 /** relay 载荷（去掉 instanceId；显式保留判别字段，避免联合被 Omit 折叠）。 */
 type RelayPayload =
   | { sessionId: string; event: DurableAgentEvent }
   | { sessionId: string; delta: AgentDeltaFrame }
-  | { sessionId: string; abort: true };
+  | { sessionId: string; abort: true }
+  | { sessionId: string; lost: AgentStreamLostPayload };
 
 interface Subscriber {
   sessionId: string;
@@ -166,148 +221,11 @@ const TERMINAL_STATUSES: readonly string[] = [
   "budget_exceeded",
 ];
 
-/**
- * 进程内会话级缓存的默认会话数上限（accumulator / terminalKinds 共用默认值）。
- *
- * 512 与订阅者队列上限（DEFAULT_QUEUE_LIMIT）同量级：一个进程同时照看的会话不可能
- * 长期显著超过这个数量级，而历史会话又必须能被回收（审计 C8：裸 Map 无淘汰点
- * ⇒ 5.8 KB/会话永久滞留，1 万会话 ≈ 57 MB）。
- */
-export const AGENT_STREAM_SESSION_CACHE_LIMIT = 512;
-
-/** 超过该窗口未再写入的会话，快照的 `active` 判定为 false。 */
-const SNAPSHOT_ACTIVE_WINDOW_MS = 60_000;
-
-/**
- * 有界会话表：按**最近写入序**淘汰最旧的键。
- *
- * 为什么不用裸 Map：会话键只增不减 ⇒ 进程内内存随历史会话数线性增长，且没有任何
- * 淘汰点（C8 的根因）。为什么淘汰「最久未写入」而不是「最早插入」：活跃会话每一帧
- * 都会 `set` 一次，位置随之移到队尾，这样真正在跑的会话不会被一批新会话按首次
- * 插入顺序挤掉——Map 对已存在键的 `set` 不改顺序，所以先 `delete` 再 `set`。
- *
- * `protect` 是给调用方的否决权（本服务用它保住有本地 SSE 订阅者的直播会话）：
- * 被保护的键不参与淘汰，宁可暂时超出上限，也不让 mid-stream 刷新断内容。
- */
-export class BoundedSessionMap<V> {
-  private readonly entries = new Map<string, V>();
-
-  constructor(
-    private readonly limit: number = AGENT_STREAM_SESSION_CACHE_LIMIT,
-    private readonly protect: (key: string) => boolean = () => false,
-  ) {}
-
-  get size(): number {
-    return this.entries.size;
-  }
-
-  has(key: string): boolean {
-    return this.entries.has(key);
-  }
-
-  get(key: string): V | undefined {
-    return this.entries.get(key);
-  }
-
-  set(key: string, value: V): void {
-    // delete + set：Map 对已存在键的 set 不改变遍历顺序，先删再插才能把键移到队尾。
-    this.entries.delete(key);
-    this.entries.set(key, value);
-    this.evictOverflow();
-  }
-
-  delete(key: string): boolean {
-    return this.entries.delete(key);
-  }
-
-  clear(): void {
-    this.entries.clear();
-  }
-
-  /** 从最旧的键开始淘汰到上限；全被 protect 拦下时自然停在表尾（不空转）。 */
-  private evictOverflow(): void {
-    if (this.entries.size <= this.limit) return;
-    for (const key of this.entries.keys()) {
-      if (this.entries.size <= this.limit) return;
-      if (this.protect(key)) continue;
-      this.entries.delete(key);
-    }
-  }
-}
-
-/** 活跃流快照：token/reasoning/phase 按会话聚合，供 mid-stream 刷新续传。 */
-export class ActiveStreamAccumulator {
-  private readonly entries: BoundedSessionMap<{
-    tokens: string[];
-    reasoning: string[];
-    phase: string | null;
-    lastSeq: number;
-    updatedAt: number;
-  }>;
-
-  constructor(
-    limit: number = AGENT_STREAM_SESSION_CACHE_LIMIT,
-    protect: (key: string) => boolean = () => false,
-  ) {
-    this.entries = new BoundedSessionMap(limit, protect);
-  }
-
-  /** 当前滞留的会话数（有界性的对外可观测口径）。 */
-  get size(): number {
-    return this.entries.size;
-  }
-
-  /** 记录一帧；token/reasoning 片段有上限，防止长会话把内存吃光。 */
-  append(sessionId: string, frame: AgentDeltaFrame, seq?: number): void {
-    const entry = this.entries.get(sessionId) ?? {
-      tokens: [],
-      reasoning: [],
-      phase: null,
-      lastSeq: 0,
-      updatedAt: 0,
-    };
-    if (frame.type === "token_delta") {
-      entry.tokens.push(frame.text);
-      if (entry.tokens.length > 256) entry.tokens.shift();
-    } else if (frame.type === "reasoning_delta") {
-      entry.reasoning.push(frame.text);
-      if (entry.reasoning.length > 256) entry.reasoning.shift();
-    } else if (frame.type === "phase_changed") {
-      entry.phase = frame.phase;
-    }
-    if (seq !== undefined) entry.lastSeq = Math.max(entry.lastSeq, seq);
-    entry.updatedAt = Date.now();
-    this.entries.set(sessionId, entry);
-  }
-
-  /** 刷新续传快照：mid-stream 刷新时一次拿到完整片段、阶段与位置，不闪断。 */
-  snapshot(sessionId: string): {
-    content: string;
-    reasoning: string;
-    phase: string | null;
-    lastSeq: number;
-    active: boolean;
-  } | null {
-    const entry = this.entries.get(sessionId);
-    if (!entry) return null;
-    return {
-      content: entry.tokens.join(""),
-      reasoning: entry.reasoning.join(""),
-      phase: entry.phase,
-      lastSeq: entry.lastSeq,
-      active: Date.now() - entry.updatedAt < SNAPSHOT_ACTIVE_WINDOW_MS,
-    };
-  }
-
-  clear(sessionId: string): void {
-    this.entries.delete(sessionId);
-  }
-
-  /** 模块销毁用：一次性丢掉所有会话的内存快照。 */
-  clearAll(): void {
-    this.entries.clear();
-  }
-}
+export {
+  AGENT_STREAM_SESSION_CACHE_LIMIT,
+  ActiveStreamAccumulator,
+  BoundedSessionMap,
+} from "./agent-stream-state";
 
 @Injectable()
 export class AgentEventStreamService implements OnModuleDestroy {
@@ -333,6 +251,11 @@ export class AgentEventStreamService implements OnModuleDestroy {
   private destroyed = false;
   /** 活跃流快照（供 mid-stream 刷新；与 Pub/Sub 是两个正交的通道）。 */
   readonly accumulator: ActiveStreamAccumulator;
+  /** R16：写操作 mutationId 幂等缓存（send/abort 写面共用；进程内、有界）。 */
+  private readonly mutations = new MutationIdempotencyCache();
+  /** R16：lost 中间态（非终态）：会话 → 最近一次 lost 载荷；有界，终态落库后清空。 */
+  private readonly lostStreams =
+    new BoundedSessionMap<AgentStreamLostPayload>();
 
   /**
    * 同步终态询问：本进程是否已从本地发布或跨副本 relay 中见过终态。
@@ -353,6 +276,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
    */
   clearTerminalForResume(sessionId: string, _atSeq?: number): void {
     this.terminalKinds.delete(sessionId);
+    this.lostStreams.delete(sessionId);
   }
 
   /**
@@ -469,6 +393,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
     this.accumulator.clearAll();
     this.terminalKinds.clear();
     this.steers.clear();
+    this.lostStreams.clear();
     for (const client of [this.publisher, this.subscriber]) {
       if (!client) continue;
       try {
@@ -504,6 +429,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
     ) {
       // 记录终态 seq，作为后续恢复清理的 epoch 基准。
       this.terminalKinds.set(sessionId, Number(event.seq ?? 0));
+      this.lostStreams.delete(sessionId);
     }
     const phase = payload?.phase;
     if (typeof phase === "string") {
@@ -521,6 +447,21 @@ export class AgentEventStreamService implements OnModuleDestroy {
     this.accumulator.append(sessionId, frame);
     this.dispatch(sessionId, "delta", frame);
     this.relay({ sessionId, delta: frame });
+  }
+
+  /**
+   * R16：标记某会话的流丢失（非终态）并向订阅者发 lost 帧。
+   * 不写 DB 终态；重连时 synced 会带回 lostReason/exitCode/signal。
+   */
+  markStreamLost(
+    sessionId: string,
+    info: Partial<AgentStreamLostPayload> & { reason?: string },
+  ): AgentStreamLostPayload {
+    const payload = normalizeStreamLostPayload(sessionId, info);
+    this.lostStreams.set(sessionId, payload);
+    this.dispatch(sessionId, "lost", payload);
+    this.relay({ sessionId, lost: payload });
+    return payload;
   }
 
   private relay(payload: RelayPayload): void {
@@ -575,6 +516,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
             envelope.sessionId,
             Number(envelope.event.seq ?? 0),
           );
+          this.lostStreams.delete(envelope.sessionId);
         }
         this.dispatch(envelope.sessionId, "event", envelope.event);
       } else if ("delta" in envelope) {
@@ -582,6 +524,9 @@ export class AgentEventStreamService implements OnModuleDestroy {
         // 刷新时补不回来；本地 publishDelta 已 append，这里不会重复计数（实例自身帧被过滤）。
         this.accumulator.append(envelope.sessionId, envelope.delta);
         this.dispatch(envelope.sessionId, "delta", envelope.delta);
+      } else if ("lost" in envelope && envelope.lost) {
+        this.lostStreams.set(envelope.sessionId, envelope.lost);
+        this.dispatch(envelope.sessionId, "lost", envelope.lost);
       }
     } catch (err: unknown) {
       this.logger.warn(
@@ -627,12 +572,57 @@ export class AgentEventStreamService implements OnModuleDestroy {
     return () => this.emitter.off(channel, cb);
   }
 
+  // ── R16：会话级 read-cursor（逻辑在 agent-read-cursor.ts，服务保留薄入口） ──
+
+  private readCursorSessionDeps(): ReadCursorSessionDeps {
+    return {
+      dataSource: this.dataSource,
+      requireSession: async (sessionId, viewer) => {
+        const session = await this.sessions.requireById(sessionId);
+        assertAgentSessionAccess(viewer, session);
+      },
+    };
+  }
+
+  async getReadCursor(
+    sessionId: string,
+    viewer?: AuthUser | null,
+  ): Promise<AgentReadCursorView> {
+    return getSessionReadCursor(
+      this.readCursorSessionDeps(),
+      sessionId,
+      viewer,
+    );
+  }
+
+  async ackReadCursor(
+    sessionId: string,
+    viewer: AuthUser | null | undefined,
+    seq: number,
+  ): Promise<AgentReadCursorView> {
+    return ackSessionReadCursor(
+      this.readCursorSessionDeps(),
+      sessionId,
+      viewer,
+      seq,
+    );
+  }
+
   // ── SSE ─────────────────────────────────────────────────────────────────
 
   async streamSession(
     sessionId: string,
-    { fromSeq, res, signal, viewer }: StreamSessionOptions,
+    options: StreamSessionOptions,
   ): Promise<void> {
+    const {
+      fromSeq,
+      res,
+      signal,
+      viewer,
+      generation,
+      baseSequence,
+      capabilities,
+    } = options;
     const session = await this.sessions.requireById(sessionId);
     // 归属校验必须在写任何响应头/帧之前：非本人与不存在同形 404。
     assertAgentSessionAccess(viewer, session);
@@ -670,8 +660,29 @@ export class AgentEventStreamService implements OnModuleDestroy {
     const onAbort = (): void => wake();
     // 本流的最终状态：收尾时据此判定「终态会话可以立刻释放进程内快照」。
     let latestStatus: string | undefined;
+    const allowDualCursor = streamCapabilityAllows(
+      capabilities,
+      AGENT_STREAM_CAPABILITY.dualCursor,
+    );
+    const allowReadCursor = streamCapabilityAllows(
+      capabilities,
+      AGENT_STREAM_CAPABILITY.readCursor,
+    );
 
     try {
+      // R16：双游标。声明了 generation/baseSequence 的客户端先算可回放窗口起点：
+      // 世代不符或 baseSequence 落后于窗口 ⇒ 显式 resync，并从窗口起点重放；
+      // 老客户端（未声明）不校验、重放起点逐字不变。
+      const prepared =
+        allowDualCursor &&
+        (generation !== undefined || baseSequence !== undefined)
+          ? await prepareStreamCursor(this.dataSource, sessionId, {
+              generation,
+              baseSequence,
+            })
+          : null;
+      const resync = prepared?.resync ?? null;
+      if (resync) sendEvent("resync", { sessionId, ...resync });
       // 先重放持久事件，再发 synced 边界；重放期间的实时帧进有界队列。
       const replayMeta: AgentStreamReplayMeta = {
         hasMore: false,
@@ -680,10 +691,14 @@ export class AgentEventStreamService implements OnModuleDestroy {
       };
       const replayed = await this.replay(
         sessionId,
-        fromSeq ?? 0,
+        resync ? resync.baseSequence - 1 : (fromSeq ?? 0),
         sendEvent,
         replayMeta,
       );
+      const cursor = allowDualCursor
+        ? (prepared?.cursor ??
+          (await loadStreamCursor(this.dataSource, sessionId)))
+        : null;
       // 终态竞态：重放若已包含终态事件，后续队列中的 running/started 帧必须丢弃；
       // 扫描与标记放在同一同步段，避免跨 await 的竞态窗口。
       for (const queued of sub.queue) {
@@ -719,12 +734,20 @@ export class AgentEventStreamService implements OnModuleDestroy {
         .findById(sessionId)
         .catch((): null => null);
       latestStatus = fresh?.status ?? session.status;
+      // R16：会话级 read-cursor（可选）。viewer 缺省（内部调用）/查询失败一律
+      // fail-open（null），老客户端忽略该字段即可；不改变重放与 synced 既有字段。
+      const readCursor = allowReadCursor
+        ? await loadStreamReadCursorValue(this.dataSource, sessionId, viewer)
+        : null;
       sendEvent("synced", {
         sessionId,
         lastSeq: replayed,
         status: latestStatus,
         activeStream,
         ...(snapshot ? { snapshot } : {}),
+        ...(cursor ?? {}),
+        ...(readCursor !== null ? { readCursor } : {}),
+        ...streamLostSyncedFields(this.lostStreams.get(sessionId)),
         hasMore: replayMeta.hasMore,
         truncated: replayMeta.truncated,
       });
@@ -861,10 +884,24 @@ export class AgentEventStreamService implements OnModuleDestroy {
     sessionId: string,
     actor = "admin",
     viewer?: AuthUser | null,
+    mutationId?: string,
   ): Promise<AgentAbortResult> {
     const session = await this.sessions.requireById(sessionId);
     // Wave 41（r77 B-1）：中止是写操作，交接接收人只读不可中止。
     assertAgentSessionAccess(viewer, session, { mode: "write" });
+    return runIdempotentMutation(
+      this.mutations,
+      mutationScope("abort_session", sessionId, viewer, actor),
+      mutationId,
+      () => this.requestAbortAfterAuth(sessionId, session, actor),
+    );
+  }
+
+  private async requestAbortAfterAuth(
+    sessionId: string,
+    session: Pick<AgentSession, "status">,
+    actor: string,
+  ): Promise<AgentAbortResult> {
     const attempted = !TERMINAL_STATUSES.includes(session.status);
     if (attempted) {
       // finish() 是 void 的幂等条件写：并发终态只有一个赢家，输家 affected=0。
@@ -919,20 +956,28 @@ export class AgentEventStreamService implements OnModuleDestroy {
 
   async sendMessageAndResume(
     sessionId: string,
-    {
-      content,
-      mode = "followup",
-      actor,
-      viewer,
-      clientMessageId,
-    }: SendMessageOptions,
+    options: SendMessageOptions,
   ): Promise<SendMessageResult> {
-    const actorText = redactForStorage(actor);
-    const clean = redactForStorage(content);
+    const { actor, viewer, mutationId } = options;
     const session = await this.sessions.requireById(sessionId);
     // 归属校验在任何写入之前：非本人零副作用（零 step/事件/steer/队列）。
     // Wave 41（r77 B-1）：追加消息/续跑是写操作，交接接收人只读不可操控。
     assertAgentSessionAccess(viewer, session, { mode: "write" });
+    return runIdempotentMutation(
+      this.mutations,
+      mutationScope("send_message", sessionId, viewer, actor),
+      mutationId,
+      () => this.sendMessageAfterAuth(sessionId, session, options),
+    );
+  }
+
+  private async sendMessageAfterAuth(
+    sessionId: string,
+    session: AgentSession,
+    { content, mode = "followup", actor, clientMessageId }: SendMessageOptions,
+  ): Promise<SendMessageResult> {
+    const actorText = redactForStorage(actor);
+    const clean = redactForStorage(content);
     // C6：幂等键在任何读判定之前归一化一次（非法/空 = 未提供，绝不静默改写内容）。
     const idempotencyKey = normalizeClientMessageId(clientMessageId);
     // C6 幂等早退：同 (sessionId, clientMessageId) 已落库 ⇒ 返回首次那条，零写入零续跑。
