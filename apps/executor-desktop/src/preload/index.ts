@@ -189,6 +189,12 @@ interface LocalApprovalView {
   scope?: 'once' | 'session' | 'workspace';
   reason?: string;
   tool?: string;
+  optionIds?: string[];
+  policyFingerprint?: string;
+  argsDigest?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  affectedPaths?: string[];
 }
 interface LocalSessionView extends LocalSessionSummaryView {
   steps: LocalStepView[];
@@ -507,6 +513,51 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
   return step;
 }
 
+/** R16：审批选项 id 白名单投影（宿主给出的字符串数组，去重、有界 12 个）。 */
+const APPROVAL_OPTION_ID_RE = /^[a-z][a-z0-9_]{0,40}$/;
+const APPROVAL_DIGEST_RE = /^[A-Za-z0-9:_-]{6,128}$/;
+const APPROVAL_DECIDED_BY_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+function projectApprovalOptionIds(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (out.length >= 12) break;
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!APPROVAL_OPTION_ID_RE.test(id) || out.includes(id)) continue;
+    out.push(id);
+  }
+  return out.length > 0 ? out : undefined;
+}
+function projectApprovalDigest(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim();
+  return APPROVAL_DIGEST_RE.test(v) ? v : undefined;
+}
+function projectApprovalDecidedBy(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim();
+  return APPROVAL_DECIDED_BY_RE.test(v) ? v : undefined;
+}
+function projectApprovalDecidedAt(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 64) return undefined;
+  return Number.isFinite(Date.parse(raw)) ? raw : undefined;
+}
+/** 受影响路径：复用相对路径白名单（拒绝绝对路径/..），去重、有界 20 条、每条 ≤512。 */
+function projectApprovalAffectedPaths(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 20) break;
+    const safe = projectRelativePath(item);
+    if (!safe || safe.length > 512 || seen.has(safe)) continue;
+    seen.add(safe);
+    out.push(safe);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function projectLocalApproval(raw: unknown): LocalApprovalView | null {
   if (!isLocalRecord(raw)) return null;
   const key = boundedText(raw.key);
@@ -525,6 +576,18 @@ function projectLocalApproval(raw: unknown): LocalApprovalView | null {
   if (reason) view.reason = reason;
   const tool = boundedText(raw.tool, 120);
   if (tool) view.tool = tool;
+  const optionIds = projectApprovalOptionIds(raw.optionIds);
+  if (optionIds) view.optionIds = optionIds;
+  const policyFingerprint = projectApprovalDigest(raw.policyFingerprint);
+  if (policyFingerprint) view.policyFingerprint = policyFingerprint;
+  const argsDigest = projectApprovalDigest(raw.argsDigest);
+  if (argsDigest) view.argsDigest = argsDigest;
+  const decidedBy = projectApprovalDecidedBy(raw.decidedBy);
+  if (decidedBy) view.decidedBy = decidedBy;
+  const decidedAt = projectApprovalDecidedAt(raw.decidedAt);
+  if (decidedAt) view.decidedAt = decidedAt;
+  const affectedPaths = projectApprovalAffectedPaths(raw.affectedPaths);
+  if (affectedPaths) view.affectedPaths = affectedPaths;
   return view;
 }
 
@@ -5294,4 +5357,44 @@ contextBridge.exposeInMainWorld('electronAPI', {
     invokeSettings(() => ipcRenderer.invoke('settings:storageUsage')),
   clearStorageCache: () =>
     invokeSettings(() => ipcRenderer.invoke('settings:clearCache')),
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R16 净室借鉴：本地凭据保险库窄桥（acfCredentialVault）。
+// renderer 只能传「引用 + 请求 id + 会话 id」，永远拿不到明文；明文消费只在
+// 主进程已声明的固定 sink 回调里发生。入参先在桥上归一（非串/超长 → 空串），
+// 主进程侧再按白名单 schema 校验并回统一信封。
+// ─────────────────────────────────────────────────────────────────────────────
+contextBridge.exposeInMainWorld('acfCredentialVault', {
+  status: () => ipcRenderer.invoke('credential-vault:status'),
+  list: () => ipcRenderer.invoke('credential-vault:list'),
+  sinks: () => ipcRenderer.invoke('credential-vault:sinks'),
+  beginUse: (input?: unknown) => {
+    const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    return ipcRenderer.invoke('credential-vault:use-begin', {
+      requestId: asString(value.requestId, 128),
+      credentialRef: asString(value.credentialRef, 128),
+      sinkId: asString(value.sinkId, 128),
+      actor: asString(value.actor, 128),
+      sessionId: asString(value.sessionId, 128),
+    });
+  },
+  prepare: (useId?: unknown) =>
+    ipcRenderer.invoke('credential-vault:use-prepare', asString(useId, 128)),
+  submit: (useId?: unknown) =>
+    ipcRenderer.invoke('credential-vault:use-submit', asString(useId, 128)),
+  recordOutcome: (input?: unknown) => {
+    const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    return ipcRenderer.invoke('credential-vault:use-outcome', {
+      useId: asString(value.useId, 128),
+      eventId: asString(value.eventId, 128),
+      outcome: value.outcome === 'failed' ? 'failed' : value.outcome === 'ok' ? 'ok' : '',
+    });
+  },
+  settle: (useId?: unknown) =>
+    ipcRenderer.invoke('credential-vault:use-settle', asString(useId, 128)),
+  cancel: (useId?: unknown) =>
+    ipcRenderer.invoke('credential-vault:use-cancel', asString(useId, 128)),
+  useStatus: (useId?: unknown) =>
+    ipcRenderer.invoke('credential-vault:use-status', asString(useId, 128)),
 });

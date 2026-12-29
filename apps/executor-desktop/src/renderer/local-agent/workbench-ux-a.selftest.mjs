@@ -191,6 +191,7 @@ const newSessionChain = {};
     '../local-agent/components/ConversationStep': {
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
+    '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting', useAggregatedNeedsYouItems: () => [], readNeedsYouSeen: () => [], writeNeedsYouSeen: () => {} },
     '../local-agent/components/shared': shellDeps['../local-agent/components/shared'],
     '../local-agent/components/useLocalWorkbenchController': { getComposerDraftStore: () => ({ get: () => '' }) },
     '../local-agent/texts': { lt: (key) => key },
@@ -227,6 +228,7 @@ const newSessionChain = {};
       conversationTurns: () => [],
       employeeStateText: () => null,
     },
+    '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting', useAggregatedNeedsYouItems: () => [], readNeedsYouSeen: () => [], writeNeedsYouSeen: () => {} },
     '../local-agent/components/WorkbenchLanding': { __esModule: true, default: WorkbenchLanding },
     '../local-agent/components/WorkbenchHeader': { __esModule: true, default: WorkbenchHeader },
     '../local-agent/components/SessionInspector': { __esModule: true, default: SessionInspector },
@@ -459,6 +461,7 @@ const newSessionChain = {};
     '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
     '../../components/shell/ModeSwitch': { __esModule: true, default: function ModeSwitch() { return null; } },
     '../../components/shell/employee-attention': { useEmployeeAttentionBadge: () => null },
+    '../../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting', useAggregatedNeedsYouItems: () => [], readNeedsYouSeen: () => [], writeNeedsYouSeen: () => {} },
     './ExecutorMetrics': { __esModule: true, default: function ExecutorMetrics() { return null; } },
     '../../assets/acf-fox.png': { __esModule: true, default: '' },
     '../../components/Icon': { __esModule: true, default: Icon },

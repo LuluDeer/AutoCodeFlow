@@ -298,6 +298,7 @@ check('LocalWorkbench：state + useEffect(仅 id/workspaceRoot) + headerSession 
     '../local-agent/components/ConversationStep': {
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
+    '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting' },
     '../local-agent/components/shared': sharedStub,
     '../local-agent/components/useLocalWorkbenchController': { useLocalWorkbenchController: () => controller },
     '../local-agent/texts': { lt },

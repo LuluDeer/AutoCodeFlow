@@ -475,6 +475,7 @@ const railModule = loadTs(resolve(here, 'components', 'SessionRail.tsx'), {
   '../../assets/acf-fox.png': { __esModule: true, default: '' },
   '../../components/shell/ModeSwitch': { __esModule: true, default: () => null },
   '../../components/shell/employee-attention': { useEmployeeAttentionBadge: () => null },
+  '../../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting', useAggregatedNeedsYouItems: () => [], readNeedsYouSeen: () => [], writeNeedsYouSeen: () => {} },
   './ExecutorMetrics': { __esModule: true, default: () => null },
   '../../components/shell/ShellChromeContext': { useShellChrome: () => null },
   '../error-copy': { railLoadErrorKeyOf: () => null },

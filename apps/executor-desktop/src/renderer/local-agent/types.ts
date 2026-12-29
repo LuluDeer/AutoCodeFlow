@@ -118,6 +118,13 @@ export interface LocalApproval {
   scope?: ApprovalScope;
   reason?: string;
   tool?: string;
+  /** R16：宿主声明的可选审批选项 id（缺失 = 宿主未给出，卡片显示降级态、不猜按钮）。 */
+  optionIds?: string[];
+  policyFingerprint?: string;
+  argsDigest?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  affectedPaths?: string[];
 }
 
 /** 单会话权限模式：guarded=按需审批（默认），plan=计划只读，full_access=全部允许。 */

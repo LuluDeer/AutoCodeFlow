@@ -26,6 +26,7 @@ const deps = {
   '../texts': { lt: textKey }, '../texts-session': { tSession: textKey }, './shared': { t: textKey },
   '../../components/shell/ShellChromeContext': { useShellChrome: stub },
   '../../components/shell/ModeSwitch': stub, '../../components/shell/employee-attention': { useEmployeeAttentionBadge: stub },
+  '../../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting', useAggregatedNeedsYouItems: () => [], readNeedsYouSeen: () => [], writeNeedsYouSeen: () => {} },
   './ExecutorMetrics': stub, '../../assets/acf-fox.png': '', './session-rail-shell': {},
   '../i18n': { resolveRendererLocale: () => 'zh' }, '../view-model': {}, './rail-bridge': { hasRailMethod: () => false },
 };

@@ -244,16 +244,64 @@ export function ApprovalTechnicalDetails({
           <dd className="tabular-nums text-fg-secondary">{formatClock(item.createdAt)}</dd>
         </>
       ) : null}
+      {item.policyFingerprint ? (
+        <>
+          <dt className="text-fg-muted">{lt('localWb4.approval.policyFingerprint')}</dt>
+          <dd><code className="font-mono text-fg-primary">{item.policyFingerprint}</code></dd>
+        </>
+      ) : null}
+      {item.argsDigest ? (
+        <>
+          <dt className="text-fg-muted">{lt('localWb4.approval.argsDigest')}</dt>
+          <dd><code className="font-mono text-fg-primary">{item.argsDigest}</code></dd>
+        </>
+      ) : null}
+      {item.decidedBy ? (
+        <>
+          <dt className="text-fg-muted">{lt('localWb4.approval.decidedBy')}</dt>
+          <dd className="text-fg-primary">{item.decidedBy}</dd>
+        </>
+      ) : null}
+      {item.decidedAt ? (
+        <>
+          <dt className="text-fg-muted">{lt('localWb4.approval.decidedAt')}</dt>
+          <dd className="tabular-nums text-fg-secondary">{formatClock(item.decidedAt)}</dd>
+        </>
+      ) : null}
     </dl>
+  );
+}
+
+/** R16：宿主给出的受影响路径——整条展示不截断；无路径则不出此块。 */
+export function ApprovalAffectedPaths({ paths }: { paths?: string[] }): React.JSX.Element | null {
+  const list = Array.isArray(paths) ? paths.filter((p) => typeof p === 'string' && p.length > 0) : [];
+  if (list.length === 0) return null;
+  return (
+    <div
+      className="mt-2 rounded-lg border border-border-subtle bg-sidebar/60 px-2.5 py-2"
+      data-testid="wb-approval-affected-paths"
+    >
+      <div className="text-ui-xs text-fg-muted">{lt('localWb4.approval.affectedPaths')}</div>
+      <ul className="mt-1 space-y-0.5">
+        {list.map((p) => (
+          <li key={p} className="select-text break-all font-mono text-ui-caption text-fg-primary">{p}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
 export function ApprovalResolvedFooter({ item }: { item: LocalApproval }): React.JSX.Element {
   return (
     <div className="mt-2.5 flex items-center justify-between border-t border-border-subtle pt-2">
-      <Badge tone={item.status === 'granted' ? 'success' : 'danger'}>
-        {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
-      </Badge>
+      <div className="flex items-center gap-2">
+        <Badge tone={item.status === 'granted' ? 'success' : 'danger'}>
+          {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
+        </Badge>
+        {item.decidedBy ? (
+          <span className="text-ui-xs text-fg-muted" data-testid="wb-approval-decided-by">{item.decidedBy}</span>
+        ) : null}
+      </div>
       {item.createdAt ? (
         <time className="text-ui-xs text-fg-subtle tabular-nums" dateTime={item.createdAt}>
           {formatClock(item.createdAt)}

@@ -131,6 +131,7 @@ const renderModule = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbenchRe
   '../local-agent/components/ConversationStep': {
     __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
   },
+  '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting' },
   '../local-agent/components/shared': {
     setWorkbenchPortal() {}, t: T, useDialogFocus: () => ({ onKeyDown() {} }),
   },

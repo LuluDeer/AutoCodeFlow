@@ -162,6 +162,7 @@ function ApprovalCard({
   const grantText = scope === 'session'
     ? lt('localWb4.approval.grantSession')
     : scope === 'workspace' ? lt('localWb4.approval.grantWorkspace') : lt('localWb2.approval.grantOnce');
+  const hasOptions = Array.isArray(item.optionIds) && item.optionIds.length > 0;
   return (
     <article
       className={cn(
@@ -203,6 +204,7 @@ function ApprovalCard({
         ) : null}
       </dl>
       {item.status === 'pending' ? (
+        hasOptions ? (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 text-fg-secondary">
@@ -244,6 +246,11 @@ function ApprovalCard({
             </Button>
           </div>
         </div>
+        ) : (
+          <div className="text-xs text-fg-secondary" data-testid="wb-approval-no-options">
+            {lt('localWb4.approval.noOptions')}
+          </div>
+        )
       ) : (
         <div className="flex items-center justify-end">
           <Badge tone={item.status === 'granted' ? 'success' : 'danger'}>

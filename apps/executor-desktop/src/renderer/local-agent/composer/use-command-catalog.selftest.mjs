@@ -451,6 +451,7 @@ const renderStubs = {
   '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
   '../local-agent/workbench-empty': { relativeSessionTime: () => '' },
   '../local-agent/components/ConversationStep': { conversationTurns: () => [], employeeStateText: () => '' },
+  '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting' },
   '../local-agent/components/shared': { t: (key) => key },
   '../local-agent/components/useLocalWorkbenchController': { getComposerDraftStore: () => ({ get: () => '' }) },
   '../local-agent/texts': { lt: (key) => key },

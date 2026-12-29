@@ -23,6 +23,7 @@ import { lt } from '../texts';
 import { messageRenderT } from '../message-render-texts';
 import { MarkdownProse, copyTextToClipboard } from './MarkdownProse';
 import {
+  ApprovalAffectedPaths,
   ApprovalCardHeader,
   ApprovalCommandStrip,
   ApprovalResolvedFooter,
@@ -477,6 +478,91 @@ export interface ApprovalCardApi {
   cancelDeny: () => void;
 }
 
+// ── R16：审批裁决后的只读「回执行」─────────────────────────────────────────
+export interface ApprovalEcho {
+  key: string;
+  result: 'allowed' | 'denied';
+  scope: ApprovalScope | null;
+  /** 本地投影时刻（ISO）；不代表服务端裁决时刻。 */
+  at: string;
+  localOnly: true;
+}
+
+function r16En(): boolean {
+  return typeof navigator !== 'undefined' && /^en/i.test(navigator.language || '');
+}
+
+/** 只根据本地投影里的 status/scope 生成回执行；pending 无回执行，不猜服务端事实。 */
+export function approvalEchoOf(item: LocalApproval, at: string): ApprovalEcho | null {
+  if (!item || item.status === 'pending') return null;
+  return {
+    key: item.key,
+    result: item.status === 'granted' ? 'allowed' : 'denied',
+    scope: item.scope ?? null,
+    at,
+    localOnly: true,
+  };
+}
+
+function echoScopeLabel(scope: ApprovalScope | null): string {
+  if (scope === 'session') return lt('localWb2.approval.session');
+  if (scope === 'workspace') return lt('localWb2.approval.workspace');
+  if (scope === 'once') return lt('localWb2.approval.once');
+  return '—';
+}
+
+/** 时间线只读回执行：结果词 / 范围 / 本地投影时间（不写回、不伪造服务端时间）。 */
+export function ApprovalEchoRow({
+  item,
+  at,
+}: {
+  item: LocalApproval;
+  at?: string | null;
+}): React.JSX.Element | null {
+  const stamp = typeof at === 'string' && at ? at : new Date().toISOString();
+  const echo = approvalEchoOf(item, stamp);
+  if (!echo) return null;
+  return (
+    <div
+      className="wb-approval-echo mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border-subtle bg-subtle/50 px-2 py-1 text-ui-xs text-fg-secondary"
+      data-testid="wb-approval-echo"
+      data-echo-result={echo.result}
+      data-echo-local="true"
+      role="status"
+    >
+      <strong className={cn('font-medium', echo.result === 'allowed' ? 'text-success' : 'text-danger')}>
+        {echo.result === 'allowed' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
+      </strong>
+      <span>{echoScopeLabel(echo.scope)}</span>
+      <time className="tabular-nums text-fg-muted" dateTime={echo.at}>{formatClock(echo.at)}</time>
+      <span className="ml-auto text-fg-subtle" data-testid="wb-approval-echo-local">
+        {r16En() ? 'Local projection' : '本地投影'}
+      </span>
+    </div>
+  );
+}
+
+export interface ApprovalOptions {
+  hasOptions: boolean;
+  grantScopes: ApprovalScope[];
+  canDeny: boolean;
+}
+
+/**
+ * R16：只按宿主给出的 optionIds 渲染审批选项；缺失（离线/旧宿主）即降级，
+ * 绝不合成按钮、绝不自动批准。
+ */
+export function approvalOptionsOf(item: LocalApproval): ApprovalOptions {
+  const ids = Array.isArray(item.optionIds) ? item.optionIds : [];
+  const set = new Set(ids);
+  const grantScopes: ApprovalScope[] = [];
+  if (set.has('grant_once')) grantScopes.push('once');
+  if (set.has('grant_session')) grantScopes.push('session');
+  if (set.has('grant_workspace')) grantScopes.push('workspace');
+  const canDeny = set.has('deny');
+  return { hasOptions: grantScopes.length > 0 || canDeny, grantScopes, canDeny };
+}
+
 export function ConversationApprovalCard({
   item,
   actingKey,
@@ -493,39 +579,53 @@ export function ConversationApprovalCard({
   const [decision, setDecision] = useState<'grant' | 'deny' | null>(null);
   const [cmdCopied, setCmdCopied] = useState(false);
   const [techOpen, setTechOpen] = useState(false);
+  const resolvedAtRef = React.useRef<string | null>(null);
   const denyRef = React.useRef<HTMLButtonElement | null>(null);
   const reasonRef = React.useRef<HTMLInputElement | null>(null);
   const acting = actingKey === item.key;
   const pending = item.status === 'pending';
   const effects = pending ? deriveApprovalEffects(item) : [];
   const parsedDetail = parseApprovalDetail(item.detail);
-  const hasTechnical = Boolean(item.tool || item.scope || item.reason);
+  const approvalOptions = approvalOptionsOf(item);
+  const hasOptions = approvalOptions.hasOptions;
+  const canDeny = approvalOptions.canDeny;
+  const hasTechnical = Boolean(
+    item.tool || item.scope || item.reason || item.policyFingerprint || item.argsDigest
+      || item.decidedBy || item.decidedAt || (item.affectedPaths && item.affectedPaths.length > 0),
+  );
   const reasonText = typeof item.reason === 'string' ? item.reason.trim() : '';
+  if (!pending && resolvedAtRef.current === null) resolvedAtRef.current = new Date().toISOString();
 
-  const scopeItems: Array<{ value: ApprovalScope; label: string }> = [
-    { value: 'once', label: lt('localWb2.approval.once') },
-    { value: 'session', label: lt('localWb2.approval.session') },
-    { value: 'workspace', label: lt('localWb2.approval.workspace') },
-  ];
-  const selectedIndex = decision === 'deny'
-    ? 3
-    : Math.max(0, scopeItems.findIndex((opt) => opt.value === scope));
+  const scopeItems: Array<{ value: ApprovalScope; label: string }> = approvalOptions.grantScopes.map((value) => ({
+    value,
+    label: value === 'session'
+      ? lt('localWb2.approval.session')
+      : value === 'workspace' ? lt('localWb2.approval.workspace') : lt('localWb2.approval.once'),
+  }));
+  const effectiveScope = scopeItems.some((opt) => opt.value === scope)
+    ? scope
+    : (scopeItems[0]?.value ?? 'once');
+  const denySlotIndex = scopeItems.length;
+  const selectedIndex = decision === 'deny' && canDeny
+    ? denySlotIndex
+    : Math.max(0, scopeItems.findIndex((opt) => opt.value === effectiveScope));
 
   function cancelDeny(): void {
     if (acting) return;
-    if (decision === 'deny') setScope('once');
+    if (decision === 'deny') setScope(scopeItems[0]?.value ?? 'once');
     setDecision(null);
     denyRef.current?.focus();
   }
   function grant(overrideScope?: ApprovalScope): void {
     // 卡外的 Y / Enter 也走这里；拒绝编辑中必须先明确取消才能授权。
-    if (!pending || acting || decision === 'deny') return;
-    const targetScope = overrideScope ?? scope;
+    if (!pending || acting || decision === 'deny' || !hasOptions) return;
+    const targetScope = overrideScope ?? effectiveScope;
+    if (!approvalOptions.grantScopes.includes(targetScope)) return;
     setDecision('grant');
     onDecide(item.key, 'grant', { scope: targetScope });
   }
   function confirmDeny(): void {
-    if (!pending || acting) return;
+    if (!pending || acting || !canDeny) return;
     if (decision !== 'deny') {
       // 进入拒绝确认态；焦点保持在卡片外（会话区/拒绝钮），避免拦截第二次 N/Y 快捷键，
       // 与会话区级审批快捷键（再次 N 即确认拒绝）保持一致。
@@ -535,13 +635,16 @@ export function ConversationApprovalCard({
     onDecide(item.key, 'deny', { reason });
   }
   function selectByIndex(nextIdx: number, card: HTMLElement): void {
-    const clamped = ((nextIdx % 4) + 4) % 4;
-    if (clamped === 3) {
+    const slotCount = scopeItems.length + (canDeny ? 1 : 0);
+    if (slotCount === 0) return;
+    const clamped = ((nextIdx % slotCount) + slotCount) % slotCount;
+    if (canDeny && clamped === scopeItems.length) {
       setDecision('deny');
       denyRef.current?.focus();
       return;
     }
-    const nextScope = scopeItems[clamped].value;
+    const nextScope = scopeItems[clamped]?.value;
+    if (!nextScope) return;
     setScope(nextScope);
     card?.querySelector<HTMLButtonElement>(`[data-approval-scope="${nextScope}"]`)?.focus();
   }
@@ -566,8 +669,9 @@ export function ConversationApprovalCard({
     }
     if (target?.getAttribute?.('role') === 'radio') return;
     // 未选范围先走原生点击；只有已选范围保留 Enter 确认。其他按钮绝不借卡片提交。
-    if (event.key === 'Enter' && tag === 'BUTTON' && target?.getAttribute?.('data-approval-scope') !== scope) return;
+    if (event.key === 'Enter' && tag === 'BUTTON' && target?.getAttribute?.('data-approval-scope') !== effectiveScope) return;
     if (!pending || acting) return;
+    if (!hasOptions) return;
     if (event.key === 'Escape') {
       if (decision !== 'deny') return;
       event.preventDefault();
@@ -575,7 +679,7 @@ export function ConversationApprovalCard({
       cancelDeny();
       return;
     }
-    if (event.key === '4') {
+    if (event.key === '4' && canDeny) {
       event.preventDefault();
       setDecision('deny');
       reasonRef.current?.focus();
@@ -601,7 +705,7 @@ export function ConversationApprovalCard({
     if (event.key === 'Enter' || event.key === 'y' || event.key === 'Y') {
       event.preventDefault();
       grant();
-    } else if (event.key === 'n' || event.key === 'N') {
+    } else if ((event.key === 'n' || event.key === 'N') && canDeny) {
       event.preventDefault();
       setDecision('deny');
       denyRef.current?.focus();
@@ -635,20 +739,24 @@ export function ConversationApprovalCard({
         cmdCopied={cmdCopied}
         onCopy={handleCopyCommand}
       />
+      <ApprovalAffectedPaths paths={item.affectedPaths} />
 
       {pending ? (
+        hasOptions ? (
         <div className="mt-2 space-y-2" data-wb-approval-row="decision">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <ApprovalScopeOptionList
-              scopeItems={scopeItems}
-              selectedIndex={selectedIndex}
-              acting={acting || decision === 'deny'}
-              onSelect={(value) => {
-                setDecision(null);
-                setScope(value);
-              }}
-              onGrant={grant}
-            />
+            {scopeItems.length > 0 ? (
+              <ApprovalScopeOptionList
+                scopeItems={scopeItems}
+                selectedIndex={selectedIndex}
+                acting={acting || decision === 'deny'}
+                onSelect={(value) => {
+                  setDecision(null);
+                  setScope(value);
+                }}
+                onGrant={grant}
+              />
+            ) : <span />}
             <div className="flex flex-wrap items-center gap-x-2 text-ui-xs text-fg-muted">
               <span>{decision === 'deny' ? <>Esc {lt('localWb.action.cancel')}</> : messageRenderT('messageRender.selectHint')}</span>
               {hasTechnical ? (
@@ -667,66 +775,70 @@ export function ConversationApprovalCard({
           <ApprovalTechnicalDetails item={item} techOpen={techOpen} hasTechnical={hasTechnical} />
 
           <div className="flex flex-wrap items-center gap-2">
-            <label
-              data-wb-approval-row="reason"
-              className={cn(
-                'flex min-h-[28px] min-w-0 flex-[1_1_13rem] cursor-text items-center gap-2 rounded-md border px-2.5 transition-colors focus-within:ring-2 focus-within:ring-focus-ring',
-                selectedIndex === 3 ? 'border-danger/50 bg-danger-soft' : 'border-border-default bg-surface',
-              )}
-            >
-              <kbd className="font-mono text-ui-xs tabular-nums text-fg-muted">4</kbd>
-              <input
-                ref={reasonRef}
-                type="text"
-                value={reason}
-                maxLength={500}
-                disabled={acting}
-                aria-busy={acting}
-                aria-label={lt('localWb2.approval.reason')}
-                placeholder={lt('localWb2.approval.reason')}
-                title={lt('localWb4.approval.reasonPlaceholder')}
-                onClick={() => setDecision('deny')}
-                onChange={(e) => {
-                  setDecision('deny');
-                  setReason(e.target.value);
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent?.isComposing || e.nativeEvent?.keyCode === 229 || e.repeat) return;
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    confirmDeny();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    cancelDeny();
-                  }
-                }}
-                className="h-7 min-h-[28px] min-w-0 flex-1 bg-transparent text-ui-sm text-fg-primary placeholder:text-fg-muted focus:outline-none disabled:opacity-50"
-              />
-            </label>
+            {canDeny ? (
+              <label
+                data-wb-approval-row="reason"
+                className={cn(
+                  'flex min-h-[28px] min-w-0 flex-[1_1_13rem] cursor-text items-center gap-2 rounded-md border px-2.5 transition-colors focus-within:ring-2 focus-within:ring-focus-ring',
+                  selectedIndex === denySlotIndex && canDeny ? 'border-danger/50 bg-danger-soft' : 'border-border-default bg-surface',
+                )}
+              >
+                <kbd className="font-mono text-ui-xs tabular-nums text-fg-muted">4</kbd>
+                <input
+                  ref={reasonRef}
+                  type="text"
+                  value={reason}
+                  maxLength={500}
+                  disabled={acting}
+                  aria-busy={acting}
+                  aria-label={lt('localWb2.approval.reason')}
+                  placeholder={lt('localWb2.approval.reason')}
+                  title={lt('localWb4.approval.reasonPlaceholder')}
+                  onClick={() => setDecision('deny')}
+                  onChange={(e) => {
+                    setDecision('deny');
+                    setReason(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent?.isComposing || e.nativeEvent?.keyCode === 229 || e.repeat) return;
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      confirmDeny();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      cancelDeny();
+                    }
+                  }}
+                  className="h-7 min-h-[28px] min-w-0 flex-1 bg-transparent text-ui-sm text-fg-primary placeholder:text-fg-muted focus:outline-none disabled:opacity-50"
+                />
+              </label>
+            ) : null}
             <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               {decision === 'deny' ? (
                 <Button type="button" variant="ghost" size="sm" disabled={acting} onClick={cancelDeny}>
                   {t('localWb.action.cancel')}
                 </Button>
               ) : null}
-              <Button
-                ref={denyRef}
-                type="button"
-                variant={decision === 'deny' ? 'danger' : 'secondary'}
-                size="sm"
-                className="wb-approval-deny-btn min-h-[28px] rounded-md px-3"
-                disabled={acting}
-                aria-busy={acting}
-                title={decision === 'deny' ? t('localWb.approval.denyConfirm') : messageRenderT('messageRender.shortcutDeny')}
-                onClick={confirmDeny}
-              >
-                {decision === 'deny' ? (
-                  acting ? t('localWb.approval.working') : t('localWb.approval.denyConfirm')
-                ) : (
-                  <>{lt('localWb2.approval.deny2')}<kbd aria-hidden="true" className="font-mono text-ui-xs opacity-75">N</kbd></>
-                )}
-              </Button>
-              {decision !== 'deny' ? (
+              {canDeny ? (
+                <Button
+                  ref={denyRef}
+                  type="button"
+                  variant={decision === 'deny' ? 'danger' : 'secondary'}
+                  size="sm"
+                  className="wb-approval-deny-btn min-h-[28px] rounded-md px-3"
+                  disabled={acting}
+                  aria-busy={acting}
+                  title={decision === 'deny' ? t('localWb.approval.denyConfirm') : messageRenderT('messageRender.shortcutDeny')}
+                  onClick={confirmDeny}
+                >
+                  {decision === 'deny' ? (
+                    acting ? t('localWb.approval.working') : t('localWb.approval.denyConfirm')
+                  ) : (
+                    <>{lt('localWb2.approval.deny2')}<kbd aria-hidden="true" className="font-mono text-ui-xs opacity-75">N</kbd></>
+                  )}
+                </Button>
+              ) : null}
+              {decision !== 'deny' && approvalOptions.grantScopes.length > 0 ? (
                 <Button
                   type="button"
                   variant="primary"
@@ -737,15 +849,27 @@ export function ConversationApprovalCard({
                   title={messageRenderT('messageRender.shortcutGrant')}
                   onClick={() => grant()}
                 >
-                  <span>{acting ? t('localWb.approval.working') : grantLabel(scope)}</span>
+                  <span>{acting ? t('localWb.approval.working') : grantLabel(effectiveScope)}</span>
                   <kbd aria-hidden="true" className="font-mono text-ui-xs opacity-75">Y</kbd>
                 </Button>
               ) : null}
             </div>
           </div>
         </div>
+        ) : (
+          <div
+            className="mt-2 rounded-lg border border-border-subtle bg-subtle/60 px-3 py-2 text-ui-sm text-fg-secondary"
+            data-testid="wb-approval-no-options"
+            role="status"
+          >
+            {lt('localWb4.approval.noOptions')}
+          </div>
+        )
       ) : (
-        <ApprovalResolvedFooter item={item} />
+        <>
+          <ApprovalResolvedFooter item={item} />
+          <ApprovalEchoRow item={item} at={resolvedAtRef.current} />
+        </>
       )}
     </article>
   );

@@ -690,7 +690,7 @@ async function preloadBridgeTest() {
   const calls = [];
   let exposed = null;
   const electronMock = {
-    contextBridge: { exposeInMainWorld: (_name, api) => { exposed = api; } },
+    contextBridge: { exposeInMainWorld: (name, api) => { if (name === 'electronAPI') exposed = api; } },
     ipcRenderer: {
       sendSync: () => null,
       on: () => () => undefined,

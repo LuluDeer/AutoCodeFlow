@@ -389,6 +389,7 @@ const MORE_KEYS = [
     '../local-agent/components/ConversationStep': {
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
+    '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting' },
     '../local-agent/components/shared': shellDeps['../local-agent/components/shared'],
     '../local-agent/components/useLocalWorkbenchController': { getComposerDraftStore: () => ({ get: () => '' }) },
     '../local-agent/texts': { lt: (key) => key },
@@ -419,6 +420,7 @@ const MORE_KEYS = [
     '../local-agent/components/ConversationStep': {
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
+    '../components/needsYou': { NeedsYouPanel: () => null, decideNeedsYouViaBridge: async () => ({ ok: true }), needsYouStatusOf: () => 'waiting' },
     '../local-agent/components/WorkbenchLanding': { __esModule: true, default: Stub },
     '../local-agent/components/WorkbenchHeader': { __esModule: true, default: HeaderStub },
     '../local-agent/components/SessionInspector': { __esModule: true, default: Stub },

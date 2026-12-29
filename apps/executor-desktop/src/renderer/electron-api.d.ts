@@ -242,6 +242,15 @@ export interface LocalApproval {
   detail: string;
   createdAt: string;
   status: 'pending' | 'granted' | 'denied';
+  scope?: 'once' | 'session' | 'workspace';
+  reason?: string;
+  tool?: string;
+  optionIds?: string[];
+  policyFingerprint?: string;
+  argsDigest?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  affectedPaths?: string[];
 }
 export interface LocalSession extends LocalSessionSummary {
   steps: LocalStep[];
@@ -1852,9 +1861,56 @@ type _StorageUsageReturnsEnvelope = Assert<
     : false
 >;
 
+/** R16 净室：本地凭据保险库窄桥（preload 的 exposeInMainWorld('acfCredentialVault')）。 */
+export interface AcfCredentialVaultEnvelope<T> {
+  ok: boolean;
+  data?: T;
+  code?: string;
+  error?: string;
+}
+export interface AcfCredentialVaultUseView {
+  useId: string;
+  requestId: string;
+  credentialRef: string;
+  sinkId: string;
+  origin: string;
+  actor: string;
+  sessionId: string;
+  state: string;
+  createdAt: number;
+  deliveredAt: number | null;
+  settledAt: number | null;
+  outcome: 'ok' | 'failed' | null;
+  revokedReason: 'stop' | 'approval_revoked' | 'local_epoch' | null;
+  uncertainReason: string | null;
+}
+export interface AcfCredentialVaultBridge {
+  status(): Promise<AcfCredentialVaultEnvelope<{ credentials: number; activeUses: number; epoch: number; sinks: number }>>;
+  list(): Promise<AcfCredentialVaultEnvelope<Array<{ ref: string; label: string | null; createdAt: number; updatedAt: number }>>>;
+  sinks(): Promise<AcfCredentialVaultEnvelope<Array<{ id: string; origin: string; label: string }>>>;
+  beginUse(input: {
+    requestId: string;
+    credentialRef: string;
+    sinkId: string;
+    actor: string;
+    sessionId: string;
+  }): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  prepare(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  submit(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  recordOutcome(input: {
+    useId: string;
+    eventId: string;
+    outcome: 'ok' | 'failed';
+  }): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  settle(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  cancel(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  useStatus(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+}
+
 declare global {
   interface Window {
     electronAPI: ElectronApiBridge;
+    acfCredentialVault: AcfCredentialVaultBridge;
   }
 }
 
