@@ -16,7 +16,7 @@ import { createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
 const root = resolve(import.meta.dirname);
 const ts = (await import('typescript')).default;
 
-function loadTsModule(file, deps = {}) {
+function loadTsModule(file, deps = {}, windowStub) {
   const js = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file,
     compilerOptions: {
@@ -27,10 +27,10 @@ function loadTsModule(file, deps = {}) {
     },
   }).outputText;
   const mod = { exports: {} };
-  new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec) => {
+  new Function('exports', 'module', 'require', 'window', js)(mod.exports, mod, (spec) => {
     if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
     throw new Error(`perf-fixes selftest: 未注入依赖 ${spec}`);
-  });
+  }, windowStub);
   return mod.exports;
 }
 
@@ -39,7 +39,36 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
   './context-budget': loadTsModule(resolve(root, 'context-budget.ts')),
   './followup-texts': { tFollow: (key) => key },
 });
-let controllerModule = null;
+const controllerPath = resolve(root, 'components', 'useLocalWorkbenchController.ts');
+const noop = () => undefined;
+const controllerDeps = {
+  react: {},
+  '../../ipc-error': { ipcErrorMessage: (err) => err.message },
+  '../../tab-switch': { requestTabSwitch: noop },
+  '../../components/feedback/ToastProvider': { useToast: () => ({ show: () => 'toast', dismiss: noop, clear: noop }) },
+  '../../pages/config/local-model-form': { localModelConfigEvent: () => '', markLocalModelConfigRequested: noop },
+  '../../pages/config/use-local-model-deeplink': { markLocalModelWorkbenchRequested: noop },
+  '../api': {},
+  '../view-model': vm,
+  '../types': { RELAY_MODEL_ID: '__relay__' },
+  './shared': { t: (key) => key },
+  '../texts': { lt: (key) => key },
+  '../texts-session': { tSession: (key) => key },
+  './useWorkspaceFileContext': { useWorkspaceFileContext: () => ({ relayReady: false }) },
+  './workbench-focus': { focusWorkbenchConversation: noop },
+  '../conversation/message-queue': {
+    loadMessageQueue: () => ({}), loadMessageQueuePaused: () => ({}),
+    createMessageQueueRuntime: () => ({ resetForSession: noop, observeStatus: noop, drainPending: noop, invalidate: noop }),
+    isSessionPaused: () => false, queueForSession: () => [],
+  },
+  '../message-queue-texts': { messageQueueT: (key) => key },
+  '../composer/attachments': {
+    readStagedAttachments: () => [], subscribeStagedAttachments: () => noop,
+    clearStagedAttachments: noop, resolveComposerText: (value) => String(value ?? '').trim(),
+  },
+  '../conversation/plan-approval': {},
+};
+const controllerModule = loadTsModule(controllerPath, controllerDeps);
 
 // ── PERF-01 ────────────────────────────────────────────────────────────────
 {
@@ -128,54 +157,7 @@ let controllerModule = null;
 
 // ── PERF-04 ────────────────────────────────────────────────────────────────
 {
-  const controllerPath = resolve(root, 'components', 'useLocalWorkbenchController.ts');
-  const controller = loadTsModule(controllerPath, {
-    react: {
-      __esModule: true,
-      createElement: () => null,
-      useState: (value) => [typeof value === 'function' ? value() : value, () => undefined],
-      useRef: (value) => ({ current: value }),
-      useEffect: () => undefined,
-      useMemo: (fn) => fn(),
-      useCallback: (fn) => fn,
-    },
-    '../../ipc-error': { ipcErrorMessage: (err) => String(err) },
-    '../../tab-switch': { requestTabSwitch: () => undefined },
-    '../../components/feedback/ToastProvider': { useToast: () => ({ show: () => 'toast', dismiss() {}, clear() {} }) },
-    '../../pages/config/local-model-form': { localModelConfigEvent: () => '', markLocalModelConfigRequested: () => undefined },
-    '../../pages/config/use-local-model-deeplink': { markLocalModelWorkbenchRequested: () => undefined },
-    '../api': {},
-    '../view-model': {
-      isRelayModel: (model) => model === 'relay', codeExecutionOff: () => false,
-      enabledProviders: () => [],
-      isUnseenSessionId: vm.isUnseenSessionId, mergeSessionIntoList: vm.mergeSessionIntoList,
-    },
-    '../types': { RELAY_MODEL_ID: 'relay' },
-    './shared': { t: (key) => key },
-    '../texts': { lt: (key) => key },
-    '../texts-session': { tSession: (key) => key },
-    './useWorkspaceFileContext': { useWorkspaceFileContext: () => ({}) },
-    './workbench-focus': { focusWorkbenchConversation: () => undefined },
-    '../conversation/message-queue': {
-      loadMessageQueue: () => ({}), createMessageQueueRuntime: () => ({}),
-      queueForSession: () => [], saveMessageQueue: () => {},
-    },
-    '../message-queue-texts': { messageQueueT: (key) => key },
-    '../composer/attachments': {
-      readStagedAttachments: () => [],
-      subscribeStagedAttachments: () => () => undefined,
-      clearStagedAttachments: () => undefined,
-      writeStagedAttachments: () => undefined,
-      attachmentInjectedMessages: () => [],
-      resolveComposerText: (value) => String(value ?? '').trim(),
-    },
-    '../conversation/plan-approval': {
-      markPlanApproved: () => false,
-      planApprovalInjectedMessage: () => '',
-      mergeInjectedMessages: () => [],
-    },
-  });
-  controllerModule = controller;
+  const controller = controllerModule;
   assert.equal(controller.EVENT_SESSION_CACHE_LIMIT, 50, 'PERF-04：事件回填缓存上限 50 条');
 
   const longSession = (id) => ({
@@ -298,3 +280,530 @@ let controllerModule = null;
 
   console.log('R37 终态门自检: 取消后迟到 step/正常取消/新会话/重新发起/陈旧 status 断言通过');
 }
+
+// ── 启动恢复：真 controller + 内存 sessionStorage + 可控 IPC ────────────────
+const selectedKey = 'localwb.v1.selected';
+const settle = () => new Promise(setImmediate);
+const session = (id, updatedAt) => ({
+  id, title: id, updatedAt, workspaceRoot: '/fixture', model: 'fixture', status: 'idle', steps: [], approvals: [],
+});
+const recent = session('recent', '2026-12-23T00:00:02Z');
+const saved = session('saved', '2026-12-23T00:00:01Z');
+const auto = session('created-by-event', '2026-12-23T00:00:00Z');
+const listedSessions = [recent, saved];
+const provider = (id) => ({ id, enabled: true, model: 'fixture' });
+
+function makeBootstrapHarness(initialId = 'saved', readDetail, restoreSession) {
+  const storage = new Map([[selectedKey, initialId]]);
+  const selectedWrites = [];
+  const lists = [];
+  const providers = [];
+  const details = [];
+  const fixtures = new Map([...listedSessions, auto].map((item) => [item.id, item]));
+  const slots = [];
+  const effects = [];
+  let cursor = 0;
+  let listener;
+  let denyWrite = false;
+  const enqueue = (requests) => {
+    const reply = Promise.withResolvers();
+    requests.push(reply);
+    return reply.promise;
+  };
+  const mod = loadTsModule(controllerPath, {
+    ...controllerDeps,
+    react: {
+      useState(initial) {
+        const idx = cursor++;
+        const slot = slots[idx] ??= { value: typeof initial === 'function' ? initial() : initial };
+        slot.set ??= (next) => { slot.value = typeof next === 'function' ? next(slot.value) : next; };
+        return [slot.value, slot.set];
+      },
+      useRef: (initial) => slots[cursor++] ??= { current: initial },
+      useMemo: (fn) => fn(), useCallback: (fn) => fn, useSyncExternalStore: (_subscribe, get) => get(),
+      useEffect(run, deps) {
+        const idx = cursor++;
+        const previous = slots[idx];
+        if (previous && deps.length === previous.deps.length && deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+        const slot = slots[idx] = { deps };
+        effects.push(() => { previous?.cleanup?.(); slot.cleanup = run(); });
+      },
+    },
+    '../api': {
+      listSessions(options) {
+        const promise = enqueue(lists);
+        lists.at(-1).options = options;
+        return promise;
+      },
+      getProviders: () => enqueue(providers),
+      async getSession(id) {
+        details.push(id);
+        return readDetail ? readDetail(id) : fixtures.get(id) ?? null;
+      },
+      ...(restoreSession ? { restoreSession } : {}),
+      readRecentWorkspaces: async () => [], isLocalAgentBridgeAvailable: () => true,
+      filterSessionsByQuery: (items) => items,
+      subscribeLocalAgentEvent(fn) { listener = fn; return () => { listener = undefined; }; },
+    },
+  }, { sessionStorage: {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem(key, value) {
+      if (key === selectedKey) {
+        selectedWrites.push(value);
+        if (denyWrite) throw new Error('sessionStorage selection write unavailable');
+      }
+      storage.set(key, value);
+    },
+  } });
+  const read = () => {
+    cursor = 0;
+    const controller = mod.useLocalWorkbenchController(true);
+    for (const run of effects.splice(0)) run();
+    return controller;
+  };
+  return {
+    read, lists, providers, details, selectedWrites,
+    getActionErrorSnapshot: mod.getActionErrorSnapshot,
+    stored: () => storage.get(selectedKey), disableSelectionWrites: () => { denyWrite = true; },
+    emit(item) { assert.equal(typeof listener, 'function', '应由真实 active effect 订阅新会话事件'); listener({ type: 'status', sessionId: item.id, session: item }); },
+    resolve(index, rows, model = provider('available')) { lists[index].resolve(rows); providers[index].resolve([model]); },
+  };
+}
+
+function bootstrapSnapshot(h) {
+  const c = h.read();
+  return {
+    selected: c.selectedId, active: c.activeSession?.id ?? null, list: c.sessions.map(({ id }) => id), listError: c.listError,
+    providers: c.providers.map(({ id }) => id), providerError: c.providerError, model: c.model,
+    details: [...h.details], stored: h.stored(), writes: [...h.selectedWrites],
+  };
+}
+
+{
+  const h = makeBootstrapHarness();
+  assert.equal(h.read().bootstrapLoading, true, 'bootstrap：首屏启动确实挂起真实 IPC');
+  h.lists[0].reject(new Error('list temporarily unavailable'));
+  h.providers[0].resolve([provider('available')]);
+  await settle();
+  const failed = h.read();
+  assert.deepEqual([failed.selectedId, h.stored(), h.selectedWrites], ['saved', 'saved', []], 'bootstrap：首次列表失败不能写空旧选择');
+  assert.deepEqual([failed.bootstrapLoading, failed.firstRun, failed.listError, failed.activeSession, h.details],
+    [false, false, 'list temporarily unavailable', null, []], 'bootstrap：失败不是首启空列表，也不猜测详情');
+  assert.deepEqual([failed.providers.map(({ id }) => id), failed.providerError], [['available'], null], 'bootstrap：列表失败不妨碍 provider 成功');
+
+  const retry = failed.bootstrap();
+  h.resolve(1, listedSessions);
+  await retry;
+  const recovered = h.read();
+  assert.deepEqual([recovered.listError, recovered.selectedId, recovered.activeSession?.id, h.stored(), h.details],
+    [null, 'saved', 'saved', 'saved', ['saved']], 'bootstrap：重试只恢复非首项 saved 并加载其详情');
+}
+
+{
+  const h = makeBootstrapHarness();
+  h.read();
+  h.lists[0].resolve(listedSessions);
+  h.providers[0].reject(new Error('provider unavailable'));
+  await settle();
+  const c = h.read();
+  assert.deepEqual([c.listError, c.providerError, c.activeSession?.id, h.details],
+    [null, 'provider unavailable', 'saved', ['saved']], 'bootstrap：provider 失败不妨碍列表及所选详情');
+}
+
+{
+  const h = makeBootstrapHarness('recent');
+  h.read();
+  h.resolve(0, listedSessions);
+  await settle();
+  assert.equal(h.read().activeSession?.id, 'recent', 'bootstrap：刷新前 recent 已加载');
+  const refresh = h.read().bootstrap();
+  h.lists[1].resolve(listedSessions);
+  await settle(); // 让列表先完成，此时配套 provider 仍在等待。
+  h.disableSelectionWrites();
+  h.read().selectSession('saved');
+  await settle();
+  assert.deepEqual([h.read().activeSession?.id, h.stored(), h.details], ['saved', 'recent', ['recent', 'saved']],
+    'bootstrap：手选 saved 已显示，仅持久化失败，旧 key 仍为 recent');
+  h.providers[1].resolve([provider('refreshed')]);
+  await refresh;
+  const c = h.read();
+  assert.deepEqual([c.selectedId, c.activeSession?.id, c.providers[0]?.id, h.stored(), h.details],
+    ['saved', 'saved', 'refreshed', 'recent', ['recent', 'saved']], 'bootstrap：刷新不能用旧存储覆盖实时手选，也不重复读 saved 详情');
+
+  // 这次没有新的选择事件：仍应以 ref 为准，而不是仅靠序列号跳过上一轮。
+  const stableRefresh = c.bootstrap();
+  h.resolve(2, listedSessions);
+  await stableRefresh;
+  assert.deepEqual([h.read().activeSession?.id, h.stored(), h.details], ['saved', 'recent', ['recent', 'saved', 'saved']],
+    'bootstrap：选择稳定时可正常刷新实时 saved，不回退到落盘旧值');
+}
+
+{
+  const h = makeBootstrapHarness();
+  h.read();
+  h.resolve(0, listedSessions);
+  await settle();
+  const refresh = h.read().bootstrap();
+  h.lists[1].resolve(listedSessions);
+  h.read().selectSession('saved'); // 同一行也会经过真实 choose → loadDetail，不改变选择 epoch。
+  await settle();
+  assert.deepEqual(h.details, ['saved', 'saved'], 'bootstrap：同项点击已自行刷新一次详情');
+  h.providers[1].resolve([provider('refreshed')]);
+  await refresh;
+  assert.deepEqual([h.read().activeSession?.id, h.details], ['saved', ['saved', 'saved']],
+    'bootstrap：同项点击推进详情版本，刷新完成不能再次读详情');
+}
+
+{
+  const h = makeBootstrapHarness();
+  h.read();
+  h.resolve(0, listedSessions);
+  await settle();
+  const c = h.read();
+  const refresh = c.bootstrap();
+  c.choose(null); // 工作台「新会话」入口也使用真实 choose(null)。
+  h.resolve(1, listedSessions);
+  await refresh;
+  assert.deepEqual([h.read().selectedId, h.read().activeSession, h.stored(), h.details], [null, null, '', ['saved']],
+    'bootstrap：刷新中主动回到新会话页，不自动跳到列表首项');
+}
+
+for (const newestSucceeds of [true, false]) {
+  const h = makeBootstrapHarness();
+  h.read(); // 旧请求由 active effect 启动，直到新的 bootstrap 完成才放行。
+  const latest = h.read().bootstrap();
+  if (newestSucceeds) h.resolve(1, listedSessions, provider('newest'));
+  else {
+    h.lists[1].reject(new Error('newest list rejected'));
+    h.providers[1].resolve([provider('newest')]);
+  }
+  await latest;
+  const expected = bootstrapSnapshot(h);
+  if (newestSucceeds) {
+    h.lists[0].reject(new Error('stale list rejected'));
+    h.providers[0].reject(new Error('stale provider rejected'));
+  } else h.resolve(0, [recent], provider('stale'));
+  await settle();
+  assert.deepEqual(bootstrapSnapshot(h), expected, newestSucceeds
+    ? 'bootstrap：旧失败不得覆盖新成功的选择、详情、列表、provider 或存储'
+    : 'bootstrap：旧成功不得覆盖新失败的选择、详情、列表、provider 或存储');
+  assert.deepEqual([expected.active, expected.listError, expected.providers, expected.stored, expected.details], newestSucceeds
+    ? ['saved', null, ['newest'], 'saved', ['saved']]
+    : [null, 'newest list rejected', ['newest'], 'saved', []], 'bootstrap：最新结果确实已生效');
+}
+
+for (const rows of [[], [recent]]) {
+  const h = makeBootstrapHarness();
+  h.read();
+  h.resolve(0, rows);
+  await settle();
+  const c = h.read();
+  assert.deepEqual([c.listError, c.firstRun, c.selectedId, c.activeSession?.id ?? null, h.stored(), h.details], rows.length
+    ? [null, false, 'recent', 'recent', 'recent', ['recent']]
+    : [null, true, null, null, '', []], 'bootstrap：仅成功确权的空列表或选中缺失才能清空/回落首项');
+}
+
+for (const listSucceeds of [true, false]) {
+  const h = makeBootstrapHarness();
+  h.read();
+  h.emit(auto);
+  assert.equal(h.read().activeSession?.id, auto.id, 'bootstrap：IPC 新会话事件立即获选并写入详情');
+  if (listSucceeds) h.resolve(0, listedSessions);
+  else {
+    h.lists[0].reject(new Error('list unavailable after event'));
+    h.providers[0].resolve([provider('available')]);
+  }
+  await settle();
+  const c = h.read();
+  assert.deepEqual([c.selectedId, c.activeSession?.id, h.stored(), h.details], [auto.id, auto.id, auto.id, []],
+    'bootstrap：旧列表或列表失败都不能覆盖事件选择，也不重读事件已给出的详情');
+  if (listSucceeds) assert.ok(c.sessions.some(({ id }) => id === auto.id), 'bootstrap：正常列表通过事件缓存回填新会话');
+}
+
+console.log('工作台启动恢复自检：失败/重试、provider 独立、实时手选、双向过期回包、空列表与事件选择通过');
+
+// ── 已删筛选：过期失败和仍可重试的最新失败 ─────────────────────────────────
+const deleted = { ...session('deleted', '2026-12-23T00:00:00Z'), deletedAt: '2026-12-23T00:00:03Z' };
+const includingDeleted = [...listedSessions, deleted];
+const visibleIds = (h) => h.read().visibleSessions.map(({ id }) => id);
+
+async function makeLoadedFilterHarness() {
+  const h = makeBootstrapHarness();
+  h.read();
+  h.resolve(0, listedSessions);
+  await settle();
+  return h;
+}
+
+function assertFilterSelection(h) {
+  const c = h.read();
+  assert.deepEqual([c.selectedId, h.stored(), h.selectedWrites], [saved.id, saved.id, []],
+    '已删筛选：不改变当前选择或额外写入持久化选择');
+  assert.equal(c.activeSession, saved, '已删筛选：保留当前会话详情');
+}
+
+for (const includeDeleted of [true, false]) {
+  const h = await makeLoadedFilterHarness();
+  if (!includeDeleted) {
+    const show = h.read().toggleShowDeleted();
+    h.lists[1].resolve(includingDeleted);
+    await show;
+  }
+  const failure = h.read().toggleShowDeleted();
+  const message = 'deleted filter IPC timeout';
+  assert.deepEqual(h.lists.at(-1).options, { includeDeleted });
+  h.lists.at(-1).reject(new Error(message));
+  await failure;
+  const error = h.getActionErrorSnapshot();
+  assert.equal(h.read().actionError, message, '已删筛选：最新失败显示原始错误');
+  assert.deepEqual(error?.info, { message, action: 'list', kind: 'network' });
+  assert.deepEqual(error?.plan.actions, ['retry']);
+  assert.equal(h.read().showDeleted, includeDeleted);
+  assertFilterSelection(h);
+
+  const next = h.lists.length;
+  error.retry();
+  assert.equal(h.lists.length, next + 1, '已删筛选：重试只发起一次列表读取');
+  assert.deepEqual(h.lists[next].options, { includeDeleted }, '已删筛选：重试使用当前开关');
+  assert.equal(h.read().showDeleted, includeDeleted, '已删筛选：重试不再次翻转开关');
+  h.lists[next].resolve(includeDeleted ? includingDeleted : listedSessions);
+  h.providers[1].resolve([provider('available')]);
+  await settle();
+  assert.deepEqual([h.read().showDeleted, h.read().actionError, h.getActionErrorSnapshot()], [includeDeleted, null, null]);
+  assert.deepEqual(visibleIds(h), includeDeleted ? ['recent', 'saved', 'deleted'] : ['recent', 'saved']);
+  assertFilterSelection(h);
+}
+
+for (const newerIsBootstrap of [false, true]) {
+  const h = await makeLoadedFilterHarness();
+  const stale = h.read().toggleShowDeleted();
+  const latest = newerIsBootstrap ? h.read().bootstrap() : h.read().toggleShowDeleted();
+  assert.deepEqual(h.lists.slice(1).map(({ options }) => options), [
+    { includeDeleted: true }, { includeDeleted: newerIsBootstrap },
+  ]);
+  h.lists[2].resolve(newerIsBootstrap ? includingDeleted : [saved]);
+  if (newerIsBootstrap) h.providers[1].resolve([provider('refreshed')]);
+  await latest;
+  const expectedIds = newerIsBootstrap ? ['recent', 'saved', 'deleted'] : ['saved'];
+  assert.deepEqual(visibleIds(h), expectedIds, '已删筛选：较新的请求确实回填了列表');
+  const currentError = newerIsBootstrap ? null : 'newer user action failed';
+  if (currentError) h.read().setActionError(currentError, noop);
+  const currentSnapshot = h.getActionErrorSnapshot();
+  const currentState = bootstrapSnapshot(h);
+
+  h.lists[1].reject(new Error('stale deleted filter failure'));
+  await stale;
+  const successor = newerIsBootstrap ? '手动刷新' : '再次切换';
+  assert.equal(h.read().actionError, currentError, `已删筛选：${successor}成功后，旧失败不能覆盖当前错误`);
+  assert.equal(h.getActionErrorSnapshot(), currentSnapshot, `已删筛选：${successor}成功后，旧失败不能替换错误或重试快照`);
+  assert.deepEqual(bootstrapSnapshot(h), currentState, '已删筛选：旧失败不得改动列表、详情请求、模型或持久化选择');
+  assert.deepEqual([h.read().showDeleted, visibleIds(h)], [newerIsBootstrap, expectedIds]);
+  assertFilterSelection(h);
+}
+
+console.log('已删筛选自检：过期失败不覆盖当前错误，最新失败按当前筛选重试，选择与详情保持');
+
+// ── 会话详情：列表仍有选中项，但详情 IPC 合法返回 null ────────────────────────
+const missingDetailTextKey = 'localWb4.notice.detailMissing';
+const savedWithApproval = {
+  ...saved, status: 'waiting_approval',
+  approvals: [{ key: 'plan', title: 'Review plan', detail: '', createdAt: saved.updatedAt, status: 'pending' }],
+};
+
+async function makeDeferredDetailHarness() {
+  const pending = [];
+  const h = makeBootstrapHarness(recent.id, (id) => {
+    const reply = Promise.withResolvers();
+    pending.push({ id, ...reply });
+    return reply.promise;
+  });
+  h.read();
+  h.resolve(0, listedSessions);
+  await settle();
+  assert.equal(pending[0]?.id, recent.id, '详情：首屏先加载既有选择');
+  pending[0].resolve(recent);
+  await settle();
+  assert.equal(h.read().activeSession, recent);
+  return { ...h, pending };
+}
+
+async function openMissingDetail(h) {
+  h.read().selectSession(saved.id);
+  assert.equal(h.pending.at(-1).id, saved.id);
+  h.pending.at(-1).resolve(null);
+  await settle();
+  const c = h.read();
+  assert.deepEqual([c.selectedId, c.activeSession, c.listError, c.actionError, h.stored(), h.selectedWrites, visibleIds(h)],
+    [saved.id, null, null, null, saved.id, [saved.id], [recent.id, saved.id]],
+    '空详情：保留已选行和已保存 ID，不当成列表错误、删除或其它操作失败');
+  assert.equal(c.detailError, missingDetailTextKey, '空详情：给当前会话可重试的详情缺失提示');
+  return c;
+}
+
+{
+  const h = await makeDeferredDetailHarness();
+  const c = await openMissingDetail(h);
+  const retry = c.loadDetail(saved.id); // 与 Landing 的详情重试回调相同。
+  assert.deepEqual(h.details, [recent.id, saved.id, saved.id], '空详情：重试仅读取同一会话');
+  assert.equal(h.lists.length, 1, '空详情：重试不重新枚举或回落到其它会话');
+  h.pending.at(-1).resolve(savedWithApproval);
+  await retry;
+  const recovered = h.read();
+  assert.deepEqual([recovered.selectedId, recovered.activeSession, recovered.detailError, h.stored(), h.selectedWrites],
+    [saved.id, savedWithApproval, null, saved.id, [saved.id]], '空详情：重试恢复同一会话，不额外写选中项');
+  assert.deepEqual(recovered.approvals, savedWithApproval.approvals, '空详情：恢复后仍显示原待审批方案');
+}
+
+for (const next of [recent, savedWithApproval]) {
+  const h = await makeDeferredDetailHarness();
+  h.read().selectSession(saved.id);
+  const stale = h.pending.at(-1);
+  h.read().selectSession(next.id);
+  h.pending.at(-1).resolve(next);
+  await settle();
+  stale.resolve(null);
+  await settle();
+  assert.deepEqual([h.read().activeSession, h.read().detailError, h.stored()], [next, null, next.id],
+    '空详情：旧 null 不能覆盖换会话或同 ID 重新读取的有效结果');
+}
+
+{
+  const h = await makeDeferredDetailHarness();
+  const missing = await openMissingDetail(h);
+  h.read().selectSession(recent.id);
+  assert.equal(h.read().detailError, null, '空详情：换会话立即清除旧提示');
+  const current = h.pending.at(-1);
+  const staleRetry = missing.loadDetail(saved.id);
+  assert.deepEqual(h.details, [recent.id, saved.id, recent.id], '空详情：旧重试不发起其它 ID 详情请求');
+  await staleRetry;
+  current.resolve(recent);
+  await settle();
+  assert.deepEqual([h.read().activeSession, h.read().detailError, h.stored(), h.selectedWrites],
+    [recent, null, recent.id, [saved.id, recent.id]], '空详情：旧重试不得作废当前会话在途请求或改变存储');
+}
+
+{
+  const h = await makeDeferredDetailHarness();
+  await openMissingDetail(h);
+  h.emit(recent);
+  assert.equal(h.read().detailError, missingDetailTextKey, '空详情：其它会话事件不清除当前提示');
+  h.emit(savedWithApproval);
+  assert.deepEqual([h.read().activeSession, h.read().detailError, h.stored(), h.selectedWrites],
+    [savedWithApproval, null, saved.id, [saved.id]], '空详情：匹配的可信详情事件恢复当前会话并清提示');
+}
+
+{
+  const h = await makeDeferredDetailHarness();
+  await openMissingDetail(h);
+  h.read().choose(null); // 工作台「新会话」入口。
+  assert.deepEqual([h.read().selectedId, h.read().activeSession, h.read().detailError, h.stored(), h.selectedWrites],
+    [null, null, null, '', [saved.id, '']], '空详情：用户明确新建时不携带旧提示');
+}
+
+{
+  const h = await makeDeferredDetailHarness();
+  h.read().selectSession(saved.id);
+  const message = 'getSession IPC temporarily unavailable';
+  h.pending.at(-1).reject(new Error(message));
+  await settle();
+  assert.deepEqual([h.read().activeSession, h.read().detailError, h.stored(), h.selectedWrites],
+    [null, message, saved.id, [saved.id]], '真实 IPC 失败仍显示原始错误，不被缺失文案替换');
+}
+
+console.log('会话详情自检：空回包、同会话重试、过期回包和重试、可信事件、新会话及 IPC 原错通过');
+
+// ── 恢复软删除会话：业务未恢复与技术失败分开提示 ────────────────────────────
+async function makeRestoreHarness(restoreSession) {
+  const h = makeBootstrapHarness(saved.id, undefined, restoreSession);
+  h.read();
+  h.resolve(0, listedSessions);
+  await settle();
+  const showDeleted = h.read().toggleShowDeleted();
+  h.lists[1].resolve(includingDeleted);
+  await showDeleted;
+  assertFilterSelection(h);
+  assert.equal(h.read().sessions.find(({ id }) => id === deleted.id)?.deletedAt, deleted.deletedAt);
+  return h;
+}
+
+function assertRestoreFailure(h, message, before) {
+  const error = h.getActionErrorSnapshot();
+  assert.equal(h.read().actionError, message, '恢复：按本次恢复结果显示错误，而不是删除会话');
+  assert.deepEqual([error?.info.action, error?.info.message, error?.plan.actions], ['restore', message, ['retry']]);
+  assert.equal(h.lists.length, 2, '恢复：失败不刷新列表');
+  assert.deepEqual(bootstrapSnapshot(h), before, '恢复：失败不改变列表、当前详情或已保存选择');
+  assert.equal(h.read().sessions.find(({ id }) => id === deleted.id)?.deletedAt, deleted.deletedAt,
+    '恢复：失败不移除已删除标记');
+  assertFilterSelection(h);
+  return error;
+}
+
+{
+  // 只有 restore 调用走真实 renderer API；其它读取复用原先的可控夹具。
+  const ipc = loadTsModule(resolve(root, '..', 'ipc-error.ts'));
+  const api = loadTsModule(resolve(root, 'api.ts'), {
+    '../ipc-error': ipc, './view-model': vm, './workspace-dir-api': {},
+  });
+  const previousBridge = Object.getOwnPropertyDescriptor(globalThis, 'electronAPI');
+  const requests = [];
+  Object.defineProperty(globalThis, 'electronAPI', {
+    configurable: true,
+    value: {
+      restoreSession(id) {
+        const reply = Promise.withResolvers();
+        requests.push({ id, ...reply });
+        return reply.promise;
+      },
+    },
+  });
+  try {
+    const h = await makeRestoreHarness(api.restoreSession);
+    const before = bootstrapSnapshot(h);
+    const pending = h.read().restore(deleted.id);
+    assert.deepEqual(requests.map(({ id }) => id), [deleted.id]);
+    requests[0].resolve({ ok: true, data: { restored: false } });
+    await pending;
+    const failure = assertRestoreFailure(h, 'localWb4.error.restoreNotApplied', before);
+
+    failure.retry();
+    assert.deepEqual(requests.map(({ id }) => id), [deleted.id, deleted.id],
+      '恢复：重试重新提交原目标，不使用当前选中的会话');
+    requests[1].resolve({ ok: true, data: { restored: true } });
+    await settle();
+    assert.deepEqual([h.lists.length, h.providers.length, h.lists[2]?.options], [3, 2, { includeDeleted: true }],
+      '恢复：成功只走一次现有刷新，并保留当前筛选');
+    const restored = session(deleted.id, deleted.updatedAt);
+    h.lists[2].resolve([...listedSessions, restored]);
+    h.providers[1].resolve([provider('available')]);
+    await settle();
+    assert.deepEqual([h.read().actionError, h.getActionErrorSnapshot(), h.lists.length], [null, null, 3]);
+    assert.deepEqual(h.read().sessions.find(({ id }) => id === deleted.id), restored,
+      '恢复：刷新后仍是原目标，且已删除标记确实消失');
+    assert.deepEqual(h.details, [saved.id, saved.id]);
+    assertFilterSelection(h);
+
+    for (const message of ['Restore blocked by quota', 'local_agent_failed']) {
+      const failed = await makeRestoreHarness(api.restoreSession);
+      const failedBefore = bootstrapSnapshot(failed);
+      const inFlight = failed.read().restore(deleted.id);
+      const request = requests.at(-1);
+      assert.equal(request.id, deleted.id);
+      request.resolve({ ok: false, error: message });
+      await inFlight;
+      assertRestoreFailure(failed, message, failedBefore);
+    }
+  } finally {
+    if (previousBridge) Object.defineProperty(globalThis, 'electronAPI', previousBridge);
+    else delete globalThis.electronAPI;
+  }
+}
+
+{
+  // 真 bridge 会先归一空消息；这里直接模拟 controller 边界的空异常，不伪造 IPC 信封。
+  const h = await makeRestoreHarness(async () => { throw new Error(''); });
+  const before = bootstrapSnapshot(h);
+  await h.read().restore(deleted.id);
+  assertRestoreFailure(h, 'localWb4.error.restoreFailed', before);
+}
+
+console.log('会话恢复自检：未恢复与空错误采用恢复文案，保留非空原文，重试同一目标且成功刷新一次');

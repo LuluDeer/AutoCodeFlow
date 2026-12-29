@@ -309,29 +309,24 @@ accept.props.onClick();
 dismiss.props.onClick();
 eq([accepted, dismissed], [1, 1], '点击转发到回调');
 
-// ⑥ 真实 send 链接线（源码级）：批准必须经 setPermissionMode + send(固定文本, 计划注入)，不得直接 call api。
+// ⑥ 保留批准链路的源码接线检查。直接 IPC 参数、固定续发正文、注入与重试顺序由
+// ../perf-typing-r33.selftest.mjs 驱动真实 controller 验证，不再限定重试闭包的实现形状。
 const controllerSrc = readFileSync(resolve(here, '../components/useLocalWorkbenchController.ts'), 'utf8');
 const sendBlock = controllerSrc.slice(controllerSrc.indexOf('async function send('), controllerSrc.indexOf('async function approvePlan('));
 const approveBlock = controllerSrc.slice(controllerSrc.indexOf('async function approvePlan('), controllerSrc.indexOf('async function cancel('));
-ok(/async function send\(\s*overrideText\?: string,\s*extraInjectedMessages: readonly string\[\] = \[\],?\s*\): Promise<boolean>/.test(controllerSrc),
-  'send 支持 overrideText + 附加注入并返回是否成功');
 ok(/return await runAction\(/.test(sendBlock), 'send 把真实 send 成败回传给 approvePlan');
-ok(/attachmentInjectedMessages\(stagedAttachments\)/.test(sendBlock) && /buildInjectedMessages\(fileCtx\.selectedPaths\)/.test(sendBlock),
+ok(/attachmentInjectedMessages\(stagedAttachments\)/.test(sendBlock) && /buildInjectedMessages\(\w+\.selectedPaths\)/.test(sendBlock),
   'send 合并附件正文 + 既有文件注入');
 ok(/mergeInjectedMessages\([\s\S]*?extraInjectedMessages,?\s*\)/.test(sendBlock),
   'send 把计划正文作为 extra 交给 merge（预留槽位）');
 ok(/queueRuntimeRef\.current\?\.enqueue\(id, text, injectedMessages\)/.test(controllerSrc),
   '活跃态入队同样携带合并后的 injectedMessages');
-ok(/api\.sendMessage\(\{ id, message: text, injectedMessages \}\)/.test(controllerSrc), 'send 仍走真实 api.sendMessage');
-ok(/void send\(overrideText, extraInjectedMessages\)/.test(controllerSrc), '失败重试保留附加注入');
 ok(/commitPlanApproval\(\{/.test(approveBlock), 'approvePlan 经统一提交顺序（锁→guarded→send→mark）');
-ok(/setMode: async \(mode\) => \{/.test(approveBlock) && /return setPermissionMode\(mode\)/.test(approveBlock),
+ok(/setMode: async \(mode\) => \{/.test(approveBlock) && /return setPermissionMode\(mode[,)]/.test(approveBlock),
   '批准先切回 guarded 并知道成败');
 ok(/approvedPlanInjected = planApprovalInjectedMessage\(step\)/.test(controllerSrc), '批准时保留该 plan step 的真实正文');
 ok(/const extraInjected = approvedPlanInjected \? \[approvedPlanInjected\] : \[\];/.test(controllerSrc),
   '无计划正文时附加注入为空，仍按旧行为发送');
-ok(/send: \(\) => send\(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected\)/.test(approveBlock),
-  '批准经 send 发送固定文本并附带计划正文注入（不塞进可见消息）');
 ok(/markApproved: \(\) => markPlanApproved\(id, approvedStepId, planStorage\)/.test(approveBlock),
   'markApproved 只在 commitPlanApproval 的 send 成功后调用');
 ok(!/markPlanApproved\(id, approvedStepId/.test(approveBlock.slice(0, approveBlock.indexOf('commitPlanApproval({'))),

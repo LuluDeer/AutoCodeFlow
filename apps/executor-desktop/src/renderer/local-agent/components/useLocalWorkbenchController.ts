@@ -264,6 +264,8 @@ export interface ActionErrorSnapshot {
   retry: (() => void) | null;
   /** 写入时一次算好的动作计划；pane 只消费，不再重复判断 kind。 */
   plan: ActionErrorRecoveryPlan;
+  /** 仅发送与 Plan 续跑错误绑定会话；切换时撤销对应的重试。 */
+  sessionId?: string;
 }
 let actionErrorSnapshot: ActionErrorSnapshot | null = null;
 export function getActionErrorSnapshot(): ActionErrorSnapshot | null {
@@ -788,11 +790,13 @@ export function useLocalWorkbenchController(active: boolean) {
   const [providerError, setProviderError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [actionError, setActionErrorState] = useState<string | null>(null);
+  const actionErrorRevisionRef = useRef(0);
   /**
    * 兼容页面的 string | null 调用；结构化信息与重入闭包只走模块级快照。
    * `retry` 只在安全可重入时传入——没有登记就不给「重试」按钮，不造假的下一步。
    */
-  function setActionError(next: string | ActionErrorInfo | null, retry?: (() => void) | null): void {
+  function setActionError(next: string | ActionErrorInfo | null, retry?: (() => void) | null, sessionId?: string): void {
+    actionErrorRevisionRef.current += 1;
     if (next == null) {
       actionErrorSnapshot = null;
       setActionErrorState(null);
@@ -803,6 +807,7 @@ export function useLocalWorkbenchController(active: boolean) {
         info,
         retry: retryFn,
         plan: planActionErrorRecovery(info, Boolean(retryFn)),
+        ...(sessionId ? { sessionId } : {}),
       };
       setActionErrorState(info.message);
     }
@@ -842,6 +847,9 @@ export function useLocalWorkbenchController(active: boolean) {
   // 事件回调不该随 selectedId 反复重挂：用 ref 读当前选中会话。
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selectedId;
+  const selectionRevisionRef = useRef(0);
+  // 只跟踪当前发送/可重试事务所用的草稿，不为历史会话保留额外状态。
+  const sentDraftRef = useRef<{ id: string; edited: boolean } | null>(null);
   /** setShowDeleted 后同 tick 的 bootstrap/toggle 必须按新值请求，不能等 React 重渲染。 */
   const showDeletedRef = useRef(showDeleted);
   showDeletedRef.current = showDeleted;
@@ -907,19 +915,33 @@ export function useLocalWorkbenchController(active: boolean) {
    */
   const setMessage = useCallback((value: string): void => {
     const next = typeof value === 'string' ? value : '';
+    const sentDraft = sentDraftRef.current;
+    if (sentDraft && sentDraft.id === selectedRef.current && next !== draftStore.get()) sentDraft.edited = true;
     draftStore.set(next);
     draftWriterRef.current?.schedule(WB_STORE.draft(selectedRef.current ?? ''), next);
   }, [draftStore]);
 
   const fileCtx = useWorkspaceFileContext(active, selectedId);
+  const fileCtxRef = useRef(fileCtx);
+  fileCtxRef.current = fileCtx;
+  // 用户操作同步失效，即使响应先于 React 提交新的 selectedPaths，也不清掉刚选的文件。
+  const fileSelectionRevisionRef = useRef(0);
+  function toggleComposerFile(path: string): void {
+    fileSelectionRevisionRef.current += 1;
+    fileCtx.toggleFile(path);
+  }
+  function removeComposerFile(path: string): void {
+    fileSelectionRevisionRef.current += 1;
+    fileCtx.removeFile(path);
+  }
   conversationFileBridge = {
     workspaceFiles: fileCtx.workspaceFiles,
     selectedPaths: fileCtx.selectedPaths,
     filesError: fileCtx.filesError,
     filesLoading: fileCtx.filesLoading,
     injectedContext: fileCtx.injectedContext,
-    toggleFile: fileCtx.toggleFile,
-    removeFile: fileCtx.removeFile,
+    toggleFile: toggleComposerFile,
+    removeFile: removeComposerFile,
     refreshFiles: () => { void fileCtx.refreshFiles(); },
   };
   const models = useMemo(() => enabledProviders(providers), [providers]);
@@ -956,7 +978,12 @@ export function useLocalWorkbenchController(active: boolean) {
     // 选中变化即作废所有在途 detail 回包。
     detailVersionRef.current += 1;
     // 切会话不携带上一会话的暂存附件；composer hook 经订阅同步清空 chip。
-    if (selectedRef.current !== id) clearStagedAttachments();
+    if (selectedRef.current !== id) {
+      selectionRevisionRef.current += 1;
+      if (actionErrorSnapshot?.sessionId) setActionError(null);
+      setDetailError(null);
+      clearStagedAttachments();
+    }
     // R33：切会话前把上一会话防抖中的最后一份草稿 flush 掉，再载入目标会话（不丢最后值）。
     draftWriterRef.current?.flush();
     selectedRef.current = id;
@@ -974,6 +1001,7 @@ export function useLocalWorkbenchController(active: boolean) {
   }
 
   async function loadDetail(id: string): Promise<void> {
+    if (selectedRef.current !== id) return;
     const version = ++detailVersionRef.current;
     setDetailError(null);
     try {
@@ -981,13 +1009,15 @@ export function useLocalWorkbenchController(active: boolean) {
       // 快速切换 A→B 时 A 的旧回包必须丢弃；事件/操作写入也会抬高版本号。
       if (version !== detailVersionRef.current || selectedRef.current !== id) return;
       writeDetail(session);
-      if (session) {
-        setSessions((prev) => mergeSessionIntoList(prev, session));
-        setEverHadSessions(true);
-        knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-        rememberEventSession(eventSessionsRef.current, session.id, session);
-        updateTerminalSessionCache(terminalSessionsRef.current, session);
+      if (session === null) {
+        setDetailError(lt('localWb4.notice.detailMissing'));
+        return;
       }
+      setSessions((prev) => mergeSessionIntoList(prev, session));
+      setEverHadSessions(true);
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
+      rememberEventSession(eventSessionsRef.current, session.id, session);
+      updateTerminalSessionCache(terminalSessionsRef.current, session);
     } catch (err) {
       if (version !== detailVersionRef.current || selectedRef.current !== id) return;
       writeDetail(null);
@@ -1112,6 +1142,8 @@ export function useLocalWorkbenchController(active: boolean) {
   async function bootstrap(): Promise<void> {
     const requestId = ++listRequestIdRef.current;
     const includeDeleted = showDeletedRef.current;
+    const selectionRevisionAtStart = selectionRevisionRef.current;
+    const detailVersionAtStart = detailVersionRef.current;
     setActionError(null);
     void loadExecConfig();
     void loadRecentWorkspaces(true);
@@ -1122,28 +1154,6 @@ export function useLocalWorkbenchController(active: boolean) {
     // 第一次 bootstrap 到这里就算完成；后续手动刷新/事件刷新都不再置 true。
     setBootstrapLoading(false);
     if (requestId !== listRequestIdRef.current) return;
-    let firstId: string | null = null;
-    let listedIds: string[] = [];
-    if (listResult.status === 'fulfilled') {
-      const items = sessionsWithEventBackfill(listResult.value, includeDeleted, eventSessionsRef.current);
-      setSessions(items);
-      setSessionsLoaded(true);
-      if (items.length > 0) setEverHadSessions(true);
-      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, items);
-      setListError(null);
-      firstId = items[0]?.id ?? null;
-      listedIds = items.map((item) => item.id);
-    } else {
-      setSessions([]);
-      setSessionsLoaded(false);
-      setListError(ipcErrorMessage(listResult.reason));
-    }
-    // 若 IPC 新建会话的事件先于本次 list 回来，保留自动选中的新会话，
-    // 不被稍旧的列表首项盖回。
-    const storedId = wbStoreRead(WB_STORE.selected);
-    const restoredId = listedIds.includes(storedId) ? storedId : null;
-    const preferredId = autoSelectedIdRef.current ?? restoredId ?? firstId;
-    choose(preferredId);
     if (providerResult.status === 'fulfilled') {
       const items = providerResult.value;
       setProviders(items);
@@ -1158,6 +1168,26 @@ export function useLocalWorkbenchController(active: boolean) {
       setModelState('');
       setProviderError(ipcErrorMessage(providerResult.reason));
     }
+    if (listResult.status === 'rejected') {
+      setSessions([]);
+      setSessionsLoaded(false);
+      setListError(ipcErrorMessage(listResult.reason));
+      // 拉取失败不等于确认没有会话：保留当前选择、详情和落盘 id，供下次恢复。
+      return;
+    }
+    const items = sessionsWithEventBackfill(listResult.value, includeDeleted, eventSessionsRef.current);
+    setSessions(items);
+    setSessionsLoaded(true);
+    if (items.length > 0) setEverHadSessions(true);
+    knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, items);
+    setListError(null);
+    // 人工选择（包括新会话页）和事件自动选择都同步推进 epoch，不让旧列表抢回详情。
+    if (selectionRevisionRef.current !== selectionRevisionAtStart) return;
+    const liveSelectedId = selectedRef.current;
+    // liveSelectedId 已从存储初始化，也已包含事件自动选择；不再重读可能写入失败的旧值。
+    const preferredId = items.some((item) => item.id === liveSelectedId) ? liveSelectedId : (items[0]?.id ?? null);
+    if (preferredId !== liveSelectedId) choose(preferredId);
+    else if (detailVersionRef.current !== detailVersionAtStart) return;
     if (preferredId) await loadDetail(preferredId);
     else writeDetail(null);
   }
@@ -1181,7 +1211,10 @@ export function useLocalWorkbenchController(active: boolean) {
         eventSessionsRef,
         choose,
         setSessions,
-        writeDetail,
+        (session) => {
+          if (session?.id === selectedRef.current) setDetailError(null);
+          writeDetail(session);
+        },
         setEverHadSessions,
         setDrawer,
         terminalSessionsRef,
@@ -1221,6 +1254,7 @@ export function useLocalWorkbenchController(active: boolean) {
     fn: () => Promise<LocalSession>,
     onSuccess: (session: LocalSession) => void,
     retry?: () => void,
+    onFailure?: (message: string) => void,
   ): Promise<boolean> {
     setActionError(null);
     setBusy(true);
@@ -1235,7 +1269,9 @@ export function useLocalWorkbenchController(active: boolean) {
       onSuccess(session);
       return true;
     } catch (err) {
-      fail(ipcErrorMessage(err) || fallback, action, retry);
+      const message = ipcErrorMessage(err) || fallback;
+      if (onFailure) onFailure(message);
+      else fail(message, action, retry);
       return false;
     } finally {
       busyRef.current = false;
@@ -1378,22 +1414,25 @@ export function useLocalWorkbenchController(active: boolean) {
   async function send(
     overrideText?: string,
     extraInjectedMessages: readonly string[] = [],
+    onFailure?: (message: string) => void,
   ): Promise<boolean> {
     const id = selectedId;
+    if (busy || busyRef.current || queueSendingId !== null || !id || selectedRef.current !== id) return false;
+    if (queueRuntimeRef.current?.isSending()) return false;
+    const currentFiles = fileCtxRef.current;
     const stagedAttachments = readStagedAttachments();
     // R33：草稿正文从外部 store 读取当前值（同步写，发送瞬间取到最新键入）。
     const message = draftStore.get();
     const text = typeof overrideText === 'string'
       ? resolveComposerText(overrideText, stagedAttachments)
       : resolveComposerText(message, stagedAttachments);
-    if (busy || queueSendingId !== null || !id || !text) return false;
-    if (queueRuntimeRef.current?.isSending()) return false;
+    if (!text) return false;
     // 附件正文 + 既有文件注入 + 调用方附加注入（计划正文）：去重保序、有界；
     // 附加注入（计划正文）预留槽位，base 再多也不会把计划挤掉。
     const injectedMessages = mergeInjectedMessages(
       [
         ...attachmentInjectedMessages(stagedAttachments),
-        ...buildInjectedMessages(fileCtx.selectedPaths),
+        ...buildInjectedMessages(currentFiles.selectedPaths),
       ],
       extraInjectedMessages,
     );
@@ -1408,25 +1447,92 @@ export function useLocalWorkbenchController(active: boolean) {
       clearStagedAttachments();
       return true;
     }
-    return await runAction(
-      t('localWb.error.sendFailed'),
-      'send',
-      () => api.sendMessage({ id, message: text, injectedMessages }),
-      (session) => {
-        writeDetail(session);
-        setMessage('');
-        fileCtx.clearSelection();
-        clearStagedAttachments();
+
+    const origin = selectionRevisionRef.current;
+    const fileRevision = fileSelectionRevisionRef.current;
+    const selectedPaths = currentFiles.selectedPaths;
+    const sentDraft = { id, edited: false };
+    sentDraftRef.current = sentDraft;
+    const draftKey = WB_STORE.draft(id);
+    // 同一重试始终使用原请求内容；仅发送成功才能消耗它所对应的 composer 输入。
+    async function dispatch(): Promise<boolean> {
+      if (selectedRef.current !== id || selectionRevisionRef.current !== origin
+        || busyRef.current || queueRuntimeRef.current?.isSending()) return false;
+      return await runAction(
+        t('localWb.error.sendFailed'),
+        'send',
+        () => api.sendMessage({ id: sentDraft.id, message: text, injectedMessages: [...injectedMessages] }),
+        (session) => {
+          const isCurrent = selectedRef.current === id;
+          const sameSelection = isCurrent && selectionRevisionRef.current === origin;
+          if (sameSelection) writeDetail(session);
+          if (typeof overrideText !== 'string' && message !== '' && sentDraftRef.current === sentDraft && !sentDraft.edited) {
+            if (isCurrent && draftStore.get() === message) setMessage('');
+            else if (!isCurrent && wbStoreRead(draftKey) === message) {
+              // choose 已 flush A；直接清 A，不提前 flush 当前会话仍在去抖的草稿。
+              wbStoreWrite(draftKey, '');
+            }
+          }
+          if (sentDraftRef.current === sentDraft) sentDraftRef.current = null;
+          if (!sameSelection) return;
+          if (fileSelectionRevisionRef.current === fileRevision && fileCtxRef.current.selectedPaths === selectedPaths) {
+            fileCtxRef.current.clearSelection();
+          }
+          if (readStagedAttachments() === stagedAttachments) clearStagedAttachments();
+        },
+        undefined,
+        (reason) => {
+          if (selectedRef.current !== id || selectionRevisionRef.current !== origin) return;
+          if (onFailure) onFailure(reason);
+          else setSessionActionError(sentDraft.id, classifyActionError(reason, 'send'), () => { void dispatch(); });
+        },
+      );
+    }
+    return dispatch();
+  }
+
+  function setSessionActionError(id: string, info: ActionErrorInfo, onRetry: () => void): void {
+    if (selectedRef.current !== id) return;
+    const retry = (): void => {
+      if (selectedRef.current !== id || busyRef.current || queueRuntimeRef.current?.isSending()
+        || actionErrorSnapshot?.retry !== retry) return;
+      setActionError(null);
+      onRetry();
+    };
+    setActionError(info, retry, id);
+  }
+
+  function planSendRecovery(
+    id: string,
+    origin: number,
+    reapprove: () => void,
+  ) {
+    let failure: { info: ActionErrorInfo; revision: number } | undefined;
+    const record = (message: string, action: ActionErrorAction): void => {
+      failure = { info: classifyActionError(message, action), revision: actionErrorRevisionRef.current };
+    };
+    return {
+      permissionFailed: (message: string) => record(message, 'unknown'),
+      send: (extraInjected: readonly string[]): Promise<boolean> => {
+        if (selectedRef.current !== id || selectionRevisionRef.current !== origin) return Promise.resolve(false);
+        return send(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected, (message) => record(message, 'send'));
       },
-      () => { void send(overrideText, extraInjectedMessages); },
-    );
+      report: (): void => {
+        const ownFailure = failure;
+        // 只发布本次批准产生的错误，且等回滚结束。其间的新操作/换会话优先。
+        if (!ownFailure || ownFailure.revision !== actionErrorRevisionRef.current
+          || selectionRevisionRef.current !== origin) return;
+        setSessionActionError(id, ownFailure.info, reapprove);
+      },
+    };
   }
 
   /** R24/R29/R31：批准 plan step 后切回 guarded，成功发送后才落已批准，并注入完整计划正文。 */
   async function approvePlan(): Promise<void> {
     const current = activeSession;
-    if (!current || current.permissionMode !== 'plan') return;
+    if (!current || selectedRef.current !== current.id || current.permissionMode !== 'plan') return;
     const id = current.id;
+    const origin = selectionRevisionRef.current;
     let storage: Storage | null = null;
     try {
       storage = typeof window === 'undefined' ? null : window.localStorage;
@@ -1453,11 +1559,12 @@ export function useLocalWorkbenchController(active: boolean) {
     if (!approvedStepId) return;
     const lockKey = `${id}:${approvedStepId}`;
     const extraInjected = approvedPlanInjected ? [approvedPlanInjected] : [];
+    const recovery = planSendRecovery(id, origin, () => { void approvePlan(); });
     const committed = await commitPlanApproval({
       inFlight: planApprovalInFlightRef.current,
       lockKey,
       setMode: async (mode) => {
-        if (mode === 'guarded') return setPermissionMode(mode);
+        if (mode === 'guarded') return setPermissionMode(mode, recovery.permissionFailed);
         // 发送失败回滚：此时闭包里的 activeSession 仍是旧值，直接走真实桥恢复。
         try {
           const restored = await api.setSessionPermissionMode(id, mode);
@@ -1470,13 +1577,10 @@ export function useLocalWorkbenchController(active: boolean) {
           return false;
         }
       },
-      send: () => send(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected),
+      send: () => recovery.send(extraInjected),
       markApproved: () => markPlanApproved(id, approvedStepId, planStorage),
     });
-    if (!committed && actionErrorSnapshot) {
-      // 失败后已回滚到 plan 模式：错误条的重试应重走整套批准，而不是直接 send。
-      setActionError(actionErrorSnapshot.info, () => { void approvePlan(); });
-    }
+    if (!committed) recovery.report();
   }
 
   /**
@@ -1485,8 +1589,9 @@ export function useLocalWorkbenchController(active: boolean) {
    */
   async function approveScopedPlan(payload: ScopedPlanApprovalInputPayload): Promise<void> {
     const current = activeSession;
-    if (!current || current.permissionMode !== 'plan') return;
+    if (!current || selectedRef.current !== current.id || current.permissionMode !== 'plan') return;
     const id = current.id;
+    const origin = selectionRevisionRef.current;
     let storage: Storage | null = null;
     try {
       storage = typeof window === 'undefined' ? null : window.localStorage;
@@ -1520,12 +1625,14 @@ export function useLocalWorkbenchController(active: boolean) {
 
     const lockKey = `${id}:${anchorStepId}`;
     const extraInjected = approvedPlanInjected ? [approvedPlanInjected] : [];
+    const recovery = planSendRecovery(id, origin, () => { void approveScopedPlan(payload); });
     const committed = await commitPlanApproval({
       inFlight: planApprovalInFlightRef.current,
       lockKey,
       setMode: async (mode) => {
         if (mode !== 'plan') {
           if (typeof api.hasApproveScopedPlanBridge === 'function' && api.hasApproveScopedPlanBridge()) {
+            setActionError(null);
             try {
               const approved = await api.approveScopedPlan({
                 sessionId: id,
@@ -1541,15 +1648,11 @@ export function useLocalWorkbenchController(active: boolean) {
               if (selectedRef.current === id) writeDetail(approved.session);
               return true;
             } catch (err) {
-              fail(
-                ipcErrorMessage(err) || '结构化计划审批失败',
-                'unknown',
-                () => { void approveScopedPlan(payload); },
-              );
+              recovery.permissionFailed(ipcErrorMessage(err) || '结构化计划审批失败');
               return false;
             }
           }
-          return setPermissionMode(payload.targetMode);
+          return setPermissionMode(payload.targetMode, recovery.permissionFailed);
         }
         try {
           const restored = await api.setSessionPermissionMode(id, mode);
@@ -1562,12 +1665,10 @@ export function useLocalWorkbenchController(active: boolean) {
           return false;
         }
       },
-      send: () => send(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected),
+      send: () => recovery.send(extraInjected),
       markApproved: () => markPlanApproved(id, anchorStepId, planStorage),
     });
-    if (!committed && actionErrorSnapshot) {
-      setActionError(actionErrorSnapshot.info, () => { void approveScopedPlan(payload); });
-    }
+    if (!committed) recovery.report();
   }
 
   async function cancel(): Promise<void> {
@@ -1665,11 +1766,11 @@ export function useLocalWorkbenchController(active: boolean) {
     setActionError(null);
     try {
       const result = await api.restoreSession(id);
-      if (!result.restored) throw new Error(t('localWb.error.deleteRejected'));
+      if (!result.restored) throw new Error(lt('localWb4.error.restoreNotApplied'));
       await bootstrap();
     } catch (err) {
       fail(
-        ipcErrorMessage(err) || t('localWb.error.deleteFailed'),
+        ipcErrorMessage(err) || lt('localWb4.error.restoreFailed'),
         'restore',
         () => { void restore(id); },
       );
@@ -1692,7 +1793,7 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  async function setPermissionMode(mode: SessionPermissionMode): Promise<boolean> {
+  async function setPermissionMode(mode: SessionPermissionMode, reportPlanFailure?: (message: string) => void): Promise<boolean> {
     const current = activeSession;
     if (!current) return false;
     const prevMode = current.permissionMode;
@@ -1729,11 +1830,10 @@ export function useLocalWorkbenchController(active: boolean) {
       if (cachedNow) {
         rememberEventSession(eventSessionsRef.current, targetId, { ...cachedNow, permissionMode: prevMode });
       }
-      fail(
-        ipcErrorMessage(err) || '切换会话权限模式失败',
-        'unknown',
-        () => { void setPermissionMode(mode); },
-      );
+      const message = ipcErrorMessage(err) || '切换会话权限模式失败';
+      // 仅两条 Plan 流程传入回调，由该事务在结束时按会话发布；独立切换权限的错误行为不变。
+      if (reportPlanFailure) reportPlanFailure(message);
+      else fail(message, 'unknown', () => { void setPermissionMode(mode); });
       return false;
     }
   }
@@ -1838,10 +1938,10 @@ export function useLocalWorkbenchController(active: boolean) {
         else writeDetail(null);
       }
     } catch (err) {
+      if (requestId !== listRequestIdRef.current) return;
       // 重试只重新拉列表（bootstrap 按当前 showDeletedRef），不再次翻转开关，避免状态回弹。
       fail(
-        ipcErrorMessage(err) || t('localWb.error.deleteFailed'),
-        'list',
+        ipcErrorMessage(err) || t('localWb.error.deleteFailed'), 'list',
         () => { void bootstrap(); },
       );
     }
@@ -1992,6 +2092,7 @@ export function useLocalWorkbenchController(active: boolean) {
     remove, restore, rename, setPermissionMode, setThoughtLevel, exportOne, exportAll, toggleShowDeleted, guideAction,
     pick, useRecentWorkspace, openConfig, selectSession, cancelSession,
     ...fileCtx,
+    toggleFile: toggleComposerFile, removeFile: removeComposerFile,
   };
 }
 
