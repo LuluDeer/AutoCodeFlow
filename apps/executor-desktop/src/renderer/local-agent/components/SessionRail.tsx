@@ -19,7 +19,8 @@ import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from '../../components/shell/ModeSwitch';
 import { useEmployeeAttentionBadge } from '../../components/shell/employee-attention';
 import {
-  NeedsYouPanel, decideNeedsYouViaBridge, readNeedsYouSeen, useAggregatedNeedsYouItems, writeNeedsYouSeen,
+  NeedsYouPanel, decideNeedsYouViaBridge, normalizeNeedsYouAggregation, readNeedsYouSeen,
+  useAggregatedNeedsYouItems, writeNeedsYouSeen,
   type NeedsYouItem,
 } from '../../components/needsYou';
 import ExecutorMetrics from './ExecutorMetrics';
@@ -965,11 +966,19 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     needsYouItems = [],
   } = props;
   // R16：待我处理从「仅当前会话」扩为全会话聚合（当前会话 + 其它等待审批的本地会话 + 中台待审批）。
-  const aggregatedNeedsYouItems = useAggregatedNeedsYouItems({
+  // R79：聚合结果带陈旧标记（对象）；旧桩/旧调用仍可能返回数组 → 两种形状都接。
+  const needsYouAggRaw = useAggregatedNeedsYouItems({
     items: needsYouItems,
     sessions,
     activeSessionId: selectedId,
   });
+  const needsYouAgg = typeof normalizeNeedsYouAggregation === 'function'
+    ? normalizeNeedsYouAggregation(needsYouAggRaw)
+    : (Array.isArray(needsYouAggRaw)
+      ? { items: needsYouAggRaw as NeedsYouItem[], stale: false, lastFetchedAt: null, lastError: null, refresh: () => {} }
+      : needsYouAggRaw);
+  const aggregatedNeedsYouItems = needsYouAgg.items;
+  const needsYouStale = needsYouAgg.stale === true;
   // 显式已读水位按「会话::item」持久化；打开/渲染面板本身绝不写水位。
   const [needsYouSeen, setNeedsYouSeen] = useState<string[]>(() => readNeedsYouSeen());
   const handleNeedsYouSeenChange = (next: string[]): void => {
@@ -1175,7 +1184,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onToggleStatus={c.state.toggleStatusChip}
         locale={r16Locale()}
       />
-      {aggregatedNeedsYouItems.length > 0 ? (
+      {aggregatedNeedsYouItems.length > 0 || needsYouStale ? (
         <div className="wb-rail-needs-you" data-testid="wb-rail-needs-you">
           <NeedsYouPanel
             items={aggregatedNeedsYouItems}
@@ -1183,6 +1192,8 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
             onSeenChange={handleNeedsYouSeenChange}
             onDecide={decideNeedsYouViaBridge}
             onOpenSession={(id) => c.core.handleSelect(id)}
+            stale={needsYouStale}
+            onRetry={needsYouAgg.refresh}
           />
         </div>
       ) : null}

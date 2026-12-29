@@ -1025,6 +1025,14 @@ export function isLocalAgentBridgeAvailable(): boolean {
   return required.every((name) => typeof api[name] === 'function');
 }
 
+/**
+ * R79：队列发送入口所需的最小桥能力 —— 只有 sendMessage 可用才算已连接。
+ * 缺桥 / 旧 preload 缺方法 ⇒ false（UI 显示未连接锁定态，不渲染可点的假发送按钮）。
+ */
+export function canSendViaLocalBridge(): boolean {
+  const api = bridge();
+  return typeof api?.sendMessage === 'function';
+}
 export type { IpcEnvelope };
 
 // ── 结果可用性：复制结论 / Markdown 报告下载 / 打开工作区目录 ────────────────

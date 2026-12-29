@@ -43,6 +43,10 @@ export interface ConversationMessageQueue {
   notice?: string | null;
   /** 当前会话是否暂停自动续跑（缺省 = 未暂停）。 */
   paused?: boolean;
+  /** R79：传输是否可用（false = 未连接锁定态，不渲染假发送按钮）。缺省 true 保持旧行为。 */
+  connected?: boolean;
+  /** R79：已送达但会话尚未回显确认的队列项（仍保留在队列，禁重复发送）。 */
+  awaitingConfirmIds?: readonly string[];
   onEdit: (itemId: string, text: string) => void;
   onRemove: (itemId: string) => void;
   onClear: () => void;
@@ -391,6 +395,27 @@ export function watchQueueStatus(
   return { watch: { sessionId: session.id, status: session.status }, shouldFlush };
 }
 
+/**
+ * R79：会话是否已回显这条用户消息（确认送达的判据）。
+ *  - true：steps 里存在与发送文本一致的 user 步骤（主进程 ack 正常会带回 appendUserStep）；
+ *  - false：steps 可用但没有这条回显 ⇒ 只是「已送达、待确认」；
+ *  - null：拿不到 steps（旧主进程 / 残缺载荷）⇒ 无证据不构成「待确认」，按已确认处理。
+ */
+export function sessionMessageEcho(session: unknown, text: string): boolean | null {
+  const rec = session as { steps?: unknown } | null | undefined;
+  const steps = rec?.steps;
+  if (!Array.isArray(steps)) return null;
+  const wanted = typeof text === 'string' ? text.trim() : '';
+  if (wanted === '') return null;
+  const clipped = wanted.slice(0, 300);
+  for (const raw of steps) {
+    const step = raw as { kind?: unknown; detail?: unknown; summary?: unknown } | null;
+    if (!step || step.kind !== 'user') continue;
+    if (typeof step.detail === 'string' && step.detail.trim() === wanted) return true;
+    if (typeof step.summary === 'string' && step.summary.trim() === clipped) return true;
+  }
+  return false;
+}
 export interface MessageQueueRuntimeDeps {
   initialState: MessageQueueState;
   /** 初始的每会话暂停标志（持久化读取）；缺省 = 全部未暂停。 */
@@ -409,6 +434,8 @@ export interface MessageQueueRuntimeDeps {
   onNoticeChange: (notice: string | null) => void;
   /** 暂停标志变化：写 localStorage + 刷新 React 状态。 */
   onPausedChange?: (state: MessageQueuePausedState) => void;
+  /** R79：待确认集合变化（controller 用来触发重渲染；集合本身从 getAwaitingConfirmIds 读）。 */
+  onAwaitingChange?: () => void;
   formatFull: (limit: number) => string;
   formatSendFailed: () => string;
   errorMessage: (error: unknown) => string;
@@ -429,7 +456,9 @@ export interface MessageQueueRuntime {
   setPaused(sessionId: string, paused: boolean): boolean;
   isPaused(sessionId: string): boolean;
   getPausedState(): MessageQueuePausedState;
-  observeStatus(session: Pick<LocalSession, 'id' | 'status'>): void;
+  observeStatus(session: Pick<LocalSession, 'id' | 'status'> & { steps?: unknown }): void;
+  /** R79：该会话当前「已送达待确认」的队列项 id（仅限仍在队列中的项）。 */
+  getAwaitingConfirmIds(sessionId: string): string[];
   resetForSession(sessionId: string | null): void;
   invalidate(): void;
   drainPending(): void;
@@ -440,6 +469,41 @@ export interface MessageQueueRuntime {
  * 队列运行时：把「状态转移 → 自动出队 → 单飞请求 → 成功出队/失败保留」收在一处，
  * 由 controller 用 ref 持有（回调每次渲染不变，读 ref 取最新选中会话 / busy）。
  */
+/** R79：待确认集合（sessionId → itemId → 送达时刻）。独立闭包，避免撑大运行时函数体。 */
+function createAwaitingBook(now: () => number, onChange: () => void) {
+  const book = new Map<string, Map<string, number>>();
+  const ttlMs = 120_000;
+  const clearItem = (sessionId: string, itemId: string): void => {
+    const set = book.get(sessionId);
+    if (!set || !set.delete(itemId)) return;
+    if (set.size === 0) book.delete(sessionId);
+    onChange();
+  };
+  return {
+    mark(sessionId: string, itemId: string): void {
+      let set = book.get(sessionId);
+      if (!set) { set = new Map(); book.set(sessionId, set); }
+      set.set(itemId, now());
+      onChange();
+    },
+    clearItem,
+    clearSession(sessionId: string): void {
+      if (book.delete(sessionId)) onChange();
+    },
+    /** 待确认 + 有界：超时未获回显则放回普通队列（可再次发送），不把条目永久钉死。 */
+    isAwaiting(sessionId: string, itemId: string): boolean {
+      const since = book.get(sessionId)?.get(itemId);
+      if (since === undefined) return false;
+      if (now() - since > ttlMs) { clearItem(sessionId, itemId); return false; }
+      return true;
+    },
+    ids(sessionId: string): string[] {
+      const set = book.get(sessionId);
+      return set ? [...set.keys()] : [];
+    },
+  };
+}
+
 export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): MessageQueueRuntime {
   let state = deps.initialState;
   let pausedState: MessageQueuePausedState = deps.initialPausedState ?? {};
@@ -447,6 +511,11 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
   let epoch = 0;
   let pendingAutoSessionId: string | null = null;
   let flight: { epoch: number; sessionId: string; itemId: string } | null = null;
+  /** R79：待确认集合（sessionId → itemId → 送达时刻）；独立闭包，避免撑大运行时函数体。 */
+  const awaiting = createAwaitingBook(
+    () => (deps.now ? deps.now() : Date.now()),
+    () => { deps.onAwaitingChange?.(); },
+  );
 
   const commit = (next: MessageQueueState): void => {
     if (next === state) return;
@@ -466,9 +535,12 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (flight || deps.isBusy()) return;
     // 暂停只挂起自动续跑：待续跑标记保留，恢复后（setPaused(false)）再 drain。
     if (isSessionPaused(pausedState, sessionId)) return;
+    if (deps.getSelectedSessionId() !== sessionId) { pendingAutoSessionId = null; return; }
+    const queue = queueForSession(state, sessionId);
+    if (queue.length === 0) { pendingAutoSessionId = null; return; }
+    // R79：队首已送达待确认 ⇒ 保持挂起，等回显确认后再续（不重复发送）。
+    if (awaiting.isAwaiting(sessionId, queue[0].id)) return;
     pendingAutoSessionId = null;
-    if (deps.getSelectedSessionId() !== sessionId) return;
-    if (queueForSession(state, sessionId).length === 0) return;
     void sendHead(sessionId);
   }
 
@@ -477,6 +549,7 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (deps.getSelectedSessionId() !== sessionId) return;
     const head = queueForSession(state, sessionId)[0];
     if (!head) return;
+    if (awaiting.isAwaiting(sessionId, head.id)) return;
     const request = { epoch, sessionId, itemId: head.id };
     flight = request;
     deps.onSendingChange(head.id);
@@ -492,8 +565,15 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
       if (!isCurrent(request)) return;
       flight = null;
       deps.onSendingChange(null);
-      commit(dequeueMessage(state, sessionId, head.id).state);
-      deps.onSession(session);
+      if (sessionMessageEcho(session, head.text) === false) {
+        // R79：ack 已回但会话尚未回显确认 —— 留在队列并禁止重复发送，等下一次详情回显确认。
+        awaiting.mark(sessionId, head.id);
+        deps.onSession(session);
+      } else {
+        awaiting.clearItem(sessionId, head.id);
+        commit(dequeueMessage(state, sessionId, head.id).state);
+        deps.onSession(session);
+      }
     } catch (error) {
       if (!isCurrent(request)) return;
       flight = null;
@@ -510,8 +590,27 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     }
   }
 
-  function observeStatus(session: Pick<LocalSession, 'id' | 'status'>): void {
+  function observeStatus(session: Pick<LocalSession, 'id' | 'status'> & { steps?: unknown }): void {
     if (deps.getSelectedSessionId() !== session.id) return;
+    // R79：待确认项在会话回显后确认出队；仍挂起的自动续跑随后继续。
+    const awaitingIds = awaiting.ids(session.id);
+    if (awaitingIds.length > 0) {
+      const queued = queueForSession(state, session.id);
+      const confirmed: string[] = [];
+      for (const itemId of awaitingIds) {
+        const item = queued.find((entry) => entry.id === itemId);
+        if (item && sessionMessageEcho(session, item.text) === true) confirmed.push(itemId);
+      }
+      if (confirmed.length > 0) {
+        let nextState = state;
+        for (const itemId of confirmed) {
+          awaiting.clearItem(session.id, itemId);
+          nextState = dequeueMessage(nextState, session.id, itemId).state;
+        }
+        commit(nextState);
+        if (pendingAutoSessionId === session.id) drainPending();
+      }
+    }
     const result = watchQueueStatus(watch, session);
     watch = result.watch;
     // 待续跑只对「已 succeeded」有效：会话重新活跃 / 失败 / 取消时清掉旧标记。
@@ -529,6 +628,7 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (deps.getSelectedSessionId() !== sessionId) return;
     const head = queueForSession(state, sessionId)[0];
     if (!head || head.id !== itemId) return;
+    if (awaiting.isAwaiting(sessionId, head.id)) return;
     // 手动发送也是用户对「待续跑」的显式消费，避免恢复时再补发一条。
     if (pendingAutoSessionId === sessionId) pendingAutoSessionId = null;
     void sendHead(sessionId);
@@ -588,6 +688,8 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     const result = editMessage(state, sessionId, itemId, text);
     if (!result.changed) return false;
     deps.onErrorChange(null);
+    // R79：改了正文就不再是「已送达待确认」的那条 —— 放回普通队列。
+    awaiting.clearItem(sessionId, itemId);
     commit(result.state);
     return true;
   }
@@ -605,6 +707,7 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     const result = removeMessage(state, sessionId, itemId);
     if (!result.removed) return false;
     deps.onNoticeChange(null);
+    awaiting.clearItem(sessionId, itemId);
     commit(result.state);
     return true;
   }
@@ -614,6 +717,7 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (!result.cleared) return false;
     deps.onNoticeChange(null);
     deps.onErrorChange(null);
+    awaiting.clearSession(sessionId);
     commit(result.state);
     return true;
   }
@@ -627,6 +731,7 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (flight?.sessionId === sessionId) invalidate();
     if (pendingAutoSessionId === sessionId) pendingAutoSessionId = null;
     if (watch.sessionId === sessionId) watch = resetQueueStatusWatch(null);
+    awaiting.clearSession(sessionId);
     if (nextQueue !== state) commit(nextQueue);
     if (nextPaused !== pausedState) {
       pausedState = nextPaused;
@@ -668,6 +773,7 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     isPaused,
     getPausedState: () => ({ ...pausedState }),
     observeStatus,
+    getAwaitingConfirmIds: (sessionId) => awaiting.ids(sessionId).filter((id) => queueForSession(state, sessionId).some((item) => item.id === id)),
     resetForSession,
     invalidate,
     drainPending,

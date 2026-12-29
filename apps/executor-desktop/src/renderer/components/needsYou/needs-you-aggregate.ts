@@ -212,3 +212,45 @@ export function pendingPeerSessionIds(
   }
   return out;
 }
+
+/**
+ * R79：聚合结果 + 陈旧标记。
+ * `stale` 只在「至少一个来源最近一次读失败」时为 true —— 此时 items 是上次已知值，
+ * 不是实时值；UI 必须显式说明，不能把它当新鲜数据展示。
+ */
+export interface NeedsYouAggregationResult {
+  items: NeedsYouItem[];
+  stale: boolean;
+  lastFetchedAt: number | null;
+  lastError: string | null;
+  refresh: () => void;
+}
+
+/**
+ * 兼容两种形状：新 hook 返回对象；旧桩/旧调用可能仍返回数组。
+ * 保守口径：缺字段 ≠ 新鲜 —— `stale` 只在显式 true 时成立，`lastFetchedAt` 只在有限数字时成立；
+ * `refresh` 缺省为 noop（不伪造一次成功读取）。
+ */
+export function normalizeNeedsYouAggregation(raw: unknown): NeedsYouAggregationResult {
+  if (Array.isArray(raw)) {
+    return {
+      items: raw as NeedsYouItem[],
+      stale: false,
+      lastFetchedAt: null,
+      lastError: null,
+      refresh: () => {},
+    };
+  }
+  const rec = asRecord(raw);
+  const items = Array.isArray(rec?.items) ? (rec.items as NeedsYouItem[]) : [];
+  const fetchedAt = rec?.lastFetchedAt;
+  const error = rec?.lastError;
+  return {
+    items,
+    stale: rec?.stale === true,
+    lastFetchedAt: typeof fetchedAt === 'number' && Number.isFinite(fetchedAt) ? fetchedAt : null,
+    lastError: typeof error === 'string' && error.trim() !== '' ? error : null,
+    refresh: typeof rec?.refresh === 'function' ? (rec.refresh as () => void) : () => {},
+  };
+}
+

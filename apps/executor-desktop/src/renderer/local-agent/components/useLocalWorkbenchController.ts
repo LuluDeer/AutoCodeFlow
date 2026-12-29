@@ -824,6 +824,8 @@ export function useLocalWorkbenchController(active: boolean) {
   /** D13：按会话隔离的消息队列（localStorage 持久化）；发送中的项 / 错误 / 上限提示。 */
   const [queueState, setQueueState] = useState<MessageQueueState>(() => loadMessageQueue());
   const [queueSendingId, setQueueSendingId] = useState<string | null>(null);
+  /** R79：待确认集合变化只用来触发重渲染；集合本身每次从运行时读取（单一事实源）。 */
+  const [, setQueueAwaitRevision] = useState(0);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
   /** D13：每会话「暂停自动续跑」标志（localStorage 持久化）。 */
@@ -893,6 +895,7 @@ export function useLocalWorkbenchController(active: boolean) {
       onClearActionError: () => { setActionError(null); },
       onStateChange: (next) => { setQueueState(next); saveMessageQueue(next); },
       onSendingChange: (itemId) => { setQueueSendingId(itemId); },
+      onAwaitingChange: () => { setQueueAwaitRevision((revision) => revision + 1); },
       onErrorChange: (next) => { setQueueError(next); },
       onNoticeChange: (next) => { setQueueNotice(next); },
       onPausedChange: (next) => { setQueuePausedState(next); saveMessageQueuePaused(next); },
@@ -2032,6 +2035,16 @@ export function useLocalWorkbenchController(active: boolean) {
     runtime.setPaused(id, !runtime.isPaused(id));
   }
 
+  /** R79：队列发送入口的传输真值 —— 本地桥必须有 sendMessage；中继模型另需中台就绪。 */
+  const bridgeSendable = typeof api.canSendViaLocalBridge === 'function'
+    ? api.canSendViaLocalBridge()
+    : true; // 旧桩/旧 API 模块无该导出：保持旧行为（生产路径恒有该函数）
+  const queueConnected = bridgeSendable
+    && (!isRelaySelectionModel(activeSession?.model ?? model) || fileCtx.relayReady);
+  /** R79：已送达但会话尚未回显确认的队列项（仍在队列中，禁重复发送）。 */
+  const queueAwaitingIds = activeSession && typeof queueRuntimeRef.current?.getAwaitingConfirmIds === 'function'
+    ? queueRuntimeRef.current.getAwaitingConfirmIds(activeSession.id)
+    : [];
   const messageQueue: ConversationMessageQueue | null = activeSession
     ? {
       items: queueForSession(queueState, activeSession.id),
@@ -2039,6 +2052,8 @@ export function useLocalWorkbenchController(active: boolean) {
       error: queueError,
       notice: queueNotice,
       paused: isSessionPaused(queuePausedState, activeSession.id),
+      connected: queueConnected,
+      awaitingConfirmIds: queueAwaitingIds,
       onEdit: queueEdit,
       onRemove: queueRemove,
       onClear: queueClear,

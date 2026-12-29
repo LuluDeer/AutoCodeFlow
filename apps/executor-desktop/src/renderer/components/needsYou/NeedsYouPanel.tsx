@@ -50,6 +50,10 @@ export interface NeedsYouPanelProps {
   onOpenSession?: (sessionId: string) => void;
   /** 列表是否展开（缺省展开）；打开本身绝不标记已读。 */
   open?: boolean;
+  /** R79：聚合来源最近一次读失败 ⇒ 显示「可能已过期」，不把旧值冒充实时。 */
+  stale?: boolean;
+  /** R79：陈旧提示条上的「重试」（重新读取各来源）。 */
+  onRetry?: () => void;
   className?: string;
 }
 
@@ -85,6 +89,8 @@ export function NeedsYouPanel({
   onDecide,
   onOpenSession,
   open = true,
+  stale = false,
+  onRetry,
   className,
 }: NeedsYouPanelProps): React.JSX.Element {
   const [localSeen, setLocalSeen] = useState<string[]>(() => [...(seenIds ?? [])]);
@@ -318,6 +324,21 @@ export function NeedsYouPanel({
           {needsYouT('needsYou.markAllRead')}
         </button>
       </header>
+      {stale ? (
+        <div className="wb-needs-you__stale" role="status" data-testid="needs-you-stale">
+          <span className="wb-needs-you__stale-text">{needsYouT('needsYou.stale')}</span>
+          {onRetry ? (
+            <button
+              type="button"
+              className="wb-needs-you__btn"
+              data-testid="needs-you-stale-retry"
+              onClick={() => onRetry()}
+            >
+              {needsYouT('needsYou.staleRetry')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {open ? (
         groups.length === 0 ? (
           <p className="wb-needs-you__empty" data-testid="needs-you-empty">{needsYouT('needsYou.empty')}</p>

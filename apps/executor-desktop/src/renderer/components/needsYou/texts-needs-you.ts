@@ -35,6 +35,8 @@ const ZH = {
   'needsYou.sessionFallback': '未命名会话',
   'needsYou.employeeFallback': '未归属员工',
   'needsYou.localProjection': '仅本地显示',
+  'needsYou.stale': '可能已过期（最近一次读取失败，显示上次已知）',
+  'needsYou.staleRetry': '重试',
 } satisfies Record<string, TextEntry>;
 
 const EN: Record<keyof typeof ZH, TextEntry> = {
@@ -66,6 +68,8 @@ const EN: Record<keyof typeof ZH, TextEntry> = {
   'needsYou.sessionFallback': 'Untitled session',
   'needsYou.employeeFallback': 'Unassigned employee',
   'needsYou.localProjection': 'Local view only',
+  'needsYou.stale': 'May be stale (last read failed; showing last known)',
+  'needsYou.staleRetry': 'Retry',
 };
 
 export type NeedsYouTextKey = keyof typeof ZH;

@@ -41,6 +41,9 @@ const q = loadTs(resolve(here, 'conversation', 'message-queue.ts'), {
   '../view-model': vm,
 });
 
+/** R79：真主进程 ack 带回 user 回显；测试替身按同一契约回显。 */
+const userEcho = (message) => ({ seq: 1, stepId: 'user-echo', kind: 'user', summary: String(message).slice(0, 300), detail: message, timestamp: '2026-01-01T00:00:00.000Z' });
+
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
   return {
@@ -182,6 +185,7 @@ function makeRuntime({
   initialPausedState = {},
   sendMessage,
   responseStatus = 'running',
+  now = () => 1000,
 } = {}) {
   const calls = [];
   const sessions = [];
@@ -201,7 +205,8 @@ function makeRuntime({
     isBusy: () => busy,
     sendMessage: sendMessage ?? (async (input) => {
       calls.push(input);
-      return { id: input.id, status: responseStatus, steps: [], approvals: [] };
+      // R79：真主进程 ack 会带回 appendUserStep 的 user 回显；默认替身按同一契约回显。
+      return { id: input.id, status: responseStatus, steps: [{ seq: 1, stepId: 'user-echo', kind: 'user', summary: input.message.slice(0, 300), detail: input.message, timestamp: '2026-01-01T00:00:00.000Z' }], approvals: [] };
     }),
     onSession: (session) => { sessions.push(session); runtime.observeStatus(session); },
     onSendError: (message, retry) => { errors.push({ message, retry }); },
@@ -214,7 +219,7 @@ function makeRuntime({
     formatFull: (limit) => `full:${limit}`,
     formatSendFailed: () => 'send failed',
     errorMessage: (error) => (error instanceof Error ? error.message : String(error)),
-    now: () => 1000,
+    now,
     makeId: () => `id-${++idSeq}`,
   };
   runtime = q.createMessageQueueRuntime(deps);
@@ -280,7 +285,7 @@ function makeRuntime({
     sendMessage: async (input) => {
       h.calls.push(input);
       if (first) { first = false; throw new Error('boom'); }
-      return { id: input.id, status: 'running', steps: [], approvals: [] };
+      return { id: input.id, status: 'running', steps: [userEcho(input.message)], approvals: [] };
     },
   });
   h.runtime.enqueue('s1', 'retry-me', ['ctx']);
@@ -318,7 +323,7 @@ function makeRuntime({
   h.runtime.observeStatus({ id: 's1', status: 'succeeded' });
   h.runtime.sendNow('s1', q.queueForSession(h.runtime.getState(), 's1')[0].id);
   assert.equal(h.calls.length, 1, '在途时不得并发第二次');
-  resolveSend({ id: 's1', status: 'succeeded', steps: [], approvals: [] });
+  resolveSend({ id: 's1', status: 'succeeded', steps: [userEcho('a')], approvals: [] });
   await tick();
   assert.equal(h.calls.length, 1, '回包 succeeded 不连发下一条');
   assert.deepEqual(q.queueForSession(h.runtime.getState(), 's1').map((i) => i.text), ['b']);
@@ -331,7 +336,7 @@ function makeRuntime({
     sendMessage: (input) => {
       h.calls.push(input);
       if (input.id === 's1') return new Promise((done) => { resolveA = done; });
-      return Promise.resolve({ id: input.id, status: 'running', steps: [], approvals: [] });
+      return Promise.resolve({ id: input.id, status: 'running', steps: [userEcho(input.message)], approvals: [] });
     },
   });
   h.runtime.enqueue('s1', 'A 的消息');
@@ -341,7 +346,7 @@ function makeRuntime({
   assert.equal(h.calls.length, 1);
   h.setSelected('s2');
   h.runtime.resetForSession('s2');
-  resolveA({ id: 's1', status: 'running', steps: [], approvals: [] });
+  resolveA({ id: 's1', status: 'running', steps: [userEcho("A 的消息")], approvals: [] });
   await tick();
   assert.equal(h.sessions.length, 0, 'A 的过期回包不得写 detail');
   assert.equal(q.queueForSession(h.runtime.getState(), 's1').length, 1, 'A 的过期回包不得出队');
@@ -408,7 +413,7 @@ function makeRuntime({
   h2.runtime.sendNow('s1', firstId);
   assert.equal(h2.runtime.isSending(), true);
   assert.equal(h2.runtime.move('s1', secondId, -1), false, '发送中不可重排');
-  resolveSend({ id: 's1', status: 'running', steps: [], approvals: [] });
+  resolveSend({ id: 's1', status: 'running', steps: [userEcho("first")], approvals: [] });
   await tick();
   h2.setBusy(true);
   assert.equal(h2.runtime.move('s1', q.queueForSession(h2.runtime.getState(), 's1')[0].id, 1), false, 'busy 时不可重排');
@@ -547,7 +552,7 @@ function makeRuntime({
   assert.equal(h.calls.length, 1);
   assert.equal(h.runtime.setPaused('s1', true), false, '发送中不允许暂停切换');
   assert.equal(h.runtime.isPaused('s1'), false, '在途期间暂停标志不变');
-  resolveSend({ id: 's1', status: 'running', steps: [], approvals: [] });
+  resolveSend({ id: 's1', status: 'running', steps: [userEcho("f1")], approvals: [] });
   await tick();
   assert.equal(h.runtime.setPaused('s1', true), true, '在途结束后可暂停');
   h.runtime.observeStatus({ id: 's1', status: 'running' });
@@ -588,6 +593,34 @@ function makeRuntime({
   assert.equal(h.calls.length, 2, '切回并恢复后新的转移正常自动续跑');
   await tick();
   assert.equal(q.queueForSession(h.runtime.getState(), 's1').length, 0);
+}
+
+// ④-13 R79：ack 无回显 → 待确认留队禁重发；回显后确认出队；超时放回普通队列
+{
+  const calls = [];
+  const h = makeRuntime({ sendMessage: async (input) => { calls.push(input); return { id: input.id, status: 'running', steps: [], approvals: [] }; } });
+  h.runtime.enqueue('s1', 'q1'); h.runtime.enqueue('s1', 'q2');
+  h.runtime.observeStatus({ id: 's1', status: 'running' }); h.runtime.observeStatus({ id: 's1', status: 'succeeded' });
+  await tick();
+  assert.equal(calls.length, 1, '发出一次');
+  assert.deepEqual(q.queueForSession(h.runtime.getState(), 's1').map((i) => i.text), ['q1', 'q2'], '无回显不确认出队');
+  assert.deepEqual(h.runtime.getAwaitingConfirmIds('s1'), ['id-1'], '待确认集合 = 已送达未确认项');
+  h.runtime.sendNow('s1', 'id-1'); h.runtime.observeStatus({ id: 's1', status: 'succeeded' }); await tick();
+  assert.equal(calls.length, 1, '待确认项不被重复发送（自动/手动都拦）');
+  h.runtime.observeStatus({ id: 's1', status: 'succeeded', steps: [{ kind: 'user', detail: 'q1', summary: 'q1' }] });
+  assert.deepEqual(q.queueForSession(h.runtime.getState(), 's1').map((i) => i.text), ['q2'], '回显后确认出队');
+  assert.deepEqual(h.runtime.getAwaitingConfirmIds('s1'), [], '确认后待确认清空');
+}
+{
+  let nowMs = 1000;
+  const calls = [];
+  const h = makeRuntime({ now: () => nowMs, sendMessage: async (input) => { calls.push(input); return { id: input.id, status: 'running', steps: [], approvals: [] }; } });
+  h.runtime.enqueue('s1', 'q1');
+  h.runtime.observeStatus({ id: 's1', status: 'running' }); h.runtime.observeStatus({ id: 's1', status: 'succeeded' });
+  await tick();
+  assert.deepEqual(h.runtime.getAwaitingConfirmIds('s1'), ['id-1'], '先进入待确认');
+  nowMs += 121_000; h.runtime.sendNow('s1', 'id-1'); await tick();
+  assert.equal(calls.length, 2, '超时后允许再发（不永久钉死）');
 }
 
 // ⑤ 文案 zh/en 成对
@@ -881,6 +914,10 @@ function makeRuntime({
     'messageQueue.paused 接线',
   );
   assert.ok(controllerSrc.includes('onTogglePause: queueTogglePause'), 'messageQueue.onTogglePause 接线');
+  assert.ok(controllerSrc.includes('canSendViaLocalBridge()') && controllerSrc.includes('connected: queueConnected')
+    && controllerSrc.includes('awaitingConfirmIds: queueAwaitingIds') && controllerSrc.includes('getAwaitingConfirmIds(activeSession.id)')
+    && controllerSrc.includes('onAwaitingChange:'), 'R79 队列 connected / awaiting 接线');
+  assert.ok(readFileSync(resolve(here, 'api.ts'), 'utf8').includes('export function canSendViaLocalBridge'), 'R79 canSendViaLocalBridge 导出');
   assert.ok(controllerSrc.includes('onMove: queueMove'), 'messageQueue.onMove 接线');
   assert.ok(
     controllerSrc.includes('runtime.setPaused(id, !runtime.isPaused(id))'),

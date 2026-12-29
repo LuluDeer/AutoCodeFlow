@@ -423,9 +423,11 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
     await flush();
     await flush();
     const got = call();
-    eq(got.map((i) => i.id).sort(), ['l1', 'p1'], 'hook 合并其它等待会话与中台待审批');
-    const p1 = got.find((i) => i.id === 'p1');
-    const l1 = got.find((i) => i.id === 'l1');
+    eq(got.items.map((i) => i.id).sort(), ['l1', 'p1'], 'hook 合并其它等待会话与中台待审批');
+    eq(got.stale, false, '来源都成功 ⇒ stale=false');
+    eq(typeof got.refresh, 'function', '暴露 refresh（手动重读）');
+    const p1 = got.items.find((i) => i.id === 'p1');
+    const l1 = got.items.find((i) => i.id === 'l1');
     eq(p1.seenKey, 's9::p1', '中台项 seenKey 按会话派生');
     eq(l1.sessionLabel, '等待会话', '本地会话详情项取会话列表标签');
     eq(l1.seenKey, 's2::l1', '本地项 seenKey 按会话派生');
@@ -434,6 +436,109 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
     if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
     if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
   }
+}
+
+// ── R79：来源读失败 ⇒ stale=true + 保留上次已知 + refresh 恢复 ──────────────
+{
+  const aggregate = load('needs-you-aggregate.ts', { './needs-you-model': model });
+  const hookSlots = [];
+  let hookCursor = 0;
+  const hookEffects = [];
+  const hookReact = {
+    useState(initial) {
+      const i = hookCursor++;
+      if (!(i in hookSlots)) hookSlots[i] = typeof initial === 'function' ? initial() : initial;
+      return [hookSlots[i], (next) => { hookSlots[i] = typeof next === 'function' ? next(hookSlots[i]) : next; }];
+    },
+    useMemo(fn) { return fn(); },
+    useEffect(fn) { hookEffects.push(fn); },
+  };
+  const hookMod = load('use-needs-you-aggregation.ts', {
+    react: hookReact, './needs-you-aggregate': aggregate, './needs-you-model': model,
+  });
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const cleanups = [];
+  try {
+    globalThis.document = { hidden: false };
+    let healthy = true;
+    globalThis.window = { electronAPI: {
+      acfConsole: { listPendingApprovals: async () => (healthy
+        ? { ok: true, data: { items: [
+          { approvalKey: 'p1', sessionId: 's9', sessionTitle: null, toolName: 'shell', createdAt: at(3) },
+        ] } }
+        : { ok: false, error: 'ECONNREFUSED' }) },
+      getSession: async (id) => ({ ok: true, data: { id, title: '等待会话', approvals: [] } }),
+    } };
+    const call = () => {
+      hookCursor = 0;
+      return hookMod.useAggregatedNeedsYouItems({ items: [], sessions: [
+        { id: 's1', title: '当前会话', status: 'idle' },
+        { id: 's2', title: '等待会话', status: 'waiting_approval' },
+      ], activeSessionId: 's1', pollMs: 1_000_000 });
+    };
+    const runEffects = () => {
+      for (const fn of hookEffects.splice(0)) { const cleanup = fn(); if (typeof cleanup === 'function') cleanups.push(cleanup); }
+    };
+    call(); runEffects();
+    await flush(); await flush();
+    let got = call();
+    eq(got.stale, false, '首次成功 ⇒ 不陈旧');
+    eq(got.items.map((i) => i.id), ['p1'], '成功读到中台待审批');
+    ok(typeof got.lastFetchedAt === 'number', '成功读取记录时刻');
+    ok(got.lastError === null, '无失败 ⇒ lastError=null');
+    healthy = false;
+    got.refresh();
+    call(); runEffects();
+    await flush(); await flush();
+    got = call();
+    eq(got.stale, true, '来源读失败 ⇒ stale=true');
+    eq(got.items.map((i) => i.id), ['p1'], '失败保留上次已知（不伪造也不清空）');
+    ok(typeof got.lastError === 'string' && got.lastError.includes('ECONNREFUSED'), '失败原因保留给 UI');
+    healthy = true;
+    call(); runEffects();
+    await flush(); await flush();
+    got = call();
+    eq(got.stale, false, '恢复成功后 stale 归 false');
+    eq(got.lastError, null, '恢复成功后错误清空');
+  } finally {
+    for (const cleanup of cleanups) cleanup();
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  }
+}
+
+// ── R79：聚合结果归一（旧数组桩兼容 + 缺字段不冒充新鲜） ────────────────────
+{
+  const aggregate = load('needs-you-aggregate.ts', { './needs-you-model': model });
+  const legacy = aggregate.normalizeNeedsYouAggregation([item({ id: 'x1' })]);
+  eq(legacy.items.map((i) => i.id), ['x1'], '旧数组桩当 items 接住');
+  eq(legacy.stale, false, '旧数组桩不造陈旧');
+  const bare = aggregate.normalizeNeedsYouAggregation({});
+  eq(bare.items, [], '缺 items ⇒ 空数组');
+  eq(bare.stale, false, '缺 stale 字段 ⇒ 不当成陈旧');
+  eq(bare.lastFetchedAt, null, '缺 lastFetchedAt ⇒ null 不冒充时间');
+  eq(typeof bare.refresh, 'function', '缺 refresh ⇒ noop 不伪造成功读取');
+  const stale = aggregate.normalizeNeedsYouAggregation({ items: [], stale: true, lastError: 'boom', lastFetchedAt: 123 });
+  eq(stale.stale, true, '显式 stale 保留');
+  eq(stale.lastError, 'boom', '错误原因保留');
+  eq(stale.lastFetchedAt, 123, '读取时刻保留');
+}
+
+// ── R79：面板陈旧提示条（stale + 重试） ─────────────────────────────────────
+{
+  slots.length = 0;
+  let retried = 0;
+  const staleTree = renderPanel({ items: [item()], stale: true, onRetry: () => { retried += 1; } });
+  eq(byTestId(staleTree, 'needs-you-stale').length, 1, '陈旧 ⇒ 显示提示条');
+  const retry = byTestId(staleTree, 'needs-you-stale-retry')[0];
+  ok(Boolean(retry), '陈旧提示条带重试按钮');
+  retry.props.onClick();
+  eq(retried, 1, '重试按钮走 onRetry');
+  const freshTree = renderPanel({ items: [item()], stale: false });
+  eq(byTestId(freshTree, 'needs-you-stale').length, 0, '不陈旧不显示提示条');
+  const noRetryTree = renderPanel({ items: [item()], stale: true });
+  eq(byTestId(noRetryTree, 'needs-you-stale-retry').length, 0, '没有 onRetry 不渲染假重试按钮');
 }
 
 // ── 样式守卫：零裸 hex + 消费新令牌 ─────────────────────────────────────────
