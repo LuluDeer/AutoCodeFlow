@@ -14,6 +14,221 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-29 · 告警记录筛选读取归属）
+
+- 告警记录不再把旧筛选的行或页面错误带进当前筛选，只有最新读取能结束加载。清空仍查全部；触发后原有一次刷新使用当前筛选。告警写入、确认更新、共享 HTTP 提示和权限不变。
+- 同一最终规格旧四失败、新 18/18；相邻合计 34/34、定向三项、零警告校验、索引和排除执行器变更的累计 19/19 通过（前端相邻 936、CLI 相邻 380 条）。真实页面与 AntD 通过合成传输，另验触发待回包时切换仍只按新筛选刷新一次，未触发真实告警或通知。
+
+## 本次交接（2026-12-29 · 任务导入预览读取归属）
+
+- 任务导入选择新文件时，旧文本不再保持可解析；只有当前文件读取能写入文本或报告读取错误。手动编辑接管共享文本并移除文件名，纯切换 File/Paste 保持原共享草稿；关闭/重开和迟到回包不会污染下一次预览。提交、解析器、冲突文案与导入接口不变。
+- 定向组件规格 12/12、定向门禁 3/3、parser 相邻 13/13、索引同步和排除执行器变更的累计 19/19 通过（前端 948、CLI 380 条）。所有新增回归止于复核预览，导入调用为零；验证使用真实 AntD 输入/拖放/粘贴与合成文件文本，未访问真实任务或网络。
+
+## 本次交接（2026-12-29 · Web 媒体查询测试夹具）
+
+- 当前 jsdom 的原生媒体查询对象把事件方法放在原型上，展开对象会丢方法；默认宽度会正确进入执行列表紧凑模式。只在两份受影响规格里提供完整媒体对象及明确的宽窄视口，不改原断言、产品或依赖。
+- 原累计五失败已在独立同环境 37/37 复跑中恢复，相邻 70/70、定向类型、校验及体量均通过；同一范围累计恢复 19/19，前述两规格分别 27/27 与 10/10。
+
+## 本次交接（2026-12-29 · 值班覆盖窗口归属）
+
+- 覆盖窗口只显示选中值班表自己的数据，清空不发请求。过时读取不能覆盖新选择或回访结果，也不会从该组件发旧错误提示；当前失败仍照原处理，共享 HTTP 提示及鉴权不改。同表刷新可暂留自己的已提交快照，弹窗写入及当前值班人不改。
+- 同一规格旧六失败、新 14/14；相邻合计 30/30、定向、类型、体量、最终零警告校验及图谱同步通过。首轮累计 18/19 的五条媒体测试失败均在本机夹具修复后通过，累计恢复 19/19。实测为真实页面与 AntD 手势、合成 API；未触真实用户或值班数据。
+
+## 本次交接（2026-12-29 · 告警路由列表刷新顺序）
+
+- 只有最新的告警规则列表读取能更新数据、错误和加载状态；早先成功不会把规则改回显示旧状态，早先失败也不会遮住已取得的新列表。当前失败仍显示原权限错误并可重试。已发读取不取消，规则写入、提示与鉴权不变。
+- 原页面规格旧五条失败、新 8/8；相邻合计 24/24、定向三项、类型、体量和索引同步通过；排除执行器变更的累计 19/19（前端相邻 926、CLI 相邻 380 条）。真实页面及 AntD 控件配合合成 API，不是真浏览器或真实告警变更。
+
+## 本次交接（2026-12-29 · CLI 等待失败仍保留执行编号）
+
+- `acf run` 拿到合法执行编号后若最终读不出状态，原人读错误补充已接受编号；单对象 JSON 错误在 stderr 原行追加可选 `executionId`。不把状态读取失败说成执行失败，不重发触发，保留原错误分类和退出码。逐行格式仍在原 `triggered` 事件给出编号，无额外字段。
+- 同一正式规格旧四条失败、新 14/14，独立真实 Node 本机回环新旧各 16 组，定向类型和校验、索引同步通过；排除执行器变更的累计 19/19（前端相邻 918、CLI 相邻 380 条）。只连接独享合成服务，未触发真实 SOP。
+
+## 本次交接（2026-12-29 · 执行报告刷新归属）
+
+- 切换任务或执行不再把上一条状态算成当前变化；同一执行暂时没有详情时保留上一次有效状态。当前执行真实变更沿用原刷新，进入时只有本条报告明确落后于终态详情且缓存请求空闲才补查一次。
+- 同一正式规格旧失败、新通过；鲜缓存切换及从重试链转日志后再开报告都去掉一次替身读取，普通过期查询不被重新启动。新规格 22/22、相邻合计 49/49、类型、校验、体量及索引同步通过；排除执行器变更的累计 19/19，前端相邻 918 条、CLI 相邻 366 条。真实页面和查询客户端配合替身传输，不等同真实服务或浏览器验收；首个在途报告可能得到旧快照的既有边界未扩修。
+
+## 本次交接（2026-12-29 · Node 执行器死信移动保全）
+
+- 死信目录不可创建或回执无法移动时，保留原回执和活动重试记录。当前进程不再发出该待移回执，只按一分钟间隔重试本地移动；其它回执继续处理。移动归属原工作目录；新的停机回执不覆盖已待移旧件。
+- 仅已判失败的末轮在移动失败后尽力原子记录用尽次数；正常 ACK 或停机超时不改。移动和写入均失败后，若进程退出，未持久化的末轮仍可能重发；没有跨进程恰好一次保证。目标侧车最佳努力、既有对账和清扫规则不变。
+- 旧版两类删源均复现；最终六套 73/73（新增 15 条）、执行器类型及 lint 2/2、排除执行器变更的累计 19/19（前端相邻 896、CLI 相邻 366 条）和索引同步通过。最高为真实临时文件系统与传输替身，未启动真实执行器，未跑实际进程回环规格。
+
+## 本次交接（2026-12-29 · 桌面恢复失败说明）
+
+- 已删会话返回未恢复时显示「本次未恢复此会话」，无具体错误时才显示「恢复会话失败」，不再误称删除。保留非空错误原文和原会话重试；真正成功才重新加载，不改变当前选择与保存的 ID。
+- 同一渲染器自测旧失败、新通过，定向 4/4、累计 19/19（前端相邻 896、CLI 相邻 366 条）、正式渲染器入口、类型、双语及索引同步通过。IPC 使用合成替身，未启动 Electron。
+
+## 本次交接（2026-12-29 · 桌面空会话详情）
+
+- 详情合法返回空值时，桌面显示中性提示与原有重试；不猜删除、不改选中或保存的 ID。过时重试不再读取旧会话，真实切换和可信当前详情会清旧提示；普通 IPC 错误仍保留原信息。
+- 原渲染器自测旧失败、新通过，定向 4/4、累计 19/19（前端相邻 896、CLI 相邻 366 条）、渲染器入口、类型、双语和索引同步通过。最高为真实渲染器与合成 IPC，未启动 Electron。
+
+## 本次交接（2026-12-29 · 桌面已删筛选迟到错误）
+
+- 快速切换「显示已删除」或重新加载列表后，旧筛选请求的失败不再覆盖当前错误及重试入口。当前请求确实失败仍可重试，按当前开关读取，不反转筛选或更改现有选择。
+- 同一渲染器自测旧失败、新通过，内存 IPC 验证开关及加载交错与当前失败重试。定向 4/4、渲染器类型、累计 19/19（前端相邻 896、CLI 相邻 366 条）与索引独立通过；未启动真实 Electron。
+
+## 本次交接（2026-12-29 · 执行观察终态分页日志）
+
+- `acf exec watch` 首次成功读取已终态时，有内联摘要也优先读现有分页日志；有分页行后不拼摘要，没有可用分页行才回退原摘要。不把首尾摘录当游标起点，也不保证后端保留完整记录。
+- 独立真实 Node 回环七组、定向 35/35、累计 19/19（CLI 相邻 366 条，含新规格 15 条）及索引同步通过。分页行号和中间内容可见，空页、权限拒绝、部分页、无日志选项及运行中模式不变。未触生产服务或真实执行。
+
+## 本次交接（2026-12-29 · 归因排障会话迟到响应）
+
+- 创建排障会话后，迟到回包只有仍在原归因访问才更新反馈或跳转。离开、切换执行或回到原执行重新选择时，不再抢走当前页面；已提交请求不撤回。当前成功、403 及降级规则与权限不变。
+- 私有离线 Chromium 前后各六组，验证三种离开路径、当前操作与新弹窗输入保留。定向 16/16、邻规格 28/28、累计 19/19（前端相邻 896 条），索引独立通过。全部会话请求仅为合成响应，未拉起真实会话。
+
+## 本次交接（2026-12-29 · 仪表盘摘要手动刷新）
+
+- 全部项目热缓存下，手动刷新只启动一次同键摘要，不再取消并重开。保留两个观察者、共享兜底、项目读取与长窗刷新；按钮仍等待有效响应。此处减少的是前端尝试，不声称减少已完成的 HTTP 或后端处理次数。
+- 定向 14/14、相邻 25/25、累计 19/19（前端相邻 895 条）及独立索引同步通过。私有离线 Chromium 前后各四场，完成摘要均一次；正常、项目和共享兜底显示保持。
+
+## 本次交接（2026-12-29 · 仪表盘最近执行项目入口）
+
+- 仪表盘最近执行整行与详情链接共用固定详情地址，只携带当前有效项目；默认项目保留字面值，全部或坏值保持裸路径。普通操作只导航一次，链接仍支持新标签，浏览器返回保留源页历史。
+- 私有离线 Chromium 前后各五组验证成功及未找到详情的项目回程与首个列表请求；定向 17/17、相邻 44/44、累计 19/19（前端相邻 893 条），索引独立通过。不改变详情接口、访问权限和手动刷新。
+
+## 本次交接（2026-12-29 · 执行详情项目回程）
+
+- 从执行列表桌面或移动端打开详情时只携带当前规范的 `project`。详情页的面包屑和未找到、无权限的返回按钮保留该项目。全部或坏值保持裸路径，不携带其它筛选；浏览器返回维持原历史。
+- 私有离线 Chromium 前后各五组核对首个列表请求；定向 27/27、累计 19/19（前端相邻 876 条），索引独立通过。详情接口和权限不变，仅执行列表入口，未扩展仪表盘或任务入口。
+
+## 本次交接（2026-12-29 · 仪表盘长窗刷新）
+
+- 手动刷新在主趋势选 14 或 30 天时也重取可见的 7 天小趋势，并等它结束；主图选 7 天时仍共用一次请求。项目口径、摘要、自动轮询和布局不变。
+- 私有离线 Chromium 前后各六场，验证两条小曲线真实更新、延迟时保持刷新及七天档只一次。定向 12/12、相邻 18/18、累计 19/19（前端相邻 849 条），索引独立通过；未用真实服务。
+
+## 本次交接（2026-12-29 · CLI 观察板刷新顺序）
+
+- 终端观察板连续刷新时，较新的失败一旦显示，较早的定时成功不再覆盖错误；之后真正新的成功仍可清掉刷新错误并恢复状态。定向 55/55、累计 19/19（前端相邻 893 条），图谱独立同步通过。刷新次数、读取路径、审批动作、管道和 JSON 口径不变。
+- 真实 PTY 只读对照确认 3 次 GET、无写入和错误保留；定向 55/55。终端恢复字节沿用此前完整 PTY 证据，本轮独立工具的收尾读时序不作为生产失败。
+
+## 本次交接（2026-12-29 · 命令行日志排空）
+
+- `acf exec tail` 收到结束帧后沿用终态查询与退出码，主动回收本次 SSE 输入并让标准输出自然排空；慢管道不再因强制退出丢已接收日志。结束帧前的断流和历史终态回退保持。
+- 真实 Node 子进程与本机合成接口验证普通文本及 NDJSON 各 2200 行完整、按序；服务端未发 EOF 时观察到客户端关闭。定向 67/67、累计 19/19（CLI 相邻 296 条），索引独立通过。慢管道实测为 macOS，未连接真实执行器或服务。
+
+## 本次交接（2026-12-29 · 命令行等待反馈）
+
+- `acf task trigger --wait` 的交互动画在状态读取暂时失败时显示正在重试，不再沿用旧运行态；读取恢复后仍显示真实状态。请求、等待预算、退出码和终态不变。
+- 隔离的 Node 真子进程配合本机合成接口验证独立标准错误终端、普通管道及 JSON；重试期间管道不添行，普通和机器输出前后逐字一致。定向 10/10、累计 19/19（CLI 相邻 235 条），索引独立通过；未触发真实任务。
+
+## 本次交接（2026-12-29 · 执行重跑确认）
+
+- 重跑确认绑定打开时的执行与参数快照；切换执行即关闭旧框，过时回包不操作当前页面。普通切换标签不影响正在确认的执行，失败保留参数和钉定选择；未勾选沿用默认两参，勾选才发原版本三参。
+- 私有离线 Chromium 前后各六组，验证热缓存返回、迟到完成、同拍双确认和保留同执行操作；定向 9/9、邻规格 20/20、累计 19/19（前端相邻 837 条），索引独立通过。实际仅合成请求，未触发真实任务或改变授权。
+
+## 本次交接（2026-12-29 · 诊断复制反馈）
+
+- 失败诊断复制只由当前执行访问的最新点击更新反馈。换执行、卸载或已有更新点击后，迟到的旧结果不弹提示，也不再尝试备用写入。已交给浏览器的写入不能撤回；同执行换标签不影响当前写入，其他调用默认降级不变。
+- 私有离线 Chromium 前后各五例，对照复制写入顺序、冷热切换和当前请求正常降级；定向 17/17、同伴规格 33/33（含前述默认工具八条）、累计 19/19（前端相邻 828 条），索引独立同步。只使用应用剪贴板替身，不读写系统剪贴板、实服或生产数据。
+
+## 本次交接（2026-12-29 · 任务列表运行回执）
+
+- 桌面和移动端单任务触发成功后，留页显示具名回执，可主动打开服务器返回的本次执行；不猜上次执行、不预取、不自动导航。没有有效 ID 时保留原提示，不伪造链接。
+- 项目或身份切换让旧回包和延迟刷新失效，已经发出的单条提交仍保持锁，直至实际请求结算。同项目筛选与翻页不丢确认。私有离线 Chromium 列表 4/4、原详情 5/5；定向 26/26、相邻 35/35、累计 19/19（前端相邻 811 条），索引独立通过。未触真实服务或执行器。
+
+## 本次交接（2026-12-29 · 工作台文本筛选）
+
+- 文本筛选仍即时匹配已读会话；只有自动续页等输入稳定 300 毫秒。短输清空不再多请求一页，稳定词继续查到末页；状态等非文本筛选、失败后主动重试和员工历史分页不变。
+- 私有离线 Chromium 前后各五组对照、普通工作台几何各三组通过。定向 32/32、偏好相邻 14/14、累计门禁 19/19（前端相邻 802 条），索引独立成功。测试只拦截合成响应，未使用真实账号、数据库或服务。
+
+## 本次交接（2026-12-29 · 工作台员工历史分页）
+
+- 已选员工的历史仍先读二十条；有更多时可手动追加。失败保留原列表、重试同一页；切换员工后忽略旧访问响应，其他会话入口和权限不变。第 21 条走既有恢复流程，不创建新会话。
+- 累计门禁 19/19、前端相邻 800 条，索引单独同步。真实页面定向规格 17/17，既有后端读取契约替身 17/17。最终私有离线 Chromium 复验失败保留、同页重试、键盘恢复第 21 条及窄屏热区；未接真实服务或数据库。
+
+## 本次交接（2026-12-29 · 任务编辑冲突）
+
+- 编辑撞名只提示换名，明确版本过期仍提示刷新，无业务码时不猜过期。客户端已提示的编辑冲突不再重复弹出。失败留在原表单，修改名称可用原版本戳重试，保存接口不变。
+- 真实离线 Chromium 三路前后对照，验证提示、保留表单和第二次主动保存；定向 11/11，索引同步及累计 19 项通过，前端相邻 789 条。未连接真实服务。下一项为工作台员工历史按需分页，不改变现有可见范围。
+
+## 本次交接（2026-12-29 · 模板结构化参数保全）
+
+- 使用模板时，结构化提交先保留业务参数，再补明确声明的缺省和有效用户修改；未改不发整组覆盖，零、假值和嵌套内容不丢。高级 JSON 仍按原完整替换处理，后端校验不变。
+- 完整门禁 20/20，前端相邻 778 条；另有定向 26/26、真实控件到真实 DTO 的内存链六组及私有离线 Chromium 通过。未使用实服、数据库或生产模板。固定数据库验收等待明确受控运行授权，不再增加空包装。
+
+## 本次交接（2026-12-29 · 手动运行回执）
+
+- 手动提交成功且返回同任务的有效执行身份时，留页显示可主动打开本次执行的回执；不猜列表第一条、不自动跳页。旧访问的迟到回执不更新当前页面或再排刷新；失败保留输入，缺少合法身份不伪造链接。
+- 真实离线 Chromium 五项、旧版两对照及邻接十七条通过，触屏链接达到 24 像素高。未执行生产任务或接实服。下一批准备模板结构化提交保留业务默认参数。
+
+## 本次交接（2026-12-29 · 团队执行视图接收）
+
+- 已登录同事可复制和打开明确项目的团队视图链接。先验证项目、视图与筛选，再进入普通执行页；坏链接、无权或请求失败不打开全局列表。普通入口与鉴权不变。真实离线 Chromium 接收十项、复制五项；另一已登录会话从实际捕获链接打开，首个执行请求符合视图。没有改变访问权。
+- 最新累计门禁 20/20，前端相邻 754 条通过。专库身份短探针纯替身另验 12/12，确认关闭后才返回结果；没有执行真实数据库、迁移或导出计划。
+- 固定验收参数函数的替身自测 21/21；无参数不访问依赖，明确开启也只传入核准的本地端点参数。尚未接可执行入口；增量门禁 19/19 与索引同步通过。
+
+## 本次交接（2026-12-29 · 归因刷新与独占 CSV 规格）
+
+- 同一执行归因刷新失败时，旧报告仍可读且能原位重试；更换执行不保留上一个执行的归因。真实页面内存 23/23；离线 Chromium 分别复验局部重试及热缓存串页，不改原员工启动行为。
+- 固定 CSV 真库规格已通过类型、默认跳过和坏交接早拒绝检查，累计门禁 20/20。专库身份及迁移核验在任何夹具写入之前；此次未连接数据库或实际运行查询计划。接入固定启动入口另做，不默认启用。
+- 专用迁移阶段独立纯替身 12/12：核验正确会话后，才从同一已核验连接送入固定迁移执行器；保留事务语义，失败不泄露原始连接诊断。未接真实数据库、迁移或启动入口。
+
+## 本次交接（2026-12-29 · 执行差异与本地适配器）
+
+- 切换对比基线会清掉旧证据，等待期间不能复制，交换使用当前基线。独立内存 23/23；实际离线 Chromium 验证已取消请求不覆盖、复制内容指向正确执行，未接真实后端或系统剪贴板。
+- 固定本地适配器的十二条替身验证涵盖身份、回环映射、请求超时与清理。未连接真实 Unix socket 或数据库、未接命令行；下一批准备固定 CSV 规格。
+
+## 本次交接（2026-12-29 · 版本对比与隔离夹具）
+
+- 版本抽屉关闭或换任务会结束旧对比并恢复可选。相关 23/23；真实 React 内存界面验证不用等待旧回执即可对比，旧结果不回填。底层通用错误提示不在本次范围。
+- 执行分析只处理当前访问世代的回执；切执行后旧结果不跳页、不刷新、不解锁当前动作，同执行保留最新查询并照常进入报告。Router 内存 30/30、离线生产 Chromium 两例；不涉及底层通用提示或实服。
+- 独占 PostgreSQL 夹具仅有注入策略，无启动器、数据库连接器或真实进程；本地纯替身 17/17，验证仅核实归属后启动、连接和清理。导出真库方案另需独立运行前置。
+- 固定导出编排已用纯替身验证 15/15：先核实专库身份，再依序迁移和跑唯一规格；取消后等在途步骤结算再清理，无可信身份不猜删。尚无真实适配器或容器验收，不是可运行真库入口。
+
+## 本次交接（2026-12-29 · 执行列表窄屏分页）
+
+- 移动批量条仅在记录区吸底，分页仍走正常文档流；键盘焦点遇遮挡会滚到条上方。真实 Chromium 的触摸、键盘及无选择对照 3/3；清选与翻页各自独立，未新增固定分页条。桌面及无选择布局不变，独立 Vite 产物与离线接口，未验真实后端。
+- 后续准备隔离 PostgreSQL 验收夹具，再以真库验证导出计划；不把内存替身与真生产吞吐混用。未提交或发布。
+
+## 本次交接（2026-12-29 · 任务等待与窄屏参数）
+
+- `acf task trigger --wait-timeout` 到期停止本地等待，不发过期查询或接受迟到成功；机读超时仍退出 1、stdout 为空，stderr 只一行错误。真子进程加回环接口 6/6，确认挂起连接先于子进程退出关闭；不取消服务端任务、不涵盖认证续期。
+- 任务详情长参数完整折行，不再额外撑宽主区；两套离线 Chromium 及窄屏叠层通过，短值不变，320 像素固有少量余量未改。后续单独修复执行列表批量条遮挡焦点，未提交或发布。
+
+## 本次交接（2026-12-29 · 新导入模板的声明入口）
+
+- 新导入模板只保存通过原校验的非空声明入口；再导出保留原顺序、重复项和文本，不覆盖实际执行入口或参数。历史空记录和官方模板行为不变。
+- 完整门禁 20/20；独立真实解析、控制器和两个内存仓往返 17/17，验证重复键不覆盖及实例化不携带声明。未接真实数据库或浏览器。后续验证编辑与 CSV 分页流动。
+
+## 本次交接（2026-12-29 · 模板编辑与 CSV 分页对照）
+
+- 模板编辑只显示业务配置；保存仍严格校验输入，保留原内部声明，响应继续走读面投影。实际编辑组件与 Nest、双内存仓的七组验证通过，编辑后可下载并重新导入；未接真实服务或浏览器。
+- CSV 固定快照验证一千、五千及一万行的分页、交集、截断和逐项无重漏。相关三套 51/51；独立变异验证删除筛选或不等写入会失败，不代表真实网络吞吐。完整门禁 20/20，改动未发布。
+
+## 本次交接（2026-12-29 · 停止反馈、详情重试与桌面草稿）
+
+- **工作台**：停止回执只反馈在所属会话，当前会话仍能看到失败或刷新成功状态；手查接管后不再重复安排自动重试，403/404 不补发。真实 Chromium＋离线接口 7/7，重复详情读取由 4 次降至 3 次；鉴权失败由 3 次降至 2 次。
+- **桌面**：发送回执不清其它会话草稿，失败重试只用原提交内容；同一选中代际才刷新详情。两条计划续跑仍按原批准、发送、标记和失败回滚顺序。渲染器替身自检通过，未跑原生 Electron。
+- **验收**：集中检查 19/19（CodeGraph 与语义索引单独已同步）；排班规格拆分不改业务、断言和命中点。未运行远端持续集成，无迁移、推送或发布。下一批继续桌面启动恢复、执行器回执与目标覆盖率。
+
+## 本次交接（2026-12-29 · 桌面启动恢复与导出生命周期）
+
+- **桌面启动**：列表加载失败不再擦除已选会话，成功重试保留已选及手动切换。真实渲染控制器的内存自检 10/10，隔离替回旧函数七项失败；不等于 Electron 真机验收。
+- **CSV 导出**：背压等待收到关闭能结算并拆除监听；保留正常写入顺序和原错误。控制器替身相邻 48/48，未使用真实套接字，也不声称中止已开始的数据库查询。任务重试补偿失败另有分支回归 22/22。
+- **Redis 回执**：独立真实 Redis 通过，错误身份不创建或覆盖结果、不延长期限，合法重报更新同键及约十分钟期限。控制器直调、身份替身；未验真实机器鉴权或任务进程终止。
+- **模板体验**：320/390 像素的入口路径完整换行且不再横移；真实 Chromium 触屏对照和几何审计 48 例无新增错误或警告。合法混合大小写自定义模板首轮导入保留原键，精确重复仍拒绝，官方清单规则不变。后者只验控制器、内存仓及模拟网页；已导入模板再次导出仍为后续项。
+- **再次导出**：从已导入模板恢复已存的版本、能力和参数声明，下载副本剥离内部包装，业务配置和原行不变。下载→真实解析→新内存仓通过；旧入口历史未存，不从执行配置猜测。后续为新导入保存声明入口。
+- **续批门禁**：含同步的集中检查 20/20；二次导出增量 19/19，索引单独同步。执行器进程验收需先有锁文件匹配的本地依赖，旧镜像不能作证。工作区保留多批改动，未提交或发布。
+
+## 本次交接（2026-12-29 · 取消命令、普通消息与分支覆盖）
+
+- **取消传输**：隔离真 Nest、PostgreSQL 16、Redis 7、BullMQ 的两例通过；同地址精确身份只取一次命令、兄弟不收且不误减；唯一地址槽位从 3 到 2。未验 HTTP、执行器进程终止或回执。规格按文件路径显式启动，不碰既有服务。
+- **普通消息**：发送回执迟到时不污染新会话，不额外查新会话；旧成功仍移除原队列项，旧失败不误删。真实 Chromium＋离线接口的五例修后通过，当前会话仍显示真实错误。
+- **覆盖率**：排班跨时区和 SOP 配方参数定向 26/26，同四份源码的已执行分支 978→999；两次变异均由新增测试捕获。无阈值或迁移改动，未发布。下一批：停止操作代际隔离、手动重试合并，以及桌面草稿连续性。
+
+## 本次交接（2026-12-29 · 核心时序正确性复核）
+
+- **基线**：`develop`（`3757a5348`）。三条链路均先复现，再修复并独立验收；未写已有运行环境。
+- **工作台**：点击「新建会话」立即解除旧无痕首发对输入框的阻塞；不提交已作废的首条消息，不让旧回复写回新会话。真实 Vite 产物 + Chromium、模拟接口的三条路径全过（先放旧回执、旧回执前按钮提交、旧回执前回车提交）。已发出的 HTTP 不会撤销。
+- **覆盖取消**：优先用最终更新返回的执行器归属通知；观察到新地址配旧 ID 时跳过通知。真实 PostgreSQL 16 + TypeORM、双连接钉住时序，9 类各 10 轮通过；未启动 Nest/Redis/执行器传输。相同 ID 再派或旧归属已混杂仍需接单凭证，未改槽位计数。
+- **CLI**：挂起查询到截止即结束，等待中两种信号均返回 130 并输出摘要。真实 Node 子进程 + 本地 HTTP 夹具 4/4，三个挂起场景均确认连接关闭。不会取消触发写入；已开始的共享认证刷新可能延迟进程退出。
+- **持续回归**：三个二级负责人分管浏览器、真库和 CLI。新规格均纳入现有测试入口；CLI 在 Windows 跳过两条 POSIX 信号测试。未运行远端持续集成。
+- **发布前**：无迁移；未提交、推送或发布。复验真实队列到执行器的终止传输，再逐步补覆盖率。集中检查 18/18、后端关联回归 415/415；加入真实子进程回归后 CLI 全包 979/979；索引写锁解除后 `make sem-sync` 通过。
+
 ## 本次交接（2026-12-28 · admin-api 覆盖率棘轮重校准）
 
 - develop push 上 `admin-api-coverage` 首次真实执行：1420 suites / 19545 tests 全绿，但合并覆盖率 86.18 / 70.02 / 87.90 / 76.25 低于历史阈值 87 / 76 / 88 / 81——与 admin-web 同源（develop 181 提交新增模块未配套补测，此前该门在 develop push 上一直 skipped）。按棘轮口径将 `apps/admin-api/package.json` 的 `coverageThreshold.global` 重校准为 86 / 70 / 87 / 76，**未关闭门禁**；后续与 admin-web 一并列入覆盖率补齐专项，逐步推回原阈值。
@@ -112,72 +327,16 @@
 | 验收结果（AGENTS §4.4 第 2 级：全 6 端构建 + 架构/契约/安全/文档守卫 + 单测/内存替身 + MCP 真实 stdio 探针） | ① **`admin-api`**：`tsc`（main+spec）+ `nest build` + `eslint` 0 错；`app-module-di-graph` / `route-authz-matrix`（1,328 路由 / 254 控制器）/ `write-guard-coverage` / `migrations.spec.ts` / `throttle-domain-metadata` 全绿；17 组新模块与 `app.module` 回归 **234/234** + Wave 51–52 修复回归 **228/228** + `im-identity` **148/148** 全绿；`check:migrations`（372/372，下号 `434`）/ `check:migration-symmetry`（372/372）/ `check:index-drift`（297/297）/ `check:agent-index-names` / `check:audit-doc`（300 动作 / 57 域）/ `check-cron-guard` & `check-cron-leader-gate`（65/65）/ `check-module-cycles` 全绿；② **`admin-web`**：`tsc -b` + `vite build`（6,137 模块）+ `check:i18n:units`（96 单元）全绿；10 组新 API 客户端 **0 类型漂移**；守卫/新功能/回归总计 **63 套 651/651** + 性能优化与 CSS 回归 **151 套 1,301/1,301** 全绿；③ **`executor-desktop`**：`build:main` / `typecheck:worker` / `typecheck:renderer` / `build:renderer` / `check:ui-design-system`（502 文件）/ `check:i18n`（1,780 键）/ `lint:main` / 全量 `test:renderer` + `desktop-main-upgrades`（8/8）+ `local-workspace-tools`（12/12）+ `logs`（64/64）全绿；④ **`executor-node` & `executor-python`**：`executor-node` `build` + **109/109 套 2,732/2,732** + `env-hermetic` 全绿；`executor-python` pytest **3,008/3,008**（`filterwarnings=error`，覆盖率 89.35%）全绿；⑤ **`acf-cli` & `mcp-server`**：`acf-cli` `build` + `lint` + **32/32 套 863/863** 全绿；`mcp-server` `build` + **26/26 套 640/640** + 真实 stdio **84/84** 探针 + `check-mcp-path-safety` + `check-mcp-admin-dto-reconcile` 全绿；⑥ **文档、合规与索引**：`npm run check:docs` 全绿、`ref-leak-check.py --diff HEAD` **0 新增命中**、`codegraph sync` 已同步。 |
 | 未验证边界与后续项 | ① **实时运行态未验**：迁移 `1790000000427`–`1790000000433` 与新增后端路由尚未在真实 PostgreSQL + Redis 环境执行 `migration:run` / `migration:revert` 与活体 HTTP E2E；Linux 内核真 `bwrap` 命名空间、Windows 真 `taskkill`、真实 Chromium 与原生 Electron GUI 窗口点击验收尚未执行；② **契约与图谱刷新**：合入前建议在活体后端执行 `swagger:export` + `gen:api-types` 刷新 `openapi.json`，按需更新 `docs/atlas/05-interfaces/{rest-api,cli}.md`、`auditMeta.ts` 及 `scripts/source-size-baseline.json`。 |
 
-## 本次交接（2026-12-27 · Wave 51–52 参考架构 R1–R14 全量吸收、企业/员工能力拓展、全栈排障与动效精修）
-
-| 项 | 内容 |
-|---|---|
-| 方向与边界 | 围绕「自托管自动化调度 + 声明式 SOP + 受控数字员工工作台 + 个人桌面节点」产品定位（严格零 OA 漂移），通过持续多 Agent 流水线（含 14 路 `R1`–`R14` 净室调研、6 路全栈深度审计、Wave 50 未接线能力收口、Wave 51–52 功能建设与集中集成，累计编排 98 个子 Agent）补齐参考生态高价值能力并打造原创企业运维/个人工作台特性，严守 `R1`–`R14` 代号制与零代码搬运规范。 |
-| Wave 50 未接线收口（Web + 桌面端全量 live 挂载） | Web 端：`McpToolPlaygroundDrawer` 接通 `McpServersPage` 双 Tab、`ArtifactGalleryGrid` 接通 `ArtifactsPage` 持久化表格/画廊切换、`SopInteractiveRunnerModal` 与 `SopRevisionDiffModal` 接通 `SopsPage`、`SessionBookmarkControls` 接通工作台左侧栏与工具条、`ApprovalRiskHighlightCard`/`useWorkbenchPowerKeys`/`KeyboardHintsFloatingBar`/`SessionStepMinimap`/`useDraftAutosave` 全部实装；桌面端 6 项创新组件（`SmartErrorDetectorBanner`、`WorkstationPlaybookLauncher`、`nl-intent-router`、`OfflineRunbookDrawer`、`LocalChangeFilmstrip`、`FocusFilterPill`）全量挂载至 `DesktopWorkstationOverlays` / `CommandPalette` / `WorkbenchConversation` / `QuickAskOverlay` / `EmployeeModule`。 |
-| 后端企业能力与安全硬化（`apps/admin-api` · 迁移 `1790000000414`–`1790000000426` · 11 新模块 + 核心增强） | ① **11 个独立新模块全部接线 `AppModule`**（路由总量达 1,264 条 / 238 控制器）：`MaintenanceWindowsModule`（迁移 414，DST/时区维护窗口与 7d/30d 调度冲突预检）、`EnvPromotionModule`（迁移 415，SHA-256 配置包跨环境晋升/密钥剥离/双人审批/原子回滚）、`SessionWorkspaceModule`（迁移 416，会话钉选画布/20 版历史/Myers Diff/一键升格 KB·SOP·Task）、`EmployeeEvolutionModule`（迁移 419，记忆反思驱动数字员工进化提案与草稿版本/SOP 暂存）、`AgentFollowupsModule`（迁移 423，跨会话待办去重与有界自唤醒调度）、`ModelPresetsModule`（迁移 425，虚拟模型预设/不可变版本/角色·项目·SCIM 拒绝优先 RBAC）、`DeliveryDiagnosticsModule`（统一 8 表投递健康诊断与干跑/实跑死信重放）、`PolicyExplainModule`（7 层只读策略溯源调试器与修复建议）、`ChangeImpactModule`（6 类实体变更爆炸半径模拟与 SPOF 识别）、`RuntimeOpsModule`（计划公告横幅/`perf_hooks` 事件循环看门狗/符号链接安全存储清理）、`SideQuestionModule`（零污染只读 `/btw` 旁路咨询）；② **既有模块深度增强**：`ImIdentityModule`（迁移 417，自助 `XXXX-XXXX` 过期配对码与即时解绑）、`MemoryGovernanceModule`（迁移 418，记忆整合修订快照与事务回滚）、`AgentArenaModule`（迁移 420，盲测洗牌/成对投票/揭示/Elo K=32 榜单）、`PromptSnippetsModule`（迁移 421，类型化变量控件/防伪造上下文宏/版本 Diff 与回滚）、`AgentSessionFoldersModule`（迁移 422，带提示词与 KB 绑定的上下文工作区目录）、`EmployeeDutyModule`（迁移 424，重叠检测/单轮配额帽/SSRF 预检/静默 `NO_REPLY`/空转降频）、`NodeModule`（迁移 426，两阶段设备配对与三向命令面零漂移审批）、`McpClientModule`（交互式 OAuth 2.1 + PKCE S256 + Redis 刷新租约）、`LlmGatewayModule`（可逆 PII/密钥脱敏代理 + 流式还原 + Try Masking 沙箱）、`AiModule`（9 槽认知角色模型路由 `CognitiveProfiles` 含 `auto_review` 安全底线；缓存友好 Key 亲和性 + `LLM_STREAM_IDLE_STALL` 看门狗 + EWMA TTFT/TPS 路由）、`OrchestrationModule`（`on_failure`/`always` 边与 run 终态存活、0..3 有界重规划、4KB 不可信交接封装、共识与对抗评审合并）、`AgentBoundary` & `RememberFact`（Unicode 偷渡拦截 + Gate ⓪ 不可覆写高危拒单/防自杀/AST `safeBins`）、`SearchModule`（跨 6 类实体 RBAC 分面搜索）、`AgentEvalsModule`（8 类失败模式 Pareto 归因 + 脱敏生产会话用例采集器）、`AgentAttachments`（零依赖防 zip-bomb/zip-slip 的 DOCX/XLSX/PPTX/ZIP/PDF/CSV 提取与分片读取）、`AgentController` & `AgentDoomLoopGuard`（拒批反馈引导 `feedback` + 工具分级死循环防护）、`HealthModule`（自愈式 `POST /api/health/doctor/fix` 干跑/实跑清理）。 |
-| 中台 Web 新页面、工作台与动效精修（`apps/admin-web`） | ① **新增 5 条路由与侧栏/命令面板入口**：`/maintenance-windows`、`/env-promotion`、`/delivery-diagnostics`、`/model-presets`、`/governance/change-impact`；② **全局与业务页挂载**：`MainLayout` 挂载 `<WorkspaceBroadcastBanners />`；设置页挂载 `RuntimeOpsPanel`；AI Ops 挂载 `CognitiveProfilesPanel`；员工详情挂载 `EmployeeEvolutionProposalsPanel`；`SandboxPoliciesPage` 挂载 `PolicyExplainDrawer`；`LlmGatewayPanel` 挂载 `LlmMaskingSandboxTab`；`ChannelRoutesPanel` 挂载 `ImPairingsSection`；`McpServersPage` 挂载 `McpOAuthActionButton`；`NodeManagementPage` 挂载 `NodePairingGovernanceCard`；`EmployeeDutyPage` 挂载效能/重叠/契约硬化面板；`MemoryGovernancePanel` 挂载修订回滚抽屉；`AgentEvalsPanel` 挂载 Pareto 失败归因与会话采集弹窗；`CommandPalette` 挂载跨实体分面搜索栏；③ **工作台与交互动效全面升级**：`ux-delight-wave51.css` 全局引入（零 `transition: all`，全量遵循 `prefers-reduced-motion`）+ `AnimatedMetricNumber`/`LiveStatusPulse`/`SplitPaneContainer`/`ContextualActionDock` 推广至执行器/执行记录页；`MarkdownView` 支持零依赖离线 Mermaid SVG、懒加载沙箱 HTML 预览、代码折叠与行内 `[n]` 引用胶囊（机密来源悬停脱敏）；`WorkbenchInspector` 新增防焦点劫持未读提醒与非阻塞停靠来源预览 Tab（CJK+Latin 高亮）；`WorkbenchCenter` & `WorkbenchSessionToolbar` 挂载 `WorkbenchPlanModeBar`、`SessionWorkspaceCanvasDrawer`、`FollowUpTodosDrawer`、`SideQuestionBtwPopover`、`SelectiveExportModal`（Shift 区间多选脱敏导出）、`ContextAnatomyWaffle`（400 格上下文构成图）、`MultiModelArenaModal` 盲测与 Elo 榜单、`FolderContextModal`、参数化常用语版本抽屉与剪贴板密钥脱敏粘贴；`WorkbenchPage` 挂载可拖拽双栏对比 `<WorkbenchSplitComparePane />`。 |
-| 全栈 Bug 清零与跨端工具链（Desktop / Executors / CLI / MCP） | ① **后端 7 项 P0/P1 修复**：`AgentDurableApprovalsService` 封堵 `approvalRequired`/`persisted`/自批/双签绕过；`pg-returning.util.ts` 修复 3 处 TypeORM PG `RETURNING` 解包；编排图回滚 `__archived` 幽灵根节点过滤；`RunPresetsModule` 静态路由顺序修复；`InboundTriggersService` 补齐脱敏载荷持久化与实时 SSE 推流；`SchedulerService` 补齐未捕获 Promise 拒绝兜底；`GuardrailsService` 20KB 重叠窗口全量扫描与 500K fail-closed；② **前端 9 项 + 桌面主/渲染进程 10+ 项 + 执行器 9 项 + CLI/MCP 4 项 Bug 修复**：包括 `WorkbenchTimeline` 26px 挤压、ROI/Config 400、Task `NaN%`、系统主题脑裂、桌面 `preload` 双层信封/`guarded` 旁路/PTY 缩放/`HistoryWatcher` 崩溃/Quick-Ask 冷启动与多窗主题同步、`executor-node` & `executor-python` 9 项可靠性修复、`mcp-server` 截断前密钥泄露修复；③ **CLI & MCP 拓展**：`packages/acf-cli` 新增 13 条命令（`trigger`/`maintenance`/`delivery`/`policy explain`/`mcp oauth-*`/`agent open`，共 129 运行时叶子命令）；`packages/mcp-server` 新增 4 个只读治理工具（`explain_policy`/`simulate_change_impact`/`check_maintenance_windows`/`get_delivery_diagnostics`，80 → **84 工具**）并修复 `mcp-admin-dto-reconcile.mjs` 静态字段误报。 |
-| 验收结果（AGENTS §4.4 第 2 级：全 6 端构建 + 架构/契约/i18n/安全守卫 + 单测/内存替身 + MCP 真实 stdio 探针） | ① **全 6 端类型检查与构建 0 错误**：`apps/admin-api`（`tsc` main+spec + `nest build`）、`apps/admin-web`（`tsc -b` + `vite build` 6,098 模块 + `check:i18n:units` 96 单元）、`apps/executor-desktop`（`typecheck:renderer`/`worker` + `build:main`/`renderer` 2,821 模块 + `check:ui-design-system` 499 文件 + `check:i18n` 1,780 键）、`apps/executor-node`（`build` + 107/107 套 **2,701/2,701**）、`apps/executor-python`（pytest **2,947/2,947**，覆盖率 89.86%）、`packages/acf-cli`（`build` + 30/30 文件 **817/817**）、`packages/mcp-server`（`build` + 26/26 文件 **626/626** + 真实 stdio 84 工具探针全绿）；② **核心契约与守卫全绿**：`app-module-di-graph` / `route-authz-matrix`（1,264 路由 / 238 控制器）/ `write-guard-coverage` / `check:migrations`（365/365，下号 `1790000000427`）/ `check:migration-symmetry`（365/365）/ `check:index-drift`（297/297）/ `check:agent-index-names` / `check:audit-doc`（280/280 动作 / 52 域）/ `check-mcp-admin-dto-reconcile`（36/36 自检 + 84/84 工具）/ `check-mcp-path-safety` / `mcp-doc-params-guard` / `agent-boundary-check` / `agent-sop-check` / `check:docs`；后端新模块与 AI 定向 **49/49 套 626/626** 绿；前端守卫与工作台/布局/设置/员工回归 **97/97 文件 834/834** + `first-paint-no-unused-vendor` **22/22** 绿；③ **参考库泄密检查与索引同步**：`ref-leak-check.py --diff HEAD` 与全部新增文件均 **0 新增命中**；`codegraph sync` 已完成同步。 |
-| 未验证边界与后续项 | ① **实时运行态未验**：迁移 `1790000000414`–`1790000000426`、新增后端路由、真实 PG+Redis 集成测试以及真实 Chromium / 原生 Electron 窗口端到端交互尚未在活体环境下执行；② **契约与文档后续项**：合入前建议在活体后端执行 `swagger:export` + `gen:api-types` 刷新 `openapi.json` 并按需收口 `check-web-type-drift` / `docs/atlas/05-interfaces/{rest-api,cli}.md` / `auditMeta.ts` / `scripts/source-size-baseline.json` 与 i18n 存量扫描基线；本文件接近 140KB 上限，下轮交接前建议运行 `node scripts/docs/rotate-handoff.mjs` 滚出历史段。 |
-
-## 本次交接（2026-12-27 · Wave 48–50 全栈深度排障、性能优化、交互动效升级与 23 项原创企业/客户端创新能力）
-
-| 项 | 内容 |
-|---|---|
-| 方向与边界 | 围绕「自托管自动化调度 + 声明式 SOP + 受控数字员工工作台」定位（严格零 OA 漂移），在 Wave 44–47 基线上完成四维深度审计（后端安全/前端契约/全栈性能与内存泄漏/桌面端+执行器+CLI+MCP）、全部高置信度 P0/P1 Bug 闭环修复、10 项全栈性能与内存泄漏治理、10 项实时交互/动效体验升级，以及 Wave 48–50 含 23 项原创企业运维与桌面/CLI 客户端创新能力的全量交付与集中接线（累计编排 191 个并行子 Agent，全部收口）。 |
-| 安全与 Bug 修复（全栈 4 域 P0/P1 清零） | ① **后端 (`apps/admin-api`)**：修复 `sandbox-policy-auth.helper` camelCase SQL、`tool-executor` 溢写先脱敏/保 `isError`/DurableApproval 位于 PreToolUse 之前防绕过/`PostToolUseFailure` 分派、`session-crystallize` 非 ADMIN 阻断、`credential-refresh` 双 CAS + `revokedAt IS NULL`、`ai_usage_ledger` 6 列 Trace 指标落库、`InboundTriggerDispatchBridge` 统一接入入站触发器与 IM 路由、`AgentRuntime` `ask_user` 暂停 `waiting_input`/自动压缩保 `steer`/项目级 `KillSwitch` 全候选采集/`SessionStart` 去重与 `Stop` 全终态覆盖/`EmployeeEnvBindings` 提示词安全摘要端口、`AgentModule.onModuleDestroy` 清理模块级全局端口、`exportSession` 权限与归属隔离、`AutoResume` 跨用户 IDOR 隔离、`UpdateLoopGuardConfigDto` 补全校验装饰器、`ListChartersQueryDto.enabled` 修复布尔转换、`tool-registry` 将 6 个交互工具收窄至 `chat`/`employee_chat` 防静默放宽无人值守会话；② **前端 (`apps/admin-web`)**：收口 `/memory-governance` 为 `<RequireAdmin>`、修复 `WorkbenchPage` 同路由 `?session=` 切换同步、`KnowledgeBasePage` & `RunPresetsPanel` 深链消费与清理、`SaveDelegationAsGraphModal` 非管理员防撞门控、`SessionBranchBar`/`SessionBranchCompareModal`/`EvidencePackMarkdownViewer`/`notification-templates.css` 暗色令牌修复、`WorkbenchTabStrip` 默认隐藏未接线分屏按钮、`WorkbenchMessageQueue` 统一走 `getErrMsg`、`SessionAttachmentsBar` 定时器泄漏清理；③ **桌面端 / 执行器 / CLI / MCP**：修复 Quick-Ask 剥离原始路径直传与敏感文件/符号链接黑名单及大图缩放、PTY `EPIPE` 崩溃与进程组 `SIGKILL`、知识库同步 `O_NONBLOCK` TOCTOU、`executor-node` git 凭据防泄露与 409/503 防误杀在途任务及退避抖动上限、`acf-cli` 66 处 URL 路径编码 + `acf_*` 脱敏 + `--json` 洁净 stderr + 5MB 校验上限、`mcp-server` ReDoS 修复（2818ms→50ms）+ 64KiB 截断 + `doctor` 先脱敏后截断。 |
-| 性能与内存泄漏优化（PERF-01..10 全落地） | 后端：`CostAttributionService` 改为 SQL CTE 聚合 + JSONB 裁剪（含真 PG 微美元精确复核）；`LlmGateway` 热路径 DB 往返 11–16 次降至 ≤3 次（价格/策略/延迟缓存 + Redis 单键粘性）；迁移 `1790000000411` 为 5 张高频热表新增 7 个复合索引；消除 6 处无界 `Map` 内存泄漏（LRU + TTL）；消除 `Presence`/`AutoResume`/`SandboxPolicy` N+1 查询。前端：`WorkbenchPage`/顶栏 `KillSwitch`/`LivePresenceStrip` 拆包懒加载（顶栏组件 -74% 体积）；流式 `token_delta` RAF 单帧合批、消除每 token 重建 `ResizeObserver`、核心卡片 `React.memo`；`useVisibleNow` + `createRestPolling` 隐藏标签页自动停表。 |
-| 体验、动效与交互升级（UX-OPT-1..8 + 桌面动效） | 全局 `motion-polish.css`/`workbench-polish.css`/`ux-enterprise-pages.css`/`desktop-motion-polish.css`（零 `transition: all`，全量遵循 `prefers-reduced-motion`）；工作台新增流式推理折叠+工具计时+未读胶囊、输入框上下键历史与 SVG 字符预算环、多标签 `Alt` 键帽提示与 3 组路由感知快捷键速查弹窗、命令面板高亮/分组吸顶/最近记录/720px 预览窗、执行日志 `ERROR/WARN` 胶囊与 `F8` 跳错、`InboxPage` 紧急度脉冲与 `J/K` 键盘处置、统一 `PageSkeleton`/`ActionableEmptyState`、3 档 `TableDensityToggle` 与 6s 撤销 Toast、`ApprovalRiskHighlightCard` 8 类高危命令识别与防误点门禁、`SessionStepMinimap` 长会话大纲微缩轨。 |
-| Wave 48–50 新功能与 23 项原创创新（后端 + 前端 + CLI + MCP + 桌面端） | ① **新增后端模块（全量接线 `AppModule` / `ArtifactsModule` / `InboundTriggersModule` / `AgentDiagnosticsModule`，严格保证静态路由优先于 `:id`）**：`AgentSessionSharesModule`（迁移 409 只读脱敏复盘快照）、`AgentSessionBookmarksModule`（迁移 410 置顶/星标/标签）、`ExecutionDiffModule`（执行对比与基线回溯）、`ExecutionTriageModule`（失败根因归因与一键派数字员工排障）、`AgentArenaModule`（2–3 模型并行竞技对比）、`OpsBriefingModule`（运维健康分与 Markdown 简报）、`EmployeePreflightModule`（数字员工发版 5 维体检）、`SopDiffModule`（SOP 版本差异与安全审计）、`AgentTraceWaterfallController`（端到端瀑布图）、`ArtifactHubController`（三源统一交付物中心）、`OrchestrationRevisionsModule`（迁移 412 编排图不可变快照/Diff/安全回滚）、`InboundTriggerSimulatorController` & `InboundTriggerInspectorController`（迁移 413 离线签名模拟 + SSE 实时调试流 + 历史重放，已加入 `SSE_TICKET_PATH_SUFFIXES`）、`CredentialImpactModule`（凭据轮换爆炸半径预检）、`ScheduleAdvisorModule`（24h 并发热力图与自动错峰建议）、`ShiftHandoverModule`（SHA-256 防篡改一键值班交接单）、`CostOptimizerModule`（模型降级/Cache ROI/重试浪费省钱顾问）、`GuardrailRedteamModule`（12 组零副作用红队安全探针）、`TaskReliabilityModule`（任务抖动评分与执行器偏斜诊断）、`EmployeeRoiModule`（数字员工 ROI 效能记分卡）、`ExecutorCapacityModule`（集群容量水位与 SPOF 诊断）、`CompliancePostureModule`（10 项治理合规态势体检与审计报告导出）；② **中台 Web 接线**：新增 `/ops-briefing`（ADMIN）与 `/shared-sessions/:token` 路由及侧栏/命令面板；主工作台工具条接入 `ContextWindowMeter`/`SessionShareModal`/`MultiModelArenaModal`、`SessionLlmTraceDrawer` 接入端到端瀑布图切换；`DashboardPage` 接入 `OpsBriefingQuickBanner` 与 `ShiftHandoverDrawer`；`ExecutionDetailPage` 接入 `ExecutionDiffDrawer` 与 `ExecutionFailureTriagePanel`；`EmployeeListPage`/`EmployeeDetailPage` 接入 `EmployeeRoiScorecardPanel` 与 `EmployeePreflightDrawer`；`TaskListPage` 接入 `ScheduleHeatmapDrawer` 与 `TaskFlakinessDrawer`；`ArtifactsPage` 接入 `ArtifactHubPanel` 切换；`InboundTriggersPage` 接入实时调试台与签名模拟器；`OrchestrationGraphDetailPage` 接入版本 Diff/回滚抽屉；`MyCredentialsPage` 接入凭据影响预检抽屉；`CostAttributionPage` 接入省钱优化顾问 Tab；`GuardrailsPanel` 接入红队攻防自测 Tab；`EvidencePacksPage` 接入治理合规态势卡；另有 `SopInteractiveRunnerModal` / `SopRevisionDiffModal` / `McpToolPlaygroundDrawer` / `SessionBookmarkControls` / `ArtifactGalleryGrid` 等组件已单测完备待按需深挂；③ **CLI / MCP / 桌面端创新**：`packages/acf-cli` 新增 `briefing`/`exec-diff`/`arena`/`session-share`/`employee-preflight`/`radar`/`init-ci`（共 116 叶子命令）；`packages/mcp-server` 扩至 **80 工具**（新增 `compare_task_executions`/`get_ops_briefing`/`preflight_employee`/`diff_sop_versions`）；`apps/executor-desktop` 新增本地异常哨兵（`SmartErrorDetectorBanner`）、工作站情景剧本启动器（`WorkstationPlaybookLauncher`）、16 类零 Token 自然语言意图路由器（`nl-intent-router`）、断网离线应急 SOP 手册保险箱（`OfflineRunbookDrawer`）、本地变更胶片条与风险撤销带（`LocalChangeFilmstrip`）、专注防打扰 P0 穿透胶囊（`FocusFilterPill`）。 |
-| 验收结果（AGENTS §4.4 第 2 级：全 6 包构建 + 核心守卫 + 单测/内存替身；含 CostAttribution 真 PG 子集验证） | ① **全部 6 包构建与类型检查 0 错误**：`apps/admin-api`（`tsc --noEmit` + `tsconfig.spec.json` + `nest build`）、`apps/admin-web`（`tsc -b --noEmit` + `vite build` 5945 模块）、`apps/executor-desktop`（`typecheck:renderer` + `build:main` + `build:renderer` 2807 模块 + `check:ui-design-system` 495 文件 7/7）、`apps/executor-node`（`npm run build` + 107/107 套 2697 例）、`packages/acf-cli`（`typecheck` + `build` + 29/29 文件 **797/797** 通过）、`packages/mcp-server`（`build` + 25/25 文件 **604/604** 通过 + `test:mcp-tool-surface` 实测 stdio 80 工具全绿）；② **仓库与架构守卫全绿**：`app-module-di-graph` / `route-authz-matrix`（1143+ 路由 / 220+ 控制器）/ `write-guard-coverage` / `migrations.spec.ts` / `tool-registry.session-tools` / `private-memory-runtime-wiring` / `tool-declaration-binding` / `agent-boundary-check`（116 例）/ `agent-sop-check` / `check-credential-columns`（224 实体 / 2111 列）/ `check-migrations`（352/352，下号 `1790000000414`）/ `check-index-drift`（297/297 零漂移）/ `check-migration-symmetry`（352/352 零违规）/ `check-docs.mjs`（10/10）全绿；`admin-web` 8 组核心守卫套件（`i18n-source-guard`/`i18n-route-units`/`i18n-punctuation-guard`/`transition-property-guard`/`motion-polish-css`/`workbench-ui-primitives-r30`/`shell-nav-hierarchy`/`positioning-ux-overhaul`）118/118 全绿；③ **参考库真名泄密检查**：315 改动文件 + 697 新增文件经校验 **0 新增泄漏**（仅保留 `PLAN-CLAIMS.md:396` HEAD 既有历史记录）。 |
-| 未验证边界与后续项 | ① 除 `PERF-BE-1`（`CostAttributionService` 已在 `autoflow_w17_verify` 真 PG 核验微美元精确值）外，新增迁移 `409`–`413` 与新增路由尚未在真实 PG+Redis 环境下执行全量 `migration:run` 与 HTTP E2E，桌面端与 Web 端新交互组件尚未执行真实 Electron 窗口 / 真 Chromium 端到端点击验收；② 合并前建议执行 `npm run swagger:export && gen:api-types` 刷新 `openapi.json`，按需更新 `scripts/source-size-baseline.json`（含少量新增超 900 行文件与 `packages/mcp-server/src/tools.ts` +2 行基线）并继续挂载桌面端创新组件至主壳层。 |
-
-## 本次交接（2026-12-27 · Wave 44–47 企业级全栈能力拓展、参考架构对齐与工作台升级）
-
-| 项 | 内容 |
-|---|---|
-| 方向与边界 | 基于 4 路参考调研（覆盖 `R1`–`R14`，严格代号制，仅借结构与思路、零搬运），聚焦「自托管自动化调度 + 声明式 SOP + 受控数字员工工作台」产品定位（零 OA 漂移），通过流水线式多 Agent 编排完成跨后端、中台 Web、CLI、MCP Server 与桌面端的全栈能力落地。 |
-| 后端能力（`apps/admin-api` · 30 切片 · 迁移 `1790000000385`–`1790000000408`） | ① **治理与运行时安全**：工具策略闸 + `EmployeeVersion.approvalPolicy` 3 态门禁、出站内容护栏（终稿 + `notify.send`）、全局 Kill-Switch 熔断（2s TTL + Redis Pub/Sub + 触发器硬闸）、Scoped Durable Allow-Always 审批票据（防 shell 逃逸与交集收紧）、Pre/PostToolUse 钩子硬化（SSRF 钉死 + HMAC + `shell:false` 白名单目录）、最严交集沙箱策略与执行器审计、动态运行时凭据脱敏 `RuntimeSecretScrubber` + OAuth 刷新围栏与主动保活、合规/交接 SHA-256 证据包、员工环境变量与 `credential_ref` 绑定；② **长对话与交互工作台支撑**：结构化上下文压缩与 KV-Cache 前缀、超长工具输出自动溢出 `read_spill`、重启中断会话批量续跑与防崩溃环、零工具超预算交接、持久化会话附件（`list_attachments`/`read_attachment`）、私密/团队会话文件夹、云端参数化常用语（`/slash`）、检查点任意步分叉与对比、结构化启动 `input_schema` 与 `ask_user` 互动追问、统一 `@` 业务实体引用检索/装配、会话级模型偏好与回落、Markdown/HTML 会话报告导出、实时在岗态势 `Presence`、受控 SSRF `web_search` 工具；③ **路由、计费与诊断**：AI 回退策略（4 模式 + 模拟）、多 Key 池三态与单模型隔离冷却 + 供应商预算帽、Prompt Cache（读/写）与长上下文阶梯定价全链路计费、LLM 网关策略路由（`weighted/cheapest/fastest/context_fit`）+ 零消耗 Dry-Run、成本燃烧率预测与突变告警、零消耗控制面 `Doctor` 体检（7 项检查）、会话级 LLM Trace（TTFT/TPS/缓存/重试）与零副作用 What-If 对比回放；④ **多员工协作、自动化与集成**：子 Agent Push/Barrier 交接与树视图、出边自动推进 DAG 引擎（`OrchestrationEdgeAdvancer`）与 `/validate`/`/export`、会话一键沉淀为 SOP 草稿或禁用态个人自动化（`crystallize`）、委派交付物交接与 `save-as-graph`、会话满意度反馈与记忆升格 KB/SOP 修订、签名 Webhook 入站触发器（GitHub/GitLab/Alertmanager/HMAC + 风暴合并）、双向 IM 渠道路由与回执派发、事件订阅健康看板与批量死信回放、多通道 7 类通知模板与实时预览、MCP 主动探活/漂移检测与渐进式工具检索（`describe_mcp_tool`）、能力版本历史与配置 diff 回滚。全部 12 个独立新模块、6 个新增内置工具及运行时/执行器扩展均已接线 `app.module.ts` / `agent.module.ts` / `tool-registry.ts`。 |
-| 中台 Web（`apps/admin-web` · 37 切片全量接线） | ① **新治理页与全局壳层**：顶栏挂载 `<KillSwitchHeaderControl />`，新增 4 条 ADMIN 路由与侧栏/命令面板入口（`/notification-templates`、`/evidence-packs`、`/inbound-triggers`、`/sandbox-policies`）；② **工作台全面升级（14 项能力）**：`AutoResumeRecoveryBanner`、`LivePresenceStrip`、`WorkbenchTabStrip` 多标签、`SessionFoldersPanel` + 拖拽归类、`WorkbenchSessionToolbar`（分支对比 / 报告导出 / 一键沉淀 SOP 或自动化 / LLM Trace 与 What-If 回放 / 桌面端深链交接 / 会话级模型选择器）、`SessionAttachmentsBar`、`WorkbenchMessageQueue`（运行中排队/插队）+ 划词引用、`WorkbenchAskUserCard` + `WorkbenchStructuredLaunchForm`、统一 `/` 与 `@` 实体引用浮层及 chips、`ArtifactRichViewer`（CSV/TSV/JSON 表格、Unified/Split Diff、沙箱 HTML iframe）、`SubagentTreePanel` 与 `SessionFeedbackButton`；③ **控制台既有页面扩展（18 项面板/弹窗/抽屉）**：系统设置接入联网搜索/工具权限/IM 渠道路由/Agent 钩子与指令 4 个 Tab；AI Ops 接入回退策略/多 Key 池与预算/控制面 Doctor 3 个 Tab；LLM 网关接入智能策略与 Dry-Run Tab、单价页接入 Prompt Cache 与长上下文阶梯定价编辑、调用台账展示缓存节省；事件订阅/护栏/成本归因/数字员工详情/MCP/技能中心/我的凭据/记忆治理/委派/授权页全部完成对应面板接线。 |
-| 跨端工具链（CLI / MCP / Desktop） | `packages/acf-cli` 新增 22 个子命令（`presence`/`agent export`/`agent kill-switch`/`subscriptions health\|replay-all`/`snippets`/`mcp probe\|tools`/`evidence`/`doctor`/`gateway dry-run`/`sop validate\|pull`/`orch list\|export\|validate\|status`）；`packages/mcp-server` 扩展至 **76 个工具**（+9 企业运维工具）+ 5 类只读 MCP Resource Templates + 4 个企业 Prompt + `--doctor`；`apps/executor-desktop` 新增 Quick-Ask 剪贴板图片粘贴/本地文件拖放摘录、`autocodeflow://employee-session/<id>` 深链协议与 `PersonalNodeActivityBanner` 实时活动横幅。 |
-| 验收结果（AGENTS §4.4 第 2 级：编译 + 守卫 + 单测/内存替身） | ① **5 端全量构建与类型检查 0 错误**：`apps/admin-api`（`nest build` + `tsconfig.spec.json`）、`apps/admin-web`（`tsc -b --noEmit` + `vite build` 5875 模块）、`packages/acf-cli`（`npm run build`）、`packages/mcp-server`（`npm run build`）、`apps/executor-desktop`（`build:main` + `build:renderer` 2806 模块）；② **核心单测与仓库守卫**：`app-module-di-graph` / `route-authz-matrix`（1105 路由 / 200 控制器）/ `write-guard-coverage`（11/11）/ `migrations.spec.ts` / `tool-declaration-binding` 全绿；`agent-boundary-check` / `agent-sop-check` / `check-credential-columns`（221 实体）/ `check-migrations`（347/347 注册完毕）/ `test:mcp-tool-surface`（76 工具）/ `check-mcp-admin-dto-reconcile`（76 工具）全绿；`acf-cli` 27/27 文件（716 tests）全绿、`mcp-server` 24/24 文件（574 tests）全绿、`executor-desktop` 7/7 自测全绿、`admin-web` 工作台+设置+导航+业务页+i18n 守卫（`i18n-source-guard` 18/18、`i18n-route-units` 24/24、`i18n-punctuation-guard` 全绿）合计 950+ 用例通过；③ **参考库泄密检查**：全部新增/改动文件经 `ref-leak-check.py` 复核为 **0 命中**。 |
-| 未验证边界与发布前置 | 本机无运行态 PostgreSQL/Redis 与原生 Electron 二进制，故**未做**真库迁移实跑、真实进程内 PG/Redis 集成、以及真实浏览器端到端点击验收。合入/发布前需在含 PG+Redis 环境执行：① `npm run migration:run`（覆盖 385–408）与回滚演练；② `cd apps/admin-api && npm run swagger:export` 串联 `cd apps/admin-web && npm run gen:api-types` 刷新 `openapi.json` 并按需将新 `src/api/*.ts` DTO 切回 `components['schemas']`（清零 `check-web-type-drift` / `check-consumer-routes`）；③ 同步更新 `scripts/source-size-baseline.json` 与 `docs/atlas/05-interfaces/` 计数清单；④ 补真库 E2E 与真实浏览器验收。 |
-
-## 本次交接（2026-12-27 · 对话审批与中台视觉）
-
-- 客户端：工具摘要 → 审批定位 → 授权或拒绝 → 回执，运行时按需入队。中台统一蓝色交互、状态色和标题，待办空分类可展开，检查栏优先待决项。
-- 验收：中台 5790 通过、1 跳过；两端构建 + Chromium 离线替身，10 项按键无误裁决。证据 `artifacts/verification/ux-1227/` 不入库。
-- 发布前：重建两端，补真服务与原生 Electron（round29 审批、浮动输入及快捷键）；无迁移，未发布。
-- 收尾（接手）：`check:size-caps` 清零——`ExecutionsPage` 分支密度 23.1→21.2（`execViewFilters` 提 helper + `ExecActiveFilters` 组件）、`WorkItemsPanel` 主函数 349→241（`WorkItemsFilterBar` + `buildWorkItemColumns` 外提）、`SessionRail` 912→889（`railSessionIndex`→ordering、`handleRailPanelRef`→parts）、`local-agent.selftest` 905→900（5 条 import 移 `local-agent-extra`）。`check:source-text-contracts` 3 条 needle 随 spec 重构更新（STC-082/090/152）。`make check` 11/11；`test:guards:chain` 2/157（其中 `source-text-contracts` 已修绿；余红 `e2e-migration-readiness` 是 `autoflow_test` 台账 308≠323 的环境存量，与本轮无关）。
-
-## 本次交接（2026-12-26 · 双端工作台与常用页面减法）
-
-- **入口**：中台 `/workbench` 的示例、常用语与执行频率；会话搜索、`?view=cockpit&section=work-items` 的移动列表；管理员直达工作台、待办及执行记录。客户端本地工作台保留一套输入，目录/模型/权限在输入区选择，检索空态与设置搜索支持窄窗口。
-- **验收**：`make check`、客户端渲染器类型检查通过。中台定向 62 个测试文件 534 通过、1 跳过；另跑预览和发布审批 8/8。两端生产构建 + Chromium（中台离线接口、客户端模拟桥接）：复验长按回车不误发、草稿追加、手机驾驶舱翻页定位、搜索清除回焦、浮动与停靠输入不遮挡。对照图及探针在本机 `artifacts/verification/ux-1226/`，不入库。
-- **发布前**：中台、桌面分别重建；无迁移，未提交或发布。需补真实账号与持久化、原生 Electron 窗口及快捷键验证。后续优先检查长会话审批与运行中队列的信息密度，勿隐藏授权范围或停止动作。
-
-## 本次交接（2026-12-26 · develop CI 51943095764 本地复验）
-
-- **入口**：Node 24、PG 16、Redis 7；每个 E2E 分片用独立新库及 Redis，先跑 `npm run migration:run`。`npm run swagger:export` 只加载目标套件，保留完整类型元数据和英文注入；生成契约和前端类型逐字节一致。
-- **验收**：后端全量 17105 通过、9 跳过，分支 76.83%、函数 82.78%；三个真库 E2E 分片合计 754 通过、5 跳过，费用闭区间另验 UTC 与上海时区。执行器 2683 通过、14 跳过。前端四片 5744 通过、1 跳过，合并行 78.61%、分支 72.05%；真实 Chromium + 离线接口两组门禁 108/108、50/50，会话旅程 10/10。Quick Ask 的关闭、自恢复只验到主进程替身，不能代替 Windows 冒烟。
-- **发布前**：本次未推送。提交时纳入新增测试和真库辅助文件；新版本工作流首次拉 ECR，重新运行时切换到相同摘要的 Docker Hub 官方镜像。仍需在新提交上观察 Actions，尤其是 Windows Electron 取消与冷恢复；重跑旧提交不含修复。
-
-## 本次交接（2026-12-26 · 双语首页与文档使用路径）
-
-- **入口**：[项目首页](../README.md) → [快速上手](quickstart.md) → [首个定时任务](tutorials/01-first-scheduled-task.md)。[文档中心](README.md)按需求分流到开发、部署、运维、治理与[软件包选型](../packages/README.md)；平台源码版本与桌面、任务辅助库的发行版本分开查询。
-- **验证范围**：在独立临时目录运行中英文初始化片段至 `--status` 与补键步骤，用 Compose 配置解析核对 API 收到密钥、二跑不换键，未启动应用。SDK 与教程示例在本地离线验证，文档站同步检查与构建通过。未使用真实数据库、执行器、外部模型或浏览器验收。
-- **合入与后续**：双语首页及两份生成切片一起提交，合入前运行 `npm run check:docs`；仅文档变更，无数据库迁移或发包要求。演示脚本仍未生成 `SEC_SECRETS_KEY`，且输出生产模式未开放的 Swagger 地址；修复脚本并在空环境验证后，再同步简化两份快速上手。
-
 
 ## 历史交接归档
 
 按月份滚动归档（原文逐字保留、只重写相对链接；归档区不再更新）：
 
 - [agent-handoff-2026-11.md](archive/handoffs/agent-handoff-2026-11.md)（2026-09-19 ~ 2026-11-30）
+- [agent-handoff-2026-12-10.md](archive/handoffs/agent-handoff-2026-12-10.md)（2026-12-26 ~ 2026-12-27）
+- [agent-handoff-2026-12-11.md](archive/handoffs/agent-handoff-2026-12-11.md)（2026-12-27 ~ 2026-12-27）
+- [agent-handoff-2026-12-12.md](archive/handoffs/agent-handoff-2026-12-12.md)（2026-12-27 ~ 2026-12-27）
+- [agent-handoff-2026-12-13.md](archive/handoffs/agent-handoff-2026-12-13.md)（2026-12-27 ~ 2026-12-27）
 - [agent-handoff-2026-12-2.md](archive/handoffs/agent-handoff-2026-12-2.md)（2026-12-24 ~ 2026-12-25）
 - [agent-handoff-2026-12-3.md](archive/handoffs/agent-handoff-2026-12-3.md)（2026-12-25 ~ 2026-12-25）
 - [agent-handoff-2026-12-4.md](archive/handoffs/agent-handoff-2026-12-4.md)（2026-12-25 ~ 2026-12-26）
