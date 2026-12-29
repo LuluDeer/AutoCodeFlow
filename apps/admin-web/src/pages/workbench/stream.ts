@@ -13,7 +13,14 @@ import type {
 import { stripActorPrefix } from './format';
 import { isTerminalStatus } from './session-status';
 
-export type WorkbenchStreamStatus = 'connecting' | 'live' | 'polling';
+export type WorkbenchStreamStatus = 'connecting' | 'live' | 'polling' | 'lost';
+
+/** 与后端 `AgentStreamLostReason` 同值的白名单；白名单外的值不透传。 */
+export type WorkbenchStreamLostReason =
+  | 'worker_exit'
+  | 'network_lost'
+  | 'generation_lost'
+  | 'server_shutdown';
 
 export interface WorkbenchDeltaFrame {
   type: string;
@@ -32,6 +39,18 @@ export interface WorkbenchDeltaFrame {
   snapshot?: unknown;
   truncated?: boolean;
   hasMore?: boolean;
+  /** `lost` 帧 / `synced.lostReason`：断流原因（解析时按白名单归一）。 */
+  lostReason?: string;
+  /** `synced.readCursor`：当前 viewer 已读到的最大事件 seq（0 合法；缺失 = 未知）。 */
+  readCursor?: number;
+  /** `lost` 帧载荷。 */
+  reason?: string;
+  resumable?: boolean;
+  exitCode?: number;
+  signal?: string;
+  /** 双游标元数据（`synced` 可选字段）。 */
+  generation?: string;
+  baseSequence?: number;
   name?: string;
   toolName?: string;
   toolCallId?: string;
@@ -468,7 +487,7 @@ export function parseWorkbenchFrame(
     if (eventName === 'event') return normalizeDurableEvent(parsed);
     if (eventName === 'delta') return normalizeDeltaEvent(parsed);
     if (eventName === 'synced') return normalizeSyncedEvent(parsed);
-    if (eventName === 'resync_required' || eventName === 'error') {
+    if (eventName === 'resync' || eventName === 'resync_required' || eventName === 'error') {
       const payload = isRecord(parsed.payload) ? parsed.payload : {};
       return {
         ...parsed,
@@ -477,11 +496,76 @@ export function parseWorkbenchFrame(
         message: asString(payload.message) ?? asString(parsed.message) ?? undefined,
       };
     }
+    if (eventName === 'lost') {
+      const payload = isRecord(parsed.payload) ? parsed.payload : {};
+      return {
+        ...parsed,
+        ...payload,
+        type: 'lost',
+        reason: asString(payload.reason) ?? asString(parsed.reason) ?? undefined,
+        resumable: payload.resumable === false || parsed.resumable === false ? false : true,
+      };
+    }
     const type = asString(parsed.type) ?? eventName ?? 'message';
     return { ...parsed, type };
   } catch {
     return null;
   }
+}
+
+const WORKBENCH_LOST_REASONS: readonly WorkbenchStreamLostReason[] = [
+  'worker_exit',
+  'network_lost',
+  'generation_lost',
+  'server_shutdown',
+];
+
+export function normalizeWorkbenchLostReason(value: unknown): WorkbenchStreamLostReason | null {
+  for (const reason of WORKBENCH_LOST_REASONS) {
+    if (value === reason) return reason;
+  }
+  return null;
+}
+
+export interface WorkbenchStreamLostInfo {
+  reason: WorkbenchStreamLostReason;
+  resumable: boolean;
+  exitCode?: number;
+  signal?: string;
+}
+
+/** `lost` 帧载荷归一；原因不在白名单内返回 null（不渲染服务端内部 token）。 */
+export function parseWorkbenchStreamLost(
+  frame: WorkbenchDeltaFrame,
+): WorkbenchStreamLostInfo | null {
+  const reason = normalizeWorkbenchLostReason(frame.reason ?? frame.lostReason);
+  if (!reason) return null;
+  const info: WorkbenchStreamLostInfo = { reason, resumable: frame.resumable !== false };
+  if (typeof frame.exitCode === 'number' && Number.isFinite(frame.exitCode)) {
+    info.exitCode = frame.exitCode;
+  }
+  if (typeof frame.signal === 'string' && frame.signal) info.signal = frame.signal;
+  return info;
+}
+
+/** 读游标：0 合法（一条未读）；缺失/负数/非数 = null（未知），调用方必须沿用旧行为。 */
+export function normalizeReadCursor(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : null;
+}
+
+/** null = 未知；true/false = 已知游标下的确定性判断。 */
+export function hasUnreadBeyondCursor(
+  lastSeq: number,
+  readCursor: number | null | undefined,
+): boolean | null {
+  const cursor = normalizeReadCursor(readCursor);
+  if (cursor === null) return null;
+  const last = typeof lastSeq === 'number' && Number.isFinite(lastSeq)
+    ? Math.max(0, Math.trunc(lastSeq))
+    : 0;
+  return last > cursor;
 }
 
 export function maxObservedSeq(detail: WorkbenchSessionDetail): number {

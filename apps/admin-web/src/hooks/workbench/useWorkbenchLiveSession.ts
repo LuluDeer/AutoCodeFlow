@@ -18,9 +18,13 @@ import {
   applyWorkbenchFrame,
   mergeSyncedDetail,
   mergeWorkbenchLiveSnapshot,
+  normalizeReadCursor,
+  normalizeWorkbenchLostReason,
   parseWorkbenchFrame,
   parseWorkbenchLiveSnapshot,
+  parseWorkbenchStreamLost,
   type WorkbenchStreamStatus,
+  type WorkbenchStreamLostInfo,
 } from '../../pages/workbench/stream';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
 import type { WorkbenchSessionDetail } from '../../pages/workbench/types-public';
@@ -41,6 +45,12 @@ export interface WorkbenchLiveSessionOptions {
   onDetailReady?: () => void;
   /** 用户手动重试的 loading 反馈。 */
   onDetailRetrying?: (retrying: boolean) => void;
+  /** `lost` 帧：流失去上游（非终态）。resumable=false 时本 hook 会封流并置 lost。 */
+  onStreamLost?: (info: WorkbenchStreamLostInfo) => void;
+  /** `synced.lostReason`：上次断流原因；普通重连/终态清空（null）。 */
+  onReconnectReason?: (reason: string | null) => void;
+  /** `synced.readCursor`：当前 viewer 已读位点；缺失为 null（未知，不得当 0）。 */
+  onReadCursor?: (cursor: number | null) => void;
 }
 
 export interface WorkbenchLiveSessionResult {
@@ -56,6 +66,8 @@ const SSE_EVENTS = [
   'event',
   'delta',
   'synced',
+  'lost',
+  'resync',
   'resync_required',
   'error',
 ] as const;
@@ -95,6 +107,9 @@ export function useWorkbenchLiveSession({
   onDetailError,
   onDetailReady,
   onDetailRetrying,
+  onStreamLost,
+  onReconnectReason,
+  onReadCursor,
 }: WorkbenchLiveSessionOptions): WorkbenchLiveSessionResult {
   // `popstate` / URL 切换只改 sessionId，不会清 detailRef/lastSeqRef；在 effect
   // 入口记录上一会话，切换时统一丢弃旧会话的游标与时间线（同 session 重跑不动）。
@@ -293,6 +308,23 @@ export function useWorkbenchLiveSession({
       const frame = parseWorkbenchFrame(data, sseEventName);
       if (!frame) return;
 
+      if (frame.type === 'lost') {
+        const info = parseWorkbenchStreamLost(frame);
+        if (!info) return;
+        onStreamLost?.(info);
+        // resumable=false：上游不会再恢复（如服务关闭）——显式 lost 并封流，
+        // 绝不进入自动重建循环；resumable=true 交给既有轮询/重连路径。
+        if (!info.resumable) {
+          cancelPendingDeltaRaf();
+          pendingDeltaDetail = null;
+          setStreamStatus('lost');
+          streamEpoch += 1;
+          client?.close();
+          client = null;
+        }
+        return;
+      }
+
       const syncedSeq = numericSeq(frame.lastSeq);
       if (syncedSeq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, syncedSeq);
 
@@ -300,6 +332,8 @@ export function useWorkbenchLiveSession({
         flushPendingDelta();
         syncedReceived = true;
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
+        onReconnectReason?.(normalizeWorkbenchLostReason(frame.lostReason));
+        onReadCursor?.(normalizeReadCursor(frame.readCursor));
         const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
         // R261：终态 synced 的落库文本已在 REST steps 里完整存在；snapshot 是
         // 会话级累计文本，不能再改 steps，必须让位给权威 REST。
@@ -348,7 +382,7 @@ export function useWorkbenchLiveSession({
         }
         return;
       }
-      if (frame.type === 'resync_required') {
+      if (frame.type === 'resync_required' || frame.type === 'resync') {
         // Queue overflow drops frames; REST alone cannot repair the SSE stream.
         rebuildStream();
         return;
@@ -380,6 +414,7 @@ export function useWorkbenchLiveSession({
       pendingDeltaDetail = null;
       setDetail(next);
       if (isTerminalStatus(next.status)) {
+        onReconnectReason?.(null);
         // 仅「重放期的 durable 终态 kind」推迟关闭；synced 之后或非持久化的
         // status_changed 等仍按原语义立即关闭（见 workbench-sse-resume 契约）。
         if (syncedReceived || !REPLAY_TERMINAL_KINDS.has(frame.type)) {
@@ -449,7 +484,7 @@ export function useWorkbenchLiveSession({
     };
   }, [
     sessionId, detailRef, lastSeqRef, setDetail, setStreamStatus, fetchDetail, onUnauthorized,
-    onDetailError, onDetailReady, onDetailRetrying,
+    onDetailError, onDetailReady, onDetailRetrying, onStreamLost, onReconnectReason, onReadCursor,
   ]);
 
   const retryDetail = useCallback(() => {

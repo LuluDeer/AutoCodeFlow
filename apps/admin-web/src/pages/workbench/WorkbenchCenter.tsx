@@ -166,7 +166,11 @@ export interface WorkbenchCenterProps {
   /** 用户消息行内编辑并分叉成功后的回调。 */
   onUserMessageForked?: (forkedSessionId: string) => void;
   /** 实时流传输状态（供非侵入式连接健康条消费；缺省或终态时不显示）。 */
-  streamStatus?: 'connecting' | 'live' | 'reconnecting' | 'polling' | null;
+  streamStatus?: 'connecting' | 'live' | 'reconnecting' | 'polling' | 'lost' | null;
+  /** R79：上次断流原因（synced.lostReason 透出）；null 时不渲染提示。 */
+  reconnectReason?: string | null;
+  /** R79：读位点之后是否还有事件；null = 未知（不渲染未读徽标）。 */
+  hasUnread?: boolean | null;
   /** 连接降级或重连态下点击「立即重连」的回调。 */
   onReconnectStream?: () => void;
   /** Whether right Inspector pane is currently open (highlights toggle button). */
@@ -210,7 +214,7 @@ export default function WorkbenchCenter({
   onSelectSession, onSessionsChanged, onAskUserAnswered, messageQueueProps = null,
   projectId = DEFAULT_PROJECT_ID, folderId = null,
   pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
-  streamStatus = null, onReconnectStream,
+  streamStatus = null, reconnectReason = null, hasUnread = null, onReconnectStream,
   inspectorOpen = false, onToggleInspector,
   splitCompareActive = false, onToggleSplitCompare,
 }: WorkbenchCenterProps) {
@@ -847,14 +851,27 @@ export default function WorkbenchCenter({
     ? t('workbench.v2.live')
     : streamStatus === 'polling'
       ? t('workbench.v2.polling')
+      : streamStatus === 'lost'
+        ? t('workbench.v2.lost')
       : streamStatus === 'connecting' || streamStatus === 'reconnecting'
         ? t('workbench.v2.connecting')
         : null;
   const streamDotClass = streamStatus === 'live'
     ? 'cx-dot--live'
-    : streamStatus === 'polling'
+    : streamStatus === 'polling' || streamStatus === 'lost'
       ? 'cx-dot--warn'
       : 'cx-dot--idle';
+  const reconnectReasonText = reconnectReason === 'worker_exit'
+    ? t('workbench.stream.reason.workerExit')
+    : reconnectReason === 'network_lost'
+      ? t('workbench.stream.reason.networkLost')
+      : reconnectReason === 'generation_lost'
+        ? t('workbench.stream.reason.generationLost')
+        : reconnectReason === 'server_shutdown'
+          ? t('workbench.stream.reason.serverShutdown')
+          : reconnectReason
+            ? t('workbench.stream.reason.unknown')
+            : null;
   const handleInspectorClick = onToggleInspector ?? onOpenInspector;
 
   const sessionConfigContent = (
@@ -968,6 +985,21 @@ export default function WorkbenchCenter({
                 />
               </span>
             </Tooltip>
+          ) : null}
+          {reconnectReasonText ? (
+            <span
+              className="cx-chip cxwb-meta-chip"
+              data-testid="workbench-reconnect-reason"
+              role="status"
+              title={t('workbench.stream.reconnected', { reason: reconnectReasonText })}
+            >
+              {t('workbench.stream.reconnected', { reason: reconnectReasonText })}
+            </span>
+          ) : null}
+          {hasUnread === true ? (
+            <span className="cx-chip cxwb-meta-chip" data-testid="workbench-unread-badge">
+              {t('workbench.stream.unread')}
+            </span>
           ) : null}
           {isEphemeralActive ? (
             <span

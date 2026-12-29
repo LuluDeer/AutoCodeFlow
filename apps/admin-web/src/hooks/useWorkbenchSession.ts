@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import * as workbenchApiModule from '../api/workbench';
 import type { CommitResult, WorkbenchApprovalScope } from '../api/workbench';
 import type { WorkbenchSessionView } from '../components/workbench/WorkbenchSessionPanel';
-import type { WorkbenchStreamStatus } from '../pages/workbench/stream';
+import { hasUnreadBeyondCursor, type WorkbenchStreamStatus } from '../pages/workbench/stream';
 import { useWorkbenchLiveSession } from './workbench/useWorkbenchLiveSession';
 import { useDetailErrorState } from './workbench/detail-error';
 import { stripActorPrefix } from '../pages/workbench/format';
@@ -71,6 +71,12 @@ export interface UseWorkbenchSessionResult {
   detailRetrying: boolean;
   retryDetail: () => void;
   streamStatus: WorkbenchStreamStatus;
+  /** R79：上次断流原因（synced.lostReason 透出）；普通重连/终态为 null。 */
+  reconnectReason: string | null;
+  /** R79：当前 viewer 的会话级读位点；null = 未知（不得当 0）。 */
+  readCursor: number | null;
+  /** R79：读位点之后是否还有事件；null = 未知（沿用旧行为，不显示未读）。 */
+  hasUnread: boolean | null;
   historyTruncated: boolean;
   error: string | null;
   actionError: string | null;
@@ -437,6 +443,8 @@ export function useWorkbenchSession(
   const [detail, setDetailState] = useState<WorkbenchSessionDetail | null>(null);
   const [session, setSession] = useState<WorkbenchSessionView | null>(null);
   const [streamStatus, setStreamStatus] = useState<WorkbenchStreamStatus>('connecting');
+  const [reconnectReason, setReconnectReason] = useState<string | null>(null);
+  const [readCursor, setReadCursor] = useState<number | null>(null);
   const [historyTruncated, setHistoryTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -464,6 +472,12 @@ export function useWorkbenchSession(
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  // R79：会话切换必须丢弃上一会话的读游标/断流原因，否则新会话会继承旧提示。
+  useEffect(() => {
+    setReadCursor(null);
+    setReconnectReason(null);
+  }, [sessionId]);
 
   const setDetail = useCallback((next: WorkbenchSessionDetail | null) => {
     // A → B → A 仍是两次打开，同一会话的流式更新则保留当前请求。
@@ -588,6 +602,8 @@ export function useWorkbenchSession(
     onDetailError: setDetailError,
     onDetailReady: clearDetailError,
     onDetailRetrying: setDetailRetrying,
+    onReconnectReason: setReconnectReason,
+    onReadCursor: setReadCursor,
   });
 
   const errorText = useCallback((err: unknown): string => {
@@ -782,6 +798,9 @@ export function useWorkbenchSession(
     // 兼容只 mock useWorkbenchLiveSession 且不返回值的既有测试替身。
     retryDetail: liveSession?.retryDetail ?? (() => {}),
     streamStatus,
+    reconnectReason,
+    readCursor,
+    hasUnread: hasUnreadBeyondCursor(lastSeqRef.current, readCursor),
     historyTruncated,
     error,
     actionError,

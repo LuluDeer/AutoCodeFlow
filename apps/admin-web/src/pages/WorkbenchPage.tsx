@@ -476,7 +476,7 @@ function WorkbenchChatPage() {
     closeRail,
   });
 
-  const { streamStatus } = sessionCtl;
+  const { streamStatus, reconnectReason, hasUnread } = sessionCtl;
   const detail = desk.active ? null : sessionCtl.detail;
   const sessionId = desk.active ? null : sessionCtl.sessionId;
   const [inspectorOpen, setInspectorOpen] = useInspectorPreference(sessionId);
@@ -959,6 +959,8 @@ function WorkbenchChatPage() {
       }
       onJumpStepConsumed={handleJumpStepConsumed}
       onUserMessageForked={handleUserMessageForked}
+      reconnectReason={reconnectReason}
+      hasUnread={hasUnread}
       streamStatus={
         sessionId && !terminal && !(sessionCtl.detailError && !detail)
           ? streamStatus

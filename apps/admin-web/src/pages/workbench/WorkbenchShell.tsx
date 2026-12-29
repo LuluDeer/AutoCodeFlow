@@ -383,17 +383,19 @@ export default function WorkbenchShell({
     ? t('workbench.v2.live')
     : streamStatus === 'polling'
       ? t('workbench.v2.polling')
+      : streamStatus === 'lost'
+        ? t('workbench.v2.lost')
       : streamStatus === 'connecting'
         ? t('workbench.v2.connecting')
         : null;
   const streamDot = streamStatus === 'live'
     ? 'cx-dot--live'
-    : streamStatus === 'polling'
+    : streamStatus === 'polling' || streamStatus === 'lost'
       ? 'cx-dot--warn'
       : 'cx-dot--idle';
   const streamTone = streamStatus === 'live'
     ? ''
-    : streamStatus === 'polling'
+    : streamStatus === 'polling' || streamStatus === 'lost'
       ? ' cxwb-live--degraded'
       : ' cxwb-live--idle';
 

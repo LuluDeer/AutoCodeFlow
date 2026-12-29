@@ -95,7 +95,7 @@ describe('工作台 SSE 真实帧契约', () => {
     const { events } = captured();
 
     expect(Object.keys(events).sort()).toEqual(
-      ['delta', 'error', 'event', 'resync_required', 'synced'].sort(),
+      ['delta', 'error', 'event', 'lost', 'resync', 'resync_required', 'synced'].sort(),
     );
 
     act(() => {
