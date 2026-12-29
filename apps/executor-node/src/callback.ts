@@ -215,8 +215,8 @@ function getCallbackDir(): string {
   return dir;
 }
 
-function getDeadLetterDir(): string {
-  const dir = path.join(getCallbackDir(), 'dead-letter');
+function getDeadLetterDir(callbackDir: string): string {
+  const dir = path.join(callbackDir, 'dead-letter');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -450,7 +450,7 @@ function persistStoppedCallback(request: CallbackRequest): void {
   try {
     const previous = stoppedCallbackFiles.get(request.executionId);
     const filename =
-      previous && fs.existsSync(previous)
+      previous && !pendingDeadLetters.has(path.resolve(previous)) && fs.existsSync(previous)
         ? previous
         // H-4 parity（python 侧同型）：文件名必须跨进程唯一——两个 executor-node
         // 共享同一 WORK_DIR 时，同毫秒 + 同进程内计数器会互相覆盖终态回调。
@@ -540,6 +540,30 @@ function removeDeadLetterMeta(payloadPath: string): void {
   }
 }
 
+type DeadLetterDisposition = Pick<DeadLetterMeta, 'reason' | 'poison' | 'requeues'>;
+type PendingDeadLetter = DeadLetterDisposition & {
+  nextAttemptAt: number;
+  terminalRetries?: number;
+};
+
+const DEAD_LETTER_MOVE_COOLDOWN_MS = 60_000;
+// Keyed by absolute spool path. Keep the fence across stop/start and workDir
+// changes until this spool can be scanned again; an unreadable spool is not empty.
+const pendingDeadLetters = new Map<string, PendingDeadLetter>();
+let nextDeadLetterErrorLogAt = 0;
+
+/** Record only a final round that already failed and could not be moved. If
+ *  the existing metadata cannot be read or replaced, keep it untouched and
+ *  let the in-process fence block POST until a later local attempt succeeds. */
+function persistTerminalRetry(filepath: string, retries: number): void {
+  const metaPath = `${filepath}.meta`;
+  const previous: unknown = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+  if (previous === null || typeof previous !== 'object' || Array.isArray(previous)) {
+    throw new Error('retry metadata is not a JSON object');
+  }
+  atomicWriteFileSync(metaPath, JSON.stringify({ ...previous, retries }));
+}
+
 /** Move a permanently-failed callback file to the dead-letter directory so
  *  the retry loop stops resending it every second (network + log churn) but
  *  the payloads remain on disk for manual inspection/replay.
@@ -548,31 +572,44 @@ function removeDeadLetterMeta(payloadPath: string): void {
  *  队列（见 reconcileDeadLetters）。 */
 function deadLetterCallbackFile(
   filepath: string,
-  reason: string,
-  poison = false,
+  { reason, poison, requeues }: DeadLetterDisposition,
+  terminalRetries?: number,
 ): void {
-  // requeues 由 live meta 携带（重新入队时写入），跨「死信→重发→再死信」
-  // 循环继承，救回次数才不会被无限重置。
-  const requeues = readRetryMeta(filepath).deadLetterRequeues || 0;
+  let target: string;
   try {
-    const target = path.join(getDeadLetterDir(), path.basename(filepath));
+    // WORK_DIR may change while this file's POST is in flight.
+    target = path.join(getDeadLetterDir(path.dirname(filepath)), path.basename(filepath));
     fs.renameSync(filepath, target);
-    writeDeadLetterMeta(target, {
-      reason,
-      poison,
-      deadLetteredAt: Date.now(),
-      requeues,
-    });
-    logger.warn(
-      `Callback file ${path.basename(filepath)} moved to dead-letter after ${reason}; manual replay required`,
-    );
   } catch (error: unknown) {
-    // Last resort: at least stop retrying it.
-    try { fs.unlinkSync(filepath); } catch (_) { /* already gone */ }
-    logger.error(
-      `Failed to move callback file ${filepath} to dead-letter: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    const now = Date.now();
+    const pending: PendingDeadLetter = {
+      reason, poison, requeues, terminalRetries,
+      nextAttemptAt: now + DEAD_LETTER_MOVE_COOLDOWN_MS,
+    };
+    pendingDeadLetters.set(filepath, pending);
+    let counterFailure = '';
+    if (terminalRetries !== undefined) {
+      try {
+        persistTerminalRetry(filepath, terminalRetries);
+        pending.terminalRetries = undefined;
+      } catch (counterError: unknown) {
+        const message = counterError instanceof Error ? counterError.message : String(counterError);
+        counterFailure = `; could not persist final retry count: ${message}`;
+      }
+    }
+    if (now >= nextDeadLetterErrorLogAt) {
+      nextDeadLetterErrorLogAt = pending.nextAttemptAt;
+      const message = error instanceof Error ? error.message : String(error);
+      logger.error(`Failed to move callback file ${filepath} to dead-letter; retaining for local retry: ${message}${counterFailure}`);
+    }
+    return;
   }
+
+  pendingDeadLetters.delete(filepath);
+  writeDeadLetterMeta(target, { reason, poison, deadLetteredAt: Date.now(), requeues });
+  logger.warn(
+    `Callback file ${path.basename(filepath)} moved to dead-letter after ${reason}; manual replay required`,
+  );
   try {
     fs.unlinkSync(`${filepath}.meta`);
   } catch (_) { /* meta may not exist */ }
@@ -641,23 +678,38 @@ const CALLBACK_FILE_MAX_SIZE_BYTES = 64 * 1024 * 1024;
 
 async function retryFailedCallbacks(): Promise<void> {
   try {
-    const callbackDir = getCallbackDir();
+    const callbackDir = path.resolve(getCallbackDir());
     const files = fs.readdirSync(callbackDir);
+    if (pendingDeadLetters.size > 0) {
+      const listed = new Set(files);
+      for (const pendingPath of pendingDeadLetters.keys()) {
+        if (path.dirname(pendingPath) === callbackDir && !listed.has(path.basename(pendingPath))) {
+          pendingDeadLetters.delete(pendingPath);
+        }
+      }
+    }
     for (const file of files) {
       if (stopped) break;
       if (!file.startsWith('callback-') || !file.endsWith('.json')) continue;
 
       const filepath = path.join(callbackDir, file);
+      const pending = pendingDeadLetters.get(filepath);
+      if (pending) {
+        if (Date.now() >= pending.nextAttemptAt) {
+          deadLetterCallbackFile(filepath, pending, pending.terminalRetries);
+        }
+        continue;
+      }
+
+      const { retries, updatedAt, deadLetterRequeues: requeues } = readRetryMeta(filepath);
       try {
-        const meta = readRetryMeta(filepath);
-        const retries = meta.retries;
         if (retries >= CALLBACK_FILE_MAX_RETRIES) {
           // A6: poison=false —— admin 恢复后这份回调仍可能救得回来。
-          deadLetterCallbackFile(filepath, `${retries} failed retry rounds`, false);
+          deadLetterCallbackFile(filepath, { reason: `${retries} failed retry rounds`, poison: false, requeues });
           continue;
         }
         if (fs.statSync(filepath).size > CALLBACK_FILE_MAX_SIZE_BYTES) {
-          deadLetterCallbackFile(filepath, 'oversized payload', true);
+          deadLetterCallbackFile(filepath, { reason: 'oversized payload', poison: true, requeues });
           continue;
         }
         // E-05: 指数退避门控（见上方常量注释）。轮数上限只防毒丸文件；时长预算
@@ -667,7 +719,7 @@ async function retryFailedCallbacks(): Promise<void> {
           replayBackoffBaseMs * Math.pow(2, retries),
           CALLBACK_REPLAY_BACKOFF_MAX_MS,
         );
-        if (meta.updatedAt && Date.now() - meta.updatedAt < gateMs) continue;
+        if (updatedAt && Date.now() - updatedAt < gateMs) continue;
 
         const content = fs.readFileSync(filepath, 'utf-8');
         const requests = JSON.parse(content) as CallbackRequest[];
@@ -681,7 +733,13 @@ async function retryFailedCallbacks(): Promise<void> {
         } else {
           const next = retries + 1;
           if (next >= CALLBACK_FILE_MAX_RETRIES) {
-            deadLetterCallbackFile(filepath, `${next} failed retry rounds`, false);
+            // doCallback(false) is a failed round, not necessarily a wire send.
+            // Only record it in the live sidecar if moving the payload fails.
+            deadLetterCallbackFile(
+              filepath,
+              { reason: `${next} failed retry rounds`, poison: false, requeues },
+              next,
+            );
           } else {
             writeRetryCount(filepath, next);
           }
@@ -690,7 +748,7 @@ async function retryFailedCallbacks(): Promise<void> {
         // Corrupt/unparseable poison files would never succeed — dead-letter
         // them instead of burning a re-send every second forever.
         if (error instanceof SyntaxError) {
-          deadLetterCallbackFile(filepath, 'corrupt payload', true);
+          deadLetterCallbackFile(filepath, { reason: 'corrupt payload', poison: true, requeues });
           continue;
         }
         logger.warn(`Failed to retry callback file ${file}: ${error instanceof Error ? error.message : String(error)}`);
