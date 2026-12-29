@@ -228,6 +228,7 @@ await import('./pages/executor/overview-redesign.selftest.mjs');
 await import('./pages/executor/overview.selftest.mjs');
 await import('./pages/settings/resource-manager.selftest.mjs');
 await import('./pages/settings/settings.selftest.mjs');
+await import('./pages/settings/credential-vault.selftest.mjs');
 await import('./pages/status/status-helpers.selftest.mjs');
 await import('./pages/wizard/wizard-bind-host.selftest.mjs');
 await import('./time-tick.selftest.mjs');

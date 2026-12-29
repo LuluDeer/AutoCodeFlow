@@ -5,6 +5,7 @@ import { createSettingsDensityTexts } from './settings-density-texts';
 import type { ConfigState } from './use-config-state';
 import { SystemBackupSection, SystemPythonSection, SystemUpdateSection } from './system-section-parts';
 import StorageUsageSection from './StorageUsageSection';
+import CredentialVaultDiagnosticsSection from './CredentialVaultDiagnosticsSection';
 
 /**
  * 系统与维护设置：
@@ -36,6 +37,9 @@ export default function SystemSection({ state }: { state: ConfigState }) {
       <SystemBackupSection state={state} />
 
       <HealthPanelCard apiUrl={String(savedForm.adminApiUrl || '')} compact collapsible defaultExpanded={false} />
+
+      {/* 2b. 凭据保险库只读诊断（不出明文、不交付） */}
+      <CredentialVaultDiagnosticsSection locale={state.locale} />
 
       {/* 3. 本地数据占用 */}
       <StorageUsageSection locale={state.locale} />
