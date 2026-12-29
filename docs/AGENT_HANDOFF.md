@@ -14,6 +14,12 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-29 · 全量门禁跑绿与部署失败诊断直达）
+
+- **全量 web 门禁清零**（`271cc3cb4`）：`test-setup.ts` 无条件提供确定性 `matchMedia`（jsdom 31 原生 1024px 会把桌面列宽用例误切紧凑档）与 jsdom 安全的 `URL.createObjectURL` 桩；tasks 路由 gate 补 `taskDetail` 单元消除 4 个裸键；ServerSavedViewsBar 本地 COPY 中文串按既有 accepted 机制补登基线；approval-expiry-guards 时间基准改为相对真实时钟消除时间炸弹。admin-web 全量从 38 条失败（21 文件）清零至 **840 文件 / 7247 用例全绿**，`lint:i18n` 与 `i18n-key-check` 通过。
+- **部署失败诊断直达**（`7b50ba3dc`）：失败行按 `statusMessage` 保守识别 ssrf/capacity/timeout/offline/egress/generic 六类，给出可操作提示与角色门控链接（`/executors/:id`、`/executors`、`/executor-network-policies`；SSRF 仅提示核对 `EXECUTOR_ALLOW_PRIVATE_NETWORK`），保留原展开/复制入口与非 failed 行行为。7 条新用例红→绿。
+- 验收级别：全量单测（真 PG 迁移 453 + 真 Jest/Vitest）、静态类型/lint、契约与生成物守卫；compose 全栈冒烟与真浏览器 UI 探针未跑。
+
 ## 本次交接（2026-12-29 · 候选包转应用闭环与部署审批 SLA 催办）
 
 - **候选包 → 应用**：`POST /api/applications/from-candidate-package`（ADMIN）把 `executor_packages` 的候选包 zip **复制**（不移动/删除源包）到应用内容寻址目录，按名 upsert 并回填 manifest 的 `entrypoint`/`runtime`、记录版本快照；安全闸包括 UUID 形态、上传根真实路径包含断言（realpath 二次校验）、200MB 上限与 zip 魔数。SOP 指派页对 ADMIN 提供「转为应用」二次确认与直达新应用链接（明确不自动部署）。真机 API 实测 201 + packageUrl + manifest.yaml 回填 + 同名 upsert 复用 id + 非 ADMIN 403；openapi.json / api-types / 英文映射同步更新。
