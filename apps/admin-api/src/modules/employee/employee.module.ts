@@ -45,6 +45,7 @@ import { EmployeeTriggerControlService } from "./employee-trigger-control.servic
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { EmployeeDeskReadService } from "./employee-desk-read.service";
+import { EmployeeDeskDayService } from "./employee-desk-day.service";
 import { EmployeeCloneController } from "./employee-clone.controller";
 import { EmployeeCloneService } from "./employee-clone.service";
 import { EmployeeDecisionController } from "./decision/employee-decision.controller";
@@ -150,6 +151,7 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeTriggerRunService,
     EmployeeDeskService,
     EmployeeDeskReadService,
+    EmployeeDeskDayService,
     EmployeeCloneService,
     EmployeeDecisionService,
     BrainDecisionService,

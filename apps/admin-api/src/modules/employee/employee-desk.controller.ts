@@ -29,6 +29,8 @@ import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { EmployeeDeskReadService } from "./employee-desk-read.service";
+import { EmployeeDeskDayService } from "./employee-desk-day.service";
+import { EmployeeDayDto } from "./dto/employee-day.dto";
 import {
   EmployeeDeskMemoriesQueryDto,
   EmployeeDeskMemoryListDto,
@@ -86,6 +88,8 @@ export class EmployeeDeskController {
     private readonly taskBoard?: EmployeeTaskBoardService,
     @Optional()
     private readonly deskRead?: EmployeeDeskReadService,
+    @Optional()
+    private readonly day?: EmployeeDeskDayService,
   ) {}
 
   @Get()
@@ -277,5 +281,17 @@ export class EmployeeDeskController {
     // 契约 §2.1 验收①：新建返回 201；更新返回 200（Nest PUT 默认）。
     if (result.created) res?.status(201);
     return result.row;
+  }
+
+  @Get(":employeeId/day")
+  @ApiOperation({
+    summary: "员工的一天：在岗 / 工作项 / 待审批 / 交付 / 能力健康 / 成本聚合",
+  })
+  @ApiOkResponse({ type: EmployeeDayDto })
+  getDay(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.day!.getDay(employeeId, user);
   }
 }
