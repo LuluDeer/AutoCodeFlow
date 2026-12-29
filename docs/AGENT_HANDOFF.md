@@ -14,6 +14,13 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-29 · 分提交落地与发版级验收）
+
+- 四轮改动已拆成 6 个提交：`66b9150bf`（任务/Agent 读面与死锁）、`1252dcf0f`（危险操作/错误态/审批过期/SOP 候选包）、`5415eb5b3`（桌面 skill 与制作规范、manifest.yaml 兼容）、`d33c3095b`（应用分享/项目归属/执行器绑定/审批中心/执行器属主权限）、`fb2336055`（交接文档）、`d7c9e0955`（i18n 重复键/孤儿键/审计超时标签）。
+- 发版级验收：全量 `npm run test:unit`（`DB_DATABASE=autoflow_test`）——admin-api 1400 suites / 19460 tests 通过（含 6 套真 PG 规格，需先把 `autoflow_test` 重建并迁移到 453）；admin-web 7198 passed / 37 failed，失败集合与 `fde3624a5` 基线逐文件完全一致（21 个既有文件：jsdom 紧凑列 matchMedia、既有 i18n 守卫等），本轮新增 108 条通过、零新增失败；Playwright 核心 e2e（auth/navigation/pages）12/12 通过（用本机 chromium-1255 的 executablePath 覆盖；`@playwright/test` 1.66 默认缺 chromium-1260）。
+- 既有基线红（非本轮引入，未修）：`ServerSavedViewsBar.tsx:125-127` + 同名测试 5 处硬编码中文（使 `lint:i18n` 与 `i18n-migration-verify` 红）；任务路由缺 4 个 `taskDetail.trigger*` 键；jsdom `matchMedia` 紧凑列相关用例。
+- 本地环境修复（未入库）：重建本机 `autoflow_test` 并迁移到 453；`apps/admin-api/.env` 修正 `JWT_EXPIRES_IN=15m`、补齐 registry 地址与凭据（引号）。
+
 ## 本次交接（2026-12-29 · 补齐应用分享、项目归属、执行器自助绑定与部署审批进中心）
 
 - 范围：上一轮登记的缺失功能正式补建，4 个写域不重叠的切片 + 集成修复；迁移 `1790000000453`（已真机 up/revert/up 对称验证并登记 `docs/PLAN-CLAIMS.md`）。
