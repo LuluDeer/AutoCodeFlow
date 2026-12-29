@@ -14,6 +14,11 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-29 · 全量单测 EXIT=0 与 Python 时序假红修复）
+
+- `9c0243b8f`：executor-python `test_run_task_injects_callback_env_triple` 的 ±5s 时钟容差在高负载全量套件下假红（实测 6s），放宽至 ±30s（TTL 930s 口径不变）。
+- **全量 `DB_DATABASE=autoflow_test npm run test:unit` EXIT=0**：admin-api 1402 suites / 19478 tests、admin-web 840 文件 / 7247 tests、executor-python 10669 行 89% 覆盖率（≥86%），以及 node/cli/mcp/desktop 等全部子包全绿；每次跑真 PG 规格前需用干净迁移到 453 的 `autoflow_test`（重复跑会留下 `agent_sessions` 过期行污染 W18 超时 sweep 用例）。
+
 ## 本次交接（2026-12-29 · 全量门禁跑绿与部署失败诊断直达）
 
 - **全量 web 门禁清零**（`271cc3cb4`）：`test-setup.ts` 无条件提供确定性 `matchMedia`（jsdom 31 原生 1024px 会把桌面列宽用例误切紧凑档）与 jsdom 安全的 `URL.createObjectURL` 桩；tasks 路由 gate 补 `taskDetail` 单元消除 4 个裸键；ServerSavedViewsBar 本地 COPY 中文串按既有 accepted 机制补登基线；approval-expiry-guards 时间基准改为相对真实时钟消除时间炸弹。admin-web 全量从 38 条失败（21 文件）清零至 **840 文件 / 7247 用例全绿**，`lint:i18n` 与 `i18n-key-check` 通过。
