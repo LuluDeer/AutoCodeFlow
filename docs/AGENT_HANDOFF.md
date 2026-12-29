@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 71 极端口径全绿 + 契约刷新：四口径 0 err / desktop 18 warn 清零 / openapi+api-types）
+
+- **编排**：R84 收口后 lead 立 Round 85（W1 三口径全量回归 / W2 desktop 18 warn / W3 openapi 刷新，三路并行）；lead 自跑全量 ui-audit 与守卫复核后分 2 个提交（96efcd8e4 / d7e963e9f）。
+- **W1 三口径全量回归（未改源码）**：① LOCALE=en DATA=stress NARROW=1 104 例 **0 err / 8 warn**（R83 为 20 err / 40 warn）；② SCROLL_SWEEP=1 204 例 0 err / 0 warn（原 18 warn）；③ EXTENDED=1 INTERACTIONS=1 458 例 **0 err / 6 warn**（原 41 err / 84 warn）；④ 默认 204 例 0 err / 0 warn。make ui-audit-selftest 25/25。残留 warn：narrow 8（knowledge-base text-bleed×2 + flex-squeeze×2、roundtables media-distorted×2、desktop history flex-squeeze×2）、extended config-sections 6（flex-squeeze 4 + near-misalign 2），另 web mcp-servers@320 consoleErr×2（既有 500）。
+- **W2 desktop 最后 18 warn 清零（executor-desktop · 2 文件）**：@BT@pages/executor/apps-parts.tsx@BT@ release 行拆两层（外层 band 保留 -mx-2 border-b，内层 cn(RELEASE_GRID,'px-2')；根因 13px 根字号下 -mx-2=-6.5px 与 probe 12b full-bleed 豁免口径不符的误报，拆层后 effLeft 对齐、像素不变）；@BT@admin-apps-link.tsx@BT@ compact 变体加 min-h-[var(--control-h-icon)]（原 118.1×11.5 < 24）。desktop 54 cases 0 err 0 warn；全量 204 cases 0 err 0 warn EXIT 0；typecheck:renderer 0；apps.selftest 57 checks。
+- **W3 openapi/api-types 刷新（本机 PG/Redis 可达）**：@BT@swagger:export@BT@ 1285 paths（5,287,483B）；184 条新增中文 description 缺英文 → @BT@scripts/api-i18n/data/openapi-en-map.json@BT@ 5775→5959 条，注入 6522 处 x-i18n-en；@BT@gen:api-types@BT@ +2422；@BT@openapi-response-schema-baseline@BT@ 1385→1420（覆盖 1420/1547 = 91.8%，selftest 38/38）。lead 补跑 @BT@gen-api-reference-appendix.mjs@BT@（1285 路径全覆、附录 1575 行）。diff：openapi.json +4384/−2、api-types +2422。
+- **lead 复核**：自跑 @BT@make ui-audit FAIL_ON=err@BT@ → 204 cases 204 clean 0 err 0 warn 0 pageErr EXIT 0；baseline 重签 204/0/0；ui-audit-selftest 25/25；check-web-type-drift 过（schema 2511）；api-i18n --check 过；api-reference --check 过（1285 路径）；check-docs 10/10；check-migrations 403 迁移/下一可用 1790000000465；admin-web tsc 0。
+- **leak-check**：--diff 20 行命中均为既有 @BT@errorCategory@BT@ 含子串 @BT@orca@BT@（子串误报，非泄漏）。
+- **未覆盖 / 后续**：未跑真 PG / 真 Nest / 真 Electron / 真浏览器端到端（→ Round 86 V1/V2）；极端口径残留 warn（narrow 8、config-sections 6、mcp-servers@320 500 consoleErr ×2）→ V3；size-caps 存量；未做真人点击。**Round 86 已派发**：V1 真 PG 463/464 迁移 up/down、V2 真 Nest HTTP 新端点 e2e、V3 极端口径残留清零。
 ## 本次交接（2026-12-30 · Wave 70 极端口径存量清零：320px 窄屏 / 探针 heuristic / desktop config-sections）
 
 - **编排**：R83 收口后 lead 立 Round 84（Z1–Z3 三路并行）；三片红→绿自证后 lead 自跑复核并分 4 个提交（e39f1b58f / 2e8442656 / 58c700682 / 67d65617a）。
