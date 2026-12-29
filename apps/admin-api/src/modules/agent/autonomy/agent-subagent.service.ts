@@ -17,6 +17,11 @@ import {
   SUBAGENT_ANNOUNCE_MODES,
   type SubagentAnnounceMode,
 } from "./agent-subagent-announce.service";
+import {
+  findChildAgentMonotonicViolations,
+  type ChildAgentMonotonicViolation,
+} from "./child-agent-monotonic.guard";
+import type { ToolPermissionRuleLike } from "../tool-permission/tool-permission.util";
 import { resolveSubagentPolicy, type SubagentPolicy } from "./subagent-policy";
 import {
   buildSubagentTree,
@@ -46,6 +51,17 @@ export interface SpawnSubagentInput {
   label?: string;
   announceMode?: SubagentAnnounceMode;
   batchId?: string;
+  /**
+   * 可选：显式收窄子会话工具白名单。必须是父会话有效工具集的子集，
+   * 否则派发前 fail-closed 拒绝（见 child-agent-monotonic.guard.ts）。
+   */
+  toolAllowlist?: readonly string[];
+  /** 可选：显式收窄子会话资源作用域（必须 ⊆ 父 scopeJson）。 */
+  scopeOverride?: Record<string, unknown>;
+  /** 可选：子会话审批策略覆盖（不得比父会话更宽松）。 */
+  approvalPolicyOverride?: Record<string, unknown>;
+  /** 可选：子会话会话级工具权限规则覆盖（不得比父会话更宽松）。 */
+  toolPermissionRulesOverride?: readonly ToolPermissionRuleLike[];
 }
 
 export interface SpawnSubagentResult {
@@ -158,6 +174,55 @@ export class AgentSubagentService {
 
     const budget = this.narrowBudget(parent, budgetOverride);
 
+    // 子 Agent 单调减权（Wave 59 A5）：创建前 fail-closed 校验工具集 / 作用域 /
+    // 审批策略 / 会话级权限规则都必须是父会话的合法子集；越权即拒绝，不落库、
+    // 不投递首条指令，并留下结构化拒绝原因（codes + detail）。
+    const parentContext = isPlainRecord(parent.contextJson)
+      ? parent.contextJson
+      : {};
+    const violations = findChildAgentMonotonicViolations({
+      parent: {
+        kind: parent.kind,
+        scopeJson: parent.scopeJson ?? null,
+        contextJson: parent.contextJson ?? null,
+      },
+      child: {
+        toolAllowlist: input.toolAllowlist,
+        scopeOverride: input.scopeOverride,
+        approvalPolicyOverride: input.approvalPolicyOverride,
+        toolPermissionRulesOverride: input.toolPermissionRulesOverride,
+      },
+    });
+    if (violations.length > 0) {
+      this.logRejectedSpawn(parent.id, violations);
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail:
+          `spawn_subagent: 子会话权限不得超出父会话（` +
+          `${violations.map((v) => v.code).join(", ")}）：` +
+          violations.map((v) => v.detail).join("; "),
+        reasonCodes: violations.map((v) => v.code),
+      });
+    }
+
+    // 合法子集：继承父会话的安全相关上下文（审批策略 / 会话规则 / 员工版本 /
+    // 项目 / 工具白名单），再叠加经过校验的收窄覆盖。缺省继承可避免「子会话
+    // 丢掉父会话的审批策略 → 相对父会话被放宽」。
+    const inheritedPolicyContext: Record<string, unknown> = {};
+    for (const key of [
+      "employeeId",
+      "versionId",
+      "employeeVersionId",
+      "projectId",
+      "approvalPolicy",
+      "toolPermissionRules",
+      "toolAllowlist",
+    ]) {
+      if (parentContext[key] !== undefined) {
+        inheritedPolicyContext[key] = parentContext[key];
+      }
+    }
+    const childScope = input.scopeOverride ?? parent.scopeJson ?? {};
+
     const child = await this.sessions.create({
       kind: parent.kind,
       triggerSource: `agent:${parent.id}`,
@@ -165,6 +230,16 @@ export class AgentSubagentService {
       parentSessionId: parent.id,
       title: input.label?.trim() ?? parent.title ?? null,
       context: {
+        ...inheritedPolicyContext,
+        ...(input.approvalPolicyOverride !== undefined
+          ? { approvalPolicy: input.approvalPolicyOverride }
+          : {}),
+        ...(input.toolPermissionRulesOverride !== undefined
+          ? { toolPermissionRules: input.toolPermissionRulesOverride }
+          : {}),
+        ...(input.toolAllowlist !== undefined
+          ? { toolAllowlist: [...input.toolAllowlist] }
+          : {}),
         instruction: task,
         label: input.label?.trim() ?? null,
         parentSessionId: parent.id,
@@ -172,7 +247,7 @@ export class AgentSubagentService {
         ...(input.announceMode !== undefined ? { announceMode } : {}),
         ...(batchId !== null ? { batchId } : {}),
       },
-      scope: parent.scopeJson ?? {},
+      scope: childScope,
       budget,
       subagentTimeoutAt: new Date(Date.now() + policy.timeoutMs),
     });
@@ -554,6 +629,25 @@ export class AgentSubagentService {
       createdAt: session.createdAt,
     };
   }
+
+  /**
+   * 记录单调减权拒绝原因（可审计）：结构化 warn 日志携带 parentSessionId /
+   * codes / detail；拒绝本身由调用方 fail-closed 抛出（不新建子会话、不投递）。
+   * 不新增 audit_logs action（docs/audit 守卫与文件边界不允许改文档）。
+   */
+  private logRejectedSpawn(
+    parentSessionId: string,
+    violations: readonly ChildAgentMonotonicViolation[],
+  ): void {
+    const codes = [...new Set(violations.map((v) => v.code))];
+    const shown = violations.slice(0, 8);
+    this.logger.warn(
+      `subagent spawn rejected by monotonic guard: parent=${parentSessionId} ` +
+        `codes=${codes.join(",")} ` +
+        `violations=${violations.length} ` +
+        `detail=${JSON.stringify(shown)}`,
+    );
+  }
 }
 
 /** 子代理摘要（列表 / status 共用）。 */
@@ -619,6 +713,10 @@ function normalizeSubagentWaitPollInterval(value: unknown): number {
     return SUBAGENT_WAIT_POLL_INTERVAL_MS_DEFAULT;
   }
   return Math.trunc(n);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function normalizeSpawnAnnounceOptions(
