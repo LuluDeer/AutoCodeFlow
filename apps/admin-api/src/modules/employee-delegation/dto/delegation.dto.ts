@@ -273,6 +273,22 @@ export class DelegationResponseDto {
   @ApiPropertyOptional({ format: "uuid", nullable: true })
   parentDelegationId: string | null;
 
+  /** 来源圆桌所属项目 id（W59；普通委派 / 未绑定项目为 null）。 */
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  roundtableProjectId: string | null;
+
+  /** 来源圆桌房间 id（W59；普通委派为 null）。 */
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  roundtableRoomId: string | null;
+
+  /** 行动项来源发言 id（W59；可空）。 */
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  roundtableTurnId: string | null;
+
+  /** Decision Minutes 内的行动项 id（W59；可空）。 */
+  @ApiPropertyOptional({ nullable: true })
+  roundtableActionItemId: string | null;
+
   /**
    * 该委派直接派生的子单汇总（X-6）；无子单时为 null。
    * 仅列表读面返回，详情 DTO 不挂载。

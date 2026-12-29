@@ -204,6 +204,30 @@ export class EmployeeDelegation {
   @Column({ name: "saved_graph_id", type: "uuid", nullable: true })
   savedGraphId: string | null;
 
+  /**
+   * 圆桌决议行动项来源（迁移 1790000000455；仅「圆桌转为委派」写入，可空）。
+   * 项目 + 房间 + 行动项三元组由部分唯一索引保证幂等（见迁移 DDL）。
+   */
+  @Column({ name: "roundtable_project_id", type: "uuid", nullable: true })
+  roundtableProjectId: string | null;
+
+  /** 来源圆桌房间 id（可空；外键 ON DELETE SET NULL）。 */
+  @Column({ name: "roundtable_room_id", type: "uuid", nullable: true })
+  roundtableRoomId: string | null;
+
+  /** 行动项来源发言 id（可空；外键 ON DELETE SET NULL）。 */
+  @Column({ name: "roundtable_turn_id", type: "uuid", nullable: true })
+  roundtableTurnId: string | null;
+
+  /** Decision Minutes 内的行动项 id（如 `act-1`；可空）。 */
+  @Column({
+    name: "roundtable_action_item_id",
+    type: "varchar",
+    length: 64,
+    nullable: true,
+  })
+  roundtableActionItemId: string | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

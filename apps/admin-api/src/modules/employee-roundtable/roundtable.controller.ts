@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -32,12 +33,20 @@ import {
   ConcludeRoundtableDto,
   ConcludeRoundtableResponseDto,
   CreateRoundtableRoomDto,
+  DelegateRoundtableActionItemDto,
+  DelegateRoundtableActionItemResponseDto,
   ListRoundtableRoomsQueryDto,
+  PostRoundtableEmployeeMessageDto,
   PostRoundtableMessageDto,
   PostRoundtableMessageResponseDto,
+  PreviewRoundtableRecipientsDto,
+  RoundtableEmployeeMessageResponseDto,
   RoundtableMinutesReadResponseDto,
+  RoundtableRecipientPreviewResponseDto,
+  RoundtableParticipantDto,
   RoundtableRoomDetailDto,
   RoundtableRoomListResponseDto,
+  UpdateRoundtableSeatDto,
 } from "./dto/roundtable.dto";
 import { RoundtableService } from "./roundtable.service";
 
@@ -137,6 +146,92 @@ export class RoundtableController {
     return this.roundtables.getMinutes(user, id);
   }
 
+  @Post(":id/recipients/preview")
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "Read-only recipient preview for a prospective roundtable message",
+    description:
+      "Projects the seated participants into a wake roster and returns who would be woken by the same selectWakeRecipients predicate used on write paths. No rows are written and no turn is dispatched. Incomplete rosters (unknown member ids / empty roster) return incomplete=true and omit activeIds.",
+  })
+  @ApiParam({ name: "id", format: "uuid", description: "Roundtable room UUID" })
+  @ApiOkResponse({ type: RoundtableRecipientPreviewResponseDto })
+  @ApiBadRequestResponse({ description: "Invalid preview payload" })
+  @ApiNotFoundResponse({
+    description: "Roundtable room not found or caller lacks access",
+  })
+  previewRecipients(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: PreviewRoundtableRecipientsDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<RoundtableRecipientPreviewResponseDto> {
+    return this.roundtables.previewRecipients(user, id, dto ?? {});
+  }
+
+  @Patch(":id/participants/:employeeId")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "Update a roundtable seat's listening / notification level",
+    description:
+      "R16 seat persistence: sets listen_mode (passive|active) and/or notification_level (all|important|none) for one seated digital employee. Requires ADMIN or room creator. At least one field is required.",
+  })
+  @ApiParam({ name: "id", format: "uuid", description: "Roundtable room UUID" })
+  @ApiParam({
+    name: "employeeId",
+    format: "uuid",
+    description: "Seated employee UUID",
+  })
+  @ApiOkResponse({ type: RoundtableParticipantDto })
+  @ApiBadRequestResponse({
+    description: "Invalid seat settings or empty patch",
+  })
+  @ApiNotFoundResponse({
+    description:
+      "Roundtable room / participant not found or caller lacks access",
+  })
+  @ApiForbiddenResponse({
+    description: "Only ADMIN or the roundtable creator can update seats",
+  })
+  updateSeat(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @Body() dto: UpdateRoundtableSeatDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<RoundtableParticipantDto> {
+    return this.roundtables.updateSeat(user, id, employeeId, dto ?? {});
+  }
+
+  @Post(":id/employee-messages")
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "Post a digital employee group message (recipients-required)",
+    description:
+      "R16 write-side rule: digital-employee group messages must declare toMemberIds explicitly ([] = notice-only, no wake). Missing recipients, self-wake and unknown recipients are rejected. Wake ids are computed by the same selectWakeRecipients predicate as the preview endpoint.",
+  })
+  @ApiParam({ name: "id", format: "uuid", description: "Roundtable room UUID" })
+  @ApiOkResponse({ type: RoundtableEmployeeMessageResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      "Invalid payload, missing recipients, self-wake or unknown recipient",
+  })
+  @ApiNotFoundResponse({
+    description: "Roundtable room not found or caller lacks access",
+  })
+  @ApiForbiddenResponse({
+    description: "Only seated digital employees can post employee messages",
+  })
+  @ApiConflictResponse({
+    description: "Roundtable room is not active",
+  })
+  postEmployeeMessage(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: PostRoundtableEmployeeMessageDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<RoundtableEmployeeMessageResponseDto> {
+    return this.roundtables.postEmployeeMessage(user, id, dto);
+  }
+
   @Post(":id/messages")
   @HttpCode(HttpStatus.OK)
   @Roles(UserRole.ADMIN, UserRole.USER)
@@ -188,6 +283,50 @@ export class RoundtableController {
     @CurrentUser() user: RequestUser,
   ): Promise<ConcludeRoundtableResponseDto> {
     return this.roundtables.concludeRoom(user, id, dto ?? {});
+  }
+
+  @Post(":id/conclusions/:conclusionId/action-items/:itemId/delegate")
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary:
+      "Convert a concluded roundtable action item into a pending delegation (idempotent)",
+    description:
+      "Requires a persisted Decision Minutes action item with ownerEmployeeId. Creates (or returns the existing) pending delegation via EmployeeDelegationService.propose; repeated calls return the same delegation id. The pending→accept human acceptance gate is preserved.",
+  })
+  @ApiParam({ name: "id", format: "uuid", description: "Roundtable room UUID" })
+  @ApiParam({
+    name: "conclusionId",
+    description:
+      "Persisted Decision Minutes content SHA-256 (64-char lowercase hex)",
+  })
+  @ApiParam({
+    name: "itemId",
+    description: "Decision Minutes action item id (for example act-1)",
+  })
+  @ApiOkResponse({ type: DelegateRoundtableActionItemResponseDto })
+  @ApiNotFoundResponse({
+    description:
+      "Roundtable room or action item not found, or caller lacks access",
+  })
+  @ApiConflictResponse({
+    description:
+      "Roundtable not concluded, conclusionId mismatch, or delegation service unavailable",
+  })
+  delegateActionItem(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("conclusionId") conclusionId: string,
+    @Param("itemId") itemId: string,
+    @Body() dto: DelegateRoundtableActionItemDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<DelegateRoundtableActionItemResponseDto> {
+    return this.roundtables.delegateActionItem(
+      user,
+      id,
+      conclusionId,
+      itemId,
+      dto ?? {},
+    );
   }
 
   @Post(":id/archive")

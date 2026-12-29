@@ -6,14 +6,19 @@ import { type FindOptionsWhere, In, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
+import { isUniqueViolation } from "../../common/utils/pg-unique-violation.util";
 import {
   isApiKeyUser,
+  type AuthUser,
   type RequestUser,
 } from "../../common/interfaces/auth-user.interface";
 import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
 import { AiService } from "../ai/ai.service";
 import { AuditService } from "../audit/audit.service";
 import { Employee } from "../employee/entities/employee.entity";
+import { EmployeeDelegationService } from "../employee-delegation/delegation.service";
+import { RoundtableDelegationLinkService } from "../employee-delegation/roundtable-delegation-link.service";
+import type { ProposeDelegationOptions } from "../employee-delegation/roundtable-delegation.util";
 import {
   isProjectRole,
   ProjectMember,
@@ -38,9 +43,17 @@ import {
   type ConcludeRoundtableResponseDto,
   type CreateRoundtableParticipantInputDto,
   type CreateRoundtableRoomDto,
+  type DelegateRoundtableActionItemDto,
+  type DelegateRoundtableActionItemResponseDto,
   type ListRoundtableRoomsQueryDto,
+  type PostRoundtableEmployeeMessageDto,
   type PostRoundtableMessageDto,
   type PostRoundtableMessageResponseDto,
+  type PreviewRoundtableRecipientsDto,
+  type RoundtableEmployeeMessageResponseDto,
+  type UpdateRoundtableSeatDto,
+  type RoundtableActionItemDelegationDto,
+  type RoundtableRecipientPreviewResponseDto,
   type RoundtableMinutesDto,
   type RoundtableMinutesReadResponseDto,
   type RoundtableParticipantDto,
@@ -65,6 +78,12 @@ import {
   type RoundtableTurnStance,
 } from "./entities/roundtable-turn.entity";
 import {
+  ROUNDTABLE_SHARED_GROUP_RULES,
+  buildRoundtableDeliveryEnvelope,
+  buildRoundtableRoster,
+  previewRoundtableRecipients,
+} from "./roundtable-delivery-envelope";
+import {
   compareParticipantsDeterministically,
   compareTurnsChronologically,
   extractMentionedParticipants,
@@ -75,11 +94,29 @@ import {
   synthesizeRoundtableMinutes,
   type GeneratedSpecialistReply,
 } from "./roundtable.util";
+import {
+  DEFAULT_FLOOD_DOWNGRADE_POLICY,
+  normalizeSeatListenMode,
+  normalizeSeatNotificationLevel,
+  resolveEffectiveListenMode,
+  validateEmployeeGroupMessage,
+} from "./seat-listening.util";
 
 export const ROUNDTABLE_AUDIT_RESOURCE = "roundtable_room" as const;
 export const ROUNDTABLE_CREATE_AUDIT_ACTION = "roundtable.create" as const;
 export const ROUNDTABLE_CONCLUDE_AUDIT_ACTION = "roundtable.conclude" as const;
 export const ROUNDTABLE_ARCHIVE_AUDIT_ACTION = "roundtable.archive" as const;
+export const ROUNDTABLE_DELEGATE_ACTION_ITEM_AUDIT_ACTION =
+  "roundtable.delegate_action_item" as const;
+export const ROUNDTABLE_SEAT_UPDATE_AUDIT_ACTION =
+  "roundtable.seat_update" as const;
+export const ROUNDTABLE_EMPLOYEE_MESSAGE_AUDIT_ACTION =
+  "roundtable.employee_message" as const;
+
+/** 决议纪要 `contentSha256` 即 `conclusionId`：64 位小写十六进制。 */
+const ROUNDTABLE_CONCLUSION_ID_PATTERN = /^[0-9a-f]{64}$/;
+const MAX_ROUNDTABLE_ACTION_ITEM_ID_LENGTH = 64;
+const ROUNDTABLE_ACTION_ITEM_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 const MAX_RAW_TEXT_BYTES = 32_768;
 const SPECIALIST_AI_TIMEOUT_MS = 12_000;
@@ -206,6 +243,10 @@ export class RoundtableService {
     private readonly audit?: AuditService | null,
     @Optional()
     private readonly ai?: AiService | null,
+    @Optional()
+    private readonly delegations?: EmployeeDelegationService | null,
+    @Optional()
+    private readonly delegationLinks?: RoundtableDelegationLinkService | null,
   ) {}
 
   // ─── Query & Read Paths ────────────────────────────────────────────────────
@@ -302,11 +343,18 @@ export class RoundtableService {
     const actor = this.resolveActor(user);
     const id = this.requireUuid(roomId, "id");
     const room = await this.findVisibleRoomOrThrow(actor, id);
-    const [roomParticipants, roomTurns] = await Promise.all([
-      this.loadParticipants(room.id),
-      this.loadChronologicalTurns(room.id),
-    ]);
-    return this.toRoomDetailDto(room, roomParticipants, roomTurns);
+    const [roomParticipants, roomTurns, actionItemDelegations] =
+      await Promise.all([
+        this.loadParticipants(room.id),
+        this.loadChronologicalTurns(room.id),
+        this.loadActionItemDelegations(room.id),
+      ]);
+    return this.toRoomDetailDto(
+      room,
+      roomParticipants,
+      roomTurns,
+      actionItemDelegations,
+    );
   }
 
   /**
@@ -322,19 +370,25 @@ export class RoundtableService {
     const room = await this.findVisibleRoomOrThrow(actor, id);
 
     if (room.status === "concluded" && room.minutesJson && room.minutesSha256) {
+      const actionItemDelegations = await this.loadActionItemDelegations(
+        room.id,
+      );
       return {
         roomId: room.id,
         status: room.status,
         persisted: true,
         minutesSha256: room.minutesSha256,
         minutes: this.toMinutesDto(room.minutesJson),
+        actionItemDelegations,
       };
     }
 
-    const [roomParticipants, roomTurns] = await Promise.all([
-      this.loadParticipants(room.id),
-      this.loadChronologicalTurns(room.id),
-    ]);
+    const [roomParticipants, roomTurns, actionItemDelegations] =
+      await Promise.all([
+        this.loadParticipants(room.id),
+        this.loadChronologicalTurns(room.id),
+        this.loadActionItemDelegations(room.id),
+      ]);
     const preview = synthesizeRoundtableMinutes(
       room,
       roomParticipants,
@@ -346,7 +400,232 @@ export class RoundtableService {
       persisted: false,
       minutesSha256: preview.contentSha256,
       minutes: this.toMinutesDto(preview),
+      actionItemDelegations,
     };
+  }
+
+  // ─── Read-Only Recipient Preview (R16) ────────────────────────────────────
+
+  /**
+   * 只读受众预览（不写库、不派发、不产生轮次）。
+   *
+   * 与 `selectWakeRecipients` 共用同一谓词（单一事实源）：`recipientIds` 即该消息
+   * 将唤醒的成员集合，可直接与写入侧生成/拉取目标集对照；名单不完整时
+   * `incomplete=true` 且缺省 `activeIds`（前端据此不展示「全员」）。
+   */
+  async previewRecipients(
+    user: RequestUser,
+    roomId: string,
+    dto: PreviewRoundtableRecipientsDto,
+  ): Promise<RoundtableRecipientPreviewResponseDto> {
+    const actor = this.resolveActor(user);
+    const id = this.requireUuid(roomId, "id");
+    const room = await this.findVisibleRoomOrThrow(actor, id);
+    const roomParticipants = await this.loadParticipants(room.id);
+    const recentMessageCount = await this.countRecentRoomMessages(
+      room.id,
+      DEFAULT_FLOOD_DOWNGRADE_POLICY.windowMs,
+    );
+    const roster = buildRoundtableRoster(roomParticipants, {
+      recentMessageCount,
+    });
+
+    const explicitMentions = this.normalizeOptionalMentionIds(
+      dto.mentionedEmployeeIds,
+    );
+    const rawMessage = typeof dto.message === "string" ? dto.message : "";
+    const scrubbedMessage = rawMessage
+      ? scrubMultiLineText(rawMessage, MAX_ROUNDTABLE_TURN_CONTENT_LENGTH)
+      : "";
+    const extractedMentions = scrubbedMessage
+      ? extractMentionedParticipants(scrubbedMessage, roomParticipants)
+      : [];
+    const seen = new Set<string>();
+    const mergedMentions: string[] = [];
+    for (const empId of [...explicitMentions, ...extractedMentions]) {
+      if (seen.has(empId)) continue;
+      seen.add(empId);
+      mergedMentions.push(empId);
+    }
+
+    const isWhisper = dto.isWhisper === true;
+    const whisperToMemberIds = isWhisper
+      ? (dto.whisperToMemberIds ?? dto.toMemberIds ?? [])
+      : dto.whisperToMemberIds;
+    const mentionAll =
+      dto.mentionAll === true || /(^|[^\w@])@all\b/i.test(scrubbedMessage);
+
+    const preview = previewRoundtableRecipients(roster, {
+      senderId:
+        typeof dto.senderId === "string" && dto.senderId.trim() !== ""
+          ? dto.senderId.trim()
+          : `user:${actor.userId}`,
+      senderKind: "human",
+      mentionedMemberIds: mergedMentions,
+      mentionAll,
+      replyToMemberId: dto.replyToId ?? null,
+      whisperToMemberIds: whisperToMemberIds ?? null,
+      toMemberIds: dto.toMemberIds,
+      important: dto.important === true,
+    });
+
+    return {
+      roomId: room.id,
+      directed: preview.directed,
+      everyone: preview.everyone,
+      recipientIds: preview.recipientIds,
+      ...(preview.activeIds ? { activeIds: preview.activeIds } : {}),
+      blockedCount: preview.blockedCount,
+      incomplete: preview.incomplete,
+      unknownMemberIds: preview.unknownMemberIds,
+    };
+  }
+
+  /**
+   * R16：更新单个席位的监听 / 通知档位（ADMIN 或房间创建者）。
+   * 至少提供 listenMode / notificationLevel 之一；非法取值 400。
+   */
+  async updateSeat(
+    user: RequestUser,
+    roomId: string,
+    employeeId: string,
+    dto: UpdateRoundtableSeatDto,
+  ): Promise<RoundtableParticipantDto> {
+    const actor = this.resolveActor(user);
+    const id = this.requireUuid(roomId, "id");
+    const targetEmployeeId = this.requireUuid(employeeId, "employeeId");
+    const room = await this.findVisibleRoomOrThrow(actor, id);
+    this.assertCanManageRoom(actor, room, "update_seat");
+
+    const hasListenMode = dto?.listenMode !== undefined;
+    const hasNotificationLevel = dto?.notificationLevel !== undefined;
+    if (!hasListenMode && !hasNotificationLevel) {
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "At least one seat setting (listenMode / notificationLevel) must be provided",
+      });
+    }
+    const roomParticipants = await this.loadParticipants(room.id);
+    const seat = roomParticipants.find(
+      (p) => p.employeeId === targetEmployeeId,
+    );
+    if (!seat) {
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail: "Roundtable participant not found",
+      });
+    }
+    const patch: Partial<RoundtableParticipant> = {};
+    if (hasListenMode) {
+      if (dto.listenMode !== "passive" && dto.listenMode !== "active") {
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "Invalid listenMode: expected passive or active",
+        });
+      }
+      patch.listenMode = dto.listenMode;
+    }
+    if (hasNotificationLevel) {
+      if (
+        dto.notificationLevel !== "all" &&
+        dto.notificationLevel !== "important" &&
+        dto.notificationLevel !== "none"
+      ) {
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "Invalid notificationLevel: expected all, important or none",
+        });
+      }
+      patch.notificationLevel = dto.notificationLevel;
+    }
+    await this.participants.update({ id: seat.id, roomId: room.id }, patch);
+    Object.assign(seat, patch);
+    await this.writeAuditFailOpen("roundtable.seat_update", room.id, actor, {
+      employeeId: targetEmployeeId,
+      listenMode: normalizeSeatListenMode(seat.listenMode),
+      notificationLevel: normalizeSeatNotificationLevel(seat.notificationLevel),
+    });
+    return this.toParticipantDto(seat);
+  }
+
+  /**
+   * R16：数字员工群消息写入（写侧 recipients-required）。
+   * toMemberIds 必填（[] = 仅告知不唤醒）；拒自唤醒 / 花名册外成员；
+   * 唤醒集合与只读预览共用 selectWakeRecipients 同一谓词。
+   */
+  async postEmployeeMessage(
+    user: RequestUser,
+    roomId: string,
+    dto: PostRoundtableEmployeeMessageDto,
+  ): Promise<RoundtableEmployeeMessageResponseDto> {
+    const actor = this.resolveActor(user);
+    const id = this.requireUuid(roomId, "id");
+    const employeeId = this.requireUuid(dto?.employeeId, "employeeId");
+    const room = await this.findVisibleRoomOrThrow(actor, id);
+    if (room.status !== "active") {
+      throw new AppError("STATUS_CONFLICT", {
+        detail: `Roundtable room cannot accept messages while status is "${room.status}"`,
+      });
+    }
+    const roomParticipants = await this.loadParticipants(room.id);
+    const seat = roomParticipants.find((p) => p.employeeId === employeeId);
+    if (!seat) {
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "Only seated digital employees can post employee messages in this room",
+      });
+    }
+    const recentMessageCount = await this.countRecentRoomMessages(
+      room.id,
+      DEFAULT_FLOOD_DOWNGRADE_POLICY.windowMs,
+    );
+    const roster = buildRoundtableRoster(roomParticipants, {
+      recentMessageCount,
+    });
+    const check = validateEmployeeGroupMessage(
+      {
+        senderId: employeeId,
+        toMemberIds: dto?.toMemberIds,
+        mentionedMemberIds: dto?.mentionedEmployeeIds,
+        important: dto?.important === true,
+      },
+      roster,
+    );
+    if ("violation" in check) {
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail: `Employee group message rejected (${check.violation.code}): ${check.violation.detail}`,
+      });
+    }
+    const scrubbedContent = this.requireScrubbedMultiLine(
+      dto.content,
+      "content",
+      MAX_ROUNDTABLE_TURN_CONTENT_LENGTH,
+    );
+    const stance =
+      dto.stance !== undefined ? this.assertValidStance(dto.stance) : "neutral";
+    const turn = this.turns.create({
+      id: randomUUID(),
+      roomId: room.id,
+      roundNo: room.currentRound,
+      speakerType: "employee",
+      speakerUserId: null,
+      employeeId,
+      speakerLabel: seat.displayName,
+      content: scrubbedContent,
+      mentionedEmployeeIds: [...check.wakeIds],
+      stance,
+      createdAt: new Date(),
+    });
+    await this.turns.insert(turn);
+    await this.writeAuditFailOpen(
+      "roundtable.employee_message",
+      room.id,
+      actor,
+      {
+        employeeId,
+        turnId: turn.id,
+        toMemberIds: check.toMemberIds,
+        wakeIds: check.wakeIds,
+      },
+    );
+    return { turn: this.toTurnDto(turn), wakeIds: [...check.wakeIds] };
   }
 
   // ─── Write Paths ───────────────────────────────────────────────────────────
@@ -427,6 +706,8 @@ export class RoundtableService {
           lastLatencyMs: null,
           turnCount: 0,
           sortOrder: draft.sortOrder,
+          listenMode: "active",
+          notificationLevel: "all",
           createdAt: now,
         }),
     );
@@ -646,6 +927,10 @@ export class RoundtableService {
       throw err;
     }
 
+    const recentMessageCount = await this.countRecentRoomMessages(
+      room.id,
+      DEFAULT_FLOOD_DOWNGRADE_POLICY.windowMs,
+    );
     const dispatchedTurns: RoundtableTurn[] = [];
     for (let idx = 0; idx < targets.length; idx += 1) {
       const target = targets[idx];
@@ -657,9 +942,11 @@ export class RoundtableService {
           participant: target,
           sharedTranscript,
           latestHumanMessage: scrubbedContent,
+          latestHumanTurn: humanTurn,
           roundNo: nextRound,
           targetIndex: idx,
           targetCount: targets.length,
+          recentMessageCount,
         });
         const latencyMs = Math.max(0, Date.now() - startedAt);
         const scrubbedReply = scrubMultiLineText(
@@ -858,6 +1145,183 @@ export class RoundtableService {
   }
 
   /**
+   * 圆桌决议行动项 → 待受理委派单（W59 闭环）。
+   *
+   * 幂等键 `(projectId, roomId, actionItemId)`：同一行动项重复点击返回同一委派
+   * ID / 状态，不新建第二单、不改委派状态机（仍由既有 pending→accept 人工闸
+   * 受理）。写权限：ADMIN、圆桌创建者，或房间所属项目的 editor/admin；
+   * 房间不可见 → 404，可见但无写权 → 403。
+   */
+  async delegateActionItem(
+    user: RequestUser,
+    roomId: string,
+    conclusionId: string,
+    actionItemId: string,
+    dto: DelegateRoundtableActionItemDto = {},
+  ): Promise<DelegateRoundtableActionItemResponseDto> {
+    if (isApiKeyUser(user)) {
+      throw new AppError("STATUS_FORBIDDEN", {
+        detail:
+          "API keys cannot convert roundtable action items into delegations",
+      });
+    }
+    const actor = this.resolveActor(user);
+    const id = this.requireUuid(roomId, "id");
+    const conclusion = this.requireConclusionId(conclusionId);
+    const itemId = this.requireActionItemId(actionItemId);
+    const room = await this.findVisibleRoomOrThrow(actor, id);
+
+    await this.assertCanDelegateActionItem(actor, room);
+
+    if (room.status !== "concluded" && room.status !== "archived") {
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Roundtable must be concluded before its action items can be converted into delegations",
+      });
+    }
+    const minutes = room.minutesJson;
+    const persistedSha = room.minutesSha256;
+    if (!minutes || !persistedSha) {
+      throw new AppError("STATUS_CONFLICT", {
+        detail: "Roundtable has no persisted Decision Minutes to delegate from",
+      });
+    }
+    if (persistedSha !== conclusion) {
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "conclusionId does not match the persisted Decision Minutes (sha256); refresh the room and retry",
+      });
+    }
+    const item = minutes.actionItems.find((entry) => entry.id === itemId);
+    if (!item) {
+      throw new AppError("STATUS_NOT_FOUND", {
+        detail:
+          "Roundtable action item not found in the persisted Decision Minutes",
+      });
+    }
+    if (!item.ownerEmployeeId) {
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "Action item has no ownerEmployeeId; assign a digital employee owner before converting it into a delegation",
+      });
+    }
+    const ownerEmployeeId = this.requireUuid(
+      item.ownerEmployeeId,
+      "actionItem.ownerEmployeeId",
+    );
+
+    const participants = await this.loadParticipants(room.id);
+    const fromEmployeeId = this.resolveDelegationFromEmployee(
+      participants,
+      ownerEmployeeId,
+      dto?.fromEmployeeId,
+    );
+
+    if (!this.delegations) {
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Delegation service is unavailable; cannot create a pending delegation",
+      });
+    }
+    const delegationService = this.delegations;
+    const linkService = this.delegationLinks;
+    const auditAttempt = (delegationId: string, alreadyDelegated: boolean) =>
+      this.writeAuditFailOpen(
+        ROUNDTABLE_DELEGATE_ACTION_ITEM_AUDIT_ACTION,
+        room.id,
+        actor,
+        {
+          roomId: room.id,
+          projectId: room.projectId ?? null,
+          conclusionId: persistedSha,
+          actionItemId: item.id,
+          delegationId,
+          ownerEmployeeId,
+          fromEmployeeId,
+          alreadyDelegated,
+        },
+      );
+    const respond = (
+      link: { delegationId: string; status: string },
+      alreadyDelegated: boolean,
+    ) => ({
+      delegationId: link.delegationId,
+      delegationStatus: link.status,
+      roomId: room.id,
+      actionItemId: item.id,
+      conclusionId: persistedSha,
+      projectId: room.projectId ?? null,
+      alreadyDelegated,
+    });
+
+    const existingLink =
+      (await linkService?.findLink(room.id, item.id)) ?? null;
+    if (existingLink) {
+      await auditAttempt(existingLink.delegationId, true);
+      return respond(existingLink, true);
+    }
+
+    const title =
+      scrubSingleLineText(item.title, 200) ||
+      `Roundtable action item ${item.id}`;
+    const handoffNote = this.buildActionItemHandoffNote(
+      room,
+      item,
+      persistedSha,
+    );
+    const options: ProposeDelegationOptions = {
+      // 圆桌房间 uuid 作为源会话引用（圆桌不是 agent session，但同 uuid 可反查）。
+      sourceSessionId: room.id,
+      deliverableIds: [`roundtable:${room.id}:${item.id}`],
+      structuredContext: {
+        source: "roundtable",
+        projectId: room.projectId ?? null,
+        roomId: room.id,
+        conclusionId: persistedSha,
+        actionItemId: item.id,
+        actionItemTitle: item.title,
+        priority: item.priority,
+        ownerEmployeeId,
+        ownerLabel: item.ownerLabel,
+        sourceTurnId: item.sourceTurnId ?? null,
+      },
+      roundtable: {
+        projectId: room.projectId ?? null,
+        roomId: room.id,
+        turnId: item.sourceTurnId ?? null,
+        actionItemId: item.id,
+      },
+    };
+
+    const proposeDto = {
+      fromEmployeeId,
+      toEmployeeId: ownerEmployeeId,
+      title,
+      handoffNote,
+    };
+    let delegation;
+    try {
+      delegation = await delegationService.propose(
+        proposeDto,
+        user as AuthUser,
+        options,
+      );
+    } catch (err: unknown) {
+      // 并发唯一索引仲裁：败者回读胜者行，不裸抛 23505。
+      if (!isUniqueViolation(err)) throw err;
+      const winner = (await linkService?.findLink(room.id, item.id)) ?? null;
+      if (!winner) throw err;
+      await auditAttempt(winner.delegationId, true);
+      return respond(winner, true);
+    }
+    await auditAttempt(delegation.id, false);
+    return respond(
+      { delegationId: delegation.id, status: delegation.status },
+      false,
+    );
+  }
+
+  /**
    * Archives a roundtable room (creator or ADMIN only), transitioning
    * `status = "archived"` and writing a fail-open `roundtable.archive` audit.
    */
@@ -903,11 +1367,18 @@ export class RoundtableService {
       },
     );
 
-    const [roomParticipants, roomTurns] = await Promise.all([
-      this.loadParticipants(room.id),
-      this.loadChronologicalTurns(room.id),
-    ]);
-    return this.toRoomDetailDto(room, roomParticipants, roomTurns);
+    const [roomParticipants, roomTurns, actionItemDelegations] =
+      await Promise.all([
+        this.loadParticipants(room.id),
+        this.loadChronologicalTurns(room.id),
+        this.loadActionItemDelegations(room.id),
+      ]);
+    return this.toRoomDetailDto(
+      room,
+      roomParticipants,
+      roomTurns,
+      actionItemDelegations,
+    );
   }
 
   // ─── Specialist Generation (Shared Transcript Only) ────────────────────────
@@ -917,18 +1388,22 @@ export class RoundtableService {
     participant: RoundtableParticipant;
     sharedTranscript: readonly RoundtableTurn[];
     latestHumanMessage: string;
+    latestHumanTurn?: RoundtableTurn | null;
     roundNo: number;
     targetIndex: number;
     targetCount: number;
+    recentMessageCount?: number;
   }): Promise<GeneratedSpecialistReply> {
     const {
       room,
       participant,
       sharedTranscript,
       latestHumanMessage,
+      latestHumanTurn,
       roundNo,
       targetIndex,
       targetCount,
+      recentMessageCount = 0,
     } = params;
 
     // Strictly build prompt from SHARED room transcript ONLY (no private memory lookup)
@@ -952,6 +1427,43 @@ export class RoundtableService {
           `Respond concisely as a single JSON object with keys "stance" ` +
           `("support" | "concern" | "proposal" | "neutral") and "content" (plain technical text with concrete actions/risks).`;
 
+        // R16：投递信封只带来源事实与索引（发送者、消息 id、序号、回复目标、
+        // 私语范围、监听档位、群规原文、then / in_reply_to），与正文分离且
+        // 不含任何收件人指令；`mode` 为 request 才是请求（notice 不产生待办）。
+        const effectiveListenMode = resolveEffectiveListenMode(
+          { listenMode: participant.listenMode },
+          recentMessageCount,
+          DEFAULT_FLOOD_DOWNGRADE_POLICY,
+        );
+        const effectiveNotificationLevel = normalizeSeatNotificationLevel(
+          participant.notificationLevel,
+        );
+        const deliveryEnvelope = buildRoundtableDeliveryEnvelope({
+          roomId: room.id,
+          roomTitle: room.title,
+          messageId: latestHumanTurn?.id ?? null,
+          seq: roundNo,
+          senderKind: "human",
+          senderId:
+            latestHumanTurn?.speakerUserId !== undefined &&
+            latestHumanTurn?.speakerUserId !== null
+              ? `user:${latestHumanTurn.speakerUserId}`
+              : null,
+          senderLabel: latestHumanTurn?.speakerLabel ?? "human",
+          recipientId: participant.employeeId,
+          recipientDisplayName: participant.displayName,
+          recipientRoleLabel: participant.roleLabel,
+          listenMode: effectiveListenMode,
+          notificationLevel: effectiveNotificationLevel,
+          mentionedMemberIds: latestHumanTurn?.mentionedEmployeeIds ?? [],
+          mentionAll: false,
+          whisperToMemberIds: null,
+          toMemberIds: null,
+          groupRules: ROUNDTABLE_SHARED_GROUP_RULES,
+          inReplyTo: latestHumanTurn?.id ?? null,
+          important: false,
+        });
+
         const userPrompt = JSON.stringify({
           title: room.title,
           topic: room.topic,
@@ -960,6 +1472,7 @@ export class RoundtableService {
           maxRounds: room.maxRounds,
           yourRole: participant.roleLabel,
           sharedTranscript: recentTranscript,
+          deliveryEnvelope,
         });
 
         const aiResult = await this.withTimeout(
@@ -1154,12 +1667,36 @@ export class RoundtableService {
   private assertCanManageRoom(
     actor: ResolvedActor,
     room: RoundtableRoom,
-    action: "conclude" | "archive",
+    action: "conclude" | "archive" | "update_seat",
   ): void {
     if (actor.isAdmin) return;
     if (room.createdBy === actor.userId) return;
+    const verb = action === "update_seat" ? "update seats in" : action;
     throw new AppError("STATUS_FORBIDDEN", {
-      detail: `Only ADMIN or the roundtable creator can ${action} this room`,
+      detail: `Only ADMIN or the roundtable creator can ${verb} this room`,
+    });
+  }
+
+  /**
+   * 「转为委派」的写权限：ADMIN / 圆桌创建者，或房间所属项目的 editor/admin。
+   * 未绑定项目的房间只允许前两者（与 postMessage 的项目写权口径一致）。
+   */
+  private async assertCanDelegateActionItem(
+    actor: ResolvedActor,
+    room: RoundtableRoom,
+  ): Promise<void> {
+    if (actor.isAdmin) return;
+    if (room.createdBy === actor.userId) return;
+    if (room.projectId !== null) {
+      const canWrite = await this.hasProjectWriteRole(
+        actor.userId,
+        room.projectId,
+      );
+      if (canWrite) return;
+    }
+    throw new AppError("STATUS_FORBIDDEN", {
+      detail:
+        "Only project editors/admins, the roundtable creator, or administrators can convert action items into delegations",
     });
   }
 
@@ -1287,6 +1824,102 @@ export class RoundtableService {
     return [...rows].sort(compareTurnsChronologically);
   }
 
+  /**
+   * R16：统计窗口内近期消息数（供洪峰自动 passive 降级共用）。
+   * 走既有 turns 仓储（不新增 count 依赖）；查询失败按 0 处理（不阻断读路径）。
+   */
+  private async countRecentRoomMessages(
+    roomId: string,
+    windowMs: number,
+    nowMs: number = Date.now(),
+  ): Promise<number> {
+    try {
+      const rows = await this.turns.find({ where: { roomId } });
+      const cutoff = nowMs - windowMs;
+      let count = 0;
+      for (const row of rows ?? []) {
+        const createdAt = (row as { createdAt?: unknown }).createdAt;
+        const ts =
+          createdAt instanceof Date
+            ? createdAt.getTime()
+            : new Date(String(createdAt ?? "")).getTime();
+        if (Number.isFinite(ts) && ts >= cutoff) count += 1;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * 行动项已生成的委派链接（读面徽标 / 双端互跳）。
+   * 委派服务缺席或查询失败按空数组降级——读面不因旁路信息失败而 500。
+   */
+  private async loadActionItemDelegations(
+    roomId: string,
+  ): Promise<RoundtableActionItemDelegationDto[]> {
+    if (!this.delegations) return [];
+    try {
+      const links = (await this.delegationLinks?.listLinks(roomId)) ?? [];
+      return links.map((link) => ({
+        actionItemId: link.actionItemId,
+        delegationId: link.delegationId,
+        status: link.status,
+        projectId: link.projectId,
+        turnId: link.turnId,
+      }));
+    } catch (err: unknown) {
+      const safeErr = sanitizeSecrets(
+        err instanceof Error ? err.message : String(err),
+        { maxLength: 200 },
+      );
+      this.logger.warn(
+        `Roundtable action item delegation links unavailable (room=${roomId}): ${safeErr}`,
+      );
+      return [];
+    }
+  }
+
+  /**
+   * 委派方：显式指定优先（必须是在座员工且非 owner），否则取排序后首位非 owner
+   * 的座席员工。全部在座员工都是 owner 时 fail-closed（不能 origination === target）。
+   */
+  private resolveDelegationFromEmployee(
+    participants: readonly RoundtableParticipant[],
+    ownerEmployeeId: string,
+    requestedFromEmployeeId: string | undefined,
+  ): string {
+    const requested = this.normalizeOptionalUuid(
+      requestedFromEmployeeId,
+      "fromEmployeeId",
+    );
+    const seated = new Set(participants.map((p) => p.employeeId));
+    if (requested) {
+      if (!seated.has(requested)) {
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail:
+            "fromEmployeeId must be a seated digital employee in this roundtable",
+        });
+      }
+      if (requested === ownerEmployeeId) {
+        throw new AppError("STATUS_BAD_REQUEST", {
+          detail: "fromEmployeeId cannot be the action item owner",
+        });
+      }
+      return requested;
+    }
+    const candidate = participants.find(
+      (p) => p.employeeId !== ownerEmployeeId,
+    );
+    if (!candidate) {
+      throw new AppError("STATUS_CONFLICT", {
+        detail:
+          "Roundtable has no seated digital employee other than the action item owner to act as delegator",
+      });
+    }
+    return candidate.employeeId;
+  }
+
   // ─── Input Validation & Sanitization ───────────────────────────────────────
 
   private assertValidModeratorMode(raw: unknown): RoundtableModeratorMode {
@@ -1332,6 +1965,34 @@ export class RoundtableService {
       });
     }
     return raw.trim();
+  }
+
+  private requireConclusionId(raw: unknown): string {
+    if (
+      typeof raw !== "string" ||
+      !ROUNDTABLE_CONCLUSION_ID_PATTERN.test(raw.trim())
+    ) {
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "conclusionId must be the 64-char lowercase SHA-256 of the persisted Decision Minutes",
+      });
+    }
+    return raw.trim();
+  }
+
+  private requireActionItemId(raw: unknown): string {
+    const value = typeof raw === "string" ? raw.trim() : "";
+    if (
+      value === "" ||
+      value.length > MAX_ROUNDTABLE_ACTION_ITEM_ID_LENGTH ||
+      !ROUNDTABLE_ACTION_ITEM_ID_PATTERN.test(value)
+    ) {
+      throw new AppError("STATUS_BAD_REQUEST", {
+        detail:
+          "actionItemId must be a Decision Minutes action item id (max 64 chars)",
+      });
+    }
+    return value;
   }
 
   private normalizeOptionalUuid(raw: unknown, field: string): string | null {
@@ -1606,6 +2267,8 @@ export class RoundtableService {
       lastLatencyMs: row.lastLatencyMs ?? null,
       turnCount: row.turnCount ?? 0,
       sortOrder: row.sortOrder ?? 0,
+      listenMode: normalizeSeatListenMode(row.listenMode),
+      notificationLevel: normalizeSeatNotificationLevel(row.notificationLevel),
       createdAt: toIsoString(row.createdAt),
     };
   }
@@ -1677,15 +2340,41 @@ export class RoundtableService {
     };
   }
 
+  private buildActionItemHandoffNote(
+    room: RoundtableRoom,
+    item: RoundtableMinutes["actionItems"][number],
+    conclusionId: string,
+  ): string {
+    const lines = [
+      `圆桌决议行动项：${item.title}`,
+      `所属圆桌：${room.title}`,
+      `议题：${room.topic}`,
+      `优先级：${item.priority}`,
+      `行动项负责人：${item.ownerLabel}（${item.ownerEmployeeId ?? "未指定"}）`,
+      `来源圆桌房间：${room.id}`,
+      `决议纪要 SHA-256（conclusionId）：${conclusionId}`,
+    ];
+    if (item.sourceTurnId) {
+      lines.push(`来源发言：${item.sourceTurnId}`);
+    }
+    lines.push(
+      "受理闸：本委派单初始为 pending，须由接收方员工人工受理后才进入执行。",
+    );
+    const scrubbed = scrubMultiLineText(lines.join("\n"), 4000);
+    return scrubbed || `圆桌行动项：${item.id}`;
+  }
+
   private toRoomDetailDto(
     room: RoundtableRoom,
     participants: readonly RoundtableParticipant[],
     turns: readonly RoundtableTurn[],
+    actionItemDelegations: readonly RoundtableActionItemDelegationDto[] = [],
   ): RoundtableRoomDetailDto {
     return {
       ...this.toRoomSummaryDto(room, participants, turns.length),
       turns: turns.map((t) => this.toTurnDto(t)),
       minutes: room.minutesJson ? this.toMinutesDto(room.minutesJson) : null,
+      actionItemDelegations: [...actionItemDelegations],
     };
   }
 

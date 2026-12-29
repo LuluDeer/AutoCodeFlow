@@ -63,6 +63,13 @@ import {
   selectDispatchTargets,
   synthesizeRoundtableMinutes,
 } from "../roundtable.util";
+import {
+  ROUNDTABLE_DELIVERY_ENVELOPE_SCHEMA_VERSION,
+  ROUNDTABLE_SHARED_GROUP_RULES,
+  buildRoundtableRoster,
+  previewRoundtableRecipients,
+} from "../roundtable-delivery-envelope";
+import { selectWakeRecipientIds } from "../wake-recipients.util";
 
 const ADMIN_USER: AuthUser = {
   id: 1,
@@ -397,7 +404,7 @@ describe("Migration 444 & Entity Schema Invariants", () => {
 });
 
 describe("RoundtableController Authz & Route Order Metadata", () => {
-  it("uses JwtAuthGuard + @Roles(ADMIN, USER), zero @WriteGuard, static routes before :id, HTTP 200 on POST actions", () => {
+  it("uses JwtAuthGuard + @Roles(ADMIN, USER), @WriteGuard only on action-item delegation, static routes before :id, HTTP 200 on POST actions", () => {
     expect(Reflect.getMetadata(PATH_METADATA, RoundtableController)).toBe(
       "roundtables",
     );
@@ -430,10 +437,17 @@ describe("RoundtableController Authz & Route Order Metadata", () => {
       };
     });
 
-    // Zero @WriteGuard on any route; @Roles present on every route
+    // @Roles on every route; no route declares @WriteGuard (role-gated route
+    // shape — combining @Roles with @WriteGuard is flagged by the write-guard
+    // coverage guard).
     for (const route of routes) {
-      expect(route.writeGuard).toBeUndefined();
       expect(route.roles).toEqual([UserRole.ADMIN, UserRole.USER]);
+      expect(route.writeGuard).toBeUndefined();
+      if (route.name === "delegateActionItem") {
+        expect(route.path).toBe(
+          ":id/conclusions/:conclusionId/action-items/:itemId/delegate",
+        );
+      }
     }
 
     // All static routes strictly precede parameterized :id routes
@@ -447,6 +461,7 @@ describe("RoundtableController Authz & Route Order Metadata", () => {
     const byName = new Map(routes.map((r) => [r.name, r]));
     expect(byName.get("postMessage")?.httpCode).toBe(HttpStatus.OK);
     expect(byName.get("concludeRoom")?.httpCode).toBe(HttpStatus.OK);
+    expect(byName.get("delegateActionItem")?.httpCode).toBe(HttpStatus.OK);
     expect(byName.get("archiveRoom")?.httpCode).toBe(HttpStatus.OK);
   });
 });
@@ -1336,5 +1351,321 @@ describe("RoundtableService end-to-end behavior", () => {
     );
     expect(adminByEmp.get(EMP_SEC)).toBe("ProjectB-Hidden-SecretName");
     expect(adminByEmp.get(EMP_QA)).toBe("ExpiredGrant-QA-SecretName");
+  });
+});
+
+describe("R16 recipient preview & delivery envelope in specialist prompts", () => {
+  async function makeRoom(h: ReturnType<typeof createHarness>) {
+    return h.service.createRoom(ALICE, {
+      title: "Recipient preview room",
+      topic: "Who gets woken by a prospective message",
+      moderatorMode: "debate",
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+  }
+
+  it("previews plain human broadcasts as everyone, and previews match selectWakeRecipientIds", async () => {
+    const h = createHarness();
+    const room = await makeRoom(h);
+    const roster = buildRoundtableRoster(room.participants);
+
+    const plain = await h.service.previewRecipients(ALICE, room.id, {});
+    expect(plain.roomId).toBe(room.id);
+    expect(plain.directed).toBe(false);
+    expect(plain.everyone).toBe(true);
+    expect(plain.incomplete).toBe(false);
+    expect(plain.unknownMemberIds).toEqual([]);
+    expect(plain.recipientIds).toEqual([EMP_SRE, EMP_SEC]);
+    expect(plain.activeIds).toEqual([EMP_SRE, EMP_SEC]);
+    expect(plain.recipientIds).toEqual(
+      selectWakeRecipientIds(
+        { senderId: `user:${ALICE.id}`, senderKind: "human" },
+        roster,
+      ),
+    );
+
+    const mention = await h.service.previewRecipients(ALICE, room.id, {
+      message: "Please review @SRE plan",
+    });
+    expect(mention.directed).toBe(true);
+    expect(mention.everyone).toBe(false);
+    expect(mention.recipientIds).toEqual(
+      previewRoundtableRecipients(roster, {
+        senderId: `user:${ALICE.id}`,
+        senderKind: "human",
+        mentionedMemberIds: [EMP_SRE],
+      }).recipientIds,
+    );
+  });
+
+  it("treats empty toMemberIds as notice-only and flags unknown members as incomplete", async () => {
+    const h = createHarness();
+    const room = await makeRoom(h);
+
+    const noticeOnly = await h.service.previewRecipients(ALICE, room.id, {
+      toMemberIds: [],
+    });
+    expect(noticeOnly.directed).toBe(true);
+    expect(noticeOnly.everyone).toBe(false);
+    expect(noticeOnly.recipientIds).toEqual([]);
+    expect(noticeOnly.blockedCount).toBe(2);
+
+    const incomplete = await h.service.previewRecipients(ALICE, room.id, {
+      toMemberIds: [MISSING_ROOM_ID],
+    });
+    expect(incomplete.incomplete).toBe(true);
+    expect(incomplete.everyone).toBe(false);
+    expect(incomplete.activeIds).toBeUndefined();
+    expect(incomplete.unknownMemberIds).toEqual([MISSING_ROOM_ID]);
+  });
+
+  it("does not write rows or bump rounds during a preview", async () => {
+    const h = createHarness();
+    const room = await makeRoom(h);
+    const turnsBefore = h.turnRepo.rows.length;
+    const roomBefore = { ...room };
+
+    await h.service.previewRecipients(ALICE, room.id, { message: "@SRE ping" });
+
+    expect(h.turnRepo.rows.length).toBe(turnsBefore);
+    const stored = await h.roomRepo.findOne({ where: { id: room.id } });
+    expect(stored?.currentRound).toBe(roomBefore.currentRound);
+    expect(stored?.status).toBe(roomBefore.status);
+  });
+
+  it("injects the delivery envelope facts into the specialist AI prompt", async () => {
+    const captured: Array<{
+      messages: Array<{ role: string; content: string }>;
+    }> = [];
+    const aiChatImpl = jest.fn(async (req: unknown) => {
+      captured.push(
+        req as { messages: Array<{ role: string; content: string }> },
+      );
+      return {
+        content: JSON.stringify({
+          stance: "neutral",
+          content: "Grounded specialist reply from the shared transcript.",
+        }),
+      };
+    });
+    const h = createHarness({ aiChatImpl });
+    const room = await makeRoom(h);
+
+    const res = await h.service.postMessage(ALICE, room.id, {
+      content: "Assess the release checklist",
+    });
+    expect(captured.length).toBeGreaterThan(0);
+
+    const userMessage = captured[0].messages.find((m) => m.role === "user");
+    expect(userMessage).toBeDefined();
+    const payload = JSON.parse(userMessage!.content) as {
+      deliveryEnvelope: Record<string, unknown>;
+    };
+    const env = payload.deliveryEnvelope as {
+      schemaVersion: string;
+      mode: string;
+      messageId: string;
+      seq: number;
+      sender: { kind: string; id: string; label: string };
+      recipient: { memberId: string; roleLabel: string };
+      groupRules: string;
+      mentionedMemberIds: string[];
+      inReplyTo: string;
+    };
+    expect(env.schemaVersion).toBe(ROUNDTABLE_DELIVERY_ENVELOPE_SCHEMA_VERSION);
+    expect(env.mode).toBe("request");
+    expect(env.messageId).toBe(res.humanTurn.id);
+    expect(env.seq).toBe(res.roundNo);
+    expect(env.sender.kind).toBe("human");
+    expect(env.sender.id).toBe(`user:${ALICE.id}`);
+    expect(env.recipient.memberId).toBe(EMP_SRE);
+    expect(env.recipient.roleLabel).toBe("SRE");
+    expect(env.groupRules).toBe(ROUNDTABLE_SHARED_GROUP_RULES);
+    expect(env.inReplyTo).toBe(res.humanTurn.id);
+    expect(Array.isArray(env.mentionedMemberIds)).toBe(true);
+    // facts only: no recipient instructions travel in the envelope
+    const blob = JSON.stringify(env).toLowerCase();
+    expect(blob).not.toContain("instruction");
+    expect(blob).not.toContain("you must");
+  });
+});
+
+describe("R16 seat listening persistence & employee message write-side rules", () => {
+  async function makeSeatRoom(h: ReturnType<typeof createHarness>) {
+    return h.service.createRoom(ALICE, {
+      title: "Seat listening room",
+      topic: "Persisted seat settings and flood downgrade",
+      moderatorMode: "debate",
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+  }
+
+  it("persists seat listenMode / notificationLevel via updateSeat and returns them in the participant DTO", async () => {
+    const h = createHarness();
+    const room = await makeSeatRoom(h);
+
+    const updated = await h.service.updateSeat(ALICE, room.id, EMP_SRE, {
+      listenMode: "passive",
+      notificationLevel: "important",
+    });
+    expect(updated.employeeId).toBe(EMP_SRE);
+    expect(updated.listenMode).toBe("passive");
+    expect(updated.notificationLevel).toBe("important");
+
+    const stored = await h.participantRepo.findOne({
+      where: { roomId: room.id, employeeId: EMP_SRE },
+    });
+    expect(stored?.listenMode).toBe("passive");
+    expect(stored?.notificationLevel).toBe("important");
+    expect(h.auditLogs.some((l) => l.action === "roundtable.seat_update")).toBe(
+      true,
+    );
+  });
+
+  it("rejects seat updates from non-managers, empty patches and unknown seats", async () => {
+    const h = createHarness({
+      memberships: [
+        { projectId: PROJECT_A, userId: ALICE.id, role: "editor" },
+        { projectId: PROJECT_A, userId: BOB.id, role: "viewer" },
+      ],
+    });
+    const room = await h.service.createRoom(ALICE, {
+      title: "Seat permission room",
+      topic: "Who may update seat settings",
+      projectId: PROJECT_A,
+      participants: [
+        { employeeId: EMP_SRE, roleLabel: "SRE", displayName: "SRE" },
+        { employeeId: EMP_SEC, roleLabel: "Security", displayName: "Sec" },
+      ],
+    });
+
+    await expect(
+      h.service.updateSeat(BOB, room.id, EMP_SRE, { listenMode: "passive" }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      h.service.updateSeat(ALICE, room.id, EMP_SRE, {}),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      h.service.updateSeat(ALICE, room.id, MISSING_ROOM_ID, {
+        listenMode: "passive",
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it("persisted passive seat is excluded from plain human broadcast (preview == wake)", async () => {
+    const h = createHarness();
+    const room = await makeSeatRoom(h);
+    await h.service.updateSeat(ALICE, room.id, EMP_SRE, {
+      listenMode: "passive",
+    });
+    const preview = await h.service.previewRecipients(ALICE, room.id, {});
+    expect(preview.recipientIds).toEqual([EMP_SEC]);
+
+    const stored = await h.participantRepo.find({
+      where: { roomId: room.id },
+    });
+    const roster = buildRoundtableRoster(stored);
+    expect(preview.recipientIds).toEqual(
+      selectWakeRecipientIds(
+        { senderId: `user:${ALICE.id}`, senderKind: "human" },
+        roster,
+      ),
+    );
+  });
+
+  it("flood downgrade turns active seats passive after the message threshold", async () => {
+    const h = createHarness();
+    const room = await makeSeatRoom(h);
+    const now = new Date();
+    for (let i = 0; i < 20; i += 1) {
+      h.turnRepo.rows.push({
+        id: randomUUID(),
+        roomId: room.id,
+        roundNo: 1,
+        speakerType: "human",
+        speakerUserId: ALICE.id,
+        employeeId: null,
+        speakerLabel: "alice",
+        content: `burst ${i}`,
+        mentionedEmployeeIds: [],
+        stance: "neutral",
+        createdAt: now,
+      } as RoundtableTurn);
+    }
+    const preview = await h.service.previewRecipients(ALICE, room.id, {});
+    expect(preview.recipientIds).toEqual([]);
+    // Directed mentions still wake a flooded passive seat.
+    const directed = await h.service.previewRecipients(ALICE, room.id, {
+      mentionedEmployeeIds: [EMP_SRE],
+    });
+    expect(directed.recipientIds).toEqual([EMP_SRE]);
+  });
+
+  it("postEmployeeMessage requires explicit toMemberIds, rejects self-wake & unknown recipients", async () => {
+    const h = createHarness();
+    const room = await makeSeatRoom(h);
+    await expect(
+      h.service.postEmployeeMessage(ALICE, room.id, {
+        employeeId: EMP_SRE,
+        content: "broadcast without recipients",
+      } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      h.service.postEmployeeMessage(ALICE, room.id, {
+        employeeId: EMP_SRE,
+        content: "self wake",
+        toMemberIds: [EMP_SRE],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      h.service.postEmployeeMessage(ALICE, room.id, {
+        employeeId: EMP_SRE,
+        content: "unknown",
+        toMemberIds: [MISSING_ROOM_ID],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      h.service.postEmployeeMessage(ALICE, room.id, {
+        employeeId: MISSING_ROOM_ID,
+        content: "not seated",
+        toMemberIds: [EMP_SEC],
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("postEmployeeMessage appends an employee turn and reuses the wake predicate", async () => {
+    const h = createHarness();
+    const room = await makeSeatRoom(h);
+    const res = await h.service.postEmployeeMessage(ALICE, room.id, {
+      employeeId: EMP_SRE,
+      content: "Security please take a look",
+      toMemberIds: [EMP_SEC],
+    });
+    expect(res.wakeIds).toEqual([EMP_SEC]);
+    expect(res.turn.speakerType).toBe("employee");
+    expect(res.turn.employeeId).toBe(EMP_SRE);
+    expect(res.turn.mentionedEmployeeIds).toEqual([EMP_SEC]);
+    expect(
+      h.turnRepo.rows.some(
+        (t) => t.speakerType === "employee" && t.employeeId === EMP_SRE,
+      ),
+    ).toBe(true);
+    expect(
+      h.auditLogs.some((l) => l.action === "roundtable.employee_message"),
+    ).toBe(true);
+
+    // notice-only: empty toMemberIds accepted, no one woken
+    const notice = await h.service.postEmployeeMessage(ALICE, room.id, {
+      employeeId: EMP_SRE,
+      content: "FYI only",
+      toMemberIds: [],
+    });
+    expect(notice.wakeIds).toEqual([]);
   });
 });

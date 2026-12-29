@@ -12,6 +12,7 @@ import { OrchestrationRun } from "../orchestration/entities/orchestration-run.en
 import { EmployeeDelegation } from "./entities/employee-delegation.entity";
 import { EmployeeDelegationEvent } from "./entities/employee-delegation-event.entity";
 import { EmployeeDelegationService } from "./delegation.service";
+import { RoundtableDelegationLinkService } from "./roundtable-delegation-link.service";
 import { EmployeeDelegationController } from "./delegation.controller";
 import { DelegationHandoffController } from "./delegation-handoff.controller";
 import { DelegationRunFinishedListener } from "./delegation-run-finished.listener";
@@ -47,9 +48,14 @@ import { DelegationToGraphService } from "./delegation-to-graph.service";
   controllers: [EmployeeDelegationController, DelegationHandoffController],
   providers: [
     EmployeeDelegationService,
+    RoundtableDelegationLinkService,
     DelegationRunFinishedListener,
     DelegationToGraphService,
   ],
-  exports: [EmployeeDelegationService, DelegationToGraphService],
+  exports: [
+    EmployeeDelegationService,
+    RoundtableDelegationLinkService,
+    DelegationToGraphService,
+  ],
 })
 export class EmployeeDelegationModule {}

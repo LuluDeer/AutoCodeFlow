@@ -48,6 +48,15 @@ import {
   emptyDelegationSummary,
   summarizeList,
 } from "./delegation-summary.util";
+import {
+  buildProposeContextColumns,
+  normalizeRoundtableLink,
+  type ProposeDelegationOptions,
+} from "./roundtable-delegation.util";
+import {
+  recordProposeEvent,
+  writeDelegationAudit,
+} from "./delegation-persist.util";
 
 /** 详情接口返回的事件条数上限。 */
 const DETAIL_EVENT_LIMIT = 50;
@@ -123,7 +132,6 @@ export interface EmployeeDelegationSubject {
   actorUserId: number;
 }
 
-const AUDIT_RESOURCE = "employee-delegation";
 const AUDIT_ACTIONS = {
   propose: "employee-delegation.propose",
   accept: "employee-delegation.accept",
@@ -170,6 +178,7 @@ export class EmployeeDelegationService {
   async propose(
     dto: CreateDelegationDto,
     user: AuthUser,
+    options?: ProposeDelegationOptions,
   ): Promise<DelegationDetailDto> {
     const from = await this.employees.findOne({
       where: { id: dto.fromEmployeeId },
@@ -299,18 +308,14 @@ export class EmployeeDelegationService {
         returnReason: null,
         dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
         version: 1,
+        ...buildProposeContextColumns(
+          options,
+          normalizeRoundtableLink(options?.roundtable),
+        ),
       });
       saved = await repo.save(saved);
     });
-    await this.recordEvent(
-      null,
-      saved.id,
-      user.id,
-      "propose",
-      null,
-      "pending",
-      null,
-    );
+    await recordProposeEvent(this.events, saved.id, user.id);
     await this.writeAudit(AUDIT_ACTIONS.propose, saved.id, user, {
       fromEmployeeId: saved.fromEmployeeId,
       toEmployeeId: saved.toEmployeeId,
@@ -403,7 +408,6 @@ export class EmployeeDelegationService {
       qb.andWhere("d.parentDelegationId = :parentDelegationId", {
         parentDelegationId: query.parentDelegationId,
       });
-
     if (!this.isAdmin(user)) {
       const granted = await this.grantedEmployeeIds(user.id);
       const box = query.box ?? "all";
@@ -980,6 +984,11 @@ export class EmployeeDelegationService {
       rootId: r.rootId,
       depth: r.depth,
       parentDelegationId: r.parentDelegationId,
+      // W59：圆桌来源（普通委派为 null）；委派端据此跳回圆桌。
+      roundtableProjectId: r.roundtableProjectId ?? null,
+      roundtableRoomId: r.roundtableRoomId ?? null,
+      roundtableTurnId: r.roundtableTurnId ?? null,
+      roundtableActionItemId: r.roundtableActionItemId ?? null,
       // 子单汇总仅在列表读面挂载（attachChildSummaries）；详情路径默认 null。
       childSummary: null,
       createdAt: r.createdAt,
@@ -1109,21 +1118,14 @@ export class EmployeeDelegationService {
     user: AuthUser,
     detail: Record<string, unknown>,
   ): Promise<void> {
-    try {
-      await this.audit.log({
-        userId: user.id,
-        username: user.username,
-        action,
-        resource: AUDIT_RESOURCE,
-        resourceId: delegationId,
-        detail,
-        result: "success",
-      });
-    } catch (err) {
-      this.logger.warn(
-        `audit ${action} ${delegationId} failed: ${String((err as Error)?.message ?? err)}`,
-      );
-    }
+    await writeDelegationAudit(
+      this.audit,
+      this.logger,
+      action,
+      delegationId,
+      user,
+      detail,
+    );
   }
 
   /** 机器主体（API Key）不开放委派面：控制器层先拦截。 */

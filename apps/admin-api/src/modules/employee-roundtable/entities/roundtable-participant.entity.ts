@@ -7,6 +7,19 @@ import {
 
 import type { RoundtableDispatchStatus } from "./roundtable-room.entity";
 
+/** Seat listening mode (R16): passive = only directed signals; active = also plain group messages. */
+export const ROUNDTABLE_LISTEN_MODES = ["passive", "active"] as const;
+export type RoundtableListenMode = (typeof ROUNDTABLE_LISTEN_MODES)[number];
+
+/** Seat notification level (R16): all = every message; important = important/directed; none = muted. */
+export const ROUNDTABLE_NOTIFICATION_LEVELS = [
+  "all",
+  "important",
+  "none",
+] as const;
+export type RoundtableNotificationLevel =
+  (typeof ROUNDTABLE_NOTIFICATION_LEVELS)[number];
+
 /**
  * Roundtable participant entity (`roundtable_participants`, migration 444).
  *
@@ -59,6 +72,24 @@ export class RoundtableParticipant {
   /** Deterministic seating order inside the room (0-indexed). */
   @Column({ name: "sort_order", type: "integer", default: 0 })
   sortOrder: number;
+
+  /** R16 seat listening mode (migration 460): passive | active (default active). */
+  @Column({
+    name: "listen_mode",
+    type: "varchar",
+    length: 16,
+    default: "active",
+  })
+  listenMode: RoundtableListenMode;
+
+  /** R16 seat notification level (migration 460): all | important | none (default all). */
+  @Column({
+    name: "notification_level",
+    type: "varchar",
+    length: 16,
+    default: "all",
+  })
+  notificationLevel: RoundtableNotificationLevel;
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;

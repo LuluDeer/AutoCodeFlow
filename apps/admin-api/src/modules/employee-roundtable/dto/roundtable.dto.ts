@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -31,6 +32,12 @@ import {
   type RoundtableSpeakerType,
   type RoundtableTurnStance,
 } from "../entities/roundtable-turn.entity";
+import {
+  ROUNDTABLE_LISTEN_MODES,
+  ROUNDTABLE_NOTIFICATION_LEVELS,
+  type RoundtableListenMode,
+  type RoundtableNotificationLevel,
+} from "../entities/roundtable-participant.entity";
 
 export const DEFAULT_ROUNDTABLE_LIST_LIMIT = 50;
 export const MAX_ROUNDTABLE_LIST_LIMIT = 200;
@@ -255,6 +262,169 @@ export class PostRoundtableMessageDto {
   stance?: RoundtableTurnStance;
 }
 
+/**
+ * 只读受众预览输入（`POST /api/roundtables/:id/recipients/preview`）。
+ * 只做投影，不写库、不派发、不产生轮次。
+ */
+export class PreviewRoundtableRecipientsDto {
+  @ApiPropertyOptional({
+    description: "可选：草稿消息正文（用于解析 @displayName 提及；不落库）",
+    maxLength: MAX_ROUNDTABLE_TURN_CONTENT_LENGTH,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32_768)
+  message?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_ROUNDTABLE_PARTICIPANTS,
+    description: "可选：显式 @ 的员工 UUID（与正文解析合并）",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ROUNDTABLE_PARTICIPANTS)
+  @IsUuidShape({ each: true })
+  mentionedEmployeeIds?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_ROUNDTABLE_PARTICIPANTS,
+    description: "可选：显式收件人（空数组 = 仅告知不唤醒；未传 = 普通群发）",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ROUNDTABLE_PARTICIPANTS)
+  @IsUuidShape({ each: true })
+  toMemberIds?: string[];
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "可选：回复目标消息的发送者成员 id",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  replyToId?: string;
+
+  @ApiPropertyOptional({
+    description: "可选：私语（仅 whisperToMemberIds / toMemberIds 可见）",
+  })
+  @IsOptional()
+  @IsBoolean()
+  isWhisper?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_ROUNDTABLE_PARTICIPANTS,
+    description:
+      "可选：私语显式收件人（isWhisper=true 时缺省复用 toMemberIds）",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ROUNDTABLE_PARTICIPANTS)
+  @IsUuidShape({ each: true })
+  whisperToMemberIds?: string[];
+
+  @ApiPropertyOptional({
+    description: "可选：显式 @all（正文中的 @all 也会被识别）",
+  })
+  @IsOptional()
+  @IsBoolean()
+  mentionAll?: boolean;
+
+  @ApiPropertyOptional({ description: "可选：重要消息标记" })
+  @IsOptional()
+  @IsBoolean()
+  important?: boolean;
+
+  @ApiPropertyOptional({
+    description: "可选：以哪个成员身份预览发送（缺省为当前登录用户）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  senderId?: string;
+}
+
+/**
+ * R16：更新单个席位监听档位（`PATCH /api/roundtables/:id/participants/:employeeId`）。
+ * 至少提供一项；取值由 @IsIn 钉死。
+ */
+export class UpdateRoundtableSeatDto {
+  @ApiPropertyOptional({
+    enum: ROUNDTABLE_LISTEN_MODES,
+    description:
+      "Seat listening mode: passive = only directed signals, active = also plain group messages",
+  })
+  @IsOptional()
+  @IsIn(ROUNDTABLE_LISTEN_MODES)
+  listenMode?: RoundtableListenMode;
+
+  @ApiPropertyOptional({
+    enum: ROUNDTABLE_NOTIFICATION_LEVELS,
+    description:
+      "Seat notification level: all = every message, important = important/directed only, none = muted",
+  })
+  @IsOptional()
+  @IsIn(ROUNDTABLE_NOTIFICATION_LEVELS)
+  notificationLevel?: RoundtableNotificationLevel;
+}
+
+/**
+ * R16：数字员工群消息写入（`POST /api/roundtables/:id/employee-messages`）。
+ * 写侧 recipients-required：`toMemberIds` 必填数组（`[]` = 仅告知不唤醒），
+ * 缺失在 DTO 校验层即 400；服务层纯函数再拒自唤醒 / 花名册外成员。
+ */
+export class PostRoundtableEmployeeMessageDto {
+  @ApiProperty({
+    format: "uuid",
+    description: "Seated digital employee UUID that authors the message",
+  })
+  @IsUuidShape()
+  employeeId: string;
+
+  @ApiProperty({
+    description: "Scrubbed message content",
+    maxLength: MAX_ROUNDTABLE_TURN_CONTENT_LENGTH,
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32_768)
+  content: string;
+
+  @ApiProperty({
+    type: [String],
+    maxItems: MAX_ROUNDTABLE_PARTICIPANTS,
+    description:
+      "Explicit recipient member ids (required; [] = notice-only, no wake)",
+  })
+  @IsArray()
+  @ArrayMaxSize(MAX_ROUNDTABLE_PARTICIPANTS)
+  @IsUuidShape({ each: true })
+  toMemberIds: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_ROUNDTABLE_PARTICIPANTS,
+    description: "Optional explicit @mentions (merged into the wake predicate)",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ROUNDTABLE_PARTICIPANTS)
+  @IsUuidShape({ each: true })
+  mentionedEmployeeIds?: string[];
+
+  @ApiPropertyOptional({ description: "Optional important marker" })
+  @IsOptional()
+  @IsBoolean()
+  important?: boolean;
+
+  @ApiPropertyOptional({ enum: ROUNDTABLE_TURN_STANCES })
+  @IsOptional()
+  @IsIn(ROUNDTABLE_TURN_STANCES)
+  stance?: RoundtableTurnStance;
+}
+
 export class ConcludeRoundtableDto {
   @ApiPropertyOptional({
     description:
@@ -265,6 +435,23 @@ export class ConcludeRoundtableDto {
   @IsString()
   @MaxLength(8000)
   closingNote?: string;
+}
+
+/**
+ * 圆桌决议行动项 → 待受理委派。
+ *
+ * 默认由服务端选取首位非 owner 的座席员工作为委派方；调用方亦可显式指定
+ * 一名在座员工（必须非 owner）。受理闸仍由委派状态机保留（生成即 pending）。
+ */
+export class DelegateRoundtableActionItemDto {
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "可选：指定委派方员工 id（必须是本圆桌在座员工且不是行动项 owner）",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  fromEmployeeId?: string;
 }
 
 // ─── Response DTOs ──────────────────────────────────────────────────────────
@@ -296,6 +483,12 @@ export class RoundtableParticipantDto {
 
   @ApiProperty()
   sortOrder: number;
+
+  @ApiProperty({ enum: ROUNDTABLE_LISTEN_MODES })
+  listenMode: RoundtableListenMode;
+
+  @ApiProperty({ enum: ROUNDTABLE_NOTIFICATION_LEVELS })
+  notificationLevel: RoundtableNotificationLevel;
 
   @ApiProperty({ format: "date-time" })
   createdAt: string;
@@ -334,6 +527,18 @@ export class RoundtableTurnDto {
 
   @ApiProperty({ format: "date-time" })
   createdAt: string;
+}
+
+export class RoundtableEmployeeMessageResponseDto {
+  @ApiProperty({ type: RoundtableTurnDto })
+  turn: RoundtableTurnDto;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      "Wake target ids computed by the shared selectWakeRecipients predicate",
+  })
+  wakeIds: string[];
 }
 
 export class RoundtableMinutesActionItemDto {
@@ -495,12 +700,38 @@ export class RoundtableRoomSummaryDto {
   participants: RoundtableParticipantDto[];
 }
 
+/** 圆桌行动项 → 委派单只读链接（徽标 / 双端互跳）。 */
+export class RoundtableActionItemDelegationDto {
+  @ApiProperty({ description: "Decision Minutes 内的行动项 id" })
+  actionItemId: string;
+
+  @ApiProperty({ format: "uuid" })
+  delegationId: string;
+
+  @ApiProperty({
+    enum: ["pending", "accepted", "completed", "rejected", "cancelled"],
+  })
+  status: string;
+
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  projectId: string | null;
+
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  turnId: string | null;
+}
+
 export class RoundtableRoomDetailDto extends RoundtableRoomSummaryDto {
   @ApiProperty({ type: [RoundtableTurnDto] })
   turns: RoundtableTurnDto[];
 
   @ApiPropertyOptional({ nullable: true, type: RoundtableMinutesDto })
   minutes: RoundtableMinutesDto | null;
+
+  @ApiProperty({
+    type: [RoundtableActionItemDelegationDto],
+    description: "决议行动项已生成的委派链接（未委派为空数组）",
+  })
+  actionItemDelegations: RoundtableActionItemDelegationDto[];
 }
 
 export class RoundtableRoomListResponseDto {
@@ -557,4 +788,76 @@ export class RoundtableMinutesReadResponseDto {
 
   @ApiProperty({ type: RoundtableMinutesDto })
   minutes: RoundtableMinutesDto;
+
+  @ApiProperty({
+    type: [RoundtableActionItemDelegationDto],
+    description: "决议行动项已生成的委派链接（未委派为空数组）",
+  })
+  actionItemDelegations: RoundtableActionItemDelegationDto[];
+}
+
+/** `POST /api/roundtables/:id/conclusions/:conclusionId/action-items/:itemId/delegate` 响应。 */
+export class DelegateRoundtableActionItemResponseDto {
+  @ApiProperty({
+    format: "uuid",
+    description: "既有或新建的委派单 id（幂等同一 ID）",
+  })
+  delegationId: string;
+
+  @ApiProperty({
+    enum: ["pending", "accepted", "completed", "rejected", "cancelled"],
+  })
+  delegationStatus: string;
+
+  @ApiProperty({ format: "uuid" })
+  roomId: string;
+
+  @ApiProperty()
+  actionItemId: string;
+
+  @ApiProperty({ description: "决议纪要内容 SHA-256（即 conclusionId）" })
+  conclusionId: string;
+
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  projectId: string | null;
+
+  @ApiProperty({
+    description: "true = 该行动项此前已转为委派，本次返回同一委派单（未新建）",
+  })
+  alreadyDelegated: boolean;
+}
+
+/** `POST /api/roundtables/:id/recipients/preview` 响应（只读，与唤醒谓词同源）。 */
+export class RoundtableRecipientPreviewResponseDto {
+  @ApiProperty({ format: "uuid" })
+  roomId: string;
+
+  @ApiProperty({
+    description:
+      "消息是否带显式定向信号（@ / 回复 / 私语 / 收件人信封 / @all）",
+  })
+  directed: boolean;
+
+  @ApiProperty({
+    description: "是否面向全体的普通群发（名单不完整时恒为 false）",
+  })
+  everyone: boolean;
+
+  @ApiProperty({ type: [String], description: "谓词选中的唤醒对象 id" })
+  recipientIds: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "在册且启用的成员 id；incomplete=true 时缺省",
+  })
+  activeIds?: string[];
+
+  @ApiProperty({ description: "在册但未被唤醒的成员数" })
+  blockedCount: number;
+
+  @ApiProperty({ description: "引用了花名册之外的成员（或花名册为空）" })
+  incomplete: boolean;
+
+  @ApiProperty({ type: [String], description: "被引用但不在花名册内的成员 id" })
+  unknownMemberIds: string[];
 }
