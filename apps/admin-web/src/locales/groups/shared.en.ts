@@ -3,6 +3,8 @@
 // 未改写任何用户可见文案。新增词条请直接写进对应单元文件（勿再写回 zh.ts/en.ts）。
 
 export default {
+  'markdown.math.formula': 'Formula',
+  'markdown.math.source': 'Formula source',
   'richPreview.copy': 'Copy',
   'richPreview.copied': 'Copied',
   'richPreview.copyCode': 'Copy code',

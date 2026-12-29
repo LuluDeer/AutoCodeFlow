@@ -15,6 +15,7 @@ import { FONT_STACKS } from '../theme/tokens';
 import { copyText } from '../utils/clipboard';
 import { message } from '../utils/toast';
 import CodeBlockCard from './markdown/CodeBlockCard';
+import MathFormulaCard, { extractBlockFormula, splitTextByMath } from './MathFormulaCard';
 import CitationPill, {
   type CitationScoreTier,
   type CitationSensitivity,
@@ -193,11 +194,43 @@ function renderInline(
         );
       }
       default:
+        if (!insideLink && node.text.includes('$')) {
+          return renderTextWithMath(node.text, key, citationCtx);
+        }
         if (citationCtx && !insideLink) {
           return renderTextWithCitations(node.text, key, citationCtx);
         }
         return <span key={key}>{node.text}</span>;
     }
+  });
+}
+
+/** 行内文本 → 普通文本 / 行内 `$...$` / 显示 `$$...$$`（转义后仍走 React 文本节点）。 */
+function renderTextWithMath(
+  text: string,
+  keyPrefix: string,
+  citationCtx: CitationRenderContext | null,
+): React.ReactNode {
+  const segments = splitTextByMath(text);
+  if (segments.length === 1 && segments[0].kind === 'text') {
+    return citationCtx
+      ? renderTextWithCitations(segments[0].text, keyPrefix, citationCtx)
+      : <span key={keyPrefix}>{segments[0].text}</span>;
+  }
+  return segments.map((segment, idx) => {
+    if (segment.kind === 'text') {
+      const textKey = `${keyPrefix}-mtext-${idx}`;
+      return citationCtx
+        ? renderTextWithCitations(segment.text, textKey, citationCtx)
+        : <span key={textKey}>{segment.text}</span>;
+    }
+    return (
+      <MathFormulaCard
+        key={`${keyPrefix}-math-${idx}`}
+        tex={segment.tex}
+        display={segment.display}
+      />
+    );
   });
 }
 
@@ -385,8 +418,13 @@ function renderBlock(
 ): React.ReactNode {
   const key = `${keyPrefix}-${idx}`;
   switch (block.type) {
-    case 'code':
+    case 'code': {
+      const formula = extractBlockFormula(block.lang, block.text);
+      if (formula) {
+        return <MathFormulaCard key={key} tex={formula} display />;
+      }
       return <CodeBlockCard key={key} lang={block.lang} text={block.text} />;
+    }
     case 'table':
       return (
         <GfmTableCard
