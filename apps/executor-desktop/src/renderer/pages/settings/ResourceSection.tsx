@@ -109,6 +109,7 @@ export default function ResourceSection({
             type="button"
             variant="ghost"
             size="xs"
+            className="min-w-[var(--control-h-icon)]"
             onClick={() => void manager.reload()}
             aria-label={t('settings.ext.retry')}
             title={t('settings.ext.retry')}

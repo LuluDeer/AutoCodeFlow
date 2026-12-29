@@ -84,7 +84,7 @@ export default function AgentSettingsSection({ state }: { state: ConfigState }) 
           <div
             role="radiogroup"
             aria-label={t('cfg.agent.profileLabel')}
-            className={cn('grid gap-3 sm:grid-cols-2 transition-opacity', !isEnabled && 'opacity-60')}
+            className="grid gap-3 sm:grid-cols-2"
           >
             {PRESET_CARDS.map((card) => {
               const Icon = card.icon;
@@ -136,7 +136,7 @@ export default function AgentSettingsSection({ state }: { state: ConfigState }) 
         </SettingsRow>
       </SettingsGroup>
 
-      <div className={cn('space-y-6 transition-opacity', !isEnabled && 'opacity-65')}>
+      <div className="space-y-6">
         <AgentFineGrainedOverrides state={state} />
         <AgentAllowlistGroup state={state} />
       </div>

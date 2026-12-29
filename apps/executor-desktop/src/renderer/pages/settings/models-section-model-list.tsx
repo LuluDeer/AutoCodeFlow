@@ -156,7 +156,7 @@ function ModelRow({
             title={isPrimary ? t('settings.models.defaultTag') : t('settings.models.setDefault')}
             aria-pressed={isPrimary}
             onClick={() => onSetPrimary('model', modelId)}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded cursor-pointer hover:bg-subtle"
+            className="inline-flex size-6 min-h-[var(--control-h-icon)] min-w-[var(--control-h-icon)] shrink-0 items-center justify-center rounded cursor-pointer hover:bg-subtle"
           >
             <Star
               className={cn('size-3.5', isPrimary ? 'fill-warning text-warning' : 'text-fg-subtle')}
@@ -220,7 +220,7 @@ function ModelRow({
             type="button"
             title={copied ? t('settings.models.copied') : t('settings.models.copyModel')}
             onClick={() => onCopyModelId(modelId)}
-            className="rounded p-1.5 text-fg-muted hover:bg-subtle hover:text-fg-primary cursor-pointer"
+            className="inline-flex min-h-[var(--control-h-icon)] min-w-[var(--control-h-icon)] items-center justify-center rounded text-fg-muted hover:bg-subtle hover:text-fg-primary cursor-pointer"
           >
             {copied ? <Check className="size-3.5 text-success" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
           </button>
@@ -229,7 +229,7 @@ function ModelRow({
               type="button"
               aria-label={t('settings.agent.removeChip', modelId)}
               onClick={() => onRemoveModel(modelId)}
-              className="rounded p-1.5 text-fg-muted hover:bg-danger-soft/60 hover:text-danger cursor-pointer"
+              className="inline-flex min-h-[var(--control-h-icon)] min-w-[var(--control-h-icon)] items-center justify-center rounded text-fg-muted hover:bg-danger-soft/60 hover:text-danger cursor-pointer"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -282,7 +282,7 @@ function ModelConfigEditor({
                     aria-pressed={selected}
                     onClick={() => onPatchModelConfig(modelId, 'contextWindow', String(preset.value))}
                     className={cn(
-                      'min-h-[var(--control-h-xs)] rounded px-1.5 py-0.5 font-mono text-ui-xs transition-colors cursor-pointer',
+                      'min-h-[var(--control-h-xs)] min-w-[24px] rounded px-1.5 py-0.5 font-mono text-ui-xs transition-colors cursor-pointer',
                       selected
                         ? 'bg-accent text-accent-fg'
                         : 'bg-subtle text-fg-muted hover:text-fg-primary',

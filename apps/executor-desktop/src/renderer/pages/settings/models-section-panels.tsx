@@ -473,12 +473,12 @@ export function ConnectionSection({
 
         <label className="col-span-full flex flex-col gap-1.5 @min-[640px]/editor:col-span-1" data-cfgx-field="apiKey">
           <span className="text-ui-xs font-medium text-fg-secondary">{t('cfg.localModel.fieldApiKey')}</span>
-          <div className="relative flex items-center">
+          <div className="flex items-center gap-1">
             <Input
               type={showApiKey ? 'text' : 'password'}
               value={draft.apiKey}
               aria-label={t('cfg.localModel.fieldApiKey')}
-              className="pr-9 font-mono text-ui-xs"
+              className="min-w-0 flex-1 font-mono text-ui-xs"
               placeholder={t(apiKeyPlaceholder(keyMasked) === 'keep' ? 'cfg.localModel.apiKeyKeep' : 'cfg.localModel.apiKeyNew')}
               onChange={(event) => onPatchDraft('apiKey', event.target.value)}
             />
@@ -486,7 +486,7 @@ export function ConnectionSection({
               type="button"
               onClick={onToggleShowApiKey}
               aria-label={showApiKey ? t('settings.conn.hideToken') : t('settings.conn.showToken')}
-              className="absolute right-2 rounded p-1 text-fg-muted hover:bg-subtle hover:text-fg-primary cursor-pointer"
+              className="inline-flex min-h-[var(--control-h-icon)] min-w-[var(--control-h-icon)] shrink-0 items-center justify-center rounded text-fg-muted hover:bg-subtle hover:text-fg-primary cursor-pointer"
             >
               {showApiKey ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
             </button>
@@ -574,7 +574,7 @@ export function FormFooter({
   onCancel: Controller['returnToSelectedProvider'];
 }) {
   return (
-    <div className="sticky bottom-0 z-10 mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border-default bg-surface py-3">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-default bg-surface px-4 py-3 @min-[900px]/providers:px-6">
       <div>
         {activeProvider && !isAddingMode && (
           <Button

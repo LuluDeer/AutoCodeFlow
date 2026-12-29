@@ -131,6 +131,7 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
             type="button"
             variant="ghost"
             size="xs"
+            className="min-w-[var(--control-h-icon)]"
             aria-label={t('settings.ext.retry')}
             title={t('settings.ext.retry')}
             disabled={loading}
@@ -195,9 +196,10 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
           {/* 只在切换模板/供应商时重置滚动；编辑草稿时保留焦点与当前位置。 */}
           <div
             key={`${mode}:${selectedKey ?? ''}`}
-            className="@container/editor flex min-h-0 min-w-0 flex-col overflow-y-auto scroll-pb-16 p-4 @min-[900px]/providers:p-6 has-[form]:pb-0"
+            className="@container/editor flex min-h-0 min-w-0 flex-col overflow-hidden"
           >
             {mode === 'probe' ? (
+              <div className="min-h-0 flex-1 overflow-y-auto scroll-pb-16 p-4 @min-[900px]/providers:p-6">
               <ProbePanel
                 t={t}
                 locale={locale}
@@ -218,7 +220,9 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
                 onUseCandidate={useCandidate}
                 onManualAdd={openTemplatePicker}
               />
+              </div>
             ) : mode === 'picker' ? (
+              <div className="min-h-0 flex-1 overflow-y-auto scroll-pb-16 p-4 @min-[900px]/providers:p-6">
               <TemplatePicker
                 t={t}
                 locale={locale}
@@ -228,6 +232,7 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
                 onApply={applyPreset}
                 onCancel={returnToSelectedProvider}
               />
+              </div>
             ) : (
               <form
                 onSubmit={(event) => void handleSave(event)}
@@ -237,8 +242,9 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
                     openTemplatePicker();
                   }
                 }}
-                className="flex flex-1 flex-col gap-5"
+                className="flex min-h-0 flex-1 flex-col"
               >
+                <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4 @min-[900px]/providers:p-6">
                 <ProviderFormHeader
                   t={t}
                   isAddingMode={isAddingMode}
@@ -285,6 +291,7 @@ export default function ModelsSection({ state }: { state: ConfigState }) {
                   onPatchModelConfig={patchModelConfig}
                 />
 
+                </div>
                 <FormFooter
                   t={t}
                   activeProvider={activeProvider}
