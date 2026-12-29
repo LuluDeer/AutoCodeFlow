@@ -170,11 +170,59 @@ export const WEB_PAGES = [
   },
   { key: 'incident-war-room', path: '/incident-war-room', group: 'wave50' },
   { key: 'roundtables', path: '/roundtables', group: 'wave50' },
-  // Wave 62/63 新页面准入（路由见 apps/admin-web/src/router.tsx:265/790/794）：
-  // 群聊列表（空选中态）/ 群聊详情（消息流 + 成员）/ 员工的一天（Wave 63 聚合读面）。
-  { key: 'chat-groups', path: '/chat-groups', group: 'wave60' },
-  { key: 'chat-groups-detail', path: '/chat-groups/cg-sre-01', group: 'wave60' },
-  { key: 'employee-day', path: '/employee-desk/emp-sre-01/day', group: 'wave60' },
+ // Wave 62/63 新页面准入（路由见 apps/admin-web/src/router.tsx:265/790/794）：
+ // 群聊列表（空选中态）/ 群聊详情（消息流 + 成员）/ 员工的一天（Wave 63 聚合读面）。
+  {
+    key: 'chat-groups',
+    path: '/chat-groups',
+    group: 'wave60',
+    // R81-V4：新建群聊 Modal 是列表页唯一的二级状态，默认不可见 → 不交互就是探针盲区。
+    interactions: [
+      {
+        id: 'create-group-modal',
+        label: '新建群聊 Modal',
+        minWidth: 700,
+        run: [
+          'click:[data-testid="chat-groups-new"]',
+          'expect-visible:[data-testid="chat-group-create-name"]',
+        ],
+      },
+    ],
+  },
+  {
+    key: 'chat-groups-detail',
+    path: '/chat-groups/cg-sre-01',
+    group: 'wave60',
+    // R81-V4：成员抽屉（加成员/改 listenMode/移除）只在点开后存在。
+    interactions: [
+      {
+        id: 'member-drawer',
+        label: '群成员抽屉',
+        minWidth: 700,
+        run: [
+          'click:[data-testid="chat-group-members-button"]',
+          'expect-visible:[data-testid="chat-group-member-drawer"]',
+        ],
+      },
+    ],
+  },
+  {
+    key: 'employee-day',
+    path: '/employee-desk/emp-sre-01/day',
+    group: 'wave60',
+    // R81-V4：失败回执的「重发回执」→ 成功后 Tag 从 failed(error) 翻成 sent(success)。
+    interactions: [
+      {
+        id: 'delivery-replay',
+        label: '交付回执失败 → 重放成功转已发送',
+        minWidth: 700,
+        run: [
+          'click:[data-testid="employee-day-delivery-replay-dlv-day-2"]',
+          'expect-visible:[data-testid="employee-day-delivery-notice-dlv-day-2"].ant-tag-success',
+        ],
+      },
+    ],
+  },
   {
     key: 'settings',
     path: '/settings',
@@ -2967,9 +3015,9 @@ export function createWebApiHandler(options = {}) {
       });
     }
 
-    // 群聊页：选中群即上报已读（POST /chat-groups/:id/read-cursor），并刷新「将通知谁」
-    // 预览（POST /chat-groups/:id/recipients/preview）。缺夹具会在每次打开群聊时稳定 404、
-    // 把「交互态真实失败」和「夹具缺口」混在一起。
+   // 群聊页：选中群即上报已读（POST /chat-groups/:id/read-cursor），并刷新「将通知谁」
+   // 预览（POST /chat-groups/:id/recipients/preview）。缺夹具会在每次打开群聊时稳定 404、
+   // 把「交互态真实失败」和「夹具缺口」混在一起。
     if (method === 'POST' && /^\/chat-groups\/[^/]+\/(read-cursor|recipients\/preview)$/.test(pathname)) {
       const isPreview = pathname.endsWith('/recipients/preview');
       const groupId = pathname.split('/')[2] ?? '';
@@ -2988,12 +3036,29 @@ export function createWebApiHandler(options = {}) {
                 incomplete: false,
                 unknownMemberKeys: [],
               }
-            : { groupId, lastReadSeq: 4, unreadCount: 0 },
-        ),
+           : { groupId, lastReadSeq: 4, unreadCount: 0 },
+       ),
+     });
+   }
+
+    // 员工的一天：交付回执重放（POST /employee-deliveries/:id/notice/replay）。
+    // 夹具把该条回执由 failed 翻成 sent，交互子状态才能验证「重放 → 已发送」的终态。
+    if (method === 'POST' && /^\/employee-deliveries\/[^/]+\/notice\/replay$/.test(pathname)) {
+      const deliveryId = decodeURIComponent(pathname.split('/')[2] ?? '');
+      const notice = employeeDeliveryNotices.find((n) => n.id === deliveryId);
+      if (notice) {
+        notice.noticeStatus = 'sent';
+        notice.noticeError = null;
+        notice.noticeAttemptedAt = iso(0);
+      }
+      return route.fulfill({
+        status: notice ? 200 : 404,
+        contentType: 'application/json',
+        body: JSON.stringify(notice ?? { code: 404, message: 'delivery not found' }),
       });
     }
 
-    // 1. SSE 流端点：返回安静的长 retry 流，避免重连风暴与 networkidle 卡死
+   // 1. SSE 流端点：返回安静的长 retry 流，避免重连风暴与 networkidle 卡死
     const accept = (req.headers()['accept'] || '').toLowerCase();
     if (
       req.resourceType() === 'eventsource' ||
