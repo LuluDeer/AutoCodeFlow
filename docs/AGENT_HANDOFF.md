@@ -14,6 +14,53 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-29 · 补齐应用分享、项目归属、执行器自助绑定与部署审批进中心）
+
+- 范围：上一轮登记的缺失功能正式补建，4 个写域不重叠的切片 + 集成修复；迁移 `1790000000453`（已真机 up/revert/up 对称验证并登记 `docs/PLAN-CLAIMS.md`）。
+- **应用成员分享（viewer/editor）**：新表 `application_shares` + 实体/服务/3 个 REST（`GET/POST /applications/:id/shares`、`DELETE /applications/:id/shares/:userId`），仅 ADMIN 或应用属主可管理；`ApplicationService` 列表/详情/子资源可见性新增分享臂（与绑定设备臂同一有界 SQL），被分享同事可见并打开应用；share editor 可更新应用，viewer 只读。前端应用列表行与详情页新增「分享」按钮与成员管理弹窗（用户选择、角色、撤销确认）。
+- **项目归属与项目角色写面**：Create/Update/Upload DTO 增可选 `projectId`（`'default'` 或 UUID，非法值 400 不触 PG 22P02），落库并校验项目 editor/ADMIN；`PUT/DELETE /applications/:id` 与删除影响面放宽为 ADMIN/USER 并由 `assertCanWriteProjectAware` 裁决项目 editor 与 share editor；前端创建/编辑弹窗与设置 Tab 增所属项目选择器（ADMIN 可编辑，普通用户只读）。
+- **执行器归属与自助绑定**：新增 `GET /executors/picker/mine`（按 `visibleExecutorIds` 过滤）与 `GET /executors/bindable`（最多 50 台无主设备的非敏感字段 + 本人 pending 标记）；普通用户正常部署只见自有设备，`applyMode` 仍列全机队并显式提示「需目标属主/管理员审批」；无可用执行器空态可弹窗提交 `POST /executors/:id/binding-request` 自助申请绑定。
+- **部署审批进审批中心**：`app_deployment` 作为第 4 类来源接入审批中心 UNION（非 ADMIN 在 SQL 层按 `executor_user_bindings` 收窄），`decideOne` 调用 `AppDeploymentService` 并保留第二人规则/设备属主校验（委托不绕过）；`/inbox` 部署审批行按绑定设备放通属主批/驳。真机 PG 复验捕获并修复两处 SQL 类型错误（`coalesce(app.name, ad."applicationId"::varchar)` 与 `b."executorId"::varchar = x."executorId"`），已补回归断言。
+- **集成修复**：把框架样板判据 `isFrameworkBoilerplateMessage` 移到 `utils/error.ts`（`client.ts` 内导入，不做 re-export），消除多个 `vi.mock('../api/client')` 规格因 StateError 导入而失败；消除 `AppDeploymentPage.tsx` 动态 `t()`；重建 `dist` 使新 `executor` i18n 单元 zh/en 同块。
+- 验证：真机 API 全链验证分享可见性（404→201 share→200 detail/versions→200 revoke→404）、审批中心第 4 源（ADMIN `admin` / 属主 `owner`）、`picker/mine`/`bindable`；真浏览器分享弹窗与审批中心第 4 源通过；`make check NO_SYNC=1` 覆盖 148 个文件（2156 passed，仅 3 条 HEAD 既有失败：`application-list-error-state` 2 + `notification-silences` 1）；迁移/i18n/索引/docs 各守卫全通过。
+- 残余边界：分享未延伸到部署/产物/版本更下游的独立授权；委托代办与 SLA 升级不覆盖 `app_deployment`（CHECK 约束仅允许 3 源）；绑定申请理由未持久化进审批证据链；`GET /executors/bindable` 最多暴露 50 台无主设备的名称/地址；API-Key 主体映射仍未统一。
+
+## 本次交接（2026-12-29 · 应用流转全流程：权限、引导、授权、分享与执行器）
+
+- 范围：应用从创建/上传→授权→分享→选择执行器→部署→运行→运维的全流程，四路只读取证（权限 / 授权审批 / 分享协作 / 执行器）+ 4 个修复切片。
+- **设备属主权限与审批引导**：后端 `deploy`/`upgrade`/`stop`/`delete` 为 `@Roles(USER,ADMIN)` + `ExecutorOwnershipGuard`，前端却按 `!isAdmin` 全禁用且 tooltip 谎称「仅管理员可…」。现按 `ownedExecutorIds`（`executorsApi.mine()`）与部署行 `executorId` 精准开放属主操作，`upgrade-all` 仍仅 ADMIN；修正「需另一位管理员批准」为「需另一位管理员或目标设备属主批准」；待审批 Alert 补审批人/入口/第二人规则并补拉全局 total（失败退回本页计数，不伪造数字）。
+- **授权入口**：`/me/authorizations` 加入用户个人空间侧栏与命令面板（`shell` 单元新增 `nav.myAuthorizations` 与 `palette.pageNav.myAuthorizationsDesc`）；授权列表把 6 个 scope key 本地化为中文标签，未知 scope 原样回显并保留 title 原始 key；补用例确认 `/executors/install` 在 HEAD 已由 `RequireAdmin` 门控。
+- **部署审批死锁**：① Agent 发起的部署（`requestedBy=null` + `forceApproval`）此前因 R16 fail-closed 第二人规则永远无法批/驳；现把 controller 已有的 `approverKind` 透传至 `assertSecondPerson`，仅具名 ADMIN 可批/驳无具名提交者行并留痕 `agentInitiated`，设备属主仍 fail-closed；订正 `tool-binder.service.ts` 过期注释。② `pending_approval` 永不超时却占部署 in-flight 唯一位；现增加 7 天保守 TTL，在 `detectStuckDeploymentsBody` 条件写落 `FAILED + CANCELLED` 并释放槽位，5 分钟/30 分钟与 pull TTL 豁免不变。
+- **应用子资源读面收口**：`ApplicationService.assertApplicationVisible` 复用既有 `scopeToBoundDevice` 判据；`GET /applications/:id/versions|/releases`、`GET /app-deployments/applications/:appId/events` 补 `@CurrentUser()` 校验，不可见与详情同形 404；`GET /app-deployments/stats` 对非 ADMIN 按可见应用过滤。真机 API 实证（管理员绑定设备 + 他人部署场景）：普通用户详情/版本/发布/事件均 404、stats 空集，管理员 200。
+- 验证：`make check NO_SYNC=1` 覆盖 110 个改动文件（typecheck/lint/桌面 selftests 全 PASS；admin-api 相邻全绿、admin-web 925 passed，仅 `application-list-error-state` 2 条 HEAD 既有失败）；真浏览器 USER 侧栏/403 门禁/中文 scope/禁用提示全 PASS。
+- 仍待产品/架构决策（未改）：应用级分享/协作（无 application_shares、无 projectId/ownerUserId 写入口、asset-transfers 白名单不含应用）；项目角色在应用 HTTP 写面未生效（`@Roles(ADMIN)` 短路 `assertCanWriteProjectAware`）；API-Key 主体无 `id/role` 导致 `@Roles` 全拒与读面空绑定；审批中心不含部署审批（委托/SLA/升级不覆盖），`/inbox` 非 ADMIN 属主批/驳按钮禁用；`/executors/picker` 未按归属过滤导致普通用户可见全机队地址；全新环境 0 安装包时安装向导死路；部署失败无诊断直达与能力缺口提示。
+
+## 本次交接（2026-12-29 · 客户端 agent 制作自动化应用：skill 引导与全旅程断点）
+
+- 范围：用户视角「用客户端 agent 制作自动化应用」的 skill 思路与规范，覆盖开发→测试→上传→部署→验证→迭代；并顺带排查同类「有功能但缺引导/规范」的场景。三路只读取证 + 5 个修复切片，均先红后绿。
+- **skill 资产现状（已核实）**：`docs/autoapp-skill.md` 与 `docs/skills/python-task-package/SKILL.md` 原先只存在仓库文档，未注入任何 agent/UI；`/skill-hub` 是 capabilities 目录（184 条验收数据），与制作规范不是同一套；桌面设置页「技能」CRUD 有存储但运行时零消费。
+- **桌面 skill 装载**：新增 `skill-guidance.ts` 内置「自动化应用制作」规范（≤2KB，覆盖开发/manifest.yaml、沙箱试跑、诚实边界、上传、部署审批、验证、显式版本迭代），并从设置资源读取 `enabled` 的用户技能（≤8KB、中和指令覆盖、幂等注入 system 消息，不破坏 preflight JSON 协议与 plan 只读约束）；`ipc.ts` 最小接线。同步补齐 `result-util.selftest.mjs` 的注入桩。
+- **中台脚手架提示与工作台引导**：`app_scaffold` 系统提示补充分阶段工作流与「无上传 zip 工具 / 管理员上传 / 审批等待 / 显式 version」边界；工作台空态新增「制作自动化应用」起步示例（措辞避免命中只读 `plan` 推断，落到 `chat`）。
+- **上传与规范订正**：`zip-manifest.util.ts` 兼容 `manifest.yaml`/`manifest.yml`（最小安全 YAML 顶层标量解析，不放宽路径遍历），上传回填 `entrypoint`/`runtime`；订正 `docs/autoapp-skill.md` 与 `SKILL.md` 的登录信封（`data.accessToken`）、版本不自动递增、同 name upsert 与渠道混淆。真机 API 用仅含 `manifest.yaml` 的 zip 上传，确认 `runtime=python`、`entrypoint=main.py` 回填。
+- **客户端交付引导**：默认工作区哨兵不再发非法 IPC，改为中文缺项引导；仅人工验收时结论改为「试跑通过，待人工验收」（不再虚报「验收通过」）；应用/历史空态增加直达管理后台 `/applications` 的入口（主窗口拒绝 `window.open` 时回落打开独立窗口并展示完整地址）。
+- **SOP 候选包可见性**：指派表对 `pending_deploy` 结果展示「候选包待部署」、可复制 `packageRef` 与 `/applications` 直达链接，明确「未自动部署」，避免用户误以为已上线。
+- 验证：`make check NO_SYNC=1` 覆盖 84 个改动文件通过（typecheck/lint/桌面 main+renderer selftests；admin-web 相邻 914 passed，仅 `application-list-error-state` 2 条 HEAD 既有失败）；工作台起步卡 1440/1024/375 三档几何无溢出/重叠/截断；`check-template-manifest` 与 `check-docs` 通过。
+- 后续：`app_scaffold` 仅 ADMIN 可达（普通用户工作台仍无应用制作/上传工具）；桌面客户端仍无打包上传/部署闭环，候选包进 `executor_packages` 后需人工在 `/applications` 转换；`/task-templates/import` 三端无入口且官方清单导入必 409；部署失败无通知/无日志；桌面连接状态仅按配置判定不探活；细粒度权限 UI 与本地 runner 不一致。`make ui-audit` 因本机缺 chromium-1260 未跑，已用 Playwright 1255 几何探针替代。
+
+## 本次交接（2026-12-29 · 业务链路与体验交互排查：读面归属、危险操作防护、错误态与状态机）
+
+- 范围：站在普通用户 / 管理员 / 项目内 agent 三个视角排查主链路与特殊态（越权、过期、失败、断流、状态卡死）；只读取证 → 真机 API → Playwright 离线 Chromium 复核。所有实现切片均先写失败用例（修前红）再修（修后绿）。
+- **任务/执行读面归属**：`GET /tasks/:id`、`/export`、`/versions`、`/compare`、`/stats`、`/executions`、`/executions/:execId`、`/executions/:execId/report`、`/executions/all` 按列表口径（ADMIN / 属主 / 已绑定执行器）校验，越权 403 `TASK_READ_FORBIDDEN`，不存在仍 404。真机：普通用户读管理员任务 403、`executions/all` 空集、ADMIN 200。agent 工具（`get_task`/`list_executions`/`get_execution` 等）未传主体，维持旧口径。
+- **子代理回报**：分支/fork 会话不再被当作子代理向父会话注入假「子代理完成回报」（`isSubagentSession` 守卫）；唤醒失败（`wake_error`）按占坑精确时间戳条件回滚 `subagentAnnouncedAt` 以便重试。
+- **审批永久等待**：`sweepStaleApprovals` 在 `expired===0` 时仍按「granted once 且过 2 分钟静默窗、≤200 条/拍」反查仍 `waiting_input` 且无 pending 的会话补唤醒；7 天 TTL 与既有收敛语义不变。
+- **危险操作防护**：`/change-ledger` 回滚按钮仅管理员可见（普通用户不再点出 403）；`/data-retention` 解除法律保留、关闭 dry-run 后的真实清理均需二次确认；`/capabilities` 卸载安装需二次确认。
+- **错误态**：`/asset-transfers`、`/employee-duty`、`/oncall` 告警页、`/scim` 加载失败显示 `StateError` + 重试（不再只有 toast 或误导性空态）；`StateError` 不再把框架样板英文（`Forbidden resource`）直接展示，按 HTTP 状态本地化，复制仍保留原文。
+- **收件箱**：普通用户不请求/渲染「最近失败」小节（`/metrics/failures` 后端仍全局可读，待收口）；普通用户缺 `pendingJobs` 时不再显示「等待任务 undefined 个」也不谎称已清空；`QueueStallBadge` 未知数显示「—」。
+- **审批过期**：过期项行内/抽屉显示「已过期」并禁用批准/拒绝，批量提交前过滤过期项；后端 `batch-decision` 仍未拦截过期单（仅前端拦截）。
+- **重复提示**：任务表单后端 `VALIDATION_FAILED` 只弹 1 条 toast（`tasksApi.create/update` 跳过全局 toast，提示权交还调用方；409 特殊提示保留）。
+- 验证：真机 API（真 PG/Redis + Nest）复验读面 403/200；Playwright 离线 Chromium 逐项断言通过；`make check` 覆盖全部改动 55 文件通过（typecheck / lint / 相邻测试 898 条）。`capabilities-page`、`task-list-deep`、`i18n-route-units`、`application-list-error-state` 的 8 条既有失败在 HEAD 同样失败，与本次无关。
+- 后续：`/metrics/failures` 等全局指标对普通用户可读（建议后端按角色/可见集收口）；审批过期后端拦截；agent 工具读面传主体；`TASK_OPERATE_SCOPE=any` 时 trigger 仍退化为任意登录用户可触发（默认 owner 安全，见 ADR-013）；触发遇 `EXECUTOR_OFFLINE` 仍只有 toast、无「查看执行器」入口；后端表单校验错误未映射到字段。
+
 ## 本次交接（2026-12-29 · 告警记录筛选读取归属）
 
 - 告警记录不再把旧筛选的行或页面错误带进当前筛选，只有最新读取能结束加载。清空仍查全部；触发后原有一次刷新使用当前筛选。告警写入、确认更新、共享 HTTP 提示和权限不变。
