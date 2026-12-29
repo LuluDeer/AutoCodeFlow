@@ -772,6 +772,16 @@ export class GroupChatService {
         expectedOutcome: dto.expectedOutcome ?? null,
       },
       user as AuthUser,
+      {
+        structuredContext: {
+          deliverySource: {
+            sourceKind: "chat_group",
+            sourceRef: group.id,
+            sourceMemberKey: actor.userKey,
+            sourceMessageId: message.id,
+          },
+        },
+      },
     );
     await this.writeAuditFailOpen(
       CHAT_GROUP_MESSAGE_DELEGATE_AUDIT_ACTION,
@@ -785,6 +795,61 @@ export class GroupChatService {
       },
     );
     return { delegationId: delegation.id, status: "pending" };
+  }
+
+  // ─── System notices ────────────────────────────────────────────────────────
+
+  /**
+   * Wave 63：写入一条系统通知消息（sender=system，mode=notice）。
+   * 不进唤醒集、不生成员工回帖；群不存在或已归档返回 null（调用方 fail-open）。
+   * 传入 mentionedMemberKeys 时按群成员显示名在正文前补 `@显示名` 前缀。
+   */
+  async postSystemNotice(
+    groupId: string,
+    input: { content: string; mentionedMemberKeys?: string[] },
+  ): Promise<ChatGroupMessageDto | null> {
+    const group = await this.groups.findOne({ where: { id: groupId } });
+    if (!group || group.status === "archived") return null;
+    const body = sanitizeSecrets(input.content ?? "", { maxLength: 8000 })
+      .slice(0, 8000)
+      .trim();
+    if (!body) return null;
+    const mentioned = this.uniqueStrings(input.mentionedMemberKeys ?? [])
+      .filter((key) => CHAT_GROUP_MEMBER_KEY_PATTERN.test(key))
+      .slice(0, 50);
+    return this.withGroupLock(group.id, async () => {
+      const members = await this.loadMembers(group.id);
+      const names = mentioned
+        .map(
+          (key) => members.find((m) => m.memberKey === key)?.displayName ?? "",
+        )
+        .filter((name) => name.trim() !== "");
+      const content = (
+        names.length > 0 ? `@${names.join(" @")} ${body}` : body
+      ).slice(0, 8000);
+      const now = new Date();
+      const created = await this.appendMessage(group.id, (seq) =>
+        this.messages.create({
+          groupId: group.id,
+          seq,
+          senderType: "system",
+          senderKey: "system:employee_delivery",
+          senderLabel: "交付回推",
+          content,
+          mode: "notice",
+          mentionedMemberKeys: mentioned,
+          mentionAll: false,
+          whisperToMemberKeys: null,
+          toMemberKeys: null,
+          replyToMessageId: null,
+          important: false,
+          createdAt: now,
+        }),
+      );
+      group.lastMessageAt = now;
+      await this.groups.save(group);
+      return this.toMessageDto(created);
+    });
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────

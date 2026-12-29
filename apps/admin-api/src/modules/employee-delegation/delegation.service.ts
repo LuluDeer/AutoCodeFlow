@@ -57,6 +57,7 @@ import {
   recordProposeEvent,
   writeDelegationAudit,
 } from "./delegation-persist.util";
+import { notifyDelegationCompleted } from "../employee-delivery/delegation-complete-hook";
 
 /** 详情接口返回的事件条数上限。 */
 const DETAIL_EVENT_LIMIT = 50;
@@ -744,6 +745,7 @@ export class EmployeeDelegationService {
       trimmed,
     );
     await this.writeAudit(AUDIT_ACTIONS.complete, id, user, { note: trimmed });
+    await notifyDelegationCompleted(this.moduleRef, id, this.logger);
     return this.getDetail(id, user);
   }
 
