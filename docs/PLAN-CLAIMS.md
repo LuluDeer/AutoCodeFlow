@@ -450,5 +450,6 @@
 - 2026-12-30：Wave 67 跨端一致与基线归零（Round 81 五片）——V1 桌面读游标 + 未读徽标；V2 凭据保险库只读诊断面；V3 清 5 条基线红；V4 ui-audit 新页 interactions；V5 连接指示器窄容器适配（204 例 0 err / warn 18，baseline 重签）；无新迁移；详见 AGENT_HANDOFF Wave 67。
 - 2026-12-30：Wave 68 收尾（Round 82 五片）——X1 凭据保险库只读 use-list IPC + 诊断卡枚举 uncertain/blocked；X2 群列表轮询退避（已加载后失败保留列表 + 降级提示）；X3 mentions 降级结构化 + 群聊回读回填 replies 并标 repliesOmitted；X4 shell-layout Esc 焦点 flaky 改 useLayoutEffect + lastSyncedAt 接线；X5 服务端 SSE 命名 heartbeat（保留 : ping）+ Web 消费；无新迁移；详见 AGENT_HANDOFF Wave 68。
 - 2026-12-30：Wave 69 极端口径验收（Round 83 四片）——Y1 ui-audit 三口径（en+stress+narrow 104 例 20 err 全在写域外页 / scroll-sweep 204 例 0 err / extended+interactions 458 例 41 err 全在 desktop 存量）+ 修「回到最新」按钮 24px 可点区；Y2 @ 提及弹窗消费 mentions degradations 并可重试；Y3 check-enum-drift 三条既有未覆盖枚举登记（非 PG enum，EXIT=0）；Y4 迁移 463/464 spec 8 例；无新迁移；详见 AGENT_HANDOFF Wave 69。
+- 2026-12-30：Wave 70 极端口径存量清零（Round 84 三片）——Z1 320px 窄屏修 agent-sessions/tasks（line-collision、viewport-spill 等 18 err→0）；Z2 cost-attribution 分页重叠 + notifications 24px 触控区 + ui-audit probe 多行卡 heuristic（补正负样本 selftest）；Z3 desktop config-sections 41 err→0（去 sticky、去 absolute、24px token、去 opacity）；无新迁移；详见 AGENT_HANDOFF Wave 70。
 - 2026-12-29：Wave 60 补登迁移 1790000000457 / 458 / 459。
 - 2026-12 之前的变更日志与分轮记录已归档：[archive/plans/plan-claims-changelog-2026-12.md](archive/plans/plan-claims-changelog-2026-12.md)。

@@ -14,6 +14,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 70 极端口径存量清零：320px 窄屏 / 探针 heuristic / desktop config-sections）
+
+- **编排**：R83 收口后 lead 立 Round 84（Z1–Z3 三路并行）；三片红→绿自证后 lead 自跑复核并分 4 个提交（e39f1b58f / 2e8442656 / 58c700682 / 67d65617a）。
+- **Z1 320px 窄屏（admin-web · 2 CSS）**：`agent-sessions/sessions.css` 行截断移到 `> strong`（-webkit-line-clamp 不继承）+ @media ≤768 计数格纵向堆叠；`task-list/task-list.css` @media ≤768 分页换行 + li 与内层 a/button 抬到 `--acf-touch-target`；修前 4 cases err=18 warn=6 → 修后 4 cases clean 0/0；默认口径 12 cases 0/0；vitest 33 files/259 passed。
+- **Z2 cost-attribution + notifications + 探针口径（admin-web + scripts/ui-audit · 5 文件）**：新 `cost-attribution-pagination.css`（根因 ≤768 全局触控规则把分页 a 撑到 44px 而 li 26px → 溢出压下一页）+ 页面根类 import；`NotificationSettingsPage` 链接 minHeight 24 + Tab 标签 nowrap；`probe.mjs` 的 `isIntentionalMultilineCard` 增「单内容容器堆叠布局且含 ≥2 文本块」分支 + selftest 正样本 `#bug-unexpected-wrap-cardlike` / 负样本 `#clean-suggest-card`（反证：阈值改 999 → Negative control FAIL）；定向 6 cases clean；默认全量 204 例 0 err/18 warn；selftest 25/25。
+- **Z3 desktop config-sections 存量 41 err → 0（executor-desktop · 5 文件在 renderer/pages/settings/）**：FormFooter 去 sticky + 滚动内容/footer 拆分（occluded-control 14）；API Key 眼睛按钮改 Input flex 兄弟去 absolute（control-overlap 6 + tiny-target 6）；star/copy/remove 与 icon-only 刷新按钮加 24px token；AgentSettingsSection 去 opacity-60/65 改开关 + disabledHint（low-contrast 9）；修后 18 cases err=0 warn=6（58→6）。
+- **lead 复核**：diff 11 文件 +135/−33（无格式噪声）；make ui-audit-selftest 25/25；admin-web tsc 0；vitest agent-sessions+task-list 33 files/259 passed；桌面 typecheck:renderer / test:renderer / test:main 全 0。
+- **leak-check**：--diff 提示 18 行命中，全是既有标识符 `vectorCandidates` 含子串 `orca`（case-insensitive 子串误报，非真名泄漏，既有代码未改名）。
+- **未覆盖 / 后续**：未跑真人点击；三口径全量回归未跑（20+41 err 只做分页定向验证）→ Round 85 W1；desktop 剩余 18 warn（near-misalign 12 + tiny-target 6）→ W2；openapi.json / api-types 待刷新 → W3；size-caps 存量；真 PG/真 Electron/真浏览器未跑。**Round 85 已派发**：W1 三口径全量回归、W2 desktop 18 warn、W3 openapi/api-types 刷新尝试。
+
 ## 本次交接（2026-12-30 · Wave 69 极端口径验收：ui-audit 三口径 / mentions 降级 web / enum-drift / 迁移 spec）
 
 - **编排**：R82 收口后 lead 立 Round 83 并行 4 路（Y1–Y4）；Y2 报出 `lint:i18n` 被 R82-X4/X5 的 2 条中文测试标题弄红，lead 直接改英文（`069abc5e7`）；Y1 顺手修「回到最新」按钮 24px 可点区；四片红→绿自证后 lead 自跑复核并分 5 个提交（`65db165ee` / `9e8cd5942` / `16e180f2b` / `433861924` / `069abc5e7`）。
