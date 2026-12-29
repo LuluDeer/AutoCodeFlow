@@ -1,9 +1,24 @@
 /* R80-U2 · 统一连接指示器：沿用 cx 令牌，无硬编码颜色 / 无 transition-all。 */
+/* R81-V5 · 窄宽度收敛：会话头是 nowrap 行，指示器不再撑爆它。
+   断点基于既有容器 .cxwb-center（container-type: inline-size，见 workbench-v5.css）：
+   中栏变窄时依次让位：倒计时 → 原因后缀 → 文案（保留状态点 + 重试按钮，title/aria-label 留全文）。
+   会话头的「回到最新」chip 在窄列让位（时间线底部另有等价的「回到底部」按钮）。 */
 .cxwb-connection-indicator {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
+.cxwb-connection-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cxwb-connection-indicator > .cx-dot { flex: 0 0 auto; }
 .cxwb-connection-indicator[data-state='offline'] {
   border-color: var(--cx-danger);
   color: var(--cx-danger);
@@ -12,13 +27,27 @@
   border-color: var(--cx-warn);
   color: var(--cx-warn);
 }
+@container (max-width: 700px) {
+  .cxwb-connection-indicator .cxwb-connection-hint { display: none; }
+  .cxwb-connection-indicator .cxwb-connection-reason { display: none; }
+}
+@container (max-width: 500px) {
+  .cxwb-connection-indicator .cxwb-connection-text { display: none; }
+  .cxwb-center-head-main .cxwb-center-back-latest { display: none; }
+  .cxwb-connection-retry-label { display: none; }
+  .cxwb-connection-retry-icon { display: inline-flex; }
+  .cxwb-connection-retry { padding: 0 6px; }
+}
+.cxwb-connection-retry-icon { display: none; }
 .cxwb-connection-retry {
   display: inline-flex;
+  gap: 4px;
   align-items: center;
   justify-content: center;
   min-width: 24px;
   min-height: 24px;
   padding: 0 8px;
+  flex: 0 0 auto;
   border: 1px solid var(--cx-border);
   border-radius: 999px;
   background: var(--cx-surface);

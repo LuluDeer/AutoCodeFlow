@@ -4,6 +4,7 @@
  */
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ReloadOutlined } from '@ant-design/icons';
 import type { ConnectionReason, ConnectionState } from './connection-status';
 import './connection-indicator.css';
 
@@ -65,6 +66,9 @@ export const ConnectionIndicator = memo(function ConnectionIndicator({
       ? t('workbench.connection.retryIn', { seconds: countdownSeconds })
       : null;
   const dotClass = state === 'offline' ? 'cx-dot cx-dot--danger' : 'cx-dot cx-dot--warn';
+  const reasonText = reasonTextOf(t, reason);
+  const summary = `${headline} · ${reasonText}`;
+  const fullText = hint ? `${summary} · ${hint}` : summary;
   return (
     <span
       className={`cx-chip cxwb-meta-chip cxwb-connection-indicator`}
@@ -74,20 +78,29 @@ export const ConnectionIndicator = memo(function ConnectionIndicator({
       data-manual={manualOnly ? 'true' : 'false'}
       role="status"
       aria-live="polite"
+      aria-label={summary}
+      title={fullText}
     >
       <span className={dotClass} aria-hidden="true" />
-      <span>{headline} · {reasonTextOf(t, reason)}</span>
-      {hint ? <span data-testid="workbench-connection-status-hint">{hint}</span> : null}
+      <span className="cxwb-connection-text" aria-label={summary}>
+        <span className="cxwb-connection-headline">{headline}</span>
+        <span className="cxwb-connection-reason">{' · '}{reasonText}</span>
+      </span>
+      {hint ? (
+        <span className="cxwb-connection-hint" data-testid="workbench-connection-status-hint">{hint}</span>
+      ) : null}
       {onRetry ? (
         <button
           type="button"
           className="cxwb-connection-retry"
           data-testid="workbench-connection-status-retry"
           aria-label={t('workbench.connection.retryAria')}
+          title={t('workbench.connection.retry')}
           onClick={onRetry}
           disabled={retrying}
         >
-          {t('workbench.connection.retry')}
+          <ReloadOutlined className="cxwb-connection-retry-icon" aria-hidden="true" />
+          <span className="cxwb-connection-retry-label">{t('workbench.connection.retry')}</span>
         </button>
       ) : null}
     </span>

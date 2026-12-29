@@ -1036,7 +1036,7 @@ export default function WorkbenchCenter({
           {!isEphemeralActive && detail && showBackToLatest ? (
             <button
               type="button"
-              className="cx-chip cxwb-meta-chip"
+              className="cx-chip cxwb-meta-chip cxwb-center-back-latest"
               data-testid="workbench-center-back-latest"
               title={t('workbench.timeline.backToLatest')}
               onClick={handleBackToLatest}
